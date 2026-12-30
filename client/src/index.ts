@@ -171,6 +171,7 @@ export const open = (name: string, opts?: OpenOptions, client: Client | (() => C
 /** The handle `holder` of a resource on `c`, as app code has it. */
 const handleOf = (c: Client, holder: Holder): Opened => {
   const { name, holds } = holder.res
+  if (holder.all !== null) holder.all.opening = false
   const plain = (steps: readonly unknown[], verb: 'set' | 'remove', value: unknown, opts: unknown, assign: boolean): unknown => {
     const r = c.write(holder, steps, verb === 'set' ? 'update' : 'remove', value, opts, undefined, undefined, assign)
     if (!(r instanceof FeroError)) return r

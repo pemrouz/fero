@@ -494,17 +494,16 @@ export class Reads {
    * none out. Its bytes are `data`'s a row, a whole's over the store, which holds its rows alone.
    */
   #keep(sel: Whole | Part, most: number): void {
-    const store = this.#store
     const whole = sel.kind === 'whole'
     const subs = whole ? [...sel.subs.values()] : sel.sub === null ? [] : [sel.sub]
     if (!sel.ready || subs.some((s) => s.over)) return
     if (whole && (sel.left.size > 0 || [...this.#parts.values()].some((p) => p.sub !== null))) return
     const at = whole ? sel.places : (sel.sub === null ? this.#whole : sel)?.places.get(sel.slot) ?? null
     const key = whole ? null : sel.key
-    const keys = key === null ? store.keys() : store.row(key) === undefined ? [] : [key]
-    const bytes = store.bytes(key) * keys.length
+    const keys = key === null ? this.#store.keys() : this.#store.row(key) === undefined ? [] : [key]
+    const bytes = this.#store.bytes(key) * keys.length
     if (at === null || keys.length === 0 || bytes > most) return
-    this.#kept.put(key, { rows: keys.map((k) => ({ key: k, version: store.version(k) as number, value: store.row(k) })), at, bytes }, most)
+    this.#kept.put(key, { rows: keys.map((k) => ({ key: k, version: this.#store.version(k) as number, value: this.#store.row(k) })), at, bytes }, most)
   }
 
   /** As `sel` ends, removes as one change the rows of it no selection holds (2.9): a whole holds a group's rows once its picture is in. */
@@ -1103,9 +1102,8 @@ export class Reads {
       if (this.#onetime.delete(sel)) sel.err(why('the one-time read', 'get() cannot answer it'))
     } else {
       const reason = why('the live link', 'a link cannot show it')
-      let unread = false
-      for (const l of [...sel.links]) if (l.fail(reason)) unread = true
-      if (says(unread)) this.#net.fault(-1, e)
+      // Each link ends, read or not.
+      if (says([...sel.links].filter((l) => l.fail(reason)).length > 0)) this.#net.fault(-1, e)
       // A stopped selection does not linger.
       if (this.#unlinger(sel)) this.#endSel(sel)
     }

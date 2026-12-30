@@ -598,6 +598,7 @@ test('C7 a stop of the whole an open holds: before its pictures the open rejects
     await settle()
     await stops(s, 1)
     assert.equal(await code(p), 'bad-cursor')
+    assert.deepEqual(s.faults, [], 'its rejection says so, no line')
     assert.equal(s.client.over, true, 'no handle is left, so the resource ended')
   }
   const s = new Script()

@@ -131,6 +131,8 @@ export class LiveLink {
   first: 'wait' | 'queued' | 'done' | 'ended' = 'wait'
   /** The value its last call gave, for a link on a field. */
   last: unknown = undefined
+  /** An open waits for its pictures: its end is the open's rejection, with no line (`open.3`). */
+  opening = false
   /** On the root, its own view of the whole, made at its first read (`link-ends.7`). */
   view: View | null = null
   readonly #source: LinkSource
@@ -253,7 +255,8 @@ export class LiveLink {
 
   /**
    * Ends the link for a reason, not by the app: `ready`, if it is still to come, and `closed`
-   * reject with `e`. Gives whether it ended here with `closed` never read, for the line.
+   * reject with `e`. Gives whether it ended here with `closed` never read, for the line; an open
+   * that waits for its pictures rejects instead.
    */
   fail(e: Error): boolean {
     if (this.#ended) return false
@@ -264,7 +267,7 @@ export class LiveLink {
     }
     this.#stop()
     // A loop reads the reason: its next turn rejects with it.
-    return this.#closed === null && this.#loop === null
+    return this.#closed === null && this.#loop === null && !this.opening
   }
 
   readCursor(): string {

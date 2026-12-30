@@ -580,6 +580,7 @@ export class Client {
   hold(res: Resource, hold: 'all' | number = 0): Holder {
     res.handles++
     const all = hold === 'all' ? this.reads.connect(res, [], [], null) : null
+    if (all !== null) all.opening = true
     const h: Holder = { res, closed: false, all, size: hold === 'all' ? 0 : hold }
     if (hold !== 0) res.holds.add(h)
     return h
