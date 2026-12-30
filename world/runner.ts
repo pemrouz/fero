@@ -24,8 +24,8 @@ import { History } from './history.ts'
 import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, hex, readHandIn, readItems, waitedBehind } from './items.ts'
 import { type LapseCounts, type LeaseCounts, LapseRed, checkLapse, checkLease } from './lapse.ts'
 import { KIND, lineOver } from './line.ts'
-import { Fold, LogFault, readLog } from './log.ts'
-import { logExact } from './readers.ts'
+import { Fold, LogFault, batchesIn, readLog } from './log.ts'
+import { type Cutting, logExact } from './readers.ts'
 import { type Final, MonitorRed, behindOf, checkSeed, flowOf } from './monitor.ts'
 import type { Options } from './options.ts'
 import type { Outputs } from './outputs.ts'
@@ -604,12 +604,15 @@ export class Runner {
       }
       // `log-exact` (spec/LOG.md, "The world"): each reader's entries against the plain fold.
       if (config === 'log') {
-        const cuts = this.#endpoints.flatMap((p) => p.readers?.cuts ?? [])
+        const orders = folds.get('orders') as Fold
+        // Each cut's first kept batch: its place in the log, past the entries the cut took.
+        const kept = (c: Cutting): number => (orders.logs.find((l) => l.group === c.group)?.times.length ?? 0) - batchesIn(this.sim.committed('orders', c.group, c.index + 1).batches)
+        const cuts = this.#endpoints.flatMap((p) => p.readers?.cuts ?? []).map((c) => ({ ...c, kept: kept(c) }))
         for (const p of this.#endpoints) {
           const rs = p.readers
           if (rs === null) continue
           rs.last()
-          logExact(rs.reads, folds.get('orders') as Fold, cuts, (r) => rs.paused(r))
+          logExact(rs.reads, orders, cuts, (r) => rs.paused(r))
         }
       }
       // The D-monitors; the reach counts.

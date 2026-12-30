@@ -1,0 +1,61 @@
+// `log-exact`'s judging of a reader that ends `expired` (spec/LOG.md, "The world"; V5-105): green
+// in each of the four cases the page names, red beside each. One group, one row `a`, a batch a
+// record: the row whole at sequence 1, its field `n` alone from 2 to 9, stamped 1010 to 1090; the
+// cut took the first five.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { slotOfText } from '../../client/src/codec/slot.ts'
+import { Fold, type Rec } from '../log.ts'
+import { type Cutting, type Read, logExact } from '../readers.ts'
+
+const SLOT = slotOfText('a')
+const record = (k: number): Rec => ({
+  group: 0, at: k, batch: k, time: 1010 + k * 10, slot: SLOT, seq: k + 1, kind: 'change', stream: null, number: null, row: 'a',
+  value: k === 0 ? { n: 1 } : k + 1, path: k === 0 ? [] : ['n'], refusal: null, record: {} as Rec['record'],
+})
+const records = Array.from({ length: 9 }, (_, k) => record(k))
+const fold = new Fold([{ resource: 'orders', group: 0, records, times: records.map((r) => r.time) }])
+const CUT: Cutting = { group: 0, index: 5, at: new Map([[SLOT, 5]]), tick: 100, kept: 5 }
+
+/** A reader on row `a` that ended `expired` at tick 200, having read to sequence `read`, with no entry given. */
+const expired = (o: { start: Read['start'], deep?: boolean, read?: number, again?: number, ended?: number }): Read => {
+  const first = { at: { seq: o.again ?? 9 } }
+  const part = { group: 0, now: [{ slot: SLOT, at: { seq: 9 } }], placed: o.read !== undefined, at: { get: () => o.read === undefined ? null : { seq: o.read } }, first }
+  return {
+    client: 0, row: 'a', deep: o.deep ?? false, start: o.start, end: { kind: 'none' }, opened: 10, now: new Map([[0, new Map([[SLOT, 9]])]]), got: [], cursor: null,
+    state: 'expired', pausedTo: 0, window: 0, reader: { parts: [part] } as unknown as Read['reader'], loop: null, waiting: false,
+    ended: o.ended ?? 200, firsts: new Map([[0, first]]), resent: o.again !== undefined,
+  }
+}
+const judge = (r: Read, cut: Cutting = CUT): void => logExact([r], fold, [cut], () => false)
+const green = (what: string, r: Read, cut?: Cutting): void => assert.doesNotThrow(() => judge(r, cut), what)
+const red = (what: string, r: Read, cut?: Cutting): void => assert.throws(() => judge(r, cut), /log-exact.*it ended expired at tick/, what)
+
+test('a time is taken as expired where the first batch the cut kept is stamped after it, and past that it is red', () => {
+  green('a time the cut took', expired({ start: { kind: 'time', ms: 1020 } }))
+  green('a time whose first batch is the first kept', expired({ start: { kind: 'time', ms: 1055 } }))
+  red('a time at the first kept batch\'s stamp, whose first is the next', expired({ start: { kind: 'time', ms: 1060 } }))
+  red('a cut that names no slot of the row', expired({ start: { kind: 'time', ms: 1055 } }), { ...CUT, at: new Map([[SLOT + 1, 5]]) })
+})
+
+test('a reader the cut passed is taken as expired, and one at or past the cut\'s place is red', () => {
+  green('its place below the cut\'s', expired({ start: { kind: 'latest' }, read: 4 }))
+  red('its place at the cut\'s', expired({ start: { kind: 'latest' }, read: 5 }))
+  red('no place read yet, from now', expired({ start: { kind: 'latest' } }))
+})
+
+test('below a row, one sent again is taken as expired where the cut took the whole value it walks for, else it is red', () => {
+  // Its whole value at or below a place is the last write of `n`, so only a cut at that place takes it.
+  green('sent again from the cut\'s place, below a later now', expired({ start: { kind: 'latest' }, deep: true, read: 5, again: 9 }))
+  red('sent again at now, where nothing is walked for', expired({ start: { kind: 'latest' }, deep: true, read: 5, again: 5 }))
+  red('not sent again', expired({ start: { kind: 'latest' }, deep: true, read: 5 }))
+  red('sent again from past the cut', expired({ start: { kind: 'latest' }, deep: true, read: 6, again: 9 }))
+  red('on the row itself, where no value is walked for', expired({ start: { kind: 'latest' }, read: 5, again: 9 }))
+})
+
+test('one that ended before the cut is red, whatever the cut took later', () => {
+  red('a time', expired({ start: { kind: 'time', ms: 1020 }, ended: 99 }))
+  red('a place', expired({ start: { kind: 'latest' }, read: 4, ended: 99 }))
+  red('a count back', expired({ start: { kind: 'back', n: -8 }, ended: 99 }))
+  green('a count back, after it', expired({ start: { kind: 'back', n: -8 } }))
+})
