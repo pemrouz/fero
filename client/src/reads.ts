@@ -197,8 +197,9 @@ export class Reads {
     sel.holds++
     const link = new LiveLink(this.#source(sel), path, fn)
     sel.links.add(link)
-    if (sel.ready) link.due()
+    // Its ends first: one that has come ends it before its picture, held here or not (`connect.10`).
     if (ends !== undefined) link.listen(ends.signal, ends.until)
+    if (sel.ready) link.due()
     this.#net.poke()
     return link.handle
   }

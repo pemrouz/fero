@@ -310,6 +310,24 @@ test('C4 an end by the app resolves closed: disconnect(), a signal, an until, cl
       assert.equal(s.faults.length, 0, `${what}: no line`)
     }
   }
+  // A signal aborted before connect() ends the link before its picture, on a row held or not.
+  for (const held of [false, true]) {
+    for (const withFn of [false, true]) {
+      const { s, f } = await start()
+      s.put({ [K]: { n: 1 } })
+      if (held) await f.data[K].connect().ready
+      const ac = new AbortController()
+      ac.abort()
+      let calls = 0
+      const h = withFn ? f.data[K].connect(() => { calls++ }, { signal: ac.signal }) : f.data[K].connect({ signal: ac.signal })
+      const what = `held: ${held}, a callback: ${withFn}`
+      assert.ok(isCode(await rejection(h.ready), 'aborted'), what)
+      assert.equal(await h.closed, undefined, what)
+      await settle()
+      assert.equal(calls, 0, what)
+      assert.equal(s.faults.length, 0, what)
+    }
+  }
 })
 
 test('C4 a link that ends for a reason with closed never read prints one fault line: one a stop, however many links; none once every link read closed (connect.7)', async () => {
