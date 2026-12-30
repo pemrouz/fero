@@ -149,21 +149,7 @@ fn a_vote(term: u64) -> Vec<u8> {
 /// What only a member may send: an answer, a vote, an append and a `QUIET`.
 fn from_a_member() -> Vec<Vec<u8>> {
     let mut answer = Vec::new();
-    let done = Answer {
-        ask: 3,
-        stage: 0,
-        code: 0,
-        version: Some(Version::new(0, 77).unwrap()),
-        skipped: false,
-        retry_after: None,
-        moved_to: None,
-        current: None,
-        reason: None,
-        result: None,
-        methods: 0,
-        check: None,
-        home: None,
-    };
+    let done = Answer { version: Some(Version::new(0, 77).unwrap()), ..Answer::of(3, 0) };
     put_answer(&mut answer, &done).unwrap();
     vec![answer, a_vote(5), an_append(&a_batch(5, 10)), a_quiet(5)]
 }

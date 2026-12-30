@@ -1266,21 +1266,7 @@ mod tests {
     fn answered(ask: u64, code: u8, retry_after: Option<u64>) -> Vec<u8> {
         let mut f = Vec::new();
         frame::begin(&mut f);
-        let a = wire::answer::Answer {
-            ask,
-            stage: 0,
-            code,
-            version: None,
-            skipped: false,
-            retry_after,
-            moved_to: None,
-            current: None,
-            reason: None,
-            result: None,
-            methods: 0,
-            check: None,
-            home: None,
-        };
+        let a = wire::answer::Answer { retry_after, ..wire::answer::Answer::of(ask, code) };
         wire::answer::put_answer(&mut f, &a).expect("an ANSWER writes");
         frame::seal(&mut f, frame::VERSION, &[]).expect("a frame seals");
         f

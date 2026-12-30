@@ -447,6 +447,27 @@ pub struct Answer<'a> {
     pub home: Option<u64>,
 }
 
+impl Answer<'_> {
+    /// An answer of `code` to ask `ask`, every other field empty.
+    pub const fn of(ask: u64, code: u8) -> Self {
+        Answer {
+            ask,
+            stage: 0,
+            code,
+            version: None,
+            skipped: false,
+            retry_after: None,
+            moved_to: None,
+            current: None,
+            reason: None,
+            result: None,
+            methods: 0,
+            check: None,
+            home: None,
+        }
+    }
+}
+
 /// Appends an `ANSWER` message with no grant. The flags come from the
 /// fields given; fields 6 to 9 and 13 are written when the code calls for
 /// them, as 0 or empty when not given, and not written when it does not.

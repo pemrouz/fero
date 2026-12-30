@@ -436,21 +436,7 @@ fn n_call_forwarded_once_with_its_path_and_method_and_its_end_relayed_back() {
 
 /// An `ANSWER` of `code` to `ask`, every other field empty.
 fn answer_said(ask: u64, code: u8) -> wire::answer::Answer<'static> {
-    wire::answer::Answer {
-        ask,
-        stage: 0,
-        code,
-        version: None,
-        skipped: false,
-        retry_after: None,
-        moved_to: None,
-        current: None,
-        reason: None,
-        result: None,
-        methods: 0,
-        check: None,
-        home: None,
-    }
+    wire::answer::Answer::of(ask, code)
 }
 
 #[test]

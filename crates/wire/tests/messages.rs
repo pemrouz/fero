@@ -139,21 +139,7 @@ fn corpus() -> Vec<Vec<u8>> {
 
     // Answers: done with a version, skipped, a call's result, and each
     // refusal that carries a field, and a hint's answer with the layout.
-    let done = Answer {
-        ask: 3,
-        stage: 0,
-        code: 0,
-        version: Some(v(0, 77)),
-        skipped: false,
-        retry_after: None,
-        moved_to: None,
-        current: None,
-        reason: None,
-        result: None,
-        methods: 0,
-        check: None,
-        home: None,
-    };
+    let done = Answer { version: Some(v(0, 77)), ..Answer::of(3, 0) };
     put_answer(&mut m, &done).unwrap();
     all.push(core::mem::take(&mut m));
     put_answer(&mut m, &Answer { version: None, skipped: true, ..done }).unwrap();
@@ -296,21 +282,7 @@ fn corpus() -> Vec<Vec<u8>> {
     all.push(core::mem::take(&mut m));
     // A write's answers with their group's grant (SHAPES 7.5 field 14,
     // V5-99): done at the most, a conflict at 1, a check's answer at 300.
-    let done = Answer {
-        ask: 9,
-        stage: 0,
-        code: 0,
-        version: Some(v(0, 12)),
-        skipped: false,
-        retry_after: None,
-        moved_to: None,
-        current: None,
-        reason: None,
-        result: None,
-        methods: 0,
-        check: None,
-        home: None,
-    };
+    let done = Answer { version: Some(v(0, 12)), ..Answer::of(9, 0) };
     put_granted(&mut m, &done, Some(&Grant::new(512))).unwrap();
     all.push(core::mem::take(&mut m));
     put_granted(&mut m, &Answer { version: None, code: 50, current: Some(v(0, 80)), ..done }, Some(&Grant::new(1)))
@@ -588,21 +560,7 @@ fn an_answer_takes_each_code_eleven_seven_names_and_no_other() {
         let named = code == 0 || names.iter().any(|b| b.contains(&code));
         assert_eq!(wire::code::is_named(code), named, "code {code}");
         let mut m = Vec::new();
-        let a = Answer {
-            ask: 3,
-            stage: 0,
-            code,
-            version: None,
-            skipped: false,
-            retry_after: None,
-            moved_to: None,
-            current: None,
-            reason: None,
-            result: None,
-            methods: 0,
-            check: None,
-            home: None,
-        };
+        let a = Answer::of(3, code);
         put_answer(&mut m, &a).unwrap();
         let got = again(&m);
         if named {
@@ -617,21 +575,7 @@ fn an_answer_takes_each_code_eleven_seven_names_and_no_other() {
 /// from 1 to 16,384, the first that takes three, and each reads back.
 #[test]
 fn a_grant_is_put_as_put_varint_puts_it() {
-    let a = Answer {
-        ask: 3,
-        stage: 0,
-        code: 0,
-        version: None,
-        skipped: false,
-        retry_after: None,
-        moved_to: None,
-        current: None,
-        reason: None,
-        result: None,
-        methods: 0,
-        check: None,
-        home: None,
-    };
+    let a = Answer::of(3, 0);
     let mut bare = Vec::new();
     put_answer(&mut bare, &a).unwrap();
     for g in 1..=16_384 {
@@ -667,21 +611,7 @@ fn a_key_twice_is_refused_in_each_message_that_holds_a_value() {
     };
     let result = |value: &[u8]| {
         let mut m = Vec::new();
-        let a = Answer {
-            ask: 3,
-            stage: 0,
-            code: 0,
-            version: None,
-            skipped: false,
-            retry_after: None,
-            moved_to: None,
-            current: None,
-            reason: None,
-            result: Some(value),
-            methods: 0,
-            check: None,
-            home: None,
-        };
+        let a = Answer { result: Some(value), ..Answer::of(3, 0) };
         put_answer(&mut m, &a).unwrap();
         m
     };

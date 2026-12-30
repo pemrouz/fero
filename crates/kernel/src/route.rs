@@ -718,19 +718,5 @@ const _: () = assert!(SPLIT == 2048 && SLOTS == 4096);
 /// (SHAPES 7.5 `ANSWER`), as every name's is while the resource check in
 /// `ask` passes only incarnation 0.
 pub(crate) fn said<'a>(ask: u64, code: u8) -> Said<'a> {
-    Said {
-        ask,
-        stage: 0,
-        code,
-        version: None,
-        skipped: false,
-        retry_after: crate::full::retry_after(code),
-        moved_to: None,
-        current: None,
-        reason: None,
-        result: None,
-        methods: 0,
-        check: None,
-        home: None,
-    }
+    Said { retry_after: crate::full::retry_after(code), ..Said::of(ask, code) }
 }

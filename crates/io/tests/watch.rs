@@ -200,21 +200,7 @@ fn an_end_before_the_picture_ends_the_watcher() {
         let groups = [wire::answer::Group { number: 0, incarnation: 0, members: &[], leader: 255 }];
         wire::answer::put_check_answer(&mut check, &[0x5a; 16], wire::frame::VERSION, 0, &layout, &groups);
         let check = wire::Reader::new(&check).check_answer().expect("a check answer reads");
-        let done = wire::answer::Answer {
-            ask: 1,
-            stage: 0,
-            code: wire::answer::DONE,
-            version: None,
-            skipped: false,
-            retry_after: None,
-            moved_to: None,
-            current: None,
-            reason: None,
-            result: None,
-            methods: 0,
-            check: Some(check),
-            home: None,
-        };
+        let done = wire::answer::Answer { check: Some(check), ..wire::answer::Answer::of(1, wire::answer::DONE) };
         let mut f = Vec::new();
         wire::frame::begin(&mut f);
         wire::answer::put_answer(&mut f, &done).expect("an ANSWER");

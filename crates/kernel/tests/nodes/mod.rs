@@ -413,19 +413,9 @@ impl W {
 /// done, `where` with `moved`.
 fn answer_msg(ask: u64, code: u8, version: Option<u64>, moved_to: Option<&str>) -> Vec<u8> {
     let a = wire::answer::Answer {
-        ask,
-        stage: 0,
-        code,
         version: version.map(|s| Version::new(0, s).unwrap()),
-        skipped: false,
-        retry_after: None,
         moved_to,
-        current: None,
-        reason: None,
-        result: None,
-        methods: 0,
-        check: None,
-        home: None,
+        ..wire::answer::Answer::of(ask, code)
     };
     let mut out = Vec::new();
     wire::answer::put_answer(&mut out, &a).unwrap();
