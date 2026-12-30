@@ -107,6 +107,32 @@ test('a SUB goes only where the resource\'s check was answered: on a new link a 
   assert.equal(await settled(h.ready), false)
 })
 
+test('a check on a link told moved sends the SUB that waits for it to the server named, and is not asked there again', async () => {
+  const { s, f } = await start()
+  s.auto.subs = false
+  f.data.connect()
+  await settle()
+  const first = whole(s, 0)
+  s.auto.hints = false
+  s.end(first.link, { sub: first.sub.sub, code: MOVED, where: 'c', earliest: null })
+  await go(s)
+  s.tick(AGAIN_MS)
+  await settle()
+  const hints = s.kind('hint').filter((g) => g.address === 'c')
+  assert.equal(hints.length, 1, 'the check goes first on the new link')
+  const before = s.subs.length
+  s.auto.hints = true
+  s.reply(hints[0]!, { code: MOVED, where: 'b', retryAfter: 0 })
+  await go(s)
+  s.tick(AGAIN_MS)
+  await settle()
+  assert.deepEqual(s.subs.slice(before).map((x) => [x.address, x.sub.group]), [['b', 0]], 'the SUB went to the server the check\'s moved named')
+  s.tick(AGAIN_MS)
+  await settle()
+  assert.equal(s.kind('hint').filter((g) => g.address === 'c').length, 1, 'no second check at c')
+  assert.deepEqual(s.faults, [])
+})
+
 // ---- Ready, and the floor this process holds (M-mono) ----
 
 test('a whole is not ready while its pictures\' places leave a slot out, though every group\'s picture is in (selection.1)', async () => {

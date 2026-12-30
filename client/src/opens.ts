@@ -238,9 +238,15 @@ export class Opens {
     // link"): an id alone would be told `wrong-cluster` for ever, with no verdict.
     link.checked.delete(res.name)
     if (hasRetry(ans.code)) {
+      // A link's own hint told moved: what waits for it goes to the server named, and asks there.
+      if (h.fixed !== null && ans.code === MOVED && ans.where !== null) {
+        h.state = 'done'
+        this.#reads.movedCheck(res, link, ans.where)
+        return
+      }
       // A moved names who answers the check: the hint goes there next. A retry's goes to the next
       // seed, and comes back round to this one in turn (spec/HEAL.md 2.13, V5-84).
-      if (h.fixed === null && ans.code === MOVED && ans.where !== null) h.to = ans.where
+      if (ans.code === MOVED && ans.where !== null) h.to = ans.where
       else if (h.fixed === null && ans.code === RETRY) {
         h.to = null
         h.turn++
