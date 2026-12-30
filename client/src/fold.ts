@@ -328,6 +328,22 @@ export const commit = (tally: FoldTally, first: boolean, diff: readonly Entry[],
   return new Made(tally, first, diff, time, at, cursor, from, resource)
 }
 
+/** A marker's body that holds no state, so asking it makes nothing. */
+const on = (): boolean => true
+
+/**
+ * The state rule (`state-rule.1`, SURFACE 5.21 pick 11): whether a commit that reached a lens's
+ * selection gives the lens a change, its value having been `last` and now being `now`. A write at
+ * or below the lens gives one; above it, one only when the lens's value changed, a new object
+ * counting; beside it, none. Data keeps a subtree no write touched as the same object, so all of
+ * that is one `Object.is` (`state-rule.2`'s skip). A lens with no path, a row or the root, takes
+ * every commit that reaches it: each is a write at or below it. A callback, `get({ when })` and
+ * the loop ask here, and nothing else does.
+ */
+export const moved = (path: readonly Step[], last: unknown, now: unknown): boolean =>
+  // Off, every commit counts, a write beside the lens too.
+  path.length === 0 || !rule('state-rule.1', on, false) || !Object.is(last, now)
+
 /**
  * Hands one commit to every link of a selection that has had its first call (`connect.3`): one
  * object, shared (`commit-object.1`). A link on a field is called only when its value is not
@@ -350,10 +366,8 @@ export const deliver = (tally: FoldTally, links: Iterable<LiveLink>, made: () =>
       l.named()
       continue
     }
-    if (l.path.length > 0) {
-      if (Object.is(v, l.last)) continue
-      l.last = v
-    }
+    if (!moved(l.path, l.last, v)) continue
+    l.last = v
     // Off, each link gets an object of its own.
     let c = rule('commit-object.1', () => true, false) ? (shared ??= make()) : make()
     if (depth === 2 && l.path.length > 0) {

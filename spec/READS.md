@@ -5,7 +5,7 @@ Step A7 of the full API (slice 4), on a page of its own because [SURFACE.md](SUR
 **Built**: a version with every read of a row (5.5): `get({ version: true })` on a row or a field, each entry of a commit's diff, and `c.version` on a link inside one partition. Without it an app had to keep a mirror resource only to learn a row's version. [client DESIGN](../client/DESIGN.md) 2.11 lists what each read refuses today. Also so in the code:
 - positions are made only when read (`connect.9`);
 - links on one selection share one `SUB`, one decode and one fold (`share.1`, under `hold.1`'s marker);
-- a link on a field skips a value that is `Object.is` the last (`state-rule.2`);
+- a link on a field skips a value that is `Object.is` the last (`state-rule.2`), the state rule's one function, `moved` (`fold.ts`), saying so for a callback (`state-rule.1`);
 - a `get` whose first argument is not options (`get.5`), and a `connect` whose callback is not a function (`connect.6`), are refused `bad-arg`;
 - `String(lens)` gives the path, the same text for the same path (`lens.5`);
 - a cursor's text of another resource, or of another incarnation of it than the open learned, is `bad-cursor` (`positions.ts`, under `subscribe.35`'s marker; pick 21);
