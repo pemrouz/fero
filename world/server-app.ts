@@ -217,6 +217,8 @@ export class ServerApp {
   pointsNot = 0
   /** What the runner does with each first open's handle once it resolves, or null. */
   opened: ((name: string, h: ServerOpened) => void) | null = null
+  /** Whether this server holds a resource: on a shared root another may, and an open or an own write of it waits here meanwhile (spec/DISK.md 2.10). */
+  holds: (name: string) => boolean = () => true
 
   constructor(at: number, main: Main, resources: readonly string[], solo: boolean, sessions: boolean, life = 1, methods = false, deriving: Deriving | null = null, points = false, short = false, extra: number | null = null, owed: () => boolean = () => false) {
     this.at = at
@@ -469,7 +471,7 @@ export class ServerApp {
   }
 
   /** Whether every own write and every handler's write made has ended: the heal waits for them. */
-  settled(): boolean { return this.#writes.every((w) => w.answer !== null) && this.#runWrites.every((w) => w.answer !== null) && this.#pointsOpen === 0 }
+  settled(): boolean { return this.#writes.every((w) => w.answer !== null || !this.holds(w.resource)) && this.#runWrites.every((w) => w.answer !== null) && this.#pointsOpen === 0 }
 
   /** The first handler's write not ended, by its row, or null. */
   runWaiting(): string | null { return this.#runWrites.find((x) => x.answer === null)?.row ?? null }
@@ -512,14 +514,14 @@ export class ServerApp {
     return r
   }
 
-  /** What still waits: an open not resolved, the unbound open not refused, or an own write not ended. */
+  /** What still waits: an open not resolved of a resource this server holds, the unbound open not refused, or an own write not ended. */
   waiting(): string | null {
-    for (const [name, done] of this.#opens) if (!done) return `the open of ${name} never resolved`
+    for (const [name, done] of this.#opens) if (!done && this.holds(name)) return `the open of ${name} never resolved`
     if (this.#unbound === 'waiting') return `the open of ${UNBOUND} was never refused`
-    const w = this.#writes.find((x) => x.answer === null)
+    const w = this.#writes.find((x) => x.answer === null && this.holds(x.resource))
     if (w !== undefined) return `its own write to ${w.row} never ended`
     const made = (name: string): number => this.#writes.filter((x) => x.resource === name).length
-    if (this.#own && this.#opens.get(OWN) === true && made(OWN) < 3) return `its own writes made ${made(OWN)} of 3`
+    if (this.#own && this.#opens.get(OWN) === true && this.holds(OWN) && made(OWN) < 3) return `its own writes made ${made(OWN)} of 3`
     if (this.#derivation !== null && this.#opens.get(SOURCE) === true && made(SOURCE) < 3) return `its own writes to ${SOURCE} made ${made(SOURCE)} of 3`
     const r = this.runWaiting()
     if (r !== null) return `a handler's write to ${r} never ended (run-writes)`

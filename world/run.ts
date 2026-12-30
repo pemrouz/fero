@@ -3,7 +3,7 @@
 //
 //   node world/run.ts [--config base[,solo]] [--seeds a..b] [--shard i/n] [--clients typescript|rust] [--readers]
 //                     [--threads one|group|shared2|shared3|shared4] [--every <n|off>] [--again] [--keep <dir>] [--digests]
-//                     [--history <dir>] [--reach]
+//                     [--history <dir>] [--reach] [--owed]
 //       each seed's line, then `ok world: <config> seeds <a>..<b>, <n> green, <clients> clients`;
 //       a red seed stops its configuration: `FAIL world <config> seed <s> tick <t>: <text>`.
 //       `--clients rust` runs the Rust driver's scripted clients, whose seed lines must equal
@@ -18,6 +18,7 @@
 //       `--keep` writes every seed's trace there; a red seed's is written there or else in
 //           target/world/. `--digests` prints `trace <config> <seed> <digest>` after each line.
 //       `--history` writes each seed's history there, `<config>-<seed>.jsonl`.
+//       `--owed` gives a shared root the answers `io` owes (spec/DISK.md 5.1).
 //       `--reach` fails a run whose counts show it never met what its configuration is for.
 //   RULE_OFF=<id>[:rust|:ts] node world/run.ts --plant <config> [--seeds a..b] [...]
 //       each seed with every rule on, then with the rule off, to the first red; a planted seed

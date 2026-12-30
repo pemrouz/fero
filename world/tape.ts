@@ -25,7 +25,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import path from 'node:path'
 import { Reader, sameBytes as same } from '../client/src/codec/num.ts'
 import { KIND } from '../server/calls.ts'
-import { CONFIGS, type ConfigName, ROOT, type ReplayAt, type RunInfo, type Sim, THREADS, TRAP_THREADS, type Threads } from './wasm.ts'
+import { CONFIGS, type ConfigName, ROOT, type ReplayAt, type RunInfo, type Sim, THREADS, TRAP_THREADS, type Threads, shares } from './wasm.ts'
 
 /** SHAPES 6.2's header: the first bytes of a tape and of a journal segment. */
 export const HEADER = 36
@@ -342,13 +342,13 @@ export class Recorder {
     if (this.every === null) return null
     const trace = this.#readAll(sim)
     this.trace = trace
-    const threads = sim.run().threads
+    const { threads, config } = sim.run()
     let h = FNV_OFFSET
     const c = this.counts
     c.seeds++
     for (const [s, t] of trace.entries()) {
       if (t.tapes.length === 0) continue
-      const red = tapeCalls(s, t.tapes, this.#calls[s] ?? [], c, threads)
+      const red = tapeCalls(s, t.tapes, this.#calls[s] ?? [], c, threads, shares(config))
       if (red !== null) return red
       const r = sim.trace(s, t.tapes.length, this.every, threads, layout(t))
       if (typeof r === 'string') return `monitor: tape-read: server ${s} ${r}`
@@ -361,9 +361,10 @@ export class Recorder {
       for (const tape of t.tapes.flat()) c.tapeBytes += tape.length
     }
     this.digest = h.toString(16).padStart(16, '0')
-    // `replay`: each server's tapes, fed to a fresh Node, replay the same.
+    // `replay`: each server's tapes, fed to a fresh Node, replay the same. On a shared root a
+    // restore's rows are of other servers' logs too, which a server's trace does not hold.
     const run = this.#run
-    if (run === null) return null
+    if (run === null || shares(config)) return null
     const t0 = performance.now(), before = c.replayInputs
     try {
       for (const [s, t] of trace.entries()) {
@@ -450,9 +451,11 @@ export const calledOf = (body: Uint8Array): Call | null => recordOf(body)?.call 
  * same count and each the same kind and body, byte for byte. Under `group` they are the front's
  * records (kind 24), on its tape alone: thread 0's (spec/SHELL.md 2.15);
  * and the takes that name a thread are as many as the gathers (kind 23, form 12) on its tape.
+ * On a `shared` root the world itself opens a lost table's name again (spec/DISK.md 5.1), an open
+ * the main thread made before in the life: it is passed over.
  * Gives the red text, or null; counts the events, the call events and the calls into `c`.
  */
-export const tapeCalls = (server: number, tapes: readonly (readonly Uint8Array[])[], calls: readonly (readonly Call[])[], c: TapeCounts, threads: Threads): string | null => {
+export const tapeCalls = (server: number, tapes: readonly (readonly Uint8Array[])[], calls: readonly (readonly Call[])[], c: TapeCounts, threads: Threads, shared = false): string | null => {
   for (const [k, life] of tapes.entries()) {
     const made = calls[k] ?? []
     const red = (what: string): string => `monitor: tape-calls: server ${server} life ${k + 1}: ${what}`
@@ -489,6 +492,8 @@ export const tapeCalls = (server: number, tapes: readonly (readonly Uint8Array[]
       }
       const held = record.call
       const call = made[n]
+      const again = shared && held.kind === KIND.open && (call === undefined || !same(call.body, held.body))
+      if (again && made.slice(0, n).some((m) => m.kind === KIND.open && same(m.body, held.body))) continue
       if (call === undefined) return red(`event ${e}, a call of kind ${held.kind}, after the ${n} calls made`)
       if (call.kind !== held.kind || !same(call.body, held.body)) {
         return red(`call ${n}, of kind ${call.kind} and ${call.body.length} bytes, is event ${e}, of kind ${held.kind} and ${held.body.length} bytes`)

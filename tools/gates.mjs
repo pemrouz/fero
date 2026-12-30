@@ -27,6 +27,8 @@ const kept = (threads, configs, name = 'kept') => `node world/sweep.ts --kept --
 const FIRST = 'base,methods,lapse,disk,crash,two', REST = 'solo,derive,behind,cut,cut-one,churn,text-key'
 /** `grow`, `short`, `quiet`, `directory` and `pace`, the worlds of growth, a full disk, quiet groups, the soft directory and slow readers (spec/HEAL.md 5.1, spec/SURFACE.md 5.1), 200 seeds green: their lines are not kept yet. */
 const green = (config, threads) => `node world/sweep.ts --threads ${threads} --configs ${config} --seeds 1..200 --jobs 3 --out target/world/${config}-${threads}`
+/** The root several servers share (spec/DISK.md 5.1), with the two answers `io` owes. */
+const sharedRoot = (threads) => `node world/run.ts --config shared-root --seeds 1..200 --threads ${threads} --owed`
 /** `io`'s form (spec/HEAL.md 2.1): each Node given only the disk ids its dir keeps; `wipe` red only at its end, by `finish` or `voters` (2), while Node does not heal (5.1). */
 const ioForm = (threads) => ['base', 'crash', 'quiet', 'wipe']
   .map((c) => `cargo run -q --release -p sim-run -- full ${c} 1 200 --threads ${threads} --form io --every off${c === 'wipe' ? " --may-fail 'finish,voters: at the end'" : ''}`)
@@ -77,6 +79,8 @@ const GATES = [
   { id: 'world-quiet-one', set: 'full', cargo: true, run: green('quiet', 'one'), ends: 'ok sweep' },
   { id: 'world-pace-group', set: 'full', cargo: true, run: green('pace', 'group'), ends: 'ok sweep' },
   { id: 'world-pace-one', set: 'full', cargo: true, run: green('pace', 'one'), ends: 'ok sweep' },
+  { id: 'world-shared-root-group', set: 'full', cargo: true, run: sharedRoot('group'), ends: 'ok world: shared-root' },
+  { id: 'world-shared-root-one', set: 'full', cargo: true, run: sharedRoot('one'), ends: 'ok world: shared-root' },
   { id: 'world-io-group', set: 'full', cargo: true, run: ioForm('group'), ends: 'ok full wipe: 200 seeds' },
   { id: 'world-io-one', set: 'full', cargo: true, run: ioForm('one'), ends: 'ok full wipe: 200 seeds' },
   { id: 'world-directory-group', set: 'full', cargo: true, run: green('directory', 'group'), ends: 'ok sweep' },
