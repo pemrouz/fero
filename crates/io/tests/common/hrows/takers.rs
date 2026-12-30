@@ -21,6 +21,7 @@ pub const TAKER_ROWS: &[(&str, Row)] = &[
     ("a_folder_deleted_under_a_waiting_take_is_made_again", a_folder_deleted_under_a_waiting_take_is_made_again),
     ("a_hold_half_made_is_never_judged_free", a_hold_half_made_is_never_judged_free),
     ("starts_at_one_moment_on_an_empty_root_all_open_it", starts_at_one_moment_on_an_empty_root_all_open_it),
+    ("a_condemned_start_s_mark_refuses_its_tables_alone", a_condemned_start_s_mark_refuses_its_tables_alone),
 ];
 
 /// A take of `TABLE` by a start of its own, on its own thread: the holders
@@ -199,4 +200,35 @@ fn starts_at_one_moment_on_an_empty_root_all_open_it() -> Result<(), String> {
         check!(!got.iter().any(other), "round {round}: a start failed: {got:?}");
     }
     Ok(())
+}
+
+/// `journal.12`, DISK 2.3 step 3: a mark says that a flush of its own start
+/// failed. A take that finds one refuses that table, and marks nothing: the
+/// opener's other table is read by the next start.
+fn a_condemned_start_s_mark_refuses_its_tables_alone() -> Result<(), String> {
+    let world = World::new();
+    let (root, _) = a_dead_holder(&world, 41, 10)?;
+    let r = root.path();
+    let mark = format!("{}-condemned", hold_word(r, TABLE, 0, 1)?);
+    let log = r.join("data").join("#log");
+    fs::write(log.join(&mark), b"").map_err(|e| e.to_string())?;
+    let b = start(r, &FaultDisk::new(who(42), &world), 42)?;
+    let nb = open(&b.s, OTHER);
+    check!(turn(&[&b], 10_000, || b.holds(nb)), "the other table is never held");
+    let w = Writer::new(&b.host, OTHER, 0xb2, 0);
+    check!(turn(&[&b], 10_000, || w.count() >= 10), "the other table answers {} of 10 writes", w.count());
+    let answered = w.end();
+    let _ = open(&b.s, TABLE);
+    check!(turn(&[&b], 10_000, || !b.stopped().is_empty()), "a table whose holder is condemned is taken");
+    b.die(&world);
+    let marks: Vec<String> = fs::read_dir(&log)
+        .map_err(|e| e.to_string())?
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.ends_with("-condemned"))
+        .collect();
+    check!(marks == [mark], "the marks are {marks:?}");
+    let c = start(r, &FaultDisk::new(who(43), &world), 43)?;
+    let nc = open(&c.s, OTHER);
+    check!(turn(&[&c], 10_000, || c.holds(nc)), "the other table is never held again: {:?}", c.stopped());
+    kept(r, OTHER, &[(0xb2, answered)])
 }

@@ -138,3 +138,8 @@ fn a_hold_half_made_is_never_judged_free() {
 fn starts_at_one_moment_on_an_empty_root_all_open_it() {
     row("starts_at_one_moment_on_an_empty_root_all_open_it");
 }
+
+#[test]
+fn a_condemned_start_s_mark_refuses_its_tables_alone() {
+    row("a_condemned_start_s_mark_refuses_its_tables_alone");
+}

@@ -203,9 +203,9 @@ impl Takes {
         Ok(found(self.disk.file_id_of(&self.log().join(format!("{}-condemned", word_name(w)))))?.is_some())
     }
 
-    /// `journal.12` in a take: this start's `<word>-condemned` made and
-    /// flushed, so a later take of a table it held or was taking refuses
-    /// too, as the next start refused a condemned dir; the refusal.
+    /// `journal.12` in a take whose own flush failed: this start's
+    /// `<word>-condemned` made and flushed, so a later take of a table it
+    /// held or was taking refuses too; the refusal.
     fn condemn(&self, why: &str) -> Error {
         let log = self.log();
         // One there already says the same.
@@ -213,6 +213,16 @@ impl Takes {
             let _ = self.disk.sync_all(&h).and_then(|()| self.disk.sync_dir(&log));
         }
         Refused::dir_condemned(format!("{why}; the dir {} is condemned", self.root.display())).into()
+    }
+
+    /// Refuses a table that stands on start `w`, once that one is marked
+    /// condemned: the mark is its own, so this start makes none (DISK 2.3).
+    fn sound(&self, w: u64) -> Result<(), Error> {
+        if w == self.word || !self.is_condemned(w)? {
+            return Ok(());
+        }
+        let why = format!("a flush failed in the server start {}, whose log the table stands on", word_name(w));
+        Err(Refused::dir_condemned(format!("{why}, in the dir {}", self.root.display())).into())
     }
 
     /// Group `g`'s folder of `table`.
@@ -390,10 +400,7 @@ impl Takes {
             Some((w, upto)) => {
                 // A taker condemned before it wrote a `start`: a flush of a
                 // file it read failed.
-                if w != self.word && self.is_condemned(w)? {
-                    let why = format!("a flush failed in the server start {} that held it", word_name(w));
-                    return Err(self.condemn(&why));
-                }
+                self.sound(w)?;
                 if upto.is_some() || w == self.word {
                     return Ok(Judged::Gone);
                 }
@@ -463,11 +470,7 @@ impl Takes {
             };
             let mut rows = Vec::new();
             let mut named = Vec::new();
-            if self.is_condemned(s.word)? {
-                let why =
-                    format!("a flush failed in the server start {} whose lines the table stands on", word_name(s.word));
-                return Err(self.condemn(&why).into());
-            }
+            self.sound(s.word)?;
             for r in &ranges_of(s, let_go_of(&*self.disk, &folder, s.hold)?) {
                 let (got, last) = reads.read((&*self.disk, &self.log(), self.member), r, id, g)?;
                 // A range that holds none of the group's rows is not named
