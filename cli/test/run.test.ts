@@ -45,12 +45,13 @@ test('three servers: rows from other terminals, a server killed, new code, and a
   process.kill(leader.pid, 'SIGKILL')
   await until('the end is seen', () => r.saw('ended') === 1)
   assert.equal((await p.fero('set', 'orders', 'o-2', '{"item":"milk"}')).code, 0)
-  await until('up again', () => r.saw('up') === 4)
+  // A server is up a moment before its own code goes on, and prints.
+  await until('up again', () => r.saw('up') === 4 && r.saw('printed') === 4)
 
   // New code: each server again, one at a time, with the rows kept.
   const at = r.out.length
   p.write('word.ts', 'export const word = \'bye\'\n')
-  await until('the roll', () => r.saw('up', at) === 3)
+  await until('the roll', () => r.saw('up', at) === 3 && r.saw('printed', at) === 3)
   const said = r.events().slice(at)
   assert.deepEqual(said.filter((e) => e['event'] !== 'printed').map((e) => [e['event'], e['server'] ?? e['files']]), [['change', 'word.ts'], ['up', 1], ['up', 2], ['up', 3]])
   assert.deepEqual(said.filter((e) => e['event'] === 'printed').map((e) => e['line']), ['bye v1', 'bye v1', 'bye v1'])
