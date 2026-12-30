@@ -700,6 +700,20 @@ test('C4: a count back before its second SNAP goes again with now\'s place in fi
   assert.deepEqual([d.sub.log?.start, d.sub.cursor], [{ kind: 'version', version: { epoch: 0, seq: 5 } }, []])
 })
 
+test('C4: a reader from \'earliest\' has no cursor before its second SNAP names its start: the log\'s start would end expired where a cut was made before it opened (LOG.md pick 2)', async () => {
+  const { s, data } = await start()
+  const { r } = reader(data[K], { from: 'earliest' })
+  await settle()
+  throwsCode(() => r.cursor, 'not-ready')
+  const a = lastLog(s)
+  snapOn(s, a, [at(slot(K), 20)])
+  await go(s)
+  throwsCode(() => r.cursor, 'not-ready')
+  snapOn(s, a, [at(slot(K), 4)])
+  await go(s)
+  assert.equal(r.cursor, cursorOf(s, [at(slot(K), 4)]))
+})
+
 test('C4: a reader from \'earliest\' takes its second SNAP\'s place, where a cut left it, as its cursor; a retry before its first entry sends that place, not the log\'s start (LOG.md picks 2, 6)', async () => {
   const { s, data } = await start()
   const { r } = reader(data[K], { from: 'earliest' })
