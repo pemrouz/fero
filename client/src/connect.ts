@@ -366,14 +366,10 @@ const merged = (rows: Map<string, Span>): readonly Entry[] => {
   const out: Entry[] = []
   for (const { prev: first, last: e } of rows.values()) {
     const prev = rule('connect.4', on, false) ? first : e.prev
-    // A row changed once, or back to its first prev, keeps its last entry: a new one would say the same.
-    if (Object.is(prev, e.prev)) {
-      out.push(e)
-      continue
-    }
     if (prev === undefined && e.row === undefined) continue
     const type = prev === undefined ? 'add' : e.row === undefined ? 'remove' : 'update'
-    out.push(Object.freeze({ type, key: e.key, partition: e.partition, row: e.row, prev, version: e.version }))
+    // A row changed once, or back to its first prev, keeps its last entry: a new one would say the same.
+    out.push(Object.is(prev, e.prev) ? e : Object.freeze({ type, key: e.key, partition: e.partition, row: e.row, prev, version: e.version }))
   }
   return Object.freeze(out)
 }
@@ -427,9 +423,8 @@ class Loop implements AsyncIterableIterator<readonly [unknown, Turn], undefined>
   readonly #fire = (): void => {
     this.#due = false
     const w = this.#wait
-    if (w === null) return
-    const t = this.#turn()
-    if (t === null) return
+    const t = w === null ? null : this.#turn()
+    if (w === null || t === null) return
     this.#wait = null
     w.ok({ done: false, value: t })
   }

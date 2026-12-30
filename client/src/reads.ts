@@ -432,10 +432,9 @@ export class Reads {
 
   /** The resource ended: its links end by the app's `close()`, and its reads in flight are refused. */
   end(): void {
-    for (const p of [...this.#parts.values()]) for (const l of [...p.links]) l.end('close')
-    if (this.#whole !== null) for (const l of [...this.#whole.links]) l.end('close')
-    for (const p of [...this.#parts.values()]) if (this.#unlinger(p)) this.#endSel(p)
-    if (this.#unlinger(this.#whole)) this.#endSel(this.#whole)
+    // Each link ends, and then each selection that lingers, as its link's end left it.
+    for (const sel of [...this.#parts.values(), this.#whole]) for (const l of [...sel?.links ?? []]) l.end('close')
+    for (const sel of [...this.#parts.values(), this.#whole]) if (this.#unlinger(sel)) this.#endSel(sel)
     for (const [read, s] of [...this.#onetime]) {
       this.#subs.close(s, 'ended', true)
       this.#onetime.delete(read)
