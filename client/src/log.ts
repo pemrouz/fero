@@ -116,7 +116,7 @@ const planOf = (res: Resource, rows: string[], path: string[], from: Parsed | Fe
   if (from instanceof FeroError) return from
   if (to instanceof FeroError) return to
   for (const p of [from, to]) {
-    const other = p === null ? null : cursorOfOther(p, res.id, res.name)
+    const other = p === null ? null : cursorOfOther(p, res)
     if (other !== null) return other
     if (p?.kind === 'cursor' && rows.length === 1 && !p.cursor.slots.some((x) => x.slot === slotOfText(rows[0] as string))) {
       return refused('bad-cursor', res.name, { detail: 'a cursor that names no place of the row', hint: 'Pass a cursor this lens gave: it names no place of this row.' })

@@ -209,6 +209,9 @@ test('C1: a position that names nothing, or names more than the lens, is refused
   throwsCode(() => data[K].changes({ to: 'earliest' }), 'bad-position', /End at/)
   throwsCode(() => data[K].changes({ from: cursorText(new Uint8Array(16).fill(3), 1, [at(slot(K), 1)]) }), 'bad-cursor', /this resource/)
   throwsCode(() => data[K].changes({ from: cursorOf(s, [at(slot(J), 1)]) }), 'bad-cursor', /this lens/)
+  // The open learned incarnation 1 (script.ts): a cursor of 2 is from before a restore (C9).
+  throwsCode(() => data[K].changes({ from: cursorText(s.idOf('orders'), 2, [at(slot(K), 1)]) }), 'bad-cursor', /at the restore/)
+  throwsCode(() => data[K].changes({ to: cursorText(s.idOf('orders'), 0, [at(slot(K), 1)]) }), 'bad-cursor', /at the restore/)
   throwsCode(() => data[K].changes({ from: 'x'.repeat(30) }), 'bad-cursor')
   throwsCode(() => data[K].changes({ after: 1 }), 'bad-arg', /from, to, credit, signal and until/)
   throwsCode(() => data[K].changes(5), 'bad-arg')

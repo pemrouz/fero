@@ -8,7 +8,7 @@ Step A7 of the full API (slice 4), on a page of its own because [SURFACE.md](SUR
 - a link on a field skips a value that is `Object.is` the last (`state-rule.2`);
 - a `get` whose first argument is not options (`get.5`), and a `connect` whose callback is not a function (`connect.6`), are refused `bad-arg`;
 - `String(lens)` gives the path, the same text for the same path (`lens.5`);
-- a cursor's text of another resource is `bad-cursor` (`positions.ts`, under `subscribe.35`'s marker);
+- a cursor's text of another resource, or of another incarnation of it than the open learned, is `bad-cursor` (`positions.ts`, under `subscribe.35`'s marker; pick 21);
 - a server's own main thread asks a fresh point (call 9, server DESIGN 2.13);
 - a one-time read follows `END moved` to its `where`, and `retry` and a lost link to another member (`reads.ts`);
 - `at(...keys)` (`lens.4`), and a step into an array by a name refused `bad-path` where it is read (`lens.6`), by `get()` and by a link, whose `ready` and `closed` reject (pick 23 but the loop's turn).

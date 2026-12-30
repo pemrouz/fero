@@ -284,12 +284,20 @@ const cursorPos = (t: string, resource: string, what: string): Pos | FeroError =
   return refused('bad-cursor', resource, { detail: `${what}: a text that is no cursor's`, hint: 'Pass a cursor as fero gave it, its text, whole.' })
 }
 
-/** `bad-cursor` for a cursor of another resource than the one of id `id` (`subscribe.35`), else null. */
-export const cursorOfOther = (p: Pos, id: Uint8Array, resource: string): FeroError | null => {
+/** What a cursor is checked against: the resource's id and the incarnation its open learned (`opens.ts`). */
+export interface CursorHome { readonly id: Uint8Array, readonly incarnation: number, readonly name: string }
+
+/**
+ * `bad-cursor` for a cursor of another resource than `res`, or of another incarnation of it
+ * (`subscribe.35`), else null. An incarnation rises at a restore or a recovery, whose log starts
+ * again: a cursor from before names no place in it.
+ */
+export const cursorOfOther = (p: Pos, res: CursorHome): FeroError | null => {
   if (p.kind !== 'cursor' || !rule('subscribe.35', () => true, false)) return null
   const r = p.cursor.resource
-  return r.length === id.length && r.every((x, i) => x === id[i]) ? null
-    : refused('bad-cursor', resource, { detail: 'a cursor of another resource', hint: 'Pass a cursor this resource gave.' })
+  if (r.length !== res.id.length || !r.every((x, i) => x === res.id[i])) return refused('bad-cursor', res.name, { detail: 'a cursor of another resource', hint: 'Pass a cursor this resource gave.' })
+  return p.cursor.incarnation === res.incarnation ? null
+    : refused('bad-cursor', res.name, { detail: 'a cursor from before a restore of the resource', hint: 'Read again from \'earliest\' or \'latest\': the log started again at the restore, so a cursor from before names no place in it.' })
 }
 
 /**
