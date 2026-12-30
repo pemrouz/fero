@@ -37,8 +37,8 @@ export interface LinkSource {
   ready(): boolean
   /** The value at `path` below the selection's row, or of the whole, now: `link`'s own view. */
   value(path: readonly Step[], link: LiveLink): unknown
-  /** The selection's place as text. */
-  cursor(): string
+  /** The selection's place now, made into text when called (`connect.9`). */
+  cursor(): () => string
   /** A link's first commit: the rows the selection holds, as adds. */
   first(): Commit
   /** The link ends: the selection's count drops. */
@@ -147,6 +147,8 @@ export class LiveLink {
   /** Its signal's and its until's listeners, dropped at its end, whichever end it is (`link-ends.2`). */
   #unlisten: (() => void) | null = null
   #loop: Loop | null = null
+  /** Its place at its end, where its picture had come: its cursor from then on, as its selection moves on. */
+  #endAt: (() => string) | null = null
 
   constructor(source: LinkSource, path: readonly Step[], fn: Callback | null) {
     this.#source = source
@@ -266,8 +268,8 @@ export class LiveLink {
   }
 
   readCursor(): string {
-    if (!this.#source.ready()) throw this.#notReady('cursor')
-    return this.#source.cursor()
+    if (this.#endAt === null && (this.#ended || !this.#source.ready())) throw this.#notReady('cursor')
+    return (this.#endAt ?? this.#source.cursor())()
   }
 
   #notReady(what: string): FeroError {
@@ -297,6 +299,7 @@ export class LiveLink {
     this.#ended = true
     this.first = 'ended'
     this.#unlisten?.()
+    if (this.#source.ready()) this.#endAt = this.#source.cursor()
     this.#source.drop(this)
     if (this.#closed !== null) this.#settle(this.#closed)
     this.#loop?.ended(this.#why)

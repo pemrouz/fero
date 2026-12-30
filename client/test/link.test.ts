@@ -501,6 +501,29 @@ test('C4 after a link\'s end its value throws ended, on a row, a field and the r
   ended(() => turned[K], 'a loop\'s view after break')
 })
 
+test('C4 an ended link\'s cursor is where it ended, while its selection lingers and once a link takes it back (share.2; connect.9)', async () => {
+  for (const on of ['row', 'root'] as const) {
+    const s = new Script()
+    const f: Any = await opened(s, 'orders', { hosts: ['a', 'b', 'c'], linger: { ms: 500 } } as Any)
+    s.put({ [K]: { n: 1 } })
+    const lens = (): Any => (on === 'row' ? f.data[K] : f.data)
+    const h = lens().connect()
+    await h.ready
+    const cursor = h.cursor
+    h.disconnect()
+    s.put({ [K]: { n: 2 } })
+    await go(s)
+    assert.equal(h.cursor, cursor, `${on}: lingering, its selection moved on`)
+    const again = lens().connect()
+    await again.ready
+    s.put({ [K]: { n: 3 } })
+    await go(s)
+    assert.notEqual(again.cursor, cursor, `${on}: the link taken back is at its selection's place`)
+    assert.equal(h.cursor, cursor, `${on}: taken back, its selection moved on again`)
+    again.disconnect()
+  }
+})
+
 test('C4 link-ends.7 bites switched off: a value, and a view taken before, read the store after the end', async () => {
   try {
     switchOff('link-ends.7')

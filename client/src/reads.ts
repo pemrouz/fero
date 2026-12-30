@@ -256,7 +256,7 @@ export class Reads {
       key: sel.kind === 'whole' ? [] : [sel.key],
       ready: () => sel.ready,
       value: (path, link) => (sel.kind === 'whole' ? (link.view ??= new View(store)).proxy : valueHere(store, sel.key, path)),
-      cursor: () => this.#cursorNow(sel)(),
+      cursor: () => this.#cursorNow(sel),
       // A first commit's c.version: the row's at the picture, taken from the version column now.
       first: () => commit(tally, true, adds(store, sel.kind === 'whole' ? store.keys() : [sel.key]), undefined,
         sel.kind === 'part' ? storedAt(store, sel.key) : undefined, this.#cursorNow(sel), null, this.name),
