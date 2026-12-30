@@ -13,6 +13,7 @@ use ::io::boot::{self, Booted, Error as BootError, Refusal};
 use ::io::dir::Opened;
 use ::io::journal::{Buffer, Dials, Journal, Mark, Said, Start, Stop};
 use kernel::{Row, RowBody};
+use wire::rows::Conf;
 use wire::tape::Group;
 
 use super::fault::{FaultDisk, World};
@@ -233,6 +234,15 @@ impl Rows {
         let index = e.1;
         e.1 += 1;
         Row { chain, group: g, body: RowBody::Entry { index, term: 2, batch: Vec::new() } }
+    }
+
+    /// A member change's entry of group `g`, the joint config's leave.
+    pub fn member(&mut self, g: Group) -> Row {
+        let mut row = self.empty(g);
+        if let RowBody::Entry { index, term, .. } = row.body {
+            row.body = RowBody::Member { index, term, change: Conf::Leave };
+        }
+        row
     }
 
     /// A hard state of group `g`.

@@ -36,6 +36,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
+use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::sync::Arc;
@@ -85,6 +86,10 @@ struct Seg {
 /// `u64::MAX` when a cut is there, since a cut drops every entry from its
 /// index on.
 type Spans = BTreeMap<([u8; 16], u16), (u64, u64)>;
+
+/// An entry as a read of the log keeps it by its index: its term, its row's
+/// chain number and its batch.
+type Kept = (u64, u64, Vec<u8>);
 
 /// A group as the index keys it.
 const fn key_of(g: Group) -> ([u8; 16], u16) {
@@ -354,7 +359,7 @@ impl JournalReader {
         }
         // Each index's term, row and batch, the last row's; and the lowest
         // index a newer segment cut, from which an older one's rows are gone.
-        let mut kept: BTreeMap<u64, (u64, u64, Vec<u8>)> = BTreeMap::new();
+        let mut kept: BTreeMap<u64, Kept> = BTreeMap::new();
         let mut gone = u64::MAX;
         for seg in self.segments(mark)?.into_iter().rev() {
             if let Some(spans) = self.index.get(&(seg.folder, seg.name.clone())) {
@@ -366,19 +371,11 @@ impl JournalReader {
             let mut own = BTreeMap::new();
             let mut cut = gone;
             for row in self.read_seg(&seg, mark)?.into_iter().filter(|r| r.group == b.group) {
-                match row.body {
-                    RowBody::Entry { index, term, batch } if (b.first..=b.last).contains(&index) => {
-                        own.insert(index, (term, row.chain, batch));
-                    }
-                    // A member change's entry reads back with no bytes (spec/HEAL.md 2.4).
-                    RowBody::Member { index, term, .. } if (b.first..=b.last).contains(&index) => {
-                        own.insert(index, (term, row.chain, Vec::new()));
-                    }
-                    RowBody::Cut { from } => {
-                        own.split_off(&from);
-                        cut = cut.min(from);
-                    }
-                    _ => {}
+                if let RowBody::Cut { from } = row.body {
+                    own.split_off(&from);
+                    cut = cut.min(from);
+                } else {
+                    own.extend(entry(row, b.first..=b.last));
                 }
             }
             for (i, e) in own.into_iter().filter(|(i, _)| *i < gone) {
@@ -431,11 +428,8 @@ impl JournalReader {
             }
             for row in self.read_seg(&seg, mark)?.into_iter().filter(|r| r.group == b.group) {
                 match row.body {
-                    RowBody::Entry { index, term, batch } if (b.first..=end).contains(&index) => {
-                        kept.insert(index, (term, row.chain, batch));
-                    }
                     RowBody::Cut { from } => drop(kept.split_off(&from)),
-                    _ => {}
+                    _ => kept.extend(entry(row, b.first..=end)),
                 }
             }
             end = bottom(&kept, end);
@@ -859,7 +853,7 @@ pub fn answer_all(reader: &mut JournalReader, asks: Vec<ReadAsk>) -> Vec<ReadAns
 /// Where `b`'s top part starts in `kept`: down from its last with no index
 /// missing, to its first or to where one more entry would pass
 /// [`BACK_MOST`]. None while `kept` cannot say.
-fn top(kept: &BTreeMap<u64, (u64, u64, Vec<u8>)>, b: &Back) -> Option<u64> {
+fn top(kept: &BTreeMap<u64, Kept>, b: &Back) -> Option<u64> {
     let mut bytes = 0;
     for i in (b.first..=b.last).rev() {
         bytes += wire::num::len64(&kept.get(&i)?.2);
@@ -873,7 +867,7 @@ fn top(kept: &BTreeMap<u64, (u64, u64, Vec<u8>)>, b: &Back) -> Option<u64> {
 /// Where a feed's piece in `kept` ends: up from its first with no index
 /// missing, at the last entry before one more would pass [`BACK_MOST`];
 /// `end` while `kept` cannot say.
-fn bottom(kept: &BTreeMap<u64, (u64, u64, Vec<u8>)>, end: u64) -> u64 {
+fn bottom(kept: &BTreeMap<u64, Kept>, end: u64) -> u64 {
     let (mut bytes, mut next) = (0, None);
     for (&i, e) in kept {
         if next.is_some_and(|n| n != i) {
@@ -886,6 +880,18 @@ fn bottom(kept: &BTreeMap<u64, (u64, u64, Vec<u8>)>, end: u64) -> u64 {
         next = Some(i + 1);
     }
     end
+}
+
+/// The entry a row holds, by its index, when that is in `of`. A member
+/// change's has no bytes (spec/HEAL.md 2.4) and takes its index as any other
+/// does: a read that left it out would never go past it.
+fn entry(row: Row, of: RangeInclusive<u64>) -> Option<(u64, Kept)> {
+    let (index, term, batch) = match row.body {
+        RowBody::Entry { index, term, batch } => (index, term, batch),
+        RowBody::Member { index, term, .. } => (index, term, Vec::new()),
+        RowBody::Hard { .. } | RowBody::Cut { .. } => return None,
+    };
+    of.contains(&index).then_some((index, (term, row.chain, batch)))
 }
 
 /// The rows of one segment's bytes from chain `from` to `to`, appended.
