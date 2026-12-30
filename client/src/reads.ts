@@ -481,7 +481,7 @@ export class Reads {
       }
       if (this.#parts.get(sel.key) === sel) this.#parts.delete(sel.key)
     }
-    this.#prune()
+    this.#prune(sel)
     this.#told()
   }
 
@@ -511,13 +511,15 @@ export class Reads {
     this.#kept.put(key, { rows: keys.map((k) => ({ key: k, version: store.version(k) as number, value: store.row(k) })), at, bytes }, most)
   }
 
-  /** Removes, as one change, the rows no selection holds (2.9): a whole holds a group's rows once its picture is in. */
-  #prune(): void {
+  /** As `sel` ends, removes as one change the rows of it no selection holds (2.9): a whole holds a group's rows once its picture is in. */
+  #prune(sel: Whole | Part): void {
     const { routes } = this.res
     if (routes === null) return
     const w = this.#whole
     const holds = (g: number): boolean => w !== null && !w.done && w.has.has(g)
-    const gone = this.#store.keys().filter((k) => !this.#parts.has(k) && !holds(routes.groupOf(slotOfText(k))))
+    // A partition's end looks at its own row alone, however many the store holds.
+    const had = sel.kind === 'whole' ? this.#store.keys() : this.#store.row(sel.key) === undefined ? [] : [sel.key]
+    const gone = had.filter((k) => !this.#parts.has(k) && !holds(routes.groupOf(slotOfText(k))))
     if (gone.length > 0) foldIn(this.#folder, pictureWrite(gone, []))
   }
 
