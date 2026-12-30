@@ -346,6 +346,8 @@ class Turn {
 
 type Next = IteratorResult<readonly [unknown, Turn], undefined>
 const DONE: Next = Object.freeze({ done: true, value: undefined })
+/** A promise kept resolved: a turn's microtask is a reaction on it, which in Node costs less than `queueMicrotask`. */
+const NOW = Promise.resolve()
 
 /** A row's changes since the last turn, past one commit: its first `prev` and its last entry. */
 interface Span { readonly prev: unknown, last: Entry }
@@ -417,7 +419,7 @@ class Loop implements AsyncIterableIterator<readonly [unknown, Turn], undefined>
     if (this.#rows !== null) for (const e of c.diff) merge(this.#rows, e)
     if (this.#wait !== null && !this.#due) {
       this.#due = true
-      queueMicrotask(this.#fire)
+      void NOW.then(this.#fire)
     }
   }
 
