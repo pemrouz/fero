@@ -3,7 +3,7 @@
 //! (SHAPES 6.12), each ask done whole and flushed before it is answered.
 //!
 //! - [`Store::write`]: a resource id file, sealed: a part file of this
-//!   start, `<word>-part-<n>` in `data/log/`, flushed, renamed onto
+//!   start, `<word>-part-<n>` in `data/#log/`, flushed, renamed onto
 //!   `<word>-resource-<name hash>`, and the folder flushed. A candidate (state 1) and a kept id (state 2) are
 //!   written alike, so a kept id replaces a candidate by a rename, never a
 //!   write in place.

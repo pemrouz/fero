@@ -47,6 +47,21 @@ fn a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table() {
     row("a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table");
 }
 
+#[test]
+fn a_folder_two_names_share_is_refused_config_naming_both() {
+    row("a_folder_two_names_share_is_refused_config_naming_both");
+}
+
+#[test]
+fn a_name_has_its_folder_and_two_names_never_share_one() {
+    row("a_name_has_its_folder_and_two_names_never_share_one");
+}
+
+#[test]
+fn a_long_name_keeps_its_first_180_bytes_and_its_hash() {
+    row("a_long_name_keeps_its_first_180_bytes_and_its_hash");
+}
+
 /// Timed, so not in the quick set: `cargo test -p io --release --test
 /// takes -- --ignored --nocapture` under the perf lock.
 #[test]

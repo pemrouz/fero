@@ -3,9 +3,11 @@
 //! and a root read with no server (2.11).
 //!
 //! `data/` is made once, its id with it: 16 random bytes put in place by a
-//! side file hard-linked onto `data/id`, so two starts that make it at once
-//! agree on one (`disk-incarnation.2`, 2.9). A root on a network or synced
-//! file system is refused before anything in it is made or read (2.12).
+//! side file hard-linked onto `data/#id`, so two starts that make it at once
+//! agree on one (`disk-incarnation.2`, 2.9). fero's own entries there begin
+//! with `#`, and a table's folder is its name written safely
+//! ([`folder_name`]). A root on a network or synced file system is refused
+//! before anything in it is made or read (2.12).
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -21,7 +23,13 @@ use crate::Refused;
 /// The folder of a root's copies and its log.
 pub const DATA: &str = "data";
 /// The folder under `data/` of every server start's record and files.
-pub const LOG: &str = "log";
+pub const LOG: &str = "#log";
+/// The root's id under `data/`.
+pub const ID: &str = "#id";
+/// A written name past this many bytes is cut (DISK 2.1).
+const LONG: usize = 200;
+/// Where a long name is cut, at most.
+const KEEP: usize = 180;
 /// The folder of each start's recording, safe to delete.
 pub const RUNS: &str = "runs";
 
@@ -31,7 +39,7 @@ pub fn word_name(word: u64) -> String {
     format!("{word:016x}")
 }
 
-/// The word a name of `data/log/` begins with, if it begins with one: 16
+/// The word a name of `data/#log/` begins with, if it begins with one: 16
 /// lowercase hex digits, alone or before a `-`.
 #[must_use]
 pub fn word_of(name: &str) -> Option<u64> {
@@ -40,7 +48,41 @@ pub fn word_of(name: &str) -> Option<u64> {
     (rest.is_empty() || rest.starts_with('-')).then(|| u64::from_str_radix(w, 16).ok()).flatten()
 }
 
-/// The server starts whose records `log/<word>` are among `names` and
+/// Whether `name` is one of fero's own entries in `data/`, which no table
+/// is ever named (DISK 2.1): a server refuses either from a link.
+#[must_use]
+pub fn own(name: &str) -> bool {
+    name == ID || name == LOG
+}
+
+/// A table's folder under `data/` (DISK 2.1): its name with `/`, `\`, `:`,
+/// `%`, every byte below 0x20 and a leading `.` written `%` and two hex
+/// digits; past 200 bytes so written, the first 180 (cut before a letter or
+/// an escape, never inside one) and then `%~` and the 16 hex digits of the
+/// name's hash. Any name an app may open has one, and two names never share
+/// one; letters past ASCII stay as they are.
+#[must_use]
+pub fn folder_name(table: &str) -> String {
+    let mut out = String::with_capacity(table.len());
+    let mut cuts = Vec::new();
+    for (k, c) in table.char_indices() {
+        cuts.push(out.len());
+        match c {
+            '/' | '\\' | ':' | '%' | '\0'..='\x1f' => out.push_str(&format!("%{:02x}", u32::from(c))),
+            '.' if k == 0 => out.push_str("%2e"),
+            c => out.push(c),
+        }
+    }
+    if out.len() <= LONG {
+        return out;
+    }
+    let at = cuts.into_iter().rev().find(|&c| c <= KEEP).unwrap_or(0);
+    out.truncate(at);
+    out.push_str(&format!("%~{:016x}", wire::slot::fnv1a64(table.as_bytes())));
+    out
+}
+
+/// The server starts whose records `#log/<word>` are among `names` and
 /// read whole (2.2), each its word and record.
 ///
 /// # Errors
@@ -92,8 +134,8 @@ pub fn refuse_shared(disk: &dyn Disk, root: &Path) -> Result<(), Refused> {
     }
 }
 
-/// Makes `data/` and `data/log/` where they are not there, each flushed
-/// into its parent (`journal.11`). Gives `data/log/`.
+/// Makes `data/` and `data/#log/` where they are not there, each flushed
+/// into its parent (`journal.11`). Gives `data/#log/`.
 ///
 /// # Errors
 /// The disk's error.
@@ -110,9 +152,9 @@ pub fn make(disk: &dyn Disk, root: &Path) -> io::Result<PathBuf> {
     Ok(log)
 }
 
-/// The root's id (`disk-incarnation.2`): `data/id` as it is, or, with none
+/// The root's id (`disk-incarnation.2`): `data/#id` as it is, or, with none
 /// yet, 16 random bytes written to a side file named by `word`, flushed,
-/// hard-linked onto `data/id` and `data/` flushed. A link that finds the
+/// hard-linked onto `data/#id` and `data/` flushed. A link that finds the
 /// name taken reads the one another start made first.
 ///
 /// # Errors
@@ -120,12 +162,12 @@ pub fn make(disk: &dyn Disk, root: &Path) -> io::Result<PathBuf> {
 /// error as `config`.
 pub fn id(disk: &dyn Disk, root: &Path, word: u64) -> Result<[u8; 16], Refused> {
     let data = root.join(DATA);
-    let path = data.join("id");
+    let path = data.join(ID);
     if let Some(bytes) = found(disk.read_small(&path))? {
         return id_of(&path, &bytes);
     }
     let made = clock::random16()?;
-    let side = data.join(format!("id-{}", word_name(word)));
+    let side = data.join(format!("{ID}-{}", word_name(word)));
     let h = disk.create_new(&side)?;
     disk.write_all_at(&h, 0, &made)?;
     disk.sync_all(&h)?;

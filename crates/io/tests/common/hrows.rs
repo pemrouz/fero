@@ -118,9 +118,9 @@ fn let_go(root: &Path, table: &str, g: u16, n: u64) -> bool {
     text.lines().nth(1).is_some_and(|l| l.starts_with("let-go ") && l.contains(" upto="))
 }
 
-/// The server starts' records in `data/log/`: each name that is a bare word.
+/// The server starts' records in `data/#log/`: each name that is a bare word.
 fn records(root: &Path) -> Vec<String> {
-    let mut out: Vec<String> = fs::read_dir(root.join("data").join("log"))
+    let mut out: Vec<String> = fs::read_dir(root.join("data").join("#log"))
         .into_iter()
         .flatten()
         .flatten()
@@ -133,7 +133,7 @@ fn records(root: &Path) -> Vec<String> {
 
 /// The log segments of `word`: `<word>-<chain>`.
 fn segments(root: &Path, word: &str) -> Vec<PathBuf> {
-    let log = root.join("data").join("log");
+    let log = root.join("data").join("#log");
     let mut out: Vec<PathBuf> = fs::read_dir(&log)
         .into_iter()
         .flatten()
@@ -470,7 +470,7 @@ fn each_call(power: bool) -> Result<(), String> {
             "the take stopped at call {k}: the next server never holds the table"
         );
         let word = records(root.path()).into_iter().find(|w| !before.contains(w));
-        check!(word.is_some(), "the take stopped at call {k}: the next server wrote no record in data/log");
+        check!(word.is_some(), "the take stopped at call {k}: the next server wrote no record in data/#log");
         check!(c.stop(), "the take stopped at call {k}: the next server's stop is not clean");
         for g in 0..2 {
             let t = top(root.path(), TABLE, g).unwrap_or(0);
@@ -678,7 +678,7 @@ fn rm_rf(tables_first: bool) -> Result<(), String> {
     let (wa, wb) = (Writer::new(&a.host, TABLE, FIRST, 0), Writer::new(&b.host, OTHER, 0xb1, 0));
     check!(turn(&[&a, &b], 10_000, || wa.count() >= 5 && wb.count() >= 5), "the two servers answer writes");
     let _ = open(&b.s, TABLE);
-    // "log" sorts before "orders" and "stock": in order, the log goes first.
+    // "#log" sorts before "orders" and "stock": in order, the log goes first.
     let mut files = Vec::new();
     walk_down(&r.join("data"), tables_first, &mut files);
     for f in files.iter().chain(std::iter::once(&r.join("data"))) {

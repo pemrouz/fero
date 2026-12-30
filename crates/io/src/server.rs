@@ -823,7 +823,7 @@ impl Server {
         &self.tape_counts
     }
 
-    /// The folder of this start's files, `data/log/`.
+    /// The folder of this start's files, `data/#log/`.
     #[must_use]
     pub fn folder(&self) -> &Path {
         &self.folder

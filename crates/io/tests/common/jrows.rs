@@ -894,7 +894,7 @@ fn zombie_rows_change_no_size_and_no_read() -> Result<(), String> {
 
 /// `.4`, spec/DISK.md 2.1: a hung start that wakes may also name a new
 /// segment of its own, past where the next start's rows begin, beside the
-/// rows it adds to the one it had. Every name stays in `data/log/`, so the
+/// rows it adds to the one it had. Every name stays in `data/#log/`, so the
 /// third life sees both; it ends the hung start at the second's first chain
 /// number and passes over that start's later segment, so no row of it is
 /// read twice.
@@ -985,7 +985,7 @@ fn a_file_of_another_version_is_refused() -> Result<(), String> {
         let (_d, o) = m.life()?;
         let refusal = refused(&o)?;
         check!(
-            matches!(&refusal, Refusal::Version(p) if p.ends_with(&format!("data/log/{file}"))),
+            matches!(&refusal, Refusal::Version(p) if p.ends_with(&format!("data/#log/{file}"))),
             "version {version}: {refusal:?}"
         );
     }
@@ -1019,7 +1019,7 @@ fn a_condemned_dir_or_another_dir_s_file_is_refused() -> Result<(), String> {
     Ok(())
 }
 
-/// Whether a name of `data/log/` is a segment's: `<word>-<chain>`.
+/// Whether a name of `data/#log/` is a segment's: `<word>-<chain>`.
 fn is_seg(name: &str) -> bool {
     name.get(16..)
         .and_then(|r| r.strip_prefix('-'))

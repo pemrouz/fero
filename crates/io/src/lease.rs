@@ -1,12 +1,12 @@
 //! The dir's lock and its lease: `dir-lease.1` and `.3` to `.13`
 //! (spec/SHELL.md 2.4). The lock keeps one server on a root until a
 //! group's hold does (spec/DISK.md 2.3), and its epoch orders the server
-//! starts' files in `data/log/` for boot.
+//! starts' files in `data/#log/` for boot.
 //!
 //! **The record.** One line of text, written whole to a side file and
 //! hard-linked onto `lock` (`.1`):
 //! `fero-lock 1 pid=.. start=.. boot=.. ns=.. host=.. epoch=.. made=..`.
-//! A server start's own record, `data/log/<word>` (DISK 2.2), is the same
+//! A server start's own record, `data/#log/<word>` (DISK 2.2), is the same
 //! line with ` address=..` before its end; the lease thread touches it
 //! with the lock.
 //! The takeover marker is the same line under `fero-takeover 1`, put in
@@ -350,7 +350,7 @@ fn epoch_in(name: &str) -> Option<u64> {
     side.split('.').next()?.parse().ok()
 }
 
-/// The epochs the server starts' records in `data/log/` name.
+/// The epochs the server starts' records in `data/#log/` name.
 fn started(disk: &dyn Disk, dir: &Path) -> io::Result<Vec<u64>> {
     let log = dir.join(crate::root::DATA).join(crate::root::LOG);
     let names = found(disk.list(&log))?.unwrap_or_default();

@@ -1,14 +1,14 @@
 //! Opening a root for one server start (spec/DISK.md 2.1, 2.2): the lock,
 //! the root's id, the start's word and record, and the files earlier starts
-//! left in `data/log/`: `dir-lease.2`, `.14` and `.17` to `.19`.
+//! left in `data/#log/`: `dir-lease.2`, `.14` and `.17` to `.19`.
 //!
 //! The open, in order: refuse a root of the older tree, whose `e<k>/` and
 //! `retired-<k>/` folders hold journal format 2 (`journal.17`), and a root
 //! whose `project` names another project (`.19`), each before anything is
 //! taken or made; refuse a network or synced `data/` (2.12); take the lock
 //! and start the lease thread (`.2`: before anything in `data/` is read);
-//! make `data/`, `data/log/` and the root's id; draw the word and write the
-//! record `log/<word>` whole (a side name, a rename, the file and the
+//! make `data/`, `data/#log/` and the root's id; draw the word and write the
+//! record `#log/<word>` whole (a side name, a rename, the file and the
 //! folder flushed), touched with the lock from then on; raise the soft
 //! limit of open files to the hard one; then list the earlier starts, by
 //! their records' epochs, and take the size of each of their files once.
@@ -244,7 +244,7 @@ impl Life {
         self.files.member
     }
 
-    /// The folder of this start's files, `data/log/`.
+    /// The folder of this start's files, `data/#log/`.
     #[must_use]
     pub fn folder(&self) -> &Path {
         &self.files.folder
@@ -262,7 +262,7 @@ impl Life {
         &self.lease
     }
 
-    /// Makes a new file of this start in `data/log/`. Only a name that
+    /// Makes a new file of this start in `data/#log/`. Only a name that
     /// carries its word (`.14`); any other is refused before the disk is
     /// touched.
     ///
@@ -361,7 +361,7 @@ impl Files {
         self.member
     }
 
-    /// The folder, `data/log/`.
+    /// The folder, `data/#log/`.
     #[must_use]
     pub fn folder(&self) -> &Path {
         &self.folder
@@ -531,7 +531,7 @@ impl Retired {
         self.epoch
     }
 
-    /// Where its files are, `data/log/`.
+    /// Where its files are, `data/#log/`.
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path

@@ -50,6 +50,9 @@ pub const TAKE_ROWS: &[(&str, Row)] = &[
         "a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table",
         a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table,
     ),
+    ("a_folder_two_names_share_is_refused_config_naming_both", a_folder_two_names_share_is_refused_config_naming_both),
+    ("a_name_has_its_folder_and_two_names_never_share_one", a_name_has_its_folder_and_two_names_never_share_one),
+    ("a_long_name_keeps_its_first_180_bytes_and_its_hash", a_long_name_keeps_its_first_180_bytes_and_its_hash),
 ];
 
 const TABLE: &str = "orders";
@@ -58,7 +61,7 @@ const ID: [u8; 16] = [9; 16];
 
 fn takes(root: &Path, word: u64, disk: Arc<dyn Disk>) -> Takes {
     let me = Me::read(&RealDisk).expect("this process");
-    Takes { disk, root: root.to_path_buf(), word, member: MEMBER, me, dials: DIALS }
+    Takes { disk, root: root.to_path_buf(), word, member: MEMBER, me, dials: DIALS, held: Arc::default() }
 }
 
 fn take(t: &Takes) -> Result<Taken, String> {
@@ -84,12 +87,12 @@ fn numbers(t: &Taken) -> Vec<u64> {
     t.holds.iter().map(|h| h.n).collect()
 }
 
-/// A record of this process in `data/log/` for `word`: a live start.
+/// A record of this process in `data/#log/` for `word`: a live start.
 fn record(root: &Path, word: u64, address: &str) {
     let me = Me::read(&RealDisk).expect("this process");
     let line = Record { who: me, epoch: 1, made: 1 }.start_line(address);
-    let log = root.join("data").join("log");
-    fs::create_dir_all(&log).expect("data/log");
+    let log = root.join("data").join("#log");
+    fs::create_dir_all(&log).expect("data/#log");
     fs::write(log.join(format!("{word:016x}")), line).expect("a record");
 }
 
@@ -107,8 +110,8 @@ fn segment(root: &Path, word: u64, rows: &[(Group, Option<u64>)]) {
             }
         }
     }
-    let log = root.join("data").join("log");
-    fs::create_dir_all(&log).expect("data/log");
+    let log = root.join("data").join("#log");
+    fs::create_dir_all(&log).expect("data/#log");
     fs::write(log.join(format!("{word:016x}-1")), out).expect("a segment");
 }
 
@@ -287,7 +290,7 @@ fn a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table() -> Re
     let tc = take(&c)?;
     check!(chains(&tc.rows) == [(0, 2), (1, 4)], "the take after an empty let-go read {:?}", chains(&tc.rows));
     let_go(&c, &tc, 0)?;
-    fs::remove_file(r.join("data").join("log").join("000000000000000a-1")).map_err(|e| e.to_string())?;
+    fs::remove_file(r.join("data").join("#log").join("000000000000000a-1")).map_err(|e| e.to_string())?;
     let broken = takes(r, 0xd, Arc::new(RealDisk)).take(TABLE, &|| 1, &|_| {});
     check!(broken.as_ref().is_err_and(|e| e.to_string().contains("broken")), "the table is not broken: {broken:?}");
     check!(root::read(&RealDisk, r, TABLE).is_err(), "the reader with no server reads a table whose file is gone");
@@ -320,8 +323,8 @@ pub fn timed_take_of_64_mib(rounds: u64) -> (Vec<u64>, Vec<u64>) {
         put_entry(&mut out, chain, &Group { resource: ID, group: g }, &e);
         chain += 1;
     }
-    let log = r.join("data").join("log");
-    fs::create_dir_all(&log).expect("data/log");
+    let log = r.join("data").join("#log");
+    fs::create_dir_all(&log).expect("data/#log");
     fs::write(log.join("000000000000000a-1"), &out).expect("a segment");
     let_go(&a, &ta, chain - 1).expect("a let-go");
     let (mut taking, mut reading) = (Vec::new(), Vec::new());
@@ -339,4 +342,85 @@ pub fn timed_take_of_64_mib(rounds: u64) -> (Vec<u64>, Vec<u64>) {
         assert_eq!(read.len(), got.rows.len());
     }
     (taking, reading)
+}
+
+/// A file system that does not tell two names apart gives two tables one
+/// folder (DISK 2.1); here a link stands in for it. A start that holds
+/// `orders` never takes the folder again for `Orders`, and makes no hold
+/// there; another start that finds `orders` in its `start` is refused too.
+/// Both refusals are `config` and name both tables.
+fn a_folder_two_names_share_is_refused_config_naming_both() -> Result<(), String> {
+    let root = Scratch::new();
+    let a = takes(root.path(), 0xa, Arc::new(RealDisk));
+    let ta = take(&a)?;
+    std::os::unix::fs::symlink("orders", root.path().join("data").join("Orders")).map_err(|e| e.to_string())?;
+    let both = |e: &::io::lease::Error| {
+        let s = e.to_string();
+        s.contains("config") && s.contains("orders") && s.contains("Orders")
+    };
+    match a.take("Orders", &|| 1, &|_| {}) {
+        Err(e) if both(&e) => {}
+        other => return Err(format!("the second name's take by the holder came to {:?}", other.map(|t| numbers(&t)))),
+    }
+    check!(
+        names(root.path(), 0).contains(&String::from("hold-1")),
+        "the holder's hold went: {:?}",
+        names(root.path(), 0)
+    );
+    check!(!names(root.path(), 0).contains(&String::from("hold-2")), "the refused take made a hold");
+    let_go(&a, &ta, 0)?;
+    a.forget(TABLE);
+    let b = takes(root.path(), 0xb, Arc::new(RealDisk));
+    match b.take("Orders", &|| 1, &|_| {}) {
+        Err(e) if both(&e) => {}
+        other => return Err(format!("a take of the second name came to {:?}", other.map(|t| numbers(&t)))),
+    }
+    check!(root::read(&RealDisk, root.path(), "Orders").is_err(), "a read of the second name read the first's rows");
+    Ok(())
+}
+
+/// Names and their folders (DISK 2.1).
+const NAMES: &[(&str, &str)] = &[
+    ("orders", "orders"),
+    ("a/b", "a%2fb"),
+    ("a\\b", "a%5cb"),
+    ("c:d", "c%3ad"),
+    ("50%", "50%25"),
+    ("%2f", "%252f"),
+    (".x", "%2ex"),
+    ("..", "%2e."),
+    ("x.", "x."),
+    ("tab\there", "tab%09here"),
+    ("\u{1}", "%01"),
+    ("été", "été"),
+    ("日本", "日本"),
+    ("#sessions", "#sessions"),
+];
+
+/// A table's folder is its name with `/`, `\`, `:`, `%`, bytes below 0x20
+/// and a leading `.` escaped, letters past ASCII kept, and no two names
+/// share one.
+fn a_name_has_its_folder_and_two_names_never_share_one() -> Result<(), String> {
+    for &(name, folder) in NAMES {
+        check!(root::folder_name(name) == folder, "{name:?} has the folder {:?}", root::folder_name(name));
+    }
+    let all: std::collections::BTreeSet<String> = NAMES.iter().map(|(n, _)| root::folder_name(n)).collect();
+    check!(all.len() == NAMES.len(), "two names share a folder");
+    Ok(())
+}
+
+/// A name past 200 written bytes keeps its first 180, cut before a letter
+/// or an escape, then `%~` and its hash.
+fn a_long_name_keeps_its_first_180_bytes_and_its_hash() -> Result<(), String> {
+    let long = "x".repeat(300);
+    let f = root::folder_name(&long);
+    check!(f.len() == 180 + 2 + 16 && f.starts_with(&"x".repeat(180)) && f[180..].starts_with("%~"), "{f}");
+    check!(root::folder_name(&"x".repeat(301)) != f, "another long name has the same folder");
+    let head = |name: &str| root::folder_name(name).split("%~").next().map(str::len);
+    check!(head(&"/".repeat(100)) == Some(180), "escapes cut at {:?}", head(&"/".repeat(100)));
+    check!(head(&format!("a{}", "é".repeat(150))) == Some(179), "a letter of two bytes is cut");
+    let both = format!("{}/{}", "x".repeat(178), "y".repeat(30));
+    check!(head(&both) == Some(178), "an escape is cut at {:?}", head(&both));
+    check!(root::folder_name(&"x".repeat(200)) == "x".repeat(200), "200 written bytes are cut");
+    Ok(())
 }

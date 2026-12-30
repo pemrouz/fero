@@ -1,5 +1,5 @@
 //! The hosts' disk ids, kept in the root (spec/HEAL.md 2.1, "The table's
-//! rows"; SHAPES 6.1), as `data/log/<word>-hosts-<n>`.
+//! rows"; SHAPES 6.1), as `data/#log/<word>-hosts-<n>`.
 //!
 //! A host's peer id is made from its root's id (`names`), and only its
 //! `HELLO` names that id. So the first member `HELLO` of each other host is

@@ -20,7 +20,7 @@ Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below i
 | `journal.rs`, `segment.rs` | the journal thread, which posts each kernel thread the disk's free space; the thread that makes each segment and the reserve ahead |
 | `boot.rs` | boot's read of the retired folders |
 | `reader.rs` | the reader thread: a group's restore, and Raft's read-backs |
-| `root.rs` | the root's tree: `data/`, `data/log/`, the root's id, a start's `runs/` folder, and `read`, the root read with no server ([DISK](../../spec/DISK.md) 2.11) |
+| `root.rs` | the root's tree: `data/`, `data/#log/`, the root's id, a start's `runs/` folder, and `read`, the root read with no server ([DISK](../../spec/DISK.md) 2.11) |
 | `store.rs` | the store thread's work: the dir's resource id files, sealed, carried into each life; the store's exclusive create ([HEAL](../../spec/HEAL.md) 2.3); the store thread, which does each kernel thread's asks and answers them as tape kind 5 |
 | `tape.rs` | the tape writer thread; `Made`, what a Node was made with; `Trace`, a dir read back |
 | **The links** | |

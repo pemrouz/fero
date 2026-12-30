@@ -94,7 +94,7 @@ fn starts_of(o: &Opened) -> Vec<(u64, u64)> {
     o.retired.iter().map(|r| (r.epoch(), r.word())).collect()
 }
 
-/// The record `data/log/<word>` of this start, as it reads now.
+/// The record `data/#log/<word>` of this start, as it reads now.
 fn record_of(dir: &Scratch, o: &Opened) -> String {
     fs::read_to_string(log_of(dir.path()).join(format!("{:016x}", o.life.word()))).unwrap_or_default()
 }
@@ -112,8 +112,8 @@ fn stale_lock(dir: &Scratch) -> String {
 
 // ---- none ----
 
-/// An empty root: the lock is taken at epoch 1, `data/id` holds the root's
-/// 16 bytes, `data/log/<word>` the lock's line with the address, the start
+/// An empty root: the lock is taken at epoch 1, `data/#id` holds the root's
+/// 16 bytes, `data/#log/<word>` the lock's line with the address, the start
 /// has its recording folder under `runs/`, and no earlier start is given.
 fn an_empty_root_takes_epoch_1_and_makes_its_id_and_record() -> Result<(), String> {
     let dir = Scratch::new();
@@ -122,8 +122,8 @@ fn an_empty_root_takes_epoch_1_and_makes_its_id_and_record() -> Result<(), Strin
     let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
     check!(o.life.epoch() == 1, "epoch {}", o.life.epoch());
     check!(lock_now(&dir) == o.life.lease().record_line(), "the lock holds {:?}", lock_now(&dir));
-    let id = fs::read(dir.join("data").join("id")).unwrap_or_default();
-    check!(id == o.life.member() && o.life.member() != [0; 16], "data/id holds {id:?}");
+    let id = fs::read(dir.join("data").join("#id")).unwrap_or_default();
+    check!(id == o.life.member() && o.life.member() != [0; 16], "data/#id holds {id:?}");
     let want = format!("{} address={ADDRESS}\n", o.life.lease().record_line().trim_end());
     check!(record_of(&dir, &o) == want, "the record holds {:?}", record_of(&dir, &o));
     check!(o.retired.is_empty(), "earlier starts {:?}", starts_of(&o));
@@ -1137,7 +1137,7 @@ fn a_first_open_writes_the_project() -> Result<(), String> {
 }
 
 /// spec/DISK.md 2.2: the start's record goes whole: written to a side name,
-/// flushed, renamed onto `log/<word>` and `log/` flushed, before any other
+/// flushed, renamed onto `#log/<word>` and `log/` flushed, before any other
 /// file of the start is made.
 fn the_record_is_whole_and_flushed_before_any_other_file() -> Result<(), String> {
     let dir = Scratch::new();
@@ -1183,42 +1183,42 @@ fn the_record_is_touched_with_the_lock() -> Result<(), String> {
 }
 
 /// `disk-incarnation.2`: two starts that make the root's id at once agree
-/// on one. The first is held just before its link onto `data/id`, the
+/// on one. The first is held just before its link onto `data/#id`, the
 /// second makes the id meanwhile; the first then finds the name taken and
 /// reads the second's. Off, the first's rename puts its own over it.
 fn two_starts_at_once_agree_on_the_root_s_id() -> Result<(), String> {
     let dir = Arc::new(Scratch::new());
     let w = World::new();
     let a = process(&w, who(ME));
-    let put = a.pause(&[Op::HardLink, Op::Rename], "id*");
+    let put = a.pause(&[Op::HardLink, Op::Rename], "#id*");
     let (a2, d2) = (Arc::clone(&a), Arc::clone(&dir));
     let first = thread::spawn(move || open(&a2, &d2));
     check!(put.arrived(), "the first start never came to its link");
     let made = clock_free_id(&dir)?;
     put.go();
     let o = joined(first, "the first start")?.map_err(|e| format!("the first start: {e}"))?;
-    let kept = fs::read(dir.join("data").join("id")).unwrap_or_default();
+    let kept = fs::read(dir.join("data").join("#id")).unwrap_or_default();
     check!(
         o.life.member() == made && kept == made,
-        "the start took {:?}, data/id holds {kept:?}, made {made:?}",
+        "the start took {:?}, data/#id holds {kept:?}, made {made:?}",
         o.life.member()
     );
     let sides: Vec<String> = fs::read_dir(dir.join("data"))
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
-        .filter(|n| n.starts_with("id-"))
+        .filter(|n| n.starts_with("#id-"))
         .collect();
     check!(sides.is_empty(), "side files left: {sides:?}");
     Ok(())
 }
 
-/// Makes `data/id` as another start would, while one is held: a side file
+/// Makes `data/#id` as another start would, while one is held: a side file
 /// hard-linked onto it. Gives its bytes.
 fn clock_free_id(dir: &Scratch) -> Result<[u8; 16], String> {
     let made = [0x5a; 16];
-    let side = dir.join("data").join("id-other");
+    let side = dir.join("data").join("#id-other");
     fs::write(&side, made).map_err(|e| format!("{e}"))?;
-    fs::hard_link(&side, dir.join("data").join("id")).map_err(|e| format!("the other's link: {e}"))?;
+    fs::hard_link(&side, dir.join("data").join("#id")).map_err(|e| format!("the other's link: {e}"))?;
     fs::remove_file(&side).map_err(|e| format!("{e}"))?;
     Ok(made)
 }
@@ -1229,14 +1229,14 @@ fn an_id_file_of_another_length_is_refused() -> Result<(), String> {
     let dir = Scratch::new();
     let w = World::new();
     fs::create_dir_all(log_of(dir.path())).unwrap();
-    fs::write(dir.join("data").join("id"), [1u8; 15]).unwrap();
+    fs::write(dir.join("data").join("#id"), [1u8; 15]).unwrap();
     let a = process(&w, who(ME));
     match open(&a, &dir) {
         Err(Error::Refused(r)) => check!(r.name == "dir-condemned" && r.why.contains("16 bytes"), "refused {r:?}"),
         Err(e) => return Err(format!("refused, but not by name: {e}")),
         Ok(_) => return Err(String::from("a root with a short id was opened")),
     }
-    check!(fs::read(dir.join("data").join("id")).unwrap_or_default() == [1u8; 15], "the id file changed");
+    check!(fs::read(dir.join("data").join("#id")).unwrap_or_default() == [1u8; 15], "the id file changed");
     check!(!dir.join("lock").exists(), "the lock was left");
     Ok(())
 }

@@ -202,7 +202,7 @@ fn a_killed_life_loses_no_marked_row_and_the_next_follows_on() {
         // The killed child's segments: `<word>-<chain>` of another word.
         let me = format!("{:016x}-", o.life.word());
         let theirs = |n: &str| !n.starts_with(&me) && n.get(17..).is_some_and(|c| c.parse::<u64>().is_ok());
-        let segments = std::fs::read_dir(dir.path().join("data").join("log"))
+        let segments = std::fs::read_dir(dir.path().join("data").join("#log"))
             .map(|d| d.flatten().filter(|e| theirs(&e.file_name().to_string_lossy())).count())
             .unwrap_or(0);
         most = most.max(segments);

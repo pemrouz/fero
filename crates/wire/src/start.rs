@@ -3,7 +3,9 @@
 //!
 //! The file header (SHAPES 6.2, file kind 10: the epoch field holds the
 //! taker's word, the member field the root's id), then the fields of
-//! DISK 2.4 under one `crc`: the copy's id (`id16`); the table's id, a
+//! DISK 2.4 under one `crc`: the table's name (`text`), so a folder two
+//! names share on a file system that does not tell them apart is never
+//! taken for both; the copy's id (`id16`); the table's id, a
 //! mark (`u8`: 0 none yet, 1 a candidate, 2 kept) and the id (`id16`, zero
 //! with no mark); the hold's number and word (`u64` each); the term, the
 //! vote and the commit at the take or the last save (`u64` each); the
@@ -17,11 +19,13 @@
 //! The file is the whole of its bytes: bytes after the checksum are
 //! refused, and so is a count of ranges the bytes left cannot hold.
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::crc::crc32;
 use crate::file::{self, put_header, Header};
 use crate::num::{ix64, len64, put_u32, put_u64};
+use crate::text::put_text;
 use crate::{Reader, Refused};
 
 /// The file kind of a group's `start` (the builder's pick: the next free
@@ -39,8 +43,9 @@ pub enum Bad {
     /// The file header's refusal (6.2).
     Header(file::Bad),
     /// A field's own refusal: bytes that end inside a field, a count of
-    /// ranges past the bytes left ([`Refused::BadCount`]), a mark or flag
-    /// out of its codes ([`Refused::BadCode`]), or bytes after the checksum
+    /// ranges past the bytes left ([`Refused::BadCount`]), a name that is
+    /// not UTF-8 ([`Refused::NotUtf8`]), a mark or flag out of its codes
+    /// ([`Refused::BadCode`]), or bytes after the checksum
     /// ([`Refused::Trailing`]).
     Field(Refused),
     /// A checksum that is not the CRC of the fields it covers.
@@ -95,6 +100,8 @@ pub struct Range {
 pub struct Start {
     /// The header: the taker's word and the root's id.
     pub header: Header,
+    /// The table's name.
+    pub name: String,
     /// The copy's id.
     pub copy: [u8; 16],
     /// The table's id.
@@ -121,6 +128,7 @@ pub struct Start {
 pub fn put_start(out: &mut Vec<u8>, s: &Start) {
     put_header(out, FILE_KIND, VERSION, &s.header);
     let from = len64(out);
+    put_text(out, &s.name);
     out.extend_from_slice(&s.copy);
     let (mark, id) = match s.table {
         Table::None => (0, [0; 16]),
@@ -162,6 +170,7 @@ pub fn read_start(bytes: &[u8]) -> Result<Start, Bad> {
     let mut r = Reader::new(bytes);
     let header = r.file_header(FILE_KIND, VERSION).map_err(Bad::Header)?;
     let from = r;
+    let name = String::from(r.text()?);
     let copy = r.take16()?;
     let mark = r.u8()?;
     let id = r.take16()?;
@@ -196,5 +205,5 @@ pub fn read_start(bytes: &[u8]) -> Result<Start, Bad> {
     if flag > 1 {
         return Err(Bad::Field(Refused::BadCode));
     }
-    Ok(Start { header, copy, table, hold, word, term, vote, commit, saved, ranges, own_from })
+    Ok(Start { header, name, copy, table, hold, word, term, vote, commit, saved, ranges, own_from })
 }

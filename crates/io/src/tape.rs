@@ -1040,7 +1040,7 @@ fn bad(why: String) -> io::Error {
 
 impl Trace {
     /// Reads the root at `dir`: each server start by its record in
-    /// `data/log/`, its journal's segments there, and its recording
+    /// `data/#log/`, its journal's segments there, and its recording
     /// `runs/<time>/`, the time its record's `made`.
     ///
     /// # Errors

@@ -1261,7 +1261,7 @@ fn a_dir_boot_refuses_stops_the_start_with_its_name() {
         std::fs::write(folder.join(format!("{word:016x}-1")), head).unwrap();
     });
     assert_eq!(named(&version), ("dir-version", 131), "{version}");
-    assert!(version.why.contains("data/log/"), "{version}");
+    assert!(version.why.contains("data/#log/"), "{version}");
     // A segment of another dir's member id (SHAPES 6.2 field 6).
     let other = life(&|folder, word, member| {
         let mut other = member;
@@ -1312,7 +1312,7 @@ fn a_real_process_on_a_condemned_dir_exits_1_with_the_name_and_129_in_its_senten
     let hosts = ports(1);
     let first = Proc::start_up(dir.path(), &hosts, 0, &[]);
     first.stop();
-    let log = dir.path().join("data").join("log");
+    let log = dir.path().join("data").join("#log");
     let names = std::fs::read_dir(&log).unwrap().filter_map(|e| e.ok()?.file_name().into_string().ok());
     let records: Vec<String> = names.filter(|n| n.len() == 16).collect();
     assert_eq!(records.len(), 1, "one start's record: {records:?}");

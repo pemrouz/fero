@@ -90,7 +90,7 @@ pub fn marker_line(w: &Who, epoch: u64) -> String {
     line("fero-takeover 1", w, epoch)
 }
 
-/// A server start's record, `data/log/<word>` (spec/DISK.md 3): the lock's
+/// A server start's record, `data/#log/<word>` (spec/DISK.md 3): the lock's
 /// line with its address.
 pub fn start_line(w: &Who, epoch: u64) -> String {
     format!("{} address={ADDRESS}\n", lock_line(w, epoch).trim_end())
@@ -107,9 +107,9 @@ pub fn named(word: u64, kind: &str) -> String {
     format!("{word:016x}-{kind}")
 }
 
-/// A root's `data/log/`.
+/// A root's `data/#log/`.
 pub fn log_of(dir: &Path) -> PathBuf {
-    dir.join("data").join("log")
+    dir.join("data").join("#log")
 }
 
 /// Sets a file's touch time to `ago` before now.
@@ -135,7 +135,7 @@ pub const NOW: Duration = Duration::ZERO;
 pub fn earlier_start(dir: &Scratch, word: u64, epoch: u64, member: [u8; 16], segs: &[(u64, usize)]) {
     let log = log_of(dir.path());
     fs::create_dir_all(&log).unwrap();
-    let id = dir.join("data").join("id");
+    let id = dir.join("data").join("#id");
     if !id.exists() {
         fs::write(&id, member).unwrap();
     }

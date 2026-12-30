@@ -3,7 +3,8 @@
 //! the deletes.
 //!
 //! A table is taken whole, group 0 first, then group 1 (2.10). For each
-//! group, in its folder `data/<table>/<g>/`:
+//! group, in its folder `data/<table>/<g>/`, the table's name written as
+//! [`folder_name`] writes it:
 //!
 //! 1. **Take.** Judge the highest hold: none, let go, its maker's line
 //!    torn, or its server start gone, and the group is free; a live start
@@ -25,10 +26,14 @@
 //! of the newest `start` again; if the take still holds and the `start`
 //! still names it, the table is broken. A take that is beaten meanwhile
 //! judges again.
+//!
+//! A file system that does not tell two names apart gives two tables one
+//! folder (2.1): a take of a folder this start holds for another table, or
+//! whose `start` names another table, is refused `config`, naming both.
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -40,10 +45,10 @@ use wire::start::{put_start, read_start, Range, Start, Table};
 use crate::boot::{head_of, read_segment, Found, Head, Read, Refusal};
 use crate::clock;
 use crate::dir::{chain_of, segments};
-use crate::disk::{found, Disk, Handle};
+use crate::disk::{found, Disk, FileId, Handle};
 use crate::journal::Offsets;
 use crate::lease::{judge_start, Dials, Error, Judged, Me};
-use crate::root::{word_name, word_of, DATA, LOG};
+use crate::root::{folder_name, word_name, word_of, DATA, LOG};
 use crate::Refused;
 
 /// A hold line's head (DISK 3).
@@ -147,6 +152,9 @@ pub struct Takes {
     pub me: Me,
     /// The lease's dials, by which a start is judged.
     pub dials: Dials,
+    /// The tables this start holds, by their folder's id: a folder is
+    /// never taken for two (DISK 2.1).
+    pub held: Arc<Mutex<Vec<(FileId, String)>>>,
 }
 
 /// The id a `start`'s mark names, if any.
@@ -165,7 +173,29 @@ impl Takes {
     /// Group `g`'s folder of `table`.
     #[must_use]
     pub fn folder(&self, table: &str, g: u16) -> PathBuf {
-        self.root.join(DATA).join(table).join(g.to_string())
+        self.root.join(DATA).join(folder_name(table)).join(g.to_string())
+    }
+
+    /// Notes that this start holds `table`, by its folder's id, or refuses
+    /// it `config` when another table it holds has that folder (DISK 2.1).
+    fn claim(&self, table: &str) -> Result<(), Error> {
+        let at = self.root.join(DATA).join(folder_name(table));
+        // `.` names the folder itself, whatever name led to it.
+        let id = self.disk.file_id_of(&at.join("."))?;
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        match held.iter().find(|(f, _)| *f == id) {
+            Some((_, other)) if other != table => Err(alias(&at, other, table)),
+            Some(_) => Ok(()),
+            None => {
+                held.push((id, String::from(table)));
+                Ok(())
+            }
+        }
+    }
+
+    /// Notes that this start no longer holds `table`.
+    pub fn forget(&self, table: &str) {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner).retain(|(_, t)| t != table);
     }
 
     /// Takes `table` whole (the module's page): waits while a live start
@@ -184,6 +214,16 @@ impl Takes {
         own_from: &dyn Fn() -> u64,
         waiting: &dyn Fn(Option<&str>),
     ) -> Result<Taken, Error> {
+        self.make(&self.folder(table, 0))?;
+        self.claim(table)?;
+        let taken = self.taking(table, own_from, waiting);
+        if taken.is_err() {
+            self.forget(table);
+        }
+        taken
+    }
+
+    fn taking(&self, table: &str, own_from: &dyn Fn() -> u64, waiting: &dyn Fn(Option<&str>)) -> Result<Taken, Error> {
         loop {
             let mut made = Vec::new();
             for g in 0..2 {
@@ -331,7 +371,7 @@ impl Takes {
         let mut reads = Reads::default();
         for (g, m) in (0u16..).zip(made) {
             let folder = self.folder(table, g);
-            let s = match self.newest(&folder, m.n)? {
+            let s = match self.newest(table, &folder, m.n)? {
                 Ok(s) => s,
                 Err(missing) => return Ok(Err(missing)),
             };
@@ -367,12 +407,13 @@ impl Takes {
 
     /// The newest `start` of `folder` at or below hold `n`, read; `None`
     /// for a group with none yet.
-    fn newest(&self, folder: &Path, n: u64) -> Result<Result<Option<Start>, Missing>, Error> {
+    fn newest(&self, table: &str, folder: &Path, n: u64) -> Result<Result<Option<Start>, Missing>, Error> {
         let names = self.disk.list(folder)?;
         let Some(&(m, w)) = starts(&names).iter().rev().find(|(m, _)| *m <= n) else { return Ok(Ok(None)) };
         let path = folder.join(start_name(m, w));
         let Some(h) = found(self.disk.open_read(&path))? else { return Ok(Err(Missing(path.display().to_string()))) };
         match read_start(&self.disk.read_all(&h)?) {
+            Ok(s) if s.name != table => Err(alias(folder.parent().unwrap_or(folder), &s.name, table)),
             Ok(s) if s.hold == m && s.word == w => Ok(Ok(Some(s))),
             _ => {
                 let why = format!("the table's start {} does not read: the table is broken", path.display());
@@ -405,6 +446,7 @@ impl Takes {
             }
             let start = Start {
                 header: Header { epoch: self.word, member: self.member },
+                name: String::from(table),
                 copy: self.member,
                 table: mark,
                 hold: m.n,
@@ -495,6 +537,17 @@ impl Takes {
         self.disk.write_all_at(&h.handle, h.end, line.as_bytes())?;
         self.disk.sync_data(&h.handle)
     }
+}
+
+/// `config` for a folder of `other` that `table` would share: a file system
+/// that does not tell the two names apart.
+fn alias(folder: &Path, other: &str, table: &str) -> Error {
+    Refused::config(format!(
+        "the tables {other} and {table} would share the folder {}: this file system does not tell their names \
+         apart, so open only one of them on this root",
+        folder.display()
+    ))
+    .into()
 }
 
 /// Where hold `m` of `folder` was let go, if it was.
@@ -641,7 +694,7 @@ fn read_range(
 /// read again when a highest hold changed meanwhile (DISK 2.11).
 pub(crate) fn read(disk: &dyn Disk, root: &Path, table: &str) -> io::Result<Vec<Row>> {
     let bad = |why: String| io::Error::new(io::ErrorKind::InvalidData, why);
-    let folder = |g: u16| root.join(DATA).join(table).join(g.to_string());
+    let folder = |g: u16| root.join(DATA).join(folder_name(table)).join(g.to_string());
     let tops = || -> io::Result<Vec<Option<u64>>> {
         (0..2).map(|g| Ok(found(disk.list(&folder(g)))?.and_then(|n| holds(&n).last().copied()))).collect()
     };
@@ -655,6 +708,9 @@ pub(crate) fn read(disk: &dyn Disk, root: &Path, table: &str) -> io::Result<Vec<
             let path = folder(g).join(start_name(m, w));
             let s = read_start(&disk.read_all(&disk.open_read(&path)?)?)
                 .map_err(|e| bad(format!("{}: {e:?}", path.display())))?;
+            if s.name != table {
+                return Err(bad(alias(&folder(g), &s.name, table).to_string()));
+            }
             if g == 0 {
                 id = id_of(s.table);
             }

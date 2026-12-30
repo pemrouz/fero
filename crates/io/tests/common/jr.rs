@@ -94,12 +94,12 @@ impl Machine {
         self.dir.join(rel)
     }
 
-    /// `data/log/`.
+    /// `data/#log/`.
     pub fn log(&self) -> PathBuf {
         log_of(self.dir.path())
     }
 
-    /// The file `kind` of life `k`, from 1: `data/log/<word>-<kind>`.
+    /// The file `kind` of life `k`, from 1: `data/#log/<word>-<kind>`.
     pub fn file(&self, k: usize, kind: &str) -> PathBuf {
         self.log().join(named(self.words[k - 1], kind))
     }
