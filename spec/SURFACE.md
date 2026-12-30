@@ -88,7 +88,7 @@ Slice 4 makes no need of the hosted stage harder:
 - *9, a client leaves a server whose writes are shut:* not placed. `f.cluster.value` leaves room for a `cluster.writable`. A field that users see needs a card.
 - *13, refuse writes with a reason while reads go on:* the memory guard refuses them `read-only` once no hold is left to end (`memory-guard.4`).
 - *A link's identity* is its `HELLO`'s project and cluster, never the address dialled. So a WebSocket upgrade's `Host` header and path never pick a project.
-- *A client started before its servers* stays alive while something waits, or while a `connect()` is open (V5-63; SHELL 2.12, "What keeps a client's process alive"). Built. `open.4` will end the open after `connect.wait` and say who is missing.
+- *A client started before its servers* stays alive while something waits, or while a `connect()` is open (V5-63; SHELL 2.12, "What keeps a client's process alive"). Built. The open goes on after `connect.wait`, and says who is missing (`open.4`).
 
 ## 2. How it works
 

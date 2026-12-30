@@ -768,11 +768,11 @@ The client is a step object with no socket or timer ([client/DESIGN.md](../clien
 
 The client's timers hold nothing, and a refused dial leaves no socket, so Node.js would exit while the app still waits. `live.ts` reads `Client.waits()` after each drain and tick, and keeps the process with `hold()`, a message port no one writes to, while it is true.
 
-- **What holds:** an open not settled; a write, a call or a `set(fn)` not ended; a `done` waiting for a selection here to reach it (`subscribe.25`); a `get()` with no answer; and any `connect()` link on a resource, from the call until its `disconnect()`, its handle's `close()`, also while its server is gone (V5-63).
+- **What holds:** an open not settled; a write, a call or a `set(fn)` not ended; a `done` waiting for a selection here to reach it (`subscribe.25`); a `get()` with no answer; and any `connect()` link or open's `hold: 'all'`, until its `disconnect()` or its handle's `close()`, also with its server gone (V5-63).
 - **What does not:** a socket, or the client's own lease in `#sessions`, so an idle client lets its process end with nothing closed.
 - **The cost, taken by the owner:** a script that forgets to end its `connect()` never exits.
 
-A failed dial, or one not up after `DIAL_MS`, 5 s, goes to the next seed after `AGAIN_MS`, 200 ms. An open has no deadline. A write never sent ends `timeout` after `WRITE_MS`, and a call after `CALL_MS`, both 10 s.
+A failed dial, or one not up after `DIAL_MS`, 5 s, goes to the next seed after `AGAIN_MS`, 200 ms. An open waits `connect.wait`, 10 s. A write never sent ends `timeout` after `WRITE_MS`, a call after `CALL_MS`, 10 s.
 
 A client that reaches a server before that server's app has opened the resource is answered `retry` after 100 ms when the dir holds its id, and `wrong-cluster` when not; the dir holds it, by HEAL 2.13's pick, when its journal held rows of it at boot and its app has not closed it since.
 

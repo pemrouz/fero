@@ -30,10 +30,10 @@ import { type Parts, versionText } from './codec/version.ts'
 import { type Store, freeze, store as newStore } from './data.ts'
 import { Places, Positions, atOrPast, cursorText, past, slotsOf } from './positions.ts'
 import { type Entry, type Folder, type Taken, Unfoldable, adds, checkKey, commit, deliver, fold, perRun, pictureWrite, runWrite, storedAt, storedText, timeOf, versionNo } from './fold.ts'
-import { type Callback, type Handle, type LinkArgs, type LinkSource, LiveLink, says } from './connect.ts'
+import { type Callback, type LinkArgs, type LinkSource, LiveLink, says } from './connect.ts'
 import { listen } from './ends.ts'
 import { type GetOpts, NAMED, aborted, answersHere, everyRow, keepsRow, leafAt, namedStep, notHeld, valueHere, withVersion } from './get.ts'
-import { fromWire, refused } from './error.ts'
+import { type FeroError, fromWire, refused } from './error.ts'
 import { LinkFault } from './link.ts'
 import { type Net } from './net.ts'
 import { type Resource } from './opens.ts'
@@ -97,7 +97,8 @@ interface Part extends Base {
   readonly kind: 'part'
   readonly key: string
   readonly slot: number
-  readonly group: number
+  /** Its slot's group; -1 while the layout is not known (`open.4`). */
+  group: number
   /** Its own subscription, or null while the whole covers it. */
   sub: Sub | null
 }
@@ -181,6 +182,17 @@ export class Reads {
     const refused = (why: unknown): void => { net.fault(-1, why) }
     this.#store = newStore(net.rt, refused)
     this.#folder = { store: this.#store, tally: net.tally, fault: refused }
+    // Made before the layout is known (`open.4`): what it asked for goes once it is.
+    if (res.routes === null) void res.known.then(() => { this.#learned() })
+  }
+
+  /** The layout is known now: each partition has its group, and the whole its SUBs. */
+  #learned(): void {
+    const { routes } = this.res
+    if (routes === null) return
+    for (const p of this.#parts.values()) p.group = routes.groupOf(p.slot)
+    if (this.#whole?.subs.size === 0) this.#subscribe(this.#whole)
+    this.#net.poke()
   }
 
   get name(): string { return this.res.name }
@@ -201,7 +213,7 @@ export class Reads {
   // ---- connect (2.9) ----
 
   /** A link on `rows` (none: the root; one: a row) and `path` below it, ended by `ends`'s signal and until too. */
-  connect(rows: readonly string[], path: readonly Step[], fn: Callback | null, ends?: LinkArgs): Handle {
+  connect(rows: readonly string[], path: readonly Step[], fn: Callback | null, ends?: LinkArgs): LiveLink {
     // Off, each connect makes a selection of its own, with its own SUBs.
     const share = rule('hold.1', () => true, false)
     let sel: Whole | Part
@@ -222,23 +234,26 @@ export class Reads {
     if (ends !== undefined) link.listen(ends.signal, ends.until)
     if (sel.ready) link.due()
     this.#net.poke()
-    return link.handle
+    return link
   }
 
   #newWhole(): Whole {
-    const { routes } = this.res
-    if (routes === null) throw new Error('fero: a selection before its resource\'s layout is known')
     const w: Whole = { kind: 'whole', reads: this, holds: 0, linger: null, ready: false, links: new Set(), commits: 0, done: false, places: new Places(), need: new Map(), subs: new Map(), has: new Set(), left: new Map() }
     this.#whole = w
-    for (const g of routes.groups()) w.subs.set(g, this.#subs.open(w, g))
+    this.#subscribe(w)
     return w
   }
 
+  /** A whole's SUBs, one a group: none before the layout is known, which sends them (`open.4`). */
+  #subscribe(w: Whole): void {
+    for (const g of this.res.routes?.groups() ?? []) w.subs.set(g, this.#subs.open(w, g))
+  }
+
+  #groupOf(slot: number): number { return this.res.routes?.groupOf(slot) ?? -1 }
+
   #newPart(key: string): Part {
-    const { routes } = this.res
-    if (routes === null) throw new Error('fero: a selection before its resource\'s layout is known')
     const slot = slotOfText(key)
-    const group = routes.groupOf(slot)
+    const group = this.#groupOf(slot)
     const p: Part = { kind: 'part', reads: this, key, slot, group, holds: 0, linger: null, ready: false, links: new Set(), commits: 0, done: false, places: new Places(), need: new Map(), sub: null }
     this.#parts.set(key, p)
     // Inside a live whole, no SUB of its own (`selection.4`). Off, it sends its own.
@@ -449,17 +464,25 @@ export class Reads {
     if (gone.length > 0) fold(this.#folder, pictureWrite(gone, []))
   }
 
-  /** The resource ended: its links end by the app's `close()`, and its reads in flight are refused. */
-  end(): void {
-    // Each link ends, and then each selection that lingers, as its link's end left it.
-    for (const sel of [...this.#parts.values(), this.#whole]) for (const l of [...sel?.links ?? []]) l.end('close')
-    for (const sel of [...this.#parts.values(), this.#whole]) if (this.#unlinger(sel)) this.#endSel(sel)
+  /**
+   * The resource ended: its reads in flight are refused, and its links end by the app's `close()`.
+   * With `why`, its check was refused for good: each ends with that, one line for the links whose
+   * `closed` no one reads (`connect.7`).
+   */
+  end(why: FeroError | null): void {
     for (const [read, s] of [...this.#onetime]) {
       this.#subs.close(s, 'ended', true)
       this.#onetime.delete(read)
-      read.err(refused('closed', this.name, { key: [read.key], detail: 'close() while a read was in flight' }))
+      read.err(why ?? refused('closed', this.name, { key: [read.key], detail: 'close() while a read was in flight' }))
     }
-    for (const x of this.#waiting.splice(0)) x.err(refused('closed', this.name, { detail: 'close() while a read was in flight' }))
+    for (const x of this.#waiting.splice(0)) x.err(why ?? refused('closed', this.name, { detail: 'close() while a read was in flight' }))
+    let unread = false
+    // Each link ends, and then each selection that lingers, as its link's end left it.
+    for (const sel of [...this.#parts.values(), this.#whole]) {
+      for (const l of [...sel?.links ?? []]) if (why === null) l.end('close'); else if (l.fail(why)) unread = true
+    }
+    if (why !== null && says(unread)) this.#net.fault(-1, why)
+    for (const sel of [...this.#parts.values(), this.#whole]) if (this.#unlinger(sel)) this.#endSel(sel)
   }
 
   // ---- get (2.9) ----
@@ -470,9 +493,6 @@ export class Reads {
    * `timeout` (spec/READS.md pick 7).
    */
   get(rows: readonly string[], path: readonly Step[], opts: GetOpts): Promise<unknown> {
-    const { routes } = this.res
-    // An open resolves once the layout is learned (`open.2`), so only that rule's off form gets here.
-    if (routes === null) return Promise.reject(refused('not-ready', this.name, { detail: 'get() before the resource\'s layout is known', hint: 'Wait for open() to resolve, then read.' }))
     // Off, a when is not waited for: the value is read once.
     if (opts.when !== null && rule('get.4', on, false)) return this.#when(rows, path, opts.when, opts)
     const { version } = opts
@@ -508,7 +528,7 @@ export class Reads {
         this.#net.poke()
       }, ok, err)
       const read: Read = { kind: 'read', reads: this, key, slot, path, version, ok: ends.ok, err: ends.err }
-      this.#onetime.set(read, this.#subs.open(read, routes.groupOf(slot)))
+      this.#onetime.set(read, this.#subs.open(read, this.#groupOf(slot)))
       this.#net.poke()
     })
   }
@@ -547,15 +567,15 @@ export class Reads {
    */
   #when(rows: readonly string[], path: readonly Step[], test: (v: unknown) => unknown, opts: GetOpts): Promise<unknown> {
     return new Promise<unknown>((ok, err) => {
-      let h: Handle | null = null
+      let h: LiveLink | null = null
       let done = false
-      const ends = this.#ends(opts, [...rows, ...path], true, () => { done = true; h?.disconnect() }, ok, err)
+      const ends = this.#ends(opts, [...rows, ...path], true, () => { done = true; h?.end('disconnect') }, ok, err)
       // The answer is made before the link lets go, which may prune the rows it held.
       const fin = (go: () => void): void => {
         if (done) return
         done = true
         go()
-        h?.disconnect()
+        h?.end('disconnect')
       }
       // Once it is done its link has ended, so no call comes.
       h = this.connect(rows, path, (v) => {
@@ -567,7 +587,7 @@ export class Reads {
         }
         if (pass) fin(() => { ends.ok(rows.length === 0 ? everyRow(this.#store) : v) })
       })
-      h.closed.then(
+      h.closedPromise().then(
         () => { fin(() => { ends.err(refused('closed', this.name, { key: [...rows, ...path].map(String), detail: 'close() while get({ when }) waited' })) }) },
         (e: unknown) => { fin(() => { ends.err(e) }) },
       )
@@ -589,13 +609,16 @@ export class Reads {
   }
 
   /**
-   * What a root `get()` does now (M-mono). It answers once the ready whole's place in every slot
-   * is at the floor this process holds, and waits while some slot is behind. With no ready whole
-   * it is refused `not-held` (2.9): so too once the whole ends, a stop's end among them.
+   * What a root `get()` does now. It answers once the ready whole's place in every slot is at the
+   * floor this process holds (M-mono), and waits while some slot is behind, or some group's
+   * picture has not come, as of a group that is down (`selection.6`; off, it answers from the
+   * groups that came). With no whole held it is refused `not-held` (2.9): so too once the whole
+   * ends, a stop's end among them.
    */
   #rootRead(): 'answer' | 'wait' | 'none' {
     const w = this.#whole
-    if (w === null || w.done || !w.ready || w.holds === 0) return 'none'
+    if (w === null || w.done || w.holds === 0) return 'none'
+    if (!w.ready) return rule('selection.6', () => 'wait', 'answer')
     return this.positions.reached(w.places) ? 'answer' : 'wait'
   }
 

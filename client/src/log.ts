@@ -38,6 +38,7 @@ import { FeroError, fromWire, refused } from './error.ts'
 import { LinkFault } from './link.ts'
 import { type Net } from './net.ts'
 import { type Resource } from './opens.ts'
+import { type Routes } from './route.ts'
 import { Picture } from './picture.ts'
 import { type Sub, type Subs } from './subs.ts'
 import { READ, textMs } from './write.ts'
@@ -364,8 +365,7 @@ export class Reader implements Changes<Entry> {
   /** Its `SUB`s go: one a group it covers, each from its cursor's places in it. */
   begin(plan: Plan): void {
     if (this.#done) return
-    const routes = this.res.routes
-    if (routes === null) return this.fail(refused('not-ready', this.res.name, { detail: 'changes() before the resource\'s layout is known', hint: 'Wait for open() to resolve, then read.' }))
+    const routes = this.res.routes as Routes
     this.plan = plan
     const [slot, start, end] = [this.key === null ? -1 : slotOfText(this.key), plan.log.start.kind, plan.log.end]
     for (const g of slot < 0 ? routes.groups() : [routes.groupOf(slot)]) {
@@ -572,8 +572,9 @@ export class Logs {
     const from = posOf(o.from === undefined ? 'latest' : o.from, root, name, 'from')
     const to = o.to === undefined ? null : posOf(o.to, root, name, 'to')
     const r = new Reader(this, res, rows, path, credit)
-    if (from instanceof Promise || to instanceof Promise) {
-      void Promise.all([from, to]).then(([f, t]) => {
+    // Before the layout is known (`open.4`) it waits for that, which its cursor is read against.
+    if (res.routes === null || from instanceof Promise || to instanceof Promise) {
+      void Promise.all([from, to, res.known]).then(([f, t]) => {
         const plan = planOf(res, rows, path, f, t)
         if (plan instanceof FeroError) r.fail(plan)
         else r.begin(plan)
@@ -628,8 +629,8 @@ export class Logs {
     return out
   }
 
-  /** The resource ended: each of its readers ends, as at a disconnect. */
-  closed(res: Resource): void {
-    for (const r of [...this.#all]) if (r.res === res) r.end()
+  /** The resource ended: each of its readers ends, as at a disconnect, or, with `why`, fails with it. */
+  closed(res: Resource, why: FeroError | null): void {
+    for (const r of [...this.#all]) if (r.res === res) { if (why === null) r.end(); else r.fail(why) }
   }
 }

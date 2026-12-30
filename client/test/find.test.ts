@@ -78,7 +78,7 @@ test('with no hosts the open asks the default rendezvous with role 3, opens at t
 test('a listing that names nothing is asked again after 100 ms, then twice the last, at most 5 s, and never given up (soft-directory.10)', async () => {
   const s = new Script()
   s.listed.set('#sessions', ['a'])
-  const p = open('orders', {}, s.client)
+  const p = open('orders', { connect: { wait: '10m' } }, s.client)
   s.pump()
   const times: number[] = [0]
   const waits = [LOOK_MS, 200, 400, 800, 1600, 3200, LOOK_MOST_MS, LOOK_MOST_MS]

@@ -1,5 +1,5 @@
 // What the client gives its parts (client DESIGN 2.1): its time, its links and its ways out.
-import { type Printer } from './fault.ts'
+import { type Printer, type Sink } from './fault.ts'
 import { type Link } from './link.ts'
 import { type Rt } from './data.ts'
 import { type FoldTally } from './fold.ts'
@@ -33,6 +33,8 @@ export interface Net {
   fault(link: number, e: unknown): void
   /** Where app code's throws go. */
   readonly print: Printer
+  /** Where a line of fero's own goes. */
+  readonly say: Sink
   /** A selection's cursor moved or a selection ended: writes waiting on it may resolve (`subscribe.25`). */
   moved(res: string): void
   /** Whether the queue's line holds a write whose `from` is an entry of `reader` (`srchi-marks.13`). */
@@ -47,8 +49,8 @@ export interface Net {
 interface Timer { readonly at: number, readonly fire: () => void }
 
 /**
- * The client's deadlines, a `get()`'s timeout and a selection's linger among them (spec/READS.md
- * picks 7 and 16), on its ticks: the host's timers stay in world.ts. They are kept in deadline
+ * The client's deadlines, a `get()`'s timeout, a selection's linger and an open's `connect.wait`
+ * among them (spec/READS.md picks 7, 16 and 19), on its ticks: the host's timers stay in world.ts. They are kept in deadline
  * order, so the soonest is the first and a tick stops at the first not due. Most come in that
  * order, as the lingers of a resource do, all of one length, so each is put in place from the
  * end; a drop looks for its deadline from the end too, where the lately set ones are.

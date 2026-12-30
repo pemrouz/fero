@@ -17,7 +17,7 @@
 // A process has one client and one session, shared by every resource it opens (API 7).
 import { rule } from './rule.ts'
 import { randomBytes } from './world.ts'
-import { type Printer, printer } from './fault.ts'
+import { type Printer, type Sink, printer, stderr } from './fault.ts'
 import { EMPTY, END_CODE, STALE_ATTEMPT } from './codec/code.ts'
 import { type Answer, readAnswer } from './codec/answer.ts'
 import { ANSWER, DELTA, END, HELLO, LISTING, MESSAGE_HEAD, PING, SNAP, type Message } from './codec/frame.ts'
@@ -68,6 +68,8 @@ export interface ClientOptions {
   now?: number
   /** Where a throw from app code's callback goes: the fault printer unless given (2.1). */
   print?: Printer
+  /** Where a line of fero's own goes, `connect.wait`'s: stderr unless given. */
+  say?: Sink
   /**
    * The line (the server page's 2.10): a server life's client for its own asks. Its one link is
    * the line's, local link 0; and a copy goes again with no wait, since Node answers each own ask
@@ -157,6 +159,7 @@ export class Client {
       poke: () => { this.#poke() },
       fault: (link, e) => { this.#fault(link, e) },
       print: opts.print ?? print,
+      say: opts.say ?? stderr,
       moved: (res) => { this.#behind.moved(res) },
       lined: (reader) => this.#attempts.lined(reader),
       whenShort: () => this.#attempts.whenShort(),
@@ -167,7 +170,10 @@ export class Client {
     if (!(lineWait >= 0)) throw new RangeError('fero: a line wait of no length')
     this.reads = new Selections(net)
     this.#behind = new Behind(this.reads)
-    this.#opens = new Opens(net, this.#links, this.reads, this.#finder, (res, fresh) => { this.#attempts.learned(res, fresh) }, () => { this.#over() })
+    this.#opens = new Opens(net, this.#links, this.reads, this.#finder, (res, fresh) => { this.#attempts.learned(res, fresh) }, (res, why) => {
+      this.reads.closed(res, why)
+      this.#attempts.drop((a) => a.resource === res.name, why.code, 'the open\'s check')
+    }, () => { this.#over() })
     this.#attempts = new Attempts(net, this.#links, this.#opens, this.#streams, this.reads, this.#behind, this.tally, lineWait)
     const lease = opts.line === true ? opts.lease === true : opts.lease !== false
     this.#lease = lease ? new Lease(this.sessionMs()) : null
@@ -225,7 +231,7 @@ export class Client {
     return res
   }
 
-  /** `fn` is told as the open's hints are answered: at once, if its open has resolved. */
+  /** `fn` is told as the open's hints are answered, or `connect.wait` has passed: at once, if its open has resolved. */
   listen(res: Resource, fn: (e: OpenEvent) => void): void { this.#opens.listen(res, fn) }
 
   // ---- What app code issues (2.3, 2.6, 2.9) ----
@@ -236,7 +242,7 @@ export class Client {
    */
   #to(at: Resource | Holder, what: string, plain: 'write' | 'mark' | null): To | FeroError {
     const to: To = 'res' in at ? { res: at.res, holder: at } : { res: at, holder: null }
-    if (to.res.closed || to.holder?.closed === true) return refused('closed', to.res.name, { detail: `${what} on a closed handle` })
+    if (to.res.closed || to.holder?.closed === true) return to.res.failed ?? refused('closed', to.res.name, { detail: `${what} on a closed handle` })
     return (plain === null ? null : this.#methodsOnly(to.res, plain)) ?? to
   }
 
@@ -450,7 +456,7 @@ export class Client {
     if (opts instanceof FeroError) throw opts
     const key = readKey(res.name, steps)
     if (key instanceof FeroError) throw key
-    return this.reads.connect(res, key.rows, key.path, opts.fn, opts)
+    return this.reads.connect(res, key.rows, key.path, opts.fn, opts).handle
   }
 
   /**
@@ -556,10 +562,12 @@ export class Client {
 
   // ---- Handles and close (`open.6`'s half) ----
 
-  /** A new handle of `res`, as an open gives one. */
-  hold(res: Resource): Holder {
+  /** A new handle of `res`, as an open gives one: with `all`, it holds every row, a whole selection, until its close() (`open.3`). */
+  hold(res: Resource, all = false): Holder {
     res.handles++
-    return { res, closed: false }
+    const link = all ? this.reads.connect(res, [], [], null) : null
+    if (link !== null) res.wholes.add(link)
+    return { res, closed: false, all: link }
   }
 
   /**
@@ -581,13 +589,16 @@ export class Client {
 
   /**
    * Closes handle `h` alone: a later write on it is refused `closed` at issue. The resource
-   * ends at its last handle (`open.6`), `last` as `answerClosed` has it. Gives whether `h` was open.
+   * ends at its last handle (`open.6`), `last` as `answerClosed` has it; before it, the whole its
+   * open held is let go as a link's is. Gives whether `h` was open.
    */
   release(h: Holder, last = h.res.handles <= 1): boolean {
     if (h.closed) return false
     h.closed = true
     h.res.handles--
+    if (h.all !== null) h.res.wholes.delete(h.all)
     if (last) this.close(h.res)
+    else h.all?.end('close')
     return true
   }
 

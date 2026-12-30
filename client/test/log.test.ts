@@ -18,6 +18,7 @@ import { LiveLink } from '../src/connect.ts'
 import { AGAIN_MS } from '../src/net.ts'
 import { FROM, type Issued } from '../src/write.ts'
 import { FeroError } from '../src/error.ts'
+import { open } from '../src/index.ts'
 import { switchAllOn, switchOff } from '../src/rule.ts'
 import { EPOCH_MS, Script, opened, settle, type Any, type ServerSub } from './script.ts'
 import { J, K, M, X, change, go, keeper, slot } from './reading.ts'
@@ -1015,4 +1016,35 @@ test('the bound: a slow loop pauses its own reader; the client holds at most its
   const sent = sizes.reduce((a, b) => a + b, 0)
   assert.ok(sent - all < W / 4 && all <= sent + 64, `${sent} sent, ${all} freed`)
   assert.deepEqual(s.faults, [])
+})
+
+test('C1 a reader made after an open that went on without a server waits: its SUBs go once one answers, its cursor read against the layout then, and a write made after it waits for its start (open.4; changes.1)', async () => {
+  const s = new Script()
+  s.auto.subs = false
+  s.hold.add('a')
+  const p = open('orders', { hosts: 'a', connect: { wait: 100 } }, s.client)
+  s.pump()
+  s.tick(100)
+  const f: Any = await p
+  const from = cursorOf(s, [at(slot(K), 4)])
+  const [now, after, ended] = [f.data[K].changes(), f.data[K].changes({ from }), f.data.changes()]
+  const other = f.data.changes({ from: cursorText(s.idOf('other'), 1, [at(slot(K), 4)]) })
+  const w = f.data[K].set(1)
+  await settle()
+  assert.equal(logs(s).length, 0)
+  ended.disconnect()
+  await ended.closed
+  s.hold.clear()
+  s.up(s.linkTo('a'))
+  s.pump()
+  await settle()
+  assert.deepEqual(logs(s).map((x) => [x.sub.group, x.sub.cursor.length]), [[0, 0], [0, 1]], 'the first at now, the second at its cursor')
+  await assert.rejects(other.closed, (e: unknown) => e instanceof FeroError && e.code === 'bad-cursor')
+  assert.equal(s.kind('write').length, 0, 'the write waits for its reader\'s start')
+  for (const ss of logs(s)) snapOn(s, ss, [at(slot(K), 4)])
+  await go(s)
+  await w
+  assert.equal(s.kind('write').length, 1)
+  now.disconnect()
+  after.disconnect()
 })

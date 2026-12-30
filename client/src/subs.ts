@@ -15,6 +15,7 @@ import { type Link, LinkFault } from './link.ts'
 import { AGAIN_MS, type Net } from './net.ts'
 import { type Resource } from './opens.ts'
 import { type Picture } from './picture.ts'
+import { type Routes } from './route.ts'
 import { type Served } from './reads.ts'
 import { type LogPart } from './log.ts'
 
@@ -25,7 +26,8 @@ type State = 'new' | 'wait' | 'out' | 'live' | 'again' | 'ended' | 'stopped'
 export class Sub {
   /** What it serves: a selection, or a one-time read. */
   readonly sel: Served | LogPart
-  readonly group: number
+  /** Its group; -1 while the layout is not known (`open.4`). */
+  group: number
   state: State = 'new'
   link: Link | null = null
   /** Its number on its link, or -1. */
@@ -109,7 +111,8 @@ export class Subs {
 
   #isDue(s: Sub): boolean {
     switch (s.state) {
-      case 'new': return true
+      // With no layout there is no copy to ask (`open.4`).
+      case 'new': return s.sel.reads.res.routes !== null
       case 'again': return s.at <= this.#net.now
       // Its link is up, and the check was answered there or no hint was asked for yet.
       case 'wait': return s.waitOn !== null && s.waitOn.state === 'up' && (!s.asked || s.waitOn.known.has(s.sel.reads.name))
@@ -144,7 +147,7 @@ export class Subs {
   #go(s: Sub): void {
     const { sel } = s
     const { res } = sel.reads
-    if (res.routes === null) return
+    if (s.group < 0) s.group = (res.routes as Routes).groupOf((sel as { slot: number }).slot)
     const link = this.#net.linkTo(s.next ?? this.#target(s))
     if (link.state !== 'up' || !link.known.has(res.name)) {
       // A SUB goes only where the resource's check was answered: a hint first (2.2).

@@ -19,6 +19,9 @@
 /** Where a line goes: one call per line, with no line break in it. */
 export type Sink = (line: string) => void
 
+/** stderr, where fero's own lines go too: each is `clean` text. */
+export const stderr: Sink = (line) => { console.error(line) }
+
 /** The printer: `say(where, thrown)`. */
 export type Printer = (where: string, thrown: unknown) => void
 
@@ -114,7 +117,7 @@ export const CLIENT_ROOT: string = new URL('./', import.meta.url).href
  * A fault printer. `write` gets each line (stderr through `console.error` by default); `own`
  * lists the prefixes of fero's own files, which a place in the stack skips.
  */
-export const printer = (write: Sink = line => console.error(line), own: readonly string[] = [CLIENT_ROOT]): Printer => {
+export const printer = (write: Sink = stderr, own: readonly string[] = [CLIENT_ROOT]): Printer => {
   const seen = new Set<string>()
   const stacks = new Map<string, number>()
   return (where: string, thrown: unknown): void => {

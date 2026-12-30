@@ -3,7 +3,8 @@
 import { type Message } from './codec/frame.ts'
 import { type Step } from './codec/change.ts'
 import { type Parts } from './codec/version.ts'
-import { type Callback, type Handle, type LinkArgs } from './connect.ts'
+import { type Callback, type LinkArgs, type LiveLink } from './connect.ts'
+import { type FeroError } from './error.ts'
 import { type Link } from './link.ts'
 import { type Net } from './net.ts'
 import { type Resource } from './opens.ts'
@@ -38,7 +39,7 @@ export class Selections {
 
   // ---- One resource's (reads.ts says what each does) ----
 
-  connect(res: Resource, rows: readonly string[], path: readonly Step[], fn: Callback | null, ends?: LinkArgs): Handle {
+  connect(res: Resource, rows: readonly string[], path: readonly Step[], fn: Callback | null, ends?: LinkArgs): LiveLink {
     return this.#of(res).connect(rows, path, fn, ends)
   }
 
@@ -54,12 +55,12 @@ export class Selections {
     return this.#reads.get(res)?.holding(key, slot, lingering) ?? null
   }
 
-  /** The resource ended. */
-  closed(res: Resource): void {
-    this.logs.closed(res)
+  /** The resource ended, or, with `why`, its check was refused for good. */
+  closed(res: Resource, why: FeroError | null = null): void {
+    this.logs.closed(res, why)
     const reads = this.#reads.get(res.name)
     if (reads === undefined || reads.res !== res) return
-    reads.end()
+    reads.end(why)
     this.#reads.delete(res.name)
   }
 

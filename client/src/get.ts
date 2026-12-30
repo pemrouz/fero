@@ -156,4 +156,4 @@ export const everyRow = (store: Store): Record<string, unknown> => {
 
 /** The refusal of `get()` on the root with no whole resource held (7.3 item 6). */
 export const notHeld = (resource: string): FeroError =>
-  refused('not-held', resource, { detail: 'get() of every row with no whole resource held', hint: 'connect() the root and read its value: a one-time read of every row is not built yet.' })
+  refused('not-held', resource, { detail: 'get() of every row with no whole resource held', hint: 'connect() the root and read its value, or open with hold: \'all\': a one-time read of every row is not built yet.' })

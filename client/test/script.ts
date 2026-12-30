@@ -173,6 +173,8 @@ export class Script {
   readonly faults: unknown[] = []
   /** What app code's callbacks threw, as the client's printer took them. */
   readonly printed: unknown[] = []
+  /** The lines the client said in its own words (`connect.wait`'s, `link-ends.6`'s). */
+  readonly said: string[] = []
   /** Every `SUB` the client sent, in order, as the servers hold it. */
   readonly subs: ServerSub[] = []
   /** Every `END` the client sent, in order. */
@@ -221,6 +223,7 @@ export class Script {
       },
       fault: (_link, e) => { this.faults.push(e) },
       print: (_where, e) => { this.printed.push(e) },
+      say: (line) => { this.said.push(line) },
       now: 0,
       lease: opts.lease === true,
       ...opts.untyped,

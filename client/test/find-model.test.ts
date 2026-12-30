@@ -52,11 +52,13 @@ const run = async (seed: number): Promise<boolean> => {
   s.pump()
   const some = (from: readonly string[]): string => from[below(from.length)] as string
   // The other id is told from this one only once a check gave this one's (spec/HEAL.md 7.2 item
-  // 8), so until the open has resolved no directory lists it.
+  // 8), so until the layout is learned no directory lists it. The open itself may go on before
+  // that, once `connect.wait` has passed (`open.4`).
+  const learned = (): boolean => s.client.resource('orders', []).learned
   let opened = false
   const writes: PromiseLike<unknown>[] = []
   for (let step = 0; step < 60; step++) {
-    if (!opened && await settled(p)) opened = true
+    if (!opened && learned() && await settled(p)) opened = true
     switch (below(7)) {
       case 0: lists.set(some(DIRS), []); break
       case 1: case 2: {
@@ -88,7 +90,7 @@ const run = async (seed: number): Promise<boolean> => {
   const from = s.now
   // The longest wait at each of the two directories, twice: room for the dials between.
   const bound = 4 * LOOK_MOST_MS
-  while (!(await settled(p))) {
+  while (!learned() || !(await settled(p))) {
     assert.ok(s.now - from <= bound, `seed ${seed}: no open ${bound} ms after the trouble ended`)
     answer(false)
     s.tick(100)

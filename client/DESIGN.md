@@ -84,13 +84,13 @@ One link an address (`links.1`), which carries every resource. The first message
 Refused at issue:
 
 - `bad-name`: a name that is empty, starts with `#`, is too long for a frame, or has no UTF-8 form.
-- `config`: both `hosts` and `rendezvous`; an empty list, or an address that is not text, in either; a reading key out of its form or range (below); any key but those, `server: false`, `linger` and `connect` (a server's keys and unknown ones alike).
+- `config`: both `hosts` and `rendezvous`; an empty list, or an address that is not text, in either; a reading key out of its form or range, or a `hold` that is not `'all'` (below); any key but those, `server: false`, `linger`, `connect` and `hold` (a server's keys and unknown ones alike).
 
 The steps (`open.2`):
 
 1. A link to a seed, in `hosts` order; with no `hosts`, the seeds a directory lists (below).
 2. One hint with the resource check. At the client's first open the hint of `#sessions` goes beside it, and the lease's first write (2.7).
-3. Once both hints are answered the open resolves: the layout and the leaders are known, and no rows are loaded.
+3. Once both hints are answered the open resolves: the layout and the leaders are known, and no rows are loaded. With `hold: 'all'` it waits for the rows, and with no answer within `connect.wait` it goes on without a server (both below).
 
 | What comes back | What the open does |
 |---|---|
@@ -103,17 +103,21 @@ The steps (`open.2`):
 
 A failed open is forgotten, so the next open of the name starts again.
 
+**No server within `connect.wait`** (`open.4`; spec/READS.md pick 19). The wait runs on the client's ticks from the first open of the name that waits, until both hints are answered. When it passes, the client prints one line naming who is missing: each address its hints go to, or the directory that gave none. Every open that waits resolves, with no layout, and a later open of the name resolves at once. What is asked then waits for the layout: a write is held, and still ends `timeout` after `WRITE_MS` if no copy left (2.4); a `get()`, a `get({ when })`, a link and a `changes()` send nothing, and a handle's `value` throws `not-ready`. Once a server answers, each goes on as if asked then. A root `get()` with no whole held stays `not-held`. The hints go round as before; a refusal that would have ended the open ends with its code what waits and what is asked of the handle after it, and the resource is forgotten.
+
+**`hold: 'all'`** (`open.3`). The open asks for a whole selection on the resource (2.8) at the call, holds it until its handle's `close()`, and resolves once the first picture of every group is folded, however long that takes once a server has answered. With no server within `connect.wait` it resolves as any open does, and the pictures come when they come. `f.data.connect()` and every link share that whole with no `SUB` of their own, and `get()` answers from the store. It is a link with no callback, so it costs the others nothing, holds the process as a link does ([SHELL](../spec/SHELL.md) 2.12), and at its `close()` the whole lingers if another handle of the resource stays open. A stop ends it as it ends any link: before the pictures the open rejects with the code; after, one fault line says so, and every row is held no more (2.9, "On the root").
+
 **A check on every link.** The first `ASK` for a resource on a new link carries the resource check. A check that did not pass, as `retry` from a server whose app has not opened the resource yet, rides the next copy there again. Until one passes there, `wrong-cluster` to an ask with no check is no verdict: the attempt goes again after the not-now wait. A `SUB` never carries one, and goes only on a link where the check was answered: a hint goes first. A check on a `SUB` would have nothing to answer it, since a resume gets no `SNAP`.
 
 **The handle** is `{ name, data, set, remove, touch, batch, close }`, one an open. `close()` gives true the first time. It answers only this handle's writes and calls in flight, `closed`: outcome `unknown` once a copy left, else `refused`, and their numbers become holes (2.4). The resource ends with its last handle: its selections end, reads in flight reject `closed`, and a later write is `closed` at issue. Links close only with the client's last resource, closed or refused at its open; then `#sessions` is forgotten and the lease stops, and the next open starts as the first did (`open.6`).
 
 **Config.** The one reader of flags, variables and files is `server/config.ts`, never `client/`: a browser's cone names no Node module, so a browser reads its call alone. On Node `hosts` and `server` come from the first of a flag, the call, a variable, then a `fero.opt.ts` file, and in each layer but the call the resource's own name comes first (`--fero.orders.hosts`, `FERO_ORDERS_HOSTS`). A `false` for `server` on any rung keeps the resource a client, and a `true` above it is refused `config`. `FERO_CONFIG=off` gives the call alone. The project is read so too, at the open that starts the process's client ([SHELL](../spec/SHELL.md) 2.12); while that client runs, another project is refused `config` (`config-cascade.3`).
 
-**The reading keys** (spec/READS.md pick 15). `linger: { ms }` is how long a selection with no link stays subscribed (2.8): whole milliseconds from 0 to 60000, 1000 unless given. `connect: { wait }` is how long an open looks before it says who is missing: a Duration from 100 ms to 10 minutes, 10 s unless given; it is read and checked, and nothing waits on it yet. Anything else in either is `config`. A resource takes both at its first open; a later open of the name changes neither. On Node each comes from the first of a flag, the call, a variable, then a file, as `hosts` does, the resource's own name first in each layer but the call (`--fero.orders.linger.ms`, `FERO_ORDERS_LINGER_MS`). The names, defaults and ranges are SURFACE 7.3 item 46's lean, in `opening.ts`: `KEYS`, and `READING`, the one table of both keys that the call and the config reader read.
+**The reading keys** (spec/READS.md pick 15). `linger: { ms }` is how long a selection with no link stays subscribed (2.8): whole milliseconds from 0 to 60000, 1000 unless given. `connect: { wait }` is how long an open looks before it says who is missing: a Duration from 100 ms to 10 minutes, 10 s unless given; passed, the open goes on without a server (above). Anything else in either is `config`. A resource takes both at its first open; a later open of the name changes neither. On Node each comes from the first of a flag, the call, a variable, then a file, as `hosts` does, the resource's own name first in each layer but the call (`--fero.orders.linger.ms`, `FERO_ORDERS_LINGER_MS`). The names, defaults and ranges are SURFACE 7.3 item 46's lean, in `opening.ts`: `KEYS`, and `READING`, the one table of both keys that the call and the config reader read.
 
 **Finding** (`find.ts`, [HEAL](../spec/HEAL.md) 2.13). With no `hosts`, a resource's seeds come from a directory: its `rendezvous` addresses (`127.0.0.1:3376` unless given) are dialed in turn as role directory, each link's `HELLO` must name the role directory and no project, and one `LOOKUP` asks for the name. The `LISTING`'s addresses are the seeds, in order. The first lookup goes at once; after a listing of none or a lost link, as one that gave no listing in 5 s is taken to be, the next waits 100 ms, then twice the last, at most 5 s, and never gives up (`soft-directory.10`). A link to a directory closes once no lookup waits on it. A check answered `wrong-cluster`, or naming another id than the first check gave (`soft-directory.13`), drops its address; once every listed one is dropped, the client looks up again. Once a check is answered, the members it names are the seeds, and a lookup goes again only when each has failed since, while they are still tried (`soft-directory.9`). With `hosts`, a hint goes to those then, after 200 ms, if one of them is no member it knows: a server just started names itself alone, and its group may have other members by the time it dies. An attempt's answer whose check names another id is a fault of its link.
 
-Not built yet: a group's incarnation read from an answer, and a link again after `wrong-cluster` (HEAL 2.15). `connect.wait` (API 3.1) is not built either.
+Not built yet: a group's incarnation read from an answer, and a link again after `wrong-cluster` (HEAL 2.15).
 
 ### 2.3 The lens and a write
 
@@ -364,7 +368,7 @@ A read that steps into an array by a name, not an index's text (`'01'`, `'-1'` a
 
 **`get({ when: test })`** (`get.4`; pick 8) is a link on the lens, so it shares a selection's `SUB` with the links there. Its callback calls the test where the state rule gives the lens a change (2.9's `connect`): at the picture, then never for a write beside the lens. The first truthy answer resolves with that value (on the root, its rows once, as `get()` gives them) and lets go, as a last `disconnect()` does. A test that throws rejects with its throw, and prints nothing. Its signal and its timeout reject `aborted`, a `close()` rejects `closed`, and a name into an array `bad-path`. A group that cannot be reached keeps it waiting.
 
-On the root, `get()` gives a plain frozen object of a ready whole's rows, once it is at the floor in every slot. With no ready whole (a stop ends the whole), it is refused `not-held` and the hint names `connect()`; whether it should scan instead is the owner's (7.3 item 6).
+**On the root**, `get()` gives a plain frozen object of every row, from a whole that a link or an open's `hold: 'all'` holds, once each group's picture is in and it is at the floor in every slot. Until then it waits: a group that is down keeps it waiting, and it never answers from the groups that came (`selection.6`). With no whole held it is refused `not-held`, and so is one that waits when a stop ends the whole; the hint names `connect()` and `hold: 'all'`. Whether it should scan instead is the owner's (7.3 item 6).
 
 ### 2.10 The server's half: `flow`
 
@@ -500,7 +504,7 @@ An option or a form that is not built is refused at issue by name, never dropped
 
 | Code | For |
 |---|---|
-| `config` | an open's keys but `hosts`, `rendezvous`, `server: false`, `linger` and `connect` |
+| `config` | an open's keys but `hosts`, `rendezvous`, `server: false`, `linger`, `connect` and `hold` |
 | `bad-arg` | `get`'s `fresh` (`get.3`'s other half); an `if` that is not one of 2.23's; a write's `while`, `once`, `timeout`; `lease` on a touch; any call option; `received`, `replicated`; `op.push`, `op.now`, `op.max` or `op.min` of text; a merge in a batch; a ttl on `set(fn)`; a `from` that is not a running deriver's; any other argument of `connect` (`connect.6`) |
 | `field-ttl` | a ttl or a `while` on a field; a ttl on a merge |
 | `bad-path` | a second loop over a link, or a loop over a link made with a callback; a write on the root; a call of the root lens itself; a key of one step where rows have two |
@@ -508,13 +512,12 @@ An option or a form that is not built is refused at issue by name, never dropped
 
 A write's refusal rejects its handle. These have no handle to reject, so they throw at the call: `connect`'s, `at()`'s, a call of the root lens itself, the `no-such-method` ones and an operator's below.
 
-**Left of `connect()`** (`lens.ts`'s `leftOf`; spec/READS.md pick 18). On the root lens `limit`, `reverse`, `byFn` and `lookup`, which run right of `connect()` alone, and an operator given a function as an argument (a lens is none), are `unencodable` (`line.1`): code cannot travel. Any other operator is `not-held` where the lens's host does not hold every row on purpose, as a client does not until `hold: 'all'` (`line.2`), whatever its links hold; its hint names a served view and `f.data.connect()`. Where every row is held it is `no-such-method`. The words are SURFACE 7.3 item 48's lean; the types' half of `line.1` has no typed lens to live in yet.
+**Left of `connect()`** (`lens.ts`'s `leftOf`; spec/READS.md pick 18). On the root lens `limit`, `reverse`, `byFn` and `lookup`, which run right of `connect()` alone, and an operator given a function as an argument (a lens is none), are `unencodable` (`line.1`): code cannot travel. Any other operator is `not-held` where the lens's host does not hold every row on purpose, as a client does only while an open of the resource here has `hold: 'all'` (`line.2`), whatever its links hold; its hint names a served view and `f.data.connect()`. Where every row is held it is `no-such-method`. The words are SURFACE 7.3 item 48's lean; the types' half of `line.1` has no typed lens to live in yet.
 
 An operator's name below the root is a method call. A write of a field by a name below bytes cannot be refused here, since the client does not see the row: the kernel answers `bad-shape` (`shape-rule.3`), which the client reads as final, as `conflict` is (V5-50).
 
 Not built yet on the live link:
 
-- `hold: 'all'` at the open (`open.3`);
 - the guards that a moved slot needs (`subscribe.38`, `whole-hold.2`);
 - reads inside a method, and user resources of two-step keys (SURFACE 7.2 item 19).
 
