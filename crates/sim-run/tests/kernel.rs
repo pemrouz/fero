@@ -67,10 +67,11 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // the links"; no world runs a directory yet). The source has a
     // folder, `src/consensus/`, walked too; its ids are Node's, and bite in
     // a switched copy of `tests/raft_door.rs`.
-    let node_only: [&str; 30] = [
+    let node_only: [&str; 31] = [
         "admission-credits.3",
         "client-sessions.14",
         "cluster-version.1",
+        "dir-lease.8/read",
         "input-recorder.1",
         "input-recorder.2",
         "input-recorder.3",
@@ -152,7 +153,7 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // copy of its own plants test instead (`tests/members.rs`,
     // `tests/snap.rs`, `tests/home.rs`, `tests/heal.rs`,
     // `tests/quiet.rs`, `tests/found.rs`, `tests/full.rs`).
-    let healing: [&str; 99] = [
+    let healing: [&str; 100] = [
         "clean-stop.1",
         "clean-stop.2",
         "clean-stop.3",
@@ -164,6 +165,7 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "cluster-version.3",
         "cluster-version.5",
         "disk-incarnation.1",
+        "disk-incarnation.2",
         "error-shape.4",
         "fold-version.1",
         "fold-version.4",

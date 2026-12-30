@@ -19,13 +19,13 @@
 //!    strictly and naming the row's group;
 //! 6. in each life's view of the journal (the segments of its life and
 //!    those before, each ended by the next one's first chain number): each
-//!    durable mark names a row the view holds, the marks rising; a
-//!    restore's boot pieces run from chain 1 without a gap to the piece
-//!    marked last, each naming rows the view holds; each read-back names
-//!    entry rows of its group, their indexes rising by one from its first;
-//!    each log read names an entry row of its reader's group; each frame in
-//!    its pointer form (R12) puts back whole, each row it names holding the
-//!    entry it stands for.
+//!    new durable mark names a row the view holds, and none falls (the last
+//!    again answers a look, spec/DISK.md 2.5); a restore's boot pieces run
+//!    from chain 1 without a gap to the piece marked last, each naming rows
+//!    the view holds; each read-back names entry rows of its group, their
+//!    indexes rising by one from its first; each log read names an entry
+//!    row of its reader's group; each frame in its pointer form (R12) puts
+//!    back whole, each row it names holding the entry it stands for.
 //!
 //! A life has a tape for each of its kernel threads, each read alone by 1 to
 //! 4 and 6. Under `group` a thread's own row numbers, on its durable marks
@@ -255,8 +255,8 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &View<
         }
         match e {
             Event::Fsync { durable: d } => {
-                if d <= durable || view.mine(d).is_none() {
-                    return Err(format!("event {n}: a durable mark {d}, not above {durable} or past the view's rows"));
+                if d < durable || (d > durable && view.mine(d).is_none()) {
+                    return Err(format!("event {n}: a durable mark {d}, below {durable} or past the view's rows"));
                 }
                 durable = d;
             }
@@ -440,8 +440,9 @@ mod tests {
         }
     }
 
-    /// The first event of `kind` on a tape: its offset and its length.
-    fn find(t: &[u8], want: u8) -> Option<(usize, usize)> {
+    /// The first event of `kind` on a tape past `skip` more: its offset and
+    /// its length.
+    fn find(t: &[u8], want: u8, mut skip: usize) -> Option<(usize, usize)> {
         let mut r = Reader::new(&t[usize::try_from(HEADER).unwrap()..]);
         let mut at = usize::try_from(HEADER).unwrap();
         while !r.is_done() {
@@ -449,9 +450,10 @@ mod tests {
             let k = r.rest()[0];
             r.tape_event().ok()?;
             let len = usize::try_from(before - r.left()).unwrap();
-            if k == want {
+            if k == want && skip == 0 {
                 return Some((at, len));
             }
+            skip -= usize::from(k == want);
             at += len;
         }
         None
@@ -470,7 +472,7 @@ mod tests {
         // A frame put on as two events, as with input-recorder.2 off (RP2).
         let mut t = trace.clone();
         let tp = &mut t[0].0[0];
-        let (at, len) = find(tp, tape::kind::FRAME).expect("a frame");
+        let (at, len) = find(tp, tape::kind::FRAME, 0).expect("a frame");
         let Event::Frame { link, frame } = Reader::new(&tp[at..at + len]).tape_event().unwrap() else { unreachable!() };
         let mut two = Vec::new();
         tape::put_event(&mut two, &Event::Frame { link, frame: &frame[..12] });
@@ -498,7 +500,7 @@ mod tests {
         // A digest taken away.
         let mut t = trace.clone();
         let tp = &mut t[0].0[0];
-        let (at, len) = find(tp, tape::kind::DIGEST).expect("a digest");
+        let (at, len) = find(tp, tape::kind::DIGEST, 0).expect("a digest");
         tp.drain(at..at + len);
         assert!(first(&t).contains("before the digest owed"), "{}", first(&t));
         // A journal entry row of another group than its batch's.
@@ -564,27 +566,27 @@ mod tests {
         let (trace, s, l) = (1..=16)
             .find_map(|seed| {
                 let (_, trace) = run(cfg, seed, Some(1), false);
-                let both = |t: &Vec<u8>| find(t, tape::kind::BOOT).is_some() && find(t, tape::kind::FSYNC).is_some();
+                let both = |t: &Vec<u8>| find(t, tape::kind::BOOT, 0).and(find(t, tape::kind::FSYNC, 1)).is_some();
                 let at = (0..trace.len()).find_map(|s| trace[s].0.iter().position(both).map(|l| (s, l)));
                 at.map(|(s, l)| (trace, s, l))
             })
-            .expect("a tape with a boot piece and a durable mark in the first 16 seeds of `crash`");
-        let first = |t: &Trace| check(t, 1).expect_err("the damage is red");
-        let swap = |t: &mut Trace, kind: u8, to: &Event<'_>| {
-            let tp = &mut t[s].0[l];
-            let (at, len) = find(tp, kind).expect("the event");
+            .expect("a tape with a boot piece and two durable marks in the first 16 seeds of `crash`");
+        let (boot, mark) = (tape::kind::BOOT, tape::kind::FSYNC);
+        for (kind, skip, to, says) in [
+            // A boot piece that does not start the restore at chain 1.
+            (boot, 0, Event::Boot { first: 2, last: 2, end: true }, "where the restore's next is 1"),
+            // A durable mark past the rows.
+            (mark, 0, Event::Fsync { durable: u64::MAX }, "a durable mark"),
+            // The second mark below the first.
+            (mark, 1, Event::Fsync { durable: 0 }, "a durable mark 0, below"),
+        ] {
+            let mut t = trace.clone();
+            let (at, len) = find(&t[s].0[l], kind, skip).expect("the event");
             let mut one = Vec::new();
-            tape::put_event(&mut one, to);
-            tp.splice(at..at + len, one);
-        };
-        // A boot piece that does not start the restore at chain 1.
-        let mut t = trace.clone();
-        swap(&mut t, tape::kind::BOOT, &Event::Boot { first: 2, last: 2, end: true });
-        assert!(first(&t).contains("where the restore's next is 1"), "{}", first(&t));
-        // A durable mark past the rows.
-        let mut t = trace.clone();
-        swap(&mut t, tape::kind::FSYNC, &Event::Fsync { durable: u64::MAX });
-        assert!(first(&t).contains("a durable mark"), "{}", first(&t));
+            tape::put_event(&mut one, &to);
+            t[s].0[l].splice(at..at + len, one);
+            assert!(check(&t, 1).expect_err("the damage is red").contains(says), "{says}");
+        }
     }
 
     /// The first frame in its pointer form on a tape: its offset and its length.
