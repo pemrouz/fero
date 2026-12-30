@@ -34,14 +34,14 @@
 // The backing (2.8): the shell gives a maker of backed sources, one `data` Runtime a life
 // (server/backing.ts, the one file that loads `data`); a resource's source is made at the first
 // read of a handle's `data`. This file names only its types.
-import { type Line, line } from './line.ts'
+import { type Line, type Why, line } from './line.ts'
 import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, type Group, type Item, LEADERSHIP, MORE, NOTICES, OPENED, type SlotRun, WAITS, readItems } from './items.ts'
 import type { Backed, Data, MakeData, ToldItem } from './backing.ts'
 import { type Handler, type Own, Run } from './run.ts'
 import { rule } from '../client/src/rule.ts'
-import { mono } from '../client/src/world.ts'
+import { mono, now as wall } from '../client/src/world.ts'
 import { CLIENT_ROOT, type Printer, printer } from '../client/src/fault.ts'
-import { refused } from '../client/src/error.ts'
+import { type FeroError, refused } from '../client/src/error.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { putValue } from '../client/src/codec/value.ts'
 import { END_CODE } from '../client/src/codec/code.ts'
@@ -121,21 +121,46 @@ interface Res {
   readonly system: boolean
   /** Its backed source, made at the first read of a handle's `data` (2.8). */
   backed: Backed | null
-  /** Once kind 15 named it: the wall time of its open, and the store's file for its name. */
-  holder: { readonly since: number, readonly file: string } | null
+  /** What it waits for, once kind 15 said that it waits and until this server leads its home group. */
+  holder: Holder | null
+  /** Once its table is broken: what each open of it fails with. */
+  broken: FeroError | null
 }
 
-/** An open that waits for a holder, as health lists it (spec/HEAL.md 2.3, "Wired"). */
-export interface Holder { readonly name: string, readonly state: 'waits for a holder', readonly since: number, readonly file: string }
+/** An open that waits, as health lists it (2.10): since when, the file its line names, and the line the server's log says. */
+export interface Holder {
+  readonly name: string
+  readonly state: 'waits for a holder' | 'broken'
+  readonly since: number
+  readonly file: string
+  readonly line: string
+}
 
 /**
- * The one line a server's log says of an open that waits for a holder (HEAL 2.3, "Wired"): the
- * one place its words are made.
+ * What the server's log and health say of `name`'s open, which waits for `why` since `since`
+ * (2.10; spec/DISK.md 2.3, 2.10; spec/HEAL.md 2.3, "Wired"): the one place the line's words are
+ * made. With no `why`, no server is known to hold the table, and `file` is the store's.
  */
-export const holderLine = (name: string, file: string): string =>
-  `${name} is waiting for its data. This project's store says ${name} was made before, but no server running now holds it. ` +
-  `If the servers that hold it will come back, start them and ${name} opens. ` +
-  `If that data is really gone, stop every server, delete ${file}, and start again: ${name} is then made new and empty.`
+export const waitLine = (name: string, since: number, why: Why | null, file: string): Holder => {
+  const state = 'waits for a holder'
+  if (why === null) {
+    return { name, state, since, file, line:
+      `${name} is waiting for its data. This project's store says ${name} was made before, but no server running now holds it. ` +
+      `If the servers that hold it will come back, start them and ${name} opens. ` +
+      `If that data is really gone, stop every server, delete ${file}, and start again: ${name} is then made new and empty.` }
+  }
+  if (why.held) {
+    return { name, state, since, file: why.file, line:
+      `${name} is waiting for the server at ${why.address}, which holds its data. ${name} opens here once that server stops. ` +
+      `If that server is gone for good (its computer's machine id is ${why.machine}), delete ${why.file}: ${name} then opens here.` }
+  }
+  return { name, state: 'broken', since, file: why.folder, line:
+    `${name} is broken and stays closed on this server: ${why.code}: ${why.words}. ` +
+    `Its files are in ${why.folder}. This server's other tables go on. ${name} is read again when the server starts again.` }
+}
+
+/** How long, in ms, a home copy hears of no leader before its open is said to wait (HEAL 2.3, "Wired"). */
+const UNLED_MS = 10_000
 
 /** Where `nextSub` starts: app code may give its own local readers any number below. */
 export const SUB_BASE = 2 ** 31
@@ -216,6 +241,8 @@ export class Main {
   readonly say: (line: string) => void
   /** The store's file for a name: the shell's, by its settings; a world has none. */
   readonly #store: (name: string) => string
+  /** Why a table's open waits, as the live server's `io` knows it; none in a world. */
+  readonly #why: ((name: string) => Why | null) | null
 
   /** The live shell's ask for a step when the life's client wants a drain, or a run made something, outside one; none in a world. */
   readonly #poke: (() => void) | null
@@ -226,7 +253,7 @@ export class Main {
   /** A run's ask for a step, outside one (spec/SHELL.md 2.8): its write or end waits for none inside one. */
   readonly #runPoke = (): void => { if (!this.#stepping) this.#poke?.() }
 
-  constructor(o: { founding: Founding, print?: Printer, client?: MakeClient, data?: MakeData, say?: (line: string) => void, store?: (name: string) => string, room?: Uint8Array | null, poke?: () => void, closed?: () => Promise<void> }) {
+  constructor(o: { founding: Founding, print?: Printer, client?: MakeClient, data?: MakeData, say?: (line: string) => void, store?: (name: string) => string, why?: (name: string) => Why | null, room?: Uint8Array | null, poke?: () => void, closed?: () => Promise<void> }) {
     if (!Number.isInteger(o.founding.voters) || o.founding.voters < 1) throw new Error('fero: a founding of no voter')
     if (o.founding.hosts !== undefined && o.founding.hosts.length !== o.founding.voters) throw new Error('fero: a founding whose voters are not its hosts')
     this.founding = o.founding
@@ -238,6 +265,7 @@ export class Main {
     this.#dataMaker = o.data ?? null
     this.say = o.say ?? ((line) => { console.error(line) })
     this.#store = o.store ?? ((name) => `the store's file for ${name}`)
+    this.#why = o.why ?? null
   }
 
   /** The fault printer app code's throws go to. */
@@ -427,6 +455,8 @@ export class Main {
         // A loss, or a gain in a later term, ends the group's runs (2.9 step 7); its own asks
         // wait for their `unknown`.
         this.#leads.set(groupKey(it.group), { leads: it.gained, term: it.term })
+        const led = it.gained && it.group.group === 0 ? this.#withId(it.group.id) : undefined
+        if (led !== undefined) led.holder = null
         // A leader this main thread sees change: own asks waiting out the line wait go now
         // (spec/SHELL.md 2.8).
         this.#client?.resend()
@@ -508,11 +538,9 @@ export class Main {
         return
       }
       case WAITS: {
-        // Said once a life an open; one this life closed says nothing.
+        // One this life closed says nothing.
         const r = this.#byNumber.get(it.number)
-        if (r === undefined || r.holder !== null) return
-        r.holder = { since: it.since, file: this.#store(r.name) }
-        this.say(holderLine(r.name, r.holder.file))
+        if (r !== undefined) this.#waits(r, it.since)
         return
       }
       case OPENED: {
@@ -527,6 +555,25 @@ export class Main {
         return
       }
     }
+  }
+
+  /**
+   * Kind 15: `r` waits, since `since`. Its line is said and health lists it, once for what it
+   * waits for until this server leads it. A broken table's open fails, as each later one does.
+   */
+  #waits(r: Res, since: number): void {
+    const why = this.#why?.(r.name) ?? null
+    // A holder that is gone by now, so the table is about to be held: no line, unless it waits on.
+    if (why === null && this.#why !== null && wall() - since < UNLED_MS) return
+    const said = waitLine(r.name, since, why, this.#store(r.name))
+    if (r.holder?.state === said.state) return
+    r.holder = said
+    this.say(said.line)
+    if (why === null || why.held) return
+    r.broken = refused(why.code, r.name, { detail: why.words, hint: `Look at ${why.folder}, then start the server again.` })
+    this.#reacting = true
+    r.fail(r.broken)
+    void this.rest()
   }
 
   /**
@@ -677,7 +724,7 @@ export class Main {
     const opened = new Promise<void>((ok, no) => { done = ok; fail = no })
     // A system resource's open has no one waiting on it.
     opened.catch(() => {})
-    const r: Res = { name, number, opened, done, fail, ready: false, handles: 0, id: null, layout: [], methods: null, system, backed: null, holder: null }
+    const r: Res = { name, number, opened, done, fail, ready: false, handles: 0, id: null, layout: [], methods: null, system, backed: null, holder: null, broken: null }
     if (!this.#rows.has(name)) this.#rows.set(name, rows)
     this.#byName.set(name, r)
     this.#byNumber.set(number, r)
@@ -699,13 +746,14 @@ export class Main {
   }
 
   /** Each open kind 15 named, while it is open: health lists it until its home group names a leader. */
-  holders(): Holder[] {
-    return [...this.#byNumber.values()].flatMap((r) => (r.holder === null ? [] : [{ name: r.name, state: 'waits for a holder' as const, ...r.holder }]))
-  }
+  holders(): Holder[] { return [...this.#byNumber.values()].flatMap((r) => r.holder ?? []) }
 
-  /** Whether app code has no resource open. */
+  /** What an open of `name` fails with, its table broken in this life; else null. */
+  broken(name: string): FeroError | null { return this.#byName.get(name)?.broken ?? null }
+
+  /** Whether app code has no resource open: one whose open failed is none. */
   get idle(): boolean {
-    for (const r of this.#byName.values()) if (!r.system) return false
+    for (const r of this.#byName.values()) if (!r.system && (r.ready || r.broken === null)) return false
     return true
   }
 

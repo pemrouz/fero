@@ -75,6 +75,7 @@ test('a start whose room() throws is undone: the server is stopped, and no line 
     start: () => { calls.push('start') },
     step: () => 0,
     room: (): ArrayBuffer | null => { calls.push('room'); throw new Error('room: refused') },
+    why: () => null,
     stop: () => { calls.push('stop') },
   }
   try {

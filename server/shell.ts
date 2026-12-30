@@ -18,7 +18,7 @@
 // holds its order.
 // watchSteps(w) lets a timed run see each step's start and end (spec/SHELL.md 5.5, "The rows on
 // the addon"); the shell reads no clock for it, the watcher does.
-import { type Settings, line, lineRoom, startLine, stopLine } from './line.ts'
+import { type Settings, line, lineRoom, lineWhy, startLine, stopLine } from './line.ts'
 import path from 'node:path'
 import { type Holder, Main, useMain } from './main.ts'
 import { lifeData } from './backing.ts'
@@ -133,6 +133,7 @@ export const startShell = (settings: Settings, ended: () => void = () => {}): Ma
       room: lineRoom(),
       poke: s.want,
       store: (name) => storeFile(settings, name),
+      why: lineWhy,
       closed: () => new Promise((done, fail) => {
         // The first macrotask ends the step that closed it; then only if nothing was opened since.
         soon(() => { soon(() => {
@@ -208,7 +209,7 @@ export interface GroupHealth {
   readonly learners: number
 }
 
-/** Call 4 read whole: the journal's durable mark, each group, each member link up; and each open that waits for a holder. */
+/** Call 4 read whole: the journal's durable mark, each group, each member link up; and each open that waits. */
 export interface Health {
   readonly durable: number | null
   readonly groups: readonly GroupHealth[]
@@ -229,13 +230,13 @@ export const nameHash = (project: string, name: string): string => {
 export const storeFile = (s: Pick<Settings, 'project' | 'dir'>, name: string): string =>
   path.join(path.dirname(path.resolve(s.dir)), 'objects', `id-${nameHash(s.project, name)}`)
 
-/** The opens that wait for a holder still: those whose group 0 names no leader. */
+/** The opens that wait still: those whose group 0 names no leader. */
 export const waiting = (holders: readonly Holder[], groups: readonly GroupHealth[]): Holder[] =>
   holders.filter((h) => !groups.some((g) => g.name === h.name && g.group === 0 && (g.leader !== 0 || g.role === 'leads')))
 
 const HEALTH_ROOM = 64 * 1024
 
-/** This server's health (call 4), decoded, with the opens that wait for a holder, read on its own main thread. Throws when no server runs. */
+/** This server's health (call 4), decoded, with the opens that wait, read on its own main thread. Throws when no server runs. */
 export const health = (): Health => {
   if (shell === null) throw new Error('fero: no server runs')
   const buf = new Uint8Array(HEALTH_ROOM)

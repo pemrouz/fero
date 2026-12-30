@@ -3,11 +3,13 @@
 // live read, over the addon, is live.test.ts's.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { decodeHealth, storeFile, waiting } from '../shell.ts'
-import { holderLine } from '../main.ts'
+import { type GroupHealth, decodeHealth, storeFile, waiting } from '../shell.ts'
+import { waitLine } from '../main.ts'
+import type { Why } from '../line.ts'
+import { FeroError } from '../../client/src/error.ts'
 import { fero } from '../open.ts'
-import { OPENED, WAITS } from '../items.ts'
-import { aroundMain, opened, take, waits } from './stub.ts'
+import { LEADERSHIP, OPENED, WAITS } from '../items.ts'
+import { aroundMain, leadership, opened, outcome, take, waits } from './stub.ts'
 
 const id = (fill: number): Uint8Array => new Uint8Array(16).fill(fill)
 /** A row: its kind, its body's length as a varint under 128, and its body. */
@@ -43,25 +45,82 @@ test('the store\'s file for a name is `objects` beside the dir, named by SHAPES 
   assert.equal(storeFile({ project: 'shop', dir: '/r/m1' }, 'orders'), '/r/objects/id-8ef0e4e12b4121a641f2e4e12b4221a6')
 })
 
+const file = (n: string): string => `/r/objects/id-${n}`
+const since = 1_700_000_000_005
+
+/** Call 4's row of `group` of `orders`, whose leader is `leader`, as `decodeHealth` gives it. */
+const copy = (leader: number, group = 0): GroupHealth => ({ name: 'orders', id: '01', group, role: 'follows', term: 1, leader, commit: 0, applied: 0, voters: 1, learners: 0 })
+
 test('an open that waits for a holder (kind 15) is said once in the log and listed until its home group names a leader', async () => {
   const said: string[] = []
-  const file = (n: string): string => `/r/objects/id-${n}`
   await aroundMain({ say: (l) => { said.push(l) }, store: file }, async (line, m) => {
     void fero('orders', { server: true })
     void fero('totals', { server: true })
-    const since = 1_700_000_000_005
     line.takes.push(take([WAITS, waits(1, since)], [WAITS, waits(1, since)], [OPENED, opened(1)]))
     m.turn()
-    assert.deepEqual(said, [holderLine('orders', file('orders'))])
-    assert.match(said[0] ?? '', /^orders is waiting for its data\. .* delete \/r\/objects\/id-orders, and start again: orders is then made new and empty\.$/)
-    const w = { name: 'orders', state: 'waits for a holder', since, file: file('orders') }
+    const w = waitLine('orders', since, null, file('orders'))
+    assert.deepEqual(said, [w.line])
+    assert.match(w.line, /^orders is waiting for its data\. .* delete \/r\/objects\/id-orders, and start again: orders is then made new and empty\.$/)
+    assert.deepEqual([w.state, w.since, w.file], ['waits for a holder', since, file('orders')])
     assert.deepEqual(m.holders(), [w])
-    const row = (leader: number, group = 0) => ({ name: 'orders', id: '01', group, role: 'follows' as const, term: 1, leader, commit: 0, applied: 0, voters: 1, learners: 0 })
-    assert.deepEqual(waiting(m.holders(), [row(0), row(2, 1)]), [w], 'no leader of group 0: it waits')
-    assert.deepEqual(waiting(m.holders(), [row(2)]), [], 'group 0 names a leader: it waits no longer')
+    assert.deepEqual(waiting(m.holders(), [copy(0), copy(2, 1)]), [w], 'no leader of group 0: it waits')
+    assert.deepEqual(waiting(m.holders(), [copy(2)]), [], 'group 0 names a leader: it waits no longer')
     // An item of a number this life never opened says nothing.
     line.takes.push(take([WAITS, waits(7, since)]))
     m.turn()
     assert.equal(said.length, 1)
+  })
+})
+
+test('a table another server holds: the line names it, its computer and its record; said again only once the table was led here (DISK 2.10)', async () => {
+  const said: string[] = []
+  let why: Why | null = null
+  await aroundMain({ say: (l) => { said.push(l) }, store: file, why: () => why, now: () => since + 50 }, async (line, m) => {
+    const open = fero('orders', { server: true })
+    const turn = (...items: [number, Uint8Array][]): void => { line.takes.push(take(...items)); m.turn() }
+    // The holder was gone by the time the main thread asked: the table is about to be held.
+    turn([WAITS, waits(1, since)])
+    assert.deepEqual([said, m.holders()], [[], []])
+    why = { held: true, address: '10.0.0.2:4000', machine: 'host-b', file: '/r/data/#log/ab' }
+    turn([WAITS, waits(1, since)])
+    why = { ...why, address: '10.0.0.3:4000' }
+    turn([WAITS, waits(1, since)])
+    assert.equal(said.length, 1, 'said once')
+    assert.match(said[0]!, /^orders is waiting for the server at 10\.0\.0\.2:4000, .*machine id is host-b.* delete \/r\/data\/#log\/ab: orders then opens here\.$/)
+    assert.deepEqual(m.holders(), [{ name: 'orders', state: 'waits for a holder', since, file: '/r/data/#log/ab', line: said[0] }])
+    assert.equal(await outcome(open), 'waiting')
+    turn([OPENED, opened(1)], [LEADERSHIP, leadership(1, true, 3)])
+    assert.equal(m.holders().length, 1, 'its home group is not led yet')
+    turn([LEADERSHIP, leadership(0, true, 3)])
+    assert.deepEqual(m.holders(), [])
+    turn([WAITS, waits(1, since + 40)])
+    assert.deepEqual([said.length, m.holders()[0]?.since], [2, since + 40], 'lost after it was led: said again')
+  })
+})
+
+test('a broken table: its open fails with the refusal\'s name and words, and so does each later one; health lists it, and another table\'s open goes on (DISK 2.3)', async () => {
+  const said: string[] = []
+  const broken: Why = { held: false, code: 'group-tainted', folder: '/r/data/orders', words: 'the row at chain 7 cannot be read' }
+  let closed = 0
+  const o = { say: (l: string) => { said.push(l) }, why: (n: string) => (n === 'orders' ? broken : null), closed: async () => { closed++ } }
+  await aroundMain(o, async (line, m) => {
+    const methods = { m: () => null }
+    const opens = [fero('orders', { server: true, methods }), fero('orders', { server: true })]
+    for (const p of opens) p.catch(() => {})
+    const totals = fero('totals', { server: true })
+    line.takes.push(take([WAITS, waits(1, since)], [WAITS, waits(1, since)], [OPENED, opened(2)]))
+    m.turn()
+    for (const open of [() => opens[0]!, () => opens[1]!, () => fero('orders', { server: true, methods })]) {
+      const e = await outcome(open())
+      assert.ok(e instanceof FeroError, String(e))
+      assert.deepEqual([e.code, e.outcome, e.resource, e.message], ['group-tainted', 'refused', 'orders', `fero: group-tainted (refused): ${broken.words}`])
+      assert.match(e.hint, /\/r\/data\/orders/)
+    }
+    assert.equal(said.length, 1)
+    assert.match(said[0]!, /^orders is broken and stays closed on this server: group-tainted: the row at chain 7 cannot be read\. .*other tables go on/)
+    assert.deepEqual(m.holders(), [{ name: 'orders', state: 'broken', since, file: '/r/data/orders', line: said[0] }])
+    assert.equal(closed, 0, 'totals keeps the server')
+    await (await totals).close()
+    assert.equal(closed, 1, 'an open that failed keeps no server up')
   })
 })

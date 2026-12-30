@@ -13,9 +13,9 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { line, lineRoom, startLine, stopLine, type Settings } from '../line.ts'
-import { startShell, stopShell } from '../shell.ts'
+import { health as shellHealth, startShell, stopShell } from '../shell.ts'
 import { TAKE_ROOM, type Main } from '../main.ts'
 import { fero, type ServerOpened } from '../open.ts'
 import { Reader } from '../../client/src/codec/num.ts'
@@ -55,6 +55,14 @@ const watch = (h: ServerOpened): unknown[] => {
   Object.defineProperty(obj, 'v', { set: (x: unknown) => { sets.push(JSON.parse(JSON.stringify(x))) }, enumerable: true })
   h.data.connect(obj, 'v')
   return sets
+}
+
+/** What the error stream was told while `fn` ran, a line each. */
+const saying = async (fn: () => Promise<void>): Promise<string[]> => {
+  const said: string[] = [], real = console.error
+  console.error = (...x: unknown[]) => { said.push(x.map(String).join(' ')) }
+  try { await fn() } finally { console.error = real }
+  return said
 }
 
 let settings: Settings
@@ -147,6 +155,60 @@ test('a stop, and a start again on the same dir: the rows come back from the jou
   orders = await fero('orders', { server: true }) as ServerOpened
   const sets = watch(orders)
   await until('the rows read again', () => JSON.stringify(sets.at(-1)) === JSON.stringify({ k1: { qty: 2 }, k2: { qty: 5 } }))
+  stopShell()
+})
+
+test('a table another process holds: the open waits, the log and health name the holder, and it goes on once that server stops (DISK 2.10)', LIMIT, async () => {
+  const at = `127.0.0.1:${await port()}`
+  const script = path.join(scratch, 'holder.ts')
+  fs.writeFileSync(script, `
+    import { startShell } from ${JSON.stringify(path.join(repo, 'server', 'shell.ts'))}
+    import { fero } from ${JSON.stringify(path.join(repo, 'server', 'open.ts'))}
+    startShell(${JSON.stringify({ ...settings, hosts: [at] })})
+    const orders = await fero('orders', { server: true })
+    await orders.set(['k3'], { qty: 7 })
+    console.log('holds orders')`)
+  const child = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', script], { stdio: ['ignore', 'pipe', 'inherit'] })
+  try {
+    let out = ''
+    child.stdout.on('data', (b: Buffer) => { out += b.toString() })
+    await until('the other server holds orders', () => out.includes('holds orders'))
+    const said = await saying(async () => {
+      m = startShell(settings)
+      const open = fero('orders', { server: true })
+      await until('orders waits', () => shellHealth().waits.some((w) => w.name === 'orders'))
+      const w = shellHealth().waits.find((x) => x.name === 'orders')
+      assert.deepEqual([w?.state, path.dirname(w?.file ?? '')], ['waits for a holder', path.join(settings.dir, 'data', '#log')])
+      assert.ok(fs.readFileSync(w?.file ?? '', 'utf8').includes(at), 'the file is the holder\'s record')
+      child.kill('SIGINT')
+      orders = await open as ServerOpened
+    })
+    const line = said.filter((l) => l.startsWith('orders is waiting for the server'))
+    assert.equal(line.length, 1, said.join('\n'))
+    assert.ok(line[0]?.includes(`the server at ${at}, which holds its data`), said.join('\n'))
+    const sets = watch(orders)
+    await until('its rows, the other server\'s with them', () => JSON.stringify(sets.at(-1)) === JSON.stringify({ k1: { qty: 2 }, k2: { qty: 5 }, k3: { qty: 7 } }))
+    await until('orders waits no more', () => !shellHealth().waits.some((w) => w.name === 'orders'))
+  } finally {
+    child.kill('SIGKILL')
+  }
+  stopShell()
+})
+
+test('a broken table: its open fails with the refusal\'s name, health lists it, and the other tables go on (DISK 2.3)', LIMIT, async () => {
+  const folder = path.join(settings.dir, 'data', 'totals')
+  const start = fs.readdirSync(path.join(folder, '0')).filter((f) => f.startsWith('start-')).at(-1) ?? ''
+  fs.writeFileSync(path.join(folder, '0', start), 'not a start file')
+  const said = await saying(async () => {
+    m = startShell(settings)
+    orders = await fero('orders', { server: true }) as ServerOpened
+    for (const time of ['first', 'again']) {
+      await assert.rejects(fero('totals', { server: true }), (e: unknown) => (e as { code?: string }).code === 'journal-unreadable' && /totals/.test((e as Error).message), time)
+    }
+  })
+  assert.equal(said.filter((l) => l.startsWith('totals is broken')).length, 1, said.join('\n'))
+  assert.deepEqual(shellHealth().waits.map((w) => [w.name, w.state, w.file]), [['totals', 'broken', folder]])
+  await orders.set(['k4'], { qty: 1 })
   stopShell()
 })
 

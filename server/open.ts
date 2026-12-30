@@ -199,6 +199,8 @@ const optionsOf = (name: string, o: Readonly<Record<string, unknown>>, founding:
 /** Opens `name` on the main thread `m`. */
 const openOn = (m: Main, name: string, o: Readonly<Record<string, unknown>>): Promise<ServerOpened> => {
   m.reacts()
+  const broken = m.broken(name)
+  if (broken !== null) return Promise.reject(broken)
   const asks = optionsOf(name, o, m.founding)
   if (asks instanceof FeroError) return Promise.reject(asks)
   const { methods, rows } = asks
