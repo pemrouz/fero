@@ -2,13 +2,11 @@
 //
 // On a row or a field, the store answers, with no trip (`get.2`), where the partition is held
 // on purpose here (its own selection's subscription goes on, or the whole resource's picture of
-// its group is in and its subscription there has not stopped) and the holder's place for the
-// slot is at or past the floor, the highest position this process has seen there (M-mono).
+// its group is in) and the holder's place for the slot is at or past the floor, the highest position this process has seen there (M-mono).
 // Else one `SUB` of selector 3, a one-time read, goes to a copy of the partition's group with
 // that floor as its cursor (`positions.2`): its picture is the answer, `END end` follows it, and
 // nothing is kept (`get.1`, `subscribe.28`). On the root, the ready whole's rows once its place
-// is at the floor in every slot; refused `not-held` with no whole ready, or where a stopped
-// group is behind the floor. reads.ts decides and takes the answer; this file holds the
+// is at the floor in every slot; refused `not-held` with no whole ready. reads.ts decides and takes the answer; this file holds the
 // checks and the rules, and the one reader of its options (spec/READS.md pick 7).
 // `{ version: true }` (`get.3`; spec/SURFACE.md 5.5 picks 1 to 3): on a row's or a field's lens
 // the answer is `{ value, version }`, the row's version as text, from the store's version column
@@ -157,14 +155,6 @@ export const everyRow = (store: Store): Record<string, unknown> => {
   return Object.freeze(out)
 }
 
-/**
- * The refusal of `get()` on the root with no whole resource held (7.3 item 6), or with one whose
- * subscription of group `stopped` stopped behind this process's floor there (2.9).
- */
-export const notHeld = (resource: string, stopped: number | null = null): FeroError =>
-  stopped === null
-    ? refused('not-held', resource, { detail: 'get() of every row with no whole resource held', hint: 'connect() the root and read its value: a one-time read of every row is not built yet.' })
-    : refused('not-held', resource, {
-      detail: `get() of every row: the whole resource's live link stopped for group ${stopped}, behind a position this process has seen there`,
-      hint: 'connect() the root again: it takes the stopped group as a fresh picture, and get() answers once it is in.',
-    })
+/** The refusal of `get()` on the root with no whole resource held (7.3 item 6). */
+export const notHeld = (resource: string): FeroError =>
+  refused('not-held', resource, { detail: 'get() of every row with no whole resource held', hint: 'connect() the root and read its value: a one-time read of every row is not built yet.' })

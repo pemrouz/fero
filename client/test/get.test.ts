@@ -12,7 +12,7 @@ import { Writer } from '../src/codec/num.ts'
 import { ONE_READ, PARTITION, STATE, putSnap } from '../src/codec/flow.ts'
 import { versionText } from '../src/codec/version.ts'
 import { type ServerSub, Script, EPOCH_MS, frameOf, groupOfSlot, settle, settled } from './script.ts'
-import { K, J, M, slot, start, go, whole, subOf, seqIn, change, deltaOn, plain } from './reading.ts'
+import { K, J, M, slot, start, go, whole, subOf, seqIn, change, deltaOn } from './reading.ts'
 
 // ---- A row ----
 
@@ -120,9 +120,9 @@ test('get() on the root gives a frozen object: no row can be added, removed or p
   assert.ok(Object.isFrozen(all[K]))
 })
 
-test('get() on the root with a stopped group behind the floor is refused not-held, a FeroError, at once or while it waits', async () => {
-  const notHeld = (e: unknown): boolean => e instanceof FeroError && e.code === 'not-held' && e.outcome === 'refused' && /connect\(\) the root again/.test(e.hint ?? '')
-  // The group stops; then a write in it raises the floor past its place.
+test('get() on the root once a stop ended the whole is refused not-held, a FeroError, at once or while it waits (connect.8)', async () => {
+  const notHeld = (e: unknown): boolean => e instanceof FeroError && e.code === 'not-held' && e.outcome === 'refused'
+  // The group stops: the whole's links end with its code, and the whole with them.
   {
     const { s, f } = await start()
     s.put({ [K]: { n: 1 } })
@@ -131,9 +131,9 @@ test('get() on the root with a stopped group behind the floor is refused not-hel
     const w0 = whole(s, 0)
     s.end(w0.link, { sub: w0.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
     await go(s)
-    await f.set([K], { n: 2 })
+    await assert.rejects(w.closed, (e: unknown) => e instanceof FeroError && e.code === 'bad-cursor')
     const all = f.data.get()
-    assert.equal(await settled(all), true, 'it does not wait for a place that never moves')
+    assert.equal(await settled(all), true, 'at once')
     await assert.rejects(Promise.resolve(all), notHeld)
   }
   // A root get waits for the floor; then the group stops.
@@ -153,17 +153,6 @@ test('get() on the root with a stopped group behind the floor is refused not-hel
     await go(s)
     assert.equal(await settled(all), true, 'the stop refuses it')
     await assert.rejects(Promise.resolve(all), notHeld)
-  }
-  // A stopped group at the floor: the whole's rows, as its value shows them.
-  {
-    const { s, f } = await start()
-    s.put({ [K]: { n: 1 } })
-    const w = f.data.connect()
-    await w.ready
-    const w1 = whole(s, 1)
-    s.end(w1.link, { sub: w1.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
-    await go(s)
-    assert.deepEqual(plain(await f.data.get()), { [K]: { n: 1 } })
   }
 })
 

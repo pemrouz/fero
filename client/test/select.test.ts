@@ -7,8 +7,10 @@ import { AGAIN_MS } from '../src/net.ts'
 import { BAD_CURSOR, END_CODE, MOVED, RETRY } from '../src/codec/code.ts'
 import { FeroError } from '../src/error.ts'
 import { ONE_READ, PARTITION, STATE, WHOLE } from '../src/codec/flow.ts'
-import { EPOCH_MS, groupOfSlot, opened, settle, settled, type Any } from './script.ts'
+import { EPOCH_MS, groupOfSlot, opened, rejection, settle, settled, type Any } from './script.ts'
 import { K, J, M, X, slot, NONE, start, go, whole, subOf, seqIn, keeper, change, deltaOn, placeOf, plain } from './reading.ts'
+
+const isCode = (e: unknown, code: string): boolean => e instanceof FeroError && e.code === code
 
 // ---- What a connect sends (CL3) ----
 
@@ -59,7 +61,7 @@ test('a partition outside a whole sends one SUB of selector 2, its key and its s
   assert.equal(s.subs.filter((x) => x.sub.selector === PARTITION).length, 1, 'J sends no SUB: the whole holds its group')
 })
 
-test('a partition sends its own SUB while the whole\'s picture of its group is not in, or once the whole stopped there (selection.4)', async () => {
+test('a partition sends its own SUB while the whole\'s picture of its group is not in, or once a stop ended the whole (selection.4)', async () => {
   const { s, f } = await start()
   s.auto.subs = false
   f.data.connect()
@@ -76,7 +78,7 @@ test('a partition sends its own SUB while the whole\'s picture of its group is n
   t.f.data[X].connect()
   t.f.data[K].connect()
   await settle()
-  assert.deepEqual(t.s.subs.filter((x) => x.sub.selector === PARTITION).map((x) => x.sub.key?.[0]), [X], 'X\'s group stopped: its own SUB; K\'s goes on: none')
+  assert.deepEqual(t.s.subs.filter((x) => x.sub.selector === PARTITION).map((x) => x.sub.key?.[0]), [X, K], 'X\'s group stopped, which ended the whole: each its own SUB')
 })
 
 test('a SUB goes only where the resource\'s check was answered: on a new link a hint goes first, and a hint refused there stops it with a named fault', async () => {
@@ -104,7 +106,9 @@ test('a SUB goes only where the resource\'s check was answered: on a new link a 
   await settle()
   assert.equal(s.subs.length, before, 'no SUB where the check failed')
   assert.ok(s.faults.some((e) => e instanceof Error && /check/.test(e.message)), 'one named fault')
-  assert.equal(await settled(h.ready), false)
+  // Its picture had not come: ready rejects with the check's code (connect.8).
+  const e = await rejection(h.ready)
+  assert.ok(e instanceof FeroError && e.code === 'wrong-cluster', String(e))
 })
 
 // ---- Ready, and the floor this process holds (M-mono) ----
@@ -371,10 +375,11 @@ test('when the whole ends, a partition it covered subscribes again from the whol
   assert.deepEqual(p.value, { n: 4 })
 })
 
-test('when the whole stops for one group, only the partitions of that group subscribe on their own (selection.5)', async () => {
+test('when a stop ends the whole, each partition it covered subscribes on its own, its row kept; the rows no one holds are let go (selection.5; subscribe.27)', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
   s.put({ [X]: { n: 2 } })
+  s.put({ [J]: { n: 3 } })
   const w = f.data.connect()
   await w.ready
   const pk = f.data[K].connect()
@@ -386,11 +391,15 @@ test('when the whole stops for one group, only the partitions of that group subs
   s.end(w1.link, { sub: w1.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
   await go(s)
   await settle()
-  assert.deepEqual(s.subs.filter((x) => x.sub.selector === PARTITION).map((x) => x.sub.key?.[0]), [X])
+  assert.deepEqual(s.subs.filter((x) => x.sub.selector === PARTITION).map((x) => x.sub.key?.[0]).sort(), [K, X].sort())
   assert.deepEqual([pk.value, px.value], [{ n: 1 }, { n: 2 }])
+  assert.deepEqual(s.ends.map((x) => x.end.sub), [whole(s, 0).sub.sub], 'END on the group that went on')
+  assert.deepEqual(s.client.reads.held('orders').sort(), [K, X].sort(), 'J, which only the whole held, is let go')
+  const e = await rejection(w.closed)
+  assert.ok(e instanceof FeroError && e.code === 'bad-cursor', String(e))
 })
 
-test('a partition not ready yet, reading a whole behind the floor, is ready once the whole ends or stops for its group: it takes one fresh picture, and a write under it resolves (selection.5)', async () => {
+test('a partition not ready yet, reading a whole behind the floor, is ready once the whole ends, by a disconnect or a stop: it takes one fresh picture, and a write under it resolves (selection.5)', async () => {
   for (const how of ['disconnect', 'bad-cursor'] as const) {
     const { s, f } = await start()
     s.put({ [K]: { n: 1 } })
@@ -425,8 +434,8 @@ test('a partition not ready yet, reading a whole behind the floor, is ready once
 
 // ---- A later connect after a stop (hold.1) ----
 
-test('a later connect on a selection one of whose subscriptions stopped takes that group, or that partition, again as one fresh picture (hold.1)', async () => {
-  // A whole stopped for group 0 before its picture: the next connect sends group 0 again.
+test('a later connect after a stop is a new selection with SUBs of its own, each group or the partition as one picture (hold.1)', async () => {
+  // A whole stopped for group 0 before its picture: its ready rejects, and the next connect sends both groups.
   {
     const { s, f } = await start()
     s.put({ [K]: { n: 1 } })
@@ -438,18 +447,18 @@ test('a later connect on a selection one of whose subscriptions stopped takes th
     s.end(w0.link, { sub: w0.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
     await go(s)
     assert.equal(s.faults.length, 1)
+    assert.ok(isCode(await rejection(a.ready), 'bad-cursor'))
+    const n = s.subs.length
     const b = f.data.connect()
     await settle()
-    const again = whole(s, 0)
-    assert.notEqual(again, w0, 'a SUB for the group it lacks')
-    assert.deepEqual(again.sub.cursor, [], 'one fresh picture')
-    s.answer(again)
+    assert.equal(s.subs.length, n + 2, 'a SUB a group')
+    s.answer(whole(s, 0))
+    s.answer(whole(s, 1))
     await go(s)
-    await a.ready
     await b.ready
     assert.deepEqual(b.value[K], { n: 1 })
   }
-  // A ready whole stopped for group 0: the next connect takes it again, and catches up.
+  // A ready whole stopped for group 0: the next connect reads the rows the server holds now.
   {
     const { s, f } = await start()
     s.put({ [K]: { n: 1 } })
@@ -460,13 +469,13 @@ test('a later connect on a selection one of whose subscriptions stopped takes th
     await go(s)
     s.put({ [K]: { n: 2 } })
     await settle()
-    assert.deepEqual(a.value[K], { n: 1 }, 'stopped: it keeps its last value')
-    f.data.connect()
-    await settle()
-    assert.deepEqual(whole(s, 0).sub.cursor, [])
-    assert.deepEqual(a.value[K], { n: 2 }, 'the fresh picture is in')
+    const b = f.data.connect()
+    await b.ready
+    assert.equal(s.subs.length, 4)
+    assert.deepEqual(b.value[K], { n: 2 })
+    assert.ok(isCode(await rejection(a.closed), 'bad-cursor'))
   }
-  // A partition whose own SUB stopped: the next connect on it takes it again.
+  // A partition whose own SUB stopped: the next connect on it is a new partition.
   {
     const { s, f } = await start()
     s.put({ [K]: { n: 1 } })
@@ -477,32 +486,12 @@ test('a later connect on a selection one of whose subscriptions stopped takes th
     await go(s)
     s.put({ [K]: { n: 2 } })
     await settle()
-    f.data[K].connect()
-    await settle()
+    const q = f.data[K].connect()
+    await q.ready
     assert.notEqual(subOf(s, PARTITION, K), ps)
-    assert.deepEqual(subOf(s, PARTITION, K).sub.cursor, [])
-    assert.deepEqual(p.value, { n: 2 })
+    assert.deepEqual(q.value, { n: 2 })
+    assert.ok(isCode(await rejection(p.closed), 'bad-cursor'))
   }
-})
-
-test('a later connect\'s restart reads the stopped group as lacking until its fresh picture is in: get() makes a trip meanwhile (hold.1)', async () => {
-  const { s, f } = await start()
-  s.put({ [K]: { n: 1 } })
-  const w = f.data.connect()
-  await w.ready
-  const w0 = whole(s, 0)
-  s.end(w0.link, { sub: w0.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
-  await go(s)
-  s.put({ [K]: { n: 2 } })
-  s.auto.subs = false
-  f.data.connect()
-  await settle()
-  const g = f.data[K].get()
-  await settle()
-  const r = subOf(s, ONE_READ, K)
-  s.answer(r)
-  await go(s)
-  assert.deepEqual(await g, { n: 2 }, 'the server\'s row, by a trip')
 })
 
 test('a later connect on a partition whose own SUB stopped, while the whole reads its group, sends no SUB: the whole takes it over', async () => {
@@ -522,7 +511,8 @@ test('a later connect on a partition whose own SUB stopped, while the whole read
   await go(s)
   s.end(ps.link, { sub: ps.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
   await go(s)
-  f.data[K].connect()
+  assert.ok(isCode(await rejection(p.closed), 'bad-cursor'))
+  const q = f.data[K].connect()
   await settle()
   assert.equal(s.subs.filter((x) => x.sub.selector === PARTITION).length, 1, 'no SUB of its own')
   w0.live = true
@@ -532,7 +522,7 @@ test('a later connect on a partition whose own SUB stopped, while the whole read
   s.auto.subs = true
   s.put({ [K]: { n: 3 } })
   await settle()
-  assert.deepEqual(p.value, { n: 3 }, 'it follows the whole')
+  assert.deepEqual(q.value, { n: 3 }, 'it follows the whole')
 })
 
 // ---- How a selection ends ----
@@ -594,56 +584,6 @@ test('close ends the selections with their ENDs, settles their handles\' closed 
   assert.ok(e instanceof FeroError && e.code === 'closed' && e.outcome === 'refused', String(e))
   assert.equal(s.client.reads.live, 0)
   assert.deepEqual(s.ends.map((x) => x.end.sub).sort(), s.subs.map((x) => x.sub.sub).sort(), 'an END for each SUB')
-})
-
-test('a whole stopped for one group keeps that group\'s rows when another selection ends: its handles keep their last value', async () => {
-  const { s, f } = await start()
-  s.put({ [K]: { n: 1 } })
-  s.put({ [X]: { n: 2 } })
-  const w = f.data.connect()
-  await w.ready
-  const w1 = whole(s, 1)
-  s.end(w1.link, { sub: w1.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
-  await go(s)
-  await settle()
-  assert.deepEqual([w.value[K], w.value[X]], [{ n: 1 }, { n: 2 }], 'the stop keeps the last value')
-  // A partition of the other group, read from the whole, connected and let go.
-  const pk = f.data[K].connect()
-  await pk.ready
-  pk.disconnect()
-  await go(s)
-  await settle()
-  assert.deepEqual([w.value[K], w.value[X]], [{ n: 1 }, { n: 2 }], 'no log removed X: it stays')
-  assert.deepEqual(s.client.reads.held('orders').sort(), [K, X].sort())
-  // A partition of the stopped group, on its own SUB, let go: the whole still holds X.
-  const px = f.data[X].connect()
-  await px.ready
-  px.disconnect()
-  await go(s)
-  await settle()
-  assert.deepEqual(w.value[X], { n: 2 })
-  // A later connect takes the stopped group again as one fresh picture. Until it is in, another
-  // selection's end still keeps X; the picture then replaces the group's rows.
-  s.put({ [X]: undefined })
-  s.auto.subs = false
-  const w2 = f.data.connect()
-  await settle()
-  const pk2 = f.data[K].connect()
-  await pk2.ready
-  pk2.disconnect()
-  await go(s)
-  await settle()
-  assert.deepEqual(w.value[X], { n: 2 }, 'kept until the fresh picture is in')
-  s.answer(whole(s, 1))
-  await go(s)
-  await settle()
-  assert.equal(w.value[X], undefined, 'the fresh picture lacks X: removed')
-  // Once the whole ends, nothing holds them.
-  w2.disconnect()
-  w.disconnect()
-  await go(s)
-  await settle()
-  assert.deepEqual(s.client.reads.held('orders'), [])
 })
 
 test('a callback that disconnects its whole mid-DELTA: the DELTA\'s later runs are not folded, and no row comes back after the prune', async () => {

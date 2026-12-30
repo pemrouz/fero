@@ -8,7 +8,10 @@
 // callback may end its own link, `link-ends.4`), then once per commit (`connect.3`). A throw
 // in `fn` is one line of the fault printer, never a throw into the link's step (`fault.1`).
 // A link ends by `disconnect()` or its resource's end, never by the collector (`link-ends.1`):
-// nothing here is weak.
+// nothing here is weak. At an end by the app `closed` resolves, and `ready`, if the picture had not
+// come, rejects `aborted` (`connect.10`); at an end for a reason both reject with it (`connect.8`).
+// `closed` is made when first read, with a quiet handler, so no rejection is ever unhandled; an
+// end for a reason that no one reads `closed` for is one fault line (`connect.7`).
 import { rule } from './rule.ts'
 import { type Printer } from './fault.ts'
 import { type Step } from './codec/change.ts'
@@ -37,7 +40,30 @@ export interface LinkSource {
   /** The link ends: the selection's count drops. */
   drop(link: LiveLink): void
   readonly print: Printer
+  /** The one fault line of an end for a reason (`connect.7`). */
+  fault(e: Error): void
 }
+
+/** An end by the app (spec/READS.md pick 12). */
+export type By = 'disconnect' | 'signal' | 'until' | 'close'
+
+/**
+ * The ends by the app that reject `ready` `aborted` before the first picture (`connect.10`). 7.3
+ * item 47's lean: each of them, so `await h.ready` never waits for good. Its other way, a
+ * signal's alone: `new Set<By>(['signal'])`.
+ */
+const ABORTS_READY: ReadonlySet<By> = new Set<By>(['disconnect', 'signal', 'until', 'close'])
+
+const ENDED_BY: Readonly<Record<By, string>> = { disconnect: 'disconnect()', signal: 'its signal', until: 'its until', close: 'close()' }
+
+/** A marker's body that holds no state, so asking it makes nothing. */
+const on = (): boolean => true
+
+/**
+ * Whether an end for a reason prints its one fault line (`connect.7`): where some link it ends
+ * never had `closed` read. Off, every such end prints it, as a stop did before.
+ */
+export const says = (unread: boolean): boolean => unread || !rule('connect.7', on, false)
 
 /** Calls a link's callback; a throw goes to the fault printer (`fault.1`). */
 export const call = (l: LiveLink, v: unknown, c: Commit, print: Printer): void => {
@@ -130,8 +156,10 @@ export class LiveLink {
   /** Its picture came: `ready` resolves. */
   #readied = false
   #ended = false
-  /** Why it ended, where it ended for a reason, not by the app: `ready` and `closed` reject with it. */
-  #why: FeroError | null = null
+  /** Why it ended, where it ended for a reason, not by the app: `closed` rejects with it. */
+  #why: Error | null = null
+  /** What `ready` rejects with, where the link ended before its picture: the reason, or `aborted`. */
+  #noReady: Error | null = null
   /** Its signal's and its until's listeners, dropped at its end, whichever end it is (`link-ends.2`). */
   #unlisten: (() => void) | null = null
 
@@ -151,7 +179,8 @@ export class LiveLink {
 
   /** It ends at its signal or its until too; at once where either has (spec/READS.md pick 12). */
   listen(signal: Stop | null, until: Target | null): void {
-    if (!this.#ended) this.#unlisten = listen(signal, until, () => { this.end() })
+    // The first to fire ends it, so where the signal has aborted it was the signal.
+    if (!this.#ended) this.#unlisten = listen(signal, until, () => { this.end(signal?.aborted === true ? 'signal' : 'until') })
   }
 
   /** The selection is ready: the first call is queued, and `ready` resolves behind it. */
@@ -182,7 +211,7 @@ export class LiveLink {
     if (this.#ready === null) {
       this.#ready = promised()
       if (this.#readied) this.#ready.ok(this.handle)
-      else if (this.#why !== null) this.#ready.err(this.#why)
+      else if (this.#noReady !== null) this.#ready.err(this.#noReady)
     }
     return this.#ready.promise
   }
@@ -195,8 +224,9 @@ export class LiveLink {
     return this.#closed.promise
   }
 
+  /** `closed` resolves at an end by the app, and rejects with the reason at any other (`connect.8`). Off, it resolves at each. */
   #settle(closed: Promised<void>): void {
-    if (this.#why === null) closed.ok()
+    if (this.#why === null || !rule('connect.8', on, false)) closed.ok()
     else closed.err(this.#why)
   }
 
@@ -213,14 +243,24 @@ export class LiveLink {
   #named(): FeroError { return namedStep(this.#source.resource, [...this.#source.key, ...this.path]) }
 
   /** Its value steps into an array by a name (`lens.6`): it ends with that `bad-path`. */
-  named(): void { this.fail(this.#named()) }
+  named(): void {
+    const e = this.#named()
+    if (says(this.fail(e))) this.#source.fault(e)
+  }
 
-  /** Ends the link for a reason, not by the app: `ready`, if it is still to come, and `closed` reject with `e`. */
-  fail(e: FeroError): void {
-    if (this.#ended) return
+  /**
+   * Ends the link for a reason, not by the app: `ready`, if it is still to come, and `closed`
+   * reject with `e`. Gives whether it ended here with `closed` never read, for the line.
+   */
+  fail(e: Error): boolean {
+    if (this.#ended) return false
     this.#why = e
-    if (!this.#readied) this.#ready?.err(e)
-    this.end()
+    if (!this.#readied) {
+      this.#noReady = e
+      this.#ready?.err(e)
+    }
+    this.#stop()
+    return this.#closed === null
   }
 
   readCursor(): string {
@@ -232,9 +272,24 @@ export class LiveLink {
     return refused('not-ready', this.#source.resource, { detail: `h.${what} before the link's first picture`, hint: 'Wait for h.ready, or read the value in the callback.' })
   }
 
-  /** Ends the link, once: no call comes after it, and `closed` resolves. */
-  end(): void {
+  /**
+   * Ends the link by the app, once: no call comes after it, `closed` resolves, and `ready`, if
+   * the picture had not come, rejects `aborted` (`connect.10`; off, it waits for good).
+   */
+  end(by: By): void {
     if (this.#ended) return
+    if (!this.#readied && ABORTS_READY.has(by) && rule('connect.10', on, false)) {
+      this.#noReady = refused('aborted', this.#source.resource, {
+        key: [...this.#source.key, ...this.path].map(String),
+        detail: `the link ended by ${ENDED_BY[by]} before its first picture`,
+        hint: 'connect() again to read: the link ended before its picture came.',
+      })
+      this.#ready?.err(this.#noReady)
+    }
+    this.#stop()
+  }
+
+  #stop(): void {
     this.#ended = true
     this.first = 'ended'
     this.#unlisten?.()
@@ -251,7 +306,7 @@ export class Handle {
 
   constructor(link: LiveLink) {
     this.#link = link
-    this.disconnect = () => { link.end() }
+    this.disconnect = () => { link.end('disconnect') }
   }
 
   /** The state now: throws `not-ready` until the picture is in (`connect.2`). */

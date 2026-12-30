@@ -4,12 +4,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { AGAIN_MS } from '../src/net.ts'
-import { BACKPRESSURE, BAD_CURSOR, END_CODE, EXPIRED, MOVED, REDEPLOYED, RETRY, VIEW_TOO_BIG } from '../src/codec/code.ts'
+import { BACKPRESSURE, BAD_CURSOR, END_CODE, EXPIRED, MOVED, REDEPLOYED, RETRY, VIEW_TOO_BIG, codeName } from '../src/codec/code.ts'
 import { FeroError } from '../src/error.ts'
 import { Writer } from '../src/codec/num.ts'
 import { ONE_READ, PARTITION, putDelta, putSnap } from '../src/codec/flow.ts'
 import { type LogRecord } from '../src/codec/record.ts'
-import { EPOCH_MS, frameOf, groupOfSlot, settle, settled, type Any, type ServerSub } from './script.ts'
+import { EPOCH_MS, frameOf, groupOfSlot, rejection, settle, settled, type Any, type ServerSub } from './script.ts'
 import { K, J, M, slot, NONE, start, go, whole, subOf, seqIn, keeper, change, deltaOn, placeOf, plain } from './reading.ts'
 
 // ---- Sent again ----
@@ -191,7 +191,7 @@ test('a link forgets a subscription once it ended: one-time reads, a disconnect 
   assert.ok(s.closed.includes(link))
 })
 
-test('a stopped subscription leaves its link\'s numbers, and a later connect\'s restart adds only its own (a link keeps no subscription it no longer serves)', async () => {
+test('a stopped subscription leaves its link\'s numbers, and the end of its selection the others\'; a later connect takes only its own (a link keeps no subscription it no longer serves)', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
   const w = f.data.connect()
@@ -200,10 +200,10 @@ test('a stopped subscription leaves its link\'s numbers, and a later connect\'s 
   const w0 = whole(s, 0)
   s.end(w0.link, { sub: w0.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
   await go(s)
-  assert.equal(s.client.numbered, 1, 'the stopped one is forgotten')
+  assert.equal(s.client.numbered, 0, 'the stopped one is forgotten, and the other group\'s, which its whole ended')
   f.data.connect()
   await settle()
-  assert.equal(s.client.numbered, 2, 'its restart takes one number')
+  assert.equal(s.client.numbered, 2, 'a new whole: a number a group')
   // A partition's own subscription too.
   const t = await start()
   const p = t.f.data[K].connect()
@@ -220,7 +220,7 @@ test('a stopped subscription leaves its link\'s numbers, and a later connect\'s 
 
 // ---- Stopped, or told no more ----
 
-test('END end, bad-cursor, expired, redeployed and view-too-big stop the subscription with one named fault; the handle keeps its value', async () => {
+test('END end, bad-cursor, expired, redeployed and view-too-big stop the subscription with one named fault, and end its links with the code (connect.8)', async () => {
   for (const code of [END_CODE, BAD_CURSOR, EXPIRED, REDEPLOYED, VIEW_TOO_BIG]) {
     const { s, f } = await start()
     s.put({ [K]: { n: 1 } })
@@ -234,9 +234,9 @@ test('END end, bad-cursor, expired, redeployed and view-too-big stop the subscri
     assert.equal(s.subs.length, 2, `${code}: not sent again`)
     assert.equal(s.faults.length, 1, String(code))
     assert.match(String(s.faults[0]), /stopped/)
-    assert.deepEqual(h.value[K], { n: 1 }, `${code}: the last value stays`)
-    assert.equal(s.closed.length, 0, `${code}: the link stays up`)
-    assert.equal(await settled(h.closed), false)
+    assert.equal(s.closed.length, 0, `${code}: the network link stays up`)
+    const e = await rejection(h.closed)
+    assert.ok(e instanceof FeroError && e.code === codeName(code), `${code}: ${String(e)}`)
   }
 })
 
@@ -279,10 +279,12 @@ test('END expired ends the reader: no later frame is taken, it is not sent again
   await go(s)
   s.tick(AGAIN_MS * 5)
   await settle()
-  assert.deepEqual(h.value[K], { n: 1 }, 'it read no further')
+  assert.deepEqual(s.client.reads.held('orders'), [], 'it read no further: the later DELTA put nothing back')
   assert.equal(s.subs.length, 2, 'not sent again')
   assert.equal(s.faults.length, 1, 'told')
   assert.match(String(s.faults[0]), /END expired/)
+  const e = await rejection(h.closed)
+  assert.ok(e instanceof FeroError && e.code === 'expired', String(e))
   // A one-time read's caller is told by its refusal.
   const one = await start()
   one.s.auto.subs = false
@@ -335,7 +337,9 @@ test('a must-understand record: a fresh picture at the same server; one in that 
   await settle()
   assert.equal(s.subs.length, subs + 1, 'not again')
   assert.ok(s.faults.some((e) => /must understand/.test(String(e))))
-  assert.equal(await settled(h.closed), false)
+  // No code of its own: its link's closed rejects ended.
+  const e = await rejection(h.closed)
+  assert.ok(e instanceof FeroError && e.code === 'ended', String(e))
 })
 
 /** A SNAP's bytes with its sub number set to `n`, below 128. */

@@ -45,9 +45,8 @@ export class Sub {
   /** Its picture on its way in, from the first part to the last. */
   picture: Picture | null = null
   /**
-   * It goes with an empty cursor, for one fresh picture: again for a must-understand item, a
-   * later connect's restart, or a partition not ready yet that the whole left. A must-understand
-   * item in that picture stops it.
+   * It goes with an empty cursor, for one fresh picture: again for a must-understand item, or a
+   * partition not ready yet that the whole left. A must-understand item in that picture stops it.
    */
   fresh: boolean
   /** Its last run's writer time. */

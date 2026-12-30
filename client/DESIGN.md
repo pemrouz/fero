@@ -280,7 +280,7 @@ Every `connect` on the same whole resource, or on the same partition, shares one
 | Selection | Its `SUB`s |
 |---|---|
 | whole | one a group, whole (selector 1), state mode (`selection.1`) |
-| partition | one for its slot (selector 2); none while the whole's picture of its group is in and that group has not stopped (`selection.4`) |
+| partition | one for its slot (selector 2); none while the whole's picture of its group is in (`selection.4`) |
 
 A selection's first `SUB` has an empty cursor. A later one, and a partition's first after a whole that covered it, has the place it holds.
 
@@ -314,9 +314,9 @@ For each record, against its slot's cursor (`selection.3`):
 |---|---|
 | `retry`, `backpressure`, a gap, a lost link | leaves that server (`subscribe.18`) and, after 200 ms, subscribes at another member with its cursor (`subscribe.20`) |
 | `moved` | the same, at the address it names |
-| `end`, `bad-cursor`, `expired` (`subscribe.22`), `redeployed`, `view-too-big`; a refused check; a version past 2^53; a number step in a key | stops, with one named fault line |
+| `end`, `bad-cursor`, `expired` (`subscribe.22`), `redeployed`, `view-too-big`; a refused check; a version past 2^53; a number step in a key | stops: its selection's links end with the code, or `ended` with none |
 
-A cursor is each slot's position as the server gave it, never a count of what came (`selection.2`). A lost link is never read as `expired` (`subscribe.21`). A stopped selection keeps its last value, and its links' `ready` and `closed` stay unsettled: what the app is told is the owner's (7.3 item 5). A later `connect` on it takes the stopped part again, as one fresh picture.
+A cursor is each slot's position as the server gave it, never a count of what came (`selection.2`). A lost link is never read as `expired` (`subscribe.21`). A stop ends its selection's links for its reason: `closed`, and `ready` if the picture had not come, reject with the code, or with `ended` for a stop with no code of its own (`connect.8`; SURFACE 7.3 item 47's lean), and its named fault line is printed once, where some link never had `closed` read (`connect.7`). With its last link the selection ends, as at a last `disconnect()`: `END` on its other subscriptions, the rows no one holds let go, what a whole covered subscribed again (`selection.5`). A later `connect` is a new selection.
 
 #### The link's credit
 
@@ -343,7 +343,8 @@ A client has one `data` Runtime and one store a resource (`whole-hold.1`), which
 The handle has:
 
 - `value` and `cursor`, which throw `not-ready` before the first picture (`connect.2`). On the root `value` is one live view. A handle kept after its end still says the place it ended at.
-- `ready`, which resolves behind the callback's first call, so code that waited for it finds what the callback wrote; and `closed`, which resolves when the link ends by its own `disconnect` or its resource's `close`. Each promise is made when first read.
+- `ready`, which resolves behind the callback's first call, so code that waited for it finds what the callback wrote. A link that ends before its picture rejects it: `aborted` at an end by the app, any of them (`connect.10`; SURFACE 7.3 item 47's lean, in `ABORTS_READY`), else with the reason.
+- `closed`, which resolves when the app ends the link (`disconnect()`, its signal, its `until`, its resource's `close()`) and rejects with the reason at any other end (`connect.8`): a stop's code, or a name into an array's `bad-path`. Each promise is made when first read, with a quiet handler, so no rejection is ever unhandled; an end for a reason with `closed` never read prints one fault line (`connect.7`), one a stop however many links it ends.
 - a bound `disconnect`, safe twice.
 - no `then` (`connect.5`).
 
@@ -359,7 +360,7 @@ A read that steps into an array by a name, not an index's text (`'01'`, `'-1'` a
 
 **`get({ when: test })`** (`get.4`; pick 8) is a link on the lens, so it shares a selection's `SUB` with the links there. Its callback calls the test where the state rule gives the lens a change (2.9's `connect`): at the picture, then never for a write beside the lens. The first truthy answer resolves with that value (on the root, its rows once, as `get()` gives them) and lets go, as a last `disconnect()` does. A test that throws rejects with its throw, and prints nothing. Its signal and its timeout reject `aborted`, a `close()` rejects `closed`, and a name into an array `bad-path`. A group that cannot be reached keeps it waiting.
 
-On the root, `get()` gives a plain frozen object of a ready whole's rows, once it is at the floor in every slot. With no ready whole, or with a stopped group behind the floor, it is refused `not-held` and the hint names `connect()`; whether it should scan instead is the owner's (7.3 item 6).
+On the root, `get()` gives a plain frozen object of a ready whole's rows, once it is at the floor in every slot. With no ready whole (a stop ends the whole), it is refused `not-held` and the hint names `connect()`; whether it should scan instead is the owner's (7.3 item 6).
 
 ### 2.10 The server's half: `flow`
 
@@ -507,8 +508,8 @@ An operator's name below the root is a method call. A write of a field by a name
 
 Not built yet on the live link:
 
-- a loop over a link (`connect.4`), and `ready`'s `aborted` at an end by the app before the picture (`connect.10`);
-- `closed` that rejects with the reason when a link stops (`connect.8`, with `connect.7`'s line), and a value that throws once its link has ended (`link-ends.7`): today `value` after `disconnect()` still reads the store;
+- a loop over a link (`connect.4`);
+- a value that throws once its link has ended (`link-ends.7`): today `value` after its end still reads the store;
 - `hold: 'all'` at the open (`open.3`);
 - the guards that a moved slot needs (`subscribe.38`, `whole-hold.2`);
 - reads inside a method, and user resources of two-step keys (SURFACE 7.2 item 19).
@@ -832,5 +833,5 @@ What this page designs is built, but for: `slow`, a world link that holds back w
 
 ### 7.3 Owner points
 
-5. **What an app is told when its link stops.** A subscription stops for good on `END end`, `bad-cursor` or `expired`, on an item it must understand and does not in a fresh picture, on a version past 2^53, on a number step in a key, and on a refused resource check. Today the client prints one fault line; `closed` stays unsettled, and `value` keeps its last state, or throws `not-ready` if no picture had come. (A one-time read does reject, with the stop's code, or `ended` when it has none.) A later `connect` takes the stopped group again as a fresh picture. (A) `closed` rejects with the code now (`connect.8`), with a name for the item not understood (SHAPES question 33). (B) That comes with slice 4.
+5. **What an app is told when its link stops.** A subscription stops for good on `END end`, `bad-cursor` or `expired`, on an item it must understand and does not in a fresh picture, on a version past 2^53, on a number step in a key, and on a refused resource check. Built in slice 4 (spec/READS.md pick 10; 2.8): its links end, `closed` rejecting with the code, or `ended` when it has none, as a one-time read does, and `ready` too if no picture had come; the fault line is printed where some link never had `closed` read. Still open: what `ready` and `closed` give at each end (SURFACE 7.3 item 47, built as its lean) and a name for the item not understood (SHAPES question 33).
 6. **`get()` on the root with no whole held** is refused `not-held`, and its hint names `connect()`. (A) Keep the refusal. (B) Run it over `scan()` once slice 8 builds that, and refuse until then.

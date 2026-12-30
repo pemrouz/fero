@@ -30,7 +30,7 @@ import { type Parts, versionText } from './codec/version.ts'
 import { type Store, freeze, store as newStore } from './data.ts'
 import { Places, Positions, atOrPast, cursorText, past, slotsOf } from './positions.ts'
 import { type Entry, type Folder, type Taken, Unfoldable, adds, checkKey, commit, deliver, fold, perRun, pictureWrite, runWrite, storedAt, storedText, timeOf, versionNo } from './fold.ts'
-import { type Callback, type Handle, type LinkArgs, type LinkSource, LiveLink } from './connect.ts'
+import { type Callback, type Handle, type LinkArgs, type LinkSource, LiveLink, says } from './connect.ts'
 import { listen } from './ends.ts'
 import { type GetOpts, NAMED, aborted, answersHere, everyRow, keepsRow, leafAt, namedStep, notHeld, valueHere, withVersion } from './get.ts'
 import { fromWire, refused } from './error.ts'
@@ -48,10 +48,9 @@ const NONE: ReadonlySet<string> = new Set()
 function fault(what: string): never { throw new LinkFault(what) }
 
 /**
- * A subscription that stops for good: one named fault, and its handles told nothing. `code` is
- * the 11.7 code a one-time read rejects with (`error-shape.1`): `ended` when it has no wire code
- * of its own. For a must-understand item, what the app is told is the owner's to say (7.3 item 5);
- * until then this named refusal keeps the case out.
+ * A subscription that stops for good, and its named fault. `code` is the 11.7 code a one-time
+ * read and a link's `closed` reject with (`error-shape.1`; `connect.8`): `ended` when it has no
+ * wire code of its own (7.3 item 47). A name for a must-understand item is SHAPES question 33's.
  */
 class Stopped extends Error {
   readonly code: number
@@ -84,8 +83,6 @@ interface Whole extends Base {
   readonly subs: Map<number, Sub>
   /** The groups whose picture is in. */
   readonly has: Set<number>
-  /** The groups whose subscription stopped. */
-  readonly stopped: Set<number>
   /**
    * The rows it holds newer than its place: the place of each partition that ended ahead of it. Its
    * records up to there were applied by the partition, so none may put the row back (`positions.2`).
@@ -195,12 +192,10 @@ export class Reads {
     if (rows.length === 0) {
       const had = this.#whole
       sel = share && had !== null && !had.done ? had : this.#newWhole()
-      if (sel === had) this.#restart(sel)
     } else {
       const key = rows[0] as string
       const had = this.#parts.get(key)
       sel = share && had !== undefined && !had.done ? had : this.#newPart(key)
-      if (sel === had) this.#restartPart(sel)
     }
     sel.holds++
     const link = new LiveLink(this.#source(sel), path, fn)
@@ -211,33 +206,10 @@ export class Reads {
     return link.handle
   }
 
-  /**
-   * A connect that shares a whole whose subscription of a group stopped takes that group again,
-   * as one fresh picture (`hold.1`: a connect takes each group it lacks as one picture). The
-   * group reads as lacking until its picture is in. What the handles already held were told of
-   * the stop stays the owner's (7.3 item 5).
-   */
-  #restart(w: Whole): void {
-    for (const g of [...w.stopped]) {
-      w.subs.set(g, this.#subs.open(w, g, true))
-      w.stopped.delete(g)
-      w.has.delete(g)
-    }
-  }
-
-  /**
-   * The same for a partition whose own subscription stopped: one fresh picture, unless the whole
-   * reads its group now, whose handover (2.8, "The handover") takes it over.
-   */
-  #restartPart(p: Part): void {
-    if (p.sub === null || p.sub.state !== 'stopped' || this.#covers(p.group)) return
-    p.sub = this.#subs.open(p, p.group, true)
-  }
-
   #newWhole(): Whole {
     const { routes } = this.res
     if (routes === null) throw new Error('fero: a selection before its resource\'s layout is known')
-    const w: Whole = { kind: 'whole', reads: this, holds: 0, ready: false, links: new Set(), commits: 0, done: false, places: new Places(), need: new Map(), subs: new Map(), has: new Set(), stopped: new Set(), left: new Map(), view: viewOf(this.#store) }
+    const w: Whole = { kind: 'whole', reads: this, holds: 0, ready: false, links: new Set(), commits: 0, done: false, places: new Places(), need: new Map(), subs: new Map(), has: new Set(), left: new Map(), view: viewOf(this.#store) }
     this.#whole = w
     for (const g of routes.groups()) w.subs.set(g, this.#subs.open(w, g))
     return w
@@ -271,6 +243,7 @@ export class Reads {
         sel.kind === 'part' ? storedAt(store, sel.key) : undefined, this.#cursorNow(sel), null, this.name),
       drop: (link) => { this.#drop(sel, link) },
       print,
+      fault: (e) => { this.#net.fault(-1, e) },
     }
   }
 
@@ -289,24 +262,24 @@ export class Reads {
 
   // ---- Who holds a row (2.8, "The handover") ----
 
-  /** Whether the whole's picture of group `g` is in, and its subscription goes on. */
+  /** Whether the whole's picture of group `g` is in: a stop ends the whole, so its subscription goes on. */
   #covers(g: number): boolean {
     const w = this.#whole
-    return w !== null && !w.done && w.has.has(g) && !w.stopped.has(g)
+    return w !== null && !w.done && w.has.has(g)
   }
 
   /**
    * Who holds `key`'s row in `slot` here on purpose: a partition's own subscription, else the
-   * whole's for the group, if it has not stopped. `at` is its place there, or null while its
-   * picture is pending; null when none holds it.
+   * whole's for the group. `at` is its place there, or null while its picture is pending; null
+   * when none holds it.
    */
   holding(key: string, slot: number): { at: Parts | null } | null {
     // A number step's text names no partition: its slot is not the text's.
     const p = this.#parts.get(key)
-    if (p !== undefined && p.slot === slot && !p.done && p.sub !== null && p.sub.state !== 'stopped') return { at: p.ready ? p.places.get(slot) : null }
+    if (p !== undefined && p.slot === slot && !p.done && p.sub !== null) return { at: p.ready ? p.places.get(slot) : null }
     const w = this.#whole
     const g = this.res.routes?.groupOf(slot)
-    if (w === null || w.done || g === undefined || w.stopped.has(g)) return null
+    if (w === null || w.done || g === undefined) return null
     return { at: w.has.has(g) ? w.places.get(slot) : null }
   }
 
@@ -344,15 +317,15 @@ export class Reads {
   }
 
   /**
-   * When the whole ends, or stops for group `g`, each partition it covered subscribes again from
-   * the whole's place for its slot, its row kept (`selection.5`). One not ready yet waited for
-   * the whole to reach its floor, which the whole will not do now, and only a picture makes a
-   * partition ready: it takes one fresh picture instead. Either way the floor it held for the
-   * whole's rows is let go, so a later handover reads the floor it holds then.
+   * When the whole ends, each partition it covered subscribes again from the whole's place for
+   * its slot, its row kept (`selection.5`). One not ready yet waited for the whole to reach its
+   * floor, which the whole will not do now, and only a picture makes a partition ready: it takes
+   * one fresh picture instead. Either way the floor it held for the whole's rows is let go, so a
+   * later handover reads the floor it holds then.
    */
-  #uncover(w: Whole, g: number | null): void {
+  #uncover(w: Whole): void {
     for (const p of this.#parts.values()) {
-      if (p.done || p.sub !== null || (g !== null && p.group !== g)) continue
+      if (p.done || p.sub !== null) continue
       const at = w.places.get(p.slot)
       // Off, it is left with no SUB.
       rule('selection.5', () => {
@@ -381,7 +354,7 @@ export class Reads {
     if (sel.kind === 'whole') {
       for (const s of sel.subs.values()) this.#subs.close(s, 'ended', true)
       if (this.#whole === sel) this.#whole = null
-      this.#uncover(sel, null)
+      this.#uncover(sel)
     } else {
       if (sel.sub !== null) {
         this.#subs.close(sel.sub, 'ended', true)
@@ -398,25 +371,20 @@ export class Reads {
     this.#told()
   }
 
-  /**
-   * Removes, as one change, the rows no selection holds (2.9). A whole holds a group's rows once
-   * its picture is in, still once its subscription there stopped, since its handles keep their
-   * last value (2.8, "How a subscription ends"), and while a later connect's fresh picture of the
-   * group is on its way, which replaces them.
-   */
+  /** Removes, as one change, the rows no selection holds (2.9): a whole holds a group's rows once its picture is in. */
   #prune(): void {
     const { routes } = this.res
     if (routes === null) return
     const w = this.#whole
-    const holds = (g: number): boolean => w !== null && !w.done && (w.has.has(g) || w.subs.get(g)?.fresh === true)
+    const holds = (g: number): boolean => w !== null && !w.done && w.has.has(g)
     const gone = this.#store.keys().filter((k) => !this.#parts.has(k) && !holds(routes.groupOf(slotOfText(k))))
     if (gone.length > 0) fold(this.#folder, pictureWrite(gone, []))
   }
 
-  /** The resource ended: its links end as at their last disconnect, and its reads in flight are refused. */
+  /** The resource ended: its links end by the app's `close()`, and its reads in flight are refused. */
   end(): void {
-    for (const p of [...this.#parts.values()]) for (const l of [...p.links]) l.end()
-    if (this.#whole !== null) for (const l of [...this.#whole.links]) l.end()
+    for (const p of [...this.#parts.values()]) for (const l of [...p.links]) l.end('close')
+    if (this.#whole !== null) for (const l of [...this.#whole.links]) l.end('close')
     for (const [read, s] of [...this.#onetime]) {
       this.#subs.close(s, 'ended', true)
       this.#onetime.delete(read)
@@ -443,7 +411,7 @@ export class Reads {
     if (rows.length === 0) {
       const now = this.#rootRead()
       if (now === 'answer') return Promise.resolve(everyRow(store))
-      if (now !== 'wait') return Promise.reject(notHeld(this.name, now.stopped))
+      if (now === 'none') return Promise.reject(notHeld(this.name))
       return new Promise<unknown>((ok, err) => {
         const x = this.#ends(opts, [], false, () => { this.#waiting.splice(this.#waiting.indexOf(x), 1) }, ok, err)
         this.#waiting.push(x)
@@ -452,7 +420,7 @@ export class Reads {
     const key = rows[0] as string
     const slot = slotOfText(key)
     // The store answers where a holder's picture is in and its place is at the floor this
-    // process holds for the slot (M-mono); a stopped subscription holds nothing.
+    // process holds for the slot (M-mono).
     const h = this.holding(key, slot)
     const floor = this.positions.at(slot)
     const held = h !== null && h.at !== null && (floor === undefined || atOrPast(h.at, floor))
@@ -553,21 +521,13 @@ export class Reads {
 
   /**
    * What a root `get()` does now (M-mono). It answers once the ready whole's place in every slot
-   * is at the floor this process holds, and waits while some slot is behind. It is refused
-   * `not-held` with no ready whole, or where a slot behind the floor is a stopped group's, whose
-   * place never moves, so the wait would never end (2.9).
+   * is at the floor this process holds, and waits while some slot is behind. With no ready whole
+   * it is refused `not-held` (2.9): so too once the whole ends, a stop's end among them.
    */
-  #rootRead(): 'answer' | 'wait' | { stopped: number | null } {
+  #rootRead(): 'answer' | 'wait' | 'none' {
     const w = this.#whole
-    if (w === null || w.done || !w.ready) return { stopped: null }
-    if (this.positions.reached(w.places)) return 'answer'
-    if (w.stopped.size > 0) {
-      for (const slot of this.positions.behind(w.places)) {
-        const g = this.res.routes?.groupOf(slot)
-        if (g !== undefined && w.stopped.has(g)) return { stopped: g }
-      }
-    }
-    return 'wait'
+    if (w === null || w.done || !w.ready) return 'none'
+    return this.positions.reached(w.places) ? 'answer' : 'wait'
   }
 
   /**
@@ -580,7 +540,7 @@ export class Reads {
       if (now !== 'wait') {
         for (const x of this.#waiting.splice(0)) {
           if (now === 'answer') x.ok(everyRow(this.#store))
-          else x.err(notHeld(this.name, now.stopped))
+          else x.err(notHeld(this.name))
         }
       }
     }
@@ -687,10 +647,7 @@ export class Reads {
       s.fresh = false
       // Before any callback: one may disconnect or connect a partition of the group, and the whole
       // holds the group's rows from here on (`selection.4`).
-      if (sel.kind === 'whole') {
-        sel.has.add(s.group)
-        sel.stopped.delete(s.group)
-      }
+      if (sel.kind === 'whole') sel.has.add(s.group)
       // A whole not ready yet waits in each slot where the picture is behind the floor.
       if (sel.kind === 'whole' && !sel.ready) {
         for (const x of place) {
@@ -969,27 +926,35 @@ export class Reads {
       this.#onetime.delete(sel)
       sel.err(fromWire(e.code, { outcome: 'refused', resource: this.name, key: [sel.key], detail: 'the one-time read' }))
     } else {
-      this.#stop(s, new Stopped(`END ${codeName(e.code) ?? e.code}`), false)
+      this.#stop(s, new Stopped(`END ${codeName(e.code) ?? e.code}`, e.code), false)
     }
   }
 
-  /** Stops a subscription for good, with one named fault. `tell` as `Subs.close` has it. */
+  /**
+   * Stops a subscription for good. A one-time read is refused with the stop's code, beside its
+   * named fault. A selection's links end with it: `closed`, and `ready` if its picture had not
+   * come, reject with the code (`connect.8`), and the named fault is printed once where some link
+   * never had `closed` read (`connect.7`). With its last link the selection ends: `END` on its
+   * other subscriptions, the rows no one holds let go, what it covered subscribed again
+   * (`subscribe.27`). `tell` as `Subs.close` has it.
+   */
   #stop(s: Sub, e: Stopped, tell: boolean): void {
     if (s.over) return
     this.#subs.close(s, 'stopped', tell)
-    this.#net.fault(-1, e)
     const sel = selOf(s)
+    // Every failure an app sees is a FeroError (`error-shape.1`): the stop's code, refused.
+    const why = (what: string, so: string): Error => fromWire(e.code, {
+      outcome: 'refused', resource: this.name, ...(sel.kind === 'whole' ? {} : { key: [sel.key] }), detail: `${what}: ${e.message.replace(/^fero: a live link stopped: /, '')}`,
+      ...(e.code === ENDED ? { hint: `The server holds a value or a key there that this client cannot read, so ${so}.` } : {}),
+    })
     if (sel.kind === 'read') {
-      // Every failure an app sees is a FeroError (`error-shape.1`): the stop's code, refused.
-      if (this.#onetime.delete(sel)) {
-        sel.err(fromWire(e.code, {
-          outcome: 'refused', resource: this.name, key: [sel.key], detail: `the one-time read: ${e.message.replace(/^fero: a live link stopped: /, '')}`,
-          ...(e.code === ENDED ? { hint: 'The server holds a value or a key there that this client cannot read, so get() cannot answer it.' } : {}),
-        }))
-      }
-    } else if (sel.kind === 'whole') {
-      sel.stopped.add(s.group)
-      this.#uncover(sel, s.group)
+      this.#net.fault(-1, e)
+      if (this.#onetime.delete(sel)) sel.err(why('the one-time read', 'get() cannot answer it'))
+    } else {
+      const reason = why('the live link', 'a link cannot show it')
+      let unread = false
+      for (const l of [...sel.links]) if (l.fail(reason)) unread = true
+      if (says(unread)) this.#net.fault(-1, e)
     }
     this.#told()
   }
