@@ -277,7 +277,10 @@ impl Links {
         let Some(f) = s.feed.take() else { return };
         s.state = State::Live;
         let Some(g) = self.groups.get(&no) else { return };
-        let at = g.ring.at_index(f.to);
+        // From `'earliest'`, the ring's entries below the log's first kept
+        // index are cut: past the cut's change in a slot, one may hold an
+        // outcome (LOG.md pick 6).
+        let at = g.ring.at_index(if f.earliest { f.next.map_or(f.to, |n| n.max(f.to)) } else { f.to });
         let from = if f.started {
             at
         } else {

@@ -383,8 +383,10 @@ fn an_end_no_write_passes_ends_at_once() -> Result<(), String> {
 /// from its first kept index, each slot from the cut's place (a row's
 /// reader, its own slot's), and never ends `expired` for its start (LOG.md
 /// pick 6). At the root, at a row and below it, the ring one batch so the
-/// feed reads the log. Red when it ends `expired` at once, as its feed
-/// named no place and every slot's place lay below the cut.
+/// feed reads the log; and at the root with the log cut past the ring's
+/// first entry. Red when it ends `expired` at once, as its feed named no
+/// place and every slot's place lay below the cut; or when it reads the
+/// ring's entries that the log has cut.
 fn earliest_on_a_cut_log_reads_from_the_cut() -> Result<(), String> {
     let (a, b) = (slot("u1"), slot("u2"));
     // The model's log cut below index 9: u1's and u2's places 4, each
@@ -401,5 +403,24 @@ fn earliest_on_a_cut_log_reads_from_the_cut() -> Result<(), String> {
     let (mut l, log) = field_log(1);
     let fx = reader(&mut l, 1, (&["u1"], &["a"]), Start::Earliest, Until::Never, &[]);
     let (seqs, _, end) = got(&serve_with(&mut l, &fx, &log[4..], &[(a, 3), (b, 1)], 2, &field_rows())?, 1);
-    check(seqs == [4, 5, 6, 7, 8, 9] && end.is_none(), &format!("below a row: {seqs:?} then {end:?}"))
+    check(seqs == [4, 5, 6, 7, 8, 9] && end.is_none(), &format!("below a row: {seqs:?} then {end:?}"))?;
+    // The log cut past the ring's first entry, which holds u1's last change
+    // under the cut and an outcome after it: the reader starts at the
+    // log's first kept index, not at the ring's first entry.
+    let log = [
+        batch(&[rec(1, "u1", 1)], T + 1),
+        batch(&[rec(2, "u1", 2)], T + 2),
+        batch(&[rec(3, "u1", 3), outcome(4, "u1")], T + 3),
+        batch(&[rec(5, "u1", 5)], T + 4),
+    ];
+    let mut l = links_with(Dials { ring_cap: log[2..].iter().map(|x| held(x)).sum(), ..Dials::default() });
+    load(&mut l, &[(a, 0), (b, 0)]);
+    for (i, x) in (1..).zip(&log) {
+        apply_at(&mut l, x, i);
+    }
+    check(l.ring(G).0 == 2, "the ring holds the last two entries")?;
+    reader(&mut l, 1, (&[][..], &[][..]), Start::Earliest, Until::Never, &[]);
+    step(&mut l, Input::LogFrom { link: L1, sub: 1, first: 4, slots: &[a], seqs: &[3] });
+    let (seqs, _, end) = got(&drain(&mut l)?, 1);
+    check(seqs == [5] && end.is_none(), &format!("the ring past the cut: {seqs:?} then {end:?}"))
 }
