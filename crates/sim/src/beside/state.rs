@@ -166,15 +166,7 @@ impl State {
             here: r.value.is_some(),
             overlay: !applied.rows.contains_key(k),
         };
-        let rest = self.table().into_iter().map(|i| match i {
-            TableItem::Seq { slot, seq } => EndItem::Seq { slot, seq },
-            TableItem::Mark { slot, stream, mark } => EndItem::Mark { slot, stream, mark },
-            TableItem::Kept { slot, stream, number, code, version, current, index } => {
-                EndItem::Kept { slot, stream, number, code, version, current, index }
-            }
-            TableItem::Time(t) => EndItem::Time(t),
-        });
-        let mut out: Vec<_> = self.rows.iter().map(row).chain(rest).collect();
+        let mut out: Vec<_> = self.rows.iter().map(row).chain(self.table()).collect();
         out.sort();
         out
     }

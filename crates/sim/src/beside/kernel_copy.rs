@@ -426,7 +426,7 @@ impl KernelCopy {
 
     /// The applied slot sequences, stream table and writer time.
     pub fn table(&self, f: &mut dyn FnMut(TableItem)) {
-        self.g.table(&mut |t| f(table_item(t)));
+        self.g.table(&mut |t| f(end_item(t)));
     }
 
     /// The log-end view a judge reads: each key's version and presence, the
@@ -761,23 +761,6 @@ fn verdict(v: kernel::Verdict) -> Verdict {
 
 fn judged(j: &kernel::Judged) -> Judged {
     Judged { verdict: verdict(j.verdict), stamped: j.stamped.map(version_from), mark: j.mark }
-}
-
-fn table_item(t: kernel::TableItem) -> TableItem {
-    match t {
-        kernel::TableItem::Seq { slot, seq } => TableItem::Seq { slot, seq },
-        kernel::TableItem::Mark { slot, stream, mark } => TableItem::Mark { slot, stream, mark },
-        kernel::TableItem::Kept { slot, stream, number, code, version, current, index } => TableItem::Kept {
-            slot,
-            stream,
-            number,
-            code,
-            version: version.map(version_from),
-            current: current.map(version_from),
-            index,
-        },
-        kernel::TableItem::Time(t) => TableItem::Time(t),
-    }
 }
 
 fn end_item(e: kernel::EndItem<'_>) -> EndItem {
