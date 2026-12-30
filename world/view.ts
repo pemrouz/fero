@@ -12,7 +12,7 @@
 //       count only by the test, in process (RECORDER 2.10). Ends `ok view: <n> traces, <w> writes`,
 //       with `, <k> sealed on a lost tape end` when a real run's write passed by spec/DEBUGGER.md
 //       4's rule 1, else `FAIL view <trace>: <text>`.
-//   node world/view.ts --real <folder> [--write <k>/<E>/<link>:<n> | --write s<k>:<n>] [--html <file>]
+//   node world/view.ts --real <folder> [--write <k>/<L>/<link>:<n> | --write s<k>:<n>] [--html <file>]
 //   node world/view.ts --check --real <folder>...
 //       The same on a real run's dirs (spec/SHELL.md 2.9), made ready by `io`'s example `trace`,
 //       which replays each life native and writes its two views. A real run has no world: no
