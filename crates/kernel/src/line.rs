@@ -277,10 +277,7 @@ impl Node {
             assert!(flags & !flags_named(ASK).expect("ASK names its flags") == 0, "{bad}: flags {flags:#x}");
             let len = rd.u32().expect(bad);
             let body = rd.take(u64::from(len)).expect(bad);
-            let mut keys = core::mem::take(&mut self.keys);
-            let read = read_ask(flags, body, &mut keys);
-            self.keys = keys;
-            let a = read.unwrap_or_else(|r| panic!("{bad}: {r:?}"));
+            let a = read_ask(flags, body, &mut self.keys).unwrap_or_else(|r| panic!("{bad}: {r:?}"));
             self.ask(LOCAL | link, flags, body, &a, &mut judge, out);
             count += 1;
         }
@@ -330,9 +327,7 @@ impl Node {
     /// bytes as read (`links.4`).
     #[cold]
     fn writes_from(&mut self, bytes: &[u8], at: u32) -> Vec<u8> {
-        let mut keys = core::mem::take(&mut self.keys);
-        let h = wire::hand::read(bytes, &mut keys).expect("kernel: a hand-in the door read reads again");
-        self.keys = keys;
+        let h = wire::hand::read(bytes, &mut self.keys).expect("kernel: a hand-in the door read reads again");
         let mut writes = h.writes();
         for _ in 0..at {
             writes.next();
@@ -348,11 +343,9 @@ impl Node {
     /// 12 when its check was owed: `done` with the value, or the code with
     /// its reason, as a path call's end is.
     fn root_end(&mut self, bytes: &[u8], out: &mut NodeOut) {
-        let mut keys = core::mem::take(&mut self.keys);
-        let h = wire::hand::read(bytes, &mut keys).unwrap_or_else(|r| {
+        let h = wire::hand::read(bytes, &mut self.keys).unwrap_or_else(|r| {
             panic!("kernel: a hand-in of group \"none\" that does not read is the caller's fault (SHAPES 10.2): {r:?}")
         });
-        self.keys = keys;
         let (link, ask) = (h.head().link, h.head().ask);
         let Some((number, owed)) = self.roots.remove(&(link, ask)) else {
             // Under `Threads::Group` the call's link went down, or its

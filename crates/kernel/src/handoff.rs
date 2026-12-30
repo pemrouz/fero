@@ -434,10 +434,7 @@ impl Node {
     fn step_again(&mut self, held: &[(u64, u32, u8, Vec<u8>)], out: &mut NodeOut) {
         let mut judge = Vec::new();
         for (_, link, flags, body) in held {
-            let mut keys = core::mem::take(&mut self.keys);
-            let read = wire::ask::ask(*flags, body, &mut keys);
-            self.keys = keys;
-            let a = read.expect("kernel: an attempt held reads, as it did");
+            let a = wire::ask::ask(*flags, body, &mut self.keys).expect("kernel: an attempt held reads, as it did");
             self.ask(*link, *flags, body, &a, &mut judge, out);
         }
         self.judge(&judge, out);

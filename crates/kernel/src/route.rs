@@ -143,9 +143,7 @@ impl Node {
                 }
                 _ => {}
             }
-            let mut keys = core::mem::take(&mut self.keys);
-            let a = read_ask(k.flags, body, &mut keys).expect("kernel: an ask kept reads, as it did at the frame");
-            self.keys = keys;
+            let a = read_ask(k.flags, body, &mut self.keys).expect("kernel: an ask kept reads, as it did at the frame");
             self.ask(k.link, k.flags, body, &a, &mut judge, out);
         }
         self.judge(&judge, out);
