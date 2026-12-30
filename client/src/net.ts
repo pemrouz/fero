@@ -47,32 +47,34 @@ export interface Net {
 interface Timer { readonly at: number, readonly fire: () => void }
 
 /**
- * The client's deadlines, a `get()`'s timeout among them (spec/READS.md pick 7), on its ticks:
- * the host's timers stay in world.ts. Few are ever set at once, so a set and a walk serve.
+ * The client's deadlines, a `get()`'s timeout and a selection's linger among them (spec/READS.md
+ * picks 7 and 16), on its ticks: the host's timers stay in world.ts. They are kept in deadline
+ * order, so the soonest is the first and a tick stops at the first not due. Most come in that
+ * order, as the lingers of a resource do, all of one length, so each is put in place from the
+ * end; a drop looks for its deadline from the end too, where the lately set ones are.
  */
 export class Timers {
-  readonly #all = new Set<Timer>()
+  readonly #all: Timer[] = []
 
   add(at: number, fire: () => void): () => void {
     const t = { at, fire }
-    this.#all.add(t)
-    return () => { this.#all.delete(t) }
+    let i = this.#all.length
+    while (i > 0 && (this.#all[i - 1] as Timer).at > at) i--
+    this.#all.splice(i, 0, t)
+    return () => {
+      const j = this.#all.lastIndexOf(t)
+      if (j >= 0) this.#all.splice(j, 1)
+    }
   }
 
   /** The soonest deadline, or null. */
-  next(): number | null {
-    let at: number | null = null
-    for (const t of this.#all) if (at === null || t.at < at) at = t.at
-    return at
-  }
+  next(): number | null { return this.#all[0]?.at ?? null }
 
-  /** Each deadline at or before `now` runs, dropped first. */
+  /**
+   * Each deadline at or before `now` runs, dropped first, the soonest first; one an earlier one's
+   * run drops does not run, and one set as they run is a later tick's, since none is set for now.
+   */
   tick(now: number): void {
-    if (this.#all.size === 0) return
-    for (const t of [...this.#all]) {
-      if (t.at > now) continue
-      this.#all.delete(t)
-      t.fire()
-    }
+    while ((this.#all[0]?.at ?? Infinity) <= now) (this.#all.shift() as Timer).fire()
   }
 }

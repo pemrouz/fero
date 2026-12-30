@@ -3,7 +3,7 @@
 // refusals. Each test goes red on the mistake it names.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { AGAIN_MS } from '../src/net.ts'
+import { AGAIN_MS, Timers } from '../src/net.ts'
 import { BAD_CURSOR, EXPIRED, MOVED, RETRY, VIEW_TOO_BIG } from '../src/codec/code.ts'
 import { CAP } from '../src/codec/frame.ts'
 import { FeroError } from '../src/error.ts'
@@ -602,4 +602,23 @@ test('a row key no SUB can hold, past one frame or with a lone surrogate, is ref
     const ack = await f.set([K], 1)
     assert.equal(ack.version, versionText(0, 1), 'a later write goes')
   }
+})
+
+test('the client\'s deadlines run at the first tick at or past each, the soonest first; one an earlier one drops does not run; one set as they run waits for a later tick', () => {
+  const t = new Timers()
+  const ran: string[] = []
+  let dropD = (): void => {}
+  t.add(500, () => { ran.push('a') })
+  t.add(300, () => { ran.push('b') })
+  t.add(210, () => { ran.push('c'); dropD(); t.add(501, () => { ran.push('later') }) })
+  dropD = t.add(300, () => { ran.push('d') })
+  assert.equal(t.next(), 210)
+  t.tick(209)
+  assert.deepEqual(ran, [])
+  t.tick(500)
+  assert.deepEqual(ran, ['c', 'b', 'a'], 'in deadline order; c dropped d, and set its own for later')
+  assert.equal(t.next(), 501)
+  t.tick(501)
+  assert.deepEqual(ran, ['c', 'b', 'a', 'later'])
+  assert.equal(t.next(), null)
 })
