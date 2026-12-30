@@ -27,7 +27,7 @@ use crate::full_client::OPTIONS;
 use crate::full_disk::{spread, GroupLog, Held, PIECE};
 use crate::full_journal::Journal;
 use crate::full_machines::Changes;
-use crate::num::{ix, ix64, len64};
+use crate::num::{ix, ix64, len32, len64};
 use crate::rng::{mix, Rng};
 use alloc::collections::btree_map::Entry;
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -91,7 +91,7 @@ struct Start {
 /// `hi`, `u64::MAX` for a holder's own, to where they stop.
 #[derive(Clone, Copy, Debug)]
 struct Range {
-    start: usize,
+    start: u32,
     lo: u64,
     hi: u64,
 }
@@ -129,7 +129,7 @@ struct Stands {
 #[derive(Debug)]
 struct Hold {
     ino: u64,
-    start: usize,
+    start: u32,
     upto: Option<u64>,
     stands: Option<Stands>,
 }
@@ -141,7 +141,7 @@ struct Folder {
     /// For the monitor: each written `start`'s true lines: its hold, its
     /// server start, its first chain number, and the last one the `start`
     /// of a hold above could read.
-    spans: Vec<(Name, usize, u64, u64)>,
+    spans: Vec<(Name, u32, u64, u64)>,
     /// For the monitor: each entry the newest written `start` names, by
     /// group and index, its term; and that `start`'s hold.
     named: BTreeMap<(u16, u64), u64>,
@@ -265,7 +265,7 @@ pub(crate) struct Root {
     rng: Rng,
     starts: Vec<Start>,
     /// Each server's start, its last the live one.
-    live: Vec<usize>,
+    live: Vec<u32>,
     mine: Vec<Mine>,
     folders: BTreeMap<String, Folder>,
     /// How many times `data/` was made, and the last inode given.
@@ -344,7 +344,7 @@ impl Root {
         let Some((_, h)) = self.folders.get(name).and_then(|f| f.holds.last_key_value()) else {
             return Err("taken new");
         };
-        let s = &self.starts[h.start];
+        let s = &self.starts[ix(h.start)];
         match s.touched {
             _ if h.upto.is_some() => Err("taken let go"),
             None => Err("taken killed"),
@@ -376,7 +376,7 @@ impl Root {
     /// The rows of table `id` that range `r` counts, each in its group's
     /// list; the last one's chain number, if any.
     fn lines(&self, r: &Range, id: [u8; 16], journals: &[Journal], rows: &mut [Vec<u64>; 2]) -> Option<u64> {
-        let s = &self.starts[r.start];
+        let s = &self.starts[ix(r.start)];
         if s.data != self.data {
             return None;
         }
@@ -449,7 +449,7 @@ impl FullWorld {
         let first = self.journals[ix(server)].next();
         self.store[ix(server)].begin(first);
         let r = &mut self.root;
-        r.live[ix(server)] = r.starts.len();
+        r.live[ix(server)] = len32(&r.starts);
         let (data, touched) = (r.data, Some(now));
         r.starts.push(Start { server, written: first - 1, flushed: first - 1, data, up: true, touched });
         r.mine[ix(server)] = Mine::default();
@@ -577,7 +577,7 @@ impl FullWorld {
             (_, true) => End::Stopped,
             _ => End::Killed,
         };
-        let s = &mut r.starts[r.live[ix(server)]];
+        let s = &mut r.starts[ix(r.live[ix(server)])];
         s.up = false;
         let m = core::mem::take(&mut r.mine[ix(server)]);
         if end == End::Stopped {
@@ -639,7 +639,7 @@ impl FullWorld {
             return;
         }
         let r = &mut self.root;
-        let s = &mut r.starts[r.live[ix(server)]];
+        let s = &mut r.starts[ix(r.live[ix(server)])];
         if s.data == r.data {
             s.touched = Some(now);
         } else {
@@ -729,7 +729,7 @@ impl FullWorld {
         let early = r.mine[ix(server)].early.remove(name);
         let (mark, ranges, rows) = early.unwrap_or_else(|| r.read(name, t.hold.0, &self.journals));
         for range in &ranges {
-            let s = &mut r.starts[range.start];
+            let s = &mut r.starts[ix(range.start)];
             s.flushed = s.written;
         }
         let first = |c: &u64| {
@@ -755,7 +755,7 @@ impl FullWorld {
         // The monitor: a line written by now was read or counts for nothing,
         // and this hold's lines begin.
         for s in f.spans.iter_mut().filter(|s| s.0 .0 < t.hold.0) {
-            s.3 = s.3.min(r.starts[s.1].written);
+            s.3 = s.3.min(r.starts[ix(s.1)].written);
         }
         f.spans.push((t.hold, r.live[ix(server)], t.own.1, u64::MAX));
         if t.hold.0 > f.newest {
@@ -784,7 +784,7 @@ impl FullWorld {
         let Some(f) = self.root.folders.get(name) else { return };
         for &c in rows.iter().flatten() {
             let (server, chain) = ((c >> 48) - 1, c & ((1 << 48) - 1));
-            let of = |s: usize| Some(&self.root.starts[s]).filter(|s| u64::from(s.server) == server);
+            let of = |s: u32| Some(&self.root.starts[ix(s)]).filter(|s| u64::from(s.server) == server);
             let counts = f.spans.iter().any(|s| of(s.1).is_some_and(|t| (s.2..=s.3.min(t.written)).contains(&chain)));
             assert!(
                 counts,
@@ -969,7 +969,7 @@ impl FullWorld {
     pub(crate) fn root_writes(&mut self, server: u32, covers: u64) {
         let r = &mut self.root;
         if r.on {
-            r.starts[r.live[ix(server)]].written = covers;
+            r.starts[ix(r.live[ix(server)])].written = covers;
             let m = &mut r.mine[ix(server)];
             let due = core::mem::take(&mut m.due[0]);
             m.due[1].extend(due);
@@ -983,7 +983,7 @@ impl FullWorld {
             return true;
         }
         let r = &mut self.root;
-        let s = &mut r.starts[r.live[ix(server)]];
+        let s = &mut r.starts[ix(r.live[ix(server)])];
         s.flushed = s.flushed.max(covers);
         self.root_look(server)
     }
@@ -1008,7 +1008,7 @@ impl FullWorld {
             return true;
         }
         let r = &self.root;
-        if r.starts[r.live[ix(server)]].data != r.data {
+        if r.starts[ix(r.live[ix(server)])].data != r.data {
             self.root_gone(server);
             return false;
         }
@@ -1032,7 +1032,7 @@ impl FullWorld {
         let m = &mut self.root.mine[ix(server)];
         m.tables.insert(String::from(name), Table::Lost(hold));
         m.again.push(String::from(name));
-        for thread in 0..crate::num::len32(&self.servers[ix(server)].threads) {
+        for thread in 0..len32(&self.servers[ix(server)].threads) {
             if let Some(n) = self.servers[ix(server)].threads[ix(thread)].node.resource(name) {
                 self.root_tells(server, thread, n, address);
             }
