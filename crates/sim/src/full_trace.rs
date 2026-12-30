@@ -43,7 +43,7 @@ use alloc::vec::Vec;
 
 use wire::file::MAGIC;
 use wire::frame::{END, MESSAGE_HEAD, SUB};
-use wire::tape::{self, Event, Fnv, Group};
+use wire::tape::{self, Event, Fnv, Group, Hand};
 use wire::{Keys, Reader};
 
 use crate::full::{member_id, Setting};
@@ -64,14 +64,17 @@ pub struct Read {
 
 /// Reads one server's trace: its tapes, life 1 first and thread 0 first in
 /// it, and its journal. `every` is the tapes' digest spacing (`Tape::new`),
-/// `setting` how the run's servers laid their groups on kernel threads.
+/// `setting` how the run's servers laid their groups on kernel threads, and
+/// `shared` whether they shared a root (spec/DISK.md 5.1): a restore there
+/// reads other servers' logs too, its rows numbered from 1, so its pieces
+/// and read-backs are held to their form, not to this server's journal.
 ///
 /// # Errors
 /// The first thing wrong, in words, naming the life it was found in, and
 /// the thread when it is not thread 0.
 pub fn read_server(
     server: u32,
-    (every, setting): (u32, Setting),
+    (every, setting, shared): (u32, Setting, bool),
     tapes: &[Vec<&[u8]>],
     journal: &[u8],
 ) -> Result<Read, String> {
@@ -95,7 +98,7 @@ pub fn read_server(
                 let mine = (first..).zip(&seg).filter(|(_, h)| groups.contains(&h.group));
                 mine.map(|(chain, _)| chain).collect()
             });
-            let view = View { rows: &view, own };
+            let view = View { rows: &view, own, shared };
             pointers += read_tape(life, member, every, t, &view).map_err(|e| match thread {
                 0 => format!("life {life}: {e}"),
                 _ => format!("life {life} thread {thread}: {e}"),
@@ -125,6 +128,8 @@ struct Held<'j> {
 struct View<'v, 'j> {
     rows: &'v [Held<'j>],
     own: Option<Vec<u64>>,
+    /// Whether the restores read other servers' logs too.
+    shared: bool,
 }
 
 impl<'j> View<'_, 'j> {
@@ -223,11 +228,12 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &View<
     // The last durable mark, and the chain a restore's next piece starts at.
     let (mut durable, mut boot) = (0u64, 1u64);
     let entry = |chain: u64, group: Group| match view.held(chain) {
+        _ if view.shared => Ok(None),
         None => Err(format!("chain {chain}, which the life's view of the journal does not hold")),
         Some(h) if h.kind != wire::journal::kind::ENTRY || h.group != group => {
             Err(format!("chain {chain}, a row of kind {} or of another group", h.kind))
         }
-        Some(h) => Ok(h.index),
+        Some(h) => Ok(Some(h.index)),
     };
     for (n, e) in (0u64..).zip(read.iter()) {
         if let Event::Digest { inputs: count, .. } = e {
@@ -250,6 +256,8 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &View<
         let never = matches!(e, Event::Pointer(_) | Event::BadBatch { .. });
         let threads =
             matches!(e, Event::Hand(_) | Event::Called { .. } | Event::Part { .. } | Event::PartPointed { .. });
+        // Who holds a table waited for or lost is told under each setting (SHAPES 10.4, kind 23, form 15).
+        let threads = threads && !matches!(e, Event::Hand(Hand::Holder { .. }));
         if never || (threads && view.own.is_none()) {
             return Err(format!("event {n} is of a kind Node never writes"));
         }
@@ -262,7 +270,8 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &View<
             }
             Event::Boot { first, last, end } => {
                 pointers += 1;
-                if first != boot || last < first || view.held(last).is_none() {
+                let fits = if view.shared { last + 1 >= first } else { last >= first && view.held(last).is_some() };
+                if first != boot || !fits {
                     return Err(format!(
                         "event {n}: a boot piece of chains {first} to {last}, where the restore's next is {boot}, or past the view's rows"
                     ));
@@ -274,7 +283,7 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &View<
                 let mut k = 0;
                 for (i, chain) in (first..).zip(tape::chains(rows)) {
                     let index = entry(chain, group).map_err(|w| format!("event {n}, a read-back: {w}"))?;
-                    if index != i {
+                    if let Some(index) = index.filter(|&index| index != i) {
                         return Err(format!("event {n}, a read-back: chain {chain} holds index {index}, not {i}"));
                     }
                     k += 1;
@@ -421,7 +430,7 @@ mod tests {
             .zip(0u32..)
             .map(|((tapes, journal), s)| {
                 let t: Vec<Vec<&[u8]>> = tapes.iter().map(|tape| vec![&tape[..]]).collect();
-                read_server(s, (every, Setting::One), &t, journal).map_err(|e| format!("server {s} {e}"))
+                read_server(s, (every, Setting::One, false), &t, journal).map_err(|e| format!("server {s} {e}"))
             })
             .collect()
     }

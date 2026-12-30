@@ -2788,10 +2788,14 @@ impl FullWorld {
         false
     }
 
-    /// The open asks the monitors still hold, for the end of a seed.
+    /// The open asks the monitors still hold, for the end of a seed. A
+    /// server's own ask of a table another holds waits here, put again and
+    /// again (spec/DISK.md 2.10): it is no part of the end.
     #[must_use]
     pub fn open_asks(&self) -> Vec<(u32, u32, u64)> {
-        (0..self.cfg.servers).flat_map(|s| self.monitor.open_asks(s).into_iter().map(move |(l, n)| (s, l, n))).collect()
+        let asks = (0..self.cfg.servers).flat_map(|s| self.monitor.open_asks(s).into_iter().map(move |a| (s, a)));
+        let ends = |&(s, a): &(u32, _)| self.monitor.own_ask(s, a).is_none_or(|id| self.root.held(s, id));
+        asks.filter(ends).map(|(s, (l, n))| (s, l, n)).collect()
     }
 }
 

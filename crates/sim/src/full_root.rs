@@ -615,8 +615,12 @@ impl FullWorld {
             self.root_step(server, &name, out.now);
         }
         self.root_serve(server, out.now);
-        // The app of the life opens each lost name again, once (DISK 5.1).
-        for name in core::mem::take(&mut self.root.mine[ix(server)].again) {
+        // The app of the life opens each lost name again, once (DISK 5.1),
+        // after its threads stepped the loss, as `io` has it.
+        let mut waits = self.servers[ix(server)].threads.iter().flat_map(|t| &t.queue);
+        let told = !waits.any(|i| matches!(i, In::Hand(_)));
+        let m = &mut self.root.mine[ix(server)];
+        for name in if told { core::mem::take(&mut m.again) } else { Vec::new() } {
             let mut e = Vec::new();
             put_event(&mut e, &Event::Open { name: &name, options: &OPTIONS });
             let _ = self.line(server, &e, &mut Vec::new(), out);
@@ -1146,6 +1150,19 @@ impl FullWorld {
             }
         }
         None
+    }
+
+    /// Whether its servers share one root.
+    #[must_use]
+    pub const fn shares(&self) -> bool {
+        self.root.on
+    }
+
+    /// Whether `server` holds the resource at place `resource` of the
+    /// configuration's list.
+    #[must_use]
+    pub fn holds(&self, server: u32, resource: u32) -> bool {
+        self.root.held(server, self.id(self.cfg.resources[ix(resource)]))
     }
 
     /// What this seed reached of the root's cases.

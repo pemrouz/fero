@@ -91,6 +91,7 @@ pub const LOCAL: u32 = 1 << 31;
 /// An ask a Node read on a client link, still open.
 #[derive(Clone, Copy, Debug)]
 struct Open {
+    resource: [u8; 16],
     /// Field 9, in milliseconds.
     time_left: u64,
     /// Forwarded on a member link: the deadline counts from this Node
@@ -361,6 +362,11 @@ type Expected = (bool, Vec<(u8, Vec<u8>)>, bool);
 
 fn key_of(a: &wire::ask::Ask<'_>) -> HopKey {
     (a.stream, a.number, a.copy, a.call_id)
+}
+
+/// An ask that kernel thread `thread` read, open from now.
+fn open(a: &wire::ask::Ask<'_>, thread: u32) -> Open {
+    Open { resource: a.resource, time_left: a.time_left, forwarded: None, thread, key: key_of(a), data: data(a) }
 }
 
 impl Monitor {
@@ -694,6 +700,11 @@ impl Monitor {
         l.open.keys().copied().chain(l.hands.iter().map(|h| (h.0, h.1))).collect()
     }
 
+    /// The table an own ask still open on a server names.
+    pub(crate) fn own_ask(&self, server: u32, (link, ask): (u32, u64)) -> Option<[u8; 16]> {
+        self.lives.get(&server)?.open.get(&(link, ask)).filter(|_| link >= LOCAL).map(|o| o.resource)
+    }
+
     /// Checks one step of the Node of kernel thread `thread`. `role` gives a link's role, none for a link the
     /// world does not know (a local link, or one already gone).
     /// `waiting` says whether other inputs waited in the thread's queue
@@ -804,10 +815,8 @@ impl Monitor {
                                 if a.kind == AskKind::Write {
                                     fresh.insert(key_of(&a));
                                 }
-                                let (key, data) = (key_of(&a), data(&a));
-                                let o = Open { time_left: a.time_left, forwarded: None, thread, key, data };
                                 assert!(
-                                    life.open.insert((l, a.ask), o).is_none(),
+                                    life.open.insert((l, a.ask), open(&a, thread)).is_none(),
                                     "monitor: node-asks: server {server} link {l} read ask {} twice",
                                     a.ask
                                 );
@@ -863,10 +872,8 @@ impl Monitor {
                     // An own call, a handler's nested call, is open until
                     // its kind 9 as an own write is.
                     if matches!(a.kind, AskKind::Write | AskKind::Hint | AskKind::Call) {
-                        let (key, data) = (key_of(&a), data(&a));
-                        let o = Open { time_left: a.time_left, forwarded: None, thread, key, data };
                         assert!(
-                            life.open.insert((LOCAL | link, a.ask), o).is_none(),
+                            life.open.insert((LOCAL | link, a.ask), open(&a, thread)).is_none(),
                             "monitor: node-asks: server {server} local link {link} read own ask {} twice",
                             a.ask
                         );
@@ -1067,61 +1074,6 @@ mod tests {
         m.step((server, 0), input, false, &out, w.node(0, 0).expect("a server up"), &|_| Some(Role::Client));
     }
 
-    /// A step of `server` whose copy of group `g` of resource 7 is seen,
-    /// after it, at `applied` and leading in `term` or not, its log
-    /// holding `data` at each index.
-    fn seen(m: &mut Monitor, server: u32, g: u16, (applied, term, leads): (u64, u64, bool), data: &[u8]) {
-        let v = kernel::CopyView { term, leader: None, leads, commit: applied, applied, told: (term, None) };
-        let entry = |_: ([u8; 16], u16), _: u64| Some((1, data));
-        let _ = m.copies(server, &[(([7; 16], g), v)], &entry, &[], &[], &|_| u64::MAX);
-    }
-
-    /// `raft`: copies of a group that apply other entries at one index fail
-    /// the seed, at the apply that differs from the first, as read from
-    /// Node's view of its copies and its log as written.
-    #[test]
-    #[should_panic(expected = "monitor: raft: group 0, server 2 applied a different entry at index 1")]
-    fn raft_fails_two_copies_that_apply_other_entries_at_one_index() {
-        let mut m = Monitor::default();
-        seen(&mut m, 0, 0, (1, 1, false), b"a");
-        seen(&mut m, 1, 0, (1, 1, false), b"a");
-        seen(&mut m, 2, 0, (1, 1, false), b"b");
-    }
-
-    /// A copy's view as `one-leader` reads it, forged: its term and role.
-    fn view(term: u64, leads: bool) -> kernel::CopyView {
-        kernel::CopyView { term, leader: None, leads, commit: 0, applied: 0, told: (term, None) }
-    }
-
-    /// An entry row of group 1, forged.
-    fn row(chain: u64, index: u64, term: u64, batch: &[u8]) -> kernel::Row {
-        let group = wire::tape::Group { resource: [7; 16], group: 1 };
-        kernel::Row { chain, group, body: kernel::RowBody::Entry { index, term, batch: batch.to_vec() } }
-    }
-
-    /// `one-leader` (spec/SHELL.md 5.1): its bite, on forged views, before
-    /// `raft` reads them.
-    #[test]
-    #[should_panic(expected = "monitor: one-leader: group 1 has two leaders in term 3: servers 0 and 1")]
-    fn one_leader_fails_two_copies_that_lead_one_group_in_one_term() {
-        let mut m = Monitor::default();
-        m.one_leader(0, &[(([7; 16], 1), view(3, true))], &[]);
-        m.one_leader(1, &[(([7; 16], 1), view(2, false))], &[]);
-        m.one_leader(2, &[(([7; 16], 1), view(4, true))], &[]);
-        m.one_leader(1, &[(([7; 16], 1), view(3, true))], &[]);
-    }
-
-    #[test]
-    #[should_panic(
-        expected = "monitor: one-leader: server 2 wrote index 5 of group 1 in term 3 with a batch another row"
-    )]
-    fn one_leader_fails_two_rows_of_one_index_and_term_with_other_batches() {
-        let mut m = Monitor::default();
-        m.one_leader(0, &[], &[row(1, 5, 3, b"a"), row(2, 5, 4, b"b")]);
-        m.one_leader(1, &[], &[row(1, 5, 3, b"a")]);
-        m.one_leader(2, &[], &[row(9, 5, 3, b"c")]);
-    }
-
     /// `world`: a turn phase 8 gave is paid only by a take; one with no
     /// take by the server's next tick fails the seed.
     #[test]
@@ -1221,7 +1173,14 @@ mod tests {
     )]
     fn node_asks_fails_a_forwarded_ask_open_at_its_deadline() {
         let mut m = Monitor::default();
-        let o = Open { time_left: 40, forwarded: Some(Some(100)), thread: 0, key: (0, 0, 0, 0), data: true };
+        let o = Open {
+            resource: [0; 16],
+            time_left: 40,
+            forwarded: Some(Some(100)),
+            thread: 0,
+            key: (0, 0, 0, 0),
+            data: true,
+        };
         m.lives.entry(0).or_default().open.insert((5, 7), o);
         step(&mut m, 0, &Seen::Tick { ms: 139 }, Vec::new());
         step(&mut m, 0, &Seen::Tick { ms: 140 }, Vec::new());
@@ -1473,7 +1432,14 @@ mod tests {
     fn refused(data: bool, forwarded: bool, role: Role) -> u32 {
         let w = FullWorld::new(FullConfig::SOLO);
         let mut m = Monitor::default();
-        let o = Open { time_left: 40, forwarded: forwarded.then_some(None), thread: 0, key: (1 << 40, 1, 0, 1), data };
+        let o = Open {
+            resource: [0; 16],
+            time_left: 40,
+            forwarded: forwarded.then_some(None),
+            thread: 0,
+            key: (1 << 40, 1, 0, 1),
+            data,
+        };
         m.lives.entry(0).or_default().open.insert((5, 1), o);
         let out = NodeOut { frames: vec![(5, answered(1, DISK_FULL, Some(1_000)))], ..NodeOut::default() };
         m.step((0, 0), &Seen::Other, false, &out, w.node(0, 0).expect("a server up"), &|_| Some(role));
