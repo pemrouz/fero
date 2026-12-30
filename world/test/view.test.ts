@@ -491,7 +491,7 @@ test('a real run\'s folder says how its groups sat on their threads, or is refus
 // read as a real run's, each tape ended as a clean stop ends it or cut: a seed
 // for each setting, whose run holds every case, the first from 1.
 for (const threads of ['group', 'shared4'] as const) test(`a real run's lost tape ends excuse what they can hold alone: an ask, a hand-off and a seal, under ${threads}`, async (t) => {
-  const seed = threads === 'shared4' ? 6 : 12
+  const seed = threads === 'shared4' ? 6 : 1
   const r = runner(t, threads)
   const sim = new Sim(module)
   let trace: SeedTrace
@@ -722,7 +722,7 @@ test('the lines, the page, --write and the command', async (t) => {
   let tr: Trace, line: string, trace: SeedTrace
   try {
     await r.load()
-    ;({ tr, line, trace } = await seedTrace(r, sim, 'base', 2))
+    ;({ tr, line, trace } = await seedTrace(r, sim, 'base', 1))
   } finally {
     r.close()
   }
@@ -735,7 +735,7 @@ test('the lines, the page, --write and the command', async (t) => {
   assert.throws(() => pick(tr, 'x'), /--write is /)
   assert.throws(() => pick(tr, '3:9999'), /client 3 has no write 9999/)
   const lines = text(tr, follow(tr, w))
-  assert.match(lines[0] as string, /^view base-2: config base seed 2$/)
+  assert.match(lines[0] as string, /^view base-1: config base seed 1$/)
   // A place on a group's thread names it, and one on the front does not.
   assert.equal(whereOf({ s: 0, l: 1, k: 0 }), 'server 0 life 1')
   assert.ok(lines.some((l) => /  server \d life \d+ thread \d+  judged and sealed in a batch/.test(l)))
@@ -748,7 +748,7 @@ test('the lines, the page, --write and the command', async (t) => {
   assert.match(html, /^<!DOCTYPE html>\n/)
   assert.ok(html.includes('a &lt;b&gt; &amp; &quot;c&quot;') && !/<script|src=|href=/.test(html))
   // The command, on the trace as `--keep` writes it.
-  const at = writeTrace(dir, 'base', 2, line, trace)
+  const at = writeTrace(dir, 'base', 1, line, trace)
   const run = (args: string[]): { code: number | null, out: string } => {
     const x = spawnSync(process.execPath, [path.join(ROOT, 'world', 'view.ts'), ...args], { encoding: 'utf8', env: { ...process.env, FERO_WASM: wasm } })
     return { code: x.status, out: x.stdout + x.stderr }
