@@ -21,8 +21,8 @@ use std::time::Instant;
 /// of its text after a colon (`finish,voters: at the end`). `--every` is the
 /// tapes' digest spacing, 1 unless given, `off` for tapes that record
 /// nothing (spec/RECORDER.md 5.1); the seed lines move with it, as they
-/// fold the tapes (2.7). `--owed` gives a shared root the two answers `io`
-/// owes (spec/DISK.md 5.1, *Found*). One seed line each, `<config> <seed> <events>
+/// fold the tapes (2.7). `--owed` gives a shared root what `io` owes
+/// (spec/DISK.md 5.1, *Found*). One seed line each, `<config> <seed> <events>
 /// <hash> heal <n>` and the chaos drawn, then [`full_ok`]'s line; a red
 /// seed stops the run with [`full_red`]'s line, which names the tick it
 /// reached. On its error stream: the sums, and the Rust half's share of the

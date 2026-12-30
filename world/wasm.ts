@@ -381,7 +381,7 @@ export class Sim {
     this.#run.ruleOff = id
   }
   readers(on: boolean): void { this.x.full_readers(on ? 1 : 0) }
-  /** A shared root's servers give the answers `io` owes (spec/DISK.md 5.1, *Found*). */
+  /** A shared root gives what `io` owes (spec/DISK.md 5.1, *Found*). */
   owed(on: boolean): void { this.x.full_owed(on ? 1 : 0) }
   ringCap(cap: number): void {
     this.x.full_ring_cap(cap)

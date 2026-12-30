@@ -12,7 +12,7 @@ use sim::full_client::{run_full_seed, Driver};
 use sim::full_root::{Dials, Reach};
 use std::panic::catch_unwind;
 
-/// `io` as it is, and with the two answers it owes.
+/// `io` as it is, and with what it owes given.
 const AS_IS: Dials = Dials { mark_first: false, untold: false, owed: false };
 const OWED: Dials = Dials { owed: true, ..AS_IS };
 
@@ -36,13 +36,22 @@ const PLANTS: [(Option<&str>, Dials, u64, &str, &str); 9] = [
     (None, Dials { untold: true, ..AS_IS }, 1, "monitor: finish:", "not settled"),
 ];
 
-/// Seeds red until `io` gives the answer it owes (5.1, *Found*): a beaten
+/// Seeds red until `io` gives what it owes (5.1, *Found*): a beaten
 /// holder at rest that looks at nothing, and a restore that waits for a
 /// live holder with every later one of its thread behind it.
 const OWES: [(Setting, u64, &str); 3] = [
     (Setting::Group, 370, "server 0's table totals is Held"),
     (Setting::One, 46, "server 2's table totals is Held"),
     (Setting::One, 40, "held by server 1, has no copy that leads"),
+];
+
+/// What a deleted folder still breaks (5.1, *Found*): a hold made in the
+/// folder that came after it, above a number that is not there, so the
+/// holder below it answers on; and a second log under the table's old id,
+/// read by a server that keeps the rows of the first.
+const GONE: [(Setting, u64, &str, &str); 2] = [
+    (Setting::Group, 2029, "monitor: root:", "beaten at hold 2 of orders"),
+    (Setting::One, 3965, "kernel:", "batch starts at offset 12"),
 ];
 
 /// A seed run whole in a fresh world: its red text, if any; what it reached
@@ -101,6 +110,12 @@ fn a_shared_root_is_green_and_each_plant_and_owed_answer_is_red_by_name() {
         let got = run(FullConfig::SHARED_ROOT, setting, seed, None, OWED, none);
         wants(format!("{} seed {seed} owed", setting.name()), got, None);
     }
+    for (setting, seed, starts, piece) in GONE {
+        let got = run(FullConfig::ROOT_GONE, setting, seed, None, AS_IS, none);
+        wants(format!("root-gone {} seed {seed}", setting.name()), got, Some((starts, piece)));
+    }
+    let got = run(FullConfig::ROOT_GONE, Setting::Group, 2029, None, OWED, none);
+    wants(String::from("root-gone group seed 2029 owed"), got, Some(("monitor: finish:", "not settled")));
     for (plant, dials, seed, starts, piece) in PLANTS {
         let got = run(FullConfig::SHARED_ROOT, Setting::Group, seed, plant, dials, none);
         wants(format!("{plant:?} {dials:?} seed {seed}"), got, Some((starts, piece)));

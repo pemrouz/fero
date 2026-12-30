@@ -16,7 +16,7 @@ export interface Options {
   shard: { i: number, n: number } | null
   clients: 'typescript' | 'rust'
   readers: boolean
-  /** `--owed`: a shared root's servers give the answers `io` owes (spec/DISK.md 5.1). */
+  /** `--owed`: a shared root gives what `io` owes (spec/DISK.md 5.1). */
   owed: boolean
   /** How a server's groups sit on its kernel threads. */
   threads: Threads

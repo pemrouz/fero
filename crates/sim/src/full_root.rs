@@ -251,9 +251,10 @@ pub struct Dials {
     pub mark_first: bool,
     /// A plant: the holder's address never told.
     pub untold: bool,
-    /// The two answers `io` owes (*Found*): a server looks at each table it
-    /// holds every half lease, asked or not, and a restore whose take waits
-    /// for a live holder is answered as a table lost.
+    /// What `io` owes (*Found*): a server looks at each table it holds every
+    /// half lease, asked or not; a restore whose take waits for a live
+    /// holder is answered as a table lost; and a take makes its hold only in
+    /// the folder it listed.
     pub owed: bool,
 }
 
@@ -688,6 +689,10 @@ impl FullWorld {
                     }
                 }
             }
+            // A folder deleted and made again since it was judged. As `io`
+            // is, the hold lands in the new one, with a number missing below
+            // it, where no look of the holder there finds it.
+            Step::Make(n) if r.dials.owed && n > r.top(name) + 1 => r.hit("beaten", 1),
             Step::Make(n) => {
                 if let Entry::Vacant(e) = r.folders.entry(String::from(name)).or_default().holds.entry(n) {
                     r.ino += 1;

@@ -18,7 +18,7 @@
 //       `--keep` writes every seed's trace there; a red seed's is written there or else in
 //           target/world/. `--digests` prints `trace <config> <seed> <digest>` after each line.
 //       `--history` writes each seed's history there, `<config>-<seed>.jsonl`.
-//       `--owed` gives a shared root the answers `io` owes (spec/DISK.md 5.1).
+//       `--owed` gives a shared root what `io` owes (spec/DISK.md 5.1).
 //       `--reach` fails a run whose counts show it never met what its configuration is for.
 //   RULE_OFF=<id>[:rust|:ts] node world/run.ts --plant <config> [--seeds a..b] [...]
 //       each seed with every rule on, then with the rule off, to the first red; a planted seed
