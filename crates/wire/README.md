@@ -37,6 +37,7 @@ Each file's head has its fields, its legal form and what it refuses.
 | `journal.rs`, `rows.rs` | a journal segment and its rows; repair, install and member change rows | 6.3 to 6.7 |
 | `snapshot.rs`, `groupseg.rs` | a local snapshot; a group's own segment | 6.8, 6.9, 9 |
 | `ids.rs`, `marks.rs` | the resource id files; a copy's bad marks and unsure mark | 6.10 to 6.12 |
+| `start.rs` | a group's `start`: what a hold stands on | [DISK](../../spec/DISK.md) 2.4, 3 |
 | `tape/` | the recorder's tape: `event` and its writer, `read` the strict reader, `hands` the hand-offs, `lists`, `pointed` a frame with its batches left out, `fnv` the digest | 10.4 |
 | `hand.rs` | a hand-in: what one turn of a handler hands down | 10.2 |
 | `line.rs` | the line's numbers: its calls, a take's item kinds, the kinds of health row | 10.1, 10.3, 10.5 |
