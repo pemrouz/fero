@@ -99,7 +99,15 @@ Take first, read second: with the order reversed a write is lost in 1,345 states
 
 **A fresh read** waits for a look that begins after it was asked. Node names the read's group in the step's buffer, and the journal thread looks for it before its next write, so a read waits for no `fdatasync`, neither its own nor one of the rows queued beside it; the look is answered to the thread as its last durable mark given again (SHAPES 10.4). A leader's word for another server's read waits the same way, and so does a follower's word to a leader that counts voices for one. Reads asked while a look is out share the next one *(the builder's pick; a buffer marked "flush", as a restore marks one, would have a read wait for a write and a flush it does not need)*.
 
-**Its cost** is to be measured before D1 is called done: the look at 1, 16 and 1,000 groups with an answer waiting, against a round's flush; and a fresh read's added wait. PERF-08's bar stands.
+**Its cost** *(measured on the cloud box, provisional; `crates/io/tests/look_time.rs`)*. A round of one 100-byte row a group, from its hand-in to its mark, p50 in µs:
+
+| Groups with an answer waiting | The segment's look alone | Each hold's look too | The holds' looks by themselves |
+|---|---|---|---|
+| 1 | 73 | 74 | 0.7 |
+| 16 | 185 | 194 | 16 |
+| 1,000 | 762 | 1,818 | 903 |
+
+So a hold's look costs about 1 µs, and only a round with many hundreds of groups in it feels it. A fresh read waits 12 to 15 µs more on a quiet journal and 44 to 49 beside rows flushed back to back (p99 171 to 190). One server's writes, against the code before the look, are level inside the box's noise: one write in flight 248 µs at p50 against 238, and 377,000 a second against 370,000 with 256 in flight. PERF-08's bar stands.
 
 ### 2.6 Lost, gone and let go
 
