@@ -41,6 +41,7 @@
       <word>                      a server start's record: pid, start time, boot id, pid namespace, host, address; touched each second
       <word>-<chain>              its log segments, by their first row's chain number
       <word>-spare-<n>, <word>-reserve, <word>-condemned
+      <word>-hosts-<n>            the other hosts' disk ids this start kept (HEAL 2.1), a new file whole for each one more
   runs/<time>/                    output, node and tape files (recording); safe to delete
 ```
 
@@ -53,6 +54,8 @@ Gone from today's tree: `lock`, `takeover`, the side files, `e<epoch>/`, `retire
 A server start draws its word, writes `log/<word>` whole (a side name, then a rename) and flushes it and `log/`. Its lease thread touches that one file each `touch_ns` (1 s), not each hold, so a thousand groups cost one touch a second *(the builder's pick)*. A taker judges a holder by this record, as the lock record is judged today: on another machine never; in this boot and pid namespace by its pid, dead at once; else by its touch, hung after `lease_ns` (10 s) and two more touches and a poll (`dir-lease.3` to `.6`). A judgment never makes a take safe; it only says when to take. Safety comes from the hold and the look (2.3, 2.5).
 
 Its journal is today's: one stream, rounds, group commit, segments made at full size ahead, the reserve (SHELL 2.3). Chain numbers start at 1 each server start. Several server starts write their own files in `log/` at once.
+
+It reads the hosts' disk ids from every `<word>-hosts-<n>` in `log/` that reads, of any word, with a record or not: each host's from the oldest such file that names it, by its modified time, so the first one kept stands, and none goes when a record is deleted or two starts keep at once *(the builder's pick)*.
 
 Before it holds anything, the start raises its soft file limit to the hard one, since it keeps one open hold file a group *(reasoned: 2,000 groups pass a soft limit of 1,024)*.
 
