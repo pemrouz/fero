@@ -137,15 +137,14 @@ pub fn with_made<T>(trace: &Trace, life: &Traced, f: impl FnOnce(&Made<'_>, u32)
 }
 
 /// Whether a tape opens both groups of one open: `io` gives an open's number
-/// to its two groups alone, and never to another name in a life. An open of
-/// a name open already hands its groups the same open again (DISK 2.10).
+/// to its two groups alone, and never again in a life.
 fn both(tape: &[u8]) -> bool {
-    let mut opened = std::collections::BTreeMap::new();
+    let mut opened = std::collections::BTreeSet::new();
     let events = wire::tape::read(tape);
-    events.iter().flat_map(|r| r.iter()).any(|e| match e {
-        Event::Hand(Hand::Open { resource, group, .. }) => *opened.entry(resource).or_insert(group) != group,
-        _ => false,
-    })
+    events
+        .iter()
+        .flat_map(|r| r.iter())
+        .any(|e| matches!(e, Event::Hand(Hand::Open { resource, .. }) if !opened.insert(resource)))
 }
 
 /// One thread replayed, for its sent view and its side of the line's

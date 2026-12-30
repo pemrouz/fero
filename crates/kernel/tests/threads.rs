@@ -2658,8 +2658,7 @@ fn a_group_being_restored_leaves_the_other_rows_of_the_hub_s_health() {
 }
 
 /// The line's other calls through the hub: a name open already keeps its
-/// number and is handed to its threads again, in case it was lost
-/// (spec/DISK.md 2.6), a point is numbered by the hub and its form 11 goes to both
+/// number, a point is numbered by the hub and its form 11 goes to both
 /// threads, a listen to both, a local `SUB` to its group's thread and a
 /// second of its number to the other's once the first has ended there, and
 /// a close out of the table before its form 10s; each whole on the
@@ -2668,13 +2667,7 @@ fn a_group_being_restored_leaves_the_other_rows_of_the_hub_s_health() {
 fn the_hub_s_other_calls_reach_their_threads() {
     let (mut line, mut door) = hubbed(1);
     assert_eq!(line.call(8, &open_input(ORDERS), &mut [], &mut door), 1, "a name open already");
-    let again = |group: u16| {
-        let o = Hand::Open { resource: 1, group, id: id(ORDERS), founds: false, name: ORDERS, options: &[8, 0] };
-        let mut body = Vec::new();
-        tape::put_hand(&mut body, &o);
-        (u64::from(group) + 1, hub::Ask::Hand(body))
-    };
-    assert_eq!(core::mem::take(&mut door.parts), [again(0), again(1)]);
+    assert!(door.parts.is_empty());
     assert_eq!(line.call(9, &[1], &mut [], &mut door), 1);
     assert_eq!(line.call(9, &[1], &mut [], &mut door), 2);
     let mut point = Vec::new();

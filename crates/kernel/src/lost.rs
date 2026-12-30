@@ -7,10 +7,11 @@
 //! with no leader: a write judged and not answered is `unknown`, and an ask
 //! is told `moved`, to the server that holds the table now.
 //!
-//! The table is taken again only by its name opened again. That asks the
-//! store thread, as a first open does, which answers once `io` holds the
-//! table; then the copies come back from its log, the entries the groups
-//! here had applied passed over (`consensus/replay.rs`).
+//! The open the app was given still stands, so the step that loses the
+//! table asks the store thread for it again, as a first open does. `io`
+//! gives that ask once this thread's rows are flushed, and it is answered
+//! once `io` holds the table; then the copies come back from its log, the
+//! entries the groups here had applied passed over (`consensus/replay.rs`).
 
 use alloc::string::String;
 
@@ -23,37 +24,28 @@ use crate::opens::{Founds, StoreAsk, KEEP, WRITE};
 pub(crate) struct Lost {
     /// The live server that holds it, `""` when none is known.
     pub(crate) holder: String,
-    stage: Stage,
-}
-
-/// Where a lost table stands.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Stage {
-    /// No open asks for it.
-    #[default]
-    Gone,
-    /// Its name was opened again, and the open waits for its folder.
-    Asked,
-    /// `io` holds it again; its restore is asked.
-    Held,
+    /// Whether `io` holds it again, its restore asked: else the store
+    /// thread's answer is waited for.
+    held: bool,
 }
 
 impl Node {
     /// Form 15: the live server at `address` holds the table numbered
     /// `number`, `""` when none does. An open that waits for the table says
-    /// so (spec/DISK.md 2.10); a table open here is lost.
+    /// so (spec/DISK.md 2.10); a table open here is lost, and asked for
+    /// again at once.
     pub(crate) fn holder(&mut self, number: u64, address: &str, out: &mut NodeOut) {
         let Some(r) = self.resources.get_mut(&number) else {
             return self.opens.held_by(number, address);
         };
-        let lost = r.lost.get_or_insert_default();
-        lost.holder = String::from(address);
-        if lost.stage == Stage::Asked {
+        let waits = r.lost.as_ref().is_some_and(|l| !l.held);
+        r.lost = Some(Lost { holder: String::from(address), held: false });
+        if waits {
             return;
         }
-        lost.stage = Stage::Gone;
         let id = r.id;
         let led = r.groups.each_ref().map(|h| h.as_ref().map(|h| h.term.is_some()));
+        out.stores.push(StoreAsk { resource: number, form: WRITE, name: r.name.clone(), id });
         self.drive.as_mut().expect(IN).close(id);
         self.unkept(number);
         for (group, led) in (0u16..).zip(led) {
@@ -65,23 +57,13 @@ impl Node {
         }
     }
 
-    /// The name of the table numbered `number`, open here, is opened again:
-    /// one lost asks the store thread for its folder, once.
-    pub(crate) fn open_again(&mut self, number: u64, out: &mut NodeOut) {
-        let r = self.resources.get_mut(&number).expect(IN);
-        if let Some(lost) = r.lost.as_mut().filter(|l| l.stage == Stage::Gone) {
-            lost.stage = Stage::Asked;
-            out.stores.push(StoreAsk { resource: number, form: WRITE, name: r.name.clone(), id: r.id });
-        }
-    }
-
-    /// The store's answer of `form` to [`Node::open_again`]'s ask: `io`
+    /// The store's answer of `form` to [`Node::holder`]'s ask: `io`
     /// holds the table, whose id is `id`. A folder that is another table's
     /// by now stays lost.
     pub(crate) fn taken_again(&mut self, number: u64, form: u8, id: [u8; 16]) {
         let Some(r) = self.resources.get_mut(&number) else { return };
-        let Some(lost) = r.lost.as_mut().filter(|l| l.stage == Stage::Asked && r.id == id) else { return };
-        lost.stage = Stage::Held;
+        let Some(lost) = r.lost.as_mut().filter(|l| !l.held && r.id == id) else { return };
+        lost.held = true;
         // Another server may have founded it meanwhile.
         if form == KEEP {
             r.founds = Founds::No;

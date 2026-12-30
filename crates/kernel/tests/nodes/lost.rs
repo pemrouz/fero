@@ -1,7 +1,7 @@
 //! N-lost (spec/DISK.md 2.6): form 15 for a table open here says another
 //! server start holds its folder. Its copies close before the mark of the
 //! flush the look followed, so what waited is never answered `done`; its
-//! clients are sent on; and its name opened again takes it back.
+//! clients are sent on; and the same step asks the store thread for it.
 
 use kernel::opens::{StoreAsk, KEEP, WRITE};
 use kernel::Group;
@@ -71,10 +71,7 @@ fn n_lost_a_lost_table_answers_nothing_more_and_sends_its_clients_on() {
     t.durable();
     assert_eq!(t.sent(), []);
     assert_eq!(at(&t), 2, "its rows stay as they stood");
-    assert_eq!(
-        t.send(1, &[w(2, 0, 3), w(3, 1, 3)]),
-        [moved(2, B), moved(3, B)]
-    );
+    assert_eq!(t.send(1, &[w(2, 0, 3), w(3, 1, 3)]), [moved(2, B), moved(3, B)]);
     t.step(NodeIn::Hand(Hand::Holder { resource: 1, address: "" }));
     assert_eq!(t.send(1, &[w(4, 0, 3)]), [a(1, 4, NO_LEADER).hints(NONE).sent()]);
     t.client(3);
@@ -84,20 +81,20 @@ fn n_lost_a_lost_table_answers_nothing_more_and_sends_its_clients_on() {
     t.done();
 }
 
-/// Its name opened again asks the store thread once, as a first open does,
-/// and answers its number; asks go to whoever `io` says holds it. Once `io`
-/// holds it, its log comes back with what the other server committed: what
-/// was applied here is not applied again, and the rest is.
+/// The open the app was given still stands: the step that loses the table
+/// asks the store thread for it once, as a first open does, with no open of
+/// its name; asks go to whoever `io` says holds it. Once `io` holds it, its
+/// log comes back with what the other server committed: what was applied
+/// here is not applied again, and the rest is.
 #[test]
-fn n_lost_its_name_opened_again_takes_it_back_where_it_stood() {
+fn n_lost_a_lost_table_is_asked_for_and_comes_back_where_it_stood() {
     let (mut t, _) = lost(B);
-    t.stores.clear();
-    assert_eq!(t.open(NAME), 1);
-    assert_eq!(t.open(NAME), 1);
     let ask = StoreAsk { resource: 1, form: WRITE, name: NAME.into(), id: id() };
-    assert_eq!(t.stores, [ask], "one ask");
+    assert_eq!(t.stores, [ask], "one ask, in the step of the loss");
+    t.stores.clear();
     assert_eq!(t.out.restores, [], "nothing is read before the folder is held");
     t.step(NodeIn::Hand(Hand::Holder { resource: 1, address: C }));
+    assert_eq!((t.open(NAME), &t.stores[..]), (1, &[][..]), "a holder named later, or an open, asks nothing more");
     assert_eq!(t.send(1, &[w(5, 0, 3)]), [moved(5, C)]);
     t.step(NodeIn::Store { resource: 1, form: KEEP, id: id() });
     assert_eq!(t.out.restores.len(), 1);
@@ -116,22 +113,20 @@ fn n_lost_its_name_opened_again_takes_it_back_where_it_stood() {
 }
 
 /// Lost again before its rows came back: nothing of the first try starts,
-/// and its name opened once more asks again.
+/// and it is asked for again.
 #[test]
 fn n_lost_a_table_lost_again_before_its_restore_ends_starts_no_copy() {
     let (mut t, _) = lost(B);
-    t.open(NAME);
     t.step(NodeIn::Store { resource: 1, form: KEEP, id: id() });
     let asked = t.out.restores.clone();
+    t.stores.clear();
     t.step(NodeIn::Hand(Hand::Holder { resource: 1, address: C }));
+    assert_eq!(t.stores.len(), 1);
     t.out.restores = asked;
     let rows = logged(&t);
     restored(&mut t, rows);
     assert_eq!(t.node.copies().count(), 0);
     assert_eq!(t.send(1, &[w(5, 0, 3)]), [moved(5, C)]);
-    t.stores.clear();
-    t.open(NAME);
-    assert_eq!(t.stores.len(), 1);
     t.done();
 }
 
@@ -140,7 +135,6 @@ fn n_lost_a_table_lost_again_before_its_restore_ends_starts_no_copy() {
 #[test]
 fn n_lost_a_log_that_ends_below_what_was_applied_starts_no_copy() {
     let (mut t, _) = lost("");
-    t.open(NAME);
     t.step(NodeIn::Store { resource: 1, form: KEEP, id: [9; 16] });
     assert_eq!(t.out.restores, [], "another table's folder");
     t.step(NodeIn::Store { resource: 1, form: WRITE, id: id() });

@@ -1578,6 +1578,13 @@ impl Node {
         self.names.get(name).copied()
     }
 
+    /// Whether the copy that asked read-back `b` still waits for it: one
+    /// that a close or a loss of its table took waits for nothing. A view.
+    #[must_use]
+    pub fn reads_back(&self, b: &Back) -> bool {
+        self.drive.as_ref().expect(IN).reads_back(b)
+    }
+
     /// The id an open resource opened with, by its number. A view.
     #[must_use]
     pub fn id(&self, resource: u64) -> Option<[u8; 16]> {

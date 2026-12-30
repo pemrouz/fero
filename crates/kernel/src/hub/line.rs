@@ -570,13 +570,9 @@ impl Line {
     /// (spec/SHELL.md 2.15). A thread that holds another open group gets
     /// no form 4 or 24: it stepped every form 2, 7 and 24 itself, and the
     /// thread whose lapse waits would hold its own sessions' attempts for
-    /// nothing (spec/SHELL.md 2.15). A name open already is handed form 10
-    /// again, so a table lost is taken again (`lost.rs`).
+    /// nothing (spec/SHELL.md 2.15).
     fn open(&mut self, name: &str, options: &[u8], door: &mut impl Door) -> u64 {
         if let Some(number) = self.router.number(name) {
-            let (id, threads) = self.router.held(number);
-            let open = |g| Ask::hand(&Hand::Open { resource: number, group: g, id, founds: false, name, options });
-            door.step((0..).zip(threads).map(|(g, thread)| Part { thread, ask: open(g) }).collect());
             return number;
         }
         if let Some((&number, _)) = self.waiting.iter().find(|(_, w)| w.0 == name) {

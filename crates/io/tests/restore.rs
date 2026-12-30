@@ -667,7 +667,7 @@ fn a_read_the_journal_cannot_answer_is_journal_unreadable() {
         thread::sleep(Duration::from_millis(1));
     };
     match answer {
-        ReadAnswer::Failed(why) => {
+        ReadAnswer::Short(_, why) => {
             assert_eq!((why.name, why.code), ("journal-unreadable", 132), "{why}");
             assert!(why.why.contains("entries 1 to 9"), "{why}");
             assert!(why.to_string().starts_with("journal-unreadable (132): "), "{why}");

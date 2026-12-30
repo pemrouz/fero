@@ -5,8 +5,8 @@ mod common;
 
 /// Runs row `name` of the table.
 fn row(name: &str) {
-    let mut rows =
-        common::hrows::HOLD_ROWS.iter().chain(common::hrows::left::LEFT_ROWS).chain(common::hrows::takers::TAKER_ROWS);
+    use common::hrows::{left::LEFT_ROWS, lost::LOST_ROWS, takers::TAKER_ROWS, HOLD_ROWS};
+    let mut rows = HOLD_ROWS.iter().chain(LEFT_ROWS).chain(LOST_ROWS).chain(TAKER_ROWS);
     let (_, r) = rows.find(|(n, _)| *n == name).expect("a row of the table");
     if let Err(e) = r() {
         panic!("{name}: {e}");
@@ -142,4 +142,9 @@ fn starts_at_one_moment_on_an_empty_root_all_open_it() {
 #[test]
 fn a_condemned_start_s_mark_refuses_its_tables_alone() {
     row("a_condemned_start_s_mark_refuses_its_tables_alone");
+}
+
+#[test]
+fn a_read_back_asked_before_a_loss_stops_no_server() {
+    row("a_read_back_asked_before_a_loss_stops_no_server");
 }

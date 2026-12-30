@@ -379,7 +379,7 @@ impl Node {
     /// `Chunks`, at once when the dir held the id, else once its opener
     /// holds one (spec/HEAL.md 2.3). Node reads `rows` in the options and
     /// nothing else ([`copy_of`]); a second open of the name keeps the
-    /// first's, and takes again a table lost (`lost.rs`).
+    /// first's.
     fn open(&mut self, name: &str, options: &[u8], out: &mut NodeOut) -> u64 {
         assert!(
             self.thread.is_none(),
@@ -387,7 +387,6 @@ impl Node {
              2.15)"
         );
         if let Some(&number) = self.names.get(name) {
-            self.open_again(number, out);
             return number;
         }
         if let Some((&number, _)) = self.opens.waiting.iter().find(|(_, w)| w.name == name) {
@@ -440,9 +439,8 @@ impl Node {
 
     /// Form 10's open (spec/SHELL.md 2.15): group `group` of `name`, of id
     /// `id`, numbered `number` by the hub, held alone, over a chunk list
-    /// and a key index of its own, its `options` read as call 8's. One this
-    /// thread holds is its name opened again (`lost.rs`); one whose other
-    /// group it holds, or its name under another number, is the hub's fault.
+    /// and a key index of its own, its `options` read as call 8's. A
+    /// number this thread holds already, or a name, is the hub's fault.
     pub(crate) fn open_group(
         &mut self,
         number: u64,
@@ -453,13 +451,9 @@ impl Node {
         out: &mut NodeOut,
     ) {
         assert!(group < 2, "kernel: form 10 names group {group}: a resource has groups 0 and 1");
-        if self.resources.get(&number).is_some_and(|r| r.name == name && r.holds(group)) {
-            return self.open_again(number, out);
-        }
         assert!(
             !self.resources.contains_key(&number) && !self.names.contains_key(name),
-            "kernel: form 10 opens group {group} of resource {number} on a thread that holds its other (spec/SHELL.md \
-             2.15)"
+            "kernel: form 10 opens resource {number} on a thread that holds it (spec/SHELL.md 2.15)"
         );
         let mut groups = [None, None];
         groups[ix(u32::from(group))] = Some(copy_of(id, group, &self.index_key, options));

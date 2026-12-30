@@ -21,8 +21,9 @@
 //! thread of its own ([`ReaderThread`]), so a read holds up neither the
 //! kernel thread nor a flush.
 //!
-//! An ask of a table lost (DISK 2.6) is answered with nothing: its copy is
-//! closed, and the thread that asked was told so first.
+//! A restore of a table lost (DISK 2.6) is answered with no rows, and a
+//! read-back as one the journal cannot answer: its copy is closed, and the
+//! thread that asked was told so first.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
@@ -183,8 +184,8 @@ impl JournalReader {
     /// entries from `b.first` to `b.last` as its rows hold them (each
     /// index's last row, cuts applied), the top part of them, whole
     /// entries that end at `b.last`, at most [`BACK_MOST`] bytes of
-    /// batches and at least one entry, or none for a table lost. `Ok(None)`
-    /// while its take runs; `Some(None)` when an index it reaches, down from
+    /// batches and at least one entry. `Ok(None)` while its take runs;
+    /// `Some(None)` for a table lost, or when an index it reaches, down from
     /// the last, is not in its rows.
     ///
     /// # Errors
@@ -192,9 +193,7 @@ impl JournalReader {
     pub fn back(&self, b: &Back, mark: u64) -> Result<Option<Option<BackRead>>, Refused> {
         let rows = match self.rows(b.group.resource, &[b.group.group], mark, false)? {
             Got::Taking => return Ok(None),
-            Got::Lost => {
-                return Ok(Some(Some(BackRead { first: b.first, entries: Vec::new(), chains: Vec::new() })));
-            }
+            Got::Lost => return Ok(Some(None)),
             Got::Rows(rows) => rows.into_iter().flatten(),
         };
         if b.first == 0 || b.first > b.last {
@@ -240,10 +239,13 @@ impl JournalReader {
             ReadAsk::Back(b, mark) => self.back(b, *mark).map(|got| {
                 got.map(|read| match read {
                     Some(read) => ReadAnswer::Back(b.clone(), read),
-                    None => ReadAnswer::Failed(Refused::journal_unreadable(format!(
-                        "the journal does not hold group {}'s entries {} to {} under chain {mark}",
-                        b.group.group, b.first, b.last
-                    ))),
+                    None => {
+                        let (g, first, last) = (b.group.group, b.first, b.last);
+                        let why = format!(
+                            "the journal does not hold group {g}'s entries {first} to {last} under chain {mark}"
+                        );
+                        ReadAnswer::Short(b.clone(), Refused::journal_unreadable(why))
+                    }
                 })
             }),
         };
@@ -319,6 +321,10 @@ pub enum ReadAnswer {
     Restore(Restore, Vec<Piece>),
     /// A read-back's entries.
     Back(Back, BackRead),
+    /// The table does not hold a read-back's entries, or was lost. It stops
+    /// the process as [`ReadAnswer::Failed`] does, when the copy that asked
+    /// still waits for them (`kernel`'s `Node::reads_back`).
+    Short(Back, Refused),
     /// A read the journal could not answer: the process must stop, since
     /// a restore or a read-back left unanswered holds its copy for ever.
     /// It stops as `journal-unreadable` (132, SHELL 2.14).

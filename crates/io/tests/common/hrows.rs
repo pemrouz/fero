@@ -35,6 +35,7 @@ use super::{who, who_ns2, Row, Scratch, DIALS};
 use crate::check;
 
 pub mod left;
+pub mod lost;
 pub mod takers;
 
 pub const HOLD_ROWS: &[(&str, Row)] = &[
@@ -614,10 +615,9 @@ fn lost_and_taken_again(threads: Threads) -> Result<(), String> {
     check!(turn(&[&a], 2_000, || !leads(&a.s)), "the server leads on under a higher hold");
     let (first, late) = (w.end(), late.end());
     check!(before.arrived() && late.is_empty(), "the queued lines were taken in");
-    let again = open(&a.s, TABLE);
     let _ = turn(&[&a], 200, || false);
     before.go();
-    check!(turn(&[&a], 5_000, || a.holds(again)), "the server never takes the table again above a gone start's hold");
+    check!(turn(&[&a], 5_000, || a.holds(na)), "the server never takes the table again above a gone start's hold");
     check!(top(r, TABLE, 0) == Some(3), "group 0's highest hold is {:?}, not 3", top(r, TABLE, 0));
     let rows = root::read(&RealDisk, r, TABLE).map_err(|e| format!("the root does not read: {e}"))?;
     for ((_, g), (log, _)) in logs(&rows) {
@@ -809,6 +809,8 @@ fn one_order(order: &str) -> Result<(), String> {
     let before = answered_by_now(&a, &w);
     plant_hold(r, TABLE, 0, 2, NOBODY)?;
     plant_hold(r, TABLE, 0, 3, NOBODY)?;
+    // A's own take of the table above them is held up to the row's end.
+    let _again = d.pause(&[Op::HardLink], "hold-4");
     let mut look: Option<Pause> = Some(d.pause(&[Op::FileIdOf], "hold-*"));
     flush.go();
     if !look.as_ref().is_some_and(|p| turn(&[&a], 2_000, || p.try_arrived())) {
@@ -844,7 +846,8 @@ fn one_order(order: &str) -> Result<(), String> {
 fn a_fresh_point_of_a_beaten_holder_is_not_reached() -> Result<(), String> {
     let root = Scratch::new();
     let r = root.path();
-    let a = start(r, &FaultDisk::new(who(41), &World::new()), 41)?;
+    let d = FaultDisk::new(who(41), &World::new());
+    let a = start(r, &d, 41)?;
     let na = open(&a.s, TABLE);
     check!(turn(&[&a], 10_000, || a.holds(na)), "A never holds the table");
     // The item's body: the point's number, then 0 for reached, 1 for not.
@@ -854,6 +857,8 @@ fn a_fresh_point_of_a_beaten_holder_is_not_reached() -> Result<(), String> {
         items.into_iter().find(|x| x.0 == 12).and_then(|x| x.1.last().copied())
     };
     check!(point() == Some(0), "a point of a table held is not reached");
+    // Its own take of the table above that hold is held up.
+    let _again = d.pause(&[Op::HardLink], "hold-3");
     plant_hold(r, TABLE, 0, 2, NOBODY)?;
     let after = point();
     check!(after == Some(1), "a point asked under a higher hold ended {after:?}, not 1");

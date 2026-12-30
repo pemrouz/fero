@@ -449,12 +449,6 @@ impl Router {
         });
     }
 
-    /// The id of resource `number`, open, and its groups' threads.
-    pub(crate) fn held(&self, number: u64) -> ([u8; 16], [u64; 2]) {
-        let o = &self.open[&number];
-        (o.id, o.threads)
-    }
-
     /// The threads of resource `number`'s groups, when it is open.
     #[must_use]
     pub fn threads(&self, number: u64) -> Option<[u64; 2]> {

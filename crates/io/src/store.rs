@@ -19,11 +19,10 @@
 //!   holder, the asking thread is told the holder's address once each time
 //!   it changes (DISK 2.10).
 //!
-//! **A table lost** (2.6) is taken again when an open asks: a create whose
-//! look failed, at once, since no row of its table was written; a table
-//! open in the kernel, once a write is asked by each thread that holds a
-//! group of it, each asked when that thread's rows are all flushed
-//! (`kthread.rs`), so this start's own lines begin after every line it
+//! **A table lost** (2.6) is taken again: for a create whose look failed,
+//! at once, since no row of its table was written; a table open in the
+//! kernel, once a write is asked by each thread that holds a group of it,
+//! each asked when that thread's rows are all flushed (`kthread.rs`), so this start's own lines begin after every line it
 //! wrote before (2.4). A keep asked before the loss is dropped: the take
 //! then answers what the table holds.
 //!

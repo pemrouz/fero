@@ -564,7 +564,10 @@ impl Run {
                         NodeIn::Back { group: b.group, first: read.first, entries: &entries, chains: &read.chains };
                     self.step(Input::Read, input);
                 }
-                ReadAnswer::Failed(r) => self.halt(Halt::Refused(r)),
+                // One asked before its table was lost went with the copy that
+                // asked, whether or not the table is held again.
+                ReadAnswer::Short(b, _) if !self.node.reads_back(&b) => {}
+                ReadAnswer::Short(_, r) | ReadAnswer::Failed(r) => self.halt(Halt::Refused(r)),
             }
             self.line();
         }
@@ -771,11 +774,6 @@ impl Run {
         let mut keys = wire::Keys::new();
         let h = wire::tape::read_hand(bytes, &mut keys).expect("io: a hand-off that does not read");
         self.untaken &= h != Hand::Taken;
-        if matches!(h, Hand::Open { .. }) {
-            // An open takes a lost table again: every thread steps the loss,
-            // told to all before an open could follow it, ahead of the open.
-            while self.said() {}
-        }
         self.step(Input::Line, NodeIn::Hand(h));
     }
 
@@ -1049,9 +1047,9 @@ impl Run {
             self.ask_reader(ReadAsk::Back(b, chain));
         }
         for a in std::mem::take(&mut self.out.stores) {
-            // A table open here was lost, and is opened again.
-            let again = a.form == WRITE && self.node.id(a.resource).is_some();
-            match rule!("dir-lease.16/place", again, off = false) {
+            // A table open here was lost, and is asked for again.
+            let lost = a.form == WRITE && self.node.id(a.resource).is_some();
+            match rule!("dir-lease.16/place", lost, off = false) {
                 true => self.once_flushed(Held::Store(a)),
                 false => self.ask_store(a),
             }

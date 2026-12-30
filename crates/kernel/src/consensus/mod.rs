@@ -902,6 +902,12 @@ impl Drive {
         c.log.below(base, &es);
     }
 
+    /// Whether read-back `b` is still in flight.
+    pub(crate) fn reads_back(&self, b: &Back) -> bool {
+        let key = (b.group.resource, b.group.group);
+        self.copies.get(&key).is_some_and(|c| c.asked.values().any(|l| *l == b.last))
+    }
+
     /// The last index a copy's log holds.
     pub(crate) fn last(&self, key: Key) -> u64 {
         self.copies.get(&key).map_or(0, |c| c.log.last())

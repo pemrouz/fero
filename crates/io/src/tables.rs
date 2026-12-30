@@ -8,8 +8,8 @@
 //! its looks (`look.rs`), by the table's id.
 //!
 //! A table the journal's thread lost (2.6) is let go of as it stands, its
-//! holds closed. It is taken again only when an open asks, once every row
-//! this start wrote for it is flushed (2.4, `store.rs`).
+//! holds closed. It is taken again once the threads that hold it ask, each
+//! when every row it wrote is flushed (2.4, `store.rs`).
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
