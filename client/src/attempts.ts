@@ -6,6 +6,7 @@
 import { rule } from './rule.ts'
 import { type AskBody, type AskHead } from './codec/ask.ts'
 import { type Answer } from './codec/answer.ts'
+import { type SlotAt } from './codec/cursor.ts'
 import { BAD_PATH, DONE, FENCED, GAP, MOVED, NO_LEADER, RETRY, UNKNOWN, WRONG_CLUSTER } from './codec/code.ts'
 import { VERSION } from './codec/frame.ts'
 import { slotOfStep } from './codec/slot.ts'
@@ -84,6 +85,15 @@ const under = (stream: Stream, resource: string, slot: number | null): Pick<Atte
 const keyOf = (a: Attempt): readonly string[] | undefined => (a.items === undefined ? a.key : undefined)
 
 /** The FeroError `a` ends with at an answer's refusal: a call's `bad-path` says how a method names its place. */
+/**
+ * Where `a`, answered done, wrote (spec/METHODS.md pick 20); null where its answer does not say: a
+ * call that wrote more than it names, and a repeat whose answer is no longer kept.
+ */
+const wroteOf = (a: Attempt, { places, version, skipped }: Answer): readonly SlotAt[] | null => {
+  if (a.kind === 'call') return places?.length === 0 ? null : places ?? []
+  return version !== null && a.slot !== null ? [{ slot: a.slot, at: version }] : skipped ? null : []
+}
+
 const refusal = (a: Attempt, ans: Answer, outcome: 'refused' | 'unknown'): Error =>
   refusalOf(ans, { ...(a.body.kind === 'call' && ans.code === BAD_PATH ? MISPLACED : {}), outcome, resource: a.resource, key: keyOf(a), attempt: a.name, retryAfter: ans.retryAfter ?? undefined }, a.body.kind === 'item' && a.body.kept === true)
 
@@ -562,6 +572,8 @@ export class Attempts {
     // slot or group: no position here (spec/SURFACE.md 5.16).
     const seen = ans.code === DONE ? ans.version : ans.code === FENCED ? null : ans.current
     if (seen !== null && res !== undefined && a.slot !== null) this.#reads.positions(res).see(a.slot, seen)
+    // And each place a call's run wrote (spec/METHODS.md pick 20).
+    if (ans.places != null && res !== undefined) this.#reads.positions(res).seeAll(ans.places)
     const routes = res?.routes ?? null
     const group = a.slot === null || routes === null ? null : routes.groupOf(a.slot)
     // A write's answer carries its group's grant, which holds until the next (5.19 pick 7).
@@ -575,6 +587,7 @@ export class Attempts {
     const onLine = this.#links.line !== null
     switch (ans.code) {
       case DONE:
+        a.stream.onWrote?.(wroteOf(a, ans), a.kind === 'call')
         if (a.kind === 'call') this.#end(a, true, ans.result?.value, false)
         else {
           const at = ans.version
@@ -667,6 +680,8 @@ export class Attempts {
       a.place = null
     }
     a.state = 'done'
+    // A call that did not end done may have written, as may anything that ended `unknown`.
+    if (!ok && (a.kind === 'call' || (value as FeroError).outcome === 'unknown')) a.stream.onWrote?.(null, a.kind === 'call')
     if (state === 'lease') this.#unheld(a)
     const at = state === 'line' ? this.#line.indexOf(a) : -1
     if (at >= 0) this.#line.splice(at, 1)

@@ -11,9 +11,9 @@ import { FeroError } from '../src/error.ts'
 import { offHits, switchAllOn, switchOff } from '../src/rule.ts'
 import { Writer } from '../src/codec/num.ts'
 import { ONE_READ, PARTITION, STATE } from '../src/codec/flow.ts'
-import { NO_LEADER_HINT } from '../src/codec/answer.ts'
+import { type Answer, NO_LEADER_HINT } from '../src/codec/answer.ts'
 import { versionText } from '../src/codec/version.ts'
-import { type ServerSub, Script, EPOCH_MS, layout, frameOf, groupOfSlot, settle, settled } from './script.ts'
+import { type ServerSub, Script, EPOCH_MS, layout, frameOf, groupOfSlot, keyIn, settle, settled } from './script.ts'
 import { K, J, M, X, slot, start, go, whole, subOf, seqIn, change, deltaOn } from './reading.ts'
 import { putSnap } from './server-half.ts'
 
@@ -626,6 +626,52 @@ test('positions come from a picture\'s place, a DELTA\'s slots touched, an END\'
     await f.data[K].get()
     assert.equal(floor(s, K), 4, 'a refusal\'s current version')
   }
+})
+
+test('P3 each place a call\'s answer names is a position seen: the next read of a row there carries it, and one over a link behind it takes a trip; an answer that names none, or was too late, moves nothing it does not say (positions.2; spec/METHODS.md pick 20)', async () => {
+  const floor = (s: Script, key: string): number | undefined => seqIn(subOf(s, ONE_READ, key).sub.cursor, slot(key))
+  const place = (key: string, seq: number): { slot: number, at: { epoch: number, seq: number } } => ({ slot: slot(key), at: { epoch: 0, seq } })
+  const other = keyIn(1)
+  const { s, f } = await start()
+  s.put({ [K]: 1 })
+  const link = f.data[K].connect()
+  await link.ready
+  s.auto.calls = false
+  /** A call on K, answered so. */
+  const call = async (more: Partial<Answer>): Promise<void> => {
+    const c = f.data[K].go()
+    await settle()
+    s.reply(s.kind('call').at(-1)!, more)
+    s.flush()
+    await c
+  }
+  // The call's writes are in the log, and the link has not been sent them.
+  s.auto.deltas = false
+  s.put({ [K]: 2 })
+  await call({ places: [] })
+  assert.equal(await f.data[K].get(), 1, 'nothing named: what the link holds')
+  await call({})
+  assert.equal(await f.data[K].get(), 1, 'nothing written')
+  await call({ places: [place(K, 2), place(other, 9)].sort((a, b) => a.slot - b.slot) })
+  assert.equal(await f.data[K].get(), 2, 'past what the link holds')
+  assert.equal(floor(s, K), 2)
+  await f.data[other].get()
+  assert.equal(floor(s, other), 9, 'a row of the other group too')
+  await call({ places: [place(K, 1)] })
+  await f.data[K].get()
+  assert.equal(floor(s, K), 2, 'an older place lowers nothing')
+  // Answered after its deadline, its places are seen all the same.
+  const late = f.data[K].go(null, { timeout: 100 })
+  await settle()
+  const sent = s.kind('call').at(-1)!
+  s.tick(100)
+  await assert.rejects(Promise.resolve(late), (e: unknown) => e instanceof FeroError && e.code === 'timeout')
+  s.reply(sent, { places: [place(other, 12)] })
+  s.flush()
+  await settle()
+  await f.data[other].get()
+  assert.equal(floor(s, other), 12, 'a late answer\'s')
+  assert.deepEqual(s.faults, [])
 })
 
 test('a fenced\'s current is no position seen: the fence is a lock\'s token, the version of another row\'s write, which may sit in another slot or group (positions.2; spec/SURFACE.md 5.16)', async () => {

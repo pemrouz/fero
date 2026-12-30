@@ -50,6 +50,9 @@ export class Positions {
   /** The highest position seen in `slot`, if any. */
   at(slot: number): Parts | undefined { return this.#at.get(slot) }
 
+  /** Each slot's position, by slot rising. */
+  all(): SlotAt[] { return [...this.#at].map(([slot, at]) => ({ slot, at })).sort((a, b) => a.slot - b.slot) }
+
   /** Whether a selection's places are at or past every position seen, slot by slot (M-mono). */
   reached(places: Places): boolean {
     for (const [slot, p] of this.#at) {
