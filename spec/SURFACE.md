@@ -935,7 +935,7 @@ Each step has a short code, which comments, tests and other pages use.
 | A3 | the world drawing ttl, `touch`, ties and streams, in A2's `judge` configuration (7.2 items 14 and 38) | `judge` whole, with `ttl` and `room` | `judge` as A2 leaves it |
 | A4 | app rules and the hold (2.2) | `rules`; the hold's planted mistakes | AM; slice 2's fold version entry and watchdog wait |
 | A5 | P4's plain case against v5 747ac3b4's build (5.19's lines) | P4 by `turns.sh` | nothing |
-| A6 | the log world's last red seeds (7.3 items 39, 41, 42) | `log` whole, then kept | the owner |
+| A6 | a log reader's rate (LOG.md, *The lines*): `load` has no `--log` yet | the line read, three runs in one sitting | nothing |
 | A7 | reads, but for the versions of 5.5 (2.5) | the client's tables; `fresh` at a leader | A6, AD; slice 2's settings record for `open.5` |
 | A8 | `methods-only` by the server that receives the write (7.2 item 22); a row past 64 MiB refused where it is issued (`write-surface.4`'s row half, 5.10); a write's `timeout` option (2.6) | the client's and the server's tables | A9's method table |
 | A9 | methods in full (2.7): the method table; reads, `touch`, `set(fn)` and own-group room writes in a handler (7.2 items 20 and 28); `ctx.now()` and `ctx.id()`; the run's stream; leases. Then a method on a row or a partition as a step (2.17) | `methods` for TEST-09; J12, the server page's test of `ctx.now()` and `ctx.id()`; `steps` and `alone` | A7; for the step, A4's hold and AN |
@@ -987,6 +987,7 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 - **40. A client cannot tell a stream** (5.18 pick 5): its `get` and `connect` read no rows where `stream-rows.2` refuses them. It needs the settings record to reach a client (7.3 item 22).
 - **41. Two servers that open one name with other `rows`** fold it differently, until an open is checked against the settings record (`version::open`, HEAL 2.14).
 - **42. The cut's last time** (V5-105 item 1): slice 2's trim has `LogFrom` name the writer time of the last batch it took, so a time's start at the log's first kept entry goes on where nothing after the time was lost (LOG.md pick 6). Until then it ends `expired`.
+- **43. A reader below a row sent again** after a lost link asks at the row's field, so the server walks for the lens's whole value, though the reader holds it: twice the reading, and `expired` where a cut took that value (V5-105 item 7). Asked at the row, from its place, it would need no walk and no new byte (LOG.md pick 6).
 
 Closed, and still cited by number:
 - **1.** The log end is read by a walk (5.6 pick 1).

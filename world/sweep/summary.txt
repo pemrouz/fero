@@ -87,4 +87,11 @@ sweep text-key: seeds 1..1000, 1000 green, 0 red, 0 not run; 972.7 ms a seed (pr
   lapse: removed 1667, ended 421, told lapsed 662
   lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 239; at 0: renewed late, answered late
   outputs: captures 189061, states compared across servers 94765, takes told 168028, kind 8 items 12947
-ok sweep: 13 configurations, 13000 seeds green
+sweep log: seeds 1..1000, 1000 green, 0 red, 0 not run; 1752.1 ms a seed (provisional)
+  client reach: a 352, b 337, c 0, d 0, e 0; at 0: c, d, e
+  refused: bad-shape 329, absent-row 9696, conflict 7029, unknown 10263, no-leader 708766, moved 69372, gap 11863, lapsed 984, retry 1
+  handoffs: 1 308011, 2 25215, 3 5043, 4 63424, 5 31332, 6 76694, 7 25215, 8 30822, 9 0, 10 63424, 11 158874, 12 935004, 13 0, 14 0, 15 0, 16 0, 17 0, 18 0, 19 0, 20 0, 21 0, 22 0, 23 0, 24 0, 25 931584; at 0: 9, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
+  lapse: removed 1706, ended 427, told lapsed 984
+  lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 241; at 0: renewed late, answered late
+  fresh: asked 79437, reached 30986, not 44934, another life's 0; at 0: another life's
+ok sweep: 14 configurations, 14000 seeds green

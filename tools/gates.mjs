@@ -25,7 +25,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 /** Some configurations of the world, 200 seeds each, each seed's line the kept one (world/sweep/). */
 const kept = (threads, configs, name = 'kept') => `node world/sweep.ts --kept --threads ${threads} --configs ${configs} --seeds 1..200 --jobs 3 --out target/world/${name}-${threads}`
 const FIRST = 'base,methods,lapse,disk,crash,two', REST = 'solo,derive,behind,cut,cut-one,churn,text-key'
-/** `grow`, `short`, `quiet`, `directory`, `pace` and `log`, the worlds of growth, a full disk, quiet groups, the soft directory, slow readers and log readers (spec/HEAL.md 5.1, spec/SURFACE.md 5.1, spec/LOG.md), 200 seeds green: their lines are not kept yet. */
+/** `grow`, `short`, `quiet`, `directory` and `pace`, the worlds of growth, a full disk, quiet groups, the soft directory and slow readers (spec/HEAL.md 5.1, spec/SURFACE.md 5.1), 200 seeds green: their lines are not kept yet. */
 const green = (config, threads) => `node world/sweep.ts --threads ${threads} --configs ${config} --seeds 1..200 --jobs 3 --out target/world/${config}-${threads}`
 /** `io`'s form (spec/HEAL.md 2.1): each Node given only the disk ids its dir keeps; `wipe` red only at its end, by `finish` or `voters` (2), while Node does not heal (5.1). */
 const ioForm = (threads) => ['base', 'crash', 'quiet', 'wipe']
@@ -79,8 +79,8 @@ const GATES = [
   { id: 'world-quiet-one', set: 'full', cargo: true, run: green('quiet', 'one'), ends: 'ok sweep' },
   { id: 'world-pace-group', set: 'full', cargo: true, run: green('pace', 'group'), ends: 'ok sweep' },
   { id: 'world-pace-one', set: 'full', cargo: true, run: green('pace', 'one'), ends: 'ok sweep' },
-  { id: 'world-log-group', set: 'full', cargo: true, run: green('log', 'group'), ends: 'ok sweep' },
-  { id: 'world-log-one', set: 'full', cargo: true, run: green('log', 'one'), ends: 'ok sweep' },
+  { id: 'world-log-group', set: 'full', cargo: true, run: kept('group', 'log', 'log'), ends: 'ok sweep' },
+  { id: 'world-log-one', set: 'full', cargo: true, run: kept('one', 'log', 'log'), ends: 'ok sweep' },
   { id: 'world-io-group', set: 'full', cargo: true, run: ioForm('group'), ends: 'ok full wipe: 200 seeds' },
   { id: 'world-io-one', set: 'full', cargo: true, run: ioForm('one'), ends: 'ok full wipe: 200 seeds' },
   { id: 'world-directory-group', set: 'full', cargo: true, run: green('directory', 'group'), ends: 'ok sweep' },
