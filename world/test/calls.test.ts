@@ -62,7 +62,7 @@ for (const threads of ['group', 'shared2'] as const) test(`a methods seed's ever
       replayCalls(r.callFeed(planted('look', (was) => (v, ctx) => change(was, v, ctx))), trace)
     const [time, read, id] = [
       await look((was, v, ctx) => { ctx.now(); return was(v, ctx) }),
-      await look(async (was, v, ctx) => { await (ctx.data as Record<string, At>).p5?.get({ version: true }); return was(v, ctx) }),
+      await look(async (was, v, ctx) => { const out = await was(v, ctx); await (ctx.data as Record<string, At>).p5?.get({ version: true }); return out }),
       await look(async (was, v, ctx) => ({ ...await was(v, ctx) as object, id: 'one of its own' })),
     ]
     assert.match(time.red ?? '', named('look', "it asks the time, where its run's next note is \\w+"))
