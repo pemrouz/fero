@@ -70,26 +70,12 @@ pub struct BackRead {
     pub chains: Vec<u64>,
 }
 
-/// What an ask came to: answered, or waiting for its table's take.
-enum Asked2 {
-    Wait,
-    Done(ReadAnswer),
-}
-
 /// The journal reader of one server start.
 #[derive(Debug)]
 pub struct JournalReader {
     tables: Arc<Tables>,
     /// A piece's cap, in bytes of bodies.
     piece: u64,
-}
-
-/// What the reader has of a table: each group's `start`, and the rows its
-/// take read that no restore took yet, for the groups asked.
-enum Have {
-    Wait,
-    Failed(Refused),
-    Held(Vec<Start>, Vec<(u16, Option<Vec<Row>>)>),
 }
 
 impl JournalReader {
@@ -99,35 +85,25 @@ impl JournalReader {
         JournalReader { tables, piece }
     }
 
-    /// Resource `id`'s table, its take started; and, for `groups`, what
-    /// the reader has (the take's own rows taken out when `fresh`).
-    fn have(&self, id: [u8; 16], groups: &[u16], fresh: bool) -> Result<(String, Have), Refused> {
+    /// The rows of resource `id`'s `groups` up to chain `mark`, each
+    /// group's in the order read (when `fresh`, those its take read and no
+    /// restore took yet); its take is started, and `None` while it runs.
+    fn rows(&self, id: [u8; 16], groups: &[u16], mark: u64, fresh: bool) -> Result<Option<Vec<Vec<Row>>>, Refused> {
         let Some(name) = self.tables.name_of(id) else {
             let id: String = id.iter().map(|b| format!("{b:02x}")).collect();
             return Err(Refused::journal_unreadable(format!("no table this server start opened has the id {id}")));
         };
         self.tables.want(&name).map_err(|e| Refused::dir_condemned(format!("the take of the table {name}: {e}")))?;
-        let have = self.tables.with(&name, |t| match t {
-            Table::Taking(_) => Have::Wait,
-            Table::Failed(r) => Have::Failed(r.clone()),
+        let held = self.tables.with(&name, |t| match t {
+            Table::Taking(_) => Ok(None),
+            Table::Failed(r) => Err(r.clone()),
             Table::Held(holds, rows) => {
-                let starts = holds.iter().map(|h| h.start.clone()).collect();
+                let starts: Vec<Start> = holds.iter().map(|h| h.start.clone()).collect();
                 let got = groups.iter().map(|&g| (g, if fresh { rows[usize::from(g.min(1))].take() } else { None }));
-                Have::Held(starts, got.collect())
+                Ok(Some((starts, got.collect::<Vec<_>>())))
             }
         });
-        Ok((name, have.unwrap_or(Have::Wait)))
-    }
-
-    /// The rows of resource `id`'s `groups` up to chain `mark`, each
-    /// group's in the order read; `None` while its take runs.
-    fn rows(&self, id: [u8; 16], groups: &[u16], mark: u64, fresh: bool) -> Result<Option<Vec<Vec<Row>>>, Refused> {
-        let (name, have) = self.have(id, groups, fresh)?;
-        let (starts, got) = match have {
-            Have::Wait => return Ok(None),
-            Have::Failed(r) => return Err(r),
-            Have::Held(starts, got) => (starts, got),
-        };
+        let Some((starts, got)) = held.unwrap_or(Ok(None))? else { return Ok(None) };
         let missing: Vec<u16> = got.iter().filter(|(_, r)| r.is_none()).map(|(g, _)| *g).collect();
         let mut read = if missing.is_empty() {
             [Vec::new(), Vec::new()]
@@ -228,24 +204,23 @@ impl JournalReader {
         Ok(Some(Some(BackRead { first, entries, chains })))
     }
 
-    /// One ask: its answer, or a wait for its table's take.
-    fn answer(&self, ask: &ReadAsk) -> Asked2 {
-        match ask {
-            ReadAsk::Restore(r, mark) => match self.restore(r, *mark) {
-                Ok(None) => Asked2::Wait,
-                Ok(Some(pieces)) => Asked2::Done(ReadAnswer::Restore(r.clone(), pieces)),
-                Err(e) => Asked2::Done(ReadAnswer::Failed(e)),
-            },
-            ReadAsk::Back(b, mark) => match self.back(b, *mark) {
-                Ok(None) => Asked2::Wait,
-                Ok(Some(Some(read))) => Asked2::Done(ReadAnswer::Back(b.clone(), read)),
-                Ok(Some(None)) => Asked2::Done(ReadAnswer::Failed(Refused::journal_unreadable(format!(
-                    "the journal does not hold group {}'s entries {} to {} under chain {mark}",
-                    b.group.group, b.first, b.last
-                )))),
-                Err(e) => Asked2::Done(ReadAnswer::Failed(e)),
-            },
-        }
+    /// One ask's answer; `None` while its table's take runs.
+    fn answer(&self, ask: &ReadAsk) -> Option<ReadAnswer> {
+        let answer = match ask {
+            ReadAsk::Restore(r, mark) => {
+                self.restore(r, *mark).map(|got| got.map(|pieces| ReadAnswer::Restore(r.clone(), pieces)))
+            }
+            ReadAsk::Back(b, mark) => self.back(b, *mark).map(|got| {
+                got.map(|read| match read {
+                    Some(read) => ReadAnswer::Back(b.clone(), read),
+                    None => ReadAnswer::Failed(Refused::journal_unreadable(format!(
+                        "the journal does not hold group {}'s entries {} to {} under chain {mark}",
+                        b.group.group, b.first, b.last
+                    ))),
+                })
+            }),
+        };
+        answer.unwrap_or_else(|e| Some(ReadAnswer::Failed(e)))
     }
 }
 
@@ -512,8 +487,8 @@ fn answer_due(reader: &JournalReader, due: Vec<Waiting>) -> (Vec<(usize, ReadAns
         });
         let (ReadAsk::Restore(r, mark), Some(p)) = (&w.ask, pair) else {
             match reader.answer(&w.ask) {
-                Asked2::Wait => wait.push(w),
-                Asked2::Done(a) => done.push((w.from, a)),
+                None => wait.push(w),
+                Some(a) => done.push((w.from, a)),
             }
             continue;
         };
