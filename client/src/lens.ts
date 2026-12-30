@@ -54,6 +54,13 @@ export const isLens = (v: unknown): boolean =>
 /** Whether `v` is app code's own function: a lens is callable too, and is none. */
 export const isFn = (v: unknown): v is (...args: unknown[]) => unknown => typeof v === 'function' && !isLens(v)
 
+/** Whether `v` is a plain object, as options are: its prototype `Object.prototype`, or none. */
+export const isPlainObject = (v: unknown): v is Record<string | symbol, unknown> => {
+  if (v === null || typeof v !== 'object') return false
+  const proto: unknown = Object.getPrototypeOf(v)
+  return proto === Object.prototype || proto === null
+}
+
 /** What a lens asks of its resource. */
 export interface LensHost {
   readonly name: string

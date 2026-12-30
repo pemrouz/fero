@@ -20,7 +20,7 @@ import { type Step } from './codec/change.ts'
 import { FeroError, refused } from './error.ts'
 import { type Stop } from './world.ts'
 import { isSignal } from './ends.ts'
-import { isFn, isLens } from './lens.ts'
+import { isFn, isLens, isPlainObject } from './lens.ts'
 import { durationOf } from './write.ts'
 
 /** What a `get()` asks (spec/READS.md pick 7): its value, with the row's version or not; a test to wait for; what ends a wait. */
@@ -56,7 +56,7 @@ export const getArgs = (resource: string, args: readonly unknown[], root: boolea
   const bad = (detail: string, hint = TAKES): FeroError => refused('bad-arg', resource, { detail, hint })
   const o = args[0]
   if (args.every((a) => a === undefined)) return PLAIN
-  if (args.some((a, i) => i > 0 && a !== undefined) || !plain(o)) {
+  if (args.some((a, i) => i > 0 && a !== undefined) || !isPlainObject(o)) {
     return bad('an argument to get() that is not one options object', 'Call get() with nothing, or with one options object, such as { version: true }, { when } or { timeout: \'5s\' }.')
   }
   let version = false
@@ -91,13 +91,6 @@ export const getArgs = (resource: string, args: readonly unknown[], root: boolea
   if (fresh) return bad('get({ fresh: true })', 'Leave fresh out: it is not built yet. get() reads a copy that is never behind what this process saw.')
   if (version && root) return bad('get({ version: true }) of every row', 'Call it on a row\'s lens, get({ version: true }): each row has its own version, so the root has no one version to give.')
   return { version: version && rule('get.3', on, false), when, signal, timeout }
-}
-
-/** Whether `o` is a plain object: its prototype `Object.prototype`, or none. */
-const plain = (o: unknown): o is object => {
-  if (o === null || typeof o !== 'object') return false
-  const proto: unknown = Object.getPrototypeOf(o)
-  return proto === Object.prototype || proto === null
 }
 
 /** A get's wait ended by its signal (`ms` null) or by its timeout of `ms` (spec/READS.md pick 7). */

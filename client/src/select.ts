@@ -3,7 +3,7 @@
 import { type Message } from './codec/frame.ts'
 import { type Step } from './codec/change.ts'
 import { type Parts } from './codec/version.ts'
-import { type Callback, type Handle } from './connect.ts'
+import { type Callback, type Handle, type LinkArgs } from './connect.ts'
 import { type Link } from './link.ts'
 import { type Net } from './net.ts'
 import { type Resource } from './opens.ts'
@@ -38,8 +38,8 @@ export class Selections {
 
   // ---- One resource's (reads.ts says what each does) ----
 
-  connect(res: Resource, rows: readonly string[], path: readonly Step[], fn: Callback | null): Handle {
-    return this.#of(res).connect(rows, path, fn)
+  connect(res: Resource, rows: readonly string[], path: readonly Step[], fn: Callback | null, ends?: LinkArgs): Handle {
+    return this.#of(res).connect(rows, path, fn, ends)
   }
 
   get(res: Resource, rows: readonly string[], path: readonly Step[], opts: GetOpts = PLAIN): Promise<unknown> {

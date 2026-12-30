@@ -13,7 +13,10 @@ import { rule } from './rule.ts'
 import { type Printer } from './fault.ts'
 import { type Step } from './codec/change.ts'
 import { type Commit } from './fold.ts'
-import { type FeroError, refused } from './error.ts'
+import { FeroError, refused } from './error.ts'
+import { type Stop } from './world.ts'
+import { type Target, isSignal, listen, untilOf } from './ends.ts'
+import { isFn, isLens, isPlainObject } from './lens.ts'
 import { NAMED, namedStep } from './get.ts'
 
 /** A link's callback. */
@@ -54,26 +57,52 @@ export const call = (l: LiveLink, v: unknown, c: Commit, print: Printer): void =
   }
 }
 
-/**
- * `connect`'s arguments, checked at issue (2.11): nothing or a function, else a FeroError,
- * `bad-target` for an object naming `signal` or `until`, `bad-arg` for anything else.
- */
-export const callbackOf = (resource: string, args: readonly unknown[]): Callback | null | FeroError => {
-  let fn: Callback | null = null
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i]
-    if (a === undefined) continue
-    if (i === 0 && typeof a === 'function') {
-      fn = a as Callback
-      continue
-    }
-    if (a !== null && typeof a === 'object' && ('signal' in a || 'until' in a)) {
-      return refused('bad-target', resource, { detail: 'signal or until on connect()', hint: 'End the link with disconnect(): signal and until are not built yet.' })
-    }
-    return refused('bad-arg', resource, { detail: 'an argument to connect() that is not a callback', hint: 'Pass connect() a callback, or nothing: its options are not built yet.' })
-  }
-  return fn
+/** What `connect()` asks (spec/READS.md pick 12): a callback or none, and what ends the link. */
+export interface LinkArgs { readonly fn: Callback | null, readonly signal: Stop | null, readonly until: Target | null }
+
+/** The hints of options that are other words' (API.md's steers). */
+const STEERS: Readonly<Record<string, string>> = {
+  from: 'connect() is the newest state; every commit from a place is the log: lens.changes({ from }).',
+  at: 'connect() is now; the lens as it was is await lens.past(pos).',
+  once: 'To read once: await lens.get().',
 }
+
+/**
+ * `connect`'s arguments, checked at issue (2.11): `()`, `(fn)`, `(opts)` or `(fn, opts)`, `fn` a
+ * function that is no lens (`connect.6`) and `opts` a plain object of `signal`, an AbortSignal,
+ * and `until`, a target `untilOf` takes, else `bad-target`. Anything else is `bad-arg`.
+ */
+export const linkArgs = (resource: string, args: readonly unknown[]): LinkArgs | FeroError => {
+  const [a, b] = args
+  const bad = (detail: string, hint = 'Pass connect() a callback, options of signal and until, or both.'): FeroError => refused('bad-arg', resource, { detail, hint })
+  if (args.length > 2 && args.slice(2).some((x) => x !== undefined)) return bad('connect() given more than a callback and its options')
+  const fn = isFn(a) ? a as Callback : null
+  if (fn === null && a !== undefined && b !== undefined) return bad('an argument to connect() that is not a callback')
+  const o = fn !== null || a === undefined ? b : a
+  if (o === undefined) return fn === null ? BARE : { fn, signal: null, until: null }
+  if (!isPlainObject(o)) return bad(`an argument to connect() that is ${isLens(o) ? 'a lens' : `of type ${o === null ? 'null' : typeof o}`}, neither a callback nor its options`)
+  let signal: Stop | null = null
+  let until: Target | null = null
+  for (const k of Reflect.ownKeys(o)) {
+    const d = Object.getOwnPropertyDescriptor(o, k)
+    if (typeof k !== 'string' || (k !== 'signal' && k !== 'until') || d === undefined || !('value' in d) || d.enumerable !== true) {
+      return bad(`connect() option ${String(k)}`, (typeof k === 'string' ? STEERS[k] : undefined) ?? 'connect() takes signal and until.')
+    }
+    const v: unknown = d.value
+    if (v === undefined) continue
+    if (k === 'signal') {
+      if (!isSignal(v)) return bad('a signal that is no AbortSignal', 'Pass signal as an AbortController\'s signal.')
+      signal = v
+    } else {
+      const u = untilOf(resource, 'connect()', v)
+      if (u instanceof FeroError) return u
+      until = u
+    }
+  }
+  return { fn, signal, until }
+}
+
+const BARE: LinkArgs = Object.freeze({ fn: null, signal: null, until: null })
 
 /** A promise and its two ends. A quiet handler is on it, so a rejection nobody reads is never unhandled. */
 interface Promised<T> { readonly promise: Promise<T>, readonly ok: (v: T) => void, readonly err: (e: unknown) => void }
@@ -103,6 +132,8 @@ export class LiveLink {
   #ended = false
   /** Why it ended, where it ended for a reason, not by the app: `ready` and `closed` reject with it. */
   #why: FeroError | null = null
+  /** Its signal's and its until's listeners, dropped at its end, whichever end it is (`link-ends.2`). */
+  #unlisten: (() => void) | null = null
 
   constructor(source: LinkSource, path: readonly Step[], fn: Callback | null) {
     this.#source = source
@@ -117,6 +148,11 @@ export class LiveLink {
 
   /** Its value now. */
   value(): unknown { return this.#source.value(this.path) }
+
+  /** It ends at its signal or its until too; at once where either has (spec/READS.md pick 12). */
+  listen(signal: Stop | null, until: Target | null): void {
+    if (!this.#ended) this.#unlisten = listen(signal, until, () => { this.end() })
+  }
 
   /** The selection is ready: the first call is queued, and `ready` resolves behind it. */
   due(): void {
@@ -201,6 +237,7 @@ export class LiveLink {
     if (this.#ended) return
     this.#ended = true
     this.first = 'ended'
+    this.#unlisten?.()
     this.#source.drop(this)
     if (this.#closed !== null) this.#settle(this.#closed)
   }

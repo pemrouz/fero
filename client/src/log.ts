@@ -41,7 +41,7 @@ import { type Resource } from './opens.ts'
 import { Picture } from './picture.ts'
 import { type Sub, type Subs } from './subs.ts'
 import { READ, textMs } from './write.ts'
-import { isSignal } from './ends.ts'
+import { type Closes, type Target, isSignal, listen, untilOf } from './ends.ts'
 
 // ---- The types (API's `changes()`; pick 10's types half) ----
 
@@ -60,9 +60,6 @@ export type Pos<O extends boolean> = Place | (O extends true ? Version | number 
 /** A count back typed `number` is most often a time, and a positive one no count back (`position-args.2`). */
 type Back<P> = P extends number ? (number extends P ? Steer<'a time is a Date; a count back is a literal such as -5'> : `${P}` extends `-${string}` ? P : Steer<'a count back is negative: -5 is 5 commits back'>) : P
 type BackOpt<P, K extends string> = [Extract<P, number>] extends [never] ? unknown : { readonly [k in K]?: Back<P> }
-/** What ends a reader when it closes: a Node socket, a `ws` socket, or a browser WebSocket. */
-type Once = { once(ev: 'close', fn: () => void): unknown }
-export type Closes = (Once & { readonly destroyed: boolean }) | (Once & { readonly readyState: number }) | { close(): void, readonly readyState: number, onclose: unknown }
 /** `from` may be a promise of a cursor, awaited first: in `F`'s bound, since a promise beside `F` would leave `F` to its bound. */
 export interface LogOpts<F, T> { from?: F, to?: T, credit?: Size, signal?: Stop, until?: Closes }
 export type ChangesOpts<F, T> = LogOpts<F, T> & BackOpt<F, 'from'> & BackOpt<T, 'to'>
@@ -94,12 +91,6 @@ export const creditOf = (resource: string, v: unknown): number | FeroError => {
   const n = unit === null ? null : textMs((v as string).slice(0, unit.index), UNITS[unit[1] as string] as number)
   if (n !== null && n >= 2 ** 16 && n <= 2 ** 26) return n
   return refused('bad-arg', resource, { detail: `a credit of ${typeof v === 'string' ? JSON.stringify(v.slice(0, 32)) : typeof v}`, hint: 'Give credit as a size from 64KB to 64MB, such as \'1MB\': 1KB is 1,024 bytes.' })
-}
-
-/** Whether `v` is a `Closes`: a Node or `ws` socket, listened to by `once`, or a browser WebSocket, by its events. */
-const isCloses = (v: unknown): boolean => {
-  const u = v as Record<string, unknown> | null
-  return (typeof u?.once === 'function' && (typeof u.destroyed === 'boolean' || typeof u.readyState === 'number')) || (typeof u?.close === 'function' && typeof u.readyState === 'number')
 }
 
 /** Whether two values of a lens are one: the same value, or bytes of the same bytes. */
@@ -542,23 +533,9 @@ export class Reader implements Changes<Entry> {
     this.settle()
   }
 
-  /** It ends when `signal` aborts or `until` closes; at once if either has. */
-  listen(signal: Stop | undefined, until: unknown): void {
-    const stop = (): void => { this.end() }
-    const drops: (() => void)[] = []
-    this.#unlisten = () => { for (const d of drops) d() }
-    if (signal !== undefined) {
-      if (signal.aborted) return stop()
-      signal.addEventListener('abort', stop)
-      drops.push(() => { signal.removeEventListener('abort', stop) })
-    }
-    if (until === undefined) return
-    // A socket that is closing or closed (`readyState` 2 or 3) ends it at once.
-    const u = until as Record<string, ((ev: string, fn: () => void) => void) | undefined> & { destroyed?: boolean, readyState?: number }
-    if (u.destroyed === true || (u.readyState ?? 0) >= 2) return stop()
-    const [on, off] = typeof u.once === 'function' ? [u.once, u.off ?? u.removeListener] : [u.addEventListener, u.removeEventListener]
-    on?.call(u, 'close', stop)
-    drops.push(() => { off?.call(u, 'close', stop) })
+  /** It ends when `signal` aborts or `until` closes, at once if either has (ends.ts, spec/READS.md pick 12). */
+  listen(signal: Stop | null, until: Target | null): void {
+    this.#unlisten = listen(signal, until, () => { this.end() })
   }
 }
 
@@ -594,7 +571,8 @@ export class Logs {
     const credit = creditOf(name, o.credit)
     if (credit instanceof FeroError) throw credit
     if (o.signal !== undefined && !isSignal(o.signal)) throw refused('bad-arg', name, { detail: 'a signal that is no AbortSignal', hint: 'Pass signal as an AbortController\'s signal.' })
-    if (o.until !== undefined && !isCloses(o.until)) throw refused('bad-arg', name, { detail: 'an until that closes no way fero knows', hint: 'Pass until as a socket: a Node socket, a ws socket or a WebSocket.' })
+    const until = o.until === undefined ? null : untilOf(name, 'changes()', o.until)
+    if (until instanceof FeroError) throw until
     const root = rows.length === 0
     const from = posOf(o.from === undefined ? 'latest' : o.from, root, name, 'from')
     const to = o.to === undefined ? null : posOf(o.to, root, name, 'to')
@@ -611,7 +589,7 @@ export class Logs {
       r.begin(plan)
     }
     this.#all.add(r)
-    r.listen(o.signal as Stop | undefined, o.until)
+    r.listen((o.signal ?? null) as Stop | null, until)
     return r
   }
 

@@ -30,7 +30,8 @@ import { type Parts, versionText } from './codec/version.ts'
 import { type Store, freeze, store as newStore } from './data.ts'
 import { Places, Positions, atOrPast, cursorText, past, slotsOf } from './positions.ts'
 import { type Entry, type Folder, type Taken, Unfoldable, adds, checkKey, commit, deliver, fold, perRun, pictureWrite, runWrite, storedAt, storedText, timeOf, versionNo } from './fold.ts'
-import { type Callback, type Handle, type LinkSource, LiveLink } from './connect.ts'
+import { type Callback, type Handle, type LinkArgs, type LinkSource, LiveLink } from './connect.ts'
+import { listen } from './ends.ts'
 import { type GetOpts, NAMED, aborted, answersHere, everyRow, keepsRow, leafAt, namedStep, notHeld, valueHere, withVersion } from './get.ts'
 import { fromWire, refused } from './error.ts'
 import { LinkFault } from './link.ts'
@@ -186,8 +187,8 @@ export class Reads {
 
   // ---- connect (2.9) ----
 
-  /** A link on `rows` (none: the root; one: a row) and `path` below it. */
-  connect(rows: readonly string[], path: readonly Step[], fn: Callback | null): Handle {
+  /** A link on `rows` (none: the root; one: a row) and `path` below it, ended by `ends`'s signal and until too. */
+  connect(rows: readonly string[], path: readonly Step[], fn: Callback | null, ends?: LinkArgs): Handle {
     // Off, each connect makes a selection of its own, with its own SUBs.
     const share = rule('hold.1', () => true, false)
     let sel: Whole | Part
@@ -205,6 +206,7 @@ export class Reads {
     const link = new LiveLink(this.#source(sel), path, fn)
     sel.links.add(link)
     if (sel.ready) link.due()
+    if (ends !== undefined) link.listen(ends.signal, ends.until)
     this.#net.poke()
     return link.handle
   }
@@ -488,12 +490,12 @@ export class Reads {
       drop()
       err(aborted(this.name, key, when, ms))
     }
-    const onAbort = (): void => { end(null) }
-    signal?.addEventListener('abort', onAbort)
+    // The signal's one listener, shared with every read that names it (`link-ends.5`).
+    const unlisten = listen(signal, null, () => { end(null) })
     const untime = timeout === null ? null : this.#net.after(timeout, () => { end(timeout) })
     off = () => {
       off = () => {}
-      signal?.removeEventListener('abort', onAbort)
+      unlisten?.()
       untime?.()
     }
     return { ok: (v) => { off(); ok(v) }, err: (e) => { off(); err(e) } }

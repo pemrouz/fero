@@ -216,7 +216,7 @@ test('C1: a position that names nothing, or names more than the lens, is refused
   throwsCode(() => data[K].changes({ after: 1 }), 'bad-arg', /from, to, credit, signal and until/)
   throwsCode(() => data[K].changes(5), 'bad-arg')
   throwsCode(() => data[K].changes({ signal: {} }), 'bad-arg', /signal/)
-  throwsCode(() => data[K].changes({ until: {} }), 'bad-arg', /until/)
+  throwsCode(() => data[K].changes({ until: {} }), 'bad-target', /until/)
   await settle()
   assert.equal(logs(s).length, n, 'nothing sent')
   // A promise of a bad position: the loop's first next() rejects with it, and no SUB goes.
@@ -628,7 +628,7 @@ test('C3: break, disconnect(), signal and until each end the reader: its SUB is 
   listeners[0]!()
   await four.r.closed
   assert.ok(ended(lastLog(s)))
-  const shut = reader(data[K], { until: { readyState: 3, close: () => {}, onclose: null } })
+  const shut = reader(data[K], { until: { readyState: 3, close: () => {}, onclose: null, addEventListener: () => {}, removeEventListener: () => {} } })
   await shut.r.closed
   // A reader that ends otherwise drops its until's listener.
   const five = reader(data[K], { until: sock })

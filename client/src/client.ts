@@ -42,7 +42,7 @@ import { AGAIN_MS, type Net, Timers } from './net.ts'
 import { Selections } from './select.ts'
 import { type Rt, runtime } from './data.ts'
 import { type FoldTally } from './fold.ts'
-import { callbackOf } from './connect.ts'
+import { linkArgs } from './connect.ts'
 import { Lease, type LeaseWrite, SESSION_MS, leaseKey } from './lease.ts'
 import { VERSIONED, aborted, getArgs } from './get.ts'
 import { runSetFn, setFnAtIssue } from './setfn.ts'
@@ -445,11 +445,11 @@ export class Client {
     const to = this.#to(at, 'connect()', null)
     if (to instanceof FeroError) throw to
     const { res } = to
-    const fn = callbackOf(res.name, args)
-    if (fn instanceof FeroError) throw fn
+    const opts = linkArgs(res.name, args)
+    if (opts instanceof FeroError) throw opts
     const key = readKey(res.name, steps)
     if (key instanceof FeroError) throw key
-    return this.reads.connect(res, key.rows, key.path, fn)
+    return this.reads.connect(res, key.rows, key.path, opts.fn, opts)
   }
 
   /**

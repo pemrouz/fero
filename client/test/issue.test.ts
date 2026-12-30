@@ -108,12 +108,10 @@ test('what is not built yet is refused where it is called, and its hint says so'
   // batch() is the handle's (spec/SURFACE.md 5.8 pick 9): on a lens, its hint names it there.
   throwsCode(() => lens.batch([]), 'no-such-method', /f\.batch/)
   throwsCode(() => lens.scan(), 'no-such-method', /not built yet/)
-  // get's fresh and connect's options: get() and connect() themselves are built.
+  // get's fresh: get() itself is built.
   const g = await fails(lens.get({ fresh: true }))
   assert.equal(g.code, 'bad-arg')
   assert.match(g.hint, /not built yet/)
-  throwsCode(() => lens.connect({ signal: null }), 'bad-target', /not built yet/)
-  throwsCode(() => lens.connect(5), 'bad-arg', /not built yet/)
   for (const opts of [{ while: 'session' }, { once: 'x' }, { timeout: 5 }, { if: { lock: 'x' } }, { if: { version: '11', equals: 1 } }, { from: {} }, 5]) {
     const e = await fails(f.set(['k'], 1, opts))
     assert.equal(e.code, 'bad-arg', JSON.stringify(opts))
