@@ -589,7 +589,8 @@ export class Client {
    * server says so itself, since it also counts what holds the name and has made no write.
    */
   answerClosed(h: Holder, last = h.res.handles <= 1): void {
-    if (h.closed) return
+    // An open refused after it went on (`open.4`) has nothing in flight, and its name may be another's now.
+    if (h.closed || h.res.closed) return
     this.#gone(h.res.name, last ? null : h, 'close()')
   }
 

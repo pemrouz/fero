@@ -747,6 +747,31 @@ test('C7 a server that refuses the check for good after the open went on: what w
   assert.deepEqual([s.client.over, s.client.waits(), s.client.due()], [true, false, null])
 })
 
+test('C7 close() on a handle whose open went on and was then refused leaves a later open of the name its writes', async () => {
+  const s = new Script()
+  s.hold.add('a')
+  const p = opening(s, { hosts: 'a', connect: { wait: 100 } })
+  s.tick(100)
+  const old: Any = await p
+  s.wrongCluster.add('orders')
+  s.hold.clear()
+  s.up(s.linkTo('a'))
+  s.pump()
+  assert.equal(await code(old.data[K].get()), 'wrong-cluster')
+  s.wrongCluster.clear()
+  const f: Any = await opening(s, { hosts: 'b' })
+  s.auto.writes = false
+  const w = f.data[K].set({ n: 1 })
+  await settle()
+  assert.equal(await old.close(), true)
+  assert.equal(await settled(w), false, 'still in flight')
+  s.auto.writes = true
+  for (const x of s.kind('write')) s.reply(x)
+  await go(s)
+  await w
+  assert.deepEqual(await f.data[K].get(), { n: 1 })
+})
+
 test('C7 a root get() with a group down waits for its picture, with a whole held; it never answers from the live groups alone (selection.6)', async () => {
   const s = new Script()
   const f: Any = await opening(s)
