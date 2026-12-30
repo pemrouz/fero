@@ -164,7 +164,7 @@ fn an_end_at_the_logs_last_entry_ends_the_reader() -> Result<(), String> {
 /// entry (`subscribe.8`). The cut took indexes 1 to 6, u1's sequences 1
 /// to 3 among them, stamped `T + index`. A search that ends at index 7,
 /// the first kept, cannot tell whether the cut took a batch stamped after
-/// the time, so it ends `expired` too (SURFACE 7.3 item 39); one past it
+/// the time, so it ends `expired` too (V5-105); one past it
 /// reads on. Red when the search starts at the first kept entry, as if
 /// nothing below it counted.
 fn a_time_past_a_cut_is_never_skipped_ahead() -> Result<(), String> {

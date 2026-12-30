@@ -28,7 +28,7 @@ import { type Delta, type End, type LogRead, type Snap, type Start, type Until, 
 import { type SlotAt } from './codec/cursor.ts'
 import { type Change } from './codec/change.ts'
 import { type Reason } from './codec/record.ts'
-import { SLOTS, slotOfStep, slotOfText } from './codec/slot.ts'
+import { slotOfStep, slotOfText } from './codec/slot.ts'
 import { type Parts, versionText } from './codec/version.ts'
 import { store as newStore } from './data.ts'
 import { Places, type Pos as Parsed, cursorOfOther, cursorText, logReadOf, past, posOf } from './positions.ts'
@@ -139,7 +139,7 @@ export class LogPart {
   /** It starts or ends at now: until it is open, this process's later writes to its group wait (`changes.1`, V5-104). */
   holds = false
   ended = false
-  /** Its cursor's place is known: a cursor's, the start's from its `SNAP`, or the log's start. */
+  /** Its cursor's place is known: a cursor's, or the start's from its `SNAP`. */
   placed = false
   /** This `SUB`'s `SNAP`s so far, and how many its start brings. */
   snaps = 0
@@ -371,10 +371,9 @@ export class Reader implements Changes<Entry> {
     for (const g of slot < 0 ? routes.groups() : [routes.groupOf(slot)]) {
       const p = new LogPart(this, g, slot)
       for (const x of plan.cursor) if (p.covers(x.slot)) p.at.set(x.slot, x.at)
-      // A cursor's place is its own; the log's start is each slot's first place, one slot standing for its group.
-      // A group the cursor names no slot of starts at now, placed by its first SNAP.
-      if (start === 'place' && p.at.count > 0) this.place(p, p.at.slots())
-      else if (start === 'earliest') this.place(p, [{ slot: slot >= 0 ? slot : firstOf((x) => routes.groupOf(x), g), at: ZERO }])
+      // A cursor's place is its own. Any other start is placed by the `SNAP` that names it; `'earliest'`'s too, since
+      // a cut made before the open may have taken the log's start. A group the cursor names no slot of starts at now.
+      if (p.at.count > 0) this.place(p, p.at.slots())
       // Now, a start or an end there, is fixed only by the first `SNAP`: an end place naming none of the group's slots is now.
       p.holds = start === 'back' || (start === 'place' && !p.placed) || (end.kind === 'place' && !end.place.some((x) => p.covers(x.slot)))
       this.parts.push(p)
@@ -538,12 +537,6 @@ export class Reader implements Changes<Entry> {
   listen(signal: Stop | null, until: Target | null): void {
     this.#unlisten = listen(signal, until, () => { this.end() })
   }
-}
-
-/** The first slot of group `g`: one slot at the log's start stands for its group in a cursor. */
-const firstOf = (groupOf: (slot: number) => number, g: number): number => {
-  for (let s = 0; s < SLOTS; s++) if (groupOf(s) === g) return s
-  return 0
 }
 
 // ---- Every reader of a client ----

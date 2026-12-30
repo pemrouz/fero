@@ -19,7 +19,15 @@ type Start = { kind: 'latest' | 'earliest' } | { kind: 'cursor' | 'version', tex
 type End = { kind: 'none' } | { kind: 'cursor' | 'version', text: string } | { kind: 'time', ms: number }
 interface Got { slot: number, seq: number, row: string, value: unknown }
 type Loop = { next(): Promise<IteratorResult<{ partition: string, version: string, time: number, value?: unknown }>> }
-type Reading = { readonly cursor: string, disconnect(): void, readonly parts?: readonly { group: number, now: readonly { slot: number, at: { seq: number } }[] | null }[] } & AsyncIterable<unknown>
+/** A reader's part in a group, as client/src/log.ts keeps it: its place read, now's place, and its last `SUB`'s first `SNAP`. */
+interface Part {
+  readonly group: number
+  readonly now: readonly { slot: number, at: { seq: number } }[] | null
+  readonly placed: boolean
+  readonly at: { get(slot: number): { seq: number } | null }
+  readonly first: { readonly at: { seq: number } | undefined }
+}
+type Reading = { readonly cursor: string, disconnect(): void, readonly parts?: readonly Part[] } & AsyncIterable<unknown>
 
 /** One reader of the world's, across its opens again from its cursor: its lens, start, end and entries. */
 export interface Read {
@@ -41,12 +49,19 @@ export interface Read {
   reader: Reading | null
   loop: Loop | null
   waiting: boolean
-  /** Each time it was opened again from its cursor: its place there in its row's slot, and the reader made. */
-  readonly opens: { place: number | undefined, reader: Reading }[]
+  /** The tick it ended at. */
+  ended: number
+  /** Each group's last `SUB`'s first `SNAP`, and whether one came before it: its `SUB` went again. */
+  readonly firsts: Map<number, Part['first']>
+  resent: boolean
 }
 
-/** A cut of a group's log, and the world's tick it was made at. */
-export interface Cutting extends Cut { readonly tick: number }
+/** A cut of a group's log, the world's tick it was made at, and the first batch it kept, known at the seed's end. */
+export interface Cutting extends Cut { readonly tick: number, readonly kept: number }
+
+/** What a reader has at its open. */
+const FRESH = (): Pick<Read, 'now' | 'got' | 'cursor' | 'state' | 'reader' | 'loop' | 'waiting' | 'ended' | 'firsts' | 'resent'> =>
+  ({ now: new Map(), got: [], cursor: null, state: 'open', reader: null, loop: null, waiting: false, ended: Infinity, firsts: new Map(), resent: false })
 
 /** A client's readers, drawn at its ticks. */
 export class Readers {
@@ -54,7 +69,7 @@ export class Readers {
   /** Client 0's: the tick its world cuts `orders`' log at, once, and the cuts made. */
   readonly cutAt: number
   cutOwed: boolean
-  readonly cuts: Cutting[] = []
+  readonly cuts: Omit<Cutting, 'kept'>[] = []
   readonly #draw: Draw
   readonly #client: number
   readonly #handle: () => Opened | undefined
@@ -89,9 +104,7 @@ export class Readers {
         // Closed and opened again from its cursor: one reader to the monitor.
         r.reader.disconnect()
         r.waiting = false
-        const place = r.row === null ? undefined : placeOfCursor(r.cursor).get(slotOfText(r.row))?.seq
         this.#go(f, r, { kind: 'cursor', text: r.cursor }, r.end)
-        if (r.reader !== null) r.opens.push({ place, reader: r.reader })
       }
       this.#pull(r)
     }
@@ -122,7 +135,7 @@ export class Readers {
     const end: End = e < 4 ? { kind: 'none' } : e === 4 && c !== undefined ? { kind: 'cursor', text: c }
       : e === 5 && v !== undefined ? { kind: 'version', text: v } : e >= 6 ? { kind: 'time', ms: now + d.below(3000) } : { kind: 'none' }
     const window = d.chance(250) ? (['64KB', '256KB', '1MB'][d.below(3)] as string) : d.below((65536 >> d.below(17)) + 1)
-    const r: Read = { client: this.#client, row, deep: lens === 2, start, end, opened: this.#tick, now: new Map(), got: [], cursor: null, state: 'open', pausedTo: 0, window, reader: null, loop: null, waiting: false, opens: [] }
+    const r: Read = { client: this.#client, row, deep: lens === 2, start, end, opened: this.#tick, pausedTo: 0, window, ...FRESH() }
     this.reads.push(r)
     this.#go(f, r, start, end)
   }
@@ -138,7 +151,7 @@ export class Readers {
     try {
       r.reader = at.changes(opts)
     } catch (e) {
-      r.state = e instanceof FeroError ? e.code : String(e)
+      this.#end(r, e)
       return
     }
     // Under the API's floor of 64 KB (V5-102): the world's own reach, before the drain sends the SUB.
@@ -157,6 +170,7 @@ export class Readers {
       if (x.done === true) {
         this.#place(r)
         r.state = 'done'
+        r.ended = this.#tick
         return
       }
       const e = x.value
@@ -172,19 +186,24 @@ export class Readers {
       if (r.loop !== loop) return
       r.waiting = false
       this.#place(r)
-      r.state = e instanceof FeroError ? e.code : String(e)
+      this.#end(r, e)
       // One that ends `expired` is read again from the earliest place the log keeps.
       const f = this.#handle()
       const earliest = e instanceof FeroError ? (e as unknown as { earliest?: string }).earliest : undefined
       if (r.state === 'expired' && f !== undefined && earliest !== undefined) {
-        const again: Read = { ...r, start: { kind: 'cursor', text: earliest }, opened: this.#tick, now: new Map(), got: [], cursor: null, state: 'open', reader: null, loop: null, waiting: false, opens: [] }
+        const again: Read = { ...r, start: { kind: 'cursor', text: earliest }, opened: this.#tick, ...FRESH() }
         this.reads.push(again)
         this.#go(f, again, again.start, again.end)
       }
     })
   }
 
-  /** Its cursor and its groups' first places, once known. */
+  #end(r: Read, e: unknown): void {
+    r.state = e instanceof FeroError ? e.code : String(e)
+    r.ended = this.#tick
+  }
+
+  /** Its cursor and its groups' first places, once known, and whether a `SUB` of its own went again. */
   #place(r: Read): void {
     const reader = r.reader
     if (reader === null) return
@@ -193,6 +212,11 @@ export class Readers {
       if (this.#cursors.length < 32) this.#cursors.push(r.cursor)
     } catch { /* not placed yet */ }
     for (const p of reader.parts ?? []) {
+      if (p.first.at !== undefined) {
+        const was = r.firsts.get(p.group)
+        r.resent ||= was !== undefined && was !== p.first
+        r.firsts.set(p.group, p.first)
+      }
       if (p.now === null || r.now.has(p.group)) continue
       r.now.set(p.group, new Map(p.now.map((x) => [x.slot, x.at.seq])))
     }
@@ -291,7 +315,6 @@ const inGroup = (r: Read, log: Fold['logs'][number], slots: ReadonlySet<number>,
       if (now === undefined) return null
       const reached = [...new Set(lens.filter((x) => x.gives && atOrBelow(nowSeq)(x.rec)).map((x) => x.rec.batch))]
       first = reached.length >= -s.n ? reached[reached.length + s.n] as number : 0
-      if (reached.length < -s.n) f.expirable ||= cuts.some((c) => c.group === log.group)
     }
     const b = first
     from = fromCut ? pastCut : (x) => x.batch >= b
@@ -301,26 +324,24 @@ const inGroup = (r: Read, log: Fold['logs'][number], slots: ReadonlySet<number>,
   const placed = s.kind === 'cursor' ? placeOfCursor(s.text).get(slot ?? -1)?.seq : undefined
   const walks = r.deep && (s.kind === 'back' || s.kind === 'version' || s.kind === 'time' || (placed !== undefined && placed < (nowSeq(slot ?? -1) ?? 0)))
   const upTo = (x: Rec): boolean => placed !== undefined ? x.seq <= placed : x.batch < first
-  const whole = walks ? all.filter((x) => x.row === r.row && x.kind === 'change' && upTo(x) && (x.path.length === 0 || (x.path.length === 1 && x.path[0] === FIELD))).at(-1) : undefined
-  // Where a start lies below the world's cut of the group: it may end `expired`.
-  for (const c of cuts.filter((x) => x.group === log.group)) {
-    // A time's first batch stamped after it, taken by the cut, lies below the cut in its slots.
-    if (s.kind === 'time' && all.some((x) => x.batch === first && x.seq <= (c.at.get(x.slot) ?? 0))) f.expirable = true
-    // At the log's first kept batch, where the cut holds a slot it reads, `flow` cannot tell (SURFACE 7.3 item 39).
-    const kept = all.find((x) => x.seq > (c.at.get(x.slot) ?? 0))?.batch
-    if (s.kind === 'time' && first === kept && [...c.at.keys()].some((cs) => slot === null || cs === slot)) f.first39 = true
+  const wholeAt = (below: (x: Rec) => boolean): number => all.filter((x) => x.row === r.row && x.kind === 'change' && below(x) && (x.path.length === 0 || (x.path.length === 1 && x.path[0] === FIELD))).at(-1)?.seq ?? 0
+  const whole = walks ? wholeAt(upTo) : Infinity
+  // Where it may end `expired` (LOG.md, "The world"; V5-105): after a cut, by what the cut took of the slots it reads.
+  const part = r.reader?.parts?.find((p) => p.group === log.group)
+  for (const c of cuts.filter((x) => x.group === log.group && x.tick <= r.ended)) {
+    // A time: `flow` cannot tell whether the cut took a batch stamped after it, where the first kept is.
+    const late = s.kind === 'time' && (log.times[Math.min(c.kept, log.times.length - 1)] ?? 0) > s.ms
+    // The place it had read, once it had one: a batch of a slot it reads, past it, went with the cut.
+    f.expirable ||= part?.placed === true && all.some((x) => (slot === null || x.slot === slot) && x.batch < c.kept && x.seq > (part.at.get(x.slot)?.seq ?? 0))
     for (const [cs, cq] of c.at) {
       if (slot !== null && cs !== slot) continue
+      // Its start, or below a row the whole value its feed begins at.
       const firstHere = all.find((x) => x.slot === cs && from(x))
-      const needed = firstHere === undefined ? Infinity : firstHere.seq - 1
-      if (needed < cq || (walks && (whole?.seq ?? 0) <= cq)) f.expirable = true
-      // Opened again from a place before that reader's now: its walk for the whole value at or below the place.
-      for (const o of r.deep ? r.opens : []) {
-        const at = o.reader.parts?.[0]?.now?.find((x) => x.slot === cs)?.at.seq
-        if (o.place === undefined || at === undefined || o.place >= at) continue
-        const w = all.filter((x) => x.row === r.row && x.kind === 'change' && x.seq <= (o.place ?? 0) && (x.path.length === 0 || (x.path.length === 1 && x.path[0] === FIELD))).at(-1)
-        if ((w?.seq ?? 0) <= cq) f.expirable = true
-      }
+      const start = (firstHere?.seq ?? Infinity) - 1
+      // Below a row, sent again from the place it had read, before a later now: the walk's whole value.
+      const read = part?.at.get(cs)?.seq ?? 0
+      const walked = r.deep && r.resent && read < (part?.first.at?.seq ?? 0) ? wholeAt((x) => x.seq <= read) : Infinity
+      f.expirable ||= late || start < cq || whole <= cq || walked <= cq
     }
   }
   // The end: the first batch it reads that is past it (`flow`'s `past_end`).
@@ -369,13 +390,13 @@ const inGroup = (r: Read, log: Fold['logs'][number], slots: ReadonlySet<number>,
   return null
 }
 
-/** What a group's check found that the reader's end is judged by: whether it may end `expired`, and why. */
-interface Flags { expirable: boolean, first39: boolean }
+/** What a group's check found that the reader's end is judged by: whether it may end `expired`. */
+interface Flags { expirable: boolean }
 
 const check = (r: Read, fold: Fold, cuts: readonly Cutting[], paused: boolean): string | null => {
   if (r.state !== 'open' && r.state !== 'done' && r.state !== 'expired') return `it ended ${r.state}`
   const slot = r.row === null ? null : slotOfText(r.row)
-  const f: Flags = { expirable: false, first39: false }
+  const f: Flags = { expirable: false }
   for (const log of fold.logs) {
     const slots = new Set(log.records.map((x) => x.slot))
     if (slot !== null && !slots.has(slot)) {
@@ -391,16 +412,14 @@ const check = (r: Read, fold: Fold, cuts: readonly Cutting[], paused: boolean): 
     const late = r.start.kind === 'earliest' && cut !== undefined && r.opened > cut.tick
     const reds: string[] = []
     for (const fromCut of reads) {
-      const g: Flags = { expirable: false, first39: false }
+      const g: Flags = { expirable: false }
       const red = inGroup(r, log, slots, cuts, cut, fromCut, paused, g)
       if (red !== null) { reds.push(red); continue }
       f.expirable ||= g.expirable && !late
-      f.first39 ||= g.first39
       break
     }
     if (reds.length === reads.length) return reds.join('; from the cut: ')
   }
-  if (r.state === 'expired' && !f.expirable && f.first39) return 'it ended expired, where its time\'s first batch is the first the cut kept (SURFACE 7.3 item 39)'
-  if (r.state === 'expired' && !f.expirable) return 'it ended expired, where its start lies above every cut of the log'
+  if (r.state === 'expired' && !f.expirable) return `it ended expired at tick ${r.ended}, where no cut of the log took what it read or looked for`
   return null
 }
