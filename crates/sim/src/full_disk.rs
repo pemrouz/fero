@@ -48,7 +48,8 @@
 //! to it. Every configuration reads (2), and those with no span may refuse
 //! none.
 
-use crate::full::{FullConfig, FullWorld, In};
+use crate::exec::Out;
+use crate::full::{FullConfig, FullWorld, In, Msg, T_FLUSH, T_LANDED, T_RESTORE};
 use crate::full_journal::Journal;
 use crate::full_machines::Changes;
 use crate::full_threads::Setting;
@@ -59,6 +60,7 @@ use alloc::vec::Vec;
 use kernel::{Back, NodeIn, Restore, Row, RowBody};
 use wire::ask::{Ask, AskKind, Item, Write};
 use wire::change::Type;
+use wire::tape::Group;
 
 /// The most bytes of row bodies in one kind 6 piece, and of batches in one
 /// read-back's answer: 1 MiB, as `io`'s reader gives them.
@@ -488,6 +490,88 @@ pub(crate) fn data(a: &Ask<'_>) -> bool {
 }
 
 impl FullWorld {
+    /// A thread's own mark, for a flush that covers the rows to chain
+    /// number `covers`, if it rose since the last one it was given.
+    pub(crate) fn post(&mut self, server: u32, thread: u32, covers: u64) {
+        let s = &mut self.servers[ix(server)];
+        let own = s.lives.last().expect("a server up has a life")[ix(thread)].through(covers);
+        let t = &mut s.threads[ix(thread)];
+        if own > t.posted {
+            t.posted = own;
+            t.queue.push_back(In::Durable { own });
+        }
+    }
+
+    /// A flush asked: one starts, its ticks drawn, when none is under way;
+    /// else one more is asked.
+    pub(crate) fn start_flush(&mut self, server: u32, out: &mut Out<'_, Msg>) {
+        let k = ix(server);
+        let ticks = flush_ticks(self.cfg.e01, self.seed, server, self.store[k].count());
+        if let Some(covers) = self.store[k].ask(self.now, ticks) {
+            self.counters.flushes += 1;
+            out.trace.u8(T_FLUSH);
+            out.trace.varint(u64::from(server));
+            out.trace.varint(covers);
+            out.trace.varint(u64::from(ticks));
+        }
+    }
+
+    /// At a server's tick, before its `Tick`: the flush under way lands if
+    /// its time has come, each thread with rows it covers is given its own
+    /// mark, a flush asked meanwhile starts, and the restores the mark now
+    /// covers are answered.
+    pub(crate) fn land(&mut self, server: u32, out: &mut Out<'_, Msg>) {
+        let k = ix(server);
+        let Some(covers) = self.store[k].land(self.now, &self.journals[k]) else { return };
+        out.trace.u8(T_LANDED);
+        out.trace.varint(u64::from(server));
+        out.trace.varint(covers);
+        for t in self.drawn_order(server) {
+            self.post(server, t, covers);
+        }
+        if self.store[k].again() || self.store[k].owed() {
+            self.start_flush(server, out);
+        }
+        self.serve_restores(server, out);
+    }
+
+    /// The restores the durable mark covers, answered as `io`'s reader
+    /// answers them: every row from chain 1 to the restore's last, in kind
+    /// 6's pieces, into its thread's queue. One that names its group (under
+    /// `group`) is given that group's rows alone, in pieces that tile the
+    /// chain numbers.
+    pub(crate) fn serve_restores(&mut self, server: u32, out: &mut Out<'_, Msg>) {
+        let k = ix(server);
+        for (thread, upto, r) in self.store[k].ready() {
+            let mine = |row: &Row| r.group.is_none_or(|group| row.group == Group { resource: r.resource, group });
+            let read = |j: &Journal| -> Vec<Row> {
+                let rows = j.rows_to(upto).expect("full: a restore's rows are all in the journal");
+                rows.into_iter().filter(mine).collect()
+            };
+            // The fault seed's rot: the first batch a restore applies goes
+            // bad as the disk reads it.
+            if self.rot.armed(server) {
+                let rows = read(&self.journals[k]);
+                let chain = first_applied(&rows, r.resource, |c| self.rot.unread(c));
+                let _ = self.rot.restore(server, chain, &mut self.journals[k]);
+                match r.group {
+                    None => self.rot.read_to(server, upto),
+                    Some(_) => rows.iter().for_each(|row| self.rot.read(server, row.chain)),
+                }
+            }
+            let rows = read(&self.journals[k]);
+            let ps = if r.group.is_none() { pieces(rows, PIECE) } else { spread(rows, PIECE, 1, upto) };
+            out.trace.u8(T_RESTORE);
+            out.trace.varint(u64::from(server));
+            out.trace.varint(upto);
+            out.trace.varint(len64(&ps));
+            self.counters.restores += 1;
+            for p in ps {
+                self.servers[k].threads[ix(thread)].queue.push_back(In::Boot(p));
+            }
+        }
+    }
+
     /// At a server's tick, after the marks it lands: each kernel thread of the
     /// life its post, when one is due. Under `one` the life's thread holds
     /// the groups; under `group` and `shared` each thread but the front.

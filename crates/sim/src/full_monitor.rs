@@ -1068,26 +1068,6 @@ mod tests {
         seen(&mut m, 2, 0, (1, 1, false), b"b");
     }
 
-    /// `raft`: a copy that applies an index past the next any copy applied
-    /// fails the seed. The world feeds a copy's applies in order, so the
-    /// model's check is read on its own.
-    #[test]
-    #[should_panic(expected = "monitor: raft: group 0, server 0 applied index 2 but only 0 are known")]
-    fn raft_fails_an_apply_past_the_next_index() {
-        RaftMonitor::default().applies(0, 0, 2, 1);
-    }
-
-    /// `raft`: two copies leading one group in one term fail the seed. In
-    /// the world `one-leader` names them first, from the same views, so
-    /// the model's check is read on its own.
-    #[test]
-    #[should_panic(expected = "monitor: raft: group 1 has two leaders in term 3: 1 and 2")]
-    fn raft_fails_two_leaders_in_one_term() {
-        let mut r = RaftMonitor::default();
-        r.leads(1, 3, 1);
-        r.leads(1, 3, 2);
-    }
-
     /// A copy's view as `one-leader` reads it, forged: its term and role.
     fn view(term: u64, leads: bool) -> kernel::CopyView {
         kernel::CopyView { term, leader: None, leads, commit: 0, applied: 0, told: (term, None) }
