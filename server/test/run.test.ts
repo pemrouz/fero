@@ -229,7 +229,7 @@ test('left of connect() in a handler, on a server, which serves the resource: an
   })
 })
 
-test('a handler\'s write wrong in two ways is refused with one code, on a row of the run\'s group and on another\'s: its guard is checked before set(fn), its value before its row\'s slot', async () => {
+test('a handler\'s write wrong in two ways is refused with one code, on a row of the run\'s group and on another\'s: set(fn) takes no guard, whatever it says; its value is checked before its row\'s slot', async () => {
   await withMain(async (line, m) => {
     await open(line, m, {
       twice(_v: unknown, ctx: Ctx) {
@@ -241,7 +241,7 @@ test('a handler\'s write wrong in two ways is refused with one code, on a row of
       },
     })
     await call(line, m, 7, 'twice', null)
-    assert.deepEqual(finish(line, m).map(brief), [[['ended', ['bad-position refused', 'bad-position refused', 'bad-arg refused', 'bad-arg refused', 'bad-arg refused']], []]])
+    assert.deepEqual(finish(line, m).map(brief), [[['ended', ['bad-arg refused', 'bad-arg refused', 'bad-arg refused', 'bad-arg refused', 'bad-arg refused']], []]])
   })
 })
 

@@ -25,13 +25,17 @@
 // once each of its own asks has ended (`writer-judging.10`'s half here). A root call's end names
 // group "none".
 //
-// A run's `get()` is a read of this server's own copy, by call 6, in the turn it is made
-// (rows.ts; spec/METHODS.md pick 6): it takes no trip and keeps nothing. It may be behind another
-// server's leader, as every copy may.
+// A run's `get()` is a read of this server's own copy (reads.ts; spec/METHODS.md picks 6 to 9),
+// and its `set(fn)` is a client's own (client/src/setfn.ts) over that copy and the run's writes:
+// the run's end waits for it as for an own ask. `ctx.signal` aborts once the handler has settled,
+// or the run's group or resource went first (`methods.3`).
 //
-// Not built yet, each refused `bad-arg` where it is called: `get({ when })`, `connect`, and
-// `touch` (spec/SURFACE.md 7.2 item 28).
-import { lens, type LensHost } from '../client/src/lens.ts'
+// Not built yet, each refused `bad-arg` where it is called: `connect`, `changes`, and `touch`
+// (spec/SURFACE.md 7.2 item 28).
+import { isFn, lens, type LensHost } from '../client/src/lens.ts'
+import { runSetFn, setFnAtIssue } from '../client/src/setfn.ts'
+import { type Printer } from '../client/src/fault.ts'
+import { type Stop, type Stopper, stopper } from '../client/src/world.ts'
 import { rule } from '../client/src/rule.ts'
 import { DONE, THREW, UNENCODABLE, UNKNOWN, codeNumber } from '../client/src/codec/code.ts'
 import { FeroError, fromWire, refused } from '../client/src/error.ts'
@@ -46,7 +50,7 @@ import type { Answer } from '../client/src/codec/answer.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { putValue } from '../client/src/codec/value.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
-import { type Asker, type Copy } from './reads.ts'
+import { type Asker, type Copy, type Life } from './reads.ts'
 import { type HandOutcome, putChange, putHandIn } from './hand.ts'
 import type { Client } from '../client/src/client.ts'
 import type { Resource } from '../client/src/opens.ts'
@@ -67,6 +71,8 @@ export interface Ctx {
   readonly data: unknown
   /** Several changes to one partition, all or none, as `f.batch` (spec/SURFACE.md 5.8 pick 11). */
   batch(writes: readonly unknown[], opts?: unknown): Handle<Ack[]>
+  /** Aborts once the handler has ended, or the call can no more be answered from here (`methods.3`). */
+  readonly signal: Stop
 }
 
 /** A method's handler, as app code gives it in `methods` (methods.ts). */
@@ -96,6 +102,8 @@ export interface Place {
   readonly own: () => Own | null
   /** This server's copy of the resource, which its reads are answered from; null once the resource closed. */
   readonly copy: () => Copy | null
+  /** Where app code's throws go that nothing else hears. */
+  readonly print: Printer
   /** Where what its handler asked and never read is said (`error-shape.2`). */
   readonly unread: Unread
   /**
@@ -186,12 +194,17 @@ export class Run {
   /** Its nested calls not yet seen ended, and how many have. */
   readonly #calls = new Set<{ readonly settled: boolean }>()
   #ended = 0
+  /** Its `ctx.signal`, made when the handler first reads it. */
+  #stopper: Stopper | null = null
   /** The run as its reads know it. */
   readonly #asker: Asker
+  /** What a read of the handler's own waits no longer than, and one of its `set(fn)`s. */
+  readonly #handler: Life = { over: () => this.#over || this.#end !== null, waits: new Set() }
+  readonly #whole: Life = { over: () => this.#over, waits: new Set() }
 
   constructor(place: Place) {
     this.place = place
-    this.#asker = { group: place.group, called: () => this.#called(), over: () => this.#over || this.#end !== null, held: 0, waits: new Set() }
+    this.#asker = { group: place.group, called: () => this.#called(), held: 0 }
   }
 
   /** Ends the run at once with `code`, its handler never called: no such `method`, or one not called there. */
@@ -203,7 +216,12 @@ export class Run {
     const root = lens(host, [])
     // Off, ctx.at is the root (J1).
     const at = rule('methods.2', () => lens(host, path.map(String)), root)
-    const ctx: Ctx = Object.freeze({ at, data: root, batch: (writes: readonly unknown[], opts?: unknown) => this.#given(this.#batch(writes, opts), 'batch', []) })
+    const signal = (): Stop => this.#signal()
+    const ctx: Ctx = Object.freeze({
+      at, data: root,
+      batch: (writes: readonly unknown[], opts?: unknown) => this.#given(this.#batch(writes, opts), 'batch', []),
+      get signal() { return signal() },
+    })
     let got: unknown
     let then: unknown
     try {
@@ -211,13 +229,11 @@ export class Run {
       // Reading `then` may run app code too: a throw there is the run's (`fault.1`).
       then = got !== null && (typeof got === 'object' || typeof got === 'function') ? (got as { then?: unknown }).then : undefined
     } catch (e) {
-      this.#end = { kind: 'error', error: e }
-      this.#finish()
+      this.#settle({ kind: 'error', error: e })
       return
     }
     if (typeof then !== 'function') {
-      this.#end = { kind: 'value', value: got }
-      this.#finish()
+      this.#settle({ kind: 'value', value: got })
       return
     }
     Promise.resolve(got).then(
@@ -229,7 +245,7 @@ export class Run {
   #settle(end: End): void {
     if (this.#end !== null || this.#over) return
     this.#end = end
-    this.#finish()
+    this.#finish(this.#handler)
     this.place.poke?.()
   }
 
@@ -248,7 +264,8 @@ export class Run {
         // forms, item 4). An assignment is `bad-path`.
         const room = !assign && steps.length === 1 && depthOf(name) === 2
         const type = verb === 'set' ? 'update' : 'remove'
-        const made = room ? this.#room(steps, type, value, opts) : this.#write(steps, type, value, opts)
+        const made = room ? this.#room(steps, type, value, opts)
+          : type === 'update' && isFn(value) ? this.#setFn(steps, value, opts) : this.#write(steps, type, value, opts)
         // A refusal at issue: an assignment throws it, a verb's handle ends with it.
         if (assign && made instanceof Error) throw made
         return this.#given(made, verb, steps, assign)
@@ -257,7 +274,7 @@ export class Run {
       // so not built in a handler yet (spec/SURFACE.md 7.2 item 28).
       touch: (steps) => this.#given<Ack>(later('touch()'), 'touch', steps),
       call: (steps, method, arg, opts) => this.#given(this.#call(steps, method, arg, opts), wordOf(method), steps),
-      get: (steps, args) => this.#get(steps, args),
+      get: (steps, args) => this.#get(steps, args, this.#handler),
       connect: () => { throw later('connect()') },
       changes: () => { throw later('changes()') },
     }
@@ -269,10 +286,10 @@ export class Run {
   }
 
   /** `get()` at `steps`, or of every row on the root: this server's own copy (reads.ts). */
-  #get(steps: readonly unknown[], args: readonly unknown[]): Promise<unknown> {
+  #get(steps: readonly unknown[], args: readonly unknown[], life: Life): Promise<unknown> {
     const copy = this.place.copy()
     if (copy === null) return Promise.reject(refused('closed', this.place.name, { detail: 'get() in a handler, after its resource closed' }))
-    return copy.get(this.#asker, steps, args)
+    return copy.get(this.#asker, life, steps, args)
   }
 
   /** How many of its nested calls have ended, each counted once. */
@@ -281,8 +298,23 @@ export class Run {
     return this.#ended
   }
 
-  /** The run's end, whichever it is: a read that waits ends with it. */
-  #finish(): void { for (const end of [...this.#asker.waits]) end() }
+  /** `ctx.signal`: made at its first read, so a handler that never asks pays nothing, and aborted once at the handler's end. */
+  #signal(): Stop {
+    if (this.#stopper !== null) return this.#stopper.signal
+    const s = this.#stopper = stopper()
+    const pull = (): void => {
+      s.abort(refused('aborted', this.place.name, { detail: 'ctx.signal: the handler ended, or its server lost the row or closed the resource', hint: 'Stop what the handler began: its call has its answer, or gets none from here.' }))
+    }
+    // Off, it never aborts.
+    if (rule('methods.3', () => true, false)) {
+      if (this.#handler.over()) pull()
+      else this.#handler.waits.add(pull)
+    }
+    return s.signal
+  }
+
+  /** An end, the handler's or the run's: a read that waits no longer than it ends too. */
+  #finish(life: Life): void { for (const end of [...life.waits]) end() }
 
   /** The refusal of a `what` made after the run ended, which never leaves; null while it runs. */
   #late(what: 'call' | 'write' | 'batch'): FeroError | null {
@@ -348,10 +380,44 @@ export class Run {
     return this.#ownAsk((c, res, stream) => c.room(res, steps, type, rows, opts, stream))
   }
 
-  /** One write, checked and encoded at issue as a client's, in the same order (client DESIGN 2.3). */
-  #write(steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown): Handle<Ack> | Error {
+  /**
+   * `set(fn)` from the handler: a client's own (client/src/setfn.ts), over this server's copy, each
+   * of its writes one of the run's. The run's end waits for it, as for an own ask, so one the
+   * handler never awaited lands before the call is answered.
+   */
+  #setFn(steps: readonly unknown[], fn: (now: unknown) => unknown, opts: unknown): Handle<unknown> | Error {
     const name = this.place.name
     const late = this.#late('write')
+    if (late !== null) return late
+    const key = setFnAtIssue(name, steps, opts)
+    if (key instanceof FeroError) return key
+    const at = [...key.rows, ...key.path]
+    const handle = new Handle<unknown>(name)
+    this.#asks.push(handle)
+    runSetFn(name, key.text, key.path.length > 0, fn, {
+      read: () => this.#get(at, [{ version: true }], this.#whole),
+      // A refusal comes once what it was judged on has committed (`writer-judging.2`), so this
+      // copy holds its `current` where it leads, and waits for it in the read where it follows.
+      wait: () => false,
+      write: (value, cond, told) => {
+        const h = this.#write(at, 'update', value, { if: cond }, true)
+        if (h instanceof Error) return h
+        void h.then((ack) => { told(true, ack) }, (e: unknown) => { told(false, e) })
+        return null
+      },
+      over: () => {},
+      print: (where, e) => { this.place.print(where, e) },
+    }, handle)
+    return handle
+  }
+
+  /**
+   * One write, checked and encoded at issue as a client's, in the same order (client DESIGN 2.3).
+   * `owed` is a `set(fn)`'s, which the run's end waits for, so it may come after the handler's.
+   */
+  #write(steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown, owed = false): Handle<Ack> | Error {
+    const name = this.place.name
+    const late = owed && !this.#over ? null : this.#late('write')
     if (late !== null) return late
     const o = optsOf(name, opts, steps.length > depthOf(name))
     if (o instanceof FeroError) return o
@@ -553,7 +619,8 @@ export class Run {
   lose(code: 'unknown' | 'closed' = 'unknown', detail = 'the call\'s server lost its group before the write left'): void {
     if (this.#over) return
     this.#over = true
-    this.#finish()
+    this.#finish(this.#handler)
+    this.#finish(this.#whole)
     for (const m of this.#take()) {
       if (m.whole === null) m.handle.end(false, refused(code, this.place.name, { key: m.key, detail, hint: 'Call again: this write never left.' }))
       else m.whole.handle.end(false, refused(code, this.place.name, { detail, hint: 'Call again: this batch never left.' }))

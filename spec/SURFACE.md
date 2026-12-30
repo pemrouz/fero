@@ -595,8 +595,6 @@ The hints of picks 1 to 9 and the 50 ms are the owner's to reword (7.3 item 19).
 - A plain write must not pay for it. The judge takes the operand inside the read's branch, which a plain write never enters. Taken before the branch, it cost every plain write 19 instructions a record; inside it, 2 *(counted)*.
 - Two savings are not tried. Past 16 keys the operand's keys are sorted twice, by the ask's strict read and again by the compare. And a compare with only a few keys out of step still pays to set up the room.
 
-**What waits.** `set(fn)` in a handler is not built yet: it is `bad-arg` until a handler can read (A9).
-
 **The tests of the compare**, in `crates/wire/tests/value.rs` but for E3. The cases of the bar and the seeded deep pairs are in `tests/equals_common/`.
 - E1: seeded deep values, floats among them, against a reference, both ways round and in both forms.
 - E2: a warm room does not grow. E5: an array's items keep no member. E6: the blocks go back past a size, looked at only when they grew.

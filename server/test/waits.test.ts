@@ -1,91 +1,16 @@
 // H2 and H3 (spec/METHODS.md, "The tests"; server/DESIGN.md 2.9): a handler's `get()` that waits, on
-// a scripted line whose call 6 a small row store answers (rowstore.ts) and whose fresh points this
-// file ends. Never behind what the handler was told: its own write to the other group's row, a
+// a scripted line whose call 6 a small row store answers and whose fresh points the test ends
+// (waits.ts). Never behind what the handler was told: its own write to the other group's row, a
 // nested call's end, the root. Then `{ fresh: true }`, `{ when }`, and each end of a wait.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { Main } from '../main.ts'
 import type { Ctx } from '../run.ts'
-import { FRESH, ANSWERS, LEADERSHIP } from '../items.ts'
-import { type Own, type Script, answer, answerItem, aroundMain, freshEnded, leadership, settle, take } from './stub.ts'
+import { LEADERSHIP } from '../items.ts'
+import { aroundMain, leadership, settle } from './stub.ts'
 import { OUT, Rows } from './rowstore.ts'
-import { P0, P1, answerOwn, brief, call, code, finish, open, step } from './runs.ts'
-import { Client } from '../../client/src/client.ts'
-import { DONE } from '../../client/src/codec/code.ts'
+import { P0, P1, brief, call, finish, open, step } from './runs.ts'
+import { at, root, said, withRig } from './waits.ts'
 import { slotOfText } from '../../client/src/codec/slot.ts'
-
-interface Lens { get(o?: unknown): Promise<unknown>, set(v: unknown): PromiseLike<unknown>, remove(): PromiseLike<unknown>, [k: string]: unknown }
-
-/** The lens at `steps` from the root. */
-const at = (ctx: Ctx, ...steps: string[]): Lens => {
-  let l = ctx.data as Lens
-  for (const s of steps) l = l[s] as Lens
-  return l
-}
-const root = (ctx: Ctx): Lens => ctx.data as Lens
-/** What a read came to: its value, or its error's code. */
-const said = (p: PromiseLike<unknown>): Promise<unknown> => Promise.resolve(p).then((v) => v, code)
-
-/** The rig: the line, the main thread, the copy's rows, the clock, and how a test moves each. */
-class Rig {
-  readonly line: Script
-  readonly m: Main
-  readonly rows = new Rows()
-  now = 1_000
-  #ask = 0
-  constructor(line: Script, m: Main) { this.line = line; this.m = m }
-
-  /** Calls `go` on `P0`, and its first own ask's hints are answered: gives the own asks then made. */
-  async start(): Promise<Own[]> {
-    await call(this.line, this.m, ++this.#ask, 'go', null)
-    const first = step(this.line, this.m).own
-    if (!first.some((o) => o.ask.kind === 'hint')) return first
-    await answerOwn(this.line, this.m, first)
-    return step(this.line, this.m).own
-  }
-
-  /** Answers a write's own ask done at sequence `seq`, or a call's with null, with no word of any row. */
-  async done(o: Own | undefined, seq = 0): Promise<void> {
-    assert.ok(o !== undefined, 'the own ask was made')
-    const more = o.ask.kind === 'call' ? { result: { value: null } } : { version: { epoch: 0, seq } }
-    await this.turn([ANSWERS, answerItem(0, answer(o.ask.ask, DONE, more))])
-  }
-
-  /** The copy takes `changes`, told as to a thread that listens to nothing. */
-  async rowsCome(...changes: (readonly [string, unknown])[]): Promise<void> { await this.turn(...this.rows.items(changes, 'lean')) }
-
-  /** Point `n` ends. */
-  async point(n: number, reached = true): Promise<void> { await this.turn([FRESH, freshEnded(n, reached)]) }
-
-  async turn(...items: [number, Uint8Array][]): Promise<void> {
-    this.m.begin()
-    this.line.takes.push(take(...items))
-    this.m.turn()
-    await settle()
-  }
-
-  /** `ms` go by, and a step with no wake. */
-  async pass(ms: number): Promise<void> {
-    this.now += ms
-    this.m.begin()
-    await settle()
-    this.m.finish()
-  }
-
-  get points(): number { return this.line.calls.filter((c) => c.call === 'fresh').length }
-  get reads(): number { return this.line.calls.filter((c) => c.call === 'read').length }
-}
-
-/** `go` a method, on the rig. */
-const withRig = (go: (ctx: Ctx) => unknown, fn: (x: Rig) => Promise<void>): Promise<void> => {
-  let rig: Rig | null = null
-  return aroundMain({ client: (o) => new Client({ ...o, project: 'shop', lease: false }), now: () => rig?.now ?? 1_000 }, async (line, m) => {
-    rig = new Rig(line, m)
-    line.answer = (_res, q) => (rig as Rig).rows.answer(q)
-    await open(line, m, { go: (_v: unknown, ctx: Ctx) => go(ctx), other: () => null })
-    await fn(rig)
-  })
-}
 
 /** A row of `P1`'s slot, and not `P1`. */
 const BESIDE = ((): string => { for (let k = 0; ; k++) if (`q${k}` !== P1 && slotOfText(`q${k}`) === slotOfText(P1)) return `q${k}` })()

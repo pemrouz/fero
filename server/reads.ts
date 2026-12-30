@@ -45,11 +45,15 @@ export interface Asker {
   readonly group: number | null
   /** How many of its nested calls have ended. */
   readonly called: () => number
-  /** Whether it has ended, so that no end of it will come. */
-  readonly over: () => boolean
   /** How many ended nested calls the copy is known to hold the writes of. */
   held: number
-  /** What ends each read that waits, called at the run's end. */
+}
+
+/** What a read's wait ends with: a run's handler, or, for its `set(fn)`s, the run. */
+export interface Life {
+  /** Whether it has ended, so that no end of it will come. */
+  readonly over: () => boolean
+  /** What ends each read that waits, called at its end. */
   readonly waits: Set<() => void>
 }
 
@@ -59,6 +63,7 @@ const NONE: readonly SlotAt[] = []
 /** One read, from its call to its answer. */
 interface Read {
   readonly run: Asker
+  readonly life: Life
   /** The row's key; undefined for the root. */
   readonly row: string | undefined
   readonly path: readonly Step[]
@@ -94,8 +99,8 @@ export class Copy {
 
   constructor(main: Seams) { this.#main = main }
 
-  /** `get()` at `steps`, or of every row on the root, for `run`: its options, its key and its answer as a client's `get()`'s. */
-  get(run: Asker, steps: readonly unknown[], args: readonly unknown[]): Promise<unknown> {
+  /** `get()` at `steps`, or of every row on the root, for `run`, while `life` lasts: its options, its key and its answer as a client's `get()`'s. */
+  get(run: Asker, life: Life, steps: readonly unknown[], args: readonly unknown[]): Promise<unknown> {
     const { name } = this.#main
     const opts = getArgs(name, args, steps.length === 0, true)
     if (opts instanceof FeroError) return Promise.reject(opts)
@@ -105,7 +110,7 @@ export class Copy {
     if (opts.signal?.aborted === true) return Promise.reject(aborted(name, named, opts.when !== null, null))
     const row = key.rows[0]
     const called = run.called()
-    const r: Read = { run, row, path: key.path, opts, group: null, places: NONE, point: opts.fresh, called, tested: undefined, value: undefined, ok: unsettled, err: unsettled }
+    const r: Read = { run, life, row, path: key.path, opts, group: null, places: NONE, point: opts.fresh, called, tested: undefined, value: undefined, ok: unsettled, err: unsettled }
     try {
       this.#needs(r)
       if (this.#look(r)) return Promise.resolve(r.value)
@@ -173,7 +178,7 @@ export class Copy {
     const when = r.opts.when !== null
     const why = (): FeroError => refused('aborted', name, { key: named.map(String), detail: `${when ? 'get({ when })' : 'get()'} waited past its handler's end`, hint: 'Await the read before the handler returns.' })
     // Nothing will end a wait made after its run did.
-    if (when && r.run.over()) return Promise.reject(why())
+    if (when && r.life.over()) return Promise.reject(why())
     if (this.#closed) return Promise.reject(closed(name, named))
     if (r.row !== undefined) r.group = this.#main.groupOf(slotOfText(r.row))
     const p = new Promise<unknown>((ok, err) => {
@@ -184,13 +189,13 @@ export class Copy {
       }
       const off = (): void => {
         this.#waiting.delete(r)
-        r.run.waits.delete(over)
+        r.life.waits.delete(over)
       }
       const ends = endsOf(name, after, r.opts, named, when, off, ok, err)
       r.ok = (v) => { off(); ends.ok(v) }
       r.err = (e) => { off(); ends.err(e) }
       this.#waiting.add(r)
-      r.run.waits.add(over)
+      r.life.waits.add(over)
       if (r.point || r.places.length > 0) this.#ask(r)
     })
     return p

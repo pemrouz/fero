@@ -455,11 +455,12 @@ The table is given once while the resource is open: a second open that names `me
 #### A run
 
 - A run starts in the turn that took its call, and is bound to its group's term. A method that is not in the table ends the call `no-such-method`, and one called on a path its `at` does not take ends it `bad-path` (`call-path.1`); no code of the app's ran. A call for a group this copy does not lead is Node's fault.
-- The handler gets `(arg, ctx)`. `ctx` is frozen: `at`, a lens on the call's path (`methods.2`), `data`, the root lens, and `batch`. In a root call `at` is the root too.
+- The handler gets `(arg, ctx)`. `ctx` is frozen: `at`, a lens on the call's path (`methods.2`), `data`, the root lens, `batch`, and `signal`. In a root call `at` is the root too.
 - Code cannot see an `await`. So at each `finish()` a run hands down the writes made since the last one, with outcome 0. A write, a batch or an end made after an `await` that left the step asks the live shell for a step ([SHELL 2.8](../spec/SHELL.md), "The live main thread"); one made in a step waits for that step's `finish()`.
-- The end goes down only once every own ask of the run has ended (`writer-judging.10`). Its value is encoded then.
+- The end goes down only once every own ask and every `set(fn)` of the run has ended (`writer-judging.10`). Its value is encoded then.
+- **`ctx.signal`** (`methods.3`) is an `AbortSignal`, made at its first read. It aborts once: when the handler has settled, or when the run's group or resource goes first. Its reason is a `FeroError` `aborted`.
 
-**Not built yet**, and refused `bad-arg` in a handler: `connect`, `touch` and `set(fn)`. `ctx.now()` and `ctx.id()` (`world.5`) come with [SURFACE](../spec/SURFACE.md) step A9. A method that acts as one step on its row (`method-steps.*`, V5-69) is slice 4's.
+**Not built yet**, and refused `bad-arg` in a handler: `connect`, `changes` and `touch`. `ctx.now()` and `ctx.id()` (`world.5`) come with [SURFACE](../spec/SURFACE.md) step A9. A method that acts as one step on its row (`method-steps.*`, V5-69) is slice 4's.
 
 #### A handler's reads
 
@@ -483,7 +484,7 @@ Each write is checked and encoded where it is issued, as a client's is, with the
 
 The run has its own stream so that its asks never wait behind its caller's calls.
 
-An op or a merge is split the same way. A write's handle ends at its kind 9, which carries the link, the ask number, the write's number in its run (0 for an own ask) and the whole `ANSWER`.
+An op or a merge is split the same way. So is each write of a `set(fn)`, which is the client's own code ([client 2.27](../client/DESIGN.md)) over this server's copy and these writes ([METHODS](../spec/METHODS.md) pick 10): its reads wait as any read of the handler's does, but until the run's end and not the handler's. A write's handle ends at its kind 9, which carries the link, the ask number, the write's number in its run (0 for an own ask) and the whole `ANSWER`.
 
 A hand-in that does not fit the open batch stops before a write. The group seals, and the rest goes in the next batch (`links.4`).
 
@@ -858,7 +859,7 @@ The sweep, by hand, is `node world/sweep.ts`: every configuration but `still`, s
 What this page designs is built, but for:
 
 - `fero.now()`, `fero.id()`, `ctx.now()` and `ctx.id()` (7.2), with methods in full ([METHODS](../spec/METHODS.md)) and a method that acts alone (V5-69; SURFACE 2.17);
-- in a handler, reads, `touch`, `set(fn)` and a write to a room of the handler's own group, each refused `bad-arg` until then (METHODS);
+- in a handler, `connect`, `changes`, `touch` and a write to a room of the handler's own group, each refused `bad-arg` until then (METHODS);
 - the scripted configurations, and the model bound that 2.5 owes (7.2);
 - founding through the store, in place of the fixed layout (HEAL 2.1, 2.3), and a clean stop that hands its groups' lead away (HEAL 2.7);
 - a server with no socket under `listen: false`, and `methods-only` where a server takes a client's write (2.9, 2.10; SURFACE 5.10);

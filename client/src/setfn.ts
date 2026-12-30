@@ -38,8 +38,8 @@ export interface SetFnHost {
    * and then calls `go`, or `stop` with why it never will: true when it waits.
    */
   wait(at: Parts, go: () => void, stop: (e: unknown) => void): boolean
-  /** Writes `value` as a set does, with `cond` as its `if`; `told` at its end. A FeroError when refused at issue. */
-  write(value: unknown, cond: unknown, told: (ok: boolean, value: unknown) => void): FeroError | null
+  /** Writes `value` as a set does, with `cond` as its `if`; `told` at its end. An error when refused at issue. */
+  write(value: unknown, cond: unknown, told: (ok: boolean, value: unknown) => void): Error | null
   /** The `set(fn)` has ended. */
   over(): void
   /** What no one will read, as one line of the fault printer: where, and what was thrown. */

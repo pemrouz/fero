@@ -636,7 +636,7 @@ export class Main {
       term = lead.term
     }
     const name = r.name
-    const place = { link, ask: ask.ask, name, id, group, term, groupOf, own: () => this.#own(name), copy: () => this.#copy(r, groupOf), unread: this.unread, poke: this.#runPoke }
+    const place = { link, ask: ask.ask, name, id, group, term, groupOf, own: () => this.#own(name), copy: () => this.#copy(r, groupOf), print: this.#print, unread: this.unread, poke: this.#runPoke }
     const method = r.methods?.[call.method]
     this.counts.calls++
     this.#reacting = true

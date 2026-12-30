@@ -64,6 +64,12 @@ export type When = Date
 /** A signal that ends a read, as app code's types give it (`changes({ signal })`): only this file names it. */
 export type Stop = AbortSignal
 
+/** A stop fero gives to app code, and what pulls it: a handler's `ctx.signal`. */
+export interface Stopper { readonly signal: Stop, abort(why: unknown): void }
+
+/** A new one. */
+export const stopper = (): Stopper => new AbortController()
+
 /** What tells of an object the collector took: only this file names the class. */
 export type Collected<T> = FinalizationRegistry<T>
 
