@@ -57,7 +57,7 @@ const leftOf = (host: LensHost, op: string, args: readonly unknown[]): FeroError
   const right = RIGHT.get(op)
   // Off, plain data is not asked for: a function goes on to line.2.
   if (right !== undefined && rule('line.1', on, false)) return refused('unencodable', host.name, { detail: `${op}() left of connect()`, hint: `Run ${op}() right of connect(), over a link's value${right}.` })
-  if (args.some(isFn) && rule('line.1', on, false)) return refused('unencodable', host.name, { detail: `${op}() given a function`, hint: `Left of connect() stands plain data alone, since code cannot travel: give ${op}() values, or run your function over a link's value, right of connect().` })
+  if (args.some((a) => holds(a, isFn)) && rule('line.1', on, false)) return refused('unencodable', host.name, { detail: `${op}() given a function`, hint: `Left of connect() stands plain data alone, since code cannot travel: give ${op}() values, or run your function over a link's value, right of connect().` })
   if (!host.every && rule('line.2', on, false)) return refused('not-held', host.name, { detail: `${op}() over every row`, hint: `This process holds no rows to run ${op}() over: name a served view in the resource's methods, or hold them with f.data.connect() and run ${op}() over its value, right of connect().` })
   return refused('no-such-method', host.name, { detail: `the operator ${op}()`, hint: 'Read the rows with get() or connect(): operators are not built yet.' })
 }
@@ -71,6 +71,15 @@ export const isLens = (v: unknown): boolean =>
 
 /** Whether `v` is app code's own function: a lens is callable too, and is none. */
 export const isFn = (v: unknown): v is (...args: unknown[]) => unknown => typeof v === 'function' && !isLens(v)
+
+/** Whether `v` passes `test`, or holds a value that does in a plain object or an array, at any depth up to 61. */
+export const holds = (v: unknown, test: (x: unknown) => boolean, depth = 0): boolean => {
+  if (test(v)) return true
+  if (v === null || typeof v !== 'object' || depth > 61) return false
+  const proto: unknown = Object.getPrototypeOf(v)
+  const all = proto === Array.prototype ? v as unknown[] : proto === Object.prototype || proto === null ? Object.values(v) : null
+  return all !== null && all.some((x) => holds(x, test, depth + 1))
+}
 
 /** Whether `v` is a plain object, as options are: its prototype `Object.prototype`, or none. */
 export const isPlainObject = (v: unknown): v is Record<string | symbol, unknown> => {

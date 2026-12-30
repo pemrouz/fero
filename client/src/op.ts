@@ -24,6 +24,7 @@ import type { Op as WireOp } from './codec/ask.ts'
 import { FeroError, refused } from './error.ts'
 import type { Change } from './codec/change.ts'
 import { type Key, badStep, keyAtIssue } from './key.ts'
+import { holds } from './lens.ts'
 
 /** An op's name, as API.md 6 declares them. */
 export type OpName = 'incr' | 'push' | 'merge' | 'max' | 'min' | 'now'
@@ -132,14 +133,7 @@ export const opAtIssue = (resource: string, value: unknown): OpAtIssue | FeroErr
 }
 
 /** Whether a value holds an op inside it, in a plain object or an array, at any depth up to 61. */
-export const holdsOp = (v: unknown, depth = 0): boolean => {
-  if (isOp(v)) return true
-  if (v === null || typeof v !== 'object' || depth > 61) return false
-  const proto: unknown = Object.getPrototypeOf(v)
-  if (proto === Array.prototype) return (v as unknown[]).some((x) => holdsOp(x, depth + 1))
-  if (proto === Object.prototype || proto === null) return Object.values(v as object).some((x) => holdsOp(x, depth + 1))
-  return false
-}
+export const holdsOp = (v: unknown): boolean => holds(v, isOp)
 
 /**
  * `field-ttl` for a merge with a ttl (`field-records.2`; spec/SURFACE.md 5.13 picks 9 and 12): a

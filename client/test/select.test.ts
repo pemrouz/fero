@@ -849,7 +849,8 @@ test('C8 left of connect() only plain data: limit, reverse, byFn and lookup, and
   }
   const fn = (r: Any): boolean => r.n > 1
   for (const op of OPS) {
-    for (const args of [[fn], ['n', fn], [{ n: 1 }, 1, fn]]) {
+    // A function inside an argument, at any depth, is one too.
+    for (const args of [[fn], ['n', fn], [{ n: 1 }, 1, fn], [{ by: fn }], ['n', [1, { deep: [fn] }]]]) {
       const e = thrown(() => f.data[op](...args))
       assert.equal(e.code, 'unencodable', `${op} ${args.length}`)
       assert.match(e.message, new RegExp(`${op}\\(\\) given a function`), op)
