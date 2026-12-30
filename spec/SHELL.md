@@ -560,6 +560,7 @@ The **line** is the one boundary between a server's JavaScript and its Rust ([SH
 | `start(settings, wake)` | starts the process's one server; `wake` is called with no arguments when the main thread has a turn to take |
 | `step(kind, input, buf)` | one line call: its tape kind, its input in SHAPES 10.1's bytes, and the buffer it fills or `null`; gives a number below 2^53 |
 | `room()` | one external `ArrayBuffer` over the take room, or `null` |
+| `why(name)` | why a table's open waits, for the server's log and health (server/DESIGN.md 2.10): `null` when `io` knows nothing, else one text of four lines: `held`, the holder's address, its computer (the machine id) and its record's file; or `broken`, the refusal's code, the table's folder and the refusal's words. It reads what the take found and is no input of a kernel thread, so no tape holds it |
 | `stop()` | a clean stop, then the wake let go |
 
 `crates/node` is the boundary alone. All that can be safe Rust is in `io/src/line.rs`, tested with no Node.js.
@@ -612,7 +613,7 @@ The addon's wake is a Node-API threadsafe function with an unbounded queue, so n
 
 #### One environment owns the server
 
-The server belongs to the Node.js environment that started it, the main thread's or a worker's. `step`, `room()` and `stop()` from any other, and any second start, are refused with a plain `Error` before they touch the server. A cleanup hook stops the server and lets the wake go when that environment is torn down, or the kernel threads would call a function Node.js has freed. It is added after the wake, since Node.js runs hooks newest first.
+The server belongs to the Node.js environment that started it, the main thread's or a worker's. `step`, `room()`, `why` and `stop()` from any other, and any second start, are refused with a plain `Error` before they touch the server. A cleanup hook stops the server and lets the wake go when that environment is torn down, or the kernel threads would call a function Node.js has freed. It is added after the wake, since Node.js runs hooks newest first.
 
 #### `unsafe` in the addon
 

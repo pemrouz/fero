@@ -277,7 +277,7 @@ The resource's id is no record: every batch names its group by the id and its nu
 
 *Where the markers sit.* `.2`, `.3`, `.4`, `.5`, `.6`, `.7`, `.8`, `growth.5` (the first voter's pick and who makes a group) and `soft-directory.10` in `found.rs`. `.1` and `store-calls.1` stay `io`'s: the create itself. `.4` and `.8` sit where the entries are made, not in `home.rs`: the home table takes the records and checks nothing of them. No ledger record holds the born check: 2.5 designs it and the `born` monitor checks it, so its rows hold it with no marker.
 
-**Health.** Each name being founded: which step it waits on, and how long; each open that waits for a holder, since when, with the store's file for the name.
+**Health.** Each name being founded: which step it waits on, and how long; each open that waits for a holder or whose table is broken, since when, as server/DESIGN.md 2.10 says.
 
 ### 2.4 Growth from one voter
 
