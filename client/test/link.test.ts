@@ -1,6 +1,7 @@
 // C-link (client DESIGN 5.3): one frame a link a turn (CL1), a bad checksum or decode, the
 // messages a client is never sent, HELLO, PING, and an answer taken only on its own link. Then
-// C4 (spec/READS.md pick 10): what a live link's `closed` and `ready` give at its end.
+// C4 (spec/READS.md picks 10 and 13): what a live link's `closed` and `ready` give at its end,
+// and a read of its value after it.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
@@ -416,6 +417,105 @@ test('C4 no rejection of ready or closed is ever unhandled, and an app that awai
 })
 
 // Last, since a switch here ends a rule RULE_OFF switched off for the file.
+test('C4 after a link\'s end its value throws ended, on a row, a field and the root, and so does a read through a view of the whole taken before; a row taken from it stays the app\'s (link-ends.7)', async () => {
+  const ended = (f: () => unknown, what: string): void => {
+    assert.throws(f, (e: unknown) => isCode(e, 'ended') && /after/.test((e as FeroError).message), what)
+  }
+  for (const by of ['disconnect', 'END', 'close'] as const) {
+    // A row's and a field's link, then the root's: an END ends one selection.
+    {
+      const { s, f } = await start()
+      s.put({ [K]: { n: 1, m: { x: 2 } } })
+      const [row, field] = [f.data[K].connect(), f.data[K].m.x.connect()]
+      await row.ready
+      await field.ready
+      void row.closed
+      void field.closed
+      const taken = row.value
+      const cursor = row.cursor
+      if (by === 'disconnect') for (const h of [row, field]) h.disconnect()
+      else if (by === 'close') await f.close()
+      else {
+        const ss = subOf(s, PARTITION, K)
+        s.end(ss.link, { sub: ss.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
+        await go(s)
+      }
+      ended(() => row.value, `${by}: a row's value`)
+      ended(() => field.value, `${by}: a field's value`)
+      assert.deepEqual(taken, { n: 1, m: { x: 2 } }, `${by}: a row taken stays the app's`)
+      assert.equal(row.cursor, cursor, `${by}: the cursor still says where it ended`)
+    }
+    const { s, f } = await start()
+    s.put({ [K]: { n: 1, m: { x: 2 } }, [J]: { n: 3 } })
+    const [root, other] = [f.data.connect(), f.data.connect()]
+    await root.ready
+    await other.ready
+    void root.closed
+    void other.closed
+    const [view, live] = [root.value, other.value]
+    assert.notEqual(view, live, 'each link on the root has its own view')
+    const kept = view[K]
+    if (by === 'disconnect') root.disconnect()
+    else if (by === 'close') await f.close()
+    else {
+      const ss = whole(s, 0)
+      s.end(ss.link, { sub: ss.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
+      await go(s)
+    }
+    ended(() => root.value, `${by}: the root's value`)
+    ended(() => view[J], `${by}: a row read through the view taken before`)
+    ended(() => Object.keys(view), `${by}: the view's keys`)
+    ended(() => K in view, `${by}: a key's test`)
+    ended(() => ({ ...view }), `${by}: a spread of the view`)
+    assert.deepEqual(kept, { n: 1, m: { x: 2 } }, `${by}: a row taken from the view stays the app's`)
+    if (by === 'disconnect') {
+      assert.deepEqual(Object.keys(other.value).sort(), [J, K].sort(), 'another link on the root reads on')
+      assert.deepEqual(live[J], { n: 3 }, 'and so does its view')
+    }
+    assert.equal(s.faults.length, 0)
+  }
+  // A link that ends before its picture: its value is ended, not not-ready.
+  const { s, f } = await start()
+  s.auto.subs = false
+  const h = f.data[K].connect()
+  await settle()
+  h.disconnect()
+  ended(() => h.value, 'ended before its picture')
+  // A callback's value on the root is its link's view, and so is a loop's.
+  const t = await start()
+  t.s.put({ [K]: { n: 1 } })
+  let seen: Any = null
+  const cb = t.f.data.connect((v: unknown) => { seen = v })
+  await cb.ready
+  assert.equal(seen, cb.value, 'the callback is handed the link\'s view')
+  cb.disconnect()
+  ended(() => seen[K], 'the callback\'s view after its end')
+  let turned: Any = null
+  for await (const [v] of t.f.data.connect()) {
+    turned = v
+    assert.deepEqual(turned[K], { n: 1 })
+    break
+  }
+  ended(() => turned[K], 'a loop\'s view after break')
+})
+
+test('C4 link-ends.7 bites switched off: a value, and a view taken before, read the store after the end', async () => {
+  try {
+    switchOff('link-ends.7')
+    const { s, f } = await start()
+    s.put({ [K]: { n: 1 } })
+    // A second link on each keeps the selection, so the store still holds the row.
+    const [row, root, keep, keepRoot] = [f.data[K].connect(), f.data.connect(), f.data[K].connect(), f.data.connect()]
+    for (const h of [row, root, keep, keepRoot]) await h.ready
+    const view = root.value
+    row.disconnect()
+    root.disconnect()
+    assert.deepEqual(row.value, { n: 1 }, 'off: the value reads the store')
+    assert.deepEqual(view[K], { n: 1 }, 'off: the old view reads the store')
+    assert.ok(offHits() > 0)
+  } finally { switchAllOn() }
+})
+
 test('C4 the markers bite switched off: connect.7 prints a line though closed was read, .8 resolves closed at a stop, .10 leaves ready waiting', async () => {
   try {
     switchOff('connect.7')

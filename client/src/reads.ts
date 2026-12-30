@@ -88,8 +88,6 @@ interface Whole extends Base {
    * records up to there were applied by the partition, so none may put the row back (`positions.2`).
    */
   readonly left: Map<string, { readonly slot: number, readonly at: Parts }>
-  /** Its value: one live view of the store. */
-  readonly view: object
 }
 
 /** A partition's selection. */
@@ -121,24 +119,43 @@ export type Served = Whole | Part | Read
 /** What a subscription of this file serves: a log reader's are log.ts's. */
 const selOf = (s: Sub): Served => s.sel as Served
 
-/** One live view of a store: a key gives its row, frozen; its keys are the rows'. */
-const viewOf = (store: Store): object => new Proxy(Object.create(null) as object, {
-  get: (_t, k) => (typeof k === 'string' ? freeze(store.row(k)) : undefined),
-  has: (_t, k) => typeof k === 'string' && store.row(k) !== undefined,
-  ownKeys: () => store.keys(),
-  getOwnPropertyDescriptor: (_t, k) => {
+const TRAPS = ['get', 'has', 'ownKeys', 'getOwnPropertyDescriptor', 'set', 'deleteProperty', 'defineProperty', 'setPrototypeOf', 'preventExtensions'] as const
+
+/**
+ * A link's own live view of the whole (spec/READS.md pick 13), made at its first read: a key
+ * gives its row, frozen; its keys are the rows'. At the link's end each trap is shadowed by one
+ * that throws `ended` (`link-ends.7`), so a live read pays no test for it.
+ */
+export class View implements ProxyHandler<object> {
+  readonly proxy: object
+  readonly #store: Store
+
+  constructor(store: Store) {
+    this.#store = store
+    this.proxy = new Proxy(Object.create(null) as object, this)
+  }
+
+  get(_t: object, k: string | symbol): unknown { return typeof k === 'string' ? freeze(this.#store.row(k)) : undefined }
+  has(_t: object, k: string | symbol): boolean { return typeof k === 'string' && this.#store.row(k) !== undefined }
+  ownKeys(): string[] { return this.#store.keys() }
+  getOwnPropertyDescriptor(_t: object, k: string | symbol): PropertyDescriptor | undefined {
     if (typeof k !== 'string') return undefined
-    const v = store.row(k)
+    const v = this.#store.row(k)
     return v === undefined ? undefined : { value: freeze(v), enumerable: true, configurable: true, writable: false }
-  },
-  set: () => false,
-  deleteProperty: () => false,
-  defineProperty: () => false,
-  setPrototypeOf: () => false,
-  // Every link on the root shares the view. Its target holds no key, so once that took no more
-  // keys, the engine would refuse to list the rows, for every link and for good.
-  preventExtensions: () => false,
-})
+  }
+  set(): boolean { return false }
+  deleteProperty(): boolean { return false }
+  defineProperty(): boolean { return false }
+  setPrototypeOf(): boolean { return false }
+  // The target holds no key, so once it took no more keys, the engine would refuse to list the rows.
+  preventExtensions(): boolean { return false }
+
+  /** Its link ended: every trap throws `e()`. */
+  end(e: () => Error): void {
+    const no = (): never => { throw e() }
+    for (const t of TRAPS) Object.defineProperty(this, t, { value: no })
+  }
+}
 
 /** One resource's read side. */
 export class Reads {
@@ -207,7 +224,7 @@ export class Reads {
   #newWhole(): Whole {
     const { routes } = this.res
     if (routes === null) throw new Error('fero: a selection before its resource\'s layout is known')
-    const w: Whole = { kind: 'whole', reads: this, holds: 0, ready: false, links: new Set(), commits: 0, done: false, places: new Places(), need: new Map(), subs: new Map(), has: new Set(), left: new Map(), view: viewOf(this.#store) }
+    const w: Whole = { kind: 'whole', reads: this, holds: 0, ready: false, links: new Set(), commits: 0, done: false, places: new Places(), need: new Map(), subs: new Map(), has: new Set(), left: new Map() }
     this.#whole = w
     for (const g of routes.groups()) w.subs.set(g, this.#subs.open(w, g))
     return w
@@ -234,7 +251,7 @@ export class Reads {
       resource: this.name,
       key: sel.kind === 'whole' ? [] : [sel.key],
       ready: () => sel.ready,
-      value: (path) => (sel.kind === 'whole' ? sel.view : valueHere(store, sel.key, path)),
+      value: (path, link) => (sel.kind === 'whole' ? (link.view ??= new View(store)).proxy : valueHere(store, sel.key, path)),
       cursor: () => this.#cursorNow(sel)(),
       // A first commit's c.version: the row's at the picture, taken from the version column now.
       first: () => commit(tally, true, adds(store, sel.kind === 'whole' ? store.keys() : [sel.key]), undefined,

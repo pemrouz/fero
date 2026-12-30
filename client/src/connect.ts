@@ -24,6 +24,7 @@ import { type Stop } from './world.ts'
 import { type Target, listen, signalOf, untilOf } from './ends.ts'
 import { isFn, isLens, isPlainObject, optionsOf } from './lens.ts'
 import { NAMED, namedStep } from './get.ts'
+import { type View } from './reads.ts'
 
 /** A link's callback. */
 export type Callback = (value: unknown, c: Commit) => void
@@ -34,8 +35,8 @@ export interface LinkSource {
   /** The selection's row key: empty on the root. */
   readonly key: readonly string[]
   ready(): boolean
-  /** The value at `path` below the selection's row, or of the whole, now. */
-  value(path: readonly Step[]): unknown
+  /** The value at `path` below the selection's row, or of the whole, now: `link`'s own view. */
+  value(path: readonly Step[], link: LiveLink): unknown
   /** The selection's place as text. */
   cursor(): string
   /** A link's first commit: the rows the selection holds, as adds. */
@@ -130,6 +131,8 @@ export class LiveLink {
   first: 'wait' | 'queued' | 'done' | 'ended' = 'wait'
   /** The value its last call gave, for a link on a field. */
   last: unknown = undefined
+  /** On the root, its own view of the whole, made at its first read (`link-ends.7`). */
+  view: View | null = null
   readonly #source: LinkSource
   readonly handle: Handle
   #ready: Promised<Handle> | null = null
@@ -157,7 +160,7 @@ export class LiveLink {
   get resource(): string { return this.#source.resource }
 
   /** Its value now. */
-  value(): unknown { return this.#source.value(this.path) }
+  value(): unknown { return this.#source.value(this.path, this) }
 
   /** It ends at its signal or its until too; at once where either has (spec/READS.md pick 12). */
   listen(signal: Stop | null, until: Target | null): void {
@@ -218,6 +221,8 @@ export class LiveLink {
   }
 
   readValue(): unknown {
+    // Off, the value reads the store after the end.
+    if (this.#ended && rule('link-ends.7', on, false)) throw this.#endedRead()
     if (!this.#source.ready()) {
       // Off, value reads undefined before the picture is in.
       return rule('connect.2', () => { throw this.#notReady('value') }, undefined)
@@ -228,6 +233,15 @@ export class LiveLink {
   }
 
   #named(): FeroError { return namedStep(this.#source.resource, [...this.#source.key, ...this.path]) }
+
+  /** A read of its value after its end (`link-ends.7`, spec/READS.md pick 13). */
+  #endedRead(): FeroError {
+    return refused('ended', this.#source.resource, {
+      key: [...this.#source.key, ...this.path].map(String),
+      detail: 'a read of a link\'s value after the link ended',
+      hint: 'Copy what you keep while the link is live, { ...h.value }, or connect() again.',
+    })
+  }
 
   /** Its value steps into an array by a name (`lens.6`): it ends with that `bad-path`. */
   named(): void {
@@ -286,6 +300,9 @@ export class LiveLink {
     this.#source.drop(this)
     if (this.#closed !== null) this.#settle(this.#closed)
     this.#loop?.ended(this.#why)
+    // Off, a view taken before the end reads the store after it.
+    const view = this.view
+    if (view !== null) rule('link-ends.7', () => { view.end(() => this.#endedRead()) })
   }
 
   /**

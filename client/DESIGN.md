@@ -342,7 +342,7 @@ A client has one `data` Runtime and one store a resource (`whole-hold.1`), which
 
 The handle has:
 
-- `value` and `cursor`, which throw `not-ready` before the first picture (`connect.2`). On the root `value` is one live view. A handle kept after its end still says the place it ended at.
+- `value` and `cursor`, which throw `not-ready` before the first picture (`connect.2`). On the root `value` is the link's own live view, made at its first read. After the link's end `value` throws `ended`, and so does a read through its view taken before: at the end each trap of the view is shadowed by one that throws, so a live read tests nothing for it (`link-ends.7`; spec/READS.md pick 13). A row taken from either stays the app's. `cursor` still says the place the link ended at.
 - `ready`, which resolves behind the callback's first call, so code that waited for it finds what the callback wrote. Every link's first step, with a callback or none, comes a microtask after `connect()` returned, held here or not, so a link that ends in that turn, or before its picture, rejects it: `aborted` at an end by the app, any of them (`connect.10`; SURFACE 7.3 item 47's lean), else with the reason.
 - `closed`, which resolves when the app ends the link (`disconnect()`, its signal, its `until`, its resource's `close()`) and rejects with the reason at any other end (`connect.8`): a stop's code, or a name into an array's `bad-path`. Each promise is made when first read, with a quiet handler, so no rejection is ever unhandled; an end for a reason with `closed` never read prints one fault line (`connect.7`), one a stop however many links it ends.
 - a bound `disconnect`, safe twice.
@@ -510,7 +510,6 @@ An operator's name below the root is a method call. A write of a field by a name
 
 Not built yet on the live link:
 
-- a value that throws once its link has ended (`link-ends.7`): today `value` after its end still reads the store;
 - `hold: 'all'` at the open (`open.3`);
 - the guards that a moved slot needs (`subscribe.38`, `whole-hold.2`);
 - reads inside a method, and user resources of two-step keys (SURFACE 7.2 item 19).
