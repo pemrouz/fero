@@ -89,7 +89,7 @@ export interface Counts {
   /** Turns that only fell due, a ticker's (the deriver's and the fresh points'): they take nothing. */
   dueTurns: number
   /** The runs' entries handed in, the kind 9 items for their writes, the calls ended, and the runs' writes told `done`. */
-  runEntries: number, runAnswers: number, calls: number, runDone: number
+  runEntries: number, runAnswers: number, calls: number, runDone: number, runReads: number
   /** CL7's: calls with a copy on the client's frames, the still ones and their copies. */
   trips: number, still: number, stillCopies: number
   /** The milliseconds the client's monitors took: their reads in the loop and their checks at the end. */
@@ -173,7 +173,7 @@ export class Runner {
   waited = 0
   /** The most bytes a picture's row held on the last seed's clients' frames, as `flow` counts them against its part cap. */
   rowMost = 0
-  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, runAnswers: 0, calls: 0, runDone: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0), fresh: [0, 0, 0, 0], lapse: { removed: 0, ended: 0, told: 0 }, lease: { lapsed: 0, stopped: 0, renewed: 0, answered: 0, conflicts: 0 }, stopped: 0, outputs: { captures: 0, compared: 0, told: 0 }, refused: new Array<number>(256).fill(0), hands: new Array<number>(HAND_FORMS + 1).fill(0) }
+  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, runAnswers: 0, calls: 0, runDone: 0, runReads: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0), fresh: [0, 0, 0, 0], lapse: { removed: 0, ended: 0, told: 0 }, lease: { lapsed: 0, stopped: 0, renewed: 0, answered: 0, conflicts: 0 }, stopped: 0, outputs: { captures: 0, compared: 0, told: 0 }, refused: new Array<number>(256).fill(0), hands: new Array<number>(HAND_FORMS + 1).fill(0) }
   /** Whether the Rust half's rule is switched off now. */
   #planted = false
   /** The recorder's side: each seed's tapes and journals, and their checks (tape.ts). */
@@ -505,6 +505,7 @@ export class Runner {
     for (const a of this.#apps) {
       this.counts.ownDone += a.acked(w, keep)
       this.counts.runDone += a.runDone()
+      this.counts.runReads += a.runReads
     }
     this.sim.acked(w.copy())
     const events = this.sim.finish()

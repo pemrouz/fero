@@ -130,7 +130,7 @@ const drain = (x: Ran, { counts: c }: Counted): string => {
     `kind 9 items ${kind(ANSWERS)}, own writes done ${per(c.ownDone)}, fault lines ${per(c.faults)}, ` +
     (x.config === 'methods'
       ? `kind 2 items ${kind(CALL)}, run entries ${per(c.runEntries)}, run kind 9 items ${per(c.runAnswers)}, ` +
-        `calls ended ${per(c.calls)}, run writes done ${per(c.runDone)}, ` +
+        `calls ended ${per(c.calls)}, run writes done ${per(c.runDone)}, read back ${per(c.runReads)}, ` +
         `CL7: calls on the frames ${per(c.trips)}, still ${per(c.still)}, their copies ${per(c.stillCopies)}, `
       : '') +
     `the client's monitors ${per(c.monitors)} ms, porcupine ${per(c.porcupine)} ms\n`

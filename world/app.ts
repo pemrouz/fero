@@ -11,7 +11,7 @@
 //   the row, or the one before on one in ten of those.
 // - A row read, with a chance of 50 in 1,000, one at a time, each with the highest version of its
 //   row the client had seen.
-// - On `methods` (server/DESIGN.md 2.9), a call, with a chance of 100 in 1,000: one of `totals`' six
+// - On `methods` (server/DESIGN.md 2.9), a call, with a chance of 100 in 1,000: one of `totals`' eight
 //   methods with a value below 1,000, on `totals.<p>`, `p` one of the six partitions, but `fan` on
 //   the root, with the partition its value names, v mod 6. The heal waits for every call to end.
 // - On `churn` (client DESIGN 5.1), at each write drawn: with a chance of 150 in 1,000 a remove of
@@ -152,7 +152,7 @@ interface Commit {
 }
 
 /** The methods a client calls on `methods`, and the resource. */
-const METHODS = ['stamp', 'twice', 'boom', 'spread', 'chain', 'fan'] as const
+const METHODS = ['stamp', 'twice', 'boom', 'spread', 'chain', 'fan', 'look', 'bump'] as const
 const CALLED = 'totals'
 
 /** One call the app made, and whether its handle has ended and its answer been read. */
@@ -322,6 +322,11 @@ export class App {
         if (typeof o !== 'object' || o === null || o.at !== path || o.ended !== true || Object.keys(o).length !== 2) {
           this.fault ??= `${where} gave ${JSON.stringify(value)}, not { at: its own path, ended: true }`
         }
+      } else if (method === 'look') {
+        const o = value as { at?: unknown, moved?: unknown, now?: unknown, id?: unknown } | null
+        if (typeof o !== 'object' || o === null || o.at !== path || typeof o.moved !== 'boolean' || typeof o.now !== 'number' || typeof o.id !== 'string' || o.id.length !== 26) {
+          this.fault ??= `${where} gave ${JSON.stringify(value)}, not { at: its own path, moved, now, id }`
+        }
       } else if (value !== path) this.fault ??= `${where} gave ${JSON.stringify(value)}, not ${root ? `${path}, its value's partition` : 'its own path'}`
     }, (e: unknown) => {
       c.read = true
@@ -334,11 +339,11 @@ export class App {
       if (fe.code !== 'threw') return
       // A handler that awaits a nested call or a write and lets its `unknown` through ends its
       // call `threw`, that error's message the reason (V5-55): `fan` awaits a nested `stamp`,
-      // `twice` its first write, and `chain` a nested `relay`, which awaits a nested `stamp`, so
+      // `twice` its first write, `look` and `bump` each of theirs, and `chain` a nested `relay`, which awaits a nested `stamp`, so
       // `chain` may also let through the `threw` its `relay` ended with, which keeps `relay`'s
       // reason (2.9, "A nested call's reason, kept one level up"). `stamp` and `spread` await nothing.
       const why = typeof fe.reason === 'string' ? fe.reason : ''
-      const passed = (method === 'fan' || method === 'twice' || method === 'chain') && why.startsWith('fero: unknown (unknown)')
+      const passed = (method === 'fan' || method === 'twice' || method === 'chain' || method === 'look' || method === 'bump') && why.startsWith('fero: unknown (unknown)')
       if (method === 'boom') {
         if (fe.reason !== 'boom') this.fault ??= `${where} told threw with the reason ${JSON.stringify(fe.reason)}, not boom`
       } else if (!passed) this.fault ??= `${where} told threw: ${fe.reason ?? ''}`

@@ -414,12 +414,12 @@ const leavesHole = (a: NonNullable<WriteOp['answer']>): boolean => {
  * `O1Def` of models/call-stream, over the log (`stream-numbers.16`): once a call on a row was told
  * `done` or `threw`, each change its run made there comes before each change of its writer's later
  * asks to that row. The world's handlers write their call's value, there or on another row, so a
- * value that one ask alone has tells whose a change is; an ask that shares its value is passed
- * over. Gives how many pairs it held.
+ * value that one ask alone has tells whose a change is; an ask that shares its value, or whose
+ * method makes one, `bump`, is passed over. Gives how many pairs it held.
  */
 export const behindCalls = (v: Pick<SeedView, 'folds' | 'history'>): number => {
   interface Asked { readonly number: bigint, readonly row: string, readonly values: readonly unknown[], readonly call: CallOp | null }
-  const valuesOf = (c: CallOp): number[] => (c.method === 'twice' ? [c.arg, c.arg + 1] : [c.arg])
+  const valuesOf = (c: CallOp): number[] => (c.method === 'twice' ? [c.arg, c.arg + 1] : c.method === 'bump' ? [] : [c.arg])
   // Each resource's values with how many calls, or writes to one row, have them; and each writer's asks to a row.
   const uses = new Map<string, number>()
   const use = (id: string): void => { uses.set(id, (uses.get(id) ?? 0) + 1) }

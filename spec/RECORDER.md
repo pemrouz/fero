@@ -200,18 +200,15 @@ It works on a world's trace of the `methods` configuration (`world/calls.ts`):
 
 **What it reads.** The replayed kernel gives a *line view* of each life: for each line call, its kind, its input's number, its answer, and the bytes a take or a read filled. From that the walk builds the main thread's turns again: the takes until one leaves nothing behind, then the calls app code made, then a pause of one macrotask for what those calls queued, then at most one hand-in. A step of the main thread that takes nothing shows only by its hand-in, at a later tick.
 
-**How a call runs.** Each call gets a fresh table of handlers, a fresh product `Run`, and a client of its own for the writes it sends as own asks, set to the clock and the resend times the life had. It gets the answers to its own writes, its group's loss and its resource's close at the points the tape has them.
+**How a call runs.** Each call gets a fresh table of handlers, a fresh product `Run`, and a client of its own for the writes it sends as own asks, set to the clock and the resend times the life had. It gets the answers to its own writes, its group's loss and its resource's close at the points the tape has them. The times, ids and stream the run was given come from its notes ([METHODS](METHODS.md) pick 13; `world/given.ts`), and so does how each of its reads went: the rows come from call 6's bytes, and a read that waited is answered where its note says.
 
-#### Which recorded asks are the run's
-
-A run's own asks go down in a stream of their own, and the stream's id is random. So the walk looks in the step's hand-in for a new stream whose first asks match the run's field for field. When none does, it takes the one new stream with the same kinds, call ids and copies, so that the compare can name the field that differs. Three fields are set to the recorded ones first, since a replay cannot know them: the ask's number, the stream's id and the resource check.
+A run's own asks go down in a stream of their own, whose id its note gives, so the walk holds the asks of that stream to the replay's. Two fields are set to the recorded ones first, since a replay cannot know them: the ask's number and the resource check.
 
 **What it says.** `server <s> life <l> call <ask> on link <link> (<method> on <path>): differs at input <n> (event <e>): <item>`. The item is the first thing that differs: a hand-in's head, its write `<k>` or its end, a field of an own ask, or an item only one side has. A difference ends that call's replay and no other's.
 
 Not built yet:
 
-- Reads inside a handler. `get` and `connect` there are refused, in the run and in the replay.
-- `ctx.now()` and `ctx.id()` (`world.5`), and the id of a run's own stream: each will be on the tape as a note ([METHODS](METHODS.md) picks 12 and 13).
+- `connect` and `changes` inside a handler, refused in the run and in the replay.
 - **A call from a real server's tape.** This walk cannot take one, since a real main thread's turns are on no tape. None is needed: a call held to its own order of events, what it did and what it was told, replays alone, whatever turns the thread took ([SKETCHES](SKETCHES.md) 3). The debugger does it so ([debug/DESIGN](../debug/DESIGN.md) 2.4), and this walk then goes.
 
 `world/test/calls.test.ts` holds this section.
@@ -486,7 +483,7 @@ What this page designs is built, but for:
 
 - **RT2**, the 24-hour run, and an RT1 whose disk held steady (SHELL 5.5). They set the digest's spacing and the window live (7.2 item 3).
 - **`input-recorder.4`** with the journal's trim, and slice 2's new tape kinds ([HEAL](HEAL.md) 2.10 and 3.6).
-- **`world.5`**, then `ctx.now()` and `ctx.id()` in a call's replay, and a call replayed from a real server's tape (2.8; [METHODS](METHODS.md); [SURFACE](SURFACE.md) 2.14).
+- **A call replayed from a real server's tape** (2.8; [SURFACE](SURFACE.md) 2.14).
 - **A life longer than the window** (2.13), before the first release.
 
 ## 7. Risks, open points and owner points

@@ -478,7 +478,7 @@ export const replayRun = (o: Opened): { lines: string[], lives: number, same: nu
 
 /** Why a run's calls cannot be replayed here, or null when they can (spec/DEBUGGER.md 6). */
 export const noCalls = (o: Opened): string | null => {
-  if (o.world === null) return 'a real run\'s calls are not replayed yet: its main thread steps in turns no tape shows, and a call\'s ctx ids are not built (server/DESIGN.md J12, world.5); both come with slice 4\'s API'
+  if (o.world === null) return 'a real run\'s calls are not replayed yet: its main thread steps in turns no tape shows; it comes with slice 4\'s API (debug/DESIGN.md 2.4)'
   const config = o.world.trace.run?.config
   return config === 'methods' ? null : `calls are replayed on a world's methods traces alone (spec/RECORDER.md 2.8); this one is ${config}`
 }

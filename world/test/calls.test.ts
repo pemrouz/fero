@@ -2,13 +2,14 @@
 // `call-replay` monitor. A green `methods` seed's every call replays the same, in the runner and
 // again from its trace; a handler changed is named by the item it changes, a row each: a `stamp`
 // that counts its calls names its write, a `boom` that throws another text its end, a `spread`
-// that writes another value its own ask.
+// that writes another value its own ask, a `look` that asks a time or a row its run did not, that.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { Handler } from '../../server/run.ts'
+import type { Ctx, Handler } from '../../server/run.ts'
 import { readArgs } from '../options.ts'
 import { Runner } from '../runner.ts'
-import { type Tables, heldOf, replayCalls, worldTables } from '../calls.ts'
+import { type CallsResult, type Tables, heldOf, replayCalls, worldTables } from '../calls.ts'
+import type { At } from '../server-app.ts'
 import type { SeedTrace } from '../tape.ts'
 import { loadModule, modulePath } from '../wasm.ts'
 
@@ -55,8 +56,20 @@ for (const threads of ['group', 'shared2'] as const) test(`a methods seed's ever
     // A write to the other partition, an own ask, with another value: that ask's item.
     const spread = await replayCalls(r.callFeed(planted('spread', (was) => (v, ctx) => was((v as number) + 1, ctx))), trace)
     assert.match(spread.red ?? '', named('spread', 'own ask 1 copy 0: its item'))
+    // What the main thread gave the run (METHODS pick 13): a time its run never asked, a read its
+    // run never made, an id that is not the one it was given.
+    const look = (change: (was: Handler, v: unknown, ctx: Ctx) => unknown): Promise<CallsResult> =>
+      replayCalls(r.callFeed(planted('look', (was) => (v, ctx) => change(was, v, ctx))), trace)
+    const [time, read, id] = [
+      await look((was, v, ctx) => { ctx.now(); return was(v, ctx) }),
+      await look(async (was, v, ctx) => { await (ctx.data as Record<string, At>).p5?.get({ version: true }); return was(v, ctx) }),
+      await look(async (was, v, ctx) => ({ ...await was(v, ctx) as object, id: 'one of its own' })),
+    ]
+    assert.match(time.red ?? '', named('look', "it asks the time, where its run's next note is \\w+"))
+    assert.match(read.red ?? '', named('look', 'a read of its rows its run did not make there'))
+    assert.match(id.red ?? '', named('look', 'hand-in \\d: its end'))
     // A plant leaves every other call the same: each counts the seed's calls.
-    for (const p of [stamp, boom, spread]) assert.equal(p.calls.length, calls)
+    for (const p of [stamp, boom, spread, time, read, id]) assert.equal(p.calls.length, calls)
   } finally {
     r.close()
   }

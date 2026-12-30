@@ -526,10 +526,11 @@ A `threw` carries a reason: the thrown `FeroError`'s own reason if it has one, e
 
 #### The world's `methods`
 
-`totals` has these methods: `stamp` sets its row and gives its path; `twice` awaits a set, then sets again; `boom` sets, then throws; `spread` writes a row of the other group; `chain` calls `relay`, which calls `stamp`; and `fan`, a root call, writes, then calls `stamp` on another partition. Each tick a client makes a call with chance 100 in 1,000.
+`totals` has these methods: `stamp` sets its row and gives its path; `twice` awaits a set, then sets again; `boom` sets, then throws; `spread` writes a row of the other group; `chain` calls `relay`, which calls `stamp`; and `fan`, a root call, writes, then calls `stamp` on another partition. Two read: `look` sets its row and one of the other group and reads each back, waits up to 100 ms for its row to change, and gives the time and a new id; `bump` adds to the same two by `set(fn)`, and reads each back. Each tick a client makes a call with chance 100 in 1,000.
 
 - `call-ends`: each call ends. A `done` gives the right value, `boom` ends only `threw` with its reason, any other `threw` carries an `unknown`'s message, and none ends `no-such-method` or `bad-arg`.
 - `run-writes`: each write of a handler ends `done` and is in the log, or ends `unknown`, by the time the world has settled.
+- `run-reads`: a handler's read of a row its own write was told done for is at that version or past it (`positions.2`).
 - `turn`: a kind 2 comes only for a resource with methods, each kind 9 matches a write handed in, and no own ask is answered `retry` but with the early open's retry-after of 100 ms (`stream-numbers.15`, `.16`). Every `retry` carries a retry-after (SHAPES 7.5 field 6), 0 when the judge gives none. The 100 ms one answers an ask whose resource check names a resource whose open still waits for its id ([HEAL 2.13](../spec/HEAL.md), "An open that comes too early"): that partition is not open yet, and the ask waited behind no call.
 - `call-replay` (`world/calls.ts`): each call, run again alone, hands down the same bytes ([RECORDER 2.8](../spec/RECORDER.md)).
 
@@ -757,7 +758,7 @@ Each table (5.3) runs again with the id off and must go red. `world/sweep/tally.
 | J9 | `fault.1` | `main.ts`: no fault boundary | J-turn |
 | J10 | `world.1` | `open.ts`: an unbound name opens | J-open |
 | J11 | `world.2` | `client/src/world.ts`: the machine's clock and `Math.random` | `sources.test.ts` |
-| J12 | `world.5` | `client/src/world.ts`: the machine's clock in a handler | `given.test.ts` |
+| J12 | `world.5` | `client/src/world.ts`: the machine's clock in a handler | same-bytes, on `methods` |
 | J14 | `data-backing.5` | `backing.ts`: a key is its row number's text | J-backing |
 | J15 | `data-backing.3` | `backing.ts`: call 7 is never made | J-backing |
 
@@ -782,7 +783,7 @@ N17's and N18's ids have sites in `flow` too, and a switch turns off both, so ea
 | [the deriver's](derive/DESIGN.md) | 14 | 14 | 14 |
 | [the recorder's](../spec/RECORDER.md) | 5 | 5 | 5 |
 
-The bar is 85 % of all 135 (115) and of each page's own. 134 are caught, 98 by seeds alone; `world.5` is not. The slice's other ids are held elsewhere: `data`'s 11 by its suite, the shell's 36 by SHELL 4, the Raft port's 70 by etcd's tests.
+The bar is 85 % of all 135 (115) and of each page's own. 134 were caught in the last whole run, 98 by seeds alone. The one missed was `world.5`, which had no site then; on `methods` its first seed turns red now. The slice's other ids are held elsewhere: `data`'s 11 by its suite, the shell's 36 by SHELL 4, the Raft port's 70 by etcd's tests.
 
 ## 5. Tests
 
@@ -825,7 +826,7 @@ Every seed runs all that apply, and a red line names its monitor. The client's, 
 | `flow` | `Node::faults()` is empty; a local reader gets each batch once, in order |
 | `fresh` | at a reached point each group has applied, and the main thread can read, at least the highest commit any copy held at the call; every point ends |
 | `outputs` | a server's kept views equal fresh ones, any server's on the same rows, and the log's fold |
-| `run-writes`, `call-ends` | each write a run hands in is followed to its end; each call ends once, a path method on its own path |
+| `run-writes`, `run-reads`, `call-ends` | each write a run hands in is followed to its end; a run's read is not behind its own write; each call ends once, a path method on its own path |
 | `after-lapse` | in the committed logs, a group holds nothing of a session after its end there, each end comes after the lease's remove, and no write told `lapsed` is in the log. At Node (SHELL 5.1): once a life has applied a lapse, it judges nothing of that session but its end |
 | `lapse-writer` | each lease is removed at most once and never written after; client 0's stopped lease is removed |
 | `finish` | the heal settled (2.1), every copy holds the same rows, and each acked write reads at its version or later |
