@@ -1207,13 +1207,17 @@ fn a_read_back_past_a_mebibyte_steps_from_the_readers_first() {
     writer.join().unwrap().unwrap();
     let st = Arc::clone(servers[0].stats());
     let commit = [st.commit[0].load(Ordering::Acquire), st.commit[1].load(Ordering::Acquire)];
+    let at_commit = |s: &Server| (0..2).all(|g| s.stats().commit[g].load(Ordering::Acquire) >= commit[g]);
+    // Server 1 may still be catching up by read-backs of its own, whose
+    // entries would serve server 2 too; and server 2's own pin holds the
+    // rows it needs in memory until an election timeout after its stop.
+    // Past both, what server 2 needs is read back.
+    assert!(turn_all(&two, &mut room, 30_000, || at_commit(two[1])), "server 1 reaches the leader's commit");
+    turn_all(&two, &mut room, 1_000, || false);
     let backs = st.backs.load(Ordering::Acquire);
     servers.push(start(2));
     let all: Vec<&Server> = servers.iter().collect();
-    let caught = turn_all(&all, &mut room, 30_000, || {
-        let s2 = all[2].stats();
-        (0..2).all(|g| s2.commit[g].load(Ordering::Acquire) >= commit[g])
-    });
+    let caught = turn_all(&all, &mut room, 30_000, || at_commit(all[2]));
     let s2 = all[2].stats();
     let at = [s2.commit[0].load(Ordering::Acquire), s2.commit[1].load(Ordering::Acquire)];
     assert!(caught, "server 2 is at {at:?}, the leader was at {commit:?}");
