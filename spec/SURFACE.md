@@ -43,7 +43,7 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 | App rules and the hold | `app-judging.1` to `.4`, `leader-code.1`, `.2`, `fold-version.2` | the kernel's hold; the rules in the server's TypeScript | 2.2 | no |
 | Credits and pacing | `subscribe.17`, `.19`, `.33`, `.34`, `admission-credits.1` to `.4`, `write-surface.12`, `srchi-marks.13` | `flow` and the link threads; the client | 2.3, 5.19 | `write-surface.12`, and with it the limit of `admission-credits.4` |
 | The log over a link | `log-reader.1` to `.8`, `positions.4` to `.7`, `position-args.2`, `changes.1`, `.2`, `commit-object.3`, `.4` | `flow` and Node; the client | 2.4 | no |
-| Reads | `get.3` to `.5`, `raft-readindex.4`, `lens.4` to `.6`, `state-rule.1`, `.2`, `connect.4`, `.6` to `.10`, `link-ends.2`, `.3`, `.5` to `.7`, `share.1` to `.3`, `line.1`, `.2`, `open.3` to `.5`, `selection.6`, `subscribe.35` | the client; the server's TypeScript; Node for `fresh` | 2.5 | the version half of `get.3`; `connect.9`; and, with no marker of their own yet, `get.5`, `connect.6`, `lens.5`, `share.1` and `state-rule.2` |
+| Reads | `get.3` to `.5`, `raft-readindex.4`, `lens.4` to `.6`, `state-rule.1`, `.2`, `connect.4`, `.6` to `.10`, `link-ends.2`, `.3`, `.5` to `.7`, `share.1` to `.3`, `line.1`, `.2`, `open.3` to `.5`, `selection.6`, `subscribe.35` | the client; the server's TypeScript; Node for `fresh` | 2.5 | what READS.md's **Built** names |
 | Writes at any path | `write-surface.4` to `.9`, `.14`, `.15`, `srchi-marks.15` | the client | 2.6 | all but `.4`'s row half (64 MiB) and the server's half of `.14` and `.15` |
 | Methods in full | `methods.3` to `.8`, `.11`, `.13`, `call-path.1`, `error-shape.2`, `data-views.1` | the server's TypeScript; the client | 2.7 | no |
 | A method acts alone | `method-steps.1` to `.9` | the kernel for `.2` to `.5` and `.8`; the server's TypeScript for the rest | 2.17 | no |
@@ -134,7 +134,7 @@ The fold version is to be `data`'s build digest (`fold-version.2`, `data-contrac
 **Built** (5.20). Pick 6: a reader over a link is served as one in a server's own process is, from `flow`'s ring and below its floor from the group's log, by a `SUB` in mode 2 with selector 4 (SHAPES 11.8).
 ### 2.5 Reads
 
-**Built, in part**: a version with every read of a row (5.5), and of A7 what [READS.md](READS.md)'s **Built** list names. The rest is A7's, framed there (5.21): `get({ fresh })`, the loop, ended reads, the line in development, sharing, left of `connect()`, the open and a group that is down.
+**Built, in part**: a version with every read of a row (5.5), and what [READS.md](READS.md)'s **Built** list names; the rest is A7's (5.21).
 
 ### 2.6 Writes at any path
 
@@ -892,7 +892,7 @@ On a page of its own, [LOG.md](LOG.md): A6's frame, with its picks, tests and li
 
 ### 5.21 Reads
 
-On a page of its own, [READS.md](READS.md): A7's frame, with its picks, tests and lines. None of it is built yet.
+[READS.md](READS.md), a page of its own: A7's frame, its picks, tests and lines.
 
 
 ## 6. Order of work
@@ -1027,7 +1027,6 @@ Each is asked before the step it names, A16 if it names none. Where something is
 - **30. A throw nothing catches in app code**, say in a handler's timer (2.14). Built: the process ends, as Node.js ends any, its tape whole. Other ways: fero catches it, prints one line and runs on, as for a failed write (`error-shape.2`), with the app's state unknown; or it also ends that call `threw`, which needs the throw tied to its call. The lean: as built, and a supervisor restarts it. Before A9.
 - **31. Text cut inside a character**, which has no bytes to send (`name.slice(0, 20)` can make it), and the words that refuse it. Built: in the text of an error a handler throws, `U+FFFD` stands for the half, and the call ends `threw`; a derive's name with one is refused `bad-arg`, as one that is empty is; a row key with one is refused `unencodable` where it is read, as where it is written. That hint, and the one of a row key past one frame (`too-large`), are the builder's words. The other way: `unencodable` for the derive's name too.
 - **34. What users see of credits** (5.19 pick 13). Lean: nothing new. Other ways: a link's pauses and skips in its health row (SHAPES 10.5), a group's grant in `f.cluster`. Before A10.
-
 - **35. The words of `changes()`** (5.20), the builder's: the hints of `bad-position` (another partition's version, a version or count back on a wider lens, a number that is no count back, a `Date` that is not valid), of `bad-cursor` and `expired` on a log read, of `credit`'s `bad-arg`, and of `past()` and `scan()`, still `no-such-method`.
 - **38. Whose `e.rec` is shared** (5.20 pick 9). `e.rec` is shared by the readers of one `SUB`, not by every reader; lean: so. Before A6's client step.
 - **39. A time's start just past a cut** (LOG.md pick 6, `log-reader.4`). `LogFrom` names the cut's places, not its times, so a time's search that ends at the log's first kept entry past a cut where the reader reads cannot tell whether the cut took a batch stamped after the time. Built: it ends `expired`, since a reader is never skipped ahead (`subscribe.8`). Where the start is that entry, nothing was lost, and `log-exact` calls it red. The other way: `LogFrom` also names the writer time of the cut's last batch, a byte shape. Slice 1 never cuts, so only a test meets it. Before slice 2's trim.
@@ -1038,8 +1037,10 @@ Each is asked before the step it names, A16 if it names none. Where something is
 - **44. What `get({ version: true })` gives on the root** (was 7.2 item 12). API.md allows it on every lens and does not say. Built: the lean, `bad-arg` for good, its hint naming a row's `get({ version: true })` (5.5 pick 3). Other ways: `{ value, cursor }`, the whole's cursor text, which `changes({ from })` takes; or each row's version, a second object as large as the keys. Either is one change in `getArgs`.
 - **45. How a process knows it is in development, and the words of its line** (READS.md pick 14). Lean: `process.env.NODE_ENV` is not `'production'`, read once by `server/config.ts`; off in a browser until A12 says how a page asks. Other ways: a key, or always on, since it only prints. The words, the builder's: "fero: a link on `<path>` was collected while open, with no signal, until or parent; it still runs. End it with disconnect(), a signal or until." Before A7a's step 13.
 - **46. A7's keys** (READS.md picks 15 to 17): `linger.ms` and `connect.wait`, with API.md 9's names, defaults and layers. Lean ranges, new: `linger.ms` whole ms from 0 (the unsubscribe at once) to 60,000; `connect.wait` a Duration from 100 ms to 10 min, in a flag or a variable as a Duration's text. And a hold's size: a Size's text, as a credit's (`'200MB'`; 1MB is 1,048,576 bytes), from 1MB. Before A7a's step 9.
-- **47. What `ready` and `closed` give at an end** (READS.md pick 10). Lean: `ready` rejects `aborted` at any end by the app before the first picture, not only a signal's, so `await h.ready` never waits for good; `closed` rejects `ended` at a stop with no code, as a one-time read does. Other way: `ready` stays unsettled after a `disconnect()`, as today. Before A7a's step 6.
+- **47. What `ready` and `closed` give at an end** (READS.md pick 10). Lean: `ready` rejects `aborted` at any end by the app before the first picture, not only a signal's, so `await h.ready` never waits for good; `closed` rejects `ended` at a stop with no code, as a one-time read does. Other way: `ready` stays unsettled after a `disconnect()`. Before A7a's step 6.
 - **48. A7's words**, the builder's, read by the owner as items 18, 19, 21 and 35 are: the hints and details of `at()`'s `bad-key`, `lens.6`'s `bad-path`, `get`'s option refusals, `when`'s `aborted`, `until`'s `bad-target`, `line.2`'s `not-held`, `line.1`'s `unencodable`, the open's line naming who is missing, and the fault line of a `closed` never read. Before A16.
+- **49. A server's root operators and functions** (READS.md pick 18). API.md 3.8 and 3.10 run a handler's and a `hold: 'all'` server's root operators, "functions included". Built: a function left of `connect()` is `unencodable` on every host. Lean: so, one rule wherever code runs; a function runs right of `connect()`. Other way: API.md's, `line.1` asking `LensHost.every`, and `ctx.data` typed apart: it matters once slice 5 runs them. Before slice 5.
+- **50. A loop's cost** (READS.md). API.md 3.10 and 4 give +116 to +137 ns a commit over a callback keeping up, +166 to +241 in bursts (E-56 probe 2). Measured: +0.40 µs a link a commit keeping up, +0.35 at ten commits a turn; a bare `for await` turn is 0.22 µs on Node 22. Lean: API.md takes these, recorded, not a bar. Other way: a bar at API.md's, under one turn's cost, met only by merging more commits a turn, each later. Before A16.
 
 Answered, and cited by number: 1, steps beside slice 2 (V5-66); 32, a write's grant in each answer (V5-99); 9, what `equals` may cost (V5-70); 26, `touch()` with no `ttl` (V5-81, [card 0025](cards/0025-touch-length.md); 5.13 picks 4 and 6 to 8); 27, a plain write's speed line (V5-73); 28, one notice a row a take (V5-72).
 
