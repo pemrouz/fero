@@ -131,7 +131,7 @@ The fold version is to be `data`'s build digest (`fold-version.2`, `data-contrac
 **Built** (5.19; the write queue's limit, 5.10; a kernel thread's outbox, which takes no ask past 8 MiB until down to half, SHELL 2.1's "Back-pressure"). Pick 5: a reader grants each link credit in bytes, so a slow reader is paced, not cut; a state link behind skips to a fresh picture. A client keeps at most a grant of writes outstanding to each group.
 ### 2.4 The log over a link
 
-**Built** (5.20, on [LOG.md](LOG.md)). Pick 6: a reader over a link is served as one in a server's own process is, from `flow`'s ring and below its floor from the group's log, by a `SUB` in mode 2 with selector 4 (SHAPES 11.8), each with its own window.
+**Built** (5.20). Pick 6: a reader over a link is served as one in a server's own process is, from `flow`'s ring and below its floor from the group's log, by a `SUB` in mode 2 with selector 4 (SHAPES 11.8).
 ### 2.5 Reads
 
 **Built, in part.** A version comes with every read of a row (5.5): `get({ version: true })`, each entry of a commit's diff, and `c.version` on a link inside one partition. Without it an app had to keep a mirror resource only to learn a row's version. client/DESIGN.md 2.11 lists what each read refuses today.
@@ -921,6 +921,7 @@ Each step has a short code, which comments, tests and other pages use.
 - A8, all but the row below: `too-large`, the root, `set(fn)`, the write queue's limit, and `methods-only` on a client (5.10).
 - One notice a row a take (5.15).
 - A5, but for P4's plain case, which missed: credits and pacing (5.19).
+- A6, all but the row below: the log over a link, positions, `changes()`, the commit object (5.20).
 - AD, in `data` 5 (2.15), all but the schedule version's raise: the lens, paths found by key, two levels, bytes a row, owned views, the commit object and versions in the diff, three fixes and the build id. fero pins it in [tools/data.mjs](../tools/data.mjs).
 
 **Not built yet:**
@@ -934,7 +935,7 @@ Each step has a short code, which comments, tests and other pages use.
 | A3 | the world drawing ttl, `touch`, ties and streams, in A2's `judge` configuration (7.2 items 14 and 38) | `judge` whole, with `ttl` and `room` | `judge` as A2 leaves it |
 | A4 | app rules and the hold (2.2) | `rules`; the hold's planted mistakes | AM; slice 2's fold version entry and watchdog wait |
 | A5 | P4's plain case against v5 747ac3b4's build (5.19's lines) | P4 by `turns.sh` | nothing |
-| A6 | the log over a link, positions, `changes()` with a remove's `reason`, the commit object (5.20) | `log`; `log-exact` | |
+| A6 | the log world's last red seeds (7.3 items 39, 41, 42) | `log` whole, then kept | the owner |
 | A7 | reads, but for the versions of 5.5 (2.5) | the client's tables; `fresh` at a leader | A6, AD; slice 2's settings record for `open.5` |
 | A8 | `methods-only` by the server that receives the write (7.2 item 22); a row past 64 MiB refused where it is issued (`write-surface.4`'s row half, 5.10); a write's `timeout` option (2.6) | the client's and the server's tables | A9's method table |
 | A9 | methods in full (2.7): the method table; reads, `touch`, `set(fn)` and own-group room writes in a handler (7.2 items 20 and 28); `ctx.now()` and `ctx.id()`; the run's stream; leases. Then a method on a row or a partition as a step (2.17) | `methods` for TEST-09; J12, the server page's test of `ctx.now()` and `ctx.id()`; `steps` and `alone` | A7; for the step, A4's hold and AN |
