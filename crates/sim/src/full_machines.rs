@@ -273,14 +273,14 @@ impl Machines {
     }
 
     /// A machine's peer id as its Node is given it: its name's number from
-    /// 1 under the world's form ([`crate::full::members`]), its name's
-    /// member id on its own disk under `io`'s.
+    /// 1 under the world's form ([`crate::full::members`]), its disk id's
+    /// under `io`'s (spec/DISK.md 2.9).
     #[must_use]
     pub fn peer_id(&self, machine: u32) -> u64 {
         let name = self.name(machine);
         match self.form {
             Form::World => u64::from(name) + 1,
-            Form::Io => kernel::members::peer_id(&member_id(name), &disk_id(machine)),
+            Form::Io => kernel::members::peer_id(&disk_id(machine)),
         }
     }
 

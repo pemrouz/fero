@@ -84,15 +84,16 @@ impl C {
         crate::common::arm();
         let mut nodes = Vec::new();
         for (m, seed) in MEMBERS.iter().zip(1u8..) {
-            // A `HELLO` here names disk id 0, so a peer id is its name's and 0's.
+            // With `late` each host's disk id is its member id, which its
+            // `HELLO` names, so each is a peer of its own (spec/DISK.md 2.9).
             let peer = |h: &Member<'static>| match (late, h.id == m.id) {
                 (false, _) => h.peer,
-                (true, true) => kernel::members::peer_id(&h.id, &[0; 16]),
+                (true, true) => kernel::members::peer_id(&m.id),
                 (true, false) => 0,
             };
             let members: Vec<Member<'static>> =
                 MEMBERS.iter().map(|h| Member { peer: peer(h), id: h.id, address: h.address }).collect();
-            let disk = if late { [0; 16] } else { OPTS.disk };
+            let disk = if late { m.id } else { OPTS.disk };
             // A seed each, so their election timeouts differ.
             let opts =
                 NodeOpts { member: m.id, seed: [seed; 16], consensus: dials(ping_ms), members: &members, disk, ..OPTS };
@@ -118,7 +119,7 @@ impl C {
         for n in 0..3 {
             for (k, m) in MEMBERS.iter().enumerate() {
                 if k != n {
-                    let h = hello(Role::Member, m.id);
+                    let h = if late { super::machines::hello_on(m.id, m.id) } else { hello(Role::Member, m.id) };
                     c.step(n, NodeIn::LinkUp { link: LINK + u32::try_from(k).unwrap(), hello: &h });
                 }
             }

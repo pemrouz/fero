@@ -589,7 +589,7 @@ fn the_members_record_is_taken_whole_each_time() -> Result<(), String> {
 fn the_members_record_feeds_a_table_of_machines() -> Result<(), String> {
     let mut h = Home::new();
     let ids = |k: u8| Who { name: [k; 16], disk: [k + 100; 16] };
-    let peer = |w: Who| kernel::members::peer_id(&w.name, &w.disk);
+    let peer = |w: Who| kernel::members::peer_id(&w.disk);
     let (b, c) = (ids(2), ids(3));
     let mut list = vec![
         Member { peer: peer(b), name: b.name, disk: b.disk, address: "b:1", gone: false },

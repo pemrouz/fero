@@ -173,7 +173,7 @@ fn machine(k: u32) -> Who {
 
 fn peer(k: u32) -> u64 {
     let w = machine(k);
-    members::peer_id(&w.name, &w.disk)
+    members::peer_id(&w.disk)
 }
 
 fn group(kind: GroupKind, voters: &[u64], learners: &[u64], placement: &[u64], at: u64) -> Vec<u8> {

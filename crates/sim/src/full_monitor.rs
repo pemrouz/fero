@@ -721,7 +721,7 @@ impl Monitor {
                     );
                 }
                 Ok(hl) if role(*link) == Some(Role::Member) && !closed.contains(link) => {
-                    of.members.insert(*link, kernel::members::peer_id(&hl.member, &hl.disk));
+                    of.members.insert(*link, kernel::members::peer_id(&hl.disk));
                 }
                 _ => {}
             },

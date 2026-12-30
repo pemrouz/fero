@@ -217,10 +217,9 @@ fn id(dir: &Scratch, name: &str) -> Option<[u8; 16]> {
 }
 
 /// Each server's place among the members as an answer names them, in
-/// rising peer id: made from the member name and its root's id.
-fn places(servers: &[Server], hosts: &[String]) -> Vec<u8> {
-    let peer = |(s, host): (&Server, &String)| kernel::members::peer_id(&::io::names::name("shop", host), &s.member());
-    let peers: Vec<u64> = servers.iter().zip(hosts).map(peer).collect();
+/// rising peer id: made from its root's id.
+fn places(servers: &[Server]) -> Vec<u8> {
+    let peers: Vec<u64> = servers.iter().map(|s| kernel::members::peer_id(&s.member())).collect();
     let rank = |p: u64| peers.iter().filter(|&&q| q < p).count();
     peers.iter().map(|&p| u8::try_from(rank(p)).unwrap()).collect()
 }
@@ -253,7 +252,7 @@ fn an_answer_names_both_groups_leaders_after_one_changes() -> Result<(), String>
         o.raft.transfer = Some((kernel::Dials::EVERY_GROUP, 0));
         started.push(Server::start(o).map_err(|e| e.to_string())?);
     }
-    let place = places(&started, &hosts);
+    let place = places(&started);
     let mut room = Room::new(1 << 20);
     for s in &started {
         open(s, "orders");

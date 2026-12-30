@@ -91,7 +91,7 @@ pub fn who(letter: u8) -> Who {
     let mut all: Vec<(u64, Who)> = (1u8..=LETTERS)
         .map(|k| {
             let w = Who { name: [k; 16], disk: [k; 16] };
-            (members::peer_id(&w.name, &w.disk), w)
+            (members::peer_id(&w.disk), w)
         })
         .collect();
     all.sort_by_key(|&(p, _)| p);
@@ -101,7 +101,7 @@ pub fn who(letter: u8) -> Who {
 /// A letter's peer id.
 pub fn peer(letter: u8) -> u64 {
     let w = who(letter);
-    members::peer_id(&w.name, &w.disk)
+    members::peer_id(&w.disk)
 }
 
 /// Peer ids' letters.

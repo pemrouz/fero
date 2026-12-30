@@ -20,7 +20,7 @@
 //!   thread when it has taken since the last wake.
 
 use crate::exec::Out;
-use crate::full::{disk_id, disks, member_id, members, room_for, Form, FullWorld, In, Msg, Srv, Thr};
+use crate::full::{disk_id, disks, members, room_for, Form, FullWorld, In, Msg, Srv, Thr};
 use crate::full_found::Objects;
 use crate::full_monitor::{self, Seen};
 use crate::num::{ix, ix64, len32, len64};
@@ -427,7 +427,7 @@ impl FullWorld {
         let Some(kept) = self.machines.kept(server) else { return (members(names), disks(names)) };
         let own = self.machines.name(server);
         let disk = |k: u32| if k == own { Some(disk_id(server)) } else { kept[ix(k)] };
-        let peer = |k| disk(k).map_or(0, |d| kernel::members::peer_id(&member_id(k), &d));
+        let peer = |k| disk(k).map_or(0, |d| kernel::members::peer_id(&d));
         (members(names).into_iter().zip(0..).map(|(m, k)| Member { peer: peer(k), ..m }).collect(), kept)
     }
 

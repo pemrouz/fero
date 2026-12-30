@@ -8,7 +8,7 @@ use super::*;
 
 /// Every row, by name.
 pub const ROWS: Table = &[
-    ("a_peer_id_is_the_hash_of_the_name_then_the_disk_id", a_peer_id_is_the_hash_of_the_name_then_the_disk_id),
+    ("a_peer_id_is_the_hash_of_the_disk_id_alone", a_peer_id_is_the_hash_of_the_disk_id_alone),
     ("this_server_is_the_first_row", this_server_is_the_first_row),
     ("a_hello_makes_a_row_with_its_peer_id", a_hello_makes_a_row_with_its_peer_id),
     ("a_machine_back_with_its_disk_keeps_its_number", a_machine_back_with_its_disk_keeps_its_number),
@@ -154,12 +154,14 @@ fn the_hosts_peer_ids_come_once_each_has_a_row() -> Result<(), String> {
     same("once each has a row", peers, Some(vec![peer(who(1, 1)), peer(who(2, 20)), peer(who(3, 30))]))
 }
 
-/// SHAPES 2's peer id: FNV-1a 64 over the name, then the disk id.
-fn a_peer_id_is_the_hash_of_the_name_then_the_disk_id() -> Result<(), String> {
+/// DISK 2.9's peer id: FNV-1a 64 over the disk id alone, so one root
+/// under two names (at two addresses) is one peer.
+fn a_peer_id_is_the_hash_of_the_disk_id_alone() -> Result<(), String> {
     for w in [who(1, 1), who(2, 20), who(2, 21), who(200, 7)] {
-        same("peer id", kernel::members::peer_id(&w.name, &w.disk), peer(w))?;
+        same("peer id", kernel::members::peer_id(&w.disk), peer(w))?;
     }
-    hold(peer(who(2, 20)) != peer(who(2, 21)), "two disks of one name make two peer ids")
+    hold(peer(who(2, 20)) != peer(who(2, 21)), "two disks of one name make two peer ids")?;
+    hold(peer(who(2, 20)) == peer(who(3, 20)), "one disk under two names makes one peer id")
 }
 
 /// The table starts with this server's own row, its peer id its name's
@@ -762,7 +764,10 @@ fn numbers_and_peer_ids_never_move() -> Result<(), String> {
         x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
         let pick = u8::try_from((x >> 33) % 7).unwrap();
         let k = 2 + u8::try_from((x >> 40) % 6).unwrap();
-        let d = u8::try_from((x >> 48) % 3).unwrap();
+        // 18 disks, as many peer ids as six names on three disks made when
+        // the name was in the peer id; a disk drawn under two names is
+        // one peer, refused the second time.
+        let d = u8::try_from((x >> 48) % 18).unwrap();
         now += (x >> 20) % 2_000;
         match pick {
             0 | 1 => {

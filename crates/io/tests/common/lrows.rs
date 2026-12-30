@@ -91,8 +91,11 @@ pub const SOCKET_ROWS: &[(&str, Row)] = &[
 
 const PROJECT: &str = "shop";
 const SEED: [u8; 16] = [3; 16];
-/// Each side's disk id, which its `HELLO` names.
-const DISK: [u8; 16] = [0x0d; 16];
+/// Member `me`'s root id, which its `HELLO` names: each its own, since
+/// the peer id is made from it alone (spec/DISK.md 2.9).
+fn disk(me: usize) -> [u8; 16] {
+    [0x0d + u8::try_from(me).unwrap(); 16]
+}
 
 // ---- bytes ----
 
@@ -584,7 +587,7 @@ impl Side {
             cluster,
             open: false,
             seed: SEED,
-            disk: DISK,
+            disk: disk(me),
             dials,
             asks: None,
             keys,
@@ -691,7 +694,7 @@ fn member_hello(hosts: &[String], me: usize, link: u32) -> Vec<u8> {
     let hosts: Vec<&str> = hosts.iter().map(String::as_str).collect();
     let c = Cluster::new(PROJECT, &hosts, me).unwrap();
     let mut f = Vec::new();
-    link::hello(&c, DISK, &SEED, link, &mut f);
+    link::hello(&c, disk(me), &SEED, link, &mut f);
     f
 }
 
@@ -948,11 +951,11 @@ fn of_two_member_links_the_higher_number_stays_with_a_real_node() -> Result<(), 
 fn real_node(hosts: &[String], me: usize) -> (Node, Tape, NodeOut) {
     let refs: Vec<&str> = hosts.iter().map(String::as_str).collect();
     let cluster = Cluster::new(PROJECT, &refs, me).unwrap();
-    let members = cluster.for_node(&DISK, &[]);
+    let members = cluster.for_node(&disk(me), &[]);
     let node = Node::new(&NodeOpts {
         project: PROJECT,
         member: cluster.mine().name,
-        disk: DISK,
+        disk: disk(me),
         seed: SEED,
         index_key: kernel::index::Key::FIXED,
         members: &members,
@@ -1002,8 +1005,7 @@ fn appends_with_no_ping_keep_a_member_heard_with_a_real_node() -> Result<(), Str
     let mut s = connect(side.links().local_addr());
     their_hello(&mut s)?;
     s.write_all(&member_hello(&hosts, lo, 1)).unwrap();
-    let refs: Vec<&str> = hosts.iter().map(String::as_str).collect();
-    let peer = |k: usize| kernel::members::peer_id(&Cluster::new(PROJECT, &refs, k).unwrap().mine().name, &DISK);
+    let peer = |k: usize| kernel::members::peer_id(&disk(k));
     let append = frame_of(&[a_heartbeat(peer(lo), peer(1 - lo))]);
     for k in 0..=4 {
         if k > 0 {

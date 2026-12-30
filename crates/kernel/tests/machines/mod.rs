@@ -50,13 +50,10 @@ pub const fn host(k: u8, address: &'static str) -> Host<'static> {
     Host { name: name(k), address, peer: 0, disk: None }
 }
 
-/// A peer id as SHAPES 2 draws it: FNV-1a 64 over the member name's 16
-/// bytes, then the disk id's 16 bytes.
+/// A peer id as spec/DISK.md 2.9 draws it: FNV-1a 64 over the disk id's
+/// 16 bytes, the root's id, alone.
 pub fn peer(w: Who) -> u64 {
-    w.name
-        .iter()
-        .chain(&w.disk)
-        .fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3))
+    w.disk.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3))
 }
 
 /// The table of machine `me`, with no tick yet.

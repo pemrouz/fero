@@ -67,18 +67,17 @@ pub const SAYS: u8 = DRAINING | RETIRING | FULL | DRAINED;
 /// fault, since every number the table hands out names a row for good.
 const ROW: &str = "kernel: a server number the table of machines gave";
 
-/// A machine's peer id (SHAPES 2, slice 2's draft): FNV-1a 64 over its
-/// member name's 16 bytes, then its disk id's 16 bytes.
+/// A machine's peer id (spec/DISK.md 2.9): the first eight bytes of a
+/// hash of its disk id, its root's id, alone: FNV-1a 64 over the id's 16
+/// bytes. A root wiped is a new peer; a root at a new address is the same
+/// one.
 #[must_use]
-pub fn peer_id(name: &[u8; 16], disk: &[u8; 16]) -> u64 {
-    let mut both = [0; 32];
-    both[..16].copy_from_slice(name);
-    both[16..].copy_from_slice(disk);
-    fnv1a64(&both)
+pub fn peer_id(disk: &[u8; 16]) -> u64 {
+    fnv1a64(disk)
 }
 
-/// Who a machine is: its member name and its disk id, which make its peer
-/// id.
+/// Who a machine is: its member name and its disk id, which makes its
+/// peer id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Who {
     /// Its member name (SHAPES 7.3 `HELLO` field 5).
@@ -186,7 +185,7 @@ impl Fx {
 /// Why a `HELLO` is not taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refused {
-    /// Its name and disk id make a peer id of 0, Raft's "none".
+    /// Its disk id makes a peer id of 0, Raft's "none".
     PeerZero,
     /// Its peer id names a row of another name or disk id: one peer id
     /// would be read as two machines.
@@ -352,11 +351,11 @@ pub struct Machines {
 impl Machines {
     /// A table that holds the rows `hosts` numbers, in its order, and this
     /// server's own: the row of its name whose disk id is not known or is
-    /// its own, else one after them, its peer id its name's and disk id's,
-    /// in its name's place in `hosts` when that has no row.
+    /// its own, else one after them, its peer id its disk id's, in its
+    /// name's place in `hosts` when that has no row.
     ///
     /// # Panics
-    /// When this server's name and disk id make a peer id of 0, which its
+    /// When this server's disk id makes a peer id of 0, which its
     /// open refuses first (`config`, SHAPES 2).
     #[must_use]
     pub fn new(o: &Opts<'_>) -> Machines {
@@ -389,7 +388,7 @@ impl Machines {
         t.me = match me {
             Some(n) => n,
             None => {
-                let peer = peer_id(&o.me.name, &o.me.disk);
+                let peer = peer_id(&o.me.disk);
                 assert!(peer != 0, "kernel: a peer id of 0 is refused at the open (SHAPES 2)");
                 let n = t.row(peer, Some(o.me), String::from(o.address), 0);
                 // A host of this name given no peer id is this row.
@@ -410,13 +409,13 @@ impl Machines {
     /// the lower number is closed, named in `fx.closed`.
     ///
     /// # Errors
-    /// [`Refused::PeerZero`] when the name and disk id make a peer id of
-    /// 0; [`Refused::Me`] when it names this server's own member name,
+    /// [`Refused::PeerZero`] when the disk id makes a peer id of 0;
+    /// [`Refused::Me`] when it names this server's own member name,
     /// whatever its disk id, as `io`'s slice-1 check refuses this server
-    /// itself; [`Refused::TwoMachines`] when the peer id they make names a
+    /// itself; [`Refused::TwoMachines`] when the peer id it makes names a
     /// row of another name or disk id. Nothing changes then.
     pub fn up(&mut self, link: u32, who: Who, now: u64, fx: &mut Fx) -> Result<u32, Refused> {
-        let peer = peer_id(&who.name, &who.disk);
+        let peer = peer_id(&who.disk);
         if peer == 0 {
             return Err(Refused::PeerZero);
         }
@@ -635,15 +634,15 @@ impl Machines {
     /// A resource's members record (SHAPES 8, code 5), the whole table as
     /// its home log holds it: a row made or filled for each member, and
     /// `roll` made again from it. A removed member stays in the roll,
-    /// marked. A member whose peer id is 0 or is not its name's and disk
-    /// id's, or whose peer id names a row of another name or disk id, is
-    /// not taken, so a peer id never names two machines: gives how many.
+    /// marked. A member whose peer id is 0 or is not its disk id's, or
+    /// whose peer id names a row of another name or disk id, is not taken,
+    /// so a peer id never names two machines: gives how many.
     pub fn members(&mut self, record: &Members<'_>, roll: &mut Roll, now: u64, fx: &mut Fx) -> u32 {
         roll.members.clear();
         let mut refused = 0;
         for m in record.iter() {
             let who = Who { name: m.name, disk: m.disk };
-            if m.peer == 0 || peer_id(&m.name, &m.disk) != m.peer {
+            if m.peer == 0 || peer_id(&m.disk) != m.peer {
                 refused += 1;
                 continue;
             }

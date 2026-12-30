@@ -18,7 +18,7 @@ use super::*;
 const EVICT: u64 = 600_000;
 
 /// A member's `HELLO` body, its dir's disk id `disk`.
-fn hello_on(member: [u8; 16], disk: [u8; 16]) -> Vec<u8> {
+pub(super) fn hello_on(member: [u8; 16], disk: [u8; 16]) -> Vec<u8> {
     let mut m = Vec::new();
     let h = Hello { lowest: 1, role: Role::Member, member, disk, ..Hello::client("shop", 1, [5; 16]) };
     put_hello(&mut m, &h).unwrap();
@@ -154,7 +154,7 @@ fn n_machines_a_copy_follows_and_votes_before_each_host_is_known() {
     assert_eq!(t.open(NAME), 1);
     assert_eq!(t.node.copies().count(), 2, "both copies open at once");
     assert_eq!(t.step(NodeIn::LinkUp { link: 5, hello: &hello_on(PEER, [2; 16]) }), []);
-    let (peer, key) = (kernel::members::peer_id(&PEER, &[2; 16]), T::key(0));
+    let (peer, key) = (kernel::members::peer_id(&[2; 16]), T::key(0));
     // PEER leads in term 1: the copy follows it and answers its heartbeat.
     let beat = peers::append(key, (peer, 30, 1), (0, 0), 0, Kind::Heartbeat, None, &[]);
     assert_eq!(t.frame(5, &framed(&beat, 1)), []);
@@ -183,7 +183,7 @@ fn n_machines_a_copy_follows_and_votes_before_each_host_is_known() {
         assert!(verbs_on(&t, link).iter().any(|m| m.0 == frame::VOTE), "no vote asked on {link}");
     }
     let peers: Vec<u64> = machines(&mut t).iter().map(|m| m.0).collect();
-    assert_eq!(peers, [peer, kernel::members::peer_id(&OTHER, &[3; 16])]);
+    assert_eq!(peers, [peer, kernel::members::peer_id(&[3; 16])]);
     t.done();
 }
 
@@ -218,7 +218,7 @@ fn n_machines_a_check_before_each_host_is_known_names_the_hosts_heard() {
     let heard = [(5, PEER, [2; 16], "peer:2"), (6, OTHER, [3; 16], "other:3")];
     for (link, name, disk, address) in heard {
         assert_eq!(t.step(NodeIn::LinkUp { link, hello: &hello_on(name, disk) }), []);
-        want.push((kernel::members::peer_id(&name, &disk), String::from(address)));
+        want.push((kernel::members::peer_id(&disk), String::from(address)));
         want.sort();
         assert_eq!(t.send(1, core::slice::from_ref(&hint)), [a(1, 4, DONE).hints(NONE).sent()]);
         assert_eq!(check_members(&t, 1), want, "after {address}'s HELLO");
@@ -242,7 +242,7 @@ fn n_machines_health_names_a_leader_by_its_place_in_hosts() {
     let mut t = T::made(&NodeOpts { members: &SECOND, ..OPTS });
     assert_eq!(t.open(NAME), 1);
     assert_eq!(t.step(NodeIn::LinkUp { link: 5, hello: &hello_on(PEER, [2; 16]) }), []);
-    let peer = kernel::members::peer_id(&PEER, &[2; 16]);
+    let peer = kernel::members::peer_id(&[2; 16]);
     let beat = peers::append(T::key(0), (peer, 30, 1), (0, 0), 0, Kind::Heartbeat, None, &[]);
     assert_eq!(t.frame(5, &framed(&beat, 1)), []);
     assert_eq!(t.node.copy(1, 0).unwrap().leader, Some(1), "PEER is number 1");
@@ -293,7 +293,7 @@ fn n_machines_late_voters_reach_the_log_s_stored_config() {
     let mut want = vec![30];
     for (link, name, disk) in [(5, PEER, [2; 16]), (6, OTHER, [3; 16])] {
         assert_eq!(t.step(NodeIn::LinkUp { link, hello: &hello_on(name, disk) }), []);
-        want.push(kernel::members::peer_id(&name, &disk));
+        want.push(kernel::members::peer_id(&disk));
     }
     want.sort_unstable();
     for g in 0..2 {
@@ -314,7 +314,7 @@ fn n_machines_a_wiped_dir_is_given_no_vote() {
     t.member(peers::LINK + 1, PEER);
     t.step(NodeIn::LinkDown { link: peers::LINK + 1 });
     assert_eq!(t.step(NodeIn::LinkUp { link: 7, hello: &hello_on(PEER, [1; 16]) }), []);
-    let new = kernel::members::peer_id(&PEER, &[1; 16]);
+    let new = kernel::members::peer_id(&[1; 16]);
     let granted = |t: &T, link| verbs_on(t, link).iter().any(|&(v, f)| v == frame::VOTED && f & 2 == 0);
     assert_eq!(t.frame(7, &framed(&peers::vote(T::key(0), new, 30, 5, (4, 100), false), 1)), []);
     t.durable();

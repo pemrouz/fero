@@ -5,12 +5,13 @@
 //! exchange. A **member name** is two FNV-1a 64 hashes over the project and
 //! the member's address as `hosts` writes it: `kernel::name_hash`, the
 //! very function that makes a resource's id from its project and its name.
-//! A member's **peer id**, its Raft id, is made from its name and its dir's
-//! disk id (`kernel::members::peer_id`, SHAPES 2), as the dir's boot record
-//! names it, so a wiped dir comes back as a new peer (`raft-config.15`).
-//! Another member's disk id comes with its first `HELLO`, which the dir
-//! keeps (`hosts`, spec/HEAL.md 2.1). Of two members, the one
-//! whose name is lower, its 16 bytes compared in order, dials the other.
+//! A member's **peer id**, its Raft id, is made from its root's id alone
+//! (`kernel::members::peer_id`, spec/DISK.md 2.9), so a wiped root comes
+//! back as a new peer (`raft-config.15`), and a root moved to another
+//! address is still the same one. Another member's root id comes with its
+//! first `HELLO`, which the root keeps (`hosts`, spec/HEAL.md 2.1). Of two
+//! members, the one whose name is lower, its 16 bytes compared in order,
+//! dials the other.
 
 use std::net::SocketAddr;
 
@@ -89,20 +90,17 @@ impl Cluster {
     }
 
     /// The members as Node takes them (`NodeOpts.members`), for this
-    /// server on disk `disk` with the disk ids the dir keeps, `kept`, in
-    /// the members' order: each its member name and its address, and its
-    /// peer id, made from its name and its disk id, this server's `disk`;
-    /// one with no disk id kept has 0, so Node makes it at its first
-    /// `HELLO`.
+    /// server on root id `disk` with the root ids the root keeps, `kept`,
+    /// in the members' order: each its member name and its address, and
+    /// its peer id, made from its root id, this server's `disk`; one with
+    /// no root id kept has 0, so Node makes it at its first `HELLO`.
     #[must_use]
     pub fn for_node(&self, disk: &[u8; 16], kept: &[Option<[u8; 16]>]) -> Vec<wire::answer::Member<'_>> {
-        let peer = |k: usize, m: &Member| {
-            let d = if k == self.me { Some(disk) } else { kept.get(k).and_then(Option::as_ref) };
-            d.map_or(0, |d| kernel::members::peer_id(&m.name, d))
-        };
+        let root = |k: usize| if k == self.me { Some(disk) } else { kept.get(k).and_then(Option::as_ref) };
+        let peer = |k| root(k).map_or(0, kernel::members::peer_id);
         (0..)
             .zip(&self.members)
-            .map(|(k, m)| wire::answer::Member { peer: peer(k, m), id: m.name, address: &m.text })
+            .map(|(k, m)| wire::answer::Member { peer: peer(k), id: m.name, address: &m.text })
             .collect()
     }
 }
@@ -158,15 +156,18 @@ mod tests {
         let disk = [0x0d; 16];
         let m = c.for_node(&disk, &[]);
         assert_eq!(m.len(), 3);
-        let mine = kernel::members::peer_id(&c.mine().name, &disk);
+        let mine = kernel::members::peer_id(&disk);
         assert_eq!((m[2].peer, m[2].id, m[2].address), (mine, c.mine().name, HOSTS[2]));
-        // `raft-config.15`: another disk is another peer.
+        // `raft-config.15`: another disk is another peer; the same root at
+        // another address is the same peer (spec/DISK.md 2.9).
         assert_ne!(c.for_node(&[0x0e; 16], &[])[2].peer, mine);
+        let moved = Cluster::new("shop", &[HOSTS[0], HOSTS[1], "127.0.0.1:7009"], 2).unwrap();
+        assert_eq!((moved.for_node(&disk, &[])[2].peer, moved.mine().name == c.mine().name), (mine, false));
         assert!(m[..2].iter().all(|o| o.peer == 0), "another member's peer id comes with its HELLO");
         // A kept disk id gives its peer id; one kept for this server is not
         // this server's.
         let kept = c.for_node(&disk, &[None, Some([5; 16]), Some([6; 16])]);
-        assert_eq!(kept[1].peer, kernel::members::peer_id(&c.members[1].name, &[5; 16]));
+        assert_eq!(kept[1].peer, kernel::members::peer_id(&[5; 16]));
         assert_eq!((kept[0].peer, kept[2].peer), (0, mine));
         assert_eq!(c.by_name(&c.members[0].name).map(|(k, _)| k), Some(0));
         assert_eq!(c.by_name(&[7; 16]), None);
