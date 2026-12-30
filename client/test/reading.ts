@@ -19,9 +19,9 @@ export const slot = slotOfText
 export const NONE = new Uint8Array(0)
 
 /** A script with `orders` open, with no linger, and with `hold` its hold as a size. */
-export const start = async (hold?: string): Promise<{ s: Script, f: Any }> => {
+export const start = async (hold?: string, linger = 0): Promise<{ s: Script, f: Any }> => {
   const s = new Script()
-  const f = await opened(s, 'orders', { hosts: ['a', 'b', 'c'], linger: { ms: 0 }, hold } as Any)
+  const f = await opened(s, 'orders', { hosts: ['a', 'b', 'c'], linger: { ms: linger }, hold } as Any)
   return { s, f }
 }
 

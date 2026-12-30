@@ -40,10 +40,10 @@ interface State { rows: Map<string, At>, seqs: Map<number, number> }
 /** A link as the app holds it: the rows its diffs add up to, and the places it was told. */
 interface Held { key: string | null, h: Any, rows: Map<string, unknown>, at: Map<number, number>, calls: number }
 
-const run = async (seed: number, steps: number, hold?: string): Promise<void> => {
+const run = async (seed: number, steps: number, hold?: string, linger = 0): Promise<void> => {
   const draw = draws(seed)
   const one = <T>(xs: readonly T[]): T => xs[draw(xs.length)] as T
-  const { s, f } = await start(hold)
+  const { s, f } = await start(hold, linger)
   s.auto.subs = false
   s.auto.deltas = false
   const book = s.book()
@@ -255,6 +255,7 @@ const run = async (seed: number, steps: number, hold?: string): Promise<void> =>
   const keys = [...new Set(links.map((l) => l.key))]
   assert.deepEqual(live().map((x) => x.sub.key?.[0] ?? null).sort(), (keys.includes(null) ? [null, null] : keys).sort(), 'one SUB a group under a whole, else one a partition (selection.1, .4)')
   while (links.length > 0) disconnect(links[0])
+  s.tick(linger)
   s.pump()
   assert.deepEqual([live(), s.client.reads.held('orders'), s.client.waits()], [[], [], false], 'nothing is left')
 }
@@ -265,8 +266,9 @@ test('a client\'s links and reads show the log\'s rows at their place, under ran
   }
 })
 
-test('the same with a hold as a size: the rows closed selections left, taken back by new links (share.3)', async () => {
-  for (let seed = 200; seed < 300; seed++) {
-    await run(seed, 60, '1MB').catch((e: unknown) => { throw new Error(`seed ${seed}: ${e instanceof Error ? e.stack : String(e)}`) })
+test('the same with a linger, a hold as a size, or both: selections taken back inside their linger, and by the rows they left (share.2, share.3)', async () => {
+  for (let seed = 200; seed < 350; seed++) {
+    const [hold, linger] = [['1MB', 0], [undefined, 300], ['1MB', 300]][seed % 3] as [string | undefined, number]
+    await run(seed, 60, hold, linger).catch((e: unknown) => { throw new Error(`seed ${seed}: ${e instanceof Error ? e.stack : String(e)}`) })
   }
 })
