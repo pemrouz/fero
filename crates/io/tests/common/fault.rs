@@ -341,6 +341,8 @@ pub struct FaultDisk {
     calls: AtomicU64,
     /// A cut at one call by its number, every thread's calls counted.
     cut_call: Mutex<Option<(u64, When, Keep)>>,
+    /// A crash at one call by its number, every thread's calls counted.
+    crash_call: Mutex<Option<u64>>,
     /// What was flushed, shared by the processes of one machine.
     durable: Arc<Mutex<Option<Durable>>>,
     /// The machine's power cuts so far, shared by its processes, and how
@@ -408,6 +410,7 @@ impl FaultDisk {
             cut_after: Mutex::new(None),
             calls: AtomicU64::new(0),
             cut_call: Mutex::new(None),
+            crash_call: Mutex::new(None),
             durable,
             power,
             born,
@@ -517,6 +520,14 @@ impl FaultDisk {
     pub fn cut_at_call(&self, n: u64, keep: Keep) {
         self.track();
         *lock(&self.cut_call) = Some((n, When::Before, keep));
+    }
+
+    /// The process is killed just before its call number `n` (as
+    /// [`FaultDisk::calls`] counts) runs, whatever the call and its thread:
+    /// it and every later call fail, and what it wrote stays in the
+    /// system's cache.
+    pub fn crash_at_call(&self, n: u64) {
+        *lock(&self.crash_call) = Some(n);
     }
 
     /// Cuts the power just after this process's call number `n` has run.
@@ -712,6 +723,10 @@ impl FaultDisk {
                 self.crashed.store(true, Ordering::Release);
                 return Err(crashed());
             }
+        }
+        if lock(&self.crash_call).take_if(|n| *n == number).is_some() {
+            self.crashed.store(true, Ordering::Release);
+            return Err(crashed());
         }
         let cut = {
             let mut c = lock(&self.cut);

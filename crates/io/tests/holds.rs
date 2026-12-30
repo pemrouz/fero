@@ -1,0 +1,88 @@
+//! The disk form's rows (spec/DISK.md 5): the rows of
+//! `common/hrows.rs`, each a test here. They wait on the disk form's code.
+
+mod common;
+
+/// Runs row `name` of the table.
+fn row(name: &str) {
+    let (_, r) = common::hrows::HOLD_ROWS.iter().find(|(n, _)| *n == name).expect("a row of the table");
+    if let Err(e) = r() {
+        panic!("{name}: {e}");
+    }
+}
+
+#[test]
+fn a_second_server_waits_and_takes_when_the_first_dies() {
+    row("a_second_server_waits_and_takes_when_the_first_dies");
+}
+
+#[test]
+fn a_take_killed_at_each_call_loses_no_answered_write() {
+    row("a_take_killed_at_each_call_loses_no_answered_write");
+}
+
+#[test]
+fn a_take_cut_by_power_at_each_call_loses_no_answered_write() {
+    row("a_take_cut_by_power_at_each_call_loses_no_answered_write");
+}
+
+#[test]
+fn a_taker_held_up_between_list_and_make_gives_way() {
+    row("a_taker_held_up_between_list_and_make_gives_way");
+}
+
+#[test]
+fn a_table_lost_and_taken_again_by_one_server_reads_no_old_line() {
+    row("a_table_lost_and_taken_again_by_one_server_reads_no_old_line");
+}
+
+#[test]
+fn a_hung_holder_that_wakes_answers_nothing_more() {
+    row("a_hung_holder_that_wakes_answers_nothing_more");
+}
+
+#[test]
+fn data_deleted_under_a_live_server_stops_it() {
+    row("data_deleted_under_a_live_server_stops_it");
+}
+
+#[test]
+fn data_moved_aside_under_a_live_server_stops_it() {
+    row("data_moved_aside_under_a_live_server_stops_it");
+}
+
+#[test]
+fn rm_rf_data_log_first_under_two_servers_leaves_no_answer() {
+    row("rm_rf_data_log_first_under_two_servers_leaves_no_answer");
+}
+
+#[test]
+fn rm_rf_data_tables_first_under_two_servers_leaves_no_answer() {
+    row("rm_rf_data_tables_first_under_two_servers_leaves_no_answer");
+}
+
+#[test]
+fn one_table_s_folder_deleted_loses_that_table_alone() {
+    row("one_table_s_folder_deleted_loses_that_table_alone");
+}
+
+#[test]
+fn each_order_of_the_look_and_the_deletes_gives_way() {
+    row("each_order_of_the_look_and_the_deletes_gives_way");
+}
+
+#[test]
+#[ignore = "waits for saves and the delete rule (spec/DISK.md 2.7, 2.8)"]
+fn an_idle_group_beside_a_busy_one_keeps_the_log_bounded() {
+    row("an_idle_group_beside_a_busy_one_keeps_the_log_bounded");
+}
+
+#[test]
+fn a_missing_file_found_once_gives_way() {
+    row("a_missing_file_found_once_gives_way");
+}
+
+#[test]
+fn a_missing_file_found_twice_stops_the_table_broken() {
+    row("a_missing_file_found_twice_stops_the_table_broken");
+}

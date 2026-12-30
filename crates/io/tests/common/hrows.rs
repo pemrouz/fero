@@ -1,0 +1,867 @@
+//! The disk form's rows (spec/DISK.md 5, "Rows tables"): servers of this
+//! process sharing one root over `FaultDisk`, the take killed and held up
+//! at each point, `data/` deleted under them, each order of the look and
+//! of the deletes, and the root read back with no server (2.11). Every
+//! answered write must be in what the root keeps; a beaten holder answers
+//! nothing more.
+//!
+//! The runner is `tests/holds.rs`. The rows are not in `plants.rs`'s
+//! tables, since the code they test is not built yet.
+
+use std::fs;
+use std::io;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use ::io::disk::{Disk, Op, RealDisk};
+use ::io::journal;
+use ::io::kthread;
+use ::io::line::TAKE_ROOM;
+use ::io::load::{self, Load};
+use ::io::room::Room;
+use ::io::root;
+use ::io::server::{Opts, Server};
+use ::io::tape::Threads;
+
+use super::bare::{logs, tokens};
+use super::fault::{FaultDisk, Keep, Pause, Who, World};
+use super::server::{halted, leads, open, ports, Halts};
+use super::{who, who_ns2, Row, Scratch, DIALS};
+use crate::check;
+
+pub const HOLD_ROWS: &[(&str, Row)] = &[
+    ("a_second_server_waits_and_takes_when_the_first_dies", a_second_server_waits_and_takes_when_the_first_dies),
+    ("a_take_killed_at_each_call_loses_no_answered_write", a_take_killed_at_each_call_loses_no_answered_write),
+    (
+        "a_take_cut_by_power_at_each_call_loses_no_answered_write",
+        a_take_cut_by_power_at_each_call_loses_no_answered_write,
+    ),
+    ("a_taker_held_up_between_list_and_make_gives_way", a_taker_held_up_between_list_and_make_gives_way),
+    (
+        "a_table_lost_and_taken_again_by_one_server_reads_no_old_line",
+        a_table_lost_and_taken_again_by_one_server_reads_no_old_line,
+    ),
+    ("a_hung_holder_that_wakes_answers_nothing_more", a_hung_holder_that_wakes_answers_nothing_more),
+    ("data_deleted_under_a_live_server_stops_it", data_deleted_under_a_live_server_stops_it),
+    ("data_moved_aside_under_a_live_server_stops_it", data_moved_aside_under_a_live_server_stops_it),
+    (
+        "rm_rf_data_log_first_under_two_servers_leaves_no_answer",
+        rm_rf_data_log_first_under_two_servers_leaves_no_answer,
+    ),
+    (
+        "rm_rf_data_tables_first_under_two_servers_leaves_no_answer",
+        rm_rf_data_tables_first_under_two_servers_leaves_no_answer,
+    ),
+    ("one_table_s_folder_deleted_loses_that_table_alone", one_table_s_folder_deleted_loses_that_table_alone),
+    ("each_order_of_the_look_and_the_deletes_gives_way", each_order_of_the_look_and_the_deletes_gives_way),
+    ("an_idle_group_beside_a_busy_one_keeps_the_log_bounded", an_idle_group_beside_a_busy_one_keeps_the_log_bounded),
+    ("a_missing_file_found_once_gives_way", a_missing_file_found_once_gives_way),
+    ("a_missing_file_found_twice_stops_the_table_broken", a_missing_file_found_twice_stops_the_table_broken),
+];
+
+/// The table most rows use, and the other one.
+const TABLE: &str = "orders";
+const OTHER: &str = "stock";
+
+/// The stream of the first holder's writes.
+const FIRST: u64 = 0xa1;
+
+/// A hold's line, as SHAPES 6.1 gives it (DISK 3), for a hold made by hand.
+fn hold_line(word: &str) -> String {
+    format!("fero-hold 1 word={word} made=1700000000000000000\n")
+}
+
+/// A word no server start of the root has: its start has no record, so it
+/// counts as gone (DISK 2.2).
+const NOBODY: &str = "00000000000000aa";
+
+// The tree (DISK 2.1).
+
+/// Group `g`'s folder of `table`.
+fn group(root: &Path, table: &str, g: u16) -> PathBuf {
+    root.join("data").join(table).join(g.to_string())
+}
+
+/// The numbers of group `g`'s holds, lowest first.
+fn holds(root: &Path, table: &str, g: u16) -> Vec<u64> {
+    let mut out: Vec<u64> = fs::read_dir(group(root, table, g))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.strip_prefix("hold-")?.parse().ok())
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+/// Group `g`'s highest hold.
+fn top(root: &Path, table: &str, g: u16) -> Option<u64> {
+    holds(root, table, g).last().copied()
+}
+
+/// The word hold `n` of group `g` names.
+fn hold_word(root: &Path, table: &str, g: u16, n: u64) -> Result<String, String> {
+    let file = group(root, table, g).join(format!("hold-{n}"));
+    let text = fs::read_to_string(&file)
+        .map_err(|e| format!("no {}: {e} (the tree is not the disk form's)", rel(root, &file)))?;
+    let word = text.split_whitespace().find_map(|w| w.strip_prefix("word=")).map(str::to_string);
+    word.ok_or_else(|| format!("{} names no word: {text:?}", rel(root, &file)))
+}
+
+/// Whether hold `n` of group `g` was let go: its second line (DISK 3).
+fn let_go(root: &Path, table: &str, g: u16, n: u64) -> bool {
+    let text = fs::read_to_string(group(root, table, g).join(format!("hold-{n}"))).unwrap_or_default();
+    text.lines().nth(1).is_some_and(|l| l.starts_with("let-go ") && l.contains(" upto="))
+}
+
+/// The server starts' records in `data/log/`: each name that is a bare word.
+fn records(root: &Path) -> Vec<String> {
+    let mut out: Vec<String> = fs::read_dir(root.join("data").join("log"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n.len() == 16 && n.bytes().all(|b| b.is_ascii_hexdigit()))
+        .collect();
+    out.sort();
+    out
+}
+
+/// The log segments of `word`: `<word>-<chain>`.
+fn segments(root: &Path, word: &str) -> Vec<PathBuf> {
+    let log = root.join("data").join("log");
+    let mut out: Vec<PathBuf> = fs::read_dir(&log)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.strip_prefix(word)
+                .and_then(|r| r.strip_prefix('-'))
+                .is_some_and(|c| c.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .map(|e| e.path())
+        .collect();
+    out.sort();
+    out
+}
+
+/// A hold made by hand, as a taker of `word` makes it.
+fn plant_hold(root: &Path, table: &str, g: u16, n: u64, word: &str) -> Result<(), String> {
+    let file = group(root, table, g).join(format!("hold-{n}"));
+    fs::write(&file, hold_line(word)).map_err(|e| format!("{}: {e}", rel(root, &file)))
+}
+
+fn rel(root: &Path, p: &Path) -> String {
+    p.strip_prefix(root).unwrap_or(p).display().to_string()
+}
+
+/// A copy of the folder `from`, a fresh scratch.
+fn copied(from: &Path) -> Result<Scratch, String> {
+    fn walk(from: &Path, to: &Path) -> io::Result<()> {
+        fs::create_dir_all(to)?;
+        for e in fs::read_dir(from)? {
+            let e = e?;
+            let (src, dst) = (e.path(), to.join(e.file_name()));
+            if e.file_type()?.is_dir() {
+                walk(&src, &dst)?;
+            } else if e.file_type()?.is_file() {
+                fs::copy(&src, &dst)?;
+            }
+        }
+        Ok(())
+    }
+    let s = Scratch::new();
+    walk(from, s.path()).map_err(|e| format!("a copy of the root: {e}"))?;
+    Ok(s)
+}
+
+// The servers.
+
+/// A server of the root: its disk, its address, its pid and what it
+/// stopped with.
+struct Up {
+    s: Server,
+    disk: Arc<FaultDisk>,
+    host: String,
+    pid: u32,
+    halts: Halts,
+}
+
+impl Up {
+    /// Whether it answered the open numbered `n` and leads both groups.
+    fn holds(&self, n: u64) -> bool {
+        self.s.is_open(n) && leads(&self.s)
+    }
+
+    fn stopped(&self) -> Vec<String> {
+        halted(&self.halts)
+    }
+
+    /// A clean stop: whether it let its holds go.
+    fn stop(self) -> bool {
+        self.s.stop()
+    }
+
+    /// Killed: every later disk call fails, and its pid is gone.
+    fn die(self, world: &World) {
+        self.disk.kill();
+        world.kill(self.pid);
+        drop(self.s);
+    }
+}
+
+/// A server of one on the root at `root`, on `disk`, woken on `main`: what
+/// ships, with a short lease, its stops kept in its halts.
+fn start_on(
+    root: &Path,
+    disk: &Arc<FaultDisk>,
+    pid: u32,
+    dials: journal::Dials,
+    main: thread::Thread,
+) -> Result<Up, String> {
+    let host = ports(1).remove(0);
+    let halts: Halts = Arc::default();
+    let (h, l) = (Arc::clone(&halts), Arc::clone(&halts));
+    let o = Opts {
+        disk: Arc::clone(disk) as Arc<dyn Disk>,
+        lease: DIALS,
+        journal: dials,
+        threads: Threads::One,
+        wake: Some(kthread::unpark(main)),
+        on_lost: Box::new(move |r| l.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{r}"))),
+        halt: Box::new(move |x| h.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{x:?}"))),
+        ..Opts::new("shop".into(), vec![host.clone()], 0, root.to_path_buf())
+    };
+    let s = Server::start(o).map_err(|e| format!("a server start on a root another server shares is refused: {e}"))?;
+    Ok(Up { s, disk: Arc::clone(disk), host, pid, halts })
+}
+
+/// A server of the root, started and woken on this thread.
+fn start(root: &Path, disk: &Arc<FaultDisk>, pid: u32) -> Result<Up, String> {
+    start_on(root, disk, pid, journal::Dials::SHELL, thread::current())
+}
+
+/// A server of the root started on a thread of its own, its open of
+/// `TABLE` made there too, so a pause in its take holds up that thread
+/// alone.
+fn start_off(root: &Path, disk: &Arc<FaultDisk>, pid: u32) -> JoinHandle<Result<(Up, u64), String>> {
+    let (root, disk, main) = (root.to_path_buf(), Arc::clone(disk), thread::current());
+    thread::spawn(move || {
+        let u = start_on(&root, &disk, pid, journal::Dials::SHELL, main)?;
+        let n = open(&u.s, TABLE);
+        Ok((u, n))
+    })
+}
+
+fn joined(h: JoinHandle<Result<(Up, u64), String>>) -> Result<(Up, u64), String> {
+    h.join().map_err(|_| "a server's start panicked".to_string())?
+}
+
+/// The main thread of each server not stopped, at most `ms`, until `what`
+/// holds: whether it did. A turn on a server whose threads stopped
+/// panics, which counts as no turn.
+fn turn(ups: &[&Up], ms: u64, what: impl Fn() -> bool) -> bool {
+    let mut room = Room::new(TAKE_ROOM);
+    let end = Instant::now() + Duration::from_millis(ms);
+    loop {
+        for u in ups {
+            if u.stopped().is_empty() && u.s.woke() {
+                let _ = catch_unwind(AssertUnwindSafe(|| u.s.turn(&mut room)));
+            }
+        }
+        if what() {
+            return true;
+        }
+        if Instant::now() >= end {
+            return false;
+        }
+        thread::park_timeout(Duration::from_millis(5));
+    }
+}
+
+/// A server that held `TABLE`, answered `n` writes of stream `FIRST` and
+/// was killed: the root, and the writes answered.
+fn a_dead_holder(world: &Arc<World>, pid: u32, n: usize) -> Result<(Scratch, Vec<u64>), String> {
+    let root = Scratch::new();
+    let d = FaultDisk::new(who(pid), world);
+    let a = start(root.path(), &d, pid)?;
+    let na = open(&a.s, TABLE);
+    check!(turn(&[&a], 10_000, || a.holds(na)), "the first server never holds the table");
+    let w = Writer::new(&a.host, TABLE, FIRST, 0);
+    check!(turn(&[&a], 10_000, || w.count() >= n), "the first server answers {} of {n} writes", w.count());
+    let answered = w.end();
+    hold_word(root.path(), TABLE, 0, 1)?;
+    a.die(world);
+    Ok((root, answered))
+}
+
+// The writes.
+
+/// A load of one table on a thread of its own, against one server: what
+/// it was answered, as it goes.
+struct Writer {
+    stream: u64,
+    answered: Arc<Mutex<Vec<u64>>>,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Writer {
+    /// Writes of `bytes` each (0: the load's own) into group 0's half.
+    fn new(host: &str, table: &str, stream: u64, bytes: usize) -> Writer {
+        let mut o = load::Opts::new("shop", &[host.to_string()], table, stream);
+        o.window = 32;
+        o.bytes = bytes;
+        let (answered, stop) = (Arc::<Mutex<Vec<u64>>>::default(), Arc::new(AtomicBool::new(false)));
+        let (a, s) = (Arc::clone(&answered), Arc::clone(&stop));
+        let thread = thread::spawn(move || {
+            let mut l = Load::new(o);
+            let mut k = 1;
+            while !s.load(Ordering::Acquire) {
+                if l.run(k, &s, false).is_err() {
+                    thread::sleep(Duration::from_millis(20));
+                } else {
+                    k += 1;
+                }
+                *a.lock().unwrap_or_else(PoisonError::into_inner) = l.done().iter().map(|&(n, _)| n).collect();
+            }
+        });
+        Writer { stream, answered, stop, thread: Some(thread) }
+    }
+
+    fn count(&self) -> usize {
+        self.answered.lock().unwrap_or_else(PoisonError::into_inner).len()
+    }
+
+    /// Stops it: every write it was answered.
+    fn end(mut self) -> Vec<u64> {
+        self.stop.store(true, Ordering::Release);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+        self.answered.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+}
+
+impl Drop for Writer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+    }
+}
+
+/// Every answered write of each stream is in what the root keeps of
+/// `table`, read with no server on it (DISK 2.11). A write sent again
+/// may be kept twice; its id keeps it from counting twice.
+fn kept(root: &Path, table: &str, answered: &[(u64, Vec<u64>)]) -> Result<(), String> {
+    let rows = root::read(&RealDisk, root, table).map_err(|e| format!("the root does not read with no server: {e}"))?;
+    let logs = logs(&rows);
+    for (stream, done) in answered {
+        let kept = tokens(*stream, logs.values().flat_map(|(log, _)| log.values().map(|(_, b)| b.as_slice())));
+        let lost: Vec<u64> = done.iter().filter(|n| !kept.contains_key(n)).copied().collect();
+        check!(
+            lost.is_empty(),
+            "{} of {} answered writes of stream {stream:x} are not kept, the first {:?}",
+            lost.len(),
+            done.len(),
+            lost.first()
+        );
+    }
+    Ok(())
+}
+
+// The rows.
+
+/// DISK 2.10: an open of a table a live server holds waits; the second
+/// server takes it the moment the first dies, and its open goes on. The
+/// table keeps its id, and a clean stop lets the hold go.
+fn a_second_server_waits_and_takes_when_the_first_dies() -> Result<(), String> {
+    let root = Scratch::new();
+    let world = World::new();
+    let da = FaultDisk::new(who(41), &world);
+    let a = start(root.path(), &da, 41)?;
+    let na = open(&a.s, TABLE);
+    check!(turn(&[&a], 10_000, || a.holds(na)), "the first server never holds the table");
+    let w = Writer::new(&a.host, TABLE, FIRST, 0);
+    check!(turn(&[&a], 10_000, || w.count() >= 20), "the first server answers {} of 20 writes", w.count());
+    let id = a.s.opened_id(TABLE);
+    check!(top(root.path(), TABLE, 0) == Some(1), "group 0's holds are {:?}, not hold-1", holds(root.path(), TABLE, 0));
+    let b = start(root.path(), &FaultDisk::after(&da, who(42)), 42)?;
+    let nb = open(&b.s, TABLE);
+    check!(
+        !turn(&[&a, &b], 1_000, || b.s.is_open(nb)),
+        "the second server's open answered while the first holds the table"
+    );
+    let answered = w.end();
+    a.die(&world);
+    check!(turn(&[&b], 5_000, || b.holds(nb)), "the second server never takes the table once the first died");
+    for g in 0..2 {
+        check!(
+            top(root.path(), TABLE, g) == Some(2),
+            "group {g}'s highest hold is {:?}, not 2",
+            top(root.path(), TABLE, g)
+        );
+    }
+    check!(
+        b.s.opened_id(TABLE) == id,
+        "the table's id changed with its holder: {id:?}, then {:?}",
+        b.s.opened_id(TABLE)
+    );
+    let word = hold_word(root.path(), TABLE, 0, 2)?;
+    check!(b.stop(), "the second server's stop is not clean");
+    check!(let_go(root.path(), TABLE, 0, 2), "a clean stop leaves hold-2 not let go");
+    check!(!records(root.path()).contains(&word), "a clean stop leaves its record log/{word}");
+    kept(root.path(), TABLE, &[(FIRST, answered)])
+}
+
+/// DISK 5: each step of the take killed at each point. A server start
+/// and take killed at any call leaves a root the next server takes, with
+/// every answered write. The calls are counted on a copy first.
+fn a_take_killed_at_each_call_loses_no_answered_write() -> Result<(), String> {
+    each_call(false)
+}
+
+/// The same with the machine's power cut at each call, what was not
+/// flushed lost; the next server runs in the next boot.
+fn a_take_cut_by_power_at_each_call_loses_no_answered_write() -> Result<(), String> {
+    each_call(true)
+}
+
+fn each_call(power: bool) -> Result<(), String> {
+    let world = World::new();
+    let (template, answered) = a_dead_holder(&world, 41, 30)?;
+    let probe = copied(template.path())?;
+    let d = FaultDisk::new(who(42), &world);
+    let b = start(probe.path(), &d, 42)?;
+    let nb = open(&b.s, TABLE);
+    check!(turn(&[&b], 5_000, || b.holds(nb)), "a server never takes a dead holder's table");
+    let calls = d.calls();
+    b.die(&world);
+    // From the server start's first call, its record's write included.
+    for k in 0..calls {
+        let root = copied(template.path())?;
+        let w = World::new();
+        let d = FaultDisk::new(who(43), &w);
+        if power {
+            d.cut_at_call(k, Keep::Nothing);
+        } else {
+            d.crash_at_call(k);
+        }
+        if let Ok(b) = start(root.path(), &d, 43) {
+            let n = open(&b.s, TABLE);
+            let _ = turn(&[&b], 2_000, || d.down() || b.holds(n));
+            b.die(&w);
+        }
+        let before = records(root.path());
+        let c = if power {
+            let next = Who { boot: "boot-b".into(), ..who(44) };
+            start(root.path(), &FaultDisk::after(&d, next), 44)
+        } else {
+            start(root.path(), &FaultDisk::new(who(44), &w), 44)
+        }
+        .map_err(|e| format!("after call {k}: {e}"))?;
+        let n = open(&c.s, TABLE);
+        check!(
+            turn(&[&c], 5_000, || c.holds(n)),
+            "the take stopped at call {k}: the next server never holds the table"
+        );
+        let word = records(root.path()).into_iter().find(|w| !before.contains(w));
+        check!(word.is_some(), "the take stopped at call {k}: the next server wrote no record in data/log");
+        check!(c.stop(), "the take stopped at call {k}: the next server's stop is not clean");
+        for g in 0..2 {
+            let t = top(root.path(), TABLE, g).unwrap_or(0);
+            check!(
+                let_go(root.path(), TABLE, g, t),
+                "the take stopped at call {k}: group {g}'s hold-{t} is not the next server's"
+            );
+        }
+        check!(
+            word.is_some_and(|w| !records(root.path()).contains(&w)),
+            "the take stopped at call {k}: the next server's clean stop left its record"
+        );
+        kept(root.path(), TABLE, &[(FIRST, answered.clone())])
+            .map_err(|e| format!("the take stopped at call {k}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// DISK 2.3, step 1 (`names.py`): B lists `hold-1` and is held up before
+/// it makes `hold-2`. Meanwhile C takes 2 and lets it go, D takes 3, and
+/// the old holds go, lowest first. B's make of `hold-2` then works, and
+/// its second list finds `hold-3`: B gives way, and takes once D dies.
+fn a_taker_held_up_between_list_and_make_gives_way() -> Result<(), String> {
+    let world = World::new();
+    let (root, first) = a_dead_holder(&world, 41, 10)?;
+    let r = root.path();
+    let db = FaultDisk::new(who(42), &world);
+    let held = db.pause(&[Op::CreateNew], "hold-2");
+    let b = start_off(r, &db, 42);
+    check!(held.arrived(), "B never came to make hold-2");
+    let c = start(r, &FaultDisk::new(who(43), &world), 43)?;
+    let nc = open(&c.s, TABLE);
+    check!(turn(&[&c], 5_000, || c.holds(nc)), "C never takes hold-2 while B waits to make it");
+    check!(c.stop(), "C's stop is not clean");
+    let d = start(r, &FaultDisk::new(who(44), &world), 44)?;
+    let nd = open(&d.s, TABLE);
+    check!(turn(&[&d], 5_000, || d.holds(nd)), "D never takes hold-3");
+    for g in 0..2 {
+        for n in 1..=2 {
+            let _ = fs::remove_file(group(r, TABLE, g).join(format!("hold-{n}")));
+        }
+    }
+    let w = Writer::new(&d.host, TABLE, 0xd4, 0);
+    held.go();
+    let (b, nb) = joined(b)?;
+    check!(
+        !turn(&[&b, &d], 1_000, || b.s.is_open(nb)),
+        "B, its hold-2 made below D's hold-3, holds the table beside D"
+    );
+    check!(turn(&[&b, &d], 5_000, || w.count() >= 10), "D answers {} of 10 writes after B's late make", w.count());
+    check!(d.holds(nd), "D no longer holds the table");
+    let answered = w.end();
+    d.die(&world);
+    check!(turn(&[&b], 5_000, || b.holds(nb)), "B's open never goes on once D died");
+    check!(top(r, TABLE, 0) == Some(4), "B holds group 0 at {:?}, not hold-4", top(r, TABLE, 0));
+    check!(b.stop(), "B's stop is not clean");
+    kept(r, TABLE, &[(FIRST, first), (0xd4, answered)])
+}
+
+/// DISK 2.4 (`ranges.py`): a server loses its table while lines of its
+/// hold are still queued for the journal, and takes it again. Its new
+/// range begins after what is queued, so the next reader finds no old
+/// line inside it, and every answered write.
+fn a_table_lost_and_taken_again_by_one_server_reads_no_old_line() -> Result<(), String> {
+    let root = Scratch::new();
+    let r = root.path();
+    let world = World::new();
+    let d = FaultDisk::new(who(41), &world);
+    let a = start(r, &d, 41)?;
+    let na = open(&a.s, TABLE);
+    check!(turn(&[&a], 10_000, || a.holds(na)), "the server never holds the table");
+    let word = hold_word(r, TABLE, 0, 1)?;
+    let w = Writer::new(&a.host, TABLE, FIRST, 0);
+    check!(turn(&[&a], 10_000, || w.count() >= 10), "the server answers {} of 10 writes", w.count());
+    let first = d.pause(&[Op::WriteAt, Op::WriteAllAt], &format!("{word}-*"));
+    check!(turn(&[&a], 2_000, || first.try_arrived()), "the journal never came to a write");
+    // Lines queue behind the held write; a hold above the server's, of a
+    // start with no record, takes the table from it.
+    let _ = turn(&[&a], 100, || false);
+    plant_hold(r, TABLE, 0, 2, NOBODY)?;
+    let second = d.pause(&[Op::WriteAt, Op::WriteAllAt], &format!("{word}-*"));
+    first.go();
+    check!(turn(&[&a], 2_000, || !leads(&a.s)), "the server leads on under a higher hold");
+    let again = open(&a.s, TABLE);
+    let _ = turn(&[&a], 200, || false);
+    second.go();
+    check!(turn(&[&a], 5_000, || a.holds(again)), "the server never takes the table again above a gone start's hold");
+    check!(top(r, TABLE, 0) == Some(3), "group 0's highest hold is {:?}, not 3", top(r, TABLE, 0));
+    let before = w.count();
+    check!(
+        turn(&[&a], 5_000, || w.count() >= before + 10),
+        "the server answers no more writes once it took the table again"
+    );
+    let answered = w.end();
+    check!(a.stop(), "the server's stop is not clean");
+    kept(r, TABLE, &[(FIRST, answered.clone())])?;
+    let c = start(r, &FaultDisk::new(who(42), &world), 42)?;
+    let nc = open(&c.s, TABLE);
+    check!(turn(&[&c], 5_000, || c.holds(nc)), "the next server's restore of the table never ends");
+    Ok(())
+}
+
+/// DISK 2.6: A, judged by its touch, hangs past its lease with a flush
+/// held up and answers waiting; B takes the table; A wakes. Its look
+/// finds `hold-2`, so it answers none of the writes it was writing.
+fn a_hung_holder_that_wakes_answers_nothing_more() -> Result<(), String> {
+    let root = Scratch::new();
+    let r = root.path();
+    let world = World::new();
+    let da = FaultDisk::new(who_ns2(41), &world);
+    let a = start(r, &da, 41)?;
+    let na = open(&a.s, TABLE);
+    check!(turn(&[&a], 10_000, || a.holds(na)), "A never holds the table");
+    let word = hold_word(r, TABLE, 0, 1)?;
+    let w = Writer::new(&a.host, TABLE, FIRST, 0);
+    check!(turn(&[&a], 10_000, || w.count() >= 10), "A answers {} of 10 writes", w.count());
+    let flush = da.pause(&[Op::SyncData], &format!("{word}-*"));
+    check!(turn(&[&a], 2_000, || flush.try_arrived()), "A's journal never came to a flush");
+    da.quiet_touches();
+    let before = w.count();
+    let b = start(r, &FaultDisk::new(who(42), &world), 42)?;
+    let nb = open(&b.s, TABLE);
+    check!(turn(&[&a, &b], 5_000, || b.holds(nb)), "B never takes the table from A, hung past its lease");
+    flush.go();
+    let _ = turn(&[&a, &b], 1_000, || false);
+    let answered = w.end();
+    check!(answered.len() == before, "A, woken, answered {} writes after B took its table", answered.len() - before);
+    check!(!leads(&a.s), "A, beaten, leads on");
+    check!(b.stop(), "B's stop is not clean");
+    drop(a);
+    kept(r, TABLE, &[(FIRST, answered)])
+}
+
+/// DISK 2.6, gone: `data/` deleted under a live server. Its log has no
+/// name, so it stops whole and answers nothing after.
+fn data_deleted_under_a_live_server_stops_it() -> Result<(), String> {
+    gone(|r| fs::remove_dir_all(r.join("data")))
+}
+
+/// The same with `data/` moved aside: the server's files keep their
+/// names, but under another folder.
+fn data_moved_aside_under_a_live_server_stops_it() -> Result<(), String> {
+    gone(|r| fs::rename(r.join("data"), r.join("data-aside")))
+}
+
+fn gone(how: fn(&Path) -> io::Result<()>) -> Result<(), String> {
+    let root = Scratch::new();
+    let r = root.path();
+    let world = World::new();
+    let a = start(r, &FaultDisk::new(who(41), &world), 41)?;
+    let na = open(&a.s, TABLE);
+    check!(turn(&[&a], 10_000, || a.holds(na)), "the server never holds the table");
+    hold_word(r, TABLE, 0, 1)?;
+    let w = Writer::new(&a.host, TABLE, FIRST, 0);
+    check!(turn(&[&a], 10_000, || w.count() >= 10), "the server answers {} of 10 writes", w.count());
+    how(r).map_err(|e| format!("data/ under a live server: {e}"))?;
+    let late = Writer::new(&a.host, TABLE, 0x9b, 0);
+    let stopped = turn(&[&a], 3_000, || !a.stopped().is_empty());
+    let (late, _) = (late.end(), w.end());
+    check!(stopped, "the server with data/ gone runs on");
+    check!(late.is_empty(), "the server answered {} writes sent after data/ went", late.len());
+    Ok(())
+}
+
+/// DISK 2.5 (`wipe.py`): `rm -rf data/` one file at a time under two
+/// servers, the log's files first. B asks for A's table as the delete
+/// runs, so it may make the table's folder anew with a log that has no
+/// name: no server answers from a log that lost its name.
+fn rm_rf_data_log_first_under_two_servers_leaves_no_answer() -> Result<(), String> {
+    rm_rf(false)
+}
+
+/// The same with the tables' folders deleted before the log.
+fn rm_rf_data_tables_first_under_two_servers_leaves_no_answer() -> Result<(), String> {
+    rm_rf(true)
+}
+
+/// Each file and folder under `dir`, children before their folder, the
+/// names of one folder in order or reversed.
+fn walk_down(dir: &Path, reversed: bool, out: &mut Vec<PathBuf>) {
+    let mut names: Vec<PathBuf> = fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    names.sort();
+    if reversed {
+        names.reverse();
+    }
+    for p in names {
+        if p.is_dir() {
+            walk_down(&p, reversed, out);
+        }
+        out.push(p);
+    }
+}
+
+fn rm_rf(tables_first: bool) -> Result<(), String> {
+    let root = Scratch::new();
+    let r = root.path();
+    let world = World::new();
+    let da = FaultDisk::new(who(41), &world);
+    let a = start(r, &da, 41)?;
+    let na = open(&a.s, TABLE);
+    check!(turn(&[&a], 10_000, || a.holds(na)), "A never holds orders");
+    let b = start(r, &FaultDisk::after(&da, who(42)), 42)?;
+    let nb = open(&b.s, OTHER);
+    check!(turn(&[&a, &b], 10_000, || b.s.is_open(nb)), "B never holds stock beside A");
+    let (wa, wb) = (Writer::new(&a.host, TABLE, FIRST, 0), Writer::new(&b.host, OTHER, 0xb1, 0));
+    check!(turn(&[&a, &b], 10_000, || wa.count() >= 5 && wb.count() >= 5), "the two servers answer writes");
+    let _ = open(&b.s, TABLE);
+    // "log" sorts before "orders" and "stock": in order, the log goes first.
+    let mut files = Vec::new();
+    walk_down(&r.join("data"), tables_first, &mut files);
+    for f in files.iter().chain(std::iter::once(&r.join("data"))) {
+        let _ = if f.is_dir() { fs::remove_dir(f) } else { fs::remove_file(f) };
+        let _ = turn(&[&a, &b], 20, || false);
+    }
+    let _ = fs::remove_dir_all(r.join("data"));
+    let (la, lb) = (Writer::new(&a.host, TABLE, 0x9a, 0), Writer::new(&b.host, OTHER, 0x9b, 0));
+    let both = turn(&[&a, &b], 3_000, || !a.stopped().is_empty() && !b.stopped().is_empty());
+    let late = la.end().len() + lb.end().len();
+    let _ = (wa.end(), wb.end());
+    check!(both, "a server whose log lost its name runs on: A {:?}, B {:?}", a.stopped(), b.stopped());
+    check!(late == 0, "{late} writes answered after data/ was deleted");
+    Ok(())
+}
+
+/// DISK 2.6: one table's folder deleted. The log keeps its name, so only
+/// that table is lost: the server does not stop, and the other table
+/// answers on.
+fn one_table_s_folder_deleted_loses_that_table_alone() -> Result<(), String> {
+    let root = Scratch::new();
+    let r = root.path();
+    let world = World::new();
+    let a = start(r, &FaultDisk::new(who(41), &world), 41)?;
+    let (no, ns) = (open(&a.s, TABLE), open(&a.s, OTHER));
+    check!(turn(&[&a], 10_000, || a.s.is_open(no) && a.s.is_open(ns)), "the server never holds both tables");
+    hold_word(r, TABLE, 0, 1)?;
+    hold_word(r, OTHER, 0, 1)?;
+    let ws = Writer::new(&a.host, OTHER, 0x51, 0);
+    check!(turn(&[&a], 10_000, || ws.count() >= 5), "stock answers {} of 5 writes", ws.count());
+    fs::remove_dir_all(r.join("data").join(TABLE)).map_err(|e| format!("orders' folder: {e}"))?;
+    let lo = Writer::new(&a.host, TABLE, 0x52, 0);
+    let before = ws.count();
+    let on = turn(&[&a], 3_000, || ws.count() >= before + 10);
+    let _ = (lo.end(), ws.end());
+    check!(a.stopped().is_empty(), "the server stopped whole for one table's folder: {:?}", a.stopped());
+    check!(on, "stock stopped answering when orders' folder went");
+    Ok(())
+}
+
+/// DISK 2.5 (`look.py`): A holds at 1 with an answer waiting on a held
+/// flush; holds 2 and 3 are made above it, and the old ones go lowest
+/// first, as C at 3 deletes them. In each order of A's two `stat`s of its
+/// look and the two deletes, A gives way and answers nothing.
+fn each_order_of_the_look_and_the_deletes_gives_way() -> Result<(), String> {
+    // L: A's next stat runs; D: the next delete, lowest first.
+    for order in ["LLDD", "LDLD", "LDDL", "DLLD", "DLDL", "DDLL"] {
+        one_order(order).map_err(|e| format!("{order}: {e}"))?;
+    }
+    Ok(())
+}
+
+fn one_order(order: &str) -> Result<(), String> {
+    let root = Scratch::new();
+    let r = root.path();
+    let world = World::new();
+    let d = FaultDisk::new(who(41), &world);
+    let a = start(r, &d, 41)?;
+    let na = open(&a.s, TABLE);
+    check!(turn(&[&a], 10_000, || a.holds(na)), "A never holds the table");
+    let word = hold_word(r, TABLE, 0, 1)?;
+    let w = Writer::new(&a.host, TABLE, FIRST, 0);
+    check!(turn(&[&a], 10_000, || w.count() >= 5), "A answers {} of 5 writes", w.count());
+    let flush = d.pause(&[Op::SyncData], &format!("{word}-*"));
+    check!(turn(&[&a], 2_000, || flush.try_arrived()), "A's journal never came to a flush");
+    let before = w.count();
+    plant_hold(r, TABLE, 0, 2, NOBODY)?;
+    plant_hold(r, TABLE, 0, 3, NOBODY)?;
+    let mut look: Option<Pause> = Some(d.pause(&[Op::FileIdOf], "hold-*"));
+    flush.go();
+    if !look.as_ref().is_some_and(|p| turn(&[&a], 2_000, || p.try_arrived())) {
+        return Err("A's look never came to a stat of its holds".into());
+    }
+    let mut deleted = 0;
+    for step in order.chars() {
+        if step == 'D' {
+            deleted += 1;
+            let file = group(r, TABLE, 0).join(format!("hold-{deleted}"));
+            fs::remove_file(&file).map_err(|e| format!("{}: {e}", rel(r, &file)))?;
+            continue;
+        }
+        // A's stat runs: the next one waits, or A gave way after this one.
+        let Some(p) = look.take() else { continue };
+        let next = d.pause(&[Op::FileIdOf], "hold-*");
+        p.go();
+        if turn(&[&a], 1_000, || next.try_arrived()) {
+            look = Some(next);
+        }
+    }
+    drop(look);
+    let _ = turn(&[&a], 1_000, || false);
+    let after = w.end();
+    check!(after.len() == before, "A answered {} writes with holds made above its own", after.len() - before);
+    check!(!leads(&a.s), "A, beaten, leads on");
+    Ok(())
+}
+
+/// DISK 2.7 and 2.8: group 1 idle beside a busy group 0. Saves and the
+/// delete rule keep the log bounded: the idle group's `start` names no
+/// old segment for ever.
+fn an_idle_group_beside_a_busy_one_keeps_the_log_bounded() -> Result<(), String> {
+    let root = Scratch::new();
+    let r = root.path();
+    let world = World::new();
+    let tiny = journal::Dials { segment: 4 << 20, margin: (1 << 20) + 4096, cap: 1 << 20, ..journal::Dials::SHELL };
+    let a = start_on(r, &FaultDisk::new(who(41), &world), 41, tiny, thread::current())?;
+    let na = open(&a.s, TABLE);
+    check!(turn(&[&a], 10_000, || a.holds(na)), "the server never holds the table");
+    let word = hold_word(r, TABLE, 0, 1)?;
+    // Writes of 4 KiB, all in group 0's half: about 24 MiB, six segments.
+    let w = Writer::new(&a.host, TABLE, FIRST, 4096);
+    check!(turn(&[&a], 120_000, || w.count() >= 6_000), "the server answers {} of 6,000 writes", w.count());
+    let _ = w.end();
+    let kept = segments(r, &word).len();
+    check!(kept <= 3, "{kept} segments kept with group 1 idle, its start holding the oldest");
+    check!(a.stop(), "the server's stop is not clean");
+    Ok(())
+}
+
+/// DISK 2.3, a missing file found once: B, judged by its touch, hangs as
+/// it opens `start-1`; C takes the table and `start-1` goes, as C's tidy
+/// may delete it. B finds it missing, looks at its hold, finds `hold-3`
+/// above it and gives way, not `broken`.
+fn a_missing_file_found_once_gives_way() -> Result<(), String> {
+    let world = World::new();
+    let (root, first) = a_dead_holder(&world, 41, 10)?;
+    let r = root.path();
+    let db = FaultDisk::new(who_ns2(42), &world);
+    let read = db.pause(&[Op::OpenRead], "start-1-*");
+    let b = start_off(r, &db, 42);
+    check!(read.arrived(), "B never came to read start-1");
+    db.quiet_touches();
+    let c = start(r, &FaultDisk::new(who(43), &world), 43)?;
+    let nc = open(&c.s, TABLE);
+    check!(turn(&[&c], 5_000, || c.holds(nc)), "C never takes the table from B, hung past its lease");
+    for g in 0..2 {
+        for e in fs::read_dir(group(r, TABLE, g)).into_iter().flatten().flatten() {
+            if e.file_name().to_string_lossy().starts_with("start-1-") {
+                let _ = fs::remove_file(e.path());
+            }
+        }
+    }
+    let w = Writer::new(&c.host, TABLE, 0xc3, 0);
+    read.go();
+    let (b, nb) = joined(b)?;
+    check!(!turn(&[&b, &c], 1_000, || b.s.is_open(nb)), "B, its start-1 gone and hold-3 above it, holds the table");
+    check!(
+        !b.stopped().iter().any(|h| h.contains("broken")),
+        "B stopped the table broken while C holds it: {:?}",
+        b.stopped()
+    );
+    check!(turn(&[&b, &c], 5_000, || w.count() >= 10), "C answers {} of 10 writes", w.count());
+    let answered = w.end();
+    check!(c.stop(), "C's stop is not clean");
+    drop(b);
+    kept(r, TABLE, &[(FIRST, first), (0xc3, answered)])
+}
+
+/// DISK 2.3, a missing file found twice: A held the table and died, B
+/// took it and died, and A's log files, which B's `start` names, are
+/// deleted by hand. C finds one missing, looks at its hold, reads the
+/// newest `start` again, finds it still named: the table stops `broken`.
+fn a_missing_file_found_twice_stops_the_table_broken() -> Result<(), String> {
+    let world = World::new();
+    let (root, _) = a_dead_holder(&world, 41, 10)?;
+    let r = root.path();
+    let wa = hold_word(r, TABLE, 0, 1)?;
+    let b = start(r, &FaultDisk::new(who(42), &world), 42)?;
+    let nb = open(&b.s, TABLE);
+    check!(turn(&[&b], 5_000, || b.holds(nb)), "B never takes the dead holder's table");
+    let w = Writer::new(&b.host, TABLE, 0xb2, 0);
+    check!(turn(&[&b], 10_000, || w.count() >= 10), "B answers {} of 10 writes", w.count());
+    let _ = w.end();
+    b.die(&world);
+    let gone = segments(r, &wa);
+    check!(!gone.is_empty(), "A's log has no segment named {wa}-<chain>");
+    for s in &gone {
+        fs::remove_file(s).map_err(|e| format!("{}: {e}", rel(r, s)))?;
+    }
+    let c = start(r, &FaultDisk::new(who(43), &world), 43)?;
+    let nc = open(&c.s, TABLE);
+    check!(!turn(&[&c], 3_000, || c.s.is_open(nc)), "C holds a table whose start names log files that are gone");
+    let why = c.stopped();
+    check!(why.iter().any(|h| h.contains("broken")), "the table did not stop broken: {why:?}");
+    Ok(())
+}
