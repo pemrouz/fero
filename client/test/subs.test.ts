@@ -858,6 +858,23 @@ test('C6 a whole taken back beside its partitions: one with its own SUB keeps th
   assert.equal(s.client.folds.parts, 3, 'two pictures of the whole and one of K: M\'s never came')
 })
 
+test('C6 a whole taken back leaves a row that a partition shows the object it is, at the same version (share.3; data-store.5, state-rule.1)', async () => {
+  const { s, f } = await start('1MB')
+  s.put({ [K]: { n: 1, tags: ['x'] }, [J]: { n: 1 } })
+  await visited(f.data)
+  const row = keeper()
+  const k = f.data[K].connect(row.fn)
+  const tags = keeper()
+  await f.data[K].tags.connect(tags.fn).ready
+  const gave = k.value
+  await f.data.connect().ready
+  assert.equal(k.value, gave)
+  s.commit([{ type: 'update', rows: [K], path: ['n'], at: null, value: 2 }])
+  await settle()
+  assert.equal(row.got[1]!.c.diff[0].prev, gave, 'prev is the row its link gave')
+  assert.equal(tags.got.length, 1, 'a write beside a field does not call its link')
+})
+
 test('C6 a whole taken back over a partition that waits behind the floor leaves the partition its newer row (share.3; selection.4)', async () => {
   const s = new Script()
   const f: Any = await opened(s, 'orders', { hosts: ['a', 'b', 'c'], linger: { ms: 100 }, hold: '1MB' } as Any)

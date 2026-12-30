@@ -261,8 +261,14 @@ export class Reads {
     return w
   }
 
-  /** Rows kept go back into the store, as one change no link is told: none shows them yet. */
-  #putBack(rows: readonly Put[]): void { foldIn(this.#folder, pictureWrite([], rows)) }
+  /**
+   * Rows kept go back into the store, as one change no link is told: none shows them yet, but for
+   * a row a partition holds at its version, which stays the object its links gave.
+   */
+  #putBack(rows: readonly Put[]): void { foldIn(this.#folder, pictureWrite([], rows.filter((r) => this.#differs(r)))) }
+
+  /** Whether the store lacks a row, or has it at another version. */
+  #differs({ key, version }: Put): boolean { return this.#store.row(key) === undefined || this.#store.version(key) !== version }
 
   /** A whole's SUBs, one a group: none before the layout is known, which sends them (`open.4`). */
   #subscribe(w: Whole): void {
@@ -790,7 +796,7 @@ export class Reads {
     // Rows whose version differs are put (`subscribe.12`).
     const puts: Put[] = []
     for (const [k, r] of inPic) {
-      if (!ahead.has(k) && (store.row(k) === undefined || store.version(k) !== r.version)) puts.push(r)
+      if (!ahead.has(k) && this.#differs(r)) puts.push(r)
     }
     const places: (Parts | undefined)[] = []
     const entries = fold(this.#folder, pictureWrite(removes, puts), places)
