@@ -400,7 +400,7 @@ At each seed's end, in this order:
 3. It holds no kind 2 or 7, and under `one` none of 23 to 25.
 4. The digest comes right after each input it is due at, and nowhere else.
 5. The journal has one segment a life. Its rows are in order, its batches read strictly, and each names its row's group. A segment begins at most one past the last row before it.
-6. Flush marks rise and name rows that exist. A restore's pieces run with no gap to the one marked last. Every pointer names entry rows of its own group, in the journal as that life saw it. Each frame in pointer form is put back whole, and reads.
+6. Flush marks never fall, and each new one names a row that exists; the last given again says a fresh read's look was made (DISK 2.5). A restore's pieces run with no gap to the one marked last. Every pointer names entry rows of its own group, in the journal as that life saw it. Each frame in pointer form is put back whole, and reads.
 
 With `--every off` a tape records nothing, so none of the four monitors that read one runs, and the runner says so. `--again` does not go with `--every off`, nor with `--plant`.
 
