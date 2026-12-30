@@ -28,6 +28,8 @@ export interface Read {
   readonly deep: boolean
   readonly start: Start
   readonly end: End
+  /** The tick it was opened at. */
+  readonly opened: number
   /** Each group's first `SNAP` place, at the first open: slot to sequence. */
   readonly now: Map<number, Map<number, number>>
   readonly got: Got[]
@@ -43,13 +45,16 @@ export interface Read {
   readonly opens: { place: number | undefined, reader: Reading }[]
 }
 
+/** A cut of a group's log, and the world's tick it was made at. */
+export interface Cutting extends Cut { readonly tick: number }
+
 /** A client's readers, drawn at its ticks. */
 export class Readers {
   readonly reads: Read[] = []
   /** Client 0's: the tick its world cuts `orders`' log at, once, and the cuts made. */
   readonly cutAt: number
   cutOwed: boolean
-  readonly cuts: Cut[] = []
+  readonly cuts: Cutting[] = []
   readonly #draw: Draw
   readonly #client: number
   readonly #handle: () => Opened | undefined
@@ -117,7 +122,7 @@ export class Readers {
     const end: End = e < 4 ? { kind: 'none' } : e === 4 && c !== undefined ? { kind: 'cursor', text: c }
       : e === 5 && v !== undefined ? { kind: 'version', text: v } : e >= 6 ? { kind: 'time', ms: now + d.below(3000) } : { kind: 'none' }
     const window = d.chance(250) ? (['64KB', '256KB', '1MB'][d.below(3)] as string) : d.below((65536 >> d.below(17)) + 1)
-    const r: Read = { client: this.#client, row, deep: lens === 2, start, end, now: new Map(), got: [], cursor: null, state: 'open', pausedTo: 0, window, reader: null, loop: null, waiting: false, opens: [] }
+    const r: Read = { client: this.#client, row, deep: lens === 2, start, end, opened: this.#tick, now: new Map(), got: [], cursor: null, state: 'open', pausedTo: 0, window, reader: null, loop: null, waiting: false, opens: [] }
     this.reads.push(r)
     this.#go(f, r, start, end)
   }
@@ -172,7 +177,7 @@ export class Readers {
       const f = this.#handle()
       const earliest = e instanceof FeroError ? (e as unknown as { earliest?: string }).earliest : undefined
       if (r.state === 'expired' && f !== undefined && earliest !== undefined) {
-        const again: Read = { ...r, start: { kind: 'cursor', text: earliest }, now: new Map(), got: [], cursor: null, state: 'open', reader: null, loop: null, waiting: false, opens: [] }
+        const again: Read = { ...r, start: { kind: 'cursor', text: earliest }, opened: this.#tick, now: new Map(), got: [], cursor: null, state: 'open', reader: null, loop: null, waiting: false, opens: [] }
         this.reads.push(again)
         this.#go(f, again, again.start, again.end)
       }
@@ -246,130 +251,156 @@ const onLens = (r: Read, records: readonly Rec[]): OnLens[] => {
 }
 
 /** `log-exact` over the seed's readers (spec/LOG.md, "The world"): red at the first that fails. */
-export const logExact = (reads: readonly Read[], fold: Fold, cuts: readonly Cut[], paused: (r: Read) => boolean): void => {
+export const logExact = (reads: readonly Read[], fold: Fold, cuts: readonly Cutting[], paused: (r: Read) => boolean): void => {
   for (const [k, r] of reads.entries()) {
     const red = check(r, fold, cuts, paused(r))
     if (red !== null) throw new MonitorRed('log-exact', r.client, null, `reader ${k} (${r.row ?? 'root'}${r.deep ? `.${FIELD}` : ''} from ${JSON.stringify(r.start)} to ${JSON.stringify(r.end)}, window ${r.window}): ${red}`)
   }
 }
 
-const check = (r: Read, fold: Fold, cuts: readonly Cut[], paused: boolean): string | null => {
-  if (r.state !== 'open' && r.state !== 'done' && r.state !== 'expired') return `it ended ${r.state}`
+/** `check` in one group's log, its reader from the cut's places or not: red, or null. */
+const inGroup = (r: Read, log: Fold['logs'][number], slots: ReadonlySet<number>, cuts: readonly Cutting[], cut: Cutting | undefined, fromCut: boolean, paused: boolean, f: Flags): string | null => {
   const cursor: Place | null = r.cursor === null ? null : placeOfCursor(r.cursor)
   const slot = r.row === null ? null : slotOfText(r.row)
-  let expirable = false
-  let first39 = false
+  const all = log.records
+  const pastCut = (x: Rec): boolean => x.seq > (cut?.at.get(x.slot) ?? 0)
+  const lens = onLens(r, fromCut ? all.filter(pastCut) : all)
+  const now = r.now.get(log.group)
+  const atOrBelow = (place: (s: number) => number | undefined) => (x: Rec): boolean => x.seq <= (place(x.slot) ?? 0)
+  const nowSeq = (s: number): number | undefined => now?.get(s)
+  // The start: a record test, or the first batch it reads from.
+  let from: (x: Rec) => boolean
+  let first = 0
+  const s = r.start
+  const after = s.kind === 'time' ? all.find((x) => x.time > s.ms) : undefined
+  if (s.kind === 'latest' || s.kind === 'cursor') {
+    // A cursor that names no slot of the group starts it at now, as an empty cursor joins (client/DESIGN.md).
+    const c = s.kind === 'cursor' ? placeOfCursor(s.text) : null
+    const latest = c === null || !c.moved(undefined).some((sl) => groupOf(sl) === log.group)
+    if (latest && now === undefined) { if (r.got.some((g) => slots.has(g.slot))) return `entries of group ${log.group} before its first SNAP's place is known`; return null }
+    from = (x) => x.seq > ((latest ? nowSeq(x.slot) : c.get(x.slot)?.seq) ?? 0)
+  } else {
+    if (s.kind === 'version') {
+      const v = readVersionText(s.text)
+      const holds = all.find((x) => x.slot === slot && x.seq === v.seq)
+      if (holds === undefined) return `no record holds its start's version ${s.text}`
+      first = holds.batch
+    } else if (s.kind === 'time') {
+      first = after?.batch ?? Infinity
+    } else if (s.kind === 'back') {
+      if (now === undefined) return null
+      const reached = [...new Set(lens.filter((x) => x.gives && atOrBelow(nowSeq)(x.rec)).map((x) => x.rec.batch))]
+      first = reached.length >= -s.n ? reached[reached.length + s.n] as number : 0
+      if (reached.length < -s.n) f.expirable ||= cuts.some((c) => c.group === log.group)
+    }
+    const b = first
+    from = fromCut ? pastCut : (x) => x.batch >= b
+  }
+  // Below a row, from a place before now, the feed begins at the last record of the row before the start that
+  // gives the lens's whole value (LOG.md pick 6), at or below a cursor's place: where the reader starts for a cut.
+  const placed = s.kind === 'cursor' ? placeOfCursor(s.text).get(slot ?? -1)?.seq : undefined
+  const walks = r.deep && (s.kind === 'back' || s.kind === 'version' || s.kind === 'time' || (placed !== undefined && placed < (nowSeq(slot ?? -1) ?? 0)))
+  const upTo = (x: Rec): boolean => placed !== undefined ? x.seq <= placed : x.batch < first
+  const whole = walks ? all.filter((x) => x.row === r.row && x.kind === 'change' && upTo(x) && (x.path.length === 0 || (x.path.length === 1 && x.path[0] === FIELD))).at(-1) : undefined
+  // Where a start lies below the world's cut of the group: it may end `expired`.
+  for (const c of cuts.filter((x) => x.group === log.group)) {
+    // A time's first batch stamped after it, taken by the cut, lies below the cut in its slots.
+    if (s.kind === 'time' && all.some((x) => x.batch === first && x.seq <= (c.at.get(x.slot) ?? 0))) f.expirable = true
+    // At the log's first kept batch, where the cut holds a slot it reads, `flow` cannot tell (SURFACE 7.3 item 39).
+    const kept = all.find((x) => x.seq > (c.at.get(x.slot) ?? 0))?.batch
+    if (s.kind === 'time' && first === kept && [...c.at.keys()].some((cs) => slot === null || cs === slot)) f.first39 = true
+    for (const [cs, cq] of c.at) {
+      if (slot !== null && cs !== slot) continue
+      const firstHere = all.find((x) => x.slot === cs && from(x))
+      const needed = firstHere === undefined ? Infinity : firstHere.seq - 1
+      if (needed < cq || (walks && (whole?.seq ?? 0) <= cq)) f.expirable = true
+      // Opened again from a place before that reader's now: its walk for the whole value at or below the place.
+      for (const o of r.deep ? r.opens : []) {
+        const at = o.reader.parts?.[0]?.now?.find((x) => x.slot === cs)?.at.seq
+        if (o.place === undefined || at === undefined || o.place >= at) continue
+        const w = all.filter((x) => x.row === r.row && x.kind === 'change' && x.seq <= (o.place ?? 0) && (x.path.length === 0 || (x.path.length === 1 && x.path[0] === FIELD))).at(-1)
+        if ((w?.seq ?? 0) <= cq) f.expirable = true
+      }
+    }
+  }
+  // The end: the first batch it reads that is past it (`flow`'s `past_end`).
+  const e = r.end
+  const endPlace = e.kind === 'cursor' ? placeOfCursor(e.text) : null
+  const pastEnd = (batch: readonly Rec[]): boolean => {
+    if (e.kind === 'time') return (batch[0]?.time ?? 0) > e.ms
+    if (e.kind === 'version') {
+      const q = readVersionText(e.text).seq
+      const of = batch.filter((x) => x.slot === slot)
+      return of.length > 0 && of.every((x) => x.seq > q)
+    }
+    if (endPlace === null) return false
+    const covered = (sl: number): boolean => slot === null || sl === slot
+    // A place that names none of its slots ends at its first SNAP's place, as the client sends it.
+    const named = slot === null ? endPlace.size > 0 : endPlace.get(slot) !== undefined
+    const q = (sl: number): number | undefined => named ? (covered(sl) ? endPlace.get(sl)?.seq : undefined) : nowSeq(sl)
+    return batch.some((x) => { const p = q(x.slot); return p !== undefined && x.seq > p })
+  }
+  let endBatch = Infinity
+  const firstRead = all.find(from)?.batch ?? Infinity
+  if (e.kind !== 'none') {
+    const batches = new Map<number, Rec[]>()
+    for (const x of all) if (x.batch >= firstRead) batches.set(x.batch, [...batches.get(x.batch) ?? [], x])
+    for (const [b, batch] of batches) if (pastEnd(batch)) { endBatch = b; break }
+  }
+  // A reader whose cursor was never known, as one that ends before each group is placed, read a prefix of them.
+  const got = r.got.filter((g) => slots.has(g.slot))
+  const wanted = lens.filter((x) => x.gives && from(x.rec) && x.rec.batch < endBatch)
+  const want = cursor === null ? wanted.slice(0, got.length) : wanted.filter((x) => x.rec.seq <= (cursor.get(x.rec.slot)?.seq ?? 0))
+  for (let k = 0; k < Math.max(want.length, got.length); k++) {
+    const w = want[k]
+    const g = got[k]
+    if (w === undefined) return `group ${log.group}: entry ${k}, slot ${g?.slot} sequence ${g?.seq}, past what the log holds from its start to its end and its cursor (${want.length} records)`
+    if (g === undefined) return `group ${log.group}: ${got.length} entries, where the log holds ${want.length}: the first missed is slot ${w.rec.slot} sequence ${w.rec.seq} (row ${w.rec.row})`
+    if (g.slot !== w.rec.slot || g.seq !== w.rec.seq) return `group ${log.group}: entry ${k} is slot ${g.slot} sequence ${g.seq}, where the log has slot ${w.rec.slot} sequence ${w.rec.seq} (row ${w.rec.row})`
+    if (!same(g.value, w.value)) return `group ${log.group}: entry ${k} (slot ${g.slot} sequence ${g.seq}) gave ${JSON.stringify(g.value)}, the plain fold ${JSON.stringify(w.value)}`
+  }
+  // One still open has read up to the place it opened at, unless it is paused, or waits for its time's first batch.
+  if (r.state === 'open' && !paused && now !== undefined && endBatch === Infinity && (s.kind !== 'time' || firstRead !== Infinity)) {
+    for (const [ns, nq] of now) {
+      if (slot !== null && ns !== slot) continue
+      if ((cursor?.get(ns)?.seq ?? 0) < nq) return `group ${log.group}: still open at the seed's end, its cursor at slot ${ns} sequence ${cursor?.get(ns)?.seq ?? 0}, below its first SNAP's ${nq}`
+    }
+  }
+  return null
+}
+
+/** What a group's check found that the reader's end is judged by: whether it may end `expired`, and why. */
+interface Flags { expirable: boolean, first39: boolean }
+
+const check = (r: Read, fold: Fold, cuts: readonly Cutting[], paused: boolean): string | null => {
+  if (r.state !== 'open' && r.state !== 'done' && r.state !== 'expired') return `it ended ${r.state}`
+  const slot = r.row === null ? null : slotOfText(r.row)
+  const f: Flags = { expirable: false, first39: false }
   for (const log of fold.logs) {
-    const all = log.records
-    const slots = new Set(all.map((x) => x.slot))
+    const slots = new Set(log.records.map((x) => x.slot))
     if (slot !== null && !slots.has(slot)) {
       if (r.got.length > 0 && !fold.logs.some((l) => l.records.some((x) => x.slot === slot))) return `an entry of slot ${slot}, which no record holds`
       continue
     }
-    const lens = onLens(r, all)
-    const now = r.now.get(log.group)
-    const atOrBelow = (place: (s: number) => number | undefined) => (x: Rec): boolean => x.seq <= (place(x.slot) ?? 0)
-    const nowSeq = (s: number): number | undefined => now?.get(s)
-    // The start: a record test, or the first batch it reads from.
-    let from: (x: Rec) => boolean
-    let first = 0
-    const s = r.start
-    const after = s.kind === 'time' ? all.find((x) => x.time > s.ms) : undefined
-    if (s.kind === 'latest' || s.kind === 'cursor') {
-      // A cursor that names no slot of the group starts it at now, as an empty cursor joins (client/DESIGN.md).
-      const c = s.kind === 'cursor' ? placeOfCursor(s.text) : null
-      const latest = c === null || !c.moved(undefined).some((sl) => groupOf(sl) === log.group)
-      if (latest && now === undefined) { if (r.got.some((g) => slots.has(g.slot))) return `entries of group ${log.group} before its first SNAP's place is known`; continue }
-      from = (x) => x.seq > ((latest ? nowSeq(x.slot) : c.get(x.slot)?.seq) ?? 0)
-    } else {
-      if (s.kind === 'version') {
-        const v = readVersionText(s.text)
-        const holds = all.find((x) => x.slot === slot && x.seq === v.seq)
-        if (holds === undefined) return `no record holds its start's version ${s.text}`
-        first = holds.batch
-      } else if (s.kind === 'time') {
-        first = after?.batch ?? Infinity
-      } else if (s.kind === 'back') {
-        if (now === undefined) continue
-        const reached = [...new Set(lens.filter((x) => x.gives && atOrBelow(nowSeq)(x.rec)).map((x) => x.rec.batch))]
-        first = reached.length >= -s.n ? reached[reached.length + s.n] as number : 0
-        if (reached.length < -s.n) expirable ||= cuts.some((c) => c.group === log.group)
-      }
-      const b = first
-      from = (x) => x.batch >= b
+    // From `'earliest'` the reader reads all that the log keeps (LOG.md pick 6): past the cut's place in each slot where
+    // it read the log once cut, folded from there below a row, or from the log's first batch where it read it before
+    // the cut or the ring still held it (a cut takes the log's entries, not the ring's). One opened after the cut is
+    // never `expired`; one opened before it may be, as before.
+    const cut = cuts.filter((c) => c.group === log.group).at(-1)
+    const reads = r.start.kind === 'earliest' && cut !== undefined ? [false, true] : [false]
+    const late = r.start.kind === 'earliest' && cut !== undefined && r.opened > cut.tick
+    const reds: string[] = []
+    for (const fromCut of reads) {
+      const g: Flags = { expirable: false, first39: false }
+      const red = inGroup(r, log, slots, cuts, cut, fromCut, paused, g)
+      if (red !== null) { reds.push(red); continue }
+      f.expirable ||= g.expirable && !late
+      f.first39 ||= g.first39
+      break
     }
-    // Below a row, from a place before now, the feed begins at the last record of the row before the start that
-    // gives the lens's whole value (LOG.md pick 6), at or below a cursor's place: where the reader starts for a cut.
-    const placed = s.kind === 'cursor' ? placeOfCursor(s.text).get(slot ?? -1)?.seq : undefined
-    const walks = r.deep && (s.kind === 'back' || s.kind === 'version' || s.kind === 'time' || (placed !== undefined && placed < (nowSeq(slot ?? -1) ?? 0)))
-    const upTo = (x: Rec): boolean => placed !== undefined ? x.seq <= placed : x.batch < first
-    const whole = walks ? all.filter((x) => x.row === r.row && x.kind === 'change' && upTo(x) && (x.path.length === 0 || (x.path.length === 1 && x.path[0] === FIELD))).at(-1) : undefined
-    // Where a start lies below the world's cut of the group: it may end `expired`.
-    for (const c of cuts.filter((x) => x.group === log.group)) {
-      // A time's first batch stamped after it, taken by the cut, lies below the cut in its slots.
-      if (s.kind === 'time' && all.some((x) => x.batch === first && x.seq <= (c.at.get(x.slot) ?? 0))) expirable = true
-      // At the log's first kept batch, where the cut holds a slot it reads, `flow` cannot tell (SURFACE 7.3 item 39).
-      const kept = all.find((x) => x.seq > (c.at.get(x.slot) ?? 0))?.batch
-      if (s.kind === 'time' && first === kept && [...c.at.keys()].some((cs) => slot === null || cs === slot)) first39 = true
-      for (const [cs, cq] of c.at) {
-        if (slot !== null && cs !== slot) continue
-        const firstHere = all.find((x) => x.slot === cs && from(x))
-        const needed = firstHere === undefined ? Infinity : firstHere.seq - 1
-        if (needed < cq || (walks && (whole?.seq ?? 0) <= cq)) expirable = true
-        // Opened again from a place before that reader's now: its walk for the whole value at or below the place.
-        for (const o of r.deep ? r.opens : []) {
-          const at = o.reader.parts?.[0]?.now?.find((x) => x.slot === cs)?.at.seq
-          if (o.place === undefined || at === undefined || o.place >= at) continue
-          const w = all.filter((x) => x.row === r.row && x.kind === 'change' && x.seq <= (o.place ?? 0) && (x.path.length === 0 || (x.path.length === 1 && x.path[0] === FIELD))).at(-1)
-          if ((w?.seq ?? 0) <= cq) expirable = true
-        }
-      }
-    }
-    // The end: the first batch it reads that is past it (`flow`'s `past_end`).
-    const e = r.end
-    const endPlace = e.kind === 'cursor' ? placeOfCursor(e.text) : null
-    const pastEnd = (batch: readonly Rec[]): boolean => {
-      if (e.kind === 'time') return (batch[0]?.time ?? 0) > e.ms
-      if (e.kind === 'version') {
-        const q = readVersionText(e.text).seq
-        const of = batch.filter((x) => x.slot === slot)
-        return of.length > 0 && of.every((x) => x.seq > q)
-      }
-      if (endPlace === null) return false
-      const covered = (sl: number): boolean => slot === null || sl === slot
-      // A place that names none of its slots ends at its first SNAP's place, as the client sends it.
-      const named = slot === null ? endPlace.size > 0 : endPlace.get(slot) !== undefined
-      const q = (sl: number): number | undefined => named ? (covered(sl) ? endPlace.get(sl)?.seq : undefined) : nowSeq(sl)
-      return batch.some((x) => { const p = q(x.slot); return p !== undefined && x.seq > p })
-    }
-    let endBatch = Infinity
-    const firstRead = all.find(from)?.batch ?? Infinity
-    if (e.kind !== 'none') {
-      const batches = new Map<number, Rec[]>()
-      for (const x of all) if (x.batch >= firstRead) batches.set(x.batch, [...batches.get(x.batch) ?? [], x])
-      for (const [b, batch] of batches) if (pastEnd(batch)) { endBatch = b; break }
-    }
-    // A reader whose cursor was never known, as one that ends before each group is placed, read a prefix of them.
-    const got = r.got.filter((g) => slots.has(g.slot))
-    const wanted = lens.filter((x) => x.gives && from(x.rec) && x.rec.batch < endBatch)
-    const want = cursor === null ? wanted.slice(0, got.length) : wanted.filter((x) => x.rec.seq <= (cursor.get(x.rec.slot)?.seq ?? 0))
-    for (let k = 0; k < Math.max(want.length, got.length); k++) {
-      const w = want[k]
-      const g = got[k]
-      if (w === undefined) return `group ${log.group}: entry ${k}, slot ${g?.slot} sequence ${g?.seq}, past what the log holds from its start to its end and its cursor (${want.length} records)`
-      if (g === undefined) return `group ${log.group}: ${got.length} entries, where the log holds ${want.length}: the first missed is slot ${w.rec.slot} sequence ${w.rec.seq} (row ${w.rec.row})`
-      if (g.slot !== w.rec.slot || g.seq !== w.rec.seq) return `group ${log.group}: entry ${k} is slot ${g.slot} sequence ${g.seq}, where the log has slot ${w.rec.slot} sequence ${w.rec.seq} (row ${w.rec.row})`
-      if (!same(g.value, w.value)) return `group ${log.group}: entry ${k} (slot ${g.slot} sequence ${g.seq}) gave ${JSON.stringify(g.value)}, the plain fold ${JSON.stringify(w.value)}`
-    }
-    // One still open has read up to the place it opened at, unless it is paused, or waits for its time's first batch.
-    if (r.state === 'open' && !paused && now !== undefined && endBatch === Infinity && (s.kind !== 'time' || firstRead !== Infinity)) {
-      for (const [ns, nq] of now) {
-        if (slot !== null && ns !== slot) continue
-        if ((cursor?.get(ns)?.seq ?? 0) < nq) return `group ${log.group}: still open at the seed's end, its cursor at slot ${ns} sequence ${cursor?.get(ns)?.seq ?? 0}, below its first SNAP's ${nq}`
-      }
-    }
+    if (reds.length === reads.length) return reds.join('; from the cut: ')
   }
-  if (r.state === 'expired' && !expirable && first39) return 'it ended expired, where its time\'s first batch is the first the cut kept (SURFACE 7.3 item 39)'
-  if (r.state === 'expired' && !expirable) return 'it ended expired, where its start lies above every cut of the log'
+  if (r.state === 'expired' && !f.expirable && f.first39) return 'it ended expired, where its time\'s first batch is the first the cut kept (SURFACE 7.3 item 39)'
+  if (r.state === 'expired' && !f.expirable) return 'it ended expired, where its start lies above every cut of the log'
   return null
 }

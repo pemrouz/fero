@@ -209,7 +209,7 @@ export class Endpoint {
       // Client 0's readers draw the tick the world cuts `orders`' log at, once.
       if (this.readers?.cutOwed === true && tick >= this.readers.cutAt) {
         this.readers.cutOwed = false
-        this.readers.cuts.push(...this.#sim.cut('orders'))
+        this.readers.cuts.push(...this.#sim.cut('orders').map((c) => ({ ...c, tick })))
       }
       this.scripted?.tick(tick, healing)
     } finally {
