@@ -317,6 +317,9 @@ fn a_time_below_raft_entries_at_the_top_is_found() -> Result<(), String> {
     Ok(())
 }
 
+/// A start, its cursor, the end, and the sequences fed before `END`.
+type EndCase<'a> = (Start, &'a [(u16, u64)], Until<&'a [(u16, Version)]>, &'a [u64]);
+
 /// An end at a place or a version that every end slot has reached, with
 /// nothing written past it: once the reader has had every batch up to it,
 /// `END` `end` goes at once (LOG.md pick 2, `log-reader.5`), whichever way
@@ -328,8 +331,7 @@ fn an_end_no_write_passes_ends_at_once() -> Result<(), String> {
     let a = slot("u1");
     let (now, v10, at10) = (Until::Place(&[][..]), Version::new(0, 10).unwrap(), [(a, Version::new(0, 10).unwrap())]);
     let v7 = Start::Version(Version::new(0, 7).unwrap());
-    // A start, its cursor, the end, and the sequences fed before `END`.
-    let cases: [(Start, &[(u16, u64)], Until<&[(u16, Version)]>, &[u64]); 9] = [
+    let cases: [EndCase<'_>; 9] = [
         (Start::Place, &[], now, &[]),
         (Start::Place, &[], Until::Version(v10), &[]),
         (Start::Earliest, &[], now, &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
