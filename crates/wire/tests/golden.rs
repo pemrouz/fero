@@ -20,7 +20,7 @@ use golden_cases::{nested, read, Case, Form, Meaning, C, CASES, H, HO, R, RB, X}
 use golden_common::{bytes_of, golden_dir, is_link, meaning_of};
 use wire::batch::Head;
 use wire::change::Type;
-use wire::Reader;
+use wire::{Reader, Version};
 use Case::{Bad, Good};
 
 /// A case's meaning as one line of JSON, the form the first line of its
@@ -92,6 +92,11 @@ mod json {
         )
     }
 
+    /// One place of a hand-in's field 8, as a cursor's slot.
+    fn slot_at(&(slot, at): &(u16, Version)) -> String {
+        format!("{{\"slot\":{},\"at\":{}}}", num(slot), version(at))
+    }
+
     /// A hand-in's fields: its head, how the turn ended, and each change
     /// with its number in the run.
     fn hand_fields(h: &H<'_>) -> String {
@@ -105,8 +110,9 @@ mod json {
         });
         // A whole hand-in says so; any other's meaning is as before it.
         let whole = if h.whole { ",\"whole\":true" } else { "" };
+        let places = h.places.map_or_else(String::new, |p| format!(",\"places\":{}", list(p.iter().map(slot_at))));
         format!(
-            "\"resource\":{},\"group\":{},\"link\":{},\"ask\":{}{whole},\"outcome\":{outcome},\"changes\":{}",
+            "\"resource\":{},\"group\":{},\"link\":{},\"ask\":{}{whole},\"outcome\":{outcome}{places},\"changes\":{}",
             hex(&h.head.resource),
             num(h.head.group),
             num(h.head.link),

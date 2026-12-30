@@ -1,0 +1,13 @@
+= {"form":"answer","refused":"BadCursor"}
+21           # SHAPES 7.2 field 1 verb: 0x21, ANSWER (11.1)
+20           # SHAPES 7.2 field 2 flags: bit 5 places
+0d 00 00 00  # SHAPES 7.2 field 3 length: u32, 13 bytes of body
+03           # SHAPES 7.5 ANSWER field 1 ask number: 3
+00           # SHAPES 7.5 ANSWER field 2 stage: 0
+00           # SHAPES 7.5 ANSWER field 3 code: 0, done
+00           # SHAPES 7.5 ANSWER field 11 method table version: 0
+02           # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: count, 2
+09 00        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 9
+00 01        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 1
+08 00        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 8
+00 01        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 1

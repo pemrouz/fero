@@ -16,12 +16,13 @@
 //! | 12 | resource check answer | see below | flag bit 1 |
 //! | 13 | home incarnation | `varint` | code `wrong-cluster` |
 //! | 14 | grant | `varint`, 1 or more | flag bit 4 |
+//! | 15 | places | a slot list, as [`crate::cursor`]'s fields 4 to 6, at most 16 slots | flag bit 5 |
 //!
 //! The bytes say which fields follow, so a reader needs no memory of the
-//! ask. **One legal form**: bits 0, 2 and 3 only with code 0; bit 0 with
-//! bit 3 clear; bits 2 and 3 together only as bits 2 and 3 are, with code
-//! 0, an op's done answer, its version and its result; bit 1 never with
-//! `wrong-cluster` (124), since a failed check is answered with it clear.
+//! ask. **One legal form**: bits 0, 2, 3 and 5 only with code 0, and at
+//! most one of 0, 3 and 5; bits 2 and 3 together are an op's done answer,
+//! its version and its result; bit 1 never with `wrong-cluster` (124),
+//! since a failed check is answered with it clear.
 //! Flags that do not fit are refused ([`Refused::BadFlags`]).
 //!
 //! **Field 14**, the grant (V5-99; spec/SURFACE.md 5.19 pick 7): the most
@@ -34,6 +35,10 @@
 //! ([`crate::code::is_named`]), else [`Refused::BadCode`]: the code says
 //! which of fields 6 to 9 and 13 follow, so it is must-understand (SHAPES
 //! 7.5 field 3, 11.11), and a new code comes with a new protocol version.
+//!
+//! **Field 15**, the places (spec/METHODS.md pick 20): where a call's run
+//! wrote, each slot's last version there; a count of 0 for more than this
+//! names. It goes as its bytes ([`Reader::places`] walks them).
 //!
 //! **Field 12**, in order: the resource id (`id16`); the protocol version
 //! (`u8`); the home group's incarnation (`varint`); the method table, a
@@ -80,6 +85,8 @@ pub const HAS_RESULT: u8 = 1 << 2;
 pub const HAS_VERSION: u8 = 1 << 3;
 /// Flag bit 4: a grant follows (field 14).
 pub const HAS_GRANT: u8 = 1 << 4;
+/// Flag bit 5: a call's places follow (field 15).
+pub const HAS_PLACES: u8 = 1 << 5;
 
 pub use crate::code::{DONE, LAPSED, THREW, WRONG_CLUSTER};
 /// A leader hint that names no member.
@@ -200,36 +207,11 @@ pub struct CheckAnswer<'a> {
 }
 
 /// A layout's runs, read strictly, as a walk.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Layout<'a> {
     left: u64,
     r: Reader<'a>,
 }
-
-/// Two walks are equal when the same entries, as the same bytes, are left.
-impl PartialEq for Layout<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        self.left == other.left && self.r.rest() == other.r.rest()
-    }
-}
-
-impl Eq for Layout<'_> {}
-
-impl PartialEq for Groups<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        self.left == other.left && self.r.rest() == other.r.rest()
-    }
-}
-
-impl Eq for Groups<'_> {}
-
-impl PartialEq for Members<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        self.left == other.left && self.r.rest() == other.r.rest()
-    }
-}
-
-impl Eq for Members<'_> {}
 
 impl Iterator for Layout<'_> {
     type Item = Run;
@@ -245,7 +227,7 @@ impl Iterator for Layout<'_> {
 }
 
 /// The groups of a check's answer, read strictly, as a walk.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Groups<'a> {
     left: u64,
     r: Reader<'a>,
@@ -265,7 +247,7 @@ pub struct GroupRead<'a> {
 }
 
 /// A group's members, read strictly, as a walk.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Members<'a> {
     left: u64,
     r: Reader<'a>,
@@ -445,6 +427,8 @@ pub struct Answer<'a> {
     /// incarnation for the checked name, 0 when it holds no copy
     /// (spec/HEAL.md 2.15).
     pub home: Option<u64>,
+    /// Field 15, flag bit 5: a slot list's bytes ([`Reader::places`]).
+    pub places: Option<&'a [u8]>,
 }
 
 impl Answer<'_> {
@@ -464,6 +448,7 @@ impl Answer<'_> {
             methods: 0,
             check: None,
             home: None,
+            places: None,
         }
     }
 }
@@ -508,7 +493,8 @@ pub fn put_granted(out: &mut Vec<u8>, a: &Answer<'_>, grant: Option<&Grant>) -> 
         | if a.check.is_some() { HAS_CHECK } else { 0 }
         | if a.result.is_some() { HAS_RESULT } else { 0 }
         | if a.version.is_some() { HAS_VERSION } else { 0 }
-        | if grant.is_some() { HAS_GRANT } else { 0 };
+        | if grant.is_some() { HAS_GRANT } else { 0 }
+        | if a.places.is_some() { HAS_PLACES } else { 0 };
     let at = begin_message(out, ANSWER, flags);
     put_varint(out, a.ask);
     out.push(a.stage);
@@ -545,6 +531,9 @@ pub fn put_granted(out: &mut Vec<u8>, a: &Answer<'_>, grant: Option<&Grant>) -> 
         Some(&Grant { bytes: [b, c, ..], len: 2 }) => out.extend_from_slice(&[b, c]),
         Some(g) => out.extend_from_slice(&g.bytes[..ix8(g.len)]),
         None => {}
+    }
+    if let Some(places) = a.places {
+        out.extend_from_slice(places);
     }
     end_message(out, at, 0)
 }
@@ -584,9 +573,9 @@ pub fn granted<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<(Answer
     if !is_named(code) {
         return Err(Refused::BadCode);
     }
-    let done_only = SKIPPED | HAS_RESULT | HAS_VERSION;
-    if (code != DONE && flags & done_only != 0)
-        || (flags & SKIPPED != 0 && flags & HAS_VERSION != 0)
+    let one = SKIPPED | HAS_VERSION | HAS_PLACES;
+    if (code != DONE && flags & (one | HAS_RESULT) != 0)
+        || (flags & one).count_ones() > 1
         || (code == WRONG_CLUSTER && flags & HAS_CHECK != 0)
     {
         return Err(Refused::BadFlags);
@@ -604,6 +593,7 @@ pub fn granted<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<(Answer
     if grant == Some(0) {
         return Err(Refused::BadCount);
     }
+    let places = if flags & HAS_PLACES != 0 { Some(r.places()?.bytes()) } else { None };
     if !r.is_done() {
         return Err(Refused::Trailing);
     }
@@ -621,6 +611,7 @@ pub fn granted<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<(Answer
         methods,
         check,
         home,
+        places,
     };
     Ok((a, grant))
 }

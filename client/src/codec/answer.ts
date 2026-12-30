@@ -16,11 +16,12 @@
 // | 12 | resource check answer | see below | flag bit 1 |
 // | 13 | home incarnation | varint | code wrong-cluster |
 // | 14 | grant | varint, 1 or more (BadCount for 0) | flag bit 4 |
+// | 15 | places | a cursor's fields 4 to 6, 0 to 16 slots | flag bit 5 |
 //
 // The bytes say which fields follow, so a reader needs no memory of the ask. **One legal
-// form**: bits 0, 2 and 3 only with code 0; bit 0 with bit 3 clear; bits 2 and 3 together only
-// as bits 2 and 3 are, with code 0: an op's done answer, its version and the value it made; bit
-// 1 never with wrong-cluster (124), since a failed check is answered with it clear. Flags that
+// form**: bits 0, 2, 3 and 5 only with code 0; at most one of bits 0, 3 and 5; bits 2 and 3
+// together only as bits 2 and 3 are, with code 0: an op's done answer, its version and the value
+// it made; bit 1 never with wrong-cluster (124), since a failed check is answered with it clear. Flags that
 // do not fit are refused BadFlags. The code is 0 or one of the 77 refusal codes 11.7 names (0 to
 // 26, 50 to 60, 70 to 75, 90 to 93, 100 to 109, 120 to 132, 140 to 146), checked before the
 // flags, so an unnamed code is BadCode: the client never reads a refusal it cannot name.
@@ -51,7 +52,7 @@ import { readText, putText } from './text.ts'
 import { readValue, putValue } from './value.ts'
 import { type Parts, putPosition, readPosition } from './version.ts'
 import { ANSWER, checkFlags, message } from './frame.ts'
-import { checkId16, readId16 } from './cursor.ts'
+import { PLACES_MOST, type SlotAt, checkId16, putSlots, readId16, readSlots } from './cursor.ts'
 import { checkStage, readStage } from './ask.ts'
 
 /** Flag bit 0: skipped (field 5). */
@@ -64,6 +65,8 @@ const HAS_RESULT = 4
 const HAS_VERSION = 8
 /** Flag bit 4: a grant follows (field 14). */
 const HAS_GRANT = 16
+/** Flag bit 5: the places follow (field 15). */
+const HAS_PLACES = 32
 
 /** A leader hint that names no member. */
 export const NO_LEADER_HINT = 255
@@ -115,12 +118,18 @@ export interface Answer {
    * answer to a write (spec/SURFACE.md 5.19 pick 7; V5-99). A reader names it only when it rides.
    */
   grant?: number | null
+  /**
+   * Field 15: on a call's done, each slot its run wrote and the last version it gave there; none
+   * when it wrote more than it can name (spec/METHODS.md pick 20). Named only when it rides.
+   */
+  places?: readonly SlotAt[] | null
 }
 
 /** Checks the flags against the code and each other: BadFlags when they do not fit. */
 const checkAnswerFlags = (flags: number, code: number): void => {
-  if ((code !== DONE && flags & (SKIPPED | HAS_RESULT | HAS_VERSION))
-    || (flags & SKIPPED && flags & HAS_VERSION)
+  const one = flags & (SKIPPED | HAS_VERSION | HAS_PLACES)
+  if ((code !== DONE && flags & (one | HAS_RESULT))
+    || one & (one - 1)
     || (code === WRONG_CLUSTER && flags & HAS_CHECK)) {
     throw new Refused('BadFlags')
   }
@@ -186,8 +195,9 @@ const putCheckAnswer = (w: Writer, c: CheckAnswer): boolean => {
 export const putAnswer = (w: Writer, a: Answer): void => {
   if (typeof a.skipped !== 'boolean') throw new Refused('Unencodable', `skipped of ${String(a.skipped)}`)
   const grant = a.grant ?? null
+  const places = a.places ?? null
   const flags = (a.skipped ? SKIPPED : 0) | (a.check !== null ? HAS_CHECK : 0) | (a.result !== null ? HAS_RESULT : 0) | (a.version !== null ? HAS_VERSION : 0)
-    | (grant !== null ? HAS_GRANT : 0)
+    | (grant !== null ? HAS_GRANT : 0) | (places !== null ? HAS_PLACES : 0)
   message(w, ANSWER, flags, () => {
     let wide = isWide(a.ask, 'ask number')
     w.varint(wide ? 0 : a.ask)
@@ -222,6 +232,7 @@ export const putAnswer = (w: Writer, a: Answer): void => {
       if (grant === 0) throw new Refused('BadCount', 'a grant of 0')
       w.varint(wide ? 0 : grant)
     }
+    if (places !== null) putSlots(w, places, true, PLACES_MOST)
     if (wide) throw new Refused('UnsafeNumber', 'a number of 2^53 or more')
   })
 }
@@ -299,6 +310,7 @@ export const readAnswer = (flags: number, body: Uint8Array): Answer => {
   const grant = flags & HAS_GRANT ? r.varintOrBig() : null
   // A grant always admits one write (field 14).
   if (grant === 0) throw new Refused('BadCount', 'a grant of 0')
+  const places = flags & HAS_PLACES ? readSlots(r, true, PLACES_MOST) : null
   if (!r.done()) throw new Refused('Trailing')
   if (!(ask < SAFE_END && (retryAfter === null || retryAfter < SAFE_END) && methods < SAFE_END && (home === null || home < SAFE_END)
     && (grant === null || grant < SAFE_END)
@@ -307,5 +319,6 @@ export const readAnswer = (flags: number, body: Uint8Array): Answer => {
   }
   const a: Answer = { ask, stage, code, version, skipped: (flags & SKIPPED) !== 0, retryAfter, where, current, reason, result, methods, check, home }
   if (grant !== null) a.grant = grant
+  if (places !== null) a.places = places
   return a
 }

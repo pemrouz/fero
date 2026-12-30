@@ -70,6 +70,8 @@ pub enum Refused {
     EmptyFlags,
     /// A bare mark's output slot past 4,095.
     BadSlot,
+    /// A list of places past 16, or whose slots do not rise.
+    BadCursor,
     /// A kind byte's bit 6 that does not match the stream's bit 63. In a
     /// hand-in, a change with bit 6 set, and in an ask, a room write with
     /// it: neither holds a mark.
@@ -295,8 +297,10 @@ pub enum Turn {
 /// group number; all zero is group "none". `link` and `ask` name the ask it
 /// answers. `whole` is field 3's bit 7 (since slice 4's batches): the
 /// hand-in is taken whole or not at all, and field 7, its count of checks,
-/// follows field 5. Each change is its number in the run, then one write
-/// as an ask holds it.
+/// follows field 5. `places` is field 8 (bit 6, spec/METHODS.md pick 20):
+/// where the ask's own asks to other groups wrote, on an end alone; an
+/// empty list says that they wrote more than it names. Each change is its
+/// number in the run, then one write as an ask holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandIn {
     pub group: [u8; 18],
@@ -304,6 +308,7 @@ pub struct HandIn {
     pub ask: u64,
     pub whole: bool,
     pub turn: Turn,
+    pub places: Option<Vec<(u16, Position)>>,
     pub changes: Vec<(u64, AskWrite)>,
 }
 
@@ -418,6 +423,9 @@ const EPOCHS: u64 = 1 << 16;
 const SEQS: u64 = 1 << 47;
 /// SHAPES 10.2 field 3's bit 7: a hand-in taken whole.
 const WHOLE: u8 = 0x80;
+
+/// Its bit 6: field 8, the places, follows field 5.
+const PLACED: u8 = 0x40;
 
 // The kind byte (SHAPES 5.2 field 2).
 const HAS_AT: u8 = 0x20;
@@ -991,10 +999,10 @@ pub fn read_hand_in(bytes: &[u8]) -> Result<HandIn, Refused> {
     let link = r.u32()?;
     let ask = r.varint()?;
     // The outcome's low bits say which of fields 4 and 5 follow it; bit 7
-    // says the hand-in is taken whole.
+    // says the hand-in is taken whole, bit 6 that places follow.
     let byte = r.byte()?;
     let whole = byte & WHOLE != 0;
-    let turn = match byte & !WHOLE {
+    let turn = match byte & !(WHOLE | PLACED) {
         0 => Turn::Goes,
         1 => Turn::Ended(r.value()?),
         2 => {
@@ -1003,7 +1011,20 @@ pub fn read_hand_in(bytes: &[u8]) -> Result<HandIn, Refused> {
         }
         _ => return Err(Refused::BadHand),
     };
-    // Field 7, a whole hand-in's count of checks, after fields 4 and 5.
+    // Field 8: a count, then each slot and its position. A count past the
+    // bytes ends in a refusal, as the changes' does.
+    let mut places = None;
+    if byte & PLACED != 0 {
+        if !matches!(turn, Turn::Ended(_)) {
+            return Err(Refused::BadHand);
+        }
+        let mut list = Vec::new();
+        for _ in 0..r.varint()? {
+            list.push((r.u16()?, r.position()?));
+        }
+        places = Some(list);
+    }
+    // Field 7, a whole hand-in's count of checks, after fields 4, 5 and 8.
     // Slice 4's A9 draws a check's kinds; until then no check reads, so a
     // count above 0 is refused.
     if whole && r.varint()? != 0 {
@@ -1020,7 +1041,7 @@ pub fn read_hand_in(bytes: &[u8]) -> Result<HandIn, Refused> {
     if r.left() != 0 {
         return Err(Refused::Trailing);
     }
-    let hand = HandIn { group, link, ask, whole, turn, changes };
+    let hand = HandIn { group, link, ask, whole, turn, places, changes };
     match hand_in_fault(&hand) {
         Some(why) => Err(why),
         None => Ok(hand),
@@ -1032,10 +1053,22 @@ pub fn read_hand_in(bytes: &[u8]) -> Result<HandIn, Refused> {
 /// 0, which means done; only `threw` comes with changes, so after any other
 /// code there is none; the numbers in the run start at 1 and rise; a
 /// hand-in holds no mark, no room write (spec/SURFACE.md 5.9) and no touch
-/// (spec/SURFACE.md 5.13 pick 7); and group "none", all 18 bytes zero,
-/// hands down only an end, with no change, and is never taken whole.
+/// (spec/SURFACE.md 5.13 pick 7); group "none", all 18 bytes zero, hands
+/// down only an end, with no change, and is never taken whole; and only an
+/// end names places, at most 16, their slots below 4,096 and rising.
 #[must_use]
 pub fn hand_in_fault(h: &HandIn) -> Option<Refused> {
+    if let Some(places) = &h.places {
+        if !matches!(h.turn, Turn::Ended(_)) {
+            return Some(Refused::BadHand);
+        }
+        if places.iter().any(|(slot, _)| *slot >= 4096) {
+            return Some(Refused::BadSlot);
+        }
+        if places.len() > 16 || places.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+            return Some(Refused::BadCursor);
+        }
+    }
     if let Turn::Refused(code, _) = &h.turn {
         match code_name(*code) {
             // A code the page does not name, 0 among them.
@@ -1361,7 +1394,7 @@ pub fn put_hand_in(out: &mut Vec<u8>, h: &HandIn) {
     out.extend_from_slice(&h.group);
     put_u32(out, h.link);
     put_varint(out, h.ask);
-    let bit = if h.whole { WHOLE } else { 0 };
+    let bit = if h.whole { WHOLE } else { 0 } | if h.places.is_some() { PLACED } else { 0 };
     match &h.turn {
         Turn::Goes => out.push(bit),
         Turn::Ended(result) => {
@@ -1372,6 +1405,13 @@ pub fn put_hand_in(out: &mut Vec<u8>, h: &HandIn) {
             out.push(2 | bit);
             out.push(*code);
             put_value(out, reason);
+        }
+    }
+    if let Some(places) = &h.places {
+        put_varint(out, len64(places));
+        for (slot, at) in places {
+            put_u16(out, *slot);
+            put_position(out, *at);
         }
     }
     if h.whole {

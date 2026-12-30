@@ -7,8 +7,9 @@ import fs from 'node:fs'
 import { Writer } from '../../client/src/codec/num.ts'
 import { putValue } from '../../client/src/codec/value.ts'
 import { type AskWrite, encodeAskItem } from '../../client/src/codec/ask.ts'
+import { type SlotAt } from '../../client/src/codec/cursor.ts'
 import { codeName } from '../../client/src/codec/code.ts'
-import { GOLDEN, type J, parse, unhex, valueOf, writeOf } from '../../client/test/golden.ts'
+import { GOLDEN, type J, parse, partsOf, unhex, valueOf, writeOf } from '../../client/test/golden.ts'
 import { type HandOutcome, putChange, putHandIn } from '../handler/hand.ts'
 import { entries, readHand } from './hands.ts'
 import { NOTES } from './notes.ts'
@@ -19,9 +20,10 @@ const valueBytes = (j: J): Uint8Array => {
   putValue(w, valueOf(j))
   return w.copy()
 }
-const outcomeOf = (j: J): HandOutcome =>
+const placesOf = (j: J | undefined): SlotAt[] | null => j === undefined ? null : (j as J[]).map((p) => ({ slot: Number(p.slot), at: partsOf(p.at) }))
+const outcomeOf = (j: J, places: SlotAt[] | null): HandOutcome =>
   j[0] === 'goes' ? { kind: 'goes' }
-    : j[0] === 'ended' ? { kind: 'ended', value: valueBytes(j[1]) }
+    : j[0] === 'ended' ? { kind: 'ended', value: valueBytes(j[1]), places }
     : { kind: 'refused', code: Number(j[1]), reason: valueBytes(j[2]) }
 
 const files = fs.readdirSync(GOLDEN).filter((f) => f.startsWith('hand-') && f.endsWith('.txt')).sort()
@@ -33,7 +35,7 @@ test('each legal golden hand-in file: its meaning writes its bytes, and its byte
     assert.equal(m.form, 'hand-in', f)
     const w = new Writer(64)
     const head = { resource: unhex(m.resource), group: Number(m.group), link: Number(m.link), ask: Number(m.ask) }
-    putHandIn(w, head, outcomeOf(m.outcome), m.changes.length, m.whole === true)
+    putHandIn(w, head, outcomeOf(m.outcome, placesOf(m.places)), m.changes.length, m.whole === true)
     for (const c of m.changes as J[]) {
       putChange(w, Number(c.number), encodeAskItem({ kind: 'write', write: writeOf(c) }).bytes)
     }
@@ -44,8 +46,10 @@ test('each legal golden hand-in file: its meaning writes its bytes, and its byte
     assert.deepEqual(back.changes.map((c) => [c.write.ttl, c.write.op]), (m.changes as J[]).map((c) => [writeOf(c).ttl, writeOf(c).op]), `${f}: the ttls and ops read`)
     assert.equal(back.outcome.kind, m.outcome[0] === 'refused' ? 'refused' : m.outcome[0], `${f}: the outcome read`)
     assert.equal(back.whole, m.whole === true, `${f}: taken whole or not`)
+    assert.deepEqual(back.places, placesOf(m.places), `${f}: the places read`)
   }
   assert.ok(files.includes('hand-whole-goes.txt'), 'a hand-in taken whole is among them')
+  for (const f of ['ends', 'none-ends', 'whole-ends']) assert.ok(files.includes(`hand-${f}-placed.txt`), f)
   assert.ok(files.includes('hand-ttl-op.txt'), 'a write with a ttl and one with an op are among them')
 })
 
@@ -57,8 +61,9 @@ test('the reader refuses every hand-in wire refuses: each bad golden file', () =
     assert.equal(typeof meaning.refused, 'string', f)
     assert.throws(() => readHand(bytes), Error, f)
   }
-  // Taken whole with a check, on group "none", and bit 6 (spec/SURFACE.md 5.8 pick 7); a touch and a room write.
-  for (const f of ['whole-check', 'whole-none', 'bit-6', 'touch', 'room']) assert.ok(bad.includes(`bad-hand-${f}.txt`), f)
+  // Taken whole with a check and on group "none" (spec/SURFACE.md 5.8 pick 7); bit 6 with no end, and
+  // places on a refusal or past 16 (spec/METHODS.md pick 20); a touch and a room write.
+  for (const f of ['whole-check', 'whole-none', 'bit-6', 'refused-placed', 'placed-17', 'touch', 'room']) assert.ok(bad.includes(`bad-hand-${f}.txt`), f)
 })
 
 /** A hand-in on group 1 that ends as `outcome`, with these writes, numbered from 1. */

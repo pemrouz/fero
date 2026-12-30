@@ -11,7 +11,8 @@
 //
 // Fields 4 to 6 alone, the slots, also stand inside messages: a SUB's cursor and an END's
 // earliest place, a SNAP's place and a DELTA's slots touched (7.6). They are read with
-// `readSlots`, the whole cursor with `readCursor`.
+// `readSlots`, the whole cursor with `readCursor`. The places of a call's run (7.5 field 15,
+// 10.2 field 8) are the same three, at most 16 of them.
 //
 // **One legal form.** A count of at most 4,096; slots strictly rising, so none twice, each
 // below 4,096 (BadSlot); each position within 3.1's bound (EpochTooBig, SeqTooBig). A count of
@@ -29,6 +30,9 @@ import { type Parts, putPosition, readPosition } from './version.ts'
 
 /** The one cursor layout slice 1 reads and writes (field 1). */
 export const FORMAT = 1
+
+/** The most places one answer names (SHAPES 7.5 field 15). */
+export const PLACES_MOST = 16
 
 /** One slot and its position: an entry of fields 5 and 6. */
 export interface SlotAt { slot: number, at: Parts }
@@ -50,14 +54,15 @@ export const isZeroId = (id: Uint8Array): boolean => id.every((b) => b === 0)
 
 /**
  * Puts fields 4 to 6: the count, then each slot and its position, in the one legal form;
- * `allowEmpty` says whether a count of 0 is. A refusal leaves the writer as it was.
+ * `allowEmpty` says whether a count of 0 is, `most` the highest. A refusal leaves the writer as
+ * it was.
  */
-export const putSlots = (w: Writer, slots: readonly SlotAt[], allowEmpty: boolean): void => {
+export const putSlots = (w: Writer, slots: readonly SlotAt[], allowEmpty: boolean, most = SLOTS): void => {
   const start = w.n
   try {
     checkList(slots, 'slots')
     const count = slots.length
-    if (count > SLOTS || (count === 0 && !allowEmpty)) throw new Refused('BadCursor')
+    if (count > most || (count === 0 && !allowEmpty)) throw new Refused('BadCursor')
     w.varint(count)
     let last = -1
     for (const { slot, at } of slots) {
@@ -75,16 +80,16 @@ export const putSlots = (w: Writer, slots: readonly SlotAt[], allowEmpty: boolea
 }
 
 /**
- * Fields 4 to 6, read strictly: BadCursor for a count past 4,096, a count of 0 where
+ * Fields 4 to 6, read strictly: BadCursor for a count past `most`, a count of 0 where
  * `allowEmpty` is false, or slots that do not strictly rise; BadSlot for a slot of 4,096 or
  * more; and as a varint, a u16 and a position read. A refused read leaves the reader where it
  * was.
  */
-export const readSlots = (r: Reader, allowEmpty: boolean): SlotAt[] => {
+export const readSlots = (r: Reader, allowEmpty: boolean, most = SLOTS): SlotAt[] => {
   const at = r.at
   try {
     const count = r.varintOrBig()
-    if (count > SLOTS || (count === 0 && !allowEmpty)) throw new Refused('BadCursor')
+    if (count > most || (count === 0 && !allowEmpty)) throw new Refused('BadCursor')
     const slots: SlotAt[] = []
     let last = -1
     for (let i = 0; i < count; i++) {

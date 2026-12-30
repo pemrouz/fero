@@ -418,16 +418,23 @@ enum Meaning {
 /// then the group number as a `u16`, least significant byte first. A
 /// hand-in taken whole (field 3's bit 7, since slice 4's batches) has a
 /// `whole` field after `ask`, always `true`, as `wire`'s golden test writes
-/// it; any other has none. A change there has no `mark` field: a hand-in
-/// holds no mark.
+/// it; any other has none. So has one whose end names places (field 3's
+/// bit 6, spec/METHODS.md pick 20) a `places` field after `outcome`. A
+/// change there has no `mark` field: a hand-in holds no mark.
 fn hand_in(j: &J) -> HandIn {
     let J::Obj(top) = j else { panic!("an object wanted: {j:?}") };
-    let whole = top.iter().any(|(k, _)| k == "whole");
-    let mut f = if whole {
-        fields(j, &["form", "resource", "group", "link", "ask", "whole", "outcome", "changes"])
-    } else {
-        fields(j, &["form", "resource", "group", "link", "ask", "outcome", "changes"])
-    };
+    let has = |name: &str| top.iter().any(|(k, _)| k == name);
+    let (whole, placed) = (has("whole"), has("places"));
+    let mut names = vec!["form", "resource", "group", "link", "ask", "whole", "outcome", "places", "changes"];
+    names.retain(|n| (*n != "whole" || whole) && (*n != "places" || placed));
+    let mut f = fields(j, &names);
+    let places = placed.then(|| {
+        let at = |p: &J| {
+            let p = fields(p, &["slot", "at"]);
+            (u16::try_from(num(p[0])).unwrap(), position(p[1]))
+        };
+        arr(f.remove(names.len() - 2)).iter().map(at).collect()
+    });
     if whole {
         let said = f.remove(5);
         assert!(matches!(said, J::Bool(true)), "a hand-in's `whole` is true: {said:?}");
@@ -449,7 +456,7 @@ fn hand_in(j: &J) -> HandIn {
         })
         .collect();
     let (link, ask) = (u32::try_from(num(f[3])).unwrap(), num(f[4]));
-    HandIn { group: group.try_into().unwrap(), link, ask, whole, turn, changes }
+    HandIn { group: group.try_into().unwrap(), link, ask, whole, turn, places, changes }
 }
 
 /// A case's meaning from its JSON: the form, then the form's fields.
@@ -999,6 +1006,13 @@ fn a_hand_in_bent_past_one_law_is_refused_by_name() {
         let h = hand_in(&j);
         assert_eq!(hand_in_fault(&h), None, "{name}: a good file breaks a law");
         files += 1;
+        // Places with the handler going on, and with a refusal.
+        if h.places.is_some() {
+            for turn in [Turn::Goes, Turn::Refused(56, Value::Null)] {
+                refused(&HandIn { turn, ..h.clone() }, Refused::BadHand, &name);
+            }
+        }
+        let h = HandIn { places: None, ..h };
         // A refusal with code 0.
         refused(&HandIn { turn: Turn::Refused(0, Value::Null), ..h.clone() }, Refused::BadHand, &name);
         bent += 1;

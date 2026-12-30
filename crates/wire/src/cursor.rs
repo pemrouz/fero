@@ -34,6 +34,9 @@ use crate::Refused;
 /// The one cursor layout slice 1 reads and writes (field 1).
 pub const FORMAT: u8 = 1;
 
+/// The most slots a call's answer names of those its run wrote.
+pub const PLACES_MOST: u64 = 16;
+
 /// Whether a run of slots may hold none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Empty {
@@ -179,6 +182,14 @@ impl<'a> Reader<'a> {
         let bytes = r.since(*self);
         *self = r;
         Ok(Slots { left: count, r: entries, bytes })
+    }
+
+    /// A run's places (SHAPES 7.5 field 15; 10.2 field 8): a slot list.
+    ///
+    /// # Errors
+    /// [`Refused::BadCursor`] past [`PLACES_MOST`]; as [`Reader::slots`].
+    pub fn places(&mut self) -> Result<Slots<'a>, Refused> {
+        self.slots(Empty::Allowed).and_then(|s| if s.left > PLACES_MOST { Err(Refused::BadCursor) } else { Ok(s) })
     }
 
     /// A whole cursor (SHAPES 3.3): format 1, the resource id, the

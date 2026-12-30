@@ -742,13 +742,23 @@ pub const CASES: &[(&str, Case)] = &[
             head: HAND,
             whole: false,
             outcome: HO::Goes,
+            places: None,
             changes: &[(1, U1_NAME, Guard::None, PLAIN)],
         })),
     ),
-    ("hand-goes-empty", Good(Meaning::Hand(H { head: HAND, whole: false, outcome: HO::Goes, changes: &[] }))),
+    (
+        "hand-goes-empty",
+        Good(Meaning::Hand(H { head: HAND, whole: false, outcome: HO::Goes, places: None, changes: &[] })),
+    ),
     (
         "hand-ends-empty",
-        Good(Meaning::Hand(H { head: HAND, whole: false, outcome: HO::Ended(V::Undefined), changes: &[] })),
+        Good(Meaning::Hand(H {
+            head: HAND,
+            whole: false,
+            outcome: HO::Ended(V::Undefined),
+            places: None,
+            changes: &[],
+        })),
     ),
     (
         "hand-ends-two",
@@ -756,6 +766,7 @@ pub const CASES: &[(&str, Case)] = &[
             head: HAND,
             whole: false,
             outcome: HO::Ended(V::Int(7)),
+            places: None,
             changes: &[
                 (
                     1,
@@ -784,6 +795,7 @@ pub const CASES: &[(&str, Case)] = &[
             head: HAND,
             whole: false,
             outcome: HO::Goes,
+            places: None,
             changes: &[
                 (2, U1_NULL, Guard::None, PLAIN),
                 (
@@ -801,6 +813,7 @@ pub const CASES: &[(&str, Case)] = &[
             head: HAND,
             whole: false,
             outcome: HO::Goes,
+            places: None,
             changes: &[(1, U1_NAME, Guard::Version(version(1, 300)), PLAIN)],
         })),
     ),
@@ -810,6 +823,7 @@ pub const CASES: &[(&str, Case)] = &[
             head: HAND,
             whole: false,
             outcome: HO::Goes,
+            places: None,
             changes: &[(
                 1,
                 C { ty: Type::Update, rows: &[U1], path: &[Step::Text("a")], at: None, value: Some(V::Int(2)) },
@@ -824,6 +838,7 @@ pub const CASES: &[(&str, Case)] = &[
             head: HAND,
             whole: false,
             outcome: HO::Goes,
+            places: None,
             changes: &[(
                 1,
                 C {
@@ -847,12 +862,19 @@ pub const CASES: &[(&str, Case)] = &[
                 "abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\
                  abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij",
             )),
+            places: None,
             changes: &[],
         })),
     ),
     (
         "hand-refused",
-        Good(Meaning::Hand(H { head: HAND, whole: false, outcome: HO::Refused(52, V::Text("no")), changes: &[] })),
+        Good(Meaning::Hand(H {
+            head: HAND,
+            whole: false,
+            outcome: HO::Refused(52, V::Text("no")),
+            places: None,
+            changes: &[],
+        })),
     ),
     (
         "hand-threw",
@@ -860,6 +882,7 @@ pub const CASES: &[(&str, Case)] = &[
             head: HAND,
             whole: false,
             outcome: HO::Refused(56, V::Text("boom")),
+            places: None,
             changes: &[(4, U1_NULL, Guard::None, PLAIN)],
         })),
     ),
@@ -869,6 +892,7 @@ pub const CASES: &[(&str, Case)] = &[
             head: hand::Head { resource: RESOURCE_1_TO_16, group: 300, link: 0x0102_0304, ask: 300 },
             whole: false,
             outcome: HO::Ended(V::Int(-1)),
+            places: None,
             changes: &[(
                 1 << 32,
                 C { ty: Type::Remove, rows: &[Step::Number(300)], path: &[], at: None, value: None },
@@ -883,12 +907,19 @@ pub const CASES: &[(&str, Case)] = &[
             head: hand::Head { resource: RESOURCE_1_TO_16, group: 0, link: 7, ask: 3 },
             whole: false,
             outcome: HO::Goes,
+            places: None,
             changes: &[(1, U1_NULL, Guard::None, PLAIN)],
         })),
     ),
     (
         "hand-none-ended",
-        Good(Meaning::Hand(H { head: HAND_NONE, whole: false, outcome: HO::Ended(V::Text("ok")), changes: &[] })),
+        Good(Meaning::Hand(H {
+            head: HAND_NONE,
+            whole: false,
+            outcome: HO::Ended(V::Text("ok")),
+            places: None,
+            changes: &[],
+        })),
     ),
     (
         "hand-none-refused",
@@ -896,6 +927,7 @@ pub const CASES: &[(&str, Case)] = &[
             head: HAND_NONE,
             whole: false,
             outcome: HO::Refused(56, V::Text("boom")),
+            places: None,
             changes: &[],
         })),
     ),
@@ -908,6 +940,7 @@ pub const CASES: &[(&str, Case)] = &[
             head: HAND,
             whole: true,
             outcome: HO::Goes,
+            places: None,
             changes: &[(1, U1_NAME, Guard::None, PLAIN), (2, U1_NULL, Guard::Absent, PLAIN)],
         })),
     ),
@@ -918,6 +951,7 @@ pub const CASES: &[(&str, Case)] = &[
             head: HAND,
             whole: false,
             outcome: HO::Goes,
+            places: None,
             changes: &[
                 (1, u1_set(&[], V::Int(7)), Guard::None, with_ttl(1000)),
                 (2, u1_set(N, V::Int(1)), Guard::None, with_op(Op::Add, 0)),
@@ -925,6 +959,40 @@ pub const CASES: &[(&str, Case)] = &[
             ],
         })),
     ),
+    // Where the run's own asks wrote (spec/METHODS.md pick 20): field 3's
+    // bit 6 and field 8, before a whole hand-in's checks.
+    (
+        "hand-ends-placed",
+        Good(Meaning::Hand(H {
+            head: HAND,
+            whole: false,
+            outcome: HO::Ended(V::Undefined),
+            places: Some(&[(9, version(0, 77)), (4095, version(3, 300))]),
+            changes: &[(1, U1_NULL, Guard::None, PLAIN)],
+        })),
+    ),
+    (
+        "hand-none-ends-placed",
+        Good(Meaning::Hand(H {
+            head: HAND_NONE,
+            whole: false,
+            outcome: HO::Ended(V::Undefined),
+            places: Some(&[(9, version(0, 77))]),
+            changes: &[],
+        })),
+    ),
+    (
+        "hand-whole-ends-placed",
+        Good(Meaning::Hand(H {
+            head: HAND,
+            whole: true,
+            outcome: HO::Ended(V::Undefined),
+            places: Some(&[]),
+            changes: &[(1, U1_NULL, Guard::None, PLAIN)],
+        })),
+    ),
+    ("bad-hand-refused-placed", Bad(Form::Hand, Refused::BadHand)),
+    ("bad-hand-placed-17", Bad(Form::Hand, Refused::BadCursor)),
     ("bad-hand-whole-check", Bad(Form::Hand, Refused::BadHand)),
     ("bad-hand-whole-none", Bad(Form::Hand, Refused::BadHand)),
     ("bad-hand-bit-6", Bad(Form::Hand, Refused::BadHand)),

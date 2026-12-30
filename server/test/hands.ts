@@ -3,6 +3,7 @@
 // one.
 import { NOTES, type Note, readNotes } from './notes.ts'
 import { Reader } from '../../client/src/codec/num.ts'
+import { PLACES_MOST, type SlotAt, readSlots } from '../../client/src/codec/cursor.ts'
 import { type Ask, type AskWrite, readAsk, readAskWrite } from '../../client/src/codec/ask.ts'
 import { readValue } from '../../client/src/codec/value.ts'
 import { THREW, codeName } from '../../client/src/codec/code.ts'
@@ -19,6 +20,8 @@ export interface Hand {
   outcome: { kind: 'goes' } | { kind: 'ended', value: unknown } | { kind: 'refused', code: number, reason: unknown }
   /** Field 3's bit 7: its changes taken whole, all or none (spec/SURFACE.md 5.8 pick 7). */
   whole: boolean
+  /** Field 8: where the run wrote by asks of its own, null with bit 6 clear. */
+  places: SlotAt[] | null
   changes: { number: number, write: AskWrite }[]
 }
 
@@ -37,12 +40,16 @@ export const readHand = (b: Uint8Array): Hand => {
   const whole = (byte & 0x80) !== 0
   const none = group === 0 && resource.every((x) => x === 0)
   if (whole && none) throw new Error('a hand-in taken whole on group "none"')
-  const o = byte & 0x7f
+  // Bit 6: the places follow an end's value, and only an end's (field 8).
+  const placed = (byte & 0x40) !== 0
+  const o = byte & 0x3f
+  if (placed && o !== 1) throw new Error(`places with outcome ${o}`)
   const outcome: Hand['outcome'] = o === 0 ? { kind: 'goes' }
     : o === 1 ? { kind: 'ended', value: readValue(r) }
     : o === 2 ? { kind: 'refused', code: r.u8(), reason: readValue(r) }
     : (() => { throw new Error(`a hand-in of outcome ${o}`) })()
   if (outcome.kind === 'refused' && codeName(outcome.code) === null) throw new Error(`a hand-in refused with code ${outcome.code}, which SHAPES 11.7 does not name`)
+  const places = placed ? readSlots(r, true, PLACES_MOST) : null
   if (none && outcome.kind === 'goes') throw new Error('group "none" with outcome 0')
   // Field 7: a whole hand-in's checks, 0 while no kind of them is drawn.
   if (whole && r.varint() !== 0) throw new Error('a whole hand-in with a check')
@@ -65,7 +72,7 @@ export const readHand = (b: Uint8Array): Hand => {
     changes.push({ number, write })
   }
   if (!r.done()) throw new Error('bytes after a hand-in\'s last change')
-  return { resource, group, link, ask, outcome, whole, changes }
+  return { resource, group, link, ask, outcome, whole, places, changes }
 }
 
 /** A call 1's entries, read strictly as Node reads them: each a local link, then a whole message, a hand-in or, last, the notes. */

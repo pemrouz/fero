@@ -233,8 +233,16 @@ const CASES: &[&str] = &[
     "bad-msg-answer-leader",
     "msg-answer-granted",
     "msg-answer-conflict-grant-1",
+    "msg-answer-places",
+    "msg-answer-places-more",
+    "msg-answer-places-16",
     "bad-msg-answer-grant-0",
     "bad-msg-answer-grant-short",
+    "bad-msg-answer-places-17",
+    "bad-msg-answer-places-falls",
+    "bad-msg-answer-places-refusal",
+    "bad-msg-answer-places-version",
+    "bad-msg-answer-places-skipped",
     "msg-credit-window",
     "msg-credit-free",
     "msg-credit-sub",
@@ -602,10 +610,11 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
         }
         frame::ANSWER => {
             let (a, grant) = answer::granted(m.flags, m.body, &mut keys)?;
-            // A grant prints only when given, so a file of before reads as
-            // it did.
+            // A grant and places print only when given, so a file of
+            // before reads as it did.
+            let places = a.places.map(|p| slots(Reader::new(p).places().unwrap()));
             format!(
-                "{{\"form\":\"answer\",\"ask\":{},\"stage\":{},\"code\":{},\"version\":{},\"skipped\":{},\"retry_after\":{},\"where\":{},\"current\":{},\"reason\":{},\"result\":{},\"methods\":{},\"check\":{},\"home\":{}{}}}",
+                "{{\"form\":\"answer\",\"ask\":{},\"stage\":{},\"code\":{},\"version\":{},\"skipped\":{},\"retry_after\":{},\"where\":{},\"current\":{},\"reason\":{},\"result\":{},\"methods\":{},\"check\":{},\"home\":{}{}{}}}",
                 num(a.ask),
                 num(a.stage),
                 num(a.code),
@@ -620,6 +629,7 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
                 opt(a.check, |c| check_answer(&c)),
                 opt(a.home, num),
                 grant.map_or_else(String::new, |g| format!(",\"grant\":{}", num(g))),
+                places.map_or_else(String::new, |p| format!(",\"places\":{p}")),
             )
         }
         frame::CREDIT => {

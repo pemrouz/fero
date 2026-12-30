@@ -177,7 +177,7 @@ fn the_walk_names_each_verb_s_flags() {
             VOTE | VOTED => Ok(0b11),
             SNAP => Ok(0b1111),
             ASK => Ok(1),
-            ANSWER => Ok(0b1_1111),
+            ANSWER => Ok(0b11_1111),
             // Bits 0, 3 and 4; and 0, 1, 3, 4 and 5 (SHAPES 7.4).
             APPEND => Ok(0x19),
             APPENDED => Ok(0x3b),

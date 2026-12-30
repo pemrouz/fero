@@ -13,7 +13,7 @@ mod draw;
 use draw::Rng;
 use wire::ask::{put_ask_mark, put_ask_marked_write, put_ask_write, put_guard, Guard, Write, MORE_OP, MORE_TTL};
 use wire::change::{put_change, Step, Type};
-use wire::hand::{self, put_hand_in, put_number, put_whole_hand_in, HandIn, HandWrite, Head, Outcome};
+use wire::hand::{self, put_hand_in_as, put_number, HandIn, HandWrite, Head, Outcome};
 use wire::num::put_varint;
 use wire::op::put_op;
 use wire::record::{put_change_record, Body, Numbers, HAS_AT, HAS_MARK, HAS_MORE};
@@ -75,11 +75,7 @@ fn lay_write(out: &mut Vec<u8>, w: &Write<'_>) {
 /// The bytes a read hand-in gives back, laid out again from its parts.
 fn again(h: &HandIn<'_>) -> Vec<u8> {
     let mut out = Vec::new();
-    if h.whole() {
-        put_whole_hand_in(&mut out, &h.head(), h.outcome(), h.count());
-    } else {
-        put_hand_in(&mut out, &h.head(), h.outcome(), h.count());
-    }
+    put_hand_in_as(&mut out, &h.head(), h.outcome(), h.places().map(|p| p.bytes()), h.whole(), h.count());
     for HandWrite { number, write } in h.writes() {
         put_number(&mut out, number);
         lay_write(&mut out, &write);
@@ -102,11 +98,7 @@ fn lay(head: &Head, outcome: Outcome<'_>, changes: &[(u64, Vec<u8>)]) -> Vec<u8>
 fn lay_as(whole: bool, head: &Head, outcome: Outcome<'_>, changes: &[(u64, Vec<u8>)]) -> Vec<u8> {
     let mut out = Vec::new();
     let count = u64::try_from(changes.len()).unwrap();
-    if whole {
-        put_whole_hand_in(&mut out, head, outcome, count);
-    } else {
-        put_hand_in(&mut out, head, outcome, count);
-    }
+    put_hand_in_as(&mut out, head, outcome, None, whole, count);
     for (number, write) in changes {
         put_number(&mut out, *number);
         out.extend_from_slice(write);

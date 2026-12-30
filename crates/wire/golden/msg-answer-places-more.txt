@@ -1,0 +1,10 @@
+= {"form":"answer","ask":"3","stage":"0","code":"0","version":null,"skipped":false,"retry_after":null,"where":null,"current":null,"reason":null,"result":["undefined"],"methods":"0","check":null,"home":null,"places":[]}
+21           # SHAPES 7.2 field 1 verb: 0x21, ANSWER (11.1)
+24           # SHAPES 7.2 field 2 flags: bit 2 result, bit 5 places
+06 00 00 00  # SHAPES 7.2 field 3 length: u32, 6 bytes of body
+03           # SHAPES 7.5 ANSWER field 1 ask number: 3
+00           # SHAPES 7.5 ANSWER field 2 stage: 0
+00           # SHAPES 7.5 ANSWER field 3 code: 0, done
+02           # SHAPES 7.5 ANSWER field 10 result: undefined, what a handler that returns nothing gives
+00           # SHAPES 7.5 ANSWER field 11 method table version: 0
+00           # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: count, 0: the run wrote more than this names

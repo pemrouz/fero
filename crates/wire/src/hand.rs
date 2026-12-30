@@ -8,9 +8,10 @@
 //! |---|---|---|
 //! | 1 | group | 18 bytes: the resource id, 16, then the group number as a `u16`; all 18 zero for group "none", a root call's |
 //! | 2 | link and ask number | a `u32`, then a `varint`: the ask this answers |
-//! | 3 | outcome | `u8`: 0 the handler goes on, 1 it ended, 2 the app code refused; bit 7 beside it, taken whole |
+//! | 3 | outcome | `u8`: 0 the handler goes on, 1 it ended, 2 the app code refused; bit 7 beside it, taken whole; bit 6 beside 1, places |
 //! | 4 | refusal code | `u8`, only after outcome 2; a code SHAPES 11.7 names, never 0 |
 //! | 5 | reason or result | a value, only after outcome 1 (the return value) or 2 (the reason) |
+//! | 8 | places | a slot list, as SHAPES 7.5 field 15, only with bit 6 |
 //! | 7 | checks | a `varint` count, only with bit 7, after fields 4 and 5; 0 until methods that act alone draw the kinds (spec/STEPS.md) |
 //! | 6 | changes | a `varint` count, always there, 0 when no change follows, and 0 after a refusal code other than `threw`; then each change: its number in the run, a `varint` from 1, then one write as SHAPES 7.5 fields 14, 15 and 16 (an op) |
 //!
@@ -28,8 +29,8 @@
 //! partition. Field 7, a count of checks, sits between fields 5 and 6, as
 //! an ask's field 19 sits after its field 8; slice 4's A9 draws the check
 //! kinds, so until then the read refuses a count above 0, and refuses bit
-//! 7 on group "none" ([`Refused::BadHand`]). [`put_whole_hand_in`] writes
-//! one with 0 checks.
+//! 7 on group "none" ([`Refused::BadHand`]). **Places** (bit 6) are where
+//! the run's own asks wrote (spec/METHODS.md pick 20).
 //!
 //! **The number in the run** names a change in its answer (SHAPES 10.3
 //! kind 9). The read checks what one hand-in's bytes can show: no number
@@ -65,11 +66,8 @@
 //! **The refusal code is one SHAPES 11.7 names, and only `threw` comes
 //! with changes.** The read holds both ([`Refused::BadHand`]). A hand-in's
 //! code goes out in an `ANSWER`, whose reader refuses a code 11.7 does not
-//! name ([`crate::code::is_named`]), so a hand-in's must be one it names;
-//! and never 0, which means done, so no refusal has it. After a code other
-//! than `threw` ([`THREW`]) no change follows: the count is
-//! there and is 0. The read goes by 11.7's draft numbers as `code.rs`
-//! holds them, and if SHAPES question 19 moves one, it moves there. A
+//! name ([`crate::code::is_named`]), and 0 means done, so no refusal has
+//! it. After a code other than `threw` ([`THREW`]) the count is 0. A
 //! reason follows every code, also one whose `ANSWER` has no reason field
 //! ([`crate::answer::has_reason`]): it is dropped (SHAPES 10.2).
 //!
@@ -99,6 +97,7 @@ use alloc::vec::Vec;
 
 use crate::ask::Write;
 use crate::code::{is_named, DONE, THREW};
+use crate::cursor::Slots;
 use crate::num::{put_u16, put_u32, put_varint, Reader};
 use crate::value::Keys;
 use crate::Refused;
@@ -113,6 +112,9 @@ const OUTCOME_REFUSED: u8 = 2;
 /// Field 3's bit 7: the hand-in is taken whole or not at all, and field 7,
 /// its count of checks, follows field 5 (spec/SURFACE.md 5.8 pick 7).
 const WHOLE: u8 = 0x80;
+
+/// Field 3's bit 6: field 8 follows field 5.
+const PLACED: u8 = 0x40;
 
 /// A hand-in's fields 1 and 2: the group whose log takes it, and the ask it
 /// answers.
@@ -174,22 +176,21 @@ pub enum Outcome<'a> {
 ///
 /// It writes what it is given, legal or not; the strict read is the check.
 pub fn put_hand_in(out: &mut Vec<u8>, head: &Head, outcome: Outcome<'_>, count: u64) {
-    put_head(out, head, outcome, 0);
-    put_varint(out, count);
+    put_hand_in_as(out, head, outcome, None, false, count);
 }
 
-/// Appends a hand-in taken whole (field 3's bit 7): fields 1 to 5 as
-/// [`put_hand_in`] writes them, then field 7, a count of 0 checks (slice
-/// 4's A9 draws the kinds), then field 6's count; each change follows as
-/// for [`put_hand_in`].
-pub fn put_whole_hand_in(out: &mut Vec<u8>, head: &Head, outcome: Outcome<'_>, count: u64) {
-    put_head(out, head, outcome, WHOLE);
-    put_varint(out, 0);
-    put_varint(out, count);
-}
-
-/// Fields 1 to 5, with `bits` set in field 3 beside the outcome.
-fn put_head(out: &mut Vec<u8>, head: &Head, outcome: Outcome<'_>, bits: u8) {
+/// [`put_hand_in`] with field 8, `places`, a slot list, when given, and
+/// taken whole when `whole`: a count of 0 checks (slice 4's A9 draws the
+/// kinds) before field 6's.
+pub fn put_hand_in_as(
+    out: &mut Vec<u8>,
+    head: &Head,
+    outcome: Outcome<'_>,
+    places: Option<&[u8]>,
+    whole: bool,
+    count: u64,
+) {
+    let bits = if whole { WHOLE } else { 0 } | if places.is_some() { PLACED } else { 0 };
     out.extend_from_slice(&head.resource);
     put_u16(out, head.group);
     put_u32(out, head.link);
@@ -206,6 +207,13 @@ fn put_head(out: &mut Vec<u8>, head: &Head, outcome: Outcome<'_>, bits: u8) {
             out.extend_from_slice(reason);
         }
     }
+    if let Some(places) = places {
+        out.extend_from_slice(places);
+    }
+    if whole {
+        put_varint(out, 0);
+    }
+    put_varint(out, count);
 }
 
 /// Appends one change's number in the run (SHAPES 10.2 field 6). The
@@ -287,6 +295,7 @@ impl<'a> Iterator for Writes<'a> {
 pub struct HandIn<'a> {
     head: Head,
     outcome: Outcome<'a>,
+    places: Option<Slots<'a>>,
     whole: bool,
     merges: bool,
     writes: Writes<'a>,
@@ -306,6 +315,12 @@ impl<'a> HandIn<'a> {
     #[must_use]
     pub const fn outcome(&self) -> Outcome<'a> {
         self.outcome
+    }
+
+    /// Field 8: where the run's own asks wrote, if the end says.
+    #[must_use]
+    pub const fn places(&self) -> Option<Slots<'a>> {
+        self.places
     }
 
     /// Field 3's bit 7: taken whole or not at all, its count of checks 0.
@@ -353,8 +368,9 @@ impl<'a> Reader<'a> {
     /// ([`Keys`]).
     ///
     /// # Errors
-    /// [`Refused::BadHand`] for an outcome other than 0 to 2 (bit 7 aside:
-    /// taken whole), for bit 7 on group "none" or a whole hand-in's count
+    /// [`Refused::BadHand`] for an outcome other than 0 to 2 (bits 6 and 7
+    /// aside), for bit 6 but on outcome 1, for bit 7 on group "none" or a
+    /// whole hand-in's count
     /// of checks above 0, for a refusal
     /// code of 0 or one SHAPES 11.7 does not name, for a change after a
     /// refusal code other than `threw`, for a change's number of 0 or not
@@ -383,7 +399,8 @@ impl<'a> Reader<'a> {
         if whole && none {
             return Err(Refused::BadHand);
         }
-        let outcome = match byte & !WHOLE {
+        let placed = byte & PLACED != 0;
+        let outcome = match byte & !(WHOLE | PLACED) {
             OUTCOME_GOES if none => return Err(Refused::BadHand),
             OUTCOME_GOES => Outcome::Goes,
             OUTCOME_ENDED => Outcome::Ended(r.value(keys)?),
@@ -395,6 +412,11 @@ impl<'a> Reader<'a> {
             },
             _ => return Err(Refused::BadHand),
         };
+        // Only an end with a return value names places.
+        if placed && !matches!(outcome, Outcome::Ended(_)) {
+            return Err(Refused::BadHand);
+        }
+        let places = if placed { Some(r.places()?) } else { None };
         // Field 7, a whole hand-in's checks: A9 draws their kinds, so until
         // then the count is 0.
         if whole && r.varint()? != 0 {
@@ -444,7 +466,7 @@ impl<'a> Reader<'a> {
         let writes = Writes { left: count, rest: r.since(first) };
         let bytes = r.since(*self);
         *self = r;
-        Ok(HandIn { head, outcome, whole, merges, writes, bytes })
+        Ok(HandIn { head, outcome, places, whole, merges, writes, bytes })
     }
 }
 

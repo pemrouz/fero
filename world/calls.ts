@@ -98,7 +98,7 @@ const handDiffers = (got: Uint8Array, want: Uint8Array): string => {
   const g = readHand(got), w = readHand(want)
   const headOf = (h: Hand): unknown[] => [h.resource, h.group, h.link, h.ask]
   if (!isDeepStrictEqual(headOf(g), headOf(w))) return 'its head'
-  if (!isDeepStrictEqual([g.outcome, g.whole], [w.outcome, w.whole])) return 'its end'
+  if (!isDeepStrictEqual([g.outcome, g.places, g.whole], [w.outcome, w.places, w.whole])) return 'its end'
   for (let k = 0; k < Math.max(g.changes.length, w.changes.length); k++) {
     const a = g.changes[k], b = w.changes[k]
     if (!isDeepStrictEqual(a, b)) return `its write ${(a ?? b as { number: number }).number}`

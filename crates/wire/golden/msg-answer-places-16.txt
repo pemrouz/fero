@@ -1,0 +1,41 @@
+= {"form":"answer","ask":"3","stage":"0","code":"0","version":null,"skipped":false,"retry_after":null,"where":null,"current":null,"reason":null,"result":null,"methods":"0","check":null,"home":null,"places":[{"slot":"1","at":{"epoch":"0","seq":"1"}},{"slot":"257","at":{"epoch":"0","seq":"2"}},{"slot":"513","at":{"epoch":"0","seq":"3"}},{"slot":"769","at":{"epoch":"0","seq":"4"}},{"slot":"1025","at":{"epoch":"0","seq":"5"}},{"slot":"1281","at":{"epoch":"0","seq":"6"}},{"slot":"1537","at":{"epoch":"0","seq":"7"}},{"slot":"1793","at":{"epoch":"0","seq":"8"}},{"slot":"2049","at":{"epoch":"0","seq":"9"}},{"slot":"2305","at":{"epoch":"0","seq":"10"}},{"slot":"2561","at":{"epoch":"0","seq":"11"}},{"slot":"2817","at":{"epoch":"0","seq":"12"}},{"slot":"3073","at":{"epoch":"0","seq":"13"}},{"slot":"3329","at":{"epoch":"0","seq":"14"}},{"slot":"3585","at":{"epoch":"0","seq":"15"}},{"slot":"3841","at":{"epoch":"0","seq":"16"}}]}
+21           # SHAPES 7.2 field 1 verb: 0x21, ANSWER (11.1)
+20           # SHAPES 7.2 field 2 flags: bit 5 places
+45 00 00 00  # SHAPES 7.2 field 3 length: u32, 69 bytes of body
+03           # SHAPES 7.5 ANSWER field 1 ask number: 3
+00           # SHAPES 7.5 ANSWER field 2 stage: 0
+00           # SHAPES 7.5 ANSWER field 3 code: 0, done
+00           # SHAPES 7.5 ANSWER field 11 method table version: 0
+10           # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: count, 16
+01 00        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 1
+00 01        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 1
+01 01        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 257
+00 02        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 2
+01 02        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 513
+00 03        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 3
+01 03        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 769
+00 04        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 4
+01 04        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 1025
+00 05        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 5
+01 05        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 1281
+00 06        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 6
+01 06        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 1537
+00 07        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 7
+01 07        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 1793
+00 08        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 8
+01 08        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 2049
+00 09        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 9
+01 09        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 2305
+00 0a        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 10
+01 0a        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 2561
+00 0b        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 11
+01 0b        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 2817
+00 0c        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 12
+01 0c        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 3073
+00 0d        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 13
+01 0d        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 3329
+00 0e        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 14
+01 0e        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 3585
+00 0f        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 15
+01 0f        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 3841
+00 10        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 16

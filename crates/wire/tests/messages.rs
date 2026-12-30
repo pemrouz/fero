@@ -18,6 +18,7 @@ use wire::ask::{
 };
 use wire::change::{put_change, put_key, Step, Type};
 use wire::crc::crc32;
+use wire::cursor::put_slots;
 use wire::flow::{
     self, begin_delta, begin_part, begin_snap, end_snap, put_credit, put_cut_row, put_end, put_piece, put_row, put_run,
     put_sub, SnapPart, Start, Until,
@@ -292,6 +293,12 @@ fn corpus() -> Vec<Vec<u8>> {
     put_check_answer(&mut check, &RES, 1, 0, &[LayoutRun { first: 0, len: 4096, group: 0 }], &groups[..1]);
     let check = Reader::new(&check).check_answer().unwrap();
     put_granted(&mut m, &Answer { version: None, check: Some(check), ..done }, Some(&Grant::new(300))).unwrap();
+    all.push(core::mem::take(&mut m));
+    // A call's done answer, its result and where its run wrote (SHAPES 7.5
+    // field 15; spec/METHODS.md pick 20).
+    let mut places = Vec::new();
+    put_slots(&mut places, &[(0, v(0, 12)), (4095, v(2, 1 << 40))]);
+    put_answer(&mut m, &Answer { version: None, result: Some(&[2]), places: Some(&places), ..done }).unwrap();
     all.push(core::mem::take(&mut m));
     // A link's window, then a free of 0 bytes and one of many (SHAPES 7.6).
     put_credit(&mut m, 0, 2 << 20).unwrap();
@@ -758,7 +765,7 @@ fn each_refusal_is_named() {
         (HELLO, 1),
         (PING, 0x10),
         (ASK, 2),
-        (ANSWER, 0x20),
+        (ANSWER, 0x40),
         (SUB, 2),
         (SNAP, 16),
         (DELTA, 1),

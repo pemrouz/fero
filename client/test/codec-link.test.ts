@@ -429,6 +429,13 @@ test('ANSWER: each code\'s fields round trip, and only with their code', () => {
     [{ ...base, ask: 2 ** 53, grant: 0 }, 'BadCount', 'a grant of 0, with an ask number past 2^53'],
     [{ ...base, grant: 2 ** 53 }, 'UnsafeNumber', 'a grant past 2^53'],
     [{ ...base, grant: -1 }, 'Unencodable', 'a negative grant'],
+    // The places (field 15): at most 16, rising by slot, and alone of a version, a skip and a refusal.
+    [{ ...base, places: Array.from({ length: 17 }, (_, slot) => ({ slot, at: { epoch: 0, seq: 77 } })) }, 'BadCursor', '17 places'],
+    [{ ...base, places: [{ slot: 2, at: { epoch: 0, seq: 77 } }, { slot: 2, at: { epoch: 0, seq: 77 } }] }, 'BadCursor', 'a place twice'],
+    [{ ...base, version: { epoch: 0, seq: 77 }, places: [] }, 'BadFlags', 'places beside a version'],
+    [{ ...base, skipped: true, places: [] }, 'BadFlags', 'places beside a skip'],
+    [{ ...base, code: 60, reason: 'r', places: [] }, 'BadFlags', 'places on a refusal'],
+    [{ ...base, ask: 2 ** 53, places: [{ slot: 4096, at: { epoch: 0, seq: 77 } }] }, 'BadSlot', 'a slot past the last, with an ask number past 2^53'],
   ]
   for (const [a, why, what] of cases) putRefuses(putAnswer, a, why, what)
 })
@@ -537,9 +544,16 @@ test('ANSWER: the read refuses by wire\'s names, in wire\'s order', () => {
   refuses(() => readAnswer(1, body('03' + '00' + '93' + '00')), 'BadCode')
   refuses(() => readAnswer(0, body('03' + '00' + 'ff' + '00')), 'BadCode')
   refuses(() => readAnswer(1, body('03' + '00' + '32' + '0050' + '00')), 'BadFlags')
-  refuses(() => readAnswer(32, body('03' + '00' + '00' + '00')), 'BadFlags')
+  refuses(() => readAnswer(64, body('03' + '00' + '00' + '00')), 'BadFlags')
   refuses(() => readAnswer(0, body('03' + '00' + '00' + '00' + '00')), 'Trailing')
-  // The grant (field 14, flag bit 4) is the last field: 1 or more, then nothing.
+  // The places (field 15, flag bit 5) are the last field: none says that more was written.
+  assert.deepEqual(readAnswer(32, body('03' + '00' + '00' + '00' + '00')).places, [])
+  assert.deepEqual(readAnswer(48, body('03' + '00' + '00' + '00' + '02' + '01' + '0900' + '004d')).places, [{ slot: 9, at: { epoch: 0, seq: 77 } }])
+  assert.equal('places' in readAnswer(0, body('03' + '00' + '00' + '00')), false)
+  refuses(() => readAnswer(32, body('03' + '00' + '00' + '00')), 'PastEnd')
+  refuses(() => readAnswer(32, body('03' + '00' + '00' + '00' + '11')), 'BadCursor')
+  refuses(() => readAnswer(32, body('03' + '00' + '00' + '00' + '00' + '00')), 'Trailing')
+  // The grant (field 14, flag bit 4) comes after the rest: 1 or more, then nothing.
   assert.equal(readAnswer(16, body('03' + '00' + '00' + '00' + '8004')).grant, 512)
   assert.equal(readAnswer(0, body('03' + '00' + '00' + '00')).grant, undefined)
   refuses(() => readAnswer(16, body('03' + '00' + '00' + '00' + '00')), 'BadCount')

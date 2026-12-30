@@ -546,30 +546,13 @@ pub struct Row<'a> {
 }
 
 /// A picture's rows, read strictly, as a walk.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rows<'a> {
     left: u64,
     /// Whether the last row is cut.
     cut: bool,
     r: Reader<'a>,
 }
-
-/// Two walks are equal when the same entries, as the same bytes, are left.
-impl PartialEq for Rows<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        self.left == other.left && self.cut == other.cut && self.r.rest() == other.r.rest()
-    }
-}
-
-impl Eq for Rows<'_> {}
-
-impl PartialEq for Runs<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        self.left == other.left && self.r.rest() == other.r.rest()
-    }
-}
-
-impl Eq for Runs<'_> {}
 
 impl<'a> Rows<'a> {
     /// How many rows are left to walk.
@@ -789,7 +772,7 @@ impl<'a> Iterator for RunRecords<'a> {
 }
 
 /// A `DELTA`'s runs, as a walk.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Runs<'a> {
     left: u64,
     r: Reader<'a>,

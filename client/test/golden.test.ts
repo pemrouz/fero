@@ -123,7 +123,7 @@ const guardJson = (g: Guard): J => {
 
 const idOf = (j: J): Uint8Array => unhex(j)
 const slotsOf = (j: J): SlotAt[] => (j as J[]).map((e) => ({ slot: Number(e.slot), at: partsOf(e.at) }))
-const slotsJson = (s: SlotAt[]): J => s.map((e) => ({ slot: String(e.slot), at: partsJson(e.at) }))
+const slotsJson = (s: readonly SlotAt[]): J => s.map((e) => ({ slot: String(e.slot), at: partsJson(e.at) }))
 const nullOr = <T, U>(v: T | null, f: (v: T) => U): U | null => (v === null ? null : f(v))
 
 const opJson = (o: Op): J => o.kind === 'bounded'
@@ -189,13 +189,15 @@ const answerOf = (m: J): Answer => ({
   retryAfter: nullOr(m.retry_after, Number), where: m.where, current: nullOr(m.current, partsOf), reason: m.reason,
   result: nullOr(m.result, (v: J) => ({ value: valueOf(v) })), methods: Number(m.methods), check: nullOr(m.check, checkAnswerOf),
   home: nullOr(m.home, Number), ...(m.grant === undefined ? {} : { grant: Number(m.grant) }),
+  ...(m.places === undefined ? {} : { places: slotsOf(m.places) }),
 })
 const answerJson = (a: Answer): J => ({
   ask: String(a.ask), stage: String(a.stage), code: String(a.code), version: nullOr(a.version, partsJson), skipped: a.skipped,
   retry_after: nullOr(a.retryAfter, String), where: a.where, current: nullOr(a.current, partsJson), reason: a.reason,
   result: nullOr(a.result, (r) => valueJson(r.value)), methods: String(a.methods), check: nullOr(a.check, checkAnswerJson),
-  // A grant names itself only when it rides, so a file of before reads as it did.
+  // A grant and the places name themselves only when they ride, so a file of before reads as it did.
   home: nullOr(a.home, String), ...(a.grant == null ? {} : { grant: String(a.grant) }),
+  ...(a.places == null ? {} : { places: slotsJson(a.places) }),
 })
 
 // A log read's start and end, as wire's golden test prints them: a kind, then what it names.

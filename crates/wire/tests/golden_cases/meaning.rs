@@ -10,7 +10,8 @@ use wire::ask::{
 use wire::batch::{self, Head};
 use wire::change::{put_change, put_steps, Change, Step, Steps, Type};
 use wire::crc::crc32;
-use wire::hand::{self, put_hand_in, put_number, put_whole_hand_in, HandWrite};
+use wire::cursor::put_slots;
+use wire::hand::{self, put_hand_in_as, put_number, HandWrite};
 use wire::num::{len64, put_int, put_u16, put_u32, put_u64, put_varint};
 use wire::op::Op;
 use wire::record::{
@@ -352,6 +353,8 @@ pub struct H<'a> {
     /// Field 3's bit 7: taken whole, with 0 checks (since slice 4's batches).
     pub whole: bool,
     pub outcome: HO<'a>,
+    /// Field 8, with field 3's bit 6: where the run's own asks wrote.
+    pub places: Option<&'a [(u16, Version)]>,
     pub changes: &'a [HC<'a>],
 }
 
@@ -361,6 +364,7 @@ pub struct HBack<'a> {
     pub head: hand::Head,
     pub whole: bool,
     pub outcome: HOBack,
+    pub places: Option<Vec<(u16, Version)>>,
     pub changes: Vec<HCBack<'a>>,
 }
 
@@ -369,6 +373,7 @@ impl<'a> H<'a> {
         HBack {
             head: self.head,
             whole: self.whole,
+            places: self.places.map(<[_]>::to_vec),
             outcome: match &self.outcome {
                 HO::Goes => HOBack::Goes,
                 HO::Ended(v) => HOBack::Ended(v.value()),
@@ -573,11 +578,10 @@ impl Meaning<'_> {
                         hand::Outcome::Refused { code: *code, reason: &value }
                     }
                 };
-                if h.whole {
-                    put_whole_hand_in(out, &h.head, outcome, len64(h.changes));
-                } else {
-                    put_hand_in(out, &h.head, outcome, len64(h.changes));
-                }
+                let mut places = Vec::new();
+                put_slots(&mut places, h.places.unwrap_or(&[]));
+                let places = h.places.map(|_| &places[..]);
+                put_hand_in_as(out, &h.head, outcome, places, h.whole, len64(h.changes));
                 for (number, c, guard, x) in h.changes {
                     put_number(out, *number);
                     put_one(out, c, *guard, false, *x);
@@ -682,7 +686,13 @@ pub fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> 
                 })
                 .collect();
             assert_eq!(len64(&changes), h.count(), "the walk gave fewer changes than the count");
-            Meaning::HandBack(HBack { head: h.head(), whole: h.whole(), outcome, changes })
+            Meaning::HandBack(HBack {
+                head: h.head(),
+                whole: h.whole(),
+                outcome,
+                places: h.places().map(Iterator::collect),
+                changes,
+            })
         }
     })
 }
