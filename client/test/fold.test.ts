@@ -186,7 +186,6 @@ test('the handle: value throws not-ready until the picture is in, then is the st
   assert.throws(() => h.cursor, (e: unknown) => e instanceof FeroError && e.code === 'not-ready')
   assert.equal('then' in h, false)
   assert.equal(await h, h, 'awaiting a handle gives it, unread')
-  assert.throws(() => h[Symbol.asyncIterator](), (e: unknown) => e instanceof FeroError && e.code === 'bad-path')
   s.answer(s.subs[0]!)
   s.flush()
   assert.equal(await h.ready, h)

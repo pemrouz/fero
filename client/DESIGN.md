@@ -348,6 +348,8 @@ The handle has:
 - a bound `disconnect`, safe twice.
 - no `then` (`connect.5`).
 
+**A loop over the handle** (`connect.4`; spec/READS.md pick 9): `for await (const [value, c] of lens.connect())`. The loop is the link's callback. Each call hands it the value and the commit, and it keeps the newest value and the changes since its last turn: one commit as it came, with no copy, or past one, a row's first entry and its last, merged when the turn is made (the first `prev` and the last row; an add then a remove leave none). So a slow loop holds one entry a changed row and skips to the newest. A turn comes for changes, and on a field for a value not `Object.is` the last turn's (`moved`); the first is the picture, on a handle whose picture came before the loop began too. A turn waited for is made a microtask after the call, so the commits one frame folds make one turn. Its `c` has `first`, `diff` and the last commit's `time`, `version` and `cursor`, and no `recs()` or `text()` (API 3.10). One loop a handle: a second, or a loop over a handle made with a callback, is `bad-path`. `break`, `return()` or a throw in the loop ends the link by the app. An end by the app ends the loop; an end for a reason rejects its next turn with it, once, and prints no line, since the loop reads it.
+
 **How a link ends** ([ends.ts](src/ends.ts); spec/READS.md pick 12). A link ends at the first of `disconnect()`, its `signal`, its `until`'s close and its resource's `close()`. Each end runs once, however often it comes, and drops the other ends' listeners (`link-ends.2`). A signal carries one `abort` listener however many reads name it, links, readers and waiting `get()`s alike: a map from the signal to its set of ends, the listener dropped with the last (`link-ends.5`); an `until` target carries one close listener so. `until` takes, by shape, a Node socket, stream or response (`once` and `destroyed`), a `ws` socket (`once` and a number `readyState`) or a WebSocket (`close`, `readyState`, `onclose` and `addEventListener`); an HTTP request, which has a `method` as text, and anything else are `bad-target` at the call (`link-ends.3`). A signal already aborted, or a target closed or closing, ends the link at once, with nothing sent. A signal's join costs 0.08 to 0.18 µs and its leave 0.02 to 0.06 µs, at 1,000 and at 10,000 reads on it (recorded, not a bar).
 
 **`get()`** answers from the store, with no trip, when a selection holds the row and is at the floor (`get.2`). Else it is one `SUB` of selector 3 with the floor as its cursor, and the client keeps nothing of it (`get.1`, `subscribe.28`). A lost link, `retry`, `backpressure`, `moved` and an `end` before its picture send it to another member after 200 ms; any other code rejects it, outcome `refused`. A stop that has no wire code, such as a value the client must understand and does not, rejects `ended` until SHAPES question 33 gives it a name.
@@ -499,7 +501,7 @@ An option or a form that is not built is refused at issue by name, never dropped
 | `config` | an open's keys but `hosts` and `server: false` |
 | `bad-arg` | `get`'s `fresh` (`get.3`'s other half); an `if` that is not one of 2.23's; a write's `while`, `once`, `timeout`; `lease` on a touch; any call option; `received`, `replicated`; `op.push`, `op.now`, `op.max` or `op.min` of text; a merge in a batch; a ttl on `set(fn)`; a `from` that is not a running deriver's; any other argument of `connect` (`connect.6`) |
 | `field-ttl` | a ttl or a `while` on a field; a ttl on a merge |
-| `bad-path` | `for await` on a link; a write on the root; a call of the root lens itself; a key of one step where rows have two |
+| `bad-path` | a second loop over a link, or a loop over a link made with a callback; a write on the root; a call of the root lens itself; a key of one step where rows have two |
 | `no-such-method` | with no trip: `past`, `scan`; `batch` on a lens (the hint names `f.batch`); on the root lens alone, the operators' names (`filter`, `map`, `group`, `sum` and the rest) |
 
 A write's refusal rejects its handle. These have no handle to reject, so they throw at the call: `connect`'s, `at()`'s, a call of the root lens itself and the `no-such-method` ones.
@@ -508,7 +510,6 @@ An operator's name below the root is a method call. A write of a field by a name
 
 Not built yet on the live link:
 
-- a loop over a link (`connect.4`);
 - a value that throws once its link has ended (`link-ends.7`): today `value` after its end still reads the store;
 - `hold: 'all'` at the open (`open.3`);
 - the guards that a moved slot needs (`subscribe.38`, `whole-hold.2`);

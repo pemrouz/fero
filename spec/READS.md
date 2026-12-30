@@ -11,10 +11,11 @@ Step A7 of the full API (slice 4), on a page of its own because [SURFACE.md](SUR
 - a cursor's text of another resource, or of another incarnation of it than the open learned, is `bad-cursor` (`positions.ts`, under `subscribe.35`'s marker; pick 21);
 - a server's own main thread asks a fresh point (call 9, server DESIGN 2.13);
 - a one-time read follows `END moved` to its `where`, and `retry` and a lost link to another member (`reads.ts`);
-- `at(...keys)` (`lens.4`), and a step into an array by a name refused `bad-path` where it is read (`lens.6`), by `get()` and by a link, whose `ready` and `closed` reject (pick 23 but the loop's turn);
+- `at(...keys)` (`lens.4`), and a step into an array by a name refused `bad-path` where it is read (`lens.6`), by `get()`, by a link, whose `ready` and `closed` reject, and by a loop's turn (pick 23);
 - `get`'s one option reader, `get.ts`'s `getArgs`, with `signal` and `timeout` (pick 7), and `get({ when })` (`get.4`; pick 8 but the linger);
-- how a link ends, `ends.ts` (`link-ends.2`, `.3`, `.5`; pick 12 but a loop's end), which `changes()` and a waiting `get()` take too;
-- `closed` and `ready` (`connect.7`, `.8`, `.10`; pick 10, 7.3 item 47 as its lean): a stop ends its links with its code, or `ended`, and the selection with its last.
+- how a link ends, `ends.ts` (`link-ends.2`, `.3`, `.5`; pick 12), which `changes()` and a waiting `get()` take too;
+- `closed` and `ready` (`connect.7`, `.8`, `.10`; pick 10, 7.3 item 47 as its lean): a stop ends its links with its code, or `ended`, and the selection with its last;
+- the loop over `connect()` (`connect.4`; pick 9), the link's own callback in `connect.ts`: one commit kept as it came, more merged a row when the turn is made, a microtask after the call that it waits for.
 
 **What each rule needs.** Each id was looked for in the code; where it has no site, nothing of it is built.
 
@@ -23,11 +24,11 @@ Step A7 of the full API (slice 4), on a page of its own because [SURFACE.md](SUR
 | `get.3` | `{ fresh: true }` sent to the partition's leader | the version half | A7b; in a handler, A9 |
 | `raft-readindex.4` | a fresh read answered only once the leader's fold has reached the read's index | no site (the port's host list names it) | A7b |
 | `get.4` | `{ when }`: hold the partition until the test passes, read, let go; signal or timeout give `aborted` | all but the linger: a wait lets go at once (pick 16) | A7a, the linger at step 9 |
-| `lens.4`, `.6` | `at(...keys)`; an array stepped into by a name is `bad-path` when read | both, by `get()` and by a link | A7a, a loop's first turn at step 7 |
-| `state-rule.1` | one rule for every state form | `moved` (`fold.ts`), which a callback and `get({ when })` ask | A7a, the loop's at step 7; `past`'s form, A13 |
-| `connect.4` | a loop over `connect()` | the refusal of `for await` | A7a |
+| `lens.4`, `.6` | `at(...keys)`; an array stepped into by a name is `bad-path` when read | both, by `get()`, a link and a loop | A7a |
+| `state-rule.1` | one rule for every state form | `moved` (`fold.ts`), which a callback, `get({ when })` and the loop ask | `past`'s form, A13 |
+| `connect.4` | a loop over `connect()` | all of pick 9 | A7a |
 | `connect.7`, `.8`, `.10` | `closed` made when read, rejecting with the reason, with a line if unread; `ready` rejecting `aborted` | all three, `ready` at every end by the app (7.3 item 47's lean) | A7a |
-| `link-ends.2`, `.3`, `.5` | ends safe twice; `until`'s kinds; one listener a signal or a target | all three, in `ends.ts`, for a link, `changes()` and a `get()` that waits | A7a, a loop's end at step 7 |
+| `link-ends.2`, `.3`, `.5` | ends safe twice; `until`'s kinds; one listener a signal or a target | all three, in `ends.ts`, for a link, a loop, `changes()` and a `get()` that waits | A7a |
 | `link-ends.6` | the line in development | nothing | A7a, once 7.3 item 45 is answered; the browser's, A12 |
 | `link-ends.7` | `ended` for a read after the link's end | nothing | A7a |
 | `share.2`, `.3` | the linger; a hold as a size | nothing: the unsubscribe goes at once | A7a |

@@ -11,12 +11,14 @@
 // never by the collector (`link-ends.1`): nothing here is weak. At an end by the app `closed`
 // resolves, and `ready`, if the link's first step had not come, rejects `aborted` (`connect.10`);
 // at an end for a reason both reject with it (`connect.8`).
+// A loop over the handle (`connect.4`) is a callback of its own that merges what it is handed
+// until the loop asks for its next turn.
 // `closed` is made when first read, with a quiet handler, so no rejection is ever unhandled; an
 // end for a reason that no one reads `closed` for is one fault line (`connect.7`).
 import { on, rule } from './rule.ts'
 import { type Printer } from './fault.ts'
 import { type Step } from './codec/change.ts'
-import { type Commit } from './fold.ts'
+import { type Commit, type Entry, moved } from './fold.ts'
 import { FeroError, refused } from './error.ts'
 import { type Stop } from './world.ts'
 import { type Target, listen, signalOf, untilOf } from './ends.ts'
@@ -46,9 +48,9 @@ export interface LinkSource {
 }
 
 /** An end by the app (spec/READS.md pick 12). */
-export type By = 'disconnect' | 'signal' | 'until' | 'close'
+export type By = 'disconnect' | 'signal' | 'until' | 'close' | 'loop'
 
-const ENDED_BY: Readonly<Record<By, string>> = { disconnect: 'disconnect()', signal: 'its signal', until: 'its until', close: 'close()' }
+const ENDED_BY: Readonly<Record<By, string>> = { disconnect: 'disconnect()', signal: 'its signal', until: 'its until', close: 'close()', loop: 'the end of its loop' }
 
 /**
  * Whether an end for a reason prints its one fault line (`connect.7`): where some link it ends
@@ -120,7 +122,8 @@ const promised = <T>(): Promised<T> => {
 
 /** A link: what its selection and the fold call, and the handle app code holds. */
 export class LiveLink {
-  readonly fn: Callback | null
+  /** Its callback: the app's, or its loop's, set when the loop starts. */
+  fn: Callback | null
   /** Its path below its row: empty on a row or on the root. */
   readonly path: readonly Step[]
   /** Its first call: not due yet, queued, made, or never (the link ended). */
@@ -140,6 +143,7 @@ export class LiveLink {
   #noReady: Error | null = null
   /** Its signal's and its until's listeners, dropped at its end, whichever end it is (`link-ends.2`). */
   #unlisten: (() => void) | null = null
+  #loop: Loop | null = null
 
   constructor(source: LinkSource, path: readonly Step[], fn: Callback | null) {
     this.#source = source
@@ -243,7 +247,8 @@ export class LiveLink {
       this.#ready?.err(e)
     }
     this.#stop()
-    return this.#closed === null
+    // A loop reads the reason: its next turn rejects with it.
+    return this.#closed === null && this.#loop === null
   }
 
   readCursor(): string {
@@ -280,7 +285,191 @@ export class LiveLink {
     this.#unlisten?.()
     this.#source.drop(this)
     if (this.#closed !== null) this.#settle(this.#closed)
+    this.#loop?.ended(this.#why)
   }
+
+  /**
+   * Its loop (`connect.4`): one a handle, on a handle made with no callback, else `bad-path`. The
+   * loop is the link's callback from here; over a link whose picture came, its first turn is the
+   * picture now.
+   */
+  loop(): Loop {
+    const no = this.#loop !== null ? ['a second loop over one connect()', 'A handle has one loop: connect() again for another.']
+      : this.fn !== null ? ['a loop over a connect() given a callback', 'Loop over connect() with no callback, or read the rows in the callback.'] : null
+    if (no !== null) throw refused('bad-path', this.#source.resource, { detail: no[0], hint: no[1] })
+    const loop = this.#loop = new Loop(this)
+    this.fn = (v, c) => { loop.take(v, c) }
+    if (this.first === 'done') {
+      const v = this.value()
+      if (this.path.length > 0) this.last = v
+      loop.take(v, this.#source.first())
+    } else if (this.first === 'ended') {
+      loop.ended(this.#why)
+    }
+    return loop
+  }
+}
+
+/** A loop's turn's `c` (API 3.10): `first`, the changes since the last turn and the last commit's time, version and cursor; no `recs()` or `text()`. */
+class Turn {
+  readonly first: boolean
+  readonly diff: readonly Entry[]
+  readonly #last: Commit
+
+  constructor(first: boolean, diff: readonly Entry[], last: Commit) {
+    this.first = first
+    this.diff = diff
+    this.#last = last
+    Object.freeze(this)
+  }
+
+  get time(): number | undefined { return this.#last.time }
+  get version(): string | undefined { return this.#last.version }
+  get cursor(): string { return this.#last.cursor }
+}
+
+type Next = IteratorResult<readonly [unknown, Turn], undefined>
+const DONE: Next = Object.freeze({ done: true, value: undefined })
+
+/** A row changed twice or more since the last turn: its first `prev`, and its last entry. */
+class Merged {
+  readonly prev: unknown
+  last: Entry
+  constructor(prev: unknown, last: Entry) { this.prev = prev; this.last = last }
+}
+
+/** A row's change since the last turn: its first entry, kept as it came, or past one, merged. */
+const merge = (rows: Map<string, Entry | Merged>, e: Entry): void => {
+  const was = rows.get(e.key)
+  if (was === undefined) rows.set(e.key, e)
+  else if (was instanceof Merged) was.last = e
+  else rows.set(e.key, new Merged(was.prev, e))
+}
+
+/**
+ * The turn's entries (`connect.4`): a row changed once keeps its entry; one changed again is the
+ * first `prev` and the last row, and an add then a remove leave none. Off, it keeps its last entry.
+ */
+const merged = (rows: Map<string, Entry | Merged>): readonly Entry[] => {
+  const out: Entry[] = []
+  for (const x of rows.values()) {
+    if (!(x instanceof Merged)) {
+      out.push(x)
+      continue
+    }
+    const e = x.last
+    const prev = rule('connect.4', on, false) ? x.prev : e.prev
+    if (prev === undefined && e.row === undefined) continue
+    const type = prev === undefined ? 'add' : e.row === undefined ? 'remove' : 'update'
+    out.push(Object.freeze({ type, key: e.key, partition: e.partition, row: e.row, prev, version: e.version }))
+  }
+  return Object.freeze(out)
+}
+
+/**
+ * A loop over a link (`connect.4`, spec/READS.md pick 9). Each call of the link hands it the value
+ * and the commit; it keeps the newest value and the changes since its last turn: one commit as it
+ * came, with no copy, or past one, merged a row, so a slow loop holds one entry a changed row and
+ * skips to the newest. A turn comes for changes, and on a field for a value that is not `Object.is`
+ * the last turn's (`state-rule.1`); the first is the picture. A turn waited for is made a
+ * microtask after the call, so the commits folded in one step make one turn. An end by the app
+ * ends the loop; an end for a reason rejects its next turn with it, once.
+ */
+class Loop implements AsyncIterableIterator<readonly [unknown, Turn], undefined> {
+  readonly #link: LiveLink
+  /** The changes since the last turn: none, one commit as it came, or merged a row. */
+  #one: Commit | null = null
+  #rows: Map<string, Entry | Merged> | null = null
+  /** The last commit taken: its time, version and cursor are the turn's. */
+  #last: Commit | null = null
+  /** The changes held start at the picture: the next turn is the first. */
+  #first = false
+  #value: unknown = undefined
+  /** The last turn's value, for a field's. */
+  #turned: unknown = undefined
+  #waits: { ok: (r: Next) => void, err: (e: unknown) => void }[] = []
+  #due = false
+  #done = false
+  /** An end's reason, for the next turn asked. */
+  #why: Error | null = null
+
+  constructor(link: LiveLink) { this.#link = link }
+
+  take(v: unknown, c: Commit): void {
+    this.#value = v
+    this.#last = c
+    if (c.first) this.#first = true
+    if (this.#rows !== null) {
+      for (const e of c.diff) merge(this.#rows, e)
+    } else if (this.#one === null) {
+      this.#one = c
+    } else {
+      const rows = this.#rows = new Map()
+      for (const e of this.#one.diff) rows.set(e.key, e)
+      for (const e of c.diff) merge(rows, e)
+      this.#one = null
+    }
+    if (this.#waits.length > 0 && !this.#due) {
+      this.#due = true
+      queueMicrotask(() => {
+        this.#due = false
+        const t = this.#waits.length > 0 ? this.#turn() : null
+        if (t !== null) (this.#waits.shift() as { ok: (r: Next) => void }).ok({ done: false, value: t })
+      })
+    }
+  }
+
+  /** The next turn, made from the changes held; none where they give none. */
+  #turn(): readonly [unknown, Turn] | null {
+    const last = this.#last
+    if (last === null || (this.#one === null && this.#rows === null)) return null
+    const diff = this.#one?.diff ?? merged(this.#rows as Map<string, Entry | Merged>)
+    if (!this.#first) {
+      if (diff.length === 0) {
+        this.#one = this.#rows = null
+        return null
+      }
+      if (!moved(this.#link.path, this.#turned, this.#value)) return null
+    }
+    const t = [this.#value, new Turn(this.#first, diff, last)] as const
+    this.#one = this.#rows = null
+    this.#first = false
+    this.#turned = this.#value
+    return t
+  }
+
+  ended(why: Error | null): void {
+    this.#done = true
+    this.#one = this.#rows = null
+    const waits = this.#waits
+    this.#waits = []
+    if (waits.length === 0) this.#why = why
+    for (const [i, w] of waits.entries()) {
+      if (i === 0 && why !== null) w.err(why)
+      else w.ok(DONE)
+    }
+  }
+
+  next(): Promise<Next> {
+    const why = this.#why
+    if (why !== null) {
+      this.#why = null
+      return Promise.reject(why)
+    }
+    if (this.#done) return Promise.resolve(DONE)
+    const t = this.#waits.length === 0 ? this.#turn() : null
+    if (t !== null) return Promise.resolve({ done: false, value: t })
+    return new Promise((ok, err) => { this.#waits.push({ ok, err }) })
+  }
+
+  /** `break`, `return()` or a throw in the loop: the link ends by the app. */
+  return(): Promise<Next> {
+    this.#link.end('loop')
+    this.#why = null
+    return Promise.resolve(DONE)
+  }
+
+  [Symbol.asyncIterator](): this { return this }
 }
 
 /** The handle `connect()` gives (API 3.10). It has no `then` (`connect.5`). */
@@ -303,8 +492,6 @@ export class Handle {
   /** The place of this state, as text. */
   get cursor(): string { return this.#link.readCursor() }
 
-  /** A loop over a link is not built yet (`connect.4`): refused where it starts (2.11). */
-  [Symbol.asyncIterator](): never {
-    throw refused('bad-path', this.#link.resource, { detail: 'a for await loop over connect()', hint: 'Pass connect() a callback: a loop over it is not built yet.' })
-  }
+  /** A loop over the link (`connect.4`): the newest value each turn, and the changes since the last. */
+  [Symbol.asyncIterator](): AsyncIterableIterator<readonly [unknown, Turn], undefined> { return this.#link.loop() }
 }
