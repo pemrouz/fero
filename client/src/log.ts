@@ -83,6 +83,8 @@ const UNITS: Readonly<Record<string, number>> = { B: 1, KB: 2 ** 10, MB: 2 ** 20
 const SIZE = /(KB|MB|GB|TB|B)$/
 const ARGS = 'changes() takes from, to, credit, signal and until.'
 const ZERO: Parts = { epoch: 0, seq: 0 }
+/** An entry's value at a row or wider: the whole row's a record wrote (`Reader.entry`). */
+const WHOLE = Symbol('whole')
 
 /** A reader's window in bytes: `credit` read as the type `Size` takes it, by `Number()`; 1 MiB unset, 64 KiB to 64 MiB. */
 export const creditOf = (resource: string, v: unknown): number | FeroError => {
@@ -264,8 +266,7 @@ export class LogPart {
         this.at.set(slot, v)
         if (b.kind !== 'change' || !r.mine(b.change)) continue
         const c = b.change
-        const made = r.deep ? null : recOf(c)
-        const e = made === null ? r.below(c, v, time, rec.reason, true) : r.entry(c, made, Reader.valueOf(c, made), v, time, rec.reason)
+        const e = r.deep ? r.below(c, v, time, rec.reason, true) : r.entry(c, v, time, rec.reason, WHOLE)
         if (e !== null) r.push({ entry: e, slot, at: v })
       }
     }
@@ -410,21 +411,20 @@ export class Reader implements Changes<Entry> {
 
   // ---- Entries ----
 
-  /** An entry of `c` of `value`, its record made once. */
-  entry(c: Change, rec: Rec, value: unknown, v: Parts, time: number, reason: Reason | undefined): Entry {
+  /**
+   * An entry of `c` of `value`, its record made here, once. At a row or wider (`WHOLE`) its value
+   * is the whole row a whole-row record wrote, never looked up (`changes.2`); off, a field write's too.
+   */
+  entry(c: Change, v: Parts, time: number, reason: Reason | undefined, value: unknown): Entry {
+    const rec = recOf(c)
+    if (value === WHOLE) value = rule('changes.2', () => (c.path.length === 0 && c.type !== 'remove' ? rec.value : undefined), rec.value)
     const e = { rec, value, partition: c.rows[0] as string, version: versionText(v.epoch, v.seq) as Version, time, source: this.res.name, [READ]: this.id }
     return Object.freeze(reason === undefined ? e : { ...e, reason })
   }
 
-  /** An entry's value at a row or wider: the whole row a whole-row record wrote, never looked up (`changes.2`). Off, a field write's value too. */
-  static valueOf(c: Change, rec: Rec): unknown {
-    return rule('changes.2', () => (c.path.length === 0 && c.type !== 'remove' ? rec.value : undefined), rec.value)
-  }
-
   /** A row's whole value at the first `SNAP` (null: none), or none: the lens's value from there. */
   seed(row: { version: Parts, value: unknown } | null): void {
-    const { net } = this.#logs
-    const fault = (e: unknown): void => { net.fault(-1, e) }
+    const net = this.#logs.net, fault = (e: unknown): void => { net.fault(-1, e) }
     // Its own count: its lane() calls are no subscription's runs (CL3).
     const f = (this.#folder ??= { store: newStore(net.rt, fault, false), tally: { lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0, parts: 0, versions: 0 }, fault })
     const key = this.key as string
@@ -441,8 +441,7 @@ export class Reader implements Changes<Entry> {
   below(c: Change, v: Parts, time: number, reason: Reason | undefined, give: boolean): Entry | null {
     const n = Math.min(c.path.length, this.path.length)
     for (let i = 0; i < n; i++) if (c.path[i] !== this.path[i]) return null
-    const rec = recOf(c)
-    if (!rule('log-reader.7', () => true, false)) return give ? this.entry(c, rec, Reader.valueOf(c, rec), v, time, reason) : null
+    if (!rule('log-reader.7', () => true, false)) return give ? this.entry(c, v, time, reason, WHOLE) : null
     const f = this.#folder as Folder
     const was = this.#value
     // A feed from a place before now may begin at a write at or above the lens, on a row the store
@@ -453,7 +452,8 @@ export class Reader implements Changes<Entry> {
     if (!give) return null
     const changed = c.path.length === this.path.length || (c.path.length > this.path.length ? !Object.is(was, now)
       : (typeof now === 'object' && now !== null && !ArrayBuffer.isView(now)) || !same(was, now))
-    return changed ? this.entry(c, rec, now, v, time, reason) : null
+    // Its record is made only for an entry.
+    return changed ? this.entry(c, v, time, reason, now) : null
   }
 
   push(x: Given | Free): void { this.#buf.push(x) }
