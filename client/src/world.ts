@@ -46,10 +46,7 @@ export const worldOn = (): boolean => world !== null
 const sources = (): World | null => (world !== null && rule('world.2', () => true, false) ? world : null)
 
 /** Milliseconds since 1970: the wall clock, or world time. */
-export const now = (): number => {
-  const w = sources()
-  return w !== null ? w.now() : Date.now()
-}
+export const now = (): number => sources()?.now() ?? Date.now()
 
 /** A handler's clock, `now()`'s (`world.5`). Off, the live clock under a world too. */
 export const handlerNow = (): number => rule('world.5', () => now, Date.now)()
@@ -83,10 +80,7 @@ export type Collected<T> = FinalizationRegistry<T>
 export const collected = <T>(fn: (held: T) => void): Collected<T> | null => (world === null ? new FinalizationRegistry(fn) : null)
 
 /** A clock that never goes back, in milliseconds, for timers and deadlines: world time under a world. */
-export const mono = (): number => {
-  const w = sources()
-  return w !== null ? w.now() : performance.now()
-}
+export const mono = (): number => sources()?.now() ?? performance.now()
 
 /** `n` random bytes: the platform's, or the world's seeded ones. */
 export const randomBytes = (n: number): Uint8Array => {

@@ -16,13 +16,6 @@ const PRIME = 0x1b3 // the low 32 bits of 0x100000001b3
 
 const mix = (h: number, byte: number): number => Math.imul(h ^ byte, PRIME)
 
-/** The slot of a payload's bytes. */
-export const slotOfBytes = (b: Uint8Array, from = 0, to = b.length): number => {
-  let h = START
-  for (let i = from; i < to; i++) h = mix(h, b[i] as number)
-  return h & SLOT_MASK
-}
-
 /** The slot of a text partition: FNV over its UTF-8, made as it goes. A lone surrogate is refused. */
 export const slotOfText = (s: string): number => {
   let h = START
