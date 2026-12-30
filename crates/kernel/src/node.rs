@@ -648,11 +648,13 @@ pub struct Node {
     /// The open fresh points, by number; the next number, from 1; the
     /// points ended and not yet gathered by a take, in the order they
     /// ended, each its resource's number, its own and whether it was
-    /// reached; and how long a point may wait.
+    /// reached; and how long a point may wait. The rounds of fresh `SUB`s
+    /// made (`fresh.rs`), points numbered past any of these.
     pub(crate) points: BTreeMap<u64, Point>,
     pub(crate) point_next: u64,
     pub(crate) ended: Vec<(u64, u64, bool)>,
     pub(crate) fresh_ms: u64,
+    pub(crate) rounds: u64,
     /// Node's own Raft: a copy a group. It is out of Node only while a
     /// step's end steps what the copies said ([`Node::settle`],
     /// [`Node::seal_full`]), so every other reader finds it ([`IN`]).
@@ -761,6 +763,7 @@ impl Node {
             point_next: 1,
             ended: Vec::new(),
             fresh_ms: o.fresh_ms,
+            rounds: 0,
             drive,
             readings: Readings::new(count),
             sessions: Sessions::new(&o.seed, o.session_ms, o.election_ms),
@@ -1005,7 +1008,7 @@ impl Node {
                     self.sessions_clocked();
                 }
                 self.deadlines(out);
-                self.fresh_deadlines();
+                self.fresh_deadlines(out);
                 self.lapse_writer(out);
                 self.drive.as_mut().expect(IN).tick(self.now);
                 self.grow.tick = true;
@@ -1266,14 +1269,15 @@ impl Node {
                 // unless a held picture's copies read them first.
                 let checked = self.fx.checked.or(mark);
                 self.applied(number, group, entry.data, entry.index, checked);
-                self.reach(number, group);
+                self.reach(number, group, out);
                 lapsed = self.sessions_applied(number, group, entry.data);
             }
-            Fact::Read { index, point } => self.read_index(number, group, index, point),
+            Fact::Read { index, point } => self.read_index(number, group, index, point, out),
             Fact::Committed { .. } => self.load(number, group),
             Fact::Gained { .. } => self.sessions_lead(number, group, true),
             Fact::Lost => {
                 self.sessions_lead(number, group, false);
+                self.rounds_over(number, Some(group), out);
                 if self.lapse.held.iter().any(|h| h.0 == number) && !self.lapse.lost.contains(&number) {
                     self.lapse.lost.push(number);
                 }

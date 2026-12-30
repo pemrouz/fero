@@ -94,6 +94,9 @@ impl Saved {
 /// read of the log names its link by number alone (spec/LOG.md pick 5).
 const LOCAL_LINK: u32 = 0;
 
+/// What a reader of a flow message Node kept says: its frame's read did.
+pub(crate) const KEPT: &str = "kernel: a SUB, END or CREDIT kept reads, as it did at the frame";
+
 /// A feed of a group's log for a reader below the ring, as `flow` takes
 /// it: what the world gives next is a `LogFrom` when one is owed, and else
 /// each `Past` from `next` up to `to`.
@@ -157,7 +160,7 @@ pub(crate) fn group_no(number: u64, group: u16) -> GroupNo {
 }
 
 /// A remote link, as `flow` names it.
-fn remote(link: u32) -> LinkId {
+pub(crate) fn remote(link: u32) -> LinkId {
     LinkId { no: link, local: false }
 }
 
@@ -244,29 +247,36 @@ impl Node {
     }
 
     /// A `SUB`, an `END` or a `CREDIT` that came on `link`, read strictly
-    /// with its frame. A `SUB` or an `END` ends the feed its number had; a
+    /// with its frame. A `SUB` or an `END` ends what its number had; a
     /// link's own `CREDIT` is its link thread's (5.19 pick 2).
-    pub(crate) fn remote_sub(&mut self, link: u32, verb: u8, body: &[u8]) {
-        let (kept, on) = ("kernel: a SUB, END or CREDIT kept reads, as it did at the frame", remote(link));
+    pub(crate) fn remote_sub(&mut self, link: u32, verb: u8, flags: u8, body: &[u8], out: &mut NodeOut) {
         if verb == SUB {
-            let s = wire::flow::sub(body).expect(kept);
-            self.feeds.remove(&(link, s.sub));
-            let group = self.named(&s);
-            self.flow.step(FlowIn::Sub { link: on, group, sub: s }, &mut self.ffx);
+            let s = wire::flow::sub(body).expect(KEPT);
+            self.fresh_dropped(link, Some(s.sub));
+            if flags == 0 || !self.fresh_sub(link, &s, body, out) {
+                self.serve(remote(link), s);
+            }
         } else if verb == END {
-            let e = wire::flow::end(body).expect(kept);
-            self.feeds.remove(&(link, e.sub));
-            self.flow.step(FlowIn::End { link: on, sub: e.sub }, &mut self.ffx);
-        } else if let (sub @ 1.., bytes) = wire::flow::sub_credit(body).expect(kept) {
-            self.flow.step(FlowIn::Credit { link: on, sub, bytes }, &mut self.ffx);
+            self.end_sub(remote(link), wire::flow::end(body).expect(KEPT).sub);
+        } else if let (sub @ 1.., bytes) = wire::flow::sub_credit(body).expect(KEPT) {
+            self.flows(FlowIn::Credit { link: remote(link), sub, bytes });
         }
-        self.flowed(None, false);
     }
 
-    /// Form 9 (spec/SHELL.md 2.15): sub `sub` on `link` ends in `flow`
-    /// with no `END` sent, as a client's `END` ends it.
-    pub(crate) fn end_remote(&mut self, link: u32, sub: u64) {
-        self.flows(FlowIn::End { link: remote(link), sub });
+    /// The `SUB` `s`, that came on `link`, to `flow`. It ends the feed its
+    /// number had.
+    pub(crate) fn serve(&mut self, link: LinkId, s: wire::flow::Sub<'_>) {
+        self.feeds.remove(&(link.no, s.sub));
+        let group = self.named(&s);
+        self.flows(FlowIn::Sub { link, group, sub: s });
+    }
+
+    /// Sub `sub` on `link` ends, with no `END` sent: its reader's `END`, or
+    /// form 9 (spec/SHELL.md 2.15).
+    pub(crate) fn end_sub(&mut self, link: LinkId, sub: u64) {
+        self.feeds.remove(&(link.no, sub));
+        self.fresh_dropped(link.no, Some(sub));
+        self.flows(FlowIn::End { link, sub });
     }
 
     /// Call 3: a local reader's `SUB` or `END` on the local link `link`,
@@ -281,20 +291,10 @@ impl Node {
         let body = message.get(ix(MESSAGE_HEAD)..).unwrap_or_default();
         let local = LinkId { no: link, local: true };
         match message {
-            [SUB, 0, ..] => {
-                let s = wire::flow::sub(body).expect(bad);
-                self.feeds.remove(&(link, s.sub));
-                let group = self.named(&s);
-                self.flow.step(FlowIn::Sub { link: local, group, sub: s }, &mut self.ffx);
-            }
-            [END, 0, ..] => {
-                let e = wire::flow::end(body).expect(bad);
-                self.feeds.remove(&(link, e.sub));
-                self.flow.step(FlowIn::End { link: local, sub: e.sub }, &mut self.ffx);
-            }
+            [SUB, 0, ..] => self.serve(local, wire::flow::sub(body).expect(bad)),
+            [END, 0, ..] => self.end_sub(local, wire::flow::end(body).expect(bad).sub),
             _ => panic!("{bad}"),
         }
-        self.flowed(None, false);
     }
 
     /// A read of a group's log for the feed of `link` and `sub`, the link
@@ -547,6 +547,7 @@ impl Node {
     /// A link that went down: `flow` drops its subscriptions.
     pub(crate) fn gone(&mut self, link: u32) {
         self.feeds.retain(|k, _| k.0 != link);
+        self.fresh_dropped(link, None);
         self.flow.step(FlowIn::Down { link: remote(link) }, &mut self.ffx);
         self.ffx.clear();
         self.outs.remove(&link);

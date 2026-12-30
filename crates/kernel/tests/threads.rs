@@ -981,6 +981,43 @@ fn form_9_a_sub_dropped_with_no_end() {
     a.done();
 }
 
+/// A client's fresh read (spec/READS.md pick 4, R3) waits on its group's
+/// thread alone, with no number of the hub's and no form 6; the main
+/// thread's point asked beside it has a number of its own, so each gets its
+/// own end. Form 9 lets a waiting one go.
+#[test]
+fn a_fresh_read_waits_on_its_group_s_thread_beside_a_point() {
+    let (_, mut b) = two();
+    b.gain(ORDERS, 1);
+    b.client(LINK);
+    let fresh = |sub| {
+        let (mut m, p) = (Vec::new(), part(1));
+        let (one, state) = (wire::flow::ONE_READ, wire::flow::STATE);
+        wire::flow::put_sub(&mut m, sub, &id(ORDERS), one, state, 1, &[], Some(&[Step::Text(&p)])).unwrap();
+        m[1] = wire::flow::FRESH;
+        m
+    };
+    let answered = |b: &mut T| {
+        let (key, helper) = (key_of(ORDERS, 1), b.peers.helper());
+        let (from, me, term) = (b.peers.id(helper), b.peers.me_id(), b.view(key).term);
+        let ctx = b.peers.beats[&key].clone();
+        b.by_peer(helper, &peers::appended(key, (from, me, term), 0, Kind::Heartbeat, Some(&ctx)));
+    };
+    b.handed();
+    b.send(LINK, &fresh(5));
+    b.form(&Hand::Fresh { resource: ORDERS_NO, point: 1 });
+    assert_eq!((b.verbs(LINK), b.handed().len()), (vec![], 0));
+    answered(&mut b);
+    assert_eq!(b.verbs(LINK), [SNAP, END]);
+    let half = b.handed();
+    assert_eq!((half.len(), half[0].1[0]), (1, 6), "the point's half, and none of the read's");
+    b.send(LINK, &fresh(6));
+    b.form(&Hand::Dropped { link: LINK, sub: 6 });
+    answered(&mut b);
+    assert_eq!(b.verbs(LINK), []);
+    b.done();
+}
+
 // Kind 24 and kind 25.
 
 /// Kind 24: the front steps a line call's record and nothing more; any

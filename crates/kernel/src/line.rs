@@ -500,7 +500,7 @@ impl Node {
         self.roots.retain(|_, (n, _)| *n != number);
         self.going.retain(|g| g.0 != number);
         self.drop_hand_answers(number);
-        self.fresh_closed(number);
+        self.fresh_closed(number, out);
         self.flow_close(number);
         self.lapse_closed(number);
         self.sessions_closed(number);

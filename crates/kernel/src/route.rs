@@ -130,7 +130,7 @@ impl Node {
                     continue;
                 }
                 SUB | END | CREDIT => {
-                    self.remote_sub(k.link, k.verb, body);
+                    self.remote_sub(k.link, k.verb, k.flags, body, out);
                     continue;
                 }
                 // A member's Raft verb goes to its copy
