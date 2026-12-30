@@ -16,7 +16,7 @@ use kernel::Row;
 use rule::rule;
 
 use crate::clock;
-use crate::disk::{found, Disk};
+use crate::disk::{found, Disk, Handle};
 use crate::lease::Record;
 use crate::Refused;
 
@@ -145,6 +145,29 @@ pub fn make_dir(disk: &dyn Disk, path: &Path) -> io::Result<()> {
     }
 }
 
+/// Makes the file `path` with `bytes`, whole or not at all (DISK 2.3 step
+/// 1): written to a side file named by `word` too, flushed and hard-linked
+/// onto the name, the side file then gone. Its handle, or `None` when the
+/// name is taken. The flush of the folder is the caller's. With `over`, the
+/// off form of the caller's rule, it goes over what the name holds.
+///
+/// # Errors
+/// The disk's error.
+pub fn make_file(disk: &dyn Disk, path: &Path, word: u64, bytes: &[u8], over: bool) -> io::Result<Option<Handle>> {
+    let mut side = path.as_os_str().to_os_string();
+    side.push(format!("-{}.new", word_name(word)));
+    let side = PathBuf::from(side);
+    let h = disk.create_new(&side)?;
+    disk.write_all_at(&h, 0, bytes)?;
+    disk.sync_all(&h)?;
+    let made = if over { disk.rename(&side, path) } else { disk.hard_link(&side, path) };
+    found(disk.remove_file(&side))?;
+    match made {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(None),
+        made => made.map(|()| Some(h)),
+    }
+}
+
 /// Makes `data/` and `data/#log/` where they are not there, and flushes
 /// the root, found there or not: a start killed before its flush leaves a
 /// name the power may still take (`journal.11`). `data/` is flushed with
@@ -162,41 +185,31 @@ pub fn make(disk: &dyn Disk, root: &Path) -> io::Result<PathBuf> {
 }
 
 /// The root's id (`disk-incarnation.2`): `data/#id` as it is, or, with none
-/// yet, 16 random bytes written to a side file named by `word`, flushed and
-/// hard-linked onto `data/#id`. A link that finds the name taken reads the
-/// one another start made first. `data/` is flushed whoever made it, as
-/// [`make`] flushes the root.
+/// yet, 16 random bytes made whole ([`make_file`]), the first start's of
+/// several at once. `data/` is flushed whoever made it, as [`make`] flushes
+/// the root.
 ///
 /// # Errors
 /// `dir-condemned` for an id file that does not hold 16 bytes; the disk's
-/// error as `config`.
+/// error.
 pub fn id(disk: &dyn Disk, root: &Path, word: u64) -> Result<[u8; 16], Refused> {
     let data = root.join(DATA);
     let path = data.join(ID);
-    if let Some(bytes) = found(disk.read_small(&path))? {
-        disk.sync_dir(&data)?;
-        return id_of(&path, &bytes);
-    }
-    let made = clock::random16()?;
-    let side = data.join(format!("{ID}-{}", word_name(word)));
-    let h = disk.create_new(&side)?;
-    disk.write_all_at(&h, 0, &made)?;
-    disk.sync_all(&h)?;
-    drop(h);
-    // Off, the id goes over the name, so two starts at once can each keep
-    // their own.
-    let linked = rule!("disk-incarnation.2", disk.hard_link(&side, &path), off = disk.rename(&side, &path));
-    let won = match linked {
-        Ok(()) => true,
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => false,
-        Err(e) => return Err(e.into()),
+    let bytes = match found(disk.read_small(&path))? {
+        Some(kept) => kept,
+        None => {
+            let made = clock::random16()?;
+            // Off, the id goes over the name, so two starts at once can each
+            // keep their own.
+            let over = rule!("disk-incarnation.2", false, off = true);
+            match make_file(disk, &path, word, &made, over)? {
+                Some(_) => made.to_vec(),
+                None => disk.read_small(&path)?,
+            }
+        }
     };
-    found(disk.remove_file(&side))?;
     disk.sync_dir(&data)?;
-    if won {
-        return Ok(made);
-    }
-    id_of(&path, &disk.read_small(&path)?)
+    id_of(&path, &bytes)
 }
 
 /// An id file's 16 bytes.

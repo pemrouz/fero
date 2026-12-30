@@ -468,10 +468,10 @@ impl FaultDisk {
         *lock(&self.short) = Some((name.into(), n));
     }
 
-    /// From now on the process's touches land nowhere, as a holder's
-    /// paused past its lease: its other calls still run.
-    pub fn quiet_touches(&self) {
-        self.quiet.store(true, Ordering::Release);
+    /// Whether the process's touches land from now on: not, as a holder's
+    /// paused past its lease, whose other calls still run.
+    pub fn touches(&self, land: bool) {
+        self.quiet.store(!land, Ordering::Release);
     }
 
     /// The disk has room for `bytes` more: a file grown past it fails "no

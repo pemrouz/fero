@@ -1,0 +1,96 @@
+//! Several server starts on one root at one moment (spec/DISK.md 2.2, 2.3):
+//! what each makes is whole, and of two takers one goes on. Rows of
+//! `tests/holds.rs`, most of a root opened and a take with no server.
+
+use std::collections::BTreeSet;
+use std::sync::Barrier;
+
+use ::io::dir;
+use ::io::hold::{Taken, Takes};
+use ::io::lease::Error;
+
+use super::*;
+use crate::common::first_file;
+
+pub const TAKER_ROWS: &[(&str, Row)] =
+    &[("starts_at_one_moment_on_an_empty_root_all_open_it", starts_at_one_moment_on_an_empty_root_all_open_it)];
+
+/// A take of `TABLE` by a start of its own, on its own thread: the holders
+/// it was told it waits for, as they come.
+struct Taker {
+    disk: Arc<FaultDisk>,
+    waits: Arc<Mutex<Vec<Option<String>>>>,
+    thread: JoinHandle<Result<Taken, Error>>,
+}
+
+impl Taker {
+    /// Opens `root` on `disk` at `address`, and takes.
+    fn start(root: &Path, disk: &Arc<FaultDisk>, address: &str) -> Result<Taker, String> {
+        let d: Arc<dyn Disk> = Arc::clone(disk) as Arc<dyn Disk>;
+        let opts = dir::Opts { project: "shop".into(), address: address.into(), dials: DIALS };
+        let life = dir::open(Arc::clone(&d), root, &opts, Box::new(|_| {})).map_err(|e| e.to_string())?;
+        let me = life.lease().record().who.clone();
+        let (word, member) = (life.word(), life.member());
+        let takes = Takes { disk: d, root: root.into(), word, member, me, dials: DIALS, held: Arc::default() };
+        let waits: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
+        let told = Arc::clone(&waits);
+        let waiting = move |w: Option<&str>| {
+            told.lock().unwrap_or_else(PoisonError::into_inner).push(w.map(String::from));
+        };
+        // Its root stays open while it takes, so its record is touched.
+        let thread = thread::spawn(move || takes.take(TABLE, &|| first_file(&life.files(), 1), &waiting));
+        Ok(Taker { disk: Arc::clone(disk), waits, thread })
+    }
+
+    fn waits_for(&self) -> Option<String> {
+        self.waits.lock().unwrap_or_else(PoisonError::into_inner).last().cloned().flatten()
+    }
+
+    /// The take, done, and whether its look at each group still holds.
+    fn done(self) -> Result<impl Fn() -> bool, String> {
+        let t = self.thread.join().map_err(|_| "a take panicked".to_string())?.map_err(|e| e.to_string())?;
+        Ok(move || t.holds.iter().all(|h| h.eye.holds(&*self.disk).is_ok_and(|held| held)))
+    }
+}
+
+/// Waits at most `ms` for `what`: whether it held.
+fn within(ms: u64, what: impl Fn() -> bool) -> bool {
+    let end = Instant::now() + Duration::from_millis(ms);
+    while !what() {
+        if Instant::now() >= end {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    true
+}
+
+/// DISK 2.2: starts at the same moment on an empty root all open it, with
+/// one id; of two projects one gets the root, and the others are refused
+/// `config`.
+fn starts_at_one_moment_on_an_empty_root_all_open_it() -> Result<(), String> {
+    for round in 0..150 {
+        let root = Scratch::new();
+        let go = Barrier::new(3);
+        let two = round % 3 == 2;
+        let got: Vec<(&str, Result<[u8; 16], Error>)> = thread::scope(|s| {
+            let one = |k: u16| {
+                let project = if two && k == 2 { "books" } else { "shop" };
+                let opts = dir::Opts { project: project.into(), address: format!("127.0.0.1:400{k}"), dials: DIALS };
+                go.wait();
+                (project, dir::open(Arc::new(RealDisk), root.path(), &opts, Box::new(|_| {})).map(|l| l.member()))
+            };
+            let starts = [0, 1, 2].map(|k| s.spawn(move || one(k)));
+            starts.into_iter().map(|t| t.join().expect("a start")).collect()
+        });
+        let opened: BTreeSet<_> = got.iter().filter_map(|(p, g)| Some((*p, *g.as_ref().ok()?))).collect();
+        check!(opened.len() == 1, "round {round}: opened as {opened:?}: {got:?}");
+        let other = |(p, g): &(&str, Result<_, Error>)| match g {
+            Ok(_) => false,
+            Err(Error::Refused(r)) => r.name != "config" || opened.iter().any(|(o, _)| o == p),
+            Err(Error::Disk(_)) => true,
+        };
+        check!(!got.iter().any(other), "round {round}: a start failed: {got:?}");
+    }
+    Ok(())
+}

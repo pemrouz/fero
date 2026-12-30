@@ -1,11 +1,12 @@
 //! The disk form's rows (spec/DISK.md 5): the rows of
-//! `common/hrows.rs` and `common/hrows/left.rs`, each a test here.
+//! `common/hrows.rs` and of its folder, each a test here.
 
 mod common;
 
 /// Runs row `name` of the table.
 fn row(name: &str) {
-    let mut rows = common::hrows::HOLD_ROWS.iter().chain(common::hrows::left::LEFT_ROWS);
+    let mut rows =
+        common::hrows::HOLD_ROWS.iter().chain(common::hrows::left::LEFT_ROWS).chain(common::hrows::takers::TAKER_ROWS);
     let (_, r) = rows.find(|(n, _)| *n == name).expect("a row of the table");
     if let Err(e) = r() {
         panic!("{name}: {e}");
@@ -111,4 +112,9 @@ fn a_dead_holder_s_log_gone_or_damaged_is_never_read_as_empty() {
 #[test]
 fn a_start_file_waits_for_the_first_log_file_s_name() {
     row("a_start_file_waits_for_the_first_log_file_s_name");
+}
+
+#[test]
+fn starts_at_one_moment_on_an_empty_root_all_open_it() {
+    row("starts_at_one_moment_on_an_empty_root_all_open_it");
 }

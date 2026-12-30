@@ -78,19 +78,6 @@ fn project_file(disk: &dyn Disk, dir: &Path) -> io::Result<Option<String>> {
     Ok(name.and_then(|n| String::from_utf8(n).ok()))
 }
 
-/// Writes the root's `project` file, whole, and flushes it; the root's
-/// flush is [`root::make`]'s. A file there that does not read is left by a
-/// cut write, and goes first.
-fn put_project(disk: &dyn Disk, dir: &Path, project: &str) -> io::Result<()> {
-    let path = dir.join("project");
-    found(disk.remove_file(&path))?;
-    let mut line: String = project.bytes().map(|b| format!("{b:02x}")).collect();
-    line.push('\n');
-    let h = disk.create_new(&path)?;
-    disk.write_all_at(&h, 0, line.as_bytes())?;
-    disk.sync_all(&h)
-}
-
 /// Opens the root at `dir` for this process: see the module's page.
 ///
 /// # Errors
@@ -104,21 +91,30 @@ pub fn open(disk: Arc<dyn Disk>, dir: &Path, opts: &Opts, on_lost: OnLost) -> Re
     older(d, dir)?;
     // `dir-lease.19`: a root of another project is refused before anything
     // in it is made or written. Off, it is opened.
-    let kept = project_file(d, dir)?;
-    if let Some(other) = kept.as_deref().filter(|p| *p != opts.project) {
-        if rule!("dir-lease.19", true, off = false) {
-            let why = format!("dir {}: it holds project {other:?}, not {:?}", dir.display(), opts.project);
-            return Err(Refused::config(why).into());
+    let ours = |kept: Option<String>| {
+        if rule!("dir-lease.19", kept.as_deref() == Some(&*opts.project), off = true) {
+            return Ok(());
         }
+        let held = kept.map_or_else(|| "a project file that does not read".into(), |k| format!("project {k:?}"));
+        Err(Refused::config(format!("dir {}: it holds {held}, not {:?}", dir.display(), opts.project)))
+    };
+    let kept = project_file(d, dir)?;
+    let none = kept.is_none();
+    if !none {
+        ours(kept)?;
     }
     root::refuse_shared(d, dir)?;
-    if kept.is_none() {
+    let word = crate::clock::word()?;
+    if none {
         rule!("dir-lease.19", {
-            put_project(d, dir, &opts.project)?;
+            let hex: String = opts.project.bytes().map(|b| format!("{b:02x}")).collect();
+            // Another start at the same moment may make it first.
+            if root::make_file(d, &dir.join("project"), word, format!("{hex}\n").as_bytes(), false)?.is_none() {
+                ours(project_file(d, dir)?)?;
+            }
         });
     }
     let log = root::make(d, dir)?;
-    let word = crate::clock::word()?;
     let member = root::id(d, dir, word)?;
     // The record, whole before its name (DISK 2.2): written to a side
     // name, flushed, renamed, and the folder flushed.

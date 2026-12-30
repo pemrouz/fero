@@ -630,7 +630,7 @@ fn a_first_open_writes_the_project() -> Result<(), String> {
     let text = fs::read_to_string(dir.join("project")).map_err(|e| format!("no project file: {e}"))?;
     check!(text == "73686f70\n", "project holds {text:?}");
     let log = a.log();
-    let project = dir.join("project");
+    let project = dir.join(&format!("project-{:016x}.new", o.word()));
     let flushed = log.iter().position(|c| c.op == Op::SyncAll && c.path == project);
     let named =
         flushed.and_then(|f| log[f..].iter().position(|c| c.op == Op::SyncDir && c.path == dir.path()).map(|k| f + k));

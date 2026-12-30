@@ -132,7 +132,7 @@ impl Machine {
             self.world.kill(p);
         }
         for d in &self.disks {
-            d.quiet_touches();
+            d.touches(false);
         }
         self.next()
     }

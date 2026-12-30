@@ -35,6 +35,7 @@ use super::{who, who_ns2, Row, Scratch, DIALS};
 use crate::check;
 
 pub mod left;
+pub mod takers;
 
 pub const HOLD_ROWS: &[(&str, Row)] = &[
     ("a_second_server_waits_and_takes_when_the_first_dies", a_second_server_waits_and_takes_when_the_first_dies),
@@ -650,7 +651,7 @@ fn a_hung_holder_that_wakes_answers_nothing_more() -> Result<(), String> {
     check!(turn(&[&a], 10_000, || w.count() >= 10), "A answers {} of 10 writes", w.count());
     let flush = da.pause(&[Op::SyncData], &format!("{word}-*"));
     check!(turn(&[&a], 2_000, || flush.try_arrived()), "A's journal never came to a flush");
-    da.quiet_touches();
+    da.touches(false);
     let before = answered_by_now(&a, &w);
     let b = start(r, &FaultDisk::new(who(42), &world), 42)?;
     let nb = open(&b.s, TABLE);
@@ -921,7 +922,7 @@ fn a_missing_file_found_once_gives_way() -> Result<(), String> {
     let read = db.pause(&[Op::OpenRead], "start-1-*");
     let b = start_off(r, &db, 42);
     check!(read.arrived(), "B never came to read start-1");
-    db.quiet_touches();
+    db.touches(false);
     let c = start(r, &FaultDisk::new(who(43), &world), 43)?;
     let nc = open(&c.s, TABLE);
     check!(turn(&[&c], 5_000, || c.holds(nc)), "C never takes the table from B, hung past its lease");
