@@ -598,7 +598,8 @@ fn a_clean_stop_leaves_no_spare() -> Result<(), String> {
 
 /// The look (`dir-lease.8`, DISK 2.5): once the segment being written has
 /// lost its name, to a file with the same bytes here, a flush posts no
-/// mark, and the journal stops `dir-held`.
+/// mark, and the journal stops `dir-held`, which says that file went, not
+/// the record.
 fn a_mark_needs_the_segment_s_name() -> Result<(), String> {
     let mut m = Machine::new();
     let (_d, _o, j, mut r) = first(&mut m)?;
@@ -610,7 +611,9 @@ fn a_mark_needs_the_segment_s_name() -> Result<(), String> {
     send(&j, rows.clone(), true)?;
     let (marks, stop) = until(&j, rows.last().unwrap().chain);
     check!(marks.is_empty(), "a mark after the segment's name changed: {marks:?}");
-    check!(matches!(&stop, Some(Stop::Held(h)) if h.name == "dir-held"), "the stop: {stop:?}");
+    let file = format!("the log file {:016x}-1 ", m.words[0]);
+    let says = |h: &::io::Refused| h.name == "dir-held" && h.why.starts_with(&file);
+    check!(matches!(&stop, Some(Stop::Held(h)) if says(h)), "the stop: {stop:?}");
     Ok(())
 }
 

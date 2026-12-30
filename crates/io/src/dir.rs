@@ -389,8 +389,13 @@ impl Files {
     /// says what is not done for it.
     #[must_use]
     pub fn taken(&self, so: &str) -> Refused {
-        let folder = self.folder.display();
-        Refused::dir_held(format!("the record of this server start in {folder} no longer names its file, so {so}"))
+        self.gone("the record of this server start", so)
+    }
+
+    /// The same for `what`, one of this start's files, as its log file.
+    #[must_use]
+    pub fn gone(&self, what: &str, so: &str) -> Refused {
+        Refused::dir_held(format!("{what} in {} no longer names its file, so {so}", self.folder.display()))
     }
 
     /// Flushes the folder's names.

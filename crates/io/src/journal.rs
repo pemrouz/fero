@@ -58,7 +58,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError, TrySendError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -1219,7 +1219,7 @@ impl Writer {
         let (Some(seg), false) = (self.seg.as_ref(), due.is_empty()) else { return Ok(()) };
         let named = || self.files.disk().name_of(&seg.handle).is_ok_and(|name| name == seg.name);
         if !rule!("dir-lease.8/log", named(), off = true) {
-            return Err(Stop::Held(self.files.taken("no mark is posted")));
+            return Err(self.nameless(&seg.name, "no mark is posted"));
         }
         due.sort_unstable_by_key(|g| (g.resource, g.group));
         due.dedup();
@@ -1298,6 +1298,12 @@ impl Writer {
         }
     }
 
+    /// The stop for the log file `path`, whose name went.
+    fn nameless(&self, path: &Path, so: &str) -> Stop {
+        let name = path.file_name().unwrap_or_default().display();
+        Stop::Held(self.files.gone(&format!("the log file {name}"), so))
+    }
+
     /// Takes the segment the maker named, waiting for it if it is not
     /// there yet (counted).
     fn switch(&mut self) -> Result<(), Stop> {
@@ -1337,7 +1343,7 @@ impl Writer {
                         self.seg = Some(Open { handle, end: segment::HEAD, reserve, name });
                         Ok(())
                     }
-                    _ => Err(Stop::Held(self.files.taken("no segment is made"))),
+                    _ => Err(self.nameless(&path, "no row is written to it")),
                 }
             }
             Made::Full(e) => {
