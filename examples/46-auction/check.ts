@@ -60,7 +60,7 @@ await check(import.meta, async (t) => {
 
   await bidUntil('30 bids on the teapot', ['teapot', 'cup'], () => taken('teapot').length >= 30 && taken('cup').length >= 10)
   const first = await kill()
-  // The cup closes while that server is away. It finds the close in the log when it is back.
+  // Nobody bids on the cup any more, so it closes about 5 seconds later, whoever leads it by then.
   await bidUntil('the cup is sold', ['teapot'], () => isSold(watcher, 'cup'))
   await bidUntil('the server is back', ['teapot'], () => servers.lines.some((l) => new RegExp(`^${first.server} +up again`).test(l)))
   all = []

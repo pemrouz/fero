@@ -296,9 +296,11 @@ fn each_start(ring_cap: u64) -> Result<(), String> {
         check!(turn_all(&[&s], &mut room, 10_000, || !c.codes(n).is_empty()), "write {n} answered");
         check!(c.codes(n) == [0], "write {n}: {:?}", c.codes(n));
         if n == 4 {
-            thread::sleep(Duration::from_millis(5));
+            // A batch is stamped with its thread's last tick, 5 ms back or
+            // more on a busy box, so the time stands well clear of both.
+            thread::sleep(Duration::from_millis(100));
             time = now_ms();
-            thread::sleep(Duration::from_millis(5));
+            thread::sleep(Duration::from_millis(100));
         }
     }
     let v = |q| Start::Version(Version::new(0, q).unwrap());
