@@ -1297,3 +1297,27 @@ Consequences:
 - `log-exact` takes `expired` in three more cases, each named in LOG.md and each only after a cut of the group's log; every other `expired` stays red.
 - The `log` world's lines are kept, as the other worlds' are.
 - Item 1's byte shape is slice 2's to build (SURFACE 7.2 item 42).
+
+## V5-106 — The four choices left in methods (2026-12-30; the owner's answer to SURFACE 7.3 items 6, 8, 52 and 53, the leans)
+
+Context: four points of methods in full (spec/METHODS.md) were the owner's: what `ctx.now()` reads, what an id looks like, how a caller reads what its own method wrote, and whether a handler has a time budget.
+
+Decision:
+1. **`ctx.now()`** (item 8) is the wall clock, read once a turn of the handler and written on the tape, so a replay gives it again. The other way was the last tick's time, up to 5 ms behind.
+2. **`ctx.id()` and `fero.id()`** (item 52) give 26 letters and digits, the time first and then 80 random bits (the ULID form), so keys sort by when they were made. The other ways were a UUID, or random alone, which tells nobody the time.
+3. **A read after one's own method call** (item 53): a `done` to a call carries the place of each slot its run wrote, up to 16, and past that none. So the caller's next read is never older than what its method wrote. The other way was a fresh read after each call, at one heartbeat round.
+4. **No time budget a handler** (item 6), beyond the caller's `timeout`: a handler past its caller's deadline runs on, and its later writes land. Looked at again when runs show that a handler outliving its callers matters.
+
+Consequences:
+- Item 3 is some 10 bytes a slot on a call's answer, and none on any other. Its bytes and build are METHODS pick 20's.
+- A call whose run wrote more than 16 slots says nothing of them, so a read made next may still be older. Such a caller asks for a fresh read.
+
+## V5-107 — A fresh read is asked by one bit of the `SUB` that asks it (2026-12-30; the owner's answer to SURFACE 7.3 item 43, the lean)
+
+Context: `get()` with no live link is answered by any copy, which may be a moment behind. `get({ fresh: true })` is for a reader that was told of a change by another way than fero, a queue or a redirect, and must not read a copy the change has not reached. A client had no way to say so in its message (spec/READS.md pick 1). The ways were: a flag of `SUB`; a selector of its own; every remote read fresh, at a trip between servers each; or, weighed again with the owner, a write that waits until every copy has it.
+
+Decision: `SUB` flag bit 0, *fresh*, legal beside a one-time read alone. A plain `get()` stays as it is, from here where a live link holds the row, else from any copy, and costs nothing more.
+
+Consequences:
+- The wait is the reader's, and only of the read that asks. A write that waits for every copy was not taken: one slow or dead server would hold it, and until its wait ends one reader sees the new value while the next sees the old.
+- A read that names the version it must reach, handed over with the message, would need no trip to the leader. It is an idea for later, not planned.

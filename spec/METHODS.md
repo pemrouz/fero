@@ -24,7 +24,7 @@ await shop.data.tea.call('sell', 2)
 | Piece | What | Where | Waits on |
 |---|---|---|---|
 | A9a, the door | picks 1 to 5: a method's place, its name, `call()`, `timeout` and `retry`, a failure nobody reads | the client's and the server's TypeScript | nothing |
-| A9b, inside a handler | picks 6 to 13: reads, `set(fn)`, `ctx.signal`, `ctx.now()`, `ctx.id()`, the replay | the server's TypeScript; an entry of call 1 | A9a; 7.3 items 8 and 52 for the last two |
+| A9b, inside a handler | picks 6 to 13: reads, `set(fn)`, `ctx.signal`, `ctx.now()`, `ctx.id()`, the replay | the server's TypeScript; an entry of call 1 | A9a |
 | A9c, the table | picks 14 to 19: the method table on an answer, `methods-only` by the server (SURFACE 5.10 pick 10; `methods.6` to `.8`) | SHAPES 7.5, `route.rs`, the client | 7.3 item 55 for the table's bytes |
 | A9d, the rest of a handler | `touch` and a room write of its own group in a hand-in (SURFACE 7.2 items 20 and 28), a lease, `connect()` and `changes()` | the kernel's hand-in; the line | A9b; its own frame |
 | A9e, the step | a method on a row or a partition acts alone (V5-69) | [STEPS.md](STEPS.md) | A9b, A4's hold, AN |
@@ -62,12 +62,12 @@ await shop.data.tea.call('sell', 2)
    - Reads of one turn that ask share one point. One not reached, as while a group knows no leader, is asked again 200 ms later while a read waits.
    - *Not* a form of call 9 that names a slot and a version and takes no Raft round: it needs the kernel, the wire and a tape kind, and it saves only that round, which no read waits for in the usual case.
    - A wait ends as pick 9 says.
-8. **`get({ fresh: true })`** is a fresh point (call 9), then the read. It needs no byte on a link, so it does not wait for SURFACE 7.3 item 43.
+8. **`get({ fresh: true })`** is a fresh point (call 9), then the read. It needs no byte on a link.
 9. **`get({ when })`** reads, tests, and reads again after each take that told of the row's group, until the test passes. Only a new version of the row is tested.
    - **How a wait ends** (picks 7 to 9), as a client's `get()` (READS pick 7): `aborted` at its signal, or at its `timeout`, none unless given; `closed` at the resource's close; and `aborted` at the run's end, for a value no one is left to use. One left at the run's end and never awaited is no unhandled rejection.
 10. **`set(fn)`** is the client's, `setfn.ts` as it stands, over the run as its host: it reads by picks 6 and 7, and writes as the run's `set` does, in the hand-in or as an own ask. After a `conflict` its next read is at the refusal's `current`, by pick 7. The run's end waits for it, through each of its tries, as for an own ask, so one the handler never awaited lands before the call is answered.
 11. **`ctx.signal`** (`methods.3`) is made at its first read, so a handler that never asks pays nothing. It aborts once, when the handler has settled, or when the run's group or resource goes first. Its reason is a `FeroError` `aborted` that says so. An `AbortController` is named in `client/src/world.ts` alone.
-12. **`ctx.now()` and `ctx.id()`**, with `fero.now()` and `fero.id()` (`world.2`, `world.5`). The lean, SURFACE 7.3 items 8 and 52:
+12. **`ctx.now()` and `ctx.id()`**, with `fero.now()` and `fero.id()` (`world.2`, `world.5`; V5-106):
     - `ctx.now()` is the wall clock in milliseconds, read at the first ask and the same until the handler next waits.
     - `ctx.id()` is a new id at each call: 16 bytes, 48 bits of the time and 80 random bits, as 26 letters and digits of Crockford's base 32. So ids sort by the millisecond they were made in, and two of one millisecond in no order.
     - **Both are written down, as notes.** A note is what the main thread gave a run by itself, which no other event of the tape shows. There are five: a time, an id's 16 bytes, the id of the run's own stream, that a read waits (its number in its run), and that it ended (the number, how many takes and hand-ins came before that end, and by what). A wait has two, since a read that still waits when the tape ends must be told from one answered at once.
@@ -80,7 +80,7 @@ await shop.data.tea.call('sell', 2)
     - Not played again: a wait ended by the handler's own timer, and a handler that reads a clock, a random source or a row by another way than its `ctx`.
     - A run **ends its stream** when it ends: the life's client lets its id go (server DESIGN 7.2), since no more asks come on it.
 
-**Not a pick.** A time budget for a handler, beyond its caller's `timeout`, is the owner's (SURFACE 7.3 item 6). The lean is none: a handler past its caller's deadline runs on, and its later writes land.
+**No time budget** for a handler, beyond its caller's `timeout` (V5-106): one past its caller's deadline runs on, and its later writes land.
 
 ## A9c: the method table
 
