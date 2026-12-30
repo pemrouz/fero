@@ -302,14 +302,7 @@ Boot is a server's start: from nothing to a kernel thread that steps. `server.rs
 
 #### What boot refuses
 
-Each stops the start with its name (V5-59). The first three are looked for in every retired folder before any row is read.
-
-| Found | Refusal |
-|---|---|
-| a `condemned-*` file: a write or a flush failed in that life (`journal.12`) | `dir-condemned` (129) |
-| a segment whose member id (the disk incarnation) is not this dir's: a file put here by hand | `dir-condemned` (129), naming the file |
-| a segment or boot record whose header reads whole, but with another kind or version (`journal.17`) | `dir-version` (131), naming the file |
-| a group whose log cannot be trusted (`journal.8`, `.16`) | `group-tainted` (130), naming the groups |
+A file or a group that a take cannot trust breaks the tables that need it, and no other: 2.14 lists each refusal (`journal.8`, `.12`, `.16`, `.17`), and [DISK.md](DISK.md) 2.3 says what a broken table does.
 
 A torn boot record is not refused. It names nothing, and its folder is still bounded (2.4).
 
