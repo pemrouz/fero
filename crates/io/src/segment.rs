@@ -166,9 +166,12 @@ impl Making {
             if stop.load(Ordering::Acquire) {
                 return self.leave([spare, reserve]);
             }
+            // The journal may wait on an ask, and a make may be slow: with a
+            // spare at hand, an ask is answered before the reserve is made.
+            let asked = if matches!(spare, Some(Ok(_))) { ask.try_recv().ok() } else { None };
             // What is missing, the reserve before the spare; the first
             // spare first, since the journal waits for it at boot.
-            if reserve.is_none() && self.spare > 0 {
+            if asked.is_none() && reserve.is_none() && self.spare > 0 {
                 reserve = rule!("journal.13", Some(self.reserve()), off = None);
             }
             if spare.is_none() {
@@ -183,7 +186,7 @@ impl Making {
                 }
                 return self.leave([spare, reserve]);
             }
-            match ask.try_recv() {
+            match asked.map_or_else(|| ask.try_recv(), Ok) {
                 Ok(n) => {
                     // Space may have been freed since the spare could not
                     // be made.
@@ -203,9 +206,7 @@ impl Making {
                     }
                     // A reserve that could not be made is tried again after
                     // the next ask.
-                    if matches!(reserve, Some(Err(_))) {
-                        reserve = None;
-                    }
+                    reserve = reserve.filter(Result::is_ok);
                     if made.send(answer).is_err() {
                         return self.leave([spare, reserve]);
                     }
