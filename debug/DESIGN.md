@@ -5,7 +5,7 @@ This page is the design of `fero debug`, the tool that answers "why is this row 
 What sits beside it:
 
 - what a server records and how it is replayed: [RECORDER.md](../spec/RECORDER.md); how a live server writes it: [SHELL.md](../spec/SHELL.md) 2.9
-- methods, and those that act alone: [SURFACE.md](../spec/SURFACE.md) 2.7 and 2.17
+- methods, and those that act alone: [METHODS.md](../spec/METHODS.md) and [STEPS.md](../spec/STEPS.md)
 - what the tries behind this page found, with their numbers: [SKETCHES.md](../spec/SKETCHES.md) 3
 
 **Words.** *The log* is what was decided, in order, a log for each group. *The recording* is all a server was told, in order: how it came to be decided. *A saved call* is one method call with all it was told and all it did, in a small file of its own. *Outside* is anything that is not fero: a web address, a file, another program.
@@ -199,7 +199,7 @@ Nothing asks for a change in the kernel now.
 
 | What | Whose page | When |
 |---|---|---|
-| A run's own stream id is drawn from its call, so a replay finds it without a guess | SURFACE 2.7, pick 9 | with the methods in full |
+| A run's own stream id is on the tape before its first use, so a replay finds it without a guess | [METHODS.md](../spec/METHODS.md) pick 13 | with the methods in full |
 | A step's reads and hand-ins stay in the order of the line's calls, each hand-in naming its call and each check what it read | SURFACE 2.17 | with methods that act alone |
 | Each life's folder names the code it ran | HEAL 2.14 | healing |
 | A life longer than the window still replays | RECORDER 2.13 | before the first release |

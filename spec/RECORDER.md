@@ -211,7 +211,7 @@ A run's own asks go down in a stream of their own, and the stream's id is random
 Not built yet:
 
 - Reads inside a handler. `get` and `connect` there are refused, in the run and in the replay.
-- `ctx.now()` and `ctx.id()` (`world.5`; [SURFACE](SURFACE.md) 2.7 designs them). They will come from the step's time, and from the life's seed with the call's link and ask number.
+- `ctx.now()` and `ctx.id()` (`world.5`), and the id of a run's own stream: each will be on the tape as a note ([METHODS](METHODS.md) picks 12 and 13).
 - **A call from a real server's tape.** This walk cannot take one, since a real main thread's turns are on no tape. None is needed: a call held to its own order of events, what it did and what it was told, replays alone, whatever turns the thread took ([SKETCHES](SKETCHES.md) 3). The debugger does it so ([debug/DESIGN](../debug/DESIGN.md) 2.4), and this walk then goes.
 
 `world/test/calls.test.ts` holds this section.
@@ -486,7 +486,7 @@ What this page designs is built, but for:
 
 - **RT2**, the 24-hour run, and an RT1 whose disk held steady (SHELL 5.5). They set the digest's spacing and the window live (7.2 item 3).
 - **`input-recorder.4`** with the journal's trim, and slice 2's new tape kinds ([HEAL](HEAL.md) 2.10 and 3.6).
-- **`world.5`**, then `ctx.now()` and `ctx.id()` in a call's replay, and a call replayed from a real server's tape (2.8; [SURFACE](SURFACE.md) 2.7 and 2.14).
+- **`world.5`**, then `ctx.now()` and `ctx.id()` in a call's replay, and a call replayed from a real server's tape (2.8; [METHODS](METHODS.md); [SURFACE](SURFACE.md) 2.14).
 - **A life longer than the window** (2.13), before the first release.
 
 ## 7. Risks, open points and owner points

@@ -137,7 +137,7 @@ World time is `START_MS` plus 1 ms a tick on the wall clock, and it stands still
 
 `client/src/world.ts` is the one source of time, random bytes and timers for the server and the client. Under a world it gives the running process's clock and seeded bytes (`world.2`), and setting a timer throws: the world ticks each process. A name the world does not bind is refused `unbound` (127) at the open, before any frame leaves (`world.1`).
 
-**Not built yet:** `fero.now()`, `fero.id()`, `ctx.now()` and `ctx.id()`. As drawn, `ctx.now()` is the time of the step it is called in, so it moves across awaits; what it reads on a live server is an owner's point of [SURFACE.md](../spec/SURFACE.md) (7.3 item 8). `ctx.id()` is drawn from a seed made of the life's seed and the call's link and ask number, which no two calls of a life share (`world.5`).
+**Not built yet:** `fero.now()`, `fero.id()`, `ctx.now()` and `ctx.id()`. [METHODS](../spec/METHODS.md) pick 12 draws them (`world.5`).
 
 ### 2.3 Below this world
 
@@ -843,8 +843,8 @@ The sweep, by hand, is `node world/sweep.ts`: every configuration but `still`, s
 
 What this page designs is built, but for:
 
-- `fero.now()`, `fero.id()`, `ctx.now()` and `ctx.id()` (7.2), with methods in full (SURFACE 2.7) and a method that acts alone (V5-69; SURFACE 2.17);
-- in a handler, reads, `touch`, `set(fn)` and a write to a room of the handler's own group, each refused `bad-arg` until then (SURFACE 2.7);
+- `fero.now()`, `fero.id()`, `ctx.now()` and `ctx.id()` (7.2), with methods in full ([METHODS](../spec/METHODS.md)) and a method that acts alone (V5-69; SURFACE 2.17);
+- in a handler, reads, `touch`, `set(fn)` and a write to a room of the handler's own group, each refused `bad-arg` until then (METHODS);
 - the scripted configurations, and the model bound that 2.5 owes (7.2);
 - founding through the store, in place of the fixed layout (HEAL 2.1, 2.3), and a clean stop that hands its groups' lead away (HEAL 2.7);
 - a server with no socket under `listen: false`, and `methods-only` where a server takes a client's write (2.9, 2.10; SURFACE 5.10);
@@ -864,11 +864,11 @@ What this page designs is built, but for:
 
 #### The product
 
-- **Time and ids.** `fero.now()`, `fero.id()`, `ctx.now()` and `ctx.id()` are not built, so `world.5` has no site and J12 is not run. `world.2`'s one file (`client/src/world.ts`) is where they go. An id's text form is not picked. Closed by SURFACE's step A9; what a live `ctx.now()` means is an owner's point there (SURFACE 7.3 item 8).
+- **Time and ids.** `fero.now()`, `fero.id()`, `ctx.now()` and `ctx.id()` are not built, so `world.5` has no site and J12 is not run. Closed by [METHODS](../spec/METHODS.md) pick 12, once the owner has said what a live `ctx.now()` is and what an id looks like (SURFACE 7.3 items 8 and 52).
 - **A client-role open in a server's process.** It runs on the process's client, over sockets (`links.1`). Should it use the line instead when the process is itself a server of that cluster? Closed when one of the two is picked and tested.
 - **An item larger than the take's room.** A take cuts only kinds 7 and 8 into parts. Any other item that does not fit `TAKE_ROOM` (1 MiB) stops the server: a batch near its own 1 MiB cap makes such a kind 1 item, and one listened row past it such an entry. Closed when a take can say that its room is too small, or can cut the item (SHAPES question 27).
 - **Streams with no lease.** A run's stream and a slot leader's own stream 0 belong to no session, so no lapse ends them (2.12). Which lease binds them, if any? The draft is the lease of the server life that runs them.
-- **A run stream's id is never let go.** The life's client keeps each run's stream id (`#ids`), so a server that runs many calls grows. Closed by a call that ends a stream, with SURFACE's step A9.
+- **A run stream's id is never let go.** The life's client keeps each run's stream id (`#ids`), so a server that runs many calls grows. Closed by [METHODS](../spec/METHODS.md) pick 13.
 - **A resend that comes late.** `Client.due()` does not count the resend span. So a server's own ask that Node never answers (`LEFT_OUT`, 2.5) may go again only at the main thread's next step, which on a quiet server can be long after. Closed when `due()` names the next resend.
 - **A run's end held by an own ask its step's tick ended.** A run's end waits for its own asks (`writer-judging.10`), and `finish()` reads the runs before it ticks the life's client. So an own ask that the tick ends, at its deadline, lets the end go only at the next step, which on a quiet server can be long after. Closed when that end asks for a step too.
 - **Two opens with different methods.** `methods` given twice in one life is refused `config`. Two servers of one cluster with different tables, as in a deploy, are not told apart (`methods.7`, slice 4).

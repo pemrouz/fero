@@ -5,7 +5,7 @@ These pages steer the build: a change starts here, then goes to the code. [STATU
 1. The pages:
    - [SYSTEM.md](SYSTEM.md): what fero v5 is, on one screen.
    - [SHAPES.md](SHAPES.md): every shape in bytes.
-   - [SURFACE.md](SURFACE.md): what an app calls, and the rules behind it (slice 4). [CONFIG.md](CONFIG.md): what a process reads beside its code, and when a number is a key. [STEPS.md](STEPS.md): a method that acts alone (V5-69). [LOG.md](LOG.md): the log over a link, A6's frame. [READS.md](READS.md): reads, A7's frame.
+   - [SURFACE.md](SURFACE.md): what an app calls, and the rules behind it (slice 4). [CONFIG.md](CONFIG.md): what a process reads beside its code, and when a number is a key. [STEPS.md](STEPS.md): a method that acts alone (V5-69). [LOG.md](LOG.md): the log over a link, A6's frame. [READS.md](READS.md): reads, A7's frame. [METHODS.md](METHODS.md): methods in full, A9's frame.
    - [SHELL.md](SHELL.md): the server's process: files, sockets, threads, the addon.
    - [ROWSTORE.md](ROWSTORE.md): how a server's row store keeps its rows.
    - [HEAL.md](HEAL.md): groups that heal, grow, stop and come back (slice 2).

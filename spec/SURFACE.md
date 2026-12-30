@@ -29,7 +29,7 @@ Section 6 has the order of the rest, 7.2 the builder's open points and 7.3 the o
 
 ## 0. The picks, one line each
 
-Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5.19; 6 in 2.4; 7 to 10 in 2.7; 11 in 2.11; 12 in 2.13; 13 in 2.14; 14 in 2.10; 15 in section 4; 16 in 2.17.
+Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5.19; 6 in 2.4; 7 to 10 in [METHODS.md](METHODS.md); 11 in 2.11; 12 in 2.13; 13 in 2.14; 14 in 2.10; 15 in section 4; 16 in 2.17.
 
 ## 1. Where it sits
 
@@ -147,23 +147,7 @@ The fold version is to be `data`'s build digest (`fold-version.2`, `data-contrac
 
 ### 2.7 Methods in full
 
-**Not built yet**, but for the reason of a nested call. What runs today is slice 1's form (server/DESIGN.md 2.9): a handler is `(arg, ctx)`, `ctx` holds `at`, `data` and `batch`, and each of its writes lands on its own. In a handler, reads, `connect`, `touch` (7.2 item 28), `set(fn)`, a write to a room of its own group (7.2 item 20) and every call option are refused `bad-arg`.
-
-What follows is what every method gets (step A9 of section 6). The point on reads is a root method's: one called on a row or a partition reads as 2.17 says.
-
-- **The method table** (`methods.5` to `.8`). A server's open refuses a method named like a fero word, `bad-name`. The table rides the open's answer, and its version every answer. So a client refuses an unknown name with no trip, `no-such-method`, and fetches the table again when it sees a newer version. A call made before any answer waits, as a write does.
-- **`lens.call(name, arg)`** (`methods.4`) calls a method by a name held in a variable.
-- **The path check** (`call-path.1`). A method declares its place: the root, a row, a partition or any. A call elsewhere is `bad-path`, before the handler runs.
-- **`retry: true`** (`methods.11`, `.13`). The call is sent again when its server is lost, each time as a new ask with a new number. Without it the caller gets `unknown`, and nothing is sent again.
-- **`ctx.signal`** (`methods.3`, `data-views.1`) aborts when the call ends, so the links and views the handler made end with it.
-- **A failure nothing handles** (`error-shape.2`) prints one line, and never crashes the process.
-- **Reads in a handler** (pick 7). `ctx.data` and `ctx.at` read through the server's backing: each read is a line call on the tape (call 6, SHAPES 10.1) or a take's notices, and the run keeps nothing across takes. So a replay (RECORDER 2.8) can serve a read that the old code never made, if it steps the replayed kernel as it walks the call. `get({ fresh: true })` in a handler is a fresh point (call 9), on the tape too.
-- **`ctx.now()` and `ctx.id()`** (pick 8; `world.5`), with `fero.now()` and `fero.id()` (`world.2`). In a handler both come from what the tape holds, live as in the test world, so a replay gives the same values.
-  - `ctx.now()` is the time of the last tick Node stepped before the take the run last resumed from. So it may lag the wall clock by a tick, 5 ms, and that is the owner's to say (7.3 item 8). If a real tape's ticks do not carry the time, it is the take's own (7.2 item 9).
-  - `ctx.id()` is drawn from the life's seed and the call's link and ask number.
-- **A run's own stream** (pick 9). The id of the stream a run's own asks use is to be drawn in that way too. A replay then knows which recorded stream a call opened, where it guesses today (RECORDER 2.8, "Which recorded asks are the run's"). No byte moves. The same step lets a run end its stream, whose id is never let go today (server DESIGN 7.2).
-- **A nested call's reason** (pick 10; `methods.10`). **Built.** A run that ends by an uncaught `FeroError` hands down that error's code and reason, so a caller two levels up sees why (server DESIGN 2.9, "How a run ends").
-- **A time budget.** A call's deadline is its caller's `timeout` (`error-shape.3`). A handler past it runs on, and its later writes are refused by their own deadlines. A budget that users set is the owner's (7.3 item 6).
+Its own page: [METHODS.md](METHODS.md), the frame of step A9 but for the method that acts alone (2.17). What runs today is slice 1's form ([server DESIGN](../server/DESIGN.md) 2.9), with the reason of a nested call (pick 10; `methods.10`).
 
 ### 2.8 `f.cluster` and the memory guard
 
@@ -232,7 +216,7 @@ Open: how a one-box store deletes only if equal, which needs a lock where its cr
 **Not shipped yet.** Its design, by example and for all its stages, is [debug/DESIGN.md](../debug/DESIGN.md). An early tool runs from the repo ([DEBUGGER.md](DEBUGGER.md)). Slice 4 ships what opens folders, of stopped and of running servers (pick 13):
 
 - **No cargo.** The list, a write's steps and a call run again read the files alone. The proof that a recording is whole replays the kernel through the WASM build of `sim`, which gains one export, `real_replay`: a life's `node-<E>-<k>` files and each kernel thread's tape, each replayed alone, then the line's view made again from the front thread's record (SHELL 2.9, 2.15). So the package carries `debug/` and one `.wasm` file.
-- **Calls on a real run** need nothing new on the tape: each is held to its own order of events. They need the run's stream id drawn from the call (pick 9), and `ctx`'s ids and times as 2.7 has them.
+- **Calls on a real run** need nothing new on the tape: each is held to its own order of events. They need the run's stream id, and `ctx`'s ids and times, on the tape ([METHODS](METHODS.md) picks 12 and 13).
 - **The last call.** **Built** (SHELL 2.8; 7.3 item 30).
 - **A call tree.** Running a call again runs the calls it made and those that made it. Each callee's new end is fed to its caller until nothing moves, with a cap on the passes that names what did not settle.
 - **Repeatable or not.** Each call is run twice first; the words are the owner's (7.3 item 5).
@@ -927,7 +911,7 @@ Each step has a short code, which comments, tests and other pages use.
 | A6 | a log reader's rate (LOG.md, *The lines*): `load` has no `--log` yet | the line read, three runs in one sitting | nothing |
 | A7 | reads, but for the versions of 5.5 (5.21): A7a, the client's; A7b, `fresh` at a leader | the client's tables; `fresh` at a leader | A6, AD; for A7b, 7.3 item 43; slice 2's settings record for `open.5` |
 | A8 | `methods-only` by the server that receives the write (7.2 item 22); a row past 64 MiB refused where it is issued (`write-surface.4`'s row half, 5.10); a write's `timeout` option (2.6) | the client's and the server's tables | A9's method table |
-| A9 | methods in full (2.7): the method table; reads, `touch`, `set(fn)` and own-group room writes in a handler (7.2 items 20 and 28); `ctx.now()` and `ctx.id()`; the run's stream; leases. Then a method on a row or a partition as a step (2.17) | `methods` for TEST-09; J12, the server page's test of `ctx.now()` and `ctx.id()`; `steps` and `alone` | A7; for the step, A4's hold and AN |
+| A9 | methods in full ([METHODS.md](METHODS.md), which has its pieces A9a to A9d); then a method on a row or a partition as a step (2.17), A9e | `methods` for TEST-09; J12, the test of `ctx.now()` and `ctx.id()`; `steps` and `alone` | A7; for the step, A4's hold and AN |
 | A10 | `f.cluster` and the memory guard (2.8) | OPS-08's test; the guard's table | A7; slice 2's write gate for `memory-guard.4` |
 | A11 | the test world (2.10): the shuffle, the binding, the clock stand-ins, `types.1` | TEST-04; the clock's count named; the file of wrong lines | A9 |
 | A12 | the WebSocket listener and the browser (2.11) | the listener's table; the fuzz target; the demo; fan-out over WebSocket | A5 |
@@ -937,7 +921,7 @@ Each step has a short code, which comments, tests and other pages use.
 | A16 | the ladder and the tour (2.16) | the ladder's script ends `ok`; a browser tab live on a row | A1 to A15 |
 | A17 | the slice's end: each rule's switch turns a named test red, for at least 85 % of them (section 4); the map, the simplify review | the pins on the laptop, and every earlier pin again | all |
 
-A7 is next (5.21), A7a first: A9 and A10 wait on it. A9 can be built in two halves: 2.7 first, and the step (2.17) once A4 is in. A2 and A5 need nothing of each other. A12 can run beside A6 to A9, and A15 beside A10 to A14 once A9 is done.
+A7 is next (5.21), A7a first: A9 and A10 wait on it. A9 is built in pieces: METHODS.md's first, and the step (2.17) once A4 is in. A2 and A5 need nothing of each other. A12 can run beside A6 to A9, and A15 beside A10 to A14 once A9 is done.
 
 ## 7. Risks, open points and owner points
 
@@ -958,7 +942,6 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 - **6. The one-box store's delete-if-equal** (2.13). Closes at A14's frame, with the store's table under the power-cut sweep.
 - **7. A replayed kernel that judges one ask without applying it** (2.14), so the debugger can say what a new write would have been answered. It is built as a test-only input under `sim`, or left to the hosted stage's forks. Closes at A15's frame.
 - **8. How a client hears `f.cluster`'s numbers** (2.8). Closes at A10's frame.
-- **9. Where `ctx.now()`'s time comes from on a real tape** (2.7): the last tick's time before the take, if a real tape's ticks carry it, else the take's own. Closes at A9's frame, before J12's run.
 - **13. `shape-rule.1`, not built yet.** A field write whose parent is missing is to be refused `absent-path`. The kernel, the simulator's plain model (`crates/sim/src/beside/plain.rs`) and the kernel's event tables learn it in one change. The seed lines then move once, and are read against a reading written before that run.
 - **17. A merge as a batch's item, not built yet**: left out at the judge, `bad-arg` where it is issued. The way: the judge expands it inside the batch's own undo, and the batch's answer list gives it one entry, its last record's version. Closes before A16's tour.
 - **18. A room write walks every row of its group**, as does a server's read of one partition, since no index goes from a partition to its rows. It is not timed. Closes before any bar reads a room write: an index by partition that the apply keeps, or a reading that shows the walk is cheap enough at the sizes the owner names.
@@ -996,9 +979,9 @@ Each is asked before the step it names, A16 if it names none. Where something is
 - **3. The words of the room's size rule**: "one batch", 1 MiB, refused `room-too-large`. Built so (5.9).
 - **4. What a test world does with a handler that reads the clock** (2.10). The lean: stand-ins for the whole process that count and name such reads, which also give a user's own test code the world's clock. The other ways: refuse the read, or no stand-ins and the debugger's repeat check alone. Before A11.
 - **5. The words of the clock's line and of "not repeatable"** in the debugger (2.10, 2.14). Before A15.
-- **6. A time budget a handler**, beyond the caller's `timeout` (2.7): a key users would set. Before A9, and only if A9's runs show that a handler outliving its callers matters.
+- **6. A time budget a handler**, beyond the caller's `timeout` ([METHODS](METHODS.md)): a key users would set. The lean: none, until runs show that a handler outliving its callers matters.
 - **7. The browser client's size**, once measured. It has no bar yet. Before A17.
-- **8. A live `ctx.now()`** (section 0, pick 8). The lean: the last tick's time before the take. It may lag the wall clock by a tick and stays the same within a take. The other way is the wall clock at the call, which no replay can give again. Before A9.
+- **8. A live `ctx.now()`** ([METHODS](METHODS.md) pick 12). The lean: the wall clock, read once a turn and written on the tape, so a replay gives it again. The other way: the time of the last tick, up to 5 ms behind. Before A9b.
 - **10. Which web pages may open a WebSocket link** (2.11): only pages served from this machine until the door, and the key that names others. Before A12.
 - **11. An op on a value that is not a number** (5.6 pick 6). Built: `conflict` with the row's version, since an op asks that what is there be a number. The other ways are `bad-shape` or a new code.
 - **12. A repeat of an op carries no result** (5.6 pick 8). After a retry that met a repeat `a.value` is missing, where API.md's P-11 promises the count. The ways: a kept answer grows from 32 bytes to 40 to hold it (PK1 read again); the leader reads the record back from the log; or the promise is read as "on the first answer".
@@ -1038,6 +1021,7 @@ Each is asked before the step it names, A16 if it names none. Where something is
 - **49. A server's root operators and functions** (READS.md pick 18). API.md 3.8 and 3.10 run a handler's and a `hold: 'all'` server's root operators, "functions included". Built: a function left of `connect()` is `unencodable` on every host. Lean: so, one rule wherever code runs; a function runs right of `connect()`. Other way: API.md's, `line.1` asking `LensHost.every`, and `ctx.data` typed apart: it matters once slice 5 runs them. Before slice 5.
 - **50. A loop's cost** (READS.md). API.md 3.10 and 4 give +116 to +137 ns a commit over a callback keeping up, +166 to +241 in bursts (E-56 probe 2). Measured: +0.40 µs a link a commit keeping up, +0.35 at ten commits a turn; a bare `for await` turn is 0.22 µs on Node 22. Lean: API.md takes these, recorded, not a bar. Other way: a bar at API.md's, under one turn's cost, met only by merging more commits a turn, each later. Before A16.
 - **51. `get()` beside a new link on kept rows** (READS.md pick 17). Under `hold: '200MB'` a link made again is ready at once with the rows its selection left, however old, and what came since follows. A `get()` made then answers from them, as beside any link. Lean, built: so, since the link holds them on purpose. Other way: the link is ready at the server's first word, and a `get()` waits for it: a trip, and a new empty `DELTA` where nothing came since. Before A16.
+- **52. The text of `ctx.id()` and `fero.id()`** ([METHODS](METHODS.md) pick 12), which apps use as row keys. The lean: 26 letters and digits, the time first and then 80 random bits (the ULID form), so keys sort by when they were made. The other ways: a UUID, 36 characters; or random alone, 22, which tells nobody the time. Before A9b.
 
 Answered, and cited by number: 1, steps beside slice 2 (V5-66); 32, a write's grant in each answer (V5-99); 9, what `equals` may cost (V5-70); 26, `touch()` with no `ttl` (V5-81, [card 0025](cards/0025-touch-length.md); 5.13 picks 4 and 6 to 8); 27, a plain write's speed line (V5-73); 28, one notice a row a take (V5-72); 35 and 38 to 42, the seven choices left in `changes()` (V5-105).
 

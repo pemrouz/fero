@@ -1,0 +1,93 @@
+# Methods in full
+
+Step A9 of the full API (slice 4), but for the method that acts alone, which is [STEPS.md](STEPS.md). It was section 2.7 of [SURFACE.md](SURFACE.md), whose words it uses. This page is the frame: what is not under **Built** is not built yet.
+
+**Built.** What runs today is slice 1's form ([server DESIGN](../server/DESIGN.md) 2.9): a handler is `(arg, ctx)`, `ctx` holds `at`, `data` and `batch`, and each of its writes lands on its own. A run that ends by an uncaught `FeroError` hands down that error's code and reason, so a caller two levels up sees why (`methods.10`). In a handler, reads, `connect`, `touch`, `set(fn)`, a write to a room of its own group and every call option are refused `bad-arg`.
+
+```ts
+const shop = await fero('shop', { methods: {
+  sell: { at: 'row', async run(n: number, ctx) {
+    const row = await ctx.at.get()                               // this server's copy: no trip
+    if (row === undefined) throw new Error('not sold here')
+    await ctx.at.stock.set(op.incr(-n, { min: 0 }))
+    ctx.data[ctx.id()].set({ sold: n, at: ctx.now() })
+    return (await ctx.at.stock.get())                            // never behind the handler's own write
+  } },
+  ping: () => 'pong',                                            // a bare function: called on the root
+} })
+await shop.data.tea.sell(2, { retry: true, timeout: '5s' })
+await shop.data.tea.call('sell', 2)
+```
+
+**The pieces**, each merged on its own:
+
+| Piece | What | Where | Waits on |
+|---|---|---|---|
+| A9a, the door | picks 1 to 5: a method's place, its name, `call()`, `timeout` and `retry`, a failure nobody reads | the client's and the server's TypeScript | nothing |
+| A9b, inside a handler | picks 6 to 13: reads, `set(fn)`, `ctx.signal`, `ctx.now()`, `ctx.id()`, the replay | the server's TypeScript; two forms of the line | A9a; 7.3 items 8 and 52 for the last two |
+| A9c, the table | the method table on an answer, `methods-only` by the server (SURFACE 5.10 pick 10; `methods.6` to `.8`) | SHAPES 7.5, `route.rs`, the client | its own frame: the table's bytes are the owner's |
+| A9d, the rest of a handler | `touch` and a room write of its own group in a hand-in (SURFACE 7.2 items 20 and 28), a lease, `connect()` and `changes()` | the kernel's hand-in; the line | A9b; its own frame |
+| A9e, the step | a method on a row or a partition acts alone (V5-69) | [STEPS.md](STEPS.md) | A9b, A4's hold, AN |
+
+## A9a: the door
+
+1. **A method says where it may be called** (`call-path.1`; V5-12 pick 13). A bare function is called on the root. `{ at, run }` is called where `at` says: `'row'`, `'partition'` or `'any'`. At depth 1 a partition is the row. `'any'` is the root, a partition, or a row, and a lens on a field counts as its row. Any other key or value there is `config` at the open; `{ view }`, `{ pages }` and `{ fold }` are too, their hint saying that they are not built yet.
+   - The server checks the call's path before the handler runs, and ends the call `bad-path`. Nothing of the handler ran.
+   - Until A9c the client has no table, so its refusal comes with the answer. The hint names the way to declare it.
+   - This changes what runs today, where a bare function may be called anywhere: the examples, the world's `totals` and every test that calls one on a path take `{ at, run }` in the same commit.
+2. **A method may not take a fero word where it would be called** (`methods.5`). The open refuses it `bad-name`, naming the method, before anything starts. For the root, `'partition'` and `'any'`: each verb of a lens, `call`, `batch`, the words not built yet, the operators and the seven probe names. For `'row'`: the same but the operators and `batch`. The words stand in one place, `client/src/lens.ts`, which the server's open asks.
+3. **`lens.call(name, arg, opts)`** (`methods.4`) is the call `lens.name(arg, opts)`, for a name held in a variable. `call` is a verb of every lens from then on. A name that is not text, or is empty, is `bad-arg`.
+4. **Two call options**, the call's second argument. `once` stays `bad-arg` (slice 8), its hint saying so.
+   - `timeout`, a Duration as a wait's is, from 1 ms to 24 h: the call's deadline in place of 10 s (`error-shape.3`).
+   - `retry: true` (`methods.11`, `.13`): where the call would end `unknown` because its server or its link was lost, it goes again as a new ask with a new number, until its deadline. An `unknown` that the call's own handler let through is `threw` (V5-55), so it never goes again. The attempt that is lost is a hole, as today. A call sent twice may run twice, which is what the word says.
+   - A handler's own nested calls take both.
+5. **A failure nobody reads is one line** (`error-shape.2`). A write or a call that ends refused or unknown, whose handle no one has awaited, prints one line of the fault printer: the verb, the path, the code and the hint. It never stops the process.
+   - *When.* 1 s after it ended, by the client's ticks, so that `const a = ..., b = ...; await a; await b` prints nothing. A handle read by then is let go. `then`, `catch` and `finally` count as reading.
+   - *Bound.* A client keeps at most 64 such handles; past that the oldest are counted, and the line says how many more there were.
+   - In a handler it is the same: the run ends with its value, and the line says what its unread write came to. The run does not fail for it: `methods.10` says what ends a run.
+   - An assignment prints at once, as today.
+
+## A9b: inside a handler
+
+6. **A read goes to this server's own copy** (SURFACE pick 7): `ctx.at.get()` and `ctx.data...get()` are call 6 on the line, one a read, answered in the same turn, the value frozen (V5-43). No trip, no subscription, and nothing kept. The options are the client's, by the same reader (`getArgs`): `version`, `when`, `signal`, `timeout`, and `fresh`. On the root it is a pass over every row. An array stepped into by a name is `bad-path`, by the client's `leafAt`.
+7. **Never behind what the handler has seen** (`positions.2`, on the server). A copy that follows may lag an answer the run already has: its own write to the other group's row, or a nested call's. So a read holds the place it must be at: the highest the life's client has seen in the row's slot.
+   - The row comes with its version. At or past the place: that is the answer, and nothing waits, which is every read of the run's own group.
+   - Else the run asks a **point at a place**, a second form of call 9: the resource, the slot and the version. Node ends it, by kind 12 as any point, at the first gather whose rows hold that slot at or past that version. It takes no Raft round. Then the row is read.
+   - A point whose group leaves this server ends not reached, and the read rejects `ended`.
+8. **`get({ fresh: true })`** is a fresh point (call 9), then the read. One not reached is asked again 200 ms later, until the option `timeout`, 10 s when none is given, then `timeout`. It needs no byte on a link, so it does not wait for SURFACE 7.3 item 43.
+9. **`get({ when })`** reads, tests, and reads again after each take that told of the row's group, until the test passes. Only a new version of the row is tested. It ends `aborted` at its signal or its timeout, and at the run's end.
+10. **`set(fn)`** is the client's, `setfn.ts` as it stands, over the run as its host: it reads by picks 6 and 7, and writes as the run's `set` does, in the hand-in or as an own ask. After a `conflict` its next read is at the refusal's `current`, by pick 7.
+11. **`ctx.signal`** (`methods.3`) is made at its first read, so a handler that never asks pays nothing. It aborts once, when the handler has settled, or when the run's group or resource goes first. Its reason is a `FeroError` `aborted` that says so. An `AbortController` is named in `client/src/world.ts` alone.
+12. **`ctx.now()` and `ctx.id()`**, with `fero.now()` and `fero.id()` (`world.2`, `world.5`). The lean, SURFACE 7.3 items 8 and 52:
+    - `ctx.now()` is the wall clock in milliseconds, read once a turn, at the first ask, and the same until the handler next waits.
+    - `ctx.id()` is a new id at each call, from the platform's random bytes.
+    - **Both are written down.** The first `ctx.now()` of a turn and each `ctx.id()` make call 10, a **note**: form 1 a time, form 2 the 16 bytes an id was made from. Node does nothing with it but tape it, in its order among the line's calls. So a replay gives the same values, on a real tape too, and the clock is not a tick behind.
+    - `fero.now()` and `fero.id()` are for code outside a handler and write no note.
+13. **The replay of one call** (RECORDER 2.8) serves a read, a point and a note from the line view, in the order the run made them. A read the old code never made is asked of the replayed kernel, stepped as the walk goes. The id of a run's own stream is drawn as an id is, with a note before it, so the replay knows which recorded stream is the call's, where today it guesses.
+    - A run **ends its stream** when it ends: the life's client lets its id go (server DESIGN 7.2), since no more asks come on it.
+
+**Not a pick.** A time budget for a handler, beyond its caller's `timeout`, is the owner's (SURFACE 7.3 item 6). The lean is none: a handler past its caller's deadline runs on, and its later writes land.
+
+## The tests
+
+Written before the code; each plant turns its test red, and each new marker bites switched off.
+
+- **D1** (`server/test/door.test.ts`): each `at` against each place, at depth 1 and at the test-only depth 2; a call elsewhere is `bad-path` and its handler never ran; each wrong form of a method. Plants: a field's lens taken as a row for `'row'`; the check after the handler has begun.
+- **D2** (same file): each word of each list, on each place, `bad-name` with the method named, and no server started; the lists against the lens's own switch, so that a new verb cannot be left out. Plant: a verb missing from the list.
+- **D3** (`client/test/call.test.ts`): `call()` against the call by name, byte for byte; `timeout` at, below and past its range; `retry` over a lost link before and after a copy left, over `unknown`, over `threw`, past the deadline; numbers never used again. Plants: the lost number sent again; a retry after `threw`; a retry past the deadline.
+- **D4** (`client/test/unread.test.ts`): awaited late within 1 s, never awaited, past 64, a refused and an unknown one, a call, a batch, a `set(fn)`; none for a done write. In a live process: the line comes and the process runs on. Plants: the line at once; the list without its bound.
+- **H1** (`server/test/reads.test.ts`): each form of `get` against a model of the rows, seeded, both groups; the value frozen; a line call a read and none after. Plant: a read of the take before.
+- **H2** (same file, and `crates/kernel/tests/nodes/`): a write to the other group, then a read, the copy held back: the read waits and gives the write. One row at the place asks no point. The point's rows: reached already, reached by a later apply, a slot of the other group, a closed resource, a group that goes, both thread settings. Plants: a point ended at the commit and not at the gather; a read that skips the place.
+- **H3**: `when` over a row that comes, goes and changes back; a wait ended by each end; `set(fn)`'s table F1 to F7 run in a handler. Plant: a wait left after the run ended.
+- **H4**: `ctx.signal` at a return, a throw, a lost group, a close; never made when never read. Plant: an abort before the handler settled.
+- **H5** (J12): `ctx.now()` the same through a turn, another after an `await`; ids never the same twice; a seed gives the same ones twice; each on the tape once. Plants: `world.5` off; a note left out.
+- **The world**: `totals`' methods gain a read after a write to each group, a `set(fn)`, a time and an id, so the lines of `methods` move and are kept again. Monitor `run-reads`: each read of a run gives its row at or past every version the run was told of before. `call-replay` holds every one of them. Seeds 1 to 200 twice, the same lines, then 1 to 1,000.
+- **A real server** (`server/test/live.test.ts`): a handler that reads its write to a row another server leads, over three servers, 1,000 times.
+
+**The lines**, set before any run; none is a bar, each is read before and after in one sitting:
+- a call whose handler does nothing, and one that makes one write (`perf/addon`): no slower than the base;
+- a handler's `get()` of one row, held at its place, and of a row the copy lags for;
+- a turn's tape bytes, for a call with and without `ctx.now()`;
+- a plain write's count: the same, since no plain write meets any of this.
+
+**The build**, about 1,900 lines with tests *(a guess)*. A9a: 1, picks 1 and 2 (350); 2, picks 3 and 4 (300); 3, pick 5 (200). A9b: 4, pick 6 (200); 5, pick 7 with the kernel's form (300); 6, picks 8 to 10 (250); 7, picks 11 and 12 (150); 8, the replay and the world (150, and the lines kept again). Steps 5 and 7 touch `crates/kernel` and `crates/wire`, so gate 9 and the timed frames are read after them.

@@ -1297,7 +1297,7 @@ What this page designs is built, but for:
 - **RT2**, the 24-hour run (5.5). It also reads what a long life holds of lapses ([server/DESIGN.md](../server/DESIGN.md) 7.2).
 - **A nightly job** (BUILD 4.2): ASan and TSan over `io` and `node` (5.2), and a look for known faults in the versions [crates.json](crates.json) lists (V5-58).
 - **P7**, the floors on three separate disks, before the first release (V5-47). It sets how PERF-08's 0.5 ms splits between Rust and the main thread ([NOTES](NOTES.md) 48).
-- **`world.5`**, `ctx.now()` and `ctx.id()`: a slice-1 rule with no code. [SURFACE](SURFACE.md) 2.7 designs it and its step A9 builds it.
+- **`world.5`**, `ctx.now()` and `ctx.id()`: a slice-1 rule with no code. [METHODS](METHODS.md) pick 12 designs it, for A9.
 
 Two things stand in for a later slice's, by the owner's leave (V5-61):
 
