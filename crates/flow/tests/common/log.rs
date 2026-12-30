@@ -991,7 +991,8 @@ fn a_reader_starts_where_each_start_lies() -> Result<(), String> {
             check(seqs == want, &format!("case {k}, ring {ring}: got {seqs:?}, want {want:?}"))?;
             check(end.is_none(), &format!("case {k}: ended {end:?}"))?;
             check(snaps.first() == Some(&Some(10)), &format!("case {k}: the first SNAP {snaps:?}"))?;
-            let found = matches!(start, Start::Back(_) | Start::Version(_) | Start::Time(_));
+            // A found start's second `SNAP` names it; `'earliest'`'s, the log's start (pick 2).
+            let found = matches!(start, Start::Earliest | Start::Back(_) | Start::Version(_) | Start::Time(_));
             let second = if found { vec![Some(10), Some(first - 1)] } else { vec![Some(10)] };
             check(snaps == second, &format!("case {k}, ring {ring}: the SNAPs {snaps:?}, want {second:?}"))?;
         }
@@ -1292,7 +1293,7 @@ fn a_feed_below_a_row_begins_at_its_whole_value() -> Result<(), String> {
         (Start::Place, &[(a, 8)], 8, None),
         (Start::Place, &[(a, 9)], 10, None),
         (Start::Place, &[], 10, None),
-        (Start::Earliest, &[], 1, None),
+        (Start::Earliest, &[], 1, Some(0)),
     ];
     for ring in [1 << 20, 1] {
         for (k, (start, cursor, first, second)) in cases.into_iter().enumerate() {

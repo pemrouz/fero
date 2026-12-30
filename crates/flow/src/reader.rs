@@ -67,7 +67,7 @@ pub(crate) struct Read {
     /// Whether the lens is below a row: a field path.
     below: bool,
     /// The lens's slots: its partition's, or every slot of the group.
-    slots: Vec<u16>,
+    pub(crate) slots: Vec<u16>,
     /// Where it ends.
     end: Until<Vec<(u16, u64)>>,
     /// Its window, from its first `CREDIT`, and the bytes framed since
@@ -315,7 +315,7 @@ impl Links {
 
     /// A `SNAP` of no row, one part, at `place`, last on the reader's
     /// queue.
-    fn read_snap(&mut self, link: LinkId, sub: u64, place: &[(u16, u64)]) {
+    pub(crate) fn read_snap(&mut self, link: LinkId, sub: u64, place: &[(u16, u64)]) {
         let place: Vec<(u16, Version)> =
             place.iter().filter_map(|&(s, q)| Version::new(EPOCH, q).ok().map(|v| (s, v))).collect();
         let mut msg = Vec::new();

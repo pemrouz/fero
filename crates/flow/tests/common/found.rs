@@ -26,6 +26,7 @@ pub const ROWS: Table = &[
     ("a_time_below_raft_entries_at_the_top_is_found", a_time_below_raft_entries_at_the_top_is_found),
     ("an_end_no_write_passes_ends_at_once", an_end_no_write_passes_ends_at_once),
     ("earliest_on_a_cut_log_reads_from_the_cut", earliest_on_a_cut_log_reads_from_the_cut),
+    ("earliest_is_told_where_the_cut_left_it", earliest_is_told_where_the_cut_left_it),
 ];
 
 /// A time's search below the ring meets Raft's own entries, which have no
@@ -425,4 +426,24 @@ fn earliest_on_a_cut_log_reads_from_the_cut() -> Result<(), String> {
     step(&mut l, Input::LogFrom { link: L1, sub: 1, first: 4, slots: &[a], seqs: &[3] });
     let (seqs, _, end) = got(&drain(&mut l)?, 1);
     check(seqs == [5] && end.is_none(), &format!("the ring past the cut: {seqs:?} then {end:?}"))
+}
+
+/// A reader from `'earliest'` is told where it starts by a second `SNAP`
+/// of no row, as a found start is (LOG.md pick 2): each of its slots at
+/// the cut's place where the log was cut, else at the log's start. Sent again from them, as its client sends
+/// it after a lost link before its first entry, it reads on from the cut
+/// and is not `expired`. Red when only now's `SNAP` comes.
+fn earliest_is_told_where_the_cut_left_it() -> Result<(), String> {
+    let (a, b) = (slot("u1"), slot("u2"));
+    for (cut, want, from) in [(&[(a, 4), (b, 4)][..], Some(4), 8), (&[][..], Some(0), 0)] {
+        let (mut l, log) = model(20, 1);
+        let fx = reader(&mut l, 1, (&["u1"], &[]), Start::Earliest, Until::Never, &[]);
+        let (_, snaps, end) = got(&serve(&mut l, &fx, &log[from..], cut, 2)?, 1);
+        let told = snaps.len() == 2 && snaps.get(1) == Some(&want);
+        check(told && end.is_none(), &format!("cut {cut:?}: SNAPs at {snaps:?}, then {end:?}"))?;
+    }
+    let (mut l, log) = model(20, 1);
+    let fx = reader(&mut l, 2, (&["u1"], &[]), Start::Place, Until::Never, &[(a, 4)]);
+    let (seqs, _, end) = got(&serve(&mut l, &fx, &log[8..], &[(a, 4), (b, 4)], 2)?, 2);
+    check(seqs == [5, 6, 7, 8, 9, 10] && end.is_none(), &format!("sent again: {seqs:?} then {end:?}"))
 }

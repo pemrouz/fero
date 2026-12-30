@@ -159,12 +159,17 @@ impl Links {
         };
         // The log starts past the next index the feed takes: entries the
         // reader has not had are gone, unless its cursor is past them all.
+        let mut told = None;
         if f.next.is_none_or(|next| first > next) {
             // From `'earliest'`, before a batch has gone up, it reads from
-            // the cut's places (LOG.md pick 6).
+            // the cut's places (LOG.md pick 6), told at the first piece by
+            // a second `SNAP` (pick 2).
             if f.earliest && !f.started {
                 f.cursor = cut.iter().filter(|c| own.is_none_or(|o| o == c.0)).map(|&(s, v)| (s, v.seq())).collect();
                 f.cursor.sort_unstable();
+                // Each of its slots at the cut's place, or the log's start.
+                let places = s.read.iter().flat_map(|r| &r.slots).map(|&q| (q, f.at(q)));
+                told = f.next.is_none().then(|| places.collect::<Vec<_>>());
             }
             let below = cut.iter().any(|&(slot, v)| own.is_none_or(|o| o == slot) && f.at(slot) < v.seq());
             if f.started || below {
@@ -184,7 +189,11 @@ impl Links {
             }
             f.next = Some(first);
         }
-        if f.next.is_some_and(|next| next >= f.to) {
+        let join = f.next.is_some_and(|next| next >= f.to);
+        if let Some(place) = told {
+            self.read_snap(link, sub, &place);
+        }
+        if join {
             self.log_join(link, sub, fx);
         }
     }
