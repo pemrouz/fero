@@ -12,7 +12,7 @@
    table and a group record for each other group, naming the founder as its
    first voter.  Each group then grows from one voter: a placement of three
    (or of every known machine while fewer are known), learners first, both
-   promotions back to back.  Its preferred member is none until the
+   promotions at once, one joint change.  Its preferred member is none until the
    placement first names three (or every known machine), then picked.
 
    In the home form (PickRule = "home", HEAL 2.2) the pick goes through the
@@ -331,18 +331,36 @@ AddLearner(g, m) ==
   /\ UNCHANGED <<hint, win, hpl, st, disk, store, holds, voters, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, crashes, cuts>>
 
 \* Promotion: only a caught-up learner the placement names; from one voter
-\* only when every other placed machine is caught up too, so both go back
-\* to back.
+\* only when every other placed machine is caught up too, and with three
+\* placed (GrowFix) both at once, by Grow.
 Promote(g, m) ==
   /\ Works(g)                                                     \* env
   /\ m \in learners[g]                                            \* @rule line:promote-learner
   /\ m \in caught[g]                                              \* @rule learners.3
   /\ m \in Set(place[g])                                          \* @rule healing-self.15 promote
   /\ Cardinality(voters[g]) = 1 => Set(place[g]) \ voters[g] \subseteq caught[g]   \* @rule growth.2
-  /\ GrowFix /\ Cardinality(voters[g]) = 1 => Len(place[g]) = 3 \/ Cardinality(Known(g)) <= 2   \* @rule growth.2 fixed
+  /\ GrowFix /\ Cardinality(voters[g]) = 1 => Len(place[g]) # 3 /\ Cardinality(Known(g)) <= 2   \* @rule growth.2 fixed
   /\ chg <= MaxChg                                                \* env
   /\ voters' = [voters EXCEPT ![g] = @ \cup {m}]                  \* @rule healing-self.5
   /\ learners' = [learners EXCEPT ![g] = @ \ {m}]                 \* @rule healing-self.5 learner
+  /\ chg' = chg + 1                                               \* env
+  /\ UNCHANGED <<hint, win, hpl, st, disk, store, holds, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, crashes, cuts>>
+
+\* From one voter with three placed (GrowFix), two caught-up learners the
+\* placement names become voters at once: one joint change, which Raft
+\* leaves by itself (HEAL 2.4, V5-100), so the group never has two voters.
+Grow(g, m, n) ==
+  /\ GrowFix                                                      \* env
+  /\ Works(g)                                                     \* env
+  /\ m # n                                                        \* env
+  /\ Cardinality(voters[g]) = 1                                   \* @rule growth.2 joint
+  /\ Len(place[g]) = 3                                            \* @rule growth.2 three
+  /\ {m, n} \subseteq learners[g] \cap Set(place[g])              \* @rule line:grow-learners
+  /\ {m, n} \subseteq caught[g]                                   \* @rule learners.3 joint
+  /\ Set(place[g]) \ voters[g] \subseteq caught[g]                \* @rule growth.2 others
+  /\ chg <= MaxChg                                                \* env
+  /\ voters' = [voters EXCEPT ![g] = @ \cup {m, n}]               \* @rule healing-self.5 joint
+  /\ learners' = [learners EXCEPT ![g] = @ \ {m, n}]              \* @rule healing-self.5 joint learner
   /\ chg' = chg + 1                                               \* env
   /\ UNCHANGED <<hint, win, hpl, st, disk, store, holds, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, crashes, cuts>>
 
@@ -580,6 +598,7 @@ Calm ==
   \/ \E g \in Groups, m \in M : \/ Make(g, m) \/ AddLearner(g, m) \/ Promote(g, m)
                                 \/ StepBack(g, m) \/ DropLearner(g, m)
                                 \/ CatchUp(g, m) \/ Elect(g, m)
+  \/ \E g \in Groups, m, n \in M : Grow(g, m, n)
   \/ \E g \in Groups, P \in Seqs : PlacePick(g, P) \/ PlaceKeep(g, P)
                                     \/ HomePick(g, P) \/ HomeKeep(g, P)
   \/ \E a \in X : NoticeX(a)
@@ -634,11 +653,12 @@ PlacedHold == \A g \in Groups : \A m \in Set(place[g]) \cup voters[g] \cup learn
                  disk[m].k = "id"
 
 \* Back to back: a promotion from one voter to two, while the placement names
-\* three, happens only when the other placed machine is caught up too; and
-\* (third reading) a learner becomes a voter only once it is caught up.
+\* three, happens only when the other placed machine is caught up too, and
+\* with GrowFix (fifth reading) never: both go at once; and (third reading)
+\* a learner becomes a voter only once it is caught up.
 B2B == [][\A g \in Groups : /\ (Cardinality(voters[g]) = 1 /\ Cardinality(voters'[g]) = 2
                                 /\ Len(place[g]) = 3)
-                               => Set(place[g]) \ voters'[g] \subseteq caught[g]
+                               => ~GrowFix /\ Set(place[g]) \ voters'[g] \subseteq caught[g]
                             /\ \A m \in (voters'[g] \ voters[g]) \cap learners[g] : m \in caught[g]]_vars
 
 \* Done: founding, growth and the hand-back finished, the records agree and
