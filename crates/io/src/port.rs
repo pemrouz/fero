@@ -235,6 +235,12 @@ impl Bell {
         Bell::default()
     }
 
+    /// Whether `other` is this bell: one kernel thread's.
+    #[must_use]
+    pub fn is(&self, other: &Bell) -> bool {
+        Arc::ptr_eq(&self.sent, &other.sent)
+    }
+
     /// Binds the bell to the kernel thread; a second bind changes nothing.
     pub fn bind(&self, thread: Thread) {
         let _ = self.thread.set(thread);

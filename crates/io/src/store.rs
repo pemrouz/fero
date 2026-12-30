@@ -335,6 +335,20 @@ struct Waiting {
     told: Option<String>,
 }
 
+/// Puts `asked` with those that wait: in the place of its thread's ask of
+/// the same form and name, if one waits. A name has one open at a time, so
+/// that one's was closed, and nothing waits for its answer.
+fn wait(waiting: &mut Vec<Waiting>, asked: Asked) {
+    let same = |w: &&mut Waiting| {
+        let (old, _, bell) = &w.asked;
+        old.form == asked.0.form && old.name == asked.0.name && bell.is(&asked.2)
+    };
+    match waiting.iter_mut().find(same) {
+        Some(w) => *w = Waiting { asked, told: None },
+        None => waiting.push(Waiting { asked, told: None }),
+    }
+}
+
 /// Tells the thread that asked, and rings its bell.
 fn tell((_, to, bell): &Asked, done: Done) {
     if to.send(done).is_ok() {
@@ -356,7 +370,7 @@ fn serve(mut store: Store, rx: &Receiver<Asked>, parts: usize) {
                     if let Err(e) = store.tables.want(&asked.0.name) {
                         return tell(&asked, Err(Bad::Disk(e).halt()));
                     }
-                    waiting.push(Waiting { asked, told: None });
+                    wait(&mut waiting, asked);
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {

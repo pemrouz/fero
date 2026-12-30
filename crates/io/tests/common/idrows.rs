@@ -38,6 +38,10 @@ pub const ID_ROWS: &[(&str, Row)] = &[
     ("another_project_s_object_is_refused", another_project_s_object_is_refused),
     ("a_create_looks_at_group_0_s_hold_first", a_create_looks_at_group_0_s_hold_first),
     ("the_thread_answers_each_ask_to_the_thread_that_asked", the_thread_answers_each_ask_to_the_thread_that_asked),
+    (
+        "an_ask_made_again_takes_the_place_of_the_one_that_waits",
+        an_ask_made_again_takes_the_place_of_the_one_that_waits,
+    ),
     ("a_failed_ask_stops_the_thread", a_failed_ask_stops_the_thread),
 ];
 
@@ -354,6 +358,47 @@ fn the_thread_answers_each_ask_to_the_thread_that_asked() -> Result<(), String> 
     check!(matches!(got[..], [Ok(Stored::Id(3, CREATE, C1))]), "two was answered {got:?}: the name is taken");
     check!((b1.sent(), b2.sent()) == (2, 1), "rung {} and {}", b1.sent(), b2.sent());
     check!(matches!(one.done.try_recv(), Ok(None)), "one answer an ask");
+    Ok(())
+}
+
+/// The store thread: a name opened, closed and opened again while its
+/// table's take waits for a live holder asks again under a new number, and
+/// the ask that waits is dropped with its open: the thread holds one ask a
+/// thread, form and name, and answers the last. Another thread's stays.
+fn an_ask_made_again_takes_the_place_of_the_one_that_waits() -> Result<(), String> {
+    let (dir, w) = (Scratch::new(), World::new());
+    let first = process(&w, who(ME));
+    let (o1, _s1) = life(&first, &dir, &Scratch::new())?;
+    let held = o1.takes.take("orders", &|| o1.own_from(), &|_| {}).map_err(|e| format!("the holder's take: {e}"))?;
+    let (objects, b) = (Scratch::new(), process(&w, who(OTHER)));
+    let (_o, s) = life(&b, &dir, &objects)?;
+    let t = StoreThread::start(s, 1).map_err(|e| format!("no thread: {e}"))?;
+    let (one, two, bell, other) = (t.ends(), t.ends(), Bell::new(), Bell::new());
+    check!(two.ask(ask(9, WRITE, C2), &other), "two asked");
+    for resource in 1..=50 {
+        check!(one.ask(ask(resource, WRITE, C1), &bell), "one asked");
+    }
+    // Each told the holder, one at least.
+    check!(matches!(answers(&two, 1)?[..], [Ok(Stored::Holder(9, _))]), "two is not told the holder");
+    check!(matches!(answers(&one, 1)?[..], [Ok(Stored::Holder(..))]), "one is not told the holder");
+    for h in &held.holds {
+        o1.takes.let_go(h, 0).map_err(|e| e.to_string())?;
+    }
+    let done = |ends: &Ends| -> Result<Vec<u64>, String> {
+        let mut got = Vec::new();
+        while !matches!(got.last(), Some(50 | 9)) {
+            for d in answers(ends, 1)? {
+                match d {
+                    Ok(Stored::Id(resource, WRITE, C1 | C2)) => got.push(resource),
+                    Ok(Stored::Holder(..)) => {}
+                    other => return Err(format!("answered {other:?}")),
+                }
+            }
+        }
+        Ok(got)
+    };
+    let (one, two) = (done(&one)?, done(&two)?);
+    check!(one == [50] && two == [9], "one's asks answered {one:?}, two's {two:?}");
     Ok(())
 }
 

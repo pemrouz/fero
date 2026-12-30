@@ -82,6 +82,11 @@ fn the_thread_answers_each_ask_to_the_thread_that_asked() {
 }
 
 #[test]
+fn an_ask_made_again_takes_the_place_of_the_one_that_waits() {
+    row("an_ask_made_again_takes_the_place_of_the_one_that_waits");
+}
+
+#[test]
 fn a_failed_ask_stops_the_thread() {
     row("a_failed_ask_stops_the_thread");
 }
