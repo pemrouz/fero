@@ -63,7 +63,7 @@ pub(crate) struct Feed {
     /// Whether a batch has gone up: from then on, each one does.
     pub(crate) started: bool,
     /// The reader's cursor, each slot it names with its sequence, rising
-    /// by slot.
+    /// by slot; once a batch has gone up, the place it has reached.
     pub(crate) cursor: Vec<(u16, u64)>,
     /// The index it reads from, a remote reader's (`reader.rs`); 0 from
     /// the log's start, past its cursor.
@@ -72,8 +72,17 @@ pub(crate) struct Feed {
 
 impl Feed {
     /// The cursor's sequence in `slot`, 0 for a slot it leaves out.
-    fn at(&self, slot: u16) -> u64 {
+    pub(crate) fn at(&self, slot: u16) -> u64 {
         self.cursor.binary_search_by_key(&slot, |&(s, _)| s).ok().and_then(|k| self.cursor.get(k)).map_or(0, |c| c.1)
+    }
+
+    /// Once a batch has gone up, the cursor is the place it has reached:
+    /// each slot a fed batch touched, raised to its last sequence there.
+    pub(crate) fn raise(&mut self, slot: u16, seq: u64) {
+        match self.cursor.binary_search_by_key(&slot, |&(s, _)| s) {
+            Ok(k) => self.cursor.get_mut(k).into_iter().for_each(|c| c.1 = c.1.max(seq)),
+            Err(k) => self.cursor.insert(k, (slot, seq)),
+        }
     }
 }
 

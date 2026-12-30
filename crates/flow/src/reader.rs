@@ -27,7 +27,9 @@
 //!   6): the client folds the lens's value before the start.
 //! - **Its end** (`log-reader.5`): the first batch past its place, after
 //!   its version's commit, or stamped past its time is not sent, and
-//!   `END` `end` follows the last that is.
+//!   `END` `end` follows the last that is; at a place or a version, it
+//!   follows at once once every end slot's place in the group has reached
+//!   the end's, and the reader has had every batch up to there.
 //! - **Its credit** (pick 8): its own window and the bytes framed since,
 //!   counted at each seal, where a reader is framed alone; past its window
 //!   it is framed nothing, but a message alone at 0. It never skips: a
@@ -190,6 +192,18 @@ impl Read {
                 let mut of = b.records().filter(|r| slot_of(r, mask) == Some(slot)).peekable();
                 of.peek().is_some() && of.all(|r| r.seq > q)
             }
+        }
+    }
+
+    /// Whether the place `at` gives each slot has reached the end there,
+    /// as `past_end` reads it, so no batch before the end is still owed:
+    /// at a place that names every lens slot, or a version. A time is
+    /// never known so: no node knows a later batch's stamp.
+    fn reached(&self, at: impl Fn(u16) -> u64) -> bool {
+        match &self.end {
+            Until::Place(p) => self.slots.iter().all(|&s| p.iter().any(|&(e, q)| e == s && at(s) >= q)),
+            Until::Version(v) => self.slots.first().is_some_and(|&s| at(s) >= v.seq()),
+            Until::Never | Until::Time(_) => false,
         }
     }
 }
@@ -376,7 +390,11 @@ impl Links {
             return self.probe(link, sub, fx);
         }
         let at = if lo < k.end { Some(lo) } else { g.ring.from(g.ring.first()).find(|e| e.time > t).map(|e| e.index) };
-        let Some(at) = at else { return k.find = Find::Wait(t) };
+        let Some(at) = at else {
+            // An end the group has reached ends it at the seal.
+            k.find = Find::Wait(t);
+            return s.note((link, sub), &mut self.due);
+        };
         self.time_came_at(link, sub, at, fx);
     }
 
@@ -385,10 +403,12 @@ impl Links {
     #[cold]
     #[inline(never)]
     pub(crate) fn time_came(&mut self, link: LinkId, sub: u64, e: &Entry, fx: &mut Effects) {
-        let k = self.subs.get(&(link, sub)).and_then(|s| s.read.as_ref()?.seek.as_ref());
+        let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
+        let k = s.read.as_ref().and_then(|r| r.seek.as_ref());
         if k.is_some_and(|k| matches!(k.find, Find::Wait(t) if e.time > t)) {
-            self.time_came_at(link, sub, e.index, fx);
+            return self.time_came_at(link, sub, e.index, fx);
         }
+        s.note((link, sub), &mut self.due);
     }
 
     /// A time's start found at index `at`: walked back to from now, each
@@ -538,17 +558,18 @@ impl Links {
             }
             return self.catch_up(link, sub, no, from, fx);
         }
-        self.feed_from(link, sub, index, fx);
+        self.feed_from(link, sub, index, place, fx);
     }
 
     /// The reader is fed the log from `index` up to the ring: each batch
-    /// from there goes up.
-    pub(crate) fn feed_from(&mut self, link: LinkId, sub: u64, index: u64, fx: &mut Effects) {
+    /// from there goes up, from the place before it.
+    fn feed_from(&mut self, link: LinkId, sub: u64, index: u64, mut cursor: Vec<(u16, u64)>, fx: &mut Effects) {
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
         let Some(g) = self.groups.get(&s.group) else { return };
         let to = g.log_to();
         s.set(State::Log);
-        s.feed = Some(Feed { to, next: None, started: true, cursor: Vec::new(), from: index.max(1) });
+        cursor.sort_unstable();
+        s.feed = Some(Feed { to, next: None, started: true, cursor, from: index.max(1) });
         fx.list.push(Effect::NeedLog { link, sub, group: s.group, to, ask: Ask::From(index.max(1)) });
     }
 
@@ -652,7 +673,7 @@ impl Links {
     /// queue, or its end.
     #[inline(never)]
     pub(crate) fn read_past(&mut self, link: LinkId, sub: u64, batch: &[u8], index: u64) -> Result<(), Refused> {
-        let Some(s) = self.subs.get(&(link, sub)) else { return Ok(()) };
+        let Some(s) = self.subs.get_mut(&(link, sub)) else { return Ok(()) };
         let Some(g) = self.groups.get(&s.group) else { return Ok(()) };
         let mask = g.mask;
         let b = read(batch, &mut self.keys)?;
@@ -673,6 +694,13 @@ impl Links {
                 Some(t) if t.slot == slot => t.take(seq, change),
                 _ => touched.push(Touched::new(slot, seq, change)),
             }
+        }
+        // Fed up to its end in every slot, with nothing past it owed, it
+        // ends at once after this batch.
+        let mut ends = false;
+        if let (Some(r), Some(f)) = (s.read.as_ref(), s.feed.as_mut()) {
+            touched.iter().for_each(|t| f.raise(t.slot, t.seq));
+            ends = r.reached(|slot| f.at(slot));
         }
         let time = b.head().time;
         let run = if let Some((key, slot)) = s.part() {
@@ -703,6 +731,9 @@ impl Links {
         };
         if let Some(run) = run {
             self.enqueue(link, sub, Item::Run(run));
+        }
+        if ends {
+            self.read_end(link, sub);
         }
         Ok(())
     }
@@ -786,17 +817,19 @@ impl Links {
         }
     }
 
-    /// A live reader whose end lies in the ring: the batches before it go
-    /// to its queue, then `END` `end`.
+    /// A live reader whose end lies in the ring, or that the group has
+    /// reached in every end slot: the batches before it go to its queue,
+    /// then `END` `end`. One that waits for its time is owed none.
     fn ends_in_ring(&mut self, link: LinkId, sub: u64) {
         let Some(s) = self.subs.get(&(link, sub)) else { return };
         let (Some(r), Some(g)) = (s.read.as_ref(), self.groups.get(&s.group)) else { return };
-        if s.state != State::Live || matches!(r.end, Until::Never) {
+        let live = s.state == State::Live;
+        if !(live || (s.state == State::Log && waits(s))) || matches!(r.end, Until::Never) {
             return;
         }
         let mut runs = Vec::new();
-        let mut ends = false;
-        for e in g.ring.from(s.next) {
+        let mut ends = r.reached(|slot| g.seen(slot));
+        for e in g.ring.from(s.next).filter(|_| live) {
             let Ok(b) = read(&e.batch, &mut self.keys) else { return };
             if r.past_end(&b, g.mask) {
                 ends = true;

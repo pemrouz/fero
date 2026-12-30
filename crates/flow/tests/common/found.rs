@@ -1,7 +1,8 @@
-//! L2's rows the test world found (spec/LOG.md, the build's step 7): a
-//! log reader over a link whose walk meets a cut, an empty entry, a batch
-//! applied while it walks, or an end at the last entry the log feeds; a
-//! version past the fold; a time past every batch.
+//! L2's rows the test world found (spec/LOG.md, the build's step 7), and
+//! the review after it: a log reader over a link whose walk meets a cut,
+//! an empty entry, a batch applied while it walks, or an end at the last
+//! entry the log feeds; a version past the fold; a time past every batch;
+//! an end that no later write passes.
 
 use flow::Dials;
 use wire::change::{put_steps, Step};
@@ -9,7 +10,7 @@ use wire::flow::{Start, Until, EXPIRED, RETRY};
 use wire::num::{len64, put_u64, put_varint};
 use wire::Version;
 
-use super::log::{check, field_log, field_rows, got, logged, model, reader, rec_at, serve, serve_with};
+use super::log::{check, drain, field_log, field_rows, got, logged, model, reader, rec_at, serve, serve_with};
 use super::*;
 
 /// The rows, beside `log.rs`'s in tests/plants.rs.
@@ -25,6 +26,7 @@ pub const ROWS: Table = &[
     ("a_time_past_every_batch_waits_for_its_start", a_time_past_every_batch_waits_for_its_start),
     ("a_time_over_raft_entries_alone_waits", a_time_over_raft_entries_alone_waits),
     ("a_time_below_raft_entries_at_the_top_is_found", a_time_below_raft_entries_at_the_top_is_found),
+    ("an_end_no_write_passes_ends_at_once", an_end_no_write_passes_ends_at_once),
 ];
 
 /// A time's search below the ring meets Raft's own entries, which have no
@@ -321,6 +323,68 @@ fn a_time_below_raft_entries_at_the_top_is_found() -> Result<(), String> {
         let (seqs, snaps, end) = got(&serve(&mut l, &fx, &log, &[], 2)?, 1);
         let ok = seqs == want && snaps == [Some(4), Some(want[0] - 1)] && end.is_none();
         check(ok, &format!("time {time}: {seqs:?}, the SNAPs {snaps:?}, {end:?}, want {want:?}"))?;
+    }
+    Ok(())
+}
+
+/// An end at a place or a version that every end slot has reached, with
+/// nothing written past it: once the reader has had every batch up to it,
+/// `END` `end` goes at once (LOG.md pick 2, `log-reader.5`), whichever way
+/// it came there: live at now, joined from a log feed, after a found start
+/// (a count back, a version, a time), from a place below the ring, below
+/// a row, and a time that waits at now; in the ring and below it. Red
+/// when only a batch past the end ends it: each reader stays open.
+fn an_end_no_write_passes_ends_at_once() -> Result<(), String> {
+    let a = slot("u1");
+    let (now, v10, at10) = (Until::Place(&[][..]), Version::new(0, 10).unwrap(), [(a, Version::new(0, 10).unwrap())]);
+    let v7 = Start::Version(Version::new(0, 7).unwrap());
+    // A start, its cursor, the end, and the sequences fed before `END`.
+    let cases: [(Start, &[(u16, u64)], Until<&[(u16, Version)]>, &[u64]); 9] = [
+        (Start::Place, &[], now, &[]),
+        (Start::Place, &[], Until::Version(v10), &[]),
+        (Start::Earliest, &[], now, &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+        (Start::Earliest, &[], Until::Version(v10), &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+        (Start::Back(3), &[], now, &[8, 9, 10]),
+        (v7, &[], now, &[7, 8, 9, 10]),
+        (Start::Time(T + 12), &[], now, &[7, 8, 9, 10]),
+        (Start::Place, &[(a, 4)], Until::Place(&at10), &[5, 6, 7, 8, 9, 10]),
+        (Start::Time(T + 25), &[], now, &[]),
+    ];
+    let u1 = (&["u1"][..], &[][..]);
+    for ring in [1 << 20, 1] {
+        for (k, (start, cursor, end, want)) in cases.into_iter().enumerate() {
+            let (mut l, log) = model(20, ring);
+            let fx = reader(&mut l, 1, u1, start, end, cursor);
+            let (seqs, _, code) = got(&serve(&mut l, &fx, &log, &[], 2)?, 1);
+            let ok = seqs == want && code == Some(wire::code::END) && !l.has(L1, 1);
+            check(ok, &format!("case {k} ({start:?} to {end:?}), ring {ring}: {seqs:?} then {code:?}"))?;
+        }
+        // Below a row: a count back of 1 is fed from the whole value before
+        // it, and one from now has nothing to be fed.
+        for (start, want) in [(Start::Back(1), &[8, 9][..]), (Start::Place, &[])] {
+            let (mut l, log) = field_log(ring);
+            let fx = reader(&mut l, 1, (&["u1"], &["a"]), start, now, &[]);
+            let (seqs, _, code) = got(&serve_with(&mut l, &fx, &log, &[], 2, &field_rows())?, 1);
+            let ok = seqs == want && code == Some(wire::code::END) && !l.has(L1, 1);
+            check(ok, &format!("below a row, {start:?}, ring {ring}: {seqs:?} then {code:?}"))?;
+        }
+    }
+    // Fed past its end below the ring, u2's records after it: u1's reader
+    // leaves its group once u1's 2 is fed, the root's once u2's 1 is too
+    // (each a batch, so the count fed is the count it gets).
+    let recs = [rec(1, "u1", 0), rec(2, "u1", 0), rec(1, "u2", 0), rec(2, "u2", 0), rec(3, "u2", 0)];
+    let (v1, v2) = (Version::new(0, 1).unwrap(), Version::new(0, 2).unwrap());
+    let (at2, both) = ([(a, v2)], [(a, v2), (slot("u2"), v1)]);
+    for (lens, end, want) in [(u1, &at2[..], &[1, 2][..]), ((&[][..], &[][..]), &both[..], &[1, 2, 1])] {
+        let (mut l, log) = logged(1, &["u1", "u2"], &recs);
+        reader(&mut l, 1, lens, Start::Earliest, Until::Place(end), &[]);
+        step(&mut l, Input::LogFrom { link: L1, sub: 1, first: 1, slots: &[], seqs: &[] });
+        for (index, b) in &log[..want.len()] {
+            step(&mut l, Input::Past { link: L1, sub: 1, batch: b, applied: *index });
+        }
+        check(l.members(G) == 0, &format!("fed past its end {end:?}, the reader is still a member of its group"))?;
+        let (seqs, _, code) = got(&drain(&mut l)?, 1);
+        check(seqs == want && code == Some(wire::code::END), &format!("fed past {end:?}: {seqs:?} then {code:?}"))?;
     }
     Ok(())
 }
