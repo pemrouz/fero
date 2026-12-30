@@ -157,6 +157,8 @@ test('C3 until refuses an HTTP request and anything else bad-target, and connect
   throwsCode(() => f.data[K].connect({ once: true }), 'bad-arg', /get\(\)/)
   throwsCode(() => f.data[K].connect({ from: 1 }), 'bad-arg', /changes\(/)
   throwsCode(() => f.data[K].connect({ at: 1 }), 'bad-arg', /past\(/)
+  // A key an object inherits steers nowhere: the hint is the plain one.
+  for (const k of ['constructor', 'toString', '__proto__']) throwsCode(() => f.data[K].connect(JSON.parse(`{"${k}": 1}`)), 'bad-arg', /^connect\(\) takes signal and until\.$/)
   throwsCode(() => f.data[K].changes({ signal: {} }), 'bad-arg', /signal/)
   // Options are a plain object of data properties, for connect(), get() and changes() alike.
   const getter = Object.defineProperty({}, 'signal', { get: () => new AbortController().signal, enumerable: true })

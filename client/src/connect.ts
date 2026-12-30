@@ -84,11 +84,11 @@ export const call = (l: LiveLink, v: unknown, c: Commit, print: Printer): void =
 export interface LinkArgs { readonly fn: Callback | null, readonly signal: Stop | null, readonly until: Target | null }
 
 /** The hints of options that are other words' (API.md's steers). */
-const STEERS: Readonly<Record<string, string>> = {
-  from: 'connect() is the newest state; every commit from a place is the log: lens.changes({ from }).',
-  at: 'connect() is now; the lens as it was is await lens.past(pos).',
-  once: 'To read once: await lens.get().',
-}
+const STEERS: ReadonlyMap<string, string> = new Map([
+  ['from', 'connect() is the newest state; every commit from a place is the log: lens.changes({ from }).'],
+  ['at', 'connect() is now; the lens as it was is await lens.past(pos).'],
+  ['once', 'To read once: await lens.get().'],
+])
 
 /**
  * `connect`'s arguments, checked at issue (2.11): `()`, `(fn)`, `(opts)` or `(fn, opts)`, `fn` a
@@ -105,7 +105,7 @@ export const linkArgs = (resource: string, args: readonly unknown[]): LinkArgs |
   if (o === undefined) return fn === null ? BARE : { fn, signal: null, until: null }
   if (!isPlainObject(o)) return bad(`an argument to connect() that is ${isLens(o) ? 'a lens' : `of type ${o === null ? 'null' : typeof o}`}, neither a callback nor its options`)
   const given = optionsOf(o, ['signal', 'until'])
-  if (typeof given === 'string') return bad(`connect() option ${given}`, STEERS[given] ?? 'connect() takes signal and until.')
+  if (typeof given === 'string') return bad(`connect() option ${given}`, STEERS.get(given) ?? 'connect() takes signal and until.')
   const signal = given.signal === undefined ? null : signalOf(resource, given.signal)
   const until = given.until === undefined ? null : untilOf(resource, 'connect()', given.until)
   if (signal instanceof FeroError) return signal
