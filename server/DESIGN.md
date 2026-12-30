@@ -612,7 +612,7 @@ A frame is read whole before any of it goes on (`links.3`), by `wire::parts::rea
 - `Loaded`, once a life, when the group has applied the index the life's first `Committed` named (`subscribe.4`, Node's half). It waits for the *first* commit, not the last: a busy group whose commit runs ahead must still load.
 - `Sent`, with only the share of the count that falls on `flow`'s bytes.
 
-A peer's `SUB` and `END`, call 3, a link's end and a log read go straight on. A `SUB` for a resource not open, or for a group past 1, ends `retry`.
+A peer's `SUB` and `END`, call 3, a link's end and a log read go straight on. A `SUB` for a resource not open, or for a group past 1, ends `retry`; a client's for a table lost, and each it had there, ends `moved` (spec/DISK.md 2.6).
 
 #### Local readers (call 3)
 

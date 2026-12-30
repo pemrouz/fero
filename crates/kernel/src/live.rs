@@ -230,7 +230,8 @@ impl Node {
 
     /// The group a `SUB` names: the number of its resource, 0 for one not
     /// open, or lost, which names no `flow` group, so `flow` ends it
-    /// `retry`.
+    /// `retry`; a client's of one lost never reaches `flow`
+    /// ([`Node::send_on`]).
     fn named(&self, s: &wire::flow::Sub<'_>) -> GroupNo {
         let held = self.ids.get(&s.resource).filter(|n| self.resources[n].lost.is_none());
         let res = held.map_or(0, |&n| group_no(n, s.group).res);
@@ -239,11 +240,14 @@ impl Node {
 
     /// A `SUB` or an `END` that came on `link`, read strictly with its
     /// frame.
-    pub(crate) fn remote_sub(&mut self, link: u32, verb: u8, body: &[u8]) {
+    pub(crate) fn remote_sub(&mut self, link: u32, verb: u8, body: &[u8], out: &mut NodeOut) {
         let kept = "kernel: a SUB or END kept reads, as it did at the frame";
         if verb == SUB {
             let s = wire::flow::sub(body).expect(kept);
             let group = self.named(&s);
+            if let Some(&lost) = self.ids.get(&s.resource).filter(|_| group.res == 0) {
+                return self.send_on(lost, link, s.sub, out);
+            }
             self.flow.step(FlowIn::Sub { link: remote(link), group, sub: s }, &mut self.ffx);
         } else {
             let e = wire::flow::end(body).expect(kept);

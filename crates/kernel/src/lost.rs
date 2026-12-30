@@ -4,8 +4,9 @@
 //!
 //! The copies here close, so nothing that waited for their rows is ever
 //! said. The table stays open to the main thread, its rows as they stand,
-//! with no leader: a write judged and not answered is `unknown`, and an ask
-//! is told `moved`, to the server that holds the table now.
+//! with no leader: a write judged and not answered is `unknown`, an ask is
+//! told `moved`, to the server that holds the table now, and a client that
+//! reads the table here is sent there too, since these rows stand still.
 //!
 //! The table is taken again only by its name opened again. That asks the
 //! store thread, as a first open does, which answers once `io` holds the
@@ -13,8 +14,12 @@
 //! here had applied passed over (`consensus/replay.rs`).
 
 use alloc::string::String;
+use alloc::vec::Vec;
+
+use wire::flow::{put_end, MOVED, RETRY};
 
 use crate::found::Dir;
+use crate::live::group_no;
 use crate::node::{Fact, Node, NodeOut, IN};
 use crate::opens::{Founds, StoreAsk, KEEP, WRITE};
 
@@ -62,7 +67,20 @@ impl Node {
                 self.fact(None, &id, group, &Fact::Lost, out);
             }
             self.fact(None, &id, group, &Fact::Leader { leader: None }, out);
+            let readers: Vec<_> = self.flow.remotes(group_no(number, group)).collect();
+            readers.into_iter().for_each(|(link, sub)| self.send_on(number, link.no, sub, out));
         }
+    }
+
+    /// Sub `sub` of a client's `link`, of the lost table numbered `number`,
+    /// ends `moved` to the server that holds the table, or `retry` when
+    /// none is known.
+    pub(crate) fn send_on(&mut self, number: u64, link: u32, sub: u64, out: &mut NodeOut) {
+        self.end_remote(link, sub);
+        let holder = self.resources[&number].lost.as_ref().map(|l| l.holder.as_str()).filter(|h| !h.is_empty());
+        let mut end = Vec::new();
+        put_end(&mut end, sub, holder.map_or(RETRY, |_| MOVED), holder, None).expect("kernel: an address fits an END");
+        self.send(link, &end, out);
     }
 
     /// The name of the table numbered `number`, open here, is opened again:

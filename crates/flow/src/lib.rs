@@ -574,6 +574,11 @@ impl Links {
         self.groups.get(&group).map_or(0, |g| u64::try_from(g.members.len()).unwrap_or(u64::MAX))
     }
 
+    /// The remote subscriptions a group serves, by link and sub number.
+    pub fn remotes(&self, group: GroupNo) -> impl Iterator<Item = (LinkId, u64)> + '_ {
+        self.groups.get(&group).into_iter().flat_map(|g| g.members.iter().copied()).filter(|m| !m.0.local)
+    }
+
     /// Whether a subscription is there, in any state.
     #[must_use]
     pub fn has(&self, link: LinkId, sub: u64) -> bool {
