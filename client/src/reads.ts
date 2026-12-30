@@ -172,6 +172,8 @@ export class Reads {
   readonly #folder: Folder
   #whole: Whole | null = null
   readonly #parts = new Map<string, Part>()
+  /** The partitions that read the whole's rows and wait for it, so a `DELTA` looks at these alone. */
+  readonly #behind = new Set<Part>()
   /** The one-time reads with no answer yet, each with its subscription. */
   readonly #onetime = new Map<Read, Sub>()
   /** Root `get()`s that wait for the ready whole to reach this process's floor in every slot. */
@@ -383,6 +385,7 @@ export class Reads {
    * record of the group, so it gets there.
    */
   #coverReady(p: Part): void {
+    this.#behind.delete(p)
     if (p.ready || p.done || p.sub !== null) return
     const at = this.#placeOf(p)
     const floor = p.need.get(p.slot) ?? this.positions.at(p.slot)
@@ -391,12 +394,13 @@ export class Reads {
       this.#ready(p)
     } else {
       p.need.set(p.slot, floor)
+      this.#behind.add(p)
     }
   }
 
-  /** Each partition of group `g` that reads the whole's rows, ready once the whole is at its floor. */
+  /** Each partition of group `g` that waits for the whole, ready once the whole is at its floor. */
   #coverAll(g: number): void {
-    for (const p of this.#parts.values()) if (p.group === g) this.#coverReady(p)
+    for (const p of [...this.#behind]) if (p.group === g) this.#coverReady(p)
   }
 
   /**
