@@ -139,13 +139,20 @@ test('C5 a loop\'s first turn is the picture, its rows as adds; then a turn a co
   assert.equal(await settled(next), false, 'no turn with no change')
   s.put({ [K]: { n: 3 } })
   assert.deepEqual(turnOf(await next), { first: false, diff: [['update', K, { n: 1 }, { n: 3 }]] })
+  // Two next() at once: the first takes the next turn, the second the one after it.
+  const [n1, n2] = [it.next(), it.next()]
+  s.put({ [K]: { n: 4 } })
+  assert.deepEqual(turnOf(await n1), { first: false, diff: [['update', K, { n: 3 }, { n: 4 }]] })
+  assert.equal(await settled(n2), false, 'the second waits for a turn of its own')
+  s.put({ [K]: { n: 5 } })
+  assert.deepEqual(turnOf(await n2), { first: false, diff: [['update', K, { n: 4 }, { n: 5 }]] })
   // A row's loop: its row, and its version on the turn as a callback's c.version is.
   const r = f.data[K].connect()[Symbol.asyncIterator]()
   const rf = await r.next()
-  assert.deepEqual(rf.value[0], { n: 3 })
-  s.put({ [K]: { n: 4 } })
+  assert.deepEqual(rf.value[0], { n: 5 })
+  s.put({ [K]: { n: 6 } })
   const t = await r.next()
-  assert.deepEqual(t.value[0], { n: 4 })
+  assert.deepEqual(t.value[0], { n: 6 })
   assert.equal(t.value[1].version, t.value[1].diff[0].version)
   void it.return()
   void r.return()

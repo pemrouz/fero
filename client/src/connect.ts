@@ -396,7 +396,8 @@ class Loop implements AsyncIterableIterator<readonly [unknown, Turn], undefined>
   #value: unknown = undefined
   /** The last turn's value, for a field's. */
   #turned: unknown = undefined
-  #waits: { ok: (r: Next) => void, err: (e: unknown) => void }[] = []
+  /** The `next()` that waits for a turn: its promise and its two ends. One asked meanwhile comes after it. */
+  #wait: { readonly promise: Promise<Next>, readonly ok: (r: Next) => void, readonly err: (e: unknown) => void } | null = null
   #due = false
   #done = false
   /** An end's reason, for the next turn asked. */
@@ -414,14 +415,21 @@ class Loop implements AsyncIterableIterator<readonly [unknown, Turn], undefined>
       for (const e of was.diff) merge(this.#rows, e)
     }
     if (this.#rows !== null) for (const e of c.diff) merge(this.#rows, e)
-    if (this.#waits.length > 0 && !this.#due) {
+    if (this.#wait !== null && !this.#due) {
       this.#due = true
-      queueMicrotask(() => {
-        this.#due = false
-        const t = this.#waits.length > 0 ? this.#turn() : null
-        if (t !== null) (this.#waits.shift() as { ok: (r: Next) => void }).ok({ done: false, value: t })
-      })
+      queueMicrotask(this.#fire)
     }
+  }
+
+  /** A microtask after a call that a turn waits for, or a `next()`: the turn, if the changes held give one. */
+  readonly #fire = (): void => {
+    this.#due = false
+    const w = this.#wait
+    if (w === null) return
+    const t = this.#turn()
+    if (t === null) return
+    this.#wait = null
+    w.ok({ done: false, value: t })
   }
 
   /** The next turn, made from the changes held; none where they give none. */
@@ -446,13 +454,11 @@ class Loop implements AsyncIterableIterator<readonly [unknown, Turn], undefined>
   ended(why: Error | null): void {
     this.#done = true
     this.#last = this.#rows = null
-    const waits = this.#waits
-    this.#waits = []
-    if (waits.length === 0) this.#why = why
-    for (const [i, w] of waits.entries()) {
-      if (i === 0 && why !== null) w.err(why)
-      else w.ok(DONE)
-    }
+    const w = this.#wait
+    this.#wait = null
+    if (w === null) this.#why = why
+    else if (why !== null) w.err(why)
+    else w.ok(DONE)
   }
 
   next(): Promise<Next> {
@@ -462,9 +468,14 @@ class Loop implements AsyncIterableIterator<readonly [unknown, Turn], undefined>
       return Promise.reject(why)
     }
     if (this.#done) return Promise.resolve(DONE)
-    const t = this.#waits.length === 0 ? this.#turn() : null
-    if (t !== null) return Promise.resolve({ done: false, value: t })
-    return new Promise((ok, err) => { this.#waits.push({ ok, err }) })
+    const w = this.#wait
+    if (w !== null) return w.promise.then(() => this.next(), () => this.next())
+    let ok!: (r: Next) => void, err!: (e: unknown) => void
+    const promise = new Promise<Next>((a, b) => { ok = a; err = b })
+    this.#wait = { promise, ok, err }
+    // A turn the changes held give already is this one.
+    this.#fire()
+    return promise
   }
 
   /** `break`, `return()` or a throw in the loop: the link ends by the app. */
