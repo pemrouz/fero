@@ -8,7 +8,7 @@ import { ANSWERS, CALL, LEADERSHIP } from '../items.ts'
 import type { Ctx } from '../handler/run.ts'
 import type { Hand, Own } from './hands.ts'
 import { answer, answerItem, callItem, leadership, outcome, settle, take } from './stub.ts'
-import { DONE, UNKNOWN } from '../../client/src/codec/code.ts'
+import { CONFLICT, DONE, THREW, UNKNOWN } from '../../client/src/codec/code.ts'
 import { FeroError } from '../../client/src/error.ts'
 import { slotOfStep } from '../../client/src/codec/slot.ts'
 import { versionText } from '../../client/src/codec/version.ts'
@@ -211,6 +211,64 @@ test('a method call from a handler takes timeout and retry, and goes as one own 
     assert.equal(own.filter((o) => o.ask.kind === 'call').length, 1, 'one call sent')
     assert.deepEqual(hands.map(brief), [[['ended', 'back'], []]])
   })
+})
+
+test('P3 a run\'s end names where its own asks wrote, each slot once at its last version; none where one may have written more than its answer says, or past 16 slots; nothing where none wrote, and nothing on a refusal (spec/METHODS.md pick 20)', async () => {
+  const slot = slotOfStep(P1)
+  const at = (seq: number) => ({ epoch: 0, seq })
+  /** Seventeen rows of the other group, each in a slot of its own, by their slots. */
+  const many = new Map<number, string>()
+  for (let k = 0; many.size < 17; k++) if (slotOfStep(`q${k}`) >= 2048) many.set(slotOfStep(`q${k}`), `q${k}`)
+  const slots = [...many.keys()].sort((a, b) => a - b)
+  interface Row { set(v: unknown): PromiseLike<Ack>, inner(): PromiseLike<unknown> }
+  /** What the end says, once each own ask that `go` made is answered as `said` gives, in the order made. */
+  const end = async (go: (root: Record<string, Row>) => unknown, said: Partial<Answer>[]): Promise<Hand> => {
+    let got: Hand | undefined
+    await withMain(async (line, m) => {
+      await open(line, m, { go: (_v: unknown, ctx: Ctx) => go(ctx.data as Record<string, Row>) })
+      await call(line, m, 0, 'go', null)
+      for (let turn = 0; got === undefined && turn < 9; turn++) {
+        const { hands, own } = step(line, m)
+        got = hands[0]
+        const hints = own.filter((o) => o.ask.kind === 'hint')
+        await answerOwn(line, m, hints)
+        line.takes.push(take(...own.filter((o) => o.ask.kind !== 'hint').map((o): [number, Uint8Array] => {
+          const { code: c = DONE, ...more } = said.shift() ?? {}
+          return [ANSWERS, answerItem(0, answer(o.ask.ask, c, { ...hasReason(c) ? { reason: 'r' } : {}, ...more }))]
+        })))
+        m.turn()
+        await settle()
+      }
+    })
+    assert.ok(got !== undefined, 'the run ended')
+    assert.deepEqual(said, [], 'each answer was used')
+    return got
+  }
+  const [low, high] = [slots[0] as number, slots[16] as number]
+  const inner = (root: Record<string, Row>): PromiseLike<unknown> => (root[P1] as Row).inner()
+  const said = async (go: (root: Record<string, Row>) => unknown, ...answers: Partial<Answer>[]): Promise<unknown> => (await end(go, answers)).places
+
+  // Two writes of one row, and a nested call that names that slot and two more.
+  assert.deepEqual(await said(async (root) => { await (root[P1] as Row).set(1); await inner(root); await (root[P1] as Row).set(2) },
+    { version: at(4) }, { places: [{ slot: low, at: at(1) }, { slot, at: at(7) }, { slot: high, at: at(3) }].sort((a, b) => a.slot - b.slot) }, { version: at(5) }),
+  [{ slot: low, at: at(1) }, { slot, at: at(7) }, { slot: high, at: at(3) }].sort((a, b) => a.slot - b.slot))
+  // None wrote: a call that only read, a write refused, and no own ask at all.
+  assert.equal(await said(inner, {}), null)
+  assert.equal(await said((root) => (root[P1] as Row).set(1).then(null, () => null), { code: CONFLICT, current: at(9) }), null)
+  assert.equal(await said(() => null), null)
+  // More than the answers say: a call that wrote more, one that threw, one lost; and a write kept no more.
+  assert.deepEqual(await said(async (root) => { await (root[P1] as Row).set(1); await inner(root) }, { version: at(4) }, { places: [] }), [])
+  assert.deepEqual(await said((root) => inner(root).then(null, () => null), { code: THREW }), [])
+  assert.deepEqual(await said((root) => inner(root).then(null, () => null), { code: UNKNOWN }), [])
+  assert.deepEqual(await said((root) => (root[P1] as Row).set(1).then(() => null), { skipped: true }), [])
+  // Sixteen slots are named, seventeen are not.
+  const each = (n: number) => (root: Record<string, Row>): void => { for (const s of slots.slice(0, n)) void (root[many.get(s) as string] as Row).set(1) }
+  const done = (n: number): Partial<Answer>[] => Array.from({ length: n }, () => ({ version: at(1) }))
+  assert.deepEqual(await said(each(16), ...done(16)), slots.slice(0, 16).map((s) => ({ slot: s, at: at(1) })))
+  assert.deepEqual(await said(each(17), ...done(17)), [])
+  // A handler that throws after a write: the refusal names none.
+  const threw = await end(async (root) => { await (root[P1] as Row).set(1); throw new Error('no') }, [{ version: at(4) }])
+  assert.deepEqual([threw.outcome.kind, threw.places], ['refused', null])
 })
 
 test('a nested call the handler fires and does not await holds the run\'s end until it has ended (writer-judging.10)', async () => {

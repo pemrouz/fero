@@ -9,9 +9,9 @@
 // - with `when`, until its test passes, called on each new version of the row.
 //
 // What the handler was told is the highest place its server has been told in the row's slot, a
-// write's version or a refusal's current, by a run's hand-in or by the life's client; and that a
-// nested call has ended, whose answer says no version though its handler may have written. A copy
-// that leads may be behind too: it answers a write once two others hold it, and applies it once its
+// write's version or a refusal's current, by a run's hand-in or by the life's client, each place a
+// nested call's answer says its run wrote (pick 20) among them; and that a nested call has ended whose
+// answer does not say. A copy that leads may be behind too: it answers a write once two others hold it, and applies it once its
 // own disk does.
 import { rule } from '../../client/src/rule.ts'
 import { type SlotAt } from '../../client/src/codec/cursor.ts'
@@ -50,9 +50,9 @@ export interface Seams {
 
 /** A run, as its reads know it. */
 export interface Asker {
-  /** How many of its nested calls have ended. */
+  /** How many of its nested calls have ended whose answers do not say where they wrote. */
   readonly called: () => number
-  /** How many ended nested calls the copy is known to hold the writes of. */
+  /** How many of those the copy is known to hold the writes of. */
   held: number
   /** How many reads it has made. */
   reads: number
@@ -87,7 +87,7 @@ interface Read {
   places: readonly SlotAt[]
   /** Whether only a point's end answers it. */
   point: boolean
-  /** The run's nested calls that had ended as it was made. */
+  /** `run.called()` as it was made. */
   readonly called: number
   /** The version `when` was last called on, null for no row; undefined before the first call. */
   tested: Parts | null | undefined

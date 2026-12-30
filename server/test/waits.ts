@@ -10,6 +10,7 @@ import { type Script, answer, answerItem, aroundMain, freshEnded, settle, take }
 import { Rows } from './rowstore.ts'
 import { answerOwn, call, code, open, step } from './runs.ts'
 import { Client } from '../../client/src/client.ts'
+import { type SlotAt } from '../../client/src/codec/cursor.ts'
 import { CONFLICT, DONE } from '../../client/src/codec/code.ts'
 
 export interface Lens { get(o?: unknown): Promise<unknown>, set(v: unknown, o?: unknown): PromiseLike<unknown>, remove(): PromiseLike<unknown>, [k: string]: unknown }
@@ -45,10 +46,10 @@ export class Rig {
     return step(this.line, this.m).own
   }
 
-  /** Answers a write's own ask done at sequence `seq`, or a call's with null, with no word of any row. */
-  async done(o: Own | undefined, seq = 0): Promise<void> {
+  /** Answers a write's own ask done at sequence `seq`, or a call's with null and the `places` its run wrote, with no word of any row. */
+  async done(o: Own | undefined, seq = 0, places: readonly SlotAt[] | null = null): Promise<void> {
     assert.ok(o !== undefined, 'the own ask was made')
-    const more = o.ask.kind === 'call' ? { result: { value: null } } : { version: { epoch: 0, seq } }
+    const more = o.ask.kind === 'call' ? { result: { value: null }, places } : { version: { epoch: 0, seq } }
     await this.turn([ANSWERS, answerItem(0, answer(o.ask.ask, DONE, more))])
   }
 

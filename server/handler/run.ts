@@ -54,6 +54,8 @@ import { idText } from '../../client/src/id.ts'
 import { type Asker, type Copy, type Life } from './reads.ts'
 import { type Given } from './given.ts'
 import { type HandOutcome, putChange, putHandIn } from './hand.ts'
+import { PLACES_MOST, type SlotAt } from '../../client/src/codec/cursor.ts'
+import { Positions } from '../../client/src/positions.ts'
 import type { Client } from '../../client/src/client.ts'
 import type { Resource } from '../../client/src/opens.ts'
 import type { Stream } from '../../client/src/stream.ts'
@@ -202,9 +204,13 @@ export class Run {
   #now: number | null = null
   /** Its own asks' handles not yet seen ended. */
   #asks: { readonly settled: boolean }[] = []
-  /** Its nested calls not yet seen ended, and how many have. */
-  readonly #calls = new Set<{ readonly settled: boolean }>()
-  #ended = 0
+  /**
+   * Where its own asks wrote, by their answers (spec/METHODS.md pick 20): null before the first, and
+   * whether one may have written more than its answer said; and how many of its nested calls did.
+   */
+  #wrote: Positions | null = null
+  #more = false
+  #dark = 0
   /** Its `ctx.signal`, made when the handler first reads it. */
   #stopper: Stopper | null = null
   /** The run as its reads know it. */
@@ -215,7 +221,7 @@ export class Run {
 
   constructor(place: Place) {
     this.place = place
-    this.#asker = { called: () => this.#called(), held: 0, reads: 0, given: place.given }
+    this.#asker = { called: () => this.#dark, held: 0, reads: 0, given: place.given }
   }
 
   /** Ends the run at once with `code`, its handler never called: no such `method`, or one not called there. */
@@ -305,10 +311,21 @@ export class Run {
     return copy.get(this.#asker, life, steps, args)
   }
 
-  /** How many of its nested calls have ended, each counted once. */
-  #called(): number {
-    for (const h of this.#calls) if (h.settled) { this.#calls.delete(h); this.#ended++ }
-    return this.#ended
+  /** Its own stream, which tells it where each ask on it wrote. */
+  #told(stream: Stream): Stream {
+    const wrote = this.#wrote = new Positions()
+    stream.onWrote = (places, call) => {
+      if (places !== null) return wrote.seeAll(places)
+      this.#more = true
+      if (call) this.#dark++
+    }
+    return stream
+  }
+
+  /** The places its end brings: null when its own asks wrote nothing, none for more than it can name. */
+  #places(): readonly SlotAt[] | null {
+    const at = this.#wrote?.all() ?? []
+    return this.#more || at.length > PLACES_MOST ? [] : at.length > 0 ? at : null
   }
 
   /** `ctx.signal`: made at its first read, so a handler that never asks pays nothing, and aborted once at the handler's end. */
@@ -353,7 +370,7 @@ export class Run {
     if (o === null) return new Error('fero: this server life has no client for a handler\'s own asks: its shell gave none')
     // Each run is a writer of its own (`stream-numbers.15`): its asks go in a stream of its own,
     // made at its first own ask. Off, in the life's session, the stream of the server's own code (J4).
-    const stream = rule('stream-numbers.15', () => (this.#stream ??= o.stream()), o.client.session)
+    const stream = rule('stream-numbers.15', () => (this.#stream ??= this.#told(o.stream())), o.client.session)
     this.#client = o.client
     const h = issue(o.client, o.resource, stream)
     if (h instanceof Handle) this.#asks.push(h)
@@ -365,9 +382,7 @@ export class Run {
    * client's: none is built yet, so any is refused `bad-arg` (client/src/call.ts).
    */
   #call(steps: readonly unknown[], method: unknown, arg: unknown, opts: unknown): Handle<unknown> | Error {
-    const h = this.#late('call') ?? this.#ownAsk((c, res, stream) => c.call(res, steps, method, arg, opts, stream))
-    if (h instanceof Handle && !h.settled) this.#calls.add(h)
-    return h
+    return this.#late('call') ?? this.#ownAsk((c, res, stream) => c.call(res, steps, method, arg, opts, stream))
   }
 
   /**
@@ -501,7 +516,6 @@ export class Run {
     if (this.#over) return []
     const end = this.#end
     this.#asks = this.#asks.filter((h) => !h.settled)
-    this.#called()
     // The end waits for each own ask to end (`writer-judging.10`'s half here); the writes waiting
     // go down meanwhile. Off, it goes at once (J3).
     const waits = end !== null && rule('writer-judging.10', () => this.#asks.length > 0, false)
@@ -518,7 +532,7 @@ export class Run {
         const v = encode(end.value)
         // No form: the call ran and its writes stay, and `unencodable` says that nothing went.
         if (typeof v === 'string') return this.#threw(`the return value: ${v}`)
-        return [...this.#wholes(), this.#hand({ kind: 'ended', value: v }, this.#take())]
+        return [...this.#wholes(), this.#hand({ kind: 'ended', value: v, places: this.#places() }, this.#take())]
       }
       case 'error': {
         const e = end.error
