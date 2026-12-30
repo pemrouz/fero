@@ -1321,3 +1321,21 @@ Decision: `SUB` flag bit 0, *fresh*, legal beside a one-time read alone. A plain
 Consequences:
 - The wait is the reader's, and only of the read that asks. A write that waits for every copy was not taken: one slow or dead server would hold it, and until its wait ends one reader sees the new value while the next sees the old.
 - A read that names the version it must reach, handed over with the message, would need no trip to the leader. It is an idea for later, not planned.
+
+## V5-108 — The seven choices left in a client's reads (2026-12-30; the owner's answer to SURFACE 7.3 items 44 to 50)
+
+Context: seven points of a client's reads (spec/READS.md) were built one way and left to the owner. Six stand as built. The first changes: `get({ version: true })` on a whole resource was refused, since each row has its own version and the resource none.
+
+Decision:
+1. **A whole resource has a version: its place** (item 44). `get({ version: true })` on it answers with the text `c.cursor` gives and `changes({ from })` takes, so a version and a saved place are one thing. That text gets much shorter: today it names all 4,096 slots, 21,878 characters, though the resource has two rows (item 54). What it is made of, and its bytes, are a card of their own ([LOG](../spec/LOG.md), "A whole resource's place").
+2. **A forgotten link is told on a server** unless `NODE_ENV` is `production` (item 45): one line that names its path. A browser says nothing until A12 says how a page asks.
+3. **The keys** (item 46): `linger.ms` 1 s, from 0 to 60 s; `connect.wait` 10 s, from 100 ms to 10 minutes; `hold` off, else `'all'` or a size from 1 MB.
+4. **A link ended before its first picture** (item 47): `ready` rejects `aborted` at any end by the app. `closed` rejects `ended` where a stop has no code of its own.
+5. **No function runs left of `connect()`** (item 49), on any process: code cannot travel, and one rule holds wherever the code runs.
+6. **A loop's cost** (item 50): API.md takes the measured one, 0.35 to 0.40 µs a commit over a callback, recorded, not a bar.
+7. **The words of a client's reads** (item 48) are gone through before the first release, with the other hints.
+
+Consequences:
+- Equal versions of a resource say equal rows. Unequal ones may too: a write refused in the log moves the place and no row.
+- A version of a whole project, over its resources, is not built now. A short place a resource is what would make one cheap.
+- Whether a client may filter a whole resource with no view made for it on a server is still open. It is asked with the next stage.

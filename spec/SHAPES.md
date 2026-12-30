@@ -130,7 +130,7 @@ Shape state: **draft**. Built in slice 1.
 
 **One legal form** (a draft, for slice 1's codec). A count of at most 4,096; slots strictly rising, so none twice, each below 4,096; each position within 3.1's bound. A count of 0 is legal only where a shape says so, as a `SUB`'s "from now" (7.6). The slots touched of a `DELTA` (7.6 field 2) follow the same rules, with at least one slot.
 
-As text, a cursor is these bytes in base64url: 28 to 35 characters for one partition *(checked: API 3.10, E-56)*, 21,878 or more for a whole resource, which names all 4,096 slots however few rows it has *(checked)*. Slots in a run could be packed tighter: question 29, and [SURFACE](SURFACE.md) 7.3 item 54.
+As text, a cursor is these bytes in base64url: 28 to 35 characters for one partition *(checked: API 3.10, E-56)*, 21,878 or more for a whole resource, which names all 4,096 slots however few rows it has *(checked)*. The whole's is to get much shorter (V5-108): [LOG](LOG.md), "A whole resource's place"; question 29.
 
 Rules that depend on section 3: `slot-sequence`, `fence-tokens`, `subscribe`, `restore-mark` (later), `srchi-marks`, `slot-move`, `lock-rows`.
 
