@@ -732,9 +732,10 @@ impl Drive {
             "kernel: a boot's piece with no restore waiting is the caller's fault until H6 builds boot (spec/SHELL.md \
              2.6)",
         );
-        // Under `Threads::Group` the restore's last is a group's own count, which
-        // no piece's chain number is held to.
-        let ends = r.group.is_some() || (last <= r.last && (!end || last == r.last));
+        // Under `Threads::Group` the restore's last is a group's own count,
+        // and a take's rows are numbered from 1 (`held`; spec/DISK.md 2.3):
+        // no piece's chain number is held to it.
+        let ends = r.group.is_some() || self.dials.held || (last <= r.last && (!end || last == r.last));
         assert!(
             r.next.is_none_or(|n| n == first) && ends,
             "kernel: a restore's piece from {first} to {last} that does not follow the last, or ends past or short of \

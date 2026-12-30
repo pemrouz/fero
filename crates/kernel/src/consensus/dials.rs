@@ -33,10 +33,14 @@ pub struct Dials {
     /// under `Threads::Group` 1, the journal thread giving each row its
     /// chain number.
     pub first_chain: u64,
-    /// Whether the journal held rows at boot: a life that began on such a
-    /// journal restores each resource's copies from it at its open, as a
-    /// reopen in one life does (spec/SHELL.md 5.1). Every maker under
-    /// `Threads::One` sets it to `first_chain > 1`.
+    /// Whether each open restores its copies, as a reopen in one life
+    /// does (spec/SHELL.md 5.1): in a life that began on a journal holding
+    /// rows, and on the disk form, whose take reads each table's rows from
+    /// the files of earlier server starts (spec/DISK.md 2.3). Such a
+    /// restore's pieces may number their rows from 1 and need not end at
+    /// this life's own chain number, and a table with no row comes as one
+    /// empty last piece. Every other maker under `Threads::One` sets it to
+    /// `first_chain > 1`.
     pub held: bool,
     /// A test's transfer: a group and a server, by its place in `hosts`; a
     /// copy that gains that group of any resource transfers it there at

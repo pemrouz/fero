@@ -884,18 +884,20 @@ impl Node {
                  do not rise one each is the caller's fault (spec/SHELL.md 2.6)"
             );
         }
-        if let NodeIn::Boot { first, last, rows, .. } = &input {
+        if let NodeIn::Boot { first, last, end, rows } = &input {
             // Under `Threads::Group` a restore's piece holds only the
             // thread's group's rows in its range of chain numbers (spec/
             // SHELL.md 2.15): rising, inside it.
             let whole = if self.thread.is_none() {
-                len64(rows) == last - first + 1 && (*first..).zip(rows.iter()).all(|(c, r)| r.chain == c)
+                len64(rows) + first == last + 1 && (*first..).zip(rows.iter()).all(|(c, r)| r.chain == c)
             } else {
                 rows.windows(2).all(|w| w[0].chain < w[1].chain)
                     && rows.iter().all(|r| (*first..=*last).contains(&r.chain))
             };
+            // A take that read no row gives one empty last piece, its
+            // last one below its first (spec/DISK.md 2.3 step 5).
             assert!(
-                first <= last && whole,
+                (first <= last || *end && rows.is_empty()) && whole,
                 "kernel: a boot's piece whose rows are not every chain number from its first to its last, or under \
                  `group` not its group's rows rising inside them, is the caller's fault (spec/SHELL.md 2.6)"
             );
