@@ -41,6 +41,13 @@ fn a_frame_and_a_ping_name_no_heap_word() {
     );
 }
 
+/// Machine `n` of the 64 beside this server, from 1, its root its own.
+#[cfg(feature = "tally")]
+fn machine(n: u32) -> kernel::members::Who {
+    let k = 1 + u8::try_from(n).unwrap();
+    who(k, k)
+}
+
 /// One round of a warm table's life: every machine gone, then back on a
 /// frame, a `PING` whose flags change, its link cut and made again, then
 /// 1,000 rounds of frames and ticks. Each round's effects are as many as
@@ -54,7 +61,7 @@ fn round(t: &mut kernel::members::Machines, fx: &mut kernel::members::Fx, now: &
         t.frame(n, *now, fx);
         t.ping(n, flags, *now, fx);
         t.down(n, 1_000 + n - 1);
-        t.up(1_000 + n - 1, who(1 + u8::try_from(n).unwrap(), 9), *now, fx).unwrap();
+        t.up(1_000 + n - 1, machine(n), *now, fx).unwrap();
     }
     let told = fx.changes.len();
     for _ in 0..1_000 {
@@ -79,7 +86,7 @@ fn a_tick_at_rest_looks_at_no_row() {
     let (mut t, mut fx) = table();
     let machines: u32 = 64;
     for k in 0..machines {
-        t.up(1_000 + k, who(2 + u8::try_from(k).unwrap(), 9), T0, &mut fx).unwrap();
+        t.up(1_000 + k, machine(k + 1), T0, &mut fx).unwrap();
     }
     fx.clear();
     let mut now = T0;
@@ -107,7 +114,7 @@ fn a_warm_table_takes_no_room_on_the_hot_path() {
     let (mut t, mut fx) = table();
     let machines: u32 = 64;
     for k in 0..machines {
-        let w = who(2 + u8::try_from(k).unwrap(), 9);
+        let w = machine(k + 1);
         let n = t.up(1_000 + k, w, T0, &mut fx).unwrap();
         assert_eq!(t.server(peer(w)), Some(n));
     }
