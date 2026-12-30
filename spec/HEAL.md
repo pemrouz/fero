@@ -233,7 +233,7 @@ LAYERS 8.2 has the steps; slice 2 builds them as written there, with the store a
 5. Once the first entry is flushed it keeps the id, and once that is kept it opens.
 6. Not on one box, as "Across boxes" says (`.7`); a candidate a dir holds from an earlier life is never sent anywhere, and the kept id replaces it.
 
-An answer naming another candidate or id, or at another step, changes nothing. A write, a create, a keep or a check with no answer within `again` (1 s) is asked again, the same: a lost or late answer changes no outcome. A candidate of 16 zero bytes, naming no id (SHAPES 7.5 field 3), is drawn with its last byte 1.
+An answer naming another candidate or id, or at another step, changes nothing, but as DISK 2.9 says. A write, a create, a keep or a check with no answer within `again` (1 s) is asked again, the same: a lost or late answer changes no outcome. A candidate of 16 zero bytes (SHAPES 7.5 field 3: no id) gets its last byte 1.
 
 *Why the id is kept only after the first entry is flushed.* Kept first, a crash between leaves a dir holding an id nobody founded, which by `.6` never founds, so every opener waits for a holder for good: LAYERS 8.2's fix 1. Founded first, a crash between leaves the candidate in the dir and the first entry in the journal, which the next life reads as founded (item 2). A crash before the flush leaves no first entry, at most a home group copy holding its leader's empty entry, so the next life asks the store again, hears its own candidate and founds again on that copy: one first entry lands.
 
