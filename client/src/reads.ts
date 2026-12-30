@@ -215,8 +215,7 @@ export class Reads {
     }
     sel.holds++
     // Inside its linger it is taken back, with no trip.
-    sel.linger?.()
-    sel.linger = null
+    this.#unlinger(sel)
     const link = new LiveLink(this.#source(sel), path, fn)
     sel.links.add(link)
     // Its ends first: one that has come ends it before its picture, held here or not (`connect.10`).
@@ -386,12 +385,15 @@ export class Reads {
     this.#told()
   }
 
-  /** A lingering selection ends at once: at a stop and at the resource's end. */
-  #endNow(sel: Whole | Part | null | undefined): void {
-    if (sel?.linger == null) return
+  /**
+   * Drops a selection's linger, its timer with it: gives whether it lingered. A link made inside
+   * the linger takes it back so, and a stop or the resource's end ends it at once.
+   */
+  #unlinger(sel: Whole | Part | null): sel is Whole | Part {
+    if (sel?.linger == null) return false
     sel.linger()
     sel.linger = null
-    this.#endSel(sel)
+    return true
   }
 
   /** Ends a selection: `END` on each subscription, the rows no one holds removed, what it covered subscribed again. */
@@ -432,8 +434,8 @@ export class Reads {
   end(): void {
     for (const p of [...this.#parts.values()]) for (const l of [...p.links]) l.end('close')
     if (this.#whole !== null) for (const l of [...this.#whole.links]) l.end('close')
-    for (const p of [...this.#parts.values()]) this.#endNow(p)
-    this.#endNow(this.#whole)
+    for (const p of [...this.#parts.values()]) if (this.#unlinger(p)) this.#endSel(p)
+    if (this.#unlinger(this.#whole)) this.#endSel(this.#whole)
     for (const [read, s] of [...this.#onetime]) {
       this.#subs.close(s, 'ended', true)
       this.#onetime.delete(read)
@@ -1005,7 +1007,7 @@ export class Reads {
       for (const l of [...sel.links]) if (l.fail(reason)) unread = true
       if (says(unread)) this.#net.fault(-1, e)
       // A stopped selection does not linger.
-      this.#endNow(sel)
+      if (this.#unlinger(sel)) this.#endSel(sel)
     }
     this.#told()
   }
