@@ -2,7 +2,8 @@
 // against the ledger. Plain node 22, nothing installed.
 //
 // A marker is `rule!("id", ...)` in Rust (crates/rule) and `rule('id', ...)` in TypeScript
-// (rule.ts). A marker inside a comment is not a marker.
+// (rule.ts). A marker inside a comment is not a marker. A rule whose code has parts that go
+// wrong apart may mark each with a switch of its own, `<id>/<part>`: a site of the rule `<id>`.
 //
 //   node tools/rule-scan.mjs                 scan the repo: crates/ and every TypeScript source
 //   node tools/rule-scan.mjs <path> ...      scan these files or folders instead (for example a
@@ -160,9 +161,9 @@ export function scan(paths) {
     let m
     while ((m = re.exec(text))) {
       if (strings[m.index]) continue // the marker's name is text inside a string
-      const id = m[1] ?? m[2] ?? m[3]
+      const marker = m[1] ?? m[2] ?? m[3]
       const line = text.slice(0, m.index).split('\n').length
-      sites.push({ file, line, id, lang: rust ? 'rust' : 'ts' })
+      sites.push({ file, line, id: marker.split('/')[0], marker, lang: rust ? 'rust' : 'ts' })
     }
   }
   return sites
@@ -203,7 +204,7 @@ function main() {
   const errors = []
   for (const s of sites) if (!ids.has(s.id)) errors.push(`${show(s.file)}:${s.line}: the ledger holds no rule "${s.id}"`)
   const seen = new Map()
-  for (const id of ids.keys()) {
+  for (const id of new Set([...ids.keys(), ...sites.map(s => s.marker)])) {
     const h = hash(id)
     if (seen.has(h)) errors.push(`rules "${seen.get(h)}" and "${id}" share a marker hash`)
     seen.set(h, id)
@@ -211,7 +212,7 @@ function main() {
 
   const by = new Map()
   for (const s of sites) { if (!by.has(s.id)) by.set(s.id, []); by.get(s.id).push(s) }
-  if (flags.has('--list')) for (const s of sites) console.log(`${show(s.file)}:${s.line} ${s.id}`)
+  if (flags.has('--list')) for (const s of sites) console.log(`${show(s.file)}:${s.line} ${s.marker}`)
   const smeared = [...by].filter(([, v]) => v.length > 3).map(([id, v]) => `${id} (${v.length})`)
   const layers = {}
   for (const id of by.keys()) { const l = ids.get(id)?.layer ?? '?'; layers[l] = (layers[l] ?? 0) + 1 }
