@@ -35,6 +35,7 @@ An **executive** owns the seed's draws, the clock in ticks, the fake network, th
 | `full_machines.rs` | machines as a set that changes (spec/HEAL.md 5.1): the late starts, kills and wiped dirs a seed plans, the name each machine runs under and the disk id its dir is made with, `grow`, `heal`, `wipe` and `quiet` (`base` with `ping.ms` 2, so Node runs quiet copies), the two forms a Node is given its hosts in (the world's, and `io`'s, [HEAL](../../spec/HEAL.md) 2.1), and the `voters` and `new-peer` monitors |
 | `full_directory.rs` | the soft directory in the world (spec/HEAL.md 5.1): the host, run by the `directory` crate, on the machine whose take-over try binds first; each server's link there and its `extra`; `directory`'s stale entries at `s9`, whose checks are refused; `directory` and `dirhost`, and the `directory` monitor's clause (3) |
 | `full_found.rs` | the store in the world (spec/HEAL.md 2.3, 5.1): one folder, each machine's id files, which a crash keeps and a wipe loses; the `one-id` monitor |
+| `full_feed.rs` | the log a kernel thread's Node feeds on, as `io`'s kernel thread reads it for `flow`'s log readers (spec/LOG.md pick 5): a top part or the entries from an index, in pieces of at most 1 MiB, asked only while `flow` takes the feed's log |
 | `full_trace.rs` | `tape-read`: a server's tapes and journal read whole and strictly |
 | `replay.rs`, `replay_hub.rs` | a thread's tape fed to a fresh Node and its effects compared; the line's calls run again over several threads' replays |
 

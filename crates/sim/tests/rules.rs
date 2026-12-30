@@ -99,16 +99,18 @@ const INCLUDE: [&str; 3] = ["include", "include_bytes", "include_str"];
 /// (`full_threads.rs`, spec/SHELL.md 2.15), the world's soft directory
 /// (`full_directory.rs`, spec/HEAL.md 5.1) and its store (`full_found.rs`,
 /// 2.3), a client link's credit and socket (`full_credit.rs`,
-/// spec/SURFACE.md 5.19), and no other. So no other file
+/// spec/SURFACE.md 5.19), and the log a kernel thread's Node feeds on
+/// (`full_feed.rs`, spec/LOG.md pick 5), and no other. So no other file
 /// can hand a plain-side file `wire`'s or the kernel's code, whatever the
 /// manifest says.
-const DRIVES_THE_KERNEL: [&str; 16] = [
+const DRIVES_THE_KERNEL: [&str; 17] = [
     "beside/kernel_copy.rs",
     "kernel_events.rs",
     "full.rs",
     "full_ahead.rs",
     "full_client.rs",
     "full_credit.rs",
+    "full_feed.rs",
     "full_monitor.rs",
     "full_lapse.rs",
     "full_disk.rs",
