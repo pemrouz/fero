@@ -881,7 +881,7 @@ mod tests {
                 fx.hands.push(kernel::HandAnswer { answer: 0, number: 1 });
             }),
             ("calls' ends", ENDS, |fx, _, _| {
-                fx.ends.push(kernel::CallEnd { answer: 0, value: Span { at: 0, len: 0 } })
+                fx.ends.push(kernel::CallEnd { answer: 0, value: Span { at: 0, len: 0 }, places: Span::default() })
             }),
             ("calls' values", ENDS, |fx, _, _| fx.results.push(1)),
         ];

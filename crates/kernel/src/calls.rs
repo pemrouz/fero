@@ -47,6 +47,12 @@
 //! the newest record. One commit answers the calls it frees in the order
 //! taken, after the tail's answers.
 //!
+//! **Where a run wrote** (spec/METHODS.md pick 20). Each record a hand-in
+//! logs gives its slot and its version to a list of the call's, rising by
+//! slot, in room used again. The run's end brings the places of its own
+//! asks, which this group never saw. A done answer names them all, or, past
+//! [`PLACES_MOST`] slots, says with an empty list that there were more.
+//!
 //! **A take** hands up each call taken since the last take and still
 //! running, once, with the term ([`CallUp`]).
 //!
@@ -57,9 +63,10 @@ use alloc::vec::Vec;
 use rule::rule;
 use wire::change::Steps;
 use wire::code::DONE;
+use wire::cursor::PLACES_MOST;
 use wire::num::{ix, len32, len64};
 use wire::record::{Numbers, Outcome};
-use wire::Reader;
+use wire::{Reader, Version};
 
 use crate::batch::{Fit, Put, RECORD_MOST};
 use crate::effect::{Answer, CallUp, Effects, Reply, Verdict};
@@ -89,36 +96,40 @@ macro_rules! listed {
 }
 
 /// How a handler ended, kept while the call's answer waits.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 struct End {
     /// The answer's code: 0 for an end with a return value, else the
     /// refusal's code as the hand-in gave it.
     code: u8,
-    /// Which buffer of [`Calls::values`] holds the value's bytes.
-    value: u32,
+    /// The value's bytes, in room used again ([`Calls::values`]).
+    value: Vec<u8>,
 }
 
 /// One running call.
-#[derive(Clone, Copy, Debug)]
-struct Run {
+#[derive(Debug)]
+pub(crate) struct Run {
     /// The token and the copy number of the ask taken, for its answer. A
     /// hand-in names the call by the token's link and ask number.
-    reply: Reply,
+    pub(crate) reply: Reply,
     copy: u64,
     /// What the newest record of its run rests on, as a rest names it
     /// (`tail.rs`): the number of its batch tagged with [`BATCH`], or an
     /// entry's index; 0 when it has no record to wait for.
-    on: u64,
+    pub(crate) on: u64,
     /// The last number in the run a hand-in gave; 0 before the first.
-    last: u64,
+    pub(crate) last: u64,
     /// The call's stream and number. `stream-numbers.12`'s off form reads
     /// both, and the check for a live run reads the stream
     /// (`run_stream.rs`).
-    stream: u64,
-    number: u64,
+    pub(crate) stream: u64,
+    pub(crate) number: u64,
     /// Where the name of the call's partition sits in [`Calls::names`]:
     /// its first byte, and how many bytes.
     name: (u32, u32),
+    /// Where its run wrote, once it has: slots rising, each with its last
+    /// version there; empty, in more slots than an answer names, or it may
+    /// have. In room used again ([`Calls::places`]).
+    places: Option<Vec<(u16, Version)>>,
     /// How its handler ended, once it has, while the answer waits.
     end: Option<End>,
 }
@@ -133,21 +144,27 @@ impl Run {
     fn unknown(&self) -> Answer {
         self.answer(UNKNOWN)
     }
+
+    /// Answers by `code`, with its value's bytes and, done, where its run
+    /// wrote.
+    fn say(&self, code: u8, value: &[u8], fx: &mut Effects) {
+        fx.end(self.answer(code), value, self.places.as_deref().filter(|_| code == DONE));
+    }
 }
 
 /// The calls taken in the term this copy leads in that have not been
 /// answered, in the order taken.
 #[derive(Debug, Default)]
 pub(crate) struct Calls {
-    runs: Vec<Run>,
+    pub(crate) runs: Vec<Run>,
     /// How many of them no take has handed up yet: the last ones.
     fresh: u32,
     /// How many of them have ended and wait for their records' commit.
     ended: u32,
-    /// The values kept for ends that wait, each in a buffer used again.
+    /// The room of ends' values and of runs' places that no call holds
+    /// now: a call that needs some takes one of these first.
     values: Vec<Vec<u8>>,
-    /// The buffers of `values` that no end holds.
-    free: Vec<u32>,
+    places: Vec<Vec<(u16, Version)>>,
     /// The names of the partitions the running calls are on
     /// (`run_stream.rs`), end to end in the order taken.
     names: Vec<u8>,
@@ -162,8 +179,10 @@ impl Calls {
     #[cfg(feature = "tally")]
     pub(crate) fn room(&self) -> u64 {
         use crate::tally::cap;
-        let values = cap(&self.values) + cap(&self.free) + self.values.iter().map(cap).sum::<u64>();
-        cap(&self.runs) + values + cap(&self.names)
+        let values = self.runs.iter().filter_map(|r| r.end.as_ref().map(|e| &e.value)).chain(&self.values).map(cap);
+        let places = self.runs.iter().filter_map(|r| r.places.as_ref()).chain(&self.places).map(cap);
+        let spare = cap(&self.values) + cap(&self.places);
+        cap(&self.runs) + values.sum::<u64>() + places.sum::<u64>() + spare + cap(&self.names)
     }
 
     /// What the list cost, when the tally is built (CP11).
@@ -238,35 +257,26 @@ impl Calls {
             .map(|(_, i)| i)
     }
 
-    /// The token of the running call at `i`.
-    pub(crate) fn reply(&self, i: u32) -> Reply {
-        self.runs[ix(i)].reply
-    }
-
-    /// The last number in the run a hand-in gave the call at `i`; 0 before
-    /// the first.
-    pub(crate) fn last(&self, i: u32) -> u64 {
-        self.runs[ix(i)].last
-    }
-
-    /// A hand-in gave the call at `i` changes up to number `last`.
-    pub(crate) fn numbered(&mut self, i: u32, last: u64) {
-        self.runs[ix(i)].last = last;
-    }
-
-    /// The numbers a write carries as the call at `i` itself: the call's
-    /// stream and number, and a floor of 0. Only `stream-numbers.12`'s off
-    /// form reads them.
-    #[cfg_attr(not(feature = "switch"), allow(dead_code))]
-    pub(crate) fn as_call(&self, i: u32) -> (u64, u64, u64) {
-        let r = &self.runs[ix(i)];
-        (r.stream, r.number, 0)
-    }
-
-    /// A hand-in of the call at `i` logged a record, which rests on `on`:
-    /// the run's newest.
-    pub(crate) fn logged(&mut self, i: u32, on: u64) {
-        self.runs[ix(i)].on = on;
+    /// The run of the call at `i` wrote in `slots`, each with its version
+    /// there; none, in more slots than they say.
+    pub(crate) fn wrote(&mut self, i: u32, slots: impl Iterator<Item = (u16, Version)>) {
+        let wrote = &mut self.runs[ix(i)].places;
+        // More already.
+        if wrote.as_ref().is_some_and(Vec::is_empty) {
+            return;
+        }
+        let list = wrote.get_or_insert_with(|| self.places.pop().unwrap_or_default());
+        let mut more = true;
+        for (slot, version) in slots {
+            more = false;
+            match list.binary_search_by_key(&slot, |p| p.0) {
+                Ok(k) => list[k].1 = list[k].1.max(version),
+                Err(k) => list.insert(k, (slot, version)),
+            }
+        }
+        if more || len64(list) > PLACES_MOST {
+            list.clear();
+        }
     }
 
     /// Whether every record of a run has committed, `on` naming what its
@@ -277,10 +287,17 @@ impl Calls {
         rule!("writer-judging.10", tail.due(on), off = true)
     }
 
-    /// The buffer that holds an end's value goes back for the next.
-    fn release(&mut self, e: End) {
-        self.values[ix(e.value)].clear();
-        self.free.push(e.value);
+    /// `r` is answered: the room it held goes back for the next.
+    fn release(&mut self, r: &mut Run) {
+        if let Some(End { mut value, .. }) = r.end.take() {
+            value.clear();
+            self.values.push(value);
+            self.ended -= 1;
+        }
+        if let Some(mut places) = r.places.take() {
+            places.clear();
+            self.places.push(places);
+        }
     }
 
     /// The call at `i` leaves the running calls, the others in their
@@ -295,16 +312,6 @@ impl Calls {
         r
     }
 
-    /// A buffer of [`Calls::values`] that no end holds: one given back, or
-    /// a new one when more ends wait at once than ever before.
-    fn buffer(&mut self) -> u32 {
-        if let Some(at) = self.free.pop() {
-            return at;
-        }
-        self.values.push(Vec::new());
-        len32(&self.values).expect("kernel: fewer than 2^32 calls wait at once") - 1
-    }
-
     /// E3: the handler of the call at `i` ended, with `code` and its
     /// value's bytes: the return value with code 0, else the refusal's
     /// reason. If every record of the run has committed the call is
@@ -312,19 +319,18 @@ impl Calls {
     /// the commit that reaches its newest record. A second end takes the
     /// first one's place.
     pub(crate) fn end(&mut self, i: u32, code: u8, value: &[u8], tail: &Tail, fx: &mut Effects) {
-        if let Some(e) = self.runs[ix(i)].end.take() {
-            self.release(e);
-            self.ended -= 1;
-        }
         if Calls::due(tail, self.runs[ix(i)].on) {
-            let r = self.leave(i);
-            fx.end(r.answer(code), value);
+            let mut r = self.leave(i);
+            r.say(code, value, fx);
+            self.release(&mut r);
             return;
         }
-        let at = self.buffer();
-        self.values[ix(at)].extend_from_slice(value);
-        self.runs[ix(i)].end = Some(End { code, value: at });
-        self.ended += 1;
+        let end = &mut self.runs[ix(i)].end;
+        self.ended += u32::from(end.is_none());
+        let end = end.get_or_insert_with(|| End { code, value: self.values.pop().unwrap_or_default() });
+        end.code = code;
+        end.value.clear();
+        end.value.extend_from_slice(value);
     }
 
     /// E6: a commit. Each call whose handler ended and whose records have
@@ -334,14 +340,13 @@ impl Calls {
         if self.ended == 0 {
             return;
         }
-        self.retain(|c, r| match r.end {
+        self.retain(|c, r| match &r.end {
             Some(e) if Calls::due(tail, r.on) => {
-                fx.end(r.answer(e.code), &c.values[ix(e.value)]);
-                c.release(e);
-                c.ended -= 1;
-                None
+                r.say(e.code, &e.value, fx);
+                c.release(r);
+                false
             }
-            _ => Some(r),
+            _ => true,
         });
     }
 
@@ -363,17 +368,11 @@ impl Calls {
     /// call answers `unknown`, in the order taken, ended or not, and the
     /// set is empty. Its room stays, and each buffer that held a value.
     pub(crate) fn lost(&mut self, fx: &mut Effects) {
-        for i in 0..self.runs.len() {
-            let r = self.runs[i];
+        self.retain(|c, r| {
             fx.answers.push(r.unknown());
-            if let Some(e) = r.end {
-                self.release(e);
-            }
-        }
-        self.runs.clear();
-        self.names.clear();
-        self.fresh = 0;
-        self.ended = 0;
+            c.release(r);
+            false
+        });
     }
 
     /// E5: Raft dropped batch `dropped` (its local number). A call whose
@@ -385,37 +384,34 @@ impl Calls {
     /// rest does, since the drop gives every batch left a new number.
     /// Called before the tail's batch rows go.
     pub(crate) fn dropped(&mut self, dropped: u64, tail: &Tail, fx: &mut Effects) {
-        self.retain(|c, mut r| {
-            if r.on & BATCH == 0 || r.on & !BATCH < dropped {
+        self.retain(|c, r| {
+            let stays = r.on & BATCH == 0 || r.on & !BATCH < dropped;
+            if stays {
                 r.on = tail.index_of(r.on);
-                return Some(r);
+            } else {
+                fx.answers.push(r.unknown());
+                c.release(r);
             }
-            fx.answers.push(r.unknown());
-            if let Some(e) = r.end {
-                c.release(e);
-                c.ended -= 1;
-            }
-            None
+            stays
         });
     }
 
-    /// Keeps each run `keep` gives back, in the order taken, and closes up
+    /// Keeps each run `keep` says stays, in the order taken, and closes up
     /// behind the rest, which `keep` answered and let go.
-    fn retain(&mut self, mut keep: impl FnMut(&mut Self, Run) -> Option<Run>) {
-        let all = self.runs.len();
-        let first_fresh = all - ix(self.fresh);
-        let (mut kept, mut fresh) = (0, 0u32);
-        for i in 0..all {
+    fn retain(&mut self, mut keep: impl FnMut(&mut Self, &mut Run) -> bool) {
+        let mut runs = core::mem::take(&mut self.runs);
+        let (mut stale, mut left) = (len32(&runs).unwrap_or(0) - self.fresh, 0);
+        runs.retain_mut(|r| {
             listed!(self, walked, 1);
-            let Some(r) = keep(self, self.runs[i]) else { continue };
-            listed!(self, moved, u64::from(kept != i));
-            self.runs[kept] = r;
-            kept += 1;
-            fresh += u32::from(i >= first_fresh);
-        }
-        self.runs.truncate(kept);
-        self.fresh = fresh;
-        if kept < all {
+            let (stays, fresh) = (keep(self, r), stale == 0);
+            listed!(self, moved, u64::from(stays && left > 0));
+            left += u32::from(!stays);
+            self.fresh -= u32::from(!stays && fresh);
+            stale -= u32::from(!fresh);
+            stays
+        });
+        self.runs = runs;
+        if left > 0 {
             self.close_up();
         }
     }
@@ -435,19 +431,20 @@ impl Group {
     /// its token's link and ask number, since a hand-in could not tell
     /// the two apart.
     pub(crate) fn call(&mut self, call: &CallAsk<'_>, fx: &mut Effects) {
+        let &CallAsk { reply, copy, stream, number, floor, before, rows } = call;
         // The slot and the partition's name are read from the list's next
         // step (`Group::stream`, `Part::of`), so none may have been
         // walked: the steps left are all the list holds, the count its
         // bytes start with.
-        let count = Reader::new(call.rows.bytes()).varint();
+        let count = Reader::new(rows.bytes()).varint();
         assert!(
-            count == Ok(call.rows.left()),
+            count == Ok(rows.left()),
             "kernel: a call's row steps must be a list not yet walked (CallAsk.rows): {} of {count:?} are left, and \
              the slot and the partition are read from the next one",
-            call.rows.left()
+            rows.left()
         );
         assert!(
-            call.rows.left() > 0,
+            rows.left() > 0,
             "kernel: a call with no row step is a root call, which no group's kernel takes (SHAPES 7.5 field 5)"
         );
         assert!(self.term.is_some(), "kernel: a call on a copy that leads in no term; Input::Gained comes first");
@@ -456,20 +453,20 @@ impl Group {
         // steps. One that does not fit what is left of a batch that holds
         // records waits for the seal, or is refused `retry` while the
         // batch before waits for its place.
-        let fit = self.fit(RECORD_MOST + len64(call.rows.bytes()));
+        let fit = self.fit(RECORD_MOST + len64(rows.bytes()));
         match fit {
             Fit::Full => {
                 fx.full = Some(0);
                 return;
             }
             Fit::Wait => {
-                retry(call.reply, call.copy, 0, fx);
+                retry(reply, copy, 0, fx);
                 return;
             }
             Fit::Fits | Fit::Never => {}
         }
-        if call.stream == OWN {
-            leave_out_own(call.reply, call.copy, fx);
+        if stream == OWN {
+            leave_out_own(reply, copy, fx);
             return;
         }
         // A full disk (spec/HEAL.md 2.11): once low, a call's take is
@@ -477,17 +474,9 @@ impl Group {
         if self.open.level == crate::full::Level::Low && crate::full::call_refused(call, fx) {
             return;
         }
-        let sent = Sent {
-            reply: call.reply,
-            copy: call.copy,
-            stream: call.stream,
-            number: call.number,
-            floor: call.floor,
-            before: call.before,
-            call: true,
-        };
-        let Some(Seat { slot, sid, mark }) = self.stream(&call.rows, &sent, fx) else { return };
-        if self.behind(|| call.rows, &sent, false, mark, fx) {
+        let sent = Sent { reply, copy, stream, number, floor, before, call: true };
+        let Some(Seat { slot, sid, mark }) = self.stream(&rows, &sent, fx) else { return };
+        if self.behind(|| rows, &sent, false, mark, fx) {
             return;
         }
         // More than any batch takes in: refused `too-large`, a final
@@ -495,19 +484,19 @@ impl Group {
         // either, so it is never logged: it rests on the log end as a first
         // send's does, and starts no run.
         if fit == Fit::Never {
-            let a = Answer::plain(call.reply, call.copy, TOO_LARGE);
+            let a = Answer::plain(reply, copy, TOO_LARGE);
             self.tail.rest(a, self.open.count, true, fx);
             judged(fx, Verdict::Refused(TOO_LARGE), None, mark);
             return;
         }
-        let (link, ask) = (call.reply.link, call.reply.ask);
+        let Reply { link, ask, .. } = reply;
         assert!(
             self.calls.find(link, ask).is_none(),
             "kernel: a call is taken on link {link} with ask number {ask}, and a running call has both; no two \
              asks a server holds share a link and an ask number (SHAPES 10.2 field 2)"
         );
         count!(self, calls_taken);
-        let numbers = Numbers { stream: call.stream, number: call.number, floor: call.floor };
+        let numbers = Numbers { stream, number, floor };
         let at = self.tail.open_mark();
         // Without the switch the block always runs, so the first values
         // are never read.
@@ -517,20 +506,19 @@ impl Group {
         // takes it. Off, no take record: the number is kept in memory
         // alone.
         rule!("stream-numbers.5", {
-            let w = self.open.put(&mut self.seq, slot, &numbers, Put::Outcome(&call.rows, Outcome::CallTaken));
+            let w = self.open.put(&mut self.seq, slot, &numbers, Put::Outcome(&rows, Outcome::CallTaken));
             touch!(self.tally, seqs, 8);
             self.tail.push_silent(Row::new(w.seq, &numbers, sid, slot, Kind::Call));
             stamped = Some(version_of(w.seq));
             on = at;
         });
         // The mark, and the answer a repeat of the call gets: `skipped`.
-        let kept = Kept::new(call.number, DONE, true, None, None, at);
-        self.streams.note(sid, Side::End, call.floor, kept, true);
+        let kept = Kept::new(number, DONE, true, None, None, at);
+        self.streams.note(sid, Side::End, floor, kept, true);
         touch!(self.tally, streams, 8 + size::<Kept>());
-        let (stream, number) = (call.stream, call.number);
-        let name = self.calls.name(&call.rows);
-        self.calls.runs.push(Run { reply: call.reply, copy: call.copy, on, last: 0, stream, number, name, end: None });
+        let name = self.calls.name(&rows);
+        self.calls.runs.push(Run { reply, copy, on, last: 0, stream, number, name, places: None, end: None });
         self.calls.fresh += 1;
-        judged(fx, Verdict::Call, stamped, call.number);
+        judged(fx, Verdict::Call, stamped, number);
     }
 }

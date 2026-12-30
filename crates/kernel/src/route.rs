@@ -60,7 +60,7 @@ use wire::value::TEXT;
 use wire::Reader;
 
 use crate::consensus::Drive;
-use crate::effect::Reply;
+use crate::effect::{Reply, Span};
 use crate::handoff::HeldAhead;
 use crate::input::{Ask as Judged, CallAsk, Input};
 use crate::judge::LEFT_OUT;
@@ -443,8 +443,9 @@ impl Node {
             let address = server.map(|n| alloc::string::String::from(self.address_of(n)));
             // A call's end: its return value with done, its reason, a text,
             // with a refusal (2.9, "In Node", item 7).
-            let value =
-                ends.iter().find(|e| e.answer == i).map(|e| &results[ix(e.value.at)..ix(e.value.at + e.value.len)]);
+            let bytes = |s: Span| &results[ix(s.at)..ix(s.at + s.len)];
+            let end = ends.iter().find(|e| e.answer == i);
+            let value = end.map(|e| bytes(e.value));
             let said = Said {
                 version: a.version,
                 current: a.current,
@@ -452,6 +453,7 @@ impl Node {
                 moved_to: address.as_deref(),
                 result: value.filter(|_| code == DONE),
                 reason: value.filter(|_| code != DONE).map(reason),
+                places: end.map(|e| bytes(e.places)).filter(|p| !p.is_empty()),
                 ..said(a.reply.ask, code)
             };
             match hand {

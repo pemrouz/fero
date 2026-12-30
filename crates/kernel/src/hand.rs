@@ -77,14 +77,14 @@
 use rule::rule;
 use wire::ask::{AskParts, Item, Write};
 use wire::hand::{read, Head, Outcome, Writes};
-use wire::num::len64;
+use wire::num::{ix, len64};
 
 use crate::batch::{Fit, RECORD_MOST, ROOM_MOST};
 use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects, Reply, Verdict};
 use crate::group::Group;
 use crate::input::{Ask, Held};
-use crate::judge::{count, judged, CROSS_PARTITION, FORBIDDEN, TOO_LARGE};
+use crate::judge::{count, judged, version_of, CROSS_PARTITION, FORBIDDEN, TOO_LARGE};
 use crate::lead::UNKNOWN;
 use crate::reckon::{hand_most, OP_MORE, TTL_MORE};
 use crate::streams::Side;
@@ -132,7 +132,7 @@ impl Group {
         }
         let first = h.writes().next().map(|w| w.number);
         if let (Some(i), Some(first)) = (run, first) {
-            let last = self.calls.last(i);
+            let last = self.calls.runs[ix(i)].last;
             assert!(
                 first > last,
                 "kernel: a hand-in's first change is numbered {first} in its run (SHAPES 10.2 field 6), not above \
@@ -166,7 +166,7 @@ impl Group {
         let split = fit == Fit::Never;
         // The token a write's answer carries: its call's, or the hand-in's
         // two numbers alone when no call runs.
-        let reply = run.map_or_else(|| token(&head), |i| self.calls.reply(i));
+        let reply = run.map_or_else(|| token(&head), |i| self.calls.runs[ix(i)].reply);
         let mut last = 0;
         let mut stopped = false;
         if h.whole() {
@@ -200,14 +200,19 @@ impl Group {
         }
         let Some(i) = run else { return };
         if last != 0 {
-            self.calls.numbered(i, last);
+            self.calls.runs[ix(i)].last = last;
         }
         if stopped {
             return;
         }
         match h.outcome() {
             Outcome::Goes => {}
-            Outcome::Ended(value) => self.calls.end(i, 0, value, &self.tail, fx),
+            Outcome::Ended(value) => {
+                if let Some(places) = h.places() {
+                    self.calls.wrote(i, places);
+                }
+                self.calls.end(i, 0, value, &self.tail, fx);
+            }
             Outcome::Refused { code, reason } => self.calls.end(i, code, reason, &self.tail, fx),
         }
     }
@@ -299,10 +304,7 @@ impl Group {
             for t in &self.whole.taken {
                 judged(fx, t.verdict, t.stamped, t.stamped.map_or(0, wire::Version::seq));
             }
-            if let (Some(i), true) = (run, self.open.count > records) {
-                // The batch's last record is the run's newest.
-                self.calls.logged(i, self.tail.open_mark());
-            }
+            self.hand_logged(run, records, first.write.change.slot(mask));
             return last;
         };
         // Refused: everything put back, and only the refused change is
@@ -332,7 +334,9 @@ impl Group {
         // The slot leader's own stream, numbered by the slot sequence, its
         // floor that number. Off, the call's stream and number.
         let own = (OWN, next, next);
-        let (stream, n, floor) = rule!("stream-numbers.12", own, off = run.map_or(own, |i| self.calls.as_call(i)));
+        // Off, the call's own numbers, and a floor of 0.
+        let as_call = |i| (self.calls.runs[ix(i)].stream, self.calls.runs[ix(i)].number, 0);
+        let (stream, n, floor) = rule!("stream-numbers.12", own, off = run.map_or(own, as_call));
         // Only the guard the write carries. Off, not even that.
         let guard = rule!("writer-judging.9", w.guard, off = wire::ask::Guard::None);
         let write = Write {
@@ -372,9 +376,16 @@ impl Group {
         } else {
             self.tail.hand(stand, number);
         }
+        self.hand_logged(run, records, w.change.slot(self.opts.mask()));
+    }
+
+    /// After a hand-in's write, or its batch, to `slot`: if it logged past
+    /// `records`, the last is the newest of `run`, and the slot's end where
+    /// it wrote.
+    fn hand_logged(&mut self, run: Option<u32>, records: u32, slot: u16) {
         if let (Some(i), true) = (run, self.open.count > records) {
-            // The record just logged is the run's newest.
-            self.calls.logged(i, self.tail.open_mark());
+            self.calls.runs[ix(i)].on = self.tail.open_mark();
+            self.calls.wrote(i, core::iter::once((slot, version_of(self.seq.end(slot)))));
         }
     }
 }

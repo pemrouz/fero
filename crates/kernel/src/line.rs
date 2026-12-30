@@ -334,7 +334,8 @@ impl Node {
             writes.next();
         }
         let mut out = Vec::with_capacity(bytes.len());
-        wire::hand::put_hand_in(&mut out, &h.head(), h.outcome(), writes.left());
+        let places = h.places().map(|p| p.bytes());
+        wire::hand::put_hand_in_as(&mut out, &h.head(), h.outcome(), places, h.whole(), writes.left());
         out.extend_from_slice(writes.bytes());
         out
     }
@@ -362,7 +363,9 @@ impl Node {
         self.going.retain(|g| (g.1, g.2) != (link, ask));
         let answer = match h.outcome() {
             Outcome::Refused { code, reason: value } => Said { reason: Some(reason(value)), ..said(ask, code) },
-            Outcome::Ended(value) => Said { result: Some(value), ..said(ask, DONE) },
+            Outcome::Ended(value) => {
+                Said { result: Some(value), places: h.places().map(|p| p.bytes()), ..said(ask, DONE) }
+            }
             Outcome::Goes => panic!("kernel: wire's strict read refuses a hand-in of group \"none\" with outcome 0"),
         };
         self.answer_with(link, &answer, owed.then_some(number), None, out);
