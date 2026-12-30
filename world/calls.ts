@@ -22,17 +22,17 @@
 // is a step of its own, its client due (its lease's renew, a copy to send again). A step with
 // neither, a reader's due or a deriver's pause, shows nowhere, and no configuration that has one
 // runs a method.
+import { isDeepStrictEqual } from 'node:util'
 import { Run, type Handler, type Own, type Place } from '../server/handler/run.ts'
 import { ANSWERS, CALL, LEADERSHIP, MORE, OPENED, type Group, type Item, readItems } from '../server/items.ts'
 import type { Client } from '../client/src/client.ts'
 import type { Resource } from '../client/src/opens.ts'
 import type { MakeClient } from '../server/main.ts'
 import type { Stream } from '../client/src/stream.ts'
-import { Reader, Writer, sameBytes as same } from '../client/src/codec/num.ts'
-import { readValue } from '../client/src/codec/value.ts'
+import { Writer, sameBytes as same } from '../client/src/codec/num.ts'
 import { DONE, NO_SUCH_METHOD } from '../client/src/codec/code.ts'
 import { type Answer, putAnswer } from '../client/src/codec/answer.ts'
-import { type Ask, encodeAskCall, encodeAskItem, putAsk, readAsk, readAskWrite } from '../client/src/codec/ask.ts'
+import { type Ask, encodeAskCall, encodeAskItem, putAsk, readAsk } from '../client/src/codec/ask.ts'
 import { ASK, beginFrame, readFrame, sealFrame } from '../client/src/codec/frame.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { Unread } from '../client/src/unread.ts'
@@ -43,6 +43,7 @@ import { type RunInfo, type Sim, type Threads, PROJECT } from './wasm.ts'
 import { OWN, methodTable } from './server-app.ts'
 import { LifeGiven, RunGiven } from './given.ts'
 import { NOTES } from '../server/test/notes.ts'
+import { type Hand, readHand } from '../server/test/hands.ts'
 
 /** Call 1's verb for a run's hand-in. */
 const HAND = 0
@@ -92,46 +93,15 @@ const macrotask = (): Promise<void> => new Promise((ok) => { setImmediate(ok) })
 
 const groupKey = (g: Group): string => `${Array.from(g.id, (b) => b.toString(16).padStart(2, '0')).join('')}:${g.group}`
 
-/** A hand-in's call: its link and ask number (SHAPES 10.2 field 2, after the group's 18 bytes). */
-const handCall = (body: Uint8Array): { link: number, ask: number } => {
-  const r = new Reader(body)
-  r.take(18)
-  return { link: r.u32(), ask: r.varint() }
-}
-
-/** A hand-in read into its parts, for naming where two differ. */
-interface HandParts { head: Uint8Array, end: Uint8Array, writes: { number: number, bytes: Uint8Array }[] }
-
-const handParts = (body: Uint8Array): HandParts => {
-  const r = new Reader(body)
-  r.take(18)
-  r.u32()
-  r.varint()
-  const head = body.subarray(0, r.at)
-  const from = r.at
-  const outcome = r.u8()
-  if (outcome === 1) readValue(r)
-  else if (outcome === 2) { r.u8(); readValue(r) }
-  const end = body.subarray(from, r.at)
-  const count = r.varint()
-  const writes: { number: number, bytes: Uint8Array }[] = []
-  for (let k = 0; k < count; k++) {
-    const number = r.varint()
-    const at = r.at
-    readAskWrite(r)
-    writes.push({ number, bytes: body.subarray(at, r.at) })
-  }
-  return { head, end, writes }
-}
-
 /** Where two hand-ins of one call part: its head, its end, or its write by number. */
 const handDiffers = (got: Uint8Array, want: Uint8Array): string => {
-  const g = handParts(got), w = handParts(want)
-  if (!same(g.head, w.head)) return 'its head'
-  if (!same(g.end, w.end)) return 'its end'
-  for (let k = 0; k < Math.max(g.writes.length, w.writes.length); k++) {
-    const a = g.writes[k], b = w.writes[k]
-    if (a === undefined || b === undefined || a.number !== b.number || !same(a.bytes, b.bytes)) return `its write ${(a ?? b as { number: number }).number}`
+  const g = readHand(got), w = readHand(want)
+  const headOf = (h: Hand): unknown[] => [h.resource, h.group, h.link, h.ask]
+  if (!isDeepStrictEqual(headOf(g), headOf(w))) return 'its head'
+  if (!isDeepStrictEqual([g.outcome, g.whole], [w.outcome, w.whole])) return 'its end'
+  for (let k = 0; k < Math.max(g.changes.length, w.changes.length); k++) {
+    const a = g.changes[k], b = w.changes[k]
+    if (!isDeepStrictEqual(a, b)) return `its write ${(a ?? b as { number: number }).number}`
   }
   return 'its bytes'
 }
@@ -431,6 +401,7 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
   const finish = (hand: Uint8Array | null): void => {
     const entries = hand === null ? [] : [...entriesOf(hand)]
     const recAsks: LifeAsk[] = []
+    const runs: { link: number, ask: number, body: Uint8Array }[] = []
     for (const x of entries) {
       if (x.verb === ASK) {
         const a = readAsk(x.flags, x.body)
@@ -441,14 +412,15 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
       }
       if (x.verb === NOTES) continue
       if (x.verb !== HAND) throw new Error(`call 1: an entry of verb ${x.verb}`)
-      const k = handCall(x.body)
+      const k = readHand(x.body)
+      runs.push({ link: k.link, ask: k.ask, body: x.body })
       if (!byCall.has(`${k.link}:${k.ask}`)) throw new Error(`a hand-in of call ${k.ask} on link ${k.link}, a call the life never ran`)
     }
     for (const c of calls) {
       if (c.run === null) continue
       const got = c.run.entries()
       if (c.differs !== null) continue
-      const want = entries.filter((x) => x.verb === HAND && handCall(x.body).link === c.link && handCall(x.body).ask === c.ask)
+      const want = runs.filter((x) => x.link === c.link && x.ask === c.ask)
       c.heldEntries += want.length
       for (let k = 0; k < Math.max(got.length, want.length); k++) {
         const g = got[k], w = want[k]

@@ -21,7 +21,8 @@ import { type Draws, type Feed, type Tables, CallReplay, worldTables } from './c
 import { type Reach, Derivation, DeriveRed, livesOf } from './derive.ts'
 import type { Endpoint } from './endpoint.ts'
 import { History } from './history.ts'
-import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, hex, readHandIn, readItems, waitedBehind } from './items.ts'
+import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, hex, readItems, waitedBehind } from './items.ts'
+import { type Hand, entries } from '../server/test/hands.ts'
 import { type LapseCounts, type LeaseCounts, LapseRed, checkLapse, checkLease } from './lapse.ts'
 import { KIND, lineOver } from './line.ts'
 import { Fold, LogFault, batchesIn, readLog } from './log.ts'
@@ -230,16 +231,16 @@ export class Runner {
       if (st.handIns > 1) red(`turn: server ${st.at} handed in twice in one step`)
       // Each write a run hands in waits for its kind 9; only `methods` runs a call.
       const s = this.#servers[st.at] as Server
-      let hands: ReturnType<typeof readHandIn>['hands']
+      let hands: Hand[]
       try {
-        hands = readHandIn(input).hands
+        hands = entries(input).hands
       } catch (e) {
         return red(`turn: server ${st.at}'s call 1 does not read: ${textOf(e)}`)
       }
       if (hands.length > 0 && this.#config !== 'methods') red(`turn: server ${st.at} handed in a run's hand-in on ${this.#config}, where no call is made`)
       for (const h of hands) {
         this.counts.runEntries++
-        for (const n of h.numbers) {
+        for (const { number: n } of h.changes) {
           const k = `${h.link}:${h.ask}:${n}`
           if (s.hands.has(k)) red(`turn: server ${st.at} handed in write ${n} of the run of call ${h.ask} on link ${h.link} twice`)
           s.hands.add(k)

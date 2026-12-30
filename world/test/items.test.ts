@@ -1,19 +1,17 @@
 // world/items.ts, the world's strict reader of a take's items (SHAPES 10.3), for its monitors: each
 // kind the world gives reads whole; an item cut short, a kind the world does not give,
 // bytes after a body's end and a notice's flags that 10.6 does not draw are refused by name. Kind 2
-// and kind 9's number in a run, call 1's entries with a run's hand-in, kind 12, a listened
-// kind 7 item's bytes and kind 8.
+// and kind 9's number in a run, kind 12, a listened kind 7 item's bytes and kind 8.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Writer } from '../../client/src/codec/num.ts'
 import { putPosition } from '../../client/src/codec/version.ts'
 import { RETRY } from '../../client/src/codec/code.ts'
 import { putAnswer } from '../../client/src/codec/answer.ts'
-import { beginAsk, encodeAskCall, encodeAskItem, putAskBody } from '../../client/src/codec/ask.ts'
+import { beginAsk, encodeAskCall, putAskBody } from '../../client/src/codec/ask.ts'
 import { endMessage } from '../../client/src/codec/frame.ts'
 import { putValue } from '../../client/src/codec/value.ts'
-import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, readHandIn, readItems, waitedBehind } from '../items.ts'
-import { putChange, putHandIn } from '../../server/handler/hand.ts'
+import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, readItems, waitedBehind } from '../items.ts'
 
 const ID = Uint8Array.from({ length: 16 }, (_, k) => k + 1)
 
@@ -165,21 +163,6 @@ test('kind 2 reads whole: the link, then a path call\'s or a root call\'s whole 
   const verb = called(9, 3, 'stamp', ['p1'])
   verb[4] = 0x21
   refused(verb, /verb 33, not an ASK/)
-})
-
-test('call 1\'s entries: own asks and runs\' hand-ins, each read strictly', () => {
-  const hand = (numbers: number[], tail: number[] = []): Uint8Array => {
-    const w = new Writer(64)
-    putHandIn(w, { resource: ID, group: 1, link: 9, ask: 3 }, { kind: 'ended', value: body((v) => putValue(v, 'ok')) }, numbers.length)
-    for (const n of numbers) putChange(w, n, encodeAskItem({ kind: 'write', write: { change: { type: 'update', rows: ['p1'], path: [], at: null, value: n }, guard: { kind: 'none' } } }).bytes)
-    w.raw(Uint8Array.from(tail))
-    return w.copy()
-  }
-  const entry = (verb: number, flags: number, b: Uint8Array): Uint8Array => body((w) => { w.u32(0); w.u8(verb); w.u8(flags); w.u32(b.length); w.raw(b) })
-  assert.deepEqual(readHandIn(entry(0, 0, hand([1, 4]))), { own: 0, hands: [{ link: 9, ask: 3, numbers: [1, 4] }], notes: 0 })
-  assert.throws(() => readHandIn(entry(0, 0, hand([2, 2]))), /numbered 2/)
-  assert.throws(() => readHandIn(entry(0, 0, hand([1], [0]))), /bytes after/)
-  assert.throws(() => readHandIn(entry(0, 1, hand([1]))), /verb 0, flags 1/)
 })
 
 test('an empty take reads as no item, and only the first n bytes are read', () => {

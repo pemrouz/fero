@@ -1,6 +1,6 @@
 // server/handler/hand.ts held to wire's golden hand-in files (server/DESIGN.md 2.9): each legal file's
-// meaning, written by putHandIn and putChange, is its bytes, and the stub's strict reader, the one
-// J-run reads hand-ins with, reads the bytes back to that meaning.
+// meaning, written by putHandIn and putChange, is its bytes, and the tests' strict reader (hands.ts),
+// the one J-run and the test world read hand-ins with, reads the bytes back to that meaning.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -10,7 +10,9 @@ import { type AskWrite, encodeAskItem } from '../../client/src/codec/ask.ts'
 import { codeName } from '../../client/src/codec/code.ts'
 import { GOLDEN, type J, parse, unhex, valueOf, writeOf } from '../../client/test/golden.ts'
 import { type HandOutcome, putChange, putHandIn } from '../handler/hand.ts'
-import { readHand } from './stub.ts'
+import { entries, readHand } from './hands.ts'
+import { NOTES } from './notes.ts'
+import { NOTE } from '../handler/given.ts'
 
 const valueBytes = (j: J): Uint8Array => {
   const w = new Writer(16)
@@ -47,7 +49,7 @@ test('each legal golden hand-in file: its meaning writes its bytes, and its byte
   assert.ok(files.includes('hand-ttl-op.txt'), 'a write with a ttl and one with an op are among them')
 })
 
-test('the stub refuses every hand-in wire refuses: each bad golden file', () => {
+test('the reader refuses every hand-in wire refuses: each bad golden file', () => {
   const bad = fs.readdirSync(GOLDEN).filter((f) => f.startsWith('bad-hand-') && f.endsWith('.txt')).sort()
   assert.ok(bad.length >= 30, `${bad.length} bad hand-in files`)
   for (const f of bad) {
@@ -67,7 +69,7 @@ const handOf = (outcome: HandOutcome, writes: AskWrite[]): Uint8Array => {
   return w.copy()
 }
 
-test('the stub holds each law of a hand-in\'s changes at every place: any code but threw, and any change that is marked, a touch, a room write or tied', () => {
+test('the reader holds each law of a hand-in\'s changes at every place: any code but threw, and any change that is marked, a touch, a room write or tied', () => {
   const set: AskWrite = { change: { type: 'update', rows: ['u1'], path: [], at: null, value: 1 }, guard: { kind: 'none' }, marked: false }
   const none = valueBytes(['undefined'])
   for (let code = 0; code < 256; code++) {
@@ -89,6 +91,20 @@ test('the stub holds each law of a hand-in\'s changes at every place: any code b
       assert.throws(() => readHand(handOf({ kind: 'goes' }, writes)), why)
     }
   }
+})
+
+test('call 1\'s entries: a hand-in with no flags, and the notes once, last', () => {
+  const call = (...all: [number, number, Uint8Array][]): Uint8Array => {
+    const w = new Writer(64)
+    for (const [verb, flags, body] of all) { w.u32(0); w.u8(verb); w.u8(flags); w.u32(body.length); w.raw(body) }
+    return w.copy()
+  }
+  const hand = handOf({ kind: 'goes' }, []), notes = Uint8Array.of(7, 3, NOTE.time, 5)
+  const read = entries(call([0, 0, hand], [0, 0, hand], [NOTES, 0, notes]))
+  assert.deepEqual([read.own.length, read.hands.length, read.notes.length], [0, 2, 1])
+  assert.throws(() => entries(call([0, 1, hand])), /flags 1/)
+  assert.throws(() => entries(call([NOTES, 0, notes], [0, 0, hand])), /after the notes/)
+  assert.throws(() => entries(call([NOTES, 0, notes], [NOTES, 0, notes])), /after the notes/)
 })
 
 test('putHandIn refuses a resource that is not 16 bytes', () => {
