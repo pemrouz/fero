@@ -41,7 +41,7 @@ use wire::answer::{Answer as Said, DONE};
 use wire::ask::ask as read_ask;
 use wire::frame::{flags_named, ASK};
 use wire::hand::Outcome;
-use wire::line::{health, item, HAND_IN_VERB};
+use wire::line::{health, item, HAND_IN_VERB, NOTES_VERB};
 use wire::num::{ix, ix64, len64, put_u16, put_u32, put_u64, put_varint, varint_len};
 use wire::slot::{slot_group, SLOT_MASK};
 use wire::tape::{Event, Hand};
@@ -245,9 +245,10 @@ impl Node {
     /// strictly and routed as a client's ask from local link 0 (server/
     /// DESIGN.md 2.10); each hand-in goes to the group it names, after the
     /// own asks routed before it are judged (2.9). Then each group with
-    /// asks judges them. The count of entries taken. Node does not encode
-    /// an ask again: the line's codec writes the legal form, and the strict
-    /// read refuses any other.
+    /// asks judges them. The notes' entry is for the tape, which has it by
+    /// now: it is counted, and not read. The count of entries taken. Node
+    /// does not encode an ask again: the line's codec writes the legal form,
+    /// and the strict read refuses any other.
     fn hand_in(&mut self, buf: &[u8], out: &mut NodeOut) -> u64 {
         let bad = "kernel: a hand-in that does not read as own asks and hand-ins, each a local link, then a message, \
                    is the caller's fault (server/DESIGN.md 2.10; 2.9)";
@@ -262,24 +263,24 @@ impl Node {
                  (server/DESIGN.md 2.10)"
             );
             let verb = rd.u8().expect(bad);
-            assert!(verb == ASK || verb == HAND_IN_VERB, "{bad}: verb {verb:#x}");
             let flags = rd.u8().expect(bad);
-            if verb == HAND_IN_VERB {
-                assert!(flags == 0, "{bad}: a hand-in's flags {flags:#x}");
-                let len = rd.u32().expect(bad);
-                let bytes = rd.take(u64::from(len)).expect(bad);
-                self.judge(&judge, out);
-                judge.clear();
-                self.hand(bytes, out);
-                count += 1;
-                continue;
-            }
-            assert!(flags & !flags_named(ASK).expect("ASK names its flags") == 0, "{bad}: flags {flags:#x}");
             let len = rd.u32().expect(bad);
             let body = rd.take(u64::from(len)).expect(bad);
-            let a = read_ask(flags, body, &mut self.keys).unwrap_or_else(|r| panic!("{bad}: {r:?}"));
-            self.ask(LOCAL | link, flags, body, &a, &mut judge, out);
             count += 1;
+            match verb {
+                ASK => {
+                    assert!(flags & !flags_named(ASK).expect("ASK names its flags") == 0, "{bad}: flags {flags:#x}");
+                    let a = read_ask(flags, body, &mut self.keys).unwrap_or_else(|r| panic!("{bad}: {r:?}"));
+                    self.ask(LOCAL | link, flags, body, &a, &mut judge, out);
+                }
+                HAND_IN_VERB if flags == 0 => {
+                    self.judge(&judge, out);
+                    judge.clear();
+                    self.hand(body, out);
+                }
+                NOTES_VERB if flags == 0 => {}
+                _ => panic!("{bad}: verb {verb:#x}, flags {flags:#x}"),
+            }
         }
         self.judge(&judge, out);
         count

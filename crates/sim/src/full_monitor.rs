@@ -40,8 +40,7 @@
 //!   copies and the server's log as written ([`Monitor::copies`]).
 //! - `journal`: each journal pointer a log read or a member frame's
 //!   pointer form (R12) hands Node names the rows of its batches, read on
-//!   the input Node takes. The
-//!   world's (`full.rs`), since it holds the journals.
+//!   the input Node takes. The world's (`full.rs`), which holds the journals.
 //! - `after-lapse`, Node's half (`full_lapse.rs`): no batch a server
 //!   proposes holds a record of a session judged after its life applied the
 //!   session's lapse, but the session's end, and every end names a session
@@ -80,7 +79,7 @@ use wire::answer::{answer, DONE};
 use wire::ask::AskKind;
 use wire::code::{DISK_FULL, MOVED};
 use wire::frame::{self, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
-use wire::line::HAND_IN_VERB;
+use wire::line::{HAND_IN_VERB, NOTES_VERB};
 use wire::link::{hello, ping};
 use wire::{Keys, Refused};
 
@@ -819,9 +818,11 @@ impl Monitor {
                     let flags = r.u8().expect("a hand-in Node took reads");
                     let len = r.u32().expect("a hand-in Node took reads");
                     let body = r.take(u64::from(len)).expect("a hand-in Node took reads");
+                    if verb == NOTES_VERB {
+                        continue;
+                    }
                     if verb == HAND_IN_VERB {
-                        // A run's hand-in: each write is open until its
-                        // kind 9 item.
+                        // Each write of a run is open until its kind 9 item.
                         let h = wire::hand::read(body, &mut self.keys).expect("a run's hand-in Node took reads");
                         let head = h.head();
                         for w in h.writes() {
@@ -840,8 +841,7 @@ impl Monitor {
                     if a.kind == AskKind::Write {
                         fresh.insert(key_of(&a));
                     }
-                    // An own call, a handler's nested call, is open until
-                    // its kind 9 as an own write is.
+                    // A handler's own call is open until its kind 9 too.
                     if matches!(a.kind, AskKind::Write | AskKind::Hint | AskKind::Call) {
                         let (key, data) = (key_of(&a), data(&a));
                         let o = Open { time_left: a.time_left, forwarded: None, thread, key, data };
