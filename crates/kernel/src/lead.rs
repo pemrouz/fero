@@ -637,20 +637,8 @@ mod tests {
         let first = core::mem::take(&mut fx.batch);
         lead.step(&mut c, Input::Appended { index: 1, term: 1 }, &mut fx);
         assert!(!lead.tail.front().unwrap().mine, "its seal applies it from its bytes");
-        // A write sealed behind it, which Raft drops.
-        let bytes = write("x", &[], Some(1), None);
-        let mut keys = Keys::new();
-        let parts = AskParts {
-            stream: 1,
-            number: 1,
-            floor: 0,
-            copy: 0,
-            before: 0,
-            count: 1,
-            item: Item::Write(Reader::new(&bytes).ask_write(&mut keys).unwrap()),
-        };
-        let ask = [Ask { reply: Reply { link: 1, tag: 1, ask: 1, session: 1 }, parts }];
-        lead.step(&mut c, Input::Asks(&ask), &mut fx);
+        // A batch sealed behind it, which Raft drops.
+        lead.put_system(&records, 1);
         lead.step(&mut c, Input::Seal { clock: 6 }, &mut fx);
         let entry = Entry { index: 1, term: 1, data: &first };
         lead.step(&mut c, Input::Dropped { target: Some(2), tail: &[entry] }, &mut fx);
