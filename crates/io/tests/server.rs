@@ -1280,6 +1280,35 @@ fn a_table_whose_take_is_refused_stops_alone_and_says_why() {
     assert!(other[..2] == ["broken", "dir-condemned"] && other[3].contains("another dir"), "{other:?}");
 }
 
+/// DISK 2.2: a root is at one address. One this server heard at one host
+/// and then at another is kept for the last alone, and one on this
+/// server's own root for none, so the next start's Node has no two hosts of
+/// one peer id, which it would not start with.
+#[test]
+fn no_two_hosts_are_kept_with_one_root() {
+    let kept = |s: &Server| {
+        let names = std::fs::read_dir(s.folder()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap());
+        names.filter(|n| n.contains("-hosts-")).count()
+    };
+    for own in [false, true] {
+        let (a, b) = (Scratch::new(), Scratch::new());
+        let hosts = ports(3);
+        let (halts, others): (Halts, Halts) = Default::default();
+        let s = led(opts(&a, &hosts, 0, &halts));
+        // The other root, stopped and started again at the next address; or
+        // a second server on this one's root.
+        for me in if own { 1..2 } else { 1..3 } {
+            let peer = Server::start(opts(if own { &a } else { &b }, &hosts, me, &others)).unwrap();
+            let heard = turn_until(&s, if own { 1_000 } else { 10_000 }, |s| kept(s) == me);
+            assert!(heard != own, "own root {own}: {} hosts files with {me} hosts heard", kept(&s));
+            assert!(peer.stop());
+        }
+        assert!(s.stop());
+        assert!(led(opts(&a, &hosts, 0, &halts)).stop());
+        assert!(server::halted(&halts).is_empty(), "own root {own}: {:?}", server::halted(&halts));
+    }
+}
+
 /// A start that fails on the system is refused `config` (V5-61, SHELL 7.3
 /// item 17): a dir that does not exist, a dir that is a file, with the
 /// system's words in the sentence. Before, `Server::start` gave the

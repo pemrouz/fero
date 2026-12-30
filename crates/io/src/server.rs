@@ -327,7 +327,7 @@ impl Server {
         // A piece of a restore is one step, which a shared thread's other
         // groups wait behind (spec/SHELL.md 2.15).
         let piece = if o.threads.most().is_some() { o.journal.piece.min(SHARED_PIECE) } else { o.journal.piece };
-        let kept = Arc::new(Kept::open(&cluster, life.files())?);
+        let kept = Arc::new(Kept::open(&cluster, life.files(), life.member())?);
         // Chain numbers start at 1 each server start (spec/DISK.md 2.2).
         let first_chain = 1;
         let mut journal = Journal::start(life.files(), journal::Start { next: 1, ..Default::default() }, o.journal)?;

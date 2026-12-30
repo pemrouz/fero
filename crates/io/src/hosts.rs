@@ -10,7 +10,8 @@
 //! A start reads them back from every `<word>-hosts-<n>` in `#log/` that
 //! reads, of any word, with a record or not: each host's disk id from the
 //! oldest such file that names it, by its modified time, so the first one
-//! kept stands (spec/DISK.md 2.2). Node takes them as `NodeOpts.disks`,
+//! kept stands (spec/DISK.md 2.2). A root is at one address, so no two
+//! hosts are kept with one disk id. Node takes them as `NodeOpts.disks`,
 //! with their peer ids: a host heard once is a row from the start, and one
 //! back with another disk id is a new peer (`raft-config.15`).
 
@@ -35,6 +36,8 @@ pub struct Kept {
     files: Files,
     names: Vec<[u8; 16]>,
     me: usize,
+    /// This root's id.
+    own: [u8; 16],
     held: Mutex<Held>,
 }
 
@@ -46,12 +49,12 @@ struct Held {
 }
 
 impl Kept {
-    /// What the root keeps of `cluster`'s hosts (the module's page), to
-    /// keep more in `files`.
+    /// What the root of id `own` keeps of `cluster`'s hosts (the module's
+    /// page), to keep more in `files`.
     ///
     /// # Errors
     /// `config` with the disk's words, for a file that cannot be read.
-    pub fn open(cluster: &Cluster, files: Files) -> Result<Kept, Refused> {
+    pub fn open(cluster: &Cluster, files: Files, own: [u8; 16]) -> Result<Kept, Refused> {
         let names: Vec<[u8; 16]> = cluster.members.iter().map(|m| m.name).collect();
         let mut disks = vec![None; names.len()];
         let d = files.disk();
@@ -70,13 +73,11 @@ impl Kept {
         }
         kept.sort_unstable();
         for (_, _, read) in kept {
-            for (slot, got) in disks.iter_mut().zip(read) {
-                if slot.is_none() {
-                    *slot = got;
-                }
+            for (k, disk) in (0..).zip(read) {
+                let _ = disk.is_some_and(|d| keep(&mut disks, k, d));
             }
         }
-        Ok(Kept { files, names, me: cluster.me, held: Mutex::new(Held { disks, next: 0 }) })
+        Ok(Kept { files, names, me: cluster.me, own, held: Mutex::new(Held { disks, next: 0 }) })
     }
 
     /// Each host's disk id, where one is kept (`NodeOpts.disks`).
@@ -86,8 +87,8 @@ impl Kept {
     }
 
     /// A link's `HELLO`, before a kernel thread takes it: a member's of a
-    /// host with no disk id kept is kept, flushed. Every other is left to
-    /// Node.
+    /// host with no disk id kept is kept, flushed. Every other, one from a
+    /// server on this root too, is left to Node.
     ///
     /// # Errors
     /// `disk-full`, when there is no room for the file; `dir-held`, when it
@@ -96,13 +97,12 @@ impl Kept {
     pub fn hello(&self, body: &[u8]) -> Result<(), Refused> {
         let Ok(h) = wire::link::hello(body) else { return Ok(()) };
         let Some(k) = self.names.iter().position(|n| *n == h.member) else { return Ok(()) };
-        if h.role != Role::Member || k == self.me {
+        if h.role != Role::Member || k == self.me || h.disk == self.own {
             return Ok(());
         }
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-        match held.disks.get_mut(k) {
-            Some(d @ None) => *d = Some(h.disk),
-            _ => return Ok(()),
+        if !keep(&mut held.disks, k, h.disk) {
+            return Ok(());
         }
         let name = self.files.name(&format!("hosts-{}", held.next));
         held.next += 1;
@@ -126,6 +126,17 @@ impl Kept {
             false => Ok(()),
         }
     }
+}
+
+/// Host `k` is kept with `disk`, unless one is kept for it: whether it was.
+/// Another host kept with it is as one never heard, since the root moved.
+fn keep(disks: &mut [Option<[u8; 16]>], k: usize, disk: [u8; 16]) -> bool {
+    if disks[k].is_some() {
+        return false;
+    }
+    disks.iter_mut().filter(|d| **d == Some(disk)).for_each(|d| *d = None);
+    disks[k] = Some(disk);
+    true
 }
 
 fn hex(b: &[u8; 16]) -> String {
