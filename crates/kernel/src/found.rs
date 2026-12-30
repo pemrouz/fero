@@ -237,10 +237,7 @@ impl Opener {
             // `genesis-conditional-create.6`: a dir that holds the id opens
             // with it and asks nothing, so it never founds. Off, it is
             // taken as a dir with no id.
-            Dir::Id(id) if rule!("genesis-conditional-create.6", true, off = false) => {
-                o.id = id;
-                Out::Open(id)
-            }
+            Dir::Id(id) if rule!("genesis-conditional-create.6", true, off = false) => o.opened(now, id),
             // Founded in a life that ended before it kept the id: its
             // first entry is held. A copy with no first entry is no
             // founding, as the leader's empty entry makes one.
@@ -254,24 +251,30 @@ impl Opener {
             }
             // A candidate already written goes to the store at once: a
             // create of a name already stored answers the stored id.
-            Dir::Candidate(c) => {
-                o.id = c;
-                o.ask(now)
-            }
-            _ => {
-                o.id = candidate(drawn);
-                o.write(now)
-            }
+            Dir::Candidate(c) => o.ask(now, c),
+            _ => o.write(now, candidate(drawn)),
         };
         (o, out)
     }
 
     /// Steps one answer in, at `now`: what to ask next. An answer that
     /// names another candidate or id, or comes at another step, changes
-    /// nothing.
+    /// nothing, but for the take's two (spec/DISK.md 2.9): a write
+    /// answered with the candidate the take found, and a write or a
+    /// create answered kept.
     pub fn step(&mut self, now: u64, input: In) -> Out {
         match (self.step, input) {
-            (Step::Writing, In::Written(c)) if c == self.id => self.ask(now),
+            // The dir the take read holds this candidate: the opener goes
+            // on with it, as with one the dir held at the open.
+            (Step::Writing, In::Written(c)) => self.ask(now, c),
+            // `genesis-conditional-create.6`, said of the take: the dir it
+            // read holds the id, so the opener opens with it and asks
+            // nothing more. Off, the answer changes nothing.
+            (Step::Writing | Step::Asking, In::Kept(id))
+                if rule!("genesis-conditional-create.6", true, off = false) =>
+            {
+                self.opened(now, id)
+            }
             (Step::Asking, In::Stored(s)) => {
                 // `genesis-conditional-create.3`: it founds only when the
                 // store holds its own candidate. Off, on any answer.
@@ -287,10 +290,7 @@ impl Opener {
                 }
             }
             (Step::Founding, In::Founded) => self.keep(now, self.id),
-            (Step::Keeping, In::Kept(id)) if id == self.id => {
-                self.go(Step::Open, now);
-                Out::Open(id)
-            }
+            (Step::Keeping, In::Kept(id)) if id == self.id => self.opened(now, id),
             (Step::Looking, In::Listed(n)) if n > 0 => {
                 self.go(Step::Checking, now);
                 Out::Check
@@ -352,21 +352,31 @@ impl Opener {
         self.asked = now;
     }
 
-    /// The candidate is written before the store is asked.
-    fn write(&mut self, now: u64) -> Out {
+    /// The candidate `c` is written before the store is asked.
+    fn write(&mut self, now: u64, c: [u8; 16]) -> Out {
         // `genesis-conditional-create.2`: the candidate is on the disk
         // before any create. Off, the store is asked at once.
         if rule!("genesis-conditional-create.2", true, off = false) {
+            self.id = c;
             self.go(Step::Writing, now);
-            Out::Write(self.id)
+            Out::Write(c)
         } else {
-            self.ask(now)
+            self.ask(now, c)
         }
     }
 
-    fn ask(&mut self, now: u64) -> Out {
+    /// The store is asked to create `c`.
+    fn ask(&mut self, now: u64, c: [u8; 16]) -> Out {
+        self.id = c;
         self.go(Step::Asking, now);
-        Out::Create(self.id)
+        Out::Create(c)
+    }
+
+    /// It opens with `id`, asking nothing more.
+    fn opened(&mut self, now: u64, id: [u8; 16]) -> Out {
+        self.id = id;
+        self.go(Step::Open, now);
+        Out::Open(id)
     }
 
     fn keep(&mut self, now: u64, id: [u8; 16]) -> Out {

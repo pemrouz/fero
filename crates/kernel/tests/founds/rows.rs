@@ -24,6 +24,8 @@ pub const ROWS: Table = &[
     // The opener on one box.
     ("a_dir_with_nothing_writes_a_candidate_first", a_dir_with_nothing_writes_a_candidate_first),
     ("the_store_is_asked_only_once_the_candidate_is_written", the_store_is_asked_only_once_the_candidate_is_written),
+    ("the_take_s_candidate_written_is_the_one_asked", the_take_s_candidate_written_is_the_one_asked),
+    ("a_kept_answer_to_a_write_or_a_create_opens_at_once", a_kept_answer_to_a_write_or_a_create_opens_at_once),
     ("a_candidate_in_the_dir_goes_to_the_store_at_once", a_candidate_in_the_dir_goes_to_the_store_at_once),
     ("its_own_candidate_stored_founds", its_own_candidate_stored_founds),
     ("another_id_stored_is_kept_and_never_founded", another_id_stored_is_kept_and_never_founded),
@@ -129,13 +131,40 @@ fn a_dir_with_nothing_writes_a_candidate_first() -> Result<(), String> {
 fn the_store_is_asked_only_once_the_candidate_is_written() -> Result<(), String> {
     let mut r = Run::open(T0, Dir::Nothing, Held::Nothing, true, id(5));
     same("a tick before the write's answer", r.step(T0 + 10, In::Tick), Out::Nothing)?;
-    same("another candidate written", r.step(T0 + 20, In::Written(id(6))), Out::Nothing)?;
     same("a store's answer before the write's", r.step(T0 + 30, In::Stored(id(5))), Out::Nothing)?;
     same("still writing", r.o.at(), Step::Writing)?;
     same("its candidate written", r.step(T0 + 40, In::Written(id(5))), Out::Create(id(5)))?;
     same("the step", r.o.at(), Step::Asking)?;
     let creates = r.outs.iter().position(|o| matches!(o, Out::Create(_)));
     same("the first create comes after the write", creates, Some(r.outs.len() - 1))
+}
+
+/// spec/DISK.md 2.9: the take found a candidate in the table's `start`,
+/// so the write is answered with that one, and the opener asks the store
+/// with it and founds on it.
+fn the_take_s_candidate_written_is_the_one_asked() -> Result<(), String> {
+    let mut r = Run::open(T0, Dir::Nothing, Held::Nothing, true, id(5));
+    same("the take's candidate written", r.step(T0 + 1, In::Written(id(6))), Out::Create(id(6)))?;
+    same("the step", r.o.at(), Step::Asking)?;
+    same("its own drawn candidate written late", r.step(T0 + 2, In::Written(id(5))), Out::Nothing)?;
+    same("the take's candidate stored", r.step(T0 + 3, In::Stored(id(6))), Out::Found(id(6)))
+}
+
+/// spec/DISK.md 2.9 (`genesis-conditional-create.6` at the take): the take
+/// found the id kept, or the first entry, so a write or a create is
+/// answered kept, and the opener opens with that id, asking and founding
+/// nothing more.
+fn a_kept_answer_to_a_write_or_a_create_opens_at_once() -> Result<(), String> {
+    let mut w = Run::open(T0, Dir::Nothing, Held::Nothing, true, id(5));
+    same("a write answered kept", w.step(T0 + 1, In::Kept(id(8))), Out::Open(id(8)))?;
+    same("the id held", w.o.id(), Some(id(8)))?;
+    let mut c = Run::open(T0, Dir::Candidate(id(9)), Held::Nothing, true, id(5));
+    same("a create answered kept", c.step(T0 + 1, In::Kept(id(9))), Out::Open(id(9)))?;
+    same("a late store's answer", c.step(T0 + 2, In::Stored(id(9))), Out::Nothing)?;
+    let after = w.outs[1..].iter().chain(&c.outs[1..]);
+    let founds = after.into_iter().any(|o| matches!(o, Out::Found(_) | Out::Create(_) | Out::Keep(_)));
+    hold(!founds, "a kept answer asked or founded more")?;
+    same("the id held", c.o.id(), Some(id(9)))
 }
 
 fn a_candidate_in_the_dir_goes_to_the_store_at_once() -> Result<(), String> {
@@ -271,7 +300,7 @@ fn the_leaders_empty_entry_is_no_first_entry() -> Result<(), String> {
 
 fn an_answer_of_another_candidate_or_step_changes_nothing() -> Result<(), String> {
     let mut r = Run::open(T0, Dir::Candidate(id(9)), Held::Nothing, true, id(5));
-    for input in [In::Written(id(9)), In::Kept(id(9)), In::Founded, In::Listed(3), In::Checked(id(9)), In::Failed] {
+    for input in [In::Written(id(9)), In::Founded, In::Listed(3), In::Checked(id(9)), In::Failed] {
         same("an answer of another step while asking", r.step(T0 + 1, input), Out::Nothing)?;
     }
     same("still asking", r.o.at(), Step::Asking)?;

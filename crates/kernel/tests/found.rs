@@ -40,6 +40,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("genesis-conditional-create.5", "another_id_stored_is_kept_and_never_founded"),
     ("genesis-conditional-create.5", "drawn_runs_end_with_every_opener_holding_the_id"),
     ("genesis-conditional-create.6", "a_dir_that_holds_the_id_opens_at_once"),
+    ("genesis-conditional-create.6", "a_kept_answer_to_a_write_or_a_create_opens_at_once"),
     ("genesis-conditional-create.6", "a_dir_that_holds_the_id_never_founds_whatever_comes"),
     ("genesis-conditional-create.6", "drawn_runs_never_found_from_a_dir_that_holds_the_id"),
     ("genesis-conditional-create.7", "any_other_host_is_another_box"),

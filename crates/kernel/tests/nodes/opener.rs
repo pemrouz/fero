@@ -300,8 +300,9 @@ fn o2_an_id_the_store_names_is_kept_and_its_home_copy_stands_only_once_its_log_h
 }
 
 /// O3: a lost answer asks nothing again, however long; an answer of
-/// another form, id or number changes nothing; a second call 8 of the
-/// name waits on the first.
+/// another form or number changes nothing; a second call 8 of the name
+/// waits on the first; a write answered with another candidate, the
+/// take's (spec/DISK.md 2.9), goes on with that one.
 #[test]
 fn o3_a_lost_answer_leaves_the_open_waiting_and_a_wrong_answer_changes_nothing() {
     let mut t = booted(&[], [7; 16]);
@@ -312,14 +313,12 @@ fn o3_a_lost_answer_leaves_the_open_waiting_and_a_wrong_answer_changes_nothing()
     assert_eq!(t.open(NAME), n, "a second open waits on the first");
     assert_eq!(asks(&mut t), []);
     let other = [0x5a; 16];
-    answer(&mut t, n, WRITE, other);
     answer(&mut t, n, CREATE, c);
-    answer(&mut t, n, KEEP, c);
     answer(&mut t, n + 1, WRITE, c);
-    assert_eq!(asks(&mut t), [], "another id, form or number changes nothing");
+    assert_eq!(asks(&mut t), [], "another form or number changes nothing");
     assert_eq!(t.node.id(n), None);
-    answer(&mut t, n, WRITE, c);
-    assert_eq!(asks(&mut t), [(n, CREATE, c)], "the right answer goes on");
+    answer(&mut t, n, WRITE, other);
+    assert_eq!(asks(&mut t), [(n, CREATE, other)], "the take's candidate goes on");
     assert!(!answered(&mut t));
     t.done();
 }
