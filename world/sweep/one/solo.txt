@@ -353,7 +353,7 @@ solo 352 657 65f19f3f554d3b52 heal 95 crashes 15 cuts 0 lost 10 gains 62
 solo 353 613 b6a507c410df91bb heal 40 crashes 17 cuts 0 lost 6 gains 66
 solo 354 827 85c0e63d7f3f897b heal 195 crashes 8 cuts 0 lost 6 gains 36
 solo 355 503 ee48035a9291af9b heal 10 crashes 6 cuts 0 lost 4 gains 26
-solo 356 592 4ee544ae63fa1ac3 heal 38 crashes 7 cuts 0 lost 7 gains 30
+solo 356 592 84e07cc42ac43c80 heal 38 crashes 7 cuts 0 lost 7 gains 30
 solo 357 868 c9f666ec2ba83d95 heal 181 crashes 6 cuts 0 lost 6 gains 28
 solo 358 755 4a1cd40194f27604 heal 58 crashes 4 cuts 0 lost 2 gains 20
 solo 359 600 9e512f344c85b8d0 heal 77 crashes 9 cuts 0 lost 7 gains 39
