@@ -25,7 +25,7 @@ await shop.data.tea.call('sell', 2)
 |---|---|---|---|
 | A9a, the door | picks 1 to 5: a method's place, its name, `call()`, `timeout` and `retry`, a failure nobody reads | the client's and the server's TypeScript | nothing |
 | A9b, inside a handler | picks 6 to 13: reads, `set(fn)`, `ctx.signal`, `ctx.now()`, `ctx.id()`, the replay | the server's TypeScript; an entry of call 1 | A9a; 7.3 items 8 and 52 for the last two |
-| A9c, the table | the method table on an answer, `methods-only` by the server (SURFACE 5.10 pick 10; `methods.6` to `.8`) | SHAPES 7.5, `route.rs`, the client | its own frame: the table's bytes are the owner's |
+| A9c, the table | picks 14 to 19: the method table on an answer, `methods-only` by the server (SURFACE 5.10 pick 10; `methods.6` to `.8`) | SHAPES 7.5, `route.rs`, the client | 7.3 item 55 for the table's bytes |
 | A9d, the rest of a handler | `touch` and a room write of its own group in a hand-in (SURFACE 7.2 items 20 and 28), a lease, `connect()` and `changes()` | the kernel's hand-in; the line | A9b; its own frame |
 | A9e, the step | a method on a row or a partition acts alone (V5-69) | [STEPS.md](STEPS.md) | A9b, A4's hold, AN |
 
@@ -81,6 +81,24 @@ await shop.data.tea.call('sell', 2)
     - A run **ends its stream** when it ends: the life's client lets its id go (server DESIGN 7.2), since no more asks come on it.
 
 **Not a pick.** A time budget for a handler, beyond its caller's `timeout`, is the owner's (SURFACE 7.3 item 6). The lean is none: a handler past its caller's deadline runs on, and its later writes land.
+
+## A9c: the method table
+
+A client knows no method of a resource, so a wrong name costs a trip, and a plain write to a resource that takes calls alone is checked by nobody but tests (`methods.6` to `.8`, `write-surface.14`, `.15`). The table goes to the client on the answer it gets anyway: the check's, once a link a resource.
+
+14. **What the table says**: each method's name, and where it may be called. SHAPES 7.5 field 12 part 4, after its count, for each: the name, a `text`, then a `u8`. Bits 0 to 2 are the place: 1 the root, 2 a row, 3 a partition, 4 any. Bits 3 to 7 are the kind: 0 a method; slices 5 and 8 name a view, pages and a fold. The names rise strictly by their bytes, so a table has one form. At most 1,024 methods, each name at most 256 bytes, or the open is `config`. *(The bytes: SURFACE 7.3 item 55.)*
+15. **How Node has it.** Call 8's options, a value, gain `methods`: those bytes, count first, read strictly there, and kept beside the resource. Every answer that carries a check writes them. No byte is added elsewhere, and a resource with no methods is as it was.
+16. **The version** (field 11, `methods.7`): 0 with no table, else 1 to 16,383 made from the table's bytes (FNV-1a), so at most 2 bytes, and only on answers of a resource with methods, which are a call's. It names the table of **the server the link goes to**: Node writes its own on an answer it relays too. So a link has one table, the one its check brought. An answer on it that names another says that server opened the resource again, with other methods: the client asks the check on that link once more.
+   - *Not* a number that rises. No one hands out such numbers over a cluster, and two servers in a roll each have their own table, neither the newer for both.
+17. **What a client holds**: the table of each link, by the check there. While servers with different tables run, as in a roll, a name counts as known when any of them has it, and a place as taken when any of them takes it there. What the call then meets is the word of the server that runs it.
+18. **What is refused here, nothing sent** (`methods.6`): a call by a name no table has is `no-such-method`, its hint the names, and one at a place its method does not take is `bad-path`, its hint the place. Neither can name what a server added since: roll the servers first, then the clients.
+   - A call made before any table is known waits, as it waits for its route (`methods.8`), and is checked when the check's answer comes.
+   - A server's own calls are checked against the server's own table, in the same way.
+19. **`methods-only` by the server that receives the write** (SURFACE 5.10 pick 10): in `route.rs`'s `ask`, an ask on a client's link that is no call and no hint, for a resource with a table, is answered `methods-only` at once, no record made and nothing forwarded. A server's own asks, on the line, pass: a handler's plain write to another group is one.
+
+**The tests.** *Bytes:* golden files for a check's answer with a table, both languages; each wrong form refused by name (a name twice, out of order, empty, too long; place 0 or past 4; a kind not named). *Kernel:* T1, the options read strictly, an open with none as before; T2, a plain write, a bare mark, a batch and a room write from a link `methods-only`, no record, the next number taken; a call, a hint and a line ask pass; T3, field 11 on own and relayed answers. *Client:* T4, a wrong name and a wrong place with no frame sent; a call made first waits; T5, two servers with two tables, and one that opens again with another. *World:* `methods` writes `totals` through its methods alone, and one client's plain write in a hundred is held to `methods-only`. Plants: a table sent to a link once a client, not once a link; the relay's version left; the check after the forward.
+
+**The lines**: a plain write's count, the same but for one test of the resource; a call's answer, at most 2 bytes more; a check's answer, with ten methods, some 120 bytes more, once a link.
 
 ## The tests
 
