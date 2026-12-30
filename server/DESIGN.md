@@ -568,7 +568,7 @@ The first open that needs it starts the process's one server, and the close of t
 An open that waits (kind 15) is said in the server's log, as one line; its words are `waitLine`'s in `server/main.ts`, the one place they are made. The shell asks the addon why it waits (SHELL 2.8, `why`), and the line is one of three:
 
 - *Another server holds the table* ([DISK 2.10](../spec/DISK.md)): the holder's address, its computer and its record's file, and that the open goes on when that server stops, or when a person who knows it is gone for good deletes that file.
-- *The table is broken* (DISK 2.3): the refusal's words. An open not yet answered fails with them, a `FeroError` of the refusal's code, and so does each later open of the name.
+- *The table is broken* (DISK 2.3): the refusal's words. An open not yet answered fails with them, a `FeroError` whose code is the refusal's name, and so does each later open of the name.
 - *Neither*: the home copy has heard of no leader for 10 s while it may not stand (HEAL 2.3). The line names the store's file for the name (`objects` beside the dir, SHAPES 6.1's name hash).
 
 Until a leader of the table's home group is known, `health()` lists it under `waits`: its name, the state (`waits for a holder`, or `broken`), since when, the file the line names (a broken table's folder) and the line. It is said again only when the table was led here in between, then lost.

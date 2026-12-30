@@ -185,7 +185,7 @@ With `ping_idle` on, Node pings every member link that is up, whether or not it 
 | Cause | What happens |
 |---|---|
 | the journal's stop: `disk-full` (71), `dir-held` (122), `dir-condemned` (129) | the refusal's sentence, status 1 |
-| a restore or read-back the reader cannot read: `journal-unreadable` (132) | the same; left unanswered it would hold its copy for ever |
+| a read-back of rows the table does not have: `journal-unreadable` (132) | the same; left unanswered it would hold its copy for ever |
 | a thread it hands work to, or takes from, is gone | a sentence with no name, status 1 |
 | a panic on a kernel thread | a kernel fault: every tape written, then an abort (2.9) |
 
@@ -560,7 +560,7 @@ The **line** is the one boundary between a server's JavaScript and its Rust ([SH
 | `start(settings, wake)` | starts the process's one server; `wake` is called with no arguments when the main thread has a turn to take |
 | `step(kind, input, buf)` | one line call: its tape kind, its input in SHAPES 10.1's bytes, and the buffer it fills or `null`; gives a number below 2^53 |
 | `room()` | one external `ArrayBuffer` over the take room, or `null` |
-| `why(name)` | why a table's open waits, for the server's log and health (server/DESIGN.md 2.10): `null` when `io` knows nothing, else one text of four lines: `held`, the holder's address, its computer (the machine id) and its record's file; or `broken`, the refusal's code, the table's folder and the refusal's words. It reads what the take found and is no input of a kernel thread, so no tape holds it |
+| `why(name)` | why a table's open waits, for the server's log and health (server/DESIGN.md 2.10), its name given as a `Uint8Array` of UTF-8: `null` when `io` knows nothing, else one text of four lines: `held`, the holder's address, its computer (the machine id) and its record's file; or `broken`, the refusal's name (SHAPES 11.7), the table's folder and the refusal's words. It reads what the take found and is no input of a kernel thread, so no tape holds it |
 | `stop()` | a clean stop, then the wake let go |
 
 `crates/node` is the boundary alone. All that can be safe Rust is in `io/src/line.rs`, tested with no Node.js.
@@ -810,17 +810,21 @@ What a slice leaves out is a named refusal, never a stand-in (BUILD 3.2). The na
 | Listening past loopback, without the test setting (`links.6`) | start | `config` (120), saying it is not built yet |
 | A start that fails on the system: no such dir, a disk or system call that fails | start | `config` (120), `the server did not start: ` and the system's words (V5-61) |
 | A full disk, the reserve too (`journal.13`, `.14`) | the next segment, or a peer's first `HELLO` (HEAL 2.1) | `disk-full` (71); the process stops |
-| A failed write or flush (`journal.12`), or a file of another dir (SHAPES 6.2 field 6) | the journal thread, and each boot on that dir after | `dir-condemned` (129) |
-| A bad row with whole rows after it (`journal.16`) | boot | `group-tainted` (130) |
-| A file whose kind or version boot cannot read (`journal.17`) | boot | `dir-version` (131) |
-| A restore or a read-back the journal reader cannot read | a kernel thread | `journal-unreadable` (132) |
+| A failed write or flush of this server start's own (`journal.12`) | the journal thread, or a table's take | `dir-condemned` (129); the process stops |
+| Another server start's mark of one, or a log file of another dir (SHAPES 6.2 field 6) | a table's take | `dir-condemned` (129); the table is broken |
+| A bad row with whole rows after it (`journal.16`) | a table's take or restore | `group-tainted` (130); the table is broken |
+| A log file whose kind or version cannot be read (`journal.17`) | a table's take or restore | `dir-version` (131); the table is broken |
+| A file that a table's `start` names and that is gone, or that the disk cannot read | a table's take, restore or read-back | `journal-unreadable` (132); the table is broken |
+| A read-back of rows a table held does not have | a kernel thread | `journal-unreadable` (132); the process stops |
 | A write or a call from outside in stream 0, the slot leader's own | the link's read | `forbidden` (21), as its answer; it is about the writer, not the row |
+
+A broken table stops alone: its open fails with the name, health lists it, and the server goes on ([DISK.md](DISK.md) 2.3).
 
 A thread of the process that is gone is a fault, not a refusal: its sentence and status 1, with no name.
 
 No caller can meet the rest: member changes, snapshots, learners, and a transfer outside a test setting.
 
-Not built yet: slice 2 heals around a server stopped `dir-condemned` or `group-tainted` as around a dead machine ([HEAL.md](HEAL.md) 2.5, 2.11). The stops stay, unless the owner has a tainted copy heal in place of its stop (HEAL 7.3 item 10).
+Not built yet: slice 2 heals around a server stopped `dir-condemned`, and around a broken table's copy, as around a dead machine ([HEAL.md](HEAL.md) 2.5, 2.11). Both stay, unless the owner has a tainted copy heal in place (HEAL 7.3 item 10).
 
 ### 2.15 The kernel threads a server's groups share
 
@@ -1325,7 +1329,6 @@ Two things stand in for a later slice's, by the owner's leave (V5-61):
 - **A row too large for the take room** (2.8). A notice whose row does not fit in 1 MiB is a kernel fault, and stops every server that listens to the resource. Closes when a take can say its room is too small ([server/DESIGN.md](../server/DESIGN.md) 7.2; [SHAPES](SHAPES.md) question 27).
 - **A lie named late in the world** (5.1). With `writer-judging.10` off, a write told `done` and then lost shows as a client that never settles. A check that a `gap` answer never names a number the client was told `done` would name it where it happens. Closes with that check.
 - **A fault while Node is made has no test** (2.9). It is caught and stops the server. Closes with a row in `crates/io/tests/recorder.rs`.
-- **Two of 2.14's stops have no test in a live server.** No test starts a server on a dir with a tainted group (only boot's own rows hold `group-tainted`), and none makes a kernel thread stop on `journal-unreadable` (only the reader's). Closes with a row for each on a real process.
 - **A push under TLS has no test** (2.11). In the TLS test build nothing holds the push a link makes when its socket can take bytes and nothing is queued. The shipped build has no such push. Closes with a row whose reader leaves the connection holding bytes with nothing queued, or when slice 7 builds TLS.
 
 2.15 lists its own at its end.
@@ -1334,4 +1337,4 @@ Two things stand in for a later slice's, by the owner's leave (V5-61):
 
 One is open, and 2.15 holds it: what the viewer's check takes when a killed leader's tape holds no seal of its term. Items 1 to 22 are answered (V5-47, V5-58 to V5-63, V5-67, V5-71, V5-79, V5-82).
 
-One open owner point of [HEAL.md](HEAL.md) 7.3 changes what this page says: item 10, a tainted copy that heals in place of the `group-tainted` stop (2.5, 2.14).
+One open owner point of [HEAL.md](HEAL.md) 7.3 changes what this page says: item 10, a tainted copy that heals in place of a broken table (2.5, 2.14).
