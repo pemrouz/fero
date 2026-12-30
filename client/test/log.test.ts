@@ -248,41 +248,80 @@ test('C2: a write to the reader\'s partition made after the call waits until its
   assert.deepEqual(sent(), ['before', 'beside', 'other group', 'after'], 'it goes once the SNAP says the reader is open')
 })
 
-test('C2: on the root a write waits for every group\'s first SNAP, whatever its start; a found start\'s second SNAP is not waited for; an end that comes first lets the writes go (changes.1)', async () => {
+test('C2: a reader that starts and ends at fixed places holds no write: a cursor, \'earliest\', a version, a time (changes.1, V5-103)', async () => {
   const { s, f, data } = await start()
   const writes = (): number => s.kind('write').length
   const n = writes()
   data.changes({ from: 'earliest' })
+  data[K].changes({ from: versionText(0, 9), to: versionText(0, 12) })
+  data[K].changes({ from: new Date(EPOCH_MS + 7), to: new Date(EPOCH_MS + 50) })
+  data[K].changes({ from: cursorOf(s, [at(slot(K), 3)]) })
   void f.set([K], 1)
+  void f.set([X], 2)
   await settle()
-  const [a, b] = [ofGroup(s, 0), ofGroup(s, 1)]
-  snapOn(s, a, [at(slot(K), 0)])
+  assert.equal(writes(), n + 2, 'no reader holds them')
+})
+
+test('C2: a part that starts or ends at now holds the writes to its own group until its first SNAP: \'latest\' on the root, a count back, an end at now, a cursor naming none of a group\'s slots (changes.1, V5-103)', async () => {
+  const { s, f, data } = await start()
+  const all = (): unknown[] => s.kind('write').map((g) => g.ask.item?.kind === 'write' ? g.ask.item.write.change.value : null)
+  const n = all().length
+  const sent = (): unknown[] => all().slice(n)
+  data.changes()
+  void f.set([K], 'k')
+  void f.set([X], 'x')
+  await settle()
+  assert.deepEqual(sent(), [], 'each waits for its group\'s part')
+  snapOn(s, ofGroup(s, 0), [at(slot(K), 0)])
   await go(s)
-  assert.equal(writes(), n, 'group 0 is open, group 1 not yet')
-  snapOn(s, b, [at(slot(X), 0)])
+  assert.deepEqual(sent(), ['k'], 'group 0\'s part is open: group 1\'s write still waits')
+  snapOn(s, ofGroup(s, 1), [at(slot(X), 0)])
   await go(s)
-  assert.equal(writes(), n + 1)
+  assert.deepEqual(sent(), ['k', 'x'])
   // A count back: the write waits for the first SNAP, not for the found start's.
   data[K].changes({ from: -3 })
-  void f.set([K], 2)
+  void f.set([K], 'back')
   await settle()
+  assert.deepEqual(sent(), ['k', 'x'])
   snapOn(s, lastLog(s), [at(slot(K), 9)])
   await go(s)
-  assert.equal(writes(), n + 2)
-  // A reader that ends, or is disconnected, before its SNAP holds nothing more.
+  assert.deepEqual(sent(), ['k', 'x', 'back'])
+  // An end at now holds, from a fixed start.
+  data[K].changes({ from: 'earliest', to: 'latest' })
+  void f.set([K], 'end')
+  await settle()
+  assert.deepEqual(sent(), ['k', 'x', 'back'])
+  snapOn(s, lastLog(s), [at(slot(K), 10)])
+  await go(s)
+  assert.deepEqual(sent(), ['k', 'x', 'back', 'end'])
+  // A root cursor that names group 0's slot alone: group 1's part starts at now.
+  data.changes({ from: cursorOf(s, [at(slot(K), 10)]) })
+  void f.set([K], 'k2')
+  void f.set([X], 'x2')
+  await settle()
+  assert.deepEqual(sent(), ['k', 'x', 'back', 'end', 'k2'])
+  snapOn(s, ofGroup(s, 1), [at(slot(X), 1)])
+  await go(s)
+  assert.deepEqual(sent(), ['k', 'x', 'back', 'end', 'k2', 'x2'])
+})
+
+test('C2: a reader that ends, or is disconnected, before its SNAP holds nothing more (changes.1)', async () => {
+  const { s, f, data } = await start()
+  const writes = (): number => s.kind('write').length
+  const n = writes()
   const r = data[K].changes()
   void f.set([K], 3)
   await settle()
-  assert.equal(writes(), n + 2)
+  assert.equal(writes(), n)
   r.disconnect()
   await settle()
-  assert.equal(writes(), n + 3)
+  assert.equal(writes(), n + 1)
   data[K].changes()
   void f.set([K], 4)
   await settle()
   endOn(s, lastLog(s), EXPIRED, [at(slot(K), 1)])
   await go(s)
-  assert.equal(writes(), n + 4)
+  assert.equal(writes(), n + 2)
 })
 
 test('C2: with changes.1 off a write goes before now\'s SNAP', async (t) => {

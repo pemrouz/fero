@@ -5,10 +5,10 @@
 // A reader opens at the call (`changes.1`): one `SUB` of selector 4 in mode 2 a group it covers,
 // each followed by the sub's own window, its `credit` (pick 8). Each `SUB` is answered by a
 // `SNAP` of no row, its place now; a start the server finds (a version, a count back, a time) by
-// a second, its place. Until each group's first `SNAP` is in, this process's later writes to the
-// reader's selection wait in the attempts (`Logs.holdOf`), whatever the start (owner's 7.3 item
-// 38, built strict as pick 9 says). Then come `DELTA`s, whose records past the reader's place
-// become entries, frozen, made once (`changes.2`; `positions.4`), and an `END end` at its end.
+// a second, its place. Where a group's part starts or ends at now, this process's later writes to
+// the reader's selection in that group wait in the attempts until its first `SNAP` is in
+// (`Logs.holdOf`, V5-103); a fixed start or end holds none. Then come `DELTA`s, whose records
+// past the reader's place become entries, frozen, made once (`changes.2`; `positions.4`), and an `END end` at its end.
 //
 // What the loop has not taken waits here, an entry for each record and, behind each message's
 // entries, its bytes: freed of the sub's credit once the loop has taken them all, so a slow loop
@@ -143,6 +143,8 @@ export class LogPart {
   now: SlotAt[] | null = null
   /** Its first `SNAP` came: the reader is open in its group. */
   open = false
+  /** It starts or ends at now: until it is open, this process's later writes to its group wait (`changes.1`, V5-103). */
+  holds = false
   ended = false
   /** Its cursor's place is known: a cursor's, the start's from its `SNAP`, or the log's start. */
   placed = false
@@ -346,8 +348,11 @@ export class Reader implements Changes<Entry> {
   get subs(): Subs { return this.#logs.subs }
   readonly disconnect = (): void => { this.end() }
 
-  /** Whether it holds no write: each group's first `SNAP` is in, or it ended. A reader waiting for its promise holds them. */
-  get open(): boolean { return this.#ending || this.#done || (this.plan !== null && this.parts.every((p) => p.open)) }
+  /**
+   * Whether it holds a write to `slot` made now (`changes.1`, V5-103): its part in the slot's group
+   * starts or ends at now and its first `SNAP` is not in. A reader waiting for its promise holds them all.
+   */
+  holds(slot: number): boolean { return !this.#ending && !this.#done && this.covers(slot) && (this.plan === null || this.parts.some((p) => p.holds && !p.open && !p.ended && p.covers(slot))) }
 
   /** Whether `slot` is its selection's. */
   covers(slot: number): boolean { return this.key === null || slot === slotOfText(this.key) }
@@ -363,15 +368,16 @@ export class Reader implements Changes<Entry> {
     const routes = this.res.routes
     if (routes === null) return this.fail(refused('not-ready', this.res.name, { detail: 'changes() before the resource\'s layout is known', hint: 'Wait for open() to resolve, then read.' }))
     this.plan = plan
-    const slot = this.key === null ? -1 : slotOfText(this.key)
+    const [slot, start, end] = [this.key === null ? -1 : slotOfText(this.key), plan.log.start.kind, plan.log.end]
     for (const g of slot < 0 ? routes.groups() : [routes.groupOf(slot)]) {
       const p = new LogPart(this, g, slot)
       for (const x of plan.cursor) if (p.covers(x.slot)) p.at.set(x.slot, x.at)
-      const start = plan.log.start.kind
       // A cursor's place is its own; the log's start is each slot's first place, one slot standing for its group.
       // A group the cursor names no slot of starts at now, placed by its first SNAP.
       if (start === 'place' && p.at.count > 0) this.place(p, p.at.slots())
       else if (start === 'earliest') this.place(p, [{ slot: slot >= 0 ? slot : firstOf((x) => routes.groupOf(x), g), at: ZERO }])
+      // Now, a start or an end there, is fixed only by the first `SNAP`: an end place naming none of the group's slots is now.
+      p.holds = start === 'back' || (start === 'place' && !p.placed) || (end.kind === 'place' && !end.place.some((x) => p.covers(x.slot)))
       this.parts.push(p)
       p.sub = this.subs.open(p, g)
     }
@@ -383,7 +389,7 @@ export class Reader implements Changes<Entry> {
 
   /** A part's `SNAP` came: once the reader is open, the writes it held may go. */
   opened(p: LogPart): void {
-    if (!p.open && (p.open = true) && this.open) this.#logs.net.poke()
+    if (!p.open && (p.open = true) && p.holds) this.#logs.net.poke()
     this.settle()
   }
 
@@ -606,14 +612,13 @@ export class Logs {
   remove(r: Reader): void { this.#all.delete(r) }
 
   /**
-   * What holds a write of `res` in `slot` made now (`changes.1`): each reader of it not open yet
-   * that covers the slot, until each is open; null when none does.
+   * What holds a write of `res` in `slot` made now (`changes.1`, V5-103): each reader of it whose
+   * part in the slot's group starts or ends at now and is not open yet, until none is; null when none is.
    */
   holdOf(res: string, slot: number | null): (() => boolean) | null {
-    if (slot === null) return null
     let held: Reader[] | null = null
-    for (const r of this.#all) if (r.res.name === res && !r.open && r.covers(slot)) (held ??= []).push(r)
-    return held === null ? null : () => (held as Reader[]).some((r) => !r.open)
+    if (slot !== null) for (const r of this.#all) if (r.res.name === res && r.holds(slot)) (held ??= []).push(r)
+    return held === null ? null : () => (held as Reader[]).some((r) => r.holds(slot as number))
   }
 
   /** Whether a reader is open: it holds the process as a live link does. */
