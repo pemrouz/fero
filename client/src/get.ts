@@ -127,9 +127,11 @@ export const leafAt = (row: unknown, path: readonly Step[], strict = true): unkn
   let v = row
   for (const s of path) {
     if (v === null || typeof v !== 'object') return undefined
+    const own = Object.prototype.hasOwnProperty.call(v, s)
+    // An array's own keys are its indexes and `length`, so only a miss or `length` may be a name.
     // Off, a name steps into an array as into an object: `length` reads its length.
-    if (strict && Array.isArray(v) && !(INDEX.test(String(s)) && Number(s) < 2 ** 32 - 1) && rule('lens.6', () => true, false)) return NAMED
-    v = Object.prototype.hasOwnProperty.call(v, s) ? (v as Record<string, unknown>)[String(s)] : undefined
+    if (strict && (!own || s === 'length') && Array.isArray(v) && !(INDEX.test(String(s)) && Number(s) < 2 ** 32 - 1) && rule('lens.6', on, false)) return NAMED
+    v = own ? (v as Record<string, unknown>)[String(s)] : undefined
   }
   return v
 }
