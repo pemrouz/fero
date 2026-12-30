@@ -72,6 +72,11 @@ fn each_order_of_the_look_and_the_deletes_gives_way() {
 }
 
 #[test]
+fn a_create_whose_look_fails_takes_the_table_again() {
+    row("a_create_whose_look_fails_takes_the_table_again");
+}
+
+#[test]
 #[ignore = "waits for saves and the delete rule (spec/DISK.md 2.7, 2.8)"]
 fn an_idle_group_beside_a_busy_one_keeps_the_log_bounded() {
     row("an_idle_group_beside_a_busy_one_keeps_the_log_bounded");

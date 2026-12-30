@@ -11,7 +11,7 @@
 use std::fmt;
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{self, Read};
-use std::os::fd::AsFd;
+use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -192,6 +192,14 @@ pub trait Disk: Send + Sync + fmt::Debug {
     /// # Errors
     /// The system's error (`NotFound` when there is no such name).
     fn file_id_of(&self, path: &Path) -> io::Result<FileId>;
+    /// The name an open file has now, as the system gives it: another once
+    /// the file, or a folder above it, was moved or deleted. It reads none
+    /// of the file's times, which would make the file's next write store new
+    /// ones (spec/DISK.md 2.5).
+    ///
+    /// # Errors
+    /// The system's error.
+    fn name_of(&self, h: &Handle) -> io::Result<PathBuf>;
     /// The bytes an ordinary user may still take on the file system that
     /// holds the file (`statvfs`'s `f_bavail` times `f_frsize`; spec/HEAL.md
     /// 2.11): a read of its counters, which changes nothing.
@@ -371,6 +379,10 @@ impl Disk for RealDisk {
         Ok(FileId::of(&fs::symlink_metadata(path)?))
     }
 
+    fn name_of(&self, h: &Handle) -> io::Result<PathBuf> {
+        fs::read_link(format!("/proc/self/fd/{}", h.file.as_raw_fd()))
+    }
+
     // Both counts are 32 bits wide on a 32-bit Linux.
     #[allow(clippy::useless_conversion)]
     fn free(&self, h: &Handle) -> io::Result<u64> {
@@ -415,6 +427,7 @@ pub enum Op {
     Hold,
     FileId,
     FileIdOf,
+    NameOf,
     Free,
     FsKind,
 }
@@ -565,6 +578,10 @@ impl<F: Fn(Op, &Path) -> io::Result<()> + Send + Sync> Disk for Hooked<F> {
     fn file_id_of(&self, path: &Path) -> io::Result<FileId> {
         (self.hook)(Op::FileIdOf, path)?;
         RealDisk.file_id_of(path)
+    }
+    fn name_of(&self, h: &Handle) -> io::Result<PathBuf> {
+        (self.hook)(Op::NameOf, h.path())?;
+        RealDisk.name_of(h)
     }
     fn free(&self, h: &Handle) -> io::Result<u64> {
         (self.hook)(Op::Free, h.path())?;

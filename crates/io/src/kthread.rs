@@ -46,7 +46,9 @@ use std::sync::Arc;
 use std::thread::{self, Thread};
 use std::time::Duration;
 
+use kernel::opens::{StoreAsk, WRITE};
 use kernel::{HandTo, Node, NodeIn, NodeOut, Restore, Tape};
+use rule::rule;
 use wire::tape::Hand;
 
 use crate::clock;
@@ -264,6 +266,15 @@ fn take_mark(me: u64, m: &Mark, chain: &mut u64) -> Option<u64> {
     Some(m.own)
 }
 
+/// An ask that waits for this thread's rows to be flushed.
+enum Held {
+    /// To the reader, which reads them.
+    Restore(Restore),
+    /// To the store thread, for a table lost and opened again: its new hold's
+    /// lines begin after them (spec/DISK.md 2.4).
+    Store(StoreAsk),
+}
+
 /// The loop's own state beside the kit.
 struct Run {
     node: Node,
@@ -279,9 +290,10 @@ struct Run {
     handed: u64,
     /// The snapshot room it last gave the journal (spec/HEAL.md 2.11).
     room: u64,
-    /// Restores waiting for the mark, each with the last row handed out
-    /// when it was asked: every row of its group is at or before that one.
-    held: VecDeque<(u64, Restore)>,
+    /// Restores and a lost table's asks for its folder waiting for the mark,
+    /// each with the last row handed out when it was asked: every row of
+    /// its groups is at or before that one.
+    held: VecDeque<(u64, Held)>,
     /// The restores asked of the reader, whose answers Node takes in the
     /// order asked.
     asked: Asked,
@@ -520,27 +532,8 @@ impl Run {
     /// restores' pieces the next one alone ([`Run::piece`]).
     fn returns(&mut self) -> bool {
         let mut any = false;
-        while let Some(s) = self.take(|k| k.said.try_recv()) {
+        while self.said() {
             any = true;
-            match s {
-                Said::Mark(m) => {
-                    if let Some(own) = take_mark(self.k.thread, &m, &mut self.chain) {
-                        self.durable(own);
-                    }
-                }
-                // A post rides with the marks, and is timed as one.
-                Said::Free(f) => self.step(
-                    Input::Mark,
-                    NodeIn::Free {
-                        free: f.free,
-                        written: f.written,
-                        reserve: f.reserve,
-                        threads: f.threads,
-                        room: f.room,
-                    },
-                ),
-                Said::Stop(stop) => self.halt(Halt::Refused(stopped(stop))),
-            }
             self.line();
         }
         while let Some(d) = self.take(|k| k.store.done.try_recv()) {
@@ -556,6 +549,9 @@ impl Run {
         }
         while let Some(a) = self.take(|k| k.answers.try_recv()) {
             any = true;
+            // An answer of a table lost has nothing in it: the loss is
+            // stepped first (`reader.rs`).
+            while self.said() {}
             match a {
                 ReadAnswer::Restore(r, pieces) => self.pieces.extend(self.asked.answer(&r, pieces)),
                 ReadAnswer::Back(b, read) => {
@@ -593,6 +589,31 @@ impl Run {
         any
     }
 
+    /// What the journal said next, if anything.
+    fn said(&mut self) -> bool {
+        let Some(s) = self.take(|k| k.said.try_recv()) else { return false };
+        match s {
+            Said::Mark(m) => {
+                if let Some(own) = take_mark(self.k.thread, &m, &mut self.chain) {
+                    self.durable(own);
+                }
+            }
+            Said::Lost(name, address) => {
+                if let Some(resource) = self.node.resource(&name) {
+                    self.step(Input::Mark, NodeIn::Hand(Hand::Holder { resource, address: &address }));
+                    self.unled(resource);
+                }
+            }
+            // A post rides with the marks, and is timed as one.
+            Said::Free(f) => self.step(
+                Input::Mark,
+                NodeIn::Free { free: f.free, written: f.written, reserve: f.reserve, threads: f.threads, room: f.room },
+            ),
+            Said::Stop(stop) => self.halt(Halt::Refused(stopped(stop))),
+        }
+        true
+    }
+
     /// The next piece of a restore, if one waits. Under `shared` the other
     /// inputs then have the thread for as long as it took, so a large
     /// resource that opens and the groups beside it each get about half
@@ -618,11 +639,36 @@ impl Run {
         self.k.stats.mark.store(m, Ordering::Release);
         self.step(Input::Mark, NodeIn::Durable { chain: m });
         while self.held.front().is_some_and(|h| h.0 <= self.mark) {
-            if let Some((_, r)) = self.held.pop_front() {
+            if let Some((_, h)) = self.held.pop_front() {
+                self.unheld(h);
+            }
+        }
+    }
+
+    /// An ask whose thread's rows are flushed goes out.
+    fn unheld(&mut self, h: Held) {
+        match h {
+            Held::Restore(r) => {
                 let chain = self.chain;
                 self.ask_reader(ReadAsk::Restore(r, chain));
             }
+            Held::Store(a) => self.ask_store(a),
         }
+    }
+
+    /// Asks that wait for every row this thread handed out to be flushed.
+    fn once_flushed(&mut self, h: Held) {
+        if self.handed <= self.mark {
+            return self.unheld(h);
+        }
+        // Rows that asked no flush get their mark by an empty buffer that
+        // asks one.
+        let b = Buffer { thread: self.k.thread, flush: true, room: self.room, ..Buffer::default() };
+        if self.k.journal.try_send(b).is_err() {
+            self.gone();
+        }
+        self.k.stats.held.fetch_add(1, Ordering::Relaxed);
+        self.held.push_back((self.handed, h));
     }
 
     /// Step 2: under `one`, a line call, if one waits: one step, its
@@ -723,6 +769,11 @@ impl Run {
         let mut keys = wire::Keys::new();
         let h = wire::tape::read_hand(bytes, &mut keys).expect("io: a hand-off that does not read");
         self.untaken &= h != Hand::Taken;
+        if matches!(h, Hand::Open { .. }) {
+            // An open takes a lost table again: every thread steps the loss,
+            // told to all before an open could follow it, ahead of the open.
+            while self.said() {}
+        }
         self.step(Input::Line, NodeIn::Hand(h));
     }
 
@@ -973,8 +1024,8 @@ impl Run {
                     self.planted = self.planted.max(last.chain);
                 }
             }
-            gone |=
-                self.k.journal.try_send(Buffer { thread: self.k.thread, rows, flush: self.out.flush, room }).is_err();
+            let b = Buffer { thread: self.k.thread, rows, flush: self.out.flush, room };
+            gone |= self.k.journal.try_send(b).is_err();
         }
         // Under `group` each frame names its thread, whose `Sent` it is,
         // and a client link's may be joined.
@@ -994,23 +1045,17 @@ impl Run {
             let chain = self.chain;
             self.ask_reader(ReadAsk::Back(b, chain));
         }
-        for a in self.out.stores.drain(..) {
-            gone |= !self.k.store.ask(a, &self.k.bell);
-        }
-        let restores = std::mem::take(&mut self.out.restores);
-        for r in restores {
-            self.k.stats.restores.fetch_add(1, Ordering::Relaxed);
-            if self.handed <= self.mark {
-                let chain = self.chain;
-                self.ask_reader(ReadAsk::Restore(r, chain));
-            } else {
-                // Rows that asked no flush get their mark by an empty
-                // buffer that asks one.
-                let b = Buffer { thread: self.k.thread, rows: Vec::new(), flush: true, room: self.room };
-                gone |= self.k.journal.try_send(b).is_err();
-                self.k.stats.held.fetch_add(1, Ordering::Relaxed);
-                self.held.push_back((self.handed, r));
+        for a in std::mem::take(&mut self.out.stores) {
+            // A table open here was lost, and is opened again.
+            let again = a.form == WRITE && self.node.id(a.resource).is_some();
+            match rule!("dir-lease.16/place", again, off = false) {
+                true => self.once_flushed(Held::Store(a)),
+                false => self.ask_store(a),
             }
+        }
+        for r in std::mem::take(&mut self.out.restores) {
+            self.k.stats.restores.fetch_add(1, Ordering::Relaxed);
+            self.once_flushed(Held::Restore(r));
         }
         if !self.out.hands.is_empty() {
             let hands = std::mem::take(&mut self.out.hands);
@@ -1037,9 +1082,14 @@ impl Run {
             self.tick_at = 0;
         }
         if gone {
-            self.halt(Halt::Unnamed("a thread the kernel thread hands work to has stopped".into()));
+            self.gone();
         }
         self.pressure();
+    }
+
+    /// A thread this one hands work to has stopped.
+    fn gone(&mut self) {
+        self.halt(Halt::Unnamed("a thread the kernel thread hands work to has stopped".into()));
     }
 
     /// One hand-off out: on its thread's line queue; forms 2, 3 and 7 by
@@ -1082,6 +1132,12 @@ impl Run {
             }
         }
         false
+    }
+
+    fn ask_store(&mut self, ask: StoreAsk) {
+        if !self.k.store.ask(ask, &self.k.bell) {
+            self.gone();
+        }
     }
 
     fn ask_reader(&mut self, ask: ReadAsk) {

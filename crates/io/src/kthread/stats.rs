@@ -162,6 +162,20 @@ impl Run {
         self.k.stats.records.store(records, Ordering::Release);
     }
 
+    /// The copies here of `resource` closed, its table lost: none leads. The
+    /// next [`Run::publish`] says what the copies left do.
+    pub(super) fn unled(&self, resource: u64) {
+        let Some(group) = &self.k.group else {
+            return self.k.stats.leads.iter().for_each(|l| l.store(false, Ordering::Release));
+        };
+        let threads = self.routes.get(&self.first).filter(|_| resource == self.first);
+        for (led, _) in
+            group.front.leads.iter().zip(threads.into_iter().flatten()).filter(|(_, t)| **t == self.k.thread)
+        {
+            led.store(false, Ordering::Release);
+        }
+    }
+
     /// With the meter on: what a step hands out, counted before its
     /// effects take it.
     pub(super) fn count_out(&self, len: usize) {

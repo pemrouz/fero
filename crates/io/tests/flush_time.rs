@@ -14,15 +14,6 @@
 //!
 //! Ignored in the suite: run it alone, under the box's timing lock, with
 //! `cargo test --release -p io --test flush_time -- --ignored --nocapture`.
-//!
-//! The second reading (2.5, the look at the record; 7.2, a paused holder):
-//! the look the journal thread makes after each flush and before its mark,
-//! one `stat` of the start's record, timed beside the lease thread. 100,000 looks a
-//! run, one after another, each timed in nanoseconds; A beside the shell's
-//! lease thread (a touch each second), B beside one that touches each
-//! millisecond (a lease of 10 ms), so a touch of the same file often runs
-//! as the look does; three runs of each, A B A B A B; the p50, the p99 and
-//! the largest of each run, and the median of the three.
 
 mod common;
 
@@ -52,13 +43,13 @@ fn run(j: &Journal, next: &mut u64, index: &mut u64) -> Vec<u64> {
         let body = RowBody::Entry { index: *index, term: 1, batch: batch(GA, *index * 3 - 2, 3, 100, 7) };
         let rows = vec![Row { chain, group: GA, body }];
         let t = Instant::now();
-        j.send(Buffer { thread: 0, rows, flush: true, room: 0 }).unwrap();
+        j.send(Buffer { thread: 0, rows, flush: true, ..Buffer::default() }).unwrap();
         loop {
             match j.said() {
                 Some(Said::Mark(m)) if chain_of(&m) >= chain => break,
                 Some(Said::Mark(_)) => {}
                 Some(Said::Stop(s)) => panic!("the journal stopped: {s:?}"),
-                Some(Said::Free(_)) => {}
+                Some(Said::Free(_) | Said::Lost(..)) => {}
                 None => thread::yield_now(),
             }
         }
@@ -106,7 +97,7 @@ fn a_small_flush_beside_a_segment_being_made() {
     let o = dir::open(Arc::new(RealDisk), dir.path(), &opts, on).unwrap();
     // An empty root: its own lines from chain 1 (DISK 2.3).
     let (mut next, mut index) = (1, 1);
-    let j = Journal::start(o.files(), o.look(), Start { next, ..Start::default() }, Dials::SHELL).unwrap();
+    let j = Journal::start(o.files(), Start { next, ..Start::default() }, Dials::SHELL).unwrap();
     // A first round, then time for the maker's spare to be made.
     let _ = run_one(&j, &mut next, &mut index);
     thread::sleep(Duration::from_secs(2));
@@ -149,61 +140,11 @@ fn a_small_flush_beside_a_segment_being_made() {
     assert!(o.release().unwrap());
 }
 
-/// Looks a run, for the look's reading.
-const LOOKS: usize = 100_000;
-
-#[test]
-#[ignore = "a timed reading: run it alone, under the box's timing lock"]
-fn a_look_at_the_record_beside_the_lease_thread() {
-    let fast = lease::Dials { lease_ns: 10_000_000, touch_ns: 1_000_000, poll_ns: 1_000_000 };
-    let mut out = std::io::stderr();
-    let mut reads: [Vec<(u64, u64, u64)>; 2] = [Vec::new(), Vec::new()];
-    for k in 0..6 {
-        let beside_fast = k % 2 == 1;
-        let dir = Scratch::new();
-        let dials = if beside_fast { fast } else { lease::Dials::SHELL };
-        let opts = dir::Opts { project: "shop".into(), address: common::ADDRESS.into(), dials };
-        let (on, lost) = common::hook();
-        let o = dir::open(Arc::new(RealDisk), dir.path(), &opts, on).unwrap();
-        let look = o.look();
-        // The lease thread's first touches, before the run.
-        thread::sleep(Duration::from_millis(50));
-        let mut times = Vec::with_capacity(LOOKS);
-        for _ in 0..LOOKS {
-            let t = Instant::now();
-            let held = look.holds();
-            times.push(u64::try_from(t.elapsed().as_nanos()).unwrap());
-            assert!(held, "the look lost the record");
-        }
-        assert!(common::lost_of(&lost).is_none(), "the lease was lost during the run");
-        times.sort_unstable();
-        let (p50, p99, most) = read(&times);
-        let which = if beside_fast { 'B' } else { 'A' };
-        let _ = writeln!(out, "{which} run {}: p50 {p50} ns, p99 {p99} ns, largest {most} ns", k / 2 + 1);
-        reads[usize::from(beside_fast)].push((p50, p99, most));
-        assert!(o.release().unwrap());
-    }
-    for (which, r) in ['A', 'B'].iter().zip(&reads) {
-        let median = |f: fn(&(u64, u64, u64)) -> u64| {
-            let mut v: Vec<u64> = r.iter().map(f).collect();
-            v.sort_unstable();
-            v[1]
-        };
-        let _ = writeln!(
-            out,
-            "{which} median of three: p50 {} ns, p99 {} ns, largest {} ns (provisional, V5-41)",
-            median(|x| x.0),
-            median(|x| x.1),
-            median(|x| x.2)
-        );
-    }
-}
-
 /// One round, untimed.
 fn run_one(j: &Journal, next: &mut u64, index: &mut u64) -> u64 {
     let chain = *next;
     let body = RowBody::Entry { index: *index, term: 1, batch: batch(GA, *index * 3 - 2, 3, 100, 7) };
-    j.send(Buffer { thread: 0, rows: vec![Row { chain, group: GA, body }], flush: true, room: 0 }).unwrap();
+    j.send(Buffer { thread: 0, rows: vec![Row { chain, group: GA, body }], flush: true, ..Buffer::default() }).unwrap();
     let m = common::jr::mark(j, chain).unwrap();
     *next += 1;
     *index += 1;

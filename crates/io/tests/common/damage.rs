@@ -54,8 +54,7 @@ const SMALL: Dials = Dials { segment: 1 << 10, margin: 384, cap: 256, row: 128, 
 
 /// This life's journal under the small dials.
 fn small(o: &Opened, b: &Booted) -> Result<Journal, String> {
-    let look = o.look();
-    Journal::start(o.files(), look, b.start.clone(), SMALL).map_err(|e| format!("the journal: {e}"))
+    Journal::start(o.files(), b.start.clone(), SMALL).map_err(|e| format!("the journal: {e}"))
 }
 
 /// Opens the dir on the real disk with `hook` run before each call.
@@ -292,6 +291,7 @@ fn refused_before_a_quota_stops(call: Call) -> Result<(), String> {
             match j.said() {
                 Some(Said::Free(f)) => _ = space.told(f.free, f.written, f.reserve, f.threads, f.room),
                 Some(Said::Mark(m)) => marked = m.chain,
+                Some(Said::Lost(..)) => {}
                 Some(Said::Stop(s)) => return Err(format!("none refused in {wrote} bytes of data, and then {s:?}")),
                 None => thread::sleep(Duration::from_millis(1)),
             }
@@ -612,7 +612,7 @@ fn a_second_power_cut_loses_no_row_boot_gave() -> Result<(), String> {
 fn the_reader_keeps_up_with_the_segments() -> Result<(), String> {
     let mut m = Machine::new();
     let (_d, o) = m.life()?;
-    let j = Journal::start(o.files(), o.look(), ::io::journal::Start { next: 1, ..Default::default() }, SMALL)
+    let j = Journal::start(o.files(), ::io::journal::Start { next: 1, ..Default::default() }, SMALL)
         .map_err(|e| format!("the journal: {e}"))?;
     let tables = Tables::new(o.takes.clone(), j.feed(), &[(TABLES[0].0.to_string(), GA.resource)]);
     tables.want(TABLES[0].0).map_err(|e| e.to_string())?;
@@ -653,7 +653,7 @@ fn the_reader_keeps_up_with_the_segments() -> Result<(), String> {
         // A step sends five rows at most and every fourth asks for a flush,
         // so the mark can come within 25 rows of the end.
         let flush = step % 4 == 0 || draw(3) != 0;
-        j.send(Buffer { thread: 0, rows, flush, room: 0 }).map_err(|_| "the journal is gone")?;
+        j.send(Buffer { thread: 0, rows, flush, ..Buffer::default() }).map_err(|_| "the journal is gone")?;
         let sent = u64::try_from(all.len()).unwrap_or(0);
         let end = Instant::now() + Duration::from_secs(3);
         while j.durable() + 25 < sent {

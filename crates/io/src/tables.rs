@@ -4,7 +4,12 @@
 //! the reader's ask for a table by its name and are woken at each change:
 //! its holder named, its take done, or failed. A take's rows wait here,
 //! each group's, for the restore that takes them; the offsets of its
-//! groups go to the journal's thread, for a cut row's field 1.
+//! groups go to the journal's thread, for a cut row's field 1, and so do
+//! its looks (`look.rs`), by the table's id.
+//!
+//! A table the journal's thread lost (2.6) is let go of as it stands, its
+//! holds closed. It is taken again only when an open asks, once every row
+//! this start wrote for it is flushed (2.4, `store.rs`).
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,6 +21,7 @@ use kernel::Row;
 use crate::hold::{id_of, Hold, Takes};
 use crate::journal::{Feed, Offsets};
 use crate::lease::Error;
+use crate::look::Watch;
 use crate::Refused;
 
 /// A table as this start has it.
@@ -23,9 +29,11 @@ use crate::Refused;
 pub enum Table {
     /// Its take runs: the live holder it waits for, once one is judged.
     Taking(Option<String>),
-    /// Held, each group's hold, and the rows the take read that no
-    /// restore took yet, each group's.
-    Held(Vec<Hold>, [Option<Vec<Row>>; 2]),
+    /// Held, each group's hold, the rows the take read that no restore
+    /// took yet, each group's, and the journal's looks at it.
+    Held(Vec<Hold>, [Option<Vec<Row>>; 2], Arc<Watch>),
+    /// Lost: another server start took it, or its folder went.
+    Lost,
     /// Its take failed: what stops the server.
     Failed(Refused),
 }
@@ -95,7 +103,25 @@ impl Tables {
 
     /// Notes that `name`'s id is `id`.
     pub fn note(&self, id: [u8; 16], name: &str) {
-        self.state().ids.insert(id, String::from(name));
+        let watch = self.with(name, |t| match t {
+            Table::Held(_, _, w) => Some(Arc::clone(w)),
+            _ => None,
+        });
+        match watch.flatten() {
+            Some(w) => self.watched(name, Some(id), &w),
+            None => _ = self.state().ids.insert(id, String::from(name)),
+        }
+    }
+
+    /// Has the journal's thread look at `name`, which this start holds, by
+    /// `w` for every id it is known by and for `id`: before a row of it is
+    /// written.
+    fn watched(&self, name: &str, id: Option<[u8; 16]>, w: &Arc<Watch>) {
+        let mut st = self.state();
+        st.ids.extend(id.map(|id| (id, String::from(name))));
+        for (id, _) in st.ids.iter().filter(|(_, n)| *n == name) {
+            self.feed.watch(*id, Arc::clone(w));
+        }
     }
 
     /// Starts `name`'s take, unless it is under way, held or failed.
@@ -114,9 +140,24 @@ impl Tables {
         Ok(())
     }
 
+    /// Takes `name`'s table again, once lost.
+    ///
+    /// # Errors
+    /// As [`Tables::want`].
+    pub fn retake(self: &Arc<Self>, name: &str) -> std::io::Result<()> {
+        self.state().tables.remove(name);
+        self.takes.forget(name);
+        self.want(name)
+    }
+
     /// Runs `f` on `name`'s table, if this start has it.
     pub fn with<T>(&self, name: &str, f: impl FnOnce(&mut Table) -> T) -> Option<T> {
-        self.state().tables.get_mut(name).map(f)
+        let mut st = self.state();
+        let t = st.tables.get_mut(name)?;
+        if matches!(t, Table::Held(_, _, w) if w.lost()) {
+            *t = Table::Lost;
+        }
+        Some(f(t))
     }
 
     /// The take of `name`, on its own thread: its holder told while it
@@ -139,10 +180,10 @@ impl Tables {
                 taken.rows.iter().for_each(|r| offsets.see(r));
                 self.feed.add(offsets);
                 let (g0, g1): (Vec<Row>, Vec<Row>) = taken.rows.into_iter().partition(|r| r.group.group == 0);
-                if let Some(id) = taken.holds.first().and_then(|h| id_of(h.start.table)) {
-                    self.note(id, name);
-                }
-                Table::Held(taken.holds, [Some(g0), Some(g1)])
+                let eyes = taken.holds.iter().map(|h| h.eye.clone()).collect();
+                let watch = Arc::new(Watch::new(self.takes.clone(), name, eyes));
+                self.watched(name, taken.holds.first().and_then(|h| id_of(h.start.table)), &watch);
+                Table::Held(taken.holds, [Some(g0), Some(g1)], watch)
             }
             Err(Error::Refused(r)) => Table::Failed(r),
             Err(Error::Disk(e)) => Table::Failed(Refused::dir_condemned(format!("the take of the table {name}: {e}"))),
@@ -162,12 +203,11 @@ impl Tables {
         let st = self.state();
         let mut first = Ok(());
         for t in st.tables.values() {
-            if let Table::Held(holds, _) = t {
-                for h in holds {
-                    let r = self.takes.let_go(h, upto);
-                    if first.is_ok() {
-                        first = r;
-                    }
+            let Table::Held(holds, _, watch) = t else { continue };
+            for h in holds.iter().filter(|_| !watch.lost()) {
+                let r = self.takes.let_go(h, upto);
+                if first.is_ok() {
+                    first = r;
                 }
             }
         }

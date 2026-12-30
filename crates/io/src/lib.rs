@@ -49,6 +49,8 @@ pub mod links;
 #[cfg(target_os = "linux")]
 pub mod load;
 #[cfg(target_os = "linux")]
+pub mod look;
+#[cfg(target_os = "linux")]
 pub mod meter;
 #[cfg(target_os = "linux")]
 pub mod names;

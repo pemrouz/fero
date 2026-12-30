@@ -58,7 +58,7 @@ fn life(disk: &Arc<FaultDisk>, dir: &Scratch, objects: &Scratch) -> Result<(Open
 /// The same, with the store on its thread and one kernel thread's ends.
 fn thread_life(disk: &Arc<FaultDisk>, dir: &Scratch, objects: &Scratch) -> Result<(Opened, StoreThread, Ends), String> {
     let (o, s) = life(disk, dir, objects)?;
-    let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
+    let t = StoreThread::start(s, 1).map_err(|e| format!("no thread: {e}"))?;
     let ends = t.ends();
     Ok((o, t, ends))
 }
@@ -181,7 +181,7 @@ fn a_free_name_stores_the_candidate() -> Result<(), String> {
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
     let a = process(&w, who(ME));
     let (_o, mut s) = life(&a, &dir, &objects)?;
-    let got = s.create("orders", C1, true).map_err(|e| format!("create: {e:?}"))?;
+    let got = s.create("orders", C1).map_err(|e| format!("create: {e:?}"))?;
     check!(got == C1, "stored {got:?}");
     let names = objects_of(&objects);
     check!(names == [format!("id-{}", name_hash("shop", "orders"))], "the store holds {names:?}");
@@ -195,10 +195,10 @@ fn a_taken_name_answers_the_stored_id() -> Result<(), String> {
     let (a, b) = (process(&w, who(ME)), process(&w, who(OTHER)));
     let (_oa, mut sa) = life(&a, &one, &objects)?;
     let (_ob, mut sb) = life(&b, &two, &objects)?;
-    let first = sa.create("orders", C1, true).map_err(|e| format!("a: {e:?}"))?;
-    let second = sb.create("orders", C2, true).map_err(|e| format!("b: {e:?}"))?;
+    let first = sa.create("orders", C1).map_err(|e| format!("a: {e:?}"))?;
+    let second = sb.create("orders", C2).map_err(|e| format!("b: {e:?}"))?;
     check!(first == C1 && second == C1, "a stored {first:?}, b was answered {second:?}");
-    let again = sa.create("orders", C1, true).map_err(|e| format!("a again: {e:?}"))?;
+    let again = sa.create("orders", C1).map_err(|e| format!("a again: {e:?}"))?;
     check!(again == C1, "a asked again was answered {again:?}");
     Ok(())
 }
@@ -212,9 +212,9 @@ fn a_create_in_flight_is_never_read_half_made() -> Result<(), String> {
     let (_oa, mut sa) = life(&a, &one, &objects)?;
     let (_ob, mut sb) = life(&b, &two, &objects)?;
     let pause = a.pause(&[Op::WriteAllAt], "id-*");
-    let ta = thread::spawn(move || sa.create("orders", C1, true));
+    let ta = thread::spawn(move || sa.create("orders", C1));
     check!(pause.arrived(), "a's create never wrote");
-    let second = sb.create("orders", C2, true);
+    let second = sb.create("orders", C2);
     pause.go();
     let first = ta.join().map_err(|_| "a's create panicked".to_string())?;
     match (&first, &second) {
@@ -231,7 +231,7 @@ fn a_crash_after_the_link_keeps_the_object() -> Result<(), String> {
     let a = process(&w, who(ME));
     let (_o, mut s) = life(&a, &dir, &objects)?;
     a.crash_at(Op::RemoveFile, "id-*");
-    check!(s.create("orders", C1, true).is_err(), "the create ran past the crash");
+    check!(s.create("orders", C1).is_err(), "the create ran past the crash");
     check!(objects_of(&objects).len() == 2, "the store holds {:?}", objects_of(&objects));
     w.kill(ME);
     let n = FaultDisk::after(&a, who(NEXT));
@@ -240,7 +240,7 @@ fn a_crash_after_the_link_keeps_the_object() -> Result<(), String> {
     check!(names == [format!("id-{}", name_hash("shop", "orders"))], "the next life left {names:?}");
     let b = process(&w, who(OTHER));
     let (_ob, mut sb) = life(&b, &two, &objects)?;
-    let got = sb.create("orders", C2, true).map_err(|e| format!("b: {e:?}"))?;
+    let got = sb.create("orders", C2).map_err(|e| format!("b: {e:?}"))?;
     check!(got == C1, "b was answered {got:?}");
     Ok(())
 }
@@ -252,11 +252,11 @@ fn a_cut_before_the_link_leaves_the_name_free() -> Result<(), String> {
     let a = process(&w, who(ME));
     let (_o, mut s) = life(&a, &dir, &objects)?;
     a.cut_at(Op::HardLink, "id-*", Keep::Nothing);
-    check!(s.create("orders", C1, true).is_err(), "the create ran past the cut");
+    check!(s.create("orders", C1).is_err(), "the create ran past the cut");
     w.kill(ME);
     let n = FaultDisk::after(&a, who(NEXT));
     let (_on, mut sn) = life(&n, &dir, &objects)?;
-    let got = sn.create("orders", C2, true).map_err(|e| format!("next: {e:?}"))?;
+    let got = sn.create("orders", C2).map_err(|e| format!("next: {e:?}"))?;
     check!(got == C2, "the next life was answered {got:?}");
     Ok(())
 }
@@ -267,31 +267,44 @@ fn another_project_s_object_is_refused() -> Result<(), String> {
     let (one, two, objects, w) = (Scratch::new(), Scratch::new(), Scratch::new(), World::new());
     let (a, b) = (process(&w, who(ME)), process(&w, who(OTHER)));
     let (_oa, mut sa) = life(&a, &one, &objects)?;
-    sa.create("orders", C1, true).map_err(|e| format!("a: {e:?}"))?;
-    let target = objects.join("objects").join(format!("id-{}", name_hash("shop", "orders")));
-    let mut bytes = Vec::new();
-    let header = Header { epoch: 1, member: [9; 16] };
-    wire::ids::put_store_id(&mut bytes, &wire::ids::StoreId { header, project: "mall", name: "orders", id: C2 });
-    fs::remove_file(&target).map_err(|e| format!("{e}"))?;
-    fs::write(&target, bytes).map_err(|e| format!("{e}"))?;
+    sa.create("orders", C1).map_err(|e| format!("a: {e:?}"))?;
+    another_project_s(&objects).map_err(|e| format!("{e}"))?;
     let (_ob, mut sb) = life(&b, &two, &objects)?;
-    let got = sb.create("orders", C1, true);
+    let got = sb.create("orders", C1);
     check!(matches!(got, Err(Bad::Project(_))), "b was answered {got:?}");
     Ok(())
 }
 
-/// DISK 2.9: the store looks at group 0's hold before its create; once
-/// another start holds the table above this one's hold, the create is
-/// not made and the store answers what stops the server.
+/// Puts an object of project `mall` under `orders`' hash.
+fn another_project_s(objects: &Scratch) -> std::io::Result<()> {
+    let mut bytes = Vec::new();
+    let header = Header { epoch: 1, member: [9; 16] };
+    wire::ids::put_store_id(&mut bytes, &wire::ids::StoreId { header, project: "mall", name: "orders", id: C2 });
+    fs::write(objects.join("objects").join(format!("id-{}", name_hash("shop", "orders"))), bytes)
+}
+
+/// DISK 2.9: the store looks at group 0's hold before its create. Another
+/// live start holds the table above this one's hold: the create is not
+/// made, and its open waits, told who holds the table. Once that start is
+/// dead the table is taken again above its hold, and the create made.
 fn a_create_looks_at_group_0_s_hold_first() -> Result<(), String> {
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
     let a = process(&w, who(ME));
     let (_o, _t, ends) = thread_life(&a, &dir, &objects)?;
     asked(&ends, WRITE, C1)?;
-    let group0 = dir.join("data").join("orders").join("0");
-    fs::write(group0.join("hold-2"), "fero-hold 1 word=00000000000000ff made=1\n").map_err(|e| format!("{e}"))?;
-    check!(asked(&ends, CREATE, C1)?.is_none(), "the create was answered");
+    let at = |path: &str| dir.join("data").join(path);
+    let put = |path: &str, line: &str| fs::write(at(path), line).map_err(|e| format!("{path}: {e}"));
+    w.run(OTHER, who(OTHER).start);
+    put("#log/00000000000000ff", &start_line(&who(OTHER), 0))?;
+    put("orders/0/hold-2", "fero-hold 1 word=00000000000000ff made=1\n")?;
+    check!(ends.ask(ask(1, CREATE, C1), &Bell::new()), "the store thread is gone");
+    let got = answers(&ends, 1)?;
+    check!(matches!(&got[..], [Ok(Stored::Holder(1, address))] if address == ADDRESS), "answered {got:?}");
     check!(objects_of(&objects).is_empty(), "the store holds {:?}", objects_of(&objects));
+    w.kill(OTHER);
+    let got = answers(&ends, 1)?;
+    check!(matches!(got[..], [Ok(Stored::Id(1, CREATE, C1))]), "answered {got:?}");
+    check!(at("orders/0/hold-3").exists() && objects_of(&objects).len() == 1, "not taken again above");
     Ok(())
 }
 
@@ -303,7 +316,7 @@ fn the_thread_answers_each_ask_to_the_thread_that_asked() -> Result<(), String> 
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
     let a = process(&w, who(ME));
     let (_o, s) = life(&a, &dir, &objects)?;
-    let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
+    let t = StoreThread::start(s, 1).map_err(|e| format!("no thread: {e}"))?;
     let (one, two, b1, b2) = (t.ends(), t.ends(), Bell::new(), Bell::new());
     check!(one.ask(ask(1, WRITE, C1), &b1) && one.ask(ask(1, CREATE, C1), &b1), "one asked");
     let got = answers(&one, 2)?;
@@ -326,14 +339,12 @@ fn a_failed_ask_stops_the_thread() -> Result<(), String> {
     let a = process(&w, who(ME));
     let (_o, _t, ends) = thread_life(&a, &dir, &objects)?;
     asked(&ends, WRITE, C1)?;
-    let group0 = dir.join("data").join("orders").join("0");
-    fs::write(group0.join("hold-2"), "fero-hold 1 word=00000000000000ff made=1\n").map_err(|e| format!("{e}"))?;
+    another_project_s(&objects).map_err(|e| format!("{e}"))?;
     check!(asked(&ends, CREATE, C1)?.is_none(), "the create was answered");
-    let bell = Bell::new();
-    ends.ask(ask(1, WRITE, C1), &bell);
+    ends.ask(StoreAsk { name: "stock".into(), ..ask(2, WRITE, C2) }, &Bell::new());
     thread::sleep(Duration::from_millis(50));
     check!(matches!(ends.done.try_recv(), Ok(None)), "a later ask is answered");
-    check!(objects_of(&objects).is_empty(), "the store holds {:?}", objects_of(&objects));
+    check!(!dir.join("data").join("stock").exists(), "a later ask's table is taken");
     Ok(())
 }
 

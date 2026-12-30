@@ -19,6 +19,14 @@
 //!   holder, the asking thread is told the holder's address once each time
 //!   it changes (DISK 2.10).
 //!
+//! **A table lost** (2.6) is taken again when an open asks: a create whose
+//! look failed, at once, since no row of its table was written; a table
+//! open in the kernel, once a write is asked by each thread that holds a
+//! group of it, each asked when that thread's rows are all flushed
+//! (`kthread.rs`), so this start's own lines begin after every line it
+//! wrote before (2.4). A keep asked before the loss is dropped: the take
+//! then answers what the table holds.
+//!
 //! The name hash is SHAPES 6.1's: [`kernel::name_hash`]'s two FNV-1a 64
 //! hashes over the project and the name, as 32 lowercase hex digits.
 
@@ -48,9 +56,6 @@ use crate::tables::{Table, Tables};
 pub enum Bad {
     /// The disk's error: the server stops, as the journal's does.
     Disk(io::Error),
-    /// The look at group 0's hold found this start no longer holds the
-    /// table: the create is not made.
-    Lost,
     /// The object under the name's hash is another project's
     /// (`wrong-project`, SHAPES 6.12 field 2).
     Project(String),
@@ -104,7 +109,7 @@ impl Store {
         let mut gone = false;
         for name in d.list(objects)? {
             let Some(word) = side_of(&name, &own).filter(|w| *w != files.word()) else { continue };
-            if !live_now(d, &t.me, t.dials, &log.join(word_name(word)))? {
+            if live_now(d, &t.me, t.dials, &log.join(word_name(word)))?.is_none() {
                 found(d.remove_file(&objects.join(&name)))?;
                 gone = true;
             }
@@ -120,16 +125,11 @@ impl Store {
     }
 
     /// The exclusive create of `name` with `id`: the id the store holds
-    /// after it, `id` itself when the name was free. `holds` is the look
-    /// at group 0's hold (DISK 2.9), made first.
+    /// after it, `id` itself when the name was free.
     ///
     /// # Errors
-    /// [`Bad::Lost`] when this start no longer holds the table; another
-    /// project's object or another name's; the disk's error.
-    pub fn create(&mut self, name: &str, id: [u8; 16], holds: bool) -> Result<[u8; 16], Bad> {
-        if !holds {
-            return Err(Bad::Lost);
-        }
+    /// Another project's object or another name's; the disk's error.
+    pub fn create(&mut self, name: &str, id: [u8; 16]) -> Result<[u8; 16], Bad> {
         let mut bytes = Vec::new();
         let object = StoreId { header: self.header(), project: &self.project, name, id };
         put_store_id(&mut bytes, &object);
@@ -211,7 +211,6 @@ impl From<Bad> for io::Error {
     fn from(b: Bad) -> io::Error {
         match b {
             Bad::Disk(e) => e,
-            Bad::Lost => io::Error::other("the store: the table is held by another server start"),
             Bad::Refused(r) => io::Error::other(r.to_string()),
             Bad::Project(why) | Bad::Collision(why) | Bad::Unread(why) => io::Error::other(why),
         }
@@ -274,14 +273,15 @@ pub struct StoreThread {
 }
 
 impl StoreThread {
-    /// Starts the thread on `store`.
+    /// Starts the thread on `store`, for a server whose tables' groups are
+    /// each held by `parts` kernel threads.
     ///
     /// # Errors
     /// The system's error when the thread cannot start.
-    pub fn start(store: Store) -> io::Result<StoreThread> {
+    pub fn start(store: Store, parts: usize) -> io::Result<StoreThread> {
         let (tx, rx) = mpsc::channel();
         let tables = Arc::clone(&store.tables);
-        let t = thread::Builder::new().name("fero-store".into()).spawn(move || serve(store, &rx))?;
+        let t = thread::Builder::new().name("fero-store".into()).spawn(move || serve(store, &rx, parts))?;
         tables.bind(t.thread().clone());
         Ok(StoreThread { tx: Some(tx), thread: t.thread().clone() })
     }
@@ -335,11 +335,18 @@ struct Waiting {
     told: Option<String>,
 }
 
+/// Tells the thread that asked, and rings its bell.
+fn tell((_, to, bell): &Asked, done: Done) {
+    if to.send(done).is_ok() {
+        bell.ring();
+    }
+}
+
 /// The thread's loop: each ask's table wanted, and each ask answered once
 /// its table is taken; meanwhile its thread told the holder. An ask that
 /// fails answers what stops the server, and the thread stops, so no later
 /// ask is done.
-fn serve(mut store: Store, rx: &Receiver<Asked>) {
+fn serve(mut store: Store, rx: &Receiver<Asked>, parts: usize) {
     let mut waiting: Vec<Waiting> = Vec::new();
     loop {
         let mut gone = false;
@@ -347,12 +354,7 @@ fn serve(mut store: Store, rx: &Receiver<Asked>) {
             match rx.try_recv() {
                 Ok(asked) => {
                     if let Err(e) = store.tables.want(&asked.0.name) {
-                        let (_, to, bell) = &asked;
-                        let halt = Bad::Disk(e).halt();
-                        if to.send(Err(halt)).is_ok() {
-                            bell.ring();
-                        }
-                        return;
+                        return tell(&asked, Err(Bad::Disk(e).halt()));
                     }
                     waiting.push(Waiting { asked, told: None });
                 }
@@ -369,31 +371,34 @@ fn serve(mut store: Store, rx: &Receiver<Asked>) {
         let mut k = 0;
         while k < waiting.len() {
             let w = &mut waiting[k];
-            let (ask, to, bell) = &w.asked;
-            let out = match store.step(ask, &mut w.told) {
-                Step::Wait => {
-                    k += 1;
-                    continue;
-                }
+            let ask = &w.asked.0;
+            match store.step(ask, &mut w.told) {
+                Step::Wait => k += 1,
                 Step::Told(address) => {
+                    tell(&w.asked, Ok(Stored::Holder(ask.resource, address)));
                     k += 1;
-                    Ok(Stored::Holder(ask.resource, address))
+                }
+                Step::Lost if ask.form == KEEP => {
+                    waiting.remove(k);
+                }
+                Step::Lost => {
+                    let ask = ask.clone();
+                    let same = |w: &&Waiting| w.asked.0.form == WRITE && w.asked.0.name == ask.name;
+                    if ask.form == CREATE || waiting.iter().filter(same).count() >= parts {
+                        if let Err(e) = store.tables.retake(&ask.name) {
+                            return tell(&waiting[k].asked, Err(Bad::Disk(e).halt()));
+                        }
+                    }
+                    k += 1;
                 }
                 Step::Done(done) => {
                     let done = done.map(|(form, id)| Stored::Id(ask.resource, form, id)).map_err(Bad::halt);
-                    let (_, to, bell) = waiting.remove(k).asked;
                     let stop = done.is_err();
-                    if to.send(done).is_ok() {
-                        bell.ring();
-                    }
+                    tell(&waiting.remove(k).asked, done);
                     if stop {
                         return;
                     }
-                    continue;
                 }
-            };
-            if to.send(out).is_ok() {
-                bell.ring();
             }
         }
         thread::park();
@@ -406,6 +411,8 @@ enum Step {
     Wait,
     /// Its table's take waits for this holder: told.
     Told(String),
+    /// Its table is lost.
+    Lost,
     /// Answered: the answer's form and id, or what stops the server.
     Done(Result<(u8, [u8; 16]), Bad>),
 }
@@ -421,7 +428,11 @@ impl Store {
             }
             Table::Taking(_) => Step::Wait,
             Table::Failed(r) => Step::Done(Err(Bad::Refused(r.clone()))),
-            Table::Held(holds, _) => Step::Done(self.ask(a, holds)),
+            Table::Lost => Step::Lost,
+            Table::Held(holds, ..) => match self.ask(a, holds).transpose() {
+                Some(done) => Step::Done(done),
+                None => Step::Lost,
+            },
         });
         // Noted once the table is let go of: `with` holds the tables' lock.
         if let Some(Step::Done(Ok((_, id)))) = &got {
@@ -431,11 +442,12 @@ impl Store {
     }
 
     /// One ask of a kernel thread on a table this start holds by `holds`:
-    /// the form and id its answer names (the module's page).
+    /// the form and id its answer names (the module's page), or `None` when
+    /// a create's look at group 0's hold (DISK 2.9) finds the table lost.
     ///
     /// # Errors
     /// As [`Store::create`], and the disk's error for a mark.
-    fn ask(&mut self, a: &StoreAsk, holds: &mut [crate::hold::Hold]) -> Result<(u8, [u8; 16]), Bad> {
+    fn ask(&mut self, a: &StoreAsk, holds: &mut [crate::hold::Hold]) -> Result<Option<(u8, [u8; 16])>, Bad> {
         let takes = self.tables.takes().clone();
         let mark = holds.first().map_or(Mark::None, |h| h.start.table);
         let answer = match (a.form, mark) {
@@ -446,8 +458,10 @@ impl Store {
                 (WRITE, a.id)
             }
             (CREATE, _) => {
-                let looked = holds.first().map(|h| takes.holds(&a.name, h)).transpose()?.unwrap_or(false);
-                (CREATE, self.create(&a.name, a.id, looked)?)
+                if !holds.first().map_or(Ok(false), |h| h.eye.holds(&*takes.disk))? {
+                    return Ok(None);
+                }
+                (CREATE, self.create(&a.name, a.id)?)
             }
             (KEEP, _) => {
                 takes.mark(&a.name, holds, Mark::Kept(a.id))?;
@@ -455,21 +469,17 @@ impl Store {
             }
             (form, _) => return Err(Bad::Unread(format!("a store ask of form {form}"))),
         };
-        Ok(answer)
+        Ok(Some(answer))
     }
 }
 
 impl Bad {
     /// What stops the server: a disk error as the journal's does
-    /// (`dir-condemned`), a lost lock as a lost lease (`dir-held`); an
-    /// object of another project or name, whose refusal's name is the
-    /// owner's (HEAL 7.3 item 9), with no name.
+    /// (`dir-condemned`); an object of another project or name, whose
+    /// refusal's name is the owner's (HEAL 7.3 item 9), with no name.
     fn halt(self) -> Halt {
         match self {
             Bad::Disk(e) => Halt::Refused(Refused::dir_condemned(format!("the store: {e}"))),
-            Bad::Lost => Halt::Refused(Refused::dir_held(
-                "the store's create found group 0's hold of its table held by another server start".into(),
-            )),
             Bad::Refused(r) => Halt::Refused(r),
             Bad::Project(why) | Bad::Collision(why) | Bad::Unread(why) => Halt::Unnamed(format!("the store: {why}")),
         }

@@ -5,8 +5,8 @@
 //! answered write must be in what the root keeps; a beaten holder answers
 //! nothing more.
 //!
-//! The runner is `tests/holds.rs`. The rows are not in `plants.rs`'s
-//! tables, since the code they test is not built yet.
+//! The runner is `tests/holds.rs`; [`LOOK_ROWS`], the ones a marker's off
+//! form must turn red, run in `plants.rs` too.
 
 use std::fs;
 use std::io;
@@ -58,9 +58,21 @@ pub const HOLD_ROWS: &[(&str, Row)] = &[
     ),
     ("one_table_s_folder_deleted_loses_that_table_alone", one_table_s_folder_deleted_loses_that_table_alone),
     ("each_order_of_the_look_and_the_deletes_gives_way", each_order_of_the_look_and_the_deletes_gives_way),
+    ("a_create_whose_look_fails_takes_the_table_again", a_create_whose_look_fails_takes_the_table_again),
     ("an_idle_group_beside_a_busy_one_keeps_the_log_bounded", an_idle_group_beside_a_busy_one_keeps_the_log_bounded),
     ("a_missing_file_found_once_gives_way", a_missing_file_found_once_gives_way),
     ("a_missing_file_found_twice_stops_the_table_broken", a_missing_file_found_twice_stops_the_table_broken),
+];
+
+/// The rows that turn red with a part of the look off, or of what a table
+/// lost needs (`plants.rs`).
+pub const LOOK_ROWS: &[(&str, Row)] = &[
+    (
+        "a_table_lost_and_taken_again_by_one_server_reads_no_old_line",
+        a_table_lost_and_taken_again_by_one_server_reads_no_old_line,
+    ),
+    ("a_hung_holder_that_wakes_answers_nothing_more", a_hung_holder_that_wakes_answers_nothing_more),
+    ("each_order_of_the_look_and_the_deletes_gives_way", each_order_of_the_look_and_the_deletes_gives_way),
 ];
 
 /// The table most rows use, and the other one.
@@ -236,7 +248,7 @@ fn start_on(
     root: &Path,
     disk: &Arc<FaultDisk>,
     pid: u32,
-    dials: journal::Dials,
+    (dials, threads): (journal::Dials, Threads),
     main: thread::Thread,
 ) -> Result<Up, String> {
     let host = ports(1).remove(0);
@@ -246,7 +258,7 @@ fn start_on(
         disk: Arc::clone(disk) as Arc<dyn Disk>,
         lease: DIALS,
         journal: dials,
-        threads: Threads::One,
+        threads,
         wake: Some(kthread::unpark(main)),
         on_lost: Box::new(move |r| l.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{r}"))),
         halt: Box::new(move |x| h.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{x:?}"))),
@@ -258,7 +270,7 @@ fn start_on(
 
 /// A server of the root, started and woken on this thread.
 fn start(root: &Path, disk: &Arc<FaultDisk>, pid: u32) -> Result<Up, String> {
-    start_on(root, disk, pid, journal::Dials::SHELL, thread::current())
+    start_on(root, disk, pid, (journal::Dials::SHELL, Threads::One), thread::current())
 }
 
 /// A server of the root started on a thread of its own, its open of
@@ -267,7 +279,7 @@ fn start(root: &Path, disk: &Arc<FaultDisk>, pid: u32) -> Result<Up, String> {
 fn start_off(root: &Path, disk: &Arc<FaultDisk>, pid: u32) -> JoinHandle<Result<(Up, u64), String>> {
     let (root, disk, main) = (root.to_path_buf(), Arc::clone(disk), thread::current());
     thread::spawn(move || {
-        let u = start_on(&root, &disk, pid, journal::Dials::SHELL, main)?;
+        let u = start_on(&root, &disk, pid, (journal::Dials::SHELL, Threads::One), main)?;
         let n = open(&u.s, TABLE);
         Ok((u, n))
     })
@@ -367,6 +379,13 @@ impl Drop for Writer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
     }
+}
+
+/// The writes `w` was answered, while a flush of `up` is held: an answer given
+/// before it may still be on its way, so each has time to come in.
+fn answered_by_now(up: &Up, w: &Writer) -> usize {
+    let _ = turn(&[up], 100, || false);
+    w.count()
 }
 
 /// Every answered write of each stream is in what the root keeps of
@@ -555,40 +574,55 @@ fn a_taker_held_up_between_list_and_make_gives_way() -> Result<(), String> {
 /// DISK 2.4 (`ranges.py`): a server loses its table while lines of its
 /// hold are still queued for the journal, and takes it again. Its new
 /// range begins after what is queued, so the next reader finds no old
-/// line inside it, and every answered write.
+/// line inside it, and every answered write. On one kernel thread, and
+/// with one a group.
 fn a_table_lost_and_taken_again_by_one_server_reads_no_old_line() -> Result<(), String> {
+    for threads in [Threads::One, Threads::Group] {
+        lost_and_taken_again(threads).map_err(|e| format!("{threads:?}: {e}"))?;
+    }
+    Ok(())
+}
+
+fn lost_and_taken_again(threads: Threads) -> Result<(), String> {
     let root = Scratch::new();
     let r = root.path();
     let world = World::new();
     let d = FaultDisk::new(who(41), &world);
-    let a = start(r, &d, 41)?;
+    let a = start_on(r, &d, 41, (journal::Dials::SHELL, threads), thread::current())?;
     let na = open(&a.s, TABLE);
     check!(turn(&[&a], 10_000, || a.holds(na)), "the server never holds the table");
     let word = hold_word(r, TABLE, 0, 1)?;
     let w = Writer::new(&a.host, TABLE, FIRST, 0);
     check!(turn(&[&a], 10_000, || w.count() >= 10), "the server answers {} of 10 writes", w.count());
-    let first = d.pause(&[Op::WriteAt, Op::WriteAllAt], &format!("{word}-*"));
-    check!(turn(&[&a], 2_000, || first.try_arrived()), "the journal never came to a write");
-    // Lines queue behind the held write; a hold above the server's, of a
-    // start with no record, takes the table from it.
+    // Another writer's lines wait on the journal's queue behind a held
+    // flush. A hold above the server's, of a start with no record, takes the
+    // table from it; the journal says so after that flush, and is held up
+    // again before it takes the lines in.
+    let flush = d.pause(&[Op::SyncData], &format!("{word}-*"));
+    check!(turn(&[&a], 2_000, || flush.try_arrived()), "the journal never came to a flush");
+    let late = Writer::new(&a.host, TABLE, 0xb1, 0);
     let _ = turn(&[&a], 100, || false);
     plant_hold(r, TABLE, 0, 2, NOBODY)?;
-    let second = d.pause(&[Op::WriteAt, Op::WriteAllAt], &format!("{word}-*"));
-    first.go();
+    let before = d.pause(&[Op::Free], &format!("{word}-*"));
+    flush.go();
     check!(turn(&[&a], 2_000, || !leads(&a.s)), "the server leads on under a higher hold");
+    let (first, late) = (w.end(), late.end());
+    check!(before.arrived() && late.is_empty(), "the queued lines were taken in");
     let again = open(&a.s, TABLE);
     let _ = turn(&[&a], 200, || false);
-    second.go();
+    before.go();
     check!(turn(&[&a], 5_000, || a.holds(again)), "the server never takes the table again above a gone start's hold");
     check!(top(r, TABLE, 0) == Some(3), "group 0's highest hold is {:?}, not 3", top(r, TABLE, 0));
-    let before = w.count();
-    check!(
-        turn(&[&a], 5_000, || w.count() >= before + 10),
-        "the server answers no more writes once it took the table again"
-    );
+    let rows = root::read(&RealDisk, r, TABLE).map_err(|e| format!("the root does not read: {e}"))?;
+    for ((_, g), (log, _)) in logs(&rows) {
+        let terms: Vec<u64> = log.values().map(|e| e.0).collect();
+        check!(terms.is_sorted(), "group {g}'s log holds old lines after its new leader's: terms {terms:?}");
+    }
+    let w = Writer::new(&a.host, TABLE, 0xc1, 0);
+    check!(turn(&[&a], 5_000, || w.count() >= 10), "the server answers no writes once it took the table again");
     let answered = w.end();
     check!(a.stop(), "the server's stop is not clean");
-    kept(r, TABLE, &[(FIRST, answered.clone())])?;
+    kept(r, TABLE, &[(FIRST, first), (0xc1, answered)])?;
     let c = start(r, &FaultDisk::new(who(42), &world), 42)?;
     let nc = open(&c.s, TABLE);
     check!(turn(&[&c], 5_000, || c.holds(nc)), "the next server's restore of the table never ends");
@@ -612,7 +646,7 @@ fn a_hung_holder_that_wakes_answers_nothing_more() -> Result<(), String> {
     let flush = da.pause(&[Op::SyncData], &format!("{word}-*"));
     check!(turn(&[&a], 2_000, || flush.try_arrived()), "A's journal never came to a flush");
     da.quiet_touches();
-    let before = w.count();
+    let before = answered_by_now(&a, &w);
     let b = start(r, &FaultDisk::new(who(42), &world), 42)?;
     let nb = open(&b.s, TABLE);
     check!(turn(&[&a, &b], 5_000, || b.holds(nb)), "B never takes the table from A, hung past its lease");
@@ -766,7 +800,7 @@ fn one_order(order: &str) -> Result<(), String> {
     check!(turn(&[&a], 10_000, || w.count() >= 5), "A answers {} of 5 writes", w.count());
     let flush = d.pause(&[Op::SyncData], &format!("{word}-*"));
     check!(turn(&[&a], 2_000, || flush.try_arrived()), "A's journal never came to a flush");
-    let before = w.count();
+    let before = answered_by_now(&a, &w);
     plant_hold(r, TABLE, 0, 2, NOBODY)?;
     plant_hold(r, TABLE, 0, 3, NOBODY)?;
     let mut look: Option<Pause> = Some(d.pause(&[Op::FileIdOf], "hold-*"));
@@ -798,6 +832,32 @@ fn one_order(order: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// DISK 2.9: the store thread's look before its create fails, a hold of a
+/// start that is gone made above. That is one table lost, not the server:
+/// the table is taken again above it, and its open goes on.
+fn a_create_whose_look_fails_takes_the_table_again() -> Result<(), String> {
+    let root = Scratch::new();
+    let r = root.path();
+    let d = FaultDisk::new(who(41), &World::new());
+    let a = start(r, &d, 41)?;
+    // Each group's `start` is written by the take, then again with the
+    // candidate; the next look at a hold is the create's.
+    let mut write = d.pause(&[Op::Rename], "start-*.new");
+    let na = open(&a.s, TABLE);
+    for k in 1..=4 {
+        check!(turn(&[&a], 5_000, || write.try_arrived()), "the start files are written {} times, not 4", k - 1);
+        let next = if k < 4 { d.pause(&[Op::Rename], "start-*.new") } else { d.pause(&[Op::FileIdOf], "hold-*") };
+        std::mem::replace(&mut write, next).go();
+    }
+    check!(turn(&[&a], 5_000, || write.try_arrived()), "the create's look never came to a stat");
+    plant_hold(r, TABLE, 0, 2, NOBODY)?;
+    write.go();
+    check!(turn(&[&a], 5_000, || a.holds(na)), "the open never ends: {:?}", a.stopped());
+    check!(top(r, TABLE, 0) == Some(3), "group 0's highest hold is {:?}, not 3", top(r, TABLE, 0));
+    check!(a.stop(), "the server's stop is not clean");
+    Ok(())
+}
+
 /// DISK 2.7 and 2.8: group 1 idle beside a busy group 0. Saves and the
 /// delete rule keep the log bounded: the idle group's `start` names no
 /// old segment for ever.
@@ -806,7 +866,7 @@ fn an_idle_group_beside_a_busy_one_keeps_the_log_bounded() -> Result<(), String>
     let r = root.path();
     let world = World::new();
     let tiny = journal::Dials { segment: 4 << 20, margin: (1 << 20) + 4096, cap: 1 << 20, ..journal::Dials::SHELL };
-    let a = start_on(r, &FaultDisk::new(who(41), &world), 41, tiny, thread::current())?;
+    let a = start_on(r, &FaultDisk::new(who(41), &world), 41, (tiny, Threads::One), thread::current())?;
     let na = open(&a.s, TABLE);
     check!(turn(&[&a], 10_000, || a.holds(na)), "the server never holds the table");
     let word = hold_word(r, TABLE, 0, 1)?;

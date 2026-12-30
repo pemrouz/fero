@@ -327,11 +327,10 @@ impl Server {
         // A piece of a restore is one step, which a shared thread's other
         // groups wait behind (spec/SHELL.md 2.15).
         let piece = if o.threads.most().is_some() { o.journal.piece.min(SHARED_PIECE) } else { o.journal.piece };
-        let kept = Arc::new(Kept::open(&cluster, life.files(), life.look())?);
+        let kept = Arc::new(Kept::open(&cluster, life.files())?);
         // Chain numbers start at 1 each server start (spec/DISK.md 2.2).
         let first_chain = 1;
-        let mut journal =
-            Journal::start(life.files(), life.look(), journal::Start { next: 1, ..Default::default() }, o.journal)?;
+        let mut journal = Journal::start(life.files(), journal::Start { next: 1, ..Default::default() }, o.journal)?;
         let takes = Takes {
             disk: Arc::clone(&o.disk),
             root: o.dir.clone(),
@@ -360,7 +359,7 @@ impl Server {
         let t = Tables::new(takes, journal.feed(), &named);
         *tables = Some(Arc::clone(&t));
         let store = crate::store::Store::open(Arc::clone(&t), life.files(), &o.objects, &o.project)?;
-        let store = crate::store::StoreThread::start(store)?;
+        let store = crate::store::StoreThread::start(store, if o.threads == Threads::One { 1 } else { 2 })?;
         let bell = Bell::new();
         journal.tell(bell.clone());
         if let Some(m) = &o.meter {

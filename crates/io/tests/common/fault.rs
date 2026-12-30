@@ -767,6 +767,17 @@ impl FaultDisk {
             Some((When::After, keep)) => *lock(&self.cut_after) = Some((thread::current().id(), keep)),
             None => {}
         }
+        self.gate(op, path);
+        let running = self.cutting.read().unwrap_or_else(PoisonError::into_inner);
+        // A power cut while the call waited stopped this process too.
+        if self.power.load(Ordering::Acquire) != self.born {
+            return Err(crashed());
+        }
+        Ok(running)
+    }
+
+    /// Waits in a pause planted for this call, until it is let go or 10 s.
+    fn gate(&self, op: Op, path: &Path) {
         let gate = {
             let mut gates = lock(&self.gates);
             let at = gates.iter().position(|g| g.ops.contains(&op) && matches(path, &g.name));
@@ -776,12 +787,6 @@ impl FaultDisk {
             let _ = g.arrived.send(());
             let _ = g.go.recv_timeout(Duration::from_secs(10));
         }
-        let running = self.cutting.read().unwrap_or_else(PoisonError::into_inner);
-        // A power cut while the call waited stopped this process too.
-        if self.power.load(Ordering::Acquire) != self.born {
-            return Err(crashed());
-        }
-        Ok(running)
     }
 
     /// What a planted path reads, or `None` for a path on the real disk.
@@ -1039,9 +1044,17 @@ impl Disk for FaultDisk {
         self.leave(call, self.real.file_id_of(path))
     }
 
+    fn name_of(&self, h: &Handle) -> io::Result<PathBuf> {
+        let call = self.enter(Op::NameOf, h.path())?;
+        let r = self.real.name_of(h);
+        self.leave(call, r)
+    }
+
     /// The room planted, or the real disk's: a read of counters, not a
     /// call a fault or a cut is planted at, so it is not logged or counted.
+    /// No numbered call: it changes nothing on the disk.
     fn free(&self, h: &Handle) -> io::Result<u64> {
+        self.gate(Op::Free, h.path());
         if self.down() {
             return Err(crashed());
         }

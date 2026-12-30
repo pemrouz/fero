@@ -1,5 +1,5 @@
 //! The journal thread (spec/SHELL.md 2.3 and 2.5): `journal.1`, `.2`,
-//! `.6`, `.7` and `.12`, and `dir-lease.8`'s look at the lock.
+//! `.6`, `.7` and `.12`, and `dir-lease.8`'s look.
 //!
 //! One thread a process writes the journal, one stream (`.1`). It takes a
 //! [`Buffer`] a step, Node's rows and the step's "flush", on a queue it
@@ -20,11 +20,19 @@
 //! SHAPES 6.3's bytes in order and written at the segment's end by one
 //! positioned write, a short one written again from where it stopped
 //! (`.6`). Then, if a row written since the last flush came in a buffer
-//! marked "flush", one `sync_data`, the look at the lock, and the mark: the
-//! last chain number written before the flush began (`.2`). A buffer with
-//! no rows that asks for a flush flushes the rows handed before it, so a
-//! restore waiting on rows that needed none gets its mark. A failed write
-//! or flush posts no mark and stops the journal (`.12`).
+//! marked "flush", one `sync_data`, the look, and the mark: the last chain
+//! number written before the flush began (`.2`). A buffer with no rows that
+//! asks for a flush flushes the rows handed before it, so a restore waiting
+//! on rows that needed none gets its mark. A failed write or flush posts no
+//! mark and stops the journal (`.12`).
+//!
+//! **The look** (spec/DISK.md 2.5; `dir-lease.8`). After a flush, for each
+//! group with a row it covered in a buffer marked "flush": the segment being
+//! written still has its name, else `data/` was deleted or moved and the
+//! journal stops; then each such group's hold, by its table's [`Watch`]. A
+//! table whose hold is gone is lost: every kernel thread is told
+//! ([`Said::Lost`]) before a mark of that look. A round with none looks at
+//! nothing.
 //!
 //! **Segments.** A round never crosses a segment: the dials hold a margin of
 //! at least the round's cap and the largest row, a round starts only with a
@@ -48,9 +56,10 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError, TrySendError};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::{self, JoinHandle, Thread};
 
 use kernel::{Row, RowBody};
@@ -62,7 +71,7 @@ use wire::tape::Group;
 use crate::clock;
 use crate::dir::Files;
 use crate::disk::Handle;
-use crate::lease::Look;
+use crate::look::Watch;
 use crate::meter::{self, Meter};
 use crate::port::{Bell, Gone, PortIn, PortOut, Taker, Weigh};
 use crate::segment::{self, Made, Maker, Room};
@@ -163,7 +172,7 @@ pub enum Stop {
     Condemned(String),
     /// The disk had no room for the next segment (`disk-full`, 71).
     Full(Refused),
-    /// The lock no longer names this life's file (`dir-held`, 122).
+    /// The segment being written lost its name (`dir-held`, 122).
     Held(Refused),
 }
 
@@ -205,6 +214,9 @@ pub enum Said {
     /// A thread's free space, ahead of the marks of the round it was read
     /// at.
     Free(Free),
+    /// The table of this name was lost, to the live server start at the
+    /// address, `""` for none; ahead of the marks of its look.
+    Lost(String, String),
     /// The journal stopped and takes no more rows.
     Stop(Stop),
 }
@@ -221,13 +233,15 @@ pub struct Start {
 
 /// What the journal shares with the takes (spec/DISK.md 2.3): where this
 /// start's own lines begin next, the chain number it gives next (a take's
-/// `own_from`), and the offsets of the groups a take read, which the
-/// journal takes in before its next row, for a cut row's field 1.
+/// `own_from`), the offsets of the groups a take read, which the journal
+/// takes in before its next row, for a cut row's field 1, and the looks at
+/// each table held, by its id.
 #[derive(Debug, Default)]
 pub struct Feed {
     place: AtomicU64,
     offsets: Mutex<Offsets>,
     fresh: AtomicBool,
+    watches: Mutex<BTreeMap<[u8; 16], Arc<Watch>>>,
 }
 
 impl Feed {
@@ -241,6 +255,15 @@ impl Feed {
     pub fn add(&self, o: Offsets) {
         self.offsets.lock().unwrap_or_else(PoisonError::into_inner).0.extend(o.0);
         self.fresh.store(true, Ordering::Release);
+    }
+
+    /// The journal looks at the table of id `id` by `w` from here.
+    pub fn watch(&self, id: [u8; 16], w: Arc<Watch>) {
+        self.watches().insert(id, w);
+    }
+
+    fn watches(&self) -> MutexGuard<'_, BTreeMap<[u8; 16], Arc<Watch>>> {
+        self.watches.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The offsets added since the last take of them, if any.
@@ -443,7 +466,7 @@ impl Journal {
     /// # Errors
     /// `InvalidInput` for dials that do not hold together, before any disk
     /// call; the system's error when a thread cannot start.
-    pub fn start(files: Files, look: Look, start: Start, dials: Dials) -> io::Result<Journal> {
+    pub fn start(files: Files, start: Start, dials: Dials) -> io::Result<Journal> {
         dials.check()?;
         let stop = Arc::new(AtomicBool::new(false));
         let waits = Arc::new(AtomicU64::new(0));
@@ -464,7 +487,7 @@ impl Journal {
         let (st, w, b, g) = (Arc::clone(&stop), Arc::clone(&waits), Arc::clone(&bell), Arc::clone(&gauge));
         let (jtx, jrx) = mpsc::channel();
         let spawned = thread::Builder::new().name("fero-journal".into()).spawn(move || {
-            let mut w = Writer::new(files, look, dials, start, (rx, said_tx), ends, (st, w));
+            let mut w = Writer::new(files, dials, start, (rx, said_tx), ends, (st, w));
             w.bell = b;
             w.meter = g;
             w.durable = d;
@@ -608,7 +631,7 @@ impl Journal {
     pub fn stopped(self) -> u64 {
         // On the queue the kernel threads used, after their last rows.
         if let Some(tx) = self.tx.as_ref().or(self.spare.as_ref()) {
-            let _ = tx.send(Buffer { thread: 0, rows: Vec::new(), flush: true, room: 0 });
+            let _ = tx.send(Buffer { flush: true, ..Buffer::default() });
         }
         let durable = Arc::clone(&self.durable);
         drop(self);
@@ -628,12 +651,14 @@ impl Drop for Journal {
 }
 
 /// The segment being written: its open file, the offset of the next
-/// write, and whether it came from the reserve.
+/// write, whether it came from the reserve, and its name as the system gives
+/// it, for the look.
 #[derive(Debug)]
 struct Open {
     handle: Handle,
     end: u64,
     reserve: bool,
+    name: PathBuf,
 }
 
 /// The journal thread's ends of the maker's queues, and the maker's thread
@@ -669,7 +694,6 @@ struct Own {
 /// The journal thread's state.
 struct Writer {
     files: Files,
-    look: Look,
     dials: Dials,
     rx: Receiver<Buffer>,
     said: Sender<Said>,
@@ -700,6 +724,8 @@ struct Writer {
     marked: u64,
     /// A row written since the last flush came in a buffer marked "flush".
     owed: bool,
+    /// The groups the next look is for, some more than once.
+    due: Vec<Group>,
     /// The next segment is asked for.
     asked: bool,
     /// The maker's answer to that ask, when it came before the switch.
@@ -722,7 +748,6 @@ struct Writer {
 impl Writer {
     fn new(
         files: Files,
-        look: Look,
         dials: Dials,
         start: Start,
         (rx, said): (Receiver<Buffer>, Sender<Said>),
@@ -732,7 +757,6 @@ impl Writer {
         let next = start.next.max(1);
         Writer {
             files,
-            look,
             dials,
             rx,
             said,
@@ -752,6 +776,7 @@ impl Writer {
             written: next - 1,
             marked: next - 1,
             owed: false,
+            due: Vec::new(),
             asked: false,
             ready: None,
             queue: VecDeque::new(),
@@ -805,7 +830,8 @@ impl Writer {
         }
     }
 
-    /// Gives a stop to every thread, and rings each one's bell.
+    /// Gives a stop or a table lost to every thread, and rings each one's
+    /// bell.
     fn give(&mut self, said: Said) {
         self.take_joins();
         for (tx, bell) in self.joined.values() {
@@ -1022,7 +1048,13 @@ impl Writer {
                 own.wrote += len;
             }
             put(&mut bytes, &q.row, &mut self.offsets);
-            flush |= q.flush;
+            if q.flush {
+                flush = true;
+                // A buffer holds its groups' rows in runs, mostly.
+                if self.due.last() != Some(&q.row.group) {
+                    self.due.push(q.row.group);
+                }
+            }
             taken += len;
             self.next += 1;
         }
@@ -1068,10 +1100,8 @@ impl Writer {
         r.map_err(|e| self.condemn(&format!("a journal write failed: {e}")))
     }
 
-    /// Flushes the segment being written and posts the mark: the last row
-    /// written before the flush began (`.2`), once the lock still names
-    /// this life's file: a life taken over answers for no row a later life
-    /// does not hold (`dir-lease.8`).
+    /// Flushes the segment being written, looks, and posts the mark: the
+    /// last row written before the flush began (`.2`).
     fn flush(&mut self) -> Result<(), Stop> {
         let Some(seg) = self.seg.as_ref() else { return Err(Stop::Condemned("no segment is open".into())) };
         let d = self.files.disk();
@@ -1088,9 +1118,7 @@ impl Writer {
         if let Err(e) = r {
             return Err(self.condemn(&format!("a journal flush failed: {e}")));
         }
-        if !rule!("dir-lease.8", self.look.holds(), off = true) {
-            return Err(Stop::Held(self.files.taken("no mark is posted")));
-        }
+        self.look()?;
         let (mark, owns) = rule!("journal.2", (self.written, self.written_owns()), off = self.queued_last());
         self.marked = mark;
         self.durable.store(mark, Ordering::Release);
@@ -1107,6 +1135,37 @@ impl Writer {
             self.tell(m.thread, Said::Mark(m));
         }
         self.post();
+        Ok(())
+    }
+
+    /// The look, for the groups due (the module's page).
+    fn look(&mut self) -> Result<(), Stop> {
+        let mut due = std::mem::take(&mut self.due);
+        rule!("dir-lease.8", {
+            self.look_at(&mut due)?;
+        });
+        due.clear();
+        self.due = due;
+        Ok(())
+    }
+
+    fn look_at(&mut self, due: &mut Vec<Group>) -> Result<(), Stop> {
+        let (Some(seg), false) = (self.seg.as_ref(), due.is_empty()) else { return Ok(()) };
+        let named = || self.files.disk().name_of(&seg.handle).is_ok_and(|name| name == seg.name);
+        if !rule!("dir-lease.8/log", named(), off = true) {
+            return Err(Stop::Held(self.files.taken("no mark is posted")));
+        }
+        due.sort_unstable_by_key(|g| (g.resource, g.group));
+        due.dedup();
+        let feed = Arc::clone(&self.feed);
+        let watches = feed.watches();
+        for g in due {
+            let Some(w) = watches.get(&g.resource) else { continue };
+            if !w.lost() && !w.holds(g.group) {
+                let lost = Said::Lost(w.table().into(), w.holder());
+                w.lose(|| self.give(lost));
+            }
+        }
         Ok(())
     }
 
@@ -1155,12 +1214,12 @@ impl Writer {
         Ok(())
     }
 
-    /// The stop for a segment that could not be made. Once another process
-    /// took the root, a make that fails is put down to the lock lost
-    /// (`dir-lease.8`), not a bad disk.
+    /// The stop for a segment that could not be made. Once this start's
+    /// record is gone, a make that fails is put down to it, not to a bad
+    /// disk.
     fn unmade(&self, e: &io::Error) -> Stop {
         let stop = self.condemn(&format!("the next journal segment could not be made: {e}"));
-        if self.look.lost() {
+        if self.files.lost() {
             Stop::Held(self.files.taken("no segment is made"))
         } else {
             stop
@@ -1196,8 +1255,18 @@ impl Writer {
                     let less = |r: u64| Some(r.saturating_sub(self.dials.segment - segment::HEAD));
                     let _ = self.disk.spares.fetch_update(Ordering::AcqRel, Ordering::Acquire, less);
                 }
-                self.seg = Some(Open { handle, end: segment::HEAD, reserve });
-                Ok(())
+                // Its name holds this file once the system told the name.
+                // The maker gave it the next row's chain number.
+                let d = self.files.disk();
+                let path = self.files.folder().join(self.files.name(&self.next.to_string()));
+                let name = d.name_of(&handle);
+                match (name, d.file_id_of(&path), d.file_id(&handle)) {
+                    (Ok(name), Ok(there), Ok(open)) if there == open => {
+                        self.seg = Some(Open { handle, end: segment::HEAD, reserve, name });
+                        Ok(())
+                    }
+                    _ => Err(Stop::Held(self.files.taken("no segment is made"))),
+                }
             }
             Made::Full(e) => {
                 let why = format!("no room for the next journal segment in {}: {e}", self.files.folder().display());

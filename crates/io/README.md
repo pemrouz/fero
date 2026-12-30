@@ -16,10 +16,11 @@ Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below i
 | **The root and the journal** | |
 | `lease.rs` | a server start's record in `data/#log/`, and the lease thread that touches it ([DISK](../../spec/DISK.md) 2.2) |
 | `hold.rs` | taking a table ([DISK](../../spec/DISK.md) 2.3): the holds, the read of what the newest `start` names, the new `start`, the let-go line; and the same read with no server (2.11) |
+| `look.rs` | the look at a table's holds before its folder's voice is used, and a table lost ([DISK](../../spec/DISK.md) 2.5, 2.6) |
 | `dir.rs` | the open of a root for one server start: its checks, its word and record, its own files |
 | `journal.rs`, `segment.rs` | the journal thread, which posts each kernel thread the disk's free space; the thread that makes each segment and the reserve ahead |
 | `read.rs` | a log file read in rows, as a take reads each range |
-| `tables.rs` | the tables this start took, each on a thread of its own, group 0 first ([DISK](../../spec/DISK.md) 2.10) |
+| `tables.rs` | the tables this start took, each on a thread of its own, group 0 first, and taken again once lost ([DISK](../../spec/DISK.md) 2.10) |
 | `reader.rs` | the reader thread: a group's restore, and Raft's read-backs, from the tables taken |
 | `root.rs` | the root's tree: `data/`, `data/#log/`, the root's id, a start's `runs/` folder, and `read`, the root read with no server ([DISK](../../spec/DISK.md) 2.11) |
 | `store.rs` | the store thread's work: each ask answered from the table's `start` ([DISK](../../spec/DISK.md) 2.9); the store's exclusive create ([HEAL](../../spec/HEAL.md) 2.3); the store thread, which does each kernel thread's asks and answers them as tape kind 5 |
@@ -113,7 +114,7 @@ A stopped server's dir, or a copy of a running one's, is a trace: `cargo run --r
 | `e2e_credit.rs` | P2 end to end: a slow reader of a real server under `one`, `group` and `shared`, paced, skipping, its rows a fresh picture's, the memory held for it bounded |
 | `dirhost.rs` | a server hosts the directory and announces to it; another takes the host's place; a lookup's round trip, timed and ignored |
 | `takes.rs` | the take as a library ([DISK](../../spec/DISK.md) 2.3): holds made, judged, beaten and let go, a `start` through a power cut, the read of what a `start` names and a missing file |
-| `holds.rs` | the disk form's rows ([DISK](../../spec/DISK.md) 5): servers sharing a root, the take killed and held up at each call, `data/` deleted under them, each order of the look and the deletes; red while the disk form is not built |
+| `holds.rs` | the disk form's rows ([DISK](../../spec/DISK.md) 5): servers sharing a root, the take killed and held up at each call, `data/` deleted under them, each order of the look and the deletes |
 | `store.rs` | the store's rows: an id file and a create, with a power cut, a crash or a pause at each step; the thread's answers, each to the thread that asked |
 | `server.rs`, `line.rs` | one server's threads in this process; the same driven as the addon drives it |
 | `shared.rs` | the rows of several kernel threads again, on shared ones (`IO_GROUP_ROW=<name>` runs one) |

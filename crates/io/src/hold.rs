@@ -47,6 +47,7 @@ use crate::dir::{chain_of, segments};
 use crate::disk::{found, read_pieces, Disk, FileId, Handle};
 use crate::journal::Offsets;
 use crate::lease::{judge_start, live_now, Dials, Error, Judged, Me};
+use crate::look::Eye;
 use crate::read::{head_of, read_segment, Found, Head, Read, Refusal};
 use crate::root::{folder_name, own, word_name, word_of, DATA, LOG};
 use crate::Refused;
@@ -119,13 +120,14 @@ impl<E: Into<Error>> From<E> for Lack {
     }
 }
 
-/// A hold just made: its number, its open file and the bytes of its line,
-/// where a let-go line goes.
+/// A hold just made: its number, its open file, the bytes of its line,
+/// where a let-go line goes, and the look at it.
 #[derive(Debug)]
 struct Made {
     n: u64,
     handle: Handle,
     end: u64,
+    eye: Eye,
 }
 
 /// What a take read of each group: its newest `start`, the ranges that
@@ -133,13 +135,15 @@ struct Made {
 type Groups = Vec<(Option<Start>, Vec<Range>, Vec<Row>)>;
 
 /// A group this start holds: its hold's number, its open file, where a
-/// let-go line goes, and the `start` it wrote.
+/// let-go line goes, the look at it, and the `start` it wrote.
 #[derive(Debug)]
 pub struct Hold {
     /// The hold's number.
     pub n: u64,
     handle: Handle,
     end: u64,
+    /// The look at it (DISK 2.5).
+    pub eye: Eye,
     /// The `start`, as written.
     pub start: Start,
 }
@@ -340,7 +344,8 @@ impl Takes {
             if rule!("dir-lease.13", above, off = false) {
                 continue;
             }
-            return Ok(Made { n: n + 1, handle, end: wire::num::len64(line.as_bytes()) });
+            let eye = Eye { above: folder.join(format!("hold-{}", n + 2)), own: path, id: self.disk.file_id(&handle)? };
+            return Ok(Made { n: n + 1, handle, end: wire::num::len64(line.as_bytes()), eye });
         }
     }
 
@@ -383,7 +388,7 @@ impl Takes {
                 // A taker above may have deleted it: a look, then the
                 // newest `start` read again.
                 Err(Lack::Missing(file)) => {
-                    if !self.looks(table, made.iter().map(|m| (m.n, &m.handle)))? {
+                    if !self.looks(made.iter().map(|m| &m.eye))? {
                         return Ok(None);
                     }
                     if missed.as_ref() == Some(&file) {
@@ -396,27 +401,14 @@ impl Takes {
         }
     }
 
-    /// The look (DISK 2.5) at each group's hold, in its order: `hold-<n+1>`
-    /// absent first, then `hold-<n>` the file this take keeps open.
-    fn looks<'a>(&self, table: &str, holds: impl Iterator<Item = (u64, &'a Handle)>) -> io::Result<bool> {
-        for (g, (n, h)) in (0u16..).zip(holds) {
-            let folder = self.folder(table, g);
-            if found(self.disk.file_id_of(&folder.join(format!("hold-{}", n + 1))))?.is_some()
-                || found(self.disk.file_id_of(&folder.join(format!("hold-{n}"))))? != Some(self.disk.file_id(h)?)
-            {
+    /// A look (DISK 2.5) at each hold of `eyes`.
+    fn looks<'a>(&self, eyes: impl IntoIterator<Item = &'a Eye>) -> io::Result<bool> {
+        for eye in eyes {
+            if !eye.holds(&*self.disk)? {
                 return Ok(false);
             }
         }
         Ok(true)
-    }
-
-    /// Whether this start still holds group 0 of `table` by `h`: the look
-    /// the store makes before its create (DISK 2.9).
-    ///
-    /// # Errors
-    /// The disk's error.
-    pub fn holds(&self, table: &str, h: &Hold) -> io::Result<bool> {
-        self.looks(table, std::iter::once((h.n, &h.handle)))
     }
 
     /// Steps 2 and 3 for every group, held at `tops`: each group's newest
@@ -517,9 +509,9 @@ impl Takes {
             };
             self.put(&self.folder(table, g), &start)?;
             rows.extend(got);
-            holds.push(Hold { n: m.n, handle: m.handle, end: m.end, start });
+            holds.push(Hold { n: m.n, handle: m.handle, end: m.end, eye: m.eye, start });
         }
-        if !self.looks(table, holds.iter().map(|h| (h.n, &h.handle)))? {
+        if !self.looks(holds.iter().map(|h| &h.eye))? {
             return Ok(None);
         }
         for (g, h) in (0u16..).zip(&holds) {
@@ -624,19 +616,29 @@ impl Takes {
             let Some(&(m, w)) = starts(&names).last() else { continue };
             let Some(h) = found(self.disk.open_read(&folder.join(start_name(m, w))))? else { continue };
             let Ok(s) = read_start(&self.disk.read_all(&h)?) else { continue };
-            if let Some(&top) = holds(&names).last() {
-                let line = found(self.disk.read_small(&folder.join(format!("hold-{top}"))))?;
-                if let Some((word, None)) = line.as_deref().and_then(read_hold) {
-                    let record = self.log().join(word_name(word));
-                    if word != self.word && live_now(&*self.disk, &self.me, self.dials, &record)? {
-                        continue;
-                    }
-                }
+            if self.live_holder(&folder, &names)?.is_some() {
+                continue;
             }
             out.push((s.name, s.table));
         }
         out.sort_by(|a, b| a.0.cmp(&b.0));
         Ok(out)
+    }
+
+    /// The address of the server start that holds the highest hold among
+    /// `folder`'s `names` and looks live now, if another's.
+    ///
+    /// # Errors
+    /// The disk's error.
+    pub fn live_holder(&self, folder: &Path, names: &[String]) -> io::Result<Option<String>> {
+        let Some(&top) = holds(names).last() else { return Ok(None) };
+        let line = found(self.disk.read_small(&folder.join(format!("hold-{top}"))))?;
+        match line.as_deref().and_then(read_hold) {
+            Some((w, None)) if w != self.word => {
+                live_now(&*self.disk, &self.me, self.dials, &self.log().join(word_name(w)))
+            }
+            _ => Ok(None),
+        }
     }
 
     /// Writes the table's id `t` into each group's `start` (DISK 2.9).

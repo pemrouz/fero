@@ -214,12 +214,6 @@ impl Life {
         self.files.clone()
     }
 
-    /// A look at the record for another thread ([`Lease::look`]).
-    #[must_use]
-    pub fn look(&self) -> Look {
-        self.files.look.clone()
-    }
-
     /// Rolls the file `old` of this start to its first `keep` bytes: a new
     /// file `new` with them, flushed, the folder flushed, then `old`
     /// removed (`.18`). A reader of `old` keeps reading it whole.
@@ -374,13 +368,19 @@ impl Files {
         self.disk.remove_file(&self.folder.join(name))
     }
 
+    /// Whether this start's record is gone or another's ([`Look::lost`]).
+    #[must_use]
+    pub fn lost(&self) -> bool {
+        self.look.lost()
+    }
+
     /// Condemns the root after a failed write or flush (`journal.12`, SHELL
     /// 2.14): `<word>-condemned` made, flushed and the folder flushed, if
     /// it can be. Gives the stop's sentence, `why` first. A start whose
     /// record is gone or another's makes no mark.
     #[must_use]
     pub fn condemn(&self, why: &str) -> String {
-        if !self.look.lost() {
+        if !self.lost() {
             if let Ok(h) = self.create(&self.name("condemned")) {
                 let _ = self.disk.sync_all(&h);
                 let _ = self.sync();

@@ -85,7 +85,7 @@ fn before(m: &mut Machine, dials: JDials) -> (Opened, Journal, Rows) {
             o.takes.mark(&name, &mut t.holds, Table::Kept(id)).unwrap();
         }
     }
-    let j = Journal::start(o.files(), o.look(), Start { next: o.next, ..Start::default() }, dials).unwrap();
+    let j = Journal::start(o.files(), Start { next: o.next, ..Start::default() }, dials).unwrap();
     let r = Rows::from(o.next);
     (o, j, r)
 }
@@ -95,7 +95,7 @@ fn before(m: &mut Machine, dials: JDials) -> (Opened, Journal, Rows) {
 /// asks for it.
 fn this(m: &mut Machine, dials: JDials) -> (Opened, Journal, JournalReader, Arc<Tables>) {
     let (_d, o) = m.life().unwrap();
-    let j = Journal::start(o.files(), o.look(), Start { next: o.next, ..Start::default() }, dials).unwrap();
+    let j = Journal::start(o.files(), Start { next: o.next, ..Start::default() }, dials).unwrap();
     let tables = Tables::new(o.takes.clone(), j.feed(), &tables());
     (o, j, JournalReader::new(Arc::clone(&tables), dials.piece), tables)
 }
@@ -423,7 +423,7 @@ fn rows_that_asked_no_flush_get_their_mark() {
     run.heard(TO_PEER, &append(2, 2, 0));
     let last = run.handed.last().unwrap().chain;
     assert!(run.mark < last, "the commit's hard state asked a flush");
-    run.journal.send(Buffer { thread: 0, rows: Vec::new(), flush: true, room: 0 }).unwrap();
+    run.journal.send(Buffer { thread: 0, rows: Vec::new(), flush: true, ..Buffer::default() }).unwrap();
     assert!(mark(&run.journal, last).is_ok());
 }
 
@@ -706,7 +706,7 @@ fn a_resource_s_two_restores_read_the_table_once() {
         let t = k % 3;
         let part = own[t].entries([D0, GC, D1][t], 1 + k % 2, 60);
         came.extend(part.iter().map(|r| (u64::try_from(t).unwrap() + 1, r.clone())));
-        j.send(Buffer { thread: u64::try_from(t).unwrap() + 1, rows: part, flush: true, room: 0 }).unwrap();
+        j.send(Buffer { thread: u64::try_from(t).unwrap() + 1, rows: part, flush: true, ..Buffer::default() }).unwrap();
     }
     let mut stream = 0;
     let end = Instant::now() + Duration::from_secs(3);
@@ -715,7 +715,7 @@ fn a_resource_s_two_restores_read_the_table_once() {
         match j.said() {
             Some(Said::Mark(mk)) => stream = stream.max(mk.chain),
             Some(Said::Stop(s)) => panic!("the journal stopped: {s:?}"),
-            Some(Said::Free(_)) => {}
+            Some(Said::Free(_) | Said::Lost(..)) => {}
             None => thread::sleep(Duration::from_millis(1)),
         }
     }
@@ -799,7 +799,7 @@ impl Shared {
                     self.marks.insert(m.thread, m);
                 }
                 Some(::io::journal::Said::Stop(s)) => panic!("the journal stopped: {s:?}"),
-                Some(::io::journal::Said::Free(_)) => {}
+                Some(::io::journal::Said::Free(_) | ::io::journal::Said::Lost(..)) => {}
                 None => thread::sleep(Duration::from_millis(1)),
             }
         }
@@ -878,7 +878,7 @@ impl GRun {
             let Some(last) = rows.last().map(|r| r.chain) else { return };
             let flush = self.out.flush;
             self.handed.extend(rows.iter().cloned());
-            s.journal.send(Buffer { thread: self.thread, rows, flush, room: 0 }).unwrap();
+            s.journal.send(Buffer { thread: self.thread, rows, flush, ..Buffer::default() }).unwrap();
             if !flush {
                 return;
             }
@@ -899,7 +899,7 @@ impl GRun {
     /// The stream's mark once this thread's own mark reaches `own`.
     fn marked(&mut self, s: &mut Shared, own: u64) -> u64 {
         if self.mark < own {
-            s.journal.send(Buffer { thread: self.thread, rows: Vec::new(), flush: true, room: 0 }).unwrap();
+            s.journal.send(Buffer { thread: self.thread, rows: Vec::new(), flush: true, ..Buffer::default() }).unwrap();
             s.wait(self.thread, own);
             self.mark = s.marks[&self.thread].own;
             self.node.step(NodeIn::Durable { chain: self.mark }, &mut self.tape, &mut self.out);

@@ -36,7 +36,7 @@ pub const JOURNAL_ROWS: &[(&str, super::Row)] = &[
     ("full_disk_shows_only_at_a_spare", full_disk_shows_only_at_a_spare),
     ("segment_is_named_only_at_full_size", segment_is_named_only_at_full_size),
     ("a_clean_stop_leaves_no_spare", a_clean_stop_leaves_no_spare),
-    ("a_mark_needs_the_record", a_mark_needs_the_record),
+    ("a_mark_needs_the_segment_s_name", a_mark_needs_the_segment_s_name),
     (
         "an_empty_buffer_asking_a_flush_flushes_what_came_before",
         an_empty_buffer_asking_a_flush_flushes_what_came_before,
@@ -263,7 +263,7 @@ fn own_marks(j: &Journal, want: &[(u64, u64)]) -> Result<Vec<::io::journal::Mark
         match j.said() {
             Some(::io::journal::Said::Mark(m)) => marks.push(m),
             Some(::io::journal::Said::Stop(s)) => return Err(format!("the journal stopped ({marks:?}): {s:?}")),
-            Some(::io::journal::Said::Free(_)) => {}
+            Some(::io::journal::Said::Free(_) | ::io::journal::Said::Lost(..)) => {}
             None => thread::sleep(Duration::from_millis(1)),
         }
     }
@@ -283,7 +283,7 @@ fn two_threads_rows_take_chain_numbers_as_they_come() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, _o, j, _) = first(&mut m)?;
     let (mut t1, mut t2) = (Rows::from(1), Rows::from(1));
-    let to = |t: u64, rows: &[Row]| Buffer { thread: t, rows: rows.to_vec(), flush: true, room: 0 };
+    let to = |t: u64, rows: &[Row]| Buffer { thread: t, rows: rows.to_vec(), flush: true, ..Buffer::default() };
     let send = |b: Buffer| j.send(b).map_err(|_| "the journal thread is gone".to_string());
     let a0 = t1.entries(GA, 2, 100);
     send(to(1, &a0))?;
@@ -331,7 +331,7 @@ fn two_threads_marks_cover_only_what_was_flushed() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, _o, j, _) = first(&mut m)?;
     let (mut t1, mut t2) = (Rows::from(1), Rows::from(1));
-    let to = |t: u64, rows: &[Row]| Buffer { thread: t, rows: rows.to_vec(), flush: true, room: 0 };
+    let to = |t: u64, rows: &[Row]| Buffer { thread: t, rows: rows.to_vec(), flush: true, ..Buffer::default() };
     let send = |b: Buffer| j.send(b).map_err(|_| "the journal thread is gone".to_string());
     // Rows of 3,000 bytes: the round's cap of 4 KiB takes one a round.
     let a0 = t1.entries(GA, 2, 3000);
@@ -354,7 +354,7 @@ fn two_threads_marks_cover_only_what_was_flushed() -> Result<(), String> {
         match j.said() {
             Some(Said::Mark(mk)) => marks.push(mk),
             Some(Said::Stop(_)) => break,
-            Some(Said::Free(_)) => {}
+            Some(Said::Free(_) | Said::Lost(..)) => {}
             None => thread::sleep(Duration::from_millis(1)),
         }
     }
@@ -596,20 +596,20 @@ fn a_clean_stop_leaves_no_spare() -> Result<(), String> {
     reads_as(&o2, &all)
 }
 
-/// The look (`dir-lease.8`, SHELL 2.3 step 4): once this start's record
-/// is no longer the file it wrote, a flush posts no mark, and the journal
-/// stops `dir-held`.
-fn a_mark_needs_the_record() -> Result<(), String> {
+/// The look (`dir-lease.8`, DISK 2.5): once the segment being written has
+/// lost its name, to a file with the same bytes here, a flush posts no
+/// mark, and the journal stops `dir-held`.
+fn a_mark_needs_the_segment_s_name() -> Result<(), String> {
     let mut m = Machine::new();
     let (_d, _o, j, mut r) = first(&mut m)?;
     write_all(&j, &r.entries(GA, 2, 100), 2)?;
-    let other = m.log().join("other");
-    fs::write(&other, "fero-lock 1 pid=9 start=9 boot=b ns=n host=h epoch=0 made=1 address=a:1\n").unwrap();
-    fs::rename(&other, m.log().join(format!("{:016x}", m.words[0]))).unwrap();
+    let (seg, other) = (m.log().join(format!("{:016x}-1", m.words[0])), m.log().join("other"));
+    fs::copy(&seg, &other).map_err(|e| format!("{}: {e}", seg.display()))?;
+    fs::rename(&other, &seg).unwrap();
     let rows = r.entries(GA, 2, 100);
     send(&j, rows.clone(), true)?;
     let (marks, stop) = until(&j, rows.last().unwrap().chain);
-    check!(marks.is_empty(), "a mark after the record changed: {marks:?}");
+    check!(marks.is_empty(), "a mark after the segment's name changed: {marks:?}");
     check!(matches!(&stop, Some(Stop::Held(h)) if h.name == "dir-held"), "the stop: {stop:?}");
     Ok(())
 }
@@ -1156,7 +1156,7 @@ fn landed(j: &Journal, d: &FaultDisk, folder: &std::path::Path, chain: u64, mark
             match j.said() {
                 Some(::io::journal::Said::Mark(m)) => marks.push(chain_of(&m)),
                 Some(::io::journal::Said::Stop(_)) => return false,
-                Some(::io::journal::Said::Free(_)) => {}
+                Some(::io::journal::Said::Free(_) | ::io::journal::Said::Lost(..)) => {}
                 None => break,
             }
         }
@@ -1185,7 +1185,6 @@ fn landed(j: &Journal, d: &FaultDisk, folder: &std::path::Path, chain: u64, mark
 fn sweep_life(m: &mut Machine, at: Option<At>) -> Result<Sent, String> {
     let (d, o) = m.life()?;
     let b = booted(&o)?;
-    let look = o.look();
     let start = d.calls();
     if let Some(a) = at {
         d.tear(a.tear);
@@ -1195,7 +1194,7 @@ fn sweep_life(m: &mut Machine, at: Option<At>) -> Result<Sent, String> {
             d.cut_at_call(start + a.call, a.keep);
         }
     }
-    let j = Journal::start(o.files(), look, b.start.clone(), SMALL).map_err(|e| format!("the journal: {e}"))?;
+    let j = Journal::start(o.files(), b.start.clone(), SMALL).map_err(|e| format!("the journal: {e}"))?;
     let mut r = Rows::from(b.start.next);
     let (mut rows, mut marks) = (Vec::new(), Vec::new());
     let folder = m.log();
@@ -1208,7 +1207,7 @@ fn sweep_life(m: &mut Machine, at: Option<At>) -> Result<Sent, String> {
         let flush = k % 3 != 1;
         let last = buffer.last().map_or(0, |r| r.chain);
         rows.extend(buffer.iter().cloned());
-        if j.send(::io::journal::Buffer { thread: 0, rows: buffer, flush, room: 0 }).is_err() {
+        if j.send(::io::journal::Buffer { thread: 0, rows: buffer, flush, ..Default::default() }).is_err() {
             break;
         }
         let ok = if flush {

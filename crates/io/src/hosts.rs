@@ -21,7 +21,6 @@ use wire::link::Role;
 
 use crate::dir::Files;
 use crate::disk::found;
-use crate::lease::Look;
 use crate::names::Cluster;
 use crate::root::word_of;
 use crate::segment::full;
@@ -34,7 +33,6 @@ const HEAD: &str = "fero-hosts 1";
 #[derive(Debug)]
 pub struct Kept {
     files: Files,
-    look: Look,
     names: Vec<[u8; 16]>,
     me: usize,
     held: Mutex<Held>,
@@ -53,7 +51,7 @@ impl Kept {
     ///
     /// # Errors
     /// `config` with the disk's words, for a file that cannot be read.
-    pub fn open(cluster: &Cluster, files: Files, look: Look) -> Result<Kept, Refused> {
+    pub fn open(cluster: &Cluster, files: Files) -> Result<Kept, Refused> {
         let names: Vec<[u8; 16]> = cluster.members.iter().map(|m| m.name).collect();
         let mut disks = vec![None; names.len()];
         let d = files.disk();
@@ -78,7 +76,7 @@ impl Kept {
                 }
             }
         }
-        Ok(Kept { files, look, names, me: cluster.me, held: Mutex::new(Held { disks, next: 0 }) })
+        Ok(Kept { files, names, me: cluster.me, held: Mutex::new(Held { disks, next: 0 }) })
     }
 
     /// Each host's disk id, where one is kept (`NodeOpts.disks`).
@@ -112,7 +110,7 @@ impl Kept {
         let why = |e: &io::Error| format!("the hosts file {name} could not be kept: {e}");
         // Once the record is gone, a make or flush that fails is put down
         // to it (`dir-lease.8`), not the disk.
-        let bad = |e: io::Error| match self.look.lost() {
+        let bad = |e: io::Error| match self.files.lost() {
             true => self.files.taken(&format!("the hosts file {name} is not kept")),
             false => Refused::dir_condemned(self.files.condemn(&why(&e))),
         };
@@ -123,7 +121,7 @@ impl Kept {
         disk.sync_all(&h).and_then(|()| self.files.sync()).map_err(bad)?;
         // A start whose record went still makes its own names, so a look
         // comes before the `HELLO` is stepped (`dir-lease.8`).
-        match self.look.lost() {
+        match self.files.lost() {
             true => Err(self.files.taken(&format!("the hosts file {name} is not kept"))),
             false => Ok(()),
         }

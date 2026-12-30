@@ -264,7 +264,7 @@ pub fn read_to(b: &Booted) -> u64 {
 
 /// The journal of this life, from where its takes left it.
 pub fn journal(o: &Opened, start: Start) -> Result<Journal, String> {
-    Journal::start(o.files(), o.look(), start, JD).map_err(|e| format!("the journal: {e}"))
+    Journal::start(o.files(), start, JD).map_err(|e| format!("the journal: {e}"))
 }
 
 /// Every row the takes read, in chain order.
@@ -302,7 +302,7 @@ pub fn until_up(j: &Journal, chain: u64, up: impl Fn() -> bool) -> (Vec<u64>, Op
                 }
             }
             Some(Said::Stop(s)) => return (marks, Some(s)),
-            Some(Said::Free(_)) => {}
+            Some(Said::Free(_) | Said::Lost(..)) => {}
             None => {
                 if !down && !up() {
                     down = true;
@@ -334,7 +334,7 @@ pub fn stopped(j: &Journal) -> Result<(Vec<u64>, Stop), String> {
 
 /// Hands the journal one buffer.
 pub fn send(j: &Journal, rows: Vec<Row>, flush: bool) -> Result<(), String> {
-    j.send(Buffer { thread: 0, rows, flush, room: 0 }).map_err(|_| "the journal thread is gone".to_string())
+    j.send(Buffer { thread: 0, rows, flush, ..Buffer::default() }).map_err(|_| "the journal thread is gone".to_string())
 }
 
 /// A batch of `len` bytes (55 at least) of group `g`: SHAPES 5.3's head

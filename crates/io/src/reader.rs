@@ -20,6 +20,9 @@
 //! of its range, each entry's last row, cuts applied. The reader runs on a
 //! thread of its own ([`ReaderThread`]), so a read holds up neither the
 //! kernel thread nor a flush.
+//!
+//! An ask of a table lost (DISK 2.6) is answered with nothing: its copy is
+//! closed, and the thread that asked was told so first.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
@@ -70,6 +73,16 @@ pub struct BackRead {
     pub chains: Vec<u64>,
 }
 
+/// What the reader has of the groups an ask names.
+enum Got {
+    /// Their table's take runs.
+    Taking,
+    /// Their table is lost.
+    Lost,
+    /// Each one's rows.
+    Rows(Vec<Vec<Row>>),
+}
+
 /// The journal reader of one server start.
 #[derive(Debug)]
 pub struct JournalReader {
@@ -87,23 +100,27 @@ impl JournalReader {
 
     /// The rows of resource `id`'s `groups` up to chain `mark`, each
     /// group's in the order read (when `fresh`, those its take read and no
-    /// restore took yet); its take is started, and `None` while it runs.
-    fn rows(&self, id: [u8; 16], groups: &[u16], mark: u64, fresh: bool) -> Result<Option<Vec<Vec<Row>>>, Refused> {
+    /// restore took yet); its take is started.
+    fn rows(&self, id: [u8; 16], groups: &[u16], mark: u64, fresh: bool) -> Result<Got, Refused> {
         let Some(name) = self.tables.name_of(id) else {
             let id: String = id.iter().map(|b| format!("{b:02x}")).collect();
             return Err(Refused::journal_unreadable(format!("no table this server start opened has the id {id}")));
         };
         self.tables.want(&name).map_err(|e| Refused::dir_condemned(format!("the take of the table {name}: {e}")))?;
         let held = self.tables.with(&name, |t| match t {
-            Table::Taking(_) => Ok(None),
-            Table::Failed(r) => Err(r.clone()),
-            Table::Held(holds, rows) => {
+            Table::Taking(_) => Err(Ok(Got::Taking)),
+            Table::Lost => Err(Ok(Got::Lost)),
+            Table::Failed(r) => Err(Err(r.clone())),
+            Table::Held(holds, rows, _) => {
                 let starts: Vec<Start> = holds.iter().map(|h| h.start.clone()).collect();
                 let got = groups.iter().map(|&g| (g, if fresh { rows[usize::from(g.min(1))].take() } else { None }));
-                Ok(Some((starts, got.collect::<Vec<_>>())))
+                Ok((starts, got.collect::<Vec<_>>()))
             }
         });
-        let Some((starts, got)) = held.unwrap_or(Ok(None))? else { return Ok(None) };
+        let (starts, got) = match held.unwrap_or(Err(Ok(Got::Taking))) {
+            Ok(held) => held,
+            Err(got) => return got,
+        };
         let missing: Vec<u16> = got.iter().filter(|(_, r)| r.is_none()).map(|(g, _)| *g).collect();
         let mut read = if missing.is_empty() {
             [Vec::new(), Vec::new()]
@@ -116,14 +133,15 @@ impl JournalReader {
         };
         let out =
             got.into_iter().map(|(g, rows)| rows.unwrap_or_else(|| std::mem::take(&mut read[usize::from(g.min(1))])));
-        Ok(Some(out.collect()))
+        Ok(Got::Rows(out.collect()))
     }
 
     /// Answers restores of one resource asked together, given each one's
     /// durable mark: its rows, both groups' under `one` and its group's
     /// under `group`, numbered from 1, in kind 6's pieces; `None` while
-    /// its take runs. One pass reads them all, to the highest mark: no line
-    /// of a group is written before its restore.
+    /// its take runs, one piece of no row for a table lost. One pass reads
+    /// them all, to the highest mark: no line of a group is written before
+    /// its restore.
     ///
     /// # Errors
     /// What stops the server: the take's refusal, or a read that failed.
@@ -131,8 +149,12 @@ impl JournalReader {
         let Some((first, _)) = asks.first() else { return Ok(Some(Vec::new())) };
         let groups: Vec<u16> = asks.iter().flat_map(|(r, _)| r.group.map_or(vec![0, 1], |g| vec![g])).collect();
         let mark = asks.iter().map(|(_, m)| *m).max().unwrap_or(0);
-        let Some(rows) = self.rows(first.resource, &groups, mark, true)? else { return Ok(None) };
-        let mut rows = rows.into_iter();
+        let mut rows = match self.rows(first.resource, &groups, mark, true)? {
+            Got::Taking => return Ok(None),
+            Got::Lost => Vec::new(),
+            Got::Rows(rows) => rows,
+        }
+        .into_iter();
         let mut out = Vec::new();
         for (r, _) in asks {
             let mut mine: Vec<Row> = Vec::new();
@@ -161,15 +183,20 @@ impl JournalReader {
     /// entries from `b.first` to `b.last` as its rows hold them (each
     /// index's last row, cuts applied), the top part of them, whole
     /// entries that end at `b.last`, at most [`BACK_MOST`] bytes of
-    /// batches and at least one entry. `Ok(None)` while its take runs;
-    /// `Some(None)` when an index it reaches, down from the last, is not
-    /// in its rows.
+    /// batches and at least one entry, or none for a table lost. `Ok(None)`
+    /// while its take runs; `Some(None)` when an index it reaches, down from
+    /// the last, is not in its rows.
     ///
     /// # Errors
     /// What stops the server: the take's refusal, or a read that failed.
     pub fn back(&self, b: &Back, mark: u64) -> Result<Option<Option<BackRead>>, Refused> {
-        let Some(rows) = self.rows(b.group.resource, &[b.group.group], mark, false)? else { return Ok(None) };
-        let rows = rows.into_iter().flatten();
+        let rows = match self.rows(b.group.resource, &[b.group.group], mark, false)? {
+            Got::Taking => return Ok(None),
+            Got::Lost => {
+                return Ok(Some(Some(BackRead { first: b.first, entries: Vec::new(), chains: Vec::new() })));
+            }
+            Got::Rows(rows) => rows.into_iter().flatten(),
+        };
         if b.first == 0 || b.first > b.last {
             return Ok(Some(None));
         }

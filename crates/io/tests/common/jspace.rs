@@ -67,6 +67,7 @@ fn said(j: &Journal, chain: u64, free: usize) -> Vec<Said> {
                     Said::Mark(m) => chain != 0 && m.chain >= chain,
                     Said::Free(_) => chain == 0 && out.len() + 1 == free,
                     Said::Stop(_) => true,
+                    Said::Lost(..) => false,
                 };
                 out.push(s);
                 if done {
@@ -132,9 +133,8 @@ fn a_thread_that_writes_alone_is_posted_again() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, o) = m.life()?;
     let b = booted(&o)?;
-    let look = o.look();
     let dials = Dials { segment: 4 << 20, ..JD };
-    let mut j = Journal::start(o.files(), look, b.start.clone(), dials).map_err(|e| format!("the journal: {e}"))?;
+    let mut j = Journal::start(o.files(), b.start.clone(), dials).map_err(|e| format!("the journal: {e}"))?;
     made(&m, &["spare-2", "reserve"])?;
     d.room(1 << 20);
     let _front = j.port(1 << 20).ok_or("no port")?;
@@ -155,6 +155,7 @@ fn a_thread_that_writes_alone_is_posted_again() -> Result<(), String> {
                 }
                 Some(Said::Stop(s)) => return Err(format!("the journal stopped: {s:?}")),
                 Some(Said::Mark(m)) => marked |= m.chain >= chain,
+                Some(Said::Lost(..)) => {}
                 None => thread::sleep(Duration::from_millis(1)),
             }
         }
@@ -169,7 +170,8 @@ fn a_thread_that_writes_alone_is_posted_again() -> Result<(), String> {
         let b = rows.entries(GA, 16, 4000);
         let bytes: u64 = b.iter().map(Row::bytes).sum();
         let chain = b[b.len() - 1].chain;
-        port.try_send(Buffer { thread: 1, rows: b, flush: true, room: 0 }).map_err(|_| "the journal is gone")?;
+        port.try_send(Buffer { thread: 1, rows: b, flush: true, ..Buffer::default() })
+            .map_err(|_| "the journal is gone")?;
         check!(port.flush().map_err(|_| "the journal is gone")?, "the queue is full");
         space.spent(bytes);
         wrote += bytes;
@@ -195,7 +197,7 @@ fn frees(said: &::io::port::PortIn<Said>, wait: Duration) -> Result<Vec<Free>, S
         match said.try_recv().map_err(|_| "the queue is gone")? {
             Some(Said::Free(f)) => out.push(f),
             Some(Said::Stop(s)) => return Err(format!("the journal stopped: {s:?}")),
-            Some(Said::Mark(_)) => {}
+            Some(Said::Mark(_) | Said::Lost(..)) => {}
             None => thread::sleep(Duration::from_millis(1)),
         }
     }
@@ -217,8 +219,7 @@ fn a_thread_s_snapshot_room_is_posted_to_every_thread() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, o) = m.life()?;
     let b = booted(&o)?;
-    let look = o.look();
-    let mut j = Journal::start(o.files(), look, b.start.clone(), JD).map_err(|e| format!("the journal: {e}"))?;
+    let mut j = Journal::start(o.files(), b.start.clone(), JD).map_err(|e| format!("the journal: {e}"))?;
     // The spare and the reserve made: from here no file grows.
     made(&m, &["spare-2", "reserve"])?;
     d.room(ROOM);
@@ -246,8 +247,7 @@ fn a_join_posts_every_thread_the_new_count() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, o) = m.life()?;
     let b = booted(&o)?;
-    let look = o.look();
-    let mut j = Journal::start(o.files(), look, b.start.clone(), JD).map_err(|e| format!("the journal: {e}"))?;
+    let mut j = Journal::start(o.files(), b.start.clone(), JD).map_err(|e| format!("the journal: {e}"))?;
     // The spare and the reserve made: from here no file grows.
     made(&m, &["spare-2", "reserve"])?;
     d.room(ROOM);

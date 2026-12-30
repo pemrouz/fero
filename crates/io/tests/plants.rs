@@ -24,10 +24,18 @@ const PLANTS: &[(&str, &str)] = &[
     ("dir-lease.7", "a_long_step_on_the_kernel_thread_keeps_the_lease"),
     ("dir-lease.8", "lease_thread_stops_on_a_foreign_record"),
     ("dir-lease.8", "lease_thread_stops_when_the_record_is_gone"),
-    ("dir-lease.8", "a_mark_needs_the_record"),
+    ("dir-lease.8", "a_mark_needs_the_segment_s_name"),
+    ("dir-lease.8", "a_hung_holder_that_wakes_answers_nothing_more"),
+    // The three ways `models/disk-form/search/look.py` and `wipe.py` break:
+    // the file kept open looked at first, the hold above it never, and the
+    // log's name never.
+    ("dir-lease.8/order", "each_order_of_the_look_and_the_deletes_gives_way"),
+    ("dir-lease.8/above", "each_order_of_the_look_and_the_deletes_gives_way"),
+    ("dir-lease.8/log", "a_mark_needs_the_segment_s_name"),
     ("dir-lease.13", "a_hold_made_above_before_the_second_list_wins_and_the_take_waits"),
     ("dir-lease.14", "only_own_word_names_are_made"),
     ("dir-lease.16", "a_start_outlives_a_power_cut_after_the_take"),
+    ("dir-lease.16/place", "a_table_lost_and_taken_again_by_one_server_reads_no_old_line"),
     ("dir-lease.17", "a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table"),
     ("dir-lease.18", "roll_leaves_a_reader_whole"),
     ("dir-lease.18", "roll_survives_a_power_cut"),
@@ -123,6 +131,7 @@ fn every_row_is_green_and_each_marker_bites() {
             common::drows::DIR_ROWS,
             common::idrows::ID_ROWS,
             common::trows::TAKE_ROWS,
+            common::hrows::LOOK_ROWS,
         ],
         ..Plants::NONE
     };

@@ -97,7 +97,7 @@ fn script(seed: u64) -> Vec<(Buffer, u64)> {
             continue;
         }
         let flush = d.below(4) != 0;
-        out.push((Buffer { thread: 0, rows, flush, room: 0 }, d.below(400)));
+        out.push((Buffer { thread: 0, rows, flush, ..Buffer::default() }, d.below(400)));
     }
     out
 }
@@ -115,14 +115,14 @@ fn child() {
     let life = dir::open(Arc::new(RealDisk), Path::new(&at), &opts(), stop_process()).unwrap();
     let o = Opened::new(life, Arc::new(RealDisk), Path::new(&at).to_path_buf(), 1);
     let b = boot_of(&o).unwrap();
-    let j = Journal::start(o.files(), o.look(), b.start, D).unwrap();
+    let j = Journal::start(o.files(), b.start, D).unwrap();
     let mut out = std::io::stdout();
     let said = |j: &Journal, out: &mut std::io::Stdout| {
         while let Some(s) = j.said() {
             match s {
                 Said::Mark(m) => writeln!(out, "mark {}", chain_of(&m)).unwrap(),
                 Said::Stop(s) => panic!("the journal stopped: {s:?}"),
-                Said::Free(_) => {}
+                Said::Free(_) | Said::Lost(..) => {}
             }
             out.flush().unwrap();
         }
@@ -134,7 +134,7 @@ fn child() {
         said(&j, &mut out);
         thread::sleep(Duration::from_micros(pause));
     }
-    j.send(Buffer { thread: 0, rows: Vec::new(), flush: true, room: 0 }).unwrap();
+    j.send(Buffer { thread: 0, rows: Vec::new(), flush: true, ..Buffer::default() }).unwrap();
     for m in mark(&j, last).unwrap() {
         writeln!(out, "mark {m}").unwrap();
     }
@@ -212,9 +212,9 @@ fn a_killed_life_loses_no_marked_row_and_the_next_follows_on() {
 
         // A second life's rows follow on, let go at its clean stop.
         let next = b.start.next;
-        let j = Journal::start(o.files(), o.look(), b.start, D).unwrap();
+        let j = Journal::start(o.files(), b.start, D).unwrap();
         let second = Rows::from(next).entries(GC, 20, 500);
-        j.send(Buffer { thread: 0, rows: second.clone(), flush: true, room: 0 }).unwrap();
+        j.send(Buffer { thread: 0, rows: second.clone(), flush: true, ..Buffer::default() }).unwrap();
         mark(&j, next + 19).unwrap();
         drop(j);
         assert!(o.release_to(next + 19).unwrap());
