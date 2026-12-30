@@ -1345,7 +1345,12 @@ impl FullWorld {
     /// world's write of its rows (`raft`, `after-lapse`).
     fn watch_copies(&mut self, server: u32, thread: u32, o: &NodeOut) {
         let mut views = self.views(server, Some(thread));
-        views.retain(|v| !self.root.stale(server, v.0 .0));
+        // What a copy whose folder went does and writes counts for nothing.
+        let stale = |id| self.root.stale(server, id);
+        views.retain(|v| !stale(v.0 .0));
+        let left = o.rows.iter().any(|r| stale(r.group.resource));
+        let left = left.then(|| o.rows.iter().filter(|r| !stale(r.group.resource)).cloned().collect::<Vec<_>>());
+        let rows = left.as_deref().unwrap_or(&o.rows);
         let done = self.servers[ix(server)].threads[ix(thread)].node.take_done();
         let (store, journals) = (&self.store[ix(server)], &self.journals);
         let entry = |(id, group): ([u8; 16], u16), index: u64| {
@@ -1362,7 +1367,7 @@ impl FullWorld {
             let held = number.and_then(|n| s.holder(n, group)?.group(n, group));
             held.map_or(0, |(g, _)| g.applied())
         };
-        for (key, index, term) in self.monitor.copies(server, &views, &entry, &o.rows, &done, &real) {
+        for (key, index, term) in self.monitor.copies(server, &views, &entry, rows, &done, &real) {
             self.root_applied(server, key, index, term);
             if self.applied.insert((key, index), term).is_none() {
                 self.durable(key, index, term);
