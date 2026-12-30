@@ -488,6 +488,34 @@ test('C2 get({ when }): the test at ready, then at each commit that changes the 
   assert.deepEqual(s.printed, [])
 })
 
+test('C2 get({ when }) over a link behind what this client has seen: an older value never passes; a plain get\'s answer is tested in its place, and the link\'s next commits as ever (positions.2; spec/READS.md pick 8)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const link = f.data[K].connect()
+  await link.ready
+  // The link's server falls behind: a fresh read gives what the link has not been sent.
+  s.auto.deltas = false
+  const missed = s.put({ [K]: { n: 2 } })
+  assert.deepEqual(await f.data[K].get({ fresh: true }), { n: 2 })
+  assert.deepEqual(link.value, { n: 1 }, 'the link is behind it')
+  const seen: number[] = []
+  const wait = (n: number): Promise<unknown> => f.data[K].n.get({ when: (v: unknown) => { seen.push(v as number); return v === n } })
+  const reads = s.subs.filter((x: ServerSub) => x.sub.selector === ONE_READ).length
+  const [old, now, next] = [wait(1), wait(2), wait(3)]
+  await settle()
+  assert.deepEqual(seen, [2, 2, 2], 'never tested on the older value')
+  assert.equal(await now, 2)
+  assert.equal(s.subs.filter((x: ServerSub) => x.sub.selector === ONE_READ).length, reads + 3, 'a trip each')
+  // The link catches up, and a commit past it.
+  s.deltaOf(subOf(s, PARTITION, K), [missed])
+  s.auto.deltas = true
+  s.put({ [K]: { n: 3 } })
+  assert.equal(await next, 3)
+  s.put({ [K]: { n: 1 } })
+  assert.equal(await old, 1, 'the value come back')
+  assert.deepEqual(s.faults, [])
+})
+
 test('C2 get({ when }) ends: a test that throws rejects with its throw; a timeout or a signal rejects aborted; a close rejects closed; a name into an array bad-path; each lets go (get.4; spec/READS.md picks 8, 23)', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1, items: [1, 2] } })

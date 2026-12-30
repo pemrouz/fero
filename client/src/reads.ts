@@ -32,7 +32,7 @@ import { type Store, freeze, store as newStore } from './data.ts'
 import { Places, Positions, atOrPast, cursorText, past, slotsOf } from './positions.ts'
 import { type Entry, type Folder, type Put, type Taken, Unfoldable, adds, checkKey, commit, deliver, fold, foldIn, perRun, pictureWrite, runWrite, storedAt, storedText, timeOf, versionNo } from './fold.ts'
 import { type Callback, type LinkArgs, type LinkSource, LiveLink, says } from './connect.ts'
-import { type Ends, type GetOpts, NAMED, answersHere, endsOf, everyRow, keepsRow, leafAt, namedStep, notHeld, valueHere, withVersion } from './get.ts'
+import { type Ends, type GetOpts, NAMED, PLAIN, answersHere, endsOf, everyRow, keepsRow, leafAt, namedStep, notHeld, valueHere, withVersion } from './get.ts'
 import { type FeroError, fromWire, refused } from './error.ts'
 import { LinkFault } from './link.ts'
 import { type Net } from './net.ts'
@@ -576,11 +576,8 @@ export class Reads {
     }
     const key = rows[0] as string
     const slot = slotOfText(key)
-    // The store answers where a holder's picture is in and its place is at the floor this
-    // process holds for the slot (M-mono); a fresh read never (`get.3`).
-    const h = this.holding(key, slot)
-    const floor = this.positions.at(slot)
-    const held = !opts.fresh && h !== null && h.at !== null && (floor === undefined || atOrPast(h.at, floor))
+    // The store answers where it holds the row at the floor; a fresh read never (`get.3`).
+    const held = !opts.fresh && this.#holds(key, slot)
     if (answersHere(held)) {
       // The row and its version from the version column, read in the same turn (5.5 pick 2).
       const v = version ? withVersion(store.row(key), path, storedText(store, key)) : valueHere(store, key, path)
@@ -601,6 +598,13 @@ export class Reads {
     })
   }
 
+  /** Whether a holder's picture of `key`'s row is in, its place at the floor this process holds for the slot (M-mono). */
+  #holds(key: string, slot = slotOfText(key)): boolean {
+    const at = this.holding(key, slot)?.at ?? null
+    const floor = this.positions.at(slot)
+    return at !== null && (floor === undefined || atOrPast(at, floor))
+  }
+
   /** A wait's ends, on this client's clock (get.ts). */
   #ends<T>(opts: GetOpts, key: readonly Step[], when: boolean, drop: () => void, ok: (v: T) => void, err: (e: unknown) => void): Ends<T> {
     return endsOf(this.name, (ms, fire) => this.#net.after(ms, fire), opts, key, when, drop, ok, err)
@@ -609,9 +613,11 @@ export class Reads {
   /**
    * `get({ when: test })` (`get.4`; spec/READS.md pick 8): a link on the lens, so it shares its
    * selection's `SUB`, whose callback calls the test where the state rule gives the lens a change
-   * (pick 11), as a callback's call is made. The first truthy answer resolves with that value (the
-   * root's rows, once) and lets go; a throw rejects with it; an end of the link not its own, a
-   * close's, rejects `closed`, or with the link's reason (a name into an array, `lens.6`).
+   * (pick 11), as a callback's call is made; where the link is behind the floor, on a plain
+   * `get()`'s answer in its place, so an older value never passes (`positions.2`). The first truthy
+   * answer resolves with that value (the root's rows, once) and lets go; a throw rejects with it;
+   * an end of the link not its own, a close's, rejects `closed`, or with the link's reason (a name
+   * into an array, `lens.6`).
    */
   #when(rows: readonly string[], path: readonly Step[], test: (v: unknown) => unknown, opts: GetOpts): Promise<unknown> {
     return new Promise<unknown>((ok, err) => {
@@ -627,8 +633,9 @@ export class Reads {
       }
       // A read, so never of rows kept (`share.3`): they go, for a fresh picture.
       this.#kept.take(rows[0] ?? null)
-      // Once it is done its link has ended, so no call comes.
-      h = this.connect(rows, path, (v) => {
+      // A plain `get()`'s answer may come once it is done; the link's calls do not, since it has ended.
+      const look = (v: unknown): void => {
+        if (done) return
         let pass: unknown
         try {
           pass = test(v)
@@ -636,6 +643,10 @@ export class Reads {
           return fin(() => { ends.err(e) })
         }
         if (pass) fin(() => { ends.ok(rows.length === 0 ? everyRow(this.#store) : v) })
+      }
+      h = this.connect(rows, path, (v) => {
+        if (rows.length === 0 ? this.#rootRead() === 'answer' : this.#holds(rows[0] as string)) look(v)
+        else this.get(rows, path, PLAIN).then(look, (e: unknown) => { fin(() => { ends.err(e) }) })
       })
       h.closedPromise().then(
         () => { fin(() => { ends.err(refused('closed', this.name, { key: [...rows, ...path].map(String), detail: 'close() while get({ when }) waited' })) }) },
