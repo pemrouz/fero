@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { FROM, type Issued } from '../src/write.ts'
 import { NOT_NOW_MS } from '../src/route.ts'
 import { versionText } from '../src/codec/version.ts'
-import { fails, keyIn, lastWrite, opened, Script, settle, settled, throwsCode, type Any } from './script.ts'
+import { fails, keyIn, lastWrite, opened, Script, settle, settled, type Any } from './script.ts'
 
 // ---- The lens ----
 
@@ -67,24 +67,6 @@ test('a step named as Object.prototype names a key is a method call, never a lat
     const g = s.last()
     assert.deepEqual([g.ask.kind, g.ask.call?.method], ['call', m], m)
   }
-})
-
-test('an operator called on the root is refused no-such-method with no trip; on a row it is a method call (2.11)', async () => {
-  const s = new Script()
-  const f = await opened(s)
-  s.drive = false
-  const ops = ['eq', 'in', 'gt', 'gte', 'lt', 'lte', 'between', 'az', 'za', 'by', 'group', 'distinct', 'length',
-    'sum', 'avg', 'min', 'max', 'median', 'filter', 'map', 'limit', 'reverse', 'byFn', 'lookup']
-  assert.equal(ops.length, 24)
-  const asks = s.got.length
-  for (const op of ops) throwsCode(() => (f.data as Any)[op]('x'), 'no-such-method', /not built yet/)
-  s.pump()
-  assert.equal(s.got.length, asks, 'no ask was sent')
-  s.drive = true
-  const k = keyIn(0)
-  void (f.data as Any)[k].filter(1)
-  await settle()
-  assert.deepEqual([s.last().ask.kind, s.last().ask.call?.method], ['call', 'filter'])
 })
 
 // ---- One record, encoded once ----

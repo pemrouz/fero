@@ -1,13 +1,16 @@
 // Selections against the scripted server (client DESIGN 2.8, 2.9; C-select in 5.3): what a
 // `connect` sends (CL3), when it is ready, the handover between a whole and a partition, a later
 // connect after a stop, and how a selection ends. Each test goes red on the mistake it names.
+// Last, C8 (spec/READS.md pick 18): an operator left of `connect()` on the root.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { AGAIN_MS } from '../src/net.ts'
 import { BAD_CURSOR, END_CODE, MOVED, RETRY } from '../src/codec/code.ts'
 import { FeroError } from '../src/error.ts'
+import { type LensHost, lens } from '../src/lens.ts'
+import { offHits, switchAllOn, switchOff } from '../src/rule.ts'
 import { ONE_READ, PARTITION, STATE, WHOLE } from '../src/codec/flow.ts'
-import { EPOCH_MS, groupOfSlot, opened, rejection, settle, settled, type Any } from './script.ts'
+import { EPOCH_MS, groupOfSlot, opened, rejection, settle, settled, throwsCode, type Any } from './script.ts'
 import { K, J, M, X, slot, NONE, start, go, whole, subOf, seqIn, keeper, change, deltaOn, placeOf, plain } from './reading.ts'
 
 const isCode = (e: unknown, code: string): boolean => e instanceof FeroError && e.code === code
@@ -814,4 +817,96 @@ test('waits(): a get() with no answer holds, and lets go once it is answered; a 
     h.disconnect()
     assert.equal(s.client.waits(), false, 'the link ended: it lets go')
   }
+})
+
+// ---- Left of connect() (C8; `line.1`, `.2`, spec/READS.md pick 18) ----
+
+/** The operators, API 3.9's list; the four that run right of `connect()` alone come last. */
+const OPS = ['eq', 'in', 'gt', 'gte', 'lt', 'lte', 'between', 'az', 'za', 'by', 'group', 'distinct', 'length',
+  'sum', 'avg', 'min', 'max', 'median', 'filter', 'map'] as const
+const RIGHT = ['limit', 'reverse', 'byFn', 'lookup'] as const
+
+/** What `fn()` throws, which must be a FeroError. */
+const thrown = (fn: () => unknown): FeroError => {
+  try { fn() } catch (e) { assert.ok(e instanceof FeroError, String(e)); return e }
+  assert.fail('it did not throw')
+}
+
+/** A host of a process where every row is held, as a server's handler is: nothing may be asked of it. */
+const everyRow = (): LensHost => {
+  const no = (): never => assert.fail('nothing is asked')
+  return { name: 'orders', every: true, write: no, touch: no, call: no, get: no, connect: no, changes: no }
+}
+
+test('C8 left of connect() only plain data: limit, reverse, byFn and lookup, and a function as an argument, are unencodable at the call; nothing is sent (line.1)', async () => {
+  const { s, f } = await start()
+  const asks = [s.got.length, s.subs.length]
+  for (const op of RIGHT) {
+    const e = thrown(() => f.data[op]('n', 10))
+    assert.equal(e.code, 'unencodable', op)
+    assert.match(e.message, new RegExp(`${op}\\(\\) left of connect\\(\\)`), op)
+    assert.match(e.hint, /right of connect\(\)/, op)
+  }
+  const fn = (r: Any): boolean => r.n > 1
+  for (const op of OPS) {
+    for (const args of [[fn], ['n', fn], [{ n: 1 }, 1, fn]]) {
+      const e = thrown(() => f.data[op](...args))
+      assert.equal(e.code, 'unencodable', `${op} ${args.length}`)
+      assert.match(e.message, new RegExp(`${op}\\(\\) given a function`), op)
+      assert.match(e.hint, /plain data/, op)
+    }
+  }
+  for (const where of [f, everyRow()]) {
+    const root: Any = where === f ? f.data : lens(where as LensHost, [])
+    throwsCode(() => root.filter(fn), 'unencodable')
+    throwsCode(() => root.limit(10), 'unencodable')
+  }
+  s.pump()
+  assert.deepEqual([s.got.length, s.subs.length], asks, 'nothing was sent')
+})
+
+test('C8 an operator over every row on a client that holds no rows on purpose is not-held, naming a served view and f.data.connect(); a lens as its argument is no function (line.2)', async () => {
+  const { s, f } = await start()
+  const asks = [s.got.length, s.subs.length]
+  for (const op of OPS) {
+    for (const args of [[], ['n'], ['n', 1], [{ n: 1 }], [f.data[K].n]]) {
+      const e = thrown(() => f.data[op](...args))
+      assert.equal(e.code, 'not-held', `${op} ${args.length}`)
+      assert.match(e.message, new RegExp(`${op}\\(\\) over every row`), op)
+      assert.match(e.hint, /served view/, op)
+      assert.match(e.hint, /f\.data\.connect\(\)/, op)
+    }
+  }
+  // A whole held by a link is no hold on purpose: still not-held.
+  const h = f.data.connect()
+  await h.ready
+  throwsCode(() => f.data.sum('n'), 'not-held')
+  s.pump()
+  assert.deepEqual([s.got.length, s.subs.length - 2], asks, 'nothing was sent but the link\'s SUBs')
+  // On a row, at depth 1, an operator's name is a method call.
+  void f.data[K].filter(1)
+  await settle()
+  assert.deepEqual([s.last().ask.kind, s.last().ask.call?.method], ['call', 'filter'])
+})
+
+test('C8 where every row is held, as in a server\'s handler, an operator with plain data is no-such-method, not built yet (line.2)', () => {
+  const root: Any = lens(everyRow(), [])
+  for (const op of OPS) {
+    const e = thrown(() => root[op]('n', 1))
+    assert.equal(e.code, 'no-such-method', op)
+    assert.match(e.hint, /not built yet/, op)
+  }
+})
+
+test('C8 line.1 and line.2 bite switched off', async () => {
+  const { f } = await start()
+  try {
+    switchOff('line.1')
+    throwsCode(() => f.data.filter((r: Any) => r.n > 1), 'not-held')
+    throwsCode(() => f.data.limit(10), 'not-held')
+    assert.ok(offHits() > 0)
+    switchOff('line.2')
+    throwsCode(() => f.data.sum('n'), 'no-such-method')
+    assert.ok(offHits() > 0)
+  } finally { switchAllOn() }
 })

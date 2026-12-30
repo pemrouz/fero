@@ -504,9 +504,11 @@ An option or a form that is not built is refused at issue by name, never dropped
 | `bad-arg` | `get`'s `fresh` (`get.3`'s other half); an `if` that is not one of 2.23's; a write's `while`, `once`, `timeout`; `lease` on a touch; any call option; `received`, `replicated`; `op.push`, `op.now`, `op.max` or `op.min` of text; a merge in a batch; a ttl on `set(fn)`; a `from` that is not a running deriver's; any other argument of `connect` (`connect.6`) |
 | `field-ttl` | a ttl or a `while` on a field; a ttl on a merge |
 | `bad-path` | a second loop over a link, or a loop over a link made with a callback; a write on the root; a call of the root lens itself; a key of one step where rows have two |
-| `no-such-method` | with no trip: `past`, `scan`; `batch` on a lens (the hint names `f.batch`); on the root lens alone, the operators' names (`filter`, `map`, `group`, `sum` and the rest) |
+| `no-such-method` | with no trip: `past`, `scan`; `batch` on a lens (the hint names `f.batch`); on the root lens where every row is held, a server's handler's, an operator of plain data (`filter`, `map`, `group`, `sum` and the rest) |
 
-A write's refusal rejects its handle. These have no handle to reject, so they throw at the call: `connect`'s, `at()`'s, a call of the root lens itself and the `no-such-method` ones.
+A write's refusal rejects its handle. These have no handle to reject, so they throw at the call: `connect`'s, `at()`'s, a call of the root lens itself, the `no-such-method` ones and an operator's below.
+
+**Left of `connect()`** (`lens.ts`'s `leftOf`; spec/READS.md pick 18). On the root lens `limit`, `reverse`, `byFn` and `lookup`, which run right of `connect()` alone, and an operator given a function as an argument (a lens is none), are `unencodable` (`line.1`): code cannot travel. Any other operator is `not-held` where the lens's host does not hold every row on purpose, as a client does not until `hold: 'all'` (`line.2`), whatever its links hold; its hint names a served view and `f.data.connect()`. Where every row is held it is `no-such-method`. The words are SURFACE 7.3 item 48's lean; the types' half of `line.1` has no typed lens to live in yet.
 
 An operator's name below the root is a method call. A write of a field by a name below bytes cannot be refused here, since the client does not see the row: the kernel answers `bad-shape` (`shape-rule.3`), which the client reads as final, as `conflict` is (V5-50).
 

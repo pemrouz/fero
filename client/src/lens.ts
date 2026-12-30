@@ -14,8 +14,8 @@
 // refusal at issue throws there and then. `String(lens)` and a template give the lens's path, its
 // resource's name first, dot-joined (API 3.4), and send nothing. A hint a user reads names no build
 // step or slice: what is not built yet says so.
-import { rule } from './rule.ts'
-import { refused } from './error.ts'
+import { on, rule } from './rule.ts'
+import { type FeroError, refused } from './error.ts'
 
 /** The seven probe names (`lens.3`). */
 const PROBES = new Set(['then', 'toJSON', 'constructor', '$$typeof', 'asymmetricMatch', 'nodeType', 'subscribe'])
@@ -35,14 +35,32 @@ const LATER: ReadonlyMap<string, string> = new Map([
 
 /**
  * The operators (API 3.9's list, the `OpName` of its types): fero's own names on the root lens,
- * where no method may take them (API's `Taken`). Not built yet, so a call of one on the root is
- * refused `no-such-method` with no trip (2.11). On a row, at depth 1, they are free names, so
- * there a call of one is a method call.
+ * where no method may take them (API's `Taken`). On a row, at depth 1, they are free names, so
+ * there a call of one is a method call. On the root, left of `connect()` (spec/READS.md pick 18),
+ * a function as an argument, and the four of `RIGHT`, are `unencodable` (`line.1`); then, where
+ * the host does not hold every row, `not-held` (`line.2`); else `no-such-method`, not built yet.
+ * Each with no trip (2.11).
  */
 const OPS: ReadonlySet<string> = new Set([
   'eq', 'in', 'gt', 'gte', 'lt', 'lte', 'between', 'az', 'za', 'by', 'group', 'distinct', 'length',
   'sum', 'avg', 'min', 'max', 'median', 'filter', 'map', 'limit', 'reverse', 'byFn', 'lookup',
 ])
+
+/** The operators that run right of `connect()` alone, each with what stands left of it instead. */
+const RIGHT: ReadonlyMap<string, string> = new Map([
+  ['limit', '; left of it, za(field, n) keeps n'], ['reverse', '; left of it, za(field) for az(field)'],
+  ['byFn', '; left of it, sort by a field: az(field)'], ['lookup', ''],
+])
+
+/** The refusal of the operator `op` on the root, given `args` (pick 18). */
+const leftOf = (host: LensHost, op: string, args: readonly unknown[]): FeroError => {
+  const right = RIGHT.get(op)
+  // Off, plain data is not asked for: a function goes on to line.2.
+  if (right !== undefined && rule('line.1', on, false)) return refused('unencodable', host.name, { detail: `${op}() left of connect()`, hint: `Run ${op}() right of connect(), over a link's value${right}.` })
+  if (args.some(isFn) && rule('line.1', on, false)) return refused('unencodable', host.name, { detail: `${op}() given a function`, hint: `Left of connect() stands plain data alone, since code cannot travel: give ${op}() values, or run your function over a link's value, right of connect().` })
+  if (!host.every && rule('line.2', on, false)) return refused('not-held', host.name, { detail: `${op}() over every row`, hint: `This process holds no rows to run ${op}() over: name a served view in the resource's methods, or hold them with f.data.connect() and run ${op}() over its value, right of connect().` })
+  return refused('no-such-method', host.name, { detail: `the operator ${op}()`, hint: 'Read the rows with get() or connect(): operators are not built yet.' })
+}
 
 /** The one key a lens answers that is not a step: it says the value is a lens, and keeps nothing. */
 const IS_LENS = Symbol('fero.lens')
@@ -79,6 +97,8 @@ export const optionsOf = (o: Record<string | symbol, unknown>, names: readonly s
 /** What a lens asks of its resource. */
 export interface LensHost {
   readonly name: string
+  /** Whether this process holds every row on purpose, as a server does (`line.2`). */
+  readonly every: boolean
   /** A write: `set` or `remove` at `steps`. An assignment gets no handle, and throws a refusal at issue. */
   write(steps: readonly unknown[], verb: 'set' | 'remove', value: unknown, opts: unknown, assign: boolean): unknown
   /** `touch(opts)` at `steps` (spec/SURFACE.md 5.13 pick 7): a row's new end, its value kept. */
@@ -163,7 +183,7 @@ export const lens = (host: LensHost, path: readonly string[]): unknown => {
           if (verb === 'batch') throw refused('no-such-method', host.name, { key: steps, detail: 'batch() on a lens', hint: 'Call batch() on the resource\'s handle: f.batch([{ key: [k], value }]).' })
           const later = LATER.get(verb)
           if (later !== undefined) throw refused('no-such-method', host.name, { key: steps, detail: `${verb}()`, hint: later })
-          if (steps.length === 0 && OPS.has(verb)) throw refused('no-such-method', host.name, { detail: `the operator ${verb}()`, hint: 'Read the rows with get() or connect(): operators are not built yet.' })
+          if (steps.length === 0 && OPS.has(verb)) throw leftOf(host, verb, args)
           return host.call(steps, verb, args[0], args[1])
         }
       }

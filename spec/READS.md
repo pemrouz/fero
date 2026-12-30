@@ -17,6 +17,7 @@ Step A7 of the full API (slice 4), on a page of its own because [SURFACE.md](SUR
 - `closed` and `ready` (`connect.7`, `.8`, `.10`; pick 10, 7.3 item 47 as its lean): a stop ends its links with its code, or `ended`, and the selection with its last;
 - the loop over `connect()` (`connect.4`; pick 9), the link's own callback in `connect.ts`: one commit kept as it came, more merged a row when the turn is made, a microtask after the call that it waits for;
 - ended reads (`link-ends.7`; pick 13): `h.value` after the end, and a read through the root's view taken before, throw `ended`; the view, `View` in `reads.ts`, is the link's own;
+- left of `connect()` (`line.1`, `.2`; pick 18), `lens.ts`'s `leftOf`, at run time: a host that holds every row, a server's handler's, is `LensHost.every`;
 - the linger (`share.2`'s first half; pick 16), in `reads.ts`: a selection's `END` by the client's ticks, a link inside it with no trip, `close()` and a stop at once; and the keys' reader (pick 15), the names, defaults and ranges 7.3 item 46's lean in `opening.ts`, `server/config.ts` reading the layers on Node.
 
 **What each rule needs.** Each id was looked for in the code; where it has no site, nothing of it is built.
@@ -34,7 +35,7 @@ Step A7 of the full API (slice 4), on a page of its own because [SURFACE.md](SUR
 | `link-ends.6` | the line in development | nothing | A7a, once 7.3 item 45 is answered; the browser's, A12 |
 | `link-ends.7` | `ended` for a read after the link's end | on a row, a field and the root, through `h.value` and the root's view | a partition's view where keys have two steps, with 7.3 item 22: a room's link gives its room frozen today, no view |
 | `share.2`, `.3` | the linger; a hold as a size | the linger (`share.2`): at its end the rows go | A7a, the size at step 12 |
-| `line.1`, `.2` | only plain data left of `connect()`; `not-held` for an operator over rows not held | every root operator `no-such-method` | A7a; served views, slice 5 |
+| `line.1`, `.2` | only plain data left of `connect()`; `not-held` for an operator over rows not held | both at run time, the not-held at every client until step 10's `hold: 'all'`; `line.1`'s types have no typed lens yet | served views, slice 5 |
 | `open.3`, `.4` | `hold: 'all'`; `connect.wait` | `connect.wait` read and checked; nothing waits on it | A7a, at step 10 |
 | `open.5` | `config-differs` for a resource key unlike the stored one | nothing | slice 2's settings record |
 | `selection.6` | a read over every row waits while a group is down; health names it | nothing | A7a the wait; health, A10 (`f.cluster`) |

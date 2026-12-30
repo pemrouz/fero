@@ -166,6 +166,8 @@ const handleOf = (c: Client, res: Resource): Opened => {
   const touch = (steps: readonly unknown[], opts: unknown): Handle<Ack> => asHandle(name, c.touch(holder, steps, opts))
   const host: LensHost = {
     name,
+    // A client holds every row only by an open's hold: 'all', which is not built yet (line.2).
+    every: false,
     write: (steps, verb, value, opts, assign) => {
       // A room's verbs, on a lens of one step of a resource held at depth 2 (room.ts). Any other
       // way to write a whole room, an assignment or `delete` among them, is `bad-path` at its key.
