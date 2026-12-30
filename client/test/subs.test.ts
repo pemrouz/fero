@@ -922,35 +922,6 @@ test('C6 a partition that read a whole\'s rows leaves its row with the whole\'s 
   assert.deepEqual([plain(i.value), seqIn(subOf(s, PARTITION, K).sub.cursor, slot(K))], [{ n: 3 }, 3])
 })
 
-test('C6 a whole that ends with a partition ahead of it, or ended ahead of it, is not kept: its rows are not those of its place (share.3)', async () => {
-  for (const ended of [false, true]) {
-    const { s, f } = await start('1MB')
-    s.put({ [K]: { n: 1 } })
-    s.put({ [K]: { n: 2 } })
-    const p = f.data[K].connect()
-    await p.ready
-    s.auto.subs = false
-    const h = f.data.connect()
-    await settle()
-    s.answer(whole(s, 1))
-    const w = whole(s, 0)
-    // The whole's picture is behind the partition, whose next record comes before the whole is ready.
-    s.snap(w.link, { sub: w.sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 1 }), rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: { n: 1 } }] })
-    s.put({ [K]: { n: 3 } })
-    w.live = true
-    s.deltaOf(w, [s.book().batches[1]!])
-    await go(s)
-    await h.ready
-    assert.deepEqual([plain(p.value), plain(h.value)], [{ n: 3 }, { [K]: { n: 3 } }])
-    if (ended) p.disconnect()
-    h.disconnect()
-    await settle()
-    f.data.connect()
-    await settle()
-    assert.deepEqual([whole(s, 0).sub.cursor, whole(s, 1).sub.cursor], [[], []], `ended ${ended}: a fresh picture`)
-  }
-})
-
 test('C6 close() and a stop keep nothing; with several opens the largest size of those open counts, and falls at its close (share.3)', async () => {
   /** Whether a new link on `k` finds its row kept. */
   const kept = async (s: Script, f: Any, k: string): Promise<boolean> => {

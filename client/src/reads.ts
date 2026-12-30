@@ -13,10 +13,11 @@
 // removed, rows whose version differs are put, and its slots take its place (`subscribe.10` to
 // `.13`, `.37`). A `DELTA`'s record at or below its slot's cursor is dropped (`selection.3`); on a
 // whole link the next is taken and past it is a gap (`subscribe.14`); each taken record is folded
-// once and its slot's cursor moves to it (`subscribe.15`, `.16`). When the whole's picture of a
-// group comes while a partition of it has its own `SUB`, the two hand over so no row goes back;
-// when the whole ends, a partition it covered subscribes again from the whole's place for its
-// slot, or, not ready yet, for a fresh picture (`selection.5`).
+// once and its slot's cursor moves to it (`subscribe.15`, `.16`). As the whole's picture of a
+// group comes, each partition of it with a `SUB` of its own hands over, and one ahead of the
+// picture leaves its row, so no row goes back; when the whole ends, a partition it covered
+// subscribes again from its row's place, the whole's for its slot or where it was ahead, or, not
+// ready yet, for a fresh picture (`selection.5`).
 import { on, rule } from './rule.ts'
 import { Refused } from './codec/num.ts'
 import { type Message, DELTA, END, SNAP } from './codec/frame.ts'
@@ -87,8 +88,8 @@ interface Whole extends Base {
   /** The groups whose picture is in. */
   readonly has: Set<number>
   /**
-   * The rows it holds newer than its place: the place of each partition that ended ahead of it. Its
-   * records up to there were applied by the partition, so none may put the row back (`positions.2`).
+   * The rows that were ahead of its place as their partitions handed over, each with its own place:
+   * the partition applied the records up to there, so none may put the row back (`positions.2`).
    */
   readonly left: Map<string, { readonly slot: number, readonly at: Parts }>
 }
@@ -249,7 +250,7 @@ export class Reads {
       const ahead = new Set<string>()
       for (const g of w.subs.keys()) {
         w.has.add(g)
-        for (const k of this.#ahead(g, (slot) => w.places.get(slot))) ahead.add(k)
+        for (const k of this.#joined(w, g, (slot) => w.places.get(slot))) ahead.add(k)
       }
       this.#putBack(kept.rows.filter((r) => !ahead.has(r.key)))
       w.ready = true
@@ -314,8 +315,7 @@ export class Reads {
       const copy = sel.places.copy()
       return () => cursorText(res.id, res.incarnation, slotsOf(copy))
     }
-    // A partition's place: its own, or while it reads the whole's rows, the whole's for its slot.
-    const at = sel.sub !== null ? sel.places.get(sel.slot) : this.#whole?.places.get(sel.slot) ?? null
+    const at = this.#placeOf(sel)
     const slots: SlotAt[] = at === null ? [] : [{ slot: sel.slot, at }]
     return () => cursorText(res.id, res.incarnation, slots)
   }
@@ -326,6 +326,14 @@ export class Reads {
   #covers(g: number): boolean {
     const w = this.#whole
     return w !== null && !w.done && w.has.has(g)
+  }
+
+  /** A partition's place: its own, or while it reads the whole's rows, the whole's for its slot, or where its row is ahead of that. */
+  #placeOf(p: Part, w = this.#whole): Parts | null {
+    if (p.sub !== null || w === null) return p.places.get(p.slot)
+    const at = w.places.get(p.slot)
+    const left = w.left.get(p.key)?.at
+    return left !== undefined && (at === null || past(left, at)) ? left : at
   }
 
   /**
@@ -341,7 +349,7 @@ export class Reads {
     // whole's rows.
     const p = this.#parts.get(key)
     const mine = p !== undefined && p.slot === slot && !p.done && (lingering || p.holds > 0)
-    if (mine && p.sub !== null) return { at: p.ready ? p.places.get(slot) : null }
+    if (mine && (p.sub !== null || p.ready)) return { at: p.ready ? this.#placeOf(p) : null }
     const w = this.#whole
     const g = this.res.routes?.groupOf(slot)
     if (w === null || w.done || g === undefined || (w.holds === 0 && !mine && !lingering)) return null
@@ -376,7 +384,7 @@ export class Reads {
    */
   #coverReady(p: Part): void {
     if (p.ready || p.done || p.sub !== null) return
-    const at = this.#whole?.places.get(p.slot) ?? null
+    const at = this.#placeOf(p)
     const floor = p.need.get(p.slot) ?? this.positions.at(p.slot)
     if (floor === undefined || (at !== null && atOrPast(at, floor))) {
       p.need.clear()
@@ -412,7 +420,7 @@ export class Reads {
   #uncover(w: Whole): void {
     for (const p of this.#parts.values()) {
       if (p.done || p.sub !== null) continue
-      const at = w.places.get(p.slot)
+      const at = this.#placeOf(p, w)
       // Off, it is left with no SUB.
       rule('selection.5', () => {
         p.need.clear()
@@ -470,11 +478,7 @@ export class Reads {
       if (this.#whole === sel) this.#whole = null
       this.#uncover(sel)
     } else {
-      if (sel.sub !== null) {
-        this.#subs.close(sel.sub, 'ended', true)
-        const at = sel.places.get(sel.slot)
-        if (at !== null && this.#whole?.has.has(sel.group) === true) this.#whole.left.set(sel.key, { slot: sel.slot, at })
-      }
+      if (sel.sub !== null) this.#subs.close(sel.sub, 'ended', true)
       if (this.#parts.get(sel.key) === sel) this.#parts.delete(sel.key)
     }
     this.#prune(sel)
@@ -490,15 +494,13 @@ export class Reads {
   /**
    * Keeps an ending selection's rows with their place, for the next link on it (`share.3`; client
    * DESIGN 2.8): not one that is not ready or that a stop ended, whose place is not its rows', nor
-   * a whole some partition is or ended ahead of, nor one of no row. One past `most` alone pushes
-   * none out. Its bytes are `data`'s a row, a whole's over the store, which holds its rows alone.
+   * one of no row. One past `most` alone pushes none out. Its bytes are `data`'s a row, a whole's over the store, which holds its rows alone.
    */
   #keep(sel: Whole | Part, most: number): void {
     const whole = sel.kind === 'whole'
     const subs = whole ? [...sel.subs.values()] : sel.sub === null ? [] : [sel.sub]
     if (!sel.ready || subs.some((s) => s.over)) return
-    if (whole && (sel.left.size > 0 || [...this.#parts.values()].some((p) => p.sub !== null))) return
-    const at = whole ? sel.places : (sel.sub === null ? this.#whole : sel)?.places.get(sel.slot) ?? null
+    const at = whole ? sel.places : this.#placeOf(sel)
     const key = whole ? null : sel.key
     const keys = key === null ? this.#store.keys() : this.#store.row(key) === undefined ? [] : [key]
     const bytes = this.#store.bytes(key) * keys.length
@@ -772,8 +774,7 @@ export class Reads {
       return
     }
     const store = this.#store
-    // The handover: a partition with its own SUB that is ahead keeps its row.
-    const ahead = sel.kind === 'whole' ? this.#ahead(s.group, (slot) => named?.get(slot)) : NONE
+    const ahead = sel.kind === 'whole' ? this.#joined(sel, s.group, (slot) => named?.get(slot) ?? null) : NONE
     const removes: string[] = []
     // Held rows of its slots that the picture lacks are removed (`subscribe.11`). Off, none is.
     if (rule('subscribe.11', () => true, false)) {
@@ -975,8 +976,6 @@ export class Reads {
       this.#subs.again(s, null, true)
       return
     }
-    // A partition with its own SUB hands over once the whole has reached it.
-    this.#handOverReached(s.group, (slot) => sel.places.get(slot))
     // A whole that waits for the floor, and the partitions that read it, may be ready now.
     if (!sel.ready) {
       for (const [slot, floor] of sel.need) {
@@ -988,48 +987,28 @@ export class Reads {
     this.#coverAll(s.group)
   }
 
-  /** Hands over each partition of group `g` with its own `SUB` that the whole has reached, `at` its place per slot. */
-  #handOverReached(g: number, at: (slot: number) => Parts | null | undefined): void {
+  /**
+   * The whole's rows of group `g` are in, `at` their place per slot: each partition with a `SUB` of
+   * its own hands over ("The handover"). Gives the keys of the rows ahead of `at`, which stay.
+   */
+  #joined(w: Whole, g: number, at: (slot: number) => Parts | null): ReadonlySet<string> {
     for (const p of this.#parts.values()) {
       if (p.done || p.sub === null || p.group !== g) continue
       const mine = p.places.get(p.slot)
-      const theirs = at(p.slot) ?? null
-      if (mine === null || (theirs !== null && atOrPast(theirs, mine))) this.#handOver(p)
+      if (mine !== null) w.left.set(p.key, { slot: p.slot, at: mine })
+      this.#handOver(p)
     }
-    for (const [key, x] of this.#whole?.left ?? []) {
-      const theirs = at(x.slot) ?? null
-      if (theirs !== null && atOrPast(theirs, x.at)) this.#whole?.left.delete(key)
-    }
+    for (const [key, x] of w.left) if (atOrPast(at(x.slot) ?? ZERO, x.at)) w.left.delete(key)
+    return new Set([...w.left].filter(([, x]) => this.#groupOf(x.slot) === g).map(([key]) => key))
   }
 
-  /** Hands over as above, then gives the keys of group `g`'s partitions that keep their own `SUB`, or ended so: those ahead of the whole. */
-  #ahead(g: number, at: (slot: number) => Parts | null | undefined): ReadonlySet<string> {
-    this.#handOverReached(g, at)
-    const keys = new Set<string>()
-    for (const p of this.#parts.values()) if (!p.done && p.sub !== null && p.group === g) keys.add(p.key)
-    for (const [key, x] of this.#whole?.left ?? []) if (this.res.routes?.groupOf(x.slot) === g) keys.add(key)
-    return keys
-  }
-
-  /**
-   * A whole's records of a partition with its own SUB: one at or below the partition's cursor
-   * was applied by it, and is dropped, as is one of a partition that ended ahead; one past it
-   * means the whole has passed the partition, which hands over first.
-   */
+  /** A whole's records past the rows ahead of it: one at or below such a row's place was applied by its partition. */
   #owned(w: Whole, taken: Taken[]): Taken[] {
-    if (this.#parts.size === 0 && w.left.size === 0) return taken
+    if (w.left.size === 0) return taken
     return taken.filter((t) => {
       const k = t.change.rows[0]
-      if (typeof k !== 'string') return true
-      const p = this.#parts.get(k)
-      if (p === undefined || p.done || p.sub === null) {
-        const left = w.left.get(k)
-        return left === undefined || past(t.version, left.at)
-      }
-      const mine = p.places.get(p.slot)
-      if (mine !== null && !past(t.version, mine)) return false
-      this.#handOver(p)
-      return true
+      const left = typeof k === 'string' ? w.left.get(k) : undefined
+      return left === undefined || past(t.version, left.at)
     })
   }
 

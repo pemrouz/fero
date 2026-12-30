@@ -11,7 +11,7 @@ import { type LensHost, lens } from '../src/lens.ts'
 import { offHits, switchAllOn, switchOff } from '../src/rule.ts'
 import { ONE_READ, PARTITION, STATE, WHOLE } from '../src/codec/flow.ts'
 import { EPOCH_MS, groupOfSlot, opened, rejection, settle, settled, throwsCode, type Any } from './script.ts'
-import { K, J, M, X, slot, NONE, start, go, whole, subOf, seqIn, keeper, change, deltaOn, placeOf, plain } from './reading.ts'
+import { K, J, M, X, slot, NONE, start, go, whole, subOf, seqIn, keeper, change, cursorOf, deltaOn, placeOf, plain } from './reading.ts'
 
 const isCode = (e: unknown, code: string): boolean => e instanceof FeroError && e.code === code
 
@@ -251,35 +251,57 @@ test('a ready whole\'s fresh picture behind this process\'s floor is not taken: 
 
 // ---- The handover (selection.4, .5) ----
 
-test('the handover: a whole\'s picture behind a partition leaves its row; the whole\'s records at or below its cursor are dropped; once the whole reaches it, the partition ends its SUB', async () => {
+test('the handover: a partition ahead of a whole\'s picture sends its END as it comes and leaves its row with its own place; the whole passes over that row\'s records up to there, and is ready once it is there, no row newer than its cursor (selection.4; positions.2)', async () => {
+  for (const ended of [false, true]) {
+    const { s, f } = await start()
+    s.put({ [K]: { n: 1 } })
+    s.put({ [K]: { n: 2 } })
+    s.put({ [K]: { n: 3 } })
+    const p = f.data[K].connect()
+    await p.ready
+    const own = subOf(s, PARTITION, K)
+    s.auto.subs = false
+    const h = f.data.connect()
+    await settle()
+    s.answer(whole(s, 1))
+    const w = whole(s, 0)
+    s.snap(w.link, { sub: w.sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 1 }), rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: { n: 1 } }] })
+    await go(s)
+    assert.equal(own.ended, true, 'its own SUB ends')
+    const at = (h: Any): number | undefined => seqIn(cursorOf(h.cursor).slots, slot(K))
+    assert.deepEqual([plain(p.value), at(p), await settled(h.ready)], [{ n: 3 }, 3, false], 'it keeps its row and its place; the whole waits for it')
+    if (ended) p.disconnect()
+    await settle()
+    // The record after comes before the whole is there. The one between is passed over.
+    s.put({ [K]: { n: 4 } })
+    w.live = true
+    const seen: unknown[] = []
+    h.ready.then(() => { seen.push(plain(h.value), at(h)) })
+    for (const i of [1, 2, 3]) {
+      s.deltaOf(w, [s.book().batches[i]!])
+      await go(s)
+      seen.push(...(ended ? [] : [plain(p.value), at(p)]))
+    }
+    assert.deepEqual(seen, ended ? [{ [K]: { n: 3 } }, 3] : [{ n: 3 }, 3, { [K]: { n: 3 } }, 3, { n: 3 }, 3, { n: 4 }, 4])
+    assert.deepEqual([plain(h.value), at(h)], [{ [K]: { n: 4 } }, 4])
+  }
+})
+
+test('a whole that ends while a partition\'s row is ahead of it gives the partition back with its row, and its SUB goes from the row\'s place, not the whole\'s (selection.5; positions.2)', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
   s.put({ [K]: { n: 2 } })
-  const k = keeper()
-  const p = f.data[K].connect(k.fn)
+  const p = f.data[K].connect()
   await p.ready
-  const ps = subOf(s, PARTITION, K)
   s.auto.subs = false
-  const w = f.data.connect()
+  const h = f.data.connect()
   await settle()
-  s.answer(whole(s, 1))
-  const w0 = whole(s, 0)
-  s.snap(w0.link, { sub: w0.sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 1 }), rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: { n: 1 } }] })
+  const w = whole(s, 0)
+  s.snap(w.link, { sub: w.sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 1 }), rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: { n: 1 } }] })
   await go(s)
-  assert.equal(await settled(w.ready), false, 'behind the partition\'s place, this process\'s floor, in K\'s slot: not ready yet')
-  assert.deepEqual(p.value, { n: 2 }, 'no row goes back')
-  assert.equal(s.ends.length, 0, 'the partition keeps its SUB')
-  w0.live = true
-  s.deltaOf(w0, [s.book().batches[1]!])
-  await go(s)
-  await w.ready
-  assert.deepEqual(w.value[K], { n: 2 })
-  assert.deepEqual(p.value, { n: 2 })
-  assert.deepEqual(s.ends.map((e) => [e.link, e.end.sub]), [[ps.link, ps.sub.sub]], 'the whole reached it: the partition ends its SUB')
-  s.put({ [K]: { n: 3 } })
+  h.disconnect()
   await settle()
-  assert.deepEqual(p.value, { n: 3 }, 'it reads the whole\'s rows')
-  assert.deepEqual(k.got.map((x) => x.v), [{ n: 2 }, { n: 3 }])
+  assert.deepEqual([plain(p.value), seqIn(subOf(s, PARTITION, K).sub.cursor, slot(K))], [{ n: 2 }, 2])
 })
 
 test('the handover at once: a whole\'s picture at or past the partition\'s cursor ends its SUB', async () => {
@@ -294,32 +316,6 @@ test('the handover at once: a whole\'s picture at or past the partition\'s curso
   s.put({ [K]: { n: 2 } })
   await settle()
   assert.deepEqual(p.value, { n: 2 })
-})
-
-test('the handover waits for the whole to reach the partition\'s cursor: a whole DELTA short of it leaves the partition its SUB', async () => {
-  const { s, f } = await start()
-  s.put({ [K]: { n: 1 } })
-  s.put({ [K]: { n: 2 } })
-  const p = f.data[K].connect()
-  await p.ready
-  const ps = subOf(s, PARTITION, K)
-  s.auto.subs = false
-  const w = f.data.connect()
-  await settle()
-  s.answer(whole(s, 1))
-  const w0 = whole(s, 0)
-  s.snap(w0.link, { sub: w0.sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 1 }), rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: { n: 1 } }] })
-  await go(s)
-  w0.live = true
-  s.put({ [J]: { n: 5 } })
-  await settle()
-  assert.equal(s.ends.length, 0, 'the whole is at 1 in K\'s slot, the partition at 2: no handover yet')
-  assert.deepEqual(p.value, { n: 2 })
-  s.deltaOf(w0, [s.book().batches[1]!])
-  await go(s)
-  await w.ready
-  assert.deepEqual(s.ends.map((e) => [e.link, e.end.sub]), [[ps.link, ps.sub.sub]], 'it reached it: the handover')
-  assert.deepEqual(plain(w.value), { [K]: { n: 2 }, [J]: { n: 5 } })
 })
 
 test('a partition the whole hands over to again reads it from the floor it holds then, not the one it held before it left (selection.5)', async () => {
@@ -497,7 +493,7 @@ test('a later connect after a stop is a new selection with SUBs of its own, each
   }
 })
 
-test('a later connect on a partition whose own SUB stopped, while the whole reads its group, sends no SUB: the whole takes it over', async () => {
+test('a partition that handed over hears no late END of the SUB it left, and a later connect on it sends none: it reads the whole\'s rows', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
   s.put({ [K]: { n: 2 } })
@@ -509,15 +505,16 @@ test('a later connect on a partition whose own SUB stopped, while the whole read
   await settle()
   s.answer(whole(s, 1))
   const w0 = whole(s, 0)
-  // The whole's picture is at 1 in K's slot, behind the partition at 2: no handover yet.
+  // The whole's picture is at 1 in K's slot, behind the partition at 2, which hands over; a stop of its SUB is on its way.
   s.snap(w0.link, { sub: w0.sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 1 }), rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: { n: 1 } }] })
   await go(s)
   s.end(ps.link, { sub: ps.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
   await go(s)
-  assert.ok(isCode(await rejection(p.closed), 'bad-cursor'))
+  assert.equal(await settled(p.closed), false)
   const q = f.data[K].connect()
   await settle()
   assert.equal(s.subs.filter((x) => x.sub.selector === PARTITION).length, 1, 'no SUB of its own')
+  assert.deepEqual(q.value, { n: 2 }, 'ready at once, its row at the floor')
   w0.live = true
   s.deltaOf(w0, [s.book().batches[1]!])
   await go(s)
@@ -525,7 +522,8 @@ test('a later connect on a partition whose own SUB stopped, while the whole read
   s.auto.subs = true
   s.put({ [K]: { n: 3 } })
   await settle()
-  assert.deepEqual(q.value, { n: 3 }, 'it follows the whole')
+  assert.deepEqual([p.value, q.value], [{ n: 3 }, { n: 3 }], 'they follow the whole')
+  assert.deepEqual(s.faults, [])
 })
 
 // ---- How a selection ends ----
@@ -709,9 +707,9 @@ test('a partition that ends ahead of the whole leaves its row: the whole\'s call
   await settle()
   s.answer(whole(s, 1))
   const w0 = whole(s, 0)
-  // The whole's picture comes from a copy at 1; the partition is at 2, then goes on to 4.
-  s.snap(w0.link, { sub: w0.sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 1 }), rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: 1 }] })
+  // The partition is at 2, then goes on to 4; the whole's picture comes from a copy at 1.
   deltaOn(s, ps, [[slot(K), 4]], [change(K, 3, 3), change(K, 4, 4)], EPOCH_MS)
+  s.snap(w0.link, { sub: w0.sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 1 }), rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: 1 }] })
   await go(s)
   assert.equal(p.value, 4)
   deltaOn(s, w0, [[slot(K), 2]], [change(K, 2, 2)], EPOCH_MS)

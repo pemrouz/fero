@@ -975,7 +975,6 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 - **40. A client cannot tell a stream** (5.18 pick 5): its `get` and `connect` read no rows where `stream-rows.2` refuses them. It needs the settings record to reach a client (7.3 item 22).
 - **41. Two servers that open one name with other `rows`** fold it differently, until an open is checked against the settings record (`version::open`, HEAL 2.14).
 - **42. The cut's last time** (V5-105 item 1): slice 2's trim has `LogFrom` name the writer time of the last batch it took, so a time's start at the log's first kept entry goes on where nothing after the time was lost (LOG.md pick 6). Until then it ends `expired`.
-- **44. A whole's first commit may show a row newer than its cursor.** While a whole waits for the floor, a partition ahead of it keeps its own `SUB` (client DESIGN 2.8, "The handover") and may go past the place the whole waits for. The whole is then ready with that row from past its cursor, until it gets there; a reader made from that cursor gives those changes again. The fix: the partition hands over as the whole's picture comes, its row left ahead as one that ended is. Found by the reads' model (seed 3947 of a longer run).
 
 Closed, and still cited by number:
 - **1.** The log end is read by a walk (5.6 pick 1).
