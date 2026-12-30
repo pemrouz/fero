@@ -425,11 +425,9 @@ impl JournalReader {
         }
         let (mut kept, mut end) = (BTreeMap::new(), b.last);
         for seg in self.segments(mark)? {
-            if let Some(spans) = self.index.get(&(seg.folder, seg.name.clone())) {
-                match spans.get(&key_of(b.group)) {
-                    Some(&(lo, hi)) if lo <= end && hi >= b.first => {}
-                    _ => continue,
-                }
+            let spans = self.index.get(&(seg.folder, seg.name.clone()));
+            if spans.is_some_and(|s| !s.get(&key_of(b.group)).is_some_and(|&(lo, hi)| lo <= end && hi >= b.first)) {
+                continue;
             }
             for row in self.read_seg(&seg, mark)?.into_iter().filter(|r| r.group == b.group) {
                 match row.body {
@@ -876,8 +874,7 @@ fn top(kept: &BTreeMap<u64, (u64, u64, Vec<u8>)>, b: &Back) -> Option<u64> {
 /// missing, at the last entry before one more would pass [`BACK_MOST`];
 /// `end` while `kept` cannot say.
 fn bottom(kept: &BTreeMap<u64, (u64, u64, Vec<u8>)>, end: u64) -> u64 {
-    let mut bytes = 0;
-    let mut next = None;
+    let (mut bytes, mut next) = (0, None);
     for (&i, e) in kept {
         if next.is_some_and(|n| n != i) {
             return end;
