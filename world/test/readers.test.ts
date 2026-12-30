@@ -1,5 +1,6 @@
 // `log-exact`'s judging of a reader that ends `expired` (spec/LOG.md, "The world"; V5-105): green
-// in each of the four cases the page names, red beside each. One group, one row `a`, a batch a
+// in each of the four cases the page names, red beside each; and of one from `'earliest'` whose
+// value below a row its first `SNAP` held. One group, one row `a`, a batch a
 // record: the row whole at sequence 1, its field `n` alone from 2 to 9, stamped 1010 to 1090; the
 // cut took the first five.
 import test from 'node:test'
@@ -19,13 +20,13 @@ const fold = foldOf(records)
 const CUT: Cutting = { group: 0, index: 5, at: new Map([[SLOT, 5]]), tick: 100, kept: 5 }
 
 /** A reader on row `a` that ended `expired` at tick 200, having read to sequence `read`, with no entry given. */
-const expired = (o: { start: Read['start'], deep?: boolean, read?: number, again?: number, ended?: number }): Read => {
+const expired = (o: { start: Read['start'], deep?: boolean, read?: number, again?: number, ended?: number, opened?: number }): Read => {
   const first = { at: { seq: o.again ?? 9 } }
   const part = { group: 0, now: [{ slot: SLOT, at: { seq: 9 } }], placed: o.read !== undefined, at: { get: () => o.read === undefined ? null : { seq: o.read } }, first }
   return {
-    client: 0, row: 'a', deep: o.deep ?? false, start: o.start, end: { kind: 'none' }, opened: 10, now: new Map([[0, new Map([[SLOT, 9]])]]), got: [], cursor: null,
+    client: 0, row: 'a', deep: o.deep ?? false, start: o.start, end: { kind: 'none' }, opened: o.opened ?? 10, now: new Map([[0, new Map([[SLOT, 9]])]]), got: [], cursor: null,
     state: 'expired', pausedTo: 0, window: 0, reader: { parts: [part] } as unknown as Read['reader'], loop: null, waiting: false,
-    ended: o.ended ?? 200, firsts: new Map([[0, first]]), resent: o.again !== undefined,
+    ended: o.ended ?? 200, firsts: new Map([[0, first]]), resent: o.again !== undefined, placed: o.read ?? null,
   }
 }
 const judge = (r: Read, cut: Cutting = CUT, log = fold): void => logExact([r], log, [cut], () => false)
@@ -64,4 +65,24 @@ test('one that ended before the cut is red, whatever the cut took later', () => 
   red('a place', expired({ start: { kind: 'latest' }, read: 4, ended: 99 }))
   red('a count back', expired({ start: { kind: 'back', n: -8 }, ended: 99 }))
   green('a count back, after it', expired({ start: { kind: 'back', n: -8 } }))
+})
+
+test('one from \'earliest\' opened after the cut is taken as expired by the walk of a SUB sent again alone', () => {
+  const start = { kind: 'earliest' } as const
+  green('sent again from the cut\'s place, below a later now', expired({ start, deep: true, read: 5, again: 9, opened: 150 }))
+  red('not sent again', expired({ start, deep: true, read: 5, opened: 150 }))
+  red('a place read below the cut\'s', expired({ start, read: 4, opened: 150 }))
+})
+
+test('below a row, one from \'earliest\' past a cut folds from its first SNAP\'s row where now was the cut\'s place, else from none', () => {
+  // The row removed at 6, the first record the cut kept: an entry only to a reader that knew a value before it.
+  const removed = foldOf(records.map((r) => r.seq === 6 ? { ...r, path: [], value: undefined } : r))
+  const done = (placed: number, seqs: readonly number[]): Read => ({
+    ...expired({ start: { kind: 'earliest' }, deep: true, opened: 150 }), state: 'done', placed,
+    got: seqs.map((seq) => ({ slot: SLOT, seq, row: 'a', value: seq === 6 ? undefined : seq })),
+  })
+  assert.doesNotThrow(() => judge(done(5, [6, 7, 8]), CUT, removed), 'now at the cut\'s place')
+  assert.doesNotThrow(() => judge(done(9, [7, 8]), CUT, removed), 'a later now')
+  assert.throws(() => judge(done(5, [7, 8]), CUT, removed), /entry 0 is slot/, 'the remove missed')
+  assert.throws(() => judge(done(9, [6, 7, 8]), CUT, removed), /entry 0 is slot/, 'an entry for a value it never knew')
 })
