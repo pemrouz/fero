@@ -29,7 +29,7 @@ import { SLOTS, slotOfStep, slotOfText } from './codec/slot.ts'
 import { type Parts, versionText } from './codec/version.ts'
 import { type Store, freeze, store as newStore } from './data.ts'
 import { Places, Positions, atOrPast, cursorText, past, slotsOf } from './positions.ts'
-import { type Entry, type Folder, type Taken, Unfoldable, adds, checkKey, commit, deliver, fold, foldIn, perRun, pictureWrite, runWrite, storedAt, storedText, timeOf, versionNo } from './fold.ts'
+import { type Entry, type Folder, type Put, type Taken, Unfoldable, adds, checkKey, commit, deliver, fold, foldIn, perRun, pictureWrite, runWrite, storedAt, storedText, timeOf, versionNo } from './fold.ts'
 import { type Callback, type LinkArgs, type LinkSource, LiveLink, says } from './connect.ts'
 import { listen } from './ends.ts'
 import { type GetOpts, NAMED, aborted, answersHere, everyRow, keepsRow, leafAt, namedStep, notHeld, valueHere, withVersion } from './get.ts'
@@ -37,6 +37,7 @@ import { type FeroError, fromWire, refused } from './error.ts'
 import { LinkFault } from './link.ts'
 import { type Net } from './net.ts'
 import { type Resource } from './opens.ts'
+import { type Kept, KeptRows } from './kept.ts'
 import { Picture } from './picture.ts'
 import { depthOf } from './key.ts'
 import { type Sub, type Subs } from './subs.ts'
@@ -174,6 +175,8 @@ export class Reads {
   readonly #onetime = new Map<Read, Sub>()
   /** Root `get()`s that wait for the ready whole to reach this process's floor in every slot. */
   readonly #waiting: { ok: (v: unknown) => void, err: (e: unknown) => void }[] = []
+  /** The rows closed selections left, under a hold as a size (`share.3`). */
+  readonly #kept = new KeptRows()
 
   constructor(net: Net, subs: Subs, res: Resource) {
     this.#net = net
@@ -212,18 +215,21 @@ export class Reads {
 
   // ---- connect (2.9) ----
 
-  /** A link on `rows` (none: the root; one: a row) and `path` below it, ended by `ends`'s signal and until too. */
-  connect(rows: readonly string[], path: readonly Step[], fn: Callback | null, ends?: LinkArgs): LiveLink {
+  /**
+   * A link on `rows` (none: the root; one: a row) and `path` below it, ended by `ends`'s signal and
+   * until too. With `back` false a new selection takes a fresh picture, never rows kept.
+   */
+  connect(rows: readonly string[], path: readonly Step[], fn: Callback | null, ends?: LinkArgs, back = true): LiveLink {
     // Off, each connect makes a selection of its own, with its own SUBs.
     const share = rule('hold.1', () => true, false)
     let sel: Whole | Part
     if (rows.length === 0) {
       const had = this.#whole
-      sel = share && had !== null && !had.done ? had : this.#newWhole()
+      sel = share && had !== null && !had.done ? had : this.#newWhole(back)
     } else {
       const key = rows[0] as string
       const had = this.#parts.get(key)
-      sel = share && had !== undefined && !had.done ? had : this.#newPart(key)
+      sel = share && had !== undefined && !had.done ? had : this.#newPart(key, back)
     }
     sel.holds++
     // Inside its linger it is taken back, with no trip where it is at the floor.
@@ -237,12 +243,32 @@ export class Reads {
     return link
   }
 
-  #newWhole(): Whole {
-    const w: Whole = { kind: 'whole', reads: this, holds: 0, linger: null, ready: false, links: new Set(), commits: 0, done: false, places: new Places(), need: new Map(), subs: new Map(), has: new Set(), left: new Map() }
+  #newWhole(back: boolean): Whole {
+    const kept = this.#keptOf(null, back)
+    const w: Whole = { kind: 'whole', reads: this, holds: 0, linger: null, ready: false, links: new Set(), commits: 0, done: false, places: (kept?.at as Places | undefined) ?? new Places(), need: new Map(), subs: new Map(), has: new Set(), left: new Map() }
     this.#whole = w
     this.#subscribe(w)
+    if (kept !== null) {
+      // The store holds partitions' rows alone now: a ready one's is as new or newer, and stays.
+      this.#putBack(kept.rows.filter((r) => this.#parts.get(r.key)?.ready !== true))
+      w.ready = true
+      this.#retake(w)
+      for (const g of w.subs.keys()) {
+        w.has.add(g)
+        this.#handOverReached(g, (slot) => w.places.get(slot))
+      }
+    }
     return w
   }
+
+  /** What the selection of `key`, the whole's null, left under a hold as a size: used or not, it is kept no more. */
+  #keptOf(key: string | null, back: boolean): Kept | null {
+    const kept = this.#kept.take(key)
+    return back ? kept : null
+  }
+
+  /** Rows kept go back into the store, as one change no link is told: none shows them yet. */
+  #putBack(rows: readonly Put[]): void { foldIn(this.#folder, pictureWrite([], rows)) }
 
   /** A whole's SUBs, one a group: none before the layout is known, which sends them (`open.4`). */
   #subscribe(w: Whole): void {
@@ -251,14 +277,23 @@ export class Reads {
 
   #groupOf(slot: number): number { return this.res.routes?.groupOf(slot) ?? -1 }
 
-  #newPart(key: string): Part {
+  #newPart(key: string, back: boolean): Part {
+    const kept = this.#keptOf(key, back)
     const slot = slotOfText(key)
     const group = this.#groupOf(slot)
     const p: Part = { kind: 'part', reads: this, key, slot, group, holds: 0, linger: null, ready: false, links: new Set(), commits: 0, done: false, places: new Places(), need: new Map(), sub: null }
     this.#parts.set(key, p)
     // Inside a live whole, no SUB of its own (`selection.4`). Off, it sends its own.
     if (rule('selection.4', () => this.#covers(group), false)) this.#coverReady(p)
-    else p.sub = this.#subs.open(p, group)
+    else {
+      p.sub = this.#subs.open(p, group)
+      // Behind the floor the row is dropped, for a fresh picture (`#retake` says why).
+      if (kept !== null && this.#floorPast({ slot, at: kept.at as Parts }) === null) {
+        this.#putBack(kept.rows)
+        p.places.set(slot, kept.at as Parts)
+        p.ready = true
+      }
+    }
     return p
   }
 
@@ -414,8 +449,8 @@ export class Reads {
    */
   #linger(sel: Whole | Part): void {
     const ms = this.res.linger
-    if (ms === 0 || !rule('share.2', on, false)) return this.#endSel(sel)
-    sel.linger = this.#net.after(ms, () => { sel.linger = null; this.#endSel(sel); this.#net.poke() })
+    if (ms === 0 || !rule('share.2', on, false)) return this.#endSel(sel, true)
+    sel.linger = this.#net.after(ms, () => { sel.linger = null; this.#endSel(sel, true); this.#net.poke() })
     this.#told()
   }
 
@@ -430,10 +465,15 @@ export class Reads {
     return true
   }
 
-  /** Ends a selection: `END` on each subscription, the rows no one holds removed, what it covered subscribed again. */
-  #endSel(sel: Whole | Part): void {
+  /**
+   * Ends a selection: `END` on each subscription, the rows no one holds removed, what it covered
+   * subscribed again. With `keeps`, a hold as a size may keep its rows.
+   */
+  #endSel(sel: Whole | Part, keeps = false): void {
     if (sel.done) return
     sel.done = true
+    const most = keeps ? this.#most() : 0
+    if (most > 0) rule('share.3', () => { this.#keep(sel, most) })
     if (sel.kind === 'whole') {
       for (const s of sel.subs.values()) this.#subs.close(s, 'ended', true)
       if (this.#whole === sel) this.#whole = null
@@ -448,6 +488,36 @@ export class Reads {
     }
     this.#prune()
     this.#told()
+  }
+
+  /** The most bytes closed selections may keep: the largest size of the opens not closed, 0 with none. */
+  #most(): number {
+    let most = 0
+    for (const h of this.res.holds) most = Math.max(most, h.size)
+    return most
+  }
+
+  /** What closed selections keep fits the sizes left, as an open closed. */
+  fit(): void { this.#kept.fit(this.#most()) }
+
+  /**
+   * Keeps an ending selection's rows with their place, for the next link on it (`share.3`; client
+   * DESIGN 2.8): not one that is not ready or that a stop ended, whose place is not its rows', nor
+   * a whole some partition is or ended ahead of, nor one of no row. One past `most` alone pushes
+   * none out. Its bytes are `data`'s a row, a whole's over the store, which holds its rows alone.
+   */
+  #keep(sel: Whole | Part, most: number): void {
+    const store = this.#store
+    const whole = sel.kind === 'whole'
+    const subs = whole ? [...sel.subs.values()] : sel.sub === null ? [] : [sel.sub]
+    if (!sel.ready || subs.some((s) => s.over)) return
+    if (whole && (sel.left.size > 0 || [...this.#parts.values()].some((p) => p.sub !== null))) return
+    const at = whole ? sel.places : (sel.sub === null ? this.#whole : sel)?.places.get(sel.slot) ?? null
+    const key = whole ? null : sel.key
+    const keys = key === null ? store.keys() : store.row(key) === undefined ? [] : [key]
+    const bytes = store.bytes(key) * keys.length
+    if (at === null || keys.length === 0 || bytes > most) return
+    this.#kept.put(key, { rows: keys.map((k) => ({ key: k, version: store.version(k) as number, value: store.row(k) })), at, bytes }, most)
   }
 
   /** Removes, as one change, the rows no selection holds (2.9): a whole holds a group's rows once its picture is in. */
@@ -472,6 +542,8 @@ export class Reads {
       read.err(why ?? refused('closed', this.name, { key: [read.key], detail: 'close() while a read was in flight' }))
     }
     for (const x of this.#waiting.splice(0)) x.err(why ?? refused('closed', this.name, { detail: 'close() while a read was in flight' }))
+    // No link comes back for what its selections would keep.
+    this.res.holds.clear()
     let unread = false
     // Each link ends, and then each selection that lingers, as its link's end left it.
     for (const sel of [...this.#parts.values(), this.#whole]) {
@@ -479,6 +551,7 @@ export class Reads {
     }
     if (why !== null && says(unread)) this.#net.fault(-1, why)
     for (const sel of [...this.#parts.values(), this.#whole]) if (this.#unlinger(sel)) this.#endSel(sel)
+    this.#kept.fit(0)
   }
 
   // ---- get (2.9) ----
@@ -582,7 +655,7 @@ export class Reads {
           return fin(() => { ends.err(e) })
         }
         if (pass) fin(() => { ends.ok(rows.length === 0 ? everyRow(this.#store) : v) })
-      })
+      }, undefined, false)
       h.closedPromise().then(
         () => { fin(() => { ends.err(refused('closed', this.name, { key: [...rows, ...path].map(String), detail: 'close() while get({ when }) waited' })) }) },
         (e: unknown) => { fin(() => { ends.err(e) }) },
@@ -592,7 +665,7 @@ export class Reads {
 
   /** A one-time read's picture: its answer, and nothing kept (`get.1`). */
   #answer(s: Sub, read: Read, row: Row | null): void {
-    if (keepsRow() && row !== null) fold(this.#folder, pictureWrite([], [{ key: read.key, version: row.version, value: row.value }]))
+    if (keepsRow() && row !== null) fold(this.#folder, pictureWrite([], [{ key: read.key, version: versionNo(row.version), value: row.value }]))
     // Settled: the `END end` that follows it is dropped as a frame of an ended subscription.
     this.#subs.close(s, 'ended', false)
     this.#onetime.delete(read)
@@ -687,14 +760,14 @@ export class Reads {
     }
     const named = place === null ? null : new Map(place.map((x) => [x.slot, x.at]))
     const inPlace = (slot: number): boolean => (named === null ? s.covers(slot) : named.has(slot))
-    const inPic = new Map<string, Row>()
+    const inPic = new Map<string, Put>()
     for (const r of rows) {
       checkKey(r.key, [])
       const k = r.key[0] as string
       if (sel.kind !== 'whole' && k !== sel.key) fault('a partition\'s picture holding another row')
       const slot = slotOfText(k)
       if (sel.kind === 'whole' && !inPlace(slot)) fault(`a picture's row of slot ${slot}, which its place does not name`)
-      inPic.set(k, r)
+      if (sel.kind !== 'read') inPic.set(k, { key: k, version: versionNo(r.version), value: r.value })
     }
     if (sel.kind === 'read') {
       this.#answer(s, sel, rows[0] ?? null)
@@ -721,10 +794,9 @@ export class Reads {
       }
     }
     // Rows whose version differs are put (`subscribe.12`).
-    const puts: { key: string, version: Parts, value: unknown }[] = []
+    const puts: Put[] = []
     for (const [k, r] of inPic) {
-      if (ahead.has(k)) continue
-      if (store.row(k) === undefined || store.version(k) !== versionNo(r.version)) puts.push({ key: k, version: r.version, value: r.value })
+      if (!ahead.has(k) && (store.row(k) === undefined || store.version(k) !== r.version)) puts.push(r)
     }
     const places: (Parts | undefined)[] = []
     const entries = fold(this.#folder, pictureWrite(removes, puts), places)

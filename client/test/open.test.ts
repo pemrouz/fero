@@ -114,6 +114,22 @@ test('server: false, hosts and rendezvous are taken; any other key, both lists, 
   assert.equal(await codeOf(open('#sessions', { hosts: 'a' }, s.client)), 'bad-name')
 })
 
+test('hold is \'all\' or a size from 1MB, 1,048,576 bytes; anything else is refused config, with the words to give it (open.3, share.3; 7.3 item 46)', async () => {
+  for (const hold of ['1MB', '200MB', '1048576B', '1024KB', '1.5MB', '2TB'] as const) {
+    const s = new Script()
+    const f = await opened(s, 'orders', { hosts: 'a', hold })
+    assert.equal(s.subs.length, 0, `${hold}: a size asks for no rows`)
+    assert.equal(await f.close(), true)
+  }
+  const s = new Script()
+  for (const hold of ['1023KB', '0.5MB', 2 ** 20, '200mb', 'MB', '-1MB', 'ALL', null, true]) {
+    const e = await open('orders', { hosts: 'a', hold } as never, s.client).catch((x: unknown) => x) as FeroError
+    assert.equal(e.code, 'config', String(hold))
+    assert.match(e.message, /it must be 'all' or a size from 1MB/)
+    assert.match(e.hint, /'200MB'/)
+  }
+})
+
 test('the reading keys: linger: { ms } and connect: { wait } in the call, each in its range, else config; left out, 1000 ms and 10 s; the first open of a name sets them (spec/READS.md pick 15; 7.3 item 46)', async () => {
   const s = new Script()
   await opened(s, 'orders', { hosts: 'a', linger: { ms: 250 }, connect: { wait: '2s' } })

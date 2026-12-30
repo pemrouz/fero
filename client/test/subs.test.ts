@@ -1,7 +1,8 @@
 // Subscriptions against the scripted server (client DESIGN 2.8, "How a subscription ends"): sent
 // again elsewhere with their cursors, the numbers a link keeps of them, and each end that stops
 // one for good. Each test goes red on the mistake it names. Last, C6 (spec/READS.md pick 16): the
-// linger, a selection's END sent `linger.ms` after its last link ended.
+// linger, a selection's END sent `linger.ms` after its last link ended, and a hold as a size, the
+// rows a closed selection leaves for the next link on it.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { AGAIN_MS } from '../src/net.ts'
@@ -11,8 +12,8 @@ import { offHits, switchAllOn, switchOff } from '../src/rule.ts'
 import { Writer } from '../src/codec/num.ts'
 import { ONE_READ, PARTITION, putDelta, putSnap } from '../src/codec/flow.ts'
 import { type LogRecord } from '../src/codec/record.ts'
-import { EPOCH_MS, Script, frameOf, groupOfSlot, opened, rejection, settle, settled, type Any, type ServerSub } from './script.ts'
-import { K, J, M, slot, NONE, start, go, whole, subOf, seqIn, keeper, change, deltaOn, placeOf, plain } from './reading.ts'
+import { EPOCH_MS, Script, frameOf, groupOfSlot, keyIn, opened, rejection, settle, settled, type Any, type ServerSub } from './script.ts'
+import { K, J, M, X, slot, NONE, start, go, whole, subOf, cursorOf, seqIn, keeper, change, deltaOn, placeOf, plain } from './reading.ts'
 
 // ---- Sent again ----
 
@@ -662,6 +663,318 @@ test('C6 a lingering partition whose link is lost, taken back behind the floor, 
   }
 })
 
+// ---- A hold as a size (C6; `share.3`, spec/READS.md pick 17) ----
+
+/** A link made on `lens`, its first call in, then ended: what it leaves behind is what the hold keeps. */
+const visited = async (lens: Any): Promise<void> => {
+  const h = lens.connect()
+  await h.ready
+  h.disconnect()
+  await settle()
+}
+/** A row of about `kb` KB. */
+const wide = (kb: number): string => 'x'.repeat(kb * 1024)
+
+test('C6 under a hold as a size a closed selection\'s rows stay with their place: a new link on it is ready with them at once, and its SUB sends that place, from which the server resumes with what came since (share.3)', async () => {
+  for (const on of ['row', 'field', 'root'] as const) {
+    const { s, f } = await start('1MB')
+    s.put({ [K]: { n: 1, m: 2 }, [J]: { n: 5 } })
+    s.put({ [X]: { n: 9 } })
+    const lens = on === 'row' ? f.data[K] : on === 'field' ? f.data[K].n : f.data
+    const [first, second, third] = on === 'row' ? [{ n: 1, m: 2 }, { n: 7, m: 2 }, { n: 8 }] : on === 'field' ? [1, 7, 8]
+      : [{ [K]: { n: 1, m: 2 }, [J]: { n: 5 }, [X]: { n: 9 } }, { [K]: { n: 7, m: 2 }, [X]: { n: 9 } }, { [K]: { n: 8 }, [X]: { n: 9 } }]
+    const old = lens.connect()
+    await old.ready
+    old.disconnect()
+    await settle()
+    assert.deepEqual([s.live().length, s.client.reads.held('orders')], [0, []], `${on}: its END went, and no selection holds its rows`)
+    s.commit([{ type: 'update', rows: [K], path: ['n'], at: null, value: 7 }, { type: 'remove', rows: [J], path: [], at: null, value: undefined }])
+    const { fn, got } = keeper()
+    const n = s.subs.length
+    s.auto.subs = false
+    const h = lens.connect(fn)
+    await h.ready
+    assert.deepEqual(got.map((x) => [x.v, x.c.first]), [[first, true]], `${on}: the rows it kept are its picture`)
+    const subs = s.subs.slice(n)
+    assert.deepEqual(subs.map((x) => x.sub.group), on === 'root' ? [0, 1] : [0], `${on}: its SUBs go all the same`)
+    assert.equal(seqIn((subs[0] as ServerSub).sub.cursor, slot(K)), 1, `${on}: with the place the rows were good at`)
+    s.auto.subs = true
+    for (const x of subs) s.answer(x)
+    await go(s)
+    assert.deepEqual(got.map((x) => x.v), [first, second], `${on}: then what came since, one change`)
+    assert.equal(s.client.folds.parts, on === 'root' ? 2 : 1, `${on}: and no picture`)
+    s.put({ [K]: { n: 8 } })
+    await settle()
+    assert.deepEqual(got.at(-1)?.v, third, `${on}: the link is live`)
+    assert.equal(seqIn(cursorOf(old.cursor).slots, slot(K)), 1, `${on}: the ended link's cursor stays where it ended`)
+    // With nothing new since, the server sends nothing: ready all the same.
+    h.disconnect()
+    await settle()
+    const g = lens.connect()
+    await g.ready
+    assert.deepEqual(plain(g.value), third, `${on}: again, with nothing new`)
+    assert.equal(s.client.folds.parts, on === 'root' ? 2 : 1)
+    g.disconnect()
+  }
+})
+
+test('C6 no read is served from the rows a size keeps: get() makes its trip, get({ when }) takes a fresh picture, a root get() is not-held (share.3)', async () => {
+  const { s, f } = await start('1MB')
+  s.put({ [K]: { n: 1 }, [J]: { n: 1 } })
+  await visited(f.data[K])
+  await visited(f.data[J])
+  await visited(f.data)
+  s.put({ [K]: { n: 2 } })
+  s.put({ [J]: { n: 2 } })
+  const n = s.subs.length
+  assert.deepEqual(await f.data[K].get(), { n: 2 }, 'the row as the server has it')
+  assert.deepEqual(s.subs.slice(n).map((x) => x.sub.selector), [ONE_READ])
+  assert.ok(isCode(await rejection(f.data.get()), 'not-held'))
+  const seen: unknown[] = []
+  assert.deepEqual(await f.data[J].get({ when: (v: unknown) => { seen.push(plain(v)); return true } }), { n: 2 })
+  assert.deepEqual(seen, [{ n: 2 }], 'the test never sees the kept row')
+  assert.deepEqual(subOf(s, PARTITION, J).sub.cursor, [], 'a fresh picture')
+})
+
+test('C6 a size keeps the rows whose last link ended last: past it the least recently used go first, by data\'s bytes; one past the size alone is not kept and pushes none out (share.3)', async () => {
+  const { s, f } = await start('1MB')
+  const [A, B, C, D, E] = [0, 1, 2, 3, 4].map((i) => keyIn(0, 10 + i)) as [string, string, string, string, string]
+  for (const k of [A, B, C, D]) s.put({ [k]: { t: wide(300) } })
+  s.put({ [E]: { t: wide(1024) } })
+  /** Whether a link on `k` is ready before its SUB goes: its rows were kept. It takes them, and leaves them again. */
+  const kept = async (k: string): Promise<boolean> => {
+    s.auto.subs = false
+    const h = f.data[k].connect()
+    const was = await settled(h.ready)
+    s.auto.subs = true
+    s.answer(subOf(s, PARTITION, k))
+    await go(s)
+    await h.ready
+    h.disconnect()
+    await settle()
+    return was
+  }
+  // A small row live beside them: each row counts as itself, not as the store's average.
+  const small = f.data[J].connect()
+  s.put({ [J]: 1 })
+  await small.ready
+  for (const k of [A, B, C]) await visited(f.data[k])
+  // Used again, A is the last used.
+  assert.equal(await kept(A), true, 'three fit')
+  await visited(f.data[D])
+  await visited(f.data[E])
+  assert.equal(await kept(E), false, 'one past the size alone')
+  assert.deepEqual([await kept(C), await kept(A), await kept(D)], [true, true, true], 'the last used stay, and the one past the size pushed none out')
+  assert.equal(await kept(B), false, 'the least recently used went')
+  // B's row, back, pushed C's out, the least recently used now.
+  assert.deepEqual([await kept(A), await kept(D), await kept(B)], [true, true, true])
+  assert.equal(await kept(C), false)
+  // An absent row leaves nothing to keep.
+  await visited(f.data[keyIn(0, 30)])
+  assert.equal(await kept(keyIn(0, 30)), false)
+})
+
+test('C6 a kept whole\'s rows count as data counts its store: 1,000 rows past the size are not kept, and fewer are (share.3)', async () => {
+  for (const [n, there] of [[1000, true], [6000, false]] as const) {
+    const { s, f } = await start('1MB')
+    const rows: Record<string, unknown> = {}
+    for (let i = 0; i < n; i++) rows[`r${i}`] = { a: i, t: 'some words' }
+    for (const g of [0, 1]) s.put(Object.fromEntries(Object.entries(rows).filter(([k]) => groupOfSlot(slot(k)) === g)))
+    await visited(f.data)
+    s.auto.subs = false
+    const h = f.data.connect()
+    assert.equal(await settled(h.ready), there, `${n} rows`)
+    if (there) assert.deepEqual(plain(h.value), rows)
+  }
+})
+
+test('C6 a resume the server cannot give, its place below the ring, brings a picture: it goes into the kept rows as one change (share.3)', async () => {
+  for (const on of ['row', 'root'] as const) {
+    const { s, f } = await start('1MB')
+    s.put({ [K]: { n: 1 }, [J]: { n: 1 }, [M]: { n: 1 } })
+    const lens = on === 'row' ? f.data[K] : f.data
+    await visited(lens)
+    s.put({ [K]: { n: 2 }, [J]: undefined })
+    s.auto.subs = false
+    const { fn, got } = keeper()
+    const h = lens.connect(fn)
+    await h.ready
+    for (const x of s.live()) {
+      assert.ok(x.sub.cursor.length > 0)
+      s.pictureOf(x)
+      x.live = true
+    }
+    await go(s)
+    assert.deepEqual(got.map((x) => x.v), on === 'row' ? [{ n: 1 }, { n: 2 }] : [{ [K]: { n: 1 }, [J]: { n: 1 }, [M]: { n: 1 } }, { [K]: { n: 2 }, [M]: { n: 1 } }])
+    assert.deepEqual(got[1]?.c.diff.map((e: Any) => [e.key, e.type]).sort(), (on === 'row' ? [[K, 'update']] : [[K, 'update'], [J, 'remove']]).sort(), `${on}: a change a row that moved`)
+    s.put({ [K]: { n: 3 } })
+    await settle()
+    assert.deepEqual(plain(on === 'row' ? h.value : h.value[K]), { n: 3 })
+  }
+})
+
+test('C6 kept rows behind the floor show no row older than one seen here: a partition takes a fresh picture, a whole is ready once its DELTAs reach the floor (share.3; positions.2)', async () => {
+  for (const on of ['row', 'root'] as const) {
+    const { s, f } = await start('1MB')
+    s.put({ [K]: { n: 1 } })
+    const lens = on === 'row' ? f.data[K] : f.data
+    await visited(lens)
+    await f.set([K], { n: 2 })
+    s.auto.subs = false
+    const { fn, got } = keeper()
+    const h = lens.connect(fn)
+    assert.equal(await settled(h.ready), false, `${on}: not ready with a row behind the write`)
+    const subs = s.live()
+    assert.deepEqual(subs.map((x) => x.sub.cursor.length > 0), on === 'row' ? [false] : [true, true], on)
+    for (const x of subs) s.answer(x)
+    await go(s)
+    await h.ready
+    assert.deepEqual(got.map((x) => x.v), [on === 'row' ? { n: 2 } : { [K]: { n: 2 } }], `${on}: its first call shows the write`)
+  }
+})
+
+test('C6 a whole taken back beside its partitions: one with its own SUB keeps the row it is ahead with, past its own end too, and one still waiting reads the whole\'s (share.3; selection.4)', async () => {
+  const { s, f } = await start('1MB')
+  s.put({ [K]: { n: 1 }, [J]: { n: 1 }, [M]: { n: 1 } })
+  await visited(f.data)
+  const k = f.data[K].connect()
+  await k.ready
+  s.put({ [K]: { n: 2 } })
+  await settle()
+  s.auto.subs = false
+  const m = f.data[M].connect()
+  assert.equal(await settled(m.ready), false, 'M waits for its picture')
+  const { fn, got } = keeper()
+  const h = f.data.connect(fn)
+  assert.equal(await settled(h.ready), false, 'the whole is behind what K saw')
+  assert.equal(await settled(m.ready), true, 'M reads the whole\'s rows')
+  assert.deepEqual([plain(m.value), plain(k.value)], [{ n: 1 }, { n: 2 }], 'and K keeps its newer row')
+  k.disconnect()
+  await settle()
+  for (const g of [0, 1]) s.answer(whole(s, g))
+  await go(s)
+  await h.ready
+  assert.deepEqual(got.map((x) => x.v), [{ [K]: { n: 2 }, [J]: { n: 1 }, [M]: { n: 1 } }])
+  assert.equal(s.client.folds.parts, 3, 'two pictures of the whole and one of K: M\'s never came')
+})
+
+test('C6 a partition that read a whole\'s rows leaves its row with the whole\'s place (share.3; selection.4)', async () => {
+  const { s, f } = await start('1MB')
+  s.put({ [K]: { n: 1 } })
+  const h = f.data.connect()
+  await h.ready
+  const k = f.data[K].connect()
+  await k.ready
+  s.put({ [K]: { n: 2 } })
+  await settle()
+  k.disconnect()
+  s.put({ [K]: { n: 3 } })
+  await settle()
+  h.disconnect()
+  await settle()
+  s.auto.subs = false
+  const g = f.data[K].connect()
+  assert.equal(await settled(g.ready), false, 'behind what the whole saw since')
+  assert.deepEqual(subOf(s, PARTITION, K).sub.cursor, [])
+  s.answer(subOf(s, PARTITION, K))
+  await go(s)
+  g.disconnect()
+  await settle()
+  const w = f.data.connect()
+  await w.ready
+  const j = f.data[K].connect()
+  await j.ready
+  j.disconnect()
+  w.disconnect()
+  await settle()
+  const i = f.data[K].connect()
+  assert.equal(await settled(i.ready), true, 'at the whole\'s place, the floor')
+  assert.deepEqual([plain(i.value), seqIn(subOf(s, PARTITION, K).sub.cursor, slot(K))], [{ n: 3 }, 3])
+})
+
+test('C6 a whole that ends with a partition ahead of it, or ended ahead of it, is not kept: its rows are not those of its place (share.3)', async () => {
+  for (const ended of [false, true]) {
+    const { s, f } = await start('1MB')
+    s.put({ [K]: { n: 1 } })
+    s.put({ [K]: { n: 2 } })
+    const p = f.data[K].connect()
+    await p.ready
+    s.auto.subs = false
+    const h = f.data.connect()
+    await settle()
+    s.answer(whole(s, 1))
+    const w = whole(s, 0)
+    // The whole's picture is behind the partition, whose next record comes before the whole is ready.
+    s.snap(w.link, { sub: w.sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 1 }), rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: { n: 1 } }] })
+    s.put({ [K]: { n: 3 } })
+    w.live = true
+    s.deltaOf(w, [s.book().batches[1]!])
+    await go(s)
+    await h.ready
+    assert.deepEqual([plain(p.value), plain(h.value)], [{ n: 3 }, { [K]: { n: 3 } }])
+    if (ended) p.disconnect()
+    h.disconnect()
+    await settle()
+    f.data.connect()
+    await settle()
+    assert.deepEqual([whole(s, 0).sub.cursor, whole(s, 1).sub.cursor], [[], []], `ended ${ended}: a fresh picture`)
+  }
+})
+
+test('C6 close() and a stop keep nothing; with several opens the largest size of those open counts, and falls at its close (share.3)', async () => {
+  /** Whether a new link on `k` finds its row kept. */
+  const kept = async (s: Script, f: Any, k: string): Promise<boolean> => {
+    s.auto.subs = false
+    const h = f.data[k].connect()
+    const was = await settled(h.ready)
+    h.disconnect()
+    await settle()
+    s.auto.subs = true
+    return was
+  }
+  // A stop: the rows are of a subscription that ended for good.
+  {
+    const { s, f } = await start('1MB')
+    s.put({ [K]: { n: 1 } })
+    const h = f.data[K].connect()
+    await h.ready
+    const x = subOf(s, PARTITION, K)
+    x.ended = true
+    s.end(x.link, { sub: x.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
+    await go(s)
+    await rejection(h.closed)
+    assert.equal(await kept(s, f, K), false, 'a stop')
+  }
+  // The last close(): a later open starts again.
+  {
+    const { s, f } = await start('1MB')
+    s.put({ [K]: { n: 1 } })
+    await visited(f.data[K])
+    await f.close()
+    const g: Any = await opened(s, 'orders', { hosts: ['a'], linger: { ms: 0 }, hold: '1MB' } as Any)
+    assert.equal(await kept(s, g, K), false, 'close()')
+  }
+  // No size, nothing kept; a second open's size keeps the rows of every handle's links.
+  const s = new Script()
+  const f: Any = await opened(s)
+  s.put({ [K]: { t: wide(900) }, [J]: { t: wide(900) } })
+  await visited(f.data[K])
+  assert.equal(await kept(s, f, K), false, 'no size')
+  const small: Any = await opened(s, 'orders', { hosts: ['a'], hold: '1MB' } as Any)
+  const large: Any = await opened(s, 'orders', { hosts: ['a'], hold: '2MB' } as Any)
+  await visited(f.data[J])
+  await visited(f.data[K])
+  assert.deepEqual([await kept(s, f, J), await kept(s, f, K)], [true, true], 'the larger size keeps both')
+  await large.close()
+  s.auto.subs = false
+  const [j, k] = [f.data[J].connect(), f.data[K].connect()]
+  assert.deepEqual([await settled(j.ready), await settled(k.ready)], [false, true], 'at the larger\'s close the least recently used went')
+  k.disconnect()
+  await settle()
+  await small.close()
+  assert.equal(await kept(s, f, K), false, 'with no size left, nothing is kept')
+})
+
 test('C6 share.2 bites switched off: the END goes at the last disconnect', async () => {
   try {
     switchOff('share.2')
@@ -671,6 +984,20 @@ test('C6 share.2 bites switched off: the END goes at the last disconnect', async
     h.disconnect()
     await settle()
     assert.equal(endsOf(s, subOf(s, PARTITION, K)), 1, 'off: at once')
+    assert.ok(offHits() > 0)
+  } finally { switchAllOn() }
+})
+
+test('C6 share.3 bites switched off: no row is kept', async () => {
+  try {
+    switchOff('share.3')
+    const { s, f } = await start('1MB')
+    s.put({ [K]: { n: 1 } })
+    await visited(f.data[K])
+    s.auto.subs = false
+    const h = f.data[K].connect()
+    assert.equal(await settled(h.ready), false)
+    assert.deepEqual(subOf(s, PARTITION, K).sub.cursor, [])
     assert.ok(offHits() > 0)
   } finally { switchAllOn() }
 })

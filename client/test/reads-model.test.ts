@@ -40,10 +40,10 @@ interface State { rows: Map<string, At>, seqs: Map<number, number> }
 /** A link as the app holds it: the rows its diffs add up to, and the places it was told. */
 interface Held { key: string | null, h: Any, rows: Map<string, unknown>, at: Map<number, number>, calls: number }
 
-const run = async (seed: number, steps: number): Promise<void> => {
+const run = async (seed: number, steps: number, hold?: string): Promise<void> => {
   const draw = draws(seed)
   const one = <T>(xs: readonly T[]): T => xs[draw(xs.length)] as T
-  const { s, f } = await start()
+  const { s, f } = await start(hold)
   s.auto.subs = false
   s.auto.deltas = false
   const book = s.book()
@@ -262,5 +262,11 @@ const run = async (seed: number, steps: number): Promise<void> => {
 test('a client\'s links and reads show the log\'s rows at their place, under random writes, late copies, cuts and callbacks that connect and disconnect (selection.3 to .5, positions.2)', async () => {
   for (let seed = 100; seed < 200; seed++) {
     await run(seed, 45).catch((e: unknown) => { throw new Error(`seed ${seed}: ${e instanceof Error ? e.stack : String(e)}`) })
+  }
+})
+
+test('the same with a hold as a size: the rows closed selections left, taken back by new links (share.3)', async () => {
+  for (let seed = 200; seed < 300; seed++) {
+    await run(seed, 60, '1MB').catch((e: unknown) => { throw new Error(`seed ${seed}: ${e instanceof Error ? e.stack : String(e)}`) })
   }
 })

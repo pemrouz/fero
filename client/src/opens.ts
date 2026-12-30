@@ -56,8 +56,8 @@ export interface Resource {
   closed: boolean
   /** What refused its check for good, after its open had gone on without a server: what is asked of it later is refused so too. */
   failed: FeroError | null
-  /** The whole selections its opens hold, `hold: 'all'` (`open.3`), each to its handle's close(). */
-  readonly wholes: Set<LiveLink>
+  /** The handles whose open gave a `hold`, each to its close(). */
+  readonly holds: Set<Holder>
   /**
    * Its method table's names, empty while none is known: a client's plain write and bare mark
    * are refused `methods-only` while it is not (spec/SURFACE.md 5.10 pick 9). The open's answer
@@ -67,8 +67,12 @@ export interface Resource {
   readonly listeners: ((e: OpenEvent) => void)[]
 }
 
-/** One handle of a resource, as each open gives one: its close() closes it alone (`open.6`), and the whole its open holds, if any. */
-export interface Holder { readonly res: Resource, closed: boolean, readonly all: LiveLink | null }
+/**
+ * One handle of a resource, as each open gives one: its close() closes it alone (`open.6`). `all`:
+ * the whole its open holds, `hold: 'all'` (`open.3`). `size`: its hold as a size, in bytes, else 0
+ * (`share.3`).
+ */
+export interface Holder { readonly res: Resource, closed: boolean, readonly all: LiveLink | null, readonly size: number }
 
 /** Whether `res`'s open was answered: a refusal ends it no more. One that went on without a server is not. */
 const answered = (res: Resource): boolean => res.told && res.learned
@@ -134,7 +138,7 @@ export class Opens {
     const seeds = new Seeds(name, hosts, rendezvous, this.#net.now)
     let knows = (): void => {}
     const known = new Promise<void>((ok) => { knows = ok })
-    const res: Resource = { name, seeds, id: ZERO16, incarnation: 0, routes: null, known, knows, learned: false, told: false, late: null, handles: 0, closed: false, failed: null, wholes: new Set(), methods: [], listeners: [], linger: keys.linger, wait: keys.wait }
+    const res: Resource = { name, seeds, id: ZERO16, incarnation: 0, routes: null, known, knows, learned: false, told: false, late: null, handles: 0, closed: false, failed: null, holds: new Set(), methods: [], listeners: [], linger: keys.linger, wait: keys.wait }
     this.#resources.set(name, res)
     this.#finder.add(seeds)
     this.#hint(res, null)

@@ -13,7 +13,7 @@
 // version from the version column, never from the row (`data-store.2`). A commit's changed rows
 // and their versions come from `data`'s own diff, through one `connect(fn)` link on the source
 // (`data-sink.4`), so the fold keeps no copy of a version beside `data`'s.
-import { $, Runtime, lane, rowOf, versionOf, type Commit, type HotRecord } from 'data'
+import { $, Runtime, bytesPerRow, lane, rowOf, versionOf, type Commit, type HotRecord } from 'data'
 
 /** A record as `lane()` takes it: the type's code (0 update, 1 insert, 2 remove), `[row, ...path]`, the value. */
 export type Rec = HotRecord
@@ -46,6 +46,8 @@ export interface Store {
   version(key: string): number | undefined
   /** Every row's key. */
   keys(): string[]
+  /** The bytes a row takes, as `data` counts them (`data-store.9`): the store's, or of the row of `key` in a store alone. */
+  bytes(key: string | null): number
 }
 
 /**
@@ -89,6 +91,7 @@ export const store = (rt: Rt, refused: (why: unknown) => void, watched = true): 
       d.each((k) => { out.push(String(k)) })
       return out
     },
+    bytes: (key) => bytesPerRow(key === null ? d : $({ [key]: rowOf(d, key) }, { runtime: rt })) ?? 0,
   }
 }
 

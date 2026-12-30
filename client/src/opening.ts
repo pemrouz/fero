@@ -3,7 +3,28 @@
 // reader (server/config.ts) and a browser's open, its call alone, read alike.
 import { type FeroError, refused } from './error.ts'
 import { pastCap } from './size.ts'
-import { durationOf } from './write.ts'
+import { durationOf, textMs } from './write.ts'
+
+/** A size: a number and a binary unit, 1KB 1,024 bytes (V5-102). */
+export type Size = `${number}${'B' | 'KB' | 'MB' | 'GB' | 'TB'}`
+/** Its units, binary (V5-102; owner's 7.3 item 36, answered as a lean). */
+const UNITS: Readonly<Record<string, number>> = { B: 1, KB: 2 ** 10, MB: 2 ** 20, GB: 2 ** 30, TB: 2 ** 40 }
+const SIZE = /(KB|MB|GB|TB|B)$/
+
+/** A Size in bytes, its number read as the type takes it, by `Number()`; null for anything else. */
+export const sizeOf = (v: unknown): number | null => {
+  const unit = typeof v === 'string' ? SIZE.exec(v) : null
+  return unit === null ? null : textMs((v as string).slice(0, unit.index), UNITS[unit[1] as string] as number)
+}
+/** The least a hold as a size may be (`share.3`; 7.3 item 46's lean): 1MB. */
+const HOLD_LEAST = 2 ** 20
+/** An open's `hold`: `'all'`, every row; a size in bytes, the most closed selections' rows keep, 0 with none given; null for anything else. */
+export const holdOf = (v: unknown): 'all' | number | null => {
+  if (v === undefined) return 0
+  if (v === 'all') return v
+  const n = sizeOf(v)
+  return n !== null && n >= HOLD_LEAST ? n : null
+}
 
 /**
  * A resource's reading keys (spec/READS.md pick 15, 7.3 item 46's lean), in milliseconds: how

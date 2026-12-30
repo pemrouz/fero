@@ -32,7 +32,7 @@ import { slotOfStep, slotOfText } from './codec/slot.ts'
 import { type Parts, versionText } from './codec/version.ts'
 import { store as newStore } from './data.ts'
 import { Places, type Pos as Parsed, cursorOfOther, cursorText, logReadOf, past, posOf } from './positions.ts'
-import { type Folder, type Rec, foldIn, pictureWrite, recOf, runWrite, timeOf } from './fold.ts'
+import { type Folder, type Rec, foldIn, pictureWrite, recOf, runWrite, timeOf, versionNo } from './fold.ts'
 import { valueHere } from './get.ts'
 import { FeroError, fromWire, refused } from './error.ts'
 import { LinkFault } from './link.ts'
@@ -41,7 +41,8 @@ import { type Resource } from './opens.ts'
 import { type Routes } from './route.ts'
 import { Picture } from './picture.ts'
 import { type Sub, type Subs } from './subs.ts'
-import { READ, textMs } from './write.ts'
+import { READ } from './write.ts'
+import { type Size, sizeOf } from './opening.ts'
 import { type Closes, type Target, listen, signalOf, untilOf } from './ends.ts'
 import { isPlainObject, optionsOf } from './lens.ts'
 
@@ -53,8 +54,6 @@ export interface Steer<Msg extends string> { readonly 'fero: write this instead'
 export type Version = string & { readonly __fero: 'version' }
 /** A cursor's text, as fero gives it. */
 export type Cursor = string & { readonly __fero: 'cursor' }
-/** A size: a number and a binary unit, 1KB 1,024 bytes (V5-102). */
-export type Size = `${number}${'B' | 'KB' | 'MB' | 'GB' | 'TB'}`
 /** A place on any lens. */
 export type Place = Cursor | When | 'earliest' | 'latest'
 /** A position of a lens of one partition (`O`), or a wider one: a version or a count back names one partition. */
@@ -78,19 +77,15 @@ export type ChangesOf<O extends boolean, E = Entry> = <const F extends Pos<O> | 
 
 // ---- Its options ----
 
-/** `credit`'s units, binary (V5-102; owner's 7.3 item 36, answered as a lean): 1KB is 1,024 bytes. */
-const UNITS: Readonly<Record<string, number>> = { B: 1, KB: 2 ** 10, MB: 2 ** 20, GB: 2 ** 30, TB: 2 ** 40 }
-const SIZE = /(KB|MB|GB|TB|B)$/
 const ARGS = 'changes() takes from, to, credit, signal and until.'
 const ZERO: Parts = { epoch: 0, seq: 0 }
 /** An entry's value at a row or wider: the whole row's a record wrote (`Reader.entry`). */
 const WHOLE = Symbol('whole')
 
-/** A reader's window in bytes: `credit` read as the type `Size` takes it, by `Number()`; 1 MiB unset, 64 KiB to 64 MiB. */
+/** A reader's window in bytes: `credit`, a Size; 1 MiB unset, 64 KiB to 64 MiB. */
 export const creditOf = (resource: string, v: unknown): number | FeroError => {
   if (v === undefined) return 2 ** 20
-  const unit = typeof v === 'string' ? SIZE.exec(v) : null
-  const n = unit === null ? null : textMs((v as string).slice(0, unit.index), UNITS[unit[1] as string] as number)
+  const n = sizeOf(v)
   if (n !== null && n >= 2 ** 16 && n <= 2 ** 26) return n
   return refused('bad-arg', resource, { detail: `a credit of ${typeof v === 'string' ? JSON.stringify(v.slice(0, 32)) : typeof v}`, hint: 'Give credit as a size from 64KB to 64MB, such as \'1MB\': 1KB is 1,024 bytes.' })
 }
@@ -417,7 +412,7 @@ export class Reader implements Changes<Entry> {
     // Its own count: its lane() calls are no subscription's runs (CL3).
     const f = (this.#folder ??= { store: newStore(net.rt, fault, false), tally: { lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0, parts: 0, versions: 0 }, fault })
     const key = this.key as string
-    foldIn(f, row !== null ? pictureWrite([], [{ key, version: row.version, value: row.value }]) : pictureWrite(f.store.row(key) === undefined ? [] : [key], []))
+    foldIn(f, row !== null ? pictureWrite([], [{ key, version: versionNo(row.version), value: row.value }]) : pictureWrite(f.store.row(key) === undefined ? [] : [key], []))
     this.#value = valueHere(f.store, key, this.path, false)
   }
 
@@ -435,7 +430,7 @@ export class Reader implements Changes<Entry> {
     const was = this.#value
     // A feed from a place before now may begin at a write at or above the lens, on a row the store
     // does not hold (LOG.md pick 6): the row is a clean object there, as the plain fold makes it.
-    if (c.path.length > 0 && f.store.row(this.key as string) === undefined) foldIn(f, pictureWrite([], [{ key: this.key as string, version: v, value: {} }]))
+    if (c.path.length > 0 && f.store.row(this.key as string) === undefined) foldIn(f, pictureWrite([], [{ key: this.key as string, version: versionNo(v), value: {} }]))
     foldIn(f, runWrite([{ change: c, version: v }]))
     const now = this.#value = valueHere(f.store, this.key as string, this.path, false)
     if (!give) return null

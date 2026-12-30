@@ -7,7 +7,8 @@
 // open puts the resource's hint on a seed's link, with `#sessions`' beside it at the client's
 // first open, and resolves once both are answered: a server reached, the layout and the leaders
 // learned, no rows (`open.2`'s client half). With `hold: 'all'` it holds the whole resource, and
-// resolves once every group's first picture is in (`open.3`). With no server within
+// resolves once every group's first picture is in (`open.3`); with a size, the rows of ended links
+// stay up to it (`share.3`). With no server within
 // `connect.wait` it resolves without one (`open.4`, opens.ts).
 //
 // The handle is `{ name, data, at, set, remove, touch, batch, close }`: `data` is the root lens
@@ -26,7 +27,7 @@ import { type LensHost, at, isPlainObject, lens, optionsOf } from './lens.ts'
 import { FeroError, refused } from './error.ts'
 import { type Ack, type Handle, asHandle, ended } from './handle.ts'
 import { depthOf, pathOf } from './key.ts'
-import { type Keys, KEYS, READING, SERVER_KEYS, badName, serverKey } from './opening.ts'
+import { type Keys, type Size, KEYS, READING, SERVER_KEYS, badName, holdOf, serverKey } from './opening.ts'
 import { RENDEZVOUS } from './find.ts'
 
 /**
@@ -36,8 +37,11 @@ import { RENDEZVOUS } from './find.ts'
 export interface OpenOptions {
   server?: false, hosts?: string | readonly string[], rendezvous?: string | readonly string[]
   linger?: { ms?: number }, connect?: { wait?: number | string }
-  /** `'all'`: every row, kept live here until `close()`, for a sync read of every one. */
-  hold?: 'all'
+  /**
+   * `'all'`: every row, kept live here until `close()`, for a sync read of every one. A size,
+   * `'200MB'`: the rows of links that ended stay up to it, for the next link on them to start from.
+   */
+  hold?: 'all' | Size
 }
 
 /** A resource's handle, as a client holds it. */
@@ -104,8 +108,8 @@ const keysOf = (name: string, o: Readonly<Record<string, unknown>>): Keys | Fero
   return keys
 }
 
-/** The open's options, checked: its `hosts`, empty when it finds, its `rendezvous`, its keys, and whether it holds every row; or a FeroError `config`. */
-const seedsOf = (name: string, opts: unknown): { hosts: string[], rendezvous: string[], keys: Keys, all: boolean } | FeroError => {
+/** The open's options, checked: its `hosts`, empty when it finds, its `rendezvous`, its keys, and its `hold`; or a FeroError `config`. */
+const seedsOf = (name: string, opts: unknown): { hosts: string[], rendezvous: string[], keys: Keys, hold: 'all' | number } | FeroError => {
   if (opts !== undefined && (opts === null || typeof opts !== 'object')) return refused('config', name, { detail: 'options that are not an object' })
   const o = (opts ?? {}) as Readonly<Record<string, unknown>>
   // Off, a server's option is let through and left unread.
@@ -116,8 +120,8 @@ const seedsOf = (name: string, opts: unknown): { hosts: string[], rendezvous: st
     if (o[k] === undefined || k === 'hosts' || k === 'rendezvous' || k === 'server' || k === 'hold' || READING.some((r) => r.key === k) || SERVER_KEYS.includes(k)) continue
     return refused('config', name, { detail: `the option ${k}`, hint: `Leave ${k} out: a client takes hosts, rendezvous, server: false, linger, connect, hold and, on Node, project.` })
   }
-  const { hold } = o
-  if (hold !== undefined && hold !== 'all') return refused('config', name, { detail: `hold ${shown(hold)}: it must be 'all'`, hint: 'Give hold: \'all\' to keep every row here, or leave it out: connect() keeps what it names.' })
+  const hold = holdOf(o['hold'])
+  if (hold === null) return refused('config', name, { detail: `hold ${shown(o['hold'])}: it must be 'all' or a size from 1MB`, hint: 'Give hold: \'all\' to keep every row here, a size such as \'200MB\' to keep rows after their last link ends, for the next link to start from, or leave it out: connect() keeps what it names.' })
   const hosts = listOf(o['hosts'])
   const rendezvous = listOf(o['rendezvous'])
   if (hosts === null || (o['hosts'] !== undefined && hosts.length === 0)) {
@@ -130,7 +134,7 @@ const seedsOf = (name: string, opts: unknown): { hosts: string[], rendezvous: st
     return refused('config', name, { detail: 'both hosts and rendezvous', hint: 'Name the servers in hosts, or the directories in rendezvous: not both.' })
   }
   const keys = keysOf(name, o)
-  return keys instanceof FeroError ? keys : { hosts, rendezvous, keys, all: hold === 'all' }
+  return keys instanceof FeroError ? keys : { hosts, rendezvous, keys, hold }
 }
 
 /**
@@ -147,12 +151,12 @@ export const open = (name: string, opts?: OpenOptions, client: Client | (() => C
     const c = typeof client === 'function' ? client() : client
     const res = c.resource(name, seeds.hosts, seeds.rendezvous, seeds.keys)
     // Its whole is asked for from here, so its handle counts from here too: another's close() is not the last.
-    const held = seeds.all ? c.hold(res, true) : null
+    const held = seeds.hold === 'all' ? c.hold(res, 'all') : null
     c.listen(res, (e: OpenEvent) => {
       if (e.kind === 'failed') return reject(e.error)
       // Off, the open resolves once a server's HELLO comes, before the layout is learned.
       if (!rule('open.2', () => e.kind !== 'reached', true)) return
-      const go = (): void => { resolve(handleOf(c, held ?? c.hold(res))) }
+      const go = (): void => { resolve(handleOf(c, held ?? c.hold(res, seeds.hold))) }
       // With no server found it goes on with no rows (`open.4`). Off, with a server it does too.
       if (held?.all == null || !res.learned || !rule('open.3', on, false)) return go()
       // A stop ends the whole before its pictures came: no open, and no handle left behind.
@@ -166,7 +170,7 @@ export const open = (name: string, opts?: OpenOptions, client: Client | (() => C
 
 /** The handle `holder` of a resource on `c`, as app code has it. */
 const handleOf = (c: Client, holder: Holder): Opened => {
-  const { name, wholes } = holder.res
+  const { name, holds } = holder.res
   const plain = (steps: readonly unknown[], verb: 'set' | 'remove', value: unknown, opts: unknown, assign: boolean): unknown => {
     const r = c.write(holder, steps, verb === 'set' ? 'update' : 'remove', value, opts, undefined, undefined, assign)
     if (!(r instanceof FeroError)) return r
@@ -177,7 +181,7 @@ const handleOf = (c: Client, holder: Holder): Opened => {
   const host: LensHost = {
     name,
     // A client holds every row on purpose while an open's hold: 'all' does (line.2).
-    get every() { return [...wholes].some((l) => !l.ended) },
+    get every() { return [...holds].some((h) => h.all?.ended === false) },
     write: (steps, verb, value, opts, assign) => {
       // A room's verbs, on a lens of one step of a resource held at depth 2 (room.ts). Any other
       // way to write a whole room, an assignment or `delete` among them, is `bad-path` at its key.

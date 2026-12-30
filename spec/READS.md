@@ -19,7 +19,8 @@ Step A7 of the full API (slice 4), on a page of its own because [SURFACE.md](SUR
 - ended reads (`link-ends.7`; pick 13): `h.value` after the end, and a read through the root's view taken before, throw `ended`; the view, `View` in `reads.ts`, is the link's own;
 - left of `connect()` (`line.1`, `.2`; pick 18), `lens.ts`'s `leftOf`, at run time: a host whose refusal is not `not-held`, a server's handler's or a client's while an open there has `hold: 'all'`, is `LensHost.every`;
 - the open's `hold: 'all'` and `connect.wait` (`open.3`, `.4`; pick 19), in `index.ts` and `opens.ts`: the whole is a link of the open's own, asked for at the call, and what is asked before a layout is known waits for it (`reads.ts`, `subs.ts`, `log.ts`); and a root read that waits for a group's picture (`selection.6`; pick 20);
-- the linger (`share.2`'s first half; pick 16), in `reads.ts`: a selection's `END` by the client's ticks, a link inside it with no trip where it is at the floor, a write's done waiting for it as for a live one, `close()` and a stop at once; and the keys' reader (pick 15), the names, defaults and ranges 7.3 item 46's lean in `opening.ts`, `server/config.ts` reading the layers on Node.
+- the linger (`share.2`'s first half; pick 16), in `reads.ts`: a selection's `END` by the client's ticks, a link inside it with no trip where it is at the floor, a write's done waiting for it as for a live one, `close()` and a stop at once; and the keys' reader (pick 15), the names, defaults and ranges 7.3 item 46's lean in `opening.ts`, `server/config.ts` reading the layers on Node;
+- a hold as a size (`share.3`; pick 17), in `reads.ts` and `kept.ts`: the rows a closed selection leaves sit beside the store, so nothing reads them, and go back into it for the next link, which is ready with them at once: the server sends nothing on a resume with nothing new, so no word of it comes to wait for.
 
 **What each rule needs.** Each id was looked for in the code; where it has no site, nothing of it is built.
 
@@ -35,7 +36,7 @@ Step A7 of the full API (slice 4), on a page of its own because [SURFACE.md](SUR
 | `link-ends.2`, `.3`, `.5` | ends safe twice; `until`'s kinds; one listener a signal or a target | all three, in `ends.ts`, for a link, a loop, `changes()` and a `get()` that waits | A7a |
 | `link-ends.6` | the line in development | nothing | A7a, once 7.3 item 45 is answered; the browser's, A12 |
 | `link-ends.7` | `ended` for a read after the link's end | on a row, a field and the root, through `h.value` and the root's view | a partition's view where keys have two steps, with 7.3 item 22: a room's link gives its room frozen today, no view |
-| `share.2`, `.3` | the linger; a hold as a size | the linger (`share.2`): at its end the rows go | A7a, the size at step 12 |
+| `share.2`, `.3` | the linger; a hold as a size | both | A7a |
 | `line.1`, `.2` | only plain data left of `connect()`; `not-held` for an operator over rows not held | both at run time; `line.1`'s types have no typed lens yet | served views, slice 5 |
 | `open.3`, `.4` | `hold: 'all'`; `connect.wait` | both | A7a |
 | `open.5` | `config-differs` for a resource key unlike the stored one | nothing | slice 2's settings record |

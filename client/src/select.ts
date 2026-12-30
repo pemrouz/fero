@@ -47,6 +47,9 @@ export class Selections {
     return this.#of(res).get(rows, path, opts)
   }
 
+  /** An open that held `res` closed: what its closed selections keep fits the sizes left (`share.3`). */
+  fit(res: Resource): void { this.#reads.get(res.name)?.fit() }
+
   /** The positions seen of `res`. */
   positions(res: Resource): Positions { return this.#of(res).positions }
 

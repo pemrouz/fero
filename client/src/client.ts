@@ -562,12 +562,16 @@ export class Client {
 
   // ---- Handles and close (`open.6`'s half) ----
 
-  /** A new handle of `res`, as an open gives one: with `all`, it holds every row, a whole selection, until its close() (`open.3`). */
-  hold(res: Resource, all = false): Holder {
+  /**
+   * A new handle of `res`, as an open gives one, with its `hold` until its close(): `'all'`, every
+   * row, a whole selection (`open.3`); a size in bytes, the rows closed selections leave (`share.3`).
+   */
+  hold(res: Resource, hold: 'all' | number = 0): Holder {
     res.handles++
-    const link = all ? this.reads.connect(res, [], [], null) : null
-    if (link !== null) res.wholes.add(link)
-    return { res, closed: false, all: link }
+    const all = hold === 'all' ? this.reads.connect(res, [], [], null) : null
+    const h: Holder = { res, closed: false, all, size: hold === 'all' ? 0 : hold }
+    if (hold !== 0) res.holds.add(h)
+    return h
   }
 
   /**
@@ -596,9 +600,12 @@ export class Client {
     if (h.closed) return false
     h.closed = true
     h.res.handles--
-    if (h.all !== null) h.res.wholes.delete(h.all)
+    const held = h.res.holds.delete(h)
     if (last) this.close(h.res)
-    else h.all?.end('close')
+    else if (held) {
+      h.all?.end('close')
+      this.reads.fit(h.res)
+    }
     return true
   }
 

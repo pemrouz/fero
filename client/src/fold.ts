@@ -154,15 +154,18 @@ export const runWrite = (taken: readonly Taken[]): Write => {
   return w
 }
 
-/** A picture's change as a store write: its removes, then its puts. Throws Unfoldable before anything is applied. */
-export const pictureWrite = (removes: readonly string[], puts: readonly { key: string, version: Parts, value: unknown }[]): Write => {
+/** A row as a picture brings it, its version as `lane()` takes it (`versionNo`). */
+export interface Put { readonly key: string, readonly version: number, readonly value: unknown }
+
+/** A picture's change as a store write: its removes, then its puts. */
+export const pictureWrite = (removes: readonly string[], puts: readonly Put[]): Write => {
   const w: Write = { recs: [], versions: [] }
   for (const key of removes) {
     w.recs.push({ type: typeCode('remove'), key: [key] })
     w.versions.push(0)
   }
   for (const p of puts) {
-    w.versions.push(versionNo(p.version))
+    w.versions.push(p.version)
     w.recs.push({ type: typeCode('update'), key: [p.key], value: p.value })
   }
   return w
@@ -223,7 +226,7 @@ export const fold = (f: Folder, w: Write, places?: (Parts | undefined)[]): Entry
 
 /**
  * One write whose diff no one reads, one `lane()` call with no entries: a log reader's row below its
- * lens (`log-reader.7`), and rows no one holds any more.
+ * lens (`log-reader.7`), rows no one holds any more, and rows a hold kept (`share.3`).
  */
 export const foldIn = (f: Folder, w: Write): void => {
   f.tally.runs++
