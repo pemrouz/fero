@@ -33,8 +33,8 @@ sold 212, failed 0, total 212
 sold 240, failed 0, total 240
 ```
 
-`fero run` starts the dead server again. It takes a while to come up, to be sure that the old process
-is gone, and then it catches up from the other two by itself. Then you can kill another one.
+`fero run` starts the dead server again, and it catches up from the other two by itself. Then you can
+kill another one.
 
 Type `stop` in the till's terminal to end the day. It compares its own list of sales with what the
 servers kept:
