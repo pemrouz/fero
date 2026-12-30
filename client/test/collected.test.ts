@@ -8,6 +8,7 @@ import v8 from 'node:v8'
 import vm from 'node:vm'
 import { PassThrough } from 'node:stream'
 import { open, type OpenOptions } from '../src/index.ts'
+import { startClient, stopClient } from '../src/live.ts'
 import { offHits, switchAllOn, switchOff } from '../src/rule.ts'
 import { Script, settle, type Any } from './script.ts'
 import { J, K, M, go, keeper } from './reading.ts'
@@ -100,6 +101,64 @@ test('C10 what fero holds for itself gives no line: an open\'s whole, and a get(
   s.put({ [K]: { n: 5 } })
   await go(s)
   assert.deepEqual(await p, { n: 5 })
+})
+
+test('C10 a row\'s key goes into the line cleaned: one line, whatever is in it', async () => {
+  const { s, f } = await start()
+  const drop = (): void => { f.data['a\nfero: b\u001b[2J'].connect(() => {}) }
+  drop()
+  await go(s)
+  await collect()
+  assert.equal(s.said.length, 1)
+  assert.doesNotMatch(s.said[0] as string, /[\n\u001b]/)
+  assert.match(s.said[0] as string, /^fero: a link on orders\.a.*fero: b/)
+})
+
+test('C10 a client on Node told that the app is in development gives the line (link-ends.6)', async () => {
+  const lines: string[] = []
+  const write = process.stderr.write
+  process.stderr.write = ((x: Any) => { lines.push(String(x)); return true }) as typeof write
+  try {
+    // No server is there: the open goes on without one.
+    const client = startClient('p', true)
+    const f = await open('orders', { hosts: ['127.0.0.1:1'], connect: { wait: 100 } }, client) as Any
+    const drop = (): void => { f.data[K].connect(() => {}) }
+    drop()
+    await collect()
+    await f.close()
+  } finally {
+    process.stderr.write = write
+    stopClient()
+  }
+  assert.deepEqual(lines.filter((x) => x.includes('collected')), [`${line(`orders.${K}`)}\n`])
+})
+
+test('C6 the last close(), and the client\'s end, let go of every row a size keeps, though app code holds a handle of a link: one whose link had ended, and one whose link ends so (share.3)', async () => {
+  for (const ends of ['close', 'client']) {
+    const { s, f } = await start(false, { hold: '1MB' } as Partial<OpenOptions>)
+    const rows: WeakRef<object>[] = []
+    const visit = async (): Promise<Any> => {
+      const h = f.data[K].connect()
+      await h.ready
+      rows.push(new WeakRef(h.value))
+      h.disconnect()
+      const g = f.data[J].connect()
+      await g.ready
+      rows.push(new WeakRef(g.value))
+      // The last to end: the store still names the last row it let go of.
+      return f.data[M].connect().ready
+    }
+    const held = await visit()
+    await go(s)
+    await collect()
+    assert.notEqual(rows[0]?.deref(), undefined, 'K is kept')
+    if (ends === 'close') await f.close(); else s.client.end()
+    await go(s)
+    await collect()
+    assert.deepEqual(rows.map((r) => r.deref()), [undefined, undefined], ends)
+    // Held to here.
+    assert.throws(() => held.value, { code: 'ended' })
+  }
 })
 
 test('C10 out of development no link gives a line (link-ends.6)', async () => {

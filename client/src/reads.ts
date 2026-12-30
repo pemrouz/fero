@@ -531,8 +531,9 @@ export class Reads {
       read.err(why ?? refused('closed', this.name, { key: [read.key], detail: 'close() while a read was in flight' }))
     }
     for (const x of this.#waiting.splice(0)) x.err(why ?? refused('closed', this.name, { detail: 'close() while a read was in flight' }))
-    // No link comes back for what its selections would keep.
+    // No link comes back for what its selections keep, or would.
     this.res.holds.clear()
+    this.fit()
     let unread = false
     // Each link ends, and then each selection that lingers, as its link's end left it.
     for (const sel of [...this.#parts.values(), this.#whole]) {
@@ -540,7 +541,6 @@ export class Reads {
     }
     if (why !== null && says(unread)) this.#net.fault(-1, why)
     for (const sel of [...this.#parts.values(), this.#whole]) if (this.#unlinger(sel)) this.#endSel(sel)
-    this.#kept.fit(0)
   }
 
   // ---- get (2.9) ----

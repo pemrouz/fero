@@ -729,6 +729,24 @@ test('C7 hold: \'all\' and connect.wait: with no server it resolves too, and a r
   assert.deepEqual(t.said, [])
 })
 
+test('C7 with the resource\'s servers up and none of the session\'s, the line names the session\'s resource, and hold: \'all\' still waits for its pictures (open.3, open.4)', async () => {
+  const s = new Script()
+  s.put({ [K]: { n: 1 } })
+  Object.assign(s.auto, { hints: false, subs: false })
+  const p = opening(s, { hold: 'all', connect: { wait: 100 } })
+  const asked = s.kind('hint')
+  assert.deepEqual([...new Set(asked.map((g) => g.ask.check?.name))].toSorted(), [SESSIONS, 'orders'])
+  for (const g of asked) if (g.ask.check?.name === 'orders') s.reply(g)
+  await go(s)
+  s.tick(100)
+  assert.match(s.said[0] as string, /^fero: no server of #sessions answered in 0\.1 s, /)
+  assert.equal(await settled(p), false)
+  for (const g of [0, 1]) s.answer(whole(s, g))
+  await go(s)
+  const f: Any = await p
+  assert.deepEqual([await f.data.get(), s.said.length], [{ [K]: { n: 1 } }, 1])
+})
+
 test('C7 links made before the layout is known: the whole sends one SUB a group once it is, and the partition gives way to it as one made after does (open.4; selection.4)', async () => {
   const s = new Script()
   s.put({ [K]: { n: 1 } })
