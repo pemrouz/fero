@@ -807,7 +807,8 @@ fn an_open_founded_here_and_kept_by_another_start_is_answered_once_held_again() 
     let key = (id(ORDERS), 0);
     for applied in [true, false] {
         let (mut home, mut other) = (T::new(1), two().1);
-        let open = Hand::Open { resource: ORDERS_NO, group: 0, id: id(ORDERS), founds: true, name: ORDERS, options: &[8, 0] };
+        let open =
+            Hand::Open { resource: ORDERS_NO, group: 0, id: id(ORDERS), founds: true, name: ORDERS, options: &[8, 0] };
         home.form(&open);
         let (p, term) = (home.peers.helper(), home.view(key).term);
         let (from, me) = (home.peers.id(p), home.peers.me_id());
