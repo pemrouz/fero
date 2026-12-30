@@ -18,8 +18,8 @@ import { type Step } from './codec/change.ts'
 import { type Commit } from './fold.ts'
 import { FeroError, refused } from './error.ts'
 import { type Stop } from './world.ts'
-import { type Target, isSignal, listen, untilOf } from './ends.ts'
-import { isFn, isLens, isPlainObject } from './lens.ts'
+import { type Target, listen, signalOf, untilOf } from './ends.ts'
+import { isFn, isLens, isPlainObject, optionsOf } from './lens.ts'
 import { NAMED, namedStep } from './get.ts'
 
 /** A link's callback. */
@@ -104,25 +104,12 @@ export const linkArgs = (resource: string, args: readonly unknown[]): LinkArgs |
   const o = fn !== null || a === undefined ? b : a
   if (o === undefined) return fn === null ? BARE : { fn, signal: null, until: null }
   if (!isPlainObject(o)) return bad(`an argument to connect() that is ${isLens(o) ? 'a lens' : `of type ${o === null ? 'null' : typeof o}`}, neither a callback nor its options`)
-  let signal: Stop | null = null
-  let until: Target | null = null
-  for (const k of Reflect.ownKeys(o)) {
-    const d = Object.getOwnPropertyDescriptor(o, k)
-    if (typeof k !== 'string' || (k !== 'signal' && k !== 'until') || d === undefined || !('value' in d) || d.enumerable !== true) {
-      return bad(`connect() option ${String(k)}`, (typeof k === 'string' ? STEERS[k] : undefined) ?? 'connect() takes signal and until.')
-    }
-    const v: unknown = d.value
-    if (v === undefined) continue
-    if (k === 'signal') {
-      if (!isSignal(v)) return bad('a signal that is no AbortSignal', 'Pass signal as an AbortController\'s signal.')
-      signal = v
-    } else {
-      const u = untilOf(resource, 'connect()', v)
-      if (u instanceof FeroError) return u
-      until = u
-    }
-  }
-  return { fn, signal, until }
+  const given = optionsOf(o, ['signal', 'until'])
+  if (typeof given === 'string') return bad(`connect() option ${given}`, STEERS[given] ?? 'connect() takes signal and until.')
+  const signal = given.signal === undefined ? null : signalOf(resource, given.signal)
+  const until = given.until === undefined ? null : untilOf(resource, 'connect()', given.until)
+  if (signal instanceof FeroError) return signal
+  return until instanceof FeroError ? until : { fn, signal, until }
 }
 
 const BARE: LinkArgs = Object.freeze({ fn: null, signal: null, until: null })

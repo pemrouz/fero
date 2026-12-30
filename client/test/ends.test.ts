@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { FeroError } from '../src/error.ts'
 import { offHits, switchAllOn, switchOff } from '../src/rule.ts'
-import { type Any, settle, settled } from './script.ts'
+import { type Any, rejection, settle, settled } from './script.ts'
 import { J, K, start } from './reading.ts'
 
 /** An AbortSignal by its shape, which counts its listeners. */
@@ -158,6 +158,14 @@ test('C3 until refuses an HTTP request and anything else bad-target, and connect
   throwsCode(() => f.data[K].connect({ from: 1 }), 'bad-arg', /changes\(/)
   throwsCode(() => f.data[K].connect({ at: 1 }), 'bad-arg', /past\(/)
   throwsCode(() => f.data[K].changes({ signal: {} }), 'bad-arg', /signal/)
+  // Options are a plain object of data properties, for connect(), get() and changes() alike.
+  const getter = Object.defineProperty({}, 'signal', { get: () => new AbortController().signal, enumerable: true })
+  const made = new (class Opts { credit = '1MB' })()
+  for (const o of [getter, made, Object.defineProperty({}, 'from', { value: 'latest' }), { [Symbol('s')]: 1 }]) {
+    throwsCode(() => f.data[K].changes(o), 'bad-arg')
+    throwsCode(() => f.data[K].connect(o), 'bad-arg')
+    assert.equal(((await rejection(f.data[K].get(o))) as FeroError).code, 'bad-arg')
+  }
   await settle()
   assert.equal(s.subs.length, subs, 'nothing sent')
   // Each form is taken.

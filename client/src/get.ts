@@ -17,8 +17,8 @@ import { type Store, freeze } from './data.ts'
 import { type Step } from './codec/change.ts'
 import { FeroError, refused } from './error.ts'
 import { type Stop } from './world.ts'
-import { isSignal } from './ends.ts'
-import { isFn, isLens, isPlainObject } from './lens.ts'
+import { signalOf } from './ends.ts'
+import { isFn, isLens, isPlainObject, optionsOf } from './lens.ts'
 import { durationOf } from './write.ts'
 
 /** What a `get()` asks (spec/READS.md pick 7): its value, with the row's version or not; a test to wait for; what ends a wait. */
@@ -36,7 +36,7 @@ export const PLAIN: GetOpts = Object.freeze({ version: false, when: null, signal
 /** `get({ version: true })`, as `set(fn)` reads its row. */
 export const VERSIONED: GetOpts = Object.freeze({ ...PLAIN, version: true })
 
-const OPTIONS = new Set(['version', 'fresh', 'when', 'signal', 'timeout'])
+const OPTIONS = ['version', 'fresh', 'when', 'signal', 'timeout']
 const TAKES = 'get() takes version: true, when: a function, signal: an AbortSignal and timeout: a Duration such as \'5s\'.'
 
 /**
@@ -60,11 +60,9 @@ export const getArgs = (resource: string, args: readonly unknown[], root: boolea
   let when: ((value: unknown) => unknown) | null = null
   let signal: Stop | null = null
   let timeout: number | null = null
-  for (const k of Reflect.ownKeys(o)) {
-    const d = Object.getOwnPropertyDescriptor(o, k)
-    if (typeof k !== 'string' || !OPTIONS.has(k) || d === undefined || !('value' in d) || d.enumerable !== true) return bad(`get() option ${String(k)}`)
-    const v: unknown = d.value
-    if (v === undefined) continue
+  const given = optionsOf(o, OPTIONS)
+  if (typeof given === 'string') return bad(`get() option ${given}`)
+  for (const [k, v] of Object.entries(given)) {
     if (k === 'version' || k === 'fresh') {
       if (v !== true) return bad(`get() given ${k}: ${typeof v === 'string' ? JSON.stringify(v.slice(0, 32)) : String(v)}`, `Pass ${k}: true, or leave it out.`)
       if (k === 'version') version = true
@@ -73,8 +71,9 @@ export const getArgs = (resource: string, args: readonly unknown[], root: boolea
       if (!isFn(v)) return bad(`a when that is ${isLens(v) ? 'a lens' : `of type ${typeof v}`}`, 'Pass when a function of the value that gives true once the wait is over.')
       when = v
     } else if (k === 'signal') {
-      if (!isSignal(v)) return bad('a signal that is no AbortSignal', 'Pass signal as an AbortController\'s signal.')
-      signal = v
+      const sig = signalOf(resource, v)
+      if (sig instanceof FeroError) return sig
+      signal = sig
     } else {
       const ms = durationOf(resource, v, 'timeout')
       if (ms instanceof FeroError) return ms

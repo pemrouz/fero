@@ -61,6 +61,21 @@ export const isPlainObject = (v: unknown): v is Record<string | symbol, unknown>
   return proto === Object.prototype || proto === null
 }
 
+/**
+ * The options a plain object gives (2.11): each own key one of `names`, an enumerable data
+ * property, so a getter, a hidden key and a symbol are not; one `undefined` is left out. Gives
+ * them in the object's order, or the text of the first key that is not so.
+ */
+export const optionsOf = (o: Record<string | symbol, unknown>, names: readonly string[]): Record<string, unknown> | string => {
+  const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>
+  for (const k of Reflect.ownKeys(o)) {
+    const d = Object.getOwnPropertyDescriptor(o, k)
+    if (typeof k !== 'string' || !names.includes(k) || d === undefined || !('value' in d) || d.enumerable !== true) return String(k)
+    if (d.value !== undefined) out[k] = d.value
+  }
+  return out
+}
+
 /** What a lens asks of its resource. */
 export interface LensHost {
   readonly name: string

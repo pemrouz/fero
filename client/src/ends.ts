@@ -11,6 +11,10 @@ import { type FeroError, refused } from './error.ts'
 /** Whether `v` is an `AbortSignal`, as a read takes it: an `aborted` flag and listeners. */
 export const isSignal = (v: unknown): v is Stop => typeof (v as Stop | null)?.aborted === 'boolean' && typeof (v as Stop).addEventListener === 'function'
 
+/** A read's `signal` (spec/READS.md pick 7), else its `bad-arg`: `connect()`, `get()` and `changes()` take it so. */
+export const signalOf = (resource: string, v: unknown): Stop | FeroError =>
+  isSignal(v) ? v : refused('bad-arg', resource, { detail: 'a signal that is no AbortSignal', hint: 'Pass signal as an AbortController\'s signal.' })
+
 /** What ends a read when it closes (API.md's `Closes`): a Node socket, stream or response, a `ws` socket, a WebSocket. */
 type Once = { once(ev: 'close', fn: () => void): unknown }
 export type Closes = (Once & { readonly destroyed: boolean, readonly method?: never }) | (Once & { readonly readyState: number }) | { close(): void, readonly readyState: number, onclose: unknown }

@@ -41,7 +41,8 @@ import { type Resource } from './opens.ts'
 import { Picture } from './picture.ts'
 import { type Sub, type Subs } from './subs.ts'
 import { READ, textMs } from './write.ts'
-import { type Closes, type Target, isSignal, listen, untilOf } from './ends.ts'
+import { type Closes, type Target, listen, signalOf, untilOf } from './ends.ts'
+import { isPlainObject, optionsOf } from './lens.ts'
 
 // ---- The types (API's `changes()`; pick 10's types half) ----
 
@@ -565,12 +566,13 @@ export class Logs {
    */
   open(res: Resource, rows: string[], path: string[], opts: unknown): Changes<Entry> {
     const name = res.name
-    if (opts !== undefined && (opts === null || typeof opts !== 'object' || Array.isArray(opts))) throw refused('bad-arg', name, { detail: 'changes() options that are no object', hint: ARGS })
-    const o = (opts ?? {}) as Record<string, unknown>
-    for (const k of Object.keys(o)) if (!['from', 'to', 'credit', 'signal', 'until'].includes(k)) throw refused('bad-arg', name, { detail: `changes() option ${k}`, hint: ARGS })
+    if (opts !== undefined && !isPlainObject(opts)) throw refused('bad-arg', name, { detail: 'changes() options that are no plain object', hint: ARGS })
+    const o = opts === undefined ? {} : optionsOf(opts, ['from', 'to', 'credit', 'signal', 'until'])
+    if (typeof o === 'string') throw refused('bad-arg', name, { detail: `changes() option ${o}`, hint: ARGS })
     const credit = creditOf(name, o.credit)
     if (credit instanceof FeroError) throw credit
-    if (o.signal !== undefined && !isSignal(o.signal)) throw refused('bad-arg', name, { detail: 'a signal that is no AbortSignal', hint: 'Pass signal as an AbortController\'s signal.' })
+    const signal = o.signal === undefined ? null : signalOf(name, o.signal)
+    if (signal instanceof FeroError) throw signal
     const until = o.until === undefined ? null : untilOf(name, 'changes()', o.until)
     if (until instanceof FeroError) throw until
     const root = rows.length === 0
@@ -589,7 +591,7 @@ export class Logs {
       r.begin(plan)
     }
     this.#all.add(r)
-    r.listen((o.signal ?? null) as Stop | null, until)
+    r.listen(signal, until)
     return r
   }
 
