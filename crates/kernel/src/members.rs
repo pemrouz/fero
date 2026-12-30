@@ -129,7 +129,8 @@ pub struct Machine {
     pub room: u8,
 }
 
-/// What changed in one row, told once a change.
+/// What changed in one row, or for the hosts with no row, told once a
+/// change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
     /// A row was made: a machine this server did not know.
@@ -143,6 +144,9 @@ pub enum Change {
     /// Its pings have said full past `evict.after`: healing counts it gone
     /// (HEAL 2.11).
     Full(u32),
+    /// The hosts `hosts` names that have no row yet are gone: silent past
+    /// `evict.after` from the first tick.
+    Unheard,
 }
 
 /// What the table's inputs give, in buffers the caller owns and clears.
@@ -335,6 +339,10 @@ pub struct Machines {
     /// No row that is not gone falls due before this: the time its
     /// silence passes `evict.after`. A tick before it walks nothing.
     soonest: u64,
+    /// A host `hosts` names with no row yet is silent from the first tick
+    /// too: the time past which it is gone, `u64::MAX` before that tick,
+    /// and 0 once told (HEAL 2.5, "Counting machines").
+    unheard: u64,
     /// The rows the tick's walks have looked at, in all: with the `tally`
     /// feature only, so a test can hold that a tick at rest looks at none.
     #[cfg(feature = "tally")]
@@ -361,6 +369,7 @@ impl Machines {
             dial: o.dial_ms,
             clocked: false,
             soonest: u64::MAX,
+            unheard: u64::MAX,
             #[cfg(feature = "tally")]
             looked: 0,
         };
@@ -553,6 +562,7 @@ impl Machines {
                 m.full = m.full.map(|at| at.max(now));
             }
             self.soonest = now.saturating_add(self.evict);
+            self.unheard = self.soonest;
             return;
         }
         let mut soonest = u64::MAX;
@@ -586,6 +596,19 @@ impl Machines {
             }
             if !m.gone {
                 soonest = soonest.min(due);
+            }
+        }
+        if self.unheard != 0 && self.hosts.iter().any(|h| h.row.is_none()) {
+            if now > self.unheard {
+                // `link-pings.3`: the hosts no frame reached are gone too.
+                // Off, they never are.
+                rule!("link-pings.3", {
+                    self.unheard = 0;
+                    fx.changes.push(Change::Unheard);
+                });
+            }
+            if self.unheard != 0 {
+                soonest = soonest.min(self.unheard);
             }
         }
         self.soonest = soonest;
@@ -707,6 +730,16 @@ impl Machines {
     #[must_use]
     pub fn named(&self, name: &[u8; 16]) -> bool {
         self.hosts.is_empty() || self.hosts.iter().any(|h| h.name == *name)
+    }
+
+    /// How many machines `hosts` names that have no row yet, none of them
+    /// heard, while they are not gone (HEAL 2.5, "Counting machines").
+    #[must_use]
+    pub fn unheard(&self) -> u64 {
+        if self.unheard == 0 {
+            return 0;
+        }
+        self.hosts.iter().map(|h| u64::from(h.row.is_none())).sum()
     }
 
     /// The rows of the machines `hosts` names that have one, in its order.

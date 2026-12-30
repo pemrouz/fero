@@ -28,6 +28,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("link-pings.2", "a_hello_is_a_sign_of_life"),
     ("link-pings.3", "a_peer_silent_past_evict_after_is_gone"),
     ("link-pings.3", "a_machine_never_heard_is_gone_from_when_it_was_known"),
+    ("link-pings.3", "a_host_with_no_row_is_gone_past_evict_after_from_the_first_tick"),
     ("link-pings.4", "the_gone_mark_clears_when_it_answers"),
     ("link-pings.4", "any_frame_clears_the_gone_mark"),
     ("link-pings.4", "a_long_cut_link_is_gone_once_and_back_once"),
