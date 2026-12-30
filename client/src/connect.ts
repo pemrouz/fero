@@ -184,7 +184,8 @@ export class LiveLink {
     this.#readied = true
     this.#ready?.ok(this.handle)
     if (this.fn === null) return
-    this.last = v
+    // Only a field's link asks its last value (`state-rule.1`): a row's would keep its old row.
+    if (this.path.length > 0) this.last = v
     call(this, v, this.#source.first(), this.#source.print)
   }
 

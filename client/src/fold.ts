@@ -359,13 +359,16 @@ export const deliver = (tally: FoldTally, links: Iterable<LiveLink>, made: () =>
   for (const l of links) {
     if (l.first !== 'done' || (l.fn === null && l.path.length === 0)) continue
     const v = l.value()
-    // A link with no callback is called for nothing, but a name into an array ends it too (`lens.6`).
-    if (v === NAMED) {
-      l.named()
-      continue
+    // A row's or the root's link meets no name step, and takes every commit (`state-rule.1`).
+    if (l.path.length > 0) {
+      // A link with no callback is called for nothing, but a name into an array ends it too (`lens.6`).
+      if (v === NAMED) {
+        l.named()
+        continue
+      }
+      if (l.fn === null || !moved(l.path, l.last, v)) continue
+      l.last = v
     }
-    if (l.fn === null || !moved(l.path, l.last, v)) continue
-    l.last = v
     // Off, each link gets an object of its own.
     let c = rule('commit-object.1', () => true, false) ? (shared ??= make()) : make()
     if (depth === 2 && l.path.length > 0) {
