@@ -665,7 +665,9 @@ fn o15_an_adopted_id_no_server_holds_says_once_that_it_waits_for_a_holder() {
 /// holder (form 15): the take holds one kind 15, the open's number and the
 /// wall time of the open, and a client's check of the name, `retry` until
 /// then, is answered `moved` to the holder. A second naming says nothing
-/// again; one for an open not waiting is dropped. Once the store answers
+/// again; one for an open not waiting is dropped. A holder at this
+/// server's own address, a dead start's from another computer, sends nobody
+/// to this server again: `retry`. Once the store answers
 /// and the open goes on, the check reaches the open (spec/DISK.md 2.10).
 #[test]
 fn o16_an_open_that_waits_on_a_holder_says_so_once_and_sends_checks_there() {
@@ -687,10 +689,14 @@ fn o16_an_open_that_waits_on_a_holder_says_so_once_and_sends_checks_there() {
     wire::num::put_varint(&mut said, n);
     wire::num::put_varint(&mut said, 1_700_000_000_005);
     assert_eq!(waits(&mut t), [said], "one kind 15");
-    assert_eq!(t.send(1, &[w(1, 0, 1)]), [a(1, 1, MOVED).to(holder).sent()], "moved to the holder");
+    let moved = A { retry: Some(kernel::EARLY_MS), ..a(1, 1, MOVED) }.to(holder);
+    assert_eq!(t.send(1, &[w(1, 0, 1)]), [moved.sent()], "moved to the holder, after an early ask's wait");
     t.step(NodeIn::Hand(Hand::Holder { resource: n, address: holder }));
     t.step(NodeIn::Hand(Hand::Holder { resource: n + 1, address: "other:1" }));
     assert_eq!(waits(&mut t), Vec::<Vec<u8>>::new(), "said once");
+    t.step(NodeIn::Hand(Hand::Holder { resource: n, address: "me:1" }));
+    let early = A { retry: Some(kernel::EARLY_MS), ..a(1, 9, RETRY) };
+    assert_eq!(t.send(1, &[w(9, 0, 1)]), [early.sent()], "its own address: retry");
     let x = id();
     answer(&mut t, n, WRITE, c);
     answer(&mut t, n, CREATE, x);

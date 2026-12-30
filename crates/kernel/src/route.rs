@@ -193,6 +193,18 @@ impl Node {
         }
     }
 
+    /// What ask `ask` for a table that the server at `holder` holds, `""`
+    /// for none known, is told (spec/DISK.md 2.10): `moved` there, after the
+    /// wait of an early `retry`, so a client that two servers send to each
+    /// other goes round no faster. This server's own address, which a dead
+    /// start's record from another computer may name, sends nobody
+    /// anywhere: `retry`.
+    fn sent_on<'s>(&self, ask: u64, holder: &'s str) -> Said<'s> {
+        let to = Some(holder).filter(|h| !h.is_empty() && *h != self.address_of(self.me));
+        let code = if to.is_some() { MOVED } else { RETRY };
+        Said { moved_to: to, retry_after: Some(EARLY_MS), ..said(ask, code) }
+    }
+
     /// Group `group` of the resource numbered `number` judges `asks`, and
     /// their answers go out; `open` is as [`Node::step_judged`]'s. An ask
     /// that does not fit what is left of the open batch stops the step
@@ -236,12 +248,9 @@ impl Node {
             if self.early(link, a) {
                 // An open that waits for a table a live server holds sends
                 // the client there (spec/DISK.md 2.10).
-                let holder = a.check.and_then(|c| self.opens.holder(c.name)).map(alloc::string::String::from);
-                let said = match &holder {
-                    Some(address) => Said { moved_to: Some(address), ..said(a.ask, MOVED) },
-                    None => Said { retry_after: Some(EARLY_MS), ..said(a.ask, RETRY) },
-                };
-                self.answer_with(link, &said, None, None, out);
+                let holder = a.check.and_then(|c| self.opens.holder(c.name)).unwrap_or_default();
+                let holder = alloc::string::String::from(holder);
+                self.answer_with(link, &self.sent_on(a.ask, &holder), None, None, out);
             } else {
                 self.answer_code(link, a.ask, WRONG_CLUSTER, None, out);
             }
@@ -252,10 +261,7 @@ impl Node {
         // lives (spec/DISK.md 2.6).
         if let Some(l) = &self.resources[&number].lost {
             let holder = l.holder.clone();
-            let said = match holder.as_str() {
-                "" => said(a.ask, NO_LEADER),
-                to => Said { moved_to: Some(to), ..said(a.ask, MOVED) },
-            };
+            let said = if holder.is_empty() { said(a.ask, NO_LEADER) } else { self.sent_on(a.ask, &holder) };
             self.answer_with(link, &said, owed.then_some(number), None, out);
             return;
         }

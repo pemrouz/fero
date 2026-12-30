@@ -24,6 +24,12 @@ fn lost(holder: &str) -> (T, Vec<Sent>) {
     (t, sent)
 }
 
+/// Ask `ask` of link 1 sent on to the holder at `to`, after an early
+/// ask's wait.
+fn moved(ask: u64, to: &str) -> Sent {
+    A { retry: Some(kernel::EARLY_MS), ..a(1, ask, MOVED) }.to(to).hints(NONE).sent()
+}
+
 /// The answer to the restore asked: rows of group 0, then hard states of
 /// group 1 that say nothing, to the chain number it names.
 fn restored(t: &mut T, bodies: Vec<RowBody>) {
@@ -67,7 +73,7 @@ fn n_lost_a_lost_table_answers_nothing_more_and_sends_its_clients_on() {
     assert_eq!(at(&t), 2, "its rows stay as they stood");
     assert_eq!(
         t.send(1, &[w(2, 0, 3), w(3, 1, 3)]),
-        [a(1, 2, MOVED).to(B).hints(NONE).sent(), a(1, 3, MOVED).to(B).hints(NONE).sent()]
+        [moved(2, B), moved(3, B)]
     );
     t.step(NodeIn::Hand(Hand::Holder { resource: 1, address: "" }));
     assert_eq!(t.send(1, &[w(4, 0, 3)]), [a(1, 4, NO_LEADER).hints(NONE).sent()]);
@@ -92,7 +98,7 @@ fn n_lost_its_name_opened_again_takes_it_back_where_it_stood() {
     assert_eq!(t.stores, [ask], "one ask");
     assert_eq!(t.out.restores, [], "nothing is read before the folder is held");
     t.step(NodeIn::Hand(Hand::Holder { resource: 1, address: C }));
-    assert_eq!(t.send(1, &[w(5, 0, 3)]), [a(1, 5, MOVED).to(C).hints(NONE).sent()]);
+    assert_eq!(t.send(1, &[w(5, 0, 3)]), [moved(5, C)]);
     t.step(NodeIn::Store { resource: 1, form: KEEP, id: id() });
     assert_eq!(t.out.restores.len(), 1);
     // The other server committed the write that waited here, and one entry
@@ -122,7 +128,7 @@ fn n_lost_a_table_lost_again_before_its_restore_ends_starts_no_copy() {
     let rows = logged(&t);
     restored(&mut t, rows);
     assert_eq!(t.node.copies().count(), 0);
-    assert_eq!(t.send(1, &[w(5, 0, 3)]), [a(1, 5, MOVED).to(C).hints(NONE).sent()]);
+    assert_eq!(t.send(1, &[w(5, 0, 3)]), [moved(5, C)]);
     t.stores.clear();
     t.open(NAME);
     assert_eq!(t.stores.len(), 1);
