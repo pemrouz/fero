@@ -98,7 +98,8 @@ pub enum Bad {
     /// more than one batch; or a read-back with a link or sub number other
     /// than 0, no entry, or chain numbers that do not rise strictly.
     LogRead,
-    /// A boot piece whose first chain number is past its last.
+    /// A boot piece whose first chain number is past its last, but a
+    /// take's one empty last piece, 1 to 0.
     Boot,
     /// A store call done (kind 5) of a form other than 1 to 3.
     Store,
@@ -320,7 +321,9 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
         }
         kind::BOOT => {
             let (first, last, end) = (b.u64()?, b.u64()?, b.flag()?);
-            if first > last {
+            // A take's one empty last piece runs from 1 to 0 (spec/SHAPES.md
+            // 11, "One legal form"; spec/DISK.md 2.3 step 5).
+            if first > last && (first, last, end) != (1, 0, true) {
                 return Err(Bad::Boot);
             }
             Event::Boot { first, last, end }

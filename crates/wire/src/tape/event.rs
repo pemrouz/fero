@@ -66,7 +66,8 @@ pub enum Event<'a> {
     Boot {
         /// The piece's first chain number.
         first: u64,
-        /// Its last; never below `first`.
+        /// Its last; never below `first`, but in a take's one empty last
+        /// piece, 1 to 0.
         last: u64,
         /// Whether it is the boot's last piece.
         end: bool,
