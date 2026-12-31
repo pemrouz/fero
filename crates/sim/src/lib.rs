@@ -53,6 +53,7 @@ pub mod full_directory;
 pub mod full_disk;
 pub mod full_feed;
 pub mod full_found;
+pub mod full_fresh;
 pub mod full_journal;
 pub mod full_lapse;
 pub mod full_machines;

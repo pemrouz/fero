@@ -31,11 +31,11 @@ import { type Final, MonitorRed, behindOf, checkSeed, flowOf } from './monitor.t
 import type { Options } from './options.ts'
 import type { Outputs } from './outputs.ts'
 import { otherRows, porcupine } from './porcupine.ts'
-import { ServerApp } from './server-app.ts'
+import { METHODS, PEEK, ServerApp } from './server-app.ts'
 import { type SeedTrace, Recorder } from './tape.ts'
 import {
   type ConfigName, type Cut, type WasmModule, CLIENT_TICK, CONFIG, DELIVER, END, EXTRA, HAND_FORMS, PROJECT, START, START_MS, Sim,
-  TURN, churns, directs, rests, shares, votersOf,
+  TURN, callsMethods, churns, directs, rests, shares, votersOf,
 } from './wasm.ts'
 import { type ClientReach, clientReach } from './watch.ts'
 
@@ -49,8 +49,8 @@ const HEAL_TICKS = 4300
 /** A resting seed's calm ticks at least: a world client's `session.ms`, 1,500, and 300. */
 const REST_TICKS = 1_800
 /**
- * The heal's calm ticks on `methods` (2.9): a call may wait out its 10 s deadline, so a call's
- * deadline and 300 more.
+ * The heal's calm ticks where a client calls a method (2.9): a call may wait out its 10 s deadline,
+ * so a call's deadline and 300 more.
  */
 const METHODS_HEAL_TICKS = 10_300
 /** A resource's name by the id the world's store holds for it, among those a configuration opens and `#sessions`, or null. */
@@ -108,8 +108,10 @@ export interface Counts {
   stopped: number
   /** On `text-key`: the `outputs` monitor's captures and states compared across servers, and the takes told to `data`. */
   outputs: { captures: number, compared: number, told: number }
-  /** On `reads`: what the clients' fresh reads, waits and links did (reads.ts). */
+  /** On `reads` and `shared-root`: what the clients' fresh reads, waits and links did (reads.ts). */
   reads: typeof READS
+  /** On `shared-root`: the fresh reads made inside a handler, `peek`, and answered. */
+  peeked: number
   /** The answers that carried each refusal code, by the code's number, and the hand-offs a Node stepped, by form. */
   refused: number[], hands: number[]
 }
@@ -176,7 +178,7 @@ export class Runner {
   waited = 0
   /** The most bytes a picture's row held on the last seed's clients' frames, as `flow` counts them against its part cap. */
   rowMost = 0
-  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, runAnswers: 0, calls: 0, runDone: 0, runReads: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0), fresh: [0, 0, 0, 0], lapse: { removed: 0, ended: 0, told: 0 }, lease: { lapsed: 0, stopped: 0, renewed: 0, answered: 0, conflicts: 0 }, stopped: 0, outputs: { captures: 0, compared: 0, told: 0 }, reads: { ...READS }, refused: new Array<number>(256).fill(0), hands: new Array<number>(HAND_FORMS + 1).fill(0) }
+  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, runAnswers: 0, calls: 0, runDone: 0, runReads: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0), fresh: [0, 0, 0, 0], lapse: { removed: 0, ended: 0, told: 0 }, lease: { lapsed: 0, stopped: 0, renewed: 0, answered: 0, conflicts: 0 }, stopped: 0, outputs: { captures: 0, compared: 0, told: 0 }, reads: { ...READS }, peeked: 0, refused: new Array<number>(256).fill(0), hands: new Array<number>(HAND_FORMS + 1).fill(0) }
   /** Whether the Rust half's rule is switched off now. */
   #planted = false
   /** The recorder's side: each seed's tapes and journals, and their checks (tape.ts). */
@@ -228,7 +230,7 @@ export class Runner {
       st.handIns++
       this.counts.handIns++
       if (st.handIns > 1) red(`turn: server ${st.at} handed in twice in one step`)
-      // Each write a run hands in waits for its kind 9; only `methods` runs a call.
+      // Each write a run hands in waits for its kind 9; only a life with methods runs a call.
       const s = this.#servers[st.at] as Server
       let hands: ReturnType<typeof readHandIn>['hands']
       try {
@@ -236,7 +238,7 @@ export class Runner {
       } catch (e) {
         return red(`turn: server ${st.at}'s call 1 does not read: ${textOf(e)}`)
       }
-      if (hands.length > 0 && this.#config !== 'methods') red(`turn: server ${st.at} handed in a run's hand-in on ${this.#config}, where no call is made`)
+      if (hands.length > 0 && (s.app?.methods ?? null) === null) red(`turn: server ${st.at} handed in a run's hand-in on ${this.#config}, where no call is made`)
       for (const h of hands) {
         this.counts.runEntries++
         for (const n of h.numbers) {
@@ -288,7 +290,7 @@ export class Runner {
           st.lastRun = null
         }
         if (it.kind === NOTICES) this.largest7 = Math.max(this.largest7, it.size ?? 0)
-        // Kind 2 only on `methods`, each a call to a method the life's table holds: a client's, on
+        // Kind 2 only where a life holds methods, each a call to a method the life's table holds: a client's, on
         // a row or the root, or a server's own, on local link 0 with bit 31.
         if (it.kind === CALL) {
           const methods = s.app?.methods ?? null
@@ -331,7 +333,7 @@ export class Runner {
     this.sim.threads(this.#o.threads)
     this.sim.readers(this.#o.readers)
     if (this.#o.readers) this.sim.ringCap(1)
-    if (this.#o.clients === 'typescript') this.sim.healTicks(this.#config === 'methods' ? METHODS_HEAL_TICKS : HEAL_TICKS)
+    if (this.#o.clients === 'typescript') this.sim.healTicks(callsMethods(this.#config) ? METHODS_HEAL_TICKS : HEAL_TICKS)
     this.sim.ruleOff(this.#planted && this.#o.off !== null ? this.#o.off.id : null)
     this.sim.every(this.#o.every)
   }
@@ -436,7 +438,7 @@ export class Runner {
     this.#now = this.sim.now()
     this.#servers = Array.from({ length: cfg.servers }, (_, at): Server => ({ at, life: 0, fill: null, due: null, main: null, app: null, numbers: new Map(), opened: new Set(), hands: new Set(), lastTurn: -1, marksOut: 0 }))
     this.#crashedMarks = 0
-    if (this.#o.clients === 'typescript') this.sim.healTicks(config === 'methods' ? METHODS_HEAL_TICKS : HEAL_TICKS)
+    if (this.#o.clients === 'typescript') this.sim.healTicks(callsMethods(config) ? METHODS_HEAL_TICKS : HEAL_TICKS)
     this.#apps = []
     const E = this.#endpointClass
     this.#endpoints = []
@@ -497,6 +499,7 @@ export class Runner {
       if (f.made !== f.delivered) throw new Red(`tick ${this.#tick}`, `monitor: CL3: client ${p.at} made ${f.made} commit objects for ${f.delivered} runs handed to links`)
       if (f.heldTrips !== 0) throw new Red(`tick ${this.#tick}`, `monitor: CL6: client ${p.at} made ${f.heldTrips} trips for a get of a row it held`)
       this.counts.calls += p.app.callsEnded()
+      this.counts.peeked += p.app.peeked
       this.counts.scripted += p.scripted?.sent ?? 0
     }
     // Every write told `done` is read for `finish`, which takes those `keepOf` keeps (all but on `churn`, where each may be on a row removed later).
@@ -911,7 +914,7 @@ export class Runner {
     s.main = main
     const deriving = d === null ? null : { d, derives: cfg.derivers.includes(s.at), pause: cfg.pause ?? null, cut: (name: string) => { this.#cut(name) }, ...(cfg.after === undefined ? {} : { after: cfg.after }) }
     const extra = this.sim.extra(s.at)
-    s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, this.#o.clients === 'typescript', s.life, this.#config === 'methods', deriving, cfg.points === true, this.#config === 'short', extra === null ? null : START_MS + extra, () => this.sim.wakeOwed(s.at))
+    s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, this.#o.clients === 'typescript', s.life, this.#config === 'methods' ? METHODS : this.#config === 'shared-root' ? [PEEK] : [], deriving, cfg.points === true, this.#config === 'short', extra === null ? null : START_MS + extra, () => this.sim.wakeOwed(s.at))
     this.#apps.push(s.app)
     if (shares(this.#config)) s.app.holds = (name) => this.sim.holds(s.at, cfg.resources.indexOf(name))
     const outputs = this.#outputs

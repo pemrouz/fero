@@ -52,6 +52,9 @@
 // In a directory world (spec/HEAL.md 5.1), each life also opens `extra`, which no client asks,
 // and closes its handle at the tick the world drew, so its Node withdraws it there.
 //
+// On `shared-root` (spec/DISK.md 2.5) each life gives `totals` one method, `peek`, whose handler reads
+// the row it is called on with `get({ fresh: true })`; the client holds what it gives to `fresh-read`.
+//
 // The runner may give `opened` (2.8): called with each first open's handle once it
 // resolves, so on `text-key` the life builds its views over the handle's `data` (outputs.ts). A
 // throw there is the life's fault.
@@ -114,6 +117,9 @@ export const UNBOUND = 'nowhere'
 /** The methods each life gives `totals` on `methods`. */
 export const METHODS = ['stamp', 'twice', 'boom', 'spread', 'chain', 'relay', 'fan', 'look', 'bump'] as const
 
+/** The one method each life gives `totals` on `shared-root`: a handler's fresh read of its row (spec/DISK.md 2.5). */
+export const PEEK = 'peek'
+
 /** How long `look` waits for another value. */
 const LOOK_MS = 100
 
@@ -126,7 +132,7 @@ export interface At {
 }
 
 /** What a read waits for, and how long. */
-export interface Waits { readonly when?: (v: unknown) => boolean, readonly timeout?: number }
+export interface Waits { readonly fresh?: true, readonly when?: (v: unknown) => boolean, readonly timeout?: number }
 
 /** A row's group, by the world's layout: split at slot 2,048. */
 const groupOfRow = (row: string): number => (slotOfText(row) >= 2048 ? 1 : 0)
@@ -217,7 +223,7 @@ export class ServerApp {
   readonly #life: number
   readonly #own: boolean
   readonly #writes: OwnWrite[] = []
-  /** The life's method table's names, on `methods`; null elsewhere. */
+  /** The life's method table's names, on `methods` and `shared-root`; null elsewhere. */
   readonly methods: ReadonlySet<string> | null
   readonly #runWrites: RunWrite[] = []
   /** The reads `run-reads` held. */
@@ -252,7 +258,7 @@ export class ServerApp {
   /** Whether this server holds a resource: on a shared root another may, and an open or an own write of it waits here meanwhile (spec/DISK.md 2.10). */
   holds: (name: string) => boolean = () => true
 
-  constructor(at: number, main: Main, resources: readonly string[], solo: boolean, sessions: boolean, life = 1, methods = false, deriving: Deriving | null = null, points = false, short = false, extra: number | null = null, owed: () => boolean = () => false) {
+  constructor(at: number, main: Main, resources: readonly string[], solo: boolean, sessions: boolean, life = 1, methods: readonly string[] = [], deriving: Deriving | null = null, points = false, short = false, extra: number | null = null, owed: () => boolean = () => false) {
     this.at = at
     this.#main = main
     this.#resources = resources
@@ -265,7 +271,7 @@ export class ServerApp {
     this.#pause = this.#derives && at === 0 ? deriving?.pause ?? null : null
     this.#cut = deriving?.cut ?? null
     this.#after = deriving?.after ?? PAUSE_AFTER
-    this.methods = methods ? new Set(METHODS) : null
+    this.methods = methods.length === 0 ? null : new Set(methods)
     this.#points = points && sessions
     this.#short = short
     this.#extra = extra
@@ -318,8 +324,9 @@ export class ServerApp {
     return this.#pointsOpen > 0 ? `${this.#pointsOpen} fresh point${this.#pointsOpen === 1 ? '' : 's'} never ended` : null
   }
 
-  /** `totals`' methods on `methods`, `fan` called on the root and the others on a row (`call-path.1`), each write watched. */
+  /** `totals`' methods: `peek`, which gives its row and version read fresh, or null; or those of `methods`, `fan` called on the root and the others on a row (`call-path.1`), each write watched. */
   #table(): Record<string, unknown> {
+    if (this.methods?.has(PEEK) === true) return { peek: { at: 'row', run: async (_v: number, ctx: Ctx) => await (ctx.at as At).get({ fresh: true, version: true }) ?? null } }
     const { fan, ...onRow } = methodTable((at, v) => this.#runWrite(at, v), (at, ack, o) => this.#runRead(at, ack, o))
     return { fan, ...Object.fromEntries(Object.entries(onRow).map(([k, run]) => [k, { at: 'row', run }])) }
   }

@@ -1,4 +1,4 @@
-// The `reads` configuration's reads (spec/READS.md, "The world"): each client's fresh reads, waits
+// The reads of `reads` (spec/READS.md, "The world") and `shared-root`: each client's fresh reads, waits
 // and links on a row, drawn from a stream of their own. A fresh read and a wait are the history's,
 // which `fresh-read` and M-mono hold (monitor.ts). A pair is a callback's link and a loop's on one
 // row of `totals`, ended together one of four ways and made again, often inside the linger; at the

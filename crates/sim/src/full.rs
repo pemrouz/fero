@@ -612,7 +612,7 @@ pub(crate) struct Srv {
 
 impl Srv {
     /// The Node that holds group `group` of resource `number`.
-    fn holder(&self, number: u64, group: u16) -> Option<&Node> {
+    pub(crate) fn holder(&self, number: u64, group: u16) -> Option<&Node> {
         let t = self.places.get(&number)?[ix(u32::from(group))];
         self.threads.get(ix(t)).map(|t| &t.node)
     }
@@ -757,10 +757,8 @@ pub struct FullWorld {
     /// The fault seed's dial: one batch gone bad on a server's disk
     /// (spec/RECORDER.md 2.7).
     pub(crate) rot: Rot,
-    /// The `fresh` monitor's record of each fresh point not yet ended, by
-    /// its server and number: its resource's number, and a group the
-    /// highest commit index on any server's disk at the call.
-    fresh: BTreeMap<(u32, u64), (u64, [u64; 2])>,
+    /// The `fresh` monitor's record (`full_fresh.rs`).
+    pub(crate) fresh: crate::full_fresh::Fresh,
     /// The member links' messages the chaos lost, each to go again at its
     /// sender's next tick: sender, receiver, message (spec/SHELL.md 5.1).
     again: Vec<(u32, u32, Msg)>,
@@ -821,7 +819,7 @@ impl FullWorld {
             left: BTreeMap::new(),
             room: Vec::new(),
             rot: Rot::default(),
-            fresh: BTreeMap::new(),
+            fresh: crate::full_fresh::Fresh::default(),
             again: Vec::new(),
             machines: Machines::default(),
             configs: crate::full_voters::Configs::default(),
@@ -1076,8 +1074,7 @@ impl FullWorld {
         // link 0 is Node's local link, whose reader is always fed.
         s.next_link = 1;
         let life = u64::from(s.life);
-        // A life numbers its points from 1: the last life's are gone.
-        self.fresh.retain(|&(at, _), _| at != server);
+        self.fresh.down(server);
         self.journals[ix(server)].segment_at(life, member_id(self.machines.name(server)), first);
         let ids = self.boot_ids(server);
         self.servers[ix(server)].hub = Hub::new(&known(&ids));
@@ -1197,6 +1194,7 @@ impl FullWorld {
             }
             _ => None,
         };
+        self.sub_asked(server, &input);
         let Srv { threads, lives, .. } = &mut self.servers[ix(server)];
         let Thr { node, out: nout, queue, .. } = &mut threads[ix(thread)];
         let waiting = !queue.is_empty();
@@ -1240,6 +1238,7 @@ impl FullWorld {
         if let Some(was) = refused {
             self.root.refused(server, self.monitor.judged() - was);
         }
+        self.subs_answered(server, thread);
         self.configs_step(server, thread, member_frame.as_deref());
         if self.setting == Setting::One {
             self.start_copies(server);
@@ -1512,7 +1511,7 @@ impl FullWorld {
     }
 
     /// The commit index of a group's hard state on `server`'s disk.
-    fn hard_commit(&self, server: u32, id: [u8; 16], group: u16) -> Option<u64> {
+    pub(crate) fn hard_commit(&self, server: u32, id: [u8; 16], group: u16) -> Option<u64> {
         self.store[ix(server)].written.get(&(id, group)).map(|l| l.hard.2)
     }
 
@@ -1989,9 +1988,7 @@ impl FullWorld {
             self.hub_call(server, call, threads::body_of(event), grown(&mut fill, size), out)
         };
         if let Some(want) = fresh {
-            self.counters.fresh_asked += 1;
-            let old = self.fresh.insert((server, result), want);
-            assert!(old.is_none(), "monitor: fresh: server {server} gave point {result} twice in a life");
+            self.point_asked(server, result, want);
         }
         buf.clear();
         if filled {
@@ -2029,86 +2026,6 @@ impl FullWorld {
         Ok(result)
     }
 
-    /// The `fresh` monitor at a call 9 of `server` on resource `number`:
-    /// the resource's number, and for each of its groups the highest commit
-    /// index on any server's disk, which a reached point's copy must have
-    /// applied (server/DESIGN.md 2.13). A resource not open is Node's to
-    /// refuse: it gives no groups.
-    fn commits(&self, server: u32, number: u64) -> (u64, [u64; 2]) {
-        let mut want = [0; 2];
-        let Some(&id) = self.servers[ix(server)].numbers.get(&number) else { return (number, want) };
-        for (g, w) in (0u16..).zip(&mut want) {
-            for s in (0..self.cfg.servers).filter(|&s| !self.root.stale(s, id)) {
-                if let Some(commit) = self.hard_commit(s, id, g) {
-                    *w = (*w).max(commit);
-                }
-            }
-        }
-        (number, want)
-    }
-
-    /// The `fresh` monitor at a take's kind 12 item: the point was asked
-    /// and not ended before, and, when reached, the server's copy of each
-    /// group of its resource has applied what the call saw committed.
-    fn fresh_ended(&mut self, server: u32, body: &[u8]) {
-        let mut b = wire::num::Reader::new(body);
-        let point = b.varint().expect("monitor: fresh: a kind 12 item names its point");
-        let state = b.u8().expect("monitor: fresh: a kind 12 item says whether it was reached");
-        assert!(
-            b.is_done() && state <= 1,
-            "monitor: fresh: server {server}'s kind 12 item for point {point} is not one form"
-        );
-        let (number, want) = self.fresh.remove(&(server, point)).unwrap_or_else(|| {
-            panic!("monitor: fresh: server {server} ended point {point}, not asked or ended before")
-        });
-        if state == 1 {
-            self.counters.fresh_not += 1;
-            return;
-        }
-        self.counters.fresh_reached += 1;
-        let s = &self.servers[ix(server)];
-        for (g, w) in (0u16..).zip(want) {
-            let (group, _) = s.holder(number, g).and_then(|n| n.group(number, g)).unwrap_or_else(|| {
-                panic!("monitor: fresh: server {server} reached point {point} of a resource not open")
-            });
-            assert!(
-                group.applied() >= w,
-                "monitor: fresh: server {server} reached point {point} with group {g} applied to {}, below the commit \
-                 index {w} a copy held at the call",
-                group.applied()
-            );
-            if self.setting == Setting::One {
-                continue;
-            }
-            // A read of the rows (call 6) answers as of the group's last
-            // gather, so it must give the rows of an index from `w` on.
-            let from = s.hub.gathered.get(&(number, g)).copied().unwrap_or(0);
-            if let Some(i) = self.missed(server, number, g, from, w) {
-                panic!(
-                    "monitor: fresh: server {server} reached point {point} with group {g} gathered to {from}: a read \
-                     misses the change of entry {i}, committed at the call"
-                );
-            }
-        }
-    }
-
-    /// The `fresh` monitor at a take's kind 10 item: with a thread a group,
-    /// a group of the resource that holds rows was gathered, or a read of
-    /// them (call 6) gives none.
-    fn opened_gathered(&self, server: u32, number: u64) {
-        let s = &self.servers[ix(server)];
-        for g in (0..2u16).filter(|_| self.setting != Setting::One) {
-            let Some((group, chunks)) = s.holder(number, g).and_then(|n| n.group(number, g)) else { continue };
-            let mut rows = 0u64;
-            group.rows(chunks, &mut |_, _, _| rows += 1);
-            assert!(
-                rows == 0 || s.hub.gathered.contains_key(&(number, g)),
-                "monitor: fresh: server {server} says resource {number} is open with group {g}, of {rows} rows, never \
-                 gathered"
-            );
-        }
-    }
-
     /// The notices the server's windows let go at their takes, summed over
     /// the groups it holds (SURFACE 5.15). Under several threads a take's
     /// gathers are its takes made ahead, each stepped as its thread passed
@@ -2118,38 +2035,6 @@ impl FullWorld {
         let s = &self.servers[ix(server)];
         let held = s.numbers.keys().flat_map(|&n| (0..2u16).filter_map(move |g| s.holder(n, g)?.group(n, g)));
         held.map(|(g, _)| g.tally().let_go).sum::<u64>() + s.hub.ahead.let_go
-    }
-
-    /// The first entry of a group's log on `server` after `from`, up to
-    /// `w`, that changes a row, unless a read as of the last take, at
-    /// `from`, gives the rows of some index from `w` to the last applied:
-    /// every row the entries up to it changed was not there at that take,
-    /// and their last change of it removed the whole row (SURFACE 5.15).
-    fn missed(&self, server: u32, number: u64, group: u16, from: u64, w: u64) -> Option<u64> {
-        let s = &self.servers[ix(server)];
-        let (g, chunks) = s.holder(number, group).and_then(|n| n.group(number, group))?;
-        let (id, mut keys, mut out) = (s.numbers[&number], wire::value::Keys::default(), Vec::new());
-        let (mut first, mut made) = (None, BTreeSet::new());
-        for i in from + 1..=g.applied() {
-            let batch = self.held(server, id, group, i).map_or(&[][..], |h| h.1);
-            let read = (!batch.is_empty()).then(|| wire::batch::read(batch, &mut keys));
-            for r in read.map(|b| b.expect("full: a batch of a server's log reads")).iter().flat_map(|b| b.records()) {
-                let wire::record::Body::Change { change, .. } = r.body else { continue };
-                let key = change.rows().bytes();
-                if *first.get_or_insert(i) > w || g.read(chunks, key, &mut out).is_some() {
-                    return first.filter(|&f| f <= w);
-                }
-                if change.ty() == wire::change::Type::Remove && change.path().left() == 0 {
-                    made.remove(key);
-                } else {
-                    made.insert(key.to_vec());
-                }
-            }
-            if i >= w && made.is_empty() {
-                return None;
-            }
-        }
-        first
     }
 
     /// Call 3's message: a `SUB` in log mode starts a watch, an `END` ends
@@ -3015,7 +2900,7 @@ impl World for FullWorld {
         self.monitor.reset(self.dials.past_cap, self.setting != Setting::One);
         self.readers.clear();
         self.left.clear();
-        self.fresh.clear();
+        self.fresh = crate::full_fresh::Fresh::default();
         self.again.clear();
         self.counters = Counters::default();
         self.rot.reset();

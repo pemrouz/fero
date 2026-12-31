@@ -99,7 +99,8 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   // `churn`'s do and open `changes()` readers (readers.ts); the world cuts `orders`' log once.
   log: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], points: true },
   // spec/DISK.md 5.1: `base`'s world with no scripted frames, three servers of one computer on one
-  // root, each table held by one of them at a time (`shares`); on `root-gone`, which the Rust
+  // root, each table held by one of them at a time (`shares`), whose apps read as `reads`' do, and
+  // read fresh inside a handler, `peek` (server-app.ts); on `root-gone`, which the Rust
   // driver alone runs, `data/` or one table's folder is deleted under them.
   'shared-root': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [], points: true },
   'root-gone': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [] },
@@ -119,6 +120,12 @@ export const churns = (config: ConfigName): boolean => config === 'churn' || con
 
 /** Whether a configuration's apps write as `churn`'s do: on `log` too, with no link games of its own. */
 export const writesChurn = (config: ConfigName): boolean => churns(config) || config === 'log'
+
+/** Whether a configuration's clients also read rows fresh, wait for one, and link and unlink rows (reads.ts). */
+export const readsFresh = (config: ConfigName): boolean => config === 'reads' || config === 'shared-root'
+
+/** Whether a configuration's clients call methods of `totals`. */
+export const callsMethods = (config: ConfigName): boolean => config === 'methods' || config === 'shared-root'
 
 /** How many names a configuration's machines run under. */
 export const namesOf = (config: ConfigName): number => CONFIG[config].names ?? CONFIG[config].servers

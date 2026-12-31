@@ -36,6 +36,7 @@ An **executive** owns the seed's draws, the clock in ticks, the fake network, th
 | `full_voters.rs` | the config monitors (spec/HEAL.md 5.1), read from each copy's config as its Node applied it: `voters`, `one-change`, `promote-now` and `durable`'s voters |
 | `full_directory.rs` | the soft directory in the world (spec/HEAL.md 5.1): the host, run by the `directory` crate, on the machine whose take-over try binds first; each server's link there and its `extra`; `directory`'s stale entries at `s9`, whose checks are refused; `directory` and `dirhost`, and the `directory` monitor's clause (3) |
 | `full_found.rs` | the store in the world (spec/HEAL.md 2.3, 5.1): one folder, each machine's id files, which a crash keeps and a wipe loses; the `one-id` monitor |
+| `full_fresh.rs` | the `fresh` monitor: a fresh point and a client's fresh read hold all that was committed as they were asked ([DISK](../../spec/DISK.md) 5.1, clause (3)) |
 | `full_feed.rs` | the log a kernel thread's Node feeds on, as `io`'s kernel thread reads it for `flow`'s log readers (spec/LOG.md pick 5): a top part or the entries from an index, in pieces of at most 1 MiB, asked only while `flow` takes the feed's log |
 | `full_root.rs` | a root several servers share ([DISK](../../spec/DISK.md) 5.1): `shared-root` and `root-gone`, the world's stand-in for `io`'s takes, looks and let go, its faults, and the `root` monitor |
 | `full_trace.rs` | `tape-read`: a server's tapes and journal read whole and strictly, a log reader over a link known by the `SUB`s of the frames its thread took |

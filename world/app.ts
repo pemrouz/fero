@@ -153,7 +153,7 @@ interface Commit {
 }
 
 /** The methods a client calls on `methods`, and the resource. */
-const METHODS = ['stamp', 'twice', 'boom', 'spread', 'chain', 'fan', 'look', 'bump'] as const
+const METHODS: readonly string[] = ['stamp', 'twice', 'boom', 'spread', 'chain', 'fan', 'look', 'bump']
 const CALLED = 'totals'
 
 /** One call the app made, and whether its handle has ended and its answer been read. */
@@ -285,11 +285,14 @@ export class App {
     if (!healing) this.#call()
   }
 
-  /** A call of one of `totals`' methods, with a chance of 100 in 1,000, on `methods`. */
+  /** The methods its calls draw from: `methods`' own, or on `shared-root` `peek`, its answer a fresh read's. */
+  methods = METHODS
+
+  /** A call of one of `totals`' methods, with a chance of 100 in 1,000, on `methods` and `shared-root`. */
   #call(): void {
     const d = this.#calling
     if (d === null || !d.chance(100)) return
-    const method = METHODS[d.below(METHODS.length)] as string
+    const method = this.methods[d.below(this.methods.length)] as string
     const part = d.below(PARTS.length)
     const v = d.below(1000)
     const f = this.#opened.get(CALLED)
@@ -318,10 +321,16 @@ export class App {
       process: this.#process, resource: CALLED, row: root ? null : key, slot, method, arg: v,
       stream: a === undefined ? null : a.stream.id, number: a === undefined ? null : a.number, call: a === undefined ? null : a.call,
     })
+    const peek = method === 'peek' ? this.#history.invokeRead({ process: this.#process, resource: CALLED, row: key, slot: slotOfText(key), floor: this.#history.told(CALLED, key), fresh: true }) : null
     handle.then((value) => {
       c.read = true
       this.#history.answerCall(op, { ok: true, value })
-      if (method === 'boom') this.fault ??= `${where} told done`
+      if (peek !== null) {
+        // A method's answer tells the client no place, so its own reads are held to none (M-mono).
+        const g = value as { value: unknown, version: string } | null
+        this.peeked++
+        this.#history.answerRead(peek, { ok: true, value: g?.value, ...(g === null ? {} : { version: g.version }) })
+      } else if (method === 'boom') this.fault ??= `${where} told done`
       else if (method === 'spread') {
         const o = value as { at?: unknown, ended?: unknown } | null
         if (typeof o !== 'object' || o === null || o.at !== path || o.ended !== true || Object.keys(o).length !== 2) {
@@ -338,6 +347,7 @@ export class App {
       if (!this.#inside(e, what)) return
       const fe = e as FeroError
       this.#history.answerCall(op, { ok: false, code: fe.code, outcome: fe.outcome })
+      if (peek !== null) this.#history.answerRead(peek, { ok: false, code: fe.code })
       // The scenario calls only methods the table holds, with whole numbers: neither refusal is
       // ever right here (2.9).
       if (fe.code === 'no-such-method' || fe.code === 'bad-arg') this.fault ??= `${where} refused ${fe.code}`
@@ -354,6 +364,9 @@ export class App {
       } else if (!passed) this.fault ??= `${where} told threw: ${fe.reason ?? ''}`
     })
   }
+
+  /** The `peek`s answered: fresh reads made inside a handler. */
+  peeked = 0
 
   /** The calls whose answer was read, for the drain line. */
   callsEnded(): number { return this.#calls.filter((c) => c.read).length }

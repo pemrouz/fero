@@ -9,7 +9,7 @@ import type { Options } from './options.ts'
 import type { Counts, Runner } from './runner.ts'
 import { type TapeCounts, tapeLine } from './tape.ts'
 import type { ClientReach } from './watch.ts'
-import { type ConfigName, CONFIG } from './wasm.ts'
+import { type ConfigName, CONFIG, readsFresh, shares } from './wasm.ts'
 
 /** The runner's counts, which go on from one configuration to the next. */
 interface Counted { readonly counts: Counts, readonly tapes: TapeCounts, readonly calls: CallCounts }
@@ -173,6 +173,8 @@ const ROWS: readonly Row[] = [
   { when: (x) => CONFIG[x.config].points === true && x.client !== null,
     line: (x, { counts: { fresh } }) => `fresh ${x.config}: asked ${fresh[0] ?? 0}, reached ${fresh[1] ?? 0}, not ${fresh[2] ?? 0}, another life's ${fresh[3] ?? 0}\n`,
     reach: (x, { counts: { fresh } }) => never(x, 'fresh', fresh[1] ?? 0, 'no point reached') },
-  { when: (x) => x.config === 'reads' && x.client !== null, line: (x, { counts: { reads } }) => letters('got', x, reads),
+  { when: (x) => shares(x.config) && x.client !== null, line: (x, { counts: { peeked } }) => `peek ${x.config}: ${peeked} fresh reads answered inside a handler\n`,
+    reach: (x, { counts: { peeked } }) => never(x, 'peek', peeked, 'no fresh read answered inside a handler') },
+  { when: (x) => readsFresh(x.config) && x.client !== null, line: (x, { counts: { reads } }) => letters('got', x, reads),
     reach: (x, { counts: { reads } }) => zero('got', x, reads, Object.keys(reads) as (keyof typeof reads)[]) },
 ]
