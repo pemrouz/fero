@@ -47,11 +47,11 @@ function placeIn(l: string, id: string, before?: string) {
 const commands: Record<string, (id: string, ...words: string[]) => unknown> = {
   // A merge makes the row if it is new, and leaves its other fields alone if it is not.
   list: (l, ...title) => list[l].set(op.merge({ title: title.join(' '), place: lists[l]?.place ?? Date.now() })),
-  add: (id, l, ...title) => card[id].set({ title: title.join(' '), list: l, place: placeIn(l, id) }, { if: { absent: true } }),
+  add: (id, l, ...title) => card[id].set({ title: title.join(' '), list: l, place: placeIn(l, id), comments: {} }, { if: { absent: true } }),
   rename: (id, ...title) => card[id].title.set(title.join(' ')),
   // List and place change together. A merge would make a removed card again: `present` stops that.
   move: (id, l, before) => card[id].set(op.merge({ list: l, place: placeIn(l, id, before) }), { if: { present: true } }),
-  // Each comment is a field of its own, so two at once never meet.
+  // Each comment is a field of its own in the card's `comments`, so two at once never meet.
   comment: (id, ...text) => card[id].comments[crypto.randomUUID()].set({ who, at: Date.now(), text: text.join(' ') }),
   // The new tags depend on the old ones. If someone tags in between, fero runs this again.
   tag: (id, tag) => card[id].tags.set((tags: string[] = []) => !tag || tags.includes(tag) ? undefined : [...tags, tag]),
