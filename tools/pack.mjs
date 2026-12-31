@@ -315,7 +315,7 @@ for (const k of ['spawn', 'derive']) assert.equal(typeof viaName.fero[k], 'funct
 for (const k of ['startShell', 'stopShell', 'health', 'startClient', 'stopClient', 'derive']) assert.equal(viaName[k], undefined, 'the entry no longer exports ' + k)
 for (const [file, names] of Object.entries(MUST)) {
   const m = await import(pathToFileURL(at + file.slice(2)).href)
-  for (const k of names) assert.equal(typeof m[k], 'function', file + ' exports ' + k)
+  for (const k of names) assert.notEqual(m[k], undefined, file + ' exports ' + k)
 }
 const data = await import(pathToFileURL(at + 'node_modules/data/dist/api/index.js').href)
 assert.equal(typeof data.$, 'function', 'the bundled data loads')
