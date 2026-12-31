@@ -189,12 +189,6 @@ export interface Ack {
   readonly attempt: string
 }
 
-/** A write or a call on its way: await it. */
-export interface Sent<A = Ack> extends PromiseLike<A> {
-  catch<B = never>(fn: (e: unknown) => B | PromiseLike<B>): Promise<A | B>
-  finally(fn?: (() => void) | null): Promise<A>
-}
-
 /** What an op may stand on, given what a lens holds. */
 type On<T> = IsAny<T> extends true ? any
   : NonNullable<T> extends number ? number
@@ -203,18 +197,18 @@ type On<T> = IsAny<T> extends true ? any
 
 interface Sets<T, O> {
   /** Lets the leader work it out: `set(op.incr(1))`. The answer's `value` is what it came to. */
-  set<R>(value: Op<On<T>, R>, opts?: O): Sent<Ack & { readonly value: R }>
+  set<R>(value: Op<On<T>, R>, opts?: O): Promise<Ack & { readonly value: R }>
   /** Reads, calls `fn`, and writes what it gives, again if someone else wrote meanwhile. Undefined writes nothing. */
-  set(fn: (now: T | undefined) => T | undefined, opts?: { timeout?: Duration }): Sent<Ack | undefined>
-  set(value: Exclude<T, undefined>, opts?: O): Sent
+  set(fn: (now: T | undefined) => T | undefined, opts?: { timeout?: Duration }): Promise<Ack | undefined>
+  set(value: Exclude<T, undefined>, opts?: O): Promise<Ack>
 }
 interface RowWrites<T> extends Sets<T, SetOpts<T>> {
-  remove(opts?: FieldOpts<T>): Sent
+  remove(opts?: FieldOpts<T>): Promise<Ack>
   /** Keeps the row as it is, and starts its ttl again. */
-  touch(opts?: { ttl?: Duration, if?: Cond<T>, timeout?: Duration }): Sent
+  touch(opts?: { ttl?: Duration, if?: Cond<T>, timeout?: Duration }): Promise<Ack>
 }
 interface FieldWrites<T> extends Sets<T, FieldOpts<T>> {
-  remove(opts?: FieldOpts<T>): Sent
+  remove(opts?: FieldOpts<T>): Promise<Ack>
   readonly touch: Steer<'a ttl is the row\'s: touch the row'>
 }
 type NoRoot = 'a write names a row: set each row, or several at once with batch()'
@@ -243,15 +237,15 @@ type Set<Row, P> = P extends readonly [Key, ...infer Rest] ? Rest extends readon
 
 /** The array forms, for a path held in a list. `X` is what else a write may say here. */
 export interface ArrayWrites<Row, X = unknown> {
-  set<R>(path: readonly [Key, ...Key[]], value: Op<any, R>, opts?: SetOpts & X): Sent<Ack & { readonly value: R }>
-  set(path: readonly [Key], fn: (now: Row | undefined) => Row | undefined, opts?: { timeout?: Duration }): Sent<Ack | undefined>
-  set<const P extends readonly [Key, ...Key[]]>(path: P, value: Set<Row, P>, opts?: (P extends readonly [Key] ? SetOpts<Row> : FieldOpts) & X): Sent
-  remove(path: readonly [Key, ...Key[]], opts?: FieldOpts & X): Sent
+  set<R>(path: readonly [Key, ...Key[]], value: Op<any, R>, opts?: SetOpts & X): Promise<Ack & { readonly value: R }>
+  set(path: readonly [Key], fn: (now: Row | undefined) => Row | undefined, opts?: { timeout?: Duration }): Promise<Ack | undefined>
+  set<const P extends readonly [Key, ...Key[]]>(path: P, value: Set<Row, P>, opts?: (P extends readonly [Key] ? SetOpts<Row> : FieldOpts) & X): Promise<Ack>
+  remove(path: readonly [Key, ...Key[]], opts?: FieldOpts & X): Promise<Ack>
 }
 interface ClientWrites<Row> extends ArrayWrites<Row> {
-  touch(path: readonly [Key], opts?: { ttl?: Duration, if?: Cond<Row>, timeout?: Duration }): Sent
+  touch(path: readonly [Key], opts?: { ttl?: Duration, if?: Cond<Row>, timeout?: Duration }): Promise<Ack>
   /** Several changes to one row, all or none. */
-  batch(items: readonly Item<Row>[], opts?: { timeout?: Duration }): Sent<Ack[]>
+  batch(items: readonly Item<Row>[], opts?: { timeout?: Duration }): Promise<Ack[]>
 }
 interface DoorArrayWrites extends DoorWrites { readonly batch: Steer<Through> }
 
@@ -263,7 +257,7 @@ export interface Ctx<Row = any, K extends Kind = 'root'> {
   readonly at: Lens<K extends 'row' ? Row : any, Row, {}, K, 'handler'>
   /** The whole resource. */
   readonly data: Lens<Rows<Row>, Row, {}, 'root', 'handler'>
-  batch(items: readonly Item<Row>[], opts?: { timeout?: Duration }): Sent<Ack[]>
+  batch(items: readonly Item<Row>[], opts?: { timeout?: Duration }): Promise<Ack[]>
   /** Aborts once the handler has ended. */
   readonly signal: Stop
   now(): number
@@ -289,11 +283,11 @@ type ArgsOf<H> = RunOf<H> extends (arg: infer A, ...more: any[]) => unknown
 type AnswerOf<H> = RunOf<H> extends (...args: any[]) => infer R ? Awaited<R> : never
 type PlaceOf<H> = H extends { readonly at: infer W } ? (W extends 'any' ? Kind : 'row') : 'root'
 /** The methods of `M` that may be called at `K`. */
-type CallsAt<M, K extends Kind> = { readonly [N in keyof M as K extends PlaceOf<M[N]> ? N : never]: (...args: ArgsOf<M[N]>) => Sent<AnswerOf<M[N]>> }
+type CallsAt<M, K extends Kind> = { readonly [N in keyof M as K extends PlaceOf<M[N]> ? N : never]: (...args: ArgsOf<M[N]>) => Promise<AnswerOf<M[N]>> }
 /** `call(name, arg)`: by a name held in a variable. Rows typed alone say nothing of methods, so any name goes. */
 type CallAt<M, K extends Kind> = keyof M extends never
-  ? (name: string, arg?: unknown, opts?: CallOpts) => Sent<any>
-  : <N extends keyof CallsAt<M, K>>(name: N, ...args: N extends keyof M ? ArgsOf<M[N]> : never) => Sent<N extends keyof M ? AnswerOf<M[N]> : never>
+  ? (name: string, arg?: unknown, opts?: CallOpts) => Promise<any>
+  : <N extends keyof CallsAt<M, K>>(name: N, ...args: N extends keyof M ? ArgsOf<M[N]> : never) => Promise<N extends keyof M ? AnswerOf<M[N]> : never>
 
 type Verb = 'get' | 'connect' | 'changes' | 'set' | 'remove' | 'touch' | 'batch' | 'at' | 'call' | 'past' | 'scan' | Probe
 type Operator = 'eq' | 'in' | 'gt' | 'gte' | 'lt' | 'lte' | 'between' | 'az' | 'za' | 'by' | 'group' | 'distinct' | 'length'
@@ -394,8 +388,8 @@ interface StreamReads<Row, One extends boolean> {
 /** A stream opened as a client. */
 export interface OpenedStream<Row = any> {
   readonly name: string
-  readonly data: StreamReads<Row, false> & { readonly [key: string]: StreamReads<Row, true> & { set(value: Row, opts?: { timeout?: Duration }): Sent } }
-  set(path: readonly [Key], value: Row, opts?: { timeout?: Duration }): Sent
+  readonly data: StreamReads<Row, false> & { readonly [key: string]: StreamReads<Row, true> & { set(value: Row, opts?: { timeout?: Duration }): Promise<Ack> } }
+  set(path: readonly [Key], value: Row, opts?: { timeout?: Duration }): Promise<Ack>
   close(): Promise<boolean>
 }
 

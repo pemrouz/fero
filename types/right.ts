@@ -31,6 +31,8 @@ await bolt.box.note.set(null)
 await bolt.stock.set((n) => (n ?? 0) + 1)
 const ack = await bolt.set((now) => now && { ...now, stock: 0 }, { timeout: 500 })
 is<typeof ack extends undefined ? true : false, false>(true)
+const sent: Promise<unknown>[] = [bolt.stock.set(5), bolt.remove(), parts.batch([])]
+void sent
 const left = (await bolt.stock.set(op.incr(-1, { min: 0 }))).value
 is<typeof left, number>(true)
 await bolt.stock.set(op.now('15m'))

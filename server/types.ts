@@ -4,7 +4,7 @@
 // TypeScript works out a type argument or is given it, never half of each in one call. So a server
 // with methods says its row by `fero.of<Row>()(name, { methods })`, and `fero<Row>(name, { methods })`
 // is refused, naming that form.
-import type { ArrayWrites, ClientOf, Duration, Entry, Key, Methods, NoClash, OpenOptions, Sent, Steer, Typed, TypedStream } from '../client/src/types.ts'
+import type { Ack, ArrayWrites, ClientOf, Duration, Entry, Key, Methods, NoClash, OpenOptions, Steer, Typed, TypedStream } from '../client/src/types.ts'
 import type { ServerData } from './backing.ts'
 import type { spawn } from './spawn.ts'
 
@@ -57,7 +57,7 @@ export interface Served<Row = any, M = {}> extends Typed<Row, M>, ArrayWrites<Ro
 
 /** A stream opened as a server. */
 export interface ServedStream<Row = any> extends TypedStream<Row> {
-  set(path: readonly [Key], value: Row, opts?: { timeout?: Duration } & Marked): Sent
+  set(path: readonly [Key], value: Row, opts?: { timeout?: Duration } & Marked): Promise<Ack>
   readonly data: Steer<'a stream keeps no rows (rows: false): a client reads its log with changes()'>
   close(): Promise<boolean>
 }
