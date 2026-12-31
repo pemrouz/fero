@@ -123,8 +123,11 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // of `tests/rowless.rs`; `raft-readindex.4`, as no world of the group
     // tables asks for a fresh read, in one of `tests/nodes/fresh.rs`;
     // `shape-rule.1`, as no world writes below a missing parent, in one of
-    // `tests/parents.rs`.
-    let undrawn: [&str; 19] = [
+    // `tests/parents.rs`; the two `app-judging` ids, as no resource of a
+    // world has a check, in one of `tests/nodes/check.rs`.
+    let undrawn: [&str; 21] = [
+        "app-judging.1",
+        "app-judging.2",
         "field-guards.1",
         "judged-writes.2",
         "judged-writes.3",
