@@ -62,6 +62,7 @@ const GATES = [
   // The simulator, native and as WASM.
   { id: 'wasm', set: 'full', cargo: true, run: 'sh crates/wasm/compare.sh', ends: 'ok wasm compare' },
   { id: 'wasm-trap', set: 'full', cargo: true, run: 'sh crates/wasm/compare.sh trap', ends: 'ok wasm compare trap' },
+  { id: 'wasm-solo', set: 'full', cargo: true, run: 'cargo clippy -q --no-deps -p wasm --no-default-features --features solo --target wasm32-unknown-unknown -- -D warnings && sh crates/wasm/solo.sh' },
   { id: 'wasm-full', set: 'full', cargo: true, run: 'sh crates/wasm/full-compare.sh', ends: 'ok wasm full compare' },
   // TypeScript, and the test world. The world's and the server's tests build their Rust halves by cargo.
   // A client test that hangs is red at 30 s, and never holds the gate.

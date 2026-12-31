@@ -68,3 +68,13 @@ overflow-checks = true
 [profile.ship]
 inherits = "release"
 lto = "fat"
+
+# The module an app's test world loads (crates/wasm, its feature `solo`): it
+# ships, so it is small. A profile of its own, so its file is never taken for
+# the simulator's.
+[profile.solo]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = true
