@@ -39,7 +39,7 @@ W32=wasm32-unknown-unknown
 # command that takes a kind, a first seed and a count. Exits 1 if a kind did.
 seeds() {
   red=0
-  for kind in writes calls hands; do "$@" $kind 1 "$SEEDS" || red=1; done
+  for kind in writes calls steps; do "$@" $kind 1 "$SEEDS" || red=1; done
   "$@" many 1 $(((SEEDS + 19) / 20)) || red=1
   return $red
 }
