@@ -220,9 +220,7 @@ mod room {
     const LAG: usize = 2;
     /// The first of the two streams the calls are in, past the writers',
     /// and the link they come up on. The calls go in the two streams in
-    /// turn: a call behind a live call of its own stream to its own
-    /// partition is refused `retry` (`stream-numbers.16`), and each call is
-    /// taken while the call of the step before still runs.
+    /// turn, each taken while the call of the step before still runs.
     const CALL_STREAM: u64 = 5;
     const CALL_LINK: u32 = 7;
     use wire::code::RETRY;

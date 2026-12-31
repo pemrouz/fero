@@ -208,11 +208,7 @@ impl Run<'_> {
             Verdict::Call => "a call taken",
             Verdict::Retry => {
                 assert_eq!(codes, [RETRY], "retry goes at once, {}: {a:?}", self.at);
-                if a.body.is_call() {
-                    "a call refused retry"
-                } else {
-                    "a write refused retry"
-                }
+                "a write refused retry"
             }
             v => panic!("an ask judged {v:?}, {}: {a:?}", self.at),
         };
@@ -220,21 +216,28 @@ impl Run<'_> {
         if let (AskBody::Write(c), Verdict::Taken(v)) = (&a.body, j.verdict) {
             self.w.versions.insert(c.key.clone(), v);
         }
-        // An ask past the stream check is refused `retry` when a call of its
-        // stream to its partition runs and has not ended, and never else.
+        // A write past the stream check is refused `retry` when a call of
+        // its stream to its partition runs and has not ended, and never else.
         let retry = j.verdict == Verdict::Retry;
         if !matches!(j.verdict, Verdict::Repeat | Verdict::Gap) {
             let part = |a: &Ask| a.body.key().partition.clone();
             let mut live = self.calls.iter().filter(|r| !r.ended && r.ask.stream == a.stream);
             let behind = live.any(|r| part(&r.ask) == part(a));
-            assert_eq!(retry, behind, "retry behind a live call and only there, {}: {a:?}", self.at);
+            let call = a.body.is_call();
+            self.seen.saw("a call taken behind its writer's live call", call && behind);
+            assert_eq!(
+                retry,
+                behind && !call,
+                "retry for a write behind a live call and only there, {}: {a:?}",
+                self.at
+            );
         }
         match self.refused.iter().position(|r| *r == id(a)) {
-            Some(_) if retry => self.seen.add("a copy of an ask refused retry, refused again", 1),
+            Some(_) if retry => self.seen.add("a copy of a write refused retry, refused again", 1),
             Some(i) => {
                 self.refused.remove(i);
                 let taken = matches!(j.verdict, Verdict::Taken(_) | Verdict::Call);
-                self.seen.saw("an ask refused retry, then taken", taken);
+                self.seen.saw("a write refused retry, then taken", taken);
             }
             None if retry => self.refused.push(id(a)),
             None => {}

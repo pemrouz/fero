@@ -45,7 +45,7 @@
 //! code and the same markers as a write ([`Group::stream`]); its take is in
 //! `calls.rs`. No table of running calls is built in slice 1, so a copy of
 //! a taken call is a repeat like any other (DESIGN 2.5 step 1). Past step
-//! 1, an ask behind a live run of its writer's call to its partition is
+//! 1, a write behind a live run of its writer's call to its partition is
 //! refused `retry` (`run_stream.rs`; DESIGN 2.5 step 4).
 //!
 //! **Marks** (the deriver's design, 2.9; stage M). A deriver's marked

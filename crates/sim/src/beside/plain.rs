@@ -399,9 +399,10 @@ impl Plain {
             out.push(reply(a, code(GAP)));
             return bare(Verdict::Gap);
         }
-        // The writer's own call to this partition still runs here
-        // (`stream-numbers.16`).
-        if self.runs.values().any(|r| r.ended.is_none() && r.stream == a.stream && r.on == k.partition) {
+        // A write, and the writer's own call to this partition still runs
+        // here (`stream-numbers.16`). A call is taken (V5-112).
+        let behind = |r: &Run| r.ended.is_none() && r.stream == a.stream && r.on == k.partition;
+        if !a.body.is_call() && self.runs.values().any(behind) {
             out.push(reply(a, code(RETRY)));
             return bare(Verdict::Retry);
         }
@@ -866,8 +867,9 @@ mod tests {
     }
 
     #[test]
-    fn a_later_ask_of_the_writer_behind_its_live_call_is_refused_retry() {
-        // `stream-numbers.16`. Another writer's ask is judged.
+    fn a_later_write_of_the_writer_behind_its_live_call_is_refused_retry() {
+        // `stream-numbers.16`. Another writer's is judged, and the writer's
+        // own call is taken.
         let mut m = leader();
         let mine = Ask { body: call(9, 1, "a").body, ..write(1, 0, 0, "a", set(1)) };
         assert_eq!(judge(&mut m, &mine).0.verdict, Verdict::Call);
@@ -878,5 +880,7 @@ mod tests {
         }
         let other = Ask { session: 7, stream: 7, ..write(1, 0, 0, "a", set(1)) };
         assert_eq!(judge(&mut m, &other).0.verdict, Verdict::Taken(at(2)));
+        let next = Ask { body: call(9, 2, "a").body, ..write(2, 1, 2, "a", set(1)) };
+        assert_eq!(judge(&mut m, &next).0.verdict, Verdict::Call);
     }
 }

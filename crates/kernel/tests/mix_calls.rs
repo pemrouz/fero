@@ -461,9 +461,12 @@ impl Run {
             self.saw("gap");
             return now.push(Said { code: GAP, ..plain });
         }
+        // Behind a live call of its writer a call is taken, a write is not.
         if self.live(a.stream, &part) {
-            self.saw("behind");
-            return now.push(Said { code: RETRY, ..plain });
+            self.saw(if call { "call behind" } else { "behind" });
+            if !call {
+                return now.push(Said { code: RETRY, ..plain });
+            }
         }
         let before = self.m.made;
         let got: Kept = if call {

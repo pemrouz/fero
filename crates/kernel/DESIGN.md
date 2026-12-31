@@ -675,7 +675,7 @@ The switch is one atomic for the whole process, and the tests of one binary run 
 - Write the expected facts by hand from the page, 2.5 and 2.7, never from what the kernel gives.
 - `every_kernel_rule_bites_in_its_pinned_tables_and_no_other` (`crates/sim-run/tests/kernel.rs`) pins which tables each id turns red, and which ids turn none red. A new step in a table may not change that list without a reason.
 - `sim-run kernel-events --off <id>` wants at least one table red with the id off.
-- Where a table takes several calls of one stream, give each a partition of its own: an ask behind a live call to its partition is refused `retry`.
+- Where a table takes several calls of one stream, and a write of it, give each call a partition of its own: a write behind a live call to its partition is refused `retry`.
 
 **What no table can show** gets a fixed test in `crates/kernel/tests/`: a panic, a call's kept `skipped`, a buffer's room used again. Two in `step_end.rs` hold the count of calls no take has handed up yet. An end before any take: only the other calls go up. An end answered at a commit while a newer call waits for its take: the newer call still goes up.
 

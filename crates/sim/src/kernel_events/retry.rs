@@ -187,19 +187,20 @@ fn commit_from(b: &mut Bench, index: u64, term: u64) -> (Vec<From>, Vec<u8>) {
 /// E2 and E3, `retry` behind a live call: the rule (the kernel's design,
 /// 2.5 step 4, `stream-numbers.16`). Writer 1 writes to `p`, number 1,
 /// then calls on `p`, number 2, and the call is taken. Its write to `p`
-/// numbered 3 is refused `retry`. So is its call on `p` numbered 3, and
-/// no take hands that call up. A copy of the write is refused again, to
+/// numbered 3 is refused `retry`. A copy of the write is refused again, to
 /// the copy's own token and copy number. Writer 2's write to `p` is
 /// taken. A call on `p` in stream 9, which stands for a run's own stream,
 /// a nested ask of the run (`stream-numbers.15`), is taken, and the next
 /// take hands up the two calls taken, in the order taken. After the
 /// commit of the first call's take record a copy of the write is refused
-/// still, and after a look of the call's step too. The end of the step, with
-/// two sets, waits for its records. The next copy of the write is now taken,
-/// at the slot's next sequence, though the call's answer has not left;
-/// and writer 1's call numbered 4 is taken. The commit sends the write's
-/// answer, then the first call's with its value. A loss answers `unknown` the two calls that still run, in the
-/// order taken.
+/// still, and after a look of the call's step too. The end of the step,
+/// with two sets, waits for its records. The next copy of the write is now
+/// taken, at the slot's next sequence, though the call's answer has not
+/// left. Writer 1's calls numbered 4 and 5 are both taken, the second
+/// behind the first, which runs still (V5-112). The commit sends the
+/// write's answer, then the first call's with its value, and the next take
+/// hands up the two calls. A loss answers `unknown` the three calls that
+/// still run, in the order taken.
 pub(super) fn retry_table(b: &mut Bench) -> Result<(), String> {
     gain(b, 1);
     apply(b, 1, 1, &[]);
@@ -209,13 +210,12 @@ pub(super) fn retry_table(b: &mut Bench) -> Result<(), String> {
     want_taken_at(b, &call, 2, "writer 1's call on `p`")?;
     let write = wrote(1, 3, P);
     want_retry(b, &write, 2, "writer 1's next write to `p`, behind its live call")?;
-    want_retry(b, &asked(1, 3, P), 2, "writer 1's next call on `p`, behind its live call")?;
     want_retry(b, &write.copy(1), 2, "a copy of the write")?;
     let other = wrote(2, 1, P);
     want_taken_at(b, &other, 3, "writer 2's write to `p`")?;
     let nested = asked(9, 1, P);
     want_taken_at(b, &nested, 4, "a call on `p` in the run's own stream")?;
-    want_up_out(b, &[call, nested], 1, "the two calls taken go up in the order taken, and the call refused does not")?;
+    want_up_out(b, &[call, nested], 1, "the two calls taken go up in the order taken")?;
     let (got, e2) = commit_from(b, 2, 1);
     want(got == [first.done(1), other.done(3)], &format!("the commit answers the two writes: {got:?}"))?;
     apply(b, 2, 1, &e2);
@@ -233,6 +233,8 @@ pub(super) fn retry_table(b: &mut Bench) -> Result<(), String> {
     want_taken_at(b, &taken, 7, "the next copy of the write, once the handler ended, though the call's answer waits")?;
     let next = asked(1, 4, P);
     want_taken_at(b, &next, 8, "writer 1's next call on `p`")?;
+    let behind = asked(1, 5, P);
+    want_taken_at(b, &behind, 9, "its call on `p` behind that one, which is live")?;
     let (got, e3) = commit_from(b, 3, 1);
     let wanted = [taken.done(7), call.said(0)];
     let what = "the commit sends the write's answer, then the first call's";
@@ -240,13 +242,17 @@ pub(super) fn retry_table(b: &mut Bench) -> Result<(), String> {
     let got = ended(b);
     want(got == [(1, bytes(&value))], &format!("`ends` names the call's answer with its return value: {got:?}"))?;
     apply(b, 3, 1, &e3);
+    want_up_out(b, &[next, behind], 1, "writer 1's two calls go up in the order taken")?;
     b.step(Input::Lost);
     let got = now_from(b);
-    let wanted = [nested.said(UNKNOWN), next.said(UNKNOWN)];
-    want(got == wanted, &format!("a loss answers `unknown` the two calls that still run, in the order taken: {got:?}"))
+    let wanted = [nested, next, behind].map(|c| c.said(UNKNOWN));
+    want(
+        got == wanted,
+        &format!("a loss answers `unknown` the three calls that still run, in the order taken: {got:?}"),
+    )
 }
 
-/// E2, `retry` behind a live call: which asks are behind (2.5, point 2).
+/// E2, `retry` behind a live call: which writes are behind (2.5, point 2).
 /// Writer 1 calls on `p`. Its write to `twin`, another partition of
 /// `p`'s slot, right after the call's number, is taken: two partitions
 /// that share a slot. Its write to `far`, a partition of the other slot,

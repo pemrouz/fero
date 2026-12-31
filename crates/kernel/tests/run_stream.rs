@@ -1,13 +1,15 @@
 //! `retry` behind a live call (DESIGN 2.5 step 4, `stream-numbers.16`; the
 //! leader-path page's E2, E3, E5 and E9) through the door:
 //!
-//! - an ask behind a live call, a write or a call, is refused `retry` at
-//!   once, with every field of the answer and of the judgement, and
-//!   changes nothing the door shows;
+//! - a write behind a live call is refused `retry` at once, with every
+//!   field of the answer and of the judgement, and changes nothing the
+//!   door shows;
+//! - a call behind a live call is taken, and the writes behind them wait
+//!   for the last of them, by each way they leave (V5-112);
 //! - a copy of it is judged afresh: refused again while the run is live,
 //!   and judged by the steps below once it is not;
 //! - the run is live until its handler ends, not until its answer leaves;
-//! - which asks are behind: the same stream and the same partition. Not
+//! - which writes are behind: the same stream and the same partition. Not
 //!   another stream; not another partition, of the same slot or of
 //!   another; not a partition whose step shares the payload under another
 //!   tag, or whose name is a part of the live one's, or longer;
@@ -182,7 +184,7 @@ impl Bench {
 }
 
 #[test]
-fn an_ask_behind_a_live_call_is_refused_retry_at_once_and_changes_nothing() {
+fn a_write_behind_a_live_call_is_refused_retry_at_once_and_changes_nothing() {
     let mut t = lead(2);
     // Writer 1 writes to p, then calls on p: the call is taken and runs.
     t.taken(&write(1, 1, P));
@@ -206,17 +208,10 @@ fn an_ask_behind_a_live_call_is_refused_retry_at_once_and_changes_nothing() {
     #[cfg(feature = "tally")]
     assert_eq!(t.judged(), [(kernel::Verdict::Retry, None, 2)], "judged retry, no stamp, the mark as it stands");
     assert_eq!(t.stand(), stood, "the refused write changes nothing");
-    // Its next call on p: the same, and no run is made.
-    let c = call(1, 3, P);
-    assert_eq!(t.judge(&c), [c.refused(RETRY)], "a call behind a live call is refused retry");
-    #[cfg(feature = "tally")]
-    assert_eq!(t.judged(), [(kernel::Verdict::Retry, None, 2)]);
-    assert_eq!(t.stand(), stood, "the refused call changes nothing");
-    assert_eq!(t.take(), [running.name()], "the take hands up the call that runs, and not the one refused");
-    // Nothing of either waits: the commit answers the first write alone,
-    // and a loss the one call that runs.
+    // Nothing of it waits: the commit answers the first write alone, and a
+    // loss the call that runs.
     assert_eq!(t.through(), [write(1, 1, P).done(1)]);
-    assert_eq!(t.lose(), [ended(&running, UNKNOWN)], "one call runs: the refused call made no run");
+    assert_eq!(t.lose(), [ended(&running, UNKNOWN)]);
 }
 
 /// Gate 10 (DESIGN 5.4): the test above goes red where the write must be
@@ -224,31 +219,80 @@ fn an_ask_behind_a_live_call_is_refused_retry_at_once_and_changes_nothing() {
 #[cfg(feature = "switch")]
 #[test]
 fn stream_numbers_16_switched_off_bites() {
-    let test = "an_ask_behind_a_live_call_is_refused_retry_at_once_and_changes_nothing";
+    let test = "a_write_behind_a_live_call_is_refused_retry_at_once_and_changes_nothing";
     bites_saying("stream-numbers.16", test, "stream-numbers.16: a write behind a live call is refused retry");
 }
 
+/// Three calls of writer 1 on `p`, numbers 1 to 3: each is taken while the
+/// one before it is live, and a write behind them is refused.
+fn three_on_p(t: &mut Bench) -> [Ask; 3] {
+    let calls = [1, 2, 3].map(|n| call(1, n, P));
+    for (n, c) in (2..).zip(&calls) {
+        t.taken(c);
+        t.behind(&write(1, n, P));
+    }
+    calls
+}
+
 #[test]
-fn a_copy_of_a_refused_ask_is_judged_afresh() {
+fn a_call_behind_a_live_call_is_taken_and_a_write_behind_them_waits_for_the_last() {
+    let mut t = lead(2);
+    let calls = three_on_p(&mut t);
+    assert_eq!(t.take(), calls.each_ref().map(Ask::name), "all three go up, in the order taken");
+    assert_eq!(t.through(), [], "their take records commit, and answer nothing");
+    // Their steps end in turn, each with a write but the last.
+    for (n, c) in calls[..2].iter().enumerate() {
+        assert_eq!(t.over(c, &["h"]), [], "call {n}'s end waits for its step's record");
+        t.behind(&write(1, 4, P).copy(u64::try_from(n).unwrap()));
+    }
+    assert_eq!(t.over(&calls[2], &[]), [], "the last wrote nothing, and read behind records not committed");
+    let w = write(1, 4, P).copy(2);
+    t.taken(&w);
+    let [a, b, c] = calls.each_ref().map(|c| ended(c, 0));
+    assert_eq!(t.through(), [w.done(6), a, b, c]);
+}
+
+#[test]
+fn calls_of_one_writer_to_one_partition_leave_at_a_drop_and_at_a_loss_as_any_two_do() {
+    // The first was appended, and the batch of the other two is dropped.
+    let mut t = lead(2);
+    let first = call(1, 1, P);
+    t.taken(&first);
+    t.append();
+    let gone = [2, 3].map(|n| call(1, n, P));
+    for c in &gone {
+        t.taken(c);
+    }
+    assert_eq!(t.seal_drop(), gone.each_ref().map(|c| ended(c, UNKNOWN)));
+    // The first runs still. A call sent anew under the number after the
+    // two holes is taken behind it, a write is refused.
+    t.behind(&write(1, 4, P).before(1));
+    let anew = call(1, 4, P).before(1);
+    t.taken(&anew);
+    assert_eq!(t.take(), [first.name(), anew.name()]);
+    assert_eq!(t.lose(), [ended(&first, UNKNOWN), ended(&anew, UNKNOWN)]);
+}
+
+#[test]
+fn a_copy_of_a_refused_write_is_judged_afresh() {
     let mut t = lead(2);
     let running = call(1, 1, P);
     t.taken(&running);
     assert_eq!(t.through(), [], "the take record commits, and answers nothing");
     assert_eq!(t.take(), [running.name()]);
-    let (w, c) = (write(1, 2, P), call(1, 2, P));
+    let w = write(1, 2, P);
     // Each copy is refused again, to its own token and copy number, and
     // nothing is kept for the number.
     for copy in [0, 1, 7] {
         t.behind(&w.copy(copy));
-        t.behind(&c.copy(copy));
     }
     // The handler ends, its take record long committed: the call is
     // answered and leaves. The next copy is judged by the steps below.
     assert_eq!(t.over(&running, &[]), [ended(&running, 0)]);
     t.taken(&w.copy(8));
-    // The number is now at the mark: a copy of the call that shared it is
-    // a repeat of the write, which waits for the write's record.
-    assert_eq!(t.judge(&c.copy(8)), [], "a repeat: its answer waits");
+    // The number is now at the mark: the next copy is a repeat, which waits
+    // for the write's record.
+    assert_eq!(t.judge(&w.copy(9)), [], "a repeat: its answer waits");
     #[cfg(feature = "tally")]
     assert_eq!(t.judged(), [(kernel::Verdict::Repeat, None, 2)]);
 }
@@ -288,7 +332,6 @@ fn another_writer_and_another_partition_are_not_behind() {
     t.taken(&call(1, 2, far));
     // Still behind on its own partition; and now on the other slot's too.
     t.behind(&write(1, 3, P));
-    t.behind(&call(1, 3, P));
     t.behind(&write(1, 3, far));
     // A row of the partition is the partition: another row is behind.
     t.behind(&asked(1, 3, P, "another-row", What::Set(Value::Int(7))));
@@ -346,13 +389,12 @@ fn a_partition_is_named_by_its_steps_tag_and_all_of_its_payload() {
 }
 
 /// Three calls of writer 1 ran on `parts`, numbered 1 to 3, and the one
-/// on `parts[gone]` left: the writer's next ask is behind on each of the
+/// on `parts[gone]` left: the writer's next write is behind on each of the
 /// other two, and then taken on the one whose run left.
 fn stays_and_gone(t: &mut Bench, parts: &[Step<'static>; 3], gone: usize) {
     for (k, part) in parts.iter().enumerate() {
         if k != gone {
             t.behind(&write(1, 4, *part));
-            t.behind(&call(1, 4, *part));
         }
     }
     t.taken(&write(1, 4, parts[gone]));

@@ -5,15 +5,14 @@
 //! through the stream check a write goes through, the same code and the
 //! same markers (`judge.rs`): at or below its stream's mark it is a
 //! repeat, with a number before above the mark it is refused `gap`. Past
-//! both, a call behind a live run of its stream to its partition is
-//! refused `retry` (`run_stream.rs`). Else it is taken: the take record
-//! goes into the open batch
-//! (`stream-numbers.5`), an outcome with no change (SHAPES 5.2, record
-//! kind 1) that holds the slot's next sequence, the call's stream, number
-//! and floor, its path's row steps and the outcome byte 3. The same step
-//! pushes a tail row with no place and no answer, raises the stream's mark
-//! at the log end and keeps `skipped` as the number's answer. The take
-//! itself answers nothing: a call's answer is its run's.
+//! both it is taken, behind a live call of its own writer too: its step
+//! runs after that call's (V5-112). The take record goes into the open
+//! batch (`stream-numbers.5`), an outcome with no change (SHAPES 5.2,
+//! record kind 1) that holds the slot's next sequence, the call's stream,
+//! number and floor, its path's row steps and the outcome byte 3. The same
+//! step pushes a tail row with no place and no answer, raises the stream's
+//! mark at the log end and keeps `skipped` as the number's answer. The
+//! take itself answers nothing: a call's answer is its run's.
 //!
 //! **No table of running calls** (DESIGN 2.5 step 1; V5-45 item 3). A copy
 //! of a taken call is not looked up anywhere: the take record has put the
@@ -419,11 +418,9 @@ impl Calls {
 }
 
 impl Group {
-    /// E2: judges one call at the log end: the stream check, then the
-    /// check for a live run of its stream to its partition, which refuses
-    /// it `retry` (`run_stream.rs`), then its take. A call that names the
-    /// slot leader's own stream is left out before the stream check, and
-    /// starts no run.
+    /// E2: judges one call at the log end: the stream check, then its
+    /// take. A call that names the slot leader's own stream is left out
+    /// before the stream check, and starts no run.
     ///
     /// # Panics
     /// On a call whose row steps were walked; on a call with no row
@@ -477,9 +474,6 @@ impl Group {
         }
         let sent = Sent { reply, copy, stream, number, floor, before, call: true };
         let Some(Seat { slot, sid, mark }) = self.stream(&rows, &sent, fx) else { return };
-        if self.behind(|| rows, &sent, mark, fx) {
-            return;
-        }
         // More than any batch takes in: refused `too-large`, a final
         // refusal. Its record would be its row steps, which could never fit
         // either, so it is never logged: it rests on the log end as a first

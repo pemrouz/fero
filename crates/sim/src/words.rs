@@ -238,7 +238,7 @@ pub enum Verdict {
     /// Refused by this code, once its judged log end commits.
     Refused(u8),
     Gap,
-    /// A later ask of a writer behind its live call to the partition
+    /// A later write of a writer behind its live call to the partition
     /// (`stream-numbers.16`): refused `retry`, at once; nothing changes.
     Retry,
     /// At or below its stream's mark: answered from the log.

@@ -43,9 +43,9 @@ type StreamEnd = (u64, Vec<(u64, u8, Option<Version>)>);
 const NOTHING: Value = Value::Undefined;
 
 /// The partition a test's call on `row` goes to: one of its own, in `P`'s
-/// slot. While a call of a stream to a partition runs, a later ask of that
-/// stream to that partition is refused `retry` (`stream-numbers.16`), and
-/// every call and plain write here is in stream 1.
+/// slot. While a call of a stream to a partition runs, a later write of that
+/// stream there is refused `retry` (`stream-numbers.16`), and every call and
+/// plain write here is in stream 1.
 fn call_part(row: &str) -> String {
     let mut own = (0u32..).map(|n| format!("{row}@{n}"));
     own.find(|part| slot_of(part.as_bytes(), 1) == slot()).expect("some partition falls in each slot")

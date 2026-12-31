@@ -33,7 +33,7 @@ fn the_first_red_line_names_the_step() {
         // that ended behind a write not committed is answered in the step
         // its handler ends.
         ("writer-judging.10", &[("step-end (E3)", "an end behind a write not committed: ")]),
-        // Off, an ask behind a live call is taken where the page refuses it.
+        // Off, a write behind a live call is taken where the page refuses it.
         (
             "stream-numbers.16",
             &[
@@ -446,7 +446,7 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         ("srchi-marks.14", &["marks-of (KM6)"]),
         ("srchi-marks.6", &["mark-refused (KM3)"]),
         ("stream-numbers.12", &["retry (E2)", "step (E3)", "step-clash (E3)", "step-drop (E5)", "step-loss (E9)"]),
-        ("stream-numbers.13", &["step-late (E3)", "call-loss (E9)", "step-loss (E9)", "retry-loss (E9)"]),
+        ("stream-numbers.13", &["step-late (E3)", "call-loss (E9)", "retry-loss (E9)"]),
         ("stream-numbers.16", &["retry (E2)", "retry-part (E2)", "retry-drop (E5)", "retry-loss (E9)"]),
         (
             "stream-numbers.4",

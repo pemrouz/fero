@@ -101,9 +101,9 @@ const CALLS: [&str; 13] = [
     "a copy of a call answered unknown at a drop",
     "a call that stayed through a drop",
     "a write refused retry",
-    "a call refused retry",
-    "a copy of an ask refused retry, refused again",
-    "an ask refused retry, then taken",
+    "a copy of a write refused retry, refused again",
+    "a write refused retry, then taken",
+    "a call taken behind its writer's live call",
 ];
 
 /// What a run with steps must see too.
