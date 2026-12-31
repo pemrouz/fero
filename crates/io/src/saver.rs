@@ -18,6 +18,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle, Thread};
+use std::time::Instant;
 
 use kernel::saves::{Save, SaveHead};
 use kernel::snap::{Piece, Tables as Judged};
@@ -39,12 +40,10 @@ use crate::tables::Tables;
 /// its last.
 const ROOM: u64 = 1 << 20;
 
-/// The bytes of pieces the saver gathers for one write.
+/// The bytes of pieces the saver gathers for one write. It flushes each, so
+/// that a flush of the log waits behind few of them, and then sleeps as long
+/// as that flush took, so the log has the disk half the time.
 const WRITE: u64 = ROOM / 4;
-
-/// The bytes written between two flushes, so that a flush of the log waits
-/// behind few of them.
-const FLUSH: u64 = 8 << 20;
 
 /// How long a save that waits for its group is left before its next step,
 /// 5 ms, so that a group that cannot go on costs a busy thread nothing.
@@ -289,11 +288,9 @@ struct Writing {
     hard: (u64, u64),
     h: Handle,
     w: Writer,
-    /// The bytes not yet written, where they go, and where the last flush
-    /// ended.
+    /// The bytes not yet written, and where they go.
     bytes: Vec<u8>,
     at: u64,
-    flushed: u64,
 }
 
 impl Writing {
@@ -336,7 +333,7 @@ impl Writing {
         );
         let rows = SavedRows { group, file, path, mark, offset: head.offset, bytes: 0 };
         let side = Side { takes, folder, path: side };
-        Ok(Some(Writing { side, table, rows, hard: head.hard, h, w, bytes, at: 0, flushed: 0 }))
+        Ok(Some(Writing { side, table, rows, hard: head.hard, h, w, bytes, at: 0 }))
     }
 
     /// The rows of `p`, written out with those before them when `out`.
@@ -349,10 +346,9 @@ impl Writing {
             d.write_all_at(&self.h, self.at, &self.bytes)?;
             self.at += len64(&self.bytes);
             self.bytes.clear();
-            if self.at - self.flushed >= FLUSH {
-                d.sync_data(&self.h)?;
-                self.flushed = self.at;
-            }
+            let begun = Instant::now();
+            d.sync_data(&self.h)?;
+            thread::sleep(begun.elapsed());
         }
         Ok(self)
     }
