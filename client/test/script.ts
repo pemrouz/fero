@@ -73,6 +73,11 @@ export const keyIn = (group: number, skip = 0): string => {
   }
 }
 
+/** Another key of `k`'s slot, so its row's asks share `k`'s numbers and no more. */
+export const slotMate = (k: string): string => {
+  for (let i = 0; ; i++) if (slotOfText(`x${i}`) === slotOfText(k)) return `x${i}`
+}
+
 /** A row the script's servers hold. */
 export interface HeldRow { version: Parts, value: unknown }
 

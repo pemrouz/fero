@@ -10,7 +10,7 @@ import { FeroError } from '../src/error.ts'
 import { type Ack, type Handle } from '../src/handle.ts'
 import { versionText } from '../src/codec/version.ts'
 import { open } from '../src/index.ts'
-import { answer, codeOf, keyIn, layout, manual, notNow, rejection, Script, sent, settle, settled, slotOfAsk, type Any } from './script.ts'
+import { answer, codeOf, keyIn, layout, manual, notNow, rejection, Script, sent, settle, settled, slotMate, slotOfAsk, type Any } from './script.ts'
 
 // ---- Done ----
 
@@ -51,7 +51,8 @@ test('gap: the write goes again at the next tick with every lower open write of 
 test('gap on a call: it goes again alone; gap on a write leaves a lower call that is out', async () => {
   const { s, f } = await manual()
   const k = keyIn(0)
-  ;(f.data as Any)[k].ping(1)
+  // The call before is on another row, so no ask here waits for its end.
+  ;(f.data as Any)[slotMate(k)].ping(1)
   f.set([k], 2)
   ;(f.data as Any)[k].ping(3)
   await settle()
@@ -67,10 +68,10 @@ test('gap on a call: it goes again alone; gap on a write leaves a lower call tha
   assert.equal(c1!.answered, false)
 })
 
-test('a write behind a call that is out meets gap again and again: one copy a tick, none in the same turn', async () => {
+test('a write behind another row\'s call that is out meets gap again and again: one copy a tick, none in the same turn', async () => {
   const { s, f } = await manual()
   const k = keyIn(0)
-  ;(f.data as Any)[k].ping(1)
+  ;(f.data as Any)[slotMate(k)].ping(1)
   f.set([k], 2)
   await settle()
   for (let i = 0; i < 5; i++) {

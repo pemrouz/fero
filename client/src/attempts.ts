@@ -22,7 +22,7 @@ import { Queue } from './queue.ts'
 import { NOT_NOW_MS, notNow } from './route.ts'
 import { AGAIN_MS, type Net } from './net.ts'
 import { type Selections } from './select.ts'
-import { type Attempt, type Grant, gapAgain, isLatest, leftOut, neverLogged, numbersOf } from './attempt.ts'
+import { type Attempt, type Grant, before, gapAgain, isLatest, leftOut, neverLogged, numbersOf } from './attempt.ts'
 import { type Stream, type Streams } from './stream.ts'
 import { type Tally, ackOf, bodyOf, refusalOf } from './write.ts'
 
@@ -440,7 +440,7 @@ export class Attempts {
     const paced = this.#paced(a)
     if ((!paced && this.#granting === 0) || a.place !== null) return false
     const g = this.#grantOf(a.resource, group)
-    if (rule('admission-credits.1', () => (paced && g.out >= g.most) || g.waiting.some((b) => b.stream === a.stream && b.slot === a.slot && b.number < a.number), false)) {
+    if (rule('admission-credits.1', () => (paced && g.out >= g.most) || g.waiting.some((b) => before(b, a)), false)) {
       a.state = 'grant'
       a.place = g
       g.waiting.push(a)
@@ -512,7 +512,7 @@ export class Attempts {
     let at: number | null = null
     for (const a of this.#notNow) {
       if (a.state !== 'again') this.#notNow.delete(a)
-      else if (at === null || a.at < at) at = a.at
+      else if (a.at < (at ?? Infinity)) at = a.at
     }
     return at
   }
@@ -605,6 +605,7 @@ export class Attempts {
       case GAP:
         // Again at once; a write with every lower open write of its stream, in order (`stream-numbers.6`).
         a.clear = true
+        if (this.#waitsCall(a)) return this.#again(a, 0, true)
         for (const b of [a, ...(a.kind === 'call' ? [] : gapAgain(a, this.#open))]) this.#again(b, GAP_MS)
         return
       case RETRY: case NO_LEADER:
@@ -650,21 +651,28 @@ export class Attempts {
    * `a` goes again after `ms`; on the line at once, in the turn that took its answer, but a copy
    * refused `retry`, `no-leader` or `moved`, or a write's told `unknown` (`notNow`), which waits
    * the line wait. Off the line such a copy told a retry after of 0, or `unknown`, waits
-   * `NOT_NOW_MS`, or less at a new leader (2.4).
+   * `NOT_NOW_MS`, or less at a new leader (2.4). One behind a call waits for its end.
    */
   #again(a: Attempt, ms: number, notNow = false): void {
     if (a.state === 'done') return
     this.#notNow.delete(a)
-    if (this.#links.line !== null) {
-      ms = notNow ? this.#lineWait : 0
+    const line = this.#links.line !== null
+    if (notNow && (line || ms === 0)) {
+      ms = this.#waitsCall(a) ? Infinity : line ? this.#lineWait : NOT_NOW_MS
       if (ms > 0) this.#notNow.add(a)
-    } else if (notNow && ms === 0) {
-      ms = NOT_NOW_MS
-      this.#notNow.add(a)
-    }
+    } else if (line) ms = 0
     a.state = 'again'
     a.at = this.#net.now + ms
     if (ms === 0) this.#net.poke()
+  }
+
+  /**
+   * Whether no copy of `a` can be taken yet, however long it waits: a call before it to its
+   * partition is open, whose run may still write (`stream-numbers.16`), or one before it waits so
+   * (2.4, "The wait after not now").
+   */
+  #waitsCall(a: Attempt): boolean {
+    return this.#open.some((b) => b.state !== 'done' && before(b, a) && ((b.kind === 'call' && b.key[0] === a.key[0]) || b.at === Infinity))
   }
 
   /**
@@ -693,6 +701,7 @@ export class Attempts {
     // in line was never kept.
     if (a.slot !== null && a.life === a.stream.life && state !== 'line') a.stream.settle(a.resource, a.slot, a.number, hole)
     if (place !== null) this.#freed(place)
+    if (this.#notNow.size > 0) this.resend((b) => b.at === Infinity && before(a, b) && !this.#waitsCall(b))
     if (!waits) a.end(ok, value)
     this.#fromLine()
   }

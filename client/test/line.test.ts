@@ -113,6 +113,23 @@ test('on the line a copy refused no-leader, retry or moved, or a write\'s told u
   assert.throws(() => new Client({ project: 'shop', wake: () => {}, line: true, lineWait: -1 }), /line wait/)
 })
 
+test('on the line, an ask behind a call of its own stream goes when the call ends, and due() says nothing of it (2.4)', () => {
+  const c = new Client({ project: 'shop', wake: () => {}, line: true, now: 0, lineWait: 50 })
+  const holder = c.hold(c.resource('orders', ['line']))
+  c.call(holder, [keyIn(0)], 'ping', 1, undefined)
+  c.write(holder, [keyIn(0)], 'update', 1, undefined)
+  const first = drained(c)
+  const link = (first.asks[0] as { link: number }).link
+  c.deliver(link, frameOf(...first.asks.map((a) => answerBytes(answer(a.ask)))))
+  const [call, write] = drained(c).asks
+  c.deliver(link, frameOf(answerBytes({ ...answer((write as { ask: Ask }).ask, RETRY), retryAfter: 5 })))
+  assert.equal(c.due(), null)
+  c.tick(1_000)
+  assert.deepEqual(drained(c).asks, [])
+  c.deliver(link, frameOf(answerBytes(answer((call as { ask: Ask }).ask))))
+  assert.deepEqual(drained(c).asks.map((a) => [a.ask.kind, a.ask.copy]), [['write', 1]])
+})
+
 test('due() of a client with only not-now waits is the earliest of them, and none once they have gone (SHELL 2.8)', () => {
   const writes = (c: Client): { link: number, ask: Ask }[] => drained(c).asks.filter((a) => a.ask.kind === 'write')
   const c = new Client({ project: 'shop', wake: () => {}, line: true, now: 0, lineWait: 50 })

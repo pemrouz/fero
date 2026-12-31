@@ -134,6 +134,10 @@ export const leftOut = (copy: number, a: Attempt, code: number): boolean =>
   // Off, no refusal leaves a hole.
   rule('client-sessions.7', () => copy === 0 || neverLogged(code) || (a.kind === 'call' && code === TOO_LARGE), false)
 
+/** Whether `b` is before `a` in its stream, resource and slot, so no leader takes `a` until it took `b`, or `b` is a hole. */
+export const before = (b: Attempt, a: Attempt): boolean =>
+  b.number < a.number && b.stream === a.stream && b.resource === a.resource && b.slot === a.slot
+
 /**
  * On `gap` for `a`, the attempts that go again with it, in order (`stream-numbers.6`'s writer
  * half): every lower open write or bare mark of its stream, its resource and its slot, whether
@@ -142,5 +146,4 @@ export const leftOut = (copy: number, a: Attempt, code: number): boolean =>
  */
 export const gapAgain = (a: Attempt, open: readonly Attempt[]): Attempt[] =>
   // Off, only the refused attempt goes again.
-  rule('stream-numbers.6', () => open.filter((b) => b !== a && b.stream === a.stream && b.resource === a.resource && b.slot === a.slot
-    && b.number < a.number && (b.state === 'again' || (b.state === 'out' && b.kind !== 'call'))), [])
+  rule('stream-numbers.6', () => open.filter((b) => before(b, a) && (b.state === 'again' || (b.state === 'out' && b.kind !== 'call'))), [])
