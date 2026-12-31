@@ -472,7 +472,7 @@ impl Group {
         if self.open.level == crate::full::Level::Low && crate::full::call_refused(call, fx) {
             return;
         }
-        let sent = Sent { reply, copy, stream, number, floor, before, call: true };
+        let sent = Sent { reply, copy, stream, number, floor, before, call: true, item: None };
         let Some(Seat { slot, sid, mark }) = self.stream(&rows, &sent, fx) else { return };
         // More than any batch takes in: refused `too-large`, a final
         // refusal. Its record would be its row steps, which could never fit

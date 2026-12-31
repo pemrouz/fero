@@ -100,6 +100,12 @@ impl Held {
     }
 }
 
+/// `v` emptied, its room kept.
+fn cleared<T>(mut v: Vec<T>) -> Vec<T> {
+    v.clear();
+    v
+}
+
 impl Node {
     /// The step's end lets its touched resources go, but those with a batch
     /// dropped. Once the wait after the drop is over, the next step seals
@@ -451,7 +457,7 @@ impl Node {
         if self.fx.answers.is_empty() {
             return;
         }
-        let mut answers = core::mem::take(&mut self.fx.answers);
+        let answers = core::mem::take(&mut self.fx.answers);
         // One grant for the step's answers to writes, read and its bytes
         // made once, from the group's Raft as it stands
         // (`admission-credits.3`): Node's, or, while it is out, the one
@@ -460,8 +466,21 @@ impl Node {
         let grant = key.and_then(|k| d.or(self.drive.as_ref())?.grant(k)).map(Grant::new);
         let grant = grant.as_ref();
         let ends = core::mem::take(&mut self.fx.ends);
+        let retold = core::mem::take(&mut self.fx.retold);
         let results = core::mem::take(&mut self.fx.results);
+        let bytes = |s: Span| &results[ix(s.at)..ix(s.at + s.len)];
+        let (mut ended, mut told) = (ends.iter().peekable(), retold.iter().peekable());
         for (i, a) in (0u32..).zip(&answers) {
+            let end = ended.next_if(|e| e.answer == i);
+            // A repeat whose first answer said more waits for the entry that
+            // has it, or comes again when too many wait.
+            let late = told.next_if(|t| t.answer == i);
+            let again = crate::Answer::plain(a.reply, a.copy, RETRY);
+            let a = match late {
+                Some(t) if self.retell_later((number, group, t.at), *a, bytes(t.plan)) => continue,
+                Some(_) => &again,
+                None => a,
+            };
             // The lapse writer's own answers go to it alone.
             if a.reply.link == LAPSE_LINK {
                 self.lapse_answer(a);
@@ -490,8 +509,6 @@ impl Node {
             // A call's end: its return value with done, its reason, a text,
             // with a refusal (2.9, "In Node", item 7). A write's: what it
             // made with done, else the place of a batch's write refused.
-            let bytes = |s: Span| &results[ix(s.at)..ix(s.at + s.len)];
-            let end = ends.iter().find(|e| e.answer == i);
             let value = end.map(|e| bytes(e.value));
             let write = a.reply.tag & WRITE != 0;
             let said = Said {
@@ -511,10 +528,15 @@ impl Node {
             let said = Said { reason: said.reason.or(why.as_deref()), ..said };
             self.answer_with(a.reply.link, &said, owed, grant.filter(|_| write), out);
         }
-        answers.clear();
-        self.fx.answers = answers;
-        self.fx.ends = ends;
-        self.fx.results = results;
+        let late = !retold.is_empty();
+        self.fx.answers = cleared(answers);
+        self.fx.ends = cleared(ends);
+        self.fx.retold = cleared(retold);
+        self.fx.results = cleared(results);
+        if late {
+            self.retell_near(number, group);
+            self.answers(number, group, d, out);
+        }
     }
 
     /// Whether `a`'s check, failed here, names a name not open here whose

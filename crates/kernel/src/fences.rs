@@ -241,6 +241,12 @@ impl Fences {
         (fence, Probe { at, era: self.era })
     }
 
+    /// The fence applied of the lock `name` in `slot`, (0, 0) for one never
+    /// raised.
+    pub(crate) fn applied_of(&self, slot: u16, name: &[u8]) -> Version {
+        self.probe(slot, name).map_or(Version::ZERO, |id| back(self.list[ix(id)].applied))
+    }
+
     /// The judge's raise (`fence-tokens.2`): the log end's fence of the
     /// lock `name` in `slot` rises to `token` as the record of the tail
     /// row at `g` in the order judged is put, and the raise is kept until

@@ -27,7 +27,6 @@ use wire::edit::{names_inherited_but_proto, names_proto};
 use wire::num::{ix64, len64, put_varint, Reader};
 use wire::op::{of_whole, put_number};
 use wire::record::Ending;
-use wire::text::put_bytes;
 use wire::value::{part, Part, ARRAY, BYTES, UNDEFINED};
 use wire::version::put_position;
 use wire::Version;
@@ -124,8 +123,6 @@ pub(crate) struct Whole {
     pub(crate) taken: Vec<Taken>,
     /// Room for a client batch's answer list.
     pub(crate) list: Vec<u8>,
-    /// Room for one item's version as a position.
-    at: Vec<u8>,
     /// The key of one record a merge or a room write makes, made here and
     /// read strictly before it is judged (spec/SURFACE.md 5.9). A set's
     /// value is not copied here: it is the ask's own bytes, given apart
@@ -181,21 +178,12 @@ impl Whole {
     /// order, each an array of the item's version as bytes, as a position,
     /// its last record's, and, for an op, its result.
     pub(crate) fn make_list(&mut self) -> &[u8] {
-        let Whole { taken, list, at, .. } = self;
+        let Whole { taken, list, .. } = self;
         list.clear();
-        list.push(ARRAY);
         let items = || taken.iter().filter(|t| !t.part);
-        put_varint(list, items().map(|_| 1).sum());
+        put_list(list, items().map(|_| 1).sum());
         for t in items() {
-            list.push(ARRAY);
-            put_varint(list, if t.made.is_some() { 2 } else { 1 });
-            at.clear();
-            put_position(at, t.version);
-            list.push(BYTES);
-            put_bytes(list, at);
-            if let Some(m) = t.made {
-                list.extend_from_slice(m.bytes());
-            }
+            put_item(list, Some(t.version), t.made.as_ref().map(Made::bytes));
         }
         list
     }
@@ -205,7 +193,7 @@ impl Whole {
     pub(crate) fn room(&self) -> u64 {
         use crate::tally::cap;
         let four: u64 = self.made_rooms().iter().sum();
-        cap(&self.facts) + cap(&self.notes) + cap(&self.taken) + cap(&self.list) + cap(&self.at) + four
+        cap(&self.facts) + cap(&self.notes) + cap(&self.taken) + cap(&self.list) + four
     }
 
     /// Of that, the room of each of the four buffers a merge or a room
@@ -215,6 +203,28 @@ impl Whole {
         use crate::tally::cap;
         [cap(&self.key), cap(&self.steps), cap(&self.given), cap(&self.going)]
     }
+}
+
+/// Begins a batch's answer list of `items` entries.
+pub(crate) fn put_list(out: &mut Vec<u8>, items: u64) {
+    out.push(ARRAY);
+    put_varint(out, items);
+}
+
+/// Appends one entry of it: an item's version as bytes, as a position, or
+/// no byte for one not known, and its result, a value, if it has one.
+pub(crate) fn put_item(out: &mut Vec<u8>, version: Option<Version>, result: Option<&[u8]>) {
+    out.push(ARRAY);
+    out.push(if result.is_some() { 2 } else { 1 });
+    out.push(BYTES);
+    // A position is at most 20 bytes, so its length is one byte.
+    let at = len64(out);
+    out.push(0);
+    if let Some(v) = version {
+        put_position(out, v);
+    }
+    out[ix64(at)] = u8::try_from(len64(out) - at - 1).expect("kernel: a position is at most 20 bytes");
+    out.extend_from_slice(result.unwrap_or_default());
 }
 
 /// Where the group stood before a batch's first item: the open batch, the

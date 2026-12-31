@@ -163,17 +163,24 @@ test('C1: a refused batch rejects with one FeroError, its code, its current and 
   assert.equal(typeof e.attempt, 'string')
 })
 
-test('C1: a repeat\'s answer, the last version alone, gives each Ack no version (5.8 pick 2; 7.3 item 16)', async () => {
-  const s = new Script()
-  const f = await opened(s)
-  s.auto.writes = false
+test('C1: a batch sent again gives each Ack what its answer says: a version of no bytes is none, and no list gives none at all (5.8 pick 16)', async () => {
   const k = keyIn(0)
-  const h = f.batch([{ key: [k, 'a'], value: 1 }, { key: [k, 'n'], value: op.incr(1) }])
-  await settle()
-  s.reply(s.last(), { code: 0, version: { epoch: 0, seq: 9 } })
-  s.flush()
-  const acks = await h
-  assert.deepEqual(acks.map((a) => [a.key, a.version, a.value]), [[[k, 'a'], undefined, undefined], [[k, 'n'], undefined, undefined]])
+  const answers: [Any, unknown[]][] = [
+    [{ result: { value: [[new Uint8Array()], [positionBytes(0, 9), 7]] } }, [[undefined, undefined], [versionText(0, 9), 7]]],
+    [{}, [[undefined, undefined], [undefined, undefined]]],
+  ]
+  for (const [answer, said] of answers) {
+    const s = new Script()
+    const f = await opened(s)
+    s.auto.writes = false
+    const h = f.batch([{ key: [k, 'a'], remove: true }, { key: [k, 'n'], value: op.incr(1) }])
+    await settle()
+    s.reply(s.last(), { code: 0, version: { epoch: 0, seq: 9 }, ...answer })
+    s.flush()
+    const acks = await h
+    assert.deepEqual(acks.map((a) => a.key), [[k, 'a'], [k, 'n']])
+    assert.deepEqual(acks.map((a) => [a.version, a.value]), said)
+  }
 })
 
 test('C1: a batch\'s done whose list is not one version an item closes the link, and the batch goes again', async () => {

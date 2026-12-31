@@ -16,8 +16,8 @@
 // with one number in the stream (pick 1). The done answer carries, in field 10, a list with one
 // entry an item, in the batch's order: the item's version as a position's bytes and, for an op,
 // its result (pick 2). So each `Ack` has its own version, and only an op's its value. A repeat's
-// answer, from the leader's kept answer, carries the last item's version alone: each `Ack` then
-// has no version (spec/SURFACE.md 7.3 item 16).
+// answer says the same, read back from the log (pick 16). Two versions it may not know: a remove's
+// of nothing whose row was written since, and, with no list, every one, once the log is cut.
 import { rule } from './rule.ts'
 import { Reader, Refused, varintLen } from './codec/num.ts'
 import { type AskBody, encodeAskItems } from './codec/ask.ts'
@@ -156,9 +156,9 @@ export const batchAtIssue = (resource: string, writes: unknown, opts: unknown, t
 
 /**
  * The `Ack`s of a batch's done answer (pick 2): one an item, in its order, each with its key and
- * the batch's attempt. `list` is field 10's value, or null for a repeat's answer, whose `Ack`s
- * have no version (7.3 item 16). Null when the list is not one entry an item, each a position's
- * bytes and, maybe, a result: the caller's link fault.
+ * the batch's attempt. `list` is field 10's value, or null for a repeat's answer whose write the
+ * log no longer holds, whose `Ack`s have no version (pick 16). Null when the list is not one entry
+ * an item, each a position's bytes, or none, and, maybe, a result: the caller's link fault.
  */
 export const acksOf = <A>(keys: readonly (readonly string[])[], list: { value: unknown } | null,
   ack: (key: readonly string[], version: string | undefined, result: { value: unknown } | null) => A): A[] | null => {
@@ -170,11 +170,13 @@ export const acksOf = <A>(keys: readonly (readonly string[])[], list: { value: u
     const e: unknown = v[i]
     if (!Array.isArray(e) || (e.length !== 1 && e.length !== 2) || !(e[0] instanceof Uint8Array)) return null
     const r = new Reader(e[0])
-    let version: string
+    let version: string | undefined
     try {
-      const p = readPosition(r)
-      if (!r.done()) return null
-      version = versionText(p.epoch, p.seq)
+      if (!r.done()) {
+        const p = readPosition(r)
+        if (!r.done()) return null
+        version = versionText(p.epoch, p.seq)
+      }
     } catch (x) {
       if (x instanceof Refused) return null
       throw x

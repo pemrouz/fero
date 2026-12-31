@@ -280,7 +280,7 @@ export const refusalOf = (ans: Pick<Answer, 'code' | 'current' | 'reason'>, part
 
 /**
  * Whether a position is (0, 0). A `fenced`'s current of (0, 0) names none (SHAPES 7.5 field 8):
- * a live fence is past a token and never (0, 0), and a repeat of a logged `fenced` carries none.
+ * a live fence is past a token and never (0, 0), and a repeat whose write the log no longer holds carries none.
  */
 const isZero = (v: Parts | null): boolean => v !== null && v.epoch === 0 && v.seq === 0
 

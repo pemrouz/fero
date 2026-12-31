@@ -55,7 +55,7 @@ test('A2\'s C1: an op\'s ack.value is its answer\'s result; a plain write\'s ack
   s.flush()
   const ack = await h
   assert.deepEqual([ack.version, ack.value], [versionText(0, 4), 6])
-  // A repeat's answer, from a kept answer, has the version and no result: no value.
+  // A repeat's answer, once the log no longer holds the write, has the version and no result: no value.
   const r = f.set([k, 'n'], op.max(3))
   await settle()
   s.reply(s.last(), { code: 0, version: { epoch: 0, seq: 5 } })

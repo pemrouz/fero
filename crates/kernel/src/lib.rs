@@ -97,6 +97,7 @@ pub mod recover;
 mod relay;
 pub mod repair;
 mod resource;
+mod retell;
 mod route;
 mod rowless;
 mod run_stream;
@@ -131,7 +132,7 @@ pub use consensus::Done;
 pub use consensus::{grant::grant_line, Back, Config, CopyView, Dials, Restore, Row, RowBody};
 #[cfg(feature = "tally")]
 pub use effect::Judged;
-pub use effect::{Again, Answer, CallEnd, CallUp, Effects, Notice, Reply, Span, Verdict};
+pub use effect::{Again, Answer, CallEnd, CallUp, Effects, Notice, Reply, Retold, Span, Verdict};
 /// The live link's server half, which Node owns (server/DESIGN.md 2.11):
 /// its dials, causes and views, for Node's callers.
 pub use flow;

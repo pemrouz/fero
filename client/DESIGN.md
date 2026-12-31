@@ -574,7 +574,7 @@ It reads the row on a row's lens (`judged-writes.1`) and the field on a field's 
 - `bad-arg`: an item with both or neither of `value` and `remove`, a function as a value, a merge. A key that is not an array is `bad-path`. An op is taken.
 - Items of two partitions are `cross-partition` (`write-surface.6`).
 - An empty list resolves `[]` with nothing sent, and a list of one is that one write, answered `[ack]`. Two or more are encoded once and go as one attempt with one number.
-- It resolves to one `Ack` an item, in order. An answer whose list does not match is a link fault, and the batch goes again. A repeat's answer gives `Ack`s with no version (SURFACE 7.3 item 16).
+- It resolves to one `Ack` an item, in order. An answer whose list does not match is a link fault, and the batch goes again. A repeat's list may have an item with no version, and a repeat may have no list, once the log is gone (SURFACE 5.8 pick 16): those `Ack`s have none.
 - A refusal is one `FeroError`, its `key` the item's that was refused (SURFACE 5.8 pick 12), and none when the batch was refused whole.
 
 ### 2.26 Merges and room writes

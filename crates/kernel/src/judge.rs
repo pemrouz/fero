@@ -98,6 +98,7 @@ use crate::lapse::Lapse;
 use crate::lead::MOVED;
 use crate::place::KeyWords;
 use crate::reckon::{items_of, keys_of, lock_more, most, pushes, write_most, TTL_MORE};
+use crate::retell;
 use crate::run_stream::RETRY;
 use crate::streams::{committed, Kept, Side, OWN};
 use crate::tail::{Kind, Made, Row, Spot, BATCH};
@@ -130,9 +131,10 @@ pub(crate) use count;
 /// What the stream check reads of an ask, a write's or a call's: who its
 /// answer goes back to, its copy number, and its numbers (SHAPES 7.5
 /// fields 5, 6, 8 and 10). `call`: the ask is a call, so an answer of its
-/// own that rests on a batch is a call's copy's (DESIGN 2.7).
+/// own that rests on a batch is a call's copy's (DESIGN 2.7). `item`: a
+/// write's own, which a repeat's answer may need (`retell.rs`).
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Sent {
+pub(crate) struct Sent<'a> {
     pub(crate) reply: Reply,
     pub(crate) copy: u64,
     pub(crate) stream: u64,
@@ -140,14 +142,15 @@ pub(crate) struct Sent {
     pub(crate) floor: u64,
     pub(crate) before: u64,
     pub(crate) call: bool,
+    pub(crate) item: Option<&'a Item<'a>>,
 }
 
-impl Sent {
+impl<'a> Sent<'a> {
     /// A write's, or a bare mark's.
     #[inline]
-    fn of(ask: &Ask<'_>) -> Sent {
+    fn of(ask: &'a Ask<'a>) -> Sent<'a> {
         let AskParts { stream, number, floor, copy, before, .. } = ask.parts;
-        Sent { reply: ask.reply, copy, stream, number, floor, before, call: false }
+        Sent { reply: ask.reply, copy, stream, number, floor, before, call: false, item: Some(&ask.parts.item) }
     }
 
     /// The answer to the ask that says `code` and no more.
@@ -281,7 +284,7 @@ impl Group {
     /// `gap`; each is answered here, and the check gives nothing. For an
     /// ask past both it gives the slot, the stream's number in the stream
     /// table and its mark.
-    pub(crate) fn stream(&mut self, rows: &Steps<'_>, s: &Sent, fx: &mut Effects) -> Option<Seat> {
+    pub(crate) fn stream(&mut self, rows: &Steps<'_>, s: &Sent<'_>, fx: &mut Effects) -> Option<Seat> {
         let mask = self.opts.mask();
         // The slot from the partition's step alone. Off, from the whole row
         // key, so two rows of one partition may part.
@@ -303,7 +306,7 @@ impl Group {
         let mark = self.streams.mark(sid);
         // A repeat is never judged again. Off, it is judged as new.
         if rule!("stream-numbers.7", s.number <= mark, off = false) {
-            self.repeat(s, sid, mark, fx);
+            self.repeat(s, slot, sid, mark, fx);
             return None;
         }
         // A session's lapse (V5-54; DESIGN 6, stage L), after the repeat
@@ -337,7 +340,7 @@ impl Group {
     /// record, its answer resting on the log end as a first send's final
     /// refusal's does, so it never goes before the end has committed. Off,
     /// it goes at once (`client-sessions.9`).
-    fn lapsed(&mut self, s: &Sent, fx: &mut Effects) {
+    fn lapsed(&mut self, s: &Sent<'_>, fx: &mut Effects) {
         let a = s.answer(LAPSED);
         if rule!("client-sessions.9", true, off = false) {
             self.tail.rest(a, self.open.count, s.call, None, fx);
@@ -357,7 +360,7 @@ impl Group {
     /// An attempt whose row steps alone could never fit an empty batch ends
     /// nothing, since the end's record holds them (`links.4`): it is
     /// `too-large`, and a later attempt ends the session.
-    fn end_session(&mut self, rows: &Steps<'_>, s: &Sent, slot: u16, sid: u32, mark: u64, fx: &mut Effects) {
+    fn end_session(&mut self, rows: &Steps<'_>, s: &Sent<'_>, slot: u16, sid: u32, mark: u64, fx: &mut Effects) {
         if !outcome_fits(rows) {
             self.tail.rest(s.answer(TOO_LARGE), self.open.count, s.call, None, fx);
             judged(fx, Verdict::Refused(TOO_LARGE), None, mark);
@@ -1104,8 +1107,10 @@ impl Group {
 
     /// An ask at or below its stream's mark: its kept answer once that has
     /// committed, or `skipped` once it is not kept. A copy of a taken call
-    /// comes here too: its kept answer is the take record's `skipped`.
-    fn repeat(&mut self, s: &Sent, sid: u32, mark: u64, fx: &mut Effects) {
+    /// comes here too: its kept answer is the take record's `skipped`. A
+    /// write whose first answer said more than is kept has the rest read
+    /// back from the log (`retell.rs`).
+    fn repeat(&mut self, s: &Sent<'_>, slot: u16, sid: u32, mark: u64, fx: &mut Effects) {
         count!(self, repeats);
         match self.streams.kept(sid, Side::End, s.number) {
             Some(k) => {
@@ -1115,10 +1120,15 @@ impl Group {
                 }
                 let (version, current) = (k.version(), k.current());
                 let a = Answer { version, current, skipped: k.skipped, ..s.answer(k.code) };
-                if committed(&k, commit) {
-                    fx.answers.push(a);
-                } else {
-                    self.tail.hold(a, k.at, s.call, None);
+                let list = &mut self.whole.list;
+                let more = matches!(s.item, Some(Item::Write(w)) if retell::plan(list, slot, s, w, k.code));
+                match committed(&k, commit) {
+                    true if more => fx.retell(a, k.at, list),
+                    true => fx.answers.push(a),
+                    false => {
+                        let made = more.then(|| self.tail.keep_plan(list));
+                        self.tail.hold(a, k.at, s.call, made);
+                    }
                 }
             }
             None => {
@@ -1296,7 +1306,7 @@ impl Group {
         let mark = self.streams.mark(sid);
         // A repeat is never judged again. Off, it is judged as new.
         if rule!("stream-numbers.7", p.number <= mark, off = false) {
-            self.repeat(&sent, sid, mark, fx);
+            self.repeat(&sent, slot, sid, mark, fx);
             return;
         }
         // A number before above the mark: a number between is missing.

@@ -596,6 +596,13 @@ impl Links {
         Some(&self.groups.get(&at.group)?.ring.get(at.n)?.batch)
     }
 
+    /// The batch of a group's log entry `index`, while its ring holds it.
+    #[must_use]
+    pub fn entry(&self, group: GroupNo, index: u64) -> Option<&[u8]> {
+        let ring = &self.groups.get(&group)?.ring;
+        ring.get(ring.at_index(index)).filter(|e| e.index == index).map(|e| &e.batch[..])
+    }
+
     /// Each slot's floor in a group's ring, for the group's slots: the
     /// oldest place still kept.
     #[must_use]

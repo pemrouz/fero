@@ -103,7 +103,7 @@ One `Group` is one group on one copy. `Chunks`, the resource's list of places, i
 | `batch.rs` | the open batch, the record writer, the seal and its cap (2.4) |
 | `tail.rs`, `apply.rs`, `fold.rs` | what a leader holds until its entries apply; a committed entry, from its tail rows or its bytes; one change into its place, by `wire`'s edits (2.6) |
 | `lead.rs`, `expiry.rs`, `window.rs` | leadership and the log's end (2.7); a row's end (SURFACE 5.13); the take and the reads as of it (2.4) |
-| `node.rs`, `line.rs`, `link.rs`, `route.rs`, `relay.rs`, `checks.rs`, `sessions.rs`, `live.rs`, `fresh.rs`, `tape.rs`, `hub.rs`, `hub/`, `handoff.rs`, `machines.rs`, `consensus/` | Node above the groups (2.10) |
+| `node.rs`, `line.rs`, `link.rs`, `route.rs`, `relay.rs`, `checks.rs`, `sessions.rs`, `live.rs`, `retell.rs`, `fresh.rs`, `tape.rs`, `hub.rs`, `hub/`, `handoff.rs`, `machines.rs`, `consensus/` | Node above the groups (2.10) |
 | `members.rs`, `home.rs`, `found.rs`, `heal/`, `stop.rs`, `quiet.rs`, `watch.rs`, `snap.rs`, `repair.rs`, `version.rs` | slice 2's kernel halves, each a pure state with its own tests (HEAL 2). Node runs `quiet.rs` beside each copy (`consensus/hush.rs`) and keeps a table of `members.rs` (`machines.rs`); it calls none of the others yet |
 
 **The dials** and their first values: `CHUNK` 1,024 places; the index's 64 tables of 8 slots at the start, each doubling alone once past half full; `HOME` 1 kept answer in the stream's own record.
@@ -309,7 +309,7 @@ A **fence** is the highest lock token the group has seen for one lock name in on
 - **The index** is its own open addressing table, keyed by SipHash-1-3 of the slot and the name under the group's key, as the stream table's is. The names sit in one arena.
 - **The test** (`fence-tokens.1`) is step 6's row after `too-large`: from the ask and the table, before any read of the row, since a fence is about the writer.
 - **The raise** (`fence-tokens.2`) comes as the write's first record is put: the fence at the log end rises to the token, and that record carries the lock, more-flags bit 2 and field 13. A remove of nothing's outcome carries it too, and of a merge's field sets only the first. The raise takes the test's probe, so a write hashes its lock's name once, a merge too: its first field set is not tested again. A refusal raises nothing and carries none. Each raise is kept with its tail row's place, so a batch or a step's question put back undoes its raises, last first, and the leader's apply from tail rows raises the applied layer with no probe. Each item sees the raises of the items before it. A record with a lock is applied alone, never in a run.
-- **The answer.** `fenced` names the fence as `current`, in a batch the fence after the put back. A logged one's kept answer names none, since a refusal's record carries no lock: a repeat is told `fenced` alone.
+- **The answer.** `fenced` names the fence as `current`, in a batch the fence after the put back. A logged one's kept answer names none, since a refusal's record carries no lock: a repeat's names the fence as it stands (`retell.rs`).
 - **The bytes** of a lock (`lock_more`) are reckoned at the cap for a single write, a batch's item, a step's write and a touch.
 - **A marked write** refused `fenced` is never logged, a resend's included, so its mark does not rise (V5-20 item 16).
 
@@ -410,7 +410,7 @@ A first send is copy 0 (`client-sessions.7`). A resend's refusal is logged so th
 
 **To rest on the log end** is to wait for the open batch if it holds records, else for the newest batch not yet committed, else to go at once.
 
-**A repeat** gets its kept answer once that has committed, or `skipped` once it is no longer kept (`stream-numbers.8`). A kept answer is a code and one version. So a repeat of an op carries no result, and a repeat of a batch only its last write's version (the owner's: SURFACE 7.3 items 12 and 16). A copy of a taken call is `skipped`, once the take record commits.
+**A repeat** gets its kept answer once that has committed, or `skipped` once it is no longer kept (`stream-numbers.8`). A kept answer is a code and one version. What the first answer said past it, an op's result, a batch's list, a refused batch's item or a `fenced`'s fence, is read back from the entry of its records (`retell.rs`; SURFACE 5.8 pick 16). A copy of a taken call is `skipped`, once the take record commits.
 
 #### What is kept
 

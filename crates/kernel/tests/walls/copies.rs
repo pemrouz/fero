@@ -97,7 +97,7 @@ const COPY_WORDS: [&str; 37] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 98] = [
+const COPY_SITES: [(&str, &str, usize, &str); 99] = [
     ("batch.rs", "Vec", 3, "the open batch's bytes, brought in and held, and the steps that looked, numbers"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
@@ -389,8 +389,8 @@ const COPY_SITES: [(&str, &str, usize, &str); 98] = [
     (
         "tail.rs",
         "VecDeque",
-        9,
-        "the tail rows and batch rows, brought in, held, and read by two helpers; the results ops made whose \
+        10,
+        "the tail rows and batch rows, brought in, held, and read by three helpers; the results ops made whose \
          answers wait, held and taken out by two helpers (the first entry, then a search); and the place of each \
          list that waits, in the order put",
     ),
@@ -486,24 +486,26 @@ const COPY_SITES: [(&str, &str, usize, &str); 98] = [
     (
         "whole.rs",
         "Vec",
-        15,
+        16,
         "brought in; a batch's log-end facts, stream notes and versions, kept while it is judged; its answer list, \
-         and the room of one version in it: numbers, never a change; the room of one record's key a merge or a room \
+         and the two helpers that write one: numbers, never a change; the room of one record's key a merge or a room \
          write makes; a room write's given rows' steps, where each sits, and the keys of the rows it removes; and the \
          walk's and its closure's arguments that name two of those, which a step's look walks with too",
     ),
     (
         "whole.rs",
         "push",
-        10,
-        "a client batch's answer list: an array's tag for it and for each item, and a bytes tag; the counts in a \
+        12,
+        "a client batch's answer list: an array's tag for it and for each item, an item's count, and a bytes tag \
+         and its length; the counts in a \
          merge's, a push's and a room write's records' keys, and where a given row's step sits; and what a batch's \
          item gave, its stream note and its version: numbers",
     ),
     ("whole.rs", "put_index", 2, "brought in, and a push's item's index as a step into the room of its key: a number"),
     ("whole.rs", "put_number", 2, "brought in, and an array's new length, a push's answer, into the judge's room"),
-    ("whole.rs", "put_varint", 3, "brought in, and the two arrays' lengths written"),
-    ("whole.rs", "put_bytes", 2, "brought in, and an item's version written as bytes"),
+    ("whole.rs", "put_varint", 2, "brought in, and the list's length written"),
+    ("whole.rs", "put_list", 2, "the head of a client batch's answer list, defined and called: a count"),
+    ("whole.rs", "put_item", 2, "an entry of that list, defined and called: a version and an op's result"),
     ("whole.rs", "put_position", 2, "brought in, and an item's version made a position"),
     (
         "whole.rs",

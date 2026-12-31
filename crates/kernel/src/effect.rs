@@ -197,6 +197,17 @@ pub struct Judged {
     pub mark: u64,
 }
 
+/// A repeat's answer whose first one said more than was kept
+/// (spec/SURFACE.md 5.8 pick 16): its place in [`Effects::answers`], the
+/// index of the entry its write's records are in, and its plan, by which
+/// Node reads the rest back (`retell.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Retold {
+    pub answer: u32,
+    pub at: u64,
+    pub plan: Span,
+}
+
 /// What one step gave back. The caller owns the buffers and reads them
 /// after each step; the next step clears them.
 #[derive(Debug, Default)]
@@ -259,7 +270,10 @@ pub struct Effects {
     /// done answers, in rising place: each with its value, the return
     /// value or the result the op made.
     pub ends: Vec<CallEnd>,
-    /// The bytes the ends' spans point into.
+    /// Which answers are repeats' that say more than was kept, in rising
+    /// place (`retell.rs`).
+    pub retold: Vec<Retold>,
+    /// The bytes the ends' and the retold answers' spans point into.
     pub results: Vec<u8>,
     /// With `Asks`: one judgement an ask, in order. With a `Step`: one
     /// a write of an end taken.
@@ -291,6 +305,7 @@ impl Effects {
         self.said.clear();
         (self.looked, self.need) = (0, 0);
         self.ends.clear();
+        self.retold.clear();
         self.results.clear();
         #[cfg(feature = "tally")]
         self.judged.clear();
@@ -300,6 +315,26 @@ impl Effects {
     /// in [`Effects::answers`].
     pub(crate) fn count(&self) -> u32 {
         len32(&self.answers).expect("kernel: a step gives fewer than 2^32 answers")
+    }
+
+    /// The bytes its lists hold, but the batch's (`Node::room`).
+    #[cfg(feature = "tally")]
+    pub(crate) fn room(&self) -> u64 {
+        use crate::tally::cap;
+        let own = cap(&self.answers) + cap(&self.notices) + cap(&self.arena) + cap(&self.before) + cap(&self.again);
+        let given = cap(&self.calls) + cap(&self.ends) + cap(&self.retold) + cap(&self.results) + cap(&self.judged);
+        own + given
+    }
+
+    /// Gives a repeat's kept answer `a`, of a write whose records are in the
+    /// entry at `at`, and the plan by which they say the rest.
+    #[cold]
+    pub(crate) fn retell(&mut self, a: Answer, at: u64, plan: &[u8]) {
+        let from = len32(&self.results).expect("kernel: a step's values are below 4 GiB");
+        self.results.extend_from_slice(plan);
+        let plan = Span { at: from, len: len32(plan).expect("kernel: a plan is below 4 GiB") };
+        self.retold.push(Retold { answer: self.count(), at, plan });
+        self.answers.push(a);
     }
 
     /// Gives a call's answer at its handler's end, with its value's bytes

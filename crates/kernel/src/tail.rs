@@ -217,16 +217,24 @@ impl Made {
         made
     }
 
+    /// Whether it names a repeat's plan ([`Tail::keep_plan`]).
+    fn is_plan(&self) -> bool {
+        self.len == PLAN
+    }
+
     /// The key of the list it names, if it names one.
     fn list_key(&self) -> Option<u64> {
         let mut key = [0u8; 8];
         key.copy_from_slice(&self.bytes[..8]);
-        (self.len == LIST).then_some(u64::from_le_bytes(key))
+        (self.len >= PLAN).then_some(u64::from_le_bytes(key))
     }
 }
 
 /// A [`Made`]'s length that names a batch's list: no number is that long.
 const LIST: u8 = u8::MAX;
+
+/// One that names a repeat's plan, kept as a batch's list is.
+const PLAN: u8 = LIST - 1;
 
 /// Where the tail stood before a batch's first item (`writer-judging.6`;
 /// `whole.rs`): a refused item puts it back there.
@@ -493,6 +501,12 @@ impl Tail {
         Made::list(key)
     }
 
+    /// Keeps a repeat's plan (`retell.rs`) as [`Tail::keep_list`] does a
+    /// list, until its write's records commit.
+    pub(crate) fn keep_plan(&mut self, plan: &[u8]) -> Made {
+        Made { len: PLAN, ..self.keep_list(plan) }
+    }
+
     /// The answer of a batch, a merge, a push or a room write (`whole.rs`),
     /// `reply`'s of copy `copy`, on its last tail row, with `made`: a
     /// batch's list or a push's new length. It waits for the commit as a
@@ -660,7 +674,10 @@ impl Tail {
                 let r = rests[read];
                 read += 1;
                 if due(batches, commit, open, r.on) {
-                    give(fx, r.answer, r.made, lists);
+                    match r.made {
+                        Some(m) if m.is_plan() => give_plan(fx, r.answer, m, entry_of(batches, r.on), lists),
+                        made => give(fx, r.answer, made, lists),
+                    }
                 } else {
                     rests[kept] = r;
                     kept += 1;
@@ -867,10 +884,7 @@ impl Tail {
                     forget(lists, m);
                 }
             } else {
-                // An entry's index, or the index of the batch it names: a
-                // batch gone from the tail has applied, so it is due.
-                let on = if on & BATCH == 0 { on } else { batch(batches, n).map_or(0, |b| b.index) };
-                rests.push(Rest { on, after, answer, call, made });
+                rests.push(Rest { on: entry_of(batches, on), after, answer, call, made });
             }
         };
         let mut old = spare.iter().peekable();
@@ -955,6 +969,26 @@ fn give_made(fx: &mut Effects, answer: Answer, m: Made, lists: &mut Lists) {
             None => fx.answers.push(answer),
         },
         None => fx.end(answer, m.bytes(), None),
+    }
+}
+
+/// [`give`] of a repeat's kept answer whose plan `m` names, its write's
+/// records now committed in the entry at `at`.
+#[cold]
+fn give_plan(fx: &mut Effects, answer: Answer, m: Made, at: u64, lists: &mut Lists) {
+    if let Some((start, len)) = m.list_key().and_then(|key| lists.take(key)) {
+        fx.retell(answer, at, &lists.bytes[ix(start)..ix(start + len)]);
+        lists.emptied();
+    }
+}
+
+/// The index of the entry `on` names: its own, or that of the batch it
+/// names; 0 for a batch gone from the tail, which has applied.
+fn entry_of(batches: &VecDeque<Batch>, on: u64) -> u64 {
+    if on & BATCH == 0 {
+        on
+    } else {
+        batch(batches, on & !BATCH).map_or(0, |b| b.index)
     }
 }
 

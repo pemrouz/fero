@@ -32,6 +32,7 @@ use crate::link::{self, Asks, Links};
 use crate::live::{Feed, FlowFault, Hold, Out, WALK_BYTES, WALK_PLACES};
 use crate::relay::Relays;
 use crate::resource::{Held, Resource, HELD};
+use crate::retell::Retells;
 use crate::saves::Saving;
 use crate::sessions::Sessions;
 use crate::tape::Tape;
@@ -531,6 +532,8 @@ pub struct Node {
     pub(crate) ffx: flow::Effects,
     /// The feeds of the log, by local link and sub number.
     pub(crate) feeds: BTreeMap<(u32, u64), Feed>,
+    /// The repeats' answers that wait for their entry (`retell.rs`).
+    pub(crate) retells: Retells,
     /// The faults `flow` gave.
     pub(crate) faults: Vec<FlowFault>,
     /// The pictures walked across steps, by link and sub number; the
@@ -668,6 +671,7 @@ impl Node {
             flow: flow::Links::new(o.dials),
             ffx: flow::Effects::new(),
             feeds: BTreeMap::new(),
+            retells: Retells::default(),
             faults: Vec::new(),
             holds: BTreeMap::new(),
             walked: (0, 0),
@@ -952,7 +956,7 @@ impl Node {
                 take = matches!(call, LineCall::Take(_));
                 self.call(call, out);
             }
-            NodeIn::Log { link, sub, read } => self.log(*link, *sub, read),
+            NodeIn::Log { link, sub, read } => self.log(*link, *sub, read, out),
             NodeIn::Hand(h) => {
                 // A gather is a thread's take: the wake waits for it.
                 take = matches!(h, Hand::Gather);
@@ -1632,7 +1636,6 @@ impl Node {
     #[cfg(feature = "tally")]
     #[must_use]
     pub fn room(&self) -> (u64, u64, u64) {
-        use crate::tally::cap;
         let (mut groups, mut big) = (0, 0);
         for r in self.resources.values() {
             for h in r.groups.iter().flatten() {
@@ -1641,17 +1644,7 @@ impl Node {
                 big += room.big;
             }
         }
-        let fx = &self.fx;
-        let own = cap(&fx.answers)
-            + cap(&fx.notices)
-            + cap(&fx.arena)
-            + cap(&fx.before)
-            + cap(&fx.again)
-            + cap(&fx.calls)
-            + cap(&fx.ends)
-            + cap(&fx.results)
-            + cap(&fx.judged);
-        (groups, big, own + self.drive.as_ref().expect(IN).room())
+        (groups, big, self.fx.room() + self.drive.as_ref().expect(IN).room())
     }
 
     /// The settles that ended with less room in the drive's

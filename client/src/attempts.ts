@@ -563,7 +563,7 @@ export class Attempts {
     // A version rides a done answer to a write, but for a skipped one and a bare mark's (SHAPES 7.5 field 4).
     if (ans.code === DONE && a.kind === 'write' && ans.version === null && !ans.skipped) throw new LinkFault('a write\'s done with no version')
     if (ans.code === DONE && a.kind === 'mark' && ans.version !== null) throw new LinkFault('a bare mark\'s done with a version')
-    // A batch's done carries its list, one version an item, or a repeat's nothing (2.25).
+    // A batch's done carries its list, one version an item; a repeat's may have none (2.25).
     const many = ans.code === DONE && a.items !== undefined && a.items.length > 1 ? a.items : null
     const acks = many === null ? null : acksOf(many, ans.result, (key, v, result) => new Ack(key, v, false, a.name, result))
     if (many !== null && acks === null) throw new LinkFault('a batch\'s done whose list is not one version an item')

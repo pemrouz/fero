@@ -1427,7 +1427,7 @@ Consequences:
 Context: each was built one way as its step landed, with its other ways written down, to be asked before the API is called whole.
 
 Decision, four that change:
-1. **A write that was sent again is told all the first answer said**: an op's result, each item's version in a batch, and the row at a refused `fenced` (items 12, 16 and 29). Each kept answer grows for it, so the cost is read first, and a plain write gets no slower.
+1. **A write that was sent again is told all the first answer said**: an op's result, each item's version in a batch, and the row at a refused `fenced` (items 12, 16 and 29). A plain write gets no slower for it.
 2. **A refused batch names its item by the error's `key`** on a client, as it does in a handler (item 15).
 3. **A server's own `connect(fn)` on a whole resource, or on a view of one, hands `fn` the rows**, as a client's does, made when a function reads them (item 58).
 4. **A `get()` beside a new link on kept rows waits for the server's first word** on them, one trip. The link itself still shows the kept rows at once (item 51).
@@ -1438,4 +1438,5 @@ And one that moves: a big table's served views, named by the server, go into the
 
 Consequences:
 - 3 is built with this record, over an option of `data`'s `Runtime` (`linked`). An app's function moves from one side to the other unchanged. After its link's end a client's rows throw `ended` and a server's stay live, since a server holds them anyway.
-- 1, 2 and 4 are byte shapes, each drawn in SHAPES before its code. Until then SURFACE 7.3 lists them as settled and not built.
+- 1 is read back from the log entry that holds the write, so no server keeps more for it. Once the log has let go of that entry, a write sent again is told its code and one version, as before.
+- 2 and 4 are byte shapes, drawn in SHAPES before their code.
