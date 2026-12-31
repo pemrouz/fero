@@ -35,8 +35,9 @@
 // (server/backing.ts, the one file that loads `data`); a resource's source is made at the first
 // read of a handle's `data`. This file names only its types.
 import { type Line, type Why, line } from './line.ts'
-import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, type Group, type Item, LEADERSHIP, MORE, NOTICES, OPENED, type SlotRun, WAITS, readItems } from './items.ts'
+import { AGAIN, ANSWERS, BATCH, CALL, CHECK, ENDED, FRESH, type Group, type Item, LEADERSHIP, MORE, NOTICES, OPENED, type SlotRun, WAITS, readItems } from './items.ts'
 import type { Backed, Data, MakeData, ToldItem } from './backing.ts'
+import { type Check, Looks, wordOn } from './check.ts'
 import { type Method, type Methods, fits, namesOf } from './handler/methods.ts'
 import { type Own, Run } from './handler/run.ts'
 import { Step } from './handler/step.ts'
@@ -66,15 +67,19 @@ export const TAKE_ROOM = 1 << 20
 /** fero's server files, as their URL's prefix, for the fault printer's place. */
 export const SERVER_ROOT: string = new URL('./', import.meta.url).href
 
+/** What an open says of its resource, checked: whether it keeps rows, its methods (2.9) and its check (spec/RULES.md). */
+export interface Asks { readonly rows: boolean, readonly methods: Methods | null, readonly check: Check | null }
+const PLAIN: Asks = { rows: true, methods: null, check: null }
+
 /**
  * What an open gives call 8, as a value's bytes: `rows: false` for a stream (`stream-rows.1`),
- * and the names of `methods`, for the plain writes Node refuses (spec/METHODS.md pick 15). Node
- * reads no other (2.10, check 8).
+ * the names of `methods`, for the plain writes Node refuses (spec/METHODS.md pick 15), and `check:
+ * true` for writes that wait for one (spec/RULES.md). Node reads no other (2.10, check 8).
  */
-export const openingOf = (rows: boolean, methods: Methods | null): Uint8Array => {
+export const openingOf = ({ rows, methods, check }: Asks): Uint8Array => {
   const names = namesOf(methods)
   const w = new Writer(8)
-  putValue(w, { ...(rows ? {} : { rows }), ...(names === '' ? {} : { methods: names }) })
+  putValue(w, { ...(rows ? {} : { rows }), ...(names === '' ? {} : { methods: names }), ...(check === null ? {} : { check: true }) })
   return w.copy()
 }
 
@@ -91,8 +96,9 @@ export interface Founding {
 /** The line's one local link: call 1 and call 3 serve local link 0 alone in slice 1. */
 const LINE_LINK = 0
 
-/** Call 1's verb for a run's end (2.9, "In Node", item 5), and for the notes (SHAPES 10.2); an own ask's is ASK. */
+/** Call 1's verb for a run's end (2.9, "In Node", item 5), for a check's word and for the notes (SHAPES 10.2); an own ask's is ASK. */
 const RUN_END = 0
+const WORD = 254
 const NOTES = 255
 
 /**
@@ -123,8 +129,8 @@ interface Res {
   /** Its id and layout, as kind 10 gave them; the id null until then. */
   id: Uint8Array | null
   layout: readonly SlotRun[]
-  /** Its methods, as the open that made call 8 gave them (2.9). */
-  methods: Methods | null
+  /** What the open that made call 8 gave. */
+  readonly asks: Asks
   /** Whether `Main.system` opened it, with no handle and so no backing. */
   readonly system: boolean
   /** Its backed source, made at the first read of a handle's `data` (2.8). */
@@ -209,6 +215,9 @@ export class Main {
   /** The step's own asks for its hand-in, each the local link and a whole ASK, and their count. */
   readonly #out = new Writer(0)
   #asks = 0
+  /** The step's words on the looks its takes brought, in the hand-in too, and the looks not whole yet. */
+  #words = 0
+  readonly #looks = new Looks()
   /** What the calls were given in the step (handler/given.ts). */
   readonly #notes = new Notes()
   /** The life's client for own asks, made at its first own write, and its maker. */
@@ -401,7 +410,7 @@ export class Main {
       }
     }
     const { w: notes } = this.#notes
-    let gave = this.#asks + ends
+    let gave = this.#asks + this.#words + ends
     if (notes.n > 0) {
       this.#entry(NOTES, notes.bytes())
       notes.clear()
@@ -415,7 +424,7 @@ export class Main {
       this.counts.asks += this.#asks
       this.counts.ends += ends
       this.#out.n = 0
-      this.#asks = 0
+      this.#asks = this.#words = 0
     }
     // Off, a poll after the hand-in: a take the kernel never woke it for (J13).
     if (rule('main-wake.1', () => false, true)) this.#takeAll()
@@ -567,6 +576,15 @@ export class Main {
         if (r !== undefined) this.#waits(r, it.since)
         return
       }
+      case CHECK: {
+        const whole = this.#looks.whole(it), r = this.#byNumber.get(it.number)
+        // One of a resource this life closed is let go: Node has dropped what waited for it.
+        if (whole === null || r === undefined) return
+        if (r.asks.check === null) throw new Error(`fero: writes to check of ${r.name}, which has no check`)
+        this.#entry(WORD, wordOn(it, whole, r.asks.check, r.name, this.#print))
+        this.#words++
+        return
+      }
       case OPENED: {
         const r = this.#byNumber.get(it.number)
         if (r === undefined) throw new Error(`fero: resource ${it.number} opened, which this main thread never opened`)
@@ -680,18 +698,17 @@ export class Main {
       : r === undefined && this.#closedIds.some((x) => sameBytes(x, ask.resource))
     if (gone) return
     if (r === undefined || !r.ready || r.id === null) throw new Error(`fero: a call ${ask.ask} on link ${link} to a resource this life has not opened`)
-    const { id, name, number } = r
-    const layout = r.layout
+    const { id, name, number, layout, asks: { methods, check } } = r
     const groupOf = (slot: number): number => {
       const run = layout.find((x) => slot >= x.first && slot < x.first + x.len)
       if (run === undefined) throw new Error(`fero: slot ${slot} is in no run of ${r.name}'s layout`)
       return run.group
     }
     const given = new Noted(this.#notes, link, ask.ask)
-    const method = r.methods?.[call.method]
+    const method = methods?.[call.method]
     this.counts.calls++
     this.#reacting = true
-    const refusal: [number, string] | null = method === undefined ? [NO_SUCH_METHOD, namesOf(r.methods)]
+    const refusal: [number, string] | null = method === undefined ? [NO_SUCH_METHOD, namesOf(methods)]
       // Its path is checked before its handler runs (`call-path.1`). Off, it runs on any path.
       : rule('call-path.1', () => !fits(method, ask.rows.length, ask.path.length, depthOf(name)), false) ? [BAD_PATH, method.at] : null
     const path = [...ask.rows, ...ask.path]
@@ -701,7 +718,7 @@ export class Main {
       const group = groupOf(slotOfStep(on))
       const lead = this.#leads.get(groupKey({ id, group }))
       if (lead === undefined || !lead.leads) throw new Error(`fero: a call ${ask.ask} on link ${link} to group ${group} of ${name}, which this copy does not lead`)
-      const step = new Step({ link, ask: ask.ask, name, number, group, term: lead.term, given, print: this.#print }, method?.run, call.arg, path, this.#steps.moved)
+      const step = new Step({ link, ask: ask.ask, name, number, group, term: lead.term, check, given, print: this.#print }, method?.run, call.arg, path, this.#steps.moved)
       if (refusal !== null) step.deny(...refusal)
       this.#steps.add(step)
       return
@@ -756,12 +773,12 @@ export class Main {
 
   /**
    * Opens `name` as a server's resource: call 8 while it is not open, a stream's with `rows`
-   * false, else the open already made, whatever `rows` and `methods` say (open.ts checks them
-   * first). Gives a promise that settles once kind 10 names its number.
+   * false, else the open already made, whatever `asks` says (open.ts checks it first). Gives a
+   * promise that settles once kind 10 names its number.
    */
-  open(name: string, rows = true, methods: Methods | null = null): Promise<void> {
+  open(name: string, asks = PLAIN): Promise<void> {
     this.#reacting = true
-    return (this.#byName.get(name) ?? this.#make(name, false, rows, methods)).opened
+    return (this.#byName.get(name) ?? this.#make(name, false, asks)).opened
   }
 
   /** Opens a system resource with no handle and no check: the shell and the world each open `#sessions` this way at a life's start. */
@@ -769,8 +786,8 @@ export class Main {
     if (!this.#byName.has(name)) this.#make(name, true)
   }
 
-  #make(name: string, system = false, rows = true, methods: Methods | null = null): Res {
-    const options = openingOf(rows, methods)
+  #make(name: string, system = false, asks = PLAIN): Res {
+    const options = openingOf(asks)
     const number = this.#line().open(name, options)
     if (this.#byNumber.has(number)) throw new Error(`fero: Node gave ${name} the number of an open resource, ${number}`)
     let done: () => void = () => {}
@@ -778,8 +795,8 @@ export class Main {
     const opened = new Promise<void>((ok, no) => { done = ok; fail = no })
     // A system resource's open has no one waiting on it.
     opened.catch(() => {})
-    const r: Res = { name, number, opened, done, fail, ready: false, handles: 0, id: null, layout: [], methods, system, backed: null, copy: null, holder: null, broken: null }
-    if (!this.#first.has(name)) this.#first.set(name, { rows, options })
+    const r: Res = { name, number, opened, done, fail, ready: false, handles: 0, id: null, layout: [], asks, system, backed: null, copy: null, holder: null, broken: null }
+    if (!this.#first.has(name)) this.#first.set(name, { rows: asks.rows, options })
     this.#byName.set(name, r)
     this.#byNumber.set(number, r)
     return r

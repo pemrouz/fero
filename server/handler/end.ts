@@ -39,7 +39,7 @@ const text = (s: unknown): Uint8Array => {
 }
 
 /** A throw's reason. Reading it may run app code, which may throw. */
-const reasonOf = (e: unknown): string => {
+export const reasonOf = (e: unknown): string => {
   try {
     if (e instanceof FeroError && typeof e.reason === 'string') return e.reason
     return e instanceof Error ? e.message : String(e)

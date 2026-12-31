@@ -33,6 +33,7 @@ export const NO_SUCH_METHOD = 22
 export const CONFLICT = 50
 export const FENCED = 51
 export const RULE = 52
+export const RULE_THREW = 53
 export const RULE_TIMEOUT = 54
 export const THREW = 56
 export const LAPSED = 60

@@ -513,6 +513,14 @@ A `threw` carries a reason: the thrown `FeroError`'s own reason if it has one, e
 
 The server that receives a client's plain write or bare mark for a resource with `methods` refuses it `methods-only`, with the names of the methods (`write-surface.14`, `.15`): in Node, before the write could be forwarded ([METHODS](../spec/METHODS.md) pick 19). A run's own writes pass.
 
+#### The app's check of a write
+
+`check` in the open's options is a function each write to the resource passes: [RULES](../spec/RULES.md) is its page, [check.ts](check.ts) its code (`leader-code.1`, `.2`).
+
+- Node holds a write for its check, and sends it up as an item of kind 16: for each write, each row it changes, before and after. The turn that takes it runs the check and hands down one word, how many it took and the refusal of the one it did not. The rows are made for that call and frozen, and nothing of a look is kept past its last part.
+- A step's writes are checked as it ends. Its last question waits: first two others go down in one call 10, for the rows it changed as they were and with its writes on them. A row that comes back the same is not checked. Then its end goes down, or the refusal's code and reason.
+- A check that throws, or gives what is neither `true`, `false` nor a text, is one line of the fault printer beside the writer's `rule-threw`.
+
 #### The world's `methods`
 
 `totals` has twelve methods, and [server-app.ts](../world/server-app.ts) says what each does. Four are called on a row and act alone there; eight on the root, and call those four, write rows of both groups, and read them back. Each tick a client makes a call with chance 100 in 1,000. A write it draws for `totals` is a call of `stamp` too, but one in a hundred, a plain one.
@@ -539,9 +547,9 @@ An open passes these in order:
 4. The role (`open.1`): `server: true`, or any key only a server has (`SERVER_KEYS`), makes it a server's open, and `server: false` a client's.
 5. A process key unlike what this process runs with is `config` (`config-cascade.3`).
 6. An empty name, or one that starts with `#`, is `bad-name`.
-7. The options must be ones this build takes: `server`, `listen`, `copies`, `standbys`, `methods`, `rows`, and the process's keys ([CONFIG.md](../spec/CONFIG.md)). `copies` must equal the founding's count of voters, `standbys` must be 0, and `listen: false` needs a founding of one voter. `rows` is `false`, a stream (SURFACE 5.18), or `true`, as if left out, and `rows: false` takes no `methods`. Anything else is `config`.
+7. The options must be ones this build takes: `server`, `listen`, `copies`, `standbys`, `methods`, `check`, `rows`, and the process's keys ([CONFIG.md](../spec/CONFIG.md)). `copies` must equal the founding's count of voters, `standbys` must be 0, and `listen: false` needs a founding of one voter. `rows` is `false`, a stream (SURFACE 5.18), or `true`, as if left out, and `rows: false` takes no `methods`. Anything else is `config`.
 8. With no server in this process yet, one starts, with the founding the checks above took from its settings.
-9. Call 8, once a name, its options `{ rows: false }` for a stream, `{ methods }` for a resource with methods, each name with its place's number, else `{}`: at most 64 KiB, or `config`. A second open of the name joins the first; one in the same life with another `rows`, after a close too, is `config`, naming both, and so is one that would change its methods. A stream's handle throws `no-rows` on `data` (`stream-rows.2`).
+9. Call 8, once a name, its options `{ rows: false }` for a stream, `{ methods }` for a resource with methods, each name with its place's number, `{ check: true }` for one with a check, else `{}`: at most 64 KiB, or `config`. A second open of the name joins the first; one in the same life with another `rows`, after a close too, is `config`, naming both, and so is one that would change its methods, or give or drop its check. A stream's handle throws `no-rows` on `data` (`stream-rows.2`).
 
 It resolves at kind 10, when this copy holds the resource and can read it (`open.2`).
 

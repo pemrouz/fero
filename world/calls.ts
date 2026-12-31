@@ -369,7 +369,7 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
           const lead = leads.get(groupKey(c.group))
           if (lead === undefined || !lead.leads) throw new Error(`call ${ask.ask} on link ${it.link} to group ${group}, which the life does not lead`)
           // Its handler is called at its first question: its line's turn shows nowhere before that.
-          c.step = new Step({ ...at, number: number as number, group, term: lead.term }, handler, call.arg, path, () => {})
+          c.step = new Step({ ...at, number: number as number, group, term: lead.term, check: null }, handler, call.arg, path, () => {})
           if (handler === undefined) c.step.deny(NO_SUCH_METHOD, call.method)
           return
         }

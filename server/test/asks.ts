@@ -205,7 +205,8 @@ export class Judge {
       if (instead === null) stood = this.#judge(q, w)
       else {
         w.raw(instead)
-        stood = instead[0] === SAID.stands
+        // One whose rows did not fit was judged, and stood.
+        stood = instead[0] === SAID.stands || instead[0] === SAID.short
       }
     }
     return w.copy()

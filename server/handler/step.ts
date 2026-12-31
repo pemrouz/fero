@@ -6,8 +6,9 @@
 // client's write is. A `get()`, or a write the handler awaits, is asked with every write the try has
 // made so far. A write refused ends its handle and leaves the step, a batch whole. A failure that no
 // one had read when the handler returned ends the call by its code, a write's that the end found
-// among them. What a try holds that is let go, for a clash or because its call has gone, never
-// settles, so nothing of it goes on.
+// among them. Where the resource has a check (check.ts), the end is asked for once each row it would
+// leave has passed it, beside the row as the step found it. What a try holds that is let go, for a
+// clash or because its call has gone, never settles, so nothing of it goes on.
 //
 // A step reaches nothing outside: a path past its partition is `cross-partition`, a method call and
 // a wait `bad-arg` (`method-steps.9`), and one that waits for something else is ended by steps.ts.
@@ -31,6 +32,7 @@ import { TRIES, setFnAtIssue, valueFrom } from '../../client/src/setfn.ts'
 import { nameBytes } from '../../client/src/size.ts'
 import { wordOf } from '../../client/src/unread.ts'
 import { IN_HANDLER, type Item, type Tally, ackOf, encodeWrite, itemAtIssue, optsOf, refusalOf } from '../../client/src/write.ts'
+import { type Check, refusalBy } from '../check.ts'
 import { type Look, READ, RESULT_ROOM, SAID, SAID_ROOM, putQuestion } from './ask.ts'
 import { type Clock, type Handler, Running } from './ctx.ts'
 import { type End, endedAs } from './end.ts'
@@ -44,14 +46,16 @@ export interface At {
   readonly number: number
   readonly group: number
   readonly term: number
+  /** Its resource's check, or null. */
+  readonly check: Check | null
   /** The clock and the ids it is given, each noted (given.ts). */
   readonly given: Clock
   /** Where app code's throws go that nothing else hears. */
   readonly print: Printer
 }
 
-/** One write of a try: its item, encoded once, and its key. */
-interface One { readonly body: AskBody, readonly key: readonly string[] }
+/** One write of a try: its item, encoded once, its key, and what reads the rows it changes, null for a touch. */
+interface One { readonly body: AskBody, readonly key: readonly string[], readonly look: Look | null }
 /** What one call of a verb made, all or none: a write, or a batch's; and its handle. */
 interface Unit { readonly handle: Handle<unknown>, readonly writes: readonly One[], readonly batch: boolean }
 /** A row a look read: its version unless the step wrote it, and its value; or what the steps of a path before `left` reach in it. */
@@ -68,6 +72,16 @@ const readRow = (r: Reader, path: readonly KeyStep[]): Row | null => {
 
 /** The path a look asks for: `path`, or the whole row where a step has no UTF-8 form, which no field has. */
 const asked = (path: readonly string[]): readonly string[] => path.every((s) => nameBytes(s) !== null) ? path : []
+
+/** The rows `looks` read, each by its key's text. */
+const readRows = (r: Reader, looks: readonly Look[]): Map<string, Row | null> => {
+  const rows = new Map<string, Row | null>()
+  for (const { room, key } of looks) {
+    if (!room) rows.set(JSON.stringify(key), readRow(r, []))
+    else for (let left = r.varint(); left > 0; left--) rows.set(JSON.stringify(readSteps(r)), readRow(r, []))
+  }
+  return rows
+}
 
 /** Every row of a room, by the last step of its key as text, in the order of those texts. */
 const readRoom = (r: Reader): Record<string, unknown> => {
@@ -110,6 +124,12 @@ class Try extends Running {
   /** Its writes, and its reads. */
   get writes(): readonly Uint8Array[] { return this.#units.flatMap((u) => u.writes.map((w) => w.body.bytes)) }
   get reads(): readonly Look[] { return this.#reads }
+
+  /** What reads each row its writes change. */
+  get changes(): readonly Look[] {
+    const looks = this.#units.flatMap((u) => u.writes.flatMap((w) => w.look ?? []))
+    return [...new Map(looks.map((l) => [JSON.stringify(l), l])).values()]
+  }
 
   /** Nothing of it goes on. */
   drop(): void {
@@ -160,7 +180,7 @@ class Try extends Running {
     for (const i of items) {
       const body = this.#outside('a write', i.key.rows) ?? encodeWrite(this.name, i, false, this.#tally)
       if (body instanceof FeroError) return body
-      writes.push({ body, key: i.key.text })
+      writes.push({ body, key: i.key.text, look: i.op?.kind === 'touch' ? null : { room: false, key: i.key.rows, path: [] } })
     }
     return this.#take(writes, batch, handle)
   }
@@ -176,7 +196,7 @@ class Try extends Running {
   protected room(steps: readonly unknown[], type: 'update' | 'remove', rows: unknown, opts: unknown): Handle<Ack> | Error {
     const r = roomAtIssue(this.name, steps, type, rows, opts, this.#tally)
     if (r instanceof FeroError) return r
-    return this.#outside('a write', r.key.rows) ?? this.#take([{ body: r.body, key: r.key.text }], false) as Handle<Ack>
+    return this.#outside('a write', r.key.rows) ?? this.#take([{ body: r.body, key: r.key.text, look: { room: true, key: [this.#on], path: [] } }], false) as Handle<Ack>
   }
 
   /** `set(fn)`: a look, then `fn`, then its write. Nothing comes between them, so the write needs no guard and `fn` runs once a try. */
@@ -290,6 +310,8 @@ export class Step {
   #first = true
   /** Whether the question asked had its writes in it. */
   #keeps = true
+  /** Whether the rows its try would leave have passed its resource's check. */
+  #passed = false
   /** What its look's answer takes when it did not fit, else 0. */
   room = 0
   /** Whether nothing more is owed: its end kept, or its call gone. */
@@ -312,6 +334,7 @@ export class Step {
     const { given, name, print } = this.at
     const clock: Clock = { now: () => given.now(), id: () => this.#ids[made++] ?? (this.#ids[made - 1] = given.id()) }
     this.#first = true
+    this.#passed = false
     return this.#try = new Try(name, clock, this.on, print, this.#moved)
   }
 
@@ -324,40 +347,82 @@ export class Step {
   get started(): boolean { return this.#try !== null }
   get asks(): boolean { return this.#try?.asks === true }
   /** Whether its next question is its end, so that the step after it may go behind it. */
-  get ends(): boolean { return (this.#try?.ends ?? null) !== null }
+  get ends(): boolean { return (this.#try?.ends ?? null) !== null && this.#unchecked === null }
+
+  /** What reads the rows its end would change, when they have not passed the check yet; else null. */
+  get #unchecked(): readonly Look[] | null {
+    if (this.at.check === null || this.#passed || this.#try?.ends?.kind !== 'value') return null
+    const looks = this.#try.changes
+    return looks.length === 0 ? null : looks
+  }
 
   /** Its question, put in `w`; gives the bytes what is said to it may take. */
   put(w: Writer, behind: boolean): number {
-    const t = this.#try as Try
+    const t = this.#try as Try, of = { link: this.at.link, ask: this.at.ask }
+    const rows = this.#unchecked
+    if (rows !== null) {
+      // The rows as it found them, then as it would leave them.
+      putQuestion(w, { ...of, first: this.#first, behind, end: null }, [], rows)
+      putQuestion(w, { ...of, first: false, behind: true, end: null }, t.writes, rows)
+      return this.room + 2 * SAID_ROOM + RESULT_ROOM * t.writes.length
+    }
     const end = t.ends === null ? null : endedAs(t.ends)
     // Beside a code, a value's that the codec does not take among them, no write is kept.
     this.#keeps = (end?.code ?? 0) === 0
     const writes = this.#keeps ? t.writes : []
-    putQuestion(w, { link: this.at.link, ask: this.at.ask, first: this.#first, behind, end }, writes, t.reads)
+    putQuestion(w, { ...of, first: this.#first, behind, end }, writes, t.reads)
     return this.room + SAID_ROOM + RESULT_ROOM * writes.length
   }
 
-  /** What the kernel said to its question. */
+  /** What the kernel said to its question, or to the two that read its rows for the check. */
   said(r: Reader): void {
-    const t = this.#try as Try
+    const t = this.#try as Try, rows = this.#unchecked
+    if (rows === null) {
+      if (this.#stands(t, r)) {
+        const last = t.ends !== null
+        if (this.#keeps) t.stands(r)
+        if (last) this.lose()
+      }
+      return
+    }
+    const was = this.#stands(t, r) ? readRows(r, rows) : null, { room } = this
+    const stood = this.#stands(t, r)
+    if (stood) t.stands(r)
+    const is = stood ? readRows(r, rows) : null
+    this.room += room
+    if (was !== null && is !== null) this.#check(t, was, is)
+  }
+
+  /** Its end's check, of each row it changes: a refusal ends its call, and nothing of it lands. */
+  #check(t: Try, was: ReadonlyMap<string, Row | null>, is: ReadonlyMap<string, Row | null>): void {
+    this.#passed = true
+    for (const k of new Set([...was.keys(), ...is.keys()])) {
+      const now = was.get(k) ?? null, next = is.get(k) ?? null
+      // One it only read, in its partition's room, or one never there.
+      if (next === null ? now === null : next.at !== null) continue
+      const no = refusalBy(this.at.check as Check, freeze(next?.value), freeze(now?.value), this.at.name, this.at.print)
+      if (no !== null) return t.deny(no.code, no.reason)
+    }
+  }
+
+  /** Whether the next of what the kernel said is that a question stood; if not, what it said is done. */
+  #stands(t: Try, r: Reader): boolean {
     const what = r.u8()
-    if (what === SAID.skipped) return
+    if (what === SAID.skipped) return false
     if (what === SAID.short) {
       this.room = r.varint()
-      return
+      return false
     }
     this.#first = false
     this.room = 0
-    if (what === SAID.stands) {
-      const last = t.ends !== null
-      if (this.#keeps) t.stands(r)
-      if (last) this.lose()
-    } else if (what === SAID.refused) {
+    if (what === SAID.stands) return true
+    if (what === SAID.refused) {
       const at = r.varint(), code = r.u8(), current = r.u8() === 0 ? null : readPosition(r)
       if (!t.refused(at, code, current)) this.#again()
     } else if (what === SAID.clash) this.#again()
     else if (what === SAID.late) this.lose()
     else throw new Error(`fero: call 10 said ${what} to a question`)
+    return false
   }
 
   /**

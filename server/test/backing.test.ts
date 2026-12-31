@@ -34,7 +34,7 @@ const withData = async (fn: (o: { line: Script, m: Main, rows: Rows, lines: stri
 
 /** Opens `orders` (number 1) on `m`, its kind 10 taken. */
 const open = (line: Script, m: Main, methods: Methods | null = null): void => {
-  void m.open('orders', true, methods)
+  void m.open('orders', { rows: true, methods, check: null })
   line.takes.push(take([OPENED, opened(1)]))
   m.turn()
 }

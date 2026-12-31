@@ -178,7 +178,7 @@ test('T3: an open gives call 8 the names of its methods; they never change while
     const opts = (): unknown[] => line.calls.flatMap((c) => (c.call === 'open' ? [readValue(new Reader(c.opts))] : []))
     const table = { methods: 'total, add, part, any' }
     assert.deepEqual(opts(), [table])
-    const other = /methods other than its first open in this life gave/
+    const other = /methods or a check other than its first open in this life gave/
     const refusedAs = async (name: string, o: object, why = other): Promise<void> => {
       const e = await outcome(fero(name, { server: true, ...o }))
       assert.ok(e instanceof FeroError && e.code === 'config', String(e))

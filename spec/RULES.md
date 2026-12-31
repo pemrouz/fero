@@ -1,6 +1,6 @@
 # A check of the app's own on each write (A4)
 
-This page is the plan of step A4 of slice 4 ([SURFACE.md](SURFACE.md) section 6): a resource says, in a function, which writes it takes. **Built so far: the model, and the kernel's and Node's parts** (section 5). Section 1's words are the owner's to pick (section 8).
+This page is the plan of step A4 of slice 4 ([SURFACE.md](SURFACE.md) section 6): a resource says, in a function, which writes it takes. **Built so far: the model, the kernel's and Node's parts, and the server's** (section 5). Section 1's words are the owner's to pick (section 8).
 
 ## 1. What a user writes
 
@@ -15,7 +15,9 @@ await stock.data.tea.left.set(op.incr(-5))   // throws: code 'rule', reason 'onl
 ```
 
 - **`next` is the row as this write would leave it**, whole, whatever the write was: a set, a field, an op, a merge. **`now` is the row it lands on.** A remove has no `next`, a new row no `now`.
-- `true` takes the write. A text refuses it, and is the reason the writer reads. A throw refuses it `rule-threw`.
+- `true` takes the write. A text refuses it, code `rule`, and is the reason the writer reads; `false` refuses it with no reason.
+- Anything else is a mistake in the check: a throw, a promise, a forgotten `return`. The write is refused `rule-threw`, and the server prints one line that says so. A check with a mistake lets nothing by.
+- Both rows are frozen, so a check can't change what it looks at.
 - It runs on the leader alone, on the main thread. It is not awaited, and it reads nothing but what it is given.
 - What fero removes by itself, a row whose `ttl` ran out or whose session ended, is not checked.
 
@@ -64,11 +66,13 @@ So a write crosses up once and down once, and a busy row costs one look and one 
 
 **A batch is one change**: it lands whole or not at all, and no one ever sees it half done. So each row it changes is checked once, as it was before the batch and as the batch leaves it, however many of its items change it. A check that holds two fields together, such as `next.left + next.sold === now.left + now.sold`, takes a batch that writes one after the other.
 
-**A method's own writes** are checked in its step, before its end goes down: a look gives the rows with its writes on them, and `check` runs on each.
+**A method's own writes** are one change too, and are checked as it ends: its step asks for each row it wrote as it was and as its writes leave it, and `check` runs on each that changed. One refused ends the call with that code and reason, and nothing it wrote lands. In between, the method may leave a row any way it likes. The rows checked are those its writes then land on, or it runs again ([STEPS.md](STEPS.md)).
 
 **A deriver's writes** into a resource are not checked, and never wait in a line: a refusal would stop the deriver.
 
-**A check that takes long** holds the main thread, not the kernel: plain resources go on. One that returned after the limit of a step's turn is refused `rule-timeout`, and the reason says how long it took.
+**A server's own writes** are checked as a client's are.
+
+**A check that takes long** holds the main thread, not the kernel: plain resources go on, and other checks and methods of that server wait. It has no limit of its own. No clock can stop code that never waits, and to refuse a write whose check has said yes, because it was slow, would only throw a good answer away.
 
 **An earlier form** kept each line on the main thread, which asked for its looks by a call of its own, as a method's step does. It crossed twice each way for a write, and the line, its clashes and a lost leader were written again in TypeScript. It was set aside before any of it was built.
 
@@ -104,12 +108,14 @@ The first, third, fourth and fifth stand for four of the six that SURFACE 2.2 na
 
 **Node's lines are built** ([checks.rs](../crates/kernel/src/checks.rs)), with what goes up and the word that comes down ([SHAPES.md](SHAPES.md) 10.2, 10.3). A planted mistake in the rows showed one of its own: the room for a word's writes was counted larger than the look had found it, so writes that just filled a batch were looked at again without end. The look now says what they need.
 
+**The server's part is built** ([check.ts](../server/check.ts), [step.ts](../server/handler/step.ts)): the check at the open, the word on each look, and a method's writes at its end. A test on a real server holds the answers a client, the server itself, a batch and a method read.
+
 ## 6. Order of work
 
 1. The model, its reading and its six mistakes.
 2. The kernel: the look and the refusal, beside the model.
 3. Node: the lines, the item that goes up and the word that comes down.
-4. The server: `check` at the open, a method's writes, `rule-threw` and `rule-timeout`.
+4. The server: `check` at the open, a method's writes, `rule` and `rule-threw`.
 5. The test world: a resource with a check, and a monitor that runs each check again on the log.
 6. An example, and the speed.
 
