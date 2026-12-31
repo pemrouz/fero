@@ -5,7 +5,7 @@ This page is the design of slice 4, "the read surface" in [slices.json](slices.j
 The page says what is true now. The longer text it was cut from, with how each part came to be, is at `git show cb7cfd4d:spec/SURFACE.md`, under the same section numbers.
 
 - **Built**, each with its picks and tests: section 6's list.
-- **Not built yet**: the rest of the judge (2.1), `data`'s build digest as the fold version (2.2), the log over a link (2.4), most read options (2.5), the hold of a method that acts alone (2.17), `f.cluster` and the memory guard (2.8), the test world's stand-ins from a file (2.10), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
+- **Not built yet**: the rest of the judge (2.1), `data`'s build digest as the fold version (2.2), the log over a link (2.4), most read options (2.5), the hold of a method that acts alone (2.17), `f.cluster` and the memory guard (2.8), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
 
 Section 6 has the order of the rest, 7.2 the builder's open points and 7.3 the owner's.
 
@@ -884,6 +884,7 @@ Each step has a short code, which comments, tests and other pages use.
 - A6, all but the row below: the log over a link, positions, `changes()`, the commit object (5.20).
 - A7, all but the row below: a client's reads and `fresh` ([READS.md](READS.md)).
 - A9's first three pieces: a method's place and name, its reads, waits, clock and ids, the places it wrote, and the refusals that name its methods ([METHODS.md](METHODS.md) A9a to A9c).
+- A11, all but the row below: a test world for an app's own tests, its shuffle, and the rows it begins with ([WORLD.md](WORLD.md)).
 - AD, in `data` 5 (2.15), all but the schedule version's raise: the lens, paths found by key, two levels, bytes a row, owned views, the commit object and versions in the diff, three fixes and the build id. fero pins it in [tools/data.mjs](../tools/data.mjs).
 
 **Not built yet:**
@@ -897,9 +898,9 @@ Each step has a short code, which comments, tests and other pages use.
 | A5 | P4's plain case against v5 747ac3b4's build (5.19's lines) | P4 by `turns.sh` | nothing |
 | A6 | a log reader's rate, 1.3 % under its line (LOG.md, *The lines*) | another cut of some 25 ns a frame, the line read again | nothing |
 | A7 | `open.5` | its tests | slice 2's settings record |
-| A9 | a step's hold (2.17, `method-steps.8`) | `methods` for TEST-09; `steps` and `alone` | A4's hold |
+| A9 | a step's hold (2.17, `method-steps.8`), if it is worth its machine ([STEPS](STEPS.md) 4) | the reading STEPS 4 asks for; then `methods` for TEST-09, `steps` and `alone` | nothing |
 | A10 | `f.cluster` and the memory guard (2.8) | OPS-08's test; the guard's table | A7; slice 2's write gate for `memory-guard.4` |
-| A11 | the test world ([WORLD.md](WORLD.md)): W1 the world, W2 the shuffle, W3 the rows it begins with | its section 7; TEST-04, TEST-12 | A9 |
+| A11 | the shuffle between two partitions of one group, and on a server's own copy ([WORLD.md](WORLD.md) 9) | `world.3` whole; TEST-12 | slice 3's slot moves |
 | A12 | the browser (2.11): fan-out over WebSocket read on the laptop | [BROWSER.md](BROWSER.md) 5, B1 and B2 | nothing |
 | A13 | `past` and derive rows (2.12) | `past`'s law in `log-exact`; the deriver's restart | A6, AD; slice 2's snapshots |
 | A14 | `fero.drop` (2.13) | `drop`; SC-13's drop clause | slice 2's home log and store |
