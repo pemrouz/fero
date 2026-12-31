@@ -57,6 +57,7 @@ use crate::disk::{found, read_pieces, shown, Disk, FileId, Handle};
 use crate::journal::Offsets;
 use crate::lease::{judge_start, live_now, Dials, Error, Holder, Judged, Me};
 use crate::look::Eye;
+use crate::parts::{by_file, File};
 use crate::read::{head_of, read_segment, Found, Head, Read, Refusal};
 use crate::root::{folder_name, make_dir, make_file, own, side_word, word_name, word_of, DATA, HELD, LOG};
 use crate::Refused;
@@ -150,77 +151,6 @@ type Groups = Vec<(Option<Start>, Vec<Range>, Vec<File>, Vec<Row>)>;
 /// files it names, and the table's rows, group 0's first.
 type Stood = (Vec<(Start, Vec<File>)>, Vec<Row>);
 
-/// A log file that holds lines of a group's: those of it that count, and
-/// what they hold of the group, once they were read whole and grow no more.
-#[derive(Clone, Copy, Debug)]
-pub struct File {
-    /// Its lines that count.
-    pub lines: Range,
-    /// What they hold.
-    pub span: Option<Span>,
-}
-
-/// What a file's lines hold of a group: the lowest index its entries and
-/// cuts name, the highest its entries name, or `u64::MAX` with a cut, which
-/// drops every entry from its index on, and how many rows.
-#[derive(Clone, Copy, Debug)]
-pub struct Span {
-    /// The lowest index.
-    pub lo: u64,
-    /// The highest.
-    pub hi: u64,
-    /// The rows.
-    pub rows: u64,
-}
-
-impl Span {
-    /// The span of `rows`, one group's.
-    pub(crate) fn of<'a>(rows: impl IntoIterator<Item = &'a Row>) -> Span {
-        rows.into_iter().fold(Span { lo: u64::MAX, hi: 0, rows: 0 }, |s, row| {
-            let (lo, hi) = match row.body {
-                RowBody::Entry { index, .. } | RowBody::Member { index, .. } => (index, index),
-                RowBody::Cut { from } => (from, u64::MAX),
-                RowBody::Hard { .. } => (u64::MAX, 0),
-            };
-            Span { lo: s.lo.min(lo), hi: s.hi.max(hi), rows: s.rows + 1 }
-        })
-    }
-}
-
-/// How a read-back and a log read number a group's rows, over its lines in
-/// the order read (DISK 2.3 step 5): those of one server start, `word`, by
-/// their chain numbers, any other's by its place among those of the others,
-/// each past every one before it. So no row's number moves as more is read.
-#[derive(Debug, Default)]
-pub(crate) struct Numbers {
-    word: u64,
-    others: u64,
-    chain: u64,
-}
-
-impl Numbers {
-    /// As start `word` numbers them.
-    pub(crate) fn of(word: u64) -> Numbers {
-        Numbers { word, ..Numbers::default() }
-    }
-
-    /// Whether the lines `r` are the start's own.
-    pub(crate) fn own(&self, r: &Range) -> bool {
-        r.word == self.word
-    }
-
-    /// What to add in `r`, the next lines, which hold `rows` of the group's:
-    /// to the chain number of an own row, to the place, from 1, of another's.
-    pub(crate) fn past(&mut self, r: &Range, rows: u64) -> u64 {
-        if self.own(r) {
-            self.chain = r.hi;
-            return self.others;
-        }
-        self.others += rows;
-        self.chain + self.others - rows
-    }
-}
-
 /// A group this start holds: its hold's number, its open file, where a
 /// let-go line goes, the look at it, and the `start` it wrote.
 #[derive(Debug)]
@@ -242,7 +172,7 @@ pub struct Taken {
     /// The holds.
     pub holds: Vec<Hold>,
     /// The files each group's rows are in, in the order read: those of the
-    /// ranges its `start` names, then this start's own ([`Takes::files`]).
+    /// ranges its `start` names, then this start's own.
     pub files: Vec<Vec<File>>,
     /// The rows.
     pub rows: Vec<Row>,
@@ -287,7 +217,7 @@ pub const fn id_of(t: Table) -> Option<[u8; 16]> {
 }
 
 impl Takes {
-    fn log(&self) -> PathBuf {
+    pub(crate) fn log(&self) -> PathBuf {
         self.root.join(DATA).join(LOG)
     }
 
@@ -668,10 +598,7 @@ impl Takes {
                 if !got.is_empty() {
                     let r = Range { hi: last, ..*r };
                     named.push(r);
-                    files.extend(self.by_file(&r)?.into_iter().map(|lines| {
-                        let of = got.iter().filter(|row| (lines.lo..=lines.hi).contains(&row.chain));
-                        File { lines, span: Some(Span::of(of)) }
-                    }));
+                    files.extend(by_file(self, &r)?);
                 }
                 rows.extend(got);
             }
@@ -749,8 +676,9 @@ impl Takes {
                 return Ok(None);
             }
             rows.extend(got);
-            let own = ranges_of(&start, Some(own_from.saturating_sub(1))).pop();
-            files.extend(own.map(|lines| File { lines, span: None }));
+            if let Some(own) = ranges_of(&start, Some(own_from.saturating_sub(1))).last() {
+                files.extend(by_file(self, own)?);
+            }
             starts.push((start, files));
         }
         if !self.looks(made.iter().map(|m| &m.eye))? {
@@ -831,33 +759,6 @@ impl Takes {
                 }
             }
         }
-    }
-
-    /// `r`'s lines, those of each log file a range of their own.
-    fn by_file(&self, r: &Range) -> io::Result<Vec<Range>> {
-        let mut out = vec![*r];
-        for n in segments(&*self.disk, &self.log(), r.word)?.iter().filter_map(|n| chain_of(n, r.word)) {
-            if n > r.lo && n <= r.hi {
-                out.last_mut().into_iter().for_each(|f| f.hi = n - 1);
-                out.push(Range { lo: n, ..*r });
-            }
-        }
-        Ok(out)
-    }
-
-    /// Brings a group's `files` ([`Taken::files`]) up to chain `mark`: the
-    /// last, this start's own, which grows and has no span, is listed again
-    /// with those made after it.
-    ///
-    /// # Errors
-    /// The disk's error.
-    pub(crate) fn files(&self, files: &mut Vec<File>, mark: u64) -> io::Result<()> {
-        if let Some(File { lines, .. }) = files.last().filter(|f| f.span.is_none()).copied() {
-            let now = self.by_file(&Range { hi: lines.hi.max(mark), ..lines })?;
-            files.pop();
-            files.extend(now.into_iter().map(|lines| File { lines, span: None }));
-        }
-        Ok(())
     }
 
     /// Group `g`'s rows of resource `id` in a file's `lines`, read once by
@@ -1070,21 +971,15 @@ struct Got {
 /// it.
 type BadRow = (u64, Option<wire::tape::Group>, usize, Vec<([u8; 16], u16)>);
 
-/// Each range read once for both groups, or for `only` one, and the files
-/// read. A group takes its own rows out, so no row is copied.
+/// Each range read once for both groups, and the files read. A group takes
+/// its own rows out, so no row is copied.
 #[derive(Default)]
 pub(crate) struct Reads {
-    only: Option<u16>,
     done: Vec<(Range, Got)>,
     files: Vec<Handle>,
 }
 
 impl Reads {
-    /// Reads for group `g` alone.
-    pub(crate) fn only(g: u16) -> Reads {
-        Reads { only: Some(g), ..Reads::default() }
-    }
-
     /// Group `g`'s rows of resource `id` in range `r` (an open one's `hi`
     /// is `u64::MAX`), and the last chain number read; each range read
     /// once.
@@ -1099,7 +994,7 @@ impl Reads {
             Some(k) => k,
             None => {
                 // A file the disk cannot read breaks this table alone (2.3).
-                let read = read_range(d, log, member, r, (id, self.only), &mut self.files).map_err(|e| match e {
+                let read = read_range(d, log, member, r, id, &mut self.files).map_err(|e| match e {
                     Lack::Stop(Error::Disk(e)) => {
                         let why = format!("the log of the server start {} does not read: {e}", word_name(r.word));
                         Lack::Stop(Refused::journal_unreadable(why).into())
@@ -1115,8 +1010,8 @@ impl Reads {
     }
 }
 
-/// The rows of resource `id`, both groups' or `only` one's, among start
-/// `r.word`'s lines from chain `r.lo` to `r.hi`, read as SHELL 2.5 says:
+/// The rows of resource `id`, both groups', among start `r.word`'s lines
+/// from chain `r.lo` to `r.hi`, read as SHELL 2.5 says:
 /// each segment's end from the next one's name; an open range's trailing
 /// segments with no row passed over, and the last one read to where its
 /// chain stops, its torn end cut. Each file read kept in `files`. A range
@@ -1127,7 +1022,7 @@ fn read_range(
     log: &Path,
     member: [u8; 16],
     r: &Range,
-    (id, only): ([u8; 16], Option<u16>),
+    id: [u8; 16],
     files: &mut Vec<Handle>,
 ) -> Result<Got, Lack> {
     if r.hi < r.lo {
@@ -1176,8 +1071,7 @@ fn read_range(
     // a torn one. A closed range has a row in each.
     let last = if open { segs_read.iter().rposition(Found::has_row).unwrap_or(0) } else { segs_read.len() - 1 };
     let mut got = Got { rows: [Vec::new(), Vec::new()], last: r.lo.saturating_sub(1) };
-    let of = |g: u16| only.map_or(g < 2, |only| g == only);
-    let ours = |row: &wire::journal::Row<'_>| row.chain >= r.lo && row.group.resource == id && of(row.group.group);
+    let ours = |row: &wire::journal::Row<'_>| row.chain >= r.lo && row.group.resource == id && row.group.group < 2;
     // The first row that cannot be read, its file and the groups the look
     // found past it; the read goes on from the next segment, so the
     // groups with a row after it are known.

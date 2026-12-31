@@ -3,7 +3,7 @@
 //! read-backs (SHELL 2.2), from the tables this start took.
 //!
 //! A table's rows are in files, in the order they are read
-//! ([`Takes::files`]): those of the ranges each group's `start` names, then
+//! ([`parts::File`]): those of the ranges each group's `start` names, then
 //! this start's own from where its lines begin to the durable mark. Every
 //! row is checked under its checksum as the take checks it.
 //!
@@ -20,11 +20,9 @@
 //!
 //! A read-back gives the top part of its range, each entry's last row, cuts
 //! applied. So does a read of the log for a reader below `flow`'s ring
-//! (spec/LOG.md pick 5), or the entries from an index up. Each opens the
-//! files that can hold its part alone, since a file that grows no more keeps
-//! the span of indexes it was read to hold ([`Span`]). The reader runs on a
-//! thread of its own ([`ReaderThread`]), so a read holds up neither the
-//! kernel thread nor a flush.
+//! (spec/LOG.md pick 5), or the entries from an index up ([`parts`]). The
+//! reader runs on a thread of its own ([`ReaderThread`]), so a read holds up
+//! neither the kernel thread nor a flush.
 //!
 //! An ask of a table broken or held by another server is answered once
 //! every kernel thread is told so ([`Told`]), as the journal's thread tells
@@ -35,7 +33,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
-use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::sync::Arc;
@@ -43,20 +40,18 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use kernel::flow::Ask;
-use kernel::{Back, Feed, Restore, Row, RowBody};
+use kernel::{Back, Feed, Restore, Row};
 use wire::journal::ROW_HEAD;
+use wire::start::Range;
 use wire::tape::Group;
 
 use crate::clock;
-use crate::hold::{File, Numbers, Reads, Span};
+use crate::hold::Reads;
 use crate::lease::Error;
+use crate::parts::{self, BackRead};
 use crate::port::{Bell, PortIn, PortOut, Taker, Weigh};
 use crate::tables::{Held, Table, Tables};
 use crate::Refused;
-
-/// The most bytes of batches a read-back's answer gives: the top part of
-/// its range, at least one entry (SHELL 2.2), as the world's disk gives.
-pub const BACK_MOST: u64 = 1 << 20;
 
 /// One piece of a restore (tape kind 6): its first and last chain number,
 /// whether it is the last, and its rows in chain order.
@@ -76,23 +71,6 @@ impl Piece {
     /// The one piece of a restore with no row (DISK 2.3 step 5).
     pub const NONE: Piece = Piece { first: 1, last: 0, end: true, rows: Vec::new() };
 }
-
-/// A read-back's answer: the entries from `first` to the read-back's last,
-/// each its index, its term and its batch, and each one's row (DISK 2.3
-/// step 5).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BackRead {
-    /// The first entry's index.
-    pub first: u64,
-    /// Each entry: its index, its term and its batch.
-    pub entries: Vec<(u64, u64, Vec<u8>)>,
-    /// Each entry's row, by the number `Numbers` gives it.
-    pub chains: Vec<u64>,
-}
-
-/// An entry as a read of the log keeps it by its index: its term, its row's
-/// number ([`BackRead::chains`]), and its batch.
-type Kept = (u64, u64, Vec<u8>);
 
 /// Why a read of a table gives nothing.
 enum Not {
@@ -204,7 +182,10 @@ impl JournalReader {
             let log = &mut held.logs()[usize::from(g.min(1))];
             match log.rows.take() {
                 Some(rows) => Ok(Ok(rows)),
-                None => takes.files(&mut log.files, mark).map(|()| Err(log.files.clone())),
+                None => {
+                    parts::grow(takes, &mut log.files, mark)?;
+                    Ok(Err(log.files.iter().map(|f| f.lines).collect()))
+                }
             }
         };
         let got: io::Result<Vec<_>> = groups.iter().map(kept).collect();
@@ -213,10 +194,10 @@ impl JournalReader {
             self.tables.read_once();
         }
         let mut reads = Reads::default();
-        let mut read = |g: u16, files: Vec<File>| -> Result<Vec<Row>, Error> {
+        let mut read = |g: u16, files: Vec<Range>| -> Result<Vec<Row>, Error> {
             let mut out = Vec::new();
-            for f in &files {
-                out.extend(takes.rows(&mut reads, &f.lines, id, g)?);
+            for lines in &files {
+                out.extend(takes.rows(&mut reads, lines, id, g)?);
             }
             Ok(out)
         };
@@ -263,7 +244,7 @@ impl JournalReader {
     /// Answers a read-back, given the durable mark `mark`: the group's
     /// entries from `b.first` to `b.last` as its rows hold them (each
     /// index's last row, cuts applied), the top part of them, whole
-    /// entries that end at `b.last`, at most [`BACK_MOST`] bytes of
+    /// entries that end at `b.last`, at most [`parts::BACK_MOST`] bytes of
     /// batches and at least one entry. `Ok(None)` while its take runs;
     /// `Some(None)` for a table not held here, or when an index it reaches,
     /// down from the last, is not in its rows.
@@ -278,7 +259,7 @@ impl JournalReader {
     /// (spec/LOG.md pick 5), given the durable mark `mark`. A top part is
     /// [`JournalReader::back`]'s, below `to`. A feed's is the entries from
     /// its first (or from the feed's next, once fed) up, before `to`, at
-    /// most [`BACK_MOST`] bytes and at least one. Below 1, the log holds
+    /// most [`parts::BACK_MOST`] bytes and at least one. Below 1, the log holds
     /// nothing: an empty read whose first is `to`. `Ok(None)` while its
     /// table's take runs; `Some(None)` for a table not held here, or when
     /// its rows do not hold the first.
@@ -289,8 +270,8 @@ impl JournalReader {
         let f = &a.feed;
         let (first, down) = match (f.owed, f.ask) {
             (true, Ask::Top) => (1, true),
-            (true, Ask::From(from)) => (from.max(1), false),
-            (false, _) => (f.next.unwrap_or(1).max(1), false),
+            (_, Ask::From(from)) => (f.next.unwrap_or(from).max(1), false),
+            (false, Ask::Top) => (f.next.unwrap_or(1).max(1), false),
         };
         if f.to <= first {
             return Ok(Some(Some(BackRead { first: f.to, entries: Vec::new(), chains: Vec::new() })));
@@ -300,66 +281,20 @@ impl JournalReader {
     }
 
     /// The entries of `b`'s range as its group's rows hold them up to
-    /// `mark`, each index's last row, cuts applied: the lowest of them with
-    /// `up`, else the top part, at most [`BACK_MOST`] bytes and at least one
-    /// entry. A top part is read from the newest file back, until it is
-    /// whole; the lowest from the oldest on. A file whose span the range
-    /// does not touch is passed over: the take gave its files' spans, and
-    /// one of this start's own is kept once it was read and grows no more.
-    fn part(&self, b: &Back, up: bool, mark: u64) -> Result<Option<BackRead>, Not> {
-        if b.first == 0 || b.first > b.last {
+    /// `mark`: the lowest of them with `up`, else the top part
+    /// ([`parts::Ask::read`]).
+    fn part(&self, back: &Back, up: bool, mark: u64) -> Result<Option<BackRead>, Not> {
+        if back.first == 0 || back.first > back.last {
             return Ok(None);
         }
-        let (takes, id, g) = (self.tables.takes(), b.group.resource, b.group.group.min(1));
-        let (name, held) = self.held(id)?;
-        let files = {
-            let files = &mut held.logs()[usize::from(g)].files;
-            takes.files(files, mark).map(|()| files.clone())
-        };
-        let files = files.map_err(|e| self.unread(&name, e.into()))?;
-        let mut numbers = Numbers::of(takes.word);
-        let past: Vec<u64> = files.iter().map(|f| numbers.past(&f.lines, f.span.map_or(0, |s| s.rows))).collect();
-        // The entries so far; the lowest index a newer file cut, from which
-        // an older one's are gone; and the last a part may still hold.
-        let (mut kept, mut gone, mut last) = (BTreeMap::new(), u64::MAX, b.last);
-        for i in 0..files.len() {
-            let k = if up { i } else { files.len() - 1 - i };
-            let f = &files[k];
-            if f.span.is_some_and(|s| s.lo > last || s.hi < b.first) {
-                continue;
-            }
-            self.opened.set(self.opened.get() + 1);
-            let rows = takes.rows(&mut Reads::only(g), &f.lines, id, g).map_err(|e| self.unread(&name, e))?;
-            if f.span.is_none() && k + 1 < files.len() {
-                let files = &mut held.logs()[usize::from(g)].files;
-                files.get_mut(k).into_iter().for_each(|own| own.span = Some(Span::of(&rows)));
-            }
-            let mut own = if up { std::mem::take(&mut kept) } else { BTreeMap::new() };
-            let mut cut = gone;
-            for (at, row) in (1..).zip(rows) {
-                let at = past[k] + if numbers.own(&f.lines) { row.chain } else { at };
-                match row.body {
-                    RowBody::Cut { from } => {
-                        drop(own.split_off(&from));
-                        cut = cut.min(from);
-                    }
-                    _ => own.extend(entry(row, at, b.first..=last)),
-                }
-            }
-            if up {
-                kept = own;
-                last = bottom(&kept, last);
-                drop(kept.split_off(&(last + 1)));
-            } else {
-                drop(own.split_off(&gone));
-                own.append(&mut kept);
-                (kept, gone) = (own, cut);
-                if let Some(first) = top(&kept, b) {
-                    return Ok(Some(given(kept.split_off(&first))));
-                }
-            }
-        }
-        Ok((up && !kept.is_empty()).then(|| given(kept)))
+        let (name, held) = self.held(back.group.resource)?;
+        let g = usize::from(back.group.group.min(1));
+        // The reader's thread alone uses them: no lock is held over a read.
+        let mut files = std::mem::take(&mut held.logs()[g].files);
+        let ask = parts::Ask { takes: self.tables.takes(), back, opened: &self.opened };
+        let read = ask.read(&mut files, up, mark);
+        held.logs()[g].files = files;
+        read.map_err(|e| self.unread(&name, e))
     }
 
     /// One ask's answer; `None` while its table's take runs.
@@ -732,62 +667,6 @@ fn serve(reader: &JournalReader, first: Joined, joins: &Receiver<Joined>, stop: 
             None => thread::park(),
         }
     }
-}
-
-/// Where `b`'s top part starts in `kept`: down from its last with no index
-/// missing, to its first or to where one more entry would pass
-/// [`BACK_MOST`]. None while `kept` cannot say.
-fn top(kept: &BTreeMap<u64, Kept>, b: &Back) -> Option<u64> {
-    let mut bytes = 0;
-    for i in (b.first..=b.last).rev() {
-        bytes += wire::num::len64(&kept.get(&i)?.2);
-        if i != b.last && bytes > BACK_MOST {
-            return Some(i + 1);
-        }
-    }
-    Some(b.first)
-}
-
-/// Where a feed's piece in `kept` ends: up from its first with no index
-/// missing, at the last entry before one more would pass [`BACK_MOST`];
-/// `end` while `kept` cannot say.
-fn bottom(kept: &BTreeMap<u64, Kept>, end: u64) -> u64 {
-    let (mut bytes, mut next) = (0, None);
-    for (&i, e) in kept {
-        if next.is_some_and(|n| n != i) {
-            return end;
-        }
-        bytes += wire::num::len64(&e.2);
-        if next.is_some() && bytes > BACK_MOST {
-            return i - 1;
-        }
-        next = Some(i + 1);
-    }
-    end
-}
-
-/// The entries of `kept` from its first on with no index missing, as an
-/// answer.
-fn given(kept: BTreeMap<u64, Kept>) -> BackRead {
-    let first = kept.first_key_value().map_or(0, |(i, _)| *i);
-    let (mut entries, mut chains) = (Vec::new(), Vec::new());
-    for (_, (i, (term, at, batch))) in (first..).zip(kept).take_while(|(want, (i, _))| want == i) {
-        entries.push((i, term, batch));
-        chains.push(at);
-    }
-    BackRead { first, entries, chains }
-}
-
-/// The entry a row holds, by its index, when that is in `of`, `at` its
-/// place. A member change's has no bytes (spec/HEAL.md 2.4) and takes its
-/// index as any other does: a read that left it out would never go past it.
-fn entry(row: Row, at: u64, of: RangeInclusive<u64>) -> Option<(u64, Kept)> {
-    let (index, term, batch) = match row.body {
-        RowBody::Entry { index, term, batch } => (index, term, batch),
-        RowBody::Member { index, term, .. } => (index, term, Vec::new()),
-        RowBody::Hard { .. } | RowBody::Cut { .. } => return None,
-    };
-    of.contains(&index).then_some((index, (term, at, batch)))
 }
 
 #[cfg(test)]

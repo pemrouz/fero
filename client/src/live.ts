@@ -1,9 +1,9 @@
-// A client process's live links on Node (spec/SHELL.md 2.12). The client is a step object
+// A client process's live links (spec/SHELL.md 2.12). The client is a step object
 // (client DESIGN 2.1): it says which links to dial and which frames to send, and takes what
-// comes back. Under a world the runner drives it; here, Node's sockets do, through node.ts, the
-// one file that names a socket.
+// comes back. Under a world the runner drives it; here, real sockets do, by the `Half` whoever
+// starts it gives: Node's (node.ts) or a page's (web.ts), the two files that name a socket.
 //
-// `startClient(project)` makes the process's one `Client` and names it with `useClient`, so each
+// `startClient(half, project)` makes the process's one `Client` and names it with `useClient`, so each
 // open of the process runs on it. The first open calls it, and once the last resource opened on
 // it has ended it stops by itself, so the next open may start another. After each wake it is
 // drained once, in a microtask; each link it asks for is dialed, each socket's bytes are cut into
@@ -15,8 +15,34 @@
 import { Client } from './client.ts'
 import { CAP, HEAD } from './codec/frame.ts'
 import { useClient } from './index.ts'
-import { dial, hold, type Dialed } from './node.ts'
 import { every, mono, onlyLive } from './world.ts'
+
+/** What a link's owner gives `dial`: the link is up, bytes came, the link is down (once). */
+export interface Ends {
+  up(): void
+  data(bytes: Uint8Array): void
+  down(): void
+}
+
+/** A link `dial` made: bytes go out on it, and `close` ends it. */
+export interface Dialed {
+  write(bytes: Uint8Array): void
+  close(): void
+}
+
+/** What a live client has of the place it runs in. */
+export interface Half {
+  /** Dials `address` (`host:port`). `ends.down` is called when the link ends for any reason, a failed dial and `close` included. */
+  dial(address: string, ends: Ends): Dialed
+  /** Keeps the process alive until what it gives back is called. */
+  hold(): () => void
+}
+
+/**
+ * How long a dial may take, in ms: a host that is off or behind a wall answers nothing, and the
+ * system would wait for minutes, before the next address is tried and while the process ends.
+ */
+export const DIAL_MS = 5000
 
 /** How often the live client is ticked, in milliseconds. */
 export const TICK_MS = 10
@@ -72,10 +98,10 @@ export interface SocketSink {
  */
 export class Sockets {
   readonly #sink: SocketSink
-  readonly #dial: typeof dial
+  readonly #dial: Half['dial']
   readonly #links = new Map<number, Dialed>()
 
-  constructor(sink: SocketSink, dialer: typeof dial = dial) {
+  constructor(sink: SocketSink, dialer: Half['dial']) {
     this.#sink = sink
     this.#dial = dialer
   }
@@ -139,11 +165,11 @@ interface Live {
 let live: Live | null = null
 
 /**
- * Makes this process's client for `project` and drives it on Node's sockets, until the last
- * resource opened on it ends. Throws if one is already running, under a world, and off Node.
+ * Makes this process's client for `project` and drives it on `half`'s sockets, until the last
+ * resource opened on it ends. Throws if one is already running, and under a world.
  * `development`: whether the app is in development (`link-ends.6`). `ended` is told of its stop.
  */
-export const startClient = (project: string, development = false, ended: () => void = () => {}): Client => {
+export const startClient = (half: Half, project: string, development = false, ended: () => void = () => {}): Client => {
   onlyLive('no client runs in this process; its runner gives it one')
   if (live !== null) throw new Error('fero: a live client already runs in this process')
   let queued = false
@@ -153,11 +179,11 @@ export const startClient = (project: string, development = false, ended: () => v
     queueMicrotask(drive)
   }
   const client = new Client({ project, wake, now: mono(), development })
-  const sockets = new Sockets(client)
+  const sockets = new Sockets(client, half.dial)
   // What lets the process go, while the client holds it.
   let release: (() => void) | null = null
   const sync = (): void => {
-    if (client.waits()) release ??= hold()
+    if (client.waits()) release ??= half.hold()
     else if (release !== null) { release(); release = null }
   }
   const flush = (): void => {

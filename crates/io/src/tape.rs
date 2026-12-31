@@ -42,7 +42,7 @@ use wire::tape::Header;
 
 use crate::dir::{chain_of, segments, Files};
 use crate::disk::{found, Disk, Handle};
-use crate::hold::Numbers;
+use crate::parts::Numbers;
 use crate::port::{Gone, PortIn, PortOut, Taker, Weigh};
 use crate::read::whole;
 use crate::root;
@@ -1135,10 +1135,9 @@ impl Trace {
             let upto = ranges.iter().rposition(|r| numbers.own(r)).map_or(ranges.len(), |k| k + 1);
             let mut out = Vec::new();
             for r in &ranges[..upto] {
-                let (rows, own) = (rows_of(r, *g), numbers.own(r));
-                let past = numbers.past(r, len64(&rows));
-                let named = |(place, (c, raw))| if own { (c, past + c, raw) } else { (0, past + place, raw) };
-                out.extend((1..).zip(rows).map(named));
+                let (past, own) = (numbers.past(r), numbers.own(r));
+                let named = |(c, raw): (u64, _)| (if own { c } else { 0 }, c.wrapping_add(past), raw);
+                out.extend(rows_of(r, *g).into_iter().map(named));
             }
             (*g, out)
         };

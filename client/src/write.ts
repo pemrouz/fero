@@ -36,9 +36,9 @@ export const READ = Symbol('fero.read')
  * One write as its checks leave it, a batch's item too: its key, what it changes, its guard. `op`
  * is its op's kind and bounds, when its value was an op (op.ts): its change's value is then the
  * operand. `ttl` is its row's ttl in milliseconds, when it has one; `tie`, whether it ties its row
- * to the session (spec/SURFACE.md 5.17).
+ * to the session (spec/SURFACE.md 5.17); `timeout`, a write's own ([`timeoutOf`]).
  */
-export interface Item { key: Key, change: Change, guard: Guard, op?: Op | undefined, ttl?: number | undefined, tie?: boolean | undefined }
+export interface Item { key: Key, change: Change, guard: Guard, op?: Op | undefined, ttl?: number | undefined, tie?: boolean | undefined, timeout?: number | undefined }
 
 /** A write, checked and encoded, as the deriver's hook takes it. */
 export interface Issued extends Item { resource: string, body: AskBody, reader?: unknown }
@@ -102,8 +102,8 @@ const lockOf = (resource: string, l: unknown): Guard | FeroError => {
   return at instanceof FeroError ? at : { kind: 'lock', name, token: at }
 }
 
-/** A write's options, read: its `if`, its `from`, its ttl in milliseconds, and whether it ties its row. */
-export interface Opts { cond: unknown, from: unknown, ttl: number | undefined, tie: boolean }
+/** A write's options, read: its `if`, its `from`, its ttl in milliseconds, whether it ties its row, and its `timeout`. */
+export interface Opts { cond: unknown, from: unknown, ttl: number | undefined, tie: boolean, timeout: number | undefined }
 
 /**
  * The options a write takes: `if`, a deriver's `from` (2.11) and, on a row, `ttl` (spec/SURFACE.md
@@ -111,24 +111,26 @@ export interface Opts { cond: unknown, from: unknown, ttl: number | undefined, t
  * [`whileOf`]. On a field write (`field`), a `ttl` or a `while` is `field-ttl` before it is looked
  * at (`field-records.2`, its issuing half; 5.8 pick 10). `ttl` is the row's ttl in whole
  * milliseconds, undefined when there is none; `tie` whether the row is tied. The caller refuses
- * either where a write takes none (a remove, `set(fn)`, a touch, ...).
+ * either where a write takes none (a remove, `set(fn)`, a touch, ...). `timeout` is read by
+ * [`timeoutOf`].
  */
 export const optsOf = (resource: string, opts: unknown, field = false): Opts | FeroError => {
-  if (opts === undefined) return { cond: undefined, from: undefined, ttl: undefined, tie: false }
+  if (opts === undefined) return { cond: undefined, from: undefined, ttl: undefined, tie: false, timeout: undefined }
   if (opts === null || typeof opts !== 'object') return refused('bad-arg', resource, { detail: 'options that are not an object' })
   for (const k of Object.keys(opts)) {
-    if (k === 'if' || k === 'from') continue
+    if (k === 'if' || k === 'from' || k === 'timeout') continue
     const tie = fieldTie(resource, field, k)
     if (tie !== null) return tie
     if (k === 'ttl' || k === 'while') continue
     return refused('bad-arg', resource, { detail: `the option ${k}`, hint: `Leave ${k} out: it is not built yet.` })
   }
-  const o = opts as { if?: unknown, from?: unknown, ttl?: unknown, while?: unknown }
+  const o = opts as { if?: unknown, from?: unknown, ttl?: unknown, while?: unknown, timeout?: unknown }
   const ttl = Object.hasOwn(o, 'ttl') ? durationOf(resource, o.ttl) : undefined
   if (ttl instanceof FeroError) return ttl
   const tie = Object.hasOwn(o, 'while') ? whileOf(resource, o.while) : false
   if (tie instanceof FeroError) return tie
-  return { cond: o.if, from: o.from, ttl, tie }
+  const timeout = timeoutOf(resource, o.timeout)
+  return timeout instanceof FeroError ? timeout : { cond: o.if, from: o.from, ttl, tie, timeout }
 }
 
 /**
@@ -227,6 +229,33 @@ export const named = (what: string, v: unknown): string =>
 /** A `Duration` of up to 2^53 − 1 ms ([`durationMs`]); anything else is `bad-arg`, nothing sent. */
 export const durationOf = (resource: string, v: unknown, what = 'ttl', up = true): number | FeroError =>
   durationMs(v, TTL_MOST, up) ?? refused('bad-arg', resource, { detail: named(what, v), hint: durationHint(what) })
+
+/** The most a call's or a write's `timeout` may be: 24 h. */
+export const TIMEOUT_MOST = 86_400_000
+
+/**
+ * A write's `timeout` (spec/SURFACE.md 5.10 pick 12), how long its caller waits for its answer: a
+ * `Duration` from 1 ms to 24 h, undefined for none.
+ */
+export const timeoutOf = (resource: string, v: unknown): number | undefined | FeroError =>
+  v === undefined ? undefined
+    : durationMs(v, TIMEOUT_MOST) ?? refused('bad-arg', resource, { detail: named('timeout', v), hint: 'Give timeout as a Duration from 1 ms to 24 h, such as \'5s\'.' })
+
+/**
+ * The options of a batch or a room write, `what` saying which: its `timeout` alone. `from` is
+ * refused, since neither takes a mark (`srchi-marks.15`; off, it is left unread and the write goes
+ * unmarked), and so is one of `never`; any other is not built yet.
+ */
+export const timeoutAlone = (resource: string, opts: unknown, what: string, never: readonly string[] = []): number | undefined | FeroError => {
+  if (opts === undefined) return undefined
+  if (opts === null || typeof opts !== 'object') return refused('bad-arg', resource, { detail: 'options that are not an object' })
+  for (const k of Object.keys(opts)) {
+    if (k === 'timeout' || (k === 'from' && !rule('srchi-marks.15', () => true, false))) continue
+    const why = k === 'from' ? `${what} takes no mark` : never.includes(k) ? `${what} takes none` : 'it is not built yet'
+    return refused('bad-arg', resource, { detail: `the option ${k} on ${what}`, hint: `Leave ${k} out: ${why}.` })
+  }
+  return timeoutOf(resource, (opts as { timeout?: unknown }).timeout)
+}
 
 /**
  * `field-ttl` for a `ttl` or a `while` on a field write or a field batch item (`field-records.2`,
@@ -381,7 +410,7 @@ export const itemAtIssue = (resource: string, steps: readonly unknown[], type: '
   if (w instanceof FeroError) return w
   if (o.tie && w.op?.kind === 'merge') return noWhile(resource, w.key.text, 'op.merge')
   if (o.tie && noTie !== null) return refused('bad-arg', resource, { key: w.key.text, ...noTie })
-  return { key: w.key, change: w.change, guard, op: w.op, ttl: o.ttl, tie: o.tie }
+  return { key: w.key, change: w.change, guard, op: w.op, ttl: o.ttl, tie: o.tie, timeout: o.timeout }
 }
 
 /**
@@ -407,5 +436,5 @@ export const touchAtIssue = (resource: string, steps: readonly unknown[], opts: 
   if (guard instanceof FeroError) return guard
   const key = keyAtIssue(resource, steps, { type: 'update', value: undefined })
   if (key instanceof FeroError) return key
-  return { key, change: { type: 'update', rows: key.rows, path: [], at: null, value: undefined }, guard, op: { kind: 'touch' }, ttl: o.ttl }
+  return { key, change: { type: 'update', rows: key.rows, path: [], at: null, value: undefined }, guard, op: { kind: 'touch' }, ttl: o.ttl, timeout: o.timeout }
 }

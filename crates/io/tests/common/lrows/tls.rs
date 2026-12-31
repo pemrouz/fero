@@ -80,8 +80,8 @@ fn a_clients_link_under_tls() -> Result<(), String> {
     let mut side = Side::start_with(&hosts, 0, DIALS, 64, Some(k.clone()), false)?;
     let addr = side.links().local_addr();
     let mut c = ClientLink::new(connect(addr), Some(&k), addr.ip()).map_err(|e| format!("the handshake: {e}"))?;
-    check!(their_hello(&mut c)? == lower_than_none(&hosts), "the server's HELLO names another member");
     c.write_all(&frame_of(&[client_hello(), an_ask(AskKind::Write, 9, 1)])).unwrap();
+    check!(their_hello(&mut c)? == lower_than_none(&hosts), "the server's HELLO names another member");
     check!(side.until(WAIT_MS, |s| s.a.len() >= 2), "came: {:?}", side.a);
     let Arrived::Up { link, hello } = &side.a[0] else { return Err(format!("not an up first: {:?}", side.a)) };
     let link = *link;
@@ -117,8 +117,8 @@ fn a_slow_clients_frames_come_whole() -> Result<(), String> {
     let mut side = Side::start_with(&hosts, 0, DIALS, 64, Some(k.clone()), false)?;
     let addr = side.links().local_addr();
     let mut c = ClientLink::new(connect(addr), Some(&k), addr.ip()).map_err(|e| format!("the handshake: {e}"))?;
-    their_hello(&mut c)?;
     c.write_all(&frame_of(&[client_hello()])).unwrap();
+    their_hello(&mut c)?;
     check!(side.until(WAIT_MS, |s| !s.a.is_empty()), "no up: {:?}", side.a);
     let Arrived::Up { link, .. } = side.a[0] else { return Err(format!("not an up: {:?}", side.a)) };
     let frames: Vec<Vec<u8>> = (0..256u32)

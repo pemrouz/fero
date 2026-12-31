@@ -6,12 +6,19 @@ import { Reader, Writer, type Why } from '../src/codec/num.ts'
 import { crc32 } from '../src/codec/crc.ts'
 import { type Change, type Step, changeBits, putChange, readChange, putSteps, readKey } from '../src/codec/change.ts'
 import { switchOff, switchAllOn, offHits } from '../src/rule.ts'
-import { type LogRecord, type Outcome, readOutputSlot, expiryOf, lengthOf, lockOf, tiedOf } from '../src/codec/record.ts'
+import { type LogRecord, MORE_EXPIRY, MORE_TIE, type Outcome, readOutputSlot, lengthOf, lockOf } from '../src/codec/record.ts'
 import { putPosition } from '../src/codec/version.ts'
 import { type Head, readBatch } from '../src/codec/batch.ts'
 import { putText } from '../src/codec/text.ts'
 import { hex, bytes, putRefuses, refuses, readRefuses, write } from './bytes.ts'
 import { putBatch, putKey, putRecord, putStep, readRecord } from './server-half.ts'
+
+/** A record's field 12, a row's end in writer time: null when more-flags bit 0 is clear. */
+const expiryOf = (rec: LogRecord): number | null =>
+  ((rec.more[0] ?? 0) & MORE_EXPIRY) === 0 ? null : new Reader(rec.tail).varintOrBig() as number
+
+/** Whether a record ties its row to its stream: more-flags bit 1. */
+const tiedOf = (rec: LogRecord): boolean => ((rec.more[0] ?? 0) & MORE_TIE) !== 0
 
 test('changes: the writer refuses what the read would refuse, and keeps its bytes', () => {
   const c = (over: Partial<Change>): Change => ({ type: 'update', rows: ['u1'], path: [], at: null, value: 1, ...over })

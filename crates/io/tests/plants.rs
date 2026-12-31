@@ -85,6 +85,9 @@ const PLANTS: &[(&str, &str)] = &[
     ("links.5", "an_ask_in_a_long_form_goes_on_written_again"),
     ("links.6", "one_port_on_this_machine_alone"),
     ("links.7", "raft_numbers_past_the_bound_close_bad_shape"),
+    ("ws-listener.1", "a_message_of_two_frames_closes_the_page"),
+    ("ws-listener.2", "a_page_is_a_client_and_nothing_else"),
+    ("ws-listener.3", "a_refused_upgrade_is_told_so_and_closed"),
     ("subscribe.33", "a_frame_past_the_window_waits_and_one_goes_at_out_0"),
     // Under `group` (spec/SHELL.md 2.15): each new `io` site, on the rows
     // of `common/grows.rs`.
@@ -133,6 +136,7 @@ fn every_row_is_green_and_each_marker_bites() {
             common::lrows::SOCKET_ROWS,
             common::lrows::turns::TURN_ROWS,
             common::lrows::credit::CREDIT_ROWS,
+            common::lrows::web::WEB_ROWS,
             common::srows::SERVER_ROWS,
             common::grows::GROUP_ROWS,
             common::calls::CALL_ROWS,

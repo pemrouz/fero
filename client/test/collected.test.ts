@@ -9,6 +9,7 @@ import vm from 'node:vm'
 import { PassThrough } from 'node:stream'
 import { open, type OpenOptions } from '../src/index.ts'
 import { startClient, stopClient } from '../src/live.ts'
+import { half } from '../src/node.ts'
 import { offHits, switchAllOn, switchOff } from '../src/rule.ts'
 import { Script, settle, type Any } from './script.ts'
 import { J, K, M, go, keeper } from './reading.ts'
@@ -120,7 +121,7 @@ test('C10 a client on Node told that the app is in development gives the line (l
   process.stderr.write = ((x: Any) => { lines.push(String(x)); return true }) as typeof write
   try {
     // No server is there: the open goes on without one.
-    const client = startClient('p', true)
+    const client = startClient(half, 'p', true)
     const f = await open('orders', { hosts: ['127.0.0.1:1'], connect: { wait: 100 } }, client) as Any
     const drop = (): void => { f.data[K].connect(() => {}) }
     drop()

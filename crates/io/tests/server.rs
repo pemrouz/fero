@@ -1485,16 +1485,16 @@ fn a_walk_stopped_at_the_bound_goes_on_at_once() {
         resource: NAME.into(),
         links: 1,
         tls: None,
-        credit: false,
+        windows: [0; 3],
+        ws: false,
     };
-    let start = Instant::now();
-    let (w, _threads) = watch::start(&o).unwrap();
+    let (start, (w, _threads)) = (Instant::now(), watch::start(&o).unwrap());
     let whole = turn_until(&s, 30_000, |_| w.pictured.load(Ordering::Acquire) == 1);
     let took = start.elapsed();
     assert!(whole, "both pictures came");
+    assert!(took < Duration::from_secs(4), "the pictures took {took:?}, a tick of 1 s each 64 KiB");
     assert_eq!(w.rows.load(Ordering::Acquire), 1000, "every row in the pictures");
     assert_eq!(w.ended.load(Ordering::Acquire), 0, "no END");
-    assert!(took < Duration::from_secs(4), "the pictures took {took:?}, a tick of 1 s each 64 KiB");
     assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
     assert!(s.stop());
 }

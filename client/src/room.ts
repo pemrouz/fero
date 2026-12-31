@@ -11,13 +11,12 @@
 // (`unencodable`); an op as a row, or inside one, `bad-arg`; one whose ask passes one frame
 // `room-too-large`, since its records could never fit a batch either. Options: a room write
 // takes no guard, no lifetime and no mark (`if`, `ttl`, `while` and `from` are `bad-arg`), and
-// `once` and `timeout` are not built yet, as on any write. Every other way to write a whole room
+// `once` is not built yet, as on any write; its `timeout` is a write's. Every other way to write a whole room
 // is `bad-path` where its key is checked (key.ts's `keyAtIssue`).
 //
 // No user resource is held at depth 2 yet (spec/SURFACE.md 5.9, the client's room forms, item
 // 3): the forms are reached through `depthOf`, which reads key.ts's `DEEP`, a list only tests
 // fill.
-import { rule } from './rule.ts'
 import { Refused } from './codec/num.ts'
 import { type AskBody, encodeAskItem } from './codec/ask.ts'
 import { type Change, type Step } from './codec/change.ts'
@@ -26,36 +25,19 @@ import { isLens, isPlainObject } from './lens.ts'
 import { holdsOp, isOp } from './op.ts'
 import { type Key, badStep, stepFault, stepOf, textOf } from './key.ts'
 import { pastCap } from './size.ts'
-import { type Tally } from './write.ts'
+import { type Tally, timeoutAlone } from './write.ts'
 
 /** The hint of a room write too large for a batch (`room-too-large`; 7.3 item 3, the owner's to reword). */
 export const ROOM_SIZE = 'Write a smaller room: a room write must fit one batch.'
 
-/** A room write at issue: its key, `[room]`, and its item encoded once. */
-export interface RoomAtIssue { key: Key, body: AskBody }
+/** A room write at issue: its key, `[room]`, its item encoded once, and its `timeout`. */
+export interface RoomAtIssue { key: Key, body: AskBody, timeout?: number }
+
+/** The options of a write that no room write takes. */
+const NEVER = ['if', 'ttl', 'while']
 
 /** Whether `v` is a plain object and no op (a lens is a function, so never one). */
 const isPlain = (v: unknown): v is Record<string, unknown> => isPlainObject(v) && !isOp(v)
-
-/** The options of a room write, checked: null when they pass, else the refusal. */
-const optsFault = (resource: string, opts: unknown): FeroError | null => {
-  if (opts === undefined) return null
-  if (opts === null || typeof opts !== 'object') return refused('bad-arg', resource, { detail: 'options that are not an object' })
-  for (const k of Object.keys(opts)) {
-    if (k === 'from') {
-      // A room write takes no mark (`srchi-marks.15`, its room half). Off, `from` is let through and left unread.
-      if (rule('srchi-marks.15', () => true, false)) {
-        return refused('bad-arg', resource, { detail: 'a from on a room write', hint: 'Leave from out: a room write takes no mark.' })
-      }
-      continue
-    }
-    if (k === 'if' || k === 'ttl' || k === 'while') {
-      return refused('bad-arg', resource, { detail: `the option ${k} on a room write`, hint: `Leave ${k} out: a room write takes none.` })
-    }
-    return refused('bad-arg', resource, { detail: `the option ${k}`, hint: `Leave ${k} out: it is not built yet.` })
-  }
-  return null
-}
 
 /**
  * A room write at issue, `room.set(rows, opts)` (`type` update) or `room.remove(opts)` (remove)
@@ -64,8 +46,8 @@ const optsFault = (resource: string, opts: unknown): FeroError | null => {
 export const roomAtIssue = (resource: string, steps: readonly unknown[], type: 'update' | 'remove', rows: unknown, opts: unknown, tally: Tally): RoomAtIssue | FeroError => {
   const made = steps.map(stepOf)
   const text = made.map(textOf)
-  const o = optsFault(resource, opts)
-  if (o !== null) return o
+  const timeout = timeoutAlone(resource, opts, 'a room write', NEVER)
+  if (timeout instanceof FeroError) return timeout
   // Defensive: both callers (index.ts's lens host and server/handler/ctx.ts's) come here only for a lens of one
   // step, so no test reaches this line; it keeps a room write's key one step if a caller changes.
   if (made.length !== 1) return refused('bad-path', resource, { key: text, detail: `a room of ${made.length} steps` })
@@ -95,5 +77,5 @@ export const roomAtIssue = (resource: string, steps: readonly unknown[], type: '
   if (pastCap(resource, 2, body.bytes.length)) {
     return refused('room-too-large', resource, { key: text, detail: `a room write of ${body.bytes.length} bytes, past one frame with its head`, hint: ROOM_SIZE })
   }
-  return { key: { rows: made as Step[], path: [], text }, body }
+  return { key: { rows: made as Step[], path: [], text }, body, ...(timeout === undefined ? {} : { timeout }) }
 }

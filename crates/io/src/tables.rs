@@ -30,10 +30,11 @@ use std::thread::{self, Thread};
 
 use kernel::Row;
 
-use crate::hold::{id_of, File, Hold, Takes};
+use crate::hold::{id_of, Hold, Takes};
 use crate::journal::{Feed, Offsets};
 use crate::lease::Error;
 use crate::look::Watch;
+use crate::parts::File;
 use crate::segment::{full, AGAIN};
 use crate::Refused;
 
@@ -67,7 +68,7 @@ pub struct Held {
 pub struct Log {
     /// The rows the take read, until a restore takes them.
     pub rows: Option<Vec<Row>>,
-    /// The files they are in ([`Takes::files`]).
+    /// The files its lines are in, in the order read.
     pub files: Vec<File>,
 }
 

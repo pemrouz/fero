@@ -5,7 +5,7 @@ This page is the design of slice 4, "the read surface" in [slices.json](slices.j
 The page says what is true now. The longer text it was cut from, with how each part came to be, is at `git show cb7cfd4d:spec/SURFACE.md`, under the same section numbers.
 
 - **Built**, each with its picks and tests: section 6's list.
-- **Not built yet**: the rest of the judge (2.1), app rules (2.2), the log over a link (2.4), most read options (2.5), the hold of a method that acts alone (2.17), `f.cluster` and the memory guard (2.8), the test world's part (2.10), the browser (2.11), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
+- **Not built yet**: the rest of the judge (2.1), app rules (2.2), the log over a link (2.4), most read options (2.5), the hold of a method that acts alone (2.17), `f.cluster` and the memory guard (2.8), the test world's part (2.10), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
 
 Section 6 has the order of the rest, 7.2 the builder's open points and 7.3 the owner's.
 
@@ -44,13 +44,13 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 | Credits and pacing | `subscribe.17`, `.19`, `.33`, `.34`, `admission-credits.1` to `.4`, `write-surface.12`, `srchi-marks.13` | `flow` and the link threads; the client | 2.3, 5.19 | `write-surface.12`, and with it the limit of `admission-credits.4` |
 | The log over a link | `log-reader.1` to `.8`, `positions.4` to `.7`, `position-args.2`, `changes.1`, `.2`, `commit-object.3`, `.4` | `flow` and Node; the client | 2.4 | what LOG.md's **Built** names |
 | Reads | `get.3` to `.5`, `raft-readindex.4`, `lens.4` to `.6`, `state-rule.1`, `.2`, `connect.4`, `.6` to `.10`, `link-ends.2`, `.3`, `.5` to `.7`, `share.1` to `.3`, `line.1`, `.2`, `open.3` to `.5`, `selection.6`, `subscribe.35` | the client; the server's TypeScript; Node for `fresh` | 2.5 | what READS.md's **Built** names |
-| Writes at any path | `write-surface.4` to `.9`, `.14`, `.15`, `srchi-marks.15` | the client; the kernel for `.14` and `.15` | 2.6 | all but `.4`'s row half (64 MiB) |
+| Writes at any path | `write-surface.4` to `.9`, `.14`, `.15`, `srchi-marks.15` | the client; the kernel for `.14` and `.15` | 2.6 | yes |
 | Methods in full | `methods.3` to `.5`, `.11`, `.13`, `call-path.1`, `error-shape.2`, `data-views.1` | the server's TypeScript; the client | 2.7 | all but the handler's half of `data-views.1` |
 | A method acts alone | `method-steps.1` to `.9` | the kernel for `.2` to `.5` and `.8`; the server's TypeScript for the rest | 2.17 | all but `.8`, the hold |
 | `f.cluster`, the memory guard | `cluster.1` to `.4`, `memory-guard.1` to `.7` | the client and the server's TypeScript; Node's health | 2.8 | no |
 | Config | `config-cascade.1` to `.3` | the server's TypeScript | 2.9 | yes |
 | The test world | `world.3`, `world.4`, `types.1` | the world; the type gate | 2.10 | no |
-| The browser | `ws-listener.1` to `.3`, `browser.1` | `io`; the client | 2.11 | no |
+| The browser | `ws-listener.1` to `.3`, `browser.1` | `io`; the client | 2.11 | yes |
 | Looking back | `past-reader.1` to `.5`, `derive-rows.1` to `.3` | the client and the deriver | 2.12 | no |
 | `fero.drop` | `resource-drop.1` to `.3` | the kernel and `io`; the client | 2.13 | no |
 | `data` 5's part | `data-lens.1`, `.2`, `data-paths.1`, `data-sink.1` to `.4`, `data-store.6`, `.7`, `.9`, `data-views.1`, `data-fixes.1` to `.3`, `data-contract.1`, `.2` | `data`, on its own branch | 2.15 | all but `data-contract.2` and the handler's half of `data-views.1` |
@@ -142,7 +142,7 @@ The fold version is to be `data`'s build digest (`fold-version.2`, `data-contrac
 
 **Not built yet:**
 - *`methods-only`* (`write-surface.14`, `.15`; 5.10 picks 9 and 10). A resource with methods takes no plain write, bare mark or claim from a client. The server that receives one refuses it, and names the methods (METHODS picks 14 and 19).
-- *The write option* `timeout`, and `once` (slice 6): refused `bad-arg` where they are issued.
+- *The write option* `once` (slice 6): refused `bad-arg` where it is issued.
 - *A merge as a batch's item* (7.2 item 17) and *a resource of depth 2 for users* (7.2 item 19), without which only tests reach rooms.
 
 ### 2.7 Methods in full
@@ -178,15 +178,7 @@ Its own page: [METHODS.md](METHODS.md), the frame of step A9 but for the method 
 
 ### 2.11 The browser
 
-**Not built yet**, but the client's build is already free of `node:` modules and of top-level `await` (wall 6 of `tools/walls.mjs`).
-
-- **The listener** (`ws-listener.1` to `.3`; pick 11) lives in `io`, on the member port.
-  - It tells an HTTP upgrade from a member's `HELLO` by its first bytes, `GET `. It takes one only for fero's own protocol name, within 8 KiB and 2 s *(a guess; 7.2 item 5)*, and closes anything else.
-  - After it, one binary message is one whole frame, and any other message closes the link. It is a client link only: a member's frame closes it.
-  - The upgrade's SHA-1 and base 64 are written in `io`, so no outside crate is added. The parser joins the fuzz targets.
-- **Which pages may open a link.** Without a check, any web page open in the developer's browser could read and write the project through loopback. So an `Origin` header from a page not on the allowed list is refused. The lean: until the door, only pages served from this machine (`localhost`, `127.0.0.1`, `[::1]`, any port), with a key to name others. The key and its words are the owner's (7.3 item 10).
-- **The client** (`browser.1`). The same code dials one address from `hosts` with the platform's `WebSocket`. Only `client/src/world.ts` may name it (wall 7 of `tools/walls.mjs`, which holds this already). The size of the browser's build is to be a recorded pin (7.3 item 7).
-- **The demo.** A page on the local machine, live on one row. The example serves the page with a small file server of its own, so `io` speaks no HTTP but the upgrade.
+Its own page: [BROWSER.md](BROWSER.md), pick 11 and rules `ws-listener.1` to `.3` and `browser.1` among it. A page dials the port a TCP client dials, over a WebSocket, and has the same calls; its client is `client/src/web.ts`. For now a page is one served from this computer.
 
 ### 2.12 Looking back
 
@@ -411,7 +403,7 @@ Words used here, in 5.9 and in 5.10, beside those of "Before you read":
 7. **A step is judged as a batch is** (SHAPES 10.2; [STEPS.md](STEPS.md)): its question holds all its writes, all or none.
 8. **Each write of a step** is numbered and judged in the slot leader's own stream (`stream-numbers.12`), in order. None is answered by itself: the question's answer names the one refused.
 9. **`f.batch` where it is issued** (API.md 3.6; `client/src/batch.ts`). Each item is `{ key, value }` or `{ key, remove: true }`, with `if`, and `ttl` and `while` on a row's value (5.13 pick 12, 5.17). It answers `Ack[]` in the items' order, each with its item's key. An empty list answers `[]`; a list of one goes as that one write and answers one `Ack` in a list. A refusal sends nothing:
-   - `bad-arg`: a list that is not an array; an item that is not a plain object, has another key, or has both or neither of `value` and `remove`; a function as a value; a merge (5.9, merges, item 1); a `ttl` or `while` on a remove; `from` in the options, since a batch takes no mark. Not built yet, so `bad-arg` too: `once` (slice 6) and `timeout`.
+   - `bad-arg`: a list that is not an array; an item that is not a plain object, has another key, or has both or neither of `value` and `remove`; a function as a value; a merge (5.9, merges, item 1); a `ttl` or `while` on a remove; `from` in the options, since a batch takes no mark. Not built yet, so `bad-arg` too: `once` (slice 6). Its `timeout` is 5.10 pick 12's.
    - `bad-path`: an item's key that is not an array. Any other fault of a key is refused as a write's is.
    - `cross-partition`: items in two partitions (`write-surface.6`).
    - An op is taken as an item's whole value. `batch` on a lens is `no-such-method`, and its hint names `f.batch`.
@@ -481,7 +473,7 @@ The judge reads the row once for the whole merge (5.12), and a copy applies its 
 **The client's room forms** (`write-surface.5`, its room half; `client/src/room.ts`).
 1. **`room.set(rows, opts)` and `room.remove(opts)`** on a room's lens, each one ask, checked and encoded once where it is issued (`write-surface.2`), and answered one `Ack`. A refusal sends nothing:
    - `rows` is a plain object; a lens, an array, an op, null or anything else is `bad-arg`. A key that is `''` or an inherited name is `invalid-key`. A row that would not arrive unchanged, `undefined` among them, is `unencodable`. An op as a row or inside one is `bad-arg`.
-   - `if`, `ttl`, `while` and `from` are `bad-arg`, since a room write takes none. `once` and `timeout` are `bad-arg`, not built yet.
+   - `if`, `ttl`, `while` and `from` are `bad-arg`, since a room write takes none. `once` is `bad-arg`, not built yet; `timeout` is 5.10 pick 12's.
 2. **Every other way to write a whole room is `bad-path`** where it is issued, on a client and in a handler: an assignment (it throws), `delete`, `f.set([room], v)`, `f.remove([room])`, and a batch's item at a room's key. The check is one site, `keyAtIssue`, where every key is checked. Its hint: "Write a room with room.set(rows) or room.remove(): a room is replaced or emptied whole." (7.3 item 21). A write of a row in the room, or of a field, goes as any write.
 3. **No user resource is held at depth 2 yet**, so no app reaches a room. `depthOf` gives 1 for every user resource. It also reads `DEEP`, a list of names that only tests fill and the package does not export. A client will learn a resource's depth from slice 2's settings record, and no step of section 6 builds that (7.2 item 19, 7.3 item 22). `data`'s two levels (`data-store.6`) are at the pin.
 4. **A handler's room write** is checked as a client's and goes where the run's other writes to that room go, in the order made.
@@ -506,7 +498,7 @@ What a client checks before it sends a write, beside the key and the value: its 
 1. **`too-large` where it is issued** (`write-surface.4`, its record half; `client/src/size.ts`). The client refuses what the kernel could never fit in an empty batch. That is a write whose change's bytes and a record's most (52), with 8 more for an op and 11 for a ttl, pass an empty batch's room: 2^20 bytes less 55, the batch's head and checksum. A batch sums its items (5.8 pick 6), and a merge counts its records (5.9, merges, item 3).
    - The change is measured only when the item's bytes are near the bound, so a small write pays nothing.
    - A handler's write is checked by the same code. The frame's cap, 4 MiB, is checked after it, for an ask whose resource name is long.
-   - *Not built yet:* the row half, 64 MiB. A client cannot know how large a field write makes a row it may not hold, so the judge makes the check (5.16 pick 5).
+   - The row half, 64 MiB, is the judge's (5.16 pick 5): a client cannot know how large a field write makes a row it may not hold.
 2. **The root** (`write-surface.5`, its root half). A write at the root, in any form (`f.set([], v)`, `f.remove([])`, `f.data.set(v)`, `f.data.remove()`, a `set(fn)`, a batch's item of key `[]`), is `bad-path`, nothing sent. The hint names the ways: each row or room on its own, or `fero.drop(name)` for the whole resource, which it says is not built yet (2.13).
 3. **`set(fn)` on a row** (`write-surface.7`; `client/src/setfn.ts`): `lens.set(fn)` or `f.set(path, fn)`.
    - Each try reads the row and its version as `get({ version: true })` does and calls `fn` with the frozen row, or `undefined` when there is none. It writes what `fn` gives as a `set` would, an op included, with `if: { version }` of what it read, or `if: { absent: true }` when it read no row.
@@ -516,7 +508,7 @@ What a client checks before it sends a write, beside the key and the value: its 
    - A read after a `conflict` is made in a later microtask, once the whole frame is folded, never inside the fold.
 4. **`set(fn)` on a field** (`write-surface.8`) guards by the field, not by the row's version, so a write to a sibling field does not make it try again. It sends `if: { equals: now }` of the value it read (5.11), or `if: { absent: true }` on the field when it read `undefined`. On a missing row the leader then refuses it `absent-row`, as any field write.
 5. **The wait before a retry** (`write-surface.9`). Where a selection here holds the row, the next read waits until its fold has passed the version the `conflict` named, and then reads the store. Elsewhere it is a one-time read, whose floor is already at or past that version, since a refusal's `current` counts as seen (`positions.2`). A close of its handle ends a waiting `set(fn)` `closed`.
-6. **`set(fn)`'s options.** It takes no mark, so `from` is `bad-arg` (`srchi-marks.15`), and it makes its own guard, so `if` is `bad-arg`. On a field, `ttl` and `while` are `field-ttl`. On a row they are `bad-arg` (5.13 pick 12, 5.17 pick 1); `once` and `timeout` are too, not built yet.
+6. **`set(fn)`'s options.** It takes no mark, so `from` is `bad-arg` (`srchi-marks.15`), and it makes its own guard, so `if` is `bad-arg`. On a field, `ttl` and `while` are `field-ttl`. On a row they are `bad-arg` (5.13 pick 12, 5.17 pick 1), and so is `once`, not built yet. Its `timeout` is pick 12's.
 7. **The forms.** An assignment of a function is a `set(fn)` with no answer: a refusal where it is issued throws, and what ends it later is one line at the next tick (`error-shape.2`, [METHODS](METHODS.md) pick 5), since no one holds its handle. A batch's item whose value is a function is `bad-arg`. *Not built yet:* `set(fn)` in a handler, whose reads come with methods in full (2.7), and on a server's own line. Both are `bad-arg`.
 8. **The queue's limit** (`write-surface.12`; `client/src/queue.ts`). A client holds at most 512 app writes not yet answered, and at most 64 MiB (2^26) of their encoded bytes. Past either, a write is refused `backpressure` where it is issued, nothing sent and no number taken: a verb's handle rejects, an assignment throws. Its `retryAfter` is 50 ms, the client's own wait after a not-now refusal.
    - It counts a set, a remove, a touch, an assignment, an op, a batch or a room write as one each, and each write of a `set(fn)`. Any end frees its place, a refusal or a timeout too.
@@ -526,7 +518,15 @@ What a client checks before it sends a write, beside the key and the value: its 
 10. **What such a refusal leaves.** No record is written, so the number is a hole on the client (`client-sessions.7`), and nothing is forwarded, so a follower refuses it as the leader would.
 11. **The order of the checks at issue**: `closed`, then the options, guard, op and key, then `unencodable` and `too-large`, and `backpressure` last, since it counts the encoded bytes.
 
-The hints of picks 1 to 9 and the 50 ms are the owner's to reword (7.3 item 19).
+12. **A write's `timeout`** (`error-shape.3`, its write half): `{ timeout: '2s' }`, a Duration from 1 ms to 24 h as a call's is, on a set, a remove, a touch, a batch, a room write and `set(fn)`. It says how long the caller waits for the answer, from where the write is issued.
+   - With none, a write has 10 s to leave the client, and once a copy has left it waits for its answer, however long.
+   - Past it with no copy left, the write ends `timeout`, outcome `refused`, and is never sent: the 10 s with the caller's number, shorter or longer.
+   - Past it once a copy has left, its handle ends `timeout`, outcome `unknown`, its cause the last answer's code. **The write itself goes on**: the writes behind it in its stream need to know how it ended, so the client asks until it has an answer, and it may still commit. It keeps its place in the queue till then. The hint says so, since after a call's `timeout` nothing is asked again.
+   - `set(fn)`'s is one time for all its tries, its reads among them. Past it in a read, or while it waits to read, it ends `timeout`, outcome `refused`: no try of it is out.
+   - In a handler it is `bad-arg`: the call that runs the handler has its own.
+   - An assignment has no options, so no `timeout`.
+
+The hints of picks 1 to 12 and the 50 ms are the owner's to reword (7.3 item 19).
 
 **The tests.**
 - `client/test/size.test.ts` and `server/test/run.test.ts`: W1 the bound of pick 1, one byte either side.
@@ -653,7 +653,7 @@ The bytes are in [SHAPES.md](SHAPES.md) 5.2, 7.5 and 10.2; the judge's and the s
 12. **What an app writes.** `set(v, { ttl })` on a row's lens and in the array form, a batch's row item's `ttl`, and a handler's `set` and batch item (`server/handler/run.ts`). `touch({ ttl, if })` on a row's lens, or `f.touch([key], opts)`. `if: { expired: true }` on any write that takes an `if`.
     - A ttl is a `Duration`: a number of milliseconds, or a text of a number and `ms`, `s`, `m`, `h` or `d`, in small letters. It is rounded up to a whole millisecond, and must then be 1 to 2^53 − 1; else `bad-arg`, and nothing is sent.
     - The number in the text is any that `Number()` reads, since the type `${number}` lets each through: `'1e3s'`, `'.5s'`, `'+1s'`, `'0x10s'`. A decimal is read exactly from its digits, so `'2.007s'` is 2,007 ms, where a float's product gives 2,008.
-    - A ttl on a remove and on `set(fn)` is `bad-arg`. A touch on a field is `bad-path`; with a `lease` or with a deriver's `from` it is `bad-arg`. A handler's `while` is `bad-arg` (5.17 pick 1); `once` and `timeout` stay `bad-arg`: not built yet.
+    - A ttl on a remove and on `set(fn)` is `bad-arg`. A touch on a field is `bad-path`; with a `lease` or with a deriver's `from` it is `bad-arg`. A handler's `while` is `bad-arg` (5.17 pick 1); `once` stays `bad-arg`: not built yet.
 
 **A quiet group.** Rows go at a seal, and at a step's end Node seals only the groups the step touched, so that quiet groups cost a write nothing (SHELL 2.15). So a group that takes no write needs a wake. Each Node keeps one heap of them, pairs of an end and a resource (`Node::wakes`).
 - A group owes Node its earliest end when an end goes below every other in its heap, when its heap is built, and when its last wake passed (`Expiry::owes`). Its next seal pushes that end (`Node::wake_push`).
@@ -796,7 +796,7 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 
 **Built**: every pick, `load --credit` and the test world's part. **Outstanding** means sent and not yet answered.
 
-**What each rule needs.** Picks 1 to 6 hold `subscribe.33`, `.17`, `.19` and `.34`'s state half; 7 and 8 `admission-credits.1`, 10 `.2`, 11 `.3`, 9 `.4`, 12 `srchi-marks.13` at issue. Waiting on A6: `.34`'s log half and `srchi-marks.13`'s reader, each a second site of its marker. On A8: the `timeout` option.
+**What each rule needs.** Picks 1 to 6 hold `subscribe.33`, `.17`, `.19` and `.34`'s state half; 7 and 8 `admission-credits.1`, 10 `.2`, 11 `.3`, 9 `.4`, 12 `srchi-marks.13` at issue. Waiting on A6: `.34`'s log half and `srchi-marks.13`'s reader, each a second site of its marker.
 
 **The picks.**
 
@@ -867,7 +867,7 @@ Each step has a short code, which comments, tests and other pages use.
 - A1: config (5.7).
 - A2, all but the row below: the log-end read, field guards and ops (5.6), batches (5.8), merges (5.9), `equals` (5.11), and their speed (5.12, 5.14).
 - A3, all but the row below: rooms (5.9); ttl, `touch` and expiry (5.13); locks and fences (5.16); rows tied to a session (5.17); streams (5.18).
-- A8, all but the row below: `too-large`, the root, `set(fn)`, the write queue's limit, and `methods-only` (5.10).
+- A8: `too-large`, the root, `set(fn)`, the write queue's limit, `methods-only`, and a write's `timeout` (5.10).
 - One notice a row a take (5.15).
 - A5, but for P4's plain case, which missed: credits and pacing (5.19).
 - A6, all but the row below: the log over a link, positions, `changes()`, the commit object (5.20).
@@ -885,20 +885,19 @@ Each step has a short code, which comments, tests and other pages use.
 | A3 | the world drawing ttl, `touch`, ties and streams, in A2's `judge` configuration (7.2 items 14 and 38) | `judge` whole, with `ttl` and `room` | `judge` as A2 leaves it |
 | A4 | app rules and the hold (2.2) | `rules`; the hold's planted mistakes | AM; slice 2's fold version entry and watchdog wait |
 | A5 | P4's plain case against v5 747ac3b4's build (5.19's lines) | P4 by `turns.sh` | nothing |
-| A6 | a log reader's rate (LOG.md, *The lines*): `load` has no `--log` yet | the line read, three runs in one sitting | nothing |
+| A6 | a log reader's rate, 1.6 % under its line (LOG.md, *The lines*) | a cut in `flow`'s seal, the line read again | nothing |
 | A7 | `open.5` | its tests | slice 2's settings record |
-| A8 | a row past 64 MiB refused where it is issued (`write-surface.4`'s row half, 5.10); a write's `timeout` option (2.6) | the client's table | nothing |
 | A9 | a step's hold (2.17, `method-steps.8`) | `methods` for TEST-09; `steps` and `alone` | A4's hold |
 | A10 | `f.cluster` and the memory guard (2.8) | OPS-08's test; the guard's table | A7; slice 2's write gate for `memory-guard.4` |
 | A11 | the test world (2.10): the shuffle, the binding, the clock stand-ins, `types.1` | TEST-04; the clock's count named; the file of wrong lines | A9 |
-| A12 | the WebSocket listener and the browser (2.11) | the listener's table; the fuzz target; the demo; fan-out over WebSocket | A5 |
+| A12 | the browser (2.11): fan-out over WebSocket read on the laptop | [BROWSER.md](BROWSER.md) 5, B1 and B2 | nothing |
 | A13 | `past` and derive rows (2.12) | `past`'s law in `log-exact`; the deriver's restart | A6, AD; slice 2's snapshots |
 | A14 | `fero.drop` (2.13) | `drop`; SC-13's drop clause | slice 2's home log and store |
 | A15 | the debugger's recordings half (2.14) | `debug/check.mjs`; OPS-04's pin; the early tool's tests kept in `debug/` | A9 |
 | A16 | the ladder and the tour (2.16) | the ladder's script ends `ok`; a browser tab live on a row | A1 to A15 |
 | A17 | the slice's end: each rule's switch turns a named test red, for at least 85 % of them (section 4); the map, the simplify review | the pins on the laptop, and every earlier pin again | all |
 
-AM, the model of the hold, is next, since A4 waits on it. A2 and A5 need nothing of each other. A12 can run beside any of these, and A15 beside A10 to A14 once A9 is done.
+AM, the model of the hold, is next, since A4 waits on it. A2 and A5 need nothing of each other. A15 can run beside A10 to A14 once A9 is done.
 
 ## 7. Risks, open points and owner points
 
@@ -915,7 +914,7 @@ AM, the model of the hold, is next, since A4 waits on it. A2 and A5 need nothing
 The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is the plan a step writes, with its tests, before its code.
 
 - **3. The hold's clock** (`app-judging.4`): a time tied to the watchdog's wait (slice 2). Closes at A4's frame.
-- **5. The bounds of the WebSocket upgrade** (2.11): 8 KiB and 2 s. Closes at A12's frame.
+- **5. The bounds of the WebSocket upgrade** ([BROWSER.md](BROWSER.md) 2): closed: 8 KiB, and the time a link's `HELLO` has, 1 s.
 - **6. The one-box store's delete-if-equal** (2.13). Closes at A14's frame, with the store's table under the power-cut sweep.
 - **7. A replayed kernel that judges one ask without applying it** (2.14), so the debugger can say what a new write would have been answered. It is built as a test-only input under `sim`, or left to the hosted stage's forks. Closes at A15's frame.
 - **8. How a client hears `f.cluster`'s numbers** (2.8). Closes at A10's frame.
@@ -953,7 +952,7 @@ Each is asked before the step it names, A16 if it names none. Where something is
 - **4. What a test world does with a handler that reads the clock** (2.10). The lean: stand-ins for the whole process that count and name such reads, which also give a user's own test code the world's clock. The other ways: refuse the read, or no stand-ins and the debugger's repeat check alone. Before A11.
 - **5. The words of the clock's line and of "not repeatable"** in the debugger (2.10, 2.14). Before A15.
 - **7. The browser client's size**, once measured. It has no bar yet. Before A17.
-- **10. Which web pages may open a WebSocket link** (2.11): only pages served from this machine until the door, and the key that names others. Before A12.
+- **10. Which web pages may open a WebSocket link** ([BROWSER.md](BROWSER.md) 3): only pages served from this computer. The key that names others comes with the door.
 - **11. An op on a value that is not a number** (5.6 pick 6). Built: `conflict` with the row's version, since an op asks that what is there be a number. The other ways are `bad-shape` or a new code.
 - **12. A repeat of an op carries no result** (5.6 pick 8). After a retry that met a repeat `a.value` is missing, where API.md's P-11 promises the count. The ways: a kept answer grows from 32 bytes to 40 to hold it (PK1 read again); the leader reads the record back from the log; or the promise is read as "on the first answer".
 - **13. How a `fero.opt.ts` file is read** (5.7 pick 4). Built: as data, never run, which is the lean, since a file in a home folder that runs code in every fero process is a door nothing else opens. The other ways: run it as a module, or a file of another name (`fero.opt.json`). Also open: whether `fero.opt.js` is read, and whether a text such as `'true'` for a key that is not a text is read as a flag's, or refused, as built. Every file read today reads the same under each other answer.

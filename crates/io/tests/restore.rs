@@ -21,7 +21,8 @@ use std::time::{Duration, Instant};
 
 use ::io::disk::RealDisk;
 use ::io::journal::{Buffer, Dials as JDials, Journal, Start};
-use ::io::reader::{BackRead, JournalReader, LogAsk, Piece};
+use ::io::parts::BackRead;
+use ::io::reader::{JournalReader, LogAsk, Piece};
 use ::io::tables::Tables;
 use ::io::tape::Trace;
 use ::io::Refused;
@@ -500,16 +501,32 @@ fn a_restore_gives_its_table_s_rows_to_its_mark() {
 /// take does (spec/SHELL.md 2.5): this life's own lines were never read
 /// before, and a row head's checksum does not cover its batch. A byte of
 /// an own row's batch flipped on disk, after its mark: the table whose
-/// restore reaches it is broken (spec/DISK.md 2.3): the restore gives
+/// restore, or read-back, reaches it is broken (spec/DISK.md 2.3): it gives
 /// nothing, and every thread is told that the table is lost.
 #[test]
-fn a_restore_checks_each_batch() {
+fn a_read_checks_each_batch() {
+    let whole = |r: &JournalReader, last, mark| {
+        let read = restore(r, &Restore { resource: GA.resource, last, group: None }, mark).unwrap();
+        (!read.is_empty()).then_some(())
+    };
+    let part = |r: &JournalReader, _, mark| {
+        back(r, &Back { group: GA, voter: 1, first: 1, last: 1 }, mark).unwrap().map(|_| ())
+    };
+    checks_each_batch(&whole);
+    checks_each_batch(&part);
+}
+
+/// `read` of a table's rows up to a chain number, under a mark, over a row
+/// whose batch fails its checksum.
+fn checks_each_batch(read: &dyn Fn(&JournalReader, u64, u64) -> Option<()>) {
     let mut m = Machine::new();
     let (o, j, reader, tables) = this(&mut m, TINY);
     opened(&reader, &[GA, GB, GC]);
     let (rows, mark) = three_resources(&j, &mut Rows::from(o.next), 2);
-    let r = Restore { resource: GA.resource, last: rows[1].chain, group: None };
-    assert!(restore(&reader, &r, mark).is_ok(), "the restore before the flip");
+    assert!(
+        restore(&reader, &Restore { resource: GA.resource, last: 0, group: None }, mark).is_ok(),
+        "before the flip"
+    );
     let seg = o.folder().join(format!("{:016x}-{}", o.word(), rows[0].chain));
     let mut bytes = std::fs::read(&seg).unwrap();
     // The segment's head, the row's head, its entry's 17 bytes, then the
@@ -517,8 +534,7 @@ fn a_restore_checks_each_batch() {
     let at = usize::try_from(::io::segment::HEAD).unwrap() + 40 + 17 + 10;
     bytes[at] ^= 0x5a;
     std::fs::write(&seg, bytes).unwrap();
-    let gone = restore(&reader, &r, mark).unwrap();
-    assert!(gone.is_empty(), "a restore over a batch that fails its checksum gives {gone:?}");
+    assert_eq!(read(&reader, rows[1].chain, mark), None, "a read over a batch that fails its checksum");
     assert_eq!(reader.tells(), [("a".to_string(), String::new())]);
     let why = tables.why("a").unwrap_or_default();
     assert!(why.starts_with("broken\ngroup-tainted\n"), "{why}");
@@ -527,10 +543,10 @@ fn a_restore_checks_each_batch() {
 
 /// Read-backs (spec/SHELL.md 2.2): a group's entries from a first index to
 /// a last, each index's last row, cuts applied, across the life before and
-/// this one, the top part given, each entry's row by its place among those
-/// the take read, or past them by its chain number; a range the table does
-/// not hold reads as none; and a later read-back opens fewer files, since
-/// each file read whole keeps what it holds of the group.
+/// this one, the top part given, each entry's row by how far it stands into
+/// the lines the take read, or past them by its chain number; a range the
+/// table does not hold reads as none; and a later read-back opens fewer
+/// files, since each file looked over keeps what it holds of the group.
 #[test]
 fn a_read_back_gives_the_top_of_its_range_as_the_table_holds_it() {
     let mut m = Machine::new();
@@ -560,12 +576,13 @@ fn a_read_back_gives_the_top_of_its_range_as_the_table_holds_it() {
     rows.extend(again.iter().cloned());
     send(&j, rows, true).unwrap();
     let mark = *mark(&j, again[1].chain).unwrap().last().unwrap();
-    // GA's rows in the order read, each entry with its number.
-    let ga = of(&before, GA);
-    let read = u64::try_from(ga.len()).unwrap();
+    // GA's rows in the order read, each entry with its number: the life
+    // before began its lines at 1, and this one's stand past the last.
+    let ga = of(&before, GA).into_iter().map(|row| (row.chain, row));
+    let read = before.last().unwrap().chain;
     let mine = of(&own, GA).into_iter().chain([&cut]).chain(&again).map(|row| (read + row.chain, row));
     let mut held: Vec<(u64, u64, Vec<u8>, u64)> = Vec::new();
-    for (at, row) in (1..).zip(ga).chain(mine) {
+    for (at, row) in ga.chain(mine) {
         match &row.body {
             RowBody::Entry { index, term, batch } => held.push((*index, *term, batch.clone(), at)),
             RowBody::Cut { from } => held.retain(|e| e.0 < *from),
