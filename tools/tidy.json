@@ -5,12 +5,12 @@
   },
   "files": {"crates/**": 1500, "tools/**": 1000, "**": 1200},
   "trees": {
-    "crates/kernel/src/**": 25430, "crates/wire/src/**": 11028, "crates/flow/src/**": 3192, "crates/directory/src/**": 1500,
-    "crates/raft/src/**": 6000, "crates/io/src/**": 15252, "crates/node/src/**": 600, "crates/wasm/src/**": 1000,
-    "crates/sim/src/**": 21790, "crates/sim-run/src/**": 400,
-    "client/src/**": 9008, "server/*.ts": 2920, "server/handler/*.ts": 780, "server/derive/*.ts": 1500, "cli/*.ts": 1200, "world/**": 15000, "tools/**": 3000
+    "crates/kernel/src/**": 25432, "crates/wire/src/**": 11039, "crates/flow/src/**": 3192, "crates/directory/src/**": 1500,
+    "crates/raft/src/**": 6000, "crates/io/src/**": 15402, "crates/node/src/**": 600, "crates/wasm/src/**": 1000,
+    "crates/sim/src/**": 21919, "crates/sim-run/src/**": 400,
+    "client/src/**": 9004, "server/*.ts": 2971, "server/handler/*.ts": 780, "server/derive/*.ts": 1500, "cli/*.ts": 1200, "world/**": 15032, "tools/**": 3000
   },
-  "story": 7,
+  "story": 6,
   "ships": [
     "client/src/**", "server/*.ts", "server/handler/*.ts", "server/derive/*.ts", "cli/*.ts", "crates/wire/src/**", "crates/kernel/src/**", "crates/flow/src/**",
     "crates/directory/src/**", "crates/io/src/**", "crates/node/src/**"
@@ -21,16 +21,16 @@
     "crates/io/tests/common/grows.rs": 1750,
     "crates/kernel/src/node.rs": 1800,
     "crates/kernel/tests/judge.rs": 2250,
-    "crates/kernel/tests/raft_door.rs": 2500,
-    "crates/kernel/tests/threads.rs": 2950,
+    "crates/kernel/tests/raft_door.rs": 2450,
+    "crates/kernel/tests/threads.rs": 2850,
     "crates/raft/src/raft.rs": 2650,
-    "crates/sim/src/full.rs": 3300,
+    "crates/sim/src/full.rs": 3200,
     "crates/sim/src/beside/shapes.rs": 1550,
     "crates/wire/tests/edit.rs": 1700,
     "perf/laptop/results/2026-12-20/sheet.md": 90,
     "spec/HEAL.md": 340,
     "spec/SHAPES.md": 190,
     "spec/SHELL.md": 140,
-    "spec/SURFACE.md": 165
+    "spec/SURFACE.md": 160
   }
 }
