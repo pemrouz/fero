@@ -129,7 +129,7 @@ pub enum Step<'a> {
 }
 
 /// The most digits a `u64` takes in decimal.
-const DIGITS: u32 = 20;
+pub(crate) const DIGITS: u32 = 20;
 
 /// The one name with a meaning of its own on a text, an array and bytes.
 const LENGTH: &[u8] = b"length";
@@ -358,7 +358,7 @@ impl Step<'_> {
 }
 
 /// `n` in decimal, as JavaScript writes a whole number.
-fn decimal(n: u64, buf: &mut [u8; ix(DIGITS)]) -> &[u8] {
+pub(crate) fn decimal(n: u64, buf: &mut [u8; ix(DIGITS)]) -> &[u8] {
     let mut at = buf.len();
     let mut n = n;
     loop {

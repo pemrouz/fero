@@ -13,7 +13,7 @@
 
 use wire::ask::{put_ask_op_write, put_ask_write, put_guard, put_item, Guard, Item, MORE_OP, MORE_ROOM};
 use wire::change::{Step, Type};
-use wire::op::{add, int_of, less, max, min, number_of, of_i32, put_number, put_op, Op};
+use wire::op::{add, int_of, less, max, min, number_of, of_i32, of_whole, put_number, put_op, whole_of, Op};
 use wire::value::{put_value, Value, NAN};
 use wire::{Keys, Reader, Refused};
 
@@ -187,6 +187,26 @@ fn a_number_is_written_in_its_one_legal_form() {
     assert_eq!(number_of(&[7, 1, b'1']), None, "a text is no number");
 }
 
+/// The whole numbers a time can be, 0 to 2^53 - 1, as a double's bits and
+/// back, against the machine's; and none of the edges that is not one.
+#[test]
+fn a_whole_number_is_a_doubles_bits_and_back() {
+    const TOP: u64 = 1 << 53;
+    let mut draw = Draw(0x517c_c1b7_2722_0a95);
+    let drawn = (0..100_000).map(|_| draw.next() >> (11 + draw.next() % 53));
+    #[allow(clippy::cast_precision_loss)]
+    for n in [0, 1, 2, 3, 1 << 31, (1 << 31) - 1, 1 << 52, TOP - 2, TOP - 1].into_iter().chain(drawn) {
+        assert_eq!(of_whole(n), (n as f64).to_bits(), "{n}");
+        assert_eq!(whole_of(of_whole(n)), Some(n), "{n}");
+    }
+    let whole = |x: f64| x.fract() == 0.0 && !x.is_sign_negative() && x < 9_007_199_254_740_992.0;
+    for x in edges() {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let want = whole(x).then_some(x as u64);
+        assert_eq!(whole_of(x.to_bits()), want, "{x:e}");
+    }
+}
+
 fn enc(v: &Value) -> Vec<u8> {
     let mut out = Vec::new();
     put_value(&mut out, v);
@@ -204,6 +224,8 @@ fn ops() -> Vec<(Op<'static>, Vec<u8>)> {
         (Op::Max, vec![2]),
         (Op::Min, vec![3]),
         (Op::Merge, vec![5]),
+        (Op::Now, vec![7]),
+        (Op::Push, vec![8]),
         (Op::Bounded { min: Some(zero), max: None }, [&[4, 1][..], zero].concat()),
         (Op::Bounded { min: None, max: Some(ten) }, [&[4, 2][..], ten].concat()),
         (Op::Bounded { min: Some(zero), max: Some(ten) }, [&[4, 3][..], zero, ten].concat()),
@@ -275,9 +297,9 @@ fn the_reads_refuse_an_op_out_of_its_one_form() {
     let mut w = good(Op::Add);
     w[1] = MORE_ROOM;
     assert_eq!(read(&w), Err(Refused::BadRoom));
-    // An op kind of 0 or 7 and up (5, merge, reads since the merges'
-    // step), and 6, a touch, on a value that is not `undefined`.
-    for kind in [0u8, 6, 7, 255] {
+    // An op kind of 0 or 9 and up, and 6, a touch, on a value that is not
+    // `undefined`.
+    for kind in [0u8, 6, 9, 255] {
         let mut w = good(Op::Add);
         *w.last_mut().unwrap() = kind;
         assert_eq!(read(&w), Err(Refused::BadOp), "op kind {kind}");

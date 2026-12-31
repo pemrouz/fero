@@ -10,8 +10,8 @@ use wire::change::Change;
 use wire::code::{ABSENT_PATH, ABSENT_ROW, BAD_SHAPE, CONFLICT, SPARSE_HOLE, TOO_LARGE};
 use wire::edit::{leaf_at, remove_at, set_at, set_each, shape_at, Edit, FieldPath, Leaf, Shape};
 use wire::flow::ROW_CAP;
-use wire::num::{ix, len64, Reader};
-use wire::op::{add, less, max, min, number_of, of_i32, Op};
+use wire::num::{ix, len64, varint_len, Reader};
+use wire::op::{add, less, max, min, number_of, of_i32, of_whole, whole_of, Op};
 use wire::record::key_bytes;
 use wire::value::{equals_in, part, Part, BYTES, DEPTH_MAX, UNDEFINED};
 use wire::{Keys, Refused};
@@ -23,9 +23,10 @@ use crate::effect::Effects;
 use crate::end::At;
 use crate::group::Group;
 use crate::input::Held;
+use crate::judge::LEFT_OUT;
 use crate::overlay::Overlay;
 use crate::place::INLINE;
-use crate::reckon::{keys_of, TTL_MORE};
+use crate::reckon::{items_of, keys_of, TTL_MORE};
 use crate::run_stream::RETRY;
 use crate::shape::Walk;
 use crate::tail::{Spot, Tail};
@@ -40,8 +41,10 @@ pub(crate) enum Found {
     Number(u64),
     /// An object, which a merge works on (spec/SURFACE.md 5.9).
     Object,
-    /// Anything else: a text, an array, bytes, null or a boolean, or a
-    /// part of a text or of bytes.
+    /// An array of so many items, which a push works on (5.6 pick 15).
+    Array(u64),
+    /// Anything else: a text, bytes, null or a boolean, or a part of a
+    /// text or of bytes.
     Other,
 }
 
@@ -68,6 +71,9 @@ pub(crate) enum Sets {
     Value,
     /// A merge's operand: a field set on its row for each key (5.9).
     Merge,
+    /// A push's operand: its items past the last of an array of so many
+    /// (5.6 pick 15).
+    Push(u64),
 }
 
 /// One read of a key's value at the log end, for every rule that needs
@@ -285,6 +291,13 @@ impl Group {
                 }
                 return self.merged_after(c, operand, at, held) > ROW_CAP;
             }
+            Sets::Push(len) => {
+                // Read in full, so its length is exact: the items as the
+                // operand holds them, and the array's count grown.
+                let (Some(operand), Some(n)) = (ch.value(), items_of(ch.value())) else { return false };
+                let count = |n: u64| u64::from(varint_len(n));
+                return row + len64(operand) - 1 - count(n) + count(len + n) - count(len) > ROW_CAP;
+            }
             Sets::Result => {}
         }
         let made = len64(&self.warm.made);
@@ -385,7 +398,7 @@ impl Group {
             && Reader::new(&warm.made).value_tags(&mut apply.keys).map_or(true, |(_, tags)| tags & (1 << BYTES) != 0);
         let fit = self.fit(most);
         // A step waits for the seal whole, whatever it waits for.
-        fx.full = (fit == Fit::Full || (self.whole.step && fit != Fit::Fits)).then_some(0);
+        fx.full = (fit == Fit::Full || (self.whole.within && fit != Fit::Fits)).then_some(0);
         (fit == Fit::Fits).then_some(holds).ok_or(RETRY)
     }
 
@@ -472,6 +485,7 @@ fn found(leaf: Result<Leaf<'_>, Refused>) -> Found {
             Ok(Part::Int(n)) => Found::Number(of_i32(n)),
             Ok(Part::Float(bits)) => Found::Number(bits),
             Ok(Part::Object(_)) => Found::Object,
+            Ok(Part::Array(items)) => Found::Array(items.left()),
             _ => Found::Other,
         },
         // A text's `length` or unit, bytes' `length` or byte: a part of a
@@ -482,9 +496,14 @@ fn found(leaf: Result<Leaf<'_>, Refused>) -> Found {
 
 /// The number the op `op` makes with `operand`, the change's value, on
 /// `found`, what its path holds at the log end, as JavaScript's numbers
-/// do (`wire::op`); or the code it is refused by (spec/SURFACE.md 5.6, A2's
-/// picks 3 to 6).
-pub(crate) fn work(op: Op<'_>, operand: u64, found: Found) -> Result<u64, u8> {
+/// do (`wire::op`), `time` the batch's writer time; or the code it is
+/// refused or left out by (spec/SURFACE.md 5.6, picks 3 to 6 and 14).
+pub(crate) fn work(op: Op<'_>, operand: u64, found: Found, time: Option<u64>) -> Result<u64, u8> {
+    if op == Op::Now {
+        // Before the term's first seal there is no time (5.13 pick 1).
+        let at = time.ok_or(RETRY)?.checked_add(whole_of(operand).ok_or(LEFT_OUT)?);
+        return at.filter(|&at| at < 1 << 53).map(of_whole).ok_or(LEFT_OUT);
+    }
     let now = match found {
         Found::Number(n) => Some(n),
         // `judged-writes.3`: what is missing starts from its identity: add
@@ -498,16 +517,16 @@ pub(crate) fn work(op: Op<'_>, operand: u64, found: Found) -> Result<u64, u8> {
         }
         // What is not a number: `conflict`, the lean of the kernel page's
         // SURFACE 7.3 item 11 until the owner answers.
-        Found::Other | Found::Object => return Err(CONFLICT),
+        Found::Other | Found::Object | Found::Array(_) => return Err(CONFLICT),
     };
     let made = match (op, now) {
         (Op::Add | Op::Bounded { .. }, n) => add(n.unwrap_or(0), operand),
         (Op::Max, Some(n)) => max(n, operand),
         (Op::Min, Some(n)) => min(n, operand),
         (Op::Max | Op::Min, None) => operand,
-        // A merge is expanded by the judge, and a touch logs the row as it
-        // stands: neither is worked here.
-        (Op::Merge | Op::Touch, _) => return Err(CONFLICT),
+        // A merge and a push are expanded by the judge, a touch logs the
+        // row as it stands, and a time is made above.
+        (Op::Merge | Op::Push | Op::Touch | Op::Now, _) => return Err(CONFLICT),
     };
     // A bound crossed by JavaScript's `<` and `>`: a result equal to one is
     // taken, and `NaN` crosses none; a `min` above the `max` refuses every

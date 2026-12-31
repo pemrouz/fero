@@ -475,35 +475,29 @@ impl Tail {
         touch!(self, tail, size::<Row>());
     }
 
-    /// The answer of a client's batch, `reply`'s of copy `copy`, on its
-    /// last tail row, with `list`, its items' versions and results
-    /// (spec/SURFACE.md 5.8 pick 2): it waits for the commit as a write's
-    /// does, or goes at once when that rule is off.
-    pub(crate) fn reply_last(&mut self, reply: Reply, copy: u64, list: &[u8], fx: &mut Effects) {
+    /// Keeps the answer list of a client's batch, its items' versions and
+    /// results (spec/SURFACE.md 5.8 pick 2), until its answer goes.
+    pub(crate) fn keep_list(&mut self, list: &[u8]) -> Made {
         let key = self.next_list;
         self.next_list += 1;
         self.lists.put(key, list);
-        let made = Made::list(key);
-        let g = self.pushed - 1;
-        let Some(row) = self.rows.back_mut() else { panic!("kernel: a batch taken has a tail row") };
-        if rule!("writer-judging.10", true, off = false) {
-            row.reply = Some((reply, copy));
-            self.made.push_back((g, made));
-        } else {
-            give(fx, row.answer(reply, copy), Some(made), &mut self.lists);
-        }
+        Made::list(key)
     }
 
-    /// The answer of a merge or a room write (spec/SURFACE.md 5.9),
-    /// `reply`'s of copy `copy`, on its last tail row, with no value: it
-    /// waits for the commit as a write's does, or goes at once when that
-    /// rule is off.
-    pub(crate) fn reply_plain(&mut self, reply: Reply, copy: u64, fx: &mut Effects) {
-        let Some(row) = self.rows.back_mut() else { panic!("kernel: a merge or a room write taken has a tail row") };
+    /// The answer of a batch, a merge, a push or a room write (`whole.rs`),
+    /// `reply`'s of copy `copy`, on its last tail row, with `made`: a
+    /// batch's list or a push's new length. It waits for the commit as a
+    /// write's does, or goes at once when that rule is off.
+    pub(crate) fn reply_last(&mut self, reply: Reply, copy: u64, made: Option<Made>, fx: &mut Effects) {
+        let g = self.pushed - 1;
+        let Some(row) = self.rows.back_mut() else { panic!("kernel: a write of many records taken has a tail row") };
         if rule!("writer-judging.10", true, off = false) {
             row.reply = Some((reply, copy));
+            if let Some(made) = made {
+                self.made.push_back((g, made));
+            }
         } else {
-            give(fx, row.answer(reply, copy), None, &mut self.lists);
+            give(fx, row.answer(reply, copy), made, &mut self.lists);
         }
     }
 

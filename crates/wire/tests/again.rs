@@ -158,6 +158,26 @@ fn every_ask_file_of_the_link_messages_reads_the_same_through_it() {
 }
 
 #[test]
+fn every_op_the_strict_read_takes_goes_through_it() {
+    // Over a write with an op (SHAPES 7.5 field 16), its kind made each
+    // byte with nothing after it: this read refuses only what the strict
+    // read refuses, by its name.
+    let (flags, body) = message("msg-ask-write-op", &golden("msg-ask-write-op").1);
+    let upto = &body[..body.len() - 4];
+    assert_eq!(body[upto.len()..], [4, 1, 5, 0], "the file ends in its op: a min of 0");
+    let mut taken = 0;
+    for kind in 0..=u8::MAX {
+        let b = [upto, &[kind]].concat();
+        let strict = ask::ask(flags, &b, &mut Keys::new()).err();
+        match again::ask(flags, &b, &mut Vec::new()) {
+            Ok(()) => taken += 1,
+            Err(e) => assert_eq!(Some(e), strict, "op kind {kind}"),
+        }
+    }
+    assert!(taken >= 5, "only {taken} kinds taken");
+}
+
+#[test]
 fn the_check_can_fail() {
     // The meaning check passes a file as it stands and fails it with its
     // legal bytes one bit off, with its refusal renamed, and with a byte of

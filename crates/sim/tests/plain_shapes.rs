@@ -358,6 +358,8 @@ fn op(j: &J) -> Op {
         }
         ("merge", []) => Op::Merge,
         ("touch", []) => Op::Touch,
+        ("now", []) => Op::Now,
+        ("push", []) => Op::Push,
         other => panic!("an op: {other:?}"),
     }
 }
@@ -860,7 +862,17 @@ fn a_ttl_and_an_op_are_on_an_update_with_no_at() {
     let bounds = |lowest: bool, highest: bool| {
         Op::Bounded(lowest.then_some(Value::Int(0)), highest.then_some(Value::Bool(true)))
     };
-    let ops = [Op::Add, Op::Max, Op::Min, Op::Merge, bounds(true, false), bounds(false, true), bounds(true, true)];
+    let ops = [
+        Op::Add,
+        Op::Max,
+        Op::Min,
+        Op::Merge,
+        Op::Now,
+        Op::Push,
+        bounds(true, false),
+        bounds(false, true),
+        bounds(true, true),
+    ];
     let most = (1 << 53) - 1;
     for (value, guard) in
         a_value_of_each_kind().iter().flat_map(|v| a_guard_of_each_kind().into_iter().map(move |g| (v, g)))
@@ -955,7 +967,7 @@ fn a_write_s_bytes_have_no_other_values() {
         );
         // The op, over a change every op takes, a bound after it.
         let got = read(&[0x80, 0x20, 1, 2, 7, 0, 2, 0, b, 1, 1]);
-        assert_eq!(got == Err(Refused::BadOp), !(1..=6).contains(&b), "op kind {b}: {got:?}");
+        assert_eq!(got == Err(Refused::BadOp), !(1..=8).contains(&b), "op kind {b}: {got:?}");
         // The bounds of an add with bounds, two values after them.
         let got = read(&[0x80, 0x20, 1, 2, 7, 0, 2, 0, 4, b, 1, 1]);
         assert_eq!(got == Err(Refused::BadOp), !(1..=3).contains(&b), "bounds {b:#04x}: {got:?}");

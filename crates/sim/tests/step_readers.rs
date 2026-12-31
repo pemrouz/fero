@@ -201,11 +201,13 @@ impl Maker {
 
     /// A write's op (SHAPES 7.5 field 16), of those a step's write takes.
     fn op(&mut self) -> Op {
-        match self.rng.below(7) {
+        match self.rng.below(9) {
             0 => Op::Add,
             1 => Op::Max,
             2 => Op::Min,
             3 => Op::Merge,
+            7 => Op::Now,
+            8 => Op::Push,
             4 => Op::Bounded(Some(self.value(1)), None),
             5 => Op::Bounded(None, Some(self.value(1))),
             // Bounds that name none: a plain add's own form is not this.

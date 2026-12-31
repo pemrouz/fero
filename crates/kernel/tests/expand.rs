@@ -30,15 +30,14 @@
 use kernel::judge::{BAD_KEY, BAD_SHAPE, CONFLICT, LEFT_OUT, ROOM_TOO_LARGE, TOO_LARGE, UNENCODABLE};
 #[cfg(feature = "switch")]
 use rule::copy::{bites, bites_each};
-use wire::change::{Step, Steps};
+
 use wire::code::{NO_LEADER, RETRY};
-use wire::record::Body;
 use wire::value::Value;
 use wire::{Keys, Reader};
 
 mod common;
 use common::ask::{add, enc, obj, op, remove, room, set, Ask, G, O, P, S};
-use common::bench::{conflict, done, refused, Bench};
+use common::bench::{conflict, done, field, refused, Bench, Rec};
 
 /// Another room, whose rows a write to `P`'s room never touches.
 const Q: &str = "q";
@@ -55,48 +54,6 @@ fn room_remove() -> Ask {
 
 fn merge(row: &str, operand: Value) -> Ask {
     op(row, &[], O::Merge, operand)
-}
-
-/// One record of the open batch, as a test reads it: its sequence, its
-/// row's second step, its field path, and its value's bytes (`None` for a
-/// remove); an outcome record as its row and `outcome`.
-type Rec = (u64, String, Vec<String>, Option<Vec<u8>>);
-
-impl Bench {
-    /// The open batch's records, in order.
-    fn records(&self) -> Vec<Rec> {
-        let (bytes, count) = self.g.open();
-        let mut r = Reader::new(bytes);
-        let mut keys = Keys::new();
-        let mut out = Vec::new();
-        for _ in 0..count {
-            let rec = r.record(&mut keys).expect("the judge's records read strictly");
-            let texts = |s: Steps<'_>| -> Vec<String> {
-                s.map(|st| match st {
-                    Step::Text(t) => t.to_string(),
-                    Step::Number(n) => format!("#{n}"),
-                })
-                .collect()
-            };
-            out.push(match rec.body {
-                Body::Change { change, .. } => {
-                    let row = texts(change.rows()).get(1).cloned().unwrap_or_default();
-                    (rec.seq, row, texts(change.path()), change.value().map(<[u8]>::to_vec))
-                }
-                Body::Outcome { row, outcome, .. } => {
-                    let row = texts(row).pop().unwrap_or_default();
-                    (rec.seq, row, vec![format!("{outcome:?}")], None)
-                }
-                other => panic!("a record the judge does not make here: {other:?}"),
-            });
-        }
-        out
-    }
-}
-
-/// A field set's record: its sequence, row, one-step path and value.
-fn field(seq: u64, row: &str, key: &str, value: &Value) -> Rec {
-    (seq, row.into(), vec![key.into()], Some(enc(value)))
 }
 
 /// A group with rows `n` (5) and `o` (`{ a: 1 }`) applied at sequences 1
@@ -614,7 +571,7 @@ fn a_set_given_apart_that_holds_bytes_is_read_below_them() {
 }
 
 /// 5.12's W1, the kernel's side of the client's bound: a merge is
-/// reckoned a record a key (`merge_most`: a record's most and its change,
+/// reckoned a record a key (`parts_most`: a record's most and its change,
 /// and for each key a record's most, the row key's bytes and 2) against an
 /// empty batch's room, 2^20 less 55. At it, taken, its 2,000 records in
 /// one batch; one byte past it, `too-large`, nothing logged. The client

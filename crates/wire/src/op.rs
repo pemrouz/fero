@@ -12,7 +12,10 @@
 //! operand's kind: the judge reads it. Kind 6 is `touch`, with no operand:
 //! its change is an update of a whole row with no `at` and the value
 //! `undefined`, in an ask of one write (spec/SURFACE.md 5.13 pick 8; the
-//! read of the write checks it).
+//! read of the write checks it). Kind 7 is `now`: its operand is a whole
+//! number of milliseconds the leader adds to its writer time. Kind 8 is
+//! `push`: its operand is an array of the items it puts at an array's end
+//! (spec/SURFACE.md 5.6 picks 14 and 15).
 //!
 //! **The numbers.** The leader computes with JavaScript's numbers: add is
 //! the sum of two doubles, rounded to nearest with ties to even, as `a + b`
@@ -45,6 +48,10 @@ const BOUNDED: u8 = 4;
 const MERGE: u8 = 5;
 /// Op kind 6: `touch` (spec/SURFACE.md 5.13 pick 7), no operand.
 const TOUCH: u8 = 6;
+/// Op kind 7: the leader's writer time (`judged-writes.2`).
+const NOW: u8 = 7;
+/// Op kind 8: items put at an array's end.
+const PUSH: u8 = 8;
 /// The bounds byte's bit 0: a `min` follows.
 const HAS_MIN: u8 = 1;
 /// The bounds byte's bit 1: a `max` follows.
@@ -76,6 +83,12 @@ pub enum Op<'a> {
     /// its value `undefined`, in an ask of one write; the leader logs the
     /// row's value at the log end with a new end.
     Touch,
+    /// 7: the leader's writer time plus the operand, a whole number of
+    /// milliseconds, whatever is there (spec/SURFACE.md 5.6 pick 14).
+    Now,
+    /// 8: on an array, each item of the operand, an array, set past its
+    /// last; on what is missing, the operand (5.6 pick 15).
+    Push,
 }
 
 /// Appends an op's field 16: its kind, and for the bounded add which
@@ -87,6 +100,8 @@ pub fn put_op(out: &mut Vec<u8>, op: Op<'_>) {
         Op::Min => out.push(MIN),
         Op::Merge => out.push(MERGE),
         Op::Touch => out.push(TOUCH),
+        Op::Now => out.push(NOW),
+        Op::Push => out.push(PUSH),
         Op::Bounded { min, max } => {
             out.push(BOUNDED);
             out.push(if min.is_some() { HAS_MIN } else { 0 } | if max.is_some() { HAS_MAX } else { 0 });
@@ -102,7 +117,7 @@ impl<'a> Reader<'a> {
     /// keeps a wide object's keys in ([`Keys`]).
     ///
     /// # Errors
-    /// [`Refused::BadOp`] for a kind other than 1 to 6, and for a bounds
+    /// [`Refused::BadOp`] for a kind other than 1 to 8, and for a bounds
     /// byte of 0 or with a bit other than 0 and 1; and as
     /// [`Reader::value`] for a bound.
     pub fn op(&mut self, keys: &mut Keys) -> Result<Op<'a>, Refused> {
@@ -127,6 +142,8 @@ impl<'a> Reader<'a> {
             MIN => Op::Min,
             MERGE => Op::Merge,
             TOUCH => Op::Touch,
+            NOW => Op::Now,
+            PUSH => Op::Push,
             BOUNDED => {
                 let which = r.u8()?;
                 if which == 0 || which & !(HAS_MIN | HAS_MAX) != 0 {
@@ -171,15 +188,37 @@ pub fn number_of(value: &[u8]) -> Option<u64> {
 /// The double that `n` names, as its bits. Every `i32` is one exactly.
 #[must_use]
 pub fn of_i32(n: i32) -> u64 {
-    let sign = if n < 0 { SIGN } else { 0 };
-    let m = u64::from(n.unsigned_abs());
-    if m == 0 {
+    of_whole(u64::from(n.unsigned_abs())) | if n < 0 { SIGN } else { 0 }
+}
+
+/// The double that the whole number `n` names, as its bits; `n` is below
+/// 2^53, so it names one exactly.
+#[must_use]
+pub fn of_whole(n: u64) -> u64 {
+    if n == 0 {
         return 0;
     }
-    // The top bit of `m` becomes the hidden bit.
-    let top = 63 - m.leading_zeros();
-    let fraction = (m << (52 - top)) & FRACTION;
-    sign | ((1023 + u64::from(top)) << 52) | fraction
+    // The top bit of `n` becomes the hidden bit.
+    let top = 63 - n.leading_zeros();
+    let fraction = (n << (52 - top)) & FRACTION;
+    ((1023 + u64::from(top)) << 52) | fraction
+}
+
+/// The whole number a double's bits name, when it is one from +0 to
+/// 2^53 - 1, JavaScript's largest safe one.
+#[must_use]
+pub fn whole_of(bits: u64) -> Option<u64> {
+    if bits == 0 {
+        return Some(0);
+    }
+    // Below 0 or 1, an infinity or a NaN, or at 2^53 or past it.
+    let exp = bits >> 52;
+    if !(1023..1023 + 53).contains(&exp) {
+        return None;
+    }
+    let shift = 52 - (exp - 1023);
+    let significand = (bits & FRACTION) | HIDDEN;
+    (significand & ((1 << shift) - 1) == 0).then_some(significand >> shift)
 }
 
 /// The `i32` a double's bits name, when it is a whole number an `i32`
@@ -187,22 +226,11 @@ pub fn of_i32(n: i32) -> u64 {
 /// (SHAPES 4).
 #[must_use]
 pub fn int_of(bits: u64) -> Option<i32> {
-    let exp = (bits >> 52) & EXP_ALL;
-    let minus = bits & SIGN != 0;
-    if bits & !SIGN == 0 {
-        return if minus { None } else { Some(0) };
+    let m = i64::try_from(whole_of(bits & !SIGN)?).ok()?;
+    match (bits & SIGN != 0, m) {
+        (true, 0) => None,
+        (minus, m) => i32::try_from(if minus { -m } else { m }).ok(),
     }
-    // Below 1, an infinity or a NaN, or past 2^31: not such a number.
-    if !(1023..=1023 + 31).contains(&exp) {
-        return None;
-    }
-    let shift = 52 - (exp - 1023);
-    let significand = (bits & FRACTION) | HIDDEN;
-    if significand & ((1 << shift) - 1) != 0 {
-        return None;
-    }
-    let m = i64::try_from(significand >> shift).ok()?;
-    i32::try_from(if minus { -m } else { m }).ok()
 }
 
 /// Appends a number, of bits `bits`, as a value in its one legal form

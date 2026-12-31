@@ -129,14 +129,14 @@ impl Group {
         let undo = self.undo_mark(slot);
         fx.said.push(said::STANDS);
         self.whole.begin();
-        self.whole.step = true;
+        self.whole.within = true;
         // One test of the group's flag a question, none a write.
         let refused = if self.keeps_rows {
             self.tried::<false>(c, i, q, held, fx)
         } else {
             self.tried::<true>(c, i, q, held, fx)
         };
-        self.whole.step = false;
+        self.whole.within = false;
         self.whole.on = false;
         if let Some((at, w)) = refused {
             self.undo_batch(c, undo);

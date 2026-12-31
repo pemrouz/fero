@@ -3,7 +3,8 @@
 //! to it, byte for byte. The seeded runs against the plain model are the
 //! simulator's (`crates/sim/tests/steps_alone.rs`); here are:
 //!
-//! - S1: seeded steps of sets, removes, merges, touches and room writes log
+//! - S1: seeded steps of sets, removes, merges, pushes, times, touches and
+//!   room writes log
 //!   the records, and leave the rows and their ends, that the same writes
 //!   sent one at a time by a client do, and a look with the same writes
 //!   before leaves nothing;
@@ -117,7 +118,7 @@ fn draw(r: &mut Seeded, n: i32) -> Ask {
     let row = ROWS[usize::try_from(r.below(5)).unwrap()];
     let ttl = [0, 0, 50, 5_000][usize::try_from(r.below(4)).unwrap()];
     let one = |k: &str| obj(&[(k, Value::Int(n))]);
-    match r.below(10) {
+    match r.below(13) {
         0 | 1 => set(row, &[], one("n")).ttl(ttl),
         2 => set(row, &["f"], Value::Int(n)),
         3 => remove(row, &[]),
@@ -127,6 +128,8 @@ fn draw(r: &mut Seeded, n: i32) -> Ask {
             let given: Vec<(&str, Value)> = ROWS.iter().filter(|_| r.below(2) == 0).map(|k| (*k, one("r"))).collect();
             room(Some(obj(&given)))
         }
+        9 | 10 => op(row, &["l"], O::Push, Value::Array(vec![Value::Int(n), Value::Int(-n)])),
+        11 => op(row, &["at"], O::Now, Value::Int(n)),
         _ => room(None),
     }
 }
@@ -211,6 +214,13 @@ fn s2_a_look_is_told_each_writes_result_then_each_row_with_the_steps_own_writes_
     assert_eq!(words[..head.len()], head);
     let rest = &words[head.len()..];
     assert!(rest == [&a[..], &c].concat() || rest == [&c[..], &a].concat(), "{rest:02x?}");
+    // A merge says nothing, a push its array's new length, a time itself.
+    let push = |n: usize| op("d", &["l"], O::Push, Value::Array(vec![one.clone(); n]));
+    let writes =
+        [op("d", &[], O::Merge, obj(&[("x", one.clone())])), push(2), push(1), op("n", &[], O::Now, one.clone())];
+    let row = wrote(&obj(&[("x", one.clone()), ("l", Value::Array(vec![one.clone(); 3]))]));
+    let said = [NONE, &enc(&two), &enc(&Value::Int(3)), &enc(&Value::Int(6)), &row];
+    assert_eq!(t.look(A, 0, &writes, &[Look::Row("d")]), stands(&said));
 }
 
 #[test]

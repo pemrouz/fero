@@ -177,7 +177,7 @@ impl Run {
             }
         }
         let small = |r: &mut Run| Value::Int(i32::try_from(r.s.below(5)).unwrap() - 2);
-        let mut a = match self.s.below(12) {
+        let mut a = match self.s.below(14) {
             0..=3 => {
                 let x = if path.is_empty() { self.row_value() } else { self.small() };
                 set(row, &path, x)
@@ -198,6 +198,15 @@ impl Run {
                 op(row, &path, O::Bounded(Some(Value::Int(-1)), Some(Value::Int(3))), n)
             }
             9 => touch(row, if self.s.one_in(2) { 0 } else { 5 + self.s.below(40) }),
+            10 => {
+                let n = Value::Int(i32::try_from(self.s.below(50)).unwrap());
+                op(row, &path, O::Now, if self.s.one_in(9) { self.s.pick(&mixes::ODD).clone() } else { n })
+            }
+            11 | 12 => {
+                let n = self.s.below(4);
+                let items = Value::Array((0..n).map(|_| self.small()).collect());
+                op(row, &path, O::Push, if self.s.one_in(20) { self.small() } else { items })
+            }
             _ => {
                 let mut f: Vec<(String, Value)> = Vec::new();
                 for n in ["b", "a", "z", "0"] {
@@ -294,9 +303,7 @@ impl Run {
                 while all.len() < 2 || (all.len() < 7 && !self.s.one_in(3)) {
                     let q = if self.s.one_in(60) { other_part() } else { part };
                     let w = self.write(q, false);
-                    if matches!(w.what, What::Op(O::Touch, _))
-                        || (matches!(w.what, What::Op(O::Merge, _)) && !self.s.one_in(9))
-                    {
+                    if matches!(w.what, What::Op(O::Touch, _)) {
                         continue;
                     }
                     let w = if self.s.one_in(2) { w.guard(G::None) } else { w };
@@ -372,8 +379,9 @@ impl Run {
             let k = (mixes::name(&a.key[0]), a.key.get(1).map_or(String::new(), mixes::name));
             let names: usize = self.names.iter().map(|n| n.len() + 200).sum();
             let bytes = if matches!(a.what, What::Call) { a.rows() } else { a.bytes() };
-            // A merge is a record a field, each with the key.
-            let merge = if matches!(a.what, What::Op(O::Merge, _)) { 4 * a.rows().len() } else { 0 };
+            // A merge is a record a field, and a push one an item, each
+            // with the key.
+            let merge = if matches!(a.what, What::Op(O::Merge | O::Push, _)) { 4 * a.rows().len() } else { 0 };
             bytes.len() + merge + names + self.m.rows.get(&k).map_or(0, |r| r.value.len())
         };
         let open = self.on[self.lead].g.open().0.len();
@@ -620,7 +628,7 @@ impl Run {
         let was = self.m.clone();
         let mut out = vec![told::STANDS];
         for (at, w) in ws.iter().enumerate() {
-            match self.m.one(w, self.w, false, &[]) {
+            match self.m.one(w, self.w, &[]) {
                 Ok(k) => out.extend(k.3.unwrap_or_else(|| vec![UNDEFINED])),
                 Err((code, _)) => {
                     // The version or the fence as it stands put back.

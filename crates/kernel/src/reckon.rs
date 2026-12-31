@@ -99,28 +99,44 @@ pub(crate) const OP_MORE: u64 = 8;
 pub(crate) fn write_most(w: &Write<'_>) -> u64 {
     let more = match w.op {
         None => 0,
-        Some(Op::Merge) => return merge_most(w),
+        Some(Op::Merge) => rule!("field-records.1", parts_most(w), off = 0),
+        Some(Op::Push) => rule!("writer-judging.8", parts_most(w), off = 0),
         Some(_) => rule!("writer-judging.8", OP_MORE, off = 0),
     };
     RECORD_MOST + len64(w.change.bytes()) + more
 }
 
-/// The bytes a merge's field set adds past its key's own value bytes: its
-/// path's count and its step's tag (spec/SURFACE.md 5.9, merges, item 3).
-const FIELD_MORE: u64 = 2;
+/// The bytes a merge's key takes as a path's step past the operand's own
+/// (spec/SURFACE.md 5.9, merges, item 3): its tag.
+const KEY_MORE: u64 = 1;
 
-/// [`write_most`] of a merge: a record's most and its change's bytes, for
-/// the one record it makes on a row not there, and for each key of its
-/// operand a record's most, the row key's bytes and [`FIELD_MORE`], for
-/// the field set it makes on a row that is an object (`field-records.1`;
-/// spec/SURFACE.md 5.9). So its records fit the batch it is judged into.
-/// Off, it is reckoned as a plain write.
+/// The most bytes an array's index takes as a path's step: its tag, its
+/// length and its digits, 8 of them in a row of at most 64 MiB.
+const INDEX_MOST: u64 = 10;
+
+/// What a merge or a push adds to [`write_most`], past the one record it
+/// makes where nothing is: for each key or item of its operand a record's
+/// most, the row key's and the path's bytes and one step more, for the set
+/// it makes on what is there (`field-records.1`; spec/SURFACE.md 5.9, 5.6
+/// pick 15). So its records fit the batch it is judged into. Off, it is
+/// reckoned as a plain write.
 #[cold]
-fn merge_most(w: &Write<'_>) -> u64 {
-    let plain = RECORD_MOST + len64(w.change.bytes());
-    let keys = keys_of(w.change.value()).unwrap_or(0);
-    let each = RECORD_MOST + len64(w.change.rows().bytes()) + FIELD_MORE;
-    rule!("field-records.1", plain + keys * each, off = plain)
+fn parts_most(w: &Write<'_>) -> u64 {
+    let (n, more) = match w.change.value().map(part) {
+        Some(Ok(Part::Object(keys))) => (keys.left(), KEY_MORE),
+        Some(Ok(Part::Array(items))) => (items.left(), INDEX_MOST),
+        _ => return 0,
+    };
+    n * (RECORD_MOST + len64(w.change.rows().bytes()) + len64(w.change.path().bytes()) + more)
+}
+
+/// How many items the array at the front of `value` has; `None` for no
+/// value, or one that is not an array.
+pub(crate) fn items_of(value: Option<&[u8]>) -> Option<u64> {
+    match part(value?) {
+        Ok(Part::Array(items)) => Some(items.left()),
+        _ => None,
+    }
 }
 
 /// How many keys the object at the front of `value` has; `None` for no

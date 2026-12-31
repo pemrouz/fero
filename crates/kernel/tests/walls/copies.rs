@@ -97,7 +97,7 @@ const COPY_WORDS: [&str; 37] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 96] = [
+const COPY_SITES: [(&str, &str, usize, &str); 97] = [
     ("batch.rs", "Vec", 3, "the open batch's bytes, brought in and held, and the steps that looked, numbers"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
@@ -267,10 +267,10 @@ const COPY_SITES: [(&str, &str, usize, &str); 96] = [
     (
         "judge.rs",
         "push",
-        19,
+        15,
         "the step's answers and judgements, which hold numbers; the tail rows of a record and of a session's end, \
          which hold numbers and where the change sits in the batch; and what a batch's item changed and gave \
-         (`whole.rs`): log-end facts, stream notes and versions, numbers and at most 9 bytes each",
+         (`whole.rs`): log-end facts and versions, numbers and at most 9 bytes each",
     ),
     (
         "judge.rs",
@@ -464,7 +464,6 @@ const COPY_SITES: [(&str, &str, usize, &str); 96] = [
         1,
         "a set's record into the open batch, a group's that keeps no rows: the one copy, by `Open::put`",
     ),
-    ("rowless.rs", "push", 2, "a batch's item's stream note and version (`whole.rs`): numbers"),
     ("tail.rs", "copied", 2, "a batch row read out of its deque: numbers"),
     (
         "warm.rs",
@@ -490,10 +489,13 @@ const COPY_SITES: [(&str, &str, usize, &str); 96] = [
     (
         "whole.rs",
         "push",
-        8,
-        "a client batch's answer list: an array's tag for it and for each item, and a bytes tag; and the counts in a \
-         merge's and a room write's records' keys, and where a given row's step sits: numbers",
+        10,
+        "a client batch's answer list: an array's tag for it and for each item, and a bytes tag; the counts in a \
+         merge's, a push's and a room write's records' keys, and where a given row's step sits; and what a batch's \
+         item gave, its stream note and its version: numbers",
     ),
+    ("whole.rs", "put_index", 2, "brought in, and a push's item's index as a step into the room of its key: a number"),
+    ("whole.rs", "put_number", 2, "brought in, and an array's new length, a push's answer, into the judge's room"),
     ("whole.rs", "put_varint", 3, "brought in, and the two arrays' lengths written"),
     ("whole.rs", "put_bytes", 2, "brought in, and an item's version written as bytes"),
     ("whole.rs", "put_position", 2, "brought in, and an item's version made a position"),
@@ -507,9 +509,10 @@ const COPY_SITES: [(&str, &str, usize, &str); 96] = [
     (
         "whole.rs",
         "extend_from_slice",
-        7,
-        "an op's result the judge made, at most 9 bytes, into the answer list; and the key of a merge's or a room \
-         write's record, made in a room of its own (spec/SURFACE.md 5.9): a merge's row key; a set's room step and \
+        8,
+        "an op's result the judge made, at most 9 bytes, into the answer list; and the key of a merge's, a push's or a \
+         room write's record, made in a room of its own (spec/SURFACE.md 5.9): the row key of a merge or a push, \
+         and the path it is written at; a set's room step and \
          its row's step; a remove's key; and a removed key's length and bytes into the walk's list. Only the key is \
          copied twice (7.3 item 23), never a value: a set's value is the ask's own bytes, given apart, which the \
          record writer copies once, as it copies a plain write's change",

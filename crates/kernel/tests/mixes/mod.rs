@@ -94,6 +94,18 @@ pub fn name(s: &S) -> String {
     }
 }
 
+/// 2^53: a whole number of milliseconds is below it.
+const SAFE: f64 = 9_007_199_254_740_992.0;
+
+/// Times to add that are left out, the last once the writer time is added.
+pub const ODD: [Value; 4] =
+    [Value::Int(-1), Value::Null, Value::Float(0x3fe0_0000_0000_0000), Value::Float(0x433f_ffff_ffff_ffff)];
+
+/// Whether `x` is -0 or below it.
+fn minus(x: f64) -> bool {
+    x.is_sign_negative()
+}
+
 fn number(b: &[u8]) -> Option<f64> {
     match part(b) {
         Ok(Part::Int(n)) => Some(f64::from(n)),
@@ -111,18 +123,21 @@ impl Model {
     }
 
     /// One write, past its stream's check: its version, and its op's result.
-    pub fn one(&mut self, a: &Ask, w: Option<u64>, item: bool, removes: &[String]) -> Result<Kept, No> {
+    pub fn one(&mut self, a: &Ask, w: Option<u64>, removes: &[String]) -> Result<Kept, No> {
         let (p, r) = (name(&a.key[0]), name(&a.key[1]));
         let slot = slot(&p);
         let k = (p.clone(), r);
         let path: Vec<Step<'_>> = steps(&a.path);
         let path = &path[..];
         let left = |c: bool| if c { Err((LEFT_OUT, None)) } else { Ok(()) };
-        let mut merge = false;
+        let fields = matches!(a.what, What::Op(O::Merge | O::Push, _));
         match &a.what {
             What::Op(O::Merge, m) => {
-                merge = true;
-                left(!matches!(m, Value::Object(f) if !f.is_empty()) || (!path.is_empty() && a.ttl == 0) || item)?;
+                left(!matches!(m, Value::Object(f) if !f.is_empty()) || (!path.is_empty() && a.ttl == 0))?;
+            }
+            What::Op(O::Push, m) => left(!matches!(m, Value::Array(i) if !i.is_empty()))?,
+            What::Op(O::Now, x) => {
+                left(!number(&enc(x)).is_some_and(|x| (0.0..SAFE).contains(&x) && x.fract() == 0.0 && !minus(x)))?;
             }
             What::Op(O::Touch, _) => {}
             What::Op(_, x) => left(number(&enc(x)).is_none())?,
@@ -133,7 +148,7 @@ impl Model {
             return Err((BAD_KEY, None));
         }
         let timed = a.ttl != 0 || is_touch;
-        if (timed || a.tie) && (!path.is_empty() || merge) {
+        if (timed || a.tie) && (!path.is_empty() || fields) {
             return Err((FIELD_TTL, None));
         }
         if timed && w.is_none() {
@@ -258,6 +273,42 @@ impl Model {
                     return Ok((0, Some(at), None, None));
                 }
             }
+            What::Op(O::Push, Value::Array(items)) => {
+                let length = |n: usize| Some(num(f64::from(u32::try_from(n).unwrap())));
+                match leaf {
+                    Some(Leaf::Value(b)) if matches!(part(b), Ok(Part::Array(_))) => {
+                        let Ok(Part::Array(held)) = part(b) else { unreachable!() };
+                        let from = held.count();
+                        let mut row = row;
+                        for (i, x) in items.iter().enumerate() {
+                            row.version = self.next(slot);
+                            let at = (from + i).to_string();
+                            let mut to = path.to_vec();
+                            to.push(Step::Text(&at));
+                            let mut out = Vec::new();
+                            let done = set_at(&row.value, &to[..], &enc(x), &mut out).unwrap();
+                            assert_eq!(done, Edit::Changed, "an item past the last");
+                            row.value = out;
+                        }
+                        self.raise(slot, &a.guard);
+                        let at = row.version;
+                        self.rows.insert(k, row);
+                        return Ok((0, Some(at), None, length(from + items.len())));
+                    }
+                    Some(Leaf::Undefined) => {}
+                    Some(Leaf::Value(b)) if b == [UNDEFINED] => {}
+                    _ => return conflict,
+                }
+                made = length(items.len());
+                Some(enc(&Value::Array(items.clone())))
+            }
+            What::Op(O::Now, x) => {
+                let Some(w) = w else { return Err((RETRY, None)) };
+                let at = f64::from(u32::try_from(w).unwrap()) + number(&enc(x)).unwrap();
+                left(at >= SAFE)?;
+                made = Some(num(at));
+                made.clone()
+            }
             What::Op(o, x) => {
                 let x = number(&enc(x)).unwrap();
                 let now = match leaf {
@@ -379,7 +430,7 @@ impl Model {
         let got = if matches!(a.what, What::Room(_)) {
             self.room(a, removes)
         } else if a.more.is_empty() {
-            self.one(a, w, false, removes)
+            self.one(a, w, removes)
         } else if a.more.iter().any(|m| m.key[0].step() != a.key[0].step()) {
             Err((CROSS_PARTITION, None))
         } else {
@@ -389,7 +440,7 @@ impl Model {
             let mut no = None;
             for i in core::iter::once(a).chain(&a.more) {
                 let i = Ask { stream: a.stream, ..i.clone() };
-                match self.one(&i, w, true, removes) {
+                match self.one(&i, w, removes) {
                     Ok(k) => {
                         list.push(ARRAY);
                         put_varint(&mut list, if k.3.is_some() { 2 } else { 1 });

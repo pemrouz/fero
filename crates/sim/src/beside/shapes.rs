@@ -238,6 +238,10 @@ pub enum Guard {
     Expired,
 }
 
+/// Each op with no bytes past its kind, by that kind.
+const BARE_OPS: [(u8, Op); 7] =
+    [(1, Op::Add), (2, Op::Max), (3, Op::Min), (5, Op::Merge), (6, Op::Touch), (7, Op::Now), (8, Op::Push)];
+
 /// A write's op (SHAPES 7.5 field 16): what the leader does with the
 /// change's value and the value there.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -251,6 +255,10 @@ pub enum Op {
     Merge,
     /// No operand: the row stays as it is and gets a new end.
     Touch,
+    /// 7: the leader's writer time plus the operand.
+    Now,
+    /// 8: the operand's items put at an array's end.
+    Push,
 }
 
 /// One write of an ask (SHAPES 7.5 fields 14 to 16 and 20): its change, its
@@ -735,9 +743,6 @@ impl<'a> Reader<'a> {
     /// lowest first.
     fn op(&mut self) -> Result<Op, Refused> {
         match self.byte()? {
-            1 => Ok(Op::Add),
-            2 => Ok(Op::Max),
-            3 => Ok(Op::Min),
             4 => match self.byte()? {
                 1 => Ok(Op::Bounded(Some(self.value()?), None)),
                 2 => Ok(Op::Bounded(None, Some(self.value()?))),
@@ -747,9 +752,7 @@ impl<'a> Reader<'a> {
                 }
                 _ => Err(Refused::BadOp),
             },
-            5 => Ok(Op::Merge),
-            6 => Ok(Op::Touch),
-            _ => Err(Refused::BadOp),
+            b => BARE_OPS.into_iter().find(|o| o.0 == b).map(|o| o.1).ok_or(Refused::BadOp),
         }
     }
 
@@ -1174,9 +1177,6 @@ pub fn put_ask_write(out: &mut Vec<u8>, w: &AskWrite) {
     }
     match &w.op {
         None => {}
-        Some(Op::Add) => out.push(1),
-        Some(Op::Max) => out.push(2),
-        Some(Op::Min) => out.push(3),
         Some(Op::Bounded(lowest, highest)) => {
             out.push(4);
             out.push(if lowest.is_some() { 1 } else { 0 } | if highest.is_some() { 2 } else { 0 });
@@ -1184,8 +1184,7 @@ pub fn put_ask_write(out: &mut Vec<u8>, w: &AskWrite) {
                 put_value(out, bound);
             }
         }
-        Some(Op::Merge) => out.push(5),
-        Some(Op::Touch) => out.push(6),
+        Some(op) => out.extend(BARE_OPS.iter().find(|o| o.1 == *op).map(|o| o.0)),
     }
 }
 

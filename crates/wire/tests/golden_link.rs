@@ -128,7 +128,7 @@ const CASES: &[&str] = &[
     "msg-ask-marked-write-op",
     "bad-msg-ask-write-op-more-0",
     "msg-ask-write-op-ttl",
-    "bad-msg-ask-write-op-kind-7",
+    "bad-msg-ask-write-op-kind-9",
     "msg-ask-write-ttl",
     "msg-ask-write-ttl-expired",
     "msg-ask-write-field-ttl",

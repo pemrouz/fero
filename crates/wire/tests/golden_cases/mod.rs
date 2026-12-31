@@ -633,6 +633,11 @@ pub const CASES: &[(&str, Case)] = &[
     ("ask-write-op-add", Good(Meaning::AskWrite(u1_set(N, V::Int(-1)), Guard::None, false, with_op(Op::Add, 0)))),
     ("ask-write-op-max", Good(Meaning::AskWrite(u1_set(N, V::Int(-1)), Guard::None, false, with_op(Op::Max, 0)))),
     ("ask-write-op-min", Good(Meaning::AskWrite(u1_set(N, V::Int(-1)), Guard::None, false, with_op(Op::Min, 0)))),
+    ("ask-write-op-now", Good(Meaning::AskWrite(u1_set(N, V::Int(1000)), Guard::None, false, with_op(Op::Now, 0)))),
+    (
+        "ask-write-op-push",
+        Good(Meaning::AskWrite(u1_set(N, V::Array(&[V::Int(1), V::Int(2)])), Guard::None, false, with_op(Op::Push, 0))),
+    ),
     (
         "ask-write-op-merge",
         Good(Meaning::AskWrite(
@@ -704,7 +709,7 @@ pub const CASES: &[(&str, Case)] = &[
     ("bad-ask-tie-remove", Bad(Form::AskWrite, Refused::BadKind)),
     ("bad-ask-tie-mark", Bad(Form::AskWrite, Refused::BadKind)),
     ("bad-ask-op-0", Bad(Form::AskWrite, Refused::BadOp)),
-    ("bad-ask-op-7", Bad(Form::AskWrite, Refused::BadOp)),
+    ("bad-ask-op-9", Bad(Form::AskWrite, Refused::BadOp)),
     ("bad-ask-op-bounds-0", Bad(Form::AskWrite, Refused::BadOp)),
     ("bad-ask-op-bounds-4", Bad(Form::AskWrite, Refused::BadOp)),
     ("bad-ask-op-insert", Bad(Form::AskWrite, Refused::BadOp)),

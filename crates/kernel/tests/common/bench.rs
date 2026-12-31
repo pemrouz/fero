@@ -6,19 +6,50 @@
 use kernel::judge::CONFLICT;
 use kernel::{Answer, CallAsk, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem};
 use wire::ask::{AskParts, Item, Write};
+use wire::change::{Step, Steps};
 use wire::num::{len64, put_varint};
+use wire::record::Body;
 use wire::step::{flag, put_look, put_question, said, End};
-use wire::value::Value;
+use wire::value::{Value, ARRAY};
 use wire::version::put_position;
 use wire::{Keys, Reader, Version};
 
-use super::ask::{ask, enc, key, link, Ask, What, P};
+use super::ask::{ask, enc, key, link, v, Ask, What, P};
 use super::group;
 
 /// The group a bench holds unless its test says another: two slots, as the
 /// simulator's runs of one group have.
 pub const OPTS: GroupOpts =
     GroupOpts { resource: [5; 16], group: 1, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
+
+/// One record of the open batch, as a test reads it: its sequence, its
+/// row's second step, its field path, and its value's bytes (`None` for a
+/// remove); an outcome record as its row and `outcome`.
+pub type Rec = (u64, String, Vec<String>, Option<Vec<u8>>);
+
+/// A field set's record: its sequence, row, one-step path and value.
+pub fn field(seq: u64, row: &str, key: &str, value: &Value) -> Rec {
+    (seq, row.into(), vec![key.into()], Some(enc(value)))
+}
+
+/// A batch's list (SHAPES 7.5 `ANSWER` field 10, spec/SURFACE.md 5.8 pick
+/// 2), as a test builds it: one entry an item, each its version's
+/// sequence as a position's bytes, and an op's result.
+pub fn list(entries: &[(u64, Option<Vec<u8>>)]) -> Vec<u8> {
+    let mut out = vec![ARRAY];
+    put_varint(&mut out, entries.len() as u64);
+    for (seq, made) in entries {
+        out.push(ARRAY);
+        put_varint(&mut out, if made.is_some() { 2 } else { 1 });
+        let mut at = Vec::new();
+        put_position(&mut at, v(*seq));
+        out.extend(enc(&Value::Bytes(at)));
+        if let Some(m) = made {
+            out.extend(m);
+        }
+    }
+    out
+}
 
 /// An answer, as a test reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -436,6 +467,36 @@ impl Bench {
     pub fn open(&self) -> (Vec<u8>, u32) {
         let (bytes, count) = self.g.open();
         (bytes.to_vec(), count)
+    }
+
+    /// The open batch's records, in order.
+    pub fn records(&self) -> Vec<Rec> {
+        let (bytes, count) = self.g.open();
+        let mut r = Reader::new(bytes);
+        let mut keys = Keys::new();
+        let mut out = Vec::new();
+        for _ in 0..count {
+            let rec = r.record(&mut keys).expect("the judge's records read strictly");
+            let texts = |s: Steps<'_>| -> Vec<String> {
+                s.map(|st| match st {
+                    Step::Text(t) => t.to_string(),
+                    Step::Number(n) => format!("#{n}"),
+                })
+                .collect()
+            };
+            out.push(match rec.body {
+                Body::Change { change, .. } => {
+                    let row = texts(change.rows()).get(1).cloned().unwrap_or_default();
+                    (rec.seq, row, texts(change.path()), change.value().map(<[u8]>::to_vec))
+                }
+                Body::Outcome { row, outcome, .. } => {
+                    let row = texts(row).pop().unwrap_or_default();
+                    (rec.seq, row, vec![format!("{outcome:?}")], None)
+                }
+                other => panic!("a record the judge does not make here: {other:?}"),
+            });
+        }
+        out
     }
 
     /// The whole log end as a set, each fact as its debug text.

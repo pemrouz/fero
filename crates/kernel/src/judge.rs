@@ -80,7 +80,7 @@ use wire::change::{Steps, Type};
 use wire::code::DONE;
 use wire::edit::{names_inherited_but_proto, names_proto};
 use wire::num::len64;
-use wire::op::{number_of, put_number, Op};
+use wire::op::{number_of, put_number, whole_of, Op};
 use wire::record::{Ending, Lock, Numbers, Outcome};
 use wire::value::{depth, BYTES, DEPTH_MAX, UNDEFINED};
 use wire::Version;
@@ -97,7 +97,7 @@ use crate::input::{Ask, Held};
 use crate::lapse::Lapse;
 use crate::lead::MOVED;
 use crate::place::KeyWords;
-use crate::reckon::{keys_of, lock_more, most, write_most, TTL_MORE};
+use crate::reckon::{items_of, keys_of, lock_more, most, write_most, TTL_MORE};
 use crate::run_stream::RETRY;
 use crate::streams::{committed, Kept, Side, OWN};
 use crate::tail::{Kind, Made, Row, Spot, BATCH};
@@ -484,12 +484,6 @@ impl Group {
             self.out::<B>(ask, mark, fx);
             return;
         }
-        // A merge as a batch's item is not built: left out (spec/SURFACE.md
-        // 5.9, merges, item 1). A step's has its place (`step.rs`).
-        if B && w.op == Some(Op::Merge) && !self.whole.step {
-            self.out::<B>(ask, mark, fx);
-            return;
-        }
         // `shape-rule.2` (DESIGN 2.5, V5-59), one site for its three names:
         // `bad-key` here, from the path alone, just before the other
         // inherited names are left out; `bad-shape` and `sparse-hole` by
@@ -504,11 +498,11 @@ impl Group {
         }
         if T || (L && w.tie) {
             // A ttl or a tie on a field write, or on an op or a merge on a
-            // field (a merge makes field records, its row there or not),
-            // from the ask alone: refused `field-ttl`, a final refusal,
+            // field (a merge and a push make field records, the row there
+            // or not), from the ask alone: refused `field-ttl`, a final refusal,
             // logged on a resend (5.17 pick 1). Off, the write is judged as
             // if it had neither.
-            if ch.path().left() != 0 || w.op == Some(Op::Merge) {
+            if ch.path().left() != 0 || matches!(w.op, Some(Op::Merge | Op::Push)) {
                 if rule!("field-records.2", true, off = false) {
                     self.refuse(ask, w, seat, Spot::None, FIELD_TTL, Version::ZERO, fx);
                 } else {
@@ -657,6 +651,9 @@ impl Group {
         // A touch's record sets the row's value at the log end, copied into
         // the judge's room; whether it may hold bytes.
         let mut touched: Option<bool> = None;
+        // What the answer gives where it is not what the record sets: a
+        // push's new length.
+        let mut told: Option<Made> = None;
         // The end's length: the ttl, or a touch's with none, the row's.
         let mut length = w.ttl;
         let made = match w.op {
@@ -707,7 +704,7 @@ impl Group {
                 if end.here {
                     match read.found {
                         Found::Object if rule!("field-records.1", true, off = false) => {
-                            self.merge(c, ask, w, seat, (end.at, read.row), probe, held, fx);
+                            self.expand(c, ask, w, seat, (end.at, read.row, Sets::Merge), probe, held, fx);
                             return;
                         }
                         Found::Object => {}
@@ -731,21 +728,42 @@ impl Group {
             }
             Some(op) if rule!("judged-writes.2", true, off = false) => {
                 let operand = ch.value().and_then(number_of).unwrap_or_default();
-                match work(op, operand, read.found) {
-                    Ok(bits) => {
+                let now = self.expiry.hook.now;
+                let result = match (op, read.found) {
+                    // A push (5.6 pick 15) on an array is expanded into a
+                    // set an item; on what is missing its operand is set,
+                    // by this one record; on anything else it is
+                    // `conflict`, as `work` says.
+                    (Op::Push, Found::Array(len)) => {
+                        let sets = Sets::Push(len);
+                        return self.expand(c, ask, w, seat, (end.at, read.row, sets), probe, held, fx);
+                    }
+                    (Op::Push, Found::Missing) => Ok(Sets::Value),
+                    (op, found) => work(op, operand, found, now).map(|bits| {
                         self.warm.made.clear();
                         put_number(&mut self.warm.made, bits);
-                        // `writer-judging.8`: the record the result makes at
-                        // most 1 MiB, and the row after it at most 64 MiB;
-                        // else `too-large`, a final refusal.
-                        if self.too_big(c, &ch, Sets::Result, end.at, read.row, held) {
-                            self.refuse(ask, w, seat, spot_of(end.at), TOO_LARGE, end.version, fx);
-                            return;
-                        }
-                        Some(Made::of(&self.warm.made))
+                        Sets::Result
+                    }),
+                };
+                // `writer-judging.8`: the record the result makes at most 1
+                // MiB, and the row after it at most 64 MiB; else
+                // `too-large`, a final refusal.
+                let result = match result {
+                    Ok(sets) if self.too_big(c, &ch, sets, end.at, read.row, held) => Err(TOO_LARGE),
+                    result => result,
+                };
+                match result {
+                    Ok(Sets::Result) => Some(Made::of(&self.warm.made)),
+                    Ok(_) => {
+                        told = Some(self.length_made(items_of(ch.value()).unwrap_or_default()));
+                        None
                     }
+                    Err(LEFT_OUT) => return self.out::<B>(ask, mark, fx),
+                    Err(RETRY) => return self.retry::<B>(ask, mark, fx),
                     Err(code) => {
-                        count!(self, conflicts);
+                        if code == CONFLICT {
+                            count!(self, conflicts);
+                        }
                         self.refuse(ask, w, seat, spot_of(end.at), code, end.version, fx);
                         return;
                     }
@@ -853,12 +871,8 @@ impl Group {
         }
         let at = self.tail.open_mark();
         let kept = Kept::new(p.number, DONE, false, Some(v), None, at);
-        if B {
-            self.whole.notes.push((sid, p.floor, kept));
-            self.whole.taken.push(Taken { version: v, made, verdict: Verdict::Taken(v), stamped: Some(v) });
-        } else {
-            self.streams.note(sid, Side::End, p.floor, kept, true);
-        }
+        let made = told.or(made);
+        self.noted(B, sid, p.floor, kept, Taken::of(v, made, Verdict::Taken(v), Some(v)));
         // The mark and the kept answer.
         touch!(self.tally, streams, 8 + size::<Kept>());
         let kind = if remove { Kind::Remove } else { Kind::set(holds, ending, tie != 0, ending && lock.is_some()) };
@@ -1211,7 +1225,7 @@ impl Group {
         if !logged {
             // An item of a batch: its answer is the batch's (`whole.rs`).
             if self.whole.on {
-                self.whole.taken.push(Taken { version: v, made: None, verdict: Verdict::Nothing(v), stamped: None });
+                self.whole.taken.push(Taken::of(v, None, Verdict::Nothing(v), None));
                 return;
             }
             self.rest(Answer { version: Some(v), ..ask.answer(DONE) }, fx);
@@ -1239,13 +1253,8 @@ impl Group {
         touch!(self.tally, seqs, 8);
         let at = self.tail.open_mark();
         let kept = Kept::new(n.number, DONE, false, Some(v), None, at);
-        if self.whole.on {
-            self.whole.notes.push((seat.sid, n.floor, kept));
-            let stamped = Some(version_of(w.seq));
-            self.whole.taken.push(Taken { version: v, made: None, verdict: Verdict::Nothing(v), stamped });
-        } else {
-            self.streams.note(seat.sid, Side::End, n.floor, kept, true);
-        }
+        let taken = Taken::of(v, None, Verdict::Nothing(v), Some(version_of(w.seq)));
+        self.noted(self.whole.on, seat.sid, n.floor, kept, taken);
         touch!(self.tally, streams, 8 + size::<Kept>());
         self.keep(ask, seat, Kind::Nothing(room), spot, w, v, None, fx);
         if !self.whole.on {
@@ -1402,6 +1411,10 @@ fn op_left_out(op: Op<'_>, ch: &wire::change::Change<'_>, ttl: u64) -> bool {
         Op::Merge => {
             return (ch.path().left() != 0 && ttl == 0) || keys_of(ch.value()).is_none_or(|k| k == 0);
         }
+        // A time's operand is whole milliseconds, from 0 to 2^53 - 1, and
+        // a push's an array of an item at least (5.6 picks 14 and 15).
+        Op::Now => return ch.value().and_then(number_of).and_then(whole_of).is_none(),
+        Op::Push => return items_of(ch.value()).is_none_or(|n| n == 0),
         // A touch with no ttl reads as `TTL_KEPT` (spec/SURFACE.md 5.13
         // pick 7), so a 0 is a write made by hand.
         Op::Touch => return ttl == 0,

@@ -26,33 +26,12 @@ use kernel::judge::{ABSENT_ROW, BAD_SHAPE, CROSS_PARTITION, LEFT_OUT, TOO_LARGE}
 #[cfg(feature = "switch")]
 use rule::copy::bites;
 use wire::code::NO_LEADER;
-use wire::num::put_varint;
 use wire::slot::slot_of;
-use wire::value::{Value, ARRAY};
-use wire::version::put_position;
+use wire::value::Value;
 
 mod common;
-use common::ask::{add, batch, enc, num, obj, op, other_part, remove, set, v, Ask, G, O, P};
-use common::bench::{conflict, done, made, refused, Bench, Said};
-
-/// A batch's list (SHAPES 7.5 `ANSWER` field 10, spec/SURFACE.md 5.8 pick
-/// 2), as a test builds it: one entry an item, each its version's
-/// sequence as a position's bytes, and an op's result.
-fn list(entries: &[(u64, Option<Vec<u8>>)]) -> Vec<u8> {
-    let mut out = vec![ARRAY];
-    put_varint(&mut out, entries.len() as u64);
-    for (seq, made) in entries {
-        out.push(ARRAY);
-        put_varint(&mut out, if made.is_some() { 2 } else { 1 });
-        let mut at = Vec::new();
-        put_position(&mut at, v(*seq));
-        out.extend(enc(&Value::Bytes(at)));
-        if let Some(m) = made {
-            out.extend(m);
-        }
-    }
-    out
-}
+use common::ask::{add, batch, enc, num, obj, op, other_part, remove, set, Ask, G, O, P};
+use common::bench::{conflict, done, list, made, refused, Bench, Said};
 
 fn bounded(row: &str, n: i32, lo: Option<i32>, hi: Option<i32>) -> Ask {
     op(row, &[], O::Bounded(lo.map(Value::Int), hi.map(Value::Int)), Value::Int(n))
