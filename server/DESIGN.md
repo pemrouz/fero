@@ -624,7 +624,7 @@ A frame is read whole before any of it goes on (`links.3`), by `wire::parts::rea
 
 - At an open: each group held, named by the resource's number and the group.
 - At each entry applied: `Applied`, every index in order, Raft's own empty entries too. It carries the mark of the strict read when one was made, so the checksum runs once (`batch-checksum.1`).
-- `Loaded`, once a life, when the group has applied the index the life's first `Committed` named (`subscribe.4`, Node's half). It waits for the *first* commit, not the last: a busy group whose commit runs ahead must still load.
+- `Loaded`, once a life, when the group has applied the index the life's first `Committed` named (`subscribe.4`, Node's half). It names the last entry applied, which `flow` heard no `Applied` of when a save gave the rows. It waits for the *first* commit, not the last: a busy group whose commit runs ahead must still load.
 - `Sent`, with only the share of the count that falls on `flow`'s bytes.
 
 A peer's `SUB` and `END`, call 3, a link's end and a log read go straight on. A `SUB` for a resource not open, or for a group past 1, ends `retry`; a client's for a table lost, and each it had there, ends `moved` (spec/DISK.md 2.6).

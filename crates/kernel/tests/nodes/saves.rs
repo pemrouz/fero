@@ -6,6 +6,7 @@
 
 use alloc::collections::BTreeMap;
 
+use super::subs::sub_msg;
 use super::*;
 use crate::common::peers::{append, timeout_now, Key};
 use crate::common::saves::{self, File};
@@ -107,8 +108,8 @@ fn save(t: &mut T, x: [u8; 16], group: u16) -> Option<File> {
 
 /// Wherever in the log a life saves its groups, a life begun at the saves
 /// and the lines after them is the life begun at every line: its saves
-/// byte for byte (rows, records in force, members), its copies, and what it
-/// asks when told to stand. A config that is joint is not saved.
+/// byte for byte (rows, records in force, members), its copies, the pictures
+/// it gives, and what it asks when told to stand. A config that is joint is not saved.
 #[test]
 fn n_saves_a_life_begun_at_a_save_is_the_life_begun_at_the_whole_log() {
     let (x, rows) = founded();
@@ -121,10 +122,16 @@ fn n_saves_a_life_begun_at_a_save_is_the_life_begun_at_the_whole_log() {
         // A saved row gives no notice: the main thread reads the rows only
         // once the open is answered.
         let opened: Vec<_> = items(&t.take(1 << 16)).into_iter().filter(|i| i.0 == wire::line::item::OPENED).collect();
+        // A client that reads each group whole: the rows, and the entry
+        // they are good at, which no entry since the save told `flow`.
+        t.client(3);
+        let subs = [0, 1].map(|g| sub_msg(1 + u64::from(g), x, wire::flow::WHOLE, wire::flow::STATE, g, &[], None));
+        t.frame(3, &framed(&subs.concat(), 1));
+        let pictures = t.out.frames.clone();
         t.by_peer(0, &timeout_now((x, 0), 30, 10, views[0].term));
         let stands = (t.out.rows.clone(), t.out.frames.clone());
         t.done();
-        (own, voters, views, opened, stands)
+        (own, voters, views, opened, stands, pictures)
     };
     let want = end(&none);
     assert_eq!((want.1[0].as_deref(), want.3.len()), (Some(&[10, 20, 30][..]), 1), "grown to three voters, and open");
@@ -154,6 +161,7 @@ fn n_saves_a_life_begun_at_a_save_is_the_life_begun_at_the_whole_log() {
         assert_eq!((got.1, got.2), (want.1.clone(), want.2), "{at}: its members and copies");
         assert_eq!(got.3, want.3, "{at}: the open's answer");
         assert_eq!(got.4, want.4, "{at}: what it does told to stand");
+        assert_eq!(got.5, want.5, "{at}: the pictures it gives");
     }
     assert!(saved > rows.len(), "{saved} saves at {} lines", rows.len());
 }

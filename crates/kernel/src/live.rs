@@ -197,7 +197,8 @@ impl Node {
     }
 
     /// `Loaded`, once a life, when the group has applied the index the
-    /// life's first `Committed` named: its slots and each one's sequence.
+    /// life's first `Committed` named: that index, its slots and each one's
+    /// sequence.
     pub(crate) fn load(&mut self, number: u64, group: u16) {
         let Some(r) = self.resources.get_mut(&number) else { return };
         let Some(h) = r.groups[ix(u32::from(group))].as_mut() else { return };
@@ -212,7 +213,7 @@ impl Node {
             return;
         }
         h.loaded = true;
-        let (first, count) = h.g.opts().held;
+        let ((first, count), applied) = (h.g.opts().held, h.g.applied());
         let (mut slots, mut seqs) = (Vec::new(), Vec::new());
         h.g.table(&mut |item| {
             if let TableItem::Seq { slot, seq } = item {
@@ -222,7 +223,7 @@ impl Node {
                 }
             }
         });
-        self.flows(FlowIn::Loaded { group: group_no(number, group), slots: &slots, seqs: &seqs });
+        self.flows(FlowIn::Loaded { group: group_no(number, group), applied, slots: &slots, seqs: &seqs });
     }
 
     /// After a group applied the entry at `index`: `Applied`, Raft's own
