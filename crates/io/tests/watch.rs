@@ -77,7 +77,7 @@ fn a_follower_serves_every_write_to_every_subscriber_once() {
         resource: NAME.into(),
         links: 4,
         tls: None,
-        credit: false,
+        windows: [0; 3],
         ws: false,
     };
     let (w, _threads) = watch::start(&o).unwrap();
@@ -85,13 +85,22 @@ fn a_follower_serves_every_write_to_every_subscriber_once() {
     assert_eq!(w.rows.load(Ordering::Acquire), 4 * 40, "each row once in each link's pictures");
     assert_eq!(w.delivered.load(Ordering::Acquire), 0);
     // Two links more that send a window and free what they read
-    // (`--credit`), then two that do so as a page (`--ws`): the same.
-    let more = [false, true].map(|ws| {
-        let (w, _) = watch::start(&watch::Opts { links: 2, credit: true, ws, ..o.clone() }).unwrap();
-        assert!(until(|| w.pictured.load(Ordering::Acquire) == 2), "every such link has both pictures, ws {ws}");
-        assert_eq!(w.rows.load(Ordering::Acquire), 2 * 40, "each row once in each one's pictures, ws {ws}");
-        w
-    });
+    // (`--credit`), then two that do so as a page (`--ws`): the same. Then
+    // two that read the log (`--log`): the same records, and no picture.
+    let more =
+        [(false, watch::CREDIT, 80), (true, watch::CREDIT, 80), (false, watch::LOG, 0)].map(|(ws, windows, rows)| {
+            let (w, _) = watch::start(&watch::Opts { links: 2, windows, ws, ..o.clone() }).unwrap();
+            assert!(
+                until(|| w.pictured.load(Ordering::Acquire) == 2),
+                "every such link has begun, ws {ws}, {windows:?}"
+            );
+            assert_eq!(
+                w.rows.load(Ordering::Acquire),
+                rows,
+                "each row once in each one's pictures, ws {ws}, {windows:?}"
+            );
+            w
+        });
 
     // 300 writes after: each comes to each link once.
     let mut l = writer(&hosts, 0x7702, 100, 0);
@@ -178,15 +187,31 @@ fn a_follower_serves_every_write_to_every_subscriber_once() {
 #[test]
 fn a_credited_link_sends_its_window_first_then_a_quarter_of_w_or_once_quiet() {
     use wire::frame::{self, CAP, CREDIT, HELLO, SUB};
-    let f = watch::first_frame("shop", &[0x5a; 16], [3; 16], Some(watch::WINDOW));
+    let f = watch::first_frame("shop", &[0x5a; 16], [3; 16], watch::CREDIT);
     let read = frame::read(&f, CAP).unwrap();
     let m: Vec<_> = read.messages().collect();
     assert_eq!(m.iter().map(|m| m.verb).collect::<Vec<_>>(), [HELLO, CREDIT, SUB, SUB], "the window before the SUBs");
     assert_eq!(wire::flow::credit(m[1].body).unwrap(), watch::WINDOW);
-    let (at, owes) = (watch::CREDIT_AT, watch::owes);
-    assert_eq!(at, watch::WINDOW / 4);
-    assert_eq!((owes(0, true), owes(at - 1, false)), (false, false), "none of nothing, none below a quarter");
-    assert_eq!((owes(at, false), owes(1, true)), (true, true), "a quarter at once, the rest once quiet");
+    // Log readers': every window before its `SUB`.
+    let f = watch::first_frame("shop", &[0x5a; 16], [3; 16], watch::LOG);
+    let read = frame::read(&f, CAP).unwrap();
+    let m: Vec<_> = read.messages().collect();
+    let verbs: Vec<_> = m.iter().map(|m| m.verb).collect();
+    assert_eq!(verbs, [HELLO, CREDIT, CREDIT, CREDIT, SUB, SUB], "the windows before the SUBs");
+    for (sub, m) in (0..).zip(&m[1..4]) {
+        assert_eq!(
+            wire::flow::sub_credit(m.body).unwrap(),
+            (sub, [2 << 20, 1 << 20, 1 << 20][usize::try_from(sub).unwrap()])
+        );
+    }
+    for (sub, m) in (1..).zip(&m[4..]) {
+        let s = wire::flow::sub(m.flags, m.body).unwrap();
+        assert!(s.sub == sub && s.log.is_some(), "a log reader");
+    }
+    let (w, owes) = (watch::WINDOW, watch::owes);
+    assert_eq!((owes(0, w, true), owes(w / 4 - 1, w, false)), (false, false), "none of nothing, none below a quarter");
+    assert_eq!((owes(w / 4, w, false), owes(1, w, true)), (true, true), "a quarter at once, the rest once quiet");
+    assert!(!owes(w, 0, true), "none with no window");
 }
 
 #[test]

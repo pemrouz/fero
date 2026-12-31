@@ -1482,7 +1482,7 @@ fn a_walk_stopped_at_the_bound_goes_on_at_once() {
         resource: NAME.into(),
         links: 1,
         tls: None,
-        credit: false,
+        windows: [0; 3],
         ws: false,
     };
     let start = Instant::now();
