@@ -6,6 +6,11 @@
 //! answer, each row and each table at every step; a copy that replays the
 //! log ends the same.
 //!
+//! Before many a step its writes are tried, as the check of the app's own
+//! has them tried (spec/RULES.md 3): what is tried leaves no trace, says the
+//! model's rows before and after each, and stops at the first that changes
+//! none. Now and then the one tried is refused by that check.
+//!
 //! `MIX_SEEDS=5000 MIX_FROM=61` runs those seeds.
 
 // The model's ops add as JavaScript does.
@@ -19,15 +24,15 @@ mod mixes;
 use alloc::collections::BTreeMap;
 
 use common::ask::{add, batch, obj, op, other_part, remove, room, set, text, touch, v, Ask, What, G, O, P};
-use common::bench::{Bench, Said};
+use common::bench::{Bench, Pair, Said};
 use common::draw::Seeded;
 use kernel::judge::{
     ABSENT_ROW, BAD_ARG, BAD_KEY, BAD_SHAPE, CONFLICT, CROSS_PARTITION, FENCED, FIELD_TTL, LEFT_OUT, SPARSE_HOLE,
     UNENCODABLE,
 };
 use kernel::EndItem;
-use mixes::{applied, read, removes, slot, Model, Row};
-use wire::code::RETRY;
+use mixes::{applied, name, read, removes, rows, slot, Model, Row};
+use wire::code::{RETRY, RULE};
 use wire::edit::{leaf_at, Leaf, Step};
 use wire::value::Value;
 use wire::{Keys, Reader};
@@ -248,15 +253,25 @@ impl Run {
     fn ask(&mut self) {
         let asks: Vec<Ask> =
             (0..if self.s.one_in(2) { 1 } else { 1 + self.s.below(5) }).map(|_| self.drawn()).collect();
+        let tried = if self.s.one_in(2) { self.tried(&asks) } else { Vec::new() };
+        if tried.first().is_some_and(|t| !t.is_empty()) && self.s.one_in(4) {
+            return self.refuse(&asks);
+        }
         let b = &mut self.on[self.lead];
         b.asks(&asks);
         assert_eq!(b.fx.full, None);
         let (now, waiting) = (b.now(), b.waiting());
         let mut now = now.into_iter();
-        for a in &asks {
+        for (i, a) in asks.iter().enumerate() {
             let ctx = format!("{}: {a:?} of {asks:?}", self.ctx);
             let gone = if matches!(a.what, What::Room(_)) { removes(&self.on[self.lead], a) } else { Vec::new() };
+            let was = tried.get(i).map(|_| self.m.clone());
             let ((code, version, current, value), skipped) = self.m.judge(a, self.w, &gone);
+            if let (Some(was), Some(t)) = (was, tried.get(i)) {
+                let new =
+                    code == 0 && was.streams.get(&(slot_of(a), a.stream)).is_none_or(|s| s.mark < a.number.unwrap());
+                assert_eq!(*t, if new { pairs(&was, a, self.w, &gone) } else { Vec::new() }, "{ctx}: what was tried");
+            }
             *self.seen.entry(if code == 0 && a.count > 1 && !skipped { 254 } else { code }).or_default() += 1;
             let (link, ask) = a.token.unwrap();
             let want = Said { link, ask, copy: a.copy, code, version, current, skipped, server: None, value };
@@ -269,6 +284,62 @@ impl Run {
         }
         assert_eq!(now.next(), None, "{}", self.ctx);
         self.check(&format!("{}: {asks:?}", self.ctx));
+    }
+
+    /// A look at the first of `asks`, those of one slot: the pairs of each,
+    /// and none for the one it stopped at.
+    fn tried(&mut self, asks: &[Ask]) -> Vec<Vec<Pair>> {
+        let of = slot_of(&asks[0]);
+        let near = asks.iter().take_while(|a| slot_of(a) == of).count();
+        let b = &mut self.on[self.lead];
+        let is = |b: &Bench| (b.g.stamp(of), b.open(), b.end(), b.waiting());
+        let was = is(b);
+        let mut tried = b.tried(&asks[..near]).expect("there is room");
+        assert_eq!(is(b), was, "{}: a look at {asks:?} left a trace", self.ctx);
+        self.check(&format!("{}: a look at {asks:?}", self.ctx));
+        assert!(tried.iter().all(|t| !t.is_empty()), "{}: looked at one that changes no row", self.ctx);
+        if tried.len() < near {
+            tried.push(Vec::new());
+        }
+        *self.seen.entry(253).or_default() += u32::try_from(tried.iter().filter(|t| !t.is_empty()).count()).unwrap();
+        tried
+    }
+
+    /// The first of `asks`, new and tried, refused by the app's check; the
+    /// rest are never sent.
+    fn refuse(&mut self, asks: &[Ask]) {
+        let (a, ctx) = (&asks[0], format!("{}: {:?} refused", self.ctx, asks[0]));
+        let b = &mut self.on[self.lead];
+        b.refuse(a, RULE);
+        let (now, waiting) = (b.now(), b.waiting());
+        let (link, ask) = a.token.unwrap();
+        let want = Said {
+            link,
+            ask,
+            copy: a.copy,
+            code: RULE,
+            version: None,
+            current: None,
+            skipped: false,
+            server: None,
+            value: None,
+        };
+        if a.copy != 0 {
+            let slot = slot_of(a);
+            self.m.next(slot);
+            let s = self.m.streams.entry((slot, a.stream)).or_default();
+            s.mark = a.number.unwrap();
+            s.kept.retain(|&m, _| m >= a.floor);
+            s.kept.insert(s.mark, (RULE, None, None, None));
+        }
+        // It waits for what it was judged on, as any refusal does.
+        if waiting.iter().rfind(|s| (s.link, s.ask) == (link, ask)) == Some(&want) {
+            self.due.insert((link, ask), want);
+        } else {
+            assert_eq!((now, a.copy), (vec![want], 0), "{ctx}");
+        }
+        *self.seen.entry(RULE).or_default() += 1;
+        self.check(&ctx);
     }
 
     /// The leader's log end is the model's.
@@ -459,6 +530,40 @@ impl Run {
     }
 }
 
+/// The slot of `a`'s row.
+fn slot_of(a: &Ask) -> u16 {
+    slot(&name(&a.key[0]))
+}
+
+/// The rows `a` changes, taken on `m`, by the plain model: each with the
+/// item of its batch that does. A room write's are in the order of their
+/// keys.
+fn pairs(m: &Model, a: &Ask, w: Option<u64>, gone: &[String]) -> Vec<Pair> {
+    let mut m = m.clone();
+    let value = |m: &Model, k: &(String, String)| m.rows.get(k).filter(|r| r.here).map(|r| r.value.clone());
+    if let What::Room(_) = a.what {
+        let was = m.clone();
+        m.room(a, gone).unwrap();
+        let p = name(&a.key[0]);
+        let mut keys: Vec<_> = m.rows.keys().filter(|k| k.0 == p).cloned().collect();
+        keys.sort_by_key(|k| rows(&k.0, &k.1));
+        let pair = |k| Pair { item: 1, before: value(&was, k), after: value(&m, k) };
+        return keys.iter().map(pair).filter(|p| p.before.is_some() || p.after.is_some()).collect();
+    }
+    let mut out = Vec::new();
+    for (item, i) in (1..).zip(core::iter::once(a).chain(&a.more)) {
+        let i = Ask { stream: a.stream, ..i.clone() };
+        let k = (name(&i.key[0]), name(&i.key[1]));
+        let before = value(&m, &k);
+        m.one(&i, w, gone).unwrap();
+        let same = matches!((&i.what, &before), (What::Op(O::Touch, _), _) | (What::Remove, None));
+        if !same {
+            out.push(Pair { item, before, after: value(&m, &k) });
+        }
+    }
+    out
+}
+
 fn run(seed: u64, steps: u32) -> BTreeMap<u8, u32> {
     let mut r = Run {
         s: Seeded(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15)),
@@ -522,7 +627,9 @@ fn every_kind_of_write_together_reads_as_a_plain_model() {
         SPARSE_HOLE,
         UNENCODABLE,
         RETRY,
+        RULE,
     ];
+    assert!(seeds < 60 || seen[&253] > 500, "few writes were tried: {seen:?}");
     for code in codes {
         assert!(seeds < 60 || seen.contains_key(&code), "no seed met code {code}: {seen:?}");
     }

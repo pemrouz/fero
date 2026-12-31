@@ -14,7 +14,7 @@ use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 
 use crate::num::{ix, ix64, len64};
-use crate::words::{slot_of, AnswerOut, Ask, CallId, Verdict, RULE};
+use crate::words::{slot_of, AnswerOut, Ask, CallId, Judged, Verdict, RULE};
 
 use super::copy::Copy;
 use super::draws::Draw;
@@ -58,8 +58,29 @@ struct Line {
     look: Option<Look>,
 }
 
-/// The rows a look found, and the log end it read, none for any.
-type Look = (Vec<Pair>, Option<(u64, u64)>);
+/// The rows a look found, the log end it read, none for any, and the
+/// kernel's name for that.
+type Look = (Vec<Pair>, Option<(u64, u64)>, super::kernel_copy::Stamp);
+
+/// The answers that leave a copy, the model's and the kernel's, which is
+/// asked too when the run goes beside.
+#[derive(Debug, Default)]
+pub struct Outs {
+    pub model: Vec<AnswerOut>,
+    pub kernel: Vec<AnswerOut>,
+    pub beside: bool,
+}
+
+impl Outs {
+    /// Both judge the write `a`.
+    fn judge(&mut self, c: &mut Copy, a: &Ask) -> Judged {
+        let j = c.p.judge(a, &mut self.model);
+        if self.beside {
+            assert_eq!(c.k.judge(core::slice::from_ref(a), &mut self.kernel), [j], "the judgement of {a:?}");
+        }
+        j
+    }
+}
 
 /// The checked writes one server keeps.
 #[derive(Debug)]
@@ -87,7 +108,7 @@ impl Checks {
     pub fn lost(&mut self, stale: bool, out: &mut Vec<AnswerOut>) {
         for l in &mut self.lines {
             if stale {
-                l.look.iter_mut().for_each(|(_, stamp)| *stamp = None);
+                l.look.iter_mut().for_each(|l| l.1 = None);
             } else {
                 out.extend(core::mem::take(l).asks.iter().map(no_leader));
             }
@@ -96,39 +117,48 @@ impl Checks {
 
     /// The word for the look out in `slot`, if one is, on the copy `c`; or,
     /// now and then a while later, a look at what waits there.
-    pub fn turn(&mut self, slot: u32, d: &mut Draw, c: &mut Copy, audit: &mut Audit, out: &mut Vec<AnswerOut>) -> Did {
-        let (check, line, p, mut did) = (self.check, &mut self.lines[ix(slot)], &mut c.p, Did::new());
-        let Some((seen, stamp)) = line.look.take() else {
+    pub fn turn(&mut self, slot: u32, d: &mut Draw, c: &mut Copy, audit: &mut Audit, out: &mut Outs) -> Did {
+        let (check, line, mut did) = (self.check, &mut self.lines[ix(slot)], Did::new());
+        let Some((seen, stamp, name)) = line.look.take() else {
             while !line.asks.is_empty() && !d.one_in(4) {
-                let seen = p.look(line.asks.iter());
+                let seen = c.p.look(line.asks.iter());
+                if out.beside {
+                    let rows: Vec<_> = seen.iter().map(|(a, b)| [a, b].map(|t| t.as_ref().map(value_out))).collect();
+                    assert_eq!(c.k.look(line.asks.make_contiguous()), rows, "a look at {:?}", line.asks);
+                }
                 if !seen.is_empty() {
                     did.extend((seen.len() > 1).then_some("a look for many writes"));
-                    line.look = Some((seen, Some(p.stamp(slot))));
+                    line.look = Some((seen, Some(c.p.stamp(slot)), c.k.stamp(slot)));
                     break;
                 }
                 let a = line.asks.pop_front().expect("one waits");
-                let j = p.judge(&a, out);
+                let j = out.judge(c, &a);
                 did.push(if j.logged() { "a write logged with no check" } else { "a write that needs no check" });
             }
             return did;
         };
-        if stamp.is_some_and(|s| p.stamp(slot) != s) && p.wrong != Some(Wrong::Blind) {
+        let moved = stamp.is_some_and(|s| c.p.stamp(slot) != s);
+        assert!(!out.beside || moved == (c.k.stamp(slot) != name), "whether slot {slot} moved since its look");
+        if moved && c.p.wrong != Some(Wrong::Blind) {
             did.push("a clash of checked writes");
             return did;
         }
         for pair in seen {
             let Some(a) = line.asks.pop_front() else { break };
             if check.takes(&pair) {
-                p.judge(&a, out);
+                out.judge(c, &a);
                 did.push("a checked write judged");
                 continue;
             }
-            let before = p.records();
-            if p.refuse(&a, out).verdict == Verdict::Refused(RULE) {
+            let (before, j) = (c.p.records(), c.p.refuse(&a, &mut out.model));
+            if out.beside {
+                assert_eq!(c.k.refuse(&a, &mut out.kernel), j, "the refusal of {a:?}");
+            }
+            if j.verdict == Verdict::Refused(RULE) {
                 audit.noes.insert((a.session, a.link_ask), (before, a));
                 did.push("a write its check refused");
             }
-            if p.wrong != Some(Wrong::Past) {
+            if c.p.wrong != Some(Wrong::Past) {
                 break;
             }
         }

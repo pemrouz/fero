@@ -1,6 +1,6 @@
 # A check of the app's own on each write (A4)
 
-This page is the plan of step A4 of slice 4 ([SURFACE.md](SURFACE.md) section 6): a resource says, in a function, which writes it takes. **None of it is built.** Section 1's words are the owner's to pick (section 8).
+This page is the plan of step A4 of slice 4 ([SURFACE.md](SURFACE.md) section 6): a resource says, in a function, which writes it takes. **Built so far: the model, and the kernel's part of it** (section 5). Section 1's words are the owner's to pick (section 8).
 
 ## 1. What a user writes
 
@@ -97,6 +97,8 @@ The first, third, fourth and fifth stand for four of the six that SURFACE 2.2 na
 - The look tried each write by its condition alone. One that was a repeat, or stood behind a gap, was then counted as landed, and the check of the next one saw a row that never was. Now its number is tried first, and a look ends at the first write that would change nothing.
 - The watch was a step's, which a refusal in the log does not mark. A write held up by a gap, so never checked, landed once the refusal before it had filled the gap. Now any record is a clash, and a write that needs no check is judged on the very log end that says so.
 - The look left out the test for a writer's own live call. The judge refused such a write `retry`, and the check of the next one had seen a row that never was.
+
+**The kernel's look and refusal are built** ([check.rs](../crates/kernel/src/check.rs)), and run beside the model in the same seeds. A second plain model holds each kind of write a look can try, an op, a merge, a batch, a room write, a ttl, a lock, a tie ([mix.rs](../crates/kernel/tests/mix.rs)): what is tried leaves no trace, says the rows before and after, and stops where nothing would change.
 
 ## 6. Order of work
 

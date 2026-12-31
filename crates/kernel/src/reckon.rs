@@ -50,7 +50,7 @@ fn room_most(w: &Write<'_>) -> u64 {
 /// out, so counts nothing. Cold, so a plain write's `most` stays small
 /// enough to sit inline in the judge's walk of a step's asks.
 #[cold]
-fn batch_most(w: &Write<'_>) -> u64 {
+pub(crate) fn batch_most(w: &Write<'_>) -> u64 {
     item_most(w) + w.more().map(|m| m.map_or(0, |m| item_most(&m))).sum::<u64>()
 }
 

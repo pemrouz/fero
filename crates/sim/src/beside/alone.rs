@@ -9,7 +9,7 @@
 //!
 //! In a run with a check of the app's own ([`checked`], spec/RULES.md 5) each
 //! write waits for it, but those of writer 1, which stand for what fero
-//! removes by itself. The kernel has none of this yet.
+//! removes by itself.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -20,7 +20,7 @@ use crate::num::ix;
 use crate::trace::Trace;
 use crate::words::{slot_of, AnswerOut, AskBody, CallId, StepAsk, StepSaid, Verdict, RULE, UNKNOWN};
 
-use super::checked::{Audit, Check, Checks};
+use super::checked::{Audit, Check, Checks, Outs};
 use super::copy::{both_hold, follow, Copy};
 use super::draws::{Draw, How, Writers};
 use super::record::{read, Item};
@@ -85,7 +85,7 @@ fn run(seed: u64, wrong: Option<Wrong>, seen: &mut Seen, checks: bool) {
         w: Writers::new(how),
         seen,
         c,
-        beside: wrong.is_none() && !checks,
+        beside: wrong.is_none(),
         t: Trace::new(),
         lines: [Lines::default(), Lines::default()],
         checks: check.map(|c| ([Checks::new(c), Checks::new(c)], Audit::new(c))),
@@ -196,7 +196,7 @@ impl Alone<'_> {
         if self.lead != Some(n) || self.d.one_in(2) {
             return;
         }
-        let (mut out, c) = (Vec::new(), &mut self.c[ix(n)]);
+        let (mut out, c) = (Outs { beside: self.beside, ..Outs::default() }, &mut self.c[ix(n)]);
         let (before, slot) = (c.p.log_end(), self.d.either());
         for what in up[ix(n)].turn(slot, &mut self.d, c, audit, &mut out) {
             self.seen.add(what, 1);
@@ -204,7 +204,8 @@ impl Alone<'_> {
         if c.p.log_end() != before {
             self.moved.iter_mut().for_each(|m| *m += 1);
         }
-        self.told(n, &out);
+        self.same(out.kernel, &out.model);
+        self.told(n, &out.model);
     }
 
     /// A turn of one partition's line on copy `n`.

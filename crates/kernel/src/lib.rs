@@ -56,6 +56,7 @@ mod apply;
 mod batch;
 pub mod big;
 mod calls;
+mod check;
 pub mod chunks;
 mod consensus;
 pub mod effect;
@@ -122,6 +123,7 @@ mod whole;
 mod window;
 
 pub use big::Big;
+pub use check::Stamp;
 pub use chunks::{Chunks, Share};
 #[cfg(feature = "tally")]
 pub use consensus::Done;

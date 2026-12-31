@@ -1,12 +1,10 @@
 //! What one step of a group gives back (DESIGN 2.4): answers, the sealed
 //! batch, notices and the calls handed up, in buffers the caller owns.
 //!
-//! Every answer is in [`Effects::answers`]. Two side lists say what two
-//! kinds of them are, each by the answer's place there: [`Effects::hands`]
-//! the answers to handed-in writes, each with its number in the run, and
-//! [`Effects::ends`] the answers to calls at their handler's end, each
-//! with its value's bytes in [`Effects::results`]. An answer to a plain
-//! write is in neither, so [`Answer`] holds nothing for them.
+//! Every answer is in [`Effects::answers`]. A side list, [`Effects::ends`],
+//! names the answers to calls at their handler's end by their place there,
+//! each with its value's bytes in [`Effects::results`], so [`Answer`] holds
+//! nothing for them.
 //!
 //! [`crate::Group::step`] clears the [`Effects`] it is given and keeps
 //! their capacity, so in steady state the buffers stop growing.
@@ -249,8 +247,12 @@ pub struct Effects {
     /// steps the item and those after it again (spec/SHELL.md 2.6).
     pub full: Option<u32>,
     /// With a `Step`: what the kernel says to the question (SHAPES 10.2);
-    /// nothing with [`Effects::full`].
+    /// nothing with [`Effects::full`]. With a `Look`: the rows of the asks
+    /// looked at (`check.rs`).
     pub said: Vec<u8>,
+    /// With a `Look`: how many of the asks it looked at, the first ones.
+    /// The next one, if there is one, changes nothing as things stand.
+    pub looked: u32,
     /// Which answers are calls' at their handler's end, and which are ops'
     /// done answers, in rising place: each with its value, the return
     /// value or the result the op made.
@@ -285,6 +287,7 @@ impl Effects {
         self.checked = None;
         self.full = None;
         self.said.clear();
+        self.looked = 0;
         self.ends.clear();
         self.results.clear();
         #[cfg(feature = "tally")]

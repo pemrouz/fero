@@ -168,6 +168,7 @@ impl Group {
     /// When no batch sealed waits for its place in the log, and at each
     /// fault the fold of an entry names.
     pub(crate) fn dropped(&mut self, c: &mut Chunks, target: Option<u32>, tail: &[Entry<'_>], fx: &mut Effects) {
+        self.shifts += 1;
         let code = if target.is_some() { MOVED } else { NO_LEADER };
         // A plain write's answer names the transfer's target; an answer to
         // a copy of a call is `unknown` (DESIGN 2.7).

@@ -138,6 +138,21 @@ impl Ask {
     }
 }
 
+/// The reply token of `a`, whose number is `number`.
+fn reply(a: &Ask, number: u64) -> Reply {
+    let (link, ask) = a.token.unwrap_or((link(a.copy), number));
+    Reply { link, tag: 4, ask, session: 1 }
+}
+
+/// A row a look says a write changes: the item of its batch that does,
+/// counted from 1, and the row before and after it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pair {
+    pub item: u64,
+    pub before: Option<Vec<u8>>,
+    pub after: Option<Vec<u8>>,
+}
+
 /// The flag of a step's first question.
 pub const FIRST: u8 = flag::FIRST;
 
@@ -320,10 +335,6 @@ impl Bench {
             })
         };
         let numbers: Vec<u64> = asks.iter().map(&mut number).collect();
-        let reply = |a: &Ask, number| {
-            let (link, ask) = a.token.unwrap_or((link(a.copy), number));
-            Reply { link, tag: 4, ask, session: 1 }
-        };
         if let [a @ Ask { what: What::Call, .. }] = asks {
             let &Ask { stream, floor, copy, before, .. } = a;
             let (rows, number) = (a.rows(), numbers[0]);
@@ -331,11 +342,18 @@ impl Bench {
             self.step(Input::Call(CallAsk { reply: reply(a, number), stream, number, floor, copy, before, rows }));
             return numbers;
         }
+        self.as_read(asks, &numbers, |b, list| b.step(Input::Asks(list)));
+        numbers
+    }
+
+    /// `f` on `asks`, none a call, as the door reads them, each with its
+    /// number.
+    fn as_read(&mut self, asks: &[Ask], numbers: &[u64], f: impl FnOnce(&mut Bench, &[kernel::Ask<'_>])) {
         let writes: Vec<(Vec<u8>, Vec<u8>)> =
             asks.iter().map(|a| (a.bytes(), a.more.iter().flat_map(Ask::bytes).collect())).collect();
         let mut keys = Keys::new();
         let mut list = Vec::new();
-        for ((a, &number), (first, next)) in asks.iter().zip(&numbers).zip(&writes) {
+        for ((a, &number), (first, next)) in asks.iter().zip(numbers).zip(&writes) {
             let item = match a.what {
                 What::Mark(slot) => Item::Mark(slot),
                 _ => {
@@ -347,8 +365,46 @@ impl Bench {
             let parts = AskParts { stream, number, floor, copy, before, count, item };
             list.push(kernel::Ask { reply: reply(a, number), parts });
         }
-        self.step(Input::Asks(&list));
-        numbers
+        f(self, &list);
+    }
+
+    /// A look at `asks`, numbered writes of one slot (spec/RULES.md 3): the
+    /// pairs of each looked at. None when the open batch must be sealed first.
+    pub fn tried(&mut self, asks: &[Ask]) -> Option<Vec<Vec<Pair>>> {
+        let numbers: Vec<u64> = asks.iter().map(|a| a.number.expect("the test numbers this ask")).collect();
+        self.as_read(asks, &numbers, |b, list| b.step(Input::Look(list)));
+        assert_eq!(self.now(), [], "a look answers nothing");
+        if self.fx.full.is_some() {
+            assert_eq!((self.fx.looked, self.fx.said.len()), (0, 0), "a look that waits for a seal says nothing");
+            return None;
+        }
+        let (mut r, mut keys, mut last) = (Reader::new(&self.fx.said), Keys::new(), None);
+        let mut all = Vec::new();
+        for _ in 0..self.fx.looked {
+            let mut pairs = Vec::new();
+            while let item @ 1.. = r.varint().unwrap() {
+                let mut row = |last: Option<&Pair>| match r.u8().unwrap() {
+                    said::GONE => None,
+                    said::WROTE => Some(r.value(&mut keys).unwrap().to_vec()),
+                    said::LAST => last.expect("a pair before this one").after.clone(),
+                    b => panic!("no such row: {b}"),
+                };
+                let before = row(last.as_ref());
+                let pair = Pair { item, before, after: row(None) };
+                last = Some(pair.clone());
+                pairs.push(pair);
+            }
+            all.push(pairs);
+        }
+        assert!(r.is_done(), "a look says no more than its pairs");
+        Some(all)
+    }
+
+    /// `a`, a numbered write, refused by its resource's check, with `code`.
+    pub fn refuse(&mut self, a: &Ask, code: u8) {
+        let number = a.number.expect("the test numbers this ask");
+        self.as_read(core::slice::from_ref(a), &[number], |b, list| b.step(Input::Refuse(&list[0], code)));
+        assert_eq!(self.fx.full, None);
     }
 
     /// One ask: its number.

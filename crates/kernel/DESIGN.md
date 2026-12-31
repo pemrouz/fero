@@ -99,7 +99,7 @@ One `Group` is one group on one copy. `Chunks`, the resource's list of places, i
 | `index.rs`, `overlay.rs` | the key index, a key's hash to its row number or overlay id; and the keys judged with no place yet. A key leaves the overlay at its first whole-row record applied, and its place takes its log-end facts, so no count of pending records is kept |
 | `end.rs` | a key's log-end facts: from its place, else the overlay, else (0, 0) and not there |
 | `streams.rs`, `seq.rs`, `time.rs` | applied and at the log end: each `(slot, stream)`'s mark and kept answers, slot sequences, writer time; and the members' clock readings |
-| `judge.rs`, `warm.rs`, `reckon.rs`, `end_value.rs`, `shape.rs`, `whole.rs`, `run_stream.rs`, `calls.rs`, `step.rs`, `lapse.rs`, `rowless.rs` | the judge, its warming, the most an ask can add, its read of a value at the log end and the walk that folds it, what is judged whole, `retry` behind a live call, calls, steps, ended sessions, a group that keeps no rows (2.5) |
+| `judge.rs`, `warm.rs`, `reckon.rs`, `end_value.rs`, `shape.rs`, `whole.rs`, `run_stream.rs`, `calls.rs`, `step.rs`, `check.rs`, `lapse.rs`, `rowless.rs` | the judge, its warming, the most an ask can add, its read of a value at the log end and the walk that folds it, what is judged whole, `retry` behind a live call, calls, steps, ended sessions, a group that keeps no rows (2.5) |
 | `batch.rs` | the open batch, the record writer, the seal and its cap (2.4) |
 | `tail.rs`, `apply.rs`, `fold.rs` | what a leader holds until its entries apply; a committed entry, from its tail rows or its bytes; one change into its place, by `wire`'s edits (2.6) |
 | `lead.rs`, `expiry.rs`, `window.rs` | leadership and the log's end (2.7); a row's end (SURFACE 5.13); the take and the reads as of it (2.4) |
@@ -162,6 +162,7 @@ A **kernel fault** or a **caller's fault** is a panic that names the fault, with
 | `Asks` | E2, E4 | warms every ask's key, then judges them in order |
 | `Call` | E2 | one call, in arrival order between steps of `Asks`. Its slot and partition come from `CallAsk.rows`: a list already walked, or with no step, is a caller's fault. The kernel reads no method and no argument; the caller finds its call by the `Reply` in `CallUp` |
 | `Step` | E3 | one question of a step (SHAPES 10.2), read strictly before anything changes. 2.5, "Steps", has the caller's faults. A root call's end never comes here: Node answers it itself |
+| `Look`, `Refuse` | E1 | writes the app checks ([RULES.md](../../spec/RULES.md) 3; `check.rs`): a look tries asks of one slot at the log end, says each row they change, and puts all of it back; a refusal by the check goes past the stream's check, as any final one |
 | `Seal { clock }` | E5 | on a leader whose batches all have their place, logs the expiry of each row whose end has passed, with an open batch or none (2.5, "Rows with an end"). Then closes the open batch, if it holds a record. Its writer time is the clock, or the last batch's if that is later (`writer-time.3`) |
 | `Appended`, `Dropped` | E5 | the sealed batch's index and term; or Raft dropped the newest sealed batch (2.7) |
 | `Committed` | E6 | sends the answers that waited (2.6) |
@@ -444,7 +445,7 @@ A drop is 2.7's.
 
 Two cuts that read the name only when the ask's own stream has a live run were built, counted and taken out. The first cost a plain write more with link-time optimisation. The second saved 158 to 284 instructions an ask at 1 to 64 running calls and cost 226 more at 256; 5.6's rule cannot keep it, since PK1's frame runs no call. Whether to take it is 7.3 item 17.
 
-This section is held by `tests/judge.rs`, `calls.rs`, `step.rs`, `step_end.rs`, `steps_alone.rs`, `run_stream.rs`, `lapse.rs`, `values.rs`, `batches.rs`, `expand.rs`, `now_push.rs`, `ttl.rs` and `cap.rs`, by Node's door row in `tests/node.rs`, and against the plain model by the runs of `crates/sim/src/beside.rs`. `mix.rs` and `mix_calls.rs` hold it to a plain model of their own, `tests/mixes/`.
+This section is held by `tests/judge.rs`, `calls.rs`, `step.rs`, `step_end.rs`, `looks.rs`, `steps_alone.rs`, `run_stream.rs`, `lapse.rs`, `values.rs`, `batches.rs`, `expand.rs`, `now_push.rs`, `ttl.rs` and `cap.rs`, by Node's door row in `tests/node.rs`, and against the plain model by the runs of `crates/sim/src/beside.rs`. `mix.rs` and `mix_calls.rs` hold it to a plain model of their own, `tests/mixes/`.
 
 ### 2.6 The tail
 

@@ -718,7 +718,7 @@ impl Group {
     /// stream's check, which gave `seat`: its key found, then the judge as
     /// a batch's item; with `ROWLESS`, a group's that keeps no rows, with
     /// no key read ([`Group::publish`]).
-    fn item<const ROWLESS: bool>(
+    pub(crate) fn item<const ROWLESS: bool>(
         &mut self,
         c: &mut Chunks,
         ask: &Ask<'_>,

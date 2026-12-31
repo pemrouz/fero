@@ -74,8 +74,11 @@ pub mod said {
     /// A row, its version before its value.
     pub const ROW: u8 = 1;
     /// A row whose newest record is the step's own, so it has no version
-    /// yet.
+    /// yet. In a look at writes the app checks, any row.
     pub const WROTE: u8 = 2;
+    /// In a look at writes the app checks (spec/RULES.md 3): the row before
+    /// a write is the row after the one before it.
+    pub const LAST: u8 = 3;
 }
 
 /// How a handler ended (field 3).

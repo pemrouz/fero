@@ -285,7 +285,15 @@ impl Group {
     /// its value alone when its newest record is past `before`, the slot's
     /// last sequence before the step's own writes. With a `path`, how much
     /// of it is left and the value it reaches, in place of the row's.
-    fn put_row(&mut self, c: &Chunks, key: &[u8], path: Steps<'_>, before: u64, held: &dyn Held, out: &mut Vec<u8>) {
+    pub(crate) fn put_row(
+        &mut self,
+        c: &Chunks,
+        key: &[u8],
+        path: Steps<'_>,
+        before: u64,
+        held: &dyn Held,
+        out: &mut Vec<u8>,
+    ) {
         let h = self.index.hash(key);
         let store = Store { chunks: c, big: &self.big, index: &self.index, overlay: &self.overlay };
         let end = end_of(store, h, &KeyWords::pack(key), self.index.first(h), false);

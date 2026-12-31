@@ -177,6 +177,12 @@ pub enum Input<'a> {
     /// this copy took. A caller steps a server's questions in the order its
     /// main thread asked them.
     Step(wire::step::Question<'a>),
+    /// A look at asks of one slot, writes all, whose rows the app's check
+    /// reads before they are judged (spec/RULES.md 3; `check.rs`). It
+    /// changes nothing.
+    Look(&'a [Ask<'a>]),
+    /// The app's check refused this write, by this code (`check.rs`).
+    Refuse(&'a Ask<'a>, u8),
     /// E5: close the open batch, stamped with this clock as writer time.
     Seal { clock: u64 },
     /// E5: the batch just sealed is in the log at this index and term.
