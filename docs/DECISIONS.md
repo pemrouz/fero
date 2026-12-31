@@ -1339,3 +1339,14 @@ Consequences:
 - Equal versions of a resource say equal rows. Unequal ones may too: a write refused in the log moves the place and no row.
 - A version of a whole project, over its resources, is not built now. A short place a resource is what would make one cheap.
 - Whether a client may filter a whole resource with no view made for it on a server is still open. It is asked with the next stage.
+
+## V5-113 — The bytes of a folder's files, and an older folder refused (2026-12-30; the owner's answer)
+
+Context: the disk form (spec/DISK.md) gives a server's folder new files: a hold and a `start` for each group, a record for each server start, and the log's files in one place. A folder made by the builds before it has another tree, and its log another format.
+
+Decision: the bytes are those of DISK 3: a hold's text line and the line that lets it go, the fields of `start`, and the journal's format 3. A folder in the older format is refused by name (`dir-version`), and nothing in it is read, changed or deleted.
+
+Consequences:
+- A person can read a hold with any text tool.
+- A folder of the older format is not carried over: to go on, a server starts in a new folder. A converter would serve only folders made before the first release.
+- A change to these bytes is a decision of its own.

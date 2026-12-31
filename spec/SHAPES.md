@@ -74,8 +74,8 @@ Why "only the shortest form": a client's record bytes become part of a batch onl
 | group name | resource id, then group number: 18 bytes | Names one group on a journal row and in a Raft message | P, question 6 |
 | group incarnation | `varint` | Rises when a group is made again. Names old segments and snapshots in the store. *Slice 2's draft (HEAL 2.15, 3.3):* 0 when a group is founded; an operator's recovery raises it by one (`meta-directory.2`) | S (field), P (encoding) |
 | slot | `u16`, 0 to 4,095 | A fixed hash bucket of partitions. A partition's slot comes from its hash, so a position never says it. The hash is below | S (count, A-16 in LAYERS 0.1), P (encoding and hash) |
-| member id | `id16` | One server process's dir. It is the disk incarnation: a new or wiped disk can never repeat one | S (128 bits, DESIGN-V5 4.1), question 5 for its use as the member's name |
-| peer id | `u64` | The id the ported Raft uses for a voter or learner, as etcd's does (HEAL 2.1, 3.1, 3.3): FNV-1a 64 (as the slot's hash, below) over the member name's 16 bytes (7.3 `HELLO` field 5), then the disk id's 16 bytes (6.2 field 6), read as a whole number. So a wiped dir comes back as a new peer (`raft-config.15`, `disk-incarnation.2`). 0 is Raft's "none", so a dir whose peer id is 0 is refused `config`, and a `HELLO` that makes one closes its link (a chance of one in 2^64) | P (question 5, closed for the peer id) |
+| member id | `id16` | The root's id (DISK 2.9). It is the disk incarnation: a new or wiped disk can never repeat one | S (128 bits, DESIGN-V5 4.1), question 5 for its use as the member's name |
+| peer id | `u64` | The id the ported Raft uses for a voter or learner, as etcd's does (HEAL 2.1, 3.1, 3.3): FNV-1a 64 (as the slot's hash, below) over the 16 bytes of the root's id (6.2 field 6), read as a whole number. So a root is the same peer at another address, and one whose `data/` was deleted comes back as a new one (`raft-config.15`, `disk-incarnation.2`). 0 is Raft's "none", so a dir whose peer id is 0 is refused `config`, and a `HELLO` that makes one closes its link (a chance of one in 2^64) | P (question 5, closed for the peer id) |
 | session id | `u64` | One client process's life. A restarted process takes a new one | O, question 5 |
 | call id | `varint` | A writer's count of its attempts under one stream id (7.5 field 5) in its life, from 1. It only rises. The `ASK` carries it (7.5 field 19, V5-49 item 2) | S (field), P (encoding) |
 | attempt id | the stream id, then the call id | Names one attempt, a write's, a bare mark's or a call's, for people: a `FeroError`'s text is the stream id in hex, a dash, then the call id (question 29). Stream numbers, not it, keep a copy from being applied twice (`stream-numbers.7`) | S (V5-49 item 2) |
@@ -247,30 +247,39 @@ Rules that depend on it: `batch-checksum`, `journal`, `raft-log`, `raft-commit`,
 
 ### 6.1 The dir's files
 
-Shape state: **draft**. The journal, the lock file and the boot record are built in slice 1. Group segments and local snapshots come in slice 2. The store's objects come later still.
+Shape state: **draft**, but for the bytes [DISK](DISK.md) 3 fixes: a hold, a `start`, and a journal segment in format 3 (V5-113). Slice 1 builds the journal and the disk form's step D1. Group segments and local snapshots come in slice 2. The store's objects come later still.
 
-*Under the disk form (DISK 2.1 to 2.6, 3) the takeover marker, the live and retired folders and the boot record (6.2) go, the lock's line is the record in `#log/`, and a server start's word is where these names say epoch.* Files roll by a new file and an unlink, never by cutting in place *(checked: `dir-lease.14`, `dir-lease.18`)*.
+[DISK](DISK.md) 2.1 draws the tree. `<word>` is the word of the server start that made the file, 16 lowercase hex digits, and `<table>` a table's name written as a folder's. Files roll by a new file and an unlink, never by cutting in place *(checked: `dir-lease.14`, `dir-lease.18`)*. A file *made whole* is written as a side file beside its name, flushed and hard-linked onto it: the side name is the name, then `-<word>` where the name does not end in it, then `.new`, with a `#` before it all in `#held/`. A side file a crash left is never read.
+
+| File | Name, under the root | Holds | State |
+|---|---|---|---|
+| project | `project` | The project's name in hex, one line, made whole at the root's first open; read before anything is made (`dir-lease.19`, DISK 2.2) | P |
+| root's id | `data/#id` | 16 random bytes, made whole once (DISK 2.9) | N |
+| a table's note | `data/#held/<table>` | The id of a table this root holds a copy of: 16 bytes, made whole once (DISK 2.9) | N |
+| server start's record | `data/#log/<word>` | One line of text, made whole (DISK 2.2): `fero-lock 1 pid=<pid> start=<ticks> boot=<boot id> ns=<pid namespace> host=<machine id> epoch=0 made=<ns> address=<address>`; its touch time is the file's modified time, never a write of the line | S (fields), P (encoding) |
+| hold | `data/<table>/<g>/hold-<n>`, `g` the group's number and `n` the hold's, from 1 | A line, made whole: `fero-hold 1 word=<word> made=<ns>`. Once let go, a second: `let-go <ns> upto=<chain>`, `upto` the chain number where the holder's own lines stop. A torn second line, or one with no `upto`, counts as not let go (DISK 2.3, 2.6) | S |
+| start | `data/<table>/<g>/start-<n>-<word>` | What hold `n` stands on, 6.2. Written whole under its side name, flushed and renamed (DISK 2.3 step 4) | S |
+| journal segment | `data/#log/<word>-<first chain number>` | Journal rows, 6.6 | S |
+| spare segment | `data/#log/<word>-spare-<n>` | The next journal segment, made ahead at full size with its header, flushed, and not yet named; renamed to its segment's name when the journal reaches it (SHELL 2.3) | S (made ahead, `journal.18`), P (name) |
+| reserve segment | `data/#log/<word>-reserve` | At least 1 MiB kept for removes, votes, member changes, handovers and retention marks. A journal segment (6.6) made as the spare is; when the journal opens it, it is renamed to its segment's name with field 3 set to 1 (`journal.14`; HEAL 2.11) | S (size, E-29), P (name; question 3, closed) |
+| condemned file | `data/#log/<word>-condemned` | Written, if it can be, when a write or a flush failed (`journal.12`). A take that would read that start's lines refuses its table (DISK 2.3) | S (field, `journal.12`), P (name) |
+| hosts file | `data/#log/<word>-hosts-<n>`, `n` from 0 in a start | *Slice 2's draft (HEAL 2.1):* each other host's disk id a `HELLO` named: one line, `fero-hosts 1`, then `<member name>=<disk id>` in hex for each, one space between; written whole and flushed before a kernel thread takes the `HELLO` that adds one. Which of them a start reads is DISK 2.2's | P |
+| recorder tape | `runs/<time>/tape-<thread>-<first event number>`, `<time>` the `made` of the start's record: one tape a kernel thread, the thread's number in the start from 0, the front's (SHELL 2.15) | Section 10 | P |
+| node settings | `runs/<time>/node-<thread>` | What a kernel thread's Node was made with, so a replay of its tape makes the same Node (SHELL 2.9). One line of text, written once before the thread's first step, never flushed: `fero-node 6` (a reader refuses any other head, `fero-node 5` too: an older build's record does not replay), then `<key>=<value>` fields with one space between, in this order: `every` (the tape's digest spacing), `me` (this server's place in `hosts`), `hosts` (the addresses, a comma between), `disks` (`NodeOpts.disks`, the hosts file's, in hex, `-` for this server's and one not kept, a comma between), `seed` (`NodeOpts.seed`, 32 hex digits), `key` (`NodeOpts.index_key`, 32 hex digits, crates/kernel/DESIGN.md 2.2), `held` (always 1: every open restores by its take), `box` (`NodeOpts.one_box`, 1 or 0), `ids` (`NodeOpts.ids`, on the front and the one Node: each table's id at boot, as its newest `start` marks it, rising by name, a comma between, as `<name in hex>:<mark>:<id in 32 hex digits>:<home>`, `<mark>` 1 a candidate or 2 kept, `<home>` always 0, since a boot reads no row; `-` for none and on a thread that holds groups), `thread`, `group` (`none` for the front; `opened` for a shared thread, whose tape names its groups; `<resource id in 32 hex digits>:<group number>` for a thread of one group; `all` under `one`), `threads` (`shared`, `group` or `one`), after `shared` alone `cores` (the most threads that hold groups), `first` (the thread's first row number, always 1), Node's Raft dials (`tick-ms`, `committed`, `inflight`, `uncommitted`, `grant`, `memory`, `ping-ms`, `ping-most-ms`, `restore-at-open`, always 1, `ping-idle` as 0 or 1, `transfer` as `none` or `<group>:<server>`), `flow`'s dials (`ring`, `queue`, `part`, `frame`, `past`), `fresh-ms`, `session-ms`, `election-ms`, and last `project`, its name's bytes in hex. The key is in this file only: no tape file and no tape event holds it | N (fields), P (name) |
+
+**Slice 2's drafts, not built.** Each is a file of its group's folder, `data/<table>/<g>/`:
 
 | File | Name (draft pick) | Holds | State |
 |---|---|---|---|
-| lock | `lock` | The holder, put in place in one atomic step: one line of text (SHELL 2.4), `fero-lock 1 pid=<pid> start=<ticks> boot=<boot id> ns=<pid namespace> host=<machine id> epoch=<epoch> made=<ns>`; its touch time is the file's modified time, never a write of the line | S (fields), O question 16 for the encoding |
-| project | `project` | The project's name in hex, one line, written and flushed at the dir's first open; read before the lock (`dir-lease.19`, SHELL 2.4) | P |
-| journal segment | `journal-<epoch>-<first chain number>` | Journal rows, 6.4 | S (epoch in the name), P (the rest) |
-| spare segment | `spare-<epoch>-<n>` | The next journal segment, made ahead at full size with its header, flushed, and not yet named; renamed to its segment's name when the journal reaches it (SHELL 2.3) | S (made ahead, `journal.18`), P (name) |
-| condemned file | `condemned-<epoch>` | Written, if it can be, when a write or a flush failed (`journal.12`). A boot that finds one in any retired folder refuses the dir | S (field, `journal.12`), P (name) |
-| resource id | `resource-<name hash>-<epoch>`. *Slice 2's draft (HEAL 1.3, 3.1):* inside the live folder `e<epoch>/`, so a paused old holder cannot write it after the rename; `<name hash>` is `kernel::name_hash` of the project and the name, as 32 lowercase hex digits: FNV-1a 64 over the project's UTF-8, the byte 0, the name's UTF-8 and the byte 0, then the same with that last byte 1, each hash low byte first; not the resource's id (HEAL 2.3) | Per resource: nothing, a candidate id, an adopted id, or the id of a copy held. In bytes, 6.10 | S (content), P (name and bytes; question 16, closed for it) |
-| group folder | `groups/<resource id>-<group>/`, inside the live folder: the resource id as 32 lowercase hex digits, the group number in decimal | *Slice 2's draft (HEAL 1.3):* one folder a group copy, holding its group segments, its snapshots, its part files and its marks | P |
-| group segment | `seg-<epoch>-<incarnation>-<first>`, in the group's folder: the group's incarnation (section 2) and the Raft index of its first entry, in decimal | *Slice 2's draft (HEAL 2.10, 3.1):* a group's own journal rows, copied out of flushed ones, with an index by entry (6.9) | S (field, `journal.9`), P (name and bytes; question 3, closed) |
-| reserve segment | `reserve-<epoch>` | At least 1 MiB kept for removes, votes, member changes, handovers and retention marks. *Slice 2's draft (HEAL 2.11, 3.1):* a journal segment (6.6) made as the spare is, at full size with its header and flushed before it is named; when the journal opens it, it is renamed to its segment's name with field 3 set to 1 (`journal.14`) | S (size, E-29), P (name; question 3, closed) |
-| local snapshot | `snap-<epoch>-<incarnation>-<index>`, in the group's folder: the incarnation and the Raft index it stands at, in decimal | Section 9. *Slice 2's draft (HEAL 1.3, 3.1)* | P (name) |
-| part file | `part-<epoch>-<n>`, in the group's folder, `n` counting from 1 in a life | *Slice 2's draft (HEAL 1.3):* a snapshot or a group segment still being written or received, in the bytes of the file it will be named as. It is flushed, closed and only then renamed to its own name, and the folder flushed (a sealed file, HEAL 1.3); boot never reads one, and the next boot unlinks it. Its header's file kind is that of the file it becomes, so the rename makes it that file with no write: it has no kind of its own. Every sealed file is first a part file, so that kind is 4 to 8, and a part file sits in the folder of the file it becomes (the live folder for a resource id file, 6.10), where the next boot unlinks it too | P |
-| bad marks | `bad-<epoch>`, in the group's folder | *Slice 2's draft (HEAL 2.12, 3.1):* this copy's bad batches (`disk-incarnation.1`), 6.11. Written sealed, as a part file renamed over the last; unlinked once no mark is left | P |
-| unsure mark | `unsure-<epoch>`, in the group's folder | *Slice 2's draft (HEAL 2.12, 3.1):* the copy is unsure: boot cut a bad row at the journal's very end, so it grants no vote and does not stand until a leader's append has given it the leader's whole log. 6.11. Its being there is the mark; it is unlinked when the mark clears | P |
-| recorder tape | `tape-<epoch>-<thread>-<first event number>`, one tape a kernel thread, the thread's number in the life from 0, the front's (SHELL 2.15) | Section 10 | P |
-| node settings | `node-<epoch>-<thread>` | What a kernel thread's Node was made with, so a replay of its tape makes the same Node (SHELL 2.9). One line of text, written once before the thread's first step, never flushed: `fero-node 6` (a reader refuses any other head, `fero-node 5` too: an older build's record does not replay), then `<key>=<value>` fields with one space between, in this order: `every` (the tape's digest spacing), `me` (this server's place in `hosts`), `hosts` (the addresses, a comma between), `disks` (`NodeOpts.disks`, the hosts file's, in hex, `-` for this server's and one not kept, a comma between), `seed` (`NodeOpts.seed`, 32 hex digits), `key` (`NodeOpts.index_key`, 32 hex digits, crates/kernel/DESIGN.md 2.2), `held` (1 when the journal held rows at boot, else 0), `box` (`NodeOpts.one_box`, 1 or 0), `ids` (`NodeOpts.ids`, on the front and the one Node: each id file at boot, rising by name, a comma between, as `<name in hex>:<state>:<id in 32 hex digits>:<home>`, `<home>` what the journal holds of the id's home group, 0 nothing, 1 a copy, 2 the first entry; `-` for none and on a thread that holds groups), `thread`, `group` (`none` for the front; `opened` for a shared thread, whose tape names its groups; `<resource id in 32 hex digits>:<group number>` for a thread of one group; `all` under `one`), `threads` (`shared`, `group` or `one`), after `shared` alone `cores` (the most threads that hold groups), `first` (the thread's first row number: 1, but under `one` the life's first chain number), Node's Raft dials (`tick-ms`, `committed`, `inflight`, `uncommitted`, `grant`, `memory`, `ping-ms`, `ping-most-ms`, `restore-at-open`, always 1, `ping-idle` as 0 or 1, `transfer` as `none` or `<group>:<server>`), `flow`'s dials (`ring`, `queue`, `part`, `frame`, `past`), `fresh-ms`, `session-ms`, `election-ms`, and last `project`, its name's bytes in hex. The key is in this file only: no tape file and no tape event holds it | N (fields), P (name) |
-| hosts file | `hosts-<epoch>-<n>`, `n` from 0 in a life | *Slice 2's draft (HEAL 2.1):* each other host's disk id a `HELLO` named: one line, `fero-hosts 1`, then `<member name>=<disk id>` in hex for each, one space between; written whole and flushed before a kernel thread takes the `HELLO` that adds one. A boot reads the highest `n` that reads, in the newest retired folder with one | P |
+| saved rows | `rows/rows-<n>-<word>-<index>`: the hold's number, its word, and the Raft index the rows stand at | Section 9 (DISK 2.7; HEAL 1.3) | P (name) |
+| group segment | `seg-<word>-<incarnation>-<first>`: the group's incarnation (section 2) and the Raft index of its first entry, in decimal | *Slice 2's draft (HEAL 2.10, 3.1):* a group's own journal rows, copied out of flushed ones, with an index by entry (6.9) | S (field, `journal.9`), P (name and bytes; question 3, closed) |
+| part file | `part-<word>-<n>`, `n` counting from 1 in a server start | *Slice 2's draft (HEAL 1.3):* a snapshot or a group segment still being written or received, in the bytes of the file it will be named as. It is flushed, closed and only then renamed to its own name, and the folder flushed (a sealed file, HEAL 1.3); nothing reads one, and a later take unlinks it. Its header's file kind is that of the file it becomes, so the rename makes it that file with no write: it has no kind of its own. Every sealed file is first a part file, so that kind is 4, 5, 7 or 8 | P |
+| bad marks | `bad-<word>` | *Slice 2's draft (HEAL 2.12, 3.1):* this copy's bad batches (`disk-incarnation.1`), 6.11. Written sealed, as a part file renamed over the last; unlinked once no mark is left | P |
+| unsure mark | `unsure-<word>` | *Slice 2's draft (HEAL 2.12, 3.1):* the copy is unsure: boot cut a bad row at the journal's very end, so it grants no vote and does not stand until a leader's append has given it the leader's whole log. 6.11. Its being there is the mark; it is unlinked when the mark clears | P |
 
-### 6.2 The file header and the boot record
+**The name hash**, `kernel::name_hash` of the project and a name, names the store's id objects (6.12) and makes a member's name (7.3): FNV-1a 64 over the project's UTF-8, the byte 0, the name's UTF-8 and the byte 0, then the same with that last byte 1, each hash low byte first. It is written as 32 lowercase hex digits, and it is not the resource's id (HEAL 2.3).
+
+### 6.2 The file header and a group's `start`
 
 Every binary file starts with the same header *(N: one rule, "a version on every file", READY section 3)*.
 
@@ -280,19 +289,23 @@ Every binary file starts with the same header *(N: one rule, "a version on every
 | 2 | file kind | `u8` | Section 11.4 | N |
 | 3 | format version | `u16` | The layout's version. A reader refuses a version it cannot read | S (a version on every file), P (size) |
 | 4 | reserved | `u8` | Zero | N |
-| 5 | lease epoch | `u64` | The holder that wrote the file | S (field), P (size) |
-| 6 | member id | `id16` | The disk incarnation. A file of another dir is refused. 16 random bytes, drawn once, by the boot that finds no file in the dir, and written into every file after (SHELL 3.1). It makes the peer id (`disk-incarnation.2`) | S (field) |
+| 5 | word | `u64` | The word of the server start that wrote the file (DISK 2.1) | S (field), P (size) |
+| 6 | member id | `id16` | The root's id (DISK 2.9), the disk incarnation. A file of another root is refused. It makes the peer id (`disk-incarnation.2`) | S (field) |
 | 7 | checksum | `crc` over fields 1 to 6 | | N |
 
-The boot record is the header, then:
+A group's `start` (DISK 2.4) is the header, file kind 10 and format version 1, then:
 
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
-| 1 | project | `text` | A dir of another project is refused (`dir-lease.19`) | S (field) |
-| 2 | retired folder's epoch | `u64`, 0 for none | The folder the new holder renamed before it read it | S (field), P (encoding) |
-| 3 | end | `u64` | A bound in the retired folder that this holder never reads past, named before it reads the folder: the bytes of the folder's journal segments laid end to end in chain order, as they stood at the rename. With segments made at full size it is not where the rows end: that comes from the next folder's first chain number, as a segment's end comes from the next segment's name (`journal.4`; SHELL 3.1) | S (field), P (encoding) |
-| 4 | peer id | `u64` | This copy's Raft id, made from the member name and the disk id as section 2 draws it, so a wiped dir boots as a new peer (HEAL 2.1) | P (question 5, closed for the dir) |
-| 5 | checksum | `crc` over fields 1 to 4 | | N |
+| 1 | table | `text` | The table's name, so a folder two names share is never taken for both (DISK 2.1) | S |
+| 2 | copy | `id16` | The copy's id, the root's | S |
+| 3 | table's id | a mark `u8`, then `id16` | The mark: 0 no id yet, and the id is zero; 1 a candidate; 2 kept (DISK 2.9). Any other does not decode | S |
+| 4 | hold | `u64` twice | The hold's number, then its word | S |
+| 5 | hard state | `u64` each | The term, the vote (0 for none) and the commit, at the take or the last save | S |
+| 6 | saved rows | a flag `u8`: 0 none, 1 some, and any other does not decode; with some, `u64` each | The rows file's hold number, word and index (6.1), and the term at that index | S |
+| 7 | ranges | a count `u32`, then `u64` each | The older lines that still count, in the order of the holds: for each a server start's word, the first chain number that counts and the last | S |
+| 8 | own lines | `u64` | The chain number from which this holder's own lines begin | S |
+| 9 | checksum | `crc` over fields 1 to 8 | Nothing follows it: a file with bytes past it does not decode | S |
 
 ### 6.3 One journal row
 
@@ -340,7 +353,7 @@ A follower writes a cut before the entries that replace its tail. Boot replays c
 
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
-| 1 | file header | 6.2, format version 2 | | N |
+| 1 | file header | 6.2, file kind 2 and format version 3 | | N |
 | 2 | first chain number | `u64` | The chain number of the first row. The name carries it too, and the next segment's name says where this one ends | S (end from the next name, `journal.4`), P (encoding) |
 | 3 | from the reserve | `u8` | 1 when the segment was opened from the reserve, so data cannot ride in behind the row that opened it | S (`journal.14`, on in slice 2), P (encoding) |
 | 4 | rows | 6.3, one after another | A torn or short row at the very end is cut at boot | S |
@@ -392,25 +405,15 @@ A group's own journal rows, copied as they are, out of journal rows a flush has 
 
 A group segment holds at most 4 GiB, by its `u32` places *(the builder's: a segment is cut long before it)*.
 
-### 6.10 The resource id file
+### 6.10 No resource id file
 
-Shape state: **draft**, slice 2's (HEAL 2.3, 3.1). The file 6.1 names `resource-<name hash>-<epoch>`, written sealed (6.1, part file), and carried into each new life by a hard link (HEAL 1.3).
-
-| # | Field | Bytes | Meaning | State |
-|---|---|---|---|---|
-| 1 | file header | 6.2, file kind 6 | | N |
-| 2 | state | `u8` | 1 a candidate this dir drew and has not seen stored; 2 the resource's id, founded or adopted. Any other value does not decode | N |
-| 3 | id | `id16` | The candidate, or the id | N |
-| 4 | name | `text` | The resource's name. A file under the name's hash holding another name is a hash collision, and the open is refused; that refusal's name is the owner's (HEAL 7.3 item 9), since 11.7 has none that fits and names are the API's, and its number in 11.7 is drawn with it | N |
-| 5 | checksum | `crc` over fields 2 to 4 | | N |
-
-The project is the boot record's (6.2), not repeated. A candidate becomes the id by the file written again, sealed: a part file renamed over it, never a write in place.
+A table's id is in each group's `start` (6.2) and in the table's note (6.1). File kind 6 is given to nothing.
 
 ### 6.11 The bad marks and the unsure mark
 
 Shape state: **draft**, slice 2's (HEAL 2.12, 3.1; `disk-incarnation.1`, `par-repair.6`).
 
-**The bad marks** (`bad-<epoch>`). Rewritten sealed whole at each change, and unlinked once no mark is left. A mark is cleared only after the good batch is written and flushed.
+**The bad marks** (`bad-<word>`). Rewritten sealed whole at each change, and unlinked once no mark is left. A mark is cleared only after the good batch is written and flushed.
 
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
@@ -420,21 +423,21 @@ Shape state: **draft**, slice 2's (HEAL 2.12, 3.1; `disk-incarnation.1`, `par-re
 | 4 | marks | for each, its index `u64` and its term `u64`, the index rising | Each bad batch, named as the row's head names it | N |
 | 5 | checksum | `crc` over fields 2 to 4 | | N |
 
-**The unsure mark** (`unsure-<epoch>`). The file header (6.2, file kind 8), the group (18, as section 2), and a `crc` over the group. Its being there is the mark; a file whose checksum fails is still the mark, since a copy that cannot tell must stay unsure. *Which copies* (HEAL 2.12 item 1): when the bad row at the journal's very end has a header whose own checksum passes, its group (6.3 field 5) names the one copy marked. When that checksum fails, the row names no group that can be trusted and any copy may own it, so boot marks every group copy the dir holds, each in its own folder, made first if missing.
+**The unsure mark** (`unsure-<word>`). The file header (6.2, file kind 8), the group (18, as section 2), and a `crc` over the group. Its being there is the mark; a file whose checksum fails is still the mark, since a copy that cannot tell must stay unsure. *Which copies* (HEAL 2.12 item 1): when the bad row at the journal's very end has a header whose own checksum passes, its group (6.3 field 5) names the one copy marked. When that checksum fails, the row names no group that can be trusted and any copy may own it, so boot marks every group copy the dir holds, each in its own folder, made first if missing.
 
 ### 6.12 The store's id object
 
-Shape state: **draft**, slice 2's (HEAL 2.3, 3.1; `store-calls.1`, `genesis-conditional-create.1`). On one box, the store is a folder, the `object` setting (`.fero/<project>/objects` by default). One file a name, `id-<name hash>`, the hash as 6.1's for the resource id file.
+Shape state: **draft**, slice 2's (HEAL 2.3, 3.1; `store-calls.1`, `genesis-conditional-create.1`). On one box, the store is a folder, the `object` setting (`.fero/<project>/objects` by default). One file a name, `id-<name hash>` (6.1).
 
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
-| 1 | file header | 6.2, file kind 9, with the lease epoch and the member id of the dir that made it | Who stored it, for the operator; no reader refuses another dir's | N |
+| 1 | file header | 6.2, file kind 9, with the word and the member id of the server start that made it | Who stored it, for the operator; no reader refuses another dir's | N |
 | 2 | project | `text` | The project. A file of another project is refused `wrong-project` | N |
-| 3 | name | `text` | The resource's name. A file holding another name is a hash collision, refused as 6.10's | N |
+| 3 | name | `text` | The resource's name. A file under the name's hash that holds another name is a hash collision, and the open is refused; that refusal's name is the owner's (HEAL 7.3 item 9), since 11.7 has none that fits, and its number is drawn with it | N |
 | 4 | id | `id16` | The resource's id | N |
 | 5 | checksum | `crc` over fields 2 to 4 | | N |
 
-The create is exclusive (HEAL 2.3) and the file is written whole before it is named (HEAL 3.1): the store thread writes it under a side name `id-<name hash>.<member id>.<epoch>.<n>`, flushes it, hard-links it onto `id-<name hash>` (which fails when the name is taken: the store then answers with the id stored there), unlinks the side name, and flushes the folder. So no reader finds the name with part of a file. The side name carries the dir's member id (6.2 field 6, as 32 lowercase hex digits), as the lock's side files carry the pid, since the store folder is shared: two servers on one box with their own dirs, both at epoch 1, would else write one side file. `<n>` counts the store thread's creates in its life, from 1. A side name a crash left is never read; the store thread of the dir it names unlinks its own side names of earlier epochs at its start.
+The create is exclusive (HEAL 2.3) and the file is written whole before it is named (HEAL 3.1): the store thread writes it under a side name `id-<name hash>.<member id>.<word>.<n>`, flushes it, hard-links it onto `id-<name hash>` (which fails when the name is taken: the store then answers with the id stored there), unlinks the side name, and flushes the folder. So no reader finds the name with part of a file. `<member id>` is the root's id (6.2 field 6, as 32 lowercase hex digits), `<word>` the server start's, and `<n>` counts the store thread's creates in that start, from 1, since the servers of a computer share the folder. A side name a crash left is never read; a later start of that root unlinks it, once the start it names does not look live.
 
 Rules that depend on section 6: `journal`, `batch-checksum`, `dir-lease`, `disk-incarnation`, `par-repair`, `raft-term-vote`, `raft-log`, `raft-snapshot`, `input-recorder`, `genesis-conditional-create`, `store-calls`, `cluster-version`.
 
@@ -476,7 +479,7 @@ A receiver that meets a verb it does not know ends the link *(reasoned: fail clo
 | 2 | protocol version | `u8` | The sender's version, as in every frame header | S |
 | 3 | lowest version | `u8` | The oldest protocol the sender can still speak, for a roll | N |
 | 4 | role | `u8` | 1 a member, 2 a client. *Slice 2's draft (HEAL 2.13, 3.2):* 3 a directory link, from a server or a client to a directory at a `rendezvous` address; such a link carries only the directory's verbs below and `PING`, and the directory's own `HELLO` on it has role 3 too (below) | N |
-| 5 | member id | `id16`; zero from a client | Who is calling. A member's `HELLO` carries its member name here: 6.1's name hash of the project and the member's address in `hosts`; it is not the disk incarnation, which 6.2's field 6 calls the member id. The peer id is section 2's, made from it and field 7 (HEAL 2.1) | N, question 5 |
+| 5 | member id | `id16`; zero from a client | Who is calling. A member's `HELLO` carries its member name here: 6.1's name hash of the project and the member's address in `hosts`; it is not the disk incarnation, which 6.2's field 6 calls the member id. The peer id is section 2's, made from field 7 (HEAL 2.1) | N, question 5 |
 | 6 | nonce | 16 random bytes, fresh for each link | What the door's proof covers, from both sides, so a proof cannot be replayed (`cluster-credentials.1`, `cluster-credentials.2`). Sent from slice 1, so the shape does not change when the door turns on in slice 7 | S (field), P (size) |
 | 7 | disk id | `id16`; zero from a client and on a directory link from a client | *Slice 2's draft (HEAL 2.1, 3.2):* the sender's disk incarnation, 6.2 field 6, so a peer can make its peer id (section 2) and tell a wiped dir from the one it knew (`disk-incarnation.2`). In the bytes it comes after field 5 | N |
 | 8 | code hashes | `varint` count, then 16 bytes each | *Slice 2's draft (HEAL 2.14, 3.2):* the code this machine can run (`meta-catalog.3`), checked when a machine joins and by healing. Count 0 from a client. What a hash covers is the owner's (HEAL 7.3 item 4), so only its size is drawn | N |
@@ -849,7 +852,7 @@ Shape state: **draft**.
 
 Every kernel input is recorded whole, in order, before the kernel steps on it. An input is a whole frame, or the messages a thread takes of one, never a socket chunk. Bulk bytes are recorded as a pointer into the journal, which holds them in arrival order, and the journal keeps what the tape's window points at *(checked: `input-recorder`; E-42)*. A recorded run replays in the simulator.
 
-A tape file is a file header (6.2), file kind 3 and format version 3, then events. A tape is one kernel thread's of one life, from the thread's first step to its end (SHELL 2.15). Under a test world, which has no dir, the header's lease epoch names the life, and its member id is the world's id for the server.
+A tape file is a file header (6.2), file kind 3 and format version 3, then events. A tape is one kernel thread's of one life, from the thread's first step to its end (SHELL 2.15). Under a test world, which has no dir, the header's word names the life, and its member id is the world's id for the server.
 
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
@@ -864,7 +867,7 @@ A tape file is a file header (6.2), file kind 3 and format version 3, then event
 | tick | the steady clock in nanoseconds `u64`; the wall clock in milliseconds `u64` | S (a tick is an input), P (encoding) |
 | fsync done | the durable mark, a `u64`: the number of the kernel thread's last row the flush covers; the last mark given again says that the look the thread's fresh reads asked was made (DISK 2.5) | S (the durable mark), P (as a row number) |
 | store call done | *Slice 2's draft (HEAL 2.3):* the store thread's answer to the Node that asked: call 8's resource number `varint`, a form `u8` (1 written, 2 stored, 3 kept; another is refused), then the id `id16`: the candidate written, the id the store holds, or the id kept | S (the input), N |
-| boot replay | one piece of a restore, which each open of a resource asks (SHELL 2.6, "A copy's start"): its first and last chain numbers `u64`, then a `u8`, 1 on the restore's last piece and 0 on any other. The rows are in the journal. With several kernel threads Node is given only its group's rows between the two numbers, still named by their chain numbers; under `one`, every row | S (the input), P |
+| boot replay | one piece of a restore, which each open of a resource asks (SHELL 2.6, "A copy's start"): its first and last row numbers `u64`, counted from 1 in the order the take read the rows (DISK 2.3 step 5), then a `u8`, 1 on the restore's last piece and 0 on any other. The rows are in the log. With several kernel threads they are those of the group the restore names; under `one`, of both | S (the input), P |
 | bad batch found | group, then the bad batch's index `u64` and term `u64` from its row's head, as `REPAIR` names it (HEAL 2.12) | S (the input), P |
 | writes handed in | call 1's buffer as it was handed in: 10.2's writes and the main thread's own asks (10.1 call 1). Not a journal pointer: the batches do not exist before the kernel steps on the input (`input-recorder.1`) | N |
 | link up, link down | link `u32`; for up, the peer's `HELLO` body | N |
@@ -1006,7 +1009,7 @@ Change types: 0 update, 1 insert, 2 remove. All three are must-understand, and s
 
 ### 11.4 File kinds
 
-1 boot record, 2 journal segment, 3 recorder tape, 4 local snapshot, 5 group segment, 6 resource id. *Slice 2's draft* (HEAL 3.1): 7 bad marks, 8 unsure mark, 9 the store's id object. A part file has no kind of its own: its header holds the kind of the file it becomes (6.1).
+2 journal segment, 3 recorder tape, 4 local snapshot, 5 group segment, 10 a group's `start`. *Slice 2's draft* (HEAL 3.1): 7 bad marks, 8 unsure mark, 9 the store's id object. 1 and 6 are given to nothing. A part file has no kind of its own: its header holds the kind of the file it becomes (6.1).
 
 ### 11.5 Journal row kinds
 
@@ -1113,7 +1116,7 @@ Each has a number for good, and code cites it by that. An open one closes by a m
 | 8 | Where does a slot's epoch ride: in every record, once per batch, or only in the slot's open entry and once per slot in a `DELTA`? | The open entry and the `DELTA` | The slot move's model (slice 3) |
 | 11 | Is the follower's early report a flag on `APPENDED` or a verb? | A flag | The answer-stage step |
 | 13 | The bytes of the move entries, the carried set and the slot's version. Do a move's order and its `ready` need a verb? | Not drafted beyond section 8 | The one-commit slot move's model (slice 3) |
-| 15 | How big is a journal segment, how many are made ahead, and what does its name carry? | 64 MiB *(a guess)*; one ahead; the epoch and the first chain number | P7 on real disks |
+| 15 | How big is a journal segment, how many are made ahead, and what does its name carry? | 64 MiB *(a guess)*; one ahead; its server start's word and the first chain number | P7 on real disks |
 | 17 | May a reader learn a writer's stream and call id from a `DELTA`? | Yes: a `DELTA` carries the log's record bytes untouched | The door's model (slice 7). No reader is untrusted before it: v5 runs on a trusted network until then (V5-24 item 2). The likely fix is a rule that ties a stream to the link that made it, not a byte change *(reasoned)* |
 | 18 | `busy` has two meanings in the record | None | An owner's card |
 | 25 | Which raw health numbers does Rust hand up, and in what layout? | Section 10.5 has the least | Slice 2 (whole, OPS-02) |
@@ -1126,7 +1129,7 @@ Each has a number for good, and code cites it by that. An open one closes by a m
 | 33 | An old client that meets a must-understand item it does not know stops (11.11): a log reader at once, a state link when its fresh picture holds the item too. What does it tell the app? | Not picked | The owner, before the first public release: it is a name users read (V5-40). Before that release no old client exists |
 | 34 | Where does a key's row end in a record and an ask: a count in the bytes, or the resource's depth (`record-key.1`, `call-path.1`)? | A count in the bytes: two lists, the row key's steps, then the field path's (5.1 field 2). A call aimed at a whole partition at depth 2 still reads like a depth-1 row's key, so `call-path.1` needs the resource's depth either way | Before this page is fixed for the build: keep the two lists, or bring the simulator's runs beside the plain model to one depth per resource and keep one |
 
-**Built as drafted in slice 1**, and fixed with the page at slice 1's end (section 0): 1, least-significant byte first and shortest varints; 6, a group named in full in a journal row and a Raft message; 10, the frame's checksum over everything but batch bytes, which have their own; 14, a journal row's 4-byte checksum, over a small body too, and a term and vote row with etcd's commit index; 16, the lock as one line of text, the boot record and the resource id file as binary with a checksum; 17's bytes; 19, a refusal as a number, one byte.
+**Built as drafted in slice 1**, and fixed with the page at slice 1's end (section 0): 1, least-significant byte first and shortest varints; 6, a group named in full in a journal row and a Raft message; 10, the frame's checksum over everything but batch bytes, which have their own; 14, a journal row's 4-byte checksum, over a small body too, and a term and vote row with etcd's commit index; 16, a start's record as one line of text, and a group's `start` as binary with a checksum; 17's bytes; 19, a refusal as a number, one byte.
 
 **Closed**
 
