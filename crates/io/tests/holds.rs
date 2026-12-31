@@ -155,6 +155,11 @@ fn a_take_beaten_at_group_0_leaves_group_1_alone() {
 }
 
 #[test]
+fn a_taker_hung_before_its_read_is_beaten_not_broken() {
+    row("a_taker_hung_before_its_read_is_beaten_not_broken");
+}
+
+#[test]
 fn a_folder_deleted_under_a_waiting_take_is_made_again() {
     row("a_folder_deleted_under_a_waiting_take_is_made_again");
 }

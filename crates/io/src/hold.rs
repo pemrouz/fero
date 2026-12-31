@@ -26,9 +26,10 @@
 //!    then delete the old holds and old `start` files, lowest first and
 //!    never the highest (`dir-lease.18`).
 //!
-//! A file a `start` names that is not there: a look at the hold and a read
-//! of the newest `start` again; if the take still holds and the `start`
-//! still names it, the table is broken.
+//! A file a `start` names that is not there, or no `start` where the root
+//! notes a copy: a look at the hold and a read of the newest `start` again;
+//! if the take still holds and the file is still missing, the table is
+//! broken.
 //!
 //! A table this root holds a copy of is named in `data/#held/` too, and a
 //! take that finds it there and its folder not whole refuses it: a copy
@@ -109,7 +110,8 @@ fn start_name(m: u64, word: u64) -> String {
 /// Why a read gave no rows.
 #[derive(Debug)]
 enum Lack {
-    /// A file a `start` names is not on the disk: its path.
+    /// A file the table stands on is not on the disk: its path, that of a
+    /// file a `start` names or of the `start` itself.
     Missing(String),
     /// What stops the take.
     Stop(Error),
@@ -609,7 +611,7 @@ impl Takes {
                         return Ok(None);
                     }
                     if missed.as_ref() == Some(&file) {
-                        let why = format!("the table {table} is broken: a file its start names, {file}, is not there");
+                        let why = format!("the table {table} is broken: {file} is not there");
                         return Err(Refused::journal_unreadable(why).into());
                     }
                     missed = Some(file);
@@ -640,9 +642,10 @@ impl Takes {
         let mut reads = Reads::default();
         for (g, (folder, top)) in (0u16..).zip(groups) {
             let s = self.newest(table, folder, *top)?;
-            // Deleted since this take's makes, as by an `rm -rf` under way.
+            // Deleted since this take's makes: by the holder above it, or by
+            // an `rm -rf` under way.
             if s.is_none() && self.noted(table)? {
-                return Err(self.deleted(table).into());
+                return Err(Lack::missing(&self.folder(table, g).join("start-*")));
             }
             if g == 0 {
                 id = s.as_ref().and_then(|s| id_of(s.table));

@@ -554,7 +554,10 @@ fn a_kept_table_whose_folder_goes_is_never_begun_anew() -> Result<(), String> {
                     let ids: Vec<Table> = t.holds.iter().map(|h| h.start.table).collect();
                     check!(ids == [Table::Kept(ID); 2], "call {at}, whole {whole}: held anew: {ids:?}");
                 }
-                Err(e) => check!(e.contains("was deleted: put the folder back"), "call {at}, whole {whole}: {e}"),
+                Err(e) => {
+                    let said = e.contains("was deleted: put the folder back") || e.contains("start-* is not there");
+                    check!(said, "call {at}, whole {whole}: {e}");
+                }
             }
             if calls.load(Ordering::Acquire) <= at {
                 break;
@@ -643,7 +646,7 @@ fn a_range_that_stops_short_of_its_end_is_missing_its_next_file() -> Result<(), 
         fs::remove_file(log_file(r, 0xa, gone)).map_err(|e| e.to_string())?;
         let said = take(&takes(r, 0xb, Arc::new(RealDisk))).err().unwrap_or_default();
         check!(
-            said.contains("is broken") && said.contains(&format!("a-{gone}, is not there")),
+            said.contains("is broken") && said.contains(&format!("a-{gone} is not there")),
             "the file from chain {gone} is gone, and the take says {said:?}"
         );
     }
