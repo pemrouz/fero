@@ -5,7 +5,7 @@ These pages steer the build: a change starts here, then goes to the code. [STATU
 1. The pages:
    - [SYSTEM.md](SYSTEM.md): what fero v5 is, on one screen.
    - [SHAPES.md](SHAPES.md): every shape in bytes.
-   - [SURFACE.md](SURFACE.md): what an app calls, and the rules behind it (slice 4). [CONFIG.md](CONFIG.md): what a process reads beside its code, and when a number is a key. [STEPS.md](STEPS.md): a method that acts alone (V5-69). [WORLD.md](WORLD.md): a test world for an app's own tests. [RULES.md](RULES.md): the plan of an app's own check on each write. [LOG.md](LOG.md): the log over a link, A6's frame. [READS.md](READS.md): reads, A7's frame. [METHODS.md](METHODS.md): methods in full, A9's frame. [BROWSER.md](BROWSER.md): a web page as a client, A12's frame. [TYPES.md](TYPES.md): what TypeScript knows of a resource.
+   - [SURFACE.md](SURFACE.md): what an app calls, and the rules behind it (slice 4). [CONFIG.md](CONFIG.md): what a process reads beside its code, and when a number is a key. [STEPS.md](STEPS.md): a method that acts alone (V5-69). [WORLD.md](WORLD.md): a test world for an app's own tests. [RULES.md](RULES.md): the plan of an app's own check on each write. [LOG.md](LOG.md): the log over a link, A6's frame. [READS.md](READS.md): reads, A7's frame. [METHODS.md](METHODS.md): methods in full, A9's frame. [BROWSER.md](BROWSER.md): a web page as a client, A12's frame. [TYPES.md](TYPES.md): what TypeScript knows of a resource. [GROUPED.md](GROUPED.md): rows in groups, a step's frame.
    - [SHELL.md](SHELL.md): the server's process: files, sockets, threads, the addon.
    - [ROWSTORE.md](ROWSTORE.md): how a server's row store keeps its rows.
    - [HEAL.md](HEAL.md): groups that heal, grow, stop and come back (slice 2).
@@ -23,8 +23,8 @@ These pages steer the build: a change starts here, then goes to the code. [STATU
 
 Counted by the tools from `ledger.json`; the gate fails if these lines drift.
 
-Records by layer: L0 84 L1 228 L2 124 L3 151 L4 113 L5 107 D 57.
-Records by slice: S0 0 S1 270 S2 142 S3 57 S4 157 S5 78 S6 84 S7 22 S8 54.
+Records by layer: L0 84 L1 228 L2 125 L3 151 L4 113 L5 107 D 57.
+Records by slice: S0 0 S1 270 S2 142 S3 57 S4 158 S5 78 S6 84 S7 22 S8 54.
 
 ## The bars
 
