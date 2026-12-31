@@ -233,7 +233,7 @@ Before its first write into a new segment the journal thread flushes what is lef
 Restores and read-backs go to a thread of their own, never to the journal thread, so a read holds up no flush. It reads only rows at or below the durable mark, by its own handles, and checks each batch's checksum.
 
 - Restores asked together are read in one pass, each segment once. A group's restore waits up to 50 ms (`PAIR_NS`) for its resource's other group's, so an open reads the journal once and not twice. It holds up no other ask, so answers may come out of order (2.15).
-- For each segment it has read whole and that is not the newest, it keeps each group's lowest and highest index, so a read-back opens only the segments that can hold its range, and the newest.
+- It looks each segment over once, the newest as it grows, and keeps each group's lowest and highest index and places to start at, so a read opens only what can hold its range, near its first.
 
 Group segments and their indexes (`journal.9`) are slice 2's (V5-62).
 
