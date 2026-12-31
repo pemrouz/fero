@@ -39,6 +39,20 @@ test('a run keeps its ports, and how many they are', async () => {
   assert.deepEqual(fs.readdirSync(doors()), [], 'a place let go, or refused, leaves no door')
 })
 
+test('every name above the rows is flushed before a server starts, at each start', async (t) => {
+  const d = scratch()
+  const real = fs.fsyncSync
+  let flushed: number[] = []
+  t.mock.method(fs, 'fsyncSync', (fd: number) => { flushed.push(fs.fstatSync(fd).ino); real(fd) })
+  for (const when of ['the first start', 'one that found its folders there']) {
+    flushed = []
+    await took(d, { copies: 3 })
+    const ino = (f: string): number => fs.statSync(path.join(d, f)).ino
+    assert.deepEqual(flushed.slice(-3), ['.fero/1', '.fero', '.'].map(ino), when)
+    if (when === 'the first start') assert.deepEqual(flushed.slice(0, -3), ['.fero/project.json', '.fero/1/run.json'].map(ino), when)
+  }
+})
+
 test('a port another program took is named', async () => {
   const d = scratch()
   const { hosts: [h = ''] } = await took(d)
