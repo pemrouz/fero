@@ -113,16 +113,11 @@ impl Store {
         let own = hex(&files.member());
         let t = tables.takes();
         let log = t.root.join(crate::root::DATA).join(LOG);
-        let mut gone = false;
         for name in d.list(objects)? {
             let Some(word) = side_of(&name, &own).filter(|w| *w != files.word()) else { continue };
             if live_now(d, &t.me, t.dials, &log.join(word_name(word)))?.is_none() {
                 found(d.remove_file(&objects.join(&name)))?;
-                gone = true;
             }
-        }
-        if gone {
-            d.sync_dir(objects)?;
         }
         Ok(Store { tables, files, objects: objects.to_path_buf(), project: project.into(), made: 0, full: false })
     }

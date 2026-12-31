@@ -54,7 +54,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_failed_open_leaves_no_record", a_failed_open_leaves_no_record),
     ("only_own_word_names_are_made", only_own_word_names_are_made),
     ("a_root_of_the_older_tree_is_refused_and_left_as_it_was", a_root_of_the_older_tree_is_refused_and_left_as_it_was),
-    ("the_record_is_whole_and_flushed_before_any_other_file", the_record_is_whole_and_flushed_before_any_other_file),
+    ("the_record_is_whole_before_any_other_file", the_record_is_whole_before_any_other_file),
     ("two_starts_at_once_agree_on_the_root_s_id", two_starts_at_once_agree_on_the_root_s_id),
     ("an_id_file_of_another_length_is_refused", an_id_file_of_another_length_is_refused),
     ("a_root_whose_id_file_is_gone_is_refused", a_root_whose_id_file_is_gone_is_refused),
@@ -146,16 +146,16 @@ fn an_empty_root_makes_its_id_and_record() -> Result<(), String> {
     Ok(())
 }
 
-/// DISK 2.2: the power goes just after the record is renamed onto its
-/// name and the folder flushed. Its bytes were flushed before the rename,
-/// so the record reads whole, and a judge finds its pid dead.
+/// DISK 2.2: the power goes just after the first flush of the record's
+/// name, the journal's. Its bytes were flushed before it had the name, so
+/// the record reads whole, and a judge finds its pid dead.
 fn a_record_reads_whole_after_a_power_cut() -> Result<(), String> {
     let dir = Scratch::new();
     let w = World::new();
     let a = process(&w, who(ME));
     a.cut_after(Op::SyncDir, "#log", Keep::Nothing);
-    let r = open(&a, &dir);
-    check!(r.is_err(), "the open ran past the cut");
+    let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    check!(o.files().sync().is_err(), "the flush ran past the cut");
     let names = records(&dir);
     let [name] = &names[..] else { return Err(format!("records: {names:?}")) };
     let path = log_of(dir.path()).join(name);
@@ -647,9 +647,9 @@ fn a_first_open_writes_the_project() -> Result<(), String> {
 }
 
 /// spec/DISK.md 2.2: the start's record goes whole: written to a side name,
-/// flushed, linked onto `#log/<word>` and `#log/` flushed, before any other
-/// file of the start is made.
-fn the_record_is_whole_and_flushed_before_any_other_file() -> Result<(), String> {
+/// flushed and linked onto `#log/<word>`, before any other file of the start
+/// is made.
+fn the_record_is_whole_before_any_other_file() -> Result<(), String> {
     let dir = Scratch::new();
     let w = World::new();
     let a = process(&w, who(ME));
@@ -662,12 +662,10 @@ fn the_record_is_whole_and_flushed_before_any_other_file() -> Result<(), String>
     let wrote = at(Op::WriteAllAt, &side);
     let flushed = at(Op::SyncAll, &side);
     let linked = at(Op::HardLink, &record_path(&dir, &o));
-    let named =
-        linked.and_then(|r| log[r..].iter().position(|c| c.op == Op::SyncDir && c.path == folder).map(|k| r + k));
     let other = log.iter().position(|c| c.op == Op::CreateNew && c.path.starts_with(folder) && c.path != side);
     check!(
-        wrote.is_some() && flushed > wrote && linked > flushed && named > linked && other > named,
-        "written {wrote:?}, flushed {flushed:?}, linked {linked:?}, log/ flushed {named:?}, another file {other:?}"
+        wrote.is_some() && flushed > wrote && linked > flushed && other > linked,
+        "written {wrote:?}, flushed {flushed:?}, linked {linked:?}, another file {other:?}"
     );
     check!(
         !side.exists() && record_of(&dir, &o).starts_with("fero-lock 1 pid=4101 "),

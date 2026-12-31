@@ -516,7 +516,7 @@ impl Takes {
             let Some(names) = found(self.disk.list(&folder))? else { return Ok(false) };
             let n = holds(&names).last().copied().unwrap_or(0);
             if n > 0 {
-                match self.judge(&folder, n)? {
+                match self.judge(&folder, n, &names)? {
                     Judged::Changed => continue,
                     // Group 0's holder waits for nobody (DISK 2.10).
                     Judged::Live(address) if made.is_empty() => {
@@ -556,9 +556,10 @@ impl Takes {
         }
     }
 
-    /// Judges hold `n` of `folder`: free when gone, let go, torn, this
-    /// start's own, or its start gone; else as its start's record says.
-    fn judge(&self, folder: &Path, n: u64) -> Result<Judged, Error> {
+    /// Judges hold `n` of `folder`, whose files are `names`: free when gone,
+    /// let go, torn, this start's own, or its start gone; else as its
+    /// start's record says.
+    fn judge(&self, folder: &Path, n: u64, names: &[String]) -> Result<Judged, Error> {
         let Some(bytes) = hold_of(&*self.disk, folder, n)? else { return Ok(Judged::Changed) };
         Ok(match read_hold(&bytes) {
             // A hold is made whole, so one that does not read is damaged,
@@ -566,8 +567,11 @@ impl Takes {
             None => Judged::Gone,
             Some((w, upto)) => {
                 // A taker condemned before it wrote a `start`: a flush of a
-                // file it read failed.
-                self.sound(w)?;
+                // file it read failed. One's with a `start` is seen as its
+                // lines are read.
+                if !names.contains(&start_name(n, w)) {
+                    self.sound(w)?;
+                }
                 if upto.is_some() || w == self.word {
                     return Ok(Judged::Gone);
                 }
@@ -762,7 +766,8 @@ impl Takes {
     /// The old holds and `start` files below hold `n`, deleted lowest
     /// number first, never the highest (`dir-lease.18`: highest first, a
     /// holder at a lower number would find no hold above its own), and the
-    /// side files of starts that do not look live.
+    /// side files of starts that do not look live. No flush: a name that a
+    /// power cut brings back is below the highest, and the next take's.
     fn tidy(&self, folder: &Path, n: u64) -> io::Result<()> {
         let names = self.disk.list(folder)?;
         let mut old: Vec<(u64, u8, String)> = starts(&names)
@@ -779,9 +784,6 @@ impl Takes {
         old.sort_unstable();
         for (_, _, name) in &old {
             found(self.disk.remove_file(&folder.join(name)))?;
-        }
-        if !old.is_empty() {
-            self.disk.sync_dir(folder)?;
         }
         Ok(())
     }
