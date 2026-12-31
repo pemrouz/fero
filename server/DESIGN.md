@@ -415,6 +415,10 @@ The source is disposed before call 8's close, so its last call 7 goes while the 
 
 Every output over a backing comes in text key order. `data` refuses a DOM list over a backed view with no order. A server app's `connect()` on `data` listens in this process, and makes no `SUB` (`hold.1`'s server half).
 
+**What a link's function gets** on the whole resource, or on a view of it such as `data.filter(…)`, is an object of the rows, as a client's link gives (V5-116; `client/src/view.ts`): `rows.tea`, `Object.entries(rows)`, `console.log(rows)`. It is one object for the link's life, live, and `h.value` and a loop give it too. It keeps no row, so a function that reads none pays for none. A row read alone is one trip to the kernel's thread and back; a listing of the keys reads every row in one pass, and a loop over them finds each row there until the next commit or the end of the turn. `data` calls `linked(lens)` once a link for it (its `Runtime`'s option), and the types say `Rows`.
+
+*Read on a busy cloud box, 1,000 rows:* `Object.entries(rows)` 0.6 ms, and 84 ms with a trip a row. A link's first call 3 to 6 ms, from 112 to 154: `data` now finds the rows' versions in one pass, and a commit's come from its take, with no trip.
+
 **Not built yet:** a bound on notices not yet taken (`row-store.8`, slice 2; SHELL 2.8, "A main thread that falls behind").
 
 #### The world's `text-key` and `outputs`

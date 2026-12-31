@@ -1421,3 +1421,21 @@ Consequences:
 - `validation`, `schema` and `rules` are no options, and are refused as any other unknown one is.
 - A write is held nowhere while its check runs: it is tried, checked, then judged if nothing has joined its slot since (`app-judging.1`, `.2`). The hold SURFACE 2.2 planned is not built.
 - The row's key, a schema object given as the `check`, and who writes can each be added later with nothing taken back.
+
+## V5-116 — Nine small choices of the full API (2026-12-31; the owner's answers to spec/SURFACE.md 7.3 items 11, 12, 13, 15, 16, 17, 29, 30, 51 and 58, the page's picks)
+
+Context: each was built one way as its step landed, with its other ways written down, to be asked before the API is called whole.
+
+Decision, four that change:
+1. **A write that was sent again is told all the first answer said**: an op's result, each item's version in a batch, and the row at a refused `fenced` (items 12, 16 and 29). Each kept answer grows for it, so the cost is read first, and a plain write gets no slower.
+2. **A refused batch names its item by the error's `key`** on a client, as it does in a handler (item 15).
+3. **A server's own `connect(fn)` on a whole resource, or on a view of one, hands `fn` the rows**, as a client's does, made when a function reads them (item 58).
+4. **A `get()` beside a new link on kept rows waits for the server's first word** on them, one trip. The link itself still shows the kept rows at once (item 51).
+
+Four that stay as built: a throw nothing catches in app code ends the process (item 30); a merge's answer has its version and no row (item 17); an op on a value that is not a number is `conflict` (item 11); a `fero.opt.ts` is read and never run (item 13).
+
+And one that moves: a big table's served views, named by the server, go into the next stage's plan.
+
+Consequences:
+- 3 is built with this record, over an option of `data`'s `Runtime` (`linked`). An app's function moves from one side to the other unchanged. After its link's end a client's rows throw `ended` and a server's stay live, since a server holds them anyway.
+- 1, 2 and 4 are byte shapes, each drawn in SHAPES before its code. Until then SURFACE 7.3 lists them as settled and not built.

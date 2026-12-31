@@ -6,6 +6,7 @@
 // objects (`fold-all.6`) and that a `connect()` makes no call 3 (`hold.1`).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { inspect } from 'node:util'
 import { node, value, type RowNumber, type Teller } from 'data'
 import { Backing, lifeData, type Data, type ResLine, type ToldItem } from '../backing.ts'
 import { Main, useMain } from '../main.ts'
@@ -354,6 +355,46 @@ test('a row read twice is two objects, equal (fold-all.6); a connect() on data m
     d.connect({}, 'v')
     d.connect([])
     assert.ok(!line.calls.some((c) => c.call === 'sub'), 'no call 3')
+  })
+})
+
+test('a link\'s function gets the rows, as a client\'s does: on the resource and on a view of it, live, each row made as it is read', async () => {
+  await withData(async ({ line, m, rows }) => {
+    for (const [k, n] of [['tea', 2], ['milk', 1]] as const) rows.put(k, { n })
+    open(line, m)
+    const d = m.data('orders')
+    const reads = (): number => line.calls.filter((c) => c.call === 'read').length
+    const seen: Record<string, unknown>[] = []
+    const h = d.connect((r) => { seen.push(r) })
+    line.calls.length = 0
+    const all = seen[0] as Record<string, unknown>
+    assert.equal(reads(), 0, 'a function that reads no row has none made')
+    assert.deepEqual(Object.keys(all), ['milk', 'tea'])
+    assert.deepEqual(all['tea'], { n: 2 })
+    assert.equal(all['tea.n'], undefined)
+    assert.ok('tea' in all && !('gin' in all) && Object.hasOwn(all, 'tea') && !Object.hasOwn(all, 'gin'))
+    assert.deepEqual({ ...all }, { milk: { n: 1 }, tea: { n: 2 } })
+    assert.equal(JSON.stringify(all), '{"milk":{"n":1},"tea":{"n":2}}')
+    assert.equal(inspect(all), '{ milk: { n: 1 }, tea: { n: 2 } }', 'console.log says the rows')
+    assert.ok(Object.isFrozen(all['tea']))
+    assert.throws(() => { (all as Record<string, unknown>)['gin'] = 1 }, TypeError)
+    assert.equal(h.value, all, 'its value, and a loop\'s')
+    assert.equal((await d.connect()[Symbol.asyncIterator]().next()).value[0]['tea'].n, 2)
+    // A view's: the rows it holds, in its order.
+    const few: unknown[] = []
+    const top: string[][] = []
+    d.filter((r) => (r as { n: number }).n > 1).connect((r) => { few.push({ ...r }) })
+    d.az('n' as never).connect((r) => { top.push(Object.keys(r)) })
+    line.takes.push(rows.take([['gin', { n: 0 }], ['milk', { n: 5 }]], 'listened'))
+    m.turn()
+    assert.equal(seen[1], all, 'one object a link')
+    assert.deepEqual({ ...all }, { gin: { n: 0 }, milk: { n: 5 }, tea: { n: 2 } })
+    assert.deepEqual(few, [{ tea: { n: 2 } }, { milk: { n: 5 }, tea: { n: 2 } }])
+    assert.deepEqual(top, [['milk', 'tea'], ['gin', 'tea', 'milk']])
+    // A row and a field give their values, as ever.
+    const one: unknown[] = []
+    ;(d as unknown as { tea: { n: { connect(fn: (v: unknown) => void): void } } }).tea.n.connect((v) => { one.push(v) })
+    assert.deepEqual(one, [2])
   })
 })
 

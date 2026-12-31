@@ -18,7 +18,7 @@
 // command line reads through it. A browser loads the client's open alone, which reads its call
 // alone: this file names Node's modules, so it is the server folder's (wall 6).
 //
-// A `fero.opt.ts` file is read as data and never run (opt-file.ts; the owner's, 7.3 item 13).
+// A `fero.opt.ts` file is read as data and never run (opt-file.ts; V5-116).
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'

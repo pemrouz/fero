@@ -14,18 +14,25 @@
 // never takes: the backing makes no call 2 (B1), so every read is as of the last take
 // (`row-store.3`). The backing keeps bytes and numbers alone, never a row `data` made
 // (`fold-all.6`).
-import { Runtime, backed, node, type ReadonlyData, type RowBacking, type RowNumber, type RowRead, type Teller } from 'data'
+import { Runtime, backed, node, rowOf, type Commit, type Link, type LinkOpts, type ReadonlyData, type RowBacking, type RowNumber, type RowRead, type Teller } from 'data'
 import { rule } from '../client/src/rule.ts'
 import { Reader } from '../client/src/codec/num.ts'
 import { type Step, readSteps } from '../client/src/codec/change.ts'
 import { type Parts, readPosition, versionNumber } from '../client/src/codec/version.ts'
+import { View } from '../client/src/view.ts'
 import { ARRAY, BYTES, DEPTH_MAX, FALSE, FLOAT, INT, NULL, OBJECT, PAST_BASE, TEXT, TRUE, UNDEFINED } from '../client/src/codec/value.ts'
 import { AGAIN, NOTICES } from './items.ts'
 import type { FieldList, FieldPath, ReadQuery } from './line.ts'
 import { Room, keyBytes, textKeyOf } from './rows.ts'
 
-/** A server resource's rows as app code reads them: `data`'s handle, read-only, keyed by text. */
-export type Data = ReadonlyData<Record<string, unknown>>
+/** Rows as a link's function gets them: each key's row, frozen, as it is now. */
+export type Rows = Readonly<Record<string, unknown>>
+
+/**
+ * A server resource's rows as app code reads them: `data`'s handle, read-only, keyed by text. Its
+ * `connect(fn)` gives `fn` the rows, as a client's does, and so does a view's of it.
+ */
+export type Data = { connect(fn: (rows: Rows, c: Commit<unknown>) => void, opts?: LinkOpts): Link<Rows> } & ReadonlyData<Record<string, unknown>>
 
 /** A resource's calls 6 and 7, bound to its number: what its backing reads and listens by. */
 export interface ResLine {
@@ -397,19 +404,34 @@ export class Backing implements RowBacking {
 }
 
 /**
+ * What a link on a whole resource, or on a view of one, holds in place of `data`'s lens: the rows,
+ * as a client's link gives them (client/src/view.ts), each made from its bytes when it is read. A
+ * row read alone is a trip to the kernel's thread and back, so a listing of the keys reads every
+ * row in one pass, and a loop that asks for each next finds it here. They are good till the next
+ * commit, and are let go at the end of the turn that listed them.
+ */
+const linked = (lens: Data, rt: Runtime): object => {
+  let [all, at] = [new Map<string, unknown>(), -1]
+  const keys = (): string[] => {
+    all = new Map()
+    lens.each((key, v) => { all.set(String(key), v) })
+    at = rt.seq
+    queueMicrotask(() => { [all, at] = [new Map(), -1] })
+    return [...all.keys()]
+  }
+  return new View({ row: (key) => at === rt.seq ? all.get(key) : rowOf(lens, key), keys }).proxy
+}
+
+/**
  * A maker of backed sources for one server life (picks 1 and 2): every source it makes commits on
  * one Runtime, made at its first source.
  */
 export const lifeData = (): MakeData => {
   let runtime: Runtime | null = null
   return (name, io) => {
-    const rt = runtime ??= new Runtime()
+    const rt: Runtime = runtime ??= new Runtime({ linked: (lens: Data) => linked(lens, rt) })
     const b = new Backing(name, io)
-    const make = (): Data => {
-      const d = backed(b, { runtime: rt, name }) as Data
-      b.data = d
-      return d
-    }
+    const make = (): void => { b.data = backed(b, { runtime: rt, name }) as Data }
     make()
     return {
       get data(): Data {
