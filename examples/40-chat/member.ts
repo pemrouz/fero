@@ -67,18 +67,15 @@ typing.connect((rows: any) => { say('typing', names(rows)) })
 await reading.ready
 await Promise.allSettled(waiting)
 
-// The row goes when this process dies. After a long cut it is gone too, so write it again.
-let leaving = false
+// The row goes when this process ends. After a long cut it is gone too, so write it again.
 here.connect((rows: any, c: any) => {
   say('here', names(rows))
-  if (leaving || (rows[me] && !c.first)) return
+  if (rows[me] && !c.first) return
   write(() => here[me].set({ name, room }, { while: 'session' })).catch(() => {})
 })
 
 const leave = async () => {
-  leaving = true
   await Promise.allSettled(waiting)
-  await here[me].remove().catch(() => {})
   process.exit(0)
 }
 process.once('SIGINT', leave)
