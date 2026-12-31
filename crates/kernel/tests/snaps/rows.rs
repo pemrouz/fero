@@ -3,10 +3,12 @@
 //! `tests/snap.rs`.
 
 use kernel::index::Key;
+use kernel::judge::FENCED;
 use kernel::snap::{installed, keeps, Cut, Keep, Load, Log as Span, Piece, Size, Trim, PIECE};
 use kernel::{Chunks, Input, Share, TableItem, BAD_SHAPE};
 use wire::answer::LAPSED;
-use wire::snapshot::{read, Answer as Kept, HAS_CURRENT, HAS_VERSION};
+use wire::record::Ending;
+use wire::snapshot::{read, Answer as Kept, Rows, HAS_CURRENT, HAS_VERSION};
 use wire::value::Value;
 use wire::Version;
 
@@ -24,6 +26,9 @@ pub const ROWS: Table = &[
     ("the_cut_holds_each_streams_mark_and_kept_answers", the_cut_holds_each_streams_mark_and_kept_answers),
     ("the_cut_holds_the_ended_sessions", the_cut_holds_the_ended_sessions),
     ("the_cut_holds_the_writer_time", the_cut_holds_the_writer_time),
+    ("the_cut_holds_each_rows_end_and_tie", the_cut_holds_each_rows_end_and_tie),
+    ("the_cut_holds_the_fences_in_order", the_cut_holds_the_fences_in_order),
+    ("an_end_or_a_tie_moved_while_a_cut_is_open_is_not_in_it", an_end_or_a_tie_moved_while_a_cut_is_open_is_not_in_it),
     ("the_cut_holds_a_sessions_groups_lapses_and_lease_times", the_cut_holds_a_sessions_groups_lapses_and_lease_times),
     ("a_cut_refuses_lapses_or_leases_out_of_order", a_cut_refuses_lapses_or_leases_out_of_order),
     ("a_leader_and_a_follower_cut_the_same_bytes", a_leader_and_a_follower_cut_the_same_bytes),
@@ -49,6 +54,9 @@ pub const ROWS: Table = &[
     ("a_loaded_copy_answers_a_repeat_as_the_first_copy_did", a_loaded_copy_answers_a_repeat_as_the_first_copy_did),
     ("a_loaded_copy_refuses_an_attempt_of_an_ended_session", a_loaded_copy_refuses_an_attempt_of_an_ended_session),
     ("a_loaded_copy_reads_its_rows_after_a_take", a_loaded_copy_reads_its_rows_after_a_take),
+    ("a_loaded_leader_ends_rows_at_their_ends", a_loaded_leader_ends_rows_at_their_ends),
+    ("a_loaded_leader_removes_a_lapsed_sessions_rows", a_loaded_leader_removes_a_lapsed_sessions_rows),
+    ("a_loaded_leader_refuses_a_token_below_the_fence", a_loaded_leader_refuses_a_token_below_the_fence),
     ("a_calls_kept_answer_crosses_a_load", a_calls_kept_answer_crosses_a_load),
     ("a_loaded_leader_refuses_a_field_write_below_bytes", a_loaded_leader_refuses_a_field_write_below_bytes),
     (
@@ -90,7 +98,9 @@ fn both(seed: u64, batches: u32) -> (Copy, Copy) {
 /// bytes.
 fn rows_of(bytes: &[u8]) -> Result<Vec<Owned>, String> {
     let s = read(bytes).map_err(|e| format!("the snapshot does not read: {e:?}"))?;
-    Ok(s.rows().map(|r| (r.key.to_vec(), r.version, r.bytes.to_vec())).collect())
+    let mut extras = vec![Extra::default(); Rows::new(s.rows).count()];
+    s.tables.extras(|place, x| extras[usize::try_from(place).unwrap_or(usize::MAX)] = x);
+    Ok(Rows::new(s.rows).zip(extras).map(|(r, x)| (r.key.to_vec(), r.version, r.bytes.to_vec(), x)).collect())
 }
 
 fn a_cut_reads_back_and_holds_every_row_there() -> Result<(), String> {
@@ -169,9 +179,9 @@ fn a_new_group_cuts_no_row_and_every_slot_at_0() -> Result<(), String> {
     let x = Copy::new(&OPTS);
     let file = snapshot(&x, PIECE);
     let s = read(&file).map_err(|e| format!("the snapshot does not read: {e:?}"))?;
-    same("rows", s.rows().count(), 0)?;
-    same("index", s.index, 0)?;
-    let cursor: Vec<(u16, Version)> = s.cursor.collect();
+    same("rows", Rows::new(s.rows).count(), 0)?;
+    same("index", s.head.index, 0)?;
+    let cursor: Vec<(u16, Version)> = s.head.cursor.collect();
     same("the cursor's slots", cursor.len(), 4096)?;
     hold(cursor.iter().all(|&(_, v)| v == Version::ZERO), "a slot of a new group at a sequence past 0")
 }
@@ -185,14 +195,14 @@ fn a_cut_stands_at_the_applied_index() -> Result<(), String> {
     same("a follower at the end's cut", cut_whole(&x, PIECE).cut.index(), f.g.applied())?;
     let file = snapshot(&f, PIECE);
     let s = read(&file).map_err(|e| format!("{e:?}"))?;
-    same("the file's index and term", (s.index, s.term), (l.last(), 1))
+    same("the file's index and term", (s.head.index, s.head.term), (l.last(), 1))
 }
 
 fn the_cursor_is_each_held_slots_sequence() -> Result<(), String> {
     let (_, f) = both(4, 40);
     let file = snapshot(&f, PIECE);
     let s = read(&file).map_err(|e| format!("{e:?}"))?;
-    let cursor: Vec<(u16, Version)> = s.cursor.collect();
+    let cursor: Vec<(u16, Version)> = s.head.cursor.collect();
     let seqs: Vec<(u16, Version)> = f
         .table()
         .iter()
@@ -244,37 +254,31 @@ fn the_cut_holds_each_streams_mark_and_kept_answers() -> Result<(), String> {
     let (_, f) = both(5, 60);
     let file = snapshot(&f, PIECE);
     let s = read(&file).map_err(|e| format!("{e:?}"))?;
-    let got: Vec<_> = s
-        .streams()
-        .iter()
-        .map(|st| {
-            let answers: Vec<_> = st
-                .answers
-                .iter()
-                .map(|a: &Kept| {
-                    let version = a.position.filter(|p| p.0 == HAS_VERSION).map(|p| p.1);
-                    let current = a.position.filter(|p| p.0 == HAS_CURRENT).map(|p| p.1);
-                    (a.number, a.index, a.code, version, current)
-                })
-                .collect();
-            (st.slot, st.stream, st.high, answers)
-        })
-        .collect();
+    let (mut got, mut floors) = (Vec::new(), Vec::new());
+    s.tables.streams(|st| {
+        let answers: Vec<_> = st
+            .answers
+            .iter()
+            .map(|a: &Kept| {
+                let version = a.position.filter(|p| p.0 == HAS_VERSION).map(|p| p.1);
+                let current = a.position.filter(|p| p.0 == HAS_CURRENT).map(|p| p.1);
+                (a.number, a.index, a.code, version, current)
+            })
+            .collect();
+        floors.push((st.floor, st.answers.first().map_or(0, |a| a.number)));
+        got.push((st.slot, st.stream, st.high, answers));
+    });
     let want = streams_of(&f);
     hold(want.len() >= 3, &format!("the history notes {} streams; the row wants 3 or more", want.len()))?;
     same("the cut's streams and the group's", got, want)?;
-    for st in s.streams() {
-        let low = st.answers.first().map_or(0, |a| a.number);
-        same("a stream's floor, its lowest kept number", st.floor, low)?;
-    }
-    Ok(())
+    hold(floors.iter().all(|f| f.0 == f.1), "a stream's floor is not its lowest kept number")
 }
 
 fn the_cut_holds_the_ended_sessions() -> Result<(), String> {
     let (_, f) = both(6, 30);
     let file = snapshot(&f, PIECE);
     let s = read(&file).map_err(|e| format!("{e:?}"))?;
-    same("the ended sessions", s.sessions(), vec![S])
+    same("the ended sessions", s.tables.sessions(), vec![S])
 }
 
 fn the_cut_holds_the_writer_time() -> Result<(), String> {
@@ -283,7 +287,91 @@ fn the_cut_holds_the_writer_time() -> Result<(), String> {
     let s = read(&file).map_err(|e| format!("{e:?}"))?;
     let time = f.table().iter().find_map(|t| if let TableItem::Time(t) = *t { Some(t) } else { None });
     hold(time.is_some_and(|t| t > 1_000), "the history moves writer time")?;
-    same("the writer time", Some(s.writer_time), time)
+    same("the writer time", Some(s.tables.writer_time), time)
+}
+
+/// Row `row` of partition `a` written by stream 11, its `number`th write.
+fn nth(row: &str, op: Op, number: u64) -> W {
+    W { part: "a".into(), row: row.into(), op, stream: 11, number, before: number - 1, copy: 0 }
+}
+
+/// A leader at clock 1,000 with row `x` that ends at 1,500, row `t` tied
+/// to session 11, row `both` with an end at 1,900 and that tie, row `p`
+/// with neither, and lock `l` at token 7, lock `k` at token 2.
+fn extras() -> Copy {
+    let mut l = Copy::leader(&OPTS);
+    let v = || Value::Int(1);
+    // The leader tells the time from its first seal on.
+    l.write(&[nth("p", Op::Set(v()), 1)], 1_000, None);
+    let next = [
+        nth("x", Op::Ttl(v(), 500), 2),
+        nth("t", Op::Tied(v()), 3),
+        nth("both", Op::Tied(v()), 4),
+        nth("p", Op::Under(v(), "l", 7), 5),
+        nth("p", Op::Under(v(), "k", 2), 6),
+    ];
+    l.write(&next, 1_000, None);
+    // A touch keeps the tie.
+    l.write(&[nth("both", Op::Touch(900), 7)], 1_000, None);
+    l
+}
+
+/// Row `row` of [`extras`]' end, its length and its tie in `rows`.
+fn extra_of(rows: &[Owned], row: &str) -> Option<(u64, u64, Option<u64>)> {
+    rows.iter().find(|r| r.0 == key("a", row)).map(|r| (r.3.ending.end, r.3.ending.length, r.3.tie))
+}
+
+/// A row's end with its length, and its tie, ride beside it (SHAPES 9
+/// field 8, table 8).
+fn the_cut_holds_each_rows_end_and_tie() -> Result<(), String> {
+    let l = extras();
+    let rows = rows_of(&snapshot(&l, PIECE))?;
+    same("a row with neither", extra_of(&rows, "p"), Some((0, 0, None)))?;
+    same("a row with an end", extra_of(&rows, "x"), Some((1_500, 500, None)))?;
+    same("a row with a tie", extra_of(&rows, "t"), Some((0, 0, Some(11))))?;
+    same("a row with both", extra_of(&rows, "both"), Some((1_900, 900, Some(11))))
+}
+
+/// The fences ride by slot, then by the lock's name (SHAPES 9 field 8,
+/// table 2), whatever order they were raised in.
+fn the_cut_holds_the_fences_in_order() -> Result<(), String> {
+    let l = extras();
+    let bytes = snapshot(&l, PIECE);
+    let s = read(&bytes).map_err(|e| format!("{e:?}"))?;
+    let mut got = Vec::new();
+    s.tables.fences(|f| got.push((f.name.to_string(), f.token.seq())));
+    same("the fences", got, vec![("k".to_string(), 2), ("l".to_string(), 7)])
+}
+
+/// Each way a row's end and tie move while a cut is open: a touch, another
+/// session's set, a plain set, a remove and the end itself. The cut hands
+/// out each as it stood at its index.
+fn an_end_or_a_tie_moved_while_a_cut_is_open_is_not_in_it() -> Result<(), String> {
+    let moves = [
+        ("x", Op::Touch(50)),
+        ("x", Op::Touch(0)),
+        ("x", Op::Set(Value::Int(2))),
+        ("x", Op::Remove),
+        ("x", Op::Field("f", Value::Int(2))),
+        ("t", Op::Touch(50)),
+        ("t", Op::Set(Value::Int(2))),
+        ("both", Op::Remove),
+        ("p", Op::Ttl(Value::Int(2), 9)),
+        ("p", Op::Tied(Value::Int(2))),
+    ];
+    for (row, op) in moves {
+        let mut l = extras();
+        let want = snapshot(&l, PIECE);
+        let (mut cut, mut rows) = (Cut::open(&l.g), Vec::new());
+        l.write(&[nth(row, op.clone(), 8)], 1_100, Some(&mut cut));
+        // Past every end: the leader removes the rows whose end passed.
+        l.write(&[], 5_000, Some(&mut cut));
+        let piece = &mut Piece::new();
+        while !cut.piece(&l.g, &l.c, PIECE, piece) {}
+        keep(piece, &mut rows);
+        same_bytes(&format!("the cut while {row} takes {op:?}"), &file(&OPTS, cut, 1, &rows), &want)?;
+    }
+    Ok(())
 }
 
 /// A group of `#sessions` carries what Node keeps of it from its log, the
@@ -298,17 +386,17 @@ fn the_cut_holds_a_sessions_groups_lapses_and_lease_times() -> Result<(), String
     loop {
         piece.clear();
         let done = cut.piece(&f.g, &f.c, PIECE, &mut piece);
-        rows.extend(piece.rows().map(|r| (r.key.to_vec(), r.version, r.bytes.to_vec())));
+        keep(&piece, &mut rows);
         if done {
             break;
         }
     }
-    let bytes = file(&OPTS, &cut, 1, &rows);
+    let bytes = file(&OPTS, cut, 1, &rows);
     let s = read(&bytes).map_err(|e| format!("{e:?}"))?;
-    same("the sessions lapsed", s.lapsed(), vec![3, 8])?;
-    same("the leases' writer times", s.leases(), vec![(5, 1_766_400_000_100), (11, 1_766_399_999_000)])?;
+    same("the sessions lapsed", s.tables.lapsed(), vec![3, 8])?;
+    same("the leases' writer times", s.tables.leases(), vec![(5, 1_766_400_000_100), (11, 1_766_399_999_000)])?;
     // Any other group's are empty.
-    let other = read(&snapshot(&f, PIECE)).map_err(|e| format!("{e:?}"))?.lapsed();
+    let other = read(&snapshot(&f, PIECE)).map_err(|e| format!("{e:?}"))?.tables.lapsed();
     same("a group that was handed none", other, Vec::new())
 }
 
@@ -394,7 +482,7 @@ fn cut_while_applying(x: &mut Copy, log: &Log, from: u64, size: Size) -> Result<
         }
         piece.clear();
         let done = cut.piece(&x.g, &x.c, size, &mut piece);
-        rows.extend(piece.rows().map(|r| (r.key.to_vec(), r.version, r.bytes.to_vec())));
+        keep(&piece, &mut rows);
         steps += 1;
         if steps > 1_000_000 {
             return Err("a cut that never ends".into());
@@ -419,7 +507,7 @@ fn a_cut_sees_no_edit_made_after_its_index() -> Result<(), String> {
         let mut x = follower(&OPTS, &l.log, mid);
         let (cut, rows) = cut_while_applying(&mut x, &l.log, mid + 1, size)?;
         hold(x.g.applied() > mid + 20, "entries applied while the cut is open")?;
-        same_bytes(&format!("a cut in pieces of {size:?} while entries apply"), &file(&OPTS, &cut, 1, &rows), &want)?;
+        same_bytes(&format!("a cut in pieces of {size:?} while entries apply"), &file(&OPTS, cut, 1, &rows), &want)?;
     }
     Ok(())
 }
@@ -437,12 +525,12 @@ fn a_cut_on_a_leader_sees_none_of_its_later_writes() -> Result<(), String> {
         script_write(&mut l, &ws, &mut cut);
         piece.clear();
         let done = cut.piece(&l.g, &l.c, Size { rows: 2, bytes: 1 << 20, places: 2, keys: u32::MAX }, &mut piece);
-        rows.extend(piece.rows().map(|r| (r.key.to_vec(), r.version, r.bytes.to_vec())));
+        keep(&piece, &mut rows);
         if done {
             break;
         }
     }
-    same_bytes("a leader's cut while it writes on", &file(&OPTS, &cut, 1, &rows), &want)
+    same_bytes("a leader's cut while it writes on", &file(&OPTS, cut, 1, &rows), &want)
 }
 
 fn script_write(l: &mut Copy, ws: &[W], cut: &mut Cut) {
@@ -462,9 +550,9 @@ fn a_piece_of_no_bytes_still_takes_a_row() -> Result<(), String> {
     for _ in 0..100_000 {
         piece.clear();
         let done = cut.piece(&f.g, &f.c, size, &mut piece);
-        rows.extend(piece.rows().map(|r| (r.key.to_vec(), r.version, r.bytes.to_vec())));
+        keep(&piece, &mut rows);
         if done {
-            same_bytes("a cut in pieces of no bytes", &file(&OPTS, &cut, 1, &rows), &want)?;
+            same_bytes("a cut in pieces of no bytes", &file(&OPTS, cut, 1, &rows), &want)?;
             let x = loaded(&OPTS, &want, size)?;
             return same("a load in pieces of no bytes", x.rows(), f.rows());
         }
@@ -489,13 +577,13 @@ fn a_walk_ends_at_its_key_bytes() -> Result<(), String> {
         piece.clear();
         first += u32::from(!cut.handing_out());
         let done = cut.piece(&f.g, &f.c, size, &mut piece);
-        rows.extend(piece.rows().map(|r| (r.key.to_vec(), r.version, r.bytes.to_vec())));
+        keep(&piece, &mut rows);
         if done {
             break;
         }
     }
     hold(first >= places, &format!("{first} steps of the first pass for {places} places, one a walk"))?;
-    same_bytes("a cut with walks of one key", &file(&OPTS, &cut, 1, &rows), &want)
+    same_bytes("a cut with walks of one key", &file(&OPTS, cut, 1, &rows), &want)
 }
 
 /// Node hands the cut every entry before the group applies it. A piece
@@ -537,7 +625,7 @@ fn a_place_made_after_the_cut_is_not_in_it() -> Result<(), String> {
     l.write(&[w("new", 2), w("newer", 3)], 11, Some(&mut cut));
     let mut piece = Piece::new();
     while !cut.piece(&l.g, &l.c, PIECE, &mut piece) {}
-    let keys: Vec<Vec<u8>> = piece.rows().map(|r| r.key.to_vec()).collect();
+    let keys: Vec<Vec<u8>> = piece.rows().map(|(r, _)| r.key.to_vec()).collect();
     same("the cut's rows", keys, vec![key("c", "old")])
 }
 
@@ -600,7 +688,8 @@ fn a_loaded_copy_holds_the_same_rows_and_tables() -> Result<(), String> {
     let x = loaded(&OPTS, &snapshot(&f, PIECE), PIECE)?;
     same("the applied index", x.g.applied(), f.g.applied())?;
     same("the rows", x.rows(), f.rows())?;
-    same("the tables", x.table(), f.table())
+    same("the tables", x.table(), f.table())?;
+    same("the fences", x.fences(), f.fences())
 }
 
 fn a_loaded_copy_applies_the_rest_of_the_log() -> Result<(), String> {
@@ -610,7 +699,8 @@ fn a_loaded_copy_applies_the_rest_of_the_log() -> Result<(), String> {
     x.follow(&l.log, mid + 1, l.last());
     same("the applied index", x.g.applied(), f.g.applied())?;
     same("the rows", x.rows(), f.rows())?;
-    same("the tables", x.table(), f.table())
+    same("the tables", x.table(), f.table())?;
+    same("the fences", x.fences(), f.fences())
 }
 
 fn a_loaded_copy_answers_a_repeat_as_the_first_copy_did() -> Result<(), String> {
@@ -647,10 +737,72 @@ fn a_loaded_copy_reads_its_rows_after_a_take() -> Result<(), String> {
     let mut x = loaded(&OPTS, &snapshot(&f, PIECE), PIECE)?;
     x.step(Input::Take);
     let rows = f.rows();
-    for (k, v, b) in &rows {
+    for (k, v, b, _) in &rows {
         same("a row read after the take", x.read(k), Some((*v, b.clone())))?;
     }
     same("the rows counted", x.g.count(), u64::try_from(rows.len()).unwrap_or(0))
+}
+
+/// [`extras`]' copy that applied its log and one loaded from its save,
+/// each leading in term 2 with everything committed.
+fn led() -> Result<[Copy; 2], String> {
+    let l = extras();
+    let mut two = [loaded(&OPTS, &snapshot(&l, PIECE), PIECE)?, follower(&OPTS, &l.log, l.last())];
+    for x in &mut two {
+        x.gain(2);
+        x.step(Input::Committed { index: l.last() });
+    }
+    Ok(two)
+}
+
+/// The names of the rows of partition `a` there.
+fn there(x: &Copy) -> Vec<String> {
+    let names = ["both", "p", "t", "x"];
+    let rows = x.rows();
+    names.iter().filter(|n| rows.iter().any(|r| r.0 == key("a", n))).map(|n| (*n).to_string()).collect()
+}
+
+/// A loaded copy that leads removes each row at its own end, and counts a
+/// `touch()` with no length from the length the row was given.
+fn a_loaded_leader_ends_rows_at_their_ends() -> Result<(), String> {
+    for (which, mut x) in ["the loaded copy", "the full copy"].into_iter().zip(led()?) {
+        x.write(&[], 1_500, None);
+        same(
+            &format!("{which}'s rows at the first end"),
+            there(&x),
+            ["both", "p", "t", "x"].map(String::from).to_vec(),
+        )?;
+        x.write(&[], 1_501, None);
+        same(&format!("{which}'s rows past it"), there(&x), ["both", "p", "t"].map(String::from).to_vec())?;
+        x.write(&[nth("both", Op::Touch(0), 8)], 1_600, None);
+        let end = x.g.endings(&x.c, &key("a", "both")).map(|e| e.0);
+        same(&format!("{which}'s end after a touch"), end, Some(Ending { end: 2_401, length: 900 }))?;
+    }
+    Ok(())
+}
+
+/// A loaded copy that leads removes the rows tied to a session that lapses
+/// after the load, and no other.
+fn a_loaded_leader_removes_a_lapsed_sessions_rows() -> Result<(), String> {
+    for (which, mut x) in ["the loaded copy", "the full copy"].into_iter().zip(led()?) {
+        x.feed(11);
+        x.log_batch(1_100, None).ok_or("the removes are logged")?;
+        same(&format!("{which}'s rows after the lapse"), there(&x), ["p", "x"].map(String::from).to_vec())?;
+    }
+    Ok(())
+}
+
+/// A loaded copy that leads refuses a write under a token below the fence
+/// a save carries, and takes one at it.
+fn a_loaded_leader_refuses_a_token_below_the_fence() -> Result<(), String> {
+    let mut said = Vec::new();
+    for mut x in led()? {
+        let below = x.judge(&[nth("p", Op::Under(Value::Int(3), "l", 6), 8)]);
+        let at = x.judge(&[W { before: 7, ..nth("p", Op::Under(Value::Int(3), "l", 7), 9) }]);
+        said.push((below.iter().map(|a| (a.reply.ask, a.code)).collect::<Vec<_>>(), at.len()));
+    }
+    same("the full copy's answers", said[1].clone(), (vec![(8, FENCED)], 0))?;
+    same("the loaded copy's answers and the full copy's", said[0].clone(), said[1].clone())
 }
 
 /// A call's kept answer crosses a load whole: a copy of a logged call is
@@ -748,7 +900,7 @@ fn a_load_into_a_group_with_rows_is_refused() -> Result<(), String> {
     let s = read(&file).map_err(|e| format!("{e:?}"))?;
     let mut x = history(25, 5);
     panics("a load into a group that holds rows", || {
-        let _ = Load::begin(&mut x.g, &s);
+        let _ = Load::begin(&mut x.g, &s.head);
     })
 }
 
@@ -758,7 +910,7 @@ fn a_load_of_another_groups_snapshot_is_refused() -> Result<(), String> {
     let s = read(&file).map_err(|e| format!("{e:?}"))?;
     let mut x = Copy::new(&GroupOpts { group: 2, ..OPTS });
     panics("a load of another group's snapshot", || {
-        let _ = Load::begin(&mut x.g, &s);
+        let _ = Load::begin(&mut x.g, &s.head);
     })
 }
 

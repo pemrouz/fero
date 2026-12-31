@@ -17,20 +17,20 @@ pub mod rows;
 use alloc::collections::BTreeMap;
 
 use kernel::index::Key;
-use kernel::snap::{Cut, Load, Piece, Size};
+use kernel::snap::{Cut, Piece, Size};
 use kernel::{Answer, Ask, CallAsk, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply, TableItem};
 pub use rule::plants::{hold, same, Table};
 use wire::ask::{AskParts, Item};
-use wire::file::Header;
 use wire::num::ix;
 use wire::slot::{slot_of, SLOT_MASK};
-use wire::snapshot::{put_snapshot, read, Row, Snapshot};
-use wire::tape;
+use wire::snapshot::{read, Extra};
 use wire::value::Value;
 use wire::{Keys, Reader, Version};
 
 use crate::common::ask;
 pub use crate::common::ask::{enc, key};
+pub use crate::common::saved::{file, keep, Owned};
+use crate::common::saved::{load, piece};
 
 /// The group the rows cut: one group alone, holding every slot.
 pub const OPTS: GroupOpts = GroupOpts { resource: [5; 16], group: 1, slots: 4096, held: (0, 4096), key: Key::FIXED };
@@ -56,6 +56,14 @@ pub enum Op {
     Field(&'static str, Value),
     /// A set of a field of a field of the row.
     Deep(&'static str, &'static str, Value),
+    /// A whole-row set with a time to live, which gives the row an end.
+    Ttl(Value, u64),
+    /// The row's end moved, its value kept.
+    Touch(u64),
+    /// A whole-row set that ties the row to the write's stream.
+    Tied(Value),
+    /// A whole-row set under a lock, its name and its token's number.
+    Under(Value, &'static str, u64),
 }
 
 /// One write: its row `[part, row]`, what it does, its stream, its number,
@@ -84,6 +92,10 @@ impl W {
             Op::Remove => ask::remove(&self.row, &[]),
             Op::Field(f, v) => ask::set(&self.row, &[f], v.clone()),
             Op::Deep(f, g, v) => ask::set(&self.row, &[f, g], v.clone()),
+            Op::Ttl(v, ttl) => ask::set(&self.row, &[], v.clone()).ttl(*ttl),
+            Op::Touch(ttl) => ask::touch(&self.row, *ttl),
+            Op::Tied(v) => ask::set(&self.row, &[], v.clone()).tied(),
+            Op::Under(v, lock, token) => ask::set(&self.row, &[], v.clone()).under(lock, ask::v(*token)),
         };
         write.part(&*self.part).bytes()
     }
@@ -253,10 +265,15 @@ impl Copy {
         }
     }
 
-    /// Its rows applied now, sorted as SHAPES 9 orders them.
-    pub fn rows(&self) -> Vec<(Vec<u8>, Version, Vec<u8>)> {
+    /// Its rows applied now, each with its applied end and tie, sorted as
+    /// SHAPES 9 orders them.
+    pub fn rows(&self) -> Vec<Owned> {
         let mut out = Vec::new();
-        self.g.rows(&self.c, &mut |k, v, b| out.push((k.to_vec(), v, b.to_vec())));
+        self.g.rows(&self.c, &mut |k, v, b| {
+            let ending = self.g.endings(&self.c, k).expect("a row there has its ends").0;
+            let tie = self.g.ties(&self.c, k).expect("a row there has its ties").0;
+            out.push((k.to_vec(), v, b.to_vec(), Extra { ending, tie: (tie != 0).then_some(tie) }));
+        });
         out.sort_by(|a, b| (slot(&a.0), &a.0).cmp(&(slot(&b.0), &b.0)));
         out
     }
@@ -269,6 +286,15 @@ impl Copy {
         out
     }
 
+    /// Its fences applied, by slot then lock's name.
+    pub fn fences(&self) -> Vec<(u16, String, Version)> {
+        let mut out = Vec::new();
+        self.g.fences(&mut |slot, name, applied, _| out.push((slot, name.to_string(), applied)));
+        out.retain(|f| f.2 != Version::ZERO);
+        out.sort();
+        out
+    }
+
     /// A row as of the last take: its version and value.
     pub fn read(&self, key: &[u8]) -> Option<(Version, Vec<u8>)> {
         let mut out = Vec::new();
@@ -277,10 +303,11 @@ impl Copy {
 }
 
 /// A seeded history: `batches` batches of one to four writes from three
-/// writers, sets of every kind of value (long rows among them), removes,
-/// sets again and field sets, over keys in several slots, two of them
-/// sharing a long prefix; and, in the middle, session [`S`]'s lapse, ended
-/// in the log. Each batch is sealed at a rising clock.
+/// writers, sets of every kind of value (long rows among them), some with
+/// a time to live no batch's clock reaches, some tied to their writer and
+/// some under a lock, touches, removes, sets again and field sets, over
+/// keys in several slots, two of them sharing a long prefix; and, in the
+/// middle, session [`S`]'s lapse, ended in the log. Each batch is sealed at a rising clock.
 /// A write that would be refused at once, which logs nothing and so
 /// leaves its writer's next number a gap, is never made: a remove or a
 /// field set goes only to a row there, a field set only to an object.
@@ -356,16 +383,22 @@ impl Script {
                 let op = match (self.below(6), self.there.get(&at).copied()) {
                     (0, Some(_)) => Op::Remove,
                     (1, Some(true)) => Op::Field("f", Value::Int(i32::try_from(self.below(100)).unwrap_or(0))),
-                    _ => Op::Set(self.value()),
+                    (2, Some(_)) => Op::Touch(1_000_000 + self.below(1_000)),
+                    _ => match (self.value(), self.below(8)) {
+                        (v, 0) => Op::Ttl(v, 1_000_000 + self.below(1_000)),
+                        (v, 1) => Op::Tied(v),
+                        (v, 2) => Op::Under(v, ["l", "m"][w % 2], self.numbers[w]),
+                        (v, _) => Op::Set(v),
+                    },
                 };
                 match &op {
                     Op::Remove => {
                         self.there.remove(&at);
                     }
-                    Op::Set(v) => {
+                    Op::Set(v) | Op::Ttl(v, _) | Op::Tied(v) | Op::Under(v, ..) => {
                         self.there.insert(at, matches!(v, Value::Object(_)));
                     }
-                    Op::Field(..) | Op::Deep(..) => {}
+                    Op::Field(..) | Op::Deep(..) | Op::Touch(_) => {}
                 }
                 let (stream, number) = (WRITERS[w], self.numbers[w]);
                 let before = self.last.insert((stream, slot(&key(&part, &row))), number).unwrap_or(0);
@@ -414,9 +447,6 @@ pub fn follower(o: &GroupOpts, log: &Log, to: u64) -> Copy {
     f
 }
 
-/// One row of a cut, owned.
-pub type Owned = (Vec<u8>, Version, Vec<u8>);
-
 /// A cut of `x`'s group read whole, a piece of `size` a step: its rows,
 /// and each piece's row count and bytes.
 pub struct Cutted {
@@ -441,7 +471,7 @@ pub fn cut_whole(x: &Copy, size: Size) -> Cutted {
         if !piece.is_empty() {
             pieces.push((piece.len(), piece.bytes()));
         }
-        rows.extend(piece.rows().map(|r| (r.key.to_vec(), r.version, r.bytes.to_vec())));
+        keep(&piece, &mut rows);
         if done {
             break;
         }
@@ -449,50 +479,20 @@ pub fn cut_whole(x: &Copy, size: Size) -> Cutted {
     Cutted { cut, rows, pieces, steps }
 }
 
-/// The snapshot file of a cut's rows and tables, written by `wire`.
-pub fn file(o: &GroupOpts, cut: &Cut, term: u64, rows: &[Owned]) -> Vec<u8> {
-    let t = cut.tables();
-    let streams = t.streams();
-    let s = Snapshot {
-        header: Header { epoch: 1, member: [9; 16] },
-        group: tape::Group { resource: o.resource, group: o.group },
-        index: cut.index(),
-        term,
-        voters: &[1, 2, 3],
-        learners: &[],
-        cursor: t.cursor(),
-        streams: &streams,
-        writer_time: t.writer_time(),
-        sessions: t.sessions(),
-        lapsed: t.lapsed(),
-        leases: t.leases(),
-    };
-    let mut out = Vec::new();
-    put_snapshot(&mut out, &s, rows.iter().map(|(key, version, bytes)| Row { key, version: *version, bytes }));
-    out
-}
-
 /// `x`'s snapshot file at its applied index, cut in pieces of `size`.
 pub fn snapshot(x: &Copy, size: Size) -> Vec<u8> {
     let c = cut_whole(x, size);
-    file(&x.o, &c.cut, x.term_at(c.cut.index()), &c.rows)
+    let term = x.term_at(c.cut.index());
+    file(&x.o, c.cut, term, &c.rows)
 }
 
 /// A new copy of `o` loaded from the snapshot `bytes`, a piece of `size` a
 /// step.
 pub fn loaded(o: &GroupOpts, bytes: &[u8], size: Size) -> Result<Copy, String> {
-    let s = read(bytes).map_err(|e| format!("the snapshot does not read: {e:?}"))?;
     let mut x = Copy::new(o);
-    let mut load = Load::begin(&mut x.g, &s);
-    let mut rows = s.rows();
-    let mut steps = 0u32;
-    while !load.piece(&mut x.g, &mut x.c, &mut rows, size) {
-        steps += 1;
-        if steps > 10_000_000 {
-            return Err("a load that never ends".into());
-        }
-    }
-    x.base = (s.index, s.term);
+    load(&mut x.g, &mut x.c, bytes, size)?;
+    let s = read(bytes).map_err(|e| format!("the snapshot does not read: {e:?}"))?;
+    x.base = (s.head.index, s.head.term);
     Ok(x)
 }
 

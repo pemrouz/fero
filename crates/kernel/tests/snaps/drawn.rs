@@ -1,11 +1,13 @@
 //! Drawn runs of a cut and a load beside a plain copy: writes, calls, a
-//! deriver's bare marks, repeats, asks out of order and lapses, on groups
+//! deriver's bare marks, repeats, asks out of order, lapses, and rows with
+//! ends, ties and fences, on groups
 //! that hold every slot, half of them or a few of sixteen. The cut is read
 //! in pieces of a drawn size while the leader goes on applying. Then a copy
 //! loaded from it and a follower that applied the log to its index take the
 //! rest of the log, lead, and must answer and log the same.
 
 use wire::ask::{AskParts, Item};
+use wire::record::Body;
 
 use super::*;
 use crate::common::draw::Seeded;
@@ -93,10 +95,14 @@ impl Run {
         if self.d.one_in(8) {
             return Do::Call { part, row, stream, number, copy };
         }
-        let op = match self.d.below(6) {
+        let op = match self.d.below(10) {
             0 | 1 => Op::Remove,
             2 => Op::Field("f", self.value()),
             3 => Op::Deep("b", "x", self.value()),
+            4 => Op::Ttl(self.value(), 1 + self.d.below(200)),
+            5 => Op::Touch(self.d.below(200)),
+            6 => Op::Tied(self.value()),
+            7 => Op::Under(self.value(), self.d.pick(&["l", "m", "n"]), 1 + self.d.below(30)),
             _ => Op::Set(self.value()),
         };
         let before = if self.d.one_in(20) { last + 5 } else { last };
@@ -125,25 +131,49 @@ impl Run {
 /// One piece of `cut` more, if it is not done.
 fn read_piece(l: &Copy, cut: &mut Cut, size: Size, rows: &mut Vec<Owned>) {
     if !cut.done() {
-        let mut p = Piece::new();
-        cut.piece(&l.g, &l.c, size, &mut p);
-        rows.extend(p.rows().map(|r| (r.key.to_vec(), r.version, r.bytes.to_vec())));
+        piece(cut, &l.g, &l.c, size, rows);
     }
 }
 
 fn same_state(what: &str, x: &Copy, y: &Copy) -> Result<(), String> {
     same(&format!("{what}: the rows"), x.rows(), y.rows())?;
-    same(&format!("{what}: the tables"), x.table(), y.table())
+    same(&format!("{what}: the tables"), x.table(), y.table())?;
+    same(&format!("{what}: the fences"), x.fences(), y.fences())?;
+    same(&format!("{what}: the ends' and ties' tables"), (x.g.expiry(), x.g.tied()), (y.g.expiry(), y.g.tied()))
 }
 
 /// `judging-state.1`: a copy loaded from a cut answers and logs as one that
-/// applied the log, on 150 drawn runs.
+/// applied the log, on 300 drawn runs, most of them to their end.
 pub fn runs() -> Result<(), String> {
-    (1..=150).try_for_each(|seed| run(seed).map_err(|e| format!("seed {seed}: {e}")))
+    let mut whole = 0;
+    for seed in 1..=300 {
+        whole += u32::from(run(seed).map_err(|e| format!("seed {seed}: {e}"))?);
+    }
+    hold(whole >= 200, &format!("{whole} runs of 300 went to their end; the row wants 200"))
 }
 
-/// One drawn run.
-fn run(seed: u64) -> Result<(), String> {
+/// The records of a batch, in an order of their own, the group's own
+/// (stream 0) without the numbers their order gives them.
+fn records(e: Option<&(u64, u64, Vec<u8>)>) -> Vec<String> {
+    let mut keys = Keys::new();
+    let batch = wire::batch::read(&e.expect("a batch was logged").2, &mut keys).expect("a leader's batch reads");
+    let mut all: Vec<String> = batch
+        .records()
+        .map(|r| match r.body {
+            Body::Change { numbers, change } if numbers.stream == 0 => format!("the group's {change:?}"),
+            body => format!("{body:?}"),
+        })
+        .collect();
+    all.sort();
+    all
+}
+
+/// One drawn run: whether it went to its end. A leader removes the rows
+/// whose end passed at one seal, and a session's tied rows, in the order of
+/// their places, and a load gives places in the file's order, so the two
+/// leaders may log the same removes in another order. From there each copy's
+/// versions are its own, and the run ends.
+fn run(seed: u64) -> Result<bool, String> {
     let mut d = Seeded(seed);
     let o = match d.below(4) {
         0 => GroupOpts { held: (0, 2048), ..OPTS },
@@ -164,7 +194,7 @@ fn run(seed: u64) -> Result<(), String> {
     while !cut.done() {
         read_piece(&l, &mut cut, size, &mut rows);
     }
-    let bytes = file(&o, &cut, y.term_at(at), &rows);
+    let bytes = file(&o, cut, y.term_at(at), &rows);
     same_bytes("the cut and a still copy's", &bytes, &snapshot(&y, size))?;
 
     // The load, then the rest of the log: some as a follower, the tail
@@ -194,10 +224,12 @@ fn run(seed: u64) -> Result<(), String> {
             let clock = r.clock + 100 + k;
             let made = x.log_batch(clock, None);
             same("a batch's index", made, y.log_batch(clock, None))?;
-            if made.is_some() {
-                same("a batch", x.log.last(), y.log.last())?;
+            if made.is_some() && x.log.last() != y.log.last() {
+                same("a batch's records", records(x.log.last()), records(y.log.last()))?;
+                return Ok(false);
             }
         }
     }
-    same_state("at the end", &x, &y)
+    same_state("at the end", &x, &y)?;
+    Ok(true)
 }

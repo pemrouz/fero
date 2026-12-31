@@ -35,7 +35,7 @@ fn a_rows_code_names_no_heap_word() {
     let snap = Source::of(env!("CARGO_MANIFEST_DIR"), "snap.rs").may_grow();
     snap.none_but(
         &[
-            ("-> Vec<Stream> {", "the streams of the tables, once a cut"),
+            ("w: Writer, out: &mut Vec<u8>)", "the tables' order, once a cut, by the writer"),
             ("-> Tables {", "the tables, once a cut"),
             ("-> Cut {", "a cut, made once"),
             ("fn build(", "the tree over the runs, once between the two passes"),

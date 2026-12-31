@@ -36,10 +36,15 @@ const PLANTS: &[(&str, &str)] = &[
     ("judging-state.1", "the_cut_holds_each_streams_mark_and_kept_answers"),
     ("judging-state.1", "the_cut_holds_the_ended_sessions"),
     ("judging-state.1", "the_cut_holds_the_writer_time"),
+    ("judging-state.1", "the_cut_holds_each_rows_end_and_tie"),
+    ("judging-state.1", "the_cut_holds_the_fences_in_order"),
     ("judging-state.1", "the_cut_holds_a_sessions_groups_lapses_and_lease_times"),
     ("judging-state.1", "a_calls_kept_answer_crosses_a_load"),
     ("judging-state.1", "a_loaded_copy_answers_a_repeat_as_the_first_copy_did"),
     ("judging-state.1", "a_loaded_copy_refuses_an_attempt_of_an_ended_session"),
+    ("judging-state.1", "a_loaded_leader_ends_rows_at_their_ends"),
+    ("judging-state.1", "a_loaded_leader_removes_a_lapsed_sessions_rows"),
+    ("judging-state.1", "a_loaded_leader_refuses_a_token_below_the_fence"),
     ("tier.8", "the_history_window_holds_the_log_back"),
     ("tier.10", "a_reader_or_a_pin_holds_the_log_back"),
     ("tier.10", "a_segment_a_reader_needs_stays"),
@@ -102,7 +107,7 @@ fn a_cut_whose_saved_values_pass_4_gib_ends_right() {
     while !cut.done() {
         piece.clear();
         cut.piece(&l.g, &l.c, PIECE, &mut piece);
-        for r in piece.rows() {
+        for (r, _) in piece.rows() {
             assert_eq!(r.key, key("a", &format!("r{rows:05}")), "row {rows}'s key");
             assert!(r.bytes == bytes, "row {rows}'s value is not the one at the cut's index");
             rows += 1;

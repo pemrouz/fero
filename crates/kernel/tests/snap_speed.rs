@@ -63,15 +63,15 @@ use kernel::snap::{Cut, Load, Piece, Size, PIECE};
 use kernel::{Chunks, Group, GroupOpts};
 use wire::change::{put_steps, Step};
 use wire::file::Header;
-use wire::snapshot::{put_snapshot, read, Answer, Row, Snapshot, Stream, HAS_VERSION};
+use wire::snapshot::{put_snapshot, read, Answer, Extra, Head, Row, Rows, Stream, Tables, HAS_VERSION};
 use wire::tape;
 use wire::value::{put_value, Value};
 use wire::Version;
 
 const OPTS: GroupOpts = GroupOpts { resource: [5; 16], group: 1, slots: 4096, held: (0, 4096), key: Key::FIXED };
 
-/// One row, owned.
-type Owned = (Vec<u8>, Version, Vec<u8>);
+/// One row, owned, as `common::saved` has it.
+type Owned = common::saved::Owned;
 
 /// A key's form: its 12 bytes after the partition, `row-` and eight
 /// digits (`late`: a partition's keys share their first 14 bytes) or the
@@ -95,7 +95,7 @@ fn rows(n: u32, form: Form) -> Vec<Owned> {
             put_steps(&mut key, &[Step::Text(&format!("p{:02}", i % 64)), Step::Text(&row)]);
             let mut value = Vec::new();
             put_value(&mut value, &Value::Text(format!("value-{i:018}")));
-            (key, Version::new(0, u64::from(i) + 1).unwrap(), value)
+            (key, Version::new(0, u64::from(i) + 1).unwrap(), value, Extra::default())
         })
         .collect();
     let mut x = 0x9e37_79b9_7f4a_7c15u64;
@@ -108,50 +108,51 @@ fn rows(n: u32, form: Form) -> Vec<Owned> {
     out
 }
 
-/// A snapshot file of `rows`, in the order given, with a cursor whose
-/// sequences sum to `n`, and no stream.
-fn file(rows: &[Owned], n: u64) -> Vec<u8> {
-    file_with(rows, n, &[])
-}
-
-/// A snapshot file of `rows` and `streams`.
-fn file_with(rows: &[Owned], n: u64, streams: &[Stream]) -> Vec<u8> {
-    let cursor: Vec<(u16, Version)> =
-        (0..4096u16).map(|s| (s, Version::new(0, if s == 0 { n } else { 0 }).unwrap())).collect();
-    let s = Snapshot {
+/// The head of a file at index `n`.
+fn head(cursor: &[(u16, Version)], n: u64) -> Head<'_> {
+    Head {
         header: Header { epoch: 1, member: [9; 16] },
         group: tape::Group { resource: OPTS.resource, group: OPTS.group },
         index: n,
         term: 1,
         voters: &[1],
         learners: &[],
-        cursor: &cursor,
-        streams,
-        writer_time: 0,
-        sessions: &[],
-        lapsed: &[],
-        leases: &[],
-    };
+        cursor,
+    }
+}
+
+/// `rows` as `wire`'s writer takes them.
+fn as_rows(rows: &[Owned]) -> impl Iterator<Item = (Row<'_>, Extra)> {
+    rows.iter().map(|(key, version, bytes, x)| (Row { key, version: *version, bytes }, *x))
+}
+
+/// A snapshot file of `rows`, in the order given, and `streams`, with a
+/// cursor whose sequences sum to `n`.
+fn file_with(rows: &[Owned], n: u64, streams: &[Stream<'_>]) -> Vec<u8> {
+    let cursor: Vec<(u16, Version)> =
+        (0..4096u16).map(|s| (s, Version::new(0, if s == 0 { n } else { 0 }).unwrap())).collect();
     let mut out = Vec::new();
-    put_snapshot(&mut out, &s, rows.iter().map(|(key, version, bytes)| Row { key, version: *version, bytes }));
+    put_snapshot(&mut out, &head(&cursor, n), as_rows(rows), streams.iter().copied(), &Tables::default());
     out
 }
 
 /// A group holding `rows`, put into their places in the order given: the
-/// tables from an empty file, then the rows straight into the load.
+/// head and the tables from a file with no row, the rows straight into the
+/// load.
 fn group(rows: &[Owned]) -> (Group, Chunks) {
     group_with(rows, &[])
 }
 
 /// A group holding `rows` and `streams`.
-fn group_with(rows: &[Owned], streams: &[Stream]) -> (Group, Chunks) {
-    let head = file_with(&[], u64::try_from(rows.len()).unwrap().max(1), streams);
-    let s = read(&head).unwrap();
+fn group_with(rows: &[Owned], streams: &[Stream<'_>]) -> (Group, Chunks) {
+    let bytes = file_with(&[], u64::try_from(rows.len()).unwrap().max(1), streams);
+    let s = read(&bytes).unwrap();
     let mut g = common::group(&OPTS);
     let mut c = Chunks::new();
-    let mut load = Load::begin(&mut g, &s);
-    let mut it = rows.iter().map(|(key, version, bytes)| Row { key, version: *version, bytes });
+    let mut load = Load::begin(&mut g, &s.head);
+    let mut it = as_rows(rows).map(|(r, _)| r);
     while !load.piece(&mut g, &mut c, &mut it, PIECE) {}
+    load.end(&mut g, &mut c, &s.tables);
     (g, c)
 }
 
@@ -203,15 +204,6 @@ fn cut(g: &Group, c: &Chunks, size: Size, piece: &mut Piece, steps: &mut Steps) 
     (rows, most)
 }
 
-/// The whole snapshot file of `g`, cut in pieces of [`PIECE`].
-fn snapshot(g: &Group, c: &Chunks) -> Vec<u8> {
-    let mut cut = Cut::open(g);
-    let mut all = Piece::new();
-    while !cut.piece(g, c, PIECE, &mut all) {}
-    let owned: Vec<Owned> = all.rows().map(|r| (r.key.to_vec(), r.version, r.bytes.to_vec())).collect();
-    file(&owned, g.applied())
-}
-
 /// `a / b` with two places, of hundredths.
 fn hundredths(a: u128, b: u128) -> u128 {
     a * 100 / b.max(1)
@@ -234,11 +226,11 @@ fn reading(n: u32, form: Form) {
     let all = rows(n, form);
     let keys: u64 = all.iter().map(|r| r.0.len() as u64).sum();
     let (g, c) = group(&all);
-    let file = snapshot(&g, &c);
+    let file = common::saved::save(&g, &c, 1, PIECE);
     let n64 = u64::from(n);
-    let owned: Vec<Owned> =
-        read(&file).unwrap().rows().map(|r| (r.key.to_vec(), r.version, r.bytes.to_vec())).collect();
     let s = read(&file).unwrap();
+    let owned: Vec<Owned> =
+        Rows::new(s.rows).map(|r| (r.key.to_vec(), r.version, r.bytes.to_vec(), Extra::default())).collect();
     let mut piece = Piece::new();
     let mut steps = Steps::default();
     let mut load_steps = Vec::new();
@@ -256,30 +248,16 @@ fn reading(n: u32, form: Form) {
         // The writer.
         out.clear();
         let cursor = [(0u16, Version::new(0, n64).unwrap())];
-        let snap = Snapshot {
-            header: Header { epoch: 1, member: [9; 16] },
-            group: tape::Group { resource: OPTS.resource, group: OPTS.group },
-            index: n64,
-            term: 1,
-            voters: &[1],
-            learners: &[],
-            cursor: &cursor,
-            streams: &[],
-            writer_time: 0,
-            sessions: &[],
-            lapsed: &[],
-            leases: &[],
-        };
         let start = Instant::now();
-        put_snapshot(&mut out, &snap, owned.iter().map(|(key, version, bytes)| Row { key, version: *version, bytes }));
+        put_snapshot(&mut out, &head(&cursor, n64), as_rows(&owned), [], &Tables::default());
         let write_ns = start.elapsed().as_nanos();
         black_box(&out);
         // The load.
         let mut x = common::group(&OPTS);
         let mut cx = Chunks::new();
-        let mut it = s.rows();
+        let mut it = Rows::new(s.rows);
         let start = Instant::now();
-        let mut load = Load::begin(&mut x, &s);
+        let mut load = Load::begin(&mut x, &s.head);
         loop {
             let t = Instant::now();
             let done = load.piece(&mut x, &mut cx, &mut it, PIECE);
@@ -288,14 +266,15 @@ fn reading(n: u32, form: Form) {
                 break;
             }
         }
-        let load_ns = start.elapsed().as_nanos();
         assert_eq!(load.rows(), n64);
+        load.end(&mut x, &mut cx, &s.tables);
+        let load_ns = start.elapsed().as_nanos();
         black_box(&x);
         drop(x);
         // The reader.
         let start = Instant::now();
         let r = read(black_box(&file)).unwrap();
-        let walked = r.rows().fold(0u64, |a, r| a + (r.version.seq() & 1));
+        let walked = Rows::new(r.rows).fold(0u64, |a, r| a + (r.version.seq() & 1));
         let read_ns = start.elapsed().as_nanos();
         black_box(walked);
         cut_ratios.push(hundredths(cut_ns, write_ns));
@@ -328,22 +307,22 @@ fn reading(n: u32, form: Form) {
 /// The streams: a group of `n` streams and no row, each with one kept
 /// answer, cut: the open's time and the streams' pass's steps.
 fn streams_reading(n: u32) {
-    let streams: Vec<Stream> = (0..n)
+    let one = [Answer {
+        number: 1,
+        index: 1,
+        code: 0,
+        skipped: false,
+        position: Some((HAS_VERSION, Version::new(0, 1).unwrap())),
+    }];
+    let mut sorted: Vec<Stream<'_>> = (0..n)
         .map(|i| Stream {
             slot: u16::try_from(i % 4096).unwrap(),
             stream: 100 + u64::from(i / 4096),
             high: 1,
             floor: 1,
-            answers: vec![Answer {
-                number: 1,
-                index: 1,
-                code: 0,
-                skipped: false,
-                position: Some((HAS_VERSION, Version::new(0, 1).unwrap())),
-            }],
+            answers: &one,
         })
         .collect();
-    let mut sorted = streams;
     sorted.sort_by_key(|s| (s.slot, s.stream));
     let (g, c) = group_with(&[], &sorted);
     let mut opens = Vec::new();
@@ -361,8 +340,7 @@ fn streams_reading(n: u32) {
                 break;
             }
         }
-        assert_eq!(cut.tables().streams().len(), sorted.len());
-        black_box(&cut);
+        black_box(&cut.into_tables());
     }
     println!(
         "{n} streams: the open {} us (median of {ROUNDS}), each step of the cut {}",

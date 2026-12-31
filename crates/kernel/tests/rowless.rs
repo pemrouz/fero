@@ -23,15 +23,15 @@ use common::kept;
 
 use common::ask::{add, ask, batch, obj, op, remove, room, set, touch, v, Ask, What, DERIVER, G, O};
 use common::bench::{refused, Bench, Said};
+use common::saved::{load, save};
 use kernel::judge::{LEFT_OUT, NO_ROWS, TOO_LARGE};
-use kernel::snap::{Cut, Load, Piece, PIECE};
+use kernel::snap::{Cut, Piece, PIECE};
 use kernel::{EndItem, Input, LineCall, Node, NodeIn, NodeOpts, NodeOut, TableItem, Tape, Threads};
 use wire::answer::{Member, LAPSED};
 use wire::batch::read;
 use wire::file::Header;
 use wire::record::{Body, Outcome};
-use wire::snapshot::{put_snapshot, Row, Snapshot};
-use wire::tape::{self, Hand};
+use wire::tape::Hand;
 use wire::value::Value;
 use wire::{Keys, Reader};
 
@@ -362,33 +362,10 @@ fn r2_a_gain_s_fold_a_drop_s_fold_and_an_install_make_no_place() {
     assert!(holds_no_row(&on[1]), "after the applies");
     // The install: a snapshot of the leader at its applied index.
     let l = &on[1];
-    let cut = Cut::open(&l.g);
     assert_eq!(cut_rows(l), 0);
-    let t = cut.tables();
-    let streams = t.streams();
-    let term = l.log.iter().find(|e| e.0 == cut.index()).unwrap().1;
-    let s = Snapshot {
-        header: Header { epoch: 1, member: [9; 16] },
-        group: tape::Group { resource: l.g.opts().resource, group: l.g.opts().group },
-        index: cut.index(),
-        term,
-        voters: &[1, 2, 3],
-        learners: &[],
-        cursor: t.cursor(),
-        streams: &streams,
-        writer_time: t.writer_time(),
-        sessions: t.sessions(),
-        lapsed: t.lapsed(),
-        leases: t.leases(),
-    };
-    let mut file = Vec::new();
-    put_snapshot(&mut file, &s, core::iter::empty::<Row<'_>>());
-    let read = wire::snapshot::read(&file).expect("the snapshot reads");
+    let term = l.log.iter().find(|e| e.0 == l.g.applied()).unwrap().1;
     let mut x = rowless_copy();
-    let mut load = Load::begin(&mut x.g, &read);
-    let mut rows = read.rows();
-    while !load.piece(&mut x.g, &mut x.c, &mut rows, PIECE) {}
-    assert_eq!(load.rows(), 0);
+    load(&mut x.g, &mut x.c, &save(&l.g, &l.c, term, PIECE), PIECE).expect("the snapshot loads");
     on[1].asks(&sets(200));
     let next = on[1].append();
     on[1].commit(next);

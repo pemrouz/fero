@@ -183,7 +183,7 @@ impl<H: Hook> Side<H> {
 
     /// The applied value of the place `p`, row number `r`: no find when
     /// its bits say it has none.
-    fn applied_of(&self, p: &Place, r: u32) -> H::V {
+    pub(crate) fn applied_of(&self, p: &Place, r: u32) -> H::V {
         if H::none_applied(p) {
             H::V::default()
         } else {

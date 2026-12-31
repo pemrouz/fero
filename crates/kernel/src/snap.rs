@@ -8,8 +8,8 @@
 //!   index. Node hands it each entry before the group applies it
 //!   ([`Cut::keep`]), and the cut saves each place the entry changes
 //!   before its first edit, so the cut sees no edit made after its index.
-//! - [`Load`]: a snapshot's tables and rows into a new group with nothing
-//!   in it, the rows a piece a step.
+//! - [`Load`]: a snapshot's head, its rows a piece a step, then its tables,
+//!   in the file's order, into a new group with nothing in it.
 //! - [`keeps`] and [`installed`]: the install row's apply.
 //! - [`Trim`]: the least log index the group must keep, and which group
 //!   segment and snapshot files may go.
@@ -39,7 +39,7 @@
 //! number of its copy) or passed. [`Cut::keep`] reads each entry before
 //! the group applies it, as Node's picture does (`live.rs`), and saves the
 //! version, presence and value of each place it changes that is still
-//! untouched, and copies the applied layer of each stream it notes that
+//! untouched, with its end and its tie, and copies the applied layer of each stream it notes that
 //! the pieces have not reached. A place the cut has handed out is passed,
 //! so it is never saved again. Node hands it every entry: a piece checks
 //! the group applied none the cut was not handed.
@@ -68,7 +68,8 @@ use wire::change::STEP_TEXT;
 use wire::num::{ix, ix64, len32, len64};
 use wire::record::Body;
 use wire::slot::{slot_of, SLOT_MASK};
-use wire::snapshot::{Answer, Read, Row, Stream, HAS_CURRENT, HAS_VERSION};
+use wire::snapshot::{self, Answer, Extra, Fence, ReadHead, ReadTables, Row, Sealed, Stream, Writer};
+use wire::snapshot::{HAS_CURRENT, HAS_VERSION};
 use wire::value::{ARRAY, BYTES, OBJECT};
 use wire::{Keys, Reader, Version};
 
@@ -77,7 +78,7 @@ use crate::chunks::Chunks;
 use crate::group::Group;
 use crate::index::Id;
 use crate::input::Entry;
-use crate::place::KeyWords;
+use crate::place::{KeyWords, Place};
 use crate::streams::{Kept, Side};
 
 /// How much one piece of a cut or a load may do in a step: a piece ends
@@ -116,8 +117,12 @@ pub const PIECE: Size = Size { rows: 128, bytes: 8 << 10, places: 512, keys: 32 
 #[derive(Debug, Default)]
 pub struct Piece {
     bytes: Vec<u8>,
-    rows: Vec<(u32, u32, Version)>,
+    rows: Vec<Cutted>,
 }
+
+/// One row of a piece: its key's length and its value's, its version, and
+/// its end and tie.
+type Cutted = (u32, u32, Version, Extra);
 
 impl Piece {
     /// An empty piece.
@@ -167,19 +172,19 @@ impl Piece {
 #[derive(Clone, Debug)]
 pub struct PieceRows<'a> {
     bytes: &'a [u8],
-    rows: &'a [(u32, u32, Version)],
+    rows: &'a [Cutted],
 }
 
 impl<'a> Iterator for PieceRows<'a> {
-    type Item = Row<'a>;
+    type Item = (Row<'a>, Extra);
 
-    fn next(&mut self) -> Option<Row<'a>> {
-        let (&(key, value, version), rest) = self.rows.split_first()?;
+    fn next(&mut self) -> Option<(Row<'a>, Extra)> {
+        let (&(key, value, version, extra), rest) = self.rows.split_first()?;
         let (k, after) = self.bytes.split_at(ix(key));
         let (v, after) = after.split_at(ix(value));
         self.rows = rest;
         self.bytes = after;
-        Some(Row { key: k, version, bytes: v })
+        Some((Row { key: k, version, bytes: v }, extra))
     }
 }
 
@@ -201,9 +206,29 @@ pub struct Tables {
     streams: Vec<Noted>,
     answers: Vec<Answer>,
     writer_time: u64,
+    /// The sessions whose end the copy applied, rising.
     sessions: Vec<u64>,
+    /// In a group of `#sessions`, as Node handed them in
+    /// ([`Cut::sessions`]): the sessions its log lapsed, rising, and each
+    /// lease row's session and writer time, by session rising.
     lapsed: Vec<u64>,
     leases: Vec<(u64, u64)>,
+    /// The group's fences, each lock's name in `names`.
+    fences: Vec<(u16, Span, Version)>,
+    names: Vec<u8>,
+}
+
+/// Where a name or a record sits in its list's bytes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Span {
+    pub(crate) at: u64,
+    pub(crate) len: u32,
+}
+
+impl Span {
+    fn of<'b>(&self, bytes: &'b [u8]) -> &'b [u8] {
+        &bytes[ix64(self.at)..ix64(self.at) + ix(self.len)]
+    }
 }
 
 impl Tables {
@@ -213,52 +238,43 @@ impl Tables {
         &self.cursor
     }
 
-    /// The streams, by slot then stream, each with its high mark, its
-    /// floor and its kept answers, as `wire`'s writer takes them: one list
-    /// a stream, which a writer in pieces owes `wire` (HEAL 2.10). The cut
-    /// copies them in the order it reaches them, so they are put in order
-    /// here, by the writer, off the cut's steps.
+    /// Ends the file `w` writes: `out` gains its last rows and these
+    /// tables. The cut copies the streams in the order it reaches them and
+    /// the fences as the group made them, so they are put in SHAPES 9's
+    /// order here, by the writer, off the cut's steps.
     #[must_use]
-    pub fn streams(&self) -> Vec<Stream> {
-        let mut out: Vec<Stream> = self
-            .streams
+    pub fn end(mut self, w: Writer, out: &mut Vec<u8>) -> Sealed {
+        let names = &self.names;
+        self.streams.sort_unstable_by_key(|s| (s.slot, s.stream));
+        self.fences.sort_unstable_by_key(|&(slot, name, _)| (slot, name.of(names)));
+        let fences: Vec<Fence<'_>> = self
+            .fences
             .iter()
-            .map(|s| {
-                let answers = self.answers[ix(s.from)..ix(s.to)].to_vec();
-                // The kernel keeps no floor of its own, only the answers a
-                // floor has not passed: the floor is the lowest of them.
-                let floor = answers.first().map_or(0, |a| a.number);
-                Stream { slot: s.slot, stream: s.stream, high: s.high, floor, answers }
+            .map(|&(slot, name, token)| Fence {
+                slot,
+                name: core::str::from_utf8(name.of(names)).unwrap_or_default(),
+                token,
             })
             .collect();
-        out.sort_unstable_by_key(|s| (s.slot, s.stream));
-        out
-    }
-
-    /// The last writer time.
-    #[must_use]
-    pub fn writer_time(&self) -> u64 {
-        self.writer_time
-    }
-
-    /// The sessions whose end the copy applied, rising.
-    #[must_use]
-    pub fn sessions(&self) -> &[u64] {
-        &self.sessions
-    }
-
-    /// In a group of `#sessions`, the sessions its log lapsed, rising, as
-    /// Node handed them in ([`Cut::sessions`]); none in any other group.
-    #[must_use]
-    pub fn lapsed(&self) -> &[u64] {
-        &self.lapsed
-    }
-
-    /// In a group of `#sessions`, each lease row's session id and writer
-    /// time, by id rising, as Node handed them in; none in any other group.
-    #[must_use]
-    pub fn leases(&self) -> &[(u64, u64)] {
-        &self.leases
+        let streams = self.streams.iter().map(|s| {
+            let answers = &self.answers[ix(s.from)..ix(s.to)];
+            // The kernel keeps no floor of its own, only the answers a
+            // floor has not passed: the floor is the lowest of them.
+            let floor = answers.first().map_or(0, |a| a.number);
+            Stream { slot: s.slot, stream: s.stream, high: s.high, floor, answers }
+        });
+        w.end(
+            out,
+            streams,
+            &snapshot::Tables {
+                fences: &fences,
+                writer_time: self.writer_time,
+                sessions: &self.sessions,
+                lapsed: &self.lapsed,
+                leases: &self.leases,
+                system: &[],
+            },
+        )
     }
 
     /// Its room in bytes, for the room test.
@@ -270,6 +286,8 @@ impl Tables {
             + room(&self.sessions)
             + room(&self.lapsed)
             + room(&self.leases)
+            + room(&self.fences)
+            + room(&self.names)
     }
 
     /// The tables of `g` as applied now, with room for `streams` streams
@@ -300,13 +318,17 @@ impl Tables {
             g.next
         );
         // The judging state rides beside the rows (`judging-state.1`).
-        // Off, the streams, the writer time and the ended sessions are
-        // left out.
+        // Off, the streams, the fences, the writer time and the ended
+        // sessions are left out.
         if !rule!("judging-state.1", true, off = false) {
             return Tables { cursor, ..Tables::default() };
         }
+        // The fences whole: two copies of plain lists.
+        let (fences, names) = g.fences.applied();
         Tables {
             cursor,
+            fences,
+            names,
             // The streams are copied a piece a step, and each one an entry
             // notes first by `Cut::keep` (`Cut::copy_streams`).
             streams: Vec::with_capacity(ix(streams)),
@@ -346,6 +368,8 @@ const PASSED: u32 = u32::MAX;
 struct Saved {
     version: Version,
     here: bool,
+    /// Its end and tie's number in `Cut::extras`, none for neither.
+    extra: Option<u32>,
     at: u64,
     len: u32,
 }
@@ -412,6 +436,7 @@ pub struct Cut {
     state: Vec<u32>,
     saved: Vec<Saved>,
     values: Vec<u8>,
+    extras: Vec<Extra>,
     /// The first pass's room: the keys of a piece's rows before their
     /// sort, and the rows found, sorted a run at a time.
     scratch: Vec<u8>,
@@ -462,6 +487,7 @@ impl Cut {
             state: vec![UNTOUCHED; ix(to)],
             saved: Vec::new(),
             values: Vec::new(),
+            extras: Vec::new(),
             scratch: Vec::new(),
             found: Vec::with_capacity(ix(to)),
             runs: Vec::new(),
@@ -481,10 +507,15 @@ impl Cut {
         self.index
     }
 
-    /// Its tables.
+    /// Its tables, once every row has been handed out.
+    ///
+    /// # Panics
+    /// If a row has not been: the caller's fault, since a stream may not
+    /// be copied yet either.
     #[must_use]
-    pub fn tables(&self) -> &Tables {
-        &self.tables
+    pub fn into_tables(self) -> Tables {
+        assert!(self.done(), "kernel: a cut's tables are taken once its last row is");
+        self.tables
     }
 
     /// For a group of `#sessions`, what Node keeps of it from its log and
@@ -534,6 +565,7 @@ impl Cut {
             + room(&self.state)
             + room(&self.saved)
             + room(&self.values)
+            + room(&self.extras)
             + room(&self.scratch)
             + room(&self.found)
             + room(&self.runs)
@@ -648,7 +680,7 @@ impl Cut {
             // of the place, so the reads overlap; each row then copied from
             // it. A row taken in an earlier step is read again, since an
             // entry applied since may have saved its place.
-            let Cut { state, saved, values, runs, ready, next, versions, .. } = self;
+            let Cut { state, saved, values, extras, runs, ready, next, versions, .. } = self;
             versions.clear();
             versions.extend(ready[ix(*next)..].iter().map(|f| match state[ix(f.place)] {
                 UNTOUCHED => g.share.row(f.place).map_or((Version::default(), false), |row| {
@@ -668,21 +700,23 @@ impl Cut {
                 out.bytes.extend_from_slice(key_of(&runs[ix(f.run)].keys, &f));
                 // An absent row's value is none: a length of 0, which no
                 // value has (SHAPES 9 field 7).
-                let len = match state[ix(f.place)] {
-                    _ if !here => 0,
+                let (len, extra) = match state[ix(f.place)] {
+                    _ if !here => (0, Extra::default()),
                     UNTOUCHED => {
-                        let p = g.share.row(f.place).map(|row| c.place(row)).expect("kernel: a cut's place is given");
+                        let row = g.share.row(f.place).expect("kernel: a cut's place is given");
+                        let p = c.place(row);
                         let at = len64(&out.bytes);
                         p.copy_value(&g.big, &mut out.bytes);
-                        u32::try_from(len64(&out.bytes) - at).expect("kernel: a value is under 4 GiB")
+                        let len = u32::try_from(len64(&out.bytes) - at).expect("kernel: a value is under 4 GiB");
+                        (len, extra_of(g, p, row).unwrap_or_default())
                     }
                     s => {
                         let s = saved[ix(s - 1)];
                         out.bytes.extend_from_slice(&values[ix64(s.at)..ix64(s.at) + ix(s.len)]);
-                        s.len
+                        (s.len, s.extra.map_or(Extra::default(), |x| extras[ix(x)]))
                     }
                 };
-                out.rows.push((f.len, len, v));
+                out.rows.push((f.len, len, v, extra));
                 state[ix(f.place)] = PASSED;
                 *next += 1;
                 rows += 1;
@@ -820,10 +854,15 @@ impl Cut {
             if k >= self.to || self.state[ix(k)] != UNTOUCHED {
                 continue;
             }
-            let Some(p) = g.share.row(k).map(|r| c.place(r)) else { continue };
+            let Some(row) = g.share.row(k) else { continue };
+            let p = c.place(row);
             let at = len64(&self.values);
             p.copy_value(&g.big, &mut self.values);
-            self.saved.push(Saved { version: p.applied(), here: p.here_applied(), at, len: p.value_len() });
+            let extra = extra_of(g, p, row).map(|x| {
+                self.extras.push(x);
+                len32(&self.extras).expect("kernel: fewer saved copies than places") - 1
+            });
+            self.saved.push(Saved { version: p.applied(), here: p.here_applied(), extra, at, len: p.value_len() });
             self.state[ix(k)] = len32(&self.saved).expect("kernel: fewer saved copies than places");
         }
         Some(b.checked())
@@ -843,6 +882,18 @@ impl Cut {
             copy_stream(&mut self.tables, g, id);
         }
     }
+}
+
+/// What the place `p`, row number `r`, holds beside its value as applied:
+/// its end and its tie, none for a row with neither, which costs one test.
+fn extra_of(g: &Group, p: &Place, r: u32) -> Option<Extra> {
+    if !p.side_tables() {
+        return None;
+    }
+    let tie = g.ties.applied_of(p, r);
+    let x = Extra { ending: g.expiry.applied_of(p, r), tie: (tie != 0).then_some(tie) };
+    // Off (`judging-state.1`), they are left out, as the tables are.
+    (rule!("judging-state.1", true, off = false) && !x.is_none()).then_some(x)
 }
 
 /// Stream `id` of `g` into `t`, with its applied layer as it stands: its
@@ -902,21 +953,17 @@ pub struct Load {
 }
 
 impl Load {
-    /// Loads `s`'s tables into `g`, a new group with nothing in it: the
-    /// applied index and the commit, each slot's sequence and the offset of
-    /// the next record, the streams with their kept answers, the writer time and
-    /// the ended sessions. Node steps no other input of the group until
-    /// [`Load::piece`] has taken every row. A `#sessions` group's lapses
-    /// and leases (`s.lapsed()`, `s.leases()`) are Node's, not the
-    /// group's: Node takes them up from `s`, owed once HT ends.
+    /// Begins the load of the snapshot whose head is `s` into `g`, a new
+    /// group with nothing in it: the applied index and the commit, each
+    /// slot's sequence and the offset of the next record. Node steps no
+    /// other input of the group until [`Load::end`].
     ///
     /// # Panics
-    /// If `g` holds anything, `s` is another group's, a cursor's slot is
-    /// not one `g` holds, or a stream's high mark is not its highest kept
-    /// answer: each the caller's fault, or a file `wire`'s checks passed
-    /// that no cut wrote.
+    /// If `g` holds anything, `s` is another group's, or a cursor's slot is
+    /// not one `g` holds: each the caller's fault, or a file `wire`'s
+    /// checks passed that no cut wrote.
     #[must_use]
-    pub fn begin(g: &mut Group, s: &Read<'_>) -> Load {
+    pub fn begin(g: &mut Group, s: &ReadHead<'_>) -> Load {
         assert!(
             g.applied == 0 && g.next == 1 && g.share.given() == 0 && g.index.is_empty() && g.streams.all().is_empty(),
             "kernel: a snapshot loads into a new group with nothing in it, not one at {}",
@@ -946,9 +993,36 @@ impl Load {
         g.tail.commit = g.tail.commit.max(s.index);
         g.next = next;
         g.next_end = next;
-        for st in s.streams() {
+        Load::default()
+    }
+
+    /// Ends the load, every row in its place: the rows' ends and ties, the
+    /// streams with their kept answers, the fences, the writer time and the
+    /// ended sessions. A `#sessions` group's lapses and leases
+    /// (`t.lapsed()`, `t.leases()`) are Node's, not the group's: Node takes
+    /// them up from `t`.
+    ///
+    /// # Panics
+    /// If a stream's high mark is not its highest kept answer, or an end or
+    /// a tie is of no row: a file `wire`'s checks passed that no cut wrote.
+    pub fn end(self, g: &mut Group, c: &mut Chunks, t: &ReadTables<'_>) {
+        t.extras(|place, x| {
+            let row = u32::try_from(place).ok().and_then(|k| g.share.row(k));
+            let row = row.expect("kernel: a snapshot's end or tie is of a row it holds");
+            let p = c.place_mut(row);
+            assert!(p.here_applied(), "kernel: a snapshot's end or tie is of a row that is there");
+            if !x.ending.is_none() {
+                g.expiry.made(p, row, x.ending);
+            }
+            if let Some(session) = x.tie {
+                g.ties.made(p, row, session);
+            }
+        });
+        t.fences(|f| g.fences.raise_applied(f.slot, f.name, f.token));
+        g.fences.reset_ends();
+        t.streams(|st| {
             let id = g.streams.find(st.slot, st.stream);
-            for a in &st.answers {
+            for a in st.answers {
                 let (version, current) = match a.position {
                     Some((HAS_VERSION, v)) => (Some(v), None),
                     Some((_, c)) => (None, Some(c)),
@@ -965,14 +1039,13 @@ impl Load {
                 st.slot,
                 st.high
             );
-        }
+        });
         g.streams.reset_ends();
-        g.time.applied = s.writer_time;
-        g.time.end = s.writer_time;
-        for session in s.sessions() {
+        g.time.applied = t.writer_time;
+        g.time.end = t.writer_time;
+        for session in t.sessions() {
             g.lapses.ended_applied(session);
         }
-        Load::default()
     }
 
     /// One piece of rows from `rows` into `g`, at most `size`'s: each into

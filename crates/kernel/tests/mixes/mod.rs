@@ -474,6 +474,20 @@ pub fn read(bytes: &[u8], count: u32) -> Vec<Rec> {
         .collect()
 }
 
+/// The fences of a copy, at its log end or applied, are the model's: but
+/// those at 0, which a lock the copy never saw reads too, so a copy loaded
+/// from a snapshot holds none of them.
+pub fn fences(b: &Bench, m: &Model, end: bool, ctx: &str) {
+    let mut got = BTreeMap::new();
+    b.g.fences(&mut |s, n, a, e| {
+        got.insert((s, n.to_string()), if end { e } else { a }.seq());
+    });
+    got.retain(|_, f| *f != 0);
+    let mut want = m.fences.clone();
+    want.retain(|_, f| *f != 0);
+    assert_eq!(got, want, "{ctx}: the fences");
+}
+
 /// What a copy applied is the model after that entry.
 pub fn applied(b: &Bench, m: &Model, ctx: &str) {
     let want: BTreeMap<Vec<u8>, (u64, Vec<u8>)> = m
@@ -490,14 +504,7 @@ pub fn applied(b: &Bench, m: &Model, ctx: &str) {
         assert_eq!((a.end, a.length), (row.end, row.length), "{ctx}: {p} {r}'s end");
         assert_eq!(b.g.ties(&b.c, &k).unwrap().0, row.tie, "{ctx}: {p} {r}'s tie");
     }
-    let mut fences = BTreeMap::new();
-    b.g.fences(&mut |s, n, a, _| {
-        if a.seq() != 0 {
-            fences.insert((s, n.to_string()), a.seq());
-        }
-    });
-    let want: BTreeMap<_, _> = m.fences.iter().filter(|f| *f.1 != 0).map(|(k, f)| (k.clone(), *f)).collect();
-    assert_eq!(fences, want, "{ctx}: the fences");
+    fences(b, m, false, ctx);
     let mut marks = BTreeMap::new();
     let mut kept: BTreeMap<(u16, u64), Codes> = BTreeMap::new();
     b.g.table(&mut |t| match t {

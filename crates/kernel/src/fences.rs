@@ -40,6 +40,7 @@ use wire::record::{Ending, Record};
 use wire::Version;
 
 use crate::index::{lock_hash, Key};
+use crate::snap::Span;
 use crate::streams::back;
 
 /// One lock of one slot: where its name sits in the arena, and its fence
@@ -334,6 +335,14 @@ impl Fences {
         for f in &mut self.list {
             f.end = f.applied;
         }
+    }
+
+    /// The applied layer, for a cut (`snap.rs`): each fence an applied
+    /// record raised, its slot, where its lock's name sits in the names, and
+    /// its token, in the order the fences were made; and the names.
+    pub(crate) fn applied(&self) -> (Vec<(u16, Span, Version)>, Vec<u8>) {
+        let one = |f: &Fence| (f.slot, Span { at: f.at, len: f.len }, back(f.applied));
+        (self.list.iter().filter(|f| f.applied != 0).map(one).collect(), self.names.clone())
     }
 
     /// How many fences the table holds.

@@ -26,16 +26,15 @@ use common::ask::{
 };
 use common::bench::{question, refusal, Bench, Said, FIRST, OPTS};
 use common::draw::Seeded;
+use common::saved::{file, load, piece, save, Owned};
 use kernel::judge::{CONFLICT, CROSS_PARTITION, FENCED, GAP, LEFT_OUT, ROOM_TOO_LARGE, TOO_LARGE};
-use kernel::snap::{Cut, Load, Piece, Size};
+use kernel::snap::{Cut, Size, PIECE};
 use kernel::{EndItem, Entry, Input, TableItem};
-use mixes::{applied, read, removes, rows, slot, Kept, Model, Row};
+use mixes::{applied, fences, read, removes, rows, slot, Kept, Model, Row};
 use wire::answer::LAPSED;
 use wire::code::{MOVED, NO_LEADER, RETRY, UNKNOWN};
 use wire::edit::{leaf_at, Leaf, Step};
-use wire::file::Header;
 use wire::num::len64;
-use wire::snapshot::{put_snapshot, Row as Cutted, Snapshot};
 use wire::step::{put_look, said as told};
 use wire::value::{Value, UNDEFINED};
 use wire::version::put_position;
@@ -95,17 +94,12 @@ struct Run {
     /// A cut open on a copy: the copy, the cut, its rows, and the file of a
     /// cut made whole at its open.
     cut: Option<(usize, Cut, Vec<Owned>, Vec<u8>)>,
-    /// No ends, ties or locks: a snapshot does not carry them yet
-    /// (spec/SURFACE.md 7.2 item 37).
-    bare: bool,
     big: bool,
     /// The names of the rows drawn, the last one long.
     names: Vec<String>,
     ctx: String,
     seen: BTreeMap<String, u32>,
 }
-
-type Owned = (Vec<u8>, wire::Version, Vec<u8>);
 
 const ROWS: [&str; 6] =
     ["a", "b", "#5", "5", "#300", "a long name of a row, so that the row and its key never sit in a place's words, x"];
@@ -117,37 +111,6 @@ fn key_step(name: &str) -> S {
 
 fn said((link, ask): (u32, u64), copy: u64, code: u8) -> Said {
     Said { link, ask, copy, code, version: None, current: None, skipped: false, server: None, value: None }
-}
-
-/// The snapshot file of a cut's rows and tables.
-fn file(cut: &Cut, term: u64, rows: &[Owned]) -> Vec<u8> {
-    let t = cut.tables();
-    let streams = t.streams();
-    let s = Snapshot {
-        header: Header { epoch: 1, member: [9; 16] },
-        group: wire::tape::Group { resource: OPTS.resource, group: OPTS.group },
-        index: cut.index(),
-        term,
-        voters: &[1, 2, 3],
-        learners: &[],
-        cursor: t.cursor(),
-        streams: &streams,
-        writer_time: t.writer_time(),
-        sessions: t.sessions(),
-        lapsed: t.lapsed(),
-        leases: t.leases(),
-    };
-    let mut out = Vec::new();
-    put_snapshot(&mut out, &s, rows.iter().map(|(key, version, bytes)| Cutted { key, version: *version, bytes }));
-    out
-}
-
-/// A piece of `cut`, its rows put after `rows`: whether it was the last.
-fn piece(b: &Bench, cut: &mut Cut, size: Size, rows: &mut Vec<Owned>) -> bool {
-    let mut p = Piece::new();
-    let done = cut.piece(&b.g, &b.c, size, &mut p);
-    rows.extend(p.rows().map(|r| (r.key.to_vec(), r.version, r.bytes.to_vec())));
-    done
 }
 
 impl Run {
@@ -234,7 +197,7 @@ impl Run {
                 let n = small(self);
                 op(row, &path, O::Bounded(Some(Value::Int(-1)), Some(Value::Int(3))), n)
             }
-            9 if !self.bare => touch(row, if self.s.one_in(2) { 0 } else { 5 + self.s.below(40) }),
+            9 => touch(row, if self.s.one_in(2) { 0 } else { 5 + self.s.below(40) }),
             _ => {
                 let mut f: Vec<(String, Value)> = Vec::new();
                 for n in ["b", "a", "z", "0"] {
@@ -255,7 +218,7 @@ impl Run {
             }
         }
         let touches = matches!(a.what, What::Op(O::Touch, _));
-        if !self.bare && !touches && !matches!(a.what, What::Remove) {
+        if !touches && !matches!(a.what, What::Remove) {
             if self.s.one_in(5) {
                 a = a.ttl(5 + self.s.below(40));
             }
@@ -283,7 +246,7 @@ impl Run {
                 };
                 G::Equals(if self.s.one_in(4) { self.small() } else { x })
             }
-            9..=11 if !self.bare => {
+            9..=11 => {
                 let l = self.s.pick(&["l", "m"]).repeat(if self.big { 150_000 } else { 1 });
                 let f = self.m.fences.get(&(slot(part), l.clone())).copied().unwrap_or(0);
                 G::Lock(l, v((f + self.s.below(3)).saturating_sub(1)))
@@ -734,11 +697,7 @@ impl Run {
             _ => {}
         });
         assert_eq!(seen, self.m.rows.len(), "{ctx}: how many rows");
-        let mut fences = BTreeMap::new();
-        b.g.fences(&mut |s, n, _, e| {
-            fences.insert((s, n.to_string()), e.seq());
-        });
-        assert_eq!(fences, self.m.fences, "{ctx}: the fences");
+        fences(b, &self.m, true, ctx);
     }
 
     /// A seal, its batch left to wait for its place.
@@ -983,12 +942,10 @@ impl Run {
     /// that of a cut made whole at its open, and a copy loaded from it takes
     /// the place of the one that follows.
     fn snapshot(&mut self) {
-        let Some((i, cut, rows, whole)) = &mut self.cut else {
+        let Some((i, cut, rows, _)) = &mut self.cut else {
             let i = self.index(2);
             let b = &self.on[i];
-            let (mut cut, mut rows) = (Cut::open(&b.g), Vec::new());
-            while !piece(b, &mut cut, Size { rows: 100, bytes: 1 << 20, places: 100, keys: 1 << 20 }, &mut rows) {}
-            let whole = file(&cut, 1, &rows);
+            let whole = save(&b.g, &b.c, 1, PIECE);
             self.cut = Some((i, Cut::open(&b.g), Vec::new(), whole));
             return;
         };
@@ -998,18 +955,16 @@ impl Run {
             places: 1 + u32::try_from(self.s.below(4)).unwrap(),
             keys: 1 << self.s.below(9),
         };
-        if !cut.done() && !piece(&self.on[*i], cut, size, rows) {
+        let b = &self.on[*i];
+        if !cut.done() && !piece(cut, &b.g, &b.c, size, rows) {
             return;
         }
-        let bytes = file(cut, 1, rows);
-        assert!(bytes == *whole, "{}: the cut of entry {} saw a later edit", self.ctx, cut.index());
-        self.cut = None;
+        let (_, cut, rows, whole) = self.cut.take().expect("the open cut");
+        let (index, bytes) = (cut.index(), file(&OPTS, cut, 1, &rows));
+        assert!(bytes == whole, "{}: the cut of entry {index} saw a later edit", self.ctx);
         self.saw("snapshot");
-        let s = wire::snapshot::read(&bytes).expect("a snapshot reads");
         let mut b = Bench::follower();
-        let mut load = Load::begin(&mut b.g, &s);
-        let mut rows = s.rows();
-        while !load.piece(&mut b.g, &mut b.c, &mut rows, size) {}
+        load(&mut b.g, &mut b.c, &bytes, size).unwrap_or_else(|e| panic!("{}: {e}", self.ctx));
         let f = 1 - self.lead;
         b.log.clone_from(&self.on[f].log);
         for &session in &self.fed {
@@ -1045,7 +1000,7 @@ impl Run {
                 self.take(i);
             }
             35 if self.s.one_in(9) => self.lapse(),
-            36..=38 if self.bare => self.snapshot(),
+            36..=38 => self.snapshot(),
             39 if self.s.one_in(2) => self.switch(),
             _ => {}
         }
@@ -1086,8 +1041,8 @@ impl Run {
 }
 
 fn run(seed: u64) -> BTreeMap<String, u32> {
-    let mut s = Seeded(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
-    let (bare, big) = (s.one_in(3), seed.is_multiple_of(12));
+    let s = Seeded(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+    let big = seed.is_multiple_of(12);
     let mut r = Run {
         s,
         on: [Bench::lead(1), Bench::follower()],
@@ -1108,7 +1063,6 @@ fn run(seed: u64) -> BTreeMap<String, u32> {
         asks: 0,
         taken: [0; 2],
         cut: None,
-        bare,
         big,
         names: ROWS.iter().map(|&n| if big { n.replace('x', &"x".repeat(80_000)) } else { n.into() }).collect(),
         ctx: String::new(),
