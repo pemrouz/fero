@@ -651,7 +651,7 @@ They use local link 0 alone, since items of kinds 1 and 11 name no link. A call 
 
 A picture is the rows as they stood at its start. So Node saves a copy of a row not yet walked before an apply changes it. The copies count in the link's queue and can close it `backpressure`.
 
-A partition's picture and a one-time read walk the whole group, and `flow` keeps the partition's rows (7.2).
+A partition's picture and a one-time read walk their one row's place alone ([client/DESIGN.md](../client/DESIGN.md) 2.10). In a resource of rooms they walk the whole group, and `flow` keeps the partition's rows (7.2).
 
 #### The log read: a reader below the ring
 
@@ -900,7 +900,7 @@ What this page designs is built, but for:
 - **A run stream's id is never let go.** The life's client keeps each run's stream id (`#ids`), so a server that runs many calls grows. Closed by [METHODS](../spec/METHODS.md) pick 13.
 - **A run's end held by an own ask its step's tick ended.** A run's end waits for its own asks (`writer-judging.10`), and `finish()` reads the runs before it ticks the life's client. So an own ask that the tick ends, at its deadline, lets the end go only at the next step, which on a quiet server can be long after. Closed when that end asks for a step too.
 - **A closed resource's groups stay in `flow`.** `flow` has no input that drops a group, so its ring stays until the life ends, and its subscribers are told nothing until their links end. Closed by such an input, or by `fero.drop` (SURFACE 2.13).
-- **A partition's read walks its whole group.** Call 6's form 3 over one partition, and a partition's picture, both pass every row of the group. Closed by an index by partition (SURFACE 7.2 item 18).
+- **A room's read walks its whole group.** Call 6's form 3 over one partition, and the picture of a partition of more rows than one, both pass every row of the group. Closed by an index by partition (SURFACE 7.2 item 18).
 - **Two resources in one turn.** `data` hears one commit a resource, so a view over two resources shows the first change before the second. Is that right for an app? Closed with the read surface.
 - **Whether a backed source broke.** `server/backing.ts` reads `broken` and `disposed` off `data`'s node, which its types leave out. Closed by a public field in `data`.
 - **A version past epoch 63.** The backing throws on it, since `data` takes a version as one number (SHAPES question 7). Closed in `data`, before a restore can raise an epoch.

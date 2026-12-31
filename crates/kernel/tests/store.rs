@@ -442,16 +442,19 @@ fn a_row_number_is_its_chunk_times_the_size_plus_its_place() {
     assert!(Chunks::row(CHUNKS_MAX - 1, CHUNK - 1) <= ID_MAX, "the last row number is an id the index holds");
 }
 
+/// A key of one step, as a place is given for.
+const ONE: &[u8] = &[1, 0];
+
 #[test]
 fn a_region_takes_whole_chunks_and_two_regions_share_the_list() {
     let mut c = Chunks::new();
     let (mut a, mut b) = (Share::new(), Share::new());
-    let first: Vec<u32> = (0..CHUNK).map(|_| a.give(&mut c)).collect();
+    let first: Vec<u32> = (0..CHUNK).map(|_| a.give(&mut c, ONE)).collect();
     assert_eq!(first, (0..CHUNK).collect::<Vec<_>>());
     assert_eq!(c.count(), 1);
-    assert_eq!(b.give(&mut c), CHUNK, "b's first place is in a chunk of its own");
-    assert_eq!(a.give(&mut c), 2 * CHUNK, "a's chunk is full, so it takes the next");
-    assert_eq!(b.give(&mut c), CHUNK + 1, "b goes on filling its own chunk");
+    assert_eq!(b.give(&mut c, ONE), CHUNK, "b's first place is in a chunk of its own");
+    assert_eq!(a.give(&mut c, ONE), 2 * CHUNK, "a's chunk is full, so it takes the next");
+    assert_eq!(b.give(&mut c, ONE), CHUNK + 1, "b goes on filling its own chunk");
     assert_eq!(c.count(), 3);
     assert_eq!((a.given(), b.given()), (CHUNK + 1, 2));
     assert_eq!((a.row(CHUNK), a.row(CHUNK + 1)), (Some(2 * CHUNK), None));
@@ -462,6 +465,11 @@ fn a_region_takes_whole_chunks_and_two_regions_share_the_list() {
     assert!(!a.holds(CHUNK) && !a.holds(2 * CHUNK + 1) && !a.holds(5 * CHUNK));
     assert!(b.holds(CHUNK) && b.holds(CHUNK + 1) && !b.holds(CHUNK + 2) && !b.holds(0));
     assert!(!Share::new().holds(0));
+    // One key of two steps, and a partition may hold more than one row.
+    assert!(!a.rooms() && !b.rooms());
+    b.give(&mut c, &[2, 0]);
+    b.give(&mut c, ONE);
+    assert!(!a.rooms() && b.rooms());
 }
 
 #[test]
@@ -470,11 +478,11 @@ fn the_list_grows_by_a_chunk_and_never_moves_a_place() {
     let mut c = Chunks::new();
     let mut s = Share::new();
     let mut big = Big::new();
-    let row = s.give(&mut c);
+    let row = s.give(&mut c, ONE);
     c.place_mut(row).make(&mut big, b"first", b"1", v(1, 1), (v(1, 1), true));
     let at = core::ptr::from_ref(c.place(row));
     for _ in 0..40 * CHUNK {
-        let _ = s.give(&mut c);
+        let _ = s.give(&mut c, ONE);
     }
     assert_eq!(c.count(), 41);
     assert!(core::ptr::eq(at, c.place(row)), "the place is where it was");
@@ -490,7 +498,7 @@ fn the_list_grows_by_a_chunk_and_never_moves_a_place() {
 fn a_region_given_back_leaves_its_chunks_to_the_next() {
     let mut c = Chunks::new();
     let (mut a, mut b) = (Share::new(), Share::new());
-    let fill = |s: &mut Share, c: &mut Chunks| (0..CHUNK).map(|_| s.give(c)).collect::<Vec<_>>();
+    let fill = |s: &mut Share, c: &mut Chunks| (0..CHUNK).map(|_| s.give(c, ONE)).collect::<Vec<_>>();
     let gone: Vec<u32> = [fill(&mut a, &mut c), fill(&mut a, &mut c)].concat();
     fill(&mut b, &mut c);
     fill(&mut a, &mut c);
@@ -606,7 +614,7 @@ fn many_steps_on_two_regions_agree_with_a_plain_model() {
                             row
                         }
                         Err(hole) => {
-                            let row = region.share.give(&mut c);
+                            let row = region.share.give(&mut c, &key);
                             c.place_mut(row).make(&mut region.big, &key, &value, at, (at, true));
                             region.index.put(hole, Id::Row(row));
                             row

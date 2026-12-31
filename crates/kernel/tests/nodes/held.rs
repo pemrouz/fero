@@ -1,8 +1,9 @@
 //! N-held: a picture built across steps (client/DESIGN.md 2.10, "A picture
 //! across steps"; server/DESIGN.md 2.11, "Pictures").
 
-use super::subs::{end_msg, whole};
+use super::subs::{end_msg, sub_msg, whole};
 use super::*;
+use wire::change::put_steps;
 
 /// A step's walks of pictures visit at most this many places and write at
 /// most this many bytes of rows, and the row or piece that reaches it (the
@@ -548,5 +549,69 @@ fn n_held_a_walk_stopped_at_the_bound_asks_for_a_step() {
     assert!(!t.node.walk_owed(), "a walk that waits for room asks for no step");
     t.step(NodeIn::Tick { steady_ns: 1_000_000, wall_ms: 1_700_000_000_001 });
     assert!(!t.node.walk_owed(), "nor after a tick");
+    t.done();
+}
+
+/// A picture of one row finds it by its key: a one-time read and a
+/// partition's link in a resource of one level walk one place whatever the
+/// group holds, a row removed is one place with nothing to write, and a
+/// key never written is none. Once a key has two steps a partition may
+/// hold more rows than one, and the walk is the whole group's.
+#[test]
+fn n_held_a_picture_of_one_row_walks_one_place() {
+    let mut t = T::dialed(DIALS);
+    t.gain(0, 1);
+    t.client(3);
+    let parts: Vec<String> = (0..).map(|k| format!("p{k}")).filter(|p| slot(p) < 2048).take(1201).collect();
+    let (gone, parts) = parts.split_last().unwrap();
+    let mut n = 0;
+    let mut one = |p: &str, row: &'static str, remove: bool| {
+        n += 1;
+        W { part: p.into(), row, remove, value: 7, stream: 1000 + n, ..w(n, 0, 1).plain() }
+    };
+    let asks: Vec<W> = parts.iter().map(|p| one(p, "", false)).collect();
+    for chunk in asks.chunks(400) {
+        t.send(3, chunk);
+        t.ack(T::key(0));
+    }
+    let (first, dead, last) = (&parts[0], &parts[700], &parts[1199]);
+    t.send(3, &[one(dead, "", true)]);
+    t.ack(T::key(0));
+    t.client(4);
+    let mut sub = 0;
+    let mut read = |t: &mut T, p: &str| {
+        let mut got = Vec::new();
+        for selector in [wire::flow::ONE_READ, wire::flow::PARTITION] {
+            sub += 1;
+            let ask = sub_msg(sub, id(), selector, wire::flow::STATE, 0, &[], Some(p));
+            t.watched = Some((4, Vec::new()));
+            assert_eq!(t.frame(4, &framed(&ask, 1)), []);
+            let mut keys = Keys::new();
+            let mut rows = Vec::new();
+            for f in t.watched.take().unwrap().1 {
+                for m in frame::read(&f, frame::CAP).unwrap().messages().filter(|m| m.verb == SNAP) {
+                    let s = wire::flow::snap(m.flags, m.body, &mut keys).unwrap();
+                    rows.extend(s.rows.map(|r| r.key.bytes().to_vec()));
+                }
+            }
+            got.push((rows, t.node.walked().0));
+        }
+        assert_eq!(got[0], got[1], "a one-time read and a partition's link");
+        got.swap_remove(0)
+    };
+    let key = |steps: &[&str]| {
+        let mut b = Vec::new();
+        put_steps(&mut b, &steps.iter().map(|s| Step::Text(s)).collect::<Vec<_>>());
+        b
+    };
+    for p in [first, last] {
+        assert_eq!(read(&mut t, p), (vec![key(&[p])], 1), "{p}");
+    }
+    assert_eq!(read(&mut t, dead), (vec![], 1), "a row removed");
+    assert_eq!(read(&mut t, gone), (vec![], 0), "a key never written");
+    t.send(3, &[one(last, "r", false)]);
+    t.ack(T::key(0));
+    assert_eq!(read(&mut t, last), (vec![key(&[last]), key(&[last, "r"])], 1201), "a partition of two rows");
+    assert_eq!(read(&mut t, first), (vec![key(&[first])], 1201));
     t.done();
 }

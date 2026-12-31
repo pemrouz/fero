@@ -422,7 +422,7 @@ fn copies_with_another_index_key_or_chunks_cut_the_same_bytes() -> Result<(), St
     shared.c = Chunks::new();
     let mut other = Share::new();
     for _ in 0..1_500 {
-        other.give(&mut shared.c);
+        other.give(&mut shared.c, &[1]);
     }
     shared.follow(&l.log, 1, l.last());
     let want = snapshot(&f, PIECE);

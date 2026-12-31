@@ -221,6 +221,15 @@ impl Links {
             .is_some_and(|s| s.state == State::Picture && s.pic.as_ref().is_some_and(|p| !p.walked))
     }
 
+    /// The key of the partition a picture is of, one step, as a row-key
+    /// list's bytes (SHAPES 5.1, its count first): of a partition's link or
+    /// a one-time read, none for the whole group's. Where every key is one
+    /// step, it is the only row the picture takes.
+    #[must_use]
+    pub fn one(&self, link: LinkId, sub: u64) -> Option<Vec<u8>> {
+        self.subs.get(&(link, sub)).filter(|s| s.selector != WHOLE).map(|s| [&[1], s.key.as_slice()].concat())
+    }
+
     /// The writer of a picture that waits, its state taken out of its
     /// subscription; with `walked`, of one whose last part waits too.
     fn writer(&mut self, link: LinkId, sub: u64, walked: bool) -> Option<Picture<'_>> {

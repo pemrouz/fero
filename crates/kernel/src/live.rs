@@ -429,12 +429,14 @@ impl Node {
 
     /// A picture: Node holds a place in the group's places given now, from
     /// the first, and walks it at once, within what is left of the step's
-    /// bound. A partition's and a one-time read's walk the whole group, and
-    /// `flow` keeps the partition's rows. A hold its sub number had goes.
+    /// bound. A partition's and a one-time read's walk its one row's place
+    /// alone, and the whole group in a resource of rooms, where `flow`
+    /// keeps the partition's rows. A hold its sub number had goes.
     fn picture(&mut self, link: LinkId, sub: u64, group: GroupNo) {
         let r = self.resources.get(&u64::from(group.res)).expect("kernel: flow asks a picture of an open resource");
-        let to = r.groups[ix(u32::from(group.group))].as_ref().expect(crate::resource::HELD).g.places();
-        self.holds.insert((link, sub), Hold { group, next: 0, to, saved: BTreeMap::new(), bytes: 0 });
+        let g = &r.groups[ix(u32::from(group.group))].as_ref().expect(crate::resource::HELD).g;
+        let (next, to) = g.span(&r.chunks, self.flow.one(link, sub).as_deref());
+        self.holds.insert((link, sub), Hold { group, next, to, saved: BTreeMap::new(), bytes: 0 });
         self.walk((link, sub));
     }
 

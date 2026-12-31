@@ -498,7 +498,7 @@ A large picture is walked while its link has room, over many steps, and is still
 - **A step's bound**: 4,096 places (`WALK_PLACES`) and 64 KiB of rows (`WALK_BYTES`) over all pictures, which take turns. Both are guesses. A walk stopped at the bound makes `Node::walk_owed` true, and the shell steps a `Tick` at once.
 - A hold goes when its walk ends, or when `flow` no longer waits for it: an `END`, a link gone, `backpressure`, a fault.
 
-A partition's picture and a one-time read still walk the whole group and keep only their rows.
+**One row.** In a resource of one level a partition is one row. So a picture of it, and a one-time read, find the row's place by its key and walk that place alone: a `get()` costs the same whatever the table holds. The group knows its resource's levels from the keys it gave a place (`Share::rooms`). Where one has two steps, both walk the whole group and keep only their rows (SURFACE 7.2 item 18).
 
 #### What a delivery costs (PERF-11's round)
 
