@@ -7,8 +7,8 @@
 //! whose `project` names another project (`.19`), each before anything is
 //! made; refuse a network or synced `data/` (2.12); make `data/`,
 //! `data/#log/` and the root's id; draw the word and make the record
-//! `#log/<word>` whole; then start the lease thread that touches it; raise the soft limit of open files to the hard
-//! one. Nothing of another start is read here: a table is read by its take
+//! `#log/<word>` whole; start the lease thread that touches it; raise the
+//! soft limit of open files to the hard one. Nothing of another start is read here: a table is read by its take
 //! (`hold.rs`). A start makes only names that carry its word (`.14`) and
 //! rolls a file by a new file and an unlink (`.18`).
 

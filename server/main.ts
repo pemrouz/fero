@@ -166,14 +166,12 @@ export const waitLine = (name: string, since: number, why: Why | null, file: str
       `${name} is waiting for the server at ${why.address}, which holds its data. ${name} opens here once that server stops. ` +
       `If that server is gone for good (its computer's machine id is ${why.machine}), delete ${why.file}: ${name} then opens here.` }
   }
-  if (why.state === 'full') {
-    return { name, state: 'waits for room', since, file: why.folder, line:
-      `${name} is waiting for room on this server's disk: ${why.code}: ${why.words}. ` +
-      `It opens once its files fit in ${why.folder}. This server's other tables go on.` }
-  }
-  return { name, state: 'broken', since, file: why.folder, line:
-    `${name} is broken and stays closed on this server: ${why.code}: ${why.words}. ` +
-    `Its files are in ${why.folder}. This server's other tables go on. ${name} is read again when the server starts again.` }
+  const [folder, words, on] = [why.folder, `${why.code}: ${why.words}`, 'This server\'s other tables go on.']
+  return why.state === 'full'
+    ? { name, state: 'waits for room', since, file: folder, line:
+        `${name} is waiting for room on this server's disk: ${words}. It opens once its files fit in ${folder}. ${on}` }
+    : { name, state: 'broken', since, file: folder, line: `${name} is broken and stays closed on this server: ${words}. ` +
+        `Its files are in ${folder}. ${on} ${name} is read again when the server starts again.` }
 }
 
 /** How long, in ms, a home copy hears of no leader before its open is said to wait (HEAL 2.3, "Wired"). */

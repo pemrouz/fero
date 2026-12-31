@@ -606,9 +606,8 @@ fn a_root_of_the_older_tree_is_refused_and_left_as_it_was() -> Result<(), String
 }
 
 /// spec/DISK.md 2.9: a root is the same root at another address: its id
-/// stays, and its new start's record names the new address. (Today's
-/// refusal of a dir whose boot record named another peer id goes: the peer
-/// id is made from the root's id alone.)
+/// stays, and its new start's record names the new address.
+/// The peer id is made from the root's id alone.
 fn a_root_at_another_address_is_the_same_root() -> Result<(), String> {
     let dir = Scratch::new();
     let w = World::new();

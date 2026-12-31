@@ -1,10 +1,9 @@
 //! A server start's record and its lease (spec/DISK.md 2.2): `dir-lease.3`
 //! to `.8`.
 //!
-//! **The record.** One line of text, `data/#log/<word>`, written whole by
-//! the open (a side name, a rename): `fero-lock 1 pid=.. start=.. boot=..
-//! ns=.. host=.. epoch=0 made=.. address=..` (DISK 3: the lock record's
-//! line with the start's address). The touch time is the file's modified
+//! **The record.** One line of text, `data/#log/<word>`, made whole by the
+//! open (`root::make_file`): `fero-lock 1 pid=.. start=.. boot=.. ns=..
+//! host=.. epoch=0 made=.. address=..` (DISK 3). The touch time is the file's modified
 //! time: the lease thread sets it through the handle of the file it wrote,
 //! after a look that finds the name still holds its line, so a touch never
 //! writes the line and never reaches a record that is not its own (`.7`,

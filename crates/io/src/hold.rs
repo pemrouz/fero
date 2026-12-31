@@ -364,9 +364,9 @@ impl Takes {
     /// # Errors
     /// A refusal breaks this table alone (DISK 2.3): `journal-unreadable`
     /// for a file its `start` names gone, or a hold, a `start`, a log or the
-    /// record of a start that does not read; `group-tainted`, `dir-version` or `dir-condemned` for a
-    /// log file read as boot judges it; `config` for two names in one
-    /// folder. The disk's error stops the server.
+    /// record of a start that does not read; `group-tainted`, `dir-version`
+    /// or `dir-condemned` for a log file read as boot judges it; `config`
+    /// for two names in one folder. The disk's error stops the server.
     pub fn take(
         &self,
         table: &str,
