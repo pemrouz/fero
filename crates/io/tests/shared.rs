@@ -590,6 +590,43 @@ fn forty_resources_on_two_threads_replay_the_same() {
     assert_same(dir.path(), false);
 }
 
+/// `load` keeps on through a server that starts again and whose app opens
+/// the table late: each write on the new link carries the resource check
+/// until one is answered with it (spec/SHAPES.md 7.5 field 4), so the
+/// server says `retry` before the open, not `wrong-cluster` (spec/HEAL.md
+/// 2.13).
+#[test]
+fn load_waits_for_a_server_that_opens_its_table_late() {
+    let (dir, hosts, halts) = (Scratch::new(), ports(1), Halts::default());
+    let mut o = load::Opts::new(PROJECT, &hosts, "orders", 0x5eed);
+    o.rate = 500;
+    let mut l = Load::new(o);
+    let (shown, stop) = (l.shown(), Arc::new(AtomicBool::new(false)));
+    let st = Arc::clone(&stop);
+    let writer = thread::spawn(move || l.run(u64::MAX, &st, true));
+    let (answered, links) = (|| shown.answered.load(Ordering::Acquire), || shown.links.load(Ordering::Acquire));
+    let mut room = Room::new(1 << 20);
+
+    let s = start(&dir, &hosts, Threads::Shared(2), &halts);
+    open(&s, "orders");
+    assert!(turn_all(&[&s], &mut room, 10_000, || answered() > 20), "the first server start answers");
+    assert!(s.stop(), "a clean stop");
+    let (linked, before) = (links(), answered());
+
+    let s = start(&dir, &hosts, Threads::Shared(2), &halts);
+    assert!(turn_all(&[&s], &mut room, 10_000, || links() > linked), "load links again");
+    // Long enough for the writes in flight to be told `retry` twice.
+    turn_all(&[&s], &mut room, 300, || writer.is_finished());
+    open(&s, "orders");
+    turn_all(&[&s], &mut room, 10_000, || writer.is_finished() || answered() > before + 20);
+    stop.store(true, Ordering::Release);
+    turn_all(&[&s], &mut room, 10_000, || writer.is_finished());
+    assert_eq!(writer.join().unwrap(), Ok(()), "load goes on");
+    assert!(answered() > before + 20, "the second server start answers");
+    assert!(s.stop(), "a clean stop");
+    assert!(halted(&halts).is_empty(), "{:?}", halted(&halts));
+}
+
 /// R5: three `bare` processes of one cluster, on 2, 3 and 4 shared
 /// threads, each with the same three resources, two of them written by a
 /// `load` each: the leader of the first one's group 0 is killed with

@@ -207,9 +207,9 @@ pub struct Shown {
 #[derive(Debug)]
 pub struct Load {
     o: Opts,
-    /// The resource's id, once an answer's resource check named it; zeros
+    /// The resource's id, once an answer on this link named it; zeros
     /// before, while each write carries the check (SHAPES 7.5 fields 4
-    /// and 12).
+    /// and 12): a server started again may not have the resource open yet.
     id: [u8; 16],
     part: String,
     /// The next write's number.
@@ -376,6 +376,7 @@ impl Load {
         self.shown.links.fetch_add(1, Ordering::Relaxed);
         self.inb.clear();
         self.asks.clear();
+        self.id = [0; 16];
         for p in self.pending.values_mut() {
             p.ask = None;
         }
@@ -566,9 +567,7 @@ impl Load {
                 continue;
             }
             let a = answer(m.flags, m.body, &mut Keys::new()).map_err(|e| format!("load: an answer: {e:?}"))?;
-            if let Some(c) = a.check.filter(|_| self.id == [0; 16]) {
-                self.id = c.resource;
-            }
+            self.id = a.check.map_or(self.id, |c| c.resource);
             taken.push((a.ask, a.code, a.skipped, a.retry_after, a.moved_to.map(String::from)));
         }
         for (ask, code, skipped, retry, moved) in taken {
