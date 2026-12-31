@@ -96,7 +96,7 @@ pub struct NodeOpts<'a> {
     pub consensus: Dials,
     /// Whether this Node holds every group or is one thread's.
     pub threads: Threads,
-    /// The resource id files the dir held at boot (spec/HEAL.md 2.3,
+    /// The tables' ids the root held at boot (spec/HEAL.md 2.3,
     /// "Wired in Node and `io`"): a name whose id is held opens at once,
     /// and on the front and the one Node a check of one not open is
     /// answered `retry`, not `wrong-cluster` (2.13, "An open that comes too

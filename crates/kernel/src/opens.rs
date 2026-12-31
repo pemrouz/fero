@@ -42,14 +42,13 @@ pub struct StoreAsk {
     pub id: [u8; 16],
 }
 
-/// Write the name's resource id file with a candidate, state 1; answered
-/// "written".
+/// Write the candidate into the table's `start` (spec/DISK.md 2.9);
+/// answered "written".
 pub const WRITE: u8 = 1;
 /// Create the name in the store with the candidate, only if absent;
 /// answered with the id stored.
 pub const CREATE: u8 = 2;
-/// Write the name's resource id file with the id, state 2; answered
-/// "kept".
+/// Mark the id kept there; answered "kept".
 pub const KEEP: u8 = 3;
 
 /// Where a resource's founding stands on the home group's Node.

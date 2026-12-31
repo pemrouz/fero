@@ -1,7 +1,7 @@
 //! The world's store (spec/HEAL.md 2.3, "Wired in Node and `io`"): one
 //! folder that every server's creates go to, as `objects` on one box, and
-//! each machine's resource id files, which a crash keeps and a wipe loses
-//! (a wiped dir comes back as another machine, whose files start empty).
+//! each machine's ids, which a crash keeps and a wipe loses (a wiped dir
+//! comes back as another machine, which holds none).
 //! An ask is done at once and answered as an input after the step that
 //! asked, as a disk's are.
 //!
