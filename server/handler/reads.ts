@@ -91,6 +91,8 @@ interface Read {
   /** The version `when` was last called on, null for no row; undefined before the first call. */
   tested: Parts | null | undefined
   value: unknown
+  /** Drops the time at which it asks for another point: none may be left once it has ended. */
+  drop: () => void
   ok: (v: unknown) => void
   err: (e: unknown) => void
 }
@@ -126,7 +128,7 @@ export class Copy {
     const called = run.called()
     const n = ++run.reads
     const { replay } = this.#main
-    const r: Read = { run, n, life, row, path: key.path, opts, group: null, places: NONE, point: opts.fresh, called, tested: undefined, value: undefined, ok: unsettled, err: unsettled }
+    const r: Read = { run, n, life, row, path: key.path, opts, group: null, places: NONE, point: opts.fresh, called, tested: undefined, value: undefined, drop: unsettled, ok: unsettled, err: unsettled }
     try {
       if (replay === undefined) this.#needs(r)
       else r.point = replay.waited(n)
@@ -204,6 +206,7 @@ export class Copy {
       const off = (): void => {
         this.#waiting.delete(r)
         r.life.waits.delete(over)
+        r.drop()
       }
       const late = (ms: number, fire: () => void): (() => void) => after(ms, () => { r.run.given.ended(r.n, TIMEOUT); fire() })
       const ends = endsOf(name, late, r.opts, named, when, off, ok, err)
@@ -232,13 +235,12 @@ export class Copy {
 
   /** The point `reads` share ended. */
   #ended(reads: ReadonlySet<Read>, reached: boolean): void {
-    const left = [...reads].filter((r) => this.#waiting.has(r))
-    if (left.length === 0) return
-    if (!reached) {
-      this.#main.after(POINT_AGAIN_MS, () => { for (const r of left) if (this.#waiting.has(r)) this.#ask(r) })
-      return
-    }
-    for (const r of left) {
+    for (const r of reads) {
+      if (!this.#waiting.has(r)) continue
+      if (!reached) {
+        r.drop = this.#main.after(POINT_AGAIN_MS, () => { this.#ask(r) })
+        continue
+      }
       this.#holds(r.places)
       r.places = NONE
       r.point = false

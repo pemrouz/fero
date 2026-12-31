@@ -164,6 +164,22 @@ test('H2: a point not reached is asked again 200 ms later, while a read waits fo
   })
 })
 
+test('H2: a point not reached leaves no time to wake at once the reads that asked it have ended', async () => {
+  let end = (): void => {}
+  await withRig(async (ctx) => {
+    void at(ctx, P0).get({ fresh: true }).catch(() => {})
+    void at(ctx, P1).get({ fresh: true }).catch(() => {})
+    await new Promise<void>((ok) => { end = ok })
+  }, async (x) => {
+    await x.start()
+    await x.point(1, false)
+    assert.deepEqual([x.points, x.m.due()], [1, x.now + 200])
+    end()
+    await x.pass(1)
+    assert.deepEqual([x.points, x.m.due()], [1, null])
+  })
+})
+
 test('H3: get({ when }) is tested on each new version of its row alone: here, after a take, once the row comes, goes and comes back; the value it passed is the answer', async () => {
   const seen: unknown[] = []
   let got: unknown
