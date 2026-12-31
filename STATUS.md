@@ -33,7 +33,7 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 
 1. **Slice 1's speed:** delivery's round ([client/DESIGN.md](client/DESIGN.md) 2.10, "What a delivery costs") is done: its three steps and a 5 ms wait before a delivery took PERF-11 from 611,556 to 1,154,120 on the laptop (V5-91, V5-92). The disk round is done too ([probes/disk](probes/disk/README.md)): of four designs one is in, a smaller tape, which took PERF-09 from 401,046 to 445,096 (V5-98).
 2. **Healing:** the kernel's pieces wired into Node, the shell and the test world, one example that kills a server and heals.
-3. **Full API:** a server's `connect(fn)` that gives rows, and three small mends beside it, then types and operators ([spec/SURFACE.md](spec/SURFACE.md) section 6).
+3. **Full API:** types and operators, then the test world for an app's own tests ([spec/SURFACE.md](spec/SURFACE.md) section 6).
 4. **Clean-up:** the pages say what is true now; the code follows, a small step at a time. [tools/tidy.json](tools/tidy.json) names the files still over their cap.
 
 ## Open bugs
