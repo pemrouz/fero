@@ -133,10 +133,8 @@ fn parts_most(w: &Write<'_>) -> u64 {
 /// How many items the array at the front of `value` has; `None` for no
 /// value, or one that is not an array.
 pub(crate) fn items_of(value: Option<&[u8]>) -> Option<u64> {
-    match part(value?) {
-        Ok(Part::Array(items)) => Some(items.left()),
-        _ => None,
-    }
+    let Ok(Part::Array(items)) = part(value?) else { return None };
+    Some(items.left())
 }
 
 /// Whether `value` is what a push puts: an array of an item at least, none
@@ -151,8 +149,6 @@ pub(crate) fn pushes(value: Option<&[u8]>) -> bool {
 /// How many keys the object at the front of `value` has; `None` for no
 /// value, or one that is not an object.
 pub(crate) fn keys_of(value: Option<&[u8]>) -> Option<u64> {
-    match part(value?) {
-        Ok(Part::Object(f)) => Some(f.left()),
-        _ => None,
-    }
+    let Ok(Part::Object(fields)) = part(value?) else { return None };
+    Some(fields.left())
 }

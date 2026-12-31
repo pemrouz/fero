@@ -752,11 +752,9 @@ impl<'a> Reader<'a> {
     fn op(&mut self) -> Result<Op, Refused> {
         match self.byte()? {
             4 => match self.byte()? {
-                1 => Ok(Op::Bounded(Some(self.value()?), None)),
-                2 => Ok(Op::Bounded(None, Some(self.value()?))),
-                3 => {
-                    let lowest = self.value()?;
-                    Ok(Op::Bounded(Some(lowest), Some(self.value()?)))
+                which @ 1..=3 => {
+                    let mut bound = |bit| (which & bit != 0).then(|| self.value()).transpose();
+                    Ok(Op::Bounded(bound(1)?, bound(2)?))
                 }
                 _ => Err(Refused::BadOp),
             },

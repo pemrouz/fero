@@ -82,27 +82,25 @@ impl Tree {
         let mut cur = self;
         for (n, step) in path.iter().enumerate() {
             let last = n + 1 == path.len();
-            cur = match cur {
-                Tree::Object(_) => match cur.child(step) {
-                    Some(below) => below,
-                    None => return gone(last),
-                },
+            let below = match cur {
+                Tree::Object(_) => cur.child(step),
                 Tree::Null | Tree::Int(_) | Tree::Text(_) => return (!remove).then_some(BAD_SHAPE),
                 Tree::Array(items) => match item_index(step) {
                     Some(i) if i < len64(items) && remove && last => return Some(SPARSE_HOLE),
-                    Some(i) if i < len64(items) => &items[ix64(i)],
-                    Some(i) if i == len64(items) && !remove => return gone(last),
+                    Some(i) if i < len64(items) => Some(&items[ix64(i)]),
+                    Some(i) if i == len64(items) && !remove => None,
                     _ if remove => return (last && step == b"length").then_some(SPARSE_HOLE),
                     _ => return Some(BAD_SHAPE),
                 },
-                Tree::Bytes(b) => {
-                    let number = step == b"length" || item_index(step).is_some_and(|i| i < len64(b));
-                    let past = !number && item_index(step).is_some();
-                    return if past { gone(last) } else { (number && !last && !remove).then_some(BAD_SHAPE) };
+                Tree::Bytes(b) if step == b"length" || item_index(step).is_some_and(|i| i < len64(b)) => {
+                    return (!last && !remove).then_some(BAD_SHAPE);
                 }
+                Tree::Bytes(_) if item_index(step).is_none() => return None,
                 Tree::Undefined => return gone(false),
-                Tree::False | Tree::True => return gone(last),
+                Tree::Bytes(_) | Tree::False | Tree::True => None,
             };
+            let Some(below) = below else { return gone(last) };
+            cur = below;
         }
         None
     }
