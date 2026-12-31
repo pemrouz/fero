@@ -34,7 +34,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("dir-lease.8/log", "a_mark_needs_the_segment_s_name"),
     ("dir-lease.8/rest", "a_beaten_holder_at_rest_loses_its_table"),
     ("dir-lease.19/hosts", "two_places_of_one_hosts_list_on_one_root_are_refused_by_name"),
-    ("dir-lease.13", "a_hold_made_above_before_the_second_list_wins_and_the_take_waits"),
+    ("dir-lease.13", "a_hold_made_above_at_group_1_before_its_second_list_leaves_no_start_below"),
     ("dir-lease.13/folder", "a_take_puts_nothing_in_a_folder_made_again_at_its_path"),
     ("dir-lease.14", "only_own_word_names_are_made"),
     ("dir-lease.16", "a_start_outlives_a_power_cut_after_the_take"),
@@ -104,6 +104,9 @@ const PLANTS: &[(&str, &str)] = &[
 /// markers here too (SHELL 2.2).
 const KERNEL_PLANTS: &[(&str, &str)] = &[
     ("dir-lease.8/read", "a_fresh_point_of_a_beaten_holder_is_not_reached"),
+    ("dir-lease.8/read", "a_client_s_fresh_read_of_a_beaten_holder_is_sent_on"),
+    ("dir-lease.8/read", "a_fresh_point_a_beaten_leader_is_asked_for_is_not_reached"),
+    ("dir-lease.8/read", "a_beaten_follower_s_voice_reaches_no_fresh_point"),
     ("link-pings.1", "a_quiet_cluster_loses_no_member_link"),
     ("link-pings.2", "appends_with_no_ping_keep_a_member_heard_with_a_real_node"),
     ("soft-directory.1", "a_server_hosts_the_directory_and_announces_what_it_opens"),
@@ -137,6 +140,7 @@ fn every_row_is_green_and_each_marker_bites() {
             common::idrows::ID_ROWS,
             common::trows::TAKE_ROWS,
             common::hrows::LOOK_ROWS,
+            common::hrows::fresh::FRESH_ROWS,
         ],
         ..Plants::NONE
     };

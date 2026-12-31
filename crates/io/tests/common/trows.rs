@@ -48,6 +48,10 @@ pub const TAKE_ROWS: &[(&str, Row)] = &[
         "a_hold_made_above_before_the_second_list_wins_and_the_take_waits",
         a_hold_made_above_before_the_second_list_wins_and_the_take_waits,
     ),
+    (
+        "a_hold_made_above_at_group_1_before_its_second_list_leaves_no_start_below",
+        a_hold_made_above_at_group_1_before_its_second_list_leaves_no_start_below,
+    ),
     ("a_hold_made_above_as_a_start_is_written_beats_the_take", a_hold_made_above_as_a_start_is_written_beats_the_take),
     (
         "a_take_reads_nothing_before_its_hold_and_misses_no_line_written_while_it_waits",
@@ -353,6 +357,31 @@ fn a_hold_made_at_the_same_number_stands_and_the_take_waits() -> Result<(), Stri
 fn a_hold_made_above_before_the_second_list_wins_and_the_take_waits() -> Result<(), String> {
     let got = beaten(2, (Op::HardLink, "0/hold-1"))?;
     check!(got == (Some(false), 3), "the take went on below a live hold-2: {got:?}");
+    Ok(())
+}
+
+/// `.13` at group 1, whose make no other look of the take follows before its
+/// `start`: a hold made above it there wins too. No `start` is written below
+/// it, and both groups are taken again, above.
+fn a_hold_made_above_at_group_1_before_its_second_list_leaves_no_start_below() -> Result<(), String> {
+    let root = Scratch::new();
+    let r = root.path().to_path_buf();
+    record(&r, 0xc, "127.0.0.1:4002");
+    let (planted, started) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let (p, s, to) = (Arc::clone(&planted), Arc::clone(&started), r.clone());
+    let hook = move |called: Op, path: &Path| -> io::Result<()> {
+        if called == Op::HardLink && path.ends_with("1/hold-1") && !p.swap(true, Ordering::AcqRel) {
+            fs::write(folder(&to, 1).join("hold-2"), hold_line(0xc, 1))?;
+        }
+        if called == Op::Rename && path.ends_with("1/start-1-000000000000000b.new") {
+            s.store(true, Ordering::Release);
+        }
+        Ok(())
+    };
+    let t = take(&takes(&r, 0xb, Arc::new(Hooked { hook, free: None })))?;
+    check!(planted.load(Ordering::Acquire), "no hold was planted");
+    check!(!started.load(Ordering::Acquire), "the take wrote a start below a live hold-2");
+    check!(numbers(&t) == [2, 3], "the take holds {:?}, not 2 and 3", numbers(&t));
     Ok(())
 }
 

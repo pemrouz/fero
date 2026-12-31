@@ -5,8 +5,8 @@ mod common;
 
 /// Runs row `name` of the table.
 fn row(name: &str) {
-    use common::hrows::{left::LEFT_ROWS, lost::LOST_ROWS, takers::TAKER_ROWS, HOLD_ROWS};
-    let mut rows = HOLD_ROWS.iter().chain(LEFT_ROWS).chain(LOST_ROWS).chain(TAKER_ROWS);
+    use common::hrows::{fresh::FRESH_ROWS, left::LEFT_ROWS, lost::LOST_ROWS, takers::TAKER_ROWS, HOLD_ROWS};
+    let mut rows = HOLD_ROWS.iter().chain(FRESH_ROWS).chain(LEFT_ROWS).chain(LOST_ROWS).chain(TAKER_ROWS);
     let (_, r) = rows.find(|(n, _)| *n == name).expect("a row of the table");
     if let Err(e) = r() {
         panic!("{name}: {e}");
@@ -86,6 +86,21 @@ fn each_order_of_the_look_and_the_deletes_gives_way() {
 #[test]
 fn a_fresh_point_of_a_beaten_holder_is_not_reached() {
     row("a_fresh_point_of_a_beaten_holder_is_not_reached");
+}
+
+#[test]
+fn a_client_s_fresh_read_of_a_beaten_holder_is_sent_on() {
+    row("a_client_s_fresh_read_of_a_beaten_holder_is_sent_on");
+}
+
+#[test]
+fn a_fresh_point_a_beaten_leader_is_asked_for_is_not_reached() {
+    row("a_fresh_point_a_beaten_leader_is_asked_for_is_not_reached");
+}
+
+#[test]
+fn a_beaten_follower_s_voice_reaches_no_fresh_point() {
+    row("a_beaten_follower_s_voice_reaches_no_fresh_point");
 }
 
 #[test]

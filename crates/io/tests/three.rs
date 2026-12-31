@@ -67,13 +67,10 @@ use ::io::load::{self, Load};
 use common::bare::{
     cluster_up, cluster_up_on, counts, group0, load_on, logs, read_back, tokens, until, Draw, Proc, NAME, PROJECT, WAIT,
 };
-use common::client::{answer_to, hello, int, part, sealed, write, Frames};
+use common::client::{answer_to, fresh_read, hello, int, sealed, write};
 use common::server::ports;
 use common::Scratch;
 use kernel::RowBody;
-use wire::change::Step;
-use wire::flow::{ONE_READ, STATE};
-use wire::Keys;
 
 /// The dirs' paths, as `cluster_up` takes them.
 fn paths(dirs: &[Scratch]) -> Vec<&std::path::Path> {
@@ -598,38 +595,6 @@ fn bare_s_threads_switch_picks_where_the_groups_run_and_meters_each() {
             assert!(text.lines().next().is_some_and(|f| f.contains(&want)), "{name}: {text}");
         }
         p.stop();
-    }
-}
-
-/// A fresh one-time read of group 0's partition on `s`, sub `sub`: the value
-/// of its row `row` once the picture is whole, or the code of its `END`.
-fn fresh_read(s: &mut TcpStream, id: &[u8; 16], sub: u64, row: &str) -> Result<Option<Vec<u8>>, u8> {
-    let (mut m, p) = (Vec::new(), part(0));
-    wire::flow::put_sub(&mut m, sub, id, ONE_READ, STATE, 0, &[], Some(&[Step::Text(&p)])).unwrap();
-    // A message's second byte is its flags.
-    m[1] = wire::flow::FRESH;
-    s.write_all(&sealed(&m)).unwrap();
-    let mut want = Vec::new();
-    wire::change::put_key(&mut want, &[Step::Text(&p), Step::Text(row)], &[]);
-    let (mut inb, mut keys, mut held) = (Frames::default(), Keys::new(), None);
-    loop {
-        while let Some(f) = inb.whole() {
-            for m in wire::frame::read(&f, wire::frame::CAP).unwrap().messages() {
-                if m.verb == wire::frame::END {
-                    return Err(wire::flow::end(m.body).unwrap().code);
-                }
-                if m.verb == wire::frame::SNAP {
-                    let p = wire::flow::snap(m.flags, m.body, &mut keys).unwrap();
-                    assert_eq!(p.sub, sub);
-                    let found = p.rows.filter(|r| want.starts_with(r.key.bytes())).last();
-                    held = found.map(|r| r.value.to_vec()).or(held);
-                    if p.last {
-                        return Ok(held);
-                    }
-                }
-            }
-        }
-        assert!(inb.more(s).expect("an answer in time"), "the link ended before read {sub}'s answer");
     }
 }
 

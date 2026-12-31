@@ -42,7 +42,7 @@ fn a_read_back_asked_before_a_loss_stops_no_server() -> Result<(), String> {
 
 /// Server `me` of three, each with a root and a disk of its own, server 0
 /// leading, with room in memory for few of the log's entries.
-fn member(dirs: &[Scratch], disk: &Arc<FaultDisk>, hosts: &[String], me: usize) -> Result<Up, String> {
+pub(super) fn member(dirs: &[Scratch], disk: &Arc<FaultDisk>, hosts: &[String], me: usize) -> Result<Up, String> {
     let halts: Halts = Arc::default();
     let h = Arc::clone(&halts);
     let raft = kernel::Dials {
@@ -66,15 +66,16 @@ fn member(dirs: &[Scratch], disk: &Arc<FaultDisk>, hosts: &[String], me: usize) 
     Ok(Up { s, disk: Arc::clone(disk), host: hosts[me].clone(), pid, halts })
 }
 
-/// Whether `up` leads each group of both tables (call 4's group rows).
-fn leads_both(up: &Up) -> bool {
+/// Whether `up` leads each group of both tables, each grown to three voters
+/// (call 4's group rows, which end with the voters and the learners).
+pub(super) fn leads_both(up: &Up) -> bool {
     let a = up.s.call(Call::Health(Room::new(1 << 16)));
     let room = a.room.expect("call 4 lends its room back");
     let mut r = wire::Reader::new(room.filled(a.line));
     let mut led = 0;
     while let (Ok(kind), Ok(len)) = (r.u8(), r.varint()) {
         let Ok(body) = r.take(len) else { break };
-        led += usize::from(kind == wire::line::health::GROUP && body.get(18) == Some(&1));
+        led += usize::from(kind == wire::line::health::GROUP && body.get(18) == Some(&1) && body.ends_with(&[3, 0]));
     }
     led == 4
 }
@@ -89,6 +90,9 @@ fn read_back_across(loss: Loss) -> Result<(), String> {
     }
     let all: Vec<&Up> = ups.iter().collect();
     check!(turn(&all, 20_000, || leads_both(all[0])), "server 0 never leads both tables");
+    // The entry that ends a group's growth follows the count of its voters
+    // (HEAL 2.4): with its founder stopped before that, it has no leader.
+    let _ = turn(&all, 300, || false);
     check!(ups.pop().is_some_and(Up::stop), "server 2's stop is not clean");
     let two: Vec<&Up> = ups.iter().collect();
     for table in [TABLE, OTHER] {

@@ -166,8 +166,13 @@ struct Gate {
 
 /// Whether a path's file name matches `pattern`, where each `*` stands for
 /// any run of characters: a start's names begin with its word, drawn at
-/// the start, so `*-spare-*` names its spares.
+/// the start, so `*-spare-*` names its spares. A pattern `1/hold-*` asks for
+/// the folder's name too.
 fn matches(path: &Path, pattern: &str) -> bool {
+    let (folder, pattern) = pattern.rsplit_once('/').unwrap_or(("", pattern));
+    if !folder.is_empty() && !path.parent().is_some_and(|p| p.ends_with(folder)) {
+        return false;
+    }
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut parts = pattern.split('*');
     let first = parts.next().unwrap_or_default();

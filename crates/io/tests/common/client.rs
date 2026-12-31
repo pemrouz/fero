@@ -167,6 +167,39 @@ pub fn answer_to(s: &mut TcpStream, ask: u64) -> Option<u8> {
     }
 }
 
+/// A fresh one-time read of group 0's partition on `s`, sub `sub`: the value
+/// of its row `row` once the picture is whole, or the code of its `END`.
+pub fn fresh_read(s: &mut TcpStream, id: &[u8; 16], sub: u64, row: &str) -> Result<Option<Vec<u8>>, u8> {
+    let (mut m, p) = (Vec::new(), part(0));
+    wire::flow::put_sub(&mut m, sub, id, wire::flow::ONE_READ, wire::flow::STATE, 0, &[], Some(&[Step::Text(&p)]))
+        .unwrap();
+    // A message's second byte is its flags.
+    m[1] = wire::flow::FRESH;
+    s.write_all(&sealed(&m)).unwrap();
+    let mut want = Vec::new();
+    wire::change::put_key(&mut want, &[Step::Text(&p), Step::Text(row)], &[]);
+    let (mut inb, mut keys, mut held) = (Frames::default(), Keys::new(), None);
+    loop {
+        while let Some(f) = inb.whole() {
+            for m in frame::read(&f, CAP).unwrap().messages() {
+                if m.verb == frame::END {
+                    return Err(wire::flow::end(m.body).unwrap().code);
+                }
+                if m.verb == frame::SNAP {
+                    let p = wire::flow::snap(m.flags, m.body, &mut keys).unwrap();
+                    assert_eq!(p.sub, sub);
+                    let found = p.rows.filter(|r| want.starts_with(r.key.bytes())).last();
+                    held = found.map(|r| r.value.to_vec()).or(held);
+                    if p.last {
+                        return Ok(held);
+                    }
+                }
+            }
+        }
+        assert!(inb.more(s).expect("an answer in time"), "the link ended before read {sub}'s answer");
+    }
+}
+
 /// Each answer's leaders as the client read them, by ask.
 pub type Leaders = Arc<Mutex<Vec<(u64, Vec<u8>)>>>;
 

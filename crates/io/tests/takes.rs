@@ -48,6 +48,11 @@ fn a_hold_made_above_before_the_second_list_wins_and_the_take_waits() {
 }
 
 #[test]
+fn a_hold_made_above_at_group_1_before_its_second_list_leaves_no_start_below() {
+    row("a_hold_made_above_at_group_1_before_its_second_list_leaves_no_start_below");
+}
+
+#[test]
 fn a_hold_made_above_as_a_start_is_written_beats_the_take() {
     row("a_hold_made_above_as_a_start_is_written_beats_the_take");
 }
