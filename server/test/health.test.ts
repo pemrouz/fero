@@ -81,7 +81,7 @@ test('a table another server holds: the line names it, its computer and its reco
     // The holder was gone by the time the main thread asked: the table is about to be held.
     turn([WAITS, waits(1, since)])
     assert.deepEqual([said, m.holders()], [[], []])
-    why = { held: true, address: '10.0.0.2:4000', machine: 'host-b', file: '/r/data/#log/ab' }
+    why = { state: 'held', address: '10.0.0.2:4000', machine: 'host-b', file: '/r/data/#log/ab' }
     turn([WAITS, waits(1, since)])
     why = { ...why, address: '10.0.0.3:4000' }
     turn([WAITS, waits(1, since)])
@@ -98,9 +98,26 @@ test('a table another server holds: the line names it, its computer and its reco
   })
 })
 
+test('a table that finds no room on the disk: its open waits and says so, and goes on once there is room (DISK 2.3)', async () => {
+  const said: string[] = []
+  const why: Why = { state: 'full', code: 'disk-full', folder: '/r/data/orders', words: 'No space left on device (os error 28)' }
+  await aroundMain({ say: (l) => { said.push(l) }, store: file, why: () => why }, async (line, m) => {
+    const open = fero('orders', { server: true })
+    const turn = (...items: [number, Uint8Array][]): void => { line.takes.push(take(...items)); m.turn() }
+    turn([WAITS, waits(1, since)])
+    assert.equal(said.length, 1)
+    assert.match(said[0]!, /^orders is waiting for room on this server's disk: disk-full: No space left .*\/r\/data\/orders.*other tables go on/)
+    assert.deepEqual(m.holders(), [{ name: 'orders', state: 'waits for room', since, file: '/r/data/orders', line: said[0] }])
+    assert.equal(await outcome(open), 'waiting')
+    turn([OPENED, opened(1)], [LEADERSHIP, leadership(0, true, 3)])
+    assert.deepEqual(m.holders(), [])
+    await open
+  })
+})
+
 test('a broken table: its open fails with the refusal\'s name and words, and so does each later one; health lists it, and another table\'s open goes on (DISK 2.3)', async () => {
   const said: string[] = []
-  const broken: Why = { held: false, code: 'group-tainted', folder: '/r/data/orders', words: 'the row at chain 7 cannot be read' }
+  const broken: Why = { state: 'broken', code: 'group-tainted', folder: '/r/data/orders', words: 'the row at chain 7 cannot be read' }
   let closed = 0
   const o = { say: (l: string) => { said.push(l) }, why: (n: string) => (n === 'orders' ? broken : null), closed: async () => { closed++ } }
   await aroundMain(o, async (line, m) => {

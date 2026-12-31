@@ -240,17 +240,18 @@ export const lineRoom = (): Uint8Array | null => live?.room ?? null
 /**
  * Why a table's open waits (spec/DISK.md 2.3, 2.10): a live server holds the table, at `address`
  * on the computer of machine id `machine`, its record `file`; or the table, whose folder is
- * `folder`, is broken: a refusal of the name `code`, in its words.
+ * `folder`, waits for room on the disk, or is broken: a refusal of the name `code`, in its words.
  */
 export type Why =
-  | { readonly held: true, readonly address: string, readonly machine: string, readonly file: string }
-  | { readonly held: false, readonly code: string, readonly folder: string, readonly words: string }
+  | { readonly state: 'held', readonly address: string, readonly machine: string, readonly file: string }
+  | { readonly state: 'full' | 'broken', readonly code: string, readonly folder: string, readonly words: string }
 
 /** Why the open of the table `name` waits, as the live server's `io` knows it (spec/SHELL.md 2.8); null when it knows nothing. */
 export const lineWhy = (name: string): Why | null => {
   const [state, a = '', b = '', c = ''] = live?.addon.why(new TextEncoder().encode(name))?.split('\n') ?? []
   if (state === undefined) return null
-  return state === 'held' ? { held: true, address: a, machine: b, file: c } : { held: false, code: a, folder: b, words: c }
+  return state === 'held' ? { state, address: a, machine: b, file: c }
+    : { state: state === 'full' ? state : 'broken', code: a, folder: b, words: c }
 }
 
 // What the text of this file cannot show, the type check holds (the server page's gate 13):

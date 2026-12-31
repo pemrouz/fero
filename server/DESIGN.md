@@ -582,13 +582,14 @@ A server's own writes go through one client step object a life, the product's ow
 
 The first open that needs it starts the process's one server, and the close of the last resource ends it; [SHELL 2.12](../spec/SHELL.md) says how, for a client too. `Main` counts the handles of each resource, and a deriver's hold as one. When no app's resource is left it tells the shell, which stops a macrotask later if that still holds. So a handler or a deriver that closes the last handle in the middle of a step ends its step first, and an open made meanwhile keeps the server. A test world gives `Main` no such call: its runner ends each life.
 
-An open that waits (kind 15) is said in the server's log, as one line; its words are `waitLine`'s in `server/main.ts`, the one place they are made. The shell asks the addon why it waits (SHELL 2.8, `why`), and the line is one of three:
+An open that waits (kind 15) is said in the server's log, as one line; its words are `waitLine`'s in `server/main.ts`, the one place they are made. The shell asks the addon why it waits (SHELL 2.8, `why`), and the line is one of four:
 
 - *Another server holds the table* ([DISK 2.10](../spec/DISK.md)): the holder's address, its computer and its record's file, and that the open goes on when that server stops, or when a person who knows it is gone for good deletes that file.
+- *The disk has no room* (DISK 2.3): `disk-full`, the system's words and the table's folder. The open goes on once its files fit.
 - *The table is broken* (DISK 2.3): the refusal's words. An open not yet answered fails with them, a `FeroError` whose code is the refusal's name, and so does each later open of the name.
 - *Neither*: the home copy has heard of no leader for 10 s while it may not stand (HEAL 2.3). The line names the store's file for the name (`objects` beside the dir, SHAPES 6.1's name hash).
 
-Until a leader of the table's home group is known, `health()` lists it under `waits`: its name, the state (`waits for a holder`, or `broken`), since when, the file the line names (a broken table's folder) and the line. It is said again only when the table was led here in between, then lost.
+Until a leader of the table's home group is known, `health()` lists it under `waits`: its name, the state (`waits for a holder`, `waits for room` or `broken`), since when, the file the line names (the table's folder for the last two) and the line. It is said again only when the table was led here in between, then lost.
 
 `server/config.ts` alone reads flags, `FERO_` variables and `fero.opt.ts` files (`config-cascade.1`, `.2`; [CONFIG.md](../spec/CONFIG.md) has the order, the refusals and the client pin).
 

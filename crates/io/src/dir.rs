@@ -120,11 +120,9 @@ pub fn open(disk: Arc<dyn Disk>, dir: &Path, opts: &Opts, on_lost: OnLost) -> Re
     // name, flushed, renamed, and the folder flushed.
     let record = Record::now(&me);
     let path = log.join(word_name(word));
-    let side = log.join(format!("{}.new", word_name(word)));
-    let h = d.create_new(&side)?;
-    d.write_all_at(&h, 0, record.start_line(&opts.address).as_bytes())?;
-    d.sync_all(&h)?;
-    d.rename(&side, &path)?;
+    let line = record.start_line(&opts.address);
+    let made = root::make_file(d, &path, word, line.as_bytes(), true)?;
+    let h = made.ok_or_else(|| io::Error::from(io::ErrorKind::AlreadyExists))?;
     let made = record.made;
     let started = d
         .sync_dir(&log)

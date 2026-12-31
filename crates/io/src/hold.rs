@@ -765,12 +765,7 @@ impl Takes {
             found(d.remove_file(&folder.join(&name)))?;
             return d.write_all_at(&d.create_new(&folder.join(&name))?, 0, &bytes);
         }
-        let side = folder.join(format!("{name}.new"));
-        found(d.remove_file(&side))?;
-        let h = d.create_new(&side)?;
-        d.write_all_at(&h, 0, &bytes)?;
-        d.sync_all(&h)?;
-        d.rename(&side, &folder.join(&name))?;
+        make_file(d, &folder.join(name), s.word, &bytes, true)?;
         d.sync_dir(folder)
     }
 
@@ -912,21 +907,24 @@ impl Takes {
     /// # Errors
     /// The disk's error, on a table still held.
     pub fn mark(&self, table: &str, holds: &mut [Hold], t: Table) -> io::Result<bool> {
-        let mut write = || {
+        let write = || {
             if let Table::Kept(id) = t {
                 self.remember(table, id)?;
             }
-            for (g, h) in (0u16..).zip(holds.iter_mut()) {
-                h.start.table = t;
+            for (g, h) in (0u16..).zip(holds.iter()) {
                 let open = self.disk.open_read(&self.folder(table, g))?;
                 if self.disk.file_id_of(&at(&open).join(format!("hold-{}", h.n)))? != h.eye.id {
                     return Err(io::ErrorKind::NotFound.into());
                 }
-                self.put(&at(&open), &h.start)?;
+                self.put(&at(&open), &Start { table: t, ..h.start.clone() })?;
             }
             Ok(())
         };
         let done = write();
+        // Only once each group's says so: one that failed is asked again.
+        if done.is_ok() {
+            holds.iter_mut().for_each(|h| h.start.table = t);
+        }
         self.unless_lost(holds, done)
     }
 

@@ -27,6 +27,10 @@
 //! asked before the loss is dropped: the take then answers what the table
 //! holds.
 //!
+//! **An ask that finds no room** on the disk (2.3) waits, as a take does:
+//! it is done again once a second until there is room, and its open says
+//! so. A keep's does not, since its table is open.
+//!
 //! The name hash is SHAPES 6.1's: [`kernel::name_hash`]'s two FNV-1a 64
 //! hashes over the project and the name, as 32 lowercase hex digits.
 
@@ -49,6 +53,7 @@ use crate::lease::live_now;
 use crate::port::{Bell, PortIn};
 use crate::refuse::Refused;
 use crate::root::{make_dir, word_name, LOG};
+use crate::segment::{full, AGAIN};
 use crate::tables::{Table, Tables};
 
 /// What a store ask may meet that is not the disk's error.
@@ -90,6 +95,8 @@ pub struct Store {
     objects: PathBuf,
     project: String,
     made: u64,
+    /// Whether an ask waits for room.
+    full: bool,
 }
 
 impl Store {
@@ -117,7 +124,7 @@ impl Store {
         if gone {
             d.sync_dir(objects)?;
         }
-        Ok(Store { tables, files, objects: objects.to_path_buf(), project: project.into(), made: 0 })
+        Ok(Store { tables, files, objects: objects.to_path_buf(), project: project.into(), made: 0, full: false })
     }
 
     fn header(&self) -> Header {
@@ -158,12 +165,13 @@ impl Store {
             self.made
         ));
         let h = d.create_new(&side)?;
-        d.write_all_at(&h, 0, &bytes)?;
-        d.sync_all(&h)?;
+        let written = d.write_all_at(&h, 0, &bytes).and_then(|()| d.sync_all(&h));
         drop(h);
         // `genesis-conditional-create.1`: the create takes only a free
         // name. Off, it is put over what the name held.
-        let linked = rule!("genesis-conditional-create.1", d.hard_link(&side, &target), off = d.rename(&side, &target));
+        let linked = written.and_then(|()| {
+            rule!("genesis-conditional-create.1", d.hard_link(&side, &target), off = d.rename(&side, &target))
+        });
         let answer = match linked {
             Ok(()) => Ok(id),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => self.stored(&target, name),
@@ -262,8 +270,8 @@ pub enum Stored {
     /// An ask's answer: tape kind 5's resource, form and id.
     Id(u64, u8, [u8; 16]),
     /// The live server that holds the table an open waits for, by its
-    /// address, `""` for a table that is broken: the open's number (DISK
-    /// 2.3, 2.10), as hand-off form 15.
+    /// address, `""` for a table that is broken or waits for room: the
+    /// open's number (DISK 2.3, 2.10), as hand-off form 15.
     Holder(u64, String),
 }
 
@@ -438,7 +446,10 @@ fn serve(mut store: Store, rx: &Receiver<Asked>, parts: usize) {
                 }
             }
         }
-        thread::park();
+        match std::mem::take(&mut store.full) {
+            true => thread::park_timeout(AGAIN),
+            false => thread::park(),
+        }
     }
 }
 
@@ -446,7 +457,8 @@ fn serve(mut store: Store, rx: &Receiver<Asked>, parts: usize) {
 enum Step {
     /// Its table's take runs, its holder told already or none.
     Wait,
-    /// Its table's take waits for this holder: told.
+    /// Its table's take waits for this holder, or, with `""`, it or its
+    /// table waits for room: told.
     Told(String),
     /// Its table is lost.
     Lost,
@@ -478,6 +490,19 @@ impl Store {
             Err(step) => return step,
         };
         let done = self.ask(a, &mut held.holds()).transpose();
+        let no_room = match &done {
+            Some(Err(Bad::Disk(e))) if full(e) => Some(e),
+            _ => None,
+        };
+        tables.full(&a.name, no_room);
+        if no_room.is_some() {
+            self.full = true;
+            if a.form == KEEP || told.as_deref() == Some("") {
+                return Step::Wait;
+            }
+            *told = Some(String::new());
+            return Step::Told(String::new());
+        }
         if let Some(Ok((_, id))) = &done {
             tables.note(*id, &a.name);
         }

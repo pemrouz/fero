@@ -5,8 +5,9 @@ mod common;
 
 /// Runs row `name` of the table.
 fn row(name: &str) {
-    use common::hrows::{fresh::FRESH_ROWS, left::LEFT_ROWS, lost::LOST_ROWS, takers::TAKER_ROWS, HOLD_ROWS};
-    let mut rows = HOLD_ROWS.iter().chain(FRESH_ROWS).chain(LEFT_ROWS).chain(LOST_ROWS).chain(TAKER_ROWS);
+    use common::hrows::{fresh, full, left, lost, takers, HOLD_ROWS};
+    let more = [fresh::FRESH_ROWS, full::FULL_ROWS, left::LEFT_ROWS, lost::LOST_ROWS, takers::TAKER_ROWS];
+    let mut rows = HOLD_ROWS.iter().chain(more.into_iter().flatten());
     let (_, r) = rows.find(|(n, _)| *n == name).expect("a row of the table");
     if let Err(e) = r() {
         panic!("{name}: {e}");
@@ -202,4 +203,14 @@ fn a_table_another_start_holds_is_known_and_waits_alone() {
 #[test]
 fn a_slow_create_of_one_table_loses_no_other() {
     row("a_slow_create_of_one_table_loses_no_other");
+}
+
+#[test]
+fn a_table_opened_on_a_full_disk_waits_for_room_alone() {
+    row("a_table_opened_on_a_full_disk_waits_for_room_alone");
+}
+
+#[test]
+fn a_start_on_a_full_disk_is_refused_by_that_name() {
+    row("a_start_on_a_full_disk_is_refused_by_that_name");
 }

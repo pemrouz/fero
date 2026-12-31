@@ -150,22 +150,31 @@ pub fn make_dir(disk: &dyn Disk, path: &Path) -> io::Result<()> {
 
 /// Makes the file `path` with `bytes`, whole or not at all (DISK 2.3 step
 /// 1): written to a side file named by `word` too, flushed and hard-linked
-/// onto the name, the side file then gone. Its handle, or `None` when the
-/// name is taken. The flush of the folder is the caller's. With `over`, the
-/// off form of the caller's rule, it goes over what the name holds.
+/// onto the name, the side file then gone, whatever came of it, so one that
+/// found no room can be tried again. Its handle, or `None` when the name is
+/// taken. The flush of the folder is the caller's. With `over` it is renamed
+/// over what the name holds: a name that carries `word`, which no other
+/// start writes, or the off form of the caller's rule.
 ///
 /// # Errors
 /// The disk's error.
 pub fn make_file(disk: &dyn Disk, path: &Path, word: u64, bytes: &[u8], over: bool) -> io::Result<Option<Handle>> {
-    let mut side = path.as_os_str().to_os_string();
-    side.push(format!("-{}.new", word_name(word)));
+    let (mut side, word) = (path.as_os_str().to_os_string(), word_name(word));
+    if !side.as_encoded_bytes().ends_with(word.as_bytes()) {
+        side.push(format!("-{word}"));
+    }
+    side.push(".new");
     let side = PathBuf::from(side);
     let h = disk.create_new(&side)?;
-    disk.write_all_at(&h, 0, bytes)?;
-    disk.sync_all(&h)?;
-    let made = if over { disk.rename(&side, path) } else { disk.hard_link(&side, path) };
-    found(disk.remove_file(&side))?;
-    match made {
+    let made = disk.write_all_at(&h, 0, bytes).and_then(|()| disk.sync_all(&h)).and_then(|()| {
+        if over {
+            disk.rename(&side, path)
+        } else {
+            disk.hard_link(&side, path)
+        }
+    });
+    let gone = found(disk.remove_file(&side));
+    match made.and_then(|()| gone.map(|_| ())) {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(None),
         made => made.map(|()| Some(h)),
     }

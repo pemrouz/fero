@@ -500,7 +500,7 @@ The **line** is the one boundary between a server's JavaScript and its Rust ([SH
 | `start(settings, wake)` | starts the process's one server; `wake` is called with no arguments when the main thread has a turn to take |
 | `step(kind, input, buf)` | one line call: its tape kind, its input in SHAPES 10.1's bytes, and the buffer it fills or `null`; gives a number below 2^53 |
 | `room()` | one external `ArrayBuffer` over the take room, or `null` |
-| `why(name)` | why a table's open waits, for the server's log and health (server/DESIGN.md 2.10), its name given as a `Uint8Array` of UTF-8: `null` when `io` knows nothing, else one text of four lines: `held`, the holder's address, its computer (the machine id) and its record's file; or `broken`, the refusal's name (SHAPES 11.7), the table's folder and the refusal's words. It reads what the take found and is no input of a kernel thread, so no tape holds it |
+| `why(name)` | why a table's open waits, for the server's log and health (server/DESIGN.md 2.10), its name given as a `Uint8Array` of UTF-8: `null` when `io` knows nothing, else one text of four lines: `held`, the holder's address, its computer (the machine id) and its record's file; or `full` or `broken`, the refusal's name (SHAPES 11.7), the table's folder and its words. It reads what the take found and is no input of a kernel thread, so no tape holds it |
 | `stop()` | a clean stop, then the wake let go |
 
 `crates/node` is the boundary alone. All that can be safe Rust is in `io/src/line.rs`, tested with no Node.js.
@@ -747,7 +747,7 @@ What a slice leaves out is a named refusal, never a stand-in (BUILD 3.2). The na
 |---|---|---|
 | A server off Linux, or the addon off Linux x64 | start | `no-server-here` (126) |
 | Listening past loopback, without the test setting (`links.6`) | start | `config` (120), saying it is not built yet |
-| A start that fails on the system: no such dir, a disk or system call that fails | start | `config` (120), `the server did not start: ` and the system's words (V5-61) |
+| A start that fails on the system: no such dir, a disk or system call that fails | start | `config` (120), or `disk-full` (71) with no room, `the server did not start: ` and the system's words (V5-61) |
 | A full disk, the reserve too (`journal.13`, `.14`) | the next segment, or a peer's first `HELLO` (HEAL 2.1) | `disk-full` (71); the process stops |
 | A failed write or flush of this server start's own (`journal.12`) | the journal thread, or a table's take | `dir-condemned` (129); the process stops |
 | Another server start's mark of one, or a log file of another dir (SHAPES 6.2 field 6) | a table's take | `dir-condemned` (129); the table is broken |

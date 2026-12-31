@@ -35,6 +35,7 @@ use super::{who, who_ns2, Row, Scratch, DIALS};
 use crate::check;
 
 pub mod fresh;
+pub mod full;
 pub mod left;
 pub mod lost;
 pub mod takers;

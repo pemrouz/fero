@@ -13,7 +13,8 @@
 //!
 //! A table whose take is refused, or whose lines do not read while it is
 //! held, is broken (2.3): it stays so for the life of this start, every
-//! thread that holds it is told it is lost, and the other tables go on.
+//! thread that holds it is told it is lost, and the other tables go on. A
+//! take that finds no room on the disk begins again once a second.
 //!
 //! **No disk call is made under the tables' lock** (2.5): the lease's
 //! thread takes it at each touch, and the main thread to say why an open
@@ -22,6 +23,7 @@
 //! only its own thread waits for.
 
 use std::collections::BTreeMap;
+use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, Thread};
@@ -32,12 +34,14 @@ use crate::hold::{id_of, File, Hold, Takes};
 use crate::journal::{Feed, Offsets};
 use crate::lease::Error;
 use crate::look::Watch;
+use crate::segment::{full, AGAIN};
 use crate::Refused;
 
 /// A table as this start has it.
 #[derive(Debug)]
 pub enum Table {
-    /// Its take runs: the live holder it waits for, once one is judged.
+    /// Its take runs: the live holder it waits for, once one is judged, or
+    /// `""` when it waits for room.
     Taking(Option<String>),
     /// Held.
     Held(Arc<Held>),
@@ -84,6 +88,8 @@ struct State {
     tables: BTreeMap<String, Table>,
     /// Each table's id, as its `start` or the store names it.
     ids: BTreeMap<[u8; 16], String>,
+    /// The tables that wait for room on the disk, and the system's words.
+    full: BTreeMap<String, String>,
     /// The threads woken at each change.
     bells: Vec<Thread>,
 }
@@ -165,7 +171,7 @@ impl Tables {
     ///
     /// # Errors
     /// The system's error when its thread cannot start.
-    pub fn want(self: &Arc<Self>, name: &str) -> std::io::Result<()> {
+    pub fn want(self: &Arc<Self>, name: &str) -> io::Result<()> {
         let mut st = self.state();
         if st.tables.contains_key(name) {
             return Ok(());
@@ -181,7 +187,7 @@ impl Tables {
     ///
     /// # Errors
     /// As [`Tables::want`].
-    pub fn retake(self: &Arc<Self>, name: &str) -> std::io::Result<()> {
+    pub fn retake(self: &Arc<Self>, name: &str) -> io::Result<()> {
         self.state().tables.remove(name);
         self.takes.forget(name);
         self.want(name)
@@ -236,25 +242,37 @@ impl Tables {
     }
 
     /// Why `name`'s open waits (spec/SHELL.md 2.8), in four lines: `held`,
-    /// its live holder's address, machine id and record; or `broken`, the
-    /// refusal's name, the table's folder and the refusal's words. `None`
-    /// for neither.
+    /// its live holder's address, machine id and record; or `full` or
+    /// `broken`, the refusal's name, the table's folder and the words.
+    /// `None` for none of them.
     #[must_use]
     pub fn why(&self, name: &str) -> Option<String> {
-        let broken = self.with(name, |t| match t {
-            Table::Taking(_) => Some(None),
-            Table::Broken(r) => Some(Some((r.name, r.why.replace('\n', " ")))),
-            _ => None,
-        })??;
-        Some(match broken {
-            Some((code, why)) => {
-                format!("broken\n{code}\n{}\n{why}", self.takes.table(name).display())
-            }
-            None => {
-                let h = self.takes.holder(name)?;
-                format!("held\n{}\n{}\n{}", h.address, h.machine, h.record.display())
-            }
-        })
+        let folder = self.takes.table(name);
+        let said =
+            |state, code, why: &str| format!("{state}\n{code}\n{}\n{}", folder.display(), why.replace('\n', " "));
+        if let Some(why) = self.state().full.get(name) {
+            return Some(said("full", "disk-full", why));
+        }
+        let taking = self.with(name, |t| match t {
+            Table::Taking(_) => Ok(()),
+            Table::Broken(r) => Err(Some(said("broken", r.name, &r.why))),
+            _ => Err(None),
+        })?;
+        if let Err(broken) = taking {
+            return broken;
+        }
+        let h = self.takes.holder(name)?;
+        Some(format!("held\n{}\n{}\n{}", h.address, h.machine, h.record.display()))
+    }
+
+    /// Notes whether `name` waits for room on the disk: `why`, the disk's
+    /// error, until it has it.
+    pub fn full(&self, name: &str, why: Option<&io::Error>) {
+        let full = &mut self.state().full;
+        match why {
+            Some(e) => _ = full.insert(name.into(), e.to_string()),
+            None => _ = full.remove(name),
+        }
     }
 
     /// Runs `f` on `name`'s table, if this start has it, under the tables'
@@ -269,11 +287,17 @@ impl Tables {
     }
 
     /// The take of `name`, on its own thread: its holder told while it
-    /// waits, then what it came to.
+    /// waits, or that it waits for room, then what it came to.
     fn take(&self, name: &str) {
         let place = || self.feed.place();
         let waiting = |holder: Option<&str>| {
             let mut st = self.state();
+            match holder {
+                // It waits for room until it is held, or a holder is met.
+                None if st.full.contains_key(name) => return,
+                Some(h) if !h.is_empty() => _ = st.full.remove(name),
+                _ => {}
+            }
             if let Some(Table::Taking(h)) = st.tables.get_mut(name) {
                 if h.as_deref() != holder {
                     *h = holder.map(String::from);
@@ -281,7 +305,17 @@ impl Tables {
                 }
             }
         };
-        let t = match self.takes.take(name, &place, &waiting) {
+        let taken = loop {
+            match self.takes.take(name, &place, &waiting) {
+                Err(Error::Disk(e)) if full(&e) => {
+                    self.full(name, Some(&e));
+                    waiting(Some(""));
+                    thread::sleep(AGAIN);
+                }
+                done => break done,
+            }
+        };
+        let t = match taken {
             Ok(taken) => {
                 self.read_once();
                 let mut offsets = Offsets::default();
@@ -299,6 +333,7 @@ impl Tables {
             Err(Error::Disk(e)) => Table::Stopped(Refused::dir_condemned(format!("the take of the table {name}: {e}"))),
         };
         let mut st = self.state();
+        st.full.remove(name);
         st.tables.insert(String::from(name), t);
         st.bells.iter().for_each(Thread::unpark);
     }
@@ -309,7 +344,7 @@ impl Tables {
     ///
     /// # Errors
     /// The disk's error.
-    pub fn let_go(&self, upto: u64) -> std::io::Result<()> {
+    pub fn let_go(&self, upto: u64) -> io::Result<()> {
         let mut first = Ok(());
         for held in self.all_held() {
             for h in held.holds().iter() {
