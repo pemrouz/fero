@@ -4,7 +4,8 @@
 // in hex; its value is a count, 0 at the register and n at the n-th renew, so that each renew
 // changes the row and takes the version the next one names. A renew answered `conflict` is the
 // session's lapse: the client takes a new session and this lease starts again for it. A write
-// that ends any other way does not stop it: it goes on a span later. The lease holds no clock
+// that ends any other way does not stop it: it goes on a span later, or at once after one no link
+// was up for until its `timeout`. The lease holds no clock
 // and sends nothing: the client asks it what to write, at its first open and at each tick, and
 // tells it each answer.
 import { rule } from './rule.ts'
@@ -51,25 +52,28 @@ export class Lease {
   }
 
   /**
-   * The register's or a renew's `done`, at `now`: the next renew is due a span later. A `done`
-   * with no version keeps the last: a renew on it may then meet `conflict`, a lapse that costs a
-   * new session only.
+   * The `done`, at `now`, of the register or a renew made at `made`: the next renew is due a span
+   * later, or at once when that `done` was longer than a span on its way: the lease counts from
+   * the log's time for it, which may be that of a leader before an outage. A `done` with no
+   * version keeps the last: a renew on it may then meet `conflict`, a lapse that costs a new
+   * session only.
    */
-  done(version: string | undefined, now: number): void {
+  done(version: string | undefined, made: number, now: number): void {
     this.#out = false
     if (version !== undefined) this.#version = version
-    this.#due = now + this.span
+    this.#due = now - made > this.span ? now : now + this.span
   }
 
   /**
    * Its write ended at `now` with no `done` and no lapse (a refusal at issue, a not-now code,
-   * `timeout`, `wrong-cluster`, `closed`): the lease goes on a span later, unless it was
-   * stopped. A renew goes with the same guard; a register never done makes the next write a new
+   * `wrong-cluster`, `closed`): the lease goes on a span later, unless it was stopped; at the next
+   * tick when the write `waited` out its time unsent, so that one is always on its way while no
+   * server is there. A renew goes with the same guard; a register never done makes the next write a new
    * session's register (`tick`).
    */
-  failed(now: number): void {
+  failed(now: number, waited = false): void {
     this.#out = false
-    this.#due = this.#on ? now + this.span : null
+    this.#due = this.#on ? now + (waited ? 0 : this.span) : null
   }
 
   /** The lease ends: no renew goes; one out ends as it does. Gives whether the session was on, its register `done`. */

@@ -593,7 +593,7 @@ export class Runner {
       this.counts.lapse.ended += lapse.ended
       this.counts.lapse.told += lapse.told
       // M-lease, over the same logs and each world client's lease writes.
-      const lease = checkLease(sessions, this.#endpoints.map((p) => p.watch), stop?.session ?? null, this.#sessionMs)
+      const lease = checkLease(sessions, this.#endpoints.map((p) => p.watch), this.#history, stop?.session ?? null, this.#sessionMs)
       for (const k of Object.keys(lease) as (keyof LeaseCounts)[]) this.counts.lease[k] += lease[k]
       for (const p of this.#endpoints) this.counts.stopped += p.stopped
       this.counts.trips += trips.calls

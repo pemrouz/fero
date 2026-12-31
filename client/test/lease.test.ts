@@ -10,7 +10,7 @@ import { SESSIONS } from '../src/opens.ts'
 import { streamHex } from '../src/error.ts'
 import { SESSION_MS, leaseKey } from '../src/lease.ts'
 import { versionText } from '../src/codec/version.ts'
-import { answer, fails, keyIn, opened, Script, settle, settled, type Got } from './script.ts'
+import { answer, fails, keyIn, MEMBERS, opened, Script, settle, settled, type Got } from './script.ts'
 
 /** A script whose client holds its lease, with its open of `orders` answered. */
 const leased = async (sessionMs = SESSION_MS): Promise<{ s: Script, f: Awaited<ReturnType<typeof opened>> }> => {
@@ -65,11 +65,9 @@ test('a renew: a span after the last done, the count plus 1, guarded by that don
   s.tick(2_500)
   const again = leaseAsks(s).slice(2)
   assert.ok(again.every((g) => leaseOf(g).value === 1 && leaseOf(g).number === r1.number), 'a second renew went while one was out')
-  // Its done: the next renew a span later names its version.
+  // Its done, more than a span after it was made: the next renew at once, naming its version.
   await answer(s, leaseAsks(s).at(-1) as Got, { code: 0, version: { epoch: 0, seq: 77 } })
   const before = leaseAsks(s).length
-  s.tick(999)
-  assert.equal(leaseAsks(s).length, before, 'a renew before its span')
   s.tick(1)
   const r2 = leaseOf(leaseAsks(s)[before] as Got)
   assert.deepEqual([r2.value, r2.version], [2, versionText(0, 77)])
@@ -199,6 +197,77 @@ test('a renew ended by a not-now code goes on a span later, the count plus 1, wi
   s.tick(1_000)
   assert.deepEqual([leaseOf(leaseAsks(s).at(-1) as Got).value, leaseOf(leaseAsks(s).at(-1) as Got).version], [3, versionText(0, 40)])
   assert.equal(s.client.session.id, id)
+})
+
+test('a renew whose `done` was longer than a span on its way is followed by the next at once (2.7)', async () => {
+  // Through an outage: the old leader logged the renew at the time it came, and the next leader
+  // committed it 13 s later, when its lease had ended.
+  const { s } = await leased(3_000)
+  s.auto.writes = false
+  s.tick(1_000)
+  for (const [late, more] of [[1_000, 0], [1_001, 1]] as const) {
+    const n = leaseAsks(s).length, renew = leaseAsks(s).at(-1) as Got, { value } = leaseOf(renew)
+    s.tick(late)
+    const seq = 20 + n
+    await answer(s, leaseAsks(s).at(-1) as Got, { code: 0, version: { epoch: 0, seq } })
+    const sent = leaseAsks(s).length
+    s.tick(1)
+    assert.equal(leaseAsks(s).length - sent, more, `a renew ${late} ms on its way`)
+    if (more === 0) s.tick(999)
+    const next = leaseOf(leaseAsks(s).at(-1) as Got)
+    assert.deepEqual([next.value, next.version], [value as number + 1, versionText(0, seq)])
+  }
+})
+
+test('a renew never sent for 10 s, with no server there, goes again at once (2.7)', async () => {
+  const { s } = await leased(3_000)
+  const id = s.client.session.id, writes = s.client.leaseWrites
+  for (const address of MEMBERS) {
+    s.refuse.add(address)
+    if (s.linkTo(address) >= 0) s.drop(s.linkTo(address))
+  }
+  s.tick(1_000)
+  assert.equal(s.client.leaseWrites, writes + 1)
+  for (let ms = 0; ms < 9_900; ms += 100) s.tick(100)
+  assert.equal(s.client.leaseWrites, writes + 1)
+  s.tick(101)
+  await settle()
+  s.tick(1)
+  assert.equal(s.client.leaseWrites, writes + 2, 'the next renew waited')
+  assert.equal(s.client.session.id, id)
+})
+
+test('an attempt told `lapsed` is news of the lapse: a new session at once, once, and a renew out then says nothing of it (2.7)', async () => {
+  const { s, f } = await leased(3_000)
+  s.auto.writes = false
+  const old = s.client.session.id
+  const a = f.set([keyIn(0)], 1), b = f.set([keyIn(1)], 2)
+  s.pump()
+  const [ga, gb] = s.got.filter((g) => g.ask.kind === 'write' && !leaseAsks(s).includes(g)) as [Got, Got]
+  s.tick(1_000)
+  const renew = leaseAsks(s).at(-1) as Got, n = leaseAsks(s).length
+  await answer(s, ga, { code: 60 })
+  s.pump()
+  assert.equal((await fails(a)).code, 'lapsed')
+  const id = s.client.session.id
+  assert.notEqual(id, old, 'the client waited for its next renew')
+  const reg = leaseOf(leaseAsks(s).at(-1) as Got)
+  assert.deepEqual([leaseAsks(s).length, reg.key, reg.value, reg.version], [n + 1, leaseKey(id), 0, null])
+  // The next write rides the new session.
+  f.set([keyIn(0, 1)], 3)
+  s.pump()
+  assert.equal((s.got.at(-1) as Got).ask.numbers.stream, id)
+  // More news of the old session's end changes nothing.
+  await answer(s, gb, { code: 60 })
+  assert.equal((await fails(b)).code, 'lapsed')
+  await answer(s, renew, { code: 50, current: { epoch: 0, seq: 9 } })
+  s.pump()
+  assert.deepEqual([s.client.session.id, leaseAsks(s).length], [id, n + 1])
+  // The new session's lease goes on.
+  await answer(s, leaseAsks(s).at(-1) as Got, { code: 0, version: { epoch: 0, seq: 10 } })
+  s.tick(1_000)
+  const next = leaseOf(leaseAsks(s).at(-1) as Got)
+  assert.deepEqual([next.key, next.value, next.version], [leaseKey(id), 1, versionText(0, 10)])
 })
 
 test('a renew answered unknown, gap or retry goes again as the same attempt, and its later done counts', async () => {

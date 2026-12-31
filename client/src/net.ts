@@ -4,6 +4,7 @@ import { type Link } from './link.ts'
 import { type Rt } from './data.ts'
 import { type FoldTally } from './fold.ts'
 import { type Resource } from './opens.ts'
+import { type Stream } from './stream.ts'
 
 /**
  * The wait before another try: of a subscription sent away, of a hint whose link is lost, of an
@@ -43,6 +44,8 @@ export interface Net {
   lined(reader: unknown): boolean
   /** Resolves once the queue's line is short. */
   whenShort(): Promise<void>
+  /** An attempt of `s` was answered `lapsed`: its session has ended (2.7). */
+  lapsed(s: Stream): void
   /** Runs `fire` at the first tick `ms` from now, unless the drop it gives is called first. */
   after(ms: number, fire: () => void): () => void
 }

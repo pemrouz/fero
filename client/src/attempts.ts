@@ -7,7 +7,7 @@ import { rule } from './rule.ts'
 import { type AskBody, type AskHead } from './codec/ask.ts'
 import { type Answer } from './codec/answer.ts'
 import { type SlotAt } from './codec/cursor.ts'
-import { BAD_PATH, DONE, FENCED, GAP, MOVED, NO_LEADER, RETRY, THREW, UNKNOWN, WRONG_CLUSTER } from './codec/code.ts'
+import { BAD_PATH, DONE, FENCED, GAP, LAPSED, MOVED, NO_LEADER, RETRY, THREW, UNKNOWN, WRONG_CLUSTER } from './codec/code.ts'
 import { VERSION } from './codec/frame.ts'
 import { slotOfStep } from './codec/slot.ts'
 import { acksOf } from './batch.ts'
@@ -647,6 +647,7 @@ export class Attempts {
     // answers a later one. `bad-shape` is logged on a resend, so it is final on any copy, as `conflict` is.
     const outcome = (ans.code >= 90 && ans.code < 100) || (a.unsure && (a.kind === 'call' || neverLogged(ans.code))) ? 'unknown' : 'refused'
     this.#end(a, false, refusal(a, ans, outcome), leftOut(copy, a, ans.code))
+    if (ans.code === LAPSED) this.#net.lapsed(a.stream)
   }
 
   /**

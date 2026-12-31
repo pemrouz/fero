@@ -166,6 +166,7 @@ export class Client {
       moved: (res) => { this.#behind.moved(res) },
       lined: (reader) => this.#attempts.lined(reader),
       whenShort: () => this.#attempts.whenShort(),
+      lapsed: (s) => { if (s === this.session && this.#lease !== null) this.#lapse() },
       after: (ms, fire) => this.#timers.add(this.#now + ms, fire),
     }
     this.#net = net
@@ -495,16 +496,13 @@ export class Client {
    * and a new first open, or a register that got no `done`, take a new one.
    */
   #leaseRegister(): void {
-    if (this.#leaseSession === this.session.id) this.#moved(this.#streams.renew())
+    const old = this.#leaseSession === this.session.id ? this.#streams.renew() : null
     this.#leaseSession = this.session.id
     this.#leaseWrite((this.#lease as Lease).start())
+    // A tied write of the old one that never left goes under the new one, and waits for its
+    // register (spec/SURFACE.md 5.17 pick 2).
+    if (old !== null) this.#attempts.moved(old, this.session)
   }
-
-  /**
-   * The session moved on from `old`: a tied write of it that never left goes under the new one,
-   * and waits for its register (spec/SURFACE.md 5.17 pick 2).
-   */
-  #moved(old: Stream): void { this.#attempts.moved(old, this.session) }
 
   /**
    * Writes the lease row of the session now in `#sessions`: the register, a plain write, or a
@@ -514,22 +512,21 @@ export class Client {
   #leaseWrite(w: LeaseWrite): void {
     const lease = this.#lease as Lease
     const sessions = this.#opens.get(SESSIONS)
-    if (sessions === undefined) {
-      lease.failed(this.#now)
-      return
-    }
-    const session = this.session
+    if (sessions === undefined) return lease.failed(this.#now)
+    const session = this.session, made = this.#now
     const told: Told = (ok, value) => {
+      // The session moved on while this one was out: it is news of the old one's lease.
+      if (session !== this.session) return
       if (ok) {
-        lease.done((value as Ack).version, this.#now)
+        lease.done((value as Ack).version, made, this.#now)
         // The register's done: the session's tied writes go (spec/SURFACE.md 5.17 pick 2).
         if (w.count === 0) this.#attempts.leased(session)
         return
       }
-      // A renew of the session now answered `conflict`: its lapse has committed. Any other end
-      // goes on a span later.
+      // A renew of the session now answered `conflict`: its lapse has committed. After any
+      // other end the lease goes on.
       if (w.count > 0 && value instanceof FeroError && value.code === 'conflict') this.#lapse()
-      else lease.failed(this.#now)
+      else lease.failed(this.#now, value instanceof FeroError && value.code === 'timeout')
     }
     const opts = w.version === null ? undefined : { if: { version: w.version } }
     const h = this.write(sessions, [leaseKey(this.session.id)], 'update', w.count, opts, undefined, told)
@@ -544,16 +541,16 @@ export class Client {
   get leaseWrites(): number { return this.#leaseWrites }
 
   /**
-   * The session lapsed (2.7): a new session at once, which every later attempt takes, and its
-   * register. The old stream keeps its id and numbers while an attempt of it is open: each goes
-   * on to its group's own answer, `done` or `lapsed` (V5-54).
+   * The session lapsed (2.7), as a renew's `conflict` or an attempt's `lapsed` says: a new
+   * session at once, which every later attempt takes, and its register. The old stream keeps its
+   * id and numbers while an attempt of it is open: each goes on to its group's own answer, `done`
+   * or `lapsed` (V5-54).
    */
   #lapse(): void {
-    const old = this.#streams.renew()
+    const old = this.session
     // Off, each open attempt of the old session ends `unknown`, as before V5-54.
     if (!rule('client-sessions.5', () => true, false)) this.#attempts.drop((a) => a.stream === old, 'unknown', 'its session lapsed')
     this.#leaseRegister()
-    this.#moved(old)
   }
 
   // ---- Handles and close (`open.6`'s half) ----

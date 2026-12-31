@@ -21,8 +21,9 @@
 // W + `session.ms` and T (renewed in time, the world slow to send or commit it), or the answer
 // the client took of the write W's record holds (the first to its then latest copy that ends a
 // write) was not `done`, or none, or `done` at or after W + `session.ms` less the span (the
-// client learned too late, or never, that its lease stood). And a renew the client took
-// `conflict` is followed at that tick by a new session's register. Its counts go on the error
+// client learned too late, or never, that its lease stood). And a session the
+// client lost has a new one's register at the tick of the first word of it: a renew it took
+// `conflict`, or a write or a call told `lapsed`. Its counts go on the error
 // stream: `lease <config>: lapsed <n>, stopped <n>, renewed late <n>, answered late <n>, renews
 // told conflict <n>`, the last the client's reach (f).
 import { CONFLICT, DONE } from '../client/src/codec/code.ts'
@@ -110,20 +111,27 @@ export interface LeaseCounts { lapsed: number, stopped: number, renewed: number,
  * M-lease on one seed. `sessions` is `#sessions`' two logs, `watches` each world client's, `stopped`
  * the session `lapse` stopped client 0 in, or null; `sessionMs` the clients' `session.ms`.
  */
-export const checkLease = (sessions: readonly GroupLog[], watches: readonly Watch[], stopped: bigint | null, sessionMs: number): LeaseCounts => {
+export const checkLease = (sessions: readonly GroupLog[], watches: readonly Watch[], history: History, stopped: bigint | null, sessionMs: number): LeaseCounts => {
   const trips = new Map<string, LeaseTrip>()
   const made = new Map<bigint, number[]>()
   const c: LeaseCounts = { lapsed: 0, stopped: 0, renewed: 0, answered: 0, conflicts: 0 }
+  // The first word each session was told of its lapse.
+  const words = new Map<bigint, { at: number, what: string }>()
+  const word = (stream: bigint | null, at: number | null, what: string): void => {
+    if (stream !== null && at !== null && at < (words.get(stream)?.at ?? Infinity)) words.set(stream, { at, what })
+  }
+  for (const w of history.writes) if (w.answer?.done === false && w.answer.code === 'lapsed') word(w.stream, w.answered, `write to ${w.resource}/${w.row} was told lapsed`)
+  for (const x of history.calls) if (x.answer?.ok === false && x.answer.code === 'lapsed') word(x.stream, x.answered, `call of ${x.method} was told lapsed`)
   for (const w of watches) {
     for (const [k, t] of w.leases) {
       trips.set(k, t)
       if (t.taken?.code !== CONFLICT) continue
       c.conflicts++
-      // A renew told `conflict` is the session's lapse: a new session's register at once (2.19
-      // pick 5), a lease write of another stream made at the same tick.
-      const at = t.taken.at
+      word(t.stream, t.taken.at, `renew ${leaseTripKey(t.stream, t.number)} was told conflict`)
+      // A new session's register at once (2.19 pick 5), a lease write of another stream made at that tick.
+      const { at, what } = words.get(t.stream) as { at: number, what: string }
       if (![...w.leasesMade.values()].some((m) => m.stream !== t.stream && m.at === at)) {
-        throw new LapseRed(`monitor: M-lease: client ${w.process}'s renew ${leaseTripKey(t.stream, t.number)} was told conflict at ${at}, and no new session's register was made then`)
+        throw new LapseRed(`monitor: M-lease: client ${w.process}'s ${what} at ${at}, and no new session's register was made then`)
       }
     }
     for (const m of w.leasesMade.values()) {

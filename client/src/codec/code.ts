@@ -35,6 +35,7 @@ export const FENCED = 51
 export const RULE = 52
 export const RULE_TIMEOUT = 54
 export const THREW = 56
+export const LAPSED = 60
 export const BACKPRESSURE = 72
 export const TIMEOUT = 90
 export const UNKNOWN = 91

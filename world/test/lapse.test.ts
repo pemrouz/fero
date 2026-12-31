@@ -28,7 +28,7 @@ const lease = (time: number, value: unknown): Part => ({ kind: 'change', row: RO
 const end = (time: number): Part => ({ kind: 'outcome', stream: S, number: 2, row: 'a', refusal: LAPSED, time })
 const write = (number: number): Part => ({ kind: 'change', stream: S, number, row: 'a', value: 1, time: 5 })
 const told = (number: bigint): WriteOp => ({ process: 0, resource: 'orders', row: 'a', slot: 1, value: 1, guard: null, stream: S, number, invoked: 0, answer: { done: false, code: 'lapsed', outcome: 'refused' }, answered: 1, reactions: 1 })
-const history = (writes: WriteOp[]): History => ({ writes }) as unknown as History
+const history = (writes: WriteOp[]): History => ({ writes, calls: [] }) as unknown as History
 
 const red = (f: () => unknown, re: RegExp): void => {
   assert.throws(f, (e: unknown) => e instanceof LapseRed && re.test(e.message))
@@ -81,21 +81,25 @@ const watch = (code: number | null, answered: number, made: number[] = []): Watc
 }
 
 test('M-lease: a lapse with a renew made in time, or an answer too late or not done, is green', () => {
-  assert.deepEqual(checkLease(leaseLog(), [watch(0, 120, [700])], null, 1500), { lapsed: 1, stopped: 0, renewed: 1, answered: 0, conflicts: 0 })
-  assert.deepEqual(checkLease(leaseLog(), [watch(0, 1100)], null, 1500), { lapsed: 1, stopped: 0, renewed: 0, answered: 1, conflicts: 0 })
-  assert.deepEqual(checkLease(leaseLog(), [watch(91, 200)], null, 1500), { lapsed: 1, stopped: 0, renewed: 0, answered: 1, conflicts: 0 })
-  assert.deepEqual(checkLease(leaseLog(), [watch(null, 0)], null, 1500), { lapsed: 1, stopped: 0, renewed: 0, answered: 1, conflicts: 0 })
-  assert.deepEqual(checkLease(leaseLog(), [watch(0, 120)], S, 1500), { lapsed: 1, stopped: 1, renewed: 0, answered: 0, conflicts: 0 })
+  assert.deepEqual(checkLease(leaseLog(), [watch(0, 120, [700])], history([]), null, 1500), { lapsed: 1, stopped: 0, renewed: 1, answered: 0, conflicts: 0 })
+  assert.deepEqual(checkLease(leaseLog(), [watch(0, 1100)], history([]), null, 1500), { lapsed: 1, stopped: 0, renewed: 0, answered: 1, conflicts: 0 })
+  assert.deepEqual(checkLease(leaseLog(), [watch(91, 200)], history([]), null, 1500), { lapsed: 1, stopped: 0, renewed: 0, answered: 1, conflicts: 0 })
+  assert.deepEqual(checkLease(leaseLog(), [watch(null, 0)], history([]), null, 1500), { lapsed: 1, stopped: 0, renewed: 0, answered: 1, conflicts: 0 })
+  assert.deepEqual(checkLease(leaseLog(), [watch(0, 120)], history([]), S, 1500), { lapsed: 1, stopped: 1, renewed: 0, answered: 0, conflicts: 0 })
 })
 
-test('M-lease: a renew taken conflict needs a new session registered at that tick', () => {
-  const w = watch(50, 120)
-  w.leasesMade.set(leaseTripKey(S + 1n, 1), { stream: S + 1n, at: 120 })
-  assert.equal(checkLease(leaseLog(), [w], S, 1500).conflicts, 1)
-  red(() => checkLease(leaseLog(), [watch(50, 120)], S, 1500), /told conflict at 120, and no new session's register was made then/)
-  const late = watch(50, 120)
-  late.leasesMade.set(leaseTripKey(S + 1n, 1), { stream: S + 1n, at: 121 })
-  red(() => checkLease(leaseLog(), [late], S, 1500), /no new session's register/)
+test('M-lease: a session told it is gone needs a new one registered at the tick of the first word', () => {
+  const at = (tick: number): Watch => {
+    const w = watch(50, 120)
+    w.leasesMade.set(leaseTripKey(S + 1n, 1), { stream: S + 1n, at: tick })
+    return w
+  }
+  // A renew's `conflict` at 120 is the first word, then a write's `lapsed` at 1 is.
+  assert.equal(checkLease(leaseLog(), [at(120)], history([]), S, 1500).conflicts, 1)
+  red(() => checkLease(leaseLog(), [watch(50, 120)], history([]), S, 1500), /told conflict at 120, and no new session's register was made then/)
+  red(() => checkLease(leaseLog(), [at(121)], history([]), S, 1500), /no new session's register/)
+  assert.equal(checkLease(leaseLog(), [at(1)], history([told(2n)]), S, 1500).conflicts, 1)
+  red(() => checkLease(leaseLog(), [at(120)], history([told(2n)]), S, 1500), /write to orders\/a was told lapsed at 1, and no new session's register was made then/)
 })
 
 /** A frame of one message. */
@@ -135,15 +139,15 @@ test('M-lease: the watch takes the first answer to the latest copy that ends a w
 })
 
 test('M-lease: a lapse with no renew made after a prompt done is red', () => {
-  red(() => checkLease(leaseLog(), [watch(0, 120)], null, 1500), /M-lease: session 0000000000001234 lapsed at 1700 with no lease write made after its last at 100/)
+  red(() => checkLease(leaseLog(), [watch(0, 120)], history([]), null, 1500), /M-lease: session 0000000000001234 lapsed at 1700 with no lease write made after its last at 100/)
   // A renew made before the last write, or past the lease's end, is no renew in time.
-  red(() => checkLease(leaseLog(), [watch(0, 120, [95, 1601])], null, 1500), /M-lease/)
+  red(() => checkLease(leaseLog(), [watch(0, 120, [95, 1601])], history([]), null, 1500), /M-lease/)
   // The edge: a done at W + span x 2 less one leaves the client its renew.
-  red(() => checkLease(leaseLog(), [watch(0, 1099)], null, 1500), /M-lease/)
+  red(() => checkLease(leaseLog(), [watch(0, 1099)], history([]), null, 1500), /M-lease/)
 })
 
 test('M-lease: a last lease write the watch never saw is red', () => {
   const w = watch(0, 120)
   w.leases.clear()
-  red(() => checkLease(leaseLog(), [w], null, 1500), /never seen sent/)
+  red(() => checkLease(leaseLog(), [w], history([]), null, 1500), /never seen sent/)
 })
