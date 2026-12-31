@@ -35,7 +35,7 @@ client/src/   index.ts (the open)  opening.ts (what a server's open checks too) 
               unread.ts (failures nobody read)
               data.ts (the one seam onto data 5)
               net link opens route stream attempt attempts queue behind lease (each keeps its part's state)
-              lens key size write op batch room setfn call handle error (the verbs)
+              lens key size write op change batch room setfn call handle error (the verbs)
               select reads subs picture fold connect get positions (the reads)
               codec/ num text crc version slot value change record batch frame cursor link ask answer code flow
 client/test/  node --test; golden.test.ts reads crates/wire/golden; server-half.ts, the messages the kernel writes

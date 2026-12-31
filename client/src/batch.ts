@@ -27,7 +27,7 @@ import { FeroError, refused } from './error.ts'
 import { type Key } from './key.ts'
 import { pastCap, pastRoom } from './size.ts'
 import { type Item, type NoTie, type Tally, askOf, guardOf, noWhile, timeoutAlone, whileOf } from './write.ts'
-import { changeAtIssue, holdsOp, inParts } from './op.ts'
+import { changeAtIssue, holdsOp, inParts } from './change.ts'
 import { isFn, isLens } from './lens.ts'
 
 /** A batch, checked at issue: its items, and, for two or more, their body encoded once; and its `timeout`. */

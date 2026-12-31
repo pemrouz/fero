@@ -21,7 +21,7 @@ import { Ack, type Handle } from './handle.ts'
 import { type Key, depthOf, keyAtIssue } from './key.ts'
 import { type Attempt } from './attempt.ts'
 import { isFn } from './lens.ts'
-import { changeAtIssue, holdsOp, inParts } from './op.ts'
+import { changeAtIssue, holdsOp, inParts } from './change.ts'
 import { pastCap, pastRoom } from './size.ts'
 
 /** The hint of a write past a record's bound (`write-surface.4`; spec/SURFACE.md 7.3 item 19). */
