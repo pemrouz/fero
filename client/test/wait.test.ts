@@ -103,7 +103,7 @@ test('a call behind a write that waits for a call\'s end waits with it, and goes
   await refuse(s, rest)
   s.tick(5 * NOT_NOW_MS)
   assert.deepEqual(sent(s, n), [], 'no time ends the wait')
-  assert.equal(s.client.due(), null, 'and none asks for a tick')
+  assert.equal(s.client.due(), 10_000, 'and none asks for a tick but the calls\' deadline')
   await answer(s, call, { result: { value: null } })
   assert.deepEqual(sent(s, n), [[2, 1, 'a'], [3, 1, 'a']])
 })

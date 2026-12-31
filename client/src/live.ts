@@ -178,7 +178,7 @@ export const startClient = (half: Half, project: string, development = false, en
     queued = true
     queueMicrotask(drive)
   }
-  const client = new Client({ project, wake, now: mono(), development })
+  const client = new Client({ project, wake, clock: mono, development })
   const sockets = new Sockets(client, half.dial)
   // What lets the process go, while the client holds it.
   let release: (() => void) | null = null

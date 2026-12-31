@@ -4,6 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Client } from '../src/client.ts'
+import type { FeroError } from '../src/error.ts'
 import { ASK, HELLO, readFrame } from '../src/codec/frame.ts'
 import { type Ask, readAsk } from '../src/codec/ask.ts'
 import { type Answer } from '../src/codec/answer.ts'
@@ -113,6 +114,29 @@ test('on the line a copy refused no-leader, retry or moved, or a write\'s told u
   assert.throws(() => new Client({ project: 'shop', wake: () => {}, line: true, lineWait: -1 }), /line wait/)
 })
 
+test('a deadline counts from the driver\'s clock, not from the last tick, and due() names it', async () => {
+  let t = 0
+  const c = new Client({ project: 'shop', wake: () => {}, line: true, clock: () => t, lineWait: 50 })
+  const holder = c.hold(c.resource('orders', ['line']))
+  const how: string[] = []
+  const ask = (what: string, h: unknown): void => { (h as Promise<unknown>).catch((e: FeroError) => { how.push(`${what} ${e.code} ${e.outcome} at ${t}`) }) }
+  // Three seconds with no tick, as an idle server's client has between two renews.
+  t = 3_000
+  ask('call', c.call(holder, [keyIn(0)], 'ping', 1, { timeout: 200 }))
+  ask('write', c.write(holder, [keyIn(1)], 'update', 1, { timeout: 300 }))
+  c.write(holder, [keyIn(1, 1)], 'update', 1, undefined)
+  const first = drained(c)
+  const link = (first.asks[0] as { link: number }).link
+  c.deliver(link, frameOf(...first.asks.map((a) => answerBytes(answer(a.ask)))))
+  assert.equal(drained(c).asks.length, 3)
+  for (const at of [3_200, 3_300, null]) {
+    assert.equal(c.due(), at)
+    if (at === null) break
+    for (t = at - 1; t <= at; t++) { c.tick(t); await new Promise((ok) => { setImmediate(ok) }) }
+  }
+  assert.deepEqual(how, ['call timeout unknown at 3200', 'write timeout unknown at 3300'])
+})
+
 test('on the line, an ask behind a call of its own stream goes when the call ends, and due() says nothing of it (2.4)', () => {
   const c = new Client({ project: 'shop', wake: () => {}, line: true, now: 0, lineWait: 50 })
   const holder = c.hold(c.resource('orders', ['line']))
@@ -123,7 +147,7 @@ test('on the line, an ask behind a call of its own stream goes when the call end
   c.deliver(link, frameOf(...first.asks.map((a) => answerBytes(answer(a.ask)))))
   const [call, write] = drained(c).asks
   c.deliver(link, frameOf(answerBytes({ ...answer((write as { ask: Ask }).ask, RETRY), retryAfter: 5 })))
-  assert.equal(c.due(), null)
+  assert.equal(c.due(), 10_000, 'the call\'s own deadline, and nothing before it')
   c.tick(1_000)
   assert.deepEqual(drained(c).asks, [])
   c.deliver(link, frameOf(answerBytes(answer((call as { ask: Ask }).ask))))

@@ -14,8 +14,10 @@ export const AGAIN_MS = 200
 
 /** What the client gives its selections (select.ts), its opens (opens.ts) and its attempts (attempts.ts). */
 export interface Net {
-  /** The client's time, its last tick's. */
+  /** The client's time, the latest it was told. */
   readonly now: number
+  /** The time at this moment, from the driver's clock where it gave one: what a deadline starts at. */
+  readonly clock: () => number
   /** The resend span: how long an ask waits for its answer before it goes again (2.4). */
   readonly span: number
   /** How long an ask refused `retry`, `no-leader` or `moved` on the line waits before it goes again there (2.4, "The wait after not now"); 0 off it. */

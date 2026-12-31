@@ -274,9 +274,8 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
   const learned = new Map<string, Answer>()
   const calls: Replayed[] = []
   const byCall = new Map<string, Replayed>()
-  let clientMade = false
   let red: string | null = null
-  let lastTick = 0, now = 0, before = 0
+  let lastTick = 0, now = 0
   /** The step the walk is in, an object so the steps' helpers and the walk see one value. */
   const st: { phase: Phase } = { phase: 'idle' }
   let at = { input: 0, event: 0 }
@@ -321,10 +320,8 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
   const unread = new Unread(mono, () => {})
   const own = (c: Replayed): Own | null => {
     if (c.client === null) {
-      // Made as the life's client stood: its clock the life's step before, or this step's when the
-      // life made its client in this step; its span the life's.
-      const at0 = clientMade ? before : now
-      c.client = feed.draws(fill(), () => feed.makeClient({ line: true, wake: () => { c.drain = true }, fault: (_l, e) => { throw e }, now: at0, print: () => {} }))
+      // Made as the life's client stood: on the step's clock, and its span the life's.
+      c.client = feed.draws(fill(), () => feed.makeClient({ line: true, wake: () => { c.drain = true }, fault: (_l, e) => { throw e }, clock: () => now, print: () => {} }))
       c.resource = c.client.resource(c.name, ['line'])
       drained(c)
       c.drain = false
@@ -501,13 +498,11 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
         if (c.differs !== null) break
       }
     }
-    if (recAsks.length > 0) clientMade = true
   }
 
   const begin = async (p: Phase): Promise<void> => {
     // What the last step's finish settled runs before the next step, as between the runner's steps.
     await macrotask()
-    before = now
     now = lastTick
     st.phase = p
   }

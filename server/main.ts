@@ -312,7 +312,7 @@ export class Main {
       wake: () => { this.#drain = true; this.#runPoke() },
       // A frame the client cannot take on the line is Node's fault or the line's: it goes up.
       fault: (_link, e) => { throw e },
-      now: mono(),
+      clock: mono,
       print: this.#print,
     })
     return this.#client

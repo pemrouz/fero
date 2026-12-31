@@ -58,20 +58,20 @@ crates/flow/  lib.rs (the door)  effect.rs  ring.rs  delta.rs  part.rs  log.rs  
 
 ### 2.1 The step object
 
-`Client` reads no clock, sets no timer and opens no socket, so a seed can step it and a replay gives the same frames.
+`Client` reads no clock of its own, sets no timer and opens no socket, so a seed can step it and a replay gives the same frames.
 
 | Call | What it does |
 |---|---|
 | `up(link)`, `down(link)` | a link is up, or gone |
 | `deliver(link, bytes)` | one frame that came |
-| `tick(now)` | the monotonic clock, in ms; between ticks the client's time is its last tick's |
+| `tick(now)` | the monotonic clock, in ms. Between ticks a deadline starts at the `clock` its driver gave, since a server's ticks can be seconds apart; with none given, as in a test, at the last tick |
 | `drain()` | gives the links to dial, each link's frames and the links to close |
 
 A write asks for one drain through `wake`: a microtask on a live client, the step's end in the world. Every copy is put on its link inside `drain()`, and only on a link that is up. A link's messages go in this order: `END`s and `SUB`s, its window just before its first `SUB`, hints, attempts in the order they were made, then the `CREDIT` of what it freed (2.8). They share one frame a link a turn, more only past the frame cap (`write-surface.13`).
 
 A process has one client and one session, shared by every resource. `useClient` names it, and `open`'s third argument names another; with neither, `open` rejects with a fault.
 
-`live.ts` drives one client on Node's sockets (`startClient`, `stopClient`; [SHELL](../spec/SHELL.md) 2.12). It ticks every 10 ms (`TICK_MS`) and keeps the process alive while `waits()` says so: an open, a write or a call, a failure of one that no one has read yet, a held answer, a `get()`, a `set(fn)` or an open `connect()` link. The lease's own writes do not hold the process. A shell that ticks only when something is due asks `due()`: the lease's next renew, the earliest wait of 2.4, a failure's second, or the next lookup of find.ts. The client counts its frames, encodes, `lane()` calls and commit objects in a tally that the counted pins read (5.5).
+`live.ts` drives one client on Node's sockets (`startClient`, `stopClient`; [SHELL](../spec/SHELL.md) 2.12). It ticks every 10 ms (`TICK_MS`) and keeps the process alive while `waits()` says so: an open, a write or a call, a failure of one that no one has read yet, a held answer, a `get()`, a `set(fn)` or an open `connect()` link. The lease's own writes do not hold the process. A shell that ticks only when something is due asks `due()`: the lease's next renew, the earliest wait or deadline of 2.4, a failure's second, or the next lookup of find.ts. The client counts its frames, encodes, `lane()` calls and commit objects in a tally that the counted pins read (5.5).
 
 Two printers are options: `fault` for a link's faults (link -1 is a fault of no link), and `print` for what app callbacks throw. The second is the fault printer (`fault.ts`): one line for each place and kind of throw, never the message or a row. It reads the stack of the first 64 throws of a place and kind, then of one in 64, picked by a hash of the count, so a second bug in the same place still shows.
 

@@ -199,7 +199,7 @@ export class Attempts {
         number = given
       }
     }
-    const { now } = this.#net
+    const now = this.#net.clock()
     const handle = new Handle<unknown>(res.name)
     const call = ++stream.calls
     const a: Attempt = {
@@ -516,14 +516,15 @@ export class Attempts {
     }
   }
 
-  /** When the earliest copy waiting out a not-now wait goes, or null. */
-  nextWait(): number | null {
-    let at: number | null = null
+  /** When an attempt next needs a tick, or null: a copy has waited out its not-now wait, or a deadline that `tick()` acts on passes. */
+  next(): number | null {
+    let at = Infinity
     for (const a of this.#notNow) {
       if (a.state !== 'again') this.#notNow.delete(a)
-      else if (a.at < (at ?? Infinity)) at = a.at
+      else if (a.at < at) at = a.at
     }
-    return at
+    for (const a of this.#open) if (a.until < at && a.state !== 'done' && (a.kind === 'call' || !a.left || a.timed)) at = a.until
+    return at === Infinity ? null : at
   }
 
   /** Every copy waiting out a not-now wait that `which` names goes at once. */

@@ -73,6 +73,28 @@ const changeType = (o: Own): string | null => (o.ask.item?.kind === 'write' ? o.
 
 const code = (x: unknown): string => (x instanceof FeroError ? `${x.code} ${x.outcome}` : x instanceof Error ? `error: ${x.message}` : String(x))
 
+test('a handle\'s write counts its timeout from its making, however long ago the last step was, and the server asks for a step then', async () => {
+  let t = 1_000
+  await withMain(async (line, m) => {
+    const h = await handle(line, m)
+    void h.set(['p0', 'q'], 1)
+    ready(line, m)
+    m.finish()
+    assert.equal(m.due(), null, 'a write that left has no deadline')
+    t += 3_000
+    const w = h.set(['p0', 'r'], 1, { timeout: 200 })
+    m.finish()
+    assert.equal(m.due(), 4_200)
+    t = 4_199
+    m.finish()
+    assert.equal(await outcome(w), 'waiting')
+    t = 4_200
+    m.finish()
+    assert.equal(code(await outcome(w)), 'timeout unknown')
+    assert.equal(m.due(), null)
+  }, true, false, () => t)
+})
+
 test('a handle\'s write goes down call 1 after the open\'s hints, and its kind 9 answer resolves it (E1, E4)', async () => {
   await withMain(async (line, m) => {
     const h = await handle(line, m)
