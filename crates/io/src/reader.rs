@@ -27,13 +27,17 @@
 //!
 //! It answers Raft's read-backs too (SHELL 2.2) ([`JournalReader::back`]):
 //! a group's entries from a first index to a last, read as boot reads, the
-//! top part of the range given. For each segment it has read whole, up to
-//! the mark, that is not the newest, it keeps each group's lowest and
-//! highest index of its entries and cuts, so a read-back opens only the
-//! segments that can touch its range and the newest. And it runs on a
-//! thread of its own ([`ReaderThread`]), so a read holds up neither the
-//! kernel thread nor a flush.
+//! top part of the range given. And a piece of a group's log for a reader
+//! below `flow`'s ring ([`JournalReader::log`]). For both it looks each
+//! segment over once, the newest as it grows, and keeps by group what is
+//! there: the lowest and highest index, the last cut, and a place to read
+//! on from in every [`STEP`] bytes of the group's batches. So a read opens
+//! only the segments that can touch its range and starts near its first
+//! entry, and a reader far behind reads the log once and not once a piece.
+//! It runs on a thread of its own ([`ReaderThread`]), so a read holds up
+//! neither the kernel thread nor a flush.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::ops::RangeInclusive;
@@ -45,10 +49,12 @@ use std::time::Duration;
 
 use kernel::flow::Ask;
 use kernel::{Back, Feed, Restore, Row, RowBody};
+use wire::journal::Row as WireRow;
+use wire::rows::Body;
 use wire::tape::Group;
 use wire::Reader;
 
-use crate::boot::{pieces, read_whole, whole, Booted, Piece, Span};
+use crate::boot::{pieces, whole, Booted, Piece, Span};
 use crate::clock;
 use crate::dir::{chain_of, Files, Retired};
 use crate::port::{Bell, PortIn, PortOut, Taker, Weigh};
@@ -81,11 +87,96 @@ struct Seg {
     last: Option<u64>,
 }
 
-/// Each group's span in a segment, by its resource and number: the lowest
-/// index its entries and cuts name, and the highest its entries name, or
-/// `u64::MAX` when a cut is there, since a cut drops every entry from its
-/// index on.
-type Spans = BTreeMap<([u8; 16], u16), (u64, u64)>;
+impl Seg {
+    /// The last chain number of it to read under `mark`.
+    fn to(&self, mark: u64) -> u64 {
+        self.last.map_or(mark, |l| l.min(mark))
+    }
+
+    /// Its first row's place.
+    const fn start(&self) -> Place {
+        (HEAD, self.first)
+    }
+}
+
+/// A place in a segment to read on from: a row's first byte and its chain
+/// number.
+type Place = (u64, u64);
+
+/// How many bytes of a group's entries lie between two places kept for it:
+/// a piece of [`BACK_MOST`] reads a quarter more than it gives, and a
+/// segment keeps few places whatever its groups.
+pub const STEP: u64 = 1 << 18;
+
+/// A read of a segment's file at a byte.
+type ReadAt<'a> = Box<dyn Fn(u64, &mut [u8]) -> io::Result<usize> + 'a>;
+
+/// How much of a segment's file a read takes at once.
+const CHUNK: usize = 1 << 20;
+
+/// What a segment holds, as far as it was looked over.
+#[derive(Debug)]
+struct Known {
+    /// Where the rest starts.
+    rest: Place,
+    held: BTreeMap<([u8; 16], u16), Held>,
+}
+
+/// What a segment holds of a group.
+#[derive(Debug)]
+struct Held {
+    /// The lowest index its entries and cuts name, and the highest its
+    /// entries name, or `u64::MAX` when a cut is there, since a cut drops
+    /// every entry from its index on.
+    span: (u64, u64),
+    /// Its last cut's chain number, 0 for none: up to there an entry may
+    /// yet go. And the lowest index a cut names, `u64::MAX` for none.
+    cut: u64,
+    gone: u64,
+    /// Places to read on from, each by the index of the entry there, in
+    /// index order: a cut drops those of the entries it drops.
+    places: Vec<(u64, Place)>,
+    /// The bytes of its entries since the last of them.
+    since: u64,
+}
+
+impl Held {
+    /// A group's first row in a segment, of `span`.
+    const fn from(span: (u64, u64)) -> Held {
+        Held { span, cut: 0, gone: u64::MAX, places: Vec::new(), since: STEP }
+    }
+
+    /// The place to read the entry at `index` from, and those `back` places
+    /// before it; `None` for the segment's start.
+    fn place(&self, index: u64, back: usize) -> Option<(u64, Place)> {
+        let past = self.places.partition_point(|p| p.0 <= index);
+        self.places.get(past.checked_sub(1 + back)?).copied()
+    }
+}
+
+impl Known {
+    /// Takes in the row at byte `at`.
+    fn see(&mut self, row: &WireRow<'_>, at: u64) {
+        let span = match row.any_body() {
+            Some(Body::Entry(e)) => (e.index, e.index),
+            Some(Body::Member { index, .. }) => (index, index),
+            Some(Body::Cut { index, .. }) => (index + 1, u64::MAX),
+            _ => return,
+        };
+        let h = self.held.entry(key_of(row.group)).or_insert_with(|| Held::from(span));
+        h.span = (h.span.0.min(span.0), h.span.1.max(span.1));
+        if span.1 == u64::MAX {
+            h.places.retain(|p| p.0 < span.0);
+            (h.cut, h.gone, h.since) = (row.chain, h.gone.min(span.0), STEP);
+            return;
+        }
+        if h.since >= STEP {
+            h.places.push((span.0, (at, row.chain)));
+            h.since = 0;
+        }
+        h.since += wire::num::len64(row.body);
+    }
+}
 
 /// An entry as a read of the log keeps it by its index: its term, its row's
 /// chain number and its batch.
@@ -119,11 +210,11 @@ pub struct JournalReader {
     next: u64,
     /// A piece's cap, in bytes of bodies.
     piece: u64,
-    /// Each segment's spans by group, once read whole: by its folder (none
-    /// for this life's) and name.
-    index: BTreeMap<(Option<usize>, String), Spans>,
-    /// The segments a read-back opened: a view for tests.
-    opened: u64,
+    /// What each segment looked over holds: by its folder (none for this
+    /// life's) and name.
+    known: BTreeMap<(Option<usize>, String), Known>,
+    /// The segments' files opened: a view for tests.
+    opened: Cell<u64>,
     /// The segments restore passes read: a view for tests.
     passed: u64,
 }
@@ -188,8 +279,8 @@ impl JournalReader {
             files,
             next: booted.start.next,
             piece,
-            index: BTreeMap::new(),
-            opened: 0,
+            known: BTreeMap::new(),
+            opened: Cell::new(0),
             passed: 0,
         }
     }
@@ -207,8 +298,7 @@ impl JournalReader {
     /// read, or its batch fails its checksum, or under `group` when the
     /// thread's own last row is not in the journal under the mark.
     pub fn restore(&self, r: &Restore, mark: u64) -> io::Result<Vec<Piece>> {
-        let (mut out, _) = self.pass(&[(r, mark)]);
-        out.pop().unwrap_or_else(|| Err(io::Error::from(io::ErrorKind::InvalidData)))
+        self.pass(&[(r, mark)]).pop().unwrap_or_else(|| Err(io::Error::from(io::ErrorKind::InvalidData)))
     }
 
     /// Answers every restore of `asks`, each with the durable mark when it
@@ -220,8 +310,9 @@ impl JournalReader {
     /// As [`JournalReader::restore`]'s.
     pub fn restores(&mut self, asks: &[(Restore, u64)]) -> Vec<io::Result<Vec<Piece>>> {
         let asks: Vec<(&Restore, u64)> = asks.iter().map(|(r, m)| (r, *m)).collect();
-        let (out, read) = self.pass(&asks);
-        self.passed += read;
+        let before = self.opened();
+        let out = self.pass(&asks);
+        self.passed += self.opened() - before;
         out
     }
 
@@ -232,9 +323,8 @@ impl JournalReader {
         self.passed
     }
 
-    /// One pass for `asks`: each restore's answer, and how many segments
-    /// it read.
-    fn pass(&self, asks: &[(&Restore, u64)]) -> (Vec<io::Result<Vec<Piece>>>, u64) {
+    /// One pass for `asks`: each restore's answer.
+    fn pass(&self, asks: &[(&Restore, u64)]) -> Vec<io::Result<Vec<Piece>>> {
         let mut wants: Vec<Want<'_>> = Vec::with_capacity(asks.len());
         let mut top = 0;
         for &(r, mark) in asks {
@@ -250,62 +340,30 @@ impl JournalReader {
             wants.push(Want { r, rows: Vec::new(), count: 0, to: None });
         }
         let first = self.spans.first().map_or(self.next, |s| s.first);
-        let mut read = 0u64;
-        let failed = self.read_to(top, &mut wants, &mut read).err();
-        let out = wants
+        let failed = self.read_to(top, &mut wants).err();
+        wants
             .into_iter()
             .zip(asks)
             .map(|(w, &(r, mark))| match &failed {
                 Some(e) => Err(io::Error::new(e.kind(), e.to_string())),
                 None => self.answer(w, r, mark, first),
             })
-            .collect();
-        (out, read)
+            .collect()
     }
 
     /// Reads the journal's rows in chain order up to chain `top`, boot's
     /// segments then this life's, each segment once, until every restore
     /// of `wants` is done; each row seen by each.
-    fn read_to(&self, top: u64, wants: &mut [Want<'_>], read: &mut u64) -> io::Result<()> {
-        let next = self.next;
-        let mut rows = Vec::new();
-        let mut at = 0;
-        for span in &self.spans {
-            if span.first > top || wants.iter().all(|w| w.done(at, next)) {
-                return Ok(());
-            }
-            let f = &self.retired[span.folder];
-            let file = f.open(&span.name)?;
-            let bytes = read_whole(f, &file)?;
-            *read += 1;
-            rows.clear();
-            take(&bytes, span.first, span.last.min(top), &mut rows)?;
-            for row in &rows {
-                wants.iter_mut().for_each(|w| w.see(row, next));
-            }
-            at = span.last.min(top);
-        }
-        if top < next {
-            return Ok(());
-        }
-        let mut own: Vec<(u64, String)> =
-            self.files.list()?.into_iter().filter_map(|n| chain_of(&n, self.files.epoch()).map(|c| (c, n))).collect();
-        own.sort_unstable();
-        at = at.max(next - 1);
-        for (k, (n, name)) in own.iter().enumerate() {
-            if *n > top || wants.iter().all(|w| w.done(at, next)) {
+    fn read_to(&self, top: u64, wants: &mut [Want<'_>]) -> io::Result<()> {
+        for seg in self.segments(top)? {
+            if wants.iter().all(|w| w.done(seg.first - 1, self.next)) {
                 break;
             }
-            let end = own.get(k + 1).map_or(top, |(m, _)| (m - 1).min(top));
-            let h = self.files.open_read(name)?;
-            let bytes = self.files.disk().read_all(&h)?;
-            *read += 1;
-            rows.clear();
-            take(&bytes, *n, end, &mut rows)?;
-            for row in &rows {
-                wants.iter_mut().for_each(|w| w.see(row, next));
-            }
-            at = end;
+            self.walk(&seg, seg.start(), seg.to(top), &mut |row, _| {
+                let row = owned(row)?;
+                wants.iter_mut().for_each(|w| w.see(&row, self.next));
+                Ok(true)
+            })?;
         }
         Ok(())
     }
@@ -359,37 +417,30 @@ impl JournalReader {
         }
         // Each index's term, row and batch, the last row's; and the lowest
         // index a newer segment cut, from which an older one's rows are gone.
-        let mut kept: BTreeMap<u64, Kept> = BTreeMap::new();
-        let mut gone = u64::MAX;
+        let (mut kept, mut gone) = (BTreeMap::new(), u64::MAX);
         for seg in self.segments(mark)?.into_iter().rev() {
-            if let Some(spans) = self.index.get(&(seg.folder, seg.name.clone())) {
-                match spans.get(&key_of(b.group)) {
-                    Some(&(lo, hi)) if lo <= b.last && hi >= b.first => {}
-                    _ => continue,
+            self.look(&seg, mark)?;
+            let Some(held) = self.held(&seg, b) else { continue };
+            // From the place a part's bytes before the last entry, or, where
+            // cuts left fewer there, from further back: a place at or below
+            // the first entry, or the segment's start, reads all it holds.
+            let mut back = 1 + usize::try_from(BACK_MOST / STEP).unwrap_or(4);
+            loop {
+                let near = held.place(b.last, back).filter(|p| p.0 > b.first);
+                let from = near.or_else(|| held.place(b.first, 0)).map(|p| p.1);
+                for (i, e) in self.entries(&seg, from, b, held, mark, u64::MAX)?.into_iter().filter(|(i, _)| *i < gone)
+                {
+                    kept.entry(i).or_insert(e);
                 }
-            }
-            let mut own = BTreeMap::new();
-            let mut cut = gone;
-            for row in self.read_seg(&seg, mark)?.into_iter().filter(|r| r.group == b.group) {
-                if let RowBody::Cut { from } = row.body {
-                    own.split_off(&from);
-                    cut = cut.min(from);
-                } else {
-                    own.extend(entry(row, b.first..=b.last));
+                if let Some(first) = top(&kept, b) {
+                    return Ok(Some(read_of(kept.split_off(&first), first)));
                 }
-            }
-            for (i, e) in own.into_iter().filter(|(i, _)| *i < gone) {
-                kept.entry(i).or_insert(e);
-            }
-            gone = cut;
-            if let Some(first) = top(&kept, b) {
-                let (mut entries, mut chains) = (Vec::new(), Vec::new());
-                for (i, (term, chain, batch)) in kept.split_off(&first) {
-                    entries.push((i, term, batch));
-                    chains.push(chain);
+                if near.is_none() {
+                    break;
                 }
-                return Ok(Some(BackRead { first, entries, chains }));
+                back *= 4;
             }
+            gone = gone.min(held.gone);
         }
         Ok(None)
     }
@@ -422,36 +473,136 @@ impl JournalReader {
         }
         let (mut kept, mut end) = (BTreeMap::new(), b.last);
         for seg in self.segments(mark)? {
-            let spans = self.index.get(&(seg.folder, seg.name.clone()));
-            if spans.is_some_and(|s| !s.get(&key_of(b.group)).is_some_and(|&(lo, hi)| lo <= end && hi >= b.first)) {
-                continue;
+            let b = Back { last: end, ..b };
+            self.look(&seg, mark)?;
+            let Some(held) = self.held(&seg, &b) else { continue };
+            kept.split_off(&held.gone);
+            let from = held.place(b.first, 0).map(|p| p.1);
+            kept.extend(self.entries(&seg, from, &b, held, mark, BACK_MOST)?);
+            end = bottom(&kept, end);
+            kept.split_off(&(end + 1));
+        }
+        Ok(kept.keys().next().copied().map(|first| read_of(kept, first)))
+    }
+
+    /// What a segment looked over holds of `b`'s group, if any of it is in
+    /// `b`'s range.
+    fn held(&self, seg: &Seg, b: &Back) -> Option<&Held> {
+        let held = self.known.get(&(seg.folder, seg.name.clone()))?.held.get(&key_of(b.group))?;
+        (held.span.0 <= b.last && held.span.1 >= b.first).then_some(held)
+    }
+
+    /// The entries of `b`'s group and range in a segment, by index, each
+    /// the last row's, read from the place `from` on, or from its start,
+    /// until past the last cut of `held` it has the range's last or more
+    /// than `most` bytes of batches.
+    fn entries(
+        &self,
+        seg: &Seg,
+        from: Option<Place>,
+        b: &Back,
+        held: &Held,
+        mark: u64,
+        most: u64,
+    ) -> io::Result<BTreeMap<u64, Kept>> {
+        let (mut own, mut bytes) = (BTreeMap::new(), 0);
+        self.walk(seg, from.unwrap_or(seg.start()), seg.to(mark), &mut |row, _| {
+            if row.group != b.group {
+                return Ok(true);
             }
-            for row in self.read_seg(&seg, mark)?.into_iter().filter(|r| r.group == b.group) {
-                match row.body {
-                    RowBody::Cut { from } => drop(kept.split_off(&from)),
-                    _ => kept.extend(entry(row, b.first..=end)),
+            let mut last = false;
+            match owned(row)?.body {
+                RowBody::Cut { from } => {
+                    own.split_off(&from);
+                    bytes = own.values().map(|e: &Kept| wire::num::len64(&e.2)).sum();
+                }
+                body => {
+                    if let Some((i, e)) = entry(body, row.chain, b.first..=b.last) {
+                        bytes += wire::num::len64(&e.2);
+                        last = i == b.last;
+                        own.insert(i, e);
+                    }
                 }
             }
-            end = bottom(&kept, end);
-            drop(kept.split_off(&(end + 1)));
+            Ok(row.chain < held.cut || !(last || bytes > most))
+        })?;
+        Ok(own)
+    }
+
+    /// Looks over what it has not yet of a segment, up to `mark`.
+    fn look(&mut self, seg: &Seg, mark: u64) -> io::Result<()> {
+        let key = (seg.folder, seg.name.clone());
+        let mut known = self.known.remove(&key).unwrap_or(Known { rest: seg.start(), held: BTreeMap::new() });
+        if known.rest.1 <= seg.to(mark) {
+            let rest = known.rest;
+            known.rest = self.walk(seg, rest, seg.to(mark), &mut |row, at| {
+                known.see(row, at);
+                Ok(true)
+            })?;
         }
-        let Some(&first) = kept.keys().next() else { return Ok(None) };
-        let (mut entries, mut chains) = (Vec::new(), Vec::new());
-        for (i, (term, chain, batch)) in kept.into_iter().take_while(|e| e.0 >= first) {
-            if i != first + wire::num::len64(&entries) {
-                break;
+        self.known.insert(key, known);
+        Ok(())
+    }
+
+    /// Reads a segment's rows in chain order, each whole, from a place to
+    /// chain `to`, [`CHUNK`] bytes of the file at a time. `see` is given
+    /// each with the byte it starts at, and says whether to go on. The
+    /// place after the last row given.
+    fn walk(
+        &self,
+        seg: &Seg,
+        from: Place,
+        to: u64,
+        see: &mut dyn FnMut(&WireRow<'_>, u64) -> io::Result<bool>,
+    ) -> io::Result<Place> {
+        self.opened.set(self.opened.get() + 1);
+        let (mut at, mut next) = from;
+        let read: ReadAt<'_> = match seg.folder.map(|f| &self.retired[f]) {
+            Some(folder) => {
+                let h = folder.open(&seg.name)?;
+                Box::new(move |at, buf| folder.read_at(&h, at, buf))
             }
-            entries.push((i, term, batch));
-            chains.push(chain);
+            None => {
+                let h = self.files.open_read(&seg.name)?;
+                Box::new(move |at, buf| self.files.disk().read_at(&h, at, buf))
+            }
+        };
+        let mut bytes = Vec::new();
+        while next <= to {
+            let had = bytes.len();
+            let on = at + wire::num::len64(&bytes);
+            bytes.resize(had + CHUNK, 0);
+            let n = read(on, &mut bytes[had..])?;
+            bytes.truncate(had + n);
+            let end = at + wire::num::len64(&bytes);
+            let mut r = Reader::new(&bytes);
+            while next <= to {
+                let start = end - r.left();
+                match r.log_row() {
+                    Ok(row) if row.chain == next && whole(&row) => {
+                        next += 1;
+                        if !see(&row, start)? {
+                            return Ok((end - r.left(), next));
+                        }
+                    }
+                    _ if n == 0 => {
+                        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("chain {next} does not read")))
+                    }
+                    _ => break,
+                }
+            }
+            let left = r.left();
+            at = end - left;
+            bytes.drain(..bytes.len() - usize::try_from(left).unwrap_or(0));
         }
-        Ok(Some(BackRead { first, entries, chains }))
+        Ok((at, next))
     }
 
     /// The segments a read-back opened since the reader began: a view for
     /// tests.
     #[must_use]
     pub fn opened(&self) -> u64 {
-        self.opened
+        self.opened.get()
     }
 
     /// Every segment whose rows start at or under `mark`, in chain order:
@@ -480,42 +631,6 @@ impl JournalReader {
             }
         }
         Ok(out)
-    }
-
-    /// A segment's rows from its first chain number to its last or to
-    /// `mark`, whichever comes first; a segment read whole to its last, at
-    /// or under the mark, has its spans kept.
-    fn read_seg(&mut self, seg: &Seg, mark: u64) -> io::Result<Vec<Row>> {
-        let bytes = match seg.folder {
-            Some(f) => {
-                let folder = &self.retired[f];
-                let file = folder.open(&seg.name)?;
-                read_whole(folder, &file)?
-            }
-            None => {
-                let h = self.files.open_read(&seg.name)?;
-                self.files.disk().read_all(&h)?
-            }
-        };
-        self.opened += 1;
-        let to = seg.last.map_or(mark, |l| l.min(mark));
-        let mut rows = Vec::new();
-        take(&bytes, seg.first, to, &mut rows)?;
-        let key = (seg.folder, seg.name.clone());
-        if seg.last.is_some_and(|l| l <= mark) && !self.index.contains_key(&key) {
-            let mut spans = Spans::new();
-            for row in &rows {
-                let (lo, hi) = match row.body {
-                    RowBody::Entry { index, .. } | RowBody::Member { index, .. } => (index, index),
-                    RowBody::Cut { from } => (from, u64::MAX),
-                    RowBody::Hard { .. } => continue,
-                };
-                let s = spans.entry(key_of(row.group)).or_insert((lo, hi));
-                *s = (s.0.min(lo), s.1.max(hi));
-            }
-            self.index.insert(key, spans);
-        }
-        Ok(rows)
     }
 }
 
@@ -882,32 +997,34 @@ fn bottom(kept: &BTreeMap<u64, Kept>, end: u64) -> u64 {
     end
 }
 
+/// A read's answer from `first` on, to the first index missing.
+fn read_of(kept: BTreeMap<u64, Kept>, first: u64) -> BackRead {
+    let (mut entries, mut chains) = (Vec::new(), Vec::new());
+    for (n, (i, (term, chain, batch))) in (first..).zip(kept) {
+        if i != n {
+            break;
+        }
+        entries.push((i, term, batch));
+        chains.push(chain);
+    }
+    BackRead { first, entries, chains }
+}
+
+/// A journal row out of the bytes it was read from.
+fn owned(row: &WireRow<'_>) -> io::Result<Row> {
+    Row::of(row).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))
+}
+
 /// The entry a row holds, by its index, when that is in `of`. A member
 /// change's has no bytes (spec/HEAL.md 2.4) and takes its index as any other
 /// does: a read that left it out would never go past it.
-fn entry(row: Row, of: RangeInclusive<u64>) -> Option<(u64, Kept)> {
-    let (index, term, batch) = match row.body {
+fn entry(body: RowBody, chain: u64, of: RangeInclusive<u64>) -> Option<(u64, Kept)> {
+    let (index, term, batch) = match body {
         RowBody::Entry { index, term, batch } => (index, term, batch),
         RowBody::Member { index, term, .. } => (index, term, Vec::new()),
         RowBody::Hard { .. } | RowBody::Cut { .. } => return None,
     };
-    of.contains(&index).then_some((index, (term, row.chain, batch)))
-}
-
-/// The rows of one segment's bytes from chain `from` to `to`, appended.
-fn take(bytes: &[u8], from: u64, to: u64, rows: &mut Vec<Row>) -> io::Result<()> {
-    let mut r = Reader::new(bytes.get(usize::try_from(HEAD).unwrap_or(45)..).unwrap_or_default());
-    let mut next = from;
-    while next <= to {
-        match r.log_row() {
-            Ok(row) if row.chain == next && whole(&row) => {
-                rows.push(Row::of(&row).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?);
-                next += 1;
-            }
-            _ => return Err(io::Error::new(io::ErrorKind::InvalidData, format!("chain {next} does not read"))),
-        }
-    }
-    Ok(())
+    of.contains(&index).then_some((index, (term, chain, batch)))
 }
 
 #[cfg(test)]

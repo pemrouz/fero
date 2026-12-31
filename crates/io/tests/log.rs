@@ -11,6 +11,15 @@
 //!   in 1 MiB and four do not: a feed comes in pieces of three, each read
 //!   from the next; a top part is the three below its index; one entry is
 //!   one. Plants: a top part an entry short; a piece past 1 MiB.
+//! - `random_logs_read_as_the_journal_holds_them`: seeded rows of two
+//!   groups over two lives, cuts and member changes among them, each read
+//!   of the log and each read-back against the rows themselves. Plants: a
+//!   read that stops before the last cut; an older segment's entries kept
+//!   past a newer one's cut, up and down; a read-back that never starts
+//!   further back; a segment looked over once and not as it grows.
+//! - `a_long_log_is_read_about_once_whatever_its_pieces`: 16 MiB in one
+//!   segment, fed up a piece at a time and read back down the same way: the
+//!   disk's calls. Plant: each piece read from the segment's start.
 //! - `a_sub_s_credit_goes_on_and_a_link_s_stops`: the link thread's row
 //!   (`common/lrows/credit.rs`). Plant: a sub's `CREDIT` stopped.
 //! - `a_real_servers_reader_from_each_start` and `..._below_the_ring`: a
@@ -46,7 +55,7 @@ use common::jr::{booted, mark, send, Machine, Rows, GA, GB};
 use common::server::{halted, leads, open, opts, ports, turn_all, Halts};
 use common::Scratch;
 use kernel::flow::Ask;
-use kernel::{Feed, Row, RowBody};
+use kernel::{Back, Feed, Row, RowBody};
 use rule::plants::red;
 use wire::ask::{begin_ask, put_ask_write, AskKind, Guard, NO_PATH};
 use wire::change::{Step, Type};
@@ -183,6 +192,121 @@ fn each_piece_is_at_most_a_mebibyte() {
     // The entry at 5, alone.
     let read = r.log(&feed(Ask::From(5), 6, None), mark).unwrap().unwrap();
     assert_eq!(got(&read), want(&all, 5, 5));
+    j.stop();
+}
+
+/// A seeded run's draws, so a red seed runs the same again.
+struct Draw(u64);
+
+impl Draw {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) % n
+    }
+}
+
+/// How many of `sizes` a piece holds: one, and more while they are at most
+/// 1 MiB together.
+fn fits(sizes: impl Iterator<Item = usize>) -> usize {
+    let mut sum = 0;
+    let most = sizes.take_while(|n| {
+        sum += n;
+        sum <= 1 << 20
+    });
+    most.count().max(1)
+}
+
+/// One read of `GA`'s log or one read-back, drawn, against the rows.
+fn ask_once(r: &mut JournalReader, all: &[Row], mark: u64, draw: &mut Draw) {
+    let Some(last) = want(all, 1, u64::MAX).last().map(|e| e.0) else { return };
+    // Half from the log's start, and one in four to past its end.
+    let first = if draw.below(2) == 0 { 1 } else { 1 + draw.below(last) };
+    let past = if draw.below(4) == 0 { 1 + draw.below(12) } else { 0 };
+    let to = first + 1 + if past > 0 { last - first + past } else { draw.below(last - first + 1) };
+    let kind = draw.below(4);
+    let whole = want(all, if kind == 2 { 1 } else { first }, to - 1);
+    let read = match kind {
+        0 => r.log(&feed(Ask::From(first), to, None), mark),
+        1 => r.log(&feed(Ask::From(1), to, Some(first)), mark),
+        2 => r.log(&feed(Ask::Top, to, None), mark),
+        _ => r.back(&Back { group: GA, voter: 1, first, last: to - 1 }, mark),
+    };
+    let read = read.unwrap();
+    if kind > 1 && past > 0 {
+        return assert_eq!(read, None, "ask {kind} of {first} to {to} past {last}");
+    }
+    let read = read.expect("a range the journal holds");
+    // Up, a piece may end sooner, where entries an older segment held of a
+    // tail cut since filled it.
+    let piece = if kind < 2 {
+        &whole[..fits(whole.iter().map(|e| e.1.len())).min(read.entries.len().max(1))]
+    } else {
+        &whole[whole.len() - fits(whole.iter().rev().map(|e| e.1.len()))..]
+    };
+    assert!(got(&read) == piece, "ask {kind} of {first} to {to}: not the {} from {}", piece.len(), piece[0].0);
+}
+
+#[test]
+fn random_logs_read_as_the_journal_holds_them() {
+    for seed in 1..=8 {
+        let (mut m, mut draw) = (Machine::new(), Draw(seed));
+        let (mut rows, mut all) = (Rows::from(1), Vec::new());
+        for _ in 0..2 {
+            let (j, mut r) = reader(&mut m, BIG);
+            for _ in 0..40 {
+                let last = want(&all, 1, u64::MAX).last().map_or(0, |e| e.0);
+                let g = if draw.below(4) == 0 { GB } else { GA };
+                let b = match draw.below(8) {
+                    0 if last > 0 => vec![rows.cut(GA, last - draw.below(last.min(12)))],
+                    // The last again and one more, small ones.
+                    2 if last > 0 => [vec![rows.cut(GA, last)], rows.entries(GA, 2, 1 << 10)].concat(),
+                    1 => vec![rows.member(g)],
+                    n => rows.entries(g, 1 + usize::from(n > 4), 1 + usize::try_from(draw.below(150 << 10)).unwrap()),
+                };
+                send(&j, b.clone(), true).unwrap();
+                all.extend(b);
+                let mark = *mark(&j, rows.next - 1).unwrap().last().unwrap();
+                for _ in 0..draw.below(4) {
+                    ask_once(&mut r, &all, mark, &mut draw);
+                }
+            }
+            j.stop();
+        }
+    }
+}
+
+#[test]
+fn a_long_log_is_read_about_once_whatever_its_pieces() {
+    const LONG: JDials = JDials { segment: 20 << 20, ..BIG };
+    let mut m = Machine::new();
+    let (disk, o) = m.life().unwrap();
+    let b = booted(&o).unwrap();
+    let j = Journal::start(o.life.files(), o.life.look().unwrap(), b.start.clone(), LONG).unwrap();
+    let mut rows = Rows::from(1);
+    for _ in 0..40 {
+        send(&j, rows.entries(GA, 4, 100 << 10), true).unwrap();
+        mark(&j, rows.next - 1).unwrap();
+    }
+    let calls = |r: &mut JournalReader, up: bool| {
+        let (before, mut pieces) = (disk.calls(), 0);
+        let (mut next, mut last) = (1, 160);
+        while next <= last {
+            let read = match up {
+                true => r.log(&feed(Ask::From(1), 161, Some(next)), 160),
+                false => r.back(&Back { group: GA, voter: 1, first: 1, last }, 160),
+            };
+            let read = read.unwrap().unwrap();
+            let n = wire::num::len64(&read.entries);
+            (next, last) = if up { (next + n, last) } else { (next, last - n) };
+            pieces += 1;
+        }
+        assert_eq!(pieces, 16, "ten entries of 100 KiB a piece");
+        disk.calls() - before
+    };
+    let mut r = JournalReader::new(o.retired, &b, o.life.files(), LONG.piece);
+    let (up, down) = (calls(&mut r, true), calls(&mut r, false));
+    // The look over it is a call a megabyte, and a piece five or so.
+    assert!(up <= 120 && down <= 120, "{up} calls up, {down} down");
     j.stop();
 }
 
