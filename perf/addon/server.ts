@@ -1,10 +1,11 @@
 // One of the three servers of the rows on the addon (spec/SHELL.md 5.5, "The rows on the addon"):
 // a real server through the package's entry, on the addon, for the runner beside it.
 //
-//   node --experimental-strip-types perf/addon/server.ts <n> <dir> <hosts> [--sum] [--pass] [--takes] [--reads <rows>]
+//   node --experimental-strip-types perf/addon/server.ts <n> <dir> <hosts> [--calls] [--sum] [--pass] [--takes] [--reads <rows>]
 //
 // n is this server's place in hosts (a comma list). It serves `orders`, with no methods, since a
-// resource with methods takes no plain write (V5-109). The runner gives it the addon's test build
+// resource with methods takes no plain write (V5-109), and with --calls also `calls`, whose one
+// method `m` sets its row to the value it is given (V5-113). The runner gives it the addon's test build
 // (FERO_ADDON, built with the cargo feature `pins`) and its switches (FERO_PINS_LEAD,
 // FERO_PINS_STEPS, FERO_PINS_REPORT): the addon's report then comes on the error stream at the
 // stop. It reads its input a line at a time, as `bare` does:
@@ -14,9 +15,10 @@
 //   reads     with --reads <rows>: the reads (below), once, nothing else running;
 // and the end of its input stops it cleanly. It prints:
 //   up <ms> pid <pid>                  the server started
-//   open                               `orders` is open
-//   leads orders/<g> | not orders/<g>  its groups, when one changes (not while timed)
-//   rows <n>                           the rows there, when the count changes (not while timed)
+//   open                               `orders` is open, and with --calls `calls`
+//   leads <r>/<g> | not <r>/<g>        each resource's groups, when one changes (not while timed)
+//   rows <n>                           the rows of `orders`, when the count changes (not while timed)
+//   calls rows <n>                     with --calls: the same of `calls`
 //   sum <v>                            with --sum: `data`'s own sum over `orders`, when it changes
 //   timing                             at `time`
 //   window <steps> <turned> <p50> <p99> <max>         each step that turns, from its start to its
@@ -54,9 +56,10 @@ const after = (f: string): number | null => {
   return i < 0 ? null : Number(args[i + 1])
 }
 if (!Number.isInteger(n) || n < 0 || n >= hosts.length || dir === undefined) {
-  console.error('usage: server.ts <n> <dir> <hosts> [--sum] [--pass] [--takes] [--reads <rows>]')
+  console.error('usage: server.ts <n> <dir> <hosts> [--calls] [--sum] [--pass] [--takes] [--reads <rows>]')
   process.exit(2)
 }
+const callsOn = flag('--calls')
 const sumOn = flag('--sum')
 const passOn = flag('--pass')
 // Only the line row times its takes, so no judged window holds these clock reads.
@@ -73,6 +76,9 @@ const main = currentMain()
 if (main === null) { await opened; throw new Error('perf: no main thread after the server started') }
 say(`up ${Math.round(performance.now() - started)} ms pid ${process.pid}`)
 const orders = await opened as ServerOpened
+interface At { set(v: unknown): unknown }
+const m = { at: 'row', run: (v: unknown, ctx: { at: unknown }) => { (ctx.at as At).set(v) } } as const
+if (callsOn) await fero('calls', { server: true, project: 'shop', hosts, me: n, dir, methods: { m } })
 say('open')
 
 // ---- 0.5 us buckets, as the addon's Hop ----
@@ -206,9 +212,13 @@ const sumBox: { v: number } = { v: Number.NaN }
 if (sumOn) orders.data.sum().connect(sumBox, 'v')
 
 // ---- --pass: the main thread passes over every row, again and again, while timed ----
-const num = main.number('orders')
-if (num === undefined) throw new Error('perf: orders has no number')
-const backing = new Backing('orders (perf)', { read: (q, buf) => line().read(num, q, buf), listen: () => {} })
+const backingOf = (name: string): Backing => {
+  const k = main.number(name)
+  if (k === undefined) throw new Error(`perf: ${name} has no number`)
+  return new Backing(`${name} (perf)`, { read: (q, buf) => line().read(k, q, buf), listen: () => {} })
+}
+const backing = backingOf('orders')
+const callsBacking = callsOn ? backingOf('calls') : null
 const out: RowRead = { num: 0 as RowNumber, key: '', part: '', ver: Number.NaN, buf: new Uint8Array(0), at: 0, len: 0 }
 let passes = 0, passed = 0
 const passOnce = (): void => {
@@ -221,14 +231,15 @@ const passOnce = (): void => {
 // ---- what it sees, said while not timed ----
 const seen = new Map<string, string>()
 let rowsSaid = -1
+let callsSaid = -1
 let sumSaid = Number.NaN
 setInterval(() => {
   if (timing) return
   for (const g of health().groups) {
-    if (g.name !== 'orders') continue
-    const s = `${g.role === 'leads' ? 'leads' : 'not'} orders/${g.group}`
-    if (seen.get(`${g.group}`) !== s) {
-      seen.set(`${g.group}`, s)
+    if (g.name !== 'orders' && g.name !== 'calls') continue
+    const s = `${g.role === 'leads' ? 'leads' : 'not'} ${g.name}/${g.group}`
+    if (seen.get(`${g.name}/${g.group}`) !== s) {
+      seen.set(`${g.name}/${g.group}`, s)
       say(s)
     }
   }
@@ -236,6 +247,11 @@ setInterval(() => {
   if (rows !== rowsSaid) {
     rowsSaid = rows
     say(`rows ${rows}`)
+  }
+  const callRows = callsBacking?.size() ?? -1
+  if (callRows !== callsSaid) {
+    callsSaid = callRows
+    say(`calls rows ${callRows}`)
   }
   if (sumOn && sumBox.v !== sumSaid) {
     sumSaid = sumBox.v
