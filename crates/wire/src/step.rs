@@ -31,7 +31,7 @@ use alloc::vec::Vec;
 
 use crate::ask::Write;
 use crate::change::Steps;
-use crate::code::{is_named, DONE, RULE, RULE_THREW, RULE_TIMEOUT};
+use crate::code::{is_named, DONE, RULE, RULE_THREW};
 use crate::cursor::Slots;
 use crate::num::{put_u16, put_u32, put_varint, Reader};
 use crate::slot::SLOTS;
@@ -283,7 +283,7 @@ impl<'a> Reader<'a> {
         let (resource, slot, look, taken) = (r.varint()?, r.u16()?, r.varint()?, r.varint()?);
         let refused = match r.u8()? {
             0 => None,
-            code @ (RULE | RULE_THREW | RULE_TIMEOUT) => Some((code, r.text()?)),
+            code @ (RULE | RULE_THREW) => Some((code, r.text()?)),
             _ => return Err(Refused::BadHand),
         };
         if slot >= SLOTS {

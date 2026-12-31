@@ -62,7 +62,7 @@ So a write crosses up once and down once, and a busy row costs one look and one 
 
 **A copy that asks twice.** An ask not logged leaves no trace, so a writer that lost its leader sends it to the next one, as it does any write. If it comes twice to one leader, the second stands behind the first, and is a repeat once the first has landed.
 
-**A batch** is one ask: it lands whole or not at all, and the look has a pair of rows for each item, so the reason can name the item.
+**A batch is one change**: it lands whole or not at all, and no one ever sees it half done. So each row it changes is checked once, as it was before the batch and as the batch leaves it, however many of its items change it. A check that holds two fields together, such as `next.left + next.sold === now.left + now.sold`, takes a batch that writes one after the other.
 
 **A method's own writes** are checked in its step, before its end goes down: a look gives the rows with its writes on them, and `check` runs on each.
 

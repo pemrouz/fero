@@ -144,11 +144,11 @@ fn reply(a: &Ask, number: u64) -> Reply {
     Reply { link, tag: 4, ask, session: 1 }
 }
 
-/// A row a look says a write changes: the item of its batch that does,
-/// counted from 1, and the row before and after it.
+/// A row a look says a write changes: its key's bytes, and the row before
+/// and after it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pair {
-    pub item: u64,
+    pub key: Vec<u8>,
     pub before: Option<Vec<u8>>,
     pub after: Option<Vec<u8>>,
 }
@@ -382,7 +382,11 @@ impl Bench {
         let mut all = Vec::new();
         for _ in 0..self.fx.looked {
             let mut pairs = Vec::new();
-            while let item @ 1.. = r.varint().unwrap() {
+            loop {
+                let key = r.steps().unwrap();
+                if key.left() == 0 {
+                    break;
+                }
                 let mut row = |last: Option<&Pair>| match r.u8().unwrap() {
                     said::GONE => None,
                     said::WROTE => Some(r.value(&mut keys).unwrap().to_vec()),
@@ -390,7 +394,7 @@ impl Bench {
                     b => panic!("no such row: {b}"),
                 };
                 let before = row(last.as_ref());
-                let pair = Pair { item, before, after: row(None) };
+                let pair = Pair { key: key.bytes().to_vec(), before, after: row(None) };
                 last = Some(pair.clone());
                 pairs.push(pair);
             }

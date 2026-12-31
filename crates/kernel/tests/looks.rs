@@ -9,13 +9,26 @@ use common::ask::{ask, batch, enc, nth_remove, nth_set, obj, op, other_part, roo
 use common::bench::{Bench, Pair, OPTS};
 use kernel::full::Level;
 use kernel::Input;
+use wire::change::put_steps;
 use wire::code::RULE;
+use wire::edit::Step;
 use wire::slot::slot_of;
 use wire::value::Value;
 
-/// The pair of a write alone.
+/// The one pair of a write that changes the row `name` of the partition `P`.
+fn pair_of(name: &str, before: Option<&Value>, after: Option<&Value>) -> Vec<Pair> {
+    pair_in(P, name, before, after)
+}
+
+fn pair_in(part: &str, name: &str, before: Option<&Value>, after: Option<&Value>) -> Vec<Pair> {
+    let mut key = Vec::new();
+    put_steps(&mut key, &[Step::Text(part), Step::Text(name)]);
+    vec![Pair { key, before: before.map(enc), after: after.map(enc) }]
+}
+
+/// The same, of the row `a`.
 fn pair(before: Option<&Value>, after: Option<&Value>) -> Vec<Pair> {
-    vec![Pair { item: 1, before: before.map(enc), after: after.map(enc) }]
+    pair_of("a", before, after)
 }
 
 /// What a look says of `asks`, which has room.
@@ -33,7 +46,7 @@ fn a_row_a_room_write_changed_between_is_said_as_that_left_it() {
     let rooms = room(Some(obj(&[("b", THREE), ("a", TWO)]))).numbered(2);
     let got = tried(&mut b, &[nth_set("a", &[], ONE, 1), rooms, nth_set("a", &[], THREE, 3)]);
     // A room's rows come in the order of their keys.
-    let both = [pair(Some(&ONE), Some(&TWO)), pair(None, Some(&THREE))].concat();
+    let both = [pair(Some(&ONE), Some(&TWO)), pair_of("b", None, Some(&THREE))].concat();
     assert_eq!(got, [pair(None, Some(&ONE)), both, pair(Some(&TWO), Some(&THREE))]);
 }
 
@@ -41,13 +54,10 @@ fn a_row_a_room_write_changed_between_is_said_as_that_left_it() {
 fn a_merge_and_a_push_in_a_batch_are_tried_with_it() {
     let mut b = Bench::lead(1);
     let list = Value::Array(vec![ONE]);
-    let rows = [vec![("x", ONE)], vec![("x", ONE), ("y", TWO)], vec![("x", ONE), ("y", TWO), ("l", list.clone())]];
-    let [first, merged, pushed] = rows.map(|r| obj(&r));
+    let (first, last) = (obj(&[("x", ONE)]), obj(&[("x", ONE), ("y", TWO), ("l", list.clone())]));
     let both = batch(&[op("a", &[], O::Merge, obj(&[("y", TWO)])), op("a", &["l"], O::Push, list)]);
     let got = tried(&mut b, &[nth_set("a", &[], first.clone(), 1), both.numbered(2)]);
-    let second = Pair { item: 2, before: Some(enc(&merged)), after: Some(enc(&pushed)) };
-    let both = [pair(Some(&first), Some(&merged)), vec![second]].concat();
-    assert_eq!(got, [pair(None, Some(&first)), both]);
+    assert_eq!(got, [pair(None, Some(&first)), pair(Some(&first), Some(&last))]);
 }
 
 #[test]
@@ -83,9 +93,9 @@ fn a_write_behind_its_own_writer_s_live_call_is_not_tried() {
     b.ask(ask("a", &[], What::Call).numbered(1));
     let behind = nth_set("b", &[], ONE, 2);
     assert_eq!(tried(&mut b, core::slice::from_ref(&behind)), Vec::<Vec<Pair>>::new());
-    assert_eq!(tried(&mut b, &[behind.stream(2).before(0)]), [pair(None, Some(&ONE))], "another writer's");
+    assert_eq!(tried(&mut b, &[behind.stream(2).before(0)]), [pair_of("b", None, Some(&ONE))], "another writer's");
     let elsewhere = set("b", &[], ONE).part(other_part()).numbered(1);
-    assert_eq!(tried(&mut b, &[elsewhere]), [pair(None, Some(&ONE))], "in another partition");
+    assert_eq!(tried(&mut b, &[elsewhere]), [pair_in(other_part(), "b", None, Some(&ONE))], "in another partition");
 }
 
 #[test]
@@ -122,6 +132,21 @@ fn a_look_ends_at_a_mebibyte_said_and_at_a_batch_s_room() {
     assert_eq!(b.tried(&asks[3..]), None);
     b.append();
     assert_eq!(tried(&mut b, &asks[3..]).len(), 2);
+}
+
+/// A batch is one change: a row two of its items change is said once, as it
+/// was before them all and as they leave it. One that is made and taken
+/// away again was never there.
+#[test]
+fn a_batch_is_said_as_the_one_change_it_is() {
+    let mut b = Bench::lead(1);
+    b.ask(nth_set("a", &[], obj(&[("x", ONE), ("y", THREE)]), 1));
+    let (x, y) = (set("a", &["x"], TWO), set("a", &["y"], TWO));
+    let writes = [x, set("b", &[], ONE), set("c", &[], ONE), y, nth_remove("c", &[], 6)];
+    let got = tried(&mut b, &[batch(&writes).numbered(2), nth_set("a", &[], ONE, 3)]);
+    let (was, is) = (obj(&[("x", ONE), ("y", THREE)]), obj(&[("x", TWO), ("y", TWO)]));
+    let both = [pair(Some(&was), Some(&is)), pair_of("b", None, Some(&ONE))].concat();
+    assert_eq!(got, [both, pair(Some(&is), Some(&ONE))]);
 }
 
 /// What ends a look: every record of its slot, a dropped batch, a lapse fed
@@ -170,8 +195,8 @@ fn a_group_that_keeps_no_rows_says_what_each_write_carries() {
     b.gain(1);
     let both = batch(&[set("a", &[], TWO), set("b", &[], THREE)]).numbered(2);
     let got = tried(&mut b, &[nth_set("a", &[], ONE, 1), both, nth_set("a", &["f"], ONE, 3)]);
-    let of = |item, after: &Value| Pair { item, before: None, after: Some(enc(after)) };
-    assert_eq!(got, [vec![of(1, &ONE)], vec![of(1, &TWO), of(2, &THREE)]], "a field write is none it takes");
+    let of = |name, after| pair_of(name, None, Some(after));
+    assert_eq!(got, [of("a", &ONE), [of("a", &TWO), of("b", &THREE)].concat()], "a field write is none it takes");
 }
 
 /// A refusal by the check is as any final refusal: a first send's leaves no

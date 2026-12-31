@@ -535,9 +535,8 @@ fn slot_of(a: &Ask) -> u16 {
     slot(&name(&a.key[0]))
 }
 
-/// The rows `a` changes, taken on `m`, by the plain model: each with the
-/// item of its batch that does. A room write's are in the order of their
-/// keys.
+/// The rows `a` changes, taken on `m`, by the plain model, a batch's or a
+/// room's in the order of their keys.
 fn pairs(m: &Model, a: &Ask, w: Option<u64>, gone: &[String]) -> Vec<Pair> {
     let mut m = m.clone();
     let value = |m: &Model, k: &(String, String)| m.rows.get(k).filter(|r| r.here).map(|r| r.value.clone());
@@ -547,21 +546,23 @@ fn pairs(m: &Model, a: &Ask, w: Option<u64>, gone: &[String]) -> Vec<Pair> {
         let p = name(&a.key[0]);
         let mut keys: Vec<_> = m.rows.keys().filter(|k| k.0 == p).cloned().collect();
         keys.sort_by_key(|k| rows(&k.0, &k.1));
-        let pair = |k| Pair { item: 1, before: value(&was, k), after: value(&m, k) };
+        let pair = |k: &(String, String)| Pair { key: rows(&k.0, &k.1), before: value(&was, k), after: value(&m, k) };
         return keys.iter().map(pair).filter(|p| p.before.is_some() || p.after.is_some()).collect();
     }
-    let mut out = Vec::new();
-    for (item, i) in (1..).zip(core::iter::once(a).chain(&a.more)) {
+    let was = m.clone();
+    let mut keys = BTreeMap::new();
+    for i in core::iter::once(a).chain(&a.more) {
         let i = Ask { stream: a.stream, ..i.clone() };
         let k = (name(&i.key[0]), name(&i.key[1]));
         let before = value(&m, &k);
         m.one(&i, w, gone).unwrap();
         let same = matches!((&i.what, &before), (What::Op(O::Touch, _), _) | (What::Remove, None));
         if !same {
-            out.push(Pair { item, before, after: value(&m, &k) });
+            keys.insert(rows(&k.0, &k.1), k);
         }
     }
-    out
+    let pair = |(key, k)| Pair { key, before: value(&was, &k), after: value(&m, &k) };
+    keys.into_iter().map(pair).filter(|p| p.before.is_some() || p.after.is_some()).collect()
 }
 
 fn run(seed: u64, steps: u32) -> BTreeMap<u8, u32> {

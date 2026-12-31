@@ -72,7 +72,7 @@ type Pairs = Vec<Vec<(R, R)>>;
 fn pairs(said: &[u8]) -> Pairs {
     let (mut r, mut out, mut one) = (Reader::new(said), Vec::new(), Vec::new());
     while !r.is_done() {
-        if r.varint().unwrap() == 0 {
+        if r.steps().unwrap().left() == 0 {
             out.push(core::mem::take(&mut one));
             continue;
         }
@@ -86,6 +86,23 @@ fn pairs(said: &[u8]) -> Pairs {
     }
     assert!(one.is_empty(), "a write's pairs end");
     out
+}
+
+/// How many writes a look says rows of.
+fn writes_of(said: &[u8]) -> u64 {
+    let (mut r, mut n) = (Reader::new(said), 0);
+    while !r.is_done() {
+        if r.steps().unwrap().left() == 0 {
+            n += 1;
+            continue;
+        }
+        for _ in 0..2 {
+            if r.u8().unwrap() == 2 {
+                r.value(&mut Keys::new()).unwrap();
+            }
+        }
+    }
+    n
 }
 
 /// A kind 16 item: its slot, its look's number, whether a part follows, and
@@ -327,10 +344,12 @@ fn n_check_a_long_look_goes_up_in_parts() {
         }
     }
     assert_eq!((more, parts), (false, 3));
-    let mut want = vec![1, 0, 2];
+    let mut want = vec![0, 2];
     put_value(&mut want, &Value::Bytes(vec![7; 700 << 10]));
     want.push(0);
-    assert!(buf == want, "the parts are the look");
+    let mut r = Reader::new(&buf);
+    assert_eq!(r.steps().map(|k| k.left()), Ok(2), "its row's key");
+    assert!(r.rest() == want, "the parts are the look");
     t.done();
 }
 
@@ -379,8 +398,7 @@ fn n_check_a_look_that_fills_a_batch_lands_whole() {
     for look in 1.. {
         let looks = items(&t.take(4 << 20)).into_iter().filter(|i| i.0 == item::CHECK);
         let said: Vec<u8> = looks.flat_map(|i| part_of(&i.1).3).collect();
-        // A write says 5,008 bytes, and the first the row before it too.
-        let count = said.len() as u64 / 5_008;
+        let count = writes_of(&said);
         landed += count;
         t.word(look, count, None);
         assert_eq!(t.proposed().len(), 1, "look {look}, of {count} writes, lands as one batch");

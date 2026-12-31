@@ -58,7 +58,7 @@ pub const FENCED: u8 = 51;
 pub const RULE: u8 = 52;
 /// `rule-threw`: the app's check of a write threw.
 pub const RULE_THREW: u8 = 53;
-/// `rule-timeout`: the app's check of a write took too long.
+/// `rule-timeout`: a method called on a row waits for something outside it.
 pub const RULE_TIMEOUT: u8 = 54;
 /// `threw`: app code threw.
 pub const THREW: u8 = 56;

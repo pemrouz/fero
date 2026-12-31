@@ -10,10 +10,11 @@
 //! that one needs no check, and is judged once it is the first.
 //!
 //! **What is said** is, for each ask looked at ([`Effects::looked`] of
-//! them), its pairs, then a 0. A pair is a `varint`, 1 and the item's place
-//! in its batch, then the row before and the row after, each a `u8`:
-//! [`said::GONE`]; [`said::WROTE`] and its value; or, for a row before,
-//! [`said::LAST`], the row after in the pair before.
+//! them), a pair for each row it changes, then a 0. A pair is the row's
+//! key, then the row before and the row after, each a `u8`: [`said::GONE`];
+//! [`said::WROTE`] and its value; or, for a row before, [`said::LAST`], the
+//! row after in the pair before. A batch is one change, as it lands: a row
+//! two of its items change has one pair.
 //!
 //! **A look holds** while its slot's log end is the one it read
 //! ([`Stamp`]). Any record that joins the slot ends it, one that changes no
@@ -32,7 +33,7 @@ use alloc::vec::Vec;
 
 use wire::ask::{AskParts, Item, Write};
 use wire::change::Steps;
-use wire::num::{len64, put_varint};
+use wire::num::len64;
 use wire::op::Op;
 use wire::step::said;
 
@@ -52,6 +53,25 @@ use crate::whole::{keys, Fail};
 /// A look goes no further once the rows it said pass this many bytes, so
 /// many small writes to one long row do not make a long answer.
 const LOOK_MOST: u64 = 1 << 20;
+
+/// Rows a write changes, each by its key: before it and after, as
+/// [`Group::put_row`] says one, or empty for none.
+type Pairs = BTreeMap<Vec<u8>, [Vec<u8>; 2]>;
+
+/// Says each of `pairs` whose row is there before it or after. Gives
+/// whether there is one.
+fn say(pairs: &Pairs, out: &mut Vec<u8>) -> bool {
+    let from = out.len();
+    for (key, rows) in pairs {
+        if rows.iter().any(|r| r.len() > 1) {
+            out.extend_from_slice(key);
+            for row in rows {
+                out.extend_from_slice(if row.is_empty() { &[said::GONE] } else { row });
+            }
+        }
+    }
+    out.len() > from
+}
 
 /// What tells a slot's log end, and what the judge reads beside it, from
 /// every other it has had in the term.
@@ -146,6 +166,8 @@ impl Group {
     ) -> bool {
         let (p, first) = (&ask.parts, w.change.rows().next());
         let (mut n, mut any) = (0u64, false);
+        // Of a batch, each row an item changes, as it was before them all.
+        let (batch, mut was) = (p.count > 1 && !ROWLESS, Pairs::new());
         for m in core::iter::once(Ok(*w)).chain(w.more()) {
             n += 1;
             let Some(one) = m.ok().filter(|m| !m.marked && m.change.rows().next() == first) else { return false };
@@ -157,20 +179,29 @@ impl Group {
                 return self.room_pairs(c, &a, &one, held, fx);
             }
             let (key, at, from) = (one.change.rows().bytes(), fx.said.len(), self.whole.taken.len());
-            put_varint(&mut fx.said, n);
-            if *last == Some(key) {
-                fx.said.push(said::LAST);
+            let mut row = Vec::new();
+            if batch {
+                self.put_row(c, key, Steps::NONE, 0, held, &mut row);
             } else {
-                self.put_row(c, key, Steps::NONE, 0, held, &mut fx.said);
+                fx.said.extend_from_slice(key);
+                if *last == Some(key) {
+                    fx.said.push(said::LAST);
+                } else {
+                    self.put_row(c, key, Steps::NONE, 0, held, &mut fx.said);
+                }
             }
             self.item::<ROWLESS>(c, &a, &one, seat, held, fx);
             if fx.full.is_some() || self.whole.fail.is_some() {
                 return false;
             }
             // A remove of nothing changes no row, and a touch no value.
-            let changed = self.whole.taken[from..].iter().any(|t| matches!(t.verdict, Verdict::Taken(_)));
-            if !changed || one.op == Some(Op::Touch) {
+            let taken = self.whole.taken[from..].iter().any(|t| matches!(t.verdict, Verdict::Taken(_)));
+            if !taken || one.op == Some(Op::Touch) {
                 fx.said.truncate(at);
+                continue;
+            }
+            if batch {
+                was.entry(key.to_vec()).or_insert([row, Vec::new()]);
                 continue;
             }
             match one.change.value() {
@@ -182,6 +213,13 @@ impl Group {
             }
             (*last, any) = ((!ROWLESS).then_some(key), true);
         }
+        if batch {
+            *last = None;
+            for (key, [_, is]) in &mut was {
+                self.put_row(c, key, Steps::NONE, 0, held, is);
+            }
+            any = say(&was, &mut fx.said);
+        }
         any && n == p.count
     }
 
@@ -189,8 +227,7 @@ impl Group {
     /// in the order of their keys.
     fn room_pairs(&mut self, c: &mut Chunks, a: &Ask<'_>, w: &Write<'_>, held: &dyn Held, fx: &mut Effects) -> bool {
         let room = &w.change.rows().bytes()[1..];
-        let (mut there, mut buf) = core::mem::take(&mut self.whole.walked);
-        let mut pairs = BTreeMap::<Vec<u8>, [Vec<u8>; 2]>::new();
+        let ((mut there, mut buf), mut pairs) = (core::mem::take(&mut self.whole.walked), Pairs::new());
         for side in 0..2 {
             if side == 1 {
                 self.room_write(c, a, w, false, held, fx);
@@ -202,10 +239,7 @@ impl Group {
             }
         }
         self.whole.walked = (there, buf);
-        for row in pairs.values().flat_map(|[before, after]| [&[1][..], before, after]) {
-            fx.said.extend_from_slice(if row.is_empty() { &[said::GONE] } else { row });
-        }
-        fx.full.is_none() && self.whole.fail.is_none() && !pairs.is_empty()
+        say(&pairs, &mut fx.said) && fx.full.is_none() && self.whole.fail.is_none()
     }
 
     /// Refuses `ask` by the app's check, with `code`: past its stream's

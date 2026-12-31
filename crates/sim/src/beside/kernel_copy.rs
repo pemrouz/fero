@@ -205,7 +205,7 @@ impl KernelCopy {
         assert!(self.fx.answers.is_empty() && self.fx.full.is_none(), "the kernel's copy: a look answers nothing");
         let (r, mut last) = (&mut Reader::new(&self.fx.said), None);
         let mut pair = |_| {
-            assert_eq!(r.varint(), Ok(1), "the kernel's copy: a write alone is its batch's first item");
+            assert!(r.steps().is_ok_and(|k| k.left() > 0), "the kernel's copy: a pair names its row");
             let mut row = |last: &Option<Vec<u8>>| match r.u8().expect(READS) {
                 said::GONE => None,
                 said::LAST => last.clone(),
