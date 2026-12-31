@@ -26,14 +26,13 @@
 //!
 //! A call (server/DESIGN.md 2.9) is routed by its path's slot: judged alone
 //! at the leader, after the asks that came before it, its `ASK` kept until
-//! a take hands it up as kind 2; forwarded once or refused as a write is. A
-//! handed-in write's answer goes up as kind 9 with its number in the run,
-//! never on a link, and a call's end carries its value or its reason.
+//! a take hands it up as kind 2; forwarded once or refused as a write is. Its
+//! end carries its value or its reason.
 //!
 //! A root call, whose path holds no row step, is taken at once on any
 //! server where its resource is open: no group judges it and it is never
-//! forwarded. It goes up as kind 2 as a path call does, and its end, a
-//! hand-in of group "none", is answered at once (`line.rs`). An own call
+//! forwarded. It goes up as kind 2 as a path call does, and its end
+//! is answered at once (`line.rs`). An own call
 //! from the line is routed as a client's, so a handler's nested call needs
 //! nothing more.
 //!
@@ -152,7 +151,7 @@ impl Node {
     }
 
     /// Steps group `group` of the resource numbered `number` with an ask
-    /// or a hand-in, `open` the panic's text for a resource not open. The
+    /// or a step's question, `open` the panic's text for a resource not open. The
     /// door is given the batches the group's copy holds whole in Raft's
     /// log, sealed and not yet applied, which the judge reads for the value
     /// at the log end (DESIGN 2.5, and every value check, spec/SURFACE.md
@@ -438,9 +437,7 @@ impl Node {
     }
 
     /// The answers the last group step of resource `number` gave, out:
-    /// each on its reply's link; a handed-in write's up as a kind 9 item
-    /// with its number in the run, and a call's end with its value or its
-    /// reason.
+    /// each on its reply's link, a call's end with its value or its reason.
     pub(crate) fn answers(&mut self, number: u64, group: u16, d: Option<&Drive>, out: &mut NodeOut) {
         if self.fx.answers.is_empty() {
             return;
@@ -453,7 +450,6 @@ impl Node {
         let key = answers.iter().any(|a| a.reply.tag & WRITE != 0).then(|| (self.resources[&number].id, group));
         let grant = key.and_then(|k| d.or(self.drive.as_ref())?.grant(k)).map(Grant::new);
         let grant = grant.as_ref();
-        let hands = core::mem::take(&mut self.fx.hands);
         let ends = core::mem::take(&mut self.fx.ends);
         let results = core::mem::take(&mut self.fx.results);
         for (i, a) in (0u32..).zip(&answers) {
@@ -462,12 +458,9 @@ impl Node {
                 self.lapse_answer(a);
                 continue;
             }
-            let hand = hands.iter().find(|h| h.answer == i).map(|h| h.number);
             // A call answered before a take handed it up goes up no more.
-            if hand.is_none() {
-                self.ups.remove(&(a.reply.link, a.reply.ask));
-                self.going.retain(|g| (g.1, g.2) != (a.reply.link, a.reply.ask));
-            }
+            self.ups.remove(&(a.reply.link, a.reply.ask));
+            self.going.retain(|g| (g.1, g.2) != (a.reply.link, a.reply.ask));
             // `slot-table.3`: a refusal a leader gives goes as an answer.
             // Off, it is not sent (N5).
             if rule!("slot-table.3", false, off = a.code != DONE) {
@@ -500,39 +493,13 @@ impl Node {
                 places: end.map(|e| bytes(e.places)).filter(|p| !p.is_empty()),
                 ..said(a.reply.ask, code)
             };
-            match hand {
-                Some(n) => self.hand_answer(number, a.reply.link, a.reply.ask, n, &said),
-                None => {
-                    let owed = (a.reply.tag & OWED != 0).then_some(number);
-                    self.answer_with(a.reply.link, &said, owed, grant.filter(|_| a.reply.tag & WRITE != 0), out);
-                }
-            }
+            let owed = (a.reply.tag & OWED != 0).then_some(number);
+            self.answer_with(a.reply.link, &said, owed, grant.filter(|_| a.reply.tag & WRITE != 0), out);
         }
         answers.clear();
         self.fx.answers = answers;
-        self.fx.hands = hands;
         self.fx.ends = ends;
         self.fx.results = results;
-    }
-
-    /// A handed-in write's answer, up as a kind 9 item, never on a link:
-    /// the call's link as kind 2 gave it, its ask number, the write's
-    /// number in the run, then the whole `ANSWER` message (2.9, "In Node",
-    /// item 6). It carries no field 12. Its place in the queue is noted
-    /// with its resource `resource`, so a close can drop it.
-    fn hand_answer(&mut self, resource: u64, link: u32, ask: u64, number: u64, said: &Said<'_>) {
-        let mut msg = core::mem::take(&mut self.msg);
-        msg.clear();
-        put_answer(&mut msg, said).expect("kernel: an answer fits a message");
-        let from = len64(&self.answered);
-        item(&mut self.answered, item::ANSWERS, |b| {
-            put_u32(b, link);
-            put_varint(b, ask);
-            put_varint(b, number);
-            b.extend_from_slice(&msg);
-        });
-        self.hand_marks.push((resource, from, len64(&self.answered)));
-        self.msg = msg;
     }
 
     /// Whether `a`'s check, failed here, names a name not open here whose
@@ -611,12 +578,9 @@ impl Node {
                 .expect("kernel: an answer fits a message");
         }
         if local {
-            // An own ask's number in a run is 0, which no handed-in write's
-            // is.
             item(&mut self.answered, item::ANSWERS, |b| {
                 put_u32(b, link & !LOCAL);
                 put_varint(b, a.ask);
-                put_varint(b, 0);
                 b.extend_from_slice(&msg);
             });
         } else {
@@ -624,33 +588,6 @@ impl Node {
         }
         self.msg = msg;
         self.check = check;
-    }
-
-    /// Drops the kind 9 items queued for run hand-ins of resource `number`,
-    /// which a close ended: its runs end with it, and a kind 9 for a run
-    /// the main thread no longer holds would be a fault there (2.9, "In
-    /// Node", item 10). An own ask's item stays.
-    pub(crate) fn drop_hand_answers(&mut self, number: u64) {
-        if !self.hand_marks.iter().any(|m| m.0 == number) {
-            return;
-        }
-        let old = core::mem::take(&mut self.answered);
-        let mut kept = Vec::with_capacity(old.len());
-        let mut marks = Vec::new();
-        let mut at = 0;
-        for (resource, from, to) in core::mem::take(&mut self.hand_marks) {
-            let (from, to) = (ix64(from), ix64(to));
-            kept.extend_from_slice(&old[at..from]);
-            if resource != number {
-                let start = len64(&kept);
-                kept.extend_from_slice(&old[from..to]);
-                marks.push((resource, start, len64(&kept)));
-            }
-            at = to;
-        }
-        kept.extend_from_slice(&old[at..]);
-        self.answered = kept;
-        self.hand_marks = marks;
     }
 
     /// Field 12's hint of group `g` of `r`: its copy's, by `hint`, or under
@@ -742,9 +679,9 @@ pub(crate) fn fits(msg: &[u8]) -> bool {
     len64(msg) <= u64::from(CAP)
 }
 
-/// A hand-in's reason, a value, as an `ANSWER`'s field 9, a text: its text
+/// A refusal's reason, a value, as an `ANSWER`'s field 9, a text: its text
 /// when it is one, else an empty text (server/DESIGN.md 2.9). The value was
-/// read strictly by the hand-in's reader.
+/// read strictly.
 pub(crate) fn reason(value: &[u8]) -> &str {
     match value.split_first() {
         Some((&TEXT, rest)) => Reader::new(rest).text().unwrap_or(""),

@@ -19,9 +19,9 @@ use scan::{is_ident, shipped, Line};
 /// the tail, whose row holds where the change's path and value sit in the
 /// batch, never their bytes.
 /// A call's take (`calls.rs`) is one too: a call holds no change, and its
-/// take record copies its row key once, by the same writer. So is a
-/// hand-in (`hand.rs`): it hands each change to the judge as an ask of one
-/// write, read in place, and copies none of its bytes. So is the check for
+/// take record copies its row key once, by the same writer. So is a step
+/// (`step.rs`): it hands each write to the judge as an ask of one write,
+/// read in place, and copies none of its bytes. So is the check for
 /// a live run (`run_stream.rs`): it reads an ask's row key in place, and
 /// copies only the partition's name of a call taken. The walk of the log
 /// end (`shape.rs`) reads a key's records in the batches, folding them into
@@ -36,13 +36,13 @@ const TAKE_FILES: [&str; 14] = [
     "calls.rs",
     "end_value.rs",
     "expiry.rs",
-    "hand.rs",
     "judge.rs",
     "reckon.rs",
     "rowless.rs",
     "run_stream.rs",
     "shape.rs",
     "side.rs",
+    "step.rs",
     "tail.rs",
     "warm.rs",
     "whole.rs",
@@ -97,8 +97,8 @@ const COPY_WORDS: [&str; 37] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 90] = [
-    ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
+const COPY_SITES: [(&str, &str, usize, &str); 96] = [
+    ("batch.rs", "Vec", 3, "the open batch's bytes, brought in and held, and the steps that looked, numbers"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
     ("batch.rs", "put_change_record", 2, "the one copy of a change, brought in and called"),
@@ -179,19 +179,17 @@ const COPY_SITES: [(&str, &str, usize, &str); 90] = [
     (
         "calls.rs",
         "Vec",
-        10,
-        "brought in; the value kept for an end that waits; where a run wrote, slots and versions; the running calls; \
-         the lists of such buffers that no call holds; the names of the running calls' partitions; and a list seen \
-         empty",
+        6,
+        "brought in; the value kept for an end that waits; the running calls; the list of such buffers that no call \
+         holds; and the names of the running calls' partitions",
     ),
-    ("calls.rs", "insert", 1, "a slot a run wrote in, and its version, among the slots before it"),
     ("calls.rs", "vec", 1, "the path that brings `Vec` in"),
     (
         "calls.rs",
         "push",
-        6,
-        "a running call, a call handed up, the `unknown` of a loss and of a drop, and a value's and a run's places' \
-         buffer given back: tokens and numbers",
+        5,
+        "a running call, a call handed up, the `unknown` of a loss and of a drop, and a value's buffer given back: \
+         tokens and numbers",
     ),
     (
         "calls.rs",
@@ -245,13 +243,6 @@ const COPY_SITES: [(&str, &str, usize, &str); 90] = [
          record writer copies once into the batch: a key, not a change, copied so the batch may be borrowed",
     ),
     (
-        "hand.rs",
-        "push",
-        3,
-        "the `unknown` of a late hand-in's change, the refusal of an outside ask that names the slot leader's \
-         own stream, and a whole hand-in's `disk-full`: a token and a code each",
-    ),
-    (
         "end_value.rs",
         "extend_from_slice",
         1,
@@ -276,7 +267,7 @@ const COPY_SITES: [(&str, &str, usize, &str); 90] = [
     (
         "judge.rs",
         "push",
-        18,
+        19,
         "the step's answers and judgements, which hold numbers; the tail rows of a record and of a session's end, \
          which hold numbers and where the change sits in the batch; and what a batch's item changed and gave \
          (`whole.rs`): log-end facts, stream notes and versions, numbers and at most 9 bytes each",
@@ -370,6 +361,25 @@ const COPY_SITES: [(&str, &str, usize, &str); 90] = [
         "the read's fold of a run of field sets one step deep, a merge's, in one pass into the fold's second \
          buffer (spec/SURFACE.md 5.12), brought in and called",
     ),
+    ("step.rs", "vec", 1, "the path that brings `Vec` in"),
+    ("step.rs", "Vec", 2, "brought in, and the answer's own room, which a row is written to"),
+    (
+        "step.rs",
+        "push",
+        9,
+        "the step's answer: whether it stands, a refusal's place and code, a row's kind; and a watched slot: numbers",
+    ),
+    ("step.rs", "put_varint", 3, "brought in, and a refusal's place and a partition's count of rows written"),
+    ("step.rs", "put_position", 3, "brought in, and a refusal's version and a row's"),
+    ("step.rs", "put_row", 3, "a row a step looked at, written into the answer: defined and called"),
+    (
+        "step.rs",
+        "extend_from_slice",
+        3,
+        "into the answer, never the batch: an op's result, at most 9 bytes, and what the step looked at, a row's key \
+         in a partition and a row's value at the log end",
+    ),
+    ("step.rs", "pack", 1, "a looked row's key packed into words on the stack, to find its end"),
     (
         "tail.rs",
         "VecDeque",
@@ -411,11 +421,10 @@ const COPY_SITES: [(&str, &str, usize, &str); 90] = [
     (
         "tail.rs",
         "push",
-        5,
-        "each of the five, in the file's order: `Tail::push` itself, which takes a tail row; in `rest`, an answer \
-         sent at once when nothing is left to wait for; in `hold`, a rest kept; in `hand`, a handed-in write's own \
-         answer made a rest; and in `drop_answers`, a rest a drop keeps. Each holds numbers, spans and tokens, never \
-         a change's bytes",
+        7,
+        "`Tail::push` itself, which takes a tail row; an answer sent at once when nothing is left to wait for, in \
+         `rest` and in the two ways an end's answer goes; and a rest kept, in `hold`, in `as_call` and in the list \
+         a drop builds again: tokens and numbers",
     ),
     (
         "tail.rs",
@@ -472,11 +481,11 @@ const COPY_SITES: [(&str, &str, usize, &str); 90] = [
     (
         "whole.rs",
         "Vec",
-        13,
+        15,
         "brought in; a batch's log-end facts, stream notes and versions, kept while it is judged; its answer list, \
          and the room of one version in it: numbers, never a change; the room of one record's key a merge or a room \
          write makes; a room write's given rows' steps, where each sits, and the keys of the rows it removes; and the \
-         walk's and its closure's arguments that name two of those",
+         walk's and its closure's arguments that name two of those, which a step's look walks with too",
     ),
     (
         "whole.rs",
@@ -639,7 +648,7 @@ fn the_copy_scan_can_fail() {
     assert_eq!(
         copy_broken("batch.rs", ""),
         [
-            "batch.rs: `Vec` 0 times, not 2",
+            "batch.rs: `Vec` 0 times, not 3",
             "batch.rs: `vec` 0 times, not 1",
             "batch.rs: `put` 0 times, not 1",
             "batch.rs: `put_change_record` 0 times, not 2",

@@ -62,7 +62,7 @@ use crate::wake::Hook;
 
 mod standin;
 
-pub use standin::{hand_call, Turn};
+pub use standin::Turn;
 
 /// The digest's spacing on a live tape (RECORDER, event 9).
 pub const DIGEST_EVERY: u32 = 1024;
@@ -622,6 +622,9 @@ impl Server {
     #[must_use]
     pub fn call(&self, call: Call) -> Answer {
         let name = if let Call::Open { name, .. } = &call { Some(name.clone()) } else { None };
+        if let Call::Close { resource } = &call {
+            self.opened.lock().unwrap_or_else(PoisonError::into_inner).names.remove(resource);
+        }
         let a = if let Some(h) = &self.hub {
             self.through(h, call)
         } else {

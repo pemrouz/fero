@@ -24,7 +24,7 @@ An **executive** owns the seed's draws, the clock in ticks, the fake network, th
 | `beside/kernel_copy.rs` | `KernelCopy`: the kernel's group, driven through its door |
 | `beside/plain.rs`, `state.rs`, `record.rs`, `tree.rs`, `shapes.rs`, `codes.rs` | the plain model of one copy: what it judges, a log folded, a record, a value, and a codec of its own for SHAPES's bytes |
 | **The event tables** | |
-| `kernel_events.rs`, `kernel_events/` | their list, then a file for writes, takes, calls, hand-ins, `retry` and marks, and what they share |
+| `kernel_events.rs`, `kernel_events/` | their list, then a file for writes, takes, calls, steps, `retry` and marks, and what they share |
 | **The full-stack world** | |
 | `full.rs` | the world: servers, lives, links, Node's inputs, the configurations |
 | `full_threads.rs`, `full_ahead.rs` | a server of several kernel threads: which thread a group runs on, the routing of frames, the hand-offs, the wake; each thread's take made ahead |
@@ -46,7 +46,7 @@ An **executive** owns the seed's draws, the clock in ticks, the fake network, th
 
     cargo test --release -p sim
     cargo run -q --release -p sim-run -- full base 1 10        # the full-stack world, Rust clients
-    cargo run -q --release -p sim-run -- beside hands 1 100    # the runs beside the plain model
+    cargo run -q --release -p sim-run -- beside steps 1 100    # the runs beside the plain model
     cargo run -q --release -p sim-run -- kernel-events         # the event tables
     node world/run.ts --config base --seeds 1..10              # the full-stack world, the product's TypeScript
 
@@ -68,7 +68,7 @@ Unit tests sit beside the code they test: the order of the executive's steps, th
 | `full_pace.rs` | `pace`'s seeds 1 to 30 green under three settings, with frames held and cut, sockets full, the storm, forms 13 and 14, and skips; `skip` and `credit` red on their plants |
 | `full_root.rs` | `shared-root`'s seeds 1 to 40 green under both settings, each case reached; each plant red by name; `root-gone` red at its end for the tables deleted, and by no other monitor |
 | `kernel_beside/` | seeded steps given to the kernel and to a plain model of each copy: judgements, answers, rows, log ends and batches alike, through gains, losses, drops, cuts and restarts, and between a seal and its append; what a take tells, and each row as a read then shows it. `switches.rs` holds which of the kernel's rules, switched off, turn the runs red |
-| `plain_shapes.rs`, `hand_readers.rs`, `slot.rs` | the plain codec against `wire`'s golden files; it and `wire` take and refuse the same hand-ins; `sim`'s slot is SHAPES's |
+| `plain_shapes.rs`, `step_readers.rs`, `slot.rs` | the plain codec against `wire`'s golden files; it and `wire` take and refuse the same questions of a step; `sim`'s slot is SHAPES's |
 | `rules.rs` | the walls below |
 
 No test switches a rule off on a thread that other tests share: the switch is one for the whole process. `full_plants.rs` and `full_root.rs` are each one test, alone in its binary, and `kernel_beside` runs each rule switched off in a copy of its own binary.

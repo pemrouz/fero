@@ -114,8 +114,10 @@ pub mod kind {
     /// A seal held: the step on the next input seals nothing at its end
     /// (spec/SHELL.md 2.2).
     pub const HELD: u8 = 27;
+    /// A step's questions: call 10 (spec/STEPS.md).
+    pub const STEP: u8 = 28;
     /// The highest kind; every kind from 1 to it is drawn but [`RETIRED`].
-    pub const LAST: u8 = 27;
+    pub const LAST: u8 = 28;
 }
 
 /// Appends the header of a tape file: SHAPES 6.2, file kind 3, version 3.

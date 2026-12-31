@@ -110,12 +110,12 @@ Every way a fresh read is answered passes such a look, at each folder that speak
 
 | Asked | Who looks | When the look fails |
 |---|---|---|
-| A point (`raft-readindex`) at a server whose copy leads: the app's, or a handler's or a method's `get({ fresh: true })` | that server | the point is not reached; a handler's `get` asks again, till its run ends |
+| A point (`raft-readindex`) at a server whose copy leads: the app's, or the `get({ fresh: true })` of a method called on the root | that server | the point is not reached; the method's `get` asks again, till its run ends |
 | A point at a server whose copy follows | the group's leader, before its word | the same |
 | Either of these, where the leader counts voices to know it leads | each follower, before its voice | its voice is not given |
 | A client's `get({ fresh: true })`, a `SUB` at the group's leader (READS pick 4) | that leader | `END moved` or `retry` (2.6), never a row |
 
-A copy that does not lead, and a server that lost the table, answer a client's fresh read with `moved` or `retry` and need no look. `io`'s rows for the four are `common/hrows/fresh.rs`, each red with `dir-lease.8/read` off.
+A copy that does not lead, and a server that lost the table, answer a client's fresh read with `moved` or `retry` and need no look. A method called on a row needs no look of its own: its call is a record in the log before its handler runs, so the look after that record's flush stands behind all it reads ([STEPS](STEPS.md) 1). `io`'s rows for the four are `common/hrows/fresh.rs`, each red with `dir-lease.8/read` off.
 
 **Its cost** *(measured on the cloud box, provisional; `crates/io/tests/look_time.rs`)*. A round of one 100-byte row a group, from its hand-in to its mark, p50 in µs:
 
@@ -228,7 +228,7 @@ The `dir-lease` family is said again of holds, in place: `.1` (a hold made in on
 | The computer crashes: every server down for 3 to 12 ticks, every line no flush covered lost | both | half the seeds, once, at a tick in 100 to 299 |
 | Something is deleted under live servers | `root-gone` | each seed once, at a tick in 100 to 299: half the time `data/` whole, else one table's folder, drawn |
 
-`shared-root` runs with the product's clients and with the Rust driver's. The product's read as `reads`' do (READS, "The world"): fresh reads, waits, and links made and ended; and they call the methods `totals` has on `methods` (server/DESIGN.md 5), and as often `peek`, one more whose handler reads its row fresh. What each fresh read gave is also held to what any client was told `done` before it (`fresh-read`). With the servers' own points, that is every way of 2.5's table but those that need a second voter; the Rust driver's clients ask none. `root-gone` runs with the Rust driver's alone: a deleted table begins again at entry 1, and the product's clients' monitors read each log from its first entry.
+`shared-root` runs with the product's clients and with the Rust driver's. The product's read as `reads`' do (READS, "The world"): fresh reads, waits, and links made and ended; and they call the methods `totals` has on `methods` (server/DESIGN.md 5), and as often `peek`, one more on the root whose handler reads a row fresh. What each fresh read gave is also held to what any client was told `done` before it (`fresh-read`). With the servers' own points, that is every way of 2.5's table but those that need a second voter; the Rust driver's clients ask none. `root-gone` runs with the Rust driver's alone: a deleted table begins again at entry 1, and the product's clients' monitors read each log from its first entry.
 
 **The monitor `root`**, five clauses. A plant is the rule named switched off in the world's own stand-in, or in the kernel where it says so; each is to be red by the clause named, or by one that reads the same slip later (`raft`, `one-leader`, a restore the kernel refuses), on some seed of 1 to 200 of `shared-root`, `group`, except where a scripted run is named.
 

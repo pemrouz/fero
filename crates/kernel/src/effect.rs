@@ -20,7 +20,7 @@ use wire::Version;
 /// The token an answer carries back to where its ask came from. The kernel
 /// copies it from the ask to the answer. It reads two fields of it, and
 /// only of a running call's: the link and the ask number, by which a
-/// hand-in names its call (`hand.rs`).
+/// step's question names its call (`step.rs`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Reply {
     /// The link the answer goes out on.
@@ -143,20 +143,9 @@ pub struct CallUp {
     pub term: u64,
 }
 
-/// Which of a step's answers is a handed-in write's (SHAPES 10.3 kind 9):
-/// its `reply` is the call's token, and this gives the write's number in
-/// the run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct HandAnswer {
-    /// The answer's place in [`Effects::answers`].
-    pub answer: u32,
-    /// The write's number in its run (SHAPES 10.2 field 6).
-    pub number: u64,
-}
-
 /// Which of a step's answers is a call's at its handler's end: its `reply`
 /// and copy number are the taken ask's, and its code is 0 for an end with
-/// a return value, else the refusal's code as the hand-in gave it. Also an
+/// a return value, else the refusal's code as the step gave it. Also an
 /// op's done answer, with the result it made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CallEnd {
@@ -166,7 +155,7 @@ pub struct CallEnd {
     /// value or an op's result with code 0, else the refusal's reason.
     pub value: Span,
     /// Where the call's run wrote, a slot list's bytes beside its value's;
-    /// empty when the answer names no place (spec/METHODS.md pick 20).
+    /// empty when it wrote nothing (spec/METHODS.md pick 20).
     pub places: Span,
 }
 
@@ -196,9 +185,6 @@ pub enum Verdict {
     NoLeader,
     /// A call taken: its number is logged and it goes up at the next take.
     Call,
-    /// A hand-in dropped: this copy does not lead, or its call is not
-    /// running in this term.
-    Dropped,
 }
 
 /// A judgement, for the simulator's runs beside the plain model: the verdict, the
@@ -255,23 +241,24 @@ pub struct Effects {
     /// read or the open it made, so a later reader of the same bytes opens
     /// them by it (`batch-checksum.1`); none from tail rows.
     pub checked: Option<wire::batch::Checked>,
-    /// With `Asks`, a `Call` or a `HandIn` (since the leader's seal at 1
+    /// With `Asks`, a `Call` or a `Step` (since the leader's seal at 1
     /// MiB, `links.4`): an item that did not fit what is left of the open
     /// batch, which holds records and may be sealed now. The door took
     /// nothing of it or after it: its place among the step's asks, 0 for
-    /// a call, or among a hand-in's writes. The caller seals the group and
+    /// a call or a question. The caller seals the group and
     /// steps the item and those after it again (spec/SHELL.md 2.6).
     pub full: Option<u32>,
-    /// Which answers are handed-in writes', in rising place.
-    pub hands: Vec<HandAnswer>,
+    /// With a `Step`: what the kernel says to the question (SHAPES 10.2);
+    /// nothing with [`Effects::full`].
+    pub said: Vec<u8>,
     /// Which answers are calls' at their handler's end, and which are ops'
     /// done answers, in rising place: each with its value, the return
     /// value or the result the op made.
     pub ends: Vec<CallEnd>,
     /// The bytes the ends' spans point into.
     pub results: Vec<u8>,
-    /// With `Asks`: one judgement an ask, in order. With a `HandIn`: one
-    /// a change.
+    /// With `Asks`: one judgement an ask, in order. With a `Step`: one
+    /// a write of an end taken.
     #[cfg(feature = "tally")]
     pub judged: Vec<Judged>,
 }
@@ -297,7 +284,7 @@ impl Effects {
         self.system.clear();
         self.checked = None;
         self.full = None;
-        self.hands.clear();
+        self.said.clear();
         self.ends.clear();
         self.results.clear();
         #[cfg(feature = "tally")]
@@ -310,40 +297,15 @@ impl Effects {
         len32(&self.answers).expect("kernel: a step gives fewer than 2^32 answers")
     }
 
-    /// Gives an answer that waited. `hand`: its number in the run when it
-    /// answers a handed-in write, else 0.
-    pub(crate) fn give(&mut self, a: Answer, hand: u64) {
-        if hand != 0 {
-            self.hands.push(HandAnswer { answer: self.count(), number: hand });
-        }
-        self.answers.push(a);
-    }
-
-    /// Gives an answer that waited, as [`Effects::give`] does, with the
-    /// result an op made, `value`'s bytes, as an end's value: a done
-    /// answer to an op carries its result (SHAPES 7.5 `ANSWER` field 10).
-    pub(crate) fn give_made(&mut self, a: Answer, hand: u64, value: &[u8]) {
-        if hand != 0 {
-            self.hands.push(HandAnswer { answer: self.count(), number: hand });
-        }
-        self.end(a, value, None);
-    }
-
-    /// Names the answer at place `answer` a handed-in write's, numbered
-    /// `number` in its run.
-    pub(crate) fn hand(&mut self, answer: u32, number: u64) {
-        self.hands.push(HandAnswer { answer, number });
-    }
-
     /// Gives a call's answer at its handler's end, with its value's bytes
-    /// and, if it names any, the places its run wrote.
-    pub(crate) fn end(&mut self, a: Answer, value: &[u8], places: Option<&[(u16, Version)]>) {
+    /// and, if it wrote, where.
+    pub(crate) fn end(&mut self, a: Answer, value: &[u8], wrote: Option<(u16, Version)>) {
         let to = |b: &[u8]| len32(b).expect("kernel: a step's values are below 4 GiB");
         let at = to(&self.results);
         self.results.extend_from_slice(value);
         let mid = to(&self.results);
-        if let Some(places) = places {
-            put_slots(&mut self.results, places);
+        if let Some(at) = wrote {
+            put_slots(&mut self.results, &[at]);
         }
         let (value, places) = (Span { at, len: mid - at }, Span { at: mid, len: to(&self.results) - mid });
         self.ends.push(CallEnd { answer: self.count(), value, places });

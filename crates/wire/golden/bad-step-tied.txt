@@ -1,0 +1,12 @@
+= {"form":"question","refused":"BadKind"}
+00              # SHAPES 10.2 field 1 flags: none: a look
+07 00 00 00     # SHAPES 10.2 field 2 link: u32, 7
+03              # SHAPES 10.2 field 2 ask number: 3
+01              # SHAPES 10.2 field 4 count: 1 write
+80              # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 14 kind byte: type 0 update, bit 7 more flags
+02              # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 14 more flags, as SHAPES 5.2 field 3: bit 1, tied to a session; refused
+01 01 02 75 31  # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 14 the change: row key, 1 step, "u1"
+00              # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 14 the change: field path, 0 steps
+01              # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 14 the change: the value, null
+00              # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 15 guard kind 0: none
+00              # SHAPES 10.2 field 5 count: 0 reads

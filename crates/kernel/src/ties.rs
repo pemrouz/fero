@@ -21,7 +21,7 @@
 //! with bit 1 ties its row to its stream, one without unties it, and so
 //! does a whole remove; a field write keeps it, and so does a touch from
 //! the stream the row is tied to at the log end, whose record carries
-//! bit 1. A batch or a whole hand-in put back undoes its ties, last first
+//! bit 1. A batch or a step's question put back undoes its ties, last first
 //! (`whole.rs`); a loss or a drop sets each back to its applied tie, and a
 //! gain folds the tail in (`lead.rs`).
 //!

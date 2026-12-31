@@ -4,10 +4,12 @@
 //! of `#sessions`, and the wait `disk-full` names.
 
 use kernel::full::Space;
-use wire::hand::Outcome;
+use wire::code::CROSS_PARTITION;
+use wire::step::said;
 use wire::value::Value;
 
 use super::*;
+use crate::common::bench::FIRST;
 
 /// Every kind of write a row sends, data or not, each on rows of its own
 /// so none reads another's.
@@ -598,86 +600,51 @@ fn a_call_resent_while_low_is_refused_then_answered_as_a_repeat() -> Result<(), 
     same("no take record", j.count(), 0)
 }
 
-/// While low, a call taken before runs on and ends: its end is answered
-/// with its value and its hand-in's removes are taken; its sets are
-/// refused, as any data write is.
-fn a_call_s_end_and_its_removes_are_taken_while_low() -> Result<(), String> {
-    let mut j = ready();
-    let call = j.running("c");
-    j.level(Level::Low);
-    let value = enc(&Value::Int(7));
-    let changes = [(1, It::Remove("r1")), (2, It::Set("h", 1)), (3, It::Unset("o", "f"))];
-    let (now, numbers) = j.hand_ending(call, &changes, false, &Outcome::Ended(&value));
-    same("the set refused", (codes(&now), numbers), (vec![DISK_FULL], vec![2]))?;
-    same("the removes taken", j.count(), 2)?;
-    let (_, sent) = j.through();
-    let ends: Vec<Said> = sent.into_iter().filter(|a| a.value.is_some()).collect();
-    same("the end at the commit", ends, vec![ended(call, value)])
-}
-
-/// At either level, a hand-in's data changes are refused `disk-full` to
-/// the call, each by its number in the run, and its removes are taken.
-fn a_hand_in_s_sets_are_refused_and_its_removes_taken() -> Result<(), String> {
+/// At either level, a call taken before runs on and ends: its step's removes
+/// are taken, and its end answered with its value at their commit.
+fn a_call_s_end_and_its_removes_are_taken_at_either_level() -> Result<(), String> {
     for level in [Level::Short, Level::Low] {
         let mut j = ready();
         let call = j.running("c");
         j.level(level);
-        let (now, numbers) =
-            j.hand(call, &[(1, It::Set("h", 1)), (2, It::Remove("r1")), (3, It::Field("o", "q", 1))], false);
-        same(&format!("{level:?}: the refusals"), now, vec![full(call); 2])?;
-        same(&format!("{level:?}: their numbers"), numbers, vec![1, 3])?;
+        let value = Value::Int(7);
+        let now = j.end_as(call, 0, &value, &J::writes(call, &[It::Remove("r1"), It::Unset("o", "f")]));
+        same(&format!("{level:?}: at once"), now, Vec::new())?;
+        same(&format!("{level:?}: records"), j.count(), 2)?;
+        same(&format!("{level:?}: at the commit"), j.through().1, vec![ended(call, enc(&value))])?;
+    }
+    Ok(())
+}
+
+/// At either level, a step that holds one data write is refused whole at
+/// that write, even while an earlier write waits at the log end for its
+/// commit; the call runs on, and stands without it. Off, it stands.
+fn a_step_with_a_set_is_refused_whole() -> Result<(), String> {
+    for level in [Level::Short, Level::Low] {
+        let mut j = ready();
+        let call = j.running("c");
+        let (_, now) = j.ask(&It::Set("x", 1));
+        same("an earlier set taken", now, Vec::new())?;
+        j.level(level);
+        let writes = J::writes(call, &[It::Remove("r1"), It::Set("h", 1)]);
+        let told = j.ends(call, FIRST, &writes);
+        same(&format!("{level:?}: the refusal"), told, bench::refusal(1, DISK_FULL, None))?;
         same(&format!("{level:?}: records"), j.count(), 1)?;
+        same(&format!("{level:?}: without it"), j.ends(call, FIRST, &writes[..1])[0], said::STANDS)?;
     }
     Ok(())
 }
 
-/// At either level, a hand-in taken whole that holds one data change is
-/// refused whole, at once, at its first change; nothing of it is taken.
-fn a_whole_hand_in_with_a_set_is_refused_whole() -> Result<(), String> {
-    for level in [Level::Short, Level::Low] {
-        let mut j = ready();
-        let call = j.running("c");
-        let rows = j.rows();
-        j.level(level);
-        let (now, numbers) = j.hand(call, &[(1, It::Remove("r1")), (2, It::Set("h", 1))], true);
-        same(&format!("{level:?}: the refusal"), now, vec![full(call)])?;
-        same(&format!("{level:?}: answered at its first change"), numbers, vec![1])?;
-        same(&format!("{level:?}: records"), j.count(), 0)?;
-        j.through();
-        same(&format!("{level:?}: rows"), j.rows(), rows)?;
-    }
-    Ok(())
-}
-
-/// A whole hand-in's `disk-full` goes at once, as a split one's does, even
-/// while an earlier write waits at the log end for its commit: it waits on
-/// nothing (HEAL 2.11).
-fn a_whole_hand_in_s_refusal_goes_at_once_behind_a_write_waiting() -> Result<(), String> {
-    let mut j = ready();
-    let call = j.running("c");
-    let (_, now) = j.ask(&It::Set("x", 1));
-    same("an earlier set taken", now, Vec::new())?;
-    j.level(Level::Short);
-    let (split, _) = j.hand(call, &[(1, It::Set("h", 1))], false);
-    same("a split one's, at once", split, vec![full(call)])?;
-    let (whole, numbers) = j.hand(call, &[(2, It::Set("h", 2))], true);
-    same("a whole one's, at once", whole, vec![full(call)])?;
-    same("by its number", numbers, vec![2])?;
-    hold(j.waiting().iter().all(|a| a.code != DISK_FULL), &format!("a refusal waits: {:?}", j.waiting()))
-}
-
-/// A hand-in taken whole across two partitions is refused
-/// `cross-partition` while short, not `disk-full`: the page refuses it
-/// after its own `cross-partition` and `too-large` (HEAL 2.11).
-fn a_whole_hand_in_across_partitions_is_refused_cross_partition_while_short() -> Result<(), String> {
+/// A step's write past its call's partition is refused `cross-partition`
+/// while short, not `disk-full`: a batch's own refusals come first (HEAL
+/// 2.11).
+fn a_step_across_partitions_is_refused_cross_partition_while_short() -> Result<(), String> {
     let mut j = ready();
     let call = j.running("c");
     j.level(Level::Short);
-    let (now, numbers) = j.hand(call, &[(1, It::Set("h", 1)), (2, It::Elsewhere("h", 2))], true);
-    let mut answered = now;
-    answered.extend(j.waiting());
-    same("the refusal", codes(&answered), vec![CROSS_PARTITION])?;
-    same("at its first change", numbers, vec![1])?;
+    let mut writes = J::writes(call, &[It::Set("h", 1)]);
+    writes.extend(J::writes((3, 99), &[It::Set("h", 2)]));
+    same("the refusal", j.ends(call, FIRST, &writes), bench::refusal(1, CROSS_PARTITION, None))?;
     same("records", j.count(), 0)
 }
 
@@ -692,33 +659,6 @@ fn a_later_copy_refused_while_short_names_its_copy() -> Result<(), String> {
     same("the refusal", now, vec![Said { copy: 2, ..full((1, number)) }])?;
     let now = j.ask_copy(&It::Set("s", 1), number, 0);
     same("a first send's", now, vec![full((1, number))])
-}
-
-/// A hand-in taken whole of removes alone is taken at either level.
-fn a_whole_hand_in_of_removes_is_taken_at_any_level() -> Result<(), String> {
-    for level in [Level::Short, Level::Low] {
-        let mut j = ready();
-        let call = j.running("c");
-        j.level(level);
-        let (now, _) = j.hand(call, &[(1, It::Remove("r1")), (2, It::Unset("o", "f"))], true);
-        not_refused(&format!("{level:?}: at once"), &now)?;
-        same(&format!("{level:?}: records"), j.count(), 2)?;
-    }
-    Ok(())
-}
-
-/// A call's end is taken while short: the call is answered with its
-/// value, not refused.
-fn a_call_s_end_is_taken_while_short() -> Result<(), String> {
-    let mut j = ready();
-    let call = j.running("c");
-    j.level(Level::Short);
-    let value = enc(&Value::Int(7));
-    let (now, _) = j.hand_ending(call, &[(1, It::Remove("r1"))], false, &Outcome::Ended(&value));
-    same("at once", now, Vec::new())?;
-    let (_, sent) = j.through();
-    let ends: Vec<Said> = sent.into_iter().filter(|a| a.value.is_some()).collect();
-    same("the end at the commit", ends, vec![ended(call, value)])
 }
 
 /// The cap's check comes before the full disk's (HEAL 2.11): low, with the
@@ -870,20 +810,13 @@ pub const ROWS: Table = &[
         "a_call_resent_while_low_is_refused_then_answered_as_a_repeat",
         a_call_resent_while_low_is_refused_then_answered_as_a_repeat,
     ),
-    ("a_call_s_end_and_its_removes_are_taken_while_low", a_call_s_end_and_its_removes_are_taken_while_low),
-    ("a_hand_in_s_sets_are_refused_and_its_removes_taken", a_hand_in_s_sets_are_refused_and_its_removes_taken),
-    ("a_whole_hand_in_with_a_set_is_refused_whole", a_whole_hand_in_with_a_set_is_refused_whole),
+    ("a_call_s_end_and_its_removes_are_taken_at_either_level", a_call_s_end_and_its_removes_are_taken_at_either_level),
+    ("a_step_with_a_set_is_refused_whole", a_step_with_a_set_is_refused_whole),
     (
-        "a_whole_hand_in_s_refusal_goes_at_once_behind_a_write_waiting",
-        a_whole_hand_in_s_refusal_goes_at_once_behind_a_write_waiting,
-    ),
-    ("a_whole_hand_in_of_removes_is_taken_at_any_level", a_whole_hand_in_of_removes_is_taken_at_any_level),
-    (
-        "a_whole_hand_in_across_partitions_is_refused_cross_partition_while_short",
-        a_whole_hand_in_across_partitions_is_refused_cross_partition_while_short,
+        "a_step_across_partitions_is_refused_cross_partition_while_short",
+        a_step_across_partitions_is_refused_cross_partition_while_short,
     ),
     ("a_later_copy_refused_while_short_names_its_copy", a_later_copy_refused_while_short_names_its_copy),
-    ("a_call_s_end_is_taken_while_short", a_call_s_end_is_taken_while_short),
     ("a_call_at_the_cap_gets_the_cap_s_answer_while_low", a_call_at_the_cap_gets_the_cap_s_answer_while_low),
     (
         "a_data_write_at_the_cap_gets_the_cap_s_answer_at_both_levels",

@@ -46,7 +46,7 @@ export type Item =
   | { kind: typeof LEADERSHIP, group: Group, gained: boolean, term: number }
   | { kind: typeof NOTICES, group: Group, notices: Uint8Array }
   | { kind: typeof AGAIN, group: Group, rows: Uint8Array }
-  | { kind: typeof ANSWERS, link: number, ask: number, number: number, message: Uint8Array, said: Answer }
+  | { kind: typeof ANSWERS, link: number, ask: number, message: Uint8Array, said: Answer }
   | { kind: typeof OPENED, number: number, id: Uint8Array, runs: number, layout: SlotRun[], rows: number }
   | { kind: typeof ENDED, sub: number, end: End }
   | { kind: typeof FRESH, point: number, reached: boolean }
@@ -108,12 +108,11 @@ const body = (kind: number, b: Uint8Array, at: number): Item => {
     case ANSWERS: {
       const link = r.u32()
       const ask = r.varint()
-      const number = r.varint()
       const message = b.subarray(r.at)
       const m = whole(r, ANSWER, 'ANSWER', at, kind)
       const said = readAnswer(m.flags, m.body)
       if (said.ask !== ask) fail(at, kind, `ask ${ask} with an ANSWER to ask ${said.ask}`)
-      return { kind, link, ask, number, message, said }
+      return { kind, link, ask, message, said }
     }
     case OPENED: {
       const number = r.varint()

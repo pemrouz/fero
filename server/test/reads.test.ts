@@ -1,4 +1,4 @@
-// H1 (spec/METHODS.md, "The tests"; server/DESIGN.md 2.9): a handler's `get()` on a scripted line
+// H1 (spec/METHODS.md, "The tests"; server/DESIGN.md 2.9): a root call's `get()` on a scripted line
 // whose call 6 a small row store answers (rowstore.ts). Each form of it against a model of the
 // rows, seeded, on both groups' rows: a row, a field, the row's version, every row; as of the last
 // take; the value frozen, and made anew each time. A read is one call 6, one pass for the root,
@@ -6,17 +6,17 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Main } from '../main.ts'
-import type { Ctx } from '../handler/run.ts'
+import type { Ctx } from '../handler/ctx.ts'
 import type { ReadQuery } from '../line.ts'
 import { settle, take, type Script } from './stub.ts'
 import { OUT, Rows } from './rowstore.ts'
-import { P0, P1, answerWrite, brief, call, code, finish, open, withMain } from './runs.ts'
+import { P0, P1, brief, call, code, drive, finish, open, withMain } from './runs.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 import { slotOfText } from '../../client/src/codec/slot.ts'
 
 interface Lens { get(o?: unknown): Promise<unknown>, set(v: unknown): PromiseLike<unknown>, [k: string]: unknown }
 
-/** A main thread whose line answers call 6 from a row store, its method `go` the function given, called on `P0`. */
+/** A main thread whose line answers call 6 from a row store, its method `go` the function given, called on the root. */
 const withRows = (go: (ctx: Ctx, arg: unknown) => unknown, fn: (x: { line: Script, m: Main, rows: Rows, reads: () => ReadQuery[] }) => Promise<void>): Promise<void> =>
   withMain(async (line, m) => {
     const rows = new Rows()
@@ -39,7 +39,7 @@ const frozenDeep = (v: unknown): boolean =>
 test('a handler\'s get() gives the row as of the last take, frozen, by one call 6 and no ask; no row is undefined', async () => {
   const got: unknown[] = []
   await withRows(async (ctx) => {
-    got.push(await (ctx.at as Lens).get())
+    got.push(await at(ctx, P0).get())
     got.push(await at(ctx, P1, 'lines', '0', 'n').get(), await at(ctx, 'nobody').get(), await at(ctx, 'nobody', 'x').get())
     return 'read'
   }, async ({ line, m, rows, reads }) => {
@@ -49,7 +49,7 @@ test('a handler\'s get() gives the row as of the last take, frozen, by one call 
     assert.deepEqual(got, [{ n: 1, tags: ['a', { b: 2 }] }, 7, undefined, undefined])
     assert.ok(frozenDeep(got[0]), 'the value is frozen, and all in it')
     assert.deepEqual(reads().map((q) => q.form), ['key', 'key', 'key', 'key'], 'one call 6 a read')
-    assert.deepEqual(finish(line, m).map(brief), [[['ended', 'read'], []]])
+    assert.deepEqual(finish(line, m).map(brief), [['ended', 'read']])
     assert.deepEqual([line.own(), line.names().filter((n) => n === 'sub' || n === 'listen' || n === 'fresh')], [[], []], 'no trip, no subscription, no point')
     const before = reads().length
     line.takes.push(rows.take([[P0, 5]], 'lean'))
@@ -66,15 +66,15 @@ test('two reads of a row are two objects, and a read after a take gives the row 
     const l = at(ctx, P1)
     const [a, b] = [await l.get(), await l.get()]
     got.push(a === b, a)
-    await (ctx.at as Lens).set(1)
+    await at(ctx, P0).set(1)
     got.push(await l.get())
   }, async ({ line, m, rows }) => {
     rows.put(P1, { n: 1 })
     await call(line, m, 1, 'go', null)
     assert.deepEqual(got, [false, { n: 1 }])
-    finish(line, m)
     line.takes.push(rows.take([[P1, { n: 2 }]], 'lean'))
-    await answerWrite(line, m, 1, 1)
+    m.turn()
+    await drive(line, m)
     assert.deepEqual(got.slice(2), [{ n: 2 }])
   })
 })
@@ -143,10 +143,10 @@ test('a read after its run ended is answered while the resource is open, and clo
     rows.put(P0, 1)
     await call(line, m, 1, 'go', null)
     finish(line, m)
-    assert.equal(await said((ctx!.at as Lens).get()), 1)
+    assert.equal(await said(at(ctx!, P0).get()), 1)
     void handle.close()
     const before = line.calls.length
-    assert.equal(await said((ctx!.at as Lens).get()), 'closed refused')
+    assert.equal(await said(at(ctx!, P0).get()), 'closed refused')
     assert.deepEqual(line.calls.slice(before).filter((c) => c.call === 'read'), [], 'the closed resource is not read')
   })
 })

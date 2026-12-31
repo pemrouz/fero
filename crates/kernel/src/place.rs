@@ -599,6 +599,7 @@ fn low_bytes(n: u32) -> u64 {
 
 /// Writes `bytes` into `words` from byte `at`, keeping every other byte of
 /// the words it touches.
+#[inline]
 fn put(words: &mut [u64], at: u32, bytes: &[u8]) {
     let mut at = at;
     let mut rest = bytes;

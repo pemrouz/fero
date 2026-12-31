@@ -16,6 +16,7 @@ mod quiet;
 mod relay;
 mod route;
 mod space;
+mod step;
 mod subs;
 mod wake;
 
@@ -45,7 +46,6 @@ use wire::ask::{
 use wire::change::{Step, Type};
 use wire::code::{self, ABSENT_ROW, CONFLICT, DONE, GAP, MOVED, NO_LEADER, RETRY, THREW, UNKNOWN, WRONG_CLUSTER};
 use wire::frame::{self, end_message, ANSWER, ASK, CREDIT, DELTA, END, HELLO, PING, SNAP, SUB};
-use wire::hand::{put_hand_in, put_hand_in_as, put_number, Head, Outcome};
 use wire::link::Role;
 use wire::op::Op;
 use wire::raft::Kind;

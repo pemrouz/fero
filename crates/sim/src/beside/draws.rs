@@ -11,6 +11,7 @@ use crate::rng::Rng;
 use crate::words::{slot_of, Ask, AskBody, Change, ChangeKind, EndItem, Guard, Key, Val, Version};
 
 use super::plain::INHERITED;
+use super::tree::{key_out, steps_of};
 
 /// A seeded source of draws.
 #[derive(Debug)]
@@ -53,8 +54,8 @@ pub struct How {
     pub stays: u64,
     /// Calls come among the writes.
     pub calls: bool,
-    /// The calls handed up get hand-ins.
-    pub hands: bool,
+    /// The calls handed up run as steps.
+    pub steps: bool,
     /// How many writers send, each on a stream of its own. A group's stream
     /// table starts with room for 8.
     pub writers: u32,
@@ -90,6 +91,21 @@ impl Writers {
             versions: BTreeMap::new(),
             last: None,
             link: 0,
+        }
+    }
+
+    /// The writers know the version of each of `changes`' keys from this log
+    /// end on.
+    pub fn knows(&mut self, end: &[EndItem], changes: &[Change]) {
+        for key in changes.iter().map(|c| &c.key) {
+            let bytes = key_out(&steps_of(key));
+            let row = |i: &EndItem| match i {
+                EndItem::Row { key, version, .. } if *key == bytes => Some(*version),
+                _ => None,
+            };
+            if let Some(v) = end.iter().rev().find_map(row) {
+                self.versions.insert(key.clone(), v);
+            }
         }
     }
 

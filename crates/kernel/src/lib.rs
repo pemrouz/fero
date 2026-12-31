@@ -69,7 +69,6 @@ mod fresh;
 pub mod full;
 pub mod group;
 mod grow;
-mod hand;
 mod handoff;
 pub mod heal;
 pub mod home;
@@ -104,6 +103,7 @@ mod shape;
 mod side;
 pub mod snap;
 mod space;
+mod step;
 pub mod stop;
 mod streams;
 mod tail;
@@ -126,7 +126,7 @@ pub use consensus::Done;
 pub use consensus::{grant::grant_line, Back, Config, CopyView, Dials, Restore, Row, RowBody};
 #[cfg(feature = "tally")]
 pub use effect::Judged;
-pub use effect::{Again, Answer, CallEnd, CallUp, Effects, HandAnswer, Notice, Reply, Span, Verdict};
+pub use effect::{Again, Answer, CallEnd, CallUp, Effects, Notice, Reply, Span, Verdict};
 /// The live link's server half, which Node owns (server/DESIGN.md 2.11):
 /// its dials, causes and views, for Node's callers.
 pub use flow;

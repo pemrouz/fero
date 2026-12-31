@@ -28,6 +28,8 @@ import { type Tally, durationMs, named } from './write.ts'
 
 /** What a call's `bad-path` from its server names (`call-path.1`; spec/METHODS.md pick 1). */
 export const MISPLACED = { detail: 'a method called where its server does not declare it', hint: 'Call it where it is declared: a function on the root, { at: \'row\', run } on a row.' }
+/** What `threw` says of a method called on a row: it acts alone there, so none of its writes landed (`method-steps.3`). */
+export const LEFT_NONE = { hint: 'The method threw; read its reason. It acts alone on its row, so nothing it wrote was kept.' }
 
 /** A call's deadline with no `timeout`, from when it was made (`error-shape.3`). No later copy moves it. */
 export const CALL_MS = 10_000

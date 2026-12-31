@@ -404,6 +404,11 @@ impl At<'_, '_> {
                 let read = LineCall::Read { resource: *resource, form: *form, operands, buf: &mut filled };
                 (NodeIn::Line(read), len64(operands))
             }
+            Ask::Step { resource, group, asks, room } => {
+                filled.resize(ix64(*room), 0);
+                let step = LineCall::Step { resource: *resource, group: *group, asks, buf: &mut filled };
+                (NodeIn::Line(step), len64(asks))
+            }
             Ask::Listen { resource, on, fields } => {
                 (NodeIn::Line(LineCall::Listen { resource: *resource, on: *on, fields }), len64(fields))
             }

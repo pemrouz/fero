@@ -12,7 +12,7 @@
 //! - a new group's views show nothing, and with the `tally` feature its
 //!   counts are all zero.
 
-use kernel::{Answer, CallEnd, Chunks, Effects, EndItem, GroupOpts, HandAnswer, Input, Reply, Span, TableItem};
+use kernel::{Answer, CallEnd, Chunks, Effects, EndItem, GroupOpts, Input, Reply, Span, TableItem};
 
 mod common;
 use common::{group, panic_text};
@@ -30,7 +30,7 @@ fn filled() -> Effects {
     fx.calls.push(kernel::CallUp { reply, term: 1 });
     fx.listened = true;
     fx.made = 3;
-    fx.hands.push(HandAnswer { answer: 0, number: 1 });
+    fx.said.push(0);
     fx.ends.push(CallEnd { answer: 0, value: Span { at: 0, len: 2 }, places: Span::default() });
     fx.results.extend_from_slice(&[6, 7]);
     fx
@@ -39,7 +39,7 @@ fn filled() -> Effects {
 fn is_empty(fx: &Effects) -> bool {
     let empty = fx.answers.is_empty() && fx.batch.is_empty() && fx.notices.is_empty() && fx.arena.is_empty();
     let empty = empty && fx.calls.is_empty() && !fx.listened && fx.made == 0;
-    empty && fx.hands.is_empty() && fx.ends.is_empty() && fx.results.is_empty()
+    empty && fx.said.is_empty() && fx.ends.is_empty() && fx.results.is_empty()
 }
 
 #[test]
@@ -47,7 +47,7 @@ fn clear_empties_and_keeps_room() {
     let mut fx = filled();
     let room = |fx: &Effects| {
         let first = (fx.answers.capacity(), fx.batch.capacity(), fx.arena.capacity(), fx.calls.capacity());
-        (first, fx.hands.capacity(), fx.ends.capacity(), fx.results.capacity())
+        (first, fx.said.capacity(), fx.ends.capacity(), fx.results.capacity())
     };
     let before = room(&fx);
     fx.clear();
@@ -60,9 +60,9 @@ fn a_step_clears_the_effects_first() {
     let mut g = group(&opts(1));
     let mut c = Chunks::new();
     let mut fx = filled();
-    // A hand-in of one byte does not read, which stops the step by name
-    // (`tests/hand.rs`), after the clear.
-    assert!(panic_text(|| g.step(&mut c, Input::HandIn(&[1]), &mut fx)).is_some());
+    // An entry placed with no batch sealed stops the step by name, after
+    // the clear.
+    assert!(panic_text(|| g.step(&mut c, Input::Appended { index: 1, term: 1 }, &mut fx)).is_some());
     assert!(is_empty(&fx), "the step cleared what the last one gave");
     // A take that gives nothing clears them too.
     let mut fx = filled();

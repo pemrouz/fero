@@ -1,6 +1,7 @@
 //! The kinds of write of `tests/mix.rs`, with what that test leaves out: calls
-//! and what their handlers hand in, whole and in pieces, refused, late and
-//! ended twice; sessions that lapse, with their rows; a deriver's marked
+//! and the questions of their steps, looks and ends, refused and late (a
+//! step between others' writes is `crates/sim/tests/steps_alone.rs`);
+//! sessions that lapse, with their rows; a deriver's marked
 //! writes; numbers as key steps; a lead that moves to a copy whose log is
 //! shorter, so entries are cut and written again; values large enough to
 //! fill a batch; and snapshots, cut while entries apply, whose loaded copy
@@ -23,7 +24,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use common::ask::{
     add, ask, batch, obj, op, other_part, remove, room, set, text, touch, v, Ask, What, DERIVER, G, O, P, S,
 };
-use common::bench::{hand_in, head, Bench, Said, OPTS};
+use common::bench::{question, refusal, Bench, Said, FIRST, OPTS};
 use common::draw::Seeded;
 use kernel::judge::{CONFLICT, CROSS_PARTITION, FENCED, GAP, LEFT_OUT, ROOM_TOO_LARGE, TOO_LARGE};
 use kernel::snap::{Cut, Load, Piece, Size};
@@ -33,22 +34,22 @@ use wire::answer::LAPSED;
 use wire::code::{MOVED, NO_LEADER, RETRY, UNKNOWN};
 use wire::edit::{leaf_at, Leaf, Step};
 use wire::file::Header;
-use wire::hand::Outcome;
+use wire::num::len64;
 use wire::snapshot::{put_snapshot, Row as Cutted, Snapshot};
-use wire::value::Value;
+use wire::step::{put_look, said as told};
+use wire::value::{Value, UNDEFINED};
+use wire::version::put_position;
 use wire::{Keys, Reader};
 
 /// The most bytes of a sealed batch.
 const CAP: usize = 1 << 20;
 
-/// An answer that waits: the entry it rests on, what it says, its number
-/// in the run of a handed-in write or 0, and whether a drop tells it
-/// `unknown`: a handed-in write's, or one to a copy of a call.
+/// An answer that waits: the entry it rests on, what it says, and whether a
+/// drop tells it `unknown`, as it does one to a copy of a call.
 #[derive(Clone, Debug)]
 struct Due {
     on: u64,
     said: Said,
-    hand: u64,
     call: bool,
 }
 
@@ -59,9 +60,9 @@ struct Call {
     copy: u64,
     stream: u64,
     part: String,
-    /// The entry that holds the newest record of its run.
+    /// The entry that holds the newest record of its run, or the newest its
+    /// step's end was judged on.
     on: u64,
-    last: u64,
     up: bool,
     end: Option<(u8, Vec<u8>)>,
 }
@@ -110,7 +111,7 @@ const ROWS: [&str; 6] =
     ["a", "b", "#5", "5", "#300", "a long name of a row, so that the row and its key never sit in a place's words, x"];
 
 /// A key's step by its name, as the model names it.
-fn step(name: &str) -> S {
+fn key_step(name: &str) -> S {
     name.strip_prefix('#').map_or_else(|| name.into(), |n| n.parse::<u64>().unwrap().into())
 }
 
@@ -198,8 +199,9 @@ impl Run {
         Value::Object(f)
     }
 
-    /// One write on a row of `part`; with `hand`, one a hand-in may hold.
-    fn write(&mut self, part: &str, hand: bool) -> Ask {
+    /// One write on a row of `part`, a step's when `step`, which is never
+    /// tied.
+    fn write(&mut self, part: &str, step: bool) -> Ask {
         let i = self.index(self.names.len());
         let row = &*self.names[i].clone();
         let mut path: Vec<&str> = Vec::new();
@@ -232,7 +234,7 @@ impl Run {
                 let n = small(self);
                 op(row, &path, O::Bounded(Some(Value::Int(-1)), Some(Value::Int(3))), n)
             }
-            9 if !hand && !self.bare => touch(row, if self.s.one_in(2) { 0 } else { 5 + self.s.below(40) }),
+            9 if !self.bare => touch(row, if self.s.one_in(2) { 0 } else { 5 + self.s.below(40) }),
             _ => {
                 let mut f: Vec<(String, Value)> = Vec::new();
                 for n in ["b", "a", "z", "0"] {
@@ -246,10 +248,10 @@ impl Run {
                 op(row, if self.s.one_in(20) { &["a"] } else { &[] }, O::Merge, Value::Object(f))
             }
         };
-        a.key[1] = step(row);
+        a.key[1] = key_step(row);
         for s in &mut a.path {
             if let S::Text(t) = s {
-                *s = step(&t.clone());
+                *s = key_step(&t.clone());
             }
         }
         let touches = matches!(a.what, What::Op(O::Touch, _));
@@ -257,11 +259,11 @@ impl Run {
             if self.s.one_in(5) {
                 a = a.ttl(5 + self.s.below(40));
             }
-            if !hand && self.s.one_in(4) {
+            if !step && self.s.one_in(4) {
                 a = a.tied();
             }
         }
-        a.key[0] = step(part);
+        a.key[0] = key_step(part);
         let k = (part.to_string(), row.to_string());
         let now = self.m.rows.get(&k).cloned().unwrap_or_default();
         let g = match self.s.below(20) {
@@ -315,13 +317,13 @@ impl Run {
                     Some(Value::Object(f))
                 };
                 let mut a = room(rows);
-                a.key[0] = step(part);
+                a.key[0] = key_step(part);
                 a
             }
             1 | 2 => {
                 let mut a = ask("", &[], What::Call);
                 let i = self.index(self.names.len());
-                a.key = vec![step(part), step(&self.names[i])];
+                a.key = vec![key_step(part), key_step(&self.names[i])];
                 a
             }
             3..=5 => {
@@ -421,7 +423,7 @@ impl Run {
     }
 
     /// The model judges `a`: its answer at once, or put among those due.
-    fn model(&mut self, a: &Ask, now: &mut Vec<(Said, u64)>) {
+    fn model(&mut self, a: &Ask, now: &mut Vec<Said>) {
         let token = a.token.unwrap();
         let part = mixes::name(&a.key[0]);
         let (at, n) = (slot(&part), a.number.unwrap());
@@ -432,7 +434,7 @@ impl Run {
         let late = matches!(a.what, What::Op(O::Touch, _));
         if (self.sealed.is_some() || late) && self.told(token) == Some(RETRY) && self.large(a) {
             self.saw("no room");
-            return now.push((Said { code: RETRY, ..plain }, 0));
+            return now.push(Said { code: RETRY, ..plain });
         }
         let s = self.m.streams.entry((at, a.stream)).or_default();
         if n <= s.mark {
@@ -444,7 +446,7 @@ impl Run {
                 }
                 None => (self.rests(), Said { skipped: true, ..plain }),
             };
-            return self.answer(Due { on, said, hand: 0, call }, now);
+            return self.answer(Due { on, said, call }, now);
         }
         if a.stream != DERIVER && (self.m.ended.contains(&a.stream) || self.fed.contains(&a.stream)) {
             self.saw("lapsed");
@@ -453,15 +455,18 @@ impl Run {
                 self.m.ended.insert(a.stream);
             }
             let said = Said { code: LAPSED, ..plain };
-            return self.answer(Due { on: self.rests(), said, hand: 0, call }, now);
+            return self.answer(Due { on: self.rests(), said, call }, now);
         }
         if a.before > self.m.streams[&(at, a.stream)].mark {
             self.saw("gap");
-            return now.push((Said { code: GAP, ..plain }, 0));
+            return now.push(Said { code: GAP, ..plain });
         }
+        // Behind a live call of its writer a call is taken, a write is not.
         if self.live(a.stream, &part) {
-            self.saw("behind");
-            return now.push((Said { code: RETRY, ..plain }, 0));
+            self.saw(if call { "call behind" } else { "behind" });
+            if !call {
+                return now.push(Said { code: RETRY, ..plain });
+            }
         }
         let before = self.m.made;
         let got: Kept = if call {
@@ -473,7 +478,7 @@ impl Run {
             s.kept.insert(n, (0, None, None, None));
             let on = self.open();
             let up = false;
-            self.calls.push(Call { token, copy: a.copy, stream: a.stream, part, on, last: 0, up, end: None });
+            self.calls.push(Call { token, copy: a.copy, stream: a.stream, part, on, up, end: None });
             (0, None, None, None)
         } else {
             let code = self.told(token).unwrap_or_else(|| panic!("{}: no answer to {a:?}", self.ctx));
@@ -505,30 +510,28 @@ impl Run {
         *self.seen.entry(format!("code {}", got.0)).or_default() += 1;
         let said = Said { code: got.0, version: got.1, current: got.2, value: got.3, ..plain };
         let on = if [RETRY, LEFT_OUT].contains(&got.0) { 0 } else { self.rests() };
-        self.answer(Due { on, said, hand: 0, call }, now);
+        self.answer(Due { on, said, call }, now);
     }
 
     /// An answer goes at once, or waits for the entry it rests on.
-    fn answer(&mut self, d: Due, now: &mut Vec<(Said, u64)>) {
+    fn answer(&mut self, d: Due, now: &mut Vec<Said>) {
         if d.on <= self.committed {
-            now.push((d.said, d.hand));
+            now.push(d.said);
         } else {
             self.due.push(d);
         }
     }
 
     /// The answers of the last step are `now`, and those due wait.
-    fn answers(&self, now: Vec<(Said, u64)>, what: &str) {
-        assert_eq!(gave(&self.on[self.lead]), now, "{}: {what}: at once", self.ctx);
+    fn answers(&self, now: Vec<Said>, what: &str) {
+        assert_eq!(self.on[self.lead].now(), now, "{}: {what}: at once", self.ctx);
         self.waits(what);
     }
 
     /// What waits on the kernel's tail is what is due, in order.
     fn waits(&self, what: &str) {
-        let mut waiting = Vec::new();
-        self.on[self.lead].g.waiting_hands(&mut |a, hand| waiting.push((Said::read(&a, None), hand)));
-        let due: Vec<_> = self.due.iter().map(|d| (Said { value: None, ..d.said.clone() }, d.hand)).collect();
-        assert_eq!(waiting, due, "{}: {what}: waiting", self.ctx);
+        let due: Vec<_> = self.due.iter().map(|d| Said { value: None, ..d.said.clone() }).collect();
+        assert_eq!(self.on[self.lead].waiting(), due, "{}: {what}: waiting", self.ctx);
     }
 
     /// A step of one ask or more, a call alone.
@@ -557,176 +560,133 @@ impl Run {
         self.check(&what);
     }
 
-    /// A turn of a call's handler, or of one that runs no more.
-    fn hand(&mut self) {
+    /// One question, a try of its own, of a call's step or of one that runs
+    /// no more: a look, which leaves nothing, or its end.
+    fn question(&mut self) {
         if self.big && self.sealed.is_some() {
             return;
         }
         let run = if self.calls.is_empty() || self.s.one_in(8) { None } else { Some(self.index(self.calls.len())) };
-        let (token, last, part) = match run {
-            Some(i) => (self.calls[i].token, self.calls[i].last, self.calls[i].part.clone()),
+        let (token, part) = match run {
+            Some(i) => (self.calls[i].token, self.calls[i].part.clone()),
             None if self.late.is_empty() => return,
             None => {
                 let i = self.index(self.late.len());
-                (self.late[i], 0, P.to_string())
+                (self.late[i], P.to_string())
             }
         };
-        let whole = self.s.one_in(2);
-        let mut number = last;
+        let end = match self.s.below(5) {
+            0 => Some((0, self.small())),
+            1 => Some((*self.s.pick(&[CONFLICT, wire::code::THREW]), self.small())),
+            _ => None,
+        };
         let mut ws: Vec<Ask> = Vec::new();
-        for _ in 0..self.s.below(5) {
-            let part = if self.s.one_in(if whole { 20 } else { 4 }) { other_part().into() } else { part.clone() };
-            let w = self.write(&part, true);
-            let merge = matches!(w.what, What::Op(O::Merge, _));
-            if whole && merge && !self.s.one_in(9) {
-                continue;
-            }
-            number += 1 + self.s.below(2);
-            ws.push(Ask { number: Some(number), stream: 0, ..w });
+        // A refusal logs nothing, so its question holds no write.
+        while end.as_ref().is_none_or(|e| e.0 == 0) && ws.len() < 5 && !self.s.one_in(3) {
+            let part = if self.s.one_in(30) { other_part().into() } else { part.clone() };
+            ws.push(self.write(&part, true));
         }
-        let value = common::ask::enc(&self.small());
-        let mut code = 0;
-        let ends = self.s.below(5);
-        let outcome = match ends {
-            0 => Outcome::Ended(&value),
-            1 => {
-                code = if ws.is_empty() { *self.s.pick(&[CONFLICT, wire::code::THREW]) } else { wire::code::THREW };
-                Outcome::Refused { code, reason: &value }
+        let mut bytes = question(token, FIRST, end.as_ref().map(|(code, value)| (*code, value)), &ws, &[]);
+        let mut looks = Vec::new();
+        if end.is_none() {
+            looks.extend((0..self.s.below(3)).map(|_| {
+                let i = self.index(self.names.len());
+                self.names[i].clone()
+            }));
+            assert_eq!(bytes.pop(), Some(0), "no look yet");
+            wire::num::put_varint(&mut bytes, len64(&looks));
+            for row in &looks {
+                put_look(&mut bytes, false, &rows(&part, row));
             }
-            _ => Outcome::Goes,
-        };
-        let mut left = &ws[..];
-        loop {
-            self.on[self.lead].step(Input::HandIn(&hand_in(&head(token), outcome, whole, left)));
-            let full = self.on[self.lead].fx.full;
-            let k = full.map_or(left.len(), |k| usize::try_from(k).unwrap());
-            let ctx = if self.big {
-                format!("a hand-in, whole {whole}")
-            } else {
-                format!("a hand-in of {token:?}, whole {whole}, {left:?}")
-            };
-            let mut now = Vec::new();
-            let Some(i) = run else {
-                self.saw("late");
-                now.extend(left.iter().map(|w| (said(token, 0, UNKNOWN), w.number.unwrap())));
-                self.answers(now, &ctx);
-                return;
-            };
-            self.saw(if whole { "whole" } else { "pieces" });
-            let judged = left[..k].to_vec();
-            if whole && !judged.is_empty() {
-                self.whole(i, token, &judged, &mut now);
-            } else {
-                for w in &judged {
-                    let at = w.number.unwrap();
-                    let before = self.m.made;
-                    let got = if self.big && self.refused_large(at) {
-                        self.saw("too large hand");
-                        Err((TOO_LARGE, None))
-                    } else {
-                        let was = self.m.clone();
-                        let got = self.m.one(w, self.w, false, &[]);
-                        if got.is_err() {
-                            self.m = was;
-                        }
-                        got
-                    };
-                    self.hand_answer(token, at, got, &mut now);
-                    if self.m.made != before {
-                        self.calls[i].on = self.open();
-                    }
-                }
-            }
-            if let Some(w) = judged.last() {
-                self.calls[i].last = w.number.unwrap();
-            }
-            if full.is_some() {
-                self.saw("full hand");
-                assert!(self.big);
-                self.answers(now, &ctx);
-                left = &left[k..];
-                self.seal();
-                if self.sealed.is_some() {
-                    self.place();
-                }
-                continue;
-            }
-            if ends < 2 {
-                self.saw("end");
-                if self.calls[i].on <= self.committed {
-                    let c = self.calls.remove(i);
-                    self.late.push(c.token);
-                    now.push((Said { value: Some(value), ..said(c.token, c.copy, code) }, 0));
-                } else {
-                    self.calls[i].end = Some((code, value));
-                }
-            }
-            self.answers(now, &ctx);
+        }
+        let ctx = if self.big { "a question".into() } else { format!("a question of {token:?}, {end:?}, {ws:?}") };
+        let mut words = self.on[self.lead].question(&bytes);
+        if words.is_none() {
+            assert!(self.big, "{}: {ctx} fits", self.ctx);
+            self.saw("full step");
             self.check(&ctx);
-            return;
+            self.seal();
+            if self.sealed.is_some() {
+                self.place();
+            }
+            words = self.on[self.lead].question(&bytes);
         }
-    }
-
-    /// Whether the kernel refused change `number` of the last hand-in
-    /// `too-large`.
-    fn refused_large(&self, number: u64) -> bool {
-        let b = &self.on[self.lead];
-        let mut all = gave(b);
-        b.g.waiting_hands(&mut |a, hand| all.push((Said::read(&a, None), hand)));
-        all.iter().rfind(|a| a.1 == number).is_some_and(|a| a.0.code == TOO_LARGE)
-    }
-
-    fn hand_answer(
-        &mut self,
-        token: (u32, u64),
-        hand: u64,
-        got: Result<Kept, (u8, Option<u64>)>,
-        now: &mut Vec<(Said, u64)>,
-    ) {
-        let (said, at_once) = match got {
-            Ok(k) => (Said { version: k.1, value: k.3, ..said(token, 0, 0) }, false),
-            Err((code, current)) => (Said { current, ..said(token, 0, code) }, [RETRY, LEFT_OUT].contains(&code)),
+        let words = words.expect("it fits an empty batch, or is refused");
+        let Some(i) = run.filter(|&i| self.calls[i].end.is_none()) else {
+            self.saw("late");
+            assert_eq!(words, [told::LATE], "{}: {ctx}", self.ctx);
+            return self.answers(Vec::new(), &ctx);
         };
-        *self.seen.entry(format!("hand {}", said.code)).or_default() += 1;
-        let on = if at_once { 0 } else { self.rests() };
-        self.answer(Due { on, said, hand, call: true }, now);
-    }
-
-    /// A hand-in taken whole: each change is answered, or the refused one.
-    fn whole(&mut self, i: usize, token: (u32, u64), ws: &[Ask], now: &mut Vec<(Said, u64)>) {
-        let first = ws[0].number.unwrap();
-        if ws.iter().any(|w| mixes::name(&w.key[0]) != mixes::name(&ws[0].key[0])) {
-            return self.hand_answer(token, first, Err((CROSS_PARTITION, None)), now);
-        }
-        if self.big && self.refused_large(first) {
-            self.saw("too large whole");
-            return self.hand_answer(token, first, Err((TOO_LARGE, None)), now);
+        if self.big && words[0] == told::REFUSED && words[2] == TOO_LARGE {
+            self.saw("too large step");
+            self.answers(Vec::new(), &ctx);
+            return self.check(&ctx);
         }
         let was = self.m.clone();
-        let mut got = Vec::new();
-        for w in ws {
-            match self.m.one(w, self.w, true, &[]) {
-                Ok(k) => got.push((w.number.unwrap(), k)),
+        let want = self.stepped(&part, &ws, &looks);
+        assert!(words == want, "{}: {ctx}: said {words:02x?}, not {want:02x?}", self.ctx);
+        self.saw(if want[0] == told::STANDS { "step" } else { "refused step" });
+        let mut now = Vec::new();
+        match end.filter(|_| want[0] == told::STANDS) {
+            None => self.m = was,
+            Some((code, value)) => {
+                self.saw("end");
+                let value = common::ask::enc(&value);
+                let on = if self.m.made == was.made { self.rests().max(self.calls[i].on) } else { self.open() };
+                if on <= self.committed {
+                    let c = self.calls.remove(i);
+                    self.late.push(c.token);
+                    now.push(Said { value: Some(value), ..said(c.token, c.copy, code) });
+                } else {
+                    (self.calls[i].on, self.calls[i].end) = (on, Some((code, value)));
+                }
+            }
+        }
+        self.answers(now, &ctx);
+        self.check(&ctx);
+    }
+
+    /// What a question on `part` is told by the model, which takes its
+    /// writes when they stand: its writes' results and the rows it looks at.
+    fn stepped(&mut self, part: &str, ws: &[Ask], looks: &[String]) -> Vec<u8> {
+        let refused = |at: usize, code, current: Option<u64>| refusal(u8::try_from(at).unwrap(), code, current.map(v));
+        if let Some(at) = ws.iter().position(|w| mixes::name(&w.key[0]) != part) {
+            return refused(at, CROSS_PARTITION, None);
+        }
+        let before = self.m.seq.get(&slot(part)).copied().unwrap_or(0);
+        let was = self.m.clone();
+        let mut out = vec![told::STANDS];
+        for (at, w) in ws.iter().enumerate() {
+            match self.m.one(w, self.w, false, &[]) {
+                Ok(k) => out.extend(k.3.unwrap_or_else(|| vec![UNDEFINED])),
                 Err((code, _)) => {
+                    // The version or the fence as it stands put back.
                     self.m = was;
-                    let part = mixes::name(&w.key[0]);
+                    let row = (part.to_string(), mixes::name(&w.key[1]));
                     let current = match (code, &w.guard) {
-                        (CONFLICT, _) => {
-                            Some(self.m.rows.get(&(part, mixes::name(&w.key[1]))).map_or(0, |r| r.version))
-                        }
+                        (CONFLICT, _) => Some(self.m.rows.get(&row).map_or(0, |r| r.version)),
                         (FENCED, G::Lock(l, _)) => {
-                            Some(self.m.fences.get(&(slot(&part), l.clone())).copied().unwrap_or(0))
+                            Some(self.m.fences.get(&(slot(part), l.clone())).copied().unwrap_or(0))
                         }
                         _ => None,
                     };
-                    return self.hand_answer(token, w.number.unwrap(), Err((code, current)), now);
+                    return refused(at, code, current);
                 }
             }
         }
-        for (n, k) in got {
-            self.hand_answer(token, n, Ok(k), now);
+        for row in looks {
+            match self.m.rows.get(&(part.to_string(), row.clone())).filter(|r| r.here) {
+                None => out.push(told::GONE),
+                Some(r) => {
+                    out.push(if r.version > before { told::WROTE } else { told::ROW });
+                    if r.version <= before {
+                        put_position(&mut out, v(r.version));
+                    }
+                    out.extend(&r.value);
+                }
+            }
         }
-        self.calls[i].on = self.open();
+        out
     }
 
     /// The leader's log end is the model's.
@@ -852,19 +812,19 @@ impl Run {
         let code = if target.is_some() { MOVED } else { NO_LEADER };
         let (gone, stay): (Vec<Due>, Vec<Due>) = core::mem::take(&mut self.due).into_iter().partition(|d| d.on >= from);
         self.due = stay;
-        let mut now: Vec<(Said, u64)> = gone
+        let mut now: Vec<Said> = gone
             .into_iter()
             .map(|d| {
                 let t = (d.said.link, d.said.ask);
                 let (code, server) = if d.call { (UNKNOWN, None) } else { (code, target) };
-                (Said { server, ..said(t, d.said.copy, code) }, d.hand)
+                Said { server, ..said(t, d.said.copy, code) }
             })
             .collect();
         let (gone, stay): (Vec<Call>, Vec<Call>) =
             core::mem::take(&mut self.calls).into_iter().partition(|c| c.on >= from);
         self.calls = stay;
         for c in gone {
-            now.push((said(c.token, c.copy, UNKNOWN), 0));
+            now.push(said(c.token, c.copy, UNKNOWN));
             self.late.push(c.token);
         }
         self.answers(now, "a drop");
@@ -881,13 +841,13 @@ impl Run {
         self.on[self.lead].commit(c);
         let (gone, stay): (Vec<Due>, Vec<Due>) = core::mem::take(&mut self.due).into_iter().partition(|d| d.on <= c);
         self.due = stay;
-        let mut now: Vec<(Said, u64)> = gone.into_iter().map(|d| (d.said, d.hand)).collect();
+        let mut now: Vec<Said> = gone.into_iter().map(|d| d.said).collect();
         let (gone, stay): (Vec<Call>, Vec<Call>) =
             core::mem::take(&mut self.calls).into_iter().partition(|r| r.on <= c && r.end.is_some());
         self.calls = stay;
         for r in gone {
             let (code, value) = r.end.unwrap();
-            now.push((Said { value: Some(value), ..said(r.token, r.copy, code) }, 0));
+            now.push(Said { value: Some(value), ..said(r.token, r.copy, code) });
             self.late.push(r.token);
         }
         self.answers(now, "a commit");
@@ -967,12 +927,12 @@ impl Run {
     fn switch(&mut self) {
         self.saw("switch");
         self.on[self.lead].lose();
-        let mut now: Vec<(Said, u64)> = core::mem::take(&mut self.due)
+        let mut now: Vec<Said> = core::mem::take(&mut self.due)
             .iter()
-            .map(|d| (said((d.said.link, d.said.ask), d.said.copy, UNKNOWN), d.hand))
+            .map(|d| said((d.said.link, d.said.ask), d.said.copy, UNKNOWN))
             .collect();
         for c in core::mem::take(&mut self.calls) {
-            now.push((said(c.token, c.copy, UNKNOWN), 0));
+            now.push(said(c.token, c.copy, UNKNOWN));
             self.late.push(c.token);
         }
         self.sealed = None;
@@ -1064,7 +1024,7 @@ impl Run {
     fn step(&mut self) {
         match self.s.below(40) {
             0..=13 => self.ask(),
-            14..=18 => self.hand(),
+            14..=18 => self.question(),
             19..=21 => self.seal(),
             22..=24 => {
                 if self.sealed.is_some() {
@@ -1125,13 +1085,6 @@ impl Run {
     }
 }
 
-/// The answers of the last step of `b`, each with its number in the run of a
-/// handed-in write, or 0.
-fn gave(b: &Bench) -> Vec<(Said, u64)> {
-    let hand = |i: u32| b.fx.hands.iter().find(|h| h.answer == i).map_or(0, |h| h.number);
-    (0..).zip(b.now()).map(|(i, s)| (s, hand(i))).collect()
-}
-
 fn run(seed: u64) -> BTreeMap<String, u32> {
     let mut s = Seeded(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
     let (bare, big) = (s.one_in(3), seed.is_multiple_of(12));
@@ -1186,8 +1139,8 @@ fn calls_and_lapses_and_snapshots_among_every_write_read_as_a_plain_model() {
         return;
     }
     let least = [
-        ("whole", 100),
-        ("pieces", 100),
+        ("step", 150),
+        ("refused step", 100),
         ("late", 50),
         ("end", 50),
         ("switch", 30),
@@ -1197,7 +1150,6 @@ fn calls_and_lapses_and_snapshots_among_every_write_read_as_a_plain_model() {
         ("untied", 1),
         ("no room", 1),
         ("full", 1),
-        ("full hand", 1),
         ("too large", 1),
     ];
     for (what, n) in least {

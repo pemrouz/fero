@@ -80,6 +80,24 @@ const currentOf = (e: FeroError): Parts | null => {
   return c === undefined ? null : readVersionText(c)
 }
 
+/** What `fn` makes of `now`, to write at `key`, `undefined` for no write; or what the `set(fn)` ends with. */
+export const valueFrom = (resource: string, key: readonly string[], fn: (now: unknown) => unknown, now: unknown, print: SetFnHost['print']): { value: unknown } | { error: unknown } => {
+  let value: unknown
+  try {
+    value = fn(now)
+  } catch (error) {
+    return { error }
+  }
+  if (isFn(value)) return { error: refused('bad-arg', resource, { key, detail: 'set(fn) whose fn gave a function', hint: 'Give back the new value from fn, or undefined to write nothing.' }) }
+  if (!(value instanceof Promise)) return { value }
+  // An async fn gives a promise, which is no value: refused as the codec would refuse it,
+  // with a hint that names it. No one reads the promise, so a rejection of it is printed,
+  // never left unhandled to stop the process (`fault.1`; off, it is left so).
+  const left = value
+  rule('fault.1', () => { left.then(undefined, (e: unknown) => { print(ASYNC, e) }) })
+  return { error: refused('unencodable', resource, { key, detail: 'set(fn) whose fn gave a promise', hint: 'Give back the new value itself, not a promise: fn cannot be async.' }) }
+}
+
 /**
  * Runs one `set(fn)` of `key` to its end on `handle`: its tries, each a read, a call of `fn` and
  * a write. `field`: the key names a field of its row.
@@ -115,29 +133,12 @@ export const runSetFn = (resource: string, key: readonly string[], field: boolea
     if (handle.settled) return
     const row = got as { value: unknown, version: string } | undefined
     const now = row?.value
-    let value: unknown
-    try {
-      value = fn(now)
-    } catch (e) {
-      end(false, e)
+    const made = valueFrom(resource, key, fn, now, host.print)
+    if ('error' in made || made.value === undefined) {
+      end(!('error' in made), 'error' in made ? made.error : undefined)
       return
     }
-    if (value === undefined) {
-      end(true, undefined)
-      return
-    }
-    if (isFn(value)) {
-      end(false, refused('bad-arg', resource, { key, detail: 'set(fn) whose fn gave a function', hint: 'Give back the new value from fn, or undefined to write nothing.' }))
-      return
-    }
-    // An async fn gives a promise, which is no value: refused as the codec would refuse it,
-    // with a hint that names it. No one reads the promise, so a rejection of it is printed,
-    // never left unhandled to stop the process (`fault.1`; off, it is left so).
-    if (value instanceof Promise) {
-      rule('fault.1', () => { value.then(undefined, (e: unknown) => { host.print(ASYNC, e) }) })
-      end(false, refused('unencodable', resource, { key, detail: 'set(fn) whose fn gave a promise', hint: 'Give back the new value itself, not a promise: fn cannot be async.' }))
-      return
-    }
+    const { value } = made
     // The value read goes back as the guard's operand: frozen, so fn cannot have changed it.
     const cond = byField ? (now === undefined ? { absent: true } : { equals: now }) : row === undefined ? { absent: true } : { version: row.version }
     tries++

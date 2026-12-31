@@ -92,7 +92,7 @@ pub(super) enum Rec<'a> {
     /// A call taken on the row, in the call's own partition
     /// ([`call_part`]): the take record, an outcome with no change.
     Call(&'a str),
-    /// The record a handed-in write leaves: this record in the slot
+    /// The record a step's write leaves: this record in the slot
     /// leader's own stream, 0, its number its sequence and its floor that
     /// number (the kernel's design, 3.2).
     Own(&'a Rec<'a>),
@@ -111,11 +111,10 @@ pub(super) fn key(row: &str) -> Vec<u8> {
 }
 
 /// The partition a table's call on `row` goes to: one of its own, in
-/// `p`'s slot. While a call of a stream to a partition runs, a later ask
-/// of that stream to that partition is refused `retry`
-/// (`stream-numbers.16`), so a table that takes several calls of stream 1,
-/// or a write of it beside one, gives each call a partition no other ask
-/// of the table names. It shares `p`'s slot, so the stream, its numbers
+/// `p`'s slot. While a call of a stream to a partition runs, a later write
+/// of that stream there is refused `retry` (`stream-numbers.16`), so a
+/// table with a write of stream 1 beside its calls gives each call a
+/// partition no other ask of the table names. It shares `p`'s slot, so the stream, its numbers
 /// and the slot's sequences are what they would be on `p`. With the slot
 /// taken from the whole row key, `record-key.1`'s off form, the call's key
 /// also falls where `["p", row]` falls, so a table reads the same there.
@@ -153,7 +152,7 @@ pub(super) fn obj(fields: &[(&str, i32)]) -> Value {
 /// A batch of `recs` as a leader of `term` seals it, its first record at
 /// offset `base`. Each record's sequence is its offset, so a row's version
 /// after a record is (0, that offset). A record is in stream 1, numbered by
-/// its sequence with floor 0, unless it is a handed-in write's.
+/// its sequence with floor 0, unless it is a step's.
 pub(super) fn batch(term: u64, base: u64, recs: &[Rec<'_>]) -> Vec<u8> {
     let mut out = Vec::new();
     begin(&mut out);

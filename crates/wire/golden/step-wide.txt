@@ -1,0 +1,6 @@
+= {"form":"question","link":"16909060","ask":"300","first":false,"behind":false,"end":null,"writes":[],"reads":[]}
+00           # SHAPES 10.2 field 1 flags: none: a look
+04 03 02 01  # SHAPES 10.2 field 2 link: u32, 0x01020304
+ac 02        # SHAPES 10.2 field 2 ask number: 300
+00           # SHAPES 10.2 field 4 count: 0 writes
+00           # SHAPES 10.2 field 5 count: 0 reads

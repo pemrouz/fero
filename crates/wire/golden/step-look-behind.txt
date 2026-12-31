@@ -1,0 +1,15 @@
+= {"form":"question","link":"7","ask":"3","first":true,"behind":true,"end":null,"writes":[{"change":{"type":"update","rows":[["text","u1"]],"path":[],"at":null,"value":["int","7"]},"guard":["none"]}],"reads":[["row",[["text","u1"]]],["partition",[["text","g1"]]]]}
+06              # SHAPES 10.2 field 1 flags: bit 1, the first of its try, and bit 2, behind the question before it
+07 00 00 00     # SHAPES 10.2 field 2 link: u32, 7
+03              # SHAPES 10.2 field 2 ask number: 3
+01              # SHAPES 10.2 field 4 count: 1 write
+00              # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 14 kind byte: type 0 update, record kind 0
+01 01 02 75 31  # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 14 the change: row key, 1 step, "u1"
+00              # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 14 the change: field path, 0 steps
+05 0e           # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 14 the change: the value, int 7
+00              # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 15 guard kind 0: none
+02              # SHAPES 10.2 field 5 count: 2 reads
+00              # SHAPES 10.2 field 5 a read of a row
+01 01 02 75 31  # SHAPES 10.2 field 5 its row key, 1 step, "u1"
+01              # SHAPES 10.2 field 5 a read of a partition
+01 01 02 67 31  # SHAPES 10.2 field 5 its row key, 1 step, "g1"

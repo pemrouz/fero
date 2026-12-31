@@ -70,6 +70,8 @@ const POINTED_FRAME: &[u8] = &[
 
 /// A list of one session, 5, and of two, 5 and 0x0102030405060708 (SHAPES
 /// 10.4, kind 23).
+/// One question: the end of call 3 of link 7, undefined, with no write.
+const STEP_ENDS: &[u8] = &[1, 7, 0, 0, 0, 3, 0, 2, 0];
 const SESSIONS_ONE: &[u8] = &[1, 5, 0, 0, 0, 0, 0, 0, 0];
 const SESSIONS_TWO: &[u8] = &[2, 5, 0, 0, 0, 0, 0, 0, 0, 8, 7, 6, 5, 4, 3, 2, 1];
 
@@ -195,6 +197,7 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-sub-length", BadEvent(Bad::NotOneMessage)),
     ("tape-sent", Case::Event(Event::Sent { link: 3, count: 1500 })),
     ("tape-fresh", Case::Event(Event::Fresh { resource: 300 })),
+    ("tape-step", Case::Event(Event::Step { resource: 300, group: 1, room: 4096, asks: STEP_ENDS })),
     (
         "tape-log-from",
         Case::Event(Event::LogFrom { link: 0, sub: 3, first: 120, cut: &[2, 7, 0, 0xac, 0x02, 0x01, 0x08, 5] }),
@@ -228,7 +231,7 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-log-past-pointer-first", BadEvent(Bad::EmptyPointer)),
     ("bad-tape-kind-0", BadEvent(Bad::Kind)),
     ("bad-tape-kind-18", BadEvent(Bad::Kind)),
-    ("bad-tape-kind-28", BadEvent(Bad::Kind)),
+    ("bad-tape-kind-29", BadEvent(Bad::Kind)),
     // Kinds 23 to 25 (SHAPES 10.4).
     ("tape-hand-leader", Case::Event(Event::Hand(Hand::Leader { resource: 3, group: G_BACK, term: 300, leader: 2 }))),
     ("tape-hand-coming", Case::Event(Event::Hand(Hand::Coming { resource: 300, sessions: SESSIONS_TWO }))),
@@ -304,7 +307,7 @@ const CASES: &[(&str, Case)] = &[
     ),
     ("tape-call-hand-in", Case::Event(Event::Called { call: 1, input: &[1, 2, 3, 4, 5], threads: &[] })),
     ("bad-tape-call-0", BadEvent(Bad::Call)),
-    ("bad-tape-call-10", BadEvent(Bad::Call)),
+    ("bad-tape-call-11", BadEvent(Bad::Call)),
     ("bad-tape-call-threads-twice", BadEvent(Bad::Call)),
     ("bad-tape-call-fresh-trailing", BadEvent(Bad::Trailing)),
     ("bad-tape-call-open-code-3", BadEvent(Bad::OpenCode)),
@@ -320,6 +323,7 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-part-of-huge", BadEvent(Bad::NotOneFrame)),
     // Kind 27 (SHAPES 10.4): no body.
     ("tape-held", Case::Event(Event::Held)),
+    ("bad-tape-step-group-short", BadEvent(Bad::Field(Refused::PastEnd))),
     ("bad-tape-held-trailing", BadEvent(Bad::Trailing)),
     (
         "tape-part-pointed",
@@ -480,6 +484,13 @@ mod json {
                 hex(rows)
             ),
             Event::Fresh { resource } => format!("{{\"kind\":\"fresh\",\"resource\":{}}}", num(resource)),
+            Event::Step { resource, group, room, asks } => format!(
+                "{{\"kind\":\"step\",\"resource\":{},\"group\":{},\"room\":{},\"asks\":{}}}",
+                num(resource),
+                num(group),
+                num(room),
+                hex(asks)
+            ),
             Event::Hand(h) => hand(h),
             Event::Called { call, input, threads } => format!(
                 "{{\"kind\":\"called\",\"call\":{},\"input\":{},\"threads\":{}}}",
@@ -818,6 +829,7 @@ fn one_of_each() -> Vec<Event<'static>> {
         },
         Event::Free { free: u64::MAX, written: 1 << 40, reserve: 64 << 20, threads: u32::MAX, room: u64::MAX },
         Event::Held,
+        Event::Step { resource: 300, group: u16::MAX, room: 1 << 20, asks: STEP_ENDS },
     ]
 }
 

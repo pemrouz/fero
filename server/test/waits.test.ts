@@ -1,12 +1,11 @@
 // H2 and H3 (spec/METHODS.md, "The tests"; server/DESIGN.md 2.9): a handler's `get()` that waits, on
 // a scripted line whose call 6 a small row store answers and whose fresh points the test ends
-// (waits.ts). Never behind what the handler was told: its own write to the other group's row, a
-// nested call's end, the root. Then `{ fresh: true }`, `{ when }`, and each end of a wait.
+// (waits.ts). Never behind what the handler was told: its own write to a row, a nested
+// call's end, the root. Then `{ fresh: true }`, `{ when }`, and each end of a wait.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { Ctx } from '../handler/run.ts'
-import { LEADERSHIP } from '../items.ts'
-import { aroundMain, leadership, settle } from './stub.ts'
+import type { Ctx } from '../handler/ctx.ts'
+import { aroundMain, settle } from './stub.ts'
 import { OUT, Rows } from './rowstore.ts'
 import { P0, P1, brief, call, finish, open, step } from './runs.ts'
 import { at, root, said, withRig } from './waits.ts'
@@ -14,12 +13,10 @@ import { slotOfText } from '../../client/src/codec/slot.ts'
 
 /** A row of `P1`'s slot, and not `P1`. */
 const BESIDE = ((): string => { for (let k = 0; ; k++) if (`q${k}` !== P1 && slotOfText(`q${k}`) === slotOfText(P1)) return `q${k}` })()
-/** A row of `P0`'s slot, and not `P0`. */
-const MINE = ((): string => { for (let k = 0; ; k++) if (`m${k}` !== P0 && slotOfText(`m${k}`) === slotOfText(P0)) return `m${k}` })()
 /** A row of `P1`'s group in another slot. */
 const APART = ((): string => { for (let k = 0; ; k++) if (slotOfText(`r${k}`) >= 2048 && slotOfText(`r${k}`) !== slotOfText(P1)) return `r${k}` })()
 
-test('H2: after its write to the other group\'s row, a handler\'s get() waits for the copy, and gives the write once its record is here, before the point asked meanwhile ends', async () => {
+test('H2: after its write to a row, a handler\'s get() waits for the copy, and gives the write once its record is here, before the point asked meanwhile ends', async () => {
   const got: unknown[] = []
   await withRig(async (ctx) => {
     await at(ctx, P1).set({ n: 2 })
@@ -32,13 +29,13 @@ test('H2: after its write to the other group\'s row, a handler\'s get() waits fo
     await x.done(w, 3)
     assert.deepEqual(got, ['told'], 'the copy holds the row of before, so the read waits')
     assert.equal(x.points, 1)
-    await x.rowsCome([P0, 0]) // seq 2, the run's own group
+    await x.rowsCome([P0, 0]) // seq 2
     assert.deepEqual([got.length, x.reads], [1, 1], 'a take of the other group is no reason to look')
     await x.rowsCome([P1, { n: 2 }]) // seq 3
     assert.deepEqual([got[1], (got[2] as unknown as { value: unknown }).value], [2, { n: 2 }])
     assert.equal(x.points, 1, 'a slot known to be held asks no point')
     await x.point(1)
-    assert.deepEqual(finish(x.line, x.m).map(brief), [[['ended', null], []]].map((h) => [['ended', undefined], h[1]]))
+    assert.deepEqual(finish(x.line, x.m).map(brief), [['ended', undefined]])
   })
 })
 
@@ -79,7 +76,7 @@ test('H2: where no record can say it, the point does: a row removed, another row
   }
 })
 
-test('H2: after a nested call that wrote more than it names, the next read waits for a point, once, in the run\'s own group too', async () => {
+test('H2: after a nested call that wrote more than it names, the next read waits for a point, once, whatever its group', async () => {
   const got: unknown[] = []
   await withRig(async (ctx) => {
     await (at(ctx, P1) as unknown as { other(): PromiseLike<unknown> }).other()
@@ -120,46 +117,6 @@ test('P3 after a nested call that names where it wrote, a read waits for those p
     assert.deepEqual([got, x.points], [['mine', 1, 'mine'], 1], 'the row it wrote is behind')
     await x.rowsCome([P1, 2])
     assert.deepEqual([got, x.points], [['mine', 1, 'mine', 2], 1])
-  })
-})
-
-test('H2: a write handed in is answered before the copy that leads has it: the row, another row of its slot and a set(fn) wait for it; once it is here nothing asks a point', async () => {
-  const got: unknown[] = []
-  const add = (n: unknown): number => (n as number) + 1
-  await withRig(async (ctx) => {
-    await at(ctx, P0).set(2)
-    got.push('told')
-    got.push(await at(ctx, P0).get())
-    await at(ctx, P0).set(add)
-    got.push(await at(ctx, MINE).get())
-    const last = at(ctx, P0).set(9)
-    await last
-    got.push(await Promise.all([at(ctx, MINE).get(), root(ctx).get()]))
-  }, async (x) => {
-    x.rows.put(P0, 1) // seq 1
-    x.rows.put(MINE, 'm') // seq 2
-    await x.start()
-    await x.handed(1, true, 3)
-    assert.deepEqual([got, x.points], [['told'], 1], 'its own record is not here yet')
-    await x.rowsCome([P0, 2]) // seq 3
-    assert.deepEqual(got, ['told', 2])
-    x.step()
-    // Another writer was first: judged on sequence 4, which this copy has not applied.
-    await x.handed(2, false, 4)
-    assert.equal(x.step().hands.length, 0, 'no second write on the row of before')
-    await x.rowsCome([P0, 10]) // seq 4
-    const again = x.step().hands[0]
-    assert.deepEqual(again?.changes.map((c) => c.write.change.value), [11])
-    const points = x.points
-    await x.handed(3, true, 5, [P0, 11])
-    assert.deepEqual([got.slice(2), x.points], [['m'], points], 'the row written says it for its slot')
-    x.step()
-    await x.handed(4, true, 6)
-    assert.deepEqual([got.length, x.points], [3, points + 1], 'and until it is here, a point does')
-    await x.rowsCome([P0, 9]) // seq 6
-    assert.equal(got.length, 3, 'neither read is of that row')
-    await x.point(points + 1)
-    assert.deepEqual(got[3], ['m', { [P0]: 9, [MINE]: 'm' }])
   })
 })
 
@@ -276,7 +233,7 @@ test('H3: each end of a wait: its timeout, its signal, the resource\'s close; th
 })
 const clock = { now: 5_000 }
 
-test('H3: the run\'s end ends its waits aborted, awaited or not, and one no one awaits is no unhandled rejection; a loss of its group ends them too', async () => {
+test('H3: the run\'s end ends its waits aborted, awaited or not, and one no one awaits is no unhandled rejection', async () => {
   const loose: unknown[] = []
   const hear = (e: unknown): void => { loose.push(e) }
   process.on('unhandledRejection', hear)
@@ -296,12 +253,6 @@ test('H3: the run\'s end ends its waits aborted, awaited or not, and one no one 
       await x.rowsCome([P0, 1])
       assert.equal(x.reads, before, 'nothing looks for them any more')
       assert.equal(await said(at(kept as unknown as Ctx, P0).get({ when: () => false })), 'aborted refused', 'and none starts after the end')
-    })
-    got.length = 0
-    await withRig(async (ctx) => { got.push(await said(at(ctx, P0).get({ when: () => false }))) }, async (x) => {
-      await x.start()
-      await x.turn([LEADERSHIP, leadership(0, false, 2)])
-      assert.deepEqual(got, ['aborted refused'])
     })
     await new Promise((ok) => { setTimeout(ok, 10) })
     assert.deepEqual(loose, [])

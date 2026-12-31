@@ -1,0 +1,11 @@
+= {"form":"root-end","link":"16909060","ask":"300","end":["ended",["undefined"]],"places":[{"slot":"9","at":{"epoch":"0","seq":"77"}},{"slot":"4095","at":{"epoch":"3","seq":"300"}}]}
+04 03 02 01  # SHAPES 10.2 field 1 link: u32, 0x01020304
+ac 02        # SHAPES 10.2 field 1 ask number: 300
+00           # SHAPES 10.2 field 2 code 0: a return value
+02           # SHAPES 10.2 field 2 the return value, as SHAPES 4: tag 2 undefined
+01           # SHAPES 10.2 field 3 places follow
+02           # SHAPES 10.2 field 3 places, as SHAPES 3.3 fields 4 to 6: count, 2
+09 00        # SHAPES 10.2 field 3 slot, u16, 9
+00 4d        # SHAPES 10.2 field 3 position, as SHAPES 3.1: epoch 0, sequence 77
+ff 0f        # SHAPES 10.2 field 3 slot, u16, 4095
+03 ac 02     # SHAPES 10.2 field 3 position, as SHAPES 3.1: epoch 3, sequence 300

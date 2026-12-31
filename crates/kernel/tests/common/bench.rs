@@ -6,11 +6,13 @@
 use kernel::judge::CONFLICT;
 use kernel::{Answer, CallAsk, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply, TableItem};
 use wire::ask::{AskParts, Item, Write};
-use wire::hand::{put_hand_in_as, put_number, Head, Outcome};
+use wire::num::{len64, put_varint};
+use wire::step::{flag, put_look, put_question, said, End};
 use wire::value::Value;
-use wire::{Keys, Reader};
+use wire::version::put_position;
+use wire::{Keys, Reader, Version};
 
-use super::ask::{enc, key, link, Ask, What, P};
+use super::ask::{ask, enc, key, link, Ask, What, P};
 use super::group;
 
 /// The group a bench holds unless its test says another: two slots, as the
@@ -84,7 +86,7 @@ impl Said {
 
 /// The answers to an ask that holds its number.
 impl Ask {
-    /// Its token's link and ask number, by which a hand-in names a call.
+    /// Its token's link and ask number, by which a question names a call.
     pub fn name(&self) -> (u32, u64) {
         self.token.unwrap_or_else(|| (link(self.copy), self.number.expect("the test numbers this ask")))
     }
@@ -105,21 +107,43 @@ impl Ask {
     }
 }
 
-/// The head of a hand-in to [`OPTS`]'s group, from a call named by its
-/// token's link and ask number.
-pub fn head((link, ask): (u32, u64)) -> Head {
-    Head { resource: OPTS.resource, group: OPTS.group, link, ask }
+/// The flag of a step's first question.
+pub const FIRST: u8 = flag::FIRST;
+
+/// What a look reads: the room of the partition `P`, or a row of it.
+#[derive(Clone, Copy)]
+pub enum Look<'a> {
+    Room,
+    Row(&'a str),
 }
 
-/// A hand-in's bytes (SHAPES 10.2): how its call's turn ended, whether it
-/// is taken whole, and its changes, each by its number in the run, or by
-/// its place from 1 when it has none.
-pub fn hand_in(head: &Head, outcome: Outcome<'_>, whole: bool, changes: &[Ask]) -> Vec<u8> {
+/// The bytes of a question (SHAPES 10.2) of the step of `call`, its token's
+/// link and ask number: its flags; the code and the value its handler ended
+/// with, if it did; its writes so far; and what a look reads.
+pub fn question(call: (u32, u64), flags: u8, end: Option<(u8, &Value)>, writes: &[Ask], looks: &[Look<'_>]) -> Vec<u8> {
     let mut out = Vec::new();
-    put_hand_in_as(&mut out, head, outcome, None, whole, changes.len() as u64);
-    for (change, place) in changes.iter().zip(1..) {
-        put_number(&mut out, change.number.unwrap_or(place));
-        out.extend(change.bytes());
+    let value = end.map(|(_, value)| enc(value));
+    let end = end.zip(value.as_ref()).map(|((code, _), value)| End { code, value });
+    put_question(&mut out, call, flags, end.as_ref(), len64(writes));
+    out.extend(writes.iter().flat_map(Ask::bytes));
+    if end.is_none() {
+        put_varint(&mut out, len64(looks));
+    }
+    for look in looks {
+        match look {
+            Look::Room => put_look(&mut out, true, &ask("", &[], What::Remove).keyed(&[P]).rows()),
+            Look::Row(row) => put_look(&mut out, false, &key(P, row)),
+        }
+    }
+    out
+}
+
+/// What is said to a question whose write at `at` is refused by `code`,
+/// naming a row's version or a fence, or nothing (SHAPES 10.2).
+pub fn refusal(at: u8, code: u8, names: Option<Version>) -> Vec<u8> {
+    let mut out = vec![said::REFUSED, at, code, u8::from(names.is_some())];
+    if let Some(version) = names {
+        put_position(&mut out, version);
     }
     out
 }
@@ -202,6 +226,36 @@ impl Bench {
         let sealed = past(&self.log, self.g.applied()).iter().map(|e| (e.0, &e.2[..]));
         let held: Vec<(u64, &[u8])> = sealed.chain(self.waits.iter().map(|b| (0, &b[..]))).collect();
         self.g.step_held(&mut self.c, i, &held, &mut self.fx);
+    }
+
+    /// One question: what is said to it; none when the open batch must be
+    /// sealed first.
+    pub fn question(&mut self, bytes: &[u8]) -> Option<Vec<u8>> {
+        let mut keys = Keys::new();
+        let mut r = Reader::new(bytes);
+        let q = r.question(&mut keys).expect("a test's question reads strictly");
+        assert!(r.is_done());
+        self.step(Input::Step(q));
+        assert_eq!(self.fx.full.is_some(), self.fx.said.is_empty(), "something is said, or the batch is full");
+        self.fx.full.is_none().then(|| self.fx.said.clone())
+    }
+
+    /// A look of a step after `writes`: what is said to it.
+    pub fn look(&mut self, call: (u32, u64), flags: u8, writes: &[Ask], looks: &[Look<'_>]) -> Vec<u8> {
+        self.question(&question(call, flags, None, writes, looks)).expect("there is room")
+    }
+
+    /// The end of a step that gives nothing back: what is said to it.
+    pub fn ends(&mut self, call: (u32, u64), flags: u8, writes: &[Ask]) -> Vec<u8> {
+        self.question(&question(call, flags, Some((0, &Value::Undefined)), writes, &[])).expect("there is room")
+    }
+
+    /// A step in one question, its end, by `code` with `value`: the answers
+    /// at once. It must stand.
+    pub fn end_as(&mut self, call: (u32, u64), code: u8, value: &Value, writes: &[Ask]) -> Vec<Said> {
+        let told = self.question(&question(call, FIRST, Some((code, value)), writes, &[]));
+        assert_eq!(told.expect("there is room")[0], said::STANDS, "the end of {call:?}");
+        self.now()
     }
 
     /// Gives `asks` through the door in one step, a call alone: their
@@ -362,6 +416,12 @@ impl Bench {
     /// How many records the open batch holds.
     pub fn count(&self) -> u32 {
         self.g.open().1
+    }
+
+    /// The open batch's records, in bytes, and how many.
+    pub fn open(&self) -> (Vec<u8>, u32) {
+        let (bytes, count) = self.g.open();
+        (bytes.to_vec(), count)
     }
 
     /// The whole log end as a set, each fact as its debug text.

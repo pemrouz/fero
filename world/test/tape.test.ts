@@ -143,7 +143,7 @@ test('tape-calls holds the calls made to the tape: one missing, one other or one
       assert.match(check([[tape, Uint8Array.from([...one, ...first.bytes]), ...rest], ...later]), /life 1: thread 1: event \d+, a line call's record, which is the front's alone$/)
       // A record whose call has no number, and a take's whose threads do not rise.
       const none = first.bytes.slice()
-      none[first.bytes.length - first.body.length] = 10
+      none[first.bytes.length - first.body.length] = 11
       assert.match(check(cut(at, at + first.bytes.length, none)), /that holds no line call$/)
       // A gather taken off a thread's tape, and one more on it than the
       // takes name, its form 25 after it; one with none after it is a take

@@ -10,8 +10,8 @@ import assert from 'node:assert/strict'
 import { fero, type ServerOpened } from '../open.ts'
 import { Main } from '../main.ts'
 import { ANSWERS, CALL, LEADERSHIP, OPENED } from '../items.ts'
-import type { Ctx } from '../handler/run.ts'
-import type { Own } from './hands.ts'
+import type { Ctx } from '../handler/ctx.ts'
+import type { Own } from './entries.ts'
 import { answer, answerItem, aroundMain, callItem, leadership, opened, outcome, take, type Script } from './stub.ts'
 import { FeroError } from '../../client/src/error.ts'
 import { ASK, ANSWER } from '../../client/src/codec/frame.ts'
@@ -105,7 +105,7 @@ test('a handle\'s write goes down call 1 after the open\'s hints, and its kind 9
     assert.deepEqual(removes.map(changeType), ['remove'], 'remove is a remove write')
     answerAll(line, m, removes)
     assert.ok(!((await outcome(r)) instanceof Error))
-    assert.deepEqual(m.counts, { handIns: 3, asks: 4, answers: 4, calls: 0, entries: 0, hands: 0 })
+    assert.deepEqual(m.counts, { handIns: 3, asks: 4, answers: 4, calls: 0, ends: 0 })
   })
 })
 
@@ -233,13 +233,13 @@ test('close() of a handle that is not the last leaves a run\'s own ask in flight
     const row = (g: number): string => { for (let k = 0; ; k++) if ((slotOfStep(`p${k}`) >= 2048 ? 1 : 0) === g) return `p${k}` }
     let w: PromiseLike<unknown> | null = null
     const p = fero('orders', { server: true, methods: {
-      spread: { at: 'row', async run(_: unknown, ctx: Ctx) { await (w = (ctx.data as unknown as Record<string, { set(v: unknown): PromiseLike<unknown> }>)[row(1)]!.set(1)) } },
+      async spread(_: unknown, ctx: Ctx) { await (w = (ctx.data as unknown as Record<string, { set(v: unknown): PromiseLike<unknown> }>)[row(1)]!.set(1)) },
     } })
     line.takes.push(take([LEADERSHIP, leadership(0, true, 1)], [OPENED, opened(1)]))
     m.turn()
     // This first handle holds the resource, and never writes.
     await p
-    line.takes.push(take([CALL, callItem(9, 0, 'spread', null, [row(0)])]))
+    line.takes.push(take([CALL, callItem(9, 0, 'spread', null, [])]))
     m.turn()
     ready(line, m)
     const from = line.calls.length
@@ -271,11 +271,11 @@ test('kind 9 is read strictly, and goes only to a life that made its client', as
     turn(take([ANSWERS, answerItem(0, answer(4, DONE, { check: layout() }), 3)]), /ask 3 with an ANSWER to ask 4/)
     const good = answerItem(0, answer(0, DONE, { check: layout() }))
     turn(take([ANSWERS, Uint8Array.from([...good, 0])]), /left in the item/)
-    turn(take([ANSWERS, good.subarray(0, 6)]), /no ANSWER message|does not read/)
-    // The message's verb: after the link, the ask number and the number in a run.
+    turn(take([ANSWERS, good.subarray(0, 5)]), /no ANSWER message|does not read/)
+    // The message's verb: after the link and the ask number.
     const verb = good.slice()
-    verb[6] = ASK
-    assert.equal(good[6], ANSWER)
+    verb[5] = ASK
+    assert.equal(good[5], ANSWER)
     turn(take([ANSWERS, verb]), /not an ANSWER/)
     turn(take([ANSWERS, leadership(0, true, 1)]), /not an ANSWER/)
   })

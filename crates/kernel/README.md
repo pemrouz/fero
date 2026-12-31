@@ -22,7 +22,7 @@ Each file's head says how it works.
 | `reckon.rs` | the most bytes an ask can add to the open batch |
 | `end_value.rs`, `shape.rs` | a row's value at the log end, read when a check, an op or a touch needs it; the walk that folds it |
 | `whole.rs` | what is taken all or none, a batch, a room write or a merge, and its undo |
-| `calls.rs`, `run_stream.rs`, `hand.rs` | the running calls; `retry` behind one; what a handler hands in |
+| `calls.rs`, `run_stream.rs`, `step.rs` | the running calls; `retry` behind one; a step's questions |
 | `lapse.rs`, `expiry.rs` | sessions that lapsed; rows with an end |
 | `batch.rs` | the open batch, the record writer, the seal |
 | `tail.rs` | records judged and not yet applied, and the answers that wait on them |
@@ -107,7 +107,7 @@ An id that is switched off must turn a named row red. The switch is one for the 
 | `judge.rs` | the order of checks, repeats, refusals, the log-end read, a deriver's marks |
 | `values.rs`, `batches.rs`, `expand.rs` | field guards, `equals` and ops; all or none; merges and room writes |
 | `ttl.rs`, `lapse.rs`, `cap.rs` | rows with an end; lapsed sessions; the seal at 1 MiB |
-| `calls.rs`, `hand.rs`, `run_stream.rs` | a call's take; hand-ins and a call's end; `retry` behind a live call |
+| `calls.rs`, `step.rs`, `step_end.rs`, `steps_alone.rs`, `run_stream.rs` | a call's take; a step's questions, its end, and 1,000 seeds of steps against their model; `retry` behind a live call |
 | `tail.rs`, `apply.rs`, `runs.rs` | the seal, the commit and the apply from tail rows; the apply from bytes; a merge folded in one pass |
 | `lead.rs`, `window.rs` | gains, losses, drops and cuts; the take, listening and the reads as of it |
 | `node.rs`, `sessions.rs` | links, frames, routing, relays, the wake, the line and `flow`; the leases |

@@ -1,0 +1,10 @@
+= {"form":"question","refused":"PastEnd"}
+00              # SHAPES 10.2 field 1 flags: none: a look
+07 00 00 00     # SHAPES 10.2 field 2 link: u32, 7
+03              # SHAPES 10.2 field 2 ask number: 3
+02              # SHAPES 10.2 field 4 count: 2 writes, and one follows; refused
+00              # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 14 kind byte: type 0 update, record kind 0
+01 01 02 75 31  # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 14 the change: row key, 1 step, "u1"
+00              # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 14 the change: field path, 0 steps
+01              # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 14 the change: the value, null
+00              # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 15 guard kind 0: none

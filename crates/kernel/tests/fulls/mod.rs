@@ -32,19 +32,14 @@ pub mod rows;
 pub use kernel::full::Level;
 use kernel::full::Space;
 use kernel::Input;
-use wire::hand::Outcome;
 use wire::value::Value;
 
 use crate::common::ask::{self, enc, obj, Ask, What, G, O};
-use crate::common::bench::{self, hand_in, head, Bench, Said};
+use crate::common::bench::{self, Bench, Said};
 
 pub use rule::plants::{hold, same, Table};
 
-pub use wire::code::{CROSS_PARTITION, DISK_FULL, RETRY};
-
-/// The partition of [`It::Elsewhere`]'s row; every other row is in the
-/// bench's.
-const Q: &str = "q";
+pub use wire::code::{DISK_FULL, RETRY};
 
 /// A deriver reader's stream, whose writes are marked.
 pub const MARKS: u64 = wire::record::MARK_STREAM | (0x2_5d1c_0b77_41aa << 12) | 3;
@@ -115,8 +110,6 @@ pub enum It {
     /// key's one step.
     RoomSet(&'static str, &'static [(&'static str, i32)]),
     RoomRemove(&'static str),
-    /// A whole-row set of an int on the row `[Q, row]`, another partition.
-    Elsewhere(&'static str, i32),
     /// A whole-row set of a text of this many bytes, to fill a batch.
     Big(&'static str, usize),
 }
@@ -167,7 +160,6 @@ impl It {
                 ask::room(Some(obj(&given))).part(room)
             }
             It::RoomRemove(room) => ask::room(None).part(room),
-            It::Elsewhere(r, n) => ask::set(r, &[], int(n)).part(Q),
             It::Big(r, n) => ask::set(r, &[], Value::Text("x".repeat(n))),
         };
         a.stream(if self.marked() { MARKS } else { 1 })
@@ -182,9 +174,6 @@ pub fn codes(answers: &[Said]) -> Vec<u8> {
 
 /// A call's token here: its link and its ask number.
 pub type Call = (u32, u64);
-
-/// One change of a hand-in: its number in the run and its write.
-pub type Change = (u64, It);
 
 /// One group that leads in term 1, on the door tests' bench. Its `ask`,
 /// `seal` and `through` stand in the bench's place: an ask is an [`It`], a
@@ -309,25 +298,9 @@ impl J {
         call
     }
 
-    /// A hand-in of `call`'s changes, taken whole when `whole`, with no
-    /// end: the answers at once, and each one's number in the run.
-    pub fn hand(&mut self, call: Call, changes: &[Change], whole: bool) -> (Vec<Said>, Vec<u64>) {
-        self.hand_ending(call, changes, whole, &Outcome::Goes)
-    }
-
-    /// A hand-in as [`J::hand`], ending the call with `end`.
-    pub fn hand_ending(
-        &mut self,
-        call: Call,
-        changes: &[Change],
-        whole: bool,
-        end: &Outcome<'_>,
-    ) -> (Vec<Said>, Vec<u64>) {
-        assert!(!changes.iter().any(|(_, it)| it.marked()), "a hand-in's change is never marked");
-        let changes: Vec<Ask> = changes.iter().map(|(n, it)| Ask { number: Some(*n), ..it.ask() }).collect();
-        self.step(Input::HandIn(&hand_in(&head(call), *end, whole, &changes)));
-        let numbers = self.fx.hands.iter().map(|h| h.number).collect();
-        (self.now(), numbers)
+    /// The writes `its` of the step of `call`, each on its own partition.
+    pub fn writes(call: Call, its: &[It]) -> Vec<Ask> {
+        its.iter().map(|it| it.ask().part(&*format!("call-{}", call.1))).collect()
     }
 
     /// The open batch sealed at the next writer time: its bytes, empty

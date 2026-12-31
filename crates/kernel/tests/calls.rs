@@ -49,9 +49,9 @@ fn call(row: &str, number: u64) -> Ask {
 }
 
 /// The partition a test's call on `row` goes to: one of its own, in
-/// `p`'s slot. While a call of a stream to a partition runs, a later ask
-/// of that stream to that partition is refused `retry`
-/// (`stream-numbers.16`), and every ask here is in stream 1. So each call
+/// `p`'s slot. While a call of a stream to a partition runs, a later write
+/// of that stream there is refused `retry` (`stream-numbers.16`), and every
+/// ask here is in stream 1. So each call
 /// gets a partition no other ask of its test names; it shares `p`'s slot,
 /// so the stream's numbers and the slot's sequences are what they would
 /// be on `p`.

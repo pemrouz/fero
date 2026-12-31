@@ -30,10 +30,10 @@ fn the_first_red_line_names_the_step() {
     // which five of them go red first.
     let firsts: [(&str, &[(&str, &str)]); 2] = [
         // The marker at a call's end, its id's second site: off, a call
-        // whose take record has not committed is answered in the step its
-        // handler ends.
-        ("writer-judging.10", &[("hand-end (E3)", "the call taken second, ended first, waits: ")]),
-        // Off, an ask behind a live call is taken where the page refuses it.
+        // that ended behind a write not committed is answered in the step
+        // its handler ends.
+        ("writer-judging.10", &[("step-end (E3)", "an end behind a write not committed: ")]),
+        // Off, a write behind a live call is taken where the page refuses it.
         (
             "stream-numbers.16",
             &[
@@ -113,7 +113,6 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // simulator draws an op, a field's guard, a batch, a merge or a room
     // write, so each is pinned as turning no table red. A2's four bite in a
     // switched copy of the kernel's `tests/values.rs` instead,
-    // `writer-judging.6` in one of `tests/batches.rs` and `tests/hand.rs`,
     // and `field-records.1` and the two `room-write` ids in one of
     // `tests/expand.rs`; A3's ttl step's four (`writer-time.4`, `.5`,
     // `judged-writes.5` and `field-records.2`), as no world draws a ttl
@@ -123,12 +122,11 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // `tests/tied.rs`; `stream-rows.1`, as no world opens a stream, in one
     // of `tests/rowless.rs`; `raft-readindex.4`, as no world of the group
     // tables asks for a fresh read, in one of `tests/nodes/fresh.rs`.
-    let undrawn: [&str; 19] = [
+    let undrawn: [&str; 18] = [
         "field-guards.1",
         "judged-writes.2",
         "judged-writes.3",
         "writer-judging.8",
-        "writer-judging.6",
         "field-records.1",
         "room-write.1",
         "room-write.2",
@@ -262,22 +260,22 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "watchdog.2",
         "watchdog.3",
     ];
-    let pinned: [(&str, &[&str]); 37] = [
+    let pinned: [(&str, &[&str]); 41] = [
         (
             "batch-checksum.1",
             &[
                 "call (E2)",
-                "hand (E3)",
+                "step (E3)",
                 "seal (E5)",
                 "drop (E5)",
                 "call-drop (E5)",
-                "hand-drop (E5)",
+                "step-drop (E5)",
                 "retry-drop (E5)",
                 "apply-rows (E7)",
                 "gain (E8)",
                 "loss (E9)",
                 "call-loss (E9)",
-                "hand-loss (E9)",
+                "step-loss (E9)",
                 "retry-loss (E9)",
                 "mark-write (KM1)",
                 "mark-refused (KM3)",
@@ -288,11 +286,12 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         ),
         (
             "client-sessions.7",
-            &["asks (E2)", "hand (E3)", "judge (E4)", "commit (E6)", "gain (E8)", "loss (E9)", "mark-refused (KM3)"],
+            &["asks (E2)", "judge (E4)", "commit (E6)", "gain (E8)", "loss (E9)", "mark-refused (KM3)"],
         ),
         (
             "fold-all.1",
             &[
+                "step (E3)",
                 "drop (E5)",
                 "apply-bytes (E7)",
                 "apply-rows (E7)",
@@ -307,13 +306,14 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
             "fold-all.2",
             &[
                 "asks (E2)",
-                "hand (E3)",
+                "step (E3)",
                 "judge (E4)",
                 "seal (E5)",
                 "drop (E5)",
                 "commit (E6)",
                 "apply-rows (E7)",
                 "gain (E8)",
+                "step-loss (E9)",
                 "mark-bare (KM4)",
             ],
         ),
@@ -321,7 +321,7 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
             "judged-writes.1",
             &[
                 "asks (E2)",
-                "hand (E3)",
+                "step (E3)",
                 "judge (E4)",
                 "drop (E5)",
                 "commit (E6)",
@@ -334,7 +334,7 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
             "judged-writes.4",
             &[
                 "asks (E2)",
-                "hand (E3)",
+                "step (E3)",
                 "judge (E4)",
                 "seal (E5)",
                 "commit (E6)",
@@ -344,7 +344,10 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
                 "mark-write (KM1)",
             ],
         ),
-        ("judged-writes.6", &["hand (E3)", "judge (E4)", "loss (E9)", "mark-refused (KM3)"]),
+        ("judged-writes.6", &["step (E3)", "judge (E4)", "loss (E9)", "mark-refused (KM3)"]),
+        ("method-steps.2", &["step (E3)"]),
+        ("method-steps.4", &["step-clash (E3)"]),
+        ("method-steps.5", &["step-end (E3)"]),
         (
             "record-key.1",
             &[
@@ -352,22 +355,20 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
                 "call (E2)",
                 "retry (E2)",
                 "retry-part (E2)",
-                "hand (E3)",
-                "hand-end (E3)",
-                "hand-threw (E3)",
-                "hand-late (E3)",
+                "step (E3)",
+                "step-clash (E3)",
                 "judge (E4)",
                 "seal (E5)",
                 "drop (E5)",
                 "call-drop (E5)",
-                "hand-drop (E5)",
+                "step-drop (E5)",
                 "retry-drop (E5)",
                 "commit (E6)",
                 "apply-rows (E7)",
                 "gain (E8)",
                 "loss (E9)",
                 "call-loss (E9)",
-                "hand-loss (E9)",
+                "step-loss (E9)",
                 "retry-loss (E9)",
                 "mark-write (KM1)",
                 "mark-repeat (KM2)",
@@ -379,7 +380,7 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         (
             "row-store.1",
             &[
-                "hand (E3)",
+                "step (E3)",
                 "judge (E4)",
                 "apply-bytes (E7)",
                 "apply-rows (E7)",
@@ -400,6 +401,7 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         (
             "row-version.1",
             &[
+                "step (E3)",
                 "drop (E5)",
                 "apply-bytes (E7)",
                 "apply-rows (E7)",
@@ -420,20 +422,22 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
                 "call (E2)",
                 "retry (E2)",
                 "retry-part (E2)",
-                "hand (E3)",
-                "hand-threw (E3)",
+                "step (E3)",
+                "step-end (E3)",
+                "step-clash (E3)",
+                "step-late (E3)",
                 "judge (E4)",
                 "seal (E5)",
                 "drop (E5)",
                 "call-drop (E5)",
-                "hand-drop (E5)",
+                "step-drop (E5)",
                 "retry-drop (E5)",
                 "commit (E6)",
                 "apply-rows (E7)",
                 "gain (E8)",
                 "loss (E9)",
                 "call-loss (E9)",
-                "hand-loss (E9)",
+                "step-loss (E9)",
                 "retry-loss (E9)",
                 "mark-repeat (KM2)",
                 "mark-refused (KM3)",
@@ -443,8 +447,8 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         ("srchi-marks.12", &["mark-bare (KM4)", "marks-of (KM6)", "mark-new-leader (KM7)"]),
         ("srchi-marks.14", &["marks-of (KM6)"]),
         ("srchi-marks.6", &["mark-refused (KM3)"]),
-        ("stream-numbers.12", &["retry (E2)", "hand (E3)", "hand-threw (E3)", "hand-drop (E5)", "hand-loss (E9)"]),
-        ("stream-numbers.13", &["hand-late (E3)", "hand-drop (E5)", "hand-loss (E9)"]),
+        ("stream-numbers.12", &["retry (E2)", "step (E3)", "step-clash (E3)", "step-drop (E5)", "step-loss (E9)"]),
+        ("stream-numbers.13", &["step-late (E3)", "call-loss (E9)", "retry-loss (E9)"]),
         ("stream-numbers.16", &["retry (E2)", "retry-part (E2)", "retry-drop (E5)", "retry-loss (E9)"]),
         (
             "stream-numbers.4",
@@ -454,13 +458,10 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
                 "call-copy (E2)",
                 "retry (E2)",
                 "retry-part (E2)",
-                "hand (E3)",
-                "hand-end (E3)",
                 "judge (E4)",
                 "seal (E5)",
                 "drop (E5)",
                 "call-drop (E5)",
-                "hand-drop (E5)",
                 "retry-drop (E5)",
                 "commit (E6)",
                 "apply-rows (E7)",
@@ -483,21 +484,21 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
                 "call-copy (E2)",
                 "retry (E2)",
                 "retry-part (E2)",
-                "hand (E3)",
-                "hand-end (E3)",
-                "hand-threw (E3)",
-                "hand-late (E3)",
+                "step (E3)",
+                "step-end (E3)",
+                "step-clash (E3)",
+                "step-late (E3)",
                 "judge (E4)",
                 "seal (E5)",
                 "drop (E5)",
                 "call-drop (E5)",
-                "hand-drop (E5)",
+                "step-drop (E5)",
                 "retry-drop (E5)",
                 "apply-rows (E7)",
                 "gain (E8)",
                 "loss (E9)",
                 "call-loss (E9)",
-                "hand-loss (E9)",
+                "step-loss (E9)",
                 "retry-loss (E9)",
                 "mark-write (KM1)",
                 "mark-refused (KM3)",
@@ -554,19 +555,19 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
                 "call (E2)",
                 "retry (E2)",
                 "retry-part (E2)",
-                "hand (E3)",
-                "hand-end (E3)",
-                "hand-threw (E3)",
+                "step (E3)",
+                "step-end (E3)",
+                "step-clash (E3)",
                 "judge (E4)",
                 "drop (E5)",
                 "call-drop (E5)",
-                "hand-drop (E5)",
+                "step-drop (E5)",
                 "retry-drop (E5)",
                 "commit (E6)",
                 "gain (E8)",
                 "loss (E9)",
                 "call-loss (E9)",
-                "hand-loss (E9)",
+                "step-loss (E9)",
                 "retry-loss (E9)",
                 "mark-write (KM1)",
                 "mark-repeat (KM2)",
@@ -577,27 +578,25 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
                 "mark-new-leader (KM7)",
             ],
         ),
-        ("writer-judging.11", &["drop (E5)", "call-drop (E5)", "hand-drop (E5)", "retry-drop (E5)"]),
+        ("writer-judging.11", &["drop (E5)", "call-drop (E5)", "step-drop (E5)", "retry-drop (E5)"]),
         ("writer-judging.2", &["judge (E4)", "commit (E6)", "loss (E9)", "mark-refused (KM3)"]),
-        (
-            "writer-judging.3",
-            &["retry-part (E2)", "call-drop (E5)", "loss (E9)", "call-loss (E9)", "hand-loss (E9)", "retry-loss (E9)"],
-        ),
+        ("writer-judging.3", &["retry-part (E2)", "call-drop (E5)", "loss (E9)", "call-loss (E9)", "retry-loss (E9)"]),
         (
             "writer-judging.5",
             &[
                 "drop (E5)",
                 "call-drop (E5)",
-                "hand-drop (E5)",
+                "step-drop (E5)",
                 "retry-drop (E5)",
                 "gain (E8)",
                 "loss (E9)",
                 "call-loss (E9)",
-                "hand-loss (E9)",
+                "step-loss (E9)",
                 "mark-new-leader (KM7)",
             ],
         ),
-        ("writer-judging.9", &["hand (E3)"]),
+        ("writer-judging.6", &["retry (E2)", "step (E3)"]),
+        ("writer-judging.9", &["step (E3)"]),
         ("writer-time.3", &["seal (E5)"]),
     ];
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../kernel/src");

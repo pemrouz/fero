@@ -914,12 +914,7 @@ fn a_line_view_gives_what_the_main_thread_was_given() {
     let mut undefined = Vec::new();
     put_value(&mut undefined, &Value::Undefined);
     let (mut hand, mut entry) = (Vec::new(), alloc::vec![0u8; 6]);
-    wire::hand::put_hand_in(
-        &mut hand,
-        &wire::hand::Head::of_no_group(on, 40),
-        wire::hand::Outcome::Ended(&undefined),
-        0,
-    );
+    wire::step::put_root_end(&mut hand, (on, 40), &wire::step::End { code: DONE, value: &undefined }, None);
     entry.extend_from_slice(&len32(&hand).to_le_bytes());
     entry.extend_from_slice(&hand);
     let _ = s.line(0, &Event::HandIn(&entry));

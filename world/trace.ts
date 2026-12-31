@@ -622,7 +622,6 @@ export class Trace {
         } else if (item === ANSWERS) {
           const link = b.u32() + LOCAL
           b.varint()
-          b.varint()
           b.u8()
           const flags = b.u8()
           this.#answer(answered(at, link, readAnswer(flags, b.take(b.u32()))))

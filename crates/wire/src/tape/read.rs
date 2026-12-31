@@ -392,6 +392,10 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
             }
         }
         kind::FRESH => Event::Fresh { resource: b.varint()? },
+        kind::STEP => {
+            let (resource, group, room) = (b.varint()?, b.u16()?, b.varint()?);
+            Event::Step { resource, group, room, asks: b.take(b.left())? }
+        }
         kind::HAND => Event::Hand(hand_body(b, keys)?),
         kind::CALL => {
             let call = b.u8()?;

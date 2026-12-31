@@ -586,7 +586,6 @@ impl T {
                 let mut r = wire::Reader::new(&b[5..5 + len]);
                 r.u32().unwrap();
                 r.varint().unwrap();
-                r.varint().unwrap();
                 let m = r.message().unwrap();
                 let (_, grant) = wire::answer::granted(m.flags, m.body, &mut wire::Keys::new()).unwrap();
                 out.push((m.flags, grant));

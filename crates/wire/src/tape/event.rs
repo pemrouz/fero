@@ -214,12 +214,23 @@ pub enum Event<'a> {
         /// The resource's number.
         resource: u64,
     },
+    /// Kind 28: questions of steps (call 10).
+    Step {
+        /// The resource's number.
+        resource: u64,
+        /// The group whose leader is asked.
+        group: u16,
+        /// The caller's buffer's size.
+        room: u64,
+        /// The questions, back to back (SHAPES 10.2).
+        asks: &'a [u8],
+    },
     /// Kind 23: a hand-off, under `group`.
     Hand(Hand<'a>),
     /// Kind 24: a line call recorded whole on the front thread, under
     /// `group` (`input-recorder.6`).
     Called {
-        /// The call's number, 1 to 9 (SHAPES 10.1).
+        /// The call's number, 1 to 10 (SHAPES 10.1).
         call: u8,
         /// Its input as SHAPES 10.1 gives it: the body of its own kind's
         /// event ([`call_kind`], [`called`](super::called)); for a take, its buffer's size.
@@ -277,6 +288,18 @@ pub enum Event<'a> {
 }
 
 impl Event<'_> {
+    /// The size of the buffer a line call fills; none for a call that fills
+    /// none, and for a drain, whose caller copies the tape itself.
+    #[must_use]
+    pub const fn room(&self) -> Option<u64> {
+        match self {
+            Event::Take { room } | Event::Health { room } | Event::Read { room, .. } | Event::Step { room, .. } => {
+                Some(*room)
+            }
+            _ => None,
+        }
+    }
+
     /// The event's kind (SHAPES 11.10).
     #[must_use]
     pub const fn kind(&self) -> u8 {
@@ -302,6 +325,7 @@ impl Event<'_> {
             Event::Sent { .. } => kind::SENT,
             Event::LogFrom { .. } | Event::Past { .. } | Event::Back { .. } => kind::LOG,
             Event::Fresh { .. } => kind::FRESH,
+            Event::Step { .. } => kind::STEP,
             Event::Hand(_) => kind::HAND,
             Event::Called { .. } => kind::CALL,
             Event::Part { .. } | Event::PartPointed { .. } => kind::PART,
@@ -336,6 +360,7 @@ impl Event<'_> {
             }
             Event::Close { resource } => 1 + v(*resource),
             Event::Fresh { resource } => v(*resource),
+            Event::Step { resource, room, asks, .. } => v(*resource) + 2 + v(*room) + len64(asks),
             Event::LinkDown { .. } => 4,
             Event::Take { room } | Event::Drain { room } | Event::Health { room } => v(*room),
             Event::Listen { resource, fields, .. } => v(*resource) + 1 + len64(fields),
@@ -450,6 +475,12 @@ pub fn put_event(out: &mut Vec<u8>, e: &Event<'_>) {
             out.extend_from_slice(rows);
         }
         Event::Fresh { resource } => put_varint(out, *resource),
+        Event::Step { resource, group, room, asks } => {
+            put_varint(out, *resource);
+            put_u16(out, *group);
+            put_varint(out, *room);
+            out.extend_from_slice(asks);
+        }
         Event::Hand(h) => put_hand(out, h),
         Event::Called { call, input, threads } => {
             out.push(*call);
@@ -475,7 +506,7 @@ pub fn put_event(out: &mut Vec<u8>, e: &Event<'_>) {
 }
 
 /// The tape kind whose body a line call's input is (SHAPES 10.1's call
-/// numbers to 10.4's kinds), for kind 24; none for a number past 9 or 0.
+/// numbers to 10.4's kinds), for kind 24; none for a number past 10 or 0.
 #[must_use]
 pub const fn call_kind(number: u8) -> Option<u8> {
     match number {
@@ -488,6 +519,7 @@ pub const fn call_kind(number: u8) -> Option<u8> {
         call::LISTEN => Some(kind::LISTEN),
         call::OPEN => Some(kind::OPEN),
         call::FRESH => Some(kind::FRESH),
+        call::STEP => Some(kind::STEP),
         _ => None,
     }
 }
@@ -506,6 +538,7 @@ pub const fn kind_call(kind: u8) -> Option<u8> {
         kind::LISTEN => Some(call::LISTEN),
         kind::OPEN => Some(call::OPEN),
         kind::FRESH => Some(call::FRESH),
+        kind::STEP => Some(call::STEP),
         _ => None,
     }
 }

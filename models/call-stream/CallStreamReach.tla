@@ -25,8 +25,7 @@ TakenNow ==
        \/ \E r \in runs' : r.a = a /\ r.id > rid}
 
 Refused(m) == gapped'[m.a] # <<>> /\ gapped'[m.a] # gapped[m.a]
-WasBusy(m) == LET hi == HiAt("g0", m.sid) IN
-              BusyOn /\ m.n > hi /\ \E r \in Live : Blocks(r, m)
+WasBusy(m) == Busy(m, HiAt("g0", m.sid))
 
 Ev ==
        \* a stale run's hand-in dropped
@@ -128,6 +127,8 @@ NotWaitC1 == ~\E a \in Asks : Made(a) /\ num[a] = 0 /\ status[a] = "none" /\ Blo
 NotTimeout == ~\E a1, a2 \in Roots : a1 < a2 /\ status[a1] = "timeout" /\ Committed(a2)
 \* r-gap, r-busy, r-hold: an ask refused gap (busy; held) and later taken.
 NotGap  == "gaptaken" \notin Kinds
+\* r-turns: a call taken while an earlier one of its writer to its partition is live.
+NotTurns == ~\E q, r \in Live : q.id < r.id /\ StreamOf(q.a) = StreamOf(r.a) /\ S[q.a].part = S[r.a].part
 NotBusy == "busytaken" \notin Kinds
 NotHold == "heldtaken" \notin Kinds
 \* t-again (a trace test of the call copy rule): a call's copy was sent again before any take, and the run of

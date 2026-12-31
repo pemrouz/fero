@@ -211,6 +211,7 @@ const PROTO: &[u8] = b"__proto__";
 /// Whether a step of `path` is `__proto__`, which `shape-rule.2` refuses
 /// `bad-key` from the path alone (V5-59; the kernel's design 2.5).
 #[must_use]
+#[inline]
 pub fn names_proto<'s>(path: impl FieldPath<'s>) -> bool {
     let mut path = path;
     while let Some((step, rest)) = path.split_step() {

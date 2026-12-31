@@ -3,7 +3,7 @@
 // written down once, in the run's order and with the run's name, in the step's one hand-in.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { Ctx } from '../handler/run.ts'
+import type { Ctx } from '../handler/ctx.ts'
 import { type Note } from './notes.ts'
 import { aroundMain, outcome, settle } from './stub.ts'
 import { P0, P1, call, finish, open, step, withMain } from './runs.ts'
@@ -29,13 +29,13 @@ test('H5: ctx.now() is the clock at its first ask and the same until the handler
     // The clock moves at each look, so a second read of it would show.
     Object.defineProperty(x, 'now', { get: () => { clock++; return clock }, configurable: true })
     let clock = tick
-    await x.start()
-    await x.handed(1, true, 1)
+    const [w] = await x.start()
+    await x.done(w, 1)
     x.step()
     assert.equal(got[0], got[1], 'the same in one turn')
     assert.equal(got[3], got[4])
     assert.ok((got[2] as number) > (got[0] as number) && (got[3] as number) > (got[2] as number), 'another after each wait')
-    assert.deepEqual(x.line.notes().map(short), [got[0], got[2], got[3]].map((ms) => [1, 'time', ms]))
+    assert.deepEqual(x.line.notes().filter((n) => n.kind === 'time').map(short), [got[0], got[2], got[3]].map((ms) => [1, 'time', ms]))
   })
 })
 
@@ -90,14 +90,14 @@ test('H5: a read that waited is noted as it begins to wait and as it ends, by wh
     await x.pass(1_000)
     x.step()
     assert.deepEqual(got, [1, 2, 'aborted refused'])
-    assert.deepEqual(x.line.notes().map(short), [[1, 'waits', 2], [1, 'ended', 2, 0], [1, 'waits', 3], [1, 'ended', 3, TIMEOUT]])
+    assert.deepEqual(x.line.notes().filter((n) => n.kind !== 'stream').map(short), [[1, 'waits', 2], [1, 'ended', 2, 0], [1, 'waits', 3], [1, 'ended', 3, TIMEOUT]])
     const ends = x.line.notes().flatMap((n) => (n.kind === 'ended' ? [n.trips] : []))
     const trips = x.line.calls.filter((c) => c.call === 'take' || c.call === 'handIn').length
     assert.ok((ends[0] as number) <= (ends[1] as number) && (ends[1] as number) < trips, 'each names a take or a hand-in that was')
   })
 })
 
-test('H5: notes with nothing to ride wait for the next hand-in, and go alone once they are many', async () => {
+test('H5: notes go down at the end of the step they were made in, alone where nothing else does, and a step with none makes no hand-in', async () => {
   let ids = 0
   await withRig(async (ctx) => {
     for (;;) {
@@ -106,13 +106,16 @@ test('H5: notes with nothing to ride wait for the next hand-in, and go alone onc
       await at(ctx, P0).get({ when: (v: unknown) => v === ids })
     }
   }, async (x) => {
+    const handIns = (): number => x.line.calls.filter((c) => c.call === 'handIn').length
     await x.start()
     x.step()
-    assert.equal(x.line.calls.filter((c) => c.call === 'handIn').length, 0)
-    while (x.line.notes().length === 0 && ids < 5_000) { await x.rowsCome([P0, ids]); x.step() }
-    const n = x.line.notes()
-    assert.ok(n.length > 300 && ids < 1_000, `${n.length} notes after ${ids} turns`)
-    assert.equal(n.filter((k) => k.kind === 'id').length, ids - 1 + (n[n.length - 1]?.kind === 'waits' ? 1 : 0), 'none lost')
+    assert.deepEqual([handIns(), x.line.notes().map(short).map(([, kind]) => kind)], [1, ['id', 'waits']])
+    x.step()
+    assert.equal(handIns(), 1, 'none for a step with no note')
+    await x.rowsCome([P0, 1])
+    x.step()
+    assert.equal(ids, 2)
+    assert.deepEqual([handIns(), x.line.notes().map(short).map(([, kind]) => kind)], [2, ['id', 'waits', 'ended', 'id', 'waits']])
   })
 })
 

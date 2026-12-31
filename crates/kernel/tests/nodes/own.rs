@@ -21,7 +21,7 @@ impl T {
     }
 
     /// A take's kind 9 items, each read as a row reads an answer on its
-    /// local link: the local link, the ask number, the number 0, then one
+    /// local link: the local link, the ask number, then one
     /// whole `ANSWER` message to the item's end, whose ask number is the
     /// item's.
     fn own(&mut self) -> Vec<Sent> {
@@ -34,7 +34,6 @@ impl T {
             let mut r = wire::Reader::new(&body);
             let link = r.u32().unwrap();
             let ask = r.varint().unwrap();
-            assert_eq!(r.varint().unwrap(), 0, "an own ask's number in a run is 0");
             assert_eq!(r.u8().unwrap(), ANSWER, "a kind 9 item holds an ANSWER message");
             let flags = r.u8().unwrap();
             let len = r.u32().unwrap();

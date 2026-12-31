@@ -38,7 +38,6 @@ pub mod file;
 pub mod flow;
 pub mod frame;
 pub mod groupseg;
-pub mod hand;
 pub mod ids;
 pub mod journal;
 pub mod line;
@@ -55,6 +54,7 @@ pub mod rows;
 pub mod slot;
 pub mod snapshot;
 pub mod start;
+pub mod step;
 pub mod system;
 pub mod tape;
 pub mod text;
@@ -151,7 +151,7 @@ pub enum Refused {
     /// op's, both, or a room write's alone; a bare mark's kind byte is
     /// `0x48` and nothing else.
     /// An ask's write alone ([`crate::Reader::ask_write`]) also refuses a
-    /// bare mark, and so does a hand-in's change, which is read as one
+    /// bare mark, and so does a step's write, which is read as one
     /// (SHAPES 10.2). In a record and an ask alike, change type 3 is refused
     /// first, as [`Refused::MustUnderstand`] (SHAPES 11.11 rule 3).
     BadKind,
@@ -159,8 +159,8 @@ pub enum Refused {
     /// 2): bit 6 says the stream and number are a deriver reader's stream
     /// and mark, so it is set exactly when the stream's bit 63 is. A mark
     /// with no such stream, or such a stream with no mark, would be judged
-    /// and applied as the other. In a hand-in (SHAPES 10.2), a change with
-    /// bit 6 set: a handler's write goes in the slot leader's stream
+    /// and applied as the other. In a step's question (SHAPES 10.2), a write
+    /// with bit 6 set: a handler's write goes in the slot leader's stream
     /// (`stream-numbers.12`), which is no deriver reader's.
     BadMark,
     /// A record's last more-flags byte of 0: a writer with no flag to set
@@ -247,12 +247,11 @@ pub enum Refused {
     /// members do not strictly rise by peer id, or a run whose group is not
     /// listed.
     BadLayout,
-    /// A hand-in whose own fields do not fit (SHAPES 10.2): an outcome
-    /// other than 0 to 2; a refusal code of 0, which means done, so no
-    /// refusal has it; a change's number in the run of 0, or one not above
-    /// the number before it in the same hand-in; or group "none", a root
-    /// call's, with outcome 0 or with a change. It names a fault in the
-    /// bytes, inside one process: it is no refusal code of SHAPES 11.7.
+    /// A field of what a handler hands down that does not fit (SHAPES
+    /// 10.2): a flag not named; a code 11.7 does not name; a write, or
+    /// places, beside a refusal; a read of a form not named, or of a key of
+    /// no step. It names a fault in the bytes, inside one process: it is no
+    /// refusal code of SHAPES 11.7.
     BadHand,
     /// A Raft term or log index past the bound its reader is given: a
     /// peer's frame is given 2^62 - 1 (SHAPES 7.4, `links.7`), so a
@@ -264,16 +263,14 @@ pub enum Refused {
     /// An op's bytes (SHAPES 7.5 field 16) not in their one form: a kind
     /// other than 1 to 6, a bounds byte of 0 or with a bit other than 0 and
     /// 1, or an op on a change that is not an update with no `at`; or a
-    /// touch (kind 6) on a field path, with a value other than `undefined`,
-    /// or in a hand-in.
+    /// touch (kind 6) on a field path, or with a value other than
+    /// `undefined`.
     BadOp,
     /// A room write (SHAPES 7.5 field 14 with more-flags bit 6;
     /// spec/SURFACE.md 5.9) not in its one form: a row key of more steps
     /// than one (one of none is [`Refused::EmptyKey`], as any write's is),
     /// a field path, `at` or an insert, an update whose value is not an
-    /// object, a guard other than none, or a room write in a batch; or a
-    /// hand-in's change that is a room write, since a handler's room write
-    /// is an own ask.
+    /// object, a guard other than none, or a room write in a batch.
     BadRoom,
     /// A write's ttl (SHAPES 7.5 field 20; spec/SURFACE.md 5.13 pick 8) not
     /// in its one form: 0, or 2^53 and more, or a ttl on a remove, an

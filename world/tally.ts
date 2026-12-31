@@ -7,7 +7,7 @@
 //   the id in its list, or `sim-run kernel-events --off <id>` bites.
 //   A seed: `RULE_OFF=<id>:<half> node world/run.ts --plant <config>`, seeds 1 to 20, ends
 //   `ok plant` on one of the id's configurations, tried in order; the kernel's by
-//   `sim-run beside hands 1 20 --off <id>`, where the kernel and its plain model must part.
+//   `sim-run beside steps 1 20 --off <id>`, where the kernel and its plain model must part.
 // Each run's output is kept in `<out>/`; with `--resume` a file already there is read again in
 // place of its run, so a restart loses little. The bars are the page's, fixed before the first run.
 //
@@ -273,16 +273,16 @@ const tally = async (out: string, jobs: number, tables: boolean): Promise<number
   const plants: Plant[] = []
   const kernelIds = new Set(pages[0]?.ids ?? [])
   // A red seed is a catch only if the same seeds are green with every rule on.
-  const on = await cached(out, 'beside-on', () => exec(simRun, ['beside', 'hands', '1', '20']))
-  if (!/^ok beside hands: 20 seeds$/m.test(on)) {
+  const on = await cached(out, 'beside-on', () => exec(simRun, ['beside', 'steps', '1', '20']))
+  if (!/^ok beside steps: 20 seeds$/m.test(on)) {
     process.stdout.write(`FAIL tally: the kernel and its plain model part with every rule on\n`)
     return 1
   }
   for (const id of kernelIds) {
     if (!halves.get(id)?.has('rust')) continue
-    const text = await cached(out, `beside-${id}`, () => exec(simRun, ['beside', 'hands', '1', '20', '--off', id]))
-    const red = /^FAIL beside hands seed (\d+)/m.exec(text)
-    if (red !== null) seeded.set(`${id}:rust`, `sim-run beside, hands seed ${red[1]}`)
+    const text = await cached(out, `beside-${id}`, () => exec(simRun, ['beside', 'steps', '1', '20', '--off', id]))
+    const red = /^FAIL beside steps seed (\d+)/m.exec(text)
+    if (red !== null) seeded.set(`${id}:rust`, `sim-run beside, steps seed ${red[1]}`)
   }
   for (const [id, h] of halves) {
     const site = SITES.find((s) => s.id === id)

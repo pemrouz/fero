@@ -12,7 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { FeroError, fero, op, type ServerOpened } from '../index.ts'
 import { Main, currentMain } from '../main.ts'
-import type { Ctx } from '../handler/run.ts'
+import type { Ctx } from '../handler/ctx.ts'
 import { health, settingsNow } from '../shell.ts'
 import { liveClient } from '../../client/src/live.ts'
 import { endAll, ownDir, port, until } from './real.ts'
@@ -189,32 +189,41 @@ test('a deriver holds the server after the handles it was given are closed, unti
   await until('the server ended', () => settingsNow() === null)
 })
 
-test('a handler reads its own write back, a row of the other group and every row, from this server\'s copy (spec/METHODS.md pick 6)', LIMIT, async () => {
+test('a method on the root reads its own write back, a row of the other group and every row, from this server\'s copy (spec/METHODS.md pick 6); one on a row reads its own write before it is kept, and calls at once to it run one by one (method-steps.1)', LIMIT, async () => {
   const at = await place()
+  type Row = { get(o?: unknown): Promise<unknown>, set(v: unknown): PromiseLike<{ version: string }>, qty: Row, take(n: number): PromiseLike<number> }
   const served = await fero('orders', {
     server: true, ...at,
     methods: {
+      async look(id: string, ctx: Ctx) {
+        const root = ctx.data as Row & Record<string, Row>
+        const row = root[id]!
+        const was = await row.qty.get()
+        const ack = await row.set({ qty: (was as number) - 1 })
+        const now = await row.get({ version: true }) as { value: unknown, version: string }
+        return { was, now: now.value, same: now.version === ack.version, other: await root.k2!.get(), rows: Object.keys(await root.get() as object).sort(), took: await row.take(1) }
+      },
       take: {
         at: 'row',
         async run(n: number, ctx: Ctx) {
-          type Row = { get(o?: unknown): Promise<unknown>, set(v: unknown): PromiseLike<{ version: string }>, qty: Row }
           const row = ctx.at as Row
-          const was = await row.qty.get()
-          const ack = await row.set({ qty: (was as number) - n })
-          const now = await row.get({ version: true }) as { value: unknown, version: string }
-          const other = (ctx.data as Record<string, Row>)['k2'] as Row
-          return { was, now: now.value, same: now.version === ack.version, other: await other.get(), rows: Object.keys(await (ctx.data as Row).get() as object).sort() }
+          const was = await row.qty.get() as number
+          if (was < n) throw new Error('sold out')
+          await row.set({ qty: was - n })
+          return await row.qty.get()
         },
       },
     },
   }) as ServerOpened
   await led('orders')
   const orders = await fero('orders', { hosts: at.hosts })
-  // The rows are the server's own writes: a client writes them through the method alone.
+  // The rows are the server's own writes: a client writes them through a method alone.
   await served.set(['k1'], { qty: 9 })
   await served.set(['k2'], 'two')
-  const got = await (orders.data as unknown as { k1: { take(n: number): PromiseLike<unknown> } }).k1.take(4)
-  assert.deepEqual(got, { was: 9, now: { qty: 5 }, same: true, other: 'two', rows: ['k1', 'k2'] })
+  const data = orders.data as unknown as { look(id: string): PromiseLike<unknown>, k1: Row }
+  assert.deepEqual(await data.look('k1'), { was: 9, now: { qty: 8 }, same: true, other: 'two', rows: ['k1', 'k2'], took: 7 })
+  const all = await Promise.allSettled(Array.from({ length: 10 }, () => data.k1.take(1)))
+  assert.deepEqual(all.map((r) => (r.status === 'fulfilled' ? r.value : (r.reason as FeroError).reason)).sort(), [0, 1, 2, 3, 4, 5, 6, 'sold out', 'sold out', 'sold out'])
   await orders.close()
   await served.close()
 })

@@ -54,8 +54,7 @@ pub const CONFLICT: u8 = 50;
 pub const FENCED: u8 = 51;
 /// `rule`: a write a rule of the app refuses.
 pub const RULE: u8 = 52;
-/// `threw`: app code threw. In a hand-in, the one refusal that comes with
-/// changes (SHAPES 10.2 field 4).
+/// `threw`: app code threw.
 pub const THREW: u8 = 56;
 /// `lapsed`: the attempt's session lapsed before its group took it. A
 /// group's first such refusal of a session is that session's end in its log

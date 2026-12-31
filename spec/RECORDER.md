@@ -200,11 +200,11 @@ It works on a world's trace of the `methods` configuration (`world/calls.ts`):
 
 **What it reads.** The replayed kernel gives a *line view* of each life: for each line call, its kind, its input's number, its answer, and the bytes a take or a read filled. From that the walk builds the main thread's turns again: the takes until one leaves nothing behind, then the calls app code made, then a pause of one macrotask for what those calls queued, then at most one hand-in. A step of the main thread that takes nothing shows only by its hand-in, at a later tick.
 
-**How a call runs.** Each call gets a fresh table of handlers, a fresh product `Run`, and a client of its own for the writes it sends as own asks, set to the clock and the resend times the life had. It gets the answers to its own writes, its group's loss and its resource's close at the points the tape has them. The times, ids and stream the run was given come from its notes ([METHODS](METHODS.md) pick 13; `world/given.ts`), and so does how each of its reads went: the rows come from call 6's bytes, and a read that waited is answered where its note says.
+**How a call runs.** Each call gets a fresh table of handlers. A call on the root gets a fresh product `Run`, and a client of its own for its own asks, set to the clock and the resend times the life had. A call on a row gets a fresh product `Step`, which is asked for a question at each call 10 that holds one of its own, and told what the kernel said to that one. Each gets its group's loss and its resource's close at the points the tape has them. The times, ids and stream the run was given come from its notes ([METHODS](METHODS.md) pick 13; `world/given.ts`), and so does how each of its reads went: the rows come from call 6's bytes, and a read that waited is answered where its note says.
 
 A run's own asks go down in a stream of their own, whose id its note gives, so the walk holds the asks of that stream to the replay's. Two fields are set to the recorded ones first, since a replay cannot know them: the ask's number and the resource check.
 
-**What it says.** `server <s> life <l> call <ask> on link <link> (<method> on <path>): differs at input <n> (event <e>): <item>`. The item is the first thing that differs: a hand-in's head, its write `<k>` or its end, a field of an own ask, or an item only one side has. A difference ends that call's replay and no other's.
+**What it says.** `server <s> life <l> call <ask> on link <link> (<method> on <path>): differs at input <n> (event <e>): <item>`. The item is the first thing that differs: a root call's end, a field of an own ask, the end, write `<k>` or reads of question `<n>`, or an item only one side has. A difference ends that call's replay and no other's.
 
 Not built yet:
 

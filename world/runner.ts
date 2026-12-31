@@ -22,7 +22,8 @@ import { type Reach, Derivation, DeriveRed, livesOf } from './derive.ts'
 import type { Endpoint } from './endpoint.ts'
 import { History } from './history.ts'
 import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, WAITS, hex, readItems, waitedBehind } from './items.ts'
-import { type Hand, entries } from '../server/test/hands.ts'
+import { type Asked, questions, saidTo } from '../server/test/asks.ts'
+import { entries } from '../server/test/entries.ts'
 import { type LapseCounts, type LeaseCounts, LapseRed, checkLapse, checkLease } from './lapse.ts'
 import { KIND, lineOver } from './line.ts'
 import { Fold, LogFault, readLog } from './log.ts'
@@ -71,8 +72,6 @@ interface Server {
   main: Main | null, app: ServerApp | null
   /** What the life's line calls showed: each name's number by call 8, the numbers kind 10 named. */
   numbers: Map<string, number>, opened: Set<number>
-  /** Each write a run of the life handed in by call 1 and no kind 9 has answered: link, ask and number. */
-  hands: Set<string>
   /** The tick of the life's last turn. */
   lastTurn: number
   /** The deriver's done marks the life sent and holds no answer to. */
@@ -82,7 +81,7 @@ interface Server {
  * The server step running now, as the `turn` monitor reads its line calls, with the
  * resources, by id as hex, whose kind 7 or kind 8 items its takes held.
  */
-interface Step { at: number, kind: number, takes: number, lastTake: number, more: boolean, handIns: number, noticed: Set<string>, runs: number, lastRun: string | null }
+interface Step { at: number, kind: number, takes: number, lastTake: number, more: boolean, handIns: number, noticed: Set<string>, runs: number, lastRun: string | null, asked: Asked[] }
 /** A seed's counts, for the drain measure. */
 export interface Counts {
   steps: number, lines: number, waits: number, scripted: number, tally: Tally
@@ -90,8 +89,8 @@ export interface Counts {
   turns: number, takes: number, handIns: number, faults: number, ownDone: number
   /** Turns that only fell due, a ticker's (the deriver's and the fresh points'): they take nothing. */
   dueTurns: number
-  /** The runs' entries handed in, the kind 9 items for their writes, the calls ended, and the runs' writes told `done`. */
-  runEntries: number, runAnswers: number, calls: number, runDone: number, runReads: number
+  /** The root calls' ends handed in, the steps' questions by what was said to each (`SAID`), the calls ended, and the root calls' writes told `done`. */
+  runEntries: number, said: number[], calls: number, runDone: number, runReads: number
   /** CL7's: calls with a copy on the client's frames, the still ones and their copies. */
   trips: number, still: number, stillCopies: number
   /** The milliseconds the client's monitors took: their reads in the loop and their checks at the end. */
@@ -179,7 +178,7 @@ export class Runner {
   waited = 0
   /** The most bytes a picture's row held on the last seed's clients' frames, as `flow` counts them against its part cap. */
   rowMost = 0
-  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, runAnswers: 0, calls: 0, runDone: 0, runReads: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0), fresh: [0, 0, 0, 0], lapse: { removed: 0, ended: 0, told: 0 }, lease: { lapsed: 0, stopped: 0, renewed: 0, answered: 0, conflicts: 0 }, stopped: 0, outputs: { captures: 0, compared: 0, told: 0 }, reads: { ...READS }, peeked: 0, refused: new Array<number>(256).fill(0), hands: new Array<number>(HAND_FORMS + 1).fill(0) }
+  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, said: [0, 0, 0, 0, 0, 0], calls: 0, runDone: 0, runReads: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0), fresh: [0, 0, 0, 0], lapse: { removed: 0, ended: 0, told: 0 }, lease: { lapsed: 0, stopped: 0, renewed: 0, answered: 0, conflicts: 0 }, stopped: 0, outputs: { captures: 0, compared: 0, told: 0 }, reads: { ...READS }, peeked: 0, refused: new Array<number>(256).fill(0), hands: new Array<number>(HAND_FORMS + 1).fill(0) }
   /** Whether the Rust half's rule is switched off now. */
   #planted = false
   /** The recorder's side: each seed's tapes and journals, and their checks (tape.ts). */
@@ -212,6 +211,7 @@ export class Runner {
         if (out.length !== n || n > buf.length) throw new Error(`world: a line call gave ${n} and filled ${out.length} of ${buf.length}`)
         buf.set(out)
         if (kind === KIND.take) this.#took(out)
+        if (kind === KIND.step) for (const [what = 0] of saidTo(out, (this.#step as Step).asked)) this.counts.said[what]!++
       }
       if (kind === KIND.open && input[0] === 1) this.#servers[this.#server]?.numbers.set(readText(new Reader(input, 1)), n)
       return n
@@ -223,6 +223,13 @@ export class Runner {
     const st = this.#step
     if (st === null) throw new Error('world: a line call outside a server\'s step')
     const red = (text: string): never => { throw new Red(`tick ${this.#tick}`, `monitor: ${text}`) }
+    const asRead = <T>(call: string, read: () => T): T => {
+      try {
+        return read()
+      } catch (e) {
+        return red(`turn: server ${st.at}'s ${call} does not read: ${textOf(e)}`)
+      }
+    }
     if (kind === KIND.take) {
       if (st.kind !== TURN) red(`turn: server ${st.at} took with no wake, in its ${st.kind === START ? 'start' : 'step'}`)
       // A take without kind 13 left nothing behind: no take after it (SHAPES 10.3, 10.7).
@@ -231,23 +238,17 @@ export class Runner {
       st.handIns++
       this.counts.handIns++
       if (st.handIns > 1) red(`turn: server ${st.at} handed in twice in one step`)
-      // Each write a run hands in waits for its kind 9; only a life with methods runs a call.
-      const s = this.#servers[st.at] as Server
-      let hands: Hand[]
-      try {
-        hands = entries(input).hands
-      } catch (e) {
-        return red(`turn: server ${st.at}'s call 1 does not read: ${textOf(e)}`)
-      }
-      if (hands.length > 0 && (s.app?.methods ?? null) === null) red(`turn: server ${st.at} handed in a run's hand-in on ${this.#config}, where no call is made`)
-      for (const h of hands) {
-        this.counts.runEntries++
-        for (const { number: n } of h.changes) {
-          const k = `${h.link}:${h.ask}:${n}`
-          if (s.hands.has(k)) red(`turn: server ${st.at} handed in write ${n} of the run of call ${h.ask} on link ${h.link} twice`)
-          s.hands.add(k)
-        }
-      }
+      const { ends } = asRead('call 1', () => entries(input))
+      // Only where a client calls a method does a server run one.
+      if (ends.length > 0 && !callsMethods(this.#config)) red(`turn: server ${st.at} handed in a call's end on ${this.#config}, where no call is made`)
+      this.counts.runEntries += ends.length
+    } else if (kind === KIND.step) {
+      const r = new Reader(input)
+      r.varint()
+      const group = r.u16()
+      r.varint()
+      st.asked = asRead('call 10', () => questions(input.subarray(r.at)))
+      if (!callsMethods(this.#config)) red(`turn: server ${st.at} asked group ${group} of a call's step on ${this.#config}, where no call is made`)
     } else if (kind === KIND.open && input[0] === 1) {
       const name = readText(new Reader(input, 1))
       if (!this.#binds(name)) red(`world: server ${st.at} opened ${name}, a name the world does not bind`)
@@ -302,13 +303,6 @@ export class Runner {
         // runs there, so a run's own stream (`stream-numbers.15`, J4) leaves no own ask to wait.
         if (this.#config === 'methods' && waitedBehind(it)) {
           throw new Error(`own ask ${it.number} answered retry: it waited behind a call of its own writer`)
-        }
-        // Kind 9 with a number: a write a run of the life handed in; 0, an own ask's, is node-asks'
-        // to hold.
-        if (it.kind === ANSWERS && (it.run ?? 0) > 0) {
-          const k = `${it.link}:${it.number}:${it.run}`
-          if (!s.hands.delete(k)) throw new Error(`an answer to write ${it.run} of the run of call ${it.number} on link ${it.link}, which no hand-in of the life holds`)
-          this.counts.runAnswers++
         }
       }
       this.counts.takeBytes += n
@@ -437,7 +431,7 @@ export class Runner {
     this.sim.begin(config, seed)
     this.tapes.begin(this.sim, cfg.servers)
     this.#now = this.sim.now()
-    this.#servers = Array.from({ length: cfg.servers }, (_, at): Server => ({ at, life: 0, fill: null, due: null, main: null, app: null, numbers: new Map(), opened: new Set(), hands: new Set(), lastTurn: -1, marksOut: 0 }))
+    this.#servers = Array.from({ length: cfg.servers }, (_, at): Server => ({ at, life: 0, fill: null, due: null, main: null, app: null, numbers: new Map(), opened: new Set(), lastTurn: -1, marksOut: 0 }))
     this.#crashedMarks = 0
     if (this.#o.clients === 'typescript') this.sim.healTicks(callsMethods(config) ? METHODS_HEAL_TICKS : HEAL_TICKS)
     this.#apps = []
@@ -665,11 +659,13 @@ export class Runner {
     // Nor while its stop is owed: a lease ask out past the world's calm holds the stop back.
     if (this.#endpoints.some((p) => p.stopOwed)) return false
     // `run-writes`: once the world has settled and no Node holds an ask open, a handler's write of
-    // a live life not yet ended never will: a run hands each down at its step's end.
+    // a live life not yet ended never will: a run hands each down at its step's end. On a shared root
+    // one told to try again waits first (`lineWait`), and is no Node's meanwhile.
     if (this.sim.openAsks() === 0) {
       for (const s of this.#servers) {
         const row = s.app?.runWaiting() ?? null
-        if (row !== null) throw new Red(`tick ${this.#tick}`, `monitor: run-writes: server ${s.at} life ${s.life}: a handler's write to ${row} never ended, and the world has settled`)
+        if (row === null || (shares(this.#config) && s.main?.client()?.open.some((a) => a.state !== 'out') === true)) continue
+        throw new Red(`tick ${this.#tick}`, `monitor: run-writes: server ${s.at} life ${s.life}: a handler's write to ${row} never ended, and the world has settled`)
       }
     }
     // Nor while a client has a lookup due or out: its next step dials or reads (spec/HEAL.md 5.1).
@@ -848,7 +844,7 @@ export class Runner {
       this.counts.turns++
     }
     this.#server = at
-    this.#step = { at, kind, takes: 0, lastTake: -1, more: false, handIns: 0, noticed: new Set(), runs: 0, lastRun: null }
+    this.#step = { at, kind, takes: 0, lastTake: -1, more: false, handIns: 0, noticed: new Set(), runs: 0, lastRun: null, asked: [] }
     this.#current = { fill: (into) => { if (s.fill === null) throw new Error(`world: server ${at} draws before its life`); s.fill(into) } }
     try {
       if (kind === START) this.#start(s)
@@ -900,7 +896,6 @@ export class Runner {
     s.fill = seeded(this.sim.lifeSeed(s.at))
     s.numbers = new Map()
     s.opened = new Set()
-    s.hands = new Set()
     s.lastTurn = -1
     // Count f: the life before ended by a crash with a done mark out.
     if (s.marksOut > 0) this.#crashedMarks++

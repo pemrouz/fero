@@ -1,0 +1,5 @@
+= {"form":"question","refused":"PastEnd"}
+00           # SHAPES 10.2 field 1 flags: none: a look
+07 00 00 00  # SHAPES 10.2 field 2 link: u32, 7
+03           # SHAPES 10.2 field 2 ask number: 3
+00           # SHAPES 10.2 field 4 count: 0 writes, and no count of reads after it; refused

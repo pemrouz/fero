@@ -74,6 +74,9 @@ export interface Line {
   // 9: a fresh point: Raft's read index of each group of a resource (server/DESIGN.md 2.13).
   // Gives the point's number; a take's kind 12 says when it ended.
   fresh(res: number): number
+  // 10: ask a step's questions: questions of calls that act alone on partitions of one group, back
+  // to back (SHAPES 10.2), and into buf what the group's leader says to each. Gives how many bytes.
+  step(res: number, group: number, questions: Uint8Array, buf: Uint8Array): number
 }
 
 let installed: Line | null = null
@@ -261,7 +264,7 @@ export const lineWhy = (name: string): Why | null => {
 type Exact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
 type Holds<T extends true> = T
 export type LineHolds = [
-  Holds<Exact<keyof Line, 'handIn' | 'take' | 'sub' | 'health' | 'drainTape' | 'read' | 'listen' | 'open' | 'close' | 'fresh'>>,
+  Holds<Exact<keyof Line, 'handIn' | 'take' | 'sub' | 'health' | 'drainTape' | 'read' | 'listen' | 'open' | 'close' | 'fresh' | 'step'>>,
   Holds<Exact<ReturnType<typeof line>, Line>>,
   Holds<Exact<Parameters<typeof installLine>, [l: Line]>>,
   Holds<Exact<ReadQuery['form'], 'key' | 'number' | 'pass' | 'count' | 'marks'>>,

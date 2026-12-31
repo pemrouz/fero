@@ -13,28 +13,32 @@
 // third `closed`, outcome `refused` (J7); a write that ends otherwise is red at once, and one
 // not ended is red at the end. The `done` ones go to `finish`.
 //
-// 2.9's "The `methods` configuration": on `methods` each life opens `totals` with
-// three methods, each on the row it is called on: `stamp(v)` sets it to v and returns its path;
-// `twice(v)` sets it to v, awaits that, sets it to v + 1 and returns its path; `boom(v)` sets it
-// to v and throws. `run-writes` watches each write a handler makes: it ends `done` or `unknown`
-// while the life lives, unless it was refused at issue, and the heal waits for those of the live
-// lives; the `done` ones go to `finish`.
+// 2.9's "The `methods` configuration": on `methods` and `shared-root` each life opens `totals` with twelve methods. Four
+// are called on a row, each a step that acts alone there (spec/STEPS.md): `stamp(v)` sets it to v and
+// returns its path; `twice(v)` sets it to v, awaits that, sets it to v + 1 and returns its path;
+// `boom(v)` sets a row that is not there to v, hears `conflict` where it is there, sets it to v and
+// throws, which keeps nothing; `add(v)` reads the row, sets it to 2,000 and (what it read + v) mod
+// 1,000, reads it again, and returns its path, both values, the time and an id. With v 1,000 or more
+// it first reads the row `READS` times, more than fit between two steps of the main thread, so that
+// others write there meanwhile and it runs again; each of its reads must give what the first did. No
+// other write of a step is told anything but done.
 //
-// `totals` has four more there: `spread(v)` writes v to
-// `totals.<q>` with no await and returns `{ at, ended }`, `ended` made true once that write ends;
-// `chain(v)` returns `await ctx.at.relay(v)`, and `relay(v)` `await ctx.at.stamp(v)`; `fan(v)`, a
-// root call, writes v to `totals.<q>` with no await, then returns `await ctx.data[p].stamp(v)`, p
-// the partition v mod 6 names. `q` is the first of the six partitions not in the group of the row
-// the call names, or for `fan` of p. A handler's own write is watched by `run-writes` as a
-// hand-in's is.
+// Eight are called on the root, p the partition v mod 6 names and q the first of the six not in p's
+// group: `spread(v)` writes v to q with no await and returns `{ at, ended }`, `at` p's path and
+// `ended` made true once that write ends; `fan(v)` writes v to q so, then returns `await
+// data[p].stamp(v)`; `chain(v)` returns `await data.relay(v)`, and `relay(v)` `await
+// data[p].stamp(v)`. And two that read (spec/METHODS.md, "The tests"): `look(v)` sets p, then q, to
+// v, awaiting each and then a `get()` of the row it wrote; then waits up to 100 ms for p to hold
+// another value; and returns p's path, whether it did, the time and an id. `bump(v)` adds v to each
+// of the two, by `set(fn)`, then touches it with a ttl of a day, which no seed reaches, in the same
+// way, and returns p's path; what it writes is 2,000 or more, which no ask of the world's holds. And
+// `race(v)` calls `data[p].add(v + 1000)` and `data.pound(v)`, which sets p to v three times, one
+// after another, as a writer of its own; it awaits both and returns what the first gave.
 //
-// And two that read (spec/METHODS.md, "The tests"): `look(v)` sets the row, then `totals.<q>`, to
-// v, awaiting each and then a `get()` of the row it wrote; then waits up to 100 ms for the row to
-// hold another value; and returns its path, whether it did, the time and an id. `bump(v)` adds v to
-// each of the two, by `set(fn)`, then touches it with a ttl of a day, which no seed reaches, in the
-// same way, and returns its path; what it writes is 2,000 or more, which no ask of the world's
-// holds. `run-reads`: each such `get()` gives the row at or past
-// the version its write was told.
+// `run-writes` watches each write a root call's handler makes: it ends `done` or `unknown` while the
+// life lives, unless it was refused at issue, and the heal waits for those of the live lives; the
+// `done` ones go to `finish`. `run-reads`: each such `get()` gives the row at or past the version its
+// write was told. `step-writes`: a step's ends done with no version, or is let go with its step.
 //
 // The deriver's (server/derive/DESIGN.md 5.1), in a configuration with a deriver and
 // the TypeScript clients: each life, once its opens of `orders` resolve, writes its own rows there,
@@ -53,16 +57,16 @@
 // In a directory world (spec/HEAL.md 5.1), each life also opens `extra`, which no client asks,
 // and closes its handle at the tick the world drew, so its Node withdraws it there.
 //
-// On `shared-root` (spec/DISK.md 2.5) each life gives `totals` one method more, `peek`, whose handler
-// reads the row it is called on with `get({ fresh: true })`; the client holds what it gives to
-// `fresh-read`.
+// On `shared-root` (spec/DISK.md 2.5) each life gives `totals` one root method more, `peek(v)`, which
+// gives p's row and version read with `get({ fresh: true })`, or null; the client holds what it gives
+// to `fresh-read`.
 //
 // The runner may give `opened` (2.8): called with each first open's handle once it
 // resolves, so on `text-key` the life builds its views over the handle's `data` (outputs.ts). A
 // throw there is the life's fault.
 import { fero, type ServerOpened } from '../server/open.ts'
 import { type Main } from '../server/main.ts'
-import type { Ctx } from '../server/handler/run.ts'
+import type { Ctx } from '../server/handler/ctx.ts'
 import { FeroError } from '../client/src/error.ts'
 import { type Ack, type Handle } from '../client/src/handle.ts'
 import { Writer } from '../client/src/codec/num.ts'
@@ -117,9 +121,10 @@ interface OwnWrite {
 export const UNBOUND = 'nowhere'
 
 /** The methods each life gives `totals` on `methods`, and on `shared-root`. */
-export const METHODS = ['stamp', 'twice', 'boom', 'spread', 'chain', 'relay', 'fan', 'look', 'bump'] as const
-
-/** The method each life gives `totals` on `shared-root` beside those: a handler's fresh read of its row (spec/DISK.md 2.5). */
+export const METHODS = ['stamp', 'twice', 'boom', 'add', 'spread', 'chain', 'relay', 'fan', 'look', 'bump', 'race', 'pound'] as const
+/** Those called on a row, each a step; the others are called on the root. */
+export const ON_ROW: ReadonlySet<string> = new Set(['stamp', 'twice', 'boom', 'add'])
+/** The method each life gives `totals` on `shared-root` beside those: a handler's fresh read of a row (spec/DISK.md 2.5). */
 export const PEEK = 'peek'
 
 /** How long `look` waits for another value. */
@@ -131,12 +136,18 @@ const DAY_MS = 86_400_000
 
 /** A lens as a handler writes, reads and calls through it. */
 export interface At {
-  set(v: unknown): Handle<Ack>
+  set(v: unknown, o?: { readonly if: { readonly absent: true } }): Handle<Ack>
   touch(o: { readonly ttl: number }): Handle<Ack>
   get(o: Waits & { version: true }): PromiseLike<{ readonly value: unknown, readonly version: string | undefined }>
+  get(): PromiseLike<unknown>
   relay(v: unknown): PromiseLike<unknown>
+  pound(v: unknown): PromiseLike<unknown>
   stamp(v: unknown): PromiseLike<unknown>
+  add(v: unknown): PromiseLike<unknown>
 }
+
+/** An `add`'s reads where it is long: a step has 64 rounds between two steps of the main thread (server/handler/steps.ts). */
+const READS = 130
 
 /** What a read waits for, and how long. */
 export interface Waits { readonly fresh?: true, readonly when?: (v: unknown) => boolean, readonly timeout?: number }
@@ -150,7 +161,7 @@ export const sendWrite = (at: At, v: unknown): Handle<Ack> => (v === TOUCH ? at.
 /** A row's group, by the world's layout: split at slot 2,048. */
 const groupOfRow = (row: string): number => (slotOfText(row) >= 2048 ? 1 : 0)
 
-/** The first of the six partitions not in `row`'s group: where `spread` and `fan` write. */
+/** The first of the six partitions not in `row`'s group. */
 const otherOf = (row: string): string => PARTS.find((p) => groupOfRow(p) !== groupOfRow(row)) as string
 
 /** The row a lens's path names: its text's second step. */
@@ -160,66 +171,91 @@ const rowOfLens = (at: unknown): string => String(at).split('.')[1] as string
 export type Wrote = readonly [row: string, version: string]
 const wroteAt = (at: At, ack: Ack): Wrote => [rowOfLens(at), ack.version as string]
 
-/**
- * The handlers of `totals` on `methods`, each on the row it is called on, every write a handler
- * makes through `write`, and each read of a row one was told `ack` of through `read`. A life's table
- * watches them for `run-writes` and `run-reads`; the replay of a call (world/calls.ts) makes a table
- * of its own for each call it replays, so a handler runs alone.
- */
-export const methodTable = (write: (at: At, v: unknown) => Handle<Ack>, read: (at: At, ack: Ack, o?: Waits) => Promise<void>): Record<(typeof METHODS)[number], (v: number, ctx: Ctx) => unknown> => ({
-  stamp: (v, ctx) => {
-    write(ctx.at as At, v)
-    return String(ctx.at)
-  },
-  twice: async (v, ctx) => {
-    await write(ctx.at as At, v)
-    write(ctx.at as At, v + 1)
-    return String(ctx.at)
-  },
-  boom: (v, ctx) => {
-    write(ctx.at as At, v)
-    throw new Error('boom')
-  },
-  spread: (v, ctx) => {
-    const root = ctx.data as Record<string, At>
-    const w = write(root[otherOf(rowOfLens(ctx.at))] as At, v)
-    const out = { at: String(ctx.at), ended: false }
-    const mark = (): void => { out.ended = true }
-    w.then(mark, mark)
-    return out
-  },
-  chain: async (v, ctx) => await (ctx.at as At).relay(v),
-  relay: async (v, ctx) => await (ctx.at as At).stamp(v),
-  fan: async (v, ctx) => {
-    const root = ctx.data as Record<string, At>
-    const p = PARTS[v % PARTS.length] as string
-    write(root[otherOf(p)] as At, v)
-    return await (root[p] as At).stamp(v)
-  },
-  look: async (v, ctx) => {
-    const at = ctx.at as At, far = (ctx.data as Record<string, At>)[otherOf(rowOfLens(at))] as At
-    const told = await write(at, v)
-    await read(at, told)
-    const there = await write(far, v)
-    await read(far, there)
-    const moved = await read(at, told, { when: (is) => is !== v, timeout: LOOK_MS }).then(() => true, () => false)
-    return { at: String(at), moved, now: ctx.now(), id: ctx.id(), wrote: [wroteAt(at, told), wroteAt(far, there)] }
-  },
-  bump: async (v, ctx) => {
-    const at = ctx.at as At, far = (ctx.data as Record<string, At>)[otherOf(rowOfLens(at))] as At
-    const add = (is: unknown): number => 2000 + ((typeof is === 'number' ? is : 0) + v) % 1000
-    const wrote = []
-    for (const row of [at, far]) {
-      await write(row, add)
-      const told = await write(row, TOUCH)
-      await read(row, told)
-      wrote.push(wroteAt(row, told))
-    }
-    return { at: String(at), wrote }
-  },
-})
+/** Watches one write a handler makes: a root call's, or a step's. */
+type Writes = (at: At, v: unknown) => Handle<Ack>
 
-/** One write a handler made: its row, whether it was refused at issue, and what it came to. */
+/**
+ * The handlers of `totals` on `methods`: each write a root call's makes through `write`, a step's
+ * through `inStep`, and each read of a row one was told `ack` of through `read`. A life's table
+ * watches them for `run-writes`, `step-writes` and `run-reads`; the replay of a call (world/calls.ts)
+ * makes a table of its own for each call it replays, so a handler runs alone.
+ */
+export const methodTable = (write: Writes, inStep: Writes, read: (at: At, ack: Ack, o?: Waits) => Promise<void>): Record<(typeof METHODS)[number] | typeof PEEK, (v: number, ctx: Ctx) => unknown> => {
+  /** The two rows a root call's `v` names: its own, and one of the other group. */
+  const both = (v: number, ctx: Ctx): [At, At] => {
+    const p = PARTS[v % PARTS.length] as string, data = ctx.data as Record<string, At>
+    return [data[p] as At, data[otherOf(p)] as At]
+  }
+  return {
+    stamp: (v, ctx) => {
+      inStep(ctx.at as At, v)
+      return String(ctx.at)
+    },
+    twice: async (v, ctx) => {
+      await inStep(ctx.at as At, v)
+      inStep(ctx.at as At, v + 1)
+      return String(ctx.at)
+    },
+    boom: async (v, ctx) => {
+      const at = ctx.at as At
+      await at.set(v, { if: { absent: true } }).then(() => {}, (e: unknown) => { if ((e as FeroError).code !== 'conflict') throw e })
+      inStep(at, v)
+      throw new Error('boom')
+    },
+    add: async (v, ctx) => {
+      const at = ctx.at as At
+      const was = await at.get() ?? 0
+      for (let k = 0; v >= 1000 && k < READS; k++) if (await at.get() !== was && was !== 0) throw new Error('its row changed as it ran')
+      inStep(at, 2000 + ((was as number) + v) % 1000)
+      return { at: String(at), was, now: await at.get(), time: ctx.now(), id: ctx.id() }
+    },
+    spread: (v, ctx) => {
+      const [at, far] = both(v, ctx)
+      const w = write(far, v)
+      const out = { at: String(at), ended: false }
+      const mark = (): void => { out.ended = true }
+      w.then(mark, mark)
+      return out
+    },
+    chain: async (v, ctx) => await (ctx.data as unknown as At).relay(v),
+    relay: async (v, ctx) => await both(v, ctx)[0].stamp(v),
+    fan: async (v, ctx) => {
+      const [at, far] = both(v, ctx)
+      write(far, v)
+      return await at.stamp(v)
+    },
+    look: async (v, ctx) => {
+      const [at, far] = both(v, ctx)
+      const told = await write(at, v)
+      await read(at, told)
+      const there = await write(far, v)
+      await read(far, there)
+      const moved = await read(at, told, { when: (is) => is !== v, timeout: LOOK_MS }).then(() => true, () => false)
+      return { at: String(at), moved, now: ctx.now(), id: ctx.id(), wrote: [wroteAt(at, told), wroteAt(far, there)] }
+    },
+    bump: async (v, ctx) => {
+      const rows = both(v, ctx)
+      const add = (is: unknown): number => 2000 + ((typeof is === 'number' ? is : 0) + v) % 1000
+      const wrote = []
+      for (const row of rows) {
+        await write(row, add)
+        const told = await write(row, TOUCH)
+        await read(row, told)
+        wrote.push(wroteAt(row, told))
+      }
+      return { at: String(rows[0]), wrote }
+    },
+    race: async (v, ctx) => {
+      const h = both(v, ctx)[0].add(v + 1000)
+      await (ctx.data as unknown as At).pound(v)
+      return await h
+    },
+    pound: async (v, ctx) => { for (let k = 0; k < 3; k++) await write(both(v, ctx)[0], v) },
+    peek: async (v, ctx) => await both(v, ctx)[0].get({ fresh: true, version: true }) ?? null,
+  }
+}
+
+/** One write a root call's handler made: its row, whether it was refused at issue, and what it came to. */
 interface RunWrite {
   readonly row: string
   readonly atIssue: boolean
@@ -348,14 +384,22 @@ export class ServerApp {
     return this.#pointsOpen > 0 ? `${this.#pointsOpen} fresh point${this.#pointsOpen === 1 ? '' : 's'} never ended` : null
   }
 
-  /** `totals`' methods, `fan` called on the root and the others on a row (`call-path.1`), each write watched; with `peek`, which gives its row and version read fresh, or null, where the life has it. */
+  /** `totals`' methods, each called on the root or on a row (`call-path.1`), each write watched. */
   #table(): Record<string, unknown> {
-    const { fan, ...onRow } = methodTable((at, v) => this.#runWrite(at, v), (at, ack, o) => this.#runRead(at, ack, o))
-    const peek = async (_v: number, ctx: Ctx): Promise<unknown> => await (ctx.at as At).get({ fresh: true, version: true }) ?? null
-    return { fan, ...Object.fromEntries(Object.entries({ ...onRow, ...(this.methods?.has(PEEK) === true ? { peek } : {}) }).map(([k, run]) => [k, { at: 'row', run }])) }
+    const all = methodTable((at, v) => this.#runWrite(at, v), (at, v) => this.#stepWrite(at, v), (at, ack, o) => this.#runRead(at, ack, o))
+    return Object.fromEntries(Object.entries(all).filter(([k]) => this.methods?.has(k)).map(([k, run]) => [k, ON_ROW.has(k) ? { at: 'row', run } : run]))
   }
 
-  /** One write of a handler, watched by `run-writes`: done or `unknown`, unless refused at issue; a `set(fn)` whose every try was beaten, `conflict`. */
+  /** One write of a step, watched by `step-writes`: nothing refuses the world's, and none is told a version. */
+  #stepWrite(at: At, v: unknown): Handle<Ack> {
+    const handle = sendWrite(at, v)
+    const where = `monitor: step-writes: server ${this.at} life ${this.#life}: a step's write to ${String(at)}`
+    handle.then((ack) => { if (ack.version !== undefined) this.fault ??= `${where} told done at ${ack.version}` },
+      (e: unknown) => { this.fault ??= `${where} ended ${e instanceof FeroError ? e.code : String(e)}` })
+    return handle
+  }
+
+  /** One write of a root call's handler, watched by `run-writes`: done or `unknown`, unless refused at issue; a `set(fn)` whose every try was beaten, `conflict`. */
   #runWrite(at: At, v: unknown): Handle<Ack> {
     let tries = 0
     const fn = typeof v === 'function' ? v as (now: unknown) => unknown : null

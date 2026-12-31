@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fero, type ServerOpened } from '../index.ts'
-import type { Ctx } from '../handler/run.ts'
+import type { Ctx } from '../handler/ctx.ts'
 import { stopShell } from '../shell.ts'
 import { endAll, ownDir, port, until } from './real.ts'
 
@@ -32,12 +32,12 @@ test('a stop leaves nothing waiting for ever: a write in flight on the server\'s
   assert.deepEqual(ends.sort(), ['after: closed', 'in flight: closed', 'opening: closed'])
 })
 
-test('a stop ends a handler\'s writes in flight too, on its own group\'s row and on the other\'s, so what the handler does after them runs', { timeout: 60_000 }, async () => {
+test('a stop ends a handler\'s writes in flight too, on rows of both groups, so what the handler does after them runs', { timeout: 60_000 }, async () => {
   const host = `127.0.0.1:${await port()}`
   const ends: string[] = []
   const told = (what: string, p: PromiseLike<unknown>): Promise<unknown> => Promise.resolve(p).then(() => ends.push(`${what}: done`), (e: { code?: string }) => ends.push(`${what}: ${e.code}`))
-  await fero('orders', { ...own(host), methods: { save: { at: 'row',
-    async run(_: unknown, ctx: Ctx) {
+  await fero('orders', { ...own(host), methods: {
+    async save(_: unknown, ctx: Ctx) {
       const rows = ctx.data as unknown as Record<string, { set(v: unknown): PromiseLike<unknown> }>
       // Of eight rows some are of each group.
       const all = Array.from({ length: 8 }, (_x, k) => told('in flight', rows[`p${k}`]!.set(1)))
@@ -45,9 +45,9 @@ test('a stop ends a handler\'s writes in flight too, on its own group\'s row and
       await Promise.all(all)
       ends.push('cleaned up')
     },
-  } } })
+  } })
   const orders = await fero('orders', { hosts: host, project: 'stop-test' })
-  told('call', (orders.data as unknown as { k: { save(): PromiseLike<unknown> } }).k.save())
+  told('call', (orders.data as unknown as { save(): PromiseLike<unknown> }).save())
   await new Promise((ok) => { setTimeout(ok, 1_000) })
   endAll()
   assert.deepEqual(ends.filter((e) => !e.startsWith('call')), [...Array<string>(8).fill('in flight: closed'), 'cleaned up'])

@@ -7,7 +7,7 @@
 //! NaN the machine makes is read as the one legal NaN.
 //!
 //! W1: a write with an op, written and read back by the strict read, by
-//! structure inside a hand-in, by `put_item` and by the read that encodes
+//! structure inside a step's question, by `put_item` and by the read that encodes
 //! again; and each form the reads refuse.
 #![allow(clippy::float_arithmetic)]
 
@@ -236,21 +236,20 @@ fn a_write_with_an_op_reads_back_by_each_reader() {
 }
 
 #[test]
-fn an_op_rides_a_hand_in_and_the_read_that_encodes_again() {
-    // A hand-in of one change with an op: read strictly, then by structure.
+fn an_op_rides_a_steps_question() {
+    // A look with one write with an op: read strictly, then by structure.
     let operand = enc(&Value::Int(2));
-    let mut h = vec![7u8; 16];
-    h.extend_from_slice(&[1, 0, 9, 0, 0, 0, 3, 0, 1, 1]);
-    put_ask_op_write(&mut h, false, &ROWS, &[Step::Text("stock")], &operand, Guard::None, ops()[5].0);
-    let hand = wire::hand::read(&h, &mut Keys::new()).unwrap();
-    let writes: Vec<_> = hand.writes().collect();
-    assert_eq!(writes.len(), 1);
-    assert_eq!(writes[0].write.op, Some(ops()[5].0));
-    // A marked write with an op is still no hand-in's change.
-    let mut m = vec![7u8; 16];
-    m.extend_from_slice(&[1, 0, 9, 0, 0, 0, 3, 0, 1, 1]);
+    let mut q = vec![2, 9, 0, 0, 0, 3, 1];
+    put_ask_op_write(&mut q, false, &ROWS, &[Step::Text("stock")], &operand, Guard::None, ops()[5].0);
+    q.push(0);
+    let mut walk = Reader::new(&q).question(&mut Keys::new()).unwrap().writes;
+    assert_eq!(walk.write().map(|w| w.op), Some(Some(ops()[5].0)));
+    assert_eq!(walk.write(), None);
+    // A marked write with an op is still no step's.
+    let mut m = vec![2, 9, 0, 0, 0, 3, 1];
     put_ask_op_write(&mut m, true, &ROWS, &[], &operand, Guard::None, Op::Add);
-    assert_eq!(wire::hand::read(&m, &mut Keys::new()).map(|_| ()), Err(Refused::BadMark));
+    m.push(0);
+    assert_eq!(Reader::new(&m).question(&mut Keys::new()).map(|_| ()), Err(Refused::BadMark));
 }
 
 #[test]

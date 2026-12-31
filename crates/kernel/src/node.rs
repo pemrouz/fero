@@ -615,6 +615,8 @@ pub struct Node {
     pub(crate) check: Vec<u8>,
     /// The room the strict reads keep a wide object's keys in.
     pub(crate) keys: wire::Keys,
+    /// Room for what is said to a call 10's questions.
+    pub(crate) said: Vec<u8>,
     /// The live link's server half, and its effects, reused.
     pub(crate) flow: flow::Links,
     pub(crate) ffx: flow::Effects,
@@ -635,9 +637,6 @@ pub struct Node {
     /// The kind 9 items waiting for a take, the answers to own asks, in the
     /// order made.
     pub(crate) answered: Vec<u8>,
-    /// The kind 9 items in `answered` that answer a run's handed-in
-    /// write: its resource, and where it starts and ends there, in order.
-    pub(crate) hand_marks: Vec<(u64, u64, u64)>,
     /// Each call judged at a group this copy leads and not yet handed up
     /// nor answered: its resource and its whole `ASK` message, by its link
     /// and ask number.
@@ -649,7 +648,7 @@ pub struct Node {
     pub(crate) going: Vec<(u64, u32, u64, Vec<u8>)>,
     /// Each root call taken and not yet answered: its resource, and
     /// whether its answer owes field 12, by its link and ask number. No
-    /// group holds it; its end comes as a hand-in of group "none".
+    /// group holds it; its end comes by call 1.
     pub(crate) roots: BTreeMap<(u32, u64), (u64, bool)>,
     /// N18's off form alone: batches to copy at the take, by their place.
     pub(crate) later: Vec<(u64, flow::RingAt)>,
@@ -754,6 +753,7 @@ impl Node {
             msg: Vec::new(),
             check: Vec::new(),
             keys: wire::Keys::new(),
+            said: Vec::new(),
             flow: flow::Links::new(o.dials),
             ffx: flow::Effects::new(),
             feeds: BTreeMap::new(),
@@ -763,7 +763,6 @@ impl Node {
             walk_after: None,
             local: Vec::new(),
             answered: Vec::new(),
-            hand_marks: Vec::new(),
             ups: BTreeMap::new(),
             going: Vec::new(),
             roots: BTreeMap::new(),
@@ -1726,7 +1725,6 @@ impl Node {
             + cap(&fx.before)
             + cap(&fx.again)
             + cap(&fx.calls)
-            + cap(&fx.hands)
             + cap(&fx.ends)
             + cap(&fx.results)
             + cap(&fx.judged);

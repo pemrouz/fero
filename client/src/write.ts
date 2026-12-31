@@ -297,7 +297,7 @@ const versionOf = (v: Parts | null): string | undefined => (v === null ? undefin
  * The `Ack` of a write's done answer: its version, and, for an op, the number it made (field 10;
  * spec/SURFACE.md 5.6 pick 8). A client's write and a handler's both end with it.
  */
-export const ackOf = (key: readonly string[], ans: Answer, body: AskBody, attempt: AttemptName | null): Ack =>
+export const ackOf = (key: readonly string[], ans: Pick<Answer, 'version' | 'skipped' | 'result'>, body: AskBody, attempt: AttemptName | null): Ack =>
   new Ack(key, versionOf(ans.version), ans.skipped, attempt, carriesOp(body) ? ans.result : null)
 
 /**
@@ -315,7 +315,7 @@ const LEADER_NO_ROWS = { detail: 'a write other than a set of a whole row with n
  * no ttl, its `no-rows`, and the names of the resource's methods, which its `no-such-method` and its
  * `methods-only` bring as their reason (spec/METHODS.md pick 14).
  */
-const wordsOf = ({ code, reason }: Answer, body?: AskBody): Partial<ErrorParts> => {
+const wordsOf = ({ code, reason }: Pick<Answer, 'code' | 'reason'>, body?: AskBody): Partial<ErrorParts> => {
   if (code === BAD_ARG && body?.kind === 'item' && body.kept === true) return LEADER_BAD_ARG
   if (code === NO_ROWS) return LEADER_NO_ROWS
   const named = (code === NO_SUCH_METHOD || code === METHODS_ONLY) && reason
@@ -327,7 +327,7 @@ const wordsOf = ({ code, reason }: Answer, body?: AskBody): Partial<ErrorParts> 
  * brought. Its `body` tells a touch with no ttl; its retry after is the caller's to pass: a
  * handler's error carries none.
  */
-export const refusalOf = (ans: Answer, parts: Omit<ErrorParts, 'code'>, body?: AskBody): Error =>
+export const refusalOf = (ans: Pick<Answer, 'code' | 'current' | 'reason'>, parts: Omit<ErrorParts, 'code'>, body?: AskBody): Error =>
   fromWire(ans.code, { ...wordsOf(ans, body), ...parts, current: versionOf(ans.code === FENCED && isZero(ans.current) ? null : ans.current), reason: ans.reason ?? undefined })
 
 /**
