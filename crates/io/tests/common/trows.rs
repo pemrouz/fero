@@ -64,6 +64,10 @@ pub const TAKE_ROWS: &[(&str, Row)] = &[
         a_table_whose_folder_was_deleted_is_refused_and_none_made,
     ),
     ("a_kept_table_whose_folder_goes_is_never_begun_anew", a_kept_table_whose_folder_goes_is_never_begun_anew),
+    (
+        "a_hold_or_a_record_that_does_not_read_breaks_its_table_alone",
+        a_hold_or_a_record_that_does_not_read_breaks_its_table_alone,
+    ),
     ("a_start_outlives_a_power_cut_after_the_take", a_start_outlives_a_power_cut_after_the_take),
     (
         "a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table",
@@ -563,6 +567,30 @@ fn a_kept_table_whose_folder_goes_is_never_begun_anew() -> Result<(), String> {
                 break;
             }
         }
+    }
+    Ok(())
+}
+
+/// DISK 2.3, "A broken table stops alone": the highest hold, its start's
+/// record or the hold of the newest `start` cannot be read, as on a bad
+/// sector. The take is refused, naming the file; it does not fail with the
+/// disk's error, which would stop the server, and another table is taken.
+fn a_hold_or_a_record_that_does_not_read_breaks_its_table_alone() -> Result<(), String> {
+    for bad in ["data/orders/0/hold-2", "data/#log/000000000000000c", "data/orders/0/hold-1"] {
+        let root = Scratch::new();
+        let r = root.path();
+        kept_table(r)?;
+        // A taker that ended before it wrote a `start`.
+        fs::write(folder(r, 0).join("hold-2"), hold_line(0xc, 1)).map_err(|e| e.to_string())?;
+        // A folder at its name reads as an error, as a bad sector does.
+        let path = r.join(bad);
+        let _ = fs::remove_file(&path);
+        fs::create_dir(&path).map_err(|e| e.to_string())?;
+        let b = takes(r, 0xb, Arc::new(RealDisk));
+        let why = take(&b).err().ok_or_else(|| format!("{bad} does not read, and the table is held"))?;
+        let named = why.contains("journal-unreadable") && why.contains(&*path.to_string_lossy());
+        check!(named, "{bad} does not read: {why}");
+        b.take("people", &|| Some(1), &|_| {}).map_err(|e| format!("another table: {e}"))?;
     }
     Ok(())
 }

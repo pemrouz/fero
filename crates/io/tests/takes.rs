@@ -78,6 +78,11 @@ fn a_kept_table_whose_folder_goes_is_never_begun_anew() {
 }
 
 #[test]
+fn a_hold_or_a_record_that_does_not_read_breaks_its_table_alone() {
+    row("a_hold_or_a_record_that_does_not_read_breaks_its_table_alone");
+}
+
+#[test]
 fn a_start_outlives_a_power_cut_after_the_take() {
     row("a_start_outlives_a_power_cut_after_the_take");
 }

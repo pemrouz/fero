@@ -360,8 +360,8 @@ impl Takes {
     ///
     /// # Errors
     /// A refusal breaks this table alone (DISK 2.3): `journal-unreadable`
-    /// for a file its `start` names gone, or a `start` or a log that does
-    /// not read; `group-tainted`, `dir-version` or `dir-condemned` for a
+    /// for a file its `start` names gone, or a hold, a `start`, a log or the
+    /// record of a start that does not read; `group-tainted`, `dir-version` or `dir-condemned` for a
     /// log file read as boot judges it; `config` for two names in one
     /// folder. The disk's error stops the server.
     pub fn take(
@@ -565,9 +565,7 @@ impl Takes {
     /// Judges hold `n` of `folder`: free when gone, let go, torn, this
     /// start's own, or its start gone; else as its start's record says.
     fn judge(&self, folder: &Path, n: u64) -> Result<Judged, Error> {
-        let Some(bytes) = found(self.disk.read_small(&folder.join(format!("hold-{n}"))))? else {
-            return Ok(Judged::Changed);
-        };
+        let Some(bytes) = hold_of(&*self.disk, folder, n)? else { return Ok(Judged::Changed) };
         Ok(match read_hold(&bytes) {
             // A hold is made whole, so one that does not read is damaged,
             // and names no holder to wait for.
@@ -579,7 +577,8 @@ impl Takes {
                 if upto.is_some() || w == self.word {
                     return Ok(Judged::Gone);
                 }
-                judge_start(&*self.disk, &self.me, self.dials, &self.log().join(word_name(w)))?
+                let record = self.log().join(word_name(w));
+                judge_start(&*self.disk, &self.me, self.dials, &record).map_err(|e| unread(&record, &e))?
             }
         })
     }
@@ -683,12 +682,7 @@ impl Takes {
         let Some(&(m, w)) = starts(&names).iter().rev().find(|(m, _)| *m <= n) else { return Ok(None) };
         let path = folder.join(start_name(m, w));
         let read = found(self.disk.open_read(&path).and_then(|h| self.disk.read_all(&h)));
-        let bytes = match read {
-            Ok(None) => return Err(Lack::missing(&path)),
-            Ok(Some(bytes)) => bytes,
-            // One the disk cannot read is one that does not read.
-            Err(_) => Vec::new(),
-        };
+        let Some(bytes) = read.map_err(|e| unread(&path, &e))? else { return Err(Lack::missing(&path)) };
         match read_start(&bytes) {
             Ok(s) if s.name != table => Err(alias(&self.table(table), &s.name, table).into()),
             Ok(s) if s.hold == m && s.word == w => Ok(Some(s)),
@@ -794,7 +788,8 @@ impl Takes {
             .collect();
         for name in names {
             let Some(w) = name.strip_suffix(".new").and_then(|s| word_of(s.rsplit_once('-')?.1)) else { continue };
-            if live_now(&*self.disk, &self.me, self.dials, &self.log().join(word_name(w)))?.is_none() {
+            // One whose start's record does not read stays.
+            if let Ok(None) = live_now(&*self.disk, &self.me, self.dials, &self.log().join(word_name(w))) {
                 old.push((0, 0, name));
             }
         }
@@ -883,7 +878,7 @@ impl Takes {
         (0..2).find_map(|g| {
             let folder = self.folder(table, g);
             let top = *holds(&self.disk.list(&folder).ok()?).last()?;
-            match read_hold(&self.disk.read_small(&folder.join(format!("hold-{top}"))).ok()?)? {
+            match read_hold(&hold_of(&*self.disk, &folder, top).ok()??)? {
                 (w, None) if w != self.word => {
                     live_now(&*self.disk, &self.me, self.dials, &self.log().join(word_name(w))).ok()?
                 }
@@ -986,10 +981,21 @@ fn alias(folder: &Path, other: &str, table: &str) -> Error {
     .into()
 }
 
+/// The refusal of a table that stands on `file`, which the disk cannot read:
+/// the table is broken, and no other (DISK 2.3).
+fn unread(file: &Path, e: &io::Error) -> Error {
+    Refused::journal_unreadable(format!("{} does not read: {e}", shown(file).display())).into()
+}
+
+/// Hold `n` of `folder`, its bytes, if it is there.
+fn hold_of(disk: &dyn Disk, folder: &Path, n: u64) -> Result<Option<Vec<u8>>, Error> {
+    let path = folder.join(format!("hold-{n}"));
+    found(disk.read_small(&path)).map_err(|e| unread(&path, &e))
+}
+
 /// Where hold `m` of `folder` was let go, if it was.
-fn let_go_of(disk: &dyn Disk, folder: &Path, m: u64) -> io::Result<Option<u64>> {
-    let bytes = found(disk.read_small(&folder.join(format!("hold-{m}"))))?;
-    Ok(bytes.as_deref().and_then(read_hold).and_then(|(_, upto)| upto))
+fn let_go_of(disk: &dyn Disk, folder: &Path, m: u64) -> Result<Option<u64>, Error> {
+    Ok(hold_of(disk, folder, m)?.as_deref().and_then(read_hold).and_then(|(_, upto)| upto))
 }
 
 /// The ranges `s` names, then its holder's own lines from where they
@@ -1217,7 +1223,8 @@ pub(crate) fn read(disk: &dyn Disk, root: &Path, table: &str) -> io::Result<Vec<
                 id = id_of(s.table);
             }
             let Some(id) = id else { break };
-            for r in &ranges_of(&s, let_go_of(disk, &folder(g), s.hold)?) {
+            let upto = let_go_of(disk, &folder(g), s.hold).map_err(|e| bad(e.to_string()))?;
+            for r in &ranges_of(&s, upto) {
                 match reads.read((disk, &log, s.header.member), r, id, g) {
                     Ok((got, _)) => rows.extend(got),
                     Err(Lack::Missing(f)) => return Err(bad(format!("{f}, which a start names, is not there"))),
