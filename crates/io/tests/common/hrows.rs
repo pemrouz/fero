@@ -237,9 +237,10 @@ struct Up {
 }
 
 impl Up {
-    /// Whether it answered the open numbered `n` and leads both groups.
+    /// Whether it answered the open numbered `n` and leads both groups. No,
+    /// for one whose kernel thread stopped as it was asked, which panics.
     fn holds(&self, n: u64) -> bool {
-        self.s.is_open(n) && leads(&self.s)
+        self.s.is_open(n) && catch_unwind(AssertUnwindSafe(|| leads(&self.s))).unwrap_or(false)
     }
 
     fn stopped(&self) -> Vec<String> {

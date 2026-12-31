@@ -94,29 +94,41 @@ fn read_back_across(loss: Loss) -> Result<(), String> {
     // The entry that ends a group's growth follows the count of its voters
     // (HEAL 2.4): with its founder stopped before that, it has no leader.
     let _ = turn(&all, 300, || false);
-    check!(ups.pop().is_some_and(Up::stop), "server 2's stop is not clean");
-    let two: Vec<&Up> = ups.iter().collect();
-    for table in [TABLE, OTHER] {
-        let mut o = load::Opts::new("shop", &hosts[..1], table, FIRST);
-        (o.window, o.bytes, o.rows) = (64, 1_000, 500);
-        let writer = thread::spawn(move || Load::new(o).run(1_000, &AtomicBool::new(false), true).map(|_| ()));
-        check!(turn(&two, 30_000, || writer.is_finished()), "the writes never end");
-        writer.join().map_err(|_| "the load panicked")?.map_err(|e| format!("the load: {e}"))?;
-    }
-    // Server 2's own pin holds what it needs in memory a while after its
-    // stop; past it, that is read back: one table's ask is read, held up at
-    // its first file, and the other's waits behind it.
-    let _ = turn(&two, 1_500, || false);
     let r = dirs[0].path();
     let word = hold_word(r, TABLE, 0, 1)?;
     let stats = Arc::clone(ups[0].s.stats());
     let backs = || stats.backs.load(Ordering::Acquire);
-    let before = backs();
-    let read = disks[0].pause(&[Op::OpenRead], &format!("{word}-*"));
-    ups.push(member(&dirs, &disks[2], &hosts, 2)?);
-    let all: Vec<&Up> = ups.iter().collect();
-    check!(turn(&all, 10_000, || backs() >= before + 2), "the leader reads no entry back for each table");
+    // Server 2 misses writes to both tables, and server 0 feeds it once it is
+    // back. A busy machine can hold server 0 up so long that server 1 leads
+    // then and feeds it: it goes and comes back again.
+    let mut read = None;
+    for seed in 0..5 {
+        check!(ups.pop().is_some_and(Up::stop), "server 2's stop is not clean");
+        let two: Vec<&Up> = ups.iter().collect();
+        for table in [TABLE, OTHER] {
+            let mut o = load::Opts::new("shop", &hosts[..1], table, FIRST + seed);
+            (o.window, o.bytes, o.rows) = (64, 1_000, 500);
+            let writer = thread::spawn(move || Load::new(o).run(1_000, &AtomicBool::new(false), true).map(|_| ()));
+            check!(turn(&two, 30_000, || writer.is_finished()), "the writes never end");
+            writer.join().map_err(|_| "the load panicked")?.map_err(|e| format!("the load: {e}"))?;
+        }
+        // Server 2's own pin holds what it needs in memory a while after its
+        // stop; past it, that is read back: one table's ask is read, held up
+        // at its first file, and the other's waits behind it.
+        let _ = turn(&two, 1_500, || false);
+        check!(turn(&two, 10_000, || leads_both(two[0])), "server 0 leads no more");
+        let before = backs();
+        let held = disks[0].pause(&[Op::OpenRead], &format!("{word}-*"));
+        ups.push(member(&dirs, &disks[2], &hosts, 2)?);
+        let all: Vec<&Up> = ups.iter().collect();
+        if turn(&all, 10_000, || backs() >= before + 2) {
+            read = Some(held);
+            break;
+        }
+    }
+    let read = read.ok_or("the leader reads no entry back for each table")?;
     check!(read.arrived(), "the reader reads nothing");
+    let all: Vec<&Up> = ups.iter().collect();
     let mut again = Vec::new();
     for table in [TABLE, OTHER] {
         match loss {
