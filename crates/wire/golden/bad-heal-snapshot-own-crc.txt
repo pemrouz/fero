@@ -25,8 +25,8 @@ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af  # SHAPES 6.2 field 6 member id:
 01                        # SHAPES 3.3 field 4 count: varint, 1
 00 00                     # SHAPES 3.3 field 5 slot: u16, 0
 00 00                     # SHAPES 3.3 field 6 position
-eb ea 45 8f 43 02 30 21   # SHAPES 9 field 9 digest: FNV-1a 64 over field 7, 0x213002438f45eaeb
-17 0b 62 6e               # SHAPES 9 field 10 head checksum: crc over fields 2 to 6 and 9, 0x6e620b17
+a5 aa 6a 53 c4 e1 f7 36   # SHAPES 9 field 9 digest: FNV-1a 64 over field 7's checksums, 0x36f7e1c4536aaaa5
+3f af c3 70               # SHAPES 9 field 10 head checksum: crc over fields 2 to 6 and 9, 0x70c3af3f
 00                        # SHAPES 9 field 7 rows, the ending block: a block, its varint count, 0
 8d ef 02 d2               # SHAPES 9 field 7 rows, the ending block: the block's crc over its count and entries, 0xd202ef8d
 00                        # SHAPES 9 field 8 (1) streams, the ending block: a block, its varint count, 0

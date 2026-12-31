@@ -30,8 +30,8 @@ c4 03                     # SHAPES 3.3 field 5 slot: u16, 964
 00 05                     # SHAPES 3.3 field 6 position
 ba 0a                     # SHAPES 3.3 field 5 slot: u16, 2746
 00 03                     # SHAPES 3.3 field 6 position
-37 41 61 cb 23 ad 66 76   # SHAPES 9 field 9 digest: FNV-1a 64 over field 7, 0x7666ad23cb614137
-80 a1 12 b7               # SHAPES 9 field 10 head checksum: crc over fields 2 to 6 and 9, 0xb712a180
+49 94 b8 a9 96 96 82 3b   # SHAPES 9 field 9 digest: FNV-1a 64 over field 7's checksums, 0x3b829696a9b89449
+16 d8 1d 11               # SHAPES 9 field 10 head checksum: crc over fields 2 to 6 and 9, 0x111dd816
 04                        # SHAPES 9 field 7 rows: a block, its varint count, 4
 00                        # SHAPES 7.6 field 6 per row key: the row key's list, a count of 0, no step and so no slot
 00 02                     # SHAPES 7.6 field 7 per row version: a position, 0 2

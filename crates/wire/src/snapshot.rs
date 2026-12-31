@@ -9,8 +9,8 @@
 //! learners, each a `varint` count then a peer id `u64` each, rising; the
 //! cursor, one position a slot held (3.3 fields 4 to 6); then fields 9 and 10, which SHAPES puts before the rows
 //! so a reader checks the head before it reads a row: the digest (`u64`,
-//! FNV-1a 64 over field 7's bytes, its blocks and checksums, the ending
-//! block among them) and the head's checksum (`crc` over fields 2 to 6
+//! FNV-1a 64 over the checksums of field 7's blocks, in order, the ending
+//! block's among them) and the head's checksum (`crc` over fields 2 to 6
 //! and 9, which lie side by side). Then field 7, the rows, and field 8,
 //! L2's nine tables: the streams, the fence table, the caller keys, the
 //! last writer time, the sessions ended, a `#sessions` group's sessions
@@ -49,14 +49,14 @@ use alloc::vec::Vec;
 use crate::ask::TTL_MOST;
 use crate::change::STEP_TEXT;
 use crate::code::is_named;
-use crate::crc::{crc32, update, update_fnv};
+use crate::crc::crc32;
 use crate::cursor::{put_slots, Empty, Slots};
 use crate::file::{self, put_header, Header};
 use crate::num::{ix64, len64, put_u16, put_u64, put_varint};
 use crate::raft_heal::{put_peers, Peers};
 use crate::record::Ending;
-use crate::slot::{SLOTS, SLOT_MASK};
-use crate::tape::{Fnv, Group};
+use crate::slot::{fnv1a64_on, FNV_START, SLOTS, SLOT_MASK};
+use crate::tape::Group;
 use crate::text::{put_bytes, put_text};
 use crate::value::Keys;
 use crate::version::put_position;
@@ -107,7 +107,7 @@ pub enum Bad {
     /// Rows, streams, answers, sessions or leases out of their order, or a
     /// key, a session or a lease there twice.
     Order,
-    /// A digest that is not the FNV-1a 64 of the rows' bytes.
+    /// A digest that is not the FNV-1a 64 of the rows' blocks' checksums.
     Digest,
     /// A writer time table without exactly one entry.
     WriterTime,
@@ -267,13 +267,13 @@ pub struct Tables<'a> {
 /// One run of entries on its way out in blocks: the entries of the block
 /// not cut yet, and how many they are. A block ends after the entry that
 /// brings its bytes to [`BLOCK`] or more, and goes out as its count, its
-/// entries and their `crc`. `digest`, when the run has one, is carried on
-/// over each block's bytes and checksum.
+/// entries and their `crc`.
 #[derive(Debug)]
 struct Blocks {
     open: Vec<u8>,
     count: u64,
-    digest: Option<u64>,
+    /// The digest over the checksums so far.
+    digest: u64,
 }
 
 impl Blocks {
@@ -290,12 +290,9 @@ impl Blocks {
         let at = out.len();
         put_varint(out, self.count);
         out.extend_from_slice(&self.open);
-        let mut sums = Sums { crc: 0, digest: self.digest };
-        sums.take(out.get(at..).unwrap_or_default());
-        let crc = sums.crc.to_le_bytes();
+        let crc = crc32(out.get(at..).unwrap_or_default()).to_le_bytes();
         out.extend_from_slice(&crc);
-        sums.take(&crc);
-        self.digest = sums.digest;
+        self.digest = fnv1a64_on(self.digest, &crc);
         self.count = 0;
         self.open.clear();
     }
@@ -315,26 +312,6 @@ impl Blocks {
             self.put(out, |o| put(o, x));
         }
         self.end(out);
-    }
-}
-
-/// A block's checksum, and the digest when the run has one, carried on
-/// over bytes as they are written or read.
-struct Sums {
-    crc: u32,
-    digest: Option<u64>,
-}
-
-impl Sums {
-    fn take(&mut self, bytes: &[u8]) {
-        match self.digest {
-            Some(h) => {
-                let (crc, h) = update_fnv(self.crc, h, bytes);
-                self.crc = crc;
-                self.digest = Some(h);
-            }
-            None => self.crc = update(self.crc, bytes),
-        }
     }
 }
 
@@ -416,8 +393,8 @@ impl Writer {
         put_slots(&mut head, h.cursor);
         out.extend_from_slice(&head);
         out.extend_from_slice(&[0; 12]);
-        let rows = Blocks { open: Vec::new(), count: 0, digest: Some(Fnv::new().value()) };
-        let extras = Blocks { open: Vec::new(), count: 0, digest: None };
+        let rows = Blocks { open: Vec::new(), count: 0, digest: FNV_START };
+        let extras = Blocks { open: Vec::new(), count: 0, digest: FNV_START };
         Writer { head, rows, count: 0, extras, extra: Vec::new() }
     }
 
@@ -447,8 +424,7 @@ impl Writer {
     ) -> Sealed {
         self.rows.end(out);
         self.extras.end(&mut self.extra);
-        let digest = self.rows.digest.unwrap_or_default();
-        let mut b = Blocks { digest: None, ..self.rows };
+        let (digest, mut b) = (self.rows.digest, self.rows);
         let id = |o: &mut Vec<u8>, x: &u64| put_u64(o, *x);
         b.run(out, streams, put_stream);
         b.run(out, t.fences, |o, f| {
@@ -792,9 +768,8 @@ struct Seen<K> {
     /// Whether the last block was cut short of [`BLOCK`]: it holds the last
     /// entry, so the ending block must follow it.
     short: bool,
-    /// The digest over the blocks' bytes and checksums, when the run has
-    /// one.
-    digest: Option<u64>,
+    /// The digest over the blocks' checksums.
+    digest: u64,
 }
 
 impl<K: Ord + Copy> Seen<K> {
@@ -828,13 +803,10 @@ impl<K: Ord + Copy> Seen<K> {
         }
         let covered = r.since(start);
         let held = r.u32()?;
-        let mut sums = Sums { crc: 0, digest: self.digest };
-        sums.take(covered);
-        if held != sums.crc {
+        if held != crc32(covered) {
             return Err(Bad::BlockCrc);
         }
-        sums.take(&held.to_le_bytes());
-        self.digest = sums.digest;
+        self.digest = fnv1a64_on(self.digest, &held.to_le_bytes());
         self.short = size < BLOCK;
         Ok(count == 0)
     }
@@ -846,7 +818,7 @@ fn run<'a, K: Ord + Copy>(
     mut item: impl FnMut(&mut Reader<'a>) -> Result<K, Bad>,
 ) -> Result<&'a [u8], Bad> {
     let from = *r;
-    let mut seen = Seen { last: None, short: false, digest: None };
+    let mut seen = Seen { last: None, short: false, digest: FNV_START };
     while !seen.block(r, &mut item)? {}
     Ok(r.since(from))
 }
@@ -914,14 +886,7 @@ impl RowBlocks {
     /// The rows after `head`.
     #[must_use]
     pub fn new(head: &ReadHead<'_>) -> RowBlocks {
-        RowBlocks {
-            last: None,
-            short: false,
-            sum: Fnv::new().value(),
-            digest: head.digest,
-            count: 0,
-            keys: Keys::new(),
-        }
+        RowBlocks { last: None, short: false, sum: FNV_START, digest: head.digest, count: 0, keys: Keys::new() }
     }
 
     /// How many rows the blocks taken hold.
@@ -943,7 +908,7 @@ impl RowBlocks {
         let mut r = Reader::new(bytes);
         let from = r;
         let last = self.last.as_ref().map(|(slot, key)| (*slot, key.as_slice()));
-        let mut seen = Seen { last, short: self.short, digest: Some(self.sum) };
+        let mut seen = Seen { last, short: self.short, digest: self.sum };
         let ended = loop {
             let (mut to, mut next, mut count) = (r, seen, self.count);
             match next.block(&mut to, |r| {
@@ -961,7 +926,7 @@ impl RowBlocks {
             }
         };
         let last = seen.last.map(|(slot, key)| (slot, key.to_vec()));
-        (self.short, self.sum) = (seen.short, seen.digest.unwrap_or_default());
+        (self.short, self.sum) = (seen.short, seen.digest);
         self.last = last;
         if ended && self.sum != self.digest {
             return Err(Bad::Digest);

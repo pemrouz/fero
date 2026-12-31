@@ -25,10 +25,10 @@ pub const SLOT_MASK: u16 = SLOTS - 1;
 pub const SPLIT: u16 = SLOTS / 2;
 
 /// FNV-1a 64's start.
-const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;
+pub(crate) const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;
 
 /// FNV-1a 64's multiplier.
-pub(crate) const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 
 /// FNV-1a 64 of `bytes`.
 #[inline]

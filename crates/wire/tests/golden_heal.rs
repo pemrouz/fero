@@ -1217,7 +1217,7 @@ fn cut_by_hand(good: &[u8], rows: &[snapshot::Row<'_>], cuts: &[usize]) -> Vec<u
     let x = snapshot::read(good).unwrap();
     let rows_at = x.rows.as_ptr() as usize - good.as_ptr() as usize;
     let tables_at = rows_at + x.rows.len();
-    let mut blocks = Vec::new();
+    let (mut blocks, mut sums) = (Vec::new(), Vec::new());
     let mut from = 0;
     for &n in cuts.iter().chain([0].iter()) {
         let start = blocks.len();
@@ -1227,12 +1227,13 @@ fn cut_by_hand(good: &[u8], rows: &[snapshot::Row<'_>], cuts: &[usize]) -> Vec<u
             wire::version::put_position(&mut blocks, r.version);
             wire::text::put_bytes(&mut blocks, r.bytes);
         }
-        let crc = crc32(&blocks[start..]);
-        blocks.extend_from_slice(&crc.to_le_bytes());
+        let crc = crc32(&blocks[start..]).to_le_bytes();
+        blocks.extend_from_slice(&crc);
+        sums.extend_from_slice(&crc);
         from += n;
     }
     let mut out = good[..rows_at].to_vec();
-    let digest = wire::slot::fnv1a64(&blocks);
+    let digest = wire::slot::fnv1a64(&sums);
     let d = rows_at - 12;
     out[d..d + 8].copy_from_slice(&digest.to_le_bytes());
     let crc = crc32(&out[wire::num::ix64(snapshot::FIELDS)..d + 8]);
