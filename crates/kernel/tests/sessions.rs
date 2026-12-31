@@ -991,10 +991,10 @@ fn a_close_of_sessions_keeps_the_writer_s_numbers() {
     // Opened again, its copy restores its log from the journal and applies
     // it again, then leads.
     assert_eq!(t.open(SESSIONS), 3);
-    assert_eq!(t.out.restores.len(), 1);
+    let group = t.out.restores[0].named();
     let rows: Vec<Row> = t.peers.journal.values().cloned().collect();
     let (first, last) = (rows[0].chain, rows[rows.len() - 1].chain);
-    t.step(NodeIn::Boot { first, last, end: true, rows: &rows });
+    t.step(NodeIn::Boot { group, first, last, end: true, rows: &rows });
     t.gain(SESSIONS, 0);
     // The session renews, its second write in its slot.
     let k = lease(s);

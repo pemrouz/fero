@@ -117,7 +117,8 @@ impl T {
     pub(super) fn restore(&mut self) {
         let rows: Vec<Row> = self.peers.journal.values().cloned().collect();
         let (first, last) = (rows[0].chain, rows[rows.len() - 1].chain);
-        self.step(NodeIn::Boot { first, last, end: true, rows: &rows });
+        let group = tape::Group { group: 0, ..rows[0].group };
+        self.step(NodeIn::Boot { group, first, last, end: true, rows: &rows });
     }
 
     /// Client link `link`'s write `n` to `[p, "r"]` of group 0, which this

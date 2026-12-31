@@ -1096,9 +1096,8 @@ impl FullWorld {
     }
 
     /// The restores whose thread's rows are flushed: each asks for its
-    /// table's take and waits while it runs, and a thread's are answered in
-    /// the order asked, as `io`'s reader does (SHELL 2.6, 2.15). The rows of
-    /// its groups, each group's in turn, that the table's `start` names,
+    /// table's take and waits while it runs, holding up no other, as `io`'s
+    /// reader does (SHELL 2.6, 2.15). The rows of its groups, each group's in turn, that the table's `start` names,
     /// then this start's own, numbered from 1; one empty last piece for a
     /// table lost.
     pub(crate) fn root_restores(&mut self, server: u32, out: &mut Out<'_, Msg>) {
@@ -1112,10 +1111,8 @@ impl FullWorld {
         m.reads.extend(ready);
         let reads = core::mem::take(&mut m.reads);
         let mut told = BTreeSet::new();
-        let mut waits = BTreeSet::new();
         for (thread, upto, r) in reads {
-            let Some(rows) = self.root_rows(server, r.resource, upto).filter(|_| !waits.contains(&thread)) else {
-                waits.insert(thread);
+            let Some(rows) = self.root_rows(server, r.resource, upto) else {
                 self.root.mine[ix(server)].reads.push((thread, upto, r));
                 continue;
             };
@@ -1144,7 +1141,7 @@ impl FullWorld {
             let rows: Vec<kernel::Row> = rows.collect();
             let last = len64(&rows);
             self.servers[ix(server)].threads[ix(thread)].queue.extend(loads);
-            self.restored(server, thread, upto, spread(rows, PIECE, 1, last), out);
+            self.restored(server, thread, (&r, upto), spread(rows, PIECE, 1, last), out);
         }
     }
 

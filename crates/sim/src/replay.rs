@@ -570,11 +570,12 @@ fn replay_with(
     let mut whole: Vec<u8> = Vec::new();
     let mut copies = Copies::default();
     // A real life's restores asked and not yet answered whole, and the rows
-    // of the one answered now, numbered from 1 ([`Taken`]).
-    let mut asked: alloc::collections::VecDeque<kernel::Restore> = alloc::collections::VecDeque::new();
-    let mut restoring: Option<Vec<&[u8]>> = None;
-    // The groups whose saved rows that restore loaded, each with how many of
-    // its rows it leaves out.
+    // of each answered in part, by the group its pieces name, numbered from
+    // 1 ([`Taken`]).
+    let mut asked: Vec<kernel::Restore> = Vec::new();
+    let mut restoring: BTreeMap<tape::Group, Vec<&[u8]>> = BTreeMap::new();
+    // The groups whose saved rows a restore under way loaded, each with how
+    // many of its rows it leaves out.
     let mut loaded: Vec<(tape::Group, u64)> = Vec::new();
     let map = Map::new(made.own, rows);
     if views.sent.is_some() {
@@ -675,34 +676,34 @@ fn replay_with(
             Event::Free { free, written, reserve, threads, room } => {
                 NodeIn::Free { free, written, reserve, threads, room }
             }
-            Event::Boot { first, last, end } => {
+            Event::Boot { group: of, first, last, end } => {
                 // Under `group`, the piece holds the thread's group's rows
                 // in its range alone. A real life's numbers its restore's
                 // rows from 1 ([`Taken`]).
                 let mut taken = Vec::new();
                 if let Some(t) = made.taken {
-                    if restoring.is_none() {
-                        let r = asked.front().ok_or_else(|| format!("input {n}: a boot piece no restore asked"))?;
+                    if !restoring.contains_key(&of) {
+                        let r = asked.iter().position(|r| r.named() == of);
+                        let r = r.map(|k| asked.remove(k));
+                        let r = r.ok_or_else(|| format!("input {n}: a boot piece no restore asked"))?;
                         let groups = r.group.map_or([Some(0), Some(1)], |g| [Some(g), None]);
                         let g = |k| tape::Group { resource: r.resource, group: k };
                         // Both groups' rows, one's after the other's, end where
                         // they did then: under `one`, which numbers by chain.
                         let last = if r.group.is_none() { r.last } else { u64::MAX };
-                        let of = groups.into_iter().flatten().flat_map(|k| {
-                            let skip = loaded.iter().find(|(of, _)| *of == g(k)).map_or(0, |l| l.1);
+                        let all = groups.into_iter().flatten().flat_map(|k| {
+                            let skip = loaded.iter().position(|(of, _)| *of == g(k)).map_or(0, |k| loaded.remove(k).1);
                             numbered(t, g(k), skip, last)
                         });
-                        restoring = Some(of.collect::<Vec<_>>());
+                        restoring.insert(of, all.collect());
                     }
-                    let all = restoring.as_deref().unwrap_or_default();
+                    let all = restoring.get(&of).map(Vec::as_slice).unwrap_or_default();
                     for (c, raw) in (first..=last).zip(all.get(ix64(first.saturating_sub(1))..).unwrap_or_default()) {
                         let row = node_row(raw).ok_or_else(|| format!("input {n}: row {c} does not read"))?;
                         taken.push(kernel::Row { chain: c, ..row });
                     }
                     if end {
-                        restoring = None;
-                        loaded.clear();
-                        asked.pop_front();
+                        restoring.remove(&of);
                     }
                 } else {
                     for c in first..=last {
@@ -713,7 +714,7 @@ fn replay_with(
                     }
                 }
                 boot = taken;
-                NodeIn::Boot { first, last, end, rows: &boot }
+                NodeIn::Boot { group: of, first, last, end, rows: &boot }
             }
             Event::Save { group, begins } => NodeIn::Save { group, begins },
             Event::Load { group, file, part, at, len } => {

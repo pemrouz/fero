@@ -34,7 +34,7 @@ fn moved(ask: u64, to: &str) -> Sent {
 /// The answer to the restore asked: rows of group 0, then hard states of
 /// group 1 that say nothing, to the chain number it names.
 fn restored(t: &mut T, bodies: Vec<RowBody>) {
-    let last = t.out.restores[0].last;
+    let (of, last) = (t.out.restores[0].named(), t.out.restores[0].last);
     let mut rows: Vec<Row> = (1..=last)
         .map(|chain| {
             let group = tape::Group { resource: id(), group: 1 };
@@ -45,7 +45,7 @@ fn restored(t: &mut T, bodies: Vec<RowBody>) {
         row.group.group = 0;
         row.body = body;
     }
-    t.step(NodeIn::Boot { first: 1, last, end: true, rows: &rows });
+    t.step(NodeIn::Boot { group: of, first: 1, last, end: true, rows: &rows });
 }
 
 /// Group 0's entries as this server start logged them.

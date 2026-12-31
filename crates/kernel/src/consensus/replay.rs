@@ -8,6 +8,7 @@ use alloc::vec::Vec;
 use raft::raftpb as pb;
 use wire::num::ix;
 use wire::snapshot::ReadHead;
+use wire::tape::Group;
 
 use super::config::{self, Config};
 use super::log::Log;
@@ -16,13 +17,14 @@ use super::rows::{Row, RowBody};
 use super::{Drive, Key, Owned, Said};
 use crate::node::IN;
 
-/// A restore under way: its resource (none once a close dropped it, its
-/// pieces still taken and passed over), the last chain number it reads,
+/// A restore under way: its resource, whether a close dropped it, its
+/// pieces still taken and passed over, the last chain number it reads,
 /// the next chain number a piece must start at (none before the first),
 /// and each group's state so far.
 #[derive(Debug, Default)]
 pub(super) struct Restoring {
-    pub(super) resource: Option<[u8; 16]>,
+    pub(super) resource: [u8; 16],
+    pub(super) dropped: bool,
     pub(super) last: u64,
     pub(super) next: Option<u64>,
     pub(super) groups: [Replay; 2],
@@ -40,6 +42,13 @@ pub(super) struct Restoring {
     /// The last entry each group applied before its table was lost (`lost.rs`),
     /// 0 for one opened anew: none up to it is applied again.
     pub(super) floor: [u64; 2],
+}
+
+impl Restoring {
+    /// Whether it restores `key`'s group.
+    fn is(&self, key: Key) -> bool {
+        self.resource == key.0 && self.held[ix(u32::from(key.1))]
+    }
 }
 
 /// One group's state as its rows replay: the hard state, the highest any row
@@ -87,17 +96,18 @@ impl Replay {
 }
 
 impl Drive {
-    /// Whether a run of a save of `key`'s group may be loaded now: the
-    /// restore under way is of its resource, and no piece of it came yet.
-    /// Not once a close dropped it, whose runs are passed over.
+    /// Whether a run of a save of `key`'s group may be loaded now: no piece
+    /// of its restore came yet. Not once a close dropped it, whose runs are
+    /// passed over.
     pub(crate) fn loads(&self, key: Key) -> bool {
-        self.restoring.front().is_some_and(|r| r.resource == Some(key.0) && r.next.is_none())
+        self.restoring.iter().find(|r| r.is(key)).is_some_and(|r| !r.dropped && r.next.is_none())
     }
 
     /// `key`'s group begins at the save whose head is `h` (spec/HEAL.md
     /// 2.10, "A take loads a save").
     pub(crate) fn begins_at(&mut self, key: Key, h: &ReadHead<'_>) {
-        let g = &mut self.restoring.front_mut().expect(IN).groups[ix(u32::from(key.1))];
+        let r = self.restoring.iter_mut().find(|r| r.is(key)).expect(IN);
+        let g = &mut r.groups[ix(u32::from(key.1))];
         *g = Replay {
             term: h.own.term,
             vote: h.own.vote,
@@ -117,9 +127,9 @@ impl Drive {
         };
     }
 
-    /// One piece of a restore's rows (tape kind 6): every row from chain `first`
-    /// to `last`, `end` on the last piece. Node takes the rows of the groups the
-    /// restore is for and passes over the rest: the term, the vote in it and the
+    /// One piece of the rows of `of`'s restore (tape kind 6): every row from
+    /// chain `first` to `last`, `end` on the last piece. Node takes the rows of
+    /// the groups the restore is for and passes over the rest: the term, the vote in it and the
     /// commit are the highest any hard state's row gave; a cut drops the entries
     /// from its index on; an entry is added, but one the save loaded before them
     /// stands past. Each entry up to the commit known so far is applied, and only
@@ -130,15 +140,18 @@ impl Drive {
     /// commit.
     ///
     /// # Panics
-    /// The caller's fault: a piece with no restore waiting, one that does
-    /// not start where the last ended, a last piece that does not end at
+    /// The caller's fault: a piece no restore of its group waits for, one that
+    /// does not start where the last ended, a last piece that does not end at
     /// the restore's last chain number, and rows no copy could have handed
     /// out (an entry that does not follow, a cut at or below the commit).
-    pub(crate) fn boot(&mut self, first: u64, last: u64, end: bool, rows: &[Row]) {
-        let r = self.restoring.front_mut().expect(
-            "kernel: a boot's piece with no restore waiting is the caller's fault until H6 builds boot (spec/SHELL.md \
-             2.6)",
-        );
+    pub(crate) fn boot(&mut self, of: Group, first: u64, last: u64, end: bool, rows: &[Row]) {
+        // Of the restores of that group, the one asked first.
+        let k = self
+            .restoring
+            .iter()
+            .position(|r| r.is((of.resource, of.group)))
+            .expect("kernel: a restore's piece no restore waits for is the caller's fault (spec/SHELL.md 2.6)");
+        let r = &mut self.restoring[k];
         // Under `Threads::Group` the restore's last is a group's own count,
         // and a take's rows are numbered from 1 (`held`; spec/DISK.md 2.3):
         // no piece's chain number is held to it.
@@ -150,11 +163,9 @@ impl Drive {
             r.last
         );
         r.next = Some(last + 1);
-        let resource = r.resource;
-        let held = r.held;
-        for row in rows.iter().filter(|row| {
-            Some(row.group.resource) == resource && row.group.group < 2 && held[ix(u32::from(row.group.group))]
-        }) {
+        let (resource, held) = (r.resource, r.held);
+        let ours = |g: &Group| !r.dropped && g.resource == resource && g.group < 2 && held[ix(u32::from(g.group))];
+        for row in rows.iter().filter(|row| ours(&row.group)) {
             let key = (row.group.resource, row.group.group);
             let g = &mut r.groups[ix(u32::from(row.group.group))];
             match &row.body {
@@ -201,8 +212,7 @@ impl Drive {
         if !end {
             return;
         }
-        let Some(r) = self.restoring.pop_front() else { return };
-        let Some(resource) = r.resource else { return };
+        let Some(r) = self.restoring.remove(k).filter(|r| !r.dropped) else { return };
         for (group, mut g) in (0u16..).zip(r.groups).filter(|(g, _)| r.held[ix(u32::from(*g))]) {
             let key = (resource, group);
             // What the group applied before was committed, whatever the last

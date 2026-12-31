@@ -136,5 +136,11 @@ pub fn take(id: [u8; 16], journal: &[Row], whole: &BTreeMap<([u8; 16], u16), Fil
         }
     }
     let rows = above(id, journal, whole);
-    step(NodeIn::Boot { first: 1, last: wire::num::len64(&rows), end: true, rows: &rows });
+    step(NodeIn::Boot {
+        group: Group { resource: id, group: 0 },
+        first: 1,
+        last: wire::num::len64(&rows),
+        end: true,
+        rows: &rows,
+    });
 }

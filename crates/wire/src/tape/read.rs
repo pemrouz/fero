@@ -324,13 +324,13 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
             Event::Store { resource, form, id: b.id16()? }
         }
         kind::BOOT => {
-            let (first, last, end) = (b.u64()?, b.u64()?, b.flag()?);
+            let (group, first, last, end) = (b.group()?, b.u64()?, b.u64()?, b.flag()?);
             // A take's one empty last piece runs from 1 to 0 (spec/SHAPES.md
             // 11, "One legal form"; spec/DISK.md 2.3 step 5).
             if first > last && (first, last, end) != (1, 0, true) {
                 return Err(Bad::Boot);
             }
-            Event::Boot { first, last, end }
+            Event::Boot { group, first, last, end }
         }
         kind::BAD_BATCH => Event::BadBatch { group: b.group()?, index: b.u64()?, term: b.u64()? },
         kind::HAND_IN => Event::HandIn(b.take(b.left())?),

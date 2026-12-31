@@ -65,7 +65,8 @@ fn a_keep_answered_before_the_loss_and_read_after_it_starts_no_copy() {
     assert_eq!(home.out.restores.len(), 1, "read as the new ask's answer");
     home.form(&LOST);
     assert_eq!(home.out.stores.iter().map(|a| a.form).collect::<Vec<_>>(), [WRITE], "asked for once more");
-    home.step(NodeIn::Boot { first: 1, last: 0, end: true, rows: &[] });
+    let group = tape::Group { resource: id(ORDERS), group: 0 };
+    home.step(NodeIn::Boot { group, first: 1, last: 0, end: true, rows: &[] });
     assert_eq!((home.node.copies().count(), home.node.held(&id(ORDERS))), (0, None));
     // Both asks made since are answered once `io` holds it: one restore.
     home.step(kept());
@@ -114,7 +115,7 @@ fn a_group_lost_in_the_middle_of_its_load_keeps_what_its_open_gave_it() {
                 t.step(NodeIn::Load { group: key, file: (1, 1, 1), part: *part, at: *at, bytes });
             }
         };
-        let end = || NodeIn::Boot { first: 1, last: 0, end: true, rows: &[] };
+        let end = || NodeIn::Boot { group: key, first: 1, last: 0, end: true, rows: &[] };
         load(&mut t, loaded);
         t.form(&LOST);
         t.step(end());

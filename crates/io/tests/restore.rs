@@ -283,7 +283,8 @@ impl Run {
     /// A restore's pieces, each a `Boot`.
     fn boot(&mut self, pieces: &[Piece]) {
         for p in pieces {
-            self.step(NodeIn::Boot { first: p.first, last: p.last, end: p.end, rows: &p.rows });
+            let group = Group { resource: id(), group: 0 };
+            self.step(NodeIn::Boot { group, first: p.first, last: p.last, end: p.end, rows: &p.rows });
         }
     }
 
@@ -1040,8 +1041,9 @@ impl GRun {
     /// A restore's pieces, each a `Boot` of group `g`'s rows alone.
     fn boot(&mut self, s: &mut Shared, g: u16, pieces: &[Piece]) {
         for p in pieces {
-            assert!(p.rows.iter().all(|row| row.group == Group { resource: id(), group: g }), "its group's rows alone");
-            self.step(s, NodeIn::Boot { first: p.first, last: p.last, end: p.end, rows: &p.rows });
+            let group = Group { resource: id(), group: g };
+            assert!(p.rows.iter().all(|row| row.group == group), "its group's rows alone");
+            self.step(s, NodeIn::Boot { group, first: p.first, last: p.last, end: p.end, rows: &p.rows });
         }
     }
 

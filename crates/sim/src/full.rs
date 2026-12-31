@@ -492,7 +492,7 @@ pub(crate) enum In {
         group: Group,
         entries: Vec<Held>,
     },
-    Boot(Piece),
+    Boot(Group, Piece),
     /// A run of a group's saved rows (`full_saves.rs`).
     Load {
         group: Group,
@@ -511,7 +511,7 @@ impl In {
     pub(crate) fn returned(&self) -> bool {
         match self {
             In::Hand(body) => !matches!(threads::hand(body).form(), 9 | 13 | 14),
-            In::Durable { .. } | In::Free(_) | In::Back { .. } | In::Boot(_) | In::Load { .. } => true,
+            In::Durable { .. } | In::Free(_) | In::Back { .. } | In::Boot(..) | In::Load { .. } => true,
             _ => false,
         }
     }
@@ -1647,7 +1647,9 @@ impl FullWorld {
                 let input = NodeIn::Back { group: *group, first, entries: &es, chains: &chains };
                 return self.node_step(server, thread, input, room, out);
             }
-            In::Boot(p) => (NodeIn::Boot { first: p.first, last: p.last, end: p.end, rows: &p.rows }, 128),
+            In::Boot(group, p) => {
+                (NodeIn::Boot { group: *group, first: p.first, last: p.last, end: p.end, rows: &p.rows }, 128)
+            }
             In::Load { group, file, part, at, bytes } => {
                 (NodeIn::Load { group: *group, file: *file, part: *part, at: *at, bytes }, 128)
             }

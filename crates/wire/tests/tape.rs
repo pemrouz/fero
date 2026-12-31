@@ -107,6 +107,7 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-header-version", BadHeader(Bad::Version)),
     ("bad-tape-header-version-0", BadHeader(Bad::Version)),
     ("bad-tape-header-version-2", BadHeader(Bad::Version)),
+    ("bad-tape-header-version-3", BadHeader(Bad::Version)),
     ("bad-tape-header-reserved", BadHeader(Bad::Reserved)),
     ("bad-tape-header-crc", BadHeader(Bad::HeaderCrc)),
     ("bad-tape-header-short", BadHeader(Bad::Field(Refused::PastEnd))),
@@ -136,9 +137,9 @@ const CASES: &[(&str, Case)] = &[
     ),
     ("tape-store", Case::Event(Event::Store { resource: 300, form: 2, id: ID })),
     ("bad-tape-store-form-4", BadEvent(Bad::Store)),
-    ("tape-boot", Case::Event(Event::Boot { first: 70, last: 77, end: true })),
-    ("tape-boot-piece", Case::Event(Event::Boot { first: 1, last: 1, end: false })),
-    ("tape-boot-none", Case::Event(Event::Boot { first: 1, last: 0, end: true })),
+    ("tape-boot", Case::Event(Event::Boot { group: G1, first: 70, last: 77, end: true })),
+    ("tape-boot-piece", Case::Event(Event::Boot { group: G1, first: 1, last: 1, end: false })),
+    ("tape-boot-none", Case::Event(Event::Boot { group: G1, first: 1, last: 0, end: true })),
     ("bad-tape-boot-falls", BadEvent(Bad::Boot)),
     ("bad-tape-boot-none-not-last", BadEvent(Bad::Boot)),
     ("bad-tape-boot-end-2", BadEvent(Bad::Flag)),
@@ -427,8 +428,13 @@ mod json {
                     hex(id)
                 )
             }
-            Event::Boot { first, last, end } => {
-                format!("{{\"kind\":\"boot\",\"first\":{},\"last\":{},\"end\":{end}}}", num(first), num(last))
+            Event::Boot { group: g, first, last, end } => {
+                format!(
+                    "{{\"kind\":\"boot\",\"group\":{},\"first\":{},\"last\":{},\"end\":{end}}}",
+                    group(g),
+                    num(first),
+                    num(last)
+                )
             }
             Event::BadBatch { group: g, index, term } => {
                 format!(
@@ -755,7 +761,7 @@ fn one_of_each() -> Vec<Event<'static>> {
         Event::Tick { steady_ns: u64::MAX, wall_ms: 1 },
         Event::Fsync { durable: 1 << 33 },
         Event::Store { resource: u64::MAX, form: 3, id: [0xff; 16] },
-        Event::Boot { first: 0, last: u64::MAX, end: true },
+        Event::Boot { group: g, first: 0, last: u64::MAX, end: true },
         Event::BadBatch { group: g, index: u64::MAX, term: u64::MAX },
         Event::HandIn(&[9; 200]),
         Event::LinkUp { link: 0, hello: &[] },

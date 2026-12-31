@@ -586,19 +586,26 @@ impl FullWorld {
             }
             let rows = read(&self.journals[k]);
             let ps = if r.group.is_none() { pieces(rows, PIECE) } else { spread(rows, PIECE, 1, upto) };
-            self.restored(server, thread, upto, ps, out);
+            self.restored(server, thread, (&r, upto), ps, out);
         }
     }
 
-    /// A restore's pieces into its thread's queue.
-    pub(crate) fn restored(&mut self, server: u32, thread: u32, upto: u64, ps: Vec<Piece>, out: &mut Out<'_, Msg>) {
+    /// The pieces of the restore `r`, read to `upto`, into its thread's queue.
+    pub(crate) fn restored(
+        &mut self,
+        server: u32,
+        thread: u32,
+        (r, upto): (&Restore, u64),
+        ps: Vec<Piece>,
+        out: &mut Out<'_, Msg>,
+    ) {
         out.trace.u8(T_RESTORE);
         out.trace.varint(u64::from(server));
         out.trace.varint(upto);
         out.trace.varint(len64(&ps));
         self.counters.restores += 1;
         for p in ps {
-            self.servers[ix(server)].threads[ix(thread)].queue.push_back(In::Boot(p));
+            self.servers[ix(server)].threads[ix(thread)].queue.push_back(In::Boot(r.named(), p));
         }
     }
 

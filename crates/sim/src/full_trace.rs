@@ -226,7 +226,7 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &View<
     let (mut inputs, mut owed, mut pointers) = (0u64, false, 0u64);
     let mut readers: BTreeMap<(u32, u64), Group> = BTreeMap::new();
     // The last durable mark, and the chain a restore's next piece starts at.
-    let (mut durable, mut boot) = (0u64, 1u64);
+    let (mut durable, mut boot) = (0u64, BTreeMap::new());
     let entry = |chain: u64, group: Group| match view.held(chain) {
         _ if view.shared => Ok(None),
         None => Err(format!("chain {chain}, which the life's view of the journal does not hold")),
@@ -268,15 +268,16 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &View<
                 }
                 durable = d;
             }
-            Event::Boot { first, last, end } => {
+            Event::Boot { group, first, last, end } => {
                 pointers += 1;
                 let fits = if view.shared { last + 1 >= first } else { last >= first && view.held(last).is_some() };
-                if first != boot || !fits {
+                let boot = boot.entry(group).or_insert(1);
+                if first != *boot || !fits {
                     return Err(format!(
                         "event {n}: a boot piece of chains {first} to {last}, where the restore's next is {boot}, or past the view's rows"
                     ));
                 }
-                boot = if end { 1 } else { last + 1 };
+                *boot = if end { 1 } else { last + 1 };
             }
             Event::Back { group, first, count, rows } => {
                 pointers += 1;
@@ -610,9 +611,13 @@ mod tests {
             })
             .expect("a tape with a boot piece and two durable marks in the first 16 seeds of `crash`");
         let (boot, mark) = (tape::kind::BOOT, tape::kind::FSYNC);
+        let (at, _) = find(&trace[s].0[l], boot, 0).expect("the event");
+        let Ok(Event::Boot { group, .. }) = Reader::new(&trace[s].0[l][at..]).tape_event() else {
+            panic!("a boot piece")
+        };
         for (kind, skip, to, says) in [
             // A boot piece that does not start the restore at chain 1.
-            (boot, 0, Event::Boot { first: 2, last: 2, end: true }, "where the restore's next is 1"),
+            (boot, 0, Event::Boot { group, first: 2, last: 2, end: true }, "where the restore's next is 1"),
             // A durable mark past the rows.
             (mark, 0, Event::Fsync { durable: u64::MAX }, "a durable mark"),
             // The second mark below the first.

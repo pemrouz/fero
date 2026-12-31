@@ -540,9 +540,9 @@ fn the_fault_table_ends_with_the_input_that_panicked() {
         (
             vec![
                 NodeIn::Line(LineCall::Open { name: "orders", options: &[8, 0] }),
-                NodeIn::Boot { first: 1, last: 2, end: true, rows: &journal },
+                NodeIn::Boot { group: journal[0].group, first: 1, last: 2, end: true, rows: &journal },
             ],
-            Event::Boot { first: 1, last: 2, end: true },
+            Event::Boot { group: journal[0].group, first: 1, last: 2, end: true },
             "batch-checksum.1: entry 1 does not read as a batch: BadCrc",
         ),
     ];

@@ -114,7 +114,9 @@ impl Tape {
             &NodeIn::Free { free, written, reserve, threads, room } => {
                 self.put(&Event::Free { free, written, reserve, threads, room });
             }
-            NodeIn::Boot { first, last, end, .. } => self.put(&Event::Boot { first: *first, last: *last, end: *end }),
+            NodeIn::Boot { group, first, last, end, .. } => {
+                self.put(&Event::Boot { group: *group, first: *first, last: *last, end: *end });
+            }
             &NodeIn::Store { resource, form, id } => self.put(&Event::Store { resource, form, id }),
             NodeIn::Back { group, first, entries, chains } => {
                 let mut rows = Vec::new();

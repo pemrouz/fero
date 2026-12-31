@@ -136,6 +136,15 @@ pub struct Restore {
     pub anew: bool,
 }
 
+impl Restore {
+    /// The group its pieces name: its own, or under `Threads::One`, whose
+    /// restore is of both, group 0 (tape kind 6).
+    #[must_use]
+    pub fn named(&self) -> Group {
+        Group { resource: self.resource, group: self.group.unwrap_or(0) }
+    }
+}
+
 /// Where a copy stands, for a save of its group.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct At {
@@ -625,8 +634,7 @@ impl Drive {
         }
         if self.dials.held || self.wrote.contains_key(&resource) {
             let last = if group.is_some() { self.wrote.get(&resource).copied().unwrap_or(0) } else { self.next - 1 };
-            let r =
-                Restoring { resource: Some(resource), last, held, group, gate, floor: applied, ..Restoring::default() };
+            let r = Restoring { resource, last, held, group, gate, floor: applied, ..Restoring::default() };
             self.restoring.push_back(r);
             self.restores.push(Restore { resource, last, group, anew: applied == [0; 2] });
             return;
@@ -712,9 +720,7 @@ impl Drive {
         for t in &mut self.turns {
             t.retain(|k| k.0 != resource);
         }
-        for r in self.restoring.iter_mut().filter(|r| r.resource == Some(resource)) {
-            r.resource = None;
-        }
+        self.restoring.iter_mut().filter(|r| r.resource == resource).for_each(|r| r.dropped = true);
         self.held.retain(|h| h.key.0 != resource);
         self.voices.close(resource);
         self.applied.retain(|a| a.0 .0 != resource);

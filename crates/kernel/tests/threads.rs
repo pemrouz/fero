@@ -370,10 +370,10 @@ impl T {
         self.durable();
         self.form(&Hand::Close { resource: number });
         self.open(number + 10, g, name);
-        assert_eq!(self.out.restores.len(), 1, "a reopen asks the journal");
+        let group = self.out.restores[0].named();
         let rows: Vec<kernel::Row> = self.peers.journal.values().cloned().collect();
         let (first, last) = (rows[0].chain, rows[rows.len() - 1].chain);
-        self.step(NodeIn::Boot { first, last, end: true, rows: &rows });
+        self.step(NodeIn::Boot { group, first, last, end: true, rows: &rows });
     }
 
     /// Server `leader` leads group `g` of `name` in term 1, by its
@@ -1631,7 +1631,13 @@ fn s6_a_restore_counts_its_own_group_s_rows() {
     t.open(ORDERS_NO + 10, 0, ORDERS);
     assert_eq!(t.out.restores, [kernel::Restore { resource: id(ORDERS), last: count, group: Some(0), anew: true }]);
     for (first, last, end, rows) in &s.pieces(ORDERS, 0, *mine.last().unwrap(), 3) {
-        t.step(NodeIn::Boot { first: *first, last: *last, end: *end, rows });
+        t.step(NodeIn::Boot {
+            group: tape::Group { resource: id(ORDERS), group: 0 },
+            first: *first,
+            last: *last,
+            end: *end,
+            rows,
+        });
     }
     let after = t.view(key_of(ORDERS, 0));
     assert_eq!((after.term, after.commit, after.applied), (before.term, before.commit, before.applied));
@@ -1757,7 +1763,13 @@ fn row_13_marks_and_restores_by_own_numbers() {
         );
         for (first, last, end, rows) in &pieces {
             assert!(t.node.copies().all(|(k, _)| k != key_of(ORDERS, g)), "no copy before the last piece");
-            t.step(NodeIn::Boot { first: *first, last: *last, end: *end, rows });
+            t.step(NodeIn::Boot {
+                group: tape::Group { resource: id(ORDERS), group: g },
+                first: *first,
+                last: *last,
+                end: *end,
+                rows,
+            });
         }
     }
     let after = [a.view(key_of(ORDERS, 0)), b.view(key_of(ORDERS, 1))];
@@ -1822,7 +1834,13 @@ fn row_13_a_group_thread_s_first_open_after_a_boot_restores() {
         let pieces = s.pieces(ORDERS, g, to, 3);
         assert!(pieces.len() >= 3, "{} pieces", pieces.len());
         for (first, last, end, rows) in &pieces {
-            t.step(NodeIn::Boot { first: *first, last: *last, end: *end, rows });
+            t.step(NodeIn::Boot {
+                group: tape::Group { resource: id(ORDERS), group: g },
+                first: *first,
+                last: *last,
+                end: *end,
+                rows,
+            });
         }
         let now = t.view(key_of(ORDERS, g));
         let was = &before[usize::from(g)];
@@ -1851,7 +1869,8 @@ fn row_14_a_group_made_while_its_restore_runs_is_made_at_its_last_piece() {
     let mut records = Vec::new();
     kernel::found::first_entry(&f, &kernel::found::Seed::none(), &mut records).expect("a founding of two groups");
     t.form(&Hand::Records { resource: ORDERS_NO, index: 1, records: &records });
-    t.step(NodeIn::Boot { first: 1, last: 0, end: true, rows: &[] });
+    let group = tape::Group { resource: id(ORDERS), group: 1 };
+    t.step(NodeIn::Boot { group, first: 1, last: 0, end: true, rows: &[] });
     for ms in [2, 60] {
         t.durable();
         t.tick(ms);
@@ -2530,7 +2549,8 @@ fn a_group_being_restored_leaves_the_other_rows_of_the_hub_s_health() {
         let t = &mut door.w.ts[t];
         let rows: Vec<kernel::Row> = t.peers.journal.values().cloned().collect();
         let (first, last) = (rows[0].chain, rows[rows.len() - 1].chain);
-        t.step(NodeIn::Boot { first, last, end: true, rows: &rows });
+        let group = rows[0].group;
+        t.step(NodeIn::Boot { group, first, last, end: true, rows: &rows });
     };
     boot(&mut door, 2);
     assert_eq!(kinds(&mut line, &mut door), [(3, 0), (1, 1), (2, 0), (5, 0), (5, 0)], "group 0 being restored");

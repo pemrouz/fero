@@ -239,7 +239,7 @@ pub fn taken_rows(t: &Taken) -> Vec<Row> {
 /// The pieces of the log's rows among a restore's steps, of a table with no
 /// saved rows.
 pub fn boots(steps: Vec<Step>) -> Vec<Piece> {
-    let piece = |s| if let Step::Boot(p) = s { p } else { panic!("a step of saved rows: {s:?}") };
+    let piece = |s| if let Step::Boot(_, p) = s { p } else { panic!("a step of saved rows: {s:?}") };
     steps.into_iter().map(piece).collect()
 }
 

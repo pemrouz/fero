@@ -30,8 +30,8 @@ impl Run {
     /// for the run after it.
     fn restore(&mut self) -> bool {
         match self.asked.step() {
-            Some(Step::Boot(p)) => {
-                self.step(Input::Read, NodeIn::Boot { first: p.first, last: p.last, end: p.end, rows: &p.rows });
+            Some(Step::Boot(group, p)) => {
+                self.step(Input::Read, NodeIn::Boot { group, first: p.first, last: p.last, end: p.end, rows: &p.rows });
             }
             Some(Step::Load(rows, run)) => {
                 let file = (rows.file.hold, rows.file.word, rows.file.index);

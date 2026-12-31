@@ -172,10 +172,13 @@ pub enum NodeIn<'a> {
         /// Each entry's row, by its chain number, strictly rising.
         chains: &'a [u64],
     },
-    /// Tape 6: one piece of a reopen's restore (spec/SHELL.md 2.6): every row of the journal from chain number
-    /// `first` to `last`, as the journal holds them; `end` on the
-    /// restore's last piece.
+    /// Tape 6: one piece of a restore (spec/SHELL.md 2.6): every row of
+    /// `group`, or of both groups under `Threads::One`, which names the
+    /// first, from chain number `first` to `last`; `end` on the restore's
+    /// last piece.
     Boot {
+        /// The group the restore names.
+        group: TapeGroup,
         /// The piece's first chain number.
         first: u64,
         /// Its last; never below `first`.
@@ -806,7 +809,7 @@ impl Node {
                  do not rise one each is the caller's fault (spec/SHELL.md 2.6)"
             );
         }
-        if let NodeIn::Boot { first, last, end, rows } = &input {
+        if let NodeIn::Boot { first, last, end, rows, .. } = &input {
             // Under `Threads::Group` a restore's piece holds only the
             // thread's group's rows in its range of chain numbers (spec/
             // SHELL.md 2.15): rising, inside it.
@@ -942,7 +945,9 @@ impl Node {
             NodeIn::Durable { chain } => self.drive.as_mut().expect(IN).durable(*chain),
             post @ NodeIn::Free { .. } => self.posted(post),
             NodeIn::Store { resource, form, id } => self.stored(*resource, *form, *id, out),
-            NodeIn::Boot { first, last, end, rows } => self.drive.as_mut().expect(IN).boot(*first, *last, *end, rows),
+            NodeIn::Boot { group, first, last, end, rows } => {
+                self.drive.as_mut().expect(IN).boot(*group, *first, *last, *end, rows);
+            }
             NodeIn::Save { group, begins } => out.save = Some(self.save(*group, *begins)),
             NodeIn::Load { group, part, bytes, .. } => self.load_run(*group, *part, bytes),
             NodeIn::Line(call) => {

@@ -61,15 +61,18 @@ pub enum Event<'a> {
         /// The candidate written, the id the store holds, or the id kept.
         id: [u8; 16],
     },
-    /// Kind 6: one piece of the rows a boot read. The rows are in the
-    /// journal.
+    /// Kind 6: one piece of the rows a restore read. The rows are in the
+    /// log.
     Boot {
+        /// The group the restore names; under `one`, whose restore is of
+        /// both, group 0.
+        group: Group,
         /// The piece's first chain number.
         first: u64,
         /// Its last; never below `first`, but in a take's one empty last
         /// piece, 1 to 0.
         last: u64,
-        /// Whether it is the boot's last piece.
+        /// Whether it is the restore's last piece.
         end: bool,
     },
     /// Kind 7: a bad batch found, named as its row's head names it, as
@@ -374,7 +377,7 @@ impl Event<'_> {
             Event::Tick { .. } | Event::Digest { .. } => 16,
             Event::Fsync { .. } => 8,
             Event::Free { .. } => 36,
-            Event::Boot { .. } => 17,
+            Event::Boot { .. } => GROUP + 17,
             Event::Store { resource, .. } => v(*resource) + 17,
             Event::BadBatch { .. } => GROUP + 16,
             Event::HandIn(b) => len64(b),
@@ -435,7 +438,8 @@ pub fn put_event(out: &mut Vec<u8>, e: &Event<'_>) {
             put_u32(out, *threads);
             put_u64(out, *room);
         }
-        Event::Boot { first, last, end } => {
+        Event::Boot { group, first, last, end } => {
+            put_group(out, group);
             put_u64(out, *first);
             put_u64(out, *last);
             out.push(u8::from(*end));
@@ -594,7 +598,7 @@ pub fn put_body(out: &mut Vec<u8>, e: &Event<'_>) {
 }
 
 /// A group (SHAPES 2): the resource id, then the group number.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Group {
     /// The resource id, 16 bytes.
     pub resource: [u8; 16],

@@ -1,6 +1,8 @@
-= {"form":"tape-event","event":{"kind":"boot","first":"70","last":"77","end":true}}
+= {"form":"tape-event","event":{"kind":"boot","group":{"resource":"00000000000000000000000000000000","group":"1"},"first":"70","last":"77","end":true}}
 06                       # SHAPES 10.4 field 1 kind: 6, boot replay (11.10)
-11                       # SHAPES 10.4 field 2 length: varint, 17 bytes of body
+23                       # SHAPES 10.4 field 2 length: varint, 35 bytes of body
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 10.4 body: group, SHAPES 2: the resource id, 16 bytes, zero as in the simulator
+01 00                    # SHAPES 10.4 body: group, SHAPES 2: the group number u16, 1
 46 00 00 00 00 00 00 00  # SHAPES 10.4 body: the piece's first chain number u64, 70
 4d 00 00 00 00 00 00 00  # SHAPES 10.4 body: its last chain number u64, 77
-01                       # SHAPES 10.4 body: u8, 1, the boot's last piece
+01                       # SHAPES 10.4 body: u8, 1, the restore's last piece

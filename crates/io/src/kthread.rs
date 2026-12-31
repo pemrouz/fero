@@ -300,8 +300,7 @@ struct Run {
     /// each with the last row handed out when it was asked: every row of
     /// its groups is at or before that one.
     held: VecDeque<(u64, Held)>,
-    /// The restores asked of the reader, whose answers Node takes in the
-    /// order asked.
+    /// The restores' steps the reader gave.
     asked: Asked,
     /// Each feed of the log asked of the reader, as Node held it then: none
     /// while the ask is out, else the stream's mark at an answer that the
@@ -566,9 +565,9 @@ impl Run {
                         // Its table is not held here, and may have been lost
                         // while no copy of it was open: no copy starts.
                         self.lost(Input::Read, self.node.held(&r.resource), "");
-                        steps.push(Step::Boot(Piece::NONE));
+                        steps.push(Step::Boot(r.named(), Piece::NONE));
                     }
-                    self.asked.answer(&r, steps);
+                    self.asked.answer(steps);
                     self.read_ahead();
                 }
                 ReadAnswer::Run(run) => {
@@ -1221,9 +1220,6 @@ impl Run {
     }
 
     fn ask_reader(&mut self, ask: ReadAsk) {
-        if let ReadAsk::Restore(r, _) = &ask {
-            self.asked.ask(r);
-        }
         if self.k.reads.try_send(ask).is_err() {
             self.halt(Halt::Unnamed("the journal reader has stopped".into()));
         }

@@ -336,7 +336,7 @@ fn n_saves_a_tape_with_saves_and_loads_replays() {
         let i = match e {
             tape::Event::Digest { .. } => continue,
             tape::Event::Open { name, options } => NodeIn::Line(LineCall::Open { name, options }),
-            tape::Event::Boot { first, last, end } => NodeIn::Boot { first, last, end, rows: &above },
+            tape::Event::Boot { group, first, last, end } => NodeIn::Boot { group, first, last, end, rows: &above },
             tape::Event::Save { group, begins } => {
                 saved += 1;
                 NodeIn::Save { group, begins }

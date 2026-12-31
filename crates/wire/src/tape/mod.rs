@@ -44,10 +44,9 @@ pub use crate::file::{Header, HEADER, MAGIC};
 /// SHAPES 11.4: a recorder tape is file kind 3.
 pub const FILE_KIND: u8 = 3;
 
-/// SHAPES 6.2 field 3: the tape's format version. 3 is the one whose frames
-/// in part (kind 25) hold only the messages taken. A reader refuses any
-/// other.
-pub const VERSION: u16 = 3;
+/// SHAPES 6.2 field 3: the tape's format version. 4 is the one whose
+/// restore's pieces (kind 6) name their group. A reader refuses any other.
+pub const VERSION: u16 = 4;
 
 /// Bit 31 of a frame event's link: the event is in its pointer form
 /// ([`Event::Pointed`]). A frame received never has it: only Node's local
@@ -123,7 +122,7 @@ pub mod kind {
     pub const LAST: u8 = 29;
 }
 
-/// Appends the header of a tape file: SHAPES 6.2, file kind 3, version 3.
+/// Appends the header of a tape file: SHAPES 6.2, file kind 3, version 4.
 pub fn put_header(out: &mut Vec<u8>, h: &Header) {
     crate::file::put_header(out, FILE_KIND, VERSION, h);
 }
