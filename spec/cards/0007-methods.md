@@ -1,6 +1,6 @@
 # Question 7. How is an app method written?
 
-**Answered 2026-11-30: A, the awaited handler; a method is not a transaction** (V5-43 in [DECISIONS](../../docs/DECISIONS.md)). Slice 1's shared form is the method's whole form. The row brought up and the hold serve only synchronous app rules (`app-judging.1` to `app-judging.4`, slice 4). V5-42 item 3's promise for method calls is restated: a call whose writes are ops or plain sets never starves; a call that reads and then writes with a version guard can be refused `conflict`, as any guarded write can. The card below is kept as it was asked.
+**Answered 2026-11-30: A, the awaited handler; a method is not a transaction** (V5-43 in [DECISIONS](../../docs/DECISIONS.md)). Slice 1's shared form is the method's whole form. The row brought up and the hold serve only synchronous app rules (the `app-judging` rules, slice 4; built since with no hold, [RULES.md](../RULES.md) 2). V5-42 item 3's promise for method calls is restated: a call whose writes are ops or plain sets never starves; a call that reads and then writes with a version guard can be refused `conflict`, as any guarded write can. The card below is kept as it was asked.
 
 *Changed in part on 2026-12-22 (V5-69, [card 0023](0023-methods-act-alone.md)):* a method called on a row or a partition acts as if it ran alone there, from slice 4. The answer above stays for a method called on the root.
 

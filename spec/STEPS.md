@@ -67,11 +67,9 @@ A replay (RECORDER 2.8) runs each try again: the tape holds each step call's inp
 
 ## 4. The hold
 
-**Not built with the step.** A step that reads a big partition under many other writers can clash every time: `method-steps.8` gives it the slot from its fourth try, by the hold of SURFACE 2.2. The hold is built with app rules (A4), which need it too. Until then such a call is refused `conflict` after its 8 tries. A client cannot write to a resource that has methods (V5-109), so the other writers are the server's own code, its root methods, derivers and expiries.
+**Not built.** A step that reads a big partition under many other writers can clash every time: `method-steps.8` gives it the slot from its fourth try, with every other write to it waiting behind. Until then such a call is refused `conflict` after its 8 tries.
 
-Two things will differ from an app rule's hold:
-- *A write from app code waits too*, and so do an expiry and a remove that fero makes. A step waits for nothing but its own looks, so nothing can wait in a ring through it.
-- *A step's end is judged at once*, even on a row an app rule holds. The rule's write then comes back to a row that moved, and is refused `conflict` (`app-judging.3`).
+It was to borrow the hold of app rules, which are built with no hold ([RULES.md](RULES.md) 2). So it would need all of that machine for itself: held rows, writes that wait in order, a clock, all dropped at a lost leadership. And fewer can clash with a step now: a client cannot write to a resource that has methods (V5-109), so the other writers are the server's own code, its root methods, derivers and expiries. Whether it is worth that is weighed by a reading of its own.
 
 ## 5. What it takes away
 
@@ -95,7 +93,7 @@ The plain model the kernel runs beside ([beside.rs](../crates/sim/src/beside.rs)
 9. a try's first look does not clear the mark of the try before, so a call can never land *(caught as a call refused `conflict` with no other writer)*;
 10. a read shows the log end without the step's own writes.
 
-Of the list SURFACE 5.2 had, the two about the hold come with it, in A4's model.
+Of the list SURFACE 5.2 had, the two about the hold wait with it.
 
 ## 7. Speed
 

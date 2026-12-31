@@ -5,7 +5,7 @@ This page is the design of slice 4, "the read surface" in [slices.json](slices.j
 The page says what is true now. The longer text it was cut from, with how each part came to be, is at `git show cb7cfd4d:spec/SURFACE.md`, under the same section numbers.
 
 - **Built**, each with its picks and tests: section 6's list.
-- **Not built yet**: the rest of the judge (2.1), app rules (2.2), the log over a link (2.4), most read options (2.5), the hold of a method that acts alone (2.17), `f.cluster` and the memory guard (2.8), the test world's part (2.10), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
+- **Not built yet**: the rest of the judge (2.1), `data`'s build digest as the fold version (2.2), the log over a link (2.4), most read options (2.5), the hold of a method that acts alone (2.17), `f.cluster` and the memory guard (2.8), the test world's part (2.10), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
 
 Section 6 has the order of the rest, 7.2 the builder's open points and 7.3 the owner's.
 
@@ -16,7 +16,7 @@ Section 6 has the order of the rest, 7.2 the builder's open points and 7.3 the o
 - **Depth.** In a resource of depth 1 each row is its own partition. In one of depth 2 the partitions, also called **rooms**, hold rows.
 - **The log end** is a row with every judged record on it, committed or not. The leader judges there. A reader sees the rows as of the last take (`row-store.3`).
 - **An op** is a value the leader works out, such as `op.incr(1)`. **A guard** is a write's `if`: the write lands only if it holds.
-- **An app rule** is a validation, schema or write rule the app declares. It runs in JavaScript, at the leader, on the main thread. **The hold**: while one runs, later asks for its row wait behind it.
+- **An app rule** is the check a resource is opened with. It runs in JavaScript, at the leader, on the main thread, on each write before it lands (2.2).
 - **Credit** is how many bytes a reader lets a server send before it says "more". **A grant** is how many writes a client may have outstanding to one group.
 - **A position** is a version (inside one partition) or a cursor (across a selection), as text (SHAPES 3).
 - **A step** is one run of a method that acts alone (2.17). The steps of section 6, such as step A9, are pieces of the work.
@@ -35,12 +35,12 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 
 ### 1.1 What slice 4 adds, by mechanism
 
-157 rules of [ledger.json](ledger.json), by the part that holds them. Where each runs follows [README.md](README.md), "Which side runs a rule".
+155 rules of [ledger.json](ledger.json), by the part that holds them. Where each runs follows [README.md](README.md), "Which side runs a rule".
 
 | Part | Rules | Runs in | Section | Built |
 |---|---|---|---|---|
 | The judge in full | `field-guards.1`, `field-records.1`, `.2`, `judged-writes.2`, `.3`, `.5`, `shape-rule.1`, `writer-judging.6`, `.8`, `room-write.1`, `.2`, `writer-time.4`, `.5`, `fence-tokens.1`, `.2`, `presence-rows.4` to `.6`, `stream-rows.1`, `.2` | the kernel; `stream-rows.2` in TypeScript | 2.1 | all but `shape-rule.1` and a client's `stream-rows.2` (7.2 item 40) |
-| App rules and the hold | `app-judging.1` to `.4`, `leader-code.1`, `.2`, `fold-version.2` | the kernel's hold; the rules in the server's TypeScript | 2.2 | no |
+| App rules | `app-judging.1`, `.2`, `leader-code.1`, `.2`, `fold-version.2` | the kernel's look and its lines; the check in the server's TypeScript | 2.2 | all but `fold-version.2` |
 | Credits and pacing | `subscribe.17`, `.19`, `.33`, `.34`, `admission-credits.1` to `.4`, `write-surface.12`, `srchi-marks.13` | `flow` and the link threads; the client | 2.3, 5.19 | `write-surface.12`, and with it the limit of `admission-credits.4` |
 | The log over a link | `log-reader.1` to `.8`, `positions.4` to `.7`, `position-args.2`, `changes.1`, `.2`, `commit-object.3`, `.4` | `flow` and Node; the client | 2.4 | what LOG.md's **Built** names |
 | Reads | `get.3` to `.5`, `raft-readindex.4`, `lens.4` to `.6`, `state-rule.1`, `.2`, `connect.4`, `.6` to `.10`, `link-ends.2`, `.3`, `.5` to `.7`, `share.1` to `.3`, `line.1`, `.2`, `open.3` to `.5`, `selection.6`, `subscribe.35` | the client; the server's TypeScript; Node for `fresh` | 2.5 | what READS.md's **Built** names |
@@ -70,7 +70,7 @@ About three quarters of slice 4's steps read only slice 1's code *(a guess, by s
 
 | Needs only slice 1 | Needs slice 2 | Needs slice 3 |
 |---|---|---|
-| the rest of the judge; credits; the log over a link; the reads; methods; the test world; the WebSocket listener and the browser; the debugger | app rules and the hold (the fold version's entry in every group's log, `fold-version.1`, and the watchdog's wait, which sets the hold's clock); a step's hold with them (2.17); `open.5`, and a resource of depth 2 for users (the settings record); `past` (a kept snapshot); `fero.drop` (the home log, the way an alter runs, the store); the memory guard's last step (the write gate, `meta-catalog.4`); a log reader's start by time (group segments) | the slot epochs of `subscribe.35`; a position across a slot that moved |
+| the rest of the judge; credits; the log over a link; the reads; methods; the test world; the WebSocket listener and the browser; the debugger | `fold-version.2` (the fold version's entry in every group's log, `fold-version.1`); `open.5`, and a resource of depth 2 for users (the settings record); `past` (a kept snapshot); `fero.drop` (the home log, the way an alter runs, the store); the memory guard's last step (the write gate, `meta-catalog.4`); a log reader's start by time (group segments) | the slot epochs of `subscribe.35`; a position across a slot that moved |
 
 ### 1.4 What slice 4 leaves out, by name
 
@@ -104,26 +104,13 @@ Slice 4 makes no need of the hosted stage harder:
 **Not built yet:**
 - **Smaller gaps** of ops (5.6: `max` and `min` on texts), of rooms (7.2 items 18 and 19) and of `ttl` and `touch` (5.13).
 
-### 2.2 App rules and the hold
+### 2.2 App rules
 
-**Not built yet.** Rust alone cannot judge a write to a resource that declares `validation`, `schema` or `rules.write` (V5-42's test). Only such a write goes up to the main thread, and it holds its row (pick 2). A method called on the root holds nothing (V5-43 item 3); a step does, from its fourth try (2.17).
+**Built.** [RULES.md](RULES.md) is the page of it: what an app writes, how a write is tried, checked and then judged, and what it was measured to cost.
 
-1. The kernel sends the write up once every write ahead of it on its row has committed, with the row's bytes and version (`app-judging.1`; SHAPES 10.3, kind 2's second form). Later asks for that row wait behind it, in order (`.2`).
-2. The rules read the row from those bytes, not through `data`. A write they turn down is refused `invalid`, `schema` or `rule`, with the reason (`leader-code.2`). A rule that throws or runs too long refuses it `rule-threw` or `rule-timeout`, and nothing is appended (`leader-code.1`).
-3. The write comes back down, and is judged against the version its row went up at and its own guard (`app-judging.3`).
-4. The hold ends when the write is back, or when its clock runs out (`app-judging.4`): a time tied to the watchdog's wait (slice 2, HEAL 2.8; 7.2 item 3).
+A resource opened with `check` has each write looked at by the app's own code, on the leader's main thread, before it lands. Rust alone cannot judge such a write (V5-42's test), so it goes up with the rows before and after it, and it lands only if nothing has joined its slot since (`app-judging.1`, `.2`; SHAPES 10.3, kind 16, and 10.2, verb 254). A check that turns it down refuses it with its reason, and one that throws refuses it too (`leader-code.1`, `.2`). No row is held meanwhile. A resource with no check pays for none of it.
 
-**The model comes first.** Before any hold is coded, the plain model the kernel runs beside ([beside.rs](../crates/sim/src/beside.rs)) gains the hold, with the commit lagging. It must catch each of six planted mistakes:
-1. a held row's write is let through;
-2. a write is let in after its hold's clock ran out;
-3. a hold is kept across a lost leadership;
-4. a resend that comes while its rule runs is judged a second time;
-5. a write from app code is left waiting behind another hold;
-6. an op or an `equals` is judged on the row as applied, not at the log end.
-
-The model also holds the three conditions of [NOTES.md](NOTES.md) 49. A write from app code is judged at once and never waits behind an app rule's hold, since two held writes that wait for each other would stall (a step's hold differs, 2.17). A held ask's stream number is taken when the kernel takes the ask. Every hold drops at a loss of leadership.
-
-The fold version is to be `data`'s build digest (`fold-version.2`, `data-contract.1`), not its schedule version. It rides the entry that slice 2 puts in every group's log (`fold-version.1`; SHAPES 8).
+**Not built yet.** The fold version is to be `data`'s build digest (`fold-version.2`, `data-contract.1`), not its schedule version. It rides the entry that slice 2 puts in every group's log (`fold-version.1`; SHAPES 8).
 
 ### 2.3 Credits and pacing
 
@@ -248,7 +235,7 @@ What each part needs of [SHAPES.md](SHAPES.md), where a byte is drawn before any
 
 ## 4. Rules
 
-Slice 4 holds **157 rules, of the 160 its cap allows** ([card 0023](cards/0023-methods-act-alone.md)), and layers L1 and L2 are at their caps (`node tools/grid.mjs`). A rule past a cap is a card (pick 15). No ask of the sketches ([SKETCHES.md](SKETCHES.md)) needs one: each is met by a tool (the debugger), a pick inside a rule that exists, or a test.
+Slice 4 holds **155 rules, of the 160 its cap allows** ([card 0023](cards/0023-methods-act-alone.md)), and layers L1 and L2 are at their caps (`node tools/grid.mjs`). A rule past a cap is a card (pick 15). No ask of the sketches ([SKETCHES.md](SKETCHES.md)) needs one: each is met by a tool (the debugger), a pick inside a rule that exists, or a test.
 
 1.1 has each rule's part and section. The code that holds a rule carries its id. Before the slice closes, each of its rules is switched off in turn, where it can be, and at least 85 % of them must turn a test red.
 ## 5. What is built, and its tests
@@ -264,7 +251,6 @@ No world draws an op, a batch, a merge, a room write, a ttl, a touch, or a guard
 | Configuration | What it draws | What its monitors hold |
 |---|---|---|
 | `judge` | ops, value guards, `touch`, merges, rooms, batches and expiry on two groups, with a lagging commit and leader kills. Among the guards, `absent` and `present` (kinds 3 and 4) on rows and on fields; the plain model learns them then | `log-end`: each judged answer is a plain model's at the log end. `ttl`: no copy reads an expired row after the position where it ended. `room`: a room's rows are the set given |
-| `rules` | a resource with a write rule and a schema, slow rules and rules that throw, holds whose clock runs out, leader kills in a hold | the properties of the hold's model (5.2) |
 | `steps` | methods on rows and partitions that read one row, several, or the whole, beside other writers, slow commits, clashes, holds and leader kills | `alone`: the answers and the rows are those of a plain model that runs each taken step whole, one by one, in log order |
 | `pace` | readers that grant little, a reconnect storm (every client's links cut at one tick), credits given back on a retry | `credit`: no link has more out than it granted, but one frame sent when none was (5.19) |
 | `log` | log readers from versions, cursors, counts back and times, below the ring's floor too | `log-exact`: a reader's records are exactly the log's (`past-reader.5`) |
@@ -277,7 +263,7 @@ No world draws an op, a batch, a merge, a room write, a ttl, a touch, or a guard
 
 Not built yet. Each model runs before the code it is for, by a reading written before the run.
 
-- **The hold** (before app rules, 2.2). The plain model the kernel runs beside ([beside.rs](../crates/sim/src/beside.rs)) gains the hold, with the commit lagging. It must catch each of the six planted mistakes that 2.2 names.
+- **A checked write** is built: [RULES.md](RULES.md) 5 has its model, its reading and its six planted mistakes.
 - **The step** is built: [STEPS.md](STEPS.md) 6 has its model, its reading and its ten planted mistakes.
 - **The deriver's planted mistakes** (E-61): the score goes from 84 % to 90 %, as [slices.json](slices.json) asks.
 - **The claims of E-55 and E-56** become checks on real code. Each claim's number is read again on the built path, as a recorded pin.
@@ -902,11 +888,10 @@ Each step has a short code, which comments, tests and other pages use.
 
 | Step | What is left | What turns it green | Waits on |
 |---|---|---|---|
-| AM | the hold in the plain model the kernel runs beside (5.2) | its reading; six planted mistakes caught | |
 | AD | the raise of `data`'s schedule version (`data-contract.2`, 2.15) | the raise in both repos; `data`'s suite and pins; fero's pin moved | the owner's publish of `data` 5 |
 | A2 | `op.max` and `op.min` on texts (5.6); the world's `judge` configuration (5.1) | `judge` without rooms or expiry, with `log-end`; PERF-09's per-writer reading | |
 | A3 | the world drawing ttl, `touch`, ties and streams, in A2's `judge` configuration (7.2 items 14 and 38) | `judge` whole, with `ttl` and `room` | `judge` as A2 leaves it |
-| A4 | app rules and the hold (2.2) | `rules`; the hold's planted mistakes | AM; slice 2's fold version entry and watchdog wait |
+| A4 | `fold-version.2`: `data`'s build digest as the fold version (2.2) | its row in `fold-version`'s tests | slice 2's fold version entry |
 | A5 | P4's plain case against v5 747ac3b4's build (5.19's lines) | P4 by `turns.sh` | nothing |
 | A6 | a log reader's rate, 1.3 % under its line (LOG.md, *The lines*) | another cut of some 25 ns a frame, the line read again | nothing |
 | A7 | `open.5` | its tests | slice 2's settings record |
@@ -920,15 +905,15 @@ Each step has a short code, which comments, tests and other pages use.
 | A16 | the ladder and the tour (2.16) | the ladder's script ends `ok`; a browser tab live on a row | A1 to A15 |
 | A17 | the slice's end: each rule's switch turns a named test red, for at least 85 % of them (section 4); the map, the simplify review | the pins on the laptop, and every earlier pin again | all |
 
-AM, the model of the hold, is next, since A4 waits on it. A2 and A5 need nothing of each other. A15 can run beside A10 to A14 once A9 is done.
+A2 and A5 need nothing of each other. A15 can run beside A10 to A14 once A9 is done.
 
 ## 7. Risks, open points and owner points
 
 ### 7.1 Risks
 
 1. **Reading the log end costs the hot path.** A plain write reads only what a rule needs there (5.6 pick 1). PERF-09's per-writer rate is read with it in, on the laptop, at the slice's end. A miss is investigated, and no bar is loosened.
-2. **The hold under a real commit.** Plain writes to a held row wait at least a commit ([NOTES](NOTES.md) 49). A clock too short refuses good writes, one too long stalls a row. The `rules` configuration and the model bound it.
-3. **The budget is nearly full**, 157 of 160 (section 4). A rule past it is a card, with its record and what it costs.
+2. **A slow check holds the main thread.** No clock can stop code that never waits, so an app's slow check slows its other checks and methods, and no plain resource ([RULES.md](RULES.md) 3).
+3. **The budget is nearly full**, 155 of 160 (section 4). A rule past it is a card, with its record and what it costs.
 4. **`data` 5's second part is on the critical path.** A7 and A13 wait on it. It needs nothing of fero's, so it can start at any time.
 5. **The browser's link has no TLS.** The listener binds to this machine alone until the door (slice 7). A browser on another machine is refused, and the demo says so.
 
@@ -936,7 +921,6 @@ AM, the model of the hold, is next, since A4 waits on it. A2 and A5 need nothing
 
 The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is the plan a step writes, with its tests, before its code.
 
-- **3. The hold's clock** (`app-judging.4`): a time tied to the watchdog's wait (slice 2). Closes at A4's frame.
 - **5. The bounds of the WebSocket upgrade** ([BROWSER.md](BROWSER.md) 2): closed: 8 KiB, and the time a link's `HELLO` has, 1 s.
 - **6. The one-box store's delete-if-equal** (2.13). Closes at A14's frame, with the store's table under the power-cut sweep.
 - **7. A replayed kernel that judges one ask without applying it** (2.14), so the debugger can say what a new write would have been answered. It is built as a test-only input under `sim`, or left to the hosted stage's forks. Closes at A15's frame.

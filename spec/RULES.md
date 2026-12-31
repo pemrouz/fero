@@ -78,10 +78,9 @@ So a write crosses up once and down once, and a busy row costs one look and one 
 
 ## 4. What it changes in the rules
 
-- `app-judging.1` to `.4`, the hold's four, go. In their place, two: a checked write lands only on the row its check saw, and is else checked again; and nothing of it is judged, logged or answered before its check, but what would change nothing.
+- `app-judging.1` to `.4` were the hold's four. Two take their place: a checked write lands only on the row its check saw, and is else checked again (`.1`); and nothing of it is judged, logged or answered before its check, but what would change nothing (`.2`).
 - `leader-code.1` and `.2` keep their sense, in the words of section 1.
-- `method-steps.8`, a step's hold from its fourth try, loses the machine it was to borrow. It is for a step that reads a big partition while others write there. Who can write there is fewer now (STEPS 4). It is weighed again with a reading of its own, after this.
-- Slice 4 holds 157 rules of its 160. This leaves fewer.
+- `method-steps.8`, a step's hold from its fourth try, loses the machine it was to borrow ([STEPS.md](STEPS.md) 4).
 
 ## 5. The model, before the code
 
