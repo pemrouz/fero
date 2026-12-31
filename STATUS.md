@@ -23,7 +23,7 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 |---|---|---|
 | PERF-09, writes a second for each server | 500,000 | 445,000 with the smaller tape |
 | PERF-11, deliveries a second for each core | 3,000,000 | 1,137,000 |
-| P4's batch line in a live server, p99 | 0.3 ms | plain holds, 0.25 ms pooled; 1.02 ms with calls |
+| P4's batch line in a live server, p99 | 0.3 ms | plain holds, 0.25 ms pooled; 1.02 ms with calls in V5-42's form, V5-113's not read yet |
 | PK1 to PK3 and PK6, the kernel beside the best probe | [kernel DESIGN](crates/kernel/DESIGN.md) 5.6 | missed; owed by the first release (V5-63) |
 | E-62, a version's text | 50 ns | 55 to 61 ns |
 
