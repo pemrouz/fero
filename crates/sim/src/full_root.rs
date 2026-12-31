@@ -502,10 +502,7 @@ impl FullWorld {
         if self.root.asked != Some(now) {
             self.root.asked = Some(now);
             let c = self.cfg.chaos;
-            let down = |r: &mut Root, s| {
-                let until = now + c.crash_min + r.rng.below(c.crash_span);
-                r.falls.push((s, until));
-            };
+            let down = |r: &mut Root, s| r.falls.push((s, now + c.crash_min + r.rng.below(c.crash_span)));
             for s in (0..self.cfg.servers).filter(|&s| self.root.mine[ix(s)].shut).collect::<Vec<_>>() {
                 down(&mut self.root, s);
             }
