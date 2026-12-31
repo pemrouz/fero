@@ -99,7 +99,17 @@ Of the list SURFACE 5.2 had, the two about the hold come with it, in A4's model.
 
 ## 7. Speed
 
-Read on the cloud box, base against tip, and recorded: calls a second and the median call on one busy partition and on 1,000 partitions, a method that reads its row and writes it. The bars are the throwaway's, against the handler as it runs before this step: at least 0.5 of its calls a second on the one busy partition and 0.8 on the 1,000. A plain write's instruction count may not move past the noise of its reading: the watch is one test on its path.
+A method that reads its row and writes it, three servers on the cloud box, the handler as it ran before this step against the step, in turn, before, after, after, before. Calls a second:
+
+| Load | Before | A step |
+|---|---|---|
+| one row, 1 client with 64 calls at once | 937, 976 | 8,463, 8,116 |
+| one row, 4 clients with 8 each | 2,376, 2,210 | 6,217, 6,231 |
+| one row, 4 clients with 64 each | 2,312, 2,137 | 6,784, 7,097 |
+| 1,000 rows, 1 client with 256 | 23,312, 24,020 | 29,948, 30,193 |
+| 1,000 rows, 4 clients with 64 each | 15,827, 15,649 | 23,109, 22,814 |
+
+The bars were set before it ran: at least half of the old speed on the one row and 0.8 of it on the 1,000. The median call took a tenth to a third of its old time on the one row, and four fifths to two thirds on the 1,000. A plain write's instruction count may not move past the noise of its reading, since the watch is one test on its path: 5,200 before and 5,182 after, on the page's bench at 1 writer and at 64, with the same cache misses.
 
 ## 8. Decided
 
