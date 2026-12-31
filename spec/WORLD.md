@@ -26,7 +26,7 @@ test('a hold on a seat ends after ten minutes', async () => {
 
 | Word | What it is |
 |---|---|
-| `fero.world({ seed, start, shuffle })` | puts the world on, and gives it. `seed` is a whole number, 1 unless given; `start` is the time it begins at, a `Date` or milliseconds, the start of 2030 in UTC unless given; `shuffle: false` tells every reader all changes in the log's order (9) |
+| `fero.world({ seed, start, shuffle, rows })` | puts the world on, and gives it. `seed` is a whole number, 1 unless given; `start` is the time it begins at, a `Date` or milliseconds, the start of 2030 in UTC unless given; `shuffle: false` tells every reader all changes in the log's order (9); `rows` are rows it begins with, by name (4) |
 | `w.now()`, `w.id()` | what `fero.now()` and `fero.id()` give in it: its time, and ids from its seed |
 | `w.advance('10m')` | moves its time on, and is done once all that was due by then has happened |
 | `w.close()` | ends it. What waits is told `closed`; the process's own clock is back; another world may be made |
@@ -35,7 +35,7 @@ test('a hold on a seat ends after ten minutes', async () => {
 - **The same seed runs the same.** Two runs give the same ids, versions, times and order. A test that wants many tries a loop of seeds.
 - **A client's link may be behind a server's write**, as live (9), and a `get()` beside the link gives what the link holds. A test that wants the newest row asks `get({ fresh: true })`, or calls `advance(0)` first.
 - **A process has one world at a time**, made before its first open. A second `fero.world()`, or one in a process that has a live server or client, throws `config` and says which.
-- **Each world starts empty**, and nothing of it is kept. A resource closed and opened again in one world has its rows.
+- **Each world starts empty**, but for its `rows`, and nothing of it is kept. A resource closed and opened again in one world has its rows.
 - **An app opens its resources in a function**, which its server's file calls and each test does. Node.js runs a file once a process, so a second test that imports the server's file again opens nothing; its client's open is then refused `unbound` (4). Example [16](../examples/16-test-world/README.md) shows the form.
 
 ## 2. Time
@@ -64,7 +64,19 @@ A name is bound in a world once a server of the world opens it, from the moment 
 
 What an open says of the place it runs in is passed over in a world: `project`, `hosts`, `me`, `dir`, `rendezvous`, `listen`, and `copies`, since one server stands for however many the app has. So is every flag, variable and file (SURFACE 5.7): a test runs the same on every machine. A misspelled or unbuilt option is still refused.
 
-**Stand-ins from a file** (`world.4`) come after the world itself, in step W3 below.
+**Rows a world begins with** (`world.4`). A test often needs rows that are there before it begins, or a resource whose server is another app's. `rows` gives both, by name:
+
+```ts
+import orders from './orders.json' with { type: 'json' }   // fero get orders --json > orders.json
+
+const w = fero.world({ rows: { orders, prices: { tea: { cents: 310 } } } })
+```
+
+- **It is one plain object a name**, from each row's key to the row: what `fero get orders --json` prints. So rows saved from an app that runs are a file a test imports, and a file needs no way of its own.
+- **The name is bound from the start.** A client of it finds the rows with no server opened: the world serves them itself, with no methods and no check. It reads, links and writes as anywhere; what it writes stays in the world, never in the file.
+- **A server of the app's that opens the name finds them there**, as rows it had before it stopped: its methods and its `check` are on top, and the `check` is not asked about them, as live it is not about old rows. Its close closes the name, and it opens again with its rows as any other.
+- **They are written before the first open of the name is answered**, each a write of its own in the object's order. So a `changes()` reader from the earliest and a deriver get them, their versions are the first of the log, and no time passes. A row of them has no end: `ttl` is a write's.
+- **What is no rows is refused** where it is given: `fero.world()` throws `config` for anything but an object of objects. A row that no write could write (a value fero cannot hold, a key past its cap) refuses the first open of the name, in the write's own words.
 
 ## 5. How it is made
 
@@ -90,7 +102,7 @@ A live process has three things of its own: a clock with its timers (client/src/
 
 - **W1, the world**: sections 1 to 5. Built.
 - **W2, the shuffle** (`world.3`, TEST-12): section 9. Built, but for what it does not part yet.
-- **W3, stand-ins** (`world.4`, TEST-04): a name bound to a file of rows. The live service and the tape join with tapes (slice 6), since both need the outside.
+- **W3, stand-ins** (`world.4`, TEST-04): section 4's rows. The live service and the tape join with tapes (slice 6), since both need the outside.
 
 ## 7. The checks, fixed before the first run
 
@@ -108,6 +120,9 @@ In `server/test/test-world.test.ts` unless said. Each is red with the piece it n
 - **T10** In Rust (`crates/solo`): the driver's time jump equals a tick a millisecond: over 100 seeds of writes with ends, both give equal journal bytes.
 - **T11** The example of 1 runs as written (`examples/`).
 - **T16** A resource closed while a client holds it, and opened again a second later: the client's write made between, and its link, go on within 2 s of world time.
+- **T17** A name with rows and no server: a client's `get()` and link give each row; a `changes()` reader from the earliest gives each once, in the object's order; its write is told to a second client and is not in the next world; a method call on it is refused; the object given is as it was (`world.4`).
+- **T18** A server that opens a name with rows, with methods and a `check` that would refuse one of them, finds them all, and a method on one reads it; the next write the `check` refuses is refused. Closed, the name is not served, and opened again it has its rows.
+- **T19** `rows` that is no object of objects throws `config` and names what it is. A row that holds a function refuses the open of its name alone, and another name opens.
 
 **The speed lines**, read alone on a quiet box and judged on the owner's laptop:
 - TEST-01's: a fresh world, an open, a method's call, ten writes and the close, at most 5 ms at the 99th percentile of 200, the first 20 left out.
