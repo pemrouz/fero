@@ -334,7 +334,7 @@ test('calls: each method call of methods seed 1 replays alone the same; a real r
   } finally {
     rmSync(real, { recursive: true, force: true })
   }
-  assert.match(noCalls(await opened('base', 1)) ?? '', /methods traces alone/)
+  assert.match(noCalls(await opened('base', 1)) ?? '', /methods and checked traces alone/)
 })
 
 test('the page: nothing from outside, and the same bytes twice', async () => {

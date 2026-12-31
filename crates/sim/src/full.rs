@@ -1166,6 +1166,20 @@ impl FullWorld {
     /// One Node step on an input, its record kept in room made first, then
     /// its monitors, then what it handed out.
     pub(crate) fn node_step(&mut self, server: u32, thread: u32, input: NodeIn<'_>, room: u64, out: &mut Out<'_, Msg>) {
+        self.step_alone(server, thread, input, room, out);
+        self.made_ahead(server, out);
+    }
+
+    /// [`Self::node_step`] before the takes it makes ahead: each is a step of
+    /// its own on its thread, which clears what this one gave.
+    pub(crate) fn step_alone(
+        &mut self,
+        server: u32,
+        thread: u32,
+        input: NodeIn<'_>,
+        room: u64,
+        out: &mut Out<'_, Msg>,
+    ) {
         self.arm();
         self.told(server, thread, &input);
         let kind = kind_of(&input);
@@ -1260,7 +1274,6 @@ impl FullWorld {
         if let Some(f) = member_frame {
             self.pointed(server, thread, len, &f);
         }
-        self.made_ahead(server, out);
     }
 
     /// The `journal` monitor on a member frame's event, after its step and

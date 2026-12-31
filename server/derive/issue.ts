@@ -429,10 +429,10 @@ export class Issuer {
 
 /**
  * Whether a refusal was logged on the row, so it raised the mark (2.6): a guard's `conflict` or
- * `absent-row`, or a shape check's `bad-shape`, `bad-key` or `sparse-hole` (`shape-rule.2`, `.3`).
+ * `absent-row`, or a shape check's `absent-path`, `bad-shape`, `bad-key` or `sparse-hole` (`shape-rule.1` to `.3`).
  * Every other refusal, a server's or the client's own, may leave the number a hole.
  */
-const ON_ROW = new Set(['conflict', 'absent-row', 'bad-shape', 'bad-key', 'sparse-hole'])
+const ON_ROW = new Set(['conflict', 'absent-row', 'absent-path', 'bad-shape', 'bad-key', 'sparse-hole'])
 const onRow = (e: FeroError): boolean => e.outcome === 'refused' && ON_ROW.has(e.code)
 
 /** The one line a refused marked write nobody awaited prints (`derive-loop.3`). */

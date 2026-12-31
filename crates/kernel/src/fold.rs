@@ -7,16 +7,14 @@
 //! value does not: a write that leaves the row as it was still moves its
 //! version, and its notice says so (`row-version.1`; SHAPES 10.6).
 //!
-//! **A field write in place** (DESIGN 2.3). `wire::edit::leaf_span` makes
-//! `set_at`'s own checks, in its order, then says where the old leaf's
-//! bytes sit in the row, but only where every step walks into an object
-//! that holds the field. There `set_at`'s row is the old one with those
-//! bytes replaced, at any length. Where the new leaf has the old one's
-//! length, the fold writes it over them with [`Place::write_at`], touching
-//! only the words it covers. Where it has another length, the fold splices
-//! it in, with no second walk of the path. Every other write runs `set_at`
-//! and sets the whole value. So the row, the answer and each refusal are
-//! `set_at`'s.
+//! **A field write in place** (DESIGN 2.3). `wire::edit::set_or_span` is
+//! `set_at`, but where the path leads through objects and arrays to a leaf
+//! that is there, it says where the leaf's bytes sit and makes no row.
+//! There `set_at`'s row is the old one with those bytes replaced, at any
+//! length. Where the new leaf has the old one's length, the fold writes it
+//! over them with [`Place::write_at`], touching only the words it covers.
+//! Where it has another length, the fold splices it in. Every other row is
+//! made whole. So the row, the answer and each refusal are `set_at`'s.
 //!
 //! **What changes nothing.** A field write, a field remove or a whole
 //! remove on a row that is not there changes nothing, not even its
@@ -30,8 +28,8 @@
 use alloc::vec::Vec;
 
 use rule::rule;
-use wire::edit::{leaf_span, remove_at, set_at, set_each, EachRoom, Edit, FieldPath, Leaf, Span};
-use wire::num::{ix64, len32, len64};
+use wire::edit::{remove_at, set_each, set_or_span, splice, EachRoom, Edit, FieldPath, Leaf, Span};
+use wire::num::{len32, len64};
 use wire::value::by_value;
 use wire::{Refused, Version};
 
@@ -192,7 +190,7 @@ fn edit<'s>(
         place.set_value(big, edit);
         return Ok(Way::Whole);
     };
-    match leaf_span(row, path, new)? {
+    match set_or_span(row, path, new, edit)? {
         Span::Same => Ok(Way::Same),
         Span::Leaf { start, len } if len == len64(new) => {
             // The leaf's start is inside a value under 2^32 bytes.
@@ -200,18 +198,11 @@ fn edit<'s>(
             Ok(Way::Over)
         }
         Span::Leaf { start, len } => {
-            // `set_at`'s row: the old one with the leaf's bytes replaced.
-            let (start, end) = (ix64(start), ix64(start + len));
-            edit.extend_from_slice(&row[..start]);
-            edit.extend_from_slice(new);
-            edit.extend_from_slice(&row[end..]);
+            splice(row, start, len, new, edit);
             place.set_value(big, edit);
             Ok(Way::Spliced)
         }
-        Span::Copy => {
-            if set_at(row, path, new, edit)? == Edit::Same {
-                return Ok(Way::Same);
-            }
+        Span::Made => {
             place.set_value(big, edit);
             Ok(Way::Whole)
         }

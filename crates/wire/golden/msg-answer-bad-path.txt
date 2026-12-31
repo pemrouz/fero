@@ -1,0 +1,8 @@
+= {"form":"answer","ask":"3","stage":"0","code":"4","version":null,"skipped":false,"retry_after":null,"where":null,"current":null,"reason":"row","result":null,"check":null,"home":null}
+21           # SHAPES 7.2 field 1 verb: 0x21, ANSWER (11.1)
+40           # SHAPES 7.2 field 2 flags: bit 6 reason
+07 00 00 00  # SHAPES 7.2 field 3 length: u32, 7 bytes of body
+03           # SHAPES 7.5 ANSWER field 1 ask number: 3
+00           # SHAPES 7.5 ANSWER field 2 stage: 0
+04           # SHAPES 7.5 ANSWER field 3 code: 4, bad-path
+03 72 6f 77  # SHAPES 7.5 ANSWER field 9 reason: text, "row"

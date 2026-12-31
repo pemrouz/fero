@@ -31,7 +31,6 @@ use wire::ask::{check_mark, Guard, Write};
 use wire::batch::Batch;
 use wire::change::Type;
 use wire::code::{DONE, NO_ROWS};
-use wire::op::Op;
 use wire::record::Body;
 use wire::value::{part, Part, BYTES};
 use wire::Version;
@@ -44,7 +43,7 @@ use crate::group::Group;
 use crate::input::{Ask, Entry, Held};
 use crate::judge::{judged, leave_out, left_out, version_of, Seat};
 use crate::lapse::ends;
-use crate::streams::{Kept, Side};
+use crate::streams::Kept;
 use crate::tail::{Kind, Spot};
 #[cfg(feature = "tally")]
 use crate::tally::size;
@@ -117,7 +116,7 @@ impl Group {
         fx: &mut Effects,
     ) {
         let p = &ask.parts;
-        if left_out(p, w) || (B && w.op == Some(Op::Merge)) {
+        if left_out(p, w) {
             self.out::<B>(ask, seat.mark, fx);
             return;
         }
@@ -135,12 +134,7 @@ impl Group {
         let written = self.open.put(&mut self.seq, seat.slot, &numbers, Put::Change(&ch));
         let v = version_of(written.seq);
         let kept = Kept::new(p.number, DONE, false, Some(v), None, self.tail.open_mark());
-        if B {
-            self.whole.notes.push((seat.sid, p.floor, kept));
-            self.whole.taken.push(Taken { version: v, made: None, verdict: Verdict::Taken(v), stamped: Some(v) });
-        } else {
-            self.streams.note(seat.sid, Side::End, p.floor, kept, true);
-        }
+        self.noted(B, seat.sid, p.floor, kept, Taken::of(v, None, Verdict::Taken(v), Some(v)));
         let kind = Kind::set(ch.holds(BYTES), false, false, false);
         self.keep(ask, seat, kind, Spot::None, written, v, None, fx);
         if !B {

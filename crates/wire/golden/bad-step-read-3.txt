@@ -1,0 +1,8 @@
+= {"form":"question","refused":"BadHand"}
+00              # SHAPES 10.2 field 1 flags: none: a look
+07 00 00 00     # SHAPES 10.2 field 2 link: u32, 7
+03              # SHAPES 10.2 field 2 ask number: 3
+00              # SHAPES 10.2 field 4 count: 0 writes
+01              # SHAPES 10.2 field 5 count: 1 read
+03              # SHAPES 10.2 field 5 a read of form 3, which names nothing; refused
+01 01 02 75 31  # SHAPES 10.2 field 5 its row key, 1 step, "u1"

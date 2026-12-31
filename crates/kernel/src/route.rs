@@ -100,6 +100,12 @@ impl Held {
     }
 }
 
+/// `v` emptied, its room kept.
+fn cleared<T>(mut v: Vec<T>) -> Vec<T> {
+    v.clear();
+    v
+}
+
 impl Node {
     /// The step's end lets its touched resources go, but those with a batch
     /// dropped. Once the wait after the drop is over, the next step seals
@@ -344,6 +350,14 @@ impl Node {
             }
             let reply =
                 Reply { link, tag: OWED * u32::from(owed) + WRITE * u32::from(write), ask: a.ask, session: a.stream };
+            // A write the app checks waits for its check (`app-judging.2`;
+            // `checks.rs`). Off, it is judged as any other.
+            if rule!("app-judging.2", self.resources[&number].checked, off = false) {
+                let checked = |p: &AskParts<'_>| matches!(p.item, Item::Write(w) if !w.marked);
+                if parts.as_ref().is_none_or(checked) && self.waits((number, slot), write, reply, flags, body) {
+                    return;
+                }
+            }
             match parts {
                 Some(parts) => judge.push((number, group, Judged { reply, parts })),
                 None => self.take_call(number, group, reply, flags, body, a, judge, out),
@@ -384,7 +398,7 @@ impl Node {
     /// alone. Its whole `ASK` message is kept by its link and ask number
     /// until a take hands it up or an answer to it leaves.
     #[allow(clippy::too_many_arguments)]
-    fn take_call<'b>(
+    pub(crate) fn take_call<'b>(
         &mut self,
         number: u64,
         group: u16,
@@ -443,7 +457,7 @@ impl Node {
         if self.fx.answers.is_empty() {
             return;
         }
-        let mut answers = core::mem::take(&mut self.fx.answers);
+        let answers = core::mem::take(&mut self.fx.answers);
         // One grant for the step's answers to writes, read and its bytes
         // made once, from the group's Raft as it stands
         // (`admission-credits.3`): Node's, or, while it is out, the one
@@ -452,8 +466,21 @@ impl Node {
         let grant = key.and_then(|k| d.or(self.drive.as_ref())?.grant(k)).map(Grant::new);
         let grant = grant.as_ref();
         let ends = core::mem::take(&mut self.fx.ends);
+        let retold = core::mem::take(&mut self.fx.retold);
         let results = core::mem::take(&mut self.fx.results);
+        let bytes = |s: Span| &results[ix(s.at)..ix(s.at + s.len)];
+        let (mut ended, mut told) = (ends.iter().peekable(), retold.iter().peekable());
         for (i, a) in (0u32..).zip(&answers) {
+            let end = ended.next_if(|e| e.answer == i);
+            // A repeat whose first answer said more waits for the entry that
+            // has it, or comes again when too many wait.
+            let late = told.next_if(|t| t.answer == i);
+            let again = crate::Answer::plain(a.reply, a.copy, RETRY);
+            let a = match late {
+                Some(t) if self.retell_later((number, group, t.at), *a, bytes(t.plan)) => continue,
+                Some(_) => &again,
+                None => a,
+            };
             // The lapse writer's own answers go to it alone.
             if a.reply.link == LAPSE_LINK {
                 self.lapse_answer(a);
@@ -480,27 +507,36 @@ impl Node {
             };
             let address = server.map(|n| alloc::string::String::from(self.address_of(n)));
             // A call's end: its return value with done, its reason, a text,
-            // with a refusal (2.9, "In Node", item 7).
-            let bytes = |s: Span| &results[ix(s.at)..ix(s.at + s.len)];
-            let end = ends.iter().find(|e| e.answer == i);
+            // with a refusal (2.9, "In Node", item 7). A write's: what it
+            // made with done, else the place of a batch's write refused.
             let value = end.map(|e| bytes(e.value));
+            let write = a.reply.tag & WRITE != 0;
             let said = Said {
                 version: a.version,
                 current: a.current,
                 skipped: a.skipped,
                 moved_to: address.as_deref(),
                 result: value.filter(|_| code == DONE),
-                reason: value.filter(|_| code != DONE).map(reason),
+                reason: value.filter(|_| code != DONE && !write).map(reason),
+                item: value.filter(|_| code != DONE && write).and_then(|v| Reader::new(v).varint().ok()),
                 places: end.map(|e| bytes(e.places)).filter(|p| !p.is_empty()),
                 ..said(a.reply.ask, code)
             };
             let owed = (a.reply.tag & OWED != 0).then_some(number);
-            self.answer_with(a.reply.link, &said, owed, grant.filter(|_| a.reply.tag & WRITE != 0), out);
+            // The words of a check that refused it.
+            let why = self.checks.reason(&a.reply, code);
+            let said = Said { reason: said.reason.or(why.as_deref()), ..said };
+            self.answer_with(a.reply.link, &said, owed, grant.filter(|_| write), out);
         }
-        answers.clear();
-        self.fx.answers = answers;
-        self.fx.ends = ends;
-        self.fx.results = results;
+        let late = !retold.is_empty();
+        self.fx.answers = cleared(answers);
+        self.fx.ends = cleared(ends);
+        self.fx.retold = cleared(retold);
+        self.fx.results = cleared(results);
+        if late {
+            self.retell_near(number, group);
+            self.answers(number, group, d, out);
+        }
     }
 
     /// Whether `a`'s check, failed here, names a name not open here whose

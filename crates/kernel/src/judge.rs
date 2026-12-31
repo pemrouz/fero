@@ -80,7 +80,7 @@ use wire::change::{Steps, Type};
 use wire::code::DONE;
 use wire::edit::{names_inherited_but_proto, names_proto};
 use wire::num::len64;
-use wire::op::{number_of, put_number, Op};
+use wire::op::{number_of, put_number, whole_of, Op};
 use wire::record::{Ending, Lock, Numbers, Outcome};
 use wire::value::{depth, BYTES, DEPTH_MAX, UNDEFINED};
 use wire::Version;
@@ -97,7 +97,8 @@ use crate::input::{Ask, Held};
 use crate::lapse::Lapse;
 use crate::lead::MOVED;
 use crate::place::KeyWords;
-use crate::reckon::{keys_of, lock_more, most, write_most, TTL_MORE};
+use crate::reckon::{items_of, keys_of, lock_more, most, pushes, write_most, TTL_MORE};
+use crate::retell;
 use crate::run_stream::RETRY;
 use crate::streams::{committed, Kept, Side, OWN};
 use crate::tail::{Kind, Made, Row, Spot, BATCH};
@@ -106,8 +107,8 @@ use crate::tally::size;
 use crate::whole::{inherits, Fact, Fail, Given, Taken};
 
 pub use wire::code::{
-    ABSENT_ROW, BAD_ARG, BAD_KEY, BAD_SHAPE, CONFLICT, CROSS_PARTITION, FENCED, FIELD_TTL, FORBIDDEN, GAP, NO_ROWS,
-    ROOM_TOO_LARGE, SPARSE_HOLE, TOO_LARGE, UNENCODABLE,
+    ABSENT_PATH, ABSENT_ROW, BAD_ARG, BAD_KEY, BAD_SHAPE, CONFLICT, CROSS_PARTITION, FENCED, FIELD_TTL, FORBIDDEN, GAP,
+    NO_ROWS, ROOM_TOO_LARGE, SPARSE_HOLE, TOO_LARGE, UNENCODABLE,
 };
 
 /// The code the judge refuses what slice 1 leaves out with. It is no code
@@ -130,9 +131,10 @@ pub(crate) use count;
 /// What the stream check reads of an ask, a write's or a call's: who its
 /// answer goes back to, its copy number, and its numbers (SHAPES 7.5
 /// fields 5, 6, 8 and 10). `call`: the ask is a call, so an answer of its
-/// own that rests on a batch is a call's copy's (DESIGN 2.7).
+/// own that rests on a batch is a call's copy's (DESIGN 2.7). `item`: a
+/// write's own, which a repeat's answer may need (`retell.rs`).
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Sent {
+pub(crate) struct Sent<'a> {
     pub(crate) reply: Reply,
     pub(crate) copy: u64,
     pub(crate) stream: u64,
@@ -140,14 +142,15 @@ pub(crate) struct Sent {
     pub(crate) floor: u64,
     pub(crate) before: u64,
     pub(crate) call: bool,
+    pub(crate) item: Option<&'a Item<'a>>,
 }
 
-impl Sent {
+impl<'a> Sent<'a> {
     /// A write's, or a bare mark's.
     #[inline]
-    fn of(ask: &Ask<'_>) -> Sent {
+    fn of(ask: &'a Ask<'a>) -> Sent<'a> {
         let AskParts { stream, number, floor, copy, before, .. } = ask.parts;
-        Sent { reply: ask.reply, copy, stream, number, floor, before, call: false }
+        Sent { reply: ask.reply, copy, stream, number, floor, before, call: false, item: Some(&ask.parts.item) }
     }
 
     /// The answer to the ask that says `code` and no more.
@@ -281,7 +284,7 @@ impl Group {
     /// `gap`; each is answered here, and the check gives nothing. For an
     /// ask past both it gives the slot, the stream's number in the stream
     /// table and its mark.
-    pub(crate) fn stream(&mut self, rows: &Steps<'_>, s: &Sent, fx: &mut Effects) -> Option<Seat> {
+    pub(crate) fn stream(&mut self, rows: &Steps<'_>, s: &Sent<'_>, fx: &mut Effects) -> Option<Seat> {
         let mask = self.opts.mask();
         // The slot from the partition's step alone. Off, from the whole row
         // key, so two rows of one partition may part.
@@ -303,7 +306,7 @@ impl Group {
         let mark = self.streams.mark(sid);
         // A repeat is never judged again. Off, it is judged as new.
         if rule!("stream-numbers.7", s.number <= mark, off = false) {
-            self.repeat(s, sid, mark, fx);
+            self.repeat(s, slot, sid, mark, fx);
             return None;
         }
         // A session's lapse (V5-54; DESIGN 6, stage L), after the repeat
@@ -337,10 +340,10 @@ impl Group {
     /// record, its answer resting on the log end as a first send's final
     /// refusal's does, so it never goes before the end has committed. Off,
     /// it goes at once (`client-sessions.9`).
-    fn lapsed(&mut self, s: &Sent, fx: &mut Effects) {
+    fn lapsed(&mut self, s: &Sent<'_>, fx: &mut Effects) {
         let a = s.answer(LAPSED);
         if rule!("client-sessions.9", true, off = false) {
-            self.tail.rest(a, self.open.count, s.call, fx);
+            self.tail.rest(a, self.open.count, s.call, None, fx);
         } else {
             fx.answers.push(a);
         }
@@ -357,9 +360,9 @@ impl Group {
     /// An attempt whose row steps alone could never fit an empty batch ends
     /// nothing, since the end's record holds them (`links.4`): it is
     /// `too-large`, and a later attempt ends the session.
-    fn end_session(&mut self, rows: &Steps<'_>, s: &Sent, slot: u16, sid: u32, mark: u64, fx: &mut Effects) {
+    fn end_session(&mut self, rows: &Steps<'_>, s: &Sent<'_>, slot: u16, sid: u32, mark: u64, fx: &mut Effects) {
         if !outcome_fits(rows) {
-            self.tail.rest(s.answer(TOO_LARGE), self.open.count, s.call, fx);
+            self.tail.rest(s.answer(TOO_LARGE), self.open.count, s.call, None, fx);
             judged(fx, Verdict::Refused(TOO_LARGE), None, mark);
             return;
         }
@@ -484,12 +487,6 @@ impl Group {
             self.out::<B>(ask, mark, fx);
             return;
         }
-        // A merge as a batch's item is not built: left out (spec/SURFACE.md
-        // 5.9, merges, item 1). A step's has its place (`step.rs`).
-        if B && w.op == Some(Op::Merge) && !self.whole.step {
-            self.out::<B>(ask, mark, fx);
-            return;
-        }
         // `shape-rule.2` (DESIGN 2.5, V5-59), one site for its three names:
         // `bad-key` here, from the path alone, just before the other
         // inherited names are left out; `bad-shape` and `sparse-hole` by
@@ -504,11 +501,11 @@ impl Group {
         }
         if T || (L && w.tie) {
             // A ttl or a tie on a field write, or on an op or a merge on a
-            // field (a merge makes field records, its row there or not),
-            // from the ask alone: refused `field-ttl`, a final refusal,
+            // field (a merge and a push make field records, the row there
+            // or not), from the ask alone: refused `field-ttl`, a final refusal,
             // logged on a resend (5.17 pick 1). Off, the write is judged as
             // if it had neither.
-            if ch.path().left() != 0 || w.op == Some(Op::Merge) {
+            if ch.path().left() != 0 || matches!(w.op, Some(Op::Merge | Op::Push)) {
                 if rule!("field-records.2", true, off = false) {
                     self.refuse(ask, w, seat, Spot::None, FIELD_TTL, Version::ZERO, fx);
                 } else {
@@ -657,6 +654,9 @@ impl Group {
         // A touch's record sets the row's value at the log end, copied into
         // the judge's room; whether it may hold bytes.
         let mut touched: Option<bool> = None;
+        // What the answer gives where it is not what the record sets: a
+        // push's new length.
+        let mut told: Option<Made> = None;
         // The end's length: the ttl, or a touch's with none, the row's.
         let mut length = w.ttl;
         let made = match w.op {
@@ -707,7 +707,7 @@ impl Group {
                 if end.here {
                     match read.found {
                         Found::Object if rule!("field-records.1", true, off = false) => {
-                            self.merge(c, ask, w, seat, (end.at, read.row), probe, held, fx);
+                            self.expand(c, ask, w, seat, (end.at, read.row, Sets::Merge), probe, held, fx);
                             return;
                         }
                         Found::Object => {}
@@ -731,21 +731,42 @@ impl Group {
             }
             Some(op) if rule!("judged-writes.2", true, off = false) => {
                 let operand = ch.value().and_then(number_of).unwrap_or_default();
-                match work(op, operand, read.found) {
-                    Ok(bits) => {
+                let now = self.expiry.hook.now;
+                let result = match (op, read.found) {
+                    // A push (5.6 pick 15) on an array is expanded into a
+                    // set an item; on what is missing its operand is set,
+                    // by this one record; on anything else it is
+                    // `conflict`, as `work` says.
+                    (Op::Push, Found::Array(len)) => {
+                        let sets = Sets::Push(len);
+                        return self.expand(c, ask, w, seat, (end.at, read.row, sets), probe, held, fx);
+                    }
+                    (Op::Push, Found::Missing) => Ok(Sets::Value),
+                    (op, found) => work(op, operand, found, now).map(|bits| {
                         self.warm.made.clear();
                         put_number(&mut self.warm.made, bits);
-                        // `writer-judging.8`: the record the result makes at
-                        // most 1 MiB, and the row after it at most 64 MiB;
-                        // else `too-large`, a final refusal.
-                        if self.too_big(c, &ch, Sets::Result, end.at, read.row, held) {
-                            self.refuse(ask, w, seat, spot_of(end.at), TOO_LARGE, end.version, fx);
-                            return;
-                        }
-                        Some(Made::of(&self.warm.made))
+                        Sets::Result
+                    }),
+                };
+                // `writer-judging.8`: the record the result makes at most 1
+                // MiB, and the row after it at most 64 MiB; else
+                // `too-large`, a final refusal.
+                let result = match result {
+                    Ok(sets) if self.too_big(c, &ch, sets, end.at, read.row, held) => Err(TOO_LARGE),
+                    result => result,
+                };
+                match result {
+                    Ok(Sets::Result) => Some(Made::of(&self.warm.made)),
+                    Ok(_) => {
+                        told = Some(self.length_made(items_of(ch.value()).unwrap_or_default()));
+                        None
                     }
+                    Err(LEFT_OUT) => return self.out::<B>(ask, mark, fx),
+                    Err(RETRY) => return self.retry::<B>(ask, mark, fx),
                     Err(code) => {
-                        count!(self, conflicts);
+                        if code == CONFLICT {
+                            count!(self, conflicts);
+                        }
                         self.refuse(ask, w, seat, spot_of(end.at), code, end.version, fx);
                         return;
                     }
@@ -853,12 +874,8 @@ impl Group {
         }
         let at = self.tail.open_mark();
         let kept = Kept::new(p.number, DONE, false, Some(v), None, at);
-        if B {
-            self.whole.notes.push((sid, p.floor, kept));
-            self.whole.taken.push(Taken { version: v, made, verdict: Verdict::Taken(v), stamped: Some(v) });
-        } else {
-            self.streams.note(sid, Side::End, p.floor, kept, true);
-        }
+        let made = told.or(made);
+        self.noted(B, sid, p.floor, kept, Taken::of(v, made, Verdict::Taken(v), Some(v)));
         // The mark and the kept answer.
         touch!(self.tally, streams, 8 + size::<Kept>());
         let kind = if remove { Kind::Remove } else { Kind::set(holds, ending, tie != 0, ending && lock.is_some()) };
@@ -1090,8 +1107,10 @@ impl Group {
 
     /// An ask at or below its stream's mark: its kept answer once that has
     /// committed, or `skipped` once it is not kept. A copy of a taken call
-    /// comes here too: its kept answer is the take record's `skipped`.
-    fn repeat(&mut self, s: &Sent, sid: u32, mark: u64, fx: &mut Effects) {
+    /// comes here too: its kept answer is the take record's `skipped`. A
+    /// write whose first answer said more than is kept has the rest read
+    /// back from the log (`retell.rs`).
+    fn repeat(&mut self, s: &Sent<'_>, slot: u16, sid: u32, mark: u64, fx: &mut Effects) {
         count!(self, repeats);
         match self.streams.kept(sid, Side::End, s.number) {
             Some(k) => {
@@ -1101,15 +1120,20 @@ impl Group {
                 }
                 let (version, current) = (k.version(), k.current());
                 let a = Answer { version, current, skipped: k.skipped, ..s.answer(k.code) };
-                if committed(&k, commit) {
-                    fx.answers.push(a);
-                } else {
-                    self.tail.hold(a, k.at, s.call);
+                let list = &mut self.whole.list;
+                let more = matches!(s.item, Some(Item::Write(w)) if retell::plan(list, slot, s, w, k.code));
+                match committed(&k, commit) {
+                    true if more => fx.retell(a, k.at, list),
+                    true => fx.answers.push(a),
+                    false => {
+                        let made = more.then(|| self.tail.keep_plan(list));
+                        self.tail.hold(a, k.at, s.call, made);
+                    }
                 }
             }
             None => {
                 let a = Answer { skipped: true, ..s.answer(DONE) };
-                self.tail.rest(a, self.open.count, s.call, fx);
+                self.tail.rest(a, self.open.count, s.call, None, fx);
             }
         }
         judged(fx, Verdict::Repeat, None, mark);
@@ -1158,7 +1182,7 @@ impl Group {
                 || rule!("client-sessions.7", ask.parts.copy != 0, off = true))
             && outcome_fits(&w.change.rows());
         if !logged {
-            self.rest(Answer { current, ..ask.answer(code) }, fx);
+            self.rest(Answer { current, ..ask.answer(code) }, self.whole.item, fx);
             judged(fx, verdict, None, seat.mark);
             return;
         }
@@ -1174,7 +1198,8 @@ impl Group {
         let kept = Kept::new(n.number, code, false, None, current.filter(|_| code == CONFLICT), self.tail.open_mark());
         self.streams.note(seat.sid, Side::End, n.floor, kept, true);
         touch!(self.tally, streams, 8 + size::<Kept>());
-        self.keep(ask, seat, Kind::Refusal(code), spot, w, current.unwrap_or(Version::ZERO), None, fx);
+        let item = self.whole.item;
+        self.keep(ask, seat, Kind::Refusal(code), spot, w, current.unwrap_or(Version::ZERO), item, fx);
         judged(fx, verdict, Some(version_of(w.seq)), n.number);
     }
 
@@ -1211,10 +1236,10 @@ impl Group {
         if !logged {
             // An item of a batch: its answer is the batch's (`whole.rs`).
             if self.whole.on {
-                self.whole.taken.push(Taken { version: v, made: None, verdict: Verdict::Nothing(v), stamped: None });
+                self.whole.taken.push(Taken::of(v, None, Verdict::Nothing(v), None));
                 return;
             }
-            self.rest(Answer { version: Some(v), ..ask.answer(DONE) }, fx);
+            self.rest(Answer { version: Some(v), ..ask.answer(DONE) }, None, fx);
             judged(fx, Verdict::Nothing(v), None, seat.mark);
             return;
         }
@@ -1239,13 +1264,8 @@ impl Group {
         touch!(self.tally, seqs, 8);
         let at = self.tail.open_mark();
         let kept = Kept::new(n.number, DONE, false, Some(v), None, at);
-        if self.whole.on {
-            self.whole.notes.push((seat.sid, n.floor, kept));
-            let stamped = Some(version_of(w.seq));
-            self.whole.taken.push(Taken { version: v, made: None, verdict: Verdict::Nothing(v), stamped });
-        } else {
-            self.streams.note(seat.sid, Side::End, n.floor, kept, true);
-        }
+        let taken = Taken::of(v, None, Verdict::Nothing(v), Some(version_of(w.seq)));
+        self.noted(self.whole.on, seat.sid, n.floor, kept, taken);
         touch!(self.tally, streams, 8 + size::<Kept>());
         self.keep(ask, seat, Kind::Nothing(room), spot, w, v, None, fx);
         if !self.whole.on {
@@ -1286,7 +1306,7 @@ impl Group {
         let mark = self.streams.mark(sid);
         // A repeat is never judged again. Off, it is judged as new.
         if rule!("stream-numbers.7", p.number <= mark, off = false) {
-            self.repeat(&sent, sid, mark, fx);
+            self.repeat(&sent, slot, sid, mark, fx);
             return;
         }
         // A number before above the mark: a number between is missing.
@@ -1309,7 +1329,7 @@ impl Group {
         // record. Off, the log end's mark is raised and no record is put.
         if !rule!("srchi-marks.12", true, off = false) {
             self.streams.note(sid, Side::End, p.floor, kept, true);
-            self.rest(ask.answer(DONE), fx);
+            self.rest(ask.answer(DONE), None, fx);
             judged(fx, Verdict::Taken(Version::ZERO), None, p.number);
             return;
         }
@@ -1325,8 +1345,9 @@ impl Group {
     /// Sends a write's answer, or a bare mark's, that rests on the log end
     /// it was judged on (DESIGN 2.5): the open batch if it holds records,
     /// else the newest batch not yet committed, else it goes at once.
-    fn rest(&mut self, a: Answer, fx: &mut Effects) {
-        self.tail.rest(a, self.open.count, false, fx);
+    /// `made` goes with it.
+    fn rest(&mut self, a: Answer, made: Option<Made>, fx: &mut Effects) {
+        self.tail.rest(a, self.open.count, false, made, fx);
     }
 }
 
@@ -1402,6 +1423,10 @@ fn op_left_out(op: Op<'_>, ch: &wire::change::Change<'_>, ttl: u64) -> bool {
         Op::Merge => {
             return (ch.path().left() != 0 && ttl == 0) || keys_of(ch.value()).is_none_or(|k| k == 0);
         }
+        // A time's operand is whole milliseconds, from 0 to 2^53 - 1, and
+        // a push's an array of items (5.6 picks 14 and 15).
+        Op::Now => return ch.value().and_then(number_of).and_then(whole_of).is_none(),
+        Op::Push => return !pushes(ch.value()),
         // A touch with no ttl reads as `TTL_KEPT` (spec/SURFACE.md 5.13
         // pick 7), so a 0 is a write made by hand.
         Op::Touch => return ttl == 0,

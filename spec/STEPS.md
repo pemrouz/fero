@@ -45,7 +45,7 @@ Where the open batch has no room for a question's writes, Node seals it and asks
 
 ## 2. What a handler has in a step
 
-- **Reads.** `ctx.at.get()`, and `ctx.data...get()` at or below the partition, are answered by looks, so each shows the step's own writes. `fresh` asks for what it already is. `when` is refused `bad-arg`: no one else can write while the step waits.
+- **Reads.** `ctx.at.get()`, and `ctx.data...get()` at or below the partition, are answered by looks, so each shows the step's own writes. A read of a field brings that field alone, however big its row. `fresh` asks for what it already is. `when` is refused `bad-arg`: no one else can write while the step waits.
 - **Writes.** Every write a handler has: `set`, `remove`, ops, guards, `ttl`, `touch`, `set(fn)`, a room write, and `ctx.batch`. A write that is awaited is judged by a look, so its refusal is caught where it is awaited, as in a root method. One that is not awaited is judged at the end, and its refusal ends the call with its code.
 - **An ack's `version` is `undefined`**, and so is the version of a row the step wrote and reads again: the number is not given until the step is taken. The caller's answer holds its place (METHODS pick 20).
 - **`ctx.id()`** gives the same ids, in their order, on each try. **`ctx.now()`** gives the new try's time.
@@ -67,11 +67,9 @@ A replay (RECORDER 2.8) runs each try again: the tape holds each step call's inp
 
 ## 4. The hold
 
-**Not built with the step.** A step that reads a big partition under many other writers can clash every time: `method-steps.8` gives it the slot from its fourth try, by the hold of SURFACE 2.2. The hold is built with app rules (A4), which need it too. Until then such a call is refused `conflict` after its 8 tries. A client cannot write to a resource that has methods (V5-109), so the other writers are the server's own code, its root methods, derivers and expiries.
+**Not built.** A step that reads a big partition under many other writers can clash every time: `method-steps.8` gives it the slot from its fourth try, with every other write to it waiting behind. Until then such a call is refused `conflict` after its 8 tries.
 
-Two things will differ from an app rule's hold:
-- *A write from app code waits too*, and so do an expiry and a remove that fero makes. A step waits for nothing but its own looks, so nothing can wait in a ring through it.
-- *A step's end is judged at once*, even on a row an app rule holds. The rule's write then comes back to a row that moved, and is refused `conflict` (`app-judging.3`).
+It was to borrow the hold of app rules, which are built with no hold ([RULES.md](RULES.md) 2). So it would need all of that machine for itself: held rows, writes that wait in order, a clock, all dropped at a lost leadership. And fewer can clash with a step now: a client cannot write to a resource that has methods (V5-109), so the other writers are the server's own code, its root methods, derivers and expiries. Whether it is worth that is weighed by a reading of its own.
 
 ## 5. What it takes away
 
@@ -95,7 +93,7 @@ The plain model the kernel runs beside ([beside.rs](../crates/sim/src/beside.rs)
 9. a try's first look does not clear the mark of the try before, so a call can never land *(caught as a call refused `conflict` with no other writer)*;
 10. a read shows the log end without the step's own writes.
 
-Of the list SURFACE 5.2 had, the two about the hold come with it, in A4's model.
+Of the list SURFACE 5.2 had, the two about the hold wait with it.
 
 ## 7. Speed
 
@@ -110,6 +108,17 @@ A method that reads its row and writes it, three servers on the cloud box, the h
 | 1,000 rows, 4 clients with 64 each | 15,827, 15,649 | 23,109, 22,814 |
 
 The bars were set before it ran: at least half of the old speed on the one row and 0.8 of it on the 1,000. The median call took a tenth to a third of its old time on the one row, and four fifths to two thirds on the 1,000. A plain write's instruction count may not move past the noise of its reading, since the watch is one test on its path: 5,200 before and 5,182 after, on the page's bench at 1 writer and at 64, with the same cache misses.
+
+**On a big row.** A method that reads two fields of its row and writes three, on one server, the row holding a list that grows. Milliseconds a call, before a read brought its own field alone (SHAPES 10.2, form 2) and a write found its place in one walk, and after, in turn, one run of each kept here:
+
+| Entries in the row | 1 call at once, before | after | 100 at once, before | after |
+|---|---|---|---|---|
+| 960 | 1.06 | 0.71 | 1.69 | 0.25 |
+| 1,920 | 3.91 | 0.90 | 4.38 | 0.30 |
+| 2,880 | 6.45 | 0.68 | 7.04 | 0.39 |
+| 3,840 | 9.90 | 0.75 | 10.12 | 0.51 |
+
+What is left of the row's size is the core's walk past the fields before the one it reads or writes, and the copy a write makes.
 
 ## 8. Decided
 

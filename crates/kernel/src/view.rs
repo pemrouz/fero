@@ -184,7 +184,7 @@ impl Group {
 
     /// Where the row of `key`'s bytes is, or none for a key the index does
     /// not hold. It finds the key as the apply does.
-    fn find(&self, c: &Chunks, key: &[u8]) -> Option<Id> {
+    pub(crate) fn find(&self, c: &Chunks, key: &[u8]) -> Option<Id> {
         let kw = KeyWords::pack(key);
         let is = |id| match id {
             Id::Row(r) => c.place(r).key_is(&self.big, &kw),

@@ -163,6 +163,9 @@ export class Link {
     this.#quiet = false
   }
 
+  /** Whether frees wait here for a tick to find that they stopped. */
+  get owes(): boolean { return this.#windowed && this.freed > 0 && this.state === 'up' }
+
   /** One `CREDIT`, written in place among the turn's messages. */
   #credit(bytes: number): void {
     putCredit(this.#out, 0, bytes)
@@ -240,7 +243,7 @@ const LINE = 'line'
 
 /** A client's links, one an address (`links.1`), and what the driver is to dial and to close. */
 export class Links {
-  readonly #project: string
+  readonly project: string
   /**
    * The line (the server page's 2.10), for a server life's own asks; null on a client of sockets.
    * It is up from its start, with no HELLO either way; every address leads to it, since Node
@@ -257,13 +260,13 @@ export class Links {
   #close: Drained['close'] = []
 
   constructor(project: string, line: boolean) {
-    this.#project = project
+    this.project = project
     this.line = line ? this.#add(LINE, null) : null
     if (this.line !== null) this.line.state = 'up'
   }
 
   #add(address: string, role: Role | null): Link {
-    const link = new Link(this.#next++, address, this.#project, role)
+    const link = new Link(this.#next++, address, this.project, role)
     this.#all.set(link.id, link)
     ;(link.directory ? this.#dirs : this.#byAddress).set(address, link)
     return link
@@ -328,6 +331,12 @@ export class Links {
     let quiet = false
     for (const link of this.#all.values()) if (link.state === 'up' && link.tick()) quiet = true
     return quiet
+  }
+
+  /** Whether a link waits for ticks to send the `CREDIT` of its last frees. */
+  owes(): boolean {
+    for (const link of this.#all.values()) if (link.owes) return true
+    return false
   }
 
   /** Every link but the line goes, and its socket closes once what the link was given has gone. */

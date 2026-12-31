@@ -491,6 +491,50 @@ fn walk(r: &mut Reader<'_>, around: u32, mut check: Check<'_>) -> Result<Walked,
     }
 }
 
+/// The bytes past the front value of `rest`, stepped over as [`walk`] with
+/// [`Check::Structure`] reads it, for a caller that wants its end alone. A
+/// read or a write of a field steps over each value before it, so what a big
+/// row costs is spent here: a member that holds nothing takes no call, and
+/// the bytes left go from one to the next with no write to memory.
+#[inline]
+fn past(rest: &[u8], around: u32) -> Result<&[u8], Refused> {
+    let mut r = Reader::new(rest);
+    match r.u8()? {
+        NULL | UNDEFINED | FALSE | TRUE => {}
+        // Most ints take a byte or two.
+        INT => match r.rest() {
+            [0..0x80, ..] => _ = r.u8()?,
+            [_, 1..0x80, ..] => _ = r.u16()?,
+            _ if r.varint()? > u64::from(u32::MAX) => return Err(Refused::IntTooBig),
+            _ => {}
+        },
+        TEXT | BYTES => _ = r.bytes()?,
+        FLOAT => float_form(r.u64()?)?,
+        tag @ (OBJECT | ARRAY) => return past_members(r, tag == OBJECT, around),
+        PAST_BASE.. => return Err(past_base(&mut r)),
+        _ => return Err(Refused::BadTag),
+    }
+    Ok(r.rest())
+}
+
+/// As [`past`], for an object or an array, from its count on.
+fn past_members(mut r: Reader<'_>, keyed: bool, around: u32) -> Result<&[u8], Refused> {
+    if around >= DEPTH_MAX {
+        return Err(Refused::TooDeep);
+    }
+    let count = r.varint()?;
+    let mut rest = r.rest();
+    for _ in 0..count {
+        if keyed {
+            let mut key = Reader::new(rest);
+            key.bytes()?;
+            rest = key.rest();
+        }
+        rest = past(rest, around + 1)?;
+    }
+    Ok(rest)
+}
+
 /// A value of a tag past the base set, its tag read: why it is refused. Its
 /// body's length and the body are read as `bytes` are, so a body that does
 /// not fit is refused as bytes that end too soon are; one that fits, as a
@@ -580,7 +624,10 @@ impl<'a> Reader<'a> {
     /// [`Refused::DuplicateKey`].
     #[inline]
     pub fn skip_value(&mut self) -> Result<&'a [u8], Refused> {
-        self.walked(Check::Structure).map(|(v, _)| v)
+        let r = Reader::new(past(self.rest(), 0)?);
+        let v = r.since(*self);
+        *self = r;
+        Ok(v)
     }
 
     /// One value, read as `check` says, [`Reader::value`] or
@@ -742,15 +789,39 @@ impl<'a> Fields<'a> {
     /// # Errors
     /// As [`Reader::skip_value`], for a field before it.
     pub fn find(self, name: &[u8]) -> Result<Option<&'a [u8]>, Refused> {
-        let mut r = self.r;
+        self.seek(name)?.map(|v| Reader::new(v).skip_value()).transpose()
+    }
+
+    /// As [`Fields::find`], with no walk to the value's end: the bytes from
+    /// it on.
+    ///
+    /// # Errors
+    /// As [`Fields::find`].
+    pub(crate) fn seek(self, name: &[u8]) -> Result<Option<&'a [u8]>, Refused> {
+        self.stop_at(name).map(|(there, rest)| there.then_some(rest))
+    }
+
+    /// Whether `name` is a key, and the bytes from its value on, or else
+    /// those past the last field.
+    ///
+    /// # Errors
+    /// As [`Fields::find`].
+    pub(crate) fn stop_at(self, name: &[u8]) -> Result<(bool, &'a [u8]), Refused> {
+        let mut rest = self.r.rest();
         for _ in 0..self.left {
+            let mut r = Reader::new(rest);
             let key = r.bytes()?;
-            let v = r.skip_value()?;
             if key == name {
-                return Ok(Some(v));
+                return Ok((true, r.rest()));
             }
+            rest = past(r.rest(), 0)?;
         }
-        Ok(None)
+        Ok((false, rest))
+    }
+
+    /// The bytes from the first field left on.
+    pub(crate) const fn rest(&self) -> &'a [u8] {
+        self.r.rest()
     }
 }
 
@@ -782,12 +853,42 @@ pub struct Items<'a> {
     r: Reader<'a>,
 }
 
-impl Items<'_> {
+impl<'a> Items<'a> {
     /// How many items are left to walk.
     #[inline]
     #[must_use]
     pub const fn left(&self) -> u64 {
         self.left
+    }
+
+    /// The bytes from item `i` on, with no walk to its end; `None` past the
+    /// last.
+    ///
+    /// # Errors
+    /// As [`Reader::skip_value`], for an item before it.
+    pub(crate) fn seek(self, i: u64) -> Result<Option<&'a [u8]>, Refused> {
+        if i >= self.left {
+            return Ok(None);
+        }
+        self.stop_at(i).map(|(_, rest)| Some(rest))
+    }
+
+    /// Whether the item `i` is there, and the bytes from it on, or else those
+    /// past the last item.
+    ///
+    /// # Errors
+    /// As [`Fields::find`].
+    pub(crate) fn stop_at(self, i: u64) -> Result<(bool, &'a [u8]), Refused> {
+        let mut rest = self.r.rest();
+        for _ in 0..i.min(self.left) {
+            rest = past(rest, 0)?;
+        }
+        Ok((i < self.left, rest))
+    }
+
+    /// The bytes from the first item left on.
+    pub(crate) const fn rest(&self) -> &'a [u8] {
+        self.r.rest()
     }
 }
 

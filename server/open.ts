@@ -16,7 +16,8 @@
 // server ends the server before it resolves.
 //
 // `methods` (2.9; handler/methods.ts): the resource's table, given once a life: a later open of the name
-// that gives `methods` too is refused `config`, and one that gives none joins the first.
+// that gives `methods` too is refused `config`, and one that gives none joins the first. So is
+// `check` (check.ts), the function each write to the resource passes.
 //
 // `rows` (spec/SURFACE.md 5.18): `false` makes a stream, a resource that keeps no rows, and
 // takes no `methods`; `true` is as if left out; anything else is `config`. A later open of the
@@ -30,21 +31,23 @@ import { rule } from '../client/src/rule.ts'
 import { binds, worldOn } from '../client/src/world.ts'
 import { type OpenConfig, PIN_HINT, PROCESS_KEYS, openConfig, outside, unlike } from './config.ts'
 import { FeroError, refused } from '../client/src/error.ts'
-import { type Opened, type OpenOptions, open as openClient, theClient } from '../client/src/index.ts'
+import { type Opened, open as openClient, theClient } from '../client/src/index.ts'
+import type { OpenOptions } from '../client/src/types.ts'
 import type { Holder } from '../client/src/opens.ts'
 import { SERVER_KEYS, badName, serverKey } from '../client/src/opening.ts'
 import { liveClient } from '../client/src/live.ts'
 import { pathOf } from '../client/src/key.ts'
 import { sameBytes } from '../client/src/codec/num.ts'
 import { type Ack, type Handle } from '../client/src/handle.ts'
-import { type Founding, type Main, currentMain, openingOf } from './main.ts'
-import { type Methods, methodsOf } from './handler/methods.ts'
+import { type Asks, type Founding, type Main, currentMain, openingOf } from './main.ts'
+import { checkOf } from './check.ts'
+import { methodsOf } from './handler/methods.ts'
 import { clientFor, runsNow, sayRuns, startServer, startsNow } from './shared.ts'
 import { settingsNow } from './shell.ts'
 import type { Data } from './backing.ts'
 
 /** The keys a server's open takes: the resource's, and what the process's server starts with. */
-const TAKEN = ['server', 'listen', 'copies', 'standbys', 'methods', 'rows', ...PROCESS_KEYS]
+const TAKEN = ['server', 'listen', 'copies', 'standbys', 'methods', 'check', 'rows', ...PROCESS_KEYS]
 
 /** A server's handle. */
 export interface ServerOpened {
@@ -180,11 +183,13 @@ const serve = (name: string, o: Readonly<Record<string, unknown>>, c: OpenConfig
 }
 
 /** What a server's open asks for, checked; or a FeroError `config`. `founding` is null for a server of its folder's own, one voter. */
-const optionsOf = (name: string, o: Readonly<Record<string, unknown>>, founding: Founding | null): { readonly methods: Methods | null, readonly rows: boolean } | FeroError => {
+const optionsOf = (name: string, o: Readonly<Record<string, unknown>>, founding: Founding | null): Asks | FeroError => {
   const voters = votersOf(name, o, founding)
   if (voters instanceof FeroError) return voters
   const methods = methodsOf(name, o['methods'])
-  return methods instanceof FeroError ? methods : { methods, rows: o['rows'] !== false }
+  if (methods instanceof FeroError) return methods
+  const check = checkOf(name, o['check'])
+  return check instanceof FeroError ? check : { rows: o['rows'] !== false, methods, check }
 }
 
 /** Opens `name` on the main thread `m`. */
@@ -194,19 +199,19 @@ const openOn = (m: Main, name: string, o: Readonly<Record<string, unknown>>): Pr
   if (broken !== null) return Promise.reject(broken)
   const asks = optionsOf(name, o, m.founding)
   if (asks instanceof FeroError) return Promise.reject(asks)
-  const { methods, rows } = asks
-  const options = openingOf(rows, methods)
+  const { methods, check, rows } = asks
+  const options = openingOf(asks)
   const first = m.first(name)
   if (first !== undefined && first.rows !== rows) {
     return Promise.reject(refused('config', name, { detail: `rows: ${String(rows)}, where its first open in this life gave rows: ${String(first.rows)}` }))
   }
-  // Node refuses plain writes by what the first open gave it (METHODS pick 15).
-  if (first !== undefined && (m.isOpen(name) ? methods !== null : !sameBytes(options, first.options))) {
-    return Promise.reject(refused('config', name, { detail: 'methods other than its first open in this life gave', hint: 'Give a resource its methods at its first open, none at one beside it, and the same ones to open it again after its close.' }))
+  // Node refuses plain writes, and holds them for a check, by what the first open gave it (METHODS pick 15).
+  if (first !== undefined && (m.isOpen(name) ? methods !== null || check !== null : !sameBytes(options, first.options))) {
+    return Promise.reject(refused('config', name, { detail: 'methods or a check other than its first open in this life gave', hint: 'Give a resource its methods and its check at its first open, neither at one beside it, and the same ones to open it again after its close.' }))
   }
   let opened: Promise<void>
   try {
-    opened = m.open(name, rows, methods)
+    opened = m.open(name, asks)
   } catch (e) {
     // A fault of the line's. A server this open alone started has nothing to run for.
     void m.rest()

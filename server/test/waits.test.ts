@@ -4,7 +4,7 @@
 // call's end, the root. Then `{ fresh: true }`, `{ when }`, and each end of a wait.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { Ctx } from '../handler/ctx.ts'
+import type { Ctx } from '../../client/src/types.ts'
 import { aroundMain, settle } from './stub.ts'
 import { OUT, Rows } from './rowstore.ts'
 import { P0, P1, brief, call, finish, open, step } from './runs.ts'

@@ -42,9 +42,11 @@ const HINTS: Readonly<Record<string, string>> = {
   'conflict': 'Read the row, then write again with if: { version } of what you read.',
   'lapsed': 'Write again: its session lapsed before a server took it, so it never landed.',
   'absent-row': 'Write the whole row first.',
+  'absent-path': 'Write the missing parent first, as an object, or with this field in it.',
+  'rule': 'The check of this resource said no: its reason says why.',
+  'rule-threw': 'The check of this resource has a mistake: its server printed where.',
   'threw': 'The method threw; read its reason. Writes it made before the throw stay.',
   'closed': 'Open the resource again to write: this handle is closed.',
-  'config': 'Fix the open\'s options.',
   'dir-held': 'Stop the server that holds the dir, or give this one a dir of its own.',
   'dir-version': 'Another version of fero wrote it. Go on with that version, or start with no rows: fero run --as <name>, or in a new dir.',
   'wrong-cluster': 'Check the name and the hosts: the server holds another resource of that name, or none.',
@@ -99,7 +101,7 @@ export class FeroError extends Error {
   readonly resource: string
   readonly key?: readonly string[]
   readonly retryAfter?: number
-  /** The version the leader holds, as its text (SHAPES 3.2), on `conflict` and `fenced`; none on a repeat of a logged `fenced`. */
+  /** The version the leader holds, as its text (SHAPES 3.2), on `conflict` and `fenced`. */
   readonly current?: string
   readonly reason?: string
   readonly cause?: Code

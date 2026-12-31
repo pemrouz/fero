@@ -15,6 +15,7 @@
 import { Client } from './client.ts'
 import { CAP, HEAD } from './codec/frame.ts'
 import { useClient } from './index.ts'
+import { TICK_MS } from './net.ts'
 import { every, mono, onlyLive } from './world.ts'
 
 /** What a link's owner gives `dial`: the link is up, bytes came, the link is down (once). */
@@ -43,9 +44,6 @@ export interface Half {
  * system would wait for minutes, before the next address is tried and while the process ends.
  */
 export const DIAL_MS = 5000
-
-/** How often the live client is ticked, in milliseconds. */
-export const TICK_MS = 10
 
 /**
  * Cuts a link's bytes into whole frames by the body length at bytes 4 to 8 of each header. A
@@ -178,7 +176,7 @@ export const startClient = (half: Half, project: string, development = false, en
     queued = true
     queueMicrotask(drive)
   }
-  const client = new Client({ project, wake, now: mono(), development })
+  const client = new Client({ project, wake, clock: mono, development })
   const sockets = new Sockets(client, half.dial)
   // What lets the process go, while the client holds it.
   let release: (() => void) | null = null

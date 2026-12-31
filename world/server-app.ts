@@ -13,6 +13,8 @@
 // third `closed`, outcome `refused` (J7); a write that ends otherwise is red at once, and one
 // not ended is red at the end. The `done` ones go to `finish`.
 //
+// On `checked` each life opens both resources with the world's check too (checked.ts).
+//
 // 2.9's "The `methods` configuration": on `methods` and `shared-root` each life opens `totals` with twelve methods. Four
 // are called on a row, each a step that acts alone there (spec/STEPS.md): `stamp(v)` sets it to v and
 // returns its path; `twice(v)` sets it to v, awaits that, sets it to v + 1 and returns its path;
@@ -66,7 +68,7 @@
 // throw there is the life's fault.
 import { fero, type ServerOpened } from '../server/open.ts'
 import { type Main } from '../server/main.ts'
-import type { Ctx } from '../server/handler/ctx.ts'
+import type { Ctx } from '../client/src/types.ts'
 import { FeroError } from '../client/src/error.ts'
 import { type Ack, type Handle } from '../client/src/handle.ts'
 import { Writer } from '../client/src/codec/num.ts'
@@ -79,7 +81,9 @@ import { atOrPast } from '../client/src/positions.ts'
 import { EXTRA, PARTS } from './wasm.ts'
 import { derive } from '../server/derive/index.ts'
 import type { Keep } from './app.ts'
-import { type Entry, type Runner } from '../server/derive/derive.ts'
+import { byCheck, worldCheck } from './checked.ts'
+import { type Given } from '../server/derive/derive.ts'
+import type { Runner } from '../server/types.ts'
 import { type Derivation, NAME, SOURCE, TARGET } from './derive.ts'
 import { type Pause } from './wasm.ts'
 import { mono } from '../client/src/world.ts'
@@ -188,22 +192,22 @@ export const methodTable = (write: Writes, inStep: Writes, read: (at: At, ack: A
   }
   return {
     stamp: (v, ctx) => {
-      inStep(ctx.at as At, v)
+      inStep(ctx.at as unknown as At, v)
       return String(ctx.at)
     },
     twice: async (v, ctx) => {
-      await inStep(ctx.at as At, v)
-      inStep(ctx.at as At, v + 1)
+      await inStep(ctx.at as unknown as At, v)
+      inStep(ctx.at as unknown as At, v + 1)
       return String(ctx.at)
     },
     boom: async (v, ctx) => {
-      const at = ctx.at as At
+      const at = ctx.at as unknown as At
       await at.set(v, { if: { absent: true } }).then(() => {}, (e: unknown) => { if ((e as FeroError).code !== 'conflict') throw e })
       inStep(at, v)
       throw new Error('boom')
     },
     add: async (v, ctx) => {
-      const at = ctx.at as At
+      const at = ctx.at as unknown as At
       const was = await at.get() ?? 0
       for (let k = 0; v >= 1000 && k < READS; k++) if (await at.get() !== was && was !== 0) throw new Error('its row changed as it ran')
       inStep(at, 2000 + ((was as number) + v) % 1000)
@@ -307,6 +311,8 @@ export class ServerApp {
   /** In a directory world, the time at which the life closes its handle of `extra`; null elsewhere; and whether a wake of its main thread is owed. */
   readonly #extra: number | null
   readonly #owed: () => boolean
+  /** Whether its resources have the world's check (checked.ts). */
+  readonly #checks: boolean
   readonly #asked = new Map<string, number>()
   readonly #reached = new Map<string, number>()
   #pointsOpen = 0
@@ -318,7 +324,7 @@ export class ServerApp {
   /** Whether this server holds a resource: on a shared root another may, and an open or an own write of it waits here meanwhile (spec/DISK.md 2.10). */
   holds: (name: string) => boolean = () => true
 
-  constructor(at: number, main: Main, resources: readonly string[], solo: boolean, sessions: boolean, life = 1, methods: readonly string[] = [], deriving: Deriving | null = null, points = false, short = false, extra: number | null = null, owed: () => boolean = () => false) {
+  constructor(at: number, main: Main, resources: readonly string[], solo: boolean, sessions: boolean, life = 1, methods: readonly string[] = [], deriving: Deriving | null = null, points = false, short = false, extra: number | null = null, owed: () => boolean = () => false, checks = false) {
     this.at = at
     this.#main = main
     this.#resources = resources
@@ -336,6 +342,7 @@ export class ServerApp {
     this.#short = short
     this.#extra = extra
     this.#owed = owed
+    this.#checks = checks
   }
 
   /**
@@ -418,7 +425,8 @@ export class ServerApp {
       w.answer = { done: false, code }
       // A `set(fn)` that read, or waited to, as its run ended made no write; its eighth `conflict` gives up (SETFN_TRIES).
       const gaveUp = fn !== null && (code === 'aborted' || (code === 'conflict' && tries === SETFN_TRIES))
-      if (!w.atIssue && code !== 'unknown' && !gaveUp) this.fault ??= `${where} ended ${code}, not done or unknown`
+      const checked = this.#checks && e instanceof FeroError && byCheck(e)
+      if (!w.atIssue && code !== 'unknown' && !gaveUp && !checked) this.fault ??= `${where} ended ${code}, not done or unknown`
     })
     return handle
   }
@@ -450,6 +458,7 @@ export class ServerApp {
     const opts = {
       ...(this.#solo ? { server: true, listen: false } : { server: true }),
       ...(name === OWN && this.methods !== null ? { methods: this.#table() } : {}),
+      ...(this.#checks ? { check: worldCheck } : {}),
     }
     fero(name, opts).then((h) => {
       if ((h as ServerOpened).name !== name) this.fault ??= `monitor: open: server ${this.at}: ${name} resolved with a handle of ${(h as ServerOpened).name}`
@@ -520,7 +529,7 @@ export class ServerApp {
     const inner = d.fn(this.at, this.#main, target)
     let ran = 0
     // The life's pause, once fn has run its records.
-    const fn = this.#pause === null ? inner : async (e: Entry): Promise<void> => {
+    const fn = this.#pause === null ? inner : async (e: Given): Promise<void> => {
       await inner(e)
       if (++ran !== this.#after || this.#paused) return
       this.#paused = true

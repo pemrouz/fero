@@ -17,10 +17,14 @@ pub const DONE: u8 = 0;
 pub const BAD_KEY: u8 = 3;
 pub const BAD_SHAPE: u8 = 5;
 pub const ABSENT_ROW: u8 = 15;
+/// `absent-path`: a field write whose parent field is not there.
+pub const ABSENT_PATH: u8 = 16;
 /// `sparse-hole`, a remove of an array's own item or its `length`
 /// (`shape-rule.2`, V5-59).
 pub const SPARSE_HOLE: u8 = 17;
 pub const CONFLICT: u8 = 50;
+/// Refused by the app's check, with its reason.
+pub const RULE: u8 = 52;
 pub const THREW: u8 = 56;
 pub const UNKNOWN: u8 = 91;
 pub const NO_LEADER: u8 = 140;

@@ -6,7 +6,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Main } from '../main.ts'
-import type { Ctx } from '../handler/ctx.ts'
+import type { Ctx } from '../../client/src/types.ts'
 import type { ReadQuery } from '../line.ts'
 import { settle, take, type Script } from './stub.ts'
 import { OUT, Rows } from './rowstore.ts'
@@ -29,7 +29,7 @@ const withRows = (go: (ctx: Ctx, arg: unknown) => unknown, fn: (x: { line: Scrip
 const said = (p: Promise<unknown>): Promise<unknown> => p.then((v) => v, code)
 /** The lens at `steps` from the root. */
 const at = (ctx: Ctx, ...steps: string[]): Lens => {
-  let l = ctx.data as Lens
+  let l = ctx.data as unknown as Lens
   for (const s of steps) l = l[s] as Lens
   return l
 }
@@ -83,7 +83,7 @@ test('{ version: true } gives the row\'s version beside the value; the root give
   const got: unknown[] = []
   await withRows(async (ctx) => {
     got.push(await at(ctx, P0).get({ version: true }), await at(ctx, P1, 'n').get({ version: true }), await at(ctx, 'nobody').get({ version: true }))
-    got.push(await (ctx.data as Lens).get(), await said((ctx.data as Lens).get({ version: true })))
+    got.push(await (ctx.data as unknown as Lens).get(), await said((ctx.data as unknown as Lens).get({ version: true })))
   }, async ({ line, m, rows, reads }) => {
     rows.put(P0, 'one') // seq 1
     rows.put(P1, { n: 2 }) // seq 2
@@ -104,7 +104,7 @@ test('what a handler\'s get() refuses, each with no call 6: its options, its key
     const gone = new AbortController()
     gone.abort()
     got.push(await said(l.get({ versio: true })), await said(l.get(1)), await said(l.get({ version: 1 })), await said(l.get({ version: true, when: () => true })))
-    got.push(await said(at(ctx, 'a', '').get()), await said(l.get({ signal: gone.signal })), await said((ctx.data as Lens).get({ fresh: true })))
+    got.push(await said(at(ctx, 'a', '').get()), await said(l.get({ signal: gone.signal })), await said((ctx.data as unknown as Lens).get({ fresh: true })))
   }, async ({ line, m, rows, reads }) => {
     rows.put(P0, { tags: ['a'] })
     await call(line, m, 1, 'go', null)
@@ -202,7 +202,7 @@ test('seeded: every form of get() against a model of the rows, after each take, 
         const want = walk(had?.value, path)
         const form = Math.floor(r() * 3)
         if (form === 0) {
-          const got = await said((ctx.data as Lens).get())
+          const got = await said((ctx.data as unknown as Lens).get())
           const all = Object.fromEntries([...model].map(([k, v]) => [k, v.value]))
           try { assert.deepEqual(got, all); assert.ok(frozenDeep(got)) } catch { bad.push(`seed ${seed}: every row: ${JSON.stringify(got)} for ${JSON.stringify(all)}`) }
         } else {

@@ -7,7 +7,8 @@ import { SESSIONS } from '../src/opens.ts'
 import { AGAIN_MS } from '../src/net.ts'
 import { BAD_CURSOR, CONFLICT, GAP, MOVED, NO_LEADER } from '../src/codec/code.ts'
 import { FeroError, streamHex } from '../src/error.ts'
-import { type OpenOptions, type Opened, open, useClient } from '../src/index.ts'
+import { type Opened, open, useClient } from '../src/index.ts'
+import type { OpenOptions } from '../src/types.ts'
 import { binds, install, seeded, uninstall } from '../src/world.ts'
 import { readFrame, HELLO, ASK } from '../src/codec/frame.ts'
 import { readHello } from '../src/codec/link.ts'
@@ -640,7 +641,7 @@ test('C7 with no server up, the open says who is missing after connect.wait, onc
   assert.equal(await settled(p), false)
   s.tick(1)
   assert.equal(await settled(p), true)
-  assert.deepEqual(s.said, ['fero: no server of orders answered in 2 s, so open() goes on without one, and what needs one waits for it. Missing: a, b.'])
+  assert.deepEqual(s.said, ['fero: no server of orders in the project shop answered in 2 s, so open() goes on without one, and what needs one waits for it. Missing: a, b.'])
   const f: Any = await p
   assert.equal((await opening(s)).name, 'orders', 'a later open of the name does not wait again')
   const [row, field, none, w] = [f.data[K].get(), f.data[X].n.get(), f.data.none.get(), f.data.new.set({ n: 9 })]
@@ -693,12 +694,12 @@ test('C7 connect.wait says nothing once the open resolved, or was closed or refu
   u.flush()
   u.tick(100)
   assert.equal(await settled(q), true)
-  assert.match(u.said[0] as string, /^fero: no server of orders answered in 0\.1 s, .* Missing: a\.$/)
+  assert.match(u.said[0] as string, /^fero: no server of orders in the project shop answered in 0\.1 s, .* Missing: a\.$/)
   const v = new Script()
   const r = opening(v, { hosts: undefined, connect: { wait: 100 } })
   v.tick(100)
   assert.equal(await settled(r), true)
-  assert.match(v.said[0] as string, / No address came from the directory at 127\.0\.0\.1:3376\.$/)
+  assert.match(v.said[0] as string, / in the project shop .* No address came from the directory at 127\.0\.0\.1:3376: check that its server runs, and is in that project\.$/)
   const x = new Script()
   x.listed.set('orders', ['c'])
   x.hold.add('c')
@@ -740,7 +741,7 @@ test('C7 with the resource\'s servers up and none of the session\'s, the line na
   for (const g of asked) if (g.ask.check?.name === 'orders') s.reply(g)
   await go(s)
   s.tick(100)
-  assert.match(s.said[0] as string, /^fero: no server of #sessions answered in 0\.1 s, /)
+  assert.match(s.said[0] as string, /^fero: no server of #sessions in the project shop answered in 0\.1 s, /)
   assert.equal(await settled(p), false)
   for (const g of [0, 1]) s.answer(whole(s, g))
   await go(s)

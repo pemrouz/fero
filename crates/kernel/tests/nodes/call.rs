@@ -259,7 +259,7 @@ fn n_call_a_reason_that_is_no_text() {
     t.held();
     t.client(9);
     for (ask, code, reason, said) in
-        [(0, THREW, int(3), Some("")), (1, 22, text("a, b"), Some("a, b")), (2, 4, text("m"), None)]
+        [(0, THREW, int(3), None), (1, 22, text("a, b"), Some("a, b")), (2, 4, text("m"), Some("m"))]
     {
         assert_eq!(t.messages(9, &call(ask, 0, ask + 1)), []);
         assert_eq!(t.place(0), []);

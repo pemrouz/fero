@@ -25,7 +25,8 @@ import assert from 'node:assert/strict'
 import { Client } from '../src/client.ts'
 import { type Drained } from '../src/link.ts'
 import { FeroError } from '../src/error.ts'
-import { type OpenOptions, type Opened, open } from '../src/index.ts'
+import { type Opened, open } from '../src/index.ts'
+import type { OpenOptions } from '../src/types.ts'
 import { type Resource } from '../src/opens.ts'
 import { NOT_NOW_MS } from '../src/route.ts'
 import { Reader, Writer } from '../src/codec/num.ts'
@@ -35,14 +36,15 @@ import { RENDEZVOUS } from '../src/find.ts'
 import { crc32, crcUpdate } from '../src/codec/crc.ts'
 import { type Hello, putHello, readHello } from '../src/codec/link.ts'
 import { type Ask, type AskItem, encodeAskItem, readAsk } from '../src/codec/ask.ts'
-import { BACKPRESSURE, END_CODE } from '../src/codec/code.ts'
-import { type Answer, type CheckAnswer, hasCurrent, hasReason, hasRetry, hasWhere } from '../src/codec/answer.ts'
+import { BACKPRESSURE, DONE, END_CODE } from '../src/codec/code.ts'
+import { type Answer, type CheckAnswer, hasCurrent, hasRetry, hasWhere } from '../src/codec/answer.ts'
 import { slotOfStep, slotOfText } from '../src/codec/slot.ts'
 import { type Change, type Step } from '../src/codec/change.ts'
 import { type LogRecord } from '../src/codec/record.ts'
 import { type Parts, putPosition } from '../src/codec/version.ts'
 import { type EntryAt, type SlotAt } from '../src/codec/cursor.ts'
 import { type End as EndMsg, type Sub as SubMsg, LOG_READ, ONE_READ, PARTITION, STATE, WHOLE, putEnd, readEnd, readSub } from '../src/codec/flow.ts'
+import { TICK_MS } from '../src/net.ts'
 import { hex } from './bytes.ts'
 import { type DeltaOut, type SnapOut, putAnswer, putDelta, putSnap, readCredit } from './server-half.ts'
 
@@ -297,11 +299,23 @@ export class Script {
     this.client.up(link)
   }
 
-  /** The client's time moves on by `ms`; then it is pumped. */
+  /**
+   * The client's time moves on by `ms`; then it is pumped. A tick that asks for a drain is one
+   * `due()` named, or one a `CREDIT` waits for, which counts ticks and not time: a shell that
+   * ticks the client only when it is due would miss any other.
+   */
   tick(ms: number): void {
     this.now += ms
+    const [woken, due] = [this.#woken, this.client.due()]
     this.client.tick(this.now)
+    if (this.#woken && !woken && (due === null || due > this.now + TICK_MS)) throw new Error(`the tick at ${this.now} asked for a drain, and due() named ${due}`)
     this.pump()
+  }
+
+  /** Two ticks: the first finds the frees since the tick before, the second none, so the `CREDIT` that waits goes. */
+  quiet(): void {
+    this.tick(TICK_MS)
+    this.tick(TICK_MS)
   }
 
   #read(link: number, bytes: Uint8Array): void {
@@ -523,6 +537,7 @@ export class Script {
       const past = (b: Batch): boolean => (entry != null ? b.index > entry.index || (this.overlap && b.index === entry.index) : b.recs.some((r) => this.#holds(ss, r.slot, keyOf(this.#rowsOf(r.rec))) && sends(r.rec.seq, r.slot)))
       const from = ss.book.batches.findIndex((b) => b.group === ss.sub.group && past(b))
       if (from >= 0) this.deltaOf(ss, ss.book.batches.slice(from).filter((b) => b.group === ss.sub.group))
+      if (ss.sub.word) this.wordOf(ss)
     }
     ss.live = true
   }
@@ -546,6 +561,9 @@ export class Script {
     const rows = [...ss.book.rows].filter(([k]) => this.#holds(ss, slotOfText(k), k)).map(([k, r]) => ({ key: [k], version: r.version, value: r.value }))
     this.snap(ss.link, { sub: ss.sub.sub, first: true, last: true, place: this.placeOf(ss), rows })
   }
+
+  /** Puts the word a subscription's `SUB` asked for: a `DELTA` of nothing. */
+  wordOf(ss: ServerSub): void { this.delta(ss.link, { sub: ss.sub.sub, touched: [], runs: [] }) }
 
   /** Puts a subscription's picture's first part, its rows, then `END backpressure`: the picture is cut. */
   cutOf(ss: ServerSub): void {
@@ -624,7 +642,7 @@ export class Script {
     const ans: Answer = {
       ask: g.ask.ask, stage: 0, code, version: null, skipped: false,
       retryAfter: hasRetry(code) ? 0 : null, where: hasWhere(code) ? 'c' : null,
-      current: hasCurrent(code) ? { epoch: 0, seq: 1 } : null, reason: hasReason(code) ? 'a reason' : null,
+      current: hasCurrent(code) ? { epoch: 0, seq: 1 } : null, reason: code === DONE ? null : 'a reason',
       result: null, check, home: code === 124 ? 0 : null,
       ...r,
     }

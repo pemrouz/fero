@@ -5,7 +5,7 @@ These pages steer the build: a change starts here, then goes to the code. [STATU
 1. The pages:
    - [SYSTEM.md](SYSTEM.md): what fero v5 is, on one screen.
    - [SHAPES.md](SHAPES.md): every shape in bytes.
-   - [SURFACE.md](SURFACE.md): what an app calls, and the rules behind it (slice 4). [CONFIG.md](CONFIG.md): what a process reads beside its code, and when a number is a key. [STEPS.md](STEPS.md): a method that acts alone (V5-69). [LOG.md](LOG.md): the log over a link, A6's frame. [READS.md](READS.md): reads, A7's frame. [METHODS.md](METHODS.md): methods in full, A9's frame. [BROWSER.md](BROWSER.md): a web page as a client, A12's frame.
+   - [SURFACE.md](SURFACE.md): what an app calls, and the rules behind it (slice 4). [CONFIG.md](CONFIG.md): what a process reads beside its code, and when a number is a key. [STEPS.md](STEPS.md): a method that acts alone (V5-69). [RULES.md](RULES.md): the plan of an app's own check on each write. [LOG.md](LOG.md): the log over a link, A6's frame. [READS.md](READS.md): reads, A7's frame. [METHODS.md](METHODS.md): methods in full, A9's frame. [BROWSER.md](BROWSER.md): a web page as a client, A12's frame. [TYPES.md](TYPES.md): what TypeScript knows of a resource.
    - [SHELL.md](SHELL.md): the server's process: files, sockets, threads, the addon.
    - [ROWSTORE.md](ROWSTORE.md): how a server's row store keeps its rows.
    - [HEAL.md](HEAL.md): groups that heal, grow, stop and come back (slice 2).
@@ -23,8 +23,8 @@ These pages steer the build: a change starts here, then goes to the code. [STATU
 
 Counted by the tools from `ledger.json`; the gate fails if these lines drift.
 
-Records by layer: L0 83, L1 228, L2 126, L3 151, L4 112, L5 107, D 57.
-Records by slice: S0 0, S1 270, S2 142, S3 57, S4 157, S5 78, S6 84, S7 22, S8 54.
+Records by layer: L0 83, L1 228, L2 124, L3 151, L4 112, L5 107, D 57.
+Records by slice: S0 0, S1 270, S2 142, S3 57, S4 155, S5 78, S6 84, S7 22, S8 54.
 
 ## The bars
 
@@ -34,7 +34,7 @@ The bars are the rows REQUIREMENTS marks MUST *(checked against its last column)
 
 A record's `layer` names the job a rule does, not the language it runs in. On a client every rule runs in TypeScript: a client has no Rust. On a server V5-42 moves the line into L2, by one test: **Rust runs a rule that keeps the rows, or that is a check running no app code; JavaScript runs a rule that runs app code, or reads what the app declares** *(the test of [probe P4](../probes/p4/README.md), "The judge in Rust")*. By mechanism, on a server:
 
-- **Rust:** L0 and L1; L3's byte-moving part (the fan-out of committed bytes); and in L2, the rows (`row-store`, and the server's half of `fold-all`, `row-version` and `whole-hold`), the judge and its tables (`writer-judging`, `judging-state`, `judged-writes`, `field-guards`, `field-records`, `shape-rule`, `room-write`, `slot-sequence`, `stream-numbers`, `fence-tokens`, `writer-time`, `caller-keys.9` to `.11`, and the leader's rules of `client-sessions`, `srchi-marks` and `presence-rows`; `stream-rows.1`), the wake (`main-wake`), and from slice 4 the hold and the row a write with a synchronous app rule takes up (`app-judging`), and a step's reads, checks, answer and hold (`method-steps.2` to `.5` and `.8`).
+- **Rust:** L0 and L1; L3's byte-moving part (the fan-out of committed bytes); and in L2, the rows (`row-store`, and the server's half of `fold-all`, `row-version` and `whole-hold`), the judge and its tables (`writer-judging`, `judging-state`, `judged-writes`, `field-guards`, `field-records`, `shape-rule`, `room-write`, `slot-sequence`, `stream-numbers`, `fence-tokens`, `writer-time`, `caller-keys.9` to `.11`, and the leader's rules of `client-sessions`, `srchi-marks` and `presence-rows`; `stream-rows.1`), the wake (`main-wake`), and from slice 4 the look at a write the app checks, and what its check's word may land (`app-judging`), and a step's reads, checks, answer and hold (`method-steps.2` to `.5` and `.8`).
 - **JavaScript:** app code and what the app declares (`leader-code`, `call-path`, `access-rules` until the door, and a once name's claim and handler, `caller-keys.1` to `.8`; from slice 4, which method is a step, its line, its reruns and what it may not do, `method-steps.1`, `.6`, `.7` and `.9`); what names `data`'s build or a row's shape (`fold-version`, `shape-version`, `stream-rows.2`); the rest of L3; L4; L5; and row D.
 
 A writer's own rules inside these mechanisms (numbering its writes, keeping its session) run where the writer runs, most often a client. `record-key`, the shape of a record's key, is read on both sides. No field of a record names its side: the test decides it, and this list moves with the ledger.

@@ -1409,3 +1409,34 @@ Consequences:
 - A person can read a hold with any text tool.
 - A folder of the older format is not carried over: to go on, a server starts in a new folder. A converter would serve only folders made before the first release.
 - A change to these bytes is a decision of its own.
+
+## V5-115 — One function says which writes a resource takes: `check(next, now)` (2026-12-31; the owner's pick)
+
+Context: the design record had three keys for it, `validation(rec)`, `schema` and `rules.write(who, rec, current)`, each with a code of its own, `invalid`, `schema` and `rule`. The ways put to the owner were one function that sees both rows, or the three.
+
+Decision: one function in the options of a server's open, `check: (next, now) => …`. `next` is the row as the write would leave it, whole, whatever the write was; `now` is the row it lands on. `true` takes the write, a text refuses it and is the reason its writer reads, `false` refuses it with none. Anything else is a mistake in the check and lets nothing by ([RULES](../spec/RULES.md)).
+
+Consequences:
+- The codes are `rule` and `rule-threw`. `schema` and `invalid` keep their numbers on the wire (18 and 19), and nothing gives them.
+- `validation`, `schema` and `rules` are no options, and are refused as any other unknown one is.
+- A write is held nowhere while its check runs: it is tried, checked, then judged if nothing has joined its slot since (`app-judging.1`, `.2`). The hold SURFACE 2.2 planned is not built.
+- The row's key, a schema object given as the `check`, and who writes can each be added later with nothing taken back.
+
+## V5-116 — Nine small choices of the full API (2026-12-31; the owner's answers to spec/SURFACE.md 7.3 items 11, 12, 13, 15, 16, 17, 29, 30, 51 and 58, the page's picks)
+
+Context: each was built one way as its step landed, with its other ways written down, to be asked before the API is called whole.
+
+Decision, four that change:
+1. **A write that was sent again is told all the first answer said**: an op's result, each item's version in a batch, and the row at a refused `fenced` (items 12, 16 and 29). A plain write gets no slower for it.
+2. **A refused batch names its item by the error's `key`** on a client, as it does in a handler (item 15).
+3. **A server's own `connect(fn)` on a whole resource, or on a view of one, hands `fn` the rows**, as a client's does, made when a function reads them (item 58).
+4. **A `get()` beside a new link on kept rows waits for the server's first word** on them, one trip. The link itself still shows the kept rows at once (item 51).
+
+Four that stay as built: a throw nothing catches in app code ends the process (item 30); a merge's answer has its version and no row (item 17); an op on a value that is not a number is `conflict` (item 11); a `fero.opt.ts` is read and never run (item 13).
+
+And one that moves: a big table's served views, named by the server, go into the next stage's plan.
+
+Consequences:
+- 3 is built with this record, over an option of `data`'s `Runtime` (`linked`). An app's function moves from one side to the other unchanged. After its link's end a client's rows throw `ended` and a server's stay live, since a server holds them anyway.
+- 1 is read back from the log entry that holds the write, so no server keeps more for it. Once the log has let go of that entry, a write sent again is told its code and one version, as before.
+- 2 and 4 are byte shapes, drawn in SHAPES before their code.

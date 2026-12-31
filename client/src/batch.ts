@@ -16,17 +16,18 @@
 // with one number in the stream (pick 1). The done answer carries, in field 10, a list with one
 // entry an item, in the batch's order: the item's version as a position's bytes and, for an op,
 // its result (pick 2). So each `Ack` has its own version, and only an op's its value. A repeat's
-// answer, from the leader's kept answer, carries the last item's version alone: each `Ack` then
-// has no version (spec/SURFACE.md 7.3 item 16).
+// answer says the same, read back from the log (pick 16). Two versions it may not know: a remove's
+// of nothing whose row was written since, and, with no list, every one, once the log is cut.
 import { rule } from './rule.ts'
 import { Reader, Refused, varintLen } from './codec/num.ts'
 import { type AskBody, encodeAskItems } from './codec/ask.ts'
 import { readPosition, versionText } from './codec/version.ts'
+import { durationOf } from './duration.ts'
 import { FeroError, refused } from './error.ts'
 import { type Key } from './key.ts'
-import { TIE_MORE, TTL_MORE, changeBytes, lockMore, pastCap, pastRoom } from './size.ts'
-import { type Item, type NoTie, type Tally, askOf, durationOf, guardOf, noWhile, timeoutAlone, whileOf } from './write.ts'
-import { changeAtIssue, holdsOp } from './op.ts'
+import { pastCap, pastRoom } from './size.ts'
+import { type Item, type NoTie, type Tally, askOf, guardOf, noWhile, timeoutAlone, whileOf } from './write.ts'
+import { changeAtIssue, holdsOp, inParts } from './change.ts'
 import { isFn, isLens } from './lens.ts'
 
 /** A batch, checked at issue: its items, and, for two or more, their body encoded once; and its `timeout`. */
@@ -65,10 +66,8 @@ const itemOf = (resource: string, x: unknown, noTie: NoTie | null): Item | FeroE
   if (type === 'update' && isFn(value)) {
     return refused('bad-arg', resource, { detail: 'a batch item\'s value that is a function', hint: 'Give each item a value: a function goes to set(fn), outside a batch.' })
   }
-  const w = changeAtIssue(resource, steps, type, value, undefined)
+  const w = changeAtIssue(resource, steps, type, value, Object.hasOwn(o, 'ttl'))
   if (w instanceof FeroError) return w
-  // A merge as an item is not built yet (spec/SURFACE.md 5.9, merges, item 1).
-  if (w.op?.kind === 'merge') return refused('bad-arg', resource, { detail: 'op.merge as a batch item', hint: 'Write a merge on its own: in a batch it is not built yet.' })
   const { key } = w
   // A field item's ttl or while is field-ttl before it is looked at (pick 10).
   const field = key.path.length > 0
@@ -92,6 +91,7 @@ const itemOf = (resource: string, x: unknown, noTie: NoTie | null): Item | FeroE
     const t = whileOf(resource, o['while'])
     if (t instanceof FeroError) return t
     if (type === 'remove') return noWhile(resource, key.text, 'a remove item')
+    if (inParts(w.op)) return noWhile(resource, key.text, `op.${w.op?.kind}`)
     if (noTie !== null) return refused('bad-arg', resource, { key: key.text, ...noTie })
     tie = t
   }
@@ -131,14 +131,11 @@ export const batchAtIssue = (resource: string, writes: unknown, opts: unknown, t
   }
   if (items.length < 2) return { items, body: null, timeout }
   try {
-    const body = encodeAskItems(items.map((i) => askOf(i)))
+    const asks = items.map((i) => askOf(i))
+    const body = encodeAskItems(asks)
     // Its records past what an empty batch takes in, summed as the kernel reckons a batch taken
-    // whole (`write-surface.4`; spec/SURFACE.md 5.10 pick 1), an item's ttl, lock and tie among
-    // them. Off, only the frame's cap.
-    const ops = items.filter((i) => i.op !== undefined).length
-    const more = items.filter((i) => i.ttl !== undefined).length * TTL_MORE + items.reduce((n, i) => n + lockMore(i.guard), 0)
-      + items.filter((i) => i.tie === true).length * TIE_MORE
-    if (rule('write-surface.4', () => pastRoom(body.bytes.length, items.length, ops, () => items.reduce((n, i) => n + changeBytes(i.change), 0), more), false)) {
+    // whole (`write-surface.4`; spec/SURFACE.md 5.10 pick 1). Off, only the frame's cap.
+    if (rule('write-surface.4', () => pastRoom(body.bytes.length, asks), false)) {
       return refused('too-large', resource, { detail: `a batch of ${items.length} items past the 1 MiB a batch holds`, hint: 'Write less in one batch: a batch holds at most 1 MiB.' })
     }
     // The count takes a byte in the head already; one of 128 items or more takes more.
@@ -159,9 +156,9 @@ export const batchAtIssue = (resource: string, writes: unknown, opts: unknown, t
 
 /**
  * The `Ack`s of a batch's done answer (pick 2): one an item, in its order, each with its key and
- * the batch's attempt. `list` is field 10's value, or null for a repeat's answer, whose `Ack`s
- * have no version (7.3 item 16). Null when the list is not one entry an item, each a position's
- * bytes and, maybe, a result: the caller's link fault.
+ * the batch's attempt. `list` is field 10's value, or null for a repeat's answer whose write the
+ * log no longer holds, whose `Ack`s have no version (pick 16). Null when the list is not one entry
+ * an item, each a position's bytes, or none, and, maybe, a result: the caller's link fault.
  */
 export const acksOf = <A>(keys: readonly (readonly string[])[], list: { value: unknown } | null,
   ack: (key: readonly string[], version: string | undefined, result: { value: unknown } | null) => A): A[] | null => {
@@ -173,11 +170,13 @@ export const acksOf = <A>(keys: readonly (readonly string[])[], list: { value: u
     const e: unknown = v[i]
     if (!Array.isArray(e) || (e.length !== 1 && e.length !== 2) || !(e[0] instanceof Uint8Array)) return null
     const r = new Reader(e[0])
-    let version: string
+    let version: string | undefined
     try {
-      const p = readPosition(r)
-      if (!r.done()) return null
-      version = versionText(p.epoch, p.seq)
+      if (!r.done()) {
+        const p = readPosition(r)
+        if (!r.done()) return null
+        version = versionText(p.epoch, p.seq)
+      }
     } catch (x) {
       if (x instanceof Refused) return null
       throw x

@@ -69,7 +69,7 @@ test('a page reads live, writes, calls, and ends its session as it goes', { time
     await here.set(['tab'], 1, { while: 'session' })
     said(['in', await words.data.post.get()])
     leave(true)
-    setTimeout(() => { said(['still in']); setTimeout(() => leave(false), 300) }, 300)
+    setTimeout(() => { said(['still in']); setTimeout(() => leave(false), 500) }, 300)
   `)
   try {
     await until('the page is in', () => p.said.some((s) => (s as unknown[])[0] === 'in'))
@@ -96,8 +96,7 @@ test('a page goes on when the server it dialled is killed and comes back', { tim
   const p = page(`
     const n = await fero('n', { project: 'page-back', hosts: ${JSON.stringify(host)} })
     for (let k = 1; ; k++) {
-      await n.set(['k'], k, { retry: true }).catch(() => {})
-      said(k)
+      await n.set(['k'], k).then(() => { said(k) }, () => {})
       await new Promise((ok) => setTimeout(ok, 20))
     }
   `)

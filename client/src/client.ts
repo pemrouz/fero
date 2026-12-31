@@ -39,7 +39,7 @@ import { type Batched, batchAtIssue } from './batch.ts'
 import { roomAtIssue } from './room.ts'
 import { callAtIssue } from './call.ts'
 import { isFn } from './lens.ts'
-import { AGAIN_MS, type Net, Timers, soonest } from './net.ts'
+import { AGAIN_MS, TICK_MS, type Net, Timers, soonest } from './net.ts'
 import { KEYS } from './opening.ts'
 import { Selections } from './select.ts'
 import { type Rt, runtime } from './data.ts'
@@ -58,8 +58,13 @@ export interface ClientOptions {
   wake: () => void
   /** Where a link's fault goes: the fault printer unless given. */
   fault?: (link: number, e: unknown) => void
-  /** The client's time at the start, in the world's monotonic milliseconds. */
+  /** The client's time at the start, in the world's monotonic milliseconds: `clock`'s, or 0, unless given. */
   now?: number
+  /**
+   * The driver's clock, in the same milliseconds. What starts a wait or a deadline between two ticks
+   * starts it at this time: a server's ticks can be seconds apart. With none, its last tick's.
+   */
+  clock?: () => number
   /** Where a throw from app code's callback goes: the fault printer unless given (2.1). */
   print?: Printer
   /** Where a line of fero's own goes, `connect.wait`'s and `link-ends.6`'s: stderr unless given. */
@@ -107,7 +112,10 @@ export class Client {
   readonly #wake: () => void
   readonly #fault: (link: number, e: unknown) => void
   #woken = false
+  /** The client's time: its last tick's, or a later one its driver's clock gave since. */
   #now: number
+  /** The time at this moment, which the client's time moves to. */
+  readonly #clock: () => number
   readonly #timers = new Timers()
   readonly #links: Links
   /** The lookups of each resource opened with no `hosts` (find.ts). */
@@ -138,9 +146,14 @@ export class Client {
   constructor(opts: ClientOptions) {
     this.project = opts.project
     this.#wake = opts.wake
-    const print = printer()
-    this.#fault = opts.fault ?? ((link, e) => print(`link ${link}`, e))
-    this.#now = opts.now ?? 0
+    const print = opts.print ?? printer()
+    // By its address: a server that is dialed again and again gives its line once.
+    this.#fault = opts.fault ?? ((id, e) => {
+      const link = this.#links.get(id)
+      print(link === undefined ? 'a read' : `the link to ${link.address}`, e)
+    })
+    const { clock: driver } = opts
+    this.#now = opts.now ?? driver?.() ?? 0
     this.#links = new Links(opts.project, opts.line === true)
     this.#finder = new Finder(this.#links)
     const b = randomBytes(2)
@@ -149,8 +162,14 @@ export class Client {
     const session = (): bigint => this.session.id
     const lineWait = opts.lineWait ?? 0
     if (!(lineWait >= 0)) throw new RangeError('fero: a line wait of no length')
+    this.#clock = driver === undefined ? clock : () => {
+      const t = driver()
+      if (t > this.#now) this.#now = t
+      return this.#now
+    }
     const net: Net = {
       get now() { return clock() },
+      clock: this.#clock,
       get session() { return session() },
       span: this.span,
       lineWait,
@@ -161,16 +180,16 @@ export class Client {
       hint: (res, link) => { this.#opens.check(res, link) },
       poke: () => { this.#poke() },
       fault: (link, e) => { this.#fault(link, e) },
-      print: opts.print ?? print,
+      print,
       say: opts.say ?? stderr,
       moved: (res) => { this.#behind.moved(res) },
       lined: (reader) => this.#attempts.lined(reader),
       whenShort: () => this.#attempts.whenShort(),
       lapsed: (s) => { if (s === this.session && this.#lease !== null) this.#lapse() },
-      after: (ms, fire) => this.#timers.add(this.#now + ms, fire),
+      after: (ms, fire) => this.#timers.add(this.#clock() + ms, fire),
     }
     this.#net = net
-    this.unread = new Unread(clock, net.say)
+    this.unread = new Unread(this.#clock, net.say)
     this.#lost = opts.development === true ? collected((l) => { l.lost(net.say) }) : null
     this.reads = new Selections(net)
     this.#behind = new Behind(this.reads)
@@ -197,7 +216,7 @@ export class Client {
   /** The process's session: its stream (2.4). An attempt keeps the stream it was made on. */
   get session(): Stream { return this.#streams.session }
 
-  /** The client's time: its last tick's. */
+  /** The client's time, the latest it was told. */
   get now(): number { return this.#now }
 
   /** How many subscription numbers its links keep, so a late frame is known (for the tests). */
@@ -315,7 +334,7 @@ export class Client {
     const key = setFnAtIssue(name, steps, opts)
     if (key instanceof FeroError) return key
     const { rows, path, text, timeout } = key
-    const until = this.#net.now + (timeout ?? 0)
+    const until = this.#clock() + (timeout ?? 0)
     // A full queue refuses it here, before its first read, with nothing sent and `fn` not called:
     // its first write's bytes are not known yet, so they count as none. Each of its writes is
     // checked again as it is issued.
@@ -331,7 +350,7 @@ export class Client {
       },
       wait: (current, go, stop) => this.#behind.add({ res: name, slot: slotOfStep(row), row, at: current, go, fn: { holder, stop } }),
       write: (value, cond, told) => {
-        const w = this.write(holder ?? res, [...rows, ...path], 'update', value, { if: cond, timeout: timeout && Math.max(1, until - this.#net.now) }, undefined, told)
+        const w = this.write(holder ?? res, [...rows, ...path], 'update', value, { if: cond, timeout: timeout && Math.max(1, until - this.#clock()) }, undefined, told)
         return w instanceof FeroError ? w : null
       },
       after: (ms, fire) => this.#net.after(ms, fire),
@@ -681,6 +700,7 @@ export class Client {
     const link = this.#links.get(id)
     if (link === undefined || link.state === 'closed') return
     let freed = 0
+    this.#clock()
     try {
       for (const m of link.read(bytes)) freed += this.#message(link, m)
     } catch (e) {
@@ -712,11 +732,16 @@ export class Client {
   get over(): boolean { return this.#ended }
 
   /**
-   * When the client next needs a tick, or null: its lease's next renew. A shell that ticks the
-   * client only on a wake ticks it then too (the server page's 2.12).
+   * When the client next needs a tick, or null: its lease's next renew, a wait's end, a deadline, an
+   * ask that goes again, a `CREDIT` that waits for its frees to stop. All `tick()` acts on: a shell
+   * that ticks the client only on a wake ticks it then too (the server page's 2.12), and so does an
+   * app's test world, where a wait left out here would never end (spec/WORLD.md 2).
    */
   due(): number | null {
-    return soonest(this.#lease?.due ?? null, this.#attempts.nextWait(), this.#opens.nextWait(), this.#timers.next(), this.unread.due(), this.#finds ? this.#finder.next() : null)
+    return soonest(
+      this.#lease?.due ?? null, this.#opens.next(), this.#attempts.next(), this.reads.next(), this.#timers.next(), this.unread.due(),
+      this.#finds ? this.#finder.next() : null, this.#links.owes() ? this.#now + TICK_MS : null,
+    )
   }
 
   /** Whether a lookup through the directory is due or out (find.ts). */
@@ -785,7 +810,7 @@ export class Client {
         if (link === this.#links.line) throw new LinkFault('a HELLO on the line')
         if (link.peer !== null) throw new LinkFault('a second HELLO')
         const h = readHello(m.body)
-        if (h.project !== this.project) throw new LinkFault(`a HELLO of the project ${h.project}`)
+        if (h.project !== this.project) throw new LinkFault(`its server is in the project ${h.project}, not ${this.project}`)
         if (h.role !== 'member') throw new LinkFault(`a HELLO of a ${h.role}`)
         link.peer = h
         this.#opens.reached(link)

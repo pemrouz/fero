@@ -17,12 +17,12 @@ use crate::num::{ix, len64};
 use crate::words::{
     slot_of, Answer, AnswerOut, Ask, AskBody, CallId, Change, ChangeKind, EndItem, Ends, Guard, Judged, Key, LogEntry,
     PathTally, RowRead, StepAsk, StepReads, StepRow, StepSaid, TableItem, Val, Verdict, Version, ABSENT_ROW, BAD_KEY,
-    BAD_SHAPE, CONFLICT, DONE, GAP, LEFT_OUT, MOVED, NO_LEADER, RETRY, THREW, UNKNOWN,
+    BAD_SHAPE, CONFLICT, DONE, GAP, LEFT_OUT, MOVED, NO_LEADER, RETRY, RULE, THREW, UNKNOWN,
 };
 
 use super::record::{write, Item, What};
 use super::state::{Moved, Row, Said, State, Steps, Wrong, CALL_SAID};
-use super::tree::{key_out, steps_of, tree_of, value_out};
+use super::tree::{key_out, steps_of, tree_of, value_out, Tree};
 
 /// The names a JavaScript value inherits from `Object.prototype`, but
 /// `__proto__`: a path that holds one is left out (the kernel's DESIGN 3.6).
@@ -98,13 +98,17 @@ struct Run {
     moved: Option<bool>,
 }
 
+/// The row of a checked write as a look finds it (spec/RULES.md 3), and as
+/// the write leaves it.
+pub type Pair = (Option<Tree>, Option<Tree>);
+
 /// A question's log end, its records and the rows it reads.
-type Tried = (State, Vec<Item>, Vec<StepRow>);
+type Trial = (State, Vec<Item>, Vec<StepRow>);
 
 /// A step's question tried on the log end `end`: the log end with its writes
 /// on it, their records, and the rows it reads there; or which write was
 /// refused, and its code.
-pub fn tried(end: &State, q: &StepAsk) -> Result<Tried, (u32, u8)> {
+pub fn tried(end: &State, q: &StepAsk) -> Result<Trial, (u32, u8)> {
     let (mut on, mut made) = (end.clone(), Vec::new());
     for (i, c) in (0..).zip(&q.changes) {
         let (key, slot) = (steps_of(&c.key), slot_of(&c.key.partition));
@@ -129,6 +133,24 @@ pub fn tried(end: &State, q: &StepAsk) -> Result<Tried, (u32, u8)> {
     Ok((on, made, rows))
 }
 
+/// Tries the checked write `a` on `on`, as it is judged there: its number
+/// first, then its own condition. `on` keeps what lands. None of one that
+/// changes nothing.
+pub fn try_one(on: &mut State, a: &Ask) -> Option<Pair> {
+    let AskBody::Write(c) = &a.body else { unreachable!("a write alone is checked") };
+    let (key, slot) = (steps_of(&c.key), slot_of(&c.key.partition));
+    let row = |on: &State| on.rows.get(&key).and_then(|r| r.value.clone());
+    let (now, seq) = (row(on), on.seqs[ix(slot)] + 1);
+    let mark = on.lines.get(&(slot, a.stream)).map_or(0, |l| l.mark);
+    let what = outcome(c, plan(on.rows.get(&key), c, Version { epoch: 0, seq })).1;
+    if a.number <= mark || a.before > mark || !matches!(what, What::Change { .. }) {
+        return None;
+    }
+    let numbers = Numbers { stream: a.stream, number: a.number, floor: a.floor };
+    on.fold(&Item { seq, numbers, key: key.clone(), what }, 0);
+    Some((now, row(on)))
+}
+
 #[derive(Debug)]
 pub struct Plain {
     /// The term it leads in.
@@ -151,6 +173,8 @@ pub struct Plain {
     waits: Vec<(Rest, For, AnswerOut)>,
     /// The calls it took in this term.
     runs: BTreeMap<CallId, Run>,
+    /// How many batches it had dropped.
+    drops: u64,
     /// What the copy counted, as the kernel's tally does.
     pub counts: PathTally,
     /// The applied index and the rows at the last take.
@@ -236,6 +260,12 @@ fn code(code: u8) -> Said {
     Said { code, ..Said::default() }
 }
 
+/// The answer to a write that waits for its check on a copy that leads no
+/// more.
+pub fn no_leader(a: &Ask) -> AnswerOut {
+    reply(a, code(NO_LEADER))
+}
+
 /// The same answer, with `code` and nothing else but a `leader`.
 fn instead(o: &AnswerOut, code: u8, leader: Option<u32>) -> AnswerOut {
     let (version, current, skipped, result) = (None, None, false, None);
@@ -256,6 +286,7 @@ impl Plain {
             sealed: None,
             waits: Vec::new(),
             runs: BTreeMap::new(),
+            drops: 0,
             counts: PathTally::default(),
             taken: (0, Vec::new()),
             moved: Vec::new(),
@@ -343,10 +374,9 @@ impl Plain {
     /// Takes a record into the open batch.
     fn log_item(&mut self, seq: u64, numbers: Numbers, key: Steps, what: What) {
         let it = Item { seq, numbers, key, what };
-        let end = self.end.as_mut().expect("a record is judged on a log end");
+        let (end, slot) = (self.end.as_mut().expect("a record is judged on a log end"), slot_of(&it.key[0]));
         let new = !end.rows.contains_key(&it.key);
         if end.fold(&it, 0).is_some() && !(new && self.wrong == Some(Wrong::NewRow)) {
-            let slot = slot_of(&it.key[0]);
             self.runs.values_mut().filter(|r| slot_of(&r.on) == slot).for_each(|r| r.moved = r.moved.and(Some(true)));
         }
         self.items.push(it);
@@ -373,21 +403,55 @@ impl Plain {
         v
     }
 
-    /// Judges one ask. The answers that go at once go in `out`.
-    pub fn judge(&mut self, a: &Ask, out: &mut Vec<AnswerOut>) -> Judged {
-        let k = a.body.key();
-        let (key, slot) = (steps_of(k), slot_of(&k.partition));
-        let (end, number) = (self.end(), a.number);
-        let line = end.lines.get(&(slot, a.stream));
+    /// A look at checked writes (spec/RULES.md 3), each tried on what the one
+    /// before it leaves, up to the first that changes nothing.
+    pub fn look<'a>(&mut self, asks: impl Iterator<Item = &'a Ask>) -> Vec<Pair> {
+        let mut on = if self.wrong == Some(Wrong::Applied) { self.state.clone() } else { self.end().clone() };
+        asks.map_while(|a| if self.behind(a) { None } else { try_one(&mut on, a) }).collect()
+    }
+
+    /// What tells a slot's log end from every other it has had in the term.
+    pub fn stamp(&mut self, slot: u32) -> (u64, u64) {
+        (self.end().seqs[ix(slot)], self.drops)
+    }
+
+    /// Refuses the write `a` by the app's check.
+    pub fn refuse(&mut self, a: &Ask, out: &mut Vec<AnswerOut>) -> Judged {
+        if let Some(said) = self.early(a, out) {
+            return said;
+        }
+        let (rest, said, verdict) = (self.rest(), reply(a, code(RULE)), Verdict::Refused(RULE));
+        let (key, number) = (steps_of(a.body.key()), a.number);
+        let slot = slot_of(&key[0]);
+        if a.copy == 0 {
+            let rest = if self.wrong == Some(Wrong::Soon) { Rest::Entry(0) } else { rest };
+            self.owe(rest, For::Write, said, out);
+            let mark = self.end().lines.get(&(slot, a.stream)).map_or(0, |l| l.mark);
+            return Judged { verdict, stamped: None, mark };
+        }
+        let seq = self.end().seqs[ix(slot)] + 1;
+        self.owe(Rest::Batch, For::Write, said, out);
+        self.log_item(seq, Numbers { stream: a.stream, number, floor: a.floor }, key, What::Refused(RULE));
+        Judged { verdict, stamped: Some(Version { epoch: 0, seq }), mark: number }
+    }
+
+    /// How many records the log end holds.
+    pub fn records(&mut self) -> u64 {
+        self.end().records
+    }
+
+    /// What is said of an ask before it is judged: a repeat, a
+    /// gap, a write behind its writer's live call.
+    fn early(&mut self, a: &Ask, out: &mut Vec<AnswerOut>) -> Option<Judged> {
+        let (k, number) = (a.body.key(), a.number);
+        let line = self.end().lines.get(&(slot_of(&k.partition), a.stream));
         let mark = line.map_or(0, |l| l.mark);
         let kept = line.and_then(|l| l.said.get(&number)).copied();
-        let seq = end.seqs[ix(slot)] + 1;
-        let (at, rest) = (Version { epoch: 0, seq }, self.rest());
-        let bare = |verdict| Judged { verdict, stamped: None, mark };
-        let what = if a.body.is_call() { For::Call } else { For::Write };
+        let bare = |verdict| Some(Judged { verdict, stamped: None, mark });
         // Asked again: answered from what the log says, never judged again.
-        if number <= mark {
-            let (said, rest) = kept.map_or((CALL_SAID, rest), |(said, index)| (said, self.rest_of(index)));
+        if number <= mark && self.wrong != Some(Wrong::Twice) {
+            let what = if a.body.is_call() { For::Call } else { For::Write };
+            let (said, rest) = kept.map_or((CALL_SAID, self.rest()), |(said, index)| (said, self.rest_of(index)));
             let waits = self.owe(rest, what, reply(a, said), out);
             self.counts.repeats += 1;
             self.counts.repeats_tail += u64::from(waits && kept.is_some());
@@ -399,13 +463,33 @@ impl Plain {
             out.push(reply(a, code(GAP)));
             return bare(Verdict::Gap);
         }
-        // A write, and the writer's own call to this partition still runs
-        // here (`stream-numbers.16`). A call is taken (V5-112).
-        let behind = |r: &Run| r.ended.is_none() && r.stream == a.stream && r.on == k.partition;
-        if !a.body.is_call() && self.runs.values().any(behind) {
+        if self.behind(a) {
             out.push(reply(a, code(RETRY)));
             return bare(Verdict::Retry);
         }
+        None
+    }
+
+    /// Whether `a` is a write, and the writer's own call to its partition
+    /// still runs here (`stream-numbers.16`). A call is taken (V5-112).
+    fn behind(&self, a: &Ask) -> bool {
+        let live = |r: &Run| r.ended.is_none() && r.stream == a.stream && r.on == a.body.key().partition;
+        !a.body.is_call() && self.runs.values().any(live)
+    }
+
+    /// Judges one ask. The answers that go at once go in `out`.
+    pub fn judge(&mut self, a: &Ask, out: &mut Vec<AnswerOut>) -> Judged {
+        if let Some(said) = self.early(a, out) {
+            return said;
+        }
+        let (k, number) = (a.body.key(), a.number);
+        let (key, slot) = (steps_of(k), slot_of(&k.partition));
+        let end = self.end();
+        let mark = end.lines.get(&(slot, a.stream)).map_or(0, |l| l.mark);
+        let seq = end.seqs[ix(slot)] + 1;
+        let (at, rest) = (Version { epoch: 0, seq }, self.rest());
+        let bare = |verdict| Judged { verdict, stamped: None, mark };
+        let what = if a.body.is_call() { For::Call } else { For::Write };
         let numbers = Numbers { stream: a.stream, number, floor: a.floor };
         let verdict = match &a.body {
             // Its number goes in a record with no change, and its answer
@@ -547,6 +631,7 @@ impl Plain {
         self.items.clear();
         self.sealed = None;
         self.end = None;
+        self.drops += 1;
         let stays = |r: &Rest| matches!(r, Rest::Entry(_));
         let mut out = Vec::new();
         self.waits.retain(|(rest, what, o)| {

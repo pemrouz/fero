@@ -3,7 +3,7 @@
 // and by asks of the run's own; and `ctx.signal`. A step's is step.test.ts's.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { Ctx } from '../handler/ctx.ts'
+import type { Ctx } from '../../client/src/types.ts'
 import type { Own } from './entries.ts'
 import { settle } from './stub.ts'
 import { P0, P1, brief, code } from './runs.ts'

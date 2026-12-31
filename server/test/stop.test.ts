@@ -6,21 +6,21 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { fero, type ServerOpened } from '../index.ts'
-import type { Ctx } from '../handler/ctx.ts'
+import { fero, type Served } from '../index.ts'
+import type { Ctx } from '../../client/src/types.ts'
 import { stopShell } from '../shell.ts'
 import { endAll, ownDir, port, until } from './real.ts'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-stop-'))
 /** A server's own keys: one host, and a dir of its own. */
-const own = (host: string): Record<string, unknown> => ({ server: true, project: 'stop-test', hosts: [host], me: 0, dir: ownDir(dir) })
+const own = (host: string) => ({ server: true as const, project: 'stop-test', hosts: [host], me: 0, dir: ownDir(dir) })
 after(() => {
   endAll()
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
 test('a stop leaves nothing waiting for ever: a write in flight on the server\'s own handle, one made after, and an open, each end `closed`', { timeout: 60_000 }, async () => {
-  const orders = await fero('orders', own(`127.0.0.1:${await port()}`)) as ServerOpened
+  const orders = await fero('orders', own(`127.0.0.1:${await port()}`)) as Served
   await orders.set(['k'], 1)
   const ends: string[] = []
   const told = (what: string, p: PromiseLike<unknown>): void => { p.then(() => ends.push(`${what}: done`), (e: { code?: string }) => ends.push(`${what}: ${e.code}`)) }
@@ -54,8 +54,8 @@ test('a stop ends a handler\'s writes in flight too, on rows of both groups, so 
 })
 
 test('a deriver\'s stop() after its server\'s resolves, and no fault is told as its own (server/derive/DESIGN.md 2.1)', { timeout: 60_000 }, async (t) => {
-  const orders = await fero('orders', own(`127.0.0.1:${await port()}`)) as ServerOpened
-  const totals = await fero('totals', { server: true }) as ServerOpened
+  const orders = await fero('orders', own(`127.0.0.1:${await port()}`)) as Served
+  const totals = await fero('totals', { server: true }) as Served
   let ran = 0
   const run = fero.derive(orders, totals, () => { ran++ }, { name: 'by-k' })
   await orders.set(['k'], 1)

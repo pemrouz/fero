@@ -82,6 +82,9 @@ pub(crate) struct Resource {
     /// Its methods' names as this server's open gave them, empty for none:
     /// what a refused plain write is told (spec/METHODS.md pick 15).
     pub(crate) methods: String,
+    /// Whether its open said `check`: a write waits for the app's own check
+    /// (`checks.rs`).
+    pub(crate) checked: bool,
     /// Ready at a wake: its kind 10 stays owed to the next take, though a
     /// commit comes before its apply in between (`main-wake.1`).
     pub(crate) woke: bool,

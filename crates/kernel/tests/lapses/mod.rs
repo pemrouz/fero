@@ -1,9 +1,12 @@
 //! Lapses of `#sessions` (spec/SHELL.md 2.15; `client-sessions.5`): the
-//! entries kept for one, and those a save holds.
+//! entries kept for one, those a save holds, and the writes that wait for an
+//! app's check.
 
 use alloc::collections::BTreeMap;
 
 use wire::code::BAD_SHAPE;
+use wire::line::{item, WORD_VERB};
+use wire::step::{put_word, Word};
 
 use super::*;
 use crate::common::saves;
@@ -89,6 +92,41 @@ fn a_judge_reads_the_batches_after_the_entries_kept_for_a_lapse() {
     for t in &w.ts {
         t.done();
     }
+}
+
+/// A write that waits for the app's own check when its session's lapse comes
+/// is held as one that comes then: its check's word lands nothing, no other
+/// look goes up, and it is told `lapsed` after form 7 (spec/RULES.md 3).
+#[test]
+fn a_checked_write_of_a_session_whose_lapse_comes_is_held() {
+    let mut w = lapse_world();
+    let s = session(0, 1);
+    let mut options = Vec::new();
+    put_value(&mut options, &Value::Object(vec![("check".into(), Value::Bool(true))]));
+    let (p, t) = (part(1), &mut w.ts[3]);
+    t.form(&Hand::Open { resource: 7, group: 1, id: id(ITEMS), founds: false, name: ITEMS, options: &options });
+    t.gain(ITEMS, 1);
+    t.send(LINK, &write(1, ITEMS, &[&p, "r"], s, 1));
+    assert!(!kinds(&t.gather().0).contains(&item::CHECK), "a look waits until its resource's kind 10 has gone");
+    t.form(&Hand::Gone { resource: 7 });
+    assert_eq!(kinds(&t.gather().0).iter().filter(|k| **k == item::CHECK).count(), 1);
+    lapse_proposed(&mut w, s);
+    w.ts[1].commit(SESSIONS, 0);
+    let held = w.carry();
+    let mut word = Vec::new();
+    let slot = wire::slot::slot_of(p.as_bytes(), 4095);
+    put_word(&mut word, &Word { resource: 7, slot, look: 1, taken: 1, refused: None });
+    let mut hand = vec![0, 0, 0, 0, WORD_VERB, 0];
+    hand.extend_from_slice(&u32::try_from(word.len()).unwrap().to_le_bytes());
+    hand.extend(word);
+    w.ts[3].step(NodeIn::Line(LineCall::HandIn(&hand)));
+    assert_eq!(w.ts[3].proposed(ITEMS, 1), 0, "nothing of the session lands before the lapse applies");
+    assert!(!kinds(&w.ts[3].gather().0).contains(&item::CHECK), "nor is it looked at");
+    w.ts[1].hand(&held[0]);
+    w.carry();
+    w.ts[3].commit(ITEMS, 1);
+    assert_eq!(w.ts[3].said(), [(LINK, 1, LAPSED)]);
+    w.done();
 }
 
 /// A life of `#sessions`' thread begun at a save (spec/HEAL.md 2.10): the

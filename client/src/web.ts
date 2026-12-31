@@ -7,9 +7,10 @@
 // may bring back keeps its session, until its lease lapses.
 import { FeroError, refused } from './error.ts'
 import { idBytes, idText } from './id.ts'
-import { open, type Opened, type OpenOptions } from './index.ts'
+import { open, type Opened } from './index.ts'
 import { DIAL_MS, type Dialed, type Ends, type Half, liveClient, startClient, stopClient } from './live.ts'
 import { later, now } from './world.ts'
+import type { ClientOf, OpenOptions } from './types.ts'
 
 /** Dials `address` over a WebSocket. One that names no address throws, and the link is down. */
 const dial = (address: string, ends: Ends): Dialed => {
@@ -18,8 +19,8 @@ const dial = (address: string, ends: Ends): Dialed => {
   const late = later(DIAL_MS, () => { s.close() })
   s.onopen = () => { late(); ends.up() }
   s.onmessage = (e: MessageEvent<ArrayBuffer>) => { ends.data(new Uint8Array(e.data)) }
-  // An error is followed by a close, which says the link is down.
-  s.onclose = () => { late(); ends.down() }
+  // A browser says close after an error; Node 22 says the error alone when a dial fails.
+  s.onerror = s.onclose = () => { s.onerror = s.onclose = null; late(); ends.down() }
   return {
     write: (bytes) => { if (s.readyState === WebSocket.OPEN) s.send(bytes as Uint8Array<ArrayBuffer>) },
     // What was sent goes first, a session's end among it.
@@ -56,8 +57,15 @@ const openHere = (name: string, opts?: OpenOptions & { readonly project?: string
 const noProject = (name: string): FeroError =>
   refused('config', name, { detail: 'no project', hint: `Name the one your server has, as in fero('${name}', { project: 'shop' }): a page has no folder to take it from.` })
 
+/** `fero` in a page: a client's open, `S` the type of the server's handle, `typeof shop`, or of a row; `now` and `id` on it. */
+export interface PageFero {
+  <S = any>(name: string, opts: OpenOptions & { readonly project: string }): Promise<ClientOf<S>>
+  now(): number
+  id(): string
+}
+
 /** `fero(name, { project })`, the open, with `now` and `id` on it. */
-export const fero = Object.assign(openHere, { now, id: (): string => idText(idBytes()) })
+export const fero = Object.assign(openHere, { now, id: () => idText(idBytes()) }) as unknown as PageFero
 export { FeroError }
 export { op, type Op } from './op.ts'
-export type { Opened }
+export type * from './types.ts'

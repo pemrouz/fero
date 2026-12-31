@@ -38,6 +38,10 @@ pub const ROOT_END_VERB: u8 = 0;
 /// has it.
 pub const NOTES_VERB: u8 = 255;
 
+/// The verb of a check's word in call 1 (SHAPES 10.2). No message of a link
+/// has it.
+pub const WORD_VERB: u8 = 254;
+
 /// The kinds of item a take hands up (SHAPES 10.3).
 pub mod item {
     /// `committed batches` for a reader in this process.
@@ -64,6 +68,8 @@ pub mod item {
     pub const NAMED: u8 = 14;
     /// `an open waits for a holder` (spec/HEAL.md 2.3, "Wired").
     pub const WAITS: u8 = 15;
+    /// `writes to check` (spec/RULES.md 3).
+    pub const CHECK: u8 = 16;
 }
 
 /// The kinds of health row (SHAPES 10.5).

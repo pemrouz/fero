@@ -814,29 +814,34 @@ impl Links {
     #[cold]
     #[inline(never)]
     pub(crate) fn seal_readers(&mut self, due: &mut Vec<(LinkId, u64)>, fx: &mut Effects) {
-        let reads = |at: &mut (LinkId, u64)| self.subs.get(at).is_some_and(|s| s.read.is_some());
-        let readers: Vec<_> = due.extract_if(.., reads).collect();
-        for (link, sub) in readers {
-            self.ends_in_ring(link, sub);
-            let Some(s) = self.subs.get_mut(&(link, sub)) else { continue };
-            let room = s.read.as_ref().map(|r| r.window.map_or(u64::MAX, |w| w.saturating_sub(r.out)));
-            if s.read.as_ref().is_some_and(|r| r.held()) {
+        // Each reader, and whether it has an end to look for.
+        let mut readers = Vec::new();
+        due.retain(|&at| {
+            let read = self.subs.get(&at).and_then(|s| s.read.as_ref());
+            readers.extend(read.map(|r| (at, !matches!(r.end, End::Never))));
+            read.is_none()
+        });
+        for (at, ends) in readers {
+            if ends {
+                self.ends_in_ring(at.0, at.1);
+            }
+            let Some(s) = self.subs.get_mut(&at) else { continue };
+            let read = s.read.as_ref();
+            let room = read.and_then(|r| r.window.map(|w| w.saturating_sub(r.out)));
+            if read.is_some_and(|r| r.held()) {
                 s.due = false;
                 continue;
             }
-            if self.links.get(&link).is_some_and(|l| l.paused && !l.closing) {
-                self.due.push((link, sub));
+            if self.pauses > 0 && self.links.get(&at.0).is_some_and(|l| l.paused && !l.closing) {
+                self.due.push(at);
                 continue;
             }
-            let (budget, before) = (self.dials.frame_budget, self.links.get(&link).map_or(0, |l| l.sent));
+            let budget = self.dials.frame_budget;
             self.dials.frame_budget = budget.min(room.unwrap_or(u64::MAX));
-            self.frame(link, &[(link, sub)], fx);
+            let sent = self.frame(at.0, &[at], fx);
             self.dials.frame_budget = budget;
-            let sent = self.links.get(&link).map_or(0, |l| l.sent).saturating_sub(before);
             // Counted from its first `CREDIT` on, as a link's credit is.
-            if let Some(r) =
-                self.subs.get_mut(&(link, sub)).and_then(|s| s.read.as_mut()).filter(|r| r.window.is_some())
-            {
+            if let Some(r) = room.and_then(|_| self.subs.get_mut(&at)?.read.as_mut()) {
                 r.out = r.out.saturating_add(sent);
             }
         }
@@ -863,9 +868,7 @@ impl Links {
             runs.extend(Run::of(s, e, g));
         }
         if ends {
-            for run in runs {
-                self.enqueue(link, sub, Item::Run(run));
-            }
+            runs.into_iter().for_each(|run| self.enqueue(link, sub, Item::Run(run)));
             self.read_end(link, sub);
         }
     }

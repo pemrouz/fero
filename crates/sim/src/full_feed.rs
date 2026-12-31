@@ -69,10 +69,10 @@ impl FullWorld {
         // below the cut's.
         let cut = self.cuts.get(&(id, f.group));
         let lo = cut.map_or(1, |c| c.index + 1);
-        let first = match (f.owed, f.ask) {
-            (true, Ask::Top) => 1,
-            (true, Ask::From(from)) => from.max(1),
-            (false, _) => f.next.unwrap_or(1).max(1),
+        let first = match f.ask {
+            Ask::Top if f.owed => 1,
+            Ask::From(from) => f.next.unwrap_or(from).max(1),
+            Ask::Top => f.next.unwrap_or(1).max(1),
         };
         // At most `PAST_CAP` bytes of batches and at least one entry: a top
         // part down from `to`, else up from its first.

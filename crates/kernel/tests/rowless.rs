@@ -177,7 +177,8 @@ fn r1_anything_else_is_no_rows_final_with_no_record_on_a_first_send() {
         s.ask(set("x", &[], obj(&[("a", one()), ("n", one())])));
         s.through();
         let n = s.ask(a);
-        assert_eq!((s.answer(n), s.count()), (refused(n, NO_ROWS), 0), "{what}");
+        let want = if what.starts_with("a batch") { refused(n, NO_ROWS).item(1) } else { refused(n, NO_ROWS) };
+        assert_eq!((s.answer(n), s.count()), (want, 0), "{what}");
         assert!(holds_no_row(&s), "{what}");
     }
     for (what, a) in

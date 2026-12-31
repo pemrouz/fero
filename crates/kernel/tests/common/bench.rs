@@ -4,21 +4,52 @@
 //! as a [`Said`].
 
 use kernel::judge::CONFLICT;
-use kernel::{Answer, CallAsk, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply, TableItem};
+use kernel::{Answer, CallAsk, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem};
 use wire::ask::{AskParts, Item, Write};
+use wire::change::{put_steps, Step, Steps};
 use wire::num::{len64, put_varint};
-use wire::step::{flag, put_look, put_question, said, End};
-use wire::value::Value;
+use wire::record::Body;
+use wire::step::{flag, put_look, put_look_at, put_question, said, End};
+use wire::value::{Value, ARRAY};
 use wire::version::put_position;
 use wire::{Keys, Reader, Version};
 
-use super::ask::{ask, enc, key, link, Ask, What, P};
+use super::ask::{ask, enc, key, link, v, Ask, What, P};
 use super::group;
 
 /// The group a bench holds unless its test says another: two slots, as the
 /// simulator's runs of one group have.
 pub const OPTS: GroupOpts =
     GroupOpts { resource: [5; 16], group: 1, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
+
+/// One record of the open batch, as a test reads it: its sequence, its
+/// row's second step, its field path, and its value's bytes (`None` for a
+/// remove); an outcome record as its row and `outcome`.
+pub type Rec = (u64, String, Vec<String>, Option<Vec<u8>>);
+
+/// A field set's record: its sequence, row, one-step path and value.
+pub fn field(seq: u64, row: &str, key: &str, value: &Value) -> Rec {
+    (seq, row.into(), vec![key.into()], Some(enc(value)))
+}
+
+/// A batch's list (SHAPES 7.5 `ANSWER` field 10, spec/SURFACE.md 5.8 pick
+/// 2), as a test builds it: one entry an item, each its version's
+/// sequence as a position's bytes, and an op's result.
+pub fn list(entries: &[(u64, Option<Vec<u8>>)]) -> Vec<u8> {
+    let mut out = vec![ARRAY];
+    put_varint(&mut out, entries.len() as u64);
+    for (seq, made) in entries {
+        out.push(ARRAY);
+        put_varint(&mut out, if made.is_some() { 2 } else { 1 });
+        let mut at = Vec::new();
+        put_position(&mut at, v(*seq));
+        out.extend(enc(&Value::Bytes(at)));
+        if let Some(m) = made {
+            out.extend(m);
+        }
+    }
+    out
+}
 
 /// An answer, as a test reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,7 +65,8 @@ pub struct Said {
     pub skipped: bool,
     /// The server a `moved` names.
     pub server: Option<u32>,
-    /// The value it carries: an op's result, a batch's list.
+    /// The value it carries: an op's result, a batch's list, or the place of
+    /// a batch's item refused, a varint.
     pub value: Option<Vec<u8>>,
 }
 
@@ -62,6 +94,11 @@ impl Said {
     /// The answer to copy `copy`.
     pub fn copy(self, copy: u64) -> Said {
         Said { link: link(copy), copy, ..self }
+    }
+
+    /// A batch's refusal, for its item `n`.
+    pub fn item(self, n: u8) -> Said {
+        Said { value: Some(vec![n]), ..self }
     }
 
     /// The same, carrying `value`.
@@ -107,14 +144,31 @@ impl Ask {
     }
 }
 
+/// The reply token of `a`, whose number is `number`.
+fn reply(a: &Ask, number: u64) -> Reply {
+    let (link, ask) = a.token.unwrap_or((link(a.copy), number));
+    Reply { link, tag: 4, ask, session: 1 }
+}
+
+/// A row a look says a write changes: its key's bytes, and the row before
+/// and after it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pair {
+    pub key: Vec<u8>,
+    pub before: Option<Vec<u8>>,
+    pub after: Option<Vec<u8>>,
+}
+
 /// The flag of a step's first question.
 pub const FIRST: u8 = flag::FIRST;
 
-/// What a look reads: the room of the partition `P`, or a row of it.
+/// What a look reads: the room of the partition `P`, or a row of it, or a
+/// place in one.
 #[derive(Clone, Copy)]
 pub enum Look<'a> {
     Room,
     Row(&'a str),
+    Place(&'a str, &'a [Step<'a>]),
 }
 
 /// The bytes of a question (SHAPES 10.2) of the step of `call`, its token's
@@ -133,6 +187,11 @@ pub fn question(call: (u32, u64), flags: u8, end: Option<(u8, &Value)>, writes: 
         match look {
             Look::Room => put_look(&mut out, true, &ask("", &[], What::Remove).keyed(&[P]).rows()),
             Look::Row(row) => put_look(&mut out, false, &key(P, row)),
+            Look::Place(row, path) => {
+                let mut steps = Vec::new();
+                put_steps(&mut steps, path);
+                put_look_at(&mut out, &key(P, row), &steps);
+            }
         }
     }
     out
@@ -182,6 +241,20 @@ fn tail(log: &[Logged], applied: u64) -> Vec<Entry<'_>> {
 }
 
 impl Bench {
+    /// The version's sequence a row holds at the log end.
+    pub fn end_seq(&self, row: &str) -> u64 {
+        let want = key(P, row);
+        let mut found = 0;
+        self.g.log_end(&self.c, &mut |e| {
+            if let EndItem::Row { key, version, .. } = e {
+                if key == want {
+                    found = version.seq();
+                }
+            }
+        });
+        found
+    }
+
     /// A new copy that leads in `term`, with nothing to fold.
     pub fn lead(term: u64) -> Bench {
         let mut b = Bench::follower();
@@ -268,10 +341,6 @@ impl Bench {
             })
         };
         let numbers: Vec<u64> = asks.iter().map(&mut number).collect();
-        let reply = |a: &Ask, number| {
-            let (link, ask) = a.token.unwrap_or((link(a.copy), number));
-            Reply { link, tag: 4, ask, session: 1 }
-        };
         if let [a @ Ask { what: What::Call, .. }] = asks {
             let &Ask { stream, floor, copy, before, .. } = a;
             let (rows, number) = (a.rows(), numbers[0]);
@@ -279,11 +348,18 @@ impl Bench {
             self.step(Input::Call(CallAsk { reply: reply(a, number), stream, number, floor, copy, before, rows }));
             return numbers;
         }
+        self.as_read(asks, &numbers, |b, list| b.step(Input::Asks(list)));
+        numbers
+    }
+
+    /// `f` on `asks`, none a call, as the door reads them, each with its
+    /// number.
+    fn as_read(&mut self, asks: &[Ask], numbers: &[u64], f: impl FnOnce(&mut Bench, &[kernel::Ask<'_>])) {
         let writes: Vec<(Vec<u8>, Vec<u8>)> =
             asks.iter().map(|a| (a.bytes(), a.more.iter().flat_map(Ask::bytes).collect())).collect();
         let mut keys = Keys::new();
         let mut list = Vec::new();
-        for ((a, &number), (first, next)) in asks.iter().zip(&numbers).zip(&writes) {
+        for ((a, &number), (first, next)) in asks.iter().zip(numbers).zip(&writes) {
             let item = match a.what {
                 What::Mark(slot) => Item::Mark(slot),
                 _ => {
@@ -295,8 +371,51 @@ impl Bench {
             let parts = AskParts { stream, number, floor, copy, before, count, item };
             list.push(kernel::Ask { reply: reply(a, number), parts });
         }
-        self.step(Input::Asks(&list));
-        numbers
+        f(self, &list);
+    }
+
+    /// A look at `asks`, numbered writes of one slot (spec/RULES.md 3): the
+    /// pairs of each looked at. None when the open batch must be sealed first.
+    pub fn tried(&mut self, asks: &[Ask]) -> Option<Vec<Vec<Pair>>> {
+        let numbers: Vec<u64> = asks.iter().map(|a| a.number.expect("the test numbers this ask")).collect();
+        self.as_read(asks, &numbers, |b, list| b.step(Input::Look(list)));
+        assert_eq!(self.now(), [], "a look answers nothing");
+        if self.fx.full.is_some() {
+            assert_eq!((self.fx.looked, self.fx.said.len()), (0, 0), "a look that waits for a seal says nothing");
+            return None;
+        }
+        let (mut r, mut keys, mut last) = (Reader::new(&self.fx.said), Keys::new(), None);
+        let mut all = Vec::new();
+        for _ in 0..self.fx.looked {
+            let mut pairs = Vec::new();
+            loop {
+                let key = r.steps().unwrap();
+                if key.left() == 0 {
+                    break;
+                }
+                let mut row = |last: Option<&Pair>| match r.u8().unwrap() {
+                    said::GONE => None,
+                    said::WROTE => Some(r.value(&mut keys).unwrap().to_vec()),
+                    said::LAST => last.expect("a pair before this one").after.clone(),
+                    b => panic!("no such row: {b}"),
+                };
+                let before = row(last.as_ref());
+                let pair = Pair { key: key.bytes().to_vec(), before, after: row(None) };
+                last = Some(pair.clone());
+                pairs.push(pair);
+            }
+            all.push(pairs);
+        }
+        assert!(r.is_done(), "a look says no more than its pairs");
+        Some(all)
+    }
+
+    /// `a`, a numbered write, refused by its resource's check, with `code`,
+    /// for the row with the key `row`.
+    pub fn refuse(&mut self, a: &Ask, code: u8, row: &[u8]) {
+        let number = a.number.expect("the test numbers this ask");
+        self.as_read(core::slice::from_ref(a), &[number], |b, list| b.step(Input::Refuse(&list[0], code, row)));
+        assert_eq!(self.fx.full, None);
     }
 
     /// One ask: its number.
@@ -422,6 +541,36 @@ impl Bench {
     pub fn open(&self) -> (Vec<u8>, u32) {
         let (bytes, count) = self.g.open();
         (bytes.to_vec(), count)
+    }
+
+    /// The open batch's records, in order.
+    pub fn records(&self) -> Vec<Rec> {
+        let (bytes, count) = self.g.open();
+        let mut r = Reader::new(bytes);
+        let mut keys = Keys::new();
+        let mut out = Vec::new();
+        for _ in 0..count {
+            let rec = r.record(&mut keys).expect("the judge's records read strictly");
+            let texts = |s: Steps<'_>| -> Vec<String> {
+                s.map(|st| match st {
+                    Step::Text(t) => t.to_string(),
+                    Step::Number(n) => format!("#{n}"),
+                })
+                .collect()
+            };
+            out.push(match rec.body {
+                Body::Change { change, .. } => {
+                    let row = texts(change.rows()).get(1).cloned().unwrap_or_default();
+                    (rec.seq, row, texts(change.path()), change.value().map(<[u8]>::to_vec))
+                }
+                Body::Outcome { row, outcome, .. } => {
+                    let row = texts(row).pop().unwrap_or_default();
+                    (rec.seq, row, vec![format!("{outcome:?}")], None)
+                }
+                other => panic!("a record the judge does not make here: {other:?}"),
+            });
+        }
+        out
     }
 
     /// The whole log end as a set, each fact as its debug text.

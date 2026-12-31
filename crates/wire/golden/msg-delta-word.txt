@@ -1,0 +1,7 @@
+= {"form":"delta","sub":"1","touched":[],"runs":[]}
+32                       # SHAPES 7.2 field 1 verb: 0x32, DELTA (11.1)
+00                       # SHAPES 7.2 field 2 flags: none
+03 00 00 00              # SHAPES 7.2 field 3 length: u32, 3 bytes of body
+01                       # SHAPES 7.6 DELTA field 1 sub number: 1
+00                       # SHAPES 7.6 DELTA field 2 slots touched: count, 0: the word
+00                       # SHAPES 7.6 DELTA field 3 runs: 0

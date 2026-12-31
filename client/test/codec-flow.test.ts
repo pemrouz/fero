@@ -24,6 +24,8 @@ test('SUB: every selector and mode slice 1 reads round trips; the rest are refus
     // A one-time read's cursor may name many slots; only a partition's link holds one at most.
     sub({ selector: ONE_READ, key: ['u1'], cursor: [at(3, 0, 1), at(9, 0, 1)] }),
     sub({ selector: ONE_READ, key: ['u1'], cursor: [at(3, 0, 1)], fresh: true }),
+    sub({ selector: PARTITION, key: ['eu'], cursor: [at(3, 0, 1)], word: true }),
+    sub({ at: entry(0, 300), word: true }),
   ]) assert.deepEqual(again(putSub, readSub, s), s)
   const cases: [Sub, Why, string][] = [
     [sub({ selector: 4 }), 'BadCode', 'selector 4'],
@@ -61,19 +63,26 @@ test('SUB: every selector and mode slice 1 reads round trips; the rest are refus
     [sub({ fresh: true }), 'BadFlags', 'a whole resource asked fresh'],
     [sub({ selector: PARTITION, key: ['eu'], fresh: true }), 'BadFlags', 'a partition\'s link asked fresh'],
     [sub({ sub: 2 ** 53, mode: LOG, fresh: true }), 'BadFlags', 'a log asked fresh, before UnsafeNumber'],
+    [sub({ selector: ONE_READ, key: ['u1'], cursor: [at(3, 0, 1)], word: true }), 'BadFlags', 'a one-time read that asks the word'],
+    [sub({ mode: LOG, cursor: [at(3, 0, 1)], word: true }), 'BadFlags', 'a deriver\'s link that asks the word'],
+    [sub({ word: true }), 'BadCursor', 'the word asked with no place'],
+    [sub({ selector: PARTITION, key: ['eu'], word: true }), 'BadCursor', 'the word asked with no place, on a partition'],
   ]
   for (const [s, why, what] of cases) putRefuses(putSub, s, why, what)
   // The read: the selector and mode, then the cursor, then the key, then nothing after.
   const body = (selmode: string, rest: string): Uint8Array => bytes('01' + '07'.repeat(16) + selmode + '0000' + rest)
   refuses(() => readSub(0, body('0401', '00')), 'BadCode')
   refuses(() => readSub(0, body('0302', '00' + '0101027531')), 'BadCode')
-  // Flag bit 0, fresh, beside a one-time read alone; bit 1, a place in the group's log, beside a whole's link or a log read; no other bit.
+  // Flag bit 0, fresh, beside a one-time read alone; bit 1, a place in the group's log, beside a whole's link or a log read; bit 2, the word, beside a live link with a place; no other bit.
   refuses(() => readSub(2, body('0301', '00' + '0101027531')), 'BadFlags')
   for (const [selmode, rest] of [['0101', '00'], ['0102', '00'], ['0201', '00' + '0101027531'], ['0402', '00' + '00000000']] as const) {
     readSub(0, body(selmode, rest))
     refuses(() => readSub(1, body(selmode, rest)), 'BadFlags')
   }
-  refuses(() => readSub(4, body('0101', '00')), 'BadFlags')
+  refuses(() => readSub(8, body('0101', '00')), 'BadFlags')
+  refuses(() => readSub(4, body('0101', '00')), 'BadCursor')
+  refuses(() => readSub(4, body('0102', '00')), 'BadFlags')
+  assert.equal(readSub(6, body('0101', '00ac02' + '00')).word, true)
   assert.deepEqual(readSub(2, body('0101', '00ac02' + '00')).at, entry(0, 300))
   refuses(() => readSub(2, body('0101', '00ac02' + '02')), 'BadCount')
   refuses(() => readSub(2, body('0101', '00ac02')), 'PastEnd')
@@ -290,6 +299,11 @@ test('DELTA: runs of records round trip, a deriver\'s marks among them', () => {
     // On a whole's link each run says its entry, the first whole and each later one as the step from it.
     delta({ whole: true, runs: [{ timeStep: 0, index: 300, records: [rec(5)] }, { timeStep: 0, index: 301, records: [rec(6)] }, { timeStep: 4, index: 2 ** 53 - 1, records: [rec(7)] }] }),
   ]) assert.deepEqual(again(putDelta, readDelta, d), d)
+  // The word: no slot and no run.
+  for (const whole of [false, true]) {
+    const word = delta({ touched: [], runs: [], whole })
+    assert.deepEqual(again(putDelta, readDelta, word), word)
+  }
   const cases: [DeltaOut, Why, string][] = [
     [delta({ whole: true, runs: [{ timeStep: 0, index: 0, records: [rec(5)] }] }), 'BadCount', 'a run at index 0'],
     [delta({ whole: true, runs: [{ timeStep: 0, index: 9, records: [rec(5)] }, { timeStep: 0, index: 9, records: [rec(6)] }] }), 'BadCount', 'two runs at one entry'],

@@ -304,6 +304,9 @@ pub(crate) struct Sub {
     pub(crate) pic: Option<snap::Pic>,
     /// Whether it is listed in [`Links::due`].
     pub(crate) due: bool,
+    /// It resumed from its place and asked for the word, not sent yet: it
+    /// goes once it is owed nothing more (`queue`).
+    pub(crate) word: bool,
     /// A log reader on a remote link (`reader.rs`).
     pub(crate) read: Option<alloc::boxed::Box<reader::Read>>,
 }
@@ -593,6 +596,13 @@ impl Links {
         Some(&self.groups.get(&at.group)?.ring.get(at.n)?.batch)
     }
 
+    /// The batch of a group's log entry `index`, while its ring holds it.
+    #[must_use]
+    pub fn entry(&self, group: GroupNo, index: u64) -> Option<&[u8]> {
+        let ring = &self.groups.get(&group)?.ring;
+        ring.get(ring.at_index(index)).filter(|e| e.index == index).map(|e| &e.batch[..])
+    }
+
     /// Each slot's floor in a group's ring, for the group's slots: the
     /// oldest place still kept.
     #[must_use]
@@ -814,6 +824,7 @@ impl Links {
             feed: None,
             pic: None,
             due: false,
+            word: s.word,
             read: None,
         };
         self.subs.insert((link, s.sub), sub);
@@ -905,7 +916,8 @@ impl Links {
         let Some(g) = self.groups.get_mut(&s.group) else { return };
         let pic = snap::Pic::new(snap::place_now(g, s.selector == WHOLE, s.key_slot));
         g.join((link, sub), s.part());
-        (s.state, s.next, s.pic) = (State::Picture, g.ring.end(), Some(pic));
+        // A picture says all the word would.
+        (s.state, s.next, s.pic, s.word) = (State::Picture, g.ring.end(), Some(pic), false);
         fx.list.push(Effect::NeedPicture { link, sub, group: s.group });
     }
 

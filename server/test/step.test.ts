@@ -6,7 +6,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { CALL, LEADERSHIP } from '../items.ts'
-import type { Ctx } from '../handler/ctx.ts'
+import type { Ctx } from '../../client/src/types.ts'
 import { SAID } from '../handler/ask.ts'
 import { aroundMain, callItem, leadership, outcome, settle, take, type Script } from './stub.ts'
 import type { Asked } from './asks.ts'
@@ -29,7 +29,7 @@ type Run = (arg: any, at: Lens, ctx: { data: Lens, batch: Batch, now(): number, 
 
 /** Handlers written on `ctx.at`. */
 const steps = (all: Record<string, Run>): Record<string, unknown> =>
-  Object.fromEntries(Object.entries(all).map(([k, run]) => [k, (arg: unknown, ctx: Ctx) => run(arg, ctx.at as Lens, ctx as never)]))
+  Object.fromEntries(Object.entries(all).map(([k, run]) => [k, (arg: unknown, ctx: Ctx) => run(arg, ctx.at as unknown as Lens, ctx as never)]))
 
 /** `fn` with `orders` opened with these handlers. */
 const withSteps = (all: Record<string, Run>, fn: (line: Script, m: Main) => Promise<void>): Promise<void> =>
@@ -67,11 +67,34 @@ test('a get() asks with every write made so far, and gives what is there with th
     assert.deepEqual((await on(line, m, 0, 'reads')).map(asked), [
       ['look', ['row']],
       ['look', ['row'], ['n', 2]],
-      ['look', ['row'], ['n', 2]],
+      ['look', ['row.n'], ['n', 2]],
       ['look', ['row'], ['n', 2], ['', undefined]],
       ['ended', { had: { value: { n: 1 }, version: versionText(0, 1) }, now: { n: 2 }, own: true, frozen: true, n: 2, gone: true }, ['n', 2], ['', undefined]],
     ])
     assert.equal(line.judge.rows.size, 0, 'the end kept both writes')
+  })
+})
+
+test('a get() of a field asks for that place alone, and gives there what a read elsewhere gives', async () => {
+  const row = { list: [{ n: 1 }, 5], word: 'abc', none: null, bytes: Uint8Array.of(7, 8), o: { deep: { n: 2 } } }
+  const reads: readonly [readonly string[], unknown][] = [
+    [['o', 'deep', 'n'], 2], [['o', 'deep'], { n: 2 }], [['list', '0', 'n'], 1], [['list', '1'], 5], [['list', '2'], undefined],
+    [['gone', 'n'], undefined], [['o', 'gone', 'n'], undefined], [['none', 'n'], undefined], [['bytes', '1'], 8],
+    [['word', 'length'], undefined], [['list', 'length'], 'bad-path refused'], [['list', '01'], 'bad-path refused'],
+  ]
+  const at = (lens: Lens, path: readonly string[]): Lens => path.reduce((l, s) => l[s]!, lens)
+  await withSteps({
+    read: async (k: number, lens) => read(at(lens, reads[k]![0]).get()).then((v) => v instanceof FeroError ? code(v) : { v, frozen: Object.isFrozen(v) }),
+    half: (_v, lens) => lens['\ud800']!.get(),
+  }, async (line, m) => {
+    line.judge.put([P0], row)
+    for (const [k, [path, want]] of reads.entries()) {
+      const [look, end] = await on(line, m, k, 'read', k)
+      assert.deepEqual(asked(look!), ['look', [['row', ...path].join('.')]])
+      assert.deepEqual(asked(end!), ['ended', typeof want === 'string' ? want : { v: want, frozen: true }], path.join('.'))
+    }
+    // A step with no UTF-8 form names no field: it goes down in no question, and reads nothing.
+    assert.deepEqual((await on(line, m, 99, 'half')).map(asked), [['look', ['row']], ['ended', undefined]])
   })
 })
 
@@ -115,7 +138,7 @@ test('a refusal no one read when the handler returned ends the call by its code,
     assert.deepEqual([issue.length, issue[0]!.end!.code, issue[0]!.writes.length], [1, BAD_ARG, 0])
     const end = await on(line, m, 1, 'end')
     assert.deepEqual(end.map((q) => [q.end!.code, q.writes.length]), [[0, 2], [50, 0]], 'the end is asked again as a refusal, with no write')
-    assert.match(String(end[1]!.end!.value), /conflict/)
+    assert.equal(end[1]!.end!.value, '', 'its code says it all')
     assert.deepEqual(asked((await on(line, m, 2, 'heard')).at(-1)!), ['ended', 'ok', ['a', 1]])
     assert.deepEqual([...line.judge.rows.values()].map((r) => r.value), [{ a: 1 }], 'only the last kept a write')
   })
@@ -170,8 +193,8 @@ test('a clash runs the handler again from its start, with the same ids: what the
     another = () => { another = null; line.judge.put([P0], { n: 10 }) }
     const all = await on(line, m, 0, 'take')
     assert.deepEqual(all.map((q) => [q.first, ...asked(q)]), [
-      [true, 'look', ['row']], [false, 'look', ['row']],
-      [true, 'look', ['row']], [false, 'look', ['row']], [false, 'ended', 10, ['n', 11]],
+      [true, 'look', ['row.n']], [false, 'look', ['row.n']],
+      [true, 'look', ['row.n']], [false, 'look', ['row.n']], [false, 'ended', 10, ['n', 11]],
     ])
     assert.deepEqual(after, ['10 10'], 'the first try never went past the clash')
     assert.deepEqual([ids.length, ids[0] === ids[1]], [2, true])
@@ -388,7 +411,7 @@ test('set(fn) looks, calls fn once with what is there and writes what it gives w
     const all = await on(line, m, 0, 'fns')
     assert.deepEqual(asked(all.at(-1)!), ['ended', [[P0, 'n'], undefined, 'error: mine', 'bad-arg refused', 2], ['n', 2]])
     assert.deepEqual([calls, all.at(-1)!.writes[0]!.guard], [1, { kind: 'none' }])
-    assert.deepEqual((await on(line, m, 1, 'loose')).map(asked), [['look', ['row']], ['ended', 'ok', ['n', 20]]])
+    assert.deepEqual((await on(line, m, 1, 'loose')).map(asked), [['look', ['row.n']], ['ended', 'ok', ['n', 20]]])
   })
 })
 
@@ -408,7 +431,7 @@ test('a step\'s write takes each condition, a ttl, a touch and an op as a client
       const no = [
         at.set(1, { if: { absent: false } }), at.set(1, { if: { equals: () => 4 } }), at.set(1, { if: { lock: { name: 'job', token: 3 } } }),
         at.n!.set(1, { ttl: 5 }), at.remove({ ttl: 5 }), at.set(1, { while: 'session' }), at.set(1, { from: {} }), at.n!.touch({ ttl: 5 }),
-        at.n!.set(op.push(1)), at.n!.set(op.merge({ a: 1 })), at.set('x'.repeat(2 ** 20)),
+        at.n!.set(op.push()), at.n!.set(op.merge({ a: 1 })), at.set('x'.repeat(2 ** 20)),
         batch([{ key: [P0, 'a'], value: 'x'.repeat(600_000) }, { key: [P0, 'b'], value: 'x'.repeat(600_000) }]),
         at.set(1, { timeout: '1s' }),
       ]
@@ -452,7 +475,7 @@ test('a room\'s rows are read whole, by the last step of their keys, with the st
       line.judge.put(['other', 'a'], 9)
       line.judge.instead = (q) => (q.writes.length === 3 ? stood(q) : null)
       const [look, end] = await on(line, m, 0, 'room')
-      assert.deepEqual([look!.reads, look!.writes.map((w) => w.change.rows)], [[{ room: true, key: [P0] }], [[P0, 'b']]])
+      assert.deepEqual([look!.reads, look!.writes.map((w) => w.change.rows)], [[{ room: true, key: [P0], path: [] }], [[P0, 'b']]])
       assert.deepEqual(end!.end!.value, [{ a: 1, b: 2, c: 3 }, true, 'bad-arg refused', 'bad-arg refused', 'bad-path refused'])
       assert.deepEqual(end!.writes.map((w) => [w.change.type, w.room === true, w.change.value]), [['update', false, 2], ['remove', true, undefined], ['update', true, { x: 1 }]])
     })

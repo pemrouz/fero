@@ -55,7 +55,7 @@ test('A2\'s C1: an op\'s ack.value is its answer\'s result; a plain write\'s ack
   s.flush()
   const ack = await h
   assert.deepEqual([ack.version, ack.value], [versionText(0, 4), 6])
-  // A repeat's answer, from a kept answer, has the version and no result: no value.
+  // A repeat's answer, once the log no longer holds the write, has the version and no result: no value.
   const r = f.set([k, 'n'], op.max(3))
   await settle()
   s.reply(s.last(), { code: 0, version: { epoch: 0, seq: 5 } })
@@ -93,17 +93,23 @@ test('an op\'s ack.value is its answer\'s result with a ttl or a tie on the writ
   assert.equal((await p).value, undefined, 'value is an op\'s alone')
 })
 
-test('A2\'s C1: an op A2 does not build, or one given what it does not take, is bad-arg at issue and nothing goes (spec/SURFACE.md 5.6 held back 6 and 7, pick 12)', async () => {
+test('A2\'s C1: an op given what it does not take, and max or min of a text, is bad-arg at issue and nothing goes (spec/SURFACE.md 5.6 picks 12, 14 and 15, held back 6)', async () => {
   const s = new Script()
   const f = await opened(s)
   const k = keyIn(0)
   const n = s.kind('write').length
   const encodes = s.client.tally.encodes
   const bad: [unknown, RegExp][] = [
-    [op.push(1), /op.push is not built yet/],
-    [op.now(), /op.now is not built yet/],
-    [op.max('a'), /on a text it is not built yet/],
-    [op.min('a'), /on a text it is not built yet/],
+    [op.push(), /the items to put/],
+    [op.push('a', undefined), /null, where there is none/],
+    [op.now(-1), /time for op.now as milliseconds, or as text such as '30s'/],
+    [op.now(NaN), /time for op.now/],
+    [op.now('soon'), /time for op.now/],
+    [op.now(2 ** 53), /time for op.now/],
+    [(op.now as Any)(null), /time for op.now/],
+    [(op.now as Any)(1, 2), /how much later/],
+    [(op.max as Any)('a'), /on a text it is not built yet/],
+    [(op.min as Any)('a'), /on a text it is not built yet/],
     [(op.incr as Any)('1'), /a number/],
     [(op.incr as Any)(1n), /a number/],
     [(op.incr as Any)(1, { min: '0' }), /min that is a number/],
@@ -117,6 +123,7 @@ test('A2\'s C1: an op A2 does not build, or one given what it does not take, is 
     [{ a: op.incr(1) }, /whole value/],
     [[1, op.incr(1)], /whole value/],
     [{ deep: [{ x: op.max(1) }] }, /whole value/],
+    [op.push(1, op.now()), /whole value/],
   ]
   for (const [v, hint] of bad) {
     const e = await fails((f.data as Any)[k].n.set(v))
@@ -125,10 +132,48 @@ test('A2\'s C1: an op A2 does not build, or one given what it does not take, is 
     const a = await fails(f.set([k], v))
     assert.equal(a.code, 'bad-arg', `the array form, ${String(hint)}`)
   }
-  assert.throws(() => { (f.data as Any)[k].n = op.push(1) }, (e: unknown) => e instanceof FeroError && e.code === 'bad-arg', 'an assignment throws')
+  assert.throws(() => { (f.data as Any)[k].n = op.push() }, (e: unknown) => e instanceof FeroError && e.code === 'bad-arg', 'an assignment throws')
   assert.equal(s.kind('write').length, n, 'nothing sent')
   // An op inside a value reaches the codec, which refuses it; nothing else is encoded.
-  assert.ok(s.client.tally.encodes - encodes <= 6, 'only the values an op sits inside are encoded')
+  assert.ok(s.client.tally.encodes - encodes <= 8, 'only the values an op sits inside are encoded')
+})
+
+test('A2\'s C2: op.now and op.push put their kind on the wire, how much later and the items as the change\'s value, on a row\'s lens and a field\'s; the ack\'s value is the time, or the new length (spec/SURFACE.md 5.6 picks 14 and 15)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  const data = f.data as Any
+  const sent = (): unknown => {
+    const w = lastWrite(s).write
+    return [w.change.path, w.change.value, w.op]
+  }
+  for (const [o, plus] of [[op.now(), 0], [op.now(0), 0], [op.now('30s'), 30_000], [op.now(1.5), 2], [op.now(2 ** 53 - 1), 2 ** 53 - 1]] as const) {
+    await data[k].at.set(o)
+    assert.deepEqual(sent(), [['at'], plus, { kind: 'now' }])
+  }
+  await data[k].set(op.now(), { ttl: '1h' })
+  assert.deepEqual([sent(), lastWrite(s).write.ttl], [[[], 0, { kind: 'now' }], 3_600_000], 'a row of its own may have a ttl')
+  await f.set([k, 'tags'], op.push('a'), { if: { present: true } })
+  assert.deepEqual([sent(), lastWrite(s).write.guard], [[['tags'], ['a'], { kind: 'push' }], { kind: 'present' }])
+  data[k] = op.push({ a: [1, undefined] }, null)
+  await settle()
+  assert.deepEqual(sent(), [[], [{ a: [1, undefined] }, null], { kind: 'push' }])
+  s.auto.writes = false
+  const h = f.set([k, 'tags'], op.push(1, 2))
+  await settle()
+  s.reply(s.last(), { code: 0, version: { epoch: 0, seq: 9 }, result: { value: 5 } })
+  s.flush()
+  const ack = await h
+  assert.deepEqual([ack.version, ack.value], [versionText(0, 9), 5])
+  // A push makes fields' records, as a merge does: no row's ttl or while.
+  const n = s.kind('write').length
+  const ttl = await fails(f.set([k], op.push(1), { ttl: '1h' }))
+  assert.deepEqual([ttl.code, ttl.outcome], ['field-ttl', 'refused'])
+  assert.match(ttl.hint, /op.push writes fields/)
+  const tie = await fails(f.set([k], op.push(1), { while: 'session' }))
+  assert.equal(tie.code, 'bad-arg')
+  assert.match(tie.hint, /out of op.push/)
+  assert.equal(s.kind('write').length, n, 'nothing sent')
 })
 
 test('A2\'s C1: an op is frozen and does nothing until a write takes it', () => {

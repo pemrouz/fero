@@ -23,14 +23,14 @@ use sim::beside::{run, Kind, Seen};
 
 /// The ids of the kernel's design's 4.1, in its order.
 #[rustfmt::skip]
-const RED: [&str; 38] = [
+const RED: [&str; 39] = [
     "writer-judging.1", "judged-writes.4", "fold-all.2", "slot-sequence.1", "stream-numbers.4", "stream-numbers.5",
     "stream-numbers.6", "stream-numbers.7", "stream-numbers.8", "stream-numbers.9", "client-sessions.7",
     "judged-writes.1", "judged-writes.6", "record-key.1", "writer-time.3", "batch-checksum.1", "writer-judging.2",
     "writer-judging.10", "writer-judging.3", "writer-judging.5", "writer-judging.11", "row-store.1", "row-store.2",
-    "row-store.9", "fold-all.1", "row-version.1", "row-store.3", "row-store.4", "shape-rule.3", "shape-rule.2",
-    "stream-numbers.12", "stream-numbers.13", "writer-judging.9", "stream-numbers.16", "writer-judging.6",
-    "method-steps.2", "method-steps.4", "method-steps.5",
+    "row-store.9", "fold-all.1", "row-version.1", "row-store.3", "row-store.4", "shape-rule.1", "shape-rule.2",
+    "shape-rule.3", "stream-numbers.12", "stream-numbers.13", "writer-judging.9", "stream-numbers.16",
+    "writer-judging.6", "method-steps.2", "method-steps.4", "method-steps.5",
 ];
 
 /// How many copies run at once.

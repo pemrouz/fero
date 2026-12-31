@@ -84,7 +84,7 @@ export class Seeds {
 
   /** Who has not answered, for `connect.wait`'s line: each address asked, or the directory that gave none. */
   get missing(): string {
-    return this.list.length > 0 ? `Missing: ${this.list.join(', ')}.` : `No address came from the directory at ${this.rendezvous.join(' or ')}.`
+    return this.list.length > 0 ? `Missing: ${this.list.join(', ')}.` : `No address came from the directory at ${this.rendezvous.join(' or ')}: check that its server runs, and is in that project.`
   }
 
   /** Whether the seeds are the members a check named (`.9`): a refusal there is a failure, not a drop. */

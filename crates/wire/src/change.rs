@@ -38,9 +38,10 @@
 
 use alloc::vec::Vec;
 
-use crate::num::{len64, put_varint, Reader};
+use crate::edit::{decimal, DIGITS};
+use crate::num::{ix, len64, put_varint, Reader};
 use crate::slot::slot_of;
-use crate::text::put_text;
+use crate::text::{put_bytes, put_text};
 use crate::value::{Check, Keys};
 use crate::Refused;
 
@@ -109,6 +110,15 @@ pub fn put_step(out: &mut Vec<u8>, step: Step<'_>) {
     }
 }
 
+/// Appends the step of an array's index `n`, a text as a write of it holds
+/// one: its digits.
+pub fn put_index(out: &mut Vec<u8>, n: u64) {
+    let mut buf = [0; ix(DIGITS)];
+    let digits = decimal(n, &mut buf);
+    out.push(STEP_TEXT);
+    put_bytes(out, digits);
+}
+
 /// Appends one list of steps: its count, then each step.
 #[inline]
 pub fn put_steps(out: &mut Vec<u8>, steps: &[Step<'_>]) {
@@ -150,6 +160,9 @@ pub struct Steps<'a> {
 }
 
 impl<'a> Steps<'a> {
+    /// A list of no step.
+    pub const NONE: Steps<'static> = Steps { left: 0, r: Reader::new(&[]), bytes: &[0] };
+
     /// How many steps are left to walk: all of them, for a list not walked.
     #[inline]
     #[must_use]

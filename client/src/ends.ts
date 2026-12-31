@@ -16,10 +16,6 @@ export const isSignal = (v: unknown): v is Stop =>
 export const signalOf = (resource: string, v: unknown): Stop | FeroError =>
   isSignal(v) ? v : refused('bad-arg', resource, { detail: 'a signal that is no AbortSignal', hint: 'Pass signal as an AbortController\'s signal.' })
 
-/** What ends a read when it closes (API.md's `Closes`): a Node socket, stream or response, a `ws` socket, a WebSocket. */
-type Once = { once(ev: 'close', fn: () => void): unknown }
-export type Closes = (Once & { readonly destroyed: boolean, readonly method?: never }) | (Once & { readonly readyState: number }) | { close(): void, readonly readyState: number, onclose: unknown }
-
 /** A target as `untilOf` took it, with what it is listened to by. */
 type Emits = (ev: 'close', fn: () => void) => unknown
 export type Target =

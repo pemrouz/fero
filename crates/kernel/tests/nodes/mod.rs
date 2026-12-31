@@ -4,6 +4,7 @@
 //! open, whose Raft facts a row hands in through [`Raft`].
 
 mod call;
+mod check;
 mod fresh;
 mod held;
 mod link;

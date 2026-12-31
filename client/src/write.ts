@@ -10,18 +10,19 @@
 // fault here.
 import { rule } from './rule.ts'
 import { Refused } from './codec/num.ts'
-import { type AskBody, type AskWrite, type Guard, type Op, MORE_OP, TTL_MOST, encodeAskItem } from './codec/ask.ts'
+import { type AskBody, type AskWrite, type Guard, type Op, MORE_OP, encodeAskItem } from './codec/ask.ts'
 import { type Change, HAS_MORE } from './codec/change.ts'
 import { type Answer } from './codec/answer.ts'
-import { BAD_ARG, FENCED, METHODS_ONLY, NO_ROWS, NO_SUCH_METHOD } from './codec/code.ts'
+import { BAD_ARG, FENCED, METHODS_ONLY, NO_ROWS, NO_SUCH_METHOD, THREW } from './codec/code.ts'
 import { type Parts, readVersionText, versionText } from './codec/version.ts'
+import { durationOf, timeoutOf } from './duration.ts'
 import { type AttemptName, type ErrorParts, FeroError, fromWire, refused } from './error.ts'
 import { Ack, type Handle } from './handle.ts'
 import { type Key, depthOf, keyAtIssue } from './key.ts'
 import { type Attempt } from './attempt.ts'
 import { isFn } from './lens.ts'
-import { changeAtIssue, holdsOp } from './op.ts'
-import { TIE_MORE, TTL_MORE, changeBytes, lockMore, mergeMore, pastCap, pastRoom } from './size.ts'
+import { changeAtIssue, holdsOp, inParts } from './change.ts'
+import { pastCap, pastRoom } from './size.ts'
 
 /** The hint of a write past a record's bound (`write-surface.4`; spec/SURFACE.md 7.3 item 19). */
 export const RECORD_HINT = 'Write less in one write: a write holds at most 1 MiB.'
@@ -165,82 +166,6 @@ export const IN_HANDLER: NoTie = { detail: 'while in a handler', hint: 'Leave wh
 export const noWhile = (resource: string, key: readonly string[] | undefined, what: string): FeroError =>
   refused('bad-arg', resource, { key, detail: `while on ${what}`, hint: `Leave while out of ${what}: only a whole row's set ties the row.` })
 
-/** Each `Duration` unit's milliseconds (API 3.1's `Duration`). */
-const UNITS: Readonly<Record<string, number>> = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }
-
-/** A `Duration` text's unit, at its end, `ms` before `s`; its number is the text before it. */
-const UNIT = /(ms|s|m|h|d)$/
-
-/** A number's text in decimal, trimmed, as `Number()` reads one of 0 or more: digits, maybe a point, maybe an exponent. */
-const DECIMAL = /^\+?(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/
-
-/** The hint of a Duration refused: a `ttl`'s, a `lease`'s or a `get()`'s `timeout`. */
-const durationHint = (what: string): string => `Give a ${what} as milliseconds, or as text such as '30s', '10m', '2h' or '7d': more than 0 and less than 2^53 ms.`
-
-/**
- * The milliseconds of a `Duration` text's number `t` in a unit of `per` ms, rounded up, or with
- * `up` false down, for a bound that the value before rounding must meet: the number
- * as `Number()` reads it (as the type `${number}` takes it), null when that is not finite or is
- * below 0. A decimal is read exactly from its digits once `Number()` has read it, so `'2.007s'`
- * and `'2.007e0s'` are 2,007 ms, where a float's product gives 2,008; a hex, octal or binary whole
- * number from `Number()`, exact below 2^53. Far from the bounds the float decides: none (0), a
- * part of a millisecond below a half (1), or past 2^54 (past the most).
- */
-export const textMs = (t: string, per: number, up = true): number | null => {
-  const n = Number(t)
-  if (!Number.isFinite(n) || n < 0) return null
-  const ms = n * per
-  if (ms === 0) return 0
-  if (ms < 0.5) return up ? 1 : 0
-  if (ms > 2 ** 54) return ms
-  const d = DECIMAL.exec(t.trim())
-  if (d === null) return up ? Math.ceil(ms) : Math.floor(ms)
-  const frac = d[2] ?? ''
-  const scaled = BigInt(((d[1] ?? '') + frac) || '0') * BigInt(per)
-  const shift = BigInt(d[3] ?? '0') - BigInt(frac.length)
-  if (shift >= 0n) return Number(scaled * 10n ** shift)
-  const scale = 10n ** -shift
-  return Number((scaled + (up ? scale - 1n : 0n)) / scale)
-}
-
-/**
- * A `Duration` (API 3.1; spec/SURFACE.md 5.13 pick 12) in whole milliseconds, rounded up: a
- * number of milliseconds, or a text of a number and one of `ms`, `s`, `m`, `h` or `d`, its number
- * read as the type `Duration` takes it, by `Number()` ([`textMs`]), so `'1e3s'`, `'.5s'`, `'+1s'`,
- * `' 1s'` and `'0x10s'` are taken. From 1 to `most` ms once rounded; anything else, a negative
- * or `'NaNs'` among them, is null. With `up` false it is rounded down, for a bound the value as
- * given must meet.
- */
-export const durationMs = (v: unknown, most: number, up = true): number | null => {
-  let ms: number | null = null
-  if (typeof v === 'number') {
-    if (Number.isFinite(v) && v > 0) ms = up ? Math.ceil(v) : Math.floor(v)
-  } else if (typeof v === 'string') {
-    const unit = UNIT.exec(v)
-    if (unit !== null) ms = textMs(v.slice(0, unit.index), UNITS[unit[1] as string] as number, up)
-  }
-  return ms === null || ms < 1 || ms > most ? null : ms
-}
-
-/** What a refusal names of the value `v` given as a `what`. */
-export const named = (what: string, v: unknown): string =>
-  `a ${what} of ${typeof v === 'string' ? JSON.stringify(v.slice(0, 32)) : typeof v === 'number' ? String(v) : typeof v}`
-
-/** A `Duration` of up to 2^53 − 1 ms ([`durationMs`]); anything else is `bad-arg`, nothing sent. */
-export const durationOf = (resource: string, v: unknown, what = 'ttl', up = true): number | FeroError =>
-  durationMs(v, TTL_MOST, up) ?? refused('bad-arg', resource, { detail: named(what, v), hint: durationHint(what) })
-
-/** The most a call's or a write's `timeout` may be: 24 h. */
-export const TIMEOUT_MOST = 86_400_000
-
-/**
- * A write's `timeout` (spec/SURFACE.md 5.10 pick 12), how long its caller waits for its answer: a
- * `Duration` from 1 ms to 24 h, undefined for none.
- */
-export const timeoutOf = (resource: string, v: unknown): number | undefined | FeroError =>
-  v === undefined ? undefined
-    : durationMs(v, TIMEOUT_MOST) ?? refused('bad-arg', resource, { detail: named('timeout', v), hint: 'Give timeout as a Duration from 1 ms to 24 h, such as \'5s\'.' })
-
 /**
  * The options of a batch or a room write, `what` saying which: its `timeout` alone. `from` is
  * refused, since neither takes a mark (`srchi-marks.15`; off, it is left unread and the write goes
@@ -285,21 +210,15 @@ export const askOf = (w: Item, marked = false): AskWrite => {
  * an op is a set's whole value only (spec/SURFACE.md 5.6 pick 12).
  */
 export const encodeWrite = (resource: string, w: Item, marked: boolean, tally: Tally): AskBody | FeroError => {
-  const { key, change, op, ttl } = w
+  const { key, change } = w
+  const write = askOf(w, marked)
   try {
     tally.encodes++
-    const body = encodeAskItem({ kind: 'write', write: askOf(w, marked) })
-    // The record it makes past what an empty batch takes in (`write-surface.4`, its record half;
-    // spec/SURFACE.md 5.10 pick 1): what the kernel refuses as never fitting; a merge by its keys'
-    // records, as the kernel reckons it (5.12); a ttl or a touch by its end's and its length's
-    // bytes (5.13 pick 8); a lock by its record's field 13 (5.16); a tie by its more-flags byte
-    // (5.17). A touch's record holds the row's value, which only the leader reads: its op adds no
-    // result. Off, only the frame's cap.
-    const merge = op?.kind === 'merge'
-    const touch = op?.kind === 'touch'
-    const ops = op === undefined || merge || touch ? 0 : 1
-    const more = (merge ? mergeMore(change) : 0) + (ttl !== undefined || touch ? TTL_MORE : 0) + lockMore(w.guard) + (w.tie === true ? TIE_MORE : 0)
-    if (rule('write-surface.4', () => pastRoom(body.bytes.length, 1, ops, () => changeBytes(change), more), false)) {
+    const body = encodeAskItem({ kind: 'write', write })
+    // The records it makes past what an empty batch takes in (`write-surface.4`, its record half;
+    // spec/SURFACE.md 5.10 pick 1): what the kernel refuses as never fitting. Off, only the
+    // frame's cap.
+    if (rule('write-surface.4', () => pastRoom(body.bytes.length, [write]), false)) {
       return refused('too-large', resource, { key: key.text, detail: 'a write past the 1 MiB a record holds', hint: RECORD_HINT })
     }
     if (pastCap(resource, 2, body.bytes.length)) return refused('too-large', resource, { key: key.text, detail: `an item of ${body.bytes.length} bytes, past one frame with its head` })
@@ -353,15 +272,15 @@ const wordsOf = ({ code, reason }: Pick<Answer, 'code' | 'reason'>, body?: AskBo
 
 /**
  * The FeroError of an answer's refusal (`error-shape.1`), with the version and the reason it
- * brought. Its `body` tells a touch with no ttl; its retry after is the caller's to pass: a
- * handler's error carries none.
+ * brought: a `threw` with none was an empty one. Its `body` tells a touch with no ttl; its retry
+ * after is the caller's to pass: a handler's error carries none.
  */
 export const refusalOf = (ans: Pick<Answer, 'code' | 'current' | 'reason'>, parts: Omit<ErrorParts, 'code'>, body?: AskBody): Error =>
-  fromWire(ans.code, { ...wordsOf(ans, body), ...parts, current: versionOf(ans.code === FENCED && isZero(ans.current) ? null : ans.current), reason: ans.reason ?? undefined })
+  fromWire(ans.code, { ...wordsOf(ans, body), ...parts, current: versionOf(ans.code === FENCED && isZero(ans.current) ? null : ans.current), reason: ans.reason ?? (ans.code === THREW ? '' : undefined) })
 
 /**
  * Whether a position is (0, 0). A `fenced`'s current of (0, 0) names none (SHAPES 7.5 field 8):
- * a live fence is past a token and never (0, 0), and a repeat of a logged `fenced` carries none.
+ * a live fence is past a token and never (0, 0), and a repeat whose write the log no longer holds carries none.
  */
 const isZero = (v: Parts | null): boolean => v !== null && v.epoch === 0 && v.seq === 0
 
@@ -396,7 +315,7 @@ export const hookOf = (from: unknown): ((w: Issued) => Handle<Ack> | FeroError) 
  * its tie, its guard, its op and its key. A client's write and a handler's (server/handler/run.ts) both
  * make them. A function comes here only where `set(fn)` is not built: a client and a handler run
  * their own (2.27). `noTie` says why this write may tie no row, null where it may (spec/SURFACE.md 5.17
- * pick 1): a tie on a remove or a merge is refused first, then `noTie`'s.
+ * pick 1): a tie on a remove, a merge or a push is refused first, then `noTie`'s.
  */
 export const itemAtIssue = (resource: string, steps: readonly unknown[], type: 'update' | 'remove', value: unknown, o: Opts, noTie: NoTie | null): Item | FeroError => {
   if (o.ttl !== undefined && type === 'remove') {
@@ -406,9 +325,9 @@ export const itemAtIssue = (resource: string, steps: readonly unknown[], type: '
   const guard = guardOf(resource, o.cond)
   if (guard instanceof FeroError) return guard
   if (type === 'update' && isFn(value)) return refused('bad-arg', resource, { detail: 'set(fn)', hint: 'Set a value: set(fn) is not built yet.' })
-  const w = changeAtIssue(resource, steps, type, value, o.ttl)
+  const w = changeAtIssue(resource, steps, type, value, o.ttl !== undefined)
   if (w instanceof FeroError) return w
-  if (o.tie && w.op?.kind === 'merge') return noWhile(resource, w.key.text, 'op.merge')
+  if (o.tie && inParts(w.op)) return noWhile(resource, w.key.text, `op.${w.op?.kind}`)
   if (o.tie && noTie !== null) return refused('bad-arg', resource, { key: w.key.text, ...noTie })
   return { key: w.key, change: w.change, guard, op: w.op, ttl: o.ttl, tie: o.tie, timeout: o.timeout }
 }

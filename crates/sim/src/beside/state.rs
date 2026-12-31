@@ -172,8 +172,7 @@ impl State {
     }
 }
 
-/// The mistakes planted in the model (spec/STEPS.md 6), by their numbers
-/// there.
+/// The mistakes planted in the model, by their numbers in spec/STEPS.md 6.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wrong {
     /// 1. A call that has moved is not a clash.
@@ -196,4 +195,17 @@ pub enum Wrong {
     Marked,
     /// 10. A read shows the log end without the step's writes.
     Behind,
+    /// Of a checked write (spec/RULES.md 5): 1. it lands though its row moved
+    /// after its check saw it.
+    Blind,
+    /// 2. It lands by what was said behind one that was refused.
+    Past,
+    /// 3. A copy of one that has landed lands too.
+    Twice,
+    /// 4. An end of an earlier term is taken.
+    Stale,
+    /// 5. The check sees the rows as applied, not the log end's.
+    Applied,
+    /// 6. A refusal leaves before what it read has committed.
+    Soon,
 }

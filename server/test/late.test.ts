@@ -7,8 +7,8 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { FeroError, fero, type ServerOpened } from '../index.ts'
-import type { Entry } from '../derive/derive.ts'
+import { FeroError, fero, type Served } from '../index.ts'
+import type { Derived } from '../types.ts'
 import { health, stopShell } from '../shell.ts'
 import { endAll, ownDir, port, until } from './real.ts'
 
@@ -21,8 +21,8 @@ after(() => {
 })
 
 /** A server of one host, on a dir of its own, with `name` open and led. */
-const serving = async (name: string): Promise<ServerOpened> => {
-  const h = await fero(name, { server: true, project: PROJECT, hosts: [`127.0.0.1:${await port()}`], me: 0, dir: ownDir(scratch) }) as ServerOpened
+const serving = async (name: string): Promise<Served> => {
+  const h = await fero(name, { server: true, project: PROJECT, hosts: [`127.0.0.1:${await port()}`], me: 0, dir: ownDir(scratch) }) as Served
   await until('both groups led', () => health().groups.filter((g) => g.name === name && g.role === 'leads').length === 2)
   return h
 }
@@ -48,13 +48,13 @@ test('a handle of a stopped server never touches the server that came after it',
 
 test('a handle that writes and is closed takes nothing from a deriver into the resource, nor from the handle it writes through (open.6)', LIMIT, async () => {
   const orders = await serving('orders')
-  const totals = await fero('totals', { server: true }) as ServerOpened
+  const totals = await fero('totals', { server: true }) as Served
   const ends: string[] = []
-  const run = fero.derive(orders, totals, async (e: Entry) => {
+  const run = fero.derive(orders, totals, async (e: Derived) => {
     await totals.set([e.partition], e.value, { from: e }).then(() => ends.push('done'), (x: unknown) => ends.push(String((x as FeroError).code)))
   }, { name: 'copy' })
   // `totals` itself has made no write yet: another part of the app seeds a row and lets go.
-  const seed = await fero('totals', { server: true }) as ServerOpened
+  const seed = await fero('totals', { server: true }) as Served
   await seed.set(['seeded'], 1)
   await seed.close()
   await orders.set(['k'], 2)

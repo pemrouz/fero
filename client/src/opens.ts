@@ -16,7 +16,7 @@ import { clean } from './fault.ts'
 import { type LiveLink } from './connect.ts'
 import { type Link, LinkFault, type Links, ZERO16 } from './link.ts'
 import { Routes } from './route.ts'
-import { AGAIN_MS, type Net } from './net.ts'
+import { AGAIN_MS, type Net, soonest } from './net.ts'
 import { type Selections } from './select.ts'
 import { type Finder, Seeds } from './find.ts'
 import { type Keys } from './opening.ts'
@@ -181,7 +181,7 @@ export class Opens {
    */
   #late(res: Resource): void {
     rule('open.4', () => {
-      this.#net.say(clean(`fero: no server of ${res.learned ? SESSIONS : res.name} answered in ${res.wait / 1000} s, so open() goes on without one, and what needs one waits for it. ${res.seeds.missing}`))
+      this.#net.say(clean(`fero: no server of ${res.learned ? SESSIONS : res.name} in the project ${this.#links.project} answered in ${res.wait / 1000} s, so open() goes on without one, and what needs one waits for it. ${res.seeds.missing}`))
       this.#emit(res, { kind: 'late' })
     })
   }
@@ -204,14 +204,12 @@ export class Opens {
   /** Whether a hint is due: new, its wait passed, or its copy out with no answer in the resend span. */
   due(): boolean { return this.#hints.some((h) => this.#isDue(h)) }
 
-  /** The earliest time a hint that waits out the line wait goes again, or null. */
-  nextWait(): number | null {
-    let at: number | null = null
-    for (const h of this.#hints) if (this.#net.lineWait > 0 && h.state === 'again' && (at === null || h.at < at)) at = h.at
-    return at
-  }
+  #isDue(h: Hint): boolean { return h.state === 'new' || (this.#goesAgain(h) && h.at <= this.#net.now) }
 
-  #isDue(h: Hint): boolean { return h.state === 'new' || ((h.state === 'again' || h.state === 'out') && h.at <= this.#net.now) }
+  #goesAgain(h: Hint): boolean { return h.state === 'again' || h.state === 'out' }
+
+  /** When a hint next goes again, or null. */
+  next(): number | null { return soonest(...this.#hints.map((h) => (this.#goesAgain(h) ? h.at : null))) }
 
   /** Puts each hint that is due on its link. */
   send(): void {

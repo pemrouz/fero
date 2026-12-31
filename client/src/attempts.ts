@@ -7,12 +7,12 @@ import { rule } from './rule.ts'
 import { type AskBody, type AskHead } from './codec/ask.ts'
 import { type Answer } from './codec/answer.ts'
 import { type SlotAt } from './codec/cursor.ts'
-import { BAD_PATH, DONE, FENCED, GAP, LAPSED, MOVED, NO_LEADER, RETRY, THREW, UNKNOWN, WRONG_CLUSTER } from './codec/code.ts'
+import { DONE, FENCED, GAP, LAPSED, MOVED, NO_LEADER, RETRY, UNKNOWN, WRONG_CLUSTER } from './codec/code.ts'
 import { VERSION } from './codec/frame.ts'
 import { slotOfStep } from './codec/slot.ts'
 import { acksOf } from './batch.ts'
 import { type Behind } from './behind.ts'
-import { LEFT_NONE, MISPLACED, asksAnew, callTarget, newNumber, pastDeadline, unknownIsFinal } from './call.ts'
+import { asksAnew, callTarget, callWords, newNumber, pastDeadline, unknownIsFinal } from './call.ts'
 import { FeroError, NEVER_LEFT, refused } from './error.ts'
 import { Ack, Handle } from './handle.ts'
 import { type Key } from './key.ts'
@@ -82,8 +82,8 @@ const under = (stream: Stream, resource: string, slot: number | null): Pick<Atte
   return { stream, number: slot === null ? 0n : stream.take(resource, slot), call, life: stream.life, name: { stream: stream.id, call } }
 }
 
-/** The key an attempt's FeroError names: a batch's names none (spec/SURFACE.md 7.3 item 15). */
-const keyOf = (a: Attempt): readonly string[] | undefined => (a.items === undefined ? a.key : undefined)
+/** The key an attempt's FeroError names: a batch's the one of its write refused, `item`, if the answer names one (spec/SURFACE.md 5.8 pick 12). */
+const keyOf = (a: Attempt, item = -1): readonly string[] | undefined => (a.items === undefined ? a.key : a.items[item])
 
 /**
  * Where `a`, answered done, wrote (spec/METHODS.md pick 20); null where its answer does not say: a
@@ -95,11 +95,11 @@ const wroteOf = (a: Attempt, { places, version, skipped }: Answer): readonly Slo
 }
 
 /**
- * The FeroError `a` ends with at an answer's refusal: a call's `bad-path` says how a method names
- * its place, and a `threw` whether what the method wrote stays.
+ * The FeroError `a` ends with at an answer's refusal: a call's says where its method is called, or
+ * whether what it wrote stays.
  */
 const refusal = (a: Attempt, ans: Answer, outcome: 'refused' | 'unknown'): Error =>
-  refusalOf(ans, { ...(a.body.kind !== 'call' ? {} : ans.code === BAD_PATH ? MISPLACED : ans.code === THREW && a.key.length > 0 && outcome === 'refused' ? LEFT_NONE : {}), outcome, resource: a.resource, key: keyOf(a), attempt: a.name, retryAfter: ans.retryAfter ?? undefined }, a.body)
+  refusalOf(ans, { ...(a.body.kind === 'call' ? callWords(ans.code, ans.reason, a.key.length > 0 && outcome === 'refused') : {}), outcome, resource: a.resource, key: keyOf(a, ans.item), attempt: a.name, retryAfter: ans.retryAfter ?? undefined }, a.body)
 
 /** The attempts not ended. */
 export class Attempts {
@@ -199,7 +199,7 @@ export class Attempts {
         number = given
       }
     }
-    const { now } = this.#net
+    const now = this.#net.clock()
     const handle = new Handle<unknown>(res.name)
     const call = ++stream.calls
     const a: Attempt = {
@@ -342,18 +342,15 @@ export class Attempts {
 
   // ---- Sending ----
 
-  /** Whether an attempt is due to go. */
-  due(): boolean { return this.#open.some((a) => this.#isDue(a)) }
+  /** Whether an attempt is due to go. One whose resource has no layout yet waits for it: `learned()` asks for its drain. */
+  due(): boolean { return this.#open.some((a) => this.#isDue(a) && (this.#opens.get(a.resource)?.routes ?? null) !== null) }
 
   #isDue(a: Attempt): boolean {
-    switch (a.state) {
-      case 'new': return a.held?.() !== true
-      case 'again': return a.at <= this.#net.now
-      // A write's copy out with no answer goes again after the resend span, once it left.
-      case 'out': return a.kind !== 'call' && a.left && a.at <= this.#net.now
-      default: return false
-    }
+    return a.state === 'new' ? a.held?.() !== true : this.#goesAgain(a) && a.at <= this.#net.now
   }
+
+  /** Whether a copy goes at `at`: its wait's end; or, for a write's out with no answer, the resend span's, once it left. */
+  #goesAgain(a: Attempt): boolean { return a.state === 'again' || (a.state === 'out' && a.kind !== 'call' && a.left) }
 
   /** Puts a copy of each attempt that is due on its link. */
   send(): void {
@@ -366,6 +363,7 @@ export class Attempts {
    * dials, leaves `a` waiting on it, with no copy put.
    */
   #send(a: Attempt): void {
+    this.#notNow.delete(a)
     const { now, span } = this.#net
     const res = this.#opens.get(a.resource)
     const routes = res?.routes ?? null
@@ -516,23 +514,22 @@ export class Attempts {
     }
   }
 
-  /** When the earliest copy waiting out a not-now wait goes, or null. */
-  nextWait(): number | null {
-    let at: number | null = null
-    for (const a of this.#notNow) {
-      if (a.state !== 'again') this.#notNow.delete(a)
-      else if (a.at < (at ?? Infinity)) at = a.at
+  /** When an attempt next needs a tick, or null: a copy goes again, or a deadline that `tick()` acts on passes. */
+  next(): number | null {
+    let at = Infinity
+    for (const a of this.#open) {
+      if (a.at < at && this.#goesAgain(a)) at = a.at
+      if (a.until < at && a.state !== 'done' && (a.kind === 'call' || !a.left || a.timed)) at = a.until
     }
-    return at
+    return at === Infinity ? null : at
   }
 
   /** Every copy waiting out a not-now wait that `which` names goes at once. */
   resend(which: (a: Attempt) => boolean = () => true): void {
     let any = false
     for (const a of this.#notNow) {
-      if (a.state === 'again' && !which(a)) continue
+      if (!which(a)) continue
       this.#notNow.delete(a)
-      if (a.state !== 'again') continue
       a.at = this.#net.now
       any = true
     }
@@ -563,7 +560,7 @@ export class Attempts {
     // A version rides a done answer to a write, but for a skipped one and a bare mark's (SHAPES 7.5 field 4).
     if (ans.code === DONE && a.kind === 'write' && ans.version === null && !ans.skipped) throw new LinkFault('a write\'s done with no version')
     if (ans.code === DONE && a.kind === 'mark' && ans.version !== null) throw new LinkFault('a bare mark\'s done with a version')
-    // A batch's done carries its list, one version an item, or a repeat's nothing (2.25).
+    // A batch's done carries its list, one version an item; a repeat's may have none (2.25).
     const many = ans.code === DONE && a.items !== undefined && a.items.length > 1 ? a.items : null
     const acks = many === null ? null : acksOf(many, ans.result, (key, v, result) => new Ack(key, v, false, a.name, result))
     if (many !== null && acks === null) throw new LinkFault('a batch\'s done whose list is not one version an item')
@@ -700,6 +697,7 @@ export class Attempts {
       a.place = null
     }
     a.state = 'done'
+    this.#notNow.delete(a)
     // A call that did not end done may have written, as may anything that ended `unknown`.
     if (!ok && (a.kind === 'call' || (value as FeroError).outcome === 'unknown')) a.stream.onWrote?.(null, a.kind === 'call')
     if (state === 'lease') this.#unheld(a)

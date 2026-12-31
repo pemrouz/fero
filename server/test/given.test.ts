@@ -3,7 +3,7 @@
 // written down once, in the run's order and with the run's name, in the step's one hand-in.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { Ctx } from '../handler/ctx.ts'
+import type { Ctx } from '../../client/src/types.ts'
 import { type Note } from './notes.ts'
 import { aroundMain, outcome, settle } from './stub.ts'
 import { P0, P1, call, finish, open, step, withMain } from './runs.ts'

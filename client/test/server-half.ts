@@ -20,14 +20,14 @@
 // **An answer** puts a field only with the code or flag that carries it: one given that the bytes
 // cannot hold, or missing where they need one, is Unencodable.
 import {
-  type Answer, type CheckAnswer, HAS_CHECK, HAS_GRANT, HAS_PLACES, HAS_RESULT, HAS_VERSION, NO_LEADER_HINT, SKIPPED,
-  checkAnswerFlags, hasCurrent, hasHome, hasReason, hasRetry, hasWhere,
+  type Answer, type CheckAnswer, HAS_CHECK, HAS_GRANT, HAS_PLACES, HAS_REASON, HAS_RESULT, HAS_VERSION, NO_LEADER_HINT, SKIPPED,
+  checkAnswerFlags, hasCurrent, hasHome, hasRetry, hasWhere,
 } from '../src/codec/answer.ts'
 import { checkStage } from '../src/codec/ask.ts'
 import { type Head, CRC_LEN, ENTRY_RECORDS, HEAD } from '../src/codec/batch.ts'
 import { type Step, HAS_MARK, HAS_MORE, changeBits, putChange, putSteps, step, whole } from '../src/codec/change.ts'
 import { crc32 } from '../src/codec/crc.ts'
-import { isNamed } from '../src/codec/code.ts'
+import { DONE, isNamed } from '../src/codec/code.ts'
 import { type EntryAt, PLACES_MOST, checkId16, putSlots } from '../src/codec/cursor.ts'
 import { type CutRow, type Delta, type Run, type Snap, CUT, DELTA_AT, FIRST, LAST, PIECE, ROWS, ROW_CAP, SNAP_AT, putRowKey } from '../src/codec/flow.ts'
 import { ANSWER, DELTA, PING, SNAP, beginMessage, endMessage, message } from '../src/codec/frame.ts'
@@ -356,9 +356,11 @@ export const putDelta = (w: Writer, d: DeltaOut): void => {
     const at = beginMessage(w, DELTA, whole ? DELTA_AT : 0)
     let wide = isWide(d.sub, 'sub number')
     w.varint(wide ? 0 : d.sub)
-    putSlots(w, d.touched, false)
+    putSlots(w, d.touched, true)
     checkList(d.runs, 'runs')
-    if (d.runs.length === 0) throw new Refused('BadCount', 'a DELTA of no run')
+    // No slot and no run is the word; one without the other is no DELTA.
+    if (d.runs.length > 0 && d.touched.length === 0) throw new Refused('BadCursor', 'a DELTA of runs that touched no slot')
+    if (d.runs.length === 0 && d.touched.length > 0) throw new Refused('BadCount', 'a DELTA of no run')
     w.varint(d.runs.length)
     let before = 0
     for (const run of d.runs) {
@@ -472,8 +474,11 @@ export const putAnswer = (w: Writer, a: Answer): void => {
   if (typeof a.skipped !== 'boolean') throw new Refused('Unencodable', `skipped of ${String(a.skipped)}`)
   const grant = a.grant ?? null
   const places = a.places ?? null
-  const flags = (a.skipped ? SKIPPED : 0) | (a.check !== null ? HAS_CHECK : 0) | (a.result !== null ? HAS_RESULT : 0) | (a.version !== null ? HAS_VERSION : 0)
-    | (grant !== null ? HAS_GRANT : 0) | (places !== null ? HAS_PLACES : 0)
+  const item = a.item ?? null
+  // A reason of no byte is no reason, as the server's writer has it.
+  const reason = a.reason === '' ? null : a.reason
+  const flags = (a.skipped ? SKIPPED : 0) | (a.check !== null ? HAS_CHECK : 0) | (a.result !== null || item !== null ? HAS_RESULT : 0) | (a.version !== null ? HAS_VERSION : 0)
+    | (grant !== null ? HAS_GRANT : 0) | (places !== null ? HAS_PLACES : 0) | (reason !== null ? HAS_REASON : 0)
   message(w, ANSWER, flags, () => {
     let wide = isWide(a.ask, 'ask number')
     w.varint(wide ? 0 : a.ask)
@@ -494,8 +499,8 @@ export const putAnswer = (w: Writer, a: Answer): void => {
     }
     if (carried(hasWhere(code), a.where, 'where')) putText(w, a.where as string)
     if (carried(hasCurrent(code), a.current, 'current')) putPosition(w, (a.current as Parts).epoch, (a.current as Parts).seq)
-    if (carried(hasReason(code), a.reason, 'reason')) putText(w, a.reason as string)
-    if (a.result !== null) putValue(w, a.result.value)
+    if (reason !== null) putText(w, reason)
+    if (carried((flags & HAS_RESULT) !== 0 && code === DONE, a.result, 'result')) putValue(w, a.result!.value)
     if (a.check !== null) wide = putCheckAnswer(w, a.check) || wide
     if (carried(hasHome(code), a.home, 'home incarnation')) {
       wide = isWide(a.home, 'home incarnation') || wide
@@ -507,6 +512,10 @@ export const putAnswer = (w: Writer, a: Answer): void => {
       w.varint(wide ? 0 : grant)
     }
     if (places !== null) putSlots(w, places, true, PLACES_MOST)
+    if (carried((flags & HAS_RESULT) !== 0 && code !== DONE, item, 'item')) {
+      wide = isWide(item, 'item') || wide
+      w.varint(wide ? 0 : item as number)
+    }
     if (wide) throw new Refused('UnsafeNumber', 'a number of 2^53 or more')
   })
 }

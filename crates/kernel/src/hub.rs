@@ -36,7 +36,7 @@ use alloc::vec::Vec;
 
 use wire::ask::{ask as read_ask, AskKind};
 use wire::frame::{ANSWER, ASK, CREDIT, END, LISTING, PING, SUB};
-use wire::line::{item, NOTES_VERB, ROOT_END_VERB};
+use wire::line::{item, NOTES_VERB, ROOT_END_VERB, WORD_VERB};
 use wire::num::{ix, ix64, len64, put_varint};
 use wire::slot::{slot_group, SLOT_MASK};
 use wire::{Keys, Reader};
@@ -71,7 +71,7 @@ pub fn rank(kind: u8) -> u8 {
         item::FRESH => 3,
         item::BATCHES | item::ENDED => 4,
         item::OPENED | item::WAITS => 5,
-        item::CALL => 6,
+        item::CALL | item::CHECK => 6,
         k => panic!("kernel: a gathered item of kind {k} is not in pick 16's order (SHAPES 10.3)"),
     }
 }
@@ -597,8 +597,8 @@ impl Router {
     }
 
     /// Call 1's buffer split by entry (spec/SHELL.md 2.15): a root
-    /// call's end to the thread whose kind 2 brought that call up, an own ask by its slot as
-    /// a link's ask; one that names no open resource to the front; the notes
+    /// call's end to the thread whose kind 2 brought that call up, a check's word and an own
+    /// ask by its slot, as a link's ask; one that names no open resource to the front; the notes
     /// to none, since the front's record of the call holds them. Each
     /// thread's entries, in the buffer's order and its shape.
     ///
@@ -620,11 +620,19 @@ impl Router {
             let to = match verb {
                 NOTES_VERB => continue,
                 ROOT_END_VERB => self.ends(body),
+                WORD_VERB => self.word(body),
                 _ => self.ask(flags, body),
             };
             out.entry(to).or_default().extend_from_slice(rd.since(from));
         }
         out
+    }
+
+    /// The thread a check's word goes to: its slot's.
+    fn word(&self, body: &[u8]) -> u64 {
+        let word = Reader::new(body).word().ok();
+        let open = word.and_then(|w| Some(self.open.get(&w.resource)?.threads[ix(u32::from(slot_group(w.slot)))]));
+        open.unwrap_or(FRONT)
     }
 
     /// The thread a root call's end goes to: the one that brought it up.

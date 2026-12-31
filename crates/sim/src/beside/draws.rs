@@ -121,6 +121,14 @@ impl Writers {
         }
     }
 
+    /// Its writers number on from `asks` too, which no log end holds yet.
+    pub fn sent<'a>(&mut self, asks: impl Iterator<Item = &'a Ask>) {
+        for a in asks {
+            let mark = &mut self.streams[ix64(a.stream - 1)].mark[ix(slot_of(&a.body.key().partition))];
+            *mark = a.number.max(*mark);
+        }
+    }
+
     /// The next ask: most often a new write right after its stream's mark;
     /// else a write past a gap, or a copy of one sent before. Now and then
     /// the writer raises its floor, so a copy of an old one is answered

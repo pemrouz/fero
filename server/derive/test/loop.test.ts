@@ -16,7 +16,7 @@ import { QUEUE_BYTES, QUEUE_MOST } from '../../../client/src/queue.ts'
 import { Copy } from './copy.ts'
 import { SRC, Source, field, set } from './source.ts'
 import { hid, homeSlot, namePart } from '../issue.ts'
-import { type Entry, type Loop, options, start } from '../derive.ts'
+import { type Given, type Loop, options, start } from '../derive.ts'
 import { type Fed, type Feed } from '../reader.ts'
 
 const TARGET = 'totals'
@@ -64,7 +64,7 @@ interface World {
 }
 
 /** A deriver `NAME` into `totals` from the source, running `fn`. */
-const world = async (fn: (e: Entry, w: World) => unknown, o: { before?: (w: Omit<World, 'loop'>) => void } = {}): Promise<World> => {
+const world = async (fn: (e: Given, w: World) => unknown, o: { before?: (w: Omit<World, 'loop'>) => void } = {}): Promise<World> => {
   const s = new Script()
   const t = await opened(s, TARGET)
   s.auto.writes = false
@@ -164,7 +164,7 @@ test('a life subscribes once a source group, log mode, from the marks; a group w
 })
 
 test('fn runs once a change record, in order, with e; records at or below the cursor, outcomes and records again do not run it', async () => {
-  const seen: Entry[] = []
+  const seen: Given[] = []
   const w = await world((e) => { seen.push(e) }, { before: (b) => {
     ranTo(b.g, SA0, 1)
     b.src.commit(0, [set(A0, 1), set(A0, 2), set(A0, { n: 3 }), { outcome: A1 }, field(A1, 'f', 4)])
@@ -175,9 +175,9 @@ test('fn runs once a change record, in order, with e; records at or below the cu
   assert.deepEqual(seen.map((e) => [e.partition, e.version, e.value]), [
     [A0, versionText(0, 2), 2], [A0, versionText(0, 3), { n: 3 }], [A1, versionText(0, 2), undefined], [B0, versionText(0, 1), 5],
   ])
-  const e = seen[0] as Entry
+  const e = seen[0] as Given
   assert.ok(Object.isFrozen(e))
-  assert.deepEqual([e.source, e.time, e.rec.type, e.rec.rows], [SOURCE, w.src.time, 'update', [A0]])
+  assert.deepEqual([e.source, e.time, e.rec.type, e.rec.key], [SOURCE, w.src.time, 'update', [A0]])
   // The same batches again, as a resume's overlap: nothing runs twice.
   for (const x of w.src.live()) x.served = 0
   await go(w, 4)
@@ -504,13 +504,13 @@ test('a SUB the server ends while fn waits ends the life at once; fn\'s later wr
 })
 
 test('few records behind, a done mark goes only once the reader is caught up; e is no use once fn has settled', async () => {
-  let last: Entry | null = null
+  let last: Given | null = null
   const w = await world((e) => { last = e }, { before: (b) => { b.src.commit(0, [set(A0, 1), set(A0, 2)]) } })
   await go(w, 8)
   // Record 1 ran with record 2 queued: no mark for it; record 2 left the reader caught up.
   assert.deepEqual(dones(w.s), [[HOME, 2n * 256n + 255n]])
   // The last record's e, with no record after it.
-  assert.equal(await codeOf(w.t.set([OUT], 1, { from: last as unknown as Entry })), 'bad-arg')
+  assert.equal(await codeOf(w.t.set([OUT], 1, { from: last as unknown as Given })), 'bad-arg')
   await w.loop.stop()
 })
 

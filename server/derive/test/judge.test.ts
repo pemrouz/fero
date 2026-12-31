@@ -13,7 +13,7 @@ import { Copy } from './copy.ts'
 import { SRC, Source, set } from './source.ts'
 import { homeSlot } from '../issue.ts'
 import { type MarkAt } from '../marks.ts'
-import { type Entry, type Loop, start } from '../derive.ts'
+import { type Given, type Loop, start } from '../derive.ts'
 
 const TARGET = 'totals'
 const NAME = 'by-day'
@@ -97,14 +97,14 @@ interface Server {
 }
 
 /** Derives on a server: its first loop, or the next once the one before has stopped. */
-const again = ({ s, g, t, src, said }: Omit<Server, 'loop'>, fn: (e: Entry, t: Opened) => unknown): Loop => start({
+const again = ({ s, g, t, src, said }: Omit<Server, 'loop'>, fn: (e: Given, t: Opened) => unknown): Loop => start({
   client: s.client, target: s.client.resource(TARGET, ['a']), local: g.local,
   source: { name: 'orders', id: SRC, groups: 2 }, feed: src, fn: (e) => fn(e, t), name: NAME,
   print: () => undefined, say: (line) => { said.push(line) },
 })
 
 /** A server that derives. */
-const deriver = async (judge: Judge, fn: (e: Entry, t: Opened) => unknown): Promise<Server> => {
+const deriver = async (judge: Judge, fn: (e: Given, t: Opened) => unknown): Promise<Server> => {
   const s = new Script()
   const t = await opened(s, TARGET)
   s.auto.writes = false
@@ -173,7 +173,7 @@ test('a write refused disk-full after its life has ended is not passed either: f
   for (const how of ['threw', 'stopped']) {
     const judge = new Judge()
     let throws = how === 'threw'
-    const fn = (e: Entry, t: Opened): void => {
+    const fn = (e: Given, t: Opened): void => {
       if (e.value === 'new') quiet(t.set([OUT], { b: 1 }, { from: e }))
       else if (e.value === 'gone') quiet(t.remove([OUT, 'b'], { from: e }))
       else if (e.value !== 'last') quiet(t.set([OUT, 'a'], e.value, { from: e }))
@@ -244,7 +244,7 @@ const chaos = async (seed: number): Promise<void> => {
   const seqs = new Map<number, number>()
   let calm = false
   let runs = 0
-  const fn = async (e: Entry, t: Opened): Promise<void> => {
+  const fn = async (e: Given, t: Opened): Promise<void> => {
     runs++
     const fails = !calm && roll(25) === 0
     const waits = !calm && roll(6) === 0

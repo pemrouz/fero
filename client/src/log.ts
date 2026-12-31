@@ -25,7 +25,7 @@
 // changed (`log-reader.7`). A reader whose entry is a lined write's `from` waits for the line to be
 // short before it gives another (`srchi-marks.13`).
 import { rule } from './rule.ts'
-import { type Stop, type When } from './world.ts'
+import { type Stop } from './world.ts'
 import { Refused } from './codec/num.ts'
 import { type Message, DELTA, MESSAGE_HEAD, SNAP } from './codec/frame.ts'
 import { BACKPRESSURE, BAD_CURSOR, END_CODE, EXPIRED, MOVED, RETRY } from './codec/code.ts'
@@ -37,7 +37,7 @@ import { slotOfStep, slotOfText } from './codec/slot.ts'
 import { type Parts, versionText } from './codec/version.ts'
 import { store as newStore } from './data.ts'
 import { type LogPlan, type Pos as Parsed, ZERO, cursorOfOther, cursorText, logReadOf, past, placeIn, posOf } from './positions.ts'
-import { type Folder, type Rec, foldIn, pictureWrite, recOf, runWrite, timeOf, versionNo } from './fold.ts'
+import { type Folder, foldIn, pictureWrite, recOf, runWrite, timeOf, versionNo } from './fold.ts'
 import { valueHere } from './get.ts'
 import { FeroError, fromWire, refused } from './error.ts'
 import { LinkFault } from './link.ts'
@@ -47,38 +47,10 @@ import { type Routes } from './route.ts'
 import { Picture } from './picture.ts'
 import { type Sub, type Subs } from './subs.ts'
 import { READ } from './write.ts'
-import { type Size, sizeOf } from './opening.ts'
-import { type Closes, type Target, listen, signalOf, untilOf } from './ends.ts'
+import { sizeOf } from './opening.ts'
+import { type Target, listen, signalOf, untilOf } from './ends.ts'
 import { isPlainObject, optionsOf } from './lens.ts'
-
-// ---- The types (API's `changes()`; pick 10's types half) ----
-
-/** What a wrong form meets in the types: its text says what to write instead. */
-export interface Steer<Msg extends string> { readonly 'fero: write this instead': Msg }
-/** A version's text, as fero gives it. */
-export type Version = string & { readonly __fero: 'version' }
-/** A cursor's text, as fero gives it. */
-export type Cursor = string & { readonly __fero: 'cursor' }
-/** A place on any lens. */
-export type Place = Cursor | When | 'earliest' | 'latest'
-/** A position of a lens of one partition (`O`), or a wider one: a version or a count back names one partition. */
-export type Pos<O extends boolean> = Place | (O extends true ? Version | number : Steer<'a version or a count back names one partition: on the root give a cursor or a time, new Date(...)'>)
-/** A count back typed `number` is most often a time, and a positive one no count back (`position-args.2`). */
-type Back<P> = P extends number ? (number extends P ? Steer<'a time is a Date; a count back is a literal such as -5'> : `${P}` extends `-${string}` ? P : Steer<'a count back is negative: -5 is 5 commits back'>) : P
-type BackOpt<P, K extends string> = [Extract<P, number>] extends [never] ? unknown : { readonly [k in K]?: Back<P> }
-/** `from` may be a promise of a cursor, awaited first: in `F`'s bound, since a promise beside `F` would leave `F` to its bound. */
-export interface LogOpts<F, T> { from?: F, to?: T, credit?: Size, signal?: Stop, until?: Closes }
-export type ChangesOpts<F, T> = LogOpts<F, T> & BackOpt<F, 'from'> & BackOpt<T, 'to'>
-/**
- * One entry of the log (API 3.10): its record; `value` the whole row a whole-row record wrote,
- * else undefined (`changes.2`), and below a row the lens's value after it; `reason` on a remove
- * fero made.
- */
-export interface Entry<Row = unknown> { readonly rec: Rec, readonly value?: Row, readonly partition: string, readonly version: Version, readonly time: number, readonly source: string, readonly reason?: Reason | 'erased' }
-/** A reader: `cursor` the place after the last entry given, `closed` settled once it ends. */
-export interface Changes<E = Entry> extends AsyncIterable<E> { readonly cursor: Cursor, readonly closed: Promise<void>, readonly disconnect: () => void }
-/** `changes()` on a lens of one partition (`O` true) or a wider one. */
-export type ChangesOf<O extends boolean, E = Entry> = <const F extends Pos<O> | Promise<Cursor> = 'latest', const T extends Pos<O> = 'latest'>(opts?: ChangesOpts<F, T>) => Changes<E>
+import type { Changes, Cursor, Entry, Version } from './types.ts'
 
 // ---- Its options ----
 

@@ -91,6 +91,9 @@ export class Selections {
   /** Whether the next drain has a `SUB`, an `END` or a log reader's `CREDIT` to send. */
   due(): boolean { return this.#subs.due() || this.logs.due() }
 
+  /** When a subscription next goes again, or null. */
+  next(): number | null { return this.#subs.next() }
+
   /** The drain's part. */
   send(): void {
     this.#subs.send()

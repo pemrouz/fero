@@ -68,7 +68,7 @@ const TAKES: [&str; 14] = [
 ];
 
 /// What a run on few keys must see too.
-const REFUSALS: [&str; 18] = [
+const REFUSALS: [&str; 20] = [
     "a write refused gap",
     "a conflict, first sent",
     "a conflict, sent again and logged",
@@ -78,6 +78,8 @@ const REFUSALS: [&str; 18] = [
     "a bad shape, sent again and logged",
     "a step __proto__, first sent",
     "a step __proto__, sent again and logged",
+    "a missing parent, first sent",
+    "a missing parent, sent again and logged",
     "a remove that would leave a hole, first sent",
     "a remove that would leave a hole, sent again and logged",
     "a step by an inherited name, left out",
