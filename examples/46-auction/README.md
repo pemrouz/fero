@@ -58,4 +58,5 @@ back, the winner stays.
   method knows the highest bid. If someone has bid more by then, the answer is `refused`: bid more.
 - If the leader dies near the end, no bid is taken until another leads, and the lot may close a
   little late. A lot whose time runs out in that gap may close before the next bid gets in.
-- Anyone who can reach the servers can write a row by hand. Rules for who may write are not built yet.
+- Anyone who can reach the servers can bid under any name, and write `board` by hand. Rules for who
+  may do what are not built yet.
