@@ -36,6 +36,7 @@ const boom = (): never => { throw new Error('boom') }
 const ENDS: readonly [string, () => unknown, number, unknown][] = [
   ['an error whose text is cut inside a character', () => { throw new Error('no item \u{1F600}'.slice(0, -1)) }, THREW, 'no item \ufffd'],
   ['a FeroError whose reason is cut so', () => { throw refused('threw', 'orders', { reason: '\ud83d' }) }, THREW, '\ufffd'],
+  ['a write\'s `unknown` let through, which is no code of a call that ran', () => { throw refused('unknown', 'orders', { reason: 'lost' }) }, THREW, 'lost'],
   ['a text thrown, cut so', () => { throw '\ude00 left' }, THREW, '\ufffd left'],
   ['a whole character', () => { throw new Error('no item \u{1F600}') }, THREW, 'no item \u{1F600}'],
   ['an error whose message has no form', () => { throw Object.assign(new Error('x'), { message: new Map() }) }, THREW, ''],
