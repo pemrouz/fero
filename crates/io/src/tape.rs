@@ -1009,7 +1009,7 @@ pub type Taken<'t> = (wire::tape::Group, Vec<(u64, u64, &'t [u8])>, Vec<Saves<'t
 /// A saved rows file (DISK 2.7), by its hold's number, its word and its
 /// index; how many of the rows lie before the first past its mark; and its
 /// bytes.
-pub type Saves<'t> = ((u64, u64, u64), usize, &'t [u8]);
+pub type Saves<'t> = ((u64, u64, u64), u64, &'t [u8]);
 
 /// A root read back as a trace (SHELL 2.9): each life's kernel threads'
 /// tapes and `node-<k>`, and each server start's journal rows.
@@ -1153,7 +1153,7 @@ impl Trace {
                 let named = |(c, raw): (u64, _)| (if own { c } else { 0 }, c.wrapping_add(past), raw);
                 let rows = rows_of(r, *g);
                 for ((s, _), n) in files.iter().zip(&mut before).filter(|((s, _), _)| s.marks(r)) {
-                    *n = out.len() + rows.partition_point(|(c, _)| *c <= s.mark);
+                    *n = len64(&out) + len64(&rows[..rows.partition_point(|(c, _)| *c <= s.mark)]);
                 }
                 out.extend(rows.into_iter().map(named));
             }

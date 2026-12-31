@@ -332,7 +332,7 @@ pub type Taken<'a> = &'a [(tape::Group, Vec<(u64, u64, &'a [u8])>, Vec<Saves<'a>
 /// A saved rows file (spec/DISK.md 2.7), by its hold's number, its word and
 /// its index; how many of the group's rows lie before the first past its
 /// mark; and its bytes.
-pub type Saves<'a> = ((u64, u64, u64), usize, &'a [u8]);
+pub type Saves<'a> = ((u64, u64, u64), u64, &'a [u8]);
 
 /// Group `g`'s rows of [`Taken`].
 fn taken_of<'j>(taken: Taken<'j>, g: tape::Group) -> &'j [(u64, u64, &'j [u8])] {
@@ -341,8 +341,8 @@ fn taken_of<'j>(taken: Taken<'j>, g: tape::Group) -> &'j [(u64, u64, &'j [u8])] 
 
 /// The rows of `g` a real life's restore numbers from 1, past the first
 /// `skip` and before the first of its own past chain number `last`.
-fn numbered<'j>(taken: Taken<'j>, g: tape::Group, skip: usize, last: u64) -> impl Iterator<Item = &'j [u8]> {
-    taken_of(taken, g).iter().skip(skip).take_while(move |r| r.0 <= last).map(|r| r.2)
+fn numbered<'j>(taken: Taken<'j>, g: tape::Group, skip: u64, last: u64) -> impl Iterator<Item = &'j [u8]> {
+    taken_of(taken, g).iter().skip(ix64(skip)).take_while(move |r| r.0 <= last).map(|r| r.2)
 }
 
 /// `g`'s saved rows file `file`, as [`Saves`].
@@ -575,7 +575,7 @@ fn replay_with(
     let mut restoring: Option<Vec<&[u8]>> = None;
     // The groups whose saved rows that restore loaded, each with how many of
     // its rows it leaves out.
-    let mut loaded: Vec<(tape::Group, usize)> = Vec::new();
+    let mut loaded: Vec<(tape::Group, u64)> = Vec::new();
     let map = Map::new(made.own, rows);
     if views.sent.is_some() {
         copies.index(rows, &map);
