@@ -167,6 +167,7 @@ A person, the debugger or `unpack` reads a group by its newest `start`, as a tak
 ### 2.12 Refused, and open
 
 - **A network or synced folder** is refused at the start: another machine's new file may be seen late, so the look could lie. The start checks the filesystem kind of `data/` *(reasoned)*.
+- **Two places of one `hosts` list on one root** are refused at the start. Each place is a voter, and a root is one peer id (2.9), so the two would be one voter counted as two. A start that finds a live start in `#log/` whose address is another place of its own list is refused `config`, naming both places and the root, and the first goes on (`dir-lease.19`). Once the first has ended, the root may move to the other place. *(The builder's pick: judged once, by the record, with no wait; so for a lease after a server in another container is killed, its place still counts.)*
 - **A copied root** (another computer, or two containers from one image) is one voter twice, and no number or word catches it. With one copy it is a fork nobody mixes up until the two meet; with three it could break the vote. Open, to be settled before several machines, not before D1 (7).
 
 ## 3. Bytes
