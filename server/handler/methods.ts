@@ -62,3 +62,12 @@ export const fits = (m: Method, rows: number, fields: number, depth: number): bo
   const place = rows === 0 ? 'root' : fields > 0 ? 'field' : rows === depth ? 'row' : 'partition'
   return m.at === 'any' || m.at === place || (m.at === 'partition' && depth === 1 && place === 'row')
 }
+
+/** The most of its methods' names a refusal gives. */
+const NAMES_MOST = 1_000
+
+/** The names of `methods`, as a refusal names them (spec/METHODS.md pick 14): empty with none. Half a character becomes U+FFFD. */
+export const namesOf = (methods: Methods | null): string => {
+  const names = Object.keys(methods ?? {}).join(', ')
+  return (names.length <= NAMES_MOST ? names : `${names.slice(0, NAMES_MOST)}...`).replace(/\p{Surrogate}/gu, '\ufffd')
+}

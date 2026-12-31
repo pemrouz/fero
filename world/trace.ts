@@ -379,7 +379,7 @@ export class Trace {
               this.#ask(at, link, via, a, raw)
               if (this.real) tookAsk(of, k, link, a.ask)
             } else if (m.verb === SUB) {
-              const sb = readSub(m.body)
+              const sb = readSub(m.flags, m.body)
               const key = sb.key?.[0]
               push(this.subs, subKey(at, link, sb.sub), { ...at, link, sub: sb.sub, resource: hex(sb.resource), selector: sb.selector, group: sb.group, slot: key === undefined ? null : slotOfStep(key), part: key === undefined ? null : rowName([key]) })
             }
@@ -564,7 +564,7 @@ export class Trace {
         const name = a.check === null ? undefined : this.#named.get(`${at.s}/${at.l}/${link}/${a.ask}`)
         if (a.check !== null && name !== undefined) this.names.set(hex(a.check.resource), name)
       } else if (m.verb === DELTA) {
-        const d = readDelta(m.body)
+        const d = readDelta(m.flags, m.body)
         this.heard.push({ at, link, sub: d.sub, verb: 'DELTA' })
         const resource = this.subOf(at, link, d.sub)?.resource ?? ZERO
         for (const run of d.runs) {

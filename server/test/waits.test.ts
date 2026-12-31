@@ -79,7 +79,7 @@ test('H2: where no record can say it, the point does: a row removed, another row
   }
 })
 
-test('H2: after a nested call the next read waits for a point, once, in the run\'s own group too', async () => {
+test('H2: after a nested call that wrote more than it names, the next read waits for a point, once, in the run\'s own group too', async () => {
   const got: unknown[] = []
   await withRig(async (ctx) => {
     await (at(ctx, P1) as unknown as { other(): PromiseLike<unknown> }).other()
@@ -90,12 +90,36 @@ test('H2: after a nested call the next read waits for a point, once, in the run\
     x.rows.put(P1, 1)
     x.rows.put(APART, 'a')
     const [c] = await x.start()
-    await x.done(c)
+    await x.done(c, 0, [])
     assert.deepEqual([got, x.points], [[], 1], 'the first waits')
     await x.rowsCome([P0, 'mine 2'])
     assert.equal(got.length, 0)
     await x.point(1)
     assert.deepEqual([got, x.points], [['mine 2', 'a', 1], 1])
+  })
+})
+
+test('P3 after a nested call that names where it wrote, a read waits for those places alone: a row there already asks no point, one behind waits for its row or a point, and a slot not named waits for nothing (spec/METHODS.md pick 20)', async () => {
+  const got: unknown[] = []
+  const nested = (ctx: Ctx): PromiseLike<unknown> => (at(ctx, P1) as unknown as { other(): PromiseLike<unknown> }).other()
+  await withRig(async (ctx) => {
+    await nested(ctx)
+    got.push(await at(ctx, P0).get(), await at(ctx, P1).get())
+    await nested(ctx)
+    got.push(await at(ctx, P0).get())
+    got.push(await at(ctx, P1).get())
+  }, async (x) => {
+    x.rows.put(P0, 'mine')
+    x.rows.put(P1, 1)
+    const wrote = (seq: number) => [{ slot: slotOfText(P1), at: { epoch: 0, seq } }]
+    const [first] = await x.start()
+    await x.done(first, 0, wrote(2))
+    assert.deepEqual([got, x.points], [['mine', 1], 0], 'the copy holds what it wrote')
+    const [second] = x.step().own
+    await x.done(second, 0, wrote(3))
+    assert.deepEqual([got, x.points], [['mine', 1, 'mine'], 1], 'the row it wrote is behind')
+    await x.rowsCome([P1, 2])
+    assert.deepEqual([got, x.points], [['mine', 1, 'mine', 2], 1])
   })
 })
 

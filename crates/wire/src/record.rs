@@ -58,7 +58,7 @@
 //! pick 3), is a remove the writer makes when writer time passes a row's
 //! end: read as [`Body::Change`], a remove of the whole row, with its
 //! reason ([`Record::reason`]). 4, a system record, is taken only in a
-//! log's batch ([`Reader::logged_record`]), checked by [`crate::system`]'s
+//! log's batch ([`crate::batch::read`]), checked by [`crate::system`]'s
 //! reader and given as [`Body::Skipped`]; [`Reader::record`], which reads a
 //! client's records, refuses it, and 7, as ones it must understand:
 //! [`Refused::MustUnderstand`]. So is change type 3, the one
@@ -852,23 +852,6 @@ impl<'a> Reader<'a> {
     #[inline]
     pub fn record(&mut self, keys: &mut Keys) -> Result<Record<'a>, Refused> {
         self.record_as(Check::Strict(keys))
-    }
-
-    /// One record of a log's batch, read strictly as [`Reader::record`]
-    /// reads one, but a system record (kind 4) is taken: read strictly by
-    /// [`Reader::system_record`] and given as [`Body::Skipped`], so rows,
-    /// `flow` and clients see none, and a group's apply reads it again
-    /// from [`Record::bytes`] (spec/HEAL.md 2.3, "Wired in Node and `io`").
-    /// A client's records are read by [`Reader::record`], which refuses it.
-    ///
-    /// # Errors
-    /// As [`Reader::record`], and as [`Reader::system_record`] for a system
-    /// record.
-    pub fn logged_record(&mut self, keys: &mut Keys) -> Result<Record<'a>, Refused> {
-        match self.record(keys) {
-            Err(Refused::MustUnderstand) => self.system_as_record(),
-            r => r,
-        }
     }
 
     /// One record, its change's value read as `check` says: strictly, or by

@@ -159,7 +159,7 @@ export class Endpoint {
     this.app = new App(index, this.at, servers, cfg.resources, draw, new Draw(mix(mix(own))), this.client, history, calls, churn, config === 'still' ? still : null)
     this.app.onEnd = (part) => { this.watch.appEnded(part) }
     this.app.games = config !== 'log'
-    if (config === 'shared-root') this.app.methods = ['peek']
+    if (config === 'shared-root') this.app.methods = this.app.methods.flatMap((m) => [m, 'peek'])
     // On `churn`, `reads` and `shared-root`, its linger draws from an eighth, 0 or the default, so every other draw keeps its own (client DESIGN 5.5).
     const reads = readsFresh(config)
     const eighth = mix(mix(mix(mix(mix(mix(mix(mix(own))))))))

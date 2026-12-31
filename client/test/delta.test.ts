@@ -8,22 +8,22 @@ import { END_CODE } from '../src/codec/code.ts'
 import { PARTITION } from '../src/codec/flow.ts'
 import { type LogRecord, MARK_STREAM } from '../src/codec/record.ts'
 import { EPOCH_MS, settle, type Any } from './script.ts'
-import { K, J, X, slot, NONE, start, go, whole, subOf, cursorOf, seqIn, keeper, change, deltaOn } from './reading.ts'
+import { K, J, X, slot, NONE, start, go, whole, subOf, cursorOf, entriesIn, seqIn, keeper, change, deltaOn } from './reading.ts'
 
 // ---- The cursor ----
 
-test('the cursor: each slot takes the picture\'s place and moves with each record taken, as the server\'s positions (subscribe.13, .16)', async () => {
+test('the cursor: a whole\'s names each group\'s entry, the picture\'s and then each run\'s, as the server\'s positions (subscribe.13, .16)', async () => {
   const { s, f } = await start()
   for (let i = 0; i < 3; i++) s.put({ [K]: { n: i } })
   s.put({ [X]: { n: 0 } })
   const h = f.data.connect()
   await h.ready
   const c = cursorOf(h.cursor)
-  assert.equal(c.slots.length, 4096, 'every slot')
-  assert.deepEqual([seqIn(c.slots, slot(K)), seqIn(c.slots, slot(X)), seqIn(c.slots, slot(J))], [3, 1, 0])
+  assert.deepEqual(c.place, [{ group: 0, epoch: 0, index: 3, count: 0 }, { group: 1, epoch: 0, index: 1, count: 0 }])
   assert.deepEqual([...c.resource], [...s.idOf('orders')])
+  assert.ok(h.cursor.length < 48, `a short text: ${h.cursor}`)
   await f.set([K], { n: 9 })
-  assert.equal(seqIn(cursorOf(h.cursor).slots, slot(K)), 4)
+  assert.deepEqual(entriesIn(h.cursor), [4, 1])
   assert.equal(s.ends.length, 0, 'no gap')
   assert.equal(s.subs.length, 2, 'CL3: no SUB again')
 })
@@ -39,8 +39,7 @@ test('kinds 1 and 2 move the cursor only, with no lane() call; a marked change f
   deltaOn(s, w0, [[slot(K), 1], [slot(J), 1]], [outcome, mark], EPOCH_MS)
   await go(s)
   assert.equal(s.client.folds.lanes, lanes, 'a run of kinds 1 and 2 alone makes no call')
-  const c = cursorOf(h.cursor)
-  assert.deepEqual([seqIn(c.slots, slot(K)), seqIn(c.slots, slot(J))], [1, 1])
+  assert.deepEqual(entriesIn(h.cursor), [1, 0])
   const marked: LogRecord = { seq: 2, more: NONE, body: { kind: 'change', numbers: { mark: true, stream: MARK_STREAM | 5n, number: 512n, floor: 0n }, change: { type: 'update', rows: [K], path: [], at: null, value: 7 } }, tail: NONE }
   deltaOn(s, w0, [[slot(K), 2]], [marked])
   await go(s)
@@ -71,7 +70,7 @@ test('a skipped record: on a whole link a fresh picture at once, at the same ser
   const ps = subOf(t.s, PARTITION, K)
   deltaOn(t.s, ps, [[slot(K), 3]], [{ ...skipped, seq: 3 }], EPOCH_MS)
   await go(t.s)
-  assert.equal(seqIn(cursorOf(p.cursor).slots, slot(K)), 3)
+  assert.equal(seqIn(cursorOf(p.cursor).place, slot(K)), 3)
   assert.equal(t.s.ends.length, 0)
 })
 
@@ -114,7 +113,7 @@ test('on a partition\'s link records skip sequences: one up to the listed sequen
   deltaOn(s, ps, [[slot(K), 7]], [change(K, 5, 'five')], EPOCH_MS)
   await go(s)
   assert.equal(p.value, 'five')
-  assert.equal(seqIn(cursorOf(p.cursor).slots, slot(K)), 7, 'the listed sequence, the other partitions\' records counted')
+  assert.equal(seqIn(cursorOf(p.cursor).place, slot(K)), 7, 'the listed sequence, the other partitions\' records counted')
   assert.equal(s.ends.length, 0)
   for (const bad of ['past', 'mark', 'key'] as const) {
     const t = await start()
@@ -148,7 +147,7 @@ test('a record past the next is a gap: END, and SUB again from the cursor, the r
   await settle()
   const again = whole(s, 0)
   assert.notEqual(again, w0)
-  assert.equal(seqIn(again.sub.cursor, slot(K)), 0)
+  assert.deepEqual(again.sub.at, { epoch: 0, index: 0, count: 0 })
 })
 
 test('after a DELTA, a listed slot whose cursor is behind is a gap', async () => {
@@ -206,7 +205,7 @@ test('C4: an expiry record (kind 3, reason ttl) in a DELTA removes its row from 
   assert.equal(h.value[J], 2, 'another row stays')
   const last = k.got.at(-1)!.c
   assert.deepEqual(last.diff.map((e: Any) => [e.type, e.key]), [['remove', K]])
-  assert.equal(seqIn(cursorOf(h.cursor).slots, slot(K)), 2, 'the cursor moved past it')
+  assert.deepEqual(entriesIn(h.cursor), [2, 0], 'the cursor moved past it')
   assert.deepEqual([s.ends.length, s.faults.length], [0, 0])
 })
 

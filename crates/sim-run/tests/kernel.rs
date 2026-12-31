@@ -63,11 +63,13 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // nothing. Node's ids, in its own files, reach no group table: each is
     // pinned as turning none red, and bites in a switched copy of
     // `tests/node.rs`, `tests/tape.rs`, `tests/sessions.rs`,
-    // `tests/members.rs`, `tests/announce.rs`, `tests/credit.rs` or `tests/log.rs` instead (the kernel's README, "Node, the tape and
-    // the links"; no world runs a directory yet). The source has a
+    // `tests/members.rs`, `tests/announce.rs`, `tests/credit.rs` or
+    // `tests/log.rs` instead (the kernel's README, "Node, the tape and
+    // the links"; no world runs a directory yet), and `methods-only`'s two in
+    // one of `tests/nodes/methods.rs`. The source has a
     // folder, `src/consensus/`, walked too; its ids are Node's, and bite in
     // a switched copy of `tests/raft_door.rs`.
-    let node_only: [&str; 32] = [
+    let node_only: [&str; 34] = [
         "admission-credits.3",
         "client-sessions.14",
         "cluster-version.1",
@@ -99,6 +101,8 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "subscribe.34",
         "subscribe.4",
         "subscribe.6",
+        "write-surface.14",
+        "write-surface.15",
         "writer-time.6",
     ];
     // Stage L's ids: no world of the simulator feeds a lapse, so each is

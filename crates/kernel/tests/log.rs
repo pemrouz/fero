@@ -316,7 +316,7 @@ fn reader_msg(n: u64, p: &str) -> Vec<u8> {
         n,
         &name_hash("shop", ORDERS),
         0,
-        &[],
+        wire::flow::At::Slots(&[]),
         (&rows, &[]),
         start,
         wire::flow::Until::Never,
@@ -332,7 +332,7 @@ fn deltas(t: &T, link: u32, sub: u64) -> Vec<(Vec<u64>, u64)> {
     let mut out = Vec::new();
     for (_, f) in t.out.frames.iter().filter(|(l, _)| *l == link) {
         for m in frame::read(f, frame::CAP).unwrap().messages().filter(|m| m.verb == DELTA) {
-            let d = wire::flow::delta(m.body, &mut keys).unwrap();
+            let d = wire::flow::delta(m.flags, m.body, &mut keys).unwrap();
             if d.sub == sub {
                 let records = d.runs.map(|r| r.count).sum();
                 out.push((d.touched.map(|(_, v)| v.seq()).collect(), records));

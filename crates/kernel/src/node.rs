@@ -478,6 +478,9 @@ pub(crate) struct Resource {
     /// records fill (spec/HEAL.md 2.3).
     pub(crate) founds: crate::opens::Founds,
     pub(crate) homes: Option<alloc::boxed::Box<crate::opens::Homes>>,
+    /// Its methods' names as this server's open gave them, empty for none:
+    /// what a refused plain write is told (spec/METHODS.md pick 15).
+    pub(crate) methods: String,
     /// Ready at a wake: its kind 10 stays owed to the next take, though a
     /// commit comes before its apply in between (`main-wake.1`).
     pub(crate) woke: bool,
@@ -994,9 +997,8 @@ impl Node {
             NodeIn::LinkDown { link } => {
                 self.links.down(*link);
                 self.gone(*link);
-                // Under `Threads::Group` a root call of a link gone goes:
-                // the hub no longer routes its end here (spec/SHELL.md
-                // 2.15).
+                // Its root calls: under `Threads::Group` the hub no longer
+                // routes their ends here (spec/SHELL.md 2.15).
                 if self.thread.is_some() {
                     self.roots.retain(|&(l, _), _| l != *link);
                 }
@@ -1021,7 +1023,7 @@ impl Node {
                 self.lapse_writer(out);
                 self.drive.as_mut().expect(IN).tick(self.now);
                 self.grow.tick = true;
-                self.holders();
+                self.holders(out);
                 self.machines.tick(self.now, &mut self.mfx);
                 self.pings(out);
                 self.directory_pings(out);

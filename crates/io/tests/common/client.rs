@@ -183,7 +183,7 @@ pub fn fresh_read(s: &mut TcpStream, id: &[u8; 16], sub: u64, row: &str) -> Resu
         while let Some(f) = inb.whole() {
             for m in frame::read(&f, CAP).unwrap().messages() {
                 if m.verb == frame::END {
-                    return Err(wire::flow::end(m.body).unwrap().code);
+                    return Err(wire::flow::end(m.flags, m.body).unwrap().code);
                 }
                 if m.verb == frame::SNAP {
                     let p = wire::flow::snap(m.flags, m.body, &mut keys).unwrap();
@@ -262,7 +262,7 @@ impl Client {
                             let sub = wire::Reader::new(m.body).varint().unwrap();
                             let group = match m.verb {
                                 frame::DELTA => {
-                                    let mut d = wire::flow::delta(m.body, &mut Keys::new()).unwrap();
+                                    let mut d = wire::flow::delta(m.flags, m.body, &mut Keys::new()).unwrap();
                                     Some(d.touched.next().map_or(0, |(slot, _)| wire::slot::slot_group(slot)))
                                 }
                                 // A picture's last part: its place's group.

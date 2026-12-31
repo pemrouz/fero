@@ -394,7 +394,7 @@ impl Scripted {
                     }
                 }
                 DELTA => {
-                    let d = wire::flow::delta(m.body, &mut self.keys).expect("a DELTA reads");
+                    let d = wire::flow::delta(m.flags, m.body, &mut self.keys).expect("a DELTA reads");
                     steps.deltas += 1;
                     if let Some(f) = self.folds.get_mut(&(link, d.sub)).filter(|_| self.index == 0) {
                         for rec in d.runs.flat_map(|r| r.records()) {
@@ -405,7 +405,7 @@ impl Scripted {
                     }
                 }
                 END => {
-                    let e = wire::flow::end(m.body).expect("an END reads");
+                    let e = wire::flow::end(m.flags, m.body).expect("an END reads");
                     steps.ends += 1;
                     self.pictured.remove(&(link, e.sub));
                     self.folds.remove(&(link, e.sub));
@@ -474,9 +474,10 @@ impl Scripted {
             steps.fresh += 1;
         }
         let (Some(group), Some(place), true, false) = (group, s.place, f.fresh, f.odd) else { return };
+        let at = s.at.expect("monitor: skip: a whole picture says its entry").seq();
         let place: Vec<(u16, u64)> = place.map(|(slot, v)| (slot, v.seq())).collect();
         let group = u16::try_from(group).expect("a group of two");
-        let want = w.rows_at(cfg.resources[0], group, &place).unwrap_or_else(|why| panic!("monitor: skip: {why}"));
+        let want = w.rows_at(cfg.resources[0], group, at, &place).unwrap_or_else(|why| panic!("monitor: skip: {why}"));
         steps.skips += 1;
         if f.rows != want {
             let differs = want.iter().find(|(k, v)| f.rows.get(*k) != Some(*v)).map(|(k, _)| k.clone());

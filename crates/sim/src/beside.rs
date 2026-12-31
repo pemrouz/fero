@@ -46,6 +46,7 @@
 use alloc::collections::BTreeMap;
 use alloc::format;
 
+pub mod codes;
 mod copy;
 mod draws;
 mod kernel_copy;

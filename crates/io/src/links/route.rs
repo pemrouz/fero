@@ -188,7 +188,7 @@ impl Worker {
                     }
                 }
                 Routed::Again { held, .. } => {
-                    let sub = wire::flow::sub(body).map_or(0, |s| s.sub);
+                    let sub = wire::flow::sub(p.flags, body).map_or(0, |s| s.sub);
                     again = Some((i, held, sub));
                     break;
                 }

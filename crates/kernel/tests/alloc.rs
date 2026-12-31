@@ -94,11 +94,6 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
     ("fences.rs", "pub(crate) fn new(key: Key) -> Fences {", "a new group's fence table"),
     ("fences.rs", "fn grow(&mut self) {", "the fence index grows for new locks, not for a known lock's write"),
     ("seq.rs", "pub(crate) fn new(slots: u32) -> Seq {", "a new group's slot sequences"),
-    (
-        "calls.rs",
-        "fn buffer(&mut self) -> u32 {",
-        "a new buffer for a kept value, only when more ends wait at once than ever before",
-    ),
     ("chunks.rs", "pub struct Chunks {", "the list of chunks, by its type"),
     ("chunks.rs", "pub fn take(&mut self) -> u32 {", "a new chunk of places, which only new keys reach"),
     ("window.rs", "pub(crate) fn new() -> Window {", "a new group's window, made once"),
@@ -147,6 +142,12 @@ const NOT_MAKES: &[(&str, &str, usize, &str)] = &[
         "core::mem::take(&mut self.whole.going)",
         1,
         "the keys a room write removes, taken while each is judged and put back before its removes end",
+    ),
+    (
+        "calls.rs",
+        "core::mem::take(&mut self.runs)",
+        1,
+        "the list of running calls, taken while a commit, a drop or a loss walks it and put back with its room",
     ),
     (
         "apply/run.rs",

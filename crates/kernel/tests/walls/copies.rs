@@ -97,7 +97,7 @@ const COPY_WORDS: [&str; 37] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 89] = [
+const COPY_SITES: [(&str, &str, usize, &str); 90] = [
     ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
@@ -179,18 +179,19 @@ const COPY_SITES: [(&str, &str, usize, &str); 89] = [
     (
         "calls.rs",
         "Vec",
-        7,
-        "brought in; the running calls, a token and numbers each; the buffers of the values kept for ends that \
-         wait, the list of them and a new one; the list of those free; and the names of the running calls' \
-         partitions",
+        10,
+        "brought in; the value kept for an end that waits; where a run wrote, slots and versions; the running calls; \
+         the lists of such buffers that no call holds; the names of the running calls' partitions; and a list seen \
+         empty",
     ),
+    ("calls.rs", "insert", 1, "a slot a run wrote in, and its version, among the slots before it"),
     ("calls.rs", "vec", 1, "the path that brings `Vec` in"),
     (
         "calls.rs",
         "push",
         6,
-        "a running call, a call handed up, the `unknown` of a loss and of a drop, a buffer given back and a new \
-         buffer: tokens and numbers",
+        "a running call, a call handed up, the `unknown` of a loss and of a drop, and a value's and a run's places' \
+         buffer given back: tokens and numbers",
     ),
     (
         "calls.rs",

@@ -10,7 +10,7 @@ import { START_MS } from '../wasm.ts'
 import { Writer } from '../../client/src/codec/num.ts'
 import { beginFrame, sealFrame } from '../../client/src/codec/frame.ts'
 import { putAsk } from '../../client/src/codec/ask.ts'
-import { putAnswer } from '../../client/src/codec/answer.ts'
+import { putAnswer } from '../../client/test/server-half.ts'
 
 const S = 0x1234n
 const ROW = S.toString(16).padStart(16, '0')
@@ -20,7 +20,8 @@ const log = (resource: string, group: number, parts: readonly Part[]): GroupLog 
   resource,
   group,
   times: [],
-  records: parts.map((p, at) => ({ group, at, batch: at, time: 0, slot: 1, seq: at, stream: null, number: null, row: null, path: [], value: undefined, refusal: null, record: undefined as never, ...p })),
+  indexes: [],
+  records: parts.map((p, at) => ({ group, at, batch: at, index: at + 1, nth: 0, time: 0, slot: 1, seq: at, stream: null, number: null, row: null, path: [], value: undefined, refusal: null, record: undefined as never, ...p })),
 })
 
 const lease = (time: number, value: unknown): Part => ({ kind: 'change', row: ROW, value, time })
@@ -111,7 +112,7 @@ const askFrame = (n: number): Uint8Array => frameOf((w) => putAsk(w, {
   rows: [], path: [], item: { kind: 'write', write: { change: { type: 'update', rows: [ROW], path: [], at: null, value: 0 }, guard: { kind: 'none' } } }, call: null,
 }))
 const answerFrame = (n: number, code: number): Uint8Array => frameOf((w) => putAnswer(w, {
-  ask: n, stage: 0, code, version: null, skipped: false, retryAfter: code === 140 ? 10 : null, where: null, current: null, reason: null, result: null, methods: 0, check: null, home: null,
+  ask: n, stage: 0, code, version: null, skipped: false, retryAfter: code === 140 ? 10 : null, where: null, current: null, reason: null, result: null, check: null, home: null,
 }))
 
 test('M-lease: the watch takes the first answer to the latest copy that ends a write', () => {

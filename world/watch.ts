@@ -19,15 +19,15 @@ import { BACKPRESSURE, MOVED, RETRY } from '../client/src/codec/code.ts'
 import { PARTITION, type Row, type Run, WHOLE, readDelta, readEnd, readSnap, readSub } from '../client/src/codec/flow.ts'
 import { readAsk } from '../client/src/codec/ask.ts'
 import { readAnswer } from '../client/src/codec/answer.ts'
-import { type Parts, putPosition } from '../client/src/codec/version.ts'
+import { putPosition } from '../client/src/codec/version.ts'
 import { putSteps } from '../client/src/codec/change.ts'
 import { putValue } from '../client/src/codec/value.ts'
 import { Writer, sameBytes } from '../client/src/codec/num.ts'
 import { SLOTS, slotOfText } from '../client/src/codec/slot.ts'
-import { Place } from './history.ts'
+import { type EntryAt, type Place, type SlotAt } from '../client/src/codec/cursor.ts'
 
-/** A picture, its parts joined: its rows, its place, and how many `SNAP`s carried it. */
-export interface Picture { readonly rows: readonly Row[], readonly place: Place, readonly at: number, readonly parts: number }
+/** A picture, its parts joined: its rows, its place, the slots its last part names, and how many `SNAP`s carried it. */
+export interface Picture { readonly rows: readonly Row[], readonly place: Place | null, readonly slots: readonly SlotAt[], readonly at: number, readonly parts: number }
 
 /** One subscription as the frames show it. */
 export interface Subscription {
@@ -40,7 +40,8 @@ export interface Subscription {
   readonly mode: number
   /** A partition's or a one-time read's key: its one step. */
   readonly key: string | null
-  readonly cursor: Place
+  /** The place it carried, or null for none. */
+  readonly cursor: Place | null
   readonly at: number
   /** Its pictures, in order; a subscription has one at most, but the frames are what they are. */
   readonly pictures: Picture[]
@@ -126,8 +127,8 @@ export const finalCode = (code: number): boolean => code < 70
 /** Whether a call was still: its first answer ended it, and no link lost a copy of it first. */
 export const isStill = (t: CallTrips): boolean => t.first !== null && finalCode(t.first.code) && !t.lost
 
-const placeOf = (slots: readonly { slot: number, at: Parts }[]): Place => Place.of(slots)
-
+/** A message's place: its group's entry on a whole's, or its row's slot; null where it names none. */
+const placeOf = (group: number, at: EntryAt | null | undefined, slots: readonly SlotAt[]): Place | null => (at ? [{ group, ...at }] : slots[0] ?? null)
 
 /** A call's key among the watch's calls: its stream in 16 hex digits, a dash, its call id. */
 export const callKey = (stream: bigint, call: number): string => `${stream.toString(16).padStart(16, '0')}-${call}`
@@ -248,19 +249,19 @@ export class Watch {
       t.copies.push({ link, ask: a.ask, at: this.#now(), to: this.addresses.get(link) ?? null, target: this.targets.get(id) ?? null })
       this.#asks.set(`${link}/${a.ask}`, t)
     } else if (m.verb === SUB) {
-      const s = readSub(m.body)
+      const s = readSub(m.flags, m.body)
       const id = `${link}/${s.sub}`
       const was = this.#open.get(id)
       if (was !== undefined) was.fault ??= `sub ${s.sub} on link ${link} named again by a SUB while it was open`
       const key = s.key === null ? null : String(s.key[0])
       const sub: Subscription = {
         process: this.process, link, sub: s.sub, resource: s.resource, group: s.group, selector: s.selector, mode: s.mode, key,
-        cursor: placeOf(s.cursor), at: this.#now(), pictures: [], parts: null, partsSeen: 0, runs: [], end: null, fault: null,
+        cursor: placeOf(s.group, s.at, s.cursor), at: this.#now(), pictures: [], parts: null, partsSeen: 0, runs: [], end: null, fault: null,
       }
       this.subs.push(sub)
       this.#open.set(id, sub)
     } else if (m.verb === END) {
-      const e = readEnd(m.body)
+      const e = readEnd(m.flags, m.body)
       const sub = this.#open.get(`${link}/${e.sub}`)
       if (sub === undefined) return
       sub.end = { by: 'client', code: e.code, at: this.#now() }
@@ -330,17 +331,17 @@ export class Watch {
       sub.parts.push(...s.rows)
       sub.partsSeen++
       if (s.last) {
-        sub.pictures.push({ rows: sub.parts, place: placeOf(s.place ?? []), at: this.#now(), parts: sub.partsSeen })
+        sub.pictures.push({ rows: sub.parts, place: placeOf(sub.group, s.at, s.place ?? []), slots: s.place ?? [], at: this.#now(), parts: sub.partsSeen })
         sub.parts = null
       }
     } else if (m.verb === DELTA) {
-      const d = readDelta(m.body)
+      const d = readDelta(m.flags, m.body)
       sub = this.#sub(link, d.sub, 'DELTA')
       if (sub === undefined) return
       if (sub.parts !== null) sub.fault ??= 'a DELTA inside a picture'
       for (const run of d.runs) sub.runs.push({ run, at: this.#now(), afterPicture: sub.pictures.length > 0 })
     } else {
-      const e = readEnd(m.body)
+      const e = readEnd(m.flags, m.body)
       sub = this.#open.get(`${link}/${e.sub}`)
       // An END for a sub the client ended itself, or never named: nothing to watch.
       if (sub === undefined) return
@@ -461,13 +462,13 @@ export const clientReach = (watches: readonly Watch[]): ClientReach => {
         r.a++
         const end = s.end.at
         const same = (x: Subscription): boolean => x.selector === s.selector && x.group === s.group && x.key === s.key && sameBytes(x.resource, s.resource)
-        if (subs.some((x) => x !== s && x.at >= end && x.link !== s.link && same(x) && x.cursor.size > 0)) r.b++
+        if (subs.some((x) => x !== s && x.at >= end && x.link !== s.link && same(x) && x.cursor !== null)) r.b++
       }
       // Only a whole its client ended: a link's loss or a server's END hands over too.
       if (s.selector === WHOLE && s.end.by === 'client') {
         const end = s.end.at
         const after = subs.find((x) => x.selector === PARTITION && x.group === s.group && x.resource.every((b, k) => b === s.resource[k]) && x.at >= end)
-        if (after !== undefined && after.cursor.size > 0) r.c++
+        if (after !== undefined && after.cursor !== null) r.c++
       }
     }
   }

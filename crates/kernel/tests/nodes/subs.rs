@@ -62,6 +62,14 @@ pub(super) fn whole(sub: u64, g: u16) -> Vec<u8> {
     sub_msg(sub, id(), wire::flow::WHOLE, wire::flow::STATE, g, &[], None)
 }
 
+/// As [`whole`], from the entry at `index` on.
+fn whole_from(sub: u64, g: u16, index: u64) -> Vec<u8> {
+    let mut m = Vec::new();
+    let at = wire::cursor::Place { at: Version::new(0, index).unwrap(), count: 0 };
+    wire::flow::put_whole(&mut m, sub, &id(), g, at).unwrap();
+    m
+}
+
 /// A local reader's `SUB`: log mode, the whole resource, group 0.
 pub(super) fn reader(sub: u64, cursor: &[(u16, u64)]) -> Vec<u8> {
     sub_msg(sub, id(), wire::flow::WHOLE, wire::flow::LOG, 0, cursor, None)
@@ -172,11 +180,11 @@ impl T {
                         F::Snap { sub: s.sub, rows, last: s.last }
                     }
                     DELTA => {
-                        let d = wire::flow::delta(m.body, &mut keys).unwrap();
+                        let d = wire::flow::delta(m.flags, m.body, &mut keys).unwrap();
                         F::Delta { sub: d.sub, seqs: d.runs.flat_map(|r| r.records()).map(|r| r.seq).collect() }
                     }
                     END => {
-                        let e = wire::flow::end(m.body).unwrap();
+                        let e = wire::flow::end(m.flags, m.body).unwrap();
                         F::End { sub: e.sub, code: e.code }
                     }
                     v => panic!("Node sent verb {v:#x}"),
@@ -201,7 +209,7 @@ impl T {
                     assert_eq!(rest[..18], group_bytes(0), "a batch's group");
                     (1, sub, rest[18..].to_vec())
                 } else {
-                    let e = wire::flow::end(rest).unwrap();
+                    let e = wire::flow::end(0, rest).unwrap();
                     assert_eq!(e.sub, sub);
                     (11, sub, vec![e.code])
                 }
@@ -240,10 +248,10 @@ fn n_flow_a_sub_waits_for_the_fold_then_gets_its_picture_and_its_deltas() {
     t.gain(0, 2);
     t.commit(3, &p, 1);
     t.commit(3, &p, 2);
-    // A hint and a `SUB` from sequence 1 in one frame: the hint's answer,
+    // A hint and a `SUB` from sequence 1's entry in one frame: the hint's answer,
     // then the batch at sequence 2 out of the ring, in a frame of its own.
     let mut both = hint(10).bytes();
-    both.extend(sub_msg(2, id(), wire::flow::WHOLE, wire::flow::STATE, 0, &[(slot(&p), 1)], None));
+    both.extend(whole_from(2, 0, 3));
     t.frame(3, &framed(&both, 1));
     assert_eq!(t.flows(3), [vec![F::Answer], vec![F::Delta { sub: 2, seqs: vec![2] }]]);
     // Each later batch, at its apply, in a frame after the write's
@@ -301,9 +309,8 @@ fn n_flow_links_down_closes_and_bytes_sent() {
     assert!(t.node.flow().has(four, 1));
     t.step(NodeIn::LinkDown { link: 4 });
     assert!(!t.node.flow().has(four, 1), "a link down drops its subscriptions");
-    // The picture of group 1, empty, names its 2,048 slots: past a queue
-    // cap of 64 bytes.
-    let mut t = T::dialed(Dials { queue_cap: 64, ..DIALS });
+    // The picture of group 1, empty, is 16 bytes: past a queue cap of 8.
+    let mut t = T::dialed(Dials { queue_cap: 8, ..DIALS });
     t.client(3);
     let closed = t.frame(3, &framed(&whole(1, 1), 1));
     assert_eq!(t.flows(3), [vec![F::End { sub: 1, code: code::BACKPRESSURE }]]);
@@ -320,7 +327,7 @@ fn n_flow_links_down_closes_and_bytes_sent() {
     let three = LinkId { no: 3, local: false };
     let theirs = t.node.flow().waiting(three);
     assert_eq!(ours + theirs, len, "{ours} of Node's, {theirs} of flow's");
-    assert!(theirs > 4096 && ours > 24, "{ours} of Node's, {theirs} of flow's");
+    assert!(theirs == 16 && ours > 24, "{ours} of Node's, {theirs} of flow's");
     t.step(NodeIn::Sent { link: 3, count: ours - 1 });
     assert_eq!(t.node.flow().waiting(three), theirs);
     t.step(NodeIn::Sent { link: 3, count: 6 });
@@ -526,15 +533,16 @@ fn n_flow_a_cursor_of_the_other_group_s_slot_ends_bad_cursor() {
     t.gain(0, 1);
     t.client(3);
     t.commit(3, &part(0), 1);
-    let s = sub_msg(1, id(), wire::flow::WHOLE, wire::flow::STATE, 0, &[(2048, 0)], None);
-    t.frame(3, &framed(&s, 1));
-    assert_eq!(t.flows(3), [vec![F::End { sub: 1, code: wire::flow::BAD_CURSOR }]]);
+    t.local();
+    t.call3(&reader(1, &[(2048, 0)]));
+    assert_eq!(t.local(), [(11, 1, vec![wire::flow::BAD_CURSOR])]);
     t.done();
 }
 
 /// `Loaded` comes after the `Applied` of the index the first `Committed`
-/// named, with each slot's sequence: a cursor at 0 catches up from the
-/// ring, and one at the fold's sequence waits for the next batch.
+/// named, with each slot's sequence: a whole link from the entry before
+/// catches up from the ring, and one at the fold's entry waits for the
+/// next batch, as a partition's does at its slot's sequence.
 #[test]
 fn n_flow_loaded_comes_after_its_apply_with_each_slot_s_sequence() {
     let mut t = T::cluster();
@@ -543,10 +551,11 @@ fn n_flow_loaded_comes_after_its_apply_with_each_slot_s_sequence() {
     let p = part(0);
     t.commit(3, &p, 1);
     let s = slot(&p);
-    t.frame(3, &framed(&sub_msg(1, id(), wire::flow::WHOLE, wire::flow::STATE, 0, &[(s, 0)], None), 1));
+    t.frame(3, &framed(&whole_from(1, 0, 1), 1));
     assert_eq!(t.flows(3), [vec![F::Delta { sub: 1, seqs: vec![1] }]], "the ring holds the batch at 1");
-    t.frame(3, &framed(&sub_msg(2, id(), wire::flow::WHOLE, wire::flow::STATE, 0, &[(s, 1)], None), 1));
-    assert_eq!(t.flows(3), Vec::<Vec<F>>::new(), "the fold is at the cursor");
+    let mine = sub_msg(3, id(), wire::flow::PARTITION, wire::flow::STATE, 0, &[(s, 1)], Some(&p));
+    t.frame(3, &framed(&[whole_from(2, 0, 2), mine].concat(), 2));
+    assert_eq!(t.flows(3), Vec::<Vec<F>>::new(), "the fold is at both places");
     t.done();
 }
 
@@ -591,7 +600,7 @@ fn n_flow_an_expired_item_carries_the_cut_s_places() {
     let (_, body) = got.iter().find(|i| i.0 == 11).unwrap();
     let mut r = wire::num::Reader::new(body);
     assert_eq!(r.varint().unwrap(), 4);
-    let e = wire::flow::end(r.rest()).unwrap();
+    let e = wire::flow::end(0, r.rest()).unwrap();
     assert_eq!(e.code, code::EXPIRED);
     let places: Vec<(u16, u64)> = e.earliest.unwrap().into_iter().map(|(sl, v)| (sl, v.seq())).collect();
     assert_eq!(places, [(s, 1)]);

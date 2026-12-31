@@ -5,7 +5,7 @@
 
 use flow::{Ask, Cause, Dials, Effect, Effects, Input, Links, RingAt, Took};
 use wire::change::{put_steps, Step};
-use wire::flow::{put_log_read, Start, Until, BAD_CURSOR, EXPIRED, RETRY};
+use wire::flow::{put_log_read, At, Places, Start, Until, BAD_CURSOR, EXPIRED, RETRY};
 use wire::num::len64;
 use wire::num::{put_u64, put_varint};
 use wire::value::{put_value, Value};
@@ -314,7 +314,7 @@ pub fn system_only_batch_reaches_no_reader() -> Result<(), String> {
     let mut l = links();
     let a = slot("u1");
     load(&mut l, &[(a, 0)]);
-    sub(&mut l, L1, 1, &[(a, 0)]);
+    sub(&mut l, L1, 1, Some(0));
     log_sub(&mut l, 1, &[]);
     let fx = apply(&mut l, &system_batch());
     same("local", batches(&fx).len(), 0)?;
@@ -362,14 +362,14 @@ pub fn applied_past_the_next_index_is_a_fault() -> Result<(), String> {
     apply_at(&mut fed, &u1(2, T), 2);
     says(&log_sub(&mut fed, 1, &[(a, 0), (b, 0)]), &["need-log 1 to 2"])?;
     log_from(&mut fed, 1, 1, &[]);
-    sub(&mut l, L1, 3, &[]);
+    sub(&mut l, L1, 3, None);
     same("members before", (l.members(G), fed.members(G)), (2, 1))?;
     let skipped = |fx: &Effects| matches!(fx.list.last(), Some(Effect::Fault { group, why: Cause::Skipped { last: 2, applied: 4 } }) if *group == G);
     let fx = apply_at(&mut l, &u1(3, T), 4);
     same("the live reader", ended(&fx), vec![(1, RETRY, None)])?;
     hold(batches(&fx).is_empty(), "no batch past the hole")?;
     hold(skipped(&fx), "a fault, the index skipped")?;
-    same("the picture's", sealed(&mut l, L1)?, vec![Msg::End { sub: 3, code: RETRY, earliest: None }])?;
+    same("the picture's", sealed(&mut l, L1)?, vec![Msg::End { sub: 3, code: RETRY, earliest: None, at: None }])?;
     let fx = apply_at(&mut fed, &u1(3, T), 4);
     same("the fed reader", ended(&fx), vec![(1, RETRY, None)])?;
     hold(skipped(&fx), "a fault, the index skipped")?;
@@ -787,7 +787,7 @@ pub(super) fn model(n: u64, ring_cap: u64) -> (Links, Vec<(u64, Vec<u8>)>) {
 }
 
 /// A log reader's `SUB` on link L1: selector 4, its lens a row key and a
-/// field path, its start and end.
+/// field path, its start and end, a place a slot's.
 pub(super) fn reader(
     l: &mut Links,
     sub: u64,
@@ -796,12 +796,31 @@ pub(super) fn reader(
     end: Until<&[(u16, Version)]>,
     cursor: &[(u16, u64)],
 ) -> Effects {
+    let cursor: Vec<(u16, Version)> = cursor.iter().map(|&(s, q)| (s, Version::new(0, q).unwrap())).collect();
+    let end = match end {
+        Until::Place(p) => Until::Place(At::Slots(p)),
+        Until::Never => Until::Never,
+        Until::Version(v) => Until::Version(v),
+        Until::Time(t) => Until::Time(t),
+    };
+    reader_from(l, sub, lens, start, end, At::Slots(&cursor))
+}
+
+/// As [`reader`], from and to a place of either kind: the root's is an
+/// entry.
+pub(super) fn reader_from(
+    l: &mut Links,
+    sub: u64,
+    lens: (&[&str], &[&str]),
+    start: Start,
+    end: Until<At<Places<'_>>>,
+    from: At<Places<'_>>,
+) -> Effects {
     let rows: Vec<Step<'_>> = lens.0.iter().map(|k| Step::Text(k)).collect();
     let path: Vec<Step<'_>> = lens.1.iter().map(|k| Step::Text(k)).collect();
-    let cursor: Vec<(u16, Version)> = cursor.iter().map(|&(s, q)| (s, Version::new(0, q).unwrap())).collect();
     let mut msg = Vec::new();
-    put_log_read(&mut msg, sub, &RES, G.group, &cursor, (&rows, &path), start, end).unwrap();
-    let s = wire::flow::sub(body(&msg)).unwrap();
+    put_log_read(&mut msg, sub, &RES, G.group, from, (&rows, &path), start, end).unwrap();
+    let s = wire::flow::sub(msg[1], body(&msg)).unwrap();
     step(l, Input::Sub { link: L1, group: G, sub: s })
 }
 

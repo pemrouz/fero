@@ -10,11 +10,11 @@ import assert from 'node:assert/strict'
 import { AGAIN_MS } from '../src/net.ts'
 import { type Change } from '../src/codec/change.ts'
 import { BACKPRESSURE, END_CODE, MOVED, RETRY } from '../src/codec/code.ts'
-import { type SlotAt } from '../src/codec/cursor.ts'
+import { type EntryAt, type SlotAt } from '../src/codec/cursor.ts'
 import { ONE_READ, PARTITION, WHOLE, type Run } from '../src/codec/flow.ts'
 import { versionText } from '../src/codec/version.ts'
 import { type Batch, type ServerSub, MEMBERS, groupOfSlot, settle, type Any } from './script.ts'
-import { K, X, cursorOf, seqIn, slot, start } from './reading.ts'
+import { K, X, cursorOf, slot, start } from './reading.ts'
 
 /** A key that shares `k`'s slot, so a partition's place counts another partition's records. */
 const twin = (k: string): string => {
@@ -37,7 +37,7 @@ const draws = (seed: number): ((n: number) => number) => {
 interface At { seq: number, value: unknown }
 /** A group's state after some of its batches. */
 interface State { rows: Map<string, At>, seqs: Map<number, number> }
-/** A link as the app holds it: the rows its diffs add up to, and the places it was told. */
+/** A link as the app holds it: the rows its diffs add up to, and the place it was told: its slot's, or each group's entry. */
 interface Held { key: string | null, h: Any, rows: Map<string, unknown>, at: Map<number, number>, calls: number }
 
 const run = async (seed: number, steps: number, hold?: string, linger = 0): Promise<void> => {
@@ -101,14 +101,19 @@ const run = async (seed: number, steps: number, hold?: string, linger = 0): Prom
   const answer = (x: ServerSub, last: boolean): void => {
     const { sub } = x
     const g = sub.group
+    const root = sub.selector === WHOLE
     const key = sub.key?.[0] as string
     const all = batches[g]!
     const i = last ? all.length : Math.max(0, all.length - draw(4))
     const { rows, seqs } = states[g]![i]!
     // A copy behind the cursor sends no picture (`subscribe.2`).
-    if (sub.cursor.some((c) => c.at.seq > (seqs.get(c.slot) ?? 0))) return end(x, RETRY)
+    if (root ? (sub.at?.index ?? 0) > i : sub.cursor.some((c) => c.at.seq > (seqs.get(c.slot) ?? 0))) return end(x, RETRY)
     x.live = true
-    if (sub.selector !== ONE_READ && sub.cursor.length > 0 && draw(5) > 0) {
+    if (sub.at !== undefined && draw(5) > 0) {
+      had.set(x, (sub.at as EntryAt).index)
+      return
+    }
+    if (sub.selector === PARTITION && sub.cursor.length > 0 && draw(5) > 0) {
       const from = new Map(sub.cursor.map((c) => [c.slot, c.at.seq]))
       const next = all.findIndex((b) => b.recs.some((r) => r.rec.seq > (from.get(r.slot) ?? Infinity)))
       had.set(x, next < 0 ? all.length : next)
@@ -116,7 +121,7 @@ const run = async (seed: number, steps: number, hold?: string, linger = 0): Prom
     }
     const place: SlotAt[] = []
     for (let sl = 0; sl < 4096; sl++) {
-      if (sub.selector === WHOLE ? groupOfSlot(sl) === g : sl === slot(key)) place.push({ slot: sl, at: { epoch: 0, seq: seqs.get(sl) ?? 0 } })
+      if (root ? groupOfSlot(sl) === g && seqs.has(sl) : sl === slot(key)) place.push({ slot: sl, at: { epoch: 0, seq: seqs.get(sl) ?? 0 } })
     }
     const out = [...rows].filter(([k]) => sub.selector === WHOLE || k === key).map(([k, r]) => ({ key: [k], version: { epoch: 0, seq: r.seq }, value: r.value }))
     const cut = out.length > 1 && draw(2) === 0 ? 1 : 0
@@ -124,7 +129,7 @@ const run = async (seed: number, steps: number, hold?: string, linger = 0): Prom
       s.snap(x.link, { sub: sub.sub, first: true, last: false, place: null, rows: out.slice(0, 1) })
       if (!last && draw(4) === 0) return end(x, BACKPRESSURE)
     }
-    s.snap(x.link, { sub: sub.sub, first: cut === 0, last: true, place, rows: out.slice(cut) })
+    s.snap(x.link, { sub: sub.sub, first: cut === 0, last: true, place, at: root ? { epoch: 0, index: i, count: 0 } : null, rows: out.slice(cut) })
     if (sub.selector === ONE_READ) end(x, END_CODE)
     had.set(x, i)
   }
@@ -139,7 +144,7 @@ const run = async (seed: number, steps: number, hold?: string, linger = 0): Prom
       const recs = b.recs.filter((r) => x.sub.selector !== PARTITION || (r.rec.body as { change: Change }).change.rows[0] === x.sub.key?.[0])
       if (recs.length === 0) continue
       for (const r of b.recs) if (recs.some((y) => y.slot === r.slot)) touched.set(r.slot, r.rec.seq)
-      runs.push({ timeStep: 1, records: recs.map((r) => r.rec) })
+      runs.push({ timeStep: 1, index: b.index, records: recs.map((r) => r.rec) })
     }
     had.set(x, to)
     if (runs.length === 0) return
@@ -153,22 +158,28 @@ const run = async (seed: number, steps: number, hold?: string, linger = 0): Prom
   const told = (l: Held, v: Any, c: Any): void => {
     assert.ok(links.includes(l), 'no call after its end')
     assert.equal(c.first, l.calls++ === 0)
-    const { slots } = cursorOf(c.cursor)
-    for (const x of slots) {
-      assert.ok(x.at.seq >= (l.at.get(x.slot) ?? 0), 'no slot goes back')
-      l.at.set(x.slot, x.at.seq)
+    const { place } = cursorOf(c.cursor)
+    assert.equal('slot' in place, l.key !== null)
+    for (const [i, to] of 'slot' in place ? [[place.slot, place.at.seq] as const] : place.map((x) => [x.group, x.index] as const)) {
+      assert.ok(to >= (l.at.get(i) ?? 0), 'no place goes back')
+      l.at.set(i, to)
+    }
+    // A row at the link's place: at its slot's sequence, or in its group's state after that entry.
+    const there = (k: string): At => {
+      const sl = slot(k), g = groupOfSlot(sl)
+      return at(k, 'slot' in place ? place.at.seq : states[g]![l.at.get(g)!]!.seqs.get(sl) ?? 0)
     }
     for (const e of c.diff) {
       if (!c.first) assert.equal(e.prev, l.rows.get(e.key), 'prev, by reference')
       assert.equal(e.type, e.row === undefined ? 'remove' : l.rows.has(e.key) ? 'update' : 'add')
-      if (e.version !== undefined) assert.equal(e.version, versionText(0, at(e.key, seqIn(slots, slot(e.key))!).seq))
+      if (e.version !== undefined) assert.equal(e.version, versionText(0, there(e.key).seq))
       if (e.row === undefined) l.rows.delete(e.key)
       else l.rows.set(e.key, e.row)
     }
     for (const k of l.key === null ? KEYS : [l.key]) {
       const row = l.key === null ? v[k] : v
       assert.equal(row, l.rows.get(k), `${k}: the diffs give the value`)
-      assert.deepEqual(row, at(k, seqIn(slots, slot(k))!).value, `${k}: the row at the place`)
+      assert.deepEqual(row, there(k).value, `${k}: the row at the place`)
     }
   }
   const connect = (key: string | null): void => {

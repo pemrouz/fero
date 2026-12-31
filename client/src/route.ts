@@ -51,6 +51,12 @@ export class Routes {
   /** Every group's members' addresses. */
   all(): string[] { return this.groups().flatMap((g) => this.members(g)) }
 
+  /** The member after the one at `from`, or the first; null with none. */
+  after(from: string): string | null {
+    const all = [...new Set(this.all())]
+    return all[(all.indexOf(from) + 1) % all.length] ?? null
+  }
+
   /**
    * `moved`: the server it names leads the group now (a `moved` with no row, `writer-judging.11`).
    * Gives whether that is a new leader.

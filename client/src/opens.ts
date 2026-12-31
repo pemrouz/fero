@@ -58,12 +58,6 @@ export interface Resource {
   failed: FeroError | null
   /** The handles whose open gave a `hold`, each to its close(). */
   readonly holds: Set<Holder>
-  /**
-   * Its method table's names, empty while none is known: a client's plain write and bare mark
-   * are refused `methods-only` while it is not (spec/SURFACE.md 5.10 pick 9). The open's answer
-   * fills it once A9 draws the table's bytes (`methods.6`).
-   */
-  methods: readonly string[]
   readonly listeners: ((e: OpenEvent) => void)[]
 }
 
@@ -138,7 +132,7 @@ export class Opens {
     const seeds = new Seeds(name, hosts, rendezvous, this.#net.now)
     let knows = (): void => {}
     const known = new Promise<void>((ok) => { knows = ok })
-    const res: Resource = { name, seeds, id: ZERO16, incarnation: 0, routes: null, known, knows, learned: false, told: false, late: null, handles: 0, closed: false, failed: null, holds: new Set(), methods: [], listeners: [], linger: keys.linger, wait: keys.wait }
+    const res: Resource = { name, seeds, id: ZERO16, incarnation: 0, routes: null, known, knows, learned: false, told: false, late: null, handles: 0, closed: false, failed: null, holds: new Set(), listeners: [], linger: keys.linger, wait: keys.wait }
     this.#resources.set(name, res)
     this.#finder.add(seeds)
     this.#hint(res, null)
@@ -398,11 +392,11 @@ export class Opens {
    */
   #last(): void {
     if (this.apps().length > 0) return
+    this.#over()
     this.#resources.clear()
     this.#finder.clear()
     for (const h of this.#hints) h.state = 'done'
     this.#hints = []
-    this.#over()
   }
 
   #forget(res: Resource): void {

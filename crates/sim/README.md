@@ -22,7 +22,7 @@ An **executive** owns the seed's draws, the clock in ticks, the fake network, th
 | **The runs beside the plain model** | |
 | `beside.rs`, `beside/` | the four kinds of run and what they count; then the draws, one copy kept by both, and the run itself |
 | `beside/kernel_copy.rs` | `KernelCopy`: the kernel's group, driven through its door |
-| `beside/plain.rs`, `state.rs`, `record.rs`, `tree.rs`, `shapes.rs` | the plain model of one copy: what it judges, a log folded, a record, a value, and a codec of its own for SHAPES's bytes |
+| `beside/plain.rs`, `state.rs`, `record.rs`, `tree.rs`, `shapes.rs`, `codes.rs` | the plain model of one copy: what it judges, a log folded, a record, a value, and a codec of its own for SHAPES's bytes |
 | **The event tables** | |
 | `kernel_events.rs`, `kernel_events/` | their list, then a file for writes, takes, calls, hand-ins, `retry` and marks, and what they share |
 | **The full-stack world** | |

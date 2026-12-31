@@ -188,7 +188,7 @@ fn no_credit() -> Result<(), String> {
             while let Some(f) = inb.whole() {
                 let read = frame::read(&f, CAP).map_err(|e| format!("{e:?}"))?;
                 for m in read.messages().filter(|m| m.verb == frame::END) {
-                    ends.push(wire::flow::end(m.body).map_err(|e| format!("{e:?}"))?.code);
+                    ends.push(wire::flow::end(m.flags, m.body).map_err(|e| format!("{e:?}"))?.code);
                 }
             }
             match inb.more(&mut r) {

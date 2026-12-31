@@ -10,7 +10,7 @@ import { Reader } from './codec/num.ts'
 import { type Message, SNAP } from './codec/frame.ts'
 import { END_CODE } from './codec/code.ts'
 import { LOG, LOG_READ, ONE_READ, PARTITION, STATE, WHOLE, putCredit, putEnd, putSub } from './codec/flow.ts'
-import { type SlotAt } from './codec/cursor.ts'
+import { type EntryAt, type SlotAt } from './codec/cursor.ts'
 import { type Link, LinkFault } from './link.ts'
 import { AGAIN_MS, type Net } from './net.ts'
 import { type Resource } from './opens.ts'
@@ -81,6 +81,9 @@ export class Sub {
     return sel.kind === 'whole' || (sel.kind === 'log' && sel.slot < 0) ? sel.reads.res.routes?.groupOf(slot) === this.group : slot === sel.slot
   }
 }
+
+/** A `SUB` with no place: for a picture, or now. */
+const NOW = { cursor: [], at: null }
 
 /** A frame's sub number: its body's first varint. */
 const subNumber = (body: Uint8Array): number => new Reader(body).varintOrBig()
@@ -170,7 +173,7 @@ export class Subs {
     }
     // A log reader's cursor and body are its own (log.ts).
     const log = sel.kind === 'log' ? sel.body() : null
-    const cursor = log === null ? this.#cursor(s) : log.cursor
+    const { cursor, at } = log ?? this.#cursor(s)
     // The link's window goes before its first SUB (spec/SURFACE.md 5.19 pick 1). Off, the link
     // sends no CREDIT, its frees neither (link.ts): the server holds it to its byte cap alone
     // (`subscribe.31`).
@@ -179,7 +182,7 @@ export class Subs {
     link.subs.set(no, s)
     const selector = sel.kind === 'whole' ? WHOLE : sel.kind === 'part' ? PARTITION : sel.kind === 'log' ? LOG_READ : ONE_READ
     const key = sel.kind === 'whole' || sel.kind === 'log' ? null : [sel.key]
-    link.message((w) => { putSub(w, { sub: no, resource: res.id, selector, mode: log === null ? STATE : LOG, group: s.group, cursor, key, log: log?.log, fresh: s.leads }) })
+    link.message((w) => { putSub(w, { sub: no, resource: res.id, selector, mode: log === null ? STATE : LOG, group: s.group, cursor, at, key, log: log?.log, fresh: s.leads }) })
     // A log reader's own window, its credit, goes after its SUB (spec/LOG.md pick 8).
     if (log !== null) link.message((w) => { putCredit(w, no, log.credit) })
     s.link = link
@@ -188,7 +191,7 @@ export class Subs {
     s.waitOn = null
     s.asked = false
     s.next = null
-    s.awaiting = cursor.length === 0 || sel.kind === 'read'
+    s.awaiting = (cursor.length === 0 && at === null) || sel.kind === 'read'
     s.lastTime = null
     // A partition taken back behind the floor as it went again: it went elsewhere with its cursor
     // (`subscribe.18`, `.20`), and now takes its fresh picture there, since no `DELTA` comes for
@@ -200,17 +203,20 @@ export class Subs {
     }
   }
 
-  /** A `SUB`'s cursor: the selection's places in its group, the server's positions (`selection.2`); a read's floor. */
-  #cursor(s: Sub): SlotAt[] {
+  /** A `SUB`'s cursor: its partition's place, or a whole's in its group's log, the server's positions (`selection.2`); a read's floor. */
+  #cursor(s: Sub): { cursor: readonly SlotAt[], at: EntryAt | null } {
     const { sel } = s
-    if (sel.kind === 'read') return sel.reads.positions.floor(sel.slot)
-    if (sel.kind === 'log') return []
-    if (s.fresh) return []
-    const slots = sel.kind === 'whole' ? sel.places.slots().filter((x) => s.covers(x.slot)) : sel.places.slots()
-    // Off, each slot's sequence is the client's own count of commits.
-    const resume = rule('selection.2', () => slots, slots.map((x) => ({ slot: x.slot, at: { epoch: x.at.epoch, seq: sel.commits } })))
+    if (sel.kind === 'read') return { cursor: sel.reads.positions.floor(sel.slot), at: null }
     // Off, it subscribes again with no cursor.
-    return rule('subscribe.20', () => resume, [])
+    if (sel.kind === 'log' || s.fresh || rule('subscribe.20', () => false, true)) return NOW
+    // Off, a place is the client's own count of commits.
+    const own = rule('selection.2', () => null, sel.commits)
+    if (sel.kind === 'whole') {
+      const at = sel.cursor.find((x) => x.group === s.group) ?? null
+      return { cursor: [], at: at === null || own === null ? at : { ...at, index: own } }
+    }
+    const at = sel.places.get(sel.slot)
+    return at === undefined ? NOW : { cursor: [{ slot: sel.slot, at: own === null ? at : { epoch: at.epoch, seq: own } }], at: null }
   }
 
   // ---- Its frames, and its end ----

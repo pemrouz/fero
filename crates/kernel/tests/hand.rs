@@ -46,7 +46,8 @@ use kernel::{EndItem, GroupOpts, Input, Reply};
 use rule::copy::bites;
 use wire::batch::read;
 use wire::code::{ABSENT_ROW, CONFLICT, GAP, MOVED, UNKNOWN};
-use wire::hand::{put_hand_in, Head, Outcome};
+use wire::cursor::put_slots;
+use wire::hand::{put_hand_in, put_hand_in_as, Head, Outcome};
 use wire::record::{put_change_record, put_outcome_record, Body, Numbers, Outcome as RecordOutcome};
 use wire::slot::slot_of;
 use wire::value::Value;
@@ -253,6 +254,25 @@ impl Bench {
         };
         self.step(Input::HandIn(&hand_in(&head(call), outcome, whole, ws)));
         self.now()
+    }
+
+    /// The end of `call`, returned nothing, its own asks having written in
+    /// `places`: the answers at once.
+    fn hand_placed(&mut self, call: Call, places: &[(u16, u64)]) -> Vec<Said> {
+        let mut slots = Vec::new();
+        put_slots(&mut slots, &places.iter().map(|&(slot, seq)| (slot, v(seq))).collect::<Vec<_>>());
+        let mut bytes = Vec::new();
+        put_hand_in_as(&mut bytes, &head(call), Outcome::Ended(&enc(&Value::Undefined)), Some(&slots), false, 0);
+        self.step(Input::HandIn(&bytes));
+        self.now()
+    }
+
+    /// Where each call the last step answered says its run wrote: a slot
+    /// and a sequence each; none, when the answer says nothing.
+    fn places(&self) -> Vec<Option<Vec<(u16, u64)>>> {
+        let at = |s: kernel::Span| &self.fx.results[s.at as usize..(s.at + s.len) as usize];
+        let read = |b: &[u8]| Reader::new(b).places().unwrap().map(|(slot, at)| (slot, at.seq())).collect();
+        self.fx.ends.iter().map(|e| (e.places.len > 0).then(|| read(at(e.places)))).collect()
     }
 
     /// Which of the last step's answers are handed-in writes': each one's
@@ -629,6 +649,80 @@ fn an_end_waits_for_its_runs_newest_record_and_two_ends_leave_in_the_order_taken
     // with its own value.
     assert_eq!(t.commit(2), [ended(b, 0).with(&Value::Int(2)), ended(c, 0).with(&Value::Int(3))]);
     assert!(t.commit(2).is_empty(), "once");
+}
+
+/// Where a run wrote (spec/METHODS.md pick 20): each slot its hand-ins
+/// logged in, once, with its last version there, rising by slot, on the
+/// done answer alone.
+#[test]
+fn a_done_answer_says_where_its_run_wrote() {
+    let mut t = lead(2);
+    let q = other_part();
+    let (mine, other) = (slot_of(P.as_bytes(), 1), slot_of(q.as_bytes(), 1));
+    let rising = |mut slots: Vec<(u16, u64)>| {
+        slots.sort_unstable();
+        Some(slots)
+    };
+    let c = t.running("y");
+    // Three hand-ins, each slot more than once, one of them whole, and the
+    // end in a hand-in of its own.
+    t.hand(c, End::Goes, &[set(1, "a", 1), set(2, "a", 1).part(q)]);
+    t.through();
+    t.whole(c, End::Goes, &[set(3, "b", 1), set(4, "c", 1)]);
+    t.hand(c, End::Goes, &[set(5, "a", 2).part(q)]);
+    t.through();
+    t.hand(c, End::Ended(Value::Undefined), &[]);
+    assert_eq!(t.places(), [rising(vec![(mine, 4), (other, 2)])]);
+    // The next call has room used again, and says nothing: it wrote
+    // nothing, for its one write was refused.
+    let d = t.running("z");
+    t.hand(d, End::Goes, &[set(1, "a", 9).equal(8)]);
+    assert_eq!(t.hand(d, End::Ended(Value::Undefined), &[]).len(), 1);
+    assert_eq!(t.places(), [None]);
+    // Neither does a refusal, whose write stands; nor a call after a run
+    // that a drop ended.
+    let e = t.running("x");
+    t.hand(e, End::Refused(56, Value::Undefined), &[set(1, "d", 1)]);
+    let index = t.append();
+    t.commit(index);
+    assert_eq!(t.places(), [None]);
+    t.apply(index);
+    let f = t.running("w");
+    t.hand(f, End::Goes, &[set(1, "e", 1)]);
+    t.seal();
+    assert_eq!(t.drop_batch(None).last(), Some(&ended(f, UNKNOWN)));
+    let g = t.running("v");
+    t.hand(g, End::Ended(Value::Undefined), &[]);
+    assert_eq!(t.places(), [None]);
+}
+
+/// The end's own list, of slots no hand-in shows this group, goes in with
+/// the run's: the later version of a slot in both, 16 named, and past
+/// them, or where the end says more, none.
+#[test]
+fn a_done_answer_names_the_places_its_end_brings() {
+    let mut t = lead(2);
+    let mine = slot_of(P.as_bytes(), 1);
+    let away = |n: u16| (0..n).map(|i| (100 + i, 7)).collect::<Vec<_>>();
+    let mut said = |first: u64, end: &[(u16, u64)]| {
+        let c = t.running(&format!("c{first}"));
+        t.hand(c, End::Goes, &[set(1, "a", 1)]);
+        t.through();
+        assert!(t.fx.ends.is_empty());
+        t.hand_placed(c, end);
+        t.places().remove(0).expect("it wrote")
+    };
+    // Its take record, then its write: sequences 1 and 2, 3 and 4, and on.
+    assert_eq!(said(1, &away(2)), [(mine, 2), (100, 7), (101, 7)]);
+    assert_eq!(said(2, &[(mine, 3)]), [(mine, 4)], "the later of the two");
+    assert_eq!(said(3, &[(mine, 50)]), [(mine, 50)]);
+    assert_eq!(said(4, &away(15)).len(), 16);
+    assert_eq!(said(5, &away(16)), [], "17: more than an answer names");
+    assert_eq!(said(6, &[]), [], "its end says more");
+    // One that wrote only elsewhere names that.
+    let d = t.running("d");
+    t.hand_placed(d, &[(9, 3)]);
+    assert_eq!(t.places(), [Some(vec![(9, 3)])]);
 }
 
 #[test]

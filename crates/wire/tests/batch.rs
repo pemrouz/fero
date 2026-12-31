@@ -440,5 +440,4 @@ fn a_client_s_record_reader_still_refuses_a_system_record() {
     wire::system::put_version(&mut version, 1);
     wire::system::put_record(&mut rec, &version, &[]);
     assert_eq!(Reader::new(&rec).record(&mut Keys::new()).map(|_| ()), Err(Refused::MustUnderstand));
-    assert!(Reader::new(&rec).logged_record(&mut Keys::new()).is_ok());
 }

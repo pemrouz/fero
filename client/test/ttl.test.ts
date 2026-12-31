@@ -136,9 +136,6 @@ test('C2: touch() with a lease, on a field, at the root, or with an option it do
     assert.equal(e.code, code)
     assert.match(e.hint, hint)
   }
-  // With a method table, a touch is a plain write: methods-only (write-surface.14).
-  s.client.resource(f.name, []).methods = ['add']
-  assert.equal((await fails(data[k].touch({ ttl: 5 }))).code, 'methods-only')
   await settle()
   assert.equal(s.kind('write').length, n, 'nothing sent')
 })

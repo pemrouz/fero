@@ -1,7 +1,7 @@
-= {"form":"sub","sub":"9","resource":"07070707070707070707070707070707","selector":"4","mode":"2","group":"0","cursor":[],"key":null,"log":{"rows":[],"path":[],"start":["earliest"],"end":["place",[{"slot":"655","at":{"epoch":"0","seq":"40"}}]]}}
+= {"form":"sub","sub":"9","resource":"07070707070707070707070707070707","selector":"4","mode":"2","group":"0","cursor":[],"key":null,"log":{"rows":[],"path":[],"start":["earliest"],"end":["entry",{"epoch":"0","index":"40","count":"0"}]}}
 30                                               # SHAPES 7.2 field 1 verb: 0x30, SUB (11.1)
 00                                               # SHAPES 7.2 field 2 flags: none
-1f 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 31 bytes of body
+1d 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 29 bytes of body
 09                                               # SHAPES 7.6 SUB field 1 sub number: 9
 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.6 SUB field 2 resource id: id16
 04                                               # SHAPES 7.6 SUB field 3 selector kind: 4 (11.8)
@@ -11,7 +11,6 @@
 00                                               # SHAPES 7.6 SUB field 7 log read: the lens, as SHAPES 5.1 field 2: row key, 0 steps, the root
 00                                               # SHAPES 7.6 SUB field 7 log read: the lens: field path, 0 steps
 01                                               # SHAPES 7.6 SUB field 7 log read: start, u8: 1, 'earliest'
-01                                               # SHAPES 7.6 SUB field 7 log read: end, u8: 1, a place, drawn as field 6
-01                                               # SHAPES 7.6 SUB field 7 log read: end place, as SHAPES 3.3 fields 4 to 6: count, 1
-8f 02                                            # SHAPES 7.6 SUB field 7 log read: end place, as SHAPES 3.3 fields 4 to 6: slot, u16, 655
-00 28                                            # SHAPES 7.6 SUB field 7 log read: end place, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 40
+04                                               # SHAPES 7.6 SUB field 7 log read: end, u8: 4, a place in the log
+00 28                                            # SHAPES 7.6 SUB field 7 log read: end place, as SHAPES 3.3 field 8: a position, epoch 0, index 40
+00                                               # SHAPES 7.6 SUB field 7 log read: end place, as SHAPES 3.3 field 8: records read: 0, all of them

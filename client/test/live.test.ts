@@ -17,7 +17,8 @@ import { ASK, CAP, HEAD, HELLO, beginFrame, readFrame, sealFrame } from '../src/
 import { Writer } from '../src/codec/num.ts'
 import { putHello } from '../src/codec/link.ts'
 import { readAsk } from '../src/codec/ask.ts'
-import { type CheckAnswer, NO_LEADER_HINT, putAnswer } from '../src/codec/answer.ts'
+import { type CheckAnswer, NO_LEADER_HINT } from '../src/codec/answer.ts'
+import { putAnswer } from './server-half.ts'
 import { slotOfStep } from '../src/codec/slot.ts'
 import { DONE, NO_LEADER, RETRY } from '../src/codec/code.ts'
 import { DIAL_MS, child, dial, hold, type Dialed, type Ends } from '../src/node.ts'
@@ -357,7 +358,7 @@ const notNowServer = async (code: number): Promise<{ address: string, copies: Ma
             layout: [{ first: 0, len: 2048, group: 0 }, { first: 2048, len: 2048, group: 1 }],
             groups: [0, 1].map((number) => ({ number, incarnation: 1, members: [{ peer: 1n, id: new Uint8Array(16).fill(1), address }], leader: NO_LEADER_HINT })),
           }
-          const base = { ask: a.ask, stage: 0, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check, home: null }
+          const base = { ask: a.ask, stage: 0, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, check, home: null }
           if (a.kind !== 'write' || a.item === null || a.item.kind !== 'write') {
             putAnswer(out, { ...base, code: DONE })
             continue
@@ -436,7 +437,7 @@ const doneServer = async (port: number): Promise<{ close: () => void }> => {
             groups: [0, 1].map((number) => ({ number, incarnation: 1, members: [{ peer: 1n, id: new Uint8Array(16).fill(1), address }], leader: 0 })),
           }
           const write = a.kind === 'write'
-          putAnswer(out, { ask: a.ask, stage: 0, code: DONE, version: write ? { epoch: 0, seq: 1 + a.ask } : null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check, home: null })
+          putAnswer(out, { ask: a.ask, stage: 0, code: DONE, version: write ? { epoch: 0, seq: 1 + a.ask } : null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, check, home: null })
         }
         sealFrame(out)
         s.write(out.copy())
@@ -589,7 +590,7 @@ const serverProc = async (port: number, killOnWrite: boolean, pushAfterSub = fal
     `import { Writer } from ${src('codec/num.ts')}`,
     `import { putHello } from ${src('codec/link.ts')}`,
     `import { readAsk } from ${src('codec/ask.ts')}`,
-    `import { putAnswer } from ${src('codec/answer.ts')}`,
+    `import { putAnswer } from ${src('../test/server-half.ts')}`,
     `const address = '127.0.0.1:${port}'`,
     'const server = net.createServer((s) => {',
     '  s.on(\'error\', () => {})',
@@ -604,17 +605,17 @@ const serverProc = async (port: number, killOnWrite: boolean, pushAfterSub = fal
     '          continue',
     '        }',
     '        if (m.verb === SUB) {',
-    '          const sub = readSub(m.body)',
+    '          const sub = readSub(m.flags, m.body)',
     '          const place = []',
     '          for (let slot = sub.group * 2048; slot < sub.group * 2048 + 2048; slot++) place.push({ slot, at: { epoch: 0, seq: 0 } })',
-    '          putSnap(out, { sub: sub.sub, first: true, last: true, place, rows: [] })',
+    '          putSnap(out, { sub: sub.sub, first: true, last: true, place, at: { epoch: 0, index: 0, count: 0 }, rows: [] })',
     `          if (${JSON.stringify(pushAfterSub)} && sub.group === (slotOfStep('k') < 2048 ? 0 : 1)) {`,
     '            setTimeout(() => {',
     '              const d = new Writer(64)',
     '              beginFrame(d)',
     '              const change = { type: \'update\', rows: [\'k\'], path: [], at: null, value: 7 }',
     '              const rec = { seq: 1, more: new Uint8Array(0), body: { kind: \'change\', numbers: { stream: 1n, number: 1, floor: 0 }, change }, tail: new Uint8Array(0) }',
-    '              putDelta(d, { sub: sub.sub, touched: [{ slot: slotOfStep(\'k\'), at: { epoch: 0, seq: 1 } }], runs: [{ timeStep: 0, records: [rec] }] })',
+    '              putDelta(d, { sub: sub.sub, touched: [{ slot: slotOfStep(\'k\'), at: { epoch: 0, seq: 1 } }], whole: true, runs: [{ timeStep: 0, index: 1, records: [rec] }] })',
     '              sealFrame(d)',
     '              s.write(d.copy())',
     '            }, 300)',
@@ -630,7 +631,7 @@ const serverProc = async (port: number, killOnWrite: boolean, pushAfterSub = fal
     '          groups: [0, 1].map((number) => ({ number, incarnation: 1, members: [{ peer: 1n, id: new Uint8Array(16).fill(1), address }], leader: 0 })),',
     '        }',
     '        const write = a.kind === \'write\'',
-    '        putAnswer(out, { ask: a.ask, stage: 0, code: 0, version: write ? { epoch: 0, seq: 1 + a.ask } : null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check, home: null })',
+    '        putAnswer(out, { ask: a.ask, stage: 0, code: 0, version: write ? { epoch: 0, seq: 1 + a.ask } : null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, check, home: null })',
     '      }',
     // A frame of the client's CREDITs alone gets no answer: a frame holds a message or more.
     '      if (out.n === HEAD) continue',

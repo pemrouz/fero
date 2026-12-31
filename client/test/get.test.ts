@@ -11,9 +11,10 @@ import { FeroError } from '../src/error.ts'
 import { offHits, switchAllOn, switchOff } from '../src/rule.ts'
 import { Writer } from '../src/codec/num.ts'
 import { ONE_READ, PARTITION, STATE } from '../src/codec/flow.ts'
-import { NO_LEADER_HINT } from '../src/codec/answer.ts'
+import { type Answer, NO_LEADER_HINT } from '../src/codec/answer.ts'
 import { versionText } from '../src/codec/version.ts'
-import { type ServerSub, Script, EPOCH_MS, layout, frameOf, groupOfSlot, settle, settled } from './script.ts'
+import { cursorText } from '../src/positions.ts'
+import { type ServerSub, Script, EPOCH_MS, layout, frameOf, groupOfSlot, keyIn, settle, settled } from './script.ts'
 import { K, J, M, X, slot, start, go, whole, subOf, seqIn, change, deltaOn } from './reading.ts'
 import { putSnap } from './server-half.ts'
 
@@ -129,6 +130,32 @@ test('get() on the root gives a frozen object: no row can be added, removed or p
   assert.throws(() => { all[J] = 1 }, TypeError)
   assert.throws(() => { delete all[K] }, TypeError)
   assert.ok(Object.isFrozen(all[K]))
+})
+
+test('get({ version: true }) on the root: every row, with its place in its groups\' logs beside them, the text a commit\'s c.cursor gives and changes({ from }) takes; from a root read that waits too (get.3; spec/LOG.md, "A whole resource\'s place")', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const texts: string[] = []
+  const w = f.data.connect((_v: unknown, c: { cursor: string }) => { texts.push(c.cursor) })
+  await w.ready
+  const id = s.idOf('orders')
+  const at = await f.data.get({ version: true })
+  assert.deepEqual(at, { value: { [K]: { n: 1 } }, version: cursorText(id, 1, [{ group: 0, epoch: 0, index: 1, count: 0 }, { group: 1, epoch: 0, index: 0, count: 0 }]) })
+  assert.ok(Object.isFrozen(at) && Object.isFrozen(at.value))
+  assert.deepEqual(texts, [at.version])
+  const r = f.data.changes({ from: at.version })
+  assert.equal(r.cursor, at.version)
+  r.disconnect()
+  // One that waits for this process's own write answers with the place that holds it.
+  s.auto.deltas = false
+  f.set([K], { n: 2 })
+  await settle()
+  const late = f.data.get({ version: true })
+  assert.equal(await settled(late), false)
+  s.deltaOf(whole(s, 0), [s.book().batches.at(-1)!])
+  await go(s)
+  assert.deepEqual(await late, { value: { [K]: { n: 2 } }, version: texts[1] })
+  assert.equal(texts[1], cursorText(id, 1, [{ group: 0, epoch: 0, index: 2, count: 0 }, { group: 1, epoch: 0, index: 0, count: 0 }]))
 })
 
 test('get() on the root once a stop ended the whole is refused not-held, a FeroError, at once or while it waits (connect.8)', async () => {
@@ -266,11 +293,6 @@ test('C2 the option reader: a plain object of version, fresh, when, signal and t
   const fresh = await rejection(f.data.get({ fresh: true }))
   assert.equal(fresh.code, 'bad-arg')
   assert.match(fresh.hint, /a row's lens, get\(\{ fresh: true \}\)/)
-  // The root's version is refused for good (SURFACE 7.3 item 44's lean), its hint naming a row's.
-  const root = await rejection(f.data.get({ version: true }))
-  assert.equal(root.code, 'bad-arg')
-  assert.match(root.hint, /a row's lens, get\(\{ version: true \}\)/)
-  assert.doesNotMatch(root.hint, /not built/)
   assert.equal(s.subs.length, subs, 'no SUB')
   assert.equal(s.drains.length, drains, 'nothing sent')
   // Each option's one form is taken.
@@ -626,6 +648,52 @@ test('positions come from a picture\'s place, a DELTA\'s slots touched, an END\'
     await f.data[K].get()
     assert.equal(floor(s, K), 4, 'a refusal\'s current version')
   }
+})
+
+test('P3 each place a call\'s answer names is a position seen: the next read of a row there carries it, and one over a link behind it takes a trip; an answer that names none, or was too late, moves nothing it does not say (positions.2; spec/METHODS.md pick 20)', async () => {
+  const floor = (s: Script, key: string): number | undefined => seqIn(subOf(s, ONE_READ, key).sub.cursor, slot(key))
+  const place = (key: string, seq: number): { slot: number, at: { epoch: number, seq: number } } => ({ slot: slot(key), at: { epoch: 0, seq } })
+  const other = keyIn(1)
+  const { s, f } = await start()
+  s.put({ [K]: 1 })
+  const link = f.data[K].connect()
+  await link.ready
+  s.auto.calls = false
+  /** A call on K, answered so. */
+  const call = async (more: Partial<Answer>): Promise<void> => {
+    const c = f.data[K].go()
+    await settle()
+    s.reply(s.kind('call').at(-1)!, more)
+    s.flush()
+    await c
+  }
+  // The call's writes are in the log, and the link has not been sent them.
+  s.auto.deltas = false
+  s.put({ [K]: 2 })
+  await call({ places: [] })
+  assert.equal(await f.data[K].get(), 1, 'nothing named: what the link holds')
+  await call({})
+  assert.equal(await f.data[K].get(), 1, 'nothing written')
+  await call({ places: [place(K, 2), place(other, 9)].sort((a, b) => a.slot - b.slot) })
+  assert.equal(await f.data[K].get(), 2, 'past what the link holds')
+  assert.equal(floor(s, K), 2)
+  await f.data[other].get()
+  assert.equal(floor(s, other), 9, 'a row of the other group too')
+  await call({ places: [place(K, 1)] })
+  await f.data[K].get()
+  assert.equal(floor(s, K), 2, 'an older place lowers nothing')
+  // Answered after its deadline, its places are seen all the same.
+  const late = f.data[K].go(null, { timeout: 100 })
+  await settle()
+  const sent = s.kind('call').at(-1)!
+  s.tick(100)
+  await assert.rejects(Promise.resolve(late), (e: unknown) => e instanceof FeroError && e.code === 'timeout')
+  s.reply(sent, { places: [place(other, 12)] })
+  s.flush()
+  await settle()
+  await f.data[other].get()
+  assert.equal(floor(s, other), 12, 'a late answer\'s')
+  assert.deepEqual(s.faults, [])
 })
 
 test('a fenced\'s current is no position seen: the fence is a lock\'s token, the version of another row\'s write, which may sit in another slot or group (positions.2; spec/SURFACE.md 5.16)', async () => {

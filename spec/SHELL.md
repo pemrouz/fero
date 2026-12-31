@@ -692,6 +692,7 @@ A process has one server and one client at most, and an app names neither. `serv
 - **The last close.** Once no resource is open, a deriver's hold counted, the server or the client ends and lets the process go: its timers, links, lines and listeners. `close()` resolves after that; what is in flight ends `closed`. An open made in the same step joins, and nothing ends.
 - **Both in one process** end apart. A client's open there uses a socket.
 - **Ctrl-C**, or `SIGTERM`, stops a server cleanly and ends its process with 0 (`open.7`), unless the app listens for that signal itself: then the app ends the process, and the server stops as it exits.
+- **A client's process** ends its client at `exit`, and its session with it (client DESIGN 2.7). A signal not heard goes there too.
 
 #### The live client
 
@@ -1172,9 +1173,9 @@ The readings on shared threads, beside the build before them and one kernel thre
 
 #### The rows on the addon
 
-`sh perf/addon/run.sh <row>`: three real servers through the package's entry, on an addon built with the cargo feature `pins`, which `tools/pack.mjs` refuses to pack. Each run fills a million rows in a first life and times in a second life on the same dirs, so server 1's report never holds the fill. The load is 60 s at 50,000 writes a second from 8 sessions, 256 in flight each.
+`sh perf/addon/run.sh <row>`: three real servers through the package's entry, on an addon built with the cargo feature `pins`. Each run fills a million rows in one life and times in the next, on the same dirs, so server 1's report never holds the fill. The load is 60 s at 50,000 writes a second from 8 sessions, 256 in flight each.
 
-**The window** is a step of the main thread that turns, start to end, seen through `watchSteps`. **With the wake counted** adds the event loop's busy time since the step before, less any collection pause. The reading is the p99 of three runs' windows pooled, in 0.5 µs buckets. It is no pass if the sessions answered under 95 % of their rate, a stop was not clean, a server blocked, tape bytes were lost, or no step turned. The calls run a method that sets its own row; the running sum is `data`'s own `sum`, connected before the timed part.
+**The window** is a step of the main thread that turns, start to end, seen through `watchSteps`. **With the wake counted** adds the event loop's busy time since the step before, less any collection pause. The reading is the p99 of three runs' windows pooled, in 0.5 µs buckets. It is no pass if the sessions answered under 95 % of their rate, a stop was not clean, a server blocked, tape bytes were lost, or no step turned. The running sum is `data`'s own `sum`, connected before timing. The calls case is not run: a resource with methods takes no plain write (V5-109), so its form is the owner's.
 
 #### PERF-09's look
 

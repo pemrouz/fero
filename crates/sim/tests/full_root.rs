@@ -23,14 +23,14 @@ const PLANTS: [(Option<&str>, Dials, u64, &str, &str); 10] = [
     (Some("dir-lease.8"), NONE, 1, "monitor: raft:", "applied a different entry"),
     (Some("dir-lease.8"), NONE, 8, "monitor: root:", "beaten at hold"),
     // Clause (5): a beaten holder at rest that looks at nothing.
-    (Some("dir-lease.8/rest"), NONE, 23, "monitor: finish:", "table totals is Held"),
+    (Some("dir-lease.8/rest"), NONE, 77, "monitor: finish:", "table totals is Held"),
     // No second list, so two hold one table.
     (Some("dir-lease.13"), NONE, 198, "monitor: finish:", "holds other rows"),
     // Clause (5): a crash of the computer loses the `start`, and the root's
     // note of the table refuses it.
     (Some("dir-lease.16"), NONE, 6, "monitor: finish:", "table orders is Broken"),
     // Lines before the place `start` names are lost to the next holder.
-    (Some("dir-lease.16/place"), NONE, 10, "monitor: one-leader:", "two leaders in term"),
+    (Some("dir-lease.16/place"), NONE, 11, "monitor: one-leader:", "two leaders in term"),
     // Clause (4): a line past its range counts.
     (Some("dir-lease.17"), NONE, 1, "monitor: root:", "a row counted"),
     (None, Dials { mark_first: true, ..NONE }, 3, "monitor: root:", "beaten at hold"),

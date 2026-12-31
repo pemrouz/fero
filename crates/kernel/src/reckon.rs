@@ -64,11 +64,14 @@ pub(crate) const TTL_MORE: u64 = 19;
 /// [`lock_more`], and with a tie its more-flags byte (spec/SURFACE.md
 /// 5.17): a batch's item's and a hand-in's change's most. A
 /// single write's ttl and lock are reckoned off the plain write's path
-/// (`Group::one`). No touch comes here: `wire` lets none into a batch or a
-/// hand-in (spec/SURFACE.md 5.13 pick 8), since its record holds its row's
-/// value, so a touch and its lock are reckoned alone as its row is read
-/// (`Group::touch_value`).
+/// (`Group::one`). A hand-in's room write counts its sets, and its touch
+/// no more than its bytes: the removes, and the row's value the touch's
+/// record holds, are reckoned as the rows are read (`Group::room_write`,
+/// `Group::touch_value`).
 pub(crate) fn hand_most(w: &Write<'_>) -> u64 {
+    if w.room {
+        return room_most(w);
+    }
     write_most(w) + if w.ttl != 0 { TTL_MORE } else { 0 } + lock_more(w) + u64::from(w.tie)
 }
 

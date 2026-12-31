@@ -87,6 +87,31 @@ test('off the line, a root call refused no-leader with a retry after of 0 waits 
   assert.deepEqual(sent(s, n).map((x) => [x[0], x[1]]), [[0, 1]])
 })
 
+test('a root call goes where the server that lost the table says: to the holder, or with none known to the next member; that one not there, to any again (spec/DISK.md 2.6)', async () => {
+  const { s, f } = await manual()
+  const at = async (got: Got, reply: Reply): Promise<string> => {
+    await answer(s, got, reply)
+    s.tick(NOT_NOW_MS)
+    await settle()
+    return s.kind('call').at(-1)!.address
+  }
+  const h = (f.data as Any).ping(1) as Handle<unknown>
+  await settle()
+  assert.equal(s.last().address, 'a')
+  assert.equal(await at(s.last(), { code: 141, where: 'b', retryAfter: 5 }), 'b')
+  assert.equal(await at(s.last(), { code: 140 }), 'c', 'the member after b')
+  s.refuse.add('b')
+  s.drop(s.linkTo('b'))
+  assert.equal(await at(s.last(), { code: 141, where: 'b' }), 'c', 'b does not answer its dial')
+  s.tick(AGAIN_MS)
+  await settle()
+  const c = s.last()
+  assert.equal(c.address, 'a')
+  assert.deepEqual([c.ask.numbers.number, c.ask.rows], [0, []])
+  await answer(s, c, { result: { value: 'pong' } })
+  assert.equal(await h, 'pong')
+})
+
 // ---- How it ends ----
 
 test('a call resolves with its result; done and skipped reads as ok', async () => {
@@ -132,6 +157,23 @@ test('a call\'s later copy answered bad-shape: refused, and no hole (V5-50)', as
   f.set([k], 2)
   await settle()
   assert.deepEqual([s.last().ask.numbers.number, s.last().ask.numbers.before], [2, 1])
+})
+
+test('a write\'s later copy answered methods-only leaves a hole, as a first copy does: no server logs that refusal, so the next call names no number below it', async () => {
+  const { s, f } = await manual()
+  const k = keyIn(0)
+  const w = f.set([k], 1)
+  await settle()
+  await answer(s, s.last(), { code: 140 })
+  await settle()
+  s.tick(AGAIN_MS)
+  await settle()
+  assert.equal(s.last().ask.copy, 1, 'no-leader: the write went again')
+  await answer(s, s.last(), { code: 20, reason: 'ping' })
+  assert.deepEqual(await codeOf(w), ['methods-only', 'refused'])
+  void (f.data as Any)[k].ping(1).then(() => {}, () => {})
+  await settle()
+  assert.deepEqual([s.last().ask.numbers.number, s.last().ask.numbers.before], [2, 0])
 })
 
 test('a lost link: a call whose copy left is unknown, and its number a hole (stream-numbers.14)', async () => {

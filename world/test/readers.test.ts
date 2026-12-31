@@ -6,25 +6,28 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { slotOfText } from '../../client/src/codec/slot.ts'
+import { type GroupAt, type SlotAt } from '../../client/src/codec/cursor.ts'
+import { cursorText } from '../../client/src/positions.ts'
 import { Fold, type Rec } from '../log.ts'
 import { type Cutting, type Read, logExact } from '../readers.ts'
 
 const SLOT = slotOfText('a')
 const record = (k: number): Rec => ({
-  group: 0, at: k, batch: k, time: 1010 + k * 10, slot: SLOT, seq: k + 1, kind: 'change', stream: null, number: null, row: 'a',
+  group: 0, at: k, batch: k, index: k + 1, nth: 0, time: 1010 + k * 10, slot: SLOT, seq: k + 1, kind: 'change', stream: null, number: null, row: 'a',
   value: k === 0 ? { n: 1 } : k + 1, path: k === 0 ? [] : ['n'], refusal: null, record: {} as Rec['record'],
 })
 const records = Array.from({ length: 9 }, (_, k) => record(k))
-const foldOf = (rs: readonly Rec[]): Fold => new Fold([{ resource: 'orders', group: 0, records: rs, times: rs.map((r) => r.time) }])
+const foldOf = (rs: readonly Rec[]): Fold => new Fold([{ resource: 'orders', group: 0, records: rs, times: rs.map((r) => r.time), indexes: rs.map((r) => r.index) }])
 const fold = foldOf(records)
 const CUT: Cutting = { group: 0, index: 5, at: new Map([[SLOT, 5]]), tick: 100, kept: 5 }
 
 /** A reader on row `a` that ended `expired` at tick 200, having read to sequence `read`, with no entry given. */
-const expired = (o: { start: Read['start'], deep?: boolean, read?: number, again?: number, ended?: number, opened?: number }): Read => {
+const expired = (o: { start: Read['start'], deep?: boolean, read?: number, again?: number, ended?: number, opened?: number, root?: boolean, count?: number }): Read => {
   const first = { at: { seq: o.again ?? 9 } }
-  const part = { group: 0, now: [{ slot: SLOT, at: { seq: 9 } }], placed: o.read !== undefined, at: { get: () => o.read === undefined ? null : { seq: o.read } }, first }
+  const now: SlotAt | GroupAt = o.root === true ? { group: 0, epoch: 0, index: 9, count: 0 } : { slot: SLOT, at: { epoch: 0, seq: 9 } }
+  const part = { group: 0, now, at: o.read === undefined ? null : o.root === true ? { group: 0, epoch: 0, index: o.read, count: o.count ?? 0 } : { slot: SLOT, at: { epoch: 0, seq: o.read } }, first }
   return {
-    client: 0, row: 'a', deep: o.deep ?? false, start: o.start, end: { kind: 'none' }, opened: o.opened ?? 10, now: new Map([[0, new Map([[SLOT, 9]])]]), got: [], cursor: null,
+    client: 0, row: o.root === true ? null : 'a', deep: o.deep ?? false, start: o.start, end: { kind: 'none' }, opened: o.opened ?? 10, now: new Map([[0, 'slot' in now ? now : [now]]]), got: [], cursor: null,
     state: 'expired', pausedTo: 0, window: 0, reader: { parts: [part] } as unknown as Read['reader'], loop: null, waiting: false,
     ended: o.ended ?? 200, firsts: new Map([[0, first]]), resent: o.again !== undefined, placed: o.read ?? null,
   }
@@ -49,6 +52,23 @@ test('a reader the cut passed is taken as expired, and one at or past the cut\'s
   const cut = { ...CUT, at: new Map([[SLOT, 4]]) }
   green('an outcome past its place went with the cut', expired({ start: { kind: 'latest' }, read: 4 }), cut, outcome)
   red('its place at the outcome\'s', expired({ start: { kind: 'latest' }, read: 5 }), cut, outcome)
+})
+
+test('a whole resource\'s place is taken as expired where the entry after it, or one read in part, went with the cut; on a row, where the cut names its slot (V5-110)', () => {
+  const from = (index: number, count = 0): Read['start'] => ({ kind: 'cursor', text: cursorText(new Uint8Array(16).fill(1), 1, [{ group: 0, epoch: 0, index, count }]) })
+  // The batch at entry 5 with no record: the root's next entry all the same.
+  const bare = foldOf(records.filter((r) => r.seq !== 5))
+  for (const root of [true, false]) {
+    const on = root ? 'the root' : 'a row'
+    green(`${on}, from the entry before the last the cut took`, expired({ start: from(4), root }))
+    red(`${on}, from the cut's entry`, expired({ start: from(5), root }))
+    green(`${on}, from the cut's entry read in part`, expired({ start: from(5, 1), root }))
+    green(`${on}, an entry of no record of its own after its place`, expired({ start: from(4), root }), { ...CUT, at: new Map([[SLOT, 4]]) }, bare)
+  }
+  red('a cut that names no slot of the row', expired({ start: from(4) }), { ...CUT, at: new Map([[SLOT + 1, 5]]) }, bare)
+  green('the place the root had read, below the cut\'s entry', expired({ start: { kind: 'latest' }, read: 4, root: true }), CUT, bare)
+  green('the place it had read, inside the cut\'s entry', expired({ start: { kind: 'latest' }, read: 5, count: 1, root: true }))
+  red('the place the root had read, at the cut\'s entry', expired({ start: { kind: 'latest' }, read: 5, root: true }))
 })
 
 test('below a row, one sent again is taken as expired where the cut took the whole value it walks for, else it is red', () => {

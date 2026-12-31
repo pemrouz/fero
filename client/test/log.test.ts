@@ -5,6 +5,7 @@
 // line's gate; and the bound: the client holds at most a reader's window and one message.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { type EntryAt, type SlotAt } from '../src/codec/cursor.ts'
 import { LOG, LOG_READ } from '../src/codec/flow.ts'
 import { BAD_CURSOR, END_CODE, EXPIRED, RETRY } from '../src/codec/code.ts'
 import { Writer } from '../src/codec/num.ts'
@@ -58,23 +59,29 @@ const ofGroup = (s: Script, g: number): ServerSub => {
   return x
 }
 
+/** An entry of a group's log. */
+const place = (index: number, count = 0): EntryAt => ({ epoch: 0, index, count })
+
 /** One slot's place. */
 const at = (sl: number, seq: number, epoch = 0): { slot: number, at: { epoch: number, seq: number } } => ({ slot: sl, at: { epoch, seq } })
 
 /** A log reader's SNAP of no row at `place`, one part; below a row it holds `row`. */
 const snapOn = (s: Script, ss: ServerSub, place: ReturnType<typeof at>[], row?: { key: string, seq: number, value: unknown }): void => {
-  s.snap(ss.link, { sub: ss.sub.sub, first: true, last: true, place, rows: row === undefined ? [] : [{ key: [row.key], version: { epoch: 0, seq: row.seq }, value: row.value }] })
+  s.snap(ss.link, { sub: ss.sub.sub, first: true, last: true, place, at: null, rows: row === undefined ? [] : [{ key: [row.key], version: { epoch: 0, seq: row.seq }, value: row.value }] })
 }
 
-/** A DELTA of one run on `ss`: each record's slot listed at its last sequence there. */
-const feed = (s: Script, ss: ServerSub, records: LogRecord[], step = 1): number => {
+/** The root's SNAP: its group's entry `index`, and no slot. */
+const rootSnap = (s: Script, ss: ServerSub, index: number): void => { s.snap(ss.link, { sub: ss.sub.sub, first: true, last: true, place: [], at: place(index), rows: [] }) }
+
+/** A DELTA of one run on `ss`, on the root of entry `index`: each record's slot listed at its last sequence there. */
+const feed = (s: Script, ss: ServerSub, records: LogRecord[], step = 1, index?: number): number => {
   const top = new Map<number, number>()
   for (const r of records) {
     const b = r.body
-    const sl = b.kind === 'change' ? slot(b.change.rows[0] as string) : b.kind === 'mark' ? b.slot : -1
+    const sl = b.kind === 'change' ? slot(b.change.rows[0] as string) : b.kind === 'outcome' ? slot(b.rows[0] as string) : b.kind === 'mark' ? b.slot : -1
     top.set(sl, Math.max(top.get(sl) ?? 0, r.seq))
   }
-  const d = { sub: ss.sub.sub, touched: [...top].map(([sl, seq]) => at(sl, seq)), runs: [{ timeStep: step, records }] }
+  const d = { sub: ss.sub.sub, touched: [...top].sort((a, b) => a[0] - b[0]).map(([sl, seq]) => at(sl, seq)), whole: index !== undefined, runs: [{ timeStep: step, index, records }] }
   s.delta(ss.link, d)
   const w = new Writer(64)
   putDelta(w, d)
@@ -92,8 +99,12 @@ const expiry = (key: string, seq: number): LogRecord => ({ ...change(key, seq, u
 /** A change record of a remove of `key`'s row. */
 const removal = (key: string, seq: number): LogRecord => ({ ...change(key, seq, undefined), body: { kind: 'change', numbers: { stream: 1n, number: seq, floor: 0 }, change: { type: 'remove', rows: [key], path: [], at: null, value: undefined } } })
 
-/** The resource's cursor text of `slots`. */
-const cursorOf = (s: Script, slots: ReturnType<typeof at>[]): string => cursorText(s.idOf('orders'), 1, slots)
+/** A row's cursor text, at `place`. */
+const cursorOf = (s: Script, place: SlotAt): string => cursorText(s.idOf('orders'), 1, place)
+
+/** The whole resource's cursor text: each group's entry. */
+const rootOf = (s: Script, ...groups: [group: number, index: number, count?: number][]): string =>
+  cursorText(s.idOf('orders'), 1, groups.map(([group, index, count]) => ({ group, ...place(index, count) })))
 
 /** What a reader's `next()` gave within one settle: an entry, 'done', an error, or 'waits'. */
 const probe = (it: AsyncIterator<unknown>): { got: unknown } => {
@@ -148,7 +159,7 @@ test('C1: changes() on a row sends one SUB at the call: selector 4 in mode 2, it
 
 test('C1: each start and end as app code gives it, in the SUB\'s body and field 6 (positions.6, position-args.2; LOG.md pick 10)', async () => {
   const { s, data } = await start()
-  const cur = cursorOf(s, [at(slot(K), 4)])
+  const cur = cursorOf(s, at(slot(K), 4))
   const cases: [unknown, unknown, unknown, unknown[]][] = [
     [{ from: 'earliest' }, { kind: 'earliest' }, { kind: 'never' }, []],
     [{ from: -5, to: 'latest' }, { kind: 'back', count: 5 }, { kind: 'place', place: [] }, []],
@@ -174,14 +185,14 @@ test('C1: each start and end as app code gives it, in the SUB\'s body and field 
   assert.deepEqual(lastLog(s).sub.cursor, [at(slot(K), 4)])
 })
 
-test('C1: the root reads one SUB a group, each its group\'s; its cursor\'s slots go to their own group\'s SUB (LOG.md pick 1)', async () => {
+test('C1: the root reads one SUB a group, each its group\'s; its cursor\'s groups go to their own SUB (LOG.md pick 1)', async () => {
   const { s, data } = await start()
-  data.changes({ from: cursorOf(s, [at(slot(K), 3), at(slot(X), 8)]) })
+  data.changes({ from: rootOf(s, [0, 3, 2], [1, 8]), to: rootOf(s, [0, 9, 1]) })
   await settle()
   assert.equal(logs(s).length, 2)
   const [a, b] = [ofGroup(s, 0), ofGroup(s, 1)]
-  assert.deepEqual([a.sub.group, a.sub.cursor, a.sub.log?.rows], [0, [at(slot(K), 3)], []])
-  assert.deepEqual([b.sub.group, b.sub.cursor], [1, [at(slot(X), 8)]])
+  assert.deepEqual([a.sub.group, a.sub.cursor, a.sub.at, a.sub.log], [0, [], place(3, 2), { rows: [], path: [], start: { kind: 'place' }, end: { kind: 'entry', at: place(9, 1) } }])
+  assert.deepEqual([b.sub.group, b.sub.cursor, b.sub.at, b.sub.log?.end], [1, [], place(8), { kind: 'place', place: [] }], 'an end that names no place of the group is now')
   assert.deepEqual([subCredits(s, a), subCredits(s, b)], [[2 ** 20], [2 ** 20]])
 })
 
@@ -210,11 +221,11 @@ test('C1: a position that names nothing, or names more than the lens, is refused
   throwsCode(() => data.changes({ from: -5 }), 'bad-position', /one partition/)
   throwsCode(() => data[K].changes({ to: -5 }), 'bad-position', /End at/)
   throwsCode(() => data[K].changes({ to: 'earliest' }), 'bad-position', /End at/)
-  throwsCode(() => data[K].changes({ from: cursorText(new Uint8Array(16).fill(3), 1, [at(slot(K), 1)]) }), 'bad-cursor', /this resource/)
-  throwsCode(() => data[K].changes({ from: cursorOf(s, [at(slot(J), 1)]) }), 'bad-cursor', /this lens/)
+  throwsCode(() => data[K].changes({ from: cursorText(new Uint8Array(16).fill(3), 1, at(slot(K), 1)) }), 'bad-cursor', /this resource/)
+  throwsCode(() => data[K].changes({ from: cursorOf(s, at(slot(J), 1)) }), 'bad-cursor', /this lens/)
   // The open learned incarnation 1 (script.ts): a cursor of 2 is from before a restore (C9).
-  throwsCode(() => data[K].changes({ from: cursorText(s.idOf('orders'), 2, [at(slot(K), 1)]) }), 'bad-cursor', /at the restore/)
-  throwsCode(() => data[K].changes({ to: cursorText(s.idOf('orders'), 0, [at(slot(K), 1)]) }), 'bad-cursor', /at the restore/)
+  throwsCode(() => data[K].changes({ from: cursorText(s.idOf('orders'), 2, at(slot(K), 1)) }), 'bad-cursor', /at the restore/)
+  throwsCode(() => data[K].changes({ to: cursorText(s.idOf('orders'), 0, at(slot(K), 1)) }), 'bad-cursor', /at the restore/)
   throwsCode(() => data[K].changes({ from: 'x'.repeat(30) }), 'bad-cursor')
   throwsCode(() => data[K].changes({ after: 1 }), 'bad-arg', /from, to, credit, signal and until/)
   throwsCode(() => data[K].changes(5), 'bad-arg')
@@ -262,14 +273,14 @@ test('C2: a reader that starts and ends at fixed places holds no write: a cursor
   data.changes({ from: 'earliest' })
   data[K].changes({ from: versionText(0, 9), to: versionText(0, 12) })
   data[K].changes({ from: new Date(EPOCH_MS + 7), to: new Date(EPOCH_MS + 50) })
-  data[K].changes({ from: cursorOf(s, [at(slot(K), 3)]) })
+  data[K].changes({ from: cursorOf(s, at(slot(K), 3)) })
   void f.set([K], 1)
   void f.set([X], 2)
   await settle()
   assert.equal(writes(), n + 2, 'no reader holds them')
 })
 
-test('C2: a part that starts or ends at now holds the writes to its own group until its first SNAP: \'latest\' on the root, a count back, an end at now, a cursor naming none of a group\'s slots (changes.1, V5-104)', async () => {
+test('C2: a part that starts or ends at now holds the writes to its own group until its first SNAP: \'latest\' on the root, a count back, an end at now, a cursor that does not name the group (changes.1, V5-104)', async () => {
   const { s, f, data } = await start()
   const all = (): unknown[] => s.kind('write').map((g) => g.ask.item?.kind === 'write' ? g.ask.item.write.change.value : null)
   const n = all().length
@@ -279,10 +290,10 @@ test('C2: a part that starts or ends at now holds the writes to its own group un
   void f.set([X], 'x')
   await settle()
   assert.deepEqual(sent(), [], 'each waits for its group\'s part')
-  snapOn(s, ofGroup(s, 0), [at(slot(K), 0)])
+  rootSnap(s, ofGroup(s, 0), 0)
   await go(s)
   assert.deepEqual(sent(), ['k'], 'group 0\'s part is open: group 1\'s write still waits')
-  snapOn(s, ofGroup(s, 1), [at(slot(X), 0)])
+  rootSnap(s, ofGroup(s, 1), 0)
   await go(s)
   assert.deepEqual(sent(), ['k', 'x'])
   // A count back: the write waits for the first SNAP, not for the found start's.
@@ -301,13 +312,13 @@ test('C2: a part that starts or ends at now holds the writes to its own group un
   snapOn(s, lastLog(s), [at(slot(K), 10)])
   await go(s)
   assert.deepEqual(sent(), ['k', 'x', 'back', 'end'])
-  // A root cursor that names group 0's slot alone: group 1's part starts at now.
-  data.changes({ from: cursorOf(s, [at(slot(K), 10)]) })
+  // A root cursor that names group 0 alone: group 1's part starts at now.
+  data.changes({ from: rootOf(s, [0, 10]) })
   void f.set([K], 'k2')
   void f.set([X], 'x2')
   await settle()
   assert.deepEqual(sent(), ['k', 'x', 'back', 'end', 'k2'])
-  snapOn(s, ofGroup(s, 1), [at(slot(X), 1)])
+  rootSnap(s, ofGroup(s, 1), 1)
   await go(s)
   assert.deepEqual(sent(), ['k', 'x', 'back', 'end', 'k2', 'x2'])
 })
@@ -368,7 +379,7 @@ test('C3: a row\'s entries: the frozen record, value the whole row a whole-row r
   ])
   const [e] = entries
   assert.ok(Object.isFrozen(e) && Object.isFrozen(e.rec) && Object.isFrozen(e.rec.value) && e.value === e.rec.value, 'frozen, and the value is the record\'s, never a copy')
-  assert.equal(r.cursor, cursorOf(s, [at(slot(K), 8)]), 'the cursor after the last entry given')
+  assert.equal(r.cursor, cursorOf(s, at(slot(K), 8)), 'the cursor after the last entry given')
 })
 
 test('C3: a record at or below the reader\'s place is dropped; the cursor moves past a message whose records gave no entry once the loop has taken the entries before it', async () => {
@@ -381,7 +392,7 @@ test('C3: a record at or below the reader\'s place is dropped; the cursor moves 
   await go(s)
   const { entries } = await drain(it)
   assert.deepEqual(entries.map((e) => e.rec.value), ['new'])
-  assert.equal(r.cursor, cursorOf(s, [at(slot(K), 5)]))
+  assert.equal(r.cursor, cursorOf(s, at(slot(K), 5)))
 })
 
 test('C3: the root\'s entries, of every partition, in log order; each partition its row\'s key', async () => {
@@ -389,11 +400,11 @@ test('C3: the root\'s entries, of every partition, in log order; each partition 
   const { it } = reader(data)
   await settle()
   const [a, b] = [ofGroup(s, 0), ofGroup(s, 1)]
-  snapOn(s, a, [at(slot(K), 0), at(slot(J), 0)])
-  snapOn(s, b, [at(slot(X), 0)])
-  feed(s, a, [change(K, 1, 'k'), change(J, 1, 'j')])
+  rootSnap(s, a, 0)
+  rootSnap(s, b, 0)
+  feed(s, a, [change(K, 1, 'k'), change(J, 1, 'j')], 1, 1)
   await go(s)
-  feed(s, b, [change(X, 1, 'x')])
+  feed(s, b, [change(X, 1, 'x')], 1, 1)
   await go(s)
   const { entries } = await drain(it)
   assert.deepEqual(entries.map((e) => [e.partition, e.rec.value]), [[K, 'k'], [J, 'j'], [X, 'x']])
@@ -497,13 +508,13 @@ test('C3: below a row a found start at now takes the lens\'s value from the firs
     const { entries } = await drain(it)
     assert.deepEqual(entries.map((e) => [e.version, e.value]), [[versionText(0, 12), undefined], [versionText(0, 13), 5]], String(from))
   }
-  // On the root, a found start's second SNAP names no row's slot: it is placed there, and reads on.
+  // On the root, a found start's second SNAP names its entry: it is placed there, and reads on.
   const { s, data } = await start()
   const { it } = reader(data, { from: new Date(EPOCH_MS + 7) })
   await settle()
   const [a, b] = [ofGroup(s, 0), ofGroup(s, 1)]
-  for (const [ss, sl] of [[a, slot(K)], [b, slot(X)]] as const) for (let i = 0; i < 2; i++) snapOn(s, ss, [at(sl, 10)])
-  feed(s, a, [change(K, 11, { a: 1 })])
+  for (const ss of [a, b]) for (let i = 0; i < 2; i++) rootSnap(s, ss, 10)
+  feed(s, a, [change(K, 11, { a: 1 })], 1, 11)
   await go(s)
   assert.deepEqual(s.faults, [])
   assert.deepEqual((await drain(it)).entries.map((e) => e.version), [versionText(0, 11)])
@@ -567,7 +578,7 @@ test('C3: an END end ends the loop once its entries are taken, and closed resolv
   await go(s)
   const e = (await drain(two.it)).last.got as FeroError & { earliest: string }
   assert.ok(e instanceof FeroError && e.code === 'expired')
-  assert.equal(e.earliest, cursorOf(s, [at(slot(K), 40)]), 'the earliest place, as a cursor to read from')
+  assert.equal(e.earliest, cursorOf(s, at(slot(K), 40)), 'the earliest place, as a cursor to read from')
   await assert.rejects(two.r.closed, (x: unknown) => x === e)
   // bad-cursor: after a version, the client knows it sent one.
   const three = reader(data[K], { from: versionText(0, 99) })
@@ -576,7 +587,7 @@ test('C3: an END end ends the loop once its entries are taken, and closed resolv
   await go(s)
   const b = (await drain(three.it)).last.got
   assert.ok(b instanceof FeroError && b.code === 'bad-position' && /partition/.test(b.hint), String(b))
-  const four = reader(data[K], { from: cursorOf(s, [at(slot(K), 99)]) })
+  const four = reader(data[K], { from: cursorOf(s, at(slot(K), 99)) })
   await settle()
   endOn(s, lastLog(s), BAD_CURSOR)
   await go(s)
@@ -717,7 +728,7 @@ test('C4: a reader from \'earliest\' has no cursor before its second SNAP names 
   throwsCode(() => r.cursor, 'not-ready')
   snapOn(s, a, [at(slot(K), 4)])
   await go(s)
-  assert.equal(r.cursor, cursorOf(s, [at(slot(K), 4)]))
+  assert.equal(r.cursor, cursorOf(s, at(slot(K), 4)))
 })
 
 test('C4: a reader from \'earliest\' takes its second SNAP\'s place, where a cut left it, as its cursor; a retry before its first entry sends that place, not the log\'s start (LOG.md picks 2, 6)', async () => {
@@ -728,7 +739,7 @@ test('C4: a reader from \'earliest\' takes its second SNAP\'s place, where a cut
   snapOn(s, a, [at(slot(K), 20)])
   snapOn(s, a, [at(slot(K), 4)])
   await go(s)
-  assert.equal(r.cursor, cursorOf(s, [at(slot(K), 4)]), 'the cut\'s place')
+  assert.equal(r.cursor, cursorOf(s, at(slot(K), 4)), 'the cut\'s place')
   const b = await again(s, a)
   assert.deepEqual([b.sub.log?.start, b.sub.cursor], [{ kind: 'place' }, [at(slot(K), 4)]], 'sent again from it')
 })
@@ -751,22 +762,140 @@ test('C4: after an entry a retry sends the reader\'s place, the start never agai
   assert.deepEqual(entries.map((e) => e.rec.value), ['one', 'two', 'three'])
 })
 
-test('C4: on the root from a cursor that names no slot of a group, that group starts at now: its place is its first SNAP\'s, the cursor names it once known, and read again from that cursor the group goes on from there (log-reader.5)', async () => {
+test('C4: on the root from a cursor that does not name a group, that group starts at now: its place is its first SNAP\'s, the cursor names it once known, and read again from that cursor the group goes on from there (log-reader.5)', async () => {
   const { s, data } = await start()
-  const { r } = reader(data, { from: cursorOf(s, [at(slot(K), 3)]) })
+  const { r } = reader(data, { from: rootOf(s, [0, 3]) })
   await settle()
   const [a, b] = [ofGroup(s, 0), ofGroup(s, 1)]
-  assert.deepEqual([a.sub.cursor, b.sub.cursor], [[at(slot(K), 3)], []])
-  snapOn(s, a, [at(slot(K), 5), at(slot(J), 2)])
+  assert.deepEqual([a.sub.at, b.sub.at], [place(3), undefined])
+  rootSnap(s, a, 5)
   await go(s)
   throwsCode(() => r.cursor, 'not-ready')
-  snapOn(s, b, [at(slot(X), 8)])
+  rootSnap(s, b, 8)
   await go(s)
-  assert.equal(r.cursor, cursorOf(s, [at(slot(K), 3), at(slot(X), 8)]))
+  assert.equal(r.cursor, rootOf(s, [0, 3], [1, 8]))
   r.disconnect()
   reader(data, { from: r.cursor })
   await settle()
-  assert.deepEqual([ofGroup(s, 0).sub.cursor, ofGroup(s, 1).sub.cursor], [[at(slot(K), 3)], [at(slot(X), 8)]])
+  assert.deepEqual([ofGroup(s, 0).sub.at, ofGroup(s, 1).sub.at], [place(3), place(8)])
+})
+
+// ---- PL3: a whole resource's place (LOG.md, "A whole resource's place") ----
+
+test('PL3: on the root a loop stopped after each entry of a batch and taken up again gives each entry once: the cursor says how many of the entry\'s records were read, none once its last change is given (V5-110)', async () => {
+  const outcome = (key: string, seq: number): LogRecord => ({ ...change(key, seq, null), body: { kind: 'outcome', numbers: { stream: 1n, number: seq, floor: 0 }, rows: [key], outcome: { kind: 'nothing' } } })
+  const batch = [outcome(K, 5), change(K, 6, 'a'), change(J, 3, 'b'), outcome(J, 4), removal(K, 7), outcome(M, 9)]
+  const [gave, counts] = [['a', 'b', undefined, 'c'], [0, 2, 3, 0, 0]]
+  for (let stop = 0; stop <= 4; stop++) {
+    const { s, data } = await start()
+    // Both entries in one message: the first one's end is told by its run alone.
+    const send = (ss: ServerSub): void => {
+      s.delta(ss.link, { sub: ss.sub.sub, touched: [at(slot(K), 7), at(slot(J), 5), at(slot(M), 9)].sort((a, b) => a.slot - b.slot), whole: true, runs: [{ timeStep: 1, index: 41, records: batch }, { timeStep: 1, index: 43, records: [change(J, 5, 'c')] }] })
+    }
+    const one = reader(data, { from: rootOf(s, [0, 40], [1, 7]) })
+    await settle()
+    rootSnap(s, ofGroup(s, 0), 43)
+    rootSnap(s, ofGroup(s, 1), 7)
+    send(ofGroup(s, 0))
+    await go(s)
+    const got: unknown[] = []
+    for (let i = 0; i < stop; i++) got.push(((await one.it.next()).value as Any).rec.value)
+    const { cursor } = one.r
+    assert.equal(cursor, rootOf(s, [0, stop === 0 ? 40 : stop === 4 ? 43 : 41, counts[stop]], [1, 7]), `after ${stop}`)
+    one.r.disconnect()
+    const two = reader(data, { from: cursor })
+    await settle()
+    const ss = ofGroup(s, 0)
+    rootSnap(s, ss, 43)
+    rootSnap(s, ofGroup(s, 1), 7)
+    // The server sends from the entry the place names, whole where records of it are left.
+    if (stop < 3) feed(s, ss, batch, 1, 41)
+    if (stop < 4) feed(s, ss, [change(J, 5, 'c')], 1, 43)
+    // An entry that gives the loop nothing moves its place too.
+    feed(s, ss, [outcome(K, 8)], 1, 44)
+    await go(s)
+    const rest = await drain(two.it)
+    assert.deepEqual([...got, ...rest.entries.map((e) => e.rec.value)], gave, `after ${stop}`)
+    assert.equal(two.r.cursor, rootOf(s, [0, 44], [1, 7]))
+    assert.deepEqual(s.faults, [])
+  }
+})
+
+test('PL3: a retry sends the root\'s place as it is, inside an entry or after it, and what comes again is dropped', async () => {
+  const { s, data } = await start()
+  const { r, it } = reader(data, { from: rootOf(s, [0, 41, 1], [1, 7]) })
+  await settle()
+  rootSnap(s, ofGroup(s, 1), 7)
+  const a = await again(s, ofGroup(s, 0))
+  assert.deepEqual([a.sub.log?.start, a.sub.at], [{ kind: 'place' }, place(41, 1)])
+  rootSnap(s, a, 41)
+  feed(s, a, [change(K, 6, 'a'), change(K, 7, 'b')], 1, 41)
+  await go(s)
+  const b = await again(s, a)
+  assert.deepEqual([b.sub.log?.start, b.sub.at], [{ kind: 'place' }, place(41)], 'the entry was read whole, taken by the loop or not')
+  rootSnap(s, b, 42)
+  // One at its place and one below it come again, then the next.
+  feed(s, b, [change(K, 6, 'a'), change(K, 7, 'b')], 1, 41)
+  feed(s, b, [change(K, 8, 'c')], 1, 42)
+  await go(s)
+  assert.deepEqual((await drain(it)).entries.map((e) => e.rec.value), ['b', 'c'])
+  assert.equal(r.cursor, rootOf(s, [0, 42], [1, 7]))
+})
+
+test('PL3: a row read from a whole\'s place starts at its group\'s entry, which the server finds: a second SNAP says the row\'s place, and the cursor is the one given until then; a row\'s cursor on the root is bad-cursor', async () => {
+  const { s, data } = await start()
+  const from = rootOf(s, [0, 41, 2], [1, 7])
+  const { r, it } = reader(data[K], { from, to: rootOf(s, [0, 50, 1]) })
+  await settle()
+  const a = lastLog(s)
+  assert.deepEqual([a.sub.at, a.sub.cursor, a.sub.log], [place(41, 2), [], { rows: [K], path: [], start: { kind: 'place' }, end: { kind: 'entry', at: place(50, 1) } }])
+  assert.equal(r.cursor, from, 'the place it was given')
+  snapOn(s, a, [at(slot(K), 9)])
+  await go(s)
+  assert.equal(r.cursor, from)
+  // Cut before its place came, it goes again as given.
+  const b = await again(s, a)
+  assert.deepEqual([b.sub.at, b.sub.cursor], [place(41, 2), []])
+  snapOn(s, b, [at(slot(K), 9)])
+  snapOn(s, b, [at(slot(K), 6)])
+  feed(s, b, [change(K, 6, 'had'), change(K, 7, 'new')])
+  await go(s)
+  assert.deepEqual((await drain(it)).entries.map((e) => e.rec.value), ['new'])
+  assert.equal(r.cursor, cursorOf(s, at(slot(K), 7)))
+  const c = await again(s, b)
+  assert.deepEqual([c.sub.at, c.sub.cursor], [undefined, [at(slot(K), 7)]], 'then from its own')
+  // A group the place does not name: the row starts at now.
+  data[X].changes({ from: rootOf(s, [0, 41]) })
+  await settle()
+  assert.deepEqual([lastLog(s).sub.at, lastLog(s).sub.cursor, lastLog(s).sub.log?.start], [undefined, [], { kind: 'place' }])
+  throwsCode(() => data.changes({ from: cursorOf(s, at(slot(K), 4)) }), 'bad-cursor', /whole resource/)
+  throwsCode(() => data.changes({ to: cursorOf(s, at(slot(K), 4)) }), 'bad-cursor', /whole resource/)
+})
+
+test('PL3: a root reader that expired names the earliest place in each group: the one that ended by its END, the others where the loop will be, or their log\'s start, or, begun at now, left out', async () => {
+  for (const [opts, open, want] of [
+    [{ from: 'earliest' }, false, [[0, 90], [1, 0]]],
+    [{ from: 'earliest' }, true, [[0, 90], [1, 9]]],
+    [undefined, false, [[0, 90]]],
+    ['cursor', false, [[0, 90], [1, 7]]],
+  ] as [unknown, boolean, [number, number][]][]) {
+    const { s, data } = await start()
+    const { r, it } = reader(data, opts === 'cursor' ? { from: rootOf(s, [0, 3], [1, 7]) } : opts)
+    await settle()
+    const [a, b] = [ofGroup(s, 0), ofGroup(s, 1)]
+    if (open) {
+      rootSnap(s, b, 9)
+      rootSnap(s, b, 8)
+      feed(s, b, [change(X, 1, 'x')], 1, 9)
+    }
+    s.end(a.link, { sub: a.sub.sub, code: EXPIRED, where: null, earliest: null, at: place(90) })
+    await go(s)
+    const { entries, last } = await drain(it)
+    assert.equal(entries.length, open ? 1 : 0, 'what waited is given first')
+    assert.ok(last.got instanceof FeroError && last.got.code === 'expired')
+    assert.equal((last.got as Any).earliest, rootOf(s, ...want))
+    await assert.rejects(r.closed)
+  }
 })
 
 // ---- C5: the commit object's records, and the depth 2 cut ----
@@ -1028,9 +1157,9 @@ test('C1 a reader made after an open that went on without a server waits: its SU
   s.pump()
   s.tick(100)
   const f: Any = await p
-  const from = cursorOf(s, [at(slot(K), 4)])
+  const from = cursorOf(s, at(slot(K), 4))
   const [now, after, ended] = [f.data[K].changes(), f.data[K].changes({ from }), f.data.changes()]
-  const other = f.data.changes({ from: cursorText(s.idOf('other'), 1, [at(slot(K), 4)]) })
+  const other = f.data.changes({ from: cursorText(s.idOf('other'), 1, at(slot(K), 4)) })
   const w = f.data[K].set(1)
   await settle()
   assert.equal(logs(s).length, 0)

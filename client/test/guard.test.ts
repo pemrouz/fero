@@ -258,7 +258,7 @@ test('L1: a repeat of a logged fenced, whose answer carries current (0, 0), reje
     assert.ok(g.ask.ask < 128, 'an ask number of one byte')
     // An ANSWER as the server writes a repeat's: code 51, and field 8 written (0, 0), as no
     // current is (crates/wire/src/answer.rs).
-    s.bytes(g.link, Uint8Array.of(0x21, 0x00, 0x06, 0x00, 0x00, 0x00, g.ask.ask, 0x00, 0x33, 0x00, 0x00, 0x00))
+    s.bytes(g.link, Uint8Array.of(0x21, 0x00, 0x05, 0x00, 0x00, 0x00, g.ask.ask, 0x00, 0x33, 0x00, 0x00))
     g.answered = true
     s.flush()
     const e = await fails(h)

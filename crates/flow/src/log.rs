@@ -43,8 +43,8 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::batch::read;
-use wire::flow::{EXPIRED, PARTITION};
-use wire::num::ix;
+use wire::cursor::Place;
+use wire::flow::{At, Places, EXPIRED, PARTITION};
 use wire::{Refused, Version};
 
 use crate::delta::{is_system, slot_of};
@@ -103,12 +103,10 @@ impl Links {
     ) {
         let Some(g) = self.groups.get_mut(&no) else { return };
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
-        let mut seqs: Vec<(u16, u64)> = cursor.into_iter().map(|(slot, v)| (slot, v.seq())).collect();
-        seqs.sort_unstable();
-        seqs.dedup_by_key(|c| c.0);
+        let cursor = cursor.map(|(slot, v)| (slot, v.seq())).collect();
         let to = g.log_to();
         s.set(State::Log);
-        s.feed = Some(Feed { to, next: None, started: false, cursor: seqs, from: 0, earliest });
+        s.feed = Some(Feed { to, next: None, started: false, cursor, from: 0, earliest });
         g.join((link, sub), s.part());
         fx.list.push(Effect::NeedLog { link, sub, group: no, to, ask: Ask::From(0) });
     }
@@ -138,24 +136,16 @@ impl Links {
         // it.
         if f.from > 0 && f.next.is_none() {
             if first > f.from {
-                return self.log_expired(link, sub, no, fx);
+                return self.log_expired(link, sub, first, &[], fx);
             }
             f.next = Some(first);
         }
         // The cut's places, each one a version can name, one for each
         // slot; else flow cannot read them, and the reader ends `retry`.
-        let cut: Result<Vec<(u16, Version)>, Refused> = if slots.len() == seqs.len() {
-            slots.iter().zip(seqs).map(|(&slot, &seq)| Version::new(EPOCH, seq).map(|v| (slot, v))).collect()
-        } else {
-            Err(Refused::BadCount)
-        };
-        let cut = match cut {
-            Ok(cut) => cut,
-            Err(why) => {
-                self.retry(link, sub, no, fx);
-                fx.list.push(Effect::Fault { group: no, why: Cause::Bytes(why) });
-                return;
-            }
+        let at = |(&slot, &seq): (&u16, &u64)| Version::new(EPOCH, seq).map(|v| (slot, v));
+        let cut = match slots.iter().zip(seqs).map(at).collect::<Result<Vec<_>, Refused>>() {
+            Ok(cut) if slots.len() == seqs.len() => cut,
+            cut => return self.unread(link, sub, no, cut.err().unwrap_or(Refused::BadCount), fx),
         };
         // The log starts past the next index the feed takes: entries the
         // reader has not had are gone, unless its cursor is past them all.
@@ -167,31 +157,25 @@ impl Links {
             if f.earliest && !f.started {
                 f.cursor = cut.iter().filter(|c| own.is_none_or(|o| o == c.0)).map(|&(s, v)| (s, v.seq())).collect();
                 f.cursor.sort_unstable();
-                // Each of its slots at the cut's place, or the log's start.
-                let places = s.read.iter().flat_map(|r| &r.slots).map(|&q| (q, f.at(q)));
-                told = f.next.is_none().then(|| places.collect::<Vec<_>>());
+                // Its slot at the cut's place, or the log's start; the root's
+                // is the last entry gone.
+                let place = if s.key.is_empty() { first.saturating_sub(1) } else { f.at(s.key_slot) };
+                told = f.next.is_none().then_some(place);
             }
             let below = cut.iter().any(|&(slot, v)| own.is_none_or(|o| o == slot) && f.at(slot) < v.seq());
             if f.started || below {
-                if cut.is_empty() {
-                    self.log_expired(link, sub, no, fx);
-                } else {
-                    self.drop_sub(link, sub);
-                    self.end_new(link, sub, no, EXPIRED, Some(&cut), fx);
-                }
-                return;
+                return self.log_expired(link, sub, first, &cut, fx);
             }
             // Past the cut's changes, a reader misses nothing that a log cut
             // above `to` lacks: the ring holds every entry from `to` on.
             if first > f.to && cut.is_empty() {
-                self.log_expired(link, sub, no, fx);
-                return;
+                return self.log_expired(link, sub, first, &[], fx);
             }
             f.next = Some(first);
         }
         let join = f.next.is_some_and(|next| next >= f.to);
         if let Some(place) = told {
-            self.read_snap(link, sub, &place);
+            self.read_snap(link, sub, place);
         }
         if join {
             self.log_join(link, sub, fx);
@@ -247,16 +231,19 @@ impl Links {
                         self.read_past(link, sub, &b, batch, applied);
                     }
                 }
-                Err(why) => {
-                    self.retry(link, sub, no, fx);
-                    fx.list.push(Effect::Fault { group: no, why: Cause::Bytes(why) });
-                    return;
-                }
+                Err(why) => return self.unread(link, sub, no, why, fx),
             }
         }
         if next + 1 >= to {
             self.log_join(link, sub, fx);
         }
+    }
+
+    /// What Node fed a reader did not read: it ends `retry`, with a fault,
+    /// and its group is served on.
+    fn unread(&mut self, link: LinkId, sub: u64, no: GroupNo, why: Refused, fx: &mut Effects) {
+        self.retry(link, sub, no, fx);
+        fx.list.push(Effect::Fault { group: no, why: Cause::Bytes(why) });
     }
 
     /// The ring dropped batches of group `no`: each reader feeding below it
@@ -291,25 +278,29 @@ impl Links {
         let from = if f.started {
             at
         } else {
-            self.cursor.clear();
-            self.cursor.resize(ix(g.opts.slots), 0);
-            for &(slot, seq) in &f.cursor {
-                if let Some(c) = self.cursor.get_mut(ix(u32::from(slot))) {
-                    *c = seq;
-                }
-            }
+            crate::by_slot(&mut self.cursor, g.opts.slots, 0, f.cursor.iter().copied());
             g.ring.first_past(at, &self.cursor)
         };
         self.catch_up(link, sub, no, from, fx);
     }
 
-    /// Ends a reader `expired`, with the last changes the ring dropped as the
-    /// earliest place still kept.
-    pub(crate) fn log_expired(&mut self, link: LinkId, sub: u64, no: GroupNo, fx: &mut Effects) {
-        let places: Vec<(u16, Version)> = self.groups.get(&no).map_or_else(Vec::new, |g| {
-            g.slots.iter().filter_map(|&s| Version::new(EPOCH, g.lost(s)).ok().map(|v| (s, v))).collect()
-        });
+    /// Ends a reader `expired`, with the earliest place still kept: for the
+    /// root's over a link, the last entry gone, the one before `first`, the
+    /// log's first kept index; for another, the last changes `cut` below it
+    /// or, with none of its slot's, those the ring dropped.
+    pub(crate) fn log_expired(&mut self, link: LinkId, sub: u64, first: u64, cut: Places<'_>, fx: &mut Effects) {
+        let Some(s) = self.subs.get(&(link, sub)) else { return };
+        let Some(g) = self.groups.get(&s.group) else { return };
+        let (no, own) = (s.group, s.part().map(|p| p.1));
+        let mine = |c: &(u16, Version)| own.is_none_or(|o| o == c.0);
+        let mut places: Vec<_> = cut.iter().copied().filter(mine).collect();
+        if places.is_empty() {
+            let lost = |&s: &u16| Version::new(EPOCH, g.lost(s)).ok().map(|v| (s, v));
+            places = g.slots.iter().filter_map(lost).filter(mine).collect();
+        }
+        let gone = Version::new(EPOCH, first.saturating_sub(1)).ok().filter(|_| !link.local && own.is_none());
         self.drop_sub(link, sub);
-        self.end_new(link, sub, no, EXPIRED, Some(&places), fx);
+        let earliest = gone.map_or(At::Slots(&places[..]), |at| At::Entry(Place { at, count: 0 }));
+        self.end_new(link, sub, no, EXPIRED, Some(earliest), fx);
     }
 }

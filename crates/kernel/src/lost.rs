@@ -15,8 +15,10 @@
 //! entries the groups here had applied passed over (`consensus/replay.rs`).
 
 use alloc::string::String;
+use alloc::vec::Vec;
 
 use crate::found::Dir;
+use crate::lead::UNKNOWN;
 use crate::node::{Fact, Node, NodeOut, IN};
 use crate::opens::{Founds, StoreAsk, KEEP, WRITE};
 
@@ -45,14 +47,16 @@ impl Node {
     /// so (spec/DISK.md 2.10); a table open here is lost, and asked for
     /// again at once. From then on the form says what the ask waits for:
     /// the holder, or, with `""`, nothing more, since the table is broken
-    /// (2.3). The home group's Node says so each time (kind 15).
+    /// (2.3). The home group's Node says so each time, the loss too
+    /// (kind 15), so the main thread ends the table's root calls' runs.
     pub(crate) fn holder(&mut self, number: u64, address: &str, out: &mut NodeOut) {
         let Some(r) = self.resources.get_mut(&number) else {
             return self.opens.held_by(number, address);
         };
         let waits = r.lost.as_ref().filter(|l| !l.held).map(|l| l.wall);
-        r.lost = Some(Lost { holder: String::from(address), held: false, wall: waits.unwrap_or(self.wall) });
-        if let Some(wall) = waits.filter(|_| r.holds(0)) {
+        let wall = waits.unwrap_or(self.wall);
+        r.lost = Some(Lost { holder: String::from(address), held: false, wall });
+        if r.holds(0) {
             self.opens.said.push((number, wall));
         }
         self.subs_moved(number, address, out);
@@ -71,6 +75,22 @@ impl Node {
                 self.fact(None, &id, group, &Fact::Lost, out);
             }
             self.fact(None, &id, group, &Fact::Leader { leader: None }, out);
+        }
+        self.roots_unknown(number, out);
+    }
+
+    /// Each root call of the table `number`, which this server says it
+    /// waits for (kind 15), is answered `unknown`: no loss of a group ends
+    /// one, and its run's own asks could wait here for good. The main
+    /// thread ends the run. A call not handed up yet goes up no more; the
+    /// end of one that was may be on its way, and is dropped.
+    pub(crate) fn roots_unknown(&mut self, number: u64, out: &mut NodeOut) {
+        let gone: Vec<_> = self.roots.iter().filter(|(_, &(n, _))| n == number).map(|(&at, &(_, o))| (at, o)).collect();
+        self.roots.retain(|_, &mut (n, _)| n != number);
+        self.opens.root_ended |= !gone.is_empty();
+        for ((link, ask), owed) in gone {
+            self.going.retain(|g| (g.1, g.2) != (link, ask));
+            self.answer_code(link, ask, UNKNOWN, owed.then_some(number), out);
         }
     }
 

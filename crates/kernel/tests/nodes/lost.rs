@@ -60,7 +60,7 @@ fn ends(t: &T, link: u32) -> Vec<(u64, u8, Option<String>)> {
     for (_, f) in t.out.frames.iter().filter(|(l, _)| *l == link) {
         let read = frame::read(f, frame::CAP).unwrap();
         for m in read.messages().filter(|m| m.verb == END) {
-            let e = wire::flow::end(m.body).unwrap();
+            let e = wire::flow::end(m.flags, m.body).unwrap();
             got.push((e.sub, e.code, e.moved_to.map(String::from)));
         }
     }
@@ -142,7 +142,8 @@ fn n_lost_a_lost_table_s_log_is_not_read() {
     }
     let mut read = Vec::new();
     let (start, never) = (wire::flow::Start::Earliest, wire::flow::Until::Never);
-    wire::flow::put_log_read(&mut read, 5, &id(), 0, &[], (&[], &[]), start, never).unwrap();
+    let from = wire::flow::At::Slots(&[][..]);
+    wire::flow::put_log_read(&mut read, 5, &id(), 0, from, (&[], &[]), start, never).unwrap();
     t.frame(3, &framed(&read, 1));
     t.call3(&reader(1, &[(s, 0)]));
     let feeds = |t: &T| t.node.feeds().map(|f| (f.link, f.sub)).collect::<Vec<_>>();
@@ -186,11 +187,11 @@ fn n_lost_a_lost_table_is_asked_for_and_comes_back_where_it_stood() {
     t.done();
 }
 
-/// The app hears of it as of an open that waits (kind 15), from the store
-/// thread's word alone: each naming after the loss is one item, the table's
-/// number and the wall time of the loss, whether a server holds the table
-/// or, with no address, it is broken (spec/DISK.md 2.3, 2.10). Until `io`
-/// holds it, a restore of its id is one of no table held here.
+/// The app hears of it as of an open that waits (kind 15): the loss and
+/// each naming after it are one item, the table's number and the wall time
+/// of the loss, whether a server holds the table or, with no address, it is
+/// broken (spec/DISK.md 2.3, 2.10). Until `io` holds it, a restore of its id
+/// is one of no table held here.
 #[test]
 fn n_lost_a_lost_table_that_waits_says_what_for() {
     let waits = |t: &mut T| -> Vec<Vec<u8>> {
@@ -200,11 +201,11 @@ fn n_lost_a_lost_table_that_waits_says_what_for() {
     let mut t = applied();
     t.tick(40);
     assert_eq!(t.node.held(&id()), Some(1));
-    t.step(NodeIn::Hand(Hand::Holder { resource: 1, address: "" }));
-    assert_eq!((waits(&mut t), t.node.held(&id())), (vec![], None), "the loss itself says nothing");
-    t.tick(90);
     let mut said = vec![1];
     wire::num::put_varint(&mut said, 1_700_000_000_040);
+    t.step(NodeIn::Hand(Hand::Holder { resource: 1, address: "" }));
+    assert_eq!((waits(&mut t), t.node.held(&id())), (vec![said.clone()], None), "the loss itself");
+    t.tick(90);
     for address in [B, C, ""] {
         t.step(NodeIn::Hand(Hand::Holder { resource: 1, address }));
         assert!(t.out.wake, "{address:?}");

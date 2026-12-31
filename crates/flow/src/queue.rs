@@ -36,9 +36,8 @@
 use alloc::vec::Vec;
 
 use rule::rule;
-use wire::flow::{put_end, BACKPRESSURE};
+use wire::flow::{put_end, At, Places, BACKPRESSURE};
 use wire::num::len64;
-use wire::Version;
 
 use crate::delta::Plan;
 use crate::effect::{Effect, Effects};
@@ -210,11 +209,12 @@ impl Links {
         sub: u64,
         group: GroupNo,
         code: u8,
-        earliest: Option<&[(u16, Version)]>,
+        earliest: Option<At<Places<'_>>>,
         fx: &mut Effects,
     ) {
         if link.local {
-            let earliest = earliest.map(|e| fx.note_places(e));
+            // Its own reader keeps a place a slot, so its end names no entry.
+            let earliest = earliest.and_then(|e| if let At::Slots(p) = e { Some(fx.note_places(p)) } else { None });
             fx.list.push(Effect::Ended { link, sub, code, earliest });
             return;
         }
@@ -250,7 +250,7 @@ impl Links {
         sub: u64,
         code: u8,
         to: Option<&str>,
-        earliest: Option<&[(u16, Version)]>,
+        earliest: Option<At<Places<'_>>>,
     ) {
         let mut msg = Vec::new();
         let _ = put_end(&mut msg, sub, code, to, earliest);

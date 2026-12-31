@@ -9,12 +9,13 @@ import type { Client } from '../client/src/client.ts'
 import { codeNumber } from '../client/src/codec/code.ts'
 import { FeroError, refused } from '../client/src/error.ts'
 import { theClient } from '../client/src/index.ts'
-import { liveClient, startClient } from '../client/src/live.ts'
+import { liveClient, startClient, stopClient } from '../client/src/live.ts'
 import { type FolderSettings, type OpenConfig, type Runs, developing, joinRun, leaveRun } from './config.ts'
 import { BESIDE, inFolder } from './folder.ts'
 import type { Settings } from './line.ts'
 import type { Main } from './main.ts'
 import { type Health, health, settingsNow, startShell } from './shell.ts'
+import { onExit } from './signals.ts'
 
 let starting: Promise<Main> | null = null
 /** A server's start under way, or null. */
@@ -71,5 +72,6 @@ export const clientFor = (c: OpenConfig): Client => {
   if (has !== null) return has
   const project = settingsNow()?.project ?? c.project()
   if (project instanceof FeroError) throw project
-  return startClient(project, developing())
+  // Its session ends as the process does (client DESIGN 2.7).
+  return startClient(project, developing(), onExit(stopClient, false))
 }

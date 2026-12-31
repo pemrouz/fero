@@ -350,10 +350,10 @@ impl Links {
         let (link, sub) = at;
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
         let mut from = len64(&fx.bytes);
-        let head = begin_delta(&mut fx.bytes, sub, &plan.touched, len64(runs));
-        let mut spliced = 0u64;
+        let head = begin_delta(&mut fx.bytes, sub, s.part().is_none(), &plan.touched, len64(runs));
+        let (mut spliced, mut before) = (0u64, 0);
         for run in runs {
-            put_run(&mut fx.bytes, time_step(s.last_time, run.time()), u64::from(run.count()));
+            put_run(&mut fx.bytes, time_step(s.last_time, run.time()), run.count().into(), step(&mut before, run));
             s.last_time = Some(s.last_time.map_or(run.time(), |last| last.max(run.time())));
             if shared {
                 if run.crc_made().1 {
@@ -385,9 +385,9 @@ impl Links {
         let mut bytes = Vec::new();
         put_delta_head(&mut bytes, &plan.touched, len64(runs));
         let mut crc = crc32(&[]);
-        let mut own = 0;
+        let (mut own, mut before) = (0, 0);
         for run in runs {
-            put_run(&mut bytes, time_step(s.last_time, run.time()), u64::from(run.count()));
+            put_run(&mut bytes, time_step(s.last_time, run.time()), run.count().into(), step(&mut before, run));
             s.last_time = Some(s.last_time.map_or(run.time(), |last| last.max(run.time())));
             crc = update(crc, &bytes[ix64(own)..]);
             let (records, made) = run.crc_made();
@@ -407,7 +407,7 @@ impl Links {
             runs: len64(runs),
             rest: Rc::new(Rest { bytes, crc }),
         };
-        Place::write(&place.rest, at.1, fx);
+        place.write(at.1, fx);
         self.places.push(place);
     }
 }
@@ -429,14 +429,14 @@ pub(crate) struct Place {
 }
 
 impl Place {
-    /// Writes subscription `sub`'s `DELTA` of the rest `rest`: the message's
-    /// head and its sub number as own bytes, then the rest shared.
-    fn write(rest: &Rc<Rest>, sub: u64, fx: &mut Effects) {
+    /// Writes subscription `sub`'s `DELTA`: the message's head and its sub
+    /// number as own bytes, then the rest shared.
+    fn write(&self, sub: u64, fx: &mut Effects) {
         let from = len64(&fx.bytes);
-        let head = begin_delta_of(&mut fx.bytes, sub);
-        let _ = end_message(&mut fx.bytes, head, len64(&rest.bytes));
+        let head = begin_delta_of(&mut fx.bytes, sub, self.part.is_none());
+        let _ = end_message(&mut fx.bytes, head, len64(&self.rest.bytes));
         fx.cut(from);
-        fx.pieces.push(Piece::Shared(Records(Of::Rest(Rc::clone(rest)))));
+        fx.pieces.push(Piece::Shared(Records(Of::Rest(Rc::clone(&self.rest)))));
     }
 }
 
@@ -462,10 +462,10 @@ impl Links {
         if !fits || held.saturating_add(len) > self.dials.queue_cap {
             return None;
         }
-        let ((next, last_time), rest) = (p.then, Rc::clone(&p.rest));
-        Place::write(&rest, at.1, fx);
+        p.write(at.1, fx);
+        let then = p.then;
         let s = self.subs.get_mut(&at)?;
-        (s.next, s.last_time) = (next, last_time);
+        (s.next, s.last_time) = then;
         Some(len)
     }
 }
@@ -494,6 +494,13 @@ fn time_step(last: Option<u64>, time: u64) -> u64 {
     rule!("subscribe.41", step, off = 0)
 }
 
+/// A run's index step, from the run before it, whose index is `before`, or
+/// from 0: a whole batch's alone.
+fn step(before: &mut u64, run: &Run) -> Option<u64> {
+    let index = run.index()?;
+    Some(index - core::mem::replace(before, index))
+}
+
 /// A `DELTA` being planned: the slots its runs touched, merged, and its
 /// exact length as each run joins it.
 #[derive(Debug)]
@@ -507,8 +514,10 @@ pub(crate) struct Plan {
     runs: u64,
     /// The runs' bytes: each one's step and count, then its records.
     run_bytes: u64,
-    /// The writer time the steps are taken from, as the runs go.
+    /// The writer time the steps are taken from, as the runs go, and the
+    /// last run's index.
     last_time: Option<u64>,
+    before: u64,
 }
 
 /// A slot's bytes in a `DELTA`'s head: the slot, then its position (epoch 0,
@@ -525,7 +534,7 @@ impl Plan {
     /// No run yet, for subscription `sub`, whose last run sent had writer
     /// time `last_time`.
     pub(crate) fn new(sub: u64, last_time: Option<u64>) -> Plan {
-        Plan { sub, touched: Vec::new(), touched_bytes: 0, runs: 0, run_bytes: 0, last_time }
+        Plan { sub, touched: Vec::new(), touched_bytes: 0, runs: 0, run_bytes: 0, last_time, before: 0 }
     }
 
     /// How many runs it holds.
@@ -568,10 +577,11 @@ impl Plan {
         (slots, bytes)
     }
 
-    /// The bytes of `e` as the next run: its step, its count and its
-    /// records.
+    /// The bytes of `e` as the next run: its step, its count, a whole
+    /// batch's index and its records.
     fn run_len(&self, e: &Run) -> u64 {
-        vlen(time_step(self.last_time, e.time())) + vlen(u64::from(e.count())) + e.records_len()
+        let index = step(&mut { self.before }, e).map_or(0, vlen);
+        vlen(time_step(self.last_time, e.time())) + vlen(e.count().into()) + index + e.records_len()
     }
 
     /// Its length with `e` as its next run.
@@ -590,6 +600,7 @@ impl Plan {
     pub(crate) fn add(&mut self, e: &Run) {
         self.touched_bytes = self.merged(e).1;
         self.run_bytes += self.run_len(e);
+        step(&mut self.before, e);
         for &Touched { slot, seq, .. } in e.touched() {
             let Ok(v) = Version::new(EPOCH, seq) else { continue };
             match self.touched.binary_search_by_key(&slot, |&(s, _)| s) {

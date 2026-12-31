@@ -4,8 +4,9 @@
 //! told by the rows it turns red (tests/plants.rs).
 //!
 //! Frames are checked byte for byte against `wire`'s golden files where a
-//! golden file draws the message: `msg-delta` (two runs, the second's
-//! time step from the first), `msg-delta-one` (a step of 0), `msg-snap-whole`
+//! golden file draws the message: `msg-delta-at` (two runs, the second's
+//! time and index steps from the first), `msg-delta-one` (a partition's, a
+//! step of 0), `msg-snap-whole`
 //! and `msg-end` (a one-time read), `msg-end-retry`, `msg-end-backpressure`.
 
 #![allow(dead_code)]
@@ -16,10 +17,12 @@ pub mod found;
 pub mod held;
 pub mod log;
 pub mod model;
+pub mod partition;
 pub mod pause;
+pub mod place;
 pub mod rows;
 
-use std::sync::Mutex;
+use core::cell::RefCell;
 
 use alloc::collections::BTreeMap;
 
@@ -27,7 +30,8 @@ use flow::{Dials, Effect, Effects, GroupNo, GroupOpts, Input, LinkId, Links, Spa
 pub use rule::plants::{hold, same, Table};
 use wire::batch::Head;
 use wire::change::{put_steps, Step};
-use wire::flow::{put_sub, LOG, ONE_READ, PARTITION, STATE, WHOLE};
+use wire::cursor::Place;
+use wire::flow::{put_sub, put_whole, LOG, ONE_READ, PARTITION, STATE, WHOLE};
 use wire::frame::{DELTA, END, SNAP};
 use wire::num::{put_int, put_u64, put_varint};
 use wire::record::{put_mark_record, put_outcome_record, Numbers, Outcome};
@@ -70,8 +74,14 @@ pub fn slot(key: &str) -> u16 {
     wire::slot::slot_of(key.as_bytes(), wire::slot::SLOT_MASK)
 }
 
-/// Links with groups `G` and `G2`, each of 4,096 slots.
+/// Links with groups `G` and `G2`, each of 4,096 slots, and no entry
+/// applied yet ([`apply`]'s next index is 1).
 pub fn links_with(dials: Dials) -> Links {
+    INDEX.with_borrow_mut(BTreeMap::clear);
+    new_links(dials)
+}
+
+fn new_links(dials: Dials) -> Links {
     let mut l = Links::new(dials);
     for g in [G, G2] {
         l.group(g, GroupOpts { resource: RES, slots: 4096 }).unwrap();
@@ -183,10 +193,17 @@ pub fn system_batch() -> Vec<u8> {
     batch_of(&rec, 1, T)
 }
 
-/// The index of the next entry applied, a group: each group's rising by
-/// one from entry to entry, as Node feeds every committed index, and
-/// across every row.
-static INDEX: Mutex<BTreeMap<GroupNo, u64>> = Mutex::new(BTreeMap::new());
+thread_local! {
+    /// The index of the last entry applied, a group, to the links a row
+    /// made last: each group's rising by one from entry to entry, as Node
+    /// feeds every committed index.
+    static INDEX: RefCell<BTreeMap<GroupNo, u64>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+/// The place at the end of the entry at `index`.
+pub fn entry(index: u64) -> Place {
+    Place { at: Version::new(0, index).unwrap(), count: 0 }
+}
 
 /// `Applied` for `G`, at the next index.
 pub fn apply(l: &mut Links, batch: &[u8]) -> Effects {
@@ -195,12 +212,11 @@ pub fn apply(l: &mut Links, batch: &[u8]) -> Effects {
 
 /// `Applied` for `group`, at the next index.
 pub fn apply_in(l: &mut Links, group: GroupNo, batch: &[u8]) -> Effects {
-    let applied = {
-        let mut ix = INDEX.lock().map_err(|_| ()).expect("the index lock");
-        let next = ix.entry(group).or_insert(1);
-        *next += 1;
-        *next - 1
-    };
+    let applied = INDEX.with_borrow_mut(|ix| {
+        let last = ix.entry(group).or_default();
+        *last += 1;
+        *last
+    });
     let mut fx = Effects::new();
     l.step(Input::Applied { group, batch, applied, checked: None }, &mut fx);
     fx
@@ -209,12 +225,13 @@ pub fn apply_in(l: &mut Links, group: GroupNo, batch: &[u8]) -> Effects {
 /// What the ring's cap counts for `batch` alone, its parts aside: its
 /// bytes, its slots touched and its entry.
 pub fn held(batch: &[u8]) -> u64 {
-    let mut l = links();
+    let mut l = new_links(Dials::default());
     apply_at(&mut l, batch, 1);
     l.ring(G).1
 }
 
-/// `Applied` for `G` at index `applied`.
+/// `Applied` for `G` at index `applied`, for a row that sets every index
+/// by hand.
 pub fn apply_at(l: &mut Links, batch: &[u8], applied: u64) -> Effects {
     let mut fx = Effects::new();
     l.step(Input::Applied { group: G, batch, applied, checked: None }, &mut fx);
@@ -222,6 +239,8 @@ pub fn apply_at(l: &mut Links, batch: &[u8], applied: u64) -> Effects {
 }
 
 /// A `SUB` on `link`: its bytes written, read back strictly, then stepped.
+/// A whole resource's names its place `at`, the last entry it has had; a
+/// partition's and the local link's, a sequence a slot, `cursor`.
 pub struct SubArgs<'a> {
     pub group: GroupNo,
     pub sub: u64,
@@ -229,39 +248,45 @@ pub struct SubArgs<'a> {
     pub selector: u8,
     pub mode: u8,
     pub cursor: &'a [(u16, u64)],
+    pub at: Option<u64>,
+    pub epoch: u32,
     pub key: Option<&'a str>,
 }
 
 impl Default for SubArgs<'_> {
     fn default() -> Self {
-        SubArgs { group: G, sub: 1, resource: RES, selector: WHOLE, mode: STATE, cursor: &[], key: None }
+        let (group, resource, cursor) = (G, RES, &[][..]);
+        SubArgs { group, sub: 1, resource, selector: WHOLE, mode: STATE, cursor, at: None, epoch: 0, key: None }
     }
 }
 
 pub fn sub_with(l: &mut Links, link: LinkId, a: SubArgs<'_>) -> Effects {
-    let cursor: Vec<(u16, Version)> = a.cursor.iter().map(|&(s, q)| (s, Version::new(0, q).unwrap())).collect();
-    sub_versions(l, link, a, &cursor)
-}
-
-pub fn sub_versions(l: &mut Links, link: LinkId, a: SubArgs<'_>, cursor: &[(u16, Version)]) -> Effects {
+    let cursor: Vec<(u16, Version)> = a.cursor.iter().map(|&(s, q)| (s, Version::new(a.epoch, q).unwrap())).collect();
     let key = a.key.map(|k| [Step::Text(k)]);
     let mut msg = Vec::new();
     let no = a.group.group;
-    put_sub(&mut msg, a.sub, &a.resource, a.selector, a.mode, no, cursor, key.as_ref().map(|k| &k[..])).unwrap();
-    let s = wire::flow::sub(body(&msg)).unwrap();
+    if let Some(index) = a.at {
+        let at = Place { at: Version::new(a.epoch, index).unwrap(), ..entry(0) };
+        put_whole(&mut msg, a.sub, &a.resource, no, at).unwrap();
+    } else {
+        let key = key.as_ref().map(|k| &k[..]);
+        put_sub(&mut msg, a.sub, &a.resource, a.selector, a.mode, no, &cursor, key).unwrap();
+    }
+    let s = wire::flow::sub(msg[1], body(&msg)).unwrap();
     let mut fx = Effects::new();
     l.step(Input::Sub { link, group: a.group, sub: s }, &mut fx);
     fx
 }
 
-/// A state `SUB` of the whole resource.
-pub fn sub(l: &mut Links, link: LinkId, sub: u64, cursor: &[(u16, u64)]) -> Effects {
-    sub_with(l, link, SubArgs { sub, cursor, ..SubArgs::default() })
+/// A state `SUB` of the whole resource, from the entry `at` on, or from
+/// nothing.
+pub fn sub(l: &mut Links, link: LinkId, sub: u64, at: Option<u64>) -> Effects {
+    sub_with(l, link, SubArgs { sub, at, ..SubArgs::default() })
 }
 
 /// A state `SUB` of the whole resource in `group`.
-pub fn sub_in(l: &mut Links, link: LinkId, group: GroupNo, sub: u64, cursor: &[(u16, u64)]) -> Effects {
-    sub_with(l, link, SubArgs { group, sub, cursor, ..SubArgs::default() })
+pub fn sub_in(l: &mut Links, link: LinkId, group: GroupNo, sub: u64, at: Option<u64>) -> Effects {
+    sub_with(l, link, SubArgs { group, sub, at, ..SubArgs::default() })
 }
 
 /// A key other than `key` whose partition has the same slot.
@@ -329,13 +354,15 @@ pub fn pieces_of(fx: &Effects, link: LinkId) -> Option<Span> {
     })
 }
 
-/// A message a client reads, decoded.
+/// A message a client reads, decoded. `at` is a whole resource's: its
+/// runs' entries' indexes, its picture's entry, its `END`'s earliest one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Msg {
     Delta {
         sub: u64,
         touched: Vec<(u16, u64)>,
         runs: Vec<(u64, Vec<u64>)>,
+        at: Vec<u64>,
     },
     /// A picture's part: `piece`, the piece it begins with, `rows` its whole
     /// rows, `cut` whether it ends inside a row, and `head` its cut row
@@ -346,6 +373,7 @@ pub enum Msg {
         first: bool,
         last: bool,
         place: Option<Vec<(u16, u64)>>,
+        at: Option<u64>,
         rows: Vec<(Vec<u8>, u64, Vec<u8>)>,
         piece: Option<Vec<u8>>,
         cut: bool,
@@ -355,6 +383,7 @@ pub enum Msg {
         sub: u64,
         code: u8,
         earliest: Option<Vec<(u16, u64)>>,
+        at: Option<u64>,
     },
 }
 
@@ -371,10 +400,11 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<Msg>, String> {
     for m in f.messages() {
         match m.verb {
             DELTA => {
-                let d = wire::flow::delta(m.body, &mut keys).map_err(|e| format!("delta: {e:?}"))?;
+                let d = wire::flow::delta(m.flags, m.body, &mut keys).map_err(|e| format!("delta: {e:?}"))?;
                 let touched = d.touched.map(|(s, v)| (s, v.seq())).collect();
+                let at = d.runs.map(|r| r.index).filter(|_| d.whole).collect();
                 let runs = d.runs.map(|r| (r.time_step, r.records().map(|x| x.seq).collect())).collect();
-                out.push(Msg::Delta { sub: d.sub, touched, runs });
+                out.push(Msg::Delta { sub: d.sub, touched, runs, at });
             }
             SNAP => {
                 let s = wire::flow::snap(m.flags, m.body, &mut keys).map_err(|e| format!("snap: {e:?}"))?;
@@ -388,12 +418,13 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<Msg>, String> {
                     }
                 }
                 let piece = s.piece.map(<[u8]>::to_vec);
-                out.push(Msg::Snap { sub: s.sub, first: s.first, last: s.last, place, rows, piece, cut: s.cut, head });
+                let (sub, first, last, cut, at) = (s.sub, s.first, s.last, s.cut, s.at.map(Version::seq));
+                out.push(Msg::Snap { sub, first, last, place, at, rows, piece, cut, head });
             }
             END => {
-                let e = wire::flow::end(m.body).map_err(|e| format!("end: {e:?}"))?;
+                let e = wire::flow::end(m.flags, m.body).map_err(|e| format!("end: {e:?}"))?;
                 let earliest = e.earliest.map(|p| p.map(|(s, v)| (s, v.seq())).collect());
-                out.push(Msg::End { sub: e.sub, code: e.code, earliest });
+                out.push(Msg::End { sub: e.sub, code: e.code, earliest, at: e.at.map(Version::seq) });
             }
             v => return Err(format!("verb {v:#x}")),
         }
@@ -416,7 +447,7 @@ pub fn joined(msgs: &[Msg], sub: u64) -> Result<(Vec<(Vec<u8>, u64, Vec<u8>)>, O
     let mut started = false;
     let mut place = None;
     for m in msgs {
-        let Msg::Snap { sub: s, first, last, place: p, rows: whole, piece, cut, head } = m else { continue };
+        let Msg::Snap { sub: s, first, last, place: p, rows: whole, piece, cut, head, .. } = m else { continue };
         if *s != sub {
             continue;
         }

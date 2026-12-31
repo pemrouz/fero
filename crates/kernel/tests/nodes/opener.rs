@@ -33,6 +33,11 @@
 //! - O15: an id adopted from the store whose home copy hears of no
 //!   leader for 10 s says once that it waits for a holder (kind 15); one
 //!   that hears a leader first says nothing.
+//! - O16: the settings the first entry logs are the open's options but for
+//!   its methods, one server's own (spec/METHODS.md pick 15).
+//! - O17: an open that waits for a table a live server holds says so each
+//!   time `io` names the holder, and sends a client's check there
+//!   (spec/DISK.md 2.10).
 
 use super::*;
 use wire::tape::Hand;
@@ -623,7 +628,8 @@ fn o14_the_founder_that_gains_the_lead_again_proposes_no_second_first_entry() {
 /// O15: the store names an id that no server running holds. Its home copy
 /// may not stand and hears of no leader: at 10 s from the open the take
 /// holds one kind 15, the open's number and the wall time of the open,
-/// and no later take holds another. A copy that heard a leader's
+/// and no later take holds another. A root call it runs is `unknown` then,
+/// and the main thread ends the run. A copy that heard a leader's
 /// heartbeat first says nothing (spec/HEAL.md 2.3, "Wired").
 #[test]
 fn o15_an_adopted_id_no_server_holds_says_once_that_it_waits_for_a_holder() {
@@ -644,10 +650,14 @@ fn o15_an_adopted_id_no_server_holds_says_once_that_it_waits_for_a_holder() {
         if heard {
             t.heartbeat((x, 0), 1, 1);
         }
+        t.client(9);
+        assert_eq!(t.messages(9, &call::root_call(0, NAME, 5)), []);
         t.tick(10_004);
         assert_eq!(waits(&mut t), Vec::<Vec<u8>>::new(), "under 10 s: nothing said");
-        t.tick(10_005);
+        t.step(NodeIn::Tick { steady_ns: 10_005 * 1_000_000, wall_ms: 1_700_000_010_005 });
         assert_eq!(t.out.wake, !heard, "the main thread is woken for it");
+        let answered = t.out.frames.iter().filter(|f| f.0 == 9).count();
+        assert_eq!(answered, usize::from(!heard), "a root call it runs is answered");
         let mut said = Vec::new();
         if !heard {
             wire::num::put_varint(&mut said, n);
@@ -661,7 +671,32 @@ fn o15_an_adopted_id_no_server_holds_says_once_that_it_waits_for_a_holder() {
     }
 }
 
-/// O16: an open waits for a table a live server holds. `io` names the
+#[test]
+fn o16_the_settings_logged_are_the_options_but_for_the_methods() {
+    use super::methods::options;
+    use wire::Reader;
+    let mut t = booted(&[], [7; 16]);
+    let with = options("add");
+    t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &with }));
+    let [(n, WRITE, c)] = asks(&mut t)[..] else { panic!("the first ask writes a candidate") };
+    answer(&mut t, n, WRITE, c);
+    answer(&mut t, n, CREATE, c);
+    t.elect((c, 0), 1);
+    let logged = t.peers.journal.values().find_map(|r| {
+        let RowBody::Entry { batch, .. } = &r.body else { return None };
+        let read = wire::batch::read(batch, &mut Keys::new()).ok()?;
+        read.records().find_map(|r| match Reader::new(r.bytes).system_record().ok()?.body {
+            wire::system::Body::Settings(s) => Some(s.options.to_vec()),
+            _ => None,
+        })
+    });
+    let kept = Value::Object(vec![("rows".into(), Value::Bool(true)), ("other".into(), Value::Int(1))]);
+    let mut want = Vec::new();
+    put_value(&mut want, &kept);
+    assert_eq!(logged, Some(want));
+}
+
+/// O17: an open waits for a table a live server holds. `io` names the
 /// holder (form 15): the take holds one kind 15, the open's number and the
 /// wall time of the open, and a client's check of the name, `retry` until
 /// then, is answered `moved` to the holder. So does each naming after it, as
@@ -671,7 +706,7 @@ fn o15_an_adopted_id_no_server_holds_says_once_that_it_waits_for_a_holder() {
 /// again: `retry`. Once the store answers and the open goes on, the check
 /// reaches the open (spec/DISK.md 2.3, 2.10).
 #[test]
-fn o16_an_open_that_waits_on_a_holder_says_so_and_sends_checks_there() {
+fn o17_an_open_that_waits_on_a_holder_says_so_and_sends_checks_there() {
     let waits = |t: &mut T| -> Vec<Vec<u8>> {
         let took = t.take(1 << 16);
         items(&took).into_iter().filter(|i| i.0 == wire::line::item::WAITS).map(|i| i.1).collect()

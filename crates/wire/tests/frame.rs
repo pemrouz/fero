@@ -169,15 +169,16 @@ fn a_frame_written_reads_back_its_header_and_messages() {
 fn the_walk_names_each_verb_s_flags() {
     for verb in 0..=255u8 {
         let named = match verb {
-            HELLO | DELTA | END => Ok(0),
-            // A hand-back's (SHAPES 7.4); a fresh read's (7.6).
-            TIMEOUT_NOW | SUB => Ok(1),
+            HELLO => Ok(0),
+            // A hand-back's (SHAPES 7.4); a whole resource's places (7.6).
+            TIMEOUT_NOW | DELTA | END => Ok(1),
             // Draining, retiring, a disk short and drained (SHAPES 7.3).
             PING => Ok(0b1111),
-            VOTE | VOTED => Ok(0b11),
-            SNAP => Ok(0b1111),
+            // A fresh read's and a place's (SHAPES 7.6).
+            VOTE | VOTED | SUB => Ok(0b11),
+            SNAP => Ok(0b1_1111),
             ASK => Ok(1),
-            ANSWER => Ok(0b1_1111),
+            ANSWER => Ok(0b11_1111),
             // Bits 0, 3 and 4; and 0, 1, 3, 4 and 5 (SHAPES 7.4).
             APPEND => Ok(0x19),
             APPENDED => Ok(0x3b),

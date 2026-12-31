@@ -9,7 +9,7 @@ import type { Options } from './options.ts'
 import type { Counts, Runner } from './runner.ts'
 import { type TapeCounts, tapeLine } from './tape.ts'
 import type { ClientReach } from './watch.ts'
-import { type ConfigName, CONFIG, readsFresh, shares } from './wasm.ts'
+import { type ConfigName, CONFIG, callsMethods, readsFresh, shares } from './wasm.ts'
 
 /** The runner's counts, which go on from one configuration to the next. */
 interface Counted { readonly counts: Counts, readonly tapes: TapeCounts, readonly calls: CallCounts }
@@ -128,7 +128,7 @@ const drain = (x: Ran, { counts: c }: Counted): string => {
     `scripted frames ${per(c.scripted)}, take items ${per(c.items)} (${per(c.takeBytes)} bytes), ` +
     `turns ${per(c.turns)}, takes ${per(c.takes)}, hand-ins ${per(c.handIns)}, ` +
     `kind 9 items ${kind(ANSWERS)}, own writes done ${per(c.ownDone)}, fault lines ${per(c.faults)}, ` +
-    (x.config === 'methods'
+    (callsMethods(x.config)
       ? `kind 2 items ${kind(CALL)}, run entries ${per(c.runEntries)}, run kind 9 items ${per(c.runAnswers)}, ` +
         `calls ended ${per(c.calls)}, run writes done ${per(c.runDone)}, read back ${per(c.runReads)}, ` +
         `CL7: calls on the frames ${per(c.trips)}, still ${per(c.still)}, their copies ${per(c.stillCopies)}, `

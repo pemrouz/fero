@@ -1,0 +1,11 @@
+= {"form":"cursor","resource":"07070707070707070707070707070707","incarnation":"2","groups":[{"group":"0","epoch":"0","index":"0","count":"0"},{"group":"7","epoch":"3","index":"1099511627776","count":"12"}]}
+02                                               # SHAPES 3.3 field 1 format: 2, a whole resource's
+07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 3.3 field 2 resource id: id16
+02                                               # SHAPES 3.3 field 3 incarnation: 2
+02                                               # SHAPES 3.3 field 7 groups: count, 2
+00 00                                            # SHAPES 3.3 field 8 place: group, u16, 0
+00 00                                            # SHAPES 3.3 field 8 place: a position, epoch 0, index 0
+00                                               # SHAPES 3.3 field 8 place: records read: 0, all of them
+07 00                                            # SHAPES 3.3 field 8 place: group, u16, 7
+03 80 80 80 80 80 20                             # SHAPES 3.3 field 8 place: a position, epoch 3, index 1099511627776
+0c                                               # SHAPES 3.3 field 8 place: records read: 12

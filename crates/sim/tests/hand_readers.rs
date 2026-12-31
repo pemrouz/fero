@@ -16,7 +16,9 @@
 //! code SHAPES 11.7 names and every one it does not is tried, with changes
 //! and without: only a named code reads, and only `threw` reads with
 //! changes. A handler's write may carry a ttl and an op, and the hand-in
-//! may be taken whole (since its batches), so the fuzz draws all three.
+//! may be taken whole (since its batches), and an end may name places, so
+//! the fuzz draws all four. It may hold a touch and a room write, but not
+//! when it is taken whole.
 //!
 //! This file and the slot test are the two tests here that name `wire`
 //! (`tests/rules.rs` checks): each holds one thing of wire's against the
@@ -24,8 +26,9 @@
 //! from `wire`.
 
 use core::fmt::Debug;
+use sim::beside::codes::code_name;
 use sim::beside::shapes::{
-    code_name, put_hand_in, read_hand_in, AskWrite, Change, Guard, HandIn, Op, Position, Step, Turn, Type, Value,
+    put_hand_in, read_hand_in, AskWrite, Change, Guard, HandIn, Op, Position, Step, Turn, Type, Value,
 };
 use wire::hand;
 use wire::Keys;
@@ -57,7 +60,7 @@ impl Rng {
 
 /// The laws of the page the fuzz bends, each with the name both readers
 /// refuse it by when it alone is bent.
-const LAWS: [(&str, &str); 21] = [
+const LAWS: [(&str, &str); 24] = [
     ("a text that is not UTF-8", "NotUtf8"),
     ("a value nested past 60", "TooDeep"),
     ("a float that holds a whole number of `i32`", "IntAsFloat"),
@@ -72,13 +75,16 @@ const LAWS: [(&str, &str); 21] = [
     ("a ttl on a change that is no update, or has `at`", "BadTtl"),
     ("an op on a change that is no update, or has `at`", "BadOp"),
     ("an add with bounds that names none", "BadOp"),
-    ("a touch", "BadOp"),
-    ("a room write", "BadRoom"),
+    ("a touch in one taken whole", "BadOp"),
+    ("a room write in one taken whole", "BadRoom"),
     ("a number of 0, or not above the one before it", "BadHand"),
     ("group \"none\" with outcome 0 or with a change", "BadHand"),
     ("group \"none\" taken whole", "BadHand"),
     ("a refusal code 11.7 does not name", "BadHand"),
     ("a change after a refusal code other than `threw`", "BadHand"),
+    ("places with no end", "BadHand"),
+    ("a place whose slot is 4,096", "BadSlot"),
+    ("places past 16, or whose slots do not rise", "BadCursor"),
 ];
 const TEXT: usize = 0;
 const DEEP: usize = 1;
@@ -101,6 +107,9 @@ const NONE: usize = 17;
 const NONE_WHOLE: usize = 18;
 const UNNAMED: usize = 19;
 const NAMED_WITH_CHANGES: usize = 20;
+const PLACED_ON: usize = 21;
+const SLOT: usize = 22;
+const PLACES: usize = 23;
 
 /// A maker of hand-ins that counts the laws it bends: `bent` is 0 for a
 /// hand-in the page allows, and `last` is the law bent last.
@@ -124,6 +133,15 @@ impl Maker {
             self.bent(law);
         }
         bend
+    }
+
+    /// Draws what a hand-in taken `whole` may not hold: there it bends `law`.
+    fn kept_from(&mut self, whole: bool, law: usize) -> bool {
+        if whole {
+            self.bend(30, law)
+        } else {
+            self.rng.rarely(20)
+        }
     }
 
     fn text(&mut self) -> Vec<u8> {
@@ -222,17 +240,17 @@ impl Maker {
         }
     }
 
-    /// One write of an ask (SHAPES 7.5 fields 14 to 16 and 20).
-    fn write(&mut self) -> AskWrite {
+    /// One write of an ask (SHAPES 7.5 fields 14 to 16 and 20), of a hand-in taken `whole` or not.
+    fn write(&mut self, whole: bool) -> AskWrite {
         // A touch, or a room write, as an ask of its own holds one: a
-        // hand-in holds neither.
-        if self.bend(100, TOUCH) {
+        // hand-in taken whole holds neither.
+        if self.kept_from(whole, TOUCH) {
             let value = Some(Value::Undefined);
             let change = Change { ty: Type::Update, rows: vec![self.step()], path: vec![], at: None, value };
             let ttl = self.rng.rarely(2).then(|| self.ttl());
             return AskWrite { ttl, op: Some(Op::Touch), ..AskWrite::plain(change, Guard::None) };
         }
-        if self.bend(100, ROOM) {
+        if self.kept_from(whole, ROOM) {
             let (ty, value) = self.rng.pick(&[(Type::Update, true), (Type::Remove, false)]);
             let value = value.then(|| Value::Object(vec![(b"u1".to_vec(), self.value(1))]));
             let change = Change { ty, rows: vec![self.step()], path: vec![], at: None, value };
@@ -268,6 +286,20 @@ impl Maker {
         AskWrite { change: Change { ty, rows, path, at, value }, guard, mark, ttl, op, room: false }
     }
 
+    /// Where an end says its run wrote: none, a few or 16 slots, rising; or
+    /// bent, 17, one twice, or one past the last slot.
+    fn places(&mut self) -> Vec<(u16, Position)> {
+        let count = self.rng.pick(&[0, 1, 2, 16]);
+        let mut slots: Vec<u16> = (0..count).map(|k| 255 * (k + 1)).collect();
+        if self.bend(40, PLACES) {
+            slots = self.rng.pick::<fn() -> Vec<u16>>(&[|| (0..17).collect(), || vec![9, 9], || vec![9, 8]])();
+        } else if self.bend(40, SLOT) {
+            slots.push(4096);
+            slots.drain(..slots.len().saturating_sub(16));
+        }
+        slots.into_iter().map(|slot| (slot, self.position())).collect()
+    }
+
     /// A hand-in (SHAPES 10.2), and whether its code was drawn alone: a
     /// refusal with its code from the whole byte and no change.
     fn hand_in(&mut self) -> HandIn {
@@ -297,6 +329,8 @@ impl Maker {
                 Turn::Refused(code, self.value(3))
             }
         };
+        // Taken whole, one time in six.
+        let whole = self.rng.rarely(6);
         // Changes: none for group "none" most times, else up to three.
         let count = if none && !self.rng.rarely(8) { 0 } else { self.rng.below(4) };
         // The numbers: from 1 or above and rising, by a step that is often
@@ -312,10 +346,11 @@ impl Maker {
             } else {
                 number += self.rng.pick(&[1, 1, 2, 128, 1 << 40]);
             }
-            changes.push((number, self.write()));
+            changes.push((number, self.write(whole)));
         }
-        // Taken whole, one time in six.
-        let whole = self.rng.rarely(6);
+        // Places on an end one time in four, on another turn bent.
+        let placed = if matches!(turn, Turn::Ended(_)) { self.rng.rarely(4) } else { self.bend(60, PLACED_ON) };
+        let places = placed.then(|| self.places());
         // The page's laws on a hand-in's own fields, each bent or kept by
         // what was drawn above.
         if none && (turn == Turn::Goes || !changes.is_empty()) {
@@ -337,6 +372,7 @@ impl Maker {
             ask: self.rng.pick(&[0, 1, 127, 128, 300, u64::MAX]),
             whole,
             turn,
+            places,
             changes,
         }
     }
@@ -355,11 +391,14 @@ struct Tally {
     /// change), and `threw` with a change.
     bare_code: u32,
     threw_with_changes: u32,
-    /// Taken: whole, and with a write that has a ttl, and with one that has
-    /// an op.
+    /// Taken: whole, and with places, and with a write that has a ttl, with one that has an op,
+    /// with a touch and with a room write.
     whole: u32,
+    placed: u32,
     with_ttl: u32,
     with_op: u32,
+    touched: u32,
+    roomed: u32,
     /// Refused, bent past one law alone: how many for each of [`LAWS`].
     alone: [u32; LAWS.len()],
 }
@@ -391,6 +430,9 @@ fn both(bytes: &[u8], keys: &mut Keys) -> Result<(), (impl Debug, impl Debug)> {
     group.extend_from_slice(&head.group.to_le_bytes());
     assert_eq!((&group[..], head.link, head.ask), (&tree.group[..], tree.link, tree.ask), "{bytes:02x?}");
     assert_eq!(h.whole(), tree.whole, "{bytes:02x?}: the readers part on field 3's bit 7");
+    let places = h.places().map(|p| p.map(|(slot, at)| (slot, u64::from(at.epoch()), at.seq())).collect::<Vec<_>>());
+    let plain = tree.places.as_ref().map(|p| p.iter().map(|(slot, at)| (*slot, at.epoch, at.seq)).collect::<Vec<_>>());
+    assert_eq!(places, plain, "{bytes:02x?}: the readers part on field 8");
     let same_turn = match (h.outcome(), &tree.turn) {
         (hand::Outcome::Goes, Turn::Goes) | (hand::Outcome::Ended(_), Turn::Ended(_)) => true,
         (hand::Outcome::Refused { code, .. }, Turn::Refused(plain, _)) => code == *plain,
@@ -400,11 +442,14 @@ fn both(bytes: &[u8], keys: &mut Keys) -> Result<(), (impl Debug, impl Debug)> {
     assert!(h.writes().map(|w| w.number).eq(tree.changes.iter().map(|(number, _)| *number)), "{bytes:02x?}");
     for (w, (_, plain)) in h.writes().zip(&tree.changes) {
         let flags = (w.write.marked, w.write.ttl, w.write.room);
-        assert_eq!(flags, (plain.mark, plain.ttl.unwrap_or(0), plain.room), "{bytes:02x?}");
+        // A touch with no ttl reads as the largest `u64`, which no bytes
+        // carry (spec/SURFACE.md 5.13 pick 7).
+        let none = if plain.op == Some(Op::Touch) { u64::MAX } else { 0 };
+        assert_eq!(flags, (plain.mark, plain.ttl.unwrap_or(none), plain.room), "{bytes:02x?}");
         assert!(same_op(&w.write.op, &plain.op), "{bytes:02x?}: the ops {:?} and {:?}", w.write.op, plain.op);
     }
-    let merges = tree.changes.iter().any(|(_, plain)| plain.op == Some(Op::Merge));
-    assert_eq!(h.merges(), merges, "{bytes:02x?}: the readers part on a merge");
+    let grows = tree.changes.iter().any(|(_, plain)| plain.room || matches!(plain.op, Some(Op::Merge | Op::Touch)));
+    assert_eq!(h.grows(), grows, "{bytes:02x?}: the readers part on a write measured as it is judged");
     Ok(())
 }
 
@@ -467,8 +512,11 @@ fn the_two_readers_of_a_hand_in_take_and_refuse_the_same_bytes() {
         t.refused += u32::from(!took);
         if took {
             t.whole += u32::from(h.whole);
+            t.placed += u32::from(h.places.is_some());
             t.with_ttl += u32::from(h.changes.iter().any(|(_, w)| w.ttl.is_some()));
             t.with_op += u32::from(h.changes.iter().any(|(_, w)| w.op.is_some()));
+            t.touched += u32::from(h.changes.iter().any(|(_, w)| w.op == Some(Op::Touch)));
+            t.roomed += u32::from(h.changes.iter().any(|(_, w)| w.room));
         }
         if let Turn::Refused(code, _) = &h.turn {
             let named = code_name(*code).is_some();
@@ -497,7 +545,8 @@ fn the_two_readers_of_a_hand_in_take_and_refuse_the_same_bytes() {
     assert!(t.taken > 300_000 && t.refused > 150_000, "{t:?}");
     assert!(t.mutated_taken > 20_000 && t.mutated_refused > 100_000, "{t:?}");
     assert!(t.bare_code > 20_000 && t.threw_with_changes > 20_000, "{t:?}");
-    assert!(t.whole > 20_000 && t.with_ttl > 20_000 && t.with_op > 20_000, "{t:?}");
+    assert!(t.whole > 20_000 && t.placed > 20_000 && t.with_ttl > 20_000 && t.with_op > 20_000, "{t:?}");
+    assert!(t.touched > 20_000 && t.roomed > 20_000, "{t:?}");
     assert!(t.alone[UNNAMED] > 20_000 && t.alone[NAMED_WITH_CHANGES] > 20_000, "{t:?}");
     // Each law was bent alone, with every other law kept, and refused.
     for ((law, _), alone) in LAWS.iter().zip(t.alone) {

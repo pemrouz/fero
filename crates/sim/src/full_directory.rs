@@ -360,21 +360,7 @@ impl FullWorld {
         let mut any = false;
         for m in read.messages().filter(|m| m.verb == frame::ASK) {
             let Ok(a) = wire::ask::ask(m.flags, m.body, &mut keys) else { continue };
-            let said = Answer {
-                ask: a.ask,
-                stage: 0,
-                code: WRONG_CLUSTER,
-                version: None,
-                skipped: false,
-                retry_after: None,
-                moved_to: None,
-                current: None,
-                reason: None,
-                result: None,
-                methods: 0,
-                check: None,
-                home: None,
-            };
+            let said = Answer::of(a.ask, WRONG_CLUSTER);
             put_answer(&mut out, &said).expect("an ANSWER writes");
             any = true;
         }

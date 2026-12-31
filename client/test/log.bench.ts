@@ -10,11 +10,11 @@
 // run's microseconds an entry and the middle of the five. Not a pin: a reading taken before a
 // change and after it, on the same box, to see what the change costs.
 import { Writer } from '../src/codec/num.ts'
-import { type Delta, LOG_READ } from '../src/codec/flow.ts'
+import { LOG_READ } from '../src/codec/flow.ts'
 import { type LogRecord } from '../src/codec/record.ts'
 import { Script, frameOf, opened, settle, type Any, type ServerSub } from './script.ts'
 import { K, change, slot } from './reading.ts'
-import { putDelta } from './server-half.ts'
+import { type DeltaOut, putDelta } from './server-half.ts'
 
 const WARM = 20
 const RUNS = 5
@@ -60,7 +60,7 @@ const rounds = (s: Script, it: AsyncIterator<Any>, ss: ServerSub, rec: (seq: num
     round++
     const records: LogRecord[] = []
     for (let i = 0; i < N; i++) records.push(rec(++seq, round))
-    const d: Delta = { sub: ss.sub.sub, touched: [{ slot: slot(K), at: { epoch: 0, seq } }], runs: [{ timeStep: 1, records }] }
+    const d: DeltaOut = { sub: ss.sub.sub, touched: [{ slot: slot(K), at: { epoch: 0, seq } }], runs: [{ timeStep: 1, records }] }
     const w = new Writer(1 << 16)
     putDelta(w, d)
     const frame = frameOf(w.copy())

@@ -142,23 +142,12 @@ pub fn put_change(out: &mut Vec<u8>, rows: &[Step<'_>], path: &[Step<'_>], at: O
 
 /// One list of a key's steps, read strictly, as a walk over its steps.
 /// It is made only by [`Reader::steps`], so every step in it reads.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Steps<'a> {
     left: u64,
     r: Reader<'a>,
     bytes: &'a [u8],
 }
-
-/// Two lists are equal when they hold the same bytes and the same steps are
-/// left to walk. The walk's reader holds the list's own bytes only, so what
-/// follows a list in the bytes it was read from does not count.
-impl PartialEq for Steps<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        self.left == other.left && self.bytes == other.bytes && self.r.rest() == other.r.rest()
-    }
-}
-
-impl Eq for Steps<'_> {}
 
 impl<'a> Steps<'a> {
     /// How many steps are left to walk: all of them, for a list not walked.

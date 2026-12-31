@@ -21,6 +21,7 @@
 // (the server page's 2.9).
 import { rule } from './rule.ts'
 import { randomBytes } from './world.ts'
+import { type SlotAt } from './codec/cursor.ts'
 import { isMarkStream } from './codec/record.ts'
 import { streamHex } from './error.ts'
 
@@ -72,6 +73,11 @@ export class Stream {
   onLife: (() => void) | null = null
   /** Asked before a new life takes `next` as its id: the client refuses an id one of its streams holds. */
   onId: ((next: bigint) => void) | null = null
+  /**
+   * Told as each of its attempts ends, by a handler's run (spec/METHODS.md pick 20): where it wrote,
+   * null where it may have written more than its answer says; and whether it was a call.
+   */
+  onWrote: ((places: readonly SlotAt[] | null, call: boolean) => void) | null = null
   /** Per resource, per slot. */
   #slots = new Map<string, Map<number, Slot>>()
   /** Per resource and slot, the last number of the life before this one. */

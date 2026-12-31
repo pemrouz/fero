@@ -150,7 +150,7 @@ impl Node {
         }
         for (link, sub, body) in p.subs {
             match ends {
-                Ok(()) => self.serve(remote(link), wire::flow::sub(&body).expect(KEPT)),
+                Ok(()) => self.serve(remote(link), wire::flow::sub(wire::flow::FRESH, &body).expect(KEPT)),
                 Err(to) => self.unserved(link, sub, to, out),
             }
         }

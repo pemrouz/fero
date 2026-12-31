@@ -1,0 +1,7 @@
+= {"form":"end","sub":"1","code":"104","where":null,"earliest":null,"at":{"epoch":"0","index":"300"}}
+33           # SHAPES 7.2 field 1 verb: 0x33, END (11.1)
+01           # SHAPES 7.2 field 2 flags: bit 0, field 4 is a whole resource's
+05 00 00 00  # SHAPES 7.2 field 3 length: u32, 5 bytes of body
+01           # SHAPES 7.6 END field 1 sub number: 1
+68           # SHAPES 7.6 END field 2 code: 104, expired (11.7)
+00 ac 02     # SHAPES 7.6 END field 4 earliest: an entry, as SHAPES 3.1: epoch 0, index 300

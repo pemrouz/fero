@@ -11,6 +11,11 @@
 // come `DELTA`s, whose records past the reader's place become entries, frozen, made once
 // (`changes.2`; `positions.4`), and an `END end` at its end.
 //
+// A row's reader is at its slot's position; the root's at an entry of each group's log, and at how
+// many of its records the loop took, where it stopped inside one (V5-110; spec/LOG.md "A whole
+// resource's place"). The entry comes whole again, and those are dropped. A whole's place given to a
+// row starts and ends it there, and its slot's place comes in a second `SNAP`.
+//
 // What the loop has not taken waits here, an entry for each record and, behind each message's
 // entries, its bytes: freed of the sub's credit once the loop has taken them all, so a slow loop
 // pauses its own reader, and the client holds at most its window and one message. A retry sends
@@ -24,14 +29,14 @@ import { type Stop, type When } from './world.ts'
 import { Refused } from './codec/num.ts'
 import { type Message, DELTA, MESSAGE_HEAD, SNAP } from './codec/frame.ts'
 import { BACKPRESSURE, BAD_CURSOR, END_CODE, EXPIRED, MOVED, RETRY } from './codec/code.ts'
-import { type Delta, type End, type LogRead, type Snap, type Start, type Until, putCredit, readDelta, readEnd, readSnap } from './codec/flow.ts'
-import { type SlotAt } from './codec/cursor.ts'
+import { type Delta, type End, type LogRead, type Snap, putCredit, readDelta, readEnd, readSnap } from './codec/flow.ts'
+import { type EntryAt, type GroupAt, type Place as At, type SlotAt } from './codec/cursor.ts'
 import { type Change } from './codec/change.ts'
 import { type Reason } from './codec/record.ts'
 import { slotOfStep, slotOfText } from './codec/slot.ts'
 import { type Parts, versionText } from './codec/version.ts'
 import { store as newStore } from './data.ts'
-import { Places, type Pos as Parsed, cursorOfOther, cursorText, logReadOf, past, posOf } from './positions.ts'
+import { type LogPlan, type Pos as Parsed, ZERO, cursorOfOther, cursorText, logReadOf, past, placeIn, posOf } from './positions.ts'
 import { type Folder, type Rec, foldIn, pictureWrite, recOf, runWrite, timeOf, versionNo } from './fold.ts'
 import { valueHere } from './get.ts'
 import { FeroError, fromWire, refused } from './error.ts'
@@ -78,7 +83,6 @@ export type ChangesOf<O extends boolean, E = Entry> = <const F extends Pos<O> | 
 // ---- Its options ----
 
 const ARGS = 'changes() takes from, to, credit, signal and until.'
-const ZERO: Parts = { epoch: 0, seq: 0 }
 /** An entry's value at a row or wider: the whole row's a record wrote (`Reader.entry`). */
 const WHOLE = Symbol('whole')
 
@@ -94,29 +98,29 @@ export const creditOf = (resource: string, v: unknown): number | FeroError => {
 const same = (a: unknown, b: unknown): boolean =>
   Object.is(a, b) || (a instanceof Uint8Array && b instanceof Uint8Array && a.length === b.length && a.every((x, i) => x === b[i]))
 
-/** A reader's plan at the call: its SUB body as given and the places its cursor names. */
-type Plan = { cursor: SlotAt[], log: LogRead }
-
-/** The checks of a start and an end once read: a cursor of another resource, or naming no place of the row, is `bad-cursor`. */
-const planOf = (res: Resource, rows: string[], path: string[], from: Parsed | FeroError, to: Parsed | FeroError | null): Plan | FeroError => {
+/** The checks of a start and an end once read: a cursor of another resource, of another row, or a row's on the root, is `bad-cursor`. */
+const planOf = (res: Resource, rows: string[], from: Parsed | FeroError, to: Parsed | FeroError | null): LogPlan | FeroError => {
   if (from instanceof FeroError) return from
   if (to instanceof FeroError) return to
   for (const p of [from, to]) {
     const other = p === null ? null : cursorOfOther(p, res)
     if (other !== null) return other
-    if (p?.kind === 'cursor' && rows.length === 1 && !p.cursor.slots.some((x) => x.slot === slotOfText(rows[0] as string))) {
-      return refused('bad-cursor', res.name, { detail: 'a cursor that names no place of the row', hint: 'Pass a cursor this lens gave: it names no place of this row.' })
-    }
+    if (p?.kind !== 'cursor' || !('slot' in p.cursor.place)) continue
+    // A row's cursor says nothing of the other rows.
+    if (rows.length === 0) return refused('bad-cursor', res.name, { detail: 'a row\'s cursor on the root', hint: 'Pass a cursor the whole resource gave, c.cursor of a connect() or a changes() on it: a row\'s names that row alone.' })
+    if (p.cursor.place.slot !== slotOfText(rows[0] as string)) return refused('bad-cursor', res.name, { detail: 'a cursor that names no place of the row', hint: 'Pass a cursor this lens gave: it names no place of this row.' })
   }
-  return logReadOf(rows, path, from, to, res.name)
+  return logReadOf(from, to, res.name)
 }
 
 // ---- One group's part ----
 
+/** Where a part is: its row's slot, or its group's log, on the root. */
+type Spot = SlotAt | GroupAt
 /** An entry waiting for the loop, with the place it moves the reader's cursor to. */
-interface Given { readonly entry: Entry, readonly slot: number, readonly at: Parts }
-/** A message's bytes, freed of its sub's credit once the loop has taken the entries before them. */
-interface Free { readonly part: LogPart, readonly sub: Sub, readonly no: number, readonly bytes: number, readonly place: readonly SlotAt[] }
+interface Given { readonly entry: Entry, readonly part: LogPart, at: Spot }
+/** A message's bytes, freed of its sub's credit once the loop has taken the entries before them, and the place after it. */
+interface Free { readonly part: LogPart, readonly sub: Sub, readonly no: number, readonly bytes: number, readonly at: Spot }
 
 /** One `SUB` of a reader: the reader of one group. It serves its subscription as a selection does (subs.ts). */
 export class LogPart {
@@ -126,17 +130,20 @@ export class LogPart {
   /** The row's slot, or -1 on the root. */
   readonly slot: number
   sub: Sub | null = null
-  /** Its place per slot: what it has read, so a record at or below it is dropped. */
-  readonly at = new Places()
+  /** The places its start and its end name, a cursor's; null for none. */
+  readonly from: Spot | null
+  readonly to: Spot | null
+  /** Its place, what it has read, so a record at or below it is dropped; null until it is known: a cursor's, or the start's from its `SNAP`. */
+  at: Spot | null
+  /** The place after the last entry the loop took: its part of the reader's cursor. */
+  given: Spot | null
   /** Now's place, from its first `SNAP`: fixed at the call. */
-  now: SlotAt[] | null = null
+  now: Spot | null = null
   /** Its first `SNAP` came: the reader is open in its group. */
   open = false
   /** It starts or ends at now: until it is open, this process's later writes to its group wait (`changes.1`, V5-104). */
   holds = false
   ended = false
-  /** Its cursor's place is known: a cursor's, or the start's from its `SNAP`. */
-  placed = false
   /** This `SUB`'s `SNAP`s so far, and how many its start brings. */
   snaps = 0
   expect = 1
@@ -150,11 +157,17 @@ export class LogPart {
   /** Bytes freed of its sub's credit, not sent yet. */
   owed = 0
 
-  constructor(reader: Reader, group: number, slot: number) {
+  constructor(reader: Reader, group: number, slot: number, from: Spot | null, to: Spot | null) {
     this.reader = reader
     this.group = group
     this.slot = slot
+    this.from = from
+    this.to = to
+    this.at = this.given = this.#owns(from) ? from : null
   }
+
+  /** Whether a place is its own kind: a whole's is not a row's place, whose slot stands somewhere before it. */
+  #owns(x: Spot | null): boolean { return x !== null && (this.slot < 0 || 'slot' in x) }
 
   get reads(): this { return this }
   get res(): Resource { return this.reader.res }
@@ -162,20 +175,26 @@ export class LogPart {
 
   covers(slot: number): boolean { return this.slot < 0 ? this.res.routes?.groupOf(slot) === this.group : slot === this.slot }
 
-  /** Its `SUB`'s cursor and body: its place where it has one, else the start as given (pick 9, a retry). */
-  body(): { cursor: SlotAt[], log: LogRead, credit: number } {
-    const plan = this.reader.plan as Plan
+  /** Its `SUB`'s cursor and body: its place where it has one, else the start as given (pick 9, a retry), a count back with now's place. */
+  body(): { cursor: SlotAt[], at: EntryAt | null, log: LogRead, credit: number } {
+    const { rows, path, credit, plan } = this.reader
+    const { start, end } = plan as LogPlan
     this.snaps = this.owed = 0
     this.picture = null
-    const placed = this.at.count > 0
-    const start: Start = placed ? { kind: 'place' } : plan.log.start
-    const cursor = placed ? this.at.slots() : start.kind === 'back' && this.now !== null ? this.now : []
-    this.expect = start.kind === 'place' ? 1 : 2
-    this.version = start.kind === 'version'
-    const until = plan.log.end
-    const end: Until = until.kind !== 'place' ? until
-      : { kind: 'place', place: until.place.length === 0 ? this.now ?? [] : until.place.filter((x) => this.covers(x.slot)) }
-    return { cursor, log: { rows: plan.log.rows, path: plan.log.path, start, end }, credit: this.reader.credit }
+    const from = this.at ?? this.from
+    this.expect = (from === null ? start.kind === 'place' : this.#owns(from)) ? 1 : 2
+    this.version = from === null && start.kind === 'version'
+    const beside = from ?? (start.kind === 'back' ? this.now : null)
+    const to = this.to ?? this.now
+    return {
+      cursor: beside !== null && 'slot' in beside ? [beside] : [],
+      at: beside === null || 'slot' in beside ? null : beside,
+      log: {
+        rows, path, start: from === null ? start : { kind: 'place' },
+        end: end.kind !== 'place' || to === null ? end : 'slot' in to ? { kind: 'place', place: [to] } : { kind: 'entry', at: to },
+      },
+      credit,
+    }
   }
 
   /** A `SNAP`, `DELTA` or `END` on its subscription. A throw closes its link. */
@@ -183,8 +202,8 @@ export class LogPart {
     const bytes = MESSAGE_HEAD + m.body.length
     try {
       if (m.verb === SNAP) this.#snap(readSnap(m.flags, m.body), bytes)
-      else if (m.verb === DELTA) this.#delta(s, readDelta(m.body), bytes)
-      else this.#end(s, readEnd(m.body), bytes)
+      else if (m.verb === DELTA) this.#delta(s, readDelta(m.flags, m.body), bytes)
+      else this.#end(s, readEnd(m.flags, m.body), bytes)
     } catch (e) {
       if (!(e instanceof Refused)) throw e
       this.reader.subs.close(s, 'stopped', true)
@@ -200,32 +219,33 @@ export class LogPart {
     this.owed += bytes
     if (!snap.last) return
     this.picture = null
-    const place = snap.place ?? []
-    if (place.some((x) => !this.covers(x.slot)) || ++this.snaps > this.expect) throw new LinkFault('a log reader\'s SNAP its start does not bring')
+    const slots = snap.place ?? [], root = this.slot < 0
+    const place = root ? snap.at && { group: this.group, ...snap.at } : slots[0]
+    if (!place || root === (snap.at === null) || slots.some((x) => !this.covers(x.slot)) || ++this.snaps > this.expect) throw new LinkFault('a log reader\'s SNAP its start does not bring')
     const r = this.reader
     if (this.snaps === 1) {
       this.now ??= place
-      // From now: its place is now's.
-      if (this.expect === 1 && this.at.count === 0 && r.plan?.log.start.kind !== 'earliest') for (const x of place) this.at.set(x.slot, x.at)
-      this.first = { at: place[0]?.at, row: pic.rows()[0] ?? null }
-    } else {
-      for (const x of place) this.at.set(x.slot, x.at)
+      this.first = { at: slots[0]?.at, row: pic.rows()[0] ?? null }
     }
+    // From now, its place is now's; a start found, `'earliest'`'s too, is where a cut left it (pick 2).
+    if (this.snaps === 2 || (this.expect === 1 && this.at === null)) this.at = this.given = place
     // Below a row, a start at the first SNAP's place, from now or found there, has no feed before it: the
     // lens's value is that SNAP's row. Else the feed's records up to the start build it.
     if (r.deep) {
-      const [mine, p] = [this.at.get(this.slot), this.first.at]
-      this.fromSnap = mine !== null && p !== undefined && !past(p, mine) && !past(mine, p)
+      const [mine, p] = [this.#slotAt(), this.first.at]
+      this.fromSnap = this.at !== null && p !== undefined && !past(p, mine) && !past(mine, p)
       if (this.snaps === 1 || this.fromSnap) r.seed(this.fromSnap ? this.first.row : null)
     }
-    // A found start's place, `'earliest'`'s too: where a cut left it (pick 2).
-    if (this.snaps === this.expect && (this.snaps === 2 || !this.placed)) r.place(this, this.at.slots())
     r.opened(this)
   }
 
+  /** Its row's position. */
+  #slotAt(): Parts { return (this.at as SlotAt | null)?.at ?? ZERO }
+
   #delta(s: Sub, d: Delta, bytes: number): void {
-    const r = this.reader
+    const r = this.reader, root = this.slot < 0
     if (this.snaps < this.expect || this.picture !== null) throw new LinkFault('a DELTA before a log reader\'s SNAP')
+    if (d.whole !== root) throw new LinkFault('a DELTA of another selector on a log reader')
     const listed = new Map<number, Parts>()
     for (const t of d.touched) {
       if (!this.covers(t.slot)) throw new LinkFault(`a DELTA listing slot ${t.slot}, not its log reader's`)
@@ -234,8 +254,14 @@ export class LogPart {
     for (const run of d.runs) {
       const time = timeOf(s.lastTime, run.timeStep)
       s.lastTime = time
+      // The root's place before the run, and how far into the run's entry it is.
+      const { epoch, index, count } = root ? this.at as GroupAt : { epoch: 0, index: 0, count: 0 }
+      const had = !root || run.index > index ? 0 : run.index === index && count > 0 ? count : Infinity
+      let n = 0
+      let last: Given | null = null
       for (const rec of run.records) {
         const b = rec.body
+        n++
         if (b.kind === 'skipped') continue
         const step = b.kind === 'change' ? b.change.rows[0] : b.kind === 'outcome' ? b.rows[0] : undefined
         if (r.key !== null && b.kind !== 'mark' && step !== r.key) throw new LinkFault('a record of another partition on a row\'s log reader')
@@ -244,21 +270,27 @@ export class LogPart {
         if (top === undefined || !this.covers(slot)) throw new LinkFault(`a record of slot ${slot}, which its DELTA does not list`)
         // Each record its own version: its slot's epoch and its own sequence (`positions.4`). Off, the DELTA's listed one.
         const v = rule('positions.4', () => ({ epoch: top.epoch, seq: rec.seq }), top)
-        if (!past(v, this.at.get(slot) ?? ZERO)) {
+        if (root ? n <= had : !past(v, this.#slotAt())) {
           // At or below its place: had, and dropped; below a row, from a place before now, folded into the lens's value.
           if (r.deep && !this.fromSnap && b.kind === 'change' && r.mine(b.change)) r.below(b.change, v, time, rec.reason, false)
           continue
         }
-        this.at.set(slot, v)
+        const at: Spot = root ? { group: this.group, epoch, index: run.index, count: n } : { slot, at: v }
+        if (!root) this.at = at
         if (b.kind !== 'change' || !r.mine(b.change)) continue
         const c = b.change
         const e = r.deep ? r.below(c, v, time, rec.reason, true) : r.entry(c, v, time, rec.reason, WHOLE)
-        if (e !== null) r.push({ entry: e, slot, at: v })
+        if (e !== null) r.push(last = { entry: e, part: this, at })
       }
+      if (n <= had) continue
+      // The entry is read whole, once its last change is given: one place has one text.
+      if (root) this.at = { group: this.group, epoch, index: run.index, count: 0 }
+      if (root && last !== null) last.at = this.at as Spot
     }
-    // Its DELTA lists its slots at their last sequence: a row's reader counts the other rows' records there.
-    for (const [slot, top] of listed) if (past(top, this.at.get(slot) ?? ZERO)) this.at.set(slot, top)
-    r.push({ part: this, sub: s, no: s.no, bytes, place: d.touched })
+    // A row's DELTA lists its slot at its last sequence: the other rows' records there are counted.
+    const top = root ? undefined : d.touched[0]
+    if (top !== undefined && past(top.at, this.#slotAt())) this.at = top
+    r.push({ part: this, sub: s, no: s.no, bytes, at: this.at as Spot })
     r.settle()
   }
 
@@ -269,7 +301,7 @@ export class LogPart {
     r.subs.close(s, 'ended', false)
     // `bad-cursor` after a version is `bad-position`: the client knows it sent one (pick 3).
     if (e.code === END_CODE) r.partEnded(this)
-    else if (e.code === EXPIRED) r.fail(new FeroError({ code: 'expired', outcome: 'refused', resource: this.name, detail: 'the log read: its start is past what the log keeps', earliest: cursorText(this.res.id, this.res.incarnation, e.earliest ?? []), hint: 'Read again from e.earliest, the earliest place the log keeps.' }))
+    else if (e.code === EXPIRED) r.fail(new FeroError({ code: 'expired', outcome: 'refused', resource: this.name, detail: 'the log read: its start is past what the log keeps', earliest: cursorText(this.res.id, this.res.incarnation, r.earliest(this, e.at ? { group: this.group, ...e.at } : e.earliest?.[0] as SlotAt)), hint: 'Read again from e.earliest, the earliest place the log keeps.' }))
     else if (e.code === BAD_CURSOR && this.version) r.fail(refused('bad-position', this.name, { detail: 'the log read: a version of another partition, or past its last change', hint: 'Pass a version this partition gave, such as ack.version.' }))
     else r.fail(fromWire(e.code, { outcome: 'refused', resource: this.name, detail: 'the log read' }))
   }
@@ -294,7 +326,8 @@ export class Reader implements Changes<Entry> {
   /** Its number in the client, on each of its entries: a write from one names it so, and an entry printed shows no more. */
   readonly id: number
   readonly res: Resource
-  /** The row's key, or null on the root. */
+  /** The lens's row key, of no step on the root; its first step is the partition's. */
+  readonly rows: string[]
   readonly key: string | null
   /** At depth 2, the row's in its partition: the partition's other rows' records are counted, not given. */
   readonly second: string | undefined
@@ -303,15 +336,13 @@ export class Reader implements Changes<Entry> {
   readonly deep: boolean
   /** Its window: the sub's credit, in bytes. */
   readonly credit: number
-  plan: Plan | null = null
+  plan: LogPlan | null = null
   readonly parts: LogPart[] = []
   readonly closed: Promise<void>
   #closes: { ok: () => void, err: (e: unknown) => void } | null = null
   readonly #buf: (Given | Free)[] = []
   #head = 0
   readonly #wants: Want[] = []
-  /** Where the loop is: the place after the last entry given. */
-  readonly #given = new Places()
   /** No more frames come: its parts ended, or it failed. */
   #ending = false
   #done = false
@@ -327,6 +358,7 @@ export class Reader implements Changes<Entry> {
     this.#logs = logs
     this.id = ++logs.made
     this.res = res
+    this.rows = rows
     this.key = rows[0] ?? null
     this.second = rows[1]
     this.path = path
@@ -352,33 +384,42 @@ export class Reader implements Changes<Entry> {
   /** Whether `slot` is its selection's. */
   covers(slot: number): boolean { return this.key === null || slot === slotOfText(this.key) }
 
+  /** The place after the last entry given; a row's from a whole's place, that place until its own is known. */
   get cursor(): Cursor {
-    if (!this.parts.every((p) => p.placed)) throw refused('not-ready', this.res.name, { detail: 'a reader\'s cursor before its start is placed', hint: 'Read cursor once the loop has an entry: before, the start\'s place is not known.' })
-    return cursorText(this.res.id, this.res.incarnation, this.#given.slots()) as Cursor
+    const at = this.parts.map((p) => p.given)
+    const known = at.length > 0 && !at.includes(null)
+    const place = this.key === null ? known ? at as GroupAt[] : null : known ? at[0] as SlotAt : this.plan?.from ?? null
+    if (place === null) throw refused('not-ready', this.res.name, { detail: 'a reader\'s cursor before its start is placed', hint: 'Read cursor once the loop has an entry: before, the start\'s place is not known.' })
+    return cursorText(this.res.id, this.res.incarnation, place) as Cursor
+  }
+
+  /**
+   * The earliest place the log keeps, from `part`'s. A whole resource's has the other groups' too, where the loop is
+   * once it took what waits: a group with none is at its log's start, or left out, at now, where the read began there.
+   */
+  earliest(part: LogPart, at: Spot): At {
+    if ('slot' in at) return at
+    const start = this.plan?.start.kind === 'place' ? null : { epoch: 0, index: 0, count: 0 }
+    return this.parts.flatMap((p) => (p === part ? at : p.at as GroupAt | null ?? (start && { group: p.group, ...start })) ?? [])
   }
 
   /** Its `SUB`s go: one a group it covers, each from its cursor's places in it. */
-  begin(plan: Plan): void {
+  begin(plan: LogPlan): void {
     if (this.#done) return
     const routes = this.res.routes as Routes
     this.plan = plan
-    const [slot, start, end] = [this.key === null ? -1 : slotOfText(this.key), plan.log.start.kind, plan.log.end]
+    const [slot, start, end] = [this.key === null ? -1 : slotOfText(this.key), plan.start.kind, plan.end.kind]
     for (const g of slot < 0 ? routes.groups() : [routes.groupOf(slot)]) {
-      const p = new LogPart(this, g, slot)
-      for (const x of plan.cursor) if (p.covers(x.slot)) p.at.set(x.slot, x.at)
       // A cursor's place is its own. Any other start is placed by the `SNAP` that names it; `'earliest'`'s too, since
-      // a cut made before the open may have taken the log's start. A group the cursor names no slot of starts at now.
-      if (p.at.count > 0) this.place(p, p.at.slots())
-      // Now, a start or an end there, is fixed only by the first `SNAP`: an end place naming none of the group's slots is now.
-      p.holds = start === 'back' || (start === 'place' && !p.placed) || (end.kind === 'place' && !end.place.some((x) => p.covers(x.slot)))
+      // a cut made before the open may have taken the log's start. A group the cursor does not name starts at now.
+      const p = new LogPart(this, g, slot, placeIn(plan.from, g), placeIn(plan.to, g))
+      // Now, a start or an end there, is fixed only by the first `SNAP`: an end place that does not name the group is now.
+      p.holds = start === 'back' || (start === 'place' && p.from === null) || (end === 'place' && p.to === null)
       this.parts.push(p)
       p.sub = this.subs.open(p, g)
     }
     this.#logs.net.poke()
   }
-
-  /** A part's cursor is placed at `slots`. */
-  place(p: LogPart, slots: readonly SlotAt[]): void { p.placed = true; for (const x of slots) this.#given.set(x.slot, x.at) }
 
   /** A part's `SNAP` came: once the reader is open, the writes it held may go. */
   opened(p: LogPart): void {
@@ -471,7 +512,7 @@ export class Reader implements Changes<Entry> {
       const g = this.#buf[this.#head] as Given | undefined
       if (g === undefined) { if (!this.#ending) return; this.#finish(); continue }
       this.#take()
-      this.#given.set(g.slot, g.at)
+      g.part.given = g.at
       ;(this.#wants.shift() as Want).ok({ value: g.entry, done: false })
       this.#frees()
     }
@@ -484,10 +525,10 @@ export class Reader implements Changes<Entry> {
 
   /** Each message at the head, its entries taken: its bytes freed of its sub's credit, and the cursor past it. */
   #frees(): void {
-    for (let x = this.#buf[this.#head]; x !== undefined && 'part' in x; x = this.#buf[this.#head]) {
+    for (let x = this.#buf[this.#head]; x !== undefined && 'sub' in x; x = this.#buf[this.#head]) {
       this.#take()
       const p = x.part
-      for (const t of x.place) if (past(t.at, this.#given.get(t.slot) ?? ZERO)) this.#given.set(t.slot, t.at)
+      p.given = x.at
       // A message of a sub it left frees nothing: that sub's credit went with it.
       if (p.sub !== x.sub || x.sub.no !== x.no || !x.sub.on) continue
       p.owed += x.bytes
@@ -570,12 +611,12 @@ export class Logs {
     // Before the layout is known (`open.4`) it waits for that, which its cursor is read against.
     if (res.routes === null || from instanceof Promise || to instanceof Promise) {
       void Promise.all([from, to, res.known]).then(([f, t]) => {
-        const plan = planOf(res, rows, path, f, t)
+        const plan = planOf(res, rows, f, t)
         if (plan instanceof FeroError) r.fail(plan)
         else r.begin(plan)
       }, (e: unknown) => { r.fail(e) })
     } else {
-      const plan = planOf(res, rows, path, from, to)
+      const plan = planOf(res, rows, from, to)
       if (plan instanceof FeroError) throw plan
       r.begin(plan)
     }

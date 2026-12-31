@@ -8,12 +8,12 @@
 // (`hold.1`'s client half); the last `disconnect` sends `END` on each of its subscriptions
 // (`subscribe.27`). A one-time read is a subscription too, selector 3.
 //
-// A selection keeps its place per slot, its cursor, as the server's positions only
-// (`selection.2`). A picture goes in as one change: held rows of its slots that it lacks are
+// A selection keeps its place per slot, and a whole its groups' in their logs, its cursor, as the
+// server's positions only (`selection.2`). A picture goes in as one change: held rows of its slots that it lacks are
 // removed, rows whose version differs are put, and its slots take its place (`subscribe.10` to
-// `.13`, `.37`). A `DELTA`'s record at or below its slot's cursor is dropped (`selection.3`); on a
+// `.13`, `.37`). A `DELTA`'s record at or below its slot's place is dropped (`selection.3`); on a
 // whole link the next is taken and past it is a gap (`subscribe.14`); each taken record is folded
-// once and its slot's cursor moves to it (`subscribe.15`, `.16`). As the whole's picture of a
+// once and its slot's place moves to it (`subscribe.15`, `.16`). As the whole's picture of a
 // group comes, each partition of it with a `SUB` of its own hands over, and one ahead of the
 // picture leaves its row, so no row goes back; when the whole ends, a partition it covered
 // subscribes again from its row's place, the whole's for its slot or where it was ahead, or, not
@@ -23,13 +23,13 @@ import { Refused } from './codec/num.ts'
 import { type Message, DELTA, END, SNAP } from './codec/frame.ts'
 import { BACKPRESSURE, ENDED, END_CODE, EXPIRED, MOVED, RETRY, codeName } from './codec/code.ts'
 import { type Delta, type End, type Row, type Run, type Snap, readDelta, readEnd, readSnap } from './codec/flow.ts'
-import { type SlotAt } from './codec/cursor.ts'
+import { type EntryAt, type GroupAt, type SlotAt } from './codec/cursor.ts'
 import { type Change, type Step } from './codec/change.ts'
 import { type LogRecord } from './codec/record.ts'
-import { SLOTS, slotOfStep, slotOfText } from './codec/slot.ts'
+import { slotOfStep, slotOfText } from './codec/slot.ts'
 import { type Parts, versionText } from './codec/version.ts'
 import { type Store, freeze, store as newStore } from './data.ts'
-import { Places, Positions, atOrPast, cursorText, past, slotsOf } from './positions.ts'
+import { type Places, Positions, type WholeAt, ZERO, atOrPast, cursorText, past, placeIn, withGroup } from './positions.ts'
 import { type Entry, type Folder, type Put, type Taken, Unfoldable, adds, checkKey, commit, deliver, fold, foldIn, perRun, pictureWrite, runWrite, storedAt, storedText, timeOf, versionNo } from './fold.ts'
 import { type Callback, type LinkArgs, type LinkSource, LiveLink, says } from './connect.ts'
 import { type Ends, type GetOpts, NAMED, PLAIN, answersHere, endsOf, everyRow, keepsRow, leafAt, namedStep, notHeld, valueHere, withVersion } from './get.ts'
@@ -42,8 +42,8 @@ import { Picture } from './picture.ts'
 import { depthOf } from './key.ts'
 import { type Sub, type Subs } from './subs.ts'
 
-const ZERO: Parts = { epoch: 0, seq: 0 }
 const NONE: ReadonlySet<string> = new Set()
+const NOWHERE: ReadonlyMap<number, Parts> = new Map()
 
 /** A frame the client cannot take: its link closes (`links.3`'s client half). */
 function fault(what: string): never { throw new LinkFault(what) }
@@ -72,6 +72,7 @@ interface Base {
   /** Its count of commits: only `selection.2`'s off form reads it. */
   commits: number
   done: boolean
+  /** Its place per slot. */
   readonly places: Places
   /**
    * Per slot, the floor it must reach before it is ready: the highest position this process had
@@ -81,7 +82,7 @@ interface Base {
 }
 
 /** A whole resource's selection. */
-interface Whole extends Base {
+interface Whole extends Base, WholeAt {
   readonly kind: 'whole'
   readonly subs: Map<number, Sub>
   /** The groups whose picture is in. */
@@ -176,7 +177,7 @@ export class Reads {
   /** The one-time reads with no answer yet, each with its subscription. */
   readonly #onetime = new Map<Read, Sub>()
   /** Root `get()`s that wait for the ready whole to reach this process's floor in every slot. */
-  readonly #waiting: { ok: (v: unknown) => void, err: (e: unknown) => void }[] = []
+  readonly #waiting: { version: boolean, ok: (v: unknown) => void, err: (e: unknown) => void }[] = []
   /** The rows closed selections left, under a hold as a size (`share.3`). */
   readonly #kept = new KeptRows()
 
@@ -243,7 +244,8 @@ export class Reads {
 
   #newWhole(): Whole {
     const kept = this.#kept.take(null)
-    const w: Whole = { kind: 'whole', reads: this, holds: 0, linger: null, ready: false, links: new Set(), commits: 0, done: false, places: (kept?.at as Places | undefined) ?? new Places(), need: new Map(), subs: new Map(), has: new Set(), left: new Map() }
+    const at = kept?.at as WholeAt | undefined
+    const w: Whole = { kind: 'whole', reads: this, holds: 0, linger: null, ready: false, links: new Set(), commits: 0, done: false, places: at?.places ?? new Map(), cursor: at?.cursor ?? [], need: new Map(), subs: new Map(), has: new Set(), left: new Map() }
     this.#whole = w
     this.#subscribe(w)
     if (kept !== null) {
@@ -251,7 +253,7 @@ export class Reads {
       const ahead = new Set<string>()
       for (const g of w.subs.keys()) {
         w.has.add(g)
-        for (const k of this.#joined(w, g, (slot) => w.places.get(slot))) ahead.add(k)
+        for (const k of this.#joined(w, g, w.places)) ahead.add(k)
       }
       this.#putBack(kept.rows.filter((r) => !ahead.has(r.key)))
       w.ready = true
@@ -280,7 +282,7 @@ export class Reads {
     const kept = this.#kept.take(key)
     const slot = slotOfText(key)
     const group = this.#groupOf(slot)
-    const p: Part = { kind: 'part', reads: this, key, slot, group, holds: 0, linger: null, ready: false, links: new Set(), commits: 0, done: false, places: new Places(), need: new Map(), sub: null }
+    const p: Part = { kind: 'part', reads: this, key, slot, group, holds: 0, linger: null, ready: false, links: new Set(), commits: 0, done: false, places: new Map(), need: new Map(), sub: null }
     this.#parts.set(key, p)
     // Inside a live whole, no SUB of its own (`selection.4`). Off, it sends its own.
     if (rule('selection.4', () => this.#covers(group), false)) this.#coverReady(p)
@@ -318,13 +320,8 @@ export class Reads {
   /** The selection's place now, made into text when called. */
   #cursorNow(sel: Whole | Part): () => string {
     const { res } = this
-    if (sel.kind === 'whole') {
-      const copy = sel.places.copy()
-      return () => cursorText(res.id, res.incarnation, slotsOf(copy))
-    }
-    const at = this.#placeOf(sel)
-    const slots: SlotAt[] = at === null ? [] : [{ slot: sel.slot, at }]
-    return () => cursorText(res.id, res.incarnation, slots)
+    const place = sel.kind === 'whole' ? sel.cursor : { slot: sel.slot, at: this.#placeOf(sel) ?? ZERO }
+    return () => cursorText(res.id, res.incarnation, place)
   }
 
   // ---- Who holds a row (2.8, "The handover") ----
@@ -335,10 +332,13 @@ export class Reads {
     return w !== null && !w.done && w.has.has(g)
   }
 
+  /** The whole's place for a slot of group `g`: null before that group's picture, which names the slots something was written to alone. */
+  #wholeAt(w: Whole, g: number, slot: number): Parts | null { return w.has.has(g) ? w.places.get(slot) ?? ZERO : null }
+
   /** A partition's place: its own, or while it reads the whole's rows, the whole's for its slot, or where its row is ahead of that. */
   #placeOf(p: Part, w = this.#whole): Parts | null {
-    if (p.sub !== null || w === null) return p.places.get(p.slot)
-    const at = w.places.get(p.slot)
+    if (p.sub !== null || w === null) return p.places.get(p.slot) ?? null
+    const at = this.#wholeAt(w, p.group, p.slot)
     const left = w.left.get(p.key)?.at
     return left !== undefined && (at === null || past(left, at)) ? left : at
   }
@@ -360,7 +360,7 @@ export class Reads {
     const w = this.#whole
     const g = this.res.routes?.groupOf(slot)
     if (w === null || w.done || g === undefined || (w.holds === 0 && !mine && !lingering)) return null
-    return { at: w.has.has(g) ? w.places.get(slot) : null }
+    return { at: this.#wholeAt(w, g, slot) }
   }
 
   /**
@@ -375,7 +375,7 @@ export class Reads {
   #retake(sel: Whole | Part): void {
     if (!sel.ready) return
     if (sel.kind === 'whole') {
-      for (const slot of this.positions.behind(sel.places)) sel.need.set(slot, this.positions.at(slot) as Parts)
+      for (const [slot, floor] of this.positions.behind(sel.places)) sel.need.set(slot, floor)
       sel.ready = sel.need.size === 0
     } else if (sel.sub === null || this.#floorPast({ slot: sel.slot, at: sel.places.get(sel.slot) ?? ZERO }) !== null) {
       sel.ready = false
@@ -509,7 +509,7 @@ export class Reads {
     const whole = sel.kind === 'whole'
     const subs = whole ? [...sel.subs.values()] : sel.sub === null ? [] : [sel.sub]
     if (!sel.ready || subs.some((s) => s.over)) return
-    const at = whole ? sel.places : this.#placeOf(sel)
+    const at = whole ? { places: sel.places, cursor: sel.cursor } : this.#placeOf(sel)
     const key = whole ? null : sel.key
     const keys = key === null ? this.#store.keys() : this.#store.row(key) === undefined ? [] : [key]
     const bytes = this.#store.bytes(key) * keys.length
@@ -567,10 +567,11 @@ export class Reads {
     const store = this.#store
     if (rows.length === 0) {
       const now = this.#rootRead()
-      if (now === 'answer') return Promise.resolve(everyRow(store))
+      if (now === 'answer') return Promise.resolve(this.#rows(version))
       if (now === 'none') return Promise.reject(notHeld(this.name))
       return new Promise<unknown>((ok, err) => {
-        const x = this.#ends(opts, [], false, () => { this.#waiting.splice(this.#waiting.indexOf(x), 1) }, ok, err)
+        const ends = this.#ends(opts, [], false, () => { this.#waiting.splice(this.#waiting.indexOf(x), 1) }, ok, err)
+        const x = { version, ok: ends.ok, err: ends.err }
         this.#waiting.push(x)
       })
     }
@@ -680,11 +681,17 @@ export class Reads {
     const w = this.#whole
     if (w === null || w.done || w.holds === 0) return 'none'
     if (!w.ready) return rule('selection.6', () => 'wait', 'answer')
-    return this.positions.reached(w.places) ? 'answer' : 'wait'
+    return this.positions.behind(w.places).length === 0 ? 'answer' : 'wait'
+  }
+
+  /** The root's answer: every row, with `version` beside the whole's place, the text `c.cursor` gives (`get.3`). */
+  #rows(version: boolean): unknown {
+    const value = everyRow(this.#store)
+    return version ? Object.freeze({ value, version: this.#cursorNow(this.#whole as Whole)() }) : value
   }
 
   /**
-   * A selection's cursor moved, it stopped or it ended: the root reads that wait are answered or
+   * A selection's place moved, it stopped or it ended: the root reads that wait are answered or
    * refused once `#rootRead` says so; then the writes are told.
    */
   #told(): void {
@@ -692,7 +699,7 @@ export class Reads {
       const now = this.#rootRead()
       if (now !== 'wait') {
         for (const x of this.#waiting.splice(0)) {
-          if (now === 'answer') x.ok(everyRow(this.#store))
+          if (now === 'answer') x.ok(this.#rows(x.version))
           else x.err(notHeld(this.name))
         }
       }
@@ -706,8 +713,8 @@ export class Reads {
   frame(s: Sub, m: Message): void {
     try {
       if (m.verb === SNAP) this.#snap(s, readSnap(m.flags, m.body))
-      else if (m.verb === DELTA) this.#delta(s, readDelta(m.body))
-      else this.#ended(s, readEnd(m.body))
+      else if (m.verb === DELTA) this.#delta(s, readDelta(m.flags, m.body))
+      else this.#ended(s, readEnd(m.flags, m.body))
     } catch (e) {
       if (e instanceof Refused && e.why === 'MustUnderstand' && m.verb !== END) this.#must(s)
       else if (e instanceof Unfoldable) this.#stop(s, new Stopped(e.message.replace(/^fero: /, '')), true)
@@ -739,13 +746,14 @@ export class Reads {
     // Off, each part goes in as it comes, a picture of its own.
     if (rule('subscribe.37', () => true, false) && !snap.last) return
     if (snap.last) s.picture = null
-    this.#take(s, picture.rows(), snap.place)
+    this.#take(s, picture.rows(), snap.place, snap.at)
   }
 
-  /** A picture, whole: its checks, then the store as one change. */
-  #take(s: Sub, rows: readonly Row[], place: readonly SlotAt[] | null): void {
+  /** A picture, whole: its checks, then the store as one change. `entry`: a whole's place in its group's log, whose slots with nothing written `place` leaves out. */
+  #take(s: Sub, rows: readonly Row[], place: readonly SlotAt[] | null, entry: EntryAt | null): void {
     const sel = selOf(s)
     if (place !== null) {
+      if ((sel.kind === 'whole') !== (entry !== null)) fault('a picture\'s place of another selector')
       for (const x of place) if (!s.covers(x.slot)) fault(`a picture's place names slot ${x.slot}, not its subscription's`)
       if (sel.kind !== 'whole' && place.length !== 1) fault('a partition\'s picture whose place is not its slot alone')
       this.positions.seeAll(place)
@@ -769,18 +777,18 @@ export class Reads {
     // selection that shows rows already, is not taken: it would show a row older than one seen
     // here. It goes again elsewhere, as on END retry. A whole not ready yet takes it, and is
     // ready once its DELTAs reach the floor (2.8).
-    if (place !== null && (sel.kind === 'part' || sel.ready) && place.some((x) => this.#floorPast(x) !== null)) {
+    if (named !== null && (sel.kind === 'part' || sel.ready) && this.positions.behind(named, s).length > 0) {
       this.#subs.again(s, null, true)
       return
     }
     const store = this.#store
-    const ahead = sel.kind === 'whole' ? this.#joined(sel, s.group, (slot) => named?.get(slot) ?? null) : NONE
+    const ahead = sel.kind === 'whole' ? this.#joined(sel, s.group, named ?? NOWHERE) : NONE
     const removes: string[] = []
     // Held rows of its slots that the picture lacks are removed (`subscribe.11`). Off, none is.
     if (rule('subscribe.11', () => true, false)) {
       for (const k of sel.kind === 'whole' ? store.keys() : [sel.key]) {
         if (inPic.has(k) || ahead.has(k) || store.row(k) === undefined) continue
-        if (sel.kind === 'part' || inPlace(slotOfText(k))) removes.push(k)
+        if (sel.kind === 'part' || s.covers(slotOfText(k))) removes.push(k)
       }
     }
     // Rows whose version differs are put (`subscribe.12`).
@@ -790,9 +798,13 @@ export class Reads {
     }
     const places: (Parts | undefined)[] = []
     const entries = fold(this.#folder, pictureWrite(removes, puts), places)
-    if (place !== null) {
-      // The slots take its place (`subscribe.13`). Off, the cursor is not set.
-      rule('subscribe.13', () => { for (const x of place) sel.places.set(x.slot, x.at) })
+    if (named !== null) {
+      // The slots take its place, one it does not name none, and a whole's cursor its entry (`subscribe.13`). Off, they stay.
+      rule('subscribe.13', () => {
+        for (const slot of sel.places.keys()) if (!named.has(slot) && s.covers(slot)) sel.places.delete(slot)
+        for (const [slot, at] of named) sel.places.set(slot, at)
+        if (sel.kind === 'whole') sel.cursor = withGroup(sel.cursor, { group: s.group, ...entry as EntryAt })
+      })
       s.state = 'live'
       s.fresh = false
       // Before any callback: one may disconnect or connect a partition of the group, and the whole
@@ -800,11 +812,8 @@ export class Reads {
       if (sel.kind === 'whole') sel.has.add(s.group)
       // A whole not ready yet waits in each slot where the picture is behind the floor.
       if (sel.kind === 'whole' && !sel.ready) {
-        for (const x of place) {
-          const floor = this.#floorPast(x)
-          if (floor !== null) sel.need.set(x.slot, floor)
-          else sel.need.delete(x.slot)
-        }
+        for (const slot of sel.need.keys()) if (s.covers(slot)) sel.need.delete(slot)
+        for (const [slot, floor] of this.positions.behind(named, s)) sel.need.set(slot, floor)
       }
     }
     this.#notify(entries, places, undefined, null)
@@ -828,13 +837,13 @@ export class Reads {
   }
 
   /**
-   * A whole is ready once every group's picture is in, they cover every slot (`selection.1`)
+   * A whole is ready once every group's picture is in, so every slot's (`selection.1`),
    * and it is at the floor wherever a picture came from behind it. Off, at the first picture.
    */
   #readyWhole(w: Whole): void {
     if (w.ready) return
     const groups = this.res.routes?.groups().length ?? 0
-    if (rule('selection.1', () => w.has.size >= groups && w.places.count === SLOTS && w.need.size === 0, true)) this.#ready(w)
+    if (rule('selection.1', () => w.has.size >= groups && w.need.size === 0, true)) this.#ready(w)
   }
 
   /** A selection is ready: each link's first call is queued. */
@@ -849,6 +858,7 @@ export class Reads {
   #delta(s: Sub, d: Delta): void {
     const sel = selOf(s)
     if (sel.kind === 'read') return fault('a DELTA on a one-time read')
+    if (d.whole !== (sel.kind === 'whole')) fault('a DELTA of another selector')
     if (s.picture !== null || (s.state === 'out' && s.awaiting)) fault('a DELTA before its subscription\'s picture')
     // A subscription that went with a cursor is resumed with no picture.
     if (s.state === 'out') s.state = 'live'
@@ -885,7 +895,7 @@ export class Reads {
       if (sel.kind === 'whole') taken = this.#owned(sel, taken)
       const places: (Parts | undefined)[] = []
       const entries = fold(this.#folder, runWrite(taken), places)
-      this.#move(sel, moved)
+      this.#move(sel, moved, { group: s.group, index: run.index })
       if (each) {
         this.#notify(entries, places, time, taken)
         // A callback may have ended the selection, or the resource: its later runs are not
@@ -903,7 +913,7 @@ export class Reads {
   }
 
   /**
-   * The changes of a run past the selection's cursor, each slot's new place put in `moved`. Null
+   * The changes of a run past the selection's place, each slot's new place put in `moved`. Null
    * when the subscription goes again instead: at a gap, or at a record this client cannot place.
    */
   #taken(s: Sub, sel: Whole | Part, run: Run, listed: ReadonlyMap<number, Parts>, moved: Map<number, Parts>): Taken[] | null {
@@ -919,7 +929,7 @@ export class Reads {
       const v = { epoch: top.epoch, seq: rec.seq }
       const at = moved.get(slot) ?? sel.places.get(slot) ?? ZERO
       if (!past(v, at)) {
-        // At or below the cursor: applied already, dropped (`selection.3`). Off, applied again.
+        // At or below its place: applied already, dropped (`selection.3`). Off, applied again.
         if (rule('selection.3', () => true, false)) continue
       } else if (sel.kind === 'part') {
         if (past(v, top)) fault('a record past its slot\'s listed sequence')
@@ -958,9 +968,14 @@ export class Reads {
     return slot
   }
 
-  /** Each slot's cursor moves to its last record taken (`subscribe.16`). Off, it stays. */
-  #move(sel: Whole | Part, moved: ReadonlyMap<number, Parts>): void {
-    rule('subscribe.16', () => { for (const [slot, v] of moved) sel.places.set(slot, v) })
+  /** Each slot's place moves to its last record taken, and a whole's cursor to its run's entry, never back (`subscribe.16`). Off, they stay. */
+  #move(sel: Whole | Part, moved: ReadonlyMap<number, Parts>, run: { group: number, index: number } | null): void {
+    rule('subscribe.16', () => {
+      for (const [slot, v] of moved) sel.places.set(slot, v)
+      if (sel.kind !== 'whole' || run === null) return
+      const had = placeIn(sel.cursor, run.group) as GroupAt | null
+      if (had !== null && run.index > had.index) sel.cursor = withGroup(sel.cursor, { ...had, ...run })
+    })
   }
 
   /** A `DELTA`'s runs are in: what its listed sequences say of the selection's place, and who is ready now. */
@@ -968,8 +983,8 @@ export class Reads {
     let behind = false
     for (const [slot, at] of listed) if (past(at, sel.places.get(slot) ?? ZERO)) behind = true
     if (sel.kind === 'part') {
-      // Its `DELTA` lists its slot alone: its cursor moves there, the other partitions' records counted.
-      if (behind) this.#move(sel, listed)
+      // Its `DELTA` lists its slot alone: its place moves there, the other partitions' records counted.
+      if (behind) this.#move(sel, listed, null)
       return
     }
     if (behind) {
@@ -979,8 +994,7 @@ export class Reads {
     // A whole that waits for the floor, and the partitions that read it, may be ready now.
     if (!sel.ready) {
       for (const [slot, floor] of sel.need) {
-        const at = sel.places.get(slot)
-        if (at !== null && atOrPast(at, floor)) sel.need.delete(slot)
+        if (atOrPast(sel.places.get(slot) ?? ZERO, floor)) sel.need.delete(slot)
       }
       this.#readyWhole(sel)
     }
@@ -991,14 +1005,14 @@ export class Reads {
    * The whole's rows of group `g` are in, `at` their place per slot: each partition with a `SUB` of
    * its own hands over ("The handover"). Gives the keys of the rows ahead of `at`, which stay.
    */
-  #joined(w: Whole, g: number, at: (slot: number) => Parts | null): ReadonlySet<string> {
+  #joined(w: Whole, g: number, at: ReadonlyMap<number, Parts>): ReadonlySet<string> {
     for (const p of this.#parts.values()) {
       if (p.done || p.sub === null || p.group !== g) continue
       const mine = p.places.get(p.slot)
-      if (mine !== null) w.left.set(p.key, { slot: p.slot, at: mine })
+      if (mine !== undefined) w.left.set(p.key, { slot: p.slot, at: mine })
       this.#handOver(p)
     }
-    for (const [key, x] of w.left) if (atOrPast(at(x.slot) ?? ZERO, x.at)) w.left.delete(key)
+    for (const [key, x] of w.left) if (atOrPast(at.get(x.slot) ?? ZERO, x.at)) w.left.delete(key)
     return new Set([...w.left].filter(([, x]) => this.#groupOf(x.slot) === g).map(([key]) => key))
   }
 

@@ -608,19 +608,8 @@ fn a_relayed_answer_carries_the_leader_s_grant() {
     let &(link, n) = t.asked.last().expect("the write is forwarded");
     assert_eq!(link, peers::LINK + 1, "on the leader's member link");
     let a = wire::answer::Answer {
-        ask: n,
-        stage: 0,
-        code: wire::code::DONE,
         version: Some(wire::Version::new(0, 3).unwrap()),
-        skipped: false,
-        retry_after: None,
-        moved_to: None,
-        current: None,
-        reason: None,
-        result: None,
-        methods: 0,
-        check: None,
-        home: None,
+        ..wire::answer::Answer::of(n, wire::code::DONE)
     };
     let mut back = Vec::new();
     wire::answer::put_granted(&mut back, &a, Some(&wire::answer::Grant::new(7))).unwrap();

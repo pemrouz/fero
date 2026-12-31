@@ -322,7 +322,7 @@ fn sub(sub: u8, id: [u8; 16], g: u16) -> Vec<u8> {
     b.extend_from_slice(&[1, 1]);
     b.extend_from_slice(&g.to_le_bytes());
     b.push(0);
-    wire::flow::sub(&b).expect("a row's SUB reads");
+    wire::flow::sub(0, &b).expect("a row's SUB reads");
     b
 }
 

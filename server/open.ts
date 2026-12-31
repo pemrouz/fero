@@ -35,8 +35,9 @@ import type { Holder } from '../client/src/opens.ts'
 import { SERVER_KEYS, badName, serverKey } from '../client/src/opening.ts'
 import { liveClient } from '../client/src/live.ts'
 import { pathOf } from '../client/src/key.ts'
+import { sameBytes } from '../client/src/codec/num.ts'
 import { type Ack, type Handle } from '../client/src/handle.ts'
-import { type Founding, type Main, currentMain } from './main.ts'
+import { type Founding, type Main, currentMain, openingOf } from './main.ts'
 import { type Methods, methodsOf } from './handler/methods.ts'
 import { clientFor, runsNow, startServer, startsNow } from './shared.ts'
 import { settingsNow } from './shell.ts'
@@ -189,16 +190,18 @@ const openOn = (m: Main, name: string, o: Readonly<Record<string, unknown>>): Pr
   const asks = optionsOf(name, o, m.founding)
   if (asks instanceof FeroError) return Promise.reject(asks)
   const { methods, rows } = asks
-  if (methods !== null && m.holdsMethods(name)) {
-    return Promise.reject(refused('config', name, { detail: 'methods given twice in one life', hint: 'Give a resource its methods at its first open; open it again with none.' }))
+  const options = openingOf(rows, methods)
+  const first = m.first(name)
+  if (first !== undefined && first.rows !== rows) {
+    return Promise.reject(refused('config', name, { detail: `rows: ${String(rows)}, where its first open in this life gave rows: ${String(first.rows)}` }))
   }
-  const first = m.keepsRows(name)
-  if (first !== undefined && first !== rows) {
-    return Promise.reject(refused('config', name, { detail: `rows: ${String(rows)}, where its first open in this life gave rows: ${String(first)}` }))
+  // Node refuses plain writes by what the first open gave it (METHODS pick 15).
+  if (first !== undefined && (m.isOpen(name) ? methods !== null : !sameBytes(options, first.options))) {
+    return Promise.reject(refused('config', name, { detail: 'methods other than its first open in this life gave', hint: 'Give a resource its methods at its first open, none at one beside it, and the same ones to open it again after its close.' }))
   }
   let opened: Promise<void>
   try {
-    opened = m.open(name, rows)
+    opened = m.open(name, rows, methods)
   } catch (e) {
     // A fault of the line's. A server this open alone started has nothing to run for.
     void m.rest()
@@ -206,7 +209,6 @@ const openOn = (m: Main, name: string, o: Readonly<Record<string, unknown>>): Pr
   }
   // Held from here: another handle's `close()` before this open resolves is not the last.
   m.hold(name)
-  if (methods !== null) m.giveMethods(name, methods)
   // Off, the open resolves at call 8, before its groups are held and applied.
   const ready = rule('open.2', () => opened, Promise.resolve())
   return ready.then(() => handleOf(m, name))
@@ -251,7 +253,7 @@ const handleOf = (m: Main, name: string): ServerOpened => {
       if (gone || m.ended) throw over('data')
       // A stream keeps no rows to read (`stream-rows.2`). Off, its `data` is made as any
       // resource's, and reads none.
-      if (rule('stream-rows.2', () => m.keepsRows(name) === false, false)) throw refused('no-rows', name, { detail: 'data on a resource opened with rows: false', hint: NO_DATA })
+      if (rule('stream-rows.2', () => m.first(name)?.rows === false, false)) throw refused('no-rows', name, { detail: 'data on a resource opened with rows: false', hint: NO_DATA })
       return m.data(name)
     },
     set: (path, value, opts) => write(path, 'set', value, opts),

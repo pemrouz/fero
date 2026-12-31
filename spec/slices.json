@@ -134,9 +134,9 @@
   "name": "read surface",
   "adds": "The lens in full, the four read verbs, positions, credits and pacing, methods on a path and at the root, the shape rule, room writes, field guards, the memory guard, config, the browser client and its WebSocket listener, and synchronous app rules (validation, schema and write rules), whose write goes up with its row and holds it (app-judging.1 to .4). A method called on a row or a partition becomes a step that acts as if it ran alone there (method-steps.1 to .9, V5-69); a method on the root stays an awaited handler and holds nothing (V5-43 item 3). The hold serves those app rules and a step that has clashed three times (method-steps.8).",
   "rules": {
-   "records": 160,
-   "low": 159,
-   "high": 214
+   "records": 157,
+   "low": 156,
+   "high": 209
   },
   "models": [
    "E-55 and E-56's claims as checks on real code",

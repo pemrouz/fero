@@ -716,22 +716,27 @@ fn l8_touch() {
 }
 
 /// L8, the fit: a touch whose record fits an empty batch but not what is
-/// left of one that holds records is `retry`, and the batch sealed stays
-/// under the cap; sent again into the next batch, it is taken.
+/// left of one that holds records stops the step, nothing of it done, as
+/// any write does (`links.4`), and the batch sealed stays under the cap;
+/// stepped again into the next batch, it is taken. While the batch before
+/// waits for its place, it is `retry`.
 #[test]
-fn l8_a_touch_that_does_not_fit_what_is_left_is_retry() {
+fn l8_a_touch_that_does_not_fit_what_is_left_stops_the_step() {
     let mut t = T::new();
     t.seal(1_000);
     t.ask(set("big", &[], Value::Bytes(vec![0; filling("big", 64)])));
     assert_eq!(t.through(1_100).len(), 1, "the set fits an empty batch");
     let s = t.ask(set("s", &[], Value::Bytes(vec![1; 1_000])));
     assert_eq!(t.code(s), 0);
-    let n = t.ask(touch("big", 100));
-    assert_eq!(t.code(n), RETRY, "the touch does not fit what is left");
-    assert_eq!(t.end_at_end("big"), 0, "a touch refused moves no end");
+    let ns = t.asks(&[set("r", &[], Value::Int(1)), touch("big", 100), set("u", &[], Value::Int(1))]);
+    assert_eq!(t.leader().fx.full, Some(1), "the step stops at the touch");
+    assert_eq!(t.code(ns[0]), 0, "the ask before it is judged");
+    let l = t.leader();
+    assert!(l.now().is_empty() && l.waiting().iter().all(|a| !ns[1..].contains(&a.ask)), "none after is");
+    assert_eq!(t.end_at_end("big"), 0, "it moved no end");
     let data = t.seal(1_200).expect("s's set");
     assert!(u64::try_from(data.len()).unwrap() <= CAP, "a batch of {} bytes", data.len());
-    assert_eq!(records(&data).iter().map(|r| r.key.clone()).collect::<Vec<_>>(), [key("s")]);
+    assert_eq!(records(&data).iter().map(|r| r.key.clone()).collect::<Vec<_>>(), [key("s"), key("r")]);
     let n = t.ask(touch("big", 100));
     assert_eq!(t.code(n), 0, "an empty batch takes it");
     let data = t.seal(1_300).expect("the touch");
@@ -740,6 +745,13 @@ fn l8_a_touch_that_does_not_fit_what_is_left_is_retry() {
     assert_eq!((recs.len(), recs[0].end), (1, Some(1_300)));
     t.apply_all();
     assert_eq!((t.ends(0, "big"), t.ends(1, "big")), (Some((1_300, 1_300)), Some((1_300, 1_300))));
+    // The batch before with no place yet: the open batch may not be sealed.
+    t.ask(set("s", &[], Value::Int(2)));
+    let l = t.leader();
+    assert!(!l.seal().is_empty(), "a batch that waits for its place");
+    l.ask(set("s", &[], Value::Bytes(vec![1; 1_000])));
+    let n = l.ask(touch("big", 100));
+    assert_eq!((l.fx.full, l.answer(n).code), (None, RETRY));
 }
 
 /// CP1: a touch of a row past any batch is `too-large` from the row's

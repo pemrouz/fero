@@ -14,6 +14,9 @@
 // - On `methods` (server/DESIGN.md 2.9), a call, with a chance of 100 in 1,000: one of `totals`' eight
 //   methods with a value below 1,000, on `totals.<p>`, `p` one of the six partitions, but `fan` on
 //   the root, with the partition its value names, v mod 6. The heal waits for every call to end.
+//   `totals` is written through its methods alone: a write drawn for it is a call of `stamp`, but
+//   for one in a hundred, a plain write (`#refused`). On `shared-root` (spec/DISK.md 5.1) too, where
+//   half the calls drawn are `peek`, a handler's fresh read of its row.
 // - On `churn` (client DESIGN 5.1), at each write drawn: with a chance of 150 in 1,000 a remove of
 //   the row in place of its set; with a chance of 300 in 1,000 a write to a row whose last write is
 //   not answered, in place of skipping it.
@@ -43,8 +46,9 @@ import { type Parts, putPosition, readVersionText } from '../client/src/codec/ve
 import { seeded } from '../client/src/world.ts'
 import { type History, type ReadOp, type WriteOp, placeOfCursor } from './history.ts'
 import { past } from './log.ts'
-import { type Final, insideFault, rywFault } from './monitor.ts'
+import { type Final, MonitorRed, insideFault, rywFault } from './monitor.ts'
 import { type Reads } from './reads.ts'
+import type { Wrote } from './server-app.ts'
 import { PARTS } from './wasm.ts'
 
 /** A seeded draw of whole numbers. */
@@ -193,7 +197,7 @@ export class App {
    * partition subscription (selector 2) against the client, for M-flow (7.2 item 16).
    */
   #part: Link | null = null
-  /** The highest version of each row the client has seen: a `done`'s, a `conflict`'s current, a callback entry's. */
+  /** The highest version of each row the client has seen: a `done`'s, a `conflict`'s current, a callback entry's, and where a method it called says it wrote. */
   readonly #seen = new Map<string, Parts>()
   readonly #opened = new Map<string, Opened>()
   /** Opens made whose promise has not settled. */
@@ -276,25 +280,27 @@ export class App {
     if (this.takeAway !== null && !healing) this.#take(this.takeAway)
     if (!healing) this.reads?.tick()
     if (this.#still !== null) {
-      if (!healing) this.#write()
+      if (!healing) this.#write(healing)
       return
     }
     if (healing && !this.writeInHeal) return
-    this.#write()
+    this.#write(healing)
     if (!healing) this.#read()
     if (!healing) this.#call()
   }
 
-  /** The methods its calls draw from: `methods`' own, or on `shared-root` `peek`, its answer a fresh read's. */
+  /** The methods its calls draw from: `methods`' own, and on `shared-root` as many of `peek`, whose answer is a fresh read's. */
   methods = METHODS
 
   /** A call of one of `totals`' methods, with a chance of 100 in 1,000, on `methods` and `shared-root`. */
   #call(): void {
     const d = this.#calling
     if (d === null || !d.chance(100)) return
-    const method = this.methods[d.below(this.methods.length)] as string
-    const part = d.below(PARTS.length)
-    const v = d.below(1000)
+    this.#callOf(this.methods[d.below(this.methods.length)] as string, d.below(PARTS.length), d.below(1000))
+  }
+
+  /** The call `method(v)` on `totals`' partition `part`, unless one waits there. */
+  #callOf(method: string, part: number, v: number): void {
     const f = this.#opened.get(CALLED)
     // A root call's `fan` stamps the partition its value names: its row is that one.
     const root = method === 'fan'
@@ -326,7 +332,7 @@ export class App {
       c.read = true
       this.#history.answerCall(op, { ok: true, value })
       if (peek !== null) {
-        // A method's answer tells the client no place, so its own reads are held to none (M-mono).
+        // A method's answer names no place it read, so the client's own reads are held to none (M-mono).
         const g = value as { value: unknown, version: string } | null
         this.peeked++
         this.#history.answerRead(peek, { ok: true, value: g?.value, ...(g === null ? {} : { version: g.version }) })
@@ -336,10 +342,18 @@ export class App {
         if (typeof o !== 'object' || o === null || o.at !== path || o.ended !== true || Object.keys(o).length !== 2) {
           this.fault ??= `${where} gave ${JSON.stringify(value)}, not { at: its own path, ended: true }`
         }
-      } else if (method === 'look') {
-        const o = value as { at?: unknown, moved?: unknown, now?: unknown, id?: unknown } | null
-        if (typeof o !== 'object' || o === null || o.at !== path || typeof o.moved !== 'boolean' || typeof o.now !== 'number' || typeof o.id !== 'string' || o.id.length !== 26) {
-          this.fault ??= `${where} gave ${JSON.stringify(value)}, not { at: its own path, moved, now, id }`
+      } else if (method === 'look' || method === 'bump') {
+        const o = value as { at?: unknown, moved?: unknown, now?: unknown, id?: unknown, wrote?: readonly Wrote[] } | null
+        const looked = method === 'bump' || (typeof o?.moved === 'boolean' && typeof o.now === 'number' && typeof o.id === 'string' && o.id.length === 26)
+        if (o?.at !== path || !looked || o.wrote?.length !== 2) this.fault ??= `${where} gave ${JSON.stringify(value)}, not its own path, the two rows it wrote${method === 'look' ? ', moved, now and id' : ''}`
+        else {
+          // M-mono holds its next reads to where the method wrote (spec/METHODS.md pick 20); one goes at once.
+          // And `fresh-read` each fresh read begun from now on.
+          for (const [row, version] of o.wrote) {
+            this.saw(CALLED, row, version)
+            this.#history.tell(CALLED, row, readVersionText(version))
+          }
+          this.#readRow(CALLED, (o.wrote[v % 2] as Wrote)[0])
         }
       } else if (value !== path) this.fault ??= `${where} gave ${JSON.stringify(value)}, not ${root ? `${path}, its value's partition` : 'its own path'}`
     }, (e: unknown) => {
@@ -392,7 +406,7 @@ export class App {
   made(): number { return this.#made }
 
   /** A write, with a chance of 300 in 1,000; on `still` the next set, one a tick. */
-  #write(): void {
+  #write(healing: boolean): void {
     const still = this.#still
     let name: string
     let part: number
@@ -402,6 +416,11 @@ export class App {
       part = this.#draw.below(PARTS.length)
       // On `churn`, row `p3` once taken away is not written again (`TakeAway`).
       if (this.takeAway?.retired === true && name === 'orders' && PARTS[part] === PART_LINK) return
+      if (this.#calling !== null && name === CALLED && !this.#calling.chance(10)) {
+        const v = this.#calling.below(1000)
+        if (!healing) this.#callOf('stamp', part, v)
+        return
+      }
     } else {
       if (this.#made >= still.sets) return
       name = 'orders'
@@ -457,23 +476,31 @@ export class App {
         return
       }
       const text = ack.version
+      this.#refused(name, key, 'done')
       const v = readVersionText(text)
       w.answer = { done: true, version: text }
       this.#history.answerWrite(op, { done: true, version: v, text })
       this.#see(row, text)
       this.saw(name, key, text)
-      this.#history.timed(() => this.#ryw(name, key, v, text))
+      this.#history.timed(() => this.#ryw(name, key, v))
     }, (e: unknown) => {
       this.#waiting.delete(part)
       if (!this.#inside(e, `a write to ${name} row ${key}`)) return
       const fe = e as FeroError
       w.answer = { done: false, code: fe.code }
+      this.#refused(name, key, fe.code)
       this.#history.answerWrite(op, { done: false, code: fe.code, outcome: fe.outcome })
       if (fe.code === 'conflict' && fe.current !== undefined) {
         this.#see(row, fe.current)
         this.saw(name, key, fe.current)
       }
     })
+  }
+
+  /** On `methods`, a plain write to `totals` ended `code`: `methods-only` (`write-surface.14`), or with no answer in time. */
+  #refused(name: string, key: string, code: string): void {
+    if (this.#calling === null || name !== CALLED || code === 'methods-only' || code === 'timeout' || code === 'unknown') return
+    this.fault ??= `monitor: methods-only: client ${this.#process}: a plain write to ${name} row ${key} told ${code}`
   }
 
   /**
@@ -496,13 +523,16 @@ export class App {
     return this.#writes.some((w) => w.resource === name && this.#key(w.part) === key && !w.handle.settled)
   }
 
-  /** A read of a row, with a chance of 50 in 1,000, while none waits. */
+  /** A read of a drawn row, with a chance of 50 in 1,000, while none waits. */
   #read(): void {
     if (this.#reading !== null || !this.#reads.chance(50)) return
     const name = this.#resources[this.#reads.below(this.#resources.length)] as string
-    const key = PARTS[this.#reads.below(PARTS.length)] as string
+    this.#readRow(name, PARTS[this.#reads.below(PARTS.length)] as string)
+  }
+
+  #readRow(name: string, key: string): void {
     const f = this.#opened.get(name)
-    if (f === undefined) return
+    if (f === undefined || this.#reading !== null) return
     const op = this.#history.invokeRead({ process: this.#process, resource: name, row: key, slot: slotOfText(key), floor: this.seen(name, key) })
     this.#reading = op
     const lens = f.data as Record<string, { get(): Promise<unknown> }>
@@ -530,27 +560,29 @@ export class App {
   /**
    * M-ryw: a write told `done` where a selection here holds its row finds that selection's place
    * at or past its version, and the cursor of the link app code holds over the row too (client
-   * 0's whole link, or client 1's partition link on its row), as app code reads it.
+   * 0's whole link, or client 1's partition link on its row), as app code reads it: a whole
+   * link's place at the seed's end, beside the log.
    */
-  #ryw(name: string, key: string, v: Parts, text: string): void {
+  #ryw(name: string, key: string, v: Parts): void {
     const slot = slotOfText(key)
     const held = this.#client.reads.heldAt(name, slot, key)?.at ?? null
     const over = name !== 'orders' ? null : this.#index === 0 && !this.#wholeGone ? this.#link : key === PART_LINK ? this.#part : null
     // A link app code holds only once its first call has run: before its picture, `h.cursor` is
     // `not-ready` (`connect.2`), and another selection may already hold the row (a `get`'s read).
     const called = over === this.#link ? this.#connect === 'called' : this.#partConnect === 'called'
-    let link: { what: string, at: Parts | undefined } | null = null
-    if (held !== null && over !== null && called) {
-      const what = over === this.#link ? 'the whole link' : 'the partition link'
+    if (held === null) return
+    const done = { process: this.#process, resource: name, row: key, at: this.#history.at, version: v }
+    let red = rywFault(done, 'the selection holding it', held)
+    if (over !== null && called) {
       try {
-        link = { what, at: placeOfCursor(over.cursor).get(slot) }
+        const place = placeOfCursor(over.cursor)
+        if ('slot' in place) red ??= rywFault(done, 'the partition link\'s cursor', place.slot === slot ? place.at : undefined)
+        else this.#history.dones.push({ ...done, place })
       } catch (e) {
-        this.fault ??= `monitor: M-ryw: client ${this.#process}: ${what}'s cursor does not read: ${e instanceof Error ? e.message : String(e)}`
-        return
+        red ??= new MonitorRed('M-ryw', this.#process, null, `a held link's cursor does not read: ${e instanceof Error ? e.message : String(e)}`)
       }
     }
-    const red = rywFault(this.#process, `a write to ${name} row ${key}`, v, text, held, link)
-    if (red !== null) this.fault ??= red
+    if (red !== null) this.fault ??= red.message
   }
 
   /**

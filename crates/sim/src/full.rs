@@ -268,20 +268,20 @@ impl FullConfig {
     /// `churn` (the client's page 5.5; 2.21): `base`'s world with `flow`'s
     /// part cap at 24 bytes, above the world's largest row and below two,
     /// so a picture of two rows or more comes in parts and no row is cut,
-    /// and its frame budget at 4 KiB, so each whole picture, its place 8
-    /// KB, goes in a frame of its own; and a 1 KB ring, about two batches,
-    /// so a client away for longer takes a picture again on its resume. Its
-    /// queue cap is 12 KiB, above one whole group's picture and below two,
-    /// so a whole's second picture waits for the first to be taken (the
-    /// page's 2.10, "A picture across steps"). Its TypeScript clients
+    /// and its frame budget at 64 bytes, so each whole picture goes in a
+    /// frame of its own; and a 1 KB ring, about two batches, so a client
+    /// away for longer takes a picture again on its resume. Its queue cap is
+    /// 256 bytes, 128 a thread: room for one whole group's picture of a few
+    /// rows and not for two, so a whole's second picture waits for the first
+    /// to be taken (the page's 2.10, "A picture across steps"). Its TypeScript clients
     /// churn; the Rust driver's clients run here as on `base`.
     pub const CHURN: FullConfig = FullConfig {
         name: "churn",
         ring_cap: 1 << 10,
         part_cap: 24,
-        queue_cap: 12 << 10,
-        thread_queue_cap: 8256,
-        frame_budget: 4 << 10,
+        queue_cap: 256,
+        thread_queue_cap: 128,
+        frame_budget: 64,
         ..FullConfig::BASE
     };
 
@@ -2043,7 +2043,7 @@ impl FullWorld {
         let body = &m[ix(frame::MESSAGE_HEAD)..];
         match m[0] {
             frame::SUB => {
-                let s = wire::flow::sub(body).expect("a call 3 Node took reads");
+                let s = wire::flow::sub(m[1], body).expect("a call 3 Node took reads");
                 self.readers.remove(&(server, s.sub));
                 if s.mode == wire::flow::LOG {
                     let mut cursor = s.cursor;
@@ -2053,7 +2053,7 @@ impl FullWorld {
                 }
             }
             _ => {
-                let e = wire::flow::end(body).expect("a call 3 Node took reads");
+                let e = wire::flow::end(m[1], body).expect("a call 3 Node took reads");
                 let w = self.readers.remove(&(server, e.sub));
                 if let Some(w) = w.filter(|_| self.setting != Setting::One) {
                     let s = &self.servers[ix(server)];
@@ -2534,7 +2534,8 @@ impl FullWorld {
     /// machine not killed applied it (spec/HEAL.md 5.1), for the client's
     /// monitors at a seed's end (client DESIGN 5.1): each batch entry's
     /// bytes from index 1 to that copy's applied index, each led by its
-    /// length (SHAPES 5.3 field 1), into `out`, cleared first.
+    /// length (SHAPES 5.3 field 1), 0 for an entry of Raft's own with no
+    /// batch, into `out`, cleared first.
     ///
     /// # Errors
     /// What is missing, in words: that server down, the resource not open
@@ -2559,7 +2560,7 @@ impl FullWorld {
             let e = self
                 .entry_data(k, id, group, index)
                 .ok_or_else(|| format!("group {group} of {name}: server {k}'s disk lacks index {index}"))?;
-            out.extend_from_slice(&e);
+            out.extend_from_slice(if e.is_empty() { &[0; 4] } else { &e });
         }
         Ok(())
     }

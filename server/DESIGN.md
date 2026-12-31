@@ -444,24 +444,26 @@ A method is app code that runs on the leader of its path's group. `server/handle
 
 A call whose path has no row step has no group and no leader. Any server with the resource open takes it at once, and never forwards it. Its end is a hand-in of group "none", with no writes, answered at once.
 
-An end for a root call Node does not hold is the caller's fault on one kernel thread. On several it is dropped, since the call's link may have gone down before the main thread could know.
+When its table is lost to another server of the root ([DISK](../spec/DISK.md) 2.6), or its open waits for a holder (2.10), Node answers it `unknown`, and kind 15 tells the main thread to end its run.
 
-#### The method table
+An end for a root call Node does not hold is the caller's fault on one kernel thread. On several it is dropped, since the call's link may have gone down before the main thread could know, and on any once a table's loss answered one.
 
-`methods` in the open's options is an object, each of its own keys a method ([methods.ts](handler/methods.ts)). A method is a function, called on the root, or `{ at, run }`, called where `at` says: `'row'`, `'partition'` (at depth 1, the row) or `'any'`, which takes a field's lens too. Any other form is `config`. A name that is one of fero's own words on the lens it would be called on is `bad-name` (`methods.5`); the words stand in the client's `lens.ts`. The open copies the table, and checks it before it starts anything.
+#### The methods
 
-The table is given once while the resource is open: a second open that names `methods` is `config`, and one without joins. Servers that name different methods (`methods.7`) are [METHODS](../spec/METHODS.md) piece A9c's.
+`methods` in the open's options is an object, each of its own keys a method ([methods.ts](handler/methods.ts)). A method is a function, called on the root, or `{ at, run }`, called where `at` says: `'row'`, `'partition'` (at depth 1, the row) or `'any'`, which takes a field's lens too. Any other form is `config`. A name that is one of fero's own words on the lens it would be called on is `bad-name` (`methods.5`); the words stand in the client's `lens.ts`. The open copies them, and checks them before it starts anything.
+
+Their names never change while the server runs ([METHODS](../spec/METHODS.md) pick 15): an open beside the first that names `methods` is `config`, and one without joins; one after the last close brings the same names, or is `config`. Call 8 carries the names, for the plain writes Node refuses. The handlers may differ after a close.
 
 #### A run
 
-- A run starts in the turn that took its call, and is bound to its group's term. A method that is not in the table ends the call `no-such-method`, and one called on a path its `at` does not take ends it `bad-path` (`call-path.1`); no code of the app's ran. A call for a group this copy does not lead is Node's fault.
+- A run starts in the turn that took its call, and is bound to its group's term. A name that is no method ends the call `no-such-method`, its reason the names there are ([METHODS](../spec/METHODS.md) pick 14), and one called on a path its `at` does not take ends it `bad-path` (`call-path.1`); no code of the app's ran. A call for a group this copy does not lead is Node's fault.
 - The handler gets `(arg, ctx)`. `ctx` is frozen: `at`, a lens on the call's path (`methods.2`), `data`, the root lens, `batch`, `signal`, `now` and `id`. In a root call `at` is the root too.
 - Code cannot see an `await`. So at each `finish()` a run hands down the writes made since the last one, with outcome 0. A write, a batch or an end made after an `await` that left the step asks the live shell for a step ([SHELL 2.8](../spec/SHELL.md), "The live main thread"); one made in a step waits for that step's `finish()`.
 - The end goes down only once every own ask and every `set(fn)` of the run has ended (`writer-judging.10`). Its value is encoded then.
 - **`ctx.signal`** (`methods.3`) is an `AbortSignal`, made at its first read. It aborts once: when the handler has settled, or when the run's group or resource goes first. Its reason is a `FeroError` `aborted`.
 - **`ctx.now()` and `ctx.id()`** (`world.5`; METHODS pick 12). The time is read at the first ask and is the same until the handler next waits. An id is new at each call. Each is written down as a note of the run (SHAPES 10.2), with the id of its stream and how its reads that waited went ([given.ts](handler/given.ts)): the notes ride the step's hand-in, so the tape holds them, and the replay of a call gives them back ([RECORDER](../spec/RECORDER.md) 2.8).
 
-**Not built yet**, and refused `bad-arg` in a handler: `connect`, `changes` and `touch`. A method that acts as one step on its row (`method-steps.*`, V5-69) is slice 4's.
+**Not in a handler**: `connect` and `changes`, refused `bad-arg` with what does their work in the hint ([METHODS](../spec/METHODS.md) pick 24). *Not built yet:* a method that acts as one step on its row (`method-steps.*`, V5-69) is slice 4's.
 
 #### A handler's reads
 
@@ -497,9 +499,9 @@ A hand-in that does not fit the open batch stops before a write. The group seals
 - In the other group, or in a root run, it is one own ask.
 - An empty batch gives `[]`.
 
-#### A handler's room write
+#### A handler's touch and room write
 
-`room.set(rows)` and `room.remove()` are own asks. A hand-in cannot carry them, because the judge learns which rows to remove only when it reads the room. On a room of the run's own group they are refused `bad-arg` (`ROOM_OWN`): they could land in another order than the run's other writes.
+`touch()`, `room.set(rows)` and `room.remove()` are changes of the hand-in on a row or a room of the run's own group, in their place among its other writes, and own asks on another's. The judge measures each once it has read the rows it logs, so a hand-in that holds one may stop before it, as one past a batch's room does ([METHODS](../spec/METHODS.md) pick 23).
 
 #### How a run ends
 
@@ -516,20 +518,22 @@ A `threw` carries a reason: the thrown `FeroError`'s own reason if it has one, e
 
 #### A loss, a close, and late writes
 
-- **The group is lost, or led again in a later term.** The run ends. Writes not yet handed down end `unknown` with outcome `refused`, since they never left. Nothing more goes down (`stream-numbers.13`, `writer-judging.3`, `.11`). Writes handed down get the kernel's `unknown`. A root run has no group, so no loss ends it.
+- **The group is lost, or led again in a later term.** The run ends. Writes not yet handed down end `unknown` with outcome `refused`, since they never left. Nothing more goes down (`stream-numbers.13`, `writer-judging.3`, `.11`). Writes handed down get the kernel's `unknown`. A root run has no group, so no loss of one ends it.
+- **The table is another server's** (kind 15; DISK 2.6). Its root runs end too, and so does what any run asked of the table: `unknown`, or `refused` if it never left. The own asks of an app's code wait on, as its open does.
 - **The resource is closed.** The same, and writes handed down also end `unknown`. Node drops the calls it kept for the resource and its runs' answers. Own asks still get theirs.
 - **The run has ended.** A late write, batch or call through its lens is refused `unknown`, outcome `refused`. The run's stream id stays in the life's client (open, 7.2).
 
 #### `methods-only`
 
-**Not built yet:** the server that receives a client's plain write or bare mark for a resource with `methods` refuses it `methods-only` (`write-surface.14`, `.15`). The open call will carry the method names to Node ([SURFACE 5.10](../spec/SURFACE.md)). Until then only the client checks.
+The server that receives a client's plain write or bare mark for a resource with `methods` refuses it `methods-only`, with the names of the methods (`write-surface.14`, `.15`): in Node, before the write could be forwarded ([METHODS](../spec/METHODS.md) pick 19). A run's own writes pass.
 
 #### The world's `methods`
 
-`totals` has these methods: `stamp` sets its row and gives its path; `twice` awaits a set, then sets again; `boom` sets, then throws; `spread` writes a row of the other group; `chain` calls `relay`, which calls `stamp`; and `fan`, a root call, writes, then calls `stamp` on another partition. Two read: `look` sets its row and one of the other group and reads each back, waits up to 100 ms for its row to change, and gives the time and a new id; `bump` adds to the same two by `set(fn)`, and reads each back. Each tick a client makes a call with chance 100 in 1,000.
+`totals` has these methods: `stamp` sets its row and gives its path; `twice` awaits a set, then sets again; `boom` sets, then throws; `spread` writes a row of the other group; `chain` calls `relay`, which calls `stamp`; and `fan`, a root call, writes, then calls `stamp` on another partition. Two read: `look` sets its row and one of the other group and reads each back, waits up to 100 ms for its row to change, and gives the time and a new id; `bump` adds to the same two by `set(fn)`, and reads each back. Both give the two rows they wrote and the version of each, and the client that called then reads one of them at once: `M-mono` holds that read, and each later one, at or past it (spec/METHODS.md pick 20). Each tick a client makes a call with chance 100 in 1,000. A write it draws for `totals` is a call of `stamp` too, but one in a hundred, a plain one.
 
 - `call-ends`: each call ends. A `done` gives the right value, `boom` ends only `threw` with its reason, any other `threw` carries an `unknown`'s message, and none ends `no-such-method` or `bad-arg`.
-- `run-writes`: each write of a handler ends `done` and is in the log, or ends `unknown`, by the time the world has settled.
+- `methods-only`: a client's plain write to `totals` ends `methods-only`, or `timeout` or `unknown` where no server answered it (`write-surface.14`).
+- `run-writes`: each write of a handler ends `done` and is in the log, or ends `unknown`, by the time the world has settled; a `set(fn)` may also end `conflict`, beaten at its eighth try (API 3.7).
 - `run-reads`: a handler's read of a row its own write was told done for is at that version or past it (`positions.2`).
 - `turn`: a kind 2 comes only for a resource with methods, each kind 9 matches a write handed in, and no own ask is answered `retry` but with the early open's retry-after of 100 ms (`stream-numbers.15`, `.16`). Every `retry` carries a retry-after (SHAPES 7.5 field 6), 0 when the judge gives none. The 100 ms one answers an ask whose resource check names a resource whose open still waits for its id ([HEAL 2.13](../spec/HEAL.md), "An open that comes too early"): that partition is not open yet, and the ask waited behind no call.
 - `call-replay` (`world/calls.ts`): each call, run again alone, hands down the same bytes ([RECORDER 2.8](../spec/RECORDER.md)).
@@ -550,7 +554,7 @@ An open passes these in order:
 6. An empty name, or one that starts with `#`, is `bad-name`.
 7. The options must be ones this build takes: `server`, `listen`, `copies`, `standbys`, `methods`, `rows`, and the process's keys ([CONFIG.md](../spec/CONFIG.md)). `copies` must equal the founding's count of voters, `standbys` must be 0, and `listen: false` needs a founding of one voter. `rows` is `false`, a stream (SURFACE 5.18), or `true`, as if left out, and `rows: false` takes no `methods`. Anything else is `config`.
 8. With no server in this process yet, one starts, with the founding the checks above took from its settings.
-9. Call 8, once a name, its options `{ rows: false }` for a stream, else `{}`. A second open of the name joins the first; one in the same life with another `rows`, after a close too, is `config`, naming both. A stream's handle throws `no-rows` on `data` (`stream-rows.2`).
+9. Call 8, once a name, its options `{ rows: false }` for a stream, `{ methods }` for a resource with methods, each name with its place's number, else `{}`: at most 64 KiB, or `config`. A second open of the name joins the first; one in the same life with another `rows`, after a close too, is `config`, naming both, and so is one that would change its methods. A stream's handle throws `no-rows` on `data` (`stream-rows.2`).
 
 It resolves at kind 10, when this copy holds the resource and can read it (`open.2`).
 
@@ -867,10 +871,9 @@ The sweep, by hand, is `node world/sweep.ts`: every configuration but `still`, s
 What this page designs is built, but for:
 
 - methods in full ([METHODS](../spec/METHODS.md)) and a method that acts alone (V5-69; SURFACE 2.17);
-- in a handler, `connect`, `changes`, `touch` and a write to a room of the handler's own group, each refused `bad-arg` until then (METHODS);
 - the scripted configurations, and the model bound that 2.5 owes (7.2);
 - founding through the store, in place of the fixed layout (HEAL 2.1, 2.3), and a clean stop that hands its groups' lead away (HEAL 2.7);
-- a server with no socket under `listen: false`, and `methods-only` where a server takes a client's write (2.9, 2.10; SURFACE 5.10);
+- a server with no socket under `listen: false` (2.10);
 - a bound on notices the main thread has not taken, and notices cut to the listeners' fields (2.8);
 - the log fed to a live reader below the ring (2.11);
 - a round of cuts on the test world's speed, when its time slows the build (V5-63; 5.4).
@@ -893,7 +896,6 @@ What this page designs is built, but for:
 - **A run stream's id is never let go.** The life's client keeps each run's stream id (`#ids`), so a server that runs many calls grows. Closed by [METHODS](../spec/METHODS.md) pick 13.
 - **A resend that comes late.** `Client.due()` does not count the resend span. So a server's own ask that Node never answers (`LEFT_OUT`, 2.5) may go again only at the main thread's next step, which on a quiet server can be long after. Closed when `due()` names the next resend.
 - **A run's end held by an own ask its step's tick ended.** A run's end waits for its own asks (`writer-judging.10`), and `finish()` reads the runs before it ticks the life's client. So an own ask that the tick ends, at its deadline, lets the end go only at the next step, which on a quiet server can be long after. Closed when that end asks for a step too.
-- **Two opens with different methods.** `methods` given twice in one life is refused `config`. Two servers of one cluster with different tables, as in a deploy, are not told apart (`methods.7`, slice 4).
 - **A closed resource's groups stay in `flow`.** `flow` has no input that drops a group, so its ring stays until the life ends, and its subscribers are told nothing until their links end. Closed by such an input, or by `fero.drop` (SURFACE 2.13).
 - **A partition's read walks its whole group.** Call 6's form 3 over one partition, and a partition's picture, both pass every row of the group. Closed by an index by partition (SURFACE 7.2 item 18).
 - **Two resources in one turn.** `data` hears one commit a resource, so a view over two resources shows the first change before the second. Is that right for an app? Closed with the read surface.

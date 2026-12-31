@@ -4,7 +4,7 @@
 import { rule } from './rule.ts'
 import { type AskBody, type AskNumbers } from './codec/ask.ts'
 import { type Step } from './codec/change.ts'
-import { TOO_LARGE } from './codec/code.ts'
+import { METHODS_ONLY, TOO_LARGE } from './codec/code.ts'
 import { type AttemptName } from './error.ts'
 import { type Stream } from './stream.ts'
 
@@ -92,6 +92,8 @@ export interface Attempt {
   last: number | null
   /** A root call's turn through its resource's seeds while no link is up: each lost link turns it (2.4, "Routing"). */
   turn: number
+  /** The server a root call goes to next, as a server that lost the table said (spec/DISK.md 2.6); null for any. */
+  where: string | null
   /** While it holds true, the attempt waits to go: a log reader not open yet (`changes.1`). */
   held?: (() => boolean) | null
   /** A deriver's write whose `from` was a log entry: that entry's reader (`srchi-marks.13`). */
@@ -117,11 +119,12 @@ export const isLatest = (copy: number, a: Attempt): boolean =>
 
 /**
  * Whether a refusal adds no record on any copy (the server page's 2.5): a not-now code (70 to
- * 89), which the leader gives before it reads the stream table. Not `bad-shape`: since V5-50
+ * 89), which the leader gives before it reads the stream table, and `methods-only`, which any
+ * server gives before it looks for a leader (`write-surface.14`). Not `bad-shape`: since V5-50
  * the kernel answers it for a field write below bytes (`shape-rule.3`) and logs it on a resend,
  * as any final refusal (`client-sessions.7`), so it reads as `conflict` does.
  */
-export const neverLogged = (code: number): boolean => code >= 70 && code < 90
+export const neverLogged = (code: number): boolean => (code >= 70 && code < 90) || code === METHODS_ONLY
 
 /**
  * Whether a refusal on `copy` was left out of the log, so its number is a hole: a first send's
@@ -134,6 +137,10 @@ export const leftOut = (copy: number, a: Attempt, code: number): boolean =>
   // Off, no refusal leaves a hole.
   rule('client-sessions.7', () => copy === 0 || neverLogged(code) || (a.kind === 'call' && code === TOO_LARGE), false)
 
+/** Whether `b` is before `a` in its stream, resource and slot, so no leader takes `a` until it took `b`, or `b` is a hole. */
+export const before = (b: Attempt, a: Attempt): boolean =>
+  b.number < a.number && b.stream === a.stream && b.resource === a.resource && b.slot === a.slot
+
 /**
  * On `gap` for `a`, the attempts that go again with it, in order (`stream-numbers.6`'s writer
  * half): every lower open write or bare mark of its stream, its resource and its slot, whether
@@ -142,5 +149,4 @@ export const leftOut = (copy: number, a: Attempt, code: number): boolean =>
  */
 export const gapAgain = (a: Attempt, open: readonly Attempt[]): Attempt[] =>
   // Off, only the refused attempt goes again.
-  rule('stream-numbers.6', () => open.filter((b) => b !== a && b.stream === a.stream && b.resource === a.resource && b.slot === a.slot
-    && b.number < a.number && (b.state === 'again' || (b.state === 'out' && b.kind !== 'call'))), [])
+  rule('stream-numbers.6', () => open.filter((b) => before(b, a) && (b.state === 'again' || (b.state === 'out' && b.kind !== 'call'))), [])

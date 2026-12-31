@@ -25,7 +25,7 @@ import { lifeData } from './backing.ts'
 import { Client } from '../client/src/client.ts'
 import { Reader } from '../client/src/codec/num.ts'
 import { every, mono, soon } from '../client/src/world.ts'
-import { onStop } from './signals.ts'
+import { onExit } from './signals.ts'
 
 /** How often the shell asks whether a step with no turn is due, in ms. */
 export const DUE_MS = 10
@@ -166,13 +166,11 @@ export const startShell = (settings: Settings, ended: () => void = () => {}): Ma
     stopShell()
     m.unread.tick(Infinity)
   }
-  process.on('exit', exiting)
-  const unlisten = onStop()
+  const unlisten = onExit(exiting)
   shell = {
     main: m,
     settings,
     stop: () => {
-      process.off('exit', exiting)
       unlisten()
       s.stop()
       timer()

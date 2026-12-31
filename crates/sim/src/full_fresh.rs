@@ -77,9 +77,9 @@ impl FullWorld {
         }
         let Ok(f) = frame::read(f, frame::CAP) else { return };
         for m in f.messages().filter(|m| m.verb == frame::SUB) {
-            let Ok(s) = wire::flow::sub(m.body) else { return };
+            let Ok(s) = wire::flow::sub(m.flags, m.body) else { return };
             self.fresh.subs.remove(&(server, link, s.sub));
-            if m.flags & wire::flow::FRESH != 0 {
+            if s.fresh {
                 let want = self.commit(s.resource, s.group);
                 self.fresh.subs.insert((server, link, s.sub), (s.resource, s.group, want));
             }

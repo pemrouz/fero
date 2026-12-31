@@ -1,11 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { type Pos, Places, base64url, cursorOfOther, cursorText, fromBase64url, logReadOf, posOf, slotsOf } from '../src/positions.ts'
-import { putCursor } from '../src/codec/cursor.ts'
-import { Reader, Writer } from '../src/codec/num.ts'
+import { type Pos, Positions, base64url, cursorOfOther, cursorText, fromBase64url, logReadOf, placeIn, posOf, withGroup } from '../src/positions.ts'
+import { type GroupAt, type Place, putCursor } from '../src/codec/cursor.ts'
+import { Writer } from '../src/codec/num.ts'
 import { versionText } from '../src/codec/version.ts'
-import { readMessage } from '../src/codec/frame.ts'
-import { type Sub, LOG, LOG_READ, putSub, readSub } from '../src/codec/flow.ts'
 import { FeroError } from '../src/error.ts'
 import { offHits, switchAllOn, switchOff } from '../src/rule.ts'
 import { type ChangesOf, type Cursor, type Version } from '../src/log.ts'
@@ -46,23 +44,46 @@ test('base64url read back: each length and seed as written, and a text of anothe
   assert.deepEqual(fromBase64url('AAA'), new Uint8Array(2))
 })
 
-test('a whole link\'s cursor text: its bytes in base64url, for a place with every slot and with a few', () => {
+test('a cursor\'s text: its bytes in base64url, a row\'s and a whole\'s of one group to many, some 35 characters and 10 a group more at most', () => {
   const id = bytesOf(16, 3)
-  for (const every of [1, 37, 4096]) {
-    const p = new Places()
-    for (let s = 0; s < 4096; s += every) p.set(s, { epoch: s % 3, seq: (s * 977) % 100_000 })
-    const slots = slotsOf(p.copy())
+  for (const groups of [0, 1, 2, 64]) {
+    const place: Place = groups === 0 ? { slot: 4095, at: { epoch: 0, seq: 2 ** 40 } } : Array.from({ length: groups }, (_, group) => ({ group, epoch: 0, index: 10 ** 9 + group, count: 0 }))
     const w = new Writer(64)
-    putCursor(w, { resource: id, incarnation: 5, slots: slots.slice() })
-    assert.equal(cursorText(id, 5, slots), Buffer.from(w.bytes()).toString('base64url'), `every ${every}`)
+    putCursor(w, { resource: id, incarnation: 5, place })
+    const text = cursorText(id, 5, place)
+    assert.equal(text, Buffer.from(w.bytes()).toString('base64url'), `${groups} groups`)
+    // A version's text is 14 characters at most (`positions.6`).
+    assert.ok(text.length >= 28 && text.length <= 38 + 12 * Math.max(0, groups - 1), `${groups} groups: ${text.length}`)
   }
+})
+
+test('a group\'s place set in a whole\'s: a new list that rises, the one before as it was', () => {
+  const at = (group: number, index: number): GroupAt => ({ group, epoch: 0, index, count: 0 })
+  let all: readonly GroupAt[] = []
+  for (const [x, want] of [[at(3, 1), [[3, 1]]], [at(0, 5), [[0, 5], [3, 1]]], [at(3, 2), [[0, 5], [3, 2]]], [at(1, 7), [[0, 5], [1, 7], [3, 2]]], [at(9, 1), [[0, 5], [1, 7], [3, 2], [9, 1]]], [at(0, 6), [[0, 6], [1, 7], [3, 2], [9, 1]]]] as const) {
+    const was = JSON.stringify(all)
+    const next = withGroup(all, x)
+    assert.deepEqual(next.map((g) => [g.group, g.index]), want)
+    assert.equal(JSON.stringify(all), was)
+    all = next
+  }
+  assert.deepEqual([placeIn(all, 1), placeIn(all, 2), placeIn(null, 1), placeIn({ slot: 3, at: { epoch: 0, seq: 1 } }, 7)], [at(1, 7), null, null, { slot: 3, at: { epoch: 0, seq: 1 } }])
+})
+
+test('the slots where a place is behind what was seen: one it does not name holds nothing', () => {
+  const p = new Positions()
+  p.seeAll([{ slot: 3, at: { epoch: 0, seq: 4 } }, { slot: 9, at: { epoch: 1, seq: 1 } }, { slot: 12, at: { epoch: 0, seq: 2 } }])
+  const places = new Map([[3, { epoch: 0, seq: 4 }], [9, { epoch: 0, seq: 50 }]])
+  assert.deepEqual(p.behind(places), [[9, { epoch: 1, seq: 1 }], [12, { epoch: 0, seq: 2 }]])
+  assert.deepEqual(p.behind(places, { covers: (slot) => slot > 9 }), [[12, { epoch: 0, seq: 2 }]])
+  assert.deepEqual(p.behind(new Map([...places, [9, { epoch: 1, seq: 1 }], [12, { epoch: 0, seq: 3 }]])), [])
 })
 
 // Positions as app code gives them at the call (spec/LOG.md pick 10): each form read, each
 // refusal by its code, the root's, and a log read's SUB made of a start and an end.
 const ID = bytesOf(16, 11)
 const OTHER = bytesOf(16, 12)
-const cursorFor = (id: Uint8Array, slots = [{ slot: 655, at: { epoch: 0, seq: 12 } }]): string => cursorText(id, 3, slots)
+const cursorFor = (id: Uint8Array, place: Place = { slot: 655, at: { epoch: 0, seq: 12 } }): string => cursorText(id, 3, place)
 const code = (p: unknown): string | null => (p instanceof FeroError ? p.code : null)
 
 test('C1 positions: each form reads as its kind, a text told apart by its length (positions.6)', async () => {
@@ -75,7 +96,7 @@ test('C1 positions: each form reads as its kind, a text told apart by its length
   }
   const c = cursorFor(ID)
   assert.ok(c.length >= 28, c)
-  assert.deepEqual(posOf(c, true, 'r', 'from'), { kind: 'cursor', cursor: { resource: ID, incarnation: 3, slots: [{ slot: 655, at: { epoch: 0, seq: 12 } }] } })
+  assert.deepEqual(posOf(c, true, 'r', 'from'), { kind: 'cursor', cursor: { resource: ID, incarnation: 3, place: { slot: 655, at: { epoch: 0, seq: 12 } } } })
   assert.deepEqual(posOf(-1, false, 'r', 'from'), { kind: 'back', count: 1 })
   assert.deepEqual(posOf(-(2 ** 53 - 1), false, 'r', 'from'), { kind: 'back', count: 2 ** 53 - 1 })
   assert.deepEqual(posOf(new Date(0), true, 'r', 'from'), { kind: 'time', ms: 0 })
@@ -137,7 +158,7 @@ test('C9 positions: a cursor of another incarnation of the resource is bad-curso
   // Another resource is named as that first, whatever its incarnation.
   assert.match((cursorOfOther(posOf(cursorFor(OTHER), false, 'r', 'from') as Pos, RES(0)) as FeroError).message, /another resource/)
   // An end is checked as a start is.
-  const end = posOf(cursorText(ID, 0, [{ slot: 655, at: { epoch: 0, seq: 12 } }]), false, 'r', 'to') as Pos
+  const end = posOf(cursorText(ID, 0, { slot: 655, at: { epoch: 0, seq: 12 } }), false, 'r', 'to') as Pos
   assert.equal(code(cursorOfOther(end, RES(3))), 'bad-cursor')
   assert.equal(cursorOfOther(end, RES(0)), null)
 })
@@ -165,29 +186,20 @@ test('C1 positions: the markers bite switched off', () => {
   assert.deepEqual(posOf(t, false, 'r', 'from'), { kind: 'version', version: { epoch: 0, seq: 9 } })
 })
 
-test('C1 a log read\'s SUB from a start and an end: each pair\'s bytes read back as wire draws them', () => {
-  const c = cursorFor(ID, [{ slot: 3, at: { epoch: 0, seq: 4 } }, { slot: 655, at: { epoch: 0, seq: 12 } }])
-  const read = (from: unknown, to: unknown, rows: string[] = ['eu'], path: string[] = []): Sub | string => {
-    const f = posOf(from, rows.length === 0, 'r', 'from') as Pos
-    const t = to === undefined ? null : posOf(to, rows.length === 0, 'r', 'to') as Pos
-    const m = logReadOf(rows, path, f, t, 'r')
-    if (m instanceof FeroError) return m.code
-    const w = new Writer()
-    putSub(w, { sub: 4, resource: ID, selector: LOG_READ, mode: LOG, group: 1, cursor: m.cursor, key: null, log: m.log })
-    const r = new Reader(w.bytes())
-    const msg = readMessage(r)
-    assert.ok(r.done())
-    return readSub(msg.body)
+test('C1 a log read\'s plan of a start and an end: the places cursors gave beside the codes, and no count back or \'earliest\' as an end', () => {
+  const read = (from: unknown, to: unknown, root = false): unknown => {
+    const m = logReadOf(posOf(from, root, 'r', 'from') as Pos, to === undefined ? null : posOf(to, root, 'r', 'to') as Pos, 'r')
+    return m instanceof FeroError ? m.code : [m.from, m.start, m.to, m.end]
   }
-  const placed = [{ slot: 3, at: { epoch: 0, seq: 4 } }, { slot: 655, at: { epoch: 0, seq: 12 } }]
-  const at = (s: Sub | string): unknown => (typeof s === 'string' ? s : [s.cursor, s.log?.start, s.log?.end])
-  assert.deepEqual(at(read('latest', undefined)), [[], { kind: 'place' }, { kind: 'never' }])
-  assert.deepEqual(at(read(c, 'latest')), [placed, { kind: 'place' }, { kind: 'place', place: [] }])
-  assert.deepEqual(at(read('earliest', c, [])), [[], { kind: 'earliest' }, { kind: 'place', place: placed }])
-  assert.deepEqual(at(read(versionText(0, 3), versionText(0, 9))), [[], { kind: 'version', version: { epoch: 0, seq: 3 } }, { kind: 'version', version: { epoch: 0, seq: 9 } }])
-  assert.deepEqual(at(read(-5, new Date(9), ['eu', 'u1'], ['name'])), [[], { kind: 'back', count: 5 }, { kind: 'time', ms: 9 }])
-  assert.deepEqual(at(read(new Date(5), undefined, [])), [[], { kind: 'time', ms: 5 }, { kind: 'never' }])
-  assert.deepEqual((read(-5, undefined, ['eu', 'u1'], ['name']) as Sub).log?.path, ['name'])
+  const row = { slot: 655, at: { epoch: 0, seq: 12 } }, groups = [{ group: 0, epoch: 0, index: 7, count: 2 }]
+  const place = { kind: 'place', place: [] }
+  assert.deepEqual(read('latest', undefined), [null, { kind: 'place' }, null, { kind: 'never' }])
+  assert.deepEqual(read(cursorFor(ID), 'latest'), [row, { kind: 'place' }, null, place])
+  assert.deepEqual(read('earliest', cursorFor(ID, groups), true), [null, { kind: 'earliest' }, groups, place])
+  assert.deepEqual(read(cursorFor(ID, groups), cursorFor(ID)), [groups, { kind: 'place' }, row, place])
+  assert.deepEqual(read(versionText(0, 3), versionText(0, 9)), [null, { kind: 'version', version: { epoch: 0, seq: 3 } }, null, { kind: 'version', version: { epoch: 0, seq: 9 } }])
+  assert.deepEqual(read(-5, new Date(9)), [null, { kind: 'back', count: 5 }, null, { kind: 'time', ms: 9 }])
+  assert.deepEqual(read(new Date(5), undefined, true), [null, { kind: 'time', ms: 5 }, null, { kind: 'never' }])
   // A count back and 'earliest' are starts, never ends.
   assert.equal(read('latest', -5), 'bad-position')
   assert.equal(read('latest', 'earliest'), 'bad-position')

@@ -1,20 +1,21 @@
 // J-run's rows of a run's own asks (server/DESIGN.md 5.3; 2.9), on the rig of runs.ts: a write to a
 // row of the other group, a room of it, every write of a root call and each nested call go in a
 // stream of the run's own (`stream-numbers.15`); the run's end waits for them (`writer-judging.10`);
-// and a nested call's reason goes up with its code (`methods.10`).
+// and a nested call's reason goes up with its code (`methods.10`). A root call's run ends when its
+// table is lost (spec/DISK.md 2.6).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ANSWERS, CALL, LEADERSHIP } from '../items.ts'
+import { ANSWERS, CALL, LEADERSHIP, WAITS } from '../items.ts'
 import type { Ctx } from '../handler/run.ts'
-import { answer, answerItem, callItem, leadership, outcome, settle, take, type Hand, type Own } from './stub.ts'
-import { DONE, UNKNOWN } from '../../client/src/codec/code.ts'
+import type { Hand, Own } from './hands.ts'
+import { answer, answerItem, callItem, leadership, outcome, settle, take, waits } from './stub.ts'
+import { CONFLICT, DONE, THREW, UNKNOWN } from '../../client/src/codec/code.ts'
 import { FeroError } from '../../client/src/error.ts'
 import { slotOfStep } from '../../client/src/codec/slot.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 import { type Ack } from '../../client/src/handle.ts'
 import { DEEP } from '../../client/src/key.ts'
 import { type Answer, hasReason } from '../../client/src/codec/answer.ts'
-import { ROOM_OWN } from '../handler/run.ts'
 import { P0, P1, answerOwn, answerWrite, brief, call, code, open, rowOfOwn, step, withMain } from './runs.ts'
 
 test('a write to the other group\'s row is an own ask in the run\'s stream, not the life\'s; the end waits for its answer', async () => {
@@ -55,13 +56,14 @@ test('a write to the other group\'s row is an own ask in the run\'s stream, not 
   })
 })
 
-test('the rooms\' S2: a handler\'s room.set on a room of its own group is refused bad-arg at issue, saying it is not built yet, and nothing is sent for it; its row writes after it go in the hand-in; a room\'s assignment throws bad-path there (spec/SURFACE.md 5.9, the client\'s room forms, item 4)', async () => {
+test('the rooms\' S2: a handler\'s room.set and room.remove on a room of its own group go down in the hand-in, in the order made among its writes to the room\'s rows; a room\'s assignment throws bad-path there (spec/METHODS.md pick 22)', async () => {
   // Only tests hold a resource at depth 2 (spec/SURFACE.md 5.9, the client's room forms, item 3).
   DEEP.add('orders')
   try {
     await withMain(async (line, m) => {
       let w: PromiseLike<Ack> | null = null
       let u: PromiseLike<Ack> | null = null
+      let bad: PromiseLike<Ack> | null = null
       let thrown: unknown = null
       await open(line, m, {
         fill(_v: unknown, ctx: Ctx) {
@@ -70,26 +72,25 @@ test('the rooms\' S2: a handler\'s room.set on a room of its own group is refuse
           } catch (e) {
             thrown = e
           }
-          // A room write, then a row write in the room. Sent as made, the room write as an own ask
-          // and the row write in the hand-in, the row could land first and the room write then
-          // remove it.
-          const at = ctx.at as { set(v: unknown): PromiseLike<Ack>, u9: { set(v: unknown): PromiseLike<Ack> } }
+          // Sent apart, the row write could land first and the room write then remove it.
+          const at = ctx.at as { set(v: unknown): PromiseLike<Ack>, remove(): PromiseLike<Ack>, u9: { set(v: unknown): PromiseLike<Ack> } }
+          void at.remove()
           w = at.set({ u1: 1 })
           u = at.u9.set(9)
+          bad = at.set([1])
           return null
         },
       })
       await call(line, m, 0, 'fill', null)
       assert.equal(code(thrown), 'bad-path refused')
-      const e = await outcome(w!)
-      assert.ok(e instanceof FeroError)
-      assert.deepEqual([e.code, e.key, e.hint], ['bad-arg', [P0], ROOM_OWN])
-      assert.match(e.hint ?? '', /not built yet/)
+      assert.equal(code(await outcome(bad!)), 'bad-arg refused', 'checked as a client\'s, and it takes no number')
       const first = step(line, m)
-      assert.deepEqual(first.own, [], 'nothing of the room write is sent')
-      assert.deepEqual(first.hands.map(brief), [[['ended', null], [[1, [P0, 'u9'], [], 9]]]], 'the row write after it goes in the hand-in')
-      await answerWrite(line, m, 0, 1)
-      assert.deepEqual((await outcome(u!) as Ack).key, [P0, 'u9'])
+      assert.deepEqual(first.own, [], 'nothing goes by an ask of its own')
+      assert.deepEqual(first.hands.map(brief), [[['ended', null], [[1, [P0], [], undefined], [2, [P0], [], { u1: 1 }], [3, [P0, 'u9'], [], 9]]]])
+      assert.deepEqual(first.hands[0]?.changes.map((c) => c.write.room === true), [true, true, false])
+      await answerWrite(line, m, 0, 2)
+      await answerWrite(line, m, 0, 3)
+      assert.deepEqual([(await outcome(w!) as Ack).key, (await outcome(u!) as Ack).key], [[P0], [P0, 'u9']])
     })
   } finally {
     DEEP.delete('orders')
@@ -212,6 +213,64 @@ test('a method call from a handler takes timeout and retry, and goes as one own 
   })
 })
 
+test('P3 a run\'s end names where its own asks wrote, each slot once at its last version; none where one may have written more than its answer says, or past 16 slots; nothing where none wrote, and nothing on a refusal (spec/METHODS.md pick 20)', async () => {
+  const slot = slotOfStep(P1)
+  const at = (seq: number) => ({ epoch: 0, seq })
+  /** Seventeen rows of the other group, each in a slot of its own, by their slots. */
+  const many = new Map<number, string>()
+  for (let k = 0; many.size < 17; k++) if (slotOfStep(`q${k}`) >= 2048) many.set(slotOfStep(`q${k}`), `q${k}`)
+  const slots = [...many.keys()].sort((a, b) => a - b)
+  interface Row { set(v: unknown): PromiseLike<Ack>, inner(): PromiseLike<unknown> }
+  /** What the end says, once each own ask that `go` made is answered as `said` gives, in the order made. */
+  const end = async (go: (root: Record<string, Row>) => unknown, said: Partial<Answer>[]): Promise<Hand> => {
+    let got: Hand | undefined
+    await withMain(async (line, m) => {
+      await open(line, m, { go: (_v: unknown, ctx: Ctx) => go(ctx.data as Record<string, Row>) })
+      await call(line, m, 0, 'go', null)
+      for (let turn = 0; got === undefined && turn < 9; turn++) {
+        const { hands, own } = step(line, m)
+        got = hands[0]
+        const hints = own.filter((o) => o.ask.kind === 'hint')
+        await answerOwn(line, m, hints)
+        line.takes.push(take(...own.filter((o) => o.ask.kind !== 'hint').map((o): [number, Uint8Array] => {
+          const { code: c = DONE, ...more } = said.shift() ?? {}
+          return [ANSWERS, answerItem(0, answer(o.ask.ask, c, { ...hasReason(c) ? { reason: 'r' } : {}, ...more }))]
+        })))
+        m.turn()
+        await settle()
+      }
+    })
+    assert.ok(got !== undefined, 'the run ended')
+    assert.deepEqual(said, [], 'each answer was used')
+    return got
+  }
+  const [low, high] = [slots[0] as number, slots[16] as number]
+  const inner = (root: Record<string, Row>): PromiseLike<unknown> => (root[P1] as Row).inner()
+  const said = async (go: (root: Record<string, Row>) => unknown, ...answers: Partial<Answer>[]): Promise<unknown> => (await end(go, answers)).places
+
+  // Two writes of one row, and a nested call that names that slot and two more.
+  assert.deepEqual(await said(async (root) => { await (root[P1] as Row).set(1); await inner(root); await (root[P1] as Row).set(2) },
+    { version: at(4) }, { places: [{ slot: low, at: at(1) }, { slot, at: at(7) }, { slot: high, at: at(3) }].sort((a, b) => a.slot - b.slot) }, { version: at(5) }),
+  [{ slot: low, at: at(1) }, { slot, at: at(7) }, { slot: high, at: at(3) }].sort((a, b) => a.slot - b.slot))
+  // None wrote: a call that only read, a write refused, and no own ask at all.
+  assert.equal(await said(inner, {}), null)
+  assert.equal(await said((root) => (root[P1] as Row).set(1).then(null, () => null), { code: CONFLICT, current: at(9) }), null)
+  assert.equal(await said(() => null), null)
+  // More than the answers say: a call that wrote more, one that threw, one lost; and a write kept no more.
+  assert.deepEqual(await said(async (root) => { await (root[P1] as Row).set(1); await inner(root) }, { version: at(4) }, { places: [] }), [])
+  assert.deepEqual(await said((root) => inner(root).then(null, () => null), { code: THREW }), [])
+  assert.deepEqual(await said((root) => inner(root).then(null, () => null), { code: UNKNOWN }), [])
+  assert.deepEqual(await said((root) => (root[P1] as Row).set(1).then(() => null), { skipped: true }), [])
+  // Sixteen slots are named, seventeen are not.
+  const each = (n: number) => (root: Record<string, Row>): void => { for (const s of slots.slice(0, n)) void (root[many.get(s) as string] as Row).set(1) }
+  const done = (n: number): Partial<Answer>[] => Array.from({ length: n }, () => ({ version: at(1) }))
+  assert.deepEqual(await said(each(16), ...done(16)), slots.slice(0, 16).map((s) => ({ slot: s, at: at(1) })))
+  assert.deepEqual(await said(each(17), ...done(17)), [])
+  // A handler that throws after a write: the refusal names none.
+  const threw = await end(async (root) => { await (root[P1] as Row).set(1); throw new Error('no') }, [{ version: at(4) }])
+  assert.deepEqual([threw.outcome.kind, threw.places], ['refused', null])
+})
+
 test('a nested call the handler fires and does not await holds the run\'s end until it has ended (writer-judging.10)', async () => {
   await withMain(async (line, m) => {
     await open(line, m, {
@@ -274,6 +333,58 @@ test('a root call runs with no group: each write an own ask, one stream a run, n
     const next = step(line, m).own
     assert.deepEqual(next.map(rowOfOwn), [P0, P1])
     assert.notEqual((next[0] as Own).ask.numbers.stream, stream, 'each run its own stream')
+  })
+})
+
+test('a root call\'s run ends when its table is another server\'s (kind 15): Node has answered it, what it asked ends, and no end goes down', async () => {
+  await withMain(async (line, m) => {
+    let signal: AbortSignal | null = null
+    let w: PromiseLike<Ack> | null = null
+    await open(line, m, {
+      async fan(v: number, ctx: Ctx) {
+        signal = ctx.signal
+        await (w = (ctx.data as Record<string, { set(v: unknown): PromiseLike<Ack> }>)[P0]!.set(v))
+        return v
+      },
+    })
+    line.takes.push(take([CALL, callItem(9, 2, 'fan', 4, [], [])]))
+    m.turn()
+    await settle()
+    await answerOwn(line, m, step(line, m).own)
+    assert.deepEqual(step(line, m).own.map(rowOfOwn), [P0])
+    line.takes.push(take([WAITS, waits(2, 1)]))
+    m.turn()
+    assert.deepEqual([signal!.aborted, await outcome(w!)], [false, 'waiting'], 'another table')
+    line.takes.push(take([WAITS, waits(1, 1)]))
+    m.turn()
+    assert.equal(signal!.aborted, true)
+    const e = await outcome(w!)
+    assert.ok(e instanceof FeroError, String(e))
+    assert.deepEqual([e.code, e.outcome], ['unknown', 'unknown'], 'it left, and is not written later')
+    const { hands, own } = step(line, m)
+    assert.deepEqual([hands, own], [[], []])
+  })
+})
+
+test('a call\'s own ask ends with its table, though its group\'s loss is told after kind 15 (spec/DISK.md 2.6)', async () => {
+  await withMain(async (line, m) => {
+    let w: PromiseLike<Ack> | null = null
+    await open(line, m, {
+      spread(v: number, ctx: Ctx) {
+        w = (ctx.data as Record<string, { set(v: unknown): PromiseLike<Ack> }>)[P1]!.set(v)
+        return new Promise(() => {})
+      },
+    })
+    line.takes.push(take([WAITS, waits(1, 1)], [CALL, callItem(9, 0, 'spread', 3, [P0])]))
+    m.turn()
+    await settle()
+    await answerOwn(line, m, step(line, m).own)
+    assert.equal(await outcome(w!), 'waiting')
+    line.takes.push(take([LEADERSHIP, leadership(0, false, 1)]))
+    m.turn()
+    const e = await outcome(w!)
+    assert.ok(e instanceof FeroError, String(e))
+    assert.equal(e.code, 'unknown')
   })
 })
 
@@ -349,10 +460,10 @@ test('a handler that lets a nested call\'s refusal through ends with the callee\
   assert.equal(lost[0], null)
   assert.match(String((lost[1] as unknown[])[1]), /^fero: unknown \(unknown\)/)
   assert.deepEqual(lost[2], lost[1], 'chain ends with relay\'s reason')
-  // `stamp` lets its `touch()`'s `bad-arg` through: the code reaches each caller as itself, but its
+  // `stamp` lets its write's `bad-arg` through: the code reaches each caller as itself, but its
   // reason has no field on the wire, so no caller learns it (an open point: server/DESIGN.md 7.2).
-  const bad = (await nested(async (_v: unknown, ctx: Ctx) => await (ctx.at as { touch(): PromiseLike<unknown> }).touch(), null)).map(endOf)
-  assert.deepEqual(bad[0], [7, 'fero: bad-arg (refused): touch() in a handler'])
+  const bad = (await nested(async (_v: unknown, ctx: Ctx) => await (ctx.at as { set(v: unknown, o: unknown): PromiseLike<unknown> }).set(1, { from: {} }), null)).map(endOf)
+  assert.deepEqual(bad[0], [7, 'fero: bad-arg (refused): a from in a handler'])
   assert.deepEqual(bad.slice(1), [[7, 'fero: bad-arg (refused)'], [7, 'fero: bad-arg (refused)']], 'the code as itself; its words lost at the wire')
 })
 

@@ -18,6 +18,7 @@ import { Reader, Refused, SAFE_END } from '../client/src/codec/num.ts'
 import { type LogRecord, recordKind } from '../client/src/codec/record.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { type Parts } from '../client/src/codec/version.ts'
+import { type Place } from '../client/src/codec/cursor.ts'
 
 /** A failure of the log or of the fold over it: the seed is red, `monitor: log: ...`. */
 export class LogFault extends Error {}
@@ -29,6 +30,9 @@ export interface Rec {
   readonly at: number
   /** Its batch's place in its group's log, from 0. */
   readonly batch: number
+  /** Its Raft entry's index, and its place in the entry, from 0: what a whole resource's place counts by. */
+  readonly index: number
+  readonly nth: number
   /** Its batch's writer time, milliseconds since 1970. */
   readonly time: number
   readonly slot: number
@@ -48,18 +52,19 @@ export interface Rec {
   readonly record: LogRecord
 }
 
-/** One group's log: its records in order, each batch's writer time. */
+/** One group's log: its records in order, each batch's writer time and entry index. */
 export interface GroupLog {
   readonly resource: string
   readonly group: number
   readonly records: readonly Rec[]
   readonly times: readonly number[]
+  readonly indexes: readonly number[]
 }
 
 /** A row's version as the fold keeps it: its position, its value after, its record. */
 export interface Version { readonly seq: number, readonly value: unknown, readonly rec: Rec }
 
-/** A place: each slot's position (SHAPES 3.3's slots), or undefined where it names none. */
+/** What a place says of a slot: its position, or undefined where it names none. */
 export interface PlaceLike { get(slot: number): Parts | undefined }
 
 /** Whether position `a` is past `b`. */
@@ -145,19 +150,25 @@ const firstIsSystem = (entry: Uint8Array): boolean => {
 }
 
 /**
- * Reads one group's committed batches, given one after another: each must read whole, name the
+ * Reads one group's committed entries from index 1, given one after another, each led by its
+ * length, 0 for one of Raft's own with no batch: each batch must read whole, name the
  * resource's id and the group, hold a record, start where the one before ended (the first at
  * offset 1) and have a writer time no earlier than the one before.
  */
 export const readLog = (resource: string, id: Uint8Array, group: number, bytes: Uint8Array): GroupLog => {
   const records: Rec[] = []
   const times: number[] = []
+  const indexes: number[] = []
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   let next: number | null = null
-  for (let at = 0; at < bytes.length;) {
+  for (let at = 0, index = 1; at < bytes.length; index++) {
     if (at + 4 > bytes.length) throw new LogFault(`${resource} group ${group}: ${bytes.length - at} bytes after the last batch`)
     const len = dv.getUint32(at, true)
-    if (len === 0 || at + len > bytes.length) throw new LogFault(`${resource} group ${group}: a batch of ${len} bytes at ${at} of ${bytes.length}`)
+    if (len === 0) {
+      at += 4
+      continue
+    }
+    if (at + len > bytes.length) throw new LogFault(`${resource} group ${group}: a batch of ${len} bytes at ${at} of ${bytes.length}`)
     let b
     try {
       b = readEntry(bytes.subarray(at, at + len))
@@ -174,25 +185,17 @@ export const readLog = (resource: string, id: Uint8Array, group: number, bytes: 
     next = b.head.base + b.records.length + b.system
     const batch = times.length
     times.push(b.head.time)
-    for (const record of b.records) records.push(recOf(resource, group, records.length, batch, b.head.time, record))
+    indexes.push(index)
+    for (const [nth, record] of b.records.entries()) records.push(recOf(resource, { group, at: records.length, batch, index, nth, time: b.head.time, seq: record.seq, record }))
     at += len
   }
-  return { resource, group, records, times }
-}
-
-/** How many batches `bytes` hold, one after another, each its own length long. */
-export const batchesIn = (bytes: Uint8Array): number => {
-  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  let n = 0
-  for (let at = 0; at < bytes.length; at += dv.getUint32(at, true)) n++
-  return n
+  return { resource, group, records, times, indexes }
 }
 
 /** One record, named for the monitors. */
-const recOf = (resource: string, group: number, at: number, batch: number, time: number, record: LogRecord): Rec => {
-  const what = `${resource} group ${group} record ${at}`
-  const body = record.body
-  const base = { group, at, batch, time, seq: record.seq, record }
+const recOf = (resource: string, base: Pick<Rec, 'group' | 'at' | 'batch' | 'index' | 'nth' | 'time' | 'seq' | 'record'>): Rec => {
+  const what = `${resource} group ${base.group} record ${base.at}`
+  const { body } = base.record
   switch (body.kind) {
     case 'change': {
       const c = body.change
@@ -246,6 +249,31 @@ export class Fold {
         if (vs === undefined) this.rows.set(row, [v])
         else vs.push(v)
       }
+    }
+  }
+
+  /**
+   * What `at` says of each slot: a row's place, its one slot's position; a whole resource's, in
+   * each group it names, the slot's last record up to its entry, or in it below its count
+   * (spec/LOG.md, "A whole resource's place"), and sequence 0 where there is none.
+   */
+  placed(at: Place): PlaceLike {
+    if ('slot' in at) return { get: (slot) => (slot === at.slot ? at.at : undefined) }
+    return {
+      get: (slot) => {
+        const list = this.bySlot.get(slot) ?? []
+        const g = at.find((x) => x.group === (list[0]?.group ?? x.group))
+        if (g === undefined) return undefined
+        if (g.epoch !== 0) throw new LogFault(`a place of epoch ${g.epoch}, where slice 1 raises no epoch`)
+        let [lo, hi] = [0, list.length]
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1
+          const r = list[mid] as Rec
+          if (r.index < g.index || (r.index === g.index && (g.count === 0 || r.nth < g.count))) lo = mid + 1
+          else hi = mid
+        }
+        return { epoch: 0, seq: list[lo - 1]?.seq ?? 0 }
+      },
     }
   }
 

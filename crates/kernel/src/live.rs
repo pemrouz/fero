@@ -24,7 +24,7 @@ use alloc::vec::Vec;
 use flow::{Ask, Cause, Effect, GroupNo, GroupOpts as FlowOpts, Input as FlowIn, LinkId, Took};
 use rule::rule;
 use wire::batch::Checked;
-use wire::flow::{put_end, BACKPRESSURE};
+use wire::flow::{put_end, At, Places, BACKPRESSURE};
 use wire::frame::{self, END, MESSAGE_HEAD, SUB};
 use wire::line::item;
 use wire::num::{ix, ix64, len64, put_varint};
@@ -254,7 +254,7 @@ impl Node {
     /// link's own `CREDIT` is its link thread's (5.19 pick 2).
     pub(crate) fn remote_sub(&mut self, link: u32, verb: u8, flags: u8, body: &[u8], out: &mut NodeOut) {
         if verb == SUB {
-            let s = wire::flow::sub(body).expect(KEPT);
+            let s = wire::flow::sub(flags, body).expect(KEPT);
             self.fresh_dropped(link, Some(s.sub));
             // A table another server holds is read there, a fresh read too
             // (spec/DISK.md 2.6).
@@ -264,11 +264,11 @@ impl Node {
                 self.feeds.remove(&(link, s.sub));
                 self.flow.step(FlowIn::SubMoved { link: remote(link), sub: s.sub, group, to }, &mut self.ffx);
                 self.flowed(None, false);
-            } else if flags == 0 || !self.fresh_sub(link, &s, body, out) {
+            } else if !s.fresh || !self.fresh_sub(link, &s, body, out) {
                 self.serve(remote(link), s);
             }
         } else if verb == END {
-            self.end_sub(remote(link), wire::flow::end(body).expect(KEPT).sub);
+            self.end_sub(remote(link), wire::flow::end(flags, body).expect(KEPT).sub);
         } else if let (sub @ 1.., bytes) = wire::flow::sub_credit(body).expect(KEPT) {
             self.flows(FlowIn::Credit { link: remote(link), sub, bytes });
         }
@@ -315,8 +315,8 @@ impl Node {
         let body = message.get(ix(MESSAGE_HEAD)..).unwrap_or_default();
         let local = LinkId { no: link, local: true };
         match message {
-            [SUB, 0, ..] => self.serve(local, wire::flow::sub(body).expect(bad)),
-            [END, 0, ..] => self.end_sub(local, wire::flow::end(body).expect(bad).sub),
+            [SUB, 0, ..] => self.serve(local, wire::flow::sub(0, body).expect(bad)),
+            [END, 0, ..] => self.end_sub(local, wire::flow::end(0, body).expect(bad).sub),
             _ => panic!("{bad}"),
         }
     }
@@ -389,7 +389,7 @@ impl Node {
                 }
                 Effect::Ended { link, sub, code, earliest } => {
                     self.feeds.remove(&(link.no, sub));
-                    put_ended(&mut self.local, sub, code, earliest.map(|s| fx.places(s)));
+                    put_ended(&mut self.local, sub, code, earliest.map(|s| At::Slots(fx.places(s))));
                 }
                 Effect::NeedPicture { link, sub, group } => self.picture(link, sub, group),
                 Effect::NeedLog { link, sub, group, to, ask } => {
@@ -692,7 +692,7 @@ fn put_batch(out: &mut Vec<u8>, sub: u64, id: &[u8; 16], group: u16, batch: &[u8
 
 /// Appends a kind 11 item: the sub number, then the `END` body (SHAPES
 /// 10.3, 7.6), its places with `expired`.
-fn put_ended(out: &mut Vec<u8>, sub: u64, code: u8, earliest: Option<&[(u16, Version)]>) {
+fn put_ended(out: &mut Vec<u8>, sub: u64, code: u8, earliest: Option<At<Places<'_>>>) {
     let mut msg = Vec::new();
     put_end(&mut msg, sub, code, None, earliest).expect("kernel: an END fits its message");
     item(out, item::ENDED, |b| {

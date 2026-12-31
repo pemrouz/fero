@@ -230,7 +230,12 @@ impl Node {
             Hand::Paused { link } | Hand::Go { link } => self.paused(link, matches!(h, Hand::Paused { .. })),
             Hand::Holder { resource, address } => self.holder(resource, address, out),
             Hand::Open { resource, group, id, founds, name, options } => {
-                self.open_group(resource, group, (id, founds), name, options, out);
+                assert!(
+                    group < 2 && !self.resources.contains_key(&resource) && !self.names.contains_key(name),
+                    "kernel: form 10 opens group {group} of resource {resource}, which this thread holds or no \
+                     resource has: the hub's fault (spec/SHELL.md 2.15)"
+                );
+                self.open_with(resource, (id, founds), name, options, Some(group), out);
             }
             Hand::Close { resource } => {
                 if self.resources.contains_key(&resource) {

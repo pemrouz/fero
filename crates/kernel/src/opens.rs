@@ -120,6 +120,9 @@ pub(crate) struct Opens {
     /// the wall time its wait began at (HEAL 2.3, "Wired").
     pub(crate) unled: Vec<(u64, [u8; 16], u64, u64)>,
     pub(crate) said: Vec<(u64, u64)>,
+    /// Whether a root call was answered `unknown` with a kind 15: its end
+    /// may come yet.
+    pub(crate) root_ended: bool,
 }
 
 /// How long a home copy that may not stand hears of no leader before its
@@ -235,12 +238,13 @@ impl Node {
 
     /// The founding this server makes of a resource first opened with
     /// `options`, handed to `f`: the founder this server alone, the
-    /// settings the options with no code hash and the gate open, two
+    /// settings the options (`settings_of`) with no code hash and the gate open, two
     /// groups (today's two runs), no seed.
     fn founding<T>(&self, options: &[u8], f: impl FnOnce(&Founding<'_>) -> T) -> T {
         let m = self.machines.get(self.me).expect(IN);
         let founder = Member { peer: m.peer, name: self.member, disk: self.disk, address: &m.address, gone: false };
-        let settings = Settings { version: 1, options, hashes: &[], gate: Gate::Open };
+        let settings =
+            Settings { version: 1, options: &crate::line::settings_of(options), hashes: &[], gate: Gate::Open };
         f(&Founding { founder, settings, version: wire::frame::VERSION, groups: 2 })
     }
 
@@ -358,7 +362,7 @@ impl Node {
             if !founds {
                 self.opens.holds(&w.name, Dir::Id(id));
             }
-            self.open_with(number, id, &w.name, &w.options, founds, out);
+            self.open_with(number, (id, founds), &w.name, &w.options, None, out);
             return;
         }
         self.opens.held.insert(w.name, id);
@@ -372,8 +376,9 @@ impl Node {
 
     /// At a tick: each home copy on the list that heard of a leader, or
     /// whose open closed, goes from it; one that heard of none for
-    /// [`HOLDER_MS`] goes too, and its kind 15 is owed, once.
-    pub(crate) fn holders(&mut self) {
+    /// [`HOLDER_MS`] goes too, and its kind 15 is owed, once, its root
+    /// calls answered as at a loss (`lost.rs`).
+    pub(crate) fn holders(&mut self, out: &mut NodeOut) {
         let (d, now, resources) = (self.drive.as_ref().expect(IN), self.now, &self.resources);
         let mut due = Vec::new();
         self.opens.unled.retain(|&(number, id, at, wall)| {
@@ -385,6 +390,9 @@ impl Node {
             }
             waits
         });
+        for &(number, _) in &due {
+            self.roots_unknown(number, out);
+        }
         self.opens.said.append(&mut due);
     }
 
