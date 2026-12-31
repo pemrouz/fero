@@ -253,6 +253,8 @@ pub struct Effects {
     /// With a `Look`: how many of the asks it looked at, the first ones.
     /// The next one, if there is one, changes nothing as things stand.
     pub looked: u32,
+    /// With a `Look`: the most bytes those asks take of one batch.
+    pub need: u64,
     /// Which answers are calls' at their handler's end, and which are ops'
     /// done answers, in rising place: each with its value, the return
     /// value or the result the op made.
@@ -287,7 +289,7 @@ impl Effects {
         self.checked = None;
         self.full = None;
         self.said.clear();
-        self.looked = 0;
+        (self.looked, self.need) = (0, 0);
         self.ends.clear();
         self.results.clear();
         #[cfg(feature = "tally")]

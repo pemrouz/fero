@@ -34,7 +34,7 @@
 //!   leader for 10 s says once that it waits for a holder (kind 15); one
 //!   that hears a leader first says nothing.
 //! - O16: the settings the first entry logs are the open's options but for
-//!   its methods, one server's own (spec/METHODS.md pick 15).
+//!   its methods and its check, one server's own (spec/METHODS.md pick 15).
 //! - O17: an open that waits for a table a live server holds says so each
 //!   time `io` names the holder, and sends a client's check there
 //!   (spec/DISK.md 2.10).
@@ -672,11 +672,14 @@ fn o15_an_adopted_id_no_server_holds_says_once_that_it_waits_for_a_holder() {
 }
 
 #[test]
-fn o16_the_settings_logged_are_the_options_but_for_the_methods() {
-    use super::methods::options;
+fn o16_the_settings_logged_are_the_options_but_for_the_methods_and_the_check() {
     use wire::Reader;
     let mut t = booted(&[], [7; 16]);
-    let with = options("add");
+    let field = |n: &str, v| (String::from(n), v);
+    let own = [field("methods", Value::Text("add".into())), field("check", Value::Bool(true))];
+    let kept = [field("rows", Value::Bool(true)), field("other", Value::Int(1))];
+    let mut with = Vec::new();
+    put_value(&mut with, &Value::Object([&kept[..1], &own, &kept[1..]].concat()));
     t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &with }));
     let [(n, WRITE, c)] = asks(&mut t)[..] else { panic!("the first ask writes a candidate") };
     answer(&mut t, n, WRITE, c);
@@ -690,9 +693,8 @@ fn o16_the_settings_logged_are_the_options_but_for_the_methods() {
             _ => None,
         })
     });
-    let kept = Value::Object(vec![("rows".into(), Value::Bool(true)), ("other".into(), Value::Int(1))]);
     let mut want = Vec::new();
-    put_value(&mut want, &kept);
+    put_value(&mut want, &Value::Object(kept.to_vec()));
     assert_eq!(logged, Some(want));
 }
 

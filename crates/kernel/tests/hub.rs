@@ -7,7 +7,8 @@ use kernel::hub::{Calls, Gathered, List, Routed, Router, Seat, Seats, FRONT};
 use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Check, Guard, NO_PATH};
 use wire::change::{Step, Type};
 use wire::frame::{end_message, ANSWER, ASK, END, LISTING, PING, SUB};
-use wire::line::NOTES_VERB;
+use wire::line::{NOTES_VERB, WORD_VERB};
+use wire::step::{put_word, Word};
 use wire::value::{put_value, Value};
 
 const ID: [u8; 16] = [3; 16];
@@ -445,6 +446,15 @@ fn call_1_splits_by_entry_in_the_buffer_s_order() {
     let buf: Vec<u8> = [a.clone(), b.clone(), notes.clone(), c.clone(), a.clone()].concat();
     let split = r.split_hand_in(&buf);
     assert!(r.split_hand_in(&notes).is_empty());
+    // A check's word goes to its slot's thread; one of a resource that is not
+    // open to the front.
+    for (resource, g, thread) in [(1, 0, 3), (1, 1, 4), (2, 0, FRONT)] {
+        let mut body = Vec::new();
+        let slot = wire::slot::slot_of(part(g).as_bytes(), 4095);
+        put_word(&mut body, &Word { resource, slot, look: 1, taken: 1, refused: None });
+        let word = entry(WORD_VERB, 0, &body);
+        assert_eq!(r.split_hand_in(&word).into_iter().collect::<Vec<_>>(), [(thread, word)]);
+    }
     assert_eq!(split.len(), 3);
     assert_eq!((&split[&3], &split[&4], &split[&FRONT]), (&[a.clone(), a].concat(), &b, &c));
 }

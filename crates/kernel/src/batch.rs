@@ -401,6 +401,15 @@ fn len32_of_u64(n: u64) -> u32 {
 }
 
 impl Group {
+    /// The bytes the open batch would seal to as it stands.
+    pub(crate) fn used(&self) -> u64 {
+        if self.open.count == 0 {
+            u64::from(EMPTY)
+        } else {
+            len64(&self.open.bytes) + u64::from(CRC_LEN)
+        }
+    }
+
     /// What the door does with an item that can add `most` bytes to the
     /// open batch (`links.4`'s batch half; spec/SHELL.md 2.6): it fits
     /// what is left of the cap, or the open batch holds records and must
@@ -408,10 +417,9 @@ impl Group {
     /// before waits for its place), or the item could never fit
     /// ([`Fit::Never`]).
     pub(crate) fn fit(&self, most: u64) -> Fit {
-        let used = if self.open.count == 0 { u64::from(EMPTY) } else { len64(&self.open.bytes) + u64::from(CRC_LEN) };
         // The bound against what is left. Off, every item fits, so a batch
         // may pass the cap, as before the cut.
-        if rule!("links.4", used.saturating_add(most) <= CAP, off = true) {
+        if rule!("links.4", self.used().saturating_add(most) <= CAP, off = true) {
             Fit::Fits
         } else if self.open.count == 0 {
             Fit::Never

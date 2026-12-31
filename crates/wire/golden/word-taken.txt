@@ -1,0 +1,6 @@
+= {"form":"word","resource":"300","slot":"4095","look":"7","taken":"2","refused":null}
+ac 02        # SHAPES 10.2 field 1 the resource's number: 300
+ff 0f        # SHAPES 10.2 field 1 the slot: u16, 4095
+07           # SHAPES 10.2 field 1 the look's own number: 7
+02           # SHAPES 10.2 field 2 taken: 2
+00           # SHAPES 10.2 field 3 no refusal

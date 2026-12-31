@@ -1,6 +1,6 @@
 # A check of the app's own on each write (A4)
 
-This page is the plan of step A4 of slice 4 ([SURFACE.md](SURFACE.md) section 6): a resource says, in a function, which writes it takes. **Built so far: the model, and the kernel's part of it** (section 5). Section 1's words are the owner's to pick (section 8).
+This page is the plan of step A4 of slice 4 ([SURFACE.md](SURFACE.md) section 6): a resource says, in a function, which writes it takes. **Built so far: the model, and the kernel's and Node's parts** (section 5). Section 1's words are the owner's to pick (section 8).
 
 ## 1. What a user writes
 
@@ -39,7 +39,7 @@ What that gives, beside the hold:
 
 ## 3. How it runs
 
-1. **The ask waits.** On the leader, Node routes an ask to write as ever. If its resource has a check, the ask is not judged: Node keeps it, whole, at the end of a line. Each slot has one line. Nothing of it is logged yet.
+1. **The ask waits.** On the leader, Node routes an ask to write as ever. If its resource has a check, the ask is not judged: Node keeps it, whole, at the end of a line. Each slot has one line. Nothing of it is logged yet. A call stands in the line only behind an ask of its own stream, so no number is judged before the one ahead of it.
 2. **The look.** At the end of its step, Node looks at each line that has asks and no look out. It tries them in order, each on what the one before left: its number first, then whether a call of its own writer still runs there (`stream-numbers.16`), then its own condition, then the change. The look ends at the first that would change nothing. All of it is put back, and the rows go up with the main thread's next take: for each write, each row it changes, as it was and as it left it.
 3. **One that would change nothing** at the head of its line, a repeat, a gap, a condition that fails, a touch, needs no check. It is judged at once, and never goes up.
 4. **The check runs** on each write of the look, in order, up to the first it refuses. The word goes down: how many it took, and the reason if it refused one. The main thread keeps nothing.
@@ -52,9 +52,11 @@ So a write crosses up once and down once, and a busy row costs one look and one 
 
 **The same log end** is two numbers: the slot's last sequence, and how many batches this copy has had dropped. A look costs a plain write nothing: a resource with no check has no line, and Node's test of that is one flag it holds.
 
+**The writes of a word go in one batch.** Were they in two and Raft dropped the first, the second would land on a row its check never saw. So a look takes no more than one batch holds, and Node seals the open batch first when they do not fit what is left of it.
+
 **Any record that joined the slot is a clash**, also one that changes no row, unlike a step's watch (`method-steps.4`): a refusal in the log moves its writer's mark, and with it what a look said of a number.
 
-**A lost leader.** Node answers each ask in line `no-leader`, as it answers one that comes then. A word for a look of an earlier term names no look that is out, and is dropped.
+**A lost leader.** Each ask in line goes as one that comes then: on to the new leader, or refused `no-leader`. So does each ask of a line that holds one of a session whose lapse is coming, which a server holds back until the lapse has applied ([SHELL.md](SHELL.md) 2.15). A word for a look that is gone is dropped.
 
 **A refusal is an answer**, so it leaves once the log end it was judged on has committed (`method-steps.5`): a check may have read a row that a lost batch takes back. Its reason waits with Node. A resend's refusal is logged by its code, as every refusal is, so a third copy is told the code and no reason.
 
@@ -64,7 +66,7 @@ So a write crosses up once and down once, and a busy row costs one look and one 
 
 **A method's own writes** are checked in its step, before its end goes down: a look gives the rows with its writes on them, and `check` runs on each.
 
-**A deriver's writes** into a resource are not checked: a refusal would stop the deriver.
+**A deriver's writes** into a resource are not checked, and never wait in a line: a refusal would stop the deriver.
 
 **A check that takes long** holds the main thread, not the kernel: plain resources go on. One that returned after the limit of a step's turn is refused `rule-timeout`, and the reason says how long it took.
 
@@ -99,6 +101,8 @@ The first, third, fourth and fifth stand for four of the six that SURFACE 2.2 na
 - The look left out the test for a writer's own live call. The judge refused such a write `retry`, and the check of the next one had seen a row that never was.
 
 **The kernel's look and refusal are built** ([check.rs](../crates/kernel/src/check.rs)), and run beside the model in the same seeds. A second plain model holds each kind of write a look can try, an op, a merge, a batch, a room write, a ttl, a lock, a tie ([mix.rs](../crates/kernel/tests/mix.rs)): what is tried leaves no trace, says the rows before and after, and stops where nothing would change.
+
+**Node's lines are built** ([checks.rs](../crates/kernel/src/checks.rs)), with what goes up and the word that comes down ([SHAPES.md](SHAPES.md) 10.2, 10.3). A planted mistake in the rows showed one of its own: the room for a word's writes was counted larger than the look had found it, so writes that just filled a batch were looked at again without end. The look now says what they need.
 
 ## 6. Order of work
 

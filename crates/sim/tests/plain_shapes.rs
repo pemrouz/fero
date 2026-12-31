@@ -632,7 +632,7 @@ const FORMS: [&str; 19] = [
 /// Forms of golden files the plain codec leaves to other readers, each
 /// with its reader. The plain model has no codec for them: the simulator
 /// writes no tape, its links carry no frame, and its journal is no file.
-const ELSEWHERE: [&str; 22] = [
+const ELSEWHERE: [&str; 23] = [
     "tape-header",     // the recorder's tape: crates/wire/tests/tape.rs
     "tape-event",      // crates/wire/tests/tape.rs
     "tape",            // crates/wire/tests/tape.rs
@@ -654,6 +654,7 @@ const ELSEWHERE: [&str; 22] = [
     "raft-frame",  // a frame of them, its checksum leaving out the batches
     "again",       // the read that encodes again: crates/wire/tests/again.rs
     "root-end",    // a root call's end (SHAPES 10.2): crates/wire/tests/step.rs
+    "word",        // a check's word (SHAPES 10.2): crates/wire/tests/step.rs
     "boot-record", // the dir's boot record (SHAPES 6.2): crates/wire/tests/boot.rs
 ];
 

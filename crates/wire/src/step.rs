@@ -31,9 +31,11 @@ use alloc::vec::Vec;
 
 use crate::ask::Write;
 use crate::change::Steps;
-use crate::code::{is_named, DONE};
+use crate::code::{is_named, DONE, RULE, RULE_THREW, RULE_TIMEOUT};
 use crate::cursor::Slots;
-use crate::num::{put_u32, put_varint, Reader};
+use crate::num::{put_u16, put_u32, put_varint, Reader};
+use crate::slot::SLOTS;
+use crate::text::put_text;
 use crate::value::Keys;
 use crate::Refused;
 
@@ -101,6 +103,21 @@ pub struct RootEnd<'a> {
     pub end: End<'a>,
     /// Where its run wrote (spec/METHODS.md pick 20), if it says.
     pub places: Option<Slots<'a>>,
+}
+
+/// A check's word on a look at writes (SHAPES 10.2), read strictly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Word<'a> {
+    /// The look: its resource's number, its slot and its own number.
+    pub resource: u64,
+    /// See `resource`.
+    pub slot: u16,
+    /// See `resource`.
+    pub look: u64,
+    /// How many of its writes the check takes, from the first.
+    pub taken: u64,
+    /// The code and the reason of the write behind those, when refused.
+    pub refused: Option<(u8, &'a str)>,
 }
 
 /// One read of a look (field 5).
@@ -194,6 +211,18 @@ pub fn put_root_end(out: &mut Vec<u8>, (link, ask): (u32, u64), end: &End<'_>, p
     }
 }
 
+/// Appends a check's word.
+pub fn put_word(out: &mut Vec<u8>, w: &Word<'_>) {
+    put_varint(out, w.resource);
+    put_u16(out, w.slot);
+    put_varint(out, w.look);
+    put_varint(out, w.taken);
+    out.push(w.refused.map_or(0, |r| r.0));
+    if let Some((_, reason)) = w.refused {
+        put_text(out, reason);
+    }
+}
+
 /// Appends a question up to its writes: `writes` of them follow, each by
 /// [`crate::ask::put_ask_write`], then, unless it ends the step, its reads:
 /// a count, and each by [`put_look`]. It writes what it is given; the
@@ -241,6 +270,27 @@ impl<'a> Reader<'a> {
         };
         *self = r;
         Ok(RootEnd { link, ask, end, places })
+    }
+
+    /// A check's word, read strictly, from the front of the bytes left.
+    ///
+    /// # Errors
+    /// [`Refused::BadHand`] for a slot past the 4,096 and for a refusal by
+    /// another code than a check's three; and as the numbers' and the text's
+    /// reads. A refused read leaves the reader where it was.
+    pub fn word(&mut self) -> Result<Word<'a>, Refused> {
+        let mut r = *self;
+        let (resource, slot, look, taken) = (r.varint()?, r.u16()?, r.varint()?, r.varint()?);
+        let refused = match r.u8()? {
+            0 => None,
+            code @ (RULE | RULE_THREW | RULE_TIMEOUT) => Some((code, r.text()?)),
+            _ => return Err(Refused::BadHand),
+        };
+        if slot >= SLOTS {
+            return Err(Refused::BadHand);
+        }
+        *self = r;
+        Ok(Word { resource, slot, look, taken, refused })
     }
 
     /// How a handler ended: a code, then its value.

@@ -11,6 +11,7 @@ use wire::batch::Head;
 use wire::change::{Step, Type};
 use wire::op::Op;
 use wire::record::{Numbers, Outcome, Reason, MARK_STREAM};
+use wire::step::Word;
 use wire::{Refused, Version};
 use Case::{Bad, Good};
 
@@ -738,6 +739,12 @@ pub const CASES: &[(&str, Case)] = &[
         })),
     ),
     ("root-end-refused", Good(Meaning::Root(Root { call: (7, 3), end: (56, V::Text("boom")), places: None }))),
+    // The words of an app's checks (spec/RULES.md 3).
+    ("word-taken", Good(Meaning::Word(Word { resource: 300, slot: 4095, look: 7, taken: 2, refused: None }))),
+    (
+        "word-refused",
+        Good(Meaning::Word(Word { resource: 1, slot: 0, look: 1, taken: 0, refused: Some((52, "only 3 left")) })),
+    ),
     // The questions of a step (spec/STEPS.md 1).
     (
         "step-look",
@@ -835,4 +842,7 @@ pub const CASES: &[(&str, Case)] = &[
     ("bad-root-end-placed-17", Bad(Form::Root, Refused::BadCursor)),
     ("bad-root-end-short", Bad(Form::Root, Refused::PastEnd)),
     ("bad-root-end-key-twice", Bad(Form::Root, Refused::DuplicateKey)),
+    ("bad-word-slot-4096", Bad(Form::Word, Refused::BadHand)),
+    ("bad-word-code-1", Bad(Form::Word, Refused::BadHand)),
+    ("bad-word-no-reason", Bad(Form::Word, Refused::PastEnd)),
 ];

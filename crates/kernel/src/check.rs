@@ -79,11 +79,12 @@ impl Group {
         let start = self.undo_mark(first.change.slot(self.opts.mask()));
         self.whole.begin();
         self.whole.within = true;
-        let mut last = None;
+        let (mut last, used) = (None, self.used());
         for ask in asks {
             let Item::Write(w) = &ask.parts.item else { break };
             let said = fx.said.len();
-            let fit = self.fit(batch_most(w));
+            let most = batch_most(w);
+            let (fit, need) = (self.fit(most), self.used() - used + most);
             let took = fit == Fit::Fits
                 && self.passes(ask, w, start.slot).is_some_and(|seat| {
                     if self.keeps_rows {
@@ -100,6 +101,7 @@ impl Group {
             }
             fx.said.push(0);
             fx.looked += 1;
+            fx.need = fx.need.max(need);
             if len64(&fx.said) > LOOK_MOST {
                 break;
             }

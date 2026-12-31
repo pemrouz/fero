@@ -559,6 +559,8 @@ pub struct Node {
     /// whether its answer owes field 12, by its link and ask number. No
     /// group holds it; its end comes by call 1.
     pub(crate) roots: BTreeMap<(u32, u64), (u64, bool)>,
+    /// The asks that wait for a check of the app's own (`checks.rs`).
+    pub(crate) checks: crate::checks::Checks,
     /// N18's off form alone: batches to copy at the take, by their place.
     pub(crate) later: Vec<(u64, flow::RingAt)>,
     /// What each link was handed, and where `flow`'s bytes lie in it.
@@ -675,6 +677,7 @@ impl Node {
             ups: BTreeMap::new(),
             going: Vec::new(),
             roots: BTreeMap::new(),
+            checks: crate::checks::Checks::default(),
             later: Vec::new(),
             outs: BTreeMap::new(),
             points: BTreeMap::new(),
@@ -968,6 +971,7 @@ impl Node {
         if self.links.fell() {
             self.leader_gone(out);
         }
+        self.looks(out);
         let clock = self.writer_clock();
         self.woken(clock);
         if !held {
@@ -1204,6 +1208,7 @@ impl Node {
             Fact::Gained { .. } => self.sessions_lead(number, group, true),
             Fact::Lost => {
                 self.sessions_lead(number, group, false);
+                self.checks.lost(number, group);
                 self.rounds_over(number, Some(group), None, out);
                 if self.lapse.held.iter().any(|h| h.0 == number) && !self.lapse.lost.contains(&number) {
                     self.lapse.lost.push(number);
@@ -1455,6 +1460,7 @@ impl Node {
             || !self.opens.named.is_empty()
             || !self.opens.said.is_empty()
             || self.going.iter().any(|g| known(&g.0))
+            || self.checks.wakes(known)
             || self.owing.iter().filter_map(|n| self.resources.get(n).map(|r| (n, r))).any(|(n, r)| {
                 r.ready() || r.ungathered() || (known(n) && r.groups.iter().flatten().any(|h| h.g.fresh_calls() > 0))
             })

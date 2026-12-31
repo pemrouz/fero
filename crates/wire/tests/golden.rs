@@ -20,6 +20,7 @@ use golden_cases::{nested, read, Case, Form, Meaning, Root, C, CASES, Q, R, RB, 
 use golden_common::{bytes_of, golden_dir, is_link, meaning_of};
 use wire::batch::Head;
 use wire::change::Type;
+use wire::step::Word;
 use wire::{Reader, Version};
 use Case::{Bad, Good};
 
@@ -111,6 +112,19 @@ mod json {
         format!("\"link\":{},\"ask\":{},\"end\":{},\"places\":{places}", num(r.call.0), num(r.call.1), end(&r.end))
     }
 
+    /// A check's word: its look, how many writes it takes, and the refusal of
+    /// the one behind them.
+    fn word_fields(w: &Word<'_>) -> String {
+        let refused = w.refused.map_or_else(|| "null".into(), |(code, why)| format!("[{},{}]", num(code), text(why)));
+        format!(
+            "\"resource\":{},\"slot\":{},\"look\":{},\"taken\":{},\"refused\":{refused}",
+            num(w.resource),
+            num(w.slot),
+            num(w.look),
+            num(w.taken)
+        )
+    }
+
     /// A step's question: its call, its flags, how the handler ended, its
     /// writes and its reads.
     fn question_fields(q: &Q<'_>) -> String {
@@ -167,6 +181,7 @@ mod json {
             Form::AskMark => "ask-mark",
             Form::Root => "root-end",
             Form::Question => "question",
+            Form::Word => "word",
         }
     }
 
@@ -201,6 +216,7 @@ mod json {
                     Meaning::AskMark(slot) => format!("\"slot\":{}", num(slot)),
                     Meaning::Root(r) => root_fields(r),
                     Meaning::Question(q) => question_fields(q),
+                    Meaning::Word(w) => word_fields(w),
                     Meaning::Decoded(_)
                     | Meaning::ChangeBack(_)
                     | Meaning::OutcomeBack(..)

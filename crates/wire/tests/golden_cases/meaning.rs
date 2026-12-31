@@ -18,7 +18,7 @@ use wire::record::{
     Outcome, Reason, Record, HAS_AT, HAS_MARK, HAS_MORE, KIND_CHANGE,
 };
 use wire::slot::{slot_of, SLOT_MASK};
-use wire::step::{flag, put_look, put_look_at, put_question, put_root_end, End, Question};
+use wire::step::{flag, put_look, put_look_at, put_question, put_root_end, put_word, End, Question, Word};
 use wire::text::{put_bytes, put_text};
 use wire::value::{put_value, Value};
 use wire::version::put_position;
@@ -477,6 +477,8 @@ pub enum Meaning<'a> {
     Question(Q<'a>),
     /// A question as the reader gives it back.
     QuestionBack(QBack<'a>),
+    /// A check's word (SHAPES 10.2).
+    Word(Word<'a>),
 }
 
 /// Which form a file's bytes are read as.
@@ -510,6 +512,7 @@ pub enum Form {
     /// A root call's end.
     Root,
     Question,
+    Word,
 }
 
 /// A golden file's case: bytes that say a meaning, or bytes the page makes
@@ -544,6 +547,7 @@ impl Meaning<'_> {
             Meaning::AskMark(_) => Form::AskMark,
             Meaning::Root(_) | Meaning::RootBack(_) => Form::Root,
             Meaning::Question(_) | Meaning::QuestionBack(_) => Form::Question,
+            Meaning::Word(_) => Form::Word,
         }
     }
 
@@ -612,6 +616,7 @@ impl Meaning<'_> {
             Meaning::AskWrite(ref c, guard, mark, x) => put_one(out, c, guard, mark, x),
             Meaning::AskMark(slot) => put_ask_mark(out, slot),
             Meaning::Question(ref q) => q.write(out),
+            Meaning::Word(ref w) => put_word(out, w),
             Meaning::Root(Root { call, end: (code, ref v), places }) => {
                 let (mut value, mut at) = (Vec::new(), Vec::new());
                 put_value(&mut value, &v.value());
@@ -700,6 +705,7 @@ pub fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> 
             Item::Write(_) => panic!("an ask-mark file holds a write"),
         },
         Form::Question => Meaning::QuestionBack(QBack::of(&r.question(&mut Keys::new())?)),
+        Form::Word => Meaning::Word(r.word()?),
         Form::Root => {
             let e = r.root_end(&mut Keys::new())?;
             Meaning::RootBack(RootBack {

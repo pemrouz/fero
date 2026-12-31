@@ -344,6 +344,17 @@ impl Node {
             }
             let reply =
                 Reply { link, tag: OWED * u32::from(owed) + WRITE * u32::from(write), ask: a.ask, session: a.stream };
+            // A write the app checks waits for its check (`checks.rs`).
+            if self.resources[&number].checked {
+                let checked = match &parts {
+                    Some(AskParts { item: Item::Write(w), .. }) => !w.marked,
+                    Some(_) => false,
+                    None => true,
+                };
+                if checked && self.waits((number, slot), write, reply, flags, body) {
+                    return;
+                }
+            }
             match parts {
                 Some(parts) => judge.push((number, group, Judged { reply, parts })),
                 None => self.take_call(number, group, reply, flags, body, a, judge, out),
@@ -384,7 +395,7 @@ impl Node {
     /// alone. Its whole `ASK` message is kept by its link and ask number
     /// until a take hands it up or an answer to it leaves.
     #[allow(clippy::too_many_arguments)]
-    fn take_call<'b>(
+    pub(crate) fn take_call<'b>(
         &mut self,
         number: u64,
         group: u16,
@@ -495,6 +506,9 @@ impl Node {
                 ..said(a.reply.ask, code)
             };
             let owed = (a.reply.tag & OWED != 0).then_some(number);
+            // The words of a check that refused it.
+            let why = self.checks.reason(&a.reply, code);
+            let said = Said { reason: said.reason.or(why.as_deref()), ..said };
             self.answer_with(a.reply.link, &said, owed, grant.filter(|_| a.reply.tag & WRITE != 0), out);
         }
         answers.clear();

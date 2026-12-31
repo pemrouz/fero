@@ -56,6 +56,10 @@ pub const CONFLICT: u8 = 50;
 pub const FENCED: u8 = 51;
 /// `rule`: a write a rule of the app refuses.
 pub const RULE: u8 = 52;
+/// `rule-threw`: the app's check of a write threw.
+pub const RULE_THREW: u8 = 53;
+/// `rule-timeout`: the app's check of a write took too long.
+pub const RULE_TIMEOUT: u8 = 54;
 /// `threw`: app code threw.
 pub const THREW: u8 = 56;
 /// `lapsed`: the attempt's session lapsed before its group took it. A
