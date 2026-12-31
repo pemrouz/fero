@@ -408,10 +408,10 @@ impl JournalReader {
     /// As [`JournalReader::back`].
     pub fn log(&mut self, a: &LogAsk, mark: u64) -> io::Result<Option<BackRead>> {
         let f = &a.feed;
-        let (first, top) = match (f.owed, f.ask) {
-            (true, Ask::Top) => (1, true),
-            (true, Ask::From(from)) => (from.max(1), false),
-            (false, _) => (f.next.unwrap_or(1).max(1), false),
+        let (first, top) = match f.ask {
+            Ask::Top if f.owed => (1, true),
+            Ask::From(from) => (f.next.unwrap_or(from).max(1), false),
+            Ask::Top => (f.next.unwrap_or(1).max(1), false),
         };
         if f.to <= first {
             return Ok(Some(BackRead { first: f.to, entries: Vec::new(), chains: Vec::new() }));

@@ -20,6 +20,10 @@
 //! - `a_grown_groups_reader_from_each_start` and `..._below_the_ring`: the
 //!   same on three servers that start together, whose log begins with the
 //!   member changes that grew it.
+//! - `a_reader_behind_a_log_that_is_written_comes_forward`: a server whose
+//!   ring holds the last batch alone, so each write moves the end of what
+//!   the reader is owed from the disk while it is read. Plants: what was
+//!   read before the end moved dropped; a feed asked again from its start.
 
 mod common;
 
@@ -125,6 +129,12 @@ fn each_ask_reads_across_segments_as_the_journal_holds_it() {
     assert_eq!(got(&read), want(&all, 1, 40));
     // Again from its next.
     let read = r.log(&feed(Ask::From(0), 41, Some(17)), mark).unwrap().unwrap();
+    assert_eq!(got(&read), want(&all, 17, 40));
+    // From its next too where its end rose since, so that a `LogFrom` is
+    // owed again: what it was fed is not read a second time.
+    let mut risen = feed(Ask::From(3), 41, Some(17));
+    risen.feed.owed = true;
+    let read = r.log(&risen, mark).unwrap().unwrap();
     assert_eq!(got(&read), want(&all, 17, 40));
     // From an index: 30 to 33, the feed's end.
     let read = r.log(&feed(Ask::From(30), 34, None), mark).unwrap().unwrap();
@@ -411,6 +421,52 @@ fn each_start(ring_cap: u64, n: u8) -> Result<(), String> {
     }
     check!(fed_all, "not every reader was fed");
     Ok(())
+}
+
+/// A write a batch on the row `r` of partition `p`, one after another, with
+/// no rest; after the first 40, a reader of the whole log from
+/// `'earliest'`, which must have had those 40 while the writes go on.
+#[test]
+fn a_reader_behind_a_log_that_is_written_comes_forward() {
+    let dirs = Scratch::cluster(1);
+    let halts: Halts = Arc::default();
+    let hosts = ports(1);
+    let mut o = opts(&dirs[0], &hosts, 0, &halts);
+    o.flow.ring_cap = 1;
+    let server = Server::start(o).unwrap();
+    open(&server, "orders");
+    let mut room = Room::new(1 << 20);
+    assert!(turn_all(&[&server], &mut room, 30_000, || leads(&server)), "it leads its groups");
+    let id = common::scratch::founded(dirs[0].path(), "shop", "orders");
+    let (p, seen) = (part(0), Seen::default());
+    let mut c = Client::new(&hosts[0]);
+    let mut link = None;
+    let until = now_ms() + 10_000;
+    let had = || seen.lock().unwrap().0.get(&1).map_or(0, |h| h.seqs.len());
+    let mut n = 0;
+    while had() < 40 && now_ms() < until {
+        n += 1;
+        let mut m = Vec::new();
+        put(&mut m, n, &[&p, "r"], &[], &Value::Int(1));
+        c.send(&sealed(&m));
+        assert!(turn_all(&[&server], &mut room, 10_000, || !c.codes(n).is_empty()), "write {n} answered");
+        if n == 40 {
+            let mut m = Vec::new();
+            put_log_read(&mut m, 1, &id, 0, At::Slots(&[]), (&[], &[]), Start::Earliest, Until::Never).unwrap();
+            let mut sock = TcpStream::connect(&hosts[0]).unwrap();
+            sock.write_all(&[hello(), sealed(&m)].concat()).unwrap();
+            read_link(sock.try_clone().unwrap(), 0, Arc::clone(&seen));
+            link = Some(sock);
+        }
+    }
+    let (had, why) = seen.lock().unwrap().clone();
+    drop(link);
+    assert!(server.stop(), "a clean stop");
+    assert!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    assert_eq!(why, None, "the reader link");
+    let seqs = had.get(&1).map(|h| h.seqs.clone()).unwrap_or_default();
+    assert!(seqs.len() >= 40, "{} entries after {n} writes", seqs.len());
+    assert!(seqs.iter().zip(1..).all(|(s, at)| *s == at), "each entry once, in order: {seqs:?}");
 }
 
 #[test]

@@ -46,6 +46,7 @@ use std::sync::Arc;
 use std::thread::{self, Thread};
 use std::time::Duration;
 
+use kernel::flow::Ask;
 use kernel::{Feed, HandTo, LogRead, Node, NodeIn, NodeOut, Restore, Tape};
 use wire::tape::{Group, Hand};
 
@@ -1118,11 +1119,14 @@ impl Run {
     /// A piece of a group's log for a feed, each entry stepped as kind 21's
     /// form 2, after its form 1 when the feed owes one, whose first index is
     /// the first fed (spec/LOG.md pick 5). It goes while the feed takes the
-    /// next index as at the ask; a feed Node changed since is asked again.
+    /// next index as at the ask, though the ring has dropped more since and
+    /// so raised the feed's end; a top part goes for the end it was read to
+    /// alone. A feed Node changed since is asked again.
     fn fed(&mut self, a: LogAsk, read: Option<BackRead>) {
         let (link, sub) = (a.feed.link, a.feed.sub);
         let held = |n: &Node| n.feeds().find(|f| (f.link, f.sub) == (link, sub)).copied();
-        let live = held(&self.node) == Some(a.feed);
+        let live = held(&self.node)
+            .is_some_and(|f| (f.ask, f.next) == (a.feed.ask, a.feed.next) && (f.ask != Ask::Top || f.to == a.feed.to));
         let read = read.filter(|r| a.feed.owed || Some(r.first) == a.feed.next);
         if let (true, Some(r)) = (live, &read) {
             if a.feed.owed {
