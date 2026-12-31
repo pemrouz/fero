@@ -17,6 +17,7 @@ extern crate alloc;
 
 mod journal;
 mod log;
+pub mod shuffle;
 
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::string::String;
@@ -33,6 +34,7 @@ use wire::tape::{Event, Group};
 
 use journal::Journal;
 use log::Piece;
+use shuffle::Shuffle;
 
 /// The one server's member id, and its disk's.
 const ID: [u8; 16] = [1; 16];
@@ -81,6 +83,8 @@ pub struct Solo {
     /// What the links are owed, in order: a frame, or nothing at all where
     /// Node closed the link.
     owed: VecDeque<(u32, Vec<u8>)>,
+    /// What is held back on its way to a client.
+    shuffle: Shuffle,
     /// Whether the main thread is owed a turn.
     wake: bool,
     /// The room a call fills: it only grows.
@@ -105,6 +109,7 @@ impl Solo {
             pieces: BTreeMap::new(),
             up: BTreeSet::new(),
             owed: VecDeque::new(),
+            shuffle: Shuffle::default(),
             wake: false,
             room: Vec::new(),
         };
@@ -119,8 +124,15 @@ impl Solo {
         self.pieces.clear();
         self.up.clear();
         self.owed.clear();
+        self.shuffle.clear();
         self.wake = false;
         self.tick(now);
+    }
+
+    /// Holds changes back from now on, each group's on each link apart from
+    /// the others', by draws from `seed`: [`Solo::loosen`] lets them go.
+    pub fn shuffle(&mut self, seed: u64) {
+        self.shuffle.on(seed);
     }
 
     /// World time.
@@ -201,6 +213,7 @@ impl Solo {
     /// # Panics
     /// A first frame with no `HELLO`.
     pub fn frame(&mut self, link: u32, bytes: &[u8]) {
+        self.shuffle.asked(link, bytes);
         if self.up.insert(link) {
             let f = frame::read(bytes, frame::CAP).expect("solo: a frame reads");
             let mut rest = Vec::new();
@@ -219,6 +232,7 @@ impl Solo {
     /// The other end closed `link`.
     pub fn hang_up(&mut self, link: u32) {
         self.owed.retain(|(l, _)| *l != link);
+        self.shuffle.gone(link);
         if self.up.remove(&link) {
             self.step(NodeIn::LinkDown { link });
             self.settle();
@@ -228,14 +242,27 @@ impl Solo {
     /// What a link is owed next, which it has taken whole: a frame, or no
     /// byte at all where this server closed it.
     pub fn hand(&mut self) -> Option<(u32, Vec<u8>)> {
-        let (link, bytes) = self.owed.pop_front()?;
-        if bytes.is_empty() {
-            self.hang_up(link);
-        } else if self.up.contains(&link) {
-            self.step(NodeIn::Sent { link, count: len64(&bytes) });
-            self.settle();
+        while let Some((link, bytes)) = self.owed.pop_front() {
+            if bytes.is_empty() {
+                self.hang_up(link);
+                return Some((link, bytes));
+            }
+            if self.up.contains(&link) {
+                self.step(NodeIn::Sent { link, count: len64(&bytes) });
+                self.settle();
+            }
+            let on = self.shuffle.part(link, bytes);
+            if !on.is_empty() {
+                return Some((link, on));
+            }
         }
-        Some((link, bytes))
+        None
+    }
+
+    /// What a link is given of what was held back, when nothing else is left
+    /// to happen: a frame, or none where nothing is held.
+    pub fn loosen(&mut self) -> Option<(u32, Vec<u8>)> {
+        self.shuffle.loosen()
     }
 
     /// One Node step, and what it handed out.

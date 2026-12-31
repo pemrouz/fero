@@ -8,9 +8,11 @@
 //! A time is whole milliseconds since 1970, and a result a whole number;
 //! both are below 2^53 and leave as an `f64`, exactly.
 //!
-//! - `solo_begin(len, lo, hi)`: a server starts at the time `lo`, `hi`; the
-//!   input holds its life's 16 bytes, then its project's name. The next call
-//!   ends it and starts one again over the same rows, the name passed over.
+//! - `solo_begin(len, lo, hi, shuffle)`: a server starts at the time `lo`,
+//!   `hi`; the input holds its life's 16 bytes, then its project's name. With
+//!   a `shuffle` of 1 it holds changes back on their way to a client. The
+//!   next call ends it and starts one again over the same rows, the name
+//!   passed over.
 //! - `solo_end()`: the server and its rows are gone.
 //! - `solo_run(lo, hi) -> time`: moves the world's time to that one, or to
 //!   the first before it at which something waits outside, and gives it.
@@ -22,6 +24,8 @@
 //!   len)`: a frame came on it. `solo_hang_up(link)`: its client closed it.
 //! - `solo_next() -> link`: what a link is owed next, 0 when none is: the
 //!   output is a frame, or empty where the server closed the link.
+//! - `solo_loosen() -> link`: what a link is given of what was held back, 0
+//!   when nothing is; a frame, the output.
 //! - `solo_journal()`: the journal so far, its bytes (SHAPES 6.3) the
 //!   output.
 
@@ -100,7 +104,7 @@ pub extern "C" fn solo_out_len() -> u32 {
 // SAFETY: the name `solo_begin` is unique in the module; see the note above.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn solo_begin(len: u32, lo: u32, hi: u32) {
+pub extern "C" fn solo_begin(len: u32, lo: u32, hi: u32, shuffle: u32) {
     hook_panics();
     ONE.with_borrow_mut(|o| {
         let bytes = o.input.get(..ix(len)).expect("solo: the bytes are in the input buffer");
@@ -109,6 +113,9 @@ pub extern "C" fn solo_begin(len: u32, lo: u32, hi: u32) {
         match &mut o.solo {
             Some(solo) => solo.again(*seed, whole(lo, hi)),
             none => *none = Some(Solo::new(project, *seed, whole(lo, hi))),
+        }
+        if let (1, Some(solo), Some((first, _))) = (shuffle, &mut o.solo, seed.split_first_chunk()) {
+            solo.shuffle(u64::from_le_bytes(*first));
         }
     });
 }
@@ -179,9 +186,21 @@ pub extern "C" fn solo_hang_up(link: u32) {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn solo_next() -> u32 {
+    given(Solo::hand)
+}
+
+/// What a link is given of what was held back.
+// SAFETY: the name `solo_loosen` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn solo_loosen() -> u32 {
+    given(Solo::loosen)
+}
+
+/// The link `next` names, or 0, its frame the output.
+fn given(next: impl FnOnce(&mut Solo) -> Option<(u32, Vec<u8>)>) -> u32 {
     with(0, |s, _, output| {
-        output.clear();
-        let Some((link, bytes)) = s.hand() else { return 0 };
+        let (link, bytes) = next(s).unwrap_or_default();
         *output = bytes;
         link
     })
