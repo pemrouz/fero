@@ -184,6 +184,10 @@ pub struct Inbound {
     frames: Frames,
     /// The peer's kind, once its `HELLO` passed.
     role: Option<Role>,
+    /// This server's root's id, and whether the peer that passed is a
+    /// machine, and so sends `PING`s.
+    root: [u8; 16],
+    pinged: bool,
     /// The rest of the first frame, after its `HELLO`, sealed again and
     /// read.
     rest: Option<Got>,
@@ -192,10 +196,12 @@ pub struct Inbound {
 }
 
 impl Inbound {
-    /// A link's reader, the link come as `came`.
+    /// A link's reader, the link come as `came` to a server on the root of
+    /// id `root`.
     #[must_use]
-    pub fn new(came: Came) -> Inbound {
-        Inbound { came, frames: Frames::default(), role: None, rest: None, keys: Keys::new(), room: Vec::new() }
+    pub fn new(came: Came, root: [u8; 16]) -> Inbound {
+        let frames = Frames::default();
+        Inbound { came, frames, role: None, root, pinged: false, rest: None, keys: Keys::new(), room: Vec::new() }
     }
 
     /// A link taken has said what it is: a page's, or not.
@@ -207,6 +213,13 @@ impl Inbound {
     #[must_use]
     pub const fn role(&self) -> Option<Role> {
         self.role
+    }
+
+    /// Whether the peer is another machine, which sends a `PING` when it has
+    /// nothing else to send; another start of this server's root sends none.
+    #[must_use]
+    pub const fn pinged(&self) -> bool {
+        self.pinged
     }
 
     /// The bytes held and not yet cut into a frame.
@@ -270,15 +283,18 @@ impl Inbound {
         if self.came != Came::Directory && rule!("links.2", h.project != c.project, off = false) {
             return Err(Why::Project);
         }
-        let mine = c.mine().name;
+        let (mine, beside) = (c.mine().name, h.disk == self.root);
         let fits = match (h.role, self.came) {
             // A member port takes no directory link, and a link dialled to
             // a directory takes the directory's own `HELLO` alone (SHAPES
             // 7.3, "A directory link's `HELLO`s").
             (Role::Directory, Came::Directory) if h.project.is_empty() => true,
             (Role::Directory, _) | (_, Came::Directory) => return Err(Why::Shape),
-            // Only a member with a lower name dials this server.
-            (Role::Member, Came::Taken | Came::Page) => c.by_name(&h.member).is_some_and(|(_, m)| m.name < mine),
+            // Only a member with a lower name dials this server, or another
+            // start of its root (spec/DISK.md 2.13).
+            (Role::Member, Came::Taken | Came::Page) => {
+                beside || c.by_name(&h.member).is_some_and(|(_, m)| m.name < mine)
+            }
             (Role::Member, Came::Dialled(want)) => h.member == want,
             (Role::Client, Came::Taken | Came::Page) => true,
             (Role::Client, Came::Dialled(_)) => false,
@@ -289,6 +305,7 @@ impl Inbound {
         let used = wire::num::ix(frame::MESSAGE_HEAD) + first.body.len();
         let rest = &read.body[used..];
         self.role = Some(h.role);
+        self.pinged = h.role == Role::Member && !beside;
         if !rest.is_empty() {
             let mut again = Vec::with_capacity(wire::num::ix(HEAD) + rest.len());
             frame::begin(&mut again);
@@ -415,7 +432,7 @@ mod tests {
         let c = Cluster::new("shop", &HOSTS, 0).unwrap();
         let mut f = Vec::new();
         hello(&c, [0; 16], &[1; 16], 3, &mut f);
-        let mut i = Inbound::new(Came::Taken);
+        let mut i = Inbound::new(Came::Taken, [0; 16]);
         let mut from = &f[..5];
         assert_eq!(i.read_from(&mut from, 64).unwrap(), 5);
         assert_eq!(i.held(), 5);

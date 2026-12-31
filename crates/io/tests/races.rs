@@ -136,6 +136,7 @@ fn starter(w: &Arc<World>, dir: &Scratch, lives: &Mutex<Lives>, pid: u32, seed: 
                 member: life.member(),
                 me,
                 dials: DIALS,
+                follows: true,
                 held: Arc::default(),
                 noted: Arc::default(),
             };
@@ -207,6 +208,7 @@ fn random_races_keep_every_life_in_order() {
             member: life.member(),
             me,
             dials: DIALS,
+            follows: true,
             held: Arc::default(),
             noted: Arc::default(),
         };

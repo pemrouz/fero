@@ -48,9 +48,10 @@ use wire::start::Table as Mark;
 
 use crate::dir::Files;
 use crate::disk::{found, Disk};
+use crate::hold::Waits;
 use crate::kthread::Halt;
 use crate::lease::live_now;
-use crate::port::{Bell, PortIn};
+use crate::port::{Bell, PortIn, Taker};
 use crate::refuse::Refused;
 use crate::root::{link, make_dir, word_name, LOG};
 use crate::segment::{full, AGAIN};
@@ -293,7 +294,7 @@ impl StoreThread {
         let (tx, rx) = mpsc::channel();
         let tables = Arc::clone(&store.tables);
         let t = thread::Builder::new().name("fero-store".into()).spawn(move || serve(store, &rx, parts))?;
-        tables.bind(t.thread().clone());
+        tables.bind(Taker::Park(t.thread().clone()));
         Ok(StoreThread { tx: Some(tx), thread: t.thread().clone() })
     }
 
@@ -469,11 +470,16 @@ impl Store {
         let tables = Arc::clone(&self.tables);
         let held = tables.with(&a.name, |t| {
             Err(match t {
-                Table::Taking(holder) if holder != told => {
-                    told.clone_from(holder);
-                    holder.clone().map_or(Step::Wait, Step::Told)
+                Table::Taking(Some(Waits { follows: Some(id), .. })) => Step::Done(Ok((KEEP, *id))),
+                Table::Taking(w) => {
+                    let holder = w.as_ref().map(|w| w.address.clone());
+                    if *told == holder {
+                        Step::Wait
+                    } else {
+                        told.clone_from(&holder);
+                        holder.map_or(Step::Wait, Step::Told)
+                    }
                 }
-                Table::Taking(_) => Step::Wait,
                 Table::Broken(_) => Step::Broken,
                 Table::Stopped(r) => Step::Done(Err(Bad::Refused(r.clone()))),
                 Table::Lost => Step::Lost,

@@ -92,6 +92,7 @@ impl Opened {
             member: life.member(),
             me,
             dials: DIALS,
+            follows: true,
             held: Arc::default(),
             noted: Arc::default(),
         };

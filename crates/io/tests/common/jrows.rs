@@ -187,7 +187,7 @@ fn rows_switch_segments_and_read_back() -> Result<(), String> {
     check!(segs.iter().filter(|n| is_seg(n)).count() >= 3, "segments: {segs:?}");
     let (_d2, o2) = m.life()?;
     reads_as(&o2, &all)?;
-    let pieces = ::io::reader::pieces(all.clone(), JD.piece);
+    let pieces = ::io::reader::pieces(all.clone(), 1, JD.piece, Ends::Last);
     for p in &pieces {
         let bytes: u64 = p.rows.iter().map(|r| r.bytes() - 40).sum();
         check!(bytes <= JD.piece || p.rows.len() == 1, "a piece of {bytes} bytes");

@@ -33,6 +33,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("dir-lease.8/above", "each_order_of_the_look_and_the_deletes_gives_way"),
     ("dir-lease.8/log", "a_mark_needs_the_segment_s_name"),
     ("dir-lease.8/rest", "a_beaten_holder_at_rest_loses_its_table"),
+    ("dir-lease.8/follow", "lines_read_under_a_hold_that_fell_are_not_given"),
     ("dir-lease.19/hosts", "two_places_of_one_hosts_list_on_one_root_are_refused_by_name"),
     ("dir-lease.13", "a_hold_made_above_at_group_1_before_its_second_list_leaves_no_start_below"),
     ("dir-lease.13/folder", "a_take_puts_nothing_in_a_folder_made_again_at_its_path"),
@@ -108,6 +109,7 @@ const PLANTS: &[(&str, &str)] = &[
 const KERNEL_PLANTS: &[(&str, &str)] = &[
     ("dir-lease.8/read", "a_fresh_point_of_a_beaten_holder_is_not_reached"),
     ("dir-lease.8/read", "a_client_s_fresh_read_of_a_beaten_holder_is_sent_on"),
+    ("dir-lease.8/read", "a_beaten_holder_answers_no_follower_s_point"),
     ("dir-lease.8/read", "a_fresh_point_a_beaten_leader_is_asked_for_is_not_reached"),
     ("dir-lease.8/read", "a_beaten_follower_s_voice_reaches_no_fresh_point"),
     ("link-pings.1", "a_quiet_cluster_loses_no_member_link"),
@@ -132,6 +134,7 @@ fn every_row_is_green_and_each_marker_bites() {
             common::jrows::BOOT_ROWS,
             common::damage::DAMAGE_ROWS,
             common::jspace::SPACE_ROWS,
+            common::frows::FOLLOWER_ROWS,
             common::lrows::LINK_ROWS,
             common::lrows::SOCKET_ROWS,
             common::lrows::turns::TURN_ROWS,

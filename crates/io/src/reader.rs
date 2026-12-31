@@ -36,6 +36,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::sync::Arc;
@@ -49,13 +50,17 @@ use wire::start::Range;
 use wire::tape::{Ends, Group};
 
 use crate::clock;
+use crate::follow::{Follower, Wakes};
 use crate::hold::Reads;
 use crate::lease::Error;
+use crate::links::Siblings;
 use crate::parts::{self, BackRead};
 use crate::port::{Bell, PortIn, PortOut, Taker, Weigh};
 use crate::saves::{Cursor, Run, SavedRows};
 use crate::tables::{Held, Table, Tables};
 use crate::Refused;
+
+pub use crate::follow::Turn;
 
 /// One piece of a restore (tape kind 6): its first and last chain number,
 /// what comes after it, and its rows in chain order.
@@ -79,6 +84,9 @@ impl Piece {
 /// One step of a restore, in the order Node takes them.
 #[derive(Clone, Debug)]
 pub enum Step {
+    /// The steps after it are of the log of the live server at an address,
+    /// which holds the table of this name (DISK 2.13).
+    Follows(Told),
     /// The next run of a group's saved rows, not yet read
     /// ([`ReadAsk::Run`]).
     Next(Cursor),
@@ -100,6 +108,8 @@ type Stood = (Option<Cursor>, Vec<Row>);
 enum Not {
     /// Its take runs, or it is lost and not yet told so.
     Taking,
+    /// Another start holds it, which this one can follow: the table's name.
+    Theirs(String),
     /// This start does not hold it.
     Lost,
     /// The process must stop: this start's own disk.
@@ -111,7 +121,7 @@ enum Not {
 fn answered<T>(got: Result<T, Not>, lost: T) -> Result<Option<T>, Refused> {
     match got {
         Ok(read) => Ok(Some(read)),
-        Err(Not::Taking) => Ok(None),
+        Err(Not::Taking | Not::Theirs(_)) => Ok(None),
         Err(Not::Lost) => Ok(Some(lost)),
         Err(Not::Stop(r)) => Err(r),
     }
@@ -128,6 +138,8 @@ pub struct JournalReader {
     tables: Arc<Tables>,
     /// A piece's cap, in bytes of bodies.
     piece: u64,
+    /// The tables another start holds, read as it writes them.
+    follower: RefCell<Follower>,
     /// Told before any answer made since goes.
     tells: RefCell<Vec<Told>>,
     /// Whether an ask waits for the journal's thread to tell a loss, which
@@ -141,7 +153,14 @@ impl JournalReader {
     /// The reader of this start's tables, with the pieces' cap.
     #[must_use]
     pub fn new(tables: Arc<Tables>, piece: u64) -> JournalReader {
-        JournalReader { tables, piece, tells: RefCell::default(), soon: Cell::default(), opened: Cell::default() }
+        JournalReader {
+            tables,
+            piece,
+            follower: RefCell::default(),
+            tells: RefCell::default(),
+            soon: Cell::default(),
+            opened: Cell::default(),
+        }
     }
 
     /// The files read-backs and reads of the log opened so far.
@@ -177,7 +196,8 @@ impl JournalReader {
         wanted.map_err(|e| Not::Stop(Refused::dir_condemned(format!("the take of the table {name}: {e}"))))?;
         let got = self.tables.with(&name, |t| match t {
             Table::Taking(None) => Err(Not::Taking),
-            Table::Taking(Some(address)) => Err(self.away(&name, address)),
+            Table::Taking(Some(w)) if w.follows == Some(id) => Err(Not::Theirs(name.clone())),
+            Table::Taking(Some(w)) => Err(self.away(&name, &w.address)),
             Table::Lost => Err(Not::Lost),
             Table::Broken(_) => Err(self.away(&name, "")),
             Table::Stopped(r) => Err(Not::Stop(r.clone())),
@@ -243,7 +263,9 @@ impl JournalReader {
     /// under `group`: the saved rows to load, then the rows, numbered from 1,
     /// in kind 6's pieces; or no step for a table not held here; `None` while
     /// its take runs. One pass reads them all, to the highest mark: no line
-    /// of a group is written before its restore.
+    /// of a group is written before its restore. A table another start holds
+    /// is followed: its first steps are here, the rest come with
+    /// [`JournalReader::turn`].
     ///
     /// # Errors
     /// What stops the server: this start's own disk.
@@ -252,16 +274,21 @@ impl JournalReader {
         let of = |r: &Restore| r.group.map_or(vec![(0, r.anew), (1, r.anew)], |g| vec![(g, r.anew)]);
         let groups: Vec<(u16, bool)> = asks.iter().flat_map(|(r, _)| of(r)).collect();
         let mark = asks.iter().map(|(_, m)| *m).max().unwrap_or(0);
-        let read = self.rows(first.resource, &groups, mark).map(|read| {
+        let read = self.rows(first.resource, &groups, mark);
+        if let Err(Not::Theirs(name)) = &read {
+            let asked: Vec<&Restore> = asks.iter().map(|(r, _)| *r).collect();
+            let steps = self.follower.borrow_mut().begin(&self.tables, name, &asked);
+            self.tells.borrow_mut().extend(self.follower.borrow_mut().lost());
+            return Ok(steps);
+        }
+        let read = read.map(|read| {
             let mut read = read.into_iter();
             let each = asks.iter().map(|(r, _)| {
                 let (loads, rows): (Vec<_>, Vec<_>) = read.by_ref().take(r.group.map_or(2, |_| 1)).unzip();
-                let mut mine: Vec<Row> = rows.into_iter().flatten().collect();
-                for (c, row) in (1..).zip(mine.iter_mut()) {
-                    row.chain = c;
-                }
+                let mine: Vec<Row> = rows.into_iter().flatten().collect();
                 let loads = loads.into_iter().flatten().map(Step::Next);
-                loads.chain(pieces(mine, self.piece).into_iter().map(|p| Step::Boot(r.named(), p))).collect()
+                let pieces = pieces(mine, 1, self.piece, Ends::Last);
+                loads.chain(pieces.into_iter().map(|p| Step::Boot(r.named(), p))).collect()
             });
             each.collect()
         });
@@ -285,6 +312,18 @@ impl JournalReader {
     /// As [`JournalReader::restores`].
     pub fn run(&self, at: &Cursor) -> Result<Option<Option<Loaded>>, Refused> {
         let of = at.rows.group;
+        // A run asked while the table was followed is read whoever holds it
+        // now: the restore goes on.
+        if at.hold == 0 {
+            let read = at.run(&*self.tables.takes().disk, self.piece);
+            let gone = read.is_err() && self.follower.borrow_mut().unread(&self.tables, of);
+            self.tells.borrow_mut().extend(self.follower.borrow_mut().lost());
+            let name = || self.tables.name_of(of.resource).unwrap_or_default();
+            return match read {
+                Err(e) if !gone => answered(Err(self.unread(&name(), e)), None),
+                read => Ok(Some(read.ok())),
+            };
+        }
         let read = self.held(of.resource).and_then(|(name, held)| {
             if held.holds()[usize::from(of.group.min(1))].n != at.hold {
                 return Ok(None);
@@ -340,14 +379,27 @@ impl JournalReader {
         if back.first == 0 || back.first > back.last {
             return Ok(None);
         }
+        let ask = parts::Ask { takes: self.tables.takes(), back, opened: &self.opened };
+        if let Some((files, upto)) = self.follower.borrow_mut().files(back.group) {
+            // What does not read here is its holder's to find.
+            return Ok(ask.read(files, up, upto).unwrap_or(None));
+        }
         let (name, held) = self.held(back.group.resource)?;
         let g = usize::from(back.group.group.min(1));
         // The reader's thread alone uses them: no lock is held over a read.
         let mut files = std::mem::take(&mut held.logs()[g].files);
-        let ask = parts::Ask { takes: self.tables.takes(), back, opened: &self.opened };
         let read = ask.read(&mut files, up, mark);
         held.logs()[g].files = files;
         read.map_err(|e| self.unread(&name, e))
+    }
+
+    /// The next steps of the restores of the tables followed (DISK 2.13), as
+    /// at `now`: what their holders wrote since. `watch` is called with each
+    /// log file read to its end.
+    pub fn turn(&self, now: u64, watch: &mut dyn FnMut(&Path)) -> Turn {
+        let mut turn = self.follower.borrow_mut().turn(&self.tables, self.piece, now, watch);
+        self.tells.borrow_mut().append(&mut turn.lost);
+        turn
     }
 
     /// One ask's answer; `None` while its table's take runs.
@@ -375,13 +427,15 @@ impl JournalReader {
     }
 }
 
-/// Rows numbered from 1 in kind 6's pieces of at most `cap` bytes of bodies,
-/// one row at least, the last marked the end.
+/// Rows numbered from `first` in kind 6's pieces of at most `cap` bytes of
+/// bodies, one row at least, the last saying `end`; with no row, one piece
+/// that says it.
 #[must_use]
-pub fn pieces(rows: Vec<Row>, cap: u64) -> Vec<Piece> {
+pub fn pieces(rows: Vec<Row>, first: u64, cap: u64, end: Ends) -> Vec<Piece> {
     let mut out: Vec<Piece> = Vec::new();
     let mut bytes = 0u64;
-    for row in rows {
+    for (chain, row) in (first..).zip(rows) {
+        let row = Row { chain, ..row };
         let len = row.bytes() - u64::from(ROW_HEAD);
         match out.last_mut() {
             Some(p) if bytes + len <= cap => {
@@ -396,8 +450,8 @@ pub fn pieces(rows: Vec<Row>, cap: u64) -> Vec<Piece> {
         }
     }
     match out.last_mut() {
-        Some(p) => p.end = Ends::Last,
-        None => out.push(Piece::NONE),
+        Some(p) => p.end = end,
+        None => out.push(Piece { first, last: first - 1, end, rows: Vec::new() }),
     }
     out
 }
@@ -438,6 +492,8 @@ pub enum ReadAnswer {
     /// A restore's steps: none for a table not held here, whose copy must
     /// close before the restore ends.
     Restore(Restore, Vec<Step>),
+    /// The next steps of restores of a table followed (DISK 2.13).
+    Next(Vec<Step>),
     /// The run asked, or none once the copy that would load it is gone.
     Run(Option<Box<Loaded>>),
     /// A read-back's entries.
@@ -498,7 +554,7 @@ impl Asked {
     /// Whether a step waits here for Node alone.
     #[must_use]
     pub fn waits(&self) -> bool {
-        matches!(self.steps.front(), Some(Step::Load(..) | Step::Boot(..)))
+        matches!(self.steps.front(), Some(Step::Follows(..) | Step::Load(..) | Step::Boot(..)))
     }
 
     /// The step Node takes next, if it waits here.
@@ -526,26 +582,28 @@ pub struct ReaderThread {
     /// the reader's thread as the thread is made ([`ReaderThread::join`]).
     joins: Option<Sender<Joined>>,
     stop: Arc<AtomicBool>,
+    taker: Taker,
     thread: Option<JoinHandle<()>>,
 }
 
 impl ReaderThread {
     /// Starts the reader's thread on `reader`, its answers told by `bell`.
+    /// It says to `siblings` whom it follows.
     ///
     /// # Errors
     /// The system's error when the thread cannot start.
-    pub fn start(reader: JournalReader, bell: Bell) -> io::Result<ReaderThread> {
+    pub fn start(reader: JournalReader, bell: Bell, siblings: Arc<Siblings>) -> io::Result<ReaderThread> {
         let (tx, rx) = mpsc::sync_channel(ASKS);
         let (atx, answers) = mpsc::channel();
         let (jtx, joins) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let st = Arc::clone(&stop);
-        let tables = Arc::clone(&reader.tables);
+        let (wakes, taker) = Wakes::new()?;
+        reader.tables.bind(taker.clone());
         let thread = thread::Builder::new()
             .name("fero-reader".into())
-            .spawn(move || serve(&reader, (rx, atx, bell), &joins, &st))?;
-        tables.bind(thread.thread().clone());
-        Ok(ReaderThread { tx: Some(tx), answers: Some(answers), joins: Some(jtx), stop, thread: Some(thread) })
+            .spawn(move || serve(&reader, wakes, (rx, atx, bell), &joins, &siblings, &st))?;
+        Ok(ReaderThread { tx: Some(tx), answers: Some(answers), joins: Some(jtx), stop, taker, thread: Some(thread) })
     }
 
     /// Kernel thread's own ends under a thread a group (spec/SHELL.md
@@ -554,20 +612,18 @@ impl ReaderThread {
     /// thread's asks queued when it wakes into one pass. None once the
     /// reader stopped.
     pub fn join(&self, cap: usize, bell: Bell) -> Option<(PortOut<ReadAsk>, PortIn<ReadAnswer>)> {
-        let t = self.thread.as_ref()?;
         let (tx, rx) = mpsc::sync_channel(ASKS);
         let (atx, answers) = mpsc::channel();
         self.joins.as_ref()?.send((rx, atx, bell)).ok()?;
-        t.thread().unpark();
-        Some((PortOut::new(tx, cap, Some(Taker::Park(t.thread().clone()))), PortIn::new(answers)))
+        self.taker.wake();
+        Some((PortOut::new(tx, cap, Some(self.taker.clone())), PortIn::new(answers)))
     }
 
     /// The kernel thread's end of the asks, with an outbox of `cap` bytes;
     /// taken once.
     pub fn port(&mut self, cap: usize) -> Option<PortOut<ReadAsk>> {
         let tx = self.tx.take()?;
-        let taker = self.thread.as_ref().map(|t| Taker::Park(t.thread().clone()));
-        Some(PortOut::new(tx, cap, taker))
+        Some(PortOut::new(tx, cap, Some(self.taker.clone())))
     }
 
     /// The kernel thread's end of the answers; taken once.
@@ -584,6 +640,7 @@ impl Drop for ReaderThread {
         self.stop.store(true, Ordering::Release);
         self.tx = None;
         self.joins = None;
+        self.taker.wake();
         crate::port::finish(self.thread.take());
     }
 }
@@ -696,10 +753,20 @@ fn answer_due(reader: &JournalReader, due: Vec<Waiting>) -> (Vec<(usize, ReadAns
 /// taken. A group's restore first waits [`PAIR_NS`] at most for its
 /// resource's other group's ([`Pairs`]). An ask that waits, for its pair
 /// or its take, holds up no other, so a later one of its thread's may be
-/// answered first; [`Asked`] puts them back in order. A change of a table
-/// wakes the thread.
-fn serve(reader: &JournalReader, first: Joined, joins: &Receiver<Joined>, stop: &AtomicBool) {
+/// answered first; [`Asked`] puts them back in order. After the asks come
+/// the next steps of the restores that go on. A change of a table wakes the
+/// thread, and so does a log followed that grew.
+fn serve(
+    reader: &JournalReader,
+    mut wakes: Wakes,
+    first: Joined,
+    joins: &Receiver<Joined>,
+    siblings: &Siblings,
+    stop: &AtomicBool,
+) {
     let mut queues = vec![first];
+    // The queue each group's restore was asked on.
+    let mut asked: BTreeMap<Group, usize> = BTreeMap::new();
     let mut asks: Vec<Waiting> = Vec::new();
     let mut pairs = Pairs::default();
     loop {
@@ -714,7 +781,12 @@ fn serve(reader: &JournalReader, first: Joined, joins: &Receiver<Joined>, stop: 
         for (from, (rx, _, _)) in queues.iter().enumerate() {
             loop {
                 match rx.try_recv() {
-                    Ok(ask) => asks.push(Waiting { ask, from, until: now.saturating_add(PAIR_NS) }),
+                    Ok(ask) => {
+                        if let ReadAsk::Restore(r, _) = &ask {
+                            asked.insert(r.named(), from);
+                        }
+                        asks.push(Waiting { ask, from, until: now.saturating_add(PAIR_NS) });
+                    }
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => {
                         gone += 1;
@@ -727,8 +799,16 @@ fn serve(reader: &JournalReader, first: Joined, joins: &Receiver<Joined>, stop: 
             return;
         }
         let due = pairs.due(&mut asks, now);
-        let (done, wait) = answer_due(reader, due);
+        let (mut done, wait) = answer_due(reader, due);
         asks.extend(wait);
+        let follows = reader.follower.borrow().any();
+        wakes.files(&reader.tables.takes().log(), follows);
+        let turn = reader.turn(now, &mut |file| wakes.watch(file));
+        done.extend(turn.steps.into_iter().filter_map(|(g, steps)| Some((*asked.get(&g)?, ReadAnswer::Next(steps)))));
+        if let Some(holders) = turn.holders {
+            siblings.say(holders);
+        }
+        done.extend(turn.failed.map(|r| (0, ReadAnswer::Failed(r))));
         for told in reader.tells() {
             for (_, tx, bell) in &queues {
                 if tx.send(ReadAnswer::Lost(told.clone())).is_ok() {
@@ -743,10 +823,9 @@ fn serve(reader: &JournalReader, first: Joined, joins: &Receiver<Joined>, stop: 
             }
         }
         let soon = reader.soon.take().then(|| now + crate::journal::IDLE_NS);
-        match asks.iter().map(|w| w.until).filter(|u| *u > now).chain(soon).min() {
-            Some(end) => thread::park_timeout(Duration::from_nanos(end.saturating_sub(clock::steady_ns()))),
-            None => thread::park(),
-        }
+        let looks = follows.then(|| if turn.more { now } else { reader.follower.borrow().looks() });
+        let ends = asks.iter().map(|w| w.until).filter(|u| *u > now).chain(soon).chain(looks).min();
+        wakes.wait(ends.map(|end| Duration::from_nanos(end.saturating_sub(clock::steady_ns()))));
     }
 }
 

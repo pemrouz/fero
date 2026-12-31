@@ -22,17 +22,18 @@
 //! disk calls of a table held need is in [`Held`], under locks of its own,
 //! which only the store's, the reader's and the saver's threads wait for.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::thread::{self, Thread};
+use std::thread;
 
-use crate::hold::{id_of, Hold, Log, Takes};
+use crate::hold::{id_of, Hold, Log, Takes, Waits};
 use crate::journal::Feed;
 use crate::lease::Error;
 use crate::look::Watch;
 use crate::offsets::Offsets;
+use crate::port::Taker;
 use crate::saves::SavedRows;
 use crate::segment::{full, AGAIN};
 use crate::Refused;
@@ -40,9 +41,9 @@ use crate::Refused;
 /// A table as this start has it.
 #[derive(Debug)]
 pub enum Table {
-    /// Its take runs: the live holder it waits for, once one is judged, or
-    /// `""` when it waits for room.
-    Taking(Option<String>),
+    /// Its take runs, and what it waits for: a live holder, once one is
+    /// judged, or room.
+    Taking(Option<Waits>),
     /// Held.
     Held(Arc<Held>),
     /// Lost: another server start took it, or its folder went.
@@ -82,8 +83,11 @@ struct State {
     ids: BTreeMap<[u8; 16], String>,
     /// The tables that wait for room on the disk, and the system's words.
     full: BTreeMap<String, String>,
+    /// The tables whose holder's lines did not read here: their takes wait,
+    /// and nothing follows them.
+    unread: BTreeSet<String>,
     /// The threads woken at each change.
-    bells: Vec<Thread>,
+    bells: Vec<Taker>,
 }
 
 /// The tables of one server start.
@@ -130,7 +134,7 @@ impl Tables {
     }
 
     /// Wakes `t` at each change.
-    pub fn bind(&self, t: Thread) {
+    pub fn bind(&self, t: Taker) {
         self.state().bells.push(t);
     }
 
@@ -209,6 +213,28 @@ impl Tables {
         broken.unwrap_or(false)
     }
 
+    /// The live start that `name`'s take waits for, by its address; `""` when
+    /// none is seen.
+    pub(crate) fn holder(&self, name: &str) -> String {
+        match self.state().tables.get(name) {
+            Some(Table::Taking(Some(w))) => w.address.clone(),
+            _ => String::new(),
+        }
+    }
+
+    /// The lines of the live start that holds `name` do not read here: its
+    /// take goes on waiting, and judges them once it holds the table. That
+    /// start's address.
+    pub(crate) fn unfollow(&self, name: &str) -> String {
+        let mut st = self.state();
+        st.unread.insert(String::from(name));
+        if let Some(Table::Taking(Some(w))) = st.tables.get_mut(name) {
+            w.follows = None;
+        }
+        drop(st);
+        self.holder(name)
+    }
+
     /// One look at group 0's hold, which a taker makes first, of each table
     /// held. The journal's thread looks again at one that fails, and tells.
     pub fn look(&self) {
@@ -282,18 +308,19 @@ impl Tables {
     /// waits, or that it waits for room, then what it came to.
     fn take(&self, name: &str) {
         let place = || self.feed.place();
-        let waiting = |holder: Option<&str>| {
+        let waiting = |now: Option<Waits>| {
             let mut st = self.state();
-            match holder {
+            match &now {
                 // It waits for room until it is held, or a holder is met.
                 None if st.full.contains_key(name) => return,
-                Some(h) if !h.is_empty() => _ = st.full.remove(name),
+                Some(w) if !w.address.is_empty() => _ = st.full.remove(name),
                 _ => {}
             }
-            if let Some(Table::Taking(h)) = st.tables.get_mut(name) {
-                if h.as_deref() != holder {
-                    *h = holder.map(String::from);
-                    st.bells.iter().for_each(Thread::unpark);
+            let now = now.map(|w| Waits { follows: w.follows.filter(|_| !st.unread.contains(name)), ..w });
+            if let Some(Table::Taking(was)) = st.tables.get_mut(name) {
+                if *was != now {
+                    *was = now;
+                    st.bells.iter().for_each(Taker::wake);
                 }
             }
         };
@@ -301,7 +328,7 @@ impl Tables {
             match self.takes.take(name, &place, &waiting) {
                 Err(Error::Disk(e)) if full(&e) => {
                     self.full(name, Some(&e));
-                    waiting(Some(""));
+                    waiting(Some(Waits::default()));
                     thread::sleep(AGAIN);
                 }
                 done => break done,
@@ -322,8 +349,9 @@ impl Tables {
         };
         let mut st = self.state();
         st.full.remove(name);
+        st.unread.remove(name);
         st.tables.insert(String::from(name), t);
-        st.bells.iter().for_each(Thread::unpark);
+        st.bells.iter().for_each(Taker::wake);
     }
 
     /// `name`'s `start` names the saved rows `rows`, which later reads of the

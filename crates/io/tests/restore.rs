@@ -786,7 +786,7 @@ fn a_read_the_journal_cannot_answer_is_journal_unreadable() {
     let rows = r.entries(GA, 3, 60);
     send(&j, rows.clone(), true).unwrap();
     let mark = *mark(&j, rows.last().unwrap().chain).unwrap().last().unwrap();
-    let mut t = ReaderThread::start(reader, Bell::new()).unwrap();
+    let mut t = ReaderThread::start(reader, Bell::new(), Arc::default()).unwrap();
     let mut asks = t.port(1 << 20).unwrap();
     let answers = t.answers().unwrap();
     asks.try_send(ReadAsk::Back(Back { group: GA, voter: 1, first: 1, last: 9 }, mark)).unwrap();

@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 
 use ::io::dir::{self, Life};
 use ::io::disk::{Disk, RealDisk};
-use ::io::hold::{Taken, Takes};
+use ::io::hold::{Taken, Takes, Waits};
 use ::io::lease::{stop_process, Error, Me, OnLost};
 use common::{opts, Scratch, DIALS};
 
@@ -42,7 +42,7 @@ struct Holding {
 
 impl Holding {
     /// Opens `at` and takes `a`, telling `waiting` each holder it waits on.
-    fn take(at: &Path, on: OnLost, waiting: &dyn Fn(Option<&str>)) -> Result<Holding, Error> {
+    fn take(at: &Path, on: OnLost, waiting: &dyn Fn(Option<Waits>)) -> Result<Holding, Error> {
         let disk: Arc<dyn Disk> = Arc::new(RealDisk);
         let life = dir::open(disk.clone(), at, &opts(), on)?;
         let me = life.lease().record().who.clone();
@@ -53,6 +53,7 @@ impl Holding {
             member: life.member(),
             me,
             dials: DIALS,
+            follows: true,
             held: Arc::default(),
             noted: Arc::default(),
         };
@@ -164,7 +165,7 @@ fn take_here(dir: &Scratch) -> (thread::JoinHandle<Result<Holding, Error>>, Seen
         let (on, _) = common::hook();
         Holding::take(&at, on, &|h| {
             if let Some(h) = h {
-                saw.lock().unwrap().push(h.to_string());
+                saw.lock().unwrap().push(h.address);
             }
         })
     });

@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::sync::Barrier;
 
 use ::io::dir;
-use ::io::hold::{Taken, Takes};
+use ::io::hold::{Taken, Takes, Waits};
 use ::io::lease::Error;
 
 use super::*;
@@ -46,13 +46,14 @@ impl Taker {
             member,
             me,
             dials: DIALS,
+            follows: true,
             held: Arc::default(),
             noted: Arc::default(),
         };
         let waits: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
         let told = Arc::clone(&waits);
-        let waiting = move |w: Option<&str>| {
-            told.lock().unwrap_or_else(PoisonError::into_inner).push(w.map(String::from));
+        let waiting = move |w: Option<Waits>| {
+            told.lock().unwrap_or_else(PoisonError::into_inner).push(w.map(|w| w.address));
         };
         // Its root stays open as long as it is looked at, its record touched.
         let thread = thread::spawn(move || {

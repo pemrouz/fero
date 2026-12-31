@@ -5,14 +5,31 @@ mod common;
 
 /// Runs row `name` of the table.
 fn row(name: &str) {
-    use common::hrows::{fresh, full, left, lost, sweeps, takers, HOLD_ROWS};
-    let more =
-        [fresh::FRESH_ROWS, full::FULL_ROWS, left::LEFT_ROWS, lost::LOST_ROWS, sweeps::SWEEP_ROWS, takers::TAKER_ROWS];
+    use common::hrows::{follow, fresh, full, left, lost, sweeps, takers, HOLD_ROWS};
+    let more = [
+        follow::FOLLOW_ROWS,
+        fresh::FRESH_ROWS,
+        full::FULL_ROWS,
+        left::LEFT_ROWS,
+        lost::LOST_ROWS,
+        sweeps::SWEEP_ROWS,
+        takers::TAKER_ROWS,
+    ];
     let mut rows = HOLD_ROWS.iter().chain(more.into_iter().flatten());
     let (_, r) = rows.find(|(n, _)| *n == name).expect("a row of the table");
     if let Err(e) = r() {
         panic!("{name}: {e}");
     }
+}
+
+#[test]
+fn followers_go_on_under_the_one_that_takes() {
+    row("followers_go_on_under_the_one_that_takes");
+}
+
+#[test]
+fn a_follower_has_each_row_and_takes_the_table_with_them() {
+    row("a_follower_has_each_row_and_takes_the_table_with_them");
 }
 
 #[test]
@@ -98,6 +115,11 @@ fn a_client_s_fresh_read_of_a_beaten_holder_is_sent_on() {
 #[test]
 fn a_fresh_point_a_beaten_leader_is_asked_for_is_not_reached() {
     row("a_fresh_point_a_beaten_leader_is_asked_for_is_not_reached");
+}
+
+#[test]
+fn a_beaten_holder_answers_no_follower_s_point() {
+    row("a_beaten_holder_answers_no_follower_s_point");
 }
 
 #[test]

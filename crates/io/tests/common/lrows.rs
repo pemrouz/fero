@@ -126,6 +126,9 @@ fn hello_msg(project: &str, role: Role, member: [u8; 16]) -> Vec<u8> {
     m
 }
 
+/// The id of the root the server here is on.
+const ROOT: [u8; 16] = [0xee; 16];
+
 /// A client's `HELLO` message.
 fn client_hello() -> Vec<u8> {
     hello_msg(PROJECT, Role::Client, [0; 16])
@@ -188,7 +191,7 @@ fn lower(c: &Cluster) -> [u8; 16] {
 /// Everything `bytes` gives a fresh reader of a link come as `came`, fed
 /// in the pieces `cuts` makes: the things, then the close if one came.
 fn feed(c: &Cluster, came: Came, bytes: &[u8], cuts: &[usize]) -> (Vec<Got>, Option<Why>) {
-    let mut i = Inbound::new(came);
+    let mut i = Inbound::new(came, ROOT);
     let mut got = Vec::new();
     let mut from = 0;
     for &to in cuts.iter().chain([&bytes.len()]) {
@@ -280,6 +283,21 @@ fn member_hellos_are_checked_against_the_list() -> Result<(), String> {
     check!(up(Came::Taken, me, Role::Member) == Err(Why::Cluster), "this server itself is taken");
     check!(up(Came::Taken, [1; 16], Role::Member) == Err(Why::Cluster), "a member not on the list is taken");
     check!(up(Came::Taken, [0; 16], Role::Client) == Ok(()), "a client is refused");
+    // Another start of this server's root is no member of the list, and any
+    // name will do (spec/DISK.md 2.13). It sends no `PING`; a member does.
+    for (disk, pinged) in [(ROOT, false), ([7; 16], true)] {
+        let mut m = Vec::new();
+        let who = if pinged { low } else { [1; 16] };
+        put_hello(&mut m, &Hello::member(PROJECT, VERSION, who, disk, [5; 16])).unwrap();
+        let mut i = Inbound::new(Came::Taken, ROOT);
+        i.push(&frame_of(&[m]));
+        check!(matches!(i.next(&c), Ok(Some(Got::Up { role: Role::Member, .. }))), "root {disk:?} is refused");
+        check!(
+            i.pinged() == pinged,
+            "root {disk:?}: a PING is {}",
+            if pinged { "not waited for" } else { "waited for" }
+        );
+    }
     // This server dials a member with a higher name, and wants that one.
     let d = Cluster::new(PROJECT, &["127.0.0.1:7001", "127.0.0.1:7002", "127.0.0.1:7003"], 0).unwrap();
     let mut by_name: Vec<_> = d.members.iter().map(|m| m.name).collect();
@@ -592,6 +610,7 @@ impl Side {
             asks: None,
             keys,
             rendezvous: Vec::new(),
+            siblings: Arc::default(),
             watch: None,
         };
         let start = if routed { Links::start_routed } else { Links::start };

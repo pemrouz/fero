@@ -570,6 +570,10 @@ impl Run {
                     self.asked.answer(steps);
                     self.read_ahead();
                 }
+                ReadAnswer::Next(steps) => {
+                    self.asked.answer(steps);
+                    self.read_ahead();
+                }
                 ReadAnswer::Run(run) => {
                     self.asked.read(run.map(|r| *r));
                     self.read_ahead();

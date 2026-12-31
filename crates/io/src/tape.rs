@@ -1152,7 +1152,8 @@ impl Trace {
                 let (past, own) = (numbers.past(r), numbers.own(r));
                 let named = |(c, raw): (u64, _)| (if own { c } else { 0 }, c.wrapping_add(past), raw);
                 let rows = rows_of(r, *g);
-                for ((s, _), n) in files.iter().zip(&mut before).filter(|((s, _), _)| s.marks(r)) {
+                for ((s, _), n) in files.iter().zip(&mut before).filter(|((s, _), _)| crate::hold::within(r, s.place()))
+                {
                     *n = len64(&out) + len64(&rows[..rows.partition_point(|(c, _)| *c <= s.mark)]);
                 }
                 out.extend(rows.into_iter().map(named));

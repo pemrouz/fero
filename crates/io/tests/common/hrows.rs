@@ -35,6 +35,7 @@ use super::server::{halted, leads, open, ports, Halts};
 use super::{who, who_ns2, Row, Scratch, DIALS};
 use crate::check;
 
+pub mod follow;
 pub mod fresh;
 pub mod full;
 pub mod left;

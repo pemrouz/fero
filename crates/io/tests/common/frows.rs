@@ -1,0 +1,479 @@
+//! What a follower reads (spec/DISK.md 2.13): a holder's journal, its rows
+//! made by hand, and the reader of another server start of the root, whose
+//! turns the row makes. Each group's rows must come once, in order, numbered
+//! from 1, and end where the restore does.
+//!
+//! The runner is `tests/follow.rs`; the rows run in `plants.rs` too. Two
+//! whole servers follow each other in `common/hrows/follow.rs`.
+
+use std::fs;
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use ::io::disk::Op;
+use ::io::hold::Hold;
+use ::io::journal::{Dials, Journal, Start};
+use ::io::reader::{JournalReader, Step};
+use ::io::tables::Tables;
+use kernel::{Back, Restore, Row};
+use wire::start::{Saved, Table};
+use wire::tape::{Ends, Group};
+
+use super::fault::FaultDisk;
+use super::jr::{self, Machine, Opened, Rows, GA, GB, JD};
+use super::jrows::{flip, offset_of, write_all};
+use super::trows::save_file;
+use super::{Row as TableRow, ADDRESS};
+use crate::check;
+
+pub const FOLLOWER_ROWS: &[(&str, TableRow)] = &[
+    ("a_follower_gives_each_line_once_as_the_log_grows", a_follower_gives_each_line_once_as_the_log_grows),
+    (
+        "groups_that_begin_at_different_lines_of_a_log_get_each_once",
+        groups_that_begin_at_different_lines_of_a_log_get_each_once,
+    ),
+    ("a_group_with_no_line_yet_takes_a_later_save", a_group_with_no_line_yet_takes_a_later_save),
+    ("a_line_not_whole_is_not_there_yet", a_line_not_whole_is_not_there_yet),
+    ("lines_read_under_a_hold_that_fell_are_not_given", lines_read_under_a_hold_that_fell_are_not_given),
+    ("a_take_ends_the_restore_with_the_lines_not_yet_given", a_take_ends_the_restore_with_the_lines_not_yet_given),
+    ("lines_that_do_not_read_are_left_to_the_take", lines_that_do_not_read_are_left_to_the_take),
+    ("a_start_deleted_while_it_is_read_is_not_a_loss", a_start_deleted_while_it_is_read_is_not_a_loss),
+    ("a_restore_asked_again_ends_the_one_before", a_restore_asked_again_ends_the_one_before),
+];
+
+/// The table, by its id's two groups.
+const NAME: &str = "a";
+const G0: Group = GA;
+const G1: Group = Group { resource: GA.resource, group: 1 };
+
+/// Rows of up to 40 KiB, more than a tail first reads, a few of them a
+/// segment.
+const WIDE: Dials =
+    Dials { segment: 256 << 10, margin: 64 << 10, cap: 48 << 10, row: 48 << 10, piece: 8 << 10, save: 64 << 20 };
+
+/// A server start that holds the table and writes rows of it.
+struct Holder {
+    /// Its place among the machine's processes, from 0.
+    k: u32,
+    /// Its place among the lives, from 1.
+    life: usize,
+    o: Opened,
+    holds: Vec<Hold>,
+    j: Journal,
+    rows: Rows,
+}
+
+impl Holder {
+    /// The next process of `m`, which takes the table.
+    fn start(m: &mut Machine, k: u32, dials: Dials) -> Result<Holder, String> {
+        let d = m.next();
+        let o = m.opened(&d).map_err(|e| e.to_string())?;
+        let start = Start { next: o.next, ..Start::default() };
+        let j = Journal::start(o.files(), start, dials).map_err(|e| e.to_string())?;
+        let feed = j.feed();
+        let mut t = o.takes.take(NAME, &|| feed.place(), &|_| {}).map_err(|e| format!("a take: {e}"))?;
+        if t.holds[0].start.table == Table::None {
+            o.takes.mark(NAME, &mut t.holds, Table::Kept(G0.resource)).map_err(|e| e.to_string())?;
+        }
+        let rows = Rows::from(o.next);
+        Ok(Holder { k, life: m.words.len(), o, holds: t.holds, j, rows })
+    }
+
+    fn writes(&self, rows: &[Row]) -> Result<(), String> {
+        write_all(&self.j, rows, 3).map(|_| ())
+    }
+
+    /// Writes, for each of `more`, a group, how many entries its log has and
+    /// how many come, those; another table's lines come first.
+    fn goes_on(&mut self, more: &[(Group, usize, usize)]) -> Result<Vec<Row>, String> {
+        let first = self.rows.entries(GB, 1, 60).remove(0);
+        let new = |(g, had, n): &(Group, usize, usize)| self.rows.entries(*g, had + n, 100).split_off(*had);
+        let mut own: Vec<Row> = more.iter().flat_map(new).collect();
+        for (chain, row) in (first.chain + 1..).zip(&mut own) {
+            row.chain = chain;
+        }
+        self.writes(&[first])?;
+        self.writes(&own)?;
+        Ok(own)
+    }
+
+    /// Saves `g`'s rows, whose log is `rows` up to here.
+    fn saves(&mut self, m: &Machine, g: Group, rows: &[Row]) -> Result<(), String> {
+        let hold = self.holds[usize::from(g.group)].n;
+        let (index, mark) = (u64::try_from(rows.len()).unwrap(), rows[rows.len() - 1].chain);
+        let file = Saved { hold, word: m.words[self.life - 1], index, term: 1 };
+        let takes = &self.o.takes;
+        let rows = save_file(&takes.folder(NAME, g.group), takes.member, g, file, mark);
+        let named = takes.saved(NAME, &mut self.holds, &rows, (1, 1)).map_err(|e| e.to_string())?;
+        check!(named, "the saved rows are not named");
+        Ok(())
+    }
+
+    /// Dead to every other process, though its threads still run.
+    fn dies(&self, m: &Machine) {
+        m.world.kill(5000 + self.k);
+    }
+}
+
+/// What a restore of a group gave.
+#[derive(Default)]
+struct Got {
+    rows: Vec<Row>,
+    end: Option<Ends>,
+    /// The holders it followed, by their addresses.
+    follows: Vec<String>,
+    /// Whether saved rows came first.
+    saved: bool,
+    /// The restores before it, ended.
+    ended: usize,
+}
+
+/// A server start that follows the table, no kernel thread behind it.
+struct Follower {
+    d: Arc<FaultDisk>,
+    _o: Opened,
+    _j: Journal,
+    reader: JournalReader,
+    /// The time of its next turn: no time passes, so no poll comes due.
+    now: u64,
+    got: [Got; 2],
+}
+
+impl Follower {
+    fn start(m: &mut Machine, dials: Dials) -> Result<Follower, String> {
+        let d = m.next();
+        let o = m.opened(&d).map_err(|e| e.to_string())?;
+        let start = Start { next: o.next, ..Start::default() };
+        let j = Journal::start(o.files(), start, dials).map_err(|e| e.to_string())?;
+        let tables = Tables::new(o.takes.clone(), j.feed(), &[(String::from(NAME), G0.resource)]);
+        let reader = JournalReader::new(tables, dials.piece);
+        Ok(Follower { d, _o: o, _j: j, reader, now: 1, got: Default::default() })
+    }
+
+    /// Asks both groups' restores, until they are answered.
+    fn asks(&mut self) -> Result<(), String> {
+        let r = |g| Restore { resource: G0.resource, last: 0, group: Some(g), anew: true };
+        let (r0, r1) = (r(0), r(1));
+        let end = Instant::now() + Duration::from_secs(10);
+        let steps = loop {
+            if let Some(steps) = self.reader.restores(&[(&r0, 0), (&r1, 0)]).map_err(|e| e.to_string())? {
+                break steps;
+            }
+            check!(Instant::now() < end, "the restores are not answered");
+            thread::sleep(Duration::from_millis(1));
+        };
+        [G0, G1].into_iter().zip(steps).try_for_each(|(g, steps)| self.takes(g, steps))
+    }
+
+    /// Takes in `steps` of `g`'s restore, as Node does.
+    fn takes(&mut self, g: Group, steps: Vec<Step>) -> Result<(), String> {
+        let got = &mut self.got[usize::from(g.group)];
+        for s in steps {
+            match s {
+                Step::Follows((name, address)) => {
+                    check!(name == NAME, "{g:?} follows {name}");
+                    got.follows.push(address);
+                }
+                Step::Boot(of, p) => {
+                    check!(of == g, "a piece of {of:?} among {g:?}'s");
+                    if got.end == Some(Ends::Last) {
+                        *got =
+                            Got { ended: got.ended + 1, follows: std::mem::take(&mut got.follows), ..Got::default() };
+                    }
+                    let next = got.rows.last().map_or(1, |r| r.chain + 1);
+                    let chains = jr::chains(&p.rows);
+                    let want: Vec<u64> = (p.first..=p.last).collect();
+                    check!(
+                        p.first == next && chains == want,
+                        "{g:?}: a piece from {}, not {next}: {chains:?}",
+                        p.first
+                    );
+                    got.rows.extend(p.rows);
+                    got.end = Some(p.end);
+                }
+                Step::Next(_) if got.end.is_none() && !got.saved => got.saved = true,
+                s => return Err(format!("{g:?}: a step of saved rows late: {s:?}")),
+            }
+        }
+        Ok(())
+    }
+
+    /// One turn; with `poll` each hold is looked at.
+    fn turn(&mut self, poll: bool) -> Result<bool, String> {
+        self.now += if poll { 1 << 40 } else { 0 };
+        let t = self.reader.turn(self.now, &mut |_| {});
+        check!(t.failed.is_none(), "a turn stops the server: {:?}", t.failed);
+        t.steps.into_iter().try_for_each(|(g, steps)| self.takes(g, steps))?;
+        Ok(t.more)
+    }
+
+    /// Turns until each group's restore says `end` and gave `want`'s rows of
+    /// it; one with no row wanted says nothing yet, until its last piece.
+    fn gives(&mut self, want: &[Row], end: Ends) -> Result<(), String> {
+        let want = [G0, G1].map(|g| -> Vec<Row> {
+            let of = want.iter().filter(|r| r.group == g);
+            (1..).zip(of).map(|(chain, r)| Row { chain, ..r.clone() }).collect()
+        });
+        let ends = [0, 1].map(|g| (end == Ends::Last || self.got[g].saved || !want[g].is_empty()).then_some(end));
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            self.turn(false)?;
+            let of = self.got.iter().zip(&want).zip(ends);
+            let all = of.into_iter().all(|((got, want), end)| got.end == end && got.rows.len() >= want.len());
+            if all || Instant::now() > until {
+                break;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        for (g, (got, want)) in self.got.iter().zip(&want).enumerate() {
+            let said = |rows: &[Row]| rows.iter().map(|r| r.bytes()).collect::<Vec<_>>();
+            check!(got.rows == *want, "group {g} has {:?}, not {:?}", said(&got.rows), said(want));
+            check!(got.end == ends[g], "group {g} ends {:?}, not {:?}", got.end, ends[g]);
+        }
+        Ok(())
+    }
+}
+
+/// Every line of the table's, whatever its size and whichever log file it is
+/// in, comes once: those there at the open, and each that is written later. A
+/// line of another table's is passed over. A part of the log is read from
+/// what was given (spec/LOG.md pick 5).
+fn a_follower_gives_each_line_once_as_the_log_grows() -> Result<(), String> {
+    let mut m = Machine::new();
+    let mut h = Holder::start(&mut m, 0, WIDE)?;
+    let mut all = h.rows.entries(G0, 5, 100);
+    all.extend(h.rows.entries(GB, 2, 100));
+    all.extend(h.rows.entries(G1, 3, 100));
+    h.writes(&all)?;
+    let mut f = Follower::start(&mut m, WIDE)?;
+    f.asks()?;
+    f.gives(&all, Ends::Now)?;
+    check!(f.got[0].follows == [ADDRESS], "the holder is not named: {:?}", f.got[0].follows);
+    for k in 0..12 {
+        let mut more = Vec::new();
+        for len in [60, 20_000, 700, 40_000] {
+            more.extend(h.rows.entries(if k % 3 == 0 { G1 } else { G0 }, 1, len));
+            more.extend(h.rows.entries(GB, 1, 60));
+        }
+        h.writes(&more)?;
+        all.extend(more);
+        if k % 2 == 0 {
+            f.gives(&all, Ends::Now)?;
+        }
+    }
+    f.gives(&all, Ends::Now)?;
+    let segments = fs::read_dir(m.log()).map_err(|e| e.to_string())?.flatten();
+    let own = format!("{:016x}-", m.words[h.life - 1]);
+    let segments = segments.filter(|e| e.file_name().to_string_lossy().starts_with(&own)).count();
+    check!(segments >= 4, "the log is in {segments} files");
+    let entries = u64::try_from(f.got[0].rows.len()).unwrap();
+    for (first, last) in [(1, 3), (entries - 1, entries)] {
+        let b = Back { group: G0, voter: 0, first, last };
+        let read = f.reader.back(&b, 0).map_err(|e| e.to_string())?.flatten();
+        let read = read.map(|r| (r.first, r.entries.len()));
+        check!(read == Some((first, usize::try_from(last - first + 1).unwrap())), "{first} to {last} reads {read:?}");
+    }
+    Ok(())
+}
+
+/// One group's saved rows stand past lines of the other's, so the holder's
+/// log is read from one line for the first and from an earlier one for the
+/// second, asked together: each line comes once, those that the saved rows
+/// stand for not at all.
+fn groups_that_begin_at_different_lines_of_a_log_get_each_once() -> Result<(), String> {
+    let mut m = Machine::new();
+    let mut h = Holder::start(&mut m, 0, JD)?;
+    let mut all = h.rows.entries(G1, 2, 100);
+    let first = h.rows.entries(G0, 4, 100);
+    h.writes(&all)?;
+    h.writes(&first)?;
+    h.saves(&m, G0, &first)?;
+    let more: Vec<Row> = [G0, G1, G0].into_iter().flat_map(|g| h.rows.entries(g, 1, 100)).collect();
+    h.writes(&more[..1])?;
+    all.push(more[0].clone());
+    let mut f = Follower::start(&mut m, JD)?;
+    f.asks()?;
+    f.gives(&all, Ends::Now)?;
+    h.writes(&more[1..])?;
+    all.extend_from_slice(&more[1..]);
+    f.gives(&all, Ends::Now)?;
+    check!(f.got[0].saved && !f.got[1].saved, "saved rows are not where they are");
+    Ok(())
+}
+
+/// A group whose holder dies before it wrote a line of it, and whose next
+/// holder saves its rows: nothing was said of it, so the saved rows still go
+/// before its first line.
+fn a_group_with_no_line_yet_takes_a_later_save() -> Result<(), String> {
+    let mut m = Machine::new();
+    let mut a = Holder::start(&mut m, 0, JD)?;
+    let mut all = a.rows.entries(G0, 4, 100);
+    a.writes(&all)?;
+    let mut f = Follower::start(&mut m, JD)?;
+    f.asks()?;
+    f.gives(&all, Ends::Now)?;
+    // The next start takes the table, not the follower.
+    let held = f.d.pause(&[Op::HardLink], "hold-*");
+    a.dies(&m);
+    let mut b = Holder::start(&mut m, 2, JD)?;
+    let first = b.goes_on(&[(G1, 0, 4)])?;
+    b.saves(&m, G1, &first)?;
+    all.extend(b.goes_on(&[(G1, 0, 1), (G0, 4, 1)])?);
+    f.turn(true)?;
+    f.gives(&all, Ends::Now)?;
+    check!(f.got[1].saved && !f.got[0].saved, "saved rows are not where they are");
+    held.go();
+    Ok(())
+}
+
+/// The holder writes a line while it is read: until all of it is there, the
+/// follower has none of it.
+fn a_line_not_whole_is_not_there_yet() -> Result<(), String> {
+    let mut m = Machine::new();
+    let mut h = Holder::start(&mut m, 0, JD)?;
+    let rows = h.rows.entries(G0, 4, 400);
+    h.writes(&rows)?;
+    let file = m.seg(h.life, rows[0].chain);
+    let whole = fs::read(&file).map_err(|e| e.to_string())?;
+    let at = offset_of(&file, rows[3].chain).ok_or("the last line is not in the first file")?;
+    for cut in [at, at + 3, at + 40, at + 300] {
+        let mut torn = whole.clone();
+        torn[cut..].fill(0);
+        fs::write(&file, &torn).map_err(|e| e.to_string())?;
+        let mut f = Follower::start(&mut m, JD)?;
+        f.asks()?;
+        f.gives(&rows[..3], Ends::Now)?;
+        fs::write(&file, &whole).map_err(|e| e.to_string())?;
+        f.gives(&rows, Ends::Now)?;
+    }
+    Ok(())
+}
+
+/// `dir-lease.8/follow`: a holder beaten while it hangs wakes and writes
+/// lines that no later holder stands on. The follower reads them, looks, and
+/// drops them; it goes on with the lines of the start that beat the holder.
+fn lines_read_under_a_hold_that_fell_are_not_given() -> Result<(), String> {
+    let mut m = Machine::new();
+    let mut a = Holder::start(&mut m, 0, JD)?;
+    let mut all = a.rows.entries(G0, 4, 100);
+    all.extend(a.rows.entries(G1, 2, 100));
+    a.writes(&all)?;
+    let mut f = Follower::start(&mut m, JD)?;
+    f.asks()?;
+    f.gives(&all, Ends::Now)?;
+    // The next start takes the table, not the follower.
+    let held = f.d.pause(&[Op::HardLink], "hold-*");
+    a.dies(&m);
+    let mut b = Holder::start(&mut m, 2, JD)?;
+    let late = a.rows.entries(G0, 2, 100);
+    a.writes(&late)?;
+    f.gives(&all, Ends::Now)?;
+    // Entries of the same indexes as the late ones, and others.
+    let own = b.goes_on(&[(G0, 4, 3), (G1, 2, 2)])?;
+    all.extend(own);
+    f.gives(&all, Ends::Now)?;
+    held.go();
+    Ok(())
+}
+
+/// The holder writes, dies, and the follower's own take holds the table: the
+/// lines not yet given end the restore, and a later restore, of the table
+/// closed and opened again, has them all from the first.
+fn a_take_ends_the_restore_with_the_lines_not_yet_given() -> Result<(), String> {
+    for late in [0, 5] {
+        let mut m = Machine::new();
+        let mut h = Holder::start(&mut m, 0, JD)?;
+        let mut all = h.rows.entries(G0, 4, 100);
+        all.extend(h.rows.entries(G1, 2, 100));
+        h.writes(&all)?;
+        let mut f = Follower::start(&mut m, JD)?;
+        f.asks()?;
+        f.gives(&all, Ends::Now)?;
+        if late > 0 {
+            let more = h.rows.entries(G1, late, 100);
+            h.writes(&more)?;
+            all.extend(more);
+        }
+        h.dies(&m);
+        f.gives(&all, Ends::Last)?;
+        f.asks()?;
+        f.gives(&all, Ends::Last)?;
+        check!(f.got[0].ended == 1, "{} restores ended before the last", f.got[0].ended);
+    }
+    Ok(())
+}
+
+/// A line damaged with a later file after it: the follower ends the restore
+/// and says the table is lost, its holder named, and follows it no more. What
+/// the damage comes to is the take's to say.
+fn lines_that_do_not_read_are_left_to_the_take() -> Result<(), String> {
+    let mut m = Machine::new();
+    let mut h = Holder::start(&mut m, 0, JD)?;
+    let rows = h.rows.entries(G0, 60, 3_000);
+    h.writes(&rows)?;
+    let first = m.seg(h.life, rows[0].chain);
+    let at = offset_of(&first, rows[7].chain).ok_or("the eighth line is not in the first file")?;
+    flip(&first, at + 200);
+    let mut f = Follower::start(&mut m, JD)?;
+    f.asks()?;
+    f.gives(&rows[..7], Ends::Last)?;
+    check!(f.reader.tells() == [(NAME.into(), ADDRESS.into())], "the table is not said to be lost");
+    let r = Restore { resource: G0.resource, last: 0, group: Some(0), anew: true };
+    let steps = f.reader.restore(&r, 0).map_err(|e| e.to_string())?;
+    check!(steps.as_ref().is_some_and(Vec::is_empty), "a table that is not followed gives {steps:?}");
+    check!(f.reader.tells() == [(NAME.into(), ADDRESS.into())], "its waiting is not said");
+    Ok(())
+}
+
+/// The follower has listed the table's folder and is about to read its newest
+/// `start` when the holder dies and another start takes the table, which
+/// deletes that file: the follower goes on under the new holder.
+fn a_start_deleted_while_it_is_read_is_not_a_loss() -> Result<(), String> {
+    let mut m = Machine::new();
+    let mut a = Holder::start(&mut m, 0, JD)?;
+    let mut all = a.rows.entries(G0, 4, 100);
+    a.writes(&all)?;
+    let mut f = Follower::start(&mut m, JD)?;
+    f.asks()?;
+    f.gives(&all, Ends::Now)?;
+    // The next starts take the table, not the follower.
+    let takes = f.d.pause(&[Op::HardLink], "hold-*");
+    a.dies(&m);
+    check!(takes.arrived(), "the follower makes no hold");
+    let b = Holder::start(&mut m, 2, JD)?;
+    let reads = f.d.pause(&[Op::OpenRead], "start-2-*");
+    let mut c = thread::scope(|s| {
+        let turns = s.spawn(|| [true, false].into_iter().try_for_each(|poll| f.turn(poll).map(|_| ())));
+        check!(reads.arrived(), "the follower does not read the second start");
+        b.dies(&m);
+        let c = Holder::start(&mut m, 3, JD);
+        reads.go();
+        turns.join().map_err(|_| "a turn panicked")??;
+        c
+    })?;
+    all.extend(c.goes_on(&[(G0, 4, 3)])?);
+    f.gives(&all, Ends::Now)?;
+    takes.go();
+    Ok(())
+}
+
+/// The app closes the table and opens it again while it is followed: the
+/// restore before ends, and the new one has every line from the first.
+fn a_restore_asked_again_ends_the_one_before() -> Result<(), String> {
+    let mut m = Machine::new();
+    let mut h = Holder::start(&mut m, 0, JD)?;
+    let mut all = h.rows.entries(G0, 4, 100);
+    all.extend(h.rows.entries(G1, 1, 100));
+    h.writes(&all)?;
+    let mut f = Follower::start(&mut m, JD)?;
+    f.asks()?;
+    f.gives(&all, Ends::Now)?;
+    f.asks()?;
+    f.gives(&all, Ends::Now)?;
+    check!(f.got.iter().all(|g| g.ended == 1), "the first restores did not end");
+    let more = h.rows.entries(G0, 3, 100);
+    h.writes(&more)?;
+    all.extend(more);
+    f.gives(&all, Ends::Now)
+}

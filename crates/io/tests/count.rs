@@ -87,6 +87,7 @@ fn a_frames_count() {
         asks: None,
         keys: None,
         rendezvous: Vec::new(),
+        siblings: std::sync::Arc::default(),
         watch: None,
     };
     let (links, mut to) = Links::start(opts, ups).unwrap();

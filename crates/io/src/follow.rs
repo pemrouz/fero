@@ -1,0 +1,602 @@
+//! What this server start follows (spec/DISK.md 2.13): the groups of the
+//! tables its app opened and another live start of its root holds.
+//!
+//! Following is a restore that does not end. The reader's thread, which
+//! answers restores (`reader.rs`), reads what the holder's `start` names and
+//! then the holder's own log as it grows ([`Tail`]), one tail for every table
+//! of one holder. **It looks whether the hold still stands after each read
+//! and before it gives the rows**: a line read before such a look was in the
+//! file before any later taker read it, so every later holder stands on it.
+//! Rows read before a look that fails are dropped.
+//!
+//! A group's place is the last line it was given. The next holder's `start`,
+//! or this start's own once its take holds the table, names the lines the
+//! place is in and those after it, so the group reads on from there; this
+//! start's own ends the restore. A `start` that does not name the place, and
+//! lines that do not read, end the restore as a table lost does: it is asked
+//! for again.
+//!
+//! The holder does nothing for a follower and does not know it. The system
+//! tells this start that a file grew ([`Wakes`]), and each holder is looked
+//! at once a poll besides (`lease::Dials::poll_ns`).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::os::fd::{AsFd, AsRawFd};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+use std::{io, mem};
+
+use kernel::{Restore, Row};
+use mio::unix::SourceFd;
+use mio::{Events, Interest, Poll, Token, Waker};
+use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify};
+use rule::rule;
+use wire::journal::Row as WireRow;
+use wire::num::{ix64, len64};
+use wire::start::Range;
+use wire::tape::{Ends, Group};
+use wire::Reader;
+
+use crate::dir::{chain_of, segments};
+use crate::disk::{found, Handle};
+use crate::hold::{after, chained, id_of, ranges_of, Lack, Place, Reads, Standing, Takes};
+use crate::look::Eye;
+use crate::parts::{by_file, File};
+use crate::port::Taker;
+use crate::read::{head_of, whole, Head, Refusal};
+use crate::reader::{pieces, Step, Told};
+use crate::root::word_name;
+use crate::saves::{Cursor, SavedRows};
+use crate::segment::HEAD;
+use crate::tables::{Held, Table, Tables};
+use crate::Refused;
+
+/// The most a turn reads of one log, so the asks that came meanwhile wait no
+/// longer than it takes.
+const TURN: u64 = 1 << 20;
+
+/// What a tail first reads of a log that grew.
+const ROOM: usize = 16 << 10;
+
+/// Each group followed, by the restore it answers, and the logs read for
+/// them, by the word of the start that writes each.
+#[derive(Debug, Default)]
+pub(crate) struct Follower {
+    follows: BTreeMap<Group, Follow>,
+    tails: BTreeMap<u64, Tail>,
+    /// When every hold is next looked at, whatever was read.
+    looks: u64,
+    /// The addresses of the holders, as last given.
+    holders: BTreeSet<String>,
+    out: Turn,
+}
+
+/// One group followed.
+#[derive(Debug)]
+struct Follow {
+    /// Its table's name.
+    name: String,
+    restore: Restore,
+    /// The number of the next row given.
+    next: u64,
+    /// The last line given, or the one its saved rows stand at.
+    place: Option<Place>,
+    /// The last entry given, and the one its saved rows stand at.
+    index: (u64, u64),
+    at: Option<At>,
+    /// The rows read and not yet given, and the last one's line.
+    read: (Vec<Row>, Option<Place>),
+    /// The log files that hold the lines given, and the last of those lines,
+    /// for a reader of the log ([`Follower::files`]).
+    files: Vec<File>,
+    upto: u64,
+}
+
+/// The hold a group is followed under.
+#[derive(Debug)]
+struct At {
+    word: u64,
+    /// The first of its holder's lines the tail gives it.
+    from: u64,
+    eye: Eye,
+    /// Whether the kernel was told all there was is read.
+    told: bool,
+    /// Its holder's address.
+    address: String,
+}
+
+/// What a turn gives.
+#[derive(Debug, Default)]
+pub struct Turn {
+    /// Tables every kernel thread must be told are lost, before the steps.
+    pub lost: Vec<Told>,
+    /// The next steps of restores, each with the group it names.
+    pub steps: Vec<(Group, Vec<Step>)>,
+    /// Whether a log holds more that was not read yet.
+    pub more: bool,
+    /// The addresses of the holders followed, when they changed.
+    pub holders: Option<BTreeSet<String>>,
+    /// What stops the server.
+    pub failed: Option<Refused>,
+}
+
+/// A table followed, as its take left it.
+enum Now {
+    /// Another start's, or nobody's.
+    Theirs,
+    Ours(Arc<Held>),
+    /// Lost or broken: the reads of it say so.
+    Gone(bool),
+    Stopped(Refused),
+}
+
+impl Follower {
+    /// Whether anything is followed.
+    pub(crate) fn any(&self) -> bool {
+        !self.follows.is_empty()
+    }
+
+    /// When the holds are next looked at.
+    pub(crate) const fn looks(&self) -> u64 {
+        self.looks
+    }
+
+    /// The files of a group followed, and the last line of them it was given.
+    pub(crate) fn files(&mut self, group: Group) -> Option<(&mut Vec<File>, u64)> {
+        self.follows.get_mut(&group).map(|f| (&mut f.files, f.upto))
+    }
+
+    /// The tables lost since the last call.
+    pub(crate) fn lost(&mut self) -> Vec<Told> {
+        mem::take(&mut self.out.lost)
+    }
+
+    /// Follows the group of each restore of table `name`, asked together,
+    /// and gives each one's first steps; `None` while no start of the table
+    /// stands to be read. A restore that this follower still answers for the
+    /// group, whose copy closed since, ends first.
+    pub(crate) fn begin(&mut self, t: &Tables, name: &str, asks: &[&Restore]) -> Option<Vec<Vec<Step>>> {
+        let stands: Result<Option<Vec<Standing>>, Lack> =
+            asks.iter().map(|r| t.takes().standing(name, r.named().group)).collect();
+        let mut stands = stands.map_or(Some(Vec::new()), |s| s)?.into_iter();
+        let (mut reads, mut good) = (Reads::default(), true);
+        for r in asks {
+            self.out.steps.extend(self.follows.remove(&r.named()).map(Follow::ends));
+            let mut f = Follow::new(name, r);
+            let stood = stands.next().map(|s| self.stand(&mut f, t.takes(), s, &mut reads));
+            good &= matches!(stood, Some(Ok(true)));
+            self.follows.insert(r.named(), f);
+        }
+        if !good {
+            self.over(name, t.unfollow(name));
+        }
+        let mut steps = |r: &&Restore| {
+            let (mine, rest) = mem::take(&mut self.out.steps).into_iter().partition(|(g, _)| *g == r.named());
+            self.out.steps = rest;
+            let mine: Vec<(Group, Vec<Step>)> = mine;
+            mine.into_iter().flat_map(|(_, steps)| steps).collect()
+        };
+        Some(asks.iter().map(&mut steps).collect())
+    }
+
+    /// The saved rows of `group` do not read: false when it is not followed.
+    pub(crate) fn unread(&mut self, t: &Tables, group: Group) -> bool {
+        let name = self.follows.get(&group).map(|f| f.name.clone());
+        if let Some(name) = &name {
+            self.over(name, t.unfollow(name));
+        }
+        name.is_some()
+    }
+
+    /// Reads on under `s`: at first the saved rows it names, unless the kernel
+    /// has the group's rows; then the closed ranges past the place; and the
+    /// holder's own lines, which its tail reads. False when `s` does not name
+    /// the place.
+    fn stand(&mut self, f: &mut Follow, takes: &Takes, s: Standing, reads: &mut Reads) -> Result<bool, Lack> {
+        // Another table's, in the folder of one deleted.
+        if id_of(s.start.table) != Some(f.restore.resource) {
+            return Ok(false);
+        }
+        let mut steps = vec![Step::Follows((f.name.clone(), s.address.clone()))];
+        let mut lines = ranges_of(&s.start, None);
+        let mut rest = f.place.map_or_else(|| Some(lines.clone()), |p| after(&lines, p));
+        if let (None, true, Some(file)) = (f.place, f.restore.anew, s.start.saved) {
+            let (group, folder) = (f.restore.named(), takes.folder(&f.name, f.group()));
+            let saved = SavedRows::find(&*takes.disk, &folder, file, group, takes.member)?;
+            (f.place, f.index) = (Some(saved.place()), (file.index, file.index));
+            rest = after(&lines, saved.place()).or(rest);
+            steps.push(Step::Next(Cursor::new(Arc::new(saved), 0)));
+        }
+        self.out.steps.push((f.restore.named(), steps));
+        let Some(mut rest) = rest else { return Ok(false) };
+        let (word, Some(open)) = (s.start.word, rest.last_mut()) else { return Ok(false) };
+        let tail = self.tails.entry(word).or_insert(Tail { next: open.lo, file: None, ended: false });
+        // What the tail passed by already is read here.
+        let from = tail.next.max(open.lo);
+        open.hi = from - 1;
+        for r in &rest {
+            f.upto = f.lines(takes, r, reads)?;
+        }
+        if let Some(own) = lines.last_mut() {
+            own.hi = f.upto;
+        }
+        let files: io::Result<Vec<_>> = lines.iter().map(|r| by_file(takes, r)).collect();
+        f.files = files?.into_iter().flatten().collect();
+        f.at = Some(At { word, from, eye: s.eye, told: false, address: s.address });
+        Ok(true)
+    }
+
+    /// One turn: each restore whose table's take is done ends, or, where
+    /// another start holds the table now, reads on under it; each holder's
+    /// log is read on, up to [`TURN`] of it; and the rows read are given,
+    /// in pieces of at most `cap` bytes, once a look says their hold stands.
+    /// `watch` is called with a log file read to its end, before a last read
+    /// of it.
+    pub(crate) fn turn(&mut self, t: &Tables, cap: u64, now: u64, watch: &mut dyn FnMut(&Path)) -> Turn {
+        if !self.any() && self.holders.is_empty() {
+            self.tails.clear();
+            return mem::take(&mut self.out);
+        }
+        let takes = t.takes();
+        let all = now >= self.looks;
+        if all {
+            self.looks = now.saturating_add(takes.dials.poll_ns);
+        }
+        let mut over = BTreeMap::new();
+        // Of one table's groups, which come together.
+        let (mut reads, mut of) = (Reads::default(), None);
+        for (group, mut f) in mem::take(&mut self.follows) {
+            if of.replace(group.resource) != Some(group.resource) {
+                reads = Reads::default();
+            }
+            let state = t.with(&f.name, |t| match t {
+                Table::Taking(_) => Now::Theirs,
+                Table::Held(h) => Now::Ours(Arc::clone(h)),
+                Table::Lost => Now::Gone(false),
+                Table::Broken(_) => Now::Gone(true),
+                Table::Stopped(r) => Now::Stopped(r.clone()),
+            });
+            let on = match state.unwrap_or(Now::Gone(false)) {
+                Now::Theirs if f.at.is_some() => Ok(true),
+                Now::Theirs => match takes.standing(&f.name, f.group()) {
+                    Ok(Some(s)) => self.stand(&mut f, takes, s, &mut reads),
+                    none => none.map(|_| true),
+                },
+                Now::Ours(h) => match f.held(takes, &h, &mut reads, cap) {
+                    Ok(Some(steps)) => {
+                        self.out.steps.push((group, steps));
+                        continue;
+                    }
+                    none => none.map(|_| false),
+                },
+                Now::Gone(tell) => {
+                    self.out.lost.extend(tell.then(|| (f.name.clone(), String::new())));
+                    self.out.steps.push(f.ends());
+                    continue;
+                }
+                Now::Stopped(r) => {
+                    self.out.failed = Some(r);
+                    continue;
+                }
+            };
+            match on {
+                Ok(true) => {}
+                Ok(false) => _ = over.entry(f.name.clone()).or_insert_with(|| t.holder(&f.name)),
+                Err(_) => _ = over.insert(f.name.clone(), t.unfollow(&f.name)),
+            }
+            self.follows.insert(group, f);
+        }
+        over.extend(
+            self.read(t, all, watch).into_iter().chain(self.give(t, all, cap)).map(|n| (n.clone(), t.unfollow(&n))),
+        );
+        for (name, address) in over {
+            self.over(&name, address);
+        }
+        let words: BTreeSet<u64> = self.follows.values().filter_map(|f| f.at.as_ref()).map(|at| at.word).collect();
+        self.tails.retain(|word, _| words.contains(word));
+        let holders: BTreeSet<&str> =
+            self.follows.values().filter_map(|f| f.at.as_ref()).map(|at| &*at.address).collect();
+        if !holders.iter().copied().eq(self.holders.iter().map(String::as_str)) {
+            self.holders = holders.into_iter().map(String::from).collect();
+            self.out.holders = Some(self.holders.clone());
+        }
+        mem::take(&mut self.out)
+    }
+
+    /// Reads each log on, each row to the group it is of; with `all` each is
+    /// checked to be at its end. The tables whose lines do not read.
+    fn read(&mut self, t: &Tables, all: bool, watch: &mut dyn FnMut(&Path)) -> Vec<String> {
+        let mut over = Vec::new();
+        for (&word, tail) in &mut self.tails {
+            let follows = &mut self.follows;
+            let mut see = |row: &WireRow<'_>| {
+                let f = follows.get_mut(&row.group);
+                let f = f.filter(|f| f.at.as_ref().is_some_and(|at| at.word == word && row.chain >= at.from));
+                f.is_none_or(|f| Row::of(row).map(|row| f.reads(word, vec![row])).is_some())
+            };
+            match tail.read((t.takes(), word), all, watch, &mut see) {
+                Ok(more) => self.out.more |= more,
+                Err(_) => {
+                    let on = self.follows.values().filter(|f| f.at.as_ref().is_some_and(|at| at.word == word));
+                    over.extend(on.map(|f| f.name.clone()));
+                }
+            }
+        }
+        over
+    }
+
+    /// Gives what was read and looked at. With `all` each hold is looked at.
+    /// The tables whose rows do not chain.
+    fn give(&mut self, t: &Tables, all: bool, cap: u64) -> Vec<String> {
+        let mut over = Vec::new();
+        for f in self.follows.values_mut() {
+            let Some(at) = &mut f.at else { continue };
+            let end = self.tails.get(&at.word).is_some_and(|tail| tail.ended);
+            // A group with no line yet is told nothing: its first is on its
+            // way, or a later holder's saved rows go before it.
+            let says = !f.read.0.is_empty() || end && !at.told && f.place.is_some();
+            if !says && !all {
+                continue;
+            }
+            let look = || at.eye.holds(&*t.takes().disk).unwrap_or(false);
+            if !rule!("dir-lease.8/follow", look(), off = true) {
+                (f.read, f.at) = (Default::default(), None);
+                // The table's other groups fell with it.
+                self.looks = 0;
+                continue;
+            }
+            if !says {
+                continue;
+            }
+            at.told |= end;
+            f.upto = f.upto.max(self.tails.get(&at.word).map_or(0, |tail| tail.next - 1));
+            match f.pieces(cap, if end { Ends::Now } else { Ends::More }) {
+                Some(steps) => self.out.steps.push((f.restore.named(), steps)),
+                None => over.push(f.name.clone()),
+            }
+        }
+        over
+    }
+
+    /// Follows `name` no more: its restores end, and it is told lost, held by
+    /// the start at `address`, so it is asked for again.
+    fn over(&mut self, name: &str, address: String) {
+        self.out.lost.push((String::from(name), address));
+        for (group, f) in mem::take(&mut self.follows) {
+            if f.name == name {
+                self.out.steps.push(f.ends());
+            } else {
+                self.follows.insert(group, f);
+            }
+        }
+    }
+}
+
+impl Follow {
+    fn new(name: &str, r: &Restore) -> Follow {
+        Follow {
+            name: String::from(name),
+            restore: r.clone(),
+            next: 1,
+            place: None,
+            index: (0, 0),
+            at: None,
+            read: (Vec::new(), None),
+            files: Vec::new(),
+            upto: 0,
+        }
+    }
+
+    fn group(&self) -> u16 {
+        self.restore.named().group
+    }
+
+    /// Reads the closed range `r`; the last of its lines.
+    fn lines(&mut self, takes: &Takes, r: &Range, reads: &mut Reads) -> Result<u64, Lack> {
+        takes.sound(r.word)?;
+        let root = (&*takes.disk, &*takes.log(), takes.member);
+        let (rows, last) = reads.read(root, r, self.restore.resource, self.group())?;
+        self.reads(r.word, rows);
+        Ok(last)
+    }
+
+    /// Takes in `rows`, lines of start `word`.
+    fn reads(&mut self, word: u64, rows: Vec<Row>) {
+        self.read.1 = rows.last().map(|row| (word, row.chain)).or(self.read.1);
+        self.read.0.extend(rows);
+    }
+
+    /// The restore's last piece, with no row.
+    fn ends(self) -> (Group, Vec<Step>) {
+        let group = self.restore.named();
+        (group, pieces(Vec::new(), self.next, 0, Ends::Last).into_iter().map(|p| Step::Boot(group, p)).collect())
+    }
+
+    /// The rows read, as the restore's next pieces, the last of them saying
+    /// `end`; `None` when they do not chain.
+    fn pieces(&mut self, cap: u64, end: Ends) -> Option<Vec<Step>> {
+        let (rows, last) = mem::take(&mut self.read);
+        self.index.0 = chained((self.restore.resource, self.group()), self.index, &rows).ok()?;
+        self.place = last.or(self.place);
+        let first = self.next;
+        self.next += len64(&rows);
+        let named = self.restore.named();
+        Some(pieces(rows, first, cap, end).into_iter().map(|p| Step::Boot(named, p)).collect())
+    }
+
+    /// This start holds the table: the rows past the place, as its take read
+    /// them, end the restore. `None` when its lines do not name the place, or
+    /// the table there is another's.
+    fn held(&mut self, takes: &Takes, h: &Held, reads: &mut Reads, cap: u64) -> Result<Option<Vec<Step>>, Lack> {
+        let g = usize::from(self.group().min(1));
+        let (id, lines) = {
+            let holds = h.holds();
+            (id_of(holds[0].start.table), holds[g].start.ranges.clone())
+        };
+        // What the take read of them is not given again.
+        h.logs()[g].rows = None;
+        let none = h.logs()[g].saved.is_none().then_some(lines.clone());
+        let rest = self.place.map_or(none, |p| after(&lines, p));
+        let Some(rest) = rest.filter(|_| id == Some(self.restore.resource)) else { return Ok(None) };
+        self.read = Default::default();
+        for r in &rest {
+            self.lines(takes, r, reads)?;
+        }
+        Ok(self.pieces(cap, Ends::Last))
+    }
+}
+
+/// A holder's log, read as it grows.
+#[derive(Debug)]
+struct Tail {
+    /// The chain number of its next line.
+    next: u64,
+    /// The file that line is in and the byte it starts at, once there is one.
+    file: Option<(Handle, u64)>,
+    /// Whether the last read came to the log's end.
+    ended: bool,
+}
+
+impl Tail {
+    /// Reads on, up to [`TURN`] bytes, giving `see` each whole line in chain
+    /// order, which says whether it reads: whether the log may hold more now.
+    /// The holder may be writing the last line as it is read, so one that is
+    /// not whole is not there yet. At the end `watch` is given the file, which
+    /// is then read once more: a line written before the watch is not missed.
+    ///
+    /// # Errors
+    /// `journal-unreadable` for a line that is not whole with a later file
+    /// after it, looked for the first time the end is reached and with `all`;
+    /// `dir-version` for a file of another form.
+    fn read(
+        &mut self,
+        (takes, word): (&Takes, u64),
+        all: bool,
+        watch: &mut dyn FnMut(&Path),
+        see: &mut dyn FnMut(&WireRow<'_>) -> bool,
+    ) -> Result<bool, Lack> {
+        let path = |first: u64| takes.log().join(format!("{}-{first}", word_name(word)));
+        let bad = |next: u64| {
+            let why = format!("the row at chain {next} of the server start {} cannot be read", word_name(word));
+            Lack::from(Refused::journal_unreadable(why))
+        };
+        let names = || segments(&*takes.disk, &takes.log(), word);
+        let checks = all || !mem::replace(&mut self.ended, false);
+        let (mut bytes, mut room, mut got, mut at_end) = (Vec::new(), ROOM, 0, 0);
+        if self.file.is_none() {
+            let first = names()?.iter().filter_map(|n| chain_of(n, word)).filter(|n| *n <= self.next).max();
+            let Some(first) = first else { return Ok(false) };
+            self.file = opened(takes, &path(first))?;
+            self.next = first;
+        }
+        while got < TURN {
+            let Some((h, at)) = &mut self.file else { return Ok(false) };
+            bytes.resize(room, 0);
+            let n = takes.disk.read_at(h, *at, &mut bytes)?;
+            let mut r = Reader::new(&bytes[..n]);
+            let mut left = r.left();
+            let short = loop {
+                match r.log_row() {
+                    Ok(row) if row.chain == self.next && whole(&row) => {
+                        if !see(&row) {
+                            return Err(bad(row.chain));
+                        }
+                        (self.next, left) = (row.chain + 1, r.left());
+                    }
+                    // Whether the bytes read end inside the row, or at its start.
+                    row => break n == room && row == Err(wire::journal::Bad::Field(wire::Refused::PastEnd)),
+                }
+            };
+            let used = len64(&bytes[..n]) - left;
+            (*at, got) = (*at + used, got + used);
+            if short {
+                room = if used == 0 { room * 2 } else { room.max(ix64(TURN)) };
+                continue;
+            }
+            let later = path(self.next);
+            if h.path() != later {
+                if let Some(next) = opened(takes, &later)? {
+                    self.file = Some(next);
+                    continue;
+                }
+            }
+            // No line came since the last time around, if this is not the first.
+            at_end = if used == 0 { at_end + 1 } else { 1 };
+            match at_end {
+                1 => watch(h.path()),
+                2 if checks && names()?.iter().any(|n| chain_of(n, word) > Some(self.next)) => {}
+                2 => {
+                    self.ended = true;
+                    return Ok(false);
+                }
+                _ => return Err(bad(self.next)),
+            }
+        }
+        Ok(true)
+    }
+}
+
+/// The log file at `path`, at its first line; `None` for one that is not
+/// there, or not yet whole.
+fn opened(takes: &Takes, path: &Path) -> Result<Option<(Handle, u64)>, Lack> {
+    let Some(h) = found(takes.disk.open_read(path))? else { return Ok(None) };
+    let mut head = vec![0; ix64(u64::from(wire::file::HEADER))];
+    let n = takes.disk.read_at(&h, 0, &mut head)?;
+    match head_of(&head[..n], wire::journal::FILE_KIND, wire::journal::VERSION) {
+        Head::Good(of) if of.member == takes.member => Ok(Some((h, HEAD))),
+        Head::Torn => Ok(None),
+        _ => Err(Refusal::Version(path.display().to_string()).named().into()),
+    }
+}
+
+/// What wakes the reader's thread: an ask, a table that changed, and, while
+/// anything is followed, a log file that grew or a new one. A system that
+/// cannot tell of files leaves a follower to its polls.
+#[derive(Debug)]
+pub(crate) struct Wakes {
+    poll: Poll,
+    events: Events,
+    files: Option<Inotify>,
+}
+
+const ASKED: Token = Token(0);
+const GREW: Token = Token(1);
+
+impl Wakes {
+    /// The wakes, and what an ask wakes the thread by.
+    pub(crate) fn new() -> io::Result<(Wakes, Taker)> {
+        let poll = Poll::new()?;
+        let waker = Waker::new(poll.registry(), ASKED)?;
+        Ok((Wakes { poll, events: Events::with_capacity(4), files: None }, Taker::Poll(Arc::new(waker))))
+    }
+
+    /// Whether to tell of the files made in `log`.
+    pub(crate) fn files(&mut self, log: &Path, on: bool) {
+        if on == self.files.is_some() {
+            return;
+        }
+        self.files = on.then(|| Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC).ok()).flatten();
+        if let Some(files) = &self.files {
+            let made = AddWatchFlags::IN_CREATE | AddWatchFlags::IN_MOVED_TO;
+            let _ = files.add_watch(log, made);
+            let fd = files.as_fd().as_raw_fd();
+            let _ = self.poll.registry().register(&mut SourceFd(&fd), GREW, Interest::READABLE);
+        }
+    }
+
+    /// Tells once when `file` grows.
+    pub(crate) fn watch(&self, file: &Path) {
+        if let Some(files) = &self.files {
+            let _ = files.add_watch(file, AddWatchFlags::IN_MODIFY | AddWatchFlags::IN_ONESHOT);
+        }
+    }
+
+    /// Waits for one of them, `most` at most.
+    pub(crate) fn wait(&mut self, most: Option<Duration>) {
+        let _ = self.poll.poll(&mut self.events, most);
+        if self.events.iter().any(|e| e.token() == GREW) {
+            while self.files.as_ref().is_some_and(|files| files.read_events().is_ok_and(|e| !e.is_empty())) {}
+        }
+    }
+}

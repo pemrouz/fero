@@ -1345,19 +1345,17 @@ fn a_start_that_fails_on_the_system_is_refused_config() {
 }
 
 /// A real process on a root whose table a live first one holds, at another
-/// address, waits for it (spec/DISK.md 2.10): once the first stops, it takes
-/// the table and comes up.
+/// address, follows it and comes up beside it (spec/DISK.md 2.13); once the
+/// first stops, it takes the table and answers writes.
 #[test]
-fn a_real_process_on_a_held_root_waits_and_comes_up_once_the_holder_stops() {
-    use common::bare::{until, Proc};
-    let dir = Scratch::new();
+fn a_real_process_on_a_held_root_comes_up_beside_the_holder_and_takes_the_table_after_it() {
+    use common::bare::Proc;
+    let (dir, at) = (Scratch::new(), ports(1));
     let first = Proc::start_up(dir.path(), &ports(1), 0, &[]);
-    let mut second = Proc::start(dir.path(), &ports(1), 0, &[]);
-    thread::sleep(Duration::from_secs(2));
-    assert!(second.child.try_wait().unwrap().is_none(), "the second process stopped: {:?}", second.errs());
-    assert!(!second.up(), "the second process came up on a table the first holds");
+    let second = Proc::start_up(dir.path(), &at, 0, &[]);
     first.stop();
-    assert!(until(|| second.up()), "the second process never came up: {:?}", second.errs());
+    let mut load = Load::new(load::Opts::new(PROJECT, &at, NAME, 0x5eed));
+    load.run(10, &AtomicBool::new(false), true).unwrap();
     second.stop();
 }
 

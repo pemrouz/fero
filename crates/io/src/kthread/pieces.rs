@@ -3,6 +3,7 @@
 //! spec/DISK.md 2.3, 2.7).
 
 use kernel::NodeIn;
+use wire::tape::Hand;
 
 use super::Run;
 use crate::clock;
@@ -37,6 +38,11 @@ impl Run {
                 let file = (rows.file.hold, rows.file.word, rows.file.index);
                 let load = NodeIn::Load { group: rows.group, file, part: run.part, at: run.at, bytes: &run.bytes };
                 self.step(Input::Read, load);
+            }
+            Some(Step::Follows((name, address))) => {
+                if let Some(resource) = self.node.resource(&name) {
+                    self.step(Input::Read, NodeIn::Hand(Hand::Follows { resource, address: &address }));
+                }
             }
             Some(Step::Next(_)) | None => return false,
         }

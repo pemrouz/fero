@@ -2,7 +2,7 @@
 //! the ports it listens on, and the test thread as its main thread.
 
 use std::net::TcpListener;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -71,10 +71,19 @@ pub fn take(s: &Server, room: &mut Room) -> Vec<(u8, Vec<u8>)> {
     items(room.filled(a.line)).into_iter().map(|(kind, body)| (kind, body.to_vec())).collect()
 }
 
-/// `n` ports free on loopback now.
+/// `n` ports free on loopback now, each given once in this process. They lie
+/// below those the system gives a socket that dials (32768 up), so no dial of
+/// another test takes one before its server binds it.
 pub fn ports(n: usize) -> Vec<String> {
-    let held: Vec<TcpListener> = (0..n).map(|_| TcpListener::bind("127.0.0.1:0").unwrap()).collect();
-    held.iter().map(|l| l.local_addr().unwrap().to_string()).collect()
+    const FIRST: u32 = 1 << 14;
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let start = std::process::id().wrapping_mul(577);
+    let free = std::iter::repeat_with(|| {
+        let port = FIRST + start.wrapping_add(NEXT.fetch_add(1, Ordering::Relaxed)) % FIRST;
+        let l = TcpListener::bind(("127.0.0.1", u16::try_from(port).unwrap())).ok()?;
+        Some(l.local_addr().unwrap().to_string())
+    });
+    free.flatten().take(n).collect()
 }
 
 /// Whether this server leads both groups of its resource.

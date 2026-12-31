@@ -338,6 +338,7 @@ impl Server {
             member: life.member(),
             me: life.lease().record().who.clone(),
             dials: o.lease,
+            follows: o.threads != Threads::One,
             held: Arc::default(),
             noted: Arc::default(),
         };
@@ -371,8 +372,9 @@ impl Server {
         }
         let jport = journal.port(o.run.outbox).ok_or_else(|| std::io::Error::other("the journal's port"))?;
         let said = journal.said_port().ok_or_else(|| std::io::Error::other("the journal's marks"))?;
+        let siblings = Arc::new(links::Siblings::default());
         let reader = JournalReader::new(Arc::clone(&t), piece);
-        let mut reader = ReaderThread::start(reader, bell.clone())?;
+        let mut reader = ReaderThread::start(reader, bell.clone(), Arc::clone(&siblings))?;
         let reads = reader.port(o.run.outbox).ok_or_else(|| std::io::Error::other("the reader's port"))?;
         let answers = reader.answers().ok_or_else(|| std::io::Error::other("the reader's answers"))?;
         let seed = clock::random16()?;
@@ -396,6 +398,7 @@ impl Server {
             keys: o.tls.clone(),
             rendezvous: o.rendezvous.into_iter().collect(),
             watch: watch.clone(),
+            siblings,
         };
         let started = if grouped { Links::start_routed(lopts, ups) } else { Links::start(lopts, ups) };
         // Often a port in use, and an app may try again until it is free: the

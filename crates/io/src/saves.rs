@@ -15,11 +15,11 @@ use std::sync::Arc;
 use kernel::saves::{HEAD, ROWS, TABLES};
 use wire::num::{ix64, len64};
 use wire::snapshot::{self, Bad, RowBlocks, BLOCK};
-use wire::start::{Range, Saved};
+use wire::start::Saved;
 use wire::tape::Group;
 
 use crate::disk::{found, shown, Disk, Handle};
-use crate::hold::Lack;
+use crate::hold::{Lack, Place};
 use crate::lease::Error;
 use crate::read::{head_of, Head, Refusal};
 use crate::root::{word_name, word_of};
@@ -80,9 +80,9 @@ impl SavedRows {
         Ok(SavedRows { group, file, path: shown(&path), mark: h.own.mark, offset: h.offset, bytes: size })
     }
 
-    /// Whether the mark is one of `r`'s lines.
-    pub(crate) fn marks(&self, r: &Range) -> bool {
-        r.word == self.file.word && (r.lo..=r.hi).contains(&self.mark)
+    /// The line its mark names.
+    pub(crate) const fn place(&self) -> Place {
+        (self.file.word, self.mark)
     }
 }
 

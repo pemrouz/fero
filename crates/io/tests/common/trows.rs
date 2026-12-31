@@ -117,6 +117,7 @@ fn takes(root: &Path, word: u64, disk: Arc<dyn Disk>) -> Takes {
         member: MEMBER,
         me,
         dials: DIALS,
+        follows: true,
         held: Arc::default(),
         noted: Arc::default(),
     }
@@ -290,7 +291,7 @@ fn a_live_holder_makes_the_take_wait_and_says_its_address_until_it_lets_go() -> 
     let b = takes(root.path(), 0xb, Arc::new(RealDisk));
     let told: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
     let t = Arc::clone(&told);
-    let waiter = thread::spawn(move || b.take(TABLE, &|| Some(1), &|w| lock(&t).push(w.map(str::to_string))));
+    let waiter = thread::spawn(move || b.take(TABLE, &|| Some(1), &|w| lock(&t).push(w.map(|w| w.address))));
     while lock(&told).is_empty() {
         thread::yield_now();
     }
@@ -774,13 +775,19 @@ fn a_start_names_saved_rows_of_its_own_hold_and_the_lines_they_stand_for() -> Re
 /// A saved rows file of group 0 with no row, by hold `n` of `word`, at entry
 /// `index` with mark `mark`.
 fn saved_rows(root: &Path, word: u64, n: u64, index: u64, mark: u64) -> SavedRows {
-    let (group, file) = (Group { resource: ID, group: 0 }, Saved { hold: n, word, index, term: 1 });
+    let file = Saved { hold: n, word, index, term: 1 };
+    save_file(&folder(root, 0), MEMBER, Group { resource: ID, group: 0 }, file, mark)
+}
+
+/// The saved rows file `file` of `group`, whose folder is `folder`, in the
+/// root `member`, with no row and the mark `mark`.
+pub fn save_file(folder: &Path, member: [u8; 16], group: Group, file: Saved, mark: u64) -> SavedRows {
     let head = snapshot::Head {
-        header: Header { epoch: word, member: MEMBER },
+        header: Header { epoch: file.word, member },
         own: snapshot::Own { mark, term: 3, vote: 1 },
         group,
-        index,
-        term: 1,
+        index: file.index,
+        term: file.term,
         offset: 0,
         voters: &[],
         learners: &[],
@@ -791,7 +798,7 @@ fn saved_rows(root: &Path, word: u64, n: u64, index: u64, mark: u64) -> SavedRow
     let w = snapshot::Writer::new(&mut bytes, &head);
     let sealed = w.end(&mut bytes, [], &snapshot::Tables::default());
     snapshot::seal(&mut bytes, &sealed);
-    let path = folder(root, 0).join("rows").join(saves::name(&file));
+    let path = folder.join("rows").join(saves::name(&file));
     fs::create_dir_all(path.parent().expect("rows/")).expect("rows/");
     fs::write(&path, &bytes).expect("the saved rows");
     SavedRows { group, file, path, mark, offset: 0, bytes: bytes.len() as u64 }

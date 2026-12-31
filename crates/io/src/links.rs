@@ -11,7 +11,8 @@
 //! Thread 0 dials each `rendezvous` address the same way, with a caller's
 //! `HELLO` of role 3, on a link numbered with Node's `DIRECTORY` bit
 //! (spec/HEAL.md 2.13); its ends and its up are counted for the directory
-//! host ([`crate::dirhost::Watch`]).
+//! host ([`crate::dirhost::Watch`]). Whom each thread dials, and the root's
+//! other starts among them, is in `links/dial.rs`.
 //!
 //! Link thread `t` of `n` numbers a link `t + 1 + k * n`, `k` the links the
 //! server opened before it, so a link's thread is `(link - 1) mod n`
@@ -32,7 +33,8 @@
 //!
 //! A member link that reads no byte for 10 x `ping_ms`, and a link whose
 //! peer's `HELLO` has not come in that time, is closed for silence; a
-//! client or directory link after its `HELLO` never is. A member link
+//! client or directory link after its `HELLO` never is, nor one with
+//! another start of this server's root, which sends no `PING`. A member link
 //! whose queued bytes pass `member_cap` is closed and dialled again.
 
 use std::collections::{BTreeMap, VecDeque};
@@ -60,9 +62,11 @@ use crate::timing::AskTimes;
 use crate::Refused;
 
 mod credit;
+mod dial;
 mod route;
 mod write;
 
+pub use dial::Siblings;
 pub use route::Ctl;
 pub use write::{Outgoing, Shared};
 
@@ -72,6 +76,7 @@ pub use write::{Outgoing, Shared};
 #[cfg(feature = "peaks")]
 pub static PEAK: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 
+use dial::{Slot, To};
 use route::{calls_rise, Routing, Told, Waiting};
 use write::{deliveries, greeting, join_onto, write, Queued};
 
@@ -146,6 +151,8 @@ pub struct Opts {
     pub rendezvous: Vec<SocketAddr>,
     /// What the directory host is told of those links.
     pub watch: Option<Arc<crate::dirhost::Watch>>,
+    /// The root's other starts thread 0 dials (spec/DISK.md 2.13).
+    pub siblings: Arc<Siblings>,
 }
 
 /// Something a link brought, on the inbox of the link's kind.
@@ -521,6 +528,7 @@ impl Links {
         let mut outs = Vec::with_capacity(threads);
         let mut workers = Vec::with_capacity(threads);
         let dialled: Vec<usize> = (0..cluster.members.len()).filter(|&k| cluster.dials(k)).collect();
+        opts.siblings.bind(Taker::Poll(Arc::clone(&wakers[0])));
         let mut listener = Some(listener);
         let mut ctls = Vec::new();
         for (t, (poll, handed)) in polls.into_iter().zip(hand_rx).enumerate() {
@@ -535,10 +543,10 @@ impl Links {
                 .iter()
                 .enumerate()
                 .filter(|(j, _)| j % threads == t)
-                .map(|(_, &member)| Slot { to: To::Member(member), link: None, at: 0 })
+                .map(|(_, &member)| Slot::new(To::Member(member)))
                 .collect();
             if t == 0 {
-                slots.extend(opts.rendezvous.iter().map(|&a| Slot { to: To::Directory(a), link: None, at: 0 }));
+                slots.extend(opts.rendezvous.iter().map(|&a| Slot::new(To::Directory(a))));
             }
             workers.push(Worker {
                 t: u32::try_from(t).unwrap_or(0),
@@ -566,6 +574,7 @@ impl Links {
                 routing,
                 woken: Vec::new(),
                 watch: opts.watch.clone(),
+                siblings: (t == 0).then(|| Arc::clone(&opts.siblings)),
             });
         }
         let mut handles = Vec::with_capacity(threads);
@@ -687,25 +696,6 @@ struct Peer {
     waker: Arc<Waker>,
 }
 
-/// Whom a slot dials.
-#[derive(Clone, Copy, Debug)]
-enum To {
-    /// The member at this place in `hosts`.
-    Member(usize),
-    /// A directory at a `rendezvous` address.
-    Directory(SocketAddr),
-}
-
-/// A member, or a directory, this thread dials.
-#[derive(Debug)]
-struct Slot {
-    to: To,
-    /// Its link now, if one is open.
-    link: Option<u32>,
-    /// When it is dialled next, while no link is open.
-    at: u64,
-}
-
 /// A link's state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
@@ -810,6 +800,8 @@ struct Worker {
     woken: Vec<u64>,
     /// What the directory host is told of this thread's directory links.
     watch: Option<Arc<crate::dirhost::Watch>>,
+    /// On thread 0, the root's other starts to dial.
+    siblings: Option<Arc<Siblings>>,
     /// A test's timing of client asks.
     asks: Option<Arc<AskTimes>>,
     /// The test feature's keys, if its links run under TLS.
@@ -888,6 +880,7 @@ impl Worker {
             if accept || self.accept_again {
                 self.accept(now);
             }
+            self.siblings();
             self.dial(now);
         }
         let links: Vec<u32> = self.conns.keys().copied().collect();
@@ -977,22 +970,6 @@ impl Worker {
         self.dials.ping_ms.saturating_mul(10)
     }
 
-    /// The address slot `k` dials.
-    fn address(&self, k: usize) -> SocketAddr {
-        match self.slots[k].to {
-            To::Member(m) => self.cluster.members[m].address,
-            To::Directory(a) => a,
-        }
-    }
-
-    /// Slot `k`'s link ended or its dial failed: a directory's is counted
-    /// for the directory host (spec/HEAL.md 2.13, "The take-over").
-    fn ended(&self, k: usize) {
-        if let (To::Directory(_), Some(w)) = (self.slots[k].to, &self.watch) {
-            w.failed();
-        }
-    }
-
     /// A new link's place among the life's links.
     fn place(&self) -> u64 {
         self.counts.taken.fetch_add(1, Ordering::Relaxed)
@@ -1061,34 +1038,6 @@ impl Worker {
         }
     }
 
-    /// Dials each member whose time has come.
-    fn dial(&mut self, now: u64) {
-        for k in 0..self.slots.len() {
-            let slot = &self.slots[k];
-            if slot.link.is_some() || slot.at > now {
-                continue;
-            }
-            let (address, came) = match slot.to {
-                To::Member(m) => (self.cluster.members[m].address, Came::Dialled(self.cluster.members[m].name)),
-                To::Directory(a) => (a, Came::Directory),
-            };
-            self.counts.dials.fetch_add(1, Ordering::Relaxed);
-            self.slots[k].at = now + self.dials.redial_ms;
-            let Ok(s) = TcpStream::connect(address) else {
-                self.ended(k);
-                continue;
-            };
-            self.counts.links[self.ix()].fetch_add(1, Ordering::Relaxed);
-            match self.open(s, self.place(), came, Some(k), now) {
-                Some(link) => self.slots[k].link = Some(link),
-                None => {
-                    self.counts.links[self.ix()].fetch_sub(1, Ordering::Relaxed);
-                    self.ended(k);
-                }
-            }
-        }
-    }
-
     /// A new link on this thread: numbered, registered, this server's
     /// `HELLO` queued first. Under the test feature's keys, a link taken
     /// answers as a TLS server and a member dialled is a TLS client that
@@ -1110,7 +1059,7 @@ impl Worker {
         queue.push_back(Queued { frame: Outgoing::whole(hello), own: true, from: 0, owners: Vec::new() });
         let c = Conn {
             stream: s,
-            inbound: Inbound::new(came),
+            inbound: Inbound::new(came, self.disk),
             slot,
             connected: false,
             born: now,
@@ -1181,7 +1130,7 @@ impl Worker {
         match c.state {
             State::Open if end.is_none() => {
                 let hello_late = c.up.is_none() && now >= c.born + silence;
-                let quiet = c.up == Some(Role::Member) && now >= c.heard + silence;
+                let quiet = c.inbound.pinged() && now >= c.heard + silence;
                 if hello_late || quiet {
                     end = Some(Close::Silent);
                 } else if c.up == Some(Role::Member) && c.queued > self.dials.member_cap {
@@ -1458,7 +1407,7 @@ impl Worker {
                     }
                     if c.up.is_none() {
                         at(c.born + silence);
-                    } else if c.up == Some(Role::Member) {
+                    } else if c.inbound.pinged() {
                         at(c.heard + silence);
                     }
                 }
@@ -1468,7 +1417,7 @@ impl Worker {
             }
         }
         for s in &self.slots {
-            if s.link.is_none() && !self.quiet {
+            if s.on && s.link.is_none() && !self.quiet {
                 at(s.at);
             }
         }

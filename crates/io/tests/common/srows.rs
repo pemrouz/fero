@@ -56,6 +56,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ::io::disk::{Disk, RealDisk};
+use ::io::hold::Waits;
 use ::io::journal;
 use ::io::kthread::Call;
 use ::io::links::{self, Close};
@@ -194,7 +195,7 @@ fn a_quiet_cluster_loses_no_member_link() -> Result<(), String> {
 
 fn a_long_step_on_the_kernel_thread_keeps_the_lease() -> Result<(), String> {
     let dir = Scratch::new();
-    let hosts = vec![TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
     // The first life: the writes, in entries of many writes each.
     let s = Server::start(opts(&dir, &hosts, Arc::new(RealDisk), 1 << 20, &halts)).map_err(|e| e.to_string())?;
@@ -244,7 +245,7 @@ fn a_long_step_on_the_kernel_thread_keeps_the_lease() -> Result<(), String> {
 
 fn a_long_step_on_a_group_thread_keeps_the_lease() -> Result<(), String> {
     let dir = Scratch::new();
-    let hosts = vec![TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
     let group = |o: Opts| Opts { threads: Threads::Group, ..o };
     // The first life: the writes, all in one partition, so one group.
@@ -323,7 +324,7 @@ impl WaitingTake {
         let waited = Arc::new(AtomicBool::new(false));
         let w = Arc::clone(&waited);
         let thread = thread::spawn(move || {
-            let told = |holder: Option<&str>| {
+            let told = |holder: Option<Waits>| {
                 if holder.is_some() {
                     w.store(true, Ordering::Release);
                 }
@@ -499,7 +500,7 @@ pub fn last_event(events: &[u8]) -> Option<(u8, u64)> {
 
 fn a_kernel_fault_leaves_its_input_last_on_the_tape() -> Result<(), String> {
     let dir = Scratch::new();
-    let hosts = vec![TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
     let s = Server::start(opts(&dir, &hosts, Arc::new(RealDisk), 1 << 20, &halts)).map_err(|e| e.to_string())?;
     open(&s, "orders");

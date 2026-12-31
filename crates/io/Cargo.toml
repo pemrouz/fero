@@ -50,14 +50,15 @@ directory = { path = "../directory" }
 # version pinned here (`node tools/crates-gate.mjs`).
 [target.'cfg(target_os = "linux")'.dependencies]
 # `fallocate`, for the journal's segments made at full size (spec/SHELL.md
-# 2.3), `statfs`, for a root's file system (spec/DISK.md 2.12), and the
-# soft limit of open files raised (DISK 2.2), through safe calls over libc
-# (V5-58; spec/SHELL.md 1.1).
-nix = { version = "=0.32.0", default-features = false, features = ["fs", "resource"] }
+# 2.3), `statfs`, for a root's file system (spec/DISK.md 2.12), the soft
+# limit of open files raised (DISK 2.2), and `inotify`, for a log followed
+# (DISK 2.13), through safe calls over libc (V5-58; spec/SHELL.md 1.1).
+nix = { version = "=0.32.0", default-features = false, features = ["fs", "inotify", "resource"] }
 # The link threads' readiness loops, Linux's epoll, and their sockets
-# (spec/SHELL.md 2.7; V5-58). Only `os-poll` and `net`: on Linux it brings
-# `libc` alone, and its `log` feature stays off (2.7).
-mio = { version = "=1.2.6", default-features = false, features = ["os-poll", "net"] }
+# (spec/SHELL.md 2.7; V5-58), and the reader's, which waits for a file too
+# (`os-ext`). On Linux it brings `libc` alone, and its `log` feature stays off
+# (2.7).
+mio = { version = "=1.2.6", default-features = false, features = ["os-poll", "os-ext", "net"] }
 # Only under the feature `tls-timing` (2.11): TLS 1.3 alone, `ring`'s
 # provider, no logging. Each crate it brings is on the allow-list as the
 # feature's.
