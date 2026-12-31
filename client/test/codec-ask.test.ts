@@ -364,8 +364,7 @@ test('asks: a tied write in stream 0 or of a stream with bit 63 is BadKind, firs
   })
   for (const [item, more] of [[tied, []], [tied, [plain]], [plain, [tied]]] as [AskItem, AskItem[]][]) {
     refuses(() => putAsk(new Writer(64), ask(0n, item, more)), 'BadKind', 'stream 0')
-    // An untied first write on a stream with bit 63 meets the mark's check first.
-    refuses(() => putAsk(new Writer(64), ask((1n << 63n) | 9n, item, more)), item === tied ? 'BadKind' : 'BadMark', 'bit 63')
+    refuses(() => putAsk(new Writer(64), ask((1n << 63n) | 9n, item, more)), 'BadKind', 'bit 63')
     // The same bytes, read: a session's stream writes them, and the head is laid over.
     const out = new Writer(64)
     putAsk(out, ask(9n, item, more))

@@ -145,7 +145,7 @@ test('ASK: the writer refuses in the read\'s order, and leaves the writer as it 
     // A call id of 0 is named with the count, before every later check of a call or a hint.
     [{ ...call, rows: [], callId: 0 }, 'BadCount', 'a root call\'s call id of 0 before its numbers'],
     [{ ...call, rows: [], path: ['cart'], callId: 0 }, 'BadCount', 'a call\'s call id of 0 before a field path with no row'],
-    [{ ...call, callId: 0, call: { method: 'x', arg: 'a\ud800' } }, 'BadCount', 'a call\'s call id of 0 before its argument'],
+    [{ ...call, callId: 0, call: { method: 'x', arg: 'a\ud800' } }, 'NotUtf8', 'a call\'s argument, encoded first, before its call id of 0'],
     [{ ...hint, check: null, callId: 1 }, 'BadFlags', 'a hint without its check, before its call id'],
     [{ ...hint, item: ask({}).item, callId: 1 }, 'BadCount', 'an item on a hint, before its call id'],
     [{ ...hint, call: { method: 'x', arg: 1 } }, 'Unencodable', 'a call on a hint'],

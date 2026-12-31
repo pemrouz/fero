@@ -21,13 +21,10 @@ const NAMES: Readonly<Record<number, string>> = {
 
 /** The numbers fero's own code reads or sends. */
 export const DONE = 0
-export const UNENCODABLE = 2
 export const BAD_PATH = 4
 export const BAD_ARG = 7
 export const TOO_LARGE = 11
 export const NO_ROWS = 14
-export const SCHEMA = 18
-export const INVALID = 19
 export const METHODS_ONLY = 20
 export const NO_SUCH_METHOD = 22
 export const CONFLICT = 50

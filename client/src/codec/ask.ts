@@ -707,50 +707,24 @@ export const beginAsk = (w: Writer, h: AskHead, body: AskBody | null): number =>
 /** Puts an item's or a call's bytes as they were encoded, after beginAsk: the twin of wire's `put_item` and `put_call`. */
 export const putAskBody = (w: Writer, body: AskBody): void => w.raw(body.bytes)
 
-/**
- * Puts an ASK message in its one legal form, its item or call put in place: the one-shot form
- * of beginAsk, putAskBody and endMessage, with the same bytes. A refusal leaves the writer as
- * it was.
- */
+/** A batch's write: a bare mark is none. */
+const inBatch = (x: AskItem): AskWrite => {
+  if (x.kind !== 'write') throw new Refused('BadCount', 'a bare mark in a batch')
+  return x.write
+}
+
+/** Puts an ASK message whole, its item or call encoded for it: beginAsk, putAskBody and endMessage. A refusal leaves the writer as it was. */
 export const putAsk = (w: Writer, a: Ask): void => {
-  const start = w.n
-  try {
-    const more = a.more ?? []
-    if (more.length > 0 && a.item === null) throw new Refused('Unencodable', 'a batch with no first write')
-    const { at, wide } = askHead(w, a, a.item === null ? 0 : 1 + more.length)
-    switch (a.kind) {
-      case 'write': {
-        const item = a.item as AskItem
-        putAskItem(w, item)
-        if (isTied(item)) tieStream(a.numbers.stream)
-        checkMark(a.numbers.stream, item)
-        // A batch's writes, as wire's `batch` reads them: no bare mark, no mark (srchi-marks.15).
-        if (more.length > 0) {
-          if (item.kind !== 'write') throw new Refused('BadCount', 'a bare mark in a batch')
-          checkInBatch(item.write)
-          for (const x of more) {
-            if (x.kind !== 'write') throw new Refused('BadCount', 'a bare mark in a batch')
-            putAskWrite(w, x.write)
-            checkInBatch(x.write)
-            if (x.write.tie === true) tieStream(a.numbers.stream)
-          }
-        }
-        if (a.call !== null) throw new Refused('Unencodable', 'a call on a write')
-        break
-      }
-      case 'call':
-        if (a.call === null) throw new Refused('Unencodable', 'a call with no method')
-        putCall(w, a.call)
-        break
-      default:
-        if (a.call !== null) throw new Refused('Unencodable', 'a call on a hint')
-    }
-    if (wide) throw new Refused('UnsafeNumber', 'a number of 2^53 or more')
-    endMessage(w, at)
-  } catch (e) {
-    w.n = start
-    throw e
+  const { item, call, more = [] } = a
+  const body = item === null ? call === null ? null : encodeAskCall(call)
+    : more.length > 0 ? encodeAskItems([item, ...more].map(inBatch)) : encodeAskItem(item)
+  const at = beginAsk(w, a, body)
+  if (item === null ? more.length > 0 : call !== null) {
+    w.n = at
+    throw new Refused('Unencodable', 'a batch with no first write, or a call on a write')
   }
+  if (body !== null) putAskBody(w, body)
+  endMessage(w, at)
 }
 
 /** An ASK's body and flags, read strictly, in its one legal form. */
