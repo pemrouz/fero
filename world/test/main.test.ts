@@ -46,12 +46,12 @@ test('the main threads take until empty a turn, hand in only own asks, and read 
   }
 })
 
-/** A plant's first red, in this process, on seeds 1 to 5 of `config`. */
-const plantRed = async (off: string, config: ConfigName, more: string[] = []): Promise<string> => {
+/** A plant's first red, in this process, on five seeds of `config` from `first`. */
+const plantRed = async (off: string, config: ConfigName, more: string[] = [], first = 1): Promise<string> => {
   const r = new Runner(module, readArgs(['--plant', config, ...more], { RULE_OFF: off }))
   try {
     await r.load()
-    for (let seed = 1; seed <= 5; seed++) {
+    for (let seed = first; seed < first + 5; seed++) {
       r.plant(true)
       try {
         await r.seed(config, seed)
@@ -75,8 +75,8 @@ test('each plant of the main thread\'s rules turns red at its row\'s monitor', a
   assert.match(await plantRed('main-wake.1:ts', 'base'), /^monitor: turn: server \d took with no wake/)
   assert.match(await plantRed('fault.1:ts', 'base', ['--readers']), /^monitor: turn: server \d's turn threw: /)
   // Under several threads a thread gathers as it wakes (spec/ROWSTORE.md part 2), so a second wake
-  // for an item already taken needs a step that holds what a gather leaves: base seed 1 is the first.
-  assert.match(await plantRed('main-wake.1:rust', 'base'), /^monitor: turn: server \d woke to nothing/)
+  // for an item already taken needs a step that holds what a gather leaves: base seed 13 is the first.
+  assert.match(await plantRed('main-wake.1:rust', 'base', [], 13), /^monitor: turn: server \d woke to nothing/)
 })
 
 test('J7 (open.6) off turns base red at open: a write in flight at close() goes on', async () => {
