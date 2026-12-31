@@ -2,6 +2,7 @@
 // or of the servers the config names.
 import { liveClient, startClient, stopClient } from '../client/src/live.ts'
 import { type Opened, open } from '../client/src/index.ts'
+import { FeroError } from '../client/src/error.ts'
 import type { Commit } from '../client/src/fold.ts'
 import { type Ask, Asked, type Command, Failed } from './ask.ts'
 import { AS, find } from './find.ts'
@@ -149,22 +150,36 @@ export const remove: Command = {
   }),
 }
 
+/**
+ * Whether a call of `method` ended before anything ran, the resource having no such method but one
+ * named `other`: the server's answer names those there are (spec/METHODS.md pick 14).
+ */
+const hasOnly = (e: unknown, method: string, other: string): boolean => {
+  const names = e instanceof FeroError && e.code === 'no-such-method' ? e.reason?.split(', ') ?? [] : []
+  return names.includes(other) && !names.includes(method)
+}
+
 export const call: Command = {
   name: 'call',
-  words: '<resource> <method> [row] [value]',
+  words: '<resource> [row] <method> [value]',
   about: 'run one of a resource\'s methods, and print its answer',
   flags: { as: AS },
   more: [
-    'fero call shop sell tea 2   on the row tea, with the value 2',
-    'fero call shop count        on the whole resource',
+    'fero call shop tea sell 2   sell(2) on the row tea',
+    'fero call shop count        count() on the whole resource',
   ],
   run: (ask) => {
-    const [, method = '', row, word] = ask.names
+    const [, first = '', second, word] = ask.names
     const value = word === undefined ? undefined : valueOf(word)
     return withOpen(ask, async (o) => {
-      const at = o.at(...row === undefined ? [] : [row]) as { call(name: string, arg: unknown): Promise<unknown> }
       // Its own deadline ends it (spec/METHODS.md pick 4): a method may take longer than a write.
-      const v = await at.call(method, value)
+      const on = async (path: string[], method: string, arg?: unknown): Promise<unknown> =>
+        (o.at(...path) as { call(name: string, arg: unknown): Promise<unknown> }).call(method, arg)
+      const v = second === undefined ? await on([], first) : await on([first], second, value).catch((e: unknown) => {
+        // Two words that are no row and its method: a method of the whole resource, and its value.
+        if (word !== undefined || !hasOnly(e, second, first)) throw e
+        return on([], first, valueOf(second))
+      })
       say(v === undefined && !ask.json ? `done  ${ask.names.join(' ')}` : valueIn(v, ask.json))
       return 0
     })

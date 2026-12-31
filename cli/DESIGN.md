@@ -34,7 +34,7 @@ Words used throughout:
 | `get <resource> [row] [field...]` | reads all rows, a row or a field | the preview |
 | `set <resource> <row> [field...] <value>` | writes a row or a field | the preview |
 | `remove <resource> <row> [field...]` | removes a row or a field | the preview |
-| `call <resource> <method> [row] [value]` | runs a method, on a row or on the whole resource, and prints its answer | the preview |
+| `call <resource> [row] <method> [value]` | runs a method, on a row or on the whole resource, and prints its answer | the preview |
 | `watch <resource> [row]` | prints each change as it happens | the preview |
 | `help [command]` | every command, or one | the preview |
 | `get --at <time>`, `watch --since <time>` | the row as it was, the changes from then | the full API |
@@ -120,7 +120,9 @@ This is the preview's way to see health from outside. A client that hears a reso
 
 `get`, `set`, `remove`, `call` and `watch` are a client like any other: a live link, the open, one verb. The run gives the project and the addresses. With no run in this folder they come from the config, and the box's directory finds the servers (HEAL 2.13). One row is read by a `get()` of its own, never the whole resource. An open or an answer of which nothing comes for 5 s ends 1. A whole resource comes in parts, so a `get` of a long one waits for as long as they keep coming.
 
-A resource that has methods is changed by them alone, so `set` and `remove` are refused there, the hint naming the methods. `call` runs one: once, for as long as a call may take (METHODS pick 4). What it throws is printed in its own words. On a row it acts alone ([STEPS.md](../spec/STEPS.md)), so a throw keeps nothing it wrote. One word after the method is a row, so a method of the whole resource takes no value yet: the server's refusal does not say where a method is called, and `call` never tries twice.
+A resource that has methods is changed by them alone, so `set` and `remove` are refused there, the hint naming the methods. `call` runs one: once, for as long as a call may take (METHODS pick 4). What it throws is printed in its own words. On a row it acts alone ([STEPS.md](../spec/STEPS.md)), so a throw keeps nothing it wrote. Its words stand as in code: `fero call shop tea sell 2` is `shop.data.tea.sell(2)`.
+
+Two words after the resource are a row and its method. When the resource has no method of the second word's name but has one of the first's, they are a method of the whole resource and its value: `fero call shop greet Ann`. The server's answer to the first try says so, and it comes before anything runs, so no method runs twice. A text value that is also a method's name is typed as JSON: `'"sell"'`.
 
 A name no server holds would wait for ever through the directory (V5-84), so a resource the run does not list is refused at once, naming those it has.
 
