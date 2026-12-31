@@ -1,6 +1,6 @@
 // The bank's server.
 import { isDeepStrictEqual } from 'node:util'
-import { fero, FeroError, op } from '../../server/index.ts'
+import { fero } from '../../server/index.ts'
 
 const bank = await fero('bank', {
   server: true,
@@ -10,17 +10,16 @@ const bank = await fero('bank', {
       if (!Number.isSafeInteger(amount) || amount < 1) throw new Error('send a whole number, 1 or more')
       if (from === to) throw new Error('send it to someone else')
       const send = { from, to, amount, at }
-      try {
-        await ctx.batch([
-          { key: ['all', 'sends', id], value: send, if: { absent: true } },
-          { key: ['all', 'money', from], value: op.incr(-amount, { min: 0 }) },
-          { key: ['all', 'money', to], value: op.incr(amount), if: { present: true } },
-        ])
-      } catch (e) {
-        // If this very send is there, an earlier try did it, and all is well.
-        const before = e instanceof FeroError && e.code === 'conflict' ? await ctx.at.sends[id].get() : undefined
-        if (!isDeepStrictEqual(before, send)) throw e
-      }
+      const before = await ctx.at.sends[id].get()
+      // If this very send is there, an earlier call did it, and all is well.
+      if (isDeepStrictEqual(before, send)) return
+      if (before) throw new Error('that id is another send')
+      const money = await ctx.at.money.get()
+      if (!(to in money)) throw new Error(`no wallet for ${to}`)
+      if (!(money[from] >= amount)) throw new Error('too little money')
+      ctx.at.sends[id].set(send)
+      ctx.at.money[from].set(money[from] - amount)
+      ctx.at.money[to].set(money[to] + amount)
     } },
   },
 })

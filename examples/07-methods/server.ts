@@ -1,16 +1,18 @@
 // The shop's server, with two methods: how a sale is made is decided here, not by each client.
-import { fero, op } from '../../server/index.ts'
+import { fero } from '../../server/index.ts'
 
 await fero('shop', {
   server: true,
   methods: {
     // Called on a row: `ctx.at` is that row. What it returns is the caller's answer.
-    fill: { at: 'row', async run(n: number, ctx: any) { await ctx.at.set({ stock: n, sold: 0 }) } },
+    fill: { at: 'row', async run(n: number, ctx: any) { ctx.at.set({ stock: n, sold: 0 }) } },
+    // It acts alone on the row: no other sale comes between what it reads and what it writes.
     sell: { at: 'row', async run(n: number, ctx: any) {
       if (!Number.isInteger(n) || n < 1) throw new Error('sell a whole number, 1 or more')
-      const stock = await ctx.at.stock.set(op.incr(-n, { min: 0 }))
-      await ctx.at.sold.set(op.incr(n))
-      return { left: stock.value }
+      const { stock, sold } = await ctx.at.get()
+      if (n > stock) throw new Error(`only ${stock} left`)
+      ctx.at.set({ stock: stock - n, sold: sold + n })
+      return { left: stock - n }
     } },
   },
 })

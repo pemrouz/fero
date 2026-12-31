@@ -25,9 +25,8 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     await all.send(send, { retry: true })
     console.log(`sent ${amount} to ${to}`)
   } catch (e: any) {
-    // A conflict or a reason is the method's own answer, on a second try too. Anything else is none.
-    const why = e.code === 'conflict' ? 'too little money, or no such wallet' : e.reason
-    console.log(why ? `not sent: ${why}` : 'no answer: `history` shows if it was sent')
+    // A reason is the method's own answer, on a second call too. Anything else is none.
+    console.log(e.reason ? `not sent: ${e.reason}` : 'no answer: `history` shows if it was sent')
   }
 }
 await bank.close()
