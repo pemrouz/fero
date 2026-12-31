@@ -2,8 +2,8 @@
 //! `rendezvous` address hosts the box's soft directory there, links and
 //! announces to it, withdraws what it closes, and another server takes the
 //! host's place when the host stops (`soft-directory.1`, `.3`, `.5`, `.6`).
-//! A caller here is a plain socket that speaks role 3 as a client does:
-//! its `HELLO`, then `LOOKUP`s.
+//! A caller here is a plain socket, or a page's, that speaks role 3 as a
+//! client does: its `HELLO`, then `LOOKUP`s.
 //!
 //! The host's own limits, as 2.13's take-over says: a caller whose `HELLO`
 //! has not passed in 20 beats is ended, so is one whose queued listings
@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use ::io::dirhost::{self, Watch};
 use ::io::kthread::Call;
+use ::io::load::page::Page;
 use ::io::room::Room;
 use ::io::server::{Opts, Server};
 use ::io::tape::Threads;
@@ -61,7 +62,7 @@ pub fn free() -> SocketAddr {
 
 /// A caller of the directory: a plain socket, its `HELLO` sent.
 pub struct Caller {
-    pub s: TcpStream,
+    pub s: Page<TcpStream>,
     /// The directory's `HELLO` nonce on this link.
     pub nonce: [u8; 16],
     number: u64,
@@ -71,8 +72,14 @@ impl Caller {
     /// Dials `at` with a caller's `HELLO` of `project`; `None` when the
     /// dial fails or the host's `HELLO` is not the directory's.
     pub fn dial(at: SocketAddr, project: &str) -> Option<Caller> {
-        let mut s = TcpStream::connect_timeout(&at, Duration::from_millis(200)).ok()?;
+        Caller::dial_as(at, project, false)
+    }
+
+    /// The same as a page does it, over a WebSocket, if `ws`.
+    pub fn dial_as(at: SocketAddr, project: &str, ws: bool) -> Option<Caller> {
+        let s = TcpStream::connect_timeout(&at, Duration::from_millis(200)).ok()?;
         s.set_read_timeout(Some(Duration::from_millis(500))).ok()?;
+        let mut s = Page::new(s, ws).ok()?;
         let mut f = Vec::new();
         frame::begin(&mut f);
         put_hello(&mut f, &Hello::caller(project, 1, [0; 16], [0; 16], [7; 16])).ok()?;
@@ -115,7 +122,7 @@ pub fn lookups(from: u64, name: &str, n: u64) -> Vec<u8> {
 }
 
 /// One whole frame from `s`, or `None` when it ends or is silent.
-pub fn read_frame(s: &mut TcpStream) -> Option<Vec<u8>> {
+pub fn read_frame(s: &mut impl Read) -> Option<Vec<u8>> {
     let mut head = vec![0; usize::try_from(HEAD).ok()?];
     s.read_exact(&mut head).ok()?;
     let len = u32::from_le_bytes(head[4..8].try_into().ok()?);
@@ -184,6 +191,8 @@ fn a_server_hosts_the_directory_and_announces_what_it_opens() -> Result<(), Stri
     check!(s.hosting(), "the one server hosts");
     let other = Caller::dial(rendezvous, "mall").and_then(|mut c| c.lookup("orders"));
     check!(other == Some(Vec::new()), "another project's caller was given {other:?}");
+    let page = Caller::dial_as(rendezvous, "shop", true).and_then(|mut c| c.lookup("orders"));
+    check!(page.as_ref() == Some(&hosts), "a page was given {page:?}, not {hosts:?}");
     for role in [Role::Member, Role::Client] {
         let mut t = TcpStream::connect(rendezvous).map_err(|e| format!("{e}"))?;
         let mut f = Vec::new();
@@ -262,7 +271,7 @@ fn a_caller_that_never_reads_is_ended_past_the_cap() -> Result<(), String> {
     let got = listed(&[&s], rendezvous, "shop", "orders", &hosts, 5_000);
     check!(got == hosts, "orders listed at {got:?}");
     let mut c = Caller::dial(rendezvous, "shop").ok_or("the caller's dial failed")?;
-    let _ = c.s.set_write_timeout(Some(Duration::from_millis(200)));
+    let _ = c.s.under.set_write_timeout(Some(Duration::from_millis(200)));
     let burst = lookups(1_000, "orders", 20_000);
     let end = Instant::now() + Duration::from_secs(20);
     check!(c.lookup("orders") == Some(hosts.clone()), "the caller's lookup was not answered");

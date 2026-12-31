@@ -269,6 +269,7 @@ test('A2\'s S1 and C2: in a handler, a batch is checked as a client\'s, and a fi
           batch([{ key: [P0, 'a'], value: 1 }, { key: [P0, 'b'], value: 2 }], { from: {} }),
           batch([{ key: [P0, 'a'] }]),
           batch([]), ...[P0, P1].flatMap((p) => [root(ctx)[p]!.set(1, { while: 'session' }), batch([{ key: [p], value: 1, while: 'session' }, { key: [p, 'b'], value: 2 }])]),
+          ...[at.set(1, { timeout: 5 }), (at as unknown as { touch(o: unknown): unknown }).touch({ timeout: 5 }), at.set((n: unknown) => n, { timeout: 5 }), batch([{ key: [P0], value: 1 }], { timeout: 5 })],
         ]
         for (const p of all) got.push(await Promise.resolve(p).then((v) => v, (e: unknown) => e))
         return 'ok'
@@ -276,9 +277,9 @@ test('A2\'s S1 and C2: in a handler, a batch is checked as a client\'s, and a fi
     })
     await call(line, m, 7, 'bad', 0)
     assert.deepEqual(got.map((x) => (Array.isArray(x) ? x : code(x))), [
-      'field-ttl refused', 'field-ttl refused', 'field-ttl refused', 'cross-partition refused', 'bad-arg refused', 'bad-arg refused', [], ...Array(4).fill('bad-arg refused'),
+      'field-ttl refused', 'field-ttl refused', 'field-ttl refused', 'cross-partition refused', 'bad-arg refused', 'bad-arg refused', [], ...Array(8).fill('bad-arg refused'),
     ])
-    assert.deepEqual([(got[2] as FeroError).key, got.slice(7).every((e) => /a handler's writes ride no session with a lease/.test((e as FeroError).hint))], [[P0, 'a'], true])
+    assert.deepEqual([(got[2] as FeroError).key, got.slice(7, 11).every((e) => /a handler's writes ride no session with a lease/.test((e as FeroError).hint)), got.slice(11).every((e) => /the call that runs the handler has its own/.test((e as FeroError).hint))], [[P0, 'a'], true, true])
     const s = step(line, m)
     assert.deepEqual(s.ends.map(brief), [['ended', 'ok']], 'nothing but the end goes down')
     assert.deepEqual(s.own.filter((o) => o.ask.kind === 'write'), [])

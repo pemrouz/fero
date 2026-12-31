@@ -422,7 +422,7 @@ fn a_restore_checks_each_batch() {
 /// a last, each index's last row, cuts applied, across the life before and
 /// this one, the top part given; a range the journal does not hold reads
 /// as none; and a second read-back opens fewer segments, since each
-/// segment read whole keeps its groups' spans.
+/// segment looked over keeps its groups' spans.
 #[test]
 fn a_read_back_gives_the_top_of_its_range_as_the_journal_holds_it() {
     use kernel::{Back, RowBody};

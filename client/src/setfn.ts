@@ -38,8 +38,10 @@ export interface SetFnHost {
    * and then calls `go`, or `stop` with why it never will: true when it waits.
    */
   wait(at: Parts, go: () => void, stop: (e: unknown) => void): boolean
-  /** Writes `value` as a set does, with `cond` as its `if`; `told` at its end. An error when refused at issue. */
+  /** Writes `value` as a set does, with `cond` as its `if`, and what is left of its `timeout`; `told` at its end. An error when refused at issue. */
   write(value: unknown, cond: unknown, told: (ok: boolean, value: unknown) => void): Error | null
+  /** `fire` is called after `ms`, unless what it gives back is called first. A handler has none: it takes no `timeout`. */
+  after?(ms: number, fire: () => void): () => void
   /** The `set(fn)` has ended. */
   over(): void
   /** What no one will read, as one line of the fault printer: where, and what was thrown. */
@@ -49,9 +51,9 @@ export interface SetFnHost {
 /**
  * `set(fn)`'s options (5.10 pick 6): as a write's, but for `from`, which is `bad-arg` since
  * `set(fn)` takes no mark (`srchi-marks.15`, its `set(fn)` half), and `if`, which is `bad-arg`
- * since `set(fn)` makes its own guard. Null when they pass.
+ * since `set(fn)` makes its own guard. Gives its `timeout` when they pass.
  */
-const setFnOpts = (resource: string, opts: unknown, field: boolean): FeroError | null => {
+const setFnOpts = (resource: string, opts: unknown, field: boolean): number | undefined | FeroError => {
   const o = optsOf(resource, opts, field)
   if (o instanceof FeroError) return o
   // Off, a from is let through and left unread.
@@ -66,13 +68,16 @@ const setFnOpts = (resource: string, opts: unknown, field: boolean): FeroError |
     return refused('bad-arg', resource, { detail: 'a ttl on set(fn)', hint: 'Leave ttl out of set(fn): set the row with a value to give it a ttl.' })
   }
   // Nor a tie (5.17 pick 1).
-  if (o.tie) return noWhile(resource, undefined, 'set(fn)')
-  return null
+  return o.tie ? noWhile(resource, undefined, 'set(fn)') : o.timeout
 }
 
 /** `set(fn)`'s checks at issue: its options, then its key, checked as a write's is. */
-export const setFnAtIssue = (resource: string, steps: readonly unknown[], opts: unknown): ReturnType<typeof textKey> =>
-  setFnOpts(resource, opts, steps.length > depthOf(resource)) ?? textKey(resource, steps, { type: 'update', value: undefined }, 'set(fn)')
+export const setFnAtIssue = (resource: string, steps: readonly unknown[], opts: unknown): Exclude<ReturnType<typeof textKey>, FeroError> & { readonly timeout: number | undefined } | FeroError => {
+  const timeout = setFnOpts(resource, opts, steps.length > depthOf(resource))
+  if (timeout instanceof FeroError) return timeout
+  const key = textKey(resource, steps, { type: 'update', value: undefined }, 'set(fn)')
+  return key instanceof FeroError ? key : { ...key, timeout }
+}
 
 /** A refusal's `current` as a position, or null when it names none. */
 const currentOf = (e: FeroError): Parts | null => {
@@ -100,18 +105,25 @@ export const valueFrom = (resource: string, key: readonly string[], fn: (now: un
 
 /**
  * Runs one `set(fn)` of `key` to its end on `handle`: its tries, each a read, a call of `fn` and
- * a write. `field`: the key names a field of its row.
+ * a write. `field`: the key names a field of its row. `timeout`: how long its caller waits, one time
+ * for every try (spec/SURFACE.md 5.10 pick 12).
  */
 export const runSetFn = (resource: string, key: readonly string[], field: boolean, fn: (now: unknown) => unknown,
-  host: SetFnHost, handle: Handle<unknown>): void => {
+  host: SetFnHost, handle: Handle<unknown>, timeout?: number): void => {
   // Off, the first conflict gives up.
   const most = rule('write-surface.7', () => TRIES, 1)
   // A field is guarded by what it read of itself: `equals` of its value, or its absence; off, by
   // its row's version, as a row is.
   const byField = field && rule('write-surface.8', () => true, false)
   let tries = 0
+  // A write out has what is left of the time as its own `timeout`, and ends by it.
+  let out = false
+  const untime = timeout === undefined ? undefined : host.after?.(timeout, () => {
+    if (!out) end(false, refused('timeout', resource, { key, detail: 'set(fn) past its timeout, with no write of it out', hint: 'Nothing was written: call it again with a longer timeout, or with none.' }))
+  })
   const end = (ok: boolean, value: unknown): void => {
     if (handle.settled) return
+    untime?.()
     host.over()
     handle.end(ok, value)
   }
@@ -142,7 +154,9 @@ export const runSetFn = (resource: string, key: readonly string[], field: boolea
     // The value read goes back as the guard's operand: frozen, so fn cannot have changed it.
     const cond = byField ? (now === undefined ? { absent: true } : { equals: now }) : row === undefined ? { absent: true } : { version: row.version }
     tries++
+    out = true
     const refusal = host.write(value, cond, (ok, answer) => {
+      out = false
       if (ok) end(true, answer)
       else if (answer instanceof FeroError && answer.code === 'conflict' && tries < most) {
         const current = currentOf(answer)

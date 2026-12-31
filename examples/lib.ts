@@ -136,6 +136,7 @@ export const check = async (meta: ImportMeta, play: (t: Stage) => Promise<void>)
   fs.rmSync(rows, { recursive: true, force: true })
   const open: Terminal[] = []
   const opened = <T extends Terminal>(t: T): T => { open.push(t); return t }
+  let code = 0
   const start = (file: string, ...args: string[]): Terminal => opened(new Terminal([file, ...args].join(' '), fero.spawn(file + ext, args, { stdin: 'pipe' })))
   try {
     await play({
@@ -160,7 +161,8 @@ export const check = async (meta: ImportMeta, play: (t: Stage) => Promise<void>)
     await Promise.allSettled(open.map((t) => t.stop()))
     console.log(`the servers' rows are kept in ${path.resolve(rows)}`)
     console.log(`FAIL ${example}: ${e instanceof Failed ? e.message : String((e as Error)?.stack ?? e)}`)
-    // A link the check opened itself would keep it from ending.
-    process.exit(1)
+    code = 1
   }
+  // A link the check opened itself would keep it from ending.
+  process.exit(code)
 }

@@ -339,7 +339,7 @@ test('F6: set(fn) takes no from and no if; ttl on a field is field-ttl; nothing 
   const ttl = await rejection(f.set([K, 'm'], () => 1, { ttl: 5 }))
   assert.ok(ttl instanceof FeroError)
   assert.equal(ttl.code, 'field-ttl')
-  for (const o of [{ ttl: 5 }, { once: 'x' }, { timeout: 5 }]) {
+  for (const o of [{ ttl: 5 }, { once: 'x' }, { timeout: 0 }]) {
     const e = await rejection(f.set([K], () => 1, o))
     assert.ok(e instanceof FeroError)
     assert.equal(e.code, 'bad-arg', JSON.stringify(o))

@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import net from 'node:net'
 import { spawn } from 'node:child_process'
-import { Cutter, Sockets, TICK_MS, liveClient, startClient, stopClient, type SocketSink } from '../src/live.ts'
+import { DIAL_MS, type Dialed, type Ends, Cutter, Sockets, TICK_MS, liveClient, startClient, stopClient, type SocketSink } from '../src/live.ts'
 import { open } from '../src/index.ts'
 import { ASK, CAP, HEAD, HELLO, beginFrame, readFrame, sealFrame } from '../src/codec/frame.ts'
 import { Writer } from '../src/codec/num.ts'
@@ -17,7 +17,7 @@ import { type CheckAnswer, NO_LEADER_HINT } from '../src/codec/answer.ts'
 import { putAnswer } from './server-half.ts'
 import { slotOfStep } from '../src/codec/slot.ts'
 import { DONE, NO_LEADER, RETRY } from '../src/codec/code.ts'
-import { DIAL_MS, child, dial, hold, type Dialed, type Ends } from '../src/node.ts'
+import { child, dial, half, hold } from '../src/node.ts'
 import { install, later, seeded, uninstall } from '../src/world.ts'
 import { doneServer, freePort } from './done-server.ts'
 
@@ -147,13 +147,13 @@ test('under a world no socket is dialed, no timer set, no child started, no proc
     assert.throws(() => later(1, () => {}), /no timer is set under a world/)
     assert.throws(() => child('x.ts', [], 'ignore'), /no child process is started under a world/)
     assert.throws(() => hold(), /no process is held under a world/)
-    assert.throws(() => startClient('p'), /no client runs in this process; its runner gives it one/)
+    assert.throws(() => startClient(half, 'p'), /no client runs in this process; its runner gives it one/)
   } finally {
     uninstall()
   }
   // Nothing was left running: a live client may start now, and stop.
-  startClient('p')
-  assert.throws(() => startClient('p'), /already runs/)
+  startClient(half, 'p')
+  assert.throws(() => startClient(half, 'p'), /already runs/)
   stopClient()
   stopClient()
 })
@@ -261,7 +261,7 @@ test('the live client closes a link its reader refuses: a socket that sends a ba
   })
   await new Promise<void>((ok) => { server.listen(0, '127.0.0.1', ok) })
   const port = (server.address() as net.AddressInfo).port
-  startClient('p')
+  startClient(half, 'p')
   try {
     open('orders', { hosts: `127.0.0.1:${port}` }).catch(() => {})
     const limit = new Promise<string>((ok) => { setTimeout(() => { ok('open') }, 5000).unref() })
@@ -278,7 +278,7 @@ test('the last resource closed ends the live client, and not one before it; an o
   const srv = await doneServer(port)
   const at = { hosts: `127.0.0.1:${port}` }
   try {
-    const a = startClient('p')
+    const a = startClient(half, 'p')
     const f = await open('orders', at), g = await open('orders', at), h = await open('totals', at)
     await f.close()
     await g.close()
@@ -289,7 +289,7 @@ test('the last resource closed ends the live client, and not one before it; an o
     assert.equal(liveClient(), a, 'the open came in the same step')
     await (await again).close()
     assert.equal(liveClient(), null)
-    const b = startClient('p')
+    const b = startClient(half, 'p')
     assert.notEqual(b, a, 'another starts')
     await (await open('orders', at)).close()
     assert.equal(liveClient(), null)
@@ -301,7 +301,7 @@ test('the last resource closed ends the live client, and not one before it; an o
 
 test('a stop ends what is in flight at once, as the last close() does: a write, a call, an open and a read are told closed (error-shape.3)', { timeout: 30_000 }, async () => {
   const srv = await notNowServer(NO_LEADER)
-  startClient('p')
+  startClient(half, 'p')
   const f = await open('orders', { hosts: srv.address })
   const told = async (p: PromiseLike<unknown>): Promise<unknown> => await p.then(() => 'done', (e: unknown) => (e as { code: string }).code)
   const ends = [
@@ -384,7 +384,7 @@ const notNowServer = async (code: number): Promise<{ address: string, copies: Ma
 test('a copy refused no-leader or retry with a retry after of 0 waits before it goes again: over a real link, at most one copy a 50 ms and one more (client DESIGN 2.4)', async () => {
   for (const code of [NO_LEADER, RETRY]) {
     const srv = await notNowServer(code)
-    startClient('p')
+    startClient(half, 'p')
     try {
       const f = await open('orders', { hosts: srv.address })
       const done = await Promise.race([

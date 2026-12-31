@@ -6,7 +6,7 @@
 // on a refusal: a list that is not an array, an item that is not a plain object, that has another
 // key, both `value` and `remove` or neither, `bad-arg`; each key as a write's is (`write-surface.3`);
 // items in two partitions, `cross-partition` (`write-surface.6`); `from` in the options, `bad-arg`,
-// since a batch takes no mark (`srchi-marks.15`); `once` and `timeout`, `bad-arg`, not built yet,
+// since a batch takes no mark (`srchi-marks.15`); `once`, `bad-arg`, not built yet,
 // as a write's options are; a field item's `ttl` or `while`, `field-ttl` (`field-records.2`); an
 // op as an item's whole value, as on a `set`. A row item's `ttl` (spec/SURFACE.md 5.13 pick 12)
 // and `while: 'session'` (5.17 pick 1) are read as a set's, and a remove item's are `bad-arg`. A
@@ -25,34 +25,18 @@ import { readPosition, versionText } from './codec/version.ts'
 import { FeroError, refused } from './error.ts'
 import { type Key } from './key.ts'
 import { TIE_MORE, TTL_MORE, changeBytes, lockMore, pastCap, pastRoom } from './size.ts'
-import { type Item, type NoTie, type Tally, askOf, durationOf, guardOf, noWhile, whileOf } from './write.ts'
+import { type Item, type NoTie, type Tally, askOf, durationOf, guardOf, noWhile, timeoutAlone, whileOf } from './write.ts'
 import { changeAtIssue, holdsOp } from './op.ts'
 import { isFn, isLens } from './lens.ts'
 
-/** A batch, checked at issue: its items, and, for two or more, their body encoded once. */
-export interface Batched { items: Item[], body: AskBody | null }
+/** A batch, checked at issue: its items, and, for two or more, their body encoded once; and its `timeout`. */
+export interface Batched { items: Item[], body: AskBody | null, timeout: number | undefined }
 
 /** The keys an item may hold. */
 const ITEM_KEYS: ReadonlySet<string> = new Set(['key', 'value', 'remove', 'if', 'ttl', 'while'])
 
 /** The hint of an item that is not one. */
 const ITEM_HINT = 'Give each item as { key, value } or { key, remove: true }, with an if when it needs a guard.'
-
-/** The options a batch takes: none is built yet, and `from` never is (`srchi-marks.15`). */
-const batchOpts = (resource: string, opts: unknown): FeroError | null => {
-  if (opts === undefined) return null
-  if (opts === null || typeof opts !== 'object') return refused('bad-arg', resource, { detail: 'options that are not an object' })
-  const keys = Object.keys(opts)
-  // Off, a from is let through and left unread: the batch goes unmarked.
-  if (rule('srchi-marks.15', () => keys.includes('from'), false)) {
-    return refused('bad-arg', resource, { detail: 'a from on a batch', hint: 'Write a marked write on its own: a batch takes no mark.' })
-  }
-  for (const k of keys) {
-    if (k === 'from') continue
-    return refused('bad-arg', resource, { detail: `the option ${k}`, hint: `Leave ${k} out: it is not built yet.` })
-  }
-  return null
-}
 
 /**
  * One item, checked as a write is (pick 9): its shape, its key, its options, its value. `noTie`
@@ -128,8 +112,8 @@ export const batchAtIssue = (resource: string, writes: unknown, opts: unknown, t
   if (!Array.isArray(writes)) {
     return refused('bad-arg', resource, { detail: 'a batch that is not an array', hint: 'Give batch() an array of items: f.batch([{ key: [k], value }]).' })
   }
-  const bad = batchOpts(resource, opts)
-  if (bad !== null) return bad
+  const timeout = timeoutAlone(resource, opts, 'a batch')
+  if (timeout instanceof FeroError) return timeout
   const items: Item[] = []
   for (const x of writes as unknown[]) {
     const item = itemOf(resource, x, noTie)
@@ -145,7 +129,7 @@ export const batchAtIssue = (resource: string, writes: unknown, opts: unknown, t
       hint: 'Batch the changes of one partition: a batch is all or none in one partition, and across partitions there is no order.',
     })
   }
-  if (items.length < 2) return { items, body: null }
+  if (items.length < 2) return { items, body: null, timeout }
   try {
     const body = encodeAskItems(items.map((i) => askOf(i)))
     // Its records past what an empty batch takes in, summed as the kernel reckons a batch taken
@@ -162,7 +146,7 @@ export const batchAtIssue = (resource: string, writes: unknown, opts: unknown, t
       return refused('too-large', resource, { detail: `a batch of ${body.bytes.length} bytes, past one frame with its head`, hint: 'Write less in one batch: it must fit one frame.' })
     }
     tally.encodes++
-    return { items, body }
+    return { items, body, timeout }
   } catch (e) {
     if (!(e instanceof Refused)) throw e
     const at = items.find((i) => holdsOp(i.change.value))

@@ -443,9 +443,14 @@ if [ -n "$short" ]; then
   to11=6
 fi
 # PINS_CREDIT=1 has perf11's watcher pace its links as a client does
-# (`load --credit`; spec/SURFACE.md 5.19's lines), judged as without.
+# (`load --credit`; spec/SURFACE.md 5.19's lines), and PINS_CREDIT=log has
+# each link read the log, paced too (`load --log`; spec/LOG.md's lines);
+# both judged as without.
 credit11=
-[ "${PINS_CREDIT:-}" = 1 ] && credit11=--credit
+case ${PINS_CREDIT:-} in
+1) credit11=--credit ;;
+log) credit11=--log ;;
+esac
 # PINS_LINKS and PINS_RATE, if set, replace perf11's links and writes a
 # second, and PINS_DIALS_MEASURED the measured server's dials alone, for
 # delivery's look (spec/SHELL.md 5.5, PERF-11's round): such a reading is

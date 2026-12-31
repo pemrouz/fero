@@ -71,6 +71,8 @@ impl Why {
 pub enum Came {
     /// Taken by the listener.
     Taken,
+    /// Taken by the listener, and a page's WebSocket (spec/BROWSER.md 2).
+    Page,
     /// Dialled, to the member with this name.
     Dialled([u8; 16]),
     /// Dialled, to a directory at a `rendezvous` address (spec/HEAL.md
@@ -196,6 +198,11 @@ impl Inbound {
         Inbound { came, frames: Frames::default(), role: None, rest: None, keys: Keys::new(), room: Vec::new() }
     }
 
+    /// A link taken has said what it is: a page's, or not.
+    pub const fn met(&mut self, page: bool) {
+        self.came = if page { Came::Page } else { Came::Taken };
+    }
+
     /// The peer's kind, once its `HELLO` passed.
     #[must_use]
     pub const fn role(&self) -> Option<Role> {
@@ -252,6 +259,11 @@ impl Inbound {
         if h.version != VERSION {
             return Err(Why::Shape);
         }
+        // `ws-listener.2`: a page's link is a client's alone. Off, it is as
+        // any link taken.
+        if self.came == Came::Page && rule!("ws-listener.2", h.role != Role::Client, off = false) {
+            return Err(Why::Shape);
+        }
         // `links.2`: a peer of another project is refused. Off, it is
         // taken. A directory serves every project of its box and names
         // none (V5-83).
@@ -266,9 +278,9 @@ impl Inbound {
             (Role::Directory, Came::Directory) if h.project.is_empty() => true,
             (Role::Directory, _) | (_, Came::Directory) => return Err(Why::Shape),
             // Only a member with a lower name dials this server.
-            (Role::Member, Came::Taken) => c.by_name(&h.member).is_some_and(|(_, m)| m.name < mine),
+            (Role::Member, Came::Taken | Came::Page) => c.by_name(&h.member).is_some_and(|(_, m)| m.name < mine),
             (Role::Member, Came::Dialled(want)) => h.member == want,
-            (Role::Client, Came::Taken) => true,
+            (Role::Client, Came::Taken | Came::Page) => true,
             (Role::Client, Came::Dialled(_)) => false,
         };
         if !fits {

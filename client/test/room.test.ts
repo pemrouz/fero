@@ -102,7 +102,7 @@ test('C3: each refusal of room.set and room.remove at issue rejects with its cod
     [() => data[room].set({ u1: 1 }, { ttl: 5 }), 'bad-arg', /takes none/],
     [() => data[room].remove({ while: 'session' }), 'bad-arg', /takes none/],
     [() => data[room].set({ u1: 1 }, { once: 'x' }), 'bad-arg', /not built yet/],
-    [() => data[room].remove({ timeout: 5 }), 'bad-arg', /not built yet/],
+    [() => data[room].remove({ timeout: 0 }), 'bad-arg', /from 1 ms to 24 h/],
     [() => data[room].set({ u1: 1 }, 5), 'bad-arg'],
     [() => data[room].set({ u1: 1 }, { from: {} }), 'bad-arg', /takes no mark/],
     [() => data[room].remove({ from: {} }), 'bad-arg', /takes no mark/],

@@ -458,8 +458,10 @@ fn a_start_on_a_taken_port_is_tried_again_on_fresh_ports() {
 /// so its start is tried until the port is free.
 #[test]
 fn a_restart_that_meets_a_taken_port_is_tried_until_it_is_free() {
-    let (dir, hosts) = (Scratch::new(), ports(1));
-    let held = std::net::TcpListener::bind(&hosts[0]).unwrap();
+    // A port another test took since it was found free is not this one's.
+    let found = std::iter::repeat_with(|| ports(1));
+    let bound = |h: Vec<String>| std::net::TcpListener::bind(&h[0]).ok().map(|l| (h, l));
+    let (dir, (hosts, held)) = (Scratch::new(), found.take(10).find_map(bound).expect("a free port"));
     let start = Instant::now();
     let free = Duration::from_secs(1);
     let holder = thread::spawn(move || {

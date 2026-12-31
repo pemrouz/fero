@@ -60,8 +60,9 @@ export interface Ask {
   readonly items?: Attempt['items']
   /** What it asks, encoded once by the verb (`write-surface.2`). */
   readonly body: AskBody
-  /** How long a call has (`WRITE_MS` for a write to leave), and whether it is asked anew once lost. */
-  readonly timeout?: number
+  /** How long its caller waits: a call always says, and a write with none has `WRITE_MS` to leave. */
+  readonly timeout?: number | undefined
+  /** Whether a call is asked anew once lost. */
   readonly retry?: boolean
   /** Called with the answer, after the handle. */
   readonly told?: Told | undefined
@@ -208,10 +209,12 @@ export class Attempts {
       kind, stream, slot, number, call, life: stream.life, marked: ask.marked, body,
       rows: kind === 'call' ? key.rows : NONE, path: kind === 'call' ? key.path : NONE, key: key.text, items,
       name: { stream: stream.id, call },
-      resource: res.name, holder, until: now + (ask.timeout ?? WRITE_MS), retry: ask.retry === true, queued: -1, place: null, copies: 0, state: 'line', at: now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0,
+      resource: res.name, holder, until: now + (ask.timeout ?? WRITE_MS), timed: ask.timeout !== undefined, retry: ask.retry === true, queued: -1, place: null, copies: 0, state: 'line', at: now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0,
       // A log reader not open yet holds the writes made after its call to its selection (`changes.1`). Off, none waits.
       held: rule('changes.1', () => this.#reads.logs.holdOf(res.name, slot), null), reader: ask.reader,
+      // Once: a write past its `timeout` still has its answer to come.
       end: (ok, value) => {
+        if (handle.settled) return
         handle.end(ok, value)
         told?.(ok, value)
       },
@@ -486,16 +489,22 @@ export class Attempts {
 
   /**
    * The time moved: a call past its deadline ends, and so does a write that no copy of left in 10
-   * s, one waiting in line or for its grant too, which is then never sent (`admission-credits.2`;
-   * off, no write ends so).
+   * s, or in its `timeout`, one waiting in line or for its grant too, which is then never sent
+   * (`admission-credits.2`; off, no write ends so). Of a write past its `timeout` once a copy left,
+   * the handle alone ends: the attempt is asked on, since the writes behind it in its stream wait on
+   * how it ended (spec/SURFACE.md 5.10 pick 12).
    */
   tick(): void {
     const { now } = this.#net
     for (const a of this.#open) {
       if (a.state === 'done' || now < a.until) continue
       if (a.kind === 'call') this.#end(a, false, pastDeadline(a), true)
-      else if (!a.left && rule('admission-credits.2', () => true, false)) {
-        this.#end(a, false, refused('timeout', a.resource, { key: keyOf(a), attempt: a.name, hint: NEVER_LEFT, detail: 'never sent within 10 s' }), true)
+      else if (a.left) {
+        if (!a.timed) continue
+        a.timed = false
+        a.end(false, pastDeadline(a))
+      } else if (rule('admission-credits.2', () => true, false)) {
+        this.#end(a, false, refused('timeout', a.resource, { key: keyOf(a), attempt: a.name, hint: NEVER_LEFT, detail: `never sent within ${a.timed ? 'its timeout' : '10 s'}` }), true)
       }
     }
   }

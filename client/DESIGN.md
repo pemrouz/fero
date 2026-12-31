@@ -28,8 +28,8 @@ Words used throughout:
 **Files.**
 
 ```
-client/src/   index.ts (the open)  opening.ts (what a server's open checks too)
-              client.ts (the step object)  live.ts (drives one on Node's sockets)
+client/src/   index.ts (the open)  opening.ts (what a server's open checks too)  web.ts (a page's entry and its sockets)
+              client.ts (the step object)  live.ts (drives one on the sockets it is given)
               world.ts (clock, ids, timers, collector)  node.ts (sockets, child processes)
               rule.ts (marker)  rule-env.ts (RULE_OFF, loaded by a runner)  fault.ts (fault printer)
               unread.ts (failures nobody read)
@@ -47,8 +47,8 @@ crates/flow/  lib.rs (the door)  effect.rs  ring.rs  delta.rs  part.rs  log.rs  
 **Walls**, held by `tools/walls.mjs`, and `flow`'s by its `tests/rules.rs`:
 
 - `client/` imports nothing from `server/`, `world/`, `crates/` or a native module.
-- Only `world.ts` names `Date`, `performance`, `Math.random`, `crypto` or a timer. Only `node.ts` names `net` or `child_process`.
-- The import cone of `index.ts` names no `node:` module and has no top-level `await`, so a browser can load it.
+- Only `world.ts` names `Date`, `performance`, `Math.random`, `crypto` or a timer. Only `node.ts` names `net` or `child_process`, and only `web.ts` a `WebSocket` ([BROWSER](../spec/BROWSER.md) 4).
+- The import cone of `web.ts` names no `node:` module and has no top-level `await`, so a browser can load it.
 - Only `data.ts` imports `data`. No fero table keeps `data`'s rows or compares them by identity (`fold-all.6`), with two exceptions on a client (V5-61): one fold compares a row's object before and after its own `lane()` call, and a field's link keeps the last value it gave.
 - No `WeakRef`, and `FinalizationRegistry` in `world.ts` alone, for the line in development (2.9): the collector never ends a link (`link-ends.1`).
 - `flow` has no std, no `unsafe`, no I/O, no clock and no randomness. It depends on `wire` and `rule` only, never on `kernel`.
@@ -229,6 +229,7 @@ A write told `unknown` waits the same 50 ms and goes again with the same number:
 - A write that left and has no answer goes again after the resend span. A call that left never does.
 - A failed dial waits 200 ms (`AGAIN_MS`), and while a link dials an attempt waits with no copy made.
 - A write that never left within 10 s (`WRITE_MS`) ends `timeout`, outcome `refused` (`admission-credits.2`), one in line or waiting for its grant too. One that left ends only at a definite answer, `lapsed` among them, or at `close()`.
+- A write with a `timeout` has that in place of the 10 s ([SURFACE](../spec/SURFACE.md) 5.10 pick 12). Past it once a copy left, its handle alone ends, `timeout`, outcome `unknown` (`error-shape.3`): the attempt stays open and is asked till it has its answer, which then ends nothing the app holds.
 
 #### The grant
 
@@ -522,7 +523,7 @@ An option or a form that is not built is refused at issue by name, never dropped
 | Code | For |
 |---|---|
 | `config` | an open's keys but `hosts`, `rendezvous`, `server: false`, `linger`, `connect` and `hold` |
-| `bad-arg` | an `if` that is not one of 2.23's; a write's `while`, `once`, `timeout`; `lease` on a touch; a call's `once`; `received`, `replicated`; `op.push`, `op.now`, `op.max` or `op.min` of text; a merge in a batch; a ttl on `set(fn)`; a `from` that is not a running deriver's; any other argument of `connect` (`connect.6`) |
+| `bad-arg` | an `if` that is not one of 2.23's; a write's `while`, `once`; a `timeout` that is no Duration from 1 ms to 24 h, and one in a handler; `lease` on a touch; a call's `once`; `received`, `replicated`; `op.push`, `op.now`, `op.max` or `op.min` of text; a merge in a batch; a ttl on `set(fn)`; a `from` that is not a running deriver's; any other argument of `connect` (`connect.6`) |
 | `field-ttl` | a ttl or a `while` on a field; a ttl on a merge |
 | `bad-path` | a second loop over a link, or a loop over a link made with a callback; a write on the root; a call of the root lens itself; a key of one step where rows have two |
 | `no-such-method` | with no trip: `past`, `scan`; `batch` on a lens (the hint names `f.batch`); on the root lens where every row is held, a server's handler's, an operator of plain data (`filter`, `map`, `group`, `sum` and the rest) |
