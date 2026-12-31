@@ -30,6 +30,27 @@ impl Handle {
     pub fn path(&self) -> &Path {
         &self.path
     }
+
+    /// The name of an open folder that stays its own: a file named under it
+    /// is in this very folder, not in one made at its path since, and none
+    /// is made there once it is deleted (spec/DISK.md 2.3 step 1).
+    #[must_use]
+    pub fn inside(&self) -> PathBuf {
+        PathBuf::from(format!("{OPEN}{}", self.file.as_raw_fd()))
+    }
+}
+
+/// Where Linux names this process's open files.
+const OPEN: &str = "/proc/self/fd/";
+
+/// `path` with an open folder's own name ([`Handle::inside`]) written as the
+/// path the folder has now: what a message or a log shows.
+#[must_use]
+pub fn shown(path: &Path) -> PathBuf {
+    let Ok(rest) = path.strip_prefix(OPEN) else { return path.to_path_buf() };
+    let mut parts = rest.components();
+    let folder = parts.next().and_then(|fd| fs::read_link(Path::new(OPEN).join(fd)).ok());
+    folder.map_or_else(|| path.to_path_buf(), |f| f.join(parts.as_path()))
 }
 
 /// Which file a handle or a name holds: its device and inode. Two names
@@ -262,16 +283,16 @@ pub(crate) fn read_pieces(d: &dyn Disk, h: &Handle, room: usize, short: bool) ->
 impl Disk for RealDisk {
     fn create_new(&self, path: &Path) -> io::Result<Handle> {
         let file = OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(path)?;
-        Ok(Handle { file, path: path.to_path_buf() })
+        Ok(Handle { file, path: shown(path) })
     }
 
     fn open_read(&self, path: &Path) -> io::Result<Handle> {
-        Ok(Handle { file: File::open(path)?, path: path.to_path_buf() })
+        Ok(Handle { file: File::open(path)?, path: shown(path) })
     }
 
     fn open_write(&self, path: &Path) -> io::Result<Handle> {
         let file = OpenOptions::new().read(true).write(true).open(path)?;
-        Ok(Handle { file, path: path.to_path_buf() })
+        Ok(Handle { file, path: shown(path) })
     }
 
     fn read_at(&self, h: &Handle, at: u64, buf: &mut [u8]) -> io::Result<usize> {
@@ -380,7 +401,7 @@ impl Disk for RealDisk {
     }
 
     fn name_of(&self, h: &Handle) -> io::Result<PathBuf> {
-        fs::read_link(format!("/proc/self/fd/{}", h.file.as_raw_fd()))
+        fs::read_link(h.inside())
     }
 
     // Both counts are 32 bits wide on a 32-bit Linux.
@@ -433,8 +454,8 @@ pub enum Op {
 }
 
 /// The real disk, with a hook run before each call: it is given the call
-/// and its path (a link's new name, a rename's old one), and may wait, or
-/// fail the call. Never the product's: a server is started on it only by a
+/// and its path as [`shown`] (a link's new name, a rename's old one), and
+/// may wait, or fail the call. Never the product's: a server is started on it only by a
 /// test or a test switch.
 pub struct Hooked<F> {
     /// Run before each call.
@@ -476,15 +497,15 @@ pub fn still(free: u64) -> Hooked<impl Fn(Op, &Path) -> io::Result<()> + Send + 
 
 impl<F: Fn(Op, &Path) -> io::Result<()> + Send + Sync> Disk for Hooked<F> {
     fn create_new(&self, path: &Path) -> io::Result<Handle> {
-        (self.hook)(Op::CreateNew, path)?;
+        (self.hook)(Op::CreateNew, &shown(path))?;
         RealDisk.create_new(path)
     }
     fn open_read(&self, path: &Path) -> io::Result<Handle> {
-        (self.hook)(Op::OpenRead, path)?;
+        (self.hook)(Op::OpenRead, &shown(path))?;
         RealDisk.open_read(path)
     }
     fn open_write(&self, path: &Path) -> io::Result<Handle> {
-        (self.hook)(Op::OpenWrite, path)?;
+        (self.hook)(Op::OpenWrite, &shown(path))?;
         RealDisk.open_write(path)
     }
     fn read_at(&self, h: &Handle, at: u64, buf: &mut [u8]) -> io::Result<usize> {
@@ -524,7 +545,7 @@ impl<F: Fn(Op, &Path) -> io::Result<()> + Send + Sync> Disk for Hooked<F> {
         RealDisk.size(h)
     }
     fn size_of(&self, path: &Path) -> io::Result<u64> {
-        (self.hook)(Op::SizeOf, path)?;
+        (self.hook)(Op::SizeOf, &shown(path))?;
         RealDisk.size_of(path)
     }
     fn modified_ns(&self, h: &Handle) -> io::Result<u64> {
@@ -536,35 +557,35 @@ impl<F: Fn(Op, &Path) -> io::Result<()> + Send + Sync> Disk for Hooked<F> {
         RealDisk.set_modified_ns(h, ns)
     }
     fn hard_link(&self, from: &Path, to: &Path) -> io::Result<()> {
-        (self.hook)(Op::HardLink, to)?;
+        (self.hook)(Op::HardLink, &shown(to))?;
         RealDisk.hard_link(from, to)
     }
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
-        (self.hook)(Op::Rename, from)?;
+        (self.hook)(Op::Rename, &shown(from))?;
         RealDisk.rename(from, to)
     }
     fn remove_file(&self, path: &Path) -> io::Result<()> {
-        (self.hook)(Op::RemoveFile, path)?;
+        (self.hook)(Op::RemoveFile, &shown(path))?;
         RealDisk.remove_file(path)
     }
     fn create_dir(&self, path: &Path) -> io::Result<()> {
-        (self.hook)(Op::CreateDir, path)?;
+        (self.hook)(Op::CreateDir, &shown(path))?;
         RealDisk.create_dir(path)
     }
     fn sync_dir(&self, path: &Path) -> io::Result<()> {
-        (self.hook)(Op::SyncDir, path)?;
+        (self.hook)(Op::SyncDir, &shown(path))?;
         RealDisk.sync_dir(path)
     }
     fn list(&self, path: &Path) -> io::Result<Vec<String>> {
-        (self.hook)(Op::List, path)?;
+        (self.hook)(Op::List, &shown(path))?;
         RealDisk.list(path)
     }
     fn read_small(&self, path: &Path) -> io::Result<Vec<u8>> {
-        (self.hook)(Op::ReadSmall, path)?;
+        (self.hook)(Op::ReadSmall, &shown(path))?;
         RealDisk.read_small(path)
     }
     fn read_link(&self, path: &Path) -> io::Result<String> {
-        (self.hook)(Op::ReadLink, path)?;
+        (self.hook)(Op::ReadLink, &shown(path))?;
         RealDisk.read_link(path)
     }
     fn hold(&self, h: &Handle) -> io::Result<bool> {
@@ -576,7 +597,7 @@ impl<F: Fn(Op, &Path) -> io::Result<()> + Send + Sync> Disk for Hooked<F> {
         RealDisk.file_id(h)
     }
     fn file_id_of(&self, path: &Path) -> io::Result<FileId> {
-        (self.hook)(Op::FileIdOf, path)?;
+        (self.hook)(Op::FileIdOf, &shown(path))?;
         RealDisk.file_id_of(path)
     }
     fn name_of(&self, h: &Handle) -> io::Result<PathBuf> {
@@ -588,7 +609,7 @@ impl<F: Fn(Op, &Path) -> io::Result<()> + Send + Sync> Disk for Hooked<F> {
         self.free.map_or_else(|| RealDisk.free(h), Ok)
     }
     fn fs_kind(&self, path: &Path) -> io::Result<i64> {
-        (self.hook)(Op::FsKind, path)?;
+        (self.hook)(Op::FsKind, &shown(path))?;
         RealDisk.fs_kind(path)
     }
 }

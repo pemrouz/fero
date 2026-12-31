@@ -189,8 +189,7 @@ impl Tables {
         })??;
         Some(match broken {
             Some((code, why)) => {
-                let folder = self.takes.folder(name, 0);
-                format!("broken\n{code}\n{}\n{why}", folder.parent().unwrap_or(&folder).display())
+                format!("broken\n{code}\n{}\n{why}", self.takes.table(name).display())
             }
             None => {
                 let h = self.takes.holder(name)?;

@@ -6,8 +6,8 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use ::io::disk::{Disk, Hooked, Op, RealDisk};
@@ -53,6 +53,8 @@ pub const TAKE_ROWS: &[(&str, Row)] = &[
         "a_take_reads_nothing_before_its_hold_and_misses_no_line_written_while_it_waits",
         a_take_reads_nothing_before_its_hold_and_misses_no_line_written_while_it_waits,
     ),
+    ("a_take_puts_nothing_in_a_folder_made_again_at_its_path", a_take_puts_nothing_in_a_folder_made_again_at_its_path),
+    ("a_take_whose_folder_goes_begins_again", a_take_whose_folder_goes_begins_again),
     ("a_start_outlives_a_power_cut_after_the_take", a_start_outlives_a_power_cut_after_the_take),
     (
         "a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table",
@@ -72,9 +74,14 @@ pub const TAKE_ROWS: &[(&str, Row)] = &[
     ),
     ("a_value_of_zeros_as_long_as_a_read_is_read_whole", a_value_of_zeros_as_long_as_a_read_is_read_whole),
     ("a_folder_two_names_share_is_refused_config_naming_both", a_folder_two_names_share_is_refused_config_naming_both),
+    ("a_folder_deleted_since_leaves_its_id_to_another_table", a_folder_deleted_since_leaves_its_id_to_another_table),
     ("a_name_has_its_folder_and_two_names_never_share_one", a_name_has_its_folder_and_two_names_never_share_one),
     ("a_long_name_keeps_its_first_180_bytes_and_its_hash", a_long_name_keeps_its_first_180_bytes_and_its_hash),
 ];
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 const TABLE: &str = "orders";
 const MEMBER: [u8; 16] = [7; 16];
@@ -232,12 +239,12 @@ fn old_holds_and_starts_go_lowest_number_first() -> Result<(), String> {
     let hook = move |op: Op, path: &Path| -> io::Result<()> {
         if matches!(op, Op::RemoveFile) && path.exists() && path.parent().is_some_and(|p| p.ends_with("0")) {
             let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            g.lock().unwrap_or_else(PoisonError::into_inner).push(name);
+            lock(&g).push(name);
         }
         Ok(())
     };
     take(&takes(r, 0xb, Arc::new(Hooked { hook, free: None })))?;
-    let mut gone = gone.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let mut gone = lock(&gone).clone();
     gone.retain(|n| !n.ends_with(".new"));
     check!(gone == [start_of(1, 0xa).as_str(), "hold-1", "hold-2", "hold-3"], "the files went as {gone:?}");
     Ok(())
@@ -253,17 +260,15 @@ fn a_live_holder_makes_the_take_wait_and_says_its_address_until_it_lets_go() -> 
     let b = takes(root.path(), 0xb, Arc::new(RealDisk));
     let told: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
     let t = Arc::clone(&told);
-    let waiter = thread::spawn(move || {
-        b.take(TABLE, &|| Some(1), &|w| t.lock().unwrap_or_else(PoisonError::into_inner).push(w.map(str::to_string)))
-    });
-    while told.lock().unwrap_or_else(PoisonError::into_inner).is_empty() {
+    let waiter = thread::spawn(move || b.take(TABLE, &|| Some(1), &|w| lock(&t).push(w.map(str::to_string))));
+    while lock(&told).is_empty() {
         thread::yield_now();
     }
     check!(!waiter.is_finished(), "the take went on while its holder lives");
     let_go(&a, &ta, 0)?;
     let tb = waiter.join().map_err(|_| "the take panicked".to_string())?.map_err(|e| format!("a take: {e}"))?;
     check!(numbers(&tb) == [2, 2], "the take once let go holds {:?}", numbers(&tb));
-    let told = told.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let told = lock(&told).clone();
     check!(told.first() == Some(&Some("127.0.0.1:4001".to_string())), "the holder's address is not told: {told:?}");
     check!(told.last() == Some(&None), "the wait's end is not told: {told:?}");
     Ok(())
@@ -316,7 +321,7 @@ fn beaten(plant: u64, (op, at): (Op, &'static str)) -> Result<(Option<bool>, u64
     let started = Mutex::new(None);
     let t = b
         .take(TABLE, &|| Some(1), &|w| {
-            let mut s = started.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut s = lock(&started);
             if w.is_some() && s.is_none() {
                 *s = Some(names(&r, 0).iter().any(|n| n.starts_with("start-")));
                 let line = format!("{}let-go 2 upto=0\n", hold_line(0xc, 1));
@@ -352,6 +357,92 @@ fn a_hold_made_above_before_the_second_list_wins_and_the_take_waits() -> Result<
 fn a_hold_made_above_as_a_start_is_written_beats_the_take() -> Result<(), String> {
     let got = beaten(2, (Op::Rename, "1/start-1-000000000000000b.new"))?;
     check!(got == (Some(true), 3), "the take went on below a live hold-2: {got:?}");
+    Ok(())
+}
+
+/// `.13`: B's take of a table let go at `hold-2`, and its write of the
+/// table's id, by path are `hold-3` and `start-3`. At each of their disk
+/// calls in turn the table's folder is deleted and a live start C takes it
+/// anew at `hold-1`: B puts nothing in C's folder, takes nothing out of it,
+/// and does not hold the table beside C.
+fn a_take_puts_nothing_in_a_folder_made_again_at_its_path() -> Result<(), String> {
+    let mut at = 0;
+    while made_again(at)? {
+        at += 1;
+    }
+    check!(at > 40, "a take and a mark made {at} calls");
+    Ok(())
+}
+
+/// One run of it, the folder deleted and made again at B's call `at`: false
+/// once B makes no such call.
+fn made_again(at: usize) -> Result<bool, String> {
+    let root = Scratch::new();
+    let r = root.path().to_path_buf();
+    for word in [0xa, 0xb] {
+        let a = takes(&r, word, Arc::new(RealDisk));
+        let_go(&a, &take(&a)?, 0)?;
+    }
+    record(&r, 0xc, "127.0.0.1:4002");
+    let c = takes(&r, 0xc, Arc::new(RealDisk));
+    segment(&r, 0xc, 1, &[]);
+    segment(&r, 0xd, 1, &[]);
+    let taken: Arc<Mutex<Option<Taken>>> = Arc::default();
+    let (calls, told) = (AtomicUsize::new(0), Arc::new(AtomicBool::new(false)));
+    let (hook_c, hook_taken, hook_told) = (c.clone(), Arc::clone(&taken), Arc::clone(&told));
+    let hook = move |_: Op, _: &Path| -> io::Result<()> {
+        if hook_told.load(Ordering::Acquire) {
+            return Err(io::Error::other("the row's end"));
+        }
+        if calls.fetch_add(1, Ordering::AcqRel) == at {
+            fs::remove_dir_all(hook_c.root.join("data").join(TABLE))?;
+            *lock(&hook_taken) = Some(take(&hook_c).map_err(io::Error::other)?);
+        }
+        Ok(())
+    };
+    let b = takes(&r, 0xd, Arc::new(Hooked { hook, free: None }));
+    // Told that C holds the table, B has nothing more to do.
+    let mut tb = b.take(TABLE, &|| Some(1), &|w| told.store(w.is_some(), Ordering::Release)).ok();
+    if let Some(tb) = &mut tb {
+        let _ = b.mark(TABLE, &mut tb.holds, Table::Candidate(ID));
+    }
+    let Some(tc) = lock(&taken).take() else { return Ok(false) };
+    for g in 0..2 {
+        let left = names(&r, g);
+        check!(left == ["hold-1", "start-1-000000000000000c"], "call {at}: group {g} of C's folder holds {left:?}");
+    }
+    let holds = |t: &Taken| c.looks(t.holds.iter().map(|h| &h.eye)).unwrap_or(false);
+    check!(holds(&tc), "call {at}: C lost the table it took");
+    check!(!tb.as_ref().is_some_and(holds), "call {at}: two servers hold the table");
+    Ok(true)
+}
+
+/// DISK 2.3 step 1: a table's folder deleted at any disk call of its take,
+/// or of the write of its id, is the table's loss alone: the take begins
+/// again and no error comes of it, which would stop the server.
+fn a_take_whose_folder_goes_begins_again() -> Result<(), String> {
+    for at in 0.. {
+        let root = Scratch::new();
+        let r = root.path().to_path_buf();
+        segment(&r, 0xb, 1, &[]);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (n, own) = (Arc::clone(&calls), r.join("data").join(TABLE));
+        let hook = move |_: Op, _: &Path| -> io::Result<()> {
+            if n.fetch_add(1, Ordering::AcqRel) == at && own.exists() {
+                fs::remove_dir_all(&own)?;
+            }
+            Ok(())
+        };
+        let b = takes(&r, 0xb, Arc::new(Hooked { hook, free: None }));
+        let mut tb = b.take(TABLE, &|| Some(1), &|_| {}).map_err(|e| format!("call {at}: the take: {e}"))?;
+        let marked = b.mark(TABLE, &mut tb.holds, Table::Candidate(ID)).map_err(|e| format!("call {at}: {e}"))?;
+        let stands = names(&r, 0).contains(&String::from("hold-1"));
+        check!(marked || !stands, "call {at}: the id is not written beside a hold that stands");
+        if calls.load(Ordering::Acquire) <= at {
+            check!(at > 40, "a take and a mark made {at} calls");
+            break;
+        }
+    }
     Ok(())
 }
 
@@ -603,6 +694,21 @@ fn a_folder_two_names_share_is_refused_config_naming_both() -> Result<(), String
     }
     check!(root::read(&RealDisk, root.path(), "Orders").is_err(), "a read of the second name read the first's rows");
     Ok(())
+}
+
+/// The note of a held table's folder is by the folder's id, which the
+/// system gives to a new folder once the old one is deleted: that folder is
+/// no second name of the old one, and its table is taken.
+fn a_folder_deleted_since_leaves_its_id_to_another_table() -> Result<(), String> {
+    let root = Scratch::new();
+    let a = takes(root.path(), 0xa, Arc::new(RealDisk));
+    let _ta = take(&a)?;
+    let of = |t: &str| root.path().join("data").join(t);
+    fs::remove_dir_all(of(TABLE)).and_then(|()| fs::create_dir(of("people"))).map_err(|e| e.to_string())?;
+    let id = RealDisk.file_id_of(&of("people")).map_err(|e| e.to_string())?;
+    // The file system gives the id again when it likes: here it does.
+    lock(&a.held).iter_mut().for_each(|(f, _)| *f = id);
+    a.take("people", &|| Some(1), &|_| {}).map(|_| ()).map_err(|e| format!("another table's take: {e}"))
 }
 
 /// Names and their folders (DISK 2.1).

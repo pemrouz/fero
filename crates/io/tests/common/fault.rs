@@ -42,7 +42,7 @@ use std::thread::{self, ThreadId};
 use std::time::Duration;
 
 pub use ::io::disk::Op;
-use ::io::disk::{Disk, FileId, Handle, RealDisk};
+use ::io::disk::{shown, Disk, FileId, Handle, RealDisk};
 use nix::errno::Errno;
 
 /// One call, as the log keeps it: the call and its (first) path.
@@ -600,10 +600,11 @@ impl FaultDisk {
         }
     }
 
-    fn made(&self, path: &Path, removal: bool, undo: Undo) {
+    fn made(&self, path: &Path, removal: bool, undo: impl FnOnce(PathBuf) -> Undo) {
+        let path = shown(path);
         self.follow(|d| {
-            d.seen.insert(parent(path));
-            d.names.push(NameChange { folder: parent(path), removal, undo });
+            d.seen.insert(parent(&path));
+            d.names.push(NameChange { folder: parent(&path), removal, undo: undo(path) });
         });
     }
 
@@ -717,7 +718,8 @@ impl FaultDisk {
     /// pause comes now. The call then runs under the machine's power: a cut
     /// waits for the calls running to end, and stops every later one.
     fn enter(&self, op: Op, path: &Path) -> io::Result<RwLockReadGuard<'_, ()>> {
-        lock(&self.log).push(Call { op, path: path.to_path_buf() });
+        let path = &shown(path);
+        lock(&self.log).push(Call { op, path: path.clone() });
         let number = self.calls.fetch_add(1, Ordering::AcqRel);
         if self.down() {
             return Err(crashed());
@@ -805,7 +807,7 @@ impl Disk for FaultDisk {
                 d.flushed.insert(id, Vec::new());
                 d.dirty.remove(&id);
             });
-            self.made(path, false, Undo::Remove(path.to_path_buf()));
+            self.made(path, false, Undo::Remove);
         }
         self.leave(call, r)
     }
@@ -922,7 +924,7 @@ impl Disk for FaultDisk {
         let call = self.enter(Op::HardLink, to)?;
         let r = self.real.hard_link(from, to);
         if r.is_ok() {
-            self.made(to, false, Undo::Remove(to.to_path_buf()));
+            self.made(to, false, Undo::Remove);
         }
         self.leave(call, r)
     }
@@ -942,14 +944,14 @@ impl Disk for FaultDisk {
         });
         let r = self.real.rename(from, to);
         match (&r, kept) {
-            (Ok(()), Some(k)) => self.made(to, false, Undo::Back { from: k, to: to.to_path_buf() }),
+            (Ok(()), Some(k)) => self.made(to, false, |to| Undo::Back { from: k, to }),
             (_, Some(k)) => {
                 let _ = fs::remove_file(k);
             }
             _ => {}
         }
         if r.is_ok() {
-            self.made(from, false, Undo::Back { from: to.to_path_buf(), to: from.to_path_buf() });
+            self.made(from, false, |back| Undo::Back { from: shown(to), to: back });
         }
         self.leave(call, r)
     }
@@ -966,7 +968,7 @@ impl Disk for FaultDisk {
         });
         let r = self.real.remove_file(path);
         match (&r, kept) {
-            (Ok(()), Some(k)) => self.made(path, true, Undo::Back { from: k, to: path.to_path_buf() }),
+            (Ok(()), Some(k)) => self.made(path, true, |to| Undo::Back { from: k, to }),
             (_, Some(k)) => {
                 let _ = fs::remove_file(k);
             }
@@ -979,7 +981,7 @@ impl Disk for FaultDisk {
         let call = self.enter(Op::CreateDir, path)?;
         let r = self.real.create_dir(path);
         if r.is_ok() {
-            self.made(path, false, Undo::RemoveDir(path.to_path_buf()));
+            self.made(path, false, Undo::RemoveDir);
             self.follow(|d| {
                 d.seen.insert(path.to_path_buf());
             });
@@ -991,6 +993,7 @@ impl Disk for FaultDisk {
         let call = self.enter(Op::SyncDir, path)?;
         let r = self.real.sync_dir(path);
         if r.is_ok() {
+            let path = shown(path);
             self.follow(|d| d.names.retain(|c| c.folder != path));
         }
         self.leave(call, r)
