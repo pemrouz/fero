@@ -56,7 +56,21 @@ use crate::Refused;
 /// longer than it takes.
 const TURN: u64 = 1 << 20;
 
-/// What a tail first reads of a log that grew.
+/// The least between two reads of the logs, in nanoseconds, over more than
+/// [`QUICK`] of them. A holder that writes without a pause is read a thousand
+/// times a second and not at each of its writes, which took four times the
+/// processor at 20,000 a second and slowed the holder on a full box; one that
+/// writes now and then is read at once. Fixed: subscribers wait longer for a
+/// delivery as it is (`deliver.wait.ms`).
+pub(crate) const PACE_NS: u64 = 1_000_000;
+
+/// The reads made at once after a pause: a write is a few of them, its entry
+/// and then the row that says it is committed.
+pub(crate) const QUICK: u64 = 4;
+
+/// What a tail first reads of a log that grew, and twice as much each time
+/// more is there: a log file is made at its full size, so a read of far more
+/// than came copies its empty rest.
 const ROOM: usize = 16 << 10;
 
 /// Each group followed, by the restore it answers, and the logs read for
@@ -511,7 +525,7 @@ impl Tail {
             let used = len64(&bytes[..n]) - left;
             (*at, got) = (*at + used, got + used);
             if short {
-                room = if used == 0 { room * 2 } else { room.max(ix64(TURN)) };
+                room *= 2;
                 continue;
             }
             let later = path(self.next);

@@ -50,7 +50,7 @@ use wire::start::Range;
 use wire::tape::{Ends, Group};
 
 use crate::clock;
-use crate::follow::{Follower, Wakes};
+use crate::follow::{Follower, Wakes, PACE_NS, QUICK};
 use crate::hold::Reads;
 use crate::lease::Error;
 use crate::links::Siblings;
@@ -769,6 +769,8 @@ fn serve(
     let mut asked: BTreeMap<Group, usize> = BTreeMap::new();
     let mut asks: Vec<Waiting> = Vec::new();
     let mut pairs = Pairs::default();
+    // When the logs followed may next be read.
+    let mut rests = 0;
     loop {
         if stop.load(Ordering::Acquire) {
             return;
@@ -803,12 +805,20 @@ fn serve(
         asks.extend(wait);
         let follows = reader.follower.borrow().any();
         wakes.files(&reader.tables.takes().log(), follows);
-        let turn = reader.turn(now, &mut |file| wakes.watch(file));
-        done.extend(turn.steps.into_iter().filter_map(|(g, steps)| Some((*asked.get(&g)?, ReadAnswer::Next(steps)))));
-        if let Some(holders) = turn.holders {
-            siblings.say(holders);
+        let mut next = rests;
+        if !follows || now >= rests {
+            let turn = reader.turn(now, &mut |file| wakes.watch(file));
+            let to = |(g, steps)| Some((*asked.get(&g)?, ReadAnswer::Next(steps)));
+            done.extend(turn.steps.into_iter().filter_map(to));
+            if let Some(holders) = turn.holders {
+                siblings.say(holders);
+            }
+            done.extend(turn.failed.map(|r| (0, ReadAnswer::Failed(r))));
+            if follows && !turn.more {
+                rests = rests.max(now.saturating_sub(QUICK * PACE_NS)) + PACE_NS;
+            }
+            next = if turn.more { now } else { reader.follower.borrow().looks() };
         }
-        done.extend(turn.failed.map(|r| (0, ReadAnswer::Failed(r))));
         for told in reader.tells() {
             for (_, tx, bell) in &queues {
                 if tx.send(ReadAnswer::Lost(told.clone())).is_ok() {
@@ -823,8 +833,8 @@ fn serve(
             }
         }
         let soon = reader.soon.take().then(|| now + crate::journal::IDLE_NS);
-        let looks = follows.then(|| if turn.more { now } else { reader.follower.borrow().looks() });
-        let ends = asks.iter().map(|w| w.until).filter(|u| *u > now).chain(soon).chain(looks).min();
+        let next = follows.then_some(next);
+        let ends = asks.iter().map(|w| w.until).filter(|u| *u > now).chain(soon).chain(next).min();
         wakes.wait(ends.map(|end| Duration::from_nanos(end.saturating_sub(clock::steady_ns()))));
     }
 }
