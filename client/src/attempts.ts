@@ -667,12 +667,12 @@ export class Attempts {
   }
 
   /**
-   * Whether no copy of `a` can be taken yet, however long it waits: a call before it to its
-   * partition is open, whose run may still write (`stream-numbers.16`), or one before it waits so
-   * (2.4, "The wait after not now").
+   * Whether no copy of `a` can be taken yet, however long it waits: it is a write, and a call
+   * before it to its partition is open, whose run may still write (`stream-numbers.16`); or one
+   * before it waits so (2.4, "The wait after not now").
    */
   #waitsCall(a: Attempt): boolean {
-    return this.#open.some((b) => b.state !== 'done' && before(b, a) && ((b.kind === 'call' && b.key[0] === a.key[0]) || b.at === Infinity))
+    return this.#open.some((b) => b.state !== 'done' && before(b, a) && ((a.kind !== 'call' && b.kind === 'call' && b.key[0] === a.key[0]) || b.at === Infinity))
   }
 
   /**

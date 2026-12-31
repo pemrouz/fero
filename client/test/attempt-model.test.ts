@@ -17,8 +17,8 @@ import { SESSIONS } from '../src/opens.ts'
 import { type Opened, open } from '../src/index.ts'
 import { type Any, type Got, type Reply, groupOfSlot, layout, MEMBERS, opened, positionBytes, Script, settle } from './script.ts'
 
-/** What the servers keep of one stream in one slot: its mark, its kept answers, and whether a call of it runs. */
-interface Table { mark: number, kept: Map<number, Reply>, live: boolean }
+/** What the servers keep of one stream in one slot: its mark and its kept answers. */
+interface Table { mark: number, kept: Map<number, Reply> }
 
 /** One thing the app issued, and how it ended; a call made with `retry` names its deadline, and when it ended. */
 interface Issue { id: number, key: string, kind: 'write' | 'call' | 'retry' | 'fn', until: number, at: number, ends: number, ok: boolean, value: unknown }
@@ -65,7 +65,13 @@ const run = async (seed: number, steps: number): Promise<void> => {
   const leads = [0, 1]
   /** The asks on their way to a leader, and the calls that run. */
   const late: Got[] = []
-  const runs: { got: Got, table: Table, id: number }[] = []
+  const runs: { got: Got, table: Table, row: string, id: number }[] = []
+  /** The call at `at` ends, or the one of its row taken first: a row's calls run one after another. */
+  const ends = (at: number): void => {
+    const row = runs[at]?.row
+    const [c] = row === undefined ? [] : runs.splice(runs.findIndex((x) => x.row === row), 1)
+    if (c !== undefined) s.reply(c.got, { code: 0, result: { value: c.id } })
+  }
   let calm = false
 
   /** Whether an ask is to `#sessions`, the lease's own. */
@@ -81,7 +87,7 @@ const run = async (seed: number, steps: number): Promise<void> => {
     const slot = slotOfStep(first)
     const at = `${isLease(g) ? SESSIONS : ''}/${n.stream}/${slot}`
     let t = tables.get(at)
-    if (t === undefined) tables.set(at, t = { mark: 0, kept: new Map(), live: false })
+    if (t === undefined) tables.set(at, t = { mark: 0, kept: new Map() })
     const number = Number(n.number)
     const say = (r: Reply): void => { s.reply(g, r) }
     if (isLease(g)) {
@@ -105,14 +111,14 @@ const run = async (seed: number, steps: number): Promise<void> => {
     if (ended.has(n.stream as bigint)) return say({ code: LAPSED })
     if (Number(n.before) > t.mark) return say({ code: GAP })
     if (item !== null && item.kind === 'write' && item.write.tie === true && !leases.has(n.stream as bigint)) return say({ code: RETRY, retryAfter: 0 })
-    if (t.live) return say({ code: RETRY, retryAfter: 0 })
+    // A write behind a live call of its writer to the row; a call there is taken (`stream-numbers.16`).
+    if (a.kind !== 'call' && runs.some((x) => x.table === t && x.row === first)) return say({ code: RETRY, retryAfter: 0 })
     if (a.kind === 'call') {
       t.mark = number
       t.kept.set(number, { code: 0, skipped: true })
-      t.live = true
       const id = (a.call?.arg as { id: number }).id
       ran.set(id, (ran.get(id) ?? 0) + 1)
-      runs.push({ got: g, table: t, id })
+      runs.push({ got: g, table: t, row: first, id })
       return
     }
     for (const k of t.kept.keys()) if (k < Number(n.floor)) t.kept.delete(k)
@@ -221,11 +227,7 @@ const run = async (seed: number, steps: number): Promise<void> => {
       const got = late.splice(below(late.length + 1), 1)[0]
       if (got !== undefined) judge(got)
     } else if (r === 15) {
-      const c = runs.splice(below(runs.length + 1), 1)[0]
-      if (c !== undefined) {
-        c.table.live = false
-        s.reply(c.got, { code: 0, result: { value: c.id } })
-      }
+      ends(below(runs.length + 1))
     } else {
       s.tick(one([1, 10, 60, 300, LONG]))
       await settle()
@@ -240,11 +242,7 @@ const run = async (seed: number, steps: number): Promise<void> => {
   for (let i = 0; i < 400 && (s.client.waits() || opening || issues.some((x) => x.ends === 0) || late.length > 0 || runs.length > 0); i++) {
     const got = late.shift()
     if (got !== undefined) judge(got)
-    const c = runs.shift()
-    if (c !== undefined) {
-      c.table.live = false
-      s.reply(c.got, { code: 0, result: { value: c.id } })
-    }
+    ends(0)
     s.tick(100)
     await go()
   }

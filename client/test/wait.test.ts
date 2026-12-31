@@ -78,26 +78,34 @@ const refuse = async (s: Script, asks: readonly Got[]): Promise<void> => {
   for (const [i, g] of asks.entries()) await answer(s, g, i === 0 ? { code: 142, retryAfter: 0 } : { code: 144 })
 }
 
-test('calls to one row go one after another, each the moment the one before it ends, and none on a clock', async () => {
+test('calls to one row go at once, and one told not now goes again on the clock while the call before it runs (V5-112)', async () => {
   const { s, row } = await oneRow()
-  const calls = [1, 2, 3, 4].map((n) => row.ping(n) as Handle<unknown>)
+  const calls = [1, 2, 3].map((n) => row.ping(n) as Handle<unknown>)
   await settle()
   const first = s.kind('call')
-  assert.deepEqual(first.map((g) => [g.ask.numbers.number, g.ask.copy]), [[1, 0], [2, 0], [3, 0], [4, 0]], 'each goes once at once')
+  assert.deepEqual(first.map((g) => [g.ask.numbers.number, g.ask.copy]), [[1, 0], [2, 0], [3, 0]], 'each goes once at once')
   const n = s.got.length
   await refuse(s, first.slice(1))
+  s.tick(NOT_NOW_MS)
+  assert.deepEqual(sent(s, n).sort(), [[2, 1, 'a'], [3, 1, 'a']], 'the first call has no answer yet')
+  for (const [i, g] of [first[0]!, ...s.got.slice(n)].entries()) await answer(s, g, { result: { value: i } })
+  assert.deepEqual(await Promise.all(calls), [0, 1, 2])
+})
+
+test('a call behind a write that waits for a call\'s end waits with it, and goes with it', async () => {
+  const { s, f, k, row } = await oneRow()
+  void row.ping(1)
+  f.set([k], 2)
+  void row.ping(3)
+  await settle()
+  const [call, ...rest] = s.got.filter((g) => g.ask.kind !== 'hint') as [Got, ...Got[]]
+  const n = s.got.length
+  await refuse(s, rest)
   s.tick(5 * NOT_NOW_MS)
   assert.deepEqual(sent(s, n), [], 'no time ends the wait')
   assert.equal(s.client.due(), null, 'and none asks for a tick')
-  await answer(s, first[0]!, { result: { value: 'one' } })
-  assert.equal(await calls[0], 'one')
-  assert.deepEqual(sent(s, n), [[2, 1, 'a']], 'the next alone, with no tick')
-  await answer(s, s.last(), { code: 22 })
-  assert.deepEqual(sent(s, n), [[2, 1, 'a'], [3, 1, 'a']], 'one refused ends too')
-  await answer(s, s.last(), { result: { value: 'three' } })
-  await answer(s, s.last(), { result: { value: 'four' } })
-  assert.deepEqual([await calls[2], await calls[3]], ['three', 'four'])
-  assert.equal(s.got.length, n + 3)
+  await answer(s, call, { result: { value: null } })
+  assert.deepEqual(sent(s, n), [[2, 1, 'a'], [3, 1, 'a']])
 })
 
 test('writes behind a call go together at its end, in order, up to the next call to the row; one to another row of the slot does not wait for that call', async () => {
