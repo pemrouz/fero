@@ -75,7 +75,11 @@ Set before the first run. On the cloud box they are provisional (V5-41).
 | B3. A page's first write | an open and its first acknowledged write within 50 ms of a loaded page | 10 runs in headless Chromium |
 | B4. The size | recorded, no bar (SURFACE 7.3 item 7): the page's code minified and gzipped, with `data` and without | esbuild, in scratch |
 
-**Read so far**, on a busy cloud box: B3, 21 to 41 ms over 10 runs, of which the open is 15 to 30. B4, 129 KB gzipped (110 with brotli): fero's own part is 64 KB, and `data` the rest.
+**Read on the cloud box**, quiet for B1 and B2:
+- **B1 met.** 200,000 deliveries a second to 1,000 links: a second of the server's CPU delivers 128,459 and 131,484 to pages against 132,537 and 133,009 over TCP, 0.98 times. The deliveries' ages read alike, 8 ms at the middle.
+- **B2 met.** Over TCP the tip before delivers 132,420 and 128,914. Writes a second over eight runs in turn, before 76,064 to 106,496 and after 82,000 to 132,624: the box drifts more than they differ.
+- **B3 met,** on a busy box: 21 to 41 ms over 10 runs, of which the open is 15 to 30.
+- **B4,** 129 KB gzipped (110 with brotli): fero's own part is 64 KB, and `data` the rest.
 
 ## 6. The tables
 
@@ -110,7 +114,7 @@ Run by hand in headless Chromium: the example, two tabs live, and a closed tab's
 
 `browser.1`, the same client in a page, has no switch: wall 6 holds that a page can load it, and page.test.ts and the example that it works.
 
-**Left:** B1 and B2 on a quiet box.
+**Left:** B1 and B2 on the laptop.
 
 ## 8. The owner's
 
