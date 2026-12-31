@@ -186,7 +186,7 @@ So a caught-up deriver sends at most one done mark a record, and one that is beh
 |---|---|
 | `done`, taken now or kept from before | the handle resolves with the version |
 | `done` that was `skipped`: a repeat whose answer the judge no longer keeps | the handle resolves, skipped |
-| `conflict`, `absent-row`, `bad-shape`, `bad-key`, `sparse-hole`: refused **on the row** | the handle rejects; if nobody ever awaited it, one line is printed (`derive-loop.3`); the loop goes on |
+| `conflict`, `absent-row`, `absent-path`, `bad-shape`, `bad-key`, `sparse-hole`: refused **on the row** | the handle rejects; if nobody ever awaited it, one line is printed (`derive-loop.3`); the loop goes on |
 | `gap`, `unknown`, `moved`, `retry`, `no-leader` | the client sends it again; the deriver sees nothing |
 | anything else, `timeout` and `closed` among them | the life ends (2.1) |
 

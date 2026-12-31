@@ -230,8 +230,8 @@ test('a not-now code on a later copy makes its number a hole: the server never l
   assert.deepEqual([s.last().ask.numbers.number, s.last().ask.numbers.before], [2, 0], 'no later write names it before')
 })
 
-test('bad-key and sparse-hole on copy 0 of a plain write: refused and a hole, as any final refusal (client-sessions.7; V5-59)', async () => {
-  for (const [code, name] of [[3, 'bad-key'], [17, 'sparse-hole']] as const) {
+test('bad-key, absent-path and sparse-hole on copy 0 of a plain write: refused and a hole, as any final refusal (client-sessions.7; V5-59)', async () => {
+  for (const [code, name] of [[3, 'bad-key'], [16, 'absent-path'], [17, 'sparse-hole']] as const) {
     const { s, f } = await manual()
     const k = keyIn(0)
     const h = f.set([k, 'b', 'x'], 1)

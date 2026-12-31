@@ -42,6 +42,7 @@ const HINTS: Readonly<Record<string, string>> = {
   'conflict': 'Read the row, then write again with if: { version } of what you read.',
   'lapsed': 'Write again: its session lapsed before a server took it, so it never landed.',
   'absent-row': 'Write the whole row first.',
+  'absent-path': 'Write the missing parent first, as an object, or with this field in it.',
   'threw': 'The method threw; read its reason. Writes it made before the throw stay.',
   'closed': 'Open the resource again to write: this handle is closed.',
   'config': 'Fix the open\'s options.',
