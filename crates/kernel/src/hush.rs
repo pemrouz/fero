@@ -9,6 +9,7 @@ use core::cmp::Reverse;
 use crate::consensus::Drive;
 use crate::node::{Node, NodeOut, IN};
 use crate::quiet::State;
+use rule::rule;
 
 /// The most a thread parks: the front's lease touch waits for every
 /// thread's tick (`dir-lease.7`; spec/HEAL.md 2.9, "A thread's turns and
@@ -107,6 +108,23 @@ impl Node {
             Some(_) => None,
             None if !d.any() && !d.dials().ping_idle => None,
             None => Some((d.dials().ping_ms, d.dials().ping_most_ms)),
+        }
+    }
+
+    /// The clocks the last frame's `PING`s read, each kept with the steady
+    /// time it came (`writer-time.1`); or, a client's `PING`, this server's
+    /// own in answer, the sign of life it asks for (`link-pings.5`), which
+    /// says nothing of the disk, as no client link's does.
+    pub(crate) fn pings_in(&mut self, out: &mut NodeOut) {
+        for &(n, clock, flags) in self.links.pings() {
+            self.readings.came(n, clock, self.now);
+            self.machines.ping(n, flags, self.now, &mut self.mfx);
+        }
+        // Off, the question goes unanswered, and the client leaves.
+        if let Some(link) = self.links.asked().filter(|_| rule!("link-pings.5", true, off = false)) {
+            let mut msg = Vec::new();
+            wire::link::put_ping(&mut msg, wire::link::Ping::at(self.wall)).expect("kernel: a PING's body is 8 bytes");
+            self.send(link, &msg, out);
         }
     }
 

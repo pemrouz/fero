@@ -887,7 +887,7 @@ impl Node {
         self.heard_on(link);
         self.route(out);
         self.verbs_in();
-        self.clocks_in();
+        self.pings_in(out);
     }
 
     /// Node's code for one input, then the step's end: the seal, the frames
@@ -1417,15 +1417,6 @@ impl Node {
                 self.fact(d, resource, group, &Fact::Read { index: *index, point: *point }, out);
             }
             Said::Changed { .. } | Said::Unchanged | Said::Config => self.grow_said((*resource, group), s),
-        }
-    }
-
-    /// The clocks the last frame's `PING`s read, each kept with the
-    /// steady time it came (`writer-time.1`).
-    fn clocks_in(&mut self) {
-        for &(n, clock, flags) in self.links.pings() {
-            self.readings.came(n, clock, self.now);
-            self.machines.ping(n, flags, self.now, &mut self.mfx);
         }
     }
 

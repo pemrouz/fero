@@ -507,6 +507,9 @@ impl Router {
     /// legal body, as the link thread's parts give them.
     pub fn route(&mut self, link: u32, verb: u8, flags: u8, body: &[u8]) -> Routed {
         match verb {
+            // A member's clock and a directory's sign of life are every
+            // thread's; a client's question is one thread's to answer.
+            PING if link & crate::DIRECTORY == 0 && !self.members.contains(&link) => Routed::To(FRONT),
             PING => Routed::Every,
             ASK => Routed::To(self.ask(flags, body)),
             // A member's answer to a relayed ask, on a member's link, and a

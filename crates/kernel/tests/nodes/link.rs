@@ -113,6 +113,48 @@ fn n_link_a_link_down_takes_no_more_frames() {
     t.done();
 }
 
+/// The `PING`s the last step sent: each its link, its clock and its flags.
+fn pings(t: &T) -> Vec<(u32, u64, u8)> {
+    let mut out = Vec::new();
+    for (link, f) in &t.out.frames {
+        for m in frame::read(f, frame::CAP).unwrap().messages().filter(|m| m.verb == PING) {
+            out.push((*link, wire::link::ping(m.flags, m.body).unwrap().clock, m.flags));
+        }
+    }
+    out
+}
+
+/// `link-pings.5`: a client's `PING` is answered in its own step, with this
+/// server's clock and no word of its disk; a member's, whose clock is news
+/// and no question, is not.
+#[test]
+fn n_link_a_client_s_ping_is_answered_at_once() {
+    let mut t = T::cluster();
+    t.client(1);
+    t.client(2);
+    t.member(3, PEER);
+    t.tick(5);
+    let mut ping = Vec::new();
+    wire::link::put_ping(&mut ping, wire::link::Ping::at(0)).unwrap();
+    t.messages(2, &ping);
+    assert_eq!(pings(&t), [(2, 1_700_000_000_005, 0)]);
+    // Two in one frame are one question.
+    t.messages(1, &[ping.clone(), ping.clone()].concat());
+    assert_eq!(pings(&t), [(1, 1_700_000_000_005, 0)]);
+    // The next step answers none again.
+    t.tick(6);
+    assert!(pings(&t).iter().all(|p| p.0 == 3));
+    t.messages(3, &ping);
+    assert_eq!(pings(&t), []);
+    t.done();
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn n8_link_pings_5_off_bites() {
+    bites("link-pings.5", "nodes::link::n_link_a_client_s_ping_is_answered_at_once");
+}
+
 #[test]
 fn n_link_a_link_up_twice_panics_after_its_record() {
     let mut t = T::new();
