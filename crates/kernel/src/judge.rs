@@ -1365,6 +1365,7 @@ pub(crate) fn key_of<'a>(a: &Ask<'a>) -> Option<&'a [u8]> {
 /// not match the stream's bit 63 is left out, as the whole ask's read
 /// refuses it (`check_mark`): the record writers set bit 6 from the stream
 /// (the deriver's design, 2.9).
+#[inline]
 pub(crate) fn left_out(p: &AskParts<'_>, w: &Write<'_>) -> bool {
     let ch = &w.change;
     if p.count != 1 || check_mark(p.stream, w.marked).is_err() {
