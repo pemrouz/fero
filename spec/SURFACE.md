@@ -35,7 +35,7 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 
 ### 1.1 What slice 4 adds, by mechanism
 
-156 rules of [ledger.json](ledger.json), by the part that holds them. Where each runs follows [README.md](README.md), "Which side runs a rule".
+157 rules of [ledger.json](ledger.json), by the part that holds them. Where each runs follows [README.md](README.md), "Which side runs a rule".
 
 | Part | Rules | Runs in | Section | Built |
 |---|---|---|---|---|
@@ -45,6 +45,7 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 | The log over a link | `log-reader.1` to `.8`, `positions.4` to `.7`, `position-args.2`, `changes.1`, `.2`, `commit-object.3`, `.4` | `flow` and Node; the client | 2.4 | what LOG.md's **Built** names |
 | Reads | `get.3` to `.5`, `raft-readindex.4`, `lens.4` to `.6`, `state-rule.1`, `.2`, `connect.4`, `.6` to `.10`, `link-ends.2`, `.3`, `.5` to `.7`, `share.1` to `.3`, `line.1`, `.2`, `open.3` to `.5`, `selection.6`, `subscribe.35` | the client; the server's TypeScript; Node for `fresh` | 2.5 | what READS.md's **Built** names |
 | Writes at any path | `write-surface.4` to `.9`, `.14`, `.15`, `srchi-marks.15` | the client; the kernel for `.14` and `.15` | 2.6 | yes |
+| A server that says nothing | `link-pings.5` | the client; Node answers | [client DESIGN](../client/DESIGN.md) 2.4 | yes |
 | Methods in full | `methods.3` to `.5`, `.11`, `.13`, `call-path.1`, `error-shape.2`, `data-views.1` | the server's TypeScript; the client | 2.7 | all but the handler's half of `data-views.1` |
 | A method acts alone | `method-steps.1` to `.9` | the kernel for `.2` to `.5` and `.8`; the server's TypeScript for the rest | 2.17 | all but `.8`, the hold |
 | `f.cluster`, the memory guard | `cluster.1` to `.4`, `memory-guard.1` to `.7` | the client and the server's TypeScript; Node's health | 2.8 | no |
@@ -232,7 +233,7 @@ What each part needs of [SHAPES.md](SHAPES.md), where a byte is drawn before any
 
 ## 4. Rules
 
-Slice 4 holds **156 rules, of the 160 its cap allows** ([card 0023](cards/0023-methods-act-alone.md)), and layers L1 and L2 are at their caps (`node tools/grid.mjs`). A rule past a cap is a card (pick 15). No ask of the sketches ([SKETCHES.md](SKETCHES.md)) needs one: each is met by a tool (the debugger), a pick inside a rule that exists, or a test.
+Slice 4 holds **157 rules, of the 160 its cap allows** ([card 0023](cards/0023-methods-act-alone.md)), and layers L1 and L2 are at their caps (`node tools/grid.mjs`). A rule past a cap is a card (pick 15). No ask of the sketches ([SKETCHES.md](SKETCHES.md)) needs one: each is met by a tool (the debugger), a pick inside a rule that exists, or a test.
 
 1.1 has each rule's part and section. The code that holds a rule carries its id. Before the slice closes, each of its rules is switched off in turn, where it can be, and at least 85 % of them must turn a test red.
 ## 5. What is built, and its tests
@@ -916,7 +917,7 @@ A2 and A5 need nothing of each other. A15 can run beside A10 to A14 once A9 is d
 
 1. **Reading the log end costs the hot path.** A plain write reads only what a rule needs there (5.6 pick 1). PERF-09's per-writer rate is read with it in, on the laptop, at the slice's end. A miss is investigated, and no bar is loosened.
 2. **A slow check holds the main thread.** No clock can stop code that never waits, so an app's slow check slows its other checks and methods, and no plain resource ([RULES.md](RULES.md) 3).
-3. **The budget is nearly full**, 156 of 160 (section 4). A rule past it is a card, with its record and what it costs.
+3. **The budget is nearly full**, 157 of 160 (section 4). A rule past it is a card, with its record and what it costs.
 4. **`data` 5's second part is on the critical path.** A7 and A13 wait on it. It needs nothing of fero's, so it can start at any time.
 5. **The browser's link has no TLS.** The listener binds to this machine alone until the door (slice 7). A browser on another machine is refused, and the demo says so.
 
@@ -988,6 +989,7 @@ Each is asked before the step it names, A16 if it names none. Where something is
 - **57. The words of a method that acts alone** ([STEPS.md](STEPS.md)), the builder's (`server/handler/step.ts`): a read or a write outside its row, `cross-partition`; another method called in it, `get({ when })`, and `get({ version: true })` of every row of a partition, each `bad-arg`; a wait for something outside, `rule-timeout`; the reason after eight tries; and a throw's hint, that nothing it wrote was kept. Each hint sends the work to a method called on the root.
 - **59. What `op.push` answers** (5.6 pick 15): the array's new length, as JavaScript's `push` gives. The other ways: no `value`, as a merge, or the whole array, which no ask bounds.
 - **60. `rows`, the name of what a test world begins with** ([WORLD.md](WORLD.md) 4). Built: it takes the rows themselves, and a test imports the file that has them. The other way: a file's path too, from the folder the test runs in.
+- **61. A key for how soon a quiet client finds a frozen server** ([client DESIGN](../client/DESIGN.md) 2.4). Built: 5 s, fixed. An app that shows money wants less, a page with a million readers more: each question is one small frame each way. Its name, its place (the open's options, beside `timeout`) and its range.
 
 Answered, and cited by number: 1, steps beside slice 2 (V5-66); 32, a write's grant in each answer (V5-99); 9, what `equals` may cost (V5-70); 26, `touch()` with no `ttl` (V5-81, [card 0025](cards/0025-touch-length.md); 5.13 picks 4 and 6 to 8); 27, a plain write's speed line (V5-73); 28, one notice a row a take (V5-72); 35 and 38 to 42, the seven choices left in `changes()` (V5-105); 44 to 50, the seven left in a client's reads (V5-108); 54, a whole resource's place (V5-110); 55 and 56, the list of methods and what a handler does not get (V5-109).
 

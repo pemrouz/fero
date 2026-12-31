@@ -16,7 +16,7 @@ fero is shared, live data for apps. An app names a resource, `fero('orders')`, a
 - **L5, libraries.** Locks, queues, sagas, `derive`, the past, gateways, the CLI.
 - **`data` 5, beside them.** The sibling engine, in TypeScript. It runs every view. On a client it holds the rows; on a server it reads them from Rust through one backing. Its rules are the ledger's row D. <sub>V5-14, V5-21, V5-42</sub>
 
-The ledger holds 863 rule records (851 to 1,087 at their low and high counts) *(counted)*.
+The ledger holds 864 rule records (852 to 1,088 at their low and high counts) *(counted)*.
 
 ## Rust and JavaScript
 

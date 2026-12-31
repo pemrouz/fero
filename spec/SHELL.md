@@ -485,7 +485,7 @@ A client link's first `CREDIT` is its window; `flow`'s frames past it wait, form
 
 #### When a link ends
 
-- **Silence.** There is no TCP keepalive. A member link that has read no byte for 10 x `ping_ms` closes, and so does any link whose peer's `HELLO` has not come in that time. Node's pings keep a quiet member link up (`link-pings.1`). A client link is never closed for silence, since a client sends no `PING`.
+- **Silence.** There is no TCP keepalive. A member link that has read no byte for 10 x `ping_ms` closes, and so does any link whose peer's `HELLO` has not come in that time. Node's pings keep a quiet member link up (`link-pings.1`). A client link is never closed for silence here: a client sends a `PING` only while it waits, and ends a silent link itself ([client DESIGN](../client/DESIGN.md) 2.4, "A server that says nothing").
 - **A newer link from the same member wins** (`links.1`). Node closes the older with `ended` (102); the link thread passes both up like any other.
 - **A close from the kernel** writes what is queued first and shuts the write side. It drops what the peer still sends until the peer ends: a socket closed with bytes unread is reset, and the last frame may be lost. What is not out within 10 x `ping_ms` is dropped. With several kernel threads the link's down goes to all of them, since only one asked for the close.
 - **A close by the link thread** sends the link's down after its frames, if its up went.
@@ -828,7 +828,8 @@ Each link thread has its own copy of the routing table (`kernel::hub::Router`), 
 
 | Message | Goes to |
 |---|---|
-| a `PING`, a link's up and its down | every thread |
+| a member's or a directory's `PING`, a link's up and its down | every thread |
+| a client's `PING` | the front, which answers it (`link-pings.5`) |
 | an `ASK` | the thread of its row's slot |
 | a hint, a root call, an ask whose write or mark does not read | the home thread |
 | an `ASK` or a `SUB` of a resource not open here | the front, which answers it (an ask `retry` or `wrong-cluster`, as 2.12 says) |
@@ -1271,7 +1272,7 @@ Two things stand in for a later slice's, by the owner's leave (V5-61):
 
 - **A frame's buffer is made afresh.** Each step Node starts a new buffer for each link's frame, and the kernel thread gives it to the link thread, which never hands it back. In the three-server count that is about 36 heap calls a step that no batch asks for (2.6). Closes with a cut that keeps the buffers, judged by the cut rule in 5.5, or with its reading.
 - **A power cut can taint a copy that lost nothing** (2.5). A hole of zeros in the unflushed tail, with whole rows after it, reads as damage. On a machine that runs all three servers, one cut can do it to more than one copy. Repair does not mend it, since the hole is in rows no flush covered (HEAL 2.12). Closes if the owner lets a tainted copy come back as a new one (HEAL 7.3 item 10).
-- **A half-open client link** stays open until a write to it fails, since a client sends no `PING` (2.7). The silence rules `link-pings.2` and `.3` are for machines. Closes with a client that pings, on the client's page.
+- **A half-open client link** stays open here until a write to it fails, with what `flow` holds for its subscriptions. A client with a subscription sends a `PING` after 5 s of silence (`link-pings.5`), so a link with one that says nothing for much longer has no client; but a page the browser put to sleep says nothing for minutes and comes back. Closes with a time the link threads close such a link after, and a count of what one holds.
 - **A call forwarded through a server that stops ends `unknown`**, though it may have run (`route-forward.3`), and a call is never sent again (`stream-numbers.14`). A write goes again by its number, so it does not meet this. Closes with the drain (HEAL 2.7), whose kernel half Node does not call yet.
 - **A row too large for the take room** (2.8). A notice whose row does not fit in 1 MiB is a kernel fault, and stops every server that listens to the resource. Closes when a take can say its room is too small ([server/DESIGN.md](../server/DESIGN.md) 7.2; [SHAPES](SHAPES.md) question 27).
 - **A lie named late in the world** (5.1). With `writer-judging.10` off, a write told `done` and then lost shows as a client that never settles. A check that a `gap` answer never names a number the client was told `done` would name it where it happens. Closes with that check.
