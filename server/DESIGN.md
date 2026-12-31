@@ -34,7 +34,7 @@ The same server code runs in two places. **In the test world** one Node process 
 | `crates/kernel/src/` | `node.rs`, Node's step; `route.rs`, an ask's way; `relay.rs`, forwards; `link.rs`, links and frames; `line.rs`, the line's calls; `live.rs`, `flow`; `fresh.rs`, fresh points; `sessions.rs`, leases; `handoff.rs` and `hub.rs`, several threads; `consensus/`, Raft |
 | `crates/sim/src/` | `exec.rs`, the executive; `full*.rs`, the world, its disk, threads, stand-in clients and monitors; `replay*.rs`, replays |
 | `crates/wasm/src/` | the world as WASM: `full.rs`, `replay.rs`, `views.rs` |
-| `server/` | `line.ts` and `calls.ts`, the line; `main.ts`, the turn; `items.ts`, a take's reader; `open.ts`, `fero()`; `run.ts` and `hand.ts`, method runs; `backing.ts`, the seam to `data`; `shell.ts`, the live main thread; `shared.ts`, what a process shares among its opens; `folder.ts`, a server's place in its project's folder; `signals.ts`, Ctrl-C; `config.ts`; `index.ts`, the package's entry; `derive/` |
+| `server/` | `line.ts` and `calls.ts`, the line; `main.ts`, the turn; `items.ts`, a take's reader; `open.ts`, `fero()`; `backing.ts`, the seam to `data`; `shell.ts`, the live main thread; `shared.ts`, what a process shares among its opens; `folder.ts`, a server's place in its project's folder; `signals.ts`, Ctrl-C; `config.ts`; `index.ts`, the package's entry; `handler/`, a method's run: its table (`methods.ts`), the run, its reads, what it is given (`given.ts`) and its hand-in's bytes (`hand.ts`); `derive/` |
 | `world/` | test code, never shipped: the runner, the line over WASM, the client endpoints, the apps, the monitors |
 
 #### Walls
@@ -137,7 +137,7 @@ World time is `START_MS` plus 1 ms a tick on the wall clock, and it stands still
 
 `client/src/world.ts` is the one source of time, random bytes and timers for the server and the client. Under a world it gives the running process's clock and seeded bytes (`world.2`), and setting a timer throws: the world ticks each process. A name the world does not bind is refused `unbound` (127) at the open, before any frame leaves (`world.1`).
 
-**Not built yet:** `fero.now()`, `fero.id()`, `ctx.now()` and `ctx.id()`. As drawn, `ctx.now()` is the time of the step it is called in, so it moves across awaits; what it reads on a live server is an owner's point of [SURFACE.md](../spec/SURFACE.md) (7.3 item 8). `ctx.id()` is drawn from a seed made of the life's seed and the call's link and ask number, which no two calls of a life share (`world.5`).
+`fero.now()` gives the time and `fero.id()` a new id, for code outside a handler; `ctx.now()` and `ctx.id()` are a handler's (2.9).
 
 ### 2.3 Below this world
 
@@ -347,6 +347,7 @@ A client's plain write makes no line call. With nothing listening, all it costs 
 
 - **App code inside a turn**, a local reader's callback or a listener on `data`, runs in a fault boundary: one line of the fault printer, and the turn goes on (`fault.1`). The kernel folds the rows and runs no app code, so no throw stops the fold (`fold-all.4`).
 - **A handler's throw** answers its caller (2.9), and prints nothing.
+- **What a handler or a server's own code asked and never read**, a write or a call that failed, is one line a second later, and the run ends with its value (`error-shape.2`; client page 2.1). The main thread keeps them for the whole life, `Main.unread`, and says them at a step's start; `Main.due()` names the time. What still waits at the server's stop is said once the code that stopped it has had its turn.
 - **A throw nothing catches**, in a timer a handler set say, ends the process as Node.js ends any. The shell first stops the server cleanly at the process's `exit`, so the tape keeps that call ([SHELL 2.8](../spec/SHELL.md), "The live main thread").
 - **An item that does not read**, or names something never made, is Node's fault or the line's. It throws out of the turn, and the live process stops.
 
@@ -379,7 +380,7 @@ Any other line call, a close too, may come between turns. It is the next input.
 | `listen(on, fields)` | call 7 | below |
 
 - A read never takes, so it is as of the last take (`row-store.3`), and gives a frozen value made then (`data-backing.6`).
-- The read room starts at 64 KiB (`ROOM`) and doubles when a row does not fit, up to 128 MiB (`ROOM_MAX`; a row may reach 64 MB, `write-surface.4`). Past that it throws.
+- The read room ([rows.ts](rows.ts)) starts at 64 KiB (`ROOM`) and doubles when a row does not fit, up to 128 MiB (`ROOM_MAX`; a row may reach 64 MB, `write-surface.4`). Past that it throws.
 - `data` keys its tables by row number (`data-backing.2`), and no number leaves it: every key, order and tie uses the row's text key (`data-backing.5`). A key that is not exactly one text step breaks the source.
 - A removed row keeps its number, and so its key, and a key removed and added again in one take has the same number.
 - A row's version reaches `data` as one number, epoch x 2^47 + seq. Past epoch 63 that is no longer exact, so it throws an error that names the limit (open, 7.2).
@@ -431,7 +432,7 @@ On other configurations a listened notice or a kind 8 is red, but on `still` wit
 
 ### 2.9 The method, whole
 
-A method is app code that runs on the leader of its path's group. `server/run.ts`'s `Run` is one call's run, and `server/hand.ts` writes what it hands down ([SHAPES 10.2](../spec/SHAPES.md)).
+A method is app code that runs on the leader of its path's group. `server/handler/run.ts`'s `Run` is one call's run, and `server/handler/hand.ts` writes what it hands down ([SHAPES 10.2](../spec/SHAPES.md)).
 
 #### In Node: a call on a path
 
@@ -447,16 +448,31 @@ An end for a root call Node does not hold is the caller's fault on one kernel th
 
 #### The method table
 
-`methods` in the open's options is an object whose own keys are functions, else `config`. It is given once while the resource is open: a second open that names `methods` is `config`, and one without joins. Servers that name different methods (`methods.7`) are slice 4's.
+`methods` in the open's options is an object, each of its own keys a method ([methods.ts](handler/methods.ts)). A method is a function, called on the root, or `{ at, run }`, called where `at` says: `'row'`, `'partition'` (at depth 1, the row) or `'any'`, which takes a field's lens too. Any other form is `config`. A name that is one of fero's own words on the lens it would be called on is `bad-name` (`methods.5`); the words stand in the client's `lens.ts`. The open copies the table, and checks it before it starts anything.
+
+The table is given once while the resource is open: a second open that names `methods` is `config`, and one without joins. Servers that name different methods (`methods.7`) are [METHODS](../spec/METHODS.md) piece A9c's.
 
 #### A run
 
-- A run starts in the turn that took its call, and is bound to its group's term. A method that is not in the table ends the call `no-such-method`, with the method's name. A call for a group this copy does not lead is Node's fault.
-- The handler gets `(arg, ctx)`. `ctx` is frozen: `at`, a lens on the call's path (`methods.2`), `data`, the root lens, and `batch`. In a root call `at` is the root too.
+- A run starts in the turn that took its call, and is bound to its group's term. A method that is not in the table ends the call `no-such-method`, and one called on a path its `at` does not take ends it `bad-path` (`call-path.1`); no code of the app's ran. A call for a group this copy does not lead is Node's fault.
+- The handler gets `(arg, ctx)`. `ctx` is frozen: `at`, a lens on the call's path (`methods.2`), `data`, the root lens, `batch`, `signal`, `now` and `id`. In a root call `at` is the root too.
 - Code cannot see an `await`. So at each `finish()` a run hands down the writes made since the last one, with outcome 0. A write, a batch or an end made after an `await` that left the step asks the live shell for a step ([SHELL 2.8](../spec/SHELL.md), "The live main thread"); one made in a step waits for that step's `finish()`.
-- The end goes down only once every own ask of the run has ended (`writer-judging.10`). Its value is encoded then.
+- The end goes down only once every own ask and every `set(fn)` of the run has ended (`writer-judging.10`). Its value is encoded then.
+- **`ctx.signal`** (`methods.3`) is an `AbortSignal`, made at its first read. It aborts once: when the handler has settled, or when the run's group or resource goes first. Its reason is a `FeroError` `aborted`.
+- **`ctx.now()` and `ctx.id()`** (`world.5`; METHODS pick 12). The time is read at the first ask and is the same until the handler next waits. An id is new at each call. Each is written down as a note of the run (SHAPES 10.2), with the id of its stream and how its reads that waited went ([given.ts](handler/given.ts)): the notes ride the step's hand-in, so the tape holds them, and the replay of a call gives them back ([RECORDER](../spec/RECORDER.md) 2.8).
 
-**Not built yet**, and refused `bad-arg` in a handler: `get`, `connect`, `touch` and `set(fn)`. `ctx.now()` and `ctx.id()` (`world.5`) come with [SURFACE](../spec/SURFACE.md) step A9. A method that acts as one step on its row (`method-steps.*`, V5-69) is slice 4's.
+**Not built yet**, and refused `bad-arg` in a handler: `connect`, `changes` and `touch`. A method that acts as one step on its row (`method-steps.*`, V5-69) is slice 4's.
+
+#### A handler's reads
+
+`ctx.at.get()` and `ctx.data...get()` read this server's own copy, as of the last take ([METHODS](../spec/METHODS.md) pick 6). Each is one call 6 by key, in the turn it is made; on the root it is a pass. There is no trip to another server and no subscription, and nothing is kept but the read room, one a resource ([rows.ts](rows.ts), which `data`'s backing reads through too).
+
+- The value is made for that read and frozen. `{ version: true }` gives the row's version beside it. The options, the key and the refusals are a client's, by the same code (`getArgs`, `keyToRead`, `leafAt`).
+- **Never behind what the handler was told** (`positions.2`; METHODS pick 7; [reads.ts](handler/reads.ts)). This copy may lag an answer the run already has: one that leads too, which answers a write once two others hold its record and applies it once its own disk does. A read holds the row's version against the highest place this server was told in its slot, by a run's hand-in or by the life's client. At or past it, the read is answered at once. Else it waits for the row to come, looked at after each take that told of its group, or for a fresh point (2.13) asked as the wait began, whichever is first. Another row of a slot a run wrote is answered at once when the written row is here. After a nested call, whose answer says no version, the next read waits for a point. What a point or a row proved is kept for its slot.
+- `{ fresh: true }` waits for a point always. `{ when }` calls its test on each new version of the row.
+- A wait ends `aborted` at its signal, its timeout or the run's end, and `closed` with the resource.
+- A read made after the run ended is answered while the resource is open, since it changes nothing. After a close it rejects `closed`, and the line is not asked.
+- **Cost.** Call 6's trip to the kernel's thread and back, 3.5 µs on the owner's laptop (2.8), and 1 µs of JavaScript for a row of three fields. Every row is 0.8 µs of JavaScript a row (cloud box, busy).
 
 #### A handler's writes
 
@@ -469,7 +485,7 @@ Each write is checked and encoded where it is issued, as a client's is, with the
 
 The run has its own stream so that its asks never wait behind its caller's calls.
 
-An op or a merge is split the same way. A write's handle ends at its kind 9, which carries the link, the ask number, the write's number in its run (0 for an own ask) and the whole `ANSWER`.
+An op or a merge is split the same way. So is each write of a `set(fn)`, which is the client's own code ([client 2.27](../client/DESIGN.md)) over this server's copy and these writes ([METHODS](../spec/METHODS.md) pick 10): its reads wait as any read of the handler's does, but until the run's end and not the handler's. A write's handle ends at its kind 9, which carries the link, the ask number, the write's number in its run (0 for an own ask) and the whole `ANSWER`.
 
 A hand-in that does not fit the open batch stops before a write. The group seals, and the rest goes in the next batch (`links.4`).
 
@@ -489,8 +505,8 @@ A hand-in that does not fit the open batch stops before a write. The group seals
 
 | The handler | The call's answer | Writes still waiting |
 |---|---|---|
-| returns a value, or nothing | that value, or `undefined` | go with it |
-| returns what cannot be encoded | `unencodable` | go first, in a hand-in of their own |
+| returns a value, or nothing | that value, or `undefined`; a write's answer in it goes as a plain object of its fields | go with it |
+| returns what cannot be encoded | `threw`: `unencodable` says that nothing went | go with it, and stay |
 | throws a `FeroError` whose code has a number in SHAPES 11.7, but `threw` or `unknown` | that code | go first, in a hand-in of their own |
 | throws anything else, or lets an `unknown` through (V5-55) | `threw` | go with it, and stay (`methods.10`) |
 
@@ -510,10 +526,11 @@ A `threw` carries a reason: the thrown `FeroError`'s own reason if it has one, e
 
 #### The world's `methods`
 
-`totals` has these methods: `stamp` sets its row and gives its path; `twice` awaits a set, then sets again; `boom` sets, then throws; `spread` writes a row of the other group; `chain` calls `relay`, which calls `stamp`; and `fan`, a root call, writes, then calls `stamp` on another partition. Each tick a client makes a call with chance 100 in 1,000.
+`totals` has these methods: `stamp` sets its row and gives its path; `twice` awaits a set, then sets again; `boom` sets, then throws; `spread` writes a row of the other group; `chain` calls `relay`, which calls `stamp`; and `fan`, a root call, writes, then calls `stamp` on another partition. Two read: `look` sets its row and one of the other group and reads each back, waits up to 100 ms for its row to change, and gives the time and a new id; `bump` adds to the same two by `set(fn)`, and reads each back. Each tick a client makes a call with chance 100 in 1,000.
 
 - `call-ends`: each call ends. A `done` gives the right value, `boom` ends only `threw` with its reason, any other `threw` carries an `unknown`'s message, and none ends `no-such-method` or `bad-arg`.
 - `run-writes`: each write of a handler ends `done` and is in the log, or ends `unknown`, by the time the world has settled.
+- `run-reads`: a handler's read of a row its own write was told done for is at that version or past it (`positions.2`).
 - `turn`: a kind 2 comes only for a resource with methods, each kind 9 matches a write handed in, and no own ask is answered `retry` but with the early open's retry-after of 100 ms (`stream-numbers.15`, `.16`). Every `retry` carries a retry-after (SHAPES 7.5 field 6), 0 when the judge gives none. The 100 ms one answers an ask whose resource check names a resource whose open still waits for its id ([HEAL 2.13](../spec/HEAL.md), "An open that comes too early"): that partition is not open yet, and the ask waited behind no call.
 - `call-replay` (`world/calls.ts`): each call, run again alone, hands down the same bytes ([RECORDER 2.8](../spec/RECORDER.md)).
 
@@ -577,7 +594,7 @@ Until a leader of the table's home group is known, `health()` lists it under `wa
 
 #### `fero.spawn`, clocks and ids
 
-`fero.spawn` starts a child process, for scripts and checks (`spawn.1`; [SHELL 2.12](../spec/SHELL.md)). A world refuses it. There, every clock and random byte of the client and the server is the world's, seeded (`world.2`). **Not built yet:** `fero.now()` and `fero.id()`.
+`fero.spawn` starts a child process, for scripts and checks (`spawn.1`; [SHELL 2.12](../spec/SHELL.md)). A world refuses it. There, every clock and random byte of the client and the server is the world's, seeded (`world.2`). `fero.now()` and `fero.id()` read them, and a handler's `ctx.now()` and `ctx.id()` (`world.5`).
 
 #### What the world opens
 
@@ -747,7 +764,7 @@ Each table (5.3) runs again with the id off and must go red. `world/sweep/tally.
 | J9 | `fault.1` | `main.ts`: no fault boundary | J-turn |
 | J10 | `world.1` | `open.ts`: an unbound name opens | J-open |
 | J11 | `world.2` | `client/src/world.ts`: the machine's clock and `Math.random` | `sources.test.ts` |
-| J12 | `world.5` | not built yet: `ctx.now()` and `ctx.id()` (2.2) | none |
+| J12 | `world.5` | `client/src/world.ts`: the machine's clock in a handler | same-bytes, on `methods` |
 | J14 | `data-backing.5` | `backing.ts`: a key is its row number's text | J-backing |
 | J15 | `data-backing.3` | `backing.ts`: call 7 is never made | J-backing |
 
@@ -772,7 +789,7 @@ N17's and N18's ids have sites in `flow` too, and a switch turns off both, so ea
 | [the deriver's](derive/DESIGN.md) | 14 | 14 | 14 |
 | [the recorder's](../spec/RECORDER.md) | 5 | 5 | 5 |
 
-The bar is 85 % of all 135 (115) and of each page's own. 134 are caught, 98 by seeds alone; `world.5` is not. The slice's other ids are held elsewhere: `data`'s 11 by its suite, the shell's 36 by SHELL 4, the Raft port's 70 by etcd's tests.
+The bar is 85 % of all 135 (115) and of each page's own. 134 were caught in the last whole run, 98 by seeds alone. The one missed was `world.5`, which had no site then; on `methods` its first seed turns red now. The slice's other ids are held elsewhere: `data`'s 11 by its suite, the shell's 36 by SHELL 4, the Raft port's 70 by etcd's tests.
 
 ## 5. Tests
 
@@ -815,7 +832,7 @@ Every seed runs all that apply, and a red line names its monitor. The client's, 
 | `flow` | `Node::faults()` is empty; a local reader gets each batch once, in order |
 | `fresh` | at a reached point each group has applied, and the main thread can read, at least the highest commit any copy held at the call; every point ends |
 | `outputs` | a server's kept views equal fresh ones, any server's on the same rows, and the log's fold |
-| `run-writes`, `call-ends` | each write a run hands in is followed to its end; each call ends once, a path method on its own path |
+| `run-writes`, `run-reads`, `call-ends` | each write a run hands in is followed to its end; a run's read is not behind its own write; each call ends once, a path method on its own path |
 | `after-lapse` | in the committed logs, a group holds nothing of a session after its end there, each end comes after the lease's remove, and no write told `lapsed` is in the log. At Node (SHELL 5.1): once a life has applied a lapse, it judges nothing of that session but its end |
 | `lapse-writer` | each lease is removed at most once and never written after; client 0's stopped lease is removed |
 | `finish` | the heal settled (2.1), every copy holds the same rows, and each acked write reads at its version or later |
@@ -849,8 +866,8 @@ The sweep, by hand, is `node world/sweep.ts`: every configuration but `still`, s
 
 What this page designs is built, but for:
 
-- `fero.now()`, `fero.id()`, `ctx.now()` and `ctx.id()` (7.2), with methods in full (SURFACE 2.7) and a method that acts alone (V5-69; SURFACE 2.17);
-- in a handler, reads, `touch`, `set(fn)` and a write to a room of the handler's own group, each refused `bad-arg` until then (SURFACE 2.7);
+- methods in full ([METHODS](../spec/METHODS.md)) and a method that acts alone (V5-69; SURFACE 2.17);
+- in a handler, `connect`, `changes`, `touch` and a write to a room of the handler's own group, each refused `bad-arg` until then (METHODS);
 - the scripted configurations, and the model bound that 2.5 owes (7.2);
 - founding through the store, in place of the fixed layout (HEAL 2.1, 2.3), and a clean stop that hands its groups' lead away (HEAL 2.7);
 - a server with no socket under `listen: false`, and `methods-only` where a server takes a client's write (2.9, 2.10; SURFACE 5.10);
@@ -870,11 +887,10 @@ What this page designs is built, but for:
 
 #### The product
 
-- **Time and ids.** `fero.now()`, `fero.id()`, `ctx.now()` and `ctx.id()` are not built, so `world.5` has no site and J12 is not run. `world.2`'s one file (`client/src/world.ts`) is where they go. An id's text form is not picked. Closed by SURFACE's step A9; what a live `ctx.now()` means is an owner's point there (SURFACE 7.3 item 8).
 - **A client-role open in a server's process.** It runs on the process's client, over sockets (`links.1`). Should it use the line instead when the process is itself a server of that cluster? Closed when one of the two is picked and tested.
 - **An item larger than the take's room.** A take cuts only kinds 7 and 8 into parts. Any other item that does not fit `TAKE_ROOM` (1 MiB) stops the server: a batch near its own 1 MiB cap makes such a kind 1 item, and one listened row past it such an entry. Closed when a take can say that its room is too small, or can cut the item (SHAPES question 27).
 - **Streams with no lease.** A run's stream and a slot leader's own stream 0 belong to no session, so no lapse ends them (2.12). Which lease binds them, if any? The draft is the lease of the server life that runs them.
-- **A run stream's id is never let go.** The life's client keeps each run's stream id (`#ids`), so a server that runs many calls grows. Closed by a call that ends a stream, with SURFACE's step A9.
+- **A run stream's id is never let go.** The life's client keeps each run's stream id (`#ids`), so a server that runs many calls grows. Closed by [METHODS](../spec/METHODS.md) pick 13.
 - **A resend that comes late.** `Client.due()` does not count the resend span. So a server's own ask that Node never answers (`LEFT_OUT`, 2.5) may go again only at the main thread's next step, which on a quiet server can be long after. Closed when `due()` names the next resend.
 - **A run's end held by an own ask its step's tick ended.** A run's end waits for its own asks (`writer-judging.10`), and `finish()` reads the runs before it ticks the life's client. So an own ask that the tick ends, at its deadline, lets the end go only at the next step, which on a quiet server can be long after. Closed when that end asks for a step too.
 - **Two opens with different methods.** `methods` given twice in one life is refused `config`. Two servers of one cluster with different tables, as in a deploy, are not told apart (`methods.7`, slice 4).

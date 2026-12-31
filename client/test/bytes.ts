@@ -51,3 +51,10 @@ export const putRefuses = <T>(put: (w: Writer, v: T) => void, v: T, why: Why, wh
   refuses(() => put(w, v), why, what)
   assert.equal(hex(w.bytes()), 'aabb', `${what}: a refused write left bytes`)
 }
+
+/** The slot of a payload's bytes by the page (SHAPES 2): FNV-1a in 64 bits, its low 12. The twin of codec/slot.ts, which keeps 32. */
+export const slotOfBytes = (b: Uint8Array): number => {
+  let h = 0xcbf29ce484222325n
+  for (const x of b) h = ((h ^ BigInt(x)) * 0x100000001b3n) & 0xffffffffffffffffn
+  return Number(h & 0xfffn)
+}

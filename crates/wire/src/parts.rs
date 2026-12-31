@@ -217,7 +217,7 @@ fn messages(
                 }
             }
             SUB => {
-                crate::flow::sub(m.body)?;
+                crate::flow::sub(m.body)?.fresh(m.flags)?;
             }
             END => {
                 crate::flow::end(m.body)?;

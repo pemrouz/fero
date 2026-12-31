@@ -41,7 +41,7 @@ fn parts0() -> (String, String) {
 
 /// A `SUB` message: `sub`, of `resource`, the selector, the mode, group
 /// `g`, a cursor of `(slot, sequence)`, and a partition's key.
-fn sub_msg(
+pub(super) fn sub_msg(
     sub: u64,
     resource: [u8; 16],
     selector: u8,

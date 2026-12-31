@@ -11,7 +11,7 @@
 //   the row, or the one before on one in ten of those.
 // - A row read, with a chance of 50 in 1,000, one at a time, each with the highest version of its
 //   row the client had seen.
-// - On `methods` (server/DESIGN.md 2.9), a call, with a chance of 100 in 1,000: one of `totals`' six
+// - On `methods` (server/DESIGN.md 2.9), a call, with a chance of 100 in 1,000: one of `totals`' eight
 //   methods with a value below 1,000, on `totals.<p>`, `p` one of the six partitions, but `fan` on
 //   the root, with the partition its value names, v mod 6. The heal waits for every call to end.
 // - On `churn` (client DESIGN 5.1), at each write drawn: with a chance of 150 in 1,000 a remove of
@@ -31,7 +31,7 @@
 // each call with its attempt's stream, slot and number, read from the client's open attempts as its
 // handle is made, and its answer; client 0's callbacks, each with its rows, diff, time and place;
 // and each row read. M-inside and M-ryw run here, at each reaction.
-import { type Opened, open } from '../client/src/index.ts'
+import { type OpenOptions, type Opened, open } from '../client/src/index.ts'
 import { type Client } from '../client/src/client.ts'
 import { FeroError } from '../client/src/error.ts'
 import { type Ack } from '../client/src/handle.ts'
@@ -44,6 +44,7 @@ import { seeded } from '../client/src/world.ts'
 import { type History, type ReadOp, type WriteOp, placeOfCursor } from './history.ts'
 import { past } from './log.ts'
 import { type Final, insideFault, rywFault } from './monitor.ts'
+import { type Reads } from './reads.ts'
 import { PARTS } from './wasm.ts'
 
 /** A seeded draw of whole numbers. */
@@ -152,7 +153,7 @@ interface Commit {
 }
 
 /** The methods a client calls on `methods`, and the resource. */
-const METHODS = ['stamp', 'twice', 'boom', 'spread', 'chain', 'fan'] as const
+const METHODS = ['stamp', 'twice', 'boom', 'spread', 'chain', 'fan', 'look', 'bump'] as const
 const CALLED = 'totals'
 
 /** One call the app made, and whether its handle has ended and its answer been read. */
@@ -226,6 +227,9 @@ export class App {
   /** On `churn`, row `p3` taken away (`TakeAway`), set by the endpoint; null elsewhere. */
   takeAway: TakeAway | null = null
 
+  /** On `reads`, its fresh reads, waits and pairs of links (reads.ts), set by the endpoint; null elsewhere. */
+  reads: Reads | null = null
+
   /** On `dirhost`, client 1's: its opens wait until this says the host's machine is killed (spec/HEAL.md 5.1). */
   opensWhen: (() => boolean) | null = null
 
@@ -249,6 +253,9 @@ export class App {
   /** Whether `churn`'s link games run: not on `log`, whose writes alone are `churn`'s. */
   games = true
 
+  /** Its opens' reading keys: on `churn`, the `linger.ms` its endpoint drew; none elsewhere. */
+  keys: OpenOptions = {}
+
   /** A resource as its open gave it, once it has. */
   handleOf(name: string): Opened | undefined { return this.#opened.get(name) }
 
@@ -267,6 +274,7 @@ export class App {
     if (this.#churn !== null && this.games && this.#index === 0) this.#hold(this.#churn)
     if (this.#churn !== null && this.games && this.#index === 1 && !healing) this.#cycle(this.#churn)
     if (this.takeAway !== null && !healing) this.#take(this.takeAway)
+    if (!healing) this.reads?.tick()
     if (this.#still !== null) {
       if (!healing) this.#write()
       return
@@ -319,6 +327,11 @@ export class App {
         if (typeof o !== 'object' || o === null || o.at !== path || o.ended !== true || Object.keys(o).length !== 2) {
           this.fault ??= `${where} gave ${JSON.stringify(value)}, not { at: its own path, ended: true }`
         }
+      } else if (method === 'look') {
+        const o = value as { at?: unknown, moved?: unknown, now?: unknown, id?: unknown } | null
+        if (typeof o !== 'object' || o === null || o.at !== path || typeof o.moved !== 'boolean' || typeof o.now !== 'number' || typeof o.id !== 'string' || o.id.length !== 26) {
+          this.fault ??= `${where} gave ${JSON.stringify(value)}, not { at: its own path, moved, now, id }`
+        }
       } else if (value !== path) this.fault ??= `${where} gave ${JSON.stringify(value)}, not ${root ? `${path}, its value's partition` : 'its own path'}`
     }, (e: unknown) => {
       c.read = true
@@ -331,11 +344,11 @@ export class App {
       if (fe.code !== 'threw') return
       // A handler that awaits a nested call or a write and lets its `unknown` through ends its
       // call `threw`, that error's message the reason (V5-55): `fan` awaits a nested `stamp`,
-      // `twice` its first write, and `chain` a nested `relay`, which awaits a nested `stamp`, so
+      // `twice` its first write, `look` and `bump` each of theirs, and `chain` a nested `relay`, which awaits a nested `stamp`, so
       // `chain` may also let through the `threw` its `relay` ended with, which keeps `relay`'s
       // reason (2.9, "A nested call's reason, kept one level up"). `stamp` and `spread` await nothing.
       const why = typeof fe.reason === 'string' ? fe.reason : ''
-      const passed = (method === 'fan' || method === 'twice' || method === 'chain') && why.startsWith('fero: unknown (unknown)')
+      const passed = (method === 'fan' || method === 'twice' || method === 'chain' || method === 'look' || method === 'bump') && why.startsWith('fero: unknown (unknown)')
       if (method === 'boom') {
         if (fe.reason !== 'boom') this.fault ??= `${where} told threw with the reason ${JSON.stringify(fe.reason)}, not boom`
       } else if (!passed) this.fault ??= `${where} told threw: ${fe.reason ?? ''}`
@@ -435,7 +448,7 @@ export class App {
       w.answer = { done: true, version: text }
       this.#history.answerWrite(op, { done: true, version: v, text })
       this.#see(row, text)
-      this.#saw(name, key, text)
+      this.saw(name, key, text)
       this.#history.timed(() => this.#ryw(name, key, v, text))
     }, (e: unknown) => {
       this.#waiting.delete(part)
@@ -445,7 +458,7 @@ export class App {
       this.#history.answerWrite(op, { done: false, code: fe.code, outcome: fe.outcome })
       if (fe.code === 'conflict' && fe.current !== undefined) {
         this.#see(row, fe.current)
-        this.#saw(name, key, fe.current)
+        this.saw(name, key, fe.current)
       }
     })
   }
@@ -477,8 +490,7 @@ export class App {
     const key = PARTS[this.#reads.below(PARTS.length)] as string
     const f = this.#opened.get(name)
     if (f === undefined) return
-    const seen = this.#seen.get(`${name}/${key}`)
-    const op = this.#history.invokeRead({ process: this.#process, resource: name, row: key, slot: slotOfText(key), floor: seen === undefined ? null : { ...seen } })
+    const op = this.#history.invokeRead({ process: this.#process, resource: name, row: key, slot: slotOfText(key), floor: this.seen(name, key) })
     this.#reading = op
     const lens = f.data as Record<string, { get(): Promise<unknown> }>
     ;(lens[key] as { get(): Promise<unknown> }).get().then((value) => {
@@ -535,7 +547,7 @@ export class App {
   #callback(name: string, part: string | null, value: unknown, c: Commit): void {
     const diff = c.diff.map((e) => ({ type: e.type, key: e.key, row: e.row, prev: e.prev, version: e.version }))
     this.#history.callback({ process: this.#process, resource: name, part, first: c.first, time: c.time, place: placeOfCursor(c.cursor), rows: rowsOf(part, value), diff })
-    for (const e of c.diff) if (e.version !== undefined) this.#saw(name, e.key, e.version)
+    for (const e of c.diff) if (e.version !== undefined) this.saw(name, e.key, e.version)
   }
 
   /** Each link's last state, after the heal, for M-rows (2.16). */
@@ -616,7 +628,7 @@ export class App {
   #open(name: string): void {
     this.#opening++
     // With no servers given, it finds them through the world's directory (spec/HEAL.md 5.1).
-    open(name, this.#hosts.length === 0 ? {} : { hosts: this.#hosts }).then((f) => {
+    open(name, this.#hosts.length === 0 ? this.keys : { ...this.keys, hosts: this.#hosts }).then((f) => {
       this.#opening--
       this.#opened.set(name, f)
       if (this.#still === null && this.#index === 0 && name === 'orders') {
@@ -641,8 +653,11 @@ export class App {
     this.#known.set(row, { last: version, before: k?.last ?? null })
   }
 
+  /** The highest version of a row the client was handed, or null. */
+  seen(name: string, key: string): Parts | null { return this.#seen.get(`${name}/${key}`) ?? null }
+
   /** A version of a row the client was handed, for M-mono's floor: the highest kept. */
-  #saw(name: string, key: string, version: string): void {
+  saw(name: string, key: string, version: string): void {
     const id = `${name}/${key}`
     const v = readVersionText(version)
     const seen = this.#seen.get(id)
@@ -655,7 +670,7 @@ export class App {
    */
   started(): boolean {
     return this.#opening > 0 || this.#connect === 'made' || this.#partConnect === 'made' || this.#reading !== null || this.#writes.some((w) => w.answer === null && w.handle.settled) ||
-      this.#calls.some((c) => !c.read && c.handle.settled)
+      this.#calls.some((c) => !c.read && c.handle.settled) || this.reads?.started() === true
   }
 
   /**
@@ -664,7 +679,7 @@ export class App {
    * lost late in a seed sends its SUB again, and its picture may still be on its way.
    */
   settled(): boolean {
-    return this.#opening === 0 && this.#asked && this.#reading === null && this.#writes.every((w) => w.handle.settled) && this.#calls.every((c) => c.read) && this.notReady() === null
+    return this.#opening === 0 && this.#asked && this.#reading === null && this.#writes.every((w) => w.handle.settled) && this.#calls.every((c) => c.read) && (this.reads?.unsettled() ?? this.notReady()) === null
   }
 
   /** What is still open, for a seed that does not settle. */
@@ -677,7 +692,7 @@ export class App {
     if (w !== undefined) return `a write to ${w.resource} row ${this.#key(w.part)} not answered`
     const c = this.#calls.find((x) => !x.read)
     if (c !== undefined) return `a call of ${c.method} on ${CALLED}.${PARTS[c.part]} not ended (call-ends)`
-    return this.notReady()
+    return this.reads?.unsettled() ?? this.notReady()
   }
 
   /**

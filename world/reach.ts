@@ -130,7 +130,7 @@ const drain = (x: Ran, { counts: c }: Counted): string => {
     `kind 9 items ${kind(ANSWERS)}, own writes done ${per(c.ownDone)}, fault lines ${per(c.faults)}, ` +
     (x.config === 'methods'
       ? `kind 2 items ${kind(CALL)}, run entries ${per(c.runEntries)}, run kind 9 items ${per(c.runAnswers)}, ` +
-        `calls ended ${per(c.calls)}, run writes done ${per(c.runDone)}, ` +
+        `calls ended ${per(c.calls)}, run writes done ${per(c.runDone)}, read back ${per(c.runReads)}, ` +
         `CL7: calls on the frames ${per(c.trips)}, still ${per(c.still)}, their copies ${per(c.stillCopies)}, `
       : '') +
     `the client's monitors ${per(c.monitors)} ms, porcupine ${per(c.porcupine)} ms\n`
@@ -173,4 +173,6 @@ const ROWS: readonly Row[] = [
   { when: (x) => CONFIG[x.config].points === true && x.client !== null,
     line: (x, { counts: { fresh } }) => `fresh ${x.config}: asked ${fresh[0] ?? 0}, reached ${fresh[1] ?? 0}, not ${fresh[2] ?? 0}, another life's ${fresh[3] ?? 0}\n`,
     reach: (x, { counts: { fresh } }) => never(x, 'fresh', fresh[1] ?? 0, 'no point reached') },
+  { when: (x) => x.config === 'reads' && x.client !== null, line: (x, { counts: { reads } }) => letters('got', x, reads),
+    reach: (x, { counts: { reads } }) => zero('got', x, reads, Object.keys(reads) as (keyof typeof reads)[]) },
 ]

@@ -8,13 +8,15 @@
 // `version` its guard's; `f` is `remove` for a remove (`churn`, value null), `cas` with a guard,
 // else `write`. Then `ok` with its version, or
 // `fail` (outcome `refused`) or `info` (outcome `unknown`) with the code, when the app's
-// reaction reads it. A read is `f: 'read'`, its `ok` with the value. A callback is `{ process,
+// reaction reads it. A read is `f: 'read'`, its `ok` with the value; a fresh one is `f: 'fresh'`
+// (`reads`), its `ok` with its version too. A callback is `{ process,
 // type: 'commit', positions, at }`, `positions` the slots its run moved, each with its epoch and
 // sequence. The records below keep more than the lines: a callback's rows, diff, time and place.
 import { type Parts, readPosition } from '../client/src/codec/version.ts'
 import { SLOTS } from '../client/src/codec/slot.ts'
 import { Reader, SAFE_END } from '../client/src/codec/num.ts'
 import { FORMAT } from '../client/src/codec/cursor.ts'
+import { past } from './log.ts'
 
 /** What a place gives: a slot's position, or undefined where it names none. */
 export interface PlaceLike { get(slot: number): Parts | undefined }
@@ -122,9 +124,11 @@ export interface ReadOp {
   readonly row: string
   readonly slot: number
   readonly invoked: number
-  /** The highest version of the row the process had seen when it made the read, or null. */
+  /** The highest version of the row the process had seen when it made the read, or null; for a fresh one, the highest any client had been told `done` at. */
   readonly floor: Parts | null
-  answer: { ok: true, value: unknown } | { ok: false, code: string } | null
+  /** Whether it is a `get({ fresh: true })` (`reads`). */
+  readonly fresh?: boolean
+  answer: { ok: true, value: unknown, version?: string } | { ok: false, code: string } | null
   answered: number | null
   reactions: number
 }
@@ -176,6 +180,8 @@ export class History {
   readonly reads: ReadOp[] = []
   readonly calls: CallOp[] = []
   readonly callbacks: CallbackOp[] = []
+  /** The highest version of each row a write was told `done` at. */
+  readonly #told = new Map<string, Parts>()
   readonly #lines: Line[] = []
   /**
    * The milliseconds the monitors' reads took inside the seed's loop: each callback's record and
@@ -209,9 +215,16 @@ export class History {
     op.answer = answer
     op.answered = this.at
     const base = { process: op.process, f: fOf(op), key: `${op.resource}/${op.row}`, stream: op.stream === null ? null : hex(op.stream), slot: op.slot, number: op.number === null ? null : op.number.toString(), at: this.at }
-    if (answer.done) this.#lines.push({ ...base, type: 'ok', value: valueOf(op.value), ...pathOf(op), version: answer.text })
+    if (answer.done) {
+      this.#lines.push({ ...base, type: 'ok', value: valueOf(op.value), ...pathOf(op), version: answer.text })
+      const was = this.#told.get(base.key)
+      if (was === undefined || past(answer.version, was)) this.#told.set(base.key, answer.version)
+    }
     else this.#lines.push({ ...base, type: answer.outcome === 'unknown' ? 'info' : 'fail', value: answer.code, version: null })
   }
+
+  /** The highest version of a row that a write of any client had been told `done` at by now, or null. */
+  told(resource: string, row: string): Parts | null { return this.#told.get(`${resource}/${row}`) ?? null }
 
   invokeCall(c: Omit<CallOp, 'answer' | 'answered' | 'reactions' | 'invoked'>): CallOp {
     const op: CallOp = { ...c, invoked: this.at, answer: null, answered: null, reactions: 0 }
@@ -232,7 +245,7 @@ export class History {
   invokeRead(r: Omit<ReadOp, 'answer' | 'answered' | 'reactions' | 'invoked'>): ReadOp {
     const op: ReadOp = { ...r, invoked: this.at, answer: null, answered: null, reactions: 0 }
     this.reads.push(op)
-    this.#lines.push({ process: op.process, type: 'invoke', f: 'read', key: `${op.resource}/${op.row}`, value: null, version: null, stream: null, slot: op.slot, number: null, at: op.invoked })
+    this.#lines.push({ process: op.process, type: 'invoke', f: op.fresh === true ? 'fresh' : 'read', key: `${op.resource}/${op.row}`, value: null, version: null, stream: null, slot: op.slot, number: null, at: op.invoked })
     return op
   }
 
@@ -241,7 +254,7 @@ export class History {
     if (op.answer !== null) return
     op.answer = answer
     op.answered = this.at
-    const base = { process: op.process, f: 'read', key: `${op.resource}/${op.row}`, version: null, stream: null, slot: op.slot, number: null, at: this.at }
+    const base = { process: op.process, f: op.fresh === true ? 'fresh' : 'read', key: `${op.resource}/${op.row}`, version: answer.ok ? answer.version ?? null : null, stream: null, slot: op.slot, number: null, at: this.at }
     if (answer.ok) this.#lines.push({ ...base, type: 'ok', value: valueOf(answer.value) })
     else this.#lines.push({ ...base, type: 'fail', value: answer.code })
   }

@@ -4,11 +4,12 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Reader, Writer, type Why } from '../src/codec/num.ts'
 import { endMessage, readMessage } from '../src/codec/frame.ts'
-import { type Hello, type Ping, putHello, putPing, readHello, readPing } from '../src/codec/link.ts'
+import { type Hello, type Ping, putHello, readHello, readPing } from '../src/codec/link.ts'
 import { type Ask, type AskBody, type AskHead, type AskNumbers, beginAsk, encodeAskCall, encodeAskItem, putAsk, putAskBody, readAsk } from '../src/codec/ask.ts'
 import { isNamed } from '../src/codec/code.ts'
 import { type Answer, type CheckAnswer, type Group, hasCurrent, hasHome, hasReason, hasRetry, hasWhere, putAnswer, readAnswer } from '../src/codec/answer.ts'
 import { again, hex, bytes, putRefuses, refuses, write } from './bytes.ts'
+import { putPing } from './server-half.ts'
 
 /** A message's body, read by `read` after its head: for bytes made by hand. */
 const body = (h: string): Uint8Array => bytes(h)

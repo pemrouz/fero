@@ -6,9 +6,10 @@ import assert from 'node:assert/strict'
 import { fero, type ServerOpened } from '../open.ts'
 import type { Main } from '../main.ts'
 import { ANSWERS, CALL, LEADERSHIP, OPENED } from '../items.ts'
-import type { Ctx } from '../run.ts'
+import type { Ctx } from '../handler/run.ts'
 import { answer, answerItem, aroundMain, callItem, leadership, opened, outcome, settle, take, type Script } from './stub.ts'
-import { DONE, THREW, UNENCODABLE } from '../../client/src/codec/code.ts'
+import { anywhere } from './runs.ts'
+import { DONE, THREW } from '../../client/src/codec/code.ts'
 import { refused } from '../../client/src/error.ts'
 import { slotOfStep } from '../../client/src/codec/slot.ts'
 
@@ -16,8 +17,8 @@ import { slotOfStep } from '../../client/src/codec/slot.ts'
 const ROW = ['p0', 'p1', 'p2', 'p3', 'p4', 'p5'].find((k) => slotOfStep(k) < 2048) as string
 
 /** `orders` opened with `methods`, its group 0 led. */
-const open = async (line: Script, m: Main, methods: unknown): Promise<ServerOpened> => {
-  const p = fero('orders', { server: true, methods })
+const open = async (line: Script, m: Main, methods: object): Promise<ServerOpened> => {
+  const p = fero('orders', { server: true, methods: anywhere(methods) })
   line.takes.push(take([LEADERSHIP, leadership(0, true, 1)], [OPENED, opened(1)]))
   m.turn()
   return await p as ServerOpened
@@ -42,7 +43,7 @@ const ENDS: readonly [string, () => unknown, number, unknown][] = [
   ['an error whose message has no form', () => { throw Object.assign(new Error('x'), { message: new Map() }) }, THREW, ''],
   ['an error whose message throws when read', () => { throw Object.defineProperty(new Error('x'), 'message', { get: boom }) }, THREW, '(object)'],
   ['a value whose then throws when read', () => ({ get then() { return boom() } }), THREW, 'boom'],
-  ['a value whose field throws when read', () => ({ get a() { return boom() } }), UNENCODABLE, null],
+  ['a value whose field throws when read', () => ({ get a() { return boom() } }), THREW, 'the return value: boom'],
 ]
 
 test('whatever a handler throws or returns, its call ends in a hand-in the kernel reads (methods.10, fault.1)', async () => {

@@ -40,8 +40,9 @@
 //   7. In client/src an import by a path stays in client/src; only data.ts imports `data`; a
 //      Node built-in is imported by node.ts alone (`net`, `child_process`) and by rule-env.ts
 //      (`fs`), which a runner loads and no module imports; only world.ts names a socket or
-//      `fetch`, or holds a socket's name as a string's whole text (`x['fetch']`); and no file names `WeakRef` or `FinalizationRegistry`, since the collector never ends a
-//      link (`link-ends.1`).
+//      `fetch`, or holds a socket's name as a string's whole text (`x['fetch']`); no file names
+//      `WeakRef`, and only world.ts names `FinalizationRegistry`, for the line in development
+//      (`link-ends.6`), since the collector never ends a link (`link-ends.1`).
 //
 // What it reads ("read" below; in server/ but its tests, the loaders are wall 2's): every file
 // of server/ and client/. Each is .ts, .json or .md, in client/src .ts code alone; none is a
@@ -85,7 +86,9 @@ const CLIENT_SRC = 'client/src'
 /** The built-ins a file of client/src may import; every other file there takes none. */
 const CLIENT_BUILTINS = { 'client/src/node.ts': ['net', 'child_process'], 'client/src/rule-env.ts': ['fs'] }
 const SOCKETS = ['WebSocket', 'WebSocketStream', 'XMLHttpRequest', 'EventSource', 'RTCPeerConnection', 'WebTransport', 'fetch']
-const COLLECTOR = ['WeakRef', 'FinalizationRegistry']
+/** What tells of the collector: world.ts alone may name the registry. */
+const REGISTRY = 'FinalizationRegistry'
+const COLLECTOR = ['WeakRef', REGISTRY]
 const TEST = /^(?:server|client(?!\/src\/))\/(?:.*\/)?test\//
 const BUILTIN = new Set(builtinModules)
 const LOADERS = ['Worker', 'SharedWorker', 'importScripts', 'createRequire', 'getBuiltinModule', 'dlopen', '_linkedBinding']
@@ -356,7 +359,7 @@ export function walls(root) {
         for (const w of SOCKETS) for (const u of uses(w)) say(7, f, u.line, `names \`${w}\`, a socket, outside ${WORLD_FILE}`)
         for (const { text, line } of me.texts) if (SOCKETS.includes(text)) say(7, f, line, `holds '${text}', a socket's name, as a string: \`x['${text}']\` reaches it`)
       }
-      for (const w of COLLECTOR) for (const u of uses(w)) say(7, f, u.line, `names \`${w}\`: the collector never ends a link`)
+      for (const w of COLLECTOR) if (f !== WORLD_FILE || w !== REGISTRY) for (const u of uses(w)) say(7, f, u.line, `names \`${w}\`: the collector never ends a link`)
     }
     if (product && f !== LINE_FILE) {
       for (const w of ['installLine', 'uninstallLine']) for (const u of uses(w)) if (u.at >= 0) say(2, f, u.line, `names \`${w}\` outside ${LINE_FILE}`)
@@ -662,12 +665,15 @@ const PLANTS = [
   [[7], 'client/src/lens.ts', { 'client/src/lens.ts': 'export const f = (url: string) => self.fetch(url)' }],
   [[3, 7], 'client/src/lens.ts', { 'client/src/lens.ts': 'export const r = (x: object) => new WeakRef(x)' }],
   [[3, 7], 'client/src/lens.ts', { 'client/src/lens.ts': 'export const r = (x: object) => `${new WeakRef(x)}`' }],
-  [[7], 'client/src/world.ts', { 'client/src/world.ts': 'export const r = new FinalizationRegistry(() => {})' }],
+  [[3, 7], 'client/src/lens.ts', { 'client/src/lens.ts': 'export const r = new FinalizationRegistry(() => {})' }],
+  [[3, 7], 'client/src/sub/world.ts', { 'client/src/sub/world.ts': 'export const r = new FinalizationRegistry(() => {})' }],
+  [[7], 'client/src/world.ts', { 'client/src/world.ts': 'export const r = (x: object) => new WeakRef(x)' }],
 ]
 const LET_IN = [
   ['a test in a deeper test folder', { 'server/derive/test/x.test.ts': CLEAN['server/test/line.test.ts'].replaceAll("'../", "'../../") }],
   ['a whole import of world.ts in a test', { 'server/test/x.test.ts': `import * as w from '../../${W}'` }],
   ['the names of wall 7 in a comment, inside a string and in a test', { 'client/src/lens.ts': "// WeakRef, fetch\nexport const s = 'a WebSocket'", 'client/test/x.test.ts': "import net from 'node:net'\nexport const t = [fetch, net.connect]" }],
+  ['the registry of the collector in world.ts', { 'client/src/world.ts': `${CLEAN[W]}\nexport const r = new FinalizationRegistry(() => {})` }],
   ['the client importing data', { 'client/src/data.ts': "import { $ } from 'data'" }],
   ['the backing re-exporting data', { 'server/backing.ts': "export * from 'data'" }],
   ['a client file that imports data without re-exporting it', { 'client/src/data.ts': "import { $ } from 'data'\nexport const d = $", 'server/main.ts': "import { d } from '../client/src/data.ts'" }],

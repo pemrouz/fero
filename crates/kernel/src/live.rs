@@ -27,10 +27,11 @@ use wire::batch::Checked;
 use wire::flow::{put_end, BACKPRESSURE};
 use wire::frame::{self, END, MESSAGE_HEAD, SUB};
 use wire::line::item;
-use wire::num::{ix, ix64, len64, put_u32, put_varint};
+use wire::num::{ix, ix64, len64, put_varint};
 use wire::slot::SLOTS;
 use wire::Version;
 
+use crate::line::{item, put_group};
 use crate::link;
 use crate::lost::Lost;
 use crate::node::{LogRead, Node, NodeOut};
@@ -93,6 +94,9 @@ impl Saved {
 /// (server/DESIGN.md 2.11). `io` numbers every remote link from 1, so a
 /// read of the log names its link by number alone (spec/LOG.md pick 5).
 const LOCAL_LINK: u32 = 0;
+
+/// What a reader of a flow message Node kept says: its frame's read did.
+pub(crate) const KEPT: &str = "kernel: a SUB, END or CREDIT kept reads, as it did at the frame";
 
 /// A feed of a group's log for a reader below the ring, as `flow` takes
 /// it: what the world gives next is a `LogFrom` when one is owed, and else
@@ -157,7 +161,7 @@ pub(crate) fn group_no(number: u64, group: u16) -> GroupNo {
 }
 
 /// A remote link, as `flow` names it.
-fn remote(link: u32) -> LinkId {
+pub(crate) fn remote(link: u32) -> LinkId {
     LinkId { no: link, local: false }
 }
 
@@ -218,8 +222,7 @@ impl Node {
                 }
             }
         });
-        self.flow.step(FlowIn::Loaded { group: group_no(number, group), slots: &slots, seqs: &seqs }, &mut self.ffx);
-        self.flowed(None, false);
+        self.flows(FlowIn::Loaded { group: group_no(number, group), slots: &slots, seqs: &seqs });
     }
 
     /// After a group applied the entry at `index`: `Applied`, Raft's own
@@ -227,10 +230,14 @@ impl Node {
     /// read or open, so `flow` opens the batch and does not read it again
     /// (`batch-checksum.1`); then `Loaded`, if it is due.
     pub(crate) fn applied(&mut self, number: u64, group: u16, batch: &[u8], index: u64, checked: Option<Checked>) {
-        let input = FlowIn::Applied { group: group_no(number, group), batch, applied: index, checked };
+        self.flows(FlowIn::Applied { group: group_no(number, group), batch, applied: index, checked });
+        self.load(number, group);
+    }
+
+    /// One input to `flow`, no read of the log, and what it asks.
+    fn flows(&mut self, input: FlowIn<'_>) {
         self.flow.step(input, &mut self.ffx);
         self.flowed(None, false);
-        self.load(number, group);
     }
 
     /// The group a `SUB` names: the number of its resource, 0 for one not
@@ -243,47 +250,57 @@ impl Node {
     }
 
     /// A `SUB`, an `END` or a `CREDIT` that came on `link`, read strictly
-    /// with its frame. A `SUB` or an `END` ends the feed its number had; a
+    /// with its frame. A `SUB` or an `END` ends what its number had; a
     /// link's own `CREDIT` is its link thread's (5.19 pick 2).
-    pub(crate) fn remote_sub(&mut self, link: u32, verb: u8, body: &[u8]) {
-        let (kept, on) = ("kernel: a SUB, END or CREDIT kept reads, as it did at the frame", remote(link));
+    pub(crate) fn remote_sub(&mut self, link: u32, verb: u8, flags: u8, body: &[u8], out: &mut NodeOut) {
         if verb == SUB {
-            let s = wire::flow::sub(body).expect(kept);
-            self.feeds.remove(&(link, s.sub));
+            let s = wire::flow::sub(body).expect(KEPT);
+            self.fresh_dropped(link, Some(s.sub));
+            // A table another server holds is read there, a fresh read too
+            // (spec/DISK.md 2.6).
             let group = self.named(&s);
             let holder = self.ids.get(&s.resource).and_then(|n| self.resources[n].lost.as_ref()?.holder());
-            let input = match holder.and_then(|h| self.elsewhere(h)) {
-                Some(to) => FlowIn::SubMoved { link: on, sub: s.sub, group, to },
-                None => FlowIn::Sub { link: on, group, sub: s },
-            };
-            self.flow.step(input, &mut self.ffx);
+            if let Some(to) = holder.and_then(|h| self.moved_to(h)) {
+                self.feeds.remove(&(link, s.sub));
+                self.flow.step(FlowIn::SubMoved { link: remote(link), sub: s.sub, group, to }, &mut self.ffx);
+                self.flowed(None, false);
+            } else if flags == 0 || !self.fresh_sub(link, &s, body, out) {
+                self.serve(remote(link), s);
+            }
         } else if verb == END {
-            let e = wire::flow::end(body).expect(kept);
-            self.feeds.remove(&(link, e.sub));
-            self.flow.step(FlowIn::End { link: on, sub: e.sub }, &mut self.ffx);
-        } else if let (sub @ 1.., bytes) = wire::flow::sub_credit(body).expect(kept) {
-            self.flow.step(FlowIn::Credit { link: on, sub, bytes }, &mut self.ffx);
+            self.end_sub(remote(link), wire::flow::end(body).expect(KEPT).sub);
+        } else if let (sub @ 1.., bytes) = wire::flow::sub_credit(body).expect(KEPT) {
+            self.flows(FlowIn::Credit { link: remote(link), sub, bytes });
         }
-        self.flowed(None, false);
     }
 
     /// The table numbered `number` is lost, and its rows here stand still:
-    /// each remote subscription of it goes to the live server at `holder`,
-    /// when that is one (spec/DISK.md 2.6).
-    pub(crate) fn subs_moved(&mut self, number: u64, holder: &str) {
-        let Some(to) = self.elsewhere(holder) else { return };
+    /// each remote subscription of it, and each fresh read that waits, goes
+    /// to the live server at `holder`, when that is one (spec/DISK.md 2.6).
+    pub(crate) fn subs_moved(&mut self, number: u64, holder: &str, out: &mut NodeOut) {
+        let Some(to) = self.moved_to(holder) else { return };
         for group in (0..2).map(|g| group_no(number, g)) {
             self.flow.step(FlowIn::Moved { group, to }, &mut self.ffx);
         }
         self.feeds.retain(|k, f| k.0 == LOCAL_LINK || f.resource != number);
         self.ffx.clear();
+        self.rounds_over(number, None, Some(to), out);
     }
 
-    /// Form 9 (spec/SHELL.md 2.15): sub `sub` on `link` ends in `flow`
-    /// with no `END` sent, as a client's `END` ends it.
-    pub(crate) fn end_remote(&mut self, link: u32, sub: u64) {
-        self.flow.step(FlowIn::End { link: remote(link), sub }, &mut self.ffx);
-        self.flowed(None, false);
+    /// The `SUB` `s`, that came on `link`, to `flow`. It ends the feed its
+    /// number had.
+    pub(crate) fn serve(&mut self, link: LinkId, s: wire::flow::Sub<'_>) {
+        self.feeds.remove(&(link.no, s.sub));
+        let group = self.named(&s);
+        self.flows(FlowIn::Sub { link, group, sub: s });
+    }
+
+    /// Sub `sub` on `link` ends, with no `END` sent: its reader's `END`, or
+    /// form 9 (spec/SHELL.md 2.15).
+    pub(crate) fn end_sub(&mut self, link: LinkId, sub: u64) {
+        self.feeds.remove(&(link.no, sub));
+        self.fresh_dropped(link.no, Some(sub));
+        self.flows(FlowIn::End { link, sub });
     }
 
     /// Call 3: a local reader's `SUB` or `END` on the local link `link`,
@@ -298,20 +315,10 @@ impl Node {
         let body = message.get(ix(MESSAGE_HEAD)..).unwrap_or_default();
         let local = LinkId { no: link, local: true };
         match message {
-            [SUB, 0, ..] => {
-                let s = wire::flow::sub(body).expect(bad);
-                self.feeds.remove(&(link, s.sub));
-                let group = self.named(&s);
-                self.flow.step(FlowIn::Sub { link: local, group, sub: s }, &mut self.ffx);
-            }
-            [END, 0, ..] => {
-                let e = wire::flow::end(body).expect(bad);
-                self.feeds.remove(&(link, e.sub));
-                self.flow.step(FlowIn::End { link: local, sub: e.sub }, &mut self.ffx);
-            }
+            [SUB, 0, ..] => self.serve(local, wire::flow::sub(body).expect(bad)),
+            [END, 0, ..] => self.end_sub(local, wire::flow::end(body).expect(bad).sub),
             _ => panic!("{bad}"),
         }
-        self.flowed(None, false);
     }
 
     /// Each feed of the log Node keeps for a log reader below the ring, by
@@ -568,13 +575,13 @@ impl Node {
     /// 14 each subscription that skipped asks its fresh picture (pick 5).
     pub(crate) fn paused(&mut self, link: u32, paused: bool) {
         let link = remote(link);
-        self.flow.step(if paused { FlowIn::Paused { link } } else { FlowIn::Go { link } }, &mut self.ffx);
-        self.flowed(None, false);
+        self.flows(if paused { FlowIn::Paused { link } } else { FlowIn::Go { link } });
     }
 
     /// A link that went down: `flow` drops its subscriptions.
     pub(crate) fn gone(&mut self, link: u32) {
         self.feeds.retain(|k, _| k.0 != link);
+        self.fresh_dropped(link, None);
         self.flow.step(FlowIn::Down { link: remote(link) }, &mut self.ffx);
         self.ffx.clear();
         self.outs.remove(&link);
@@ -676,31 +683,20 @@ impl Node {
 /// Appends a kind 1 item: the sub number, the group (18 bytes), then the
 /// batch (SHAPES 10.3).
 fn put_batch(out: &mut Vec<u8>, sub: u64, id: &[u8; 16], group: u16, batch: &[u8]) {
-    out.push(item::BATCHES);
-    let at = len64(out);
-    put_u32(out, 0);
-    put_varint(out, sub);
-    out.extend_from_slice(id);
-    out.extend_from_slice(&group.to_le_bytes());
-    out.extend_from_slice(batch);
-    end_item(out, at);
+    item(out, item::BATCHES, |b| {
+        put_varint(b, sub);
+        put_group(b, id, group);
+        b.extend_from_slice(batch);
+    });
 }
 
 /// Appends a kind 11 item: the sub number, then the `END` body (SHAPES
 /// 10.3, 7.6), its places with `expired`.
 fn put_ended(out: &mut Vec<u8>, sub: u64, code: u8, earliest: Option<&[(u16, Version)]>) {
-    out.push(item::ENDED);
-    let at = len64(out);
-    put_u32(out, 0);
-    put_varint(out, sub);
     let mut msg = Vec::new();
     put_end(&mut msg, sub, code, None, earliest).expect("kernel: an END fits its message");
-    out.extend_from_slice(&msg[ix(MESSAGE_HEAD)..]);
-    end_item(out, at);
-}
-
-/// Fills the length of the item whose length field is at `at`.
-fn end_item(out: &mut [u8], at: u64) {
-    let len = u32::try_from(len64(out) - at - 4).expect("kernel: an item's body is under 4 GiB");
-    out[ix64(at)..ix64(at + 4)].copy_from_slice(&len.to_le_bytes());
+    item(out, item::ENDED, |b| {
+        put_varint(b, sub);
+        b.extend_from_slice(&msg[ix(MESSAGE_HEAD)..]);
+    });
 }

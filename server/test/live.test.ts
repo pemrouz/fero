@@ -12,6 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { FeroError, fero, op, type ServerOpened } from '../index.ts'
 import { Main, currentMain } from '../main.ts'
+import type { Ctx } from '../handler/run.ts'
 import { health, settingsNow } from '../shell.ts'
 import { liveClient } from '../../client/src/live.ts'
 import { endAll, ownDir, port, until } from './real.ts'
@@ -107,6 +108,7 @@ test('an open that is refused, and a start that fails, leave no server, and the 
   const no = (more: Record<string, unknown>, re: RegExp): Promise<void> => assert.rejects(fero('orders', { server: true, ...at, ...more }), isConfig(re))
   await no({ copies: 3 }, /copies asks for 3 voters, and this cluster has 1 host/)
   await no({ methods: { m: 1 } }, /the method m, which is not a function/)
+  await assert.rejects(fero('orders', { server: true, ...at, methods: { set: () => 1 } }), (e: unknown) => e instanceof FeroError && e.code === 'bad-name')
   await no({ listen: false }, /listen: false, which only a test world has yet/)
   await no({ validation: {} }, /the option validation/)
   await no({ run: 'x' }, /the option run/)
@@ -185,6 +187,35 @@ test('a deriver holds the server after the handles it was given are closed, unti
   assert.ok(settingsNow() !== null)
   await run.stop()
   await until('the server ended', () => settingsNow() === null)
+})
+
+test('a handler reads its own write back, a row of the other group and every row, from this server\'s copy (spec/METHODS.md pick 6)', LIMIT, async () => {
+  const at = await place()
+  const served = await fero('orders', {
+    server: true, ...at,
+    methods: {
+      take: {
+        at: 'row',
+        async run(n: number, ctx: Ctx) {
+          type Row = { get(o?: unknown): Promise<unknown>, set(v: unknown): PromiseLike<{ version: string }>, qty: Row }
+          const row = ctx.at as Row
+          const was = await row.qty.get()
+          const ack = await row.set({ qty: (was as number) - n })
+          const now = await row.get({ version: true }) as { value: unknown, version: string }
+          const other = (ctx.data as Record<string, Row>)['k2'] as Row
+          return { was, now: now.value, same: now.version === ack.version, other: await other.get(), rows: Object.keys(await (ctx.data as Row).get() as object).sort() }
+        },
+      },
+    },
+  }) as ServerOpened
+  await led('orders')
+  const orders = await fero('orders', { hosts: at.hosts })
+  await orders.set(['k1'], { qty: 9 })
+  await orders.set(['k2'], 'two')
+  const got = await (orders.data as unknown as { k1: { take(n: number): PromiseLike<unknown> } }).k1.take(4)
+  assert.deepEqual(got, { was: 9, now: { qty: 5 }, same: true, other: 'two', rows: ['k1', 'k2'] })
+  await orders.close()
+  await served.close()
 })
 
 test('a stream: the leader takes a whole-row set, and refuses a field write, an op, a guard and a remove no-rows, from a client and from the server\'s handle (stream-rows.1, .2)', LIMIT, async () => {

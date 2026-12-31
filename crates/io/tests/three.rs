@@ -49,9 +49,15 @@
 //! `FERO_BARE_THREADS` (spec/SHELL.md 2.15), its node records and its
 //! meter lines under `group` and under `one`.
 
+//!
+//! `a_fresh_read_after_an_acked_write_holds_it_on_three_servers` (`get.3`,
+//! spec/READS.md picks 2 to 5, R4): at the group's leader; at another copy
+//! an `END` names the leader.
+
 mod common;
 
 use std::io::Write;
+use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
 use std::thread;
@@ -61,9 +67,13 @@ use ::io::load::{self, Load};
 use common::bare::{
     cluster_up, cluster_up_on, counts, group0, load_on, logs, read_back, tokens, until, Draw, Proc, NAME, PROJECT, WAIT,
 };
+use common::client::{answer_to, hello, int, part, sealed, write, Frames};
 use common::server::ports;
 use common::Scratch;
 use kernel::RowBody;
+use wire::change::Step;
+use wire::flow::{ONE_READ, STATE};
+use wire::Keys;
 
 /// The dirs' paths, as `cluster_up` takes them.
 fn paths(dirs: &[Scratch]) -> Vec<&std::path::Path> {
@@ -588,5 +598,80 @@ fn bare_s_threads_switch_picks_where_the_groups_run_and_meters_each() {
             assert!(text.lines().next().is_some_and(|f| f.contains(&want)), "{name}: {text}");
         }
         p.stop();
+    }
+}
+
+/// A fresh one-time read of group 0's partition on `s`, sub `sub`: the value
+/// of its row `row` once the picture is whole, or the code of its `END`.
+fn fresh_read(s: &mut TcpStream, id: &[u8; 16], sub: u64, row: &str) -> Result<Option<Vec<u8>>, u8> {
+    let (mut m, p) = (Vec::new(), part(0));
+    wire::flow::put_sub(&mut m, sub, id, ONE_READ, STATE, 0, &[], Some(&[Step::Text(&p)])).unwrap();
+    // A message's second byte is its flags.
+    m[1] = wire::flow::FRESH;
+    s.write_all(&sealed(&m)).unwrap();
+    let mut want = Vec::new();
+    wire::change::put_key(&mut want, &[Step::Text(&p), Step::Text(row)], &[]);
+    let (mut inb, mut keys, mut held) = (Frames::default(), Keys::new(), None);
+    loop {
+        while let Some(f) = inb.whole() {
+            for m in wire::frame::read(&f, wire::frame::CAP).unwrap().messages() {
+                if m.verb == wire::frame::END {
+                    return Err(wire::flow::end(m.body).unwrap().code);
+                }
+                if m.verb == wire::frame::SNAP {
+                    let p = wire::flow::snap(m.flags, m.body, &mut keys).unwrap();
+                    assert_eq!(p.sub, sub);
+                    let found = p.rows.filter(|r| want.starts_with(r.key.bytes())).last();
+                    held = found.map(|r| r.value.to_vec()).or(held);
+                    if p.last {
+                        return Ok(held);
+                    }
+                }
+            }
+        }
+        assert!(inb.more(s).expect("an answer in time"), "the link ended before read {sub}'s answer");
+    }
+}
+
+/// Each write acked, then read fresh on another link of its leader's: the
+/// read holds it, whether the groups have threads of their own or the
+/// server has one. At a server that does not lead, the read ends `moved`.
+#[test]
+fn a_fresh_read_after_an_acked_write_holds_it_on_three_servers() {
+    for threads in [None, Some("one")] {
+        let dirs: Vec<Scratch> = Scratch::cluster(3);
+        let env = |_| threads.map(|t| ("FERO_BARE_THREADS", t)).into_iter().collect();
+        let (hosts, procs) = cluster_up(&paths(&dirs), env);
+        let mut lead = None;
+        assert!(
+            until(|| {
+                lead = (0..3).find(|&i| procs[i].leads(0));
+                lead.is_some()
+            }),
+            "{threads:?}: a leader of group 0"
+        );
+        let (k, id) = (lead.unwrap(), common::scratch::founded(dirs[0].path(), "shop", "orders"));
+        let link = |i: usize| {
+            let mut s = TcpStream::connect(&hosts[i]).unwrap();
+            s.set_nodelay(true).unwrap();
+            s.set_read_timeout(Some(WAIT)).unwrap();
+            s.write_all(&hello()).unwrap();
+            s
+        };
+        let (mut writer, mut reader, mut other) = (link(k), link(k), link((k + 1) % 3));
+        for n in 1..=100 {
+            let mut m = Vec::new();
+            write(&mut m, n, n, 0);
+            writer.write_all(&sealed(&m)).unwrap();
+            assert_eq!(answer_to(&mut writer, n), Some(wire::code::DONE), "{threads:?}: write {n}");
+            let mut held = Vec::new();
+            wire::value::put_value(&mut held, &int(n));
+            let row = format!("r{n}");
+            assert_eq!(fresh_read(&mut reader, &id, n, &row), Ok(Some(held)), "{threads:?}: read {n}");
+            if n == 1 {
+                assert_eq!(fresh_read(&mut other, &id, n, &row), Err(wire::code::MOVED), "{threads:?}: a follower");
+            }
+        }
+        procs.into_iter().for_each(Proc::stop);
     }
 }

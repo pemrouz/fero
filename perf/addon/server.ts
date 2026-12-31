@@ -69,7 +69,7 @@ const say = (s: string): void => { process.stdout.write(`${s}\n`) }
 const started = performance.now()
 interface At { set(v: unknown): unknown }
 // The server starts within the call, and the open resolves once its groups are led.
-const opened = fero('orders', { server: true, project: 'shop', hosts, me: n, dir, methods: { m: (v: unknown, ctx: { at: unknown }) => { (ctx.at as At).set(v) } } })
+const opened = fero('orders', { server: true, project: 'shop', hosts, me: n, dir, methods: { m: { at: 'row', run: (v: unknown, ctx: { at: unknown }) => { (ctx.at as At).set(v) } } } })
 const main = currentMain()
 if (main === null) { await opened; throw new Error('perf: no main thread after the server started') }
 say(`up ${Math.round(performance.now() - started)} ms pid ${process.pid}`)

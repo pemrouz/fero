@@ -244,6 +244,7 @@ const CASES: &[&str] = &[
     "msg-sub-from-now",
     "msg-sub-one-read",
     "msg-sub-one-read-two-slots",
+    "msg-sub-one-read-fresh",
     "msg-sub-log",
     "msg-sub-partition",
     "msg-sub-partition-from-now",
@@ -280,6 +281,9 @@ const CASES: &[&str] = &[
     "bad-msg-sub-key-empty",
     "bad-msg-sub-one-read-two-steps",
     "bad-msg-sub-flag",
+    "bad-msg-sub-fresh-whole",
+    "bad-msg-sub-fresh-partition",
+    "bad-msg-sub-fresh-log-read",
     "bad-msg-sub-cursor-twice",
     "bad-msg-sub-trailing",
     "msg-snap-whole",
@@ -624,6 +628,9 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
         }
         frame::SUB => {
             let s = flow::sub(m.body)?;
+            // Fresh prints only when set, so a file of before reads as it
+            // did.
+            let fresh = if s.fresh(m.flags)? { ",\"fresh\":true" } else { "" };
             // A log read's body prints only on a log read, so a file of
             // before reads as it did.
             let log = s.log.map(flow::LogBody::read).transpose()?.map_or_else(String::new, |l| {
@@ -644,7 +651,7 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
                 format!(",\"log\":{{\"rows\":{rows},\"path\":{path},\"start\":{start},\"end\":{end}}}")
             });
             format!(
-                "{{\"form\":\"sub\",\"sub\":{},\"resource\":{},\"selector\":{},\"mode\":{},\"group\":{},\"cursor\":{},\"key\":{}{log}}}",
+                "{{\"form\":\"sub\",\"sub\":{},\"resource\":{},\"selector\":{},\"mode\":{},\"group\":{},\"cursor\":{},\"key\":{}{log}{fresh}}}",
                 num(s.sub),
                 hex(&s.resource),
                 num(s.selector),

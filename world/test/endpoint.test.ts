@@ -4,10 +4,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { install, uninstall } from '../../client/src/world.ts'
-import { useClient } from '../../client/src/index.ts'
+import { type OpenOptions, useClient } from '../../client/src/index.ts'
 import { Endpoint } from '../endpoint.ts'
 import { History } from '../history.ts'
-import { CLIENT_TICK, START_MS, Sim, loadModule, modulePath } from '../wasm.ts'
+import { type ConfigName, CLIENT_TICK, START_MS, Sim, loadModule, modulePath } from '../wasm.ts'
 
 const module = loadModule(modulePath())
 
@@ -76,4 +76,30 @@ test('a step the world names for another endpoint throws', () => {
   world((_, e) => {
     assert.throws(() => { e.step(CLIENT_TICK, e.at + 1, 0, 0, false) }, /a step of endpoint \d+ went to endpoint \d+/)
   })
+})
+
+test('each client of churn draws its linger.ms, 0 or the default, and no other configuration\'s does (client DESIGN 5.5)', () => {
+  const sim = new Sim(module)
+  const drawn = (config: ConfigName, index: number, seed: bigint): OpenOptions => {
+    let cur: Endpoint | null = null
+    install({ now: () => 0, fill: (b) => { cur?.fill(b) }, binds: () => true })
+    try {
+      return new Endpoint(sim, config, index, seed, 0, (p) => { cur = p }, new History()).app.keys
+    } finally {
+      uninstall()
+    }
+  }
+  sim.begin('churn', 1n)
+  const pairs = new Map<string, number>()
+  for (let seed = 1n; seed <= 200n; seed++) {
+    const both = [0, 1].map((k) => drawn('churn', k, seed))
+    for (const o of both) assert.ok(o.linger === undefined || o.linger.ms === 0)
+    const pair = both.map((o) => (o.linger === undefined ? 'default' : '0')).join(' ')
+    pairs.set(pair, (pairs.get(pair) ?? 0) + 1)
+  }
+  // Each of the four pairs is a quarter of the seeds, give or take.
+  assert.equal(pairs.size, 4)
+  for (const [pair, n] of pairs) assert.ok(n >= 30 && n <= 70, `${pair}: ${n} of 200 seeds`)
+  assert.deepEqual(drawn('churn', 0, 7n), drawn('churn', 0, 7n), 'the seed\'s own')
+  for (const config of ['base', 'short'] as const) for (let seed = 1n; seed <= 20n; seed++) assert.deepEqual(drawn(config, 0, seed), {})
 })

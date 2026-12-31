@@ -25,6 +25,7 @@ import path from 'node:path'
 import { rule } from '../client/src/rule.ts'
 import { crc32 } from '../client/src/codec/crc.ts'
 import { FeroError, refused } from '../client/src/error.ts'
+import { READING } from '../client/src/opening.ts'
 import type { Settings } from './line.ts'
 import { readOpt } from './opt-file.ts'
 
@@ -120,6 +121,8 @@ const ROWS: Readonly<Record<string, Row>> = Object.assign(Object.create(null) as
   'link.threads': { layers: 'fcep', rung: false, why: 'this process\'s link threads carry every resource it serves' },
   'spin.us': { layers: 'fcep', rung: false, why: 'this process\'s kernel threads serve every resource it serves' },
   'write.grant': { layers: 'fcep', rung: false, why: 'this process\'s kernel threads serve every resource it serves' },
+  // A client's reading keys, by the resource's name too (spec/READS.md pick 15).
+  ...Object.fromEntries(READING.map((r) => [`${r.key}.${r.word}`, { layers: 'fcep', rung: true, why: '' }])),
 })
 const KEYS = Object.keys(ROWS)
 const isKey = (k: string): boolean => Object.hasOwn(ROWS, k)
@@ -522,6 +525,11 @@ const valueOf = (key: string, f: Found): { ok: unknown } | { why: string } => {
   const text = f.from === 'flag' || f.from === 'env'
   // A flag given more than once gives a list: `hosts` takes it, every other key one value.
   if (f.from === 'flag' && Array.isArray(v) && key !== 'hosts') return { why: `a flag given more than once gives a list, and ${key} takes one value` }
+  const reading = READING.find((r) => `${r.key}.${r.word}` === key)
+  if (reading !== undefined) {
+    const n = reading.read(v, text)
+    return typeof n === 'number' ? { ok: n } : { why: n }
+  }
   switch (key) {
     case 'project':
     case 'dir':
@@ -582,6 +590,8 @@ const HOW: Readonly<Record<string, string>> = {
   'link.threads': 'the threads that carry this server\'s sockets: 1, 2 or 4',
   'spin.us': 'how long a kernel thread spins before it parks, in whole microseconds: 0 for none, at most 1000',
   'write.grant': 'the most writes a group grants a client at a time, from 1 to 512',
+  'linger.ms': 'how long a selection with no link stays subscribed, in whole milliseconds: 0 for none, at most 60000',
+  'connect.wait': 'how long an open looks before it says who is missing: a Duration from 100 ms to 10 minutes',
 }
 
 /** Nothing gave a project, a folder included. */
@@ -778,6 +788,11 @@ export interface OpenConfig {
   seeds(own?: string): { readonly hosts: readonly string[] } | { readonly rendezvous: string } | undefined | FeroError
   /** Those of the process's `keys` the call gives, each as the layers settle it (pick 9). */
   given(keys: readonly string[]): Given | FeroError
+  /**
+   * A client's reading keys from a flag, a variable or a file, the name rung first, as the open
+   * passes them on (spec/READS.md pick 15); the call's own the client reads, so none is here.
+   */
+  keys(): { readonly linger?: { readonly ms: number }, readonly connect?: { readonly wait: number } } | FeroError
   /** The project of a client this open starts. */
   project(): string | FeroError
   /** What a server this open starts runs with; its project is `running`, this process's client's, when there is one. */
@@ -833,6 +848,17 @@ export const openConfig = (name: unknown, call: Readonly<Record<string, unknown>
       }
       return out
     },
+    keys: () => {
+      const out: Record<string, unknown> = {}
+      for (const { key, word } of READING) {
+        const f = take(read, call, `${key}.${word}`, rung)
+        if (f === undefined || f.from === 'call') continue
+        const v = checked(`${key}.${word}`, f, resource)
+        if (v instanceof FeroError) return v
+        out[key] = { [word]: v }
+      }
+      return out
+    },
     project: () => projectOn(read, call, resource, takenOf) ?? noProject(read, resource),
     settings: (running) => settingsOf(s, read, call, resource, running),
   }
@@ -843,6 +869,12 @@ export const addonNamed = (sources?: Sources): string | undefined => {
   const v = (sources ?? seam ?? processSources()).env['FERO_ADDON']
   return v === undefined || v === '' ? undefined : v
 }
+
+/**
+ * Whether the app is in development, for the line of `link-ends.6`, which only prints
+ * (V5-108).
+ */
+export const developing = (sources?: Sources): boolean => (sources ?? seam ?? processSources()).env['NODE_ENV'] !== 'production'
 
 // ── The process's keys (`config-cascade.3`) ─────────────────────────────────────────────────
 

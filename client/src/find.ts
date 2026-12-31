@@ -82,6 +82,11 @@ export class Seeds {
     return live.length === 0 ? null : live[turn % live.length] as string
   }
 
+  /** Who has not answered, for `connect.wait`'s line: each address asked, or the directory that gave none. */
+  get missing(): string {
+    return this.list.length > 0 ? `Missing: ${this.list.join(', ')}.` : `No address came from the directory at ${this.rendezvous.join(' or ')}.`
+  }
+
   /** Whether the seeds are the members a check named (`.9`): a refusal there is a failure, not a drop. */
   get members(): boolean { return this.#members }
 

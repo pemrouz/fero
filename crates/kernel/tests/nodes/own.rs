@@ -9,6 +9,7 @@
 
 use super::subs::reader;
 use super::*;
+use wire::line::NOTES_VERB;
 
 impl T {
     /// One hand-in of `asks`, each on local link 0: the count Node took,
@@ -186,6 +187,29 @@ fn n_own_a_bare_mark_from_the_line_goes_by_its_slot() {
     t.done();
 }
 
+/// An entry of call 1 on local link 0.
+fn with(verb: u8, flags: u8, body: &[u8]) -> Vec<u8> {
+    let mut b = 0u32.to_le_bytes().to_vec();
+    b.extend_from_slice(&[verb, flags]);
+    b.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
+    b.extend_from_slice(body);
+    b
+}
+
+/// The notes' entry (SHAPES 10.2) is for the tape: Node counts it, reads
+/// none of it, and takes the entries around it as if it were not there.
+#[test]
+fn n_own_the_notes_are_counted_and_do_nothing() {
+    let notes = with(NOTES_VERB, 0, &[0xff; 40]);
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.step(NodeIn::Line(LineCall::HandIn(&notes)));
+    assert_eq!((t.out.line, t.sent(), t.proposed().len(), t.own()), (1, vec![], 0, vec![]));
+    let around = [notes.clone(), entry(0, &w(1, 0, 1)), notes].concat();
+    t.step(NodeIn::Line(LineCall::HandIn(&around)));
+    assert_eq!((t.out.line, t.proposed().len()), (3, 1));
+}
+
 /// Call 1's caller's faults: a buffer that does not read as own asks, a
 /// local link other than 0, another verb, an unnamed flag, an ask that
 /// does not read strictly or is in a form with one meaning not its legal
@@ -194,22 +218,16 @@ fn n_own_a_bare_mark_from_the_line_goes_by_its_slot() {
 #[test]
 fn n_own_call_1_s_faults_panic_after_their_record() {
     let good = w(0, 0, 1).bytes();
-    let with = |verb: u8, flags: u8, body: &[u8]| {
-        let mut b = 0u32.to_le_bytes().to_vec();
-        b.extend_from_slice(&[verb, flags]);
-        b.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
-        b.extend_from_slice(body);
-        b
-    };
     // The ask number, 0, as a long varint: a form with one meaning.
     let long = [&[0x80u8, 0x00][..], &good[7..]].concat();
     let cut = entry(0, &w(0, 0, 1));
-    let rows: [(Vec<u8>, &str); 9] = [
+    let rows: [(Vec<u8>, &str); 10] = [
         (vec![1, 2, 3], "does not read as own asks"),
         (vec![0, 0, 0, 0], "does not read as own asks"),
         (entry(1, &w(0, 0, 1)), "local link 1"),
         (with(ANSWER, good[1], &good[6..]), "verb 0x21"),
         (with(ASK, good[1] | 2, &good[6..]), "flags 0x3"),
+        (with(NOTES_VERB, 1, &[]), "flags 0x1"),
         (cut[..cut.len() - 1].to_vec(), "does not read as own asks"),
         (with(ASK, good[1], &[&good[6..], &[0][..]].concat()), "Trailing"),
         (with(ASK, 0, &good[6..]), "does not read as own asks"),

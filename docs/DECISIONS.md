@@ -1297,3 +1297,45 @@ Consequences:
 - `log-exact` takes `expired` in three more cases, each named in LOG.md and each only after a cut of the group's log; every other `expired` stays red.
 - The `log` world's lines are kept, as the other worlds' are.
 - Item 1's byte shape is slice 2's to build (SURFACE 7.2 item 42).
+
+## V5-106 — The four choices left in methods (2026-12-30; the owner's answer to SURFACE 7.3 items 6, 8, 52 and 53, the leans)
+
+Context: four points of methods in full (spec/METHODS.md) were the owner's: what `ctx.now()` reads, what an id looks like, how a caller reads what its own method wrote, and whether a handler has a time budget.
+
+Decision:
+1. **`ctx.now()`** (item 8) is the wall clock, read once a turn of the handler and written on the tape, so a replay gives it again. The other way was the last tick's time, up to 5 ms behind.
+2. **`ctx.id()` and `fero.id()`** (item 52) give 26 letters and digits, the time first and then 80 random bits (the ULID form), so keys sort by when they were made. The other ways were a UUID, or random alone, which tells nobody the time.
+3. **A read after one's own method call** (item 53): a `done` to a call carries the place of each slot its run wrote, up to 16, and past that none. So the caller's next read is never older than what its method wrote. The other way was a fresh read after each call, at one heartbeat round.
+4. **No time budget a handler** (item 6), beyond the caller's `timeout`: a handler past its caller's deadline runs on, and its later writes land. Looked at again when runs show that a handler outliving its callers matters.
+
+Consequences:
+- Item 3 is some 10 bytes a slot on a call's answer, and none on any other. Its bytes and build are METHODS pick 20's.
+- A call whose run wrote more than 16 slots says nothing of them, so a read made next may still be older. Such a caller asks for a fresh read.
+
+## V5-107 — A fresh read is asked by one bit of the `SUB` that asks it (2026-12-30; the owner's answer to SURFACE 7.3 item 43, the lean)
+
+Context: `get()` with no live link is answered by any copy, which may be a moment behind. `get({ fresh: true })` is for a reader that was told of a change by another way than fero, a queue or a redirect, and must not read a copy the change has not reached. A client had no way to say so in its message (spec/READS.md pick 1). The ways were: a flag of `SUB`; a selector of its own; every remote read fresh, at a trip between servers each; or, weighed again with the owner, a write that waits until every copy has it.
+
+Decision: `SUB` flag bit 0, *fresh*, legal beside a one-time read alone. A plain `get()` stays as it is, from here where a live link holds the row, else from any copy, and costs nothing more.
+
+Consequences:
+- The wait is the reader's, and only of the read that asks. A write that waits for every copy was not taken: one slow or dead server would hold it, and until its wait ends one reader sees the new value while the next sees the old.
+- A read that names the version it must reach, handed over with the message, would need no trip to the leader. It is an idea for later, not planned.
+
+## V5-108 — The seven choices left in a client's reads (2026-12-30; the owner's answer to SURFACE 7.3 items 44 to 50)
+
+Context: seven points of a client's reads (spec/READS.md) were built one way and left to the owner. Six stand as built. The first changes: `get({ version: true })` on a whole resource was refused, since each row has its own version and the resource none.
+
+Decision:
+1. **A whole resource has a version: its place** (item 44). `get({ version: true })` on it answers with the text `c.cursor` gives and `changes({ from })` takes, so a version and a saved place are one thing. That text gets much shorter: today it names all 4,096 slots, 21,878 characters, though the resource has two rows (item 54). What it is made of, and its bytes, are a card of their own ([LOG](../spec/LOG.md), "A whole resource's place").
+2. **A forgotten link is told on a server** unless `NODE_ENV` is `production` (item 45): one line that names its path. A browser says nothing until A12 says how a page asks.
+3. **The keys** (item 46): `linger.ms` 1 s, from 0 to 60 s; `connect.wait` 10 s, from 100 ms to 10 minutes; `hold` off, else `'all'` or a size from 1 MB.
+4. **A link ended before its first picture** (item 47): `ready` rejects `aborted` at any end by the app. `closed` rejects `ended` where a stop has no code of its own.
+5. **No function runs left of `connect()`** (item 49), on any process: code cannot travel, and one rule holds wherever the code runs.
+6. **A loop's cost** (item 50): API.md takes the measured one, 0.35 to 0.40 µs a commit over a callback, recorded, not a bar.
+7. **The words of a client's reads** (item 48) are gone through before the first release, with the other hints.
+
+Consequences:
+- Equal versions of a resource say equal rows. Unequal ones may too: a write refused in the log moves the place and no row.
+- A version of a whole project, over its resources, is not built now. A short place a resource is what would make one cheap.
+- Whether a client may filter a whole resource with no view made for it on a server is still open. It is asked with the next stage.

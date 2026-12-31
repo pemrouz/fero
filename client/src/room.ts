@@ -22,7 +22,7 @@ import { Refused } from './codec/num.ts'
 import { type AskBody, encodeAskItem } from './codec/ask.ts'
 import { type Change, type Step } from './codec/change.ts'
 import { FeroError, refused } from './error.ts'
-import { isLens } from './lens.ts'
+import { isLens, isPlainObject } from './lens.ts'
 import { holdsOp, isOp } from './op.ts'
 import { type Key, badStep, stepFault, stepOf, textOf } from './key.ts'
 import { pastCap } from './size.ts'
@@ -34,12 +34,8 @@ export const ROOM_SIZE = 'Write a smaller room: a room write must fit one batch.
 /** A room write at issue: its key, `[room]`, and its item encoded once. */
 export interface RoomAtIssue { key: Key, body: AskBody }
 
-/** Whether `v` is a plain object: its prototype Object's or none, and no lens or op. */
-const isPlain = (v: unknown): v is Record<string, unknown> => {
-  if (v === null || typeof v !== 'object' || isLens(v) || isOp(v)) return false
-  const proto: unknown = Object.getPrototypeOf(v)
-  return proto === Object.prototype || proto === null
-}
+/** Whether `v` is a plain object and no op (a lens is a function, so never one). */
+const isPlain = (v: unknown): v is Record<string, unknown> => isPlainObject(v) && !isOp(v)
 
 /** The options of a room write, checked: null when they pass, else the refusal. */
 const optsFault = (resource: string, opts: unknown): FeroError | null => {
@@ -70,7 +66,7 @@ export const roomAtIssue = (resource: string, steps: readonly unknown[], type: '
   const text = made.map(textOf)
   const o = optsFault(resource, opts)
   if (o !== null) return o
-  // Defensive: both callers (index.ts's lens host and server/run.ts's) come here only for a lens of one
+  // Defensive: both callers (index.ts's lens host and server/handler/run.ts's) come here only for a lens of one
   // step, so no test reaches this line; it keeps a room write's key one step if a caller changes.
   if (made.length !== 1) return refused('bad-path', resource, { key: text, detail: `a room of ${made.length} steps` })
   const bad = stepFault(resource, steps, made, text)

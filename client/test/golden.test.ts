@@ -21,20 +21,21 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { Reader, Writer, Refused } from '../src/codec/num.ts'
 import { readBytes, readText, putBytes, putText, utf8 } from '../src/codec/text.ts'
 import { crc32 } from '../src/codec/crc.ts'
-import { slotOfBytes, slotOfNumber, slotOfText } from '../src/codec/slot.ts'
+import { slotOfNumber, slotOfText } from '../src/codec/slot.ts'
 import { putPosition, readPosition } from '../src/codec/version.ts'
 import { putValue, readValue } from '../src/codec/value.ts'
 import { type Change, type Step, HAS_AT, HAS_MARK, HAS_MORE, changeBits, putChange, readChange, typeOf } from '../src/codec/change.ts'
-import { type LogRecord, type Numbers, type Outcome, isMarkStream, putOutcome, putRecord, readOutcome, readRecord, recordKind } from '../src/codec/record.ts'
-import { type Head, putBatch, readBatch } from '../src/codec/batch.ts'
+import { type LogRecord, type Numbers, type Outcome, isMarkStream, readOutcome, recordKind } from '../src/codec/record.ts'
+import { type Head, readBatch } from '../src/codec/batch.ts'
 import { type Ask, type AskItem, type AskNumbers, type AskWrite, type Guard, type Op, putAsk, putAskMark, putAskWrite, readAsk, readAskItem, readAskWrite } from '../src/codec/ask.ts'
 import { type Message, CAP, ANSWER, ASK, CREDIT, DELTA, END, HELLO, PING, SNAP, SUB, beginFrame, putMessage, readFrame, readMessage, sealFrame } from '../src/codec/frame.ts'
 import { type SlotAt, checkCursor, putCursor, readCursorLoose } from '../src/codec/cursor.ts'
-import { putHello, putPing, readHello, readPing } from '../src/codec/link.ts'
+import { putHello, readHello, readPing } from '../src/codec/link.ts'
 import { type Answer, type CheckAnswer, putAnswer, readAnswer } from '../src/codec/answer.ts'
-import { type Delta, type Snap, type Sub, type End, type LogRead, type Start, type Until, putCredit, putDelta, putEnd, putSnap, putSub, readCredit, readDelta, readEnd, readSnap, readSub } from '../src/codec/flow.ts'
-import { PAST_SAFE, hex } from './bytes.ts'
+import { type Delta, type Snap, type Sub, type End, type LogRead, type Start, type Until, putCredit, putEnd, putSub, readDelta, readEnd, readSnap, readSub } from '../src/codec/flow.ts'
+import { PAST_SAFE, hex, slotOfBytes } from './bytes.ts'
 import { GOLDEN, type J, changeOf, parse, partsOf, stepOf, unhex, valueOf, writeOf } from './golden.ts'
+import { putBatch, putDelta, putOutcome, putPing, putRecord, putSnap, readCredit, readRecord } from './server-half.ts'
 
 /**
  * At least this many files are checked, so a folder that is not read whole is seen.
@@ -219,11 +220,11 @@ const logJson = (l: LogRead): J => ({ rows: l.rows.map(stepJson), path: l.path.m
 // A log read's body names itself only on a log read, so a file of before reads as it did.
 const subOf = (m: J): Sub => ({
   sub: Number(m.sub), resource: idOf(m.resource), selector: Number(m.selector), mode: Number(m.mode), group: Number(m.group),
-  cursor: slotsOf(m.cursor), key: nullOr(m.key, (k: J) => k.map(stepOf)), ...(m.log === undefined ? {} : { log: logOf(m.log) }),
+  cursor: slotsOf(m.cursor), key: nullOr(m.key, (k: J) => k.map(stepOf)), ...(m.log === undefined ? {} : { log: logOf(m.log) }), ...(m.fresh === undefined ? {} : { fresh: m.fresh }),
 })
 const subJson = (s: Sub): J => ({
   sub: String(s.sub), resource: hex(s.resource), selector: String(s.selector), mode: String(s.mode), group: String(s.group),
-  cursor: slotsJson(s.cursor), key: nullOr(s.key, (k) => k.map(stepJson)), ...(s.log === undefined ? {} : { log: logJson(s.log) }),
+  cursor: slotsJson(s.cursor), key: nullOr(s.key, (k) => k.map(stepJson)), ...(s.log === undefined ? {} : { log: logJson(s.log) }), ...(s.fresh === undefined ? {} : { fresh: s.fresh }),
 })
 // A SNAP's meaning names `cut` and `piece` only when set; its cut row, last of its rows, has
 // `whole` and `piece` in place of `value`.
@@ -435,7 +436,7 @@ const FORMS: Record<string, Form> = {
     (p) => ({ clock: String(p.clock), draining: p.draining, retiring: p.retiring })),
   ask: message(ASK, askOf, putAsk, (m) => readAsk(m.flags, m.body), askJson),
   answer: message(ANSWER, answerOf, putAnswer, (m) => readAnswer(m.flags, m.body), answerJson),
-  sub: message(SUB, subOf, putSub, (m) => readSub(m.body), subJson),
+  sub: message(SUB, subOf, putSub, (m) => readSub(m.body, m.flags), subJson),
   snap: message(SNAP, snapOf, putSnap, (m) => readSnap(m.flags, m.body), snapJson),
   delta: message(DELTA, deltaOf, putDelta, (m) => readDelta(m.body), deltaJson),
   end: message(END, endOf, putEnd, (m) => readEnd(m.body), endJson),

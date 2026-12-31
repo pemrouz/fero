@@ -163,9 +163,8 @@ impl Node {
     /// is dropped.
     pub(crate) fn relayed(&mut self, k: KeptMessage, bytes: &[u8], out: &mut NodeOut) {
         let body = &bytes[ix64(k.from)..ix64(k.to)];
-        let mut keys = core::mem::take(&mut self.keys);
-        let (said, grant) = granted(k.flags, body, &mut keys).expect("kernel: an answer kept reads as at the frame");
-        self.keys = keys;
+        let (said, grant) =
+            granted(k.flags, body, &mut self.keys).expect("kernel: an answer kept reads as at the frame");
         let Some(e) = self.relays.entries.remove(&(k.link, said.ask)) else { return };
         if !self.resources.contains_key(&e.resource) {
             return;
@@ -197,9 +196,7 @@ impl Node {
         let leader =
             self.resources[&e.resource].groups[wire::num::ix(u32::from(e.group))].as_ref().and_then(|h| h.leader);
         let to = leader.filter(|&l| l != self.me).and_then(|l| self.link_of(l)).unwrap_or(link);
-        let mut keys = core::mem::take(&mut self.keys);
-        let a = read_ask(e.flags, &e.body, &mut keys).expect("kernel: a kept ask reads, as it did at the frame");
-        self.keys = keys;
+        let a = read_ask(e.flags, &e.body, &mut self.keys).expect("kernel: a kept ask reads, as it did at the frame");
         self.forward(to, e.origin, e.flags, &e.body, &a, e.owed, e.resource, e.group, out);
     }
 

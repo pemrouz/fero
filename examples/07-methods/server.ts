@@ -5,11 +5,11 @@ await fero('shop', {
   server: true,
   methods: {
     // Called on a row: `ctx.at` is that row. What it returns is the caller's answer.
-    async sell(n: number, ctx: any) {
+    sell: { at: 'row', async run(n: number, ctx: any) {
       if (!Number.isInteger(n) || n < 1) throw new Error('sell a whole number, 1 or more')
       const stock = await ctx.at.stock.set(op.incr(-n, { min: 0 }))
       await ctx.at.sold.set(op.incr(n))
       return { left: stock.value }
-    },
+    } },
   },
 })

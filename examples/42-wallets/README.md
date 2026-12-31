@@ -31,8 +31,7 @@ The watcher saw one change, and no money made or lost:
 `fero ls bank` shows which server leads `bank/1`, where the wallets are, and its pid. Kill it with
 `kill -9`, and send again at once.
 
-The send takes a second or two, and the money moves once. If the server died with a send in hand,
-the wallet says `no answer, asking again`.
+The send takes a second or two, and the money moves once, also if the server died with it in hand.
 
 ## What to look at
 
@@ -40,9 +39,10 @@ the wallet says `no answer, asking again`.
   sees all of a batch or nothing of it. So the sum is right at every read.
 - `op.incr(-amount, { min: 0 })` keeps a wallet from going below zero, however many send at once.
 - `{ if: { present: true } }` on the other wallet stops a send to a name that is not there.
-- **A call is sent once.** If its server dies nobody knows whether it ran. So the wallet gives each
-  send an id, and asks again with the same one. `{ if: { absent: true } }` on that id lets it
-  happen once, and `{ if: { equals: send } }` then tells the same send from another with its id.
+- If a server dies nobody knows whether a call it had ran. So a call is sent once, unless it says
+  `{ retry: true }`: then fero asks again, and the method may run twice. The wallet gives each send an
+  id, and `{ if: { absent: true } }` on that id lets the money move once. The second time the method
+  reads the send it finds there, and answers as the first time.
 - The list of sends is the history, and also how the bank knows an id it has seen.
 - `send` is a method, so the servers check the amount. Else a wallet could send -5, and take money.
 - The row keeps every send, so each one makes the next a little slower. That is fine for some

@@ -1,12 +1,12 @@
 // The hand-made source the deriver's tests share: its log's batches behind a stub of call 3.
 import { Writer } from '../../../client/src/codec/num.ts'
-import { putBatch } from '../../../client/src/codec/batch.ts'
 import { type Change } from '../../../client/src/codec/change.ts'
 import { type LogRecord } from '../../../client/src/codec/record.ts'
 import { type End, type Sub, readSub } from '../../../client/src/codec/flow.ts'
 import { MESSAGE_HEAD } from '../../../client/src/codec/frame.ts'
 import { slotOfText } from '../../../client/src/codec/slot.ts'
 import { type Fed, type Feed } from '../reader.ts'
+import { putBatch } from '../../../client/test/server-half.ts'
 
 /** The source's resource id. */
 export const SRC = new Uint8Array(16).fill(7)

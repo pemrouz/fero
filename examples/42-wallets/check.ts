@@ -26,7 +26,7 @@ await check(import.meta, async (t) => {
 
   const wallets = names.map((name) => ({ name, typed: 0, terminal: t.start('wallet', name) }))
   const answers = (w: Terminal) => w.lines.filter((l) => /^(sent|not sent)/.test(l))
-  // Each wallet has ten sends waiting. They go round, and ask for 1 to 60.
+  // Each wallet has ten sends waiting, so a server that dies has some in hand. They go round, and ask for 1 to 60.
   const typing = setInterval(() => {
     for (const [i, w] of wallets.entries()) {
       for (const until = answers(w.terminal).length + 10; w.typed < until; w.typed++) {
@@ -38,15 +38,12 @@ await check(import.meta, async (t) => {
     const at = wallets.map((w) => answers(w.terminal).length)
     return until(`100 more answers for each wallet ${what}`, () => wallets.every((w, i) => answers(w.terminal).length >= at[i]! + 100))
   }
-  const again = () => wallets.flatMap((w) => w.terminal.lines).filter((l) => l === 'no answer, asking again').length
   await more('at first')
 
   for (const time of ['once', 'twice']) {
     // The row `all` is in the group bank/1.
     const leader = await servers.leader('bank/1')
-    const asked = again()
     await servers.kill(leader)
-    await until('a wallet asks again', () => again() > asked)
     await more(`after a leader died ${time}`)
     await servers.back(leader)
   }
@@ -66,5 +63,5 @@ await check(import.meta, async (t) => {
     same(`what ${name} sent, by the history`, history.filter((l) => l.startsWith('-')).map((l) => l.slice(1)), name === 'ann' ? ['1 to ben', ...sent] : sent)
     same(`what ${name} has, by the history`, history.reduce((sum, l) => sum + Number.parseInt(l, 10), 100), now)
   }
-  console.log(`${wallets.map((w) => w.typed).join(' + ')} sends, ${again()} asked again`)
+  console.log(`${wallets.map((w) => w.typed).join(' + ')} sends`)
 })

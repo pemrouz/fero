@@ -13,11 +13,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fero, type ServerOpened } from '../index.ts'
-import { endAll, ownDir, port, repo, until } from './real.ts'
+import { endAll, ownDir, port, release, repo, until } from './real.ts'
 
 const built = spawnSync('cargo', ['build', '-q', '--release', '-p', 'io', '--example', 'trace'], { cwd: repo, stdio: 'inherit' })
 if (built.status !== 0) throw new Error('cargo build -p io --example trace failed')
-const TRACE = path.join(repo, 'target', 'release', 'examples', 'trace')
+const TRACE = path.join(release, 'examples', 'trace')
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-exit-'))
 after(() => { fs.rmSync(scratch, { recursive: true, force: true }) })
@@ -27,12 +27,12 @@ const SERVER = path.join(scratch, 'server.ts')
 fs.writeFileSync(SERVER, `import { fero } from ${JSON.stringify(path.join(import.meta.dirname, '..', 'index.ts'))}
 const [dir, host] = process.argv.slice(2)
 await fero('orders', { server: true, project: 'exit-test', hosts: [host], me: 0, dir, methods: {
-  place: (n, ctx) => { ctx.at.set({ n }).then(() => {}, () => {}); return n },
-  end: (marks, ctx) => {
+  place: { at: 'row', run: (n, ctx) => { ctx.at.set({ n }).then(() => {}, () => {}); return n } },
+  end: { at: 'row', run: (marks, ctx) => {
     ctx.at.set({ words: marks.words }).then(() => {}, () => {})
     setTimeout(() => { if (marks.how === 'throw') throw new Error('nothing catches this'); process.exit(7) }, 10)
     return new Promise(() => {})
-  },
+  } },
 } })
 console.log('up')
 `)

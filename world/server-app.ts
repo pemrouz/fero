@@ -28,6 +28,13 @@
 // the call names, or for `fan` of p. A handler's own write is watched by `run-writes` as a
 // hand-in's is.
 //
+// And two that read (spec/METHODS.md, "The tests"): `look(v)` sets the row, then `totals.<q>`, to
+// v, awaiting each and then a `get()` of the row it wrote; then waits up to 100 ms for the row to
+// hold another value; and returns its path, whether it did, the time and an id. `bump(v)` adds v to
+// each of the two, by `set(fn)`, in the same way, and returns its path; what it writes is 2,000 or
+// more, which no ask of the world's holds. `run-reads`: each such `get()` gives the row at or past
+// the version its write was told.
+//
 // The deriver's (server/derive/DESIGN.md 5.1), in a configuration with a deriver and
 // the TypeScript clients: each life, once its opens of `orders` resolve, writes its own rows there,
 // `r<n>.<life>` set to the life, `x<n>.<life>` set to 1, then `r<n>.<life>` removed, each to end
@@ -50,7 +57,7 @@
 // throw there is the life's fault.
 import { fero, type ServerOpened } from '../server/open.ts'
 import { type Main } from '../server/main.ts'
-import type { Ctx } from '../server/run.ts'
+import type { Ctx } from '../server/handler/run.ts'
 import { FeroError } from '../client/src/error.ts'
 import { type Ack, type Handle } from '../client/src/handle.ts'
 import { Writer } from '../client/src/codec/num.ts'
@@ -59,6 +66,7 @@ import { slotOfText } from '../client/src/codec/slot.ts'
 import { putText } from '../client/src/codec/text.ts'
 import { putSteps } from '../client/src/codec/change.ts'
 import { putPosition, readVersionText } from '../client/src/codec/version.ts'
+import { atOrPast } from '../client/src/positions.ts'
 import { EXTRA, PARTS } from './wasm.ts'
 import { derive } from '../server/derive/index.ts'
 import type { Keep } from './app.ts'
@@ -104,14 +112,21 @@ interface OwnWrite {
 export const UNBOUND = 'nowhere'
 
 /** The methods each life gives `totals` on `methods`. */
-export const METHODS = ['stamp', 'twice', 'boom', 'spread', 'chain', 'relay', 'fan'] as const
+export const METHODS = ['stamp', 'twice', 'boom', 'spread', 'chain', 'relay', 'fan', 'look', 'bump'] as const
 
-/** A lens as a handler writes and calls through it. */
+/** How long `look` waits for another value. */
+const LOOK_MS = 100
+
+/** A lens as a handler writes, reads and calls through it. */
 export interface At {
   set(v: unknown): Handle<Ack>
+  get(o: Waits & { version: true }): PromiseLike<{ readonly value: unknown, readonly version: string | undefined }>
   relay(v: unknown): PromiseLike<unknown>
   stamp(v: unknown): PromiseLike<unknown>
 }
+
+/** What a read waits for, and how long. */
+export interface Waits { readonly when?: (v: unknown) => boolean, readonly timeout?: number }
 
 /** A row's group, by the world's layout: split at slot 2,048. */
 const groupOfRow = (row: string): number => (slotOfText(row) >= 2048 ? 1 : 0)
@@ -124,10 +139,11 @@ const rowOfLens = (at: unknown): string => String(at).split('.')[1] as string
 
 /**
  * The handlers of `totals` on `methods`, each on the row it is called on, every write a handler
- * makes through `write`. A life's table watches each write for `run-writes`; the replay of a call
- * (world/calls.ts) makes a table of its own for each call it replays, so a handler runs alone.
+ * makes through `write`, and each read of a row one was told `ack` of through `read`. A life's table
+ * watches them for `run-writes` and `run-reads`; the replay of a call (world/calls.ts) makes a table
+ * of its own for each call it replays, so a handler runs alone.
  */
-export const methodTable = (write: (at: At, v: number) => Handle<Ack>): Record<(typeof METHODS)[number], (v: number, ctx: Ctx) => unknown> => ({
+export const methodTable = (write: (at: At, v: unknown) => Handle<Ack>, read: (at: At, ack: Ack, o?: Waits) => Promise<void>): Record<(typeof METHODS)[number], (v: number, ctx: Ctx) => unknown> => ({
   stamp: (v, ctx) => {
     write(ctx.at as At, v)
     return String(ctx.at)
@@ -156,6 +172,20 @@ export const methodTable = (write: (at: At, v: number) => Handle<Ack>): Record<(
     const p = PARTS[v % PARTS.length] as string
     write(root[otherOf(p)] as At, v)
     return await (root[p] as At).stamp(v)
+  },
+  look: async (v, ctx) => {
+    const at = ctx.at as At, far = (ctx.data as Record<string, At>)[otherOf(rowOfLens(at))] as At
+    const told = await write(at, v)
+    await read(at, told)
+    await read(far, await write(far, v))
+    const moved = await read(at, told, { when: (is) => is !== v, timeout: LOOK_MS }).then(() => true, () => false)
+    return { at: String(at), moved, now: ctx.now(), id: ctx.id() }
+  },
+  bump: async (v, ctx) => {
+    const at = ctx.at as At, far = (ctx.data as Record<string, At>)[otherOf(rowOfLens(at))] as At
+    const add = (is: unknown): number => 2000 + ((typeof is === 'number' ? is : 0) + v) % 1000
+    for (const row of [at, far]) await read(row, await write(row, add))
+    return String(at)
   },
 })
 
@@ -190,6 +220,8 @@ export class ServerApp {
   /** The life's method table's names, on `methods`; null elsewhere. */
   readonly methods: ReadonlySet<string> | null
   readonly #runWrites: RunWrite[] = []
+  /** The reads `run-reads` held. */
+  runReads = 0
   /** The seed's deriver record, in a configuration with a deriver; whether this server derives; its runner. */
   readonly #derivation: Derivation | null
   readonly #derives: boolean
@@ -286,13 +318,14 @@ export class ServerApp {
     return this.#pointsOpen > 0 ? `${this.#pointsOpen} fresh point${this.#pointsOpen === 1 ? '' : 's'} never ended` : null
   }
 
-  /** The handlers of `totals` on `methods`, each on the row it is called on, each write watched. */
-  #table(): Record<(typeof METHODS)[number], (v: number, ctx: Ctx) => unknown> {
-    return methodTable((at, v) => this.#runWrite(at, v))
+  /** `totals`' methods on `methods`, `fan` called on the root and the others on a row (`call-path.1`), each write watched. */
+  #table(): Record<string, unknown> {
+    const { fan, ...onRow } = methodTable((at, v) => this.#runWrite(at, v), (at, ack, o) => this.#runRead(at, ack, o))
+    return { fan, ...Object.fromEntries(Object.entries(onRow).map(([k, run]) => [k, { at: 'row', run }])) }
   }
 
   /** One write of a handler, watched by `run-writes`: done or `unknown`, unless refused at issue. */
-  #runWrite(at: At, v: number): Handle<Ack> {
+  #runWrite(at: At, v: unknown): Handle<Ack> {
     const handle = at.set(v)
     const w: RunWrite = { row: String(at), atIssue: handle.settled, answer: null }
     this.#runWrites.push(w)
@@ -306,9 +339,19 @@ export class ServerApp {
     }, (e: unknown) => {
       const code = e instanceof FeroError ? e.code : String(e)
       w.answer = { done: false, code }
-      if (!w.atIssue && code !== 'unknown') this.fault ??= `${where} ended ${code}, not done or unknown`
+      // A `set(fn)` that read, or waited to, as its run ended made no write.
+      if (!w.atIssue && code !== 'unknown' && !(typeof v === 'function' && code === 'aborted')) this.fault ??= `${where} ended ${code}, not done or unknown`
     })
     return handle
+  }
+
+  /** A handler's read of a row its write was told done for (`run-reads`; `positions.2`): never behind that. */
+  async #runRead(at: At, ack: Ack, o: Waits = {}): Promise<void> {
+    const { version } = await at.get({ version: true, ...o })
+    this.runReads++
+    if (version === undefined || !atOrPast(readVersionText(version), readVersionText(ack.version as string))) {
+      this.fault ??= `monitor: run-reads: server ${this.at} life ${this.#life}: a handler read ${String(at)} at ${version ?? 'no row'}, behind its own write at ${ack.version}`
+    }
   }
 
   /** The life's start: the opens. */

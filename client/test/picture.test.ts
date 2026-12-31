@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { AGAIN_MS } from '../src/net.ts'
-import { BAD_CURSOR, RETRY } from '../src/codec/code.ts'
+import { RETRY } from '../src/codec/code.ts'
 import { ONE_READ, PARTITION } from '../src/codec/flow.ts'
 import { versionText } from '../src/codec/version.ts'
 import { Script, settle, settled, type Any, type ServerSub } from './script.ts'
@@ -60,25 +60,24 @@ test('a partition\'s picture: one holding another row closes the link and puts n
   await go(s)
   assert.ok(s.closed.includes(ps.link))
   assert.deepEqual(s.client.reads.held('orders'), [])
-  // A partition whose own SUB stopped keeps its row; taken again, its fresh picture lacks it.
+  // A live partition's fresh picture on its own number (a skip's, subscribe.34) that lacks its row.
   const t = await start()
   t.s.put({ [K]: { n: 1 } })
   const pk = keeper()
   const p = t.f.data[K].connect(pk.fn)
   await p.ready
   const qs = subOf(t.s, PARTITION, K)
-  t.s.end(qs.link, { sub: qs.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
-  await go(t.s)
-  assert.deepEqual(p.value, { n: 1 })
+  t.s.auto.deltas = false
   t.s.put({ [K]: undefined })
-  t.f.data[K].connect()
-  await settle()
+  t.s.snap(qs.link, { sub: qs.sub.sub, first: true, last: true, place: [{ slot: slot(K), at: { epoch: 0, seq: t.s.book().seq.get(slot(K)) ?? 0 } }], rows: [] })
+  await go(t.s)
   assert.equal(p.value, undefined, 'removed')
   // The picture's remove names no version: the entry has none, and so has c.version.
   const rc = pk.got.at(-1)!.c
   assert.deepEqual(rc.diff.map((e: Any) => [e.type, e.key, e.version]), [['remove', K, undefined]])
   assert.equal(rc.version, undefined)
   assert.deepEqual(t.s.client.reads.held('orders'), [])
+  assert.equal(t.s.faults.length, 0)
 })
 
 test('a picture\'s place that names another group\'s slot, or a row its place does not name, closes the link', async () => {

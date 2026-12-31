@@ -141,8 +141,9 @@ let live: Live | null = null
 /**
  * Makes this process's client for `project` and drives it on Node's sockets, until the last
  * resource opened on it ends. Throws if one is already running, under a world, and off Node.
+ * `development`: whether the app is in development (`link-ends.6`).
  */
-export const startClient = (project: string): Client => {
+export const startClient = (project: string, development = false): Client => {
   onlyLive('no client runs in this process; its runner gives it one')
   if (live !== null) throw new Error('fero: a live client already runs in this process')
   let queued = false
@@ -151,7 +152,7 @@ export const startClient = (project: string): Client => {
     queued = true
     queueMicrotask(drive)
   }
-  const client = new Client({ project, wake, now: mono() })
+  const client = new Client({ project, wake, now: mono(), development })
   const sockets = new Sockets(client)
   // What lets the process go, while the client holds it.
   let release: (() => void) | null = null
@@ -169,15 +170,15 @@ export const startClient = (project: string): Client => {
     if (client.over) stopClient()
     else sync()
   }
-  const untick = every(TICK_MS, () => {
-    client.tick(mono())
-    if (live !== null && live.client === client) sync()
-  })
+  const held = (): void => { if (live?.client === client) sync() }
+  client.unread.onWait = held
+  const untick = every(TICK_MS, () => { client.tick(mono()); held() })
   live = {
     client,
     stop: () => {
       untick()
       sockets.closeAll()
+      client.unread.end()
       if (release !== null) { release(); release = null }
     },
   }

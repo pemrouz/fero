@@ -49,9 +49,6 @@ const PAGES: readonly { page: string, ids: readonly string[], switched: number, 
 ]
 const SLICE = { all: 135, bar: 115 }
 
-/** Ids 4.4 counts as switched though no site holds them, with the reason. */
-const NO_SITE: Readonly<Record<string, string>> = { 'world.5': 'J12: ctx.now() and ctx.id() are not built (7.2)' }
-
 /** A client site: its id, the side its off form switches, the check client DESIGN 4.2 names, and the reach count (its 5.5) it waits on, if any. */
 interface Site { readonly id: string, readonly side: Half | 'both', readonly catch: string, readonly reach?: string }
 
@@ -97,7 +94,7 @@ const SEEDED: Readonly<Record<string, readonly string[]>> = {
   'links.1': ['base'], 'links.2': ['base'], 'links.3': ['base'], 'links.5': ['base'],
   'client-sessions.5': ['lapse'], 'client-sessions.9': ['lapse'], 'presence-rows.2': ['lapse'], 'presence-rows.3': ['lapse', 'base', 'crash'],
   'writer-time.6': ['lapse'], 'methods.2': ['methods'], 'methods.10': ['methods'], 'stream-numbers.15': ['methods'], 'writer-judging.10': ['methods'],
-  'open.1': ['base'], 'open.2': ['base'], 'open.6': ['base'], 'open.8': ['solo'], 'world.1': ['base'], 'world.2': ['base'], 'fault.1': ['base --readers'],
+  'open.1': ['base'], 'open.2': ['base'], 'open.6': ['base'], 'open.8': ['solo'], 'world.1': ['base'], 'world.2': ['base'], 'world.5': ['methods'], 'fault.1': ['base --readers'],
   'derive-loop.1': ['crash'], 'derive-loop.2': ['derive'], 'derive-loop.3': ['derive'], 'derive-loop.5': ['crash'],
   'derive-loop.6': ['cut'], 'derive-loop.7': ['cut'], 'derive-loop.8': ['cut-one'], 'derive-loop.9': ['crash', 'derive'],
   'srchi-marks.6': ['crash'], 'srchi-marks.9': ['derive'],
@@ -220,7 +217,7 @@ const tally = async (out: string, jobs: number, tables: boolean): Promise<number
   const node = process.execPath
   const simRun = path.join(ROOT, 'target', 'release', 'sim-run')
 
-  // The ids, each page's switched ones: a site, or 4.4's count with none (NO_SITE).
+  // The ids, each page's switched ones: those with a site.
   const ledger = JSON.parse(readFileSync(path.join(ROOT, 'spec', 'ledger.json'), 'utf8')) as { id: string, slice: number }[]
   const scan = JSON.parse((await exec(node, ['tools/rule-scan.mjs', '--json'])).replace(/^exit \d+\n/, '')) as { file: string, id: string }[]
   const halves = new Map<string, Set<Half>>()
@@ -231,7 +228,7 @@ const tally = async (out: string, jobs: number, tables: boolean): Promise<number
   }
   const pages = PAGES.map((p) => {
     const ids = p.ids.flatMap((id) => id === 'subscribe.*' ? ledger.filter((r) => r.id.startsWith('subscribe.') && r.slice === 1).map((r) => r.id) : [id])
-    return { ...p, ids: ids.filter((id) => halves.has(id) || id in NO_SITE) }
+    return { ...p, ids: ids.filter((id) => halves.has(id)) }
   })
   for (const p of pages) if (p.ids.length !== p.switched) process.stderr.write(`tally: ${p.page} has ${p.ids.length} switched ids, 4.4 counts ${p.switched}\n`)
 
@@ -319,7 +316,7 @@ const tally = async (out: string, jobs: number, tables: boolean): Promise<number
       const okSeed = hs.length > 0 && parts.every((x) => x.seed !== undefined)
       if (ok) caught++
       if (okSeed) bySeed++
-      const why = hs.length === 0 ? (NO_SITE[id] ?? 'no site') : parts.map((x) => `${x.h}: table ${x.table ?? '-'}, seed ${x.seed ?? '-'}`).join('; ')
+      const why = hs.length === 0 ? 'no site' : parts.map((x) => `${x.h}: table ${x.table ?? '-'}, seed ${x.seed ?? '-'}`).join('; ')
       if (!ok) missed.push(`${id} (${why})`)
       results.push(`${p.page} ${id}: ${ok ? 'caught' : 'NOT caught'}${okSeed ? ', by a seed' : ''}; ${why}`)
     }

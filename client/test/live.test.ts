@@ -458,11 +458,11 @@ const freePort = async (): Promise<number> => {
 
 /**
  * A child Node process that starts the live client, opens `orders` on `address`, prints `opened`
- * once the open resolves, and then closes its link, or with no `close` makes a write. `opened` settles at that line, or
+ * once the open resolves, and then runs `last`. `opened` settles at that line, or
  * once the child ends without it. `exited` gives its output, its exit code and how long it ran, or
  * `null` for the code if it had not exited within `ms`.
  */
-const client = (address: string, close: boolean, ms: number): { opened: Promise<void>, exited: Promise<{ code: number | null, out: string, ms: number }>, kill: () => void } => {
+const client = (address: string, last: string, ms: number): { opened: Promise<void>, exited: Promise<{ code: number | null, out: string, ms: number }>, kill: () => void } => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-client-'))
   const file = path.join(dir, 'client.mjs')
   const src = (f: string): string => JSON.stringify(pathToFileURL(path.join(import.meta.dirname, '..', 'src', f)).href)
@@ -472,7 +472,7 @@ const client = (address: string, close: boolean, ms: number): { opened: Promise<
     'startClient(\'p\')',
     `const orders = await open('orders', { hosts: ${JSON.stringify(address)} })`,
     'console.log(\'opened\')',
-    close ? 'stopClient()' : 'await orders.set([\'k\'], 1)',
+    last,
   ].join('\n'))
   const t0 = performance.now()
   const c = spawn(process.execPath, [file], { stdio: ['ignore', 'pipe', 'pipe'] })
@@ -494,7 +494,7 @@ const client = (address: string, close: boolean, ms: number): { opened: Promise<
 
 test('a client started with no server up waits, dialing, and its open settles once a server starts 1 s later; then it exits by itself (2.12, "A client started before its servers")', { timeout: 30_000 }, async () => {
   const port = await freePort()
-  const c = client(`127.0.0.1:${port}`, true, 10_000)
+  const c = client(`127.0.0.1:${port}`, 'stopClient()', 10_000)
   let srv: { close: () => void } | null = null
   try {
     await new Promise((ok) => { setTimeout(ok, 1000) })
@@ -512,7 +512,7 @@ test('a client started with no server up waits, dialing, and its open settles on
 test('an idle client holds no process: its open and a write resolved and nothing waiting, it exits by itself with its server up', { timeout: 30_000 }, async () => {
   const port = await freePort()
   const srv = await doneServer(port)
-  const c = client(`127.0.0.1:${port}`, false, 10_000)
+  const c = client(`127.0.0.1:${port}`, 'await orders.set([\'k\'], 1)', 10_000)
   try {
     await c.opened
     const opened = performance.now()
@@ -522,6 +522,45 @@ test('an idle client holds no process: its open and a write resolved and nothing
     const took = Math.round(performance.now() - opened)
     // Well under the lease's next renew, a third of its 10 s, which would let it go too.
     assert.ok(took < 2000, `within 2 s of its open: ${took} ms`)
+  } finally {
+    c.kill()
+    srv.close()
+  }
+})
+
+test('a write refused with no one reading it is one line, and the process runs on: it holds it no longer than its second, and after a close() no time (error-shape.2)', { timeout: 30_000 }, async () => {
+  const port = await freePort()
+  const srv = await doneServer(port)
+  const failed = 'orders.set([\'\'], 1)\n'
+  const line = /^fero: set\(\) on orders\/ failed and nothing read its answer: invalid-key \(refused\): .*$/m
+  const cs = [
+    client(`127.0.0.1:${port}`, `${failed}setTimeout(() => { console.log('on') }, 1500)`, 10_000),
+    client(`127.0.0.1:${port}`, failed, 10_000),
+    client(`127.0.0.1:${port}`, `${failed}await orders.close()\nconsole.log('on')`, 10_000),
+  ]
+  try {
+    const [on, last, closed] = await Promise.all(cs.map((c) => c.exited))
+    for (const r of [on!, last!, closed!]) {
+      assert.equal(r.code, 0, r.out)
+      assert.match(r.out, line)
+      assert.equal(r.out.match(/failed/g)?.length, 1, r.out)
+    }
+    assert.ok(on!.out.indexOf('failed') < on!.out.indexOf('\non\n'), 'said at its second, and the timer ran after it')
+    assert.ok(closed!.out.indexOf('failed') > closed!.out.indexOf('\non\n'), 'the code after the close() ran first')
+  } finally {
+    for (const c of cs) c.kill()
+    srv.close()
+  }
+})
+
+test('a write refused at once by a client at rest is said too: it holds the process from its failure on, not from its next tick (error-shape.2)', { timeout: 30_000 }, async () => {
+  const port = await freePort()
+  const srv = await doneServer(port)
+  // At rest nothing holds the process but the timer: once it has run, the failure alone may.
+  const c = client(`127.0.0.1:${port}`, 'setTimeout(() => { orders.set([\'\'], 1) }, 250)\n', 10_000)
+  try {
+    const r = await c.exited
+    assert.deepEqual([r.code, /set\(\) on orders\/ failed and nothing read its answer: invalid-key/.test(r.out)], [0, true], r.out)
   } finally {
     c.kill()
     srv.close()
@@ -544,7 +583,8 @@ const serverProc = async (port: number, killOnWrite: boolean, pushAfterSub = fal
     'import net from \'node:net\'',
     `import { Cutter } from ${src('live.ts')}`,
     `import { ASK, HEAD, HELLO, SUB, beginFrame, readFrame, sealFrame } from ${src('codec/frame.ts')}`,
-    `import { readSub, putSnap, putDelta } from ${src('codec/flow.ts')}`,
+    `import { readSub } from ${src('codec/flow.ts')}`,
+    `import { putDelta, putSnap } from ${src('../test/server-half.ts')}`,
     `import { slotOfStep } from ${src('codec/slot.ts')}`,
     `import { Writer } from ${src('codec/num.ts')}`,
     `import { putHello } from ${src('codec/link.ts')}`,

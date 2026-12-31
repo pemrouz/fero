@@ -42,15 +42,15 @@ import { RP9_EFFECTS, rp9 } from './replay.ts'
 import { ROOT, loadModule, modulePath } from './wasm.ts'
 
 /** The site: the handle's `set`, as server/open.ts has it. */
-const SITE = "    set: (path, value, opts) => write(path, 'update', value, opts),\n"
+const SITE = "    set: (path, value, opts) => write(path, 'set', value, opts),\n"
 const PLANTS: Readonly<Record<string, { set: string, top: string, twoSame: boolean }>> = {
   RP8: {
-    set: "    set: (path, value, opts) => write(path, 'update', { v: value, id: ++rp8 }, opts),\n",
+    set: "    set: (path, value, opts) => write(path, 'set', { v: value, id: ++rp8 }, opts),\n",
     top: '\n// RP8, planted: a counter at module level that no reset clears.\nlet rp8 = 0\n',
     twoSame: true,
   },
   RP7: {
-    set: "    set: (path, value, opts) => write(path, 'update', { v: value, at: (globalThis as any)['Da' + 'te'].now() }, opts),\n",
+    set: "    set: (path, value, opts) => write(path, 'set', { v: value, at: (globalThis as any)['Da' + 'te'].now() }, opts),\n",
     top: '',
     twoSame: false,
   },

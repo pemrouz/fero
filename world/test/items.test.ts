@@ -13,7 +13,7 @@ import { beginAsk, encodeAskCall, encodeAskItem, putAskBody } from '../../client
 import { endMessage } from '../../client/src/codec/frame.ts'
 import { putValue } from '../../client/src/codec/value.ts'
 import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, readHandIn, readItems, waitedBehind } from '../items.ts'
-import { putChange, putHandIn } from '../../server/hand.ts'
+import { putChange, putHandIn } from '../../server/handler/hand.ts'
 
 const ID = Uint8Array.from({ length: 16 }, (_, k) => k + 1)
 
@@ -176,7 +176,7 @@ test('call 1\'s entries: own asks and runs\' hand-ins, each read strictly', () =
     return w.copy()
   }
   const entry = (verb: number, flags: number, b: Uint8Array): Uint8Array => body((w) => { w.u32(0); w.u8(verb); w.u8(flags); w.u32(b.length); w.raw(b) })
-  assert.deepEqual(readHandIn(entry(0, 0, hand([1, 4]))), { own: 0, hands: [{ link: 9, ask: 3, numbers: [1, 4] }] })
+  assert.deepEqual(readHandIn(entry(0, 0, hand([1, 4]))), { own: 0, hands: [{ link: 9, ask: 3, numbers: [1, 4] }], notes: 0 })
   assert.throws(() => readHandIn(entry(0, 0, hand([2, 2]))), /numbered 2/)
   assert.throws(() => readHandIn(entry(0, 0, hand([1], [0]))), /bytes after/)
   assert.throws(() => readHandIn(entry(0, 1, hand([1]))), /verb 0, flags 1/)

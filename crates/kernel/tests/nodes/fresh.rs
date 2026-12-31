@@ -1,6 +1,12 @@
 //! N-fresh (server/DESIGN.md 2.13): a fresh point is reached once each group
 //! has applied its read index, or ends with no leader known or past its wait.
+//!
+//! And a client's fresh read (`get.3`, `raft-readindex.4`; spec/READS.md picks
+//! 2 to 5, R2): its `SUB` waits at the group's leader for its read index,
+//! the apply and a look at the group's folder (spec/DISK.md 2.5), then gets
+//! its picture, or an `END` that sends it elsewhere.
 
+use super::subs::{end_msg, sub_msg};
 use super::*;
 
 /// A Node with `NAME` open, a follower whose leader known is server 1 on
@@ -270,6 +276,7 @@ fn n_fresh_a_word_to_a_peer_about_a_read_waits_for_a_look() {
 fn n_dir_lease_8_read_off_bites() {
     bites("dir-lease.8/read", "nodes::fresh::n_fresh_a_word_to_a_peer_about_a_read_waits_for_a_look");
     bites("dir-lease.8/read", "nodes::fresh::n_fresh_a_point_on_a_leader_is_reached");
+    bites("dir-lease.8/read", "nodes::fresh::n_fresh_a_client_s_read_waits_for_a_look");
 }
 
 #[test]
@@ -317,4 +324,251 @@ fn n_fresh_of_a_resource_not_open_panics_after_its_record() {
     assert!(r.is_err());
     let events: Vec<_> = tape::read(&t.tape.buf).unwrap().iter().collect();
     assert!(matches!(events.last(), Some(tape::Event::Fresh { resource: 4 })));
+}
+
+/// A one-time read, sub `sub`, of `part`'s row in group `g`; fresh with
+/// `flag`.
+fn read_of(sub: u64, g: u16, part: &str, flag: u8) -> Vec<u8> {
+    let mut m = sub_msg(sub, id(), wire::flow::ONE_READ, wire::flow::STATE, g, &[], Some(part));
+    m[1] = flag;
+    m
+}
+
+fn fresh_of(sub: u64, g: u16) -> Vec<u8> {
+    read_of(sub, g, &part(g), wire::flow::FRESH)
+}
+
+impl T {
+    /// What the last step sent link `link` of its reads: each picture's sub
+    /// number, its place in its last slot and its count of rows, and each
+    /// `END`'s sub number, code and address.
+    fn reads(&self, link: u32) -> Vec<String> {
+        let mut keys = Keys::new();
+        let mut out = Vec::new();
+        for (_, f) in self.out.frames.iter().filter(|f| f.0 == link) {
+            for m in frame::read(f, frame::CAP).unwrap().messages() {
+                out.push(if m.verb == SNAP {
+                    let s = wire::flow::snap(m.flags, m.body, &mut keys).unwrap();
+                    let at = s.place.unwrap().max_by_key(|p| p.1.seq()).unwrap().1.seq();
+                    format!("picture {} at {at}, {} rows", s.sub, s.rows.count())
+                } else {
+                    let e = wire::flow::end(m.body).unwrap();
+                    let code = [(MOVED, "moved"), (RETRY, "retry"), (code::END, "end")];
+                    let code = code.iter().find(|c| c.0 == e.code).unwrap().1;
+                    format!("{code} {} {}", e.sub, e.moved_to.unwrap_or("")).trim_end().into()
+                });
+            }
+        }
+        out
+    }
+
+    /// The read indexes the last step asked a leader's peers, each group's
+    /// context's number: a beat's context is Raft's, so its count alone.
+    fn beats(&self, g: u16) -> usize {
+        let mut n = 0;
+        for (_, f) in self.out.frames.iter().filter(|f| f.0 > 100) {
+            for m in frame::read(f, frame::CAP).unwrap().messages().filter(|m| m.verb == frame::APPEND) {
+                let Ok(wire::raft::Raft::Append(a)) = wire::raft::read(m.verb, m.flags, m.body, wire::raft::MOST)
+                else {
+                    panic!("an APPEND that does not read");
+                };
+                n += usize::from(a.fields.context.is_some() && a.fields.head.group.group == g);
+            }
+        }
+        n
+    }
+
+    /// This copy leads both groups, and client 9's write to group 0 is
+    /// committed by the two peers' disks and not yet by this one's: it is
+    /// not applied here.
+    fn ahead() -> T {
+        let mut t = T::cluster();
+        t.gain(0, 1);
+        t.gain(1, 1);
+        t.client(9);
+        t.commit(9, &part(0), 1);
+        t.frame(9, &framed(&W { part: part(0), ..w(2, 0, 2).plain() }.bytes(), 1));
+        let key = T::key(0);
+        let (index, _) = t.peers.last(key);
+        let (term, own) = (t.view(key).term, t.peers.me);
+        let me = t.peers.id(own);
+        for n in (0..3).filter(|&n| n != own) {
+            let from = t.peers.id(n);
+            t.by_peer(n, &peers::appended(key, (from, me, term), index, Kind::Entries, None));
+        }
+        assert!(t.view(key).commit == index && t.view(key).applied < index, "committed, and not applied here");
+        t
+    }
+}
+
+#[test]
+fn n_fresh_a_client_s_read_waits_for_its_index_and_the_apply() {
+    let mut t = T::ahead();
+    t.frame(9, &framed(&read_of(1, 0, &part(0), 0), 1));
+    assert_eq!(t.reads(9), ["picture 1 at 1, 1 rows", "end 1"], "a plain read is served at once, as the fold is");
+    t.frame(9, &framed(&fresh_of(2, 0), 1));
+    assert_eq!(t.reads(9), [""; 0], "it waits for its read index");
+    t.looked();
+    t.read_index(0, 0, 0);
+    assert_eq!(t.reads(9), [""; 0], "it waits for the apply");
+    t.durable();
+    // The write's own answer went at its commit.
+    assert_eq!(t.reads(9), ["picture 2 at 2, 1 rows", "end 2"]);
+    // With all applied and the look passed, its read index lets it go.
+    t.frame(9, &framed(&fresh_of(3, 0), 1));
+    t.looked();
+    assert_eq!(t.reads(9), [""; 0]);
+    t.read_index(0, 0, 0);
+    assert_eq!(t.reads(9), ["picture 3 at 2, 1 rows", "end 3"]);
+    t.done();
+}
+
+/// Its server's folder may be another's by the time it is asked, so a
+/// client's read waits for a look at its group's hold that began after it
+/// came (spec/DISK.md 2.5): with its read index given and all applied, the
+/// look alone lets it go, and one asked while a look is out waits for its
+/// own.
+#[test]
+fn n_fresh_a_client_s_read_waits_for_a_look() {
+    let mut t = T::ahead();
+    t.durable();
+    t.frame(9, &framed(&fresh_of(1, 0), 1));
+    assert_eq!(t.out.looks, [tape::Group { resource: id(), group: 0 }]);
+    t.read_index(0, 0, 0);
+    assert_eq!(t.reads(9), [""; 0], "no look passed yet");
+    t.frame(9, &framed(&[fresh_of(2, 0), fresh_of(3, 1)].concat(), 1));
+    assert_eq!(t.out.looks, [0, 1].map(|group| tape::Group { resource: id(), group }), "a look of its own");
+    t.looked();
+    assert_eq!(t.reads(9), ["picture 1 at 2, 1 rows", "end 1"], "the first look answers what asked it");
+    t.read_index(0, 0, 0);
+    t.read_index(1, 0, 0);
+    assert_eq!(t.reads(9), [""; 0]);
+    t.looked();
+    assert_eq!(t.reads(9), ["picture 2 at 2, 1 rows", "end 2", "picture 3 at 0, 0 rows", "end 3"]);
+    t.done();
+}
+
+/// A table lost while a client's fresh read waits, for its look or for the
+/// table to be held again (spec/DISK.md 2.6): the read goes to the server
+/// that holds it now, or, with none known, ends `retry`, and what its read
+/// index or a mark says after sends nothing.
+#[test]
+fn n_fresh_a_read_of_a_table_lost_goes_to_its_holder() {
+    for (address, said) in [("peer:7", "moved"), ("", "retry")] {
+        let mut t = T::ahead();
+        let ends = |n: u64| format!("{said} {n} {address}").trim_end().to_string();
+        t.frame(9, &framed(&[fresh_of(1, 0), fresh_of(2, 1)].concat(), 1));
+        t.step(NodeIn::Hand(tape::Hand::Holder { resource: 1, address }));
+        assert_eq!(t.reads(9), [ends(1), ends(2)]);
+        t.looked();
+        assert_eq!(t.reads(9), [""; 0], "nothing more of them");
+        t.frame(9, &framed(&fresh_of(3, 0), 1));
+        assert_eq!(t.reads(9), [ends(3)], "one that comes while it is lost");
+        t.done();
+    }
+}
+
+#[test]
+fn n_fresh_reads_of_one_step_share_a_read_index() {
+    let mut t = T::ahead();
+    t.client(8);
+    t.frame(9, &framed(&[fresh_of(1, 0), fresh_of(2, 1), fresh_of(3, 0)].concat(), 1));
+    assert_eq!((t.beats(0), t.beats(1)), (2, 2), "one beat to each peer a group");
+    assert_eq!(t.out.looks.len(), 2, "and one look a group");
+    t.frame(8, &framed(&fresh_of(1, 0), 1));
+    t.looked();
+    t.looked();
+    t.read_index(0, 0, 0);
+    t.read_index(1, 0, 0);
+    assert_eq!(t.reads(9), ["picture 2 at 0, 0 rows", "end 2"]);
+    t.durable();
+    let served = |t: &T, link| t.reads(link).iter().filter(|r| r.starts_with("picture")).count();
+    assert_eq!((served(&t, 9), served(&t, 8)), (2, 1), "a later step's index answers the earlier steps' too");
+    t.done();
+}
+
+#[test]
+fn n_fresh_a_copy_that_does_not_lead_sends_a_client_on() {
+    let mut t = T::cluster();
+    t.peer_leads(0);
+    t.client(9);
+    t.frame(9, &framed(&[fresh_of(1, 0), fresh_of(2, 1)].concat(), 1));
+    assert_eq!(t.reads(9), ["moved 1 peer:2", "retry 2"], "server 1 leads group 0; no one group 1");
+    // A resource not open is `flow`'s to end.
+    let mut other = sub_msg(3, [5; 16], wire::flow::ONE_READ, wire::flow::STATE, 0, &[], Some("a"));
+    other[1] = wire::flow::FRESH;
+    t.frame(9, &framed(&other, 1));
+    assert_eq!(t.reads(9), ["retry 3"]);
+    t.done();
+}
+
+#[test]
+fn n_fresh_a_read_whose_lead_is_lost_ends_retry() {
+    let mut t = T::ahead();
+    t.frame(9, &framed(&[fresh_of(1, 0), fresh_of(2, 1)].concat(), 1));
+    t.unseat(T::key(0));
+    assert_eq!(t.reads(9).iter().filter(|r| *r == "retry 1").count(), 1);
+    t.durable();
+    t.gain(0, 3);
+    assert_eq!(t.reads(9), [""; 0], "nothing more of it");
+    // The other group's lead stands, and so does its read.
+    t.looked();
+    t.read_index(1, 0, 0);
+    assert_eq!(t.reads(9), ["picture 2 at 0, 0 rows", "end 2"]);
+    t.done();
+}
+
+#[test]
+fn n_fresh_a_read_past_its_wait_and_one_at_a_close_end_retry() {
+    let mut t = T::ahead();
+    t.tick(100);
+    t.frame(9, &framed(&fresh_of(1, 1), 1));
+    let at = |t: &mut T, ms: u64| t.step(NodeIn::Tick { steady_ns: ms * 1_000_000, wall_ms: ms });
+    at(&mut t, 100 + FRESH_MS - 1);
+    assert_eq!(t.reads(9), [""; 0]);
+    at(&mut t, 100 + FRESH_MS);
+    assert_eq!(t.reads(9), ["retry 1"]);
+    t.frame(9, &framed(&fresh_of(2, 1), 1));
+    t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
+    assert_eq!(t.reads(9), ["retry 2"], "no client is left to wait");
+    t.done();
+}
+
+#[test]
+fn n_fresh_a_read_its_client_let_go_of_sends_nothing() {
+    // Its `END`, a plain read on its number, and its link's end.
+    let mut t = T::ahead();
+    t.frame(9, &framed(&fresh_of(1, 1), 1));
+    t.frame(9, &framed(&end_msg(1), 1));
+    t.read_index(1, 0, 0);
+    assert_eq!(t.reads(9), [""; 0]);
+    t.frame(9, &framed(&fresh_of(2, 1), 1));
+    t.frame(9, &framed(&read_of(2, 0, &part(0), 0), 1));
+    assert_eq!(t.reads(9), ["picture 2 at 1, 1 rows", "end 2"]);
+    t.read_index(1, 0, 0);
+    assert_eq!(t.reads(9), [""; 0]);
+    // A fresh read on the number of a live link ends the link's.
+    t.frame(9, &framed(&sub_msg(3, id(), wire::flow::WHOLE, wire::flow::STATE, 0, &[], None), 1));
+    assert_eq!(t.reads(9), ["picture 3 at 1, 1 rows"]);
+    t.frame(9, &framed(&fresh_of(3, 1), 1));
+    t.durable();
+    assert_eq!(t.reads(9), [""; 0], "the write applied goes to no one");
+    t.frame(9, &framed(&fresh_of(4, 0), 1));
+    t.step(NodeIn::LinkDown { link: 9 });
+    t.client(9);
+    t.read_index(0, 0, 0);
+    assert_eq!(t.reads(9), [""; 0]);
+    t.done();
+}
+
+/// `raft-readindex.4` off: served at the read state, from a fold short of
+/// the index.
+#[cfg(feature = "switch")]
+#[test]
+fn n_fresh_raft_readindex_4_off_bites() {
+    bites_saying(
+        "raft-readindex.4",
+        "nodes::fresh::n_fresh_a_client_s_read_waits_for_its_index_and_the_apply",
+        "it waits for the apply",
+    );
 }

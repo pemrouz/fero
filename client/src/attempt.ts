@@ -64,8 +64,10 @@ export interface Attempt {
   readonly resource: string
   /** The handle that issued it, if one did: its close() answers it (`open.6`). */
   readonly holder: object | null
-  /** When it was made, on the client's clock. */
-  readonly made: number
+  /** On the client's clock, when a call ends with no definite answer, and a write no copy of which left. */
+  readonly until: number
+  /** Whether it is a call made with `retry`: lost with its server or its link, it is asked anew (`methods.11`). */
+  readonly retry: boolean
   /**
    * Its encoded bytes while it waits in the client's queue of app writes (`write-surface.12`);
    * -1 when it does not count there, or waits no more.
@@ -80,11 +82,11 @@ export interface Attempt {
   at: number
   /** The link it waits on, in 'wait': a copy is put only on a link that is up. */
   wait: number | null
-  /** Whether any copy left the client (a link's frame took it). */
+  /** Whether any copy left the client (a link's frame took it), an ask before it of its call too. */
   left: boolean
   /** Whether the latest copy was answered that it was not taken (`retry`, `no-leader`, `moved`, `gap`). */
   clear: boolean
-  /** Whether a copy before the latest left and may have been taken: no answer said it was not. */
+  /** Whether a copy before the latest, or a lost ask of its call, may have been taken: no answer said it was not. */
   unsure: boolean
   /** The code of its last answer, for question 1's (B). */
   last: number | null

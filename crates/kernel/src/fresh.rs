@@ -14,14 +14,36 @@
 //! the life's first tick is timed from that tick. A close drops the
 //! resource's points with no item, those ended and not yet gathered by a
 //! take among them.
+//!
+//! **A fresh read of a client's** (`get.3`; spec/READS.md picks 2 to 5): a
+//! one-time read's `SUB` with its flag set. Where this copy leads its
+//! group, it waits here: those that came in one step for one group are one
+//! round, a point of that group alone numbered from 2^32 up, past any the
+//! main thread asks, so they share one read index. Once the round is
+//! reached `flow` serves each as it came, from a fold at or past that
+//! index. A lead lost, the wait past and a close end each `retry`, and a
+//! table lost to a live server `moved`, there; its client's `END`, its
+//! number used again and its link's end drop it.
+//!
+//! Every read index a point or a round asks waits for a look at the
+//! group's folder that began after it was asked, where the copy that
+//! answers for the group stands (`consensus/voice.rs`; spec/DISK.md 2.5).
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
+use rule::rule;
+use wire::code::{MOVED, RETRY};
 use wire::num::{ix, put_varint};
 use wire::tape::{Hand, MOST_TARGET};
 
 use crate::line::item;
+use crate::live::{remote, KEPT};
 use crate::node::{HandTo, Node, NodeOut, Resource};
+
+/// How a point ends: reached, or not, its readers then sent to a server
+/// when one is known.
+type Ends<'t> = Result<(), Option<&'t str>>;
 
 /// One open fresh point.
 #[derive(Debug)]
@@ -33,99 +55,32 @@ pub(crate) struct Point {
     at: Option<u64>,
     /// Each group's read index, once Raft gave it.
     index: [Option<u64>; 2],
-    /// Whether each group's copy has applied up to its read index.
-    reached: [bool; 2],
-    /// The groups this Node holds: both under `Threads::One`.
-    held: [bool; 2],
+    /// The groups it still waits on, of those this Node holds or a round's
+    /// one group: until each one's copy has applied up to its read index.
+    waits: [bool; 2],
+    /// A round's `SUB`s: each its link, its sub number and its body.
+    subs: Vec<(u32, u64, Vec<u8>)>,
 }
 
 impl Node {
     /// Call 9: a fresh point of resource `number`. Gives its number.
     pub(crate) fn fresh(&mut self, number: u64, out: &mut NodeOut) -> u64 {
-        let r = self
-            .resources
-            .get(&number)
-            .expect("kernel: a fresh point of a resource not open is the caller's fault (server/DESIGN.md 2.13)");
+        assert!(
+            self.resources.contains_key(&number),
+            "kernel: a fresh point of a resource not open is the caller's fault (server/DESIGN.md 2.13)"
+        );
         let point = self.point_next;
         assert!(
             point <= MOST_TARGET,
             "kernel: a life's fresh points pass 2^32, Raft's target bound (SHAPES 10.1, call 9; server/DESIGN.md 2.13)"
         );
         self.point_next += 1;
-        if r.groups.iter().flatten().any(|h| h.leader.is_none()) {
-            self.ended.push((number, point, false));
-            return point;
-        }
-        let at = self.ticked.then_some(self.now);
-        let held = [true, true];
-        self.points.insert(point, Point { resource: number, at, index: [None; 2], reached: [false; 2], held });
-        for g in 0..2u16 {
-            out.reads.push((r.id, g, point));
-        }
+        self.fresh_group(number, point, out);
         point
     }
 
-    /// Raft fact 9: the read index `index` for `point` on `group` of
-    /// resource `number`. One for a point Node does not hold, of another
-    /// resource, or for a group that has its index is passed over.
-    pub(crate) fn read_index(&mut self, number: u64, group: u16, index: u64, point: u64) {
-        let g = ix(u32::from(group));
-        let Some(p) = self.points.get_mut(&point) else { return };
-        if p.resource != number || p.index[g].is_some() {
-            return;
-        }
-        p.index[g] = Some(index);
-        self.reach(number, group);
-    }
-
-    /// Marks each point of resource `number` whose read index on `group`
-    /// this copy has applied, and ends each point both groups reached, in
-    /// point order.
-    pub(crate) fn reach(&mut self, number: u64, group: u16) {
-        let g = ix(u32::from(group));
-        let Some(r) = self.resources.get(&number) else { return };
-        let Some(h) = r.groups[g].as_ref() else { return };
-        let applied = h.g.applied();
-        let mut done = Vec::new();
-        for (&n, p) in &mut self.points {
-            if p.resource != number {
-                continue;
-            }
-            if p.index[g].is_some_and(|i| applied >= i) {
-                p.reached[g] = true;
-            }
-            if p.reached.iter().zip(p.held).all(|(r, h)| *r || !h) {
-                done.push(n);
-            }
-        }
-        for n in done {
-            self.points.remove(&n);
-            self.point_ended(number, n, true);
-        }
-    }
-
-    /// At a tick: a point asked before the life's first tick is timed from
-    /// it, and each point open `fresh_ms` or more ends not reached.
-    pub(crate) fn fresh_deadlines(&mut self) {
-        let (now, wait) = (self.now, self.fresh_ms);
-        for p in self.points.values_mut() {
-            p.at.get_or_insert(now);
-        }
-        let due: Vec<u64> = self
-            .points
-            .iter()
-            .filter(|(_, p)| p.at.is_some_and(|a| now >= a.saturating_add(wait)))
-            .map(|(&n, _)| n)
-            .collect();
-        for n in due {
-            if let Some(p) = self.points.remove(&n) {
-                self.point_ended(p.resource, n, false);
-            }
-        }
-    }
-
-    /// Form 11 (spec/SHELL.md 2.15): point `point` of resource `number`,
-    /// numbered by the hub, on this thread's group.
+    /// Point `point` of resource `number`, on the groups this Node holds:
+    /// call 9's, or form 11's (spec/SHELL.md 2.15), numbered by the hub.
     pub(crate) fn fresh_group(&mut self, number: u64, point: u64, out: &mut NodeOut) {
         let r = &self.resources[&number];
         let held = [r.holds(0), r.holds(1)];
@@ -133,12 +88,129 @@ impl Node {
             self.point_ended(number, point, false);
             return;
         }
-        let id = r.id;
+        self.point_open(number, point, held, out);
+    }
+
+    /// Asks the read index of each group in `waits` for a new point.
+    fn point_open(&mut self, number: u64, point: u64, waits: [bool; 2], out: &mut NodeOut) {
         let at = self.ticked.then_some(self.now);
-        self.points.insert(point, Point { resource: number, at, index: [None; 2], reached: [false; 2], held });
-        for g in (0..2u16).filter(|&g| held[ix(u32::from(g))]) {
-            out.reads.push((id, g, point));
+        let p = Point { resource: number, at, index: [None; 2], waits, subs: Vec::new() };
+        self.points.insert(point, p);
+        let id = self.resources[&number].id;
+        out.reads.extend((0..2u16).filter(|&g| waits[ix(u32::from(g))]).map(|g| (id, g, point)));
+    }
+
+    /// A fresh `SUB` that came on `link`, `body` its message's: into this
+    /// step's round where this copy leads its group, else ended `moved` or
+    /// `retry`. One for a group not here is `flow`'s to end: false.
+    pub(crate) fn fresh_sub(&mut self, link: u32, s: &wire::flow::Sub<'_>, body: &[u8], out: &mut NodeOut) -> bool {
+        let Some(&number) = self.ids.get(&s.resource) else { return false };
+        let group = ix(u32::from(s.group));
+        let Some(h) = self.resources[&number].groups.get(group).and_then(Option::as_ref) else { return false };
+        let (leads, leader) = (h.term.is_some(), h.leader.filter(|&l| l != self.me));
+        // What its number held in `flow` ends, as at any `SUB`.
+        self.end_sub(remote(link), s.sub);
+        if !leads {
+            let to = leader.map(|l| String::from(self.address_of(l)));
+            self.unserved(link, s.sub, to.as_deref().filter(|a| !a.is_empty()), out);
+            return true;
         }
+        let asked = |r: &&([u8; 16], u16, u64)| r.2 > MOST_TARGET && r.0 == s.resource && r.1 == s.group;
+        let round = out.reads.iter().find(asked).map_or(MOST_TARGET + 1 + self.rounds, |r| r.2);
+        if !self.points.contains_key(&round) {
+            self.rounds += 1;
+            self.point_open(number, round, core::array::from_fn(|g| g == group), out);
+        }
+        self.points.get_mut(&round).expect("kernel: a round just opened").subs.push((link, s.sub, body.to_vec()));
+        true
+    }
+
+    /// A fresh `SUB` ended with no picture: `moved` to `to`, or `retry`.
+    fn unserved(&mut self, link: u32, sub: u64, to: Option<&str>, out: &mut NodeOut) {
+        let mut msg = Vec::new();
+        let code = if to.is_some() { MOVED } else { RETRY };
+        wire::flow::put_end(&mut msg, sub, code, to, None).expect("kernel: an END fits a message");
+        self.send(link, &msg, out);
+    }
+
+    /// The `SUB`s waiting on `link`, all or the one numbered `sub`, go with
+    /// no `END`.
+    pub(crate) fn fresh_dropped(&mut self, link: u32, sub: Option<u64>) {
+        for p in self.points.values_mut() {
+            p.subs.retain(|s| s.0 != link || sub.is_some_and(|n| n != s.1));
+        }
+    }
+
+    /// Point `n` is over: a main thread's ends, a round's `SUB`s are served
+    /// or end `moved` or `retry`.
+    fn point_over(&mut self, n: u64, ends: Ends<'_>, out: &mut NodeOut) {
+        let Some(p) = self.points.remove(&n) else { return };
+        if n <= MOST_TARGET {
+            self.point_ended(p.resource, n, ends.is_ok());
+        }
+        for (link, sub, body) in p.subs {
+            match ends {
+                Ok(()) => self.serve(remote(link), wire::flow::sub(&body).expect(KEPT)),
+                Err(to) => self.unserved(link, sub, to, out),
+            }
+        }
+    }
+
+    /// The rounds of resource `number`, those of `group` or all, are over,
+    /// not reached: the group's lead is lost, so Raft dropped the read
+    /// indexes asked of it, or the resource closed, or its table is lost to
+    /// the server at `to`.
+    pub(crate) fn rounds_over(&mut self, number: u64, group: Option<u16>, to: Option<&str>, out: &mut NodeOut) {
+        let of = |p: &Point| p.resource == number && group.is_none_or(|g| p.waits[ix(u32::from(g))]);
+        self.points_over(Err(to), out, |n, p| n > MOST_TARGET && of(p));
+    }
+
+    /// Each point `of` names is over, in point order.
+    fn points_over(&mut self, ends: Ends<'_>, out: &mut NodeOut, mut of: impl FnMut(u64, &mut Point) -> bool) {
+        let over: Vec<u64> = self.points.iter_mut().filter_map(|(&n, p)| of(n, p).then_some(n)).collect();
+        for n in over {
+            self.point_over(n, ends, out);
+        }
+    }
+
+    /// Raft fact 9: the read index `index` for `point` on `group` of
+    /// resource `number`. One for a point Node does not hold, of another
+    /// resource, or for a group that has its index is passed over.
+    pub(crate) fn read_index(&mut self, number: u64, group: u16, index: u64, point: u64, out: &mut NodeOut) {
+        let g = ix(u32::from(group));
+        let Some(p) = self.points.get_mut(&point) else { return };
+        if p.resource != number || p.index[g].is_some() {
+            return;
+        }
+        p.index[g] = Some(index);
+        self.reach(number, group, out);
+    }
+
+    /// Marks each point of resource `number` whose read index on `group`
+    /// this copy has applied, and ends each point both groups reached.
+    pub(crate) fn reach(&mut self, number: u64, group: u16, out: &mut NodeOut) {
+        if self.points.is_empty() {
+            return;
+        }
+        let g = ix(u32::from(group));
+        let Some(h) = self.resources.get(&number).and_then(|r| r.groups[g].as_ref()) else { return };
+        let applied = h.g.applied();
+        self.points_over(Ok(()), out, |_, p| {
+            // `raft-readindex.4`: a fresh read answers from a fold that has
+            // reached its index. Off, from the fold as its read state finds
+            // it.
+            if p.resource == number && p.index[g].is_some_and(|i| rule!("raft-readindex.4", applied >= i, off = true)) {
+                p.waits[g] = false;
+            }
+            p.resource == number && p.waits == [false; 2]
+        });
+    }
+
+    /// At a tick: a point asked before the life's first tick is timed from
+    /// it, and each point open `fresh_ms` or more ends not reached.
+    pub(crate) fn fresh_deadlines(&mut self, out: &mut NodeOut) {
+        let (now, wait) = (self.now, self.fresh_ms);
+        self.points_over(Err(None), out, |_, p| now >= p.at.get_or_insert(now).saturating_add(wait));
     }
 
     /// A point's own half ended: under `Threads::One` the point ended;
@@ -192,8 +264,10 @@ impl Node {
     }
 
     /// A close: the resource's points go, with no item, those ended but
-    /// not yet gathered too (SHAPES 10.3, kind 12), and their halves.
-    pub(crate) fn fresh_closed(&mut self, number: u64) {
+    /// not yet gathered too (SHAPES 10.3, kind 12), and their halves. Its
+    /// rounds' `SUB`s end `retry`.
+    pub(crate) fn fresh_closed(&mut self, number: u64, out: &mut NodeOut) {
+        self.rounds_over(number, None, None, out);
         self.points.retain(|_, p| p.resource != number);
         self.ended.retain(|&(r, _, _)| r != number);
         self.halves.retain(|_, h| h.0 != number);

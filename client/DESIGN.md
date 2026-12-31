@@ -30,18 +30,19 @@ Words used throughout:
 ```
 client/src/   index.ts (the open)  opening.ts (what a server's open checks too)
               client.ts (the step object)  live.ts (drives one on Node's sockets)
-              world.ts (clock, ids, timers)  node.ts (sockets, child processes)
+              world.ts (clock, ids, timers, collector)  node.ts (sockets, child processes)
               rule.ts (marker)  rule-env.ts (RULE_OFF, loaded by a runner)  fault.ts (fault printer)
+              unread.ts (failures nobody read)
               data.ts (the one seam onto data 5)
               net link opens route stream attempt attempts queue behind lease (each keeps its part's state)
               lens key size write op batch room setfn call handle error (the verbs)
               select reads subs picture fold connect get positions (the reads)
               codec/ num text crc version slot value change record batch frame cursor link ask answer code flow
-client/test/  node --test; golden.test.ts reads crates/wire/golden
+client/test/  node --test; golden.test.ts reads crates/wire/golden; server-half.ts, the messages the kernel writes
 crates/flow/  lib.rs (the door)  effect.rs  ring.rs  delta.rs  part.rs  log.rs  snap.rs  queue.rs
 ```
 
-`client.ts` joins the parts: `opens.ts` keeps the resources and their hints, `stream.ts` the session and the other streams, `attempts.ts` the writes and calls not ended (one of them is `attempt.ts`'s `Attempt`), `queue.ts` the queue of 2.3, `behind.ts` what waits for a selection. `select.ts` keeps one read side a resource (`reads.ts`: its store, its selections, what each frame does); `subs.ts` puts the subscriptions on their links, and `picture.ts` joins a picture's parts. `net.ts` is what `client.ts` gives them all: the time, the links, the ways out. `codec/link.ts` is the twin of `wire`'s link.rs (`HELLO`, `PING`); `link.ts` is the link itself. The server imports the client's marker, `world.ts`, `fault.ts`, errors, handles, stream code, step object and codec. The client imports nothing of the server's.
+`client.ts` joins the parts: `opens.ts` keeps the resources and their hints, `stream.ts` the session and the other streams, `attempts.ts` the writes and calls not ended (one of them is `attempt.ts`'s `Attempt`), `queue.ts` the queue of 2.3, `behind.ts` what waits for a selection. `select.ts` keeps one read side a resource (`reads.ts`: its store, its selections, what each frame does; `kept.ts`: the rows closed selections leave under a size); `subs.ts` puts the subscriptions on their links, and `picture.ts` joins a picture's parts. `net.ts` is what `client.ts` gives them all: the time, the links, the ways out. `codec/link.ts` is the twin of `wire`'s link.rs (`HELLO`, `PING`); `link.ts` is the link itself. The server imports the client's marker, `world.ts`, `fault.ts`, errors, handles, stream code, step object and codec. The client imports nothing of the server's.
 
 **Walls**, held by `tools/walls.mjs`, and `flow`'s by its `tests/rules.rs`:
 
@@ -49,7 +50,7 @@ crates/flow/  lib.rs (the door)  effect.rs  ring.rs  delta.rs  part.rs  log.rs  
 - Only `world.ts` names `Date`, `performance`, `Math.random`, `crypto` or a timer. Only `node.ts` names `net` or `child_process`.
 - The import cone of `index.ts` names no `node:` module and has no top-level `await`, so a browser can load it.
 - Only `data.ts` imports `data`. No fero table keeps `data`'s rows or compares them by identity (`fold-all.6`), with two exceptions on a client (V5-61): one fold compares a row's object before and after its own `lane()` call, and a field's link keeps the last value it gave.
-- No `WeakRef` and no `FinalizationRegistry` (`link-ends.1`).
+- No `WeakRef`, and `FinalizationRegistry` in `world.ts` alone, for the line in development (2.9): the collector never ends a link (`link-ends.1`).
 - `flow` has no std, no `unsafe`, no I/O, no clock and no randomness. It depends on `wire` and `rule` only, never on `kernel`.
 
 ## 2. How it works
@@ -69,9 +70,11 @@ A write asks for one drain through `wake`: a microtask on a live client, the ste
 
 A process has one client and one session, shared by every resource. `useClient` names it, and `open`'s third argument names another; with neither, `open` rejects with a fault.
 
-`live.ts` drives one client on Node's sockets (`startClient`, `stopClient`; [SHELL](../spec/SHELL.md) 2.12). It ticks every 10 ms (`TICK_MS`) and keeps the process alive while `waits()` says so: an open, a write or a call, a held answer, a `get()`, a `set(fn)` or an open `connect()` link. The lease's own writes do not hold the process. A shell that ticks only when something is due asks `due()`: the lease's next renew, the earliest wait of 2.4, or the next lookup of find.ts. The client counts its frames, encodes, `lane()` calls and commit objects in a tally that the counted pins read (5.5).
+`live.ts` drives one client on Node's sockets (`startClient`, `stopClient`; [SHELL](../spec/SHELL.md) 2.12). It ticks every 10 ms (`TICK_MS`) and keeps the process alive while `waits()` says so: an open, a write or a call, a failure of one that no one has read yet, a held answer, a `get()`, a `set(fn)` or an open `connect()` link. The lease's own writes do not hold the process. A shell that ticks only when something is due asks `due()`: the lease's next renew, the earliest wait of 2.4, a failure's second, or the next lookup of find.ts. The client counts its frames, encodes, `lane()` calls and commit objects in a tally that the counted pins read (5.5).
 
 Two printers are options: `fault` for a link's faults (link -1 is a fault of no link), and `print` for what app callbacks throw. The second is the fault printer (`fault.ts`): one line for each place and kind of throw, never the message or a row. It reads the stack of the first 64 throws of a place and kind, then of one in 64, picked by a hash of the count, so a second bug in the same place still shows.
+
+**A failure nobody reads** (`error-shape.2`; [METHODS](../spec/METHODS.md) pick 5; `unread.ts`). Every handle app code gets comes through the client's one `Unread`, whose `given` asks the handle to tell it of an error that no one awaits. It keeps the first 64 for a second each, on the client's ticks, and says those still unread through `say`, the ones alike as one line. An assignment's and a `delete`'s are said at the next tick, since no one can read them. At a done write it costs one closure, some 25 ns *(measured, provisional)*. A server's main thread has one of its own, for its handles and its handlers' (server page 2.9). A deriver's marked write tells its own maker first, so `derive-loop.3`'s line is the only one.
 
 #### Links
 
@@ -84,13 +87,13 @@ One link an address (`links.1`), which carries every resource. The first message
 Refused at issue:
 
 - `bad-name`: a name that is empty, starts with `#`, is too long for a frame, or has no UTF-8 form.
-- `config`: both `hosts` and `rendezvous`; an empty list, or an address that is not text, in either; any key but those two and `server: false` (a server's keys and unknown ones alike).
+- `config`: both `hosts` and `rendezvous`; an empty list, or an address that is not text, in either; a reading key out of its form or range, or a `hold` that is neither `'all'` nor a size from 1MB (below); any key but those, `server: false`, `linger`, `connect` and `hold` (a server's keys and unknown ones alike).
 
 The steps (`open.2`):
 
 1. A link to a seed, in `hosts` order; with no `hosts`, the seeds a directory lists (below).
 2. One hint with the resource check. At the client's first open the hint of `#sessions` goes beside it, and the lease's first write (2.7).
-3. Once both hints are answered the open resolves: the layout and the leaders are known, and no rows are loaded.
+3. Once both hints are answered the open resolves: the layout and the leaders are known, and no rows are loaded. With `hold: 'all'` it waits for the rows, and with no answer within `connect.wait` it goes on without a server (both below).
 
 | What comes back | What the open does |
 |---|---|
@@ -103,19 +106,25 @@ The steps (`open.2`):
 
 A failed open is forgotten, so the next open of the name starts again.
 
+**No server within `connect.wait`** (`open.4`; spec/READS.md pick 19). The wait runs on the client's ticks from the first open of the name that waits, until both hints are answered. When it passes, the client prints one line naming who is missing: each address its hints go to, or the directory that gave none. Every open that waits resolves, with no layout, and a later open of the name resolves at once. What is asked then waits for the layout: a write is held, and still ends `timeout` after `WRITE_MS` if no copy left (2.4); a `get()`, a `get({ when })`, a link and a `changes()` send nothing, and a handle's `value` throws `not-ready`. Once a server answers, each goes on as if asked then. A root `get()` with no whole held stays `not-held`. The hints go round as before; a refusal that would have ended the open ends with its code what waits and what is asked of the handle after it, and the resource is forgotten.
+
+**`hold: 'all'`** (`open.3`). The open asks for a whole selection on the resource (2.8) at the call, holds it until its handle's `close()`, and resolves once the first picture of every group is folded, however long that takes once a server has answered. With no server within `connect.wait` it resolves as any open does, and the pictures come when they come. `f.data.connect()` and every link share that whole with no `SUB` of their own, and `get()` answers from the store. It is a link with no callback, so it costs the others nothing, holds the process as a link does ([SHELL](../spec/SHELL.md) 2.12), and at its `close()` the whole lingers if another handle of the resource stays open. A stop ends it as it ends any link: before the pictures the open rejects with the code, with no line; after, one fault line says so, and every row is held no more (2.9, "On the root"). `hold` as a size, such as `'200MB'`, keeps closed selections' rows (2.8); the open resolves as any.
+
 **A check on every link.** The first `ASK` for a resource on a new link carries the resource check. A check that did not pass, as `retry` from a server whose app has not opened the resource yet, rides the next copy there again. Until one passes there, `wrong-cluster` to an ask with no check is no verdict: the attempt goes again after the not-now wait. A `SUB` never carries one, and goes only on a link where the check was answered: a hint goes first. Told `moved` there, the `SUB` goes to the server it names, as at an `END moved`. A check on a `SUB` would have nothing to answer it, since a resume gets no `SNAP`.
 
 **The handle** is `{ name, data, set, remove, touch, batch, close }`, one an open. `close()` gives true the first time. It answers only this handle's writes and calls in flight, `closed`: outcome `unknown` once a copy left, else `refused`, and their numbers become holes (2.4). The resource ends with its last handle: its selections end, reads in flight reject `closed`, and a later write is `closed` at issue. Links close only with the client's last resource, closed or refused at its open; then `#sessions` is forgotten and the lease stops, and the next open starts as the first did (`open.6`).
 
 **Config.** The one reader of flags, variables and files is `server/config.ts`, never `client/`: a browser's cone names no Node module, so a browser reads its call alone. On Node `hosts` and `server` come from the first of a flag, the call, a variable, then a `fero.opt.ts` file, and in each layer but the call the resource's own name comes first (`--fero.orders.hosts`, `FERO_ORDERS_HOSTS`). A `false` for `server` on any rung keeps the resource a client, and a `true` above it is refused `config`. `FERO_CONFIG=off` gives the call alone. The project is read so too, at the open that starts the process's client ([SHELL](../spec/SHELL.md) 2.12); while that client runs, another project is refused `config` (`config-cascade.3`).
 
+**The reading keys** (spec/READS.md pick 15). `linger: { ms }` is how long a selection with no link stays subscribed (2.8): whole milliseconds from 0 to 60000, 1000 unless given. `connect: { wait }` is how long an open looks before it says who is missing: a Duration from 100 ms to 10 minutes, 10 s unless given; passed, the open goes on without a server (above). Anything else in either is `config`. A resource takes both at its first open; a later open of the name changes neither. On Node each comes from the first of a flag, the call, a variable, then a file, as `hosts` does, the resource's own name first in each layer but the call (`--fero.orders.linger.ms`, `FERO_ORDERS_LINGER_MS`). The names, defaults and ranges are V5-108's, in `opening.ts`: `KEYS`, and `READING`, the one table of both keys that the call and the config reader read.
+
 **Finding** (`find.ts`, [HEAL](../spec/HEAL.md) 2.13). With no `hosts`, a resource's seeds come from a directory: its `rendezvous` addresses (`127.0.0.1:3376` unless given) are dialed in turn as role directory, each link's `HELLO` must name the role directory and no project, and one `LOOKUP` asks for the name. The `LISTING`'s addresses are the seeds, in order. The first lookup goes at once; after a listing of none or a lost link, as one that gave no listing in 5 s is taken to be, the next waits 100 ms, then twice the last, at most 5 s, and never gives up (`soft-directory.10`). A link to a directory closes once no lookup waits on it. A check answered `wrong-cluster`, or naming another id than the first check gave (`soft-directory.13`), drops its address; once every listed one is dropped, the client looks up again. Once a check is answered, the members it names are the seeds, and a lookup goes again only when each has failed since, while they are still tried (`soft-directory.9`). With `hosts`, a hint goes to those then, after 200 ms, if one of them is no member it knows: a server just started names itself alone, and its group may have other members by the time it dies. An attempt's answer whose check names another id is a fault of its link.
 
-Not built yet: a group's incarnation read from an answer, and a link again after `wrong-cluster` (HEAL 2.15). `connect.wait` (API 3.1) is not built either.
+Not built yet: a group's incarnation read from an answer, and a link again after `wrong-cluster` (HEAL 2.15).
 
 ### 2.3 The lens and a write
 
-`f.data` is a `Proxy` over a frozen path. A step makes a new lens, and sends and keeps nothing (`lens.1`). A call reads its last step as the verb (`lens.2`): `set`, `remove`, `touch`, `get`, `connect`; any other name is a method call (2.6). Seven names that other code probes for (`then`, `toJSON`, `constructor`, `$$typeof`, `asymmetricMatch`, `nodeType`, `subscribe`) read `undefined` (`lens.3`). `String(lens)` is the resource and its path, dot-joined. An assignment is a `set` and `delete` a `remove`; with no handle to give, a refusal at issue throws there.
+`f.data` is a `Proxy` over a frozen path. A step makes a new lens, and sends and keeps nothing (`lens.1`). A call reads its last step as the verb (`lens.2`): `set`, `remove`, `touch`, `get`, `connect`, `changes`, `at`, `call`; any other name is a method call (2.6). Seven names that other code probes for (`then`, `toJSON`, `constructor`, `$$typeof`, `asymmetricMatch`, `nodeType`, `subscribe`) read `undefined` (`lens.3`). `String(lens)` is the resource and its path, dot-joined. `at(...keys)`, on the handle and on every lens, builds the lens the steps build, with no `Proxy` (`lens.4`): a finite number key is its text, a probe name a key like any other, and any other kind, or `__proto__`, is `bad-key` at the call. An assignment is a `set` and `delete` a `remove`; with no handle to give, a refusal at issue throws there.
 
 #### What is checked at issue
 
@@ -149,7 +158,7 @@ A row's own bound of 64 MiB is not checked here: the client does not see the row
 
 A write gives a handle, `PromiseLike`, whose promise is made at the first `then`: a refusal nobody awaits raises no unhandled rejection. `received` and `replicated` read as handles that end `bad-arg`.
 
-It resolves with an `Ack`: `{ key, version, attempt, skipped?, value? }`. When a selection on this client holds the write's partition, or is still fetching its picture, the write resolves once that selection's cursor has passed the version, or once the selection ends (`subscribe.25`, `subscribe.26`), so a reader sees its own write. With no such selection it resolves at the answer (`subscribe.24`). No row shows before its commit is folded (`write-surface.10`): there is no optimistic row to roll back.
+It resolves with an `Ack`: `{ key, version, attempt, skipped?, value? }`. When a selection on this client holds the write's partition, a lingering one too (2.8), or is still fetching its picture, the write resolves once that selection's cursor has passed the version, or once the selection ends (`subscribe.25`, `subscribe.26`), so a reader sees its own write. With no such selection it resolves at the answer (`subscribe.24`). No row shows before its commit is folded (`write-surface.10`): there is no optimistic row to roll back.
 
 A version reaches users as text only ([SHAPES](../spec/SHAPES.md) 3.2): `ack.version`, an error's `current`, `c.version`, and back in as `if: { version }`, which is read strictly, else `bad-position`.
 
@@ -197,9 +206,9 @@ Only the latest copy's answer counts (`client-sessions.1`).
 | `retry` | goes again after the wait below; also for an ask behind its writer's own live call (`stream-numbers.16`) | the same |
 | `no-leader` | the same, to the member after the one that answered (`route-smart.2`) | the same |
 | `moved` | the leader is the address named (`route-smart.1`), and it goes at once, but on the line | the same |
-| `unknown` | goes again with the same number, after the wait below | final, a hole (`stream-numbers.14`) |
+| `unknown` | goes again with the same number, after the wait below | final, a hole (`stream-numbers.14`); with `retry`, asked anew after the same wait (2.6) |
 | any other refusal | rejects; a hole if it left no record | the same |
-| link lost | goes again at once, to the next guess | `unknown`, a hole |
+| link lost | goes again at once, to the next guess | `unknown`, a hole; with `retry`, asked anew at once |
 
 An answer that the ask cannot get is a link fault: `end`, `stale-attempt` or `empty`, a write's `done` with neither a version nor `skipped`, a mark's `done` with a version. Answers to different asks come in no promised order (V5-61): they are matched by session, stream and number.
 
@@ -248,15 +257,17 @@ A client stamps nothing; the leader stamps each batch (`writer-time.3`). A run i
 
 ### 2.6 One method call
 
-A name on a lens that is not one of its verbs is a method call: an `ASK` of kind 2. On a path it goes to its slot's leader, numbered in the session's stream. On the root it goes to any linked server, with 0 in the numbers' fields (`methods.1`).
+A name on a lens that is not one of its verbs is a method call: an `ASK` of kind 2. On a path it goes to its slot's leader, numbered in the session's stream. On the root it goes to any linked server, with 0 in the numbers' fields (`methods.1`). `lens.call(name, arg, opts)` is the call `lens.name(arg, opts)`, for a name held in a variable (`methods.4`); a name that is not text, or is empty, is `bad-arg`.
 
 A call goes again only after an answer that says it was not taken (`retry`, `no-leader`, `moved`, `gap`), since a second copy could run it twice.
 
-**Its deadline** is 10 s (`CALL_MS`; `error-shape.3`). Past it the call ends `timeout`: outcome `refused` when no copy left, else `unknown`, with `cause` the last answer's code, or `unknown` when none came. Its number becomes a hole. A call whose every copy was answered "not taken" still ends with the outcome `unknown`, wider than the truth (7.2 item 12).
+**Its options**, after its argument ([METHODS.md](../spec/METHODS.md) pick 4), are a plain object of `timeout` and `retry: true`. Anything else in it is `bad-arg`, `once` too, which is not built yet: dropping it in silence would let a call meant once run twice. The client has no method table yet, so it sends any name and the server answers `no-such-method`.
+
+**`retry: true`** (`methods.11`, `methods.13`): a call lost with its server or its link is asked anew until its deadline. That is a new ask, of the session as it is then, with a new number and call id; the lost number is a hole, and the one handle ends with the last ask. The method may then run twice. An answer that says how the call went (`threw`, any refusal) ends it, as without `retry`; after a lost ask its outcome is `unknown` whatever the code, since the lost one may have run.
+
+**Its deadline** is its `timeout`, a Duration from 1 ms to 24 h, or 10 s (`CALL_MS`; `error-shape.3`). Past it the call ends `timeout`: outcome `refused` when no copy left, else `unknown`, with `cause` the last answer's code, or `unknown` when none came. Its number becomes a hole. A call whose every copy was answered "not taken" still ends with the outcome `unknown`, wider than the truth (7.2 item 12).
 
 **The call id.** Every write, mark and call takes its stream's next call id at issue, from 1 a life, and every copy carries it. A hint has 0. A method gets it as its idempotency key.
-
-A call takes no option yet: any key in its second argument (`once`, `retry`) is `bad-arg`. Dropping one in silence would let a call meant once run twice. The client has no method table yet, so it sends any name and the server answers `no-such-method`.
 
 ### 2.7 The session's lease and a lapse
 
@@ -275,12 +286,16 @@ The lease stops at the client's last `close()`. On the line there is none unless
 
 ### 2.8 The live link: the client's half
 
-Every `connect` on the same whole resource, or on the same partition, shares one selection, by a count of links (`hold.1`). The last `disconnect` ends it with an `END` (`subscribe.27`), with no linger, and the rows no other selection holds go. A `connect` after that takes a fresh picture.
+Every `connect` on the same whole resource, or on the same partition, shares one selection, by a count of links (`hold.1`). The last `disconnect` ends it with an `END` (`subscribe.27`) `linger.ms` later, by the client's ticks, so `due()` names it, and the rows no other selection holds go then (`share.2`; spec/READS.md pick 16). A link made in that time takes the selection back with no trip, its picture the rows kept, and the selection lingers again after its next last link. Where the selection is behind the floor ("Never behind", below), it waits as a new one does, so no link shows a row older than one seen here: a whole, and a partition that reads its rows, until their `DELTA`s get there; a partition with its own `SUB`, which carries its row's records alone, for a fresh picture. One that was going again, after a lost link or an `END`, still goes to another server with its cursor first (`subscribe.18`, `.20`), and takes the fresh picture there, both `SUB`s in one drain. A lingering selection is not held on purpose: `get()` never answers from it, a root `get()` is `not-held`, and no link watches. `close()` ends it at once, and so does a stop. With `linger.ms` 0 the `END` goes at once. A `connect` after the `END` takes a fresh picture, but under a hold as a size:
+
+**A hold as a size** (`share.3`; spec/READS.md pick 17; `kept.ts`). While a handle whose open gave `hold: '200MB'` is open, a selection's rows leave the store with its `END` as ever, and are kept beside it with the place they were good at. No read is served from them: a `get()` makes its trip, a `get({ when })` takes a fresh picture, a root `get()` is `not-held`. The next link on the selection takes them back into the store, and its `SUB`'s cursor is their place, so the server sends what came since, or a picture where it cannot, folded as one change. The server sends nothing where nothing came since, so the link waits for no word of it: it is ready at once with the kept rows as its picture, and they are held from then on as any link's are. Never behind the floor: there a whole waits for its `DELTA`s as one taken back inside its linger does, and a partition's kept row is dropped for a fresh picture; so is one that a live whole covers. Beside a whole taken back, a partition ahead of it leaves its own row, as at a whole's picture ("The handover").
+
+The size counts `data`'s bytes a row (`bytesPerRow`, `data-store.9`) times the rows, counted once, as the selection ends: a whole's over its store, a partition's over its own row. The sum is kept, not walked. Past the size the selection whose last link ended first goes first; one past the size alone is not kept and pushes none out. One with no row, not ready yet or stopped is not kept. With several opens of one resource, the largest size of the handles still open counts, and the resource's last `close()` lets all of them go.
 
 | Selection | Its `SUB`s |
 |---|---|
 | whole | one a group, whole (selector 1), state mode (`selection.1`) |
-| partition | one for its slot (selector 2); none while the whole's picture of its group is in and that group has not stopped (`selection.4`) |
+| partition | one for its slot (selector 2); none while the whole's picture of its group is in (`selection.4`) |
 
 A selection's first `SUB` has an empty cursor. A later one, and a partition's first after a whole that covered it, has the place it holds.
 
@@ -314,9 +329,9 @@ For each record, against its slot's cursor (`selection.3`):
 |---|---|
 | `retry`, `backpressure`, a gap, a lost link | leaves that server (`subscribe.18`) and, after 200 ms, subscribes at another member with its cursor (`subscribe.20`) |
 | `moved`, or its check told `moved` | the same, at the address it names |
-| `end`, `bad-cursor`, `expired` (`subscribe.22`), `redeployed`, `view-too-big`; a refused check; a version past 2^53; a number step in a key | stops, with one named fault line |
+| `end`, `bad-cursor`, `expired` (`subscribe.22`), `redeployed`, `view-too-big`; a refused check; a version past 2^53; a number step in a key | stops: its selection's links end with the code, or `ended` with none |
 
-A cursor is each slot's position as the server gave it, never a count of what came (`selection.2`). A lost link is never read as `expired` (`subscribe.21`). A stopped selection keeps its last value, and its links' `ready` and `closed` stay unsettled: what the app is told is the owner's (7.3 item 5). A later `connect` on it takes the stopped part again, as one fresh picture.
+A cursor is each slot's position as the server gave it, never a count of what came (`selection.2`). A lost link is never read as `expired` (`subscribe.21`). A stop ends its selection's links for its reason: `closed`, and `ready` if the picture had not come, reject with the code, or with `ended` for a stop with no code of its own (`connect.8`; V5-108 item 4), and its named fault line is printed once, where some link never had `closed` read (`connect.7`). With its last link the selection ends at once, with no linger: `END` on its other subscriptions, the rows no one holds let go, what a whole covered subscribed again (`selection.5`). A later `connect` is a new selection.
 
 #### The link's credit
 
@@ -326,9 +341,9 @@ A cursor is each slot's position as the server gave it, never a count of what ca
 
 A partition and the whole of its resource never hold a row twice (`selection.4`, `selection.5`).
 
-- The whole's picture is at or past the partition's cursor: the partition sends `END` and reads the whole's rows.
-- It is behind: the partition keeps its own `SUB` until the whole reaches it. One that ends before leaves its row, and the whole passes over that row's records up to where it ended.
-- The whole ends or stops: a ready partition that it covered subscribes from the whole's place; one not ready takes a fresh picture.
+- As the whole's picture of its group comes, a partition with a `SUB` of its own sends `END` and reads the whole's rows.
+- Where the picture is behind the partition, the partition's row stays, with its own place, and the whole passes over that row's records up to there. The whole's floor is at or past that place, so it is ready only once it is there: no row it shows is newer than its cursor. The partition stays as it is meanwhile, and its cursor names its row's place.
+- The whole ends or stops: a ready partition that it covered subscribes from its row's place, which is the whole's for its slot unless its row is ahead; one not ready takes a fresh picture.
 
 ### 2.9 The fold, the commit object, the callback and `get()`
 
@@ -338,20 +353,35 @@ A client has one `data` Runtime and one store a resource (`whole-hold.1`), which
 
 **The commit object** `c` is one a selection a commit, shared by its links (`commit-object.1`, `commit-object.2`): `first`, `diff`, `time`, `version`, `cursor`. `diff` has one entry a changed row: `type`, `key`, `partition`, `row`, `prev` and `version` (`data-sink.4`; none for a remove that a picture makes). `c.version` is the row's version on a partition's link, absent on a whole. It and `c.cursor` are getters on the prototype, made at the first read (`connect.9`), so a spread or `JSON` leaves them out and nobody pays for a text nobody reads. `c.recs()` gives the commit's records as the log holds them, read from the frame, each frozen; on a first commit or a skip's picture, each row put as a whole-row set and each row gone as a remove (V5-103). `c.text()` is their JSON text, and `unencodable` where a value holds bytes. Each is made once, at its first call (`commit-object.4`). Where keys have two steps, a row's link and a field's link are handed the commit cut to their row, one object for the links of a row (`commit-object.3`); the client holds no such selection yet, so only a test reaches it.
 
-**`connect(fn?)`** throws its refusals at issue. The link's own first commit comes in a microtask, once `connect()` has returned and the selection is ready (`link-ends.4`); then `fn(value, c)` at every commit (`connect.3`). A field's link is called only when its value is another by `Object.is`. A callback that throws costs one line of the fault printer (`fault.1`). A callback may end its own selection; later runs of that message are then not folded.
+**`connect(fn?, opts?)`** throws its refusals at issue: `()`, `(fn)`, `(opts)` or `(fn, opts)`, `fn` a function that is no lens (`connect.6`), `opts` a plain object of `signal` and `until`; `from`, `at` and `once` are `bad-arg` with a hint naming the word for each. The link's own first commit comes in a microtask, once `connect()` has returned and the selection is ready (`link-ends.4`); then `fn(value, c)` at every commit (`connect.3`). Which commits it is called for is the state rule's, one function in [fold.ts](src/fold.ts), `moved` (`state-rule.1`; SURFACE 5.21 pick 11), which `get({ when })` and the loop ask too: a write at or below the lens calls it, a write above it only when the lens's value is another by `Object.is` (a new object is), a write beside it never. Data keeps a subtree no write touched as the same object, so that is one `Object.is` (`state-rule.2`); a row's or the root's link is called at every commit that reaches it. A callback that throws costs one line of the fault printer (`fault.1`). A callback may end its own selection; later runs of that message are then not folded.
 
 The handle has:
 
-- `value` and `cursor`, which throw `not-ready` before the first picture (`connect.2`). On the root `value` is one live view. A handle kept after its end still says the place it ended at.
-- `ready`, which resolves behind the callback's first call, so code that waited for it finds what the callback wrote; and `closed`, which resolves when the link ends by its own `disconnect` or its resource's `close`. Each promise is made when first read.
-- a bound `disconnect`, safe twice.
+- `value` and `cursor`, which throw `not-ready` before the first picture (`connect.2`). On the root `value` is the link's own live view, made at its first read. After the link's end `value` throws `ended`, and so does a read through its view taken before: at the end each trap of the view is shadowed by one that throws, so a live read tests nothing for it (`link-ends.7`; spec/READS.md pick 13). A row taken from either stays the app's. `cursor` still says the place the link ended at.
+- `ready`, which resolves behind the callback's first call, so code that waited for it finds what the callback wrote. Every link's first step, with a callback or none, comes a microtask after `connect()` returned, held here or not, so a link that ends in that turn, or before its picture, rejects it: `aborted` at an end by the app, any of them (`connect.10`; SURFACE 7.3 item 47's lean), else with the reason.
+- `closed`, which resolves when the app ends the link (`disconnect()`, its signal, its `until`, its resource's `close()`) and rejects with the reason at any other end (`connect.8`): a stop's code, or a name into an array's `bad-path`. Each promise is made when first read, with a quiet handler, so no rejection is ever unhandled; an end for a reason with `closed` never read prints one fault line (`connect.7`), one a stop however many links it ends.
+- a bound `disconnect`, safe twice, which holds the handle.
 - no `then` (`connect.5`).
+
+**A loop over the handle** (`connect.4`; spec/READS.md pick 9): `for await (const [value, c] of lens.connect())`. The loop is the link's callback. Each call hands it the value and the commit, and it keeps the newest value and the changes since its last turn: one commit as it came, with no copy, or past one, a row's first entry and its last, merged when the turn is made (the first `prev` and the last row; an add then a remove leave none). So a slow loop holds one entry a changed row and skips to the newest. A turn comes for changes, and on a field for a value not `Object.is` the last turn's (`moved`); the first is the picture, on a handle whose picture came before the loop began too. A turn waited for is made a microtask after the call, so the commits one frame folds make one turn. Its `c` has `first`, `diff` and the last commit's `time`, `version` and `cursor`, and no `recs()` or `text()` (API 3.10). One loop a handle: a second, or a loop over a handle made with a callback, is `bad-path`. `break`, `return()` or a throw in the loop ends the link by the app. An end by the app ends the loop; an end for a reason rejects its next turn with it, once, and prints no line, since the loop reads it.
+
+**The line in development** (`link-ends.6`; spec/READS.md pick 14). A link holds its handle only while `ready` waits. `connect()` puts the handle of a link with no signal and no `until` into the client's registry (`collected` in [world.ts](src/world.ts), null under a world), and the link's end takes it out. A handle collected before that gives one line with the path, and the link runs on. A loop over the link gives none, and its bound `disconnect` holds the handle. The registry is made only when the client's maker says `development`, which on Node is `developing()` in [config.ts](../server/config.ts) (V5-108 item 2); the command line's client has none.
+
+**How a link ends** ([ends.ts](src/ends.ts); spec/READS.md pick 12). A link ends at the first of `disconnect()`, its `signal`, its `until`'s close and its resource's `close()`. Each end runs once, however often it comes, and drops the other ends' listeners (`link-ends.2`). A signal carries one `abort` listener however many reads name it, links, readers and waiting `get()`s alike: a map from the signal to its set of ends, the listener dropped with the last (`link-ends.5`); an `until` target carries one close listener so. `until` takes, by shape, a Node socket, stream or response (`once` and `destroyed`), a `ws` socket (`once` and a number `readyState`) or a WebSocket (`close`, `readyState`, `onclose` and `addEventListener`); an HTTP request, which has a `method` as text, and anything else are `bad-target` at the call (`link-ends.3`). A signal already aborted, or a target closed or closing, ends the link at once, with nothing sent. A signal's join costs 0.08 to 0.18 µs and its leave 0.02 to 0.06 µs, at 1,000 and at 10,000 reads on it (recorded, not a bar).
 
 **`get()`** answers from the store, with no trip, when a selection holds the row and is at the floor (`get.2`). Else it is one `SUB` of selector 3 with the floor as its cursor, and the client keeps nothing of it (`get.1`, `subscribe.28`). A lost link, `retry`, `backpressure`, `moved` and an `end` before its picture send it to another member after 200 ms; any other code rejects it, outcome `refused`. A stop that has no wire code, such as a value the client must understand and does not, rejects `ended` until SHAPES question 33 gives it a name.
 
-`get({ version: true })` on a row's or a field's lens gives a frozen `{ value, version }`, or `undefined` with no row (`get.3`). On the root it is `bad-arg`. Two version texts compare with `<` only inside one partition.
+A read that steps into an array by a name, not an index's text (`'01'`, `'-1'` and `'length'` are names), is `bad-path` (`lens.6`): `get()` rejects with it, and a link ends with it, its `ready` and `closed` rejecting, at its picture or at the first commit that makes it so; `value` throws it. A step past an array's end reads `undefined`. A log reader below a row reads such a name as a field.
 
-On the root, `get()` gives a plain frozen object of a ready whole's rows, once it is at the floor in every slot. With no ready whole, or with a stopped group behind the floor, it is refused `not-held` and the hint names `connect()`; whether it should scan instead is the owner's (7.3 item 6).
+`get({ version: true })` on a row's or a field's lens gives a frozen `{ value, version }`, or `undefined` with no row (`get.3`). On the root it is `bad-arg`: its version, its place in the logs, is not built yet (V5-108 item 1). Two version texts compare with `<` only inside one partition.
+
+`get({ fresh: true })` always makes the trip, a held row's too (`get.3`; spec/READS.md picks 2 to 6). Its `SUB` has flag bit 0 and goes where an attempt of its group goes (2.4, "Routing"): to the leader, else to the next member in turn. The leader answers once its copy holds every write answered before the `SUB` came. `moved`, `retry` and a lost link send it on as they do a plain read, and teach the routes, so the next one goes to the right server. With `version` it gives both. On the root it is `bad-arg`: there is no one leader to ask.
+
+**Its options** have one reader, `getArgs` in [get.ts](src/get.ts) (spec/READS.md pick 7): nothing, or a plain object of enumerable data properties named `version`, `fresh`, `when`, `signal` and `timeout`, each left out, `undefined` or its one form: `version: true`; `when` a function; `signal` an `AbortSignal`; `timeout` a Duration, read as a `ttl` is. `when` beside `version` or `fresh` is `bad-arg`, and so is anything else. A signal that has aborted rejects `aborted` at the call, with nothing sent; one that aborts later, or a timeout that passes, ends a read that waits (its `SUB`, or a root read's wait for the floor) and rejects `aborted`. A timeout is a deadline on the client's ticks, so `due()` names it.
+
+**`get({ when: test })`** (`get.4`; pick 8) is a link on the lens, so it shares a selection's `SUB` with the links there. Its callback calls the test where the state rule gives the lens a change (2.9's `connect`): at the picture, then never for a write beside the lens. Where the link is behind the floor (M-mono), it tests a plain `get()`'s answer in the value's place, a trip, so a value older than one this client has seen never passes. The first truthy answer resolves with that value (on the root, its rows once, as `get()` gives them) and lets go, as a last `disconnect()` does. A test that throws rejects with its throw, and prints nothing. Its signal and its timeout reject `aborted`, a `close()` rejects `closed`, and a name into an array `bad-path`. A group that cannot be reached keeps it waiting.
+
+**On the root**, `get()` gives a plain frozen object of every row, from a whole that a link or an open's `hold: 'all'` holds, once each group's picture is in and it is at the floor in every slot. Until then it waits: a group that is down keeps it waiting, and it never answers from the groups that came (`selection.6`). With no whole held it is refused `not-held`, and so is one that waits when a stop ends the whole; the hint names `connect()` and `hold: 'all'`. Whether it should scan instead is the owner's (7.3 item 6).
 
 ### 2.10 The server's half: `flow`
 
@@ -487,22 +517,20 @@ An option or a form that is not built is refused at issue by name, never dropped
 
 | Code | For |
 |---|---|
-| `config` | an open's keys but `hosts` and `server: false` |
-| `bad-arg` | `get`'s arguments but `{ version: true }` on a row or a field (`get.5`); an `if` that is not one of 2.23's; a write's `while`, `once`, `timeout`; `lease` on a touch; any call option; `received`, `replicated`; `op.push`, `op.now`, `op.max` or `op.min` of text; a merge in a batch; a ttl on `set(fn)`; a `from` that is not a running deriver's; any other argument of `connect` (`connect.6`) |
+| `config` | an open's keys but `hosts`, `rendezvous`, `server: false`, `linger`, `connect` and `hold` |
+| `bad-arg` | an `if` that is not one of 2.23's; a write's `while`, `once`, `timeout`; `lease` on a touch; a call's `once`; `received`, `replicated`; `op.push`, `op.now`, `op.max` or `op.min` of text; a merge in a batch; a ttl on `set(fn)`; a `from` that is not a running deriver's; any other argument of `connect` (`connect.6`) |
 | `field-ttl` | a ttl or a `while` on a field; a ttl on a merge |
-| `bad-target` | `signal` and `until` on `connect` |
-| `bad-path` | `at()`; `for await` on a link; a write on the root; a call of the root lens itself; a key of one step where rows have two |
-| `no-such-method` | with no trip: `past`, `scan`; `batch` on a lens (the hint names `f.batch`); on the root lens alone, the operators' names (`filter`, `map`, `group`, `sum` and the rest) |
+| `bad-path` | a second loop over a link, or a loop over a link made with a callback; a write on the root; a call of the root lens itself; a key of one step where rows have two |
+| `no-such-method` | with no trip: `past`, `scan`; `batch` on a lens (the hint names `f.batch`); on the root lens where every row is held, a server's handler's, an operator of plain data (`filter`, `map`, `group`, `sum` and the rest) |
 
-A write's refusal rejects its handle. These have no handle to reject, so they throw at the call: `connect`'s, `at()`'s, a call of the root lens itself and the `no-such-method` ones.
+A write's refusal rejects its handle. These have no handle to reject, so they throw at the call: `connect`'s, `at()`'s, a call of the root lens itself, the `no-such-method` ones and an operator's below.
+
+**Left of `connect()`** (`lens.ts`'s `leftOf`; spec/READS.md pick 18). On the root lens `limit`, `reverse`, `byFn` and `lookup`, which run right of `connect()` alone, and an operator given a function as an argument (a lens is none), are `unencodable` (`line.1`): code cannot travel. Any other operator is `not-held` where the lens's host does not hold every row on purpose, as a client does only while an open of the resource here has `hold: 'all'` (`line.2`), whatever its links hold; its hint names a served view and `f.data.connect()`. Where every row is held it is `no-such-method`. The words are gone through before the release (V5-108 item 7); the types' half of `line.1` has no typed lens to live in yet.
 
 An operator's name below the root is a method call. A write of a field by a name below bytes cannot be refused here, since the client does not see the row: the kernel answers `bad-shape` (`shape-rule.3`), which the client reads as final, as `conflict` is (V5-50).
 
 Not built yet on the live link:
 
-- a loop over a link (`connect.4`), and `signal` and `until` (`link-ends.3`, `link-ends.5`, `connect.10`);
-- `closed` that rejects with the reason when a link stops (`connect.8`, with `connect.7`'s line), and a value that throws once its link has ended (`link-ends.7`): today `value` after `disconnect()` still reads the store;
-- `hold: 'all'` at the open (`open.3`), `at()` (`lens.4`) and `get({ when })` (`get.4`);
 - the guards that a moved slot needs (`subscribe.38`, `whole-hold.2`);
 - reads inside a method, and user resources of two-step keys (SURFACE 7.2 item 19).
 
@@ -559,7 +587,7 @@ The rules on the bytes and the kernel's expansion are [SURFACE](../spec/SURFACE.
 - On `conflict` it reads again, at or past the refusal's `current`, and calls `fn` again: from the store when a selection holds the row and has folded that far, else by a one-time read. After 8 tries (`TRIES`) the last `conflict` rejects.
 - `fn` may run several times, so it must only work out a value. A promise is `unencodable`, and a function as its result `bad-arg`.
 - It takes no `if`, `from`, `ttl` or `while` (`bad-arg`), and does not run on a server's line, a caller's stream or the lease. A full queue refuses it before its first read.
-- An assignment of a function is `set(fn)` too. It has no handle, so its failure goes to the fault printer.
+- An assignment of a function is `set(fn)` too. It has no handle, so its failure is a line at once (2.1, "A failure nobody reads").
 
 ### 2.29 `ttl` and `touch`
 
@@ -573,7 +601,7 @@ A row past its end is removed by the leader's own record (kind 3), which a reade
 
 ### 2.30 The log over a link: `changes()`
 
-The client's half of [spec/LOG.md](../spec/LOG.md) (SURFACE 5.20), picks 9 to 13, in [log.ts](src/log.ts). `lens.changes(opts)` is a reader: a `for await` loop of entries, `cursor`, `closed` and a bound `disconnect` (`break` ends it too). Its options are `from`, `to`, `credit`, `signal` and `until`; any other key, or one of the wrong kind, throws `bad-arg` at the call, and so does a start or an end the lens cannot take (`positions.6`, `position-args.2`, `log-reader.2`, `subscribe.35`). A `from` that is a promise of a cursor is read first: its refusal rejects the loop's first `next()` and `closed`.
+The client's half of [spec/LOG.md](../spec/LOG.md) (SURFACE 5.20), picks 9 to 13, in [log.ts](src/log.ts). `lens.changes(opts)` is a reader: a `for await` loop of entries, `cursor`, `closed` and a bound `disconnect` (`break` ends it too). Its options are a plain object of data properties, as `get()`'s and `connect()`'s are (`optionsOf`, lens.ts): `from`, `to`, `credit`, `signal` and `until`, the last two taken as a link takes them (ends.ts); any other key, or one of the wrong kind, throws `bad-arg` at the call, an `until` `bad-target`, and so does a start or an end the lens cannot take (`positions.6`, `position-args.2`, `log-reader.2`, `subscribe.35`). A cursor of another resource, or of another incarnation of it than the one the open learned (one from before a restore, whose log starts again), is `bad-cursor`. A `from` that is a promise of a cursor is read first: its refusal rejects the loop's first `next()` and `closed`.
 
 **Its `SUB`s.** One a group on the root, one on a row or below it: selector 4, mode 2, its start and end as SHAPES 7.6 field 7, its cursor the place it has given up to, and its own `CREDIT` just behind it, its window: `credit` as a size (`'1MB'` is 1,048,576 bytes), 1 MiB unset, from 64 KiB to 64 MiB (V5-102). The server answers with a `SNAP` of no row at now, and for a version, a count back or a time a second one at the start's place. A part is placed once its `SNAP`s are in. A retry (`retry`, `backpressure`, `moved`, a lost link) goes again from its place once it has one, else with its start again, a count back counted from the now its first `SNAP` named.
 
@@ -616,7 +644,7 @@ The client's half of [spec/LOG.md](../spec/LOG.md) (SURFACE 5.20), picks 9 to 13
 
 ### 3.3 The codec and its golden files
 
-[client/src/codec/](src/codec) is the client's own codec. Each file is the twin of a file of `wire`, reader and writer both. The tests' scripted server, the test world and the deriver use the forms the client itself does not (3.1).
+[client/src/codec/](src/codec) is the client's own codec. Each file is the twin of a file of `wire`: what a client or a server's TypeScript puts and reads. What only the kernel writes (a record, a batch, a `SNAP`, a `DELTA`, a `PING`) is put by [client/test/server-half.ts](test/server-half.ts), with a `CREDIT`'s read, for the scripted server, the test world and the golden files, so no app loads it.
 
 - **The oracle is `wire`'s golden files.** `golden.test.ts` writes each good file's meaning, compares the bytes and reads them back; each `bad-` file must be refused by the name it gives. A file of a form the client does not build (the tape, the journal) is counted, not failed; raise `BUILT_AT_LEAST` with each form added. `codec-mutate.test.ts` changes every good link file byte by byte: each change is refused by name or reads in its one legal form.
 - **Refusals** carry `wire`'s names, found in `wire`'s order. Three names are the client's own: `UnsafeNumber`, `Unencodable` and `BadVersionText`.
@@ -768,6 +796,8 @@ It is `base` with `flow`'s dials made small, so pictures come in parts and a cli
 - as client 0, hold row `p3` inside a whole of `orders`, by two links, then end the whole and keep the row;
 - as client 1, end the link on `p3` and make it again.
 
+Each of its clients draws its `linger.ms` for the seed, 0 or the default, one as likely as the other, from a stream of its own, so no other draw moves. With 0 a selection's `END` goes with its last link, so its next `SUB`s are new ones; with the default most links made again find their selection still subscribed (2.8). `short`, which is about disks, keeps the default.
+
 #### Reach counts
 
 They say that a run met the rare cases, and go on the error stream as `client reach <config>: ...`:
@@ -825,5 +855,5 @@ What this page designs is built, but for: `slow`, a world link that holds back w
 
 ### 7.3 Owner points
 
-5. **What an app is told when its link stops.** A subscription stops for good on `END end`, `bad-cursor` or `expired`, on an item it must understand and does not in a fresh picture, on a version past 2^53, on a number step in a key, and on a refused resource check. Today the client prints one fault line; `closed` stays unsettled, and `value` keeps its last state, or throws `not-ready` if no picture had come. (A one-time read does reject, with the stop's code, or `ended` when it has none.) A later `connect` takes the stopped group again as a fresh picture. (A) `closed` rejects with the code now (`connect.8`), with a name for the item not understood (SHAPES question 33). (B) That comes with slice 4.
+5. **What an app is told when its link stops.** A subscription stops for good on `END end`, `bad-cursor` or `expired`, on an item it must understand and does not in a fresh picture, on a version past 2^53, on a number step in a key, and on a refused resource check. Built in slice 4 (spec/READS.md pick 10; 2.8): its links end, `closed` rejecting with the code, or `ended` when it has none, as a one-time read does, and `ready` too if no picture had come; the fault line is printed where some link never had `closed` read. Still open: a name for the item not understood (SHAPES question 33).
 6. **`get()` on the root with no whole held** is refused `not-held`, and its hint names `connect()`. (A) Keep the refusal. (B) Run it over `scan()` once slice 8 builds that, and refuse until then.

@@ -55,7 +55,7 @@ impl Node {
         if let Some(wall) = waits.filter(|_| r.holds(0)) {
             self.opens.said.push((number, wall));
         }
-        self.subs_moved(number, address);
+        self.subs_moved(number, address, out);
         if waits.is_some() {
             return;
         }

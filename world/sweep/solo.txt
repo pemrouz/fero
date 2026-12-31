@@ -111,7 +111,7 @@ solo 110 3142 96c0bc95485e5c85 heal 127 crashes 9 cuts 0 lost 9 gains 26
 solo 111 3381 a0cb17d57dc45700 heal 162 crashes 5 cuts 0 lost 2 gains 24
 solo 112 3690 62096ab7270e625f heal 201 crashes 6 cuts 0 lost 7 gains 28
 solo 113 2482 fb3a89914d1000ca heal 30 crashes 8 cuts 0 lost 9 gains 31
-solo 114 2443 f16145219f9e79c0 heal 12 crashes 8 cuts 0 lost 5 gains 25
+solo 114 2443 dac7fc38f1c89480 heal 12 crashes 8 cuts 0 lost 5 gains 25
 solo 115 2305 bb7c4bd7c2e3ebee heal 9 crashes 8 cuts 0 lost 2 gains 30
 solo 116 3260 4ed25d26bb4718c7 heal 175 crashes 7 cuts 0 lost 4 gains 25
 solo 117 3030 79256648218ed048 heal 114 crashes 5 cuts 0 lost 6 gains 24
@@ -309,7 +309,7 @@ solo 308 3110 1a88f73558e878a8 heal 128 crashes 5 cuts 0 lost 6 gains 24
 solo 309 3615 cbcd04078ee8dc3a heal 201 crashes 5 cuts 0 lost 7 gains 24
 solo 310 2846 5579d4eba3cb57de heal 86 crashes 7 cuts 0 lost 10 gains 29
 solo 311 3341 a8fcb379a2ebac96 heal 178 crashes 2 cuts 0 lost 7 gains 12
-solo 312 3099 83c6898f18fe6764 heal 102 crashes 12 cuts 0 lost 8 gains 45
+solo 312 3099 421e29efdcf61543 heal 102 crashes 12 cuts 0 lost 8 gains 45
 solo 313 2576 4882c472d43fab68 heal 38 crashes 7 cuts 0 lost 7 gains 32
 solo 314 3543 1d605db2e415e2e2 heal 182 crashes 7 cuts 0 lost 8 gains 29
 solo 315 2641 f39b648bed69a1d2 heal 44 crashes 7 cuts 0 lost 8 gains 32

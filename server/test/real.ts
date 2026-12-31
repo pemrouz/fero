@@ -1,5 +1,5 @@
 // What the tests over the real addon share: its build, a port, a dir, a wait and an end. The addon is the repo's
-// release build, built here by cargo unless FERO_ADDON names one.
+// release build, built here by cargo unless FERO_ADDON names one, and looked for where cargo put it.
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
@@ -13,6 +13,10 @@ if (process.env['FERO_ADDON'] === undefined) {
   const built = spawnSync('cargo', ['build', '-q', '--release', '-p', 'node'], { cwd: repo, stdio: 'inherit' })
   if (built.status !== 0) throw new Error('cargo build -p node failed')
 }
+
+/** Cargo's release folder, which CARGO_TARGET_DIR may move; the addon is then named, for this process and its children. */
+export const release = path.join(process.env['CARGO_TARGET_DIR'] ?? path.join(repo, 'target'), 'release')
+if (process.env['CARGO_TARGET_DIR'] !== undefined) process.env['FERO_ADDON'] ??= path.join(release, 'libfero_node.so')
 
 /** A port free on loopback now. */
 export const port = (): Promise<number> => new Promise((ok, no) => {

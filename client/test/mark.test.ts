@@ -3,13 +3,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { FeroError, streamHex } from '../src/error.ts'
-import { type Ack, type Handle } from '../src/handle.ts'
+import { type Ack, type Handle, ended } from '../src/handle.ts'
 import { DEEP } from '../src/key.ts'
 import { FROM, type Issued } from '../src/write.ts'
 import { MARK_STREAM } from '../src/codec/record.ts'
 import { slotOfText } from '../src/codec/slot.ts'
 import { op } from '../src/op.ts'
 import { answer, keyIn, manual, rejection, settle, settled, slotOfAsk, type Got } from './script.ts'
+
+/** What the tests' hooks give back. */
+const HELD = ended<Ack>('orders', true, null)
 
 // ---- A marked write (srchi-marks.6) ----
 
@@ -95,8 +98,8 @@ test('a bare mark\'s done with a version is an answer it cannot get: its link cl
 test('a write the hook took goes out later on a reader\'s stream with its number, marked, its key\'s text in its Ack (2.15)', async () => {
   const { s, f, res } = await manual()
   let took: Issued | null = null
-  const e = { [FROM]: (w: Issued) => { took = w; return 'held' } }
-  assert.equal(f.set([keyIn(0), 'n'], 7, { from: e }), 'held')
+  const e = { [FROM]: (w: Issued) => { took = w; return HELD } }
+  assert.equal(f.set([keyIn(0), 'n'], 7, { from: e }), HELD)
   const w = took as unknown as Issued
   assert.deepEqual(w.key.text, [keyIn(0), 'n'])
   assert.equal(w.body.kind === 'item' ? w.body.marked : null, true, 'the hook\'s encode is marked: only a deriver\'s e carries a hook')
@@ -119,8 +122,8 @@ test('a write the hook took goes out later on a reader\'s stream with its number
 test('A2: an op the hook took keeps its kind and bounds, and goes out with them, marked; its ack.value is the result', async () => {
   const { s, f, res } = await manual()
   let took: Issued | null = null
-  const e = { [FROM]: (w: Issued) => { took = w; return 'held' } }
-  assert.equal(f.set([keyIn(0), 'n'], op.incr(2, { max: 9 }), { from: e }), 'held')
+  const e = { [FROM]: (w: Issued) => { took = w; return HELD } }
+  assert.equal(f.set([keyIn(0), 'n'], op.incr(2, { max: 9 }), { from: e }), HELD)
   const w = took as unknown as Issued
   assert.deepEqual([w.change.value, w.op], [2, { kind: 'bounded', min: null, max: { value: 9 } }])
   const h = s.client.writeGiven(res, w, { stream: s.client.stream(MARK_STREAM | 0x31n), number: 256n }) as Handle<Ack>
@@ -135,7 +138,7 @@ test('A2: an op the hook took keeps its kind and bounds, and goes out with them,
 test('a write the hook took is encoded once, at the hook: it sends what fn handed in, whatever its value holds later (2.15; write-surface.2)', async () => {
   const { s, f, res } = await manual()
   let took: Issued | null = null
-  const e = { [FROM]: (w: Issued) => { took = w; return 'held' } }
+  const e = { [FROM]: (w: Issued) => { took = w; return HELD } }
   const v = { n: 1, inner: { m: [1] } }
   const before = s.client.tally.encodes
   f.set([keyIn(0)], v, { from: e })

@@ -22,8 +22,6 @@ import { isFn } from './lens.ts'
 /** The tries `set(fn)` makes before it gives up `conflict`: 8 writes sent (API 3.7). */
 export const TRIES = 8
 
-/** Where the fault printer says an assignment's `set(fn)` ended refused (`fault.1`). */
-export const ASSIGNED = 'an assignment\'s set(fn)'
 /** Where it says a promise an async `fn` gave was rejected (`fault.1`). */
 export const ASYNC = 'set(fn)\'s async fn'
 
@@ -40,8 +38,8 @@ export interface SetFnHost {
    * and then calls `go`, or `stop` with why it never will: true when it waits.
    */
   wait(at: Parts, go: () => void, stop: (e: unknown) => void): boolean
-  /** Writes `value` as a set does, with `cond` as its `if`; `told` at its end. A FeroError when refused at issue. */
-  write(value: unknown, cond: unknown, told: (ok: boolean, value: unknown) => void): FeroError | null
+  /** Writes `value` as a set does, with `cond` as its `if`; `told` at its end. An error when refused at issue. */
+  write(value: unknown, cond: unknown, told: (ok: boolean, value: unknown) => void): Error | null
   /** The `set(fn)` has ended. */
   over(): void
   /** What no one will read, as one line of the fault printer: where, and what was thrown. */
@@ -84,11 +82,10 @@ const currentOf = (e: FeroError): Parts | null => {
 
 /**
  * Runs one `set(fn)` of `key` to its end on `handle`: its tries, each a read, a call of `fn` and
- * a write. `field`: the key names a field of its row. `assigned`: an assignment made it, so no
- * one reads its handle, and what ends it refused, a throw from `fn` among them, is printed.
+ * a write. `field`: the key names a field of its row.
  */
 export const runSetFn = (resource: string, key: readonly string[], field: boolean, fn: (now: unknown) => unknown,
-  host: SetFnHost, handle: Handle<unknown>, assigned = false): void => {
+  host: SetFnHost, handle: Handle<unknown>): void => {
   // Off, the first conflict gives up.
   const most = rule('write-surface.7', () => TRIES, 1)
   // A field is guarded by what it read of itself: `equals` of its value, or its absence; off, by
@@ -99,9 +96,6 @@ export const runSetFn = (resource: string, key: readonly string[], field: boolea
     if (handle.settled) return
     host.over()
     handle.end(ok, value)
-    // An assignment's set(fn) has no reader: its fn's throw, or the refusal that ends it, is one
-    // line of the fault printer (`fault.1`). Off, it is lost.
-    if (!ok && assigned) rule('fault.1', () => { host.print(ASSIGNED, value) })
   }
   const readNow = (): void => {
     if (handle.settled) return

@@ -15,7 +15,7 @@ server  pid   state  leads    behind
 1       4242  up     sales/0  nothing
 2       4243  up     -        nothing
 3       4249  up     sales/1  nothing
-fine: a write needs 2 of 3 servers, and 3 are up
+fine, 3 copies: a write needs 2 of them, and 3 are up
 ```
 
 Now kill the one that leads `sales/0`, the hard way, as a crash would:

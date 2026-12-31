@@ -9,7 +9,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fero } from '../index.ts'
-import type { Ctx } from '../run.ts'
+import type { Ctx } from '../handler/run.ts'
+import { anywhere } from './runs.ts'
 import { health } from '../shell.ts'
 import { endAll, ownDir, port, until } from './real.ts'
 
@@ -39,7 +40,7 @@ test('a handler that awaits a 20 ms timer, then writes, batches or ends, is answ
   const host = `127.0.0.1:${await port()}`
   await fero('orders', {
     server: true, project: 'outside-test', hosts: [host], me: 0, dir: ownDir(scratch),
-    methods: {
+    methods: anywhere({
       // Its write and its end both come after the wait: the write is not waited for.
       both: async (n: unknown, ctx: Ctx) => {
         await sleep(WAIT_MS)
@@ -63,7 +64,7 @@ test('a handler that awaits a 20 ms timer, then writes, batches or ends, is answ
         await sleep(WAIT_MS)
         return 'end'
       },
-    },
+    }),
   })
   await until('both groups led here', () => health().groups.filter((g) => g.name === 'orders' && g.role === 'leads').length === 2)
   const orders = await fero('orders', { hosts: host }) as unknown as { data: Record<string, Record<string, (arg: unknown) => PromiseLike<unknown>>> }

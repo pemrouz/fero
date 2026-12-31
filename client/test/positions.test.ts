@@ -113,12 +113,33 @@ test('C1 positions: a version or a count back on the root is bad-position (log-r
   assert.equal((posOf(-5, true, 'shop', 'from') as FeroError).resource, 'shop')
 })
 
+/** The resource a cursor is checked against: `ID` at incarnation 3, as `cursorFor` makes them, unless told. */
+const RES = (incarnation = 3, id = ID): { id: Uint8Array, incarnation: number, name: string } => ({ id, incarnation, name: 'r' })
+
 test('C1 positions: a cursor of another resource is bad-cursor (subscribe.35)', () => {
   const mine = posOf(cursorFor(ID), false, 'r', 'from') as Pos
   const theirs = posOf(cursorFor(OTHER), false, 'r', 'from') as Pos
-  assert.equal(cursorOfOther(mine, ID, 'r'), null)
-  assert.equal(code(cursorOfOther(theirs, ID, 'r')), 'bad-cursor')
-  assert.equal(cursorOfOther({ kind: 'latest' }, ID, 'r'), null)
+  assert.equal(cursorOfOther(mine, RES()), null)
+  assert.equal(code(cursorOfOther(theirs, RES())), 'bad-cursor')
+  assert.equal(cursorOfOther({ kind: 'latest' }, RES()), null)
+})
+
+test('C9 positions: a cursor of another incarnation of the resource is bad-cursor, against the incarnation the open learned (subscribe.35)', () => {
+  // Every incarnation is 0 until a recovery raises one (meta-directory.2), so the test makes them by hand.
+  const at3 = posOf(cursorFor(ID), false, 'r', 'from') as Pos
+  assert.equal(cursorOfOther(at3, RES(3)), null)
+  for (const now of [0, 2, 4, 2 ** 53 - 1]) {
+    const e = cursorOfOther(at3, RES(now))
+    assert.equal(code(e), 'bad-cursor', `the open learned ${now}`)
+    assert.match((e as FeroError).message, /from before a restore/)
+    assert.equal((e as FeroError).resource, 'r')
+  }
+  // Another resource is named as that first, whatever its incarnation.
+  assert.match((cursorOfOther(posOf(cursorFor(OTHER), false, 'r', 'from') as Pos, RES(0)) as FeroError).message, /another resource/)
+  // An end is checked as a start is.
+  const end = posOf(cursorText(ID, 0, [{ slot: 655, at: { epoch: 0, seq: 12 } }]), false, 'r', 'to') as Pos
+  assert.equal(code(cursorOfOther(end, RES(3))), 'bad-cursor')
+  assert.equal(cursorOfOther(end, RES(0)), null)
 })
 
 test('C1 positions: the markers bite switched off', () => {
@@ -130,7 +151,7 @@ test('C1 positions: the markers bite switched off', () => {
     ['position-args.2', () => posOf(5, false, 'r', 'from'), null],
     // Off, a count back on the root is taken.
     ['log-reader.2', () => posOf(-5, true, 'r', 'from'), null],
-    ['subscribe.35', () => cursorOfOther(posOf(cursorFor(OTHER), false, 'r', 'from') as Pos, ID, 'r'), null],
+    ['subscribe.35', () => cursorOfOther(posOf(cursorFor(OTHER), false, 'r', 'from') as Pos, RES()), null],
   ]
   for (const [id, run, off] of cases) {
     try {

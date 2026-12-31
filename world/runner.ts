@@ -26,6 +26,7 @@ import { type LapseCounts, type LeaseCounts, LapseRed, checkLapse, checkLease } 
 import { KIND, lineOver } from './line.ts'
 import { Fold, LogFault, batchesIn, readLog } from './log.ts'
 import { logExact } from './readers.ts'
+import { READS, loopLast } from './reads.ts'
 import { type Final, MonitorRed, behindOf, checkSeed, flowOf } from './monitor.ts'
 import type { Options } from './options.ts'
 import type { Outputs } from './outputs.ts'
@@ -89,7 +90,7 @@ export interface Counts {
   /** Turns that only fell due, a ticker's (the deriver's and the fresh points'): they take nothing. */
   dueTurns: number
   /** The runs' entries handed in, the kind 9 items for their writes, the calls ended, and the runs' writes told `done`. */
-  runEntries: number, runAnswers: number, calls: number, runDone: number
+  runEntries: number, runAnswers: number, calls: number, runDone: number, runReads: number
   /** CL7's: calls with a copy on the client's frames, the still ones and their copies. */
   trips: number, still: number, stillCopies: number
   /** The milliseconds the client's monitors took: their reads in the loop and their checks at the end. */
@@ -107,6 +108,8 @@ export interface Counts {
   stopped: number
   /** On `text-key`: the `outputs` monitor's captures and states compared across servers, and the takes told to `data`. */
   outputs: { captures: number, compared: number, told: number }
+  /** On `reads`: what the clients' fresh reads, waits and links did (reads.ts). */
+  reads: typeof READS
   /** The answers that carried each refusal code, by the code's number, and the hand-offs a Node stepped, by form. */
   refused: number[], hands: number[]
 }
@@ -173,7 +176,7 @@ export class Runner {
   waited = 0
   /** The most bytes a picture's row held on the last seed's clients' frames, as `flow` counts them against its part cap. */
   rowMost = 0
-  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, runAnswers: 0, calls: 0, runDone: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0), fresh: [0, 0, 0, 0], lapse: { removed: 0, ended: 0, told: 0 }, lease: { lapsed: 0, stopped: 0, renewed: 0, answered: 0, conflicts: 0 }, stopped: 0, outputs: { captures: 0, compared: 0, told: 0 }, refused: new Array<number>(256).fill(0), hands: new Array<number>(HAND_FORMS + 1).fill(0) }
+  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, runAnswers: 0, calls: 0, runDone: 0, runReads: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0), fresh: [0, 0, 0, 0], lapse: { removed: 0, ended: 0, told: 0 }, lease: { lapsed: 0, stopped: 0, renewed: 0, answered: 0, conflicts: 0 }, stopped: 0, outputs: { captures: 0, compared: 0, told: 0 }, reads: { ...READS }, refused: new Array<number>(256).fill(0), hands: new Array<number>(HAND_FORMS + 1).fill(0) }
   /** Whether the Rust half's rule is switched off now. */
   #planted = false
   /** The recorder's side: each seed's tapes and journals, and their checks (tape.ts). */
@@ -496,18 +499,17 @@ export class Runner {
       this.counts.calls += p.app.callsEnded()
       this.counts.scripted += p.scripted?.sent ?? 0
     }
-    // Every write told `done` is read for `finish`, which takes those `keepOf` keeps (all but on `churn`), and `base` has some, and so has each made from it.
+    // Every write told `done` is read for `finish`, which takes those `keepOf` keeps (all but on `churn`, where each may be on a row removed later).
     const done = this.counts.tally.done - done0
     if (seen !== done) throw new Red(`tick ${this.#tick}`, `monitor: world: ${done} writes told done and ${seen} read for finish`)
     // Where no client sent a remove, `keepOf` keeps every write, so each told `done` is handed.
     const removes = this.#history.writes.some((x) => x.value === undefined && x.stream !== null)
     if (!removes && handed !== done) throw new Red(`tick ${this.#tick}`, `monitor: world: ${done} writes told done and ${handed} handed to finish`)
-    // On `churn` a right seed's every one may be on a row removed later, so none is handed.
-    if (config !== 'solo' && this.#o.clients === 'typescript' && done === 0) throw new Red(`tick ${this.#tick}`, 'monitor: world: no write was told done')
     // And every server life's own write told `done`, the lives a crash ended too.
     for (const a of this.#apps) {
       this.counts.ownDone += a.acked(w, keep)
       this.counts.runDone += a.runDone()
+      this.counts.runReads += a.runReads
     }
     this.sim.acked(w.copy())
     const events = this.sim.finish()
@@ -618,6 +620,14 @@ export class Runner {
           logExact(rs.reads, orders, cuts, (r) => rs.paused(r))
         }
       }
+      // `loop-last` (spec/READS.md, "The world"): each link left open, against the plain fold.
+      for (const { reads } of this.#endpoints.map((p) => p.app)) {
+        if (reads === null) continue
+        const red = loopLast(reads.pairs.values(), folds.get('totals') as Fold)
+        if (red !== null) throw new Red(`tick ${this.#tick}`, `monitor: ${red}`)
+        reads.counts['last turns'] += reads.pairs.size
+        for (const k of Object.keys(READS) as (keyof typeof READS)[]) this.counts.reads[k] += reads.counts[k]
+      }
       // The D-monitors; the reach counts.
       const d = this.#derivation
       if (d !== null) {
@@ -667,10 +677,13 @@ export class Runner {
       if (this.#endpoints.some((p) => p.readers?.behind(fold) === true)) return false
     }
     this.#lag = null
-    this.#lag = this.#history.timed(() => this.#lagging())
+    this.#lag = this.#owesWrite() ? 'monitor: world: no write was told done' : this.#history.timed(() => this.#lagging())
     if (this.#lag === null && this.#derivation !== null) this.#lag = this.#history.timed(() => this.#derivedBehind())
     return this.#lag === null
   }
+
+  /** Whether none of the clients' writes was told `done` yet: every seed but `solo`'s has one, in its heal where the opens resolve no sooner, so its apps write on there and it has not healed. */
+  #owesWrite(): boolean { return this.#config !== 'solo' && !this.#endpoints.some((p) => p.app.hasDone()) }
 
   /** Whether a deriver of a server's life runs: made, and not stopped for good by `expired`. */
   #running(): boolean {
@@ -729,6 +742,8 @@ export class Runner {
         throw e
       }
       if (lag !== null) return `client ${p.at}: ${lag}`
+      const late = p.app.reads === null ? null : loopLast(p.app.reads.pairs.values(), v.folds.get('totals') as Fold)
+      if (late !== null) return late
       if (p.app.notReady() !== null) continue
       for (const f of p.app.finals()) {
         const fold = v.folds.get(f.resource)
@@ -760,7 +775,7 @@ export class Runner {
         const p = this.#endpoints[s.at - CONFIG[this.#config].servers]
         if (p === undefined) throw new Error(`world: a step of endpoint ${s.at}, no client's`)
         this.#current = p
-        p.app.writeInHeal = this.#healing && this.#config !== 'solo' && (!this.#endpoints.some((q) => q.app.hasDone()) || p.stopOwed)
+        p.app.writeInHeal = this.#healing && (this.#owesWrite() || (this.#config !== 'solo' && p.stopOwed))
         p.step(s.kind, s.at, this.#now, this.#tick, this.#healing)
         this.#check(p)
         if (p.started()) {

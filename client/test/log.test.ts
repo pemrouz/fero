@@ -5,7 +5,7 @@
 // line's gate; and the bound: the client holds at most a reader's window and one message.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { LOG, LOG_READ, putDelta } from '../src/codec/flow.ts'
+import { LOG, LOG_READ } from '../src/codec/flow.ts'
 import { BAD_CURSOR, END_CODE, EXPIRED, RETRY } from '../src/codec/code.ts'
 import { Writer } from '../src/codec/num.ts'
 import { type LogRecord, MARK_STREAM } from '../src/codec/record.ts'
@@ -16,11 +16,14 @@ import { DEEP } from '../src/key.ts'
 import { type Commit, type Entry as Diffed, commit, deliver } from '../src/fold.ts'
 import { LiveLink } from '../src/connect.ts'
 import { AGAIN_MS } from '../src/net.ts'
+import { ended } from '../src/handle.ts'
 import { FROM, type Issued } from '../src/write.ts'
 import { FeroError } from '../src/error.ts'
+import { open } from '../src/index.ts'
 import { switchAllOn, switchOff } from '../src/rule.ts'
 import { EPOCH_MS, Script, opened, settle, type Any, type ServerSub } from './script.ts'
 import { J, K, M, X, change, go, keeper, slot } from './reading.ts'
+import { putDelta } from './server-half.ts'
 
 // A run that switches a rule off itself (RULE_OFF, tools/bite.mjs) keeps it off for the file: a
 // test that switches one off for itself skips.
@@ -209,11 +212,14 @@ test('C1: a position that names nothing, or names more than the lens, is refused
   throwsCode(() => data[K].changes({ to: 'earliest' }), 'bad-position', /End at/)
   throwsCode(() => data[K].changes({ from: cursorText(new Uint8Array(16).fill(3), 1, [at(slot(K), 1)]) }), 'bad-cursor', /this resource/)
   throwsCode(() => data[K].changes({ from: cursorOf(s, [at(slot(J), 1)]) }), 'bad-cursor', /this lens/)
+  // The open learned incarnation 1 (script.ts): a cursor of 2 is from before a restore (C9).
+  throwsCode(() => data[K].changes({ from: cursorText(s.idOf('orders'), 2, [at(slot(K), 1)]) }), 'bad-cursor', /at the restore/)
+  throwsCode(() => data[K].changes({ to: cursorText(s.idOf('orders'), 0, [at(slot(K), 1)]) }), 'bad-cursor', /at the restore/)
   throwsCode(() => data[K].changes({ from: 'x'.repeat(30) }), 'bad-cursor')
   throwsCode(() => data[K].changes({ after: 1 }), 'bad-arg', /from, to, credit, signal and until/)
   throwsCode(() => data[K].changes(5), 'bad-arg')
   throwsCode(() => data[K].changes({ signal: {} }), 'bad-arg', /signal/)
-  throwsCode(() => data[K].changes({ until: {} }), 'bad-arg', /until/)
+  throwsCode(() => data[K].changes({ until: {} }), 'bad-target', /until/)
   await settle()
   assert.equal(logs(s).length, n, 'nothing sent')
   // A promise of a bad position: the loop's first next() rejects with it, and no SUB goes.
@@ -625,7 +631,7 @@ test('C3: break, disconnect(), signal and until each end the reader: its SUB is 
   listeners[0]!()
   await four.r.closed
   assert.ok(ended(lastLog(s)))
-  const shut = reader(data[K], { until: { readyState: 3, close: () => {}, onclose: null } })
+  const shut = reader(data[K], { until: { readyState: 3, close: () => {}, onclose: null, addEventListener: () => {}, removeEventListener: () => {} } })
   await shut.r.closed
   // A reader that ends otherwise drops its until's listener.
   const five = reader(data[K], { until: sock })
@@ -842,8 +848,8 @@ test('C5: with commit-object.4 off a commit gives no records', async (t) => {
 /** A link of a selection of depth 2 below partition `p`: on row `path[0]`, or a field below it. */
 const deepLink = (path: readonly Step[], value: () => unknown, got: Commit[]): LiveLink => {
   const l = new LiveLink({
-    resource: 'chat', ready: () => true, value: () => value(), cursor: () => '', first: () => commit({ lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0, parts: 0, versions: 0 }, true, [], undefined, undefined, () => ''),
-    drop: () => {}, print: () => {},
+    resource: 'chat', key: ['p'], ready: () => true, value: () => value(), cursor: () => () => '', first: () => commit({ lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0, parts: 0, versions: 0 }, true, [], undefined, undefined, () => ''),
+    drop: () => {}, print: () => {}, fault: () => {},
   }, path, (_v, c) => { got.push(c) })
   l.first = 'done'
   return l
@@ -905,7 +911,7 @@ const nearFull = async (s: Script, f: Any): Promise<string> => {
 /** A marked write whose `from` is `e`, through the write's hook, issued on a deriver's stream: it waits in line. */
 const markedFrom = (s: Script, f: Any, e: Any, huge: string, stream: bigint): void => {
   let took: Issued | null = null
-  assert.equal(f.set([M], huge, { from: { ...e, [FROM]: (w: Issued) => { took = w; return 'held' } } }), 'held')
+  f.set([M], huge, { from: { ...e, [FROM]: (w: Issued) => { took = w; return ended('orders', true, null) } } })
   const h = s.client.writeGiven(s.client.resource('orders', []), took as unknown as Issued, { stream: s.client.stream(MARK_STREAM | stream), number: 256n })
   assert.ok(!(h instanceof FeroError))
 }
@@ -1012,4 +1018,35 @@ test('the bound: a slow loop pauses its own reader; the client holds at most its
   const sent = sizes.reduce((a, b) => a + b, 0)
   assert.ok(sent - all < W / 4 && all <= sent + 64, `${sent} sent, ${all} freed`)
   assert.deepEqual(s.faults, [])
+})
+
+test('C1 a reader made after an open that went on without a server waits: its SUBs go once one answers, its cursor read against the layout then, and a write made after it waits for its start (open.4; changes.1)', async () => {
+  const s = new Script()
+  s.auto.subs = false
+  s.hold.add('a')
+  const p = open('orders', { hosts: 'a', connect: { wait: 100 } }, s.client)
+  s.pump()
+  s.tick(100)
+  const f: Any = await p
+  const from = cursorOf(s, [at(slot(K), 4)])
+  const [now, after, ended] = [f.data[K].changes(), f.data[K].changes({ from }), f.data.changes()]
+  const other = f.data.changes({ from: cursorText(s.idOf('other'), 1, [at(slot(K), 4)]) })
+  const w = f.data[K].set(1)
+  await settle()
+  assert.equal(logs(s).length, 0)
+  ended.disconnect()
+  await ended.closed
+  s.hold.clear()
+  s.up(s.linkTo('a'))
+  s.pump()
+  await settle()
+  assert.deepEqual(logs(s).map((x) => [x.sub.group, x.sub.cursor.length]), [[0, 0], [0, 1]], 'the first at now, the second at its cursor')
+  await assert.rejects(other.closed, (e: unknown) => e instanceof FeroError && e.code === 'bad-cursor')
+  assert.equal(s.kind('write').length, 0, 'the write waits for its reader\'s start')
+  for (const ss of logs(s)) snapOn(s, ss, [at(slot(K), 4)])
+  await go(s)
+  await w
+  assert.equal(s.kind('write').length, 1)
+  now.disconnect()
+  after.disconnect()
 })

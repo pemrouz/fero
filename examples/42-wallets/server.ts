@@ -1,11 +1,12 @@
 // The bank's server.
+import { isDeepStrictEqual } from 'node:util'
 import { fero, FeroError, op } from '../../server/index.ts'
 
 const bank = await fero('bank', {
   server: true,
   methods: {
     // The same `id` moves the money once, however often it is called.
-    async send({ id, from, to, amount, at }: any, ctx: any) {
+    send: { at: 'row', async run({ id, from, to, amount, at }: any, ctx: any) {
       if (!Number.isSafeInteger(amount) || amount < 1) throw new Error('send a whole number, 1 or more')
       if (from === to) throw new Error('send it to someone else')
       const send = { from, to, amount, at }
@@ -16,11 +17,11 @@ const bank = await fero('bank', {
           { key: ['all', 'money', to], value: op.incr(amount), if: { present: true } },
         ])
       } catch (e) {
-        if (!(e instanceof FeroError) || e.code !== 'conflict') throw e
-        // Which one said no? If this very send is there, an earlier try did it. If not, this is a conflict too.
-        await ctx.at.sends[id].set(send, { if: { equals: send } })
+        // If this very send is there, an earlier try did it, and all is well.
+        const before = e instanceof FeroError && e.code === 'conflict' ? await ctx.at.sends[id].get() : undefined
+        if (!isDeepStrictEqual(before, send)) throw e
       }
-    },
+    } },
   },
 })
 

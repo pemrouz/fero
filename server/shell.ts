@@ -160,7 +160,12 @@ export const startShell = (settings: Settings, ended: () => void = () => {}): Ma
   // Node.js then runs its `exit` listeners and no more, and every kernel thread's tape buffer in
   // hand would die with it, the last calls among them (spec/SHELL.md 2.9, "How a tape ends"). So
   // the server stops cleanly there, as it ends.
-  const exiting = (): void => { if (shell?.main === m) stopShell() }
+  // What waits to be read is said there and then: no code runs after it.
+  const exiting = (): void => {
+    if (shell?.main !== m) return
+    stopShell()
+    m.unread.tick(Infinity)
+  }
   process.on('exit', exiting)
   const unlisten = onStop()
   shell = {
@@ -173,6 +178,7 @@ export const startShell = (settings: Settings, ended: () => void = () => {}): Ma
       timer()
       useMain(null)
       m.end()
+      m.unread.end()
       ended()
       stopLine()
     },

@@ -20,7 +20,7 @@ import { TAKE_ROOM, type Main } from '../main.ts'
 import { fero, type ServerOpened } from '../open.ts'
 import { Reader } from '../../client/src/codec/num.ts'
 import { hex } from '../../client/test/bytes.ts'
-import { port, repo, until } from './real.ts'
+import { port, release, repo, until } from './real.ts'
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-addon-'))
 process.on('exit', () => { fs.rmSync(scratch, { recursive: true, force: true }) })
@@ -232,7 +232,7 @@ test('a worker that starts the server and ends: the main thread\'s calls are ref
   // shop's names, and a dir of that store adopts their ids, as a server joining them would.
   const dir = path.join(scratch, 'apart', 'envs')
   fs.mkdirSync(dir, { recursive: true })
-  const file = process.env['FERO_ADDON'] ?? path.join(repo, 'target', 'release', 'libfero_node.so')
+  const file = process.env['FERO_ADDON'] ?? path.join(release, 'libfero_node.so')
   const child = path.join(repo, 'crates', 'node', 'tests', 'envs.mjs')
   const r = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', child, dir, `127.0.0.1:${await port()}`, file], {
     encoding: 'utf8', timeout: 50_000, env: { ...process.env, FERO_ADDON: file },

@@ -32,7 +32,7 @@
 //
 // Anything else is refused, naming the item and what failed, so the runner fails the seed.
 // `readHandIn` reads call 1's entries the same way: own asks, and runs' hand-ins
-// (SHAPES 10.2), so the `turn` monitor knows each write a run handed in.
+// (SHAPES 10.2), so the `turn` monitor knows each write a run handed in, and the notes.
 import { Reader } from '../client/src/codec/num.ts'
 import { readId16 } from '../client/src/codec/cursor.ts'
 import { readPosition } from '../client/src/codec/version.ts'
@@ -43,6 +43,7 @@ import { readAsk, readAskWrite } from '../client/src/codec/ask.ts'
 import { readValue } from '../client/src/codec/value.ts'
 import { ANSWER, ASK } from '../client/src/codec/frame.ts'
 import { RETRY } from '../client/src/codec/code.ts'
+import { NOTES, readNotes } from '../server/test/notes.ts'
 
 export const BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, AGAIN = 8, ANSWERS = 9, OPENED = 10, ENDED = 11, FRESH = 12, MORE = 13, WAITS = 15
 
@@ -265,11 +266,12 @@ export interface HandEntry { link: number, ask: number, numbers: number[] }
  * Call 1's entries, read strictly: each a local link, a verb, flags, a length and that many
  * bytes. An own ask is a whole ASK message's verb and body; a run's hand-in (verb 0, flags 0) is
  * SHAPES 10.2's bytes: the group, the link and ask, the outcome with its code and value, then
- * the changes, each numbered above the one before, and nothing after.
+ * the changes, each numbered above the one before, and nothing after. The notes (verb 255, flags
+ * 0) come once at most, last, and are counted.
  */
-export const readHandIn = (buf: Uint8Array): { own: number, hands: HandEntry[] } => {
+export const readHandIn = (buf: Uint8Array): { own: number, hands: HandEntry[], notes: number } => {
   const r = new Reader(buf)
-  let own = 0
+  let own = 0, notes = 0
   const hands: HandEntry[] = []
   while (!r.done()) {
     r.u32()
@@ -279,6 +281,11 @@ export const readHandIn = (buf: Uint8Array): { own: number, hands: HandEntry[] }
     if (verb === ASK) {
       readAsk(flags, body)
       own++
+      continue
+    }
+    if (verb === NOTES && flags === 0) {
+      notes = readNotes(body).length
+      if (!r.done()) throw new Error('call 1: an entry after the notes')
       continue
     }
     if (verb !== 0 || flags !== 0) throw new Error(`call 1: an entry of verb ${verb}, flags ${flags}`)
@@ -300,5 +307,5 @@ export const readHandIn = (buf: Uint8Array): { own: number, hands: HandEntry[] }
     if (!h.done()) throw new Error('call 1: bytes after a hand-in\'s last change')
     hands.push({ link, ask, numbers })
   }
-  return { own, hands }
+  return { own, hands, notes }
 }

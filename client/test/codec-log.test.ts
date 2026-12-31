@@ -4,13 +4,14 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Reader, Writer, type Why } from '../src/codec/num.ts'
 import { crc32 } from '../src/codec/crc.ts'
-import { type Change, type Step, changeBits, putChange, readChange, putStep, putSteps, putKey, readKey } from '../src/codec/change.ts'
+import { type Change, type Step, changeBits, putChange, readChange, putSteps, readKey } from '../src/codec/change.ts'
 import { switchOff, switchAllOn, offHits } from '../src/rule.ts'
-import { type LogRecord, type Outcome, putRecord, readRecord, readOutputSlot, expiryOf, lengthOf, lockOf, tiedOf } from '../src/codec/record.ts'
+import { type LogRecord, type Outcome, readOutputSlot, expiryOf, lengthOf, lockOf, tiedOf } from '../src/codec/record.ts'
 import { putPosition } from '../src/codec/version.ts'
-import { type Head, putBatch, readBatch } from '../src/codec/batch.ts'
+import { type Head, readBatch } from '../src/codec/batch.ts'
 import { putText } from '../src/codec/text.ts'
 import { hex, bytes, putRefuses, refuses, readRefuses, write } from './bytes.ts'
+import { putBatch, putKey, putRecord, putStep, readRecord } from './server-half.ts'
 
 test('changes: the writer refuses what the read would refuse, and keeps its bytes', () => {
   const c = (over: Partial<Change>): Change => ({ type: 'update', rows: ['u1'], path: [], at: null, value: 1, ...over })

@@ -3,11 +3,13 @@
 import { type Message } from './codec/frame.ts'
 import { type Step } from './codec/change.ts'
 import { type Parts } from './codec/version.ts'
-import { type Callback, type Handle } from './connect.ts'
+import { type Callback, type LinkArgs, type LiveLink } from './connect.ts'
+import { type FeroError } from './error.ts'
 import { type Link } from './link.ts'
 import { type Net } from './net.ts'
 import { type Resource } from './opens.ts'
 import { type Positions } from './positions.ts'
+import { type GetOpts, PLAIN } from './get.ts'
 import { Reads } from './reads.ts'
 import { Subs } from './subs.ts'
 import { Logs } from './log.ts'
@@ -37,28 +39,37 @@ export class Selections {
 
   // ---- One resource's (reads.ts says what each does) ----
 
-  connect(res: Resource, rows: readonly string[], path: readonly Step[], fn: Callback | null): Handle {
-    return this.#of(res).connect(rows, path, fn)
+  connect(res: Resource, rows: readonly string[], path: readonly Step[], fn: Callback | null, ends?: LinkArgs): LiveLink {
+    return this.#of(res).connect(rows, path, fn, ends)
   }
 
-  get(res: Resource, rows: readonly string[], path: readonly Step[], version = false): Promise<unknown> {
-    return this.#of(res).get(rows, path, version)
+  get(res: Resource, rows: readonly string[], path: readonly Step[], opts: GetOpts = PLAIN): Promise<unknown> {
+    return this.#of(res).get(rows, path, opts)
   }
+
+  /** A check of `res` was answered, so its layout is known. */
+  learned(res: Resource): void { this.#reads.get(res.name)?.learned() }
+
+  /** An open that held `res` closed: what its closed selections keep fits the sizes left (`share.3`). */
+  fit(res: Resource): void { this.#reads.get(res.name)?.fit() }
 
   /** The positions seen of `res`. */
   positions(res: Resource): Positions { return this.#of(res).positions }
 
+  /** The positions seen of the resource named, or null while nothing here has read or written it. */
+  seen(name: string): Positions | null { return this.#reads.get(name)?.positions ?? null }
+
   /** Who holds `key`'s row in `slot` on this client, as `Reads.holding` says; a pending picture holds a write too. */
-  heldAt(res: string, slot: number, key: string): { at: Parts | null } | null {
-    return this.#reads.get(res)?.holding(key, slot) ?? null
+  heldAt(res: string, slot: number, key: string, lingering = false): { at: Parts | null } | null {
+    return this.#reads.get(res)?.holding(key, slot, lingering) ?? null
   }
 
-  /** The resource ended. */
-  closed(res: Resource): void {
-    this.logs.closed(res)
+  /** The resource ended, or, with `why`, its check was refused for good. */
+  closed(res: Resource, why: FeroError | null = null): void {
+    this.logs.closed(res, why)
     const reads = this.#reads.get(res.name)
     if (reads === undefined || reads.res !== res) return
-    reads.end()
+    reads.end(why)
     this.#reads.delete(res.name)
   }
 

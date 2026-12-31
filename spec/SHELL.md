@@ -708,11 +708,11 @@ The client is a step object with no socket or timer ([client/DESIGN.md](../clien
 
 The client's timers hold nothing, and a refused dial leaves no socket, so Node.js would exit while the app still waits. `live.ts` reads `Client.waits()` after each drain and tick, and keeps the process with `hold()`, a message port no one writes to, while it is true.
 
-- **What holds:** an open not settled; a write, a call or a `set(fn)` not ended; a `done` waiting for a selection here to reach it (`subscribe.25`); a `get()` with no answer; and any `connect()` link on a resource, from the call until its `disconnect()`, its handle's `close()`, also while its server is gone (V5-63).
+- **What holds:** an open not settled; a write, a call or a `set(fn)` not ended; a `done` waiting for a selection here to reach it (`subscribe.25`); a `get()` with no answer; and any `connect()` link or open's `hold: 'all'`, until its `disconnect()` or its handle's `close()`, also with its server gone (V5-63).
 - **What does not:** a socket, or the client's own lease in `#sessions`, so an idle client lets its process end with nothing closed.
 - **The cost, taken by the owner:** a script that forgets to end its `connect()` never exits.
 
-A failed dial, or one not up after `DIAL_MS`, 5 s, goes to the next seed after `AGAIN_MS`, 200 ms. An open has no deadline. A write never sent ends `timeout` after `WRITE_MS`, and a call after `CALL_MS`, both 10 s.
+A failed dial, or one not up after `DIAL_MS`, 5 s, goes to the next seed after `AGAIN_MS`, 200 ms. An open waits `connect.wait`, 10 s. A write never sent ends `timeout` after `WRITE_MS`, a call at its `timeout`, 10 s.
 
 A client that reaches a server before that server's app has opened the resource is answered `retry` after 100 ms when the dir holds its id, and `wrong-cluster` when not; the dir holds it, by HEAL 2.13's pick, when its journal held rows of it at boot and its app has not closed it since.
 
@@ -1243,7 +1243,6 @@ What this page designs is built, but for:
 - **RT2**, the 24-hour run (5.5). It also reads what a long life holds of lapses ([server/DESIGN.md](../server/DESIGN.md) 7.2).
 - **A nightly job** (BUILD 4.2): ASan and TSan over `io` and `node` (5.2), and a look for known faults in the versions [crates.json](crates.json) lists (V5-58).
 - **P7**, the floors on three separate disks, before the first release (V5-47). It sets how PERF-08's 0.5 ms splits between Rust and the main thread ([NOTES](NOTES.md) 48).
-- **`world.5`**, `ctx.now()` and `ctx.id()`: a slice-1 rule with no code. [SURFACE](SURFACE.md) 2.7 designs it and its step A9 builds it.
 
 Two things stand in for a later slice's, by the owner's leave (V5-61):
 

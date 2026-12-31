@@ -42,8 +42,9 @@ import { type Change, type Step } from '../src/codec/change.ts'
 import { type LogRecord } from '../src/codec/record.ts'
 import { type Parts, putPosition } from '../src/codec/version.ts'
 import { type SlotAt } from '../src/codec/cursor.ts'
-import { type Delta, type End as EndMsg, type SnapOut, type Sub as SubMsg, ONE_READ, PARTITION, putDelta, putEnd, putSnap, readCredit, readEnd, readSub } from '../src/codec/flow.ts'
+import { type Delta, type End as EndMsg, type Sub as SubMsg, ONE_READ, PARTITION, putEnd, readEnd, readSub } from '../src/codec/flow.ts'
 import { hex } from './bytes.ts'
+import { type SnapOut, putDelta, putSnap, readCredit } from './server-half.ts'
 
 export const PROJECT = 'shop'
 export const MEMBERS = ['a', 'b', 'c'] as const
@@ -173,6 +174,8 @@ export class Script {
   readonly faults: unknown[] = []
   /** What app code's callbacks threw, as the client's printer took them. */
   readonly printed: unknown[] = []
+  /** The lines the client said in its own words (`connect.wait`'s, `link-ends.6`'s). */
+  readonly said: string[] = []
   /** Every `SUB` the client sent, in order, as the servers hold it. */
   readonly subs: ServerSub[] = []
   /** Every `END` the client sent, in order. */
@@ -221,6 +224,7 @@ export class Script {
       },
       fault: (_link, e) => { this.faults.push(e) },
       print: (_where, e) => { this.printed.push(e) },
+      say: (line) => { this.said.push(line) },
       now: 0,
       lease: opts.lease === true,
       ...opts.untyped,
@@ -307,7 +311,7 @@ export class Script {
       }
       if (m.verb === SUB || m.verb === END || m.verb === CREDIT) {
         if (end.hello === null) throw new Error('the client sent a live link\'s message before its HELLO')
-        if (m.verb === SUB) this.#sub(link, end, readSub(m.body))
+        if (m.verb === SUB) this.#sub(link, end, readSub(m.body, m.flags))
         else if (m.verb === END) this.#unsub(link, end, readEnd(m.body))
         else this.credits.push({ link, address: end.address, ...readCredit(m.body), subs: this.subs.filter((x) => x.link === link).length })
         continue
@@ -656,8 +660,12 @@ export const slotOfAsk = (a: Ask): number => {
   return item.kind === 'mark' ? item.slot : slotOfStep(item.write.change.rows[0] as string)
 }
 
-/** Opens `name` on the script's client, and pumps it until the open's hints are answered. */
-export const opened = async (s: Script, name = 'orders', opts: OpenOptions = { hosts: ['a', 'b', 'c'] }): Promise<Opened> => {
+/**
+ * Opens `name` on the script's client, and pumps it until the open's hints are answered. By
+ * default a selection does not linger, so a test that ends its last link sees the `END` at once;
+ * the linger's own tests give `linger.ms` (subs.test.ts, C6).
+ */
+export const opened = async (s: Script, name = 'orders', opts: OpenOptions = { hosts: ['a', 'b', 'c'], linger: { ms: 0 } }): Promise<Opened> => {
   const p = open(name, opts, s.client)
   s.pump()
   return p

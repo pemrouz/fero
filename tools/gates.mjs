@@ -25,7 +25,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 /** Some configurations of the world, 200 seeds each, each seed's line the kept one (world/sweep/). */
 const kept = (threads, configs, name = 'kept') => `node world/sweep.ts --kept --threads ${threads} --configs ${configs} --seeds 1..200 --jobs 3 --out target/world/${name}-${threads}`
 const FIRST = 'base,methods,lapse,disk,crash,two', REST = 'solo,derive,behind,cut,cut-one,churn,text-key'
-/** `grow`, `short`, `quiet`, `directory` and `pace`, the worlds of growth, a full disk, quiet groups, the soft directory and slow readers (spec/HEAL.md 5.1, spec/SURFACE.md 5.1), 200 seeds green: their lines are not kept yet. */
+/** `grow`, `short`, `quiet`, `directory`, `pace` and `reads`, the worlds of growth, a full disk, quiet groups, the soft directory, slow readers and fresh ones (spec/HEAL.md 5.1, spec/SURFACE.md 5.1, spec/READS.md), 200 seeds green: their lines are not kept yet. */
 const green = (config, threads) => `node world/sweep.ts --threads ${threads} --configs ${config} --seeds 1..200 --jobs 3 --out target/world/${config}-${threads}`
 /** The root several servers share (spec/DISK.md 5.1). */
 const sharedRoot = (threads) => `node world/run.ts --config shared-root --seeds 1..200 --threads ${threads}`
@@ -83,6 +83,8 @@ const GATES = [
   { id: 'world-pace-one', set: 'full', cargo: true, run: green('pace', 'one'), ends: 'ok sweep' },
   { id: 'world-log-group', set: 'full', cargo: true, run: kept('group', 'log', 'log'), ends: 'ok sweep' },
   { id: 'world-log-one', set: 'full', cargo: true, run: kept('one', 'log', 'log'), ends: 'ok sweep' },
+  { id: 'world-reads-group', set: 'full', cargo: true, run: green('reads', 'group'), ends: 'ok sweep' },
+  { id: 'world-reads-one', set: 'full', cargo: true, run: green('reads', 'one'), ends: 'ok sweep' },
   { id: 'world-shared-root-group', set: 'full', cargo: true, run: sharedRoot('group'), ends: 'ok world: shared-root' },
   { id: 'world-shared-root-one', set: 'full', cargo: true, run: sharedRoot('one'), ends: 'ok world: shared-root' },
   { id: 'world-io-group', set: 'full', cargo: true, run: ioForm('group'), ends: 'ok full wipe: 200 seeds' },

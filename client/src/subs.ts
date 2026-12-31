@@ -15,6 +15,7 @@ import { type Link, LinkFault } from './link.ts'
 import { AGAIN_MS, type Net } from './net.ts'
 import { type Resource } from './opens.ts'
 import { type Picture } from './picture.ts'
+import { type Routes } from './route.ts'
 import { type Served } from './reads.ts'
 import { type LogPart } from './log.ts'
 
@@ -25,7 +26,8 @@ type State = 'new' | 'wait' | 'out' | 'live' | 'again' | 'ended' | 'stopped'
 export class Sub {
   /** What it serves: a selection, or a one-time read. */
   readonly sel: Served | LogPart
-  readonly group: number
+  /** Its group; -1 while the layout is not known (`open.4`). */
+  group: number
   state: State = 'new'
   link: Link | null = null
   /** Its number on its link, or -1. */
@@ -45,9 +47,8 @@ export class Sub {
   /** Its picture on its way in, from the first part to the last. */
   picture: Picture | null = null
   /**
-   * It goes with an empty cursor, for one fresh picture: again for a must-understand item, a
-   * later connect's restart, or a partition not ready yet that the whole left. A must-understand
-   * item in that picture stops it.
+   * It goes with an empty cursor, for one fresh picture: again for a must-understand item, or a
+   * partition not ready yet that the whole left. A must-understand item in that picture stops it.
    */
   fresh: boolean
   /** Its last run's writer time. */
@@ -67,6 +68,9 @@ export class Sub {
 
   /** Whether its `SUB` is out on a link, or served there. */
   get on(): boolean { return this.state === 'out' || this.state === 'live' }
+
+  /** Whether only its group's leader serves it: a fresh read (`get.3`). */
+  get leads(): boolean { return this.sel.kind === 'read' && this.sel.opts.fresh }
 
   /** Whether it ended, or stopped, for good. */
   get over(): boolean { return this.state === 'ended' || this.state === 'stopped' }
@@ -110,7 +114,8 @@ export class Subs {
 
   #isDue(s: Sub): boolean {
     switch (s.state) {
-      case 'new': return true
+      // With no layout there is no copy to ask (`open.4`).
+      case 'new': return s.sel.reads.res.routes !== null
       case 'again': return s.at <= this.#net.now
       // Its link is up, and the check was answered there or no hint was asked for yet.
       case 'wait': return s.waitOn !== null && s.waitOn.state === 'up' && (!s.asked || s.waitOn.known.has(s.sel.reads.name))
@@ -127,9 +132,14 @@ export class Subs {
     for (const s of [...this.#all]) if (this.#isDue(s)) this.#go(s)
   }
 
-  /** The copy a subscription goes to: its group's members turned by the session id, a linked one first, none it left. */
+  /**
+   * The copy a subscription goes to: its group's members turned by the session id, a linked one
+   * first, none it left. A fresh read's is an attempt's: the leader, else the next in turn.
+   */
   #target(s: Sub): string {
-    const members = s.sel.reads.res.routes?.members(s.group) ?? []
+    const routes = s.sel.reads.res.routes as Routes
+    if (s.leads) return routes.target(s.group)
+    const members = routes.members(s.group)
     if (members.length === 0) throw new LinkFault(`the layout names group ${s.group} with no member`)
     const start = Number(this.#net.session % BigInt(members.length))
     const order = [...members.slice(start), ...members.slice(0, start)]
@@ -145,7 +155,7 @@ export class Subs {
   #go(s: Sub): void {
     const { sel } = s
     const { res } = sel.reads
-    if (res.routes === null) return
+    if (s.group < 0) s.group = (res.routes as Routes).groupOf((sel as { slot: number }).slot)
     const link = this.#net.linkTo(s.next ?? this.#target(s))
     if (link.state !== 'up' || !link.known.has(res.name)) {
       // A SUB goes only where the resource's check was answered: a hint first (2.2).
@@ -169,7 +179,7 @@ export class Subs {
     link.subs.set(no, s)
     const selector = sel.kind === 'whole' ? WHOLE : sel.kind === 'part' ? PARTITION : sel.kind === 'log' ? LOG_READ : ONE_READ
     const key = sel.kind === 'whole' || sel.kind === 'log' ? null : [sel.key]
-    link.message((w) => { putSub(w, { sub: no, resource: res.id, selector, mode: log === null ? STATE : LOG, group: s.group, cursor, key, log: log?.log }) })
+    link.message((w) => { putSub(w, { sub: no, resource: res.id, selector, mode: log === null ? STATE : LOG, group: s.group, cursor, key, log: log?.log, fresh: s.leads }) })
     // A log reader's own window, its credit, goes after its SUB (spec/LOG.md pick 8).
     if (log !== null) link.message((w) => { putCredit(w, no, log.credit) })
     s.link = link
@@ -180,6 +190,14 @@ export class Subs {
     s.next = null
     s.awaiting = cursor.length === 0 || sel.kind === 'read'
     s.lastTime = null
+    // A partition taken back behind the floor as it went again: it went elsewhere with its cursor
+    // (`subscribe.18`, `.20`), and now takes its fresh picture there, since no `DELTA` comes for
+    // another row of its slot. Both go in this drain: were the link lost between them, its next
+    // `SUB` would go with no cursor.
+    if (sel.kind === 'part' && !sel.ready && !s.awaiting) {
+      this.refresh(s)
+      this.send()
+    }
   }
 
   /** A `SUB`'s cursor: the selection's places in its group, the server's positions (`selection.2`); a read's floor. */
@@ -257,13 +275,16 @@ export class Subs {
 
   /**
    * Sends it elsewhere with its cursor (`subscribe.18`, `.20`): `where` if `END moved` named
-   * one, else a member it did not leave, after `AGAIN_MS`. `tell` as [`close`] has it.
+   * one, else a member it did not leave, after `AGAIN_MS`. A fresh read's end teaches the routes
+   * its group's leader, as an attempt's does. `tell` as [`close`] has it.
    */
   again(s: Sub, where: string | null, tell: boolean): void {
     if (tell) this.#tell(s)
     const from = s.link?.address ?? s.waitOn?.address
     // Leave that server. Off, it may go back there.
     if (from !== undefined) rule('subscribe.18', () => { s.left.add(from) })
+    const { routes } = s.sel.reads.res
+    if (s.leads && routes !== null) where === null ? routes.next(s.group, from ?? null) : routes.moved(s.group, where)
     s.next = where
     this.#leave(s)
     s.waitOn = null

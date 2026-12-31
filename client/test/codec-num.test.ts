@@ -7,9 +7,9 @@ import assert from 'node:assert/strict'
 import { Reader, Writer, varintLen } from '../src/codec/num.ts'
 import { putText, readText, readBytes, utf8Len } from '../src/codec/text.ts'
 import { crc32 } from '../src/codec/crc.ts'
-import { slotOfBytes, slotOfNumber, slotOfText } from '../src/codec/slot.ts'
+import { slotOfNumber, slotOfText } from '../src/codec/slot.ts'
 import { versionNumber, partsOf, versionText, readVersionText, putPosition, readPosition } from '../src/codec/version.ts'
-import { hex, bytes, refuses, readRefuses, lcg, write } from './bytes.ts'
+import { hex, bytes, refuses, readRefuses, lcg, slotOfBytes, write } from './bytes.ts'
 
 test('varints: the edges round JavaScript numbers, and the refusals', () => {
   for (const v of [0, 1, 127, 128, 16383, 16384, 2 ** 31 - 1, 2 ** 31, 2 ** 32, 2 ** 52, 2 ** 53 - 1]) {
@@ -50,11 +50,6 @@ test('u64 as a number: exact below 2^53, Infinity past it', () => {
 })
 
 test('the slot is FNV-1a 64 to the bit, over many keys', () => {
-  const fnv = (b: Uint8Array): number => {
-    let h = 0xcbf29ce484222325n
-    for (const x of b) h = ((h ^ BigInt(x)) * 0x100000001b3n) & 0xffffffffffffffffn
-    return Number(h & 0xfffn)
-  }
   const next = lcg(7)
   for (let i = 0; i < 2000; i++) {
     let s = ''
@@ -66,10 +61,9 @@ test('the slot is FNV-1a 64 to the bit, over many keys', () => {
     const t = new Writer()
     putText(t, s)
     const payload = t.bytes().subarray(varintLen(utf8Len(s)))
-    assert.equal(slotOfText(s), fnv(payload), JSON.stringify(s))
-    assert.equal(slotOfBytes(payload), fnv(payload))
+    assert.equal(slotOfText(s), slotOfBytes(payload), JSON.stringify(s))
     const num = (next() * 2 ** 21 + next()) % 2 ** 53
-    assert.equal(slotOfNumber(num), fnv(write((w) => w.varint(num))), String(num))
+    assert.equal(slotOfNumber(num), slotOfBytes(write((w) => w.varint(num))), String(num))
   }
   refuses(() => slotOfText('a' + String.fromCharCode(0xd800)), 'NotUtf8')
   refuses(() => slotOfText(String.fromCharCode(0xdc00)), 'NotUtf8')

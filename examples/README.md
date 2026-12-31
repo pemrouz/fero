@@ -37,6 +37,7 @@ grows by about 65 MB a server at each start. To start from nothing, stop them an
 | 10 | [totals](10-totals/README.md) | the server keeps totals, each sale counted once |
 | 11 | [streams](11-streams/README.md) | events pass through and are counted, not kept |
 | 12 | [changes](12-changes/README.md) | a client reads every change since it last looked |
+| 13 | [wait](13-wait/README.md) | a client waits until a row is as it wants it |
 
 ## Several servers
 

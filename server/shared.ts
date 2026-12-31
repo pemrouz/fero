@@ -10,7 +10,7 @@ import { codeNumber } from '../client/src/codec/code.ts'
 import { FeroError, refused } from '../client/src/error.ts'
 import { theClient } from '../client/src/index.ts'
 import { liveClient, startClient } from '../client/src/live.ts'
-import { type FolderSettings, type OpenConfig, type Runs, joinRun, leaveRun } from './config.ts'
+import { type FolderSettings, type OpenConfig, type Runs, developing, joinRun, leaveRun } from './config.ts'
 import { BESIDE, inFolder } from './folder.ts'
 import type { Settings } from './line.ts'
 import type { Main } from './main.ts'
@@ -71,5 +71,5 @@ export const clientFor = (c: OpenConfig): Client => {
   if (has !== null) return has
   const project = settingsNow()?.project ?? c.project()
   if (project instanceof FeroError) throw project
-  return startClient(project)
+  return startClient(project, developing())
 }

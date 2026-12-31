@@ -31,6 +31,11 @@ pub mod call {
 /// 5).
 pub const HAND_IN_VERB: u8 = 0;
 
+/// The verb of the notes' entry in call 1 (SHAPES 10.2): what the main
+/// thread gave its runs by itself, for the tape alone. No message of a link
+/// has it.
+pub const NOTES_VERB: u8 = 255;
+
 /// The kinds of item a take hands up (SHAPES 10.3).
 pub mod item {
     /// `committed batches` for a reader in this process.

@@ -7,6 +7,7 @@ use kernel::hub::{Calls, Gathered, List, Routed, Router, Seat, Seats, FRONT};
 use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Check, Guard, NO_PATH};
 use wire::change::{Step, Type};
 use wire::frame::{end_message, ANSWER, ASK, END, LISTING, PING, SUB};
+use wire::line::NOTES_VERB;
 use wire::value::{put_value, Value};
 
 const ID: [u8; 16] = [3; 16];
@@ -440,8 +441,11 @@ fn call_1_splits_by_entry_in_the_buffer_s_order() {
     let mut hand1 = ID.to_vec();
     hand1.extend_from_slice(&[1, 0, 9, 9]);
     let (a, b, c) = (entry(ASK, w0[1], &w0[6..]), entry(ASK, w1[1], &w1[6..]), entry(0, 0, &hand1));
-    let buf: Vec<u8> = [a.clone(), b.clone(), c.clone(), a.clone()].concat();
+    // The notes, for the tape alone, go to no thread, and Node reads none of them.
+    let notes = entry(NOTES_VERB, 0, &[0xff; 40]);
+    let buf: Vec<u8> = [a.clone(), b.clone(), notes.clone(), c.clone(), a.clone()].concat();
     let split = r.split_hand_in(&buf);
+    assert!(r.split_hand_in(&notes).is_empty());
     assert_eq!(split.len(), 2);
     assert_eq!(split[&3], [a.clone(), a].concat());
     assert_eq!(split[&4], [b, c].concat());

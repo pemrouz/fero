@@ -15,11 +15,12 @@ import { open } from '../src/index.ts'
 import { codeName, isNamed } from '../src/codec/code.ts'
 import { CAP, HELLO, endMessage, readFrame } from '../src/codec/frame.ts'
 import { type AskHead, beginAsk, encodeAskItem } from '../src/codec/ask.ts'
-import { putPing, readHello } from '../src/codec/link.ts'
+import { readHello } from '../src/codec/link.ts'
 import { Writer } from '../src/codec/num.ts'
 import { MARK_STREAM } from '../src/codec/record.ts'
 import { hex } from './bytes.ts'
 import { answer, fails, frameOf, keyIn, layout, manual, opened, Script, settle, settled, type Any, type Got } from './script.ts'
+import { putPing } from './server-half.ts'
 
 // ---- The dials, against the values the page writes ----
 

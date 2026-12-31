@@ -6,13 +6,15 @@
 //
 // A call goes again only after an answer that it was not taken (`gap`, `retry`, `no-leader`,
 // `moved`). `unknown`, or a lost link after a copy left, is final: its number is a hole and it
-// is not sent again (`stream-numbers.14`). `skipped` reads as done. Its deadline is 10 s from
-// when it was made: past it, `timeout`, outcome `refused` if no copy left and `unknown` once one
-// did, its cause the code of its last answer (`error-shape.3`; V5-49 item 1).
+// is not sent again (`stream-numbers.14`), unless the call was made with `retry: true`: then it is
+// asked anew, with a new number (`methods.11`, `.13`). `skipped` reads as done. Its deadline is
+// its `timeout`, 10 s when none is given, from when it was made: past it, `timeout`, outcome
+// `refused` if no copy left and `unknown` once one did, its cause the code of its last answer
+// (`error-shape.3`; V5-49 item 1).
 //
-// A call's options, its second argument (API 3.8: `{ once }`, `{ retry }`), are not built yet:
-// each is refused `bad-arg` where the call is issued, and nothing is sent (2.11). Taken and
-// dropped, a `once` name would let a call the user asked to run at most once run twice.
+// A call's options, its second argument, are `timeout` and `retry` (spec/METHODS.md pick 4).
+// `once` is refused `bad-arg` where the call is issued, and nothing is sent (2.11): taken and
+// dropped, it would let a call the user asked to run at most once run twice.
 import { rule } from './rule.ts'
 import { Refused } from './codec/num.ts'
 import { type AskBody, encodeAskCall } from './codec/ask.ts'
@@ -21,10 +23,23 @@ import { codeName } from './codec/code.ts'
 import { FeroError, NEVER_LEFT, refused } from './error.ts'
 import { type Key, keyAtIssue, noKey } from './key.ts'
 import { pastCap, stepBytes } from './size.ts'
-import { type Tally } from './write.ts'
+import { isPlainObject, optionsOf } from './lens.ts'
+import { type Tally, durationMs, named } from './write.ts'
 
-/** A call's deadline, from when it was made (`error-shape.3`). No later copy moves it. */
+/** What a call's `bad-path` from its server names (`call-path.1`; spec/METHODS.md pick 1). */
+export const MISPLACED = { detail: 'a method called where its server does not declare it', hint: 'Call it where it is declared: a function on the root, { at: \'row\', run } on a row.' }
+
+/** A call's deadline with no `timeout`, from when it was made (`error-shape.3`). No later copy moves it. */
 export const CALL_MS = 10_000
+/** The most a call's `timeout` may be: 24 h (spec/METHODS.md pick 4). */
+export const CALL_MOST = 86_400_000
+
+/** What a call was given (spec/METHODS.md pick 4): its deadline, in whole milliseconds from its making, and whether it is asked anew once lost. */
+export interface CallOpts { readonly timeout: number, readonly retry: boolean }
+
+/** A call with no options. */
+const PLAIN: CallOpts = Object.freeze({ timeout: CALL_MS, retry: false })
+const OPTIONS = ['timeout', 'retry']
 
 /** Where a call's copy goes: a path call to its slot's leader, a root call to any linked server. */
 export const callTarget = (path: boolean, leader: () => string, any: () => string): string =>
@@ -36,18 +51,27 @@ export const unknownIsFinal = (): boolean =>
   // Off, the call is sent again, and its number is no hole.
   rule('stream-numbers.14', () => true, false)
 
+/** Whether a call made with `retry` is asked anew once its server or its link is lost (`methods.11`). Off, it ends `unknown`. */
+export const asksAnew = (a: Attempt): boolean => a.retry && rule('methods.11', () => true, false)
+
+/** Whether a call asked anew takes a new number (`methods.13`). Off, the lost number is sent again. */
+export const newNumber = (): boolean => rule('methods.13', () => true, false)
+
 /**
- * A call's options at issue (2.11): none (`undefined`), or an object with no key, since none is
- * built yet. Any key (`once`, `retry` or another) is `bad-arg`, and so is a second argument that
- * is not an object. Gives null, or the refusal.
+ * A call's options at issue (spec/METHODS.md pick 4): nothing, or a plain object of `timeout`, a
+ * Duration from 1 ms to 24 h, and `retry: true`, each `undefined` or its one form. Anything else
+ * is `bad-arg`, `once` too, which is not built yet.
  */
-const callOpts = (resource: string, key: readonly string[], opts: unknown): FeroError | null => {
-  if (opts === undefined) return null
-  if (opts === null || typeof opts !== 'object') {
-    return refused('bad-arg', resource, { key, detail: 'call options that are not an object', hint: 'Call the method with its argument alone: its options are not built yet.' })
-  }
-  const k = Object.keys(opts)[0]
-  return k === undefined ? null : refused('bad-arg', resource, { key, detail: `the call option ${k}`, hint: `Leave ${k} out of the call: it is not built yet.` })
+const callOpts = (resource: string, key: readonly string[], opts: unknown): CallOpts | FeroError => {
+  if (opts === undefined) return PLAIN
+  const bad = (detail: string, hint = 'A call takes timeout: a Duration from 1 ms to 24 h, such as \'5s\', and retry: true, after its argument.'): FeroError =>
+    refused('bad-arg', resource, { key, detail, hint })
+  if (!isPlainObject(opts)) return bad('call options that are not a plain object')
+  const given = optionsOf(opts, OPTIONS)
+  if (typeof given === 'string') return bad(`the call option ${given}`, given === 'once' ? 'Leave once out of the call: it is not built yet.' : undefined)
+  if (given['retry'] !== undefined && given['retry'] !== true) return bad('a retry that is not true', 'Pass retry: true, or leave it out.')
+  const timeout = given['timeout'] === undefined ? CALL_MS : durationMs(given['timeout'], CALL_MOST)
+  return timeout === null ? bad(named('timeout', given['timeout'])) : { timeout, retry: given['retry'] === true }
 }
 
 /** A call's method and argument, encoded once (`write-surface.2`), or a FeroError at issue. */
@@ -65,14 +89,16 @@ const encodeCall = (resource: string, key: readonly string[], steps: number, met
 }
 
 /**
- * A call's checks at issue (2.6): its path, as a write's key is checked; its options; and that
- * the codec can put its steps. Gives its key, and its method and argument encoded once.
+ * A call's checks at issue (2.6): its path, as a write's key is checked; its method's name, text
+ * and not empty, whichever way it was called (`methods.4`); its options; and that the codec can
+ * put its steps. Gives its key, its options, and its method and argument encoded once.
  */
-export const callAtIssue = (resource: string, steps: readonly unknown[], method: string, arg: unknown, opts: unknown, tally: Tally): { key: Key, body: AskBody } | FeroError => {
+export const callAtIssue = (resource: string, steps: readonly unknown[], method: unknown, arg: unknown, opts: unknown, tally: Tally): CallOpts & { key: Key, body: AskBody } | FeroError => {
   const key = steps.length === 0 ? noKey() : keyAtIssue(resource, steps, { type: 'remove', value: undefined })
   if (key instanceof FeroError) return key
-  const bad = callOpts(resource, key.text, opts)
-  if (bad !== null) return bad
+  if (typeof method !== 'string' || method === '') return refused('bad-arg', resource, { key: key.text, detail: `a method's name that is ${method === '' ? 'empty' : 'not text'}`, hint: 'Give the method\'s name as text: call(\'sell\', arg).' })
+  const given = callOpts(resource, key.text, opts)
+  if (given instanceof FeroError) return given
   // A step the codec cannot put (one with no UTF-8 form) is refused here, never thrown.
   let bytes: number
   try {
@@ -82,7 +108,7 @@ export const callAtIssue = (resource: string, steps: readonly unknown[], method:
     return refused('unencodable', resource, { key: key.text, detail: e.message })
   }
   const body = encodeCall(resource, key.text, bytes, method, arg, tally)
-  return body instanceof FeroError ? body : { key, body }
+  return body instanceof FeroError ? body : { key, body, ...given }
 }
 
 /**

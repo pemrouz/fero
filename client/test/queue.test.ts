@@ -248,7 +248,7 @@ test('C8: a marked write in line ends timeout at its deadline, unsent, and the l
   const n = s.kind('write').length
   const res = s.client.resource('orders', [])
   const st = s.client.stream(MARK_STREAM | 0x31n)
-  const marked = s.client.write(res, [k], 'update', big, undefined, { stream: st, number: 5n }) as Promise<unknown>
+  const marked = s.client.write(res, [k], 'update', big, undefined, { stream: st, number: 5n }) as PromiseLike<unknown>
   await settle()
   assert.equal(s.client.short, false)
   s.tick(WRITE_MS)

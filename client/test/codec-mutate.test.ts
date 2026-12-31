@@ -13,11 +13,12 @@ import { Reader, Writer, Refused } from '../src/codec/num.ts'
 import { crc32, crcUpdate } from '../src/codec/crc.ts'
 import { type Message, ASK, ANSWER, CREDIT, DELTA, HEAD, HELLO, PING, SNAP, SUB, beginFrame, readFrame, readMessage, sealFrame } from '../src/codec/frame.ts'
 import { checkCursor, putCursor, readCursorLoose } from '../src/codec/cursor.ts'
-import { putHello, putPing, readHello, readPing } from '../src/codec/link.ts'
+import { putHello, readHello, readPing } from '../src/codec/link.ts'
 import { putAsk, readAsk } from '../src/codec/ask.ts'
 import { putAnswer, readAnswer } from '../src/codec/answer.ts'
-import { putCredit, putDelta, putEnd, putSnap, putSub, readCredit, readDelta, readEnd, readSnap, readSub } from '../src/codec/flow.ts'
+import { putCredit, putEnd, putSub, readDelta, readEnd, readSnap, readSub } from '../src/codec/flow.ts'
 import { PAST_SAFE, hex, lcg } from './bytes.ts'
+import { putDelta, putPing, putSnap, readCredit } from './server-half.ts'
 
 const GOLDEN = new URL('../../crates/wire/golden/', import.meta.url)
 
@@ -37,7 +38,7 @@ const readBody = (m: Message): ((w: Writer) => void) => {
     case PING: { const v = readPing(m.flags, m.body); return (w) => putPing(w, v) }
     case ASK: { const v = readAsk(m.flags, m.body); return (w) => putAsk(w, v) }
     case ANSWER: { const v = readAnswer(m.flags, m.body); return (w) => putAnswer(w, v) }
-    case SUB: { const v = readSub(m.body); return (w) => putSub(w, v) }
+    case SUB: { const v = readSub(m.body, m.flags); return (w) => putSub(w, v) }
     case SNAP: { const v = readSnap(m.flags, m.body); return (w) => putSnap(w, v) }
     case DELTA: { const v = readDelta(m.body); return (w) => putDelta(w, v) }
     case CREDIT: { const v = readCredit(m.body); return (w) => putCredit(w, v.sub, v.bytes) }

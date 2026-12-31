@@ -15,10 +15,8 @@
 // last closes the resource (`open.6`), its source disposed first, and the last of a process's
 // server ends the server before it resolves.
 //
-// `methods` (2.9): an object whose own values are functions, each the handler of the method
-// its key names, anything else refused `config`. A resource's table is given once a life: a
-// later open of the name that gives `methods` too is refused `config`, and one that gives none
-// joins the first.
+// `methods` (2.9; handler/methods.ts): the resource's table, given once a life: a later open of the name
+// that gives `methods` too is refused `config`, and one that gives none joins the first.
 //
 // `rows` (spec/SURFACE.md 5.18): `false` makes a stream, a resource that keeps no rows, and
 // takes no `methods`; `true` is as if left out; anything else is `config`. A later open of the
@@ -37,9 +35,9 @@ import type { Holder } from '../client/src/opens.ts'
 import { SERVER_KEYS, badName, serverKey } from '../client/src/opening.ts'
 import { liveClient } from '../client/src/live.ts'
 import { pathOf } from '../client/src/key.ts'
-import { type Ack, type Handle, asHandle, ended } from '../client/src/handle.ts'
+import { type Ack, type Handle } from '../client/src/handle.ts'
 import { type Founding, type Main, currentMain } from './main.ts'
-import type { Handler } from './run.ts'
+import { type Methods, methodsOf } from './handler/methods.ts'
 import { clientFor, runsNow, startServer, startsNow } from './shared.ts'
 import { settingsNow } from './shell.ts'
 import type { Data } from './backing.ts'
@@ -95,22 +93,6 @@ const votersOf = (name: string, o: Readonly<Record<string, unknown>>, founding: 
   return asked
 }
 
-/** A server's method table, checked: a copy of its handlers, none when not given, or a FeroError `config`. */
-const methodsOf = (name: string, o: Readonly<Record<string, unknown>>): Readonly<Record<string, Handler>> | null | FeroError => {
-  const given = o['methods']
-  if (given === undefined) return null
-  if (given === null || typeof given !== 'object' || Array.isArray(given)) {
-    return refused('config', name, { detail: 'methods that is not an object', hint: 'Give methods as an object of functions: { name(arg, ctx) { ... } }.' })
-  }
-  const table: Record<string, Handler> = Object.create(null)
-  for (const k of Object.keys(given)) {
-    const f = (given as Record<string, unknown>)[k]
-    if (typeof f !== 'function') return refused('config', name, { detail: `the method ${k}, which is not a function`, hint: 'Give each method as a function.' })
-    table[k] = f as Handler
-  }
-  return Object.freeze(table)
-}
-
 /** Opens `name`: as a server with a server marker, else as a client (`open.1`). */
 export const fero = (name: string, opts?: Readonly<Record<string, unknown>>): Promise<ServerOpened | Opened> => {
   if (opts !== undefined && (opts === null || typeof opts !== 'object' || Array.isArray(opts))) {
@@ -161,10 +143,13 @@ const openHere = (name: string, o: Readonly<Record<string, unknown>>, c: OpenCon
   if (seeds instanceof FeroError) return Promise.reject(seeds)
   const other = clash(name, c, ['project'])
   if (other !== null) return Promise.reject(other)
+  // The reading keys of another layer take the place of the call's (spec/READS.md pick 15).
+  const keys = c.keys()
+  if (keys instanceof FeroError) return Promise.reject(keys)
   // The project is the process's. Hosts from another layer win, and the call's rendezvous is
   // passed over then (SURFACE 5.7). A client beside a server looks where that server is found.
   const { project: _, ...rest } = o
-  return openClient(name, (seeds === undefined ? rest : { ...rest, hosts: undefined, rendezvous: undefined, ...seeds }) as OpenOptions, worldOn() ? theClient() : () => clientFor(c))
+  return openClient(name, { ...(seeds === undefined ? rest : { ...rest, hosts: undefined, rendezvous: undefined, ...seeds }), ...keys } as OpenOptions, worldOn() ? theClient() : () => clientFor(c))
 }
 
 /** A server's open, on this process's main thread, started when there is none. */
@@ -189,10 +174,10 @@ const serve = (name: string, o: Readonly<Record<string, unknown>>, c: OpenConfig
 }
 
 /** What a server's open asks for, checked; or a FeroError `config`. `founding` is null for a server of its folder's own, one voter. */
-const optionsOf = (name: string, o: Readonly<Record<string, unknown>>, founding: Founding | null): { readonly methods: Readonly<Record<string, Handler>> | null, readonly rows: boolean } | FeroError => {
+const optionsOf = (name: string, o: Readonly<Record<string, unknown>>, founding: Founding | null): { readonly methods: Methods | null, readonly rows: boolean } | FeroError => {
   const voters = votersOf(name, o, founding)
   if (voters instanceof FeroError) return voters
-  const methods = methodsOf(name, o)
+  const methods = methodsOf(name, o['methods'])
   return methods instanceof FeroError ? methods : { methods, rows: o['rows'] !== false }
 }
 
@@ -247,15 +232,18 @@ const handleOf = (m: Main, name: string): ServerOpened => {
   let holder: Holder | null = null
   /** What the handle answers once it, or its server, has ended. */
   const over = (what: string): FeroError => refused('closed', name, { detail: `${what} on a ${gone ? 'closed handle' : 'handle of a stopped server'}` })
-  const write = (path: unknown, type: 'update' | 'remove', value: unknown, opts: unknown): Handle<Ack> => {
-    const steps = pathOf(name, path)
-    if (steps instanceof FeroError) return ended(name, false, steps)
-    if (gone || m.ended) return ended(name, false, over('a write'))
+  const issue = (steps: readonly unknown[] | FeroError, type: 'update' | 'remove', value: unknown, opts: unknown): Handle<Ack> | Error => {
+    if (steps instanceof FeroError) return steps
+    if (gone || m.ended) return over('a write')
     const c = m.client()
-    if (c === null) return ended(name, false, new Error('fero: this server life has no client for its own writes: its shell gave none'))
+    if (c === null) return new Error('fero: this server life has no client for its own writes: its shell gave none')
     // The line client routes every address to the line: the seed names no server.
     holder ??= c.hold(c.resource(name, ['line']))
-    return asHandle(name, c.write(holder, steps, type, value, opts) as Handle<Ack> | FeroError)
+    return c.write(holder, steps, type, value, opts) as Handle<Ack> | FeroError
+  }
+  const write = (path: unknown, verb: 'set' | 'remove', value: unknown, opts: unknown): Handle<Ack> => {
+    const steps = pathOf(name, path)
+    return m.unread.given(issue(steps, verb === 'set' ? 'update' : 'remove', value, opts), name, verb, steps instanceof FeroError ? [] : steps)
   }
   const h: ServerOpened = {
     name,
@@ -266,7 +254,7 @@ const handleOf = (m: Main, name: string): ServerOpened => {
       if (rule('stream-rows.2', () => m.keepsRows(name) === false, false)) throw refused('no-rows', name, { detail: 'data on a resource opened with rows: false', hint: NO_DATA })
       return m.data(name)
     },
-    set: (path, value, opts) => write(path, 'update', value, opts),
+    set: (path, value, opts) => write(path, 'set', value, opts),
     remove: (path, opts) => write(path, 'remove', undefined, opts),
     close: (): Promise<boolean> => {
       if (gone) return Promise.resolve(false)

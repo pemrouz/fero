@@ -159,6 +159,24 @@ pub struct Sub<'a> {
     pub log: Option<LogBody<'a>>,
 }
 
+/// A `SUB`'s flag bit 0: a one-time read asked fresh (`get.3`; V5-107).
+pub const FRESH: u8 = 1;
+
+impl Sub<'_> {
+    /// Whether the message's `flags` ask it fresh.
+    ///
+    /// # Errors
+    /// [`Refused::BadFlags`] for the bit beside any selector but a one-time
+    /// read's.
+    pub const fn fresh(&self, flags: u8) -> Result<bool, Refused> {
+        let fresh = flags & FRESH != 0;
+        if fresh && self.selector != ONE_READ {
+            return Err(Refused::BadFlags);
+        }
+        Ok(fresh)
+    }
+}
+
 /// A log read's body as a [`Sub`] holds it: read and checked with the
 /// `SUB`, and kept as its bytes, so a `Sub` stays small for the inputs
 /// that carry one.
@@ -365,7 +383,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Reads a `SUB`'s body. It has no flag: the frame's walk refused any.
+/// Reads a `SUB`'s body; its flag is [`Sub::fresh`]'s to read.
 ///
 /// # Errors
 /// In the order the fields are read: [`Refused::BadCode`] for a selector

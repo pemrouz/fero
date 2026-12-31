@@ -13,7 +13,7 @@
 // version from the version column, never from the row (`data-store.2`). A commit's changed rows
 // and their versions come from `data`'s own diff, through one `connect(fn)` link on the source
 // (`data-sink.4`), so the fold keeps no copy of a version beside `data`'s.
-import { $, Runtime, lane, rowOf, versionOf, type Commit, type HotRecord } from 'data'
+import { $, Runtime, bytesPerRow, lane, rowOf, versionOf, type Commit, type HotRecord } from 'data'
 
 /** A record as `lane()` takes it: the type's code (0 update, 1 insert, 2 remove), `[row, ...path]`, the value. */
 export type Rec = HotRecord
@@ -29,9 +29,10 @@ export interface Store {
   /**
    * One run's records in one commit, `versions[i]` the version of `records[i]`. `guarded`: a
    * record `data` refuses goes to `refused` and the rest commit; else the refusal throws, after
-   * the commit, as `data` throws it.
+   * the commit, as `data` throws it. With `told` false no one reads `changed()` after it, and the
+   * commit, which holds each row's value before it, is let go.
    */
-  apply(records: readonly Rec[], versions: ArrayLike<number>, guarded: boolean): void
+  apply(records: readonly Rec[], versions: ArrayLike<number>, guarded: boolean, told?: boolean): void
   /**
    * Each row the last commit that changed a row changed, with its version after that commit, as
    * `data`'s diff gives it (`data-sink.4`): the version column's for a row there, and for a row a
@@ -45,6 +46,8 @@ export interface Store {
   version(key: string): number | undefined
   /** Every row's key. */
   keys(): string[]
+  /** The bytes a row takes, as `data` counts them (`data-store.9`): the store's, or of the row of `key` in a store alone. */
+  bytes(key: string | null): number
 }
 
 /**
@@ -68,11 +71,12 @@ export const store = (rt: Rt, refused: (why: unknown) => void, watched = true): 
   // `d.get(key)` kept a child handle for the source's life, one for each key ever read, so a store
   // read by 100,000 keys kept 100,000 handles (2.9).
   return {
-    apply: (records, versions, safe) => {
+    apply: (records, versions, safe, told = true) => {
       // A commit kept from a call whose fold threw before `changed()` is not this call's: a call
       // that commits nothing (its writes cancel out) would read it.
       last = null
       ;(safe ? guarded : bare)(records, versions)
+      if (!told) last = null
     },
     changed: () => {
       const out = new Map<string, number | undefined>()
@@ -87,6 +91,7 @@ export const store = (rt: Rt, refused: (why: unknown) => void, watched = true): 
       d.each((k) => { out.push(String(k)) })
       return out
     },
+    bytes: (key) => bytesPerRow(key === null ? d : $({ [key]: rowOf(d, key) }, { runtime: rt })) ?? 0,
   }
 }
 

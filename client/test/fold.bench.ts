@@ -10,10 +10,11 @@
 // run's microseconds a frame and the middle of the five. Not a pin: a reading taken before a
 // change and after it, on the same box, to see what the change costs.
 import { Writer } from '../src/codec/num.ts'
-import { type Delta, putDelta, putSnap } from '../src/codec/flow.ts'
+import { type Delta } from '../src/codec/flow.ts'
 import { slotOfText } from '../src/codec/slot.ts'
 import { Script, frameOf, groupOfSlot, opened, settle, type Any, type ServerSub } from './script.ts'
 import { change, placeOf } from './reading.ts'
+import { putDelta, putSnap } from './server-half.ts'
 
 const WARM = 20
 const RUNS = 5

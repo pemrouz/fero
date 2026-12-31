@@ -3,11 +3,11 @@
 // it, then 0. Items are made by hand, in SHAPES 10.3's bytes. A hand-in is read as Node reads
 // it, own asks each a local link and a whole ASK, and gives their count. So is a run's
 // hand-in, verb 0 and SHAPES 10.2's bytes, read strictly here.
+import { NOTES, type Note, readNotes } from './notes.ts'
 import { Main, useMain } from '../main.ts'
 import { installLine, uninstallLine, type FieldList, type Line, type ReadQuery } from '../line.ts'
 import { install, seeded, uninstall } from '../../client/src/world.ts'
 import { Writer } from '../../client/src/codec/num.ts'
-import { putBatch } from '../../client/src/codec/batch.ts'
 import { putEnd, putSub, LOG, WHOLE } from '../../client/src/codec/flow.ts'
 import { Reader } from '../../client/src/codec/num.ts'
 import { type Ask, type AskWrite, beginAsk, encodeAskCall, putAskBody, readAsk, readAskWrite } from '../../client/src/codec/ask.ts'
@@ -17,10 +17,11 @@ import { readValue } from '../../client/src/codec/value.ts'
 import type { Step } from '../../client/src/codec/change.ts'
 import { THREW, codeName } from '../../client/src/codec/code.ts'
 import { MORE } from '../items.ts'
+import { putBatch } from '../../client/test/server-half.ts'
 
 /** One call the line took: its name and what it was given. */
 export type Call =
-  | { call: 'take' } | { call: 'handIn', len: number, own: Own[], hands: Hand[] } | { call: 'sub', body: Uint8Array }
+  | { call: 'take' } | { call: 'handIn', len: number, own: Own[], hands: Hand[], notes: Note[] } | { call: 'sub', body: Uint8Array }
   | { call: 'open', name: string, opts: Uint8Array } | { call: 'close', res: number } | { call: 'fresh', res: number }
   | { call: 'read', res: number, q: ReadQuery } | { call: 'listen', res: number, on: boolean, fields: FieldList | null }
   | { call: 'other', name: string }
@@ -88,24 +89,27 @@ export const readHand = (b: Uint8Array): Hand => {
   return { resource, group, link, ask, outcome, whole, changes }
 }
 
-/** A call 1's entries, read strictly as Node reads them: each a local link, then a whole message or a hand-in. */
-export const entries = (b: Uint8Array): { own: Own[], hands: Hand[] } => {
+/** A call 1's entries, read strictly as Node reads them: each a local link, then a whole message, a hand-in or the notes. */
+export const entries = (b: Uint8Array): { own: Own[], hands: Hand[], notes: Note[] } => {
   const own: Own[] = []
   const hands: Hand[] = []
+  const notes: Note[] = []
   const r = new Reader(b)
   while (!r.done()) {
     const link = r.u32()
     const verb = r.u8()
     const flags = r.u8()
     const body = r.take(r.u32())
-    if (verb === 0) {
+    if (verb === 0 || verb === NOTES) {
       if (flags !== 0) throw new Error(`a hand-in entry with flags ${flags}`)
-      hands.push(readHand(body))
+      if (verb === 0) hands.push(readHand(body))
+      else if (notes.length > 0) throw new Error('two entries of notes')
+      else notes.push(...readNotes(body))
     } else {
       own.push({ link, verb, flags, ask: readAsk(flags, body) })
     }
   }
-  return { own, hands }
+  return { own, hands, notes }
 }
 
 export class Script implements Line {
@@ -120,14 +124,16 @@ export class Script implements Line {
   guard: (call: string) => void = () => {}
   handIn(buf: Uint8Array, len: number): number {
     this.guard('handIn')
-    const { own, hands } = entries(buf.subarray(0, len))
-    this.calls.push({ call: 'handIn', len, own, hands })
-    return own.length + hands.length - this.short
+    const { own, hands, notes } = entries(buf.subarray(0, len))
+    this.calls.push({ call: 'handIn', len, own, hands, notes })
+    return own.length + hands.length + Math.min(notes.length, 1) - this.short
   }
   /** The own asks of every hand-in, in order. */
   own(): Own[] { return this.calls.flatMap((c) => (c.call === 'handIn' ? c.own : [])) }
   /** The runs' hand-ins of every call 1, in order. */
   hands(): Hand[] { return this.calls.flatMap((c) => (c.call === 'handIn' ? c.hands : [])) }
+  /** The notes of every call 1, in order. */
+  notes(): Note[] { return this.calls.flatMap((c) => (c.call === 'handIn' ? c.notes : [])) }
   /** Whether a take ends with kind 13 while takes wait, as Node's does when it leaves items behind (SHAPES 10.3); a test that scripts kind 13 itself sets it false. */
   more = true
   take(buf: Uint8Array): number {

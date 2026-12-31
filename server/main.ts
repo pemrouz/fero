@@ -15,7 +15,7 @@
 // loaded with it. Each ASK the client seals goes into the step's one hand-in as the local link
 // and the whole message; each kind 9 item comes back to the client as a frame of its message.
 //
-// Runs (2.9; server/run.ts): a call up, kind 2, starts a run of its method's handler, from the
+// Runs (2.9; server/handler/run.ts): a call up, kind 2, starts a run of its method's handler, from the
 // table its resource's open gave, bound to the term its group's copy leads in. At finish() each
 // run hands down what it made, as call 1 entries before the own asks; each kind 9 item with a
 // number goes to the run's write it names. A loss of the group, or a later term, ends the
@@ -37,20 +37,26 @@
 import { type Line, type Why, line } from './line.ts'
 import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, type Group, type Item, LEADERSHIP, MORE, NOTICES, OPENED, type SlotRun, WAITS, readItems } from './items.ts'
 import type { Backed, Data, MakeData, ToldItem } from './backing.ts'
-import { type Handler, type Own, Run } from './run.ts'
+import { type Methods, fits } from './handler/methods.ts'
+import { type Own, Run } from './handler/run.ts'
+import { Room } from './rows.ts'
+import { Copy } from './handler/reads.ts'
+import { type Given, Noted, Notes } from './handler/given.ts'
 import { rule } from '../client/src/rule.ts'
 import { mono, now as wall } from '../client/src/world.ts'
 import { CLIENT_ROOT, type Printer, printer } from '../client/src/fault.ts'
 import { type FeroError, refused } from '../client/src/error.ts'
+import { Timers, soonest } from '../client/src/net.ts'
+import { Unread } from '../client/src/unread.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { putValue } from '../client/src/codec/value.ts'
-import { END_CODE } from '../client/src/codec/code.ts'
+import { BAD_PATH, END_CODE, NO_SUCH_METHOD } from '../client/src/codec/code.ts'
+import { depthOf } from '../client/src/key.ts'
 import { type End, putEnd, readSub } from '../client/src/codec/flow.ts'
 import { ASK, MESSAGE_HEAD, SUB, beginFrame, putMessage, readFrame, sealFrame } from '../client/src/codec/frame.ts'
 import type { Client, ClientOptions } from '../client/src/client.ts'
 import type { Ask } from '../client/src/codec/ask.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
-import { freshStreamId } from '../client/src/stream.ts'
 
 /** A take's room: 1 MiB. An item past it makes Node panic, the caller's fault (7.2). */
 export const TAKE_ROOM = 1 << 20
@@ -84,8 +90,12 @@ export interface Founding {
 /** The line's one local link: call 1 and call 3 serve local link 0 alone in slice 1. */
 const LINE_LINK = 0
 
-/** Call 1's verb for a run's hand-in (2.9, "In Node", item 5); an own ask's is ASK. */
+/** Call 1's verb for a run's hand-in (2.9, "In Node", item 5), and for the notes (SHAPES 10.2); an own ask's is ASK. */
 const HAND_IN = 0
+const NOTES = 255
+
+/** Notes past this many bytes go down with no other entry to ride: a handler that only reads makes no hand-in. */
+const NOTES_MOST = 1 << 14
 
 /**
  * Makes a server life's client for its own asks, on the line (`line: true`), with the project
@@ -116,11 +126,13 @@ interface Res {
   id: Uint8Array | null
   layout: readonly SlotRun[]
   /** Its method table, given once a life by an open (2.9). */
-  methods: Readonly<Record<string, Handler>> | null
+  methods: Methods | null
   /** Whether `Main.system` opened it, with no handle and so no backing. */
   readonly system: boolean
   /** Its backed source, made at the first read of a handle's `data` (2.8). */
   backed: Backed | null
+  /** What a handler's reads are answered from, made at the first (2.9). */
+  copy: Copy | null
   /** What it waits for, once kind 15 said that it waits and until this server leads its home group. */
   holder: Holder | null
   /** Once its table is broken: what each open of it fails with. */
@@ -202,6 +214,8 @@ export class Main {
   /** The step's own asks for its hand-in, each the local link and a whole ASK, and their count. */
   readonly #out = new Writer(0)
   #asks = 0
+  /** What the runs were given since the last hand-in (handler/given.ts). */
+  readonly #notes = new Notes()
   /** The life's client for own asks, made at its first own write, and its maker. */
   readonly #maker: MakeClient | null
   #client: Client | null = null
@@ -235,10 +249,16 @@ export class Main {
   readonly #pointsClosed = new Set<number>()
   /** Who waits for the next turn whose takes gave bytes. */
   #takers: (() => void)[] = []
+  /** The copies with a read that waits, told of a group in this turn (2.9). */
+  readonly #copies = new Set<Copy>()
+  /** The deadlines of what waits here, on the steps' time. */
+  readonly #timers = new Timers()
   /** What each step's `begin()` ticks with the step's time: each deriver's runner. */
   readonly #tickers = new Set<Ticker>()
   /** One line for the deriver's prints; the shell's, else the error stream. */
   readonly say: (line: string) => void
+  /** The failures of app code's writes and calls here, its handlers' among them, that wait to be read (`error-shape.2`). */
+  readonly unread: Unread
   /** The store's file for a name: the shell's, by its settings; a world has none. */
   readonly #store: (name: string) => string
   /** Why a table's open waits, as the live server's `io` knows it; none in a world. */
@@ -264,6 +284,7 @@ export class Main {
     this.#maker = o.client ?? null
     this.#dataMaker = o.data ?? null
     this.say = o.say ?? ((line) => { console.error(line) })
+    this.unread = new Unread(mono, this.say, [CLIENT_ROOT, SERVER_ROOT])
     this.#store = o.store ?? ((name) => `the store's file for ${name}`)
     this.#why = o.why ?? null
   }
@@ -311,6 +332,7 @@ export class Main {
    */
   end(): void {
     this.#ended = true
+    for (const r of this.#byNumber.values()) r.copy?.close()
     for (const run of this.#runs.values()) run.closed('closed', 'the server\'s stop while it was in flight')
     this.#runs.clear()
     this.#client?.end('the server\'s stop')
@@ -327,6 +349,11 @@ export class Main {
   begin(): void {
     this.#stepping = true
     const now = mono()
+    this.unread.tick(now)
+    if ((this.#timers.next() ?? Infinity) <= now) {
+      this.#timers.tick(now)
+      this.#reacting = true
+    }
     for (const t of this.#tickers) if (t.tick(now)) this.#reacting = true
   }
 
@@ -334,23 +361,17 @@ export class Main {
   get ticking(): number { return this.#tickers.size }
 
   /**
-   * The earliest time a ticker or the life's client wants a step, or null: a shell that steps a
-   * server only on a wake gives one then. The client's is its lease's next renew.
+   * The earliest time a ticker, the life's client, a wait or a failure no one has read wants a step, or
+   * null: a shell that steps a server only on a wake gives one then. The client's is its lease's
+   * next renew.
    */
   due(): number | null {
-    const lease = this.#client?.due() ?? null
-    const at = this.tickersDue()
-    return at === null || (lease !== null && lease < at) ? lease : at
+    return soonest(this.tickersDue(), this.#client?.due() ?? null, this.unread.due(), this.#timers.next())
   }
 
   /** The earliest time a ticker wants a step, or null: `due()` without the client's lease. */
   tickersDue(): number | null {
-    let at: number | null = null
-    for (const t of this.#tickers) {
-      const d = t.due()
-      if (d !== null && (at === null || d < at)) at = d
-    }
-    return at
+    return soonest(...[...this.#tickers].map((t) => t.due()))
   }
 
   /**
@@ -362,11 +383,7 @@ export class Main {
     let entries = 0
     for (const [k, run] of this.#runs) {
       for (const e of run.entries()) {
-        this.#out.u32(LINE_LINK)
-        this.#out.u8(HAND_IN)
-        this.#out.u8(0)
-        this.#out.u32(e.length)
-        this.#out.raw(e)
+        this.#entry(HAND_IN, e)
         entries++
       }
       if (run.done) this.#runs.delete(k)
@@ -382,9 +399,17 @@ export class Main {
         for (const f of d.frames) this.#hand(f.link, f.bytes)
       }
     }
-    if (this.#out.n > 0) {
+    const { w: notes } = this.#notes
+    if (this.#out.n > 0 || notes.n >= NOTES_MOST) {
+      let gave = this.#asks + entries
+      if (notes.n > 0) {
+        this.#entry(NOTES, notes.bytes())
+        notes.clear()
+        gave++
+      }
       const took = this.#line().handIn(this.#out.b, this.#out.n)
-      if (took !== this.#asks + entries) throw new Error(`fero: Node took ${took} entries of the ${this.#asks + entries} handed in`)
+      if (took !== gave) throw new Error(`fero: Node took ${took} entries of the ${gave} handed in`)
+      this.#notes.trips++
       this.counts.handIns++
       this.counts.asks += this.#asks
       this.counts.entries += entries
@@ -402,6 +427,15 @@ export class Main {
 
   /** A step that settles, or may settle, a promise of app code's: the open's. */
   reacts(): void { this.#reacting = true }
+
+  /** An entry of the step's hand-in that is no message of a link. */
+  #entry(verb: number, body: Uint8Array): void {
+    this.#out.u32(LINE_LINK)
+    this.#out.u8(verb)
+    this.#out.u8(0)
+    this.#out.u32(body.length)
+    this.#out.raw(body)
+  }
 
   /** A frame the client sealed on the line: each ASK into the hand-in, as the local link and the whole message. */
   #hand(link: number, frame: Uint8Array): void {
@@ -421,6 +455,7 @@ export class Main {
     // A take without kind 13 left nothing behind: no take after it (SHAPES 10.3, 10.7).
     for (let more = true; more;) {
       const n = l.take(this.#room)
+      this.#notes.trips++
       if (n === 0) break
       took = true
       more = false
@@ -438,6 +473,12 @@ export class Main {
       }
     }
     this.#tell()
+    if (this.#copies.size > 0) {
+      const copies = [...this.#copies]
+      this.#copies.clear()
+      for (const c of copies) c.taken()
+      this.#reacting = true
+    }
     if (!took || this.#takers.length === 0) return
     const t = this.#takers
     this.#takers = []
@@ -584,6 +625,7 @@ export class Main {
     const res = this.#withId(group.id)
     const p = this.#pending
     if (p !== null && p.res !== res) this.#tell()
+    if (res?.copy?.told(group.group) === true) this.#copies.add(res.copy)
     if (res === undefined || res.backed === null) return
     if (this.#pending === null) this.#pending = { res, items: [], copied: 0 }
     this.#pending.items.push(told)
@@ -661,27 +703,40 @@ export class Main {
       term = lead.term
     }
     const name = r.name
-    const place = { link, ask: ask.ask, name, id, group, term, groupOf, own: () => this.#own(name), poke: this.#runPoke }
-    const handler = r.methods === null ? undefined : r.methods[call.method]
+    const given = new Noted(this.#notes, link, ask.ask)
+    const place = { link, ask: ask.ask, name, id, group, term, groupOf, own: () => this.#own(name, given), copy: () => this.#copy(r, groupOf), given, print: this.#print, unread: this.unread, poke: this.#runPoke }
+    const method = r.methods?.[call.method]
     this.counts.calls++
     this.#reacting = true
-    if (handler === undefined) {
-      this.#runs.set(k, Run.none(place, call.method))
-      return
-    }
     const run = new Run(place)
     this.#runs.set(k, run)
-    run.start(handler, call.arg, [...ask.rows, ...ask.path])
+    if (method === undefined) run.deny(NO_SUCH_METHOD, call.method)
+    // Its path is checked before its handler runs (`call-path.1`). Off, it runs on any path.
+    else if (rule('call-path.1', () => !fits(method, ask.rows.length, ask.path.length, depthOf(name)), false)) run.deny(BAD_PATH, call.method)
+    else run.start(method.run, call.arg, [...ask.rows, ...ask.path])
+  }
+
+  /** What a handler's reads of `r` are answered from (2.9); null once it closed. */
+  #copy(r: Res, groupOf: (slot: number) => number): Copy | null {
+    if (this.#ended || this.#byNumber.get(r.number) !== r) return null
+    return r.copy ??= new Copy({
+      name: r.name,
+      room: new Room(r.name, (q, buf) => this.#line().read(r.number, q, buf)),
+      seen: () => this.#client?.reads.seen(r.name) ?? null,
+      groupOf,
+      point: () => this.point(r.name),
+      after: (ms, fire) => this.#timers.add(mono() + ms, fire),
+    })
   }
 
   /**
    * Where a run's own asks go (2.9): the life's client, `name` as it knows it, on the line, with
    * no holder, and a maker of run streams; null when the shell gave no client.
    */
-  #own(name: string): Own | null {
+  #own(name: string, given: Given): Own | null {
     const c = this.client()
     if (c === null) return null
-    return { client: c, resource: c.resource(name, ['line']), stream: () => c.stream(freshStreamId(), false) }
+    return { client: c, resource: c.resource(name, ['line']), stream: () => c.stream(given.stream(), false) }
   }
 
   /** Runs app code: a throw is one line of the fault printer, never into the turn (`fault.1`). */
@@ -724,7 +779,7 @@ export class Main {
     const opened = new Promise<void>((ok, no) => { done = ok; fail = no })
     // A system resource's open has no one waiting on it.
     opened.catch(() => {})
-    const r: Res = { name, number, opened, done, fail, ready: false, handles: 0, id: null, layout: [], methods: null, system, backed: null, holder: null, broken: null }
+    const r: Res = { name, number, opened, done, fail, ready: false, handles: 0, id: null, layout: [], methods: null, system, backed: null, copy: null, holder: null, broken: null }
     if (!this.#rows.has(name)) this.#rows.set(name, rows)
     this.#byName.set(name, r)
     this.#byNumber.set(number, r)
@@ -738,7 +793,7 @@ export class Main {
   holdsMethods(name: string): boolean { return this.#byName.get(name)?.methods != null }
 
   /** Gives `name`, opened, its method table: once a life (2.9). */
-  giveMethods(name: string, table: Readonly<Record<string, Handler>>): void {
+  giveMethods(name: string, table: Methods): void {
     const r = this.#byName.get(name)
     if (r === undefined) throw new Error(`fero: methods for ${name}, which is not open`)
     if (r.methods !== null) throw new Error(`fero: ${name} was given its methods already`)
@@ -853,6 +908,7 @@ export class Main {
     } finally {
       // Whether or not that threw, the resource closes (2.8). A close ends the resource's runs,
       // and the writes they handed in, whose group goes with it.
+      r.copy?.close()
       for (const [k, run] of this.#runs) {
         if (run.place.name !== name) continue
         run.closed()

@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import { fero, type ServerOpened } from '../open.ts'
 import { Main } from '../main.ts'
 import { ANSWERS, CALL, LEADERSHIP, OPENED } from '../items.ts'
-import type { Ctx } from '../run.ts'
+import type { Ctx } from '../handler/run.ts'
 import { answer, answerItem, aroundMain, callItem, leadership, opened, outcome, take, type Own, type Script } from './stub.ts'
 import { FeroError } from '../../client/src/error.ts'
 import { ASK, ANSWER } from '../../client/src/codec/frame.ts'
@@ -193,12 +193,46 @@ test('a write in flight at close() answers closed: refused before a copy left, u
   })
 })
 
+test('a handler\'s own call takes timeout and retry: told unknown it is asked anew in its run\'s stream, or, with no retry, ends unknown (methods.11, .13)', async () => {
+  await withMain(async (line, m) => {
+    const calls: PromiseLike<unknown>[] = []
+    const p = fero('orders', { server: true, methods: {
+      async ask(_: unknown, ctx: Ctx) {
+        const at = (ctx.data as unknown as Record<string, { sell(v: unknown, o?: object): PromiseLike<unknown> }>)['p1'] as { sell(v: unknown, o?: object): PromiseLike<unknown> }
+        calls.push(at.sell(1, { retry: true, timeout: '3s' }), at.sell(2))
+        await Promise.allSettled(calls)
+      },
+    } })
+    line.takes.push(take([LEADERSHIP, leadership(0, true, 1)], [LEADERSHIP, leadership(1, true, 1)], [OPENED, opened(1)]))
+    m.turn()
+    await p
+    line.takes.push(take([CALL, callItem(9, 0, 'ask', null, [])]))
+    m.turn()
+    ready(line, m)
+    const from = line.calls.length
+    m.finish()
+    const first = handed(line, from)
+    assert.deepEqual(first.map((o) => [o.ask.kind, o.ask.numbers.number, o.ask.timeLeft]), [['call', 1, 3_000], ['call', 2, 10_000]])
+    answerAll(line, m, first, UNKNOWN)
+    assert.equal(code(await outcome(calls[1]!)), 'unknown unknown')
+    const at = line.calls.length
+    m.finish()
+    const again = handed(line, at)
+    const [was, now] = [first[0]!.ask, again[0]!.ask]
+    assert.deepEqual(again.map((o) => [o.ask.numbers.stream, o.ask.numbers.number, o.ask.numbers.before, o.ask.copy]), [[was.numbers.stream, 3, 0, 0]])
+    assert.notEqual(now.callId, was.callId)
+    line.takes.push(take([ANSWERS, answerItem(0, answer(now.ask, DONE, { result: { value: 'sold' } }))]))
+    m.turn()
+    assert.equal(await outcome(calls[0]!), 'sold')
+  })
+})
+
 test('close() of a handle that is not the last leaves a run\'s own ask in flight, though no other handle has written (open.6)', async () => {
   await withMain(async (line, m) => {
     const row = (g: number): string => { for (let k = 0; ; k++) if ((slotOfStep(`p${k}`) >= 2048 ? 1 : 0) === g) return `p${k}` }
     let w: PromiseLike<unknown> | null = null
     const p = fero('orders', { server: true, methods: {
-      async spread(_: unknown, ctx: Ctx) { await (w = (ctx.data as unknown as Record<string, { set(v: unknown): PromiseLike<unknown> }>)[row(1)]!.set(1)) },
+      spread: { at: 'row', async run(_: unknown, ctx: Ctx) { await (w = (ctx.data as unknown as Record<string, { set(v: unknown): PromiseLike<unknown> }>)[row(1)]!.set(1)) } },
     } })
     line.takes.push(take([LEADERSHIP, leadership(0, true, 1)], [OPENED, opened(1)]))
     m.turn()

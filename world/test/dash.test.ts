@@ -91,6 +91,7 @@ test('the chaos in words, for base and solo', () => {
   assert.equal(solo[6], 'No scripted frames.')
   assert.equal(chaos('crash')[1], 'In 6 % of ticks a server, drawn at random, crashes and stays down 3 to 12 ticks.')
   assert.deepEqual(chaos('lapse'), chaos('base'), 'lapse runs base\'s world')
+  assert.deepEqual(chaos('reads'), chaos('disk'), 'reads runs disk\'s world')
   assert.match(chaos('methods')[0] ?? '', new RegExp(`at most ${HEAL.methods},`), 'methods heals as long as its own heal allows')
 })
 

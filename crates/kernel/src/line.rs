@@ -41,7 +41,7 @@ use wire::answer::{Answer as Said, DONE};
 use wire::ask::ask as read_ask;
 use wire::frame::{flags_named, ASK};
 use wire::hand::Outcome;
-use wire::line::{health, item, HAND_IN_VERB};
+use wire::line::{health, item, HAND_IN_VERB, NOTES_VERB};
 use wire::num::{ix, ix64, len64, put_u16, put_u32, put_u64, put_varint, varint_len};
 use wire::slot::{slot_group, SLOT_MASK};
 use wire::tape::{Event, Hand};
@@ -245,9 +245,10 @@ impl Node {
     /// strictly and routed as a client's ask from local link 0 (server/
     /// DESIGN.md 2.10); each hand-in goes to the group it names, after the
     /// own asks routed before it are judged (2.9). Then each group with
-    /// asks judges them. The count of entries taken. Node does not encode
-    /// an ask again: the line's codec writes the legal form, and the strict
-    /// read refuses any other.
+    /// asks judges them. The notes' entry is for the tape, which has it by
+    /// now: it is counted, and not read. The count of entries taken. Node
+    /// does not encode an ask again: the line's codec writes the legal form,
+    /// and the strict read refuses any other.
     fn hand_in(&mut self, buf: &[u8], out: &mut NodeOut) -> u64 {
         let bad = "kernel: a hand-in that does not read as own asks and hand-ins, each a local link, then a message, \
                    is the caller's fault (server/DESIGN.md 2.10; 2.9)";
@@ -262,27 +263,24 @@ impl Node {
                  (server/DESIGN.md 2.10)"
             );
             let verb = rd.u8().expect(bad);
-            assert!(verb == ASK || verb == HAND_IN_VERB, "{bad}: verb {verb:#x}");
             let flags = rd.u8().expect(bad);
-            if verb == HAND_IN_VERB {
-                assert!(flags == 0, "{bad}: a hand-in's flags {flags:#x}");
-                let len = rd.u32().expect(bad);
-                let bytes = rd.take(u64::from(len)).expect(bad);
-                self.judge(&judge, out);
-                judge.clear();
-                self.hand(bytes, out);
-                count += 1;
-                continue;
-            }
-            assert!(flags & !flags_named(ASK).expect("ASK names its flags") == 0, "{bad}: flags {flags:#x}");
             let len = rd.u32().expect(bad);
             let body = rd.take(u64::from(len)).expect(bad);
-            let mut keys = core::mem::take(&mut self.keys);
-            let read = read_ask(flags, body, &mut keys);
-            self.keys = keys;
-            let a = read.unwrap_or_else(|r| panic!("{bad}: {r:?}"));
-            self.ask(LOCAL | link, flags, body, &a, &mut judge, out);
             count += 1;
+            match verb {
+                ASK => {
+                    assert!(flags & !flags_named(ASK).expect("ASK names its flags") == 0, "{bad}: flags {flags:#x}");
+                    let a = read_ask(flags, body, &mut self.keys).unwrap_or_else(|r| panic!("{bad}: {r:?}"));
+                    self.ask(LOCAL | link, flags, body, &a, &mut judge, out);
+                }
+                HAND_IN_VERB if flags == 0 => {
+                    self.judge(&judge, out);
+                    judge.clear();
+                    self.hand(body, out);
+                }
+                NOTES_VERB if flags == 0 => {}
+                _ => panic!("{bad}: verb {verb:#x}, flags {flags:#x}"),
+            }
         }
         self.judge(&judge, out);
         count
@@ -330,9 +328,7 @@ impl Node {
     /// bytes as read (`links.4`).
     #[cold]
     fn writes_from(&mut self, bytes: &[u8], at: u32) -> Vec<u8> {
-        let mut keys = core::mem::take(&mut self.keys);
-        let h = wire::hand::read(bytes, &mut keys).expect("kernel: a hand-in the door read reads again");
-        self.keys = keys;
+        let h = wire::hand::read(bytes, &mut self.keys).expect("kernel: a hand-in the door read reads again");
         let mut writes = h.writes();
         for _ in 0..at {
             writes.next();
@@ -348,11 +344,9 @@ impl Node {
     /// 12 when its check was owed: `done` with the value, or the code with
     /// its reason, as a path call's end is.
     fn root_end(&mut self, bytes: &[u8], out: &mut NodeOut) {
-        let mut keys = core::mem::take(&mut self.keys);
-        let h = wire::hand::read(bytes, &mut keys).unwrap_or_else(|r| {
+        let h = wire::hand::read(bytes, &mut self.keys).unwrap_or_else(|r| {
             panic!("kernel: a hand-in of group \"none\" that does not read is the caller's fault (SHAPES 10.2): {r:?}")
         });
-        self.keys = keys;
         let (link, ask) = (h.head().link, h.head().ask);
         let Some((number, owed)) = self.roots.remove(&(link, ask)) else {
             // Under `Threads::Group` the call's link went down, or its
@@ -507,7 +501,7 @@ impl Node {
         self.roots.retain(|_, (n, _)| *n != number);
         self.going.retain(|g| g.0 != number);
         self.drop_hand_answers(number);
-        self.fresh_closed(number);
+        self.fresh_closed(number, out);
         self.flow_close(number);
         self.lapse_closed(number);
         self.sessions_closed(number);
@@ -926,7 +920,7 @@ pub(crate) fn item(out: &mut Vec<u8>, kind: u8, body: impl FnOnce(&mut Vec<u8>))
 
 /// A group as SHAPES 10.4 writes it: the resource id, then the group's
 /// number as a `u16`: 18 bytes.
-fn put_group(out: &mut Vec<u8>, id: &[u8; 16], group: u16) {
+pub(crate) fn put_group(out: &mut Vec<u8>, id: &[u8; 16], group: u16) {
     out.extend_from_slice(id);
     put_u16(out, group);
 }

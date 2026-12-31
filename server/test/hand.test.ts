@@ -1,4 +1,4 @@
-// server/hand.ts held to wire's golden hand-in files (server/DESIGN.md 2.9): each legal file's
+// server/handler/hand.ts held to wire's golden hand-in files (server/DESIGN.md 2.9): each legal file's
 // meaning, written by putHandIn and putChange, is its bytes, and the stub's strict reader, the one
 // J-run reads hand-ins with, reads the bytes back to that meaning.
 import { test } from 'node:test'
@@ -9,7 +9,7 @@ import { putValue } from '../../client/src/codec/value.ts'
 import { type AskWrite, encodeAskItem } from '../../client/src/codec/ask.ts'
 import { codeName } from '../../client/src/codec/code.ts'
 import { GOLDEN, type J, parse, unhex, valueOf, writeOf } from '../../client/test/golden.ts'
-import { type HandOutcome, putChange, putHandIn } from '../hand.ts'
+import { type HandOutcome, putChange, putHandIn } from '../handler/hand.ts'
 import { readHand } from './stub.ts'
 
 const valueBytes = (j: J): Uint8Array => {

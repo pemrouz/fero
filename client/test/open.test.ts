@@ -5,16 +5,17 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { SESSIONS } from '../src/opens.ts'
 import { AGAIN_MS } from '../src/net.ts'
-import { CONFLICT, GAP, MOVED } from '../src/codec/code.ts'
+import { BAD_CURSOR, CONFLICT, GAP, MOVED, NO_LEADER } from '../src/codec/code.ts'
 import { FeroError, streamHex } from '../src/error.ts'
-import { open, useClient } from '../src/index.ts'
+import { type OpenOptions, type Opened, open, useClient } from '../src/index.ts'
 import { binds, install, seeded, uninstall } from '../src/world.ts'
 import { readFrame, HELLO, ASK } from '../src/codec/frame.ts'
 import { readHello } from '../src/codec/link.ts'
 import { readAsk } from '../src/codec/ask.ts'
 import { type Ack } from '../src/handle.ts'
 import { versionText } from '../src/codec/version.ts'
-import { Script, type Any, answer, keyIn, layout, opened, settle, settled } from './script.ts'
+import { Script, type Any, answer, keyIn, layout, opened, rejection, settle, settled, throwsCode } from './script.ts'
+import { K, X, go, plain, whole } from './reading.ts'
 
 /** A rejection's FeroError code, or the error itself when it is not one. */
 const codeOf = async (p: PromiseLike<unknown>): Promise<unknown> => {
@@ -103,7 +104,7 @@ test('server: false, hosts and rendezvous are taken; any other key, both lists, 
   const s = new Script()
   const f = await opened(s, 'orders', { server: false, hosts: 'a' })
   assert.equal(f.name, 'orders')
-  for (const opts of [{ hosts: 'a', rendezvous: 'x' }, { hosts: 'a', project: 'p' }, { hosts: 'a', hold: 'all' }, { hosts: [] }, { hosts: [''] }, { rendezvous: [] }, { rendezvous: [3] }]) {
+  for (const opts of [{ hosts: 'a', rendezvous: 'x' }, { hosts: 'a', project: 'p' }, { hosts: 'a', hold: 'asked' }, { hosts: 'a', hold: true }, { hosts: [] }, { hosts: [''] }, { rendezvous: [] }, { rendezvous: [3] }]) {
     const e = await open('other', opts as never, s.client).then(() => null, (x: unknown) => x)
     assert.ok(e instanceof FeroError && e.code === 'config' && e.outcome === 'refused', JSON.stringify(opts))
   }
@@ -111,6 +112,54 @@ test('server: false, hosts and rendezvous are taken; any other key, both lists, 
   assert.match((r as FeroError).hint, /not both/)
   assert.equal(await codeOf(open('', { hosts: 'a' }, s.client)), 'bad-name')
   assert.equal(await codeOf(open('#sessions', { hosts: 'a' }, s.client)), 'bad-name')
+})
+
+test('hold is \'all\' or a size from 1MB, 1,048,576 bytes; anything else is refused config, with the words to give it (open.3, share.3; 7.3 item 46)', async () => {
+  for (const hold of ['1MB', '200MB', '1048576B', '1024KB', '1.5MB', '2TB'] as const) {
+    const s = new Script()
+    const f = await opened(s, 'orders', { hosts: 'a', hold })
+    assert.equal(s.subs.length, 0, `${hold}: a size asks for no rows`)
+    assert.equal(await f.close(), true)
+  }
+  const s = new Script()
+  for (const hold of ['1023KB', '0.5MB', 2 ** 20, '200mb', 'MB', '-1MB', 'ALL', null, true]) {
+    const e = await open('orders', { hosts: 'a', hold } as never, s.client).catch((x: unknown) => x) as FeroError
+    assert.equal(e.code, 'config', String(hold))
+    assert.match(e.message, /it must be 'all' or a size from 1MB/)
+    assert.match(e.hint, /'200MB'/)
+  }
+})
+
+test('the reading keys: linger: { ms } and connect: { wait } in the call, each in its range, else config; left out, 1000 ms and 10 s; the first open of a name sets them (spec/READS.md pick 15; 7.3 item 46)', async () => {
+  const s = new Script()
+  await opened(s, 'orders', { hosts: 'a', linger: { ms: 250 }, connect: { wait: '2s' } })
+  const res = s.client.resource('orders', [])
+  assert.deepEqual([res.linger, res.wait], [250, 2000])
+  await opened(s, 'orders', { hosts: 'a', linger: { ms: 9 } })
+  assert.deepEqual([s.client.resource('orders', []).linger], [250], 'a later open keeps the first open\'s')
+  await opened(s, 'items', { hosts: 'a' })
+  const items = s.client.resource('items', [])
+  assert.deepEqual([items.linger, items.wait], [1000, 10_000], 'the defaults')
+  // A wait's range is the Duration's as given, before it is rounded up: 100.5 is 101.
+  for (const [ms, wait, is] of [[0, 100, 100], [60_000, 600_000, 600_000], [undefined, '10m', 600_000], [1, '100ms', 100], [2, 100.5, 101], [3, '100.5ms', 101]] as const) {
+    const t = new Script()
+    await opened(t, 'x', { hosts: 'a', linger: { ms }, connect: { wait } } as never)
+    const r = t.client.resource('x', [])
+    assert.deepEqual([r.linger, r.wait], [ms ?? 1000, is])
+  }
+  for (const [opts, said] of [
+    [{ linger: 5 }, /linger 5: it must be \{ ms \}/], [{ linger: { ms: 5, n: 1 } }, /linger object: it must be \{ ms \}/],
+    [{ linger: { ms: -1 } }, /linger\.ms -1: it must be a whole number of milliseconds from 0 to 60000/], [{ linger: { ms: 60_001 } }, /linger\.ms 60001/],
+    [{ linger: { ms: 1.5 } }, /linger\.ms 1\.5/], [{ linger: { ms: '5' } }, /linger\.ms "5"/],
+    [{ connect: { wait: 99 } }, /connect\.wait 99: it must be a Duration from 100 ms to 10 minutes/], [{ connect: { wait: '11m' } }, /connect\.wait "11m"/],
+    [{ connect: { wait: 600_001 } }, /connect\.wait 600001/], [{ connect: { wait: 99.5 } }, /connect\.wait 99\.5: it must be/],
+    [{ connect: { wait: '99.5ms' } }, /connect\.wait "99\.5ms"/], [{ connect: { wait: 600_000.5 } }, /connect\.wait 600000\.5/],
+    [{ connect: { wait: '500' } }, /connect\.wait "500"/], [{ connect: 'soon' }, /connect "soon": it must be \{ wait \}/],
+  ] as const) {
+    const e = await open('other', { hosts: 'a', ...opts } as never, s.client).then(() => null, (x: unknown) => x)
+    assert.ok(e instanceof FeroError && e.code === 'config', JSON.stringify(opts))
+    assert.match(e.message, said, JSON.stringify(opts))
+  }
 })
 
 test('an open with no client is a named fault; useClient names the process\'s client', async () => {
@@ -467,4 +516,322 @@ test('once the last resource has ended or was refused, the client asks for no ti
   s.client.end()
   assert.equal(await codeOf(q), 'closed')
   assert.deepEqual([s.client.finding(), s.client.due()], [false, null])
+})
+
+// ---- C7: hold: 'all', connect.wait and a group that is down (spec/READS.md picks 18 to 20) ----
+
+/** An open of `orders` on `s`, pumped once: it may wait. */
+const opening = (s: Script, opts: OpenOptions = {}): Promise<Opened> => {
+  const p = open('orders', { hosts: ['a', 'b'], linger: { ms: 0 }, ...opts }, s.client)
+  p.catch(() => {})
+  s.pump()
+  return p
+}
+const code = async (p: PromiseLike<unknown>): Promise<unknown> => (await rejection(p) as FeroError).code
+/** The live SUBs of `s`'s servers. */
+const live = (s: Script): number => s.live().length
+/** The group's `SUB` of `ss`'s whole stops for good. */
+const stops = async (s: Script, g: number): Promise<void> => {
+  const w = whole(s, g)
+  w.ended = true
+  s.end(w.link, { sub: w.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
+  await go(s)
+}
+
+test('C7 hold: \'all\' resolves only once every group\'s first picture is in; get() then answers from the store, and f.data.connect() shares the open\'s rows, which stay until close() (open.3)', async () => {
+  const s = new Script()
+  s.put({ [K]: { n: 1 } })
+  s.put({ [X]: { n: 2 } })
+  s.auto.subs = false
+  const p = opening(s, { hold: 'all' })
+  await settle()
+  assert.equal(live(s), 2, 'a SUB a group, with no connect()')
+  assert.equal(await settled(p), false, 'the layout alone is not the rows')
+  s.answer(whole(s, 0))
+  await go(s)
+  assert.equal(await settled(p), false, 'one group\'s picture is not every group\'s')
+  assert.equal(s.client.waits(), true, 'the open holds the process meanwhile')
+  s.answer(whole(s, 1))
+  await go(s)
+  const f: Any = await p
+  const n = s.subs.length
+  assert.deepEqual(await f.data.get(), { [K]: { n: 1 }, [X]: { n: 2 } })
+  assert.deepEqual(await f.data[X].n.get(), 2)
+  const h = f.data.connect()
+  await h.ready
+  assert.deepEqual(h.value[K], { n: 1 })
+  h.disconnect()
+  s.tick(60_000)
+  await settle()
+  assert.deepEqual([s.subs.length, live(s)], [n, 2], 'no SUB of its own, and the rows stay after its end')
+  s.put({ [K]: { n: 3 } })
+  await settle()
+  assert.deepEqual(await f.data[K].get(), { n: 3 }, 'and move with each write')
+  assert.equal(s.subs.length, n)
+  await f.close()
+  assert.equal(s.client.reads.live, 0, 'close() ends them')
+})
+
+test('C7 where an open holds every row, an operator left of connect() is no-such-method on each of the process\'s handles; at the close of that open alone the whole lingers, and it is not-held again (line.2; pick 18)', async () => {
+  const s = new Script()
+  s.put({ [K]: { n: 1 } })
+  const plain: Any = await opening(s, { linger: { ms: 500 } })
+  throwsCode(() => plain.data.sum('n'), 'not-held')
+  const all: Any = await opening(s, { hold: 'all' })
+  throwsCode(() => all.data.sum('n'), 'no-such-method')
+  throwsCode(() => plain.data.sum('n'), 'no-such-method')
+  assert.deepEqual(await plain.data.get(), { [K]: { n: 1 } })
+  await all.close()
+  throwsCode(() => plain.data.sum('n'), 'not-held')
+  assert.equal(await code(plain.data.get()), 'not-held', 'no one holds the whole now')
+  s.pump()
+  assert.equal(live(s), 2, 'it lingers')
+  s.tick(500)
+  assert.equal(live(s), 0)
+})
+
+test('C7 a stop of the whole an open holds: before its pictures the open rejects with the code and lets go; after, a root get() that waits, and one made then, is refused not-held, with one fault line (selection.6; pick 20)', async () => {
+  {
+    const s = new Script()
+    s.auto.subs = false
+    const p = opening(s, { hold: 'all' })
+    await settle()
+    await stops(s, 1)
+    assert.equal(await code(p), 'bad-cursor')
+    assert.deepEqual(s.faults, [], 'its rejection says so, no line')
+    assert.equal(s.client.over, true, 'no handle is left, so the resource ended')
+  }
+  const s = new Script()
+  s.put({ [K]: { n: 1 } })
+  const f: Any = await opening(s, { hold: 'all' })
+  // A write's answer is past the whole's place: a root get() waits for its DELTA.
+  s.auto.deltas = false
+  void f.set([K], { n: 2 })
+  await settle()
+  const g = f.data.get()
+  assert.equal(await settled(g), false)
+  const faults = s.faults.length
+  await stops(s, 0)
+  assert.equal(await code(g), 'not-held', 'the read that waited')
+  assert.equal(await code(f.data.get()), 'not-held', 'and one made after')
+  throwsCode(() => f.data.sum('n'), 'not-held')
+  assert.equal(s.faults.length, faults + 1, 'one line says the hold stopped')
+  assert.equal(live(s), 0, 'no SUB is left behind it')
+  assert.deepEqual(await f.data[K].get(), { n: 2 }, 'a row is read from a server')
+})
+
+test('C7 an open that waits for its pictures is refused closed as the client ends', async () => {
+  const s = new Script()
+  s.auto.subs = false
+  const p = opening(s, { hold: 'all' })
+  await settle()
+  s.client.end()
+  assert.equal(await code(p), 'closed')
+})
+
+test('C7 with no server up, the open says who is missing after connect.wait, once, and resolves: writes, reads and links wait, value is not-ready, and nothing reads as empty; each goes on once a server answers (open.4)', async () => {
+  const s = new Script()
+  s.put({ [K]: { n: 1 } })
+  s.put({ [X]: { n: 2 } })
+  s.hold.add('a')
+  const p = opening(s, { connect: { wait: '2s' } })
+  assert.equal(s.client.due(), 2000, 'the client asks for a tick then')
+  s.tick(1999)
+  assert.equal(await settled(p), false)
+  s.tick(1)
+  assert.equal(await settled(p), true)
+  assert.deepEqual(s.said, ['fero: no server of orders answered in 2 s, so open() goes on without one, and what needs one waits for it. Missing: a, b.'])
+  const f: Any = await p
+  assert.equal((await opening(s)).name, 'orders', 'a later open of the name does not wait again')
+  const [row, field, none, w] = [f.data[K].get(), f.data[X].n.get(), f.data.none.get(), f.data.new.set({ n: 9 })]
+  const [h, part] = [f.data.connect(), f.data[K].connect()]
+  const [root, when] = [f.data.get(), f.data[K].get({ when: (v: Any) => v?.n === 1 })]
+  const waits = [row, field, none, w, h.ready, part.ready, root, when]
+  s.tick(500)
+  for (const x of waits) assert.equal(await settled(x), false)
+  throwsCode(() => h.value, 'not-ready')
+  throwsCode(() => part.value, 'not-ready')
+  assert.equal(await code(f.data[K].get({ signal: AbortSignal.abort() })), 'aborted')
+  const timed = f.data[K].get({ timeout: 100 })
+  s.tick(100)
+  assert.equal(await code(timed), 'aborted')
+  assert.deepEqual([s.got.length, s.subs.length, s.said.length], [0, 0, 1])
+  // The server comes up.
+  s.hold.clear()
+  s.up(s.linkTo('a'))
+  s.pump()
+  await settle()
+  assert.deepEqual([await row, await field, await none], [{ n: 1 }, 2, undefined])
+  await w
+  await h.ready
+  await part.ready
+  assert.deepEqual(await when, { n: 1 })
+  // The write was in flight as it was asked, so it may show it or not.
+  assert.deepEqual({ ...(await root), new: { n: 9 } }, { [K]: { n: 1 }, [X]: { n: 2 }, new: { n: 9 } })
+  assert.deepEqual(h.value[X], { n: 2 })
+  s.tick(60_000)
+  assert.equal(s.said.length, 1, 'said once')
+})
+
+test('C7 connect.wait says nothing once the open resolved, or was closed or refused; a server that answers only retry is missing too; with no hosts it names the directories, or what they listed', async () => {
+  const s = new Script()
+  const f = await opening(s, { connect: { wait: 100 } })
+  s.tick(100)
+  assert.deepEqual([s.said, s.client.due()], [[], null])
+  await f.close()
+  const t = new Script()
+  t.auto.hints = false
+  const p = opening(t, { connect: { wait: 100 } })
+  t.client.end()
+  assert.equal(await code(p), 'closed')
+  t.tick(100)
+  assert.deepEqual(t.said, [])
+  const u = new Script()
+  u.auto.hints = false
+  const q = opening(u, { hosts: 'a', connect: { wait: 100 } })
+  for (const g of u.kind('hint')) u.reply(g, { code: NO_LEADER, retryAfter: 1000 })
+  u.flush()
+  u.tick(100)
+  assert.equal(await settled(q), true)
+  assert.match(u.said[0] as string, /^fero: no server of orders answered in 0\.1 s, .* Missing: a\.$/)
+  const v = new Script()
+  const r = opening(v, { hosts: undefined, connect: { wait: 100 } })
+  v.tick(100)
+  assert.equal(await settled(r), true)
+  assert.match(v.said[0] as string, / No address came from the directory at 127\.0\.0\.1:3376\.$/)
+  const x = new Script()
+  x.listed.set('orders', ['c'])
+  x.hold.add('c')
+  void opening(x, { hosts: undefined, connect: { wait: 100 } })
+  x.tick(100)
+  assert.match(x.said[0] as string, / Missing: c\.$/)
+})
+
+test('C7 hold: \'all\' and connect.wait: with no server it resolves too, and a root get() waits for every picture; once one answered it waits for the pictures alone, however long (open.3, open.4)', async () => {
+  const s = new Script()
+  s.put({ [K]: { n: 1 } })
+  s.auto.hints = false
+  const p = opening(s, { hold: 'all', connect: { wait: 100 } })
+  s.tick(100)
+  assert.equal(await settled(p), true)
+  const f: Any = await p
+  const g = f.data.get()
+  assert.equal(await settled(g), false)
+  throwsCode(() => f.data.connect().value, 'not-ready')
+  s.auto.hints = true
+  for (const x of s.kind('hint')) s.reply(x)
+  await go(s)
+  assert.deepEqual(await g, { [K]: { n: 1 } })
+  const t = new Script()
+  t.auto.subs = false
+  const q = opening(t, { hold: 'all', connect: { wait: 100 } })
+  t.tick(60_000)
+  assert.equal(await settled(q), false, 'a group with no picture is not a server missing')
+  assert.deepEqual(t.said, [])
+})
+
+test('C7 with the resource\'s servers up and none of the session\'s, the line names the session\'s resource, and hold: \'all\' still waits for its pictures (open.3, open.4)', async () => {
+  const s = new Script()
+  s.put({ [K]: { n: 1 } })
+  Object.assign(s.auto, { hints: false, subs: false })
+  const p = opening(s, { hold: 'all', connect: { wait: 100 } })
+  const asked = s.kind('hint')
+  assert.deepEqual([...new Set(asked.map((g) => g.ask.check?.name))].toSorted(), [SESSIONS, 'orders'])
+  for (const g of asked) if (g.ask.check?.name === 'orders') s.reply(g)
+  await go(s)
+  s.tick(100)
+  assert.match(s.said[0] as string, /^fero: no server of #sessions answered in 0\.1 s, /)
+  assert.equal(await settled(p), false)
+  for (const g of [0, 1]) s.answer(whole(s, g))
+  await go(s)
+  const f: Any = await p
+  assert.deepEqual([await f.data.get(), s.said.length], [{ [K]: { n: 1 } }, 1])
+})
+
+test('C7 links made before the layout is known: the whole sends one SUB a group once it is, and the partition gives way to it as one made after does (open.4; selection.4)', async () => {
+  const s = new Script()
+  s.put({ [K]: { n: 1 } })
+  s.hold.add('a')
+  const p = opening(s, { hosts: 'a', connect: { wait: 100 } })
+  s.tick(100)
+  const f: Any = await p
+  const part = f.data[K].connect()
+  s.hold.clear()
+  s.up(s.linkTo('a'))
+  s.pump()
+  // Nothing has run since the layout came.
+  const h = f.data.connect()
+  await go(s)
+  await h.ready
+  await part.ready
+  assert.deepEqual([s.subs.length, live(s)], [3, 2])
+  s.put({ [K]: { n: 2 } })
+  await go(s)
+  assert.deepEqual([plain(h.value), plain(part.value)], [{ [K]: { n: 2 } }, { n: 2 }])
+})
+
+test('C7 a server that refuses the check for good after the open went on: what waited, and what comes later, is refused with its code', async () => {
+  const s = new Script({ lease: true })
+  s.hold.add('a')
+  const f: Any = await (async () => { const p = opening(s, { hosts: 'a', connect: { wait: 100 } }); s.tick(100); return p })()
+  const h = f.data.connect()
+  const log = f.data.changes()
+  const waits = [f.data[K].set(1), f.data[K].get(), f.data.get(), f.data[K].set((v: Any) => v), h.ready, h.closed, log.closed]
+  s.wrongCluster.add('orders')
+  s.hold.clear()
+  s.up(s.linkTo('a'))
+  s.pump()
+  for (const x of waits) assert.equal(await code(x), 'wrong-cluster')
+  assert.equal(await code(f.data[K].set(2)), 'wrong-cluster')
+  assert.equal(await code(f.data[K].get()), 'wrong-cluster')
+  throwsCode(() => f.data.connect(), 'wrong-cluster')
+  assert.equal(await f.close(), true)
+  assert.deepEqual([s.client.over, s.client.waits(), s.client.due()], [true, false, null])
+})
+
+test('C7 close() on a handle whose open went on and was then refused leaves a later open of the name its writes', async () => {
+  const s = new Script()
+  s.hold.add('a')
+  const p = opening(s, { hosts: 'a', connect: { wait: 100 } })
+  s.tick(100)
+  const old: Any = await p
+  s.wrongCluster.add('orders')
+  s.hold.clear()
+  s.up(s.linkTo('a'))
+  s.pump()
+  assert.equal(await code(old.data[K].get()), 'wrong-cluster')
+  s.wrongCluster.clear()
+  const f: Any = await opening(s, { hosts: 'b' })
+  s.auto.writes = false
+  const w = f.data[K].set({ n: 1 })
+  await settle()
+  assert.equal(await old.close(), true)
+  assert.equal(await settled(w), false, 'still in flight')
+  s.auto.writes = true
+  for (const x of s.kind('write')) s.reply(x)
+  await go(s)
+  await w
+  assert.deepEqual(await f.data[K].get(), { n: 1 })
+})
+
+test('C7 a root get() with a group down waits for its picture, with a whole held; it never answers from the live groups alone (selection.6)', async () => {
+  const s = new Script()
+  const f: Any = await opening(s)
+  s.put({ [K]: { n: 1 } })
+  s.put({ [X]: { n: 2 } })
+  assert.equal(await code(f.data.get()), 'not-held', 'with no whole held it is refused')
+  s.auto.subs = false
+  const h = f.data.connect()
+  await settle()
+  s.answer(whole(s, 0))
+  await go(s)
+  const all = f.data.get()
+  const short = f.data.get({ timeout: '1s' })
+  s.tick(1000)
+  assert.equal(await code(short), 'aborted', 'its timeout ends the wait')
+  assert.equal(await settled(all), false, 'group 1 is down')
+  s.answer(whole(s, 1))
+  await go(s)
+  assert.deepEqual(await all, { [K]: { n: 1 }, [X]: { n: 2 } })
+  h.disconnect()
 })

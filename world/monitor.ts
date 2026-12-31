@@ -5,7 +5,8 @@
 import { SLOTS, slotOfStep } from '../client/src/codec/slot.ts'
 import { type Parts, readVersionText } from '../client/src/codec/version.ts'
 import { LOG_READ, ONE_READ, PARTITION, WHOLE } from '../client/src/codec/flow.ts'
-import { type LogRecord, putRecord } from '../client/src/codec/record.ts'
+import { type LogRecord } from '../client/src/codec/record.ts'
+import { putRecord } from '../client/test/server-half.ts'
 import { Writer, sameBytes } from '../client/src/codec/num.ts'
 import { BACKPRESSURE, MOVED, RETRY, codeName, codeNumber } from '../client/src/codec/code.ts'
 import { type Fold, type GroupLog, type Rec, type Version, past } from './log.ts'
@@ -413,12 +414,12 @@ const leavesHole = (a: NonNullable<WriteOp['answer']>): boolean => {
  * `O1Def` of models/call-stream, over the log (`stream-numbers.16`): once a call on a row was told
  * `done` or `threw`, each change its run made there comes before each change of its writer's later
  * asks to that row. The world's handlers write their call's value, there or on another row, so a
- * value that one ask alone has tells whose a change is; an ask that shares its value is passed
- * over. Gives how many pairs it held.
+ * value that one ask alone has tells whose a change is; an ask that shares its value, or whose
+ * method makes one, `bump`, is passed over. Gives how many pairs it held.
  */
 export const behindCalls = (v: Pick<SeedView, 'folds' | 'history'>): number => {
   interface Asked { readonly number: bigint, readonly row: string, readonly values: readonly unknown[], readonly call: CallOp | null }
-  const valuesOf = (c: CallOp): number[] => (c.method === 'twice' ? [c.arg, c.arg + 1] : [c.arg])
+  const valuesOf = (c: CallOp): number[] => (c.method === 'twice' ? [c.arg, c.arg + 1] : c.method === 'bump' ? [] : [c.arg])
   // Each resource's values with how many calls, or writes to one row, have them; and each writer's asks to a row.
   const uses = new Map<string, number>()
   const use = (id: string): void => { uses.set(id, (uses.get(id) ?? 0) + 1) }
@@ -648,13 +649,18 @@ const realTime = (v: SeedView): void => {
   }
 }
 
-/** M-mono: a read's value is the row's at some version at or past the highest the process had seen of it. */
+/**
+ * M-mono: a read's value is the row's at some version at or past the highest the process had seen of it.
+ * `fresh-read` (spec/READS.md, "The world"): a fresh one's at or past the highest any client had been told
+ * `done` at before it was made, and its version names the row it gave.
+ */
 const mono = (v: SeedView): void => {
   for (const r of v.history.reads) {
     if (r.answer === null || !r.answer.ok) continue
     const fold = foldOf(v, r.resource)
-    const value = r.answer.value
+    const { value, version } = r.answer
     const floor = r.floor
+    const by = r.fresh === true ? 'fresh-read' : 'M-mono'
     const all = fold.rows.get(r.row) ?? []
     const vs = all.filter((x) => floor === null || x.seq >= floor.seq)
     // The row as it stood at the floor counts too: a remove of nothing tells the version the row
@@ -662,7 +668,12 @@ const mono = (v: SeedView): void => {
     const at = floor === null ? undefined : all.filter((x) => x.seq <= floor.seq).at(-1)
     const fits = (floor === null ? value === undefined : same(at?.value, value)) || vs.some((x) => same(x.value, value))
     if (!fits) {
-      throw new MonitorRed('M-mono', r.process, r.answered, `a read of ${r.resource} row ${r.row} gave ${show(value)}, which no version at or past ${floor === null ? 'the start' : `sequence ${floor.seq}`} holds`)
+      throw new MonitorRed(by, r.process, r.answered, `a read of ${r.resource} row ${r.row} gave ${show(value)}, which no version at or past ${floor === null ? 'the start' : `sequence ${floor.seq}`} holds`)
+    }
+    if (version === undefined) continue
+    const at1 = readVersionText(version).seq
+    if ((floor !== null && at1 < floor.seq) || !same(all.find((x) => x.seq === at1)?.value, value)) {
+      throw new MonitorRed(by, r.process, r.answered, `a read of ${r.resource} row ${r.row} gave ${show(value)} at version ${version}, ${floor !== null && at1 < floor.seq ? `below sequence ${floor.seq}, told done before it` : 'where the log holds another value'}`)
     }
   }
 }

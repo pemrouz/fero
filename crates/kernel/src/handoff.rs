@@ -224,7 +224,7 @@ impl Node {
             }
             Hand::Records { resource, index, records } => self.records_in(resource, index, records, out),
             Hand::Dropped { link, sub } => {
-                self.drop_sub(link, sub);
+                self.end_sub(crate::live::remote(link), sub);
                 hand(&mut self.handing, HandTo::Io, h);
             }
             Hand::Paused { link } | Hand::Go { link } => self.paused(link, matches!(h, Hand::Paused { .. })),
@@ -441,18 +441,9 @@ impl Node {
     fn step_again(&mut self, held: &[(u64, u32, u8, Vec<u8>)], out: &mut NodeOut) {
         let mut judge = Vec::new();
         for (_, link, flags, body) in held {
-            let mut keys = core::mem::take(&mut self.keys);
-            let read = wire::ask::ask(*flags, body, &mut keys);
-            self.keys = keys;
-            let a = read.expect("kernel: an attempt held reads, as it did");
+            let a = wire::ask::ask(*flags, body, &mut self.keys).expect("kernel: an attempt held reads, as it did");
             self.ask(*link, *flags, body, &a, &mut judge, out);
         }
         self.judge(&judge, out);
-    }
-
-    /// Form 9: sub `sub` on `link` ends in `flow` with no `END`, as a `SUB`
-    /// of a live number ends the old one.
-    fn drop_sub(&mut self, link: u32, sub: u64) {
-        self.end_remote(link, sub);
     }
 }

@@ -1,7 +1,68 @@
 // What a client's open (index.ts) and a server's (server/open.ts) check the same way: the name,
-// and the options that ask for a server (`open.1`).
+// the options that ask for a server (`open.1`), and the reading keys' values, which the config
+// reader (server/config.ts) and a browser's open, its call alone, read alike.
 import { type FeroError, refused } from './error.ts'
 import { pastCap } from './size.ts'
+import { durationOf, textMs } from './write.ts'
+
+/** A size: a number and a binary unit, 1KB 1,024 bytes (V5-102). */
+export type Size = `${number}${'B' | 'KB' | 'MB' | 'GB' | 'TB'}`
+/** Its units, binary (V5-102; owner's 7.3 item 36, answered as a lean). */
+const UNITS: Readonly<Record<string, number>> = { B: 1, KB: 2 ** 10, MB: 2 ** 20, GB: 2 ** 30, TB: 2 ** 40 }
+const SIZE = /(KB|MB|GB|TB|B)$/
+
+/** A Size in bytes, its number read as the type takes it, by `Number()`; null for anything else. */
+export const sizeOf = (v: unknown): number | null => {
+  const unit = typeof v === 'string' ? SIZE.exec(v) : null
+  return unit === null ? null : textMs((v as string).slice(0, unit.index), UNITS[unit[1] as string] as number)
+}
+/** The least a hold as a size may be (`share.3`; V5-108): 1MB. */
+const HOLD_LEAST = 2 ** 20
+/** An open's `hold`: `'all'`, every row; a size in bytes, the most closed selections' rows keep, 0 with none given; null for anything else. */
+export const holdOf = (v: unknown): 'all' | number | null => {
+  if (v === undefined) return 0
+  if (v === 'all') return v
+  const n = sizeOf(v)
+  return n !== null && n >= HOLD_LEAST ? n : null
+}
+
+/**
+ * A resource's reading keys (spec/READS.md pick 15; V5-108), in milliseconds: how
+ * long a selection with no link stays subscribed (`linger.ms`), and how long an open looks
+ * before it says who is missing (`connect.wait`). The first open of a name sets them.
+ */
+export interface Keys { readonly linger: number, readonly wait: number }
+export const KEYS: Keys = Object.freeze({ linger: 1000, wait: 10_000 })
+
+/**
+ * `linger.ms`: whole milliseconds from 0, the `END` at once, to 60,000, and from a flag or a
+ * variable (`text`) their digits; else why not.
+ */
+const lingerOf = (v: unknown, text: boolean): number | string => {
+  const n = text && typeof v === 'string' && /^\d{1,5}$/.test(v) ? Number(v) : v
+  return Number.isSafeInteger(n) && (n as number) >= 0 && (n as number) <= 60_000 ? n as number : 'it must be a whole number of milliseconds from 0 to 60000'
+}
+
+/**
+ * `connect.wait`: a Duration from 100 ms to 10 minutes, as milliseconds, its text from any layer;
+ * else why not. The range is the Duration's as given, before it is rounded up to whole
+ * milliseconds: 99.5 ms is short of 100, and 100.5 is taken as 101.
+ */
+const waitOf = (v: unknown): number | string => {
+  const [ms, low] = [durationOf('', v), durationOf('', v, 'wait', false)]
+  return typeof ms === 'number' && typeof low === 'number' && low >= 100 && ms <= 600_000 ? ms : 'it must be a Duration from 100 ms to 10 minutes, as 10000 or \'10s\''
+}
+
+/**
+ * The reading keys' one table, which a client's call (index.ts) and the config reader
+ * (server/config.ts) read: each key's object and word in a call (`linger: { ms }`), dot-joined its
+ * name in every other layer (`linger.ms`); the field of `Keys` it sets; its reader, given whether
+ * the value is a flag's or a variable's text; and how to give it, for a refusal's hint.
+ */
+export const READING = [
+  { key: 'linger', word: 'ms', field: 'linger', read: lingerOf, how: 'how long a selection with no link stays subscribed, in whole milliseconds from 0 to 60000' },
+  { key: 'connect', word: 'wait', field: 'wait', read: waitOf, how: 'how long an open looks before it says who is missing, a Duration from 100 ms to 10 minutes' },
+] as const
 
 /** The options that make an open a server's; on a client's open each is refused `config`. */
 export const SERVER_KEYS: readonly string[] = ['listen', 'dir', 'data', 'copies', 'standbys', 'methods', 'validation', 'schema', 'rules', 'load', 'rows', 'shape']

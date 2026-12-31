@@ -12,8 +12,8 @@ import { fileURLToPath } from 'node:url'
 /** The repo's root. */
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
-/** The configurations. `lapse` and `text-key` have no world of their own: each runs `base`'s (`rustIndex`). */
-export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'still', 'disk', 'lapse', 'text-key', 'grow', 'heal', 'wipe', 'short', 'quiet', 'directory', 'dirhost', 'pace', 'log', 'shared-root', 'root-gone'] as const
+/** The configurations. `lapse`, `text-key` and `reads` have no world of their own: each runs `base`'s, `reads` `disk`'s (`rustIndex`). */
+export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'still', 'disk', 'lapse', 'text-key', 'grow', 'heal', 'wipe', 'short', 'quiet', 'directory', 'dirhost', 'pace', 'log', 'reads', 'shared-root', 'root-gone'] as const
 export type ConfigName = typeof CONFIGS[number]
 
 /** The module's worlds, by their index: crates/sim's `FullConfig::ALL` (test/dash.test.ts holds the two equal). */
@@ -73,6 +73,9 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   // The backing's (server/DESIGN.md 2.8): `base`'s world, whose server lives, with the TypeScript
   // clients, build views over each resource's `data` (outputs.ts).
   'text-key': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], world: 'base' },
+  // spec/READS.md, "The world": `disk`'s world, for its crashes, whose apps also read fresh rows,
+  // wait for one, and link and unlink rows of `totals` (reads.ts).
+  reads: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], world: 'disk' },
   // spec/HEAL.md 5.1: `base`'s world with no scripted frames, on machines that change. `servers` counts
   // machines; `names`, when fewer, the members they run under: `FullConfig::names()` in
   // crates/sim/src/full_machines.rs, which test/dash.test.ts holds it to.
@@ -128,11 +131,11 @@ export const OWED: readonly ConfigName[] = ['heal', 'wipe', 'dirhost', 'root-gon
 
 /**
  * The configurations a bare run and the sweep take: all but `still`, whose seed is 10,000 sets
- * (RECORDER 5.4), `grow`, `short`, `quiet`, `directory`, `pace`, `log` and `shared-root`, until
- * their 1,000 seeds are kept (spec/HEAL.md 5.1, spec/SURFACE.md 5.1, spec/LOG.md, spec/DISK.md
- * 5.1), and those `OWED`.
+ * (RECORDER 5.4), `grow`, `short`, `quiet`, `directory`, `pace`, `log`, `reads` and
+ * `shared-root`, until their 1,000 seeds are kept (spec/HEAL.md 5.1, spec/SURFACE.md 5.1,
+ * spec/LOG.md, spec/READS.md, spec/DISK.md 5.1), and those `OWED`.
  */
-export const SEEDED: readonly ConfigName[] = CONFIGS.filter((c) => !['still', 'grow', 'short', 'quiet', 'directory', 'pace', 'log', 'shared-root'].includes(c) && !OWED.includes(c))
+export const SEEDED: readonly ConfigName[] = CONFIGS.filter((c) => !['still', 'grow', 'short', 'quiet', 'directory', 'pace', 'log', 'reads', 'shared-root'].includes(c) && !OWED.includes(c))
 
 /** The Rust half's index of a configuration's world: its own, or that of the world it is made from. */
 export const rustIndex = (config: ConfigName): number => MODULE_WORLDS.indexOf(CONFIG[config].world ?? config)

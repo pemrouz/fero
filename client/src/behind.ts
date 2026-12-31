@@ -33,10 +33,11 @@ export class Behind {
 
   /**
    * Whether a selection here holds the row and has not reached the position, or holds it with its
-   * picture still to come, which may be behind it.
+   * picture still to come, which may be behind it. A lingering one counts: a link made inside
+   * its linger shows its rows (`share.2`).
    */
   #behind(w: Wait): boolean {
-    const held = this.#reads.heldAt(w.res, w.slot, w.row)
+    const held = this.#reads.heldAt(w.res, w.slot, w.row, true)
     return held !== null && (held.at === null || !atOrPast(held.at, w.at))
   }
 

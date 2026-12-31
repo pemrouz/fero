@@ -16,7 +16,7 @@ import { type Answer } from './codec/answer.ts'
 import { BAD_ARG, FENCED, NO_ROWS } from './codec/code.ts'
 import { type Parts, readVersionText, versionText } from './codec/version.ts'
 import { type AttemptName, type ErrorParts, FeroError, fromWire, refused } from './error.ts'
-import { Ack } from './handle.ts'
+import { Ack, type Handle } from './handle.ts'
 import { type Key, depthOf, keyAtIssue } from './key.ts'
 import { type Attempt } from './attempt.ts'
 import { isFn } from './lens.ts'
@@ -172,54 +172,61 @@ const UNIT = /(ms|s|m|h|d)$/
 /** A number's text in decimal, trimmed, as `Number()` reads one of 0 or more: digits, maybe a point, maybe an exponent. */
 const DECIMAL = /^\+?(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/
 
-/** The hint of a ttl that is not a `Duration`. */
-const TTL_HINT = 'Give a ttl as milliseconds, or as text such as \'30s\', \'10m\', \'2h\' or \'7d\': more than 0 and less than 2^53 ms.'
+/** The hint of a Duration refused: a `ttl`'s, a `lease`'s or a `get()`'s `timeout`. */
+const durationHint = (what: string): string => `Give a ${what} as milliseconds, or as text such as '30s', '10m', '2h' or '7d': more than 0 and less than 2^53 ms.`
 
 /**
- * The milliseconds of a `Duration` text's number `t` in a unit of `per` ms, rounded up: the number
+ * The milliseconds of a `Duration` text's number `t` in a unit of `per` ms, rounded up, or with
+ * `up` false down, for a bound that the value before rounding must meet: the number
  * as `Number()` reads it (as the type `${number}` takes it), null when that is not finite or is
  * below 0. A decimal is read exactly from its digits once `Number()` has read it, so `'2.007s'`
  * and `'2.007e0s'` are 2,007 ms, where a float's product gives 2,008; a hex, octal or binary whole
  * number from `Number()`, exact below 2^53. Far from the bounds the float decides: none (0), a
  * part of a millisecond below a half (1), or past 2^54 (past the most).
  */
-export const textMs = (t: string, per: number): number | null => {
+export const textMs = (t: string, per: number, up = true): number | null => {
   const n = Number(t)
   if (!Number.isFinite(n) || n < 0) return null
   const ms = n * per
   if (ms === 0) return 0
-  if (ms < 0.5) return 1
+  if (ms < 0.5) return up ? 1 : 0
   if (ms > 2 ** 54) return ms
   const d = DECIMAL.exec(t.trim())
-  if (d === null) return Math.ceil(ms)
+  if (d === null) return up ? Math.ceil(ms) : Math.floor(ms)
   const frac = d[2] ?? ''
   const scaled = BigInt(((d[1] ?? '') + frac) || '0') * BigInt(per)
   const shift = BigInt(d[3] ?? '0') - BigInt(frac.length)
   if (shift >= 0n) return Number(scaled * 10n ** shift)
   const scale = 10n ** -shift
-  return Number((scaled + scale - 1n) / scale)
+  return Number((scaled + (up ? scale - 1n : 0n)) / scale)
 }
 
 /**
  * A `Duration` (API 3.1; spec/SURFACE.md 5.13 pick 12) in whole milliseconds, rounded up: a
  * number of milliseconds, or a text of a number and one of `ms`, `s`, `m`, `h` or `d`, its number
  * read as the type `Duration` takes it, by `Number()` ([`textMs`]), so `'1e3s'`, `'.5s'`, `'+1s'`,
- * `' 1s'` and `'0x10s'` are taken. From 1 to 2^53 − 1 ms once rounded; anything else, a negative
- * or `'NaNs'` among them, `bad-arg`, nothing sent.
+ * `' 1s'` and `'0x10s'` are taken. From 1 to `most` ms once rounded; anything else, a negative
+ * or `'NaNs'` among them, is null. With `up` false it is rounded down, for a bound the value as
+ * given must meet.
  */
-export const durationOf = (resource: string, v: unknown): number | FeroError => {
+export const durationMs = (v: unknown, most: number, up = true): number | null => {
   let ms: number | null = null
   if (typeof v === 'number') {
-    if (Number.isFinite(v) && v > 0) ms = Math.ceil(v)
+    if (Number.isFinite(v) && v > 0) ms = up ? Math.ceil(v) : Math.floor(v)
   } else if (typeof v === 'string') {
     const unit = UNIT.exec(v)
-    if (unit !== null) ms = textMs(v.slice(0, unit.index), UNITS[unit[1] as string] as number)
+    if (unit !== null) ms = textMs(v.slice(0, unit.index), UNITS[unit[1] as string] as number, up)
   }
-  if (ms === null || ms < 1 || ms > TTL_MOST) {
-    return refused('bad-arg', resource, { detail: `a ttl of ${typeof v === 'string' ? JSON.stringify(v.slice(0, 32)) : typeof v === 'number' ? String(v) : typeof v}`, hint: TTL_HINT })
-  }
-  return ms
+  return ms === null || ms < 1 || ms > most ? null : ms
 }
+
+/** What a refusal names of the value `v` given as a `what`. */
+export const named = (what: string, v: unknown): string =>
+  `a ${what} of ${typeof v === 'string' ? JSON.stringify(v.slice(0, 32)) : typeof v === 'number' ? String(v) : typeof v}`
+
+/** A `Duration` of up to 2^53 − 1 ms ([`durationMs`]); anything else is `bad-arg`, nothing sent. */
+export const durationOf = (resource: string, v: unknown, what = 'ttl', up = true): number | FeroError =>
+  durationMs(v, TTL_MOST, up) ?? refused('bad-arg', resource, { detail: named(what, v), hint: durationHint(what) })
 
 /**
  * `field-ttl` for a `ttl` or a `while` on a field write or a field batch item (`field-records.2`,
@@ -338,16 +345,16 @@ export const bodyOf = ({ body }: Pick<Attempt, 'body'>, tally: Tally): AskBody =
 }
 
 /** The deriver's hook on `from`, if it carries one. */
-export const hookOf = (from: unknown): ((w: Issued) => unknown) | null => {
+export const hookOf = (from: unknown): ((w: Issued) => Handle<Ack> | FeroError) | null => {
   const hook = from !== null && typeof from === 'object' ? (from as { [FROM]?: unknown })[FROM] : undefined
-  return typeof hook === 'function' ? hook as (w: Issued) => unknown : null
+  return typeof hook === 'function' ? hook as (w: Issued) => Handle<Ack> | FeroError : null
 }
 
 /**
  * A write's checks at issue once its options are read (2.3, "What is checked at issue"): its ttl,
- * its tie, its guard, its op and its key. A client's write and a handler's (server/run.ts) both
- * make them. A function comes here only where `set(fn)` is not built: a client runs its own
- * (2.27). `noTie` says why this write may tie no row, null where it may (spec/SURFACE.md 5.17
+ * its tie, its guard, its op and its key. A client's write and a handler's (server/handler/run.ts) both
+ * make them. A function comes here only where `set(fn)` is not built: a client and a handler run
+ * their own (2.27). `noTie` says why this write may tie no row, null where it may (spec/SURFACE.md 5.17
  * pick 1): a tie on a remove or a merge is refused first, then `noTie`'s.
  */
 export const itemAtIssue = (resource: string, steps: readonly unknown[], type: 'update' | 'remove', value: unknown, o: Opts, noTie: NoTie | null): Item | FeroError => {

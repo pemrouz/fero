@@ -130,7 +130,7 @@ impl Node {
                     continue;
                 }
                 SUB | END | CREDIT => {
-                    self.remote_sub(k.link, k.verb, body);
+                    self.remote_sub(k.link, k.verb, k.flags, body, out);
                     continue;
                 }
                 // A member's Raft verb goes to its copy
@@ -143,9 +143,7 @@ impl Node {
                 }
                 _ => {}
             }
-            let mut keys = core::mem::take(&mut self.keys);
-            let a = read_ask(k.flags, body, &mut keys).expect("kernel: an ask kept reads, as it did at the frame");
-            self.keys = keys;
+            let a = read_ask(k.flags, body, &mut self.keys).expect("kernel: an ask kept reads, as it did at the frame");
             self.ask(k.link, k.flags, body, &a, &mut judge, out);
         }
         self.judge(&judge, out);
@@ -197,7 +195,7 @@ impl Node {
     /// for none known, is sent: there. This server's own address, which a
     /// dead start's record from another computer may name, sends nobody
     /// anywhere (spec/DISK.md 2.10).
-    pub(crate) fn elsewhere<'s>(&self, holder: &'s str) -> Option<&'s str> {
+    pub(crate) fn moved_to<'s>(&self, holder: &'s str) -> Option<&'s str> {
         Some(holder).filter(|h| !h.is_empty() && *h != self.address_of(self.me))
     }
 
@@ -206,7 +204,7 @@ impl Node {
     /// `retry`, so a client that two servers send to each other goes round
     /// no faster; `retry` when that is nowhere.
     fn sent_on<'s>(&self, ask: u64, holder: &'s str) -> Said<'s> {
-        let to = self.elsewhere(holder);
+        let to = self.moved_to(holder);
         let code = if to.is_some() { MOVED } else { RETRY };
         Said { moved_to: to, retry_after: Some(EARLY_MS), ..said(ask, code) }
     }
@@ -307,10 +305,8 @@ impl Node {
             // while this copy's Raft hands its leadership on, a write is
             // refused `moved`, naming the target, never dropped or held.
             let to = self.drive.as_ref().expect(crate::node::IN).transferee((self.resources[&number].id, group));
-            if let (Some(t), Some(_)) = (to, &parts) {
-                let address = alloc::string::String::from(self.address_of(t));
-                let said = Said { code: MOVED, moved_to: Some(&address), ..said(a.ask, MOVED) };
-                self.answer_with(link, &said, owed.then_some(number), None, out);
+            if to.is_some() && parts.is_some() {
+                self.elsewhere(link, a.ask, to, owed.then_some(number), out);
                 return;
             }
             // Under `Threads::Group`, an attempt of a session whose lapse is
@@ -356,12 +352,15 @@ impl Node {
         if rule!("route-forward.1", false, off = true) {
             return;
         }
-        let (code, address) = match leader {
-            Some(l) => (MOVED, Some(alloc::string::String::from(self.address_of(l)))),
-            None => (NO_LEADER, None),
-        };
-        let said = Said { code, moved_to: address.as_deref(), ..said(a.ask, code) };
-        self.answer_with(link, &said, owed.then_some(number), None, out);
+        self.elsewhere(link, a.ask, leader, owed.then_some(number), out);
+    }
+
+    /// Ask `ask` refused here, as [`Node::answer_with`] sends it: `moved`,
+    /// naming server `to`, or `no-leader` with none.
+    pub(crate) fn elsewhere(&mut self, link: u32, ask: u64, to: Option<u32>, owed: Option<u64>, out: &mut NodeOut) {
+        let address = to.map(|n| alloc::string::String::from(self.address_of(n)));
+        let code = if to.is_some() { MOVED } else { NO_LEADER };
+        self.answer_with(link, &Said { moved_to: address.as_deref(), ..said(ask, code) }, owed, None, out);
     }
 
     /// A call for group `group` of resource `number`, which this copy

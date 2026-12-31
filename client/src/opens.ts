@@ -2,25 +2,33 @@
 // handles, and the hints that learn those routes. A hint is an ASK of kind 5 with the resource
 // check, sent to a seed. The first open brings `#sessions`' hint beside its own, and an open
 // resolves once both are answered (`open.2`). Where a hint goes is the resource's seeds (find.ts):
-// its `hosts`, or what a directory lists; a hint waits while there is none.
+// its `hosts`, or what a directory lists; a hint waits while there is none. With no such answers
+// within `connect.wait` the open says who is missing and resolves all the same (`open.4`): what
+// is asked of it waits for the layout.
 import { rule } from './rule.ts'
 import { DONE, MOVED, NO_LEADER, RETRY, WRONG_CLUSTER, codeName } from './codec/code.ts'
 import { type Answer, type CheckAnswer, hasRetry } from './codec/answer.ts'
 import { type AskHead } from './codec/ask.ts'
 import { VERSION } from './codec/frame.ts'
 import { sameBytes } from './codec/num.ts'
-import { fromWire, refused } from './error.ts'
+import { type FeroError, fromWire, refused } from './error.ts'
+import { clean } from './fault.ts'
+import { type LiveLink } from './connect.ts'
 import { type Link, LinkFault, type Links, ZERO16 } from './link.ts'
 import { Routes } from './route.ts'
 import { AGAIN_MS, type Net } from './net.ts'
 import { type Selections } from './select.ts'
 import { type Finder, Seeds } from './find.ts'
+import { type Keys } from './opening.ts'
 
 /** The system resource whose hint rides beside a client's first open. */
 export const SESSIONS = '#sessions'
 
-/** What happens to an open as its hints are answered. Only `open.2`'s off form hears `reached`. */
-export type OpenEvent = { kind: 'reached' } | { kind: 'learned' } | { kind: 'failed', error: Error }
+/**
+ * What happens to an open: its hints are answered, or `connect.wait` passed first (`late`), or it
+ * is refused. Only `open.2`'s off form hears `reached`.
+ */
+export type OpenEvent = { kind: 'reached' } | { kind: 'learned' } | { kind: 'late' } | { kind: 'failed', error: Error }
 
 /** One resource this client has opened: its seeds, its check's answer and its routes. */
 export interface Resource {
@@ -31,13 +39,25 @@ export interface Resource {
   /** Its home group's incarnation, from its check's answer: 0 until then. */
   incarnation: number
   routes: Routes | null
+  /** Settled as its routes are learned, by `knows`: a log reader made before waits for it. */
+  readonly known: Promise<void>
+  readonly knows: () => void
   /** Its hint was answered. */
   learned: boolean
-  /** Its open was told `learned` or `failed`. */
+  /** Its open was told `learned`, `late` or `failed`. */
   told: boolean
+  /** The drop of `connect.wait`'s timer, while its open waits. */
+  late: (() => void) | null
   /** Its handles not closed: the resource ends at its last (`open.6`). */
   handles: number
+  /** Its reading keys, in ms, from its first open (opening.ts): `linger.ms` and `connect.wait`. */
+  readonly linger: number
+  readonly wait: number
   closed: boolean
+  /** What refused its check for good, after its open had gone on without a server: what is asked of it later is refused so too. */
+  failed: FeroError | null
+  /** The handles whose open gave a `hold`, each to its close(). */
+  readonly holds: Set<Holder>
   /**
    * Its method table's names, empty while none is known: a client's plain write and bare mark
    * are refused `methods-only` while it is not (spec/SURFACE.md 5.10 pick 9). The open's answer
@@ -47,8 +67,18 @@ export interface Resource {
   readonly listeners: ((e: OpenEvent) => void)[]
 }
 
-/** One handle of a resource, as each open gives one: its close() closes it alone (`open.6`). */
-export interface Holder { readonly res: Resource, closed: boolean }
+/**
+ * One handle of a resource, as each open gives one: its close() closes it alone (`open.6`). `all`:
+ * the whole its open holds, `hold: 'all'` (`open.3`). `size`: its hold as a size, in bytes, else 0
+ * (`share.3`).
+ */
+export interface Holder { readonly res: Resource, closed: boolean, readonly all: LiveLink | null, readonly size: number }
+
+/** Whether `res`'s open was answered: a refusal ends it no more. One that went on without a server is not. */
+const answered = (res: Resource): boolean => res.told && res.learned
+
+/** The refusal of an open its client ended first. */
+export const shut = (name: string): FeroError => refused('closed', name, { detail: 'close() before the open resolved' })
 
 /**
  * One hint. Its states are an attempt's: made, waiting on a link that is dialing, out, to go again
@@ -78,20 +108,23 @@ export class Opens {
   readonly #reads: Selections
   readonly #finder: Finder
   readonly #learned: (res: Resource, fresh: readonly number[]) => void
+  readonly #failure: (res: Resource, error: FeroError) => void
   readonly #over: () => void
   readonly #resources = new Map<string, Resource>()
   #hints: Hint[] = []
 
   /**
    * `learned` is told each check's answer taken: the resource, whose routes are known now, and its
-   * groups with a new leader. `over` is told when the last app's resource ended or failed.
+   * groups with a new leader. `failure` is told each resource whose check was refused for good.
+   * `over` is told when the last app's resource ended or failed.
    */
-  constructor(net: Net, links: Links, reads: Selections, finder: Finder, learned: (res: Resource, fresh: readonly number[]) => void, over: () => void) {
+  constructor(net: Net, links: Links, reads: Selections, finder: Finder, learned: (res: Resource, fresh: readonly number[]) => void, failure: (res: Resource, error: FeroError) => void, over: () => void) {
     this.#net = net
     this.#links = links
     this.#reads = reads
     this.#finder = finder
     this.#learned = learned
+    this.#failure = failure
     this.#over = over
   }
 
@@ -101,9 +134,11 @@ export class Opens {
   apps(): Resource[] { return [...this.#resources.values()].filter((r) => r.name !== SESSIONS) }
 
   /** Opens `name` on its `hosts`, or, with none, through `rendezvous`: its hint goes at the next drain. */
-  add(name: string, hosts: readonly string[], rendezvous: readonly string[]): Resource {
+  add(name: string, hosts: readonly string[], rendezvous: readonly string[], keys: Keys): Resource {
     const seeds = new Seeds(name, hosts, rendezvous, this.#net.now)
-    const res: Resource = { name, seeds, id: ZERO16, incarnation: 0, routes: null, learned: false, told: false, handles: 0, closed: false, methods: [], listeners: [] }
+    let knows = (): void => {}
+    const known = new Promise<void>((ok) => { knows = ok })
+    const res: Resource = { name, seeds, id: ZERO16, incarnation: 0, routes: null, known, knows, learned: false, told: false, late: null, handles: 0, closed: false, failed: null, holds: new Set(), methods: [], listeners: [], linger: keys.linger, wait: keys.wait }
     this.#resources.set(name, res)
     this.#finder.add(seeds)
     this.#hint(res, null)
@@ -139,15 +174,30 @@ export class Opens {
     return h
   }
 
-  /** `fn` is told as the open's hints are answered: at once, if its open has resolved. */
+  /** `fn` is told what happens to the open: at once, if one of `res` has resolved. The first to wait starts `connect.wait`. */
   listen(res: Resource, fn: (e: OpenEvent) => void): void {
+    if (res.told) return fn({ kind: res.learned ? 'learned' : 'late' })
     res.listeners.push(fn)
-    if (res.told && res.learned) fn({ kind: 'learned' })
+    res.late ??= this.#net.after(res.wait, () => { this.#late(res) })
+  }
+
+  /**
+   * No server answered `res`'s open within `connect.wait`: it says who is missing, once, and
+   * resolves with no layout (`open.4`). Off, it waits for good.
+   */
+  #late(res: Resource): void {
+    rule('open.4', () => {
+      this.#net.say(clean(`fero: no server of ${res.learned ? SESSIONS : res.name} answered in ${res.wait / 1000} s, so open() goes on without one, and what needs one waits for it. ${res.seeds.missing}`))
+      this.#emit(res, { kind: 'late' })
+    })
   }
 
   #emit(res: Resource, e: OpenEvent): void {
     if (res.told) return
-    if (e.kind !== 'reached') res.told = true
+    if (e.kind !== 'reached') {
+      res.told = true
+      res.late?.()
+    }
     for (const fn of res.listeners) fn(e)
   }
 
@@ -290,10 +340,10 @@ export class Opens {
     this.#refused(h, code)
   }
 
-  /** `h` is refused for good: its open fails, unless it had resolved, as a hint to learn again has. */
+  /** `h` is refused for good: its open fails, unless it was answered, as a hint to learn again has been. */
   #refused(h: Hint, code: number): void {
     h.state = 'done'
-    if (!h.res.told) this.#failed(h.res, code)
+    if (!answered(h.res)) this.#failed(h.res, code)
   }
 
   /** Whether `check` names another id than the resource's first check gave (`soft-directory.13`). Off, any id is taken. */
@@ -311,6 +361,7 @@ export class Opens {
     res.seeds.answered(check)
     res.routes ??= new Routes()
     const fresh = res.routes.learn(check)
+    res.knows()
     link.known.add(res.name)
     this.#learned(res, fresh)
     return fresh
@@ -324,14 +375,19 @@ export class Opens {
 
   /**
    * The check of `res` was refused for good: its open fails and is forgotten, so a later open of
-   * the name starts again. `#sessions`' failure fails every open that waits on it.
+   * the name starts again. `#sessions`' failure fails every open that waits on it. One that went on
+   * without a server has a handle: what waits on that, and what comes later, is refused so too.
    */
   #failed(res: Resource, code: number): void {
-    const error = fromWire(code, { outcome: 'refused', resource: res.name, detail: 'the open\'s check' })
+    const error = fromWire(code, { outcome: 'refused', resource: res.name, detail: 'the open\'s check' }) as FeroError
     for (const r of [...this.#resources.values()]) {
-      if (r !== res && !(res.name === SESSIONS && !r.told)) continue
+      if (r !== res && !(res.name === SESSIONS && !answered(r))) continue
       this.#forget(r)
-      if (r.name !== SESSIONS) this.#emit(r, { kind: 'failed', error })
+      if (r.name === SESSIONS) continue
+      r.closed = true
+      r.failed = error
+      this.#failure(r, error)
+      this.#emit(r, { kind: 'failed', error })
     }
     this.#last()
   }
@@ -377,7 +433,7 @@ export class Opens {
   end(res: Resource): void {
     res.closed = true
     this.#forget(res)
-    this.#emit(res, { kind: 'failed', error: refused('closed', res.name, { detail: 'close() before the open resolved' }) })
+    this.#emit(res, { kind: 'failed', error: shut(res.name) })
     this.#last()
   }
 }

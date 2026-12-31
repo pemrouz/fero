@@ -16,8 +16,9 @@
 // two that every verb shares: `#to` here, and `Attempts.issue`, which numbers and queues the ask.
 // A process has one client and one session, shared by every resource it opens (API 7).
 import { rule } from './rule.ts'
-import { randomBytes } from './world.ts'
-import { type Printer, printer } from './fault.ts'
+import { type Collected, collected, randomBytes } from './world.ts'
+import { type Printer, type Sink, printer, stderr } from './fault.ts'
+import { Unread } from './unread.ts'
 import { EMPTY, END_CODE, STALE_ATTEMPT } from './codec/code.ts'
 import { type Answer, readAnswer } from './codec/answer.ts'
 import { ANSWER, DELTA, END, HELLO, LISTING, MESSAGE_HEAD, PING, SNAP, type Message } from './codec/frame.ts'
@@ -32,28 +33,22 @@ import { type Holder, type OpenEvent, Opens, type Resource, SESSIONS } from './o
 import { type Attempt } from './attempt.ts'
 import { Stream, Streams } from './stream.ts'
 import { Ack, Handle, ended } from './handle.ts'
-import { depthOf, noKey, textKey } from './key.ts'
+import { depthOf, keyToRead, noKey } from './key.ts'
 import { GIVEN, MARKED, NO_LEASE, type NoTie, READ, type Tally, encodeMark, encodeWrite, hookOf, type Issued, type Item, itemAtIssue, optsOf, touchAtIssue } from './write.ts'
 import { type Batched, batchAtIssue } from './batch.ts'
 import { roomAtIssue } from './room.ts'
 import { callAtIssue } from './call.ts'
 import { isFn } from './lens.ts'
-import { AGAIN_MS, type Net } from './net.ts'
+import { AGAIN_MS, type Net, Timers, soonest } from './net.ts'
+import { KEYS } from './opening.ts'
 import { Selections } from './select.ts'
 import { type Rt, runtime } from './data.ts'
 import { type FoldTally } from './fold.ts'
-import { callbackOf } from './connect.ts'
+import { Handle as LinkHandle, type LiveLink, linkArgs } from './connect.ts'
 import { Lease, type LeaseWrite, SESSION_MS, leaseKey } from './lease.ts'
-import { getArgs } from './get.ts'
+import { VERSIONED, aborted, getArgs } from './get.ts'
 import { runSetFn, setFnAtIssue } from './setfn.ts'
 import { FeroError, refused } from './error.ts'
-
-/** A read's key: none on the root; else a row and a path, checked as a write's key is. */
-const readKey = (resource: string, steps: readonly unknown[]): { rows: string[], path: string[] } | FeroError =>
-  steps.length === 0 ? { rows: [], path: [] } : textKey(resource, steps, { type: 'remove', value: undefined }, 'a read')
-
-/** The sooner of two times, or the one there is. */
-const soonest = (a: number | null, b: number | null): number | null => a === null || (b !== null && b < a) ? b : a
 
 /** What makes a client. */
 export interface ClientOptions {
@@ -67,6 +62,10 @@ export interface ClientOptions {
   now?: number
   /** Where a throw from app code's callback goes: the fault printer unless given (2.1). */
   print?: Printer
+  /** Where a line of fero's own goes, `connect.wait`'s and `link-ends.6`'s: stderr unless given. */
+  say?: Sink
+  /** Whether the app is in development: a lost link gives a line then (`link-ends.6`). Off unless true. */
+  development?: boolean
   /**
    * The line (the server page's 2.10): a server life's client for its own asks. Its one link is
    * the line's, local link 0; and a copy goes again with no wait, since Node answers each own ask
@@ -101,12 +100,15 @@ export class Client {
   readonly rt: Rt = runtime()
   /** Its selections, over every resource it reads (select.ts). */
   readonly reads: Selections
+  /** Its failures that wait to be read (`error-shape.2`). */
+  readonly unread: Unread
   /** A write's resend span, drawn once per client from the world's bytes, 1,000 to 2,000 ms. */
   readonly span: number
   readonly #wake: () => void
   readonly #fault: (link: number, e: unknown) => void
   #woken = false
   #now: number
+  readonly #timers = new Timers()
   readonly #links: Links
   /** The lookups of each resource opened with no `hosts` (find.ts). */
   readonly #finder: Finder
@@ -122,6 +124,8 @@ export class Client {
   #setFns = 0
   /** What its parts are given (net.ts). */
   readonly #net: Net
+  /** In development, the open handles that nothing but app code ends (`link-ends.6`). */
+  readonly #lost: Collected<LiveLink> | null
   /** The session's lease (2.7); null on the line unless its maker asked for one. */
   readonly #lease: Lease | null
   /** The lease's writes issued, its register and renews: attempts no app made, for the world's CL2. */
@@ -158,14 +162,24 @@ export class Client {
       poke: () => { this.#poke() },
       fault: (link, e) => { this.#fault(link, e) },
       print: opts.print ?? print,
+      say: opts.say ?? stderr,
       moved: (res) => { this.#behind.moved(res) },
       lined: (reader) => this.#attempts.lined(reader),
       whenShort: () => this.#attempts.whenShort(),
+      after: (ms, fire) => this.#timers.add(this.#now + ms, fire),
     }
     this.#net = net
+    this.unread = new Unread(clock, net.say)
+    this.#lost = opts.development === true ? collected((l) => { l.lost(net.say) }) : null
     this.reads = new Selections(net)
     this.#behind = new Behind(this.reads)
-    this.#opens = new Opens(net, this.#links, this.reads, this.#finder, (res, fresh) => { this.#attempts.learned(res, fresh) }, () => { this.#over() })
+    this.#opens = new Opens(net, this.#links, this.reads, this.#finder, (res, fresh) => {
+      this.reads.learned(res)
+      this.#attempts.learned(res, fresh)
+    }, (res, why) => {
+      this.reads.closed(res, why)
+      this.#attempts.drop((a) => a.resource === res.name, why.code, 'the open\'s check')
+    }, () => { this.#over() })
     this.#attempts = new Attempts(net, this.#links, this.#opens, this.#streams, this.reads, this.#behind, this.tally)
     const lease = opts.line === true ? opts.lease === true : opts.lease !== false
     this.#lease = lease ? new Lease(this.sessionMs()) : null
@@ -208,14 +222,14 @@ export class Client {
    * is open already. At the client's first open, `#sessions`' hint goes beside its own, to the
    * same seed, or found as it is found (2.2 step 2).
    */
-  resource(name: string, hosts: readonly string[], rendezvous: readonly string[] = []): Resource {
+  resource(name: string, hosts: readonly string[], rendezvous: readonly string[] = [], keys = KEYS): Resource {
     const had = this.#opens.get(name)
     if (had !== undefined) return had
     this.#ended = false
-    const res = this.#opens.add(name, hosts, rendezvous)
+    const res = this.#opens.add(name, hosts, rendezvous, keys)
     if (hosts.length === 0) this.#finds = true
     if (this.#opens.get(SESSIONS) === undefined) {
-      this.#opens.add(SESSIONS, hosts, rendezvous)
+      this.#opens.add(SESSIONS, hosts, rendezvous, KEYS)
       // The lease's register, beside `#sessions`' hint (2.7).
       if (this.#lease !== null) this.#leaseRegister()
     }
@@ -223,7 +237,7 @@ export class Client {
     return res
   }
 
-  /** `fn` is told as the open's hints are answered: at once, if its open has resolved. */
+  /** `fn` is told as the open's hints are answered, or `connect.wait` has passed: at once, if its open has resolved. */
   listen(res: Resource, fn: (e: OpenEvent) => void): void { this.#opens.listen(res, fn) }
 
   // ---- What app code issues (2.3, 2.6, 2.9) ----
@@ -234,7 +248,7 @@ export class Client {
    */
   #to(at: Resource | Holder, what: string, plain: 'write' | 'mark' | null): To | FeroError {
     const to: To = 'res' in at ? { res: at.res, holder: at } : { res: at, holder: null }
-    if (to.res.closed || to.holder?.closed === true) return refused('closed', to.res.name, { detail: `${what} on a closed handle` })
+    if (to.res.closed || to.holder?.closed === true) return to.res.failed ?? refused('closed', to.res.name, { detail: `${what} on a closed handle` })
     return (plain === null ? null : this.#methodsOnly(to.res, plain)) ?? to
   }
 
@@ -258,17 +272,16 @@ export class Client {
    * A set, a remove, an assignment or an op. Gives its handle; a FeroError when a check at issue
    * refuses it, so a verb's handle rejects and an assignment throws; or, for a deriver's `from`,
    * what the deriver's hook gives. `given` is a caller's stream and its number; with none the
-   * client takes the number on its session. `assign`: an assignment made it, so no one reads its
-   * handle.
+   * client takes the number on its session.
    */
   write(at: Resource | Holder, steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown,
-    given?: { stream: Stream, number: bigint }, told?: Told, assign = false): unknown {
+    given?: { stream: Stream, number: bigint }, told?: Told): Handle<unknown> | FeroError {
     const to = this.#to(at, 'a write', 'write')
     if (to instanceof FeroError) return to
     const name = to.res.name
     // An app's set(fn). A caller's stream, the lease's write and the line take none: itemAtIssue refuses it.
     if (type === 'update' && isFn(value) && given === undefined && told === undefined && this.#links.line === null) {
-      return this.#setFn(to, steps, value, opts, assign)
+      return this.#setFn(to, steps, value, opts)
     }
     const o = optsOf(name, opts, steps.length > depthOf(name))
     if (o instanceof FeroError) return o
@@ -313,10 +326,9 @@ export class Client {
   /**
    * `set(fn)` (2.27; setfn.ts): its handle, and its first read. Each try reads as `get({ version:
    * true })` does, calls `fn` and writes through `write`, guarded by what it read, so a write of
-   * it is checked and counted as a set's. An assignment's has no reader, so what ends it refused
-   * goes to the fault printer instead (`fault.1`).
+   * it is checked and counted as a set's.
    */
-  #setFn({ res, holder }: To, steps: readonly unknown[], fn: (now: unknown) => unknown, opts: unknown, assign: boolean): Handle<unknown> | FeroError {
+  #setFn({ res, holder }: To, steps: readonly unknown[], fn: (now: unknown) => unknown, opts: unknown): Handle<unknown> | FeroError {
     const name = res.name
     const key = setFnAtIssue(name, steps, opts)
     if (key instanceof FeroError) return key
@@ -332,7 +344,7 @@ export class Client {
     runSetFn(name, text, path.length > 0, fn, {
       read: () => {
         if (res.closed || holder?.closed === true) return Promise.reject(refused('closed', name, { key: text, detail: 'set(fn) on a closed handle' }))
-        return this.reads.get(res, rows, path, true)
+        return this.reads.get(res, rows, path, VERSIONED)
       },
       wait: (current, go, stop) => this.#behind.add({ res: name, slot: slotOfStep(row), row, at: current, go, fn: { holder, stop } }),
       write: (value, cond, told) => {
@@ -341,7 +353,7 @@ export class Client {
       },
       over: () => { this.#setFns-- },
       print: (where, e) => { this.#net.print(where, e) },
-    }, handle, assign)
+    }, handle)
     return handle
   }
 
@@ -429,7 +441,7 @@ export class Client {
    * A method call (2.6; call.ts), numbered in the session's stream, or not at all on the root.
    * `stream` is the session's but for a server's run stream (the server page's 2.9).
    */
-  call(at: Resource | Holder, steps: readonly unknown[], method: string, arg: unknown, opts: unknown, stream: Stream = this.session): Handle<unknown> | FeroError {
+  call(at: Resource | Holder, steps: readonly unknown[], method: unknown, arg: unknown, opts: unknown, stream: Stream = this.session): Handle<unknown> | FeroError {
     const to = this.#to(at, 'a call', null)
     if (to instanceof FeroError) return to
     const c = callAtIssue(to.res.name, steps, method, arg, opts, this.tally)
@@ -444,11 +456,14 @@ export class Client {
     const to = this.#to(at, 'connect()', null)
     if (to instanceof FeroError) throw to
     const { res } = to
-    const fn = callbackOf(res.name, args)
-    if (fn instanceof FeroError) throw fn
-    const key = readKey(res.name, steps)
+    const opts = linkArgs(res.name, args)
+    if (opts instanceof FeroError) throw opts
+    const key = keyToRead(res.name, steps)
     if (key instanceof FeroError) throw key
-    return this.reads.connect(res, key.rows, key.path, fn)
+    const link = this.reads.connect(res, key.rows, key.path, opts.fn, opts)
+    const h = new LinkHandle(link)
+    if (this.#lost !== null && opts.signal === null && opts.until === null) link.watch(h, this.#lost)
+    return h
   }
 
   /**
@@ -458,7 +473,7 @@ export class Client {
   changes(at: Resource | Holder, steps: readonly unknown[], args: readonly unknown[]): unknown {
     const to = this.#to(at, 'changes()', null)
     if (to instanceof FeroError) throw to
-    const key = readKey(to.res.name, steps)
+    const key = keyToRead(to.res.name, steps)
     if (key instanceof FeroError) throw key
     return this.reads.logs.open(to.res, key.rows, key.path, args[0])
   }
@@ -470,9 +485,11 @@ export class Client {
     const { res } = to
     const opts = getArgs(res.name, args, steps.length === 0)
     if (opts instanceof FeroError) return Promise.reject(opts)
-    const key = readKey(res.name, steps)
+    const key = keyToRead(res.name, steps)
     if (key instanceof FeroError) return Promise.reject(key)
-    return this.reads.get(res, key.rows, key.path, opts.version)
+    // A signal that has aborted ends the read before anything is sent (spec/READS.md pick 7).
+    if (opts.signal?.aborted === true) return Promise.reject(aborted(res.name, [...key.rows, ...key.path], opts.when !== null, null))
+    return this.reads.get(res, key.rows, key.path, opts)
   }
 
   /**
@@ -480,6 +497,9 @@ export class Client {
    * false the client numbers it as a session's (a server's run stream: the server page's 2.9).
    */
   stream(id: bigint, given = true): Stream { return this.#streams.add(new Stream(id, given)) }
+
+  /** The caller of `s` makes no more asks on it: its id is let go once the last of them has ended. */
+  streamOver(s: Stream): void { this.#streams.over(s) }
 
   // ---- The lease (2.7) ----
 
@@ -552,10 +572,17 @@ export class Client {
 
   // ---- Handles and close (`open.6`'s half) ----
 
-  /** A new handle of `res`, as an open gives one. */
-  hold(res: Resource): Holder {
+  /**
+   * A new handle of `res`, as an open gives one, with its `hold` until its close(): `'all'`, every
+   * row, a whole selection (`open.3`); a size in bytes, the rows closed selections leave (`share.3`).
+   */
+  hold(res: Resource, hold: 'all' | number = 0): Holder {
     res.handles++
-    return { res, closed: false }
+    const all = hold === 'all' ? this.reads.connect(res, [], [], null) : null
+    if (all !== null) all.opening = true
+    const h: Holder = { res, closed: false, all, size: hold === 'all' ? 0 : hold }
+    if (hold !== 0) res.holds.add(h)
+    return h
   }
 
   /**
@@ -565,7 +592,8 @@ export class Client {
    * server says so itself, since it also counts what holds the name and has made no write.
    */
   answerClosed(h: Holder, last = h.res.handles <= 1): void {
-    if (h.closed) return
+    // An open refused after it went on (`open.4`) has nothing in flight, and its name may be another's now.
+    if (h.closed || h.res.closed) return
     this.#gone(h.res.name, last ? null : h, 'close()')
   }
 
@@ -577,13 +605,19 @@ export class Client {
 
   /**
    * Closes handle `h` alone: a later write on it is refused `closed` at issue. The resource
-   * ends at its last handle (`open.6`), `last` as `answerClosed` has it. Gives whether `h` was open.
+   * ends at its last handle (`open.6`), `last` as `answerClosed` has it; before it, the whole its
+   * open held is let go as a link's is. Gives whether `h` was open.
    */
   release(h: Holder, last = h.res.handles <= 1): boolean {
     if (h.closed) return false
     h.closed = true
     h.res.handles--
+    const held = h.res.holds.delete(h)
     if (last) this.close(h.res)
+    else if (held) {
+      h.all?.end('close')
+      this.reads.fit(h.res)
+    }
     return true
   }
 
@@ -673,13 +707,13 @@ export class Client {
 
   /**
    * Whether app code waits on this client: an open neither resolved nor refused, a write or a
-   * call not ended, a write's `done` held for a selection, a `get()` with no answer, or a
-   * `connect()` link not ended. The lease's own writes in `#sessions` are no wait. A live shell
+   * call not ended, or a failure of one not said yet, a write's `done` held for a selection, a
+   * `get()` with no answer, or a `connect()` link not ended. The lease's own writes in `#sessions` are no wait. A live shell
    * holds its process while it is true (spec/SHELL.md 2.12). It changes nothing.
    */
   waits(): boolean {
     if (this.#opens.waiting() || this.#attempts.waiting()) return true
-    return this.#behind.any || this.#setFns > 0 || this.reads.waiting() || this.reads.watching()
+    return this.#behind.any || this.#setFns > 0 || this.unread.waits || this.reads.waiting() || this.reads.watching()
   }
 
   /** Whether no resource is left of those it had: a live process's client ends then (live.ts). False before the first. */
@@ -690,8 +724,7 @@ export class Client {
    * client only on a wake ticks it then too (the server page's 2.12).
    */
   due(): number | null {
-    const at = soonest(soonest(this.#lease?.due ?? null, this.#attempts.nextWait()), this.#opens.nextWait())
-    return this.#finds ? soonest(at, this.#finder.next()) : at
+    return soonest(this.#lease?.due ?? null, this.#attempts.nextWait(), this.#opens.nextWait(), this.#timers.next(), this.unread.due(), this.#finds ? this.#finder.next() : null)
   }
 
   /** Whether a lookup through the directory is due or out (find.ts). */
@@ -713,6 +746,8 @@ export class Client {
       else this.#leaseWrite(due)
     }
     this.#attempts.tick()
+    this.#timers.tick(this.#now)
+    this.unread.tick(this.#now)
     if (this.#links.tick() || this.#due()) this.#poke()
   }
 

@@ -17,6 +17,7 @@ import { type Parts, partsOf, versionNumber, versionText } from './codec/version
 import { type Printer } from './fault.ts'
 import { type LiveLink, call } from './connect.ts'
 import { refused } from './error.ts'
+import { NAMED } from './get.ts'
 
 /** One changed row of a commit (API 3.10's `c.diff`). */
 export interface Entry {
@@ -153,15 +154,18 @@ export const runWrite = (taken: readonly Taken[]): Write => {
   return w
 }
 
-/** A picture's change as a store write: its removes, then its puts. Throws Unfoldable before anything is applied. */
-export const pictureWrite = (removes: readonly string[], puts: readonly { key: string, version: Parts, value: unknown }[]): Write => {
+/** A row as a picture brings it, its version as `lane()` takes it (`versionNo`). */
+export interface Put { readonly key: string, readonly version: number, readonly value: unknown }
+
+/** A picture's change as a store write: its removes, then its puts. */
+export const pictureWrite = (removes: readonly string[], puts: readonly Put[]): Write => {
   const w: Write = { recs: [], versions: [] }
   for (const key of removes) {
     w.recs.push({ type: typeCode('remove'), key: [key] })
     w.versions.push(0)
   }
   for (const p of puts) {
-    w.versions.push(versionNo(p.version))
+    w.versions.push(p.version)
     w.recs.push({ type: typeCode('update'), key: [p.key], value: p.value })
   }
   return w
@@ -220,10 +224,14 @@ export const fold = (f: Folder, w: Write, places?: (Parts | undefined)[]): Entry
   return entries
 }
 
-/** One write into a store whose diff no one reads, a log reader's row below its lens (`log-reader.7`): one `lane()` call, no entries. */
+/**
+ * One write whose diff no one reads, one `lane()` call with no entries: a log reader's row below its
+ * lens (`log-reader.7`), rows no one holds any more, and rows a hold kept (`share.3`).
+ */
 export const foldIn = (f: Folder, w: Write): void => {
+  f.tally.runs++
   f.tally.lanes++
-  try { f.store.apply(w.recs, w.versions, true) } catch (e) { f.fault(e) }
+  try { f.store.apply(w.recs, w.versions, true, false) } catch (e) { f.fault(e) }
 }
 
 /**
@@ -328,6 +336,21 @@ export const commit = (tally: FoldTally, first: boolean, diff: readonly Entry[],
 }
 
 /**
+ * The state rule (`state-rule.1`, SURFACE 5.21 pick 11): whether a commit that reached a lens's
+ * selection gives the lens a change, its value having been `last` and now being `now`. A write at
+ * or below the lens gives one; above it, one only when the lens's value changed, a new object
+ * counting; beside it, none. Data keeps a subtree no write touched as the same object, so all of
+ * that is one `Object.is` (`state-rule.2`'s skip). A lens with no path, a row or the root, takes
+ * every commit that reaches it: each is a write at or below it. A callback, `get({ when })` and
+ * the loop ask here, and nothing else does.
+ */
+export const moved = (path: readonly Step[], last: unknown, now: unknown): boolean =>
+  // Off, every commit counts, a write beside the lens too. It is asked only for a value that did
+  // not change, and its body is an arrow written here, which the call takes in: an imported one
+  // cost a call a link a commit.
+  path.length === 0 || !Object.is(last, now) || !rule('state-rule.1', () => true, false)
+
+/**
  * Hands one commit to every link of a selection that has had its first call (`connect.3`): one
  * object, shared (`commit-object.1`). A link on a field is called only when its value is not
  * the last it gave (API 3.10). At depth 2 a row's link, or a field's, takes the commit cut to its
@@ -343,10 +366,18 @@ export const deliver = (tally: FoldTally, links: Iterable<LiveLink>, made: () =>
   let cuts: Map<string, Commit> | null = null
   let calls = 0
   for (const l of links) {
-    if (l.first !== 'done' || l.fn === null) continue
+    if (l.first !== 'done' || (l.fn === null && l.path.length === 0)) continue
     const v = l.value()
+    // A row's or the root's link meets no name step, and takes every commit (`state-rule.1`).
     if (l.path.length > 0) {
-      if (Object.is(v, l.last)) continue
+      // A name into an array is never a link's last value, so a skip needs no test for it.
+      if (!moved(l.path, l.last, v)) continue
+      // A link with no callback is called for nothing, but a name into an array ends it too (`lens.6`).
+      if (v === NAMED) {
+        l.named()
+        continue
+      }
+      if (l.fn === null) continue
       l.last = v
     }
     // Off, each link gets an object of its own.

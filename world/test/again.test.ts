@@ -40,7 +40,7 @@ test('the command: --again green on solo, its ok line waiting for the second pro
 })
 
 test('check 1: a copy whose own writes carry the process\'s id runs A, B, A the same, and two processes not', (t) => {
-  const at = copy('pid', { set: "    set: (path, value, opts) => write(path, 'update', { v: value, pid: process.pid }, opts),\n", top: '' })
+  const at = copy('pid', { set: "    set: (path, value, opts) => write(path, 'set', { v: value, pid: process.pid }, opts),\n", top: '' })
   t.after(() => { rmSync(at, { recursive: true, force: true }) })
   const r = run(at, wasm, ['--config', 'base', '--seeds', '1..2', '--again'])
   assert.equal(r.code, 1, r.out + r.err)

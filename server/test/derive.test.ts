@@ -13,7 +13,6 @@ import { FeroError } from '../../client/src/error.ts'
 import { Writer } from '../../client/src/codec/num.ts'
 import { END, MESSAGE_HEAD } from '../../client/src/codec/frame.ts'
 import { LOG, WHOLE, putSub, readEnd, readSub } from '../../client/src/codec/flow.ts'
-import { putBatch } from '../../client/src/codec/batch.ts'
 import { slotOfText } from '../../client/src/codec/slot.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 import { DONE, END_CODE } from '../../client/src/codec/code.ts'
@@ -23,6 +22,7 @@ import { localOf, readMarks } from '../derive/local.ts'
 import { type MarkAt } from '../derive/marks.ts'
 import { derive } from '../derive/index.ts'
 import { DONE_PART, homeSlot, namePart } from '../derive/issue.ts'
+import { putBatch } from '../../client/test/server-half.ts'
 
 /** A main thread with its client, around `fn`, and the lines it said. */
 const withMain = (fn: (line: Script, m: Main, said: string[]) => Promise<void>, client = true): Promise<void> => {
