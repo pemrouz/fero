@@ -29,7 +29,7 @@ Words used throughout:
 | `init` | writes a small project into this folder | the preview |
 | `run [file] [--copies n] [--as name]` | runs the file as n servers, again when a file changes (2.2) | the preview |
 | `exec [--as name] <program> [word...]` | starts a program as a client of one run (2.2) | the preview |
-| `ls [resource]` | what runs here; or one resource's servers: each one's process id, what it leads and how far behind it is | the preview |
+| `ls [resource]` | what runs here; or one resource's servers: each one's process id, what it leads and how far behind it is, and how many copies of its rows there are (2.4) | the preview |
 | `logs [project] [--as name] [--last n]` | what a run printed, and each new line (2.6) | the preview |
 | `get <resource> [row] [field...]` | reads all rows, a row or a field | the preview |
 | `set <resource> <row> [field...] <value>` | writes a row or a field | the preview |
@@ -112,6 +112,8 @@ The channel never keeps a server alive. A program the user's file forks does not
 
 Each run listens on a socket in a folder named by its project, `~/.fero/run/shop-3f9a2c1e.d/`, that only its user can open: `fero run` for its servers, a server that `node` alone started for itself. It moves that folder into place, its socket listening already, before it starts anything. The system lets one such folder be there, so no two processes are one run, and a second start in a project's folder is its next run, whichever way either was started. A server that another one starts with `fero.spawn` is told its parent's run, so it needs one of its own: `fero.spawn('other.ts', ['--fero.run=other'])`. No client finds a server by it: that is the box's directory's (HEAL 2.13). A caller connects, gets the run's state as one line of JSON, and the run closes. `fero ls` asks every run that has a door; a socket nobody listens on is a dead run's and is deleted. A server or a run that does not answer is shown so. `ls <resource>` ends 1 when the resource takes no writes, for a script. There is no list to keep true and no port to find. Where the home folder's path is too long for a socket a run has no door: `fero ls` does not see it, and a second start is refused by its port.
 
+**A resource's copies.** A new resource is one copy, on one server, and grows to one on each server, three at most (HEAL 2.4). At a first start that takes about a second, and the servers say they are up before it is done. Until then every write needs the server that has the first copy, so `ls` says how many there are: `1 of 3 copies` while they are being made, `3 copies` once all are there. The count is of a group's voters, as the server furthest on in its log names them, so a copy on a server that is down counts: its rows are on its disk. How many are up is said beside it. A resource is as its group that is worst off, and a project shows the fewest copies any of its resources has.
+
 This is the preview's way to see health from outside. A client that hears a resource's own health (`f.cluster`, SURFACE 2.8) replaces it for `ls <resource>`, and then `ls` works on servers whose places were set by hand and on other machines; the list of runs stays here.
 
 ### 2.5 Reading and writing rows
@@ -129,6 +131,7 @@ A run adds each line it prints to `.fero/<run>/log`: the time, a server's number
 Each file of `cli/test/` runs alone, and at the same time as the others.
 
 - `ask.test.ts`, `out.test.ts`, `place.test.ts`, `logs.test.ts`, `rows.test.ts`: the words, the printing, the folders and ports, the log's file, how long an answer is waited for, with no server.
+- `ls.test.ts`: what `ls` makes of what the servers say, with no server; then a first start whose third server is held back: one copy, the server that has it standing still, and three once the third is there.
 - `run.test.ts`: three real servers, each command a process of its own, in a project and a home folder of the test's own. Rows set, read, watched and removed; the user's own client by plain `node`; the leader killed, writes taken by the others, and it is back; a file changed, and every server on the new code; a file broken, and two servers left on the old; Ctrl-C, and no process and no socket left. The watcher must have seen each change once.
 - `runs.test.ts`: code broken from the start and mended; a file that starts no server; a file made after its import, and a folder replaced; what the user's file forks and starts; a setting given to the run; two runs of one folder with rows of their own, a client that joins the second, and its log followed to its end; a run killed hard, and no server left; a folder moved with its rows, and its copy refused.
 - `node.test.ts`: `node server.ts` with nothing set: `node client.ts` and each command find it, a second start beside it is another run, and after its stop `fero run` has its rows; Ctrl-C; a start with some of `hosts`, `me` and `dir`.
