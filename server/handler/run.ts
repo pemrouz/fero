@@ -9,9 +9,9 @@
 // The main thread cannot see an `await`, so at each step's end (`entries()`) a run hands down
 // what it made: one hand-in of outcome 0 with its writes waiting, or, once the handler has
 // settled, its end. A value ends in outcome 1; a FeroError of a code SHAPES 11.7 names but
-// `threw` or `unknown`, or a value the codec cannot encode, in outcome 2 with no change, its
-// writes waiting in an entry before it; any other throw, an `unknown` let through among them
-// (V5-55), in outcome 2, `threw`, with the writes waiting, which stay (`methods.10`). A FeroError
+// `threw` or `unknown`, in outcome 2 with no change, its writes waiting in an entry before it; any
+// other throw, an `unknown` let through among them (V5-55), and a value the codec cannot encode, in
+// outcome 2, `threw`, with the writes waiting, which stay (`methods.10`). A FeroError
 // let through ends with the reason it carries, when it carries one, so a nested call's `threw`
 // keeps its callee's reason one level up; else with its message. Each write's handle ends at its
 // kind 9 item. What the run makes after an await that left the step, a write or its end, pokes
@@ -37,7 +37,7 @@ import { runSetFn, setFnAtIssue } from '../../client/src/setfn.ts'
 import { type Printer } from '../../client/src/fault.ts'
 import { type Stop, type Stopper, stopper } from '../../client/src/world.ts'
 import { rule } from '../../client/src/rule.ts'
-import { DONE, THREW, UNENCODABLE, UNKNOWN, codeNumber } from '../../client/src/codec/code.ts'
+import { DONE, THREW, UNKNOWN, codeNumber } from '../../client/src/codec/code.ts'
 import { FeroError, fromWire, refused } from '../../client/src/error.ts'
 import { type Ack, Handle, ended } from '../../client/src/handle.ts'
 import { type Unread, wordOf } from '../../client/src/unread.ts'
@@ -516,7 +516,8 @@ export class Run {
       case 'refuse': return [...this.#wholes(), ...this.#refuse(end.code, end.reason)]
       case 'value': {
         const v = encode(end.value)
-        if (typeof v === 'string') return [...this.#wholes(), ...this.#refuse(UNENCODABLE, `the return value: ${v}`)]
+        // No form: the call ran and its writes stay, and `unencodable` says that nothing went.
+        if (typeof v === 'string') return this.#threw(`the return value: ${v}`)
         return [...this.#wholes(), this.#hand({ kind: 'ended', value: v }, this.#take())]
       }
       case 'error': {
@@ -526,12 +527,7 @@ export class Run {
         // the call ran, so it ends `threw` as any other throw (V5-55). Off, it ends `unknown`.
         const own = code > 0 && code !== THREW && rule('methods.10', () => code !== UNKNOWN, true)
         if (own) return [...this.#wholes(), ...this.#refuse(code, reasonOf(e))]
-        // Any other throw: `threw`, with the writes made before it, which stay (`methods.10`).
-        // Off, they are dropped, and their handles never end (J2).
-        const keep = rule('methods.10', () => true, false)
-        const before = keep ? this.#wholes() : []
-        const writes = this.#take()
-        return [...before, this.#hand({ kind: 'refused', code: THREW, reason: text(reasonOf(e)) }, keep ? writes : [])]
+        return this.#threw(reasonOf(e))
       }
     }
   }
@@ -548,6 +544,14 @@ export class Run {
     if (this.#waiting.length > 0) out.push(this.#hand({ kind: 'goes' }, this.#take()))
     out.push(this.#hand({ kind: 'refused', code, reason: text(reason) }, []))
     return out
+  }
+
+  /** `threw`, with the writes made before it, which stay (`methods.10`). Off, they are dropped, and their handles never end (J2). */
+  #threw(reason: string): Uint8Array[] {
+    const keep = rule('methods.10', () => true, false)
+    const before = keep ? this.#wholes() : []
+    const writes = this.#take()
+    return [...before, this.#hand({ kind: 'refused', code: THREW, reason: text(reason) }, keep ? writes : [])]
   }
 
   #take(): Made[] {

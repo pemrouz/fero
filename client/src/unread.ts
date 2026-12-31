@@ -35,6 +35,8 @@ export class Unread {
   /** The soonest of them to be said. */
   #next = Infinity
   #ended = false
+  /** Told as one comes to wait: a live client's owner holds the process for it from then on, not from its next tick. */
+  onWait: (() => void) | null = null
 
   /** `own`: fero's own files, passed over where a throw's place is named. */
   constructor(now: () => number, say: Sink, own: readonly string[] = [CLIENT_ROOT]) {
@@ -68,6 +70,7 @@ export class Unread {
     }
     this.#waiting.push(f)
     this.#next = Math.min(this.#next, f.at)
+    this.onWait?.()
   }
 
   /** How many it holds, those read since among them. */

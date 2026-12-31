@@ -553,6 +553,20 @@ test('a write refused with no one reading it is one line, and the process runs o
   }
 })
 
+test('a write refused at once by a client at rest is said too: it holds the process from its failure on, not from its next tick (error-shape.2)', { timeout: 30_000 }, async () => {
+  const port = await freePort()
+  const srv = await doneServer(port)
+  // At rest nothing holds the process but the timer: once it has run, the failure alone may.
+  const c = client(`127.0.0.1:${port}`, 'setTimeout(() => { orders.set([\'\'], 1) }, 250)\n', 10_000)
+  try {
+    const r = await c.exited
+    assert.deepEqual([r.code, /set\(\) on orders\/ failed and nothing read its answer: invalid-key/.test(r.out)], [0, true], r.out)
+  } finally {
+    c.kill()
+    srv.close()
+  }
+})
+
 /**
  * A server in a child process, at `port`, written here: it answers the client's HELLO and each
  * ask `done`, as `doneServer` does. With `killOnWrite` it ends itself with SIGKILL at the first

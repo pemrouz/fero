@@ -170,10 +170,9 @@ export const startClient = (project: string, development = false): Client => {
     if (client.over) stopClient()
     else sync()
   }
-  const untick = every(TICK_MS, () => {
-    client.tick(mono())
-    if (live !== null && live.client === client) sync()
-  })
+  const held = (): void => { if (live?.client === client) sync() }
+  client.unread.onWait = held
+  const untick = every(TICK_MS, () => { client.tick(mono()); held() })
   live = {
     client,
     stop: () => {
