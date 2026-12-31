@@ -24,15 +24,15 @@ pub const LOST_ROWS: &[(&str, Row)] = &[
 enum Loss {
     /// A hold above its own, and its own take of the table again held up.
     Beaten,
-    /// The table's folder deleted, and made anew by its own take.
+    /// The table's folder deleted, and its own take of it refused.
     Deleted,
 }
 
 /// DISK 2.6: a leader reads entries back from its log for a server that is
 /// far behind. The table is lost after it asked and before the reader came
-/// to the ask: the answer has nothing in it while the table is lost, and
-/// the table taken again after its folder was deleted holds no such entry.
-/// The copy that asked is gone either way, so the server runs on.
+/// to the ask: the answer has nothing in it while the table is lost, or
+/// broken once its folder was deleted. The copy that asked is gone either
+/// way, so the server runs on.
 fn a_read_back_asked_before_a_loss_stops_no_server() -> Result<(), String> {
     for loss in [Loss::Beaten, Loss::Deleted] {
         read_back_across(loss).map_err(|e| format!("{loss:?}: {e}"))?;
@@ -118,7 +118,7 @@ fn read_back_across(loss: Loss) -> Result<(), String> {
             again.iter().zip(&came).for_each(|(p, came)| came.set(came.get() || p.try_arrived()));
             came.iter().all(Cell::get)
         }
-        Loss::Deleted => [TABLE, OTHER].iter().all(|t| top(r, t, 1) == Some(1)),
+        Loss::Deleted => [TABLE, OTHER].iter().all(|t| all[0].s.why(t).is_some_and(|w| w.starts_with("broken"))),
     };
     check!(turn(&all, 5_000, || !leads(&all[0].s)), "server 0 leads on with its table lost");
     check!(turn(&all, 5_000, anew), "server 0 never takes both tables again");

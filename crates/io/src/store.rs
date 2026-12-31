@@ -504,7 +504,12 @@ impl Store {
                 if !holds.first().map_or(Ok(false), |h| h.eye.holds(&*takes.disk))? {
                     return Ok(None);
                 }
-                (CREATE, self.create(&a.name, a.id)?)
+                let id = self.create(&a.name, a.id)?;
+                // Before the answer opens a copy under the id.
+                if !takes.note_copy(&a.name, holds, id)? {
+                    return Ok(None);
+                }
+                (CREATE, id)
             }
             (KEEP, _) => {
                 if !takes.mark(&a.name, holds, Mark::Kept(a.id))? {

@@ -55,6 +55,11 @@ pub const TAKE_ROWS: &[(&str, Row)] = &[
     ),
     ("a_take_puts_nothing_in_a_folder_made_again_at_its_path", a_take_puts_nothing_in_a_folder_made_again_at_its_path),
     ("a_take_whose_folder_goes_begins_again", a_take_whose_folder_goes_begins_again),
+    (
+        "a_table_whose_folder_was_deleted_is_refused_and_none_made",
+        a_table_whose_folder_was_deleted_is_refused_and_none_made,
+    ),
+    ("a_kept_table_whose_folder_goes_is_never_begun_anew", a_kept_table_whose_folder_goes_is_never_begun_anew),
     ("a_start_outlives_a_power_cut_after_the_take", a_start_outlives_a_power_cut_after_the_take),
     (
         "a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table",
@@ -441,6 +446,90 @@ fn a_take_whose_folder_goes_begins_again() -> Result<(), String> {
         if calls.load(Ordering::Acquire) <= at {
             check!(at > 40, "a take and a mark made {at} calls");
             break;
+        }
+    }
+    Ok(())
+}
+
+/// The table let go with its id kept, as a stopped server leaves it.
+fn kept_table(r: &Path) -> Result<(), String> {
+    let a = takes(r, 0xa, Arc::new(RealDisk));
+    let mut ta = take(&a)?;
+    check!(a.mark(TABLE, &mut ta.holds, Table::Kept(ID)).unwrap_or(false), "the id is not kept");
+    let_go(&a, &ta, 0)
+}
+
+/// Every name in the table's folder and its groups'.
+fn tree(r: &Path) -> Vec<String> {
+    let own: Vec<String> = RealDisk.list(&r.join("data").join(TABLE)).unwrap_or_default();
+    own.into_iter().chain((0..2).flat_map(|g| names(r, g))).collect()
+}
+
+/// DISK 2.3, "A deleted folder": a root that held a copy of a table takes
+/// it no more once its folder was deleted, or lacks a group's folder, its
+/// holds or its `start`s: the table is broken, in words that say what to
+/// do, and nothing is made there. Another table is taken, and so is this
+/// one under a `data/` made anew.
+fn a_table_whose_folder_was_deleted_is_refused_and_none_made() -> Result<(), String> {
+    for gone in ["", "1", "0/hold-1", "1/start-1-000000000000000a"] {
+        let root = Scratch::new();
+        let r = root.path();
+        kept_table(r)?;
+        let path = r.join("data").join(TABLE).join(gone);
+        if path.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) }.map_err(|e| e.to_string())?;
+        let (b, before) = (takes(r, 0xb, Arc::new(RealDisk)), tree(r));
+        let why = match take(&b) {
+            Ok(t) => return Err(format!("{gone:?} deleted: the table is held at {:?}", numbers(&t))),
+            Err(why) => why,
+        };
+        for word in ["journal-unreadable", "data/orders was deleted", "put the folder back", "delete its data/"] {
+            check!(why.contains(word), "{gone:?} deleted: the refusal does not say {word:?}: {why}");
+        }
+        check!(tree(r) == before, "{gone:?} deleted: the refused take left {:?}", tree(r));
+        b.take("people", &|| Some(1), &|_| {}).map_err(|e| format!("another table: {e}"))?;
+        fs::remove_dir_all(r.join("data")).map_err(|e| e.to_string())?;
+        let t = take(&takes(r, 0xc, Arc::new(RealDisk)))?;
+        check!(numbers(&t) == [1, 1], "a data/ made anew: held at {:?}", numbers(&t));
+    }
+    Ok(())
+}
+
+/// The same, the folder or every file in it deleted at each disk call of a
+/// take in turn, as an `rm -rf` under way meets it: the take is refused, or
+/// holds the table with its id. It never holds one begun anew.
+fn a_kept_table_whose_folder_goes_is_never_begun_anew() -> Result<(), String> {
+    for whole in [true, false] {
+        for at in 0.. {
+            let root = Scratch::new();
+            let r = root.path().to_path_buf();
+            kept_table(&r)?;
+            segment(&r, 0xb, 1, &[]);
+            let calls = Arc::new(AtomicUsize::new(0));
+            let (n, own) = (Arc::clone(&calls), r.join("data").join(TABLE));
+            let hook = move |_: Op, _: &Path| -> io::Result<()> {
+                if n.fetch_add(1, Ordering::AcqRel) != at {
+                    return Ok(());
+                }
+                if whole {
+                    return fs::remove_dir_all(&own);
+                }
+                for g in 0..2 {
+                    for file in fs::read_dir(own.join(g.to_string()))? {
+                        fs::remove_file(file?.path())?;
+                    }
+                }
+                Ok(())
+            };
+            match take(&takes(&r, 0xb, Arc::new(Hooked { hook, free: None }))) {
+                Ok(t) => {
+                    let ids: Vec<Table> = t.holds.iter().map(|h| h.start.table).collect();
+                    check!(ids == [Table::Kept(ID); 2], "call {at}, whole {whole}: held anew: {ids:?}");
+                }
+                Err(e) => check!(e.contains("was deleted: put the folder back"), "call {at}, whole {whole}: {e}"),
+            }
+            if calls.load(Ordering::Acquire) <= at {
+                break;
+            }
         }
     }
     Ok(())

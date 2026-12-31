@@ -30,6 +30,10 @@
 //! of the newest `start` again; if the take still holds and the `start`
 //! still names it, the table is broken.
 //!
+//! A table this root holds a copy of is named in `data/#held/` too, and a
+//! take that finds it there and its folder not whole refuses it: a copy
+//! begun anew would be a voter that forgot (`disk-incarnation.2`).
+//!
 //! A file system that does not tell two names apart gives two tables one
 //! folder (2.1): a take of a folder this start holds for another table, or
 //! whose `start` names another table, is refused `config`, naming both.
@@ -52,7 +56,7 @@ use crate::journal::Offsets;
 use crate::lease::{judge_start, live_now, Dials, Error, Holder, Judged, Me};
 use crate::look::Eye;
 use crate::read::{head_of, read_segment, Found, Head, Read, Refusal};
-use crate::root::{folder_name, make_dir, make_file, own, word_name, word_of, DATA, LOG};
+use crate::root::{folder_name, make_dir, make_file, own, word_name, word_of, DATA, HELD, LOG};
 use crate::Refused;
 
 /// A hold line's head (DISK 3).
@@ -351,19 +355,69 @@ impl Takes {
         Ok(self.hold(table, 0, made, waiting)? && self.hold(table, 1, made, waiting)?)
     }
 
+    /// The file that says this root holds a copy of `table` (DISK 2.9).
+    fn note(&self, table: &str) -> PathBuf {
+        self.root.join(DATA).join(HELD).join(folder_name(table))
+    }
+
+    /// Notes for good that this root holds a copy of `table`, whose id is
+    /// `id`: called before any copy of it opens here under that id (DISK
+    /// 2.9). The first note stands.
+    ///
+    /// # Errors
+    /// The disk's error.
+    fn remember(&self, table: &str, id: [u8; 16]) -> io::Result<()> {
+        if self.noted(table)? {
+            return Ok(());
+        }
+        let (d, data) = (&*self.disk, self.root.join(DATA));
+        let held = data.join(HELD);
+        make_dir(d, &held)?;
+        make_file(d, &self.note(table), self.word, &id, false)?;
+        d.sync_dir(&held)?;
+        d.sync_dir(&data)
+    }
+
+    /// Whether this root notes `table`; then a group's folder with no hold
+    /// or no `start` was deleted, in part or whole. Off, no note is read.
+    fn noted(&self, table: &str) -> io::Result<bool> {
+        let note = found(self.disk.file_id_of(&self.note(table)))?;
+        Ok(rule!("disk-incarnation.2/note", note.is_some(), off = false))
+    }
+
+    /// The refusal of a table whose folder was deleted (DISK 2.3).
+    fn deleted(&self, table: &str) -> Error {
+        Refused::journal_unreadable(format!(
+            "this server held a copy of {table}, and its folder {} was deleted: put the folder back and start the \
+             server again, or, to have this server take a new copy, stop it and delete its data/",
+            self.table(table).display()
+        ))
+        .into()
+    }
+
     /// Makes `table`'s folder and its groups' where they are not there, and
     /// flushes each into its parent, one found there too: a taker killed
     /// before its flush leaves a name the power may still take. Nothing for
-    /// a table with a `start` in each group, which is written after this.
-    /// False when a folder went under it.
-    fn make(&self, table: &str) -> io::Result<bool> {
+    /// a table with a hold and a `start` in each group, which are written
+    /// after this. False when a folder went under it.
+    ///
+    /// # Errors
+    /// The refusal of a table noted here whose folder is not whole; the
+    /// disk's error.
+    fn make(&self, table: &str) -> Result<bool, Error> {
         let (d, data, own) = (&*self.disk, self.root.join(DATA), self.table(table));
-        let mut flushed = true;
+        // Before the lists: another server may found the table meanwhile.
+        let noted = self.noted(table)?;
+        let mut whole = true;
         for g in 0..2 {
-            flushed &= found(d.list(&self.folder(table, g)))?.is_some_and(|names| !starts(&names).is_empty());
+            let names = found(d.list(&self.folder(table, g)))?.unwrap_or_default();
+            whole &= !starts(&names).is_empty() && !holds(&names).is_empty();
         }
-        if flushed {
+        if whole {
             return Ok(true);
+        }
+        if noted {
+            return Err(self.deleted(table));
         }
         make_dir(d, &data)?;
         let under = || {
@@ -499,6 +553,10 @@ impl Takes {
         let mut reads = Reads::default();
         for (g, (folder, top)) in (0u16..).zip(groups) {
             let s = self.newest(table, folder, *top)?;
+            // Deleted since this take's makes, as by an `rm -rf` under way.
+            if s.is_none() && self.noted(table)? {
+                return Err(self.deleted(table).into());
+            }
             if g == 0 {
                 id = s.as_ref().and_then(|s| id_of(s.table));
             }
@@ -563,6 +621,12 @@ impl Takes {
             r0.iter().for_each(|r| offsets.see(r));
             if offsets.home(c) == kernel::found::Held::First {
                 mark = Table::Kept(c);
+            }
+        }
+        // Where an older fero left none, or this take is the first to keep it.
+        if let Table::Kept(id) = mark {
+            if found(self.remember(table, id))?.is_none() {
+                return Ok(None);
             }
         }
         let mut starts = Vec::new();
@@ -719,27 +783,47 @@ impl Takes {
         })
     }
 
+    /// Notes that this root holds a copy of `table`, whose id is `id` (DISK
+    /// 2.9); false as [`Takes::mark`].
+    ///
+    /// # Errors
+    /// As [`Takes::mark`].
+    pub fn note_copy(&self, table: &str, holds: &[Hold], id: [u8; 16]) -> io::Result<bool> {
+        self.unless_lost(holds, self.remember(table, id))
+    }
+
+    /// `done`, or false when it failed and a look finds the table lost, as
+    /// one whose folder was deleted: that failure is the table's alone.
+    fn unless_lost(&self, holds: &[Hold], done: io::Result<()>) -> io::Result<bool> {
+        match done {
+            Err(e) if self.looks(holds.iter().map(|h| &h.eye))? => Err(e),
+            done => Ok(done.is_ok()),
+        }
+    }
+
     /// Writes the table's id `t` into each group's `start` (DISK 2.9), in
-    /// the folder its hold stands in; false when that failed and a look
-    /// finds the table lost, as one whose folder was deleted.
+    /// the folder its hold stands in, a kept one noted first; false when
+    /// that failed and a look finds the table lost.
     ///
     /// # Errors
     /// The disk's error, on a table still held.
     pub fn mark(&self, table: &str, holds: &mut [Hold], t: Table) -> io::Result<bool> {
-        for (g, h) in (0u16..).zip(holds.iter_mut()) {
-            h.start.table = t;
-            let put = self.disk.open_read(&self.folder(table, g)).and_then(|open| {
-                let own = self.disk.file_id_of(&at(&open).join(format!("hold-{}", h.n)))?;
-                if own != h.eye.id {
+        let mut write = || {
+            if let Table::Kept(id) = t {
+                self.remember(table, id)?;
+            }
+            for (g, h) in (0u16..).zip(holds.iter_mut()) {
+                h.start.table = t;
+                let open = self.disk.open_read(&self.folder(table, g))?;
+                if self.disk.file_id_of(&at(&open).join(format!("hold-{}", h.n)))? != h.eye.id {
                     return Err(io::ErrorKind::NotFound.into());
                 }
-                self.put(&at(&open), &h.start)
-            });
-            if let Err(e) = put {
-                return if self.looks(holds.iter().map(|h| &h.eye))? { Err(e) } else { Ok(false) };
+                self.put(&at(&open), &h.start)?;
             }
-        }
-        Ok(true)
+            Ok(())
+        };
+        let done = write();
+        self.unless_lost(holds, done)
     }
 
     /// Lets `h` go: `let-go <ns> upto=<chain>` after its line, flushed

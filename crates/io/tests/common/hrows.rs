@@ -769,9 +769,11 @@ fn rm_rf(tables_first: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// DISK 2.6: one table's folder deleted. The log keeps its name, so only
-/// that table is lost: the server does not stop, and the other table
-/// answers on.
+/// DISK 2.3 and 2.6: one table's folder deleted. The log keeps its name, so
+/// only that table is lost: the server does not stop, and the other table
+/// answers on. The lost one is refused when it asks again, broken, with
+/// nothing made at its path, by this start and by the next; the folder put
+/// back, the start after answers with every write answered before.
 fn one_table_s_folder_deleted_loses_that_table_alone() -> Result<(), String> {
     let root = Scratch::new();
     let r = root.path();
@@ -781,16 +783,33 @@ fn one_table_s_folder_deleted_loses_that_table_alone() -> Result<(), String> {
     check!(turn(&[&a], 10_000, || a.s.is_open(no) && a.s.is_open(ns)), "the server never holds both tables");
     hold_word(r, TABLE, 0, 1)?;
     hold_word(r, OTHER, 0, 1)?;
-    let ws = Writer::new(&a.host, OTHER, 0x51, 0);
-    check!(turn(&[&a], 10_000, || ws.count() >= 5), "stock answers {} of 5 writes", ws.count());
-    rm_all(&r.join("data").join(TABLE)).map_err(|e| format!("orders' folder: {e}"))?;
+    let (ws, wo) = (Writer::new(&a.host, OTHER, 0x51, 0), Writer::new(&a.host, TABLE, FIRST, 0));
+    let both = || ws.count() >= 5 && wo.count() >= 5;
+    check!(turn(&[&a], 10_000, both), "{} and {} of 5 writes answered", ws.count(), wo.count());
+    let first = wo.end();
+    let (folder, aside) = (r.join("data").join(TABLE), r.join("aside"));
+    fs::rename(&folder, &aside).map_err(|e| format!("orders' folder: {e}"))?;
     let lo = Writer::new(&a.host, TABLE, 0x52, 0);
     let before = ws.count();
     let on = turn(&[&a], 3_000, || ws.count() >= before + 10);
     let _ = (lo.end(), ws.end());
     check!(a.stopped().is_empty(), "the server stopped whole for one table's folder: {:?}", a.stopped());
     check!(on, "stock stopped answering when orders' folder went");
-    Ok(())
+    check!(turn(&[&a], 5_000, || a.s.why(TABLE).is_some()), "the table is not said to be broken");
+    broken(&a, "journal-unreadable")?;
+    check!(a.stop(), "the server's stop is not clean");
+    let b = start(r, &FaultDisk::new(who(42), &world), 42)?;
+    let nb = open(&b.s, TABLE);
+    check!(!turn(&[&b], 1_000, || b.s.is_open(nb)), "the next start opens a table whose folder was deleted");
+    broken(&b, "journal-unreadable")?;
+    check!(!folder.exists(), "a refused take made the folder again");
+    check!(b.stop(), "the next start's stop is not clean");
+    fs::rename(&aside, &folder).map_err(|e| format!("orders' folder put back: {e}"))?;
+    let c = start(r, &FaultDisk::new(who(43), &world), 43)?;
+    let nc = open(&c.s, TABLE);
+    check!(turn(&[&c], 10_000, || c.holds(nc)), "the folder put back, the table is not held: {:?}", c.stopped());
+    check!(c.stop(), "the last start's stop is not clean");
+    kept(r, TABLE, &[(FIRST, first)])
 }
 
 /// DISK 2.5 (`look.py`): A holds at 1 with an answer waiting on a held

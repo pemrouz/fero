@@ -63,6 +63,16 @@ fn a_take_whose_folder_goes_begins_again() {
 }
 
 #[test]
+fn a_table_whose_folder_was_deleted_is_refused_and_none_made() {
+    row("a_table_whose_folder_was_deleted_is_refused_and_none_made");
+}
+
+#[test]
+fn a_kept_table_whose_folder_goes_is_never_begun_anew() {
+    row("a_kept_table_whose_folder_goes_is_never_begun_anew");
+}
+
+#[test]
 fn a_start_outlives_a_power_cut_after_the_take() {
     row("a_start_outlives_a_power_cut_after_the_take");
 }

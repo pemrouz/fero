@@ -54,6 +54,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("journal.4", "unnamed_folder_ends_at_the_next_folder"),
     ("journal.4", "a_hung_start_s_late_segment_is_passed_over"),
     ("disk-incarnation.2", "two_starts_at_once_agree_on_the_root_s_id"),
+    ("disk-incarnation.2/note", "a_table_whose_folder_was_deleted_is_refused_and_none_made"),
     ("journal.5", "torn_end_is_cut"),
     ("journal.5", "a_torn_prefix_is_cut"),
     ("journal.6", "short_write_is_written_again"),
