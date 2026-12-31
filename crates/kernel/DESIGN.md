@@ -225,7 +225,7 @@ Past step 5 only writes go on. Step 6 reads the ask's form and the row's shape, 
 | what the judge leaves out for anything but a name of its path | left out |
 | on a resource that keeps no rows, anything but a whole-row set with no guard, op, ttl or tie (A resource that keeps no rows, below) | `no-rows` (`stream-rows.1`) |
 | `__proto__` at any step of the path | `bad-key` (`shape-rule.2`) |
-| a ttl on a field write, on an op on a field, or on a merge | `field-ttl` (`field-records.2`) |
+| a ttl on a field write, on an op on a field, or on a merge or a push | `field-ttl` (`field-records.2`) |
 | a ttl before the term's first seal | `retry` |
 | the path names one of the other eleven names of `Object.prototype` | left out |
 | more than an empty batch could hold | `too-large` |
@@ -242,7 +242,7 @@ Then:
 
 A left-out ask must change nothing, not even the mark. That is why the first row of step 6 comes before `bad-key`: a resend refused `bad-key` is logged.
 
-**Left out** means the internal code 255 (`LEFT_OUT`): refused at once after step 4, no record. Node sends it as `bad-shape` on a session's first send, and else sends no answer (V5-61). It covers an insert or a change with `at`; a count that does not match the writes given; a mark flag (bit 6) that does not match the stream's bit 63, or a mark in a batch; an op whose operand or bound is not a number; a touch with a ttl of 0; a merge on a field, with no key, or inside a batch; a room write whose value is not an object; a write that would nest past 60; and the eleven names.
+**Left out** means the internal code 255 (`LEFT_OUT`): refused at once after step 4, no record. Node sends it as `bad-shape` on a session's first send, and else sends no answer (V5-61). It covers an insert or a change with `at`; a count that does not match the writes given; a mark flag (bit 6) that does not match the stream's bit 63, or a mark in a batch; an op whose operand or bound is not a number, or a `now`'s not a whole one from 0 to 2^53 - 1, its sum past it too; a push of no array or of none; a touch with a ttl of 0; a merge on a field, or with no key; a room write whose value is not an object; a write that would nest past 60; and the eleven names.
 
 #### Shape rules
 
@@ -324,7 +324,11 @@ An ask of two writes or more is judged as one, all or none (`writer-judging.6`; 
 
 Both are expanded by the judge into records it makes itself, judged as a batch's items on the same undo, so they land in one entry or not at all. The answer is the last record's version, with no value (SURFACE 5.9).
 
-**A merge** (`field-records.1`): on an object, one field set a key of the operand, in its order; on a row not there, the operand as the whole row; on any other value, `conflict`. Its guard is judged once, on the row. The row is read once: at one step on an object no shape rule can refuse, so the sets read nothing. It is reckoned a record a key. Not built yet: a merge inside a batch (SURFACE 7.2 item 17).
+**A merge** (`field-records.1`): on an object, one field set a key of the operand, in its order; on a row not there, the operand as the whole row; on any other value, `conflict`. Its guard is judged once, on the row. The row is read once: at one step on an object no shape rule can refuse, so the sets read nothing. It is reckoned a record a key.
+
+**A push** (SURFACE 5.6 pick 15) goes the same way (`Group::expand`): on an array, one field set an item, at the index past the last; on what is missing, its operand whole; on any other value, `conflict`. Its answer is the new length.
+
+**In a batch or a step** either gives its records to the batch around it and starts none of its own, so the put back is that one's, and only its last record is an entry of the batch's list (`Taken::part`).
 
 **A room write** (`room-write.1`, `.2`): a set of each row given, in the order given, then a remove of each row the room holds at the log end that was not given. A given row that is `undefined` refuses it all `unencodable`. The held rows are found by a walk of every row of the group (SURFACE 7.2 item 18). The removes are reckoned as they are made. If the batch fills, all is put back: `room-too-large` if an empty batch could not hold it, else it waits for the seal. One that makes no record logs one outcome record, and answers with that record's own version.
 
@@ -440,7 +444,7 @@ A drop is 2.7's.
 
 Two cuts that read the name only when the ask's own stream has a live run were built, counted and taken out. The first cost a plain write more with link-time optimisation. The second saved 158 to 284 instructions an ask at 1 to 64 running calls and cost 226 more at 256; 5.6's rule cannot keep it, since PK1's frame runs no call. Whether to take it is 7.3 item 17.
 
-This section is held by `tests/judge.rs`, `calls.rs`, `step.rs`, `step_end.rs`, `steps_alone.rs`, `run_stream.rs`, `lapse.rs`, `values.rs`, `batches.rs`, `expand.rs`, `ttl.rs` and `cap.rs`, by Node's door row in `tests/node.rs`, and against the plain model by the runs of `crates/sim/src/beside.rs`. `mix.rs` and `mix_calls.rs` hold it to a plain model of their own, `tests/mixes/`.
+This section is held by `tests/judge.rs`, `calls.rs`, `step.rs`, `step_end.rs`, `steps_alone.rs`, `run_stream.rs`, `lapse.rs`, `values.rs`, `batches.rs`, `expand.rs`, `now_push.rs`, `ttl.rs` and `cap.rs`, by Node's door row in `tests/node.rs`, and against the plain model by the runs of `crates/sim/src/beside.rs`. `mix.rs` and `mix_calls.rs` hold it to a plain model of their own, `tests/mixes/`.
 
 ### 2.6 The tail
 
@@ -850,7 +854,6 @@ What this page designs is built, but for:
 
 - the cuts owed for PK1, PK2, PK3 and PK6, due by the first release (V5-63; 7.2);
 - the warming of the apply from bytes, and rules that give room back (7.2);
-- a merge inside a batch (SURFACE 7.2 item 17);
 - the read of system records in a group's log, which comes with healing (7.2; HEAL 6);
 - the drop of a window that grows past a set size, `row-store.8` (HEAL 2.16);
 - the counting allocator, if the owner allows it (7.3 item 12).

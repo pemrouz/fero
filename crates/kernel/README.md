@@ -105,7 +105,7 @@ An id that is switched off must turn a named row red. The switch is one for the 
 | `door.rs` | effects cleared first, a new group's views, a group's slots |
 | `store.rs`, `index.rs` | places, long rows and the key index, beside plain models |
 | `judge.rs` | the order of checks, repeats, refusals, the log-end read, a deriver's marks |
-| `values.rs`, `batches.rs`, `expand.rs` | field guards, `equals` and ops; all or none; merges and room writes |
+| `values.rs`, `batches.rs`, `expand.rs`, `now_push.rs` | field guards, `equals` and ops; all or none; merges and room writes; `now` and `push` |
 | `ttl.rs`, `lapse.rs`, `cap.rs` | rows with an end; lapsed sessions; the seal at 1 MiB |
 | `calls.rs`, `step.rs`, `step_end.rs`, `steps_alone.rs`, `run_stream.rs` | a call's take; a step's questions, its end, and 1,000 seeds of steps against their model; `retry` behind a live call |
 | `tail.rs`, `apply.rs`, `runs.rs` | the seal, the commit and the apply from tail rows; the apply from bytes; a merge folded in one pass |

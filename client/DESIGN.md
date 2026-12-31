@@ -143,7 +143,7 @@ A write is checked in full before it takes a number (`write-surface.3`). One tha
 
 **Bounds** (`write-surface.4`), both `too-large`:
 
-- One write's records stay under the kernel's batch cut of 1 MiB, reckoned as the kernel reckons it: the change's bytes, `RECORD_MOST` 52, `OP_MORE` 8 for an op, `TTL_MORE` 19 for a ttl or a touch, `TIE_MORE` 1 for a tie. A batch sums its items. A merge counts, a key, `RECORD_MOST`, the row key's bytes and `FIELD_MORE` 2.
+- One write's records stay under the kernel's batch cut of 1 MiB, reckoned as the kernel reckons it: the change's bytes, `RECORD_MOST` 52, `OP_MORE` 8 for an op, `TTL_MORE` 19 for a ttl or a touch, `TIE_MORE` 1 for a tie. A batch sums its items. A merge counts, a key, `RECORD_MOST`, the row key's and the path's bytes and `KEY_MORE` 1; a push, an item, the same with `INDEX_MOST` 10.
 - One ask stays under the frame cap of 4 MiB.
 
 A row's own bound of 64 MiB is not checked here: the client does not see the row. The kernel answers `too-large` to an op or a plain field write that would pass it ([SURFACE.md](../spec/SURFACE.md) 5.16 pick 5).
@@ -524,7 +524,7 @@ An option or a form that is not built is refused at issue by name, never dropped
 | Code | For |
 |---|---|
 | `config` | an open's keys but `hosts`, `rendezvous`, `server: false`, `linger`, `connect` and `hold` |
-| `bad-arg` | an `if` that is not one of 2.23's; a write's `while`, `once`; a `timeout` that is no Duration from 1 ms to 24 h, and one in a handler; `lease` on a touch; a call's `once`; `received`, `replicated`; `op.push`, `op.now`, `op.max` or `op.min` of text; a merge in a batch; a ttl on `set(fn)`; a `from` that is not a running deriver's; any other argument of `connect` (`connect.6`) |
+| `bad-arg` | an `if` that is not one of 2.23's; a write's `while`, `once`; a `timeout` that is no Duration from 1 ms to 24 h, and one in a handler; `lease` on a touch; a call's `once`; `received`, `replicated`; `op.max` or `op.min` of text; `op.push` of no item; `op.now` of no Duration; a ttl on `set(fn)`; a `from` that is not a running deriver's; any other argument of `connect` (`connect.6`) |
 | `field-ttl` | a ttl or a `while` on a field; a ttl on a merge |
 | `bad-path` | a second loop over a link, or a loop over a link made with a callback; a write on the root; a call of the root lens itself; a key of one step where rows have two |
 | `no-such-method` | with no trip: `past`, `scan`; `batch` on a lens (the hint names `f.batch`); on the root lens where every row is held, a server's handler's, an operator of plain data (`filter`, `map`, `group`, `sum` and the rest) |
@@ -565,7 +565,7 @@ A deriver ([its page](../server/derive/DESIGN.md)) uses three things that no app
 
 It reads the row on a row's lens (`judged-writes.1`) and the field on a field's (`field-guards.1`); `version` and `expired` always read the row, and `lock` reads no row. An `equals` value is encoded once with the write, and one with no form is `unencodable`. A guard that fails is `conflict`, with the row's version as `current`. A lock's `name` is a string and its `token` one version's text, as `version`'s (`bad-position` else); a write under it is refused `fenced` below the fence, with the fence as `current`, which is no position of the write's slot (`positions.2`), since a token is another row's version. A lock's bytes count in a record's bound. Any other key, or two, or another lock form, is `bad-arg`.
 
-**An op** stands for a value that the leader works out at the log's end: `op.incr(n, { min, max })`, `op.max(x)`, `op.min(x)`, numbers only. It is a frozen value that never throws; it is checked where it is issued, and only as a set's whole value (inside a value it is `bad-arg`). The result comes back as `ack.value`. A repeat's answer has none, since the server keeps no result (SURFACE 7.3 item 12).
+**An op** stands for a value that the leader works out at the log's end: `op.incr(n, { min, max })`, `op.max(x)`, `op.min(x)`, numbers only; `op.now(plus)`, the leader's time and maybe a Duration more; `op.push(...items)`, items put at an array's end, whose result is the new length. It is a frozen value that never throws; it is checked where it is issued, and only as a set's whole value (inside a value it is `bad-arg`). The result comes back as `ack.value`. A repeat's answer has none, since the server keeps no result (SURFACE 7.3 item 12).
 
 ### 2.25 `f.batch`
 
@@ -581,7 +581,7 @@ It reads the row on a row's lens (`judged-writes.1`) and the field on a field's 
 
 The rules on the bytes and the kernel's expansion are [SURFACE](../spec/SURFACE.md) 5.6 to 5.9's.
 
-**A merge**, `op.merge(fields)`, sets the named fields of a row and leaves the rest: a row's lens only, one field at least, no key empty or inherited (`invalid-key`). It is judged as one, and its `Ack` has no `value`.
+**A merge**, `op.merge(fields)`, sets the named fields of a row and leaves the rest: a row's lens only, one field at least, no key empty or inherited (`invalid-key`). It is judged as one, and its `Ack` has no `value`. A merge and a push are taken as a batch's items too, and neither takes a `ttl` (`field-ttl`) or a `while`: they write fields.
 
 **A room write** replaces or empties a room, the rows under one first step of a two-step key: `room.set(rows)` and `room.remove()`, one ask and one `Ack` with the key `[room]`. It takes no `if`, `ttl`, `while` or `from`. Past one frame it is `room-too-large`. Every other write on a whole room is `bad-path`, and its hint names these two (`write-surface.5`). Only tests reach it: no user resource has two-step keys yet.
 

@@ -96,14 +96,13 @@ Slice 4 makes no need of the hosted stage harder:
 
 ### 2.1 The judge in full
 
-**Built, in part.** The kernel judges every built-in check in Rust, at the log end, with no JavaScript; crates/kernel/DESIGN.md 2.5 has the order and the tables. The checks on a value: a row's `absent` and `present` (5.5); a field's, ops, and the size of what the leader made (5.6); a batch as one entry or none (5.8); merges and room writes (5.9); `equals` (5.11, bar V5-70); `ttl`, `touch` and expiry (5.13); locks and fences (5.16); rows tied to a session (5.17); streams (5.18). Three picks hold for all of them:
+**Built, in part.** The kernel judges every built-in check in Rust, at the log end, with no JavaScript; crates/kernel/DESIGN.md 2.5 has the order and the tables. The checks on a value: a row's `absent` and `present` (5.5); a field's, a missing parent, ops, and the size of what the leader made (5.6); a batch as one entry or none (5.8); merges and room writes (5.9); `equals` (5.11, bar V5-70); `ttl`, `touch` and expiry (5.13); locks and fences (5.16); rows tied to a session (5.17); streams (5.18). Three picks hold for all of them:
 - *One read of the log end, by a walk* (pick 1). The judge takes the applied row and folds on it the records judged since. The other way, a pending value kept for each row, was timed and is slower. It stays behind the kernel's cargo feature `overlay`, in no build that ships, until the laptop has read both (5.6).
 - *A record holds the result, never the op* (pick 3). So a follower and a client apply plain values, and the two applies stay one law (`fold-all.1`).
 - *An expiry is a record* (pick 4). So every copy removes the row at one place in the log, and no copy reads a clock.
 
 **Not built yet:**
-- **`op.now`, `op.push`**, and a merge as a batch's item: 5.6 picks 14 to 16, being built.
-- **Smaller gaps** of ops (5.6), of rooms (7.2 items 18 and 19) and of `ttl` and `touch` (5.13).
+- **Smaller gaps** of ops (5.6: `max` and `min` on texts), of rooms (7.2 items 18 and 19) and of `ttl` and `touch` (5.13).
 
 ### 2.2 App rules and the hold
 
@@ -143,7 +142,7 @@ The fold version is to be `data`'s build digest (`fold-version.2`, `data-contrac
 **Not built yet:**
 - *`methods-only`* (`write-surface.14`, `.15`; 5.10 picks 9 and 10). A resource with methods takes no plain write, bare mark or claim from a client. The server that receives one refuses it, and names the methods (METHODS picks 14 and 19).
 - *The write option* `once` (slice 6): refused `bad-arg` where it is issued.
-- *A merge as a batch's item* (7.2 item 17) and *a resource of depth 2 for users* (7.2 item 19), without which only tests reach rooms.
+- *A resource of depth 2 for users* (7.2 item 19), without which only tests reach rooms.
 
 ### 2.7 Methods in full
 
@@ -386,7 +385,7 @@ The judge's steps and tables are in the kernel's [DESIGN](../crates/kernel/DESIG
 
 **What moves.** The simulator's runs beside the plain model draw field writes under missing parents, so with pick 13 their lines move once. Written before the run: every seed stays green, each run's count of answers gains `absent-path` where the plain model gives it, and no line of a configuration that draws no field write moves. *Read after:* every seed green, each kind of run answering `absent-path` on first sends and on logged resends where the plain model does, and no kept line moved, since none counts answers by their code.
 
-**Held back, not built yet.** The numbers are the ones other places cite. Items 1 to 5 and 7 are built, or being built above: `equals` (5.11), batches (5.8) and merges (5.9), `touch` and the refusal of a field's ttl (5.13).
+**Held back, not built yet.** The numbers are the ones other places cite. Items 1 to 5 and 7 are built: `equals` (5.11), batches (5.8) and merges (5.9), `touch` and the refusal of a field's ttl (5.13), and picks 13 to 16.
 
 - **6. `op.max` and `op.min` on texts**, which API.md takes. Left out by the judge, `bad-arg` where it is issued. Two things to settle: the result may be the row's own text, which the ask's bytes do not bound, so a record of it is reckoned only after the read, as `touch`'s is (5.13 pick 7); and the answer's result has room for 9 bytes (pick 8), so a text's would go in the buffer that holds the batches' answer lists (5.8 pick 2).
 - **8. The world's `judge` configuration** (5.1). No world draws an op or a field's guard yet; the tests below are what holds them.
@@ -396,10 +395,10 @@ The judge's steps and tables are in the kernel's [DESIGN](../crates/kernel/DESIG
 - **The overlay** is the other way: each write the judge takes is entered at once in its row's pending value (`Group::enter_at_judging`, the feature `overlay`, in no build that ships). It is taken only if its op reads below the walk's on every frame the walk missed and not above the walk's highest run on any other, and its plain write not above the walk's highest on any frame.
 - *Where it stands.* On the cloud box the walk holds rule (b) and misses rule (a) on H at 8 and at 64 asks a step (521 to 645 ns an ask, provisional). The overlay read slower on every frame, so the walk stays. Both are read again on the laptop at the slice's end (A17), which decides. If rule (a) misses there, cut the op's own work first: it costs more than the walk, and an op on a row read in place still adds 70 to 80 ns.
 
-**The tests.** V1 to V11 are in `crates/kernel/tests/values.rs`, V12 to V15 in `tests/parents.rs`, a step's ops in `tests/step.rs`, pick 9 in `tests/cap.rs`, W1 and W2 in `crates/wire/tests/op.rs`, W1's and W3's golden files in `crates/wire/golden/`, C1 and C2 in the client's `op.test.ts`, `guard.test.ts` and `mark.test.ts`, S1 in `server/test/run.test.ts`.
-- V1 a field's `absent` and `present` wherever its records sit; V2 the same on a row not there; V3 results, record and answer; V4 what is missing; V5 bounds; V6 what is not a number; V7 many ops on one row, each reading the one before; V8 sizes; V9 a repeat has no result; V10 what stays left out; V11 `field-guards.1`, `judged-writes.1` to `.3` and `writer-judging.8`, each switched off, turn tests red; V12 which paths are `absent-path` and what comes before it; V13 a parent read wherever its records sit, and by a batch's later item; V14 a refusal on a first send and on a resend; V15 `shape-rule.1` switched off turns V12 red.
+**The tests.** V1 to V11 are in `crates/kernel/tests/values.rs`, V12 to V15 in `tests/parents.rs`, V16 to V21 in `tests/now_push.rs`, a step's ops in `tests/step.rs`, pick 9 in `tests/cap.rs`, W1 and W2 in `crates/wire/tests/op.rs`, W1's and W3's golden files in `crates/wire/golden/`, C1 and C2 in the client's `op.test.ts`, `guard.test.ts` and `mark.test.ts`, S1 in `server/test/run.test.ts`.
+- V1 a field's `absent` and `present` wherever its records sit; V2 the same on a row not there; V3 results, record and answer; V4 what is missing; V5 bounds; V6 what is not a number; V7 many ops on one row, each reading the one before; V8 sizes; V9 a repeat has no result; V10 what stays left out; V11 `field-guards.1`, `judged-writes.1` to `.3` and `writer-judging.8`, each switched off, turn tests red; V12 which paths are `absent-path` and what comes before it; V13 a parent read wherever its records sit, and by a batch's later item; V14 a refusal on a first send and on a resend; V15 `shape-rule.1` switched off turns V12 red; V16 `now` against the writer time, before a first seal, and what is left out; V17 a push on an array, wherever its records sit; V18 on what is missing, and on anything else; V19 its row and its ask at their bounds, and a byte past; V20 a merge and a push in a batch, and a refusal that leaves nothing of it; V21 `field-records.1`, `judged-writes.2`, `writer-judging.6` and `.8`, each switched off, turn them red. `tests/mix.rs` and `tests/mix_calls.rs` draw both ops, and merges in batches, among every other write against a plain model.
 - W1 an op's bytes and each refusal; W2 the arithmetic against the machine's own doubles, bit for bit; W3 an `ANSWER` with a version and a result.
-- C1 the ops on the wire, `ack.value`, and each `bad-arg`; C2 a field's guards on the wire; S1 the same from a handler.
+- C1 the ops on the wire, `ack.value`, and each `bad-arg`; C2 `op.now` and `op.push`, and a field's guards; S1 the same from a handler.
 
 ### 5.7 Config
 
@@ -461,7 +460,7 @@ The leader turns either into plain row records, judged as a batch's items are, w
 1. **What is judged.**
    - The field sets go in the order the operand's bytes hold its keys.
    - The merge's guard is judged once, on the row, before the merge is expanded. Its field sets carry none.
-   - A merge is taken as an ask's one write, as a step's write, and as a batch's item (5.6 pick 16, being built).
+   - A merge is taken as an ask's one write, as a step's write, and as a batch's item (5.6 pick 16).
    - A merge is a row's. On a field's lens it is `bad-arg` where it is issued, and left out at the judge.
 2. **Its operand** is one plain object (its prototype `Object.prototype` or null) with a key at least, else `bad-arg`. A key that is `''` or an inherited name, such as `toString`, is `invalid-key` (`write-surface.3`), and a value that would not arrive unchanged is `unencodable`. At the judge, an operand that is not an object with a key is left out. A key `__proto__` refuses the whole merge `bad-key`, and another inherited name leaves it all out (`shape-rule.2`).
 3. **Its size**: a record's most and the change's bytes, and for each key a record's most, the row key's bytes and 2 (the path's count and its step's tag). A step's is reckoned as the judge comes to it, since its bytes say less than its records. The client reckons a merge the same way (5.12).
@@ -905,7 +904,7 @@ Each step has a short code, which comments, tests and other pages use.
 |---|---|---|---|
 | AM | the hold in the plain model the kernel runs beside (5.2) | its reading; six planted mistakes caught | |
 | AD | the raise of `data`'s schedule version (`data-contract.2`, 2.15) | the raise in both repos; `data`'s suite and pins; fero's pin moved | the owner's publish of `data` 5 |
-| A2 | a merge as a batch's item (7.2 item 17); `op.max` and `op.min` on texts, `op.push` and `op.now` (5.6); the world's `judge` configuration (5.1) | `judge` without rooms or expiry, with `log-end`; PERF-09's per-writer reading | |
+| A2 | `op.max` and `op.min` on texts (5.6); the world's `judge` configuration (5.1) | `judge` without rooms or expiry, with `log-end`; PERF-09's per-writer reading | |
 | A3 | the world drawing ttl, `touch`, ties and streams, in A2's `judge` configuration (7.2 items 14 and 38) | `judge` whole, with `ttl` and `room` | `judge` as A2 leaves it |
 | A4 | app rules and the hold (2.2) | `rules`; the hold's planted mistakes | AM; slice 2's fold version entry and watchdog wait |
 | A5 | P4's plain case against v5 747ac3b4's build (5.19's lines) | P4 by `turns.sh` | nothing |
@@ -942,7 +941,6 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 - **6. The one-box store's delete-if-equal** (2.13). Closes at A14's frame, with the store's table under the power-cut sweep.
 - **7. A replayed kernel that judges one ask without applying it** (2.14), so the debugger can say what a new write would have been answered. It is built as a test-only input under `sim`, or left to the hosted stage's forks. Closes at A15's frame.
 - **8. How a client hears `f.cluster`'s numbers** (2.8). Closes at A10's frame.
-- **17. A merge as a batch's item, being built**: 5.6 pick 16.
 - **18. A room write walks every row of its group**, as does a server's read of one partition, since no index goes from a partition to its rows. It is not timed. Closes before any bar reads a room write: an index by partition that the apply keeps, or a reading that shows the walk is cheap enough at the sizes the owner names.
 - **19. No user resource has depth 2 yet**, keys of a partition and a row. The client holds each at depth 1 (`depthOf` in `client/src/key.ts`), so an app cannot reach a room. Only the tests can, by a list of names held at depth 2. It needs slice 2's settings record (`data`'s two levels are at the pin), and no step builds it: which one does is the owner's (7.3 item 22).
 - **30. A take past 4 GiB stops the kernel thread.** While something listens, a take holds each changed row twice in one buffer with `u32` offsets, and its item's length is a `u32` too (SHAPES 10.3). So about 32 rows near 64 MiB, changed in one take, reach it. The window's saved copies have the same bound at about 64 such rows, listening or not. The thread panics, so no wrong answer goes out. Closes with `row-store.8` in slice 2 ([HEAL](HEAL.md) 2.16). A read-again item of more than 64 such rows would meet the same `u32`, and a wider item is a byte shape, the owner's.
@@ -985,7 +983,7 @@ Each is asked before the step it names, A16 if it names none. Where something is
 - **17. What a merge's answer carries** (5.8 pick 15). Built: no `value`. The other ways: the whole row after it, with a size rule of its own, or the merged keys alone.
 - **18. The hints of a batch's refusals**, on a client and in a handler (5.8). The builder wrote them.
 - **19. The hints of ops, sizes, `set(fn)`, the write queue, `ttl` and `touch`** (5.6, 5.10, 5.13), the builder's words too. They are:
-  - `op.incr`, `op.max` and `op.min` given what they do not take, and each op not built (5.6 pick 12);
+  - an op given what it does not take (5.6 picks 12, 14 and 15);
   - a bad `ttl`, a ttl on a field or on a remove, and a refused `touch` (5.13);
   - `too-large` past 1 MiB, on a write and on a batch;
   - the root's `bad-path`, which names `fero.drop`, not built yet;
