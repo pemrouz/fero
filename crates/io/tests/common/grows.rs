@@ -459,10 +459,11 @@ fn answers_to_two_threads_forwards_on_one_member_link_reach_each() -> Result<(),
     let ready = || leads(servers[0]) && heard(servers[1]) && !servers[1].stats().leads[0].load(Ordering::Acquire);
     check!(turn_all(&servers, &mut room, 20_000, ready), "server 0 leads both groups, server 1 follows");
     // Server 1 may have heard of an earlier leader alone, and answer
-    // `no-leader` until it hears from server 0: a client that sends such a
-    // write again gets one through on both groups first.
-    let mut o = load::Opts::new("shop", &hosts, "orders", 0x79);
-    (o.first, o.rows, o.spread) = (1, 64, true);
+    // `no-leader` or `moved` until it hears from server 0: a client that
+    // knows server 1 alone, and sends such a write there again, gets one
+    // through on both groups first.
+    let mut o = load::Opts::new("shop", &hosts[1..2], "orders", 0x79);
+    (o.rows, o.spread) = (64, true);
     load_while_turning(&servers, o, 64, 20_000)?;
     let mut c = Client::new(&hosts[1]);
     let mut m = Vec::new();
