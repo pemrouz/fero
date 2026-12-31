@@ -50,7 +50,7 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 | `f.cluster`, the memory guard | `cluster.1` to `.4`, `memory-guard.1` to `.7` | the client and the server's TypeScript; Node's health | 2.8 | no |
 | Config | `config-cascade.1` to `.3` | the server's TypeScript | 2.9 | yes |
 | The test world | `world.3`, `world.4`, `types.1` | the world; the type gate | 2.10 | no |
-| The browser | `ws-listener.1` to `.3`, `browser.1` | `io`; the client | 2.11 | no |
+| The browser | `ws-listener.1` to `.3`, `browser.1` | `io`; the client | 2.11 | yes |
 | Looking back | `past-reader.1` to `.5`, `derive-rows.1` to `.3` | the client and the deriver | 2.12 | no |
 | `fero.drop` | `resource-drop.1` to `.3` | the kernel and `io`; the client | 2.13 | no |
 | `data` 5's part | `data-lens.1`, `.2`, `data-paths.1`, `data-sink.1` to `.4`, `data-store.6`, `.7`, `.9`, `data-views.1`, `data-fixes.1` to `.3`, `data-contract.1`, `.2` | `data`, on its own branch | 2.15 | all but `data-contract.2` and the handler's half of `data-views.1` |
@@ -178,7 +178,7 @@ Its own page: [METHODS.md](METHODS.md), the frame of step A9 but for the method 
 
 ### 2.11 The browser
 
-**Not built yet.** Its own page: [BROWSER.md](BROWSER.md), pick 11 and rules `ws-listener.1` to `.3` and `browser.1` among it: a WebSocket on the port a TCP client dials, for pages served from this computer, and the client's entry for a page. The client's build is already free of `node:` modules and of top-level `await` (wall 6 of `tools/walls.mjs`).
+Its own page: [BROWSER.md](BROWSER.md), pick 11 and rules `ws-listener.1` to `.3` and `browser.1` among it. A page dials the port a TCP client dials, over a WebSocket, and has the same calls; its client is `client/src/web.ts`. For now a page is one served from this computer.
 
 ### 2.12 Looking back
 

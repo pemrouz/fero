@@ -61,7 +61,8 @@ There is no key to let others in, and none is needed yet: a server listens on th
 - **One client a page**, on one project: the first open starts it, and one that names another project is refused `config`.
 - **It dials as a Node client does**: the first address it has, then each server its rows' leaders are on. One address for all, for a page outside this computer, comes with the door: it needs a server that passes on reads, not writes alone.
 - **A page that goes away ends its session at once**, as a program that stops does (V5-111): on `pagehide`, unless the browser may bring the page back. A tab that crashes is found out when its lease lapses, as a killed process is.
-- **A hidden page's timers slow down**, to one a second, and in some browsers after five minutes to one a minute. A lease is 10 s. So the rows tied to a page hidden that long lapse, and the page has a new session once it is looked at again. The client ticks at once when it is. This is read in a real browser before a cure is weighed.
+- **A hidden page's timers slow down** to one a second, so what waits for the client's tick waits up to a second there. Its session stays: Chrome slows them to one a minute after five minutes, but not in a page with a WebSocket open (read with that wait cut to 5 s: a page hidden 65 s ticked every second and kept its tied row).
+- **A phone stops a page it does not show.** After a lease, 10 s, its session has lapsed and its tied rows are gone. Shown again, it dials and reads on in a new session, and the app writes such a row again, as after any lapse.
 
 ## 5. The bars
 
@@ -101,13 +102,15 @@ Set before the first run. On the cloud box they are provisional (V5-41).
 
 ## 7. What is built
 
-- **The listener**, `ws.rs`, on the member port and the address book, with its table. Three rules have switches: `ws-listener.1` (an upgrade told from a frame), `.2` (a page's link is a client's alone), `.3` (another site's page refused).
+- **The listener**, `ws.rs`, on the member port and the address book, with its table. Its three rules have switches: `ws-listener.1` (a message is one whole frame), `.2` (a page's link is a client's alone), `.3` (only an upgrade for fero, by a page let in).
 - **The page**, `web.ts`, and the package's entry. [page.test.ts](../server/test/page.test.ts) runs it over Node's own `WebSocket`; `examples/15-page` runs in a browser.
 - **`load --watch --ws`**, subscribers as pages, for B1.
 
 Run by hand in headless Chromium: the example, two tabs live, and a closed tab's row gone in 25 ms.
 
-**Left:** B1 and B2 on a quiet box; a page hidden for long (section 4); `browser.1`'s switch.
+`browser.1`, the same client in a page, has no switch: wall 6 holds that a page can load it, and page.test.ts and the example that it works.
+
+**Left:** B1 and B2 on a quiet box.
 
 ## 8. The owner's
 
