@@ -93,6 +93,11 @@ The plain model the kernel runs beside ([beside.rs](../crates/sim/src/beside.rs)
 
 The first, third, fourth and fifth stand for four of the six that SURFACE 2.2 named for the hold. The other two, a write let in after its clock ran out and app code left waiting behind a hold, have nothing left to go wrong.
 
+**Built, and it holds** ([checked.rs](../crates/sim/src/beside/checked.rs)): 6,000 seeds green, each mistake red within 100. A method's steps run beside the checked writes, and writes that go up to no check stand for what fero removes by itself. It found three holes in what this page first said:
+- The look tried each write by its condition alone. One that was a repeat, or stood behind a gap, was then counted as landed, and the check of the next one saw a row that never was. Now its number is tried first, and a look ends at the first write that would change nothing.
+- The watch was a step's, which a refusal in the log does not mark. A write held up by a gap, so never checked, landed once the refusal before it had filled the gap. Now any record is a clash, and a write that needs no check is judged on the very log end that says so.
+- The look left out the test for a writer's own live call. The judge refused such a write `retry`, and the check of the next one had seen a row that never was.
+
 ## 6. Order of work
 
 1. The model, its reading and its six mistakes.

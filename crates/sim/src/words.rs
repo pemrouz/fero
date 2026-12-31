@@ -23,6 +23,8 @@ pub const ABSENT_PATH: u8 = 16;
 /// (`shape-rule.2`, V5-59).
 pub const SPARSE_HOLE: u8 = 17;
 pub const CONFLICT: u8 = 50;
+/// Refused by the app's check, with its reason.
+pub const RULE: u8 = 52;
 pub const THREW: u8 = 56;
 pub const UNKNOWN: u8 = 91;
 pub const NO_LEADER: u8 = 140;
