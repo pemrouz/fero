@@ -4,8 +4,9 @@
 // 1. A line a member typed is shown once to everyone in the room, or its sender was told it was
 //    not sent. What a member saw before their process died, everyone sees.
 // 2. A message is shown in its own room alone.
-// 3. A member whose process died leaves the "here" list soon. Nobody else ever leaves it: not when
-//    a server dies, and not when they start again at once after a crash of their own.
+// 3. A member who stops leaves the "here" list at once, and one whose process died soon after.
+//    Nobody else ever leaves it: not when a server dies, and not when they start again at once
+//    after a crash of their own.
 // 4. Who types shows as typing, and no more once they stop, die or send.
 // 5. A member whose process stood still for long is back in the list by themselves, loses no line
 //    typed meanwhile, and can send at once.
@@ -90,6 +91,7 @@ await check(import.meta, async (t) => {
   // Dan's messages wait for ann. She goes there, and bob's next three wait for her in tea.
   await shows(ann, `-- unread: cake ${spoken(dan).length}`)
   await ann.stop()
+  await shows(bob2, '-- here: bob', 3)
   const moved = t.start('member', 'ann', 'cake')
   await shows(moved, '-- here: ann, dan')
   for (const text of ['one', 'two', 'three']) bob2.type(text)

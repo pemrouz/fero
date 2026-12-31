@@ -10,13 +10,15 @@
 #   sh perf/addon/run.sh <row> > out.txt
 #
 #   p4-real      P4's batch line in V5-42's form: three cases, plain, 10 %
-#                calls (method `m`) and a running sum listening (`data`'s
-#                own `sum` over `orders`, connected before the timed part),
-#                each three runs on fresh servers. A run: a million rows,
-#                each written once first (`load --fill --one --number`, a
-#                window of 256), then 60 s at 50,000 writes a second from
-#                8 `load` sessions of 6,250 a second, a window of 256, rows
-#                drawn (`--draw <i>`), to server 1. The reading: the p99 of
+#                calls and a running sum listening (`data`'s own `sum` over
+#                `orders`, connected before the timed part), each three
+#                runs on fresh servers. The calls case is not run: a
+#                resource with methods takes no plain write (V5-109), so
+#                its form waits on the owner, and it reads as no pass. A
+#                run: a million rows, each written once first (`load --fill
+#                --one --number`, a window of 256), then 60 s at 50,000
+#                writes a second from 8 `load` sessions of 6,250 a second,
+#                a window of 256, rows drawn (`--draw <i>`), to server 1. The reading: the p99 of
 #                the three runs' windows pooled, with the wake counted,
 #                against 0.3 ms, judged; the window's p99 and the kernel
 #                step's p99 beside it.
@@ -281,13 +283,12 @@ fill() {
   [ "$clean" = yes ] || { echo "FAIL addon: the fill's life did not stop cleanly: $clean"; exit 1; }
 }
 
-# The timed part on server 1: `time`, the loads ($1 calls of each 100), then
-# `report`. With $2 = pictures, `load --watch 1` on server 1, one after
-# another, meanwhile: a watcher whose picture an `END` cuts says `cut` and
-# ends, and the next starts; the last is stopped when the writers end.
+# The timed part on server 1: `time`, the loads, then `report`. With
+# $1 = pictures, `load --watch 1` on server 1, one after another,
+# meanwhile: a watcher whose picture an `END` cuts says `cut` and ends, and
+# the next starts; the last is stopped when the writers end.
 timed() {
-  calls=$1
-  side=${2:-}
+  side=${1:-}
   echo time >&4
   wait_for "$work/out1" "timing" 30 "server 1" "$srv1"
   rm -f "$work"/l* "$work/pics" "$work/done"
@@ -299,7 +300,7 @@ timed() {
   i=1
   lps=""
   while [ $i -le $sessions ]; do
-    "$bin/load" "$to1" $secs 256 $rows "$calls" $each 1 --one --number --draw $i >"$work/l$i" 2>&1 &
+    "$bin/load" "$to1" $secs 256 $rows 0 $each 1 --one --number --draw $i >"$work/l$i" 2>&1 &
     lps="$lps $!"
     pids="$pids $!"
     i=$((i + 1))
@@ -346,11 +347,9 @@ pooled() {
 run() {
   case_=$1
   k=$2
-  calls=0
   flags=""
   side=""
   case $case_ in
-  calls) calls=10 ;;
   sum) flags="--sum" ;;
   pass) flags="--pass" ;;
   pictures) side=pictures ;;
@@ -359,7 +358,7 @@ run() {
   fill
   start $rows $flags
   if [ "$case_" = sum ]; then wait_for "$work/out1" "sum $fillsum\$" 120 "server 1" "$srv1"; fi
-  timed $calls $side
+  timed $side
   stop
   w=$(grep '^window ' "$work/out1" || echo "window - 0 - - -")
   wk=$(grep '^wake ' "$work/out1" || echo "wake 0 - - -")
@@ -437,6 +436,10 @@ reading() {
 case $row in
 p4-real)
   for c in $cases; do
+    if [ "$c" = calls ]; then
+      echo "$row calls: not run, so no reading; not a pass: a resource with methods takes no plain write (V5-109), and the case's form waits on the owner"
+      continue
+    fi
     k=1
     while [ $k -le $runs ]; do
       run $c $k

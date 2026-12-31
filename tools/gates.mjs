@@ -94,11 +94,12 @@ const GATES = [
   ...['gate-selftest.mjs', ...['tidy', 'line-check', 'walls', 'clock-lint', 'crates-gate', 'pack'].map((t) => `${t}.mjs --selftest`)]
     .map((run) => ({ id: `${run.split('.')[0].replace('-selftest', '')}-selftest`, set: 'full', run: `node tools/${run}` })),
   { id: 'examples', set: 'full', cargo: true, run: 'cargo build -q --release -p node && node examples/all.ts', ends: 'ok examples' },
-  // The timed pins' own checks: their readers, and what ships only in a timed build.
+  // The timed pins' own checks: their readers, what ships only in a timed build, and the addon's rows run short.
   { id: 'laptop-check', set: 'full', run: 'sh perf/laptop/check.sh', ends: 'ok laptop-check' },
   { id: 'pins-selftest', set: 'full', run: 'sh perf/pins/selftest.sh', ends: 'ok pins selftest' },
   { id: 'bench-selftest', set: 'full', run: 'node perf/kernel-vs-best/plants.mjs selftest', ends: 'ok plants selftest' },
   { id: 'node-pins', set: 'full', cargo: true, run: 'cargo build -q --release -p node --features pins --target-dir target/pins' },
+  { id: 'addon-short', set: 'full', cargo: true, run: 'ADDON_SHORT=1 sh perf/addon/run.sh p4-real', ends: /^p4-real sum: p99 with the wake /m },
   { id: 'io-pins', set: 'full', cargo: true, run: 'cargo test -q --release -p io --features pins --test line --target-dir target/pins' },
   // The rest of the world's configurations, and each check shown to catch the mistake it is for.
   { id: 'world-rest-group', set: 'nightly', cargo: true, run: kept('group', REST, 'rest'), ends: 'ok sweep' },
