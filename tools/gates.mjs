@@ -100,7 +100,7 @@ const GATES = [
   { id: 'pack', set: 'full', cargo: true, run: 'node tools/pack.mjs --test --world "$(sh crates/wasm/solo.sh)"', ends: 'ok pack' },
   ...['gate-selftest.mjs', ...['tidy', 'line-check', 'walls', 'clock-lint', 'crates-gate', 'pack'].map((t) => `${t}.mjs --selftest`)]
     .map((run) => ({ id: `${run.split('.')[0].replace('-selftest', '')}-selftest`, set: 'full', run: `node tools/${run}` })),
-  { id: 'examples', set: 'full', cargo: true, run: 'cargo build -q --release -p node && node examples/all.ts', ends: 'ok examples' },
+  { id: 'examples', set: 'full', cargo: true, run: 'cargo build -q --release -p node && FERO_SOLO="$(sh crates/wasm/solo.sh)" node examples/all.ts', ends: 'ok examples' },
   // The timed pins' own checks: their readers, what ships only in a timed build, and the addon's rows run short.
   { id: 'laptop-check', set: 'full', run: 'sh perf/laptop/check.sh', ends: 'ok laptop-check' },
   { id: 'pins-selftest', set: 'full', run: 'sh perf/pins/selftest.sh', ends: 'ok pins selftest' },
