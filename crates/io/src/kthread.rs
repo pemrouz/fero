@@ -60,7 +60,8 @@ use crate::lease::Toucher;
 use crate::links::{Arrived, Out, Outgoing, Returned, ToLinks};
 use crate::meter::{self, Meter};
 use crate::port::{Bell, Lane, PortBack, PortIn, PortOut, NONE};
-use crate::reader::{Asked, BackRead, LogAsk, Piece, ReadAnswer, ReadAsk};
+use crate::reader::{Asked, BackRead, LogAsk, Piece, ReadAnswer, ReadAsk, Step};
+use crate::saver::Saves;
 use crate::steps::{Input, StepTimes};
 use crate::store::Stored;
 use crate::tape::TapeEnd;
@@ -68,6 +69,7 @@ use crate::wake::Hook;
 
 mod call;
 mod halt;
+mod pieces;
 mod stats;
 
 pub use call::{Answer, Call, Lined, Posted};
@@ -238,6 +240,8 @@ pub struct Kit {
     /// The store thread's ends: Node's store asks, and their answers
     /// (spec/HEAL.md 2.3, "Wired in Node and `io`").
     pub store: crate::store::Ends,
+    /// The groups whose rows it saves (spec/DISK.md 2.7).
+    pub saves: Saves,
 }
 
 impl std::fmt::Debug for Kit {
@@ -297,8 +301,6 @@ struct Run {
     /// The restores asked of the reader, whose answers Node takes in the
     /// order asked.
     asked: Asked,
-    /// The pieces of the restores read and not yet stepped, in order.
-    pieces: VecDeque<Piece>,
     /// Each feed of the log asked of the reader, as Node held it then: none
     /// while the ask is out, else the stream's mark at an answer that the
     /// journal did not hold it.
@@ -400,7 +402,6 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         room: 0,
         held: VecDeque::new(),
         asked: Asked::default(),
-        pieces: VecDeque::new(),
         logs: Vec::new(),
         stepped: 0,
         looked: 0,
@@ -500,7 +501,7 @@ impl Run {
                 n += 1;
                 self.stepped = 0;
                 self.line();
-                if !self.pieces.is_empty() && clock::steady_ns() >= self.share {
+                if (self.asked.waits() || self.k.saves.any()) && clock::steady_ns() >= self.share {
                     self.piece();
                 }
             }
@@ -534,7 +535,7 @@ impl Run {
 
     /// Step 1: everything the returns hold, the line looked at after each
     /// (SHELL 2.2: a long pass gathers many); under `shared`, of the
-    /// restores' pieces the next one alone ([`Run::piece`]).
+    /// restores' steps the next one alone, and of the saves' ([`Run::piece`]).
     fn returns(&mut self) -> bool {
         let mut any = false;
         while self.said() {
@@ -558,14 +559,19 @@ impl Run {
             // stepped first (`reader.rs`).
             while self.said() {}
             match a {
-                ReadAnswer::Restore(r, mut pieces) => {
-                    if pieces.is_empty() {
+                ReadAnswer::Restore(r, mut steps) => {
+                    if steps.is_empty() {
                         // Its table is not held here, and may have been lost
                         // while no copy of it was open: no copy starts.
                         self.lost(Input::Read, self.node.held(&r.resource), "");
-                        pieces.push(Piece::NONE);
+                        steps.push(Step::Boot(Piece::NONE));
                     }
-                    self.pieces.extend(self.asked.answer(&r, pieces));
+                    self.asked.answer(&r, steps);
+                    self.read_ahead();
+                }
+                ReadAnswer::Run(run) => {
+                    self.asked.read(run.map(|r| *r));
+                    self.read_ahead();
                 }
                 ReadAnswer::Back(b, read) => {
                     let entries: Vec<kernel::input::Entry<'_>> = read
@@ -586,9 +592,13 @@ impl Run {
             }
             self.line();
         }
+        while let Some(bytes) = self.take(|k| k.saves.wrote.try_recv()) {
+            any = true;
+            self.k.saves.written(bytes);
+        }
         while self.piece() {
             any = true;
-            if self.k.group.as_ref().is_some_and(|g| g.shared) {
+            if self.k.group.as_ref().is_some_and(|g| g.shared) || !self.asked.waits() {
                 break;
             }
         }
@@ -618,6 +628,7 @@ impl Run {
             }
             // A look is told as the last mark again (SHAPES 10.4, kind 4).
             Said::Looked => self.step(Input::Mark, NodeIn::Durable { chain: self.mark }),
+            Said::Save(group) => self.k.saves.ask(group),
             Said::Lost(name, address) => self.lost(Input::Mark, self.node.resource(&name), &address),
             // A post rides with the marks, and is timed as one.
             Said::Free(f) => self.step(
@@ -635,20 +646,6 @@ impl Run {
         let Some(resource) = resource else { return };
         self.step(by, NodeIn::Hand(Hand::Holder { resource, address }));
         self.unled(resource);
-    }
-
-    /// The next piece of a restore, if one waits. Under `shared` the other
-    /// inputs then have the thread for as long as it took, so a large
-    /// resource that opens and the groups beside it each get about half
-    /// (spec/SHELL.md 2.15).
-    fn piece(&mut self) -> bool {
-        let Some(p) = self.pieces.pop_front() else { return false };
-        let from = clock::steady_ns();
-        self.step(Input::Read, NodeIn::Boot { first: p.first, last: p.last, end: p.end, rows: &p.rows });
-        self.line();
-        let to = clock::steady_ns();
-        self.share = to + to.saturating_sub(from);
-        true
     }
 
     /// A durable mark, `m` this thread's own number: Node hears it, and the
@@ -969,7 +966,7 @@ impl Run {
 
     /// One step, then its effects; `kind` is its input.
     fn step(&mut self, kind: Input, input: NodeIn<'_>) {
-        if matches!(input, NodeIn::Boot { .. }) {
+        if matches!(input, NodeIn::Boot { .. } | NodeIn::Load { .. }) {
             self.stepped += 1;
             self.k.stats.pieces.fetch_max(self.stepped, Ordering::Relaxed);
         }
@@ -1345,7 +1342,7 @@ impl Run {
         let ns = self.tick_at.saturating_sub(now).max(1);
         self.worked = false;
         self.k.stats.parks.fetch_add(1, Ordering::Relaxed);
-        self.k.stats.owed.fetch_add(u64::from(!self.pieces.is_empty()), Ordering::Relaxed);
+        self.k.stats.owed.fetch_add(u64::from(self.asked.waits()), Ordering::Relaxed);
         thread::park_timeout(Duration::from_nanos(ns));
         let (first, woke) = self.k.bell.unparked();
         if let Some(m) = &self.k.meter {

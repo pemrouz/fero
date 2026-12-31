@@ -36,7 +36,8 @@ use kernel::Row;
 
 /// Segments of 256 KiB, a margin of 64 KiB, rounds of 16 KiB, rows of
 /// 16 KiB at most, pieces of 64 KiB.
-const D: Dials = Dials { segment: 256 << 10, margin: 64 << 10, cap: 16 << 10, row: 16 << 10, piece: 64 << 10 };
+const D: Dials =
+    Dials { segment: 256 << 10, margin: 64 << 10, cap: 16 << 10, row: 16 << 10, piece: 64 << 10, save: 64 << 20 };
 
 /// The buffers a seed draws.
 const BUFFERS: usize = 300;
@@ -122,7 +123,7 @@ fn child() {
             match s {
                 Said::Mark(m) => writeln!(out, "mark {}", chain_of(&m)).unwrap(),
                 Said::Stop(s) => panic!("the journal stopped: {s:?}"),
-                Said::Free(_) | Said::Looked | Said::Lost(..) => {}
+                _ => {}
             }
             out.flush().unwrap();
         }

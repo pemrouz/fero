@@ -46,6 +46,7 @@ use crate::hold::Numbers;
 use crate::port::{Gone, PortIn, PortOut, Taker, Weigh};
 use crate::read::whole;
 use crate::root;
+use crate::saves::SavedRows;
 
 /// The tape's dials (SHELL 2.9; each a first value).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1002,8 +1003,13 @@ pub type Journal = (u64, u64, Vec<Vec<u8>>);
 
 /// A group's rows as a life may have read them ([`Trace::taken`]): each its
 /// chain number when it is the life's own, else 0; its number in a read-back
-/// or a log read; and its whole bytes.
-pub type Taken<'t> = (wire::tape::Group, Vec<(u64, u64, &'t [u8])>);
+/// or a log read; and its whole bytes. Then its saved rows files.
+pub type Taken<'t> = (wire::tape::Group, Vec<(u64, u64, &'t [u8])>, Vec<Saves<'t>>);
+
+/// A saved rows file (DISK 2.7), by its hold's number, its word and its
+/// index; how many of the rows lie before the first past its mark; and its
+/// bytes.
+pub type Saves<'t> = ((u64, u64, u64), usize, &'t [u8]);
 
 /// A root read back as a trace (SHELL 2.9): each life's kernel threads'
 /// tapes and `node-<k>`, and each server start's journal rows.
@@ -1021,6 +1027,8 @@ pub struct Trace {
     /// Each table group's newest `start`: its group and the ranges it
     /// names, its taker's own last ([`Trace::taken`]).
     pub starts: Vec<(wire::tape::Group, Vec<Range>)>,
+    /// Every saved rows file of those groups, and its bytes.
+    pub saved: Vec<(SavedRows, Vec<u8>)>,
 }
 
 /// A file read from its start a piece at a time.
@@ -1109,7 +1117,10 @@ impl Trace {
                 t.lives.push(Traced { epoch: k, thread, first, folder, tape, torn, files, from, made });
             }
         }
-        t.starts = crate::hold::newest(disk, dir)?;
+        for (group, folder, ranges) in crate::hold::newest(disk, dir)? {
+            t.saved.extend(crate::saves::all(disk, &folder, group)?);
+            t.starts.push((group, ranges));
+        }
         Ok(t)
     }
 
@@ -1118,8 +1129,9 @@ impl Trace {
     /// (DISK 2.3 step 2). A take names the ranges it read after the ones it
     /// found, whichever of the two server starts is the older, and leaves out
     /// one with none of the group's rows. So what the life's restores number
-    /// from 1 is the first of these, and its read-backs' numbers are the same
-    /// whichever `start` gave them; none is read past the life's last range.
+    /// from 1 is the first of these, or of those past the mark of the saved
+    /// rows it loaded, and its read-backs' numbers are the same whichever
+    /// `start` gave them; none is read past the life's last range.
     #[must_use]
     pub fn taken(&self, epoch: u64) -> Vec<Taken<'_>> {
         let word = self.words.iter().find(|w| w.0 == epoch).map_or(0, |w| w.1);
@@ -1134,13 +1146,20 @@ impl Trace {
             let mut numbers = Numbers::of(word);
             let upto = ranges.iter().rposition(|r| numbers.own(r)).map_or(ranges.len(), |k| k + 1);
             let mut out = Vec::new();
+            let files: Vec<_> = self.saved.iter().filter(|(s, _)| s.group == *g).collect();
+            let mut before = vec![0; files.len()];
             for r in &ranges[..upto] {
-                let (rows, own) = (rows_of(r, *g), numbers.own(r));
-                let past = numbers.past(r, len64(&rows));
-                let named = |(place, (c, raw))| if own { (c, past + c, raw) } else { (0, past + place, raw) };
-                out.extend((1..).zip(rows).map(named));
+                let (past, own) = (numbers.past(r), numbers.own(r));
+                let named = |(c, raw): (u64, _)| (if own { c } else { 0 }, c.wrapping_add(past), raw);
+                let rows = rows_of(r, *g);
+                for ((s, _), n) in files.iter().zip(&mut before).filter(|((s, _), _)| s.marks(r)) {
+                    *n = out.len() + rows.partition_point(|(c, _)| *c <= s.mark);
+                }
+                out.extend(rows.into_iter().map(named));
             }
-            (*g, out)
+            let saved = files.iter().zip(before);
+            let saved = saved.map(|((s, b), n)| ((s.file.hold, s.file.word, s.file.index), n, &b[..]));
+            (*g, out, saved.collect())
         };
         self.starts.iter().map(read).collect()
     }

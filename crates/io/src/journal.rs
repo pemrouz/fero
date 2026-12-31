@@ -66,7 +66,7 @@ use std::thread::{self, JoinHandle, Thread};
 
 use kernel::{Row, RowBody};
 use rule::rule;
-use wire::journal::{kind, last_offset, put_entry, put_row, Entry, Row as WireRow, ENTRY_HEAD, ROW_HEAD};
+use wire::journal::{kind, put_entry, put_row, Entry, Row as WireRow, ENTRY_HEAD, ROW_HEAD};
 use wire::rows::put_member;
 use wire::tape::Group;
 
@@ -75,7 +75,9 @@ use crate::dir::Files;
 use crate::disk::Handle;
 use crate::look::Watch;
 use crate::meter::{self, Meter};
+use crate::offsets::{Due, Offsets};
 use crate::port::{Bell, Gone, PortIn, PortOut, Taker, Weigh};
+use crate::saves::SavedRows;
 use crate::segment::{self, Made, Maker, Room};
 use crate::Refused;
 
@@ -94,18 +96,23 @@ pub struct Dials {
     /// A kind 6 piece's cap, in bytes of the rows' bodies; a piece holds
     /// one row at least.
     pub piece: u64,
+    /// How many bytes are logged after a group's first row since its last
+    /// save before its rows are saved again, or as many as the saved rows of
+    /// all groups hold when that is more (spec/DISK.md 2.7).
+    pub save: u64,
 }
 
 impl Dials {
     /// The shell's dials: segments of 64 MiB, a margin of 5 MiB, rounds of
-    /// 4 MiB, rows of an entry with a batch of SHAPES 1's cap (1 MiB), and
-    /// pieces of 1 MiB.
+    /// 4 MiB, rows of an entry with a batch of SHAPES 1's cap (1 MiB),
+    /// pieces of 1 MiB, and a save each 64 MiB.
     pub const SHELL: Dials = Dials {
         segment: 64 << 20,
         margin: 5 << 20,
         cap: 4 << 20,
         row: ROW_HEAD as u64 + ENTRY_HEAD as u64 + (1 << 20),
         piece: 1 << 20,
+        save: 64 << 20,
     };
 
     /// Whether the dials hold together: a segment of at least its head and
@@ -221,6 +228,9 @@ pub enum Said {
     Free(Free),
     /// The look a thread's buffer asked was made ([`Buffer::looks`]).
     Looked,
+    /// This group's rows are to be saved (spec/DISK.md 2.7): every line of
+    /// it so far is under the mark told last.
+    Save(Group),
     /// The table of this name was lost, to the live server start at the
     /// address, `""` for none; ahead of the marks and answers of its look.
     Lost(String, String),
@@ -259,6 +269,10 @@ pub struct Feed {
     offsets: Mutex<Offsets>,
     fresh: AtomicBool,
     watches: Mutex<BTreeMap<[u8; 16], Arc<Watch>>>,
+    /// The bytes of the newest saved rows of each group held here, and of
+    /// all of them.
+    sizes: Mutex<BTreeMap<([u8; 16], u16), u64>>,
+    saved: AtomicU64,
     /// The tables a reader found not to be there: each looked at by the
     /// journal's thread, which alone tells a loss, so no mark of a table
     /// lost comes before it.
@@ -284,8 +298,15 @@ impl Feed {
 
     /// Adds the offsets of groups just taken.
     pub fn add(&self, o: Offsets) {
-        self.offsets.lock().unwrap_or_else(PoisonError::into_inner).0.extend(o.0);
+        self.offsets.lock().unwrap_or_else(PoisonError::into_inner).join(o);
         self.fresh.store(true, Ordering::Release);
+    }
+
+    /// `rows` are their group's newest saved.
+    pub(crate) fn sized(&self, rows: &SavedRows) {
+        let mut sizes = self.sizes.lock().unwrap_or_else(PoisonError::into_inner);
+        let old = sizes.insert((rows.group.resource, rows.group.group), rows.bytes).unwrap_or(0);
+        self.saved.fetch_add(rows.bytes.wrapping_sub(old), Ordering::Relaxed);
     }
 
     /// The journal looks at the table of id `id` by `w` from here.
@@ -312,93 +333,9 @@ impl Feed {
     }
 }
 
-/// One group's record offsets, for a cut row's field 1: the last offset
-/// through the entry at the group's commit (or the highest entry kept at
-/// or below it), and through each entry above it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct Kept {
-    /// The highest entry at or below the commit that is known, and the last
-    /// offset through it.
-    base: (u64, u64),
-    /// The entries above it: index, last offset through it.
-    above: VecDeque<(u64, u64)>,
-    /// Whether a row held an entry with a batch: the group's first entry
-    /// is held (spec/HEAL.md 2.3, `Held`).
-    batch: bool,
-}
-
-impl Kept {
-    /// The last offset through entry `index`.
-    fn through(&self, index: u64) -> u64 {
-        self.above.iter().rev().find(|(i, _)| *i <= index).map_or(self.base.1, |(_, o)| *o)
-    }
-
-    /// Entry `index`, of `batch`, empty for Raft's own entry or a member
-    /// change: it replaces the entries from its index up.
-    fn entry(&mut self, index: u64, batch: &[u8]) {
-        self.batch |= !batch.is_empty();
-        let before = self.through(index.saturating_sub(1));
-        self.above.retain(|(i, _)| *i < index);
-        self.above.push_back((index, last_offset(batch).unwrap_or(before)));
-    }
-}
-
-/// Each group's offsets: SHAPES 5.3's last record offset through each
-/// entry the journal holds above the commit, kept as rows go by, so a cut
-/// row's "last offset kept" is worked out from the batches.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Offsets(BTreeMap<([u8; 16], u16), Kept>);
-
-impl Offsets {
-    /// The resource ids of the groups whose rows were taken, rising, each
-    /// once: those a dir holds an id for (spec/HEAL.md 2.13).
-    #[must_use]
-    pub fn resources(&self) -> Vec<[u8; 16]> {
-        let mut ids: Vec<[u8; 16]> = self.0.keys().map(|k| k.0).collect();
-        ids.dedup();
-        ids
-    }
-
-    /// What the journal holds of resource `id`'s home group (spec/HEAL.md
-    /// 2.3, "What the journal holds of a group").
-    #[must_use]
-    pub fn home(&self, id: [u8; 16]) -> kernel::found::Held {
-        match self.0.get(&(id, 0)) {
-            None => kernel::found::Held::Nothing,
-            Some(k) if k.batch => kernel::found::Held::First,
-            Some(_) => kernel::found::Held::Copy,
-        }
-    }
-
-    /// A cut from `from`: the last offset kept and the last index kept.
-    #[must_use]
-    pub fn cut(&self, group: &Group, from: u64) -> (u64, u64) {
-        let index = from.saturating_sub(1);
-        let offset = self.0.get(&(group.resource, group.group)).map_or(0, |k| k.through(index));
-        (offset, index)
-    }
-
-    /// Takes in one row, as written or read.
-    pub fn see(&mut self, row: &Row) {
-        let k = self.0.entry((row.group.resource, row.group.group)).or_default();
-        match &row.body {
-            RowBody::Entry { index, batch, .. } => k.entry(*index, batch),
-            RowBody::Member { index, .. } => k.entry(*index, &[]),
-            RowBody::Cut { from } => k.above.retain(|(i, _)| i < from),
-            RowBody::Hard { commit, .. } => {
-                while k.above.front().is_some_and(|(i, _)| i <= commit) {
-                    if let Some(e) = k.above.pop_front() {
-                        k.base = e;
-                    }
-                }
-            }
-        }
-    }
-}
-
 /// Appends a row in SHAPES 6.3's bytes; a cut's field 1 from `offsets`,
-/// which then take the row in.
-pub fn put(out: &mut Vec<u8>, row: &Row, offsets: &mut Offsets) {
+/// which then take the row in: what [`Offsets::see`] says of it.
+pub fn put(out: &mut Vec<u8>, row: &Row, offsets: &mut Offsets) -> Option<bool> {
     match &row.body {
         RowBody::Entry { index, term, batch } => {
             let e = Entry { index: *index, term: *term, batch: (!batch.is_empty()).then_some(batch.as_slice()) };
@@ -415,7 +352,7 @@ pub fn put(out: &mut Vec<u8>, row: &Row, offsets: &mut Offsets) {
             put_row(out, &WireRow { kind: kind::CUT, chain: row.chain, group: row.group, body: &body });
         }
     }
-    offsets.see(row);
+    offsets.see(row)
 }
 
 /// A buffer's rows as the journal writes them: in Node's order (`.7`: a
@@ -772,6 +709,7 @@ struct Writer {
     ready: Option<Made>,
     queue: VecDeque<Queued>,
     offsets: Offsets,
+    saves: Due,
     /// The disk's room, as the maker sees it.
     disk: Arc<Room>,
     /// Each thread's last post: the free space then, the count of
@@ -822,6 +760,7 @@ impl Writer {
             ready: None,
             queue: VecDeque::new(),
             offsets: start.offsets,
+            saves: Due::default(),
             disk: Arc::default(),
             posted: BTreeMap::new(),
             rooms: BTreeMap::new(),
@@ -1075,7 +1014,8 @@ impl Writer {
         // A take's offsets are added before its restore is read, so before
         // any row of its groups comes.
         if let Some(o) = self.feed.take() {
-            self.offsets.0.extend(o.0);
+            self.saves.forget(&o);
+            self.offsets.join(o);
         }
         let mut bytes = Vec::new();
         let mut flush = false;
@@ -1100,7 +1040,10 @@ impl Writer {
                 own.written = q.own;
                 own.wrote += len;
             }
-            put(&mut bytes, &q.row, &mut self.offsets);
+            if let Some(soon) = put(&mut bytes, &q.row, &mut self.offsets) {
+                self.saves.begin(q.row.group, q.thread, soon);
+            }
+            self.saves.logged += len;
             if q.flush {
                 flush = true;
                 // A buffer holds its groups' rows in runs, mostly.
@@ -1186,6 +1129,11 @@ impl Writer {
         }
         for m in marks {
             self.tell(m.thread, Said::Mark(m));
+        }
+        while let Some((group, thread)) = self.saves.next(self.dials.save.max(self.feed.saved.load(Ordering::Relaxed)))
+        {
+            self.offsets.save(&group);
+            self.tell(thread, Said::Save(group));
         }
         self.post();
         Ok(())
@@ -1378,38 +1326,15 @@ mod tests {
 
     const G: Group = Group { resource: [1; 16], group: 0 };
 
-    fn batch(base: u64, count: u32) -> Vec<u8> {
-        let mut b = vec![0u8; 55];
-        b[30..38].copy_from_slice(&base.to_le_bytes());
-        b[47..51].copy_from_slice(&count.to_le_bytes());
-        b
-    }
-
     fn entry(chain: u64, index: u64, batch: Vec<u8>) -> Row {
         Row { chain, group: G, body: RowBody::Entry { index, term: 1, batch } }
     }
 
     #[test]
-    fn a_cut_keeps_the_last_offset_through_the_entry_before_it() {
-        let mut o = Offsets::default();
-        o.see(&entry(1, 1, batch(1, 3)));
-        o.see(&entry(2, 2, Vec::new()));
-        o.see(&entry(3, 3, batch(4, 2)));
-        assert_eq!(o.cut(&G, 4), (5, 3));
-        assert_eq!(o.cut(&G, 3), (3, 2), "an empty entry adds no record");
-        assert_eq!(o.cut(&G, 2), (3, 1));
-        assert_eq!(o.cut(&G, 1), (0, 0));
-        o.see(&Row { chain: 4, group: G, body: RowBody::Hard { term: 1, vote: 0, commit: 2 } });
-        assert_eq!(o.cut(&G, 3), (3, 2), "the entry at the commit is kept");
-        o.see(&Row { chain: 5, group: G, body: RowBody::Cut { from: 3 } });
-        o.see(&entry(6, 3, batch(4, 1)));
-        assert_eq!(o.cut(&G, 4), (4, 3));
-    }
-
-    #[test]
     fn dials_that_do_not_hold_together_are_refused() {
         assert!(Dials::SHELL.check().is_ok());
-        let small = Dials { segment: 64 << 10, margin: 16 << 10, cap: 4 << 10, row: 8 << 10, piece: 4 << 10 };
+        let small =
+            Dials { segment: 64 << 10, margin: 16 << 10, cap: 4 << 10, row: 8 << 10, piece: 4 << 10, save: 64 << 20 };
         assert!(small.check().is_ok());
         for bad in [
             Dials { segment: 32 << 10, ..small },

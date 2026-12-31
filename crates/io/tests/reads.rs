@@ -27,7 +27,7 @@ use wire::start::Table;
 use wire::tape::Group;
 
 /// Segments of 1 KiB: a few rows each.
-const TINY: JDials = JDials { segment: 1 << 10, margin: 384, cap: 256, row: 192, piece: 256 };
+const TINY: JDials = JDials { segment: 1 << 10, margin: 384, cap: 256, row: 192, piece: 256, save: 64 << 20 };
 const SEEDS: u64 = 60;
 
 /// A group of the table, drawn.

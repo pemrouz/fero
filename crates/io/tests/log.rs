@@ -57,10 +57,11 @@ use wire::value::{equals, put_value, Value};
 use wire::{Keys, Reader, Version};
 
 /// Segments of 1 KiB: a few rows each.
-const TINY: JDials = JDials { segment: 1 << 10, margin: 384, cap: 256, row: 128, piece: 256 };
+const TINY: JDials = JDials { segment: 1 << 10, margin: 384, cap: 256, row: 128, piece: 256, save: 64 << 20 };
 
 /// Segments of 4 MiB, for rows of 300 KiB.
-const BIG: JDials = JDials { segment: 4 << 20, margin: 1 << 20, cap: 512 << 10, row: 600 << 10, piece: 1 << 20 };
+const BIG: JDials =
+    JDials { segment: 4 << 20, margin: 1 << 20, cap: 512 << 10, row: 600 << 10, piece: 1 << 20, save: 64 << 20 };
 
 /// A feed of group 0 for sub 1 on link 0, as Node holds it.
 fn feed(ask: Ask, to: u64, next: Option<u64>) -> LogAsk {

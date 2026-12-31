@@ -263,7 +263,7 @@ fn own_marks(j: &Journal, want: &[(u64, u64)]) -> Result<Vec<::io::journal::Mark
         match j.said() {
             Some(::io::journal::Said::Mark(m)) => marks.push(m),
             Some(::io::journal::Said::Stop(s)) => return Err(format!("the journal stopped ({marks:?}): {s:?}")),
-            Some(::io::journal::Said::Free(_) | ::io::journal::Said::Looked | ::io::journal::Said::Lost(..)) => {}
+            Some(_) => {}
             None => thread::sleep(Duration::from_millis(1)),
         }
     }
@@ -354,7 +354,7 @@ fn two_threads_marks_cover_only_what_was_flushed() -> Result<(), String> {
         match j.said() {
             Some(Said::Mark(mk)) => marks.push(mk),
             Some(Said::Stop(_)) => break,
-            Some(Said::Free(_) | Said::Looked | Said::Lost(..)) => {}
+            Some(_) => {}
             None => thread::sleep(Duration::from_millis(1)),
         }
     }
@@ -786,7 +786,7 @@ fn torn_end_is_cut() -> Result<(), String> {
     let seg = m.seg(1, 1);
     let at = offset_of(&seg, all.last().unwrap().chain).unwrap() + 40 + 17 + 200;
     let mut torn = Vec::new();
-    ::io::journal::put(&mut torn, &r.entries(GA, 1, 200)[0], &mut ::io::journal::Offsets::default());
+    ::io::journal::put(&mut torn, &r.entries(GA, 1, 200)[0], &mut ::io::offsets::Offsets::default());
     let mut bytes = fs::read(&seg).unwrap();
     bytes[at..at + 90].copy_from_slice(&torn[..90]);
     fs::write(&seg, bytes).unwrap();
@@ -872,7 +872,7 @@ fn a_hung_start_s_late_segment_is_passed_over() -> Result<(), String> {
     let mut seg = Vec::new();
     let header = wire::file::Header { epoch: m.words[0], member: o1.life.member() };
     wj::put_segment(&mut seg, &wj::Segment { header, first: late, reserve: false });
-    let mut offsets = ::io::journal::Offsets::default();
+    let mut offsets = ::io::offsets::Offsets::default();
     for row in Rows::from(late).entries(GA, 2, 200) {
         ::io::journal::put(&mut seg, &row, &mut offsets);
     }
@@ -1128,7 +1128,7 @@ fn a_segment_whose_first_row_is_not_its_own_is_passed_over() -> Result<(), Strin
 
 /// The sweep's small dials: segments of 1 KiB, a margin of 384 bytes,
 /// rounds of 256, rows of 128 at most, pieces of 256.
-const SMALL: Dials = Dials { segment: 1 << 10, margin: 384, cap: 256, row: 128, piece: 256 };
+const SMALL: Dials = Dials { segment: 1 << 10, margin: 384, cap: 256, row: 128, piece: 256, save: 64 << 20 };
 
 /// One run of the sweep's first life: what it sent, the highest mark it
 /// was given, and its calls from its journal's start to its stop.
@@ -1159,7 +1159,7 @@ fn landed(j: &Journal, d: &FaultDisk, folder: &std::path::Path, chain: u64, mark
             match j.said() {
                 Some(::io::journal::Said::Mark(m)) => marks.push(chain_of(&m)),
                 Some(::io::journal::Said::Stop(_)) => return false,
-                Some(::io::journal::Said::Free(_) | ::io::journal::Said::Looked | ::io::journal::Said::Lost(..)) => {}
+                Some(_) => {}
                 None => break,
             }
         }

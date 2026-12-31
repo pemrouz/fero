@@ -78,7 +78,7 @@ fn said(j: &Journal, chain: u64, free: usize) -> Vec<Said> {
                     Said::Mark(m) => chain != 0 && m.chain >= chain,
                     Said::Free(_) => chain == 0 && out.len() + 1 == free,
                     Said::Stop(_) => true,
-                    Said::Looked | Said::Lost(..) => false,
+                    Said::Looked | Said::Save(_) | Said::Lost(..) => false,
                 };
                 out.push(s);
                 if done {
@@ -165,7 +165,7 @@ fn a_thread_that_writes_alone_is_posted_again() -> Result<(), String> {
                 }
                 Some(Said::Stop(s)) => return Err(format!("the journal stopped: {s:?}")),
                 Some(Said::Mark(m)) => marked |= m.chain >= chain,
-                Some(Said::Looked | Said::Lost(..)) => {}
+                Some(Said::Looked | Said::Save(_) | Said::Lost(..)) => {}
                 None => thread::sleep(Duration::from_millis(1)),
             }
         }
@@ -207,7 +207,7 @@ fn frees(said: &::io::port::PortIn<Said>, wait: Duration) -> Result<Vec<Free>, S
         match said.try_recv().map_err(|_| "the queue is gone")? {
             Some(Said::Free(f)) => out.push(f),
             Some(Said::Stop(s)) => return Err(format!("the journal stopped: {s:?}")),
-            Some(Said::Mark(_) | Said::Looked | Said::Lost(..)) => {}
+            Some(Said::Mark(_) | Said::Looked | Said::Save(_) | Said::Lost(..)) => {}
             None => thread::sleep(Duration::from_millis(1)),
         }
     }

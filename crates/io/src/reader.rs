@@ -7,13 +7,16 @@
 //! this start's own from where its lines begin to the durable mark. Every
 //! row is checked under its checksum as the take checks it.
 //!
-//! A restore names its resource, which names its table. Its rows are those
-//! the take read, given once, to the first restore of each group; a later
-//! restore (a table closed and opened again) reads every file again. The
-//! pieces (tape kind 6) number the rows from 1 in the order read (DISK 2.3
-//! step 5): both groups under `one`, the group a restore names under
-//! `group` (SHELL 2.15). A restore of a table whose take still runs waits and holds up no
-//! other ask. Under `group` a group's restore waits [`PAIR_NS`] at most
+//! A restore names its resource, which names its table. A group with saved
+//! rows (DISK 2.7) has them loaded first, a run at a time, each read as
+//! the kernel thread asks for it ([`Step`]), then the lines after their
+//! mark; one whose rows the kernel still has (`Restore.anew` false) is
+//! given every line. The lines are those the take read, given once, to the
+//! first restore of each group; a later restore (a table closed and opened
+//! again) reads the files again. The pieces (tape kind 6) number the rows
+//! from 1 in the order read (DISK 2.3 step 5): both groups under `one`, the
+//! group a restore names under `group` (SHELL 2.15). A restore of a table
+//! whose take still runs waits and holds up no other ask. Under `group` a group's restore waits [`PAIR_NS`] at most
 //! for its resource's other group's, which its other thread asks a moment
 //! later, so a reopen reads the table's lines once and not once a group
 //! (SHELL 2.3).
@@ -45,12 +48,14 @@ use std::time::Duration;
 use kernel::flow::Ask;
 use kernel::{Back, Feed, Restore, Row, RowBody};
 use wire::journal::ROW_HEAD;
+use wire::start::Range;
 use wire::tape::Group;
 
 use crate::clock;
-use crate::hold::{File, Numbers, Reads, Span};
+use crate::hold::{Numbers, Reads, Span};
 use crate::lease::Error;
 use crate::port::{Bell, PortIn, PortOut, Taker, Weigh};
+use crate::saves::{Cursor, Run, SavedRows};
 use crate::tables::{Held, Table, Tables};
 use crate::Refused;
 
@@ -76,6 +81,25 @@ impl Piece {
     /// The one piece of a restore with no row (DISK 2.3 step 5).
     pub const NONE: Piece = Piece { first: 1, last: 0, end: true, rows: Vec::new() };
 }
+
+/// One step of a restore, in the order Node takes them.
+#[derive(Clone, Debug)]
+pub enum Step {
+    /// The next run of a group's saved rows, not yet read
+    /// ([`ReadAsk::Run`]).
+    Next(Cursor),
+    /// A run read: the rows it is of, and the run.
+    Load(Arc<SavedRows>, Run),
+    /// A piece of the log's rows.
+    Boot(Piece),
+}
+
+/// A run of a group's saved rows, and where the one after it is.
+pub type Loaded = (Run, Option<Cursor>);
+
+/// What a restore of a group reads: its saved rows, if it loads any, and
+/// the rows of its lines after them.
+type Stood = (Option<Cursor>, Vec<Row>);
 
 /// A read-back's answer: the entries from `first` to the read-back's last,
 /// each its index, its term and its batch, and each one's row (DISK 2.3
@@ -194,57 +218,72 @@ impl JournalReader {
         Not::Taking
     }
 
-    /// The rows of resource `id`'s `groups` up to chain `mark`, each
-    /// group's in the order read: those its take read, once, and later its
-    /// files read again, each once for both groups.
-    fn rows(&self, id: [u8; 16], groups: &[u16], mark: u64) -> Result<Vec<Vec<Row>>, Not> {
+    /// The steps of the restores `asks` of one resource's groups up to chain
+    /// `mark`, each a group and whether it holds nothing yet (`anew`): its
+    /// saved rows to load, and the rows of its lines after them: those its
+    /// take read, once, and later its files read again, each once for both
+    /// groups.
+    fn rows(&self, id: [u8; 16], asks: &[(u16, bool)], mark: u64) -> Result<Vec<Stood>, Not> {
         let takes = self.tables.takes();
         let (name, held) = self.held(id)?;
-        let kept = |&g: &u16| {
-            let log = &mut held.logs()[usize::from(g.min(1))];
-            match log.rows.take() {
-                Some(rows) => Ok(Ok(rows)),
-                None => takes.files(&mut log.files, mark).map(|()| Err(log.files.clone())),
-            }
+        let kept = |&(g, anew): &(u16, bool)| {
+            let g = usize::from(g.min(1));
+            let hold = held.holds()[g].n;
+            let log = &mut held.logs()[g];
+            let saved = log.saved.clone().filter(|_| anew);
+            // A take reads no line that its saved rows stand for.
+            let rows = log.rows.take().filter(|_| anew || log.saved.is_none());
+            let read = match rows {
+                Some(rows) => Ok(rows),
+                None => {
+                    takes.files(&mut log.files, mark)?;
+                    Err(log.past(!anew))
+                }
+            };
+            Ok((saved.map(|s| Cursor::new(s, hold)), read))
         };
-        let got: io::Result<Vec<_>> = groups.iter().map(kept).collect();
+        let got: io::Result<Vec<_>> = asks.iter().map(kept).collect();
         let got = got.map_err(|e| self.unread(&name, e.into()))?;
-        if got.iter().any(Result::is_err) {
+        let again: Vec<Range> = got.iter().filter_map(|(_, read)| read.as_ref().err()).flatten().copied().collect();
+        if got.iter().any(|(_, read)| read.is_err()) {
             self.tables.read_once();
         }
-        let mut reads = Reads::default();
-        let mut read = |g: u16, files: Vec<File>| -> Result<Vec<Row>, Error> {
+        let mut reads = Reads::of(again);
+        let mut read = |g: u16, lines: Vec<Range>| -> Result<Vec<Row>, Error> {
             let mut out = Vec::new();
-            for f in &files {
-                out.extend(takes.rows(&mut reads, &f.lines, id, g)?);
+            for r in &lines {
+                out.extend(takes.rows(&mut reads, r, id, g)?);
             }
             Ok(out)
         };
-        let out = groups.iter().zip(got).map(|(&g, got)| got.or_else(|files| read(g, files)));
+        let out = asks.iter().zip(got).map(|(&(g, _), (saved, got))| Ok((saved, got.or_else(|lines| read(g, lines))?)));
         out.collect::<Result<_, _>>().map_err(|e| self.unread(&name, e))
     }
 
     /// Answers restores of one resource asked together, given each one's
-    /// durable mark: its rows, both groups' under `one` and its group's
-    /// under `group`, numbered from 1, in kind 6's pieces, or no piece for a
-    /// table not held here; `None` while its take runs. One pass reads them
-    /// all, to the highest mark: no line of a group is written before its
-    /// restore.
+    /// durable mark: its steps, both groups' under `one` and its group's
+    /// under `group`: the saved rows to load, then the rows, numbered from 1,
+    /// in kind 6's pieces; or no step for a table not held here; `None` while
+    /// its take runs. One pass reads them all, to the highest mark: no line
+    /// of a group is written before its restore.
     ///
     /// # Errors
     /// What stops the server: this start's own disk.
-    pub fn restores(&self, asks: &[(&Restore, u64)]) -> Result<Option<Vec<Vec<Piece>>>, Refused> {
+    pub fn restores(&self, asks: &[(&Restore, u64)]) -> Result<Option<Vec<Vec<Step>>>, Refused> {
         let Some((first, _)) = asks.first() else { return Ok(Some(Vec::new())) };
-        let groups: Vec<u16> = asks.iter().flat_map(|(r, _)| r.group.map_or(vec![0, 1], |g| vec![g])).collect();
+        let of = |r: &Restore| r.group.map_or(vec![(0, r.anew), (1, r.anew)], |g| vec![(g, r.anew)]);
+        let groups: Vec<(u16, bool)> = asks.iter().flat_map(|(r, _)| of(r)).collect();
         let mark = asks.iter().map(|(_, m)| *m).max().unwrap_or(0);
-        let read = self.rows(first.resource, &groups, mark).map(|rows| {
-            let mut rows = rows.into_iter();
+        let read = self.rows(first.resource, &groups, mark).map(|read| {
+            let mut read = read.into_iter();
             let each = asks.iter().map(|(r, _)| {
-                let mut mine: Vec<Row> = rows.by_ref().take(r.group.map_or(2, |_| 1)).flatten().collect();
+                let (loads, rows): (Vec<_>, Vec<_>) = read.by_ref().take(r.group.map_or(2, |_| 1)).unzip();
+                let mut mine: Vec<Row> = rows.into_iter().flatten().collect();
                 for (c, row) in (1..).zip(mine.iter_mut()) {
                     row.chain = c;
                 }
-                pieces(mine, self.piece)
+                let loads = loads.into_iter().flatten().map(Step::Next);
+                loads.chain(pieces(mine, self.piece).into_iter().map(Step::Boot)).collect()
             });
             each.collect()
         });
@@ -256,8 +295,25 @@ impl JournalReader {
     ///
     /// # Errors
     /// As [`JournalReader::restores`].
-    pub fn restore(&self, r: &Restore, mark: u64) -> Result<Option<Vec<Piece>>, Refused> {
+    pub fn restore(&self, r: &Restore, mark: u64) -> Result<Option<Vec<Step>>, Refused> {
         Ok(self.restores(&[(r, mark)])?.and_then(|mut p| p.pop()))
+    }
+
+    /// The run of a group's saved rows at `at`. `Ok(None)` while its take
+    /// runs; `Some(None)` once the copy that asked is gone: its table is not
+    /// held here, or was lost and taken again since.
+    ///
+    /// # Errors
+    /// As [`JournalReader::restores`].
+    pub fn run(&self, at: &Cursor) -> Result<Option<Option<Loaded>>, Refused> {
+        let of = at.rows.group;
+        let read = self.held(of.resource).and_then(|(name, held)| {
+            if held.holds()[usize::from(of.group.min(1))].n != at.hold {
+                return Ok(None);
+            }
+            at.run(&*self.tables.takes().disk, self.piece).map(Some).map_err(|e| self.unread(&name, e))
+        });
+        answered(read, None)
     }
 
     /// Answers a read-back, given the durable mark `mark`: the group's
@@ -318,7 +374,7 @@ impl JournalReader {
         };
         let files = files.map_err(|e| self.unread(&name, e.into()))?;
         let mut numbers = Numbers::of(takes.word);
-        let past: Vec<u64> = files.iter().map(|f| numbers.past(&f.lines, f.span.map_or(0, |s| s.rows))).collect();
+        let past: Vec<u64> = files.iter().map(|f| numbers.past(&f.lines)).collect();
         // The entries so far; the lowest index a newer file cut, from which
         // an older one's are gone; and the last a part may still hold.
         let (mut kept, mut gone, mut last) = (BTreeMap::new(), u64::MAX, b.last);
@@ -336,8 +392,8 @@ impl JournalReader {
             }
             let mut own = if up { std::mem::take(&mut kept) } else { BTreeMap::new() };
             let mut cut = gone;
-            for (at, row) in (1..).zip(rows) {
-                let at = past[k] + if numbers.own(&f.lines) { row.chain } else { at };
+            for row in rows {
+                let at = row.chain.wrapping_add(past[k]);
                 match row.body {
                     RowBody::Cut { from } => {
                         drop(own.split_off(&from));
@@ -366,8 +422,9 @@ impl JournalReader {
     fn answer(&self, ask: &ReadAsk) -> Option<ReadAnswer> {
         let answer = match ask {
             ReadAsk::Restore(r, mark) => {
-                self.restore(r, *mark).map(|got| got.map(|pieces| ReadAnswer::Restore(r.clone(), pieces)))
+                self.restore(r, *mark).map(|got| got.map(|steps| ReadAnswer::Restore(r.clone(), steps)))
             }
+            ReadAsk::Run(at) => self.run(at).map(|got| got.map(|run| ReadAnswer::Run(run.map(Box::new)))),
             ReadAsk::Back(b, mark) => self.back(b, *mark).map(|got| {
                 got.map(|read| match read {
                     Some(read) => ReadAnswer::Back(b.clone(), read),
@@ -413,12 +470,14 @@ pub fn pieces(rows: Vec<Row>, cap: u64) -> Vec<Piece> {
     out
 }
 
-/// What the kernel thread asks the reader's thread, each with the durable
-/// mark when it asked.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What the kernel thread asks the reader's thread, a read of the log with
+/// the durable mark when it asked.
+#[derive(Clone, Debug)]
 pub enum ReadAsk {
     /// A reopen's restore (or an open's).
     Restore(Restore, u64),
+    /// The next run of a group's saved rows.
+    Run(Cursor),
     /// A read-back.
     Back(Back, u64),
     /// A piece of a group's log for a reader (spec/LOG.md pick 5).
@@ -444,9 +503,11 @@ impl Weigh for ReadAsk {
 /// What the reader's thread gives back.
 #[derive(Debug)]
 pub enum ReadAnswer {
-    /// A restore's rows, in kind 6's pieces: no piece for a table not held
-    /// here, whose copy must close before the restore ends.
-    Restore(Restore, Vec<Piece>),
+    /// A restore's steps: none for a table not held here, whose copy must
+    /// close before the restore ends.
+    Restore(Restore, Vec<Step>),
+    /// The run asked, or none once the copy that would load it is gone.
+    Run(Option<Box<Loaded>>),
     /// A read-back's entries.
     Back(Back, BackRead),
     /// A piece of a group's log, or none held under the mark, or a table not
@@ -464,13 +525,17 @@ pub enum ReadAnswer {
 }
 
 /// A kernel thread's restores asked of the reader and not yet given to
-/// Node, in the order Node asked them. Node gives a piece's rows to the
+/// Node, in the order Node asked them. Node gives a step's rows to the
 /// restore it asked first, and the reader lets a later ask overtake a
 /// restore that waits for its pair, so an answer is held here until every
 /// one before it has come (spec/SHELL.md 2.15).
 #[derive(Debug, Default)]
 pub struct Asked {
-    waiting: VecDeque<(Restore, Option<Vec<Piece>>)>,
+    waiting: VecDeque<(Restore, Option<Vec<Step>>)>,
+    /// The steps Node may take now, in order.
+    steps: VecDeque<Step>,
+    /// Whether the first [`Step::Next`] of them is asked of the reader.
+    reading: bool,
 }
 
 impl Asked {
@@ -479,19 +544,56 @@ impl Asked {
         self.waiting.push_back((r.clone(), None));
     }
 
-    /// The answer to restore `r`, and the pieces Node may have now: its own
-    /// and those that waited behind it, once none before it waits.
+    /// The answer to restore `r`: Node may take its steps, and those that
+    /// waited behind it, once no restore before it waits.
     ///
     /// # Panics
     /// An answer to a restore not asked, the caller's fault.
-    pub fn answer(&mut self, r: &Restore, pieces: Vec<Piece>) -> Vec<Piece> {
+    pub fn answer(&mut self, r: &Restore, steps: Vec<Step>) {
         let asked = self.waiting.iter_mut().find(|(ask, got)| got.is_none() && ask == r);
-        asked.expect("io: an answer to a restore not asked (spec/SHELL.md 2.15)").1 = Some(pieces);
-        let mut out = Vec::new();
+        asked.expect("io: an answer to a restore not asked (spec/SHELL.md 2.15)").1 = Some(steps);
         while self.waiting.front().is_some_and(|(_, got)| got.is_some()) {
-            out.extend(self.waiting.pop_front().and_then(|(_, got)| got).unwrap_or_default());
+            self.steps.extend(self.waiting.pop_front().and_then(|(_, got)| got).unwrap_or_default());
         }
-        out
+    }
+
+    /// The run asked, in its place among the steps, with the next one's ask
+    /// after it; none drops the rest of its file, whose copy is gone.
+    pub fn read(&mut self, run: Option<Loaded>) {
+        self.reading = false;
+        let Some(k) = self.steps.iter().position(|s| matches!(s, Step::Next(_))) else { return };
+        if let (Some(Step::Next(at)), Some((run, next))) = (self.steps.remove(k), run) {
+            if let Some(next) = next {
+                self.steps.insert(k, Step::Next(next));
+            }
+            self.steps.insert(k, Step::Load(at.rows, run));
+        }
+    }
+
+    /// The run to ask the reader for now: the next of the saved rows once
+    /// one step at most waits before it, so one is read while one is loaded,
+    /// and no more of a file is held.
+    pub fn ahead(&mut self) -> Option<Cursor> {
+        let next = self.steps.iter().take(2).find_map(|s| match s {
+            Step::Next(at) => Some(at.clone()),
+            _ => None,
+        });
+        next.filter(|_| !std::mem::replace(&mut self.reading, true))
+    }
+
+    /// Whether a step waits here for Node alone.
+    #[must_use]
+    pub fn waits(&self) -> bool {
+        matches!(self.steps.front(), Some(Step::Load(..) | Step::Boot(_)))
+    }
+
+    /// The step Node takes next, if it waits here.
+    pub fn step(&mut self) -> Option<Step> {
+        if self.waits() {
+            self.steps.pop_front()
+        } else {
+            None
+        }
     }
 }
 
@@ -661,8 +763,8 @@ fn answer_due(reader: &JournalReader, due: Vec<Waiting>) -> (Vec<(usize, ReadAns
         let ReadAsk::Restore(r2, mark2) = &o.ask else { continue };
         match reader.restores(&[(r, *mark), (r2, *mark2)]) {
             Ok(None) => wait.extend([w, o]),
-            Ok(Some(mut pieces)) => {
-                let (b, a) = (pieces.pop().unwrap_or_default(), pieces.pop().unwrap_or_default());
+            Ok(Some(mut steps)) => {
+                let (b, a) = (steps.pop().unwrap_or_default(), steps.pop().unwrap_or_default());
                 done.push((w.from, ReadAnswer::Restore(r.clone(), a)));
                 done.push((o.from, ReadAnswer::Restore(r2.clone(), b)));
             }
@@ -860,19 +962,24 @@ mod tests {
         // Two pieces each, named by their first row.
         let two = |r: u64| [(10 * r, false), (10 * r + 1, true)];
         let pieces = |r: u64| {
-            two(r).map(|(n, end)| Piece { first: n, last: n, end, rows: Vec::new() }).into_iter().collect::<Vec<_>>()
+            let piece = |(n, end)| Step::Boot(Piece { first: n, last: n, end, rows: Vec::new() });
+            two(r).map(piece).into_iter().collect::<Vec<_>>()
         };
-        let firsts = |p: Vec<Piece>| p.iter().map(|p| (p.first, p.end)).collect::<Vec<_>>();
+        let answer = |asked: &mut Asked, r: u8, n: u64| {
+            asked.answer(&of(r), pieces(n));
+            let first = |s: Step| if let Step::Boot(p) = s { (p.first, p.end) } else { (0, false) };
+            std::iter::from_fn(|| asked.step()).map(first).collect::<Vec<_>>()
+        };
         let mut asked = Asked::default();
         // The first resource twice, as one closed and opened again asks.
         for r in [1, 2, 3, 1] {
             asked.ask(&of(r));
         }
-        assert_eq!(firsts(asked.answer(&of(2), pieces(2))), [], "the first has not come");
-        assert_eq!(firsts(asked.answer(&of(1), pieces(1))), [two(1), two(2)].concat());
-        assert_eq!(firsts(asked.answer(&of(1), pieces(4))), [], "the third has not come");
-        assert_eq!(firsts(asked.answer(&of(3), pieces(3))), [two(3), two(4)].concat());
+        assert_eq!(answer(&mut asked, 2, 2), [], "the first has not come");
+        assert_eq!(answer(&mut asked, 1, 1), [two(1), two(2)].concat());
+        assert_eq!(answer(&mut asked, 1, 4), [], "the third has not come");
+        assert_eq!(answer(&mut asked, 3, 3), [two(3), two(4)].concat());
         asked.ask(&of(5));
-        assert_eq!(firsts(asked.answer(&of(5), pieces(5))), two(5));
+        assert_eq!(answer(&mut asked, 5, 5), two(5));
     }
 }

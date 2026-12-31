@@ -51,7 +51,7 @@ pub const DAMAGE_ROWS: &[(&str, super::Row)] = &[
 
 /// Small dials, so a few rows cross segments: segments of 1 KiB, a margin
 /// of 384 bytes, rounds of 256, rows of 128 at most, pieces of 256.
-const SMALL: Dials = Dials { segment: 1 << 10, margin: 384, cap: 256, row: 128, piece: 256 };
+const SMALL: Dials = Dials { segment: 1 << 10, margin: 384, cap: 256, row: 128, piece: 256, save: 64 << 20 };
 
 /// This life's journal under the small dials.
 fn small(o: &Opened, b: &Booted) -> Result<Journal, String> {
@@ -209,7 +209,7 @@ fn bytes_inside_a_torn_batch_are_no_row() -> Result<(), String> {
 /// value a user wrote, the bytes of a whole row numbered one higher.
 fn with_a_row_inside(chain: u64) -> Result<Row, String> {
     let mut inside = Vec::new();
-    ::io::journal::put(&mut inside, &Rows::from(chain + 1).hard(GB, 1), &mut ::io::journal::Offsets::default());
+    ::io::journal::put(&mut inside, &Rows::from(chain + 1).hard(GB, 1), &mut ::io::offsets::Offsets::default());
     let mut batch = Vec::new();
     wire::batch::begin(&mut batch);
     batch.resize(100, 7);
@@ -291,7 +291,7 @@ fn refused_before_a_quota_stops(call: Call) -> Result<(), String> {
             match j.said() {
                 Some(Said::Free(f)) => _ = space.told(f.free, f.written, f.reserve, f.threads, f.room),
                 Some(Said::Mark(m)) => marked = m.chain,
-                Some(Said::Looked | Said::Lost(..)) => {}
+                Some(Said::Looked | Said::Save(_) | Said::Lost(..)) => {}
                 Some(Said::Stop(s)) => return Err(format!("none refused in {wrote} bytes of data, and then {s:?}")),
                 None => thread::sleep(Duration::from_millis(1)),
             }
@@ -650,7 +650,7 @@ fn the_reader_keeps_up_with_the_segments() -> Result<(), String> {
     // The first restore takes the take's own rows, none.
     let ask = Restore { resource: GA.resource, group: None, last: 0, anew: true };
     let none = reader.restore(&ask, 0).map_err(|e| format!("the first restore: {e}"))?;
-    check!(none.is_some_and(|p| p.iter().all(|p| p.rows.is_empty())), "the first restore gave rows");
+    check!(none.is_some_and(|p| boots(p).iter().all(|p| p.rows.is_empty())), "the first restore gave rows");
     let mut r = Rows::from(1);
     let mut all: Vec<Row> = Vec::new();
     let mut seed = 0x9e37_79b9_7f4a_7c15u64;
@@ -693,7 +693,7 @@ fn the_reader_keeps_up_with_the_segments() -> Result<(), String> {
         if step % 5 == 0 {
             let ask = Restore { resource: GA.resource, group: None, last: mark, anew: true };
             let got = reader.restore(&ask, mark).map_err(|e| format!("step {step}: the restore to {mark}: {e}"))?;
-            let got: Vec<Row> = got.unwrap_or_default().into_iter().flat_map(|p| p.rows).collect();
+            let got: Vec<Row> = boots(got.unwrap_or_default()).into_iter().flat_map(|p| p.rows).collect();
             // Table a's rows, numbered from 1 in the order read (DISK 2.3).
             let want: Vec<Row> = held
                 .iter()

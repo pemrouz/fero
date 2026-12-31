@@ -253,6 +253,8 @@ pub struct Template {
     pub time_steps: bool,
     /// The store thread, whose ends each thread takes.
     pub store: crate::store::StoreThread,
+    /// The way to the saver, which each thread's saves are given.
+    pub saver: crate::saver::ToSaver,
 }
 
 impl std::fmt::Debug for Template {
@@ -339,6 +341,7 @@ impl Template {
             }),
             kept: Arc::clone(&self.kept),
             store: self.store.ends(),
+            saves: self.saver.saves(k),
         };
         let (cluster, disk) = (self.cluster.clone(), self.header.member);
         let make = move || node_of(&made, &cluster, disk);

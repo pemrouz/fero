@@ -25,7 +25,7 @@ use ::io::reader::{BackRead, JournalReader, LogAsk, Piece};
 use ::io::tables::Tables;
 use ::io::tape::Trace;
 use ::io::Refused;
-use common::jr::{mark, send, Machine, Opened, Rows, GA, GB, GC};
+use common::jr::{boots, mark, send, Machine, Opened, Rows, GA, GB, GC};
 use kernel::flow::Ask;
 use kernel::{name_hash, Back, Dials, Feed, LineCall, Node, NodeIn, NodeOpts, NodeOut, Restore, Row, RowBody, Tape};
 use wire::answer::Member;
@@ -38,7 +38,7 @@ use wire::tape::{Group, Hand, Header};
 /// Dials small enough that a few dozen of Node's rows cross segment ends
 /// and fill several pieces: segments of 1 KiB, a margin of 384 bytes,
 /// rounds of 256, rows of 128 at most, pieces of 256.
-const TINY: JDials = JDials { segment: 1 << 10, margin: 384, cap: 256, row: 128, piece: 256 };
+const TINY: JDials = JDials { segment: 1 << 10, margin: 384, cap: 256, row: 128, piece: 256, save: 64 << 20 };
 
 /// This server and its two peers, as the kernel's raft-door table has them.
 const ME: [u8; 16] = [1; 16];
@@ -116,12 +116,12 @@ fn waited<T>(mut f: impl FnMut() -> Result<Option<T>, Refused>) -> Result<T, Ref
 /// Restores asked together, answered once their table is taken.
 fn restored(reader: &JournalReader, asks: &[(Restore, u64)]) -> Result<Vec<Vec<Piece>>, Refused> {
     let asks: Vec<(&Restore, u64)> = asks.iter().map(|(r, m)| (r, *m)).collect();
-    waited(|| reader.restores(&asks))
+    Ok(waited(|| reader.restores(&asks))?.into_iter().map(boots).collect())
 }
 
 /// One restore, answered once its table is taken.
 fn restore(reader: &JournalReader, r: &Restore, mark: u64) -> Result<Vec<Piece>, Refused> {
-    waited(|| reader.restore(r, mark))
+    waited(|| reader.restore(r, mark)).map(boots)
 }
 
 /// One read-back, answered once its table is taken.
@@ -560,12 +560,13 @@ fn a_read_back_gives_the_top_of_its_range_as_the_table_holds_it() {
     rows.extend(again.iter().cloned());
     send(&j, rows, true).unwrap();
     let mark = *mark(&j, again[1].chain).unwrap().last().unwrap();
-    // GA's rows in the order read, each entry with its number.
-    let ga = of(&before, GA);
-    let read = u64::try_from(ga.len()).unwrap();
+    // GA's rows in the order read, each entry with its number: the life
+    // before began its lines at 1, and this one's stand past the last.
+    let ga = of(&before, GA).into_iter().map(|row| (row.chain, row));
+    let read = before.last().unwrap().chain;
     let mine = of(&own, GA).into_iter().chain([&cut]).chain(&again).map(|row| (read + row.chain, row));
     let mut held: Vec<(u64, u64, Vec<u8>, u64)> = Vec::new();
-    for (at, row) in (1..).zip(ga).chain(mine) {
+    for (at, row) in ga.chain(mine) {
         match &row.body {
             RowBody::Entry { index, term, batch } => held.push((*index, *term, batch.clone(), at)),
             RowBody::Cut { from } => held.retain(|e| e.0 < *from),
@@ -669,7 +670,8 @@ fn a_number_names_the_same_row_once_the_table_is_taken_again() {
 /// batches, whole entries that end at its last, and always one.
 #[test]
 fn a_read_back_past_a_mebibyte_gives_its_top_part() {
-    const BIG: JDials = JDials { segment: 4 << 20, margin: 1 << 20, cap: 512 << 10, row: 600 << 10, piece: 1 << 20 };
+    const BIG: JDials =
+        JDials { segment: 4 << 20, margin: 1 << 20, cap: 512 << 10, row: 600 << 10, piece: 1 << 20, save: 64 << 20 };
     let mut m = Machine::new();
     let (o, j, reader, _) = this(&mut m, BIG);
     opened(&reader, &[GA]);
@@ -705,7 +707,8 @@ fn a_read_back_past_a_mebibyte_gives_its_top_part() {
 /// back to the oldest.
 #[test]
 fn a_part_of_a_long_range_opens_the_files_that_hold_it_alone() {
-    const BIG: JDials = JDials { segment: 3 << 20, margin: 1 << 20, cap: 512 << 10, row: 600 << 10, piece: 1 << 20 };
+    const BIG: JDials =
+        JDials { segment: 3 << 20, margin: 1 << 20, cap: 512 << 10, row: 600 << 10, piece: 1 << 20, save: 64 << 20 };
     /// Entries `of` of `GA`, 300 KiB each, one a flush.
     fn write(j: &Journal, next: u64, of: std::ops::RangeInclusive<u64>) {
         for (chain, index) in (next..).zip(of) {
@@ -838,7 +841,7 @@ fn a_resource_s_two_restores_read_the_table_once() {
         match j.said() {
             Some(Said::Mark(mk)) => stream = stream.max(mk.chain),
             Some(Said::Stop(s)) => panic!("the journal stopped: {s:?}"),
-            Some(Said::Free(_) | Said::Looked | Said::Lost(..)) => {}
+            Some(Said::Free(_) | Said::Looked | Said::Save(_) | Said::Lost(..)) => {}
             None => thread::sleep(Duration::from_millis(1)),
         }
     }
@@ -922,7 +925,7 @@ impl Shared {
                     self.marks.insert(m.thread, m);
                 }
                 Some(::io::journal::Said::Stop(s)) => panic!("the journal stopped: {s:?}"),
-                Some(::io::journal::Said::Free(_) | ::io::journal::Said::Looked | ::io::journal::Said::Lost(..)) => {}
+                Some(_) => {}
                 None => thread::sleep(Duration::from_millis(1)),
             }
         }
@@ -1184,7 +1187,7 @@ fn two_threads_replay_through_the_map() {
         let of = |raw: &&Vec<u8>| wire::Reader::new(raw).log_row().is_ok_and(|r| r.group == group);
         // Its tape holds no read-back, so any rising numbers do for one.
         let rows = before.iter().map(|r| (0, r)).chain((1..).zip(&own)).filter(|r| of(&r.1));
-        let taken = [(group, (1..).zip(rows).map(|(k, (c, r))| (c, k, &r[..])).collect::<Vec<_>>())];
+        let taken = [(group, (1..).zip(rows).map(|(k, (c, r))| (c, k, &r[..])).collect::<Vec<_>>(), Vec::new())];
         let groups = [group];
         let made = sim::replay::Made {
             opts: group_opts(t.thread),

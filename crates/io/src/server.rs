@@ -53,6 +53,7 @@ use crate::port::{Bell, Lane, PortBack, PortIn};
 use crate::reader::{JournalReader, ReaderThread};
 use crate::refuse::Refused;
 use crate::room::Room;
+use crate::saver::Saver;
 use crate::sock;
 use crate::steps::StepTimes;
 use crate::tables::Tables;
@@ -263,6 +264,7 @@ pub struct Server {
     /// What it shows.
     watch: Option<Arc<crate::dirhost::Watch>>,
     reader: Option<ReaderThread>,
+    saver: Option<Saver>,
     journal: Option<Journal>,
     tape: Option<TapeWriter>,
     tape_counts: Arc<Counts>,
@@ -361,6 +363,7 @@ impl Server {
         life.lease().looks_at(&t);
         let store = crate::store::Store::open(Arc::clone(&t), life.files(), &o.objects, &o.project)?;
         let store = crate::store::StoreThread::start(store, if o.threads == Threads::One { 1 } else { 2 })?;
+        let saver = Saver::start(Arc::clone(&t))?;
         let bell = Bell::new();
         journal.tell(bell.clone());
         if let Some(m) = &o.meter {
@@ -530,6 +533,7 @@ impl Server {
             group,
             kept: Arc::clone(&kept),
             store: store.ends(),
+            saves: saver.way().saves(0),
         };
         let kthread = thread::Builder::new().name(kernel_thread(0)).spawn(move || kthread::run(make, kit))?;
         bell.bind(kthread.thread().clone());
@@ -560,6 +564,7 @@ impl Server {
                     relay,
                     time_steps: o.time_steps,
                     store,
+                    saver: saver.way(),
                 };
                 let front = Kt {
                     ahead,
@@ -598,6 +603,7 @@ impl Server {
             stats,
             links: Some(links),
             reader: Some(reader),
+            saver: Some(saver),
             journal: Some(journal),
             tape: Some(writer),
             tape_counts,
@@ -931,6 +937,7 @@ impl Server {
         }
         // Each stops as it drops, in this order.
         self.reader = None;
+        self.saver = None;
         let upto = self.journal.take().map_or(0, Journal::stopped);
         self.tape = None;
         upto

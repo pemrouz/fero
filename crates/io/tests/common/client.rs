@@ -170,14 +170,24 @@ pub fn answer_to(s: &mut TcpStream, ask: u64) -> Option<u8> {
 /// A fresh one-time read of group 0's partition on `s`, sub `sub`: the value
 /// of its row `row` once the picture is whole, or the code of its `END`.
 pub fn fresh_read(s: &mut TcpStream, id: &[u8; 16], sub: u64, row: &str) -> Result<Option<Vec<u8>>, u8> {
-    let (mut m, p) = (Vec::new(), part(0));
-    wire::flow::put_sub(&mut m, sub, id, wire::flow::ONE_READ, wire::flow::STATE, 0, &[], Some(&[Step::Text(&p)]))
+    fresh_read_of(s, id, sub, (&part(0), row))
+}
+
+/// The same of partition `p`.
+pub fn fresh_read_of(
+    s: &mut TcpStream,
+    id: &[u8; 16],
+    sub: u64,
+    (p, row): (&str, &str),
+) -> Result<Option<Vec<u8>>, u8> {
+    let (mut m, g) = (Vec::new(), wire::slot::part_group(p.as_bytes()));
+    wire::flow::put_sub(&mut m, sub, id, wire::flow::ONE_READ, wire::flow::STATE, g, &[], Some(&[Step::Text(p)]))
         .unwrap();
     // A message's second byte is its flags.
     m[1] = wire::flow::FRESH;
     s.write_all(&sealed(&m)).unwrap();
     let mut want = Vec::new();
-    wire::change::put_key(&mut want, &[Step::Text(&p), Step::Text(row)], &[]);
+    wire::change::put_key(&mut want, &[Step::Text(p), Step::Text(row)], &[]);
     let (mut inb, mut keys, mut held) = (Frames::default(), Keys::new(), None);
     loop {
         while let Some(f) = inb.whole() {

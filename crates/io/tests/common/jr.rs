@@ -14,8 +14,10 @@ use std::time::{Duration, Instant};
 use ::io::dir::Life;
 use ::io::disk::Disk;
 use ::io::hold::{Taken, Takes};
-use ::io::journal::{Buffer, Dials, Journal, Mark, Offsets, Said, Start, Stop};
+use ::io::journal::{Buffer, Dials, Journal, Mark, Said, Start, Stop};
 use ::io::lease::Error;
+use ::io::offsets::Offsets;
+use ::io::reader::{Piece, Step};
 use ::io::Refused;
 use kernel::{Row, RowBody};
 use wire::rows::Conf;
@@ -27,7 +29,8 @@ use super::{first_file, log_of, named, open_as, who, Scratch, ADDRESS, DIALS};
 
 /// The tables' dials: segments of 64 KiB, a margin of 16 KiB, rounds of
 /// 4 KiB, rows of 8 KiB at most, pieces of 4 KiB.
-pub const JD: Dials = Dials { segment: 64 << 10, margin: 16 << 10, cap: 4 << 10, row: 8 << 10, piece: 4 << 10 };
+pub const JD: Dials =
+    Dials { segment: 64 << 10, margin: 16 << 10, cap: 4 << 10, row: 8 << 10, piece: 4 << 10, save: 64 << 20 };
 
 /// Two groups of two resources.
 pub const GA: Group = Group { resource: [0xa; 16], group: 0 };
@@ -219,13 +222,25 @@ pub fn boot_of(o: &Opened) -> Result<Booted, Error> {
         if t.holds[0].start.table == Table::None {
             o.takes.mark(name, &mut t.holds, Table::Kept(id))?;
         }
-        rows.extend(t.rows.iter().cloned());
+        rows.extend(taken_rows(&t));
         taken.push(t);
     }
     rows.sort_by_key(|r| r.chain);
     let mut offsets = Offsets::default();
-    rows.iter().for_each(|r| offsets.see(r));
+    rows.iter().for_each(|r| _ = offsets.see(r));
     Ok(Booted { rows, start: Start { next: o.next, offsets } })
+}
+
+/// The rows a take read, group 0's first.
+pub fn taken_rows(t: &Taken) -> Vec<Row> {
+    t.logs.iter().filter_map(|l| l.rows.as_ref()).flatten().cloned().collect()
+}
+
+/// The pieces of the log's rows among a restore's steps, of a table with no
+/// saved rows.
+pub fn boots(steps: Vec<Step>) -> Vec<Piece> {
+    let piece = |s| if let Step::Boot(p) = s { p } else { panic!("a step of saved rows: {s:?}") };
+    steps.into_iter().map(piece).collect()
 }
 
 /// The takes, which must give rows.
@@ -317,7 +332,7 @@ pub fn until_up(j: &Journal, chain: u64, up: impl Fn() -> bool) -> (Vec<u64>, Op
                 }
             }
             Some(Said::Stop(s)) => return (marks, Some(s)),
-            Some(Said::Free(_) | Said::Looked | Said::Lost(..)) => {}
+            Some(Said::Free(_) | Said::Looked | Said::Save(_) | Said::Lost(..)) => {}
             None => {
                 if !down && !up() {
                     down = true;

@@ -28,12 +28,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, Thread};
 
-use kernel::Row;
-
-use crate::hold::{id_of, File, Hold, Takes};
-use crate::journal::{Feed, Offsets};
+use crate::hold::{id_of, Hold, Log, Takes};
+use crate::journal::Feed;
 use crate::lease::Error;
 use crate::look::Watch;
+use crate::offsets::Offsets;
+use crate::saves::SavedRows;
 use crate::segment::{full, AGAIN};
 use crate::Refused;
 
@@ -62,17 +62,9 @@ pub struct Held {
     pub watch: Arc<Watch>,
 }
 
-/// Where a group's rows are read from.
-#[derive(Debug)]
-pub struct Log {
-    /// The rows the take read, until a restore takes them.
-    pub rows: Option<Vec<Row>>,
-    /// The files they are in ([`Takes::files`]).
-    pub files: Vec<File>,
-}
-
 impl Held {
-    /// Each group's hold: the store's thread's, and the stop's after it.
+    /// Each group's hold: the store's thread's and the saver's, and the
+    /// stop's after them.
     pub fn holds(&self) -> MutexGuard<'_, Vec<Hold>> {
         self.holds.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -318,16 +310,12 @@ impl Tables {
         let t = match taken {
             Ok(taken) => {
                 self.read_once();
-                let mut offsets = Offsets::default();
-                taken.rows.iter().for_each(|r| offsets.see(r));
-                self.feed.add(offsets);
-                let (g0, g1): (Vec<Row>, Vec<Row>) = taken.rows.into_iter().partition(|r| r.group.group == 0);
-                let log = |(rows, files)| Log { rows: Some(rows), files };
-                let logs = [g0, g1].into_iter().zip(taken.files).map(log).collect();
+                self.feed.add(Offsets::of(&taken.logs));
+                taken.logs.iter().filter_map(|log| log.saved.as_deref()).for_each(|rows| self.feed.sized(rows));
                 let eyes = taken.holds.iter().map(|h| h.eye.clone()).collect();
                 let watch = Arc::new(Watch::new(self.takes.clone(), name, eyes));
                 self.watched(name, taken.holds.first().and_then(|h| id_of(h.start.table)), &watch);
-                Table::Held(Arc::new(Held { holds: Mutex::new(taken.holds), logs: Mutex::new(logs), watch }))
+                Table::Held(Arc::new(Held { holds: Mutex::new(taken.holds), logs: Mutex::new(taken.logs), watch }))
             }
             Err(Error::Refused(r)) => Table::Broken(r),
             Err(Error::Disk(e)) => Table::Stopped(Refused::dir_condemned(format!("the take of the table {name}: {e}"))),
@@ -336,6 +324,22 @@ impl Tables {
         st.full.remove(name);
         st.tables.insert(String::from(name), t);
         st.bells.iter().for_each(Thread::unpark);
+    }
+
+    /// `name`'s `start` names the saved rows `rows`, which later reads of the
+    /// table then load; nothing for a save of a hold that is over.
+    ///
+    /// # Errors
+    /// The disk's error, on a table still held.
+    pub(crate) fn saved(&self, name: &str, rows: SavedRows, hard: (u64, u64)) -> io::Result<()> {
+        let Some(held) = self.held(name) else { return Ok(()) };
+        if self.takes.saved(name, &mut held.holds(), &rows, hard)? {
+            self.feed.sized(&rows);
+            if let Some(log) = held.logs().get_mut(usize::from(rows.group.group)) {
+                log.saved = Some(Arc::new(rows));
+            }
+        }
+        Ok(())
     }
 
     /// Lets every table go (DISK 2.6): each hold's `let-go` line, with

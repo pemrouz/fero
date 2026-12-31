@@ -307,7 +307,14 @@ fn start(root: &Path, disk: &Arc<FaultDisk>, pid: u32) -> Result<Up, String> {
 /// The same with segments of 1 MiB, for a disk that keeps what it was given
 /// (`track`), which reads each file whole at each flush.
 fn small(root: &Path, disk: &Arc<FaultDisk>, pid: u32) -> Result<Up, String> {
-    let dials = journal::Dials { segment: 1 << 20, margin: 128 << 10, cap: 64 << 10, row: 128 << 10, piece: 1 << 20 };
+    let dials = journal::Dials {
+        segment: 1 << 20,
+        margin: 128 << 10,
+        cap: 64 << 10,
+        row: 128 << 10,
+        piece: 1 << 20,
+        save: 64 << 20,
+    };
     start_on(root, disk, pid, (dials, Threads::One), thread::current())
 }
 

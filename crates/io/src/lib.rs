@@ -55,6 +55,8 @@ pub mod meter;
 #[cfg(target_os = "linux")]
 pub mod names;
 #[cfg(target_os = "linux")]
+pub mod offsets;
+#[cfg(target_os = "linux")]
 pub mod port;
 #[cfg(target_os = "linux")]
 pub mod read;
@@ -64,6 +66,10 @@ pub mod reader;
 pub mod room;
 #[cfg(target_os = "linux")]
 pub mod root;
+#[cfg(target_os = "linux")]
+pub mod saver;
+#[cfg(target_os = "linux")]
+pub mod saves;
 #[cfg(target_os = "linux")]
 pub mod segment;
 #[cfg(target_os = "linux")]

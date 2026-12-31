@@ -21,6 +21,8 @@ Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below i
 | `journal.rs`, `segment.rs` | the journal thread, which posts each kernel thread the disk's free space; the thread that makes each segment and the reserve ahead |
 | `read.rs` | a log file read in rows, as a take reads each range |
 | `tables.rs` | the tables this start took, each on a thread of its own, group 0 first, and taken again once lost; one refused stays broken, and why an open waits ([DISK](../../spec/DISK.md) 2.3, 2.10) |
+| `offsets.rs` | what the journal thread keeps of each group as its rows go by: its offsets, and when its rows are next to be saved |
+| `saver.rs`, `saves.rs` | a group's saved rows ([DISK](../../spec/DISK.md) 2.7): the thread that writes them, and the file as a take and a restore read it |
 | `reader.rs` | the reader thread: a group's restore, Raft's read-backs, and each read of the log a log reader asks ([LOG](../../spec/LOG.md) pick 5), from the tables taken; of a table not held here, every kernel thread told it is lost |
 | `root.rs` | the root's tree: `data/`, `data/#log/`, the root's id, a start's `runs/` folder, and `read`, the root read with no server ([DISK](../../spec/DISK.md) 2.11) |
 | `store.rs` | the store thread's work: each ask answered from the table's `start` ([DISK](../../spec/DISK.md) 2.9); the store's exclusive create ([HEAL](../../spec/HEAL.md) 2.3); the store thread, which does each kernel thread's asks and answers them as tape kind 5 |

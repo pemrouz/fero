@@ -21,7 +21,7 @@ use wire::start::{read_start, Range, Table};
 use wire::tape::Group;
 
 use super::fault::{FaultDisk, Keep, Who, World};
-use super::jr::batch;
+use super::jr::{batch, taken_rows};
 use super::{who, Row, Scratch, DIALS};
 use crate::check;
 
@@ -195,7 +195,7 @@ fn a_new_table_is_taken_at_hold_1_and_a_let_go_one_above_it_the_old_files_gone()
     let a = takes(root.path(), 0xa, Arc::new(RealDisk));
     let ta = take(&a)?;
     check!(numbers(&ta) == [1, 1], "the first take holds {:?}", numbers(&ta));
-    check!(ta.rows.is_empty() && ta.holds[0].start.table == Table::None, "a new table has rows or an id");
+    check!(taken_rows(&ta).is_empty() && ta.holds[0].start.table == Table::None, "a new table has rows or an id");
     for g in 0..2 {
         check!(
             names(root.path(), g) == ["hold-1", "start-1-000000000000000a"],
@@ -322,7 +322,7 @@ fn a_take_reads_nothing_before_its_hold_and_misses_no_line_written_while_it_wait
     let_go(&a, &ta, 3)?;
     let tb = waiter.join().map_err(|_| "the take panicked".to_string())?.map_err(|e| format!("a take: {e}"))?;
     // Each group's rows in chain order, group 0's first.
-    check!(chains(&tb.rows) == [(0, 1), (0, 3), (1, 2)], "the take read {:?}", chains(&tb.rows));
+    check!(chains(&taken_rows(&tb)) == [(0, 1), (0, 3), (1, 2)], "the take read {:?}", chains(&taken_rows(&tb)));
     Ok(())
 }
 
@@ -686,19 +686,26 @@ fn a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table() -> Re
     let_go(&a, &ta, 4)?;
     let b = takes(r, 0xb, Arc::new(RealDisk));
     let tb = take(&b)?;
-    check!(chains(&tb.rows) == [(0, 2), (1, 4)], "the take read {:?}", chains(&tb.rows));
+    check!(chains(&taken_rows(&tb)) == [(0, 2), (1, 4)], "the take read {:?}", chains(&taken_rows(&tb)));
     let (s0, s1) = (&tb.holds[0].start, &tb.holds[1].start);
     check!(s0.table == Table::Kept(ID), "the table's id is not kept: {:?}", s0.table);
     check!(s0.ranges == [Range { word: 0xa, lo: 2, hi: 4 }], "group 0's start names {:?}", s0.ranges);
     check!((s1.term, s1.vote) == (3, 1), "group 1's term and vote are {:?}", (s1.term, s1.vote));
     let read = root::read(&RealDisk, r, TABLE).map_err(|e| e.to_string())?;
     check!(chains(&read) == [(0, 2), (1, 4)], "the reader with no server read {:?}", chains(&read));
-    check!(tb.rows.iter().all(|row| !matches!(row.body, RowBody::Entry { index: 2, .. })), "a line past the let-go");
+    check!(
+        taken_rows(&tb).iter().all(|row| !matches!(row.body, RowBody::Entry { index: 2, .. })),
+        "a line past the let-go"
+    );
     // B let go having written nothing: its own range is empty.
     let_go(&b, &tb, 0)?;
     let c = takes(r, 0xc, Arc::new(RealDisk));
     let tc = take(&c)?;
-    check!(chains(&tc.rows) == [(0, 2), (1, 4)], "the take after an empty let-go read {:?}", chains(&tc.rows));
+    check!(
+        chains(&taken_rows(&tc)) == [(0, 2), (1, 4)],
+        "the take after an empty let-go read {:?}",
+        chains(&taken_rows(&tc))
+    );
     let_go(&c, &tc, 0)?;
     fs::remove_file(r.join("data").join("#log").join("000000000000000a-1")).map_err(|e| e.to_string())?;
     let broken = takes(r, 0xd, Arc::new(RealDisk)).take(TABLE, &|| Some(1), &|_| {});
@@ -810,9 +817,13 @@ fn a_value_of_zeros_as_long_as_a_read_is_read_whole() -> Result<(), String> {
         batches(r, 0xa, 2, &[len(2), len(3)], 2 << 20);
         let_go(&a, &ta, 3)?;
         let got = take(&takes(r, 0xb, Arc::new(RealDisk)))?;
-        check!(chains(&got.rows) == [(0, 1), (0, 2), (0, 3)], "long row {long}: the take read {:?}", chains(&got.rows));
+        check!(
+            chains(&taken_rows(&got)) == [(0, 1), (0, 2), (0, 3)],
+            "long row {long}: the take read {:?}",
+            chains(&taken_rows(&got))
+        );
         let read = root::read(&RealDisk, r, TABLE).map_err(|e| e.to_string())?;
-        check!(read == got.rows, "long row {long}: the reader with no server read other rows");
+        check!(read == taken_rows(&got), "long row {long}: the reader with no server read other rows");
     }
     Ok(())
 }
@@ -854,12 +865,12 @@ pub fn timed_take_of_64_mib(rounds: u64) -> (Vec<u64>, Vec<u64>) {
         let at = std::time::Instant::now();
         let got = take(&t).expect("a take");
         taking.push(us(at));
-        assert_eq!(got.rows.len(), usize::try_from(chain - 1).unwrap_or(0), "every row read");
+        assert_eq!(taken_rows(&got).len(), usize::try_from(chain - 1).unwrap_or(0), "every row read");
         let_go(&t, &got, 0).expect("a let-go");
         let at = std::time::Instant::now();
         let read = root::read(&RealDisk, r, TABLE).expect("a read");
         reading.push(us(at));
-        assert_eq!(read.len(), got.rows.len());
+        assert_eq!(read.len(), taken_rows(&got).len());
     }
     (taking, reading)
 }

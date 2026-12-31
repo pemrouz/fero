@@ -327,7 +327,8 @@ impl Load {
     pub fn run(&mut self, writes: u64, stop: &AtomicBool, drain: bool) -> Result<(), String> {
         loop {
             let stopping = stop.load(Ordering::Acquire);
-            if (self.next > writes || stopping) && (self.pending.is_empty() || !drain) {
+            let sent = self.next > writes || stopping;
+            if (sent && self.pending.is_empty()) || (stopping && !drain) {
                 return Ok(());
             }
             if self.link.is_none() && !self.connect() {

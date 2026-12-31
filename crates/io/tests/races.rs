@@ -19,6 +19,7 @@ use std::time::Duration;
 use ::io::disk::Disk;
 use ::io::hold::{Taken, Takes};
 use common::fault::{Op, World};
+use common::jr::taken_rows;
 use common::{process, who, Scratch, DIALS};
 use kernel::RowBody;
 use wire::file::Header;
@@ -59,7 +60,7 @@ fn holds(t: &Taken) -> [u64; 2] {
 
 /// The entry indexes a take read.
 fn entries(t: &Taken) -> Vec<u64> {
-    t.rows
+    taken_rows(t)
         .iter()
         .filter_map(|r| match r.body {
             RowBody::Entry { index, .. } => Some(index),

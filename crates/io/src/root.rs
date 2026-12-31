@@ -154,7 +154,7 @@ pub fn make_dir(disk: &dyn Disk, path: &Path) -> io::Result<()> {
 /// where it does not end in it, then `.new`. A table's note's begins with
 /// `#`, as no table an app opens does, so it is never taken for the note of
 /// a table named like one.
-fn side_of(path: &Path, word: u64) -> PathBuf {
+pub(crate) fn side_of(path: &Path, word: u64) -> PathBuf {
     let (name, word) = (path.file_name().and_then(OsStr::to_str).unwrap_or_default(), word_name(word));
     let note = path.parent().is_some_and(|folder| folder.ends_with(HELD));
     let end = if name.ends_with(&word) { String::new() } else { format!("-{word}") };
