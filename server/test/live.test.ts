@@ -27,6 +27,9 @@ after(() => {
 })
 
 interface Lens { connect(fn: (value: unknown) => void): unknown }
+/** What this file reads of a client's rows, or of one. */
+interface Read { get(): Promise<unknown>, connect(): { ready: Promise<unknown>, value: unknown, disconnect(): void } }
+const plain = (v: unknown): unknown => JSON.parse(JSON.stringify(v))
 
 /** What a server of its own starts with: a dir and an address no other test has. */
 const place = async (): Promise<{ project: string, hosts: string[], me: number, dir: string }> =>
@@ -75,6 +78,34 @@ test('a server and a client in one process: each starts at its first open, a cli
   const again = await fero('orders', { server: true, ...at }) as ServerOpened
   await until('its rows', () => JSON.stringify(again.data.get()) === JSON.stringify({ k1: 41, k2: { qty: 2 } }))
   await again.close()
+})
+
+test('rows a client kept are shown at once by a new link, and a get() beside it waits for the server\'s word on them, with news or with none (share.3; V5-116)', LIMIT, async () => {
+  const at = await place()
+  const served = await fero('kept', { server: true, ...at }) as ServerOpened
+  await led('kept')
+  const kept = await fero('kept', { hosts: at.hosts, hold: '1MB', linger: { ms: 0 } })
+  const { data } = kept as unknown as { data: Read & Record<string, Read> }
+  await kept.set(['a'], 1)
+  await kept.set(['b'], 1)
+  for (const [on, was] of [[data, { a: 1, b: 1 }], [data['a'] as Read, 1]] as const) {
+    for (const news of [false, true]) {
+      const old = on.connect()
+      await old.ready
+      old.disconnect()
+      if (news) await served.set(['a'], 2)
+      const link = on.connect()
+      const got = on.get()
+      await link.ready
+      if (!news) assert.deepEqual(plain(link.value), was, 'the kept rows, at once')
+      // With none, nothing but the word answers it.
+      assert.deepEqual(plain(await got), news ? JSON.parse(JSON.stringify(was).replace(/1/, '2')) : was)
+      link.disconnect()
+      await served.set(['a'], 1)
+    }
+  }
+  await kept.close()
+  await served.close()
 })
 
 test('later opens share the server: a key given again is taken, one unlike what runs is config, naming both (config-cascade.3)', LIMIT, async () => {

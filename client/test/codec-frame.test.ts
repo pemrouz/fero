@@ -48,7 +48,7 @@ test('frames: the seal refuses what the read refuses, and leaves the writer as i
     [(w) => putPing(w), 'Unencodable', 256],
     [(w) => { putPing(w); w.raw(bytes('05000000000000')) }, 'BadVerb'],
     [(w) => w.raw(bytes('1000' + '00000000')), 'VerbNotYet'],
-    [(w) => w.raw(bytes('3004' + '00000000')), 'BadFlags'],
+    [(w) => w.raw(bytes('3008' + '00000000')), 'BadFlags'],
     [(w) => w.raw(bytes('3300' + '05000000' + '01')), 'PastEnd'],
     [(w) => w.raw(bytes('33')), 'PastEnd'],
   ]
@@ -71,7 +71,7 @@ test('frames: a message is put as it stands only with a verb read here and its n
   for (const [verb, flags, why] of [
     [DOOR, 0, 'VerbNotYet'], [VOTE, 0, 'VerbNotYet'], [REPAIRED, 0, 'VerbNotYet'], [CREDIT, 1, 'BadFlags'],
     [0x05, 0, 'BadVerb'], [0x40, 0, 'BadVerb'], [0x00, 0, 'BadVerb'],
-    [SUB, 4, 'BadFlags'], [PING, 4, 'BadFlags'], [0x21, 0x80, 'BadFlags'], [0x20, 2, 'BadFlags'],
+    [SUB, 8, 'BadFlags'], [PING, 4, 'BadFlags'], [0x21, 0x80, 'BadFlags'], [0x20, 2, 'BadFlags'],
     [256, 0, 'Unencodable'], [PING, -1, 'Unencodable'],
   ] as const) {
     refuses(() => putMessage(w, { verb, flags, body: new Uint8Array(0) }), why, `verb ${verb} flags ${flags}`)

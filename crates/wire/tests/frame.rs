@@ -175,7 +175,8 @@ fn the_walk_names_each_verb_s_flags() {
             // Draining, retiring, a disk short and drained (SHAPES 7.3).
             PING => Ok(0b1111),
             // A fresh read's and a place's (SHAPES 7.6).
-            VOTE | VOTED | SUB => Ok(0b11),
+            VOTE | VOTED => Ok(0b11),
+            SUB => Ok(0b111),
             SNAP => Ok(0b1_1111),
             ASK => Ok(1),
             ANSWER => Ok(0b111_1111),

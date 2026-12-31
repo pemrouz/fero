@@ -229,12 +229,12 @@ const logJson = (l: LogRead): J => ({ rows: l.rows.map(stepJson), path: l.path.m
 // A log read's body names itself only on a log read, so a file of before reads as it did.
 const subOf = (m: J): Sub => ({
   sub: Number(m.sub), resource: idOf(m.resource), selector: Number(m.selector), mode: Number(m.mode), group: Number(m.group),
-  cursor: slotsOf(m.cursor), key: nullOr(m.key, (k: J) => k.map(stepOf)), ...(m.log === undefined ? {} : { log: logOf(m.log) }), ...(m.fresh === undefined ? {} : { fresh: m.fresh }),
+  cursor: slotsOf(m.cursor), key: nullOr(m.key, (k: J) => k.map(stepOf)), ...(m.log === undefined ? {} : { log: logOf(m.log) }), ...(m.fresh === undefined ? {} : { fresh: m.fresh }), ...(m.word === undefined ? {} : { word: m.word }),
   ...(m.at === undefined ? {} : { at: entryOf(m.at) }),
 })
 const subJson = (s: Sub): J => ({
   sub: String(s.sub), resource: hex(s.resource), selector: String(s.selector), mode: String(s.mode), group: String(s.group),
-  cursor: slotsJson(s.cursor), key: nullOr(s.key, (k) => k.map(stepJson)), ...(s.log === undefined ? {} : { log: logJson(s.log) }), ...(s.fresh === undefined ? {} : { fresh: s.fresh }),
+  cursor: slotsJson(s.cursor), key: nullOr(s.key, (k) => k.map(stepJson)), ...(s.log === undefined ? {} : { log: logJson(s.log) }), ...(s.fresh === undefined ? {} : { fresh: s.fresh }), ...(s.word === undefined ? {} : { word: s.word }),
   ...(s.at == null ? {} : { at: placeJson(s.at) }),
 })
 // A SNAP's meaning names `cut` and `piece` only when set; its cut row, last of its rows, has
@@ -257,14 +257,15 @@ const snapJson = (s: Snap): J => ({
     ...(s.head === null ? [] : [{ key: s.head.key.map(stepJson), version: partsJson(s.head.version), whole: String(s.head.whole), piece: hex(s.head.piece) }]),
   ],
 })
-// A whole link's DELTA is one whose runs say their index.
+// A whole link's DELTA is one whose runs say their index; the word, of no run, says so itself.
 const deltaOf = (m: J): Delta => ({
-  sub: Number(m.sub), touched: slotsOf(m.touched), whole: m.runs[0]?.index !== undefined,
+  sub: Number(m.sub), touched: slotsOf(m.touched), whole: m.whole ?? m.runs[0]?.index !== undefined,
   runs: m.runs.map((r: J) => ({ timeStep: Number(r.time_step), index: Number(r.index ?? 0), records: r.records.map(recordOf) })),
 })
 const deltaJson = (d: Delta): J => ({
   sub: String(d.sub), touched: slotsJson(d.touched),
   runs: d.runs.map((r) => ({ time_step: String(r.timeStep), ...(d.whole ? { index: String(r.index) } : {}), records: r.records.map(recordJson) })),
+  ...(d.whole && d.runs.length === 0 ? { whole: true } : {}),
 })
 const endOf = (m: J): End => ({ sub: Number(m.sub), code: Number(m.code), where: m.where, earliest: nullOr(m.earliest, slotsOf), ...(m.at === undefined ? {} : { at: entryOf(m.at) }) })
 const endJson = (e: End): J => ({ sub: String(e.sub), code: String(e.code), where: e.where, earliest: nullOr(e.earliest, slotsJson), ...(e.at == null ? {} : { at: entryJson(e.at) }) })

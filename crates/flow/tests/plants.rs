@@ -63,6 +63,7 @@ fn every_row_is_green_and_each_marker_bites() {
             common::log::ROWS,
             common::found::ROWS,
             common::place::ROWS,
+            common::word::ROWS,
         ],
         ..Plants::NONE
     };

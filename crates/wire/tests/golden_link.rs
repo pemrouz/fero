@@ -247,6 +247,10 @@ const CASES: &[&str] = &[
     "bad-msg-credit-flag",
     "bad-msg-credit-trailing",
     "msg-sub-at",
+    "msg-sub-at-word",
+    "msg-sub-partition-word",
+    "bad-msg-sub-word-from-now",
+    "bad-msg-sub-word-one-read",
     "msg-sub-from-now",
     "msg-sub-one-read",
     "msg-sub-one-read-two-slots",
@@ -338,6 +342,8 @@ const CASES: &[&str] = &[
     "msg-delta-at",
     "bad-msg-delta-at-step-0",
     "msg-delta-one",
+    "msg-delta-word",
+    "msg-delta-at-word",
     "bad-msg-delta-no-slot",
     "bad-msg-delta-no-run",
     "bad-msg-delta-run-empty",
@@ -663,9 +669,10 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
         }
         frame::SUB => {
             let s = flow::sub(m.flags, m.body)?;
-            // Fresh and a place in the group's log print only when set, so
+            // Fresh, the word and a place in the group's log print only when set, so
             // a file of before reads as it did.
             let fresh = if s.fresh { ",\"fresh\":true" } else { "" };
+            let word = if s.word { ",\"word\":true" } else { "" };
             let at = s.at.map_or_else(String::new, |p| format!(",\"at\":{}", place(p)));
             // A log read's body prints only on a log read, so a file of
             // before reads as it did.
@@ -688,7 +695,7 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
                 format!(",\"log\":{{\"rows\":{rows},\"path\":{path},\"start\":{start},\"end\":{end}}}")
             });
             format!(
-                "{{\"form\":\"sub\",\"sub\":{},\"resource\":{},\"selector\":{},\"mode\":{},\"group\":{},\"cursor\":{},\"key\":{}{log}{fresh}{at}}}",
+                "{{\"form\":\"sub\",\"sub\":{},\"resource\":{},\"selector\":{},\"mode\":{},\"group\":{},\"cursor\":{},\"key\":{}{log}{fresh}{word}{at}}}",
                 num(s.sub),
                 hex(&s.resource),
                 num(s.selector),
@@ -737,7 +744,13 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
                 let index = if d.whole { format!(",\"index\":{}", num(run.index)) } else { String::new() };
                 format!("{{\"time_step\":{}{index},\"records\":{records}}}", num(run.time_step))
             }));
-            format!("{{\"form\":\"delta\",\"sub\":{},\"touched\":{},\"runs\":{runs}}}", num(d.sub), slots(d.touched))
+            // A run's index says whose it is; the word, of no run, says so.
+            let whole = if d.whole && d.touched.left() == 0 { ",\"whole\":true" } else { "" };
+            format!(
+                "{{\"form\":\"delta\",\"sub\":{},\"touched\":{},\"runs\":{runs}{whole}}}",
+                num(d.sub),
+                slots(d.touched)
+            )
         }
         _ => {
             let e = flow::end(m.flags, m.body)?;

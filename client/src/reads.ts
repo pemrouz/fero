@@ -214,7 +214,8 @@ export class Reads {
     if (kept !== null) {
       // As at a picture ("The handover"): a partition ahead of their place keeps its own row, ready or not.
       const ahead = new Set<string>()
-      for (const g of w.subs.keys()) {
+      for (const [g, s] of w.subs) {
+        s.unsaid = true
         w.has.add(g)
         for (const k of this.#joined(w, g, w.places)) ahead.add(k)
       }
@@ -254,6 +255,7 @@ export class Reads {
       // Behind the floor the row is dropped, for a fresh picture (`#retake` says why).
       if (kept !== null && this.#floorPast({ slot, at: kept.at as Parts }) === null) {
         this.#putBack(kept.rows)
+        p.sub.unsaid = true
         p.places.set(slot, kept.at as Parts)
         p.ready = true
       }
@@ -311,19 +313,19 @@ export class Reads {
    * whole's for the group. `at` is its place there, or null while its picture is pending; null
    * when none holds it. With `lingering`, a lingering selection holds it too: a write's `done`
    * waits for one as for a live one (`subscribe.25`), since a link made inside its linger shows
-   * its rows (client DESIGN 2.3, 2.8).
+   * its rows (client DESIGN 2.3, 2.8). `by`: the subscription that brings its row.
    */
-  holding(key: string, slot: number, lingering = false): { at: Parts | null } | null {
+  holding(key: string, slot: number, lingering = false): { at: Parts | null, by: Sub | undefined } | null {
     // A number step's text names no partition: its slot is not the text's. A lingering
     // selection holds nothing on purpose (`share.2`), but a live partition reads a lingering
     // whole's rows.
     const p = this.#parts.get(key)
-    const mine = p !== undefined && p.slot === slot && !p.done && (lingering || p.holds > 0)
-    if (mine && (p.sub !== null || p.ready)) return { at: p.ready ? this.#placeOf(p) : null }
     const w = this.#whole
+    const mine = p !== undefined && p.slot === slot && !p.done && (lingering || p.holds > 0)
+    if (mine && (p.sub !== null || p.ready)) return { at: p.ready ? this.#placeOf(p) : null, by: p.sub ?? w?.subs.get(p.group) }
     const g = this.res.routes?.groupOf(slot)
     if (w === null || w.done || g === undefined || (w.holds === 0 && !mine && !lingering)) return null
-    return { at: this.#wholeAt(w, g, slot) }
+    return { at: this.#wholeAt(w, g, slot), by: w.subs.get(g) }
   }
 
   /**
@@ -398,6 +400,8 @@ export class Reads {
         p.need.clear()
         if (p.ready && at !== null) p.places.set(p.slot, at)
         p.sub = this.#subs.open(p, p.group, !p.ready)
+        // The whole's rows, so its server's word on them too, if it had not come.
+        p.sub.unsaid = p.ready && w.subs.get(p.group)?.unsaid === true
       })
     }
   }
@@ -562,11 +566,15 @@ export class Reads {
     })
   }
 
-  /** Whether a holder's picture of `key`'s row is in, its place at the floor this process holds for the slot (M-mono). */
+  /**
+   * Whether a holder's picture of `key`'s row is in, its place at the floor this process holds for
+   * the slot (M-mono), and its row not one kept that no server has said a word on yet (`share.3`).
+   */
   #holds(key: string, slot = slotOfText(key)): boolean {
-    const at = this.holding(key, slot)?.at ?? null
+    const held = this.holding(key, slot)
+    if (held === null || held.at === null || held.by?.unsaid === true) return false
     const floor = this.positions.at(slot)
-    return at !== null && (floor === undefined || atOrPast(at, floor))
+    return floor === undefined || atOrPast(held.at, floor)
   }
 
   /** A wait's ends, on this client's clock (get.ts). */
@@ -577,11 +585,11 @@ export class Reads {
   /**
    * `get({ when: test })` (`get.4`; spec/READS.md pick 8): a link on the lens, so it shares its
    * selection's `SUB`, whose callback calls the test where the state rule gives the lens a change
-   * (pick 11), as a callback's call is made; where the link is behind the floor, on a plain
-   * `get()`'s answer in its place, so an older value never passes (`positions.2`). The first truthy
-   * answer resolves with that value (the root's rows, once) and lets go; a throw rejects with it;
-   * an end of the link not its own, a close's, rejects `closed`, or with the link's reason (a name
-   * into an array, `lens.6`).
+   * (pick 11), as a callback's call is made; where the link is behind the floor, or shows rows kept
+   * with no word on them yet, on a plain `get()`'s answer in its place, so an older value never
+   * passes (`positions.2`, `share.3`). The first truthy answer resolves with that value (the root's
+   * rows, once) and lets go; a throw rejects with it; an end of the link not its own, a close's,
+   * rejects `closed`, or with the link's reason (a name into an array, `lens.6`).
    */
   #when(rows: readonly string[], path: readonly Step[], test: (v: unknown) => unknown, opts: GetOpts): Promise<unknown> {
     return new Promise<unknown>((ok, err) => {
@@ -595,8 +603,6 @@ export class Reads {
         go()
         h?.end('disconnect')
       }
-      // A read, so never of rows kept (`share.3`): they go, for a fresh picture.
-      this.#kept.take(rows[0] ?? null)
       // A plain `get()`'s answer may come once it is done; the link's calls do not, since it has ended.
       const look = (v: unknown): void => {
         if (done) return
@@ -644,6 +650,8 @@ export class Reads {
     const w = this.#whole
     if (w === null || w.done || w.holds === 0) return 'none'
     if (!w.ready) return rule('selection.6', () => 'wait', 'answer')
+    // Rows kept wait for each group's word (`share.3`).
+    for (const s of w.subs.values()) if (s.unsaid) return 'wait'
     return this.positions.behind(w.places).length === 0 ? 'answer' : 'wait'
   }
 
@@ -770,6 +778,7 @@ export class Reads {
       })
       s.state = 'live'
       s.fresh = false
+      s.unsaid = false
       // Before any callback: one may disconnect or connect a partition of the group, and the whole
       // holds the group's rows from here on (`selection.4`).
       if (sel.kind === 'whole') sel.has.add(s.group)
@@ -826,6 +835,12 @@ export class Reads {
     // A subscription that went with a cursor is resumed with no picture.
     if (s.state === 'out') s.state = 'live'
     if (s.state !== 'live') fault('a DELTA on a subscription that is not live')
+    // Of nothing: the server's word that no more is on its way.
+    if (d.runs.length === 0) {
+      s.unsaid = false
+      this.#told()
+      return
+    }
     const listed = new Map<number, Parts>()
     for (const t of d.touched) {
       if (!s.covers(t.slot)) fault(`a DELTA listing slot ${t.slot}, not its subscription's`)

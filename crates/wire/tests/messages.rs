@@ -790,7 +790,7 @@ fn each_refusal_is_named() {
         (PING, 0x10),
         (ASK, 2),
         (ANSWER, 0x80),
-        (SUB, 4),
+        (SUB, 8),
         (SNAP, 32),
         (DELTA, 2),
         (END, 0x80),
@@ -1066,6 +1066,18 @@ fn each_refusal_is_named() {
     cases.push((sub(1, 1, &slot, &[]), Refused::BadCursor));
     cases.push((sub(4, 2, &slot, &[0, 0, 0, 0]), Refused::BadCursor));
     cases.push((sub(4, 2, &[0], &[&[0, 0, 0, 1], &slot[..]].concat()), Refused::BadCursor));
+    // Flag bit 2, the word (V5-116), beside a live link with a place alone.
+    let word = |mut m: Vec<u8>| {
+        m[1] |= flow::SUB_WORD;
+        m
+    };
+    assert!(again(&word(at(sub(1, 1, &[1, 7, 0], &[])))).is_ok());
+    assert!(again(&word(sub(2, 1, &slot, &[1, 1, 1, b'a']))).is_ok());
+    cases.push((word(sub(1, 1, &[0], &[])), Refused::BadCursor));
+    cases.push((word(sub(2, 1, &[0], &[1, 1, 1, b'a'])), Refused::BadCursor));
+    cases.push((word(sub(1, 2, &slot, &[])), Refused::BadFlags));
+    cases.push((word(sub(3, 1, &slot, &[1, 1, 1, b'a'])), Refused::BadFlags));
+    cases.push((word(at(sub(4, 2, &[0, 7, 2], &[0, 0, 0, 0]))), Refused::BadFlags));
     cases.push((fresh(sub(1, 1, &[0], &[])), Refused::BadFlags));
     cases.push((fresh(sub(1, 2, &[0], &[])), Refused::BadFlags));
     cases.push((fresh(sub(2, 1, &[0], &[1, 1, 1, b'a'])), Refused::BadFlags));
@@ -1186,8 +1198,10 @@ fn each_refusal_is_named() {
     // the count names are not there.
     cases.push((msg(SNAP, FIRST | CUT, &cut_row(&[0x81, 0x80, 0x80, 0x20], &[])), Refused::TooBig));
     cases.push((msg(SNAP, PIECE, &[1, 1, 0, 1, 0, 0, 0, 0]), Refused::BadLength));
-    // DELTA: no slot touched; no run; a run of no record; a record a
-    // reader must understand.
+    // DELTA: the word, no slot and no run; no slot touched; no run; a run
+    // of no record; a record a reader must understand.
+    assert!(again(&msg(DELTA, 0, &[1, 0, 0])).is_ok());
+    assert!(again(&msg(DELTA, flow::DELTA_AT, &[1, 0, 0])).is_ok());
     cases.push((msg(DELTA, 0, &[1, 0, 1, 0, 0]), Refused::BadCursor));
     cases.push((msg(DELTA, 0, &[1, 1, 3, 0, 0, 1, 0]), Refused::BadCount));
     cases.push((msg(DELTA, 0, &[1, 1, 3, 0, 0, 1, 1, 0, 0]), Refused::BadCount));

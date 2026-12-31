@@ -523,6 +523,7 @@ export class Script {
       const past = (b: Batch): boolean => (entry != null ? b.index > entry.index || (this.overlap && b.index === entry.index) : b.recs.some((r) => this.#holds(ss, r.slot, keyOf(this.#rowsOf(r.rec))) && sends(r.rec.seq, r.slot)))
       const from = ss.book.batches.findIndex((b) => b.group === ss.sub.group && past(b))
       if (from >= 0) this.deltaOf(ss, ss.book.batches.slice(from).filter((b) => b.group === ss.sub.group))
+      if (ss.sub.word) this.wordOf(ss)
     }
     ss.live = true
   }
@@ -546,6 +547,9 @@ export class Script {
     const rows = [...ss.book.rows].filter(([k]) => this.#holds(ss, slotOfText(k), k)).map(([k, r]) => ({ key: [k], version: r.version, value: r.value }))
     this.snap(ss.link, { sub: ss.sub.sub, first: true, last: true, place: this.placeOf(ss), rows })
   }
+
+  /** Puts the word a subscription's `SUB` asked for: a `DELTA` of nothing. */
+  wordOf(ss: ServerSub): void { this.delta(ss.link, { sub: ss.sub.sub, touched: [], runs: [] }) }
 
   /** Puts a subscription's picture's first part, its rows, then `END backpressure`: the picture is cut. */
   cutOf(ss: ServerSub): void {

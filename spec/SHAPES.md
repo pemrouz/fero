@@ -464,7 +464,7 @@ One link joins a pair of machines and serves every group and resource they share
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
 | 1 | verb | `u8` | Section 11.1 | S (20 verbs; slice 2's draft adds 7), P (codes) |
-| 2 | flags | `u8` | By verb. A bit a verb does not name must be zero: a message with one does not decode (`links.3`). A `SUB` names bits 0 and 1 (7.6 field 3), a `SNAP` 0 to 4, a `DELTA` and an `END` 0 | P |
+| 2 | flags | `u8` | By verb. A bit a verb does not name must be zero: a message with one does not decode (`links.3`). A `SUB` names bits 0 to 2 (7.6 field 3), a `SNAP` 0 to 4, a `DELTA` and an `END` 0 | P |
 | 3 | length | `u32` | Bytes of the body. Fixed size, so it can be filled in last | P |
 | 4 | body | by verb | Sections 7.3 to 7.6 | |
 
@@ -625,7 +625,7 @@ Slice 1 builds three selectors: the whole resource, one partition (since V5-49 i
 |---|---|---|---|---|
 | 1 | sub number | `varint` | This link's count of its subscriptions. Later frames name it | N |
 | 2 | resource id | `id16` | Which resource. In slice 1 no resource check rides a `SUB`: a hint `ASK` goes first on a new link (7.5 field 4) | S (field) |
-| 3 | selector kind | `u8` | Section 11.8. Flag bit 0, `fresh` (V5-107), beside kind 3 alone, or the message does not decode: the leader answers at or past Raft's read index (`get.3`). Bit 1: field 6 is a group's place, beside kinds 1 (mode 1) and 4 alone | S (the kinds), P (codes) |
+| 3 | selector kind | `u8` | Section 11.8. Flag bit 0, `fresh` (V5-107), beside kind 3 alone, or the message does not decode: the leader answers at or past Raft's read index (`get.3`). Bit 1: field 6 is a group's place, beside kinds 1 (mode 1) and 4 alone. Bit 2, `word` (V5-116): beside kinds 1 and 2 in mode 1, with a place in field 6: the server says so once it has sent all it holds past it (`DELTA`) | S (the kinds), P (codes) |
 | 4 | mode | `u8` | 1 `state`: a picture, then changes. 2 `log`: records from a place, by selector 1 in the server's own process (10.1 call 3), by 4 over a link. Selectors 2 and 3 are state mode alone, 4 log mode alone: another pair does not decode. Only a place the log no longer holds ends `expired` | S (a mode), P (codes) |
 | 5 | group number | `u16` | Which group's part of the resource this link serves | N, question 6 |
 | 6 | cursor | as 3.3 fields 4 to 6; with flag bit 1, field 8's position and count | Where the reader is. Empty for "from now". Kind 1 in mode 1 and a root's log read name a place so alone, kind 1's of count 0, a log read's with start 0. For a partition (kind 2), it names the partition's slot alone: two or more do not decode, refused as the cursor is read. A slot that is not the key's slot decodes; the server ends that `SUB` `bad-cursor`, as a one-time read of a partition not the group's | S |
@@ -662,6 +662,8 @@ Slice 1 builds three selectors: the whole resource, one partition (since V5-49 i
 | 5 | per run: count | `varint` | Records in the run, at least 1: a leader seals no batch of no record (5.3 field 7) | P |
 | 7 | per run: index | `varint`, 1 or more; with flag bit 0, a whole's | Its entry's index, after field 5: the first run's whole, a later one's step from the run before | P |
 | 6 | per run: records | as 5.2, the log's own bytes | Each with its slot sequence, so each record's version | S (records with slot sequences), O question 17 |
+
+**The word.** A `DELTA` of no slot and no run, 0 in fields 2 and 3, says that nothing is left to send. It goes once on a `SUB` that asked it with flag bit 2, after the runs it was owed; a `SNAP` in its place says as much. One of the two fields 0 without the other does not decode.
 
 Why runs *(reasoned)*: the API gives every log entry its batch's writer time (`e.time`), which the batch header holds and a record does not. A run's step and count cost 2 to 5 bytes a batch (a step of 1 byte under 128 ms, 3 under 35 minutes; a count of 1 up to 127 records), a subscription's first step 6 bytes once, where a `u64` on each record costs 8: under 0.02 bytes a record at 256 records a batch, 2 to 4 at one.
 

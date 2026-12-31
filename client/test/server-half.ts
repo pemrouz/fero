@@ -356,9 +356,11 @@ export const putDelta = (w: Writer, d: DeltaOut): void => {
     const at = beginMessage(w, DELTA, whole ? DELTA_AT : 0)
     let wide = isWide(d.sub, 'sub number')
     w.varint(wide ? 0 : d.sub)
-    putSlots(w, d.touched, false)
+    putSlots(w, d.touched, true)
     checkList(d.runs, 'runs')
-    if (d.runs.length === 0) throw new Refused('BadCount', 'a DELTA of no run')
+    // No slot and no run is the word; one without the other is no DELTA.
+    if (d.runs.length > 0 && d.touched.length === 0) throw new Refused('BadCursor', 'a DELTA of runs that touched no slot')
+    if (d.runs.length === 0 && d.touched.length > 0) throw new Refused('BadCount', 'a DELTA of no run')
     w.varint(d.runs.length)
     let before = 0
     for (const run of d.runs) {

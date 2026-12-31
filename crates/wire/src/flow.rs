@@ -6,7 +6,8 @@
 //! bit 1, a place in the group's log (3.3 field 8), then the
 //! selector's body: for kinds 2 and 3, a partition's key as 5.1's row-key
 //! list of exactly one step, the partition (`record-key.1`); for kind 4, a
-//! log read's. Flag bit 0 is a fresh read's. A whole link and a root's log
+//! log read's. Flag bit 0 is a fresh read's; bit 2, of a live link that
+//! resumes, asks for the word. A whole link and a root's log
 //! read name a place alone, never slots, and a whole link's has a count of
 //! 0. Selector kinds read here (11.8): 1 the whole
 //! resource, 2 one partition's link (since V5-49 item 3), 3 a one-time
@@ -145,6 +146,9 @@ pub const SNAP_AT: u8 = 1 << 4;
 pub const FRESH: u8 = 1;
 /// `SUB`'s flag bit 1: field 6 is a place in the group's log (V5-110).
 pub const SUB_AT: u8 = 1 << 1;
+/// `SUB`'s flag bit 2: a live link that resumes from its place asks for
+/// the word, a [`Delta`] of nothing, once all past it has gone (V5-116).
+pub const SUB_WORD: u8 = 1 << 2;
 /// `DELTA`'s flag bit 0: a whole resource's, each run with its index.
 pub const DELTA_AT: u8 = 1;
 /// `END`'s flag bit 0: its earliest place is an entry of the group's log.
@@ -176,6 +180,8 @@ pub struct Sub<'a> {
     pub at: Option<Place>,
     /// Flag bit 0: a one-time read asked fresh.
     pub fresh: bool,
+    /// Flag bit 2: it asks for the word.
+    pub word: bool,
     /// Field 7: for selector kinds 2 and 3, the partition's key: one step.
     pub key: Option<Steps<'a>>,
     /// Field 7: for selector kind 4, the log read's body.
@@ -434,10 +440,12 @@ impl<'a> Reader<'a> {
 /// kind other than 1 to 4, a mode other than 1 or 2, a partition's link or
 /// a one-time read in log mode, or a log read in state mode;
 /// [`Refused::BadFlags`] for bit 0 beside any selector but a one-time
-/// read's, or bit 1 beside any but a whole link's or a log read's; as
+/// read's, bit 1 beside any but a whole link's or a log read's, or bit 2
+/// beside any but a whole link's or a partition's; as
 /// [`Reader::slots`] or [`Reader::place`] for the cursor;
-/// [`Refused::BadCursor`] for a whole link's that names a slot, or a
-/// partition's link's that names more than one, and [`Refused::BadCount`]
+/// [`Refused::BadCursor`] for a whole link's that names a slot, a
+/// partition's link's that names more than one, or bit 2 beside none, and
+/// [`Refused::BadCount`]
 /// for a whole link's place read in part;
 /// [`Refused::EmptyKey`] for a partition's key with no step,
 /// [`Refused::BadCount`] for one of more than one step; a log read's body
@@ -460,7 +468,11 @@ pub fn sub(flags: u8, body: &[u8]) -> Result<Sub<'_>, Refused> {
     }
     let whole = selector == WHOLE && mode == STATE;
     let fresh = flags & FRESH != 0;
-    if (fresh && selector != ONE_READ) || (flags & SUB_AT != 0 && !whole && selector != LOG_READ) {
+    let word = flags & SUB_WORD != 0;
+    if (fresh && selector != ONE_READ)
+        || (flags & SUB_AT != 0 && !whole && selector != LOG_READ)
+        || (word && !whole && selector != PARTITION)
+    {
         return Err(Refused::BadFlags);
     }
     let group = r.u16()?;
@@ -469,7 +481,11 @@ pub fn sub(flags: u8, body: &[u8]) -> Result<Sub<'_>, Refused> {
     // A whole link's place is the group's log's alone, and a picture is
     // never of part of an entry. A partition's cursor names the partition's
     // slot alone (7.6 field 6); a one-time read's is not limited.
-    if (whole && cursor.left() > 0) || (selector == PARTITION && cursor.left() > 1) {
+    // The word is asked by a link that has a place.
+    if (whole && cursor.left() > 0)
+        || (selector == PARTITION && cursor.left() > 1)
+        || (word && at.is_none() && cursor.left() == 0)
+    {
         return Err(Refused::BadCursor);
     }
     if whole && at.is_some_and(|p| p.count > 0) {
@@ -491,7 +507,7 @@ pub fn sub(flags: u8, body: &[u8]) -> Result<Sub<'_>, Refused> {
     if !r.is_done() {
         return Err(Refused::Trailing);
     }
-    Ok(Sub { sub, resource, selector, mode, group, cursor, at, fresh, key, log })
+    Ok(Sub { sub, resource, selector, mode, group, cursor, at, fresh, word, key, log })
 }
 
 /// Where a `SNAP` begun by [`begin_snap`] starts in its buffer, and where
@@ -882,7 +898,8 @@ impl<'a> Reader<'a> {
 pub struct Delta<'a> {
     /// Field 1.
     pub sub: u64,
-    /// Field 2: at least one slot.
+    /// Field 2: at least one slot, but in the word, which has no run
+    /// either.
     pub touched: Slots<'a>,
     /// Whether it is a whole resource's, each run with its index.
     pub whole: bool,
@@ -893,16 +910,20 @@ pub struct Delta<'a> {
 /// Reads a `DELTA`'s flags and body. `keys` is the room the records' values keep a wide object's keys in.
 ///
 /// # Errors
-/// As [`Reader::slots`] for the slots touched, which hold at least one;
-/// [`Refused::BadCount`] for no run, a run of no record, or an index's step
+/// As [`Reader::slots`] for the slots touched, which hold at least one
+/// where there is a run ([`Refused::BadCursor`]); [`Refused::BadCount`] for
+/// slots and no run, a run of no record, or an index's step
 /// of 0 or past a `u64`; as [`Reader::record`] for each record; [`Refused::Trailing`] for bytes after the last run.
 pub fn delta<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Delta<'a>, Refused> {
     let mut r = Reader::new(body);
     let sub = r.varint()?;
-    let touched = r.slots(Empty::Refused)?;
+    let touched = r.slots(Empty::Allowed)?;
     let count = r.varint()?;
-    if count == 0 {
-        return Err(Refused::BadCount);
+    // No slot and no run is the word; one without the other is no `DELTA`.
+    match (touched.left(), count) {
+        (0, 1..) => return Err(Refused::BadCursor),
+        (1.., 0) => return Err(Refused::BadCount),
+        _ => {}
     }
     let first = r;
     let whole = flags & DELTA_AT != 0;
