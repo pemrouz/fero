@@ -41,6 +41,7 @@
 
 mod common;
 
+use std::cell::Cell;
 use std::io::{self as stdio, Write as _};
 use std::net::TcpStream;
 use std::path::Path;
@@ -55,7 +56,7 @@ use ::io::server::{Opts, Server};
 use ::io::tape::Trace;
 use ::io::{journal, tape};
 use common::bare::{cluster_up, group0, load_on, logs, read_back, tokens, until, Proc};
-use common::client::{answer_to, hello, root_call, sealed, write};
+use common::client::{answer_to, hello, root_call, sealed, write, Client};
 use common::grows;
 use common::replay::{replay_dir, replay_life, Replayed};
 use common::server::{self, led, load_while_turning, open, ports, turn_until, Halts};
@@ -232,13 +233,14 @@ fn a_clean_stop_s_rows_all_reach_the_journal() {
 }
 
 /// Both groups' threads paused, their journal outboxes past a cap of 4 KiB
-/// while the disk holds the journal's write; then a stop, the disk let go
-/// 300 ms after it. Each thread took its part of every one of 1,400 frames
-/// (spec/SHELL.md 2.15). Red before: the last pass's first step set the
-/// pause again, and the asks after it stayed on the thread's queue.
+/// while the disk holds the journal's write, and 300 frames more on their
+/// inboxes; then a stop, the disk let go 300 ms after it. Each thread took
+/// its part of the frames sent after the pause too (spec/SHELL.md 2.15).
+/// Red before: the last pass's first step set the pause again, and the asks
+/// after it stayed on the thread's queue.
 #[test]
 fn a_clean_stop_steps_the_asks_a_pause_holds() {
-    const FRAMES: u64 = 1_400;
+    const FRAMES: u64 = 300;
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     for threads in [tape::Threads::Group, tape::Threads::Shared(2)] {
         let dir = Scratch::new();
@@ -247,26 +249,33 @@ fn a_clean_stop_steps_the_asks_a_pause_holds() {
         let slow = Arc::new(Slow::default());
         let mut o = Opts { threads, ..opts(&dir, &hosts, slow.disk(), &halts) };
         o.run.outbox = 4 << 10;
-        // One seal a frame, so the frames' rows pass the journal's queue
-        // and its outbox's cap, as a held seal's fewer and larger rows do
-        // not (spec/SHELL.md 2.2).
+        // No seal held, and a frame sent a turn until both threads pause:
+        // their rows then pass the journal's queue and the outbox's cap, as
+        // the fewer and larger ones of frames sealed together may not
+        // (spec/SHELL.md 2.2).
         o.run.hold = 0;
         let s = led(o);
-        let mut c = TcpStream::connect(&hosts[0]).unwrap();
-        c.write_all(&hello()).unwrap();
+        let mut c = Client::new(&hosts[0]);
         slow.held.store(true, Ordering::Release);
-        let mut all = Vec::new();
-        for n in 1..=FRAMES {
+        let sent = Cell::new(0);
+        let frame = || {
+            let n = sent.get() + 1;
+            sent.set(n);
             let mut m = Vec::new();
             write(&mut m, 2 * n, n, 0);
             write(&mut m, 2 * n + 1, n, 1);
-            all.extend_from_slice(&sealed(&m));
-        }
-        c.write_all(&all).unwrap();
+            sealed(&m)
+        };
         let paused = |s: &Server| s.views().iter().filter(|v| v.stats.paused.load(Ordering::Acquire)).count();
-        let both = turn_until(&s, 10_000, |s| paused(s) == 2);
+        let both = turn_until(&s, 10_000, |s| {
+            (&c.sock).write_all(&frame()).unwrap();
+            paused(s) == 2
+        });
         slow.held.store(both, Ordering::Release);
         assert!(both, "{threads:?}: {} threads paused, not 2", paused(&s));
+        let before = sent.get();
+        (0..FRAMES).for_each(|_| c.send(&frame()));
+        thread::sleep(Duration::from_millis(300));
         let stopper = thread::spawn(move || s.stop());
         thread::sleep(Duration::from_millis(300));
         slow.held.store(false, Ordering::Release);
@@ -276,7 +285,7 @@ fn a_clean_stop_steps_the_asks_a_pause_holds() {
             grows::places(dir.path()).unwrap().iter().map(|(t, p)| (*t, p.len() as u64)).collect();
         assert_eq!(took.len(), 2, "{threads:?}: taken in part by thread: {took:?}");
         assert_eq!(took[0].1, took[1].1, "{threads:?}: frames taken in part by thread: {took:?}");
-        assert!(took[0].1 > 1_024, "{threads:?}: more than an inbox holds: {took:?}");
+        assert!(took[0].1 > before + FRAMES / 2, "{threads:?}: {before} before the pause: {took:?}");
     }
 }
 
