@@ -57,10 +57,10 @@ use wire::record::{Ending, Numbers, Reason};
 use crate::batch::{Fit, Put, RECORD_MOST};
 use crate::chunks::Chunks;
 use crate::group::Group;
-use crate::hand::OWN;
 use crate::judge::version_of;
 use crate::place::Place;
 use crate::side::{Hook, Side, IN_OVERLAY};
+use crate::streams::OWN;
 use crate::streams::{Kept, Side as Layer};
 use crate::tail::{Kind, Row, Spot};
 

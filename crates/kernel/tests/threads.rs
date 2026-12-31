@@ -1483,13 +1483,12 @@ fn root_call(ask: u64) -> Vec<u8> {
     call_at(ask, 5, 0, NO_PATH)
 }
 
-/// Call 1's buffer: one hand-in of group "none", the end of root call
-/// `ask` on `link`, its value 8.
+/// Call 1's buffer: the end of root call `ask` on `link`, its value 8.
 fn root_end(link: u32, ask: u64) -> Vec<u8> {
     let mut v = Vec::new();
     put_value(&mut v, &Value::Int(8));
     let mut b = Vec::new();
-    wire::hand::put_hand_in(&mut b, &wire::hand::Head::of_no_group(link, ask), wire::hand::Outcome::Ended(&v), 0);
+    wire::step::put_root_end(&mut b, (link, ask), &wire::step::End { code: 0, value: &v }, None);
     let len = u32::try_from(b.len()).unwrap().to_le_bytes();
     [&0u32.to_le_bytes()[..], &[0, 0], &len, &b].concat()
 }

@@ -6,7 +6,7 @@
 
 /// The calls (SHAPES 10.1).
 pub mod call {
-    /// `hand in`: writes app code made and asks of the main thread's own.
+    /// `hand in`: asks of the main thread's own, and its root calls' ends.
     pub const HAND_IN: u8 = 1;
     /// `take`: the items since the last.
     pub const TAKE: u8 = 2;
@@ -28,10 +28,10 @@ pub mod call {
     pub const STEP: u8 = 10;
 }
 
-/// The verb of a hand-in's entry in call 1, where an own ask has `ASK`'s:
+/// The verb of a root call's end in call 1, where an own ask has `ASK`'s:
 /// no message of a link has verb 0 (server/DESIGN.md 2.9, "In Node", item
 /// 5).
-pub const HAND_IN_VERB: u8 = 0;
+pub const ROOT_END_VERB: u8 = 0;
 
 /// The verb of the notes' entry in call 1 (SHAPES 10.2): what the main
 /// thread gave its runs by itself, for the tape alone. No message of a link
@@ -50,7 +50,7 @@ pub mod item {
     pub const NOTICES: u8 = 7;
     /// `read again`: each row a window changed.
     pub const AGAIN: u8 = 8;
-    /// `answers` to an own ask or a handed-in write.
+    /// `answers` to an own ask.
     pub const ANSWERS: u8 = 9;
     /// `opened`: a resource's open is done.
     pub const OPENED: u8 = 10;

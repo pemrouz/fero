@@ -23,10 +23,9 @@
 //! **Call 1** holds entries of two sorts. An own ask is a local link `u32`,
 //! then one whole `ASK` message, read strictly and routed as a client's ask
 //! (`route.rs`); its answer comes up at a take as a kind 9 item, after the
-//! notices and before the local readers' items. A hand-in is verb 0, flags
-//! 0, its length and SHAPES 10.2's bytes, and goes to the group it names;
-//! one of group "none" is a root call's end, read strictly and answered at
-//! once on the call's link. A take hands each call a group took up as kind
+//! notices and before the local readers' items. A root call's
+//! end is verb 0, flags 0, its length and SHAPES 10.2's bytes, read
+//! strictly and answered at once on the call's link. A take hands each call a group took up as kind
 //! 2, last, once its resource's kind 10 has gone.
 //!
 //! **Notices.** One with bit 2 carries, after its bytes, the row as the
@@ -40,8 +39,7 @@ use alloc::vec::Vec;
 use wire::answer::{Answer as Said, DONE};
 use wire::ask::ask as read_ask;
 use wire::frame::{flags_named, ASK};
-use wire::hand::Outcome;
-use wire::line::{health, item, HAND_IN_VERB, NOTES_VERB};
+use wire::line::{health, item, NOTES_VERB, ROOT_END_VERB};
 use wire::num::{ix, ix64, len64, put_u16, put_u32, put_u64, put_varint, varint_len};
 use wire::slot::{slot_group, SLOT_MASK};
 use wire::tape::{Event, Hand};
@@ -72,11 +70,11 @@ const SAID_WRITE: u64 = 9;
 /// One call over the line: calls 1 to 10 of SHAPES 10.1.
 #[derive(Debug, PartialEq, Eq)]
 pub enum LineCall<'a> {
-    /// Call 1: the writes of runs and own asks, back to back, each a
+    /// Call 1: own asks and root calls' ends, back to back, each a
     /// local link `u32`, which must be 0, then a message's head and body:
     /// one whole `ASK` message, as SHAPES 7.2 draws it, an own ask (a
     /// draft: server/DESIGN.md 2.10); or, verb 0, flags 0 and a length,
-    /// then one hand-in of SHAPES 10.2 (2.9).
+    /// then one root call's end of SHAPES 10.2 (2.9).
     HandIn(&'a [u8]),
     /// Call 2: a take, into the caller's buffer.
     Take(&'a mut [u8]),
@@ -267,17 +265,17 @@ impl Node {
         len64(&rows[..end])
     }
 
-    /// Call 1: own asks and hand-ins, in order. Each own ask is read
+    /// Call 1: own asks and root calls' ends, in order. Each own ask is read
     /// strictly and routed as a client's ask from local link 0 (server/
-    /// DESIGN.md 2.10); each hand-in goes to the group it names, after the
-    /// own asks routed before it are judged (2.9). Then each group with
-    /// asks judges them. The notes' entry is for the tape, which has it by
-    /// now: it is counted, and not read. The count of entries taken. Node
-    /// does not encode an ask again: the line's codec writes the legal form,
-    /// and the strict read refuses any other.
+    /// DESIGN.md 2.10); each end is answered after the own asks routed
+    /// before it are judged (2.9). Then each group with asks judges them.
+    /// The notes' entry is for the tape, which has it by now: it is
+    /// counted, and not read. The count of entries taken. Node does not
+    /// encode an ask again: the line's codec writes the legal form, and the
+    /// strict read refuses any other.
     fn hand_in(&mut self, buf: &[u8], out: &mut NodeOut) -> u64 {
-        let bad = "kernel: a hand-in that does not read as own asks and hand-ins, each a local link, then a message, \
-                   is the caller's fault (server/DESIGN.md 2.10; 2.9)";
+        let bad = "kernel: a hand-in that does not read as own asks and root calls' ends, each a local link, then a \
+                   message, is the caller's fault (server/DESIGN.md 2.10; 2.9)";
         let mut rd = Reader::new(buf);
         let mut judge = Vec::new();
         let mut count = 0;
@@ -299,10 +297,10 @@ impl Node {
                     let a = read_ask(flags, body, &mut self.keys).unwrap_or_else(|r| panic!("{bad}: {r:?}"));
                     self.ask(LOCAL | link, flags, body, &a, &mut judge, out);
                 }
-                HAND_IN_VERB if flags == 0 => {
+                ROOT_END_VERB if flags == 0 => {
                     self.judge(&judge, out);
                     judge.clear();
-                    self.hand(body, out);
+                    self.root_end(body, out);
                 }
                 NOTES_VERB if flags == 0 => {}
                 _ => panic!("{bad}: verb {verb:#x}, flags {flags:#x}"),
@@ -363,69 +361,15 @@ impl Node {
         n
     }
 
-    /// One hand-in, into the group its field 1 names (2.9, "In Node", item
-    /// 5). The group's door reads it whole and strictly.
-    fn hand(&mut self, bytes: &[u8], out: &mut NodeOut) {
-        let short = "kernel: a hand-in shorter than its group's 18 bytes is the caller's fault (SHAPES 10.2)";
-        let id: [u8; 16] = bytes.get(..16).and_then(|b| b.try_into().ok()).expect(short);
-        let group = u16::from_le_bytes(bytes.get(16..18).and_then(|b| b.try_into().ok()).expect(short));
-        if id == [0; 16] && group == 0 {
-            self.root_end(bytes, out);
-            return;
-        }
-        let number = *self
-            .ids
-            .get(&id)
-            .expect("kernel: a hand-in naming a resource not open is the caller's fault (server/DESIGN.md 2.9)");
-        assert!(
-            group < 2,
-            "kernel: a hand-in for group {group} is the caller's fault: a resource has groups 0 and 1 (server/DESIGN.md 2.4)"
-        );
-        // A hand-in that does not fit what is left of the open batch stops
-        // before a write (`links.4`; spec/SHELL.md 2.6): the group seals,
-        // and is handed in again the writes from that one on, with the same
-        // head and outcome.
-        let mut rest: Option<Vec<u8>> = None;
-        loop {
-            let now = rest.as_deref().unwrap_or(bytes);
-            self.step_judged(number, group, Input::HandIn(now), "kernel: an id names an open resource");
-            let full = self.fx.full;
-            self.answers(number, group, None, out);
-            let Some(at) = full else { break };
-            let next = (at > 0).then(|| self.writes_from(now, at));
-            self.seal_full(number, group, out);
-            if next.is_some() {
-                rest = next;
-            }
-        }
-    }
-
-    /// A hand-in of the same head and outcome as `bytes`, which the door
-    /// read whole, holding its writes from the `at`th on, cut from the
-    /// bytes as read (`links.4`).
-    #[cold]
-    fn writes_from(&mut self, bytes: &[u8], at: u32) -> Vec<u8> {
-        let h = wire::hand::read(bytes, &mut self.keys).expect("kernel: a hand-in the door read reads again");
-        let mut writes = h.writes();
-        for _ in 0..at {
-            writes.next();
-        }
-        let mut out = Vec::with_capacity(bytes.len());
-        let places = h.places().map(|p| p.bytes());
-        wire::hand::put_hand_in_as(&mut out, &h.head(), h.outcome(), places, h.whole(), writes.left());
-        out.extend_from_slice(writes.bytes());
-        out
-    }
-
-    /// A root call's end, a hand-in of group "none" (2.9, "A root call"):
-    /// read strictly, then answered at once on the call's link, with field
-    /// 12 when its check was owed: `done` with the value, or the code with
-    /// its reason, as a path call's end is.
+    /// A root call's end (2.9, "A root call"): read strictly, then answered
+    /// at once on the call's link, with field 12 when its check was owed:
+    /// `done` with the value, or the code with its reason, as a path call's
+    /// end is.
     fn root_end(&mut self, bytes: &[u8], out: &mut NodeOut) {
-        let h = wire::hand::read(bytes, &mut self.keys).unwrap_or_else(|r| {
-            panic!("kernel: a hand-in of group \"none\" that does not read is the caller's fault (SHAPES 10.2): {r:?}")
-        });
-        let (link, ask) = (h.head().link, h.head().ask);
+        let mut rd = Reader::new(bytes);
+        let e = rd.root_end(&mut self.keys).ok().filter(|_| rd.is_done());
+        let e = e.expect("kernel: a root call's end that does not read is the caller's fault (SHAPES 10.2)");
+        let (link, ask) = (e.link, e.ask);
         let Some((number, owed)) = self.roots.remove(&(link, ask)) else {
             // Under `Threads::Group` the call's link went down, or its
             // resource closed: no answer could reach it, so the end is
@@ -438,12 +382,9 @@ impl Node {
             return;
         };
         self.going.retain(|g| (g.1, g.2) != (link, ask));
-        let answer = match h.outcome() {
-            Outcome::Refused { code, reason: value } => Said { reason: Some(reason(value)), ..said(ask, code) },
-            Outcome::Ended(value) => {
-                Said { result: Some(value), places: h.places().map(|p| p.bytes()), ..said(ask, DONE) }
-            }
-            Outcome::Goes => panic!("kernel: wire's strict read refuses a hand-in of group \"none\" with outcome 0"),
+        let answer = match e.end.code {
+            DONE => Said { result: Some(e.end.value), places: e.places.map(|p| p.bytes()), ..said(ask, DONE) },
+            code => Said { reason: Some(reason(e.end.value)), ..said(ask, code) },
         };
         self.answer_with(link, &answer, owed.then_some(number), None, out);
     }
@@ -551,7 +492,6 @@ impl Node {
         self.ups.retain(|_, (n, _)| *n != number);
         self.roots.retain(|_, (n, _)| *n != number);
         self.going.retain(|g| g.0 != number);
-        self.drop_hand_answers(number);
         self.fresh_closed(number, out);
         self.flow_close(number);
         self.lapse_closed(number);
@@ -878,7 +818,6 @@ impl Node {
         }
         items.extend_from_slice(&self.answered);
         self.answered.clear();
-        self.hand_marks.clear();
         // Kind 12: the fresh points ended, in the order they ended, after
         // the answers, so each entry's notices up to a read index came
         // first.

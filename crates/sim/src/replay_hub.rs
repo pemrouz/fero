@@ -464,8 +464,8 @@ fn most(setting: Setting) -> Option<u64> {
 /// order of the tape that holds them, a `u8` the event's kind, a `u32` the
 /// input's number in the life (from 1, as a digest counts them; of several
 /// threads, the one of the front's record), a `u64` what the call gave
-/// (`NodeOut::line`), and for a take or a read that many bytes of its
-/// buffer, what Node put there. Puts each thread's sent view, in order,
+/// (`NodeOut::line`), and for a take, a read or a step's questions that
+/// many bytes of its buffer, what Node put there. Puts each thread's sent view, in order,
 /// into `sent` when given ([`crate::replay::replay_sent`]). Gives the
 /// inputs replayed when every thread replays the same.
 ///

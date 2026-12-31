@@ -39,7 +39,7 @@ A rule is switched off only by a flag: `RULE_OFF` does nothing here.
 
     # after a change to a rule of one group: its marker bites, in the tables and beside the plain model
     cargo run -q --release -p sim-run -- kernel-events --off <id>
-    cargo run -q --release -p sim-run -- beside hands 1 100 --off <id>
+    cargo run -q --release -p sim-run -- beside steps 1 100 --off <id>
     # the kernel beside the plain model, every rule on
     cargo run -q --release -p sim-run -- beside writes 1 1000
     # the full-stack world

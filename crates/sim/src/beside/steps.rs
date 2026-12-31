@@ -18,7 +18,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use crate::num::{ix, len64};
-use crate::words::{slot_of, CallId, Change, ChangeKind, Guard, HandOutcome, Key, Val, Version};
+use crate::words::{slot_of, CallId, Change, ChangeKind, Ends, Guard, Key, Val, Version};
 use crate::words::{StepAsk, StepReads, StepRow, StepSaid};
 
 use super::draws::Draw;
@@ -93,7 +93,7 @@ struct Try {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct End {
     changes: Vec<Change>,
-    outcome: HandOutcome,
+    outcome: Ends,
 }
 
 impl Try {
@@ -130,10 +130,10 @@ impl Try {
         }
         let throws = self.refused || self.heard % 5 == 4;
         let end = if throws {
-            End { changes: Vec::new(), outcome: HandOutcome::Threw }
+            End { changes: Vec::new(), outcome: Ends::Threw }
         } else {
             let value = Val::Int(i32::try_from(self.heard % 1_000_000).expect("small"));
-            End { changes: self.changes.clone(), outcome: HandOutcome::Ends(value) }
+            End { changes: self.changes.clone(), outcome: Ends::With(value) }
         };
         StepAsk { call, first, behind, changes: end.changes, reads: StepReads::None, ends: Some(end.outcome) }
     }

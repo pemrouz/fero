@@ -1,8 +1,8 @@
 // A scripted line for the main thread's tables (server/DESIGN.md 5.3, J-turn and J-open): it
 // keeps every call, gives each open the next resource number, and gives the takes queued for
 // it, then 0. Items are made by hand, in SHAPES 10.3's bytes. A hand-in is read as Node reads
-// it (hands.ts), and gives the count of its entries.
-import { type Hand, type Own, entries } from './hands.ts'
+// it (entries.ts), and gives the count of its entries.
+import { type RootEnd, type Own, entries } from './entries.ts'
 import type { Note } from './notes.ts'
 import { Judge } from './asks.ts'
 import { Main, useMain } from '../main.ts'
@@ -19,7 +19,7 @@ import { putAnswer, putBatch } from '../../client/test/server-half.ts'
 
 /** One call the line took: its name and what it was given. */
 export type Call =
-  | { call: 'take' } | { call: 'handIn', len: number, own: Own[], hands: Hand[], notes: Note[] } | { call: 'sub', body: Uint8Array }
+  | { call: 'take' } | { call: 'handIn', len: number, own: Own[], ends: RootEnd[], notes: Note[] } | { call: 'sub', body: Uint8Array }
   | { call: 'open', name: string, opts: Uint8Array } | { call: 'close', res: number } | { call: 'fresh', res: number }
   | { call: 'read', res: number, q: ReadQuery } | { call: 'listen', res: number, on: boolean, fields: FieldList | null }
   | { call: 'step', res: number, group: number } | { call: 'other', name: string }
@@ -38,14 +38,14 @@ export class Script implements Line {
   guard: (call: string) => void = () => {}
   handIn(buf: Uint8Array, len: number): number {
     this.guard('handIn')
-    const { own, hands, notes } = entries(buf.subarray(0, len))
-    this.calls.push({ call: 'handIn', len, own, hands, notes })
-    return own.length + hands.length + Math.min(notes.length, 1) - this.short
+    const { own, ends, notes } = entries(buf.subarray(0, len))
+    this.calls.push({ call: 'handIn', len, own, ends, notes })
+    return own.length + ends.length + Math.min(notes.length, 1) - this.short
   }
   /** The own asks of every hand-in, in order. */
   own(): Own[] { return this.calls.flatMap((c) => (c.call === 'handIn' ? c.own : [])) }
-  /** The runs' hand-ins of every call 1, in order. */
-  hands(): Hand[] { return this.calls.flatMap((c) => (c.call === 'handIn' ? c.hands : [])) }
+  /** The root calls' ends of every call 1, in order. */
+  ends(): RootEnd[] { return this.calls.flatMap((c) => (c.call === 'handIn' ? c.ends : [])) }
   /** The notes of every call 1, in order. */
   notes(): Note[] { return this.calls.flatMap((c) => (c.call === 'handIn' ? c.notes : [])) }
   /** Whether a take ends with kind 13 while takes wait, as Node's does when it leaves items behind (SHAPES 10.3); a test that scripts kind 13 itself sets it false. */
@@ -162,9 +162,9 @@ export const answer = (ask: number, code: number, more: Partial<Answer> = {}): A
   home: hasHome(code) ? 0 : null, ...more,
 })
 
-/** A kind 9 item's body: the link, the ask number, the number in a run (0 for an own ask), then the whole ANSWER message. */
-export const answerItem = (link: number, a: Answer, ask = a.ask, number = 0): Uint8Array =>
-  body((w) => { w.u32(link); w.varint(ask); w.varint(number); putAnswer(w, a) })
+/** A kind 9 item's body: the link, the ask number, then the whole ANSWER message. */
+export const answerItem = (link: number, a: Answer, ask = a.ask): Uint8Array =>
+  body((w) => { w.u32(link); w.varint(ask); putAnswer(w, a) })
 
 /**
  * A kind 2 item's body: `link`, then a whole ASK of a call of `method` with `arg`, ask `ask`, on

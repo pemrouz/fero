@@ -15,9 +15,9 @@ use alloc::vec::Vec;
 use super::shapes::Numbers;
 use crate::num::{ix, len64};
 use crate::words::{
-    slot_of, Answer, AnswerOut, Ask, AskBody, CallId, Change, ChangeKind, EndItem, Guard, HandIn, HandOutcome, Judged,
-    Key, LogEntry, PathTally, RowRead, StepAsk, StepReads, StepRow, StepSaid, TableItem, Val, Verdict, Version,
-    ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, DONE, GAP, LEFT_OUT, MOVED, NO_LEADER, RETRY, THREW, UNKNOWN,
+    slot_of, Answer, AnswerOut, Ask, AskBody, CallId, Change, ChangeKind, EndItem, Ends, Guard, Judged, Key, LogEntry,
+    PathTally, RowRead, StepAsk, StepReads, StepRow, StepSaid, TableItem, Val, Verdict, Version, ABSENT_ROW, BAD_KEY,
+    BAD_SHAPE, CONFLICT, DONE, GAP, LEFT_OUT, MOVED, NO_LEADER, RETRY, THREW, UNKNOWN,
 };
 
 use super::record::{write, Item, What};
@@ -76,7 +76,7 @@ enum Rest {
 }
 
 /// What an owed answer answers: a plain write's ask, or a call (a copy of
-/// it, or a write its handler handed in).
+/// it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum For {
     Write,
@@ -131,7 +131,6 @@ pub fn tried(end: &State, q: &StepAsk) -> Result<Tried, (u32, u8)> {
 
 #[derive(Debug)]
 pub struct Plain {
-    server: u32,
     /// The term it leads in.
     term: Option<u64>,
     /// The log the copy holds, from entry 1.
@@ -245,9 +244,8 @@ fn instead(o: &AnswerOut, code: u8, leader: Option<u32>) -> AnswerOut {
 
 impl Plain {
     /// A copy that applied nothing of the log it holds.
-    pub fn new(server: u32, log: Vec<LogEntry>) -> Plain {
+    pub fn new(log: Vec<LogEntry>) -> Plain {
         Plain {
-            server,
             term: None,
             log,
             commit: 0,
@@ -441,50 +439,6 @@ impl Plain {
         Judged { verdict, stamped: Some(at), mark: number }
     }
 
-    /// A handler's turn: its writes are judged with only the guard each
-    /// carries, in the slot leader's own stream, numbered by the slot's
-    /// sequence. A call not taken in this term drops them.
-    pub fn hand_in(&mut self, h: &HandIn, out: &mut Vec<AnswerOut>) -> Vec<Judged> {
-        let me = self.server;
-        let to_hand = |link: u64, s: Said| answer(me, me, (h.session, link, 0), s);
-        let mut js = Vec::new();
-        if !self.runs.contains_key(&h.call) {
-            for (link, _) in &h.changes {
-                self.counts.hands_dropped += 1;
-                out.push(to_hand(*link, code(UNKNOWN)));
-                js.push(Judged { verdict: Verdict::Dropped, stamped: None, mark: 0 });
-            }
-            return js;
-        }
-        for (link, c) in &h.changes {
-            let (key, slot, rest) = (steps_of(&c.key), slot_of(&c.key.partition), self.rest());
-            let end = self.end();
-            let (seq, own) = (end.seqs[ix(slot)] + 1, end.lines.get(&(slot, 0)).map_or(0, |l| l.mark));
-            let at = Version { epoch: 0, seq };
-            let v = self.decide(&key, c, at);
-            let (said, record) = outcome(c, v);
-            // A hand-in is never sent again, so its refusal stays out of the
-            // log.
-            if said.code != DONE {
-                let rest = if said.code == LEFT_OUT { Rest::Entry(0) } else { rest };
-                self.owe(rest, For::Call, to_hand(*link, said), out);
-                js.push(Judged { verdict: v, stamped: None, mark: own });
-                continue;
-            }
-            self.owe(Rest::Batch, For::Call, to_hand(*link, said), out);
-            self.log_item(seq, Numbers { stream: 0, number: seq, floor: seq }, key, record);
-            self.runs.get_mut(&h.call).expect("it runs").rests.push(Rest::Batch);
-            js.push(Judged { verdict: v, stamped: Some(at), mark: seq });
-        }
-        self.runs.get_mut(&h.call).expect("it runs").ended = match &h.outcome {
-            HandOutcome::Goes => return js,
-            HandOutcome::Ends(v) => Some((DONE, Some(v.clone()))),
-            HandOutcome::Threw => Some((THREW, None)),
-        };
-        out.extend(self.runs_due());
-        js
-    }
-
     /// One question of a step (spec/STEPS.md 1), and how many records the
     /// log end it was judged on holds. A look's writes are put back; an
     /// end's stay, and its call's answer rests on that log end.
@@ -507,7 +461,7 @@ impl Plain {
         }
         let checked = match wrong {
             Some(Wrong::Unchecked) => false,
-            Some(Wrong::Refusal) => q.ends != Some(HandOutcome::Threw),
+            Some(Wrong::Refusal) => q.ends != Some(Ends::Threw),
             _ => true,
         };
         if checked && r.moved == Some(true) {
@@ -535,9 +489,8 @@ impl Plain {
                 r.rests.clear();
             }
             r.ended = match outcome {
-                HandOutcome::Goes => unreachable!("a step's end ends it"),
-                HandOutcome::Ends(v) => Some((DONE, Some(v.clone()))),
-                HandOutcome::Threw => Some((THREW, None)),
+                Ends::With(v) => Some((DONE, Some(v.clone()))),
+                Ends::Threw => Some((THREW, None)),
             };
             out.extend(self.runs_due());
         }
@@ -588,7 +541,7 @@ impl Plain {
     /// Raft dropped the batch sealed, while a transfer to `target` ran if it
     /// names one (`writer-judging.11`): what rests on it, or on a record taken
     /// after it, is answered now. A plain write is refused `moved` or
-    /// `no-leader`; a call, and a write its handler handed in, is `unknown`.
+    /// `no-leader`; a call is `unknown`.
     pub fn dropped(&mut self, target: Option<u32>) -> Vec<AnswerOut> {
         self.items.clear();
         self.sealed = None;
@@ -777,7 +730,7 @@ mod tests {
 
     /// A copy that leads in term 1. Its log holds the term's empty entry.
     fn leader() -> Plain {
-        let mut m = Plain::new(0, Vec::new());
+        let mut m = Plain::new(Vec::new());
         m.gained(1);
         m
     }
@@ -886,9 +839,11 @@ mod tests {
             rests(write(1, 0, 1, "a", set(1)), |v| *v == Verdict::Repeat);
             rests(call(9, 6, "g"), |v| *v == Verdict::Call);
             let AskBody::Write(c) = write(1, 0, 0, "i", set(4)).body else { unreachable!("a write") };
-            let h = HandIn { group: 1, call: (8, 1), session: 99, changes: vec![(1, c)], outcome: HandOutcome::Goes };
+            let ends = Some(Ends::With(Val::Null));
+            let q =
+                StepAsk { call: (8, 1), first: true, behind: false, changes: vec![c], reads: StepReads::None, ends };
             let mut now = Vec::new();
-            assert!(m.hand_in(&h, &mut now)[0].logged() && now.is_empty(), "call X's hand-in");
+            assert!(m.step(&q, &mut now).0 == StepSaid::Stands(vec![]) && now.is_empty(), "call X's end");
             m.seal(2).expect("the batch");
             let out = m.dropped(target);
             let mut got: Vec<_> = out
@@ -899,7 +854,7 @@ mod tests {
             let code = if target.is_some() { MOVED } else { NO_LEADER };
             let r = |link: u64, copy: u32| (9, link, copy, code, target);
             let u = |session: u64, link: u64| (session, link, 0, UNKNOWN, None);
-            assert_eq!(got, [u(8, 1), r(1, 1), r(2, 0), r(2, 1), r(3, 0), r(4, 1), r(5, 0), u(9, 6), u(99, 1)]);
+            assert_eq!(got, [u(8, 1), r(1, 1), r(2, 0), r(2, 1), r(3, 0), r(4, 1), r(5, 0), u(9, 6)]);
             let bare = |o: &AnswerOut| {
                 let a = &o.answer;
                 a.version.is_none() && a.current.is_none() && !a.skipped && a.result.is_none()

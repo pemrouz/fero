@@ -39,8 +39,8 @@
 //! tie below 0x02, 0x03, 0x22 and 0x23. A field write
 //! may carry a ttl: the leader refuses it `field-ttl`. Op kind 6 is
 //! `touch` ([`Op::Touch`]): its change an update of a whole row, no `at`,
-//! its value `undefined`, in an ask of one write and in no hand-in (each
-//! else [`Refused::BadOp`]).
+//! its value `undefined`, never in a batch (each else
+//! [`Refused::BadOp`]).
 //!
 //! **A tie** (spec/SURFACE.md 5.17; `presence-rows.4`). More-flags bit 1
 //! ([`MORE_TIE`]) says the write ties its row to the ask's stream, its
@@ -678,8 +678,8 @@ impl<'a> Reader<'a> {
     }
 
     /// One write of an ask, its values read by their structure: for bytes
-    /// [`Reader::ask_write`] read strictly before, such as a hand-in's
-    /// changes once the hand-in is read ([`crate::hand`]). It gives what
+    /// [`Reader::ask_write`] read strictly before, a step's
+    /// writes once its question is read ([`crate::step`]). It gives what
     /// that read gave. The strict read stands apart from this one, so the
     /// read of an ask on the plain write path is as it was.
     pub(crate) fn ask_write_by_structure(&mut self) -> Result<Write<'a>, Refused> {

@@ -12,16 +12,16 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::num::{ix, ix64};
+use crate::num::ix;
 use crate::trace::Trace;
-use crate::words::{slot_of, AnswerOut, AskBody, CallId, StepAsk, StepSaid, Verdict, Version, UNKNOWN};
+use crate::words::{slot_of, AnswerOut, AskBody, CallId, StepAsk, StepSaid, Verdict, UNKNOWN};
 
-use super::copy::Copy;
+use super::copy::{both_hold, follow, Copy};
 use super::draws::{Draw, How, Writers};
 use super::record::{read, Item};
 use super::state::Wrong;
 use super::steps::{Kept, Lines};
-use super::{Seen, HANDS};
+use super::{Seen, STEPS as DRAWS};
 
 /// How many steps a seed has.
 const STEPS: u32 = 400;
@@ -55,7 +55,7 @@ struct Alone<'a> {
 /// # Panics
 /// When a step did not act alone, or a call is answered twice or too soon.
 pub fn alone(seed: u64, wrong: Option<Wrong>, seen: &mut Seen) {
-    let how = How { writers: 6, most: 2, stays: 3, ..HANDS };
+    let how = How { writers: 6, most: 2, stays: 3, ..DRAWS };
     let mut c = [Copy::new(0, Vec::new()), Copy::new(1, Vec::new())];
     c.iter_mut().for_each(|c| c.p.wrong = wrong);
     let mut r = Alone {
@@ -93,9 +93,11 @@ impl Alone<'_> {
         match (self.lead, self.d.below(100)) {
             (Some(l), 0..=34) => self.judge(l),
             (Some(l), 35..=54) => self.seal(l),
-            (Some(l), 55..=71) => self.follow(l),
-            (Some(l), 72..=93) => self.commits(l),
-            (Some(l), _) if !self.d.one_in(3) => self.commits(l),
+            (Some(l), 55..=71) => {
+                follow(&mut self.c, l, self.beside);
+            }
+            (Some(_), 72..=93) => self.commits(),
+            (Some(_), _) if !self.d.one_in(3) => self.commits(),
             _ => self.leads(),
         }
         for n in 0..if self.beside { 2 } else { 0 } {
@@ -120,8 +122,8 @@ impl Alone<'_> {
     /// A write, or a call, which goes up to the stand-in at once.
     fn judge(&mut self, l: u32) {
         self.w.marks(&self.c[ix(l)].p.log_end());
-        // An ask sent again has an ask number of its own on its link (SHAPES
-        // 10.2, "A hand-in names its call by link and ask number alone").
+        // An ask sent again has an ask number of its own on its link: a step
+        // names its call by its link and ask number alone (SHAPES 10.2).
         let mut a = self.w.ask(&mut self.d);
         a.link_ask += u64::from(core::mem::take(&mut a.copy)) << 32;
         let (mut out, mut ko) = (Vec::new(), Vec::new());
@@ -163,7 +165,7 @@ impl Alone<'_> {
                     let mut m = moved.get();
                     m[ix(slot_of(&c.key.partition))] += 1;
                     moved.set(m);
-                    versions.push(c.key.clone());
+                    versions.push(c.clone());
                 }
             }
             (said, before)
@@ -182,18 +184,7 @@ impl Alone<'_> {
             assert!(last.is_none_or(|l| l < order), "steps kept out of the order taken, {}: {call:?}", self.at);
             self.kept.insert(call, k);
         }
-        // The versions the writers know are of the log end.
-        let end = self.c[ix(n)].p.log_end();
-        for key in versions {
-            let bytes = super::tree::key_out(&super::tree::steps_of(&key));
-            for i in &end {
-                if let crate::words::EndItem::Row { key: k, version, .. } = i {
-                    if *k == bytes {
-                        self.w.versions.insert(key.clone(), Version { ..*version });
-                    }
-                }
-            }
-        }
+        self.w.knows(&self.c[ix(n)].p.log_end(), &versions);
         self.told(n, &out);
     }
 
@@ -250,29 +241,10 @@ impl Alone<'_> {
         self.told(l, &out);
     }
 
-    /// The follower takes the leader's log, cut first where its own differs.
-    fn follow(&mut self, l: u32) {
-        let from = self.shared();
-        let more = self.c[ix(l)].p.log[ix64(from)..].to_vec();
-        let f = &mut self.c[ix(1 - l)];
-        if let Some(e) = f.p.log.get(ix64(from)).filter(|_| self.beside) {
-            f.k.cut(e.index);
-        }
-        f.p.log.truncate(ix64(from));
-        f.p.log.extend(more);
-    }
-
-    fn shared(&self) -> u64 {
-        let both = self.c[0].p.log.iter().zip(&self.c[1].p.log);
-        both.map_while(|(a, b)| (a == b).then_some(a.index)).last().unwrap_or(0)
-    }
-
     /// What both logs hold commits, up to an entry of the leader's term, and
     /// each copy applies some of it.
-    fn commits(&mut self, l: u32) {
-        let same = &self.c[ix(l)].p.log[..ix64(self.shared())];
-        let top = same.iter().rev().find(|e| e.term == self.term).map_or(0, |e| e.index);
-        self.commit = self.commit.max(top);
+    fn commits(&mut self) {
+        self.commit = self.commit.max(both_hold(&self.c, self.term));
         for n in 0..2 {
             let c = &mut self.c[ix(n)];
             let (mut out, mut ko) = (Vec::new(), Vec::new());

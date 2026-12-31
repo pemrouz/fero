@@ -1,6 +1,6 @@
 // server/handler/ask.ts held to wire's golden files (server/DESIGN.md 2.9): each legal question's
 // meaning, written by putQuestion, is its bytes, and the tests' strict reader (asks.ts) reads them
-// back to that meaning; a root call's end reads back as the hand-in the kernel takes.
+// back to that meaning; and each root call's end the same way (entries.ts).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -12,7 +12,7 @@ import { type Ended } from '../handler/end.ts'
 import { putQuestion, putRootEnd } from '../handler/ask.ts'
 import { NOTE } from '../handler/given.ts'
 import { questions } from './asks.ts'
-import { entries, readHand } from './hands.ts'
+import { entries, readRootEnd } from './entries.ts'
 import { NOTES } from './notes.ts'
 
 const valueBytes = (v: unknown): Uint8Array => {
@@ -58,18 +58,23 @@ test('the reader refuses every question wire refuses: each bad golden file', () 
   }
 })
 
-const ended = (end: Ended, places: Parameters<typeof putRootEnd>[3] = null): Uint8Array => {
-  const w = new Writer(64)
-  putRootEnd(w, { link: 7, ask: 3 }, end, places)
-  return w.copy()
-}
-
-test('a root call\'s end: of group "none", with its value or its code, and where its run\'s asks wrote', () => {
-  const places = [{ slot: 5, at: { epoch: 0, seq: 9 } }]
-  const value = readHand(ended({ code: 0, value: valueBytes('ok') }, places))
-  assert.deepEqual([value.group, value.link, value.ask, value.outcome, value.places, value.changes], [0, 7, 3, { kind: 'ended', value: 'ok' }, places, []])
-  assert.deepEqual(readHand(ended({ code: 0, value: valueBytes(null) })).places, null)
-  assert.deepEqual(readHand(ended({ code: 56, value: valueBytes('boom') })).outcome, { kind: 'refused', code: 56, reason: 'boom' })
+test('each golden root call\'s end: a legal one\'s meaning writes its bytes and reads back, and the reader refuses each bad one', () => {
+  const all = files('root-end')
+  assert.equal(all.length, 3)
+  for (const f of all) {
+    const { meaning: m, bytes } = read(f)
+    const w = new Writer(64)
+    const places = m.places === null ? null : (m.places as { slot: string, at: { epoch: string, seq: string } }[]).map((x) => ({ slot: Number(x.slot), at: { epoch: Number(x.at.epoch), seq: Number(x.at.seq) } }))
+    const end = endOf(m.end) as Ended
+    putRootEnd(w, { link: Number(m.link), ask: Number(m.ask) }, end, places)
+    assert.deepEqual(w.copy(), bytes, `${f}: the bytes written`)
+    const { outcome: o, ...rest } = readRootEnd(bytes)
+    assert.deepEqual(rest, { link: Number(m.link), ask: Number(m.ask), places }, f)
+    assert.deepEqual(o.kind === 'ended' ? { code: 0, value: valueBytes(o.value) } : { code: o.code, value: valueBytes(o.reason) }, end, `${f}: the end read`)
+  }
+  const bad = files('bad-root-end-')
+  assert.ok(bad.length >= 6, `${bad.length} bad files`)
+  for (const f of bad) assert.throws(() => readRootEnd(read(f).bytes), Error, f)
 })
 
 test('call 1\'s entries: an end with no flags, and the notes once, last', () => {
@@ -78,9 +83,9 @@ test('call 1\'s entries: an end with no flags, and the notes once, last', () => 
     for (const [verb, flags, body] of all) { w.u32(0); w.u8(verb); w.u8(flags); w.u32(body.length); w.raw(body) }
     return w.copy()
   }
-  const end = ended({ code: 0, value: valueBytes(1) }), notes = Uint8Array.of(7, 3, NOTE.time, 5)
+  const { bytes: end } = read('root-end.txt'), notes = Uint8Array.of(7, 3, NOTE.time, 5)
   const got = entries(call([0, 0, end], [0, 0, end], [NOTES, 0, notes]))
-  assert.deepEqual([got.own.length, got.hands.length, got.notes.length], [0, 2, 1])
+  assert.deepEqual([got.own.length, got.ends.length, got.notes.length], [0, 2, 1])
   assert.throws(() => entries(call([0, 1, end])), /flags 1/)
   assert.throws(() => entries(call([NOTES, 0, notes], [0, 0, end])), /after the notes/)
   assert.throws(() => entries(call([NOTES, 0, notes], [NOTES, 0, notes])), /after the notes/)

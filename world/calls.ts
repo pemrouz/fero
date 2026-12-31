@@ -53,7 +53,7 @@ import { type RunInfo, type Sim, type Threads, PROJECT } from './wasm.ts'
 import { type At, OWN, methodTable, sendWrite } from './server-app.ts'
 import { LifeGiven, RunGiven } from './given.ts'
 import { NOTES } from '../server/test/notes.ts'
-import { readHand } from '../server/test/hands.ts'
+import { readRootEnd } from '../server/test/entries.ts'
 import { type Asked, questions, saidTo } from '../server/test/asks.ts'
 
 /** Call 1's verb for a root call's end. */
@@ -449,7 +449,7 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
       }
       if (x.verb === NOTES) continue
       if (x.verb !== END) throw new Error(`call 1: an entry of verb ${x.verb}`)
-      const k = readHand(x.body)
+      const k = readRootEnd(x.body)
       runs.push({ link: k.link, ask: k.ask, body: x.body })
       if ((byCall.get(`${k.link}:${k.ask}`)?.run ?? null) === null) throw new Error(`an end of call ${k.ask} on link ${k.link}, no root call the life ran`)
     }

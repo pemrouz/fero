@@ -21,20 +21,14 @@ import type { Ended } from './end.ts'
 /** A call: the link it came up with, and its number there. */
 export interface Of { readonly link: number, readonly ask: number }
 
-/** Group "none"'s bytes: a root call's end names no group. */
-const NO_GROUP = new Uint8Array(18)
-const ENDED = 1, REFUSED = 2, PLACED = 0x40
-
 /** Appends a root call's end, `places` where its run's asks wrote, or null (spec/METHODS.md pick 20). */
 export const putRootEnd = (w: Writer, { link, ask }: Of, { code, value }: Ended, places: readonly SlotAt[] | null): void => {
-  w.raw(NO_GROUP)
   w.u32(link)
   w.varint(ask)
-  w.u8(code !== 0 ? REFUSED : places === null ? ENDED : ENDED | PLACED)
-  if (code !== 0) w.u8(code)
+  w.u8(code)
   w.raw(value)
+  w.u8(places === null ? 0 : 1)
   if (places !== null) putSlots(w, places, true)
-  w.varint(0)
 }
 
 const END = 1, FIRST = 2, BEHIND = 4

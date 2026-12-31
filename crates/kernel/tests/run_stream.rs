@@ -22,25 +22,22 @@
 //! - the stream check comes first: a repeat and a `gap` behind a live
 //!   call are answered as such; and an ask slice 1 leaves out is refused
 //!   `retry` first, and left out once the run has ended;
-//! - a hand-in's write is never refused here, in the own stream or, with
-//!   `stream-numbers.12` off, in its call's;
 //! - with the `tally` feature, the judgements, and the room of the names,
 //!   which is used again;
 //! - with the `switch` feature, the rule switched off takes the ask.
 
 use kernel::judge::LEFT_OUT;
-use kernel::{Answer, Input, Reply};
+use kernel::{Answer, Reply};
 #[cfg(feature = "switch")]
 use rule::copy::bites_saying;
 use wire::change::{Step, STEP_MAX};
 use wire::code::{GAP, RETRY, UNKNOWN};
-use wire::hand::Outcome;
 use wire::slot::slot_of;
 use wire::value::Value;
 
 mod common;
-use common::ask::{ask, enc, Ask, What};
-use common::bench::{hand_in, head, Bench, Said};
+use common::ask::{ask, Ask, What};
+use common::bench::{Bench, Said};
 
 /// The partition most asks here are on.
 const P: Step<'static> = Step::Text("p");
@@ -98,7 +95,7 @@ fn call(stream: u64, number: u64, part: Step<'static>) -> Ask {
 }
 
 /// The answer of the call `a` by `code`: 0 with the value its handler
-/// ended with ([`Bench::hand`]).
+/// ended with ([`Bench::over`]).
 fn ended(a: &Ask, code: u8) -> Said {
     if code == 0 {
         a.refused(0).with(&Value::Int(1))
@@ -153,21 +150,12 @@ impl Bench {
         mark
     }
 
-    /// A hand-in of `call`, with whole-row sets on `sets` of `part`
-    /// numbered in the run from `first`, and whether the handler ends: the
-    /// answers at once.
-    fn hand(&mut self, call: &Ask, first: u64, part: Step<'static>, sets: &[&str], ends: bool) -> Vec<Said> {
-        let value = enc(&Value::Int(1));
-        let outcome = if ends { Outcome::Ended(&value) } else { Outcome::Goes };
-        let set = |(row, number): (&&str, u64)| ask(row, &[], What::Set(Value::Int(1))).part(part).numbered(number);
-        let changes: Vec<Ask> = sets.iter().zip(first..).map(set).collect();
-        self.step(Input::HandIn(&hand_in(&head(call.name()), outcome, false, &changes)));
-        self.now()
-    }
-
-    /// The handler of `call` ends, with no change.
-    fn ends(&mut self, call: &Ask) -> Vec<Said> {
-        self.hand(call, 1, P, &[], true)
+    /// The end of the step of `call` with the int 1, after a whole-row set
+    /// on each of `rows` of its partition: the answers at once.
+    fn over(&mut self, call: &Ask, rows: &[&str]) -> Vec<Said> {
+        let set = |row: &&str| ask(row, &[], What::Set(Value::Int(1))).part(call.key[0].clone());
+        let writes: Vec<Ask> = rows.iter().map(set).collect();
+        self.end_as(call.name(), 0, &Value::Int(1), &writes)
     }
 
     /// The open batch sealed, and Raft drops it: the answers.
@@ -187,7 +175,7 @@ impl Bench {
         out.sort_unstable();
         let (open, count) = self.g.open();
         out.push(format!("open {count} {open:?}"));
-        self.g.waiting_hands(&mut |a, hand| out.push(format!("waits {a:?} {hand}")));
+        self.g.waiting(&mut |a| out.push(format!("waits {a:?}")));
         out.push(format!("applied {}", self.g.applied()));
         out
     }
@@ -256,7 +244,7 @@ fn a_copy_of_a_refused_ask_is_judged_afresh() {
     }
     // The handler ends, its take record long committed: the call is
     // answered and leaves. The next copy is judged by the steps below.
-    assert_eq!(t.ends(&running), [ended(&running, 0)]);
+    assert_eq!(t.over(&running, &[]), [ended(&running, 0)]);
     t.taken(&w.copy(8));
     // The number is now at the mark: a copy of the call that shared it is
     // a repeat of the write, which waits for the write's record.
@@ -272,23 +260,16 @@ fn a_run_is_live_until_its_handler_ends_and_not_until_its_answer_leaves() {
     t.taken(&running);
     let w = write(1, 2, P);
     t.behind(&w);
-    // The take record commits, the call goes up, its handler hands in a
-    // write and goes on: live through each.
+    // The take record commits, and the call goes up: live through each.
     assert_eq!(t.through(), []);
     t.behind(&w.copy(1));
     assert_eq!(t.take(), [running.name()]);
     t.behind(&w.copy(2));
-    assert_eq!(t.hand(&running, 1, P, &["h"], false), [], "the handed-in write waits for its record");
-    t.behind(&w.copy(3));
-    // The handler ends with one more write, so the call's answer waits
-    // for that record: the run is not live from here.
-    assert_eq!(t.hand(&running, 2, P, &["i"], true), [], "the end waits for the run's records");
-    t.taken(&w.copy(4));
-    // The commit sends the handed-in writes' answers, the write's, then
-    // the call's.
-    let sent = t.through();
-    assert_eq!(sent.len(), 4);
-    assert_eq!(sent[2..], [w.copy(4).done(4), ended(&running, 0)]);
+    // Its step ends with a write, so the call's answer waits for that
+    // record: the run is not live from here.
+    assert_eq!(t.over(&running, &["h"]), [], "the end waits for its step's record");
+    t.taken(&w.copy(3));
+    assert_eq!(t.through(), [w.copy(3).done(3), ended(&running, 0)]);
 }
 
 #[test]
@@ -404,14 +385,14 @@ fn each_run_holds_its_own_partition_when_another_leaves() {
             t.taken(c);
         }
         assert_eq!(t.through(), []);
-        assert_eq!(t.ends(&calls[leaves]), [ended(&calls[leaves], 0)]);
+        assert_eq!(t.over(&calls[leaves], &[]), [ended(&calls[leaves], 0)]);
         stays_and_gone(&mut t, &parts, leaves);
         // By a commit that answers its end, which waited.
         let mut t = lead(2);
         for c in &calls {
             t.taken(c);
         }
-        assert_eq!(t.ends(&calls[leaves]), [], "the end waits for the take record");
+        assert_eq!(t.over(&calls[leaves], &[]), [], "the end waits for the take record");
         assert_eq!(t.through(), [ended(&calls[leaves], 0)]);
         stays_and_gone(&mut t, &parts, leaves);
         // By a drop of the batch that holds its take record: the calls
@@ -510,66 +491,21 @@ fn an_ask_slice_1_leaves_out_is_refused_retry_first_and_left_out_once_the_run_en
     // An ask of two items, which slice 1 leaves out.
     let two = write(1, 2, P).count(2);
     t.behind(&two);
-    assert_eq!(t.ends(&running), [ended(&running, 0)]);
+    assert_eq!(t.over(&running, &[]), [ended(&running, 0)]);
     assert_eq!(t.judge(&two.copy(1)), [two.copy(1).refused(LEFT_OUT)]);
-}
-
-#[test]
-fn a_hand_ins_write_is_never_refused_behind_a_live_call() {
-    // Writer 1 has two calls that run: one on a partition of the other
-    // slot, taken first, and one on p. The handler of the call on p
-    // writes to the other call's partition, and to its own. Neither write
-    // is refused: a hand-in's write is the run's own. In the own stream
-    // no run could match. With `stream-numbers.12` off the write goes in
-    // its call's stream under its call's number, which is past that
-    // stream's mark in the other slot, and the other call is live there:
-    // only the check passing over a hand-in's write keeps it from
-    // `retry`. A copy of this binary runs this test so (below).
-    let mut t = lead(2);
-    let far = far();
-    let other = call(1, 1, far);
-    t.taken(&other);
-    t.taken(&write(1, 1, P));
-    t.taken(&write(1, 2, P));
-    let running = call(1, 3, P);
-    t.taken(&running);
-    assert_eq!(t.through(), [write(1, 1, P).done(1), write(1, 2, P).done(2)]);
-    assert_eq!(t.take(), [other.name(), running.name()]);
-    let records = t.count();
-    assert_eq!(t.hand(&running, 1, far, &["h"], false), [], "the write to the other call's partition is not refused");
-    assert_eq!(t.count(), records + 1, "it is taken, and leaves its record");
-    #[cfg(feature = "tally")]
-    assert!(matches!(t.judged()[..], [(kernel::Verdict::Taken(_), Some(2), _)]), "{:?}", t.judged());
-    // From outside, the writer's own asks to both partitions are behind.
-    // In the copy the handed-in write took the call's number, 3, in the
-    // other slot, so the writer's next number there is 4, not 2.
-    t.behind(&write(1, 4, P));
-    let next = if std::env::var_os(rule::copy::OFF).is_some() { 4 } else { 2 };
-    t.behind(&write(1, next, far));
-}
-
-/// The test above still passes with `stream-numbers.12` off: the handed-in
-/// write is in writer 1's stream, to a partition where a call of writer 1 is
-/// live, and is taken.
-#[cfg(feature = "switch")]
-#[test]
-fn a_hand_ins_write_in_its_calls_stream_is_not_refused_either() {
-    let test = "a_hand_ins_write_is_never_refused_behind_a_live_call";
-    let (passed, text) = rule::copy::again(&[test], &[(rule::copy::OFF, "stream-numbers.12")]);
-    assert!(passed, "the copy with stream-numbers.12 off:\n{text}");
 }
 
 /// How the older of two overlapping runs leaves the running calls.
 #[derive(Clone, Copy, Debug)]
 enum Leaves {
     /// Its handler ends with every record of its run committed: the call
-    /// is answered in the step of that hand-in (`Calls::leave`).
+    /// is answered in the step of that end (`Calls::leave`).
     End,
-    /// Its handler ends in the hand-in that hands in a write, so the end
-    /// waits: the commit of that write answers it (`Calls::committed`).
+    /// Its step ends with a write, so the end waits: the commit of that
+    /// write answers it (`Calls::committed`).
     Commit,
-    /// Its handler hands in a write and goes on, and the batch that holds
-    /// that write is dropped: its newest record went (`Calls::dropped`).
+    /// Its step ends with a write, and the batch that holds that write is
+    /// dropped: its newest record went (`Calls::dropped`).
     Drop,
 }
 
@@ -608,30 +544,21 @@ fn a_later_runs_name_moves_down(way: Leaves) {
             match way {
                 Leaves::End => {
                     // The newer call's take record commits; the older's
-                    // did a round ago, and its handler handed in nothing.
+                    // did a round ago, and its step wrote nothing.
                     t.through();
-                    assert_eq!(t.ends(&old), [ended(&old, 0)], "round {round}: the end is answered at once");
+                    assert_eq!(t.over(&old, &[]), [ended(&old, 0)], "round {round}: the end is answered at once");
                 }
                 Leaves::Commit => {
-                    assert_eq!(
-                        t.hand(&old, 1, old_part, &["h"], true),
-                        [],
-                        "round {round}: the write and the end wait"
-                    );
+                    assert_eq!(t.over(&old, &["h"]), [], "round {round}: the end waits");
                     assert_eq!(t.through().last(), Some(&ended(&old, 0)), "round {round}: the commit answers the call");
                 }
                 Leaves::Drop => {
                     // Every record so far commits, the older call's take
-                    // record among them. Then its handler's write is alone
-                    // in the batch dropped: the write is `unknown`, then
-                    // its call.
+                    // record among them. Then its step's write is alone in
+                    // the batch dropped.
                     t.through();
-                    assert_eq!(t.hand(&old, 1, old_part, &["h"], false), [], "round {round}: the write waits");
-                    assert_eq!(
-                        t.seal_drop(),
-                        [ended(&old, UNKNOWN), ended(&old, UNKNOWN)],
-                        "round {round}: the write, then its call"
-                    );
+                    assert_eq!(t.over(&old, &["h"]), [], "round {round}: the end waits");
+                    assert_eq!(t.seal_drop(), [ended(&old, UNKNOWN)], "round {round}: the call");
                 }
             }
             // The newer run stays, live, and its name reads true where it
@@ -672,8 +599,8 @@ fn a_later_runs_name_moves_down_when_a_drop_takes_an_earlier_run() {
 #[test]
 fn the_room_of_the_running_calls_names_is_used_again() {
     // Rounds of calls on partitions with names of many lengths. The calls
-    // of a round leave one of four ways: each ended in the step of its
-    // hand-in, in an order that moves with the round; each ended while its
+    // of a round leave one of four ways: each ended in the step that
+    // says so, in an order that moves with the round; each ended while its
     // take record has not committed, and answered by the commit; the batch
     // of their take records dropped; and a loss, with a gain after. The
     // first four rounds take each way once. Then each way has nine rounds
@@ -708,12 +635,12 @@ fn the_room_of_the_running_calls_names_is_used_again() {
                 assert_eq!(t.through(), []);
                 assert_eq!(t.take().len(), calls.len());
                 for c in &order {
-                    assert_eq!(t.ends(c), [ended(c, 0)]);
+                    assert_eq!(t.over(c, &[]), [ended(c, 0)]);
                 }
             }
             1 => {
                 for c in &order {
-                    assert_eq!(t.ends(c), [], "the end waits for the take record");
+                    assert_eq!(t.over(c, &[]), [], "the end waits for the take record");
                 }
                 let sent: Vec<Said> = calls.iter().map(|c| ended(c, 0)).collect();
                 assert_eq!(t.through(), sent, "the commit answers each call, in the order taken");
@@ -808,7 +735,7 @@ mod cp11 {
         t.taken(&more);
         assert_eq!(t.through(), []);
         let who = leaves.map_or(more, |i| calls[i].clone());
-        assert_eq!(t.ends(&who), [ended(&who, 0)], "the end is answered at once");
+        assert_eq!(t.over(&who, &[]), [ended(&who, 0)], "the end is answered at once");
         less(t.g.tally().call_list, before)
     }
 

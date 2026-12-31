@@ -1,0 +1,41 @@
+= {"form":"root-end","refused":"BadCursor"}
+07 00 00 00  # SHAPES 10.2 field 1 link: u32, 7
+03           # SHAPES 10.2 field 1 ask number: 3
+00           # SHAPES 10.2 field 2 code 0: a return value
+02           # SHAPES 10.2 field 2 the return value, as SHAPES 4: tag 2 undefined
+01           # SHAPES 10.2 field 3 places follow
+11           # SHAPES 10.2 field 3 places, as SHAPES 3.3 fields 4 to 6: count, 17, one past the most
+00 00        # SHAPES 10.2 field 3 slot, u16, 0
+00 01        # SHAPES 10.2 field 3 position, as SHAPES 3.1: epoch 0, sequence 1
+01 00        # SHAPES 10.2 field 3 slot, u16, 1
+00 01        # SHAPES 10.2 field 3 position, as SHAPES 3.1: epoch 0, sequence 1
+02 00        # SHAPES 10.2 field 3 slot, u16, 2
+00 01        # SHAPES 10.2 field 3 position, as SHAPES 3.1: epoch 0, sequence 1
+03 00        # SHAPES 10.2 field 3 slot, u16, 3
+00 01        # SHAPES 10.2 field 3 position, as SHAPES 3.1: epoch 0, sequence 1
+04 00        # SHAPES 10.2 field 3 slot, u16, 4
+00 01        # SHAPES 10.2 field 3 position, as SHAPES 3.1: epoch 0, sequence 1
+05 00        # SHAPES 10.2 field 3 slot, u16, 5
+00 01        # SHAPES 10.2 field 3 position, as SHAPES 3.1: epoch 0, sequence 1
+06 00        # SHAPES 10.2 field 3 slot, u16, 6
+00 01        # SHAPES 10.2 field 3 position, as SHAPES 3.1: epoch 0, sequence 1
+07 00        # SHAPES 10.2 field 3 slot, u16, 7
+00 01        # SHAPES 10.2 field 3 position, as SHAPES 3.1: epoch 0, sequence 1
+08 00        # SHAPES 10.2 field 3 slot, u16, 8
+00 01        # SHAPES 10.2 field 3 position, as SHAPES 3.1: epoch 0, sequence 1
+09 00        # SHAPES 10.2 field 3 slot, u16, 9
+00 01        # SHAPES 10.2 field 3 position, as SHAPES 3.1: epoch 0, sequence 1
+0a 00        # SHAPES 10.2 field 3 slot, u16, 10
+00 01        # SHAPES 10.2 field 3 position, as SHAPES 3.1: epoch 0, sequence 1
+0b 00        # SHAPES 10.2 field 3 slot, u16, 11
+00 01        # SHAPES 10.2 field 3 position, as SHAPES 3.1: epoch 0, sequence 1
+0c 00        # SHAPES 10.2 field 3 slot, u16, 12
+00 01        # SHAPES 10.2 field 3 position, as SHAPES 3.1: epoch 0, sequence 1
+0d 00        # SHAPES 10.2 field 3 slot, u16, 13
+00 01        # SHAPES 10.2 field 3 position, as SHAPES 3.1: epoch 0, sequence 1
+0e 00        # SHAPES 10.2 field 3 slot, u16, 14
+00 01        # SHAPES 10.2 field 3 position, as SHAPES 3.1: epoch 0, sequence 1
+0f 00        # SHAPES 10.2 field 3 slot, u16, 15
+00 01        # SHAPES 10.2 field 3 position, as SHAPES 3.1: epoch 0, sequence 1
+10 00        # SHAPES 10.2 field 3 slot, u16, 16
+00 01        # SHAPES 10.2 field 3 position, as SHAPES 3.1: epoch 0, sequence 1

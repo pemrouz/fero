@@ -62,15 +62,8 @@ impl Group {
     /// loop with no warming, each write judged by [`Group::rowless`].
     #[cold]
     #[inline(never)]
-    pub(crate) fn rowless_asks(
-        &mut self,
-        c: &mut Chunks,
-        asks: &[Ask<'_>],
-        own: bool,
-        held: &dyn Held,
-        fx: &mut Effects,
-    ) {
-        self.judge_asks::<true>(c, asks, own, held, fx);
+    pub(crate) fn rowless_asks(&mut self, c: &mut Chunks, asks: &[Ask<'_>], held: &dyn Held, fx: &mut Effects) {
+        self.judge_asks::<true>(c, asks, held, fx);
     }
 
     /// An ask whose item is the write `w`, in a group that keeps no rows,
@@ -85,19 +78,18 @@ impl Group {
         c: &mut Chunks,
         ask: &Ask<'_>,
         w: &Write<'_>,
-        own: bool,
         never: bool,
         held: &dyn Held,
         fx: &mut Effects,
     ) {
         if ask.parts.count != 1 {
-            self.batch::<true>(c, ask, w, own, never, held, fx);
+            self.batch::<true>(c, ask, w, never, held, fx);
             return;
         }
-        let Some(seat) = self.admit(ask, w, own, fx) else { return };
+        let Some(seat) = self.admit(ask, w, fx) else { return };
         if w.room {
             let object = matches!(w.change.value().map(part), None | Some(Ok(Part::Object(_))));
-            if own || check_mark(ask.parts.stream, w.marked).is_err() || !object {
+            if check_mark(ask.parts.stream, w.marked).is_err() || !object {
                 leave_out(ask, seat.mark, fx);
             } else {
                 self.refuse(ask, w, seat, Spot::None, NO_ROWS, Version::ZERO, fx);

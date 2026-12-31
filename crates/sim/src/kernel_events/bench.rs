@@ -92,7 +92,7 @@ pub(super) enum Rec<'a> {
     /// A call taken on the row, in the call's own partition
     /// ([`call_part`]): the take record, an outcome with no change.
     Call(&'a str),
-    /// The record a handed-in write leaves: this record in the slot
+    /// The record a step's write leaves: this record in the slot
     /// leader's own stream, 0, its number its sequence and its floor that
     /// number (the kernel's design, 3.2).
     Own(&'a Rec<'a>),
@@ -153,7 +153,7 @@ pub(super) fn obj(fields: &[(&str, i32)]) -> Value {
 /// A batch of `recs` as a leader of `term` seals it, its first record at
 /// offset `base`. Each record's sequence is its offset, so a row's version
 /// after a record is (0, that offset). A record is in stream 1, numbered by
-/// its sequence with floor 0, unless it is a handed-in write's.
+/// its sequence with floor 0, unless it is a step's.
 pub(super) fn batch(term: u64, base: u64, recs: &[Rec<'_>]) -> Vec<u8> {
     let mut out = Vec::new();
     begin(&mut out);

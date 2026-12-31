@@ -16,7 +16,7 @@ mod golden_common;
 
 use std::fs;
 
-use golden_cases::{nested, read, Case, Form, Meaning, C, CASES, H, HO, Q, R, RB, X};
+use golden_cases::{nested, read, Case, Form, Meaning, Root, C, CASES, Q, R, RB, V, X};
 use golden_common::{bytes_of, golden_dir, is_link, meaning_of};
 use wire::batch::Head;
 use wire::change::Type;
@@ -92,42 +92,29 @@ mod json {
         )
     }
 
-    /// One place of a hand-in's field 8, as a cursor's slot.
+    /// One place a run wrote in, as a cursor's slot.
     fn slot_at(&(slot, at): &(u16, Version)) -> String {
         format!("{{\"slot\":{},\"at\":{}}}", num(slot), version(at))
     }
 
-    /// A hand-in's fields: its head, how the turn ended, and each change
-    /// with its number in the run.
-    fn hand_fields(h: &H<'_>) -> String {
-        let outcome = match &h.outcome {
-            HO::Goes => "[\"goes\"]".into(),
-            HO::Ended(v) => format!("[\"ended\",{}]", value(&v.value())),
-            HO::Refused(code, v) => format!("[\"refused\",{},{}]", num(code), value(&v.value())),
-        };
-        let changes = h.changes.iter().map(|(n, c, g, x)| {
-            format!("{{\"number\":{},\"change\":{},\"guard\":{}{}}}", num(n), change(c), guard(*g), more(*x))
-        });
-        // A whole hand-in says so; any other's meaning is as before it.
-        let whole = if h.whole { ",\"whole\":true" } else { "" };
-        let places = h.places.map_or_else(String::new, |p| format!(",\"places\":{}", list(p.iter().map(slot_at))));
-        format!(
-            "\"resource\":{},\"group\":{},\"link\":{},\"ask\":{}{whole},\"outcome\":{outcome}{places},\"changes\":{}",
-            hex(&h.head.resource),
-            num(h.head.group),
-            num(h.head.link),
-            num(h.head.ask),
-            list(changes),
-        )
+    /// How a handler ended.
+    fn end((code, v): &(u8, V<'_>)) -> String {
+        match code {
+            0 => format!("[\"ended\",{}]", value(&v.value())),
+            _ => format!("[\"refused\",{},{}]", num(code), value(&v.value())),
+        }
+    }
+
+    /// A root call's end: its call, how it ended, and where its run wrote.
+    fn root_fields(r: &Root<'_>) -> String {
+        let places = r.places.map_or_else(|| "null".into(), |p| list(p.iter().map(slot_at)));
+        format!("\"link\":{},\"ask\":{},\"end\":{},\"places\":{places}", num(r.call.0), num(r.call.1), end(&r.end))
     }
 
     /// A step's question: its call, its flags, how the handler ended, its
     /// writes and its reads.
     fn question_fields(q: &Q<'_>) -> String {
-        let end = q.end.as_ref().map_or("null".into(), |(code, v)| match code {
-            0 => format!("[\"ended\",{}]", value(&v.value())),
-            _ => format!("[\"refused\",{},{}]", num(code), value(&v.value())),
-        });
+        let end = q.end.as_ref().map_or_else(|| "null".into(), end);
         let writes = q
             .writes
             .iter()
@@ -177,7 +164,7 @@ mod json {
             Form::Batch => "batch",
             Form::AskWrite => "ask-write",
             Form::AskMark => "ask-mark",
-            Form::Hand => "hand-in",
+            Form::Root => "root-end",
             Form::Question => "question",
         }
     }
@@ -211,7 +198,7 @@ mod json {
                         format!("\"change\":{},\"guard\":{},\"mark\":{m}{}", change(c), guard(*g), more(*x))
                     }
                     Meaning::AskMark(slot) => format!("\"slot\":{}", num(slot)),
-                    Meaning::Hand(h) => hand_fields(h),
+                    Meaning::Root(r) => root_fields(r),
                     Meaning::Question(q) => question_fields(q),
                     Meaning::Decoded(_)
                     | Meaning::ChangeBack(_)
@@ -219,7 +206,7 @@ mod json {
                     | Meaning::RecordBack(_)
                     | Meaning::BatchBack(..)
                     | Meaning::AskWriteBack(..)
-                    | Meaning::HandBack(_)
+                    | Meaning::RootBack(_)
                     | Meaning::QuestionBack(_) => unreachable!("a case's meaning is never one read back"),
                 },
             ),

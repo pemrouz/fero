@@ -6,7 +6,7 @@
 //! were read. I2: each form the reads refuse, by name: a tie on a remove,
 //! an insert, `at` or a marked write, with a room write, on a touch, in
 //! stream 0 or of a stream with bit 63, first or later in a batch, and in
-//! a hand-in. I3: a tied record, alone, with an end and with a lock,
+//! a step's question. I3: a tied record, alone, with an end and with a lock,
 //! written and read back (`tests/record.rs` holds its refusals).
 
 use wire::ask::{
@@ -14,9 +14,9 @@ use wire::ask::{
 };
 use wire::change::{Step, Type};
 use wire::frame::end_message;
-use wire::hand::{self, put_hand_in, put_number, Head, Outcome};
 use wire::op::Op;
 use wire::record::{put_change_record_more, put_set_record_more, Ending, Lock, More, Numbers, MARK_STREAM};
+use wire::step::{flag, put_question};
 use wire::value::{put_value, Value, UNDEFINED};
 use wire::{Keys, Reader, Refused, Version};
 
@@ -176,13 +176,12 @@ fn i2_a_tie_out_of_its_one_form_is_refused_by_name() {
     assert!(ask::ask(flags, &body, &mut Keys::new()).is_ok());
     let (flags, body) = whole(core::slice::from_ref(&a), (1 << 63) - 1);
     assert!(ask::ask(flags, &body, &mut Keys::new()).is_ok());
-    // A hand-in's change is in stream 0.
-    let h = Head { resource: [0; 16], group: 1, link: 7, ask: 3 };
-    let mut b = Vec::new();
-    put_hand_in(&mut b, &h, Outcome::Goes, 1);
-    put_number(&mut b, 1);
-    b.extend_from_slice(&a);
-    assert_eq!(hand::read(&b, &mut Keys::new()).map(|_| ()), Err(Refused::BadKind));
+    // A step's write is in stream 0.
+    let mut q = Vec::new();
+    put_question(&mut q, (7, 3), flag::FIRST, None, 1);
+    q.extend_from_slice(&a);
+    q.push(0);
+    assert_eq!(Reader::new(&q).question(&mut Keys::new()).map(|_| ()), Err(Refused::BadKind));
 }
 
 #[test]

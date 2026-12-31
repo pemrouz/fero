@@ -28,34 +28,25 @@
 //!   no rows takes a step's sets and is read as holding none.
 
 use kernel::full::Level;
-use kernel::Input;
 use wire::batch::read;
 use wire::code::{ABSENT_ROW, CONFLICT, CROSS_PARTITION, DISK_FULL, TOO_LARGE, UNKNOWN};
-use wire::num::{len64, put_varint};
+use wire::num::put_varint;
 use wire::record::{Body, Ending};
-use wire::step::{flag, put_look, put_question, said, End};
+use wire::step::{flag, put_look, put_question, said};
 use wire::value::{put_value, Value};
 use wire::version::put_position;
-use wire::{Keys, Reader};
+use wire::Keys;
 
 mod common;
 use common::ask::{add, ask, enc, key, obj, op, remove, room, set, touch, v, Ask, What, O, P};
-use common::bench::{Bench, Said};
+use common::bench::{question, refusal, Bench, Look, Said, FIRST};
 use common::draw::Seeded;
 use common::panic_text;
 
-const FIRST: u8 = flag::FIRST;
 const BEHIND: u8 = flag::BEHIND;
 
 /// A call's name: its link and its ask's number.
 type Call = (u32, u64);
-
-/// A read of a look: of the partition `P`'s room, or of a row of it.
-#[derive(Clone, Copy)]
-enum Look<'a> {
-    Room,
-    Row(&'a str),
-}
 
 /// The ask of the call named `call`, on `P`, in a stream of its own.
 fn taken(call: Call) -> Ask {
@@ -73,58 +64,6 @@ fn lead(calls: &[Call]) -> Bench {
     }
     assert_eq!(t.take(), calls, "the calls go up");
     t
-}
-
-/// A question's bytes.
-fn question(call: Call, flags: u8, end: Option<(u8, &Value)>, writes: &[Ask], looks: &[Look<'_>]) -> Vec<u8> {
-    let mut out = Vec::new();
-    let value = end.map(|(_, value)| enc(value));
-    let end = end.zip(value.as_ref()).map(|((code, _), value)| End { code, value });
-    put_question(&mut out, call, flags, end.as_ref(), len64(writes));
-    out.extend(writes.iter().flat_map(Ask::bytes));
-    if end.is_none() {
-        put_varint(&mut out, len64(looks));
-    }
-    for look in looks {
-        match look {
-            Look::Room => put_look(&mut out, true, &one(P)),
-            Look::Row(row) => put_look(&mut out, false, &key(P, row)),
-        }
-    }
-    out
-}
-
-/// A row key of one step.
-fn one(part: &str) -> Vec<u8> {
-    ask("", &[], What::Remove).keyed(&[part]).rows()
-}
-
-impl Bench {
-    /// One question: what is said to it; none when the open batch must be
-    /// sealed first.
-    fn question(&mut self, bytes: &[u8]) -> Option<Vec<u8>> {
-        let mut keys = Keys::new();
-        let mut r = Reader::new(bytes);
-        let q = r.question(&mut keys).expect("a test's question reads strictly");
-        assert!(r.is_done());
-        self.step(Input::Step(q));
-        assert_eq!(self.fx.full.is_some(), self.fx.said.is_empty(), "something is said, or the batch is full");
-        self.fx.full.is_none().then(|| self.fx.said.clone())
-    }
-
-    fn look(&mut self, call: Call, flags: u8, writes: &[Ask], looks: &[Look<'_>]) -> Vec<u8> {
-        self.question(&question(call, flags, None, writes, looks)).expect("there is room")
-    }
-
-    fn ends(&mut self, call: Call, flags: u8, writes: &[Ask]) -> Vec<u8> {
-        self.question(&question(call, flags, Some((0, &Value::Undefined)), writes, &[])).expect("there is room")
-    }
-
-    /// The open batch's records, in bytes.
-    fn open(&self) -> (Vec<u8>, u32) {
-        let (bytes, count) = self.g.open();
-        (bytes.to_vec(), count)
-    }
 }
 
 /// What is said to a question that stands: its writes' results, then what
@@ -145,15 +84,6 @@ fn row(seq: u64, value: &Value) -> Vec<u8> {
 
 fn wrote(value: &Value) -> Vec<u8> {
     [vec![said::WROTE], enc(value)].concat()
-}
-
-/// A refusal of the write at `at`, naming the row at `seq` or nothing.
-fn refused(at: u8, code: u8, seq: Option<u64>) -> Vec<u8> {
-    let mut out = vec![said::REFUSED, at, code, u8::from(seq.is_some())];
-    if let Some(seq) = seq {
-        put_position(&mut out, v(seq));
-    }
-    out
 }
 
 const A: Call = (3, 1);
@@ -368,7 +298,7 @@ fn s6_a_refused_write_is_told_by_its_place_and_undoes_the_question() {
         (set("a", &[], Value::Int(1)).part("other"), CROSS_PARTITION, None),
     ] {
         let words = t.ends(A, FIRST, &and(last));
-        assert_eq!(words[..3], refused(3, code, None)[..3], "{code}");
+        assert_eq!(words[..3], refusal(3, code, None)[..3], "{code}");
         assert_eq!(words[3] == 1, at.is_some(), "{code}: names a version");
         assert_eq!((t.open(), t.end()), before, "{code}: undone");
     }
@@ -396,7 +326,7 @@ fn s7_a_question_past_the_open_batchs_room_waits_for_the_seal_and_one_past_any_i
     let writes = [writes[1].clone(), writes[0].clone(), set("c", &[], big(600_000))];
     let end = question(A, FIRST, Some((0, &Value::Undefined)), &writes, &[]);
     for _ in 0..2 {
-        assert_eq!(t.question(&end), Some(refused(2, TOO_LARGE, None)));
+        assert_eq!(t.question(&end), Some(refusal(2, TOO_LARGE, None)));
         t.ask(set("fill", &[], Value::Int(1)));
     }
     // A touch's record holds its row, which its own bytes do not say.
@@ -406,7 +336,7 @@ fn s7_a_question_past_the_open_batchs_room_waits_for_the_seal_and_one_past_any_i
     t.ask(set("b", &[], big(600_000)));
     t.through();
     let two = [touch("a", 5), touch("b", 5)];
-    assert_eq!(t.ends(A, FIRST, &two), refused(1, TOO_LARGE, None));
+    assert_eq!(t.ends(A, FIRST, &two), refusal(1, TOO_LARGE, None));
     assert_eq!(t.count(), 0);
 }
 
@@ -442,7 +372,7 @@ fn s10_a_filling_disk_takes_removes_alone_and_a_group_with_no_rows_takes_sets() 
     t.ask(set("a", &[], Value::Int(1)));
     t.g.level(Level::Low);
     let writes = [remove("a", &[]), set("b", &[], Value::Int(1))];
-    assert_eq!(t.ends(A, FIRST, &writes), refused(1, DISK_FULL, None));
+    assert_eq!(t.ends(A, FIRST, &writes), refusal(1, DISK_FULL, None));
     assert_eq!(t.ends(A, 0, &writes[..1]), stands(&[NONE]));
 
     let mut t = Bench::follower();

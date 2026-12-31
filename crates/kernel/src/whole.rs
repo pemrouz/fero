@@ -1,6 +1,6 @@
 //! What is judged whole, all or none (`writer-judging.6`; spec/SURFACE.md
-//! 5.8 picks 3 to 8): a client's ask of two writes or more; a hand-in
-//! taken whole (SHAPES 10.2 field 3's bit 7); and one write that makes many
+//! 5.8 picks 3 to 8): a client's ask of two writes or more; the
+//! writes of a step's question (`step.rs`); and one write that makes many
 //! records, a room write or a merge on a row (5.9). Its items are judged in
 //! order by the one judge (`judge.rs`), each put in the open batch as it is
 //! taken, so each reads the log end with the items before it. While a batch
@@ -96,9 +96,6 @@ pub(crate) struct Taken {
 pub(crate) struct Whole {
     /// A batch is being judged: an item's refusal is kept, not sent.
     pub(crate) on: bool,
-    /// Its items' tail rows take no answer of their own: a client's batch,
-    /// answered once. A hand-in's changes are each answered.
-    pub(crate) quiet: bool,
     /// Its items are a step's writes (`step.rs`): a merge's or a room
     /// write's records go on in it, and the step puts back, or keeps, them
     /// all.
@@ -147,12 +144,11 @@ pub(crate) fn keys(mut held: &[u8]) -> impl Iterator<Item = &[u8]> {
 impl Whole {
     /// A batch starts: nothing kept from the one before. Inside a step's
     /// nothing starts: its records are the step's.
-    pub(crate) fn begin(&mut self, quiet: bool) {
+    pub(crate) fn begin(&mut self) {
         if self.step {
             return;
         }
         self.on = true;
-        self.quiet = quiet;
         self.fail = None;
         self.facts.clear();
         self.notes.clear();
@@ -271,12 +267,11 @@ impl Group {
         c: &mut Chunks,
         ask: &Ask<'_>,
         w: &Write<'_>,
-        own: bool,
         never: bool,
         held: &dyn Held,
         fx: &mut Effects,
     ) {
-        let Some(seat) = self.admit(ask, w, own, fx) else { return };
+        let Some(seat) = self.admit(ask, w, fx) else { return };
         let p = &ask.parts;
         let first = w.change.rows().next();
         let (mut n, mut cross, mut bad) = (1u64, false, w.marked);
@@ -303,7 +298,7 @@ impl Group {
             return;
         }
         let undo = self.undo_mark(seat.slot);
-        self.whole.begin(true);
+        self.whole.begin();
         let mut refused = None;
         for m in core::iter::once(Ok(*w)).chain(w.more()) {
             let Ok(m) = m else { continue };
@@ -350,12 +345,11 @@ impl Group {
         c: &mut Chunks,
         ask: &Ask<'_>,
         w: &Write<'_>,
-        own: bool,
         never: bool,
         held: &dyn Held,
         fx: &mut Effects,
     ) -> bool {
-        let Some(seat) = self.admit(ask, w, own, fx) else { return false };
+        let Some(seat) = self.admit(ask, w, fx) else { return false };
         let p = &ask.parts;
         // A room write has no mark: the reads refuse one, so this is a
         // guard.
@@ -379,7 +373,7 @@ impl Group {
         };
         let undo = self.undo_mark(seat.slot);
         let held_records = self.open.count != 0;
-        self.whole.begin(true);
+        self.whole.begin();
         let mut buf = core::mem::take(&mut self.whole.key);
         let mut steps = core::mem::take(&mut self.whole.steps);
         let mut given = core::mem::take(&mut self.whole.given);
@@ -583,7 +577,7 @@ impl Group {
         // (DESIGN 2.5's order).
         let past = self.too_big(c, &w.change, Sets::Merge, at, row, held);
         let undo = self.undo_mark(seat.slot);
-        self.whole.begin(true);
+        self.whole.begin();
         // Its field sets, one text step deep on one row, are a run the
         // apply from tail rows folds in one pass (spec/SURFACE.md 5.14).
         self.tail.may_run();
@@ -660,24 +654,24 @@ impl Group {
         judged(fx, Verdict::Taken(last), Some(last), p.number);
     }
 
-    /// An item of a whole hand-in (`hand.rs`), an ask of one write in the
-    /// slot leader's own stream: the stream's check, then the judge as a
-    /// batch's item, with `ROWLESS` a group's that keeps no rows. Gives
-    /// what the check gave, or none when it answered.
-    pub(crate) fn hand_item<const ROWLESS: bool>(
+    /// A step's write (`step.rs`), as an ask in the slot leader's own
+    /// stream: the stream's check, then the judge as a batch's item, with
+    /// `ROWLESS` a group's that keeps no rows. Gives whether it was judged:
+    /// not when the check answered it.
+    pub(crate) fn step_item<const ROWLESS: bool>(
         &mut self,
         c: &mut Chunks,
         ask: &Ask<'_>,
         w: &Write<'_>,
         held: &dyn Held,
         fx: &mut Effects,
-    ) -> Option<Seat> {
-        let seat = self.admit(ask, w, true, fx)?;
+    ) -> bool {
+        let Some(seat) = self.admit(ask, w, fx) else { return false };
         self.item::<ROWLESS>(c, ask, w, seat, held, fx);
-        Some(seat)
+        true
     }
 
-    /// Judges `w`, an item of a batch or of a whole hand-in, past its
+    /// Judges `w`, an item of a batch or of a step's question, past its
     /// stream's check, which gave `seat`: its key found, then the judge as
     /// a batch's item; with `ROWLESS`, a group's that keeps no rows, with
     /// no key read ([`Group::publish`]).

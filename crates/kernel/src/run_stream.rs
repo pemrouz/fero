@@ -6,7 +6,7 @@
 //! (`route-smart.2`).
 //!
 //! **Live.** A run is live when it is among the running calls
-//! (`calls.rs`) and no hand-in has ended it. The running calls hold only
+//! (`calls.rs`) and no end has reached it. The running calls hold only
 //! the calls taken in the term the copy leads in. A run that left is not
 //! live: at its end, at a loss, at a drop that took its newest record. A
 //! run whose handler has ended and whose answer waits for a commit is
@@ -20,11 +20,10 @@
 //!
 //! **The check** is the judge's step 4: after the stream check's repeat
 //! and `gap`, before a call's take and before everything a write goes
-//! through after. A write and a call from outside are checked alike
-//! (`judge.rs`, `calls.rs`). A hand-in's write is not: it is the run's
-//! own. When no call runs the check makes no walk: it is one test in the
-//! source, and as compiled a write's path tests the hand-in's flag and
-//! then the running calls' count (DESIGN 2.5, point 3). While calls
+//! through after. A write and a call are checked alike (`judge.rs`,
+//! `calls.rs`). A step's write is in the slot leader's own stream, which
+//! has no call, so it is behind none. When no call runs the check makes no
+//! walk: it is one test (DESIGN 2.5, point 3). While calls
 //! run, an ask walks them once: each run's stream is compared first, then
 //! its end, then its partition's name. Before the walk the ask's own
 //! partition is read from its row key, whether or not a run has its
@@ -89,29 +88,19 @@ impl<'a> Part<'a> {
 impl Group {
     /// Step 4 of the judge's order, for an ask past the stream check:
     /// `rows` gives its row key, `s` what the stream check read of it, and
-    /// `mark` its stream's log-end mark. `own`: the ask is a hand-in's
-    /// write, the run's own, which is never refused here. True when the
-    /// ask is refused `retry`: it is answered and judged, and the caller
+    /// `mark` its stream's log-end mark. True when the ask is refused `retry`: it is answered and judged, and the caller
     /// judges it no further.
     ///
     /// `rows` is a closure, called only past the test that no call runs:
     /// a row key's steps handed in ready were copied before that test, on
     /// every write (DESIGN 2.5, point 3).
     #[inline]
-    pub(crate) fn behind<'a>(
-        &self,
-        rows: impl FnOnce() -> Steps<'a>,
-        s: &Sent,
-        own: bool,
-        mark: u64,
-        fx: &mut Effects,
-    ) -> bool {
-        // The test an ask pays when no call runs. As compiled, a write's
-        // path reads the hand-in's flag before it.
+    pub(crate) fn behind<'a>(&self, rows: impl FnOnce() -> Steps<'a>, s: &Sent, mark: u64, fx: &mut Effects) -> bool {
+        // The test an ask pays when no call runs.
         if self.calls.none() {
             return false;
         }
-        !own && self.refuse_behind(&rows(), s, mark, fx)
+        self.refuse_behind(&rows(), s, mark, fx)
     }
 
     /// The walk of the running calls, and the refusal.

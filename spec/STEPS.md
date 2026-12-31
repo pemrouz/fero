@@ -75,7 +75,7 @@ Two things will differ from an app rule's hold:
 
 ## 5. What it takes away
 
-A handler with a group is always a step, so the form it replaces goes: a hand-in at each await, one judged change by change, one split at a full batch, its writes' answers on kind 9 items, and a read's wait for its own write's place in this server's copy. Call 1 keeps a server's own asks, the notes and a root call's end.
+A handler with a group is always a step, so the form it replaced is gone: its writes handed in at each await and judged one by one, their answers on kind 9 items, and a read's wait for its own write's place in this server's copy. Call 1 keeps a server's own asks, the notes and a root call's end.
 
 ## 6. The model, before the kernel's code
 
@@ -90,7 +90,7 @@ The plain model the kernel runs beside ([beside.rs](../crates/sim/src/beside.rs)
 4. an answer leaves before the log end it was judged on has committed;
 5. a question behind an end that did not stand is answered all the same;
 6. a look's writes are not put back;
-7. a hand-in of an earlier term is taken;
+7. a question of an earlier term is taken;
 8. a dropped batch marks no call;
 9. a try's first look does not clear the mark of the try before, so a call can never land *(caught as a call refused `conflict` with no other writer)*;
 10. a read shows the log end without the step's own writes.
@@ -104,7 +104,7 @@ Read on the cloud box, base against tip, and recorded: calls a second and the me
 ## 8. Decided
 
 - *Slot, not partition, in the watch.* A slot is a number the judge already has. The name of the partition would cost a compare of bytes at each write while a step runs.
-- *Taken whole, with any write.* A touch and a room write are refused in a batch's hand-in (METHODS pick 23) because a batch may not be split and they grow. A step is never split either, but it can be asked again whole when the batch has room.
+- *Taken whole, with any write.* A room write is refused in a batch, and a merge, because a batch may not be split and they grow. A step is never split either, but its question can be asked again whole when the batch has room.
 - *A read that does not fit the caller's buffer* gives the size it needs, and the main thread asks again with a buffer of that size. A read in parts could miss a row that moves between them as an entry is applied.
 - *A step whose writes pass one batch*, 1 MiB, is refused `too-large`, with no second run.
 - *A step still in line when its caller's deadline has passed* runs, as an ordinary handler does once its call is taken.

@@ -23,7 +23,7 @@ import type { Endpoint } from './endpoint.ts'
 import { History } from './history.ts'
 import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, hex, readItems, waitedBehind } from './items.ts'
 import { type Asked, questions, saidTo } from '../server/test/asks.ts'
-import { entries } from '../server/test/hands.ts'
+import { entries } from '../server/test/entries.ts'
 import { type LapseCounts, type LeaseCounts, LapseRed, checkLapse, checkLease } from './lapse.ts'
 import { KIND, lineOver } from './line.ts'
 import { Fold, LogFault, readLog } from './log.ts'
@@ -236,11 +236,10 @@ export class Runner {
       st.handIns++
       this.counts.handIns++
       if (st.handIns > 1) red(`turn: server ${st.at} handed in twice in one step`)
-      const hands = asRead('call 1', () => entries(input).hands)
-      // Only `methods` runs a call, and a root call hands in its end alone: it writes by asks of its own.
-      if (hands.length > 0 && this.#config !== 'methods') red(`turn: server ${st.at} handed in a call's end on ${this.#config}, where no call is made`)
-      for (const h of hands) if (h.changes.length > 0) red(`turn: server ${st.at} handed in ${h.changes.length} writes beside the end of call ${h.ask} on link ${h.link}`)
-      this.counts.runEntries += hands.length
+      const { ends } = asRead('call 1', () => entries(input))
+      // Only `methods` runs a call.
+      if (ends.length > 0 && this.#config !== 'methods') red(`turn: server ${st.at} handed in a call's end on ${this.#config}, where no call is made`)
+      this.counts.runEntries += ends.length
     } else if (kind === KIND.step) {
       const r = new Reader(input)
       r.varint()
@@ -303,8 +302,6 @@ export class Runner {
         if (this.#config === 'methods' && waitedBehind(it)) {
           throw new Error(`own ask ${it.number} answered retry: it waited behind a call of its own writer`)
         }
-        // Kind 9 answers own asks alone, which are node-asks' to hold: no call hands a write in.
-        if (it.kind === ANSWERS && (it.run ?? 0) > 0) throw new Error(`an answer to write ${it.run} of call ${it.number} on link ${it.link}, which handed none in`)
       }
       this.counts.takeBytes += n
     } catch (e) {

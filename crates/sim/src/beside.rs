@@ -20,10 +20,10 @@
 //!   applies it again.
 //!
 //! Beside these a copy takes at drawn times, and something listens to its
-//! rows, or comes or goes. In the runs with hand-ins the run stands in for
-//! each server's main thread: it keeps the calls a copy handed up and hands
-//! in turns of them, now and then for a call that ended before or that no
-//! copy took.
+//! rows, or comes or goes. In the runs with steps the run stands in for each
+//! server's main thread: it keeps the calls a copy handed up and asks
+//! questions of their steps, now and then of a call that ended before or that
+//! no copy took.
 //!
 //! After each step the two must agree on the judgements, the answers and
 //! their order, the batch byte for byte, the log end, the applied rows and
@@ -34,7 +34,7 @@
 //! that waited, are compared as a set, since the kernel gives them in the
 //! order taken (crates/kernel/DESIGN.md 2.7). The run keeps its own list of
 //! the calls that run, and holds both to it: which asks are refused `retry`
-//! (`stream-numbers.16`), which hand-ins are late, what a take hands up.
+//! (`stream-numbers.16`), which questions are late, what a take hands up.
 //!
 //! A run also hashes what the kernel gave, in the order it gave it: so the
 //! native build and the WASM build of a seed can be held to each other
@@ -73,10 +73,10 @@ pub struct Kind {
 }
 
 /// The runs on few keys, so that writes meet often: of writes alone, with
-/// calls that nothing hands in for, and with hand-ins too.
-const WRITES: How = How { rows: None, writers: 3, most: 6, stays: 1, calls: false, hands: false };
+/// calls that nothing runs, and with their steps too.
+const WRITES: How = How { rows: None, writers: 3, most: 6, stays: 1, calls: false, steps: false };
 const CALLS: How = How { most: 5, calls: true, ..WRITES };
-const HANDS: How = How { most: 4, hands: true, ..CALLS };
+const STEPS: How = How { most: 4, steps: true, ..CALLS };
 
 /// Steps of up to 64 asks on 1,200 keys: a step's new keys fill tables of
 /// the key index past the 4 keys each of its 64 starts with, so the judge
@@ -90,7 +90,7 @@ pub const KINDS: [Kind; 4] = [
     Kind { name: "writes", steps: 160, how: WRITES },
     Kind { name: "many", steps: 200, how: MANY },
     Kind { name: "calls", steps: 160, how: CALLS },
-    Kind { name: "hands", steps: 240, how: HANDS },
+    Kind { name: "steps", steps: 240, how: STEPS },
 ];
 
 impl Kind {

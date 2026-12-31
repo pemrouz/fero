@@ -1871,110 +1871,26 @@ fn d28_links_4_off_bites() {
     bites("links.4", "d28_links_4_a_write_too_large_for_any_batch_is_refused_too_large_with_no_row");
 }
 
-/// A path call of method `m` on `[part0, "r"]`, ask `n` on its link,
-/// number `n` of stream 6.
-fn call_ask(n: u64) -> Vec<u8> {
-    let part = part0();
-    let mut path = Vec::new();
-    wire::change::put_key(&mut path, &[Step::Text(&part), Step::Text("r")], &[]);
-    let head = AskHead {
-        ask: n,
-        kind: AskKind::Call,
-        resource: id(),
-        check: None,
-        stream: 6,
-        number: n,
-        floor: 0,
-        copy: 0,
-        call_id: n,
-        time_left: 1_000,
-        before: n - 1,
-        stage: 0,
-        path: &path,
-        count: 0,
-    };
-    let mut out = Vec::new();
-    let at = begin_ask(&mut out, &head);
-    let mut v = Vec::new();
-    put_value(&mut v, &Value::Int(7));
-    wire::ask::put_call(&mut out, "m", &v);
-    end_message(&mut out, at, 0).unwrap();
-    out
-}
-
-/// The kind 9 items a take gives: each a handed-in write's number in its
-/// run and its answer's code.
-fn hand_answers(t: &mut T) -> Vec<(u64, u8)> {
-    let mut buf = vec![0; 1 << 16];
-    t.step(NodeIn::Line(LineCall::Take(&mut buf)));
-    buf.truncate(usize::try_from(t.out.line).unwrap());
-    let mut out = Vec::new();
-    let mut b = &buf[..];
-    while !b.is_empty() {
-        let len = usize::try_from(u32::from_le_bytes(b[1..5].try_into().unwrap())).unwrap();
-        if b[0] == 9 {
-            let mut r = wire::Reader::new(&b[5..5 + len]);
-            r.u32().unwrap();
-            r.varint().unwrap();
-            let number = r.varint().unwrap();
-            assert_eq!(r.u8().unwrap(), ANSWER);
-            let flags = r.u8().unwrap();
-            let n = r.u32().unwrap();
-            let a = wire::answer::answer(flags, r.take(u64::from(n)).unwrap(), &mut Keys::new()).unwrap();
-            out.push((number, a.code));
-        }
-        b = &b[5 + len..];
-    }
-    out
-}
-
-/// D29 (`links.4`): a hand-in of three writes of 400 KiB, more than one
-/// batch takes in, spans two batches in order, each at most 2^20 bytes:
-/// the door stops before the third and Node hands in the rest with the
-/// end. At the commit every write is answered `done` and the call ends.
-/// Off, one batch of about 1.2 MiB.
+/// D29 (`links.4`): the main thread's own asks of three writes of 400 KiB in
+/// one call 1, more than one batch takes in, span two batches in order, each
+/// at most 2^20 bytes: the door stops before the third and Node goes on with
+/// it after the seal. Off, one batch of about 1.2 MiB.
 #[test]
-fn d29_links_4_a_hand_in_past_one_batch_spans_two_in_order() {
+fn d29_links_4_own_asks_past_one_batch_span_two_in_order() {
     let (mut t, _) = T::leader(dials());
     t.durable(2);
-    assert_eq!(t.up(7, Role::Client, [0; 16]), []);
-    assert_eq!(client_write_bytes(&mut t, 7, &call_ask(1)), [], "a call taken answers at its end");
-    let mut h = Vec::new();
-    let mut one = Vec::new();
-    put_value(&mut one, &Value::Int(8));
-    let head = wire::hand::Head { resource: id(), group: 0, link: 7, ask: 1 };
-    wire::hand::put_hand_in(&mut h, &head, wire::hand::Outcome::Ended(&one), 3);
-    let part = part0();
-    let mut v = Vec::new();
-    put_value(&mut v, &Value::Bytes(vec![7; KIB_400]));
-    for n in 1..=3u64 {
-        wire::hand::put_number(&mut h, n);
-        let row = format!("h{n}");
-        put_ask_write(
-            &mut h,
-            Type::Update,
-            &[Step::Text(&part), Step::Text(&row)],
-            &[],
-            None,
-            Some(&v),
-            wire::ask::Guard::None,
-        );
-    }
-    let len = u32::try_from(h.len()).unwrap().to_le_bytes();
-    let entry = [&0u32.to_le_bytes()[..], &[0, 0], &len, &h].concat();
-    t.step(NodeIn::Line(LineCall::HandIn(&entry)));
+    let asks = [big_write(1, "a", KIB_400), big_write(2, "b", KIB_400), big_write(3, "c", KIB_400)];
+    let call: Vec<u8> = asks.iter().flat_map(|a| [&0u32.to_le_bytes()[..], a].concat()).collect();
+    t.step(NodeIn::Line(LineCall::HandIn(&call)));
     let batches = sealed(&t);
     assert_eq!(batches.iter().map(|b| b.1).collect::<Vec<_>>(), [2, 1], "{batches:?}");
     assert!(batches.iter().all(|b| b.0 <= 1 << 20), "{batches:?}");
-    commit_to(&mut t, 4);
-    assert_eq!(answered(&t, 7), [(1, DONE)], "the call's end");
-    assert_eq!(hand_answers(&mut t), [(1, DONE), (2, DONE), (3, DONE)]);
 }
 
 #[cfg(feature = "switch")]
 #[test]
 fn d29_links_4_off_bites() {
-    bites("links.4", "d29_links_4_a_hand_in_past_one_batch_spans_two_in_order");
+    bites("links.4", "d29_links_4_own_asks_past_one_batch_span_two_in_order");
 }
 
 /// The rows a life hands out before it ends: a vote for PEER in term 1,

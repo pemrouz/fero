@@ -1,0 +1,5 @@
+= {"form":"root-end","refused":"PastEnd"}
+07 00 00 00  # SHAPES 10.2 field 1 link: u32, 7
+03           # SHAPES 10.2 field 1 ask number: 3
+00           # SHAPES 10.2 field 2 code 0: a return value
+02           # SHAPES 10.2 field 2 the return value, as SHAPES 4: tag 2 undefined

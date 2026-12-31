@@ -66,15 +66,15 @@ use wire::flow::{
     FIRST, LAST, PIECE,
 };
 use wire::frame::{self, Splice};
-use wire::hand::{self, put_hand_in, put_number};
 use wire::link::{self, put_hello, put_ping, Hello, Ping};
 use wire::num::len64;
 use wire::record::{put_change_record, put_mark_record, put_outcome_record, Body, Numbers, Outcome};
+use wire::step::{put_question, put_root_end, End};
 use wire::value::{put_value, Value};
 use wire::{Keys, Reader, Refused, Version};
 
 /// The files the writers and reads of values, changes, records, batches,
-/// asks, hand-ins and the link messages run through, frames and cursors
+/// asks, what a handler hands down and the link messages run through, frames and cursors
 /// included, and the edits an apply runs, which walk a change's path in
 /// place.
 const FILES: &[&str] = &[
@@ -95,7 +95,7 @@ const FILES: &[&str] = &[
     "link.rs",
     "answer.rs",
     "flow.rs",
-    "hand.rs",
+    "step.rs",
     "raft.rs",
 ];
 
@@ -161,7 +161,7 @@ const DEFAULTS: &[(&str, &str, &str)] = &[
 /// make a buffer; `sort_unstable` sorts in place. A room for keys made
 /// inside a read takes a block once a wide object fills it, and no caller
 /// could keep it warm: so the room is always the caller's, and a walk by
-/// structure, such as a hand-in's over its changes, has none. `Keys::new`
+/// structure, such as a question's over its writes, has none. `Keys::new`
 /// is here for its plain message; the rules on how `Keys` may be named
 /// refuse it too, with every other maker ([`room_fault`]).
 const MAKES: &[&str] = &[
@@ -317,11 +317,11 @@ fn a_room_for_keys_made_inside_a_read_is_refused() {
         "let own: Option<Keys> = None;",
         "*keys = Keys::fresh();",
     ] {
-        assert!(refused("hand.rs", &read(line)).contains("a `Keys` that is not the room"), "{line}");
+        assert!(refused("step.rs", &read(line)).contains("a `Keys` that is not the room"), "{line}");
     }
     // The maker by its own name is refused twice: as a word that may
     // allocate, and as a `Keys` that is not the room a caller gives.
-    let (found, _, _) = faults("hand.rs", &read("let w = r.ask_write(&mut Keys::new())?;"));
+    let (found, _, _) = faults("step.rs", &read("let w = r.ask_write(&mut Keys::new())?;"));
     assert!(
         found.len() == 2 && found[0].contains("`Keys::new` may allocate") && found[1].contains("a `Keys` that is not")
     );
@@ -335,7 +335,7 @@ fn a_room_for_keys_made_inside_a_read_is_refused() {
         "fn room(keys: &mut Keys) -> &mut Keys {\n    keys\n}\n",
         "impl Maker for Keys {\n}\n",
     ] {
-        assert!(refused("hand.rs", text).contains("a `Keys` that is not the room"), "{text}");
+        assert!(refused("step.rs", text).contains("a `Keys` that is not the room"), "{text}");
     }
     // `default`, where the compiler finds the type, in any file: a line
     // listed for one file is not listed for another, nor with a word more.
@@ -347,7 +347,7 @@ fn a_room_for_keys_made_inside_a_read_is_refused() {
         "from.rest.get(..n).unwrap_or_default()",
         "let mut inner = Walked::default();",
     ] {
-        assert!(refused("hand.rs", &read(line)).contains("a `default` that is not listed"), "{line}");
+        assert!(refused("step.rs", &read(line)).contains("a `default` that is not listed"), "{line}");
     }
     assert!(
         refused("value.rs", &read("let mut inner = Walked::default(); let k = <_>::default();")).contains("`default`")
@@ -355,9 +355,9 @@ fn a_room_for_keys_made_inside_a_read_is_refused() {
     assert_eq!(faults("value.rs", &read("let mut inner = Walked::default();")).0, [""; 0]);
     // The caller's room taken out, which leaves a new one in its place.
     for line in ["let w = r.ask_write(&mut core::mem::take(keys))?;", "let own = mem::take(keys);"] {
-        assert!(refused("hand.rs", &read(line)).contains("`mem::`"), "{line}");
+        assert!(refused("step.rs", &read(line)).contains("`mem::`"), "{line}");
     }
-    assert!(refused("hand.rs", "use core::mem::take;\n").contains("`mem::`"));
+    assert!(refused("step.rs", "use core::mem::take;\n").contains("`mem::`"));
     // A second maker inside the room's own `impl`, and none outside it.
     let own = |body: &str| format!("impl Keys {{\n    fn fresh(&self) -> u8 {{\n        {body}\n    }}\n}}\n");
     assert!(
@@ -377,7 +377,7 @@ fn a_room_for_keys_made_inside_a_read_is_refused() {
         "enum Check<'k> {\n    Strict(&'k mut Keys),\n}\n",
         "// let own = Keys::default();\n",
     ] {
-        assert_eq!(faults("hand.rs", text).0, [""; 0], "{text}");
+        assert_eq!(faults("step.rs", text).0, [""; 0], "{text}");
     }
     // A borrow that is not of the room's whole name is not one.
     assert!(!given("&'k mut ", "::new())"));
@@ -664,20 +664,14 @@ fn the_read_that_encodes_again_keeps_the_buffer_s_block() {
 }
 
 #[test]
-fn the_hand_in_writers_keep_the_buffer_s_block() {
-    let head = hand::Head { resource: [9; 16], group: 300, link: u32::MAX, ask: 1 << 40 };
+fn the_writers_of_what_a_handler_hands_down_keep_the_buffer_s_block() {
+    let (ended, refused) = ([0x05, 0x0e], [0x07, 0x02, b'n', b'o']);
     let mut buf: Vec<u8> = Vec::with_capacity(4096);
     let (place, room) = (buf.as_ptr(), buf.capacity());
-    // Twenty hand-ins end to end, of each outcome, each with two changes
-    // whose numbers rise.
-    for turn in 0..20_u64 {
-        let outcome = match turn % 3 {
-            0 => hand::Outcome::Goes,
-            1 => hand::Outcome::Ended(&[0x05, 0x0e]),
-            _ => hand::Outcome::Refused { code: 56, reason: &[0x07, 0x02, b'n', b'o'] },
-        };
-        put_hand_in(&mut buf, &head, outcome, 2);
-        put_number(&mut buf, turn + 1);
+    // Twenty ends of steps, one after another, each with two writes, then
+    // twenty of root calls, every other one a refusal.
+    for ask in 0..20 {
+        put_question(&mut buf, (u32::MAX, ask), 0, Some(&End { code: 0, value: &ended }), 2);
         put_ask_write(
             &mut buf,
             Type::Update,
@@ -687,33 +681,35 @@ fn the_hand_in_writers_keep_the_buffer_s_block() {
             Some(&[0x05, 0x02]),
             Guard::Equals(&[0x01]),
         );
-        put_number(&mut buf, (turn + 1) << 33);
         put_ask_write(&mut buf, Type::Remove, &[Step::Text("u1")], &[], None, None, Guard::None);
     }
-    assert!(buf.len() > 1_000);
+    for ask in 0..20 {
+        let code = if ask % 2 == 0 { 0 } else { 56 };
+        put_root_end(&mut buf, (7, ask), &End { code, value: if code == 0 { &ended } else { &refused } }, None);
+    }
+    assert!(buf.len() > 800);
     assert_eq!((buf.as_ptr(), buf.capacity()), (place, room));
-    // And the reads give back every hand-in, in place, with no room for
-    // keys ever taken: no value here is wide.
+    // And the reads give back every one, in place, with no room for keys
+    // ever taken: no value here is wide.
     let mut keys = Keys::new();
     let mut r = Reader::new(&buf);
-    let (mut hands, mut changes) = (0, 0);
-    while let Ok(h) = r.hand_in(&mut keys) {
-        // A read part is a slice of the bytes read, not a copy.
-        let within = |part: &[u8]| buf.as_ptr_range().contains(&part.as_ptr());
-        assert!(within(h.bytes()) && within(h.writes().bytes()));
-        match h.outcome() {
-            hand::Outcome::Goes => {}
-            hand::Outcome::Ended(v) | hand::Outcome::Refused { reason: v, .. } => assert!(within(v)),
+    // A read part is a slice of the bytes read, not a copy.
+    let within = |part: &[u8]| buf.as_ptr_range().contains(&part.as_ptr());
+    let mut writes = 0;
+    for _ in 0..20 {
+        let q = r.question(&mut keys).unwrap();
+        assert!(within(q.end.unwrap().value) && within(q.writes.bytes()));
+        let mut walk = q.writes;
+        while let Some(w) = walk.write() {
+            assert!(within(w.change.bytes()));
+            writes += 1;
         }
-        for w in h.writes() {
-            assert!(within(w.write.change.bytes()));
-            changes += 1;
-        }
-        hands += 1;
+    }
+    for _ in 0..20 {
+        assert!(within(r.root_end(&mut keys).unwrap().end.value));
     }
     assert!(r.is_done());
-    assert_eq!((hands, changes), (20, 40));
-    assert_eq!(keys.capacity(), 0);
+    assert_eq!((writes, keys.capacity()), (40, 0));
 }
 
 /// The bytes of a value.
@@ -749,8 +745,8 @@ fn a_warm_room_keeps_its_block_for_objects_of_any_width() {
     for shape in &shapes {
         let v = enc(shape);
         // The value at a key, alone and as the operand of an `equals`
-        // guard; in a record; in a batch of 8 records; and in a hand-in, as
-        // its return value and in each of its two changes.
+        // guard; in a record; in a batch of 8 records; and in a step's end,
+        // as its return value and in each of its two writes.
         let mut change = Vec::new();
         put_change(&mut change, &[Step::Text("u1")], &[Step::Text("a")], None, Some(&v));
         let mut ask = Vec::new();
@@ -764,12 +760,9 @@ fn a_warm_room_keeps_its_block_for_objects_of_any_width() {
             Guard::Equals(&v),
         );
         let mut handed = Vec::new();
-        let to = hand::Head { resource: [0; 16], group: 1, link: 7, ask: 3 };
-        put_hand_in(&mut handed, &to, hand::Outcome::Ended(&v), 2);
-        for number in 1..=2 {
-            put_number(&mut handed, number);
-            handed.extend_from_slice(&ask);
-        }
+        put_question(&mut handed, (7, 3), 0, Some(&End { code: 0, value: &v }), 2);
+        handed.extend_from_slice(&ask);
+        handed.extend_from_slice(&ask);
         let mut keys = Keys::new();
         let c = Reader::new(&change).change(Type::Update, false, &mut keys).unwrap();
         let mut record = Vec::new();
@@ -795,8 +788,9 @@ fn a_warm_room_keeps_its_block_for_objects_of_any_width() {
             assert!(Reader::new(&record).record(keys).is_ok());
             assert_eq!(batch::read(&entry, keys).unwrap().count(), 8);
             assert!(Reader::new(&ask).ask_write(keys).is_ok());
-            // The hand-in's read takes the room; its walk takes none.
-            assert_eq!(hand::read(&handed, keys).unwrap().writes().count(), 2);
+            // The question's read takes the room; its walk takes none.
+            let mut walk = Reader::new(&handed).question(keys).unwrap().writes;
+            assert!(walk.write().is_some() && walk.write().is_some() && walk.write().is_none());
             assert_eq!(Reader::new(&twice).value(keys), Err(Refused::DuplicateKey));
         };
         read_all(&mut keys);

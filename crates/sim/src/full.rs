@@ -2228,8 +2228,7 @@ impl FullWorld {
     /// local reader gets is a later batch of its group's log on this
     /// server's disk, and one from 0 skips none; an end ends its watch, but
     /// for the batches its thread had applied by then (`left`).
-    /// And `node-asks` on its kind 9 items, each the answer to an own ask
-    /// or, to a write a run handed in. And `world` on kind 13: only last,
+    /// And `node-asks` on its kind 9 items, each the answer to an own ask. And `world` on kind 13: only last,
     /// with no body, after another item (SHAPES 10.3).
     fn taken(&mut self, server: u32, items: &[u8]) {
         let mut r = wire::num::Reader::new(items);
@@ -2253,12 +2252,11 @@ impl FullWorld {
                 let mut b = wire::num::Reader::new(body);
                 let link = b.u32().expect("monitor: node-asks: a kind 9 item names its local link");
                 let ask = b.varint().expect("monitor: node-asks: a kind 9 item names its ask");
-                let number = b.varint().expect("monitor: node-asks: a kind 9 item names its number in a run");
                 let (flags, answer) = message_in(&mut b);
                 let mut keys = wire::Keys::new();
                 let a = wire::answer::answer(flags, answer, &mut keys);
                 let code = a.expect("monitor: node-asks: a kind 9 item holds a whole ANSWER").code;
-                self.monitor.took_answer(server, (link, ask, number), code);
+                self.monitor.took_answer(server, (link, ask), code);
                 continue;
             }
             if kind == item::OPENED {

@@ -1,6 +1,13 @@
-//! A question of a method that acts alone (SHAPES 10.2; spec/STEPS.md 1):
-//! what line call 10 takes, one question after another, and what it gives
-//! back for each.
+//! What a method's handler hands down (SHAPES 10.2).
+//!
+//! **A root call's end**, an entry of line call 1 ([`RootEnd`]): the link
+//! and the ask number of the call, a `u32` and a `varint`; how its handler
+//! ended, as field 3 below; then a `u8`, 0, or 1 and the slots its run
+//! wrote in, a slot list as SHAPES 7.5 field 15, never beside a refusal.
+//!
+//! **A question of a method that acts alone** (spec/STEPS.md 1): what line
+//! call 10 takes, one question after another, and what it gives back for
+//! each.
 //!
 //! | # | Field | Bytes |
 //! |---|---|---|
@@ -25,6 +32,7 @@ use alloc::vec::Vec;
 use crate::ask::Write;
 use crate::change::Steps;
 use crate::code::{is_named, DONE};
+use crate::cursor::Slots;
 use crate::num::{put_u32, put_varint, Reader};
 use crate::value::Keys;
 use crate::Refused;
@@ -75,6 +83,19 @@ pub struct End<'a> {
     pub code: u8,
     /// The return value, or the refusal's reason.
     pub value: &'a [u8],
+}
+
+/// A root call's end, read strictly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RootEnd<'a> {
+    /// The link and the ask number of its call.
+    pub link: u32,
+    /// See `link`.
+    pub ask: u64,
+    /// How its handler ended.
+    pub end: End<'a>,
+    /// Where its run wrote (spec/METHODS.md pick 20), if it says.
+    pub places: Option<Slots<'a>>,
 }
 
 /// One read of a look (field 5).
@@ -148,6 +169,19 @@ pub struct Question<'a> {
     pub reads: Walk<'a>,
 }
 
+/// Appends a root call's end, `places` a slot list. It writes what it is
+/// given; the strict read is the check.
+pub fn put_root_end(out: &mut Vec<u8>, (link, ask): (u32, u64), end: &End<'_>, places: Option<&[u8]>) {
+    put_u32(out, link);
+    put_varint(out, ask);
+    out.push(end.code);
+    out.extend_from_slice(end.value);
+    out.push(u8::from(places.is_some()));
+    if let Some(places) = places {
+        out.extend_from_slice(places);
+    }
+}
+
 /// Appends a question up to its writes: `writes` of them follow, each by
 /// [`crate::ask::put_ask_write`], then, unless it ends the step, its reads:
 /// a count, and each by [`put_look`]. It writes what it is given; the
@@ -170,12 +204,27 @@ pub fn put_look(out: &mut Vec<u8>, partition: bool, key: &[u8]) {
 }
 
 impl<'a> Reader<'a> {
-    /// How a handler ended: a code, then its value.
+    /// A root call's end, read strictly, from the front of the bytes left.
     ///
     /// # Errors
-    /// [`Refused::BadHand`] for a code SHAPES 11.7 does not name; and as
-    /// [`Reader::value`].
-    pub fn end(&mut self, keys: &mut Keys) -> Result<End<'a>, Refused> {
+    /// [`Refused::BadHand`] for a code SHAPES 11.7 does not name, for
+    /// places beside a refusal, and for a byte before them that is neither
+    /// 0 nor 1; and as [`Reader::value`] and a slot list's read. A refused
+    /// read leaves the reader where it was.
+    pub fn root_end(&mut self, keys: &mut Keys) -> Result<RootEnd<'a>, Refused> {
+        let mut r = *self;
+        let (link, ask, end) = (r.u32()?, r.varint()?, r.end(keys)?);
+        let places = match r.u8()? {
+            0 => None,
+            1 if end.code == DONE => Some(r.places()?),
+            _ => return Err(Refused::BadHand),
+        };
+        *self = r;
+        Ok(RootEnd { link, ask, end, places })
+    }
+
+    /// How a handler ended: a code, then its value.
+    fn end(&mut self, keys: &mut Keys) -> Result<End<'a>, Refused> {
         let mut r = *self;
         let code = r.u8()?;
         if code != DONE && !is_named(code) {

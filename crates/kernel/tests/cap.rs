@@ -14,27 +14,22 @@
 //!   one byte more is refused `too-large`, with no record on a first send
 //!   and its row steps logged on a resend, unless the row steps alone
 //!   could never fit either; a call likewise, never logged;
-//! - a hand-in is reckoned whole: one that fits an empty batch but not
-//!   what is left stops before its first write; one that could never fit
-//!   is judged write by write and stops before the first that does not
-//!   fit, its outcome not read; while the batch before waits it is judged
-//!   past the cap;
-//! - a handed-in op is reckoned at its change and 8 bytes more
-//!   (`writer-judging.8`), first by the hand-in's bytes and write by write
-//!   past one batch; and an op whose ask could never fit any batch, judged
-//!   while the batch before waits, is refused `too-large` by the check of
-//!   its record.
+//! - a step's question is reckoned whole and never split
+//!   (`method-steps.3`): one that does not fit waits for the seal, whether
+//!   or not the batch before has its place; an op in it at its change and 8
+//!   bytes more (`writer-judging.8`), and a touch and a room write at what
+//!   they log, which their own bytes do not say.
 
 use kernel::Input;
 use wire::answer::LAPSED;
 use wire::code::{BAD_KEY, CROSS_PARTITION, FIELD_TTL, NO_ROWS, RETRY, ROOM_TOO_LARGE, TOO_LARGE};
-use wire::hand::Outcome;
+use wire::step::said;
 use wire::value::Value;
 use wire::{Keys, Reader};
 
 mod common;
-use common::ask::{add, ask, batch, enc, room, set, Ask, What};
-use common::bench::{hand_in, head, refused, Bench, Said};
+use common::ask::{add, ask, batch, enc, key, room, set, touch, Ask, What, P};
+use common::bench::{question, refused, Bench, Said, FIRST};
 
 /// A sealed batch's cap.
 const CAP: usize = 1 << 20;
@@ -60,14 +55,9 @@ fn call(number: u64, len: usize) -> Ask {
     ask(&"c".repeat(len), &[], What::Call).stream(7).numbered(number)
 }
 
-/// Change `n` of a hand-in: a set of `len` bytes to a row of its own.
-fn plain(n: u64, len: usize) -> Ask {
-    write(n, &format!("h{n}"), len)
-}
-
-/// Change `n` of a hand-in: an add of 1 to `row`.
-fn plus(n: u64, row: &str) -> Ask {
-    add(row, &[], Value::Int(1)).numbered(n)
+/// An add of 1 to `row`.
+fn plus(row: &str) -> Ask {
+    add(row, &[], Value::Int(1))
 }
 
 /// How long to make a part of an ask, so that `size` of it is `want`.
@@ -101,7 +91,7 @@ fn row_steps(want: usize) -> String {
 
 /// A row name whose add's change is `want` bytes.
 fn op_row(want: usize) -> String {
-    "o".repeat(sized(want, |n| lengths(&plus(1, &"o".repeat(n))).0))
+    "o".repeat(sized(want, |n| lengths(&plus(&"o".repeat(n))).0))
 }
 
 /// A copy that leads, of asks that read no batch held.
@@ -126,11 +116,13 @@ impl Bench {
         self.now()
     }
 
-    /// A hand-in of call 1 with `changes`: the call goes on, or `ends`.
-    fn hand(&mut self, changes: &[Ask], ends: bool) {
-        let one = enc(&Value::Int(1));
-        let outcome = if ends { Outcome::Ended(&one) } else { Outcome::Goes };
-        self.step(Input::HandIn(&hand_in(&head(call(1, 1).name()), outcome, false, changes)));
+    /// The end of call 1's step after `writes`: whether it stands, or waits
+    /// for the open batch's seal.
+    fn stands(&mut self, writes: &[Ask]) -> bool {
+        let end = question(call(1, 1).name(), FIRST, Some((0, &Value::Undefined)), writes, &[]);
+        let said = self.question(&end);
+        assert!(said.iter().all(|s| s[0] == said::STANDS), "{said:?}");
+        said.is_some()
     }
 
     /// The open batch sealed, left to wait for its place: it holds a
@@ -339,116 +331,108 @@ fn a_marked_writes_refusal_whose_row_steps_could_never_fit_is_never_logged() {
     }
 }
 
-#[test]
-fn a_hand_in_is_reckoned_whole_and_one_past_any_batch_stops_before_a_write() {
-    let mut t = called();
-    // Two writes that fit an empty batch, not what one write leaves.
-    assert_eq!(t.judge(&write(1, "a", KIB_400)), []);
-    t.hand(&[plain(1, KIB_400), plain(2, KIB_400)], false);
-    assert_eq!(t.fx.full, Some(0), "it stops before its first write");
-    assert_eq!(t.count(), 1);
-    t.sealed();
-    t.place();
-    t.hand(&[plain(1, KIB_400), plain(2, KIB_400)], false);
-    assert_eq!(t.fx.full, None);
-    assert_eq!(t.count(), 2, "both, in one batch");
-    t.sealed();
-    t.place();
-    // Three that could never fit one batch: judged write by write, it
-    // stops before the third, its end not read.
-    t.hand(&[plain(3, KIB_400), plain(4, KIB_400), plain(5, KIB_400)], true);
-    assert_eq!(t.fx.full, Some(2));
-    assert_eq!(t.count(), 2);
-    assert!(t.fx.ends.is_empty(), "the end comes with the last writes");
-    t.sealed();
-    t.place();
-    t.hand(&[plain(5, KIB_400)], true);
-    assert_eq!(t.fx.full, None);
-    assert_eq!(t.count(), 1);
-    t.sealed();
-}
-
-#[test]
-fn while_the_batch_before_waits_a_hand_in_is_judged_past_the_cap() {
-    let mut t = called();
-    assert_eq!(t.judge(&write(1, "a", KIB_400)), []);
-    t.sealed();
-    assert_eq!(t.judge(&write(2, "b", KIB_400)), []);
-    t.hand(&[plain(1, KIB_400), plain(2, KIB_400)], false);
-    assert_eq!(t.fx.full, None, "the main thread is never told to hand in again");
-    assert_eq!(t.count(), 3, "past the cap");
-    assert!(t.g.open().0.len() > CAP);
-}
-
-/// A handed-in op is reckoned at its change and 8 bytes more, the most its
+/// A step's op is reckoned at its change and 8 bytes more, the most its
 /// result adds over its operand (`writer-judging.8`; spec/SURFACE.md 5.6,
-/// pick 9), first by the hand-in's bytes: from a batch with one
-/// record, an op whose change is what is left less a record's 52 and 8
-/// is taken, and one byte more stops the hand-in before it.
+/// pick 9): after a batch's first record, an op whose change is what is
+/// left less a record's 52 and 8 is taken, and with one byte more the
+/// question waits.
 #[test]
-fn a_handed_in_op_is_reckoned_at_its_change_and_8_bytes_more() {
+fn a_steps_op_is_reckoned_at_its_change_and_8_bytes_more() {
     let probe = || {
         let mut t = called();
         assert_eq!(t.judge(&write(1, "a", 1000)), []);
         t
     };
     let left = probe().left();
-    for (past, full) in [(0, false), (1, true)] {
+    for (past, stands) in [(0, true), (1, false)] {
         let mut t = probe();
         let want = left - 52 - 8 + past;
-        t.hand(&[plus(1, &op_row(want))], false);
-        assert_eq!(t.fx.full, full.then_some(0), "an op's change of {want} bytes, {left} left");
-        assert_eq!(t.count(), if full { 1 } else { 2 }, "an op's change of {want} bytes");
-        if !full {
-            t.sealed();
-        }
+        assert_eq!(t.stands(&[plus(&op_row(want))]), stands, "an op's change of {want} bytes, {left} left");
+        assert_eq!(t.count(), if stands { 2 } else { 1 });
+        t.sealed();
     }
 }
 
-/// A hand-in that could never fit one batch is judged write by write, and
-/// an op among its writes is reckoned at its change and 8 bytes more: after
-/// a plain write of 800 KiB, an op whose change is what is left less a
-/// record's 52 and 8 is taken, and one byte more stops the hand-in before
-/// it.
 #[test]
-fn a_handed_in_op_past_one_batch_stops_8_bytes_before_a_plain_write_would() {
-    let first = 2 * KIB_400;
-    let left = {
-        let mut t = called();
-        t.hand(&[plain(1, first)], false);
-        assert_eq!(t.count(), 1);
-        t.left()
-    };
-    for (past, full) in [(0, false), (1, true)] {
-        let mut t = called();
-        let want = left - 52 - 8 + past;
-        t.hand(&[plain(1, first), plus(2, &op_row(want))], false);
-        assert_eq!(t.fx.full, full.then_some(1), "an op's change of {want} bytes, {left} left");
-        assert_eq!(t.count(), if full { 1 } else { 2 }, "an op's change of {want} bytes");
-        if !full {
-            t.sealed();
-        }
-    }
-}
-
-/// While the batch before waits, a hand-in is judged past the cap (SHELL
-/// 2.6), so an op whose ask could never fit any batch reaches the judge;
-/// the check of its record after the result (`writer-judging.8`) refuses
-/// it `too-large`, and it leaves no record.
-#[test]
-fn while_the_batch_before_waits_a_handed_in_op_past_any_batch_is_too_large() {
+fn while_the_batch_before_waits_a_step_that_does_not_fit_waits_too() {
     let mut t = called();
-    assert_eq!(t.judge(&write(1, "a", 9)), []);
+    assert_eq!(t.judge(&write(1, "a", KIB_400)), []);
     t.sealed();
-    assert_eq!(t.judge(&write(2, "b", 9)), []);
-    let row = "r".repeat(CAP);
-    t.hand(&[plus(1, &row)], false);
-    assert_eq!(t.count(), 1, "no record");
-    let mut codes = Vec::new();
-    t.g.waiting_hands(&mut |a, number| {
-        if number != 0 {
-            codes.push((number, a.code));
+    assert_eq!(t.judge(&write(2, "b", KIB_400)), []);
+    let two = [write(3, "c", KIB_400), write(4, "d", KIB_400)];
+    assert!(!t.stands(&two), "it is never refused `retry`");
+    assert_eq!(t.count(), 1);
+    t.place();
+    t.sealed();
+    assert!(t.stands(&two), "from an empty batch");
+    assert_eq!(t.count(), 2);
+}
+
+/// The copy of [`called`] with the rows `ready` makes, and one set in its
+/// open batch, of the bytes that leave `want` of the cap past a record.
+fn filled(ready: &[Ask], want: usize) -> Bench {
+    let mut bytes = 500_000;
+    loop {
+        let mut t = Bench::lead(1);
+        assert_eq!(t.judge(&call(1, 1)), []);
+        t.through();
+        for w in ready {
+            t.ask(w.clone());
+            t.through();
         }
-    });
-    assert_eq!(codes, [(1, TOO_LARGE)], "refused, its answer waiting on the open batch");
+        t.ask(set("fill", &[], Value::Bytes(vec![0; bytes])));
+        let now = t.left();
+        if now == want {
+            return t;
+        }
+        bytes = bytes + now - want;
+    }
+}
+
+/// `write`, which needs `most` bytes and logs `logs` records: with `most`
+/// left, or a byte more, the step that made it stands; with a byte less it
+/// waits, nothing of it done, and stands after the seal.
+fn holds_the_cap(ready: &[Ask], write: &Ask, most: usize, logs: u32) {
+    for (left, stands) in [(most + 1, true), (most, true), (most - 1, false)] {
+        let mut t = filled(ready, left);
+        let ctx = format!("{left} bytes left for {most}");
+        let before = t.open();
+        assert_eq!(t.stands(core::slice::from_ref(write)), stands, "{ctx}");
+        assert_eq!(t.count(), if stands { 1 + logs } else { 1 }, "{ctx}: what is logged");
+        assert!(stands || t.open() == before, "{ctx}: nothing of it");
+        t.sealed();
+        if !stands {
+            let index = t.place();
+            t.commit(index);
+            t.apply(index);
+            assert!(t.stands(core::slice::from_ref(write)), "{ctx}: after the seal");
+            assert_eq!(t.count(), logs, "{ctx}: once");
+        }
+    }
+}
+
+/// A touch's record's most is its row's, with an end and a length.
+#[test]
+fn a_steps_touch_that_does_not_fit_waits() {
+    let row = Value::Bytes(vec![7; 300_000]);
+    // What an end and its length add at most (`reckon.rs`, `TTL_MORE`).
+    let most = 52 + key(P, "big").len() + 1 + enc(&row).len() + 19;
+    holds_the_cap(&[set("big", &[], row)], &touch("big", 1_000), most, 1);
+}
+
+/// A room write's removes, each at most a record's, its key's and its
+/// path's count, reckoned beside those before it.
+#[test]
+fn a_steps_room_write_that_does_not_fit_waits() {
+    let ready: Vec<Ask> = (0..40).map(|n| set(&format!("row{n:02}"), &[], Value::Int(1))).collect();
+    // What the removes log, `fill`'s among them, from a batch with room.
+    // The last is reckoned at its most, so the least that takes them all is
+    // that and what its record falls short of its most.
+    let mut wide = filled(&ready, 400_000);
+    assert!(wide.stands(&[room(None)]));
+    assert_eq!(wide.count(), 42);
+    let logged = 400_000 - wide.left();
+    let takes = |left: &usize| filled(&ready, *left).stands(&[room(None)]);
+    let most = (logged..=logged + 52).find(takes).expect("the last remove falls short of its most");
+    holds_the_cap(&ready, &room(None), most, 41);
 }

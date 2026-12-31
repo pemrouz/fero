@@ -234,20 +234,17 @@ impl Group {
         read
     }
 
-    /// Whether what `ch` sets, as `sets` says, would make a record past 1
-    /// MiB, or a row past 64 MiB, the units V5-59 read (`writer-judging.8`;
-    /// spec/SURFACE.md 5.6, A2's pick 9): an op's result, in
-    /// `self.warm.made`; a plain field write's own value, its record
-    /// reckoned at the door (5.16 pick 5); or a merge's keys, each a field
+    /// Whether what `ch` sets, as `sets` says, would make a row past 64
+    /// MiB, the unit V5-59 read (`writer-judging.8`; spec/SURFACE.md 5.6,
+    /// A2's pick 9): an op's result, in `self.warm.made`; a plain field
+    /// write's own value; or a merge's keys, each a field
     /// set on its row (5.9). The row's value at the log end was `row` bytes
     /// long. A field's value grows the row by at most its path's names, a
     /// few bytes a step and the value, and a merge's keys by at most the
     /// operand's bytes and a step each; only when that could pass 64 MiB is
-    /// the row after it made, to measure. The record's half is reached only
-    /// by a hand-in's op that could never fit any batch, judged while the
-    /// batch before waits (spec/SHELL.md 2.6): everywhere else the cap has
-    /// reckoned the op's change and 8 bytes more ([`OP_MORE`]), which holds
-    /// the record (`tests/cap.rs`). Off, nothing is checked.
+    /// the row after it made, to measure. Its record fits: the cap reckoned
+    /// the change, with an op 8 bytes more ([`OP_MORE`]), which holds what
+    /// the op makes (`tests/cap.rs`; 5.16 pick 5). Off, nothing is checked.
     pub(crate) fn too_big(
         &mut self,
         c: &Chunks,
@@ -288,9 +285,6 @@ impl Group {
             Sets::Result => {}
         }
         let made = len64(&self.warm.made);
-        if RECORD_MOST + len64(key_bytes(ch)) + made > CAP {
-            return true;
-        }
         if path.left() == 0 {
             return made > ROW_CAP;
         }

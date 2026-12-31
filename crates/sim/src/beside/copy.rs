@@ -6,12 +6,40 @@ use alloc::format;
 use alloc::vec::Vec;
 
 use super::kernel_copy::KernelCopy;
-use crate::num::len64;
+use crate::num::{ix, ix64, len64};
 use crate::trace::Trace;
 use crate::words::{Ask, CallId, EndItem, Key, LogEntry, Notice, TableItem};
 
 use super::plain::{Plain, Shown, Take, Told};
 use super::Seen;
+
+/// How many entries both logs hold.
+fn shared([a, b]: &[Copy; 2]) -> u64 {
+    let both = a.p.log.iter().zip(&b.p.log);
+    both.map_while(|(a, b)| (a == b).then_some(a.index)).last().unwrap_or(0)
+}
+
+/// The last entry of `term` both logs hold: what they commit in it.
+pub fn both_hold(c: &[Copy; 2], term: u64) -> u64 {
+    let same = &c[0].p.log[..ix64(shared(c))];
+    same.iter().rev().find(|e| e.term == term).map_or(0, |e| e.index)
+}
+
+/// The other copy takes the log of `l`, cut first where its own differs, and
+/// the kernel is told when it runs beside. Gives whether the cut took
+/// records it logged when it led.
+pub fn follow(c: &mut [Copy; 2], l: u32, beside: bool) -> bool {
+    let from = shared(c);
+    let more = c[ix(l)].p.log[ix64(from)..].to_vec();
+    let f = &mut c[ix(1 - l)];
+    if let Some(e) = f.p.log.get(ix64(from)).filter(|_| beside) {
+        f.k.cut(e.index);
+    }
+    let own = f.p.log[ix64(from)..].iter().any(|e| f.led.contains(&e.term) && !e.data.is_empty());
+    f.p.log.truncate(ix64(from));
+    f.p.log.extend(more);
+    own
+}
 
 /// One copy, kept by both, and its server's stand-in main thread.
 #[derive(Debug)]
@@ -19,10 +47,8 @@ pub struct Copy {
     pub n: u32,
     pub k: KernelCopy,
     pub p: Plain,
-    /// The calls handed up whose handler still runs, and whether each ended.
-    pub up: Vec<(CallId, bool)>,
-    /// The writes handed in so far, which number the next.
-    pub handed: u64,
+    /// The calls handed up that its server's stand-in still asks for.
+    pub up: Vec<CallId>,
     /// The terms it led in since it was made.
     pub led: Vec<u64>,
     /// It was made from the log of a copy that crashed.
@@ -34,15 +60,10 @@ pub struct Copy {
 impl Copy {
     /// A new copy, whose disk holds `log`. It has applied nothing.
     pub fn new(n: u32, log: Vec<LogEntry>) -> Copy {
-        let k = KernelCopy::new(n, 1);
+        let k = KernelCopy::new(1);
         let restarted = !log.is_empty();
-        let p = Plain::new(n, log);
-        Copy { n, k, p, up: Vec::new(), handed: 0, led: Vec::new(), restarted, numbers: BTreeMap::new() }
-    }
-
-    /// The session its stand-in hands writes in under, which no writer has.
-    pub fn hand_session(&self) -> u64 {
-        900 + u64::from(self.n)
+        let p = Plain::new(log);
+        Copy { n, k, p, up: Vec::new(), led: Vec::new(), restarted, numbers: BTreeMap::new() }
     }
 
     /// Both agree on what the copy applied and counted; and on the log end,
@@ -85,10 +106,17 @@ impl Copy {
         seen.saw("a log end of more than 32 streams", marks > 32);
     }
 
-    /// Both counted the same. Not of a step's writes, which the kernel
-    /// judges, and counts, again with each question.
-    pub fn counts(&self, at: &str) {
-        assert_eq!(self.k.tally(), self.p.counts, "the counts, {at}, copy {}", self.n);
+    /// Both counted the same. With `steps`, but for what the judge counts of a
+    /// write: it judges a step's writes again with each question.
+    pub fn counts(&self, steps: bool, at: &str) {
+        let (mut k, mut p) = (self.k.tally(), self.p.counts);
+        if steps {
+            for t in [&mut k, &mut p] {
+                (t.end_differs, t.overlay_only, t.absent) = (0, 0, 0);
+                (t.never_written, t.conflicts, t.nothing) = (0, 0, 0);
+            }
+        }
+        assert_eq!(k, p, "the counts, {at}, copy {}", self.n);
     }
 
     /// Something listens to the rows from now on, or nothing does.

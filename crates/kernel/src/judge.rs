@@ -99,7 +99,7 @@ use crate::lead::MOVED;
 use crate::place::KeyWords;
 use crate::reckon::{keys_of, lock_more, most, write_most, TTL_MORE};
 use crate::run_stream::RETRY;
-use crate::streams::{committed, Kept, Side};
+use crate::streams::{committed, Kept, Side, OWN};
 use crate::tail::{Kind, Made, Row, Spot, BATCH};
 #[cfg(feature = "tally")]
 use crate::tally::size;
@@ -174,15 +174,14 @@ pub(crate) struct Seat {
 }
 
 impl Group {
-    /// E2, E4: warms the asks, then judges each in order. `own`: they are
-    /// a hand-in's writes, the only asks judged in the slot leader's own
-    /// stream; an ask from outside that names it is left out before the
-    /// stream check (`hand.rs`; DESIGN 2.5).
-    pub(crate) fn asks(&mut self, c: &mut Chunks, asks: &[Ask<'_>], own: bool, held: &dyn Held, fx: &mut Effects) {
+    /// E2, E4: warms the asks, then judges each in order. One that names
+    /// the slot leader's own stream is left out before the stream check
+    /// ([`leave_out_own`]; DESIGN 2.5).
+    pub(crate) fn asks(&mut self, c: &mut Chunks, asks: &[Ask<'_>], held: &dyn Held, fx: &mut Effects) {
         if self.keeps_rows {
-            self.judge_asks::<false>(c, asks, own, held, fx);
+            self.judge_asks::<false>(c, asks, held, fx);
         } else {
-            self.rowless_asks(c, asks, own, held, fx);
+            self.rowless_asks(c, asks, held, fx);
         }
     }
 
@@ -194,7 +193,6 @@ impl Group {
         &mut self,
         c: &mut Chunks,
         asks: &[Ask<'_>],
-        own: bool,
         held: &dyn Held,
         fx: &mut Effects,
     ) {
@@ -208,38 +206,34 @@ impl Group {
             // anything of the ask is judged: one that does not fit what is
             // left of a batch that holds records stops the step, to be
             // stepped again once the batch is sealed, or is refused
-            // `retry` while the batch before waits for its place. A
-            // hand-in's writes were reckoned together (`hand.rs`), so only
-            // one that could never fit is told here.
+            // `retry` while the batch before waits for its place.
             let fit = self.fit(most(ask));
-            if !own {
-                match fit {
-                    Fit::Full => {
-                        fx.full = Some(i);
-                        return;
-                    }
-                    Fit::Wait => {
-                        retry(ask.reply, ask.parts.copy, 0, fx);
-                        k += u32::from(key_of(ask).is_some());
-                        continue;
-                    }
-                    Fit::Fits | Fit::Never => {}
+            match fit {
+                Fit::Full => {
+                    fx.full = Some(i);
+                    return;
                 }
+                Fit::Wait => {
+                    retry(ask.reply, ask.parts.copy, 0, fx);
+                    k += u32::from(key_of(ask).is_some());
+                    continue;
+                }
+                Fit::Fits | Fit::Never => {}
             }
-            // The own stream is a hand-in's alone: an ask from outside that
-            // names it, a write or a bare mark, is left out before anything
-            // of the stream is read.
-            let outside = ask.parts.stream == crate::hand::OWN && !own;
+            // The own stream is the slot leader's alone: an ask that names
+            // it, a write or a bare mark, is left out before anything of
+            // the stream is read.
+            let outside = ask.parts.stream == OWN;
             match &ask.parts.item {
                 Item::Write(w) => {
                     if outside {
-                        crate::hand::leave_out_own(ask.reply, ask.parts.copy, fx);
+                        leave_out_own(ask.reply, ask.parts.copy, fx);
                     } else if self.open.level != crate::full::Level::Room && crate::full::refused(ask, w, fx) {
                         // A full disk (spec/HEAL.md 2.11): a data write is
                         // refused at once, before its stream is read.
                     } else if ROWLESS {
                         // Each write of a group that keeps no rows.
-                        self.rowless(c, ask, w, own, fit == Fit::Never, held, fx);
+                        self.rowless(c, ask, w, fit == Fit::Never, held, fx);
                     } else if ask.parts.count != 1
                         || (w.room | (w.ttl != 0) | w.tie | matches!(w.guard, Guard::Lock(..)))
                     {
@@ -252,30 +246,29 @@ impl Group {
                         // among them (`TTL_KEPT`, pick 7), a tied one
                         // (5.17), or one under a lock, whose first record
                         // holds the lock (5.16).
-                        if self.cold(c, ask, w, k, own, fit == Fit::Never, held, fx) {
+                        if self.cold(c, ask, w, k, fit == Fit::Never, held, fx) {
                             fx.full = Some(i);
                             return;
                         }
                     } else {
-                        self.judge(c, ask, w, k, own, fit == Fit::Never, held, fx);
+                        self.judge(c, ask, w, k, fit == Fit::Never, held, fx);
                     }
                     k += 1;
                 }
-                Item::Mark(_) if outside => crate::hand::leave_out_own(ask.reply, ask.parts.copy, fx),
+                Item::Mark(_) if outside => leave_out_own(ask.reply, ask.parts.copy, fx),
                 Item::Mark(slot) => self.bare(ask, *slot, fx),
             }
         }
     }
 
     /// The steps before a write is judged, `ask`'s write `w`: its stream's
-    /// check, then the one for a live run it is behind, which a hand-in's
-    /// own write passes over (`run_stream.rs`). Gives what the first gave,
-    /// or none once the ask is answered.
+    /// check, then the one for a live run it is behind (`run_stream.rs`).
+    /// Gives what the first gave, or none once the ask is answered.
     #[inline]
-    pub(crate) fn admit(&mut self, ask: &Ask<'_>, w: &Write<'_>, own: bool, fx: &mut Effects) -> Option<Seat> {
+    pub(crate) fn admit(&mut self, ask: &Ask<'_>, w: &Write<'_>, fx: &mut Effects) -> Option<Seat> {
         let sent = Sent::of(ask);
         let seat = self.stream(&w.change.rows(), &sent, fx)?;
-        if self.behind(|| w.change.rows(), &sent, own, seat.mark, fx) {
+        if self.behind(|| w.change.rows(), &sent, seat.mark, fx) {
             return None;
         }
         Some(seat)
@@ -380,16 +373,15 @@ impl Group {
         // A call's: an answer to a copy of a call, `unknown` at a drop, as
         // every other such answer is (2.7's table).
         if s.call {
-            self.tail.hand(stand, 0);
+            self.tail.as_call(stand);
         }
         // The mark as it stands: the end raises none.
         judged(fx, Verdict::Refused(LAPSED), Some(version_of(w.seq)), mark);
     }
 
     /// Judges `ask`, whose item is the write `w`, the `k`th of the step's
-    /// asks with a key. `own`: it is a hand-in's write, which the check
-    /// for a live run passes over (`run_stream.rs`). `never`: it is more
-    /// than any batch takes in, so it is refused `too-large` (`links.4`).
+    /// asks with a key. `never`: it is more than any batch takes in, so it
+    /// is refused `too-large` (`links.4`).
     #[allow(clippy::too_many_arguments)]
     fn judge(
         &mut self,
@@ -397,12 +389,11 @@ impl Group {
         ask: &Ask<'_>,
         w: &Write<'_>,
         k: u32,
-        own: bool,
         never: bool,
         held: &dyn Held,
         fx: &mut Effects,
     ) {
-        let Some(seat) = self.admit(ask, w, own, fx) else { return };
+        let Some(seat) = self.admit(ask, w, fx) else { return };
         let found = self.warm.of(k);
         self.judge_one::<false, false, false>(c, ask, w, None, seat, found, never, held, fx);
     }
@@ -414,9 +405,7 @@ impl Group {
     /// their bytes ([`TTL_MORE`], [`lock_more`]), then the write is judged
     /// as [`Group::judge`] judges, with its ttl and its lock. Gives whether
     /// the step stops here, as the door's cap stops it ([`Fit::Full`]), a
-    /// touch once its row's value is read. A
-    /// hand-in's writes were reckoned together (`hand.rs`), so for one only
-    /// a write that could never fit is told here, as the door tells it. It
+    /// touch once its row's value is read. It
     /// is the `k`th of the step's asks with a key, whose hash and find the
     /// warming made, as [`Group::judge`] takes them.
     #[cold]
@@ -427,7 +416,6 @@ impl Group {
         ask: &Ask<'_>,
         w: &Write<'_>,
         k: u32,
-        own: bool,
         never: bool,
         held: &dyn Held,
         fx: &mut Effects,
@@ -437,7 +425,6 @@ impl Group {
             let more = if w.ttl != 0 { TTL_MORE } else { 0 } + lock_more(w) + u64::from(w.tie);
             match self.fit(write_most(w) + more) {
                 Fit::Never => never = true,
-                _ if own => {}
                 Fit::Full => return true,
                 Fit::Wait => {
                     retry(ask.reply, ask.parts.copy, 0, fx);
@@ -446,7 +433,7 @@ impl Group {
                 Fit::Fits => {}
             }
         }
-        let Some(seat) = self.admit(ask, w, own, fx) else { return false };
+        let Some(seat) = self.admit(ask, w, fx) else { return false };
         let found = self.warm.of(k);
         if w.ttl != 0 {
             self.judge_one::<false, true, true>(c, ask, w, None, seat, found, never, held, fx);
@@ -1024,18 +1011,17 @@ impl Group {
         ask: &Ask<'_>,
         w: &Write<'_>,
         k: u32,
-        own: bool,
         never: bool,
         held: &dyn Held,
         fx: &mut Effects,
     ) -> bool {
         if w.room {
-            return self.room_write(c, ask, w, own, never, held, fx);
+            return self.room_write(c, ask, w, never, held, fx);
         }
         if ask.parts.count == 1 {
-            return self.one(c, ask, w, k, own, never, held, fx);
+            return self.one(c, ask, w, k, never, held, fx);
         }
-        self.batch::<false>(c, ask, w, own, never, held, fx);
+        self.batch::<false>(c, ask, w, never, held, fx);
         false
     }
 
@@ -1095,7 +1081,7 @@ impl Group {
         let row = Row { spot, path: w.path, value: w.value, version, ..row };
         // An item of a client's batch has no answer of its own: the batch's
         // goes on its last row (`whole.rs`).
-        if self.whole.on && self.whole.quiet {
+        if self.whole.on {
             self.tail.push_silent(row);
         } else {
             self.tail.push(row, ask.reply, ask.parts.copy, made, fx);
@@ -1223,18 +1209,12 @@ impl Group {
             logged = true;
         });
         if !logged {
-            // An item of a client's batch: its answer is the batch's
-            // (`whole.rs`). A whole hand-in's change rests its own.
+            // An item of a batch: its answer is the batch's (`whole.rs`).
             if self.whole.on {
                 self.whole.taken.push(Taken { version: v, made: None, verdict: Verdict::Nothing(v), stamped: None });
-                if self.whole.quiet {
-                    return;
-                }
-            }
-            self.rest(Answer { version: Some(v), ..ask.answer(DONE) }, fx);
-            if self.whole.on {
                 return;
             }
+            self.rest(Answer { version: Some(v), ..ask.answer(DONE) }, fx);
             judged(fx, Verdict::Nothing(v), None, seat.mark);
             return;
         }
@@ -1449,6 +1429,17 @@ pub(crate) fn version_of(seq: u64) -> Version {
 pub(crate) fn leave_out(ask: &Ask<'_>, mark: u64, fx: &mut Effects) {
     fx.answers.push(ask.answer(LEFT_OUT));
     judged(fx, Verdict::Refused(LEFT_OUT), None, mark);
+}
+
+/// Leaves out an ask that names the slot leader's own stream, a write or a
+/// call: refused at once `forbidden` ([`FORBIDDEN`]), with no record and no
+/// change to the log end. Nothing of the stream is read, so the judgement's
+/// mark is 0. The world never sends one, so the path that calls this is
+/// cold.
+#[cold]
+pub(crate) fn leave_out_own(reply: Reply, copy: u64, fx: &mut Effects) {
+    fx.answers.push(Answer::plain(reply, copy, FORBIDDEN));
+    judged(fx, Verdict::Refused(FORBIDDEN), None, 0);
 }
 
 /// Answers copy `copy` of `reply`'s ask `retry` at once, with no record

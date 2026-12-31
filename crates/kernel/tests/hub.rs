@@ -438,17 +438,15 @@ fn call_1_splits_by_entry_in_the_buffer_s_order() {
         e
     };
     let (w0, w1) = (ask_write(1, "orders", &part(0)), ask_write(2, "orders", &part(1)));
-    let mut hand1 = ID.to_vec();
-    hand1.extend_from_slice(&[1, 0, 9, 9]);
-    let (a, b, c) = (entry(ASK, w0[1], &w0[6..]), entry(ASK, w1[1], &w1[6..]), entry(0, 0, &hand1));
+    // The end of a root call no thread here holds goes to the front.
+    let (a, b, c) = (entry(ASK, w0[1], &w0[6..]), entry(ASK, w1[1], &w1[6..]), root_end(9, 9));
     // The notes, for the tape alone, go to no thread, and Node reads none of them.
     let notes = entry(NOTES_VERB, 0, &[0xff; 40]);
     let buf: Vec<u8> = [a.clone(), b.clone(), notes.clone(), c.clone(), a.clone()].concat();
     let split = r.split_hand_in(&buf);
     assert!(r.split_hand_in(&notes).is_empty());
-    assert_eq!(split.len(), 2);
-    assert_eq!(split[&3], [a.clone(), a].concat());
-    assert_eq!(split[&4], [b, c].concat());
+    assert_eq!(split.len(), 3);
+    assert_eq!((&split[&3], &split[&4], &split[&FRONT]), (&[a.clone(), a].concat(), &b, &c));
 }
 
 #[test]
@@ -536,13 +534,13 @@ fn gathered(r: &mut Router, thread: u64, number: u64, g: u16, items: &[u8]) {
     merge(&mut parts, &mut List::default(), &mut r.calls);
 }
 
-/// Call 1's entry of local link 0: a hand-in of group "none", the end of
-/// root call `ask` on `link`, its value 7.
+/// Call 1's entry of local link 0: the end of root call `ask` on `link`, its
+/// value 7.
 fn root_end(link: u32, ask: u64) -> Vec<u8> {
     let mut v = Vec::new();
     put_value(&mut v, &Value::Int(7));
     let mut body = Vec::new();
-    wire::hand::put_hand_in(&mut body, &wire::hand::Head::of_no_group(link, ask), wire::hand::Outcome::Ended(&v), 0);
+    wire::step::put_root_end(&mut body, (link, ask), &wire::step::End { code: 0, value: &v }, None);
     let mut e = 0u32.to_le_bytes().to_vec();
     e.extend_from_slice(&[0, 0]);
     e.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
@@ -568,7 +566,8 @@ fn the_hub_keeps_root_calls_alone_and_drops_a_link_s_at_its_down() {
     // The first root call's end goes to the front, never to thread 6.
     let split = r.split_hand_in(&root_end(1, 5));
     assert_eq!(split.keys().copied().collect::<Vec<_>>(), [FRONT], "a stale pair names no thread");
-    // A path call is never kept: its end names its group.
+    // A path call is never kept: its step ends in call 10, which names its
+    // group.
     for ask in 10..20 {
         gathered(&mut r, 4, 1, 1, &call_item(2, &call_ask(ask, "orders", Some(1))));
     }

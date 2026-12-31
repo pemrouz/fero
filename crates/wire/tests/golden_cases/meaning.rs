@@ -11,7 +11,6 @@ use wire::batch::{self, Head};
 use wire::change::{put_change, put_steps, Change, Step, Steps, Type};
 use wire::crc::crc32;
 use wire::cursor::put_slots;
-use wire::hand::{self, put_hand_in_as, put_number, HandWrite};
 use wire::num::{len64, put_int, put_u16, put_u32, put_u64, put_varint};
 use wire::op::Op;
 use wire::record::{
@@ -19,7 +18,7 @@ use wire::record::{
     Outcome, Reason, Record, HAS_AT, HAS_MARK, HAS_MORE, KIND_CHANGE,
 };
 use wire::slot::{slot_of, SLOT_MASK};
-use wire::step::{flag, put_look, put_question, End, Question};
+use wire::step::{flag, put_look, put_question, put_root_end, End, Question};
 use wire::text::{put_bytes, put_text};
 use wire::value::{put_value, Value};
 use wire::version::put_position;
@@ -273,23 +272,6 @@ pub fn nested(n: u32) -> Value {
     (0..n).fold(Value::Null, |inner, _| Value::Array(vec![inner]))
 }
 
-/// How a hand-in's turn ended, as a golden case says it (SHAPES 10.2 fields
-/// 3 to 5): the return value, or the refusal code and the reason.
-#[derive(Clone, Debug, PartialEq)]
-pub enum HO<'a> {
-    Goes,
-    Ended(V<'a>),
-    Refused(u8, V<'a>),
-}
-
-/// How a hand-in's turn ended, as the reader gives it back.
-#[derive(Clone, Debug, PartialEq)]
-pub enum HOBack {
-    Goes,
-    Ended(Value),
-    Refused(u8, Value),
-}
-
 /// What a write's more flags say (SHAPES 7.5 fields 14, 16 and 20): its ttl
 /// in milliseconds, 0 for none, whether it ties its row to its session,
 /// its op, and whether it is a room write. A bound of an op is a value's
@@ -341,50 +323,21 @@ pub fn put_one(out: &mut Vec<u8>, c: &C<'_>, guard: Guard<'_>, marked: bool, x: 
     }
 }
 
-/// One change of a hand-in, as a golden case says it (SHAPES 10.2 field 6):
-/// its number in the run, then the write's change, its guard and what its
-/// more flags say. It has no mark: a hand-in holds none.
-pub type HC<'a> = (u64, C<'a>, Guard<'a>, X<'a>);
-
-/// One change of a hand-in, as the reader gives it back.
-pub type HCBack<'a> = (u64, CBack<'a>, Guard<'a>, X<'a>);
-
-/// A hand-in as a golden case says it (SHAPES 10.2).
+/// A root call's end as a golden case says it (SHAPES 10.2): its call, how
+/// its handler ended with the code and the value, and where its run wrote.
 #[derive(Clone, Debug, PartialEq)]
-pub struct H<'a> {
-    pub head: hand::Head,
-    /// Field 3's bit 7: taken whole, with 0 checks (since slice 4's batches).
-    pub whole: bool,
-    pub outcome: HO<'a>,
-    /// Field 8, with field 3's bit 6: where the run's own asks wrote.
+pub struct Root<'a> {
+    pub call: (u32, u64),
+    pub end: (u8, V<'a>),
     pub places: Option<&'a [(u16, Version)]>,
-    pub changes: &'a [HC<'a>],
 }
 
-/// A hand-in as the reader gives it back.
+/// A root call's end as the reader gives it back.
 #[derive(Clone, Debug, PartialEq)]
-pub struct HBack<'a> {
-    pub head: hand::Head,
-    pub whole: bool,
-    pub outcome: HOBack,
+pub struct RootBack {
+    pub call: (u32, u64),
+    pub end: (u8, Value),
     pub places: Option<Vec<(u16, Version)>>,
-    pub changes: Vec<HCBack<'a>>,
-}
-
-impl<'a> H<'a> {
-    pub fn back(&self) -> HBack<'a> {
-        HBack {
-            head: self.head,
-            whole: self.whole,
-            places: self.places.map(<[_]>::to_vec),
-            outcome: match &self.outcome {
-                HO::Goes => HOBack::Goes,
-                HO::Ended(v) => HOBack::Ended(v.value()),
-                HO::Refused(code, v) => HOBack::Refused(*code, v.value()),
-            },
-            changes: self.changes.iter().map(|(n, c, g, x)| (*n, c.back(), *g, *x)).collect(),
-        }
-    }
 }
 
 /// A step's question as a golden case says it (SHAPES 10.2): its call, its
@@ -509,10 +462,10 @@ pub enum Meaning<'a> {
     AskWriteBack(CBack<'a>, Guard<'a>, bool, X<'a>),
     /// A bare mark as an ask's item (SHAPES 7.5 field 14): its output slot.
     AskMark(u16),
-    /// A hand-in (SHAPES 10.2).
-    Hand(H<'a>),
-    /// A hand-in as the reader gives it back.
-    HandBack(HBack<'a>),
+    /// A root call's end (SHAPES 10.2).
+    Root(Root<'a>),
+    /// A root call's end as the reader gives it back.
+    RootBack(RootBack),
     /// A question of a step (SHAPES 10.2).
     Question(Q<'a>),
     /// A question as the reader gives it back.
@@ -547,8 +500,8 @@ pub enum Form {
     AskWrite,
     /// A bare mark as an ask's item.
     AskMark,
-    /// A hand-in: all the bytes the kernel's door is given.
-    Hand,
+    /// A root call's end.
+    Root,
     Question,
 }
 
@@ -582,7 +535,7 @@ impl Meaning<'_> {
             Meaning::Batch(..) | Meaning::BatchBack(..) => Form::Batch,
             Meaning::AskWrite(..) | Meaning::AskWriteBack(..) => Form::AskWrite,
             Meaning::AskMark(_) => Form::AskMark,
-            Meaning::Hand(_) | Meaning::HandBack(_) => Form::Hand,
+            Meaning::Root(_) | Meaning::RootBack(_) => Form::Root,
             Meaning::Question(_) | Meaning::QuestionBack(_) => Form::Question,
         }
     }
@@ -597,7 +550,9 @@ impl Meaning<'_> {
             Meaning::Record(rec) => Meaning::RecordBack(rec.back()),
             Meaning::Batch(head, records) => Meaning::BatchBack(*head, records.iter().map(R::back).collect()),
             Meaning::AskWrite(c, guard, mark, x) => Meaning::AskWriteBack(c.back(), *guard, *mark, *x),
-            Meaning::Hand(h) => Meaning::HandBack(h.back()),
+            Meaning::Root(Root { call, end: (code, v), places }) => {
+                Meaning::RootBack(RootBack { call: *call, end: (*code, v.value()), places: places.map(<[_]>::to_vec) })
+            }
             Meaning::Question(q) => Meaning::QuestionBack(q.back()),
             other => other.clone(),
         }
@@ -650,34 +605,18 @@ impl Meaning<'_> {
             Meaning::AskWrite(ref c, guard, mark, x) => put_one(out, c, guard, mark, x),
             Meaning::AskMark(slot) => put_ask_mark(out, slot),
             Meaning::Question(ref q) => q.write(out),
-            Meaning::Hand(ref h) => {
-                let mut value = Vec::new();
-                let outcome = match &h.outcome {
-                    HO::Goes => hand::Outcome::Goes,
-                    HO::Ended(v) => {
-                        put_value(&mut value, &v.value());
-                        hand::Outcome::Ended(&value)
-                    }
-                    HO::Refused(code, v) => {
-                        put_value(&mut value, &v.value());
-                        hand::Outcome::Refused { code: *code, reason: &value }
-                    }
-                };
-                let mut places = Vec::new();
-                put_slots(&mut places, h.places.unwrap_or(&[]));
-                let places = h.places.map(|_| &places[..]);
-                put_hand_in_as(out, &h.head, outcome, places, h.whole, len64(h.changes));
-                for (number, c, guard, x) in h.changes {
-                    put_number(out, *number);
-                    put_one(out, c, *guard, false, *x);
-                }
+            Meaning::Root(Root { call, end: (code, ref v), places }) => {
+                let (mut value, mut at) = (Vec::new(), Vec::new());
+                put_value(&mut value, &v.value());
+                put_slots(&mut at, places.unwrap_or(&[]));
+                put_root_end(out, call, &End { code, value: &value }, places.map(|_| &at[..]));
             }
             Meaning::ChangeBack(_)
             | Meaning::OutcomeBack(..)
             | Meaning::RecordBack(_)
             | Meaning::BatchBack(..)
             | Meaning::AskWriteBack(..)
-            | Meaning::HandBack(_)
+            | Meaning::RootBack(_)
             | Meaning::QuestionBack(_) => {
                 unreachable!("a meaning read back is never written")
             }
@@ -754,31 +693,12 @@ pub fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> 
             Item::Write(_) => panic!("an ask-mark file holds a write"),
         },
         Form::Question => Meaning::QuestionBack(QBack::of(&r.question(&mut Keys::new())?)),
-        Form::Hand => {
-            // A hand-in is all the bytes the kernel's door is given.
-            let h = hand::read(r.rest(), &mut Keys::new())?;
-            r.take(r.left())?;
-            let tree = |v: &[u8]| Reader::new(v).value_tree().unwrap();
-            let outcome = match h.outcome() {
-                hand::Outcome::Goes => HOBack::Goes,
-                hand::Outcome::Ended(v) => HOBack::Ended(tree(v)),
-                hand::Outcome::Refused { code, reason } => HOBack::Refused(code, tree(reason)),
-            };
-            let changes: Vec<HCBack<'a>> = h
-                .writes()
-                .map(|HandWrite { number, write }| {
-                    assert!(!write.marked, "the walk gave a marked write, and a hand-in holds no mark");
-                    let Write { op, room, ttl, tie, .. } = write;
-                    (number, CBack::of(&write.change), write.guard, X { ttl, tie, op, room })
-                })
-                .collect();
-            assert_eq!(len64(&changes), h.count(), "the walk gave fewer changes than the count");
-            Meaning::HandBack(HBack {
-                head: h.head(),
-                whole: h.whole(),
-                outcome,
-                places: h.places().map(Iterator::collect),
-                changes,
+        Form::Root => {
+            let e = r.root_end(&mut Keys::new())?;
+            Meaning::RootBack(RootBack {
+                call: (e.link, e.ask),
+                end: (e.end.code, Reader::new(e.end.value).value_tree().unwrap()),
+                places: e.places.map(Iterator::collect),
             })
         }
     })

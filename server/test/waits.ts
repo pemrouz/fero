@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import type { Main } from '../main.ts'
 import type { Ctx } from '../handler/ctx.ts'
 import { ANSWERS, FRESH } from '../items.ts'
-import type { Own } from './hands.ts'
+import type { Own } from './entries.ts'
 import { type Script, answer, answerItem, aroundMain, freshEnded, settle, take } from './stub.ts'
 import { Rows } from './rowstore.ts'
 import { answerOwn, call, code, open, step } from './runs.ts'
@@ -33,7 +33,7 @@ export class Rig {
   now = 1_000
   #ask = 0
   /** What the call's first step ended and asked. */
-  first: ReturnType<typeof step> = { hands: [], own: [] }
+  first: ReturnType<typeof step> = { ends: [], own: [] }
   constructor(line: Script, m: Main) { this.line = line; this.m = m }
 
   /** Calls `go` on the root, and its first own ask's hints are answered: gives the own asks then made. */

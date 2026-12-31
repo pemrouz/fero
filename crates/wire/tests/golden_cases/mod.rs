@@ -3,13 +3,12 @@
 
 mod meaning;
 
-pub use meaning::{nested, read, Case, Form, Meaning, C, H, HO, Q, R, RB, X};
+pub use meaning::{nested, read, Case, Form, Meaning, Root, C, Q, R, RB, V, X};
 
-use meaning::{with_op, with_ttl, PLAIN, ROOM, V};
-use wire::ask::{Guard, TTL_KEPT, TTL_MOST};
+use meaning::{with_op, with_ttl, PLAIN, ROOM};
+use wire::ask::{Guard, TTL_MOST};
 use wire::batch::Head;
 use wire::change::{Step, Type};
-use wire::hand;
 use wire::op::Op;
 use wire::record::{Numbers, Outcome, Reason, MARK_STREAM};
 use wire::{Refused, Version};
@@ -127,20 +126,6 @@ const ROWS: V<'static> = V::Object(&[("u1", V::Int(1))]);
 
 /// A change to row `u1` that sets it to null: 7 bytes.
 const U1_NULL: C<'static> = C { ty: Type::Update, rows: &[U1], path: &[], at: None, value: Some(V::Null) };
-
-/// The head most hand-in files share: a zero resource id, group 1, link 7,
-/// ask 3. Its group's 18 bytes are not all zero, so they name a group.
-const HAND: hand::Head = hand::Head { resource: [0; 16], group: 1, link: 7, ask: 3 };
-
-/// The head of a root call's end: group "none", link 7, ask 3.
-const HAND_NONE: hand::Head = hand::Head::of_no_group(7, 3);
-
-/// A resource id that is not zero.
-const RESOURCE_1_TO_16: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
-
-/// A change that sets field `name` of row `u1` to "ab".
-const U1_NAME: C<'static> =
-    C { ty: Type::Update, rows: &[U1], path: &[Step::Text("name")], at: None, value: Some(V::Text("ab")) };
 
 /// Every golden file, by name without `.txt`, and its case.
 pub const CASES: &[(&str, Case)] = &[
@@ -736,278 +721,18 @@ pub const CASES: &[(&str, Case)] = &[
     ("bad-ask-room-array", Bad(Form::AskWrite, Refused::BadRoom)),
     ("bad-ask-room-remove-at", Bad(Form::AskWrite, Refused::BadRoom)),
     ("bad-ask-room-remove-guard", Bad(Form::AskWrite, Refused::BadRoom)),
+    // The ends of root calls, with where the run's asks wrote (spec/METHODS.md
+    // pick 20) and without.
+    ("root-end", Good(Meaning::Root(Root { call: (7, 3), end: (0, V::Text("ok")), places: None }))),
     (
-        "hand-goes-one",
-        Good(Meaning::Hand(H {
-            head: HAND,
-            whole: false,
-            outcome: HO::Goes,
-            places: None,
-            changes: &[(1, U1_NAME, Guard::None, PLAIN)],
-        })),
-    ),
-    (
-        "hand-goes-empty",
-        Good(Meaning::Hand(H { head: HAND, whole: false, outcome: HO::Goes, places: None, changes: &[] })),
-    ),
-    (
-        "hand-ends-empty",
-        Good(Meaning::Hand(H {
-            head: HAND,
-            whole: false,
-            outcome: HO::Ended(V::Undefined),
-            places: None,
-            changes: &[],
-        })),
-    ),
-    (
-        "hand-ends-two",
-        Good(Meaning::Hand(H {
-            head: HAND,
-            whole: false,
-            outcome: HO::Ended(V::Int(7)),
-            places: None,
-            changes: &[
-                (
-                    1,
-                    C {
-                        ty: Type::Update,
-                        rows: &[Step::Text("eu"), U1],
-                        path: &[],
-                        at: None,
-                        value: Some(V::Object(&[("a", V::Int(1))])),
-                    },
-                    Guard::None,
-                    PLAIN,
-                ),
-                (
-                    2,
-                    C { ty: Type::Remove, rows: &[U1], path: &[Step::Text("x")], at: None, value: None },
-                    Guard::None,
-                    PLAIN,
-                ),
-            ],
-        })),
-    ),
-    (
-        "hand-numbers-skip",
-        Good(Meaning::Hand(H {
-            head: HAND,
-            whole: false,
-            outcome: HO::Goes,
-            places: None,
-            changes: &[
-                (2, U1_NULL, Guard::None, PLAIN),
-                (
-                    5,
-                    C { ty: Type::Update, rows: &[Step::Text("u2")], path: &[], at: None, value: Some(V::Bool(true)) },
-                    Guard::None,
-                    PLAIN,
-                ),
-            ],
-        })),
-    ),
-    (
-        "hand-guard-version",
-        Good(Meaning::Hand(H {
-            head: HAND,
-            whole: false,
-            outcome: HO::Goes,
-            places: None,
-            changes: &[(1, U1_NAME, Guard::Version(version(1, 300)), PLAIN)],
-        })),
-    ),
-    (
-        "hand-guard-equals",
-        Good(Meaning::Hand(H {
-            head: HAND,
-            whole: false,
-            outcome: HO::Goes,
-            places: None,
-            changes: &[(
-                1,
-                C { ty: Type::Update, rows: &[U1], path: &[Step::Text("a")], at: None, value: Some(V::Int(2)) },
-                Guard::Equals(&[0x05, 0x02]),
-                PLAIN,
-            )],
-        })),
-    ),
-    (
-        "hand-insert-at",
-        Good(Meaning::Hand(H {
-            head: HAND,
-            whole: false,
-            outcome: HO::Goes,
-            places: None,
-            changes: &[(
-                1,
-                C {
-                    ty: Type::Insert,
-                    rows: &[Step::Text("l")],
-                    path: &[],
-                    at: Some(Step::Number(2)),
-                    value: Some(V::Int(7)),
-                },
-                Guard::Absent,
-                PLAIN,
-            )],
-        })),
-    ),
-    (
-        "hand-long-value",
-        Good(Meaning::Hand(H {
-            head: HAND,
-            whole: false,
-            outcome: HO::Ended(V::Text(
-                "abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\
-                 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij",
-            )),
-            places: None,
-            changes: &[],
-        })),
-    ),
-    (
-        "hand-refused",
-        Good(Meaning::Hand(H {
-            head: HAND,
-            whole: false,
-            outcome: HO::Refused(52, V::Text("no")),
-            places: None,
-            changes: &[],
-        })),
-    ),
-    (
-        "hand-threw",
-        Good(Meaning::Hand(H {
-            head: HAND,
-            whole: false,
-            outcome: HO::Refused(56, V::Text("boom")),
-            places: None,
-            changes: &[(4, U1_NULL, Guard::None, PLAIN)],
-        })),
-    ),
-    (
-        "hand-wide-numbers",
-        Good(Meaning::Hand(H {
-            head: hand::Head { resource: RESOURCE_1_TO_16, group: 300, link: 0x0102_0304, ask: 300 },
-            whole: false,
-            outcome: HO::Ended(V::Int(-1)),
-            places: None,
-            changes: &[(
-                1 << 32,
-                C { ty: Type::Remove, rows: &[Step::Number(300)], path: &[], at: None, value: None },
-                Guard::None,
-                PLAIN,
-            )],
-        })),
-    ),
-    (
-        "hand-group-0",
-        Good(Meaning::Hand(H {
-            head: hand::Head { resource: RESOURCE_1_TO_16, group: 0, link: 7, ask: 3 },
-            whole: false,
-            outcome: HO::Goes,
-            places: None,
-            changes: &[(1, U1_NULL, Guard::None, PLAIN)],
-        })),
-    ),
-    (
-        "hand-none-ended",
-        Good(Meaning::Hand(H {
-            head: HAND_NONE,
-            whole: false,
-            outcome: HO::Ended(V::Text("ok")),
-            places: None,
-            changes: &[],
-        })),
-    ),
-    (
-        "hand-none-refused",
-        Good(Meaning::Hand(H {
-            head: HAND_NONE,
-            whole: false,
-            outcome: HO::Refused(56, V::Text("boom")),
-            places: None,
-            changes: &[],
-        })),
-    ),
-    // A hand-in taken whole (spec/SURFACE.md 5.8 pick 7): field 3's bit 7,
-    // then field 7's count of 0 checks before the changes; a check, which
-    // A9 draws, and bit 7 on group "none" are refused.
-    (
-        "hand-whole-goes",
-        Good(Meaning::Hand(H {
-            head: HAND,
-            whole: true,
-            outcome: HO::Goes,
-            places: None,
-            changes: &[(1, U1_NAME, Guard::None, PLAIN), (2, U1_NULL, Guard::Absent, PLAIN)],
-        })),
-    ),
-    // A handler's ttl and op.
-    (
-        "hand-ttl-op",
-        Good(Meaning::Hand(H {
-            head: HAND,
-            whole: false,
-            outcome: HO::Goes,
-            places: None,
-            changes: &[
-                (1, u1_set(&[], V::Int(7)), Guard::None, with_ttl(1000)),
-                (2, u1_set(N, V::Int(1)), Guard::None, with_op(Op::Add, 0)),
-                (3, C { ty: Type::Remove, rows: &[U1], path: &[], at: None, value: None }, Guard::None, PLAIN),
-            ],
-        })),
-    ),
-    // A handler's touch, with a ttl and with none, and its room writes
-    // (spec/METHODS.md picks 21 to 23); in a hand-in taken whole, neither.
-    (
-        "hand-touch-room",
-        Good(Meaning::Hand(H {
-            head: HAND,
-            whole: false,
-            outcome: HO::Goes,
-            places: None,
-            changes: &[
-                (1, u1_set(&[], V::Undefined), Guard::None, with_op(Op::Touch, 1000)),
-                (2, u1_set(&[], V::Undefined), Guard::None, with_op(Op::Touch, TTL_KEPT)),
-                (3, C { ty: Type::Update, rows: G1, path: &[], at: None, value: Some(ROWS) }, Guard::None, ROOM),
-                (4, C { ty: Type::Remove, rows: G1, path: &[], at: None, value: None }, Guard::None, ROOM),
-            ],
-        })),
-    ),
-    // Where the run's own asks wrote (spec/METHODS.md pick 20): field 3's
-    // bit 6 and field 8, before a whole hand-in's checks.
-    (
-        "hand-ends-placed",
-        Good(Meaning::Hand(H {
-            head: HAND,
-            whole: false,
-            outcome: HO::Ended(V::Undefined),
+        "root-end-placed",
+        Good(Meaning::Root(Root {
+            call: (0x0102_0304, 300),
+            end: (0, V::Undefined),
             places: Some(&[(9, version(0, 77)), (4095, version(3, 300))]),
-            changes: &[(1, U1_NULL, Guard::None, PLAIN)],
         })),
     ),
-    (
-        "hand-none-ends-placed",
-        Good(Meaning::Hand(H {
-            head: HAND_NONE,
-            whole: false,
-            outcome: HO::Ended(V::Undefined),
-            places: Some(&[(9, version(0, 77))]),
-            changes: &[],
-        })),
-    ),
-    (
-        "hand-whole-ends-placed",
-        Good(Meaning::Hand(H {
-            head: HAND,
-            whole: true,
-            outcome: HO::Ended(V::Undefined),
-            places: Some(&[]),
-            changes: &[(1, U1_NULL, Guard::None, PLAIN)],
-        })),
-    ),
+    ("root-end-refused", Good(Meaning::Root(Root { call: (7, 3), end: (56, V::Text("boom")), places: None }))),
     // The questions of a step (spec/STEPS.md 1).
     (
         "step-look",
@@ -1087,36 +812,10 @@ pub const CASES: &[(&str, Case)] = &[
     ("bad-step-read-no-step", Bad(Form::Question, Refused::BadHand)),
     ("bad-step-no-reads", Bad(Form::Question, Refused::PastEnd)),
     ("bad-step-count-past", Bad(Form::Question, Refused::PastEnd)),
-    ("bad-hand-refused-placed", Bad(Form::Hand, Refused::BadHand)),
-    ("bad-hand-placed-17", Bad(Form::Hand, Refused::BadCursor)),
-    ("bad-hand-whole-check", Bad(Form::Hand, Refused::BadHand)),
-    ("bad-hand-whole-none", Bad(Form::Hand, Refused::BadHand)),
-    ("bad-hand-bit-6", Bad(Form::Hand, Refused::BadHand)),
-    ("bad-hand-outcome-3", Bad(Form::Hand, Refused::BadHand)),
-    ("bad-hand-code-0", Bad(Form::Hand, Refused::BadHand)),
-    ("bad-hand-code-61", Bad(Form::Hand, Refused::BadHand)),
-    ("bad-hand-code-255", Bad(Form::Hand, Refused::BadHand)),
-    ("bad-hand-rule-change", Bad(Form::Hand, Refused::BadHand)),
-    ("bad-hand-number-0", Bad(Form::Hand, Refused::BadHand)),
-    ("bad-hand-number-same", Bad(Form::Hand, Refused::BadHand)),
-    ("bad-hand-number-falls", Bad(Form::Hand, Refused::BadHand)),
-    ("bad-hand-marked-write", Bad(Form::Hand, Refused::BadMark)),
-    ("bad-hand-marked-first", Bad(Form::Hand, Refused::BadMark)),
-    ("bad-hand-bare-mark", Bad(Form::Hand, Refused::BadKind)),
-    ("bad-hand-none-goes", Bad(Form::Hand, Refused::BadHand)),
-    ("bad-hand-none-change", Bad(Form::Hand, Refused::BadHand)),
-    ("bad-hand-none-threw-change", Bad(Form::Hand, Refused::BadHand)),
-    ("bad-hand-trailing", Bad(Form::Hand, Refused::Trailing)),
-    ("bad-hand-count-past", Bad(Form::Hand, Refused::PastEnd)),
-    ("bad-hand-count-long", Bad(Form::Hand, Refused::LongVarint)),
-    ("bad-hand-ends-no-value", Bad(Form::Hand, Refused::BadTag)),
-    ("bad-hand-goes-value", Bad(Form::Hand, Refused::PastEnd)),
-    ("bad-hand-touch", Bad(Form::Hand, Refused::BadOp)),
-    ("bad-hand-room", Bad(Form::Hand, Refused::BadRoom)),
-    ("bad-hand-ttl-0", Bad(Form::Hand, Refused::BadTtl)),
-    ("bad-hand-write-more-flags", Bad(Form::Hand, Refused::BadKind)),
-    ("bad-hand-write-key-twice", Bad(Form::Hand, Refused::DuplicateKey)),
-    ("bad-hand-result-key-twice", Bad(Form::Hand, Refused::DuplicateKey)),
-    ("bad-hand-reason-not-utf8", Bad(Form::Hand, Refused::NotUtf8)),
-    ("bad-hand-number-long", Bad(Form::Hand, Refused::LongVarint)),
+    ("bad-root-end-code-61", Bad(Form::Root, Refused::BadHand)),
+    ("bad-root-end-refused-placed", Bad(Form::Root, Refused::BadHand)),
+    ("bad-root-end-places-2", Bad(Form::Root, Refused::BadHand)),
+    ("bad-root-end-placed-17", Bad(Form::Root, Refused::BadCursor)),
+    ("bad-root-end-short", Bad(Form::Root, Refused::PastEnd)),
+    ("bad-root-end-key-twice", Bad(Form::Root, Refused::DuplicateKey)),
 ];

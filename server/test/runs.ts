@@ -4,7 +4,7 @@ import { fero, type ServerOpened } from '../open.ts'
 import type { Main } from '../main.ts'
 import { ANSWERS, CALL, LEADERSHIP, OPENED } from '../items.ts'
 import type { Asked } from './asks.ts'
-import type { Hand, Own } from './hands.ts'
+import type { Own, RootEnd } from './entries.ts'
 import { answer, answerItem, aroundMain, callItem, leadership, opened, settle, take, type Script } from './stub.ts'
 import { Client } from '../../client/src/client.ts'
 import { DONE } from '../../client/src/codec/code.ts'
@@ -60,21 +60,21 @@ export const asked = (q: Asked): unknown[] => [
 ]
 
 /** The end of the main thread's step: the root calls' ends made in it. */
-export const finish = (line: Script, m: Main): Hand[] => {
+export const finish = (line: Script, m: Main): RootEnd[] => {
   const from = line.calls.length
   m.finish()
-  return line.calls.slice(from).flatMap((c) => (c.call === 'handIn' ? c.hands : []))
+  return line.calls.slice(from).flatMap((c) => (c.call === 'handIn' ? c.ends : []))
 }
 
 /** A root call's end, short. */
-export const brief = (h: Hand): unknown => h.outcome.kind === 'refused' ? [h.outcome.code, h.outcome.reason] : [h.outcome.kind, h.outcome.kind === 'ended' ? h.outcome.value : null]
+export const brief = (h: RootEnd): unknown => h.outcome.kind === 'refused' ? [h.outcome.code, h.outcome.reason] : [h.outcome.kind, h.outcome.kind === 'ended' ? h.outcome.value : null]
 
 /** The same, with the own asks made in it. */
-export const step = (line: Script, m: Main): { hands: Hand[], own: Own[] } => {
+export const step = (line: Script, m: Main): { ends: RootEnd[], own: Own[] } => {
   const from = line.calls.length
   m.finish()
   const calls = line.calls.slice(from)
-  return { hands: calls.flatMap((c) => (c.call === 'handIn' ? c.hands : [])), own: calls.flatMap((c) => (c.call === 'handIn' ? c.own : [])) }
+  return { ends: calls.flatMap((c) => (c.call === 'handIn' ? c.ends : [])), own: calls.flatMap((c) => (c.call === 'handIn' ? c.own : [])) }
 }
 
 /** A turn that answers own asks: a hint with the layout, a write done at a version, a call done with `result`. */
@@ -89,13 +89,13 @@ export const answerOwn = async (line: Script, m: Main, asks: Own[], result: unkn
 }
 
 /** Steps, each answering what the one before asked, until one asks nothing: the root calls' ends, and the asks made but the hints. */
-export const drive = async (line: Script, m: Main): Promise<{ hands: Hand[], own: Own[] }> => {
-  const hands: Hand[] = [], own: Own[] = []
+export const drive = async (line: Script, m: Main): Promise<{ ends: RootEnd[], own: Own[] }> => {
+  const ends: RootEnd[] = [], own: Own[] = []
   for (;;) {
     const s = step(line, m)
-    hands.push(...s.hands)
+    ends.push(...s.ends)
     own.push(...s.own.filter((o) => o.ask.kind !== 'hint'))
-    if (s.own.length === 0) return { hands, own }
+    if (s.own.length === 0) return { ends, own }
     m.begin()
     await answerOwn(line, m, s.own)
   }

@@ -99,7 +99,7 @@ One `Group` is one group on one copy. `Chunks`, the resource's list of places, i
 | `index.rs`, `overlay.rs` | the key index, a key's hash to its row number or overlay id; and the keys judged with no place yet. A key leaves the overlay at its first whole-row record applied, and its place takes its log-end facts, so no count of pending records is kept |
 | `end.rs` | a key's log-end facts: from its place, else the overlay, else (0, 0) and not there |
 | `streams.rs`, `seq.rs`, `time.rs` | applied and at the log end: each `(slot, stream)`'s mark and kept answers, slot sequences, writer time; and the members' clock readings |
-| `judge.rs`, `warm.rs`, `reckon.rs`, `end_value.rs`, `shape.rs`, `whole.rs`, `run_stream.rs`, `calls.rs`, `hand.rs`, `lapse.rs`, `rowless.rs` | the judge, its warming, the most an ask can add, its read of a value at the log end and the walk that folds it, what is judged whole, `retry` behind a live call, calls, hand-ins, ended sessions, a group that keeps no rows (2.5) |
+| `judge.rs`, `warm.rs`, `reckon.rs`, `end_value.rs`, `shape.rs`, `whole.rs`, `run_stream.rs`, `calls.rs`, `step.rs`, `lapse.rs`, `rowless.rs` | the judge, its warming, the most an ask can add, its read of a value at the log end and the walk that folds it, what is judged whole, `retry` behind a live call, calls, steps, ended sessions, a group that keeps no rows (2.5) |
 | `batch.rs` | the open batch, the record writer, the seal and its cap (2.4) |
 | `tail.rs`, `apply.rs`, `fold.rs` | what a leader holds until its entries apply; a committed entry, from its tail rows or its bytes; one change into its place, by `wire`'s edits (2.6) |
 | `lead.rs`, `expiry.rs`, `window.rs` | leadership and the log's end (2.7); a row's end (SURFACE 5.13); the take and the reads as of it (2.4) |
@@ -161,7 +161,7 @@ A **kernel fault** or a **caller's fault** is a panic that names the fault, with
 |---|---|---|
 | `Asks` | E2, E4 | warms every ask's key, then judges them in order |
 | `Call` | E2 | one call, in arrival order between steps of `Asks`. Its slot and partition come from `CallAsk.rows`: a list already walked, or with no step, is a caller's fault. The kernel reads no method and no argument; the caller finds its call by the `Reply` in `CallUp` |
-| `HandIn` | E3 | one hand-in's bytes (SHAPES 10.2), read strictly before anything changes. 2.5, "Hand-ins", has the caller's faults. Group "none" is a root call's end: Node answers it itself, and here it is a fault |
+| `Step` | E3 | one question of a step (SHAPES 10.2), read strictly before anything changes. 2.5, "Steps", has the caller's faults. A root call's end never comes here: Node answers it itself |
 | `Seal { clock }` | E5 | on a leader whose batches all have their place, logs the expiry of each row whose end has passed, with an open batch or none (2.5, "Rows with an end"). Then closes the open batch, if it holds a record. Its writer time is the clock, or the last batch's if that is later (`writer-time.3`) |
 | `Appended`, `Dropped` | E5 | the sealed batch's index and term; or Raft dropped the newest sealed batch (2.7) |
 | `Committed` | E6 | sends the answers that waited (2.6) |
@@ -171,8 +171,8 @@ A **kernel fault** or a **caller's fault** is a panic that names the fault, with
 | `Lapsed { session }` | | a session's lapse has committed (2.10) |
 
 **`Effects`** is the caller's. A step clears it and keeps its room.
-- **Answers.** Every answer is in `answers`, those of commits, drops and losses too. `hands` names those that answer a handed-in write, with the write's number in its run. `ends` names those that carry a value, a call's end or an op's done answer, with its bytes in `results`.
-- **`Reply` is a token** the kernel echoes. It reads only the link and the ask number, and only a running call's, to find the call a hand-in names.
+- **Answers.** Every answer is in `answers`, those of commits, drops and losses too. `ends` names those that carry a value, a call's end or an op's done answer, with its bytes in `results`. What a step's question is told is in `said`, as the main thread reads it.
+- **`Reply` is a token** the kernel echoes. It reads only the link and the ask number, and only a running call's, to find the call a question names.
 - **Buffers change hands by swap.** The caller swaps `batch`, the sealed batch, out and leaves a free buffer, which the open batch takes. So the free list is the caller's: only it knows when Raft lets an entry's buffer go. The take's buffers go back and forth the same way.
 - **`checked`** is the mark of an apply from bytes, for `flow`.
 
@@ -183,8 +183,8 @@ A **kernel fault** or a **caller's fault** is a panic that names the fault, with
 | The item | What the door does |
 |---|---|
 | the open batch holds records | stops there. `fx.full` gives the item's place in the step, and nothing from it on is judged. The caller seals, and steps the rest again |
-| the same, while the batch before waits for its place | an ask, a mark or a call is refused `retry`, and so is a hand-in's touch or room write. A hand-in's other writes are judged past the cap. Node never meets this: it places a batch in the step that seals it |
-| it could never fit an empty batch | an ask or a call is refused `too-large`. A hand-in is taken write by write across batches, or, when it is to be taken whole, its first change is refused `too-large` |
+| the same, while the batch before waits for its place | an ask, a mark or a call is refused `retry`, and a step's question is `Full`. Node never meets this: it places a batch in the step that seals it |
+| it could never fit an empty batch | an ask or a call is refused `too-large`. A step's question is told that its first write is refused `too-large` |
 
 **The take.** `Take` closes the window and gives its notices, one a row whose version the window's records moved, in the order of each row's first such record (V5-72, SURFACE 5.15). A record folds into its row's notice: its version, its type, bit 3 while every record left the row as it was, bit 5 when the row was there as the last take left it and is not now. The notice's place is kept in the row's saved copy, or in a made place's spare word: a record whose row the window saved or made in that record pushes it with no look, any other finds it out of line (`Window::fold`), and a later record of a run folds into its run's (`Window::notice_at`). A row made and removed in one window gets no notice: its notice is let go at the take. A notice carries the row's bytes only while something listens, and only when bits 3 and 5 are clear (`row-store.4`); the take writes them, the row as it leaves it, in one pass. `Listen` asks for a switch, which the next take makes, so all notices of one window are of one kind, which `fx.listened` names. Two things come only while something listens:
 - **The row before.** Each notice has bit 2 set and the next span of `fx.before`: the row as the last take left it, from its saved copy, or length 0 for no row (`commit-object.2`).
@@ -241,7 +241,7 @@ Then:
 
 A left-out ask must change nothing, not even the mark. That is why the first row of step 6 comes before `bad-key`: a resend refused `bad-key` is logged.
 
-**Left out** means the internal code 255 (`LEFT_OUT`): refused at once after step 4, no record. Node sends it as `bad-shape` on a session's first send, and else sends no answer (V5-61). It covers an insert or a change with `at`; a count that does not match the writes given; a mark flag (bit 6) that does not match the stream's bit 63, or a mark in a batch; an op whose operand or bound is not a number; a touch with a ttl of 0; a merge on a field, with no key, or inside a batch or a whole hand-in; a room write whose value is not an object; a write that would nest past 60; and the eleven names.
+**Left out** means the internal code 255 (`LEFT_OUT`): refused at once after step 4, no record. Node sends it as `bad-shape` on a session's first send, and else sends no answer (V5-61). It covers an insert or a change with `at`; a count that does not match the writes given; a mark flag (bit 6) that does not match the stream's bit 63, or a mark in a batch; an op whose operand or bound is not a number; a touch with a ttl of 0; a merge on a field, with no key, or inside a batch; a room write whose value is not an object; a write that would nest past 60; and the eleven names.
 
 #### Shape rules
 
@@ -295,7 +295,7 @@ The record sets the op's **result** as a plain value, so no copy of the group wo
 
 A ttl becomes an end, W + ttl. **W** is the largest writer time of the leader's judged steps and seals in its term, so it never goes back in one. Node sets it before each step it hands the group to judge (`Group::clocked`): a step's end seals only the groups the step touched, so a quiet group's last seal may be an hour old. A write with a ttl that finds no W is `retry` (`writer-time.4`; SURFACE 5.13).
 - A whole-row write with a ttl sets the end, one without clears it, a whole remove drops it, a field write keeps it. The end's **length**, the ttl it came from, goes and stays with it (V5-81).
-- A **touch** (`judged-writes.5`) logs a whole-row set of the value at the log end with a new end, so no copy learns a new kind of record. On a row not there it is `absent-row`. With no ttl the new end is W plus the row's length at the log end, and a row with no end there refuses it `bad-arg`; `wire` reads that ask's ttl as `TTL_KEPT`, so the door, `one` and the reckoning treat it as any write with a ttl. It is reckoned once the value is read: `too-large` past an empty batch's room, and one that does not fit what is left stops the step or the hand-in at it, as the door's cap does.
+- A **touch** (`judged-writes.5`) logs a whole-row set of the value at the log end with a new end, so no copy learns a new kind of record. On a row not there it is `absent-row`. With no ttl the new end is W plus the row's length at the log end, and a row with no end there refuses it `bad-arg`; `wire` reads that ask's ttl as `TTL_KEPT`, so the door, `one` and the reckoning treat it as any write with a ttl. It is reckoned once the value is read: `too-large` past an empty batch's room, and one that does not fit what is left stops the step at it, as the door's cap does.
 - A **seal** first stamps W, then makes an expiry record for each row whose end is below W, the earliest first, while each fits the batch; the rest wait for the next seal (`writer-time.5`). An expiry is in the slot leader's own stream and makes no answer. A group that takes no write still seals once an end passes: Node keeps each group's earliest end as a wake (`Group::take_wake`).
 - Two flags in the place's word 4 say whether it has an end, applied and at the log end. The applied end and length sit in a side table by place (`side.rs`), so a row with no end costs no byte. The log end's own, where the judge moved them, sit in a second table by place until the apply catches up or a loss or a drop puts them back: a follower holds one end and one length a row. That table, an open hash by place that keeps up to 1,024 slots as it empties (CP1), holds only what the bits cannot say: an end gone at the log end is its `ee` bit alone, so an expiry or a plain set over an end makes no entry. A heap made again keeps those applied ends' pairs, counted not live (`Side::bare`), and its bound counts them. The leader's heap of ends is built at a gain and after a drop, and goes at a loss. A moved end leaves its old pair, skipped when popped; the heap is made again past twice the live ends plus `SLACK`, 64, plus those pairs.
 
@@ -305,9 +305,9 @@ A **fence** is the highest lock token the group has seen for one lock name in on
 - **Two layers**, as the stream table's: the judge reads and raises the log end; the apply raises the applied layer at each record that carries a lock. A loss or a drop sets each entry a dropped tail row raised back to its applied value; a gain folds the tail into the log end from the applied layer. An entry a record holds is never taken out (`fence-tokens.2`); one made by a raise that is put back or dropped goes with it, so a leader holds no more entries than a follower. Only the newest entry goes, last first, so its index slot is emptied with no probe broken.
 - **The index** is its own open addressing table, keyed by SipHash-1-3 of the slot and the name under the group's key, as the stream table's is. The names sit in one arena.
 - **The test** (`fence-tokens.1`) is step 6's row after `too-large`: from the ask and the table, before any read of the row, since a fence is about the writer.
-- **The raise** (`fence-tokens.2`) comes as the write's first record is put: the fence at the log end rises to the token, and that record carries the lock, more-flags bit 2 and field 13. A remove of nothing's outcome carries it too, and of a merge's field sets only the first. The raise takes the test's probe, so a write hashes its lock's name once, a merge too: its first field set is not tested again. A refusal raises nothing and carries none. Each raise is kept with its tail row's place, so a batch or a whole hand-in put back undoes its raises, last first, and the leader's apply from tail rows raises the applied layer with no probe. Each item sees the raises of the items before it. A record with a lock is applied alone, never in a run.
+- **The raise** (`fence-tokens.2`) comes as the write's first record is put: the fence at the log end rises to the token, and that record carries the lock, more-flags bit 2 and field 13. A remove of nothing's outcome carries it too, and of a merge's field sets only the first. The raise takes the test's probe, so a write hashes its lock's name once, a merge too: its first field set is not tested again. A refusal raises nothing and carries none. Each raise is kept with its tail row's place, so a batch or a step's question put back undoes its raises, last first, and the leader's apply from tail rows raises the applied layer with no probe. Each item sees the raises of the items before it. A record with a lock is applied alone, never in a run.
 - **The answer.** `fenced` names the fence as `current`, in a batch the fence after the put back. A logged one's kept answer names none, since a refusal's record carries no lock: a repeat is told `fenced` alone.
-- **The bytes** of a lock (`lock_more`) are reckoned at the cap for a single write, a batch's item, a hand-in's change and a touch.
+- **The bytes** of a lock (`lock_more`) are reckoned at the cap for a single write, a batch's item, a step's write and a touch.
 - **A marked write** refused `fenced` is never logged, a resend's included, so its mark does not rise (V5-20 item 16).
 
 #### Batches
@@ -334,36 +334,36 @@ A deriver's marked write is judged as any write. Refused on the row, it is logge
 
 A call's **take** puts a take record in the open batch: an outcome with no change that holds the call's stream, number, floor and row steps, and no method, argument or value (`stream-numbers.5`). It raises the mark, keeps `skipped` as that number's answer, and answers nothing: a call's answer is its run's. The next take of effects hands the call up, once (`Effects::calls`).
 
-**The running calls** are those taken in this term and not yet answered. Each keeps its reply token and copy number, its stream, its partition's name, the newest record of its run, and the last change number a hand-in gave. A gain makes none, since those calls ran under an earlier leader. A call leaves three ways:
+**The running calls** are those taken in this term and not yet answered. Each keeps its reply token and copy number, its stream, its partition's name, and the newest record of its run. A gain makes none, since those calls ran under an earlier leader. A call leaves three ways:
 - its handler's **end**, once every record of its run has committed (`writer-judging.10`);
 - a **loss**: `unknown`, after the answers that waited, ended or not;
-- a **drop** that takes its newest record, the take record or a handed-in write's: `unknown`, and its later hand-ins are late. Any other call stays.
+- a **drop** that takes its newest record, the take record or its step's: `unknown`, and its later questions are late. Any other call stays.
 
 One commit or loss answers calls in the order taken. No rule promises that order: tests compare those answers as sets, and a client reads nothing into it (V5-61).
 
 #### `retry` behind a live call
 
-A run is **live** while it is a running call whose handler has not ended. A later ask of its stream to its partition is told `retry` at once: no record, no mark, nothing kept, so a copy is judged afresh. A partition is named by the tag and payload of its key's first step, never by its slot: two partitions can share a slot, and a text and a number a payload. A hand-in's write is the run's own and is not checked. With `stream-numbers.16` off for a whole run the kernel is the control `ka-c0`.
+A run is **live** while it is a running call whose handler has not ended. A later ask of its stream to its partition is told `retry` at once: no record, no mark, nothing kept, so a copy is judged afresh. A partition is named by the tag and payload of its key's first step, never by its slot: two partitions can share a slot, and a text and a number a payload. A step's write is the call's own and is not checked. With `stream-numbers.16` off for a whole run the kernel is the control `ka-c0`.
 
-#### Hand-ins
+#### Steps
 
-A hand-in is what one turn of a call's handler hands down (SHAPES 10.2). Its bytes are read strictly before anything changes. Its call is found by the link and ask number it was taken with; a link's ask numbers only rise, so the two name one call.
+A method called on a row or a partition is a **step** ([STEPS](../../spec/STEPS.md)): its handler asks questions, each with all its writes so far (SHAPES 10.2). A question's bytes are read strictly before anything changes. Its call is found by the link and ask number it was taken with; a link's ask numbers only rise, so the two name one call.
 
-**Late** (`stream-numbers.13`): this copy does not lead, or no running call has those numbers. Each change is answered `unknown` at once with no record, and the outcome is not read.
+**It is judged as a batch is**: its writes in order, each reading the log end with those before it, all in the call's partition. Each goes in the slot leader's **own stream**, id 0, numbered by the slot's next sequence, which is its floor too (`stream-numbers.12`), with only the guard it carries (`writer-judging.9`). One refused stops the question, and it says which and why.
+- **A look** then reads its rows, says each write's result and each row, and puts everything back (`method-steps.2`). A row says its version, or that the step wrote it.
+- **An end** that stands is kept (`method-steps.3`). Its records have no answers of their own. The call is answered, with the code and value given, which the kernel does not read into, once the log end the end was judged on has committed, also when it wrote nothing (`method-steps.5`). With nothing there left to commit, it is answered in the same step.
 
-**A handed-in write** is judged as a write, with only the guard it carries (`writer-judging.9`). It goes in the slot leader's **own stream**, id 0, numbered by the slot's next sequence, which is its floor too (`stream-numbers.12`), so it passes the stream check by construction. One to a slot not held is `moved`, and the run's other writes go on. A refusal is a first send's. Its answer carries the call's token and its number in the run (`Effects::hands`), waits as a rest, and is `unknown` at a loss and at a drop, never `moved`.
+**The watch** (`method-steps.4`). A step's first question puts its call on the open batch's list, with its slot. From then on each record with a change that joins the slot's log end marks it, whoever wrote it, and a dropped batch marks every step on the list. A question of a marked step is a clash, before anything of it is judged. What is put back marks nothing.
 
-**Size.** One that does not fit what is left waits whole for the seal. One no empty batch could hold is judged write by write, and stops at the write that needs a seal; the caller hands in the rest with the outcome. So is one that holds a merge, a touch or a room write (`HandIn::grows`), which log more than their bytes say; a touch and a room write are measured as their rows are read ([METHODS](../../spec/METHODS.md) pick 23).
+**What it is told**: it stands; refused; a clash; skipped, asked behind one that did not stand; late; short, its rows do not fit the caller's buffer, with the bytes they take; or gone, its first question in a batch not known here. A question the open batch has no room for is `Full`: Node seals the batch and asks it again before it answers. One no empty batch could hold is refused `too-large`.
 
-**Taken whole** (field 3, bit 7): all or none, as a batch, and never split. Taken, each change is answered on its own. Refused, only the refused change is answered; for `cross-partition` or `too-large`, the first one.
+**Late** (`stream-numbers.13`): this copy does not lead, or no running call has those numbers, or its handler has ended. Nothing of it is judged.
 
-**The end.** Outcome 1 answers the call done with its value, outcome 2 with the code and reason given, which the kernel does not read into. If a record of the run has not committed, code and value wait for it. A hand-in after the end is still the run's, and a second end takes the first one's place.
-
-**The caller's faults**, each a panic before anything changes: bytes that do not read; another group's hand-in, or a root call's end; a first change number not above the run's last; a root call; a call on a copy that does not lead; a call taken with the link and ask number of a running one.
+**The caller's faults**, each a panic before anything changes: bytes that do not read; a root call; a call taken with the link and ask number of a running one.
 
 #### An ask from outside in the own stream
 
-A write, a call or a bare mark from outside that names stream 0 is `forbidden`, before anything of the stream is read. Else one numbered above a slot's sequence would make each later handed-in write there a repeat, told done and never logged; and one at a handler's number would be told that record's answer. The simulator's models take such an ask, but the world never sends one.
+A write, a call or a bare mark from outside that names stream 0 is `forbidden`, before anything of the stream is read. Else one numbered above a slot's sequence would make each later step's write there a repeat, told done and never logged; and one at a step's number would be told that record's answer. The simulator's models take such an ask, but the world never sends one.
 
 #### Sessions that lapsed
 
@@ -378,7 +378,7 @@ Once `#sessions` commits a lapse, Node feeds the session's id to each group of e
 
 A **tied** row goes when its session lapses (SURFACE 5.17). The tie is the stream of the write that made the row, so it needs no field.
 - **Known sessions** (`presence-rows.5`). Node keeps, on each kernel thread, the sessions whose lease row's register it has applied in `#sessions` and whose lapse it has not: `sessions.rs` adds one at the apply of any set of its lease row, in an open-addressing table beside the lapsed set, and takes it out with the lapse; one lapsed never comes back. A tied write of a session neither known nor lapsed is answered `retry` at the door (`route.rs`), where a leading copy hands the ask to its judge, after the hold of a lapse coming: no group judges it and nothing is logged; a lapsed session's goes on, to step 2a. Across kernel threads a step's registers leave by `Node::registers`, and the relay that carries lapses hands them, as form 24, to every other thread but the front, which holds no group, once: one phase, since a thread that does not know one yet only says `retry`. A thread's first open hands it the life's whole set, as with lapses.
-- **Two layers**, as the ends' are (Rows with an end): the judge ties and unties the log end, the apply the applied layer. A whole-row write with bit 1 ties its row to the record's stream; one without unties it; a whole remove and an expiry untie it; a field write keeps it. A touch of a row tied at the log end to its own stream logs bit 1, so it keeps the tie. A loss or a drop sets each tie back to its applied value; a gain folds the tail in. A batch or a whole hand-in put back undoes its ties, last first.
+- **Two layers**, as the ends' are (Rows with an end): the judge ties and unties the log end, the apply the applied layer. A whole-row write with bit 1 ties its row to the record's stream; one without unties it; a whole remove and an expiry untie it; a field write keeps it. A touch of a row tied at the log end to its own stream logs bit 1, so it keeps the tie. A loss or a drop sets each tie back to its applied value; a gain folds the tail in. A batch put back undoes its ties, last first.
 - **Where the ties sit.** Bit 63 of the place's fourth word says a row has a tie, and the ties sit in a side table of the ends' kind (`side.rs`: a table by place, one by overlay id, and a hook told each log-end move), whose hook is the index by session for the removes, one set of (session, row) pairs, so an untied row costs no byte. The ends and the ties are two tables, not one: one entry of both was twice as large, and a follower's rows with an end alone grew from 40 to 69 bytes a row, past SURFACE 5.13's 64. A plain write pays nothing more: a record's bit 1 is tested in the change's arm of its read, and only a record that sets it is checked, from the kind byte, the numbers and the path's count already read; a key leaving the overlay tests one flag, kept for the batch, for both side tables.
 - **The removes** (`presence-rows.6`). A fed lapse queues the session on the leader's copy. At the next seal, after the ends', the leader logs an expiry of each row tied to it at the log end, reason 4, while each fits the batch; the rest wait for the next seal. A gain queues each fed session with rows tied at the log end. A group that takes no write still seals, with no wake: the step that feeds the lapse notes the group, as each fact does (a gain, a drop, the `Appended` of a batch a seal filled first), and Node seals the groups a step notes at its end. A follower queues nothing.
 - **A marked write, a write in stream 0 or of a stream with bit 63** with bit 1 is `BadKind` where it is read, since no lease binds those streams.
@@ -387,7 +387,7 @@ A **tied** row goes when its session lapses (SURFACE 5.17). The tie is the strea
 
 A resource opened with `rows: false`, which API.md calls a stream (SURFACE 5.18), logs its records and sends them on, and folds none into a store (`stream-rows.1`). Its groups keep no rows.
 - **Told at the open.** Node reads `rows` in call 8's options and in form 10's, and nothing else there, and tells each group it holds of the resource by `Group::keep_rows`; `GroupOpts` stays as it is. Such a copy keeps no rows whether it leads or not. `rowless.rs` holds the rest.
-- **The judge.** One test a step sends such a group's step to a copy of the judge's loop of its own, built by a const parameter, so a plain step's loop holds no test, and it warms nothing. A batch and a whole hand-in pick their items' judge so too, by one test each, so no item tests the flag. Past step 5, a write is judged by its form alone. It takes a whole-row set with no guard, op, ttl or tie, a batch's item, a marked write and a bare mark; anything else is `no-rows`, final, a remove too, since step 8 reads whether its row is there. It probes no key index and keeps no log-end facts of a key: no place's, no overlay row, no end, no tie. Its answer's version is its record's.
+- **The judge.** One test a step sends such a group's step to a copy of the judge's loop of its own, built by a const parameter, so a plain step's loop holds no test, and it warms nothing. A batch and a step's question pick their items' judge so too, by one test each, so no item tests the flag. Past step 5, a write is judged by its form alone. It takes a whole-row set with no guard, op, ttl or tie, a batch's item, a marked write and a bare mark; anything else is `no-rows`, final, a remove too, since step 8 reads whether its row is there. It probes no key index and keeps no log-end facts of a key: no place's, no overlay row, no end, no tie. Its answer's version is its record's.
 - **The apply** folds no record of such a group's batch. From bytes it is one test a batch, not a record, so a plain group's apply pays one branch a batch. A leader's apply from its tail rows tests nothing: no row such a group's judge keeps has a place or an overlay row, so the walk folds none. The stream table, the slot sequences, the writer time and the ended sessions are applied as any group's. The fold of the log's tail at a gain and after a drop reads no key either. No place, notice, end or tie is made, the row count stays 0 and a snapshot holds no rows.
 - **Off** (`stream-rows.1`), the group keeps rows as any group does.
 
@@ -438,7 +438,7 @@ A drop is 2.7's.
 
 Two cuts that read the name only when the ask's own stream has a live run were built, counted and taken out. The first cost a plain write more with link-time optimisation. The second saved 158 to 284 instructions an ask at 1 to 64 running calls and cost 226 more at 256; 5.6's rule cannot keep it, since PK1's frame runs no call. Whether to take it is 7.3 item 17.
 
-This section is held by `tests/judge.rs`, `calls.rs`, `hand.rs`, `run_stream.rs`, `lapse.rs`, `values.rs`, `batches.rs`, `expand.rs`, `ttl.rs` and `cap.rs`, by Node's door row in `tests/node.rs`, and against the plain model by the runs of `crates/sim/src/beside.rs`. `mix.rs` and `mix_calls.rs` hold it to a plain model of their own, `tests/mixes/`.
+This section is held by `tests/judge.rs`, `calls.rs`, `step.rs`, `step_end.rs`, `steps_alone.rs`, `run_stream.rs`, `lapse.rs`, `values.rs`, `batches.rs`, `expand.rs`, `ttl.rs` and `cap.rs`, by Node's door row in `tests/node.rs`, and against the plain model by the runs of `crates/sim/src/beside.rs`. `mix.rs` and `mix_calls.rs` hold it to a plain model of their own, `tests/mixes/`.
 
 ### 2.6 The tail
 
@@ -446,7 +446,7 @@ This section is held by `tests/judge.rs`, `calls.rs`, `hand.rs`, `run_stream.rs`
 
 - **A tail row**, one a record, in the order judged: its slot, sequence, stream and numbers, its kind, where its key sat when judged (a place, or an overlay id the overlay keeps while a row names it), the spans of its field path and value in the batch, its answer's version, and who waits.
 - **A batch row**, one a sealed batch: its local number, its entry's index (0 until appended), its term, whether this copy judged it in the term it leads in, its count of rows and its writer time.
-- **A rest**, an answer with no record of its own: a first send's refusal, a `skipped`, a repeat whose kept answer has not committed. A handed-in write's waiting answer is always a rest, since it carries the write's number in its run (2.5).
+- **A rest**, an answer with no record of its own: a first send's refusal, a `skipped`, a repeat whose kept answer has not committed. A call's answer is one too.
 
 **What an answer rests on** is one number: an entry's index, or a batch's local number with the top bit set (`BATCH`). The commit turns the second into the first. Local numbers count on across losses and are never used twice. A batch gone from the tail reads as committed, so nothing may still name a batch that left without its commit: a loss clears every such name, and a drop answers or renames it.
 
@@ -473,9 +473,8 @@ Raft may drop the batch just sealed, at a leader transfer for one. A drop with n
 | What rests on the batch | Answer |
 |---|---|
 | a plain write's answer: a taken write, a resend's logged refusal, a remove of nothing, a first send's refusal or a `skipped` judged on its log end, a repeat waiting on a kept answer in it | `moved` naming the transfer's target, or `no-leader` when Raft names none |
-| a handed-in write's answer: taken, a remove of nothing, or refused on its log end | `unknown`: it is no plain write |
 | an answer to a copy of a call: a repeat waiting on its take record, or a `skipped` judged on its log end; and the answer of a call that ended a lapsed session, or was told `lapsed` | `unknown`: only a plain write's answer names the target |
-| a running call whose newest record, its take record or a handed-in write's, is in it | `unknown`, and it leaves the running calls, ended or not (2.5) |
+| a running call whose newest record, its take record or its step's, is in it | `unknown`, and it leaves the running calls, ended or not (2.5) |
 
 Every other waiting answer stays, as a rest on its entry's index. Then the log end is built again: what the tail names is reset, the overlay and the tail go, and the log's tail is folded as at a gain, with no walk of the streams and slots. A drop is rare, so this beats keeping overlay ids alive. An entry of the term this copy leads in folds as its own and applies from the rows the fold gave, which are the rows its judge gave. One whose records did not each make a row, as system records make none, applies from its bytes, as its seal had it, so its records reach Node and count in the group's offsets.
 
@@ -623,14 +622,18 @@ An off form is a block (skipped), a guard (lets all through) or a value (the pla
 | `row-store.4` | `window.rs` | block: no notice at a listened take |
 | `shape-rule.3` | `end_value.rs` | guard: the field write is taken |
 | `shape-rule.2` | `judge.rs` | guard: the write or the remove is taken |
-| `stream-numbers.12` | `hand.rs` | value: the call's stream and number |
-| `stream-numbers.13` | `hand.rs` | guard: a late hand-in judged, while the copy leads |
-| `writer-judging.9` | `hand.rs` | guard: no guard check on a hand-in |
+| `stream-numbers.12` | `step.rs` | value: the call's stream and number |
+| `stream-numbers.13` | `step.rs` | guard: a late question judged, while the copy leads |
+| `writer-judging.9` | `step.rs` | guard: no guard check on a step's write |
 | `stream-numbers.16` | `run_stream.rs` | guard: not refused, so the steps below judge the ask |
 | `stream-numbers.5`, one more | `calls.rs` | block: no take record; the call still runs |
 | `writer-judging.10`, one more | `calls.rs` | value: a call answered at its handler's end |
+| `method-steps.2` | `step.rs` | guard: a look's writes are put back before it reads |
+| `method-steps.4` | `step.rs` | guard: a step marked is no clash |
+| `method-steps.5` | `step.rs` | value: an end that wrote nothing waits for nothing |
+| `writer-judging.6` | `whole.rs` | guard: what was judged before a refusal is not put back |
 
-Each of these 34 ids turns the runs beside the plain model red when it is off (`crates/sim/tests/kernel_beside/switches.rs`), and at least one event table (5.2) or a named kernel test (5.4, gate 10). A deriver's sites are 4.2's.
+Each of these 38 ids turns the runs beside the plain model red when it is off (`crates/sim/tests/kernel_beside/switches.rs`), and at least one event table (5.2) or a named kernel test (5.4, gate 10). A deriver's sites are 4.2's.
 
 **Sites the table leaves out.** `fold-all.1` and `row-version.1` are also read in `apply.rs`: off, a run of field sets folds a record at a time, so the site in `fold.rs` still bites. `batch-checksum.1` also guards a member's entries at the link's read (`consensus/verbs.rs`). `row-store.4` is read twice in `window.rs`, both at the take: at a listened take's notices, and at the choice to read again. `row-store.9`'s site at the loss is seen alone only by `tests/lead.rs`, with `tally`, since the apply's own check of the term covers for it. `row-store.3` off turns off only the read by key. `row-store.2` off changes no answer, so only a count shows it.
 
@@ -674,15 +677,15 @@ The switch is one atomic for the whole process, and the tests of one binary run 
 - `sim-run kernel-events --off <id>` wants at least one table red with the id off.
 - Where a table takes several calls of one stream, give each a partition of its own: an ask behind a live call to its partition is refused `retry`.
 
-**What no table can show** gets a fixed test in `crates/kernel/tests/`: a panic, a call's kept `skipped`, a buffer's room used again. Two in `hand.rs` hold the count of calls no take has handed up yet. An end before any take: only the other calls go up. An end answered at a commit while a newer call waits for its take: the newer call still goes up.
+**What no table can show** gets a fixed test in `crates/kernel/tests/`: a panic, a call's kept `skipped`, a buffer's room used again. Two in `step_end.rs` hold the count of calls no take has handed up yet. An end before any take: only the other calls go up. An end answered at a commit while a newer call waits for its take: the newer call still goes up.
 
 **The names' room.** A partition's name left behind when a run leaves (2.5) changes no answer and shows only as room, which only the `tally` feature reads. `run_stream.rs` holds it where that feature is on; `tests/alloc.rs`, whose gate names the feature, holds the end answered at once and the drop.
 
 ### 5.3 The runs beside the plain model
 
-`crates/sim/src/beside.rs` runs two copies of one group, with no Raft and no world. A seed draws each step: a batch of asks, a hand-in, a seal, an append, a commit, a gain, a loss, a drop, a cut, a restart, a take or a read. After it the kernel and the plain model must agree on the judgements, the answers at once and those that waited, the log end, the batch byte for byte, the rows, and what a take tells.
+`crates/sim/src/beside.rs` runs two copies of one group, with no Raft and no world. A seed draws each step: a batch of asks, a step's question, a seal, an append, a commit, a gain, a loss, a drop, a cut, a restart, a take or a read. After it the kernel and the plain model must agree on the judgements, the answers at once and those that waited, the log end, the batch byte for byte, the rows, and what a take tells.
 
-- **Four kinds of run**: `writes`; `calls`, which adds calls; `hands`, which adds hand-ins too; and `many`, writes with up to 64 asks a step on 1,200 keys.
+- **Four kinds of run**: `writes`; `calls`, which adds calls; `steps`, which adds steps' questions too; and `many`, writes with up to 64 asks a step on 1,200 keys.
 - **What the runs must see.** `crates/sim/tests/kernel_beside/` pins a list of cases for each kind, such as a repeat told from a call still running or a guard read on a row not yet applied, and is red when one is not met.
 - **They can fail.** The same tests run each id of 4.1 switched off: the runs must go red for those and for no other id the kernel marks.
 - **No client sends a call again once a leader took it** (V5-52). That needs a real client, so the full-stack world holds it: a call told `skipped` has no value, and `call-ends` wants each call's own (the server's DESIGN 5.2).
@@ -710,7 +713,7 @@ The kernel has rows of its own in gates 1 and 2 because a workspace build turns 
 - **Gate 4** shows that the kernel runs the same native and as WASM. `wasm-trap` plants a machine-sized number, and the lines must then differ, so the compare can fail. After a change to `crates/wasm/compare.sh`, run its `selftest` too.
 - **Gate 6: trace hashes do not move.** On a commit that touches `sim`, the lines of `sim-run beside` and the full-stack world's kept lines ([world/sweep/](../../world/sweep)) stay the same byte for byte, unless the commit says which move and why.
 - **Gate 9** runs on every change to `wire` or `kernel`. The run ends `FAIL kernel-vs-best` while any pin is over its bar, so it is read line by line (5.6, "How a run is read").
-- **Gate 10: a touched rule must bite**, from the commit that adds its marker on. For each id whose marker the diff adds or moves (`rule-scan --list` on both sides), switch it off: `sim-run kernel-events --off <id>` must end `ok`, and `sim-run beside hands 1 20 --off <id>` must end `FAIL`. Both are pinned: the tables each id turns red by `every_kernel_rule_bites_in_its_pinned_tables_and_no_other` in `sim-run`, where an id with no list is red, and the ids that turn the runs red by `kernel_beside/switches.rs`.
+- **Gate 10: a touched rule must bite**, from the commit that adds its marker on. For each id whose marker the diff adds or moves (`rule-scan --list` on both sides), switch it off: `sim-run kernel-events --off <id>` must end `ok`, and `sim-run beside steps 1 20 --off <id>` must end `FAIL`. Both are pinned: the tables each id turns red by `every_kernel_rule_bites_in_its_pinned_tables_and_no_other` in `sim-run`, where an id with no list is red, and the ids that turn the runs red by `kernel_beside/switches.rs`.
   - A site that no door input reaches bites in a named kernel test, which runs a copy of its own binary with the id off.
   - The deriver's mark sites bite in `kernel-events` alone. `srchi-marks.6` bites only in table KM3.
   - Some sites have one witness in a kernel test: `row-store.1` where a place is read (`tests/store.rs`), `row-store.9` at a loss (`tests/lead.rs`, with `tally`). `row-store.2` is seen by its counter alone.

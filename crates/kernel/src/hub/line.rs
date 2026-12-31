@@ -150,7 +150,7 @@ pub trait Door {
         self.step(vec![Part { thread, ask }]).first().map_or(0, |g| fill(&g.filled, buf))
     }
 
-    /// Before a hand-in's entries are routed, its record made, while a root
+    /// Before call 1's entries are routed, its record made, while a root
     /// call is kept: the calls whose link the front saw end before that
     /// record leave `calls` (spec/SHELL.md 2.15). Nothing by default: a
     /// door whose caller lets them go before the call.

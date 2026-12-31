@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { ANSWERS, LEADERSHIP } from '../items.ts'
 import type { Ctx } from '../handler/ctx.ts'
-import type { Hand, Own } from './hands.ts'
+import type { Own, RootEnd } from './entries.ts'
 import { answer, answerItem, leadership, outcome, settle, take } from './stub.ts'
 import { CONFLICT, DONE, THREW, UNKNOWN } from '../../client/src/codec/code.ts'
 import { FeroError } from '../../client/src/error.ts'
@@ -39,10 +39,10 @@ test('a root call\'s write is an own ask in the run\'s stream, not the life\'s; 
     await call(line, m, 0, 'spread', 3)
     // The handler has returned, but its own ask is open: the end waits.
     const first = step(line, m)
-    assert.deepEqual([first.hands, first.own.map((o) => o.ask.kind)], [[], ['hint', 'hint']])
+    assert.deepEqual([first.ends, first.own.map((o) => o.ask.kind)], [[], ['hint', 'hint']])
     await answerOwn(line, m, first.own)
     const second = step(line, m)
-    assert.deepEqual(second.hands, [], 'the end still waits')
+    assert.deepEqual(second.ends, [], 'the end still waits')
     assert.deepEqual(second.own.map(rowOfOwn).sort(), [P0, P1].sort())
     const life = second.own.find((o) => rowOfOwn(o) === P0) as Own
     const run = second.own.find((o) => rowOfOwn(o) === P1) as Own
@@ -53,7 +53,7 @@ test('a root call\'s write is an own ask in the run\'s stream, not the life\'s; 
     assert.equal(await outcome(w!), 'waiting')
     await answerOwn(line, m, [run])
     assert.ok(!((await outcome(w!)) instanceof Error))
-    assert.deepEqual(step(line, m).hands.map(brief), [['ended', { ended: true }]], 'the end goes once its own ask has ended')
+    assert.deepEqual(step(line, m).ends.map(brief), [['ended', { ended: true }]], 'the end goes once its own ask has ended')
   })
 })
 
@@ -75,11 +75,11 @@ test('the rooms\' S2: a handler\'s room.set is an own ask of a room write in the
       })
       await call(line, m, 0, 'fill', null)
       const first = step(line, m)
-      assert.deepEqual(first.hands, [], 'the end waits for both')
+      assert.deepEqual(first.ends, [], 'the end waits for both')
       assert.ok(first.own.length > 0 && first.own.every((o) => o.ask.kind === 'hint'), 'the client asks for its layout first')
       await answerOwn(line, m, first.own)
       const second = step(line, m)
-      assert.deepEqual(second.hands, [], 'the end still waits')
+      assert.deepEqual(second.ends, [], 'the end still waits')
       assert.equal(second.own.length, 2)
       const [room, row] = second.own as [Own, Own]
       assert.ok(room.ask.item?.kind === 'write' && row.ask.item?.kind === 'write')
@@ -97,7 +97,7 @@ test('the rooms\' S2: a handler\'s room.set is an own ask of a room write in the
       const ack = await outcome(w!) as Ack
       assert.deepEqual([ack.key, ack.version, ack.value], [[P1], versionText(0, 1 + room.ask.ask), undefined])
       assert.deepEqual((await outcome(u!) as Ack).key, [P1, 'u9'])
-      assert.deepEqual(step(line, m).hands.map(brief), [['ended', { ended: true }]])
+      assert.deepEqual(step(line, m).ends.map(brief), [['ended', { ended: true }]])
     })
   } finally {
     DEEP.delete('orders')
@@ -111,15 +111,15 @@ test('a method call from a handler is an own ask in the run\'s stream, and its v
     })
     await call(line, m, 0, 'chain', 5)
     const first = step(line, m)
-    assert.deepEqual(first.hands, [], 'nothing to hand down while its call is out')
+    assert.deepEqual(first.ends, [], 'nothing to hand down while its call is out')
     assert.deepEqual(first.own.map((o) => o.ask.kind), ['hint', 'hint'])
     await answerOwn(line, m, first.own)
-    const { hands, own } = step(line, m)
-    assert.deepEqual(hands, [])
+    const { ends, own } = step(line, m)
+    assert.deepEqual(ends, [])
     assert.deepEqual(own.map((o) => [o.ask.kind, o.ask.call?.method, o.ask.call?.arg, o.ask.rows, o.ask.path]), [['call', 'relay', 5, [P0], ['n']]])
     assert.notEqual((own[0] as Own).ask.numbers.stream, m.client()?.session.id)
     await answerOwn(line, m, own, `orders.${P0}.n`)
-    assert.deepEqual(step(line, m).hands.map(brief), [['ended', `orders.${P0}.n`]])
+    assert.deepEqual(step(line, m).ends.map(brief), [['ended', `orders.${P0}.n`]])
   })
 })
 
@@ -136,15 +136,15 @@ test('a method call from a handler with { once } or a wrong option is refused ba
     })
     await call(line, m, 0, 'twice', 5)
     let own: Own[] = []
-    let hands: Hand[] = []
-    for (let i = 0; i < 3 && hands.length === 0; i++) {
+    let ends: RootEnd[] = []
+    for (let i = 0; i < 3 && ends.length === 0; i++) {
       const s = step(line, m)
       own = own.concat(s.own)
-      hands = s.hands
+      ends = s.ends
       if (s.own.length > 0) await answerOwn(line, m, s.own)
     }
     assert.deepEqual(own.filter((o) => o.ask.kind === 'call'), [], 'no call sent')
-    assert.deepEqual(hands.map(brief), [['ended', ['bad-arg refused', 'bad-arg refused', 'bad-arg refused', 'bad-arg refused']]])
+    assert.deepEqual(ends.map(brief), [['ended', ['bad-arg refused', 'bad-arg refused', 'bad-arg refused', 'bad-arg refused']]])
     assert.deepEqual(hints.map((h) => /^Leave once out of the call: it is not built yet\.$/.test(h)), [true, true, true, false])
     assert.equal(hints[3], 'Pass retry: true, or leave it out.')
   })
@@ -159,15 +159,15 @@ test('a method call from a handler takes timeout and retry, and goes as one own 
     })
     await call(line, m, 0, 'twice', 5)
     let own: Own[] = []
-    let hands: Hand[] = []
-    for (let i = 0; i < 4 && hands.length === 0; i++) {
+    let ends: RootEnd[] = []
+    for (let i = 0; i < 4 && ends.length === 0; i++) {
       const s = step(line, m)
       own = own.concat(s.own)
-      hands = s.hands
+      ends = s.ends
       if (s.own.length > 0) await answerOwn(line, m, s.own, 'back')
     }
     assert.equal(own.filter((o) => o.ask.kind === 'call').length, 1, 'one call sent')
-    assert.deepEqual(hands.map(brief), [['ended', 'back']])
+    assert.deepEqual(ends.map(brief), [['ended', 'back']])
   })
 })
 
@@ -180,14 +180,14 @@ test('P3 a run\'s end names where its own asks wrote, each slot once at its last
   const slots = [...many.keys()].sort((a, b) => a - b)
   interface Row { set(v: unknown): PromiseLike<Ack>, inner(): PromiseLike<unknown> }
   /** What the end says, once each own ask that `go` made is answered as `said` gives, in the order made. */
-  const end = async (go: (root: Record<string, Row>) => unknown, said: Partial<Answer>[]): Promise<Hand> => {
-    let got: Hand | undefined
+  const end = async (go: (root: Record<string, Row>) => unknown, said: Partial<Answer>[]): Promise<RootEnd> => {
+    let got: RootEnd | undefined
     await withMain(async (line, m) => {
       await open(line, m, { go: (_v: unknown, ctx: Ctx) => go(ctx.data as Record<string, Row>) })
       await call(line, m, 0, 'go', null)
       for (let turn = 0; got === undefined && turn < 9; turn++) {
-        const { hands, own } = step(line, m)
-        got = hands[0]
+        const { ends, own } = step(line, m)
+        got = ends[0]
         const hints = own.filter((o) => o.ask.kind === 'hint')
         await answerOwn(line, m, hints)
         line.takes.push(take(...own.filter((o) => o.ask.kind !== 'hint').map((o): [number, Uint8Array] => {
@@ -239,13 +239,13 @@ test('a nested call the handler fires and does not await holds the run\'s end un
     })
     await call(line, m, 0, 'fire', 5)
     const first = step(line, m)
-    assert.deepEqual(first.hands, [], 'the handler has returned, but its call is out: no end yet')
+    assert.deepEqual(first.ends, [], 'the handler has returned, but its call is out: no end yet')
     await answerOwn(line, m, first.own)
-    const { hands, own } = step(line, m)
-    assert.deepEqual(hands, [], 'still no end while the call is open')
+    const { ends, own } = step(line, m)
+    assert.deepEqual(ends, [], 'still no end while the call is open')
     assert.deepEqual(own.map((o) => o.ask.kind), ['call'])
     await answerOwn(line, m, own, 'x')
-    assert.deepEqual(step(line, m).hands.map(brief), [['ended', 'done']], 'the end goes once the call has ended')
+    assert.deepEqual(step(line, m).ends.map(brief), [['ended', 'done']], 'the end goes once the call has ended')
   })
 })
 
@@ -264,11 +264,11 @@ test('one stream a run, for rows of both groups; no loss of a group ends it, and
     await call(line, m, 2, 'fan', 4)
     assert.deepEqual(seen, ['orders', 'orders'], 'ctx.at is the root')
     const first = step(line, m)
-    assert.deepEqual(first.hands, [], 'a root call hands down no write')
+    assert.deepEqual(first.ends, [], 'a root call hands down no write')
     assert.deepEqual(first.own.map((o) => o.ask.kind), ['hint', 'hint'])
     await answerOwn(line, m, first.own)
-    const { hands, own } = step(line, m)
-    assert.deepEqual(hands, [])
+    const { ends, own } = step(line, m)
+    assert.deepEqual(ends, [])
     assert.deepEqual(own.map(rowOfOwn), [P0, P1])
     const stream = (own[0] as Own).ask.numbers.stream
     assert.equal((own[1] as Own).ask.numbers.stream, stream, 'one stream a run')
@@ -278,10 +278,10 @@ test('one stream a run, for rows of both groups; no loss of a group ends it, and
     m.turn()
     assert.equal(await outcome(ws[0]!), 'waiting')
     await answerOwn(line, m, own)
-    const ended = step(line, m).hands
+    const ended = step(line, m).ends
     assert.deepEqual(ended.map(brief), [['ended', 8]])
-    const e = ended[0] as Hand
-    assert.deepEqual([[...e.resource], e.group, e.link, e.ask], [Array(16).fill(0), 0, 9, 2], 'group "none": 18 zero bytes, then the call\'s link and ask')
+    const e = ended[0] as RootEnd
+    assert.deepEqual([e.link, e.ask], [9, 2], 'the call\'s link and ask')
     // Another root call: a stream of its own.
     await call(line, m, 3, 'fan', 1)
     const next = step(line, m).own
@@ -295,10 +295,9 @@ test('one stream a run, for rows of both groups; no loss of a group ends it, and
  * V5-61): the end's value, or its code with its reason as field 9 only where the code has that
  * field (`rule`, `invalid`, `schema`, `threw`), a text else an empty text.
  */
-const answerOf = (ask: number, h: Hand): Answer => {
+const answerOf = (ask: number, h: RootEnd): Answer => {
   const o = h.outcome
   if (o.kind === 'ended') return answer(ask, DONE, { result: { value: o.value } })
-  if (o.kind !== 'refused') throw new Error('answerOf: a hand-in that does not end its run')
   return answer(ask, o.code, hasReason(o.code) ? { reason: typeof o.reason === 'string' ? o.reason : '' } : {})
 }
 
@@ -308,17 +307,17 @@ const answerOf = (ask: number, h: Hand): Answer => {
  * callee's end as `answerOf` does. `stampAnswer` answers `relay`'s call of `stamp` in place of
  * `stamp`'s own end, when given. Gives each run's end, `stamp`'s (or null), `relay`'s, `chain`'s.
  */
-const nested = async (stamp: (v: unknown, ctx: Ctx) => unknown, stampAnswer: ((ask: number) => Answer) | null): Promise<(Hand | null)[]> => {
-  let ends: (Hand | null)[] = []
+const nested = async (stamp: (v: unknown, ctx: Ctx) => unknown, stampAnswer: ((ask: number) => Answer) | null): Promise<(RootEnd | null)[]> => {
+  let ends: (RootEnd | null)[] = []
   await withMain(async (line, m) => {
     await open(line, m, {
       chain: async (v: unknown, ctx: Ctx) => await at(ctx, P0).relay!(v),
       relay: async (v: unknown, ctx: Ctx) => await at(ctx, P0).stamp!(v),
       stamp,
     })
-    const one = (s: { hands: Hand[] }): Hand => {
-      assert.equal(s.hands.length, 1, 'one end in the step')
-      return s.hands[0] as Hand
+    const one = (s: { ends: RootEnd[] }): RootEnd => {
+      assert.equal(s.ends.length, 1, 'one end in the step')
+      return s.ends[0] as RootEnd
     }
     const callOf = (s: { own: Own[] }, method: string): Own => {
       const o = s.own.find((x) => x.ask.kind === 'call')
@@ -330,7 +329,7 @@ const nested = async (stamp: (v: unknown, ctx: Ctx) => unknown, stampAnswer: ((a
     const relayCall = callOf(step(line, m), 'relay')
     await call(line, m, 1, 'relay', 5)
     const stampCall = callOf(step(line, m), 'stamp')
-    let stampEnd: Hand | null = null
+    let stampEnd: RootEnd | null = null
     let toRelay: Answer
     if (stampAnswer === null) {
       await call(line, m, 2, 'stamp', 5)
@@ -350,7 +349,7 @@ const nested = async (stamp: (v: unknown, ctx: Ctx) => unknown, stampAnswer: ((a
 }
 
 /** A run's end, short: its outcome's code and reason. */
-const endOf = (h: Hand | null): unknown => (h === null ? null : h.outcome.kind === 'refused' ? [h.outcome.code, h.outcome.reason] : h.outcome)
+const endOf = (h: RootEnd | null): unknown => (h === null ? null : h.outcome.kind === 'refused' ? [h.outcome.code, h.outcome.reason] : h.outcome)
 
 test('a handler that lets a nested call\'s refusal through ends with the callee\'s reason, two levels up; a code with no reason on the wire carries none (methods.10)', async () => {
   // `stamp` throws `odd`: `threw` carries its reason on the wire, so `relay` and `chain` end with it.

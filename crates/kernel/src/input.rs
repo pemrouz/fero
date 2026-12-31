@@ -68,7 +68,7 @@ pub struct Entry<'a> {
 /// reads through the door for the value at the log end (DESIGN 2.5, and
 /// every value check, spec/SURFACE.md 5.6): the kernel keeps no log-end
 /// value, and a sealed batch leaves the group with the caller. Only an ask
-/// and a hand-in read it ([`crate::Group::step_held`]), and only on a key
+/// and a step's question read it ([`crate::Group::step_held`]), and only on a key
 /// whose log end is past its applied version, a record of which sits in a
 /// batch sealed and not yet applied: for a field write or remove, its
 /// guard and its op among them, and for an op on a whole row. The kernel
@@ -165,20 +165,14 @@ pub enum Input<'a> {
     /// lines of their places, each pass over all the asks before the next,
     /// so the cache misses overlap (DESIGN 2.5, 5.6). Then each is judged
     /// in order at the log end. One that names the slot leader's own
-    /// stream, as a call that does, is left out: only a hand-in's write
-    /// goes in that stream (`hand.rs`).
+    /// stream, as a call that does, is left out: only a step's write
+    /// and what fero itself removes go in that stream (`step.rs`).
     Asks(&'a [Ask<'a>]),
     /// E2: one call that reached this copy, which leads, judged at the log
     /// end as an ask is: a repeat, a `gap`, or its take, which puts the
     /// take record in the open batch (`calls.rs`). A caller steps it
     /// between two steps of `Asks`, in arrival order.
     Call(CallAsk<'a>),
-    /// E3: one hand-in, as SHAPES 10.2's bytes: what one turn of a call's
-    /// handler handed down, its writes to this group and how the turn
-    /// ended (`hand.rs`). The kernel reads the bytes strictly before it
-    /// changes anything. A caller steps a server's hand-ins in the order
-    /// its main thread handed them down.
-    HandIn(&'a [u8]),
     /// E3: one question of a method that acts alone (`step.rs`), of a call
     /// this copy took. A caller steps a server's questions in the order its
     /// main thread asked them.

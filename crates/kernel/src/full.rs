@@ -11,7 +11,7 @@
 //! - Each group's level, one byte of its open batch, set by
 //!   [`Group::level`] from its thread's [`Space`]: short or low, a data
 //!   write is refused [`DISK_FULL`] at once at the door (`judge.rs`), and
-//!   a hand-in taken whole beside its `too-large` (`hand.rs`); [`data`]
+//!   so is one in a step (`step.rs`); [`data`]
 //!   says which writes count. Once low a call's take is refused too
 //!   (`calls.rs`, [`call_refused`]). A group of `#sessions` takes its
 //!   level from [`Level::sessions`]: low alone, never short.
@@ -32,7 +32,6 @@
 use rule::rule;
 use wire::ask::Write;
 use wire::change::Type;
-use wire::hand::Writes;
 
 use crate::effect::{Answer, Effects, Verdict};
 use crate::group::Group;
@@ -289,12 +288,6 @@ pub(crate) fn refused(ask: &Ask<'_>, w: &Write<'_>, fx: &mut Effects) -> bool {
     // the cap's `retry`.
     judged(fx, Verdict::Refused(DISK_FULL), None, 0);
     true
-}
-
-/// Whether a hand-in taken whole, its changes `writes`, is data: any of
-/// its changes is.
-pub(crate) fn whole(mut writes: Writes<'_>) -> bool {
-    writes.any(|w| data(&w.write))
 }
 
 /// The first of a step's writes that is data, by its place.

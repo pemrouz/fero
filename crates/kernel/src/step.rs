@@ -37,17 +37,16 @@ use wire::Version;
 
 use crate::batch::{Fit, Watch, ROOM_MOST};
 use crate::chunks::Chunks;
-use crate::effect::{Effects, Reply};
+use crate::effect::Effects;
 use crate::end::{end_of, Store};
 use crate::end_value::end_value;
 use crate::group::Group;
-use crate::hand::OWN;
 use crate::input::{Ask, Held};
 use crate::judge::{count, judged, version_of, CONFLICT, CROSS_PARTITION, FENCED, LEFT_OUT, TOO_LARGE};
 use crate::place::{KeyWords, INLINE};
-use crate::reckon::hand_most;
+use crate::reckon::item_most;
 use crate::run_stream::{Part, RETRY};
-use crate::streams::Side;
+use crate::streams::{Side, OWN};
 use crate::whole::Fail;
 
 /// Why a question does not stand.
@@ -100,12 +99,12 @@ impl Group {
         // loss empties the runs (`stream-numbers.13`).
         let run = self.calls.find(q.link, q.ask).filter(|i| self.calls.goes(*i));
         let Some(i) = run else { return Err(Not::Said(said::LATE)) };
-        let (reply, slot) = self.calls.at(i);
+        let slot = self.calls.at(i).1;
         self.watched(q, slot)?;
         let (mut most, mut outside, mut last) = (0, None, 0);
         let (mut walk, mut k) = (q.writes, 0);
         while let Some(w) = walk.write() {
-            most += hand_most(&w);
+            most += item_most(&w);
             if outside.is_none() && !Part::of(&w.change.rows()).is_some_and(|p| self.calls.is_on(i, &p)) {
                 outside = Some(k);
             }
@@ -129,13 +128,13 @@ impl Group {
         }
         let undo = self.undo_mark(slot);
         fx.said.push(said::STANDS);
-        self.whole.begin(true);
+        self.whole.begin();
         self.whole.step = true;
         // One test of the group's flag a question, none a write.
         let refused = if self.keeps_rows {
-            self.tried::<false>(c, q, reply, held, fx)
+            self.tried::<false>(c, i, q, held, fx)
         } else {
-            self.tried::<true>(c, q, reply, held, fx)
+            self.tried::<true>(c, i, q, held, fx)
         };
         self.whole.step = false;
         self.whole.on = false;
@@ -154,14 +153,14 @@ impl Group {
             });
         }
         let Some(end) = q.end else {
-            let put_back = self.tail.pushed() > undo.tail.pushed();
+            let wrote = self.tail.pushed() > undo.tail.pushed();
             // A step's own writes are on what it reads. Off, they are not.
             let own = rule!("method-steps.2", true, off = false);
-            if put_back && !own {
+            if wrote && !own {
                 self.undo_batch(c, undo);
             }
             self.look(c, i, q, undo.seq, held, fx);
-            if put_back && own {
+            if wrote && own {
                 self.undo_batch(c, undo);
             }
             return Ok(());
@@ -176,7 +175,7 @@ impl Group {
         }
         let logged = self.tail.pushed() > undo.tail.pushed();
         if logged {
-            self.calls.wrote(i, core::iter::once((slot, version_of(self.seq.end(slot)))));
+            self.calls.wrote(i, version_of(self.seq.end(slot)));
         }
         // The answer waits for the log end the step was judged on. Off, a
         // step that wrote nothing is answered at once.
@@ -213,8 +212,8 @@ impl Group {
     fn tried<'q, const ROWLESS: bool>(
         &mut self,
         c: &mut Chunks,
+        i: u32,
         q: &Question<'q>,
-        reply: Reply,
         held: &dyn Held,
         fx: &mut Effects,
     ) -> Option<(u64, Write<'q>)> {
@@ -222,11 +221,11 @@ impl Group {
         while let Some(w) = walk.write() {
             // Only the guard the write carries. Off, not even that.
             let w = Write { guard: rule!("writer-judging.9", w.guard, off = wire::ask::Guard::None), ..w };
-            let ask = self.own_ask(reply, w);
+            let ask = self.own_ask(i, w);
             let from = len64(&self.whole.taken);
             if w.room && !ROWLESS {
-                self.room_write(c, &ask, &w, true, false, held, fx);
-            } else if self.hand_item::<ROWLESS>(c, &ask, &w, held, fx).is_none() {
+                self.room_write(c, &ask, &w, false, held, fx);
+            } else if !self.step_item::<ROWLESS>(c, &ask, &w, held, fx) {
                 // Its stream's check passes a write in the own stream. Off
                 // (`stream-numbers.12`), it may answer it.
                 self.whole.refuse(Fail::LeftOut);
@@ -241,13 +240,17 @@ impl Group {
         None
     }
 
-    /// The ask one write of a handler's is judged as: in the slot leader's
-    /// own stream, numbered by the slot's next sequence, which its record
-    /// takes, its floor that number (`stream-numbers.12`).
-    fn own_ask<'w>(&self, reply: Reply, w: Write<'w>) -> Ask<'w> {
-        let next = self.seq.end(w.change.slot(self.opts.mask())) + 1;
-        let (number, floor, item) = (next, next, Item::Write(w));
-        Ask { reply, parts: AskParts { stream: OWN, number, floor, copy: 0, before: 0, count: 1, item } }
+    /// The ask one write of a step is judged as: with the token of its call,
+    /// at `i`, in the slot leader's own stream, numbered by the slot's next
+    /// sequence, which its record takes, its floor that number.
+    #[cfg_attr(not(feature = "switch"), allow(unused_variables))]
+    fn own_ask<'w>(&self, i: u32, w: Write<'w>) -> Ask<'w> {
+        let (reply, slot) = self.calls.at(i);
+        let next = self.seq.end(slot) + 1;
+        // Off, it has its call's stream and number, and a floor of 0.
+        let as_call = || self.calls.numbers(i);
+        let (stream, number, floor) = rule!("stream-numbers.12", (OWN, next, next), off = as_call());
+        Ask { reply, parts: AskParts { stream, number, floor, copy: 0, before: 0, count: 1, item: Item::Write(w) } }
     }
 
     /// What a look reads, at the log end as it stands: `before` is the

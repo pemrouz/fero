@@ -8,8 +8,12 @@ use std::sync::PoisonError;
 use std::thread;
 use std::time::Duration;
 
+use wire::ask::{put_ask_write, Guard};
+use wire::change::{Step, Type};
 use wire::line::item;
 use wire::slot::{slot_group, SLOT_MASK};
+use wire::step::{flag, put_question, put_root_end, End};
+use wire::value::{put_value, Value};
 
 use super::Server;
 use crate::clock;
@@ -61,9 +65,8 @@ impl Server {
 
     /// The stand-in main thread's turn after a wake (SHELL 2.2): takes
     /// into `room`, lent whole with each take and given back (2.8), until
-    /// a take ends without kind 13, hands in one write for each call taken
-    /// (kind 2), as its handler's end, keeps each kind 10's id, and drops
-    /// every other item.
+    /// a take ends without kind 13, ends each call taken (kind 2), a step
+    /// with one write, keeps each kind 10's id, and drops every other item.
     ///
     /// # Panics
     /// When the kernel thread has stopped, or a take does not read as
@@ -76,7 +79,7 @@ impl Server {
             let buf = room.filled(a.line);
             let n = buf.len();
             t.takes += 1;
-            let mut hands = Vec::new();
+            let mut ends = Ends::default();
             let mut more = false;
             let mut at = 0;
             while at < n {
@@ -93,13 +96,18 @@ impl Server {
                 if kind == item::CALL {
                     t.calls += 1;
                     let opened = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
-                    hand_call(body, |name| opened.ids.get(name).copied(), &mut hands);
+                    ends.end(body, &opened);
                 }
                 at = end;
             }
-            if !hands.is_empty() {
+            if !ends.roots.is_empty() {
                 t.hands += 1;
-                let _ = self.call(Call::HandIn(hands));
+                let _ = self.call(Call::HandIn(ends.roots));
+            }
+            for ((resource, group), asks) in ends.steps {
+                t.hands += 1;
+                let a = self.call(Call::Step { resource, group, asks, room: std::mem::take(room) });
+                *room = a.room.expect("io: a step's answer gives its room back");
             }
             if !more {
                 return t;
@@ -109,8 +117,8 @@ impl Server {
 }
 
 /// What the stand-in knows of the opens: each call 8's name by the number
-/// it gave, and each name's id once its kind 10 came, so a call that names
-/// its resource by its check is handed in with its id (SHAPES 10.3 kind 2).
+/// it gave, until its close, and each name's id once its kind 10 came, so a
+/// call that names its resource by its id is ended by its number.
 #[derive(Debug, Default)]
 pub(super) struct Opened {
     pub(super) names: BTreeMap<u64, String>,
@@ -131,6 +139,13 @@ impl Opened {
     }
 }
 
+impl Opened {
+    /// The number of the last open of `name` not closed.
+    fn number(&self, name: &str) -> Option<u64> {
+        self.names.iter().rev().find(|(_, n)| *n == name).map(|(n, _)| *n)
+    }
+}
+
 /// What one turn of the stand-in main thread took.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Turn {
@@ -138,60 +153,55 @@ pub struct Turn {
     pub takes: u64,
     /// Items taken, kind 13 among them.
     pub items: u64,
-    /// Calls taken, each answered by a hand-in.
+    /// Calls taken, each ended.
     pub calls: u64,
-    /// Hand-ins made: one for each take that held a call.
+    /// Line calls that ended them: for each take, one for its root calls
+    /// and one for each group's steps.
     pub hands: u64,
     /// The kinds of the items taken, a bit each, for kinds below 32.
     pub kinds: u32,
 }
 
-/// Appends to `out` call 1's entry for a call taken (kind 2's body: the
-/// link, then the whole `ASK`): its end with an undefined value, and one
-/// write, of `[partition, "called"]` to the call's number, in the group its
-/// partition's slot names; a root call ends with group "none" and no write.
-/// A call that names its resource by its check is handed in with the id
-/// `id_of` gives its name.
-pub fn hand_call(item: &[u8], id_of: impl Fn(&str) -> Option<[u8; 16]>, out: &mut Vec<u8>) {
-    let bad = "io: a call taken that does not read (SHAPES 10.3 kind 2)";
-    let mut r = wire::Reader::new(item);
-    let link = r.u32().expect(bad);
-    let _verb = r.u8().expect(bad);
-    let flags = r.u8().expect(bad);
-    let len = r.u32().expect(bad);
-    let body = r.take(u64::from(len)).expect(bad);
-    let mut keys = wire::Keys::new();
-    let a = wire::ask::ask(flags, body, &mut keys).expect(bad);
-    let mut undefined = Vec::new();
-    wire::value::put_value(&mut undefined, &wire::value::Value::Undefined);
-    let mut h = Vec::new();
-    match (a.rows.slot(SLOT_MASK), a.rows.clone().next()) {
-        (Some(slot), Some(part)) => {
-            let resource = a.check.and_then(|c| id_of(c.name)).unwrap_or(a.resource);
-            let head = wire::hand::Head { resource, group: slot_group(slot), link, ask: a.ask };
-            wire::hand::put_hand_in(&mut h, &head, wire::hand::Outcome::Ended(&undefined), 1);
-            wire::hand::put_number(&mut h, 1);
-            let mut v = Vec::new();
-            let number = i32::try_from(a.number).unwrap_or(i32::MAX);
-            wire::value::put_value(&mut v, &wire::value::Value::Int(number));
-            let rows = [part, wire::change::Step::Text("called")];
-            wire::ask::put_ask_write(
-                &mut h,
-                wire::change::Type::Update,
-                &rows,
-                &[],
-                None,
-                Some(&v),
-                wire::ask::Guard::None,
-            );
-        }
-        _ => {
-            let head = wire::hand::Head::of_no_group(link, a.ask);
-            wire::hand::put_hand_in(&mut h, &head, wire::hand::Outcome::Ended(&undefined), 0);
-        }
+/// The ends of the calls of one take: its root calls' as call 1 takes them,
+/// and its steps' as call 10 does, by their resource's number and group.
+#[derive(Debug, Default)]
+struct Ends {
+    roots: Vec<u8>,
+    steps: BTreeMap<(u64, u16), Vec<u8>>,
+}
+
+impl Ends {
+    /// Ends a call taken (kind 2's body: the link, then the whole `ASK`)
+    /// with an undefined value: a root call with no write, and a step with
+    /// one, of `[partition, "called"]` to the call's number. A call of a
+    /// resource closed since is let go.
+    fn end(&mut self, item: &[u8], opened: &Opened) {
+        let bad = "io: a call taken that does not read (SHAPES 10.3 kind 2)";
+        let mut r = wire::Reader::new(item);
+        let link = r.u32().expect(bad);
+        let _verb = r.u8().expect(bad);
+        let flags = r.u8().expect(bad);
+        let len = r.u32().expect(bad);
+        let body = r.take(u64::from(len)).expect(bad);
+        let mut keys = wire::Keys::new();
+        let a = wire::ask::ask(flags, body, &mut keys).expect(bad);
+        let mut undefined = Vec::new();
+        put_value(&mut undefined, &Value::Undefined);
+        let end = End { code: 0, value: &undefined };
+        let (Some(slot), Some(part)) = (a.rows.slot(SLOT_MASK), a.rows.clone().next()) else {
+            let mut e = Vec::new();
+            put_root_end(&mut e, (link, a.ask), &end, None);
+            self.roots.extend_from_slice(&[0; 6]);
+            self.roots.extend_from_slice(&u32::try_from(e.len()).expect(bad).to_le_bytes());
+            self.roots.extend_from_slice(&e);
+            return;
+        };
+        let by_id = || opened.ids.iter().find(|(_, id)| **id == a.resource).map(|(name, _)| name.as_str());
+        let Some(number) = a.check.map(|c| c.name).or_else(by_id).and_then(|n| opened.number(n)) else { return };
+        let out = self.steps.entry((number, slot_group(slot))).or_default();
+        put_question(out, (link, a.ask), flag::FIRST, Some(&end), 1);
+        let mut v = Vec::new();
+        put_value(&mut v, &Value::Int(i32::try_from(a.number).unwrap_or(i32::MAX)));
+        put_ask_write(out, Type::Update, &[part, Step::Text("called")], &[], None, Some(&v), Guard::None);
     }
-    out.extend_from_slice(&0u32.to_le_bytes());
-    out.extend_from_slice(&[0, 0]);
-    out.extend_from_slice(&u32::try_from(h.len()).expect(bad).to_le_bytes());
-    out.extend_from_slice(&h);
 }

@@ -40,15 +40,15 @@ use rule::copy::bites;
 use wire::change::{put_steps, Step};
 use wire::code::RETRY;
 use wire::edit::{set_at, Edit};
-use wire::hand::Outcome;
 use wire::record::{Body, Ending, Outcome as RecordOutcome, Reason, HEAD_MOST};
 use wire::value::Value;
 use wire::{Keys, Reader, Version};
 
 mod common;
 use common::ask::{add, batch, enc, obj, op, remove, set, touch, v, Ask, G, O, P};
-use common::bench::{hand_in, head, Bench, Said};
+use common::bench::{refusal, Bench, Said, FIRST};
 use common::draw::Seeded;
+use wire::step::said;
 
 /// A sealed batch's cap (`links.4`).
 const CAP: u64 = 1 << 20;
@@ -141,14 +141,6 @@ impl T {
 
     fn code(&self, number: u64) -> u8 {
         self.answer(number).code
-    }
-
-    /// The code of each answer on link 9, the calls', to call `ask`: those
-    /// of the last step, then those that wait.
-    fn codes(&self, ask: u64) -> Vec<u8> {
-        let l = &self.on[self.lead];
-        let all = l.now().into_iter().chain(l.waiting());
-        all.filter(|a| (a.link, a.ask) == (9, ask)).map(|a| a.code).collect()
     }
 
     /// A seal at `clock`, the batch given its place at once: its bytes,
@@ -597,14 +589,6 @@ fn call(t: &mut T, number: u64) {
     t.leader().step(Input::Call(call));
 }
 
-/// A hand-in for the call `number` of `writes`, numbered 1 up in its run,
-/// taken `whole` or not: the codes its writes are answered, given at once
-/// or waiting, and where the door stopped, if it did.
-fn handed(t: &mut T, number: u64, whole: bool, writes: &[Ask]) -> (Vec<u8>, Option<u32>) {
-    t.leader().step(Input::HandIn(&hand_in(&head((9, 70 + number)), Outcome::Goes, whole, writes)));
-    (t.codes(70 + number), t.leader().fx.full)
-}
-
 /// A whole-row set of `row` with a ttl of 100, its record's most with the
 /// ttl's bytes `under` bytes below an empty batch's room, past it when
 /// `under` is below 19 (`filling`'s most has no ttl).
@@ -645,31 +629,23 @@ fn l7_a_batch_items_ttl_is_reckoned_at_the_cap() {
     assert!(u64::try_from(data.len()).unwrap() <= CAP, "a batch of {} bytes", data.len());
 }
 
-/// L7, a ttl's bytes at the cap: a hand-in's change, into an empty batch,
-/// taken whole and not. Past the room it is too large, as a single write
-/// is; at the room, taken.
+/// L7, a ttl's bytes at the cap: a step's write, into an empty batch. Past
+/// the room it is too large, as a single write is; at the room, taken.
 #[test]
-fn l7_a_hand_ins_ttl_is_reckoned_at_the_cap() {
+fn l7_a_steps_ttl_is_reckoned_at_the_cap() {
     let mut t = T::new();
     t.seal(1_000);
-    let cases = [(1, true, 18, TOO_LARGE), (2, false, 18, TOO_LARGE), (3, true, 19, 0), (4, false, 19, 0)];
-    for (number, whole, under, want) in cases {
-        let ctx = format!("{under} below the room, whole: {whole}");
-        call(&mut t, number);
-        t.through(1_100);
-        let w = t.on[t.lead].g.expiry().0.unwrap();
-        let (codes, full) = handed(&mut t, number, whole, &[ttl_set("big", under)]);
-        assert_eq!((codes.as_slice(), full), (&[want][..], None), "{ctx}");
-        let data = t.seal(1_200);
-        if want == 0 {
-            let data = data.expect("the hand-in's set");
-            assert!(u64::try_from(data.len()).unwrap() <= CAP, "{ctx}: a batch of {} bytes", data.len());
-            assert_eq!(records(&data)[0].end, Some(w + 100), "{ctx}");
-        } else {
-            assert_eq!(data, None, "{ctx}: nothing logged");
-        }
-        t.apply_all();
-    }
+    call(&mut t, 1);
+    t.through(1_100);
+    let said = t.leader().ends((9, 71), FIRST, &[ttl_set("big", 18)]);
+    assert_eq!(said, refusal(0, TOO_LARGE, None));
+    assert_eq!(t.seal(1_200), None, "nothing logged");
+    let said = t.leader().ends((9, 71), FIRST, &[ttl_set("big", 19)]);
+    assert_eq!(said[0], said::STANDS);
+    let w = t.on[t.lead].g.expiry().0.unwrap();
+    let data = t.seal(1_200).expect("the step's set");
+    assert!(u64::try_from(data.len()).unwrap() <= CAP, "a batch of {} bytes", data.len());
+    assert_eq!(records(&data)[0].end, Some(w + 100));
 }
 
 /// L8: `touch` resets the end and keeps the value at the log end and the
@@ -843,15 +819,14 @@ fn l10_a_ttl_on_a_field_is_refused() {
     assert_eq!(t.code(m), FIELD_TTL, "a merge on a field, which is left out with no ttl");
     let m = t.ask(op("x", &["f"], O::Merge, obj(&[("c", Value::Int(3))])));
     assert_eq!(t.code(m), LEFT_OUT, "a merge on a field with no ttl");
-    // A handler's field change.
+    // A step's field write.
     let rows = key("x");
     let steps = Reader::new(&rows).steps().unwrap();
     let reply = Reply { link: 9, tag: 4, ask: 77, session: 9 };
     let call = CallAsk { reply, stream: 5, number: 1, floor: 0, copy: 0, before: 0, rows: steps };
     t.leader().step(Input::Call(call));
     let change = set("x", &["a"], Value::Int(4)).ttl(100);
-    t.leader().step(Input::HandIn(&hand_in(&head((9, 77)), Outcome::Goes, false, &[change])));
-    assert_eq!(t.codes(77), [FIELD_TTL], "the handler's field change");
+    assert_eq!(t.leader().ends((9, 77), FIRST, &[change]), refusal(0, FIELD_TTL, None));
 }
 
 /// L11: a key in the overlay set with a ttl keeps its end and goes at the

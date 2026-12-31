@@ -6,9 +6,7 @@ use alloc::vec::Vec;
 
 /// Slots per group. A slot holds several partitions.
 pub const SLOTS: u32 = 2;
-/// The resource, as a batch's head and a hand-in name it (SHAPES 5.3 and
-/// 10.2). It is not all zero: the zero id with group 0 is group "none", a
-/// root call's (SHAPES 10.2 field 1).
+/// The resource, as a batch's head names it (SHAPES 5.3).
 pub const RESOURCE: [u8; 16] = [1; 16];
 
 // Answer codes (SHAPES 11.7). 0 is done. Written out, not taken from `wire`:
@@ -127,29 +125,13 @@ pub struct CallUp {
     pub term: u64,
 }
 
-/// How a handler's turn ended (SHAPES 10.2 field 3).
+/// How a step's handler ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum HandOutcome {
-    /// The handler goes on.
-    Goes,
-    /// The handler ended, with this return value.
-    Ends(Val),
-    /// The handler threw. The writes it made before stay (`methods.10`).
+pub enum Ends {
+    /// It returned this value.
+    With(Val),
+    /// It threw: the step writes nothing.
     Threw,
-}
-
-/// What a handler hands down to its own group's kernel at the end of one
-/// turn (SHAPES 10.2): its writes to that group, each with the number its
-/// answer names, and how the turn ended.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HandIn {
-    pub group: u32,
-    pub call: CallId,
-    /// The stand-in's own session on this server: where each write's answer
-    /// goes.
-    pub session: u64,
-    pub changes: Vec<(u64, Change)>,
-    pub outcome: HandOutcome,
 }
 
 /// What a step's look reads.
@@ -173,7 +155,7 @@ pub struct StepAsk {
     /// All its writes so far.
     pub changes: Vec<Change>,
     pub reads: StepReads,
-    pub ends: Option<HandOutcome>,
+    pub ends: Option<Ends>,
 }
 
 /// A row a look read: its key's bytes, its version, none for one the step
@@ -265,9 +247,6 @@ pub enum Verdict {
     /// A call taken: its number is logged (its take record) and it goes up
     /// to the main thread.
     Call,
-    /// A hand-in dropped: the copy does not lead, or its call is not in this
-    /// term's table of running calls (`stream-numbers.13`).
-    Dropped,
 }
 
 /// A judgement, as the runs compare it: the verdict, the
@@ -349,9 +328,8 @@ pub struct PathTally {
     /// a leader (earlier terms' entries).
     pub from_parts: u64,
     pub earlier_from_bytes: u64,
-    /// Calls taken, and hand-ins dropped as late.
+    /// Calls taken.
     pub calls_taken: u64,
-    pub hands_dropped: u64,
 }
 
 /// A notice: the kernel applied a record to a row (SHAPES 10.6). It names

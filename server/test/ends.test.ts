@@ -50,7 +50,7 @@ test('whatever a handler throws or returns, its call ends as the kernel reads: a
       await aroundMain({}, async (line, m) => {
         await open(line, m, { end })
         await assert.doesNotReject(step(line, m, [CALL, callItem(9, 1, 'end', null, rows)]), what)
-        const [h] = line.hands(), q = line.judge.calls[0]?.[0]
+        const [h] = line.ends(), q = line.judge.calls[0]?.[0]
         const got = rows.length === 0 ? h?.outcome.kind === 'refused' && [h.outcome.code, h.outcome.reason] : [q?.end?.code, q?.end?.value]
         assert.deepEqual(got, [code, reason], `${what}, on ${rows.length === 0 ? 'the root' : 'a row'}`)
       })

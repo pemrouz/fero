@@ -8,17 +8,17 @@ use alloc::vec::Vec;
 use super::bench::{
     apply, bytes, done, end_mark, ends, gain, gain_on, records, said, seal_open, set, version, want, Bench, Said,
 };
-use super::hands::{ended, hand_in, handed, stamps, Turn};
+use super::steps::{ended, step};
 use crate::words::{RETRY, UNKNOWN};
 use kernel::{Answer, CallAsk, Entry, Input, Reply, Verdict};
 use wire::ask::{put_ask_write, AskParts, Guard, Item};
 use wire::change::{put_steps, Step, Type};
 use wire::slot::slot_of;
 use wire::value::Value;
-use wire::{Keys, Reader};
+use wire::{Keys, Reader, Version};
 
 /// The partition the `retry` tables write to, as a step.
-const P: Step<'static> = Step::Text("p");
+pub(super) const P: Step<'static> = Step::Text("p");
 
 /// A text partition of `p`'s slot that is not `p` (`same`), or one of the
 /// other slot.
@@ -36,7 +36,7 @@ fn part_in(same: bool) -> Step<'static> {
 /// from the copy before, and no two calls share a link and an ask number
 /// (SHAPES 10.2 field 2).
 #[derive(Clone, Copy)]
-struct Out<'a> {
+pub(super) struct Out<'a> {
     call: bool,
     stream: u64,
     number: u64,
@@ -53,7 +53,7 @@ fn wrote(stream: u64, number: u64, part: Step<'_>) -> Out<'_> {
 
 /// Writer `stream`'s call on `part`, numbered `number` right after
 /// `number - 1`.
-fn asked(stream: u64, number: u64, part: Step<'_>) -> Out<'_> {
+pub(super) fn asked(stream: u64, number: u64, part: Step<'_>) -> Out<'_> {
     Out { call: true, ..wrote(stream, number, part) }
 }
 
@@ -66,7 +66,7 @@ fn from(a: &Answer) -> From {
 }
 
 /// The answers the last step gave at once, each with its token's link.
-fn now_from(b: &Bench) -> Vec<From> {
+pub(super) fn now_from(b: &Bench) -> Vec<From> {
     b.fx.answers.iter().map(from).collect()
 }
 
@@ -86,26 +86,20 @@ impl Out<'_> {
         Out { before, ..self }
     }
 
-    fn reply(&self) -> Reply {
+    pub(super) fn reply(&self) -> Reply {
         let link = u32::try_from(100 * self.stream + self.copy).expect("a table's stream and copy are small");
         Reply { link, tag: 0, ask: self.number, session: self.stream }
     }
 
     /// The ask's answer by `code`, with no version: to its own token and
     /// copy number.
-    fn said(&self, code: u8) -> From {
+    pub(super) fn said(&self, code: u8) -> From {
         (self.reply().link, (self.number, self.copy, code, None, None, false))
     }
 
     /// Done at the version of sequence `seq`.
     fn done(&self, seq: u64) -> From {
         (self.reply().link, done(self.number, self.copy, seq))
-    }
-
-    /// The answer to a write the call's handler handed in: done at the
-    /// version of sequence `seq`, with the call's token and copy number 0.
-    fn handed_done(&self, seq: u64) -> From {
-        (self.reply().link, done(self.number, 0, seq))
     }
 
     /// Gives the ask through the door: a write by the asks' input, a call
@@ -130,10 +124,16 @@ impl Out<'_> {
     }
 }
 
+/// The last step's judgements: each verdict, the version stamped and the
+/// mark.
+fn stamps(b: &Bench) -> Vec<(Verdict, Option<Version>, u64)> {
+    b.fx.judged.iter().map(|j| (j.verdict, j.stamped, j.mark)).collect()
+}
+
 /// Gives `o` and wants it refused `retry` as the kernel's design fixes it
 /// (2.5, "`retry` behind a live call"): the answer at once, code 142, to
 /// the ask's own token and copy number, with no version and no server,
-/// and named by neither `hands` nor `ends`; judged `Retry`, with no stamp,
+/// and no call's end; judged `Retry`, with no stamp,
 /// its mark `mark`, the stream's as it stands; and nothing changed: the
 /// whole log end, the open batch's records and the answers that wait are
 /// what they were.
@@ -144,7 +144,7 @@ fn want_retry(b: &mut Bench, o: &Out<'_>, mark: u64, what: &str) -> Result<(), S
     let one = got.len() == 1 && got[0].reply == o.reply() && from(&got[0]) == o.said(RETRY) && got[0].server.is_none();
     let how = "`retry` at once, to the ask's own token and copy number, with no version and no server";
     want(one, &format!("{what}: {how}: {got:?}"))?;
-    want(handed(b).is_empty() && ended(b).is_empty(), &format!("{what}: neither `hands` nor `ends` names it"))?;
+    want(ended(b).is_empty(), &format!("{what}: no call ended"))?;
     let got = stamps(b);
     let how = "judged `Retry`, with no stamp, the mark the stream's as it stands";
     want(got == [(Verdict::Retry, None, mark)], &format!("{what}: {how}: {got:?}"))?;
@@ -155,7 +155,7 @@ fn want_retry(b: &mut Bench, o: &Out<'_>, mark: u64, what: &str) -> Result<(), S
 /// Gives `o` and wants it taken at the slot's sequence `seq`: a write
 /// judged `Taken` with that version, a call judged `Call`; stamped with
 /// it, the mark the ask's number, and no answer at once.
-fn want_taken_at(b: &mut Bench, o: &Out<'_>, seq: u64, what: &str) -> Result<(), String> {
+pub(super) fn want_taken_at(b: &mut Bench, o: &Out<'_>, seq: u64, what: &str) -> Result<(), String> {
     o.give(b);
     let verdict = if o.call { Verdict::Call } else { Verdict::Taken(version(seq)) };
     let got = stamps(b);
@@ -167,7 +167,7 @@ fn want_taken_at(b: &mut Bench, o: &Out<'_>, seq: u64, what: &str) -> Result<(),
 
 /// A take, and `Ok` when it handed up exactly `calls`, in order, each with
 /// its reply token and the term `term`.
-fn want_up_out(b: &mut Bench, calls: &[Out<'_>], term: u64, what: &str) -> Result<(), String> {
+pub(super) fn want_up_out(b: &mut Bench, calls: &[Out<'_>], term: u64, what: &str) -> Result<(), String> {
     b.step(Input::Take);
     let got: Vec<(Reply, u64)> = b.fx.calls.iter().map(|c| (c.reply, c.term)).collect();
     let wanted: Vec<(Reply, u64)> = calls.iter().map(|c| (c.reply(), term)).collect();
@@ -194,14 +194,11 @@ fn commit_from(b: &mut Bench, index: u64, term: u64) -> (Vec<From>, Vec<u8>) {
 /// a nested ask of the run (`stream-numbers.15`), is taken, and the next
 /// take hands up the two calls taken, in the order taken. After the
 /// commit of the first call's take record a copy of the write is refused
-/// still. A hand-in of the first call that goes on, with a set of a row
-/// of `p`, is taken in the own stream, and a copy of the write is refused
-/// still. A hand-in with one more set ends the call, and the call's
-/// answer waits for its records. The next copy of the write is now taken,
+/// still, and after a look of the call's step too. The end of the step, with
+/// two sets, waits for its records. The next copy of the write is now taken,
 /// at the slot's next sequence, though the call's answer has not left;
-/// and writer 1's call numbered 4 is taken. The commit sends the two
-/// handed-in writes' answers, the write's, then the first call's with its
-/// value. A loss answers `unknown` the two calls that still run, in the
+/// and writer 1's call numbered 4 is taken. The commit sends the write's
+/// answer, then the first call's with its value. A loss answers `unknown` the two calls that still run, in the
 /// order taken.
 pub(super) fn retry_table(b: &mut Bench) -> Result<(), String> {
     gain(b, 1);
@@ -223,30 +220,25 @@ pub(super) fn retry_table(b: &mut Bench) -> Result<(), String> {
     want(got == [first.done(1), other.done(3)], &format!("the commit answers the two writes: {got:?}"))?;
     apply(b, 2, 1, &e2);
     want_retry(b, &write.copy(2), 2, "a copy of the write, after the take record's commit")?;
-    // The first call's handler writes to a row of `p`, and goes on.
-    hand_in(b, call.reply(), &Turn::Goes, &[set("h", &[], Value::Int(1), 1)]);
-    let got = stamps(b);
-    let what = "the handed-in write is taken in the own stream, at the slot's next sequence";
-    want(got == [(Verdict::Taken(version(5)), Some(version(5)), 5)], &format!("{what}: {got:?}"))?;
+    let writes = [set("h", &[], Value::Int(1), 1), set("i", &[], Value::Int(2), 1)];
+    let _ = step(b, call.reply(), None, &writes, "h");
     want_retry(b, &write.copy(3), 2, "a copy of the write, while the handler goes on")?;
-    // One more write, and the handler ends: the call's answer waits for
-    // its records, and the run is live no more.
+    // The handler ends: the call's answer waits for its records, and the
+    // run is live no more.
     let value = Value::Text(String::from("fin"));
-    hand_in(b, call.reply(), &Turn::Ended(value.clone()), &[set("i", &[], Value::Int(2), 2)]);
-    let got = stamps(b);
-    want(got == [(Verdict::Taken(version(6)), Some(version(6)), 6)], &format!("the handler's last write: {got:?}"))?;
+    let _ = step(b, call.reply(), Some((0, &value)), &writes, "");
+    want(records(b) == 2, "the step's two writes, at sequences 5 and 6")?;
     want(now_from(b).is_empty(), "the end answers nothing yet: the call's answer waits for its records")?;
     let taken = write.copy(4);
     want_taken_at(b, &taken, 7, "the next copy of the write, once the handler ended, though the call's answer waits")?;
     let next = asked(1, 4, P);
     want_taken_at(b, &next, 8, "writer 1's next call on `p`")?;
     let (got, e3) = commit_from(b, 3, 1);
-    let wanted = [call.handed_done(5), call.handed_done(6), taken.done(7), call.said(0)];
-    let what = "the commit sends the two handed-in writes' answers, the write's, then the first call's";
+    let wanted = [taken.done(7), call.said(0)];
+    let what = "the commit sends the write's answer, then the first call's";
     want(got == wanted, &format!("{what}: {got:?}"))?;
-    want(handed(b) == [(0, 1), (1, 2)], "`hands` names the two handed-in writes' answers")?;
     let got = ended(b);
-    want(got == [(3, bytes(&value))], &format!("`ends` names the call's answer with its return value: {got:?}"))?;
+    want(got == [(1, bytes(&value))], &format!("`ends` names the call's answer with its return value: {got:?}"))?;
     apply(b, 3, 1, &e3);
     b.step(Input::Lost);
     let got = now_from(b);
@@ -265,7 +257,7 @@ pub(super) fn retry_table(b: &mut Bench) -> Result<(), String> {
 /// text of the one byte 5. Its write to the partition whose step is the
 /// number 5, the same payload and so the same slot, is taken, and its
 /// write to the text's partition is refused: a step's tag is part of a
-/// partition's name. A hand-in with no change ends the call on `twin`
+/// partition's name. An end with no write ends the call on `twin`
 /// while its take record has not committed, so its answer waits: writer
 /// 1's write to `twin` is taken now, and its write to `p` is refused
 /// still. A loss answers `unknown` the writes that waited, then the three
@@ -301,8 +293,8 @@ pub(super) fn retry_part_table(b: &mut Bench) -> Result<(), String> {
     want_up_out(b, &[on_p, on_twin, on_text], 1, "the three calls go up")?;
     // The second call's handler ends with no change. Its take record has
     // not committed, so its answer waits; the run is live no more.
-    hand_in(b, on_twin.reply(), &Turn::Ended(Value::Int(5)), &[]);
-    want(now_from(b).is_empty() && stamps(b).is_empty(), "the end alone answers and judges nothing here")?;
+    let _ = step(b, on_twin.reply(), Some((0, &Value::Int(5))), &[], "");
+    want(now_from(b).is_empty(), "the end alone answers nothing here")?;
     let after = wrote(1, 4, twin);
     want_taken_at(b, &after, seq(7, 5), "writer 1's write to the partition of the call that ended")?;
     want_retry(b, &wrote(1, 5, P), 4, "its write to `p`, whose call still runs")?;

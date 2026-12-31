@@ -42,8 +42,6 @@ pub struct Tally {
     pub let_go: u64,
     /// Calls taken. Stage D.
     pub calls_taken: u64,
-    /// Hand-ins dropped as late. Stage D.
-    pub hands_dropped: u64,
     /// Finds of the key index, counted inside the find, whoever made it:
     /// the judge's warming one for each ask, and each find again; the
     /// apply one for each record with a row (CP3).
@@ -132,7 +130,7 @@ pub struct Tally {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CallList {
     /// Running calls read by a walk of the whole list: the walk behind an
-    /// ask, a hand-in's find and the take's check of its token, and the
+    /// ask, a question's find and the take's check of its token, and the
     /// commit's and the drop's passes.
     pub walked: u64,
     /// Asks whose partition name was read for the walk, counted where the

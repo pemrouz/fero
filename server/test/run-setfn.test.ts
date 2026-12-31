@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Ctx } from '../handler/ctx.ts'
-import type { Own } from './hands.ts'
+import type { Own } from './entries.ts'
 import { settle } from './stub.ts'
 import { P0, P1, brief, code } from './runs.ts'
 import { at, said, withRig } from './waits.ts'
@@ -69,19 +69,19 @@ test('H3: a set(fn) the handler never awaited lands: the run\'s end waits for it
     await x.lost(a, 3)
     await x.rowsCome([P0, 7]) // seq 3
     const next = x.step()
-    assert.deepEqual([next.hands, next.own.map(asked)], [[], [[P0, 8, v(3)]]])
+    assert.deepEqual([next.ends, next.own.map(asked)], [[], [[P0, 8, v(3)]]])
     await x.done(next.own[0], 4)
-    assert.deepEqual(x.step().hands, [], 'the other row\'s is still out')
+    assert.deepEqual(x.step().ends, [], 'the other row\'s is still out')
     await x.done(b, 5)
-    assert.deepEqual(x.step().hands.map(brief), [['ended', 'said']])
+    assert.deepEqual(x.step().ends.map(brief), [['ended', 'said']])
   })
   await withRig((ctx) => { void at(ctx, P0).set(((now: number) => (now === 1 ? 2 : undefined)) as Fn) }, async (x) => {
     x.rows.put(P0, 1)
     const [a] = await x.start()
     await x.lost(a, 2)
     await x.rowsCome([P0, 7]) // seq 2
-    const { hands, own } = x.step()
-    assert.deepEqual([hands.map(brief), own], [[['ended', undefined]], []])
+    const { ends, own } = x.step()
+    assert.deepEqual([ends.map(brief), own], [[['ended', undefined]], []])
   })
   // Its read waits for the copy past the handler's end, which ends the handler's own waits.
   await withRig(async (ctx) => {
@@ -91,12 +91,12 @@ test('H3: a set(fn) the handler never awaited lands: the run\'s end waits for it
     x.rows.put(P1, 1)
     const [a] = await x.start()
     await x.done(a, 2)
-    assert.deepEqual([x.step().hands, x.points], [[], 1])
+    assert.deepEqual([x.step().ends, x.points], [[], 1])
     await x.rowsCome([P1, 5]) // seq 2
     const [b] = x.step().own
     assert.deepEqual(asked(b), [P1, 6, v(2)])
     await x.done(b, 3)
-    assert.deepEqual(x.step().hands.map(brief), [['ended', undefined]])
+    assert.deepEqual(x.step().ends.map(brief), [['ended', undefined]])
   })
 })
 
