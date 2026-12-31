@@ -1227,9 +1227,9 @@ The readings on shared threads, beside the build before them and one kernel thre
 
 #### The rows on the addon
 
-`sh perf/addon/run.sh <row>`: three real servers through the package's entry, on an addon built with the cargo feature `pins`, which `tools/pack.mjs` refuses to pack. Each run fills a million rows in a first life and times in a second life on the same dirs, so server 1's report never holds the fill. The load is 60 s at 50,000 writes a second from 8 sessions, 256 in flight each.
+`sh perf/addon/run.sh <row>`: three real servers through the package's entry, on an addon built with the cargo feature `pins`. Each run fills a million rows in one life and times in the next, on the same dirs, so server 1's report never holds the fill. The load is 60 s at 50,000 writes a second from 8 sessions, 256 in flight each.
 
-**The window** is a step of the main thread that turns, start to end, seen through `watchSteps`. **With the wake counted** adds the event loop's busy time since the step before, less any collection pause. The reading is the p99 of three runs' windows pooled, in 0.5 µs buckets. It is no pass if the sessions answered under 95 % of their rate, a stop was not clean, a server blocked, tape bytes were lost, or no step turned. The calls run a method that sets its own row; the running sum is `data`'s own `sum`, connected before the timed part.
+**The window** is a step of the main thread that turns, start to end, seen through `watchSteps`. **With the wake counted** adds the event loop's busy time since the step before, less any collection pause. The reading is the p99 of three runs' windows pooled, in 0.5 µs buckets. It is no pass if the sessions answered under 95 % of their rate, a stop was not clean, a server blocked, tape bytes were lost, or no step turned. The running sum is `data`'s own `sum`, connected before timing. The calls case is not run: a resource with methods takes no plain write (V5-109), so its form is the owner's.
 
 #### PERF-09's look
 
