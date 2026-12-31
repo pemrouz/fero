@@ -155,7 +155,7 @@ export const startShell = (settings: Settings, ended: () => void = () => {}): Ma
   const timer = every(DUE_MS, () => {
     const due = m.due()
     if (due !== null && due <= mono()) s.step()
-  })
+  }, () => m.due())
   // A process can end with no stop: on a throw nothing catches, or app code's process.exit().
   // Node.js then runs its `exit` listeners and no more, and every kernel thread's tape buffer in
   // hand would die with it, the last calls among them (spec/SHELL.md 2.9, "How a tape ends"). So

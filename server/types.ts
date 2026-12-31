@@ -7,6 +7,7 @@
 import type { Ack, ArrayWrites, ClientOf, Duration, Entry, Key, Methods, NoClash, OpenOptions, Steer, Typed, TypedStream } from '../client/src/types.ts'
 import type { ServerData } from './backing.ts'
 import type { spawn } from './spawn.ts'
+import type { world } from './test-world/world.ts'
 
 /** What this process runs with, which any open may give (spec/CONFIG.md). */
 interface Process { project?: string, me?: number, rendezvous?: string | readonly string[] }
@@ -84,4 +85,6 @@ export interface Fero {
   now(): number
   /** A new id, as text to use as a row's key. */
   id(): string
+  /** A test's own world: one server and its clients in this process, in memory, on a time the test moves (spec/WORLD.md). */
+  world: typeof world
 }

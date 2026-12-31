@@ -16,7 +16,7 @@
 // two that every verb shares: `#to` here, and `Attempts.issue`, which numbers and queues the ask.
 // A process has one client and one session, shared by every resource it opens (API 7).
 import { rule } from './rule.ts'
-import { type Collected, collected, randomBytes } from './world.ts'
+import { type Collected, collected, leaseMs, randomBytes } from './world.ts'
 import { type Printer, type Sink, printer, stderr } from './fault.ts'
 import { Unread } from './unread.ts'
 import { EMPTY, END_CODE, STALE_ATTEMPT } from './codec/code.ts'
@@ -209,9 +209,10 @@ export class Client {
    * `session.ms`: a lease lapses this long after its last renew's writer time, and the client
    * renews every third of it (2.7). 10,000 ms (API 9), the span a server ends a lease at.
    * No option names it (V5-61; 2.7): the world's clients and the tests' take a shorter
-   * span from a subclass that overrides this, as a seed that runs 2 s of world time needs.
+   * span from a subclass that overrides this, as a seed that runs 2 s of world time needs, and
+   * an app's test world gives its own.
    */
-  protected sessionMs(): number { return SESSION_MS }
+  protected sessionMs(): number { return leaseMs(SESSION_MS) }
 
   /** The process's session: its stream (2.4). An attempt keeps the stream it was made on. */
   get session(): Stream { return this.#streams.session }

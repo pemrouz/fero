@@ -164,11 +164,11 @@ let live: Live | null = null
 
 /**
  * Makes this process's client for `project` and drives it on `half`'s sockets, until the last
- * resource opened on it ends. Throws if one is already running, and under a world.
+ * resource opened on it ends. Throws if one is already running, and under a world with a runner.
  * `development`: whether the app is in development (`link-ends.6`). `ended` is told of its stop.
  */
 export const startClient = (half: Half, project: string, development = false, ended: () => void = () => {}): Client => {
-  onlyLive('no client runs in this process; its runner gives it one')
+  onlyLive('no client runs in this process; its runner gives it one', true)
   if (live !== null) throw new Error('fero: a live client already runs in this process')
   let queued = false
   const wake = (): void => {
@@ -199,7 +199,7 @@ export const startClient = (half: Half, project: string, development = false, en
   }
   const held = (): void => { if (live?.client === client) sync() }
   client.unread.onWait = held
-  const untick = every(TICK_MS, () => { client.tick(mono()); held() })
+  const untick = every(TICK_MS, () => { client.tick(mono()); held() }, () => client.due())
   live = {
     client,
     stop: () => {

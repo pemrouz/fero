@@ -42,9 +42,9 @@ The same server code runs in two places. **In the test world** one Node process 
 `tools/walls.mjs` holds the TypeScript ones, under these numbers:
 
 1. `server/` and `client/` never import `world/`, and `client/` never imports `server/`. Only a test imports a `test/` folder.
-2. Only `server/line.ts` puts a line in place or loads native code. Only `server/backing.ts` imports `data`.
-3. Only `client/src/world.ts` reads a clock, a random source or a timer (`tools/clock-lint.mjs`; [RECORDER.md](../spec/RECORDER.md) 2.9). The runner in `world/` times itself, so the lint leaves `world/` out.
-4. Only `client/src/world.ts`, `server/line.ts` and `server/open.ts` ask whether a world is on.
+2. Only `server/line.ts` puts a line in place or loads native code, and only `server/test-world/` puts a test world's server in the addon's place, or loads WebAssembly. Only `server/index.ts` imports that folder. Only `server/backing.ts` imports `data`.
+3. Only `client/src/world.ts` reads a clock, a random source or a timer (`tools/clock-lint.mjs`; [RECORDER.md](../spec/RECORDER.md) 2.9). `server/test-world/clock.ts` names the ones it replaces for an app's test. The runner in `world/` times itself, so the lint leaves `world/` out.
+4. Only `client/src/world.ts`, `server/line.ts`, `server/open.ts` and `server/test-world/world.ts` ask whether a world is on.
 5. An example imports only `node:` built-ins, `server/index.ts` and its own folder.
 6. What `client/src/index.ts` reaches names no `node:` module and has no top-level `await`: a browser loads it.
 7. In `client/src/`, only `data.ts` imports `data`, only `node.ts` imports a built-in (and `rule-env.ts`, for a runner), only `world.ts` names a socket, and nothing is weak ([client DESIGN](../client/DESIGN.md) 1).

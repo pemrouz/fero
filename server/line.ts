@@ -84,7 +84,7 @@ let installed: Line | null = null
 /**
  * Puts a test world's line in place, once, before any turn. Only a world's runner calls it: a
  * live server's line is the addon's, put in place by startLine. So the install asks whether a
- * world is on, one of the three places that may (the server page's wall 4).
+ * world is on, one of the four places that may (the server page's wall 4).
  */
 export const installLine = (l: Line): void => {
   if (!worldOn()) throw new Error('fero: only a test world installs a line; a live server starts the addon\'s by startLine')
@@ -171,9 +171,14 @@ let host: Host = native
 export const hostSeam = (h: Partial<Host> | null): void => { host = h === null ? native : { ...native, ...h } }
 
 let addon: Addon | null = null
+/** The server of an app's test world, which takes the addon's place while it is on. */
+let stand: Addon | null = null
+/** Puts an app's test world's server in the addon's place, or takes it away: server/test-world alone calls it. */
+export const standIn = (a: Addon | null): void => { stand = a }
 
 /** The addon, loaded once. Off Linux x64 a server cannot run here: refused before any load, at every start. */
 const load = (): Addon => {
+  if (stand !== null) return stand
   if (host.platform !== 'linux' || host.arch !== 'x64') {
     throw refused('no-server-here', '', { detail: `a server on ${host.platform} ${host.arch}`, hint: 'Run the server on Linux x64; a client runs anywhere.' })
   }
@@ -196,11 +201,11 @@ const views = new WeakMap<Addon, Uint8Array | null>()
 /**
  * Starts this process's server and puts the line over the addon in place: the settings as one
  * SHAPES 4 object, and `wake`, which a kernel thread calls, through Node's loop, when the main
- * thread has a turn to take. Refused under a world, whose line is its own. A refusal at the
+ * thread has a turn to take. Refused under a world with a runner, whose line is its own. A refusal at the
  * start throws an Error whose `code` is its SHAPES 11.7 name.
  */
 export const startLine = (settings: Settings, wake: () => void): void => {
-  if (worldOn()) throw new Error('fero: a test world installs its own line; the addon\'s is a live server\'s')
+  if (worldOn() && stand === null) throw new Error('fero: a test world installs its own line; the addon\'s is a live server\'s')
   if (installed !== null || live !== null) throw new Error('fero: a line is already installed')
   const a = load()
   const w = new Writer()
