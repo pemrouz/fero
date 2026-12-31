@@ -52,6 +52,10 @@ pub const HOLD_ROWS: &[(&str, Row)] = &[
     ),
     ("a_hung_holder_that_wakes_answers_nothing_more", a_hung_holder_that_wakes_answers_nothing_more),
     ("a_beaten_holder_at_rest_loses_its_table", a_beaten_holder_at_rest_loses_its_table),
+    (
+        "two_places_of_one_hosts_list_on_one_root_are_refused_by_name",
+        two_places_of_one_hosts_list_on_one_root_are_refused_by_name,
+    ),
     ("data_deleted_under_a_live_server_stops_it", data_deleted_under_a_live_server_stops_it),
     ("data_moved_aside_under_a_live_server_stops_it", data_moved_aside_under_a_live_server_stops_it),
     (
@@ -80,6 +84,10 @@ pub const LOOK_ROWS: &[(&str, Row)] = &[
     ),
     ("a_hung_holder_that_wakes_answers_nothing_more", a_hung_holder_that_wakes_answers_nothing_more),
     ("a_beaten_holder_at_rest_loses_its_table", a_beaten_holder_at_rest_loses_its_table),
+    (
+        "two_places_of_one_hosts_list_on_one_root_are_refused_by_name",
+        two_places_of_one_hosts_list_on_one_root_are_refused_by_name,
+    ),
     ("each_order_of_the_look_and_the_deletes_gives_way", each_order_of_the_look_and_the_deletes_gives_way),
     ("a_fresh_point_of_a_beaten_holder_is_not_reached", a_fresh_point_of_a_beaten_holder_is_not_reached),
 ];
@@ -257,10 +265,21 @@ fn start_on(
     root: &Path,
     disk: &Arc<FaultDisk>,
     pid: u32,
+    what: (journal::Dials, Threads),
+    main: thread::Thread,
+) -> Result<Up, String> {
+    start_at(root, disk, pid, (&ports(1), 0), what, main)
+}
+
+/// [`start_on`], at place `me` of `hosts`.
+fn start_at(
+    root: &Path,
+    disk: &Arc<FaultDisk>,
+    pid: u32,
+    (hosts, me): (&[String], usize),
     (dials, threads): (journal::Dials, Threads),
     main: thread::Thread,
 ) -> Result<Up, String> {
-    let host = ports(1).remove(0);
     let halts: Halts = Arc::default();
     let (h, l) = (Arc::clone(&halts), Arc::clone(&halts));
     let o = Opts {
@@ -271,10 +290,10 @@ fn start_on(
         wake: Some(kthread::unpark(main)),
         on_lost: Box::new(move |r| l.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{r}"))),
         halt: Box::new(move |x| h.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{x:?}"))),
-        ..Opts::new("shop".into(), vec![host.clone()], 0, root.to_path_buf())
+        ..Opts::new("shop".into(), hosts.to_vec(), me, root.to_path_buf())
     };
     let s = Server::start(o).map_err(|e| format!("a server start on a root another server shares is refused: {e}"))?;
-    Ok(Up { s, disk: Arc::clone(disk), host, pid, halts })
+    Ok(Up { s, disk: Arc::clone(disk), host: hosts[me].clone(), pid, halts })
 }
 
 /// A server of the root, started and woken on this thread.
@@ -691,6 +710,29 @@ fn a_beaten_holder_at_rest_loses_its_table() -> Result<(), String> {
     check!(b.stop(), "B's stop is not clean");
     drop(a);
     kept(r, TABLE, &[(FIRST, answered)])
+}
+
+/// DISK 2.12: a second place of A's `hosts` list on A's root, which would
+/// give one peer id two places, is refused while A lives, naming both and
+/// the root. A goes on; once it is killed the root may move to the other.
+fn two_places_of_one_hosts_list_on_one_root_are_refused_by_name() -> Result<(), String> {
+    let root = Scratch::new();
+    let r = root.path();
+    let world = World::new();
+    let hosts = ports(2);
+    let at = |me: usize, pid: u32| {
+        let what = (journal::Dials::SHELL, Threads::One);
+        start_at(r, &FaultDisk::new(who(pid), &world), pid, (&hosts, me), what, thread::current())
+    };
+    let a = at(0, 41)?;
+    let refused = at(1, 42).err().ok_or("a second place of one hosts list is let in on one root")?;
+    let named = ["config", &hosts[0], &hosts[1], &r.display().to_string()].iter().all(|w| refused.contains(*w));
+    check!(named, "the refusal does not name both places and the root: {refused}");
+    check!(a.stopped().is_empty() && records(r).len() == 1, "{:?} stopped, or records {:?}", a.stopped(), records(r));
+    a.die(&world);
+    let b = at(1, 43)?;
+    check!(b.stop(), "the root at its other place: its stop is not clean");
+    Ok(())
 }
 
 /// DISK 2.6, gone: `data/` deleted under a live server. Its log has no

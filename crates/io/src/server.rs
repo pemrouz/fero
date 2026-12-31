@@ -324,6 +324,7 @@ impl Server {
     /// no `life` yet; `tables` holds the tables once they can be taken, so
     /// a start that fails lets go what it took.
     fn start_in(o: Opts, cluster: Cluster, life: &Life, tables: &mut Option<Arc<Tables>>) -> Result<Server, Refused> {
+        crate::hosts::alone(&cluster, life, &o.dir, o.lease)?;
         // A piece of a restore is one step, which a shared thread's other
         // groups wait behind (spec/SHELL.md 2.15).
         let piece = if o.threads.most().is_some() { o.journal.piece.min(SHARED_PIECE) } else { o.journal.piece };
