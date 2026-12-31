@@ -5,12 +5,14 @@
 //! ones and inverted at the end. Its check value: the CRC of the ASCII
 //! bytes `123456789` is `0xcbf43926`.
 //!
-//! The form is slice-by-8: eight tables of 256 words, built at compile time,
-//! read eight bytes a step, in safe Rust. On a 60-byte record it took about
-//! a quarter of the time of a byte at a time, in a scratch measure made once
-//! outside the repo, so provisional (the kernel's design, 3.7). A faster
-//! form needs SIMD, so `unsafe` or an outside crate, and this crate takes
-//! neither.
+//! The form is slice-by-8, in safe Rust: eight tables of 256 words, built at
+//! compile time, take eight bytes a step. Each step waits on the one before
+//! it, so bytes enough for it are read in [`LANES`] lanes side by side, as
+//! zlib's braids are: a lane takes every third word, and its tables carry
+//! its checksum past the two words between. On the cloud box, provisional
+//! (the kernel's design, 3.7), 100 bytes take 38 ns and not 59, and 64 KiB
+//! go at 3.6 GB/s and not 1.85. A faster form needs SIMD, so `unsafe` or an
+//! outside crate, and this crate takes neither.
 //!
 //! **Combining.** [`combine`] gives the CRC of `a` then `b` from the CRC of
 //! each and the length of `b`, without reading the bytes again. A frame's
@@ -27,13 +29,24 @@ use crate::num::{ix, ix8};
 /// The polynomial, reflected.
 const POLY: u32 = 0xedb8_8320;
 
-/// The eight tables. `TABLES[0]` is the byte-at-a-time table; `TABLES[k]`
-/// is a byte's effect when `k` more bytes follow it in the step.
-static TABLES: [[u32; 256]; 8] = tables();
+/// The lanes [`update`] reads side by side. Four were as fast, and take 64
+/// bytes to begin.
+const LANES: u32 = 3;
 
-/// Builds the tables, at compile time.
-const fn tables() -> [[u32; 256]; 8] {
-    let mut t = [[0u32; 256]; 8];
+/// A step's tables: `[k]` is a byte's effect when `k` more bytes of its word
+/// follow it, and then the bytes the tables were made for.
+type Tables = [[u32; 256]; 8];
+
+/// The tables of a word that the next one follows at once.
+static NEXT: Tables = tables(0);
+
+/// The tables of a lane's word: the other lanes' follow it.
+static LANE: Tables = tables(8 * (LANES - 1));
+
+/// Builds the tables of a word that `past` more bytes follow, at compile
+/// time.
+const fn tables(past: u32) -> Tables {
+    let mut byte = [0u32; 256];
     let mut n: u32 = 0;
     while n < 256 {
         let mut c = n;
@@ -42,20 +55,39 @@ const fn tables() -> [[u32; 256]; 8] {
             c = if c & 1 == 1 { POLY ^ (c >> 1) } else { c >> 1 };
             k += 1;
         }
-        t[0][ix(n)] = c;
+        byte[ix(n)] = c;
         n += 1;
     }
-    let mut n: u32 = 0;
-    while n < 256 {
-        let mut k: u32 = 1;
-        while k < 8 {
-            let c = t[ix(k - 1)][ix(n)];
-            t[ix(k)][ix(n)] = (c >> 8) ^ t[0][ix8(c.to_le_bytes()[0])];
-            k += 1;
+    let mut t = [[0u32; 256]; 8];
+    let mut at = byte;
+    let mut k = 0;
+    while k < past + 8 {
+        if k >= past {
+            t[ix(k - past)] = at;
         }
-        n += 1;
+        let mut n: u32 = 0;
+        while n < 256 {
+            let c = at[ix(n)];
+            at[ix(n)] = (c >> 8) ^ byte[ix8(c.to_le_bytes()[0])];
+            n += 1;
+        }
+        k += 1;
     }
     t
+}
+
+/// One step: `crc` over the word `w`, with the tables of what follows it.
+#[inline]
+fn step(t: &Tables, crc: u32, w: [u8; 8]) -> u32 {
+    let [b0, b1, b2, b3, b4, b5, b6, b7] = (u64::from(crc) ^ u64::from_le_bytes(w)).to_le_bytes();
+    t[7][ix8(b0)]
+        ^ t[6][ix8(b1)]
+        ^ t[5][ix8(b2)]
+        ^ t[4][ix8(b3)]
+        ^ t[3][ix8(b4)]
+        ^ t[2][ix8(b5)]
+        ^ t[1][ix8(b6)]
+        ^ t[0][ix8(b7)]
 }
 
 /// The CRC-32/IEEE of `bytes`.
@@ -69,22 +101,28 @@ pub fn crc32(bytes: &[u8]) -> u32 {
 /// `update(crc32(a), b)`.
 #[must_use]
 pub fn update(crc: u32, bytes: &[u8]) -> u32 {
-    let t = &TABLES;
     let mut c = !crc;
-    let (steps, tail) = bytes.as_chunks::<8>();
-    for &[b0, b1, b2, b3, b4, b5, b6, b7] in steps {
-        let [l0, l1, l2, l3] = (c ^ u32::from_le_bytes([b0, b1, b2, b3])).to_le_bytes();
-        c = t[7][ix8(l0)]
-            ^ t[6][ix8(l1)]
-            ^ t[5][ix8(l2)]
-            ^ t[4][ix8(l3)]
-            ^ t[3][ix8(b4)]
-            ^ t[2][ix8(b5)]
-            ^ t[1][ix8(b6)]
-            ^ t[0][ix8(b7)];
+    let (blocks, rest) = bytes.as_chunks::<{ ix(8 * LANES) }>();
+    if let Some((last, blocks)) = blocks.split_last() {
+        let mut lanes = [0; ix(LANES)];
+        lanes[0] = c;
+        for b in blocks {
+            for (lane, w) in lanes.iter_mut().zip(b.as_chunks().0) {
+                *lane = step(&LANE, *lane, *w);
+            }
+        }
+        // The last block's words one after another bring the lanes together.
+        c = 0;
+        for (lane, w) in lanes.iter().zip(last.as_chunks().0) {
+            c = step(&NEXT, c ^ lane, *w);
+        }
+    }
+    let (words, tail) = rest.as_chunks();
+    for w in words {
+        c = step(&NEXT, c, *w);
     }
     for &b in tail {
-        c = (c >> 8) ^ t[0][ix8(c.to_le_bytes()[0] ^ b)];
+        c = (c >> 8) ^ NEXT[0][ix8(c.to_le_bytes()[0] ^ b)];
     }
     !c
 }

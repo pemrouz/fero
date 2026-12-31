@@ -43,7 +43,7 @@ fn published_values_hold() {
 }
 
 #[test]
-fn slice_by_8_equals_a_bit_at_a_time_at_every_length_and_start() {
+fn the_lanes_equal_a_bit_at_a_time_at_every_length_and_start() {
     let bytes = noise(300, 7);
     for start in 0..9 {
         for end in start..bytes.len() {
