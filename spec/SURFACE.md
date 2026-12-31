@@ -5,7 +5,7 @@ This page is the design of slice 4, "the read surface" in [slices.json](slices.j
 The page says what is true now. The longer text it was cut from, with how each part came to be, is at `git show cb7cfd4d:spec/SURFACE.md`, under the same section numbers.
 
 - **Built**, each with its picks and tests: section 6's list.
-- **Not built yet**: the rest of the judge (2.1), app rules (2.2), the log over a link (2.4), most read options (2.5), the hold of a method that acts alone (2.17), `f.cluster` and the memory guard (2.8), the test world's part (2.10), the browser (2.11), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
+- **Not built yet**: the rest of the judge (2.1), app rules (2.2), the log over a link (2.4), most read options (2.5), the hold of a method that acts alone (2.17), `f.cluster` and the memory guard (2.8), the test world's part (2.10), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
 
 Section 6 has the order of the rest, 7.2 the builder's open points and 7.3 the owner's.
 
@@ -883,14 +883,14 @@ Each step has a short code, which comments, tests and other pages use.
 | A9 | a step's hold (2.17, `method-steps.8`) | `methods` for TEST-09; `steps` and `alone` | A4's hold |
 | A10 | `f.cluster` and the memory guard (2.8) | OPS-08's test; the guard's table | A7; slice 2's write gate for `memory-guard.4` |
 | A11 | the test world (2.10): the shuffle, the binding, the clock stand-ins, `types.1` | TEST-04; the clock's count named; the file of wrong lines | A9 |
-| A12 | the WebSocket listener and the browser (2.11) | the listener's table; the fuzz target; the demo; fan-out over WebSocket | A5 |
+| A12 | the browser (2.11): fan-out over WebSocket read on the laptop | [BROWSER.md](BROWSER.md) 5, B1 and B2 | nothing |
 | A13 | `past` and derive rows (2.12) | `past`'s law in `log-exact`; the deriver's restart | A6, AD; slice 2's snapshots |
 | A14 | `fero.drop` (2.13) | `drop`; SC-13's drop clause | slice 2's home log and store |
 | A15 | the debugger's recordings half (2.14) | `debug/check.mjs`; OPS-04's pin; the early tool's tests kept in `debug/` | A9 |
 | A16 | the ladder and the tour (2.16) | the ladder's script ends `ok`; a browser tab live on a row | A1 to A15 |
 | A17 | the slice's end: each rule's switch turns a named test red, for at least 85 % of them (section 4); the map, the simplify review | the pins on the laptop, and every earlier pin again | all |
 
-AM, the model of the hold, is next, since A4 waits on it. A2 and A5 need nothing of each other. A12 can run beside any of these, and A15 beside A10 to A14 once A9 is done.
+AM, the model of the hold, is next, since A4 waits on it. A2 and A5 need nothing of each other. A15 can run beside A10 to A14 once A9 is done.
 
 ## 7. Risks, open points and owner points
 
