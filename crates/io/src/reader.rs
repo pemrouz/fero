@@ -48,10 +48,10 @@ use wire::journal::ROW_HEAD;
 use wire::tape::Group;
 
 use crate::clock;
-use crate::hold::{File, Hold, Numbers, Reads, Span};
+use crate::hold::{File, Numbers, Reads, Span};
 use crate::lease::Error;
 use crate::port::{Bell, PortIn, PortOut, Taker, Weigh};
-use crate::tables::{Table, Tables};
+use crate::tables::{Held, Table, Tables};
 use crate::Refused;
 
 /// The most bytes of batches a read-back's answer gives: the top part of
@@ -164,14 +164,9 @@ impl JournalReader {
         Not::Lost
     }
 
-    /// Runs `f` on resource `id`'s table, given its name, its holds and the
-    /// rows its take read that no restore took, once its take, which is
-    /// started here, is done.
-    fn held<T>(
-        &self,
-        id: [u8; 16],
-        f: impl FnOnce(&mut [Hold], &mut [Option<Vec<Row>>; 2]) -> io::Result<T>,
-    ) -> Result<(String, T), Not> {
+    /// Resource `id`'s table, its name first, once its take, which is started
+    /// here, is done.
+    fn held(&self, id: [u8; 16]) -> Result<(String, Arc<Held>), Not> {
         let name = self.tables.name_of(id).ok_or_else(|| {
             let id: String = id.iter().map(|b| format!("{b:02x}")).collect();
             Not::Stop(Refused::journal_unreadable(format!("no table this server start opened has the id {id}")))
@@ -184,12 +179,9 @@ impl JournalReader {
             Table::Lost => Err(Not::Lost),
             Table::Broken(_) => Err(self.away(&name, "")),
             Table::Stopped(r) => Err(Not::Stop(r.clone())),
-            Table::Held(holds, rows, _) => Ok(f(holds, rows)),
+            Table::Held(h) => Ok(Arc::clone(h)),
         });
-        match got.unwrap_or(Err(Not::Taking))? {
-            Ok(t) => Ok((name, t)),
-            Err(e) => Err(self.unread(&name, e.into())),
-        }
+        Ok((name, got.unwrap_or(Err(Not::Taking))?))
     }
 
     /// What a read of `name` that failed with `why` comes to: broken, or
@@ -207,16 +199,16 @@ impl JournalReader {
     /// files read again, each once for both groups.
     fn rows(&self, id: [u8; 16], groups: &[u16], mark: u64) -> Result<Vec<Vec<Row>>, Not> {
         let takes = self.tables.takes();
-        let (name, got) = self.held(id, |holds, rows| {
-            groups
-                .iter()
-                .map(|&g| usize::from(g.min(1)))
-                .map(|g| match rows[g].take() {
-                    Some(rows) => Ok(Ok(rows)),
-                    None => Ok(Err(takes.files(&mut holds[g], mark)?.to_vec())),
-                })
-                .collect::<io::Result<Vec<_>>>()
-        })?;
+        let (name, held) = self.held(id)?;
+        let kept = |&g: &u16| {
+            let log = &mut held.logs()[usize::from(g.min(1))];
+            match log.rows.take() {
+                Some(rows) => Ok(Ok(rows)),
+                None => takes.files(&mut log.files, mark).map(|()| Err(log.files.clone())),
+            }
+        };
+        let got: io::Result<Vec<_>> = groups.iter().map(kept).collect();
+        let got = got.map_err(|e| self.unread(&name, e.into()))?;
         if got.iter().any(Result::is_err) {
             self.tables.read_once();
         }
@@ -319,8 +311,12 @@ impl JournalReader {
             return Ok(None);
         }
         let (takes, id, g) = (self.tables.takes(), b.group.resource, b.group.group.min(1));
-        let files = |holds: &mut [Hold], _: &mut _| Ok(takes.files(&mut holds[usize::from(g)], mark)?.to_vec());
-        let (name, files) = self.held(id, files)?;
+        let (name, held) = self.held(id)?;
+        let files = {
+            let files = &mut held.logs()[usize::from(g)].files;
+            takes.files(files, mark).map(|()| files.clone())
+        };
+        let files = files.map_err(|e| self.unread(&name, e.into()))?;
         let mut numbers = Numbers::of(takes.word);
         let past: Vec<u64> = files.iter().map(|f| numbers.past(&f.lines, f.span.map_or(0, |s| s.rows))).collect();
         // The entries so far; the lowest index a newer file cut, from which
@@ -335,12 +331,8 @@ impl JournalReader {
             self.opened.set(self.opened.get() + 1);
             let rows = takes.rows(&mut Reads::only(g), &f.lines, id, g).map_err(|e| self.unread(&name, e))?;
             if f.span.is_none() && k + 1 < files.len() {
-                let span = Some(Span::of(&rows));
-                self.tables.with(&name, |t| {
-                    let Table::Held(holds, ..) = t else { return };
-                    let own = holds[usize::from(g)].files.get_mut(k).filter(|own| own.lines == f.lines);
-                    own.into_iter().for_each(|own| own.span = span);
-                });
+                let files = &mut held.logs()[usize::from(g)].files;
+                files.get_mut(k).into_iter().for_each(|own| own.span = Some(Span::of(&rows)));
             }
             let mut own = if up { std::mem::take(&mut kept) } else { BTreeMap::new() };
             let mut cut = gone;

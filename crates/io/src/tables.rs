@@ -14,6 +14,12 @@
 //! A table whose take is refused, or whose lines do not read while it is
 //! held, is broken (2.3): it stays so for the life of this start, every
 //! thread that holds it is told it is lost, and the other tables go on.
+//!
+//! **No disk call is made under the tables' lock** (2.5): the lease's
+//! thread takes it at each touch, and the main thread to say why an open
+//! waits, so one slow flush there would make this start look hung. What the
+//! disk calls of a table held need is in [`Held`], each part under a lock
+//! only its own thread waits for.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,7 +28,7 @@ use std::thread::{self, Thread};
 
 use kernel::Row;
 
-use crate::hold::{id_of, Hold, Takes};
+use crate::hold::{id_of, File, Hold, Takes};
 use crate::journal::{Feed, Offsets};
 use crate::lease::Error;
 use crate::look::Watch;
@@ -33,15 +39,44 @@ use crate::Refused;
 pub enum Table {
     /// Its take runs: the live holder it waits for, once one is judged.
     Taking(Option<String>),
-    /// Held, each group's hold, the rows the take read that no restore
-    /// took yet, each group's, and the journal's looks at it.
-    Held(Vec<Hold>, [Option<Vec<Row>>; 2], Arc<Watch>),
+    /// Held.
+    Held(Arc<Held>),
     /// Lost: another server start took it, or its folder went.
     Lost,
     /// Broken, and why.
     Broken(Refused),
     /// Its take met this start's own disk: what stops the server.
     Stopped(Refused),
+}
+
+/// A table this start holds.
+#[derive(Debug)]
+pub struct Held {
+    holds: Mutex<Vec<Hold>>,
+    logs: Mutex<Vec<Log>>,
+    /// The looks at it.
+    pub watch: Arc<Watch>,
+}
+
+/// Where a group's rows are read from.
+#[derive(Debug)]
+pub struct Log {
+    /// The rows the take read, until a restore takes them.
+    pub rows: Option<Vec<Row>>,
+    /// The files they are in ([`Takes::files`]).
+    pub files: Vec<File>,
+}
+
+impl Held {
+    /// Each group's hold: the store's thread's, and the stop's after it.
+    pub fn holds(&self) -> MutexGuard<'_, Vec<Hold>> {
+        self.holds.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Each group's log: the reader's thread's.
+    pub fn logs(&self) -> MutexGuard<'_, Vec<Log>> {
+        self.logs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -109,12 +144,8 @@ impl Tables {
 
     /// Notes that `name`'s id is `id`.
     pub fn note(&self, id: [u8; 16], name: &str) {
-        let watch = self.with(name, |t| match t {
-            Table::Held(_, _, w) => Some(Arc::clone(w)),
-            _ => None,
-        });
-        match watch.flatten() {
-            Some(w) => self.watched(name, Some(id), &w),
+        match self.held(name) {
+            Some(h) => self.watched(name, Some(id), &h.watch),
             None => _ = self.state().ids.insert(id, String::from(name)),
         }
     }
@@ -164,14 +195,18 @@ impl Tables {
             Error::Refused(r) => r,
             Error::Disk(e) => Refused::journal_unreadable(format!("the table {name} does not read: {e}")),
         };
-        let broken = self.with(name, |t| {
-            let Table::Held(holds, _, watch) = t else { return matches!(t, Table::Broken(_)) };
-            if self.takes.looks(holds.iter().map(|h| &h.eye)).unwrap_or(false) {
-                *t = Table::Broken(why);
-                return true;
+        let held = self.held(name);
+        let stands = held.as_ref().is_some_and(|h| h.watch.holds(0) && h.watch.holds(1));
+        let broken = self.with(name, |t| match (&*t, held) {
+            (Table::Held(now), Some(h)) if Arc::ptr_eq(now, &h) => {
+                if stands {
+                    *t = Table::Broken(why);
+                } else {
+                    self.feed.suspect(Arc::clone(&h.watch));
+                }
+                stands
             }
-            self.feed.suspect(Arc::clone(watch));
-            false
+            _ => matches!(t, Table::Broken(_)),
         });
         broken.unwrap_or(false)
     }
@@ -179,12 +214,25 @@ impl Tables {
     /// One look at group 0's hold, which a taker makes first, of each table
     /// held. The journal's thread looks again at one that fails, and tells.
     pub fn look(&self) {
+        self.all_held().iter().filter(|h| !h.watch.holds(0)).for_each(|h| self.feed.suspect(Arc::clone(&h.watch)));
+    }
+
+    /// Each table held and not lost.
+    fn all_held(&self) -> Vec<Arc<Held>> {
         let held = |t: &Table| match t {
-            Table::Held(_, _, w) if !w.lost() => Some(Arc::clone(w)),
+            Table::Held(h) if !h.watch.lost() => Some(Arc::clone(h)),
             _ => None,
         };
-        let watches: Vec<Arc<Watch>> = self.state().tables.values().filter_map(held).collect();
-        watches.into_iter().filter(|w| !w.holds(0)).for_each(|w| self.feed.suspect(w));
+        self.state().tables.values().filter_map(held).collect()
+    }
+
+    /// `name`'s table, if this start holds it.
+    #[must_use]
+    pub fn held(&self, name: &str) -> Option<Arc<Held>> {
+        self.with(name, |t| match t {
+            Table::Held(h) => Some(Arc::clone(h)),
+            _ => None,
+        })?
     }
 
     /// Why `name`'s open waits (spec/SHELL.md 2.8), in four lines: `held`,
@@ -209,11 +257,12 @@ impl Tables {
         })
     }
 
-    /// Runs `f` on `name`'s table, if this start has it.
+    /// Runs `f` on `name`'s table, if this start has it, under the tables'
+    /// lock: `f` calls no disk.
     pub fn with<T>(&self, name: &str, f: impl FnOnce(&mut Table) -> T) -> Option<T> {
         let mut st = self.state();
         let t = st.tables.get_mut(name)?;
-        if matches!(t, Table::Held(_, _, w) if w.lost()) {
+        if matches!(t, Table::Held(h) if h.watch.lost()) {
             *t = Table::Lost;
         }
         Some(f(t))
@@ -239,10 +288,12 @@ impl Tables {
                 taken.rows.iter().for_each(|r| offsets.see(r));
                 self.feed.add(offsets);
                 let (g0, g1): (Vec<Row>, Vec<Row>) = taken.rows.into_iter().partition(|r| r.group.group == 0);
+                let log = |(rows, files)| Log { rows: Some(rows), files };
+                let logs = [g0, g1].into_iter().zip(taken.files).map(log).collect();
                 let eyes = taken.holds.iter().map(|h| h.eye.clone()).collect();
                 let watch = Arc::new(Watch::new(self.takes.clone(), name, eyes));
                 self.watched(name, taken.holds.first().and_then(|h| id_of(h.start.table)), &watch);
-                Table::Held(taken.holds, [Some(g0), Some(g1)], watch)
+                Table::Held(Arc::new(Held { holds: Mutex::new(taken.holds), logs: Mutex::new(logs), watch }))
             }
             Err(Error::Refused(r)) => Table::Broken(r),
             Err(Error::Disk(e)) => Table::Stopped(Refused::dir_condemned(format!("the take of the table {name}: {e}"))),
@@ -259,11 +310,9 @@ impl Tables {
     /// # Errors
     /// The disk's error.
     pub fn let_go(&self, upto: u64) -> std::io::Result<()> {
-        let st = self.state();
         let mut first = Ok(());
-        for t in st.tables.values() {
-            let Table::Held(holds, _, watch) = t else { continue };
-            for h in holds.iter().filter(|_| !watch.lost()) {
+        for held in self.all_held() {
+            for h in held.holds().iter() {
                 let r = self.takes.let_go(h, upto);
                 if first.is_ok() {
                     first = r;

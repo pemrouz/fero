@@ -1223,11 +1223,10 @@ impl Writer {
         }
         due.sort_unstable_by_key(|g| (g.resource, g.group));
         due.dedup();
-        let feed = Arc::clone(&self.feed);
-        let watches = feed.watches();
         for g in due {
-            let Some(w) = watches.get(&g.resource) else { continue };
-            self.watch(w, &[g.group]);
+            // Not looked at under the lock, which a table's take waits for.
+            let Some(w) = self.feed.watches().get(&g.resource).cloned() else { continue };
+            self.watch(&w, &[g.group]);
         }
         Ok(())
     }

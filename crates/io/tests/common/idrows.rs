@@ -5,19 +5,22 @@
 //! each step. Each row is one or two roots on a real temporary folder,
 //! each a `FaultDisk` process, and one store folder they share.
 
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ::io::disk::Disk;
 use ::io::journal::{Journal, Start};
 use ::io::port::Bell;
+use ::io::reader::JournalReader;
 use ::io::store::{self, name_hash, Bad, Ends, Store, StoreThread, Stored};
-use ::io::tables::{Table as Taken, Tables};
+use ::io::tables::Tables;
 use kernel::opens::{StoreAsk, CREATE, KEEP, WRITE};
+use kernel::Back;
 use wire::start::Table;
+use wire::tape::Group;
 
-use super::fault::{FaultDisk, Keep, Op, World};
+use super::fault::{FaultDisk, Keep, Op, Pause, World};
 use super::jr::{Opened, JD};
 use super::*;
 use crate::check;
@@ -48,6 +51,7 @@ pub const ID_ROWS: &[(&str, Row)] = &[
         a_founding_stopped_at_any_call_goes_on_and_none_is_made_twice,
     ),
     ("a_failed_ask_stops_the_thread", a_failed_ask_stops_the_thread),
+    ("a_slow_disk_call_holds_up_no_look_at_rest", a_slow_disk_call_holds_up_no_look_at_rest),
 ];
 
 const ME: u32 = 4201;
@@ -426,13 +430,54 @@ fn an_open_of_a_lost_table_is_answered_under_threads() -> Result<(), String> {
     check!(asked(&ends, WRITE, C1)? == Some((WRITE, C1)), "the first ask");
     let hold = |n: u64| dir.path().join("data").join("orders").join("0").join(format!("hold-{n}"));
     fs::write(hold(2), "fero-hold 1 word=00000000000000aa made=1700000000000000000\n").map_err(|e| e.to_string())?;
-    tables.with("orders", |t| match t {
-        Taken::Held(_, _, watch) => watch.lose(|| {}),
-        t => panic!("the table is {t:?}"),
-    });
+    tables.held("orders").ok_or("the table is not held")?.watch.lose(|| {});
     check!(asked(&ends, WRITE, C2)? == Some((WRITE, C1)), "the ask after the loss");
     check!(hold(3).exists(), "the table is not taken again");
     Ok(())
+}
+
+/// DISK 2.5: the lease's thread looks at each table at rest, and the main
+/// thread asks why an open waits. Neither waits for a disk call another
+/// thread makes for a table held: a create, a read of the log's names, a
+/// let-go.
+fn a_slow_disk_call_holds_up_no_look_at_rest() -> Result<(), String> {
+    let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
+    let a = process(&w, who(ME));
+    let (_o, tables, s) = life_of(&a, &dir, &objects)?;
+    let t = StoreThread::start(s, 1).map_err(|e| format!("no thread: {e}"))?;
+    let ends = t.ends();
+    check!(asked(&ends, WRITE, C1)? == Some((WRITE, C1)), "the write");
+    let looked = |what: &str, slow: &Pause| {
+        check!(slow.arrived(), "{what} never comes to its call");
+        let (tables, (done, told)) = (Arc::clone(&tables), mpsc::channel());
+        let look = move || {
+            tables.look();
+            let _ = done.send(tables.why("orders"));
+        };
+        thread::spawn(look);
+        let looked = told.recv_timeout(Duration::from_secs(2));
+        slow.go();
+        check!(looked.is_ok(), "{what} on a slow disk holds up the look at rest");
+        Ok(())
+    };
+    let create = a.pause(&[Op::SyncAll], "id-*");
+    check!(ends.ask(ask(1, CREATE, C1), &Bell::new()), "the store thread is gone");
+    looked("a create", &create)?;
+    answers(&ends, 1)?;
+    let list = a.pause(&[Op::List], "#log");
+    let back = Back { group: Group { resource: C1, group: 0 }, voter: 1, first: 1, last: 1 };
+    let reader = JournalReader::new(Arc::clone(&tables), JD.piece);
+    let read = thread::spawn(move || reader.back(&back, 0));
+    looked("a read of the log", &list)?;
+    let read = read.join().map_err(|_| "the read panicked")?;
+    check!(matches!(read, Ok(Some(None))), "the read gives {read:?}");
+    let line = a.pause(&[Op::SyncData], "hold-1*");
+    let stop = {
+        let tables = Arc::clone(&tables);
+        thread::spawn(move || tables.let_go(0))
+    };
+    looked("a let-go", &line)?;
+    stop.join().map_err(|_| "the stop panicked")?.map_err(|e| e.to_string())
 }
 
 /// DISK 2.9, "What a root remembers": a founding killed, or cut by the

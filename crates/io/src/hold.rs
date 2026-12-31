@@ -221,8 +221,7 @@ impl Numbers {
 }
 
 /// A group this start holds: its hold's number, its open file, where a
-/// let-go line goes, the look at it, the `start` it wrote, and the files its
-/// rows are in.
+/// let-go line goes, the look at it, and the `start` it wrote.
 #[derive(Debug)]
 pub struct Hold {
     /// The hold's number.
@@ -233,9 +232,6 @@ pub struct Hold {
     pub eye: Eye,
     /// The `start`, as written.
     pub start: Start,
-    /// The files of the ranges `start` names, in order, then this start's
-    /// own as [`Takes::files`] last found them, the last with no span.
-    pub files: Vec<File>,
 }
 
 /// A table taken: both groups held, group 0's first, and the table's rows
@@ -244,6 +240,9 @@ pub struct Hold {
 pub struct Taken {
     /// The holds.
     pub holds: Vec<Hold>,
+    /// The files each group's rows are in, in the order read: those of the
+    /// ranges its `start` names, then this start's own ([`Takes::files`]).
+    pub files: Vec<Vec<File>>,
     /// The rows.
     pub rows: Vec<Row>,
 }
@@ -413,15 +412,11 @@ impl Takes {
                 self.stand(table, &made, place, early)
             });
             if let Ok(Some((starts, rows))) = stood {
-                let hold = |(m, (start, files)): (Made, _)| Hold {
-                    n: m.n,
-                    handle: m.handle,
-                    end: m.end,
-                    eye: m.eye,
-                    start,
-                    files,
+                let hold = |(m, (start, files)): (Made, _)| {
+                    (Hold { n: m.n, handle: m.handle, end: m.end, eye: m.eye, start }, files)
                 };
-                return Ok(Taken { holds: made.into_iter().zip(starts).map(hold).collect(), rows });
+                let (holds, files) = made.into_iter().zip(starts).map(hold).unzip();
+                return Ok(Taken { holds, files, rows });
             }
             // Beaten or refused, it keeps no hold another take would wait
             // for; it wrote no line of the table from `place` on.
@@ -725,7 +720,7 @@ impl Takes {
             }
         }
         let mut starts = Vec::new();
-        for (m, (s, named, files, got)) in made.iter().zip(read) {
+        for (m, (s, named, mut files, got)) in made.iter().zip(read) {
             let (mut term, mut vote, mut commit) = s.as_ref().map_or((0, 0, 0), |s| (s.term, s.vote, s.commit));
             for r in &got {
                 if let RowBody::Hard { term: t, vote: v, commit: c } = r.body {
@@ -751,6 +746,8 @@ impl Takes {
                 return Ok(None);
             }
             rows.extend(got);
+            let own = ranges_of(&start, Some(own_from.saturating_sub(1))).pop();
+            files.extend(own.map(|lines| File { lines, span: None }));
             starts.push((start, files));
         }
         if !self.looks(made.iter().map(|m| &m.eye))? {
@@ -823,19 +820,19 @@ impl Takes {
         Ok(out)
     }
 
-    /// The files `h`'s group stands on, in the order they are read (DISK
-    /// 2.3): those of the ranges its `start` names, then this start's own to
-    /// chain `mark`, the last of which grows.
+    /// Brings a group's `files` ([`Taken::files`]) up to chain `mark`: the
+    /// last, this start's own, which grows and has no span, is listed again
+    /// with those made after it.
     ///
     /// # Errors
     /// The disk's error.
-    pub(crate) fn files<'h>(&self, h: &'h mut Hold, mark: u64) -> io::Result<&'h [File]> {
-        let own = ranges_of(&h.start, Some(mark)).pop();
-        let grew = h.files.pop_if(|f| f.span.is_none()).map(|f| Range { hi: f.lines.hi.max(mark), ..f.lines });
-        if let Some(r) = grew.or(own) {
-            h.files.extend(self.by_file(&r)?.into_iter().map(|lines| File { lines, span: None }));
+    pub(crate) fn files(&self, files: &mut Vec<File>, mark: u64) -> io::Result<()> {
+        if let Some(File { lines, .. }) = files.last().filter(|f| f.span.is_none()).copied() {
+            let now = self.by_file(&Range { hi: lines.hi.max(mark), ..lines })?;
+            files.pop();
+            files.extend(now.into_iter().map(|lines| File { lines, span: None }));
         }
-        Ok(&h.files)
+        Ok(())
     }
 
     /// Group `g`'s rows of resource `id` in a file's `lines`, read once by

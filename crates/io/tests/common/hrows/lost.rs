@@ -15,6 +15,7 @@ pub const LOST_ROWS: &[(&str, Row)] = &[
         "a_table_lost_while_closed_is_taken_again_before_it_answers",
         a_table_lost_while_closed_is_taken_again_before_it_answers,
     ),
+    ("a_slow_create_of_one_table_loses_no_other", a_slow_create_of_one_table_loses_no_other),
     ("a_table_another_start_holds_is_known_and_waits_alone", a_table_another_start_holds_is_known_and_waits_alone),
     ("an_id_s_write_into_a_deleted_folder_stops_no_server", an_id_s_write_into_a_deleted_folder_stops_no_server),
 ];
@@ -250,5 +251,29 @@ fn an_id_s_write_into_a_deleted_folder_stops_no_server() -> Result<(), String> {
     write.go();
     check!(turn(&[&a], 10_000, || a.holds(na)), "the open never ends: {:?}", a.stopped());
     check!(a.stop(), "the server's stop is not clean");
+    Ok(())
+}
+
+/// DISK 2.5, `dir-lease.7`: a server judged by its touch holds `orders`, and
+/// the store's create of `stock` waits on a flush for far longer than its
+/// lease. Its record is touched all the while, so the server that waits for
+/// `orders` does not get it.
+fn a_slow_create_of_one_table_loses_no_other() -> Result<(), String> {
+    let (root, world) = (Scratch::new(), World::new());
+    let r = root.path();
+    let da = FaultDisk::new(who_ns2(41), &world);
+    let a = start(r, &da, 41)?;
+    let na = open(&a.s, TABLE);
+    check!(turn(&[&a], 10_000, || a.holds(na)), "A never holds orders");
+    let b = start(r, &FaultDisk::new(who(42), &world), 42)?;
+    let nb = open(&b.s, TABLE);
+    check!(turn(&[&a, &b], 5_000, || b.s.why(TABLE).is_some()), "B does not wait for orders");
+    let slow = da.pause(&[Op::SyncAll], "id-*");
+    let _ = open(&a.s, OTHER);
+    check!(turn(&[&a, &b], 5_000, || slow.try_arrived()), "stock is never created");
+    let lost = turn(&[&a, &b], 2_000, || b.s.is_open(nb));
+    slow.go();
+    check!(!lost, "B took orders from A while A's create of stock waited on the disk");
+    check!(turn(&[&a, &b], 5_000, || a.holds(na)), "A leads orders no more");
     Ok(())
 }

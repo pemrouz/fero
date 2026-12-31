@@ -460,25 +460,28 @@ impl Store {
     /// Ask `a` against its table, as the take left it.
     fn step(&mut self, a: &StoreAsk, told: &mut Option<String>) -> Step {
         let tables = Arc::clone(&self.tables);
-        let got = tables.with(&a.name, |t| match t {
-            Table::Taking(holder) if holder != told => {
-                told.clone_from(holder);
-                holder.clone().map_or(Step::Wait, Step::Told)
-            }
-            Table::Taking(_) => Step::Wait,
-            Table::Broken(_) => Step::Broken,
-            Table::Stopped(r) => Step::Done(Err(Bad::Refused(r.clone()))),
-            Table::Lost => Step::Lost,
-            Table::Held(holds, ..) => match self.ask(a, holds).transpose() {
-                Some(done) => Step::Done(done),
-                None => Step::Lost,
-            },
+        let held = tables.with(&a.name, |t| {
+            Err(match t {
+                Table::Taking(holder) if holder != told => {
+                    told.clone_from(holder);
+                    holder.clone().map_or(Step::Wait, Step::Told)
+                }
+                Table::Taking(_) => Step::Wait,
+                Table::Broken(_) => Step::Broken,
+                Table::Stopped(r) => Step::Done(Err(Bad::Refused(r.clone()))),
+                Table::Lost => Step::Lost,
+                Table::Held(h) => return Ok(Arc::clone(h)),
+            })
         });
-        // Noted once the table is let go of: `with` holds the tables' lock.
-        if let Some(Step::Done(Ok((_, id)))) = &got {
+        let held = match held.unwrap_or(Err(Step::Wait)) {
+            Ok(held) => held,
+            Err(step) => return step,
+        };
+        let done = self.ask(a, &mut held.holds()).transpose();
+        if let Some(Ok((_, id))) = &done {
             tables.note(*id, &a.name);
         }
-        got.unwrap_or(Step::Wait)
+        done.map_or(Step::Lost, Step::Done)
     }
 
     /// One ask of a kernel thread on a table this start holds by `holds`:

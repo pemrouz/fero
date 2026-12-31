@@ -18,7 +18,7 @@ use ::io::journal::{Buffer, Dials, Journal, Said, Stop};
 use ::io::reader::JournalReader;
 use ::io::segment::{Made, Maker, HEAD};
 use ::io::server::Server;
-use ::io::tables::{Table as Took, Tables};
+use ::io::tables::Tables;
 use kernel::full::{Level, Space};
 use kernel::{Back, Restore, Row, RowBody};
 use wire::Reader;
@@ -642,7 +642,7 @@ fn the_reader_keeps_up_with_the_segments() -> Result<(), String> {
     let tables = Tables::new(o.takes.clone(), j.feed(), &[(TABLES[0].0.to_string(), GA.resource)]);
     tables.want(TABLES[0].0).map_err(|e| e.to_string())?;
     let end = Instant::now() + Duration::from_secs(3);
-    while !tables.with(TABLES[0].0, |t| matches!(t, Took::Held(..))).unwrap_or(false) {
+    while tables.held(TABLES[0].0).is_none() {
         check!(Instant::now() < end, "the take of table a never ended");
         thread::sleep(Duration::from_millis(1));
     }

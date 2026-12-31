@@ -198,3 +198,8 @@ fn an_id_s_write_into_a_deleted_folder_stops_no_server() {
 fn a_table_another_start_holds_is_known_and_waits_alone() {
     row("a_table_another_start_holds_is_known_and_waits_alone");
 }
+
+#[test]
+fn a_slow_create_of_one_table_loses_no_other() {
+    row("a_slow_create_of_one_table_loses_no_other");
+}
