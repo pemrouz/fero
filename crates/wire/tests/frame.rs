@@ -166,6 +166,25 @@ fn a_frame_written_reads_back_its_header_and_messages() {
 }
 
 #[test]
+fn a_frame_gives_its_first_message_and_the_rest_as_a_frame() {
+    let messages = some();
+    for from in 0..messages.len() {
+        let f = whole(&messages[from..]);
+        let (read, mut rest) = (frame::read(&f, CAP).unwrap(), Vec::new());
+        let first = read.split_first(&mut rest).unwrap();
+        assert_eq!(msg(first.verb, first.flags, first.body), messages[from]);
+        let last = from + 1 == messages.len();
+        assert_eq!(rest, if last { Vec::new() } else { whole(&messages[from + 1..]) });
+    }
+    // The rest keeps the version of the frame it came in.
+    let (mut later, mut rest) = (whole(&messages), Vec::new());
+    later[1] = 2;
+    let later = resealed(later);
+    frame::read(&later, CAP).unwrap().split_first(&mut rest).unwrap();
+    assert_eq!(frame::read(&rest, CAP).unwrap().head.version, 2);
+}
+
+#[test]
 fn the_walk_names_each_verb_s_flags() {
     for verb in 0..=255u8 {
         let named = match verb {

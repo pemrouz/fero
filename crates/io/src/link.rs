@@ -250,8 +250,8 @@ impl Inbound {
     /// (`links.3`).
     fn hello(&mut self, f: &[u8], c: &Cluster) -> Result<Got, Why> {
         let read = frame::read(f, CAP).map_err(|_| Why::Shape)?;
-        let mut messages = read.messages();
-        let first = messages.next().ok_or(Why::Shape)?;
+        let mut rest = Vec::new();
+        let first = read.split_first(&mut rest).map_err(|_| Why::Shape)?;
         if read.head.version != VERSION || first.verb != HELLO {
             return Err(Why::Shape);
         }
@@ -286,15 +286,9 @@ impl Inbound {
         if !fits {
             return Err(Why::Cluster);
         }
-        let used = wire::num::ix(frame::MESSAGE_HEAD) + first.body.len();
-        let rest = &read.body[used..];
         self.role = Some(h.role);
         if !rest.is_empty() {
-            let mut again = Vec::with_capacity(wire::num::ix(HEAD) + rest.len());
-            frame::begin(&mut again);
-            again.extend_from_slice(rest);
-            frame::seal(&mut again, read.head.version, &[]).map_err(|_| Why::Shape)?;
-            self.rest = Some(self.frame(again)?);
+            self.rest = Some(self.frame(rest)?);
         }
         Ok(Got::Up { hello: first.body.to_vec(), role: h.role })
     }
