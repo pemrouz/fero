@@ -73,7 +73,9 @@ Each thread owns its things and hands work on by queues. There is no async runti
 | segment maker | the spare segment and its rename | the next segment, named and on disk |
 | journal reader | read handles on journal segments | rows for restores and read-backs |
 | link threads (`threads`: 1, 2 or 4; 2) | their sockets, each link on one thread | whole frames read into parts, links up and down, bytes sent |
-| lease | the touch of the lock | a lost lease, which stops the process |
+| a take's, one a table while it is taken | the holds it makes ([DISK](DISK.md) 2.3) | the table held, its rows for the reader; or why not |
+| store | each table's id: its `start`, its note, the store's file (DISK 2.9) | an answer for each open that asks |
+| lease | the touch of the start's record; a look at each table held | a lost record, which stops the process; a table lost, to the journal |
 | tape writer | the tape files | tape buffers back, emptied |
 
 A link thread waits in a readiness loop with a waker, the main thread in Node.js's event loop, every other thread in a park.
@@ -751,6 +753,7 @@ What a slice leaves out is a named refusal, never a stand-in (BUILD 3.2). The na
 | A root of an older form ([DISK](DISK.md) 3) | start | `dir-version` (131) |
 | A root whose `data/#id` is gone while what a server kept under it is there (DISK 2.9) | start | `dir-condemned` (129) |
 | A full disk, the reserve too (`journal.13`, `.14`) | the next segment, or a peer's first `HELLO` (HEAL 2.1) | `disk-full` (71); the process stops |
+| No room for a take's files or a table's id ([DISK](DISK.md) 2.3) | an open | `disk-full` (71) in the server's log and in health; the open waits for room |
 | A failed write or flush of this server start's own (`journal.12`) | the journal thread, or a table's take | `dir-condemned` (129); the process stops |
 | Another server start's mark of one, or a log file of another dir (SHAPES 6.2 field 6) | a table's take | `dir-condemned` (129); the table is broken |
 | A bad row with whole rows after it (`journal.16`) | a table's take or restore | `group-tainted` (130); the table is broken |
