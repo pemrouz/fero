@@ -1079,6 +1079,8 @@ impl Load {
         for session in t.sessions() {
             g.lapses.ended_applied(session);
         }
+        g.window.loaded();
+        g.taken = g.applied;
     }
 
     /// One piece of rows from `rows` into `g`, at most `size`'s: each into

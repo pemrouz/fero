@@ -158,6 +158,25 @@ fn n_saves_a_life_begun_at_a_save_is_the_life_begun_at_the_whole_log() {
     assert!(saved > rows.len(), "{saved} saves at {} lines", rows.len());
 }
 
+/// The main thread reads a group as of its last take, and a group that has
+/// loaded rows and changes none wakes it for no take: so its rows stand as
+/// one left them.
+#[test]
+fn n_saves_loaded_rows_are_read_with_no_take() {
+    let (x, rows) = founded();
+    let mut t = life(x, &rows, &BTreeMap::new());
+    let file = save(&mut t, x, 1).expect("nothing waits");
+    let mut t = after(x);
+    t.open(NAME);
+    t.take(1 << 16);
+    for (part, at, bytes) in saves::runs(&file.bytes) {
+        t.step(NodeIn::Load { group: tape::Group { resource: x, group: 1 }, file: (1, 1, 1), part, at, bytes });
+        assert!(!t.out.wake, "a wake at part {part}");
+    }
+    // Call 6's form 4, the count of the rows there.
+    assert_eq!(t.read(4, &[]), [1]);
+}
+
 /// The lines after a save's mark may begin past the save, where a later cut
 /// drops them, and give an older hard state than the save's, where a crash
 /// took the last ones: the save stands. With no such cut they leave out an

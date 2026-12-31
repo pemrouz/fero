@@ -64,6 +64,7 @@ pub const ROWS: Table = &[
         a_remove_of_a_removed_row_after_a_load_answers_and_cuts_as_before,
     ),
     ("a_load_in_pieces_of_any_size_is_the_same", a_load_in_pieces_of_any_size_is_the_same),
+    ("a_take_in_the_middle_of_a_load_hides_none_of_its_rows", a_take_in_the_middle_of_a_load_hides_none_of_its_rows),
     ("a_load_into_a_group_with_rows_is_refused", a_load_into_a_group_with_rows_is_refused),
     ("a_load_of_another_groups_snapshot_is_refused", a_load_of_another_groups_snapshot_is_refused),
     ("an_install_keeps_the_log_after_its_index_and_term", an_install_keeps_the_log_after_its_index_and_term),
@@ -890,6 +891,35 @@ fn a_load_in_pieces_of_any_size_is_the_same() -> Result<(), String> {
         let x = loaded(&OPTS, &file, size)?;
         same(&format!("a load in pieces of {size:?}"), x.rows(), f.rows())?;
         same_bytes(&format!("a load in pieces of {size:?}, cut again"), &snapshot(&x, PIECE), &file)?;
+    }
+    Ok(())
+}
+
+/// A resource's other group may be taken while this one loads, and the take
+/// is of both (spec/HEAL.md 2.10).
+fn a_take_in_the_middle_of_a_load_hides_none_of_its_rows() -> Result<(), String> {
+    let (_, f) = both(27, 60);
+    let (file, rows) = (snapshot(&f, PIECE), f.rows());
+    let s = read(&file).map_err(|e| format!("{e:?}"))?;
+    let few = Size { rows: 5, bytes: 1 << 20, places: 5, keys: u32::MAX };
+    let mut x = Copy::new(&OPTS);
+    let mut load = Load::begin(&mut x.g, &s.head);
+    let mut from = Rows::new(s.rows);
+    load.piece(&mut x.g, &mut x.c, &mut from, few);
+    x.step(Input::Ahead);
+    while !load.piece(&mut x.g, &mut x.c, &mut from, few) {}
+    load.end(&mut x.g, &mut x.c, &s.tables);
+    for taken in [false, true] {
+        if taken {
+            x.step(Input::Taken);
+        }
+        same("the index the rows are read as of", x.g.taken(), x.g.applied())?;
+        same("the rows counted", x.g.count(), u64::try_from(rows.len()).unwrap())?;
+        for (key, version, bytes, _) in &rows {
+            let mut out = Vec::new();
+            let got = x.g.read_row(&x.c, key, &mut out).map(|(_, v, b)| (v, b.to_vec()));
+            same("a row as the main thread reads it", got, Some((*version, bytes.clone())))?;
+        }
     }
     Ok(())
 }

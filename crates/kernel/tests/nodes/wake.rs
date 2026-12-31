@@ -369,7 +369,7 @@ fn keys(list: &[&str]) -> Vec<u8> {
 
 impl T {
     /// Call 6 on resource 1, in `form`, into 256 bytes: what it filled.
-    fn read(&mut self, form: u8, operands: &[u8]) -> Vec<u8> {
+    pub(super) fn read(&mut self, form: u8, operands: &[u8]) -> Vec<u8> {
         let mut buf = vec![0; 256];
         self.step(NodeIn::Line(LineCall::Read { resource: 1, form, operands, buf: &mut buf }));
         buf.truncate(usize::try_from(self.out.line).unwrap());

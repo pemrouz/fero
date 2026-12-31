@@ -265,6 +265,18 @@ impl Window {
         }
     }
 
+    /// A save's rows, all it holds, stand as a take leaves them (spec/HEAL.md
+    /// 2.10): the main thread reads them from the open's answer on, and no
+    /// change that would wake it for a take need follow them. A take of the
+    /// resource made in the middle of the load closed a window with nothing
+    /// in it, which waits for `Taken` no more.
+    pub(crate) fn loaded(&mut self) {
+        assert!(self.notices.is_empty() && self.lean.is_empty(), "kernel: a save loaded over a window's changes");
+        self.closed = 0;
+        self.rows_taken = self.rows;
+        self.number += 1;
+    }
+
     /// The rows there as the take just made left them: the count its own
     /// items carry (kind 10).
     pub(crate) fn at_take(&self) -> u64 {
