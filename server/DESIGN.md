@@ -848,7 +848,7 @@ The sweep, by hand, is `node world/sweep.ts`: every configuration but `still`, s
 
 What this page designs is built, but for:
 
-- methods in full ([METHODS](../spec/METHODS.md)) and a method that acts alone (V5-69; SURFACE 2.17);
+- the hold of a method that acts alone ([STEPS](../spec/STEPS.md) 4);
 - the scripted configurations, and the model bound that 2.5 owes (7.2);
 - founding through the store, in place of the fixed layout (HEAL 2.1, 2.3), and a clean stop that hands its groups' lead away (HEAL 2.7);
 - a server with no socket under `listen: false` (2.10);

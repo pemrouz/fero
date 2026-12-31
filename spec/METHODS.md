@@ -2,7 +2,7 @@
 
 Step A9 of the full API (slice 4), but for the method that acts alone, which is [STEPS.md](STEPS.md). It was section 2.7 of [SURFACE.md](SURFACE.md), whose words it uses. This page is the frame: what is not under **Built** is not built yet.
 
-**Built.** What runs today is slice 1's form ([server DESIGN](../server/DESIGN.md) 2.9): a handler is `(arg, ctx)`, `ctx` holds `at`, `data` and `batch`, and each of its writes lands on its own. A run that ends by an uncaught `FeroError` hands down that error's code and reason, so a caller two levels up sees why (`methods.10`). In a handler, `connect` and `changes` are refused `bad-arg`. Picks 1 to 25 below are built: a method's place and its name, `call()`, a call's `timeout` and `retry` ([client DESIGN](../client/DESIGN.md) 2.6), the line of a failure nobody reads (its 2.1), a handler's `get()` with its waits, its `set(fn)`, `ctx.signal`, `ctx.now()` and `ctx.id()` (server DESIGN 2.9), the replay of a call that has them (RECORDER 2.8), a refusal that names the methods and `methods-only` (picks 14 to 19), and the places of a run in its answer (pick 20).
+**Built.** A handler is `(arg, ctx)` ([server DESIGN](../server/DESIGN.md) 2.9). Called on a row or a partition it acts alone there, a step. Called on the root it is a run, and each of its writes lands on its own. A run that ends by an uncaught `FeroError` hands down that error's code and reason, so a caller two levels up sees why (`methods.10`). In a handler, `connect` and `changes` are refused `bad-arg`. Picks 1 to 25 below are built: a method's place and its name, `call()`, a call's `timeout` and `retry` ([client DESIGN](../client/DESIGN.md) 2.6), the line of a failure nobody reads (its 2.1), a handler's `get()` with its waits, its `set(fn)`, `ctx.signal`, `ctx.now()` and `ctx.id()` (server DESIGN 2.9), the replay of a call that has them (RECORDER 2.8), a refusal that names the methods and `methods-only` (picks 14 to 19), and the places of a run in its answer (pick 20).
 
 ```ts
 const shop = await fero('shop', { methods: {
@@ -27,7 +27,7 @@ await shop.data.tea.call('sell', 2)
 | A9b, inside a handler | picks 6 to 13: reads, `set(fn)`, `ctx.signal`, `ctx.now()`, `ctx.id()`, the replay | the server's TypeScript; an entry of call 1 | A9a |
 | A9c, the server says | picks 14 to 19: the names on a refusal, `methods-only` by the server (`write-surface.14`, `.15`) | SHAPES 7.5, `route.rs`, both TypeScript halves | A9a |
 | A9d, the rest of a handler | picks 21 to 25: `touch` and a room write in a handler; what stays refused | the kernel; `wire`; the server's TypeScript | A9b |
-| A9e, the step | a method on a row or a partition acts alone (V5-69) | [STEPS.md](STEPS.md) | A9b, A4's hold, AN |
+| A9e, the step | a method on a row or a partition acts alone (V5-69) | [STEPS.md](STEPS.md) | A9b; its hold waits on A4 |
 
 ## A9a: the door
 

@@ -5,7 +5,7 @@ This page is the design of slice 4, "the read surface" in [slices.json](slices.j
 The page says what is true now. The longer text it was cut from, with how each part came to be, is at `git show cb7cfd4d:spec/SURFACE.md`, under the same section numbers.
 
 - **Built**, each with its picks and tests: section 6's list.
-- **Not built yet**: the rest of the judge (2.1), app rules (2.2), the log over a link (2.4), most read options (2.5), methods in full (2.7) and methods that act alone (2.17), `f.cluster` and the memory guard (2.8), the test world's part (2.10), the browser (2.11), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
+- **Not built yet**: the rest of the judge (2.1), app rules (2.2), the log over a link (2.4), most read options (2.5), the hold of a method that acts alone (2.17), `f.cluster` and the memory guard (2.8), the test world's part (2.10), the browser (2.11), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
 
 Section 6 has the order of the rest, 7.2 the builder's open points and 7.3 the owner's.
 
@@ -46,7 +46,7 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 | Reads | `get.3` to `.5`, `raft-readindex.4`, `lens.4` to `.6`, `state-rule.1`, `.2`, `connect.4`, `.6` to `.10`, `link-ends.2`, `.3`, `.5` to `.7`, `share.1` to `.3`, `line.1`, `.2`, `open.3` to `.5`, `selection.6`, `subscribe.35` | the client; the server's TypeScript; Node for `fresh` | 2.5 | what READS.md's **Built** names |
 | Writes at any path | `write-surface.4` to `.9`, `.14`, `.15`, `srchi-marks.15` | the client; the kernel for `.14` and `.15` | 2.6 | all but `.4`'s row half (64 MiB) |
 | Methods in full | `methods.3` to `.5`, `.11`, `.13`, `call-path.1`, `error-shape.2`, `data-views.1` | the server's TypeScript; the client | 2.7 | all but the handler's half of `data-views.1` |
-| A method acts alone | `method-steps.1` to `.9` | the kernel for `.2` to `.5` and `.8`; the server's TypeScript for the rest | 2.17 | no |
+| A method acts alone | `method-steps.1` to `.9` | the kernel for `.2` to `.5` and `.8`; the server's TypeScript for the rest | 2.17 | all but `.8`, the hold |
 | `f.cluster`, the memory guard | `cluster.1` to `.4`, `memory-guard.1` to `.7` | the client and the server's TypeScript; Node's health | 2.8 | no |
 | Config | `config-cascade.1` to `.3` | the server's TypeScript | 2.9 | yes |
 | The test world | `world.3`, `world.4`, `types.1` | the world; the type gate | 2.10 | no |
@@ -287,17 +287,7 @@ No world draws an op, a batch, a merge, a room write, a ttl, a touch, or a guard
 Not built yet. Each model runs before the code it is for, by a reading written before the run.
 
 - **The hold** (before app rules, 2.2). The plain model the kernel runs beside ([beside.rs](../crates/sim/src/beside.rs)) gains the hold, with the commit lagging. It must catch each of the six planted mistakes that 2.2 names.
-- **The step** (before a method that acts alone, 2.17). The same model gains the step, with the commit lagging. It must catch each of ten planted mistakes:
-  1. the check of a row it read is skipped;
-  2. a new row in the partition is not seen;
-  3. a refusal is taken without its check;
-  4. an answer is sent before the log end it was judged on has committed;
-  5. a step is kept, though an earlier step of its round, whose write it read, was not taken;
-  6. a step's hold is kept across a lost leadership;
-  7. a hand-in of an earlier term is taken;
-  8. a step is taken on a version that was given out again after a dropped batch;
-  9. an app's write is let through a step's hold;
-  10. a step's end is left waiting behind an app rule's hold.
+- **The step** is built: [STEPS.md](STEPS.md) 6 has its model, its reading and its ten planted mistakes.
 - **The deriver's planted mistakes** (E-61): the score goes from 84 % to 90 %, as [slices.json](slices.json) asks.
 - **The claims of E-55 and E-56** become checks on real code. Each claim's number is read again on the built path, as a recorded pin.
 
@@ -890,7 +880,6 @@ Each step has a short code, which comments, tests and other pages use.
 | Step | What is left | What turns it green | Waits on |
 |---|---|---|---|
 | AM | the hold in the plain model the kernel runs beside (5.2) | its reading; six planted mistakes caught | |
-| AN | the step in the same model (5.2) | its reading; ten planted mistakes caught | AM |
 | AD | the raise of `data`'s schedule version (`data-contract.2`, 2.15) | the raise in both repos; `data`'s suite and pins; fero's pin moved | the owner's publish of `data` 5 |
 | A2 | `shape-rule.1` (7.2 item 13); a merge as a batch's item (7.2 item 17); `op.max` and `op.min` on texts, `op.push` and `op.now` (5.6); the world's `judge` configuration (5.1) | `judge` without rooms or expiry, with `log-end`; PERF-09's per-writer reading | |
 | A3 | the world drawing ttl, `touch`, ties and streams, in A2's `judge` configuration (7.2 items 14 and 38) | `judge` whole, with `ttl` and `room` | `judge` as A2 leaves it |
@@ -899,7 +888,7 @@ Each step has a short code, which comments, tests and other pages use.
 | A6 | a log reader's rate (LOG.md, *The lines*): `load` has no `--log` yet | the line read, three runs in one sitting | nothing |
 | A7 | `open.5` | its tests | slice 2's settings record |
 | A8 | a row past 64 MiB refused where it is issued (`write-surface.4`'s row half, 5.10); a write's `timeout` option (2.6) | the client's table | nothing |
-| A9 | the rest of a handler ([METHODS.md](METHODS.md) A9d); then a method on a row or a partition as a step (2.17), A9e | `methods` for TEST-09; `steps` and `alone` | for the step, A4's hold and AN |
+| A9 | a step's hold (2.17, `method-steps.8`) | `methods` for TEST-09; `steps` and `alone` | A4's hold |
 | A10 | `f.cluster` and the memory guard (2.8) | OPS-08's test; the guard's table | A7; slice 2's write gate for `memory-guard.4` |
 | A11 | the test world (2.10): the shuffle, the binding, the clock stand-ins, `types.1` | TEST-04; the clock's count named; the file of wrong lines | A9 |
 | A12 | the WebSocket listener and the browser (2.11) | the listener's table; the fuzz target; the demo; fan-out over WebSocket | A5 |
@@ -909,7 +898,7 @@ Each step has a short code, which comments, tests and other pages use.
 | A16 | the ladder and the tour (2.16) | the ladder's script ends `ok`; a browser tab live on a row | A1 to A15 |
 | A17 | the slice's end: each rule's switch turns a named test red, for at least 85 % of them (section 4); the map, the simplify review | the pins on the laptop, and every earlier pin again | all |
 
-A9d is next, then AM and AN, the models of the hold and the step, since A4 and A9e wait on them. A2 and A5 need nothing of each other. A12 can run beside any of these, and A15 beside A10 to A14 once A9 is done.
+AM, the model of the hold, is next, since A4 waits on it. A2 and A5 need nothing of each other. A12 can run beside any of these, and A15 beside A10 to A14 once A9 is done.
 
 ## 7. Risks, open points and owner points
 
