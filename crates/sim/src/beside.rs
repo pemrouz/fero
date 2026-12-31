@@ -46,6 +46,7 @@
 use alloc::collections::BTreeMap;
 use alloc::format;
 
+pub mod alone;
 pub mod codes;
 mod copy;
 mod draws;
@@ -55,6 +56,7 @@ mod record;
 mod run;
 pub mod shapes;
 mod state;
+pub mod steps;
 mod tree;
 
 use draws::How;

@@ -22,7 +22,8 @@ use crate::words::{
 
 use super::record::{write, Item, What};
 use super::state::{Moved, Row, Said, State, Steps, CALL_SAID};
-use super::tree::{key_out, steps_of, tree_of};
+use super::steps::Wrong;
+use super::tree::{key_out, steps_of, tree_of, value_out};
 
 /// The names a JavaScript value inherits from `Object.prototype`, but
 /// `__proto__`: a path that holds one is left out (the kernel's DESIGN 3.6).
@@ -93,6 +94,79 @@ struct Run {
     /// The call's stream, and the partition it is on.
     stream: u64,
     on: Vec<u8>,
+    /// Whether its slot has changed since its step's first look; none before
+    /// a look (spec/STEPS.md 1, "The watch").
+    moved: Option<bool>,
+}
+
+/// What a step's look reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StepReads {
+    None,
+    Row(Key),
+    Partition(Vec<u8>),
+}
+
+/// One question of a step (spec/STEPS.md 1): a look, or with `ends` its end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StepAsk {
+    pub call: CallId,
+    /// The first of its try.
+    pub first: bool,
+    /// It goes only if the question before it stood: the end of the step
+    /// before it in its line.
+    pub behind: bool,
+    /// All its writes so far.
+    pub changes: Vec<Change>,
+    pub reads: StepReads,
+    pub ends: Option<HandOutcome>,
+}
+
+/// A row a look read: its key's bytes, its version, none for one the step
+/// wrote, and its value's bytes.
+pub type StepRow = (Vec<u8>, Option<Version>, Vec<u8>);
+
+/// The answer to a step's question.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StepSaid {
+    Stands(Vec<StepRow>),
+    /// Its write `at`, from 0, was refused by `code`.
+    Refused {
+        at: usize,
+        code: u8,
+    },
+    Clash,
+    Late,
+    /// The question before it did not stand.
+    Skipped,
+}
+
+/// A step's question tried on the log end `end`: the log end with its writes
+/// on it, their records, and the rows it reads there; or which write was
+/// refused, and its code.
+pub fn tried(end: &State, q: &StepAsk) -> Result<(State, Vec<Item>, Vec<StepRow>), (usize, u8)> {
+    let (mut on, mut made) = (end.clone(), Vec::new());
+    for (i, c) in q.changes.iter().enumerate() {
+        let (key, slot) = (steps_of(&c.key), slot_of(&c.key.partition));
+        let seq = on.seqs[ix(slot)] + 1;
+        let (said, what) = outcome(c, plan(on.rows.get(&key), c, Version { epoch: 0, seq }));
+        if said.code != DONE {
+            return Err((i, said.code));
+        }
+        let it = Item { seq, numbers: Numbers { stream: 0, number: seq, floor: seq }, key, what };
+        on.fold(&it, 0);
+        made.push(it);
+    }
+    let rows = on.rows.iter().filter(|(k, _)| match &q.reads {
+        StepReads::None => false,
+        StepReads::Row(key) => **k == steps_of(key),
+        StepReads::Partition(p) => k[0] == *p,
+    });
+    let own = |k: &Steps| made.iter().any(|it: &Item| it.key == *k && matches!(it.what, What::Change { .. }));
+    let rows = rows
+        .filter_map(|(k, r)| Some((key_out(k), (!own(k)).then_some(r.version), value_out(r.value.as_ref()?))))
+        .collect();
+    Ok((on, made, rows))
 }
 
 #[derive(Debug)]
@@ -131,6 +205,10 @@ pub struct Plain {
     listened: bool,
     listens: bool,
     unheard: bool,
+    /// Whether the last question of a step stood.
+    stood: bool,
+    /// The mistake planted, if one is.
+    pub wrong: Option<Wrong>,
 }
 
 /// What the rules make of a write whose key stands as `row` at the log end,
@@ -227,6 +305,8 @@ impl Plain {
             listened: false,
             listens: false,
             unheard: true,
+            stood: false,
+            wrong: None,
         }
     }
 
@@ -305,7 +385,12 @@ impl Plain {
     /// Takes a record into the open batch.
     fn log_item(&mut self, seq: u64, numbers: Numbers, key: Steps, what: What) {
         let it = Item { seq, numbers, key, what };
-        self.end.as_mut().expect("a record is judged on a log end").fold(&it, 0);
+        let end = self.end.as_mut().expect("a record is judged on a log end");
+        let new = !end.rows.contains_key(&it.key);
+        if end.fold(&it, 0).is_some() && !(new && self.wrong == Some(Wrong::NewRow)) {
+            let slot = slot_of(&it.key[0]);
+            self.runs.values_mut().filter(|r| slot_of(&r.on) == slot).for_each(|r| r.moved = r.moved.and(Some(true)));
+        }
         self.items.push(it);
     }
 
@@ -370,7 +455,8 @@ impl Plain {
                 self.counts.calls_taken += 1;
                 self.log_item(seq, numbers, key, What::Call);
                 let (stream, on) = (a.stream, k.partition.clone());
-                let run = Run { reply: reply(a, CALL_SAID), rests: vec![Rest::Batch], ended: None, stream, on };
+                let run =
+                    Run { reply: reply(a, CALL_SAID), rests: vec![Rest::Batch], ended: None, stream, on, moved: None };
                 self.runs.insert((a.session, a.link_ask), run);
                 Verdict::Call
             }
@@ -437,6 +523,65 @@ impl Plain {
         };
         out.extend(self.runs_due());
         js
+    }
+
+    /// One question of a step (spec/STEPS.md 1), and how many records the
+    /// log end it was judged on holds. A look's writes are put back; an
+    /// end's stay, and its call's answer rests on that log end.
+    pub fn step(&mut self, q: &StepAsk, out: &mut Vec<AnswerOut>) -> (StepSaid, u64) {
+        let before = self.end().records;
+        let said = if q.behind && !self.stood && self.wrong != Some(Wrong::GoesOn) {
+            StepSaid::Skipped
+        } else {
+            self.stepped(q, out)
+        };
+        self.stood = matches!(said, StepSaid::Stands(_));
+        (said, before)
+    }
+
+    fn stepped(&mut self, q: &StepAsk, out: &mut Vec<AnswerOut>) -> StepSaid {
+        let (wrong, end) = (self.wrong, self.end().clone());
+        let Some(r) = self.runs.get_mut(&q.call).filter(|r| r.ended.is_none()) else { return StepSaid::Late };
+        if q.first && wrong != Some(Wrong::Marked) {
+            r.moved = None;
+        }
+        let checked = match wrong {
+            Some(Wrong::Unchecked) => false,
+            Some(Wrong::Refusal) => q.ends != Some(HandOutcome::Threw),
+            _ => true,
+        };
+        if checked && r.moved == Some(true) {
+            return StepSaid::Clash;
+        }
+        r.moved = r.moved.or(Some(false));
+        let (_, made, mut rows) = match tried(&end, q) {
+            Ok(t) => t,
+            Err((at, code)) => return StepSaid::Refused { at, code },
+        };
+        if wrong == Some(Wrong::Behind) {
+            let bare = StepAsk { changes: Vec::new(), ..q.clone() };
+            rows = tried(&end, &bare).map_or(Vec::new(), |t| t.2);
+        }
+        if q.ends.is_some() || wrong == Some(Wrong::Stay) {
+            for it in made {
+                self.log_item(it.seq, it.numbers, it.key, it.what);
+            }
+        }
+        if let Some(outcome) = &q.ends {
+            let rest = self.rest();
+            let r = self.runs.get_mut(&q.call).expect("it runs");
+            r.rests.push(rest);
+            if wrong == Some(Wrong::Early) {
+                r.rests.clear();
+            }
+            r.ended = match outcome {
+                HandOutcome::Goes => unreachable!("a step's end ends it"),
+                HandOutcome::Ends(v) => Some((DONE, Some(v.clone()))),
+                HandOutcome::Threw => Some((THREW, None)),
+            };
+            out.extend(self.runs_due());
+        }
+        StepSaid::Stands(rows)
     }
 
     /// The answers of the calls whose handler ended and whose records all
@@ -506,6 +651,10 @@ impl Plain {
             }
             keep
         });
+        // What it took back was at the log end each look read.
+        if self.wrong != Some(Wrong::Dropped) {
+            self.runs.values_mut().for_each(|r| r.moved = r.moved.and(Some(true)));
+        }
         out
     }
 
@@ -540,6 +689,10 @@ impl Plain {
         self.items.clear();
         let waits = core::mem::take(&mut self.waits);
         let runs = core::mem::take(&mut self.runs);
+        if self.wrong == Some(Wrong::Late) {
+            let kept = |r: &Run| Run { reply: r.reply.clone(), rests: vec![], ended: None, on: r.on.clone(), ..*r };
+            self.runs = runs.iter().map(|(id, r)| (*id, kept(r))).collect();
+        }
         let owed = waits.iter().map(|(_, _, o)| o).chain(runs.values().map(|r| &r.reply));
         owed.map(|o| instead(o, UNKNOWN, None)).collect()
     }
