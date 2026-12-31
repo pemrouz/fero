@@ -321,8 +321,11 @@ impl Takes {
             // `dir-lease.2`: every group held before anything of it is
             // read. Off, the groups are read first and held after, so the
             // lines a holder writes while the take waits count for nothing.
-            let all = |g| (self.folder(table, g), u64::MAX);
-            let early = rule!("dir-lease.2", None, off = Some(self.read_groups(table, &[all(0), all(1)])));
+            let early = rule!(
+                "dir-lease.2",
+                None,
+                off = Some(self.read_groups(table, &[0, 1].map(|g| (self.folder(table, g), u64::MAX))))
+            );
             let (mut made, mut place) = (Vec::new(), 1);
             let stood = self.both(table, &mut made, waiting).and_then(|both| {
                 if !both {
