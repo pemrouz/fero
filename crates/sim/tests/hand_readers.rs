@@ -25,8 +25,9 @@
 //! from `wire`.
 
 use core::fmt::Debug;
+use sim::beside::codes::code_name;
 use sim::beside::shapes::{
-    code_name, put_hand_in, read_hand_in, AskWrite, Change, Guard, HandIn, Op, Position, Step, Turn, Type, Value,
+    put_hand_in, read_hand_in, AskWrite, Change, Guard, HandIn, Op, Position, Step, Turn, Type, Value,
 };
 use wire::hand;
 use wire::Keys;

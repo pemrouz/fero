@@ -20,11 +20,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use sim::beside::codes::{code_name, CODES};
 use sim::beside::shapes::{
-    ask_write_fault, code_name, crc32, hand_in_fault, put_ask_mark, put_ask_write, put_batch, put_bytes, put_change,
-    put_hand_in, put_int, put_outcome, put_position, put_record, put_u16, put_u32, put_u64, put_value, put_varint,
-    read_batch, read_hand_in, slot, AskWrite, Body, Change, Guard, HandIn, Head, Numbers, Op, Outcome, Position,
-    Reader, Reason, Record, Refused, Step, Turn, Type, Value, CODES,
+    ask_write_fault, crc32, hand_in_fault, put_ask_mark, put_ask_write, put_batch, put_bytes, put_change, put_hand_in,
+    put_int, put_outcome, put_position, put_record, put_u16, put_u32, put_u64, put_value, put_varint, read_batch,
+    read_hand_in, slot, AskWrite, Body, Change, Guard, HandIn, Head, Numbers, Op, Outcome, Position, Reader, Reason,
+    Record, Refused, Step, Turn, Type, Value,
 };
 
 /// JSON, as the golden files use it: strings, arrays, objects (their keys

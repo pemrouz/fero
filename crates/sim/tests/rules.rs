@@ -405,9 +405,10 @@ fn uses(joined: &Joined) -> Vec<(usize, String)> {
 /// the kernel's path, its files are the kernel's side, as `shared_code` reads it.
 const TABLES: &str = "kernel_events/";
 
-/// The plain side: the plain model's files, and last its own SHAPES codec.
-const PLAIN: [&str; 5] =
-    ["beside/plain.rs", "beside/record.rs", "beside/state.rs", "beside/tree.rs", "beside/shapes.rs"];
+/// The plain side: the plain model's files, and last its own SHAPES codec,
+/// two files.
+const PLAIN: [&str; 6] =
+    ["beside/plain.rs", "beside/record.rs", "beside/state.rs", "beside/tree.rs", "beside/shapes.rs", "beside/codes.rs"];
 
 /// The module a file is, by the last part of its name.
 fn module(file: &str) -> &str {
@@ -416,7 +417,7 @@ fn module(file: &str) -> &str {
 
 /// What makes the plain side and the kernel's side share code, in words. Each
 /// side is its files, by name (see `PLAIN` and `TABLES`). A file may name no
-/// module but `words`, `num` and its own side's; the codec none but `num`. So
+/// module but `words`, `num` and its own side's; the codec `codes` and `num` alone. So
 /// nothing reaches the other side through a third file by a `use` or a module
 /// named (a call through a type's method or through a second module is past a
 /// scan of words: see the module's head). A module is never renamed on the
@@ -440,7 +441,7 @@ fn shared_code(plain: &[(&str, &str)], paths: &[(&str, &str)]) -> Vec<String> {
     of_path.extend(paths.iter().filter(|(name, _)| name.starts_with(TABLES)).map(|(name, _)| module(name)));
     for (name, lines) in plain.iter().chain(&paths) {
         let may = match name.as_str() {
-            f if f == PLAIN[4] => &of_plain[6..],
+            f if PLAIN[4..].contains(&f) => &["codes", "num"],
             f if PLAIN.contains(&f) => &of_plain[..],
             f if f.starts_with(TABLES) => &of_path[..],
             _ => &of_path[..2],
@@ -688,7 +689,9 @@ fn the_shared_code_scan_can_fail() {
     for k in 0..PLAIN.len() {
         planted(&plain, k, &in_plain, |p| shared_code(p, &side(&paths)));
     }
-    planted(&plain, 4, &["use crate::words::Key;", "use super::plain::Plain;"], |p| shared_code(p, &side(&paths)));
+    for k in 4..PLAIN.len() {
+        planted(&plain, k, &["use crate::words::Key;", "use super::plain::Plain;"], |p| shared_code(p, &side(&paths)));
+    }
     let in_path = [
         "use crate::beside::Plain;",
         "fn f() { let _ = Plain::new(2, log); }",
