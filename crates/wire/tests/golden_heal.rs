@@ -152,6 +152,7 @@ const CASES: &[&str] = &[
     "heal-sys-group-lead-hint",
     "heal-sys-group-tail",
     "heal-sys-group-update",
+    "heal-sys-group-saved",
     "heal-sys-members",
     "heal-sys-members-none",
     "heal-sys-placement",
@@ -179,7 +180,9 @@ const CASES: &[&str] = &[
     "bad-heal-sys-group-founding-no-placement",
     "bad-heal-sys-group-founding-no-voter",
     "bad-heal-sys-group-kind-0",
-    "bad-heal-sys-group-kind-5",
+    "bad-heal-sys-group-saved-no-voter",
+    "bad-heal-sys-group-saved-no-placement",
+    "bad-heal-sys-group-kind-7",
     "bad-heal-sys-group-lead-hint-none",
     "bad-heal-sys-group-lead-hint-placement",
     "bad-heal-sys-group-lead-hint-voter",
@@ -585,6 +588,8 @@ fn group_kind(k: GroupKind) -> &'static str {
         GroupKind::FirstPlacement => "first-placement",
         GroupKind::Update => "update",
         GroupKind::LeadHint => "lead-hint",
+        GroupKind::Saved { placed: false } => "saved",
+        GroupKind::Saved { placed: true } => "saved-placed",
     }
 }
 
@@ -763,6 +768,7 @@ fn snapshot_line(x: &snapshot::Read<'_>) -> (String, Vec<u8>) {
             term: h.term,
             voters: &voters,
             learners: &learners,
+            config_at: h.config_at,
             cursor: &cursor,
         },
         (0..).zip(&rows).map(|(k, r)| (*r, of(k))),
@@ -797,7 +803,7 @@ fn snapshot_line(x: &snapshot::Read<'_>) -> (String, Vec<u8>) {
         )
     };
     let line = format!(
-        "{{\"form\":\"journal\",\"shape\":\"snapshot\",\"header\":{{\"epoch\":{},\"member\":{}}},\"group\":{},\"index\":{},\"term\":{},\"voters\":{},\"learners\":{},\"cursor\":{},\"digest\":\"{:016x}\",\"rows\":{},\"streams\":{},\"writer_time\":{},\"sessions\":{},\"lapsed\":{},\"leases\":{},\"fences\":{},\"extras\":{},\"system\":{}}}",
+        "{{\"form\":\"journal\",\"shape\":\"snapshot\",\"header\":{{\"epoch\":{},\"member\":{}}},\"group\":{},\"index\":{},\"term\":{},\"voters\":{},\"learners\":{},\"config_at\":{},\"cursor\":{},\"digest\":\"{:016x}\",\"rows\":{},\"streams\":{},\"writer_time\":{},\"sessions\":{},\"lapsed\":{},\"leases\":{},\"fences\":{},\"extras\":{},\"system\":{}}}",
         num(h.header.epoch),
         hex(&h.header.member),
         group(&h.group),
@@ -805,6 +811,7 @@ fn snapshot_line(x: &snapshot::Read<'_>) -> (String, Vec<u8>) {
         num(h.term),
         ids(&voters),
         ids(&learners),
+        num(h.config_at),
         list(cursor.iter().map(|(s, v)| format!("{{\"slot\":{},\"version\":{}}}", num(s), version(*v)))),
         h.digest,
         list(rows.iter().map(|r| format!(
@@ -1050,7 +1057,7 @@ fn every_heal_file_reads_as_its_meaning_and_writes_back_or_is_refused_by_name() 
             Err(e) => panic!("{e}"),
         }
     }
-    assert!(good == 84 && bad == 198, "{good} good and {bad} bad files");
+    assert!(good == 85 && bad == 200, "{good} good and {bad} bad files");
 }
 
 #[test]
@@ -1246,6 +1253,7 @@ fn a_snapshot_past_64_kib_is_cut_into_blocks_by_the_rule() {
         term: 1,
         voters: &[1],
         learners: &[],
+        config_at: 0,
         cursor: &[(0, wire::Version::new(0, 1).unwrap())],
     };
     let mut good = Vec::new();

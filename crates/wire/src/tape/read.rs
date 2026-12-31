@@ -103,6 +103,10 @@ pub enum Bad {
     Boot,
     /// A store call done (kind 5) of a form other than 1 to 3.
     Store,
+    /// A save's step or a save loaded (kind 29) of a form other than 1 or
+    /// 2, or a run of a part other than 1 to 3, of no byte, or that ends
+    /// past a `u64`.
+    Save,
     /// A hand-off (kind 23) of a form other than 1 to 14, 24 or 25, a form
     /// 10 whose first byte is not 1, 2 or 3, or 3 with group 1, a group
     /// number past 1, or a list of sessions that does not read.
@@ -429,6 +433,7 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
             Event::Part { link, list, of, part }
         }
         kind::HELD => Event::Held,
+        kind::SAVE => return save(b),
         _ => return Err(Bad::Kind),
     })
 }
@@ -509,4 +514,18 @@ impl<'a> Iterator for Events<'a> {
     fn next(&mut self) -> Option<Event<'a>> {
         self.0.tape_event().ok()
     }
+}
+
+/// Kind 29: a step of a save, or a run of one loaded.
+fn save<'a>(b: &mut Reader<'a>) -> Result<Event<'a>, Bad> {
+    let (form, group) = (b.u8()?, b.group()?);
+    if form == 1 {
+        return Ok(Event::Save { group, begins: b.flag()? });
+    }
+    let file = (b.u64()?, b.u64()?, b.u64()?);
+    let (part, at, len) = (b.u8()?, b.u64()?, b.varint()?);
+    if form != 2 || !(1..=3).contains(&part) || len == 0 || at.checked_add(len).is_none() {
+        return Err(Bad::Save);
+    }
+    Ok(Event::Load { group, file, part, at, len })
 }

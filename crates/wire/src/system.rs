@@ -94,6 +94,12 @@ pub enum GroupKind {
     Update,
     /// 4: a lead hint's preferred member.
     LeadHint,
+    /// 5, or 6 for one that took its first placement: the whole record, as
+    /// saved rows hold it (SHAPES 9, table 9); no log holds one.
+    Saved {
+        /// Whether it took its first placement.
+        placed: bool,
+    },
 }
 
 impl GroupKind {
@@ -105,6 +111,7 @@ impl GroupKind {
             GroupKind::FirstPlacement => 2,
             GroupKind::Update => 3,
             GroupKind::LeadHint => 4,
+            GroupKind::Saved { placed } => 5 + placed as u8,
         }
     }
 
@@ -116,6 +123,7 @@ impl GroupKind {
             2 => Some(GroupKind::FirstPlacement),
             3 => Some(GroupKind::Update),
             4 => Some(GroupKind::LeadHint),
+            5 | 6 => Some(GroupKind::Saved { placed: code == 6 }),
             _ => None,
         }
     }
@@ -465,6 +473,7 @@ fn fits(g: &GroupRead<'_>) -> bool {
         GroupKind::LeadHint => {
             voters == 0 && learners == 0 && g.leader == 0 && placement == 0 && g.preferred != 0 && g.at == 0
         }
+        GroupKind::Saved { .. } => voters > 0 && placement > 0,
     }
 }
 

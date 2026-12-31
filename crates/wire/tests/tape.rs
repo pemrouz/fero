@@ -198,6 +198,13 @@ const CASES: &[(&str, Case)] = &[
     ("tape-sent", Case::Event(Event::Sent { link: 3, count: 1500 })),
     ("tape-fresh", Case::Event(Event::Fresh { resource: 300 })),
     ("tape-step", Case::Event(Event::Step { resource: 300, group: 1, room: 4096, asks: STEP_ENDS })),
+    ("tape-save", Case::Event(Event::Save { group: G_BACK, begins: true })),
+    ("tape-load", Case::Event(Event::Load { group: G_BACK, file: (3, 1 << 40, 9000), part: 2, at: 134, len: 65_600 })),
+    ("bad-tape-save-form-3", BadEvent(Bad::Save)),
+    ("bad-tape-save-flag-2", BadEvent(Bad::Flag)),
+    ("bad-tape-load-part-4", BadEvent(Bad::Save)),
+    ("bad-tape-load-empty", BadEvent(Bad::Save)),
+    ("bad-tape-load-past", BadEvent(Bad::Save)),
     (
         "tape-log-from",
         Case::Event(Event::LogFrom { link: 0, sub: 3, first: 120, cut: &[2, 7, 0, 0xac, 0x02, 0x01, 0x08, 5] }),
@@ -490,6 +497,19 @@ mod json {
                 num(group),
                 num(room),
                 hex(asks)
+            ),
+            Event::Save { group: g, begins } => {
+                format!("{{\"kind\":\"save\",\"group\":{},\"begins\":{begins}}}", group(g))
+            }
+            Event::Load { group: g, file: (hold, word, index), part, at, len } => format!(
+                "{{\"kind\":\"load\",\"group\":{},\"hold\":{},\"word\":{},\"index\":{},\"part\":{},\"at\":{},\"len\":{}}}",
+                group(g),
+                num(hold),
+                num(word),
+                num(index),
+                num(part),
+                num(at),
+                num(len)
             ),
             Event::Hand(h) => hand(h),
             Event::Called { call, input, threads } => format!(
@@ -830,6 +850,8 @@ fn one_of_each() -> Vec<Event<'static>> {
         Event::Free { free: u64::MAX, written: 1 << 40, reserve: 64 << 20, threads: u32::MAX, room: u64::MAX },
         Event::Held,
         Event::Step { resource: 300, group: u16::MAX, room: 1 << 20, asks: STEP_ENDS },
+        Event::Save { group: g, begins: false },
+        Event::Load { group: g, file: (u64::MAX, u64::MAX, 1), part: 3, at: u64::MAX - 1, len: 1 },
     ]
 }
 

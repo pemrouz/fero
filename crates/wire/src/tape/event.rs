@@ -285,6 +285,29 @@ pub enum Event<'a> {
     /// Kind 27: a seal held, with no body. It stands just before the input
     /// it holds, whose step seals nothing at its end (spec/SHELL.md 2.2).
     Held,
+    /// Kind 29, form 1: one step of the save of a group's rows
+    /// (spec/HEAL.md 2.10).
+    Save {
+        /// The group.
+        group: Group,
+        /// Whether it begins a save, any under way dropped.
+        begins: bool,
+    },
+    /// Kind 29, form 2: a run of a saved rows file, which a take loads
+    /// before its log lines. The bytes are the file's.
+    Load {
+        /// The group.
+        group: Group,
+        /// The file: the hold number, the server start's word and the
+        /// index its name gives (spec/DISK.md 2.7).
+        file: (u64, u64, u64),
+        /// 1 the head, 2 one or more whole row blocks, 3 the tables.
+        part: u8,
+        /// The run's first byte in the file.
+        at: u64,
+        /// How many bytes it has, at least 1.
+        len: u64,
+    },
 }
 
 impl Event<'_> {
@@ -331,6 +354,7 @@ impl Event<'_> {
             Event::Part { .. } | Event::PartPointed { .. } => kind::PART,
             Event::Free { .. } => kind::FREE,
             Event::Held => kind::HELD,
+            Event::Save { .. } | Event::Load { .. } => kind::SAVE,
         }
     }
 
@@ -376,6 +400,8 @@ impl Event<'_> {
                 4 + len64(list) + v(*of) + v(*count) + len64(rows) + len64(part)
             }
             Event::Held => 0,
+            Event::Save { .. } => 1 + GROUP + 1,
+            Event::Load { len, .. } => 1 + GROUP + 24 + 1 + 8 + v(*len),
         }
     }
 }
@@ -502,6 +528,21 @@ pub fn put_event(out: &mut Vec<u8>, e: &Event<'_>) {
             out.extend_from_slice(part);
         }
         Event::Held => {}
+        Event::Save { group, begins } => {
+            out.push(1);
+            put_group(out, group);
+            out.push(u8::from(*begins));
+        }
+        Event::Load { group, file: (hold, word, index), part, at, len } => {
+            out.push(2);
+            put_group(out, group);
+            for n in [hold, word, index] {
+                put_u64(out, *n);
+            }
+            out.push(*part);
+            put_u64(out, *at);
+            put_varint(out, *len);
+        }
     }
 }
 

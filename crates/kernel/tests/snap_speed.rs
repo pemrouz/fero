@@ -117,6 +117,7 @@ fn head(cursor: &[(u16, Version)], n: u64) -> Head<'_> {
         term: 1,
         voters: &[1],
         learners: &[],
+        config_at: 0,
         cursor,
     }
 }

@@ -213,6 +213,8 @@ pub struct Head<'a> {
     pub voters: &'a [u64],
     /// The learners there, rising.
     pub learners: &'a [u64],
+    /// The index of the entry that made that config, 0 for none.
+    pub config_at: u64,
     /// One position a slot held, the slots rising.
     pub cursor: &'a [(u16, Version)],
 }
@@ -234,8 +236,8 @@ pub struct Tables<'a> {
     /// writer time of the batch that last wrote it, by id rising; none in
     /// any other group (table 7).
     pub leases: &'a [(u64, u64)],
-    /// The system records of the group's log still in force, each with its
-    /// entry's index and its bytes as the log holds them, in log order.
+    /// The system records in force, each with its index and its bytes as a
+    /// log holds them, the indexes rising (SHAPES 9, "Table 9").
     pub system: &'a [(u64, &'a [u8])],
 }
 
@@ -380,6 +382,7 @@ impl Writer {
         put_u64(&mut head, h.term);
         put_peers(&mut head, h.voters);
         put_peers(&mut head, h.learners);
+        put_u64(&mut head, h.config_at);
         put_slots(&mut head, h.cursor);
         out.extend_from_slice(&head);
         out.extend_from_slice(&[0; 12]);
@@ -486,6 +489,8 @@ pub struct ReadHead<'a> {
     pub voters: Peers<'a>,
     /// The learners there.
     pub learners: Peers<'a>,
+    /// The index of the entry that made that config, 0 for none.
+    pub config_at: u64,
     /// The cursor.
     pub cursor: Slots<'a>,
     /// The digest the rows are held to.
@@ -834,13 +839,14 @@ pub fn head(bytes: &[u8]) -> Result<(ReadHead<'_>, u64), Bad> {
     if !voters.apart(&learners) {
         return Err(Bad::Field(Refused::BadList));
     }
+    let config_at = r.u64()?;
     let cursor = r.slots(Empty::Refused)?;
     let digest = r.u64()?;
     let covered = r.since(fields);
     if r.u32()? != crc32(covered) {
         return Err(Bad::HeadCrc);
     }
-    Ok((ReadHead { header, group, index, term, voters, learners, cursor, digest }, len64(r.since(from))))
+    Ok((ReadHead { header, group, index, term, voters, learners, config_at, cursor, digest }, len64(r.since(from))))
 }
 
 /// The rows' blocks of a snapshot whose head was read, checked a run of
@@ -962,8 +968,8 @@ pub fn tables(bytes: &[u8], rows: u64) -> Result<ReadTables<'_>, Bad> {
         place if place < rows => Ok(place),
         _ => Err(Bad::NoRow),
     })?;
-    // Records of one entry come in its order, so an index twice is in
-    // order: the second part counts them.
+    // Records of one index come in the kernel's order, so an index twice
+    // is in order: the second part counts them.
     let (mut last, mut n) = (0, 0u64);
     let system = run(&mut r, |r| {
         let index = r.u64()?;

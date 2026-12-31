@@ -39,6 +39,7 @@ pub fn file(o: &GroupOpts, cut: Cut, term: u64, rows: &[Owned]) -> Vec<u8> {
         term,
         voters: &[1, 2, 3],
         learners: &[],
+        config_at: 0,
         cursor: t.cursor(),
     };
     let mut out = Vec::new();

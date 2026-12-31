@@ -116,8 +116,11 @@ pub mod kind {
     pub const HELD: u8 = 27;
     /// A step's questions: call 10 (spec/STEPS.md).
     pub const STEP: u8 = 28;
+    /// A step of a group's save, or a run of a save loaded (spec/HEAL.md
+    /// 2.10).
+    pub const SAVE: u8 = 29;
     /// The highest kind; every kind from 1 to it is drawn but [`RETIRED`].
-    pub const LAST: u8 = 28;
+    pub const LAST: u8 = 29;
 }
 
 /// Appends the header of a tape file: SHAPES 6.2, file kind 3, version 3.

@@ -77,6 +77,7 @@ fn snapshot_write_and_read() {
         term: 1,
         voters: &[1, 2, 3],
         learners: &[],
+        config_at: 0,
         cursor: &[(0, v)],
     };
     let mut out = Vec::new();

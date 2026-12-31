@@ -1,0 +1,12 @@
+= {"form":"tape-event","event":{"kind":"load","group":{"resource":"0102030405060708090a0b0c0d0e0f10","group":"1"},"hold":"3","word":"1099511627776","index":"9000","part":"2","at":"134","len":"65600"}}
+1d                       # SHAPES 10.4 field 1 kind: 29, a save's step or a save loaded (11.10)
+37                       # SHAPES 10.4 field 2 length: varint, 55 bytes of body
+02                       # SHAPES 10.4 body: form u8, 2, a run of a saved rows file
+01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10 # SHAPES 10.4 body: group, SHAPES 2: the resource id, 16 bytes
+01 00                    # SHAPES 10.4 body: group, SHAPES 2: the group number u16, 1
+03 00 00 00 00 00 00 00  # SHAPES 10.4 body: the file's hold number u64, 3
+00 00 00 00 00 01 00 00  # SHAPES 10.4 body: its server start's word u64, 2^40
+28 23 00 00 00 00 00 00  # SHAPES 10.4 body: its index u64, 9,000
+02                       # SHAPES 10.4 body: part u8, 2, whole row blocks
+86 00 00 00 00 00 00 00  # SHAPES 10.4 body: the run's first byte u64, 134
+c0 80 04                 # SHAPES 10.4 body: its length varint, 65600

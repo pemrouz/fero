@@ -14,5 +14,5 @@
 03 00 00 00 00 00 00 00   # SHAPES 8 code 2 placement, in its order: a peer id u64, 3
 07 00 00 00 00 00 00 00   # SHAPES 8 code 2 placement, in its order: a peer id u64, 7
 00 00 00 00 00 00 00 00   # SHAPES 8 code 2 preferred member: a peer id u64, 0
-05                        # SHAPES 8 code 2 kind: u8, 5, which it does not name
+07                        # SHAPES 8 code 2 kind: u8, 7, which it does not name
 78 00 00 00 00 00 00 00   # SHAPES 8 code 2 at: u64, 120

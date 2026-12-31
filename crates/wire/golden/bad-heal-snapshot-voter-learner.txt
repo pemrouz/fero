@@ -16,6 +16,7 @@ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af  # SHAPES 6.2 field 6 member id:
 07 00 00 00 00 00 00 00   # SHAPES 9 field 5 voters: a peer id u64, 7
 01                        # SHAPES 9 field 5 learners: a varint count, 1
 07 00 00 00 00 00 00 00   # SHAPES 9 field 5 learners: a peer id u64, 7
+24 00 00 00 00 00 00 00   # SHAPES 9 field 5 the index of the entry that made them: u64, 36
 03                        # SHAPES 3.3 field 4 count: varint, 3
 c4 03                     # SHAPES 3.3 field 5 slot: u16, 964
 00 01                     # SHAPES 3.3 field 6 position
@@ -24,7 +25,7 @@ c4 03                     # SHAPES 3.3 field 5 slot: u16, 964
 ba 0a                     # SHAPES 3.3 field 5 slot: u16, 2746
 00 03                     # SHAPES 3.3 field 6 position
 3f 16 66 e4 65 a6 cb a2   # SHAPES 9 field 9 digest: FNV-1a 64 over field 7, 0xa2cba665e466163f
-cd bb 96 e7               # SHAPES 9 field 10 head checksum: crc over fields 2 to 6 and 9, 0xe796bbcd
+d4 61 a2 5d               # SHAPES 9 field 10 head checksum: crc over fields 2 to 6 and 9, 0x5da261d4
 03                        # SHAPES 9 field 7 rows: a block, its varint count, 3
 01 02 09                  # SHAPES 7.6 field 6 per row key: the row key's list, slot 964
 00 01                     # SHAPES 7.6 field 7 per row version: a position, 0 1
