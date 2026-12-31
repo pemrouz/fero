@@ -92,7 +92,9 @@ const realRun = async (at: string, threads: Setting, kill = false): Promise<{ tr
     for (const s of servers) await s.line('up ', 60_000)
     await servers[1]?.line('lead 0 ', 60_000)
     await servers[1]?.line('lead 1 ', 60_000)
-    const to = (k: number): string => [hosts[k], ...hosts.filter((_, j) => j !== k)].join(',')
+    // A writer whose link is not up in 200 ms goes to its next server, as on a busy machine. That is
+    // never the leader: a write asked there may have its answer in the tape end a kill takes.
+    const to = (k: number): string => [hosts[k], hosts[2 - k]].join(',')
     const load = (file: string, args: string[]): Proc => {
       const p = new Proc(path.join(RELEASE, file), args)
       rest.push(p)
