@@ -216,8 +216,7 @@ fn hint_case(t: &mut Tables) -> u32 {
     let last = u32::from(t.per) * u32::try_from(t.homes.len()).unwrap() - 1;
     round_all(t, |t, home, _, k, _| {
         let r = &t.hints[ix(k)][ix(t.hinted & 1)];
-        let index = t.homes[ix(home)].index();
-        black_box(t.homes[ix(home)].apply(index, black_box(r)).unwrap());
+        black_box(t.homes[ix(home)].apply(2, black_box(r)).unwrap());
         if k == last {
             t.hinted += 1;
         }
@@ -225,18 +224,16 @@ fn hint_case(t: &mut Tables) -> u32 {
 }
 
 fn members_case(t: &mut Tables) -> u32 {
-    let index = t.homes[0].index();
     for k in 0..INPUTS {
         let r = if k & 1 == 0 { &t.members } else { &t.twin };
-        black_box(t.homes[0].apply(index, black_box(r)).unwrap());
+        black_box(t.homes[0].apply(2, black_box(r)).unwrap());
     }
     INPUTS
 }
 
 fn members_again_case(t: &mut Tables) -> u32 {
-    let index = t.homes[0].index();
     for _ in 0..INPUTS {
-        black_box(t.homes[0].apply(index, black_box(&t.members)).unwrap());
+        black_box(t.homes[0].apply(2, black_box(&t.members)).unwrap());
     }
     INPUTS
 }

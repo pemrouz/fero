@@ -51,7 +51,8 @@ use wire::{Reader, Version};
 use crate::chunks::Chunks;
 use crate::effect::Span;
 use crate::input::Input;
-use crate::node::{made, HandTo, Held, Node, NodeOut, Resource, LOCAL};
+use crate::node::{HandTo, Node, NodeOut, LOCAL};
+use crate::resource::{made, Held, Other, Resource};
 use crate::route::{reason, said, LAYOUT};
 
 /// The one local link call 1 serves in slice 1, as call 3 does.
@@ -437,7 +438,7 @@ impl Node {
             chunks: Chunks::new(),
             groups: [held(0), held(1)],
             opened: false,
-            other: crate::node::Other::default(),
+            other: Other::default(),
             founds: crate::opens::Founds::No,
             woke: false,
             homes: None,

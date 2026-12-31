@@ -263,6 +263,7 @@ const CASES: &[&str] = &[
     "bad-heal-snapshot-file-kind",
     "bad-heal-snapshot-format-2",
     "bad-heal-snapshot-head-crc",
+    "bad-heal-snapshot-own-crc",
     "bad-heal-snapshot-row-empty-key",
     "bad-heal-snapshot-row-trailing",
     "bad-heal-snapshot-row-twice",
@@ -763,9 +764,11 @@ fn snapshot_line(x: &snapshot::Read<'_>) -> (String, Vec<u8>) {
         &mut out,
         &snapshot::Head {
             header: h.header,
+            own: h.own,
             group: h.group,
             index: h.index,
             term: h.term,
+            offset: h.offset,
             voters: &voters,
             learners: &learners,
             config_at: h.config_at,
@@ -803,12 +806,16 @@ fn snapshot_line(x: &snapshot::Read<'_>) -> (String, Vec<u8>) {
         )
     };
     let line = format!(
-        "{{\"form\":\"journal\",\"shape\":\"snapshot\",\"header\":{{\"epoch\":{},\"member\":{}}},\"group\":{},\"index\":{},\"term\":{},\"voters\":{},\"learners\":{},\"config_at\":{},\"cursor\":{},\"digest\":\"{:016x}\",\"rows\":{},\"streams\":{},\"writer_time\":{},\"sessions\":{},\"lapsed\":{},\"leases\":{},\"fences\":{},\"extras\":{},\"system\":{}}}",
+        "{{\"form\":\"journal\",\"shape\":\"snapshot\",\"header\":{{\"epoch\":{},\"member\":{}}},\"own\":[{},{},{}],\"group\":{},\"index\":{},\"term\":{},\"offset\":{},\"voters\":{},\"learners\":{},\"config_at\":{},\"cursor\":{},\"digest\":\"{:016x}\",\"rows\":{},\"streams\":{},\"writer_time\":{},\"sessions\":{},\"lapsed\":{},\"leases\":{},\"fences\":{},\"extras\":{},\"system\":{}}}",
         num(h.header.epoch),
         hex(&h.header.member),
+        num(h.own.mark),
+        num(h.own.term),
+        num(h.own.vote),
         group(&h.group),
         num(h.index),
         num(h.term),
+        num(h.offset),
         ids(&voters),
         ids(&learners),
         num(h.config_at),
@@ -1057,7 +1064,7 @@ fn every_heal_file_reads_as_its_meaning_and_writes_back_or_is_refused_by_name() 
             Err(e) => panic!("{e}"),
         }
     }
-    assert!(good == 85 && bad == 200, "{good} good and {bad} bad files");
+    assert!(good == 85 && bad == 201, "{good} good and {bad} bad files");
 }
 
 #[test]
@@ -1228,7 +1235,7 @@ fn cut_by_hand(good: &[u8], rows: &[snapshot::Row<'_>], cuts: &[usize]) -> Vec<u
     let digest = wire::slot::fnv1a64(&blocks);
     let d = rows_at - 12;
     out[d..d + 8].copy_from_slice(&digest.to_le_bytes());
-    let crc = crc32(&out[36..d + 8]);
+    let crc = crc32(&out[wire::num::ix64(snapshot::FIELDS)..d + 8]);
     out[d + 8..d + 12].copy_from_slice(&crc.to_le_bytes());
     out.extend_from_slice(&blocks);
     out.extend_from_slice(&good[tables_at..]);
@@ -1248,9 +1255,11 @@ fn a_snapshot_past_64_kib_is_cut_into_blocks_by_the_rule() {
         .collect();
     let h = snapshot::Head {
         header: Header { epoch: 1, member: [9; 16] },
+        own: snapshot::Own::default(),
         group: Group { resource: [1; 16], group: 0 },
         index: 3,
         term: 1,
+        offset: 5,
         voters: &[1],
         learners: &[],
         config_at: 0,

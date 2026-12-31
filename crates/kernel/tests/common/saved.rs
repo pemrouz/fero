@@ -6,7 +6,7 @@
 use kernel::snap::{Cut, Load, Piece, Size};
 use kernel::{Chunks, Group, GroupOpts};
 use wire::file::Header;
-use wire::snapshot::{read, seal, Extra, Head, Row, Rows, Writer};
+use wire::snapshot::{read, seal, Extra, Head, Own, Row, Rows, Writer};
 use wire::tape;
 use wire::Version;
 
@@ -31,12 +31,14 @@ pub fn piece(cut: &mut Cut, g: &Group, c: &Chunks, size: Size, rows: &mut Vec<Ow
 /// The file of a cut that is done: its `rows`, as its pieces gave them,
 /// and its tables, its index of term `term`.
 pub fn file(o: &GroupOpts, cut: Cut, term: u64, rows: &[Owned]) -> Vec<u8> {
-    let (index, t) = (cut.index(), cut.into_tables());
+    let (index, offset, t) = (cut.index(), cut.offset(), cut.into_tables());
     let head = Head {
         header: Header { epoch: 1, member: [9; 16] },
+        own: Own::default(),
         group: tape::Group { resource: o.resource, group: o.group },
         index,
         term,
+        offset,
         voters: &[1, 2, 3],
         learners: &[],
         config_at: 0,

@@ -1,12 +1,13 @@
 //! A local snapshot's file (SHAPES 6.8 and 9; spec/HEAL.md 2.10, 3.5),
-//! slice 2's: the file header (6.2, file kind 4), then section 9 from its
-//! field 2 on.
+//! slice 2's: the file header (6.2, file kind 4), what the file says of its
+//! copy alone ([`Own`]: the mark, the term and the vote, `u64` each, then
+//! their `crc`), then section 9 from its field 2 on.
 //!
 //! **The bytes, in order.** The format (`u16`, 1: rows as key, version and
-//! bytes, 11.9); the group (18 bytes); the last index and term (`u64`
-//! each); the members, voters then learners, each a `varint` count then a
-//! peer id `u64` each, rising; the cursor, one position a slot held (3.3
-//! fields 4 to 6); then fields 9 and 10, which SHAPES puts before the rows
+//! bytes, 11.9); the group (18 bytes); the last index, its term and the
+//! last record's offset there (`u64` each); the members, voters then
+//! learners, each a `varint` count then a peer id `u64` each, rising; the
+//! cursor, one position a slot held (3.3 fields 4 to 6); then fields 9 and 10, which SHAPES puts before the rows
 //! so a reader checks the head before it reads a row: the digest (`u64`,
 //! FNV-1a 64 over field 7's bytes, its blocks and checksums, the ending
 //! block among them) and the head's checksum (`crc` over fields 2 to 6
@@ -67,6 +68,9 @@ pub const FILE_KIND: u8 = 4;
 pub const FILE_VERSION: u16 = 1;
 /// Section 9 field 2's format: rows as key, version and bytes (11.9).
 pub const FORMAT: u16 = 1;
+/// Where section 9's field 2 begins in a file, after its header and its
+/// own part.
+pub const FIELDS: u64 = file::HEADER as u64 + 28;
 /// A block ends after the row that brings its bytes to this or more.
 pub const BLOCK: u64 = 1 << 16;
 
@@ -87,6 +91,8 @@ pub const HAS_CURRENT: u8 = 1 << 2;
 pub enum Bad {
     /// The file header's refusal (6.2).
     Header(file::Bad),
+    /// An own part whose checksum is not its fields'.
+    OwnCrc,
     /// A field's own refusal: bytes that end inside a field, or a field
     /// not in its one form.
     Field(Refused),
@@ -198,17 +204,34 @@ pub struct Stream<'a> {
     pub answers: &'a [Answer],
 }
 
+/// What a file says of its copy alone, which two copies' files of one index
+/// need not share (SHAPES 9 field 1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Own {
+    /// A chain number of the log of the header's server start: every line of
+    /// the group up to it is in the rows (spec/DISK.md 2.7).
+    pub mark: u64,
+    /// The copy's Raft term.
+    pub term: u64,
+    /// Its vote in that term, 0 for none.
+    pub vote: u64,
+}
+
 /// A snapshot's head, to write: what is known before its first row.
 #[derive(Clone, Copy, Debug)]
 pub struct Head<'a> {
     /// The file header's epoch and member id.
     pub header: Header,
+    /// What it says of its copy alone.
+    pub own: Own,
     /// Whose rows.
     pub group: Group,
     /// The last index it holds.
     pub index: u64,
     /// Its term.
     pub term: u64,
+    /// The offset of the last record there, 0 for none.
+    pub offset: u64,
     /// The voters there, rising.
     pub voters: &'a [u64],
     /// The learners there, rising.
@@ -374,12 +397,19 @@ impl Writer {
     /// empty for fields 9 and 10.
     pub fn new(out: &mut Vec<u8>, h: &Head<'_>) -> Writer {
         put_header(out, FILE_KIND, FILE_VERSION, &h.header);
+        let own = out.len();
+        for v in [h.own.mark, h.own.term, h.own.vote] {
+            put_u64(out, v);
+        }
+        let crc = crc32(out.get(own..).unwrap_or_default());
+        out.extend_from_slice(&crc.to_le_bytes());
         let mut head = Vec::new();
         put_u16(&mut head, FORMAT);
         head.extend_from_slice(&h.group.resource);
         put_u16(&mut head, h.group.group);
         put_u64(&mut head, h.index);
         put_u64(&mut head, h.term);
+        put_u64(&mut head, h.offset);
         put_peers(&mut head, h.voters);
         put_peers(&mut head, h.learners);
         put_u64(&mut head, h.config_at);
@@ -440,7 +470,7 @@ impl Writer {
             put_u64(o, index);
             put_bytes(o, record);
         });
-        let at = u64::from(file::HEADER) + len64(&self.head);
+        let at = FIELDS + len64(&self.head);
         let mut sealed = [0; 12];
         put_u64(&mut self.head, digest);
         sealed[..8].copy_from_slice(&digest.to_le_bytes());
@@ -479,12 +509,16 @@ pub fn seal(file: &mut [u8], (at, sealed): &Sealed) {
 pub struct ReadHead<'a> {
     /// The file header's epoch and member id.
     pub header: Header,
+    /// What it says of its copy alone.
+    pub own: Own,
     /// Whose rows.
     pub group: Group,
     /// The last index it holds.
     pub index: u64,
     /// Its term.
     pub term: u64,
+    /// The offset of the last record there, 0 for none.
+    pub offset: u64,
     /// The voters there.
     pub voters: Peers<'a>,
     /// The learners there.
@@ -821,12 +855,18 @@ fn run<'a, K: Ord + Copy>(
 /// many bytes it takes, or [`Refused::PastEnd`] when `bytes` end inside it.
 ///
 /// # Errors
-/// As [`Bad`] names: the file header's refusal, a field's, a format other
-/// than 1, a head that does not check.
+/// As [`Bad`] names: the file header's refusal, a field's, an own part
+/// or a head that does not check, a format other than 1.
 pub fn head(bytes: &[u8]) -> Result<(ReadHead<'_>, u64), Bad> {
     let mut r = Reader::new(bytes);
     let from = r;
     let header = r.file_header(FILE_KIND, FILE_VERSION).map_err(Bad::Header)?;
+    let first = r;
+    let own = Own { mark: r.u64()?, term: r.u64()?, vote: r.u64()? };
+    let covered = r.since(first);
+    if r.u32()? != crc32(covered) {
+        return Err(Bad::OwnCrc);
+    }
     let fields = r;
     if r.u16()? != FORMAT {
         return Err(Bad::Format);
@@ -834,6 +874,7 @@ pub fn head(bytes: &[u8]) -> Result<(ReadHead<'_>, u64), Bad> {
     let group = Group { resource: r.take16()?, group: r.u16()? };
     let index = r.u64()?;
     let term = r.u64()?;
+    let offset = r.u64()?;
     let voters = r.peers()?;
     let learners = r.peers()?;
     if !voters.apart(&learners) {
@@ -846,12 +887,15 @@ pub fn head(bytes: &[u8]) -> Result<(ReadHead<'_>, u64), Bad> {
     if r.u32()? != crc32(covered) {
         return Err(Bad::HeadCrc);
     }
-    Ok((ReadHead { header, group, index, term, voters, learners, config_at, cursor, digest }, len64(r.since(from))))
+    Ok((
+        ReadHead { header, own, group, index, term, offset, voters, learners, config_at, cursor, digest },
+        len64(r.since(from)),
+    ))
 }
 
 /// The rows' blocks of a snapshot whose head was read, checked a run of
 /// bytes at a time.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct RowBlocks {
     /// The last row's slot and key.
     last: Option<(u16, Vec<u8>)>,

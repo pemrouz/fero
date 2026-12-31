@@ -66,7 +66,8 @@ use crate::judge::LEFT_OUT;
 use crate::lead::{MOVED, NO_LEADER, UNKNOWN};
 use crate::line::item;
 use crate::link::{self, BAD_SHAPE, VERSION};
-use crate::node::{Held, Node, NodeOut, Resource, LOCAL};
+use crate::node::{Node, NodeOut, LOCAL};
+use crate::resource::{Held, Resource};
 use crate::sessions::LAPSE_LINK;
 
 /// Bit 0 of a reply's tag: the answer carries field 12.
@@ -163,7 +164,7 @@ impl Node {
         self.touch(number);
         let clock = self.writer_clock();
         let r = self.resources.get_mut(&number).expect(open);
-        let g = &mut r.groups[ix(u32::from(group))].as_mut().expect(crate::node::HELD).g;
+        let g = &mut r.groups[ix(u32::from(group))].as_mut().expect(crate::resource::HELD).g;
         g.clocked(clock);
         match self.drive.as_ref().and_then(|d| d.held((r.id, group))) {
             Some(log) if self.sessions.is(number) => {
@@ -411,7 +412,7 @@ impl Node {
         loop {
             self.touch(number);
             let r = self.resources.get_mut(&number).expect("kernel: a resource routed to is open");
-            r.groups[ix(u32::from(group))].as_mut().expect(crate::node::HELD).g.step(
+            r.groups[ix(u32::from(group))].as_mut().expect(crate::resource::HELD).g.step(
                 &mut r.chunks,
                 Input::Call(call),
                 &mut self.fx,

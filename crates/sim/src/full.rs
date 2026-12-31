@@ -2819,6 +2819,7 @@ fn kind_of(i: &NodeIn<'_>) -> u8 {
         NodeIn::Hand(_) => 23,
         NodeIn::Called { .. } => 24,
         NodeIn::Part { .. } | NodeIn::Taken { .. } => 25,
+        NodeIn::Save { .. } | NodeIn::Load { .. } => 29,
     }
 }
 

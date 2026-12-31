@@ -4,6 +4,7 @@
 //! clients are sent on; and the same step asks the store thread for it.
 
 use kernel::opens::{StoreAsk, KEEP, WRITE};
+use kernel::saves::Save;
 use kernel::Group;
 use wire::tape::Hand;
 
@@ -185,6 +186,26 @@ fn n_lost_a_lost_table_is_asked_for_and_comes_back_where_it_stood() {
     assert_eq!(t.send(1, &[w(7, 0, 3)]), []);
     assert_eq!(t.commits(0).len(), 1);
     t.done();
+}
+
+/// A save under way as the table is lost ends there: its cut never saw what
+/// the group applies once the table is held again.
+#[test]
+fn n_lost_a_save_under_way_ends_with_the_table() {
+    let mut t = applied();
+    let save = |t: &mut T, begins| {
+        t.step(NodeIn::Save { group: tape::Group { resource: id(), group: 0 }, begins });
+        t.out.save.take().expect("a save's step answers")
+    };
+    assert!(matches!(save(&mut t, true), Save::Head(_)));
+    t.durable();
+    t.step(NodeIn::Hand(Hand::Holder { resource: 1, address: B }));
+    t.step(NodeIn::Store { resource: 1, form: KEEP, id: id() });
+    let mut rows = logged(&t);
+    rows.push(RowBody::Hard { term: 1, vote: 0, commit: 2 });
+    restored(&mut t, rows);
+    assert_eq!(at(&t), 2, "held again");
+    assert_eq!(save(&mut t, false), Save::Gone);
 }
 
 /// The app hears of it as of an open that waits (kind 15): the loss and

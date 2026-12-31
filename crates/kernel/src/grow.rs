@@ -418,7 +418,7 @@ impl Node {
 
     /// The resource's number and the copy of `key`, while this Node leads
     /// it and no batch of it waits.
-    fn led(&mut self, key: Key) -> Option<(u64, &mut crate::node::Held)> {
+    fn led(&mut self, key: Key) -> Option<(u64, &mut crate::resource::Held)> {
         let number = *self.ids.get(&key.0)?;
         let h = self.resources.get_mut(&number)?.groups[ix(u32::from(key.1))].as_mut()?;
         (h.term.is_some() && !h.waits).then_some((number, h))

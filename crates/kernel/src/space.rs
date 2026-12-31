@@ -7,7 +7,8 @@
 //! or low.
 
 use crate::full::{Level, Space};
-use crate::node::{Node, NodeIn, NodeOut, Resource};
+use crate::node::{Node, NodeIn, NodeOut};
+use crate::resource::Resource;
 
 /// The snapshot room of a group whose rows hold no byte (E-29).
 const ROOM_BASE: u64 = 64 << 10;

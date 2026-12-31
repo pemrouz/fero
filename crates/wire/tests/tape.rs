@@ -238,7 +238,7 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-log-past-pointer-first", BadEvent(Bad::EmptyPointer)),
     ("bad-tape-kind-0", BadEvent(Bad::Kind)),
     ("bad-tape-kind-18", BadEvent(Bad::Kind)),
-    ("bad-tape-kind-29", BadEvent(Bad::Kind)),
+    ("bad-tape-kind-30", BadEvent(Bad::Kind)),
     // Kinds 23 to 25 (SHAPES 10.4).
     ("tape-hand-leader", Case::Event(Event::Hand(Hand::Leader { resource: 3, group: G_BACK, term: 300, leader: 2 }))),
     ("tape-hand-coming", Case::Event(Event::Hand(Hand::Coming { resource: 300, sessions: SESSIONS_TWO }))),

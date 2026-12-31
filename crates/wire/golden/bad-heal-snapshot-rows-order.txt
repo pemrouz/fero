@@ -6,11 +6,16 @@ f5 46 45 52               # SHAPES 6.2 field 1 magic: "a fero v5 file"
 03 00 00 00 00 00 00 00   # SHAPES 6.2 field 5 lease epoch: u64, 3
 a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af  # SHAPES 6.2 field 6 member id: 16 bytes
 02 ce d8 85               # SHAPES 6.2 field 7 checksum: crc over fields 1 to 6, 0x85d8ce02
+3c 00 00 00 00 00 00 00   # SHAPES 9 field 1 the mark: u64, 60
+06 00 00 00 00 00 00 00   # SHAPES 9 field 1 the copy's term: u64, 6
+07 00 00 00 00 00 00 00   # SHAPES 9 field 1 its vote: u64, 7
+7b 89 23 c0               # SHAPES 9 field 1 checksum: crc over the mark, the term and the vote, 0xc023897b
 01 00                     # SHAPES 9 field 2 format: u16, 1 (11.9)
 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 9 field 3 group: the resource id, 16 bytes
 01 00                     # SHAPES 9 field 3 group: the group number u16, 1
 28 00 00 00 00 00 00 00   # SHAPES 9 field 4 last index: u64, 40
 05 00 00 00 00 00 00 00   # SHAPES 9 field 4 its term: u64, 5
+32 00 00 00 00 00 00 00   # SHAPES 9 field 4 the last offset there: u64, 50
 03                        # SHAPES 9 field 5 voters: a varint count, 3
 03 00 00 00 00 00 00 00   # SHAPES 9 field 5 voters: a peer id u64, 3
 07 00 00 00 00 00 00 00   # SHAPES 9 field 5 voters: a peer id u64, 7
@@ -26,7 +31,7 @@ c4 03                     # SHAPES 3.3 field 5 slot: u16, 964
 ba 0a                     # SHAPES 3.3 field 5 slot: u16, 2746
 00 03                     # SHAPES 3.3 field 6 position
 79 ba e1 96 00 44 94 dc   # SHAPES 9 field 9 digest: FNV-1a 64 over field 7, 0xdc94440096e1ba79
-77 3f 6c 66               # SHAPES 9 field 10 head checksum: crc over fields 2 to 6 and 9, 0x666c3f77
+e8 22 72 37               # SHAPES 9 field 10 head checksum: crc over fields 2 to 6 and 9, 0x377222e8
 03                        # SHAPES 9 field 7 rows: a block, its varint count, 3
 01 01 02 70 31            # SHAPES 7.6 field 6 per row key: the row key's list, slot 2746
 00 03                     # SHAPES 7.6 field 7 per row version: a position, 0 3

@@ -23,6 +23,7 @@ pub mod golden;
 pub mod notices;
 pub mod peers;
 pub mod saved;
+pub mod saves;
 pub mod writer;
 
 /// The names `raft_door.rs` and `threads.rs` open, each founded in an

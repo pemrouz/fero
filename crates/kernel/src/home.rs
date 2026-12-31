@@ -25,10 +25,9 @@
 //! size as the last of its kind fits the room the last one left
 //! (`tests/home_room.rs`).
 //!
-//! Node does not call it yet: the wiring is owed (HEAL 6, "Owed to Node
-//! and the front"), with what `wire`'s second half owes:
-//! its readers of a batch and a record taking kind 4, so a group's apply
-//! reaches its system records.
+//! Both give the records in force back ([`Home::records`],
+//! [`Own::records`]), which a save holds (SHAPES 9, "Table 9"): a table fed
+//! them equals the one that gave them.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -38,6 +37,8 @@ use wire::answer::Run;
 use wire::num::{ix, ix64, len64};
 use wire::system::{Body, Gate, GroupKind, GroupRead, Ids, Members, Recover, System};
 use wire::{Reader, Refused};
+
+mod records;
 
 /// The most runs a slot table may have for [`Home::group_of`] to search
 /// them: above it the table keeps a list of each slot's group, 8 KiB, which
@@ -183,8 +184,6 @@ pub struct Home {
     /// The index of the first entry the table took a record from: the
     /// resource's first entry.
     first: Option<u64>,
-    /// The index of the last entry a record was applied from.
-    index: u64,
     members: Vec<Member>,
     /// The members record's bytes as applied, for the table of machines.
     record: Vec<u8>,
@@ -206,7 +205,6 @@ impl PartialEq for Home {
     fn eq(&self, other: &Home) -> bool {
         let counted = |c: &&(u64, u32)| c.1 != 0;
         self.first == other.first
-            && self.index == other.index
             && self.members == other.members
             && self.record == other.record
             && self.settings == other.settings
@@ -233,20 +231,14 @@ impl Home {
     /// # Errors
     /// As `wire`'s reader of a system record, and [`Refused::Trailing`]
     /// for bytes after it. Nothing changes then.
-    ///
-    /// # Panics
-    /// When `index` is below the last record's: the caller's fault.
     pub fn apply(&mut self, index: u64, record: &[u8]) -> Result<Applied, Refused> {
-        assert!(index >= self.index, "a home record applied below the last one's index: the caller's fault");
         // The members record as held, again: it was read and taken when it
         // came, so it changes nothing and is not read again. Any other
         // record differs in length or bytes at once.
         if !self.record.is_empty() && record == self.record.as_slice() {
-            self.index = index;
             return Ok(Applied::Nothing);
         }
         let s = read(record)?;
-        self.index = index;
         // Every copy of every group keeps the home records: switched off,
         // the table keeps none.
         Ok(rule!("home-records.1", self.keep(index, record, &s), off = Applied::Nothing))
@@ -369,13 +361,6 @@ impl Home {
     #[must_use]
     pub fn first(&self) -> Option<u64> {
         self.first
-    }
-
-    /// The index of the last entry a record was applied from, whatever
-    /// it changed: the index the table stands at.
-    #[must_use]
-    pub fn index(&self) -> u64 {
-        self.index
     }
 
     /// The room the table's buffers hold, in bytes: its own lists and each
@@ -509,15 +494,16 @@ impl Home {
 
     /// A group record, by its kind (HEAL 2.2, "As built in the kernel"):
     /// the bits of [`moved`] it changed, 0 for none. A founding record
-    /// comes here only to be made.
+    /// comes here only to be made, and one a save holds is taken whole.
     fn group(&mut self, g: &GroupRead<'_>) -> u8 {
         let at = ix(u32::from(g.group));
-        if g.kind == GroupKind::Founding {
+        if let GroupKind::Founding | GroupKind::Saved { .. } = g.kind {
             if self.groups.len() <= at {
                 self.groups.resize_with(at + 1, Rec::default);
             }
             let rec = &mut self.groups[at];
             rec.made = true;
+            rec.placed = matches!(g.kind, GroupKind::Saved { placed: true });
             let mut moved = moved::MADE | rec.config(g) | rec.placement(g.placement) | rec.at(g.at);
             if rec.incarnation != g.incarnation {
                 rec.incarnation = g.incarnation;
@@ -591,7 +577,7 @@ impl Home {
                 moved
             }
             GroupKind::LeadHint => prefer(&mut self.prefers, rec, g.preferred),
-            GroupKind::Founding => 0,
+            GroupKind::Founding | GroupKind::Saved { .. } => 0,
         }
     }
 }
@@ -726,13 +712,13 @@ pub struct Fold {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Own {
     group: u16,
-    index: u64,
     placement: Vec<u64>,
     placed: u64,
     settings: Option<(u64, u64)>,
     version: Option<(u8, u64)>,
     fold: Option<Fold>,
     incarnation: u64,
+    recovered: u64,
     kept: Vec<u64>,
 }
 
@@ -742,13 +728,13 @@ impl Own {
     pub fn new(group: u16) -> Own {
         Own {
             group,
-            index: 0,
             placement: Vec::new(),
             placed: 0,
             settings: None,
             version: None,
             fold: None,
             incarnation: 0,
+            recovered: 0,
             kept: Vec::new(),
         }
     }
@@ -758,13 +744,8 @@ impl Own {
     ///
     /// # Errors
     /// As [`Home::apply`].
-    ///
-    /// # Panics
-    /// As [`Home::apply`].
     pub fn apply(&mut self, index: u64, record: &[u8]) -> Result<Applied, Refused> {
-        assert!(index >= self.index, "a group's record applied below the last one's index: the caller's fault");
         let s = read(record)?;
-        self.index = index;
         Ok(match s.body {
             Body::Placement(p) => {
                 self.placement.clear();
@@ -801,6 +782,7 @@ impl Own {
                     return Ok(Applied::Nothing);
                 }
                 self.incarnation = r.incarnation;
+                self.recovered = index;
                 self.kept.clear();
                 self.kept.extend(r.kept.iter());
                 Applied::Recover
@@ -866,12 +848,5 @@ impl Own {
     #[must_use]
     pub fn kept(&self) -> &[u64] {
         &self.kept
-    }
-
-    /// The index of the last entry a record was applied from, whatever
-    /// it changed: the index the table stands at.
-    #[must_use]
-    pub fn index(&self) -> u64 {
-        self.index
     }
 }

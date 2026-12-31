@@ -270,6 +270,24 @@ impl Sessions {
         self.resource == Some(number)
     }
 
+    /// `session`'s lease row of group `group` written: the table takes it,
+    /// and any set of a lease row makes its session known, on a thread
+    /// (`threaded`) a register to hand out.
+    fn leased(&mut self, key: &Key, threaded: bool, group: u16, session: u64, lease: Lease) {
+        self.groups[ix(u32::from(group))].set(session, Some(lease));
+        if !self.lapsed.contains(&session) && self.known.add(key, session) && threaded {
+            self.registered.push(session);
+        }
+    }
+
+    /// What a save of group `group`, whose slots are `held`, carries of its
+    /// log's sessions: those it lapsed, and each lease with its writer time.
+    pub(crate) fn saved(&self, group: u16, (first, count): (u32, u32), cut: &mut crate::snap::Cut) {
+        let here = |s: &u64| u32::from(slot_of(&hex(*s), SLOT_MASK)).wrapping_sub(first) < count;
+        let leases = self.groups[ix(u32::from(group))].rows.iter().map(|(&session, l)| (session, l.time));
+        cut.sessions(self.lapsed.iter().copied().filter(here), leases);
+    }
+
     /// The step's end under `Threads::Group`: its registers are handed out
     /// ([`Node::registers`]), those of the step before dropped.
     pub(crate) fn hand_registers(&mut self) {
@@ -404,23 +422,49 @@ impl Node {
         let time = batch.head().time;
         let threaded = self.thread.is_some();
         let s = &mut self.sessions;
-        let table = &mut s.groups[ix(u32::from(group))];
         for rec in batch.records() {
             let Body::Change { change, .. } = rec.body else { continue };
             let Some(session) = session_of(change.rows()) else { continue };
             if change.ty() == Type::Remove && change.path().left() == 0 {
-                table.set(session, None);
+                s.groups[ix(u32::from(group))].set(session, None);
                 lapsed.push(session);
             } else {
                 let version = crate::apply::version(0, rec.seq);
-                table.set(session, Some(Lease { version, time }));
-                // Any set of a lease row makes its session known.
-                if !s.lapsed.contains(&session) && s.known.add(&self.index_key, session) && threaded {
-                    s.registered.push(session);
-                }
+                s.leased(&self.index_key, threaded, group, session, Lease { version, time });
             }
         }
         lapsed
+    }
+
+    /// Group `group` of `#sessions` loaded a save whose tables are `t`
+    /// (SHAPES 9 field 8, tables 6 and 7): its lease rows are in the table,
+    /// each at its row's version, and the sessions its log lapsed go to
+    /// every other group, as a lapse does: under `Threads::Group` once every
+    /// other thread holds them (form 2).
+    pub(crate) fn sessions_loaded(&mut self, number: u64, group: u16, t: &wire::snapshot::ReadTables<'_>) {
+        let threaded = self.thread.is_some();
+        let r = self.resources.get_mut(&number).expect("kernel: a resource loaded is open");
+        let h = r.groups[ix(u32::from(group))].as_mut().expect(crate::resource::HELD);
+        let (mut path, mut key, mut value) = (Vec::new(), Vec::new(), Vec::new());
+        for (session, time) in t.leases() {
+            let text = hex(session);
+            path.clear();
+            let text = core::str::from_utf8(&text).expect("kernel: hex digits are text");
+            wire::change::put_steps(&mut path, &[Step::Text(text)]);
+            let place = h.g.place_of(&r.chunks, &path);
+            let row = place.and_then(|k| h.g.place_at(&r.chunks, k, &mut key, &mut value));
+            let (_, version, _) = row.expect("kernel: a save's lease is of a row it holds (spec/HEAL.md 2.10)");
+            self.sessions.leased(&self.index_key, threaded, group, session, Lease { version, time });
+        }
+        let lapsed = t.lapsed();
+        if !threaded {
+            for session in lapsed {
+                self.feed(session);
+            }
+        } else if !lapsed.is_empty() {
+            h.lapsing = true;
+            self.coming(number, group, lapsed);
+        }
     }
 
     /// The sessions entry `entry` of `#sessions` would lapse at its apply:

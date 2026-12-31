@@ -335,7 +335,7 @@ impl Model {
                 }
             }
             GroupKind::LeadHint => k.preferred = s.preferred,
-            GroupKind::Founding => unreachable!(),
+            GroupKind::Founding | GroupKind::Saved { .. } => unreachable!(),
         }
         self.groups.insert(s.group, k);
     }
@@ -405,7 +405,7 @@ impl Draw {
             at: 0,
         };
         match kind {
-            GroupKind::Founding => {
+            GroupKind::Founding | GroupKind::Saved { .. } => {
                 s.voters = vec![A];
                 s.leader = A;
                 s.placement = vec![A];

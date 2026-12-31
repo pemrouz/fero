@@ -39,7 +39,8 @@ use wire::tape::{Hand, MOST_TARGET};
 
 use crate::line::item;
 use crate::live::{remote, KEPT};
-use crate::node::{HandTo, Node, NodeOut, Resource};
+use crate::node::{HandTo, Node, NodeOut};
+use crate::resource::Resource;
 
 /// How a point ends: reached, or not, its readers then sent to a server
 /// when one is known.

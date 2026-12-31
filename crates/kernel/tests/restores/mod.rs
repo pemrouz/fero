@@ -43,7 +43,7 @@ fn d30_a_life_on_a_journal_restores_its_copies_at_the_open() {
     let rows = a_life_before();
     let last = rows.last().unwrap().chain;
     let (mut t, asked) = a_life_after(&rows, last + 1);
-    assert_eq!(asked, [Restore { resource: id(), last, group: None }]);
+    assert_eq!(asked, [Restore { resource: id(), last, group: None, anew: true }]);
     assert_eq!((t.node.kept(1, 0), t.node.copy(1, 0)), (None, None), "no copy before the restore's last piece");
     t.step(NodeIn::Boot { first: 1, last, end: true, rows: &rows });
     assert_eq!(t.node.kept(1, 0), Some((2, 2)), "applied 1, entry 2 above it");
@@ -67,7 +67,7 @@ fn d30_a_take_s_rows_come_numbered_from_1() {
     let rows = a_life_before();
     let last = rows.last().unwrap().chain;
     let (mut t, asked) = a_life_after(&rows, 1);
-    assert_eq!(asked, [Restore { resource: id(), last: 0, group: None }], "no row of this life yet");
+    assert_eq!(asked, [Restore { resource: id(), last: 0, group: None, anew: true }], "no row of this life yet");
     t.step(NodeIn::Boot { first: 1, last, end: true, rows: &rows });
     assert_eq!(t.node.kept(1, 0), Some((2, 2)), "applied 1, entry 2 above it");
     let want = kernel::CopyView { term: 1, leader: None, leads: false, commit: 1, applied: 1, told: (1, None) };

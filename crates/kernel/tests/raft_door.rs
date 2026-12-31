@@ -1486,7 +1486,7 @@ fn d20_a_reopen_restores_its_copies_from_the_journal() {
     t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
     t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
     assert_eq!(t.out.line, 2);
-    assert_eq!(t.out.restores, [Restore { resource: id(), last, group: None }]);
+    assert_eq!(t.out.restores, [Restore { resource: id(), last, group: None, anew: true }]);
     assert_eq!(t.node.kept(2, 0), None, "no copy before the restore's last piece");
     // OTHER asks for a vote in term 1 meanwhile: dropped.
     assert_eq!(t.heard(TO_OTHER, &vote(OTHER_ID, ME_ID, 1, (1, 2), false)), []);
@@ -1520,10 +1520,10 @@ fn d20_a_close_during_a_restore_drops_it() {
     t.durable(1);
     t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
     t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
-    assert_eq!(t.out.restores, [Restore { resource: id(), last: 1, group: None }]);
+    assert_eq!(t.out.restores, [Restore { resource: id(), last: 1, group: None, anew: true }]);
     t.step(NodeIn::Line(LineCall::Close { resource: 2 }));
     t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
-    assert_eq!(t.out.restores, [Restore { resource: id(), last: 1, group: None }], "asked again");
+    assert_eq!(t.out.restores, [Restore { resource: id(), last: 1, group: None, anew: true }], "asked again");
     let rows: Vec<Row> = t.journal.values().cloned().collect();
     t.step(NodeIn::Boot { first: 1, last: 1, end: true, rows: &rows });
     assert_eq!(t.node.kept(3, 0), None, "the first answer is passed over");
@@ -2212,7 +2212,7 @@ fn d35_a_reopen_s_notices_past_the_take_room_are_told_in_parts() {
         t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
         t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
         let last = *t.journal.keys().last().unwrap();
-        assert_eq!(t.out.restores, [Restore { resource: id(), last, group: None }]);
+        assert_eq!(t.out.restores, [Restore { resource: id(), last, group: None, anew: true }]);
         let rows: Vec<Row> = t.journal.values().cloned().collect();
         t.step(NodeIn::Boot { first: 1, last, end: true, rows: &rows });
         assert_eq!(t.node.group(2, 0).unwrap().0.applied(), 41, "the restore applied every entry");

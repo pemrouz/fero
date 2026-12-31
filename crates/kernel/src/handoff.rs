@@ -288,7 +288,7 @@ impl Node {
                     let g = wire::tape::Group { resource: id, group };
                     hand(&mut self.handing, to, &Hand::Leader { resource: number, group: g, term: now.0, leader });
                 }
-                let applied = h.commit.is_some_and(|c| h.g.applied() >= c);
+                let applied = h.caught_up();
                 // Group 1's rows applied now, not as the last take left
                 // them: a boot makes form 5 before any take.
                 if group == 1 && !other && applied {
@@ -321,20 +321,26 @@ impl Node {
         if !rule!("client-sessions.5", true, off = false) {
             return false;
         }
-        if self.lapse.kept.is_empty() {
+        if self.lapse.coming.is_empty() {
             let coming = self.lapses_in(number, entry.data);
             if coming.is_empty() {
                 return false;
             }
-            let mut s = Vec::new();
-            wire::tape::put_sessions(&mut s, &coming);
-            let to = HandTo::Others { resource: number, group };
-            hand(&mut self.handing, to, &Hand::Coming { resource: number, sessions: &s });
-            self.lapse.coming = coming;
+            self.coming(number, group, coming);
         }
         let (index, term, data) = (entry.index, entry.term, entry.data.to_vec());
         self.lapse.kept.push(KeptEntry { group, index, term, data, mark });
         true
+    }
+
+    /// Form 2: every other thread is told that group `group` of `#sessions`
+    /// lapses `sessions`, which waits until each holds their attempts.
+    pub(crate) fn coming(&mut self, number: u64, group: u16, sessions: Vec<u64>) {
+        let mut s = Vec::new();
+        wire::tape::put_sessions(&mut s, &sessions);
+        let to = HandTo::Others { resource: number, group };
+        hand(&mut self.handing, to, &Hand::Coming { resource: number, sessions: &s });
+        self.lapse.coming = sessions;
     }
 
     /// The entries kept for a lapse of group `group` of the resource `id`
@@ -361,14 +367,27 @@ impl Node {
     /// Form 3, of this thread's open and the sessions its form 2 named:
     /// the kept entries applied in order, form 7 (1) handed in the same
     /// step. A later kept entry that removes leases waits again behind a
-    /// form 2 of its own.
+    /// form 2 of its own. The sessions of a save loaded are fed first, no
+    /// entry having lapsed them here.
     fn apply_kept(&mut self, out: &mut NodeOut) {
         let kept = core::mem::take(&mut self.lapse.kept);
         let coming = core::mem::take(&mut self.lapse.coming);
         let Some(number) = self.sessions.resource else { return };
-        let Some(id) = self.resources.get(&number).map(|r| r.id) else { return };
+        let Some(r) = self.resources.get_mut(&number) else { return };
+        let id = r.id;
+        let loaded = r.groups.iter_mut().flatten().find(|h| h.lapsing).map(|h| {
+            h.lapsing = false;
+            h.g.opts().group
+        });
+        if let Some(group) = loaded {
+            for &session in &coming {
+                self.feed(session);
+            }
+            self.lapse_applied(number, group, &coming);
+            self.touch(number);
+        }
         let mut rest = kept.into_iter();
-        let mut first = true;
+        let mut first = loaded.is_none();
         for KeptEntry { group, index, term, data, mark } in rest.by_ref() {
             let entry = Entry { index, term, data: &data };
             if !first && self.keep_for_lapse(number, group, entry, mark) {
@@ -378,10 +397,7 @@ impl Node {
             self.fact_marked(None, &id, group, &Fact::Apply { entry }, mark, out);
             self.lapse.applying = false;
             if first {
-                let mut s = Vec::new();
-                wire::tape::put_sessions(&mut s, &coming);
-                let to = HandTo::Others { resource: number, group };
-                hand(&mut self.handing, to, &Hand::Applied { resource: number, sessions: &s, applied: true });
+                self.lapse_applied(number, group, &coming);
                 first = false;
             }
         }
@@ -389,6 +405,15 @@ impl Node {
         if !self.lapse.kept.is_empty() {
             self.lapse.kept.extend(rest);
         }
+    }
+
+    /// Form 7 (1): group `group` of `#sessions` applied the lapse of
+    /// `sessions`.
+    fn lapse_applied(&mut self, number: u64, group: u16, sessions: &[u64]) {
+        let mut s = Vec::new();
+        wire::tape::put_sessions(&mut s, sessions);
+        let to = HandTo::Others { resource: number, group };
+        hand(&mut self.handing, to, &Hand::Applied { resource: number, sessions: &s, applied: true });
     }
 
     /// The sessions entry `data` of `#sessions` lapses: each lease row it

@@ -17,6 +17,8 @@
 //! - The feed: every other group, at the remove's apply and not before,
 //!   and a resource opened later.
 //! - A replay rebuilds the table and feeds again.
+//! - Over the seeded runs, a life begun at a save of each group and the
+//!   log above it is the life begun at the whole log.
 //! - A row that is no lease is passed over, and its remove feeds nothing.
 //! - While its thread is short `#sessions` takes writes, opened before or
 //!   while short, and refuses them once low (spec/HEAL.md 2.11).
@@ -32,7 +34,8 @@ use alloc::collections::{BTreeMap, BTreeSet};
 
 use common::draw::Seeded;
 use common::peers::{self, framed, group_of, hello, key_of, lease, part, session, Key, Peers, Raft};
-use kernel::{name_hash, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
+use common::saves::{self, File, Saves};
+use kernel::{name_hash, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Row, RowBody, Tape};
 #[cfg(feature = "switch")]
 use rule::copy::bites;
 use wire::answer::{Member, DONE, LAPSED};
@@ -153,6 +156,29 @@ struct T {
     versions: BTreeMap<u64, u64>,
     /// The next ask number on `LINK`.
     ask: u64,
+    /// The saves made beside the run.
+    saves: Saves,
+}
+
+/// The options of a life of seed `seed`, its Raft's `consensus`.
+fn opts(seed: u8, consensus: Dials) -> NodeOpts<'static> {
+    NodeOpts {
+        project: "shop",
+        member: [1; 16],
+        disk: [1; 16],
+        seed: [seed; 16],
+        index_key: kernel::index::Key::FIXED,
+        members: &MEMBERS,
+        disks: &[],
+        dials: flow::Dials::default(),
+        fresh_ms: 20,
+        session_ms: SESSION_MS,
+        election_ms: ELECTION_MS,
+        consensus,
+        threads: kernel::Threads::One,
+        ids: KNOWN,
+        one_box: true,
+    }
 }
 
 impl Raft for T {
@@ -185,25 +211,8 @@ impl T {
     /// As [`T::new`], with no tick yet.
     fn bare(seed: u8) -> T {
         common::arm();
-        let o = NodeOpts {
-            project: "shop",
-            member: [1; 16],
-            disk: [1; 16],
-            seed: [seed; 16],
-            index_key: kernel::index::Key::FIXED,
-            members: &MEMBERS,
-            disks: &[],
-            dials: flow::Dials::default(),
-            fresh_ms: 20,
-            session_ms: SESSION_MS,
-            election_ms: ELECTION_MS,
-            consensus: peers::DIALS,
-            threads: kernel::Threads::One,
-            ids: KNOWN,
-            one_box: true,
-        };
         let mut t = T {
-            node: Node::new(&o),
+            node: Node::new(&opts(seed, peers::DIALS)),
             tape: Tape::new(&Header { epoch: 1, member: [1; 16] }, 1),
             out: NodeOut::default(),
             peers: Peers::new("shop", &MEMBERS, [1; 16], [seed; 16]),
@@ -211,6 +220,7 @@ impl T {
             said: Vec::new(),
             versions: BTreeMap::new(),
             ask: 0,
+            saves: Saves::default(),
         };
         assert_eq!(t.open(SESSIONS), 1);
         assert_eq!(t.open(ORDERS), 2);
@@ -242,6 +252,15 @@ impl T {
                 }
             }
         }
+    }
+
+    /// One step more of a save of group `g` of `name`: whether it ended.
+    fn save(&mut self, (id, group): Key) -> bool {
+        let g = tape::Group { resource: id, group };
+        let mark = self.peers.journal.keys().last().copied().unwrap_or(0);
+        let i = self.saves.next(g, mark);
+        self.step(i);
+        self.saves.gave(g, self.out.save.take().expect("a save's step answers"))
     }
 
     fn open(&mut self, name: &str) -> u64 {
@@ -739,6 +758,48 @@ struct Line {
     out: Option<u64>,
 }
 
+/// How a group stands: its own save, its copy and the entries it keeps.
+type After = (Option<File>, Option<kernel::CopyView>, Option<(u64, u64)>);
+
+/// The life after one that left `journal`, begun at the saves in `whole` and
+/// the rows above them: how each group stands, and how many sessions the
+/// life knows. Given each group's commit, its log above that is cut, and
+/// each group makes a save of its own.
+fn after(journal: &[Row], whole: &BTreeMap<Key, File>, commits: &[(&str, u64)]) -> (Vec<After>, u32) {
+    let mut node = Node::new(&opts(9, Dials { held: true, ..peers::DIALS }));
+    let (mut tape, mut out) = (Tape::new(&Header { epoch: 2, member: [1; 16] }, 1), NodeOut::default());
+    for name in [SESSIONS, ORDERS] {
+        node.step(NodeIn::Line(LineCall::Open { name, options: &[8, 0] }), &mut tape, &mut out);
+        assert!(out.restores[0].anew, "a new life's groups hold nothing");
+        let id = name_hash("shop", name);
+        let mut rows: Vec<Row> = journal.to_vec();
+        for (&(_, commit), group) in commits.iter().filter(|c| c.0 == name).zip(0..) {
+            let group = tape::Group { resource: id, group };
+            rows.push(Row { chain: u64::MAX, group, body: RowBody::Cut { from: commit + 1 } });
+        }
+        saves::take(id, &rows, whole, |i| node.step(i, &mut tape, &mut out));
+    }
+    let mut all = Vec::new();
+    for (name, group) in GROUPS {
+        // With a tail above the commit it waits for it to apply.
+        let g = tape::Group { resource: name_hash("shop", name), group };
+        let own = saves::save(g, |i| {
+            node.step(i, &mut tape, &mut out);
+            out.save.take().expect("a save's step answers")
+        });
+        assert!(own.is_some() || commits.is_empty(), "a save at rest ends");
+        if let (SESSIONS, Some(f)) = (name, &own) {
+            let lapsed = wire::snapshot::read(&f.bytes).unwrap().tables.lapsed();
+            assert!(lapsed.iter().all(|s| group_of(&lease(*s)) == group), "the sessions its own log lapsed alone");
+        }
+        let number = node.resource(name).unwrap();
+        all.push((own, node.copy(number, group), node.kept(number, group)));
+    }
+    (all, node.known())
+}
+
+const GROUPS: [(&str, u16); 4] = [(SESSIONS, 0), (SESSIONS, 1), (ORDERS, 0), (ORDERS, 1)];
+
 /// One seeded run: sessions that register, renew and write rows, tied, with
 /// a ttl, both or neither, in both groups; groups that commit late, lose
 /// their leader and gain it again; and this server's wall clock an hour off
@@ -746,8 +807,10 @@ struct Line {
 fn run(seed: u64, gone: &mut [u32; 2]) {
     const NOW: u64 = 1_700_000_000_000;
     const HOUR: u64 = 3_600_000;
-    const GROUPS: [(&str, u16); 4] = [(SESSIONS, 0), (SESSIONS, 1), (ORDERS, 0), (ORDERS, 1)];
     let mut r = Seeded(seed);
+    // Its own draws, so the saves move no other.
+    let mut save = Seeded(seed ^ 0x5a);
+    let mut whole = BTreeMap::new();
     let mut t = T::bare(7);
     let mut now = 1;
     t.tick_at(now, NOW + now);
@@ -820,6 +883,22 @@ fn run(seed: u64, gone: &mut [u32; 2]) {
             }
         }
         log.follow(&t, &at);
+        // Two save steps a run's step, now of one group, now of another; and
+        // now and then the saves whole so far are kept for a life after.
+        for _ in 0..2 {
+            let (name, g) = *save.pick(&GROUPS);
+            if t.save(key_of(name, g)) && save.one_in(2) {
+                whole.clone_from(&t.saves.whole);
+            }
+        }
+        if step % 80 == 79 {
+            let j: Vec<Row> = t.peers.journal.values().cloned().collect();
+            let commits = GROUPS.map(|(name, g)| (name, t.view(key_of(name, g)).commit));
+            for commits in [&[][..], &commits] {
+                let (from, all) = (after(&j, &whole, commits), after(&j, &BTreeMap::new(), commits));
+                assert_eq!(from, all, "{at}: a life begun at {} saves", whole.len());
+            }
+        }
     }
     // At rest, with no renew any more: every lease lapses, and no tied row
     // and no row past its end stays.
@@ -913,7 +992,7 @@ fn a_close_of_sessions_keeps_the_writer_s_numbers() {
     // it again, then leads.
     assert_eq!(t.open(SESSIONS), 3);
     assert_eq!(t.out.restores.len(), 1);
-    let rows: Vec<kernel::Row> = t.peers.journal.values().cloned().collect();
+    let rows: Vec<Row> = t.peers.journal.values().cloned().collect();
     let (first, last) = (rows[0].chain, rows[rows.len() - 1].chain);
     t.step(NodeIn::Boot { first, last, end: true, rows: &rows });
     t.gain(SESSIONS, 0);

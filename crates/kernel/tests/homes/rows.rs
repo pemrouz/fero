@@ -2,9 +2,6 @@
 //! that turn a row red when switched off are named in
 //! `tests/home.rs`.
 
-use core::panic::AssertUnwindSafe;
-use std::panic::catch_unwind;
-
 use kernel::home::{moved, Applied, Home, Own};
 use kernel::members::{Fx, Machines, Opts, Roll, Who};
 use wire::system::GroupKind;
@@ -73,7 +70,7 @@ pub const ROWS: Table = &[
     ("a_groups_own_records_keep_the_latest_with_their_index", a_groups_own_records_keep_the_latest_with_their_index),
     ("the_home_groups_records_feed_both_tables", the_home_groups_records_feed_both_tables),
     ("a_record_that_does_not_read_changes_nothing", a_record_that_does_not_read_changes_nothing),
-    ("an_index_that_falls_is_the_callers_fault", an_index_that_falls_is_the_callers_fault),
+    ("the_records_in_force_make_the_tables_again", the_records_in_force_make_the_tables_again),
     ("the_table_follows_the_pages_model", the_table_follows_the_pages_model),
     ("two_copies_fed_one_log_hold_one_table", two_copies_fed_one_log_hold_one_table),
     ("a_count_at_zero_is_no_count", a_count_at_zero_is_no_count),
@@ -130,8 +127,7 @@ fn each_apply_tells_what_moved() -> Result<(), String> {
     same("a hint", apply(&mut h, 5, &hint(1, 0, C))?, Applied::Group { group: 1, moved: moved::PREFERRED })?;
     same("the same hint", apply(&mut h, 6, &hint(1, 0, C))?, Applied::Nothing)?;
     same("a group's own record", apply(&mut h, 7, &placement(&[A, B, C]))?, Applied::Other)?;
-    same("a fold version", apply(&mut h, 7, &fold(4, 1))?, Applied::Other)?;
-    same("the index", h.index(), 7)
+    same("a fold version", apply(&mut h, 7, &fold(4, 1))?, Applied::Other)
 }
 
 /// The resource's first entry is the first the table takes a record from,
@@ -692,8 +688,7 @@ fn a_groups_own_records_keep_the_latest_with_their_index() -> Result<(), String>
     same("a higher recover", own(&mut o, 11, &recover(2, 3, &[B]))?, Applied::Recover)?;
     same("incarnation and kept after", (o.incarnation(), o.kept()), (3, &[B][..]))?;
     same("a lower recover", own(&mut o, 12, &recover(2, 2, &[A]))?, Applied::Nothing)?;
-    same("kept after a lower", o.kept(), &[B][..])?;
-    same("the index", o.index(), 12)
+    same("kept after a lower", o.kept(), &[B][..])
 }
 
 /// The home log is also the home group's own: fed to both tables, each
@@ -731,20 +726,43 @@ fn a_record_that_does_not_read_changes_nothing() -> Result<(), String> {
     same("a byte past one's own", o.apply(2, &[placement(&[A]), vec![0]].concat()), Err(Refused::Trailing))
 }
 
-/// Records come in log order: an index below the last is the caller's
-/// fault, and panics.
-fn an_index_that_falls_is_the_callers_fault() -> Result<(), String> {
-    let mut h = founded(2)?;
-    apply(&mut h, 5, &hint(1, 0, B))?;
-    let hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    let fell = catch_unwind(AssertUnwindSafe(|| h.apply(4, &hint(1, 0, C))));
+/// A save holds the records in force (SHAPES 9, "Table 9"): a new table
+/// fed them equals the one that gave them, the first index with it.
+fn again(h: &Home) -> Result<(), String> {
+    let (mut list, mut n) = (Vec::new(), Home::new());
+    h.records(&mut list);
+    hold(list.windows(2).all(|w| w[0].0 <= w[1].0), "the indexes rise")?;
+    for (index, r) in &list {
+        apply(&mut n, *index, r)?;
+    }
+    same("the table made again", &n, h)
+}
+
+/// The same of a group's own records, and of tables that hold none.
+fn the_records_in_force_make_the_tables_again() -> Result<(), String> {
+    again(&Home::new())?;
+    let mut h = founded(3)?;
+    again(&h)?;
+    apply(&mut h, 2, &first_placement(1, 0, &[B, A, C]))?;
+    apply(&mut h, 3, &update(2, 1, &[A, B], &[C], B, &[A, B, C], 9))?;
+    apply(&mut h, 4, &recover(0, 2, &[A]))?;
+    again(&h)?;
     let mut o = Own::new(1);
-    let _ = o.apply(5, &placement(&[A]));
-    let own_fell = catch_unwind(AssertUnwindSafe(|| o.apply(4, &placement(&[B]))));
-    std::panic::set_hook(hook);
-    hold(fell.is_err(), "the home table panics")?;
-    hold(own_fell.is_err(), "a group's own records panic")
+    let mut said = |index, r: Vec<u8>| -> Result<(), String> {
+        own(&mut o, index, &r)?;
+        let (mut list, mut n) = (Vec::new(), Own::new(1));
+        o.records(&mut list);
+        for (index, r) in &list {
+            own(&mut n, *index, r)?;
+        }
+        same("the group's own made again", &n, &o)
+    };
+    said(3, placement(&[C, A]))?;
+    said(4, settings_taken(7))?;
+    said(5, version_taken(2))?;
+    said(6, fold(4, 1))?;
+    said(7, recover(1, 2, &[A, C]))?;
+    said(8, placement(&[A, B, C]))
 }
 
 /// A long seeded run of group records of every kind, of groups with and
@@ -785,6 +803,7 @@ fn the_table_follows_the_pages_model() -> Result<(), String> {
             m.group(index, &s);
             m.check(&h).map_err(|e| format!("seed {seed}, step {step}, after {s:?}: {e}"))?;
         }
+        again(&h)?;
     }
     Ok(())
 }

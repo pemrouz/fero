@@ -16,11 +16,13 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::mem;
 
 use crate::found::Dir;
 use crate::lead::UNKNOWN;
 use crate::node::{Fact, Node, NodeOut, IN};
 use crate::opens::{Founds, StoreAsk, KEEP, WRITE};
+use crate::resource::made;
 
 /// A table lost, until a copy of it speaks again.
 #[derive(Debug)]
@@ -69,6 +71,16 @@ impl Node {
         out.stores.push(StoreAsk { resource: number, form: WRITE, name: r.name.clone(), id });
         self.drive.as_mut().expect(IN).close(id);
         self.unkept(number);
+        let r = self.resources.get_mut(&number).expect(IN);
+        for (group, h) in (0u16..).zip(&mut r.groups) {
+            let Some(h) = h else { continue };
+            h.save = None;
+            // One half loaded holds the save's index with part of its rows:
+            // it is made again, to begin at a save or at the whole log.
+            if h.load.is_some() {
+                mem::replace(h, made(id, group, &self.index_key)).g.leave(&mut r.chunks);
+            }
+        }
         for (group, led) in (0u16..).zip(led) {
             let Some(led) = led else { continue };
             if led {

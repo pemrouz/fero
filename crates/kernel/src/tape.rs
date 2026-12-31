@@ -26,6 +26,7 @@ use wire::tape::{put_cut, put_event, put_header, Event, Fnv, Header};
 
 use crate::consensus::{Row, RowBody};
 use crate::node::{LogRead, NodeIn, NodeOut};
+use crate::saves::Save;
 
 /// A tape: its bytes, the steps so far and the running digest.
 #[derive(Debug)]
@@ -119,6 +120,10 @@ impl Tape {
                 let mut rows = Vec::new();
                 wire::tape::put_chains(&mut rows, chains);
                 self.put(&Event::Back { group: *group, first: *first, count: len64(entries), rows: &rows });
+            }
+            &NodeIn::Save { group, begins } => self.put(&Event::Save { group, begins }),
+            &NodeIn::Load { group, file, part, at, bytes } => {
+                self.put(&Event::Load { group, file, part, at, len: len64(bytes) });
             }
             // `input-recorder.6`: a call over the line is recorded like a
             // frame. Off, it is not recorded.
@@ -297,6 +302,10 @@ impl Tape {
                 d.fold_u64(*point);
             }
         }
+        // What a save's step gave, only when it is one.
+        if let Some(save) = &out.save {
+            fold_save(d, save);
+        }
         // The rows handed out and whether one needs a
         // flush, only when there are any, as the read indexes.
         if !out.rows.is_empty() {
@@ -394,6 +403,35 @@ impl Tape {
     /// Puts the digest so far on the tape (event 17).
     fn put_digest(&mut self) {
         put_event(&mut self.buf, &Event::Digest { inputs: self.inputs, digest: self.digest.value() });
+    }
+}
+
+/// Folds what a save's step gave (RECORDER 2.4): of a piece, each row by
+/// its version and lengths, since its bytes are the group's.
+fn fold_save(d: &mut Fnv, save: &Save) {
+    match save {
+        Save::Waits => d.fold(&[0]),
+        Save::Gone => d.fold(&[1]),
+        Save::Head(h) => {
+            d.fold(&[2]);
+            for n in [h.index, h.term, h.hard.0, h.hard.1, h.config.at, len64(&h.cursor)] {
+                d.fold_u64(n);
+            }
+        }
+        Save::Rows(p) => {
+            d.fold(&[3]);
+            d.fold_u64(u64::from(p.len()));
+            for (r, _) in p.rows() {
+                d.fold_u64(r.version.seq());
+                d.fold_u64(len64(r.key) + len64(r.bytes));
+            }
+        }
+        Save::Tables(t) => {
+            d.fold(&[4]);
+            for n in t.counts() {
+                d.fold_u64(n);
+            }
+        }
     }
 }
 

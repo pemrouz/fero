@@ -17,7 +17,7 @@ use alloc::vec::Vec;
 use rule::rule;
 use wire::answer::Member;
 use wire::num::{ix, len64};
-use wire::slot::{SLOTS, SPLIT};
+use wire::slot::SLOTS;
 use wire::tape::{Event, Group as TapeGroup, Hand};
 
 use crate::chunks::Chunks;
@@ -26,11 +26,13 @@ use crate::effect::Effects;
 use crate::fresh::Point;
 use crate::group::Group;
 use crate::index::Key;
-use crate::input::{Entry, GroupOpts, Input};
+use crate::input::{Entry, Input};
 use crate::line::LineCall;
 use crate::link::{self, Asks, Links};
 use crate::live::{Feed, FlowFault, Hold, Out, WALK_BYTES, WALK_PLACES};
 use crate::relay::Relays;
+use crate::resource::{Held, Resource, HELD};
+use crate::saves::Saving;
 use crate::sessions::Sessions;
 use crate::tape::Tape;
 use crate::time::Readings;
@@ -183,6 +185,14 @@ pub enum NodeIn<'a> {
         /// Each row from `first` to `last`, in chain order.
         rows: &'a [Row],
     },
+    /// Tape 29, form 1: one step of the save of a group's rows, which
+    /// `begins` one, any under way dropped (`saves.rs`).
+    Save { group: TapeGroup, begins: bool },
+    /// Tape 29, form 2: a run of a saved rows file, before the first piece
+    /// of the restore that asked: `file` its hold number, server start's
+    /// word and index, `part` [`saves::HEAD`](crate::saves::HEAD), `ROWS`
+    /// or `TABLES`, `at` its first byte there.
+    Load { group: TapeGroup, file: (u64, u64, u64), part: u8, at: u64, bytes: &'a [u8] },
     /// Tape 8, 11 to 15, 19 and 22: a call over the line.
     Line(LineCall<'a>),
     /// Tape 23: a hand-off, under `Threads::Group` alone (spec/SHELL.md
@@ -366,6 +376,8 @@ pub struct NodeOut {
     /// them: the thread's part for the hub's merge.
     pub items: Vec<u8>,
     pub cuts: Vec<u64>,
+    /// What a [`NodeIn::Save`] gave.
+    pub save: Option<crate::saves::Save>,
 }
 
 /// Where a hand-off goes (spec/SHELL.md 2.15).
@@ -411,6 +423,7 @@ impl NodeOut {
         self.hands.clear();
         self.items.clear();
         self.cuts.clear();
+        self.save = None;
     }
 }
 
@@ -422,110 +435,6 @@ pub(crate) const LOCAL: u32 = 1 << 31;
 /// What a reader of Node's drive says if it found none: Node always has
 /// one, out of it only while a step's end steps what the copies said.
 pub(crate) const IN: &str = "kernel: Node's drive is out only inside a step's end";
-
-/// What a reader of a resource's group says if this Node does not hold
-/// it: under `Threads::One` it holds both, and under `Threads::Group` the
-/// hub hands a thread only its own group's work (spec/SHELL.md 2.15).
-pub(crate) const HELD: &str = "kernel: a group this Node holds";
-
-/// One group of an open resource, and what Node keeps beside it.
-#[derive(Debug)]
-pub(crate) struct Held {
-    /// The group.
-    pub(crate) g: Group,
-    /// The term this copy leads in, from `Gained` to `Lost`.
-    pub(crate) term: Option<u64>,
-    /// Whether a sealed batch waits for its `Appended`.
-    pub(crate) waits: bool,
-    /// Raft dropped a batch: when the wait of what it put back ends, in
-    /// steady milliseconds ([`Held::again`]).
-    pub(crate) dropped: Option<u64>,
-    /// The last commit index Raft gave.
-    pub(crate) commit: Option<u64>,
-    /// Whether the group's window owes the next take a notice or a
-    /// read-again item, as the last apply left it.
-    pub(crate) owes: bool,
-    /// The server known to lead the group, by its number.
-    pub(crate) leader: Option<u32>,
-    /// Who leads next, as said since the gain, by a `Dropped`'s target or
-    /// a leader fact: the leader known once this copy loses.
-    pub(crate) target: Option<u32>,
-    /// The index the life's first `Committed` named: once it is applied,
-    /// `flow` is told the group is loaded.
-    pub(crate) loads: Option<u64>,
-    /// Whether `flow` was told so.
-    pub(crate) loaded: bool,
-    /// Under `Threads::Group`: the last term a leader-known word named,
-    /// and the term and leader last handed to the other group's thread
-    /// as form 1.
-    pub(crate) heard: u64,
-    pub(crate) told: Option<(u64, Option<u32>)>,
-}
-
-/// One open resource: its id, its name, its two groups over one `Chunks`,
-/// and whether its kind 10 item was queued.
-#[derive(Debug)]
-pub(crate) struct Resource {
-    pub(crate) id: [u8; 16],
-    pub(crate) name: String,
-    pub(crate) chunks: Chunks,
-    pub(crate) groups: [Option<Held>; 2],
-    pub(crate) opened: bool,
-    /// Under `Threads::Group`, what this thread knows of the other group,
-    /// by its hand-offs.
-    pub(crate) other: Other,
-    /// Its founding, on the home group's Node; the home tables its system
-    /// records fill (spec/HEAL.md 2.3).
-    pub(crate) founds: crate::opens::Founds,
-    pub(crate) homes: Option<alloc::boxed::Box<crate::opens::Homes>>,
-    /// Its methods' names as this server's open gave them, empty for none:
-    /// what a refused plain write is told (spec/METHODS.md pick 15).
-    pub(crate) methods: String,
-    /// Ready at a wake: its kind 10 stays owed to the next take, though a
-    /// commit comes before its apply in between (`main-wake.1`).
-    pub(crate) woke: bool,
-    /// Set while another server start holds the table (`lost.rs`).
-    pub(crate) lost: Option<crate::lost::Lost>,
-}
-
-/// The other group of a resource, as its thread's hand-offs tell it
-/// (spec/SHELL.md 2.15's forms).
-#[derive(Debug, Default)]
-pub(crate) struct Other {
-    /// Form 1: its term and the leader it knows.
-    pub(crate) leader: Option<(u64, Option<u32>)>,
-    /// Form 5, on the home thread: group 1's leader and row count, once it
-    /// is held and applied.
-    pub(crate) half: Option<(Option<u32>, u64)>,
-    /// On group 1's thread: whether it handed form 5.
-    pub(crate) halved: bool,
-}
-
-impl Resource {
-    /// Whether every group this Node holds is held and applied and the
-    /// kind 10 item is not queued yet (`open.2`'s Rust half). Under
-    /// `Threads::Group` only the home thread gives kind 10, once group 1's
-    /// half has come too (form 5).
-    pub(crate) fn ready(&self) -> bool {
-        let applied = self.groups.iter().flatten().all(|h| h.commit.is_some_and(|c| h.g.applied() >= c));
-        let both = match &self.groups {
-            [Some(_), Some(_)] => true,
-            [Some(_), None] => self.other.half.is_some(),
-            _ => false,
-        };
-        !self.opened && (self.woke || (applied && both && self.founds == crate::opens::Founds::No))
-    }
-
-    /// Whether a change a group here applied waits for a gather.
-    pub(crate) fn ungathered(&self) -> bool {
-        self.groups.iter().flatten().any(|h| h.owes)
-    }
-
-    /// Whether this Node holds group `group`.
-    pub(crate) fn holds(&self, group: u16) -> bool {
-        self.groups.get(ix(u32::from(group))).is_some_and(Option::is_some)
-    }
-}
 
 /// A leadership event, waiting for the next take's kind 3 item.
 #[derive(Clone, Copy, Debug)]
@@ -1034,6 +943,8 @@ impl Node {
             post @ NodeIn::Free { .. } => self.posted(post),
             NodeIn::Store { resource, form, id } => self.stored(*resource, *form, *id, out),
             NodeIn::Boot { first, last, end, rows } => self.drive.as_mut().expect(IN).boot(*first, *last, *end, rows),
+            NodeIn::Save { group, begins } => out.save = Some(self.save(*group, *begins)),
+            NodeIn::Load { group, part, bytes, .. } => self.load_run(*group, *part, bytes),
             NodeIn::Line(call) => {
                 take = matches!(call, LineCall::Take(_));
                 self.call(call, out);
@@ -1147,7 +1058,7 @@ impl Node {
                 if self.touched.binary_search(n).is_err() {
                     let now = (h.heard.max(h.term.unwrap_or(0)), h.leader);
                     let owed = h.g.opts().group == 1 && !r.other.halved && !r.untaken();
-                    let half = owed && h.commit.is_some_and(|c| h.g.applied() >= c);
+                    let half = owed && h.caught_up();
                     assert!(
                         h.term.is_none() || h.waits || h.g.unsealed() == 0,
                         "kernel: resource {n} has records to seal, and the step did not note it"
@@ -1207,6 +1118,12 @@ impl Node {
         self.touch(number);
         let r = self.resources.get_mut(&number).expect("kernel: an id names an open resource");
         let h = r.groups[ix(u32::from(group))].as_mut().expect(HELD);
+        // A save's cut takes what the entry changes first, as a picture's
+        // copies do.
+        let mark = match (*fact, &mut h.save) {
+            (Fact::Apply { entry }, Some(Saving::Cut(cut))) => cut.keep(&h.g, &r.chunks, entry, mark, &mut self.keys),
+            _ => mark,
+        };
         let fx = &mut self.fx;
         match *fact {
             Fact::Appended { index, term } => {
@@ -1751,28 +1668,6 @@ pub(crate) fn note(list: &mut Vec<u64>, number: u64) {
 /// The pairs Node's heap of wakes holds past twice its resources' least
 /// wakes before it keeps those alone ([`Node::wake_push`]).
 const WAKES_ROOM: u64 = 64;
-
-/// A resource's group `group`, made: 4,096 slots, its half of them held,
-/// its key index keyed by the life's key `key` ([`Key::group`]).
-pub(crate) fn made(id: [u8; 16], group: u16, key: &Key) -> Held {
-    let half = u32::from(SPLIT);
-    let held = (u32::from(group) * half, half);
-    let o = GroupOpts { resource: id, group, slots: u32::from(SLOTS), held, key: key.group(&id, group) };
-    Held {
-        g: Group::new(&o),
-        term: None,
-        waits: false,
-        dropped: None,
-        commit: None,
-        owes: false,
-        leader: None,
-        target: None,
-        loads: None,
-        loaded: false,
-        heard: 0,
-        told: None,
-    }
-}
 
 /// Whether `message` is one `SUB` or `END` message by SHAPES 7.2's length
 /// field, the form a tape's local subscription event takes.

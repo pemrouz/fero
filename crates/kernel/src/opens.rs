@@ -289,9 +289,8 @@ impl Node {
     /// After a copy's fact (HEAL 2.3, "The first entry" and "The apply").
     /// A home copy that founds and gains the lead with no batch in its log
     /// proposes the first entry, before any write. An apply's system
-    /// records go to the home tables: group 0's to the home log's and its
-    /// own, another group's to its own; the founder's first entry, once
-    /// applied, asks to keep the id.
+    /// records go to the home tables ([`Node::system_applied`]); the
+    /// founder's first entry, once applied, asks to keep the id.
     pub(crate) fn founded(&mut self, number: u64, group: u16, fact: &Fact<'_>, out: &mut NodeOut) {
         match *fact {
             Fact::Gained { tail, .. } if group == 0 => {
@@ -305,28 +304,35 @@ impl Node {
                 let r = self.resources.get_mut(&number).expect(IN);
                 r.groups[0].as_mut().expect(IN).g.put_system(&records, count);
             }
-            Fact::Apply { entry } => {
-                let fx = &self.fx;
-                let Some(r) = self.resources.get_mut(&number).filter(|_| !fx.system.is_empty()) else { return };
-                let homes = r.homes.get_or_insert_with(|| alloc::boxed::Box::new(Homes::new()));
-                for rec in records(&fx.system) {
-                    let bad = "kernel: a system record a log holds reads (spec/HEAL.md 2.2)";
-                    if group == 0 {
-                        let a = homes.home.apply(entry.index, rec).expect(bad);
-                        let again =
-                            "kernel: a home log holds one first entry, so a founding record past it is Node's fault";
-                        assert!(a != crate::home::Applied::Again, "{again} (spec/HEAL.md 2.2)");
-                    }
-                    homes.own[ix64(u64::from(group & 1))].apply(entry.index, rec).expect(bad);
-                }
+            Fact::Apply { entry } if !self.fx.system.is_empty() => {
+                self.system_applied(number, group, entry.index);
+                let Some(r) = self.resources.get_mut(&number) else { return };
                 if group == 0 && matches!(r.founds, Founds::First(_)) {
                     r.founds = Founds::Keep;
                     out.stores.push(StoreAsk { resource: number, form: KEEP, name: r.name.clone(), id: r.id });
                 }
-                self.grow_records(number, group, entry.index);
             }
             _ => {}
         }
+    }
+
+    /// The system records in `fx.system`, which group `group`'s entry at
+    /// `index` holds, go to the home tables: group 0's to the home log's
+    /// and its own, another group's to its own.
+    pub(crate) fn system_applied(&mut self, number: u64, group: u16, index: u64) {
+        let fx = &self.fx;
+        let Some(r) = self.resources.get_mut(&number) else { return };
+        let homes = r.homes.get_or_insert_with(|| alloc::boxed::Box::new(Homes::new()));
+        for rec in records(&fx.system) {
+            let bad = "kernel: a system record a log holds reads (spec/HEAL.md 2.2)";
+            if group == 0 {
+                let a = homes.home.apply(index, rec).expect(bad);
+                let again = "kernel: a home log holds one first entry, so a founding record past it is Node's fault";
+                assert!(a != crate::home::Applied::Again, "{again} (spec/HEAL.md 2.2)");
+            }
+            homes.own[ix64(u64::from(group & 1))].apply(index, rec).expect(bad);
+        }
+        self.grow_records(number, group, index);
     }
 
     /// What the opener of open `number` asked: a store ask goes out; an id

@@ -146,7 +146,11 @@ const DEFAULTS: &[(&str, &str, &str)] = &[
         "#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]",
         "`Ending`: an end and its length, two numbers",
     ),
-    ("value.rs", "#[derive(Debug, Default)]", "the room's own `Default`: the maker no line here may call"),
+    (
+        "value.rs",
+        "#[derive(Clone, Debug, Default)]",
+        "the room's own `Default`, and its `Clone`: the makers no line here may call",
+    ),
     (
         "value.rs",
         "let key = |&(_, at, end): &(u128, u64, u64)| fields.get(ix64(at)..ix64(end)).unwrap_or_default();",

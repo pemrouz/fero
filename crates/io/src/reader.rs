@@ -799,7 +799,7 @@ mod tests {
     /// A restore of group `g` of resource `r`, and a read-back, each asked
     /// at `at`.
     fn restore(r: u8, g: u16, at: u64) -> Waiting {
-        let restore = Restore { resource: [r; 16], group: Some(g), last: 1 };
+        let restore = Restore { resource: [r; 16], group: Some(g), last: 1, anew: true };
         Waiting { ask: ReadAsk::Restore(restore, 1), from: 0, until: at + PAIR_NS }
     }
 
@@ -856,7 +856,7 @@ mod tests {
     /// the order it asked them, each once and whole.
     #[test]
     fn a_thread_s_restores_are_stepped_in_the_order_asked() {
-        let of = |r: u8| Restore { resource: [r; 16], group: Some(0), last: 1 };
+        let of = |r: u8| Restore { resource: [r; 16], group: Some(0), last: 1, anew: true };
         // Two pieces each, named by their first row.
         let two = |r: u64| [(10 * r, false), (10 * r + 1, true)];
         let pieces = |r: u64| {

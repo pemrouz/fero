@@ -63,7 +63,7 @@ use kernel::snap::{Cut, Load, Piece, Size, PIECE};
 use kernel::{Chunks, Group, GroupOpts};
 use wire::change::{put_steps, Step};
 use wire::file::Header;
-use wire::snapshot::{put_snapshot, read, Answer, Extra, Head, Row, Rows, Stream, Tables, HAS_VERSION};
+use wire::snapshot::{put_snapshot, read, Answer, Extra, Head, Own, Row, Rows, Stream, Tables, HAS_VERSION};
 use wire::tape;
 use wire::value::{put_value, Value};
 use wire::Version;
@@ -112,9 +112,11 @@ fn rows(n: u32, form: Form) -> Vec<Owned> {
 fn head(cursor: &[(u16, Version)], n: u64) -> Head<'_> {
     Head {
         header: Header { epoch: 1, member: [9; 16] },
+        own: Own::default(),
         group: tape::Group { resource: OPTS.resource, group: OPTS.group },
         index: n,
         term: 1,
+        offset: cursor.iter().map(|(_, v)| v.seq()).sum(),
         voters: &[1],
         learners: &[],
         config_at: 0,

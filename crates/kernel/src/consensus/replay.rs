@@ -7,12 +7,14 @@ use alloc::vec::Vec;
 
 use raft::raftpb as pb;
 use wire::num::ix;
+use wire::snapshot::ReadHead;
 
 use super::config::{self, Config};
 use super::log::Log;
 use super::peers::Gate;
 use super::rows::{Row, RowBody};
-use super::{Drive, Owned, Said};
+use super::{Drive, Key, Owned, Said};
+use crate::node::IN;
 
 /// A restore under way: its resource (none once a close dropped it, its
 /// pieces still taken and passed over), the last chain number it reads,
@@ -40,8 +42,8 @@ pub(super) struct Restoring {
     pub(super) floor: [u64; 2],
 }
 
-/// One group's state as its rows replay: the hard state (the commit the
-/// highest any row gave), the last entry applied and its term, and the
+/// One group's state as its rows replay: the hard state, the highest any row
+/// gave, the last entry applied and its term, and the
 /// entries above it.
 #[derive(Debug, Default)]
 pub(super) struct Replay {
@@ -53,6 +55,13 @@ pub(super) struct Replay {
     tail: VecDeque<Owned>,
     /// Whether an entry applied held a batch.
     batch: bool,
+    /// The index of the save it began at, 0 for none: no entry up to it is
+    /// taken again.
+    saved: u64,
+    /// The index the rows skip, 0 for none. A save's rows start at the mark
+    /// taken as it began, among entries a later cut drops where the save
+    /// stands before them: they are passed over until that cut.
+    skipped: u64,
     /// The config the applied entries left, and each config entry held.
     config: Config,
     members: Vec<(u64, wire::rows::Conf)>,
@@ -78,17 +87,47 @@ impl Replay {
 }
 
 impl Drive {
-    /// One piece of a restore's rows (tape kind 6): every row from chain
-    /// `first` to `last`, `end` on the last piece. Node takes the rows of
-    /// the groups the restore is for and passes over the rest: a hard
-    /// state's row gives the term and the vote, and the commit is the
-    /// highest any row gave; a cut drops the entries from its index on; an
-    /// entry is added. Each entry up to the commit known so far is applied,
-    /// and only those above it are kept; one the group applied before its
-    /// table was lost is passed over. At the last piece each copy starts
-    /// with its hard state, applied at the last entry applied, its storage
-    /// from just after it; then its group hears the leader known (the hard
-    /// state's term, none) and the commit.
+    /// Whether a run of a save of `key`'s group may be loaded now: the
+    /// restore under way is of its resource, and no piece of it came yet.
+    /// Not once a close dropped it, whose runs are passed over.
+    pub(crate) fn loads(&self, key: Key) -> bool {
+        self.restoring.front().is_some_and(|r| r.resource == Some(key.0) && r.next.is_none())
+    }
+
+    /// `key`'s group begins at the save whose head is `h` (spec/HEAL.md
+    /// 2.10, "A take loads a save").
+    pub(crate) fn begins_at(&mut self, key: Key, h: &ReadHead<'_>) {
+        let g = &mut self.restoring.front_mut().expect(IN).groups[ix(u32::from(key.1))];
+        *g = Replay {
+            term: h.own.term,
+            vote: h.own.vote,
+            commit: h.index,
+            applied: h.index,
+            applied_term: h.term,
+            saved: h.index,
+            // A record is a batch's.
+            batch: h.offset != 0,
+            config: Config {
+                voters: h.voters.iter().collect(),
+                learners: h.learners.iter().collect(),
+                outgoing: Vec::new(),
+                at: h.config_at,
+            },
+            ..Replay::default()
+        };
+    }
+
+    /// One piece of a restore's rows (tape kind 6): every row from chain `first`
+    /// to `last`, `end` on the last piece. Node takes the rows of the groups the
+    /// restore is for and passes over the rest: the term, the vote in it and the
+    /// commit are the highest any hard state's row gave; a cut drops the entries
+    /// from its index on; an entry is added, but one the save loaded before them
+    /// stands past. Each entry up to the commit known so far is applied, and only
+    /// those above it are kept; one the group applied before its table was lost
+    /// is passed over. At the last piece each copy starts with its hard state,
+    /// applied at the last entry applied, its storage from just after it; then
+    /// its group hears the leader known (the hard state's term, none) and the
+    /// commit.
     ///
     /// # Panics
     /// The caller's fault: a piece with no restore waiting, one that does
@@ -120,19 +159,29 @@ impl Drive {
             let g = &mut r.groups[ix(u32::from(row.group.group))];
             match &row.body {
                 RowBody::Hard { term, vote, commit } => {
-                    g.term = *term;
-                    g.vote = *vote;
+                    // The highest it wrote: a save's may be later than the
+                    // rows above its mark.
+                    (g.term, g.vote) = (g.term, g.vote).max((*term, *vote));
                     g.commit = g.commit.max(*commit);
                 }
                 RowBody::Cut { from } => {
                     assert!(
-                        *from > g.commit,
+                        *from > g.commit || *from <= g.saved,
                         "kernel: a cut row at {from}, at or below the commit, is the journal's fault"
                     );
                     g.tail.retain(|e| e.index < *from);
+                    if *from <= g.skipped {
+                        g.skipped = 0;
+                    }
                 }
+                _ if g.skipped != 0 => {}
+                RowBody::Entry { index, .. } | RowBody::Member { index, .. } if *index <= g.saved => {}
                 RowBody::Entry { index, term, .. } | RowBody::Member { index, term, .. } => {
                     let at = g.tail.back().map_or(g.applied, |e| e.index);
+                    if g.saved != 0 && g.applied == g.saved && g.tail.is_empty() && *index > at + 1 {
+                        g.skipped = at + 1;
+                        continue;
+                    }
                     assert_eq!(*index, at + 1, "kernel: a restore's entry rows follow each other, after a cut");
                     let data = match &row.body {
                         RowBody::Entry { batch, .. } => (!batch.is_empty()).then(|| pb::Data::from(batch.clone())),
@@ -160,6 +209,7 @@ impl Drive {
             // hard state's row says. A log that ends below it is another
             // table's in the folder of one deleted: no copy starts on it.
             let floor = r.floor[ix(u32::from(group))];
+            assert_eq!(g.skipped, 0, "kernel: a restore whose rows skip an entry no cut dropped");
             g.commit = g.commit.max(floor);
             g.advance(floor, |e| self.said.push((key, Said::Apply(e))));
             if g.applied < floor {

@@ -39,6 +39,8 @@ pub const CHUNKS_MAX: u32 = (ID_MAX + 1) >> CHUNK_BITS;
 #[derive(Debug, Default)]
 pub struct Chunks {
     chunks: Vec<Box<[Place]>>,
+    /// The chunks a region gave back ([`Share::back`]), each with no place.
+    free: Vec<u32>,
     /// Places handed out to read, when the tally is built (PK7). A read
     /// takes the list shared, so the count is a cell, as the key index's
     /// counts are.
@@ -62,14 +64,21 @@ impl Chunks {
         (chunk << CHUNK_BITS) | (at & (CHUNK - 1))
     }
 
-    /// A new chunk of empty places, by its number.
+    /// A chunk of empty places, by its number: one given back whose number
+    /// is above `after`, the last of the region that asks, else a new one.
     ///
     /// # Panics
     /// Past [`CHUNKS_MAX`] chunks.
-    pub fn take(&mut self) -> u32 {
+    pub fn take(&mut self, after: Option<u32>) -> u32 {
+        let empty = || vec![Place::EMPTY; ix(CHUNK)].into_boxed_slice();
+        if let Some(k) = self.free.iter().position(|&n| after.is_none_or(|a| n > a)) {
+            let n = self.free.remove(k);
+            self.chunks[ix(n)] = empty();
+            return n;
+        }
         let n = self.count();
         assert!(n < CHUNKS_MAX, "row-store.1: a resource holds at most {CHUNKS_MAX} chunks");
-        self.chunks.push(vec![Place::EMPTY; ix(CHUNK)].into_boxed_slice());
+        self.chunks.push(empty());
         n
     }
 
@@ -93,7 +102,7 @@ impl Chunks {
         self.writes
     }
 
-    /// How many chunks the resource has taken.
+    /// How many chunks the resource has taken, those given back among them.
     #[must_use]
     pub fn count(&self) -> u32 {
         len32(&self.chunks).unwrap_or(u32::MAX)
@@ -135,8 +144,8 @@ impl Chunks {
 
 /// A region's share of the resource's chunks: the chunks it took, in the
 /// order it took them, and how many of their places it has given out.
-/// Places are given in order and, in slice 1, never given back
-/// (`row-store.7` is slice 3).
+/// Places are given in order and none is given back alone (`row-store.7` is
+/// slice 3); the region's go back together ([`Share::back`]).
 #[derive(Debug, Default)]
 pub struct Share {
     mine: Vec<u32>,
@@ -164,11 +173,21 @@ impl Share {
     pub fn give(&mut self, chunks: &mut Chunks) -> u32 {
         let k = self.given >> CHUNK_BITS;
         if k == len32(&self.mine).unwrap_or(u32::MAX) {
-            self.mine.push(chunks.take());
+            self.mine.push(chunks.take(self.mine.last().copied()));
         }
         let row = Chunks::row(self.mine[ix(k)], self.given);
         self.given += 1;
         row
+    }
+
+    /// Gives every chunk of the region back, its places with them: the
+    /// group whose they are holds nothing after.
+    pub fn back(self, chunks: &mut Chunks) {
+        for n in self.mine {
+            chunks.chunks[ix(n)] = Box::default();
+            chunks.free.push(n);
+        }
+        chunks.free.sort_unstable();
     }
 
     /// How many places the region has given out.
@@ -201,8 +220,8 @@ impl Share {
 
     /// The place of row number `row`, counted from 0 in the order given:
     /// the inverse of [`Share::row`], none for a row whose place the region
-    /// has not given. The region's chunks rise, since a resource gives its
-    /// chunks in order, so the walk is a search.
+    /// has not given. The region's chunks rise, as [`Chunks::take`] gives
+    /// them, so the walk is a search.
     #[must_use]
     pub fn number(&self, row: u32) -> Option<u32> {
         let k = u32::try_from(self.mine.binary_search(&(row >> CHUNK_BITS)).ok()?).ok()?;

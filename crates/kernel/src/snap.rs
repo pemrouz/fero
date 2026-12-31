@@ -114,7 +114,7 @@ pub const PIECE: Size = Size { rows: 128, bytes: 8 << 10, places: 512, keys: 32 
 
 /// One piece of a cut: its rows, in order, their bytes in one buffer the
 /// caller owns and reuses.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Piece {
     bytes: Vec<u8>,
     rows: Vec<Cutted>,
@@ -190,7 +190,7 @@ impl<'a> Iterator for PieceRows<'a> {
 
 /// One stream of a cut's tables: its kept answers are
 /// `Tables::answers[from..to]`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Noted {
     slot: u16,
     stream: u64,
@@ -200,7 +200,7 @@ struct Noted {
 }
 
 /// L2's tables as of a cut's index (`judging-state.1`).
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Tables {
     cursor: Vec<(u16, Version)>,
     streams: Vec<Noted>,
@@ -216,10 +216,13 @@ pub struct Tables {
     /// The group's fences, each lock's name in `names`.
     fences: Vec<(u16, Span, Version)>,
     names: Vec<u8>,
+    /// The system records in force, as Node handed them in
+    /// ([`Cut::system`]), each with its index.
+    system: Vec<(u64, Vec<u8>)>,
 }
 
-/// Where a name or a record sits in its list's bytes.
-#[derive(Clone, Copy, Debug)]
+/// Where a name sits in its list's bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Span {
     pub(crate) at: u64,
     pub(crate) len: u32,
@@ -263,6 +266,7 @@ impl Tables {
             let floor = answers.first().map_or(0, |a| a.number);
             Stream { slot: s.slot, stream: s.stream, high: s.high, floor, answers }
         });
+        let system: Vec<(u64, &[u8])> = self.system.iter().map(|(index, r)| (*index, &r[..])).collect();
         w.end(
             out,
             streams,
@@ -272,7 +276,7 @@ impl Tables {
                 sessions: &self.sessions,
                 lapsed: &self.lapsed,
                 leases: &self.leases,
-                system: &[],
+                system: &system,
             },
         )
     }
@@ -288,6 +292,22 @@ impl Tables {
             + room(&self.leases)
             + room(&self.fences)
             + room(&self.names)
+            + self.system.iter().map(|(_, r)| room(r)).sum::<u64>()
+    }
+
+    /// How many entries each table has, in SHAPES 9's order, and the writer
+    /// time: what a tape's digest folds of them.
+    pub(crate) fn counts(&self) -> [u64; 8] {
+        [
+            len64(&self.streams),
+            len64(&self.fences),
+            self.writer_time,
+            len64(&self.sessions),
+            len64(&self.lapsed),
+            len64(&self.leases),
+            len64(&self.system),
+            len64(&self.answers),
+        ]
     }
 
     /// The tables of `g` as applied now, with room for `streams` streams
@@ -304,19 +324,11 @@ impl Tables {
                 (s, version(g.applied, all[ix(slot)]))
             })
             .collect();
-        // SHAPES 9 holds no record offset: a load takes it as one past the
-        // sum of the cursor's sequences, since every record takes its
-        // slot's next sequence (`batch.rs`). Here it is checked, so a
-        // record that takes none can never pass unseen.
+        // The load gives every slot the sequence its cursor names, so a
+        // record of a slot the group does not hold must not pass unseen.
         let held: u64 = cursor.iter().map(|&(_, v)| v.seq()).sum();
         let every: u64 = all.iter().sum();
-        assert!(
-            held == every && every + 1 == g.next,
-            "kernel: a cut at {} finds the next record at offset {}, the held slots' sequences summing to {held} \
-             and every slot's to {every}; a snapshot carries the offset only as that sum (SHAPES 9)",
-            g.applied,
-            g.next
-        );
+        assert_eq!(held, every, "kernel: a cut at {}: a record of a slot the group does not hold", g.applied);
         // The judging state rides beside the rows (`judging-state.1`).
         // Off, the streams, the fences, the writer time and the ended
         // sessions are left out.
@@ -341,6 +353,8 @@ impl Tables {
             // by `Cut::sessions`.
             lapsed: Vec::new(),
             leases: Vec::new(),
+            // And the system records by `Cut::system`.
+            system: Vec::new(),
         }
     }
 }
@@ -418,6 +432,8 @@ const BATCH: u32 = 32;
 #[derive(Debug)]
 pub struct Cut {
     index: u64,
+    /// The offset of the last record there.
+    offset: u64,
     /// The last entry the group applied that the cut has seen: the
     /// applied index at the open, then each entry [`Cut::keep`] was
     /// handed. A piece checks the group has applied no other.
@@ -472,6 +488,7 @@ impl Cut {
         let to = g.share.given();
         let streams = if rule!("judging-state.1", true, off = false) { g.streams.count() } else { 0 };
         Cut {
+            offset: g.next - 1,
             seen: g.applied,
             streams,
             streams_at: 0,
@@ -507,6 +524,18 @@ impl Cut {
         self.index
     }
 
+    /// The offset of the last record there, 0 for none.
+    #[must_use]
+    pub fn offset(&self) -> u64 {
+        self.offset
+    }
+
+    /// Each held slot's sequence, as a position: SHAPES 9 field 6.
+    #[must_use]
+    pub fn cursor(&self) -> &[(u16, Version)] {
+        self.tables.cursor()
+    }
+
     /// Its tables, once every row has been handed out.
     ///
     /// # Panics
@@ -522,10 +551,9 @@ impl Cut {
     /// the snapshot carries in its stead (SHAPES 9 field 8, tables 6 and
     /// 7): the sessions its log lapsed, rising, and each lease row's
     /// session id and writer time, by id rising, both as of the cut's
-    /// index. Node hands them in at the open, from `sessions.rs`, owed
-    /// once HT ends; the group itself holds neither. Off
-    /// (`judging-state.1`), they are left out, as the group's own tables
-    /// are.
+    /// index. Node hands them in at the open, from `sessions.rs`; the
+    /// group itself holds neither. Off (`judging-state.1`), they are left
+    /// out, as the group's own tables are.
     ///
     /// # Panics
     /// If either list is not rising: Node's fault.
@@ -542,6 +570,13 @@ impl Cut {
             t.lapsed.windows(2).all(|w| w[0] < w[1]) && t.leases.windows(2).all(|w| w[0].0 < w[1].0),
             "kernel: a snapshot's sessions lapsed and leases are handed in by id rising, once each"
         );
+    }
+
+    /// The system records in force as of the cut's index, each with its
+    /// index, which rise: Node keeps them (`home.rs`), and hands them in at
+    /// the open (SHAPES 9, "Table 9").
+    pub fn system(&mut self, records: Vec<(u64, Vec<u8>)>) {
+        self.tables.system = records;
     }
 
     /// Whether every row has been handed out.
@@ -976,7 +1011,6 @@ impl Load {
             g.opts.group
         );
         let (first, count) = g.opts.held;
-        let mut next = 1u64;
         for (slot, v) in s.cursor {
             assert!(
                 u32::from(slot).wrapping_sub(first) < count,
@@ -984,15 +1018,14 @@ impl Load {
                 g.opts.group
             );
             g.seq.apply(slot, v.seq());
-            next += v.seq();
         }
         g.seq.reset_ends();
         // What a snapshot holds is committed: the commit starts at its
         // index, as an install resets it (`raft-snapshot.10`, slice 1's).
         g.applied = s.index;
         g.tail.commit = g.tail.commit.max(s.index);
-        g.next = next;
-        g.next_end = next;
+        g.next = s.offset + 1;
+        g.next_end = g.next;
         Load::default()
     }
 

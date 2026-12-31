@@ -29,8 +29,9 @@ const PLANTS: [(Option<&str>, Dials, u64, &str, &str); 10] = [
     // Clause (5): a crash of the computer loses the `start`, and the root's
     // note of the table refuses it.
     (Some("dir-lease.16"), NONE, 6, "monitor: finish:", "table orders is Broken"),
-    // Lines before the place `start` names are lost to the next holder.
-    (Some("dir-lease.16/place"), NONE, 11, "monitor: one-leader:", "two leaders in term"),
+    // Lines a start wrote before the place its new `start` names count as an
+    // older hold's.
+    (Some("dir-lease.16/place"), NONE, 11, "monitor: root:", "after the next one's take had read"),
     // Clause (4): a line past its range counts.
     (Some("dir-lease.17"), NONE, 1, "monitor: root:", "a row counted"),
     (None, Dials { mark_first: true, ..NONE }, 3, "monitor: root:", "beaten at hold"),

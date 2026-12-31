@@ -799,7 +799,7 @@ mod tests {
         let j = journal(&rows);
         let mut d = Disk::default();
         d.wrote(&rows);
-        let r = || Restore { resource: G.resource, last: 2, group: None };
+        let r = || Restore { resource: G.resource, last: 2, group: None, anew: true };
         d.restore(0, 2, r());
         assert!(d.owed() && d.ready().is_empty());
         assert_eq!(d.ask(0, 1), Some(2));

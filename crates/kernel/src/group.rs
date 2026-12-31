@@ -167,6 +167,11 @@ impl Group {
         }
     }
 
+    /// Ends the group: its places go back to the resource's chunks.
+    pub(crate) fn leave(self, c: &mut Chunks) {
+        self.share.back(c);
+    }
+
     /// For timing only (spec/SURFACE.md 5.6, "The overlay"): with
     /// `on`, every write the judge takes is entered at once in the pending
     /// value of its row, so a check finds the value made and walks

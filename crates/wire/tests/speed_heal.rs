@@ -14,7 +14,7 @@ use wire::groupseg;
 use wire::journal::Entry;
 use wire::rows::{put_any_row, Body, Change, Conf, MemberChange};
 use wire::slot::SLOT_MASK;
-use wire::snapshot::{self, Extra, Head, Row, Rows, Tables};
+use wire::snapshot::{self, Extra, Head, Own, Row, Rows, Tables};
 use wire::tape::Group;
 use wire::{Reader, Version};
 
@@ -72,9 +72,11 @@ fn snapshot_write_and_read() {
         keys.iter().map(Vec::as_slice).zip(values.iter().map(Vec::as_slice)).map(row).collect();
     let h = Head {
         header: Header { epoch: 1, member: [9; 16] },
+        own: Own::default(),
         group: Group { resource: [1; 16], group: 1 },
         index: 3,
         term: 1,
+        offset: 1,
         voters: &[1, 2, 3],
         learners: &[],
         config_at: 0,

@@ -130,6 +130,22 @@ pub struct Restore {
     /// The group whose rows a thread restores under `Threads::Group`;
     /// none under `Threads::One`, whose restore reads every row.
     pub group: Option<u16>,
+    /// Whether the groups hold nothing, so saved rows may be loaded before
+    /// the log's (spec/HEAL.md 2.10); a table lost and taken again goes on
+    /// from the log alone.
+    pub anew: bool,
+}
+
+/// Where a copy stands, for a save of its group.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct At {
+    /// The last entry given to Node to apply, and its term.
+    pub(crate) index: u64,
+    pub(crate) term: u64,
+    /// Its log's last index.
+    pub(crate) last: u64,
+    /// Its Raft's term and vote.
+    pub(crate) hard: (u64, u64),
 }
 
 /// An entry a copy hands Node: its index, its term and its bytes, the
@@ -612,7 +628,7 @@ impl Drive {
             let r =
                 Restoring { resource: Some(resource), last, held, group, gate, floor: applied, ..Restoring::default() };
             self.restoring.push_back(r);
-            self.restores.push(Restore { resource, last, group });
+            self.restores.push(Restore { resource, last, group, anew: applied == [0; 2] });
             return;
         }
         for group in (0..2u16).filter(|&g| held[ix(u32::from(g))]) {
@@ -935,6 +951,16 @@ impl Drive {
             applied: c.applied,
             told: c.known,
         })
+    }
+
+    /// Where the copy `key` stands, and its config, for a save; none for one
+    /// not here.
+    pub(crate) fn at(&self, key: Key) -> Option<(At, &Config)> {
+        let c = self.copies.get(&key)?;
+        let hard = c.node.basic_status().hard_state;
+        let term = raft::Storage::term(&c.log, c.applied).expect("kernel: a copy's log holds the term it applied last");
+        let at = At { index: c.applied, term, last: c.log.last(), hard: (hard.get_term(), hard.get_vote()) };
+        Some((at, &c.config))
     }
 
     /// How many entries it gave Node to apply, of every copy.

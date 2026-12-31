@@ -424,7 +424,7 @@ impl Node {
     /// `flow` keeps the partition's rows. A hold its sub number had goes.
     fn picture(&mut self, link: LinkId, sub: u64, group: GroupNo) {
         let r = self.resources.get(&u64::from(group.res)).expect("kernel: flow asks a picture of an open resource");
-        let to = r.groups[ix(u32::from(group.group))].as_ref().expect(crate::node::HELD).g.places();
+        let to = r.groups[ix(u32::from(group.group))].as_ref().expect(crate::resource::HELD).g.places();
         self.holds.insert((link, sub), Hold { group, next: 0, to, saved: BTreeMap::new(), bytes: 0 });
         self.walk((link, sub));
     }
@@ -438,7 +438,7 @@ impl Node {
         let Node { holds, resources, flow, walked, .. } = self;
         let Some(h) = holds.get_mut(&at) else { return };
         let Some(r) = resources.get(&u64::from(h.group.res)) else { return };
-        let g = &r.groups[ix(u32::from(h.group.group))].as_ref().expect(crate::node::HELD).g;
+        let g = &r.groups[ix(u32::from(h.group.group))].as_ref().expect(crate::resource::HELD).g;
         let Some(mut p) = flow.picture(at.0, at.1) else {
             holds.remove(&at);
             return;
@@ -538,7 +538,7 @@ impl Node {
         };
         let Ok(b) = read else { return mark };
         let Some(r) = resources.get(&number) else { return mark };
-        let g = &r.groups[ix(u32::from(group))].as_ref().expect(crate::node::HELD).g;
+        let g = &r.groups[ix(u32::from(group))].as_ref().expect(crate::resource::HELD).g;
         let (mut key, mut value) = (Vec::new(), Vec::new());
         for rec in b.records() {
             let Some((row, _, Some(_))) = crate::apply::parts(&rec.body) else { continue };

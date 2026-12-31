@@ -483,6 +483,29 @@ fn the_list_grows_by_a_chunk_and_never_moves_a_place() {
     assert_eq!((last, c.place(last).key_len()), (40 * CHUNK, 0), "a new chunk's places are empty");
 }
 
+/// A region's chunks go back together: the next region to need one takes
+/// them, each empty, but none below one it holds, so its own still rise and
+/// a row's place among its rows is found.
+#[test]
+fn a_region_given_back_leaves_its_chunks_to_the_next() {
+    let mut c = Chunks::new();
+    let (mut a, mut b) = (Share::new(), Share::new());
+    let fill = |s: &mut Share, c: &mut Chunks| (0..CHUNK).map(|_| s.give(c)).collect::<Vec<_>>();
+    let gone: Vec<u32> = [fill(&mut a, &mut c), fill(&mut a, &mut c)].concat();
+    fill(&mut b, &mut c);
+    fill(&mut a, &mut c);
+    let mut big = Big::new();
+    c.place_mut(gone[7]).make(&mut big, b"key", b"1", v(1, 1), (v(1, 1), true));
+    a.back(&mut c);
+    assert_eq!(fill(&mut b, &mut c)[0] >> CHUNK_BITS, 3, "above its own");
+    let mut d = Share::new();
+    let rows = [fill(&mut d, &mut c), fill(&mut d, &mut c), fill(&mut d, &mut c)].concat();
+    assert_eq!(rows[..gone.len()], gone[..], "the chunks given back, lowest first");
+    assert_eq!(rows[gone.len()] >> CHUNK_BITS, 4, "then a new one");
+    assert!((0..).zip(&rows).all(|(k, &r)| d.number(r) == Some(k) && d.row(k) == Some(r)));
+    assert!(rows.iter().all(|&r| c.place(r).key_len() == 0), "with nothing of the old region's");
+}
+
 #[test]
 fn a_row_in_a_chunk_not_taken_is_a_fault() {
     let mut c = Chunks::new();
@@ -494,7 +517,7 @@ fn a_row_in_a_chunk_not_taken_is_a_fault() {
         .as_deref(),
         Some(gone)
     );
-    let _ = c.take();
+    let _ = c.take(None);
     let past = "row-store.1: row 1024 is in a chunk not taken";
     assert_eq!(
         panic_text(|| {

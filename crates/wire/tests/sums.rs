@@ -255,9 +255,11 @@ fn a_snapshot_reads_exactly_when_its_parts_are_in_order() {
         let index = rng.next();
         let h = snapshot::Head {
             header: HEADER,
+            own: snapshot::Own { mark: rng.next(), term: rng.next(), vote: rng.next() },
             group: GROUP,
             index,
             term: 1,
+            offset: rng.next(),
             voters: &lists[0],
             learners: &lists[1],
             config_at: rng.next(),
@@ -392,8 +394,18 @@ fn two_lists_of_members_cost_what_one_as_long_does() {
     use std::time::Instant;
     let snapshot_file = |voters: &[u64], learners: &[u64]| {
         let cursor = &[(0, Version::ZERO)];
-        let h =
-            snapshot::Head { header: HEADER, group: GROUP, index: 1, term: 1, voters, learners, config_at: 0, cursor };
+        let h = snapshot::Head {
+            header: HEADER,
+            own: snapshot::Own::default(),
+            group: GROUP,
+            index: 1,
+            term: 1,
+            offset: 0,
+            voters,
+            learners,
+            config_at: 0,
+            cursor,
+        };
         let mut out = Vec::new();
         snapshot::put_snapshot(&mut out, &h, [], [], &Tables::default());
         out

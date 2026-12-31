@@ -1,9 +1,12 @@
 //! Lapses of `#sessions` (spec/SHELL.md 2.15; `client-sessions.5`): the
-//! entries kept for one.
+//! entries kept for one, and those a save holds.
+
+use alloc::collections::BTreeMap;
 
 use wire::code::BAD_SHAPE;
 
 use super::*;
+use crate::common::saves;
 
 /// A field write to `#sessions`' row `row`, ask `ask`, number 1 in
 /// `stream`: its check reads the row's value at the log end.
@@ -86,4 +89,65 @@ fn a_judge_reads_the_batches_after_the_entries_kept_for_a_lapse() {
     for t in &w.ts {
         t.done();
     }
+}
+
+/// A life of `#sessions`' thread begun at a save (spec/HEAL.md 2.10): the
+/// session its log had lapsed goes to the other threads in the two phases
+/// an entry's does. Until each holds its attempts the group is not ready,
+/// and an entry logged after the save waits, and so a save begun after it;
+/// then form 7 goes out, and an attempt held is told `lapsed`.
+#[test]
+fn a_save_of_sessions_loaded_lapses_its_sessions_in_two_phases() {
+    let mut w = lapse_world();
+    let (s, later) = (session(0, 1), session(0, session(0, 1) + 1));
+    lapse_proposed(&mut w, s);
+    w.ts[1].commit(SESSIONS, 0);
+    for held in w.carry() {
+        w.ts[1].hand(&held);
+    }
+    let group = tape::Group { resource: id(SESSIONS), group: 0 };
+    let save = |t: &mut T| {
+        saves::save(group, |i| {
+            t.step(i);
+            t.out.save.take().expect("a save's step answers")
+        })
+    };
+    let old = &mut w.ts[1];
+    old.durable();
+    let mark = old.peers.last_chain();
+    let whole = saves::File { mark, ..save(old).expect("nothing waits") };
+    let at = old.view(key_of(SESSIONS, 0)).commit;
+    old.send(LINK, &write(9, SESSIONS, &[&lease(later)], later, 1));
+    old.commit(SESSIONS, 0);
+    old.durable();
+    let journal: Vec<kernel::Row> = old.peers.journal.values().cloned().collect();
+    // The next life: its open, the save, the entry after it.
+    let mut t = T::with(1, kernel::Dials { held: true, ..peers::DIALS });
+    t.open(SESSIONS_NO, 0, SESSIONS);
+    let whole = BTreeMap::from([((group.resource, 0), whole)]);
+    saves::take(group.resource, &journal, &whole, |i| t.step(i));
+    // The forms of a lapse, not the leaders' (form 1).
+    let forms = |t: &mut T| t.handed().into_iter().map(|h| h.1).filter(|b| b[0] != 1).collect::<Vec<_>>();
+    let applied = |t: &T| t.node.group(SESSIONS_NO, 0).unwrap().0.applied();
+    let mut list = Vec::new();
+    put_sessions(&mut list, &[s]);
+    let coming = bytes(&Hand::Coming { resource: SESSIONS_NO, sessions: &list });
+    assert_eq!(forms(&mut t), [coming], "form 2 of the save's session");
+    assert_eq!(applied(&t), at, "the entry after the save waits");
+    assert!(save(&mut t).is_none(), "and so does a save");
+    // Group 1's half, for which the open waits too.
+    t.form(&Hand::Half { resource: SESSIONS_NO, first: 2048, len: 2048, group: 1, leader: 0, rows: 0 });
+    assert!(!kinds(&t.gather().0).contains(&OPENED), "and the open");
+    // Form 3 of another session changes nothing, its own lets both go.
+    let mut other = Vec::new();
+    put_sessions(&mut other, &[later]);
+    t.form(&Hand::Held { resource: SESSIONS_NO, sessions: &other });
+    assert_eq!((applied(&t), forms(&mut t).len()), (at, 0));
+    t.form(&Hand::Held { resource: SESSIONS_NO, sessions: &list });
+    let done = bytes(&Hand::Applied { resource: SESSIONS_NO, sessions: &list, applied: true });
+    assert_eq!(forms(&mut t), [done], "form 7 in that step");
+    assert_eq!(applied(&t), at + 1);
+    assert!(kinds(&t.gather().0).contains(&OPENED), "ready");
+    assert_eq!(save(&mut t), save(&mut w.ts[1]), "as the life before stands");
+    t.done();
 }

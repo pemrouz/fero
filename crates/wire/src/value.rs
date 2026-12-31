@@ -269,7 +269,7 @@ fn whole_i32(minus: bool, exp: u64, fraction: u64) -> bool {
 /// array's items. A room kept between compares keeps those blocks as
 /// well, so a compare once warm makes no heap call; its caller may give
 /// them back past a size ([`Keys::give_back_past`]).
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Keys {
     /// For each key kept: its first 16 bytes as a number, then where it
     /// starts and ends in its object's fields.

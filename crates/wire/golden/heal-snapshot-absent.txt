@@ -1,4 +1,4 @@
-= {"form":"journal","shape":"snapshot","header":{"epoch":"3","member":"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"},"group":{"resource":"101112131415161718191a1b1c1d1e1f","group":"1"},"index":"40","term":"5","voters":["3","7","9"],"learners":["12"],"config_at":"36","cursor":[{"slot":"964","version":{"epoch":"0","seq":"1"}},{"slot":"2254","version":{"epoch":"0","seq":"4"}},{"slot":"2311","version":{"epoch":"0","seq":"5"}},{"slot":"2746","version":{"epoch":"0","seq":"3"}}],"digest":"991bdacfc87e31bd","rows":[{"key":"010209","version":{"epoch":"0","seq":"1"},"bytes":"01"},{"key":"010104676f6e65","version":{"epoch":"0","seq":"4"},"bytes":""},{"key":"02010270320204","version":{"epoch":"0","seq":"5"},"bytes":"0801016e0506"},{"key":"0101027031","version":{"epoch":"0","seq":"3"},"bytes":"070161"}],"streams":[{"slot":"2746","stream":"77","high":"4","floor":"3","answers":[{"number":"3","index":"12","code":"0","skipped":false,"position":["version",{"epoch":"0","seq":"3"}]},{"number":"4","index":"13","code":"52","skipped":false,"position":null}]},{"slot":"2746","stream":"90","high":"1","floor":"1","answers":[{"number":"1","index":"9","code":"0","skipped":true,"position":null}]}],"writer_time":"1766400000000","sessions":["5","11"],"lapsed":[],"leases":[],"fences":[],"extras":[],"system":[]}
+= {"form":"journal","shape":"snapshot","header":{"epoch":"3","member":"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"},"own":["60","6","7"],"group":{"resource":"101112131415161718191a1b1c1d1e1f","group":"1"},"index":"40","term":"5","offset":"50","voters":["3","7","9"],"learners":["12"],"config_at":"36","cursor":[{"slot":"964","version":{"epoch":"0","seq":"1"}},{"slot":"2254","version":{"epoch":"0","seq":"4"}},{"slot":"2311","version":{"epoch":"0","seq":"5"}},{"slot":"2746","version":{"epoch":"0","seq":"3"}}],"digest":"991bdacfc87e31bd","rows":[{"key":"010209","version":{"epoch":"0","seq":"1"},"bytes":"01"},{"key":"010104676f6e65","version":{"epoch":"0","seq":"4"},"bytes":""},{"key":"02010270320204","version":{"epoch":"0","seq":"5"},"bytes":"0801016e0506"},{"key":"0101027031","version":{"epoch":"0","seq":"3"},"bytes":"070161"}],"streams":[{"slot":"2746","stream":"77","high":"4","floor":"3","answers":[{"number":"3","index":"12","code":"0","skipped":false,"position":["version",{"epoch":"0","seq":"3"}]},{"number":"4","index":"13","code":"52","skipped":false,"position":null}]},{"slot":"2746","stream":"90","high":"1","floor":"1","answers":[{"number":"1","index":"9","code":"0","skipped":true,"position":null}]}],"writer_time":"1766400000000","sessions":["5","11"],"lapsed":[],"leases":[],"fences":[],"extras":[],"system":[]}
 f5 46 45 52               # SHAPES 6.2 field 1 magic: "a fero v5 file"
 04                        # SHAPES 6.2 field 2 file kind: 4 (11.4)
 01 00                     # SHAPES 6.2 field 3 format version: u16, 1
@@ -6,11 +6,16 @@ f5 46 45 52               # SHAPES 6.2 field 1 magic: "a fero v5 file"
 03 00 00 00 00 00 00 00   # SHAPES 6.2 field 5 lease epoch: u64, 3
 a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af  # SHAPES 6.2 field 6 member id: 16 bytes
 02 ce d8 85               # SHAPES 6.2 field 7 checksum: crc over fields 1 to 6, 0x85d8ce02
+3c 00 00 00 00 00 00 00   # SHAPES 9 field 1 the mark: u64, 60
+06 00 00 00 00 00 00 00   # SHAPES 9 field 1 the copy's term: u64, 6
+07 00 00 00 00 00 00 00   # SHAPES 9 field 1 its vote: u64, 7
+7b 89 23 c0               # SHAPES 9 field 1 checksum: crc over the mark, the term and the vote, 0xc023897b
 01 00                     # SHAPES 9 field 2 format: u16, 1 (11.9)
 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 9 field 3 group: the resource id, 16 bytes
 01 00                     # SHAPES 9 field 3 group: the group number u16, 1
 28 00 00 00 00 00 00 00   # SHAPES 9 field 4 last index: u64, 40
 05 00 00 00 00 00 00 00   # SHAPES 9 field 4 its term: u64, 5
+32 00 00 00 00 00 00 00   # SHAPES 9 field 4 the last offset there: u64, 50
 03                        # SHAPES 9 field 5 voters: a varint count, 3
 03 00 00 00 00 00 00 00   # SHAPES 9 field 5 voters: a peer id u64, 3
 07 00 00 00 00 00 00 00   # SHAPES 9 field 5 voters: a peer id u64, 7
@@ -28,7 +33,7 @@ ce 08                     # SHAPES 3.3 field 5 slot: u16, 2254
 ba 0a                     # SHAPES 3.3 field 5 slot: u16, 2746
 00 03                     # SHAPES 3.3 field 6 position
 bd 31 7e c8 cf da 1b 99   # SHAPES 9 field 9 digest: FNV-1a 64 over field 7, 0x991bdacfc87e31bd
-08 6e ce c7               # SHAPES 9 field 10 head checksum: crc over fields 2 to 6 and 9, 0xc7ce6e08
+64 f1 3e fe               # SHAPES 9 field 10 head checksum: crc over fields 2 to 6 and 9, 0xfe3ef164
 04                        # SHAPES 9 field 7 rows: a block, its varint count, 4
 01 02 09                  # SHAPES 7.6 field 6 per row key: the row key's list, slot 964
 00 01                     # SHAPES 7.6 field 7 per row version: a position, 0 1
