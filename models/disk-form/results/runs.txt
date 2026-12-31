@@ -18,6 +18,10 @@ Speak led_nolook: violated (Agree, 25 states in the trace); 2838900 generated, 7
 Speak led_noreadlook: violated (NotStale, 22 states in the trace); 10342980 generated, 2331118 distinct; 117 s
 Speak led_ok: pass; 26912056 generated, 5450558 distinct; 363 s
 Speak led_reach: violated (Reach, 18 states in the trace); 529418 generated, 150515 distinct; 9 s
+Follow nolook: violated (Sound, 14 states in the trace); 15710 generated, 5061 distinct; 1 s
+Follow nostand: violated (Sound, 18 states in the trace); 130048 generated, 37274 distinct; 2 s
+Follow ok: pass; 2652578 generated, 519994 distinct; 38 s
+Follow reach: violated (Reach, 11 states in the trace); 3668 generated, 1218 distinct; 2 s
 search look.py: stat hold-(n+1) first | clean the lowest first | 252 states | fine
 search look.py: stat hold-(n+1) first | clean the highest first | 276 states | BROKEN
 search look.py: stat hold-n first | clean the lowest first | 244 states | BROKEN
