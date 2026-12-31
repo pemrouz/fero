@@ -5,7 +5,7 @@ import { type Change, type Step, putChange, putSteps } from './codec/change.ts'
 import { utf8Len } from './codec/text.ts'
 import { CAP } from './codec/frame.ts'
 import { EMPTY } from './codec/batch.ts'
-import { type Guard, putGuard } from './codec/ask.ts'
+import { type AskWrite, type Guard, type Op, putGuard } from './codec/ask.ts'
 
 /**
  * The most bytes an ASK takes but its check's name, its path and its body: the message's head
@@ -49,8 +49,10 @@ export const RECORD_MOST = 52
 export const OP_MORE = 8
 /** The most bytes an empty batch takes in: 2^20 less its head and checksum, as the kernel's `ROOM_MOST` (`links.4`). */
 export const ROOM_MOST = 2 ** 20 - EMPTY
-/** The bytes a merge's field set adds past its key's value: its path's count and its step's tag, as the kernel's `FIELD_MORE`. */
-export const FIELD_MORE = 2
+/** The byte a merge's key takes as a path's step past the operand's own, its tag, as the kernel's `KEY_MORE`. */
+export const KEY_MORE = 1
+/** The most bytes an array's index takes as a path's step, as the kernel's `INDEX_MOST`. */
+export const INDEX_MOST = 10
 /**
  * The bytes a record with an end adds, a ttl's or a touch's: its more-flags byte, its end's varint
  * and its length's, as the kernel's `TTL_MORE` (spec/SURFACE.md 5.13 pick 8).
@@ -61,17 +63,16 @@ export const TTL_MORE = 19
 export const TIE_MORE = 1
 
 /**
- * What a merge adds past its change and a record's most, as the kernel's `merge_most` reckons it
- * (spec/SURFACE.md 5.9, 5.12): for each own key of its operand, the field set it makes on a row
- * that is an object, a record's most, the row key's bytes (its list, count first) and
- * `FIELD_MORE`. A merge carries no op's 8: on a row not there its record is its operand.
+ * What an op adds past its change and a record's most, as the kernel's `write_most` reckons it
+ * (spec/SURFACE.md 5.6 picks 9 and 15, 5.9, 5.12): a merge or a push, for each own key or item of
+ * its operand, the field set it makes on what is there, a record's most, the row key's and the
+ * path's bytes and `KEY_MORE` or `INDEX_MOST`; a touch its record's end, and any other its result.
  */
-export const mergeMore = (change: Change): number => {
-  const value = change.value
-  if (typeof value !== 'object' || value === null) return 0
-  const w = new Writer(32)
-  putSteps(w, change.rows)
-  return Object.keys(value).length * (RECORD_MOST + w.n + FIELD_MORE)
+const opMore = (op: Op | undefined, { rows, path, value }: Change): number => {
+  if (op === undefined) return 0
+  if (op.kind === 'touch') return TTL_MORE
+  if (op.kind !== 'merge' && op.kind !== 'push') return OP_MORE
+  return Object.keys(value as object).length * (RECORD_MOST + stepBytes(rows, path) + (op.kind === 'push' ? INDEX_MOST : KEY_MORE))
 }
 
 /**
@@ -79,7 +80,7 @@ export const mergeMore = (change: Change): number => {
  * (spec/SURFACE.md 5.16; SHAPES 5.2 field 13): its more-flags byte, then the lock's name as text
  * and its token as a position, the guard's own bytes but its kind. 0 for any other guard.
  */
-export const lockMore = (guard: Guard): number => {
+const lockMore = (guard: Guard): number => {
   if (guard.kind !== 'lock') return 0
   const w = new Writer(32)
   putGuard(w, guard)
@@ -94,13 +95,19 @@ export const changeBytes = (change: Change): number => {
 }
 
 /**
- * Whether changes whose items took `item` bytes, `ops` of them ops, would make records past an
- * empty batch's room, as the kernel's batch cut reckons them (spec/SURFACE.md 5.10 pick 1): each
- * a record's most past its change's bytes, 8 more for an op, and for a merge `more`, its keys'
- * records ([`mergeMore`]). `changes` measures them, and is called only near the bound, since an
- * item's bytes hold its change's.
+ * The most bytes a write's records take past its change's, as the kernel reckons them (`most`): a
+ * record's, its op's ([`opMore`]), a ttl's end, a lock and a tie. A touch has its end once, with a
+ * ttl or without.
  */
-export const pastRoom = (item: number, count: number, ops: number, changes: () => number, more = 0): boolean => {
-  const records = count * RECORD_MOST + ops * OP_MORE + more
-  return item + records > ROOM_MOST && changes() + records > ROOM_MOST
+export const recordMore = ({ change, guard, op, ttl, tie }: AskWrite): number =>
+  RECORD_MOST + opMore(op, change) + (ttl !== undefined && op?.kind !== 'touch' ? TTL_MORE : 0) + lockMore(guard) + (tie === true ? TIE_MORE : 0)
+
+/**
+ * Whether `writes`, whose items took `item` bytes, would make records past an empty batch's room,
+ * as the kernel's batch cut reckons them (spec/SURFACE.md 5.10 pick 1): the sum of each one's.
+ * Their changes are measured only near the bound, since an item's bytes hold its change's.
+ */
+export const pastRoom = (item: number, writes: readonly AskWrite[]): boolean => {
+  const more = writes.reduce((n, w) => n + recordMore(w), 0)
+  return item + more > ROOM_MOST && writes.reduce((n, w) => n + changeBytes(w.change), more) > ROOM_MOST
 }

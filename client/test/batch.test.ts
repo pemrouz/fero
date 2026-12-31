@@ -104,10 +104,11 @@ test('C1: each refusal at issue rejects with its code and sends nothing (5.8 pic
     [[{ key: [k], value: 1, while: 'session' }], undefined, 'bad-arg', /with its lease/],
     [[{ key: [k], value: 1, while: 'row' }], undefined, 'bad-arg', /while: 'session'/],
     [[{ key: [k, 'a'], value: { b: op.incr(1) } }, { key: [k, 'c'], value: 1 }], undefined, 'bad-arg', /whole value/],
-    [[{ key: [k, 'a'], value: op.push(1) }], undefined, 'bad-arg', /not built yet/],
-    // A merge goes on its own, not as an item yet (spec/SURFACE.md 5.9, merges, item 1).
-    [[{ key: [k], value: op.merge({ a: 1 }) }, { key: [k, 'c'], value: 1 }], undefined, 'bad-arg', /on its own/],
-    [[{ key: [k], value: op.merge({ a: 1 }) }], undefined, 'bad-arg', /on its own/],
+    [[{ key: [k, 'a'], value: op.push() }], undefined, 'bad-arg', /the items to put/],
+    // A merge or a push makes fields' records, so its item has no ttl or while.
+    [[{ key: [k], value: op.merge({ a: 1 }), ttl: '1s' }, { key: [k, 'c'], value: 1 }], undefined, 'field-ttl', /op.merge writes fields/],
+    [[{ key: [k], value: op.push(1), ttl: 'x' }], undefined, 'field-ttl', /op.push writes fields/],
+    [[{ key: [k], value: op.push(1), while: 'session' }], undefined, 'bad-arg', /out of op.push/],
     [[{ key: [k, 'a'], value: op.merge({ a: 1 }) }, { key: [k, 'c'], value: 1 }], undefined, 'bad-arg', /Merge into a row/],
     // Items in two partitions (write-surface.6).
     [[{ key: [k, 'a'], value: 1 }, { key: [other, 'a'], value: 2 }], undefined, 'cross-partition', /one partition/],
@@ -127,6 +128,22 @@ test('C1: each refusal at issue rejects with its code and sends nothing (5.8 pic
   assert.equal(s.kind('write').length, n, 'nothing was sent')
   assert.equal(s.client.open.length, 0)
   assert.ok(s.client.tally.encodes - encodes <= 1, 'only the codec\'s own refusal encoded')
+})
+
+test('C1: a merge and a push go as a batch\'s items, one Ack each: a push\'s has the new length, a merge\'s no value (spec/SURFACE.md 5.6 pick 16)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  s.auto.writes = false
+  const k = keyIn(0)
+  const h = f.batch([{ key: [k], value: op.merge({ a: 1, b: 2 }) }, { key: [k, 'list'], value: op.push(3, 4) }, { key: [k, 'at'], value: op.now('1s') }])
+  await settle()
+  assert.deepEqual(writesOf(s.last().ask).map((w) => (w.kind === 'write' ? [w.write.change.path, w.write.change.value, w.write.op] : null)), [
+    [[], { a: 1, b: 2 }, { kind: 'merge' }], [['list'], [3, 4], { kind: 'push' }], [['at'], 1000, { kind: 'now' }],
+  ])
+  s.reply(s.last(), { code: 0, version: { epoch: 0, seq: 9 }, result: { value: [[positionBytes(0, 6)], [positionBytes(0, 8), 5], [positionBytes(0, 9), 77]] } })
+  s.flush()
+  const acks = await h
+  assert.deepEqual(acks.map((a) => [a.version, a.value]), [[versionText(0, 6), undefined], [versionText(0, 8), 5], [versionText(0, 9), 77]])
 })
 
 test('C1: a refused batch rejects with one FeroError, its code and current and no key (5.8 pick 9; 7.3 item 15)', async () => {

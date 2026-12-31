@@ -408,7 +408,7 @@ test('a step\'s write takes each condition, a ttl, a touch and an op as a client
       const no = [
         at.set(1, { if: { absent: false } }), at.set(1, { if: { equals: () => 4 } }), at.set(1, { if: { lock: { name: 'job', token: 3 } } }),
         at.n!.set(1, { ttl: 5 }), at.remove({ ttl: 5 }), at.set(1, { while: 'session' }), at.set(1, { from: {} }), at.n!.touch({ ttl: 5 }),
-        at.n!.set(op.push(1)), at.n!.set(op.merge({ a: 1 })), at.set('x'.repeat(2 ** 20)),
+        at.n!.set(op.push()), at.n!.set(op.merge({ a: 1 })), at.set('x'.repeat(2 ** 20)),
         batch([{ key: [P0, 'a'], value: 'x'.repeat(600_000) }, { key: [P0, 'b'], value: 'x'.repeat(600_000) }]),
         at.set(1, { timeout: '1s' }),
       ]

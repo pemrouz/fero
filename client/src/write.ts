@@ -21,8 +21,8 @@ import { Ack, type Handle } from './handle.ts'
 import { type Key, depthOf, keyAtIssue } from './key.ts'
 import { type Attempt } from './attempt.ts'
 import { isFn } from './lens.ts'
-import { changeAtIssue, holdsOp } from './op.ts'
-import { TIE_MORE, TTL_MORE, changeBytes, lockMore, mergeMore, pastCap, pastRoom } from './size.ts'
+import { changeAtIssue, holdsOp, inParts } from './op.ts'
+import { pastCap, pastRoom } from './size.ts'
 
 /** The hint of a write past a record's bound (`write-surface.4`; spec/SURFACE.md 7.3 item 19). */
 export const RECORD_HINT = 'Write less in one write: a write holds at most 1 MiB.'
@@ -210,21 +210,15 @@ export const askOf = (w: Item, marked = false): AskWrite => {
  * an op is a set's whole value only (spec/SURFACE.md 5.6 pick 12).
  */
 export const encodeWrite = (resource: string, w: Item, marked: boolean, tally: Tally): AskBody | FeroError => {
-  const { key, change, op, ttl } = w
+  const { key, change } = w
+  const write = askOf(w, marked)
   try {
     tally.encodes++
-    const body = encodeAskItem({ kind: 'write', write: askOf(w, marked) })
-    // The record it makes past what an empty batch takes in (`write-surface.4`, its record half;
-    // spec/SURFACE.md 5.10 pick 1): what the kernel refuses as never fitting; a merge by its keys'
-    // records, as the kernel reckons it (5.12); a ttl or a touch by its end's and its length's
-    // bytes (5.13 pick 8); a lock by its record's field 13 (5.16); a tie by its more-flags byte
-    // (5.17). A touch's record holds the row's value, which only the leader reads: its op adds no
-    // result. Off, only the frame's cap.
-    const merge = op?.kind === 'merge'
-    const touch = op?.kind === 'touch'
-    const ops = op === undefined || merge || touch ? 0 : 1
-    const more = (merge ? mergeMore(change) : 0) + (ttl !== undefined || touch ? TTL_MORE : 0) + lockMore(w.guard) + (w.tie === true ? TIE_MORE : 0)
-    if (rule('write-surface.4', () => pastRoom(body.bytes.length, 1, ops, () => changeBytes(change), more), false)) {
+    const body = encodeAskItem({ kind: 'write', write })
+    // The records it makes past what an empty batch takes in (`write-surface.4`, its record half;
+    // spec/SURFACE.md 5.10 pick 1): what the kernel refuses as never fitting. Off, only the
+    // frame's cap.
+    if (rule('write-surface.4', () => pastRoom(body.bytes.length, [write]), false)) {
       return refused('too-large', resource, { key: key.text, detail: 'a write past the 1 MiB a record holds', hint: RECORD_HINT })
     }
     if (pastCap(resource, 2, body.bytes.length)) return refused('too-large', resource, { key: key.text, detail: `an item of ${body.bytes.length} bytes, past one frame with its head` })
@@ -321,7 +315,7 @@ export const hookOf = (from: unknown): ((w: Issued) => Handle<Ack> | FeroError) 
  * its tie, its guard, its op and its key. A client's write and a handler's (server/handler/run.ts) both
  * make them. A function comes here only where `set(fn)` is not built: a client and a handler run
  * their own (2.27). `noTie` says why this write may tie no row, null where it may (spec/SURFACE.md 5.17
- * pick 1): a tie on a remove or a merge is refused first, then `noTie`'s.
+ * pick 1): a tie on a remove, a merge or a push is refused first, then `noTie`'s.
  */
 export const itemAtIssue = (resource: string, steps: readonly unknown[], type: 'update' | 'remove', value: unknown, o: Opts, noTie: NoTie | null): Item | FeroError => {
   if (o.ttl !== undefined && type === 'remove') {
@@ -331,9 +325,9 @@ export const itemAtIssue = (resource: string, steps: readonly unknown[], type: '
   const guard = guardOf(resource, o.cond)
   if (guard instanceof FeroError) return guard
   if (type === 'update' && isFn(value)) return refused('bad-arg', resource, { detail: 'set(fn)', hint: 'Set a value: set(fn) is not built yet.' })
-  const w = changeAtIssue(resource, steps, type, value, o.ttl)
+  const w = changeAtIssue(resource, steps, type, value, o.ttl !== undefined)
   if (w instanceof FeroError) return w
-  if (o.tie && w.op?.kind === 'merge') return noWhile(resource, w.key.text, 'op.merge')
+  if (o.tie && inParts(w.op)) return noWhile(resource, w.key.text, `op.${w.op?.kind}`)
   if (o.tie && noTie !== null) return refused('bad-arg', resource, { key: w.key.text, ...noTie })
   return { key: w.key, change: w.change, guard, op: w.op, ttl: o.ttl, tie: o.tie, timeout: o.timeout }
 }

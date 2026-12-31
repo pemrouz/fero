@@ -120,7 +120,7 @@ test('asks: an op (field 16) round trips: bit 7 and more flags bit 5, then the o
   const ops: Op[] = [
     { kind: 'add' }, { kind: 'max' }, { kind: 'min' },
     { kind: 'bounded', min: { value: 0 }, max: null }, { kind: 'bounded', min: null, max: { value: 1.5 } },
-    { kind: 'bounded', min: { value: -2 }, max: { value: 'z' } }, { kind: 'merge' },
+    { kind: 'bounded', min: { value: -2 }, max: { value: 'z' } }, { kind: 'merge' }, { kind: 'now' }, { kind: 'push' },
   ]
   const plain = write((w) => putAskWrite(w, { change, guard: { kind: 'present' } }))
   for (const op of ops) {
@@ -145,14 +145,14 @@ test('asks: an op\'s refusals: on a change that is not an update with no at (Bad
   refuses(() => putAskWrite(w, { change: { ...change, type: 'insert', at: 0 }, guard: { kind: 'none' }, op: { kind: 'add' } }), 'BadOp', 'an insert')
   refuses(() => putAskWrite(w, { change: { ...change, at: 1 }, guard: { kind: 'none' }, op: { kind: 'add' } }), 'BadOp', 'an update with at')
   refuses(() => putAskWrite(w, { change, guard: { kind: 'none' }, op: { kind: 'bounded', min: null, max: null } }), 'BadOp', 'no bound')
-  refuses(() => putAskWrite(w, { change, guard: { kind: 'none' }, op: { kind: 'push' } as unknown as Op }), 'BadOp', 'a kind no step draws')
+  refuses(() => putAskWrite(w, { change, guard: { kind: 'none' }, op: { kind: 'sort' } as unknown as Op }), 'BadOp', 'a kind no step draws')
   assert.equal(w.n, 0, 'a refusal leaves the writer as it was')
   const good = write((w2) => putAskWrite(w2, { change, guard: { kind: 'none' }, op: { kind: 'bounded', min: { value: 0 }, max: null } }))
   const at = (i: number, v: number): Uint8Array => { const b = good.slice(); b[i] = v; return b }
   const kindAt = good.length - 4
   // Kind 5, merge, reads (spec/SURFACE.md 5.9); kind 6, touch, is refused here, on a value that
   // is not undefined.
-  for (const k of [0, 6, 7, 255]) readRefuses(at(kindAt, k), readAskWrite, 'BadOp')
+  for (const k of [0, 6, 9, 255]) readRefuses(at(kindAt, k), readAskWrite, 'BadOp')
   for (const which of [0, 4, 7]) readRefuses(at(kindAt + 1, which), readAskWrite, 'BadOp')
   // Bit 0 is a ttl's (spec/SURFACE.md 5.13) and bit 1 a tie's (5.17): the other bits stay refused.
   for (const more of [0x00, 0x04, 0x08, 0x41, 0x42, 0x60, 0x61, 0x62, 0xa0]) readRefuses(at(1, more), readAskWrite, 'BadKind')

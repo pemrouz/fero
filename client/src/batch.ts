@@ -25,9 +25,9 @@ import { readPosition, versionText } from './codec/version.ts'
 import { durationOf } from './duration.ts'
 import { FeroError, refused } from './error.ts'
 import { type Key } from './key.ts'
-import { TIE_MORE, TTL_MORE, changeBytes, lockMore, pastCap, pastRoom } from './size.ts'
+import { pastCap, pastRoom } from './size.ts'
 import { type Item, type NoTie, type Tally, askOf, guardOf, noWhile, timeoutAlone, whileOf } from './write.ts'
-import { changeAtIssue, holdsOp } from './op.ts'
+import { changeAtIssue, holdsOp, inParts } from './op.ts'
 import { isFn, isLens } from './lens.ts'
 
 /** A batch, checked at issue: its items, and, for two or more, their body encoded once; and its `timeout`. */
@@ -66,10 +66,8 @@ const itemOf = (resource: string, x: unknown, noTie: NoTie | null): Item | FeroE
   if (type === 'update' && isFn(value)) {
     return refused('bad-arg', resource, { detail: 'a batch item\'s value that is a function', hint: 'Give each item a value: a function goes to set(fn), outside a batch.' })
   }
-  const w = changeAtIssue(resource, steps, type, value, undefined)
+  const w = changeAtIssue(resource, steps, type, value, Object.hasOwn(o, 'ttl'))
   if (w instanceof FeroError) return w
-  // A merge as an item is not built yet (spec/SURFACE.md 5.9, merges, item 1).
-  if (w.op?.kind === 'merge') return refused('bad-arg', resource, { detail: 'op.merge as a batch item', hint: 'Write a merge on its own: in a batch it is not built yet.' })
   const { key } = w
   // A field item's ttl or while is field-ttl before it is looked at (pick 10).
   const field = key.path.length > 0
@@ -93,6 +91,7 @@ const itemOf = (resource: string, x: unknown, noTie: NoTie | null): Item | FeroE
     const t = whileOf(resource, o['while'])
     if (t instanceof FeroError) return t
     if (type === 'remove') return noWhile(resource, key.text, 'a remove item')
+    if (inParts(w.op)) return noWhile(resource, key.text, `op.${w.op?.kind}`)
     if (noTie !== null) return refused('bad-arg', resource, { key: key.text, ...noTie })
     tie = t
   }
@@ -132,14 +131,11 @@ export const batchAtIssue = (resource: string, writes: unknown, opts: unknown, t
   }
   if (items.length < 2) return { items, body: null, timeout }
   try {
-    const body = encodeAskItems(items.map((i) => askOf(i)))
+    const asks = items.map((i) => askOf(i))
+    const body = encodeAskItems(asks)
     // Its records past what an empty batch takes in, summed as the kernel reckons a batch taken
-    // whole (`write-surface.4`; spec/SURFACE.md 5.10 pick 1), an item's ttl, lock and tie among
-    // them. Off, only the frame's cap.
-    const ops = items.filter((i) => i.op !== undefined).length
-    const more = items.filter((i) => i.ttl !== undefined).length * TTL_MORE + items.reduce((n, i) => n + lockMore(i.guard), 0)
-      + items.filter((i) => i.tie === true).length * TIE_MORE
-    if (rule('write-surface.4', () => pastRoom(body.bytes.length, items.length, ops, () => items.reduce((n, i) => n + changeBytes(i.change), 0), more), false)) {
+    // whole (`write-surface.4`; spec/SURFACE.md 5.10 pick 1). Off, only the frame's cap.
+    if (rule('write-surface.4', () => pastRoom(body.bytes.length, asks), false)) {
       return refused('too-large', resource, { detail: `a batch of ${items.length} items past the 1 MiB a batch holds`, hint: 'Write less in one batch: a batch holds at most 1 MiB.' })
     }
     // The count takes a byte in the head already; one of 128 items or more takes more.

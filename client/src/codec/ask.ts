@@ -23,9 +23,10 @@
 // **Ops** (field 16; wire's op.rs). A write with an op sets bit 7 of its kind byte, and the
 // more-flags byte after it is exactly bit 5 (MORE_OP); any other more-flags byte is BadKind. The
 // change is an update with no `at` (else BadOp), and its value is the operand. After the guard
-// comes the op: a u8 kind, 1 add, 2 max, 3 min, 4 add with bounds, 5 merge (since the merges'
-// step, spec/SURFACE.md 5.9: no bytes past its kind, its operand an object); for 4, a u8 that
-// says which bounds follow, bit 0 a min and bit 1 a max, then each as a value, the min first.
+// comes the op: a u8 kind, 1 add, 2 max, 3 min, 4 add with bounds, 5 merge, its operand an object
+// (spec/SURFACE.md 5.9), 6 touch, 7 now and 8 push, its operand an array of the items (5.6 picks
+// 14 and 15); for 4, a u8 that says which bounds follow, bit 0 a min and bit 1 a max, then each as
+// a value, the min first.
 // Another kind, or a bounds byte of 0 or with another bit, is BadOp. The bytes say nothing of the
 // operand's kind or a bound's: the leader judges them.
 //
@@ -84,12 +85,8 @@ export type Guard =
  * judges its kind); null when it is not there. The bounded add has at least one.
  */
 export type Op =
-  | { kind: 'add' }
-  | { kind: 'max' }
-  | { kind: 'min' }
+  | { kind: Exclude<typeof OPS[number], 'bounded'> }
   | { kind: 'bounded', min: { value: unknown } | null, max: { value: unknown } | null }
-  | { kind: 'merge' }
-  | { kind: 'touch' }
 
 /**
  * One write of an ask. `marked` is bit 6, a deriver's write: absent is false. A read always gives
@@ -143,57 +140,38 @@ const roomForm = (c: Change, g: Guard): void => {
   if (g.kind !== 'none') throw new Refused('BadRoom', 'a room write with a guard')
 }
 
-const OP_ADD = 1
-const OP_MAX = 2
-const OP_MIN = 3
-const OP_BOUNDED = 4
-const OP_MERGE = 5
-const OP_TOUCH = 6
+/** Each op by its kind's byte, from 1. */
+const OPS = ['add', 'max', 'min', 'bounded', 'merge', 'touch', 'now', 'push'] as const
 const BOUND_MIN = 1
 const BOUND_MAX = 2
 
 /** An op's field 16: its kind, and for the bounded add which bounds follow, then each. */
 const putOp = (w: Writer, op: Op): void => {
-  switch (op?.kind) {
-    case 'add': w.u8(OP_ADD); return
-    case 'max': w.u8(OP_MAX); return
-    case 'min': w.u8(OP_MIN); return
-    case 'merge': w.u8(OP_MERGE); return
-    case 'touch': w.u8(OP_TOUCH); return
-    case 'bounded': {
-      const { min, max } = op
-      const boxed = (b: unknown): boolean => b === null || (typeof b === 'object' && 'value' in (b as object))
-      if (!boxed(min) || !boxed(max)) throw new Refused('Unencodable', 'a bound that is not boxed')
-      if (min === null && max === null) throw new Refused('BadOp', 'a bounded add with no bound')
-      w.u8(OP_BOUNDED)
-      w.u8((min === null ? 0 : BOUND_MIN) | (max === null ? 0 : BOUND_MAX))
-      if (min !== null) putValue(w, min.value)
-      if (max !== null) putValue(w, max.value)
-      return
-    }
-    default: throw new Refused('BadOp', `an op of kind ${String((op as { kind?: unknown } | null)?.kind)}`)
-  }
+  const kind = OPS.indexOf(op?.kind) + 1
+  if (kind === 0) throw new Refused('BadOp', `an op of kind ${String((op as { kind?: unknown } | null)?.kind)}`)
+  if (op.kind !== 'bounded') return void w.u8(kind)
+  const { min, max } = op
+  const boxed = (b: unknown): boolean => b === null || (typeof b === 'object' && 'value' in (b as object))
+  if (!boxed(min) || !boxed(max)) throw new Refused('Unencodable', 'a bound that is not boxed')
+  if (min === null && max === null) throw new Refused('BadOp', 'a bounded add with no bound')
+  w.u8(kind)
+  w.u8((min === null ? 0 : BOUND_MIN) | (max === null ? 0 : BOUND_MAX))
+  if (min !== null) putValue(w, min.value)
+  if (max !== null) putValue(w, max.value)
 }
 
 /** An op's field 16, read strictly. A refused read leaves the reader where it was. */
 const readOp = (r: Reader): Op => {
   const at = r.at
   try {
-    switch (r.u8()) {
-      case OP_ADD: return { kind: 'add' }
-      case OP_MAX: return { kind: 'max' }
-      case OP_MIN: return { kind: 'min' }
-      case OP_MERGE: return { kind: 'merge' }
-      case OP_TOUCH: return { kind: 'touch' }
-      case OP_BOUNDED: {
-        const which = r.u8()
-        if (which === 0 || (which & ~(BOUND_MIN | BOUND_MAX)) !== 0) throw new Refused('BadOp', `a bounds byte of ${which}`)
-        const min = which & BOUND_MIN ? { value: readValue(r) } : null
-        const max = which & BOUND_MAX ? { value: readValue(r) } : null
-        return { kind: 'bounded', min, max }
-      }
-      default: throw new Refused('BadOp', 'an op kind other than 1 to 6')
-    }
+    const kind = OPS[r.u8() - 1]
+    if (kind === undefined) throw new Refused('BadOp', 'an op kind other than 1 to 8')
+    if (kind !== 'bounded') return { kind }
+    const which = r.u8()
+    if (which === 0 || (which & ~(BOUND_MIN | BOUND_MAX)) !== 0) throw new Refused('BadOp', `a bounds byte of ${which}`)
+    const min = which & BOUND_MIN ? { value: readValue(r) } : null
+    const max = which & BOUND_MAX ? { value: readValue(r) } : null
+    return { kind, min, max }
   } catch (e) {
     r.at = at
     throw e
