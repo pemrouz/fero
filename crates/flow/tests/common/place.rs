@@ -229,10 +229,11 @@ fn a_whole_link_returns_at_each_entry() -> Result<(), String> {
 /// A row read from a whole's place starts at the entry past it, and a
 /// second `SNAP` tells the row's own place there: its slot's last record
 /// the place has had, the records its count names among them (LOG.md
-/// point 6). Below the row the feed starts at the whole value before it.
-/// Past a cut that took records of the row's slot it ends `expired`, for
-/// the place may lie before them. Red with the count dropped, or a place
-/// one entry off.
+/// point 6). Below the row the feed starts at the whole value before it,
+/// which may be one of those records. Past a cut that took records of the
+/// row's slot it ends `expired`, for the place may lie before them, or
+/// below the row the value. Red with the count dropped, a place one entry
+/// off, or the value looked for below the place's entry alone.
 fn a_row_reads_from_each_entry_of_the_whole() -> Result<(), String> {
     let u1 = slot("u1");
     // `u1`'s records, each with its entry and its place in it.
@@ -241,7 +242,7 @@ fn a_row_reads_from_each_entry_of_the_whole() -> Result<(), String> {
         .flat_map(|(i, r)| (0..).zip(r).filter(|(_, r)| r.0 == u1).map(|(n, r)| (*i, n, r.1)).collect::<Vec<_>>())
         .collect();
     for ring in RINGS {
-        for (path, first) in [(&[][..], 1), (&["a"][..], 1), (&[][..], 6)] {
+        for (path, first) in [(&[][..], 1), (&["a"][..], 1), (&[][..], 6), (&["a"][..], 6)] {
             for p in places() {
                 let (mut l, log) = served(ring);
                 let from = At::Entry(p);
@@ -255,23 +256,21 @@ fn a_row_reads_from_each_entry_of_the_whole() -> Result<(), String> {
                 let msgs = serve(&mut l, &fx, &log[wire::num::ix64(first - 1)..], cut, 2)?;
                 let at = format!("from {p:?}, lens {path:?}, the log from {first}, the ring from {ring}");
                 let got = had(&msgs);
-                if next(p) < first && next(p) < ring {
+                let read = |&&(i, n, _): &&(u64, u64, u64)| i < next(p) || (i == next(p) && n < p.count);
+                // Below the row, from the entry of its last whole value; 5
+                // is an outcome.
+                let whole = mine.iter().rev().filter(read).find(|r| r.2 != 5).map(|r| r.0);
+                let start = if path.is_empty() { next(p) } else { whole.unwrap_or(1) };
+                if start < first && (start < ring || !path.is_empty() && whole.is_none()) {
                     same(&at, got.end.map(|e| e.0), Some(EXPIRED))?;
                     continue;
                 }
-                let read = |&&(i, n, _): &&(u64, u64, u64)| i < next(p) || (i == next(p) && n < p.count);
                 let place = mine.iter().rev().find(read).map_or(0, |r| r.2);
                 let told: Vec<Vec<(u16, u64)>> = msgs
                     .iter()
                     .filter_map(|m| if let Msg::Snap { place, .. } = m { place.clone() } else { None })
                     .collect();
                 same(&at, told, vec![vec![(u1, 7)], vec![(u1, place)]])?;
-                // Below the row, from the entry of its last whole value.
-                let start = if path.is_empty() {
-                    next(p)
-                } else {
-                    mine.iter().rev().find(|r| r.0 < next(p) && r.2 != 5).map_or(1, |r| r.0)
-                };
                 let want: Vec<u64> = mine.iter().filter(|r| r.0 >= start).map(|r| r.2).collect();
                 let seqs: Vec<u64> = msgs
                     .iter()

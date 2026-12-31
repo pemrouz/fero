@@ -482,23 +482,28 @@ impl Links {
     /// next end: the last record before it that gives the lens's whole
     /// value (pick 6).
     fn walk_one(&mut self, link: LinkId, sub: u64, index: u64, batch: Bytes<'_>) -> Option<Found> {
-        let found = self.look(link, sub, index, batch)?;
+        let found = self.look(link, sub, index, batch, u64::MAX)?;
         let k = self.subs.get_mut(&(link, sub)).and_then(|s| s.read.as_mut()).filter(|r| r.below);
         let Some(k) = k.and_then(|r| r.seek.as_mut()).filter(|k| !matches!(k.find, Find::Whole(_))) else {
             return Some(found);
         };
         let Some(at) = found else { return Some(None) };
+        // How many of the entry's first records lie before the start: all of
+        // an entry below it, and of its own those that its place holds.
+        let held = if let Find::After(p) = k.find { p.count } else { 0 };
+        let before = if at > index { u64::MAX } else { held };
         // The client folds the value before the start, so it can tell
         // whether the start's own record moved the lens's value: a remove
         // or a value from above may leave it as it was.
         k.find = Find::Whole(None);
-        (at > index).then(|| self.look(link, sub, index, batch)).flatten()
+        self.look(link, sub, index, batch, before)
     }
 
     /// What one entry is to the walk: the index the reader starts at, once
     /// found. The lens's slot's lowest sequence is taken from the entries
-    /// from now to the start. A batch of the ring's comes with its mark.
-    fn look(&mut self, link: LinkId, sub: u64, index: u64, (batch, checked): Bytes<'_>) -> Option<Found> {
+    /// from now to the start. A batch of the ring's comes with its mark. The
+    /// lens's whole value is looked for among its first `before` records.
+    fn look(&mut self, link: LinkId, sub: u64, index: u64, (batch, checked): Bytes<'_>, before: u64) -> Option<Found> {
         let s = self.subs.get_mut(&(link, sub))?;
         let mask = self.groups.get(&s.group)?.mask;
         let (key, r) = (&s.key, s.read.as_mut()?);
@@ -512,7 +517,8 @@ impl Links {
         if let Find::Whole(most) = k.find {
             // A whole row, a remove, or a write at or above the lens.
             let whole = |rec: &Record<'_>| matches!(reach(&r.rows, &r.path, rec), Some(Reach::At | Reach::Above));
-            return b.records().any(|rec| most.is_none_or(|q| rec.seq <= q) && whole(&rec)).then_some(Some(index));
+            let met = |(_, rec): (_, Record<'_>)| most.is_none_or(|q| rec.seq <= q) && whole(&rec);
+            return (0..before).zip(b.records()).any(met).then_some(Some(index));
         }
         let (mut reached, mut holds, mut past) = (false, None, false);
         // On a field, the lens's value after the entry's first record on its
