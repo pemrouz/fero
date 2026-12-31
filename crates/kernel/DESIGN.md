@@ -215,7 +215,7 @@ Then, for a write and a call alike:
 | 2 | at or below the stream's mark at the log end | a repeat, never judged again (`stream-numbers.4`, `.7`, `.8`) |
 | 2a | its session has lapsed (`client-sessions.5`) | `lapsed` |
 | 3 | the number it names before its own is above the mark | `gap` (`stream-numbers.6`) |
-| 4 | behind a live run of its writer's call to its partition | `retry` (`stream-numbers.16`) |
+| 4 | a write behind a live run of its writer's call to its partition | `retry` (`stream-numbers.16`) |
 | 5 | a call | `too-large` if no batch could hold it, else its take |
 
 Past step 5 only writes go on. Step 6 reads the ask's form and the row's shape, in this order:
@@ -343,7 +343,7 @@ One commit or loss answers calls in the order taken. No rule promises that order
 
 #### `retry` behind a live call
 
-A run is **live** while it is a running call whose handler has not ended. A later ask of its stream to its partition is told `retry` at once: no record, no mark, nothing kept, so a copy is judged afresh. A partition is named by the tag and payload of its key's first step, never by its slot: two partitions can share a slot, and a text and a number a payload. A step's write is the call's own and is not checked. With `stream-numbers.16` off for a whole run the kernel is the control `ka-c0`.
+A run is **live** while it is a running call whose handler has not ended. A later write of its stream to its partition is told `retry` at once: no record, no mark, nothing kept, so a copy is judged afresh. A later call is taken: it is a step, and runs after the one before it (V5-112). A partition is named by the tag and payload of its key's first step, never by its slot: two partitions can share a slot, and a text and a number a payload. A step's write is the call's own and is not checked. With `stream-numbers.16` off for a whole run the kernel is the control `ka-c0`.
 
 #### Steps
 
@@ -625,7 +625,7 @@ An off form is a block (skipped), a guard (lets all through) or a value (the pla
 | `stream-numbers.12` | `step.rs` | value: the call's stream and number |
 | `stream-numbers.13` | `step.rs` | guard: a late question judged, while the copy leads |
 | `writer-judging.9` | `step.rs` | guard: no guard check on a step's write |
-| `stream-numbers.16` | `run_stream.rs` | guard: not refused, so the steps below judge the ask |
+| `stream-numbers.16` | `run_stream.rs` | guard: not refused, so the steps below judge the write |
 | `stream-numbers.5`, one more | `calls.rs` | block: no take record; the call still runs |
 | `writer-judging.10`, one more | `calls.rs` | value: a call answered at its handler's end |
 | `method-steps.2` | `step.rs` | guard: a look's writes are put back before it reads |

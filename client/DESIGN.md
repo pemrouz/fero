@@ -203,7 +203,7 @@ Only the latest copy's answer counts (`client-sessions.1`).
 | `done` | resolves | resolves |
 | `done`, skipped | resolves with `skipped` and no version | resolves |
 | `gap` | goes again after 1 ms (`GAP_MS`), after every lower open write of the stream and slot, in order (`stream-numbers.6`); behind a call it waits for (below), with it | goes again alone; the same behind a call |
-| `retry` | goes again after the wait below; also for an ask behind its writer's own live call (`stream-numbers.16`) | the same |
+| `retry` | goes again after the wait below; also for a write behind its writer's own live call (`stream-numbers.16`) | the same, but behind no call (V5-112) |
 | `no-leader` | the same, to the member after the one that answered (`route-smart.2`) | the same |
 | `moved` | the leader is the address named (`route-smart.1`), and it goes at once, but on the line | the same |
 | `unknown` | goes again with the same number, after the wait below | final, a hole (`stream-numbers.14`); with `retry`, asked anew after the same wait (2.6) |
@@ -217,7 +217,7 @@ An answer that the ask cannot get is a link fault: `end`, `stale-attempt` or `em
 - A copy told `retry` or `no-leader` waits its retry-after when that is above 0. The kernel gives none, so it waits 50 ms (`NOT_NOW_MS`), one Raft tick.
 - That wait ends at once when a check's answer or a `moved` names another leader for the group than the one held, the answering copy included. A retry-after above 0 is waited in full, and a root call has no group, so it waits too.
 - Without the wait, a group with no leader was sent hundreds of copies of one write.
-- **Behind a call.** An ask is refused `retry` while the run of a call before it, of its stream and to its partition, is live (`stream-numbers.16`), and each ask behind that one meets `gap`. No time ends that, only the call's end, so none of them goes on a clock: they go when the call ends, a write with the writes after it, and a call alone, since what follows it would wait for it in turn. Each ask still goes once at once, as the run may be over when it gets there. So calls to one row follow each other a round trip apart.
+- **Behind a call.** A write is refused `retry` while the run of a call before it, of its stream and to its partition, is live (`stream-numbers.16`), and each ask behind that one meets `gap`. No time ends that, only the call's end, so none of them goes on a clock: they go when the call ends, a write with the writes after it, and a call alone, since what follows it would wait for it in turn. Each ask still goes once at once, as the run may be over when it gets there. A call behind a call is taken at once, and its server runs the two one after the other (V5-112).
 - On the line (2.15) the wait is `lineWait`, 50 ms on the live shell. It covers `retry`, `no-leader`, `moved` and `unknown`, and `resend()` ends it, which the main thread calls when it hears that a leader moved. Every other answer sends a line copy again at once.
 
 #### The wait after `unknown`

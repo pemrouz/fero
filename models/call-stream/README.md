@@ -6,7 +6,7 @@ How it came to be: [the page before 2026-12-23](https://github.com/pemrouz/fero/
 
 A method call goes up to JavaScript, and its handler's writes come down later. A plain write that the same writer sent behind the call is judged in Rust at once. So when does the call's number count in its writer's stream, and what keeps the writer's own order (A-10) with each ask applied at most once?
 
-**The verdict: `kag-c0`** ([V5-44](../../docs/DECISIONS.md)). The kernel logs the call's number when it takes the call. While a run of that call is live, the leader refuses a later ask of the same writer to the same partition with `retry`, and the writer sends it again. The rules are `stream-numbers.12` to `.16`, `route-forward.3` and `methods.13`.
+**The verdict: `kag-c0`** ([V5-44](../../docs/DECISIONS.md)). The kernel logs the call's number when it takes the call. While a run of that call is live, the leader refuses a later ask of the same writer to the same partition with `retry`, and the writer sends it again. The rules are `stream-numbers.12` to `.16`, `route-forward.3` and `methods.13`. Since V5-112 only a write is refused so, and a call behind a call is taken: [Calls that act alone](#calls-that-act-alone).
 
 How sure it is:
 
@@ -99,10 +99,25 @@ All four forms that count the number at the end (`kb...`) also run a call twice 
 - Two servers' sessions: the full-stack world has them.
 - Restarts, session lapses, slot moves and floors: probes/p5 checks them on the same take rule. Every answer is kept here.
 - Once names, and a root call, which has no slot and so no stream.
-- A method that acts alone and may run again (V5-69): the plain model the kernel runs beside takes it before its code ([SURFACE](../../spec/SURFACE.md) 5.2).
+- That a call which acts alone may run again, and what it reads: the plain model the kernel runs beside has both ([STEPS](../../spec/STEPS.md) 6).
 - An answer as a message. The model reads answers from shared state, so it cannot show a deposed leader still answering (left open by V5-45).
 
 **Owed, by the step that first sends a call again with its old number:** the two unwritten rules (V5-45 item 3), and with them the resend runs `kag-c0r-rs-crash`, `-rs-loss` and `-rs-other` passing. Code with both rules on is the frame as run, so its accepted rate is 67.3 % (35 of 52), and the record must say so. Nothing else is owed here.
+
+## Calls that act alone
+
+A method called on a row acts alone there (V5-69): its writes land together, with its end, and the calls of a partition run one after another, in the order they were taken. **The question** (V5-112): may a call then be taken while an earlier one of its writer to its partition is live?
+
+The form is `kags-c0b`: `kag-c0b`, but `Alone` lands all a call's writes in one step, once no earlier call to its partition is live, and `Busy` refuses only a write. It runs on the worlds whose calls write their own partition alone, 12 of the 21, and on four more:
+
+| World | `W`'s asks, in order | Faults |
+|---|---|---|
+| `ccp` | two calls and a write, all on `p` (`CCP`) | 1 change |
+| `ccp-loss` | `CCP` | 1 change; a lost link; refusals outside the log |
+| `ccc` | three calls on `p`, the first writing it twice (`CCC`) | 1 change |
+| `ccc-crash` | `CCC` | 2 changes |
+
+**The reading, written before the run.** The rule may change only if each of the 16 worlds passes every safety property and `O1Def`, its three live runs end `live`, and `r-turns` is reached: a call taken while an earlier one of its writer to its partition is live. And two mistakes must each break `O1Def`: `Turns` false on `ccp` (the calls of a partition run in any order), and `Busy` false on `core` (a write is taken behind a live call).
 
 ## Planted mistakes
 

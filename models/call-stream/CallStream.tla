@@ -22,11 +22,11 @@
    stream, and 1 + i is the stream of run i (its run stream). *)
 EXTENDS Naturals, Sequences, FiniteSets
 
-CONSTANTS Kernel,       \* "Ka", "Kag", "Kah", "Kbg" or "Kbh"
+CONSTANTS Kernel,       \* "Ka", "Kag", "Kags", "Kah", "Kbg" or "Kbh"
           Client,       \* "C0" or "C1"
           AfterUnknown, \* "rechain" or "resend"
           Script,       \* "CP", "PCP", "CPPq", "CC", "Nest", "NestPipe", "NestCross", "Chain", "CO", "CPC",
-                        \* "WNest", "WNestCross"
+                        \* "WNest", "WNestCross", "CCP", "CCC"
           C,            \* distinct copies of one ask the client may send
           MaxCrash,     \* leader changes of g0
           MaxDup,       \* write copies a relay forwards twice
@@ -107,6 +107,9 @@ S == CASE Script = "CP"   -> << CallOn("p", 0, <<Wr("p"), Wr("p")>>), WriteTo("p
        [] Script = "CO"   -> << CallOn("p", 0, <<Wr("p"), Oth("r")>>), WriteTo("p") >>
        [] Script = "CPC"  -> << CallOn("p", 0, <<Wr("p"), Wr("p")>>), WriteTo("p"),
                                CallOn("p", 0, <<Wr("p")>>) >>
+       [] Script = "CCP"  -> << CallOn("p", 0, <<Wr("p")>>), CallOn("p", 0, <<Wr("p")>>), WriteTo("p") >>
+       [] Script = "CCC"  -> << CallOn("p", 0, <<Wr("p"), Wr("p")>>), CallOn("p", 0, <<Wr("p")>>),
+                               CallOn("p", 0, <<Wr("p")>>) >>
        [] Script = "WNest" -> << WriteTo("p"), CallOn("p", 0, <<Ask(3), Wr("p")>>), CallOn("p", 2, <<Wr("p")>>) >>
        [] Script = "WNestCross" -> << WriteTo("p"), CallOn("p", 0, <<Ask(4)>>), CallOn("q", 0, <<Ask(5)>>),
                                      CallOn("q", 2, <<Wr("q")>>), CallOn("p", 3, <<Wr("p")>>) >>
@@ -118,7 +121,9 @@ NSteps(a) == Len(S[a].steps)
 NW(a) == Cardinality({i \in 1..NSteps(a) : S[a].steps[i].k = "w"})
 NO(a) == Cardinality({i \in 1..NSteps(a) : S[a].steps[i].k = "other"})
 
-IsKa == Kernel \in {"Ka", "Kag", "Kah"}
+IsKa == Kernel \in {"Ka", "Kag", "Kags", "Kah"}
+\* Each call acts alone (method-steps.1): its writes land together, with its end.
+Acts == Kernel = "Kags"
 IsKb == Kernel \in {"Kbg", "Kbh"}
 
 -----------------------------------------------------------------------------
@@ -139,7 +144,8 @@ HoldDrop == TRUE                                    \* @rule new:hold.drop
 CancelOn == TRUE                                    \* @rule new:call.cancel
 RelayUnknown == TRUE                                \* @rule route-forward.1
 SkipRead == IF Frame = "run" THEN "unknown" ELSE "ok"   \* @rule new:call.skip
-BusyOn == Kernel = "Kag"                            \* @rule new:call.busy
+BusyOn == Kernel \in {"Kag", "Kags"}                 \* @rule new:call.busy
+Turns == Acts                                       \* @rule method-steps.7
 HoldOn == Kernel \in {"Kah", "Kbh"}                 \* @rule new:call.hold
 
 -----------------------------------------------------------------------------
@@ -285,6 +291,9 @@ SkipTell(a) ==
 \* later ask.
 Blocks(r, m) == /\ StreamOf(r.a) = m.sid /\ S[r.a].part = S[m.a].part   \* @rule new:call.busy new:call.hold
                 /\ r.n # m.n /\ ~Exempt(m.a, r.a)
+\* Copy m is refused busy.  A call that acts alone is not, behind another that
+\* does: the two run one after the other, in the order they were taken.
+Busy(m, hi) == BusyOn /\ m.n > hi /\ ~(Acts /\ IsCall(m.a)) /\ \E r \in Live : Blocks(r, m)   \* @rule new:call.busy
 HeldNow(m, hi) ==
     \/ Kernel = "Kah" /\ m.n > hi /\ \E r \in Live : Blocks(r, m)                     \* @rule new:call.hold
     \/ Kernel = "Kbh" /\ m.p > hi /\ \E r \in Live : StreamOf(r.a) = m.sid /\ r.n = m.p   \* @rule new:call.hold
@@ -339,7 +348,7 @@ Judge(m, hs) ==
     THEN /\ held' = hs \cup {[m |-> m, run |-> HoldRun(m, hi)]}         \* @rule new:call.hold
          /\ UNCHANGED <<log, status, num, holes, copies, taken, retried, resent, gapped,
                         runs, rid, memMark, answeredBy>>
-    ELSE IF BusyOn /\ m.n > hi /\ \E r \in Live : Blocks(r, m)          \* @rule new:call.busy
+    ELSE IF Busy(m, hi)                                             \* @rule new:call.busy
     THEN Refuse(m, hi, hs)                                          \* @rule new:call.busy
     ELSE IF TableOn /\ IsCall(a) /\ \E r \in Live : r.a = a /\ r.n = m.n   \* @rule new:call.table
     THEN \* a copy of a running call waits for that run's answer
@@ -511,7 +520,7 @@ DoorRefuse(m) ==
     /\ Latest(m)
     /\ LET hi == HiAt("g0", m.sid) IN
        /\ ~(HoldOn /\ HeldNow(m, hi))
-       /\ ~(BusyOn /\ m.n > hi /\ \E r \in Live : Blocks(r, m))
+       /\ ~Busy(m, hi)
        /\ CanTake(m, hi)
     /\ msgs' = msgs \ {m}
     /\ refusing' = refusing \cup {[a |-> m.a, n |-> m.n, c |-> m.c, at |-> Len(log["g0"]),
@@ -583,8 +592,19 @@ EndStep(r) ==
             /\ UNCHANGED log
        ELSE UNCHANGED <<log, memMark>>
 
+\* A call that acts alone: all its writes in one go, with its end, once no
+\* earlier one to its partition is live.
+Alone(r) ==
+    /\ Acts /\ r \in runs /\ ~Ended(r)
+    /\ Turns => ~\E q \in Live : q.id < r.id /\ S[q.a].part = S[r.a].part     \* @rule method-steps.7
+    /\ LET st == S[r.a].steps
+           w(i) == [Rec("g0", "w", LS, LeaderN + i - 1, st[i].part, r.a, r.id) EXCEPT !.seq = @ + i - 1]
+       IN log' = IF HandLive(r) THEN [log EXCEPT !["g0"] = @ \o [i \in DOMAIN st |-> w(i)]] ELSE log
+    /\ runs' = (runs \ {r}) \cup {[r EXCEPT !.pc = NSteps(r.a) + 2]}
+    /\ UNCHANGED <<ci, alt, cli, rid, held, memMark, answeredBy, refusing, oth>>
+
 Hand(r) ==
-    /\ r \in runs /\ ~Ended(r)
+    /\ ~Acts /\ r \in runs /\ ~Ended(r)
     /\ LET st == S[r.a].steps
            r2 == [r EXCEPT !.pc = @ + 1]
        IN IF r.pc > Len(st)
@@ -681,7 +701,7 @@ CalmStep == \/ \E a \in Asks : \/ SendFirst(a)
                                \/ GapResend(a) \/ DroppedResend(a) \/ UnknownResend(a)
                                \/ ToldUnknown(a) \/ AnswerCall(a) \/ AnswerWrite(a)
             \/ \E m \in msgs : Deliver(m) \/ DeliverOther(m)
-            \/ \E r \in runs : Hand(r)
+            \/ \E r \in runs : Hand(r) \/ Alone(r)
             \/ \E h \in held : Release(h)
             \/ \E x \in refusing : DoorAnswer(x)
             \/ \E g \in G : Commit(g)

@@ -35,7 +35,7 @@ Where the open batch has no room for a question's writes, Node seals it and asks
 
 **A clash.** The handler runs again from its start, first in its line (`method-steps.6`). After 8 tries the call is refused `conflict`. The try before is let go: its promises never settle, so nothing of it goes on.
 
-**The line.** Steps called on one partition, or on any row of it, run one after another, in the order their calls were taken (`method-steps.7`). The main thread keeps the lines.
+**The line.** Steps called on one partition, or on any row of it, run one after another, in the order their calls were taken (`method-steps.7`). The main thread keeps the lines. So a writer may have many calls to one row under way: a call behind its own writer's call is taken, and only a write there is told `retry` (`stream-numbers.16`; V5-112).
 
 **The answer** goes to the caller once the log end the step was judged on has committed (`method-steps.5`), also when the step wrote nothing: what it read may not have committed yet.
 
