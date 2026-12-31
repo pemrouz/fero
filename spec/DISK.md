@@ -1,6 +1,6 @@
 # The disk form: a group's copy in a folder any server may take
 
-*Built: step D1 (6), which is 2.1 to 2.6 and 2.9 to 3, with [SHELL](SHELL.md) 1.3 and 2.3 to 2.5 beside them, and 2.7's saves. Not built: the deletes of 2.8, and the steps after them. Section 3 says which bytes are fixed, and what a server does with a folder of an older form. "Checked", "modelled", "measured" and "reasoned" mean what they say elsewhere in the spec, and "searched" that a small program walked every order of steps; the models named below are in [models/disk-form/](../models/disk-form/README.md).*
+*Built: step D1 (6), which is 2.1 to 2.6 and 2.9 to 3, with [SHELL](SHELL.md) 1.3 and 2.3 to 2.5 beside them, 2.7's saves, and a server that follows (2.13). Not built: the deletes of 2.8, `fero run` on one root, and the steps after them. Section 3 says which bytes are fixed, and what a server does with a folder of an older form. "Checked", "modelled", "measured" and "reasoned" mean what they say elsewhere in the spec, and "searched" that a small program walked every order of steps; the models named below are in [models/disk-form/](../models/disk-form/README.md).*
 
 ## 0. The picks, one line each
 
@@ -182,7 +182,7 @@ In D1 a server takes a table's group 0 first, and only group 0's holder takes th
 
 **A root that came from another computer.** The record of its last holder names that computer, and a start on another machine is never judged dead (2.2), so each open here waits for good. That is the rule, not a fault: from here nobody can tell a server that stopped from one that runs on there with the same folder. The line in the server's log names the holder: its address, its computer (the machine id) and its record, `data/#log/<word>`. A person who knows that server is gone deletes that one file. A start with no record is gone (2.6), so the take goes on at its next poll, with every line the old start wrote; and if the old server did run after all, it finds its record gone at its next touch and stops (2.2).
 
-**`fero run --servers 3` keeps three roots** until D4 is in: shared by three servers, one root would give one that works and two that wait.
+**`fero run --servers 3` keeps three roots** until it is changed to start its servers on one, each a holder or a follower of each table (2.13).
 
 ### 2.11 Reading a root with no server
 
@@ -293,9 +293,9 @@ The `dir-lease` family is said again of holds, in place: `.1` (a hold made in on
 
 ## 6. Order of work
 
-- **D1, built.** The tree, the server start, the take of a whole table, the look, lost and gone, let go, the restore from `start`, founding through the store with the candidate in `start`, an open that waits for a table held elsewhere and `moved` for its clients, a fresh read that waits for a look. Two servers on one folder do not share a table yet: one holds it, and the other waits and takes it when the first stops (2.10).
-- **D2.** Saves into `rows/` (`snap.rs` wired), the delete rule, the tidier for tables nobody opens.
-- **D4.** A server that waits follows the holder in memory (2.13), so several servers share one root, and a take reads only the tail.
+- **D1, built.** The tree, the server start, the take of a whole table, the look, lost and gone, let go, the restore from `start`, founding through the store with the candidate in `start`, an open that waits for a table held elsewhere and `moved` for its clients, a fresh read that waits for a look.
+- **D2.** Saves into `rows/`, built. Left: a save sent to another computer, the delete rule, the tidier for tables nobody opens.
+- **D4, built but for its use.** A server that waits follows the holder in memory (2.13), so several servers share one root. Left: `fero run` and `hosts` on one root.
 - **Once a computer has one root** (D4): founding by the take, and `objects/` goes (2.9).
 - **D3.** Handing a group to another server of the root, one at a time, and the client following it: it spreads the work, and nothing waits for it.
 - Then several machines, each with its own root.
