@@ -300,8 +300,10 @@ fn a_thread_whose_last_sub_ended_takes_no_form() -> Result<(), String> {
     let unsub = |sub: u64| frame_of(&[end(sub, wire::code::END)]);
     // Thread 2's one sub ends before any frame waits.
     c.write_all(&[credit(0, 100), a_sub(5, 0), a_sub(6, 1), unsub(6)].concat()).unwrap();
-    check!(gather(&threads, &mut got, |g| g[1].iter().any(|x| holds(x, END))), "thread 2 took no END");
-    check!(got[0].iter().any(|x| holds(x, SUB)), "thread 1 took no SUB");
+    // Each thread's queue is looked at in turn, so thread 1's `SUB` may be
+    // seen a look after thread 2's `END`.
+    let both = |g: &[Vec<Arrived>; 2]| g[0].iter().any(|x| holds(x, SUB)) && g[1].iter().any(|x| holds(x, END));
+    check!(gather(&threads, &mut got, both), "thread 1 took no SUB, or thread 2 no END");
     side.send(Out::Sealed { thread: 1, link, frame: Outgoing::whole(frame_of(&[delta(1, 60), delta(2, 60)])) });
     check!(read_frame(&mut c).ok() == Some(frame_of(&[delta(1, 60)])), "the message that fits did not go");
     check!(gather(&threads, &mut got, |g| forms(&g[0], link) == [true]), "no form 13 on thread 1");
