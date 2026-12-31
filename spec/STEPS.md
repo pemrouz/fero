@@ -111,6 +111,17 @@ A method that reads its row and writes it, three servers on the cloud box, the h
 
 The bars were set before it ran: at least half of the old speed on the one row and 0.8 of it on the 1,000. The median call took a tenth to a third of its old time on the one row, and four fifths to two thirds on the 1,000. A plain write's instruction count may not move past the noise of its reading, since the watch is one test on its path: 5,200 before and 5,182 after, on the page's bench at 1 writer and at 64, with the same cache misses.
 
+**On a big row.** A method that reads two fields of its row and writes three, on one server, the row holding a list that grows. Milliseconds a call, before a read brought its own field alone (SHAPES 10.2, form 2) and a write found its place in one walk, and after, in turn, one run of each kept here:
+
+| Entries in the row | 1 call at once, before | after | 100 at once, before | after |
+|---|---|---|---|---|
+| 960 | 1.06 | 0.71 | 1.69 | 0.25 |
+| 1,920 | 3.91 | 0.90 | 4.38 | 0.30 |
+| 2,880 | 6.45 | 0.68 | 7.04 | 0.39 |
+| 3,840 | 9.90 | 0.75 | 10.12 | 0.51 |
+
+What is left of the row's size is the core's walk past the fields before the one it reads or writes, and the copy a write makes.
+
 ## 8. Decided
 
 - *Slot, not partition, in the watch.* A slot is a number the judge already has. The name of the partition would cost a compare of bytes at each write while a step runs.
