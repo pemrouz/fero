@@ -105,6 +105,13 @@ pub struct File {
     known: Known,
 }
 
+impl File {
+    /// The file whose first line is `lines`' first.
+    pub(crate) fn of(lines: Range) -> File {
+        File { first: lines.lo, lines, known: Known::NONE }
+    }
+}
+
 /// What a file's lines hold of the group, as far as it was looked over.
 #[derive(Debug)]
 struct Known {
@@ -165,15 +172,14 @@ impl Known {
 
 /// `r`'s lines, by the log files they are in.
 pub(crate) fn by_file(takes: &Takes, r: &Range) -> io::Result<Vec<File>> {
-    let file = |first, lines| File { first, lines, known: Known::NONE };
-    let mut out = vec![file(r.lo, *r)];
+    let mut out = vec![File::of(*r)];
     for n in segments(&*takes.disk, &takes.log(), r.word)?.iter().filter_map(|n| chain_of(n, r.word)) {
         let Some(f) = out.last_mut().filter(|_| n <= r.hi.max(r.lo)) else { break };
         if n <= r.lo {
             f.first = n;
         } else {
             f.lines.hi = n - 1;
-            out.push(file(n, Range { lo: n, ..*r }));
+            out.push(File::of(Range { lo: n, ..*r }));
         }
     }
     Ok(out)

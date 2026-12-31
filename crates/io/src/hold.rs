@@ -676,9 +676,8 @@ impl Takes {
                 return Ok(None);
             }
             rows.extend(got);
-            if let Some(own) = ranges_of(&start, Some(own_from.saturating_sub(1))).last() {
-                files.extend(by_file(self, own)?);
-            }
+            // This start's own lines, none yet.
+            files.extend(ranges_of(&start, Some(own_from.saturating_sub(1))).pop().map(File::of));
             starts.push((start, files));
         }
         if !self.looks(made.iter().map(|m| &m.eye))? {
