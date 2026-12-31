@@ -3,13 +3,14 @@
 // leaders move, its session lapses, its handle is closed, and asks and answers come late, in any
 // order, or not at all. The model keeps each stream's mark and kept answers as the kernel does, and
 // is written apart from the client on purpose. When the faults stop, each handle must have ended
-// once, with what the log says of it. `stream-numbers.1`, `.2`, `.9` and `.14`,
+// once, with what the log says of it. A second table has methods, so its rows change by them alone, and
+// a server refuses each write there `methods-only`, on any copy. `stream-numbers.1`, `.2`, `.9` and `.14`,
 // `client-sessions.7`, `route-smart.1` and `.2` and `methods.13` each turn it red when switched off.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { FeroError } from '../src/error.ts'
 import { type Ack } from '../src/handle.ts'
-import { CONFLICT, DONE, GAP, MOVED, NO_LEADER, RETRY, UNKNOWN } from '../src/codec/code.ts'
+import { CONFLICT, DONE, GAP, METHODS_ONLY, MOVED, NO_LEADER, RETRY, UNKNOWN } from '../src/codec/code.ts'
 import { slotOfStep, slotOfText } from '../src/codec/slot.ts'
 import { versionText } from '../src/codec/version.ts'
 import { install, seeded, uninstall } from '../src/world.ts'
@@ -30,8 +31,8 @@ const LEASE_MS = 3_000
 /** The longest tick. */
 const LONG = 2_000
 
-/** One run of `steps` steps from `seed`. */
-const run = async (seed: number, steps: number): Promise<void> => {
+/** One run of `steps` steps from `seed`; with `methods`, on a table that methods alone change. */
+const run = async (seed: number, steps: number, methods: boolean): Promise<void> => {
   const fill = seeded(BigInt(seed))
   const word = new Uint8Array(4)
   /** A whole number below `n`. */
@@ -80,6 +81,7 @@ const run = async (seed: number, steps: number): Promise<void> => {
   /** The leader judges an ask, as crates/kernel/src/judge.rs does. */
   const judge = (g: Got): void => {
     const a = g.ask
+    if (methods && a.kind !== 'call' && !isLease(g)) return void s.reply(g, { code: METHODS_ONLY })
     const n = a.numbers
     const item = a.item
     const write = item !== null && item.kind === 'write' ? item.write.change : null
@@ -262,6 +264,7 @@ const run = async (seed: number, steps: number): Promise<void> => {
     // One made with `retry` may run again after each loss, until its deadline, and ends by the tick past it.
     if (x.kind === 'retry') assert.ok(x.at < x.until + LONG, `${what} ended ${x.at - x.until} ms past its deadline`)
     else assert.ok(took <= 1, `${what} taken ${took} times`)
+    if (methods && !call) assert.ok(!x.ok && took === 0, `${what} taken where methods alone write`)
     if (x.ok) {
       assert.ok(took >= 1, `${what} done, and never taken`)
       if (call) assert.equal(x.value, x.id, what)
@@ -283,10 +286,13 @@ const run = async (seed: number, steps: number): Promise<void> => {
   assert.equal(c, fns.length, `seed ${seed}: each set(fn) taken counts one`)
 }
 
-test('writes, batches, calls and set(fn) under dropped links, moved leaders, lapses and late asks: each ends once, as the log says, and lands in the order made', async () => {
-  for (let seed = 1; seed <= 25; seed++) {
-    // The client's own draws, its session's id among them, come from the seed too.
+/** `seeds` runs, the client's own draws, its session's id among them, from the seed too. */
+const runs = async (seeds: number, methods: boolean): Promise<void> => {
+  for (let seed = 1; seed <= seeds; seed++) {
     install({ now: () => 0, fill: seeded(BigInt(seed)), binds: () => true })
-    await run(seed, 120).finally(uninstall)
+    await run(seed, 120, methods).finally(uninstall)
   }
-})
+}
+
+test('writes, batches, calls and set(fn) under dropped links, moved leaders, lapses and late asks: each ends once, as the log says, and lands in the order made', () => runs(25, false))
+test('on a table with methods, each call still ends once though writes beside it are refused on a later copy', () => runs(25, true))
