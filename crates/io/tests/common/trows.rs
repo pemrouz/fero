@@ -59,6 +59,8 @@ pub const TAKE_ROWS: &[(&str, Row)] = &[
     ),
     ("a_take_puts_nothing_in_a_folder_made_again_at_its_path", a_take_puts_nothing_in_a_folder_made_again_at_its_path),
     ("a_take_whose_folder_goes_begins_again", a_take_whose_folder_goes_begins_again),
+    ("a_take_notes_a_kept_table_before_its_start_says_so", a_take_notes_a_kept_table_before_its_start_says_so),
+    ("a_mark_writes_nothing_beside_another_start_s_hold", a_mark_writes_nothing_beside_another_start_s_hold),
     (
         "a_table_whose_folder_was_deleted_is_refused_and_none_made",
         a_table_whose_folder_was_deleted_is_refused_and_none_made,
@@ -490,6 +492,46 @@ fn kept_table(r: &Path) -> Result<(), String> {
     let mut ta = take(&a)?;
     check!(a.mark(TABLE, &mut ta.holds, Table::Kept(ID)).unwrap_or(false), "the id is not kept");
     let_go(&a, &ta, 0)
+}
+
+/// DISK 2.9, "What a root remembers": a table marked kept that has no note,
+/// as in a root an older fero made, is noted by its next take, before a
+/// `start` of that take says the id is kept.
+fn a_take_notes_a_kept_table_before_its_start_says_so() -> Result<(), String> {
+    let root = Scratch::new();
+    let note = root.path().join("data").join("#held").join(TABLE);
+    kept_table(root.path())?;
+    fs::remove_file(&note).map_err(|e| e.to_string())?;
+    let (at, late) = (note.clone(), Arc::new(AtomicUsize::new(0)));
+    let l = Arc::clone(&late);
+    let hook = move |op: Op, path: &Path| -> io::Result<()> {
+        let start = path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("start-"));
+        if op == Op::Rename && start && !at.exists() {
+            l.fetch_add(1, Ordering::AcqRel);
+        }
+        Ok(())
+    };
+    let _ = take(&takes(root.path(), 0xb, Arc::new(Hooked { hook, free: None })))?;
+    check!(fs::read(&note).is_ok_and(|id| id == ID), "the note is not made");
+    check!(late.load(Ordering::Acquire) == 0, "a start is written before the note");
+    Ok(())
+}
+
+/// DISK 2.9: the folder of a table A holds is deleted, and B takes the
+/// table anew: its holds have the names A's had. A's mark finds holds that
+/// are not its own: it writes no `start` beside them, and the table is lost.
+fn a_mark_writes_nothing_beside_another_start_s_hold() -> Result<(), String> {
+    let root = Scratch::new();
+    let r = root.path();
+    let a = takes(r, 0xa, Arc::new(RealDisk));
+    let mut ta = take(&a)?;
+    fs::remove_dir_all(r.join("data").join(TABLE)).map_err(|e| e.to_string())?;
+    let _b = take(&takes(r, 0xb, Arc::new(RealDisk)))?;
+    let before = tree(r);
+    let marked = a.mark(TABLE, &mut ta.holds, Table::Candidate(ID)).map_err(|e| e.to_string())?;
+    check!(!marked, "A marks a table it lost");
+    check!(tree(r) == before, "A's mark left {:?}, not {before:?}", tree(r));
+    Ok(())
 }
 
 /// Every name in the table's folder and its groups'.

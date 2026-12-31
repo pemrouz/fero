@@ -145,3 +145,13 @@ fn a_take_of_64_mib_of_log_timed() {
     let said = format!("take of 64 MiB: {}; read with no server: {}\n", line(&take), line(&read));
     let _ = std::io::Write::write_all(&mut std::io::stderr(), said.as_bytes());
 }
+
+#[test]
+fn a_take_notes_a_kept_table_before_its_start_says_so() {
+    row("a_take_notes_a_kept_table_before_its_start_says_so");
+}
+
+#[test]
+fn a_mark_writes_nothing_beside_another_start_s_hold() {
+    row("a_mark_writes_nothing_beside_another_start_s_hold");
+}
