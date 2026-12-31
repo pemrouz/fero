@@ -1,0 +1,119 @@
+# A check of the app's own on each write (A4)
+
+This page is the plan of step A4 of slice 4 ([SURFACE.md](SURFACE.md) section 6): a resource says, in a function, which writes it takes. **None of it is built.** Section 1's words are the owner's to pick (section 8).
+
+## 1. What a user writes
+
+```ts
+const stock = await fero('stock', {
+  server: true,
+  check: (next, now) => next.left >= 0 || `only ${now.left} left`,
+})
+
+// on a client
+await stock.data.tea.left.set(op.incr(-5))   // throws: code 'rule', reason 'only 3 left'
+```
+
+- **`next` is the row as this write would leave it**, whole, whatever the write was: a set, a field, an op, a merge. **`now` is the row it lands on.** A remove has no `next`, a new row no `now`.
+- `true` takes the write. A text refuses it, and is the reason the writer reads. A throw refuses it `rule-threw`.
+- It runs on the leader alone, on the main thread. It is not awaited, and it reads nothing but what it is given.
+- What fero removes by itself, a row whose `ttl` ran out or whose session ended, is not checked.
+
+## 2. The idea: tried, checked, then judged
+
+SURFACE 2.2 planned a **hold**: the write goes up to the main thread once every write ahead of it on its row has committed, and the row is held until it is back, or until a clock runs out. That was drawn before methods acted alone. A method's step ([STEPS.md](STEPS.md)) does the same work with nothing held: it looks at the log end, and lands only if nothing has moved since. A checked write does so too:
+
+- The leader **tries** the write at the log end, by the code that judges every write, notes the row before and after, and puts it back.
+- The main thread runs **the check** on the two rows.
+- Its word comes down, and the write is **judged** as one that came now, if nothing has joined its slot since the try. Else it is tried again.
+
+What that gives, beside the hold:
+
+| | The hold | Tried, checked, judged |
+|---|---|---|
+| Writes to one row | one a commit: each waits for the one ahead to be on two disks | all that wait, tried and judged together, each on what the one before left |
+| What the kernel gains | held rows, asks that wait in order, a clock, all dropped at a lost leadership | one read of the log end, which puts back all it tried |
+| A row that moved | refused `conflict`, though the writer set no condition | checked again on the row as it is |
+| A slow main thread | the clock runs out, and the held writes go on without their check's answer | nothing waits in the judge, and nothing goes on without its check |
+| Where an op's result is worked out | in Rust, as for every write | the same |
+
+## 3. How it runs
+
+1. **The ask waits.** On the leader, Node routes an ask to write as ever. If its resource has a check, the ask is not judged: Node keeps it, whole, at the end of a line. Each slot has one line. Nothing of it is logged yet.
+2. **The look.** At the end of its step, Node looks at each line that has asks and no look out. It tries them in order, each on what the one before left: its number first, then whether a call of its own writer still runs there (`stream-numbers.16`), then its own condition, then the change. The look ends at the first that would change nothing. All of it is put back, and the rows go up with the main thread's next take: for each write, each row it changes, as it was and as it left it.
+3. **One that would change nothing** at the head of its line, a repeat, a gap, a condition that fails, a touch, needs no check. It is judged at once, and never goes up.
+4. **The check runs** on each write of the look, in order, up to the first it refuses. The word goes down: how many it took, and the reason if it refused one. The main thread keeps nothing.
+5. **The end.** If the slot's log end is the one the look read, each write taken is judged as an ask that came now, by the same code, every test made again. The one refused is answered by its code and reason, and is logged where any refusal is. Those behind it stay in line, and the next look tries them on the row that it did not change.
+6. **A clash.** If a record has joined the slot since, or a batch was dropped, the word counts for nothing, and the next look tries them again.
+
+So a write crosses up once and down once, and a busy row costs one look and one word for all the writes that came meanwhile.
+
+**Nobody else moves the row between.** Each write to a slot of such a resource stands in the slot's one line, so two checked writes never clash. What can come between is what fero removes by itself, a method's step, and a new leader.
+
+**The same log end** is two numbers: the slot's last sequence, and how many batches this copy has had dropped. A look costs a plain write nothing: a resource with no check has no line, and Node's test of that is one flag it holds.
+
+**Any record that joined the slot is a clash**, also one that changes no row, unlike a step's watch (`method-steps.4`): a refusal in the log moves its writer's mark, and with it what a look said of a number.
+
+**A lost leader.** Node answers each ask in line `no-leader`, as it answers one that comes then. A word for a look of an earlier term names no look that is out, and is dropped.
+
+**A refusal is an answer**, so it leaves once the log end it was judged on has committed (`method-steps.5`): a check may have read a row that a lost batch takes back. Its reason waits with Node. A resend's refusal is logged by its code, as every refusal is, so a third copy is told the code and no reason.
+
+**A copy that asks twice.** An ask not logged leaves no trace, so a writer that lost its leader sends it to the next one, as it does any write. If it comes twice to one leader, the second stands behind the first, and is a repeat once the first has landed.
+
+**A batch** is one ask: it lands whole or not at all, and the look has a pair of rows for each item, so the reason can name the item.
+
+**A method's own writes** are checked in its step, before its end goes down: a look gives the rows with its writes on them, and `check` runs on each.
+
+**A deriver's writes** into a resource are not checked: a refusal would stop the deriver.
+
+**A check that takes long** holds the main thread, not the kernel: plain resources go on. One that returned after the limit of a step's turn is refused `rule-timeout`, and the reason says how long it took.
+
+**An earlier form** kept each line on the main thread, which asked for its looks by a call of its own, as a method's step does. It crossed twice each way for a write, and the line, its clashes and a lost leader were written again in TypeScript. It was set aside before any of it was built.
+
+## 4. What it changes in the rules
+
+- `app-judging.1` to `.4`, the hold's four, go. In their place, two: a checked write lands only on the row its check saw, and is else checked again; and nothing of it is judged, logged or answered before its check, but what would change nothing.
+- `leader-code.1` and `.2` keep their sense, in the words of section 1.
+- `method-steps.8`, a step's hold from its fourth try, loses the machine it was to borrow. It is for a step that reads a big partition while others write there. Who can write there is fewer now (STEPS 4). It is weighed again with a reading of its own, after this.
+- Slice 4 holds 157 rules of its 160. This leaves fewer.
+
+## 5. The model, before the code
+
+The plain model the kernel runs beside ([beside.rs](../crates/sim/src/beside.rs)) gains checked writes beside its plain ones and its steps, with the commit lagging, dropped batches and changes of leader as it has them. The stand-in for the main thread runs drawn checks: on `next` alone, on both rows, one that refuses often, one that throws.
+
+**The reading, written before the run.** For each checked write in the log, take the row just before its record and run the check there with nothing else: it must say yes, and the record must be what the write makes there. For each refusal, the same on the log end it was judged on, which must have committed when the answer leaves. A write has one record at most, whatever was sent twice. The writes of one writer to one partition land in the order it made them.
+
+**It must catch each of six planted mistakes:**
+1. a write lands though its row moved after its check saw it;
+2. a write behind a refused one on its row is judged by what its check said of the row the refused one would have left;
+3. an ask sent twice, the second while the first one's check runs, lands twice;
+4. an end that comes to a copy that leads no more, or leads in a later term, is taken;
+5. the check is given the row as applied, not as it is at the log end;
+6. a refusal leaves before the row it was judged on has committed.
+
+The first, third, fourth and fifth stand for four of the six that SURFACE 2.2 named for the hold. The other two, a write let in after its clock ran out and app code left waiting behind a hold, have nothing left to go wrong.
+
+## 6. Order of work
+
+1. The model, its reading and its six mistakes.
+2. The kernel: the look and the refusal, beside the model.
+3. Node: the lines, the item that goes up and the word that comes down.
+4. The server: `check` at the open, a method's writes, `rule-threw` and `rule-timeout`.
+5. The test world: a resource with a check, and a monitor that runs each check again on the log.
+6. An example, and the speed.
+
+Each step stops on a red check.
+
+## 7. Speed
+
+Read before and after on one box, in turn, and recorded:
+- checked writes a second against plain ones, on one busy row and on 1,000 rows;
+- the median write, one at a time;
+- a plain write's instruction count on a resource with no check, which may not move past the noise of its reading: the test is one flag of the resource's facts.
+
+**The line each must pass, written before the first run.** On one busy row, more than one write a commit, or the step has no case over the hold. On 1,000 rows, at least a quarter of the plain rate of the same harness.
+
+## 8. Open
+
+1. **The words of section 1** are the owner's. The design record has three keys in place of one: `validation(rec)`, `schema`, and `rules.write(who, rec, current)`, with three codes, `invalid`, `schema` and `rule`. One function that sees both rows does the work of all three. A schema of the common form (an object with `~standard`) can be given as the `check` itself.
+2. **Who is writing.** `rules.write` was to be told who. Nothing says who a client is before the door is built (the `design` branch). `check` can take it as a third argument then.
