@@ -1242,9 +1242,7 @@ fn a_table_whose_take_is_refused_stops_alone_and_says_why() {
     // One start that leads the table, stopped cleanly: its files are in
     // the table's `start`, read by the next start's take (spec/DISK.md 2.3).
     let life = |plant: &dyn Fn(&std::path::Path, u64, [u8; 16])| -> Vec<String> {
-        let dir = Scratch::new();
-        let hosts = ports(1);
-        let halts: Halts = Arc::default();
+        let (dir, hosts, halts) = (Scratch::new(), ports(1), Halts::default());
         let s = led(opts(&dir, &hosts, 0, &halts));
         let (folder, word, member) = (s.folder().to_path_buf(), s.word(), s.member());
         assert!(s.stop());
@@ -1261,16 +1259,21 @@ fn a_table_whose_take_is_refused_stops_alone_and_says_why() {
     };
     let condemned = life(&|folder, w, _| std::fs::write(folder.join(format!("{w:016x}-condemned")), b"").unwrap());
     assert!(condemned[..2] == ["broken", "dir-condemned"] && condemned[3].contains("flush failed"), "{condemned:?}");
-    // A whole header that names a version the take cannot read (a torn one
-    // is read past): a segment of format version 1, whose records' ends
-    // had no length (SHAPES 6.6, 5.2 field 15).
-    let version = life(&|folder, word, member| {
-        let mut head = Vec::new();
-        wire::file::put_header(&mut head, wire::journal::FILE_KIND, 1, &wire::file::Header { epoch: word, member });
-        head.extend_from_slice(&[0u8; 64]);
-        std::fs::write(folder.join(format!("{word:016x}-1")), head).unwrap();
-    });
+    // A whole header of a version the take cannot read (a torn one is read
+    // past): a segment's, version 1 (SHAPES 6.6), then group 0's `start`'s.
+    let headed = |file: std::path::PathBuf, (kind, version), epoch, member, rest: &[u8]| {
+        let mut b = Vec::new();
+        wire::file::put_header(&mut b, kind, version, &wire::file::Header { epoch, member });
+        std::fs::write(file, [&b, rest].concat()).unwrap();
+    };
+    let log = (wire::journal::FILE_KIND, 1);
+    let version = life(&|folder, w, m| headed(folder.join(format!("{w:016x}-1")), log, w, m, &[0; 64]));
     assert!(version[..2] == ["broken", "dir-version"] && version[3].contains("data/#log/"), "{version:?}");
+    let version = life(&|folder, w, m| {
+        let of = folder.with_file_name(NAME).join("0").join(format!("start-1-{w:016x}"));
+        headed(of, (wire::start::FILE_KIND, wire::start::VERSION + 1), w, m, &[]);
+    });
+    assert!(version[..2] == ["broken", "dir-version"] && version[3].contains("0/start-1-"), "{version:?}");
     // A segment of another root's id (SHAPES 6.2 field 6).
     let other = life(&|folder, word, member| {
         let mut other = member;

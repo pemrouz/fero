@@ -49,7 +49,7 @@ use std::time::Duration;
 use kernel::{Row, RowBody};
 use rule::rule;
 use wire::file::Header;
-use wire::start::{put_start, read_start, Range, Start, Table};
+use wire::start::{self, put_start, read_start, Range, Start, Table};
 
 use crate::clock;
 use crate::dir::{chain_of, segments};
@@ -695,6 +695,9 @@ impl Takes {
         match read_start(&bytes) {
             Ok(s) if s.name != table => Err(alias(&self.table(table), &s.name, table).into()),
             Ok(s) if s.hold == m && s.word == w => Ok(Some(s)),
+            Err(_) if head_of(&bytes, start::FILE_KIND, start::VERSION) == Head::Other => {
+                Err(Refusal::Version(shown(&path).display().to_string()).named().into())
+            }
             _ => Err(Refused::journal_unreadable(format!("{} does not read", shown(&path).display())).into()),
         }
     }
