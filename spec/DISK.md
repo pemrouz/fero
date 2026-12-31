@@ -1,6 +1,6 @@
 # The disk form: a group's copy in a folder any server may take
 
-*Nothing on this page is built yet: SHELL 1.3, 2.3 to 2.5 and HEAL 2.1, 2.3 and 2.10 still say what runs today, and each step in 6 moves its part of them here as it lands. "Checked", "modelled", "measured" and "reasoned" mean what they say elsewhere in the spec, and "searched" that a small program walked every order of steps; the models named below are in [models/disk-form/](../models/disk-form/README.md).*
+*Built: step D1 of 6, which is 2.1 to 2.6 and 2.9 to 2.11, with SHELL 1.3 and 2.3 to 2.5 beside them. Not built: the saves and deletes of 2.7 and 2.8, and the steps after D1. HEAL 2.1, 2.3 and 2.10 still say what they said, and each step moves its part of them here as it lands. "Checked", "modelled", "measured" and "reasoned" mean what they say elsewhere in the spec, and "searched" that a small program walked every order of steps; the models named below are in [models/disk-form/](../models/disk-form/README.md).*
 
 ## 0. The picks, one line each
 

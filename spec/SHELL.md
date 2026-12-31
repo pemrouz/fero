@@ -54,28 +54,9 @@ Raft's random source is `raft::seeded`, splitmix64 from a seed. `raft::seeded::c
 
 ### 1.3 Processes and files
 
-A server is one process with one dir and one port.
+A server is one process with one root and one port. [DISK 2.1](DISK.md) draws the root: each table's folder with its groups' holds, the log files of every server start in `data/#log/`, and each start's recording in `runs/<time>/`, its tape files and what its Nodes were made with (2.9). Every name a server start makes carries its word, a random number (`dir-lease.14`); a file ends where the next one's name says (`journal.4`).
 
-```
-<dir>/
-  lock                               the lock record (2.4)
-  takeover                           the takeover marker (2.4)
-  project                            the project (2.4)
-  <either>.<epoch>.<pid>.<n>         its side file, hard-linked onto it, then removed
-  e<epoch>/                          this life's folder
-    boot-<epoch>                     the boot record
-    journal-<epoch>-<chain>          journal segments, by their first row's chain number
-    spare-<epoch>-<n>                the next segment, made ahead and not yet named
-    node-<epoch>-<thread>            what a kernel thread's Node was made with (2.9)
-    hosts-<epoch>-<n>                the hosts' disk ids (HEAL 2.1)
-    tape-<epoch>-<thread>-<event>    a kernel thread's tape files, by their first event's number (2.9)
-    condemned-<epoch>                an empty file, written when a write or a flush failed (2.3)
-  retired-<epoch>/                   an earlier life's folder, renamed, then read only
-```
-
-Every name in a life's folder carries its epoch (`dir-lease.14`). `lock`, `takeover` and `project` have fixed names, since a claim by hard link, and a read before the lock, work only on a name every contender knows.
-
-Nothing cuts the journal yet, so retired folders stay. Boot lists the `retired-*` folders and reads them in epoch order. It must not walk a chain of boot records instead: a life can crash after it renamed the old folder and before its own boot record is on disk, and the walk would lose the folders before it. A folder's end comes from the next folder's first chain number (2.5), as a segment's end comes from the next segment's name (`journal.4`).
+Nothing cuts the log yet, so the log files of earlier starts stay.
 
 ## 2. How it works
 
@@ -166,7 +147,7 @@ The loop looks at the line after each step, so a call waits for one step. A step
 
 A durable mark is stepped as `Durable` with the thread's own number of its last row the flush covers. **This is the shell's one duty**: an answer goes out only after the flush that covers its rows, so `Durable` is never stepped before it.
 
-Boot starts no copy, so no copy votes while its resource is not open. In a life whose journal held rows at boot (`Dials::held`), every open asks a restore, which the reader answers with the journal's rows in pieces (tape kind 6). The cost is that opens read the journal from its start.
+Boot starts no copy, so no copy votes while its resource is not open. Every open asks a restore (`Dials::held`), which the reader answers with the rows the table's take read, in pieces (tape kind 6).
 
 A restore goes to the reader only once every row the thread has handed out is durable. While one is not, the thread sends the journal an empty buffer that asks a flush, since the rows themselves may have asked none.
 
@@ -221,14 +202,14 @@ Rows that come during a flush go into the next round: that is group commit. A ro
 
 A segment is 64 MiB (`segment`), reserved at full size before it is named (`journal.18`) with `fallocate`: the blocks reserved and the size set, nothing written. Writing zeros instead makes every small flush beside it wait and writes every byte twice. A segment made beside a small flush adds about 50 µs to it (provisional).
 
-The segment maker keeps one spare ahead: `spare-<epoch>-<n>`, with its header, reserved, flushed, and its folder flushed (`journal.11`). When a round leaves less than `margin` (5 MiB) in the segment, the journal thread asks for the next one, named by the next chain number, and then makes its own flush. The maker fills in the spare's head, flushes it, renames it `journal-<epoch>-<chain>`, flushes the folder and makes the next spare, beside the journal's own flush; if it is late the journal thread waits. It keeps the reserve too, for when no spare can be made (`journal.13`, `.14`; HEAL 2.11).
+The segment maker keeps one spare ahead: `<word>-spare-<n>`, with its header, reserved, flushed, and its folder flushed (`journal.11`). When a round leaves less than `margin` (5 MiB) in the segment, the journal thread asks for the next one, named by the next chain number, and then makes its own flush. The maker fills in the spare's head, flushes it, renames it `<word>-<chain>`, flushes the folder and makes the next spare, beside the journal's own flush; if it is late the journal thread waits. It keeps the reserve too, for when no spare can be made (`journal.13`, `.14`; HEAL 2.11).
 
 Before its first write into a new segment the journal thread flushes what is left in the old one. A row never crosses two segments: a round starts only with a margin left, and a margin holds the round's cap and the largest row (an entry with a batch of 1 MiB). `Dials::check` refuses dials that break this. A clean stop removes the spare and the reserve.
 
 #### When the disk fails
 
 - **Full,** or a quota used up. It shows only when a spare is made or named, so it tears no row; the journal opens the reserve; with neither, the process stops `disk-full` (71). Data writes are refused `disk-full` first, while space is short (`journal.15`; HEAL 2.11).
-- **A failed write or flush** condemns the dir (`journal.12`), and so does a segment that cannot be made or named for another reason. The journal posts no mark and takes no more rows, writes `condemned-<epoch>` if it can, and the process stops `dir-condemned` (129). A flush is never tried again: Linux may drop the bytes and then report success. Boot refuses a dir with such a file in any retired folder, until slice 2's healing can bring its copies back as new ones.
+- **A failed write or flush** condemns the server start (`journal.12`), and so does a segment that cannot be made or named for another reason. The journal posts no mark and takes no more rows, writes `<word>-condemned` if it can, and the process stops `dir-condemned` (129). A flush is never tried again: Linux may drop the bytes and then report success. A take that would read a condemned start's lines refuses its table (DISK 2.3), until slice 2's healing can bring its copies back as new ones.
 
 #### The reader
 
@@ -239,107 +220,73 @@ Restores and read-backs go to a thread of their own, never to the journal thread
 
 Group segments and their indexes (`journal.9`) are slice 2's (V5-62).
 
-### 2.4 The dir and its lock
+### 2.4 The root and a start's record
 
-One process holds a dir at a time (`dir-lease.1` to `.19`). Every disk call, the reads of `/proc` and `/etc/machine-id` among them, goes through one trait, `io::disk::Disk`, so tests can make faults and power cuts on cue.
+Any number of servers of one computer may start on one root, and each table is held by one of them at a time. [DISK](DISK.md) 2.2 to 2.6 say how a start is recorded, how it takes a table, how it looks that it still holds it, and how it loses one or lets it go. Every disk call, the reads of `/proc` and `/etc/machine-id` among them, goes through one trait, `io::disk::Disk`, so tests can make faults and power cuts on cue.
 
-#### The lock record
-
-The record is one line of text (SHAPES 6.1). It is written whole to a side file, flushed, and hard-linked onto `lock` (`.1`). The takeover marker has the same form. A line of any other form is never taken: the start refuses `dir-held` (122).
-
-The touch time is the file's modified time, not a field, so a touch never writes the line. The holder sets it through the handle of the file it linked, so it can never touch another's record (`.8`).
-
-#### Who is judged how
+A start's record is one line of text (SHAPES 6.1), written whole under a side name, flushed and renamed. The touch time is the file's modified time, not a field, so a touch never writes the line. The start sets it through the handle of the file it wrote, so it can never touch another's record (`.8`).
 
 | The record's process | Judged by |
 |---|---|
-| another machine: neither its boot id nor its machine id is this one's | never taken over (`.3`) |
-| this boot, this pid namespace | its pid: live while `/proc/<pid>/stat` has the same start time and it is no zombie, else stale at once (`.4`) |
+| another machine: neither its boot id nor its machine id is this one's | never gone (`.3`) |
+| this boot, this pid namespace | its pid: live while `/proc/<pid>/stat` has the same start time and it is no zombie, else gone at once (`.4`) |
 | this machine, another pid namespace or an earlier boot | its lease alone (`.5`) |
 
 Both ids are needed. The boot id changes at a reboot, and some systems have no machine id.
 
-A holder judged by its lease is watched before it is called stale: for the rest of its lease (`.6`), and at least two touches and a poll, since a forward step of the wall clock makes a live holder's touch look old. The dials are `lease_ns` 10 s (at least 3 touches), `touch_ns` 1 s and `poll_ns` 0.5 s (at most a touch).
+A start judged by its lease is watched before it is called gone: for the rest of its lease (`.6`), and at least two touches and a poll, since a forward step of the wall clock makes a live start's touch look old. The dials are `lease_ns` 10 s (at least 3 touches), `touch_ns` 1 s and `poll_ns` 0.5 s (at most a touch).
 
-#### A takeover
+The lease thread starts as soon as the record is written and touches it each `touch_ns` (`.7`), so a long step cannot starve the lease. If the record is gone or holds another line, the process stops `dir-held` (`.8`). A start that fails after it deletes its record.
 
-1. Claim `takeover` as the lock is claimed (`.9`). The claimer holds its marker's file by `flock` from before the link until the marker is gone.
-2. A marker there is judged at once: nothing touches it. One touched ahead of the clock is stale. A live one, or one whose file another process holds, refuses `dir-held`. A stale one is moved only by a process that has the hold on the very file it judged, while the name still names it: a rename and a look at what came (`.11`). Then claim again.
-3. Under the marker look at `lock` again (`.10`). If it is not the record judged stale, or was touched since, start again, at most 8 times, then refuse `dir-held`.
-4. Remove `lock`, link the own record, drop the marker.
+A start's own files go through `Files`, which refuses any name that does not carry its word before it touches the disk (`.14`). A file rolls by a new file and an unlink, never by a cut in place (`.18`). Every file and folder `io` makes is its owner's alone (0600, 0700): they hold the rows and the server's secrets (2.9).
 
-Two things here must not be undone. **The hold**: Linux cannot remove a name only while it names one file, and a bare "rename, look, put back" leaves the name empty for a moment, in which a third process can claim it. **Only the marker's holder removes `lock`**: a release (`.12`) claims the marker too, and removes `lock` only if it still names its own file. A release that meets a live marker tries 8 times, a poll apart, and then leaves the lock for a later start.
-
-#### The lease thread
-
-It starts as soon as the lock is held and touches it each `touch_ns` (`.7`), so a long step cannot starve the lease. If `lock` is gone or holds another record, the process stops `dir-held` (`.8`). If the thread cannot start, the lock is let go.
-
-#### The open, in order
-
-1. Take the lock with a new epoch, one more than any name in the dir, the lock or the marker carries (`.13`), and start the lease thread (`.2`). If a folder of that epoch or later came since, start again.
-2. Rename each `e<k>/` to `retired-<k>/` and flush the dir (`.15`).
-3. Take the size of each file in the retired folders, once. Every read of them in this life stops there.
-4. Read the member id (the disk incarnation, SHAPES 6.2 field 6): from the newest boot record that reads, else from the newest segment's header, else 16 random bytes, since then no row was ever written.
-5. Make `e<epoch>/` and write `boot-<epoch>`: the project, the folder just renamed (0 for none), the bound (that folder's segment sizes laid end to end) and the member id. Flush it, its folder and the dir (`.16`).
-6. Only then hand out the retired folders, read only, each segment of a named folder within its share of the bound in chain order (`.17`). A folder no boot record names is still bounded by the sizes of step 3.
-
-A step that fails releases the lock, as does a later one of the start (2.5). One that fails at the links removes its empty segment.
-
-The life's own files go through `Files`, which refuses any name that does not carry the epoch before it touches the disk (`.14`). A file rolls by a new file and an unlink, never by a cut in place (`.18`). Every file and folder `io` makes is its owner's alone (0600, 0700): they hold the rows and the server's secrets (2.9).
-
-A dir of another project is refused `config`, naming both (`dir-lease.19`): by `project` before step 1, or by step 4's boot record in a dir with none, which step 5 writes. So is one whose boot record names another peer id, as at a new address (HEAL 2.4).
+A root of another project is refused `config`, naming both, before anything in it is made (`dir-lease.19`); one of the older form, with a `lock` in it, is refused `dir-version`.
 
 ### 2.5 Boot
 
 Boot is a server's start: from nothing to a kernel thread that steps. `server.rs` runs it in this order.
 
-1. Take the dir: the lock, the old folder retired, this life's boot record (2.4).
-2. Read the retired folders (`boot.rs`, below). A refusal ends the start here.
-3. Start the journal thread at chain number C, the last good row's plus one. Before it writes a row it has this life's first segment, `journal-<epoch>-<C>`, named and on disk. That name ends the folder before it, even if this life writes no row.
-4. Start the reader and the link threads, write `node-<epoch>-0` (2.9), and start the tape writer and the kernel thread. Further kernel threads are made at the first opens (2.15).
+1. Open the root: the start's record and its lease thread (2.4), then the other hosts' disk ids (DISK 2.2).
+2. Start the journal thread at chain number 1. Before it writes a row, its first log file has its name on disk.
+3. Read each table's id from its newest `start` (DISK 2.9), then start the store's and the reader's threads and the link threads.
+4. Write `node-0` (2.9), and start the tape writer and the kernel thread. Further kernel threads are made at the first opens (2.15).
 
-**Boot starts no copy.** It checks the journal, finds C, and lets the rows go. Each group's copy is restored from the journal when its resource is opened (2.2; 2.6, "A copy's start"). So the journal is read at boot and again at the opens, and both grow with the whole log, since nothing cuts it yet. Boot also keeps every row it reads in memory until it ends. Slice 2's local snapshots end this ([HEAL.md](HEAL.md) 2.10).
+**Boot reads no row and starts no copy.** A table is taken at its first open: the take reads the ranges of log lines its groups stand on, checks them and gives the rows once, to the copies' restores (2.2; 2.6, "A copy's start"; DISK 2.3). So an open reads each log file its table's ranges run over, and nothing cuts them yet. Slice 2's local snapshots end this ([HEAL.md](HEAL.md) 2.10).
 
-#### What boot refuses
+#### What a take refuses
 
 A file or a group that a take cannot trust breaks the tables that need it, and no other: 2.14 lists each refusal (`journal.8`, `.12`, `.16`, `.17`), and [DISK.md](DISK.md) 2.3 says what a broken table does.
 
-A torn boot record is not refused. It names nothing, and its folder is still bounded (2.4).
+#### Where a range and a file end
 
-#### Where a folder and a segment end
+No file says where its own rows end, since a log file is made at full size. A range a `start` names has its first and its last chain number; past the last, nothing is read: torn bytes, or rows a paused holder wrote late. Inside a range a file ends one before the next file's first chain number (`journal.4`).
 
-No folder or segment says where its own rows end, since a segment is made at full size. The next name says it (`journal.4`).
-
-- Folders are read in epoch order. One with no segment is passed over: its life crashed before it had one. A folder ends one before the first chain number of the next folder that has a segment. What lies past that is never read: torn bytes, or rows a paused holder wrote late.
-- In a folder, a segment ends one before the next segment's first chain number. The trailing segments whose head does not read whole, or whose first row does not read with the chain number in the name, are passed over as empty when no whole row is in them or after them; with one, that first row is a bad row (below). The maker may name the next segment while the last round of the one before is still being flushed, so a power cut can leave a named empty segment after a torn one.
-- The newest folder has no end named. Its last segment with a row is read to where its chain stops (`journal.3`).
+The lines of the last holder, when it did not let go, have no end named: its last file with a row is read to where its chain stops (`journal.3`). The files after it, whose head does not read whole or whose first row does not read with the chain number in the name, are passed over as empty when no whole row is in them or after them; with one, that first row is a bad row (below). The maker may name the next file while the last round of the one before is still being flushed, so a power cut can leave a named empty file after a torn one.
 
 Each row's chain number is one more than the row before. A row is whole only when its own checksum holds and, for an entry, its batch's checksum too, since a row's checksum does not cover the batch.
 
 #### A torn end, or a bad row
 
-In the newest folder, where the chain stops, boot looks on past the bytes that do not read: through the rest of that segment and through each later segment of the folder. It looks for a row that reads whole, with a chain number above the bad one's and no higher than rows of the least size (56 bytes) could reach there. It is a look only. No row it finds is ever used.
+Where the last holder's chain stops, the take looks on past the bytes that do not read: through the rest of that file and through each later file of that server start. It looks for a row that reads whole, with a chain number above the bad one's and no higher than rows of the least size (56 bytes) could reach there. It is a look only. No row it finds is ever used.
 
-- **It finds none.** The end is torn, and is cut (`journal.5`). No flush covered it, so nobody was told of it. The file is not touched (`dir-lease.18`): this life's chain goes on from the last good row, so for every later boot those bytes lie past the folder's end.
+- **It finds none.** The end is torn, and is cut (`journal.5`). No flush covered it, so nobody was told of it. The file is not touched (`dir-lease.18`): the take's `start` ends the range at the last good row, so for every later take those bytes lie past its end.
 - **It finds one.** The bad row is a row that cannot be read with rows after it (`journal.16`). It taints the group of every row found, and its own group when its head reads.
 
-Do not cut in the second case. One stream writes the rows in chain order, and a flush covers every byte written before it. So if a flush covered a later row, it covered the bad row too, and the bytes were damaged since. The later rows may hold a vote no peer knows of, and a copy that dropped them could vote twice in one term. Boot cannot tell from the bytes whether a flush covered them.
+Do not cut in the second case. One stream writes the rows in chain order, and a flush covers every byte written before it. So if a flush covered a later row, it covered the bad row too, and the bytes were damaged since. The later rows may hold a vote no peer knows of, and a copy that dropped them could vote twice in one term. The take cannot tell from the bytes whether a flush covered them.
 
 The cost: a power cut that leaves a hole of zeros inside the unflushed tail, with whole rows after it, taints a copy that lost nothing it promised. It is safe and rare, and nothing mends it yet (7.2). Etcd's rule, that a bad record holding a sector of zeros is a tear, would narrow it. It is not taken, since it would also cut flushed rows on a disk that lost a write.
 
-One hole, open (7.2): the look starts only from a segment whose first row reads. A newest folder where no segment has a readable first row is passed over with no look, even when whole rows follow the bad one.
-
-In an older folder, a row that does not read before the folder's end was read by an earlier boot, so it is damage. It taints its own group when its head reads, and every group with a row read after it.
+In a range with an end, a row that does not read before it was read by an earlier take, so it is damage. It taints its own group when its head reads, and every group with a row read after it.
 
 #### The group check
 
-Boot runs each group's rows in chain order (`journal.8`). An entry's index is one more than the last kept. A cut from index f drops the entries from f on, and f is at most the last kept plus one. A group's first entry is index 1, since nothing cuts the start of a log yet. A group that breaks this is tainted.
+The take runs each group's rows in the order read (`journal.8`). An entry's index is one more than the last kept. A cut from index f drops the entries from f on, and f is at most the last kept plus one. A group's first entry is index 1, since nothing cuts the start of a log yet. A group that breaks this is tainted.
 
-Any taint stops the start, whichever group it is, until slice 2 can repair one group from a peer.
+A tainted group breaks its table until slice 2 can repair one group from a peer.
 
 #### The flush before use
 
-Boot flushes each segment it read, by `fdatasync` on its read-only handle, before it gives any result. Rows a crashed process left unflushed are still in the page cache and read like any other. If the machine then lost power, this life would have voted on rows that are gone.
+The take flushes each file it read, by `fdatasync` on its read-only handle, before it gives any row (DISK 2.3 step 3). Rows a crashed process left unflushed are still in the page cache and read like any other. If the machine then lost power, this start would have voted on rows that are gone.
 
 #### Its tests
 
@@ -367,7 +314,7 @@ The dials are `kernel::Dials`:
 | `ping_ms`, `ping_most_ms` | 100, 1,000 | "Pings", below |
 | `transfer` | none | a test's transfer, below |
 
-The shell sets the rest at each start: `held` as boot found the journal, `ping_idle` on (2.2), a session's span (`session_ms`) 10,000 ms, and a fresh point given up (`fresh_ms`) after two election timeouts.
+The shell sets the rest at each start: `held` and `ping_idle` on (2.2), a session's span (`session_ms`) 10,000 ms, and a fresh point given up (`fresh_ms`) after two election timeouts.
 
 A `Tick` gives each copy one Raft tick for each whole `tick_ms` of steady time, and at most 10 at once, so a long pause counts as one election timeout. A life's first `Tick` gives none. With several kernel threads the copies take their ticks in turns (2.15).
 
@@ -471,11 +418,11 @@ A server's links, to members and to clients, live on the link threads. `links.rs
 #### Names, peer ids and who dials
 
 - `hosts` is the member list, the same addresses in the same order on every server. Each entry is an IP address and a port; no name is looked up.
-- A **member name** is `kernel::name_hash(project, address)` (SHAPES 6.1), over the address as `hosts` writes it. Every member works out every other's, so a `HELLO` (field 5) is checked with no exchange. It is not the dir's member id, the random disk incarnation (2.4).
-- A **peer id**, the member's Raft id, is made from the name and the dir's disk id (SHAPES 2), so a wiped dir comes back as a new peer (`raft-config.15`). A server knows its own; another's comes with its first `HELLO` (HEAL 2.1).
+- A **member name** is `kernel::name_hash(project, address)` (SHAPES 6.1), over the address as `hosts` writes it. Every member works out every other's, so a `HELLO` (field 5) is checked with no exchange. It is not the root's id, the disk incarnation (DISK 2.9).
+- A **peer id**, the member's Raft id, is made from the root's id (DISK 2.9), so a wiped root comes back as a new peer (`raft-config.15`). A server knows its own; another's comes with its first `HELLO` (HEAL 2.1).
 - Of two members, the one with the lower name dials, so two servers never dial each other at once.
 
-The start refuses `config` (120), naming `hosts`, for an entry that does not read, a place past the list, or two entries with one name; a dir's open refuses a peer id of 0 (2.4).
+The start refuses `config` (120), naming `hosts`, for an entry that does not read, a place past the list, or two entries with one name.
 
 Not built yet: links to the machines a server learns of ([HEAL.md](HEAL.md) 2.1, 2.5, 2.13).
 
@@ -650,7 +597,7 @@ Not built yet: a bound on the notices the main thread has not taken. `row-store.
 
 Node's record of an input goes into its tape buffer before the step. After a step the kernel thread swaps a buffer of `hand` bytes or more for an empty one and sends it to the writer. A quiet thread's buffer goes at a tick, `age_ns` after the last hand, once it holds more than ticks, so a hard kill loses little of it. Buffers come back empty and ring no bell.
 
-Each kernel thread has its own files, `tape-<epoch>-<thread>-<n>`, `n` the number of the file's first event in that thread's life. Each begins with SHAPES 6.2's header and holds whole events. A buffer is one positioned write, never flushed.
+Each kernel thread has its own files, `tape-<thread>-<n>` in the start's `runs/<time>/`, `n` the number of the file's first event in that thread's life. Each begins with SHAPES 6.2's header and holds whole events. A buffer is one positioned write, never flushed.
 
 | Dial (`tape::Dials`) | Value | What it sets |
 |---|---|---|
@@ -662,7 +609,7 @@ Each kernel thread has its own files, `tape-<epoch>-<thread>-<n>`, `n` the numbe
 | `keep` | 4 | empty buffers kept for the next swaps |
 | `wait_ns` | 10 s | the longest a stop waits for the writer |
 
-After a roll the life's oldest files go, over all its threads, until they fit the window; never a file still written. A file that cannot be removed is tried at the next roll. Earlier lives' tapes stay, since a retired folder is never written (`dir-lease.14`, `.17`).
+After a roll the life's oldest files go, over all its threads, until they fit the window; never a file still written. A file that cannot be removed is tried at the next roll. Earlier lives' tapes stay.
 
 A frame that carries batches is taped with pointers to the journal's rows in their place (`input-recorder.3`). A frame taken in part is taped in part (kind 25). A digest of the effects goes on the tape every 1,024 inputs (`DIGEST_EVERY`). `flow` runs in Node, not on the link threads, so each of its inputs is on the tape.
 
@@ -670,7 +617,7 @@ A frame that carries batches is taped with pointers to the journal's rows in the
 
 #### What a life's Node was made with
 
-A replay must make the same Node, so each kernel thread's record `node-<epoch>-<thread>` is written once before its first step, with no flush: one line that begins `fero-node 6` and names the seed, the index key, the cluster, the setting, the groups it holds, the ids its id files held and every dial (SHAPES 6.1). So a dir is a trace as it stands. Each new option of Node's goes into it, or real tapes stop replaying. The seed and the key are secrets, so `Made`'s `Debug` hides them.
+A replay must make the same Node, so each kernel thread's record `node-<thread>` is written once before its first step, with no flush: one line that begins `fero-node 6` and names the seed, the index key, the cluster, the setting, the groups it holds, the ids its id files held and every dial (SHAPES 6.1). So a root is a trace as it stands. Each new option of Node's goes into it, or real tapes stop replaying. The seed and the key are secrets, so `Made`'s `Debug` hides them.
 
 #### How a tape ends
 
@@ -713,7 +660,7 @@ A panic on a kernel thread is a kernel fault (`input-recorder.5`). Node is stepp
 
 - once a life for Node's seed (`NodeOpts.seed`);
 - once a life for the key of its key indexes (`NodeOpts.index_key`), apart from the seed, since a peer may learn the seed's;
-- once a dir for its disk incarnation (2.4).
+- once a start for its word (1.3), and once a root for its id (DISK 2.9).
 
 Both life values are inputs, written in the node record (2.9), so a replay draws the same.
 
@@ -745,7 +692,6 @@ A process has one server and one client at most, and an app names neither. `serv
 - **The last close.** Once no resource is open, a deriver's hold counted, the server or the client ends and lets the process go: its timers, links, lines and listeners. `close()` resolves after that; what is in flight ends `closed`. An open made in the same step joins, and nothing ends.
 - **Both in one process** end apart. A client's open there uses a socket.
 - **Ctrl-C**, or `SIGTERM`, stops a server cleanly and ends its process with 0 (`open.7`), unless the app listens for that signal itself: then the app ends the process, and the server stops as it exits.
-- A start on a dir whose holder is judged by its lease holds the JavaScript thread up to a lease, about 10.5 s (2.4).
 
 #### The live client
 
@@ -957,7 +903,7 @@ A clean stop leaves no frame half taken and no row unwritten:
 1. The link threads accept, dial and read nothing more (`Links::quiet`), and the server waits until each has handed out every frame it cut, at most 10 × `ping_ms`.
 2. Each kernel thread makes a last pass: its line queue, then both inboxes until they are empty, whatever a pause says. Its journal outbox is emptied before its tape closes.
 3. The links, the reader and the journal end. The journal first writes every row it was given.
-4. The tape writer ends, and the lock is released.
+4. The tape writer ends, each table is let go, and the start's record is deleted last (DISK 2.6).
 
 If the wait in 1 runs out, a frame may be left in part. The viewer then says so.
 
@@ -1016,11 +962,10 @@ The bytes are in [SHAPES](SHAPES.md). This section says what the shell rests on 
 
 ### 3.1 The journal (SHAPES 6)
 
-- **Every entry has a row** (6.3, kind 1), Raft's own empty entry too, with the index and term Raft gave it. So boot counts nothing.
+- **Every entry has a row** (6.3, kind 1), Raft's own empty entry too, with the index and term Raft gave it. So a take counts nothing.
 - **A hard-state row** (6.4) is written whenever Raft gives a hard state. Only one that changes the term or the vote needs a flush (2.3): a commit index lost in a crash is learned again from the leader.
-- **A cut row** (6.5) names one place twice: the offset of the last record it keeps, 0 for none, and that entry's Raft index. Boot drops the group's entries above the index (`journal.8`).
-- **The boot record's "end"** (6.2) bounds what this holder reads of the retired folder (`dir-lease.16`, `.17`). It is not where the rows end: that comes from the next folder's first chain number (`journal.4`, 2.5).
-- **The disk incarnation** (6.2, the header's field 6) is 16 random bytes, drawn once by the boot that finds no file in the dir, and written into every file after. A boot refuses a file that holds another (2.5).
+- **A cut row** (6.5) names one place twice: the offset of the last record it keeps, 0 for none, and that entry's Raft index. A take drops the group's entries above the index (`journal.8`).
+- **The disk incarnation** (6.2, the header's field 6) is the root's id, 16 random bytes made once (DISK 2.9) and written into every file. A take refuses a file that holds another (2.5).
 
 ### 3.2 The Raft verbs (SHAPES 7.4)
 
@@ -1052,7 +997,7 @@ A take puts in whole items, in order, while kind 13's 5 bytes still fit after th
 | Ids | Marker | What bites |
 |---|---|---|
 | `dir-lease.1` to `.19` | `io/src/lease.rs`, `hold.rs`, `dir.rs`; `journal.rs` for `.8`'s look | the lease, take and journal tables; for `.7`, a long step on a kernel thread, which must keep the lease |
-| `journal.1` to `.8`, `.11`, `.12`, `.16` to `.18` | `io/src/journal.rs`, `segment.rs`, `read.rs`, `hold.rs` | the journal and boot tables |
+| `journal.1` to `.8`, `.11`, `.12`, `.16` to `.18` | `io/src/journal.rs`, `segment.rs`, `read.rs`, `hold.rs` | the journal and take tables |
 | `journal.7` at its source | `kernel/src/consensus/mod.rs`: the cut row goes before the entries that replace the tail | raft-door row D26; `io`'s own marker holds only that the journal keeps Node's order |
 | `links.2` to `.7`, `cluster-version.1` | `io/src/link.rs`, `links.rs`, `links/write.rs` | the links table, and the rows of a thread a group |
 | `links.4`, a batch's cap at the seal | `kernel/src/batch.rs` | D27 to D29 |
@@ -1136,8 +1081,8 @@ On real temporary dirs and loopback sockets, no time judged:
 | Test | What it holds |
 |---|---|
 | `io/tests/three.rs` | three `bare` servers and `load`: the leader killed by `SIGKILL` at 20 seeded moments; the group goes on, the killed server catches up, the logs are equal and hold every answered write exactly once; and the one duty's plant (4) |
-| `io/tests/crash.rs` | a child writing the journal, killed at seeded moments: boot loses no row a mark covered |
-| `io/tests/procs.rs`, `races.rs` | the dir's lock: a killed holder, a zombie, races for a stale lock |
+| `io/tests/crash.rs` | a child writing the journal, killed at seeded moments: the next take loses no row a mark covered |
+| `io/tests/procs.rs`, `races.rs` | a table's holds: a killed holder, a zombie, races for a dead one's table |
 | `io/tests/recorder.rs`, `lines.rs` | real tapes replay the same, after a kernel fault too (2.9) |
 | `io/tests/shared.rs` | servers of different thread counts in one cluster (2.15) |
 | `server/test/addon.test.ts`, `live.test.ts`; `examples/all.ts` | the addon, a live client, the examples (2.8, 2.12) |
@@ -1150,8 +1095,9 @@ Not built yet: a nightly job (6).
 
 | Table | Rows | What they cover |
 |---|---|---|
-| lease | `rows.rs` | each state a lock or a marker can be in, against what a starting process does; the open's steps after the lock |
-| journal, boot | `jrows.rs` | rounds, a segment's switch, short writes, failed flushes, a full disk; torn ends, bad rows, cut rows, other versions, zombie rows; a power cut at every disk call |
+| lease | `rows.rs` | each state a start's record can be in, against what a taker does; the open's steps |
+| holds | `hrows.rs`, `trows.rs` | a table's take, look, loss and let-go, its holder killed, held up or cut by power at each step (DISK 2.3 to 2.6) |
+| journal, takes | `jrows.rs` | rounds, a segment's switch, short writes, failed flushes, a full disk; torn ends, bad rows, cut rows, other versions, zombie rows; a power cut at every disk call |
 | links | `lrows.rs` | one link's bytes cut anywhere, caps, checksums, `HELLO`s, asks; on sockets, dials, closes, silence, back-pressure |
 | a server's threads | `srows.rs`, `grows.rs`, `calls.rs` | long steps, routing, late threads, clean stops, the line's calls, the lapse's two phases (2.15) |
 | the tape writer | `io/tests/tape.rs` | files, rolling, the window, a stalled or failed writer (2.9) |
@@ -1250,7 +1196,7 @@ With `one+meter` and `group+meter` or `shared+meter` it also says whether the wo
 
 #### The dials
 
-The dials' values stand where they act (2.1 to 2.9). Each keeps its first value, provisional. No row has reached a cap, so the caps cost no time and only bound memory or disk. The ticks, pings, redial and lease set how fast a failure is found, not speed; a shorter lease would make a paused holder's takeover likelier.
+The dials' values stand where they act (2.1 to 2.9). Each keeps its first value, provisional. No row has reached a cap, so the caps cost no time and only bound memory or disk. The ticks, pings, redial and lease set how fast a failure is found, not speed; a shorter lease would make it likelier that a paused holder's tables are taken.
 
 Three dials can move a row that misses, and `sh perf/dials/run.sh threads|ready|spin` reads them: the link threads (2 in the code, then 1 and 4) on PERF-09 and PERF-11; `committed_per_ready` (64 KiB, then 16 KiB and 1 MiB) on PERF-09; the kernel thread's spin and the wake's window, `spin=` and `wake=` in µs (`FERO_BARE_DIALS`, the addon's `FERO_PINS_DIALS`; 50 and 500, then 0 and 0, then 500 and 500) on P4's plain case, PERF-08 and PERF-11. Three rounds, each value once a round. **The rule:** a value replaces the code's only if, on one row, each of its runs beats each of the code's, and on the other rows its middle is no worse than the code's worst. On P4 and PERF-08 lower is better, and a value's middle p50 must be no higher than the code's highest. Of two that pass, the higher PERF-09 wins; for the spin, the lower P4. One run that is no pass voids the dial's reading; the code's value stands. None has moved: on shared threads `threads` read void, and the spin's other values lost by the rule ([2026-12-23](../perf/laptop/results/2026-12-23/README.md)). A gain on PERF-11 may be larger batches, not cheaper delivery, so the judge shows them beside it.
 
@@ -1311,8 +1257,7 @@ Two things stand in for a later slice's, by the owner's leave (V5-61):
 - **1. P4's batch line.** Every line call hops to the kernel threads and back, and may wait for a step (2.8). The real server misses the line on the laptop (5.5). If the cuts do not close it, the ways left are 2.8's two (V5-58).
 - **2. PERF-09 on one laptop.** Three servers and the load share one machine's cores, so the leader may not have the cores it would have alone. With several kernel threads a server, the followers' threads or the link threads may bind next.
 - **3. The laptop's disk and clock.** A flush in WSL2 goes through Windows's disk layer, whose speed falls under steady flushing, and the clock is not always true (5.5). PERF-08's bar is set from floors read in the same session, which bounds the harm.
-- **4. A wiped dir.** A server whose dir is wiped by hand comes back under its old peer id with an empty log, and could vote again in a term it voted in. Never wipe one server's dir alone. Ends when the dir's disk id is part of the peer id (HEAL 2.1, 2.5).
-- **5. Nothing cuts the journal.** Boot's time, the retired folders and the disk used all grow with the log (1.3, 2.5). Ends with snapshots and the trim (HEAL 2.10).
+- **5. Nothing cuts the journal.** A take's time and the disk used grow with the log (1.3, 2.5). Ends with snapshots and the trim (HEAL 2.10).
 - **7. A voter far behind.** While it catches up by read-backs, its whole gap can sit in the leader's memory at once, past `memory_cap` (2.6). etcd's tests have no storage that lowers its floor again, so only `raft_door.rs` and the world's `durable` monitor hold that path.
 - **9. An external buffer refused.** The take room is read through an external `ArrayBuffer` over Rust's memory. A V8 built with its memory sandbox refuses one. Then `room()` gives `null` and every take is copied, which adds to its time. The sandbox is off in the Node 22 and Node 26 releases the packed install was tested on.
 
