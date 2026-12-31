@@ -230,23 +230,19 @@ fn serve(tables: &Arc<Tables>, rx: &Receiver<(u64, Given)>) {
                 }
             }
             Given::Tables(t) => {
-                let Some(mut u) = under.remove(&thread) else { continue };
-                u.tell();
-                if let Some(w) = u.file {
+                if let Some(w) = under.remove(&thread).and_then(|mut u| u.file.take()) {
                     let _ = w.end(tables, *t);
                 }
             }
-            Given::Gone => {
-                let Some(mut u) = under.remove(&thread) else { continue };
-                u.tell();
-            }
+            Given::Gone => drop(under.remove(&thread)),
             Given::Stop => return,
         }
     }
 }
 
 /// A kernel thread's save under way: its file, none once it was dropped,
-/// and the bytes of its pieces taken and not yet told.
+/// and the bytes of its pieces taken and not yet told, which are told at its
+/// end however it ends.
 struct Under {
     file: Option<Writing>,
     unsaid: u64,
@@ -261,6 +257,12 @@ impl Under {
         if bytes > 0 && self.to.send(bytes).is_ok() {
             self.bell.ring();
         }
+    }
+}
+
+impl Drop for Under {
+    fn drop(&mut self) {
+        self.tell();
     }
 }
 
@@ -407,6 +409,7 @@ mod tests {
         assert!(s.gave(Save::Gone, &Bell::default(), || AGAIN_NS));
         assert_eq!(s.asked, [(g(0), Some(5))]);
         assert_eq!(asked(s.next(7, || AGAIN_NS)), Some((0, false)));
+        assert_eq!(s.asked, [(g(0), Some(5))]);
         assert!(s.gave(Save::Gone, &Bell::default(), || AGAIN_NS) && !s.any());
         assert_eq!(asked(s.next(7, || AGAIN_NS)), None);
     }
@@ -425,5 +428,17 @@ mod tests {
         assert_eq!(asked(s.next(6, || 0)), Some((0, false)));
         assert!(s.gave(Save::Gone, &Bell::default(), || 0));
         assert_eq!(asked(s.next(6, || 0)), Some((0, true)));
+    }
+
+    /// A save's bytes are told as they are written, and the rest at its end,
+    /// however it ends, so its kernel thread has all its room again.
+    #[test]
+    fn a_save_that_ends_gives_its_room_back() {
+        let (to, told) = mpsc::channel();
+        let mut u = Under { file: None, unsaid: 7, to, bell: Bell::default() };
+        u.tell();
+        u.unsaid = 5;
+        drop(u);
+        assert_eq!(told.iter().collect::<Vec<_>>(), [7, 5]);
     }
 }

@@ -19,8 +19,8 @@
 //! **No disk call is made under the tables' lock** (2.5): the lease's
 //! thread takes it at each touch, and the main thread to say why an open
 //! waits, so one slow flush there would make this start look hung. What the
-//! disk calls of a table held need is in [`Held`], each part under a lock
-//! only its own thread waits for.
+//! disk calls of a table held need is in [`Held`], under locks of its own,
+//! which only the store's, the reader's and the saver's threads wait for.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -311,7 +311,7 @@ impl Tables {
             Ok(taken) => {
                 self.read_once();
                 self.feed.add(Offsets::of(&taken.logs));
-                taken.logs.iter().filter_map(|log| log.saved.as_deref()).for_each(|rows| self.feed.sized(rows));
+                taken.logs.iter().filter_map(|log| log.saved.as_deref()).for_each(|rows| self.feed.sized(name, rows));
                 let eyes = taken.holds.iter().map(|h| h.eye.clone()).collect();
                 let watch = Arc::new(Watch::new(self.takes.clone(), name, eyes));
                 self.watched(name, taken.holds.first().and_then(|h| id_of(h.start.table)), &watch);
@@ -334,7 +334,7 @@ impl Tables {
     pub(crate) fn saved(&self, name: &str, rows: SavedRows, hard: (u64, u64)) -> io::Result<()> {
         let Some(held) = self.held(name) else { return Ok(()) };
         if self.takes.saved(name, &mut held.holds(), &rows, hard)? {
-            self.feed.sized(&rows);
+            self.feed.sized(name, &rows);
             if let Some(log) = held.logs().get_mut(usize::from(rows.group.group)) {
                 log.saved = Some(Arc::new(rows));
             }

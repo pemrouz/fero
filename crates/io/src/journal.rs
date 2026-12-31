@@ -269,9 +269,9 @@ pub struct Feed {
     offsets: Mutex<Offsets>,
     fresh: AtomicBool,
     watches: Mutex<BTreeMap<[u8; 16], Arc<Watch>>>,
-    /// The bytes of the newest saved rows of each group held here, and of
-    /// all of them.
-    sizes: Mutex<BTreeMap<([u8; 16], u16), u64>>,
+    /// The bytes of the newest saved rows of each table held here, by its
+    /// name, group 0's first, and of all of them.
+    sizes: Mutex<BTreeMap<String, [u64; 2]>>,
     saved: AtomicU64,
     /// The tables a reader found not to be there: each looked at by the
     /// journal's thread, which alone tells a loss, so no mark of a table
@@ -302,11 +302,18 @@ impl Feed {
         self.fresh.store(true, Ordering::Release);
     }
 
-    /// `rows` are their group's newest saved.
-    pub(crate) fn sized(&self, rows: &SavedRows) {
+    /// `rows` are the newest saved of their group of `table`.
+    pub(crate) fn sized(&self, table: &str, rows: &SavedRows) {
         let mut sizes = self.sizes.lock().unwrap_or_else(PoisonError::into_inner);
-        let old = sizes.insert((rows.group.resource, rows.group.group), rows.bytes).unwrap_or(0);
+        let size = &mut sizes.entry(String::from(table)).or_default()[usize::from(rows.group.group)];
+        let old = std::mem::replace(size, rows.bytes);
         self.saved.fetch_add(rows.bytes.wrapping_sub(old), Ordering::Relaxed);
+    }
+
+    /// `table` is held no more: its saved rows count no more.
+    fn left(&self, table: &str) {
+        let gone = self.sizes.lock().unwrap_or_else(PoisonError::into_inner).remove(table);
+        self.saved.fetch_sub(gone.into_iter().flatten().sum(), Ordering::Relaxed);
     }
 
     /// The journal looks at the table of id `id` by `w` from here.
@@ -1183,6 +1190,7 @@ impl Writer {
     /// told.
     fn watch(&mut self, w: &Watch, groups: &[u16]) {
         if !w.lost() && !groups.iter().all(|&g| w.holds(g)) {
+            self.feed.left(w.table());
             let lost = Said::Lost(w.table().into(), w.holder());
             w.lose(|| self.give(lost));
         }
@@ -1328,6 +1336,23 @@ mod tests {
 
     fn entry(chain: u64, index: u64, batch: Vec<u8>) -> Row {
         Row { chain, group: G, body: RowBody::Entry { index, term: 1, batch } }
+    }
+
+    /// The saved rows a server waits for are those of the tables it holds:
+    /// each group's newest, and none of a table that left.
+    #[test]
+    fn a_table_that_left_counts_no_saved_rows() {
+        let feed = Feed::default();
+        let rows = |group, bytes| {
+            let file = wire::start::Saved { hold: 1, word: 1, index: 1, term: 1 };
+            SavedRows { group: Group { group, ..G }, file, path: PathBuf::new(), mark: 1, offset: 0, bytes }
+        };
+        for (table, r) in [("a", rows(0, 10)), ("a", rows(1, 3)), ("a", rows(0, 12)), ("b", rows(0, 5))] {
+            feed.sized(table, &r);
+        }
+        assert_eq!(feed.saved.load(Ordering::Relaxed), 20);
+        feed.left("a");
+        assert_eq!(feed.saved.load(Ordering::Relaxed), 5);
     }
 
     #[test]
