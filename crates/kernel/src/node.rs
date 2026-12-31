@@ -1324,7 +1324,7 @@ impl Node {
                 d.propose((resource, group), batch);
             }
             for (resource, group, point) in out.reads.drain(..) {
-                d.read_index((resource, group), point);
+                d.read_index((resource, group), &point.to_le_bytes());
             }
             d.made();
             // What the copies said, swapped with the drive's spare list,
@@ -1411,6 +1411,11 @@ impl Node {
             Said::Read { index, point } => {
                 self.fact(d, resource, group, &Fact::Read { index: *index, point: *point }, out);
             }
+            Said::Lent { link, index, context } => {
+                let mut msg = Vec::new();
+                d.expect(IN).lend_read((*resource, group), *index, context, &mut msg);
+                self.send(*link, &msg, out);
+            }
             Said::Changed { .. } | Said::Unchanged | Said::Config => self.grow_said((*resource, group), s),
         }
     }
@@ -1425,20 +1430,25 @@ impl Node {
     }
 
     /// The Raft verbs the last frame brought from a member,
-    /// each into its copy. One for a resource not open here, or a group
-    /// past 1, is dropped: a peer may open a resource first (spec/SHELL.md
-    /// 2.6).
+    /// each into its copy, or the read index another start of this root
+    /// asked or gave (`consensus/voice.rs`). One for a resource not open
+    /// here, or a group past 1, is dropped: a peer may open a resource first
+    /// (spec/SHELL.md 2.6).
     fn verbs_in(&mut self) {
         let d = self.drive.as_mut().expect(IN);
         let mut marks = self.links.marks().iter();
-        for (verb, flags, body) in self.links.verbs() {
+        for (link, verb, flags, body) in self.links.verbs() {
             if verb == wire::frame::QUIET {
                 d.quiet_take(flags, body);
                 continue;
             }
             let (g, m) = crate::consensus::verbs::read(verb, flags, body, &mut marks)
                 .expect("kernel: a verb the link's read took reads again");
-            if let Some(term) = d.term((g.resource, g.group)).filter(|_| g.group < 2) {
+            if self.links.server_of(link).is_none() {
+                if self.ids.get(&g.resource).is_some_and(|n| self.resources[n].holds(g.group)) {
+                    d.read_of((g.resource, g.group), link, &m);
+                }
+            } else if let Some(term) = d.term((g.resource, g.group)).filter(|_| g.group < 2) {
                 self.grow.answer((g.resource, g.group), crate::consensus::answers(&m, term), self.now);
                 d.step((g.resource, g.group), m);
             }

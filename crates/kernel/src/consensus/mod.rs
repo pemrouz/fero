@@ -190,16 +190,44 @@ impl Owned {
 /// index, that Raft dropped it, or that the copy applied one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Said {
-    Appended { index: u64, term: u64 },
-    Committed { index: u64 },
+    Appended {
+        index: u64,
+        term: u64,
+    },
+    Committed {
+        index: u64,
+    },
     Apply(Owned),
-    Gained { term: u64, tail: Vec<Owned> },
+    Gained {
+        term: u64,
+        tail: Vec<Owned>,
+    },
     Lost,
-    Dropped { target: Option<u32>, tail: Vec<Owned> },
-    Cut { from: u64 },
-    Leader { term: u64, leader: Option<u32> },
-    Read { index: u64, point: u64 },
-    Changed { index: u64 },
+    Dropped {
+        target: Option<u32>,
+        tail: Vec<Owned>,
+    },
+    Cut {
+        from: u64,
+    },
+    Leader {
+        term: u64,
+        leader: Option<u32>,
+    },
+    Read {
+        index: u64,
+        point: u64,
+    },
+    /// A read index another start of this server's root asked on `link`,
+    /// with the context it gave (`voice.rs`).
+    Lent {
+        link: u32,
+        index: u64,
+        context: Vec<u8>,
+    },
+    Changed {
+        index: u64,
+    },
     Unchanged,
     Config,
 }
@@ -945,9 +973,10 @@ impl Drive {
         self.copies.get(&key).map(|c| (c.log.first(), c.log.last()))
     }
 
-    /// A copy as its Raft and Node know it: a view for tests and worlds.
+    /// A copy as its Raft and Node know it, one whose restore is under way
+    /// as far as that came: a view for tests and worlds.
     pub(crate) fn view(&self, key: Key) -> Option<CopyView> {
-        let c = self.copies.get(&key)?;
+        let Some(c) = self.copies.get(&key) else { return self.replayed(key) };
         let st = c.node.basic_status();
         Some(CopyView {
             term: st.hard_state.get_term(),
@@ -1020,17 +1049,15 @@ impl Drive {
         self.drain(key);
     }
 
-    /// A read index for fresh point `point`: its context is the life's tag,
-    /// then the point.
-    pub(crate) fn read_index(&mut self, key: Key, point: u64) {
+    /// A read index: its context is the life's tag, then `of`, which says
+    /// what it is for: a fresh point's number (8 bytes), or a link and the
+    /// context another start of this root gave on it (`voice.rs`).
+    pub(crate) fn read_index(&mut self, key: Key, of: &[u8]) {
         self.feed(key, In::Write);
         let Some(c) = self.copies.get_mut(&key) else { return };
         c.reading += 1;
         let leads = c.lt.is_some();
-        let mut ctx = Vec::with_capacity(16);
-        ctx.extend_from_slice(&self.life);
-        ctx.extend_from_slice(&point.to_le_bytes());
-        c.node.read_index(Some(ctx));
+        c.node.read_index(Some([&self.life[..], of].concat()));
         if leads {
             self.look(key);
         }
@@ -1253,17 +1280,11 @@ impl Drive {
         // Read states after the entries applied, so one already applied
         // is reached at once; one of another life is dropped.
         for rs in &rd.read_states {
-            let ctx = rs.request_ctx.as_slice();
-            let (Some(life), Some(point)) = (ctx.get(..8), ctx.get(8..16)) else { continue };
-            if len64(ctx) != 16 || life != self.life {
-                continue;
-            }
-            let mut p = [0; 8];
-            p.copy_from_slice(point);
+            let Some(said) = self.read_said(&rs.request_ctx, rs.index) else { continue };
             if let Some(c) = self.copies.get_mut(&key) {
                 c.reading = c.reading.saturating_sub(1);
             }
-            self.voice_read(key, rs.index, u64::from_le_bytes(p));
+            self.voice_read(key, said);
         }
         if gained && self.dials.transfer.is_some() {
             self.owed.retain(|o| o.0 != key);

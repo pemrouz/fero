@@ -152,9 +152,9 @@ fn n_route_a_forward_of_a_name_the_journal_held_but_not_open_gets_retry() {
         t.client(1);
         t.member(2, PEER);
         let early = A { retry: Some(kernel::EARLY_MS), ..a(2, 0, RETRY) };
-        assert_eq!(t.send(2, &[W { resource: id(), ..w(0, 0, 1).plain() }]), [early.sent()]);
-        // Another id is not held; and a client's id alone may be of another cluster.
-        assert_eq!(t.send(2, &[W { resource: other, ..w(1, 0, 1).plain() }]), [a(2, 1, WRONG_CLUSTER).sent()]);
+        assert_eq!(t.send(2, &[W { resource: id(), ..w(0, 0, 1).plain() }]), [early.clone().sent()]);
+        // So it does whatever id a member names; a client's id alone may be of another cluster.
+        assert_eq!(t.send(2, &[W { resource: other, ..w(1, 0, 1).plain() }]), [A { ask: 1, ..early }.sent()]);
         assert_eq!(t.send(1, &[W { resource: id(), ..w(0, 0, 1).plain() }]), [a(1, 0, WRONG_CLUSTER).sent()]);
         t.done();
     }

@@ -25,6 +25,10 @@
 //! table lost to a live server `moved`, there; its client's `END`, its
 //! number used again and its link's end drop it.
 //!
+//! A resource this server follows has no copy here: its point's read
+//! indexes are asked of its holder, on the link to it, and each comes back
+//! as the same fact (spec/DISK.md 2.13).
+//!
 //! Every read index a point or a round asks waits for a look at the
 //! group's folder that began after it was asked, where the copy that
 //! answers for the group stands (`consensus/voice.rs`; spec/DISK.md 2.5).
@@ -39,7 +43,7 @@ use wire::tape::{Hand, MOST_TARGET};
 
 use crate::line::item;
 use crate::live::{remote, KEPT};
-use crate::node::{HandTo, Node, NodeOut};
+use crate::node::{HandTo, Node, NodeOut, IN};
 use crate::resource::Resource;
 
 /// How a point ends: reached, or not, its readers then sent to a server
@@ -85,7 +89,7 @@ impl Node {
     pub(crate) fn fresh_group(&mut self, number: u64, point: u64, out: &mut NodeOut) {
         let r = &self.resources[&number];
         let held = [r.holds(0), r.holds(1)];
-        if r.groups.iter().flatten().any(|h| h.leader.is_none()) {
+        if r.groups.iter().flatten().any(|h| h.leader.is_none()) && self.followed_on(number).is_none() {
             self.point_ended(number, point, false);
             return;
         }
@@ -98,7 +102,16 @@ impl Node {
         let p = Point { resource: number, at, index: [None; 2], waits, subs: Vec::new() };
         self.points.insert(point, p);
         let id = self.resources[&number].id;
-        out.reads.extend((0..2u16).filter(|&g| waits[ix(u32::from(g))]).map(|g| (id, g, point)));
+        let groups = (0..2u16).filter(|&g| waits[ix(u32::from(g))]);
+        let Some(holder) = self.followed_on(number) else {
+            return out.reads.extend(groups.map(|g| (id, g, point)));
+        };
+        let mut msg = Vec::new();
+        for g in groups {
+            msg.clear();
+            self.drive.as_ref().expect(IN).ask_read((id, g), point, &mut msg);
+            self.send(holder, &msg, out);
+        }
     }
 
     /// A fresh `SUB` that came on `link`, `body` its message's: into this

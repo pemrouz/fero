@@ -134,6 +134,8 @@ struct T {
     handed: u64,
     /// Every store ask the steps made (`nodes/opener.rs`).
     stores: Vec<kernel::opens::StoreAsk>,
+    /// The resource an answer's check names: [`id`], unless a row opens another.
+    named: [u8; 16],
 }
 
 impl Raft for T {
@@ -161,7 +163,8 @@ impl T {
         common::arm();
         let tape = Tape::new(&Header { epoch: 1, member: opts.member }, 1);
         let peers = Peers::new(opts.project, opts.members, opts.member, opts.seed);
-        T { node: Node::new(opts), tape, out: NodeOut::default(), peers, watched: None, handed: 0, stores: Vec::new() }
+        let node = Node::new(opts);
+        T { node, tape, out: NodeOut::default(), peers, watched: None, handed: 0, stores: Vec::new(), named: id() }
     }
 
     /// Steps on one input and gives the links it closed.
@@ -594,7 +597,7 @@ impl T {
             assert_eq!(read.head.version, 1, "every frame carries version 1");
             for m in read.messages() {
                 match m.verb {
-                    ANSWER => out.push(Sent::A(read_a(*link, m.flags, m.body, &mut keys))),
+                    ANSWER => out.push(Sent::A(read_a(*link, m.flags, m.body, &mut keys, self.named))),
                     ASK => {
                         let q = wire::ask::ask(m.flags, m.body, &mut keys).unwrap();
                         out.push(Sent::Q(Q {
@@ -620,10 +623,10 @@ impl T {
 }
 
 /// An `ANSWER`'s body, sent on `link`, as a row reads it.
-fn read_a(link: u32, flags: u8, body: &[u8], keys: &mut Keys) -> A {
+fn read_a(link: u32, flags: u8, body: &[u8], keys: &mut Keys, named: [u8; 16]) -> A {
     let r = wire::answer::answer(flags, body, keys).unwrap();
     let hints = r.check.map(|c| {
-        assert_eq!(c.resource, id());
+        assert_eq!(c.resource, named);
         let h: Vec<u8> = c.groups.map(|g| g.leader).collect();
         [h[0], h[1]]
     });

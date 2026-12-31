@@ -14,7 +14,7 @@ use super::config::{self, Config};
 use super::log::Log;
 use super::peers::Gate;
 use super::rows::{Row, RowBody};
-use super::{Drive, Key, Owned, Said};
+use super::{CopyView, Drive, Key, Owned, Said};
 use crate::node::IN;
 
 /// A restore under way: its resource, whether a close dropped it, its
@@ -101,11 +101,22 @@ impl Drive {
         self.restoring.iter().any(|r| r.resource == *id && !r.dropped)
     }
 
-    /// Whether a run of a save of `key`'s group may be loaded now: no piece
-    /// of its restore came yet. Not once a close dropped it, whose runs are
-    /// passed over.
+    /// The copy `key` as far as its restore came.
+    pub(super) fn replayed(&self, key: Key) -> Option<CopyView> {
+        let r = self.restoring.iter().find(|r| r.is(key) && !r.dropped)?;
+        let g = &r.groups[ix(u32::from(key.1))];
+        let (term, commit, applied) = (g.term, g.commit, g.applied);
+        Some(CopyView { term, leader: None, leads: false, commit, applied, told: (term, None) })
+    }
+
+    /// Whether a run of a save of `key`'s group is loaded: not once a close
+    /// dropped its restore, whose runs are passed over.
+    ///
+    /// # Panics
+    /// The caller's fault: a run after a piece of its restore.
     pub(crate) fn loads(&self, key: Key) -> bool {
-        self.restoring.iter().find(|r| r.is(key)).is_some_and(|r| !r.dropped && r.next.is_none())
+        let r = self.restoring.iter().find(|r| r.is(key) && !r.dropped);
+        r.inspect(|r| assert!(r.next.is_none(), "kernel: a save loads before its restore's first piece")).is_some()
     }
 
     /// `key`'s group begins at the save whose head is `h` (spec/HEAL.md

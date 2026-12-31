@@ -3,8 +3,9 @@
 //! A link is a connection to one peer: a member of the cluster or a
 //! client. Node takes the peer's `HELLO` when the link comes up
 //! (`links.2`), a member's into its table of machines, which keeps one
-//! link a machine (`links.1`, `members.rs`), takes each frame whole, read into
-//! its parts, before any of it goes on, and closes the link `bad-shape` on
+//! link a machine (`links.1`, `members.rs`), but for one of another start of
+//! this server's own root, which is no machine (spec/DISK.md 2.13); it takes
+//! each frame whole, read into its parts, before any of it goes on, and closes the link `bad-shape` on
 //! any fault (`links.3`). An `ASK` in a form with one meaning that is not
 //! the legal one is written in its legal form before anything reads it
 //! (`links.5`). Every frame Node makes carries its protocol version
@@ -50,12 +51,12 @@ pub const DIRECTORY: u32 = 1 << 30;
 /// 7.1 field 2).
 pub const VERSION: u8 = frame::VERSION;
 
-/// One link that is up: its peer's kind, and a member's server number
-/// and peer id.
+/// One link that is up: its peer's kind, and a member's server number,
+/// none for another start of this server's root, and peer id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Link {
     role: Role,
-    server: u32,
+    server: Option<u32>,
     peer: u64,
 }
 
@@ -93,6 +94,9 @@ pub(crate) struct Links {
     /// This server's peer id: a member's Raft verbs are read once it is
     /// known.
     me: Option<u64>,
+    /// The links to the root's other starts, each with its peer's member
+    /// name (spec/DISK.md 2.13).
+    siblings: Vec<(u32, [u8; 16])>,
     /// The last frame's `PING`s from members: each member's server
     /// number, its clock (for writer time) and its flags.
     pings: Vec<(u32, u64, u8)>,
@@ -170,8 +174,12 @@ impl Links {
             out.closed.push((link, WRONG_PROJECT));
             return;
         }
-        let mut l = Link { role: h.role, server: 0, peer: 0 };
-        if h.role == Role::Member {
+        let mut l = Link { role: h.role, server: None, peer: 0 };
+        let mine = m.get(m.me()).filter(|r| r.who.is_some_and(|w| w.disk == h.disk && w.name != h.member));
+        if let Some(mine) = mine.filter(|_| h.role == Role::Member) {
+            self.siblings.push((link, h.member));
+            l.peer = mine.peer;
+        } else if h.role == Role::Member {
             // A name `hosts` does not name, while it names any, is refused,
             // as `io` refuses it (HEAL 2.1, "The table's rows").
             if !m.named(&h.member) {
@@ -182,7 +190,7 @@ impl Links {
                 out.closed.push((link, WRONG_CLUSTER));
                 return;
             };
-            l.server = n;
+            l.server = Some(n);
             l.peer = m.get(n).map_or(0, |r| r.peer);
         }
         self.directories += u32::from(dialled);
@@ -194,9 +202,10 @@ impl Links {
         self.last_call.remove(&link);
         if let Some(l) = self.up.remove(&link) {
             self.directories -= u32::from(link & DIRECTORY != 0);
-            if l.role == Role::Member {
-                self.fell = true;
-                self.dropped.push((l.server, link));
+            self.fell |= l.role == Role::Member;
+            match l.server {
+                Some(n) => self.dropped.push((n, link)),
+                None => self.siblings.retain(|s| s.0 != link),
             }
         }
     }
@@ -293,8 +302,8 @@ impl Links {
             // A member's clock, for writer time.
             PING => match wire::link::ping(p.flags, body) {
                 Ok(ping) => {
-                    if l.role == Role::Member {
-                        self.pings.push((l.server, ping.clock, p.flags));
+                    if let Some(n) = l.server {
+                        self.pings.push((n, ping.clock, p.flags));
                     }
                     true
                 }
@@ -316,7 +325,11 @@ impl Links {
             // A Raft verb (SHAPES 7.4), from a member, read
             // under `links.7`'s bound and naming the link's member and this
             // server (spec/SHELL.md 2.6).
-            v if verbs::is_verb(v) => l.role == Role::Member && self.take_verb(link, l.peer, p.verb, p.flags, body),
+            // One between two starts of one root is a read index's alone
+            // (spec/DISK.md 2.13).
+            v if verbs::is_verb(v) => {
+                (l.server.is_some() || verbs::reads(v, p.flags)) && self.take_verb(link, l.peer, v, p.flags, body)
+            }
             // The read refused every other verb.
             _ => false,
         }
@@ -343,13 +356,13 @@ impl Links {
         &self.marks
     }
 
-    /// The Raft verbs the last frame brought, each its verb, its flags and
-    /// its body, in the order they came.
-    pub(crate) fn verbs(&self) -> impl Iterator<Item = (u8, u8, &[u8])> {
+    /// The Raft verbs the last frame brought, each its link, its verb, its
+    /// flags and its body, in the order they came.
+    pub(crate) fn verbs(&self) -> impl Iterator<Item = (u32, u8, u8, &[u8])> {
         self.spans
             .iter()
             .filter(|k| verbs::is_verb(k.verb))
-            .map(|k| (k.verb, k.flags, &self.asks[wire::num::ix64(k.from)..wire::num::ix64(k.to)]))
+            .map(|k| (k.link, k.verb, k.flags, &self.asks[wire::num::ix64(k.from)..wire::num::ix64(k.to)]))
     }
 
     /// An `ASK`, read already: kept in its legal form, its kind and its
@@ -403,7 +416,13 @@ impl Links {
     /// The server number of the member on `link`, while it is a member's
     /// link that is up.
     pub(crate) fn server_of(&self, link: u32) -> Option<u32> {
-        self.up.get(&link).filter(|l| l.role == Role::Member).map(|l| l.server)
+        self.up.get(&link)?.server
+    }
+
+    /// A link to the start of this server's root whose member name is
+    /// `name`, while one is up.
+    pub(crate) fn sibling(&self, name: &[u8; 16]) -> Option<u32> {
+        self.siblings.iter().find(|s| s.1 == *name).map(|s| s.0)
     }
 
     /// Whether `link` is up.

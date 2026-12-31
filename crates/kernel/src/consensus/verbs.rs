@@ -131,6 +131,11 @@ pub(crate) const fn is_verb(verb: u8) -> bool {
     verbs::is_raft(verb) || verb == wire::frame::QUIET
 }
 
+/// Whether a message of `verb` with `flags` asks a read index or gives one.
+pub(crate) const fn reads(verb: u8, flags: u8) -> bool {
+    flags & verbs::READ_INDEX != 0 && matches!(verb, wire::frame::APPEND | wire::frame::APPENDED)
+}
+
 /// A member's batch, copied out of its frame into an entry's data, with
 /// the mark of the strict read the link's read made of it (spec/SHELL.md
 /// 2.6): the mark rides through Raft, its log, its rows and its applies

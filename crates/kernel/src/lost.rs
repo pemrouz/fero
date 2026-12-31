@@ -25,7 +25,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::mem;
 
-use crate::found::Dir;
+use crate::found::{name_hash, Dir};
 use crate::lead::UNKNOWN;
 use crate::node::{Fact, Node, NodeOut, IN};
 use crate::opens::{Founds, StoreAsk, KEEP, WRITE};
@@ -48,8 +48,9 @@ enum Stage {
     Asked,
     /// Its restore, `io` holding it again.
     Held,
-    /// The end of its restore, which reads another server's log.
-    Follows,
+    /// The end of its restore, which reads the log of the server of this
+    /// member name.
+    Follows([u8; 16]),
 }
 
 impl Lost {
@@ -60,7 +61,7 @@ impl Lost {
 
     /// Whether its rows here go on as its holder's do.
     pub(crate) fn follows(&self) -> bool {
-        self.stage == Stage::Follows
+        matches!(self.stage, Stage::Follows(_))
     }
 }
 
@@ -126,8 +127,16 @@ impl Node {
         if asked || !self.drive.as_ref().expect(IN).restores(&r.id) {
             return;
         }
-        r.lost = Some(Lost { holder: String::from(address), stage: Stage::Follows, wall: self.wall });
+        let stage = Stage::Follows(name_hash(&self.project, address));
+        r.lost = Some(Lost { holder: String::from(address), stage, wall: self.wall });
         self.subs_moved(number, address, out);
+    }
+
+    /// The link to the server whose log the table numbered `number` follows
+    /// here, while one is up.
+    pub(crate) fn followed_on(&self, number: u64) -> Option<u32> {
+        let Stage::Follows(name) = self.resources[&number].lost.as_ref()?.stage else { return None };
+        self.links.sibling(&name)
     }
 
     /// Each root call of the table `number`, which this server says it

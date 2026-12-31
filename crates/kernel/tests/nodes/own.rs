@@ -24,7 +24,7 @@ impl T {
     /// local link: the local link, the ask number, then one
     /// whole `ANSWER` message to the item's end, whose ask number is the
     /// item's.
-    fn own(&mut self) -> Vec<Sent> {
+    pub(super) fn own(&mut self) -> Vec<Sent> {
         let mut keys = Keys::new();
         let mut out = Vec::new();
         for (kind, body) in items(&self.take(1 << 16)) {
@@ -39,7 +39,7 @@ impl T {
             let len = r.u32().unwrap();
             let said = r.take(u64::from(len)).unwrap();
             assert!(r.is_done(), "the message ends the item");
-            let a = read_a(link, flags, said, &mut keys);
+            let a = read_a(link, flags, said, &mut keys, self.named);
             assert_eq!(a.ask, ask, "the item's ask number is its answer's");
             out.push(a.sent());
         }

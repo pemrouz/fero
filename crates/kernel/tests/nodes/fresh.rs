@@ -74,7 +74,7 @@ impl T {
     }
 
     /// The kind 12 items of a take: each point and whether it was reached.
-    fn ended(&mut self) -> Vec<(u64, bool)> {
+    pub(super) fn ended(&mut self) -> Vec<(u64, bool)> {
         items(&self.take(1 << 16))
             .into_iter()
             .filter(|i| i.0 == 12)

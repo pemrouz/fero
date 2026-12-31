@@ -9,9 +9,16 @@
 //! to its last: every look asked before it, in the order asked, passed. A
 //! look that fails closes the table first ([`Drive::close`]), and what
 //! waited for it goes with its copies.
+//!
+//! **Another start of this root** has no copy of a table it follows from
+//! this one's files (DISK 2.13): it asks this server for the read index, as
+//! a Raft follower asks its leader, and this server asks its own copy, the
+//! link and the asker's context in the context it gives, and answers with
+//! them once the look passed.
 
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
+use alloc::vec;
 use alloc::vec::Vec;
 
 use raft::raftpb as pb;
@@ -23,8 +30,9 @@ use super::{Drive, Key, Said};
 /// What waits for a look.
 #[derive(Debug)]
 enum Voice {
-    /// A read index Raft gave this server's own fresh point.
-    Read { index: u64, point: u64 },
+    /// A read index Raft gave this server's own fresh point, or one it
+    /// asked for another start of its root.
+    Read(Said),
     /// An answer about a read to a peer: a leader's read index, or a
     /// follower's word that the leader still leads. Boxed, since a server's
     /// own reads are the most.
@@ -78,8 +86,8 @@ impl Drive {
         }
     }
 
-    pub(super) fn voice_read(&mut self, key: Key, index: u64, point: u64) {
-        self.voice(key, Voice::Read { index, point });
+    pub(super) fn voice_read(&mut self, key: Key, said: Said) {
+        self.voice(key, Voice::Read(said));
     }
 
     pub(super) fn voice_peer(&mut self, key: Key, m: pb::Message) {
@@ -88,8 +96,56 @@ impl Drive {
 
     fn speak(&mut self, key: Key, voice: Voice) {
         match voice {
-            Voice::Read { index, point } => self.said.push((key, Said::Read { index, point })),
+            Voice::Read(said) => self.said.push((key, said)),
             Voice::Peer(m) => self.send(key, &m, true),
+        }
+    }
+
+    /// What the read index `index` of context `ctx` is for
+    /// ([`Drive::read_index`]); `None` for one of another life.
+    pub(super) fn read_said(&self, ctx: &[u8], index: u64) -> Option<Said> {
+        let of = ctx.strip_prefix(&self.life)?;
+        if let Ok(point) = of.try_into() {
+            return Some(Said::Read { index, point: u64::from_le_bytes(point) });
+        }
+        let (link, context) = of.split_first_chunk()?;
+        Some(Said::Lent { link: u32::from_le_bytes(*link), index, context: context.to_vec() })
+    }
+
+    /// Writes into `out` the read index asked of the server whose log
+    /// `key`'s group follows, for this server's fresh point `point`.
+    pub(crate) fn ask_read(&self, key: Key, point: u64, out: &mut Vec<u8>) {
+        self.put_read(key, pb::MsgReadIndex, 0, [self.life, point.to_le_bytes()].concat(), out);
+    }
+
+    /// Writes into `out` the answer to such an ask, its `context` as it
+    /// came.
+    pub(crate) fn lend_read(&self, key: Key, index: u64, context: &[u8], out: &mut Vec<u8>) {
+        self.put_read(key, pb::MsgReadIndexResp, index, context.to_vec(), out);
+    }
+
+    /// Both ends are of one root, so of one Raft id.
+    fn put_read(&self, key: Key, t: pb::MessageType, index: u64, context: Vec<u8>, out: &mut Vec<u8>) {
+        let entry = pb::Entry { data: Some(context.into()), ..Default::default() };
+        let id = Some(self.id());
+        let m = pb::Message {
+            r#type: Some(t),
+            from: id,
+            to: id,
+            index: Some(index),
+            entries: vec![entry],
+            ..Default::default()
+        };
+        super::verbs::put(out, Group { resource: key.0, group: key.1 }, &m);
+    }
+
+    /// A read index another start of this root asked on `link`, or gave.
+    pub(crate) fn read_of(&mut self, key: Key, link: u32, m: &pb::Message) {
+        let context = m.get_entries().first().map_or(&[][..], pb::Entry::get_data);
+        if m.get_type() == pb::MsgReadIndex {
+            self.read_index(key, &[&link.to_le_bytes()[..], context].concat());
+        } else if let Some(said) = self.read_said(context, m.get_index()) {
+            self.said.push((key, said));
         }
     }
 

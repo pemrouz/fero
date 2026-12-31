@@ -177,7 +177,7 @@ impl T {
                     assert_eq!(r.u8().unwrap(), ANSWER);
                     let flags = r.u8().unwrap();
                     let len = r.u32().unwrap();
-                    let a = read_a(link, flags, r.take(u64::from(len)).unwrap(), &mut keys);
+                    let a = read_a(link, flags, r.take(u64::from(len)).unwrap(), &mut keys, self.named);
                     assert!(r.is_done(), "the message ends the item");
                     assert_eq!(a.ask, ask, "the item's ask number is its answer's");
                     out.push(Up::Own(a));

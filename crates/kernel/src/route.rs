@@ -262,8 +262,9 @@ impl Node {
         };
         let owed = a.check.is_some();
         // A table lost: the client goes to the server that holds it, if one
-        // lives (spec/DISK.md 2.6).
-        if let Some(l) = &self.resources[&number].lost {
+        // lives (spec/DISK.md 2.6). The app's own ask of a table followed
+        // goes there from here (2.13; step 6).
+        if let Some(l) = self.resources[&number].lost.as_ref().filter(|l| link & LOCAL == 0 || !l.follows()) {
             let holder = l.holder.clone();
             let said = if holder.is_empty() { said(a.ask, NO_LEADER) } else { self.sent_on(a.ask, &holder) };
             self.answer_with(link, &said, owed.then_some(number), None, out);
@@ -352,11 +353,12 @@ impl Node {
         }
         let leader = h.leader.filter(|&l| l != self.me);
         // 6. Another leads, known, and the ask came from a client or the
-        // line: forward it once on the leader's member link.
+        // line: forward it once on the leader's member link, or on the link
+        // to the start of this root that holds the table followed.
         // A copy whose forwarded message would pass the frame's cap is not
         // forwarded, and goes to step 7.
         if link & LOCAL != 0 || self.links.role(link) == Some(Role::Client) {
-            if let Some(to) = leader.and_then(|l| self.link_of(l)) {
+            if let Some(to) = self.followed_on(number).or_else(|| leader.and_then(|l| self.link_of(l))) {
                 if self.forward(to, link, flags, body, a, owed, number, group, out) {
                     return;
                 }
@@ -507,13 +509,14 @@ impl Node {
     /// id the dir held at boot, or whose open waits for its id, so its open
     /// comes too early (spec/HEAL.md 2.13): a check this server would pass
     /// once the name opens, with field 3 zero or that id. A member's
-    /// forward carries no check (`relay.rs`), and its id alone will do: the
-    /// server that sent it has the name open. A client's id alone will
-    /// not, since the client may be of another cluster. A search, with no
-    /// allocation and no disk read.
+    /// forward carries no check (`relay.rs`), and is early whatever id it
+    /// names: the server that sent it has it open, and this one has not yet
+    /// or has no more. A client's id alone will not do, since the client
+    /// may be of another cluster. A search, with no allocation and no disk
+    /// read.
     fn early(&self, link: u32, a: &Ask<'_>) -> bool {
         let Some(c) = a.check else {
-            return self.links.role(link) == Some(Role::Member) && self.opens.held.values().any(|h| *h == a.resource);
+            return self.links.role(link) == Some(Role::Member);
         };
         c.version == VERSION && c.incarnation == 0 && self.opens.early(c.name, &a.resource)
     }

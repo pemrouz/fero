@@ -24,10 +24,9 @@ mod records;
 /// The dials of a server that votes only where its groups' logs say so.
 const LOGGED: kernel::Dials = kernel::Dials { members_vote: false, ..peers::DIALS };
 
-/// The journal of a table that server 0 founds alone, its id, and writes to
-/// each group; then, by hand, what growth to three voters logs in group 0,
-/// a tail another leader cut, and one more entry, of a system record.
-pub(super) fn founded() -> ([u8; 16], Vec<Row>) {
+/// Server 0, which leads a table it founded alone, with writes to each
+/// group; and the table's id.
+pub(super) fn lone() -> ([u8; 16], T) {
     let mut t = T::made(&NodeOpts { ids: &[], members: &MEMBERS[..1], consensus: LOGGED, ..OPTS });
     let n = t.open(NAME);
     let x = t.stores[0].id;
@@ -43,6 +42,14 @@ pub(super) fn founded() -> ([u8; 16], Vec<Row>) {
         t.send(1, &[w(2 * k, 0, k), W { stream: 6, ..w(2 * k + 1, 1, k) }]);
         t.durable();
     }
+    (x, t)
+}
+
+/// The journal of such a table; then, by hand, what growth to three voters
+/// logs in group 0, a tail another leader cut, and one more entry, of a
+/// system record.
+pub(super) fn founded() -> ([u8; 16], Vec<Row>) {
+    let (x, mut t) = lone();
     let v = t.view((x, 0));
     assert!(v.leads && v.commit > 4 && v.applied == v.commit, "it leads its table alone: {v:?}");
     let mut rows: Vec<Row> = t.peers.journal.values().cloned().collect();
@@ -81,9 +88,14 @@ pub(super) fn founded() -> ([u8; 16], Vec<Row>) {
 /// Server 1 in a new life, its folder holding the table's id: what its log
 /// holds, a boot does not know.
 pub(super) fn after(x: [u8; 16]) -> T {
+    among(x, &MEMBERS)
+}
+
+/// The same, `members` the servers it is told of.
+pub(super) fn among(x: [u8; 16], members: &[Member<'_>]) -> T {
     let known = [kernel::Known { name: NAME, dir: Dir::Id(x), home: Held::Nothing }];
     let consensus = kernel::Dials { held: true, ..LOGGED };
-    T::made(&NodeOpts { ids: &known, member: PEER, consensus, ..OPTS })
+    T::made(&NodeOpts { ids: &known, member: PEER, members, consensus, ..OPTS })
 }
 
 /// That life begun at the saves in `whole` and the rows of

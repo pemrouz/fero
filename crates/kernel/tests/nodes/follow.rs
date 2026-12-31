@@ -1,7 +1,8 @@
 //! N-follow (spec/DISK.md 2.13): a table another server start holds, whose
 //! restore here reads the holder's log as it grows. Its rows are served
 //! from the first piece that has all there was; every ask goes to the
-//! holder; and the last piece ends the restore as any other's.
+//! holder, the app's own on a link between the two; and the last piece ends
+//! the restore as any other's.
 
 use alloc::collections::BTreeMap;
 
@@ -9,7 +10,8 @@ use kernel::opens::KEEP;
 use wire::tape::Hand;
 
 use super::lost::ends;
-use super::saves::{after, founded, life, save};
+use super::machines::hello_on;
+use super::saves::{after, among, founded, life, lone, save};
 use super::subs::sub_msg;
 use super::*;
 
@@ -27,9 +29,13 @@ struct Follower {
 impl Follower {
     /// The table `x` opened, its restore told whose log it reads.
     fn new(x: [u8; 16]) -> Follower {
-        let mut t = after(x);
+        Follower::on(after(x), x)
+    }
+
+    fn on(mut t: T, x: [u8; 16]) -> Follower {
         assert_eq!(t.open(NAME), 1);
         t.step(follows(B));
+        t.named = x;
         Follower { t, x, next: 1 }
     }
 
@@ -157,4 +163,111 @@ fn n_follow_a_followed_table_whose_holder_changes_is_asked_for_again() {
     f.t.step(follows(C));
     assert_eq!(f.ask(4), (NO_LEADER, None), "no restore under way: it is its own");
     f.t.done();
+}
+
+/// The app's own ask of a table followed goes to its holder, on the link to
+/// it, and its answer comes back up; with no link to it the ask waits its
+/// turn, and one out as the link falls is `unknown`. A client's is told
+/// where to go, link or none.
+#[test]
+fn n_follow_the_app_s_own_asks_go_to_the_holder() {
+    let (x, rows) = founded();
+    let mut f = Follower::new(x);
+    f.piece(&rows, Ends::Now);
+    f.opened();
+    let own = |f: &mut Follower, ask: u64| f.t.hand(&[W { resource: x, ..w(ask, 0, ask) }]);
+    let sent = |n: u64, number: u64| Sent::Q(Q { resource: x, ..qq(9, n, number) });
+    // A start of the root that holds another table is no way to this one.
+    for (link, address) in [(8, C), (9, B)] {
+        own(&mut f, 1);
+        assert_eq!((f.t.sent(), f.t.own()), (vec![], vec![a(0, 1, NO_LEADER).hints(NONE).sent()]));
+        let hello = hello_on(name_hash("shop", address), OPTS.disk);
+        assert_eq!(f.t.step(NodeIn::LinkUp { link, hello: &hello }), []);
+        assert_eq!(f.t.sent(), [], "it is no machine: no PING, and no word of a log");
+    }
+    own(&mut f, 2);
+    assert_eq!(f.t.sent(), [sent(0, 2)]);
+    assert_eq!(f.t.messages(9, &answer_msg(0, DONE, Some(9), None)), []);
+    assert_eq!(f.t.own(), [a(0, 2, DONE).version(9).hints(NONE).sent()]);
+    own(&mut f, 3);
+    assert_eq!(f.t.sent(), [sent(1, 3)]);
+    f.t.step(NodeIn::LinkDown { link: 9 });
+    assert_eq!(f.t.own(), [a(0, 3, UNKNOWN).hints(NONE).sent()]);
+    f.t.client(1);
+    assert_eq!(f.ask(2), (MOVED, Some(String::from(B))));
+    f.t.done();
+}
+
+/// A fresh point of a table followed asks the holder for each group's read
+/// index, on the link to it, or with none ends at once. The holder answers
+/// for the folder, so it looks first (2.5); and the point is reached once
+/// the rows here are as far as it said. No other word of Raft's passes on
+/// such a link.
+#[test]
+fn n_follow_a_fresh_point_asks_the_holder() {
+    let (x, mut h) = lone();
+    let rows = |h: &T, from: u64| h.peers.journal.range(from..).map(|r| r.1.clone()).collect::<Vec<_>>();
+    // Of one root, so of one Raft id.
+    let mut f = Follower::on(among(x, &[Member { peer: h.peers.me_id(), ..MEMBERS[1] }]), x);
+    f.piece(&rows(&h, 0), Ends::Now);
+    f.opened();
+    let carry = |out: &T, to: &mut T| {
+        for (link, bytes) in &out.out.frames {
+            assert_eq!((*link, to.frame(9, bytes)), (9, vec![]));
+        }
+    };
+    let fresh = |f: &mut Follower| {
+        f.t.step(NodeIn::Line(LineCall::Fresh { resource: 1 }));
+        f.t.out.line
+    };
+    assert_eq!((fresh(&mut f), f.t.ended()), (1, vec![(1, false)]), "no way to the holder");
+    for (t, address) in [(&mut h, C), (&mut f.t, B)] {
+        assert_eq!(t.step(NodeIn::LinkUp { link: 9, hello: &hello_on(name_hash("shop", address), OPTS.disk) }), []);
+    }
+    let (at, more) = (f.at(), h.peers.last_chain() + 1);
+    h.send(1, &[w(20, 0, 5)]);
+    h.durable();
+    assert_eq!(fresh(&mut f), 2);
+    assert_eq!(f.t.out.frames.len(), 1, "both groups' in one frame");
+    carry(&f.t, &mut h);
+    assert_eq!((h.out.looks.len(), h.out.frames.len()), (2, 0), "it says nothing before the look");
+    h.looked();
+    // Of a life of this address before this one.
+    let me = h.peers.me_id();
+    let old = peers::appended((x, 0), (me, me, 0), 1, Kind::ReadIndex, Some(&[9; 16]));
+    assert_eq!(f.t.messages(9, &old), []);
+    carry(&h, &mut f.t);
+    assert_eq!((f.at(), f.t.ended()), (at, vec![]), "a write the holder committed is not here yet");
+    f.piece(&rows(&h, more), Ends::Now);
+    assert_eq!((f.at(), f.t.ended()), (at + 1, vec![(2, true)]));
+    f.t.done();
+    assert_eq!(h.frame(9, &framed(&peers::timeout_now((x, 0), me, me, 9), 1)), [(9, BAD_SHAPE)]);
+    h.done();
+}
+
+/// At the holder: an ask another start of its root sends on is judged as
+/// any other, and one for a group another server leads is told where it
+/// is, sent no further. The sender is no machine; and its ask of a table
+/// this server closed is told `retry`, since the table is in the root yet.
+#[test]
+fn n_follow_a_holder_takes_what_the_root_s_other_starts_send_on() {
+    let mut t = T::cluster();
+    let machines = |t: &mut T| {
+        let mut buf = vec![0; 4096];
+        t.step(NodeIn::Line(LineCall::Health(&mut buf)));
+        buf.truncate(usize::try_from(t.out.line).unwrap());
+        buf
+    };
+    let before = machines(&mut t);
+    assert_eq!(t.step(NodeIn::LinkUp { link: 9, hello: &hello_on(name_hash("shop", B), OPTS.disk) }), []);
+    assert_eq!((t.sent(), machines(&mut t)), (vec![], before));
+    t.gain(0, 1);
+    assert_eq!(t.send(9, &[w(1, 0, 1).plain()]), []);
+    assert_eq!(t.commits(0), [a(9, 1, DONE).version(1).sent()]);
+    t.peer_leads(1);
+    assert_eq!(t.send(9, &[w(2, 1, 1).plain()]), [a(9, 2, MOVED).to("peer:2").sent()]);
+    t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
+    let early = A { retry: Some(kernel::EARLY_MS), ..a(9, 3, RETRY) };
+    assert_eq!(t.send(9, &[w(3, 0, 2).plain()]), [early.sent()]);
+    t.done();
 }
