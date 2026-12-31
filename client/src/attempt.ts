@@ -66,6 +66,8 @@ export interface Attempt {
   readonly holder: object | null
   /** On the client's clock, when a call ends with no definite answer, and a write no copy of which left. */
   readonly until: number
+  /** Whether `until` is its caller's `timeout`, and its handle waits still: past it a write's handle ends though a copy left. */
+  timed: boolean
   /** Whether it is a call made with `retry`: lost with its server or its link, it is asked anew (`methods.11`). */
   readonly retry: boolean
   /**

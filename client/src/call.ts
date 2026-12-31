@@ -24,7 +24,7 @@ import { FeroError, NEVER_LEFT, refused } from './error.ts'
 import { type Key, keyAtIssue, noKey } from './key.ts'
 import { pastCap, stepBytes } from './size.ts'
 import { isPlainObject, optionsOf } from './lens.ts'
-import { type Tally, durationMs, named } from './write.ts'
+import { TIMEOUT_MOST, type Tally, durationMs, named } from './write.ts'
 
 /** What a call's `bad-path` from its server names (`call-path.1`; spec/METHODS.md pick 1). */
 export const MISPLACED = { detail: 'a method called where its server does not declare it', hint: 'Call it where it is declared: a function on the root, { at: \'row\', run } on a row.' }
@@ -33,8 +33,6 @@ export const LEFT_NONE = { hint: 'The method threw; read its reason. It acts alo
 
 /** A call's deadline with no `timeout`, from when it was made (`error-shape.3`). No later copy moves it. */
 export const CALL_MS = 10_000
-/** The most a call's `timeout` may be: 24 h (spec/METHODS.md pick 4). */
-export const CALL_MOST = 86_400_000
 
 /** What a call was given (spec/METHODS.md pick 4): its deadline, in whole milliseconds from its making, and whether it is asked anew once lost. */
 export interface CallOpts { readonly timeout: number, readonly retry: boolean }
@@ -72,7 +70,7 @@ const callOpts = (resource: string, key: readonly string[], opts: unknown): Call
   const given = optionsOf(opts, OPTIONS)
   if (typeof given === 'string') return bad(`the call option ${given}`, given === 'once' ? 'Leave once out of the call: it is not built yet.' : undefined)
   if (given['retry'] !== undefined && given['retry'] !== true) return bad('a retry that is not true', 'Pass retry: true, or leave it out.')
-  const timeout = given['timeout'] === undefined ? CALL_MS : durationMs(given['timeout'], CALL_MOST)
+  const timeout = given['timeout'] === undefined ? CALL_MS : durationMs(given['timeout'], TIMEOUT_MOST)
   return timeout === null ? bad(named('timeout', given['timeout'])) : { timeout, retry: given['retry'] === true }
 }
 
@@ -113,20 +111,24 @@ export const callAtIssue = (resource: string, steps: readonly unknown[], method:
   return body instanceof FeroError ? body : { key, body, ...given }
 }
 
+/** What a write past its `timeout` says once a copy left: unlike a call, it is still asked (spec/SURFACE.md 5.10 pick 12). */
+const STILL_ASKED = 'It may still commit: fero goes on asking until it has the answer. Look at the row to learn it.'
+
 /**
- * What a call whose deadline passed rejects with (`error-shape.3`): `timeout`, outcome `refused`
- * if no copy left and `unknown` once one did, its cause the code of the call's last answer, or
- * `unknown` when none came. Its number is a hole either way (2.4).
+ * What a call whose deadline passed, or a write whose `timeout` did, rejects with
+ * (`error-shape.3`): `timeout`, outcome `refused` if no copy left and `unknown` once one did, its
+ * cause the code of its last answer, or `unknown` when none came. A call's number is a hole
+ * either way (2.4). A batch's names no key (spec/SURFACE.md 7.3 item 15).
  */
 export const pastDeadline = (a: Attempt): FeroError => {
-  const base = { resource: a.resource, key: a.key, attempt: a.name }
+  const base = { resource: a.resource, key: a.items === undefined ? a.key : undefined, attempt: a.name }
   // Off, as before the rule came to slice 1: a call that never left is refused `timeout` with no
   // cause, and one that left is `unknown`.
   const on = rule('error-shape.3', () => true, false)
   // No copy left, so no answer came: the cause is `unknown` (V5-49 item 1).
   const cause = a.last === null ? 'unknown' : (codeName(a.last) ?? 'unknown')
   if (!a.left) return refused('timeout', a.resource, { ...base, ...(on ? { cause } : {}), hint: NEVER_LEFT, detail: 'no copy left the client' })
-  const detail = 'no definite answer by the call\'s deadline'
+  const detail = a.kind === 'call' ? 'no definite answer by the call\'s deadline' : 'no answer within the write\'s timeout'
   if (!on) return new FeroError({ ...base, code: 'unknown', outcome: 'unknown', detail })
-  return new FeroError({ ...base, code: 'timeout', outcome: 'unknown', cause, detail })
+  return new FeroError({ ...base, code: 'timeout', outcome: 'unknown', cause, detail, ...(a.kind === 'call' ? {} : { hint: STILL_ASKED }) })
 }

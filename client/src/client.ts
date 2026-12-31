@@ -291,7 +291,7 @@ export class Client {
     const marked = stream.mark
     const body = encodeWrite(to.res.name, item, marked, this.tally)
     if (body instanceof FeroError) return body
-    return this.#attempts.issue(to, { kind: 'write', stream, given, marked, key: item.key, told, body }) as Handle<Ack>
+    return this.#attempts.issue(to, { kind: 'write', stream, given, marked, key: item.key, told, body, timeout: item.timeout }) as Handle<Ack>
   }
 
   /**
@@ -312,7 +312,8 @@ export class Client {
     const name = res.name
     const key = setFnAtIssue(name, steps, opts)
     if (key instanceof FeroError) return key
-    const { rows, path, text } = key
+    const { rows, path, text, timeout } = key
+    const until = this.#net.now + (timeout ?? 0)
     // A full queue refuses it here, before its first read, with nothing sent and `fn` not called:
     // its first write's bytes are not known yet, so they count as none. Each of its writes is
     // checked again as it is issued.
@@ -328,12 +329,13 @@ export class Client {
       },
       wait: (current, go, stop) => this.#behind.add({ res: name, slot: slotOfStep(row), row, at: current, go, fn: { holder, stop } }),
       write: (value, cond, told) => {
-        const w = this.write(holder ?? res, [...rows, ...path], 'update', value, { if: cond }, undefined, told)
+        const w = this.write(holder ?? res, [...rows, ...path], 'update', value, { if: cond, timeout: timeout && Math.max(1, until - this.#net.now) }, undefined, told)
         return w instanceof FeroError ? w : null
       },
+      after: (ms, fire) => this.#net.after(ms, fire),
       over: () => { this.#setFns-- },
       print: (where, e) => { this.#net.print(where, e) },
-    }, handle)
+    }, handle, timeout)
     return handle
   }
 
@@ -350,7 +352,7 @@ export class Client {
     if (w.resource !== name) throw new RangeError(`fero: a write to ${w.resource} issued on ${name}`)
     if (!given.stream.mark) throw new RangeError('fero: a write the hook took goes on a deriver\'s stream, bit 63 set')
     if (w.body.kind !== 'item' || !w.body.marked) throw new RangeError('fero: a write the hook took, encoded marked')
-    return this.#attempts.issue(to, { kind: 'write', stream: given.stream, given: given.number, marked: true, key: w.key, body: w.body, reader: w.reader }) as Handle<Ack>
+    return this.#attempts.issue(to, { kind: 'write', stream: given.stream, given: given.number, marked: true, key: w.key, body: w.body, reader: w.reader, timeout: w.timeout }) as Handle<Ack>
   }
 
   /** `touch({ ttl, if })` on a row's lens, or `f.touch([k], opts)` (2.29): the row's end anew, its value kept. Answered as a set is. */
@@ -388,7 +390,7 @@ export class Client {
     if (first === undefined) return ended<Ack[]>(name, true, [])
     const body = b.body ?? encodeWrite(name, first, false, this.tally)
     if (body instanceof FeroError) return body
-    return this.#attempts.issue(to, { kind: 'write', stream, marked: false, key: first.key, items: b.items.map((i) => i.key.text), body }) as Handle<Ack[]>
+    return this.#attempts.issue(to, { kind: 'write', stream, marked: false, key: first.key, items: b.items.map((i) => i.key.text), body, timeout: b.timeout }) as Handle<Ack[]>
   }
 
   /**
