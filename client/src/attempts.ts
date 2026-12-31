@@ -7,12 +7,12 @@ import { rule } from './rule.ts'
 import { type AskBody, type AskHead } from './codec/ask.ts'
 import { type Answer } from './codec/answer.ts'
 import { type SlotAt } from './codec/cursor.ts'
-import { BAD_PATH, DONE, FENCED, GAP, MOVED, NO_LEADER, RETRY, UNKNOWN, WRONG_CLUSTER } from './codec/code.ts'
+import { BAD_PATH, DONE, FENCED, GAP, MOVED, NO_LEADER, RETRY, THREW, UNKNOWN, WRONG_CLUSTER } from './codec/code.ts'
 import { VERSION } from './codec/frame.ts'
 import { slotOfStep } from './codec/slot.ts'
 import { acksOf } from './batch.ts'
 import { type Behind } from './behind.ts'
-import { MISPLACED, asksAnew, callTarget, newNumber, pastDeadline, unknownIsFinal } from './call.ts'
+import { LEFT_NONE, MISPLACED, asksAnew, callTarget, newNumber, pastDeadline, unknownIsFinal } from './call.ts'
 import { FeroError, NEVER_LEFT, refused } from './error.ts'
 import { Ack, Handle } from './handle.ts'
 import { type Key } from './key.ts'
@@ -84,7 +84,6 @@ const under = (stream: Stream, resource: string, slot: number | null): Pick<Atte
 /** The key an attempt's FeroError names: a batch's names none (spec/SURFACE.md 7.3 item 15). */
 const keyOf = (a: Attempt): readonly string[] | undefined => (a.items === undefined ? a.key : undefined)
 
-/** The FeroError `a` ends with at an answer's refusal: a call's `bad-path` says how a method names its place. */
 /**
  * Where `a`, answered done, wrote (spec/METHODS.md pick 20); null where its answer does not say: a
  * call that wrote more than it names, and a repeat whose answer is no longer kept.
@@ -94,8 +93,12 @@ const wroteOf = (a: Attempt, { places, version, skipped }: Answer): readonly Slo
   return version !== null && a.slot !== null ? [{ slot: a.slot, at: version }] : skipped ? null : []
 }
 
+/**
+ * The FeroError `a` ends with at an answer's refusal: a call's `bad-path` says how a method names
+ * its place, and a `threw` whether what the method wrote stays.
+ */
 const refusal = (a: Attempt, ans: Answer, outcome: 'refused' | 'unknown'): Error =>
-  refusalOf(ans, { ...(a.body.kind === 'call' && ans.code === BAD_PATH ? MISPLACED : {}), outcome, resource: a.resource, key: keyOf(a), attempt: a.name, retryAfter: ans.retryAfter ?? undefined }, a.body)
+  refusalOf(ans, { ...(a.body.kind !== 'call' ? {} : ans.code === BAD_PATH ? MISPLACED : ans.code === THREW && a.key.length > 0 && outcome === 'refused' ? LEFT_NONE : {}), outcome, resource: a.resource, key: keyOf(a), attempt: a.name, retryAfter: ans.retryAfter ?? undefined }, a.body)
 
 /** The attempts not ended. */
 export class Attempts {

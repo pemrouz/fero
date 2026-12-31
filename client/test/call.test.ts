@@ -287,6 +287,19 @@ test('retry: a call no copy of which left is the same ask still; one that threw,
   }
 })
 
+test('a throw says what stays of what the method wrote: nothing of one called on a row, which acts alone (method-steps.3)', async () => {
+  const { s, f } = await manual()
+  for (const [make, want] of [
+    [() => (f.data as Any)[keyIn(0)].ping(1), /nothing it wrote was kept/],
+    [() => (f.data as Any).ping(1), /Writes it made before the throw stay/],
+  ] as const) {
+    const c = make() as Handle<unknown>
+    await settle()
+    await answer(s, s.last(), { code: 56 })
+    assert.match((await rejection(c) as FeroError).hint, want)
+  }
+})
+
 test('retry: an ask lost before may have run, so whatever refuses a later one, the call\'s outcome is unknown (methods.11)', async () => {
   for (const code of [56, 22, 4, 11, 124]) {
     const { s, c, asks } = await retried(1)
