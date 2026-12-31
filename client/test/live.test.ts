@@ -17,7 +17,8 @@ import { ASK, CAP, HEAD, HELLO, beginFrame, readFrame, sealFrame } from '../src/
 import { Writer } from '../src/codec/num.ts'
 import { putHello } from '../src/codec/link.ts'
 import { readAsk } from '../src/codec/ask.ts'
-import { type CheckAnswer, NO_LEADER_HINT, putAnswer } from '../src/codec/answer.ts'
+import { type CheckAnswer, NO_LEADER_HINT } from '../src/codec/answer.ts'
+import { putAnswer } from './server-half.ts'
 import { slotOfStep } from '../src/codec/slot.ts'
 import { DONE, NO_LEADER, RETRY } from '../src/codec/code.ts'
 import { DIAL_MS, child, dial, hold, type Dialed, type Ends } from '../src/node.ts'
@@ -589,7 +590,7 @@ const serverProc = async (port: number, killOnWrite: boolean, pushAfterSub = fal
     `import { Writer } from ${src('codec/num.ts')}`,
     `import { putHello } from ${src('codec/link.ts')}`,
     `import { readAsk } from ${src('codec/ask.ts')}`,
-    `import { putAnswer } from ${src('codec/answer.ts')}`,
+    `import { putAnswer } from ${src('../test/server-half.ts')}`,
     `const address = '127.0.0.1:${port}'`,
     'const server = net.createServer((s) => {',
     '  s.on(\'error\', () => {})',

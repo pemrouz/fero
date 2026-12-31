@@ -41,32 +41,30 @@
 //
 // The ask number, the retry after, the method table version and the incarnations, field 13's
 // too, are JavaScript numbers, refused UnsafeNumber from 2^53 once every other check has passed. A run's
-// length is a JavaScript number too: one past 4,096 is BadLayout already. The writer refuses
-// what the read refuses, puts a field only with the code or flag that carries it (a field given
-// that the bytes cannot hold, or missing where they need one, is Unencodable), and leaves the
-// writer as it was.
-import { Reader, Writer, Refused, SAFE_END, checkList, checkUint, isWide } from './num.ts'
+// length is a JavaScript number too: one past 4,096 is BadLayout already. A client only reads
+// one: the writer is the server's half of the tests' (client/test/server-half.ts).
+import { Reader, Refused, SAFE_END } from './num.ts'
 import { CONFLICT, DONE, FENCED, INVALID, MOVED, RULE, SCHEMA, THREW, WRONG_CLUSTER, isNamed } from './code.ts'
 import { SLOTS } from './slot.ts'
-import { readText, putText } from './text.ts'
-import { readValue, putValue } from './value.ts'
-import { type Parts, putPosition, readPosition } from './version.ts'
-import { ANSWER, checkFlags, message } from './frame.ts'
-import { PLACES_MOST, type SlotAt, checkId16, putSlots, readId16, readSlots } from './cursor.ts'
-import { checkStage, readStage } from './ask.ts'
+import { readText } from './text.ts'
+import { readValue } from './value.ts'
+import { type Parts, readPosition } from './version.ts'
+import { ANSWER, checkFlags } from './frame.ts'
+import { PLACES_MOST, type SlotAt, readId16, readSlots } from './cursor.ts'
+import { readStage } from './ask.ts'
 
 /** Flag bit 0: skipped (field 5). */
-const SKIPPED = 1
+export const SKIPPED = 1
 /** Flag bit 1: the resource check's answer follows (field 12). */
-const HAS_CHECK = 2
+export const HAS_CHECK = 2
 /** Flag bit 2: a result follows (field 10). */
-const HAS_RESULT = 4
+export const HAS_RESULT = 4
 /** Flag bit 3: a version follows (field 4). */
-const HAS_VERSION = 8
+export const HAS_VERSION = 8
 /** Flag bit 4: a grant follows (field 14). */
-const HAS_GRANT = 16
+export const HAS_GRANT = 16
 /** Flag bit 5: the places follow (field 15). */
-const HAS_PLACES = 32
+export const HAS_PLACES = 32
 
 /** A leader hint that names no member. */
 export const NO_LEADER_HINT = 255
@@ -126,115 +124,13 @@ export interface Answer {
 }
 
 /** Checks the flags against the code and each other: BadFlags when they do not fit. */
-const checkAnswerFlags = (flags: number, code: number): void => {
+export const checkAnswerFlags = (flags: number, code: number): void => {
   const one = flags & (SKIPPED | HAS_VERSION | HAS_PLACES)
   if ((code !== DONE && flags & (one | HAS_RESULT))
     || one & (one - 1)
     || (code === WRONG_CLUSTER && flags & HAS_CHECK)) {
     throw new Refused('BadFlags')
   }
-}
-
-/** Puts a resource check's answer (field 12); gives true when an incarnation is 2^53 or more. */
-const putCheckAnswer = (w: Writer, c: CheckAnswer): boolean => {
-  w.raw(checkId16(c.resource, 'resource id'))
-  w.u8(checkUint(c.version, 0xff, 'protocol version'))
-  let wide = isWide(c.incarnation, 'incarnation')
-  w.varint(wide ? 0 : c.incarnation)
-  w.varint(0)
-  checkList(c.layout, 'layout runs')
-  w.varint(c.layout.length)
-  let next = 0
-  let before = -1
-  for (const run of c.layout) {
-    const first = checkUint(run.first, 0xffff, 'first slot')
-    const past = isWide(run.len, 'run length')
-    const group = checkUint(run.group, 0xffff, 'group number')
-    if (past || first !== next || run.len === 0 || run.len > SLOTS - next) throw new Refused('BadLayout', 'a run that is not where the last ended')
-    if (group === before) throw new Refused('BadLayout', 'two touching runs of one group')
-    w.u16(first)
-    w.varint(run.len)
-    w.u16(group)
-    w.u32(0)
-    before = group
-    next += run.len
-  }
-  if (next !== SLOTS) throw new Refused('BadLayout', 'a layout that does not end at slot 4,096')
-  checkList(c.groups, 'groups')
-  w.varint(c.groups.length)
-  const listed = new Set<number>()
-  let last = -1
-  for (const g of c.groups) {
-    const number = checkUint(g.number, 0xffff, 'group number')
-    w.u16(number)
-    wide = isWide(g.incarnation, 'incarnation') || wide
-    w.varint(wide ? 0 : g.incarnation)
-    checkList(g.members, 'members')
-    w.varint(g.members.length)
-    let peerBefore = -1n
-    for (const m of g.members) {
-      if (!(typeof m.peer === 'bigint' && m.peer >= 0n && m.peer < 1n << 64n)) throw new Refused('Unencodable', `a peer id of ${String(m.peer)}`)
-      w.u64(m.peer)
-      w.raw(checkId16(m.id, 'member id'))
-      putText(w, m.address)
-      if (m.peer <= peerBefore) throw new Refused('BadLayout', 'members that do not rise by peer id')
-      peerBefore = m.peer
-    }
-    const leader = checkUint(g.leader, 0xff, 'leader hint')
-    if (leader !== NO_LEADER_HINT && leader >= g.members.length) throw new Refused('BadCode', 'a leader hint past the members')
-    w.u8(leader)
-    if (number <= last) throw new Refused('BadLayout', 'groups that do not rise')
-    last = number
-    listed.add(number)
-  }
-  if (c.layout.some((run) => !listed.has(run.group))) throw new Refused('BadLayout', 'a run whose group is not listed')
-  return wide
-}
-
-/** Puts an ANSWER message in its one legal form. A refusal leaves the writer as it was. */
-export const putAnswer = (w: Writer, a: Answer): void => {
-  if (typeof a.skipped !== 'boolean') throw new Refused('Unencodable', `skipped of ${String(a.skipped)}`)
-  const grant = a.grant ?? null
-  const places = a.places ?? null
-  const flags = (a.skipped ? SKIPPED : 0) | (a.check !== null ? HAS_CHECK : 0) | (a.result !== null ? HAS_RESULT : 0) | (a.version !== null ? HAS_VERSION : 0)
-    | (grant !== null ? HAS_GRANT : 0) | (places !== null ? HAS_PLACES : 0)
-  message(w, ANSWER, flags, () => {
-    let wide = isWide(a.ask, 'ask number')
-    w.varint(wide ? 0 : a.ask)
-    w.u8(checkStage(a.stage))
-    const code = checkUint(a.code, 0xff, 'code')
-    if (!isNamed(code)) throw new Refused('BadCode', `code ${code}`)
-    w.u8(code)
-    checkAnswerFlags(flags, code)
-    if (a.version !== null) putPosition(w, a.version.epoch, a.version.seq)
-    // A field rides only with the code that carries it, so it arrives as it was given.
-    const carried = (has: boolean, v: unknown, what: string): boolean => {
-      if (has !== (v !== null)) throw new Refused('Unencodable', has ? `code ${code} with no ${what}` : `a ${what} with code ${code}`)
-      return has
-    }
-    if (carried(hasRetry(code), a.retryAfter, 'retry after')) {
-      wide = isWide(a.retryAfter, 'retry after') || wide
-      w.varint(wide ? 0 : a.retryAfter as number)
-    }
-    if (carried(hasWhere(code), a.where, 'where')) putText(w, a.where as string)
-    if (carried(hasCurrent(code), a.current, 'current')) putPosition(w, (a.current as Parts).epoch, (a.current as Parts).seq)
-    if (carried(hasReason(code), a.reason, 'reason')) putText(w, a.reason as string)
-    if (a.result !== null) putValue(w, a.result.value)
-    wide = isWide(a.methods, 'method table version') || wide
-    w.varint(wide ? 0 : a.methods)
-    if (a.check !== null) wide = putCheckAnswer(w, a.check) || wide
-    if (carried(hasHome(code), a.home, 'home incarnation')) {
-      wide = isWide(a.home, 'home incarnation') || wide
-      w.varint(wide ? 0 : a.home as number)
-    }
-    if (grant !== null) {
-      wide = isWide(grant, 'grant') || wide
-      if (grant === 0) throw new Refused('BadCount', 'a grant of 0')
-      w.varint(wide ? 0 : grant)
-    }
-    if (places !== null) putSlots(w, places, true, PLACES_MOST)
-    if (wide) throw new Refused('UnsafeNumber', 'a number of 2^53 or more')
-  })
 }
 
 /** A resource check's answer (field 12), read strictly; its incarnations are checked by the caller. */

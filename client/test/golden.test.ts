@@ -31,11 +31,11 @@ import { type Ask, type AskItem, type AskNumbers, type AskWrite, type Guard, typ
 import { type Message, CAP, ANSWER, ASK, CREDIT, DELTA, END, HELLO, PING, SNAP, SUB, beginFrame, putMessage, readFrame, readMessage, sealFrame } from '../src/codec/frame.ts'
 import { type SlotAt, checkCursor, putCursor, readCursorLoose } from '../src/codec/cursor.ts'
 import { putHello, readHello, readPing } from '../src/codec/link.ts'
-import { type Answer, type CheckAnswer, putAnswer, readAnswer } from '../src/codec/answer.ts'
+import { type Answer, type CheckAnswer, readAnswer } from '../src/codec/answer.ts'
 import { type Delta, type Snap, type Sub, type End, type LogRead, type Start, type Until, putCredit, putEnd, putSub, readDelta, readEnd, readSnap, readSub } from '../src/codec/flow.ts'
 import { PAST_SAFE, hex, slotOfBytes } from './bytes.ts'
 import { GOLDEN, type J, changeOf, parse, partsOf, stepOf, unhex, valueOf, writeOf } from './golden.ts'
-import { putBatch, putDelta, putOutcome, putPing, putRecord, putSnap, readCredit, readRecord } from './server-half.ts'
+import { putAnswer, putBatch, putDelta, putOutcome, putPing, putRecord, putSnap, readCredit, readRecord } from './server-half.ts'
 
 /**
  * At least this many files are checked, so a folder that is not read whole is seen.

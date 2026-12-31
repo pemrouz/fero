@@ -10,11 +10,11 @@ import { install, seeded, uninstall } from '../../client/src/world.ts'
 import { putEnd, putSub, LOG, WHOLE } from '../../client/src/codec/flow.ts'
 import { Writer } from '../../client/src/codec/num.ts'
 import { beginAsk, encodeAskCall, putAskBody } from '../../client/src/codec/ask.ts'
-import { type Answer, hasHome, putAnswer } from '../../client/src/codec/answer.ts'
+import { type Answer, hasHome } from '../../client/src/codec/answer.ts'
 import { endMessage } from '../../client/src/codec/frame.ts'
 import type { Step } from '../../client/src/codec/change.ts'
 import { MORE } from '../items.ts'
-import { putBatch } from '../../client/test/server-half.ts'
+import { putAnswer, putBatch } from '../../client/test/server-half.ts'
 
 /** One call the line took: its name and what it was given. */
 export type Call =

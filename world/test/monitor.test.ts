@@ -16,14 +16,13 @@ import { beginFrame, sealFrame } from '../../client/src/codec/frame.ts'
 import { BACKPRESSURE, END_CODE, RETRY, THREW } from '../../client/src/codec/code.ts'
 import { type Row, type Run, PARTITION, STATE, WHOLE, putEnd, putSub } from '../../client/src/codec/flow.ts'
 import { putAsk } from '../../client/src/codec/ask.ts'
-import { putAnswer } from '../../client/src/codec/answer.ts'
 import { putCursor } from '../../client/src/codec/cursor.ts'
 import { Fold, LogFault, readLog, withField } from '../log.ts'
 import { type DiffEntry, History, Place, placeOfCursor } from '../history.ts'
 import { Watch, awayOf, callKey, rowBytes } from '../watch.ts'
 import { type Final, MonitorRed, type SeedView, behindCalls, checkSeed, insideFault, rywFault } from '../monitor.ts'
 import { type Pair, loopLast } from '../reads.ts'
-import { putBatch, putDelta, putRecordLoose, putSnap } from '../../client/test/server-half.ts'
+import { putAnswer, putBatch, putDelta, putRecordLoose, putSnap } from '../../client/test/server-half.ts'
 
 const ID = Uint8Array.from({ length: 16 }, (_, k) => k + 1)
 const OTHER = Uint8Array.from({ length: 16 }, (_, k) => 99 - k)

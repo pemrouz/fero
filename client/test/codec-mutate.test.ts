@@ -15,10 +15,10 @@ import { type Message, ASK, ANSWER, CREDIT, DELTA, END, HEAD, HELLO, PING, SNAP,
 import { checkCursor, putCursor, readCursorLoose } from '../src/codec/cursor.ts'
 import { putHello, readHello, readPing } from '../src/codec/link.ts'
 import { putAsk, readAsk } from '../src/codec/ask.ts'
-import { putAnswer, readAnswer } from '../src/codec/answer.ts'
+import { readAnswer } from '../src/codec/answer.ts'
 import { putCredit, putEnd, putSub, readDelta, readEnd, readSnap, readSub } from '../src/codec/flow.ts'
 import { PAST_SAFE, hex, lcg } from './bytes.ts'
-import { putDelta, putPing, putSnap, readCredit } from './server-half.ts'
+import { putAnswer, putDelta, putPing, putSnap, readCredit } from './server-half.ts'
 
 const GOLDEN = new URL('../../crates/wire/golden/', import.meta.url)
 

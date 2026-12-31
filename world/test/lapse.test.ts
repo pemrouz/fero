@@ -10,7 +10,7 @@ import { START_MS } from '../wasm.ts'
 import { Writer } from '../../client/src/codec/num.ts'
 import { beginFrame, sealFrame } from '../../client/src/codec/frame.ts'
 import { putAsk } from '../../client/src/codec/ask.ts'
-import { putAnswer } from '../../client/src/codec/answer.ts'
+import { putAnswer } from '../../client/test/server-half.ts'
 
 const S = 0x1234n
 const ROW = S.toString(16).padStart(16, '0')
