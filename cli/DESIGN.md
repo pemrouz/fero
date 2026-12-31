@@ -54,7 +54,7 @@ A command of a later stage is not in `help` until it is built. A word that is no
 - **Exit codes**: 0, done; 1, it failed; 2, it was asked wrongly, and nothing was changed.
 - **`--json`** prints what a program reads: one JSON value, or one a line for `run` and `watch`. The text form is for people and may change; the JSON form's fields only grow.
 - **Results go to standard output, everything else to standard error**, so `fero get orders --json > rows.json` holds rows alone.
-- **An error is two lines**: what went wrong, then what to do next. A `FeroError` shows its own words and hint.
+- **An error is two lines**: what went wrong, then what to do next. A `FeroError` shows its own words, its reason and its hint; one whose outcome is unknown says that no answer came, and to read the row before trying again.
 - **With no terminal it never waits for a person.** A command that must ask ends 2, having changed nothing.
 - **A command that can lose rows** says what will be lost and asks for the resource's name to be typed; `--yes` says it for a script.
 
@@ -120,7 +120,7 @@ This is the preview's way to see health from outside. A client that hears a reso
 
 `get`, `set`, `remove`, `call` and `watch` are a client like any other: a live link, the open, one verb. The run gives the project and the addresses. With no run in this folder they come from the config, and the box's directory finds the servers (HEAL 2.13). One row is read by a `get()` of its own, never the whole resource. An open or an answer of which nothing comes for 5 s ends 1. A whole resource comes in parts, so a `get` of a long one waits for as long as they keep coming.
 
-A resource that has methods is changed by them alone, so `set` and `remove` are refused there, the hint naming the methods. `call` runs one: once, for as long as a call may take (METHODS pick 4). What it throws is printed in its own words. One word after the method is a row, so a method of the whole resource takes no value yet: the server's refusal does not say where a method is called, and `call` never tries twice.
+A resource that has methods is changed by them alone, so `set` and `remove` are refused there, the hint naming the methods. `call` runs one: once, for as long as a call may take (METHODS pick 4). What it throws is printed in its own words. On a row it acts alone ([STEPS.md](../spec/STEPS.md)), so a throw keeps nothing it wrote. One word after the method is a row, so a method of the whole resource takes no value yet: the server's refusal does not say where a method is called, and `call` never tries twice.
 
 A name no server holds would wait for ever through the directory (V5-84), so a resource the run does not list is refused at once, naming those it has.
 

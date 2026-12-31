@@ -137,12 +137,13 @@ await fero('shop', { server: true, methods: {
     return { left: (await ctx.at.stock.set(op.incr(-n))).value }
   } },
   motto: () => 'open late',
+  crash: { at: 'row', run: () => process.exit(1) },
 } })
 console.log('up')
 `)
   await node(p)
   const said = async (...words: string[]): Promise<[number | null, string]> => { const { code, out, err } = await p.fero(...words); return [code, out + err] }
-  const only = 'fero: methods-only (refused)\n      Call one of its methods: fill, sell, motto.'
+  const only = 'fero: methods-only (refused)\n      Call one of its methods: fill, sell, motto, crash.'
   assert.deepEqual(await said('set', 'shop', 'tea', 'stock', '5'), [1, only])
   assert.deepEqual(await said('remove', 'shop', 'tea'), [1, only])
   assert.deepEqual(await said('call', 'shop', 'fill', 'tea', '5'), [0, 'done  shop fill tea 5'])
@@ -150,7 +151,8 @@ console.log('up')
   assert.deepEqual(await said('call', 'shop', 'sell', 'tea', '1', '--json'), [0, '{"left":2}'])
   assert.deepEqual(await said('call', 'shop', 'motto'), [0, 'open late'])
   assert.match((await said('call', 'shop', 'sell', 'tea', '0'))[1], /^fero: threw \(refused\): sell 1 or more\n/)
-  assert.deepEqual(await said('call', 'shop', 'sel', 'tea', '1'), [1, 'fero: no-such-method (refused)\n      Call one of its methods: fill, sell, motto.'])
+  assert.deepEqual(await said('call', 'shop', 'sel', 'tea', '1'), [1, 'fero: no-such-method (refused)\n      Call one of its methods: fill, sell, motto, crash.'])
   assert.match((await said('call', 'shop', 'sell'))[1], /^fero: bad-path/, 'a row\'s method, with no row')
   assert.deepEqual(await said('get', 'shop'), [0, 'row  stock\ntea  2'])
+  assert.deepEqual(await said('call', 'shop', 'crash', 'tea'), [1, 'fero: no answer came, so it may have happened or not (unknown)\n      Read the row before you try again.'])
 })

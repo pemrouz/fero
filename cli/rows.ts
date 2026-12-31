@@ -59,8 +59,8 @@ const rowOf = (o: Opened, row: string): Lens | undefined => (o.data as Readonly<
 const allRows = (o: Opened): Promise<Readonly<Record<string, unknown>>> =>
   within(new Promise((resolve) => { (o.data as Lens).connect((_, c) => { resolve(Object.fromEntries(c.diff.map((e) => [e.key, e.row]))) }) }), `reading ${o.name}`, seeHow(o.name), () => liveClient()?.folds.parts ?? 0)
 
-/** What to do about a write with no answer: it may have landed. */
-const LOOK = 'It may have landed: read the row before you write it again.'
+/** What to do about a write with no answer. */
+const LOOK = 'It may have happened or not: read the row before you try again.'
 
 /** A reviver that is also given each value's text, which the library's types do not have yet. */
 type Reviver = (key: string, value: unknown, at?: { source?: string }) => unknown
