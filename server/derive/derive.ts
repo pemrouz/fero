@@ -26,7 +26,8 @@ import { EXPIRED, codeName } from '../../client/src/codec/code.ts'
 import { FeroError, refused } from '../../client/src/error.ts'
 import { type Printer } from '../../client/src/fault.ts'
 import { mono } from '../../client/src/world.ts'
-import { type Change, type Step } from '../../client/src/codec/change.ts'
+import { type Step } from '../../client/src/codec/change.ts'
+import { type Rec as AppRec, recOf } from '../../client/src/fold.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 import { type End } from '../../client/src/codec/flow.ts'
 import { Issuer, OutStreams, namePart } from './issue.ts'
@@ -38,8 +39,8 @@ export const PAUSE_MS = 100
 
 /** One source record, as `fn` gets it. */
 export interface Entry {
-  /** The change, as the codec reads it. */
-  readonly rec: Change
+  /** The record, as `changes()` gives one. */
+  readonly rec: AppRec
   /** What a whole-row write wrote; undefined for a field write and a remove. */
   readonly value: unknown
   /** The row key's first step, as text. */
@@ -92,10 +93,11 @@ const message = (e: unknown): string => (e instanceof Error ? e.message : String
 /** `e` for record `r` of `source`, with the issuer's hook. */
 const entryOf = (source: string, r: Rec, hook: (w: Issued) => unknown): Entry => {
   const c = r.change
+  const rec = recOf(c)
   const whole = c.type === 'update' && c.path.length === 0 && c.at === null
   return Object.freeze({
-    rec: c,
-    value: whole ? c.value : undefined,
+    rec,
+    value: whole ? rec.value : undefined,
     partition: String(c.rows[0] as Step),
     version: versionText(0, r.q),
     time: r.time,

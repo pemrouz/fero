@@ -177,7 +177,7 @@ test('fn runs once a change record, in order, with e; records at or below the cu
   ])
   const e = seen[0] as Entry
   assert.ok(Object.isFrozen(e))
-  assert.deepEqual([e.source, e.time, e.rec.type, e.rec.rows], [SOURCE, w.src.time, 'update', [A0]])
+  assert.deepEqual([e.source, e.time, e.rec.type, e.rec.key], [SOURCE, w.src.time, 'update', [A0]])
   // The same batches again, as a resume's overlap: nothing runs twice.
   for (const x of w.src.live()) x.served = 0
   await go(w, 4)

@@ -88,7 +88,7 @@ The queue of records read has no bound yet. It grows while the source is faster 
 
 #### What `fn` gets, and what it owes
 
-`e` is frozen. It holds `rec` (the change), `value` (what a whole-row write wrote, `undefined` for a field write or a remove), `partition` (the key's first step as text), `version`, `time` (the batch's writer time) and `source`.
+`e` is frozen. It is as an entry of `changes()`: `rec` (the record), `value` (what a whole-row write wrote, `undefined` for a field write or a remove), `partition` (the key's first step as text), `version`, `time` (the batch's writer time) and `source`.
 
 `fn` writes the target with `{ from: e }`. Such a write is checked and encoded where it is made. It is refused `bad-arg` when it is made after `fn(e)` has settled, when it goes to another resource than the target, or when `from` is not the entry of a deriver. A batch, `set(fn)`, a room write (`srchi-marks.15`, held by the client) and a touch take no mark.
 
