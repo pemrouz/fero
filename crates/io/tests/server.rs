@@ -497,8 +497,8 @@ fn a_late_wake_holds_up_no_send() {
 /// then coming within 10 ms of the send, is no block: once its copies are
 /// quiet the thread parks past its tick (spec/HEAL.md 2.9, "A thread's
 /// turns and its park"; SHELL 2.1's block). Each send's wake comes 3 ms
-/// after it while the groups are still awake, so a 5 ms park runs out
-/// first now and then. Red when such a park keeps the thread on its tick.
+/// after it while the groups are still awake, until a 5 ms park runs out
+/// first. Red when such a park keeps the thread on its tick.
 #[test]
 fn a_wake_late_but_within_its_bound_leaves_the_park_long() {
     let dir = Scratch::new();
@@ -506,7 +506,7 @@ fn a_wake_late_but_within_its_bound_leaves_the_park_long() {
     let halts: Halts = Arc::default();
     let s = led(opts(&dir, &hosts, 0, &halts));
     let st = Arc::clone(s.stats());
-    for _ in 0..8 {
+    for _ in (0..400).take_while(|_| st.lates.load(Ordering::Acquire) == 0) {
         // Past the spin, so the loop parks first.
         thread::sleep(Duration::from_millis(2));
         s.post_unwoken(Call::Take(Room::new(64 << 10)));
