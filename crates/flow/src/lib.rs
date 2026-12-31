@@ -6,7 +6,9 @@
 //! of a `DELTA`: of the whole resource, or, on a partition's link, of the
 //! batch's records of that partition. One in **log mode**, from a reader in the server's own
 //! process over the local link, gets each later batch whole, in offset
-//! order, as a value Node hands up, and no picture. `END` ends either.
+//! order, as a value Node hands up, and no picture; one over a remote link
+//! (selector 4) gets a `SNAP` of no row, then its records from its start
+//! as `DELTA`s. `END` ends any of them.
 //!
 //! One [`Links`] serves every group of a server process. Node owns it and
 //! feeds it inside its own step, so a replay makes every message again. Its
@@ -29,6 +31,8 @@
 //!   batch;
 //! - `log`: a log reader below the ring, fed the log's entries below it
 //!   by Node (`LogFrom`, `Past`), then joined to the ring;
+//! - `reader`: a log reader over a remote link (spec/LOG.md): where its
+//!   start lies, its end, its own credit;
 //! - `snap`: the picture, written from Node's walk of a group's rows as
 //!   they stood at its start, across steps while its link has room
 //!   (`subscribe.31`), cut into parts under a cap (`subscribe.37`); a
@@ -55,6 +59,7 @@ pub mod effect;
 mod log;
 mod part;
 mod queue;
+mod reader;
 mod ring;
 mod snap;
 
@@ -64,13 +69,13 @@ use alloc::vec::Vec;
 use core::cell::Cell;
 
 use rule::rule;
-use wire::flow::{BAD_CURSOR, LOG, MOVED, ONE_READ, PARTITION, RETRY, STATE, WHOLE};
+use wire::flow::{BAD_CURSOR, LOG, LOG_READ, MOVED, ONE_READ, PARTITION, RETRY, STATE, WHOLE};
 use wire::num::{ix, len64};
 use wire::slot::SLOTS;
 use wire::value::Keys;
 use wire::Refused;
 
-pub use effect::{Cause, Effect, Effects, Piece, Records, Span};
+pub use effect::{Ask, Cause, Effect, Effects, Piece, Records, Span};
 pub use snap::{Picture, Took, PART_HEAD};
 
 use queue::{Item, Link};
@@ -217,6 +222,9 @@ pub enum Input<'a> {
     /// runs go on from the ring, and each subscription that skipped takes
     /// a fresh picture ([`Effect::NeedPicture`]).
     Go { link: LinkId },
+    /// A log reader's own `CREDIT`, its sub not 0 (spec/LOG.md pick 8):
+    /// its first is the reader's window, each later one frees bytes.
+    Credit { link: LinkId, sub: u64, bytes: u64 },
     /// The group's rows stand still here from now on: the server at `to`
     /// serves them (spec/DISK.md 2.6). Each remote subscription of it ends
     /// `moved` there; a local one stays, with the rows it has.
@@ -294,6 +302,8 @@ pub(crate) struct Sub {
     pub(crate) pic: Option<snap::Pic>,
     /// Whether it is listed in [`Links::due`].
     pub(crate) due: bool,
+    /// A log reader on a remote link (`reader.rs`).
+    pub(crate) read: Option<alloc::boxed::Box<reader::Read>>,
 }
 
 impl Sub {
@@ -310,6 +320,15 @@ impl Sub {
     /// A partition's link's partition, by first step, and its slot.
     pub(crate) fn part(&self) -> Option<(&[u8], u16)> {
         (self.selector == PARTITION).then_some((self.key.as_slice(), self.key_slot))
+    }
+
+    /// It moves to `state`, but from `Picture`: a reader below a row
+    /// looks for its start while its first `SNAP` is written, and that
+    /// picture's end moves it on (`snap.rs`).
+    pub(crate) fn set(&mut self, state: State) {
+        if self.state != State::Picture {
+            self.state = state;
+        }
     }
 }
 
@@ -464,6 +483,9 @@ pub struct Links {
     /// How many links are paused. While none is, a batch's steps look no
     /// link up for it, so a link with no credit costs what it did.
     pub(crate) pauses: u32,
+    /// How many log readers on remote links it serves: the seal frames
+    /// them apart while there are any (`reader.rs`).
+    pub(crate) readers: u32,
     /// The subscriptions the next seal looks at: every one with something
     /// to frame, its last bytes to go before it does, or its link's close
     /// to follow, is listed, so a seal's work does not rise with the
@@ -480,6 +502,8 @@ pub struct Links {
     pub(crate) scratch: Vec<(u16, u64, bool)>,
     /// Scratch: a cursor's sequence for each slot.
     pub(crate) cursor: Vec<u64>,
+    /// Scratch: a group's members, as a batch hands them its entry.
+    pub(crate) members: Vec<(LinkId, u64)>,
     /// The places' `DELTA`s the seal under way keeps.
     pub(crate) places: Vec<delta::Place>,
     pub(crate) counts: Counts,
@@ -505,11 +529,13 @@ impl Links {
             subs: BTreeMap::new(),
             links: BTreeMap::new(),
             pauses: 0,
+            readers: 0,
             due: Vec::new(),
             ends: Vec::new(),
             keys: Keys::new(),
             scratch: Vec::new(),
             cursor: Vec::new(),
+            members: Vec::new(),
             places: Vec::new(),
             counts: Counts::default(),
         }
@@ -626,6 +652,7 @@ impl Links {
                 }
             }
             Input::Go { link } => self.go(link, fx),
+            Input::Credit { link, sub, bytes } => self.credit(link, sub, bytes),
             Input::Moved { group, to } => {
                 let of = |(at, s): (&(LinkId, u64), &Sub)| {
                     (s.group == group && !at.0.local && s.state != State::Ending).then_some(*at)
@@ -691,9 +718,9 @@ impl Links {
     }
 
     /// A `SUB`. Its checks, in order: a `SUB` naming another resource, a
-    /// mode the link does not take in slice 1 (log mode only on the local
-    /// link, state mode only on a remote one), or a cursor of another epoch
-    /// ends `bad-cursor`; a group not loaded ends `retry`, since its slots
+    /// mode the link does not take (the local link takes log mode but not
+    /// selector 4; a remote one, state mode or selector 4), or a cursor of
+    /// another epoch ends `bad-cursor`; a group not loaded ends `retry`, since its slots
     /// are not known yet; a cursor slot not the group's, a partition not
     /// the group's (a partition's link or a one-time read), or a partition's
     /// cursor slot that is not the partition's, ends `bad-cursor`; a fold
@@ -713,9 +740,20 @@ impl Links {
             return;
         };
         let log = s.mode == LOG;
-        let key_slot = s.key.and_then(|k| k.slot(g.mask)).unwrap_or(0);
+        // A log reader over a link: its lens's partition, if it has one.
+        let reads = s.selector == LOG_READ;
+        let lens = s.log.and_then(|b| b.read().ok()).map(|b| b.rows).filter(|r| r.left() > 0);
+        let key = if reads { lens } else { s.key };
+        let key_slot = key.and_then(|k| k.slot(g.mask)).unwrap_or(0);
+        // Its runs are its lens's partition's, as a partition's link gets
+        // them. Off, every batch goes whole.
+        let selector = match (reads, lens.is_some()) {
+            (true, has) if rule!("log-reader.6", has, off = false) => PARTITION,
+            (true, _) => WHOLE,
+            _ => s.selector,
+        };
         let bad = s.resource != g.opts.resource
-            || log != link.local
+            || (log && !reads) != link.local
             || !(s.mode == STATE || log)
             || s.cursor.into_iter().any(|(_, v)| v.epoch() != EPOCH);
         if bad {
@@ -735,8 +773,8 @@ impl Links {
         // The group's slots are known once it is loaded. A partition's
         // cursor names the partition's slot alone.
         if s.cursor.into_iter().any(|(slot, _)| !g.owns(slot))
-            || (s.selector != WHOLE && !g.owns(key_slot))
-            || (s.selector == PARTITION && s.cursor.into_iter().any(|(slot, _)| slot != key_slot))
+            || (selector != WHOLE && !g.owns(key_slot))
+            || (selector == PARTITION && s.cursor.into_iter().any(|(slot, _)| slot != key_slot))
         {
             self.end_new(link, s.sub, no, BAD_CURSOR, None, fx);
             return;
@@ -751,11 +789,13 @@ impl Links {
             self.retry(link, s.sub, no, fx);
             return;
         }
-        let key = s.key.map_or_else(Vec::new, |k| step_bytes(k.bytes()).to_vec());
+        // The partition, as its key's first step: a reader's lens may name
+        // a row at depth 2.
+        let key = key.and_then(|k| part::first_step(k.bytes())).map_or_else(Vec::new, <[u8]>::to_vec);
         let sub = Sub {
             group: no,
             mode: s.mode,
-            selector: s.selector,
+            selector,
             key,
             key_slot,
             state: State::Live,
@@ -765,10 +805,14 @@ impl Links {
             feed: None,
             pic: None,
             due: false,
+            read: None,
         };
         self.subs.insert((link, s.sub), sub);
         if !link.local {
             self.links.entry(link).or_default();
+        }
+        if reads {
+            return self.read_start(link, s.sub, no, s, fx);
         }
         self.join(link, s.sub, no, s.cursor, fx);
     }
@@ -813,13 +857,10 @@ impl Links {
         let from = if cursor.left() == 0 && log {
             g.ring.end()
         } else if one_read || cursor.left() == 0 || (below && !log) {
-            if let (Some(g), Some(s)) = (self.groups.get_mut(&no), self.subs.get(&(link, sub))) {
-                g.join((link, sub), s.part());
-            }
             self.need_picture(link, sub, fx);
             return;
         } else if below {
-            self.need_log(link, sub, no, cursor, fx);
+            self.need_log(link, sub, no, cursor, false, fx);
             return;
         } else {
             g.ring.first_past(g.ring.first(), &self.cursor)
@@ -832,15 +873,14 @@ impl Links {
 
     /// A subscription's picture is taken now: its place, and its place in
     /// its group's ring, the ring's end, so it gets every batch applied
-    /// after it, after its last part.
-    fn need_picture(&mut self, link: LinkId, sub: u64, fx: &mut Effects) {
+    /// after it, after its last part. It is one of its group's members.
+    pub(crate) fn need_picture(&mut self, link: LinkId, sub: u64, fx: &mut Effects) {
         let Some(s) = self.subs.get(&(link, sub)) else { return };
         let (no, whole, key_slot) = (s.group, s.selector == WHOLE, s.key_slot);
         let place = snap::place_now(self, no, whole, key_slot);
-        let end = self.groups.get(&no).map_or(0, |g| g.ring.end());
-        if let Some(s) = self.subs.get_mut(&(link, sub)) {
-            (s.state, s.next, s.pic) = (State::Picture, end, Some(snap::Pic::new(place)));
-        }
+        let (Some(g), Some(s)) = (self.groups.get_mut(&no), self.subs.get_mut(&(link, sub))) else { return };
+        g.join((link, sub), s.part());
+        (s.state, s.next, s.pic) = (State::Picture, g.ring.end(), Some(snap::Pic::new(place)));
         fx.list.push(Effect::NeedPicture { link, sub, group: no });
     }
 
@@ -857,6 +897,7 @@ impl Links {
     /// Drops a subscription and what waits on it, with no `END`.
     pub(crate) fn drop_sub(&mut self, link: LinkId, sub: u64) {
         let Some(s) = self.subs.remove(&(link, sub)) else { return };
+        self.readers -= u32::from(s.read.is_some());
         if let Some(g) = self.groups.get_mut(&s.group) {
             g.leave((link, sub), s.part().map(|p| p.0));
         }
@@ -884,15 +925,6 @@ impl Links {
         if self.links.remove(&link).is_some_and(|l| l.paused) {
             self.pauses -= 1;
         }
-    }
-}
-
-/// The bytes of a one-step key's step: the list's bytes after its count.
-fn step_bytes(list: &[u8]) -> &[u8] {
-    let mut r = wire::num::Reader::new(list);
-    match r.varint() {
-        Ok(_) => r.rest(),
-        Err(_) => &[],
     }
 }
 

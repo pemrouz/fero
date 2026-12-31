@@ -114,6 +114,7 @@ An id that is switched off must turn a named row red. The switch is one for the 
 | `raft_door.rs` | Node's Raft: what waits for the disk, and a peer's verbs |
 | `tape.rs` | each input on the tape as `wire`'s golden bytes, and the digest |
 | `threads.rs`, `hub.rs` | Nodes of several threads, hand-offs carried by hand; the hub's merge, router and splits |
+| `credit.rs`, `log.rs` | credits and pacing (spec/SURFACE.md 5.19); the log over a link: a read of the log by its link's number, a sub's own `CREDIT` to its thread (spec/LOG.md) |
 | `alloc.rs` | no heap call a record in steady state (CP1) |
 | `rules.rs` | the walls, below, a file each in `walls/` |
 

@@ -22,6 +22,8 @@ server again with the same command. Nothing does that for you now.
 - `hosts` is the list of all the servers, in the same order in every server. `me` is a server's own
   place in it, from 0.
 - `dir` is where a server keeps its rows. It must be there, and it is that server's alone.
+- At the very first start one server keeps the rows alone. About a second after all three are up each
+  has its copy, and from then on any one can die.
 - `project` is the name your servers and clients share. Write the same one on both sides: a client
   with a wrong one waits, for now, and is not told why.
 - The client gets the whole list too, and finds its way when a server is gone. A client that opens

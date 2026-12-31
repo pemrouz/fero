@@ -34,6 +34,11 @@ await check(import.meta, async (t) => {
   await servers.back(leader)
   await goesOn(`after server ${leader.server} came back`)
 
+  // How long the run took so far hangs on how soon the server came back, so the readings go on until
+  // the oven has passed its limit in one minute.
+  const over = () => Object.keys(sums).filter((key) => (sums[key] ?? 0) > (limits[key.split(' ')[0] ?? ''] ?? Infinity)).sort()
+  await until('the oven passed its limit', () => over().some((key) => key.startsWith('oven ')), 30)
+
   for (const g of gateways) g.type('stop')
   const sent: Record<string, number> = {}
   let failed = 0
@@ -50,8 +55,7 @@ await check(import.meta, async (t) => {
   same('the sums that miss an answered reading', Object.keys(sent).filter((key) => !((sums[key] ?? 0) >= (sent[key] ?? 0))), [])
   same('the sums hold no more than was sent', counted() <= total + failed * most, true)
 
-  const past = Object.keys(sums).filter((key) => (sums[key] ?? 0) > (limits[key.split(' ')[0] ?? ''] ?? Infinity)).sort()
-  same('the oven passed its limit', past.some((key) => key.startsWith('oven ')), true)
+  const past = over()
   const alerts = () => board.lines.flatMap((l) => {
     const [, key, units, limit] = /^ALERT (.+): (\d+) units, the limit is (\d+)$/.exec(l) ?? []
     return key ? [{ key, units: Number(units), limit: Number(limit) }] : []

@@ -36,6 +36,7 @@ grows by about 65 MB a server at each start. To start from nothing, stop them an
 | 09 | [presence](09-presence/README.md) | a row goes when the process that wrote it does |
 | 10 | [totals](10-totals/README.md) | the server keeps totals, each sale counted once |
 | 11 | [streams](11-streams/README.md) | events pass through and are counted, not kept |
+| 12 | [changes](12-changes/README.md) | a client reads every change since it last looked |
 
 ## Several servers
 
@@ -64,7 +65,7 @@ Each waits for a part of fero that is still being built.
 |---|---|
 | your own rules for what may be written | app rules ([SURFACE](../spec/SURFACE.md) 2.2) |
 | sorted, filtered and summed views in a client | operators on a client's rows (2.5) |
-| what changed since, and a row as it was | the log over a link (2.4) and `past` (2.12) |
+| a row as it was | `past` (2.12) |
 | a method that reads a row and writes it, alone | methods that act alone ([STEPS](../spec/STEPS.md)) |
 | fero in a browser | the browser's link (2.11) |
 | rooms: rows inside a row | rows in two levels |

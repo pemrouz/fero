@@ -17,9 +17,9 @@
 //!   resources (spec/SHELL.md 2.15): each root call is kept under the
 //!   resource its own `ASK` names;
 //! - [`Router`]: for each message of a frame, its thread, every thread or
-//!   the front, from the routing table and each link's sub numbers, and
-//!   whether a `SUB` reuses a number live at another thread (form 9 owed
-//!   first);
+//!   the front, from the routing table and each link's sub numbers (a
+//!   sub's own `CREDIT` to the sub's thread), and whether a `SUB` reuses a
+//!   number live at another thread (form 9 owed first);
 //! - [`Router::split_hand_in`] and [`split_read`]: call 1's entries, and
 //!   call 6's form 1 keys and form 2 numbers, by group, whose answers
 //!   [`join`] puts back in the caller's order;
@@ -35,7 +35,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use wire::ask::{ask as read_ask, AskKind};
-use wire::frame::{ANSWER, ASK, END, LISTING, PING, SUB};
+use wire::frame::{ANSWER, ASK, CREDIT, END, LISTING, PING, SUB};
 use wire::line::{item, HAND_IN_VERB};
 use wire::num::{ix, ix64, len64, put_varint};
 use wire::slot::{slot_group, SLOT_MASK};
@@ -509,19 +509,14 @@ impl Router {
         match verb {
             PING => Routed::Every,
             ASK => Routed::To(self.ask(flags, body)),
-            // A member's answer to a relayed ask: by the thread its ask
-            // number carries, when the link is a member's and the table
-            // names that thread; any other goes to the front.
-            ANSWER => {
+            // A member's answer to a relayed ask, on a member's link, and a
+            // directory's listing (spec/HEAL.md 2.13): by the thread its ask
+            // or lookup number carries, when the table names that thread;
+            // any other goes to the front.
+            ANSWER | LISTING => {
                 let t = Reader::new(body).varint().map_or(FRONT, tagged);
-                Routed::To(if self.members.contains(&link) && self.held.contains_key(&t) { t } else { FRONT })
-            }
-            // A directory's listing: by the thread its lookup number
-            // carries, as a member's answer (spec/HEAL.md 2.13); the front
-            // for one that names no thread here.
-            LISTING => {
-                let t = Reader::new(body).varint().map_or(FRONT, tagged);
-                Routed::To(if self.held.contains_key(&t) { t } else { FRONT })
+                let named = (verb == LISTING || self.members.contains(&link)) && self.held.contains_key(&t);
+                Routed::To(if named { t } else { FRONT })
             }
             SUB => {
                 let Ok(s) = wire::flow::sub(body) else { return Routed::To(FRONT) };
@@ -533,15 +528,25 @@ impl Router {
                 }
             }
             END => {
-                let sub = Reader::new(body).varint().ok();
-                let held = sub.and_then(|s| self.subs.remove(&(link, s)).map(|t| (s, t)));
-                let Some((sub, thread)) = held else { return Routed::To(FRONT) };
+                let Ok(sub) = Reader::new(body).varint() else { return Routed::To(FRONT) };
+                let Some(thread) = self.subs.remove(&(link, sub)) else { return Routed::To(FRONT) };
                 let kept = self.ended.entry(link).or_default();
                 if kept.len() == ix64(ENDED_KEPT) {
                     kept.pop_front();
                 }
                 kept.push_back((sub, thread));
                 Routed::To(thread)
+            }
+            // A log reader's own `CREDIT` (spec/LOG.md pick 8): to the
+            // thread that holds its sub, where `flow` keeps its count, so a
+            // reader behind it is paused there (`subscribe.34`'s log half).
+            // A link's, sub 0, which its link thread keeps, and one of a
+            // number no sub holds go to the front, which passes them over.
+            // Off, every one goes there, and no reader is paused by its own.
+            CREDIT => {
+                let sub = wire::flow::sub_credit(body).map_or(0, |c| c.0);
+                let held = self.subs.get(&(link, sub)).copied().filter(|_| sub > 0);
+                Routed::To(rule::rule!("subscribe.34", held, off = None).unwrap_or(FRONT))
             }
             v if crate::consensus::verbs::is_verb(v) => Routed::To(self.verb(body)),
             _ => Routed::To(FRONT),

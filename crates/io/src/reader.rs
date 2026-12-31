@@ -17,27 +17,33 @@
 //! (SHELL 2.3).
 //!
 //! A read-back reads its group's rows the same way and gives the top part
-//! of its range, each entry's last row, cuts applied. The reader runs on a
-//! thread of its own ([`ReaderThread`]), so a read holds up neither the
-//! kernel thread nor a flush.
+//! of its range, each entry's last row, cuts applied. So does a read of the
+//! log for a reader below `flow`'s ring (spec/LOG.md pick 5), a top part or
+//! the entries from an index up. The reader runs on a thread of its own
+//! ([`ReaderThread`]), so a read holds up neither the kernel thread nor a
+//! flush.
 //!
 //! An ask of a table broken or held by another server is answered once
 //! every kernel thread is told so ([`Told`]), as the journal's thread tells
 //! of one lost: that closes the copy that asked. A restore is then answered
-//! with no piece, since each one asked must end, and a read-back is short.
+//! with no piece, since each one asked must end, a read-back is short, and
+//! a read of the log finds none.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
+use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use kernel::{Back, Restore, Row, RowBody};
+use kernel::flow::Ask;
+use kernel::{Back, Feed, Restore, Row, RowBody};
 use wire::journal::ROW_HEAD;
 use wire::start::Start;
+use wire::tape::Group;
 
 use crate::clock;
 use crate::port::{Bell, PortIn, PortOut, Taker, Weigh};
@@ -74,6 +80,10 @@ pub struct BackRead {
     /// Each entry's row, by its place in the order read.
     pub chains: Vec<u64>,
 }
+
+/// An entry as a read of the log keeps it by its index: its term, its row's
+/// place in the order read, and its batch.
+type Kept = (u64, u64, Vec<u8>);
 
 /// What the reader has of the groups an ask names.
 enum Got {
@@ -223,43 +233,64 @@ impl JournalReader {
     /// # Errors
     /// As [`JournalReader::restores`].
     pub fn back(&self, b: &Back, mark: u64) -> Result<Option<Option<BackRead>>, Refused> {
+        let kept = match self.entries(b, mark)? {
+            Some(Some(kept)) => kept,
+            none => return Ok(none.map(|_| None)),
+        };
+        Ok(Some(top(&kept, b).map(|first| given(kept, first..=b.last))))
+    }
+
+    /// A piece of a group's log for a reader below `flow`'s ring
+    /// (spec/LOG.md pick 5), given the durable mark `mark`. A top part is
+    /// [`JournalReader::back`]'s, below `to`. A feed's is the entries from
+    /// its first (or from the feed's next, once fed) up, before `to`, at
+    /// most [`BACK_MOST`] bytes and at least one. Below 1, the log holds
+    /// nothing: an empty read whose first is `to`. `Ok(None)` while its
+    /// table's take runs; `Some(None)` for a table not held here, or when
+    /// its rows do not hold the first.
+    ///
+    /// # Errors
+    /// As [`JournalReader::restores`].
+    pub fn log(&self, a: &LogAsk, mark: u64) -> Result<Option<Option<BackRead>>, Refused> {
+        let f = &a.feed;
+        let (first, down) = match (f.owed, f.ask) {
+            (true, Ask::Top) => (1, true),
+            (true, Ask::From(from)) => (from.max(1), false),
+            (false, _) => (f.next.unwrap_or(1).max(1), false),
+        };
+        if f.to <= first {
+            return Ok(Some(Some(BackRead { first: f.to, entries: Vec::new(), chains: Vec::new() })));
+        }
+        let b = Back { group: a.group, voter: 0, first, last: f.to - 1 };
+        if down {
+            return self.back(&b, mark);
+        }
+        let kept = match self.entries(&b, mark)? {
+            Some(Some(kept)) => kept,
+            none => return Ok(none.map(|_| None)),
+        };
+        let Some((&first, _)) = kept.first_key_value() else { return Ok(Some(None)) };
+        let last = bottom(&kept, first);
+        Ok(Some(Some(given(kept, first..=last))))
+    }
+
+    /// The entries of `b`'s range as its group's rows hold them up to
+    /// `mark`, by index: each index's last row, cuts applied. `None` while
+    /// its table's take runs; `Some(None)` for a table not held here.
+    fn entries(&self, b: &Back, mark: u64) -> Result<Option<Option<BTreeMap<u64, Kept>>>, Refused> {
         let rows = match self.rows(b.group.resource, &[b.group.group], mark, false)? {
             Got::Taking => return Ok(None),
             Got::Lost => return Ok(Some(None)),
             Got::Rows(rows) => rows.into_iter().flatten(),
         };
-        if b.first == 0 || b.first > b.last {
-            return Ok(Some(None));
-        }
-        let mut kept: BTreeMap<u64, (u64, u64, Vec<u8>)> = BTreeMap::new();
+        let mut kept = BTreeMap::new();
         for (at, row) in (1..).zip(rows) {
             match row.body {
-                RowBody::Entry { index, term, batch } if index <= b.last => {
-                    kept.split_off(&index);
-                    if index >= b.first {
-                        kept.insert(index, (term, at, batch));
-                    }
-                }
-                // A member change's entry reads back with no bytes (spec/HEAL.md 2.4).
-                RowBody::Member { index, term, .. } if index <= b.last => {
-                    kept.split_off(&index);
-                    if index >= b.first {
-                        kept.insert(index, (term, at, Vec::new()));
-                    }
-                }
-                RowBody::Cut { from } => {
-                    kept.split_off(&from);
-                }
-                _ => {}
+                RowBody::Cut { from } => drop(kept.split_off(&from)),
+                _ => kept.extend(entry(row, at, b.first.max(1)..=b.last)),
             }
         }
-        let Some(first) = top(&kept, b) else { return Ok(Some(None)) };
-        let (mut entries, mut chains) = (Vec::new(), Vec::new());
-        for (i, (term, chain, batch)) in kept.split_off(&first) {
-            entries.push((i, term, batch));
-            chains.push(chain);
-        }
-        Ok(Some(Some(BackRead { first, entries, chains })))
+        Ok(Some(Some(kept)))
     }
 
     /// One ask's answer; `None` while its table's take runs.
@@ -280,6 +311,7 @@ impl JournalReader {
                     }
                 })
             }),
+            ReadAsk::Log(a, mark) => self.log(a, *mark).map(|got| got.map(|read| ReadAnswer::Log(*a, read))),
         };
         answer.unwrap_or_else(|e| Some(ReadAnswer::Failed(e)))
     }
@@ -338,6 +370,18 @@ pub enum ReadAsk {
     Restore(Restore, u64),
     /// A read-back.
     Back(Back, u64),
+    /// A piece of a group's log for a reader (spec/LOG.md pick 5).
+    Log(LogAsk, u64),
+}
+
+/// A reader's feed, as Node held it at the ask, and its group by the
+/// resource's id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LogAsk {
+    /// The feed.
+    pub feed: Feed,
+    /// Its group.
+    pub group: Group,
 }
 
 impl Weigh for ReadAsk {
@@ -354,6 +398,9 @@ pub enum ReadAnswer {
     Restore(Restore, Vec<Piece>),
     /// A read-back's entries.
     Back(Back, BackRead),
+    /// A piece of a group's log, or none held under the mark, or a table not
+    /// held here.
+    Log(LogAsk, Option<BackRead>),
     /// The table does not hold a read-back's entries, or was lost. It stops
     /// the process as `journal-unreadable` (132, SHELL 2.14) when the copy
     /// that asked still waits for them (`kernel`'s `Node::reads_back`),
@@ -639,7 +686,10 @@ fn serve(reader: &JournalReader, first: Joined, joins: &Receiver<Joined>, stop: 
 /// Where `b`'s top part starts in `kept`: down from its last with no index
 /// missing, to its first or to where one more entry would pass
 /// [`BACK_MOST`]. None while `kept` cannot say.
-fn top(kept: &BTreeMap<u64, (u64, u64, Vec<u8>)>, b: &Back) -> Option<u64> {
+fn top(kept: &BTreeMap<u64, Kept>, b: &Back) -> Option<u64> {
+    if b.first == 0 || b.first > b.last {
+        return None;
+    }
     let mut bytes = 0;
     for i in (b.first..=b.last).rev() {
         bytes += wire::num::len64(&kept.get(&i)?.2);
@@ -650,9 +700,101 @@ fn top(kept: &BTreeMap<u64, (u64, u64, Vec<u8>)>, b: &Back) -> Option<u64> {
     Some(b.first)
 }
 
+/// Where a feed's piece in `kept` ends: up from its first, `first`, with no
+/// index missing, at the last entry before one more would pass
+/// [`BACK_MOST`].
+fn bottom(kept: &BTreeMap<u64, Kept>, first: u64) -> u64 {
+    let mut bytes = 0;
+    let whole = (first..).zip(kept).take_while(|(want, (i, e))| {
+        bytes += wire::num::len64(&e.2);
+        want == *i && (**i == first || bytes <= BACK_MOST)
+    });
+    whole.last().map_or(first, |(i, _)| i)
+}
+
+/// The entries of `kept` in `of`, as an answer.
+fn given(mut kept: BTreeMap<u64, Kept>, of: RangeInclusive<u64>) -> BackRead {
+    let (mut entries, mut chains) = (Vec::new(), Vec::new());
+    for (i, (term, at, batch)) in kept.split_off(of.start()).into_iter().take_while(|(i, _)| of.contains(i)) {
+        entries.push((i, term, batch));
+        chains.push(at);
+    }
+    BackRead { first: *of.start(), entries, chains }
+}
+
+/// The entry a row holds, by its index, when that is in `of`, `at` its
+/// place. A member change's has no bytes (spec/HEAL.md 2.4) and takes its
+/// index as any other does: a read that left it out would never go past it.
+fn entry(row: Row, at: u64, of: RangeInclusive<u64>) -> Option<(u64, Kept)> {
+    let (index, term, batch) = match row.body {
+        RowBody::Entry { index, term, batch } => (index, term, batch),
+        RowBody::Member { index, term, .. } => (index, term, Vec::new()),
+        RowBody::Hard { .. } | RowBody::Cut { .. } => return None,
+    };
+    of.contains(&index).then_some((index, (term, at, batch)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const S: u64 = 1_000_000_000;
+
+    /// A restore of group `g` of resource `r`, and a read-back, each asked
+    /// at `at`.
+    fn restore(r: u8, g: u16, at: u64) -> Waiting {
+        let restore = Restore { resource: [r; 16], group: Some(g), last: 1 };
+        Waiting { ask: ReadAsk::Restore(restore, 1), from: 0, until: at + PAIR_NS }
+    }
+
+    fn back(at: u64) -> Waiting {
+        let back = Back { group: Group { resource: [9; 16], group: 0 }, voter: 1, first: 1, last: 2 };
+        Waiting { ask: ReadAsk::Back(back, 1), from: 0, until: at + PAIR_NS }
+    }
+
+    /// What goes at `now` of those waiting and `more`: each restore's
+    /// resource and group, and 9 for the read-back.
+    fn go(p: &mut Pairs, waiting: &mut Vec<Waiting>, more: Vec<Waiting>, now: u64) -> Vec<(u8, u16)> {
+        waiting.extend(more);
+        p.due(waiting, now).iter().map(|w| group_of(&w.ask).map_or((9, 0), |(r, g)| (r[0], g))).collect()
+    }
+
+    /// A lone restore waits for its pair and holds up nothing else: a
+    /// read-back and another resource's pair go at once, and each lone one
+    /// has an end of its own.
+    #[test]
+    fn a_lone_restore_waits_and_every_other_ask_goes() {
+        let (mut p, mut w) = (Pairs::default(), Vec::new());
+        assert_eq!(go(&mut p, &mut w, vec![restore(1, 0, S)], S), []);
+        let more = vec![back(S), restore(2, 1, S), restore(2, 0, S)];
+        assert_eq!(go(&mut p, &mut w, more, S), [(9, 0), (2, 1), (2, 0)]);
+        // A second lone one, 40 ms later, waits its own 50 ms.
+        let later = S + 40_000_000;
+        assert_eq!(go(&mut p, &mut w, vec![restore(3, 1, later)], later), []);
+        assert_eq!(go(&mut p, &mut w, vec![], S + PAIR_NS), [(1, 0)], "the first one's time is out");
+        assert_eq!(go(&mut p, &mut w, vec![restore(3, 0, S + PAIR_NS)], S + PAIR_NS), [(3, 1), (3, 0)], "one pass");
+        assert!(w.is_empty());
+    }
+
+    /// A restore whose other group's went without it does not wait; long
+    /// after, or once a pair was served, it does.
+    #[test]
+    fn a_restore_left_behind_goes_at_once_and_only_then() {
+        let (mut p, mut w) = (Pairs::default(), Vec::new());
+        assert_eq!(go(&mut p, &mut w, vec![restore(1, 0, S)], S + PAIR_NS), [(1, 0)]);
+        let soon = S + 2 * PAIR_NS;
+        assert_eq!(go(&mut p, &mut w, vec![restore(1, 1, soon)], soon), [(1, 1)], "left behind");
+        assert_eq!(go(&mut p, &mut w, vec![restore(1, 1, soon)], soon), [], "that was its one time");
+        assert_eq!(go(&mut p, &mut w, vec![], soon + PAIR_NS), [(1, 1)]);
+        // A pair served takes the note away.
+        let pair = vec![restore(1, 0, soon + PAIR_NS), restore(1, 1, soon + PAIR_NS)];
+        assert_eq!(go(&mut p, &mut w, pair, soon + PAIR_NS).len(), 2);
+        assert_eq!(go(&mut p, &mut w, vec![restore(1, 0, 3 * S)], 3 * S), []);
+        // And so does a second.
+        assert_eq!(go(&mut p, &mut w, vec![], 3 * S + PAIR_NS), [(1, 0)]);
+        let long = 5 * S;
+        assert_eq!(go(&mut p, &mut w, vec![restore(1, 1, long)], long), []);
+    }
 
     /// Whatever order the answers come in, a thread steps its restores in
     /// the order it asked them, each once and whole.

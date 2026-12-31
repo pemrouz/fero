@@ -172,7 +172,7 @@ A restore goes to the reader only once every row the thread has handed out is du
 
 A read-back (Raft's entries below a copy's floor, 2.6) goes to the reader at once: its entries are at or under the applied index, so they are flushed. The answer is the top part of the range, at most 1 MiB of batches and at least one entry.
 
-Not built yet: `flow`'s reads of the log for a local reader below its ring (tape kind 21's first forms, `Node::feeds`). Nothing in `io` serves them.
+A log reader's read (`Node::feeds`, kind 21) goes at once too, as large, while the reader takes more.
 
 #### What the link thread has read already
 
@@ -883,6 +883,7 @@ Each link thread has its own copy of the routing table (`kernel::hub::Router`), 
 | a Raft verb | its group's thread; none here, the front, which drops it |
 | a `SUB` | its group's thread |
 | an `END` | the thread that holds the sub |
+| a sub's own `CREDIT` | its sub's thread; a link's, the front |
 
 - **A forward's ask number** carries its thread: thread × 2^40, plus a count from 1 on that link (`hub::tag`). An answer whose number names no thread of the table, or that comes on a client link, goes to the front.
 - **A frame in part.** A thread that takes every message of a frame gets the frame whole. Threads that share one get the same buffer with their places in it, and the parts the link thread read (`links.8`) (kind 25).
@@ -1121,7 +1122,7 @@ A seed settles once every server is up with nothing under way (inputs, hand-offs
 A change that moves the world's draws or bytes moves these. The commit that makes them again gives the reason.
 
 - Seed 1's lines, in `crates/sim/tests/full_world.rs`. The WASM compare builds both its sides from the same code, so it cannot see such a change.
-- `world/sweep/`: 13 configurations, seeds 1 to 1,000, and `one/` for one kernel thread. `world/sweep.ts --kept` holds a run to them.
+- `world/sweep/`: 14 configurations, seeds 1 to 1,000, and `one/` for one kernel thread. `world/sweep.ts --kept` holds a run to them.
 - `world/seeds/fault/base-1`, made again by `node world/replay.ts --fault --keep world/seeds/fault`.
 
 #### Node's own tests

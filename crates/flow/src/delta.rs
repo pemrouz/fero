@@ -140,24 +140,13 @@ impl Links {
         if system {
             return;
         }
-        self.scratch.sort_unstable();
-        // One entry a slot, taking the slot's records in order.
-        let slots = self.scratch.chunk_by(|x, y| x.0 == y.0).count();
-        let mut touched: Vec<Touched> = Vec::with_capacity(slots);
-        for &(slot, seq, change) in &self.scratch {
-            match touched.last_mut() {
-                Some(t) if t.slot == slot => t.take(seq, change),
-                _ => touched.push(Touched::new(slot, seq, change)),
-            }
-        }
         // The slots touched are read from this batch's records. Off, they
         // are the batch before's.
         let touched = rule!(
             "positions.1",
-            touched,
+            crate::ring::touched(&mut self.scratch),
             off = g.ring.end().checked_sub(1).and_then(|n| g.ring.get(n)).map_or_else(Vec::new, |e| e.touched.clone())
         );
-        let records = b.records_bytes();
         let mut made: Vec<Rc<Part>> = parts
             .into_iter()
             .filter_map(|(key, (bytes, count, slot))| Part::new(key, bytes, count, slot, &touched, b.head().time))
@@ -167,23 +156,18 @@ impl Links {
             len64(batch) + ENTRY_COST + TOUCHED_COST * len64(&touched) + made.iter().map(|p| p.cost()).sum::<u64>();
         let entry = Entry {
             n: g.ring.end(),
-            index: applied,
-            batch: batch.to_vec(),
-            checked: b.checked(),
-            records_at: u64::from(wire::batch::HEAD),
-            records_len: len64(records),
-            count: b.count(),
-            time: b.head().time,
-            touched,
-            crc: Cell::new(None),
             parts: RefCell::new(made),
             walked: Cell::new(g.holds),
             cost: Cell::new(cost),
+            ..Entry::new(applied, batch, &b, touched)
         };
         let mut dropped = Vec::new();
         let e = g.ring.push(entry, self.dials.ring_cap, &mut g.floor, &mut g.lost, &mut dropped);
         self.counts.batches += 1;
-        let members: Vec<(LinkId, u64)> = g.members.iter().copied().collect();
+        // The members, in a list the links keep, so a batch makes no heap
+        // call for it.
+        let mut members = core::mem::take(&mut self.members);
+        members.extend(g.members.iter().copied());
         // A batch the ring dropped before a remote subscription got it
         // waits in that subscription's queue instead.
         for d in &dropped {
@@ -199,10 +183,12 @@ impl Links {
         // Every live subscription of the group gets the batch. Off, the
         // last one is skipped.
         let n = len64(&members);
-        for (k, (link, sub)) in (0u64..).zip(members) {
+        for (k, &(link, sub)) in (0u64..).zip(&members) {
             let gets = rule!("subscribe.6", k < n, off = k + 1 < n);
             self.hand(link, sub, no, &e, gets, fx);
         }
+        members.clear();
+        self.members = members;
     }
 
     /// Gives one batch to one subscription of group `no`, if it is live:
@@ -212,6 +198,10 @@ impl Links {
     pub(crate) fn hand(&mut self, link: LinkId, sub: u64, no: GroupNo, e: &Rc<Entry>, gets: bool, fx: &mut Effects) {
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
         if !owed_runs(s) || s.group != no {
+            // A reader that waits for its time meets each batch.
+            if s.group == no && crate::reader::waits(s) {
+                self.time_came(link, sub, e, fx);
+            }
             return;
         }
         if link.local {
@@ -242,17 +232,22 @@ impl Links {
             });
         }
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
-        let Some(g) = self.groups.get(&s.group) else { return };
-        if link.local || !owed_runs(s) || s.next != d.n {
+        if link.local || !owed_runs(s) || s.next != d.n || crate::reader::dropped(s, d.index) {
             return;
         }
+        let Some(g) = self.groups.get(&s.group) else { return };
         s.next = d.n + 1;
         let Some(run) = Run::of(s, d, g) else { return };
         if s.state == State::Live {
             self.enqueue(link, sub, Item::Run(run));
             return;
         }
-        let item = Item::Run(run);
+        self.owe(link, sub, Item::Run(run));
+    }
+
+    /// An item for after the last part of a picture being written, counted
+    /// in its link's queue, apart as not on its way.
+    pub(crate) fn owe(&mut self, link: LinkId, sub: u64, item: Item) {
         let cost = item.cost();
         if !self.charge(link, cost) {
             return;
@@ -281,7 +276,7 @@ impl Links {
         }
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
         let Some(g) = self.groups.get(&s.group) else { return };
-        if s.state != State::Live || s.next != d.n {
+        if s.state != State::Live || s.next != d.n || s.read.is_some() {
             return;
         }
         s.next = d.n + 1;
@@ -477,9 +472,18 @@ impl Links {
 
 /// Whether a subscription is owed each batch its group applies, from its
 /// place in the ring: a live one, and one whose picture is being written
-/// but a one-time read's, which ends after its picture.
+/// but a one-time read's, which ends after its picture, and a reader's
+/// that is not to be live after it.
 fn owed_runs(s: &crate::Sub) -> bool {
-    s.state == State::Live || (s.state == State::Picture && s.pic.is_some() && s.selector != wire::flow::ONE_READ)
+    s.state == State::Live || (s.state == State::Picture && owed_after(s))
+}
+
+/// Whether a subscription whose picture is being written is owed each
+/// batch: out of line, so a live one's batch is handed as before.
+#[cold]
+#[inline(never)]
+fn owed_after(s: &crate::Sub) -> bool {
+    s.pic.is_some() && s.selector != wire::flow::ONE_READ && !crate::reader::seeks(s)
 }
 
 /// A run's time step: its writer time less the last one sent on the

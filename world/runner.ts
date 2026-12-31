@@ -24,7 +24,8 @@ import { History } from './history.ts'
 import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, WAITS, hex, readHandIn, readItems, waitedBehind } from './items.ts'
 import { type LapseCounts, type LeaseCounts, LapseRed, checkLapse, checkLease } from './lapse.ts'
 import { KIND, lineOver } from './line.ts'
-import { Fold, LogFault, readLog } from './log.ts'
+import { Fold, LogFault, batchesIn, readLog } from './log.ts'
+import { logExact } from './readers.ts'
 import { type Final, MonitorRed, behindOf, checkSeed, flowOf } from './monitor.ts'
 import type { Options } from './options.ts'
 import type { Outputs } from './outputs.ts'
@@ -32,7 +33,7 @@ import { otherRows, porcupine } from './porcupine.ts'
 import { ServerApp } from './server-app.ts'
 import { type SeedTrace, Recorder } from './tape.ts'
 import {
-  type ConfigName, type WasmModule, CLIENT_TICK, CONFIG, DELIVER, END, EXTRA, HAND_FORMS, PROJECT, START, START_MS, Sim,
+  type ConfigName, type Cut, type WasmModule, CLIENT_TICK, CONFIG, DELIVER, END, EXTRA, HAND_FORMS, PROJECT, START, START_MS, Sim,
   TURN, churns, directs, rests, shares, votersOf,
 } from './wasm.ts'
 import { type ClientReach, clientReach } from './watch.ts'
@@ -605,6 +606,19 @@ export class Runner {
         const red = this.#outputs.end(folds, this.#servers.map((s) => s.life))
         if (red !== null) throw new Red(`tick ${this.#tick}`, red)
       }
+      // `log-exact` (spec/LOG.md, "The world"): each reader's entries against the plain fold.
+      if (config === 'log') {
+        const orders = folds.get('orders') as Fold
+        // Each cut's first kept batch: its place in the log, past the entries the cut took.
+        const kept = (c: Cut): number => (orders.logs.find((l) => l.group === c.group)?.times.length ?? 0) - batchesIn(this.sim.committed('orders', c.group, c.index + 1).batches)
+        const cuts = this.#endpoints.flatMap((p) => p.readers?.cuts ?? []).map((c) => ({ ...c, kept: kept(c) }))
+        for (const p of this.#endpoints) {
+          const rs = p.readers
+          if (rs === null) continue
+          rs.last()
+          logExact(rs.reads, orders, cuts, (r) => rs.paused(r))
+        }
+      }
       // The D-monitors; the reach counts.
       const d = this.#derivation
       if (d !== null) {
@@ -648,6 +662,11 @@ export class Runner {
     // Nor while a client has a lookup due or out: its next step dials or reads (spec/HEAL.md 5.1).
     if (this.#endpoints.some((p) => p.client.finding())) return false
     if (!(this.#endpoints.every((p) => p.app.settled()) && this.#servers.every((s) => s.app?.settled() ?? true) && this.sim.openAsks() === 0)) return false
+    // On `log`, nor while a reader still open and not paused is below its first SNAP's place (`log-exact`).
+    if (this.#endpoints.some((p) => p.readers !== null)) {
+      const fold = this.#folds(this.#config).get('orders') as Fold
+      if (this.#endpoints.some((p) => p.readers?.behind(fold) === true)) return false
+    }
     this.#lag = null
     this.#lag = this.#history.timed(() => this.#lagging())
     if (this.#lag === null && this.#derivation !== null) this.#lag = this.#history.timed(() => this.#derivedBehind())

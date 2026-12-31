@@ -223,10 +223,11 @@ pub enum NodeIn<'a> {
         /// The frame's header, then the messages taken.
         part: &'a [u8],
     },
-    /// Tape 21: a read of a group's log for a local reader below the ring,
-    /// from outside the kernel (server/DESIGN.md 2.11).
+    /// Tape 21: a read of a group's log for a reader below the ring, from
+    /// outside the kernel (server/DESIGN.md 2.11).
     Log {
-        /// The reader's local link.
+        /// The reader's link: 0 the local link, else a remote one, numbered
+        /// from 1 as `io` numbers them (spec/LOG.md pick 5).
         link: u32,
         /// The reader's sub number.
         sub: u64,
@@ -1596,14 +1597,6 @@ impl Node {
     #[must_use]
     pub fn flow(&self) -> &flow::Links {
         &self.flow
-    }
-
-    /// Each feed of the log Node keeps for a local reader below the ring,
-    /// by its link and sub number: what the world gives next is a
-    /// `LogFrom` when one is owed, and else each `Past` from the feed's
-    /// next index up to its `to` (server/DESIGN.md 2.11). A view.
-    pub fn feeds(&self) -> impl Iterator<Item = &Feed> {
-        self.feeds.values()
     }
 
     /// The pictures held across steps, and the rows their holds have

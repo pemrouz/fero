@@ -1239,3 +1239,61 @@ Consequences:
 - A snapshot's members draw no joint config yet: owed before G6 sends a snapshot (SHAPES 9).
 - HEAL pick 4 keeps simple changes for everything else; `growth.2` says the two go at once.
 - A resource of two machines still promotes its one learner alone, and rests at two voters (`growth.3`).
+
+## V5-101 — The 512 counts every unanswered write (2026-12-29; the owner's answer to SURFACE 7.3 item 33, the lean)
+
+Context: API.md has a client hold up to 512 writes waiting "on top of" its grant. As built (SURFACE 5.19 pick 9), the client counts 512 app writes unanswered, those already sent among them, with 64 MiB beside it, so it refuses sooner than API.md reads. The ways were: count every unanswered write, as built; or count only the writes not yet sent, so the bound grows with the grant.
+
+Decision: the 512 counts every write of the client that has no answer yet, sent or waiting for a grant, as built.
+
+Consequences:
+- One bound holds a client's memory for writes, whatever the grants: at most 512 writes and 64 MiB unanswered.
+- With a grant of 256 to each of two groups, a client can have every one of its 512 out at once and none waiting; a full queue is refused `backpressure` as it is today.
+- API.md's "on top of" reads as this record says; no code changes.
+
+## V5-102 — `credit` reads 1 MB as 1,048,576 bytes (2026-12-29; the owner's answer to SURFACE 7.3 item 36, the lean)
+
+Context: API.md has `changes()` take `credit`, a `Size`, "1 MB by default", the bytes a log reader may have unread before the server pauses it (spec/LOG.md pick 8). A size's units were not fixed for it. The ways were: binary units, as the client's 64 MB queue already reads (SURFACE 5.19 pick 9); decimal units, 1 MB as 1,000,000 bytes; or binary units and a plain number of bytes too.
+
+Decision: `credit` reads its units as binary, 1 KB as 1,024 bytes and 1 MB as 1,048,576. Unset, it is 1 MiB; it may be 64 KiB to 64 MiB, and any other value is `bad-arg` at the call. A plain number is not taken.
+
+Consequences:
+- Every size fero takes reads one way, so `'64 MB'` means the same in the queue and in a reader's credit.
+- The range is a first guess; a later step that measures readers may widen it, by the owner's call.
+
+## V5-103 — `c.recs()` on a commit made from rows gives them as sets and removes (2026-12-29; the owner's answer to SURFACE 7.3 item 37, the lean)
+
+Context: a commit's `c.recs()` maps the records that made it to API.md's `Rec` (spec/LOG.md pick 11). A first commit, and the fresh picture a paused state link gets after it skips (5.19), are made from rows, not from records. The ways were: each row there as a whole-row set and each row gone as a remove, as `data` 5's first call gives them; an empty list; or a throw that names the picture.
+
+Decision: where no record made the commit, `c.recs()` gives each row there as a whole-row set and each row gone as a remove, made once and frozen, as for any commit; `c.text()` is their JSON.
+
+Consequences:
+- An app that replays records needs no case for a first commit or a skip: replaying them gives the rows the commit holds.
+
+## V5-104 — `changes()` holds this process's writes only where a reader starts or ends at now (2026-12-30; the owner's answer to SURFACE 7.3 item 38's first point, the lean)
+
+Context: API.md had every open `changes()` hold this process's later writes to its selection until the server answered it (`changes.1`), so the reader sees them. A start at a cursor, `'earliest'`, a version or a time is a place fixed at the call: the reader reads on from it to the log's end and sees those writes anyway, while a long search for its start held them toward their deadline. "Now" is fixed only when the `SUB` reaches the server, and a write sent after the call can reach its group's leader first by another link. The ways were: hold for every reader, as API.md had it; hold only where a group's part starts or ends at now; or hold none and let the reader read back from before each of this process's writes that landed first.
+
+Decision: a write waits only for the first `SNAP` of a reader's part in the write's group that starts at now (`'latest'`, a count back, a cursor naming none of the group's slots) or ends at now (`'latest'`, a cursor naming none); a reader whose promise of a cursor is not in yet holds every write to its selection.
+
+Consequences:
+- A reader from a fixed place, and a write to another group than the part not yet open, wait for nothing.
+- Holding none was not taken: a write whose answer never comes (it ends `unknown` after a link fault) may have committed before the reader's now, and nothing would tell the reader where, so it would miss it without an error.
+
+## V5-105 — The seven choices left in `changes()` (2026-12-30; the owner's answer to SURFACE 7.3 items 35 and 38 to 42, the leans)
+
+Context: seven points of the log over a link (spec/LOG.md) were built one way and left to the owner. Three of them kept runs of the `log` world red: a reader ended `expired`, the safe end, where the world's check, `log-exact`, judged it by its start alone.
+
+Decision:
+1. **A time's start just past a cut** (item 39) ends `expired`, as built, and `log-exact` takes that end. When slice 2's trim lands, `LogFrom` also names the writer time of the last batch the cut took, so such a reader goes on where nothing it asked for was lost.
+2. **A version a server's fold has not reached** (item 40) is answered `retry`, as built; so is one no commit gave.
+3. **A reader the cut passes** (item 41) ends `expired`, as V5-49 item 4 says, and `log-exact` takes that end where the cut took a batch past the place the reader had read.
+4. **`e.rec`** (item 38) is one frozen object for the readers of one `SUB`; two readers with a `SUB` each have one each.
+5. **The names users see** stay: `e.earliest` on an `expired`, the config key `write.grant`, and the hints of `changes()`'s refusals (item 35).
+6. **Two readers on one link** are framed each alone, as built. Looked at again when a real app has many readers on one link.
+7. **A reader below a row sent again after a lost link** (item 42) ends `expired` where the cut took the lens's whole value it looks back for, as built, and `log-exact` takes that end.
+
+Consequences:
+- `log-exact` takes `expired` in three more cases, each named in LOG.md and each only after a cut of the group's log; every other `expired` stays red.
+- The `log` world's lines are kept, as the other worlds' are.
+- Item 1's byte shape is slice 2's to build (SURFACE 7.2 item 42).

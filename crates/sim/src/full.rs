@@ -48,6 +48,7 @@
 
 use crate::exec::{Change, Chaos, Out, World};
 use crate::full_disk::{Disk as Store, Held, Piece, Post};
+use crate::full_feed::LogPiece;
 use crate::full_found::known;
 use crate::full_journal::{Journal, Rot};
 pub use crate::full_machines::{disk_id, disks, Changes, Form, Machines};
@@ -314,6 +315,11 @@ impl FullConfig {
         ..FullConfig::BASE
     };
 
+    /// `log` (spec/LOG.md, "The world"): `base`'s world with `flow`'s ring at
+    /// 1 KB, so log readers start below it, and the TypeScript clients'
+    /// `changes()` readers; the runner cuts `orders`' log once.
+    pub const LOG: FullConfig = FullConfig { name: "log", ring_cap: 1 << 10, ..FullConfig::BASE };
+
     /// `flow`'s dials as this configuration sets them under a setting; the
     /// past cap is always `flow`'s own. A replay makes each Node with them.
     #[must_use]
@@ -331,7 +337,7 @@ impl FullConfig {
     }
 
     /// The configurations, in the WASM build's order.
-    pub const ALL: [FullConfig; 22] = [
+    pub const ALL: [FullConfig; 23] = [
         Self::BASE,
         Self::SOLO,
         Self::DERIVE,
@@ -352,6 +358,7 @@ impl FullConfig {
         Self::DIRECTORY,
         Self::DIRHOST,
         Self::PACE,
+        Self::LOG,
         Self::SHARED_ROOT,
         Self::ROOT_GONE,
     ];
@@ -514,6 +521,8 @@ pub(crate) struct Thr {
     pub(crate) sent: BTreeMap<u32, u64>,
     /// Bytes of `Past` given in a row.
     past_run: u64,
+    /// Each feed's piece of the log in flight, by its link and sub.
+    pub(crate) pieces: BTreeMap<(u32, u64), LogPiece>,
     /// The last durable mark it was given, its own row's number.
     pub(crate) posted: u64,
     /// The links its Node holds up, and the clock of the last `PING` it has
@@ -574,6 +583,8 @@ pub(crate) struct Srv {
     /// The threads of each resource opened in this life, by its number:
     /// group 0's and group 1's. A closed one's stay.
     pub(crate) places: BTreeMap<u64, [u32; 2]>,
+    /// The next of Node's link numbers: from 1 each life, as `io` numbers
+    /// them (link 0 is Node's local link).
     pub(crate) next_link: u32,
     /// Node's links, each its world link.
     pub(crate) ends: BTreeMap<u32, u32>,
@@ -709,7 +720,7 @@ pub struct FullWorld {
     /// index: its term.
     pub(crate) applied: BTreeMap<(([u8; 16], u16), u64), u64>,
     /// The world's cuts of logs, by resource and group.
-    cuts: BTreeMap<([u8; 16], u16), LogCut>,
+    pub(crate) cuts: BTreeMap<([u8; 16], u16), LogCut>,
     pub(crate) links: BTreeMap<u32, Link>,
     next_link: u32,
     pub(crate) clients: Vec<Cli>,
@@ -1061,6 +1072,9 @@ impl FullWorld {
         s.lives.push(Vec::new());
         s.up = true;
         s.due = None;
+        // Node's remote links are numbered from 1, as `io` numbers them:
+        // link 0 is Node's local link, whose reader is always fed.
+        s.next_link = 1;
         let life = u64::from(s.life);
         // A life numbers its points from 1: the last life's are gone.
         self.fresh.retain(|&(at, _), _| at != server);
@@ -1123,6 +1137,7 @@ impl FullWorld {
             queue: VecDeque::new(),
             sent: BTreeMap::new(),
             past_run: 0,
+            pieces: BTreeMap::new(),
             posted: d.first_chain - 1,
             links: BTreeSet::new(),
             pinged: BTreeMap::new(),
@@ -1490,7 +1505,7 @@ impl FullWorld {
 
     /// Entry `index` of a group's log on `server` as
     /// written: its term, its batch and its row's chain number.
-    fn held(&self, server: u32, id: [u8; 16], group: u16, index: u64) -> Option<(u64, &[u8], u64)> {
+    pub(crate) fn held(&self, server: u32, id: [u8; 16], group: u16, index: u64) -> Option<(u64, &[u8], u64)> {
         let &(term, chain) = self.store[ix(server)].written.get(&(id, group))?.entries.get(&index)?;
         let (journal, at) = row_in(&self.journals, server, chain);
         Some((term, journal.batch(at)?, chain))
@@ -1545,7 +1560,12 @@ impl FullWorld {
         };
         let t = &mut self.servers[ix(server)].threads[ix(thread)];
         let next = match feed {
-            Some(i) => {
+            Some((i, key, piece)) => {
+                match piece.filter(|p| p.next < p.end) {
+                    Some(p) => t.pieces.insert(key, p),
+                    None => t.pieces.remove(&key),
+                };
+                t.pieces.retain(|k, _| t.node.feeds().any(|f| (f.link, f.sub) == *k));
                 if let In::Past { batch, .. } = &i {
                     t.past_run += len64(batch);
                     let mut keys = wire::value::Keys::default();
@@ -1570,39 +1590,13 @@ impl FullWorld {
     /// log feed waiting, drawn when there are several; none when none has.
     fn next_thread(&mut self, server: u32) -> Option<u32> {
         let s = &self.servers[ix(server)];
-        let feeds = |t: &Thr| t.node.feeds().any(|f| f.owed || f.next.is_some_and(|n| n < f.to));
-        let ready = |t: &&(u32, &Thr)| !t.1.queue.is_empty() || feeds(t.1);
-        let with: Vec<u32> = (0u32..).zip(&s.threads).filter(|t| ready(&t)).map(|t| t.0).collect();
+        let ready = |t: &(u32, &Thr)| !t.1.queue.is_empty() || self.feed(server, t.0).is_some();
+        let with: Vec<u32> = (0u32..).zip(&s.threads).filter(ready).map(|t| t.0).collect();
         match with[..] {
             [] => None,
             [one] => Some(one),
             _ => Some(with[ix64(self.draw(server) % len64(&with))]),
         }
-    }
-
-    /// What a thread's log feed gives next, if anything (server/DESIGN.md
-    /// 2.11): a `LogFrom` owed, or the next entry below a feed's end.
-    fn feed(&self, server: u32, thread: u32) -> Option<In> {
-        let s = &self.servers[ix(server)];
-        for f in s.threads[ix(thread)].node.feeds() {
-            if f.owed {
-                // The world's cut of the group's log, if any.
-                let (first, cut) = s
-                    .numbers
-                    .get(&f.resource)
-                    .and_then(|id| self.cuts.get(&(*id, f.group)))
-                    .map_or((1, Vec::new()), |c| (c.index + 1, c.at.clone()));
-                return Some(In::LogFrom { link: f.link, sub: f.sub, first, cut });
-            }
-            let Some(next) = f.next.filter(|n| *n < f.to) else { continue };
-            let id = *s.numbers.get(&f.resource).expect("a feed of a resource open");
-            let (_, batch, chain) = self
-                .held(server, id, f.group, next)
-                .unwrap_or_else(|| panic!("monitor: world: the log lacks entry {next} below a feed"));
-            let chain = if batch.is_empty() { 0 } else { chain };
-            return Some(In::Past { link: f.link, sub: f.sub, index: next, batch: batch.to_vec(), chain });
-        }
-        None
     }
 
     /// One queued input as its thread's Node's.
@@ -3191,7 +3185,6 @@ impl World for FullWorld {
         s.members.clear();
         s.upped.clear();
         s.woke = false;
-        s.next_link = 0;
         s.hub = Hub::default();
         // Each thread's trap row names the last life's tape, whole, with
         // an empty room: no step is under way while the server is down.

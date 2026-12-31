@@ -7,8 +7,8 @@ use wire::answer::{self, put_granted, Grant};
 use wire::ask::{self, begin_ask, put_call, put_item, AskHead};
 use wire::change::Step;
 use wire::flow::{
-    self, begin_delta, begin_part, end_snap, put_credit, put_cut_row, put_end, put_piece, put_row, put_run, put_sub,
-    SnapPart,
+    self, begin_delta, begin_part, end_snap, put_credit, put_cut_row, put_end, put_log_read, put_piece, put_row,
+    put_run, put_sub, SnapPart, Until,
 };
 use wire::frame::{
     end_message, ANSWER, APPEND, APPENDED, ASK, CREDIT, DELTA, END, HELLO, PING, SNAP, SUB, TIMEOUT_NOW, VOTE, VOTED,
@@ -68,7 +68,24 @@ pub fn again(bytes: &[u8]) -> Result<Vec<u8>, Refused> {
             let s = flow::sub(msg.body)?;
             let cursor: Vec<_> = s.cursor.collect();
             let key: Option<Vec<Step<'_>>> = s.key.map(Iterator::collect);
-            put_sub(&mut out, s.sub, &s.resource, s.selector, s.mode, s.group, &cursor, key.as_deref())?;
+            match s.log {
+                Some(l) => {
+                    let l = l.read()?;
+                    let (rows, path): (Vec<_>, Vec<_>) = (l.rows.collect(), l.path.collect());
+                    let place: Vec<_> = match l.end {
+                        Until::Place(p) => p.collect(),
+                        _ => Vec::new(),
+                    };
+                    let end = match l.end {
+                        Until::Never => Until::Never,
+                        Until::Place(_) => Until::Place(&place[..]),
+                        Until::Version(v) => Until::Version(v),
+                        Until::Time(t) => Until::Time(t),
+                    };
+                    put_log_read(&mut out, s.sub, &s.resource, s.group, &cursor, (&rows, &path), l.start, end)?;
+                }
+                None => put_sub(&mut out, s.sub, &s.resource, s.selector, s.mode, s.group, &cursor, key.as_deref())?,
+            }
         }
         SNAP => {
             let s = flow::snap(msg.flags, msg.body, &mut keys)?;
@@ -105,7 +122,10 @@ pub fn again(bytes: &[u8]) -> Result<Vec<u8>, Refused> {
             let earliest: Option<Vec<_>> = e.earliest.map(Iterator::collect);
             put_end(&mut out, e.sub, e.code, e.moved_to, earliest.as_deref())?;
         }
-        CREDIT => put_credit(&mut out, 0, flow::credit(msg.body)?)?,
+        CREDIT => {
+            let (sub, bytes) = flow::sub_credit(msg.body)?;
+            put_credit(&mut out, sub, bytes)?;
+        }
         VOTE | VOTED | APPEND | APPENDED | TIMEOUT_NOW => raft_again(&mut out, msg.verb, msg.flags, msg.body)?,
         other => panic!("the walk let verb {other:#04x} through"),
     }

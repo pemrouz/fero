@@ -243,6 +243,7 @@ mod tests {
             feed: None,
             pic: None,
             due: false,
+            read: None,
         };
         let e = l.groups.get(&G).and_then(|g| g.ring.get(0)).unwrap();
         let g = l.groups.get(&G).unwrap();

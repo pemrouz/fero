@@ -246,6 +246,12 @@ export class App {
   /** Set by the runner: in the heal, no write of the seed is told done yet, so the app writes on (2.1). */
   writeInHeal = false
 
+  /** Whether `churn`'s link games run: not on `log`, whose writes alone are `churn`'s. */
+  games = true
+
+  /** A resource as its open gave it, once it has. */
+  handleOf(name: string): Opened | undefined { return this.#opened.get(name) }
+
   /** Whether one of its writes was told `done`. */
   hasDone(): boolean {
     return this.#writes.some((x) => x.answer?.done === true)
@@ -258,8 +264,8 @@ export class App {
       this.#asked = true
       for (const name of this.#resources) this.#open(name)
     }
-    if (this.#churn !== null && this.#index === 0) this.#hold(this.#churn)
-    if (this.#churn !== null && this.#index === 1 && !healing) this.#cycle(this.#churn)
+    if (this.#churn !== null && this.games && this.#index === 0) this.#hold(this.#churn)
+    if (this.#churn !== null && this.games && this.#index === 1 && !healing) this.#cycle(this.#churn)
     if (this.takeAway !== null && !healing) this.#take(this.takeAway)
     if (this.#still !== null) {
       if (!healing) this.#write()

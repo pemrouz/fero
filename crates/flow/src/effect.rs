@@ -112,9 +112,9 @@ pub enum Effect {
     NeedPicture { link: LinkId, sub: u64, group: GroupNo },
     /// A log reader is below the ring: Node gives [`crate::Input::LogFrom`]
     /// at once, then feeds the group's committed entries below log index
-    /// `to` as [`crate::Input::Past`]. A second one for the same reader
-    /// moves the feed's end.
-    NeedLog { link: LinkId, sub: u64, group: GroupNo, to: u64 },
+    /// `to` that `ask` names as [`crate::Input::Past`]. A second one for
+    /// the same reader and ask moves the feed's end.
+    NeedLog { link: LinkId, sub: u64, group: GroupNo, to: u64, ask: Ask },
     /// The local link: the batch the last [`crate::Input::Past`] fed goes up
     /// whole to the reader; Node copies the bytes it fed into a kind 1
     /// item.
@@ -128,6 +128,19 @@ pub enum Effect {
     /// `Past`, its slots and sequences or its entry did not read: that
     /// reader alone ended `retry`.
     Fault { group: GroupNo, why: Cause },
+}
+
+/// Which entries below a [`Effect::NeedLog`]'s `to` it asks for
+/// (spec/LOG.md pick 5). `LogFrom`'s first index is the first fed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    /// Each one from this index, or from the log's first kept index if
+    /// that is past it: 0 the feed as built; `to - 1` the entry at an
+    /// index.
+    From(u64),
+    /// The top part: the entries just below `to`, at most
+    /// [`crate::PAST_CAP`] bytes of batches and at least one.
+    Top,
 }
 
 /// Why flow gave [`Effect::Fault`].

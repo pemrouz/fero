@@ -1,0 +1,6 @@
+= {"form":"credit","sub":"9","bytes":"1048576"}
+34           # SHAPES 7.2 field 1 verb: 0x34, CREDIT (11.1)
+00           # SHAPES 7.2 field 2 flags: none
+04 00 00 00  # SHAPES 7.2 field 3 length: u32, 4 bytes of body
+09           # SHAPES 7.6 CREDIT field 1 sub number: 9, a log reader's own (spec/LOG.md pick 8)
+80 80 40     # SHAPES 7.6 CREDIT field 2 bytes: varint, 1 MiB; a sub's first CREDIT is its window

@@ -40,7 +40,7 @@ await check(import.meta, async (t) => {
 
   const before = ends.size
   await servers.kill(leader)
-  await until('five more jobs end with a server dead', () => ends.size >= before + 5)
+  await until('five more jobs end after a server died', () => ends.size >= before + 5)
 
   // The paused worker's job may be the one with no address, which ends failed.
   await until('other workers have ended the job of the paused one', () => ends.has(slow))

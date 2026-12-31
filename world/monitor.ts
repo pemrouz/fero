@@ -4,7 +4,7 @@
 // `monitor: <name>: [client <e>: ]<text>`, with the tick of the line it read where it has one.
 import { SLOTS, slotOfStep } from '../client/src/codec/slot.ts'
 import { type Parts, readVersionText } from '../client/src/codec/version.ts'
-import { ONE_READ, PARTITION, WHOLE } from '../client/src/codec/flow.ts'
+import { LOG_READ, ONE_READ, PARTITION, WHOLE } from '../client/src/codec/flow.ts'
 import { type LogRecord, putRecord } from '../client/src/codec/record.ts'
 import { Writer, sameBytes } from '../client/src/codec/num.ts'
 import { BACKPRESSURE, MOVED, RETRY, codeName, codeNumber } from '../client/src/codec/code.ts'
@@ -307,7 +307,8 @@ const move = (w: Watch): void => {
     }
   }
   for (const [i, s] of w.subs.entries()) {
-    if (s.selector === ONE_READ) continue
+    // A log reader is `log-exact`'s (readers.ts), on `log` alone.
+    if (s.selector === ONE_READ || s.selector === LOG_READ) continue
     const key = keyOf(s)
     let was = seen.get(key)
     if (was !== undefined && anew(s, i, was.index)) was = undefined
@@ -697,6 +698,7 @@ export const flowOf = (v: Pick<SeedView, 'folds' | 'nameOf'>, w: Watch): string 
   if (cl3 !== null) throw new MonitorRed('CL3', p, null, cl3)
   const scratch = new Writer(256)
   for (const s of w.subs) {
+    if (s.selector === LOG_READ) continue
     const where = `link ${s.link} sub ${s.sub}`
     if (s.fault !== null) throw new MonitorRed('M-flow', p, s.at, `${where}: ${s.fault}`)
     const name = v.nameOf(s.resource)

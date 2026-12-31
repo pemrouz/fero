@@ -21,7 +21,7 @@ Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below i
 | `journal.rs`, `segment.rs` | the journal thread, which posts each kernel thread the disk's free space; the thread that makes each segment and the reserve ahead |
 | `read.rs` | a log file read in rows, as a take reads each range |
 | `tables.rs` | the tables this start took, each on a thread of its own, group 0 first, and taken again once lost; one refused stays broken, and why an open waits ([DISK](../../spec/DISK.md) 2.3, 2.10) |
-| `reader.rs` | the reader thread: a group's restore, and Raft's read-backs, from the tables taken; of a table not held here, every kernel thread told it is lost |
+| `reader.rs` | the reader thread: a group's restore, Raft's read-backs, and each read of the log a log reader asks ([LOG](../../spec/LOG.md) pick 5), from the tables taken; of a table not held here, every kernel thread told it is lost |
 | `root.rs` | the root's tree: `data/`, `data/#log/`, the root's id, a start's `runs/` folder, and `read`, the root read with no server ([DISK](../../spec/DISK.md) 2.11) |
 | `store.rs` | the store thread's work: each ask answered from the table's `start` ([DISK](../../spec/DISK.md) 2.9); the store's exclusive create ([HEAL](../../spec/HEAL.md) 2.3); the store thread, which does each kernel thread's asks and answers them as tape kind 5 |
 | `tape.rs` | the tape writer thread; `Made`, what a Node was made with; `Trace`, a root read back |
@@ -110,6 +110,7 @@ A stopped server's dir, or a copy of a running one's, is a trace: `cargo run --r
 | `procs.rs`, `restore.rs` | the lock between real processes; restores and read-backs |
 | `crash.rs` | a journal writer killed at drawn moments loses no row a mark covered |
 | `links.rs` | the links' rows under TLS, and out of handles |
+| `log.rs` | L5: each read of the log across segments, in pieces of at most 1 MiB; a sub's `CREDIT` passed on, a link's stopped |
 | `credit.rs` | P2: a client link's window and count, forms 13 and 14 under `one`, `group` and `shared`, the close's `END`s, a link with no `CREDIT` cut at 8 MiB, a credited watcher |
 | `e2e_credit.rs` | P2 end to end: a slow reader of a real server under `one`, `group` and `shared`, paced, skipping, its rows a fresh picture's, the memory held for it bounded |
 | `dirhost.rs` | a server hosts the directory and announces to it; another takes the host's place; a lookup's round trip, timed and ignored |

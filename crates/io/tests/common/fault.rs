@@ -36,10 +36,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard};
 use std::thread::{self, ThreadId};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub use ::io::disk::Op;
 use ::io::disk::{Disk, FileId, Handle, RealDisk};
@@ -773,7 +773,12 @@ impl FaultDisk {
         };
         if let Some(g) = gate {
             let _ = g.arrived.send(());
-            let _ = g.go.recv_timeout(Duration::from_secs(10));
+            // Sleeps, not a park: an unpark sent while the thread is held is
+            // for its own next park.
+            let end = Instant::now() + Duration::from_secs(10);
+            while g.go.try_recv() == Err(TryRecvError::Empty) && Instant::now() < end {
+                thread::sleep(Duration::from_millis(1));
+            }
         }
     }
 

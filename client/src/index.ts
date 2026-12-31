@@ -140,6 +140,7 @@ const handleOf = (c: Client, res: Resource): Opened => {
     call: (steps, method, arg, opts) => asHandle(name, c.call(holder, steps, method, arg, opts)),
     get: (steps, args) => c.get(holder, steps, args),
     connect: (steps, args) => c.connect(holder, steps, args),
+    changes: (steps, args) => c.changes(holder, steps, args),
   }
   const write = (path: unknown, verb: 'set' | 'remove', value: unknown, opts: unknown): Handle<Ack> => {
     const steps = pathOf(name, path)

@@ -1,0 +1,438 @@
+//! L5 (spec/LOG.md pick 5): `io` serves every read of the log, in its
+//! journal reader.
+//!
+//! - `each_ask_reads_across_segments_as_the_journal_holds_it`: on segments
+//!   of 1 KiB, entries of two groups between them, and a cut: the feed as
+//!   built from the log's first index, a feed again from its next, the
+//!   entry at an index, the top part below an index, nothing below 1, and
+//!   none for an index the journal does not hold. A member change's entry
+//!   is read as any other, with no bytes, the log's first among them.
+//! - `each_piece_is_at_most_a_mebibyte`: entries of 300 KiB, so three fit
+//!   in 1 MiB and four do not: a feed comes in pieces of three, each read
+//!   from the next; a top part is the three below its index; one entry is
+//!   one. Plants: a top part an entry short; a piece past 1 MiB.
+//! - `a_sub_s_credit_goes_on_and_a_link_s_stops`: the link thread's row
+//!   (`common/lrows/credit.rs`). Plant: a sub's `CREDIT` stopped.
+//! - `a_real_servers_reader_from_each_start` and `..._below_the_ring`: a
+//!   server's readers over a link from each start, on a row and below it,
+//!   with the ring holding every batch and with it holding the last alone,
+//!   so each read of the log goes through the journal reader.
+//! - `a_grown_groups_reader_from_each_start` and `..._below_the_ring`: the
+//!   same on three servers that start together, whose log begins with the
+//!   member changes that grew it.
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::net::TcpStream;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use ::io::journal::{Dials as JDials, Journal, Start as Begin};
+use ::io::kthread::Call;
+use ::io::reader::{BackRead, JournalReader, LogAsk};
+use ::io::room::Room;
+use ::io::server::Server;
+use ::io::tables::{Table, Tables};
+use common::client::{head, hello, part, sealed, Client, Frames};
+use common::jr::{mark, send, Machine, Opened, Rows, GA, GB, TABLES};
+use common::server::{halted, leads, open, opts, ports, turn_all, Halts};
+use common::Scratch;
+use kernel::flow::Ask;
+use kernel::{Feed, Row, RowBody};
+use rule::plants::red;
+use wire::ask::{begin_ask, put_ask_write, AskKind, Guard, NO_PATH};
+use wire::change::{Step, Type};
+use wire::flow::{delta, end, put_log_read, snap, Start, Until};
+use wire::frame::{self, end_message, CAP, DELTA, END, SNAP};
+use wire::line::health;
+use wire::value::{equals, put_value, Value};
+use wire::{Keys, Reader, Version};
+
+/// Segments of 1 KiB: a few rows each.
+const TINY: JDials = JDials { segment: 1 << 10, margin: 384, cap: 256, row: 128, piece: 256 };
+
+/// Segments of 4 MiB, for rows of 300 KiB.
+const BIG: JDials = JDials { segment: 4 << 20, margin: 1 << 20, cap: 512 << 10, row: 600 << 10, piece: 1 << 20 };
+
+/// A feed of group 0 for sub 1 on link 0, as Node holds it.
+fn feed(ask: Ask, to: u64, next: Option<u64>) -> LogAsk {
+    let feed = Feed { link: 0, sub: 1, resource: 1, group: 0, to, next, owed: next.is_none(), ask };
+    LogAsk { feed, group: GA }
+}
+
+/// A piece's indexes and batches.
+fn got(read: &BackRead) -> Vec<(u64, Vec<u8>)> {
+    assert_eq!(read.entries.len(), read.chains.len());
+    assert!(read.entries.first().is_none_or(|e| e.0 == read.first), "the first is the first fed");
+    read.entries.iter().map(|e| (e.0, e.2.clone())).collect()
+}
+
+/// Group `GA`'s entries of `rows` from `from` to `to`, by index.
+fn want(rows: &[Row], from: u64, to: u64) -> Vec<(u64, Vec<u8>)> {
+    let mut by: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
+    for r in rows.iter().filter(|r| r.group == GA) {
+        match &r.body {
+            RowBody::Entry { index, batch, .. } => drop(by.insert(*index, batch.clone())),
+            RowBody::Member { index, .. } => drop(by.insert(*index, Vec::new())),
+            RowBody::Cut { from } => drop(by.split_off(from)),
+            _ => {}
+        }
+    }
+    by.range(from..=to).map(|(i, b)| (*i, b.clone())).collect()
+}
+
+/// This life's journal on `dials` and the reader of its table `a`, taken
+/// before a row of it is written.
+fn reader(m: &mut Machine, dials: JDials) -> (Opened, Journal, JournalReader) {
+    let (_d, o) = m.life().unwrap();
+    let j = Journal::start(o.files(), Begin { next: o.next, ..Begin::default() }, dials).unwrap();
+    let tables = Tables::new(o.takes.clone(), j.feed(), &[(TABLES[0].0.into(), GA.resource)]);
+    tables.want(TABLES[0].0).unwrap();
+    let end = Instant::now() + Duration::from_secs(10);
+    while !tables.with(TABLES[0].0, |t| matches!(t, Table::Held(..))).unwrap_or(false) {
+        assert!(Instant::now() < end, "the table's take never ended");
+        thread::sleep(Duration::from_millis(1));
+    }
+    (o, j, JournalReader::new(tables, dials.piece))
+}
+
+/// One read of the log, its table held.
+fn log(r: &JournalReader, a: &LogAsk, mark: u64) -> Option<BackRead> {
+    r.log(a, mark).unwrap().expect("the table is held")
+}
+
+#[test]
+fn each_ask_reads_across_segments_as_the_journal_holds_it() {
+    let mut m = Machine::new();
+    let (_o, j, r) = reader(&mut m, TINY);
+    let mut rows = Rows::from(1);
+    let mut all = Vec::new();
+    for k in 0..20 {
+        for g in [GA, GB] {
+            // The log's first entry and one more of `GA`'s, 1 and 21, and
+            // the last below its cut, 34, are a member change's.
+            let b = match (g == GA, k) {
+                (true, 0 | 10) => [vec![rows.member(g)], rows.entries(g, 1, 60)].concat(),
+                (true, 16) => [rows.entries(g, 1, 60), vec![rows.member(g)]].concat(),
+                _ => rows.entries(g, 2, 60),
+            };
+            send(&j, b.clone(), true).unwrap();
+            all.extend(b);
+        }
+    }
+    // A cut from 35, and 35 to 40 again.
+    let mut again = vec![rows.cut(GA, 35)];
+    again.extend(rows.entries(GA, 6, 70));
+    send(&j, again.clone(), true).unwrap();
+    all.extend(again);
+    let mark = *mark(&j, rows.next - 1).unwrap().last().unwrap();
+    // The feed as built: from the log's first index, all of 1 to 40.
+    let read = log(&r, &feed(Ask::From(0), 41, None), mark).expect("1 to 40 are held");
+    assert_eq!(got(&read), want(&all, 1, 40));
+    // Again from its next.
+    let read = log(&r, &feed(Ask::From(0), 41, Some(17)), mark).unwrap();
+    assert_eq!(got(&read), want(&all, 17, 40));
+    // From an index: 30 to 33, the feed's end.
+    let read = log(&r, &feed(Ask::From(30), 34, None), mark).unwrap();
+    assert_eq!(got(&read), want(&all, 30, 33));
+    // The entry at an index: the cut's own, one before it, and a member
+    // change's, the log's first among them.
+    for at in [36, 9, 34, 21, 1] {
+        let read = log(&r, &feed(Ask::From(at), at + 1, None), mark).unwrap();
+        assert_eq!(got(&read), want(&all, at, at), "the entry at {at}");
+    }
+    // The top part below 38: all of 1 to 37, under 1 MiB.
+    let read = log(&r, &feed(Ask::Top, 38, None), mark).unwrap();
+    assert_eq!(got(&read), want(&all, 1, 37));
+    // Below 1 the log holds nothing: an empty piece whose first is 1.
+    let read = log(&r, &feed(Ask::Top, 1, None), mark).unwrap();
+    assert_eq!((read.first, read.entries.len()), (1, 0));
+    // Past the log's end, none is held.
+    assert_eq!(log(&r, &feed(Ask::From(0), 60, Some(45)), mark), None);
+    j.stop();
+}
+
+#[test]
+fn each_piece_is_at_most_a_mebibyte() {
+    let mut m = Machine::new();
+    let (_o, j, r) = reader(&mut m, BIG);
+    let mut rows = Rows::from(1);
+    let mut all = Vec::new();
+    for _ in 0..8 {
+        let b = rows.entries(GA, 1, 300 << 10);
+        send(&j, b.clone(), true).unwrap();
+        all.extend(b);
+    }
+    let mark = *mark(&j, 8).unwrap().last().unwrap();
+    // The feed: 1 to 3, then from each next, 4 to 6 and 7 to 8.
+    let read = log(&r, &feed(Ask::From(0), 9, None), mark).unwrap();
+    assert_eq!(got(&read), want(&all, 1, 3), "three of 300 KiB in the first piece");
+    for (next, last) in [(4, 6), (7, 8)] {
+        let read = log(&r, &feed(Ask::From(0), 9, Some(next)), mark).unwrap();
+        assert_eq!(got(&read), want(&all, next, last), "the piece from {next}");
+    }
+    // The top part below 9: 6 to 8, three again.
+    let read = log(&r, &feed(Ask::Top, 9, None), mark).unwrap();
+    assert_eq!(got(&read), want(&all, 6, 8), "the top part below 9");
+    let read = log(&r, &feed(Ask::Top, 3, None), mark).unwrap();
+    assert_eq!(got(&read), want(&all, 1, 2), "the top part below 3");
+    // The entry at 5, alone.
+    let read = log(&r, &feed(Ask::From(5), 6, None), mark).unwrap();
+    assert_eq!(got(&read), want(&all, 5, 5));
+    j.stop();
+}
+
+#[test]
+fn a_sub_s_credit_goes_on_and_a_link_s_stops() {
+    let rows = common::lrows::credit::CREDIT_ROWS.iter().copied();
+    let red = red(rows.filter(|r| r.0 == "a_sub_s_credit_goes_on_and_a_link_s_stops"));
+    assert!(red.is_empty(), "red rows:\n{}", red.join("\n"));
+}
+
+/// A row a `SNAP` holds: its key's list, its sequence and its value.
+type SnapRow = (Vec<u8>, u64, Vec<u8>);
+
+/// What a reader link had, by sub: each `SNAP` as its rows and its place
+/// in the lens's slot, each record's sequence in order, and each `END`'s
+/// code.
+#[derive(Clone, Debug, Default)]
+struct Had {
+    snaps: Vec<(Vec<SnapRow>, Option<u64>)>,
+    seqs: Vec<u64>,
+    ends: Vec<u8>,
+}
+
+/// Each sub's [`Had`] on a link, and why its reading stopped.
+type Seen = Arc<Mutex<(BTreeMap<u64, Had>, Option<String>)>>;
+
+/// Reads a link's frames on a thread of its own into `seen`, strictly:
+/// a `SNAP` in parts, or with a cut row, is an error, as is a `DELTA`
+/// before its sub's first `SNAP`.
+fn read_link(mut sock: TcpStream, slot: u16, seen: Seen) {
+    thread::spawn(move || {
+        let (mut inb, mut keys) = (Frames::default(), Keys::new());
+        let why = 'link: loop {
+            while let Some(f) = inb.whole() {
+                let Ok(read) = frame::read(&f, CAP) else { break 'link "a frame that does not read".to_string() };
+                let mut s = seen.lock().unwrap();
+                for m in read.messages() {
+                    match m.verb {
+                        SNAP => {
+                            let Ok(p) = snap(m.flags, m.body, &mut keys) else { break 'link "a SNAP".into() };
+                            if !(p.first && p.last) || p.cut || p.piece.is_some() {
+                                break 'link format!("sub {}: a SNAP in parts", p.sub);
+                            }
+                            let rows = p.rows.map(|r| (r.key.bytes().to_vec(), r.version.seq(), r.value.to_vec()));
+                            let at = p.place.and_then(|mut x| x.find(|x| x.0 == slot)).map(|x| x.1.seq());
+                            s.0.entry(p.sub).or_default().snaps.push((rows.collect(), at));
+                        }
+                        DELTA => {
+                            let Ok(d) = delta(m.body, &mut keys) else { break 'link "a DELTA".into() };
+                            let had = s.0.entry(d.sub).or_default();
+                            if had.snaps.is_empty() {
+                                break 'link format!("sub {}: a DELTA before its SNAP", d.sub);
+                            }
+                            had.seqs.extend(d.runs.flat_map(|r| r.records().map(|rec| rec.seq).collect::<Vec<_>>()));
+                        }
+                        END => {
+                            let Ok(e) = end(m.body) else { break 'link "an END".into() };
+                            s.0.entry(e.sub).or_default().ends.push(e.code);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            match inb.more(&mut sock) {
+                Ok(true) => {}
+                Ok(false) => break "ended".into(),
+                Err(e) => break e.to_string(),
+            }
+        };
+        seen.lock().unwrap().1 = Some(why);
+    });
+}
+
+/// A write of ask `n`, number `n` of stream 100: `value` at `path` of the
+/// row `rows`.
+fn put(m: &mut Vec<u8>, n: u64, rows: &[&str], path: &[&str], value: &Value) {
+    let at = begin_ask(m, &head(n, AskKind::Write, 100, n, NO_PATH, 1));
+    let mut v = Vec::new();
+    put_value(&mut v, value);
+    let rows: Vec<Step<'_>> = rows.iter().map(|k| Step::Text(k)).collect();
+    let path: Vec<Step<'_>> = path.iter().map(|k| Step::Text(k)).collect();
+    put_ask_write(m, Type::Update, &rows, &path, None, Some(&v), Guard::None);
+    end_message(m, at, 0).unwrap();
+}
+
+/// An object of int fields.
+fn obj(fields: &[(&str, Value)]) -> Value {
+    Value::Object(fields.iter().map(|(k, v)| ((*k).to_string(), v.clone())).collect())
+}
+
+/// Now, in ms since 1970, as a batch's writer time counts.
+fn now_ms() -> u64 {
+    u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis()).unwrap()
+}
+
+/// A reader: its lens's field path, its start and cursor, the first
+/// sequence it is fed (to 8), and its second `SNAP`'s place, if any:
+/// from `'earliest'`, each slot at the cut's place, here none, so 0
+/// (LOG.md pick 2).
+type Case = (&'static [&'static str], Start, Option<u64>, u64, Option<u64>);
+
+/// Whether server `s` says group 0 has `n` voters and no learner (call 4).
+fn grown(s: &Server, n: u8) -> bool {
+    let a = s.call(Call::Health(Room::new(1 << 16)));
+    let room = a.room.expect("call 4 lends its room back");
+    let group = |body: &[u8]| body.get(16..18) == Some(&[0, 0]) && body.ends_with(&[n, 0]);
+    let mut r = Reader::new(room.filled(a.line));
+    while let (Ok(kind), Ok(len)) = (r.u8(), r.varint()) {
+        let Ok(body) = r.take(len) else { break };
+        if kind == health::GROUP && group(body) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The row: `n` servers that start together, their rings holding
+/// `ring_cap`, their groups grown to `n` voters, so on three the log
+/// begins with member changes; server 0 leads. Eight writes to
+/// partition `p` of group 0, one a batch, sequences 1 to 8: 1 the row
+/// `[p, r]` an object, 2 its `a` an object, 3 its `b`, 4 `a.x`, 5 `b`, 6
+/// `a.x`, 7 `b`, 8 another row `[p, r2]`; a time between 4 and 5, and one
+/// before the servers' first start. Then a reader link, a `SUB` of selector
+/// 4 for each start: at the row as built, and below it, at `[p, r].a`, its
+/// first `SNAP` the row at 7 and its feed from the last whole value at or
+/// before its start, here 2.
+fn each_start(ring_cap: u64, n: u8) -> Result<(), String> {
+    let dirs = Scratch::cluster(n.into());
+    let halts: Halts = Arc::default();
+    let hosts = ports(n.into());
+    let started: Vec<Server> = (0..)
+        .zip(&dirs)
+        .map(|(me, dir)| {
+            let mut o = opts(dir, &hosts, me, &halts);
+            o.flow.ring_cap = ring_cap;
+            o.raft.transfer = Some((kernel::Dials::EVERY_GROUP, 0));
+            Server::start(o).unwrap()
+        })
+        .collect();
+    let all: Vec<&Server> = started.iter().collect();
+    for s in &all {
+        open(s, "orders");
+    }
+    let mut room = Room::new(1 << 20);
+    let ready = || leads(all[0]) && grown(all[0], n);
+    check!(turn_all(&all, &mut room, 30_000, ready), "server 0 leads groups of {n} voters");
+    let id = common::scratch::founded(dirs[0].path(), "shop", "orders");
+    let p = part(0);
+    let slot = wire::slot::slot_of(p.as_bytes(), wire::slot::SLOT_MASK);
+    let (int, a, b) = (|n| Value::Int(n), &["a"][..], &["b"][..]);
+    let writes: [(&[&str], &[&str], Value); 8] = [
+        (&["r"], &[], obj(&[("a", int(1)), ("b", int(1))])),
+        (&["r"], a, obj(&[("x", int(2))])),
+        (&["r"], b, int(3)),
+        (&["r"], &["a", "x"], int(4)),
+        (&["r"], b, int(5)),
+        (&["r"], &["a", "x"], int(6)),
+        (&["r"], b, int(7)),
+        (&["r2"], &[], int(8)),
+    ];
+    let mut c = Client::new(&hosts[0]);
+    let mut time = 0;
+    for (n, (row, path, v)) in (1u64..).zip(&writes) {
+        let mut m = Vec::new();
+        put(&mut m, n, &[&p, row[0]], path, v);
+        c.send(&sealed(&m));
+        check!(turn_all(&all, &mut room, 10_000, || !c.codes(n).is_empty()), "write {n} answered");
+        check!(c.codes(n) == [0], "write {n}: {:?}", c.codes(n));
+        if n == 4 {
+            // A batch is stamped with its thread's last tick, 5 ms back or
+            // more on a busy box, so the time stands well clear of both.
+            thread::sleep(Duration::from_millis(100));
+            time = now_ms();
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+    let v = |q| Start::Version(Version::new(0, q).unwrap());
+    let cases: [Case; 12] = [
+        (&[], Start::Place, Some(4), 5, None),
+        (&[], Start::Earliest, None, 1, Some(0)),
+        (&[], Start::Back(2), None, 6, Some(5)),
+        (&[], v(3), None, 3, Some(2)),
+        (&[], Start::Time(time), None, 5, Some(4)),
+        (&[], Start::Time(1), None, 1, Some(0)),
+        (a, Start::Place, Some(4), 2, None),
+        (a, Start::Earliest, None, 1, Some(0)),
+        (a, Start::Back(2), None, 2, Some(3)),
+        (a, v(6), None, 2, Some(5)),
+        (a, Start::Time(time), None, 2, Some(4)),
+        (a, Start::Time(1), None, 1, Some(0)),
+    ];
+    let mut m = Vec::new();
+    for (sub, (path, start, cursor, ..)) in (1u64..).zip(&cases) {
+        let rows = [Step::Text(&p), Step::Text("r")];
+        let path: Vec<Step<'_>> = path.iter().map(|k| Step::Text(k)).collect();
+        let cursor: Vec<(u16, Version)> = cursor.iter().map(|&q| (slot, Version::new(0, q).unwrap())).collect();
+        put_log_read(&mut m, sub, &id, 0, &cursor, (&rows, &path), *start, Until::Never).unwrap();
+    }
+    let mut sock = TcpStream::connect(&hosts[0]).unwrap();
+    sock.write_all(&[hello(), sealed(&m)].concat()).unwrap();
+    let seen: Seen = Arc::default();
+    read_link(sock.try_clone().unwrap(), slot, Arc::clone(&seen));
+    let fed = |k: usize| (cases[k].3..=8).collect::<Vec<u64>>();
+    let done = || {
+        let s = seen.lock().unwrap();
+        s.1.is_some() || (0..cases.len()).all(|k| s.0.get(&(k as u64 + 1)).is_some_and(|h| h.seqs == fed(k)))
+    };
+    let fed_all = turn_all(&all, &mut room, 20_000, done);
+    let (had, why) = seen.lock().unwrap().clone();
+    check!(started.into_iter().all(Server::stop), "a clean stop");
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    check!(why.is_none(), "the reader link: {why:?}");
+    // The row `[p, r]` now, at 7.
+    let mut key = Vec::new();
+    wire::change::put_steps(&mut key, &[Step::Text(&p), Step::Text("r")]);
+    let mut now = Vec::new();
+    put_value(&mut now, &obj(&[("a", obj(&[("x", int(6))])), ("b", int(7))]));
+    for (k, (path, start, _, _, second)) in cases.iter().enumerate() {
+        let h = had.get(&(k as u64 + 1)).cloned().unwrap_or_default();
+        let at = format!("{n} servers, ring {ring_cap}, lens path {path:?}, {start:?}");
+        check!(h.ends.is_empty(), "{at}: ended {:?}", h.ends);
+        check!(h.seqs == fed(k), "{at}: fed {:?}, want {:?}", h.seqs, fed(k));
+        let places: Vec<Option<u64>> = h.snaps.iter().map(|x| x.1).collect();
+        let mut want = vec![Some(8)];
+        want.extend(second.map(Some));
+        check!(places == want, "{at}: the SNAPs' places {places:?}, want {want:?}");
+        let first = &h.snaps[0].0;
+        let holds = first.len() == 1 && first[0].0 == key && first[0].1 == 7 && equals(&first[0].2, &now);
+        check!(if path.is_empty() { first.is_empty() } else { holds }, "{at}: the first SNAP's rows {first:?}");
+        check!(h.snaps.iter().skip(1).all(|x| x.0.is_empty()), "{at}: a second SNAP of rows");
+    }
+    check!(fed_all, "not every reader was fed");
+    Ok(())
+}
+
+#[test]
+fn a_real_servers_reader_from_each_start() {
+    each_start(kernel::flow::RING_CAP, 1).unwrap();
+}
+
+#[test]
+fn a_real_servers_reader_from_each_start_below_the_ring() {
+    each_start(1, 1).unwrap();
+}
+
+#[test]
+fn a_grown_groups_reader_from_each_start() {
+    each_start(kernel::flow::RING_CAP, 3).unwrap();
+}
+
+#[test]
+fn a_grown_groups_reader_from_each_start_below_the_ring() {
+    each_start(1, 3).unwrap();
+}

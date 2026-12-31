@@ -33,7 +33,7 @@ import { type Attempt } from './attempt.ts'
 import { Stream, Streams } from './stream.ts'
 import { Ack, Handle, ended } from './handle.ts'
 import { depthOf, noKey, textKey } from './key.ts'
-import { GIVEN, MARKED, NO_LEASE, type NoTie, type Tally, encodeMark, encodeWrite, hookOf, type Issued, type Item, itemAtIssue, optsOf, touchAtIssue } from './write.ts'
+import { GIVEN, MARKED, NO_LEASE, type NoTie, READ, type Tally, encodeMark, encodeWrite, hookOf, type Issued, type Item, itemAtIssue, optsOf, touchAtIssue } from './write.ts'
 import { type Batched, batchAtIssue } from './batch.ts'
 import { roomAtIssue } from './room.ts'
 import { callAtIssue } from './call.ts'
@@ -159,6 +159,8 @@ export class Client {
       fault: (link, e) => { this.#fault(link, e) },
       print: opts.print ?? print,
       moved: (res) => { this.#behind.moved(res) },
+      lined: (reader) => this.#attempts.lined(reader),
+      whenShort: () => this.#attempts.whenShort(),
     }
     this.#net = net
     this.reads = new Selections(net)
@@ -280,7 +282,7 @@ export class Client {
     // Only a deriver's e carries a hook, so the write it takes is marked, and encoded once here
     // (2.15): `writeGiven` sends it later.
     const body = encodeWrite(name, item, true, this.tally)
-    return body instanceof FeroError ? body : hook({ ...item, resource: name, body })
+    return body instanceof FeroError ? body : hook({ ...item, resource: name, body, reader: (o.from as { [READ]?: unknown })[READ] })
   }
 
   /**
@@ -356,7 +358,7 @@ export class Client {
     if (w.resource !== name) throw new RangeError(`fero: a write to ${w.resource} issued on ${name}`)
     if (!given.stream.mark) throw new RangeError('fero: a write the hook took goes on a deriver\'s stream, bit 63 set')
     if (w.body.kind !== 'item' || !w.body.marked) throw new RangeError('fero: a write the hook took, encoded marked')
-    return this.#attempts.issue(to, { kind: 'write', stream: given.stream, given: given.number, marked: true, key: w.key, body: w.body }) as Handle<Ack>
+    return this.#attempts.issue(to, { kind: 'write', stream: given.stream, given: given.number, marked: true, key: w.key, body: w.body, reader: w.reader }) as Handle<Ack>
   }
 
   /** `touch({ ttl, if })` on a row's lens, or `f.touch([k], opts)` (2.29): the row's end anew, its value kept. Answered as a set is. */
@@ -447,6 +449,18 @@ export class Client {
     const key = readKey(res.name, steps)
     if (key instanceof FeroError) throw key
     return this.reads.connect(res, key.rows, key.path, fn)
+  }
+
+  /**
+   * `changes(opts)` on the root or at `steps` (log.ts; spec/LOG.md pick 9): its reader, opened at
+   * the call. Its arguments and its key are checked at issue, and a refusal throws there.
+   */
+  changes(at: Resource | Holder, steps: readonly unknown[], args: readonly unknown[]): unknown {
+    const to = this.#to(at, 'changes()', null)
+    if (to instanceof FeroError) throw to
+    const key = readKey(to.res.name, steps)
+    if (key instanceof FeroError) throw key
+    return this.reads.logs.open(to.res, key.rows, key.path, args[0])
   }
 
   /** `get()` on the root or at `steps` (2.9): a promise of the value. */

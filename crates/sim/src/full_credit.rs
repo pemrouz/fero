@@ -376,7 +376,7 @@ impl FullWorld {
     /// Under `one`, a frame of link `nl` before its thread takes it: on a
     /// client link, each `CREDIT` in it, read as the link thread reads it.
     /// Whether the frame stops there: on a credited link, one that reads
-    /// and holds only `CREDIT`s, or nothing.
+    /// and holds only the link's `CREDIT`s, or nothing.
     pub(crate) fn credits_in(&mut self, server: u32, nl: u32, bytes: &[u8], out: &mut Out<'_, Msg>) -> bool {
         let client = nl & kernel::DIRECTORY == 0 && !self.is_member(server, nl);
         let Some((any, alone)) = credits(bytes).filter(|_| client) else { return false };
@@ -385,11 +385,31 @@ impl FullWorld {
         }
         // One that does not read goes on whole, as the link thread's reader
         // refuses it (`links.3`).
-        let Some(told) = credits_read(bytes) else { return false };
-        for n in told {
-            self.credit_told(server, nl, n, out);
+        let Ok(f) = frame::read(bytes, frame::CAP) else { return false };
+        let passes =
+            self.credits_told(server, nl, f.messages().filter(|m| m.verb == frame::CREDIT).map(|m| m.body), out);
+        alone && !passes && !self.pacing.credits_up && self.pacing.credits.contains_key(&(server, nl))
+    }
+
+    /// Each `CREDIT` of a frame of client link `nl`, as the link thread
+    /// tells it (`credit::told`): the link's own, sub 0, counts; a sub's
+    /// own, or one that does not read, counts nothing, and the frame goes
+    /// on to the kernel threads (spec/LOG.md pick 8). Whether one did.
+    fn credits_told<'b>(
+        &mut self,
+        server: u32,
+        nl: u32,
+        bodies: impl Iterator<Item = &'b [u8]>,
+        out: &mut Out<'_, Msg>,
+    ) -> bool {
+        let mut passes = false;
+        for body in bodies {
+            match wire::flow::sub_credit(body) {
+                Ok((0, n)) => self.credit_told(server, nl, n, out),
+                _ => passes = true,
+            }
         }
-        alone && !self.pacing.credits_up && self.pacing.credits.contains_key(&(server, nl))
+        passes
     }
 
     /// Under `group`, the `CREDIT`s of a frame read on client link `nl`,
@@ -403,14 +423,10 @@ impl FullWorld {
         bytes: &[u8],
         out: &mut Out<'_, Msg>,
     ) -> bool {
-        let of = |p: &&wire::parts::Part| p.verb == frame::CREDIT;
-        let told: Vec<u64> =
-            parts.messages.iter().filter(of).map(|p| wire::flow::credit(parts.body(bytes, p)).unwrap_or(0)).collect();
-        let alone = told.len() == parts.messages.len();
-        for n in told {
-            self.credit_told(server, nl, n, out);
-        }
-        alone && !self.pacing.credits_up && self.pacing.credits.contains_key(&(server, nl))
+        let alone = parts.messages.iter().all(|p| p.verb == frame::CREDIT);
+        let bodies = parts.messages.iter().filter(|p| p.verb == frame::CREDIT).map(|p| parts.body(bytes, p));
+        let passes = self.credits_told(server, nl, bodies, out);
+        alone && !passes && !self.pacing.credits_up && self.pacing.credits.contains_key(&(server, nl))
     }
 
     /// A `CREDIT` of `bytes` read on client link `nl`: the first is its

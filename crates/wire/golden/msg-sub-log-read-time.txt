@@ -1,0 +1,14 @@
+= {"form":"sub","sub":"13","resource":"07070707070707070707070707070707","selector":"4","mode":"2","group":"0","cursor":[],"key":null,"log":{"rows":[],"path":[],"start":["time","1767000000000"],"end":["time","1767003600000"]}}
+30                                               # SHAPES 7.2 field 1 verb: 0x30, SUB (11.1)
+00                                               # SHAPES 7.2 field 2 flags: none
+26 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 38 bytes of body
+0d                                               # SHAPES 7.6 SUB field 1 sub number: 13
+07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.6 SUB field 2 resource id: id16
+04                                               # SHAPES 7.6 SUB field 3 selector kind: 4 (11.8)
+02                                               # SHAPES 7.6 SUB field 4 mode: 2, log
+00 00                                            # SHAPES 7.6 SUB field 5 group number: u16, 0
+00                                               # SHAPES 7.6 SUB field 6 cursor, as SHAPES 3.3 fields 4 to 6: count, 0
+00                                               # SHAPES 7.6 SUB field 7 log read: the lens, as SHAPES 5.1 field 2: row key, 0 steps, the root
+00                                               # SHAPES 7.6 SUB field 7 log read: the lens: field path, 0 steps
+04 80 8c a1 cb b6 33                             # SHAPES 7.6 SUB field 7 log read: start, u8: 4, a time: varint, 1767000000000 ms since 1970
+03 80 e9 fc cc b6 33                             # SHAPES 7.6 SUB field 7 log read: end, u8: 3, a time: varint, 1767003600000 ms since 1970

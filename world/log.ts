@@ -180,6 +180,14 @@ export const readLog = (resource: string, id: Uint8Array, group: number, bytes: 
   return { resource, group, records, times }
 }
 
+/** How many batches `bytes` hold, one after another, each its own length long. */
+export const batchesIn = (bytes: Uint8Array): number => {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  let n = 0
+  for (let at = 0; at < bytes.length; at += dv.getUint32(at, true)) n++
+  return n
+}
+
 /** One record, named for the monitors. */
 const recOf = (resource: string, group: number, at: number, batch: number, time: number, record: LogRecord): Rec => {
   const what = `${resource} group ${group} record ${at}`

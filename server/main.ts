@@ -145,9 +145,9 @@ export const waitLine = (name: string, since: number, why: Why | null, file: str
   const state = 'waits for a holder'
   if (why === null) {
     return { name, state, since, file, line:
-      `${name} is waiting for its data. This project's store says ${name} was made before, but no server running now holds it. ` +
+      `${name} is waiting for its data. This project's store says ${name} was made before, and no server has answered for it yet. ` +
       `If the servers that hold it will come back, start them and ${name} opens. ` +
-      `If that data is really gone, stop every server, delete ${file}, and start again: ${name} is then made new and empty.` }
+      `Only if no copy of its data is left anywhere: stop every server, delete ${file}, and start again: ${name} is then made new and empty.` }
   }
   if (why.held) {
     return { name, state, since, file: why.file, line:

@@ -10,8 +10,13 @@
 //!   then fits, and form 14 goes. At `out` 0 a message past W goes alone.
 //!   `Sent` sums to what was handed. Red with `subscribe.33` off: the
 //!   frame sent past W whole.
-//! - `a_credit_of_another_sub_closes_bad_shape`: sub 1 does not decode
-//!   (`links.3`).
+//! - `a_sub_credit_is_no_links`: a log reader's own `CREDIT` (spec/LOG.md
+//!   pick 8) keeps the link open and makes no window: the link's after it
+//!   is. Red with it read as the link's.
+//! - `a_sub_s_credit_goes_on_and_a_link_s_stops`: past the link's window,
+//!   a frame of the link's `CREDIT`s alone stops at the link thread, and
+//!   one of a log reader's own goes up to its thread (pick 8). Red with
+//!   the sub's stopped.
 //! - `forms_go_to_each_thread_with_a_sub`: under `group`, a sub on thread
 //!   1: form 13 to it alone; a sub on thread 2 while a frame waits: form
 //!   13 to thread 2 before its `SUB`; form 14 to both. Thread 0 takes no
@@ -51,7 +56,8 @@ use super::*;
 /// The rows, on real sockets.
 pub const CREDIT_ROWS: &[(&str, Row)] = &[
     ("a_frame_past_the_window_waits_and_one_goes_at_out_0", a_frame_past_the_window_waits_and_one_goes_at_out_0),
-    ("a_credit_of_another_sub_closes_bad_shape", a_credit_of_another_sub_closes_bad_shape),
+    ("a_sub_credit_is_no_links", a_sub_credit_is_no_links),
+    ("a_sub_s_credit_goes_on_and_a_link_s_stops", a_sub_s_credit_goes_on_and_a_link_s_stops),
     ("forms_go_to_each_thread_with_a_sub", forms_go_to_each_thread_with_a_sub),
     ("a_window_after_the_sub_reaches_its_thread", a_window_after_the_sub_reaches_its_thread),
     ("a_frame_behind_a_held_one_waits", a_frame_behind_a_held_one_waits),
@@ -226,12 +232,26 @@ fn a_released_frame_waits_no_more() -> Result<(), String> {
     side.stop()
 }
 
-fn a_credit_of_another_sub_closes_bad_shape() -> Result<(), String> {
+fn a_sub_credit_is_no_links() -> Result<(), String> {
+    let mut side = Side::start(&ports(1), 0, QUIET, 64)?;
+    let (mut c, link) = client_up(&mut side)?;
+    c.write_all(&credit(1, 1000)).unwrap();
+    told(&mut side, &mut c, &credit(0, 100))?;
+    side.send(Out::Frame { link, frame: Outgoing::whole(frame_of(&[delta(1, 60), delta(2, 60)])) });
+    check!(read_frame(&mut c).ok() == Some(frame_of(&[delta(1, 60)])), "not the message that fits the link's window");
+    check!(side.links().closes(Close::Shape) == 0, "closed bad-shape");
+    side.stop()
+}
+
+fn a_sub_s_credit_goes_on_and_a_link_s_stops() -> Result<(), String> {
     let mut side = Side::start(&ports(1), 0, QUIET, 64)?;
     let (mut c, _) = client_up(&mut side)?;
-    c.write_all(&credit(1, 100)).unwrap();
-    check!(ended_within(&mut c, WAIT_MS), "the link stayed up");
-    check!(side.links().closes(Close::Shape) == 1, "closed {} times bad-shape", side.links().closes(Close::Shape));
+    let credits = |s: &Side| s.a.iter().filter(|x| holds(x, CREDIT)).count();
+    told(&mut side, &mut c, &credit(0, 100))?;
+    told(&mut side, &mut c, &credit(0, 50))?;
+    check!(credits(&side) == 0, "a frame of the link's CREDITs went up");
+    told(&mut side, &mut c, &credit(3, 1000))?;
+    check!(credits(&side) == 1, "the log reader's CREDIT did not go up");
     side.stop()
 }
 

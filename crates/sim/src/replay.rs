@@ -319,12 +319,12 @@ pub struct Made<'a> {
 }
 
 /// The rows a real life's takes read, each group's apart, in the order
-/// read (spec/DISK.md 2.3 step 2). Its restores and read-backs number a
-/// group's rows from 1: these, then the group's own rows in the life's
+/// read (spec/DISK.md 2.3 step 2). Its restores, read-backs and log reads
+/// number a group's rows from 1: these, then the group's own rows in the life's
 /// view (step 5).
 pub type Taken<'a> = &'a [(tape::Group, Vec<&'a [u8]>)];
 
-/// The rows of `g` a real life's restore or read-back numbers from 1
+/// The rows of `g` a real life's restore, read-back or log read numbers from 1
 /// ([`Taken`]): what its take read, then its own rows of `g` in the view,
 /// as far as `own` lets them go: by chain number under `one`, by count of
 /// the group's rows under every other setting.
@@ -631,7 +631,19 @@ fn replay_with(
                 NodeIn::Log { link, sub, read: LogRead::From { first, cut: &cut } }
             }
             Event::Past { link, sub, index, entry } => {
-                let batch = named(entry, rows, n)?.first().copied().unwrap_or_default();
+                let seq;
+                let from = match made.taken {
+                    Some(t) => {
+                        // The feed names the group whose rows it numbers.
+                        let f = node.feeds().find(|f| (f.link, f.sub) == (link, sub));
+                        let g = f.and_then(|f| Some(tape::Group { resource: node.id(f.resource)?, group: f.group }));
+                        let g = g.ok_or_else(|| format!("input {n}: a log read no feed waits for"))?;
+                        seq = numbered(t, g, rows, (false, u64::MAX));
+                        &seq[..]
+                    }
+                    None => rows,
+                };
+                let batch = named(entry, from, n)?.first().copied().unwrap_or_default();
                 NodeIn::Log { link, sub, read: LogRead::Past { index, batch, chain: entry.first } }
             }
             // The disk's answers (spec/SHELL.md 5.1), their rows read from

@@ -223,7 +223,7 @@ fn messages(
                 crate::flow::end(m.body)?;
             }
             CREDIT if role == Role::Client => {
-                crate::flow::credit(m.body)?;
+                crate::flow::sub_credit(m.body)?;
             }
             ANSWER if member => {
                 crate::answer::answer(m.flags, m.body, keys)?;

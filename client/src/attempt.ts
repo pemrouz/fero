@@ -90,6 +90,10 @@ export interface Attempt {
   last: number | null
   /** A root call's turn through its resource's seeds while no link is up: each lost link turns it (2.4, "Routing"). */
   turn: number
+  /** While it holds true, the attempt waits to go: a log reader not open yet (`changes.1`). */
+  held?: (() => boolean) | null
+  /** A deriver's write whose `from` was a log entry: that entry's reader (`srchi-marks.13`). */
+  reader?: unknown
   /** Ends its handle. */
   readonly end: (ok: boolean, value: unknown) => void
 }

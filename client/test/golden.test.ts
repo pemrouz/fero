@@ -32,7 +32,7 @@ import { type Message, CAP, ANSWER, ASK, CREDIT, DELTA, END, HELLO, PING, SNAP, 
 import { type SlotAt, checkCursor, putCursor, readCursorLoose } from '../src/codec/cursor.ts'
 import { putHello, putPing, readHello, readPing } from '../src/codec/link.ts'
 import { type Answer, type CheckAnswer, putAnswer, readAnswer } from '../src/codec/answer.ts'
-import { type Delta, type Snap, type Sub, type End, putCredit, putDelta, putEnd, putSnap, putSub, readCredit, readDelta, readEnd, readSnap, readSub } from '../src/codec/flow.ts'
+import { type Delta, type Snap, type Sub, type End, type LogRead, type Start, type Until, putCredit, putDelta, putEnd, putSnap, putSub, readCredit, readDelta, readEnd, readSnap, readSub } from '../src/codec/flow.ts'
 import { PAST_SAFE, hex } from './bytes.ts'
 import { GOLDEN, type J, changeOf, parse, partsOf, stepOf, unhex, valueOf, writeOf } from './golden.ts'
 
@@ -197,13 +197,33 @@ const answerJson = (a: Answer): J => ({
   home: nullOr(a.home, String), ...(a.grant == null ? {} : { grant: String(a.grant) }),
 })
 
+// A log read's start and end, as wire's golden test prints them: a kind, then what it names.
+const startOf = (j: J): Start => j[0] === 'version' ? { kind: 'version', version: partsOf(j[1]) }
+  : j[0] === 'back' ? { kind: 'back', count: Number(j[1]) }
+  : j[0] === 'time' ? { kind: 'time', ms: Number(j[1]) }
+  : { kind: j[0] }
+const startJson = (s: Start): J => s.kind === 'version' ? ['version', partsJson(s.version)]
+  : s.kind === 'back' ? ['back', String(s.count)]
+  : s.kind === 'time' ? ['time', String(s.ms)]
+  : [s.kind]
+const untilOf = (j: J): Until => j[0] === 'place' ? { kind: 'place', place: slotsOf(j[1]) }
+  : j[0] === 'version' ? { kind: 'version', version: partsOf(j[1]) }
+  : j[0] === 'time' ? { kind: 'time', ms: Number(j[1]) }
+  : { kind: 'never' }
+const untilJson = (u: Until): J => u.kind === 'place' ? ['place', slotsJson(u.place)]
+  : u.kind === 'version' ? ['version', partsJson(u.version)]
+  : u.kind === 'time' ? ['time', String(u.ms)]
+  : ['never']
+const logOf = (j: J): LogRead => ({ rows: j.rows.map(stepOf), path: j.path.map(stepOf), start: startOf(j.start), end: untilOf(j.end) })
+const logJson = (l: LogRead): J => ({ rows: l.rows.map(stepJson), path: l.path.map(stepJson), start: startJson(l.start), end: untilJson(l.end) })
+// A log read's body names itself only on a log read, so a file of before reads as it did.
 const subOf = (m: J): Sub => ({
   sub: Number(m.sub), resource: idOf(m.resource), selector: Number(m.selector), mode: Number(m.mode), group: Number(m.group),
-  cursor: slotsOf(m.cursor), key: nullOr(m.key, (k: J) => k.map(stepOf)),
+  cursor: slotsOf(m.cursor), key: nullOr(m.key, (k: J) => k.map(stepOf)), ...(m.log === undefined ? {} : { log: logOf(m.log) }),
 })
 const subJson = (s: Sub): J => ({
   sub: String(s.sub), resource: hex(s.resource), selector: String(s.selector), mode: String(s.mode), group: String(s.group),
-  cursor: slotsJson(s.cursor), key: nullOr(s.key, (k) => k.map(stepJson)),
+  cursor: slotsJson(s.cursor), key: nullOr(s.key, (k) => k.map(stepJson)), ...(s.log === undefined ? {} : { log: logJson(s.log) }),
 })
 // A SNAP's meaning names `cut` and `piece` only when set; its cut row, last of its rows, has
 // `whole` and `piece` in place of `value`.
@@ -419,7 +439,7 @@ const FORMS: Record<string, Form> = {
   snap: message(SNAP, snapOf, putSnap, (m) => readSnap(m.flags, m.body), snapJson),
   delta: message(DELTA, deltaOf, putDelta, (m) => readDelta(m.body), deltaJson),
   end: message(END, endOf, putEnd, (m) => readEnd(m.body), endJson),
-  credit: message(CREDIT, (m) => Number(m.bytes), putCredit, (m) => readCredit(m.body), (bytes) => ({ sub: '0', bytes: String(bytes) })),
+  credit: message(CREDIT, (m) => ({ sub: Number(m.sub), bytes: Number(m.bytes) }), (w, c) => putCredit(w, c.sub, c.bytes), (m) => readCredit(m.body), (c) => ({ sub: String(c.sub), bytes: String(c.bytes) })),
 }
 
 /** A meaning with its "form" taken off, as the codec gives it back. */

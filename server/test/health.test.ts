@@ -60,7 +60,7 @@ test('an open that waits for a holder (kind 15) is said once in the log and list
     m.turn()
     const w = waitLine('orders', since, null, file('orders'))
     assert.deepEqual(said, [w.line])
-    assert.match(w.line, /^orders is waiting for its data\. .* delete \/r\/objects\/id-orders, and start again: orders is then made new and empty\.$/)
+    assert.match(w.line, /^orders is waiting for its data\. .* no server has answered for it yet\. .* Only if no copy of its data is left anywhere: stop every server, delete \/r\/objects\/id-orders, and start again: orders is then made new and empty\.$/)
     assert.deepEqual([w.state, w.since, w.file], ['waits for a holder', since, file('orders')])
     assert.deepEqual(m.holders(), [w])
     assert.deepEqual(waiting(m.holders(), [copy(0), copy(2, 1)]), [w], 'no leader of group 0: it waits')

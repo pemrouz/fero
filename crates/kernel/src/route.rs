@@ -48,7 +48,7 @@ use wire::answer::{put_answer, put_check_answer, put_granted, Answer as Said, Gr
 use wire::answer::{Grant, DONE, NO_LEADER_HINT, WRONG_CLUSTER};
 use wire::ask::{ask as read_ask, Ask, AskKind, AskParts, Item};
 use wire::code::RETRY;
-use wire::frame::{self, ANSWER, ASK, CAP, END, HEAD, SUB};
+use wire::frame::{self, ANSWER, ASK, CAP, CREDIT, END, HEAD, SUB};
 use wire::line::call::OPEN;
 use wire::line::item;
 use wire::link::Role;
@@ -129,7 +129,7 @@ impl Node {
                     self.relayed(*k, &bytes, out);
                     continue;
                 }
-                SUB | END => {
+                SUB | END | CREDIT => {
                     self.remote_sub(k.link, k.verb, body);
                     continue;
                 }

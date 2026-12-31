@@ -51,6 +51,19 @@ export const now = (): number => {
   return w !== null ? w.now() : Date.now()
 }
 
+/**
+ * The milliseconds of a Date app code gave as a time (a position, spec/LOG.md pick 10), NaN
+ * for one not valid, or null for a value that is no Date. It reads no clock: it lives here
+ * because only this file names the Date class.
+ */
+export const dateMs = (v: unknown): number | null => (v instanceof Date ? v.getTime() : null)
+
+/** A time as app code's types give it (a position): only this file names the Date class. */
+export type When = Date
+
+/** A signal that ends a read, as app code's types give it (`changes({ signal })`): only this file names it. */
+export type Stop = AbortSignal
+
 /** A clock that never goes back, in milliseconds, for timers and deadlines: world time under a world. */
 export const mono = (): number => {
   const w = sources()

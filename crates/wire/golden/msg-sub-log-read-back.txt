@@ -1,0 +1,16 @@
+= {"form":"sub","sub":"11","resource":"07070707070707070707070707070707","selector":"4","mode":"2","group":"0","cursor":[{"slot":"655","at":{"epoch":"0","seq":"12"}}],"key":null,"log":{"rows":[["text","eu"]],"path":[["text","name"]],"start":["back","5"],"end":["time","1767000360000"]}}
+30                                               # SHAPES 7.2 field 1 verb: 0x30, SUB (11.1)
+00                                               # SHAPES 7.2 field 2 flags: none
+2f 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 47 bytes of body
+0b                                               # SHAPES 7.6 SUB field 1 sub number: 11
+07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.6 SUB field 2 resource id: id16
+04                                               # SHAPES 7.6 SUB field 3 selector kind: 4 (11.8)
+02                                               # SHAPES 7.6 SUB field 4 mode: 2, log
+00 00                                            # SHAPES 7.6 SUB field 5 group number: u16, 0
+01                                               # SHAPES 7.6 SUB field 6 cursor, as SHAPES 3.3 fields 4 to 6: count, 1
+8f 02                                            # SHAPES 7.6 SUB field 6 cursor, as SHAPES 3.3 fields 4 to 6: slot, u16, 655
+00 0c                                            # SHAPES 7.6 SUB field 6 cursor, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 12
+01 01 02 65 75                                   # SHAPES 7.6 SUB field 7 log read: the lens, as SHAPES 5.1 field 2: row key, 1 step
+01 01 04 6e 61 6d 65                             # SHAPES 7.6 SUB field 7 log read: the lens: field path, 1 step
+03 05                                            # SHAPES 7.6 SUB field 7 log read: start, u8: 3, a count back: varint, 5
+03 c0 88 b7 cb b6 33                             # SHAPES 7.6 SUB field 7 log read: end, u8: 3, a time: varint, 1767000360000 ms since 1970

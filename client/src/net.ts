@@ -37,4 +37,8 @@ export interface Net {
   readonly print: Printer
   /** A selection's cursor moved or a selection ended: writes waiting on it may resolve (`subscribe.25`). */
   moved(res: string): void
+  /** Whether the queue's line holds a write whose `from` is an entry of `reader` (`srchi-marks.13`). */
+  lined(reader: unknown): boolean
+  /** Resolves once the queue's line is short. */
+  whenShort(): Promise<void>
 }

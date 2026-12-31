@@ -127,6 +127,34 @@ fn n_lost_a_lost_table_s_readers_are_sent_to_its_holder() {
     }
 }
 
+/// A reader of the log below the ring, of a lost table (spec/LOG.md pick
+/// 5): one on a link ends `moved` too, and its feed goes. The app's own
+/// keeps its feed, which names no read while the folder is another
+/// server's, and goes on from its place once the folder is held again.
+#[test]
+fn n_lost_a_lost_table_s_log_is_not_read() {
+    let mut t = T::dialed(Dials { ring_cap: 1, ..DIALS });
+    t.gain(0, 1);
+    t.client(3);
+    let (p, s) = (part(0), slot(&part(0)));
+    for n in 1..4 {
+        t.commit(3, &p, n);
+    }
+    let mut read = Vec::new();
+    let (start, never) = (wire::flow::Start::Earliest, wire::flow::Until::Never);
+    wire::flow::put_log_read(&mut read, 5, &id(), 0, &[], (&[], &[]), start, never).unwrap();
+    t.frame(3, &framed(&read, 1));
+    t.call3(&reader(1, &[(s, 0)]));
+    let feeds = |t: &T| t.node.feeds().map(|f| (f.link, f.sub)).collect::<Vec<_>>();
+    assert_eq!(feeds(&t), [(0, 1), (3, 5)]);
+    t.step(NodeIn::Hand(Hand::Holder { resource: 1, address: B }));
+    assert_eq!(ends(&t, 3), [(5, MOVED, Some(String::from(B)))]);
+    assert_eq!(feeds(&t), [], "its log is another server's");
+    t.step(NodeIn::Store { resource: 1, form: KEEP, id: id() });
+    assert_eq!(feeds(&t), [(0, 1)], "held again: the app's own reader goes on");
+    t.done();
+}
+
 /// The open the app was given still stands: the step that loses the table
 /// asks the store thread for it once, as a first open does, with no open of
 /// its name; asks go to whoever `io` says holds it. Once `io` holds it, its

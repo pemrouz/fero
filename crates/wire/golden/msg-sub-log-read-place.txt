@@ -1,0 +1,17 @@
+= {"form":"sub","sub":"8","resource":"07070707070707070707070707070707","selector":"4","mode":"2","group":"0","cursor":[{"slot":"655","at":{"epoch":"0","seq":"12"}}],"key":null,"log":{"rows":[["text","eu"]],"path":[],"start":["place"],"end":["place",[]]}}
+30                                               # SHAPES 7.2 field 1 verb: 0x30, SUB (11.1)
+00                                               # SHAPES 7.2 field 2 flags: none
+23 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 35 bytes of body
+08                                               # SHAPES 7.6 SUB field 1 sub number: 8
+07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.6 SUB field 2 resource id: id16
+04                                               # SHAPES 7.6 SUB field 3 selector kind: 4 (11.8)
+02                                               # SHAPES 7.6 SUB field 4 mode: 2, log
+00 00                                            # SHAPES 7.6 SUB field 5 group number: u16, 0
+01                                               # SHAPES 7.6 SUB field 6 cursor, as SHAPES 3.3 fields 4 to 6: count, 1
+8f 02                                            # SHAPES 7.6 SUB field 6 cursor, as SHAPES 3.3 fields 4 to 6: slot, u16, 655
+00 0c                                            # SHAPES 7.6 SUB field 6 cursor, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 12
+01 01 02 65 75                                   # SHAPES 7.6 SUB field 7 log read: the lens, as SHAPES 5.1 field 2: row key, 1 step
+00                                               # SHAPES 7.6 SUB field 7 log read: the lens: field path, 0 steps
+00                                               # SHAPES 7.6 SUB field 7 log read: start, u8: 0, after field 6's place
+01                                               # SHAPES 7.6 SUB field 7 log read: end, u8: 1, a place, drawn as field 6: none, so now
+00                                               # SHAPES 7.6 SUB field 7 log read: end place, as SHAPES 3.3 fields 4 to 6: count, 0

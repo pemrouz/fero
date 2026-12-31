@@ -23,13 +23,13 @@ const PLANTS: [(Option<&str>, Dials, u64, &str, &str); 9] = [
     (Some("dir-lease.2"), AS_IS, 1, "monitor: root:", "applied in term 1, reads None"),
     // Two holders each go on: `raft` reads the slip, or clause (1).
     (Some("dir-lease.8"), AS_IS, 1, "monitor: raft:", "applied a different entry"),
-    (Some("dir-lease.8"), AS_IS, 3, "monitor: root:", "beaten at hold"),
+    (Some("dir-lease.8"), AS_IS, 8, "monitor: root:", "beaten at hold"),
     // No second list, so two hold one table.
-    (Some("dir-lease.13"), AS_IS, 32, "monitor: finish:", "holds other rows"),
+    (Some("dir-lease.13"), AS_IS, 198, "monitor: finish:", "holds other rows"),
     // Clause (2): a crash of the computer loses the `start`.
     (Some("dir-lease.16"), AS_IS, 6, "monitor: root:", "reads None"),
     // Lines before the place `start` names are lost to the next holder.
-    (Some("dir-lease.16/place"), AS_IS, 26, "monitor: one-leader:", "two leaders in term"),
+    (Some("dir-lease.16/place"), AS_IS, 82, "monitor: one-leader:", "two leaders in term"),
     // Clause (4): a line past its range counts.
     (Some("dir-lease.17"), AS_IS, 1, "monitor: root:", "a row counted"),
     (None, Dials { mark_first: true, ..AS_IS }, 3, "monitor: raft:", "applied a different entry"),
@@ -40,7 +40,7 @@ const PLANTS: [(Option<&str>, Dials, u64, &str, &str); 9] = [
 /// holder at rest that looks at nothing, and a restore that waits for a
 /// live holder with every later one of its thread behind it.
 const OWES: [(Setting, u64, &str); 3] = [
-    (Setting::Group, 370, "server 0's table totals is Held"),
+    (Setting::Group, 328, "server 1's table totals is Held"),
     (Setting::One, 46, "server 2's table totals is Held"),
     (Setting::One, 40, "held by server 1, has no copy that leads"),
 ];
@@ -50,8 +50,8 @@ const OWES: [(Setting, u64, &str); 3] = [
 /// holder below it answers on; and a second log under the table's old id,
 /// read by a server that keeps the rows of the first.
 const GONE: [(Setting, u64, &str, &str); 2] = [
-    (Setting::Group, 2029, "monitor: root:", "beaten at hold 2 of orders"),
-    (Setting::One, 3965, "kernel:", "batch starts at offset 12"),
+    (Setting::One, 6487, "monitor: root:", "beaten at hold 2 of totals"),
+    (Setting::Group, 6924, "kernel:", "batch starts at offset 10"),
 ];
 
 /// A seed run whole in a fresh world: its red text, if any; what it reached
@@ -114,8 +114,8 @@ fn a_shared_root_is_green_and_each_plant_and_owed_answer_is_red_by_name() {
         let got = run(FullConfig::ROOT_GONE, setting, seed, None, AS_IS, none);
         wants(format!("root-gone {} seed {seed}", setting.name()), got, Some((starts, piece)));
     }
-    let got = run(FullConfig::ROOT_GONE, Setting::Group, 2029, None, OWED, none);
-    wants(String::from("root-gone group seed 2029 owed"), got, Some(("monitor: finish:", "not settled")));
+    let got = run(FullConfig::ROOT_GONE, Setting::One, 6487, None, OWED, none);
+    wants(String::from("root-gone one seed 6487 owed"), got, Some(("monitor: finish:", "not settled")));
     for (plant, dials, seed, starts, piece) in PLANTS {
         let got = run(FullConfig::SHARED_ROOT, Setting::Group, seed, plant, dials, none);
         wants(format!("{plant:?} {dials:?} seed {seed}"), got, Some((starts, piece)));

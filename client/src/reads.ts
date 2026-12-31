@@ -23,7 +23,7 @@ import { type Message, DELTA, END, SNAP } from './codec/frame.ts'
 import { BACKPRESSURE, ENDED, END_CODE, EXPIRED, MOVED, RETRY, codeName } from './codec/code.ts'
 import { type Delta, type End, type Row, type Run, type Snap, readDelta, readEnd, readSnap } from './codec/flow.ts'
 import { type SlotAt } from './codec/cursor.ts'
-import { type Step } from './codec/change.ts'
+import { type Change, type Step } from './codec/change.ts'
 import { type LogRecord } from './codec/record.ts'
 import { SLOTS, slotOfStep, slotOfText } from './codec/slot.ts'
 import { type Parts, versionText } from './codec/version.ts'
@@ -37,6 +37,7 @@ import { LinkFault } from './link.ts'
 import { type Net } from './net.ts'
 import { type Resource } from './opens.ts'
 import { Picture } from './picture.ts'
+import { depthOf } from './key.ts'
 import { type Sub, type Subs } from './subs.ts'
 
 const ZERO: Parts = { epoch: 0, seq: 0 }
@@ -118,6 +119,9 @@ interface Read {
 
 /** What a subscription serves: a selection, or a one-time read. */
 export type Served = Whole | Part | Read
+
+/** What a subscription of this file serves: a log reader's are log.ts's. */
+const selOf = (s: Sub): Served => s.sel as Served
 
 /** One live view of a store: a key gives its row, frozen; its keys are the rows'. */
 const viewOf = (store: Store): object => new Proxy(Object.create(null) as object, {
@@ -258,7 +262,7 @@ export class Reads {
       cursor: () => this.#cursorNow(sel)(),
       // A first commit's c.version: the row's at the picture, taken from the version column now.
       first: () => commit(tally, true, adds(store, sel.kind === 'whole' ? store.keys() : [sel.key]), undefined,
-        sel.kind === 'part' ? storedAt(store, sel.key) : undefined, this.#cursorNow(sel)),
+        sel.kind === 'part' ? storedAt(store, sel.key) : undefined, this.#cursorNow(sel), null, this.name),
       drop: (link) => { this.#drop(sel, link) },
       print,
     }
@@ -541,7 +545,7 @@ export class Reads {
 
   /** A picture, whole: its checks, then the store as one change. */
   #take(s: Sub, rows: readonly Row[], place: readonly SlotAt[] | null): void {
-    const { sel } = s
+    const sel = selOf(s)
     if (place !== null) {
       for (const x of place) if (!s.covers(x.slot)) fault(`a picture's place names slot ${x.slot}, not its subscription's`)
       if (sel.kind !== 'whole' && place.length !== 1) fault('a partition\'s picture whose place is not its slot alone')
@@ -610,7 +614,7 @@ export class Reads {
         }
       }
     }
-    this.#notify(entries, places, undefined)
+    this.#notify(entries, places, undefined, null)
     // A callback may have ended the selection: nothing more is done for it.
     if (sel.done) return
     if (place !== null) {
@@ -650,7 +654,7 @@ export class Reads {
   // ---- A DELTA ----
 
   #delta(s: Sub, d: Delta): void {
-    const { sel } = s
+    const sel = selOf(s)
     if (sel.kind === 'read') return fault('a DELTA on a one-time read')
     if (s.picture !== null || (s.state === 'out' && s.awaiting)) fault('a DELTA before its subscription\'s picture')
     // A subscription that went with a cursor is resumed with no picture.
@@ -677,6 +681,7 @@ export class Reads {
     const each = perRun()
     const merged: Entry[] = []
     const mergedAt: (Parts | undefined)[] = []
+    const mergedIn: Taken[] = []
     let time: number | undefined
     for (const run of runs) {
       time = timeOf(s.lastTime, run.timeStep)
@@ -689,7 +694,7 @@ export class Reads {
       const entries = fold(this.#folder, runWrite(taken), places)
       this.#move(sel, moved)
       if (each) {
-        this.#notify(entries, places, time)
+        this.#notify(entries, places, time, taken)
         // A callback may have ended the selection, or the resource: its later runs are not
         // folded, and nothing more is done for it, so no row comes back after its rows were
         // removed and no partition is handed over to it.
@@ -697,9 +702,10 @@ export class Reads {
       } else {
         for (const e of entries) merged.push(e)
         for (const p of places) mergedAt.push(p)
+        for (const t of taken) mergedIn.push(t)
       }
     }
-    if (!each) this.#notify(merged, mergedAt, time)
+    if (!each) this.#notify(merged, mergedAt, time, mergedIn)
     return s.state === 'live'
   }
 
@@ -837,29 +843,34 @@ export class Reads {
   /**
    * A selection's commit: the whole takes every entry, a partition its row's. `places` holds
    * each entry's place, the place of its row's last change: a partition's `c.version`, made from
-   * it when first read (`connect.9`; spec/SURFACE.md 5.5 pick 4). A whole's has none.
+   * it when first read (`connect.9`; spec/SURFACE.md 5.5 pick 4). A whole's has none. `taken`:
+   * the records that made it, its `c.recs()` (a partition's, its row's); null for a picture.
    */
-  #notify(entries: readonly Entry[], places: readonly (Parts | undefined)[], time: number | undefined): void {
+  #notify(entries: readonly Entry[], places: readonly (Parts | undefined)[], time: number | undefined, taken: readonly Taken[] | null): void {
     if (entries.length === 0) return
     const { tally, print } = this.#net
+    const { name } = this
+    const depth = depthOf(name)
     const w = this.#whole
+    const recs = taken === null ? null : (): Change[] => taken.map((t) => t.change)
     if (w !== null && w.ready && !w.done) {
       w.commits++
-      deliver(tally, w.links, () => commit(tally, false, entries, time, undefined, this.#cursorNow(w)), print)
+      deliver(tally, w.links, () => commit(tally, false, entries, time, undefined, this.#cursorNow(w), recs, name), print, depth)
     }
     for (let i = 0; i < entries.length; i++) {
       const e = entries[i] as Entry
       const p = this.#parts.get(e.key)
       if (p === undefined || !p.ready || p.done) continue
       p.commits++
-      deliver(tally, p.links, () => commit(tally, false, [e], time, places[i], this.#cursorNow(p)), print)
+      const mine = recs === null ? null : (): Change[] => recs().filter((c) => c.rows[0] === e.key)
+      deliver(tally, p.links, () => commit(tally, false, [e], time, places[i], this.#cursorNow(p), mine, name), print, depth)
     }
   }
 
   // ---- How a subscription ends ----
 
   #ended(s: Sub, e: End): void {
-    const { sel } = s
+    const sel = selOf(s)
     if (e.earliest !== null) this.positions.seeAll(e.earliest)
     // Expired ends the reader: stopped below as any final end, a one-time read refused with its
     // code (`subscribe.22`). Off, it is passed over: the reader reads on and no one is told.
@@ -881,7 +892,7 @@ export class Reads {
     if (s.over) return
     this.#subs.close(s, 'stopped', tell)
     this.#net.fault(-1, e)
-    const { sel } = s
+    const sel = selOf(s)
     if (sel.kind === 'read') {
       // Every failure an app sees is a FeroError (`error-shape.1`): the stop's code, refused.
       if (this.#onetime.delete(sel)) {

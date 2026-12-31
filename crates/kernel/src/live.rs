@@ -11,8 +11,8 @@
 //! walked from the group's rows across steps, as its link takes bytes and
 //! within a bound a step, each row as it stood at the picture's start
 //! (client/DESIGN.md 2.10, "A picture across steps"), and a reader below
-//! the ring gets a feed
-//! of the log, which comes from outside the kernel as `NodeIn::Log`. At the
+//! the ring gets a feed of the log, which comes from outside the kernel as
+//! `NodeIn::Log`, its link `flow`'s by number (spec/LOG.md pick 5). At the
 //! step's end `flow`'s frames go after Node's own messages, and its
 //! `Close` closes a link `backpressure` (`subscribe.31`'s half, held by a
 //! row with no switch).
@@ -21,7 +21,7 @@ use alloc::collections::btree_map::Entry as Slot;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 
-use flow::{Cause, Effect, GroupNo, GroupOpts as FlowOpts, Input as FlowIn, LinkId, Took};
+use flow::{Ask, Cause, Effect, GroupNo, GroupOpts as FlowOpts, Input as FlowIn, LinkId, Took};
 use rule::rule;
 use wire::batch::Checked;
 use wire::flow::{put_end, BACKPRESSURE};
@@ -32,6 +32,7 @@ use wire::slot::SLOTS;
 use wire::Version;
 
 use crate::link;
+use crate::lost::Lost;
 use crate::node::{LogRead, Node, NodeOut};
 use crate::view::TableItem;
 
@@ -89,15 +90,17 @@ impl Saved {
 
 /// The one local link call 3 takes in slice 1 (SHAPES 10.1): items of
 /// kinds 1 and 11 name no link, so a second one's could not be told apart
-/// (server/DESIGN.md 2.11).
+/// (server/DESIGN.md 2.11). `io` numbers every remote link from 1, so a
+/// read of the log names its link by number alone (spec/LOG.md pick 5).
 const LOCAL_LINK: u32 = 0;
 
-/// A feed of a group's log for a local reader below the ring, as `flow`
-/// takes it: what the world gives next is a `LogFrom` when one is owed,
-/// and else each `Past` from `next` up to `to`.
+/// A feed of a group's log for a reader below the ring, as `flow` takes
+/// it: what the world gives next is a `LogFrom` when one is owed, and else
+/// each `Past` from `next` up to `to`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Feed {
-    /// The reader's local link.
+    /// The reader's link: 0 the local link, else a remote one by `io`'s
+    /// number (spec/LOG.md pick 5).
     pub link: u32,
     /// The reader's sub number.
     pub sub: u64,
@@ -111,6 +114,8 @@ pub struct Feed {
     pub next: Option<u64>,
     /// Whether a `LogFrom` is owed: one is given at each `NeedLog`.
     pub owed: bool,
+    /// Which entries below `to` it asks for (spec/LOG.md pick 5).
+    pub ask: Ask,
 }
 
 /// A fault `flow` gave: Node gave it what it cannot take.
@@ -237,22 +242,27 @@ impl Node {
         GroupNo { res, group: s.group }
     }
 
-    /// A `SUB` or an `END` that came on `link`, read strictly with its
-    /// frame.
+    /// A `SUB`, an `END` or a `CREDIT` that came on `link`, read strictly
+    /// with its frame. A `SUB` or an `END` ends the feed its number had; a
+    /// link's own `CREDIT` is its link thread's (5.19 pick 2).
     pub(crate) fn remote_sub(&mut self, link: u32, verb: u8, body: &[u8]) {
-        let kept = "kernel: a SUB or END kept reads, as it did at the frame";
+        let (kept, on) = ("kernel: a SUB, END or CREDIT kept reads, as it did at the frame", remote(link));
         if verb == SUB {
             let s = wire::flow::sub(body).expect(kept);
+            self.feeds.remove(&(link, s.sub));
             let group = self.named(&s);
             let holder = self.ids.get(&s.resource).and_then(|n| self.resources[n].lost.as_ref()?.holder());
             let input = match holder.and_then(|h| self.elsewhere(h)) {
-                Some(to) => FlowIn::SubMoved { link: remote(link), sub: s.sub, group, to },
-                None => FlowIn::Sub { link: remote(link), group, sub: s },
+                Some(to) => FlowIn::SubMoved { link: on, sub: s.sub, group, to },
+                None => FlowIn::Sub { link: on, group, sub: s },
             };
             self.flow.step(input, &mut self.ffx);
-        } else {
+        } else if verb == END {
             let e = wire::flow::end(body).expect(kept);
-            self.flow.step(FlowIn::End { link: remote(link), sub: e.sub }, &mut self.ffx);
+            self.feeds.remove(&(link, e.sub));
+            self.flow.step(FlowIn::End { link: on, sub: e.sub }, &mut self.ffx);
+        } else if let (sub @ 1.., bytes) = wire::flow::sub_credit(body).expect(kept) {
+            self.flow.step(FlowIn::Credit { link: on, sub, bytes }, &mut self.ffx);
         }
         self.flowed(None, false);
     }
@@ -265,6 +275,7 @@ impl Node {
         for group in (0..2).map(|g| group_no(number, g)) {
             self.flow.step(FlowIn::Moved { group, to }, &mut self.ffx);
         }
+        self.feeds.retain(|k, f| k.0 == LOCAL_LINK || f.resource != number);
         self.ffx.clear();
     }
 
@@ -303,11 +314,23 @@ impl Node {
         self.flowed(None, false);
     }
 
-    /// A read of a group's log for the feed of `link` and `sub`. One for a
-    /// feed Node does not hold is passed over.
+    /// Each feed of the log Node keeps for a log reader below the ring, by
+    /// its link and sub number: what the world gives next is a `LogFrom`
+    /// when one is owed, and else each `Past` from the feed's next index up
+    /// to its `to` (server/DESIGN.md 2.11, spec/LOG.md pick 5). One of a
+    /// table that waits for its folder is left out until the folder is
+    /// held again (spec/DISK.md 2.6). A view.
+    pub fn feeds(&self) -> impl Iterator<Item = &Feed> {
+        self.feeds.values().filter(|f| self.resources[&f.resource].lost.as_ref().and_then(Lost::holder).is_none())
+    }
+
+    /// A read of a group's log for the feed of `link` and `sub`, the link
+    /// `flow`'s by its number: 0 the local link, any other remote
+    /// (spec/LOG.md pick 5). One for a feed Node does not hold is passed
+    /// over.
     pub(crate) fn log(&mut self, link: u32, sub: u64, read: &LogRead<'_>) {
         let Some(f) = self.feeds.get_mut(&(link, sub)) else { return };
-        let local = LinkId { no: link, local: true };
+        let on = LinkId { no: link, local: link == LOCAL_LINK };
         let group = group_no(f.resource, f.group);
         match *read {
             LogRead::From { first, cut } => {
@@ -315,16 +338,15 @@ impl Node {
                 if f.next.is_none_or(|n| first > n) {
                     f.next = Some(first);
                 }
-                let slots: Vec<u16> = cut.iter().map(|c| c.0).collect();
-                let seqs: Vec<u64> = cut.iter().map(|c| c.1).collect();
-                self.flow.step(FlowIn::LogFrom { link: local, sub, first, slots: &slots, seqs: &seqs }, &mut self.ffx);
+                let (slots, seqs): (Vec<u16>, Vec<u64>) = cut.iter().copied().unzip();
+                self.flow.step(FlowIn::LogFrom { link: on, sub, first, slots: &slots, seqs: &seqs }, &mut self.ffx);
                 self.flowed(None, true);
             }
             LogRead::Past { index, batch, .. } => {
                 if f.next == Some(index) {
                     f.next = Some(index + 1);
                 }
-                self.flow.step(FlowIn::Past { link: local, sub, batch, applied: index }, &mut self.ffx);
+                self.flow.step(FlowIn::Past { link: on, sub, batch, applied: index }, &mut self.ffx);
                 self.flowed(Some(Fed { group, batch }), true);
             }
         }
@@ -363,19 +385,15 @@ impl Node {
                     put_ended(&mut self.local, sub, code, earliest.map(|s| fx.places(s)));
                 }
                 Effect::NeedPicture { link, sub, group } => self.picture(link, sub, group),
-                Effect::NeedLog { link, sub, group, to } => {
-                    let fresh = Feed {
-                        link: link.no,
-                        sub,
-                        resource: u64::from(group.res),
-                        group: group.group,
-                        to,
-                        next: None,
-                        owed: true,
-                    };
+                Effect::NeedLog { link, sub, group, to, ask } => {
+                    let (res, group) = (u64::from(group.res), group.group);
+                    let fresh = Feed { link: link.no, sub, resource: res, group, to, next: None, owed: true, ask };
+                    // Another ask, or a top part, is a feed of its own.
                     let f = self.feeds.entry((link.no, sub)).or_insert(fresh);
-                    f.to = f.to.max(to);
-                    f.owed = true;
+                    if f.ask != ask || ask == Ask::Top {
+                        *f = fresh;
+                    }
+                    (f.to, f.owed) = (f.to.max(to), true);
                 }
                 Effect::Fault { group, why } => {
                     self.faults.push(FlowFault { resource: u64::from(group.res), group: group.group, why, log });
@@ -556,6 +574,7 @@ impl Node {
 
     /// A link that went down: `flow` drops its subscriptions.
     pub(crate) fn gone(&mut self, link: u32) {
+        self.feeds.retain(|k, _| k.0 != link);
         self.flow.step(FlowIn::Down { link: remote(link) }, &mut self.ffx);
         self.ffx.clear();
         self.outs.remove(&link);

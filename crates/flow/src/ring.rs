@@ -31,9 +31,9 @@ use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 
-use wire::batch::Checked;
+use wire::batch::{Batch, Checked};
 use wire::crc::crc32;
-use wire::num::ix;
+use wire::num::{ix, len64};
 
 use crate::delta::slot_of;
 use crate::effect::slice;
@@ -74,6 +74,22 @@ impl Touched {
     }
 }
 
+/// The slots a batch touched, from each record's slot, sequence and
+/// whether it is a change: one a slot, rising, taking the slot's records
+/// in order (`positions.1`).
+#[inline]
+pub(crate) fn touched(of: &mut [(u16, u64, bool)]) -> Vec<Touched> {
+    of.sort_unstable();
+    let mut touched: Vec<Touched> = Vec::with_capacity(of.chunk_by(|x, y| x.0 == y.0).count());
+    for &(slot, seq, change) in &*of {
+        match touched.last_mut() {
+            Some(t) if t.slot == slot => t.take(seq, change),
+            _ => touched.push(Touched::new(slot, seq, change)),
+        }
+    }
+    touched
+}
+
 /// One applied batch, held whole.
 #[derive(Debug)]
 pub(crate) struct Entry {
@@ -112,6 +128,27 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
+    /// The batch at log index `index`, read as `b`, that touched `touched`:
+    /// numbered past the ring, with no part, costing its bytes, as a
+    /// reader's run from the log is. The ring's own entry sets those.
+    pub(crate) fn new(index: u64, batch: &[u8], b: &Batch<'_>, touched: Vec<Touched>) -> Entry {
+        Entry {
+            n: u64::MAX,
+            index,
+            batch: batch.to_vec(),
+            checked: b.checked(),
+            records_at: u64::from(wire::batch::HEAD),
+            records_len: len64(b.records_bytes()),
+            count: b.count(),
+            time: b.head().time,
+            touched,
+            crc: Cell::new(None),
+            parts: RefCell::new(Vec::new()),
+            walked: Cell::new(0),
+            cost: Cell::new(len64(batch)),
+        }
+    }
+
     /// The records' bytes.
     pub(crate) fn records(&self) -> &[u8] {
         slice(&self.batch, self.records_at, self.records_len)
@@ -299,7 +336,7 @@ impl Ring {
 
     /// How many entries the ring holds.
     pub(crate) fn len(&self) -> u64 {
-        wire::num::len64(self.entries.as_slices().0) + wire::num::len64(self.entries.as_slices().1)
+        len64(self.entries.as_slices().0) + len64(self.entries.as_slices().1)
     }
 }
 

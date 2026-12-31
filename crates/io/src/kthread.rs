@@ -47,9 +47,9 @@ use std::thread::{self, Thread};
 use std::time::Duration;
 
 use kernel::opens::{StoreAsk, WRITE};
-use kernel::{HandTo, Node, NodeIn, NodeOut, Restore, Tape};
+use kernel::{Feed, HandTo, LogRead, Node, NodeIn, NodeOut, Restore, Tape};
 use rule::rule;
-use wire::tape::Hand;
+use wire::tape::{Group, Hand};
 
 use crate::clock;
 use crate::hosts::Kept;
@@ -60,7 +60,7 @@ use crate::lease::Toucher;
 use crate::links::{Arrived, Out, Outgoing, Returned, ToLinks};
 use crate::meter::{self, Meter};
 use crate::port::{Bell, Lane, PortBack, PortIn, PortOut, NONE};
-use crate::reader::{spread, Asked, Piece, ReadAnswer, ReadAsk};
+use crate::reader::{spread, Asked, BackRead, LogAsk, Piece, ReadAnswer, ReadAsk};
 use crate::steps::{Input, StepTimes};
 use crate::store::Stored;
 use crate::tape::TapeEnd;
@@ -299,6 +299,10 @@ struct Run {
     asked: Asked,
     /// The pieces of the restores read and not yet stepped, in order.
     pieces: VecDeque<Piece>,
+    /// Each feed of the log asked of the reader, as Node held it then: none
+    /// while the ask is out, else the stream's mark at an answer that the
+    /// journal did not hold it.
+    logs: Vec<(Feed, Option<u64>)>,
     /// How many were stepped since the last other input.
     stepped: u64,
     /// The loop's steps ([`Stats::steps`]) at its last look that found no
@@ -397,6 +401,7 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         held: VecDeque::new(),
         asked: Asked::default(),
         pieces: VecDeque::new(),
+        logs: Vec::new(),
         stepped: 0,
         looked: 0,
         share: 0,
@@ -572,6 +577,7 @@ impl Run {
                         NodeIn::Back { group: b.group, first: read.first, entries: &entries, chains: &read.chains };
                     self.step(Input::Read, input);
                 }
+                ReadAnswer::Log(a, read) => self.fed(a, read),
                 // One asked before its table was lost went with the copy that
                 // asked, whether or not the table is held again.
                 ReadAnswer::Short(b, _) if !self.node.reads_back(&b) => {}
@@ -1058,6 +1064,9 @@ impl Run {
             let chain = self.chain;
             self.ask_reader(ReadAsk::Back(b, chain));
         }
+        if !self.logs.is_empty() || self.node.feeds().next().is_some() {
+            self.ask_logs();
+        }
         for a in std::mem::take(&mut self.out.stores) {
             // A table open here was lost, and is asked for again.
             let lost = a.form == WRITE && self.node.id(a.resource).is_some();
@@ -1153,6 +1162,60 @@ impl Run {
         if !(if again { store.ask_again(ask, bell) } else { store.ask(ask, bell) }) {
             self.gone();
         }
+    }
+
+    /// Each feed of the log Node holds that waits for entries and whose
+    /// reader takes more, asked of the reader once (spec/LOG.md picks 5 and
+    /// 8); one the journal did not hold, again once the stream's mark has
+    /// moved.
+    fn ask_logs(&mut self) {
+        let (node, chain, mut asks) = (&self.node, self.chain, Vec::new());
+        self.logs.retain(|(a, at)| at.is_none() || node.feeds().any(|f| (f.link, f.sub) == (a.link, a.sub)));
+        let takes = |f: &&Feed| node.flow().takes_log(kernel::flow::LinkId { no: f.link, local: f.link == 0 }, f.sub);
+        for f in node.feeds().filter(|f| f.owed || f.next.is_some_and(|n| n < f.to)).filter(takes) {
+            match self.logs.iter().find(|(a, _)| (a.link, a.sub) == (f.link, f.sub)) {
+                Some((_, None)) => continue,
+                Some((a, Some(at))) if a == f && *at >= chain => continue,
+                _ => {}
+            }
+            if let Some(resource) = node.id(f.resource) {
+                asks.push(LogAsk { feed: *f, group: Group { resource, group: f.group } });
+            }
+        }
+        for a in asks {
+            self.logs.retain(|(f, _)| (f.link, f.sub) != (a.feed.link, a.feed.sub));
+            self.logs.push((a.feed, None));
+            self.ask_reader(ReadAsk::Log(a, chain));
+        }
+    }
+
+    /// A piece of a group's log for a feed, each entry stepped as kind 21's
+    /// form 2, after its form 1 when the feed owes one, whose first index is
+    /// the first fed (spec/LOG.md pick 5). It goes while the feed takes the
+    /// next index as at the ask; a feed Node changed since is asked again.
+    fn fed(&mut self, a: LogAsk, read: Option<BackRead>) {
+        let (link, sub) = (a.feed.link, a.feed.sub);
+        let held = |n: &Node| n.feeds().find(|f| (f.link, f.sub) == (link, sub)).copied();
+        let live = held(&self.node) == Some(a.feed);
+        let read = read.filter(|r| a.feed.owed || Some(r.first) == a.feed.next);
+        if let (true, Some(r)) = (live, &read) {
+            if a.feed.owed {
+                self.step(Input::Read, NodeIn::Log { link, sub, read: LogRead::From { first: r.first, cut: &[] } });
+            }
+            for ((index, _, batch), &chain) in r.entries.iter().zip(&r.chains) {
+                match held(&self.node) {
+                    Some(f) if f.ask == a.feed.ask && f.next == Some(*index) => {}
+                    Some(f) if f.ask == a.feed.ask && f.next.is_some_and(|n| n > *index) => continue,
+                    _ => break,
+                }
+                self.step(Input::Read, NodeIn::Log { link, sub, read: LogRead::Past { index: *index, batch, chain } });
+            }
+        }
+        self.logs.retain(|(f, _)| (f.link, f.sub) != (link, sub));
+        if live && read.is_none() {
+            self.logs.push((a.feed, Some(self.chain)));
+        }
+        self.ask_logs();
     }
 
     fn ask_reader(&mut self, ask: ReadAsk) {

@@ -27,6 +27,7 @@ use kernel::full::{Level, Space};
 use kernel::Row;
 use wire::file::HEADER;
 
+use super::fault::{Call, FaultDisk, Op};
 use super::jr::*;
 use super::jrows::first;
 use super::named;
@@ -45,14 +46,24 @@ pub const SPACE_ROWS: &[(&str, super::Row)] = &[
 /// The room a row plants, past every line of the tables' dials.
 const ROOM: u64 = 50 << 20;
 
-/// Waits for each of `kinds` of the first life's names.
-fn made(m: &Machine, kinds: &[&str]) -> Result<(), String> {
+/// Waits for the maker to rest: the reserve and the second spare made, each
+/// to its folder's flush. From here no file grows. A file that is there may
+/// not have its room yet.
+fn made(d: &FaultDisk) -> Result<(), String> {
     let end = Instant::now() + Duration::from_secs(3);
-    while !kinds.iter().all(|k| m.file(1, k).exists()) {
-        check!(Instant::now() < end, "the maker never made {kinds:?}");
+    loop {
+        let log = d.log();
+        let whole = |kind: &str| {
+            let made = |c: &Call| c.op == Op::CreateNew && c.path.to_string_lossy().ends_with(kind);
+            let mut from = log.iter().skip_while(|c| !made(c));
+            from.any(|c| c.op == Op::SyncDir && c.path.ends_with("#log"))
+        };
+        if whole("-reserve") && whole("-spare-2") {
+            return Ok(());
+        }
+        check!(Instant::now() < end, "the maker never made the reserve and the second spare");
         thread::sleep(Duration::from_millis(1));
     }
-    Ok(())
 }
 
 /// What the journal gives until a mark reaches `chain`, in order, or
@@ -88,8 +99,7 @@ fn posts(said: &[Said]) -> Vec<Free> {
 fn a_flushing_round_posts_free_space_after_its_marks() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, _o, j, mut r) = first(&mut m)?;
-    // The spare and the reserve made: from here no file grows.
-    made(&m, &["spare-2", "reserve"])?;
+    made(&d)?;
     d.room(ROOM);
     let rows = r.entries(GA, 3, 100);
     let bytes: u64 = rows.iter().map(Row::bytes).sum();
@@ -135,7 +145,7 @@ fn a_thread_that_writes_alone_is_posted_again() -> Result<(), String> {
     let b = booted(&o)?;
     let dials = Dials { segment: 4 << 20, ..JD };
     let mut j = Journal::start(o.files(), b.start.clone(), dials).map_err(|e| format!("the journal: {e}"))?;
-    made(&m, &["spare-2", "reserve"])?;
+    made(&d)?;
     d.room(1 << 20);
     let _front = j.port(1 << 20).ok_or("no port")?;
     let (mut port, said) = j.join(1, 1 << 20, Bell::new()).ok_or("no join of thread 1")?;
@@ -220,8 +230,7 @@ fn a_thread_s_snapshot_room_is_posted_to_every_thread() -> Result<(), String> {
     let (d, o) = m.life()?;
     let b = booted(&o)?;
     let mut j = Journal::start(o.files(), b.start.clone(), JD).map_err(|e| format!("the journal: {e}"))?;
-    // The spare and the reserve made: from here no file grows.
-    made(&m, &["spare-2", "reserve"])?;
+    made(&d)?;
     d.room(ROOM);
     let _front = j.port(1 << 20).ok_or("no port")?;
     let (mut one, said1) = j.join(1, 1 << 20, Bell::new()).ok_or("no join of thread 1")?;
@@ -249,8 +258,7 @@ fn a_join_posts_every_thread_the_new_count() -> Result<(), String> {
     let (d, o) = m.life()?;
     let b = booted(&o)?;
     let mut j = Journal::start(o.files(), b.start.clone(), JD).map_err(|e| format!("the journal: {e}"))?;
-    // The spare and the reserve made: from here no file grows.
-    made(&m, &["spare-2", "reserve"])?;
+    made(&d)?;
     d.room(ROOM);
     let _front = j.port(1 << 20).ok_or("no port")?;
     let (_one, said1) = j.join(1, 1 << 20, Bell::new()).ok_or("no join of thread 1")?;
@@ -272,7 +280,7 @@ fn a_join_posts_every_thread_the_new_count() -> Result<(), String> {
 fn a_post_counts_no_room_of_the_reserve() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, _o, j, mut r) = first(&mut m)?;
-    made(&m, &["spare-2", "reserve"])?;
+    made(&d)?;
     d.room(1000);
     for _ in 0..300 {
         let rows = r.entries(GA, 1, 900);
@@ -305,7 +313,7 @@ fn from_reserve(path: &std::path::Path) -> u8 {
 fn the_reserve_is_opened_when_no_spare_can_be_made() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, _o, j, mut r) = first(&mut m)?;
-    made(&m, &["spare-2", "reserve"])?;
+    made(&d)?;
     let size = std::fs::metadata(m.file(1, "reserve")).map_or(0, |f| f.len());
     check!(size == JD.segment, "the reserve is {size} bytes");
     // Room for no spare: the spare in hand is named, then the reserve.

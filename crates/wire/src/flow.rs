@@ -4,17 +4,26 @@
 //! selector kind (`u8`), the mode (`u8`), the group number (`u16`), the
 //! cursor's slots (3.3 fields 4 to 6, empty for "from now"), then the
 //! selector's body: for kinds 2 and 3, a partition's key as 5.1's row-key
-//! list of exactly one step, the partition (`record-key.1`). No flag in
-//! slice 1. Selector kinds read here (11.8): 1 the whole resource, 2 one
-//! partition's link (since V5-49 item 3) and 3 a one-time read; modes 1
-//! `state` and 2 `log`. Kinds 2 and 3 are state mode alone: a one-time
-//! read is a `SUB` in state mode (11.8), and slice 1 builds no partition's
-//! log read, since its one log reader, the deriver, reads its whole group
-//! (client DESIGN 2.10; the deriver's DESIGN 2.1), so until one is built it
-//! does not decode. A partition's cursor names its slot alone (7.6 field
-//! 6), so it holds one slot at most, checked as the cursor is read; whether
-//! that slot is the partition's is `flow`'s to check, which knows the
-//! group's count of slots.
+//! list of exactly one step, the partition (`record-key.1`); for kind 4, a
+//! log read's. No flag. Selector kinds read here (11.8): 1 the whole
+//! resource, 2 one partition's link (since V5-49 item 3), 3 a one-time
+//! read and 4 a log read over a link; modes 1 `state` and 2 `log`. Kinds 2
+//! and 3 are state mode alone, kind 4 log mode alone; kind 1 in log mode
+//! is the reader in a server's own process (spec/LOG.md pick 1). A
+//! partition's cursor names its slot alone (7.6 field 6), so it holds one
+//! slot at most, checked as the cursor is read; whether that slot is the
+//! partition's is `flow`'s to check, which knows the group's count of
+//! slots.
+//!
+//! **A log read's body** (selector 4): its lens as a key's two lists (5.1),
+//! a row key of 0 to 2 steps, then a field path, which a row key of none
+//! cannot hold; its start, a `u8` and what it names: 0 after field 6's
+//! place, or now with none there, 1 `'earliest'`, 2 a version (a position),
+//! 3 a count back of 1 or more (`varint`), 4 a time (`varint`, ms since
+//! 1970); then its end, a `u8`: 0 none, 1 a place drawn as field 6 is, none
+//! for now, 2 a version, 3 a time. A version or a count back on the root's
+//! lens is [`Refused::BadCode`], and a place in field 6 beside starts 1, 2
+//! and 4 [`Refused::BadCursor`].
 //!
 //! **`SNAP`**, a picture: the sub number, the format (`u16`, 1), the part
 //! in the flags (bit 0 first, bit 1 last, bit 2 cut, bit 3 piece), the
@@ -49,18 +58,18 @@
 //! `moved`; the earliest place still kept (3.3 fields 4 to 6, at least one
 //! slot) with `expired`.
 //!
-//! **`CREDIT`**, a client's pacing of its link (spec/SURFACE.md 5.19 pick
-//! 1): the sub number, 0, the link's, and any other refused
-//! ([`Refused::NotZero`], `links.3`) until a log reader's own credit is
-//! drawn; then a count of bytes (`varint`, 0 or more). A link's first is
-//! its window; each later one frees bytes. No flag.
+//! **`CREDIT`**, a client's pacing of its link (spec/SURFACE.md 5.19,
+//! pick 1) or of one log reader on it (spec/LOG.md pick 8): the sub
+//! number, 0 for the link's, then a count of bytes (`varint`, 0 or more).
+//! The first of each is its window; each later one frees bytes. No flag.
 //!
 //! Each reader takes the whole body ([`Refused::Trailing`]) and refuses by
 //! name a code its field does not name ([`Refused::BadCode`]), a row key
 //! with no step ([`Refused::EmptyKey`]), a partition's key of more than one
-//! step, and a `DELTA` of no run or with a run of no record
-//! ([`Refused::BadCount`]); the slots read as [`Reader::slots`] says, and a
-//! partition's cursor of more than one slot is [`Refused::BadCursor`].
+//! step, a lens's row key of more than two, a count back of 0, and a
+//! `DELTA` of no run or with a run of no record ([`Refused::BadCount`]);
+//! the slots read as [`Reader::slots`] says, and a partition's cursor of
+//! more than one slot is [`Refused::BadCursor`].
 //! Records are read strictly, as [`Reader::record`] reads them, and a
 //! picture's row's value strictly or, with no room for keys given, by its
 //! structure. Either way a record kind, change type or value tag a reader
@@ -84,7 +93,7 @@
 
 use alloc::vec::Vec;
 
-use crate::change::{put_steps, Step, Steps};
+use crate::change::{put_key, put_steps, Step, Steps};
 use crate::code;
 use crate::cursor::{put_slots, Empty, Slots};
 use crate::frame::{begin_message, end_message, CREDIT, DELTA, END, SNAP, SUB};
@@ -102,6 +111,9 @@ pub const WHOLE: u8 = 1;
 pub const PARTITION: u8 = 2;
 /// Selector kind 3: a one-time read of one partition, in state mode.
 pub const ONE_READ: u8 = 3;
+/// Selector kind 4: a log read over a link, in log mode (spec/LOG.md pick
+/// 1).
+pub const LOG_READ: u8 = 4;
 /// Mode 1: `state`, a picture, then changes.
 pub const STATE: u8 = 1;
 /// Mode 2: `log`, records from a place.
@@ -132,7 +144,7 @@ pub struct Sub<'a> {
     pub sub: u64,
     /// Field 2.
     pub resource: [u8; 16],
-    /// Field 3: 1, 2 or 3.
+    /// Field 3: 1 to 4.
     pub selector: u8,
     /// Field 4: 1 or 2.
     pub mode: u8,
@@ -143,6 +155,89 @@ pub struct Sub<'a> {
     pub cursor: Slots<'a>,
     /// Field 7: for selector kinds 2 and 3, the partition's key: one step.
     pub key: Option<Steps<'a>>,
+    /// Field 7: for selector kind 4, the log read's body.
+    pub log: Option<LogBody<'a>>,
+}
+
+/// A log read's body as a [`Sub`] holds it: read and checked with the
+/// `SUB`, and kept as its bytes, so a `Sub` stays small for the inputs
+/// that carry one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LogBody<'a>(&'a [u8]);
+
+impl<'a> LogBody<'a> {
+    /// The body's lens, start and end. Its start beside field 6's place
+    /// was checked with the `SUB`.
+    ///
+    /// # Errors
+    /// None: the `SUB`'s read checked the bytes; a refusal is still named,
+    /// as a read never panics.
+    pub fn read(self) -> Result<LogRead<'a>, Refused> {
+        Reader::new(self.0).log_read(false)
+    }
+}
+
+/// Where a log read starts (spec/LOG.md pick 1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Start {
+    /// 0: after field 6's place; with no slot there, now.
+    Place,
+    /// 1: all the log keeps.
+    Earliest,
+    /// 2: at the commit that holds this version.
+    Version(Version),
+    /// 3: this many commits back, 1 or more, from field 6's place or now.
+    Back(u64),
+    /// 4: a writer time, ms since 1970.
+    Time(u64),
+}
+
+/// Where a log read ends: `P` is a place, its slots as read or to write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Until<P> {
+    /// 0: nowhere; the reader goes on.
+    Never,
+    /// 1: a place, drawn as field 6 is; with no slot, now.
+    Place(P),
+    /// 2: after the commit that holds this version.
+    Version(Version),
+    /// 3: a writer time, ms since 1970.
+    Time(u64),
+}
+
+/// A log read's body, read strictly: its lens's row key and field path,
+/// its start and its end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LogRead<'a> {
+    /// The lens's row key: none for the root, one step for a partition or
+    /// a row at depth 1, two for a row at depth 2.
+    pub rows: Steps<'a>,
+    /// The lens's field path inside its row.
+    pub path: Steps<'a>,
+    /// Its start.
+    pub start: Start,
+    /// Its end.
+    pub end: Until<Slots<'a>>,
+}
+
+/// Appends a `SUB` message's head, fields 1 to 6; gives where it starts.
+fn begin_sub(
+    out: &mut Vec<u8>,
+    sub: u64,
+    resource: &[u8; 16],
+    selector: u8,
+    mode: u8,
+    group: u16,
+    cursor: &[(u16, Version)],
+) -> u64 {
+    let at = begin_message(out, SUB, 0);
+    put_varint(out, sub);
+    out.extend_from_slice(resource);
+    out.push(selector);
+    out.push(mode);
+    put_u16(out, group);
+    put_slots(out, cursor);
+    at
 }
 
 /// Appends a `SUB` message: `cursor` as its slots, `key` for selector kinds
@@ -161,17 +256,52 @@ pub fn put_sub(
     cursor: &[(u16, Version)],
     key: Option<&[Step<'_>]>,
 ) -> Result<(), Refused> {
-    let at = begin_message(out, SUB, 0);
-    put_varint(out, sub);
-    out.extend_from_slice(resource);
-    out.push(selector);
-    out.push(mode);
-    put_u16(out, group);
-    put_slots(out, cursor);
+    let at = begin_sub(out, sub, resource, selector, mode, group, cursor);
     if let Some(steps) = key {
         put_steps(out, steps);
     }
     end_message(out, at, 0)
+}
+
+/// Appends a log read's `SUB` (selector kind 4, log mode): `cursor` as its
+/// slots, then its body, the lens's row key and field path, `start` and
+/// `end`. It writes what it is given; the read is the check.
+///
+/// # Errors
+/// As [`end_message`].
+#[allow(clippy::too_many_arguments)]
+pub fn put_log_read(
+    out: &mut Vec<u8>,
+    sub: u64,
+    resource: &[u8; 16],
+    group: u16,
+    cursor: &[(u16, Version)],
+    lens: (&[Step<'_>], &[Step<'_>]),
+    start: Start,
+    end: Until<&[(u16, Version)]>,
+) -> Result<(), Refused> {
+    let at = begin_sub(out, sub, resource, LOG_READ, LOG, group, cursor);
+    put_key(out, lens.0, lens.1);
+    match start {
+        Start::Place => out.push(0),
+        Start::Earliest => out.push(1),
+        Start::Version(v) => put_coded(out, 2, |o| put_position(o, v)),
+        Start::Back(n) => put_coded(out, 3, |o| put_varint(o, n)),
+        Start::Time(ms) => put_coded(out, 4, |o| put_varint(o, ms)),
+    }
+    match end {
+        Until::Never => out.push(0),
+        Until::Place(p) => put_coded(out, 1, |o| put_slots(o, p)),
+        Until::Version(v) => put_coded(out, 2, |o| put_position(o, v)),
+        Until::Time(ms) => put_coded(out, 3, |o| put_varint(o, ms)),
+    }
+    end_message(out, at, 0)
+}
+
+/// Appends a code, then what `put` writes after it.
+fn put_coded(out: &mut Vec<u8>, code: u8, put: impl FnOnce(&mut Vec<u8>)) {
+    out.push(code);
+    put(out);
 }
 
 /// A row key's list that names a row: at least one step.
@@ -185,27 +315,81 @@ fn row_key<'a>(r: &mut Reader<'a>) -> Result<Steps<'a>, Refused> {
     Ok(key)
 }
 
-/// Reads a `SUB`'s body. It has no flag in slice 1: the frame's walk
-/// refused any.
+impl<'a> Reader<'a> {
+    /// A log read's body; `placed` says field 6 holds a slot.
+    fn log_read(&mut self, placed: bool) -> Result<LogRead<'a>, Refused> {
+        let mut r = *self;
+        let rows = r.steps()?;
+        // A lens names the root, a partition or a row (spec/LOG.md pick 1).
+        if rows.left() > 2 {
+            return Err(Refused::BadCount);
+        }
+        let path = r.steps()?;
+        // A field lies inside a row.
+        if rows.left() == 0 && path.left() > 0 {
+            return Err(Refused::EmptyKey);
+        }
+        // A version and a count back name one partition's commits; a
+        // place in field 6 beside a start that names its own would be a
+        // second start.
+        let root = rows.left() == 0;
+        let code = r.u8()?;
+        if code > 4 || (root && matches!(code, 2 | 3)) {
+            return Err(Refused::BadCode);
+        }
+        if placed && matches!(code, 1 | 2 | 4) {
+            return Err(Refused::BadCursor);
+        }
+        let start = match code {
+            0 => Start::Place,
+            1 => Start::Earliest,
+            2 => Start::Version(r.position()?),
+            3 => match r.varint()? {
+                0 => return Err(Refused::BadCount),
+                n => Start::Back(n),
+            },
+            _ => Start::Time(r.varint()?),
+        };
+        let code = r.u8()?;
+        if code > 3 || (root && code == 2) {
+            return Err(Refused::BadCode);
+        }
+        let end = match code {
+            0 => Until::Never,
+            1 => Until::Place(r.slots(Empty::Allowed)?),
+            2 => Until::Version(r.position()?),
+            _ => Until::Time(r.varint()?),
+        };
+        *self = r;
+        Ok(LogRead { rows, path, start, end })
+    }
+}
+
+/// Reads a `SUB`'s body. It has no flag: the frame's walk refused any.
 ///
 /// # Errors
 /// In the order the fields are read: [`Refused::BadCode`] for a selector
-/// kind other than 1, 2 or 3, a mode other than 1 or 2, or a partition's
-/// link or a one-time read in log mode; as [`Reader::slots`] for the
-/// cursor, and [`Refused::BadCursor`] for a partition's link whose cursor
-/// names more than one slot; [`Refused::EmptyKey`] for a partition's key
-/// with no step, [`Refused::BadCount`] for one of more than one step;
-/// [`Refused::Trailing`]; and as the readers of each field.
+/// kind other than 1 to 4, a mode other than 1 or 2, a partition's link or
+/// a one-time read in log mode, or a log read in state mode; as
+/// [`Reader::slots`] for the cursor, and [`Refused::BadCursor`] for a
+/// partition's link whose cursor names more than one slot;
+/// [`Refused::EmptyKey`] for a partition's key with no step,
+/// [`Refused::BadCount`] for one of more than one step; a log read's body
+/// as the module's head says; [`Refused::Trailing`]; and as the readers of
+/// each field.
 pub fn sub(body: &[u8]) -> Result<Sub<'_>, Refused> {
     let mut r = Reader::new(body);
     let sub = r.varint()?;
     let resource = r.take16()?;
     let selector = r.u8()?;
     let mode = r.u8()?;
-    if !matches!(selector, WHOLE | PARTITION | ONE_READ)
-        || !matches!(mode, STATE | LOG)
-        || (selector != WHOLE && mode != STATE)
-    {
+    let fits = match selector {
+        WHOLE => matches!(mode, STATE | LOG),
+        PARTITION | ONE_READ => mode == STATE,
+        LOG_READ => mode == LOG,
+        _ => false,
+    };
+    if !fits {
         return Err(Refused::BadCode);
     }
     let group = r.u16()?;
@@ -217,14 +401,21 @@ pub fn sub(body: &[u8]) -> Result<Sub<'_>, Refused> {
     }
     // A partition's key is exactly one step, the partition (7.6 field 7,
     // `record-key.1`).
-    let key = if selector == WHOLE { None } else { Some(row_key(&mut r)?) };
+    let key = if matches!(selector, PARTITION | ONE_READ) { Some(row_key(&mut r)?) } else { None };
     if key.is_some_and(|k| k.left() != 1) {
         return Err(Refused::BadCount);
     }
+    let log = if selector == LOG_READ {
+        let from = r;
+        r.log_read(cursor.left() > 0)?;
+        Some(LogBody(r.since(from)))
+    } else {
+        None
+    };
     if !r.is_done() {
         return Err(Refused::Trailing);
     }
-    Ok(Sub { sub, resource, selector, mode, group, cursor, key })
+    Ok(Sub { sub, resource, selector, mode, group, cursor, key, log })
 }
 
 /// Where a `SNAP` begun by [`begin_snap`] starts in its buffer, and where
@@ -722,8 +913,8 @@ pub fn end(body: &[u8]) -> Result<End<'_>, Refused> {
     Ok(End { sub, code, moved_to, earliest })
 }
 
-/// Appends a `CREDIT` message: sub 0, the link's, then `bytes`. It writes
-/// what it is given; the read is the check.
+/// Appends a `CREDIT` message: sub `sub`, 0 for the link's, then `bytes`.
+/// It writes what it is given; the read is the check.
 ///
 /// # Errors
 /// As [`end_message`].
@@ -734,20 +925,28 @@ pub fn put_credit(out: &mut Vec<u8>, sub: u64, bytes: u64) -> Result<(), Refused
     end_message(out, at, 0)
 }
 
-/// Reads a `CREDIT`'s body, its count of bytes. It has no flag: the frame's
-/// walk refused any.
+/// Reads a `CREDIT`'s body: its sub number, 0 for the link's, and its
+/// count of bytes. It has no flag: the frame's walk refused any.
 ///
 /// # Errors
-/// [`Refused::NotZero`] for a sub number other than 0 (`links.3`);
 /// [`Refused::Trailing`]; and as the readers of each field.
-pub fn credit(body: &[u8]) -> Result<u64, Refused> {
+pub fn sub_credit(body: &[u8]) -> Result<(u64, u64), Refused> {
     let mut r = Reader::new(body);
-    if r.varint()? != 0 {
-        return Err(Refused::NotZero);
-    }
+    let sub = r.varint()?;
     let bytes = r.varint()?;
     if !r.is_done() {
         return Err(Refused::Trailing);
     }
-    Ok(bytes)
+    Ok((sub, bytes))
+}
+
+/// Reads a link's `CREDIT`, sub 0, as [`sub_credit`]: its count of bytes.
+///
+/// # Errors
+/// [`Refused::NotZero`] for a log reader's own; as [`sub_credit`].
+pub fn credit(body: &[u8]) -> Result<u64, Refused> {
+    match sub_credit(body)? {
+        (0, bytes) => Ok(bytes),
+        _ => Err(Refused::NotZero),
+    }
 }

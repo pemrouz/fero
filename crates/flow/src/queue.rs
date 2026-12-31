@@ -185,6 +185,7 @@ impl Links {
             s.queue.clear();
             s.pic = None;
             s.state = State::Ending;
+            self.readers -= u32::from(s.read.take().is_some());
             let mut msg = Vec::new();
             let _ = put_end(&mut msg, sub, BACKPRESSURE, None, None);
             queued += len64(&msg);
@@ -236,6 +237,7 @@ impl Links {
             feed: None,
             pic: None,
             due: false,
+            read: None,
         };
         self.subs.insert((link, sub), s);
     }
@@ -272,6 +274,9 @@ impl Links {
         let mut due = core::mem::take(&mut self.due);
         due.sort_unstable();
         due.dedup();
+        if self.readers > 0 {
+            self.seal_readers(&mut due, fx);
+        }
         for of in due.chunk_by(|x, y| x.0 == y.0) {
             // A paused link is framed nothing, so what it has waits listed;
             // one past its cap sends its `END`s and closes (spec/SURFACE.md
@@ -298,7 +303,9 @@ impl Links {
     /// it.
     #[cfg(feature = "tally")]
     fn none_missed(&self) {
-        for (at, s) in self.subs.iter().filter(|(at, _)| !at.0.local) {
+        // A reader its credit holds is left out until its next `CREDIT`
+        // lists it again (spec/LOG.md pick 8).
+        for (at, s) in self.subs.iter().filter(|(at, s)| !at.0.local && !s.read.as_ref().is_some_and(|r| r.held())) {
             let work = !s.queue.is_empty() || s.state == State::Ending || self.has_runs(at.0, at.1);
             assert!(!work || self.due.contains(at), "flow: {at:?} has something to send and is not listed");
             assert!(!s.due || self.due.contains(at), "flow: {at:?} says it is listed and is not");
@@ -328,7 +335,7 @@ impl Links {
 
     /// One link's frame, from the subscriptions `due` on it, in the order
     /// of their numbers.
-    fn frame(&mut self, link: LinkId, due: &[(LinkId, u64)], fx: &mut Effects) {
+    pub(crate) fn frame(&mut self, link: LinkId, due: &[(LinkId, u64)], fx: &mut Effects) {
         let budget = self.dials.frame_budget;
         let first_piece = len64(&fx.pieces);
         let mut used = 0u64;

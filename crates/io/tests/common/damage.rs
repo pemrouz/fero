@@ -8,7 +8,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -16,7 +16,7 @@ use ::io::dir;
 use ::io::disk::{Disk, Hooked, Op as Call};
 use ::io::journal::{Buffer, Dials, Journal, Said, Stop};
 use ::io::reader::JournalReader;
-use ::io::segment::HEAD;
+use ::io::segment::{Made, Maker, HEAD};
 use ::io::server::Server;
 use ::io::tables::{Table as Took, Tables};
 use kernel::full::{Level, Space};
@@ -42,6 +42,7 @@ pub const DAMAGE_ROWS: &[(&str, super::Row)] = &[
     ("data_is_refused_before_a_quota_stops_the_journal", data_is_refused_before_a_quota_stops_the_journal),
     ("no_room_to_name_a_segment_is_a_full_disk", no_room_to_name_a_segment_is_a_full_disk),
     ("no_room_for_the_hosts_file_is_a_full_disk", no_room_for_the_hosts_file_is_a_full_disk),
+    ("a_spare_at_hand_is_given_before_the_reserve_is_made", a_spare_at_hand_is_given_before_the_reserve_is_made),
     ("a_disk_that_is_gone_at_a_make_condemns", a_disk_that_is_gone_at_a_make_condemns),
     ("no_damage_loses_a_row_in_silence", no_damage_loses_a_row_in_silence),
     ("a_second_power_cut_loses_no_row_boot_gave", a_second_power_cut_loses_no_row_boot_gave),
@@ -384,6 +385,31 @@ fn no_room_for_the_hosts_file_is_a_full_disk() -> Result<(), String> {
     check!(
         halted && stop.iter().all(|h| h.contains("disk-full")) && next.is_ok(),
         "the server stopped {stop:?}, and its next start gave {next:?}"
+    );
+    Ok(())
+}
+
+/// SHELL 2.3: the maker waits with its first spare made when the journal
+/// asks. It names that spare before it makes the reserve: a slow make of the
+/// reserve holds no write.
+fn a_spare_at_hand_is_given_before_the_reserve_is_made() -> Result<(), String> {
+    let mut m = Machine::new();
+    let (d, o) = m.life()?;
+    let (spare, reserve) = (d.pause(&[Call::CreateNew], "*-spare-1"), d.pause(&[Call::CreateNew], "*-reserve"));
+    let ((ask, asks), (tell, made)) = (mpsc::channel(), mpsc::channel());
+    let maker = Maker::start(o.life.files(), JD.segment, asks, tell, Arc::default()).map_err(|e| e.to_string())?;
+    check!(spare.arrived(), "the first spare was never made");
+    spare.go();
+    // The maker's wait is no call of the disk's: it needs a moment.
+    thread::sleep(Duration::from_millis(100));
+    ask.send(1).map_err(|e| e.to_string())?;
+    maker.thread().unpark();
+    let named = made.recv_timeout(Duration::from_secs(2));
+    let next = reserve.arrived();
+    reserve.go();
+    check!(
+        matches!(named, Ok(Made::Named(_, false))) && next,
+        "the ask's answer: {named:?}, the reserve made next: {next}"
     );
     Ok(())
 }
