@@ -62,7 +62,7 @@ s12 ; plant ; kah-c0 kbh-c0 kbh-c1 ; NoStuck ; worlds resend ; new:hold.drop ; H
 s13 ; plant ; ka-c1 kag-c0 kah-c0 kbg-c0 kbh-c0 kbg-c1 kbh-c1 ; NoStuck NestDone ; nested nest-live chain-live ; new:run.stream ; Form == "run" ; Form == "none" ; no run stream and no exemption: a run's asks go in the session's stream
 s14 ; plant ; all ; Once ; worlds resend ; new:hand.stream ; LeaderN == Len(log["g0"]) + 1 ; LeaderN == Cardinality({i \in DOMAIN log["g0"] : log["g0"][i].sid = LS /\ \E r \in runs : r.id = log["g0"][i].run /\ r.t = term}) + 1 ; the slot leader's stream numbered by a counter that starts again at each term
 s15 ; plant ; all ; OkTrue ; worlds resend ; writer-judging.10 ; AnswerWaits == TRUE ; AnswerWaits == FALSE ; a call answered at its handler's end, before its records commit
-s19 ; plant ; kag-c0 ; O1Def ; worlds ; new:call.busy ; BusyOn == Kernel = "Kag" ; BusyOn == FALSE ; no busy: a later ask is taken while the run is live
+s19 ; plant ; kag-c0 ; O1Def ; worlds ; new:call.busy ; BusyOn == Kernel \in {"Kag", "Kags"} ; BusyOn == FALSE ; no busy: a later ask is taken while the run is live
 s20 ; plant ; kah-c0 ; O1Def ; worlds ; new:call.hold ; HoldOn == Kernel \in {"Kah", "Kbh"} ; HoldOn == Kernel \in {"Kbh"} ; no hold (K-a-hold): a later ask is judged while the run is live
 #
 # Need probes (stage 3).  Each switches off a rule a candidate carries only

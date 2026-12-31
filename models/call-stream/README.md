@@ -119,6 +119,8 @@ The form is `kags-c0b`: `kag-c0b`, but `Alone` lands all a call's writes in one 
 
 **The reading, written before the run.** The rule may change only if each of the 16 worlds passes every safety property and `O1Def`, its three live runs end `live`, and `r-turns` is reached: a call taken while an earlier one of its writer to its partition is live. And two mistakes must each break `O1Def`: `Turns` false on `ccp` (the calls of a partition run in any order), and `Busy` false on `core` (a write is taken behind a live call).
 
+**What came out: the rule changed.** All 32 runs `pass`, the three live runs end `live`, and `r-turns` is reached ([results/runs.txt](results/runs.txt), its last lines; the largest world is `loss-c2`, 235,681 states). Each mistake, planted by hand in a copy of the model, breaks `O1Def`, on `ccp` and on `core`, and no safety property there. `kag-c0b`'s 30 required runs hold the counts they had before the change.
+
 ## Planted mistakes
 
 [mutants.txt](mutants.txt) holds each mistake, listed by hand, as a change of one marked line. A mark is `@rule` or `@keeps` with a ledger id, or `new:<name>` for a rule the ledger did not hold then. A mistake counts as caught only by a property that holds in that run with nothing planted (E13).
