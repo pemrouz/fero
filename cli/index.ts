@@ -9,7 +9,7 @@ import { init } from './init.ts'
 import { logs } from './logs.ts'
 import { ls } from './ls.ts'
 import { json, say, table, wrong } from './out.ts'
-import { get, remove, set, watch } from './rows.ts'
+import { call, get, remove, set, watch } from './rows.ts'
 import { run } from './run.ts'
 
 const help: Command = {
@@ -31,7 +31,7 @@ const help: Command = {
   },
 }
 
-const COMMANDS: readonly Command[] = [init, run, exec, ls, logs, get, set, remove, watch, help]
+const COMMANDS: readonly Command[] = [init, run, exec, ls, logs, get, set, remove, call, watch, help]
 
 /** One command's help. */
 const about = (c: Command): void => {
@@ -72,6 +72,10 @@ try {
   process.exitCode = await main(process.argv.slice(2))
 } catch (e) {
   if (e instanceof Asked) { wrong(e.message, e.hint); process.exitCode = e instanceof Failed ? 1 : 2 }
-  else if (e instanceof FeroError) { wrong(e.message.replace(' config (refused):', ''), e.hint); process.exitCode = e.code === 'config' ? 2 : 1 }
-  else { wrong(e instanceof Error ? e.message : String(e), ''); process.exitCode = 1 }
+  else if (e instanceof FeroError) {
+    // What a method threw is the app's own words. A list of methods is in the hint already.
+    const why = e.reason === undefined || e.hint.includes(e.reason) ? '' : `: ${e.reason}`
+    wrong(e.message.replace(' config (refused):', '') + why, e.hint)
+    process.exitCode = e.code === 'config' ? 2 : 1
+  } else { wrong(e instanceof Error ? e.message : String(e), ''); process.exitCode = 1 }
 }

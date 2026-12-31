@@ -1,4 +1,4 @@
-// `fero get`, `set`, `remove` and `watch` (cli/DESIGN.md 2.5): a client of the run in this folder,
+// `fero get`, `set`, `remove`, `call` and `watch` (cli/DESIGN.md 2.5): a client of the run in this folder,
 // or of the servers the config names.
 import { liveClient, startClient, stopClient } from '../client/src/live.ts'
 import { type Opened, open } from '../client/src/index.ts'
@@ -84,6 +84,9 @@ export const valueOf = (word: string): unknown => {
   }
 }
 
+/** A value as a result: text as it is, anything else as JSON. */
+const valueIn = (v: unknown, asJson: boolean): string => (asJson ? json(v) : typeof v === 'string' ? v : shown(v))
+
 export const get: Command = {
   name: 'get',
   words: '<resource> [row] [field...]',
@@ -106,7 +109,7 @@ export const get: Command = {
       v = typeof v === 'object' && v !== null && Object.hasOwn(v, step) ? (v as Record<string, unknown>)[step] : undefined
       if (v === undefined) { note(`${o.name} ${row} has no field ${path.join(' ')}`); return 1 }
     }
-    say(ask.json ? json(v) : typeof v === 'string' ? v : shown(v))
+    say(valueIn(v, ask.json))
     return 0
   }),
 }
@@ -144,6 +147,28 @@ export const remove: Command = {
     say(ask.json ? json({ version: ack.version }) : `done  ${o.name} ${path.join(' ')} removed`)
     return 0
   }),
+}
+
+export const call: Command = {
+  name: 'call',
+  words: '<resource> <method> [row] [value]',
+  about: 'run one of a resource\'s methods, and print its answer',
+  flags: { as: AS },
+  more: [
+    'fero call shop sell tea 2   on the row tea, with the value 2',
+    'fero call shop count        on the whole resource',
+  ],
+  run: (ask) => {
+    const [, method = '', row, word] = ask.names
+    const value = word === undefined ? undefined : valueOf(word)
+    return withOpen(ask, async (o) => {
+      const at = o.at(...row === undefined ? [] : [row]) as { call(name: string, arg: unknown): Promise<unknown> }
+      // Its own deadline ends it (spec/METHODS.md pick 4): a method may take longer than a write.
+      const v = await at.call(method, value)
+      say(v === undefined && !ask.json ? `done  ${ask.names.join(' ')}` : valueIn(v, ask.json))
+      return 0
+    })
+  },
 }
 
 export const watch: Command = {

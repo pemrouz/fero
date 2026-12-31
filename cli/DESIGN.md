@@ -34,9 +34,9 @@ Words used throughout:
 | `get <resource> [row] [field...]` | reads all rows, a row or a field | the preview |
 | `set <resource> <row> [field...] <value>` | writes a row or a field | the preview |
 | `remove <resource> <row> [field...]` | removes a row or a field | the preview |
+| `call <resource> <method> [row] [value]` | runs a method, on a row or on the whole resource, and prints its answer | the preview |
 | `watch <resource> [row]` | prints each change as it happens | the preview |
 | `help [command]` | every command, or one | the preview |
-| `call <resource> <method> [row] [value]` | runs a method | the full API |
 | `get --at <time>`, `watch --since <time>` | the row as it was, the changes from then | the full API |
 | `drop <resource>` | deletes a resource (SURFACE 2.13) | the full API |
 | `debug <resource, folder or saved call> [row]` | the debugger ([debug/DESIGN.md](../debug/DESIGN.md)) | the full API |
@@ -72,7 +72,7 @@ A command of a later stage is not in `help` until it is built. A word that is no
 | `door.ts` | asking every run on this computer (2.4) |
 | `place.ts` | the config a command reads, which run it names, and how a project's name is shown |
 | `find.ts` | which run and which resource a command is about (1.1, 2.4) |
-| `init.ts`, `ls.ts`, `exec.ts`, `logs.ts`, `rows.ts` | `init`; `ls`; `exec`; `logs` (2.6); `get`, `set`, `remove`, `watch` (2.5) |
+| `init.ts`, `ls.ts`, `exec.ts`, `logs.ts`, `rows.ts` | `init`; `ls`; `exec`; `logs` (2.6); `get`, `set`, `remove`, `call`, `watch` (2.5) |
 
 A run's folder, its ports and its door are `server/folder.ts`'s, since a server started by `node` alone has them too (2.2).
 
@@ -118,7 +118,9 @@ This is the preview's way to see health from outside. A client that hears a reso
 
 ### 2.5 Reading and writing rows
 
-`get`, `set`, `remove` and `watch` are a client like any other: a live link, the open, one verb. The run gives the project and the addresses. With no run in this folder they come from the config, and the box's directory finds the servers (HEAL 2.13). One row is read by a `get()` of its own, never the whole resource. An open or an answer of which nothing comes for 5 s ends 1. A whole resource comes in parts, so a `get` of a long one waits for as long as they keep coming.
+`get`, `set`, `remove`, `call` and `watch` are a client like any other: a live link, the open, one verb. The run gives the project and the addresses. With no run in this folder they come from the config, and the box's directory finds the servers (HEAL 2.13). One row is read by a `get()` of its own, never the whole resource. An open or an answer of which nothing comes for 5 s ends 1. A whole resource comes in parts, so a `get` of a long one waits for as long as they keep coming.
+
+A resource that has methods is changed by them alone, so `set` and `remove` are refused there, the hint naming the methods. `call` runs one: once, for as long as a call may take (METHODS pick 4). What it throws is printed in its own words. One word after the method is a row, so a method of the whole resource takes no value yet: the server's refusal does not say where a method is called, and `call` never tries twice.
 
 A name no server holds would wait for ever through the directory (V5-84), so a resource the run does not list is refused at once, naming those it has.
 
@@ -134,7 +136,7 @@ Each file of `cli/test/` runs alone, and at the same time as the others.
 - `ls.test.ts`: what `ls` makes of what the servers say, with no server; then a first start whose third server is held back: one copy, the server that has it standing still, and three once the third is there.
 - `run.test.ts`: three real servers, each command a process of its own, in a project and a home folder of the test's own. Rows set, read, watched and removed; the user's own client by plain `node`; the leader killed, writes taken by the others, and it is back; a file changed, and every server on the new code; a file broken, and two servers left on the old; Ctrl-C, and no process and no socket left. The watcher must have seen each change once.
 - `runs.test.ts`: code broken from the start and mended; a file that starts no server; a file made after its import, and a folder replaced; what the user's file forks and starts; a setting given to the run; two runs of one folder with rows of their own, a client that joins the second, and its log followed to its end; a run killed hard, and no server left; a folder moved with its rows, and its copy refused.
-- `node.test.ts`: `node server.ts` with nothing set: `node client.ts` and each command find it, a second start beside it is another run, and after its stop `fero run` has its rows; Ctrl-C; a start with some of `hosts`, `me` and `dir`.
+- `node.test.ts`: `node server.ts` with nothing set: `node client.ts` and each command find it, a second start beside it is another run, and after its stop `fero run` has its rows; Ctrl-C; a start with some of `hosts`, `me` and `dir`. And a resource with methods: `set` and `remove` refused, `call` run on a row and on the whole.
 - `restart.test.ts`: three servers and the run killed at once with writes on their way, and `fero run` again: every answered write is there.
 - `tools/pack.mjs --test --addon`: the installed package, as a new user has it: `fero init`, `fero run`, the starter's client, `fero get`.
 
