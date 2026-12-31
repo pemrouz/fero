@@ -88,7 +88,7 @@ export const sayRuns = (opened: Promise<unknown>): void => {
     if (looked || project === undefined) return
     looked = true
     const runs = await upInstead(project).catch(() => [])
-    if (runs.length > 0) console.error(`fero: no server of this project's run ${runOf(project)} answers yet. To join a run that is up, start this program with ${runs.map((r) => `${RUN_VAR}=${r}`).join(' or ')}.`)
+    if (runs.length > 0) console.error(`fero: still waiting for a server of this project's run ${runOf(project)}. To join a run that is up, start this program with ${runs.map((r) => `${RUN_VAR}=${r}`).join(' or ')}.`)
   })
   opened.then(answered, answered)
 }

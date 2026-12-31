@@ -140,7 +140,7 @@ test('a client whose run is not up says which other run is, and goes on once its
   assert.equal((await p.start(['client.ts', '--fero.run=fresh']).code), 0, 'as it was told')
   await node(p)
   assert.equal(await c.code, 0, c.err.join('\n'))
-  assert.deepEqual([c.err, c.out], [['fero: no server of this project\'s run 1 answers yet. To join a run that is up, start this program with FERO_RUN=fresh.'], ['undefined']])
+  assert.deepEqual([c.err, c.out], [['fero: still waiting for a server of this project\'s run 1. To join a run that is up, start this program with FERO_RUN=fresh.'], ['undefined']])
   // With its own run up, one that waits for a resource nobody opened is told of no other.
   p.write('menu.ts', `import { fero } from ${ENTRY}
 await (await fero('menu', { connect: { wait: 1500 } })).close()
