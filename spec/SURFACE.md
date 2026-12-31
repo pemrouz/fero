@@ -154,7 +154,7 @@ Its own page: [METHODS.md](METHODS.md), the frame of step A9 but for the method 
 **Built** (`config-cascade.1` to `.3`): [CONFIG.md](CONFIG.md), 5.7. An app calls no entry of its own for keys: they are read at each open (V5-95).
 ### 2.10 The test world
 
-[WORLD.md](WORLD.md) is its page: `fero.world()`, one server and its clients in a test's own process on a clock the test moves; its shuffle, which tells a client the changes of two partitions in an order the seed draws (`world.3`); then names bound to a file (`world.4`). The first two are built. What the clocks in app code read there is the owner's (7.3 item 4).
+[WORLD.md](WORLD.md) is its page: `fero.world()`, one server and its clients in a test's own process on a clock the test moves; its shuffle, which tells a client the changes of two partitions in an order the seed draws (`world.3`); and rows it begins with, by name (`world.4`). What the clocks in app code read there is the owner's (7.3 item 4).
 
 - **TEST-09.** fero's own world ([world/README.md](../world/README.md)) runs a method's handler as steps of the simulator. Each server is to get its own copy of the handlers, and 5.1 has the cases that the `methods` configuration gains.
 - **`types.1`** is built: [TYPES.md](TYPES.md).
@@ -899,7 +899,7 @@ Each step has a short code, which comments, tests and other pages use.
 | A7 | `open.5` | its tests | slice 2's settings record |
 | A9 | a step's hold (2.17, `method-steps.8`) | `methods` for TEST-09; `steps` and `alone` | A4's hold |
 | A10 | `f.cluster` and the memory guard (2.8) | OPS-08's test; the guard's table | A7; slice 2's write gate for `memory-guard.4` |
-| A11 | the test world ([WORLD.md](WORLD.md)): W1 the world, W2 the shuffle, W3 names bound to a file | its section 7; TEST-04, TEST-12 | A9 |
+| A11 | the test world ([WORLD.md](WORLD.md)): W1 the world, W2 the shuffle, W3 the rows it begins with | its section 7; TEST-04, TEST-12 | A9 |
 | A12 | the browser (2.11): fan-out over WebSocket read on the laptop | [BROWSER.md](BROWSER.md) 5, B1 and B2 | nothing |
 | A13 | `past` and derive rows (2.12) | `past`'s law in `log-exact`; the deriver's restart | A6, AD; slice 2's snapshots |
 | A14 | `fero.drop` (2.13) | `drop`; SC-13's drop clause | slice 2's home log and store |
@@ -986,6 +986,7 @@ Each is asked before the step it names, A16 if it names none. Where something is
 - **51. `get()` beside a new link on kept rows** (READS.md pick 17) waits for the server's first word on them; the link still shows them at once. Closed: built (V5-116; READS.md pick 17).
 - **57. The words of a method that acts alone** ([STEPS.md](STEPS.md)), the builder's (`server/handler/step.ts`): a read or a write outside its row, `cross-partition`; another method called in it, `get({ when })`, and `get({ version: true })` of every row of a partition, each `bad-arg`; a wait for something outside, `rule-timeout`; the reason after eight tries; and a throw's hint, that nothing it wrote was kept. Each hint sends the work to a method called on the root.
 - **59. What `op.push` answers** (5.6 pick 15): the array's new length, as JavaScript's `push` gives. The other ways: no `value`, as a merge, or the whole array, which no ask bounds.
+- **60. `rows`, the name of what a test world begins with** ([WORLD.md](WORLD.md) 4). Built: it takes the rows themselves, and a test imports the file that has them. The other way: a file's path too, from the folder the test runs in.
 
 Answered, and cited by number: 1, steps beside slice 2 (V5-66); 32, a write's grant in each answer (V5-99); 9, what `equals` may cost (V5-70); 26, `touch()` with no `ttl` (V5-81, [card 0025](cards/0025-touch-length.md); 5.13 picks 4 and 6 to 8); 27, a plain write's speed line (V5-73); 28, one notice a row a take (V5-72); 35 and 38 to 42, the seven choices left in `changes()` (V5-105); 44 to 50, the seven left in a client's reads (V5-108); 54, a whole resource's place (V5-110); 55 and 56, the list of methods and what a handler does not get (V5-109).
 

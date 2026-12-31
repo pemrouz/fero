@@ -17,7 +17,10 @@ a timer of your own runs in the world's time
 ## What to look at
 
 - `fero.world()` puts the test in a world, and `world.close()` ends it. Between the two, each open works
-  as it does live. The rows are kept in memory, start empty, and go with the world.
+  as it does live. The rows are kept in memory and go with the world.
+- It starts empty, or with rows of yours: `fero.world({ rows: { seats: { a1: { by: 'ann', paid: true } } } })`. What
+  `fero get seats --json` prints of an app that runs is such rows, so a test can import it from a file.
+  A name with rows needs no server, so it stands in for a resource that another app serves.
 - [seats.ts](seats.ts) opens the resource in a function. [server.ts](server.ts) calls it, and so does
   each test, so what you test is what you run. (Node.js runs a file once, so a second test that
   imports `server.ts` again would open nothing.)
