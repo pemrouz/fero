@@ -39,15 +39,15 @@ use rule::copy::{bites, bites_each};
 use wire::ask::{put_ask_write, AskParts, Guard, Item, Write};
 use wire::change::{Step, Type};
 use wire::code::NO_LEADER;
-use wire::hand::Outcome as Ended;
 use wire::op::Op;
 use wire::record::{Body, Outcome, HAS_MARK};
 use wire::value::Value;
 use wire::{Keys, Reader};
 
 mod common;
-use common::ask::{add, batch, enc, key, num, obj, op, remove, set, text, Ask, DERIVER, G, O, P};
-use common::bench::{conflict, done, hand_in, head, made, refused, Bench, Said};
+use common::ask::{add, batch, enc, key, num, obj, op, remove, set, text, DERIVER, G, O, P};
+use common::bench::{conflict, done, made, refusal, refused, Bench, Said, FIRST};
+use wire::step::said;
 
 fn float(x: f64) -> Value {
     Value::Float(x.to_bits())
@@ -560,12 +560,12 @@ fn v8_a_deep_field_write_is_reckoned_with_each_step() {
     assert_eq!(j.value("big").unwrap().len(), ROW_CAP);
 }
 
-/// V8, a plain field write as a batch's item and as a whole hand-in's
-/// change (spec/SURFACE.md 5.16 pick 5; 5.8): on a row one byte below 64
+/// V8, a plain field write as a batch's item and as a step's (spec/SURFACE.md
+/// 5.16 pick 5; 5.8): on a row one byte below 64
 /// MiB, a field set that would take it past is `too-large`, the whole
 /// refused; one that keeps its size is taken.
 #[test]
-fn v8_a_plain_field_write_in_a_batch_or_a_whole_hand_in_keeps_its_row_within_64_mib() {
+fn v8_a_plain_field_write_in_a_batch_or_a_step_keeps_its_row_within_64_mib() {
     const ROW_CAP: usize = 64 << 20;
     let mut j = Bench::lead(1);
     j.ask(set("big", &[], obj(&[("n", Value::Int(1))])));
@@ -588,21 +588,15 @@ fn v8_a_plain_field_write_in_a_batch_or_a_whole_hand_in_keeps_its_row_within_64_
     let n = j.ask(batch(&[set("o", &[], Value::Int(1)), set("big", &["n"], Value::Int(2))]));
     assert_eq!(j.answer(n).code, 0, "the same size, taken");
     j.through();
-    // A call on `["p", "h"]`, then its hand-in taken whole: the answers
-    // wait on the open batch, which holds the call's take.
+    // A call on `["p", "h"]`, then its step.
     let rows = key(P, "h");
     let steps = Reader::new(&rows).steps().unwrap();
     let reply = Reply { link: 9, tag: 4, ask: 1_000, session: 9 };
     j.step(Input::Call(CallAsk { reply, stream: 100, number: 1, floor: 0, copy: 0, before: 0, rows: steps }));
-    let call = |s: &Said| (s.link, s.ask) == (9, 1_000);
-    let whole = |change: Ask| hand_in(&head((9, 1_000)), Ended::Goes, true, &[change]);
-    j.step(Input::HandIn(&whole(past())));
-    let codes: Vec<u8> = j.waiting().iter().filter(|s| call(s)).map(|s| s.code).collect();
-    assert_eq!(codes, [TOO_LARGE], "a whole hand-in's change");
+    let call = (9, 1_000);
+    assert_eq!(j.ends(call, FIRST, &[past()]), refusal(0, TOO_LARGE, None), "a step's write");
+    assert_eq!(j.ends(call, FIRST, &[set("big", &["n"], Value::Int(3))])[0], said::STANDS, "the same size, taken");
     j.through();
-    j.step(Input::HandIn(&whole(set("big", &["n"], Value::Int(3)).numbered(2))));
-    let codes: Vec<u8> = j.through().iter().filter(|s| call(s)).map(|s| s.code).collect();
-    assert_eq!(codes, [0], "the same size, taken");
     assert_eq!(j.value("big").unwrap().len(), ROW_CAP - 1);
 }
 
@@ -829,7 +823,7 @@ fn v11_writer_judging_8_switched_off_bites() {
             "v8_a_field_op_keeps_its_row_within_64_mib",
             "v8_a_plain_field_write_keeps_its_row_within_64_mib",
             "v8_a_deep_field_write_is_reckoned_with_each_step",
-            "v8_a_plain_field_write_in_a_batch_or_a_whole_hand_in_keeps_its_row_within_64_mib",
+            "v8_a_plain_field_write_in_a_batch_or_a_step_keeps_its_row_within_64_mib",
             "v8_a_merge_keeps_its_row_within_64_mib",
             "v8_an_op_that_could_never_fit_with_8_bytes_more_is_too_large",
         ],

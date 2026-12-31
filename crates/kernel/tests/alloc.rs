@@ -20,10 +20,10 @@
 //!   bytes and each row edited in a window saves a copy. The sum holds the
 //!   window's buffers and the caller's effects, which a take swaps.
 //!
-//! Each step also takes a call and ends the one taken the step before, by a
-//! hand-in with up to two writes: with a write the end waits for the commit
-//! and its value is kept, with none the answer goes at once, and every
-//! fifth call throws. One ask is sent behind a running call, in its stream
+//! Each step also takes a call, and gives the one taken the step before a
+//! look and its end, both with up to two writes: the end was judged on the
+//! step's other writes, so it waits for their commit and its value is kept.
+//! Every fifth call throws, and writes nothing. One ask is sent behind a running call, in its stream
 //! and to its partition, and must be refused `retry`, so the steady state
 //! walks the running calls, compares a name and makes the refusal
 //! (`stream-numbers.16`). One round in four is followed by a step of the
@@ -45,7 +45,7 @@ use std::path::Path;
 use scan::heap::{Source, MAKES};
 
 /// The files a record runs through: the door, the judge and its walk of
-/// the log end, a call's take and the calls that run, a hand-in, a batch
+/// the log end, a call's take and the calls that run, a step, a batch
 /// judged whole, the open batch and the seal, the tail, the apply and the
 /// fold, the window and the take, and the tables they read and write, the
 /// fence table among them.
@@ -58,7 +58,7 @@ const FILES: &[&str] = &[
     "end_value.rs",
     "calls.rs",
     "run_stream.rs",
-    "hand.rs",
+    "step.rs",
     "whole.rs",
     "end.rs",
     "batch.rs",
@@ -144,6 +144,13 @@ const NOT_MAKES: &[(&str, &str, usize, &str)] = &[
         "the keys a room write removes, taken while each is judged and put back before its removes end",
     ),
     (
+        "step.rs",
+        "core::mem::take(&mut self.whole.walked)",
+        1,
+        "the walk's two buffers, taken while a step looks at a partition's rows and put back after",
+    ),
+    ("step.rs", "core::mem::replace(&mut self.stood, false)", 1, "whether the end before stood: one flag"),
+    (
         "calls.rs",
         "core::mem::take(&mut self.runs)",
         1,
@@ -192,8 +199,9 @@ mod room {
     use kernel::{CallAsk, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
     use wire::ask::{put_ask_write, AskParts, Guard, Item};
     use wire::change::{put_steps, Step, Type};
-    use wire::hand::{put_hand_in, put_number, Head, Outcome};
+    use wire::num::put_varint;
     use wire::record::MARK_STREAM;
+    use wire::step::{flag, put_look, put_question, said, End, Question};
     use wire::value::{put_value, Value};
     use wire::{Keys, Reader};
 
@@ -212,9 +220,7 @@ mod room {
     const LAG: usize = 2;
     /// The first of the two streams the calls are in, past the writers',
     /// and the link they come up on. The calls go in the two streams in
-    /// turn: a call behind a live call of its own stream to its own
-    /// partition is refused `retry` (`stream-numbers.16`), and each call is
-    /// taken while the call of the step before still runs.
+    /// turn, each taken while the call of the step before still runs.
     const CALL_STREAM: u64 = 5;
     const CALL_LINK: u32 = 7;
     use wire::code::RETRY;
@@ -309,34 +315,37 @@ mod room {
         put_ask_write(out, w.ty, &rows, &path, None, value.as_deref(), Guard::None);
     }
 
-    /// How the call a step ends does so: the writes its handler hands in,
-    /// each a whole set, and how many bytes of text its value holds. With
-    /// a write the end waits for the step's commit, so the value is kept;
-    /// with none the call is answered at once. Every fifth call throws.
+    /// The step of the call a round ends: its writes, each a whole set, and
+    /// how many bytes of text its value holds. Every fifth call throws.
     struct Run {
         writes: Vec<W>,
         value: u64,
     }
 
-    /// A handler's write: a whole set of `value` on known key `key`.
-    fn handed(key: u64, value: Value) -> W {
+    /// A step's write: a whole set of `value` on known key `key`.
+    fn own(key: u64, value: Value) -> W {
         W { ty: Type::Update, key, path: vec![], value: Some(value) }
     }
 
     /// A steady run: up to two writes, each a whole set of one of the
     /// three kinds on a known key, and a value of a drawn length. It
     /// draws from a source of its own, so the asks' draw is what it was
-    /// before the calls came. A handler's set may land on a key an ask
+    /// before the calls came. A step's set may land on a key an ask
     /// took out: it adds the row again, and the asks' next write to that
     /// key is then a whole set too, which is never refused.
     fn run(r: &mut Seeded, n: u64) -> Run {
         let writes = (0..r.below(3))
             .map(|_| {
                 let kind = r.below(3);
-                handed(r.below(KEYS), row(kind, n))
+                own(r.below(KEYS), row(kind, n))
             })
             .collect();
         Run { writes, value: r.below(VALUE + 1) }
+    }
+
+    /// A question's bytes read, as Node reads them.
+    fn asked(bytes: &[u8]) -> Question<'_> {
+        Reader::new(bytes).question(&mut Keys::new()).expect("a test's question reads strictly")
     }
 
     /// The caller: one group, its chunks and effects, the log's batches
@@ -362,7 +371,7 @@ mod room {
     impl Caller {
         /// One step: `asks` judged; one ask more behind the call the last
         /// take handed up, refused `retry`; a call taken; the call the
-        /// last take handed up ended by a hand-in, as `run` says; all of
+        /// last take handed up asking a look and ending, as `run` says; all of
         /// it sealed into a buffer from the free list, appended and
         /// committed; then the batches more than `LAG` behind applied,
         /// each buffer given back once applied; then a take, which hands
@@ -453,24 +462,28 @@ mod room {
             self.g.step(&mut self.c, Input::Call(ask), &mut self.fx);
             // The call the last take handed up ends, with its writes.
             if let Some(call) = self.running.take() {
-                let head = Head { resource: OPTS.resource, group: OPTS.group, link: call.link, ask: call.ask };
                 let value = enc(&Value::Text("v".repeat(usize::try_from(run.value).unwrap())));
-                let outcome = if call.ask % 5 == 0 {
-                    Outcome::Refused { code: 56, reason: &value }
-                } else {
-                    Outcome::Ended(&value)
-                };
-                let mut hand = Vec::new();
-                put_hand_in(&mut hand, &head, outcome, u64::try_from(run.writes.len()).unwrap());
-                for (w, number) in run.writes.iter().zip(1..) {
-                    put_number(&mut hand, number);
-                    put_write(&mut hand, w);
+                let throws = call.ask % 5 == 0;
+                let writes = if throws { &[][..] } else { &run.writes };
+                let end = End { code: if throws { 56 } else { 0 }, value: &value };
+                for end in [None, Some(&end)] {
+                    let mut b = Vec::new();
+                    let flags = if end.is_none() { flag::FIRST } else { 0 };
+                    put_question(&mut b, (call.link, call.ask), flags, end, u64::try_from(writes.len()).unwrap());
+                    for w in writes {
+                        put_write(&mut b, w);
+                    }
+                    if end.is_none() {
+                        // The calls' partition, with every known row in it.
+                        let mut part = Vec::new();
+                        put_steps(&mut part, &[Step::Text(&rows(0)[0])]);
+                        put_varint(&mut b, 1);
+                        put_look(&mut b, true, &part);
+                    }
+                    self.g.step_held(&mut self.c, Input::Step(asked(&b)), &self.log, &mut self.fx);
+                    assert_eq!(self.fx.said[0], said::STANDS);
+                    assert!(self.fx.ends.is_empty(), "the end waits for the writes before it");
                 }
-                self.g.step_held(&mut self.c, Input::HandIn(&hand), &self.log, &mut self.fx);
-                // With no write the call's take record, committed a step
-                // ago, is its newest: the answer goes at once.
-                assert_eq!(self.fx.ends.len(), usize::from(run.writes.is_empty()));
-                self.answered += u64::try_from(self.fx.ends.len()).unwrap();
             }
             // The seal takes a buffer from the free list: the caller puts it
             // in the effects, and takes the sealed batch out by swap.
@@ -514,9 +527,8 @@ mod room {
                 + cap(self.fx.again.capacity()) * cap(size_of::<kernel::Again>());
             let fx = cap(self.fx.answers.capacity()) * 64 + cap(self.fx.batch.capacity());
             let calls = cap(self.fx.calls.capacity()) * cap(size_of::<kernel::CallUp>());
-            let hands = cap(self.fx.hands.capacity()) * cap(size_of::<kernel::HandAnswer>());
             let ends = cap(self.fx.ends.capacity()) * cap(size_of::<kernel::CallEnd>());
-            let runs = calls + hands + ends + cap(self.fx.results.capacity());
+            let runs = calls + ends + cap(self.fx.results.capacity()) + cap(self.fx.said.capacity());
             self.g.room().steady() + free + log + fx + notices + cap(self.fx.arena.capacity()) + runs
         }
     }
@@ -530,7 +542,7 @@ mod room {
     /// the windows of the longest rows come first, since a window reaches
     /// its most bytes only when the draw puts enough long rows in one step
     /// (without them a buffer grew in round 2,225); and each of those
-    /// windows ends a call whose handler hands in two sets of the longest
+    /// windows ends a call whose step has two sets of the longest
     /// row (without that, in round 4,478).
     const ROUNDS: u64 = 8_000;
     const WARM: u64 = 2_000;
@@ -588,8 +600,7 @@ mod room {
             // And a run of the most writes, two, each a set of the longest
             // row, on two known keys past the window's own, whose end waits
             // with the longest value: the worst a steady run hands in.
-            let most =
-                Run { writes: vec![handed(PER, longest.clone()), handed(PER + 1, longest.clone())], value: VALUE };
+            let most = Run { writes: vec![own(PER, longest.clone()), own(PER + 1, longest.clone())], value: VALUE };
             caller.step(&mut r, &writes(step), &most);
         }
         let places = caller.c.count();
@@ -652,7 +663,7 @@ mod room {
     use wire::code::UNKNOWN;
 
     /// How the older of two running calls leaves, in the two tests below.
-    #[derive(Clone, Copy, Debug)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Leaves {
         /// Its handler ends, every record of its run committed: it is
         /// answered at once.
@@ -700,30 +711,26 @@ mod room {
             g.step(&mut c, Input::Committed { index }, &mut fx);
             g.step(&mut c, Input::Apply(Entry { index, term: 1, data: &data }), &mut fx);
             if let Some((old, old_part)) = older.take() {
-                let head = Head { resource: OPTS.resource, group: OPTS.group, link: old.link, ask: old.ask };
-                let mut hand = Vec::new();
+                let end = End { code: 0, value: &value };
+                let (mut b, wrote) = (Vec::new(), u64::from(way == Leaves::Drop));
+                put_question(&mut b, (old.link, old.ask), flag::FIRST, Some(&end), wrote);
+                let said = |fx: &Effects| fx.answers.iter().map(|a| (a.reply, a.code)).collect::<Vec<(Reply, u8)>>();
                 match way {
                     Leaves::End => {
-                        // Its handler handed in nothing, and ends.
-                        put_hand_in(&mut hand, &head, Outcome::Ended(&value), 0);
-                        g.step(&mut c, Input::HandIn(&hand), &mut fx);
-                        let said: Vec<(Reply, u8)> = fx.answers.iter().map(|a| (a.reply, a.code)).collect();
-                        assert_eq!(said, [(old, 0)], "round {round}: the end is answered at once");
+                        // Its step wrote nothing, and nothing waits.
+                        g.step(&mut c, Input::Step(asked(&b)), &mut fx);
+                        assert_eq!(said(&fx), [(old, 0)], "round {round}: the end is answered at once");
                     }
                     Leaves::Drop => {
-                        // Its handler's write is alone in the batch
-                        // dropped: the write is `unknown`, then its call.
-                        put_hand_in(&mut hand, &head, Outcome::Goes, 1);
-                        put_number(&mut hand, 1);
+                        // Its step's write is alone in the batch dropped.
                         let row = [Step::Text(&old_part), Step::Text("h")];
-                        put_ask_write(&mut hand, Type::Update, &row, &[], None, Some(&value), Guard::None);
-                        g.step(&mut c, Input::HandIn(&hand), &mut fx);
-                        assert!(fx.answers.is_empty(), "round {round}: the write waits");
+                        put_ask_write(&mut b, Type::Update, &row, &[], None, Some(&value), Guard::None);
+                        g.step(&mut c, Input::Step(asked(&b)), &mut fx);
+                        assert!(fx.answers.is_empty(), "round {round}: the end waits");
                         g.step(&mut c, Input::Seal { clock: round }, &mut fx);
                         assert!(!fx.batch.is_empty(), "round {round}: the write seals a batch");
                         g.step(&mut c, Input::Dropped { target: Some(2), tail: &[] }, &mut fx);
-                        let said: Vec<(Reply, u8)> = fx.answers.iter().map(|a| (a.reply, a.code)).collect();
-                        assert_eq!(said, [(old, UNKNOWN); 2], "round {round}: the write, then its call");
+                        assert_eq!(said(&fx), [(old, UNKNOWN)], "round {round}: the call");
                     }
                 }
             }

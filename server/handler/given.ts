@@ -1,7 +1,7 @@
 // What the main thread gives a run by itself (spec/METHODS.md picks 12 and 13): the clock's time, an
 // id, the id of the run's own stream, and how each of its reads that waited went. No other event of
 // the tape shows them, so each is written down as a note that names its run (SHAPES 10.2, "Notes").
-// The notes made since the last hand-in ride the next one, as one entry the kernel only counts; a
+// The notes made in a step of the main thread go down at its end, as one entry the kernel only counts; a
 // replay (world/calls.ts) gives them back in the run's order.
 import { idBytes } from '../../client/src/id.ts'
 import { handlerNow } from '../../client/src/world.ts'
@@ -25,7 +25,7 @@ export interface Given {
   ended(n: number, code: number): void
 }
 
-/** The notes of a life not handed in yet, and how many takes and hand-ins it has made. */
+/** The step's notes, not handed in yet, and how many takes and hand-ins it has made. */
 export class Notes {
   readonly w = new Writer(0)
   trips = 0

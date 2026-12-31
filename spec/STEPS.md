@@ -1,63 +1,122 @@
 # A method acts alone (V5-69)
 
-This page is the design of a method that acts alone, step A9 of slice 4. It was section 2.17 of [SURFACE.md](SURFACE.md), the full API's page, which keeps the rest of the step; its longer text is at `git show cb7cfd4d:spec/SURFACE.md`, section 2.17.
+This page is the design of a method that acts alone, step A9e of slice 4 ([SURFACE.md](SURFACE.md) section 6; [METHODS.md](METHODS.md) has the rest of a handler).
 
-**Not built yet** (step A9 of [SURFACE.md](SURFACE.md) section 6). A method called on a row or a partition is a **step** (`method-steps.1`; SURFACE pick 16, the owner's): it reads and writes as if nothing else ran there. A method called on the root stays the ordinary handler that runs today, whose writes each land on their own. The numbers here are from a throwaway of both forms ([SKETCHES.md](SKETCHES.md) 2).
+**It is built but for the hold** (section 4): the kernel's half is line call 10 (SHAPES 10.1 and 10.2), the server's is `server/handler/`. A method called on a row or a partition is a **step** (`method-steps.1`; the owner's pick, V5-69): it reads and writes as if nothing else ran there. A method called on the root stays the ordinary handler that runs today, whose writes each land on their own. The numbers of a throwaway of both forms are in [SKETCHES.md](SKETCHES.md) 2.
 
 ```ts
-// Called as f.data.r12.book({ id, from, to }) at depth 2: r12 is a room, each row in it a booking.
-async book({ id, from, to }, ctx) {
+// Called as rooms.data.r12.book({ id, from, to }) at depth 2: r12 is a room, each row in it a booking.
+book: { at: 'partition', async run({ id, from, to }, ctx) {
   const all = await ctx.at.get()
   if (bookings(all).some((b) => b.from < to && from < b.to)) throw new Error('taken')
   ctx.at[id].set({ from, to })
-}
+} }
 ```
 
-**One step, from its take to its answer.**
-1. *The call* is taken, its number is logged as any call's is (`stream-numbers.12` to `.16`), and it goes up to the leader's main thread.
-2. *A line by partition* (`method-steps.7`). Steps called on one partition, or on any row of it, run one after another, in the order their calls were taken. The server's TypeScript keeps the lines. Without them one busy room answered about a fifth as many calls a second *(measured)*.
-3. *A read* gives the rows at the log end (`method-steps.2`), by SURFACE 2.1's walk. On them are the step's own writes so far, and those of the steps before it in the same round. Reads asked in one turn share one line call. With committed rows instead, 4 calls in 10 on a busy room gave up *(measured)*.
-4. *Its writes are kept back* (`method-steps.3`). When the handler returns, they go down with its answer as one hand-in, with a check for each thing it read (SURFACE section 3 item 11). A handler that throws hands down its refusal and its checks, and no write.
-5. *The check* (`method-steps.4`). The judge takes the hand-in, a refusal too, only if every check holds at the log end. A check names one of:
-   - a row, and the version it was read at;
-   - a row, as an earlier step of the round left it;
-   - the partition and its last change, when the step read it in any way but a row by its key, a filter among them. So a new row there is seen.
-6. *The answer* goes out once the log end it was judged on has committed (`method-steps.5`), also when the step wrote nothing: what it read may not have committed yet.
-7. *A clash.* If a check fails, nothing of the hand-in is written, and the handler runs again from the start, first in its line (`method-steps.6`). After 8 tries the call is refused `conflict`. A step refused for its writes (`bad-shape`, `too-large`) ends with that refusal.
+## 1. How it runs
 
-**A partition's last change** is kept for its slot, in a number of its own. The slot's sequence will not do: it moves when a call is taken, so a step whose partition got another call would fail each time. A write to another partition of the slot is then a needless clash, but a slot is 1 in 4,096. **After a dropped batch** (`writer-judging.11`) the leader's sequences start again from what is left, so a row can come to an old version with a new value. A step that read before the drop is a clash, whatever its numbers say.
+**One idea carries it: the kernel tries a step's writes, reads, and puts everything back.** The main thread keeps no picture of what a step wrote and works out no op. It hands down all the step's writes so far with each question, and the kernel judges them at the log end with the code that judges every write, answers, and undoes them, as it does for a batch with a refused item (SURFACE 5.8). At the step's end it judges them once more and keeps them.
 
-**Rounds.** Steps that can run in one turn share a line call, each judged alone and in order; a line call for each was far slower. A step that clashed goes in a smaller round. The throwaway gathered at most 48 steps and 2 ms; no rule holds these sizes.
+**A look** is one such question. It holds the step's writes so far and the reads the handler waits for. Its answer is one of:
+- *stands*: each write's result, then the rows as they are at the log end with those writes on them (`method-steps.2`);
+- *refused*: which write, and why. The handler hears it as that write's refusal; if it goes on, the write, or the whole `ctx.batch` it came in, is out of the step, and the next look leaves it out;
+- *clash*: another write changed the partition since the step's first look;
+- *skipped*: it was asked behind another step's end, which did not stand;
+- *late*: this copy leads no more, or the call has gone;
+- *short*: its rows do not fit the caller's buffer; it says how many bytes they take.
 
-**The hold** (`method-steps.8`). A step that reads a big partition under many other writers can clash every time. So from its fourth try it holds its partition's slot, since the last change it is checked on is the slot's. Every other write to the slot waits behind it, in order, by the hold of SURFACE 2.2, with its clock and its drop at a loss of leadership. Two things differ from an app rule's hold:
-- *A write from app code waits too*, and so do an expiry and a remove that fero makes. A step waits for nothing but its own reads and writes, so nothing can wait in a ring through it.
-- *A step's end is judged at once*, even on a row an app rule holds. The rule's write then comes back to a row that moved, and is refused `conflict` (`app-judging.3`).
+Where the open batch has no room for a question's writes, Node seals it and asks the question again before it answers, so the main thread never hears of it.
 
-The model comes before the code here too: SURFACE 5.2 has the step's planted mistakes.
+**The end** is the last question: the writes, and the value returned or the refusal thrown. It has the same answers, but *stands* means kept. A refusal of a write that no one awaited comes here, and one that a look brought and the handler never read counts the same: the call then ends by its code, in one more question, which is checked as any other. Its writes and its call's answer land as one entry (`method-steps.3`), and a step that throws hands down no write.
+
+**The watch.** The kernel notes on the running call that it looked. From then on, each record that joins the log end in the call's slot marks the call *moved*, whoever wrote it: an app, a root method, a deriver, or fero itself. So does a batch that is dropped, for each call that looked, since the rows it took back were at the log end (`writer-judging.11`). A look or an end of a call that has moved is a clash (`method-steps.4`). A step that never looked read nothing, so its end has nothing to check. A refusal is an answer too, so a question that was refused is a look.
+- So a row put in the partition is seen, and no number crosses the line for a check. A row removed and made again, or a version given out twice after a drop, cannot pass for an unchanged one.
+- It is stricter than the rule asks where a step read one row by its key: a write to another row of its partition is a clash too. So is one to another partition of the slot, 1 in 4,096. Each costs a second run and no wrong answer.
+
+**A clash.** The handler runs again from its start, first in its line (`method-steps.6`). After 8 tries the call is refused `conflict`. The try before is let go: its promises never settle, so nothing of it goes on.
+
+**The line.** Steps called on one partition, or on any row of it, run one after another, in the order their calls were taken (`method-steps.7`). The main thread keeps the lines. So a writer may have many calls to one row under way: a call behind its own writer's call is taken, and only a write there is told `retry` (`stream-numbers.16`; V5-112).
+
+**The answer** goes to the caller once the log end the step was judged on has committed (`method-steps.5`), also when the step wrote nothing: what it read may not have committed yet.
+
+**One call of the line for many steps.** The handlers of a turn run together, each in its own partition. What they ask in one turn of the microtask queue goes down as one line call for each group, entries in order, ends first. So a thousand steps on a thousand partitions share a few calls. In one busy partition the end of a step and the first question of the next share one: the next handler is called before the verdict is known, and its question says that it goes *behind* that end. The kernel skips it when that end did not stand, and its try starts over. So a run of steps that only write goes down as one call.
+- *Not* a look alone behind an end, with no word to the kernel: the first question of a step that reads nothing is its end, and would be kept though the step before it had to run again. The model found it.
+- *Not* rounds, with a check that names an earlier step of the round. The kernel's log end already holds what an earlier step left, so a second step has nothing to name.
+
+## 2. What a handler has in a step
+
+- **Reads.** `ctx.at.get()`, and `ctx.data...get()` at or below the partition, are answered by looks, so each shows the step's own writes. `fresh` asks for what it already is. `when` is refused `bad-arg`: no one else can write while the step waits.
+- **Writes.** Every write a handler has: `set`, `remove`, ops, guards, `ttl`, `touch`, `set(fn)`, a room write, and `ctx.batch`. A write that is awaited is judged by a look, so its refusal is caught where it is awaited, as in a root method. One that is not awaited is judged at the end, and its refusal ends the call with its code.
+- **An ack's `version` is `undefined`**, and so is the version of a row the step wrote and reads again: the number is not given until the step is taken. The caller's answer holds its place (METHODS pick 20).
+- **`ctx.id()`** gives the same ids, in their order, on each try. **`ctx.now()`** gives the new try's time.
+- **A write awaited alone costs a look, and each look judges the writes before it again.** A handler with many writes makes them and awaits them together, or not at all.
 
 **What a step may not do** (`method-steps.9`). Each is refused where it is written, and the refusal says where that work goes:
-- *Reach past what it was called on.* A method over several partitions is a root method that calls steps. All rows of one partition live in one group, so one kernel thread judges a step whole.
-- *Wait for anything outside*: a fetch, a timer, another method. A step still running one macrotask after it began, with no read of its own open, is refused. The request itself may have left; only its answer is not waited for. Outside work goes through the outbox.
-- *Open a link.* `connect()` has no meaning in a step.
+- *Reach past what it was called on*, by a read or a write: `cross-partition`. A method over several partitions is a root method that calls steps.
+- *Wait for anything outside*: a fetch, a timer, another method. A call of a method and `connect()` are refused where they are made. A step that has asked for nothing and not returned when a round of questions goes down has until the next step of the main thread; then it is refused `rule-timeout`. The request itself may have left; only its answer is not waited for. Outside work goes through the outbox.
 
-A handler that must do one of these becomes a root method with a step under it: at least 5 of the 25 that [card 0007](cards/0007-methods.md) counted.
+**Outside work: the outbox.** The step writes what is to be done in the row it changes (`charge: 'due'`), so the intent lands with the change or not at all. A deriver makes a row of an outbox resource from it, by a key of its own. A worker reads the outbox, calls out with that key, and brings the result back with a method call on the row. So no order is lost, but one is done exactly once only if the outside service checks the key.
 
-**Outside work: the outbox.** Three moves and no new rule. The step writes what is to be done in the row it changes (`charge: 'due'`), so the intent lands with the change or not at all. A deriver makes a row of an outbox resource from it, by a key of its own. A worker reads the outbox, calls out with that key, and brings the result back with a method call on the row. So no order is lost, but one is done exactly once only if the outside service checks the key. A helper for the worker is asked of slice 6's libraries, and the ladder (SURFACE 2.16) shows the pattern before that.
+**Another resource** read in a step, by the handle its `fero()` gave, is this server's copy as it stands. Nothing checks it.
 
-**A lost leader.** A hand-in of a term the copy no longer leads in is taken by nobody (`stream-numbers.13`), and its caller hears `unknown`, as for any call. The step has written all or nothing, so `retry: true` is safe for more methods, though it still may run one twice.
+## 3. A lost leader, and a replay
 
-**A replay** (RECORDER 2.8) reruns each try from its recorded reads. The tries of one call share its link and ask number, so the tape's hand-ins tell them apart by their order.
+A look or an end that comes in a term the copy no longer leads in is *late* (`stream-numbers.13`): the try is let go, and the caller hears `unknown`, as for any call. The step wrote all or nothing.
 
-**To settle before its code.** Each is the builder's, but where it says:
-- (a) *Ops, `set(fn)`, guards and `ctx.batch` in a step.* The lean: an op and `set(fn)` are worked out at once on the row as the step reads it, a guard is judged there too, and `ctx.batch` writes its list. So code moves between the two kinds of method unchanged.
-- (b) *What a step's write gives back.* It has no version before the step is judged. The lean: its ack's `version` is `undefined`, and the caller's answer carries the last one.
-- (c) *App rules on a step's writes.* The lean: they run on the rows as the step read them, in the same turn, and the step's checks stand in for the write's hold.
-- (d) *`ctx.id()` and `ctx.now()` on a second try.* The lean: the same ids, and the new try's time.
-- (e) *How a running step is told from a waiting one* in the test world, where the main thread's turns are the seed's.
-- (f) *A method declared for any place.* The lean: a step where it is called on a row or a partition, an ordinary handler on the root. A lens on a field counts as its row.
-- (g) *An index from a partition to its rows*, so that a read of one does not walk its group (SURFACE 7.2 item 18). Its cost is read against the kernel's timed frames.
-- (h) *The words of each refusal.* Users read them, so the owner sees them before the step is done.
-- (i) *How a step's verdict comes back.* Call 1 returns a count today (SHAPES 10.1), and a hand-in is split among the kernel threads (SHELL 2.15). The lean: an item of a take, by link and ask number: taken, a clash, or too late.
-- (j) *The bytes of a read at the log end, and of the ask to hold*: new forms of call 6, on the tape as its other forms are.
-- (k) *A step whose writes pass one batch*, 1 MiB. The lean: `too-large`, and no second run.
-- (l) *A step still in line when its caller's deadline has passed.* The lean: it runs, as an ordinary handler does once its call is taken.
+A replay (RECORDER 2.8) runs each try again: the tape holds each step call's input and its answer, in order, so a look gets the answer it got.
+
+## 4. The hold
+
+**Not built with the step.** A step that reads a big partition under many other writers can clash every time: `method-steps.8` gives it the slot from its fourth try, by the hold of SURFACE 2.2. The hold is built with app rules (A4), which need it too. Until then such a call is refused `conflict` after its 8 tries. A client cannot write to a resource that has methods (V5-109), so the other writers are the server's own code, its root methods, derivers and expiries.
+
+Two things will differ from an app rule's hold:
+- *A write from app code waits too*, and so do an expiry and a remove that fero makes. A step waits for nothing but its own looks, so nothing can wait in a ring through it.
+- *A step's end is judged at once*, even on a row an app rule holds. The rule's write then comes back to a row that moved, and is refused `conflict` (`app-judging.3`).
+
+## 5. What it takes away
+
+A handler with a group is always a step, so the form it replaced is gone: its writes handed in at each await and judged one by one, their answers on kind 9 items, and a read's wait for its own write's place in this server's copy. Call 1 keeps a server's own asks, the notes and a root call's end.
+
+## 6. The model, before the kernel's code
+
+The plain model the kernel runs beside ([beside.rs](../crates/sim/src/beside.rs)) gains the look, the end and the watch, with the commit lagging, drops, and changes of leader as it has them. A stand-in for the main thread runs drawn programs on it: each reads its row or its partition, works out its writes from what it read, now and then throws, awaits some writes and not others.
+
+**The reading, written before the run.** The step is right when it acted alone: at each step kept, the run takes the rows just before the step's entry in the log, runs the same program there with nothing else, and must get the same writes, the same rows and the same answer. For a refusal, and for a step that wrote nothing, the rows are those of the log end it was judged on, and that log end must have committed when the answer leaves. Two steps on one partition must be kept in the order their calls were taken.
+
+**It must catch each of ten planted mistakes:**
+1. a call that has moved is not a clash;
+2. a new row in the partition marks no call;
+3. a refusal is taken without the check;
+4. an answer leaves before the log end it was judged on has committed;
+5. a question behind an end that did not stand is answered all the same;
+6. a look's writes are not put back;
+7. a question of an earlier term is taken;
+8. a dropped batch marks no call;
+9. a try's first look does not clear the mark of the try before, so a call can never land *(caught as a call refused `conflict` with no other writer)*;
+10. a read shows the log end without the step's own writes.
+
+Of the list SURFACE 5.2 had, the two about the hold come with it, in A4's model.
+
+## 7. Speed
+
+A method that reads its row and writes it, three servers on the cloud box, the handler as it ran before this step against the step, in turn, before, after, after, before. Calls a second:
+
+| Load | Before | A step |
+|---|---|---|
+| one row, 1 client with 64 calls at once | 937, 976 | 8,463, 8,116 |
+| one row, 4 clients with 8 each | 2,376, 2,210 | 6,217, 6,231 |
+| one row, 4 clients with 64 each | 2,312, 2,137 | 6,784, 7,097 |
+| 1,000 rows, 1 client with 256 | 23,312, 24,020 | 29,948, 30,193 |
+| 1,000 rows, 4 clients with 64 each | 15,827, 15,649 | 23,109, 22,814 |
+
+The bars were set before it ran: at least half of the old speed on the one row and 0.8 of it on the 1,000. The median call took a tenth to a third of its old time on the one row, and four fifths to two thirds on the 1,000. A plain write's instruction count may not move past the noise of its reading, since the watch is one test on its path: 5,200 before and 5,182 after, on the page's bench at 1 writer and at 64, with the same cache misses.
+
+## 8. Decided
+
+- *Slot, not partition, in the watch.* A slot is a number the judge already has. The name of the partition would cost a compare of bytes at each write while a step runs.
+- *Taken whole, with any write.* A room write is refused in a batch, and a merge, because a batch may not be split and they grow. A step is never split either, but its question can be asked again whole when the batch has room.
+- *A read that does not fit the caller's buffer* gives the size it needs, and the main thread asks again with a buffer of that size. A read in parts could miss a row that moves between them as an entry is applied.
+- *A step whose writes pass one batch*, 1 MiB, is refused `too-large`, with no second run.
+- *A step still in line when its caller's deadline has passed* runs, as an ordinary handler does once its call is taken.
+- *A method declared for any place* is a step where it is called on a row or a partition, and an ordinary handler on the root. A lens on a field counts as its row.
+- *At most 64 rounds of questions between two steps of the main thread*, so app code and other work have their turn: what is asked after that waits for the next one. A dial, not a rule. Nothing bounds how many handlers run at once: a take starts what it brought.

@@ -52,7 +52,7 @@ What the owner's reading fixed:
 | `node tools/rule-scan.mjs` | lists the markers against the ledger; ends `ok rule-scan` |
 | `node tools/bite.mjs` | switches each TypeScript id off under its own tests: the gate `bite` |
 | `sim-run kernel-events --off <id>` | one kernel rule off, on the tables of events |
-| `sim-run beside hands 1 20 --off <id>` | one kernel rule off, on seeds beside a plain model |
+| `sim-run beside steps 1 20 --off <id>` | one kernel rule off, on seeds beside a plain model |
 | `RULE_OFF=<id> node world/run.ts --plant <config>` | one id off, on the test world's seeds |
 | `node world/tally.ts` | counts how many of slice 1's switched ids some test or seed catches ([server DESIGN](../../server/DESIGN.md) 4.4) |
 

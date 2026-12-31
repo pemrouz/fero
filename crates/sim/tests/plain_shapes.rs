@@ -22,10 +22,10 @@ use std::path::{Path, PathBuf};
 
 use sim::beside::codes::{code_name, CODES};
 use sim::beside::shapes::{
-    ask_write_fault, crc32, hand_in_fault, put_ask_mark, put_ask_write, put_batch, put_bytes, put_change, put_hand_in,
-    put_int, put_outcome, put_position, put_record, put_u16, put_u32, put_u64, put_value, put_varint, read_batch,
-    read_hand_in, slot, AskWrite, Body, Change, Guard, HandIn, Head, Numbers, Op, Outcome, Position, Reader, Reason,
-    Record, Refused, Step, Turn, Type, Value,
+    ask_write_fault, crc32, put_ask_mark, put_ask_write, put_batch, put_bytes, put_change, put_int, put_outcome,
+    put_position, put_question, put_record, put_u16, put_u32, put_u64, put_value, put_varint, question_fault,
+    read_batch, read_question, slot, AskWrite, Body, Change, Guard, Head, Numbers, Op, Outcome, Position, Question,
+    Reader, Reason, Record, Refused, Step, Type, Value,
 };
 
 /// JSON, as the golden files use it: strings, arrays, objects (their keys
@@ -412,52 +412,31 @@ enum Meaning {
     Batch(Head, Vec<Record>),
     AskWrite(AskWrite),
     AskMark(u16),
-    HandIn(HandIn),
+    Question(Question),
 }
 
-/// A hand-in from its JSON (SHAPES 10.2). Field 1 is the resource id and
-/// then the group number as a `u16`, least significant byte first. A
-/// hand-in taken whole (field 3's bit 7, since slice 4's batches) has a
-/// `whole` field after `ask`, always `true`, as `wire`'s golden test writes
-/// it; any other has none. So has one whose end names places (field 3's
-/// bit 6, spec/METHODS.md pick 20) a `places` field after `outcome`. A
-/// change there has no `mark` field: a hand-in holds no mark.
-fn hand_in(j: &J) -> HandIn {
-    let J::Obj(top) = j else { panic!("an object wanted: {j:?}") };
-    let has = |name: &str| top.iter().any(|(k, _)| k == name);
-    let (whole, placed) = (has("whole"), has("places"));
-    let mut names = vec!["form", "resource", "group", "link", "ask", "whole", "outcome", "places", "changes"];
-    names.retain(|n| (*n != "whole" || whole) && (*n != "places" || placed));
-    let mut f = fields(j, &names);
-    let places = placed.then(|| {
-        let at = |p: &J| {
-            let p = fields(p, &["slot", "at"]);
-            (u16::try_from(num(p[0])).unwrap(), position(p[1]))
-        };
-        arr(f.remove(names.len() - 2)).iter().map(at).collect()
+/// A step's question from its JSON (SHAPES 10.2). A write there has no `mark`
+/// field: a question holds no mark.
+fn question(j: &J) -> Question {
+    let f = fields(j, &["form", "link", "ask", "first", "behind", "end", "writes", "reads"]);
+    let end = opt(f[5], |j| match tagged(j) {
+        ("ended", [result]) => (0, value(result)),
+        ("refused", [code, reason]) => (u8::try_from(num(code)).unwrap(), value(reason)),
+        other => panic!("a question's end: {other:?}"),
     });
-    if whole {
-        let said = f.remove(5);
-        assert!(matches!(said, J::Bool(true)), "a hand-in's `whole` is true: {said:?}");
-    }
-    let mut group = hex(f[1]);
-    assert_eq!(group.len(), 16, "a resource id is 16 bytes");
-    group.extend_from_slice(&u16::try_from(num(f[2])).unwrap().to_le_bytes());
-    let turn = match tagged(f[5]) {
-        ("goes", []) => Turn::Goes,
-        ("ended", [result]) => Turn::Ended(value(result)),
-        ("refused", [code, reason]) => Turn::Refused(u8::try_from(num(code)).unwrap(), value(reason)),
-        other => panic!("a hand-in's outcome: {other:?}"),
+    let read = |j: &J| match tagged(j) {
+        (of @ ("row" | "partition"), [key]) => (of == "partition", steps(key)),
+        other => panic!("a question's read: {other:?}"),
     };
-    let changes = arr(f[6])
-        .iter()
-        .map(|c| {
-            let (number, write) = ask_write_of(c, &["number"], false);
-            (num(number[0]), write)
-        })
-        .collect();
-    let (link, ask) = (u32::try_from(num(f[3])).unwrap(), num(f[4]));
-    HandIn { group: group.try_into().unwrap(), link, ask, whole, turn, places, changes }
+    Question {
+        link: u32::try_from(num(f[1])).unwrap(),
+        ask: num(f[2]),
+        first: mark(f[3]),
+        behind: mark(f[4]),
+        end,
+        writes: arr(f[6]).iter().map(|w| ask_write_of(w, &[], false).1).collect(),
+        reads: arr(f[7]).iter().map(read).collect(),
+    }
 }
 
 /// A case's meaning from its JSON: the form, then the form's fields.
@@ -505,7 +484,7 @@ fn meaning(form: &str, j: &J) -> Meaning {
         }
         "ask-write" => Meaning::AskWrite(ask_write_of(j, &["form"], true).1),
         "ask-mark" => Meaning::AskMark(u16::try_from(num(one("slot"))).unwrap()),
-        "hand-in" => Meaning::HandIn(hand_in(j)),
+        "question" => Meaning::Question(question(j)),
         other => panic!("the form `{other}`"),
     }
 }
@@ -541,7 +520,7 @@ fn write(m: &Meaning) -> Vec<u8> {
         Meaning::Batch(h, rs) => out = put_batch(h, rs),
         Meaning::AskWrite(w) => put_ask_write(&mut out, w),
         Meaning::AskMark(slot) => put_ask_mark(&mut out, *slot),
-        Meaning::HandIn(h) => put_hand_in(&mut out, h),
+        Meaning::Question(q) => put_question(&mut out, q),
     }
     out
 }
@@ -553,9 +532,8 @@ fn read(form: &str, bytes: &[u8]) -> Result<Meaning, Refused> {
         let (h, rs) = read_batch(bytes)?;
         return Ok(Meaning::Batch(h, rs));
     }
-    if form == "hand-in" {
-        // A hand-in is all the bytes: one left over is a refusal of its own.
-        return Ok(Meaning::HandIn(read_hand_in(bytes)?));
+    if form == "question" {
+        return Ok(Meaning::Question(read_question(bytes)?));
     }
     let mut r = Reader::new(bytes);
     let m = match form {
@@ -644,13 +622,13 @@ const FORMS: [&str; 19] = [
     "batch",
     "ask-write",
     "ask-mark",
-    "hand-in",
+    "question",
 ];
 
 /// Forms of golden files the plain codec leaves to other readers, each
 /// with its reader. The plain model has no codec for them: the simulator
 /// writes no tape, its links carry no frame, and its journal is no file.
-const ELSEWHERE: [&str; 21] = [
+const ELSEWHERE: [&str; 22] = [
     "tape-header",     // the recorder's tape: crates/wire/tests/tape.rs
     "tape-event",      // crates/wire/tests/tape.rs
     "tape",            // crates/wire/tests/tape.rs
@@ -671,6 +649,7 @@ const ELSEWHERE: [&str; 21] = [
     "raft",        // the Raft verbs (SHAPES 7.4): crates/wire/tests/golden_link.rs
     "raft-frame",  // a frame of them, its checksum leaving out the batches
     "again",       // the read that encodes again: crates/wire/tests/again.rs
+    "root-end",    // a root call's end (SHAPES 10.2): crates/wire/tests/step.rs
     "boot-record", // the dir's boot record (SHAPES 6.2): crates/wire/tests/boot.rs
 ];
 
@@ -713,10 +692,10 @@ fn the_plain_codec_writes_and_reads_every_golden_case() {
     }
     assert_eq!(seen.len(), FORMS.len(), "a form has no golden file");
     assert!(good > 0 && bad > 0, "{good} good and {bad} bad cases");
-    // A floor, at what the codec read when the file of a room write's
-    // outcome with a row's key was added: 115 good cases and 136 bad. A file
-    // that leaves, or a form the codec stops reading, falls under it.
-    assert!(good + bad >= 251, "only {} of the files are the plain codec's", good + bad);
+    // A floor, at what the codec read when a step's questions took the place
+    // of a group's hand-ins. A file that leaves, or a form the codec stops
+    // reading, falls under it.
+    assert!(good + bad >= 229, "only {} of the files are the plain codec's", good + bad);
     assert!(elsewhere < files.len(), "{elsewhere} files left to other readers");
 }
 
@@ -862,7 +841,7 @@ fn hold(w: &AskWrite, why: Option<Refused>) {
 
 /// The laws of a write's ttl and op (SHAPES 7.5 fields 16 and 20), each
 /// over what it says nothing of too: every guard, every value, a mark. The
-/// golden files hold one case of each law, and a hand-in's fuzz never sees a
+/// golden files hold one case of each law, and a question's fuzz never sees a
 /// touch read.
 #[test]
 fn a_ttl_and_an_op_are_on_an_update_with_no_at() {
@@ -985,107 +964,42 @@ fn a_write_s_bytes_have_no_other_values() {
 }
 
 /// SHAPES 10.2's laws bite on the plain codec's own bytes too. Each good
-/// hand-in file's meaning is bent past one law at a time, written by the
-/// plain writer, and must be refused by the plain reader, by name.
+/// file's question is bent past one law at a time, written by the plain
+/// writer, and must be refused by the plain reader, by name.
 #[test]
-fn a_hand_in_bent_past_one_law_is_refused_by_name() {
-    let refused = |h: &HandIn, why: Refused, what: &str| {
+fn a_question_bent_past_one_law_is_refused_by_name() {
+    let refused = |q: Question, why: Refused, what: &str| {
         let mut bytes = Vec::new();
-        put_hand_in(&mut bytes, h);
-        assert_eq!(hand_in_fault(h), Some(why), "{what}: the law does not name it");
-        assert_eq!(read_hand_in(&bytes), Err(why), "{what}: the bytes are read");
+        put_question(&mut bytes, &q);
+        assert_eq!(question_fault(&q), Some(why), "{what}: the law does not name it");
+        assert_eq!(read_question(&bytes), Err(why), "{what}: the bytes are read");
     };
-    let (mut files, mut bent) = (0, 0);
+    let mut files = 0;
     for file in fs::read_dir(golden_dir()).unwrap().map(|e| e.unwrap().path()) {
         let name = file.file_name().unwrap().to_string_lossy().into_owned();
         let text = fs::read_to_string(&file).unwrap();
         let j = Json::parse(text.lines().next().unwrap().strip_prefix("= ").unwrap());
         let J::Obj(top) = &j else { panic!("{name}:1: the meaning is not an object") };
-        if s(&top[0].1) != "hand-in" || top.iter().any(|(k, _)| k == "refused") {
+        if s(&top[0].1) != "question" || top.iter().any(|(k, _)| k == "refused") {
             continue;
         }
-        let h = hand_in(&j);
-        assert_eq!(hand_in_fault(&h), None, "{name}: a good file breaks a law");
+        let q = question(&j);
+        assert_eq!(question_fault(&q), None, "{name}: a good file breaks a law");
         files += 1;
-        // Places with the handler going on, and with a refusal.
-        if h.places.is_some() {
-            for turn in [Turn::Goes, Turn::Refused(56, Value::Null)] {
-                refused(&HandIn { turn, ..h.clone() }, Refused::BadHand, &name);
-            }
-        }
-        let h = HandIn { places: None, ..h };
-        // A refusal with code 0.
-        refused(&HandIn { turn: Turn::Refused(0, Value::Null), ..h.clone() }, Refused::BadHand, &name);
-        bent += 1;
-        // A refusal with a code SHAPES 11.7 does not name, and no change:
-        // past a block's last name, and past every block.
-        for code in [27, 61, 147, 255] {
-            let b = HandIn { turn: Turn::Refused(code, Value::Null), changes: Vec::new(), ..h.clone() };
-            refused(&b, Refused::BadHand, &name);
-        }
-        bent += 4;
-        // The two laws on the code refuse no more than the page does: any
-        // code it names with no change, and `threw` with the file's changes.
-        for (code, _) in CODES {
-            let b = HandIn { turn: Turn::Refused(code, Value::Null), changes: Vec::new(), ..h.clone() };
-            assert_eq!(hand_in_fault(&b), None, "{name}: code {code} with no change breaks a law");
-        }
-        let threw = HandIn { turn: Turn::Refused(56, Value::Null), ..h.clone() };
-        assert_eq!(hand_in_fault(&threw), None, "{name}: `threw` with the file's changes breaks a law");
-        let mut bytes = Vec::new();
-        put_hand_in(&mut bytes, &threw);
-        assert_eq!(read_hand_in(&bytes), Ok(threw), "{name}: `threw` with the file's changes");
-        // Group "none" that goes on, and group "none" with a change.
-        refused(
-            &HandIn { group: [0; 18], turn: Turn::Goes, changes: Vec::new(), ..h.clone() },
-            Refused::BadHand,
-            &name,
-        );
-        bent += 1;
-        let Some((number, write)) = h.changes.last().cloned() else { continue };
-        refused(&HandIn { group: [0; 18], turn: Turn::Ended(Value::Undefined), ..h.clone() }, Refused::BadHand, &name);
-        // The last change again, under its own number and under a lower one.
-        for again in [number, number - 1] {
-            let mut b = h.clone();
-            b.changes.push((again, write.clone()));
-            refused(&b, Refused::BadHand, &name);
-        }
-        // A first number of 0.
-        let mut b = h.clone();
-        b.changes.truncate(1);
-        b.changes[0].0 = 0;
-        refused(&b, Refused::BadHand, &name);
-        // A marked write.
-        let mut b = h.clone();
-        b.changes.last_mut().unwrap().1.mark = true;
-        refused(&b, Refused::BadMark, &name);
-        // A touch, and a room write: each legal in an ask of its own and in
-        // a hand-in, but in none taken whole.
-        let row =
-            |ty: Type, value: Option<Value>| Change { ty, rows: vec![Step::Number(7)], path: vec![], at: None, value };
-        let touch =
-            AskWrite { op: Some(Op::Touch), ..AskWrite::plain(row(Type::Update, Some(Value::Undefined)), Guard::None) };
-        let room = AskWrite { room: true, ..AskWrite::plain(row(Type::Remove, None), Guard::None) };
-        for (own, why) in [(touch, Refused::BadOp), (room, Refused::BadRoom)] {
-            assert_eq!(ask_write_fault(&own), None);
-            let mut b = h.clone();
-            b.changes.truncate(1);
-            b.changes[0].1 = own;
-            b.whole = false;
-            assert_eq!(hand_in_fault(&b), None, "{name}");
-            let mut bytes = Vec::new();
-            put_hand_in(&mut bytes, &b);
-            assert_eq!(read_hand_in(&bytes).as_ref(), Ok(&b), "{name}");
-            b.whole = true;
-            refused(&b, why, &name);
-        }
-        // The file's changes after a named code that is not `threw`.
-        for code in [1, 19, 52, 146] {
-            refused(&HandIn { turn: Turn::Refused(code, Value::Null), ..h.clone() }, Refused::BadHand, &name);
-        }
-        bent += 11;
+        // A code SHAPES 11.7 does not name: past a block's last name, and
+        // past every block. Any code it names is good, with no write.
+        let end = |code| Question { end: Some((code, Value::Null)), writes: vec![], reads: vec![], ..q.clone() };
+        [27, 61, 147, 255].into_iter().for_each(|code| refused(end(code), Refused::BadHand, &name));
+        assert!(CODES.iter().all(|(code, _)| question_fault(&end(*code)).is_none()), "{name}: a named code");
+        // A write beside a code, and a marked write.
+        let c = Change { ty: Type::Remove, rows: vec![Step::Number(7)], path: vec![], at: None, value: None };
+        let write = AskWrite::plain(c, Guard::None);
+        refused(Question { writes: vec![write.clone()], ..end(56) }, Refused::BadHand, &name);
+        refused(Question { writes: vec![AskWrite { mark: true, ..write }], ..end(0) }, Refused::BadMark, &name);
+        // A read of no step.
+        refused(Question { end: None, reads: vec![(true, vec![])], ..q.clone() }, Refused::BadHand, &name);
     }
-    assert!(files >= 16 && bent > 200, "{files} good hand-in files, bent {bent} ways");
+    assert!(files >= 6, "{files} good question files");
 }
 
 /// The plain codec's list of refusal codes is SHAPES 11.7's table, name by
@@ -1127,36 +1041,6 @@ fn the_refusal_codes_are_the_ones_shapes_11_7_names() {
     assert!(CODES.windows(2).all(|pair| pair[0].0 < pair[1].0));
     assert_eq!(code_name(0), None);
     assert_eq!((code_name(56), code_name(52), code_name(200)), (Some("threw"), Some("rule"), None));
-}
-
-/// Field 6's count is a `varint`, and so is each number: a hand-in of 300
-/// changes has a count of two bytes, and numbers of two bytes from 128 on.
-/// No golden file is that long, so the plain codec's own bytes are checked
-/// here against the page.
-#[test]
-fn a_hand_in_of_300_changes_has_a_count_of_two_bytes() {
-    let text = fs::read_to_string(golden_dir().join("hand-goes-one.txt")).unwrap();
-    let mut h = hand_in(&Json::parse(text.lines().next().unwrap().strip_prefix("= ").unwrap()));
-    let one = bytes_of("hand-goes-one.txt", &text);
-    // The file is 24 bytes of fields 1 to 3, a count of one byte, a number
-    // of one byte, then the write.
-    let (head, write) = (&one[..24], &one[26..]);
-    let w = h.changes[0].1.clone();
-    h.changes = (1..=300).map(|number| (number, w.clone())).collect();
-    let mut bytes = Vec::new();
-    put_hand_in(&mut bytes, &h);
-    let mut want = head.to_vec();
-    want.extend_from_slice(&[0xac, 0x02]);
-    for number in 1..=300u16 {
-        if number < 128 {
-            want.push(u8::try_from(number).unwrap());
-        } else {
-            want.extend_from_slice(&[0x80 | u8::try_from(number % 128).unwrap(), u8::try_from(number / 128).unwrap()]);
-        }
-        want.extend_from_slice(write);
-    }
-    assert_eq!(bytes, want, "300 changes are written as other bytes");
-    assert_eq!(read_hand_in(&bytes), Ok(h), "300 changes are read as another hand-in");
 }
 
 /// `n` arrays of one item, nested, around a null.

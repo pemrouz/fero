@@ -1,0 +1,5 @@
+= {"form":"tape-event","refused":"Field(PastEnd)"}
+1c     # SHAPES 10.4 field 1 kind: 28, a step's questions (11.10)
+03     # SHAPES 10.4 field 2 length: varint, 3 bytes of body
+ac 02  # SHAPES 10.4 body: call 10's input, 10.1: the resource number varint, 300
+01     # SHAPES 10.4 body: the group u16, one byte of its two; refused

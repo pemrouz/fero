@@ -1119,7 +1119,7 @@ fn a_reopen_restores_at_the_mark_its_flush_gives() {
 
 /// An idle loop gives a wake at once; only a busy one keeps the wake's gap.
 /// With a gap of 500 ms, three times: a raw client's call brings a wake,
-/// the turn hands in its end and its write, and the write's answer (kind 9)
+/// the turn ends its step, and a call sent the moment that one is answered
 /// brings the next wake within 150 ms of the first.
 #[test]
 fn an_idle_wake_is_given_at_once() {
@@ -1133,25 +1133,22 @@ fn an_idle_wake_is_given_at_once() {
     for k in 0..3u64 {
         // Past the gap, so the call's own wake is never held.
         let _ = turn_until(&s, 600, |_| false);
-        let mut c = TcpStream::connect(&hosts[0]).unwrap();
-        c.write_all(&call_frame(77 + k)).unwrap();
-        let end = Instant::now() + Duration::from_secs(5);
-        let mut first = None;
-        while first.is_none() && Instant::now() < end {
-            if s.wait_wake(Duration::from_millis(100)) && s.turn(&mut room).hands == 1 {
-                first = Some(Instant::now());
+        let mut called = |n: u64| {
+            let mut c = TcpStream::connect(&hosts[0]).unwrap();
+            c.write_all(&call_frame(77 + 2 * k + n)).unwrap();
+            let end = Instant::now() + Duration::from_secs(5);
+            let mut at = None;
+            while at.is_none() && Instant::now() < end {
+                if s.wait_wake(Duration::from_millis(100)) && s.turn(&mut room).hands == 1 {
+                    at = Some(Instant::now());
+                }
             }
-        }
-        let first = first.expect("the call's wake and its hand-in");
-        let mut answered = None;
-        while answered.is_none() && Instant::now() < end {
-            if s.wait_wake(Duration::from_millis(100)) && s.turn(&mut room).kinds & (1 << 9) != 0 {
-                answered = Some(first.elapsed());
-            }
-        }
-        let took = answered.expect("the write's answer came");
-        assert!(took <= Duration::from_millis(150), "call {k}: the answer's wake came {took:?} after the call's");
-        assert_eq!(answer_to(&mut c, 1), Some(DONE), "call {k} ends done");
+            assert_eq!(answer_to(&mut c, 1), Some(DONE), "call {k} ends done");
+            at.expect("the call's wake and its end")
+        };
+        let took = called(0);
+        let took = called(1) - took;
+        assert!(took <= Duration::from_millis(150), "call {k}: the next call's wake came {took:?} after its own");
     }
     assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
     assert!(s.stop());

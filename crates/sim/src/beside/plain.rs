@@ -15,14 +15,14 @@ use alloc::vec::Vec;
 use super::shapes::Numbers;
 use crate::num::{ix, len64};
 use crate::words::{
-    slot_of, Answer, AnswerOut, Ask, AskBody, CallId, Change, ChangeKind, EndItem, Guard, HandIn, HandOutcome, Judged,
-    Key, LogEntry, PathTally, RowRead, TableItem, Val, Verdict, Version, ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT,
-    DONE, GAP, LEFT_OUT, MOVED, NO_LEADER, RETRY, THREW, UNKNOWN,
+    slot_of, Answer, AnswerOut, Ask, AskBody, CallId, Change, ChangeKind, EndItem, Ends, Guard, Judged, Key, LogEntry,
+    PathTally, RowRead, StepAsk, StepReads, StepRow, StepSaid, TableItem, Val, Verdict, Version, ABSENT_ROW, BAD_KEY,
+    BAD_SHAPE, CONFLICT, DONE, GAP, LEFT_OUT, MOVED, NO_LEADER, RETRY, THREW, UNKNOWN,
 };
 
 use super::record::{write, Item, What};
-use super::state::{Moved, Row, Said, State, Steps, CALL_SAID};
-use super::tree::{key_out, steps_of, tree_of};
+use super::state::{Moved, Row, Said, State, Steps, Wrong, CALL_SAID};
+use super::tree::{key_out, steps_of, tree_of, value_out};
 
 /// The names a JavaScript value inherits from `Object.prototype`, but
 /// `__proto__`: a path that holds one is left out (the kernel's DESIGN 3.6).
@@ -76,7 +76,7 @@ enum Rest {
 }
 
 /// What an owed answer answers: a plain write's ask, or a call (a copy of
-/// it, or a write its handler handed in).
+/// it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum For {
     Write,
@@ -93,11 +93,44 @@ struct Run {
     /// The call's stream, and the partition it is on.
     stream: u64,
     on: Vec<u8>,
+    /// Whether its slot has changed since its step's first look; none before
+    /// a look (spec/STEPS.md 1, "The watch").
+    moved: Option<bool>,
+}
+
+/// A question's log end, its records and the rows it reads.
+type Tried = (State, Vec<Item>, Vec<StepRow>);
+
+/// A step's question tried on the log end `end`: the log end with its writes
+/// on it, their records, and the rows it reads there; or which write was
+/// refused, and its code.
+pub fn tried(end: &State, q: &StepAsk) -> Result<Tried, (u32, u8)> {
+    let (mut on, mut made) = (end.clone(), Vec::new());
+    for (i, c) in (0..).zip(&q.changes) {
+        let (key, slot) = (steps_of(&c.key), slot_of(&c.key.partition));
+        let seq = on.seqs[ix(slot)] + 1;
+        let (said, what) = outcome(c, plan(on.rows.get(&key), c, Version { epoch: 0, seq }));
+        if said.code != DONE {
+            return Err((i, said.code));
+        }
+        let it = Item { seq, numbers: Numbers { stream: 0, number: seq, floor: seq }, key, what };
+        on.fold(&it, 0);
+        made.push(it);
+    }
+    let rows = on.rows.iter().filter(|(k, _)| match &q.reads {
+        StepReads::None => false,
+        StepReads::Row(key) => **k == steps_of(key),
+        StepReads::Partition(p) => k[0] == *p && k.len() > 1,
+    });
+    let own = |k: &Steps| made.iter().any(|it: &Item| it.key == *k && matches!(it.what, What::Change { .. }));
+    let rows = rows
+        .filter_map(|(k, r)| Some((key_out(k), (!own(k)).then_some(r.version), value_out(r.value.as_ref()?))))
+        .collect();
+    Ok((on, made, rows))
 }
 
 #[derive(Debug)]
 pub struct Plain {
-    server: u32,
     /// The term it leads in.
     term: Option<u64>,
     /// The log the copy holds, from entry 1.
@@ -131,6 +164,10 @@ pub struct Plain {
     listened: bool,
     listens: bool,
     unheard: bool,
+    /// Whether the last question of a step stood.
+    stood: bool,
+    /// The mistake planted, if one is.
+    pub wrong: Option<Wrong>,
 }
 
 /// What the rules make of a write whose key stands as `row` at the log end,
@@ -207,9 +244,8 @@ fn instead(o: &AnswerOut, code: u8, leader: Option<u32>) -> AnswerOut {
 
 impl Plain {
     /// A copy that applied nothing of the log it holds.
-    pub fn new(server: u32, log: Vec<LogEntry>) -> Plain {
+    pub fn new(log: Vec<LogEntry>) -> Plain {
         Plain {
-            server,
             term: None,
             log,
             commit: 0,
@@ -227,6 +263,8 @@ impl Plain {
             listened: false,
             listens: false,
             unheard: true,
+            stood: false,
+            wrong: None,
         }
     }
 
@@ -305,7 +343,12 @@ impl Plain {
     /// Takes a record into the open batch.
     fn log_item(&mut self, seq: u64, numbers: Numbers, key: Steps, what: What) {
         let it = Item { seq, numbers, key, what };
-        self.end.as_mut().expect("a record is judged on a log end").fold(&it, 0);
+        let end = self.end.as_mut().expect("a record is judged on a log end");
+        let new = !end.rows.contains_key(&it.key);
+        if end.fold(&it, 0).is_some() && !(new && self.wrong == Some(Wrong::NewRow)) {
+            let slot = slot_of(&it.key[0]);
+            self.runs.values_mut().filter(|r| slot_of(&r.on) == slot).for_each(|r| r.moved = r.moved.and(Some(true)));
+        }
         self.items.push(it);
     }
 
@@ -356,9 +399,10 @@ impl Plain {
             out.push(reply(a, code(GAP)));
             return bare(Verdict::Gap);
         }
-        // The writer's own call to this partition still runs here
-        // (`stream-numbers.16`).
-        if self.runs.values().any(|r| r.ended.is_none() && r.stream == a.stream && r.on == k.partition) {
+        // A write, and the writer's own call to this partition still runs
+        // here (`stream-numbers.16`). A call is taken (V5-112).
+        let behind = |r: &Run| r.ended.is_none() && r.stream == a.stream && r.on == k.partition;
+        if !a.body.is_call() && self.runs.values().any(behind) {
             out.push(reply(a, code(RETRY)));
             return bare(Verdict::Retry);
         }
@@ -370,7 +414,8 @@ impl Plain {
                 self.counts.calls_taken += 1;
                 self.log_item(seq, numbers, key, What::Call);
                 let (stream, on) = (a.stream, k.partition.clone());
-                let run = Run { reply: reply(a, CALL_SAID), rests: vec![Rest::Batch], ended: None, stream, on };
+                let run =
+                    Run { reply: reply(a, CALL_SAID), rests: vec![Rest::Batch], ended: None, stream, on, moved: None };
                 self.runs.insert((a.session, a.link_ask), run);
                 Verdict::Call
             }
@@ -395,48 +440,62 @@ impl Plain {
         Judged { verdict, stamped: Some(at), mark: number }
     }
 
-    /// A handler's turn: its writes are judged with only the guard each
-    /// carries, in the slot leader's own stream, numbered by the slot's
-    /// sequence. A call not taken in this term drops them.
-    pub fn hand_in(&mut self, h: &HandIn, out: &mut Vec<AnswerOut>) -> Vec<Judged> {
-        let me = self.server;
-        let to_hand = |link: u64, s: Said| answer(me, me, (h.session, link, 0), s);
-        let mut js = Vec::new();
-        if !self.runs.contains_key(&h.call) {
-            for (link, _) in &h.changes {
-                self.counts.hands_dropped += 1;
-                out.push(to_hand(*link, code(UNKNOWN)));
-                js.push(Judged { verdict: Verdict::Dropped, stamped: None, mark: 0 });
-            }
-            return js;
-        }
-        for (link, c) in &h.changes {
-            let (key, slot, rest) = (steps_of(&c.key), slot_of(&c.key.partition), self.rest());
-            let end = self.end();
-            let (seq, own) = (end.seqs[ix(slot)] + 1, end.lines.get(&(slot, 0)).map_or(0, |l| l.mark));
-            let at = Version { epoch: 0, seq };
-            let v = self.decide(&key, c, at);
-            let (said, record) = outcome(c, v);
-            // A hand-in is never sent again, so its refusal stays out of the
-            // log.
-            if said.code != DONE {
-                let rest = if said.code == LEFT_OUT { Rest::Entry(0) } else { rest };
-                self.owe(rest, For::Call, to_hand(*link, said), out);
-                js.push(Judged { verdict: v, stamped: None, mark: own });
-                continue;
-            }
-            self.owe(Rest::Batch, For::Call, to_hand(*link, said), out);
-            self.log_item(seq, Numbers { stream: 0, number: seq, floor: seq }, key, record);
-            self.runs.get_mut(&h.call).expect("it runs").rests.push(Rest::Batch);
-            js.push(Judged { verdict: v, stamped: Some(at), mark: seq });
-        }
-        self.runs.get_mut(&h.call).expect("it runs").ended = match &h.outcome {
-            HandOutcome::Goes => return js,
-            HandOutcome::Ends(v) => Some((DONE, Some(v.clone()))),
-            HandOutcome::Threw => Some((THREW, None)),
+    /// One question of a step (spec/STEPS.md 1), and how many records the
+    /// log end it was judged on holds. A look's writes are put back; an
+    /// end's stay, and its call's answer rests on that log end.
+    pub fn step(&mut self, q: &StepAsk, out: &mut Vec<AnswerOut>) -> (StepSaid, u64) {
+        let before = self.end().records;
+        let said = if q.behind && !self.stood && self.wrong != Some(Wrong::GoesOn) {
+            StepSaid::Skipped
+        } else {
+            self.stepped(q, out)
         };
-        out.extend(self.runs_due());
-        js
+        self.stood = matches!(said, StepSaid::Stands(_));
+        (said, before)
+    }
+
+    fn stepped(&mut self, q: &StepAsk, out: &mut Vec<AnswerOut>) -> StepSaid {
+        let (wrong, end) = (self.wrong, self.end().clone());
+        let Some(r) = self.runs.get_mut(&q.call).filter(|r| r.ended.is_none()) else { return StepSaid::Late };
+        if q.first && wrong != Some(Wrong::Marked) {
+            r.moved = None;
+        }
+        let checked = match wrong {
+            Some(Wrong::Unchecked) => false,
+            Some(Wrong::Refusal) => q.ends != Some(Ends::Threw),
+            _ => true,
+        };
+        if checked && r.moved == Some(true) {
+            return StepSaid::Clash;
+        }
+        r.moved = r.moved.or(Some(false));
+        let (_, made, mut rows) = match tried(&end, q) {
+            Ok(t) => t,
+            Err((at, code)) => return StepSaid::Refused { at, code },
+        };
+        if wrong == Some(Wrong::Behind) {
+            let bare = StepAsk { changes: Vec::new(), ..q.clone() };
+            rows = tried(&end, &bare).map_or(Vec::new(), |t| t.2);
+        }
+        if q.ends.is_some() || wrong == Some(Wrong::Stay) {
+            for it in made {
+                self.log_item(it.seq, it.numbers, it.key, it.what);
+            }
+        }
+        if let Some(outcome) = &q.ends {
+            let rest = self.rest();
+            let r = self.runs.get_mut(&q.call).expect("it runs");
+            r.rests.push(rest);
+            if wrong == Some(Wrong::Early) {
+                r.rests.clear();
+            }
+            r.ended = match outcome {
+                Ends::With(v) => Some((DONE, Some(v.clone()))),
+                Ends::Threw => Some((THREW, None)),
+            };
+            out.extend(self.runs_due());
+        }
+        StepSaid::Stands(rows)
     }
 
     /// The answers of the calls whose handler ended and whose records all
@@ -483,7 +542,7 @@ impl Plain {
     /// Raft dropped the batch sealed, while a transfer to `target` ran if it
     /// names one (`writer-judging.11`): what rests on it, or on a record taken
     /// after it, is answered now. A plain write is refused `moved` or
-    /// `no-leader`; a call, and a write its handler handed in, is `unknown`.
+    /// `no-leader`; a call is `unknown`.
     pub fn dropped(&mut self, target: Option<u32>) -> Vec<AnswerOut> {
         self.items.clear();
         self.sealed = None;
@@ -506,6 +565,10 @@ impl Plain {
             }
             keep
         });
+        // What it took back was at the log end each look read.
+        if self.wrong != Some(Wrong::Dropped) {
+            self.runs.values_mut().for_each(|r| r.moved = r.moved.and(Some(true)));
+        }
         out
     }
 
@@ -540,6 +603,10 @@ impl Plain {
         self.items.clear();
         let waits = core::mem::take(&mut self.waits);
         let runs = core::mem::take(&mut self.runs);
+        if self.wrong == Some(Wrong::Late) {
+            let kept = |r: &Run| Run { reply: r.reply.clone(), rests: vec![], ended: None, on: r.on.clone(), ..*r };
+            self.runs = runs.iter().map(|(id, r)| (*id, kept(r))).collect();
+        }
         let owed = waits.iter().map(|(_, _, o)| o).chain(runs.values().map(|r| &r.reply));
         owed.map(|o| instead(o, UNKNOWN, None)).collect()
     }
@@ -664,7 +731,7 @@ mod tests {
 
     /// A copy that leads in term 1. Its log holds the term's empty entry.
     fn leader() -> Plain {
-        let mut m = Plain::new(0, Vec::new());
+        let mut m = Plain::new(Vec::new());
         m.gained(1);
         m
     }
@@ -773,9 +840,11 @@ mod tests {
             rests(write(1, 0, 1, "a", set(1)), |v| *v == Verdict::Repeat);
             rests(call(9, 6, "g"), |v| *v == Verdict::Call);
             let AskBody::Write(c) = write(1, 0, 0, "i", set(4)).body else { unreachable!("a write") };
-            let h = HandIn { group: 1, call: (8, 1), session: 99, changes: vec![(1, c)], outcome: HandOutcome::Goes };
+            let ends = Some(Ends::With(Val::Null));
+            let q =
+                StepAsk { call: (8, 1), first: true, behind: false, changes: vec![c], reads: StepReads::None, ends };
             let mut now = Vec::new();
-            assert!(m.hand_in(&h, &mut now)[0].logged() && now.is_empty(), "call X's hand-in");
+            assert!(m.step(&q, &mut now).0 == StepSaid::Stands(vec![]) && now.is_empty(), "call X's end");
             m.seal(2).expect("the batch");
             let out = m.dropped(target);
             let mut got: Vec<_> = out
@@ -786,7 +855,7 @@ mod tests {
             let code = if target.is_some() { MOVED } else { NO_LEADER };
             let r = |link: u64, copy: u32| (9, link, copy, code, target);
             let u = |session: u64, link: u64| (session, link, 0, UNKNOWN, None);
-            assert_eq!(got, [u(8, 1), r(1, 1), r(2, 0), r(2, 1), r(3, 0), r(4, 1), r(5, 0), u(9, 6), u(99, 1)]);
+            assert_eq!(got, [u(8, 1), r(1, 1), r(2, 0), r(2, 1), r(3, 0), r(4, 1), r(5, 0), u(9, 6)]);
             let bare = |o: &AnswerOut| {
                 let a = &o.answer;
                 a.version.is_none() && a.current.is_none() && !a.skipped && a.result.is_none()
@@ -798,8 +867,9 @@ mod tests {
     }
 
     #[test]
-    fn a_later_ask_of_the_writer_behind_its_live_call_is_refused_retry() {
-        // `stream-numbers.16`. Another writer's ask is judged.
+    fn a_later_write_of_the_writer_behind_its_live_call_is_refused_retry() {
+        // `stream-numbers.16`. Another writer's is judged, and the writer's
+        // own call is taken.
         let mut m = leader();
         let mine = Ask { body: call(9, 1, "a").body, ..write(1, 0, 0, "a", set(1)) };
         assert_eq!(judge(&mut m, &mine).0.verdict, Verdict::Call);
@@ -810,5 +880,7 @@ mod tests {
         }
         let other = Ask { session: 7, stream: 7, ..write(1, 0, 0, "a", set(1)) };
         assert_eq!(judge(&mut m, &other).0.verdict, Verdict::Taken(at(2)));
+        let next = Ask { body: call(9, 2, "a").body, ..write(2, 1, 2, "a", set(1)) };
+        assert_eq!(judge(&mut m, &next).0.verdict, Verdict::Call);
     }
 }

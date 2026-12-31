@@ -1,7 +1,7 @@
 // world/items.ts, the world's strict reader of a take's items (SHAPES 10.3), for its monitors: each
 // kind the world gives reads whole; an item cut short, a kind the world does not give,
-// bytes after a body's end and a notice's flags that 10.6 does not draw are refused by name. Kind 2
-// and kind 9's number in a run, kind 12, a listened kind 7 item's bytes and kind 8.
+// bytes after a body's end and a notice's flags that 10.6 does not draw are refused by name. Kinds 2,
+// 9 and 12, a listened kind 7 item's bytes and kind 8.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Writer } from '../../client/src/codec/num.ts'
@@ -93,28 +93,28 @@ test('a listened kind 7 item and a kind 8 item read whole', () => {
   refused(AGAIN, body((w) => { w.raw(ID); w.u16(0); w.varint(4); w.u8(1); putPosition(w, 0, 5) }), /its body does not read/)
 })
 
-/** A kind 9 item's body: link `link`, ask number `ask`, number `run` in a run, then an ANSWER to ask `said`, done with a version, or `retry` after `after` ms. */
-const answered = (link: number, ask: number, said = ask, run = 0, after: number | null = null): Uint8Array => body((w) => {
-  w.u32(link); w.varint(ask); w.varint(run)
+/** A kind 9 item's body: link `link`, ask number `ask`, then an ANSWER to ask `said`, done with a version, or `retry` after `after` ms. */
+const answered = (link: number, ask: number, said = ask, after: number | null = null): Uint8Array => body((w) => {
+  w.u32(link); w.varint(ask)
   const code = after === null ? 0 : RETRY
   putAnswer(w, { ask: said, stage: 0, code, version: after === null ? { epoch: 0, seq: 3 } : null, skipped: false, retryAfter: after, where: null, current: null, reason: null, result: null, check: null, home: null })
 })
 
-test('kind 9 reads whole, named by its ask number and its number in a run', () => {
-  const t = take([NOTICES, notices], [ANSWERS, answered(0, 7)], [ANSWERS, answered(0, 300)], [ANSWERS, answered(9, 4, 4, 2)])
+test('kind 9 reads whole, named by its ask number', () => {
+  const t = take([NOTICES, notices], [ANSWERS, answered(0, 7)], [ANSWERS, answered(0, 300)])
   const items = readItems(t, t.length)
-  assert.deepEqual(items.map((i) => [i.kind, i.number, i.link, i.run]), [[NOTICES, undefined, undefined, undefined], [ANSWERS, 7, 0, 0], [ANSWERS, 300, 0, 0], [ANSWERS, 4, 9, 2]])
+  assert.deepEqual(items.map((i) => [i.kind, i.number, i.link]), [[NOTICES, undefined, undefined], [ANSWERS, 7, 0], [ANSWERS, 300, 0]])
   // Its code is kept, for the turn monitor's retry check.
-  assert.deepEqual(items.map((i) => i.code), [undefined, 0, 0, 0])
+  assert.deepEqual(items.map((i) => i.code), [undefined, 0, 0])
   // So is its retry-after: the early `retry` after 100 ms is not the monitor's case (server/DESIGN.md 2.9).
-  const r = take([ANSWERS, answered(0, 8, 8, 0, 100)], [ANSWERS, answered(0, 9)])
+  const r = take([ANSWERS, answered(0, 8, 8, 100)], [ANSWERS, answered(0, 9)])
   assert.deepEqual(readItems(r, r.length).map((i) => [i.code, i.after]), [[RETRY, 100], [0, null]])
 })
 
 test('the turn monitor names a judge-shaped retry of an own ask, and not the early open', () => {
   // The judge's `retry` carries field 6 as 0 (server/DESIGN.md 2.9); the early open's, 100 ms (HEAL 2.13).
-  const t = take([ANSWERS, answered(0, 8, 8, 0, 0)], [ANSWERS, answered(0, 9, 9, 0, 100)], [ANSWERS, answered(0, 10)], [ANSWERS, answered(4, 11, 11, 3, 0)])
-  assert.deepEqual(readItems(t, t.length).map(waitedBehind), [true, false, false, false])
+  const t = take([ANSWERS, answered(0, 8, 8, 0)], [ANSWERS, answered(0, 9, 9, 100)], [ANSWERS, answered(0, 10)])
+  assert.deepEqual(readItems(t, t.length).map(waitedBehind), [true, false, false])
 })
 
 test('kind 12 reads whole: a point from 1, then 0 reached or 1 not, and no byte after', () => {
@@ -205,7 +205,7 @@ test('what does not read is refused by name', () => {
   refused(take([ANSWERS, answered(0, 7, 8)]), /ask 7 with an ANSWER to ask 8/)
   refused(take([ANSWERS, Uint8Array.from([...answered(0, 7), 0])]), /left in the item/)
   const verb = answered(0, 7)
-  verb[6] = 0x20
+  verb[5] = 0x20
   refused(take([ANSWERS, verb]), /verb 32, not an ANSWER/)
   refused(take([ANSWERS, leadership]), /local link|not an ANSWER|does not read/)
 })

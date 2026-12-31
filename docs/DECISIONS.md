@@ -1375,3 +1375,13 @@ Consequences:
 - One copy goes and no answer is waited for, so an end takes no longer than before. A copy that does not land leaves the 10 s, as does a hard kill, a lost network or a machine that stops.
 - A process with a client now has a listener for each of the two signals. It ends by the signal still, as Node.js has it, and an app's own listener keeps the end to itself.
 - What an app left in flight at its end is told `closed`, as before, and may now meet the session's end at its group: it then never lands.
+
+## V5-112 — A call behind a call of its own writer is taken (2026-12-31; the builder's)
+
+Context: since V5-44 a later ask of a writer to a partition is refused `retry` while a run of its call there is live, since the run's writes came down one by one and a later ask could land between them. So calls that one program makes to one row went one a round trip and a commit: about 230 a second on three servers, however many it made at once. Since V5-69 a call on a row acts alone. Its writes land together, with its end, and the steps of a partition run in the order their calls were taken (`method-steps.7`). Nothing can land between them.
+
+Decision: a call is taken behind a live call of its own writer to the same partition, and runs after it. A write there is refused `retry`, as before, since a write waits in no line. `stream-numbers.16` says so.
+
+Consequences:
+- The writer's own order (A-10) stays: a call told `ok` has all its changes in the log before any change of a later one. The model of calls and streams holds it in a form of its own, `kags-c0b` ([models/call-stream](../models/call-stream/README.md), "Calls that act alone").
+- Many calls of one writer run at once in a line of the main thread, not in its client. A lost leadership answers all of them `unknown`, where before only the first was, and the others went to the next leader.

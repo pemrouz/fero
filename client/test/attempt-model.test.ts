@@ -3,13 +3,14 @@
 // leaders move, its session lapses, its handle is closed, and asks and answers come late, in any
 // order, or not at all. The model keeps each stream's mark and kept answers as the kernel does, and
 // is written apart from the client on purpose. When the faults stop, each handle must have ended
-// once, with what the log says of it. `stream-numbers.1`, `.2`, `.9` and `.14`,
+// once, with what the log says of it. A second table has methods, so its rows change by them alone, and
+// a server refuses each write there `methods-only`, on any copy. `stream-numbers.1`, `.2`, `.9` and `.14`,
 // `client-sessions.7`, `route-smart.1` and `.2` and `methods.13` each turn it red when switched off.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { FeroError } from '../src/error.ts'
 import { type Ack } from '../src/handle.ts'
-import { CONFLICT, DONE, GAP, MOVED, NO_LEADER, RETRY, UNKNOWN } from '../src/codec/code.ts'
+import { CONFLICT, DONE, GAP, METHODS_ONLY, MOVED, NO_LEADER, RETRY, UNKNOWN } from '../src/codec/code.ts'
 import { slotOfStep, slotOfText } from '../src/codec/slot.ts'
 import { versionText } from '../src/codec/version.ts'
 import { install, seeded, uninstall } from '../src/world.ts'
@@ -17,8 +18,8 @@ import { SESSIONS } from '../src/opens.ts'
 import { type Opened, open } from '../src/index.ts'
 import { type Any, type Got, type Reply, groupOfSlot, layout, MEMBERS, opened, positionBytes, Script, settle } from './script.ts'
 
-/** What the servers keep of one stream in one slot: its mark, its kept answers, and whether a call of it runs. */
-interface Table { mark: number, kept: Map<number, Reply>, live: boolean }
+/** What the servers keep of one stream in one slot: its mark and its kept answers. */
+interface Table { mark: number, kept: Map<number, Reply> }
 
 /** One thing the app issued, and how it ended; a call made with `retry` names its deadline, and when it ended. */
 interface Issue { id: number, key: string, kind: 'write' | 'call' | 'retry' | 'fn', until: number, at: number, ends: number, ok: boolean, value: unknown }
@@ -30,8 +31,8 @@ const LEASE_MS = 3_000
 /** The longest tick. */
 const LONG = 2_000
 
-/** One run of `steps` steps from `seed`. */
-const run = async (seed: number, steps: number): Promise<void> => {
+/** One run of `steps` steps from `seed`; with `methods`, on a table that methods alone change. */
+const run = async (seed: number, steps: number, methods: boolean): Promise<void> => {
   const fill = seeded(BigInt(seed))
   const word = new Uint8Array(4)
   /** A whole number below `n`. */
@@ -65,7 +66,13 @@ const run = async (seed: number, steps: number): Promise<void> => {
   const leads = [0, 1]
   /** The asks on their way to a leader, and the calls that run. */
   const late: Got[] = []
-  const runs: { got: Got, table: Table, id: number }[] = []
+  const runs: { got: Got, table: Table, row: string, id: number }[] = []
+  /** The call at `at` ends, or the one of its row taken first: a row's calls run one after another. */
+  const ends = (at: number): void => {
+    const row = runs[at]?.row
+    const [c] = row === undefined ? [] : runs.splice(runs.findIndex((x) => x.row === row), 1)
+    if (c !== undefined) s.reply(c.got, { code: 0, result: { value: c.id } })
+  }
   let calm = false
 
   /** Whether an ask is to `#sessions`, the lease's own. */
@@ -74,6 +81,7 @@ const run = async (seed: number, steps: number): Promise<void> => {
   /** The leader judges an ask, as crates/kernel/src/judge.rs does. */
   const judge = (g: Got): void => {
     const a = g.ask
+    if (methods && a.kind !== 'call' && !isLease(g)) return void s.reply(g, { code: METHODS_ONLY })
     const n = a.numbers
     const item = a.item
     const write = item !== null && item.kind === 'write' ? item.write.change : null
@@ -81,7 +89,7 @@ const run = async (seed: number, steps: number): Promise<void> => {
     const slot = slotOfStep(first)
     const at = `${isLease(g) ? SESSIONS : ''}/${n.stream}/${slot}`
     let t = tables.get(at)
-    if (t === undefined) tables.set(at, t = { mark: 0, kept: new Map(), live: false })
+    if (t === undefined) tables.set(at, t = { mark: 0, kept: new Map() })
     const number = Number(n.number)
     const say = (r: Reply): void => { s.reply(g, r) }
     if (isLease(g)) {
@@ -105,14 +113,14 @@ const run = async (seed: number, steps: number): Promise<void> => {
     if (ended.has(n.stream as bigint)) return say({ code: LAPSED })
     if (Number(n.before) > t.mark) return say({ code: GAP })
     if (item !== null && item.kind === 'write' && item.write.tie === true && !leases.has(n.stream as bigint)) return say({ code: RETRY, retryAfter: 0 })
-    if (t.live) return say({ code: RETRY, retryAfter: 0 })
+    // A write behind a live call of its writer to the row; a call there is taken (`stream-numbers.16`).
+    if (a.kind !== 'call' && runs.some((x) => x.table === t && x.row === first)) return say({ code: RETRY, retryAfter: 0 })
     if (a.kind === 'call') {
       t.mark = number
       t.kept.set(number, { code: 0, skipped: true })
-      t.live = true
       const id = (a.call?.arg as { id: number }).id
       ran.set(id, (ran.get(id) ?? 0) + 1)
-      runs.push({ got: g, table: t, id })
+      runs.push({ got: g, table: t, row: first, id })
       return
     }
     for (const k of t.kept.keys()) if (k < Number(n.floor)) t.kept.delete(k)
@@ -221,11 +229,7 @@ const run = async (seed: number, steps: number): Promise<void> => {
       const got = late.splice(below(late.length + 1), 1)[0]
       if (got !== undefined) judge(got)
     } else if (r === 15) {
-      const c = runs.splice(below(runs.length + 1), 1)[0]
-      if (c !== undefined) {
-        c.table.live = false
-        s.reply(c.got, { code: 0, result: { value: c.id } })
-      }
+      ends(below(runs.length + 1))
     } else {
       s.tick(one([1, 10, 60, 300, LONG]))
       await settle()
@@ -240,11 +244,7 @@ const run = async (seed: number, steps: number): Promise<void> => {
   for (let i = 0; i < 400 && (s.client.waits() || opening || issues.some((x) => x.ends === 0) || late.length > 0 || runs.length > 0); i++) {
     const got = late.shift()
     if (got !== undefined) judge(got)
-    const c = runs.shift()
-    if (c !== undefined) {
-      c.table.live = false
-      s.reply(c.got, { code: 0, result: { value: c.id } })
-    }
+    ends(0)
     s.tick(100)
     await go()
   }
@@ -264,6 +264,7 @@ const run = async (seed: number, steps: number): Promise<void> => {
     // One made with `retry` may run again after each loss, until its deadline, and ends by the tick past it.
     if (x.kind === 'retry') assert.ok(x.at < x.until + LONG, `${what} ended ${x.at - x.until} ms past its deadline`)
     else assert.ok(took <= 1, `${what} taken ${took} times`)
+    if (methods && !call) assert.ok(!x.ok && took === 0, `${what} taken where methods alone write`)
     if (x.ok) {
       assert.ok(took >= 1, `${what} done, and never taken`)
       if (call) assert.equal(x.value, x.id, what)
@@ -285,10 +286,13 @@ const run = async (seed: number, steps: number): Promise<void> => {
   assert.equal(c, fns.length, `seed ${seed}: each set(fn) taken counts one`)
 }
 
-test('writes, batches, calls and set(fn) under dropped links, moved leaders, lapses and late asks: each ends once, as the log says, and lands in the order made', async () => {
-  for (let seed = 1; seed <= 25; seed++) {
-    // The client's own draws, its session's id among them, come from the seed too.
+/** `seeds` runs, the client's own draws, its session's id among them, from the seed too. */
+const runs = async (seeds: number, methods: boolean): Promise<void> => {
+  for (let seed = 1; seed <= seeds; seed++) {
     install({ now: () => 0, fill: seeded(BigInt(seed)), binds: () => true })
-    await run(seed, 120).finally(uninstall)
+    await run(seed, 120, methods).finally(uninstall)
   }
-})
+}
+
+test('writes, batches, calls and set(fn) under dropped links, moved leaders, lapses and late asks: each ends once, as the log says, and lands in the order made', () => runs(25, false))
+test('on a table with methods, each call still ends once though writes beside it are refused on a later copy', () => runs(25, true))

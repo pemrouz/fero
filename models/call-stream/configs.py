@@ -38,6 +38,13 @@ CANDIDATES = {
     "kag-c0r": ("Kag", "C0", "run"),     # the record frame: both on
 }
 OWED = {"kag-c0b", "kag-c0r"}
+# As built since a method on a row acts alone (V5-69; README, "Calls that act
+# alone"): kag-c0b, but each call's writes land with its end, and a call is not
+# refused behind another.  It runs on the worlds whose calls write their own
+# partition alone.
+ACTS = "kags-c0b"
+CANDIDATES[ACTS] = ("Kags", "C0", "built")
+OWED.add(ACTS)
 
 # The first 13 worlds: Script, C, MaxCrash, MaxDup, MaxLoss, Retry, Door, Timeout.
 WORLDS = {
@@ -78,6 +85,15 @@ NEW_WORLDS = {
     "wnx-crash":   ("WNestCross", 1, 1, 0, 0, False, False, False),
 }
 
+# The worlds of calls that act alone: calls behind calls, and a write behind both.
+ALONE_WORLDS = {
+    "ccp":         ("CCP",       1, 1, 0, 0, False, False, False),
+    "ccp-loss":    ("CCP",       1, 1, 0, 1, False, True,  False),
+    "ccc":         ("CCC",       1, 1, 0, 0, False, False, False),
+    "ccc-crash":   ("CCC",       1, 2, 0, 0, False, False, False),
+}
+ALONE_ONLY = {"CP", "PCP", "CPPq", "CC", "CCP", "CCC", "CPC"}
+
 # The other runs' constants.
 RESEND = {
     "rs-crash": ("CP", 2, 1, 0, 1, False, False, False),
@@ -96,6 +112,7 @@ LIVE = {
     # model read a retry as the same ask; its graph had 314,600 states for
     # ka-c0, so it was cut (MaxLoss 1 -> 0) then.
     "retry-live": WORLDS["retry"],
+    "turns-live": ALONE_WORLDS["ccp"],
 }
 BIG = {
     "big-crash": ("CP",  2, 2, 0, 0, False, False, False),
@@ -157,6 +174,8 @@ REACH = [
     ("r-door",       "NotDoor",      "loss",       OWED),
     ("r-door-back",  "NotDoorBack",  "loss",       OWED),
     ("r-door-tail",  "NotDoorTail",  "loss",       OWED),
+    # Calls that act alone: a call taken while an earlier one of its writer to its partition runs.
+    ("r-turns",      "NotTurns",     "pipe",       {ACTS}),
 ]
 
 # As built, a call's skipped reads as ok, so no call is told skipped: the
@@ -213,6 +232,10 @@ def main():
             os.remove(os.path.join(HERE, f))
     runs = []
     def emit(stage, cand, module, name, want, consts, after, spec, invariants, what):
+        if cand == ACTS and (consts[0] not in ALONE_ONLY or after == "resend"):
+            return
+        if consts == ALONE_WORLDS["ccp"] and cand != ACTS:
+            return
         path = os.path.join(HERE, name + ".cfg")
         with open(path, "w") as f:
             f.write(cfg_text(cand, consts, after, spec, invariants, what))
@@ -221,6 +244,8 @@ def main():
     for cand in CANDIDATES:
         # The owed names run the new worlds too, in stage 1 and in O1Def.
         worlds = dict(WORLDS, **NEW_WORLDS) if cand in OWED else WORLDS
+        if cand == ACTS:
+            worlds = dict(worlds, **ALONE_WORLDS)
         # Stage 1: the safety runs, every world, rechain.
         for w, consts in worlds.items():
             emit("1", cand, "CallStream", "%s-%s" % (cand, w), "pass", consts, "rechain", "Spec",
@@ -229,7 +254,7 @@ def main():
         for w, consts in worlds.items():
             emit("2", cand, "CallStream", "%s-o1def-%s" % (cand, w), "record", consts, "rechain",
                  "Spec", ["O1Def"], "%s, world %s: O1Def (required)" % (cand, w))
-        for w, consts in WORLDS.items():
+        for w, consts in (worlds if cand == ACTS else WORLDS).items():
             if consts[2] > 0 or consts[4] > 0:
                 emit("2", cand, "CallStream", "%s-o1all-%s" % (cand, w), "record", consts,
                      "rechain", "Spec", ["O1All"], "%s, world %s: O1All (recorded)" % (cand, w))

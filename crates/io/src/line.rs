@@ -466,12 +466,12 @@ impl Shell {
             None => return Err(Refusal(format!("kind {kind}, which is no line call"))),
         };
         let e = called(number, input).map_err(|b| Refusal(format!("an input the tape's reader refuses ({b:?})")))?;
-        let fills = matches!(e, Event::Take { .. } | Event::Read { .. } | Event::Health { .. });
-        let size = match (&e, &buf) {
-            (Event::Take { room } | Event::Read { room, .. } | Event::Health { room }, Buf::Room | Buf::Own(_)) => {
-                usize::try_from(*room).map_err(|_| Refusal("a buffer past the address space".into()))?
+        let fills = e.room().is_some();
+        let size = match (e.room(), &buf) {
+            (Some(room), Buf::Room | Buf::Own(_)) => {
+                usize::try_from(room).map_err(|_| Refusal("a buffer past the address space".into()))?
             }
-            (_, Buf::None) if !fills => 0,
+            (None, Buf::None) => 0,
             _ => {
                 return Err(Refusal(format!("a call of kind {kind} given a buffer it does not fill, or none it does")))
             }

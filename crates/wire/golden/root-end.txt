@@ -1,0 +1,6 @@
+= {"form":"root-end","link":"7","ask":"3","end":["ended",["text","ok"]],"places":null}
+07 00 00 00  # SHAPES 10.2 field 1 link: u32, 7
+03           # SHAPES 10.2 field 1 ask number: 3
+00           # SHAPES 10.2 field 2 code 0: a return value
+07 02 6f 6b  # SHAPES 10.2 field 2 the return value, as SHAPES 4: tag 7 text, "ok"
+00           # SHAPES 10.2 field 3 no places

@@ -406,7 +406,7 @@ A sealed batch is at most 2^20 bytes, its head and checksum counted (`links.4`; 
 - **It could never fit an empty batch.** It is refused `too-large` (11), a final refusal: a resend's is logged, with the row steps alone. A call's is never logged, nor is that of a write whose row steps alone could not fit, and each resend is refused again. The largest change a plain write can carry is 2^20 - 107 bytes.
 - **The batch before has no place in the log yet.** Node's own copies never get here; only the simulator's runs beside the plain model do. An ask or a call is refused `retry`.
 
-A hand-in larger than any batch is judged write by write. The door stops before the first write that does not fit what is left, Node seals, and hands in the rest with the same head and outcome (`writes_from`). So a run's writes may span batches, in order, and its end comes with the last. A hand-in to be taken whole is never split: past the cap it is refused `too-large`. Merges, rooms and a ttl count more bytes a write ([SURFACE.md](SURFACE.md) 5.9, 5.13).
+A step's question that does not fit waits whole for the seal, and is asked again before it is answered ([STEPS.md](STEPS.md)). One that could never fit is refused `too-large`. Merges, rooms and a ttl count more bytes a write ([SURFACE.md](SURFACE.md) 5.9, 5.13).
 
 #### A member's message
 
@@ -917,7 +917,7 @@ Every call is first left whole for the front to record (tape kind 24, `input-rec
 
 | Call | How it is split |
 |---|---|
-| 1 hand-in | by entry: a run's to its group's thread, an own ask by its slot, a root call's end to the thread that brought the call up, an ask of a resource not open to the front |
+| 1 hand-in | by entry: an own ask by its slot, a root call's end to the thread that brought the call up, an ask of a resource not open to the front |
 | 2 take | when the list is empty, the takes made ahead by the threads that woke, then the merge and form 25 to each; then as Node's take |
 | 3 a local `SUB` or `END` | as a link's |
 | 4 health | every thread; the groups' rows by resource and group, the links' from the front |
@@ -1227,9 +1227,9 @@ The readings on shared threads, beside the build before them and one kernel thre
 
 #### The rows on the addon
 
-`sh perf/addon/run.sh <row>`: three real servers through the package's entry, on an addon built with the cargo feature `pins`, which `tools/pack.mjs` refuses to pack. Each run fills a million rows in a first life and times in a second life on the same dirs, so server 1's report never holds the fill. The load is 60 s at 50,000 writes a second from 8 sessions, 256 in flight each.
+`sh perf/addon/run.sh <row>`: three real servers through the package's entry, on an addon built with the cargo feature `pins`. Each run fills a million rows in one life and times in the next, on the same dirs, so server 1's report never holds the fill. The load is 60 s at 50,000 writes a second from 8 sessions, 256 in flight each.
 
-**The window** is a step of the main thread that turns, start to end, seen through `watchSteps`. **With the wake counted** adds the event loop's busy time since the step before, less any collection pause. The reading is the p99 of three runs' windows pooled, in 0.5 µs buckets. It is no pass if the sessions answered under 95 % of their rate, a stop was not clean, a server blocked, tape bytes were lost, or no step turned. The calls run a method that sets its own row; the running sum is `data`'s own `sum`, connected before the timed part.
+**The window** is a step of the main thread that turns, start to end, seen through `watchSteps`. **With the wake counted** adds the event loop's busy time since the step before, less any collection pause. The reading is the p99 of three runs' windows pooled, in 0.5 µs buckets. It is no pass if the sessions answered under 95 % of their rate, a stop was not clean, a server blocked, tape bytes were lost, or no step turned. The running sum is `data`'s own `sum`, connected before timing. The calls case is not run: a resource with methods takes no plain write (V5-109), so its form is the owner's.
 
 #### PERF-09's look
 

@@ -171,3 +171,29 @@ impl State {
         out
     }
 }
+
+/// The mistakes planted in the model (spec/STEPS.md 6), by their numbers
+/// there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wrong {
+    /// 1. A call that has moved is not a clash.
+    Unchecked,
+    /// 2. A new row marks no call.
+    NewRow,
+    /// 3. A refusal is taken without the check.
+    Refusal,
+    /// 4. An answer leaves before its log end has committed.
+    Early,
+    /// 5. A step goes on, though the end of the one before it did not stand.
+    GoesOn,
+    /// 6. A look's writes stay.
+    Stay,
+    /// 7. An end of an earlier term is taken.
+    Late,
+    /// 8. A dropped batch marks no call.
+    Dropped,
+    /// 9. A try starts with the mark of the one before.
+    Marked,
+    /// 10. A read shows the log end without the step's writes.
+    Behind,
+}

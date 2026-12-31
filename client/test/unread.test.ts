@@ -1,5 +1,5 @@
 // D4 (spec/METHODS.md): a write or a call that ended refused or unknown, and whose handle no one
-// read within a second, is one line (`error-shape.2`). In a process, live.test.ts; in a handler,
+// read within a second, is one line (`error-shape.2`). In a process, live-exit.test.ts; in a handler,
 // server/test/unread.test.ts.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

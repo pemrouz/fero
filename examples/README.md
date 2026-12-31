@@ -31,7 +31,7 @@ grows by about 65 MB a server at each start. To start from nothing, stop them an
 | 04 | [guards](04-guards/README.md) | a write lands only if the row is as its writer thinks |
 | 05 | [counters](05-counters/README.md) | many clients count at once and no count is lost |
 | 06 | [batch](06-batch/README.md) | several changes happen together, or none does |
-| 07 | [methods](07-methods/README.md) | your code on the server, called by a client |
+| 07 | [methods](07-methods/README.md) | your code on the server, called by a client, and alone on its row |
 | 08 | [expiry](08-expiry/README.md) | a row with an end goes by itself |
 | 09 | [presence](09-presence/README.md) | a row goes when the process that wrote it does |
 | 10 | [totals](10-totals/README.md) | the server keeps totals, each sale counted once |
@@ -67,7 +67,6 @@ Each waits for a part of fero that is still being built.
 | your own rules for what may be written | app rules ([SURFACE](../spec/SURFACE.md) 2.2) |
 | sorted, filtered and summed views in a client | operators on a client's rows (2.5) |
 | a row as it was | `past` (2.12) |
-| a method that reads a row and writes it, alone | methods that act alone ([STEPS](../spec/STEPS.md)) |
 | fero in a browser | the browser's link (2.11) |
 | rooms: rows inside a row | rows in two levels |
 | locks, queues, and a retry that cannot land twice | the libraries |

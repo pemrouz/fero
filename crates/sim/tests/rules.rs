@@ -46,7 +46,7 @@
 //! the kernel's side may not take. A scan of words cannot follow a call through a
 //! method of a type `words.rs` defines, nor through a module `words.rs` names
 //! that itself names the path: only a reader of types would see those. Of the
-//! tests, only the slot test and the test of a hand-in's two readers take from
+//! tests, only the slot test and the test of a question's two readers take from
 //! `wire`.
 
 use std::fs;
@@ -726,10 +726,10 @@ fn the_shared_code_scan_can_fail() {
 }
 
 /// The two test files that may name the crate `wire`. The slot test holds
-/// `sim`'s slot to the one SHAPES gives. The test of a hand-in's two
+/// `sim`'s slot to the one SHAPES gives. The test of a question's two
 /// readers holds `wire`'s reader and the plain codec's to each other: it
 /// reads the same bytes with both, and gives neither the other's code.
-const WIRE_TESTS: [&str; 2] = ["hand_readers.rs", "slot.rs"];
+const WIRE_TESTS: [&str; 2] = ["slot.rs", "step_readers.rs"];
 
 /// The test files that name the crate `wire`, but [`WIRE_TESTS`]' two, and
 /// those that name the crate `kernel`, any of them, as `file:line`. A test
@@ -779,18 +779,17 @@ fn only_the_slot_and_two_readers_tests_take_from_wire_and_none_from_kernel() {
     let slot = fs::read_to_string(tests.join("slot.rs")).unwrap();
     let lines = lex(&slot).unwrap();
     assert!(lines.iter().any(|l| names_crate(&l.bare, "wire")), "the scan finds no wire in the slot test");
-    // The test of a hand-in's two readers takes two things from `wire`,
-    // each by one `use`: the hand-in's reader and the room for keys it
-    // reads into. Any other line that names `wire` there is reported.
-    let readers = fs::read_to_string(tests.join("hand_readers.rs")).unwrap();
-    let named = wire_in("hand_readers.rs", &readers);
+    // The test of a question's two readers takes two things from `wire`,
+    // each by one `use`: its reader and the room for keys it reads into. Any other line that names `wire` there is reported.
+    let readers = fs::read_to_string(tests.join("step_readers.rs")).unwrap();
+    let named = wire_in("step_readers.rs", &readers);
     let taken: Vec<&str> = readers
         .lines()
         .enumerate()
-        .filter(|(i, _)| named.contains(&format!("hand_readers.rs:{}", i + 1)))
+        .filter(|(i, _)| named.contains(&format!("step_readers.rs:{}", i + 1)))
         .map(|(_, line)| line.trim())
         .collect();
-    assert_eq!(taken, ["use wire::hand;", "use wire::Keys;"], "the two readers' test takes more from wire");
+    assert_eq!(taken, ["use wire::Keys;", "use wire::Reader;"], "the two readers' test takes more from wire");
     // The crate in a `use` group, or renamed, is seen.
     let grouped = [
         "use {core::cmp::max, wire as w};",

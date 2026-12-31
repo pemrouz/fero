@@ -4,10 +4,6 @@
 //
 // A place on a life's tape is counted in trips, its takes and its hand-ins, as the notes count
 // them, and a row's bytes in its takes: call 6 reads as of the last take.
-//
-// Past the life's last hand-in no note is known, since notes ride hand-ins, and none is needed: a
-// run made nothing after it, or a hand-in would have carried that. So there a read waits for ever,
-// and a time or an id is nothing.
 import { Copy, type Seams } from '../server/handler/reads.ts'
 import { Room } from '../server/rows.ts'
 import { type Given } from '../server/handler/given.ts'
@@ -40,8 +36,6 @@ export class LifeGiven {
   #given = 0
   /** What each question gave, by the takes made before it. */
   readonly #rows = new Map<string, Uint8Array>()
-  /** The trips made once the life's last hand-in was. */
-  #last = 0
   trips = 0
   takes = 0
 
@@ -52,7 +46,7 @@ export class LifeGiven {
       if (kind === TAPE.take) { trips++; takes++ }
       if (kind === TAPE.read && rec.line > 0) this.#rows.set(`${takes}/${questionOf(body)}`, rec.bytes as Uint8Array)
       if (kind !== TAPE.handIn) continue
-      this.#last = ++trips
+      trips++
       for (const x of entriesOf(body)) {
         if (x.verb !== NOTES) continue
         for (const n of readNotes(x.body)) {
@@ -65,9 +59,6 @@ export class LifeGiven {
       }
     }
   }
-
-  /** Whether the walk is past the life's last hand-in, where no note is known. */
-  get past(): boolean { return this.trips >= this.#last }
 
   /** The calls some note names, each as `link:ask`. */
   get named(): Iterable<string> { return this.#notes.keys() }
@@ -93,7 +84,6 @@ export class LifeGiven {
 
 /** What one replayed run is given, and its reads. `differ` is told what it asked that its run did not. */
 export class RunGiven implements Given {
-  readonly #life: LifeGiven
   readonly #notes: readonly Note[]
   readonly #differ: (what: string) => void
   #at = 0
@@ -105,7 +95,6 @@ export class RunGiven implements Given {
 
   /** For a run of resource `number`, `name`, whose slots `groupOf` places. */
   constructor(life: LifeGiven, notes: readonly Note[], number: number, name: string, groupOf: Seams['groupOf'], differ: (what: string) => void) {
-    this.#life = life
     this.#notes = notes
     this.#differ = differ
     this.#copy = new Copy({
@@ -127,7 +116,7 @@ export class RunGiven implements Given {
         return () => {}
       },
       replay: {
-        waited: (n) => life.past || notes.some((x) => x.kind === 'waits' && x.read === n),
+        waited: (n) => notes.some((x) => x.kind === 'waits' && x.read === n),
         waits: (n, look) => {
           this.#waiting.set(n, { look, late: this.#late })
           this.#late = null
@@ -144,14 +133,14 @@ export class RunGiven implements Given {
     this.#copy = null
   }
 
-  /** Its run's next note, which is of `kind`; null past the life's last hand-in, or where they part. */
+  /** Its run's next note, which is of `kind`; null where they part. */
   #next<K extends Kind>(kind: K, what: string): Extract<Note, { kind: K }> | null {
     const n = this.#notes[this.#at]
     if (n?.kind === kind) {
       this.#at++
       return n as Extract<Note, { kind: K }>
     }
-    if (n !== undefined || !this.#life.past) this.#differ(`${what}, where its run's next note is ${n?.kind ?? 'none'}`)
+    this.#differ(`${what}, where its run's next note is ${n?.kind ?? 'none'}`)
     return null
   }
 

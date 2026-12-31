@@ -17,8 +17,7 @@
 //      (a value) when bits 3 and 5 are clear, and field 5, the byte 0 for no row or a value
 //   8  read again: the group, then rows to the item's end, at least one, each once,
 //      in rising number order: its number, then `u8` 1 with a version and a value, or `u8` 0
-//   9  an answer: the link, the ask number, the number in a run (0 for
-//      an own ask, on local link 0; else a run's write, on its call's link), then one whole
+//   9  an own ask's answer: the link, always local link 0, the ask number, then one whole
 //      ANSWER message to the item's end, read strictly, whose ask number is the item's; its
 //      code is kept, for the `turn` monitor's `retry` check
 //   10 opened: the resource number, its id, its layout as slot runs (7.5's field 12 form), its
@@ -31,7 +30,7 @@
 //   15 an open that waits for a holder: the resource number, then the wall time of its open
 //
 // Anything else is refused, naming the item and what failed, so the runner fails the seed.
-// Call 1's entries are read as strictly by the server's test reader (server/test/hands.ts).
+// Call 1's entries are read as strictly by the server's test reader (server/test/entries.ts).
 import { Reader } from '../client/src/codec/num.ts'
 import { readId16 } from '../client/src/codec/cursor.ts'
 import { readPosition } from '../client/src/codec/version.ts'
@@ -52,8 +51,6 @@ export interface Item {
   number?: number
   /** Kinds 2 and 9: the link. */
   link?: number
-  /** Kind 9: the number in a run, 0 for an own ask. */
-  run?: number
   /** Kind 2: the method called. */
   method?: string
   /** Kind 9: the ANSWER's code. */
@@ -80,7 +77,7 @@ export const EARLY_MS = 100
  * but the early open's waited behind a call of its own writer (`stream-numbers.15`). Every `retry`
  * carries a retry-after, 0 when the judge gives none.
  */
-export const waitedBehind = (it: Item): boolean => it.kind === ANSWERS && it.run === 0 && it.code === RETRY && it.after !== EARLY_MS
+export const waitedBehind = (it: Item): boolean => it.kind === ANSWERS && it.code === RETRY && it.after !== EARLY_MS
 
 export const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
 
@@ -183,8 +180,7 @@ export const readItems = (buf: Uint8Array, n: number): Item[] => {
         case ANSWERS: {
           const link = r.u32()
           const number = r.varint()
-          const run = r.varint()
-          if (run === 0 && link !== 0) fail(at, kind, `an own ask's answer on local link ${link}: there is local link 0 alone`)
+          if (link !== 0) fail(at, kind, `an own ask's answer on local link ${link}: there is local link 0 alone`)
           const verb = r.u8()
           if (verb !== ANSWER) fail(at, kind, `a message of verb ${verb}, not an ANSWER`)
           const flags = r.u8()
@@ -192,7 +188,7 @@ export const readItems = (buf: Uint8Array, n: number): Item[] => {
           if (len !== r.left()) fail(at, kind, `an ANSWER of ${len} bytes with ${r.left()} left in the item`)
           const said = readAnswer(flags, r.take(len))
           if (said.ask !== number) fail(at, kind, `ask ${number} with an ANSWER to ask ${said.ask}`)
-          items.push({ kind, number, link, run, code: said.code, after: said.retryAfter })
+          items.push({ kind, number, link, code: said.code, after: said.retryAfter })
           continue
         }
         case OPENED: {

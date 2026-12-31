@@ -38,7 +38,7 @@ Each file's head has its fields, its legal form and what it refuses.
 | `snapshot.rs`, `groupseg.rs` | a local snapshot; a group's own segment | 6.8, 6.9, 9 |
 | `ids.rs`, `marks.rs` | the resource id files; a copy's bad marks and unsure mark | 6.10 to 6.12 |
 | `tape/` | the recorder's tape: `event` and its writer, `read` the strict reader, `hands` the hand-offs, `lists`, `pointed` a frame with its batches left out, `fnv` the digest | 10.4 |
-| `hand.rs` | a hand-in: what one turn of a handler hands down | 10.2 |
+| `step.rs` | what a handler hands down: a root call's end, a step's questions and what is said to them | 10.2 |
 | `line.rs` | the line's numbers: its calls, a take's item kinds, the kinds of health row | 10.1, 10.3, 10.5 |
 
 `link_heal`, `raft_heal`, `system` and `rows` have readers of their own. The frame's walk takes the directory's four verbs, and `parts` a `LISTING` from a directory (role 3) alone; a log's batch takes a system record, checked by `system`'s reader and walked as one to skip; the walk, `parts` and the plain readers of a record, an `ASK` and a journal row still refuse the other verbs, kinds and rows ([HEAL](../../spec/HEAL.md) 6 says what joins them).
@@ -66,7 +66,7 @@ First the meaning, after `= `. Then hex bytes, each line with `#` and its SHAPES
 | Names, also after `bad-` | Cases in `tests/` | Second reader, sharing no code |
 |---|---|---|
 | all not named below | `golden.rs` | the [plain codec](../sim/tests/plain_shapes.rs), the [client's codec](../../client/test/golden.test.ts); for values, texts and varints the [world's](../../world/test/bytes.test.ts) |
-| `hand-` | `golden.rs` | the plain codec, the [server's tests](../../server/test/hand.test.ts) |
+| `root-end-`, `step-` | `step.rs` | the [server's tests](../../server/test/ask.test.ts); for `step-` the plain codec too |
 | `frame-`, `msg-`, `cursor-` | `golden_link.rs` | the client's codec |
 | `raft-` | `golden_link.rs` | none |
 | `tape-` | `tape.rs` | the world's, for line calls |
@@ -84,7 +84,7 @@ Run the second readers too. A new `form` fails the plain codec's test until its 
 | In `tests/` | Holds |
 |---|---|
 | golden tests | above; `journal` and `tape` also cut a torn end at every byte |
-| `num`, `text`, `crc`, `slot`, `version`, `cursor`, `value`, `change`, `record`, `batch`, `ask`, `op`, `ttl`, `room`, `hand` | each form written and read back, each refusal by name, and for most, seeded bad bytes |
+| `num`, `text`, `crc`, `slot`, `version`, `cursor`, `value`, `change`, `record`, `batch`, `ask`, `op`, `ttl`, `room` | each form written and read back, each refusal by name, and for most, seeded bad bytes |
 | `frame`, `messages`, `raft`, `parts` | the same for frames and messages |
 | `line` | `line.rs`'s numbers are the page's |
 | `edit` | each law of `data` 5 by hand, then seeded edits against a model of it |
@@ -92,7 +92,7 @@ Run the second readers too. A new `form` fails the plain codec's test until its 
 | `alloc` | the hot writers and reads make no heap call once warm |
 | `equals_time`, `speed_heal` | timed, so ignored; each head has its command |
 
-`value.rs` has one unit test, a count of the bytes a compare reads. `node world/guard.ts` holds the edits to what `data` does, and `crates/sim/tests/hand_readers.rs` holds two readers of a hand-in to each other.
+`value.rs` has one unit test, a count of the bytes a compare reads. `node world/guard.ts` holds the edits to what `data` does, and `crates/sim/tests/step_readers.rs` holds two readers of a step's question to each other.
 
 ## Walls
 

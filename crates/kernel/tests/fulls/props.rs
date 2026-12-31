@@ -3,7 +3,7 @@
 //!
 //! 1. A group given the level of its thread's space at drawn times, fed
 //!    writes of every kind (plain, marked, ops, ttls, batches, room writes,
-//!    bare marks, a call's hand-ins, whole and not) and calls, with free
+//!    bare marks, the looks of a call's step) and calls, with free
 //!    space, the reserve and the snapshot room going up and down: no data
 //!    write is taken while short or low, each is refused `disk-full`; no
 //!    call is taken while low; every write that is not data, and every
@@ -28,6 +28,7 @@ use kernel::members::{self, FULL, RETIRING};
 use wire::system::GroupKind;
 
 use super::*;
+use crate::common::bench::FIRST;
 use crate::heals::{group, letters, peer, Built, Draw, Got, St, AGAIN, ANSWER, EVICT, LETTERS, NOW, W};
 
 // --- 1. The refusal ---------------------------------------------------
@@ -37,14 +38,13 @@ const FIELDS: [&str; 2] = ["f", "g"];
 const ROOMS: [&str; 2] = ["ra", "rb"];
 const GIVEN: [&[(&str, i32)]; 2] = [&[("x", 1)], &[("x", 2), ("y", 3)]];
 
-/// A drawn write of any kind; with `plain`, only one a hand-in or a batch
-/// may hold (no mark, no room write).
+/// A drawn write of any kind; with `plain`, only one a batch may hold (no
+/// mark, no room write, no touch).
 fn drawn(d: &mut Draw, plain: bool) -> It {
     let r = ROWS_DRAWN[usize::try_from(d.below(3)).unwrap()];
     let f = FIELDS[usize::try_from(d.below(2)).unwrap()];
     let n = i32::try_from(d.below(9)).unwrap();
     let kinds = if plain { 12 } else { 17 };
-    // A hand-in never holds a touch (wire's read refuses one).
     let kind = match d.below(kinds) {
         10 if plain => 11,
         k => k,
@@ -76,8 +76,7 @@ pub struct Seen {
     pub refused: u64,
     pub kept: u64,
     pub retaken: u64,
-    pub hands_refused: u64,
-    pub wholes_refused: u64,
+    pub steps_refused: u64,
     pub batches_refused: u64,
     /// Data writes refused while low.
     pub low_refused: u64,
@@ -111,11 +110,10 @@ struct Run {
     freed: bool,
     call: Call,
     /// The next number of stream 1, of the marks' stream and of the calls'
-    /// stream, and the next number in the call's run.
+    /// stream.
     next: u64,
     marks: u64,
     calls: u64,
-    run: u64,
     trail: Vec<String>,
 }
 
@@ -141,7 +139,6 @@ impl Run {
             next: 100,
             marks: 100,
             calls: 100,
-            run: 1,
             trail: Vec::new(),
         }
     }
@@ -297,45 +294,21 @@ impl Run {
         Ok(())
     }
 
-    fn hand(&mut self, d: &mut Draw, whole: bool, seen: &mut Seen) -> Result<(), String> {
-        let n = 1 + d.below(3);
-        let changes: Vec<Change> = (0..n)
-            .map(|_| {
-                self.run += 1 + d.below(2);
-                (self.run, drawn(d, true))
-            })
-            .collect();
-        let (a, numbers) = self.short.hand(self.call, &changes, whole);
-        self.trail.push(format!("hand-in whole {whole} {changes:?}: {a:?} {numbers:?}"));
-        let refusals: Vec<u64> =
-            a.iter().zip(&numbers).filter(|(s, _)| s.code == DISK_FULL).map(|(_, &number)| number).collect();
-        if whole {
-            let data = changes.iter().any(|(_, it)| it.data());
-            let refused = !refusals.is_empty();
-            self.verdict(data, refused, &format!("whole {changes:?}"), seen)?;
-            if refused {
-                seen.wholes_refused += 1;
-                same("refused once, at once, at its first change", refusals, vec![changes[0].0])?;
-                return Ok(());
-            }
-            let (b, numbers_b) = self.twin.hand(self.call, &changes, true);
-            same("the twins' whole hand-in answers", (a, numbers), (b, numbers_b))?;
+    /// A look of the running call's step after some writes, which leaves
+    /// nothing: refused at its first data write, whole.
+    fn step(&mut self, d: &mut Draw, seen: &mut Seen) -> Result<(), String> {
+        let its: Vec<It> = (0..=d.below(3)).map(|_| drawn(d, true)).collect();
+        let writes = J::writes(self.call, &its);
+        let told = self.short.look(self.call, FIRST, &writes, &[]);
+        self.trail.push(format!("step {its:?}: {told:?}"));
+        let data = its.iter().position(It::data);
+        let refused = data.is_some_and(|at| told == bench::refusal(u8::try_from(at).unwrap(), DISK_FULL, None));
+        self.verdict(data.is_some(), refused, &format!("step {its:?}"), seen)?;
+        if refused {
+            seen.steps_refused += 1;
             return Ok(());
         }
-        let mut kept = Vec::new();
-        for (number, it) in &changes {
-            let refused = refusals.contains(number);
-            self.verdict(it.data(), refused, &format!("change {number} {it:?}"), seen)?;
-            if refused {
-                seen.hands_refused += 1;
-            } else {
-                kept.push((*number, it.clone()));
-            }
-        }
-        let others: Vec<(Said, u64)> = a.into_iter().zip(numbers).filter(|(s, _)| s.code != DISK_FULL).collect();
-        let (b, numbers_b) =
-            if kept.is_empty() { (Vec::new(), Vec::new()) } else { self.twin.hand(self.call, &kept, false) };
-        same("the twins' hand-in answers", others, b.into_iter().zip(numbers_b).collect())
+        same("the twins' looks", told, self.twin.look(self.call, FIRST, &writes, &[]))
     }
 
     /// A call's take, read against the page: refused `disk-full` if and
@@ -400,8 +373,7 @@ pub fn refusal(seed: u64, runs: u32, inputs: u32) -> Result<Seen, String> {
                 0..=2 => r.space_input(&mut d, &mut seen),
                 3..=8 => r.ask(&mut d, &mut seen),
                 9 => r.batch(&mut d, &mut seen),
-                10 | 11 => r.hand(&mut d, false, &mut seen),
-                12 => r.hand(&mut d, true, &mut seen),
+                10..=12 => r.step(&mut d, &mut seen),
                 13 => r.call(&mut seen),
                 _ => r.through(&mut seen),
             };
@@ -668,8 +640,7 @@ fn no_data_write_is_taken_while_short() -> Result<(), String> {
         let reached = seen.refused > 0
             && seen.kept > 0
             && seen.retaken > 0
-            && seen.hands_refused > 0
-            && seen.wholes_refused > 0
+            && seen.steps_refused > 0
             && seen.batches_refused > 0
             && seen.low_refused > 0
             && seen.calls_refused > 0

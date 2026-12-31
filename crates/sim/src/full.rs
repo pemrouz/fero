@@ -2013,7 +2013,7 @@ impl FullWorld {
         let closed = if let Event::Close { resource } = &e { Some(*resource) } else { None };
         let local = if let Event::Sub { message, .. } = &e { Some(message.to_vec()) } else { None };
         let took = matches!(e, Event::Take { .. });
-        let filled = took || matches!(e, Event::Read { .. } | Event::Health { .. });
+        let filled = e.room().is_some();
         let let_go = if took { self.rows_let_go(server) } else { 0 };
         let named = self.servers[ix(server)].hub.named();
         // The room grows to the largest asked and is never zeroed: Node
@@ -2029,10 +2029,7 @@ impl FullWorld {
             let Some(call) = kind_call(e.kind()) else {
                 return Err(Refusal::Bytes(String::from("not a line call")));
             };
-            let size = match e {
-                Event::Take { room } | Event::Health { room } | Event::Read { room, .. } => room,
-                _ => 0,
-            };
+            let size = e.room().unwrap_or(0);
             self.hub_call(server, call, threads::body_of(event), grown(&mut fill, size), out)
         };
         if let Some(want) = fresh {
@@ -2231,8 +2228,7 @@ impl FullWorld {
     /// local reader gets is a later batch of its group's log on this
     /// server's disk, and one from 0 skips none; an end ends its watch, but
     /// for the batches its thread had applied by then (`left`).
-    /// And `node-asks` on its kind 9 items, each the answer to an own ask
-    /// or, to a write a run handed in. And `world` on kind 13: only last,
+    /// And `node-asks` on its kind 9 items, each the answer to an own ask. And `world` on kind 13: only last,
     /// with no body, after another item (SHAPES 10.3).
     fn taken(&mut self, server: u32, items: &[u8]) {
         let mut r = wire::num::Reader::new(items);
@@ -2256,12 +2252,11 @@ impl FullWorld {
                 let mut b = wire::num::Reader::new(body);
                 let link = b.u32().expect("monitor: node-asks: a kind 9 item names its local link");
                 let ask = b.varint().expect("monitor: node-asks: a kind 9 item names its ask");
-                let number = b.varint().expect("monitor: node-asks: a kind 9 item names its number in a run");
                 let (flags, answer) = message_in(&mut b);
                 let mut keys = wire::Keys::new();
                 let a = wire::answer::answer(flags, answer, &mut keys);
                 let code = a.expect("monitor: node-asks: a kind 9 item holds a whole ANSWER").code;
-                self.monitor.took_answer(server, (link, ask, number), code);
+                self.monitor.took_answer(server, (link, ask), code);
                 continue;
             }
             if kind == item::OPENED {
@@ -2905,6 +2900,9 @@ pub(crate) fn line_call<'a>(e: &Event<'a>, room: &'a mut Vec<u8>) -> Option<Line
         Event::Open { name, options } => LineCall::Open { name, options },
         Event::Close { resource } => LineCall::Close { resource },
         Event::Fresh { resource } => LineCall::Fresh { resource },
+        Event::Step { resource, group, room: size, asks } => {
+            LineCall::Step { resource, group, asks, buf: grown(room, size) }
+        }
         _ => return None,
     })
 }
@@ -2958,6 +2956,7 @@ fn kind_of(i: &NodeIn<'_>) -> u8 {
             LineCall::Health(_) => 16,
             LineCall::Sub { .. } => 19,
             LineCall::Fresh { .. } => 22,
+            LineCall::Step { .. } => 28,
         },
         NodeIn::Hand(_) => 23,
         NodeIn::Called { .. } => 24,

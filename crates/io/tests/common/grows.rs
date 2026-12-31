@@ -301,12 +301,12 @@ fn forbidden(m: &mut Vec<u8>, n: u64, g: u16) {
     write_under(m, &h, &[&part(g), &format!("r{n}")], Some(&int(n)), Guard::None);
 }
 
-/// Call 1's entry: the end of root call `ask` on `link`, group "none".
+/// Call 1's entry: the end of root call `ask` on `link`.
 pub fn root_end(link: u32, ask: u64) -> Vec<u8> {
     let mut v = Vec::new();
     put_value(&mut v, &Value::Int(8));
     let mut b = Vec::new();
-    wire::hand::put_hand_in(&mut b, &wire::hand::Head::of_no_group(link, ask), wire::hand::Outcome::Ended(&v), 0);
+    wire::step::put_root_end(&mut b, (link, ask), &wire::step::End { code: 0, value: &v }, None);
     let len = u32::try_from(b.len()).unwrap().to_le_bytes();
     [&0u32.to_le_bytes()[..], &[0, 0], &len, &b].concat()
 }

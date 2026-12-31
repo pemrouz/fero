@@ -9,7 +9,7 @@ import { FeroError } from '../../client/src/error.ts'
 
 const stub = (): Line => ({
   handIn: () => 0, take: () => 0, sub: () => 0, health: () => 0, drainTape: () => 0, read: () => 0,
-  listen: () => {}, open: () => 1, close: () => {}, fresh: () => 1,
+  listen: () => {}, open: () => 1, close: () => {}, fresh: () => 1, step: () => 0,
 })
 
 test('outside a world there is no line to install, and none to get', () => {

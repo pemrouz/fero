@@ -87,6 +87,8 @@ pub struct Group {
     pub(crate) lapses: Lapses,
     /// The batch being judged whole, if any (`writer-judging.6`; `whole.rs`).
     pub(crate) whole: Whole,
+    /// Whether the last question of a step stood (`step.rs`, "Behind").
+    pub(crate) stood: bool,
     /// The rows' ends: the side table, the leader's heap and W
     /// (`writer-time.4`, `.5`; `expiry.rs`).
     pub(crate) expiry: Expiry,
@@ -152,6 +154,7 @@ impl Group {
             walk: Walk::default(),
             lapses: Lapses::default(),
             whole: Whole::default(),
+            stood: false,
             expiry: Expiry::new(place_key(&o.key)),
             ties: Ties::new(place_key(&o.key)),
             keeps_rows: true,
@@ -206,7 +209,7 @@ impl Group {
     /// Takes one input, as [`Group::step`] does, with `held` the batches
     /// the caller holds sealed and not yet applied, which the judge reads
     /// for `shape-rule.2` (DESIGN 2.5; [`Held`]). Only an ask and a
-    /// hand-in read it.
+    /// step's question read it.
     ///
     /// # Panics
     /// As [`Group::step`], and when the judge needs a batch `held` does
@@ -214,9 +217,9 @@ impl Group {
     pub fn step_held(&mut self, c: &mut Chunks, i: Input<'_>, held: &dyn Held, fx: &mut Effects) {
         fx.clear();
         match i {
-            Input::Asks(asks) => self.asks(c, asks, false, held, fx),
+            Input::Asks(asks) => self.asks(c, asks, held, fx),
             Input::Call(call) => self.call(&call, fx),
-            Input::HandIn(bytes) => self.hand_in(c, bytes, held, fx),
+            Input::Step(q) => self.question(c, &q, held, fx),
             Input::Seal { clock } => self.seal(c, clock, fx),
             Input::Appended { index, term } => self.appended(index, term),
             Input::Dropped { target, tail } => self.dropped(c, target, tail, fx),
@@ -241,7 +244,7 @@ impl Group {
     }
 
     // Each input's function: the judge's in `judge.rs`, a call's in
-    // `calls.rs`, a hand-in's in `hand.rs`, the seal's in `batch.rs`, the
+    // `calls.rs`, a question's in `step.rs`, the seal's in `batch.rs`, the
     // apply's in `apply.rs`, a gain's, a loss's, a drop's and a cut's in
     // `lead.rs`, and the rest below.
 

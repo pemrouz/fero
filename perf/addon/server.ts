@@ -3,8 +3,8 @@
 //
 //   node --experimental-strip-types perf/addon/server.ts <n> <dir> <hosts> [--sum] [--pass] [--takes] [--reads <rows>]
 //
-// n is this server's place in hosts (a comma list). It serves `orders`, with method `m`, whose
-// handler sets its row to the value it is given. The runner gives it the addon's test build
+// n is this server's place in hosts (a comma list). It serves `orders`, with no methods, since a
+// resource with methods takes no plain write (V5-109). The runner gives it the addon's test build
 // (FERO_ADDON, built with the cargo feature `pins`) and its switches (FERO_PINS_LEAD,
 // FERO_PINS_STEPS, FERO_PINS_REPORT): the addon's report then comes on the error stream at the
 // stop. It reads its input a line at a time, as `bare` does:
@@ -67,9 +67,8 @@ const say = (s: string): void => { process.stdout.write(`${s}\n`) }
 
 // ---- the server ----
 const started = performance.now()
-interface At { set(v: unknown): unknown }
 // The server starts within the call, and the open resolves once its groups are led.
-const opened = fero('orders', { server: true, project: 'shop', hosts, me: n, dir, methods: { m: { at: 'row', run: (v: unknown, ctx: { at: unknown }) => { (ctx.at as At).set(v) } } } })
+const opened = fero('orders', { server: true, project: 'shop', hosts, me: n, dir })
 const main = currentMain()
 if (main === null) { await opened; throw new Error('perf: no main thread after the server started') }
 say(`up ${Math.round(performance.now() - started)} ms pid ${process.pid}`)

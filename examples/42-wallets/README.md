@@ -1,6 +1,6 @@
 # 42: wallets
 
-Ann, ben and cat send money to each other. What must change together is in one row, so one batch
+Ann, ben and cat send money to each other. What must change together is in one row, so one method
 moves the money and writes the history: all of it happens, or none of it.
 
 ```sh
@@ -16,7 +16,7 @@ Type `ben 5` in ann's terminal, then `ben 500`, then `history`:
 ann has 100
 ann has 95
 sent 5 to ben
-not sent: too little money, or no such wallet
+not sent: too little money
 history: -5 to ben
 history: 100 at first, 95 now
 ```
@@ -35,15 +35,15 @@ The send takes a second or two, and the money moves once, also if the server die
 
 ## What to look at
 
-- The bank is one row, `all`, with `money` and `sends`. A batch writes one row only, and a reader
-  sees all of a batch or nothing of it. So the sum is right at every read.
-- `op.incr(-amount, { min: 0 })` keeps a wallet from going below zero, however many send at once.
-- `{ if: { present: true } }` on the other wallet stops a send to a name that is not there.
+- The bank is one row, `all`, with `money` and `sends`. `send` is a **method** called on that row, so
+  it acts alone there, and a reader sees all it wrote or nothing of it. The sum is right at every read.
+- `send` reads the money, checks it, and writes. However many send at once, nothing changes between
+  the read and the write, so no wallet goes below zero. If it throws, nothing it wrote is kept.
 - If a server dies nobody knows whether a call it had ran. So a call is sent once, unless it says
   `{ retry: true }`: then fero asks again, and the method may run twice. The wallet gives each send an
-  id, and `{ if: { absent: true } }` on that id lets the money move once. The second time the method
-  reads the send it finds there, and answers as the first time.
+  id, and the method looks for that id first. The second time it finds the send there, and answers as
+  the first time.
 - The list of sends is the history, and also how the bank knows an id it has seen.
-- `send` is a method, so the servers check the amount. Else a wallet could send -5, and take money.
+- The servers check the amount, not the wallet's own code. Else a wallet could send -5, and take money.
 - The row keeps every send, so each one makes the next a little slower. That is fine for some
   thousands. A bank with more must move old sends out of the row.

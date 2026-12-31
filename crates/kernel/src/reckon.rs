@@ -51,7 +51,7 @@ fn room_most(w: &Write<'_>) -> u64 {
 /// enough to sit inline in the judge's walk of a step's asks.
 #[cold]
 fn batch_most(w: &Write<'_>) -> u64 {
-    hand_most(w) + w.more().map(|m| m.map_or(0, |m| hand_most(&m))).sum::<u64>()
+    item_most(w) + w.more().map(|m| m.map_or(0, |m| item_most(&m))).sum::<u64>()
 }
 
 /// The bytes a write's record holds past [`write_most`] when it has a ttl,
@@ -62,13 +62,13 @@ pub(crate) const TTL_MORE: u64 = 19;
 
 /// [`write_most`] and, for a write with a ttl, [`TTL_MORE`], with a lock,
 /// [`lock_more`], and with a tie its more-flags byte (spec/SURFACE.md
-/// 5.17): a batch's item's and a hand-in's change's most. A
+/// 5.17): a batch's item's and a step's write's most. A
 /// single write's ttl and lock are reckoned off the plain write's path
-/// (`Group::one`). A hand-in's room write counts its sets, and its touch
+/// (`Group::one`). A step's room write counts its sets, and its touch
 /// no more than its bytes: the removes, and the row's value the touch's
 /// record holds, are reckoned as the rows are read (`Group::room_write`,
 /// `Group::touch_value`).
-pub(crate) fn hand_most(w: &Write<'_>) -> u64 {
+pub(crate) fn item_most(w: &Write<'_>) -> u64 {
     if w.room {
         return room_most(w);
     }

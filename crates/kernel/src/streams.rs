@@ -48,6 +48,11 @@ use wire::Version;
 use crate::index::{stream_hash, Key};
 use crate::tail::BATCH;
 
+/// The id of a slot leader's own stream, in which a step's writes go
+/// (`stream-numbers.12`; SHAPES 5.2, field 5) and the removes fero makes
+/// by itself (`expiry.rs`).
+pub(crate) const OWN: u64 = 0;
+
 /// How many kept answers a layer holds in its stream's own record before
 /// the rest go to the stream's spill: the pool's dial (DESIGN 7.2), first
 /// value 1, since a writer's numbers in one slot's stream jump by about

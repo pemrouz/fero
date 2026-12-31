@@ -7,14 +7,14 @@ use alloc::collections::BTreeSet;
 
 use kernel::{CallAsk, Input, Reply};
 use wire::code::{CONFLICT, DONE, FIELD_TTL};
-use wire::hand::Outcome;
 use wire::record::Reason;
+use wire::step::said;
 use wire::value::Value;
 use wire::Reader;
 
 use super::{key, records, Two};
 use crate::common::ask::{add, batch, obj, op, set, touch, Ask, G, O};
-use crate::common::bench::{hand_in, head};
+use crate::common::bench::{refusal, FIRST};
 
 /// Two sessions: their streams.
 const S: u64 = 0x51;
@@ -195,10 +195,10 @@ fn call(t: &mut Two, number: u64) {
 }
 
 /// A batch put back puts back each tie it moved, the tie a tied item made
-/// and the one an untied item took off; a whole hand-in's put back puts
-/// back the tie its set took off, and one taken takes it off.
+/// and the one an untied item took off; a step's question put back puts back
+/// the tie its set took off, and an end that stands takes it off.
 #[test]
-fn a_tie_is_put_back_with_its_batch_or_hand_in() {
+fn a_tie_is_put_back_with_its_batch_or_step() {
     let mut t = Two::new();
     t.ask(tied("a", S));
     t.through(1_000);
@@ -216,11 +216,10 @@ fn a_tie_is_put_back_with_its_batch_or_hand_in() {
     assert_eq!(t.tied(0), [1, 0, 1, 0]);
     call(&mut t, 1);
     let writes = [set("a", &[], row(3)), fail()];
-    t.leader().step(Input::HandIn(&hand_in(&head((9, 71)), Outcome::Goes, true, &writes)));
-    assert_eq!(t.ties(0, "a"), Some((S, S)), "the hand-in's untie put back");
-    call(&mut t, 2);
-    t.leader().step(Input::HandIn(&hand_in(&head((9, 72)), Outcome::Goes, true, &[set("a", &[], row(4))])));
-    assert_eq!(t.ties(0, "a"), Some((S, 0)), "a hand-in's set unties");
+    assert_eq!(t.leader().ends((9, 71), FIRST, &writes), refusal(1, CONFLICT, Some(wire::Version::ZERO)));
+    assert_eq!(t.ties(0, "a"), Some((S, S)), "the step's untie put back");
+    assert_eq!(t.leader().ends((9, 71), FIRST, &writes[..1])[0], said::STANDS);
+    assert_eq!(t.ties(0, "a"), Some((S, 0)), "a step's set unties");
     t.through(1_100);
     assert_eq!(t.ties(1, "a"), Some((0, 0)));
 }

@@ -788,3 +788,40 @@ ok CallStreamReach kag-c0r-x-await-nest: violated (want violated); 1811 generate
 ok CallStreamReach kag-c0r-x-await-nest-pipe: violated (want violated); 82076 generated, 33371 distinct; depth 18; 4 s; NotAwait fails
 ok CallStreamReach kag-c0r-x-await-chain: violated (want violated); 19605 generated, 6508 distinct; depth 23; 3 s; NotAwait fails
 ok CallStreamReach kag-c0r-r-nest-cross: violated (want violated); 4483141 generated, 1104600 distinct; depth 29; 78 s; NotNestCross fails
+ok CallStream kags-c0b-core: pass (want pass); 85 generated, 48 distinct; depth 12; 4 s
+ok CallStream kags-c0b-o1def-core: pass (want record); 85 generated, 48 distinct; depth 12; 4 s
+ok CallStream kags-c0b-crash: pass (want pass); 4698 generated, 1882 distinct; depth 15; 3 s
+ok CallStream kags-c0b-o1def-crash: pass (want record); 4698 generated, 1882 distinct; depth 15; 3 s
+ok CallStream kags-c0b-o1def-dup: pass (want record); 42364 generated, 15488 distinct; depth 19; 4 s
+ok CallStream kags-c0b-dup: pass (want pass); 42364 generated, 15488 distinct; depth 19; 5 s
+ok CallStream kags-c0b-o1def-loss: pass (want record); 18893 generated, 6649 distinct; depth 16; 4 s
+ok CallStream kags-c0b-loss: pass (want pass); 18893 generated, 6649 distinct; depth 16; 5 s
+ok CallStream kags-c0b-o1def-revive: pass (want record); 77628 generated, 23435 distinct; depth 19; 6 s
+ok CallStream kags-c0b-revive: pass (want pass); 77628 generated, 23435 distinct; depth 19; 7 s
+ok CallStream kags-c0b-o1def-retry: pass (want record); 16495 generated, 6332 distinct; depth 20; 5 s
+ok CallStream kags-c0b-retry: pass (want pass); 16495 generated, 6332 distinct; depth 20; 6 s
+ok CallStream kags-c0b-o1def-part: pass (want record); 13854 generated, 4781 distinct; depth 16; 4 s
+ok CallStream kags-c0b-part: pass (want pass); 13854 generated, 4781 distinct; depth 16; 5 s
+ok CallStream kags-c0b-pipe: pass (want pass); 1666 generated, 818 distinct; depth 14; 3 s
+ok CallStream kags-c0b-o1def-pipe: pass (want record); 1666 generated, 818 distinct; depth 14; 2 s
+ok CallStream kags-c0b-o1def-loss-dup: pass (want record); 18893 generated, 6649 distinct; depth 16; 5 s
+ok CallStream kags-c0b-loss-dup: pass (want pass); 18893 generated, 6649 distinct; depth 16; 5 s
+ok CallStream kags-c0b-revive-dup: pass (want pass); 77628 generated, 23435 distinct; depth 19; 6 s
+ok CallStream kags-c0b-o1def-revive-dup: pass (want record); 77628 generated, 23435 distinct; depth 19; 7 s
+ok CallStream kags-c0b-o1def-loss-c2: pass (want record); 802103 generated, 235681 distinct; depth 22; 30 s
+ok CallStream kags-c0b-loss-c2: pass (want pass); 802103 generated, 235681 distinct; depth 22; 35 s
+ok CallStream kags-c0b-o1def-retry-c2: pass (want record); 431212 generated, 138672 distinct; depth 25; 15 s
+ok CallStream kags-c0b-retry-c2: pass (want pass); 431212 generated, 138672 distinct; depth 25; 21 s
+ok CallStream kags-c0b-ccp: pass (want pass); 21059 generated, 7747 distinct; depth 18; 5 s
+ok CallStream kags-c0b-o1def-ccp: pass (want record); 21059 generated, 7747 distinct; depth 18; 4 s
+ok CallStream kags-c0b-ccp-loss: pass (want pass); 71360 generated, 24034 distinct; depth 18; 6 s
+ok CallStream kags-c0b-o1def-ccp-loss: pass (want record); 71360 generated, 24034 distinct; depth 18; 6 s
+ok CallStream kags-c0b-o1def-ccc: pass (want record); 52327 generated, 18965 distinct; depth 21; 5 s
+ok CallStream kags-c0b-ccc: pass (want pass); 52327 generated, 18965 distinct; depth 21; 5 s
+ok CallStream kags-c0b-ccc-crash: pass (want pass); 361609 generated, 112477 distinct; depth 22; 15 s
+ok CallStream kags-c0b-o1def-ccc-crash: pass (want record); 361609 generated, 112477 distinct; depth 22; 16 s
+ok CallStreamLive kags-c0b-live: live (want live); 2622 generated, 1155 distinct; depth 13; 3 s; live: 1155 states, 1155 judged, 27 goals, 0 cannot finish
+ok CallStreamLive kags-c0b-retry-live: live (want live); 19305 generated, 7453 distinct; depth 20; 6 s; live: 7453 states, 2924 judged, 31 goals, 0 cannot finish
+ok CallStreamReach kags-c0b-r-turns: violated (want violated); 18 generated, 15 distinct; depth 5; 2 s; NotTurns fails
+ok CallStreamLive kags-c0b-turns-live: live (want live); 22531 generated, 8151 distinct; depth 18; 6 s; live: 8151 states, 8151 judged, 37 goals, 0 cannot finish
+ok CallStreamReach kags-c0b-r-busy: violated (want violated); 44 generated, 31 distinct; depth 8; 2 s; NotBusy fails

@@ -28,7 +28,7 @@ use alloc::vec::Vec;
 use wire::answer::LAPSED;
 use wire::record::{Body, Outcome, MARK_STREAM};
 
-use crate::hand::OWN;
+use crate::streams::OWN;
 
 /// The sessions a group was fed and the sessions it ended.
 #[derive(Debug, Default)]

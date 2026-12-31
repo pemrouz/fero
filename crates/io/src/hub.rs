@@ -712,9 +712,10 @@ impl Hub {
         // under `one`. A close of an open that waits for its id is the
         // line's (spec/HEAL.md 2.3, "The wait").
         let named = match e {
-            Event::Read { resource, .. } | Event::Listen { resource, .. } | Event::Fresh { resource } => {
-                Some(*resource)
-            }
+            Event::Read { resource, .. }
+            | Event::Listen { resource, .. }
+            | Event::Fresh { resource }
+            | Event::Step { resource, .. } => Some(*resource),
             Event::Close { resource } if !line.waits(*resource) => Some(*resource),
             _ => None,
         };
@@ -795,7 +796,7 @@ impl Door for At<'_> {
         let mut owed: Vec<(u64, usize)> = Vec::new();
         let mut lent = 0;
         for (i, part) in parts.into_iter().enumerate() {
-            let lends = matches!(part.ask, Ask::Health { .. } | Ask::Read { .. });
+            let lends = matches!(part.ask, Ask::Health { .. } | Ask::Read { .. } | Ask::Step { .. });
             while lends && lent == ROOMS {
                 lent -= usize::from(self.k.back(&mut owed, &mut got));
             }
@@ -812,22 +813,12 @@ impl Door for At<'_> {
         got
     }
 
-    /// A read of one thread's rows, as most reads are: the bytes the thread
-    /// filled go once from its room into the caller's buffer, and the
-    /// operands into the memory the last such read brought back.
     fn read(&mut self, thread: u64, resource: u64, form: u8, operands: &[u8], buf: &mut [u8]) -> u64 {
-        let mut own = std::mem::take(&mut self.k.operands);
-        own.clear();
-        own.extend_from_slice(operands);
-        let room = self.k.lend(buf.len() as u64);
-        self.k.post(thread, Call::Read { resource, form, operands: own, room }, true);
-        let a = self.k.wait();
-        self.k.operands = a.buf;
-        let room = a.room.expect("io: a read's room comes back with its answer");
-        let filled = room.filled(a.line);
-        buf[..filled.len()].copy_from_slice(filled);
-        self.k.rooms.push(room);
-        a.line
+        self.k.lent(thread, operands, buf, |operands, room| Call::Read { resource, form, operands, room })
+    }
+
+    fn ask(&mut self, thread: u64, (resource, group): (u64, u16), asks: &[u8], buf: &mut [u8]) -> u64 {
+        self.k.lent(thread, asks, buf, |asks, room| Call::Step { resource, group, asks, room })
     }
 
     fn ended(&mut self, calls: &mut Calls) {
@@ -946,6 +937,9 @@ impl Kernels {
             Ask::Read { resource, form, operands, room } => {
                 (Call::Read { resource, form, operands, room: self.lend(room) }, true)
             }
+            Ask::Step { resource, group, asks, room } => {
+                (Call::Step { resource, group, asks, room: self.lend(room) }, true)
+            }
         };
         self.post(t, call, owed);
         owed
@@ -956,6 +950,24 @@ impl Kernels {
     fn post(&self, t: u64, call: Call, owed: bool) {
         let from = owed.then(thread::current);
         self.give(t, Lined::Call(Posted { call, from }));
+    }
+
+    /// A call one thread answers alone, as most reads and each call 10 are:
+    /// `input` in the memory the last such call brought back, and the bytes
+    /// the thread filled once from its room into the caller's buffer.
+    fn lent(&mut self, t: u64, input: &[u8], buf: &mut [u8], call: impl FnOnce(Vec<u8>, Room) -> Call) -> u64 {
+        let mut own = std::mem::take(&mut self.operands);
+        own.clear();
+        own.extend_from_slice(input);
+        let room = self.lend(buf.len() as u64);
+        self.post(t, call(own, room), true);
+        let a = self.wait();
+        self.operands = a.buf;
+        let room = a.room.expect("io: a read's room comes back with its answer");
+        let filled = room.filled(a.line);
+        buf[..filled.len()].copy_from_slice(filled);
+        self.rooms.push(room);
+        a.line
     }
 
     /// A room that asks `n` bytes, one at home when it holds them.

@@ -36,7 +36,7 @@ use alloc::vec::Vec;
 
 use wire::ask::{ask as read_ask, AskKind};
 use wire::frame::{ANSWER, ASK, CREDIT, END, LISTING, PING, SUB};
-use wire::line::{item, HAND_IN_VERB, NOTES_VERB};
+use wire::line::{item, NOTES_VERB, ROOT_END_VERB};
 use wire::num::{ix, ix64, len64, put_varint};
 use wire::slot::{slot_group, SLOT_MASK};
 use wire::{Keys, Reader};
@@ -151,8 +151,8 @@ pub struct Gathered<'a> {
 }
 
 /// Each root call a merge laid out as kind 2 (a call with no row key), by
-/// its link and ask number: the thread that brought it up, where its end,
-/// a hand-in of group "none", goes, and its resource's number. A path
+/// its link and ask number: the thread that brought it up, where its end
+/// goes, and its resource's number. A path
 /// call is not kept: its end names its group.
 pub type Calls = BTreeMap<(u32, u64), (u64, u64)>;
 
@@ -596,9 +596,8 @@ impl Router {
         o.threads[ix(u32::from(slot_group(slot)))]
     }
 
-    /// Call 1's buffer split by entry (spec/SHELL.md 2.15): a hand-in by
-    /// the group it names, one of group "none" (a root call's end) to the
-    /// thread whose kind 2 brought that call up, an own ask by its slot as
+    /// Call 1's buffer split by entry (spec/SHELL.md 2.15): a root
+    /// call's end to the thread whose kind 2 brought that call up, an own ask by its slot as
     /// a link's ask; one that names no open resource to the front; the notes
     /// to none, since the front's record of the call holds them. Each
     /// thread's entries, in the buffer's order and its shape.
@@ -620,7 +619,7 @@ impl Router {
             let body = rd.take(u64::from(len)).expect(bad);
             let to = match verb {
                 NOTES_VERB => continue,
-                HAND_IN_VERB => self.hand(body),
+                ROOT_END_VERB => self.ends(body),
                 _ => self.ask(flags, body),
             };
             out.entry(to).or_default().extend_from_slice(rd.since(from));
@@ -628,17 +627,10 @@ impl Router {
         out
     }
 
-    /// A hand-in's thread: by the group its first 18 bytes name, or, for
-    /// group "none", by the call its head names.
-    fn hand(&mut self, body: &[u8]) -> u64 {
-        let mut r = Reader::new(body);
-        let (Ok(id), Ok(group)) = (r.take16(), r.u16()) else { return FRONT };
-        if id != [0; 16] || group != 0 {
-            return self.by_id(&id, group).unwrap_or(FRONT);
-        }
-        let Ok(h) = wire::hand::read(body, &mut self.keys) else { return FRONT };
-        let head = h.head();
-        self.calls.remove(&(head.link, head.ask)).map_or(FRONT, |c| c.0)
+    /// The thread a root call's end goes to: the one that brought it up.
+    fn ends(&mut self, body: &[u8]) -> u64 {
+        let end = Reader::new(body).root_end(&mut self.keys);
+        end.ok().and_then(|e| self.calls.remove(&(e.link, e.ask))).map_or(FRONT, |c| c.0)
     }
 }
 

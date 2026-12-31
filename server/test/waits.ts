@@ -3,9 +3,9 @@
 // thing that may come: an own ask's answer, a take of rows, a point's end, time.
 import assert from 'node:assert/strict'
 import type { Main } from '../main.ts'
-import type { Ctx } from '../handler/run.ts'
+import type { Ctx } from '../handler/ctx.ts'
 import { ANSWERS, FRESH } from '../items.ts'
-import type { Own } from './hands.ts'
+import type { Own } from './entries.ts'
 import { type Script, answer, answerItem, aroundMain, freshEnded, settle, take } from './stub.ts'
 import { Rows } from './rowstore.ts'
 import { answerOwn, call, code, open, step } from './runs.ts'
@@ -32,11 +32,11 @@ export class Rig {
   readonly rows = new Rows()
   now = 1_000
   #ask = 0
-  /** What the call's first step handed down and asked. */
-  first: ReturnType<typeof step> = { hands: [], own: [] }
+  /** What the call's first step ended and asked. */
+  first: ReturnType<typeof step> = { ends: [], own: [] }
   constructor(line: Script, m: Main) { this.line = line; this.m = m }
 
-  /** Calls `go` on `P0`, and its first own ask's hints are answered: gives the own asks then made. */
+  /** Calls `go` on the root, and its first own ask's hints are answered: gives the own asks then made. */
   async start(): Promise<Own[]> {
     await call(this.line, this.m, ++this.#ask, 'go', null)
     this.first = step(this.line, this.m)
@@ -59,13 +59,7 @@ export class Rig {
     await this.turn([ANSWERS, answerItem(0, answer(o.ask.ask, CONFLICT, { current: { epoch: 0, seq } }))])
   }
 
-  /** Answers write `number` of the call's hand-in, done or `conflict` at sequence `seq`, after `changes` came. */
-  async handed(number: number, won: boolean, seq: number, ...changes: (readonly [string, unknown])[]): Promise<void> {
-    const said = answer(this.#ask, won ? DONE : CONFLICT, won ? { version: { epoch: 0, seq } } : { current: { epoch: 0, seq } })
-    await this.turn(...this.rows.items(changes, 'lean'), [ANSWERS, answerItem(9, said, this.#ask, number)])
-  }
-
-  /** The step's end: the hand-ins and the own asks made. */
+  /** The step's end: the call's end and the own asks made. */
   step(): ReturnType<typeof step> { return step(this.line, this.m) }
 
   /** The copy takes `changes`, told as to a thread that listens to nothing. */

@@ -66,6 +66,17 @@ pub enum Call {
         /// The resource's number.
         resource: u64,
     },
+    /// Call 10: questions of steps, what is said into the room.
+    Step {
+        /// The resource's number.
+        resource: u64,
+        /// The group.
+        group: u16,
+        /// The questions.
+        asks: Vec<u8>,
+        /// The room.
+        room: Room,
+    },
 }
 
 impl Call {
@@ -85,6 +96,7 @@ impl Call {
             Event::Open { name, options } => Call::Open { name: name.into(), options: options.to_vec() },
             Event::Close { resource } => Call::Close { resource },
             Event::Fresh { resource } => Call::Fresh { resource },
+            Event::Step { resource, group, asks, .. } => Call::Step { resource, group, asks: asks.to_vec(), room },
             _ => return None,
         })
     }
@@ -105,6 +117,9 @@ impl Call {
             Call::Open { name, options } => Event::Open { name, options },
             Call::Close { resource } => Event::Close { resource: *resource },
             Call::Fresh { resource } => Event::Fresh { resource: *resource },
+            Call::Step { resource, group, asks, room } => {
+                Event::Step { resource: *resource, group: *group, room: asked(room), asks }
+            }
         };
         let mut input = Vec::new();
         put_body(&mut input, &e);
@@ -125,15 +140,19 @@ impl Call {
             Call::Open { name, options } => LineCall::Open { name, options },
             Call::Close { resource } => LineCall::Close { resource: *resource },
             Call::Fresh { resource } => LineCall::Fresh { resource: *resource },
+            Call::Step { resource, group, asks, room } => {
+                LineCall::Step { resource: *resource, group: *group, asks, buf: room.bytes_mut() }
+            }
         }
     }
 
-    /// What the call lent: its room, its bytes, or for a read both.
+    /// What the call lent: its room, its bytes, or for a read and a step's
+    /// questions both.
     #[must_use]
     pub fn back(self) -> (Option<Room>, Vec<u8>) {
         match self {
             Call::Take(room) | Call::Health(room) => (Some(room), Vec::new()),
-            Call::Read { operands, room, .. } => (Some(room), operands),
+            Call::Read { operands: own, room, .. } | Call::Step { asks: own, room, .. } => (Some(room), own),
             Call::HandIn(b)
             | Call::Sub { message: b, .. }
             | Call::Listen { fields: b, .. }

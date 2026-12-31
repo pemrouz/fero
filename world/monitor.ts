@@ -369,6 +369,7 @@ const order = (v: SeedView): void => {
   }
   holes(v)
   behindCalls(v)
+  aloneCalls(v)
 }
 
 /**
@@ -413,19 +414,61 @@ const leavesHole = (a: NonNullable<WriteOp['answer']>): boolean => {
   return a.outcome === 'refused' || (n >= 70 && n < 90) || ['wrong-cluster', 'methods-only', 'closed'].includes(a.code)
 }
 
+/** The values a call's handler writes that its argument names: none where the method makes one, or throws. */
+const valuesOf = (c: CallOp): number[] => (c.method === 'twice' ? [c.arg, c.arg + 1] : ['add', 'boom', 'bump'].includes(c.method) ? [] : [c.arg])
+
+/** How many of the seed's calls, on any row, and writes to `row` give `value`. */
+const usesOf = (h: History): (resource: string, row: string, value: unknown) => number => {
+  const uses = new Map<string, number>()
+  const use = (id: string): void => { uses.set(id, (uses.get(id) ?? 0) + 1) }
+  for (const c of h.calls) for (const x of valuesOf(c)) use(`${c.resource}//${x}`)
+  for (const w of h.writes) use(`${w.resource}/${w.row}/${String(w.value)}`)
+  return (resource, row, value) => (uses.get(`${resource}//${String(value)}`) ?? 0) + (uses.get(`${resource}/${row}/${String(value)}`) ?? 0)
+}
+
+/**
+ * A call on a row acts alone there (`method-steps.1`, `.2`, `.3`), by the row's versions in the log:
+ * an `add` told `done`, a `race`'s too, wrote its value right after the one it read; a `twice` told `done` wrote its
+ * two one right after the other; and a `boom`, which throws, left nothing. The last two only where no
+ * other call or write gives the value. Gives how many calls it held.
+ */
+export const aloneCalls = (v: Pick<SeedView, 'folds' | 'history'>): number => {
+  const uses = usesOf(v.history)
+  let held = 0
+  for (const c of v.history.calls) {
+    // What `race` gives is its `add`'s, on the row that one names.
+    const added = (c.method === 'add' || c.method === 'race') && c.answer?.ok === true ? c.answer.value as { at: string, was: unknown, now: unknown } : null
+    const row = added === null ? c.row : added.at.slice(c.resource.length + 1)
+    if (row === null || c.answer === null) continue
+    const versions = v.folds.get(c.resource)?.rows.get(row) ?? []
+    const red = (what: string): never => { throw new MonitorRed('alone', c.process, c.answered, `${callText(c)} ${what}`) }
+    if (added !== null) {
+      const { was, now } = added
+      if (!versions.some((x, k) => x.value === now && same(versions[k - 1]?.value ?? 0, was))) red(`read ${show(was)} and wrote ${show(now)}, which no version of its row is right after`)
+    } else if (c.method === 'boom' && uses(c.resource, row, c.arg) === 0) {
+      const left = versions.find((x) => x.value === c.arg)
+      if (left !== undefined) red(`threw, and its row holds what it wrote at sequence ${left.seq}`)
+    } else if (c.method === 'twice' && c.answer.ok && [c.arg, c.arg + 1].every((x) => uses(c.resource, row, x) === 1)) {
+      const k = versions.findIndex((x) => x.value === c.arg)
+      if (k < 0 || versions[k + 1]?.value !== c.arg + 1) red(`did not write ${c.arg} and ${c.arg + 1} one right after the other`)
+    } else continue
+    held++
+  }
+  return held
+}
+
 /**
  * `O1Def` of models/call-stream, over the log (`stream-numbers.16`): once a call on a row was told
  * `done` or `threw`, each change its run made there comes before each change of its writer's later
  * asks to that row. The world's handlers write their call's value, there or on another row, so a
  * value that one ask alone has tells whose a change is; an ask that shares its value, or whose
- * method makes one, `bump`, is passed over. Gives how many pairs it held.
+ * method makes one, `add` or `bump`, or keeps none, `boom`, is passed over. Gives how many pairs it
+ * held.
  */
 export const behindCalls = (v: Pick<SeedView, 'folds' | 'history'>): number => {
   interface Asked { readonly number: bigint, readonly row: string, readonly values: readonly unknown[], readonly call: CallOp | null }
-  const valuesOf = (c: CallOp): number[] => (c.method === 'twice' ? [c.arg, c.arg + 1] : c.method === 'bump' ? [] : [c.arg])
-  // Each resource's values with how many calls, or writes to one row, have them; and each writer's asks to a row.
-  const uses = new Map<string, number>()
-  const use = (id: string): void => { uses.set(id, (uses.get(id) ?? 0) + 1) }
+  const uses = usesOf(v.history)
+  // Each writer's asks to a row.
   const writers = new Map<string, { resource: string, row: string, asks: Asked[] }>()
   const ask = (resource: string, row: string | null, stream: bigint | null, number: bigint | null, values: readonly unknown[], call: CallOp | null): void => {
     if (row === null || stream === null || number === null) return
@@ -435,19 +478,13 @@ export const behindCalls = (v: Pick<SeedView, 'folds' | 'history'>): number => {
     if (w === undefined) writers.set(id, { resource, row, asks: [a] })
     else w.asks.push(a)
   }
-  for (const c of v.history.calls) {
-    for (const x of valuesOf(c)) use(`${c.resource}//${x}`)
-    ask(c.resource, c.row, c.stream, c.number, valuesOf(c), c)
-  }
+  for (const c of v.history.calls) ask(c.resource, c.row, c.stream, c.number, valuesOf(c), c)
   if (writers.size === 0) return 0
-  for (const w of v.history.writes) {
-    use(`${w.resource}/${w.row}/${String(w.value)}`)
-    ask(w.resource, w.row, w.stream, w.number, [w.value], null)
-  }
+  for (const w of v.history.writes) ask(w.resource, w.row, w.stream, w.number, [w.value], null)
   let pairs = 0
   for (const { resource, row, asks } of writers.values()) {
     const versions = v.folds.get(resource)?.rows.get(row) ?? []
-    const alone = (x: unknown): boolean => (uses.get(`${resource}//${String(x)}`) ?? 0) + (uses.get(`${resource}/${row}/${String(x)}`) ?? 0) === 1
+    const alone = (x: unknown): boolean => uses(resource, row, x) === 1
     asks.sort((a, b) => (a.number < b.number ? -1 : 1))
     const changes = asks.map((a) => (a.values.every(alone) ? versions.filter((x) => a.values.includes(x.value)) : []))
     asks.forEach(({ call }, i) => {

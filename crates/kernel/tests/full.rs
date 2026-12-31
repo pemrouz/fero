@@ -63,8 +63,7 @@ use rule::plants::Plants;
 /// red. HEAL 4's `journal.15` tests, the kernel's half: the two lines and
 /// their band, a data write of each kind refused at both levels and taken
 /// once freed, a call's take refused once low, `#sessions` set low alone,
-/// a hand-in's change and a whole hand-in refused, a full learner not
-/// promoted and a full voter not counted as holding the commit nor as
+/// a step with a set refused whole, a full learner not promoted and a full voter not counted as holding the commit nor as
 /// answering for a leave, a machine full past `evict.after` gone to
 /// healing, told once by the table, and a short leader handing its group
 /// to a voter with room, its group kept awake until then.
@@ -85,8 +84,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("journal.15", "a_sessions_group_is_set_low_alone"),
     ("journal.15", "short_and_freed_within_one_batch"),
     ("journal.15", "a_batch_with_one_set_is_refused_whole"),
-    ("journal.15", "a_hand_in_s_sets_are_refused_and_its_removes_taken"),
-    ("journal.15", "a_whole_hand_in_with_a_set_is_refused_whole"),
+    ("journal.15", "a_step_with_a_set_is_refused_whole"),
     ("journal.15", "a_full_learner_caught_up_is_not_promoted"),
     ("journal.15", "a_full_voter_caught_up_holds_back_a_surplus_removal"),
     ("journal.15", "a_full_voter_does_not_answer_for_a_leave"),
@@ -104,7 +102,6 @@ const PLANTS: &[(&str, &str)] = &[
     ("journal.15", "a_kept_hint_s_record_goes_before_a_short_leader_s_hand_away"),
     ("journal.15", "a_short_leader_s_hand_away_is_not_the_watchdog_s"),
     ("journal.15", "a_gain_keeps_a_short_leader_s_level"),
-    ("journal.15", "a_call_s_end_and_its_removes_are_taken_while_low"),
     ("journal.15", "a_heal_told_short_before_its_first_step_hands_away"),
     ("journal.15", "a_heal_at_rest_told_short_hands_away_at_the_next_tick"),
     ("journal.15", "a_change_in_flight_holds_a_short_leader_s_hand_away"),

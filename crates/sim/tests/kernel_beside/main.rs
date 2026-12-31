@@ -101,30 +101,29 @@ const CALLS: [&str; 13] = [
     "a copy of a call answered unknown at a drop",
     "a call that stayed through a drop",
     "a write refused retry",
-    "a call refused retry",
-    "a copy of an ask refused retry, refused again",
-    "an ask refused retry, then taken",
+    "a copy of a write refused retry, refused again",
+    "a write refused retry, then taken",
+    "a call taken behind its writer's live call",
 ];
 
-/// What a run with hand-ins must see too.
-const HANDS: [&str; 21] = [
-    "a hand-in judged",
-    "a handed-in write taken",
-    "a handed-in remove of nothing",
-    "a handed-in write by an inherited name, left out",
-    "a handed-in write refused at once",
-    "a handed-in write refused, its answer waiting",
-    "a late hand-in on a copy that does not lead",
-    "a late hand-in for a call that ended",
-    "a late hand-in for a call no copy took",
-    "a call answered in its hand-in's step",
+/// What a run with steps must see too.
+const STEPS: [&str; 20] = [
+    "a look that stood",
+    "a step's write refused",
+    "a clash",
+    "a question let go behind one that did not stand",
+    "a step's end with writes",
+    "a step's end with no write",
+    "a late question on a copy that does not lead",
+    "a late question of a call that ended",
+    "a late question of a call no copy took",
+    "a call answered at its end",
     "a call answered at a commit",
     "a commit that answered two calls",
     "a call that threw",
-    "a hand-in after the handler's end",
-    "a second end",
-    "a handed-in write answered unknown at a loss",
-    "a handed-in write answered unknown at a drop",
+    "a running call answered unknown at a loss",
+    "a running call answered unknown at a drop",
+    "a call that stayed through a drop",
     "an ended call answered unknown at a loss",
     "an ended call answered unknown at a drop",
     "an ended call that stayed through a drop",
@@ -162,11 +161,11 @@ fn calls() {
 }
 
 #[test]
-fn hand_ins() {
-    let seen = runs("hands", 300);
+fn steps() {
+    let seen = runs("steps", 300);
     wants(&seen, &WRITES);
     wants(&seen, &TAKES);
     wants(&seen, &REFUSALS);
     wants(&seen, &CALLS);
-    wants(&seen, &HANDS);
+    wants(&seen, &STEPS);
 }

@@ -63,14 +63,6 @@ fn big(row: &str, len: usize) -> Ask {
     set(row, &[], Value::Bytes(vec![7; len]))
 }
 
-impl Bench {
-    /// The open batch's records and its bytes.
-    fn open(&self) -> (u32, Vec<u8>) {
-        let (bytes, count) = self.g.open();
-        (count, bytes.to_vec())
-    }
-}
-
 /// A group with rows `n` (5), `o` (an object), `s` (bytes) and `big` (a
 /// row one float short of 64 MiB) applied.
 fn ready(with_big: bool) -> Bench {

@@ -10,7 +10,7 @@
 import { readFileSync } from 'node:fs'
 
 // The order of `sim::beside::KINDS`.
-const KINDS = ['writes', 'many', 'calls', 'hands']
+const KINDS = ['writes', 'many', 'calls', 'steps']
 const [wasm, name, start, count] = process.argv.slice(2)
 const kind = KINDS.indexOf(name)
 if (kind < 0 || !/^\d+$/.test(start ?? '') || !/^\d+$/.test(count ?? '')) {

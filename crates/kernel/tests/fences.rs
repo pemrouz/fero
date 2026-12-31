@@ -5,8 +5,8 @@
 //! - F1: a seeded run against a plain model of the fence table, over two
 //!   slots and a few names, tokens that rise and go back, plain and marked
 //!   writers and resends, every write that raises (a set or remove of a
-//!   row or a field, an op, a merge, a touch, a batch's item, a hand-in's
-//!   change, a remove of nothing), batches and whole hand-ins put back,
+//!   row or a field, an op, a merge, a touch, a batch's item, a step's
+//!   write, a remove of nothing), batches and steps put back,
 //!   seals, applies, drops, losses and gains. After each step it checks
 //!   every answer, both layers of the leader's table and the applied layer
 //!   of the follower's, each table whole, so no fence is left over, and at
@@ -29,7 +29,6 @@ use kernel::{Answer, CallAsk, Input, Reply};
 use rule::copy::{bites, bites_each};
 use wire::change::{Step, Steps, Type};
 use wire::code::{DONE, FENCED, RETRY};
-use wire::hand::Outcome as Ended;
 use wire::record::{Body, HEAD_MOST};
 use wire::slot::slot_of;
 use wire::value::Value;
@@ -37,8 +36,9 @@ use wire::{Keys, Reader, Version};
 
 mod common;
 use common::ask::{self, add, batch, link, obj, op, other_part, remove, set, text, touch, v, Ask, O, P};
-use common::bench::{hand_in, head, Bench};
+use common::bench::{refusal, Bench, FIRST};
 use common::draw::Seeded;
+use wire::step::said;
 
 /// A sealed batch's cap (`links.4`).
 const CAP: u64 = 1 << 20;
@@ -270,18 +270,6 @@ impl T {
         let call = CallAsk { reply, stream: 100 + number, number: 1, floor: 0, copy: 0, before: 0, rows: steps };
         self.leader().step(Input::Call(call));
     }
-
-    /// A hand-in for the call `number` of `writes`, numbered 1 up in its
-    /// run, taken `whole` or not: each answer its writes are given, at
-    /// once or waiting, in the order judged.
-    fn handed(&mut self, number: u64, whole: bool, writes: &[Ask]) -> Vec<(u8, Option<Version>)> {
-        let bytes = hand_in(&head((9, 1_000 + number)), Ended::Goes, whole, writes);
-        self.leader().step(Input::HandIn(&bytes));
-        let l = &self.on[self.lead];
-        let mut all: Vec<Answer> = l.fx.answers.clone();
-        l.g.waiting(&mut |a| all.push(a));
-        all.iter().filter(|a| (a.reply.link, a.reply.ask) == (9, 1_000 + number)).map(|a| (a.code, a.current)).collect()
-    }
 }
 
 /// F2: a write taken under a lock raises the fence at the log end as it
@@ -423,7 +411,7 @@ fn f2_a_logged_refusal_carries_no_lock() {
 /// lock: a set and a remove of a row and of a field, an op, a merge on an
 /// object (its first field set alone) and on a row not there, a touch
 /// (field 12, then 13), a remove of nothing, each item of a batch, and a
-/// hand-in's change. The follower applies each from the bytes to the same
+/// step's write. The follower applies each from the bytes to the same
 /// rows and the same table.
 #[test]
 fn f2_every_write_taken_raises_and_its_first_record_carries_the_lock() {
@@ -448,7 +436,8 @@ fn f2_every_write_taken_raises_and_its_first_record_carries_the_lock() {
         assert_eq!(t.said(n).0, DONE, "{a:?}");
     }
     t.call(1);
-    assert_eq!(t.handed(1, false, &[set("e", &[], Value::Int(1)).under("k", v(11))]), [(DONE, None)]);
+    let own = set("e", &[], Value::Int(1)).under("k", v(11));
+    assert_eq!(t.leader().ends((9, 1_001), FIRST, &[own])[0], said::STANDS);
     let recs = t.seal().unwrap();
     let want = [
         rec("set p/a", k(1)),
@@ -559,18 +548,19 @@ fn f2_a_batch_is_fenced_whole_and_its_raises_put_back() {
     assert_eq!((j.count(), table(&j)), (3, of(&[(P, "L", Version::ZERO, v(10))])));
 }
 
-/// F2, pick 2: a whole hand-in is refused `fenced` whole and its raises put
-/// back; one not whole is judged change by change.
+/// F2, pick 2: a step's question is refused `fenced` whole and its raises
+/// put back; its answer names the fence as it stands then, as a batch's
+/// does.
 #[test]
-fn f2_a_whole_hand_in_is_fenced_whole() {
+fn f2_a_step_is_fenced_whole() {
     let mut t = T::new();
     t.ask(set("y", &[], Value::Int(1)).under("L", v(5)));
     t.call(1);
+    let call = (9, 1_001);
     let writes = [set("a", &[], Value::Int(1)).under("L", v(10)), set("b", &[], Value::Int(1)).under("L", v(7))];
-    assert_eq!(t.handed(1, true, &writes), [(FENCED, Some(v(5)))]);
+    assert_eq!(t.leader().ends(call, FIRST, &writes), refusal(1, FENCED, Some(v(5))));
     assert_eq!((t.leader().count(), t.table()), (2, of(&[(P, "L", Version::ZERO, v(5))])));
-    t.call(2);
-    assert_eq!(t.handed(2, false, &writes), [(DONE, None), (FENCED, Some(v(10)))]);
+    assert_eq!(t.leader().ends(call, FIRST, &writes[..1])[0], said::STANDS);
     assert_eq!(t.table(), of(&[(P, "L", Version::ZERO, v(10))]));
     let recs = t.through();
     assert_eq!(
@@ -1062,51 +1052,37 @@ fn f1_run(seed: u64, steps: u32) {
                     }
                 }
             }
-            // A call taken and a hand-in of one or two changes, whole or
-            // not.
+            // A call taken, and the end of its step of one or two writes.
             60..=67 => {
                 calls += 1;
                 t.call(calls);
                 m.open.push(MRec { lock: None, row: None, mark: None });
-                let whole = r.one_in(2);
-                let part = *r.pick(&parts);
                 let mut writes = Vec::new();
                 let mut recs: Vec<MRec> = Vec::new();
-                let mut want = Vec::new();
-                let mut refused = None;
-                for _ in 0..1 + r.below(2) {
+                let mut want = None;
+                for k in 0..=u8::from(r.one_in(2)) {
                     let (row, kind) = (*r.pick(&rows), *r.pick(&kinds[..5]));
                     let lock = draw_lock(&mut r);
-                    let mut a = write(kind, part, row, &mut r);
+                    let mut a = write(kind, P, row, &mut r);
                     if let Some((name, token)) = &lock {
                         a = a.under(name, *token);
                     }
-                    let before: &[MRec] = if whole { &recs } else { &[] };
-                    let (said, more) = m.judge(kind, part, row, &lock, None, before);
-                    if whole {
-                        if refused.is_none() {
-                            if said.0 == DONE {
-                                recs.extend(more);
-                                want.push(said);
-                            } else {
-                                let current = lock
-                                    .as_ref()
-                                    .filter(|_| said.0 == FENCED)
-                                    .map(|(n, _)| m.fence(slot(part), n, &[]));
-                                refused = Some((said.0, current));
-                            }
-                        }
-                    } else {
-                        want.push(said);
-                        m.open.extend(more);
-                    }
                     writes.push(a);
+                    if want.is_none() {
+                        let (said, more) = m.judge(kind, P, row, &lock, None, &recs);
+                        recs.extend(more);
+                        want = (said.0 != DONE).then(|| {
+                            // It names the fence as it stands put back.
+                            let fence = lock.as_ref().filter(|_| said.0 == FENCED);
+                            refusal(k, said.0, fence.map(|(n, _)| m.fence(slot(P), n, &[])))
+                        });
+                    }
                 }
-                let got = t.handed(calls, whole, &writes);
-                match refused {
-                    Some(w) => assert_eq!(got, [w], "{at}: whole {writes:?}"),
+                let got = t.leader().ends((9, 1_000 + calls), FIRST, &writes);
+                match want {
+                    Some(w) => assert_eq!(got, w, "{at}: {writes:?}"),
                     None => {
-                        assert_eq!(got, want, "{at}: {writes:?}");
+                        assert_eq!(got[0], said::STANDS, "{at}: {writes:?}");
                         m.open.extend(recs);
                     }
                 }

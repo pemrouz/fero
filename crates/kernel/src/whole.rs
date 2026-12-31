@@ -1,6 +1,6 @@
 //! What is judged whole, all or none (`writer-judging.6`; spec/SURFACE.md
-//! 5.8 picks 3 to 8): a client's ask of two writes or more; a hand-in
-//! taken whole (SHAPES 10.2 field 3's bit 7); and one write that makes many
+//! 5.8 picks 3 to 8): a client's ask of two writes or more; the
+//! writes of a step's question (`step.rs`); and one write that makes many
 //! records, a room write or a merge on a row (5.9). Its items are judged in
 //! order by the one judge (`judge.rs`), each put in the open batch as it is
 //! taken, so each reads the log end with the items before it. While a batch
@@ -96,9 +96,10 @@ pub(crate) struct Taken {
 pub(crate) struct Whole {
     /// A batch is being judged: an item's refusal is kept, not sent.
     pub(crate) on: bool,
-    /// Its items' tail rows take no answer of their own: a client's batch,
-    /// answered once. A hand-in's changes are each answered.
-    pub(crate) quiet: bool,
+    /// Its items are a step's writes (`step.rs`): a merge's or a room
+    /// write's records go on in it, and the step puts back, or keeps, them
+    /// all.
+    pub(crate) step: bool,
     /// The first item not taken, and why.
     pub(crate) fail: Option<Fail>,
     /// The log-end facts the items changed, as they were, in order.
@@ -126,13 +127,28 @@ pub(crate) struct Whole {
     /// The keys of the rows a room write removes, each its length as a
     /// `u64` and its bytes, gathered by the walk before any is judged.
     going: Vec<u8>,
+    /// Room for the keys a step's look at a partition reads, and for one.
+    pub(crate) walked: (Vec<u8>, Vec<u8>),
+}
+
+/// The keys [`Group::room_held`] gathered, in order.
+pub(crate) fn keys(mut held: &[u8]) -> impl Iterator<Item = &[u8]> {
+    core::iter::from_fn(move || {
+        let (len, rest) = held.split_first_chunk::<8>()?;
+        let (key, rest) = rest.split_at_checked(ix64(u64::from_le_bytes(*len)))?;
+        held = rest;
+        Some(key)
+    })
 }
 
 impl Whole {
-    /// A batch starts: nothing kept from the one before.
-    pub(crate) fn begin(&mut self, quiet: bool) {
+    /// A batch starts: nothing kept from the one before. Inside a step's
+    /// nothing starts: its records are the step's.
+    pub(crate) fn begin(&mut self) {
+        if self.step {
+            return;
+        }
         self.on = true;
-        self.quiet = quiet;
         self.fail = None;
         self.facts.clear();
         self.notes.clear();
@@ -251,12 +267,11 @@ impl Group {
         c: &mut Chunks,
         ask: &Ask<'_>,
         w: &Write<'_>,
-        own: bool,
         never: bool,
         held: &dyn Held,
         fx: &mut Effects,
     ) {
-        let Some(seat) = self.admit(ask, w, own, fx) else { return };
+        let Some(seat) = self.admit(ask, w, fx) else { return };
         let p = &ask.parts;
         let first = w.change.rows().next();
         let (mut n, mut cross, mut bad) = (1u64, false, w.marked);
@@ -283,7 +298,7 @@ impl Group {
             return;
         }
         let undo = self.undo_mark(seat.slot);
-        self.whole.begin(true);
+        self.whole.begin();
         let mut refused = None;
         for m in core::iter::once(Ok(*w)).chain(w.more()) {
             let Ok(m) = m else { continue };
@@ -330,12 +345,11 @@ impl Group {
         c: &mut Chunks,
         ask: &Ask<'_>,
         w: &Write<'_>,
-        own: bool,
         never: bool,
         held: &dyn Held,
         fx: &mut Effects,
     ) -> bool {
-        let Some(seat) = self.admit(ask, w, own, fx) else { return false };
+        let Some(seat) = self.admit(ask, w, fx) else { return false };
         let p = &ask.parts;
         // A room write has no mark: the reads refuse one, so this is a
         // guard.
@@ -359,7 +373,7 @@ impl Group {
         };
         let undo = self.undo_mark(seat.slot);
         let held_records = self.open.count != 0;
-        self.whole.begin(true);
+        self.whole.begin();
         let mut buf = core::mem::take(&mut self.whole.key);
         let mut steps = core::mem::take(&mut self.whole.steps);
         let mut given = core::mem::take(&mut self.whole.given);
@@ -396,10 +410,7 @@ impl Group {
             given.sort_unstable_by(|a, b| steps[ix64(a.0)..ix64(a.1)].cmp(&steps[ix64(b.0)..ix64(b.1)]));
             let mut keys = core::mem::take(&mut self.whole.going);
             self.room_held(c, &rows[1..], (&steps, &given), &mut keys, &mut buf);
-            let mut rest = &keys[..];
-            while let Some((len, more)) = rest.split_first_chunk::<8>() {
-                let Some((key, more)) = more.split_at_checked(ix64(u64::from_le_bytes(*len))) else { break };
-                rest = more;
+            for key in self::keys(&keys) {
                 buf.clear();
                 buf.extend_from_slice(key);
                 buf.push(0);
@@ -418,7 +429,16 @@ impl Group {
         self.whole.key = buf;
         self.whole.steps = steps;
         self.whole.given = given;
-        self.whole.on = false;
+        self.whole.on = self.whole.step;
+        if self.whole.step {
+            // One that made no record logs its outcome record too.
+            if self.open.count == undo.open.count() && stop.is_none() && self.whole.fail.is_none() {
+                let v = version_of(self.seq.end(seat.slot) + 1);
+                self.nothing(ask, w, seat, Spot::None, v, None, fx);
+            }
+            fx.full = stop.map(|_| 0);
+            return false;
+        }
         if let Some(fit) = stop {
             self.undo_batch(c, undo);
             if !held_records || fit == Fit::Never {
@@ -491,7 +511,7 @@ impl Group {
     /// first, then every key of the overlay, in the order judged. A step
     /// is compared by its bytes, so a number step is never a given row's.
     /// `key` is room to read a place's key into, when it is not in place.
-    fn room_held(
+    pub(crate) fn room_held(
         &self,
         c: &Chunks,
         room: &[u8],
@@ -557,7 +577,7 @@ impl Group {
         // (DESIGN 2.5's order).
         let past = self.too_big(c, &w.change, Sets::Merge, at, row, held);
         let undo = self.undo_mark(seat.slot);
-        self.whole.begin(true);
+        self.whole.begin();
         // Its field sets, one text step deep on one row, are a run the
         // apply from tail rows folds in one pass (spec/SURFACE.md 5.14).
         self.tail.may_run();
@@ -595,7 +615,10 @@ impl Group {
             self.whole.refuse(Fail::Refused { code: TOO_LARGE });
         }
         self.whole.key = buf;
-        self.whole.on = false;
+        self.whole.on = self.whole.step;
+        if self.whole.step {
+            return;
+        }
         if let Some(f) = self.whole.fail {
             self.undo_batch(c, undo);
             self.refuse_item(c, ask, w, seat, f, fx);
@@ -631,24 +654,24 @@ impl Group {
         judged(fx, Verdict::Taken(last), Some(last), p.number);
     }
 
-    /// An item of a whole hand-in (`hand.rs`), an ask of one write in the
-    /// slot leader's own stream: the stream's check, then the judge as a
-    /// batch's item, with `ROWLESS` a group's that keeps no rows. Gives
-    /// what the check gave, or none when it answered.
-    pub(crate) fn hand_item<const ROWLESS: bool>(
+    /// A step's write (`step.rs`), as an ask in the slot leader's own
+    /// stream: the stream's check, then the judge as a batch's item, with
+    /// `ROWLESS` a group's that keeps no rows. Gives whether it was judged:
+    /// not when the check answered it.
+    pub(crate) fn step_item<const ROWLESS: bool>(
         &mut self,
         c: &mut Chunks,
         ask: &Ask<'_>,
         w: &Write<'_>,
         held: &dyn Held,
         fx: &mut Effects,
-    ) -> Option<Seat> {
-        let seat = self.admit(ask, w, true, fx)?;
+    ) -> bool {
+        let Some(seat) = self.admit(ask, w, fx) else { return false };
         self.item::<ROWLESS>(c, ask, w, seat, held, fx);
-        Some(seat)
+        true
     }
 
-    /// Judges `w`, an item of a batch or of a whole hand-in, past its
+    /// Judges `w`, an item of a batch or of a step's question, past its
     /// stream's check, which gave `seat`: its key found, then the judge as
     /// a batch's item; with `ROWLESS`, a group's that keeps no rows, with
     /// no key read ([`Group::publish`]).
@@ -697,19 +720,25 @@ impl Group {
                 self.refuse(ask, w, seat, Spot::None, code, Version::ZERO, fx);
             }
             Fail::Refused { code } => {
-                let rows = w.change.rows().bytes();
-                let h = self.index.hash(rows);
-                let found = self.index.first(h);
-                let key = KeyWords::pack(rows);
-                let store = Store { chunks: c, big: &self.big, index: &self.index, overlay: &self.overlay };
-                let end = end_of(store, h, &key, found, w.change.ty() == Type::Remove);
-                let current = match w.guard {
-                    Guard::Lock(name, _) if code == FENCED => self.fences.at_end(seat.slot, name).0,
-                    _ => end.version,
-                };
-                self.refuse(ask, w, seat, spot_of(end.at), code, current, fx);
+                let (spot, current) = self.named(c, w, seat.slot, code);
+                self.refuse(ask, w, seat, spot, code, current, fx);
             }
         }
+    }
+
+    /// Where the key of `w`, refused by `code`, sits at the log end as it
+    /// stands, and the version its refusal may name: its row's, or a
+    /// `fenced`'s fence.
+    pub(crate) fn named(&self, c: &Chunks, w: &Write<'_>, slot: u16, code: u8) -> (Spot, Version) {
+        let rows = w.change.rows().bytes();
+        let h = self.index.hash(rows);
+        let store = Store { chunks: c, big: &self.big, index: &self.index, overlay: &self.overlay };
+        let end = end_of(store, h, &KeyWords::pack(rows), self.index.first(h), w.change.ty() == Type::Remove);
+        let current = match w.guard {
+            Guard::Lock(name, _) if code == FENCED => self.fences.at_end(slot, name).0,
+            _ => end.version,
+        };
+        (spot_of(end.at), current)
     }
 
     /// Where the group stands before a batch's first item, in slot `slot`.
@@ -735,6 +764,10 @@ impl Group {
         self.tail.undo(u.tail, &mut self.overlay);
         self.open.undo(u.open);
         self.seq.set_end(u.slot, u.seq);
+        // A record put back takes the mark it made with it (`step.rs`).
+        for w in self.open.watch.iter_mut().filter(|w| w.slot == u.slot && w.moved > u.seq) {
+            w.moved = 0;
+        }
         while let Some(f) = self.whole.facts.pop() {
             match f {
                 Fact::Place { row, end, here, bytes } => {

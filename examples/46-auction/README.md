@@ -48,8 +48,9 @@ back, the winner stays.
   is the close. It has one place in the log among the bids, so each bid came before it or after it.
 - `bid` is a **method**: the server checks the step, not each bidder's own code. With methods, `lots`
   is changed through them alone, so a lot is opened by one too, `start`.
-- The method reads the lot, checks the bid, and writes it with the version it read as a **guard**. Two
-  bids can pass the check at once. The guard lets one land, and the other one looks again.
+- `bid` is called on a lot, so it **acts alone** there: it reads the lot, checks the bid and writes it,
+  and no other bid comes in between. If the lot closes in between, fero runs it again, and it says
+  `not open`.
 - A bid near the end writes the row with a longer ttl. The lot stays open for 5 more seconds.
 - `board` is a **derived** resource. When a lot goes, the board gets `sold: true` beside the last bid,
   once, though each of the three servers runs that code.

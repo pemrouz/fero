@@ -10,16 +10,16 @@
 //! turns that table red. A test here never switches a rule off, since the
 //! one switch is shared by every thread of a test run.
 //!
-//! The tables are in a file each for writes, takes, calls, hand-ins,
+//! The tables are in a file each for writes, takes, calls, steps,
 //! `retry` and a deriver's marks; `bench.rs` holds what they share.
 
 use alloc::string::String;
 
 mod bench;
 mod calls;
-mod hands;
 mod marks;
 mod retry;
+mod steps;
 mod takes;
 mod writes;
 
@@ -43,15 +43,15 @@ pub const TABLES: [Table; 37] = [
     Table { name: "call-gap", event: "E2", run: calls::call_gap_table },
     Table { name: "retry", event: "E2", run: retry::retry_table },
     Table { name: "retry-part", event: "E2", run: retry::retry_part_table },
-    Table { name: "hand", event: "E3", run: hands::hand_table },
-    Table { name: "hand-end", event: "E3", run: hands::hand_end_table },
-    Table { name: "hand-threw", event: "E3", run: hands::hand_threw_table },
-    Table { name: "hand-late", event: "E3", run: hands::hand_late_table },
+    Table { name: "step", event: "E3", run: steps::step_table },
+    Table { name: "step-end", event: "E3", run: steps::step_end_table },
+    Table { name: "step-clash", event: "E3", run: steps::step_clash_table },
+    Table { name: "step-late", event: "E3", run: steps::step_late_table },
     Table { name: "judge", event: "E4", run: writes::judge_table },
     Table { name: "seal", event: "E5", run: writes::seal_table },
     Table { name: "drop", event: "E5", run: writes::drop_table },
     Table { name: "call-drop", event: "E5", run: calls::call_drop_table },
-    Table { name: "hand-drop", event: "E5", run: hands::hand_drop_table },
+    Table { name: "step-drop", event: "E5", run: steps::step_drop_table },
     Table { name: "retry-drop", event: "E5", run: retry::retry_drop_table },
     Table { name: "commit", event: "E6", run: writes::commit_table },
     Table { name: "apply-bytes", event: "E7", run: writes::apply_bytes },
@@ -59,7 +59,7 @@ pub const TABLES: [Table; 37] = [
     Table { name: "gain", event: "E8", run: writes::gain_table },
     Table { name: "loss", event: "E9", run: writes::loss_table },
     Table { name: "call-loss", event: "E9", run: calls::call_loss_table },
-    Table { name: "hand-loss", event: "E9", run: hands::hand_loss_table },
+    Table { name: "step-loss", event: "E9", run: steps::step_loss_table },
     Table { name: "retry-loss", event: "E9", run: retry::retry_loss_table },
     Table { name: "cut", event: "E10", run: writes::cut_table },
     Table { name: "follower", event: "E11", run: writes::follower },

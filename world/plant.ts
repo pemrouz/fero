@@ -102,9 +102,9 @@ const rp5 = (wasm: string): number => {
 }
 
 /** RP11's site: `stamp`'s write, as world/server-app.ts's method table has it. */
-const RP11_SITE = '  stamp: (v, ctx) => {\n    write(ctx.at as At, v)\n'
+const RP11_SITE = '    stamp: (v, ctx) => {\n      inStep(ctx.at as At, v)\n'
 const RP11 = {
-  set: '  stamp: (v, ctx) => {\n    write(ctx.at as At, (v + ++rp11) % 1000)\n',
+  set: '    stamp: (v, ctx) => {\n      inStep(ctx.at as At, (v + ++rp11) % 1000)\n',
   top: '\n// RP11, planted: a handler that counts its calls in a variable at module level.\nlet rp11 = 0\n',
 }
 const METHODS = ['--config', 'methods', '--seeds', '1..3']
@@ -114,7 +114,7 @@ const rp11 = (wasm: string): number => {
   const at = copy('RP11', RP11, path.join('world', 'server-app.ts'), RP11_SITE)
   const planted = run(at, wasm, METHODS)
   const red = planted.out.split('\n').find((l) => l.startsWith('FAIL world methods seed '))
-  const want = /: monitor: call-replay: server \d+ life \d+ call \d+ on link \d+ \(stamp on [^)]+\): differs at input \d+ \(event \d+\): hand-in \d+: its write 1$/
+  const want = /: monitor: call-replay: server \d+ life \d+ call \d+ on link \d+ \(stamp on [^)]+\): differs at input \d+ \(event \d+\): question \d+: its write 1$/
   if (planted.code !== 1 || red === undefined || !want.test(red)) {
     console.log(`FAIL plant RP11: the copy's runner was not red by call-replay on a stamp call's write 1: ${planted.out}${planted.err}; the copy is kept at ${at}`)
     return 1

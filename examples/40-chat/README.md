@@ -28,8 +28,9 @@ bob: hi ann
 
 Now try three things:
 
-- Press Ctrl-C at ann's, and start ann in another room: `node member.ts ann cake`. Type in bob's
-  terminal, and ann's shows `-- unread: tea 1`. Back in tea, ann sees every message.
+- Press Ctrl-C at ann's: bob sees at once that ann is gone. Start ann in another room,
+  `node member.ts ann cake`. Type in bob's terminal, and ann's shows `-- unread: tea 1`. Back in tea,
+  ann sees every message.
 - Kill bob's process with `kill -9`. About 10 seconds later the others see that bob is gone.
 - `fero ls messages` shows which server leads, and its pid. Kill it: `kill -9 <pid>`. The chat stops
   for about a second and goes on.

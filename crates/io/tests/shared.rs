@@ -21,7 +21,7 @@ use ::io::disk::RealDisk;
 use ::io::kthread::Call;
 use ::io::load::{self, Load};
 use ::io::room::Room;
-use ::io::server::{hand_call, Opts, Server, SHARED_PIECE};
+use ::io::server::{Opts, Server, SHARED_PIECE};
 use ::io::tape::{Threads, Trace};
 use wire::answer::{DONE, WRONG_CLUSTER};
 use wire::ask::{AskHead, AskKind, Check, Guard, NO_PATH};
@@ -32,7 +32,7 @@ use wire::version::Version;
 
 use common::bare::{boot_dir, cluster_up, logs, tokens, until, Draw, Proc, PROJECT};
 use common::client::{call_under, head, int, part, sealed, write_under, Client};
-use common::grows::{opts, red_rows};
+use common::grows::{opts, red_rows, root_end};
 use common::replay::{replay_dir, Replayed};
 use common::scratch::founded;
 use common::server::{halted, open, ports, take, turn_all, Halts};
@@ -269,7 +269,7 @@ fn a_root_call_ends_after_another_resource_of_its_thread_closed() {
     while hands.is_empty() && Instant::now() < end {
         let _ = s.wait_wake(Duration::from_millis(5));
         for (_, call) in take(&s, &mut room).iter().filter(|i| i.0 == 2) {
-            hand_call(call, |n| Some(founded(dir.path(), "shop", n)), &mut hands);
+            hands.extend(root_end(u32::from_le_bytes(call[..4].try_into().unwrap()), 1));
         }
     }
     assert!(!hands.is_empty(), "the call is taken");

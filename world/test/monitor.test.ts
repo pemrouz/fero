@@ -19,7 +19,7 @@ import { putAsk } from '../../client/src/codec/ask.ts'
 import { Fold, LogFault, readLog, withField } from '../log.ts'
 import { type DiffEntry, History, placeOfCursor } from '../history.ts'
 import { Watch, awayOf, callKey, rowBytes } from '../watch.ts'
-import { type Final, MonitorRed, type SeedView, behindCalls, checkSeed, insideFault, rywFault } from '../monitor.ts'
+import { type Final, MonitorRed, type SeedView, aloneCalls, behindCalls, checkSeed, insideFault, rywFault } from '../monitor.ts'
 import { type Pair, loopLast } from '../reads.ts'
 import { putAnswer, putBatch, putDelta, putRecordLoose, putSnap } from '../../client/test/server-half.ts'
 
@@ -733,6 +733,27 @@ test('M-order: a call told done changes its row before its writer\'s later asks 
   // A value two asks have tells nothing.
   const shared = { time: 1000, resource: OTHER, records: [take(1, S1, 1, 'p3'), change(2, 0n, 2, 'p3', 1), change(3, S1, 2, 'p3', 1)] }
   assert.equal(behindCalls(callSeed({ takes: [shared, T0[1] as BatchIn], history: then(1, 3) })), 0)
+})
+
+test('alone: an add writes right after what it read, a twice its two values together, and a boom leaves nothing', () => {
+  // Two more calls on p3, after the seed's own: `add(5)`, then `twice(7)`.
+  const more = (was: unknown) => (h: History): void => {
+    const call = (method: string, arg: number, number: bigint, value: unknown): void => {
+      const op = h.invokeCall({ process: PROCESS, resource: 'totals', row: 'p3', slot: P3, method, arg, stream: S1, number, call: Number(number) + 3 })
+      h.answerCall(op, { ok: true, value })
+    }
+    call('add', 5, 2n, { at: 'totals.p3', was, now: 2006 })
+    call('twice', 7, 3n, 'totals.p3')
+  }
+  const log = (...values: number[]): BatchIn[] => [{ time: 1000, resource: OTHER, records: values.map((x, k) => change(k + 1, S2, k + 1, 'p3', x)) }]
+  const held = (was: unknown, ...values: number[]): number => aloneCalls(callSeed({ takes: log(...values), history: more(was) }))
+  const no = (was: unknown, says: RegExp, ...values: number[]): void => { assert.throws(() => held(was, ...values), says) }
+  assert.equal(held(1, 1, 2006, 7, 8), 3)
+  assert.equal(held(0, 2006, 7, 8), 3, 'a row not there reads 0')
+  no(1, /monitor: alone: client 3: a call add\(5\) on totals\.p3 read 1 and wrote 2006, which no version of its row is right after/, 1, 9, 2006, 7, 8)
+  no(1, /a call twice\(7\) on totals\.p3 did not write 7 and 8 one right after the other/, 1, 2006, 7, 9, 8)
+  const kept = { time: 1000, resource: OTHER, records: [change(1, S2, 1, 'p4', 2)] }
+  assert.throws(() => aloneCalls(callSeed({ takes: [kept] })), /a call boom\(2\) on totals\.p4 threw, and its row holds what it wrote at sequence 1/)
 })
 
 test('CL7: a still call with two copies is red; one answered retry first, or whose link went down, is not still', () => {

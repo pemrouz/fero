@@ -10,7 +10,7 @@ node client.ts      # terminal 2
 
 ```text client.ts
 sell 2: { left: 3 }
-sell 4: conflict 
+sell 4: threw only 3 left
 sell 0.5: threw sell a whole number, 1 or more
 the row: { stock: 3, sold: 2 }
 ```
@@ -25,10 +25,11 @@ the row: { stock: 3, sold: 2 }
 - What the method returns is the caller's answer. It comes once the method's writes are safe.
 - With methods, a table is changed through them alone: a client's own `tea.set(...)` is refused
   `methods-only`, and the answer names the methods. The server's own writes go.
+- A method called on a row **acts alone** on it. Two clients may sell the last tea at once, and one
+  of them is told `only 0 left`: nothing changes between what `sell` reads and what it writes.
 - What it throws reaches the caller as a `FeroError` with the code `threw`, and your words in
-  `reason`.
-- Always `await` a write in a method. Then, if it is refused, the caller gets its code, as the sale
-  of 4 does here. Without `await` nobody hears of it.
-- What a method wrote before it threw stays. So check first, and write after.
-- A method can read too: `await ctx.at.get()` gives the row as this server holds it, the method's own
-  writes in it. `sell` needs no read: the `op` counts down on the row as it is, and stops at 0.
+  `reason`. Then nothing it wrote is kept.
+- fero may run a method again before it answers, when something else changed the row meanwhile: the
+  server's own write, or the end of a ttl. So keep to the row, and send no mail from it.
+- It reads and writes its own row only. For more than one, declare a plain function: it runs on the
+  whole table, and calls the methods of the rows.

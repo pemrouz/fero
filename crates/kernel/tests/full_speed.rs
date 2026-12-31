@@ -49,12 +49,12 @@ use std::time::Instant;
 use kernel::{CallAsk, Chunks, Effects, Group, GroupOpts, Input, Reply};
 use wire::ask::{put_ask_write, Guard};
 use wire::change::{put_steps, Step, Type};
-use wire::hand::{put_hand_in, Head, Outcome};
 use wire::value::Value;
 use wire::{Keys, Reader};
 
 mod common;
 use common::ask::{enc, obj, text};
+use common::bench::{question, FIRST};
 use common::writer::{done, seal, settle, Writer};
 #[path = "common/timing.rs"]
 mod timing;
@@ -209,7 +209,7 @@ impl Side {
 impl Side {
     /// The calls' steps alone on `keys`, each a call's take, the rest off
     /// the clock: sealed, appended, committed, applied and taken, then each
-    /// call ended by a hand-in with no change. ns.
+    /// call ended by a step with no write. ns.
     fn take(&mut self, keys: &[Vec<u8>]) -> u128 {
         let calls: Vec<CallAsk<'_>> = keys
             .iter()
@@ -231,13 +231,11 @@ impl Side {
         assert!(answered == 0 && self.fx.full.is_none(), "every call taken, its take answering nothing");
         self.after();
         assert_eq!(self.fx.calls.len(), calls.len(), "every call goes up");
-        let undefined = enc(&Value::Undefined);
         let mut ended = 0;
         for call in &calls {
-            let head = Head { resource: OPTS.resource, group: OPTS.group, link: 3, ask: call.reply.ask };
-            let mut bytes = Vec::new();
-            put_hand_in(&mut bytes, &head, Outcome::Ended(&undefined), 0);
-            self.g.step(&mut self.c, Input::HandIn(&bytes), &mut self.fx);
+            let bytes = question((3, call.reply.ask), FIRST, Some((0, &Value::Undefined)), &[], &[]);
+            let end = Reader::new(&bytes).question(&mut Keys::new()).expect("an end reads strictly");
+            self.g.step(&mut self.c, Input::Step(end), &mut self.fx);
             ended += self.fx.answers.iter().filter(|a| a.code == 0).count();
         }
         assert_eq!(ended, calls.len(), "every call ends at once, its take committed");

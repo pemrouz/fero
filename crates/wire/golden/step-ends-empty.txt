@@ -1,0 +1,7 @@
+= {"form":"question","link":"7","ask":"3","first":true,"behind":false,"end":["ended",["undefined"]],"writes":[],"reads":[]}
+03           # SHAPES 10.2 field 1 flags: bit 0, the step's end, and bit 1, the first of its try
+07 00 00 00  # SHAPES 10.2 field 2 link: u32, 7
+03           # SHAPES 10.2 field 2 ask number: 3
+00           # SHAPES 10.2 field 3 code 0: a return value
+02           # SHAPES 10.2 field 3 the return value: undefined
+00           # SHAPES 10.2 field 4 count: 0 writes

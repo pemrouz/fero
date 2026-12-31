@@ -1,7 +1,7 @@
 // A strict reader of the bytes a line call holds, as wire reads them (crates/wire: num.rs,
 // text.rs, value.rs, change.rs, tape/): SHAPES 1's numbers and text, a value (SHAPES 4), a
 // list of key steps (SHAPES 5.1), and the body of each tape event a line call makes (SHAPES
-// 10.1's inputs, 10.4's events: kinds 8, 11 to 16, 19 and 22).
+// 10.1's inputs, 10.4's events: kinds 8, 11 to 16, 19, 22 and 28).
 //
 // The test world's line reads each call through it before the call is an input, so the tape
 // holds only events its own reader reads (spec/RECORDER.md 2.1). It refuses by the name
@@ -69,6 +69,7 @@ export class Reader {
   }
 
   /** A little-endian `u32`. */
+  u16(): number { return Number(this.le(2)) }
   u32(): number { return Number(this.le(4)) }
   /** A little-endian `u64`. */
   u64(): bigint { return this.le(8) }
@@ -247,6 +248,8 @@ export const readCall = (kind: number, body: Uint8Array): CallEvent => {
       break
     }
     case 22: e = { kind: 'fresh', resource: n() }; break
+    // The questions themselves are the call's to read, not the tape's, as with a hand-in.
+    case 28: e = { kind: 'step', resource: n(), group: String(field(() => r.u16())), room: n(), asks: hex(r.take(BigInt(r.left()))) }; break
     default: return bad('Kind')
   }
   if (!r.done()) bad('Trailing')

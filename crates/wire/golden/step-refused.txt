@@ -1,0 +1,7 @@
+= {"form":"question","link":"7","ask":"3","first":false,"behind":false,"end":["refused","52",["text","no"]],"writes":[],"reads":[]}
+01           # SHAPES 10.2 field 1 flags: bit 0, the step's end
+07 00 00 00  # SHAPES 10.2 field 2 link: u32, 7
+03           # SHAPES 10.2 field 2 ask number: 3
+34           # SHAPES 10.2 field 3 code 52: rule
+07 02 6e 6f  # SHAPES 10.2 field 3 the reason, as SHAPES 4: text "no"
+00           # SHAPES 10.2 field 4 count: 0 writes

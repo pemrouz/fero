@@ -111,8 +111,8 @@ use run::{Here, RunRec};
 /// The buffers the apply reuses, entry after entry.
 #[derive(Debug, Default)]
 pub(crate) struct Room {
-    /// Where a strict read keeps a wide object's keys: a batch's here, and
-    /// a hand-in's (`hand.rs`); and where the judge's `equals` guard keeps
+    /// Where a strict read keeps a wide object's keys: a batch's here;
+    /// and where the judge's `equals` guard keeps
     /// the members it compares (spec/SURFACE.md 5.11).
     pub(crate) keys: Keys,
     /// The batch's changes' key hashes, in order.

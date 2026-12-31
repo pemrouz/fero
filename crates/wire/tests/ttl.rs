@@ -18,18 +18,17 @@ use wire::ask::{
 use wire::change::{put_change, Step, Type};
 use wire::file::Header;
 use wire::frame::end_message;
-use wire::hand::{self, put_hand_in, put_number, Head, Outcome};
 use wire::num::put_varint;
 use wire::op::{put_op, Op};
 use wire::record::{
     put_change_record, put_change_record_ending, put_change_record_more, put_expiry_record, put_set_record_ending,
     put_set_record_more, Body, Ending, Lock, More, Numbers, Reason, KIND_EXPIRY,
 };
+use wire::step::{flag, put_question};
 use wire::value::{put_value, Value};
 use wire::{journal, tape, Keys, Reader, Refused, Version};
 
 const U1: [Step<'static>; 1] = [Step::Text("u1")];
-const HEAD: Head = Head { resource: [0; 16], group: 1, link: 7, ask: 3 };
 const STOCK: [Step<'static>; 1] = [Step::Text("stock")];
 
 fn enc(v: &Value) -> Vec<u8> {
@@ -170,14 +169,13 @@ fn t1_a_ttl_and_a_touch_read_back_field_for_field() {
     assert_eq!(w.ttl, 5);
     // A handler's change carries a ttl as an ask's write does, read
     // strictly and then by its structure.
-    let mut h = Vec::new();
-    put_hand_in(&mut h, &HEAD, Outcome::Goes, 1);
-    put_number(&mut h, 1);
-    h.extend_from_slice(&write(&[], &one, Guard::None, 1000, None));
-    let hand = hand::read(&h, &mut Keys::new()).unwrap();
-    let writes: Vec<_> = hand.writes().collect();
-    assert_eq!(writes.len(), 1);
-    assert_eq!(writes[0].write.ttl, 1000);
+    let mut q = Vec::new();
+    put_question(&mut q, (7, 3), flag::FIRST, None, 1);
+    q.extend_from_slice(&write(&[], &one, Guard::None, 1000, None));
+    q.push(0);
+    let mut walk = Reader::new(&q).question(&mut Keys::new()).unwrap().writes;
+    assert_eq!(walk.write().map(|w| w.ttl), Some(1000));
+    assert_eq!(walk.write(), None);
 }
 
 #[test]

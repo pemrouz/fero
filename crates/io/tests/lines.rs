@@ -10,6 +10,7 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
 use std::thread;
@@ -30,30 +31,24 @@ use common::srows::member_opts;
 use common::Scratch;
 use wire::ask::{AskHead, AskKind, Check, Guard, NO_PATH};
 use wire::change::{put_steps, Step};
-use wire::hand::{put_hand_in, Head, Outcome};
 use wire::line::item;
 use wire::slot::{part_group, slot_group, SLOT_MASK};
+use wire::step::{flag, put_question, End};
 use wire::tape::{kind, Event, Hand};
 use wire::value::{put_value, Value};
 
-/// One hand-in entry that ends the call in a kind 2 item with an undefined
-/// value and no write. A checked ask names its resource by name: the id is
-/// the one the store beside `dir` founded (spec/HEAL.md 2.3).
-fn end_call(item: &[u8], dir: &std::path::Path, out: &mut Vec<u8>) {
+/// Ends the call in a kind 2 item, a step, with an undefined value and no
+/// write: its question, beside the others of its group.
+fn end_call(item: &[u8], out: &mut BTreeMap<u16, Vec<u8>>) {
     let mut r = wire::Reader::new(item);
     let link = r.u32().unwrap();
     let (_verb, flags, len) = (r.u8().unwrap(), r.u8().unwrap(), r.u32().unwrap());
     let mut keys = wire::Keys::new();
     let a = wire::ask::ask(flags, r.take(u64::from(len)).unwrap(), &mut keys).unwrap();
-    let group = slot_group(a.rows.slot(SLOT_MASK).unwrap());
-    let (mut undefined, mut h) = (Vec::new(), Vec::new());
+    let mut undefined = Vec::new();
     put_value(&mut undefined, &Value::Undefined);
-    let resource = a.check.map_or(a.resource, |c| common::scratch::founded(dir, "shop", c.name));
-    let head = Head { resource, group, link, ask: a.ask };
-    put_hand_in(&mut h, &head, Outcome::Ended(&undefined), 0);
-    out.extend_from_slice(&[0; 6]);
-    out.extend_from_slice(&u32::try_from(h.len()).unwrap().to_le_bytes());
-    out.extend_from_slice(&h);
+    let of = out.entry(slot_group(a.rows.slot(SLOT_MASK).unwrap())).or_default();
+    put_question(of, (link, a.ask), flag::FIRST, Some(&End { code: 0, value: &undefined }), 0);
 }
 
 /// Call 6's form 1's operands: row `r` of each partition.
@@ -76,23 +71,22 @@ struct Turns {
     /// How many takes gave a part of a resource's notices, which their room
     /// does not hold whole (SHELL 2.8).
     parts: usize,
-    /// The dir, beside whose store the ids are.
-    dir: std::path::PathBuf,
 }
 
-/// What the main thread was given: each take's bytes, and each read's.
+/// What the main thread was given: the bytes of each take, each read and
+/// each call 10.
 #[derive(Default)]
 struct Given {
     takes: Vec<Vec<u8>>,
     reads: Vec<Vec<u8>>,
+    steps: Vec<Vec<u8>>,
 }
 
 impl Turns {
-    /// Taking into `take` bytes, with no read, for the server on `dir`.
-    fn new(take: usize, dir: &Scratch) -> Turns {
+    /// Taking into `take` bytes, with no read.
+    fn new(take: usize) -> Turns {
         let (room, read_room) = (Room::new(take), Room::new(16_384));
-        let dir = dir.path().to_path_buf();
-        Turns { room, read_room, orders: None, given: Given::default(), calls: 0, parts: 0, dir }
+        Turns { room, read_room, orders: None, given: Given::default(), calls: 0, parts: 0 }
     }
 
     fn turn(&mut self, s: &Server) {
@@ -100,10 +94,10 @@ impl Turns {
             let a = s.call(Call::Take(std::mem::take(&mut self.room)));
             self.room = a.room.unwrap();
             let buf = self.room.filled(a.line).to_vec();
-            let (of, mut hands) = (items(&buf), Vec::new());
+            let (of, mut ends) = (items(&buf), BTreeMap::new());
             for (_, call) in of.iter().filter(|i| i.0 == item::CALL) {
                 self.calls += 1;
-                end_call(call, &self.dir, &mut hands);
+                end_call(call, &mut ends);
             }
             let more = of.last().is_some_and(|i| i.0 == item::MORE);
             // One item of notices with room for no more of its entries: the rest of them come next.
@@ -117,9 +111,12 @@ impl Turns {
                 self.read(s, orders, 3, vec![0, 0]);
                 self.read(s, orders, 1, keys(&["p0", "p1", "p2", "p3"]));
                 self.read(s, orders, 1, keys(&["p3"]));
-            }
-            if !hands.is_empty() {
-                let _ = s.call(Call::HandIn(hands));
+                for (group, asks) in ends {
+                    let room = std::mem::take(&mut self.read_room);
+                    let a = s.call(Call::Step { resource: orders, group, asks, room });
+                    self.read_room = a.room.unwrap();
+                    self.given.steps.push(self.read_room.filled(a.line).to_vec());
+                }
             }
             if !more {
                 return;
@@ -156,24 +153,27 @@ impl Turns {
     }
 }
 
-/// The takes and the reads of a line view, each in order.
+/// The takes, the reads and the calls 10 of a line view, each in order.
 fn given(view: &[u8]) -> Given {
     let (mut at, mut out) = (0, Given::default());
     while at < view.len() {
         let filled = u64::from_le_bytes(view[at + 5..at + 13].try_into().unwrap());
         let k = view[at];
         at += 13;
-        if k == kind::TAKE || k == kind::READ {
-            let len = usize::try_from(filled).unwrap();
-            let of = if k == kind::TAKE { &mut out.takes } else { &mut out.reads };
-            of.push(view[at..at + len].to_vec());
-            at += len;
-        }
+        let of = match k {
+            kind::TAKE => &mut out.takes,
+            kind::READ => &mut out.reads,
+            kind::STEP => &mut out.steps,
+            _ => continue,
+        };
+        let len = usize::try_from(filled).unwrap();
+        of.push(view[at..at + len].to_vec());
+        at += len;
     }
     out
 }
 
-/// One life of one server on `dir`: every take and read the main thread made.
+/// One life of one server on `dir`: all the main thread was given.
 fn life(dir: &Scratch, threads: Threads) -> Given {
     let (hosts, halts) = (ports(1), Halts::default());
     let o = member_opts(dir, &hosts, 0, kernel::Dials::default(), links::Dials::default(), &halts);
@@ -183,7 +183,7 @@ fn life(dir: &Scratch, threads: Threads) -> Given {
         // A group of a second resource beside each of its own.
         open(&s, "stock");
     }
-    let mut t = Turns::new(1 << 16, dir);
+    let mut t = Turns::new(1 << 16);
     let leads = || s.stats().leads.iter().take(2).all(|l| l.load(Ordering::Acquire));
     t.until(&s, leads);
     let _ = s.call(Call::Listen { resource: orders, on: true, fields: vec![0] });
@@ -261,7 +261,9 @@ fn a_dirs_line_view_is_what_the_main_thread_was_given() {
         let (view, end) = replayed(&trace).unwrap_or_else(|e| panic!("{threads:?}: {e}"));
         assert_eq!(end, None, "{threads:?}: a clean stop loses nothing");
         let now = given(&view);
-        for (what, now, was) in [("take", &now.takes, &was.takes), ("read", &now.reads, &was.reads)] {
+        let views =
+            [("take", &now.takes, &was.takes), ("read", &now.reads, &was.reads), ("step", &now.steps, &was.steps)];
+        for (what, now, was) in views {
             let some = was.iter().any(|t| !t.is_empty());
             assert!(some, "{threads:?}: a {what} that gave something");
             assert_eq!(now.len(), was.len(), "{threads:?}: a {what} a {what}");
@@ -386,7 +388,7 @@ fn a_closed_resources_answer_keeps_its_place() {
     let (hosts, halts) = (ports(1), Halts::default());
     let o = member_opts(&dir, &hosts, 0, kernel::Dials::default(), links::Dials::default(), &halts);
     let s = Server::start(Opts { threads: Threads::Group, ..o }).unwrap();
-    let mut t = Turns::new(1 << 16, &dir);
+    let mut t = Turns::new(1 << 16);
     let (_, totals) = (open(&s, "orders"), open(&s, "totals"));
     t.gives(&s, item::LEADERSHIP, 4);
     let p = (0..).map(|i| format!("p{i}")).find(|p| part_group(p.as_bytes()) == 0).unwrap();
@@ -421,7 +423,7 @@ fn a_dir_of_several_journal_segments_replays() {
         o.journal = journal::Dials { segment: 4 << 20, margin: (1 << 20) + 4_096, cap: 1 << 20, ..o.journal };
         let s = Server::start(Opts { threads: Threads::Group, ..o }).unwrap();
         open(&s, "orders");
-        let mut t = Turns::new(1 << 20, &dir);
+        let mut t = Turns::new(1 << 20);
         t.gives(&s, item::LEADERSHIP, 2);
         let o =
             load::Opts { window: 8, bytes: 8_192, spread: true, ..load::Opts::new("shop", &hosts, "orders", 0x31 + n) };

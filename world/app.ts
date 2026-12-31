@@ -156,7 +156,8 @@ interface Commit {
 }
 
 /** The methods a client calls on `methods`, and the resource. */
-const METHODS = ['stamp', 'twice', 'boom', 'spread', 'chain', 'fan', 'look', 'bump'] as const
+const METHODS = ['stamp', 'twice', 'boom', 'add', 'spread', 'chain', 'fan', 'look', 'bump', 'race'] as const
+const ON_ROW: ReadonlySet<string> = new Set(['stamp', 'twice', 'boom', 'add'])
 const CALLED = 'totals'
 
 /** One call the app made, and whether its handle has ended and its answer been read. */
@@ -298,8 +299,8 @@ export class App {
   /** The call `method(v)` on `totals`' partition `part`, unless one waits there. */
   #callOf(method: string, part: number, v: number): void {
     const f = this.#opened.get(CALLED)
-    // A root call's `fan` stamps the partition its value names: its row is that one.
-    const root = method === 'fan'
+    // A root call's row is the partition its value names.
+    const root = !ON_ROW.has(method)
     const at = root ? v % PARTS.length : part
     if (f === undefined || this.#calls.some((c) => c.part === at && !c.read)) return
     const key = PARTS[at] as string
@@ -308,7 +309,7 @@ export class App {
     const handle = (on[method] as Call)(v)
     const c: Called = { method, part: at, handle, read: false }
     this.#calls.push(c)
-    const what = root ? `fan(${v}) on ${CALLED}` : `${method}(${v}) on ${CALLED}.${key}`
+    const what = `${method}(${v}) on ${root ? CALLED : `${CALLED}.${key}`}`
     const where = `monitor: call-ends: client ${this.#process}: ${what}`
     const path = `${CALLED}.${key}`
     // Its attempt, made as the handle was: the last of the client's open attempts, unless the call
@@ -330,8 +331,11 @@ export class App {
       else if (method === 'spread') {
         const o = value as { at?: unknown, ended?: unknown } | null
         if (typeof o !== 'object' || o === null || o.at !== path || o.ended !== true || Object.keys(o).length !== 2) {
-          this.fault ??= `${where} gave ${JSON.stringify(value)}, not { at: its own path, ended: true }`
+          this.fault ??= `${where} gave ${JSON.stringify(value)}, not { at: ${path}, ended: true }`
         }
+      } else if (method === 'add' || method === 'race') {
+        const o = value as { at?: unknown, was?: unknown, now?: unknown, time?: unknown, id?: unknown } | null
+        if (o?.at !== path || o.now !== 2000 + ((o.was as number) + v) % 1000 || typeof o.time !== 'number' || typeof o.id !== 'string' || o.id.length !== 26) this.fault ??= `${where} gave ${JSON.stringify(value)}, not its own path, what it read, that with ${v} on it, a time and an id`
       } else if (method === 'look' || method === 'bump') {
         const o = value as { at?: unknown, moved?: unknown, now?: unknown, id?: unknown, wrote?: readonly Wrote[] } | null
         const looked = method === 'bump' || (typeof o?.moved === 'boolean' && typeof o.now === 'number' && typeof o.id === 'string' && o.id.length === 26)
@@ -347,17 +351,19 @@ export class App {
       if (!this.#inside(e, what)) return
       const fe = e as FeroError
       this.#history.answerCall(op, { ok: false, code: fe.code, outcome: fe.outcome })
-      // The scenario calls only methods the table holds, with whole numbers: neither refusal is
-      // ever right here (2.9).
-      if (fe.code === 'no-such-method' || fe.code === 'bad-arg') this.fault ??= `${where} refused ${fe.code}`
+      // The scenario calls only methods the table holds, with whole numbers, none of which waits for
+      // anything outside its row; and no step is beaten eight times (`method-steps.6`), though a
+      // `bump`'s `set(fn)` may be: no other of these refusals is ever right here (2.9).
+      if (['no-such-method', 'bad-arg', 'rule-timeout'].includes(fe.code) || (fe.code === 'conflict' && method !== 'bump')) this.fault ??= `${where} refused ${fe.code}`
       if (fe.code !== 'threw') return
-      // A handler that awaits a nested call or a write and lets its `unknown` through ends its
-      // call `threw`, that error's message the reason (V5-55): `fan` awaits a nested `stamp`,
-      // `twice` its first write, `look` and `bump` each of theirs, and `chain` a nested `relay`, which awaits a nested `stamp`, so
+      // A root call's handler that awaits a nested call or a write and lets its `unknown` through ends
+      // its call `threw`, that error's message the reason (V5-55): `fan` awaits a nested `stamp`,
+      // `look` and `bump` each of their writes, `race` a nested `add` and `pound`, and `chain` a nested `relay`, which awaits a nested `stamp`, so
       // `chain` may also let through the `threw` its `relay` ended with, which keeps `relay`'s
-      // reason (2.9, "A nested call's reason, kept one level up"). `stamp` and `spread` await nothing.
+      // reason (2.9, "A nested call's reason, kept one level up"). `spread` awaits nothing, and a
+      // step's writes are told no `unknown`.
       const why = typeof fe.reason === 'string' ? fe.reason : ''
-      const passed = (method === 'fan' || method === 'twice' || method === 'chain' || method === 'look' || method === 'bump') && why.startsWith('fero: unknown (unknown)')
+      const passed = root && method !== 'spread' && why.startsWith('fero: unknown (unknown)')
       if (method === 'boom') {
         if (fe.reason !== 'boom') this.fault ??= `${where} told threw with the reason ${JSON.stringify(fe.reason)}, not boom`
       } else if (!passed) this.fault ??= `${where} told threw: ${fe.reason ?? ''}`

@@ -7,14 +7,14 @@ use alloc::vec::Vec;
 use core::fmt::Debug;
 
 use crate::words::{
-    AnswerOut, Ask, AskBody, CallId, Change, ChangeKind, EndItem, HandIn, HandOutcome, Judged, Key, LogEntry, Verdict,
-    ABSENT_ROW, BAD_KEY, BAD_SHAPE, GAP, LEFT_OUT, RETRY, SPARSE_HOLE, THREW, UNKNOWN,
+    AnswerOut, Ask, AskBody, CallId, Change, ChangeKind, EndItem, Ends, Judged, Key, LogEntry, StepAsk, StepReads,
+    StepSaid, Verdict, ABSENT_ROW, BAD_KEY, BAD_SHAPE, GAP, LEFT_OUT, RETRY, SPARSE_HOLE, THREW, UNKNOWN,
 };
 
 use crate::num::{ix, ix64, len64};
 use crate::trace::Trace;
 
-use super::copy::Copy;
+use super::copy::{both_hold, follow, Copy};
 use super::draws::{field, Draw, How, Writers};
 use super::Seen;
 
@@ -112,18 +112,21 @@ impl Run<'_> {
                 self.judge(l);
             }
             (Some(l), 40..=57) => self.seal(l),
-            (Some(l), 58..=71) => self.follow(l),
-            (Some(l), 72..=91) => self.commits(l),
-            (Some(l), _) if !self.d.one_in(self.how.stays) => self.commits(l),
+            (Some(l), 58..=71) => {
+                let own = follow(&mut self.c, l, true);
+                self.seen.saw("a cut of the copy's own entries", own);
+            }
+            (Some(_), 72..=91) => self.commits(),
+            (Some(_), _) if !self.d.one_in(self.how.stays) => self.commits(),
             _ => self.leads(),
         }
-        if self.how.hands && self.d.one_in(2) {
+        if self.how.steps && self.d.one_in(2) {
             // Most often at the leader.
             let n = match self.lead {
                 Some(l) if !self.d.one_in(4) => l,
                 _ => self.d.either(),
             };
-            self.hand(n);
+            self.asks(n);
         }
         for n in 0..2 {
             if self.d.one_in(24) {
@@ -135,6 +138,7 @@ impl Run<'_> {
             }
             let keys = [self.w.key(&mut self.d), self.w.key(&mut self.d)];
             self.c[ix(n)].agrees(self.lead == Some(n), &self.at, self.seen, &mut self.t);
+            self.c[ix(n)].counts(self.how.steps, &self.at);
             self.c[ix(n)].reads(&keys, &self.at, self.seen);
         }
     }
@@ -204,11 +208,7 @@ impl Run<'_> {
             Verdict::Call => "a call taken",
             Verdict::Retry => {
                 assert_eq!(codes, [RETRY], "retry goes at once, {}: {a:?}", self.at);
-                if a.body.is_call() {
-                    "a call refused retry"
-                } else {
-                    "a write refused retry"
-                }
+                "a write refused retry"
             }
             v => panic!("an ask judged {v:?}, {}: {a:?}", self.at),
         };
@@ -216,21 +216,28 @@ impl Run<'_> {
         if let (AskBody::Write(c), Verdict::Taken(v)) = (&a.body, j.verdict) {
             self.w.versions.insert(c.key.clone(), v);
         }
-        // An ask past the stream check is refused `retry` when a call of its
-        // stream to its partition runs and has not ended, and never else.
+        // A write past the stream check is refused `retry` when a call of
+        // its stream to its partition runs and has not ended, and never else.
         let retry = j.verdict == Verdict::Retry;
         if !matches!(j.verdict, Verdict::Repeat | Verdict::Gap) {
             let part = |a: &Ask| a.body.key().partition.clone();
             let mut live = self.calls.iter().filter(|r| !r.ended && r.ask.stream == a.stream);
             let behind = live.any(|r| part(&r.ask) == part(a));
-            assert_eq!(retry, behind, "retry behind a live call and only there, {}: {a:?}", self.at);
+            let call = a.body.is_call();
+            self.seen.saw("a call taken behind its writer's live call", call && behind);
+            assert_eq!(
+                retry,
+                behind && !call,
+                "retry for a write behind a live call and only there, {}: {a:?}",
+                self.at
+            );
         }
         match self.refused.iter().position(|r| *r == id(a)) {
-            Some(_) if retry => self.seen.add("a copy of an ask refused retry, refused again", 1),
+            Some(_) if retry => self.seen.add("a copy of a write refused retry, refused again", 1),
             Some(i) => {
                 self.refused.remove(i);
                 let taken = matches!(j.verdict, Verdict::Taken(_) | Verdict::Call);
-                self.seen.saw("an ask refused retry, then taken", taken);
+                self.seen.saw("a write refused retry, then taken", taken);
             }
             None if retry => self.refused.push(id(a)),
             None => {}
@@ -268,16 +275,10 @@ impl Run<'_> {
         let tail = self.c[ix(l)].p.tail();
         self.c[ix(l)].k.dropped(target, &tail, &mut ko);
         let po = self.c[ix(l)].p.dropped(target);
-        let session = self.c[ix(l)].hand_session();
-        let unknown = |o: &AnswerOut| o.answer.code == UNKNOWN;
-        let handed = ko.iter().filter(|o| o.answer.session == session);
-        assert!(handed.clone().all(unknown), "a handed-in write's answer never names the target, {}", self.at);
-        let handed = handed.count();
         let own = self.answers(&ko, &po, true, "a drop");
-        self.seen.add("a handed-in write answered unknown at a drop", handed);
         self.seen.add("a running call answered unknown at a drop", own.len());
         self.seen.add("an ended call answered unknown at a drop", own.iter().filter(|r| r.ended).count());
-        let copies = ko.iter().filter(|o| unknown(o)).count() - own.len() - handed;
+        let copies = ko.iter().filter(|o| o.answer.code == UNKNOWN).count() - own.len();
         self.seen.add("a copy of a call answered unknown at a drop", copies);
         self.seen.add("a call that stayed through a drop", self.calls.len());
         self.seen.add("an ended call that stayed through a drop", self.calls.iter().filter(|r| r.ended).count());
@@ -322,32 +323,10 @@ impl Run<'_> {
         self.seen.saw("a call that threw", a.code == THREW);
     }
 
-    /// The follower takes the leader's log, cut first where its own differs.
-    fn follow(&mut self, l: u32) {
-        let from = self.shared();
-        let more = self.c[ix(l)].p.log[ix64(from)..].to_vec();
-        let f = &mut self.c[ix(1 - l)];
-        if let Some(e) = f.p.log.get(ix64(from)) {
-            f.k.cut(e.index);
-            let own = f.p.log[ix64(from)..].iter().any(|e| f.led.contains(&e.term) && !e.data.is_empty());
-            self.seen.saw("a cut of the copy's own entries", own);
-            f.p.log.truncate(ix64(from));
-        }
-        f.p.log.extend(more);
-    }
-
-    /// How many entries both logs hold.
-    fn shared(&self) -> u64 {
-        let both = self.c[0].p.log.iter().zip(&self.c[1].p.log);
-        both.map_while(|(a, b)| (a == b).then_some(a.index)).last().unwrap_or(0)
-    }
-
     /// What both logs hold commits, up to an entry of the leader's term.
     /// Each copy is told, then applies part or all of it.
-    fn commits(&mut self, l: u32) {
-        let same = &self.c[ix(l)].p.log[..ix64(self.shared())];
-        let top = same.iter().rev().find(|e| e.term == self.term).map_or(0, |e| e.index);
-        self.commit = self.commit.max(top);
+    fn commits(&mut self) {
+        self.commit = self.commit.max(both_hold(&self.c, self.term));
         for n in 0..2 {
             self.told(n, self.commit);
         }
@@ -410,10 +389,7 @@ impl Run<'_> {
             let own = self.answers(&ko, &po, true, "a loss");
             assert!(self.calls.is_empty(), "each running call answers at a loss, {}", self.at);
             assert!(ko.iter().all(|o| o.answer.code == UNKNOWN), "a loss answers unknown, {}", self.at);
-            let session = self.c[ix(l)].hand_session();
-            let handed = ko.iter().filter(|o| o.answer.session == session).count();
             self.seen.saw("a loss with answers waiting", !ko.is_empty());
-            self.seen.add("a handed-in write answered unknown at a loss", handed);
             self.seen.add("a running call answered unknown at a loss", own.len());
             self.seen.add("an ended call answered unknown at a loss", own.iter().filter(|r| r.ended).count());
             if self.d.one_in(4) {
@@ -448,96 +424,73 @@ impl Run<'_> {
         }
         assert_eq!(up, want, "the calls a take hands up, {}, copy {n}", self.at);
         self.seen.add("a call handed up", up.len());
-        c.up.extend(up.iter().map(|(a, _)| (id(a), false)));
+        c.up.extend(up.iter().map(|(a, _)| id(a)));
     }
 
-    /// A turn of one of the calls copy `n`'s stand-in runs, or of a call no
-    /// copy took: up to three writes and an outcome.
-    fn hand(&mut self, n: u32) {
-        let d = &mut self.d;
-        let c = &mut self.c[ix(n)];
+    /// Copy `n`'s stand-in asks one question of a step, of a call it runs or
+    /// of one no copy took: up to three drawn writes, then a look or the end,
+    /// now and then behind the question before it, whichever step's that was.
+    fn asks(&mut self, n: u32) {
+        let leads = self.lead == Some(n);
+        let (d, c) = (&mut self.d, &mut self.c[ix(n)]);
         let stray = c.up.is_empty() || d.one_in(8);
         let pick = (!stray).then(|| ix64(d.below(len64(&c.up))));
         // No writer has session 77.
-        let call = pick.map_or((77, 0), |i| c.up[i].0);
-        let changes: Vec<(u64, Change)> = (c.handed..c.handed + d.below(4)).map(|i| (i, self.w.change(d))).collect();
-        c.handed += len64(&changes);
-        let outcome = match d.below(10) {
-            0..=5 => HandOutcome::Goes,
-            6..=8 => HandOutcome::Ends(field(d, 1)),
-            _ => HandOutcome::Threw,
+        let call = pick.map_or((77, 0), |i| c.up[i]);
+        let run = self.calls.iter().position(|r| leads && !r.ended && id(&r.ask) == call);
+        let partition = run.map_or(b"a".to_vec(), |i| self.calls[i].ask.body.key().partition.clone());
+        let ends = match d.below(10) {
+            0..=5 => None,
+            6..=8 => Some(Ends::With(field(d, 1))),
+            _ => Some(Ends::Threw),
         };
-        let ends = outcome != HandOutcome::Goes;
-        let h = HandIn { group: 1, call, session: c.hand_session(), changes, outcome };
-        // The stand-in ends its run. One time in six it keeps it, so that a
-        // later hand-in names a call that ended.
-        if let Some(i) = pick {
-            c.up[i].1 |= ends;
-            if c.up[i].1 && !d.one_in(6) {
-                c.up.remove(i);
-            }
-        }
-        let at = format!("{}, copy {n}: {h:?}", self.at);
+        let most = if ends == Some(Ends::Threw) { 1 } else { 4 };
+        let mut changes: Vec<Change> = (0..d.below(most)).map(|_| self.w.change(d)).collect();
+        changes.iter_mut().for_each(|c| c.key.partition.clone_from(&partition));
+        let reads = match d.below(3) {
+            _ if ends.is_some() => StepReads::None,
+            0 => StepReads::None,
+            1 => StepReads::Row(Key { partition, ..self.w.key(d) }),
+            _ => StepReads::Partition(partition),
+        };
+        let q = StepAsk { call, first: d.one_in(2), behind: d.one_in(6), changes, reads, ends };
+        let at = format!("{}, copy {n}: {q:?}", self.at);
         let (mut ko, mut po) = (Vec::new(), Vec::new());
-        let (kj, pj) = (c.k.hand_in(&h, &mut ko), c.p.hand_in(&h, &mut po));
-        assert_eq!(kj, pj, "the judgements, {at}");
+        let (said, (plain, _)) = (c.k.ask(&q, &mut ko), c.p.step(&q, &mut po));
+        assert_eq!(said, plain, "what is said, {at}");
         assert_eq!(ko, po, "the answers given at once, {at}");
-        self.gave(&(&kj, &ko));
-        // Late, unless this copy leads and the call runs on it.
-        let leads = self.lead == Some(n);
-        let Some(i) = self.calls.iter().position(|r| leads && id(&r.ask) == call) else {
-            assert!(kj.iter().all(|j| j.verdict == Verdict::Dropped), "a late hand-in's writes are dropped, {at}");
-            let told: Vec<(u64, u8)> = ko.iter().map(|o| (o.answer.link_ask, o.answer.code)).collect();
-            let want: Vec<(u64, u8)> = h.changes.iter().map(|(n, _)| (*n, UNKNOWN)).collect();
-            assert_eq!(told, want, "each write of a late hand-in is unknown, {at}");
-            self.seen.add(
-                match (leads, stray) {
-                    (false, _) => "a late hand-in on a copy that does not lead",
-                    (true, false) => "a late hand-in for a call that ended",
-                    (true, true) => "a late hand-in for a call no copy took",
-                },
-                1,
-            );
-            return;
-        };
-        self.seen.add("a hand-in judged", 1);
-        self.seen.saw("a hand-in after the handler's end", self.calls[i].ended);
-        self.seen.saw("a second end", self.calls[i].ended && ends);
-        let (hands, own): (Vec<_>, Vec<_>) = ko.iter().partition(|o| o.answer.session == h.session);
-        for ((number, c), j) in h.changes.iter().zip(&kj) {
-            let now = hands.iter().any(|o| o.answer.link_ask == *number);
-            assert!(!(j.logged() && now), "a write that left a record waits for it, {at}");
-            let kind = match j.verdict {
-                Verdict::Taken(v) => {
-                    self.w.versions.insert(c.key.clone(), v);
-                    "a handed-in write taken"
-                }
-                Verdict::Nothing(_) => "a handed-in remove of nothing",
-                Verdict::Conflict(_) | Verdict::Refused(_) => {
-                    assert!(!j.logged(), "a handed-in write is never sent again, so no record, {at}");
-                    let left_out = j.verdict == Verdict::Refused(LEFT_OUT);
-                    assert!(now || !left_out, "left out goes at once, {at}");
-                    if left_out {
-                        "a handed-in write by an inherited name, left out"
-                    } else if now {
-                        "a handed-in write refused at once"
-                    } else {
-                        "a handed-in write refused, its answer waiting"
-                    }
-                }
-                v => panic!("a handed-in write judged {v:?}, {at}"),
-            };
-            self.seen.add(kind, 1);
+        // The stand-in lets an ended call go. One time in six it keeps it, so
+        // that a later question names a call that ended.
+        let ended = q.ends.is_some() && matches!(said, StepSaid::Stands(_));
+        if let Some(i) = pick.filter(|_| (ended || said == StepSaid::Late) && !d.one_in(6)) {
+            c.up.remove(i);
         }
-        // The call's own answer goes once every record of its run committed.
-        self.calls[i].ended |= ends;
-        if let [o] = own[..] {
-            assert!(ends && (o.answer.session, o.answer.link_ask) == call, "the call's own, at its end, {at}");
+        self.gave(&(&said, &ko));
+        self.seen.add(
+            match (&said, run) {
+                (StepSaid::Skipped, _) => "a question let go behind one that did not stand",
+                (StepSaid::Late, None) if !leads => "a late question on a copy that does not lead",
+                (StepSaid::Late, None) if stray => "a late question of a call no copy took",
+                (StepSaid::Late, None) => "a late question of a call that ended",
+                (StepSaid::Refused { .. }, Some(_)) => "a step's write refused",
+                (StepSaid::Clash, Some(_)) => "a clash",
+                (StepSaid::Stands(_), Some(_)) if !ended => "a look that stood",
+                (StepSaid::Stands(_), Some(_)) if q.changes.is_empty() => "a step's end with no write",
+                (StepSaid::Stands(_), Some(_)) => "a step's end with writes",
+                (said, run) => panic!("{said:?} to a step of {run:?}, {at}"),
+            },
+            1,
+        );
+        let Some(i) = run.filter(|_| ended) else { return assert!(ko.is_empty(), "no answer but at an end, {at}") };
+        self.w.knows(&self.c[ix(n)].p.log_end(), &q.changes);
+        // The call's own answer goes once the log end it was judged on has
+        // committed.
+        self.calls[i].ended = true;
+        if let [o] = &ko[..] {
+            assert_eq!((o.answer.session, o.answer.link_ask), call, "the call's own, {at}");
             self.call_answer(o, false);
             self.calls.remove(i);
-            self.seen.add("a call answered in its hand-in's step", 1);
-        } else {
-            assert!(own.is_empty(), "one answer for the call, {at}");
+            self.seen.add("a call answered at its end", 1);
         }
     }
 
