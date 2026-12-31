@@ -127,21 +127,6 @@ export type Body =
 export interface LogRecord { seq: number, more: Uint8Array, body: Body, tail: Uint8Array, reason?: Reason }
 
 /**
- * Field 12, a row's end in writer time, when more-flags bit 0 says it follows the change: the
- * tail's first varint. Null when the bit is clear, or the tail does not start with a varint,
- * which no writer makes.
- */
-export const expiryOf = (rec: LogRecord): number | null => {
-  if (rec.more.length === 0 || ((rec.more[0] as number) & MORE_EXPIRY) === 0) return null
-  try {
-    const v = new Reader(rec.tail).varintOrBig()
-    return v < SAFE_END ? v : null
-  } catch {
-    return null
-  }
-}
-
-/**
  * Field 15, the length of a row's end, the ttl it came from, when more-flags bit 0 says it
  * follows: last in the tail, after fields 12 and 13. Null when the bit is clear; a record read
  * strictly has it.
@@ -180,9 +165,6 @@ export const lockOf = (rec: LogRecord): { name: string, token: Parts } | null =>
     return null
   }
 }
-
-/** Whether a record ties its row to its stream (more-flags bit 1), which a strict read took only on a whole-row update. */
-export const tiedOf = (rec: LogRecord): boolean => rec.more.length > 0 && ((rec.more[0] as number) & MORE_TIE) !== 0
 
 /** Whether a data change may tie its row: a whole-row update with no `at`, in a stream not 0 and with no bit 63. */
 const mayTie = (numbers: Numbers, c: Change): boolean =>
