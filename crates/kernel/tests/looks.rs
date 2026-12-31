@@ -205,10 +205,10 @@ fn a_group_that_keeps_no_rows_says_what_each_write_carries() {
 fn a_write_its_check_refused_is_answered_as_any_refusal_is() {
     let mut b = Bench::lead(1);
     let a = nth_set("a", &[], ONE, 1);
-    b.refuse(&a, RULE);
+    b.refuse(&a, RULE, &[]);
     assert_eq!((b.now(), b.count()), (vec![a.refused(RULE)], 0));
     let again = a.copy(1);
-    b.refuse(&again, RULE);
+    b.refuse(&again, RULE, &[]);
     assert_eq!((b.now(), b.count()), (vec![], 1), "its record goes first");
     assert_eq!(b.through(), [again.refused(RULE)]);
     assert_eq!(b.judge(&a.copy(2)), [a.copy(2).refused(RULE)], "a third copy, told the code that was logged");

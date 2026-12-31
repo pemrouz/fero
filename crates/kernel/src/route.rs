@@ -488,17 +488,20 @@ impl Node {
             };
             let address = server.map(|n| alloc::string::String::from(self.address_of(n)));
             // A call's end: its return value with done, its reason, a text,
-            // with a refusal (2.9, "In Node", item 7).
+            // with a refusal (2.9, "In Node", item 7). A write's: what it
+            // made with done, else the place of a batch's write refused.
             let bytes = |s: Span| &results[ix(s.at)..ix(s.at + s.len)];
             let end = ends.iter().find(|e| e.answer == i);
             let value = end.map(|e| bytes(e.value));
+            let write = a.reply.tag & WRITE != 0;
             let said = Said {
                 version: a.version,
                 current: a.current,
                 skipped: a.skipped,
                 moved_to: address.as_deref(),
                 result: value.filter(|_| code == DONE),
-                reason: value.filter(|_| code != DONE).map(reason),
+                reason: value.filter(|_| code != DONE && !write).map(reason),
+                item: value.filter(|_| code != DONE && write).and_then(|v| Reader::new(v).varint().ok()),
                 places: end.map(|e| bytes(e.places)).filter(|p| !p.is_empty()),
                 ..said(a.reply.ask, code)
             };
@@ -506,7 +509,7 @@ impl Node {
             // The words of a check that refused it.
             let why = self.checks.reason(&a.reply, code);
             let said = Said { reason: said.reason.or(why.as_deref()), ..said };
-            self.answer_with(a.reply.link, &said, owed, grant.filter(|_| a.reply.tag & WRITE != 0), out);
+            self.answer_with(a.reply.link, &said, owed, grant.filter(|_| write), out);
         }
         answers.clear();
         self.fx.answers = answers;

@@ -130,7 +130,7 @@ const STILL_ASKED = 'It may still commit: fero goes on asking until it has the a
  * What a call whose deadline passed, or a write whose `timeout` did, rejects with
  * (`error-shape.3`): `timeout`, outcome `refused` if no copy left and `unknown` once one did, its
  * cause the code of its last answer, or `unknown` when none came. A call's number is a hole
- * either way (2.4). A batch's names no key (spec/SURFACE.md 7.3 item 15).
+ * either way (2.4). A batch's names no key: none of its writes was refused.
  */
 export const pastDeadline = (a: Attempt): FeroError => {
   const base = { resource: a.resource, key: a.items === undefined ? a.key : undefined, attempt: a.name }

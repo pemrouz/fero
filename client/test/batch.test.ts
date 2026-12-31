@@ -146,20 +146,20 @@ test('C1: a merge and a push go as a batch\'s items, one Ack each: a push\'s has
   assert.deepEqual(acks.map((a) => [a.version, a.value]), [[versionText(0, 6), undefined], [versionText(0, 8), 5], [versionText(0, 9), 77]])
 })
 
-test('C1: a refused batch rejects with one FeroError, its code and current and no key (5.8 pick 9; 7.3 item 15)', async () => {
+test('C1: a refused batch rejects with one FeroError, its code, its current and the key of its item refused (5.8 picks 9 and 12)', async () => {
   const s = new Script()
   const f = await opened(s)
   s.auto.writes = false
   const k = keyIn(0)
   const h = f.batch([{ key: [k], value: 1, if: { absent: true } }, { key: [k, 'a'], value: 2 }])
   await settle()
-  s.reply(s.last(), { code: codeNumber('conflict'), current: { epoch: 0, seq: 4 } })
+  s.reply(s.last(), { code: codeNumber('conflict'), current: { epoch: 0, seq: 4 }, item: 1 })
   s.flush()
   const e = await fails(h)
   assert.equal(e.code, 'conflict')
   assert.equal(e.outcome, 'refused')
   assert.equal(e.current, versionText(0, 4))
-  assert.equal(e.key, undefined)
+  assert.deepEqual(e.key, [k, 'a'])
   assert.equal(typeof e.attempt, 'string')
 })
 

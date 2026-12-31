@@ -112,6 +112,9 @@ pub(crate) struct Whole {
     pub(crate) within: bool,
     /// The first item not taken, and why.
     pub(crate) fail: Option<Fail>,
+    /// While a client's batch is refused for one of its writes, that
+    /// write's place, which the answer carries (spec/SURFACE.md 5.8 pick 12).
+    pub(crate) item: Option<Made>,
     /// The log-end facts the items changed, as they were, in order.
     pub(crate) facts: Vec<Fact>,
     /// The stream notes the items made, each its stream's place, its floor
@@ -312,13 +315,13 @@ impl Group {
         self.whole.begin();
         self.whole.within = true;
         let mut refused = None;
-        for m in core::iter::once(Ok(*w)).chain(w.more()) {
+        for (n, m) in (0u64..).zip(core::iter::once(Ok(*w)).chain(w.more())) {
             let Ok(m) = m else { continue };
             let one = Write { next: &[], ..m };
             let a = Ask { reply: ask.reply, parts: AskParts { count: 1, item: Item::Write(one), ..*p } };
             self.item::<ROWLESS>(c, &a, &one, seat, held, fx);
             if self.whole.fail.is_some() {
-                refused = Some(one);
+                refused = Some((n, one));
                 break;
             }
         }
@@ -326,11 +329,11 @@ impl Group {
         self.whole.on = false;
         // Taken, its answer with each write's version and an op's result
         // (pick 2).
-        let (Some(f), Some(one)) = (self.whole.fail, refused) else {
+        let (Some(f), Some((n, one))) = (self.whole.fail, refused) else {
             return self.taken_whole(ask, &undo, true, fx);
         };
         self.undo_batch(c, undo);
-        self.refuse_item(c, ask, &one, seat, f, fx);
+        self.refuse_nth(c, ask, (n, one), seat, f, fx);
     }
 
     /// A room write (`room-write.1`, `.2`; spec/SURFACE.md 5.9): `room.set
@@ -692,7 +695,7 @@ impl Group {
             // No record (a remove of nothing with its record's rule off):
             // the answer rests on the log end, as alone.
             let a = Answer { version: Some(last), ..ask.answer(DONE) };
-            self.tail.rest(a, self.open.count, false, fx);
+            self.tail.rest(a, self.open.count, false, None, fx);
         }
         judged(fx, Verdict::Taken(last), Some(last), p.number);
     }
@@ -765,6 +768,22 @@ impl Group {
                 self.refuse(ask, w, seat, spot, code, current, fx);
             }
         }
+    }
+
+    /// [`Group::refuse_item`] of a client's batch, for its item `n`, which
+    /// the answer names (spec/SURFACE.md 5.8 pick 12).
+    pub(crate) fn refuse_nth(
+        &mut self,
+        c: &mut Chunks,
+        ask: &Ask<'_>,
+        (n, w): (u64, Write<'_>),
+        seat: Seat,
+        f: Fail,
+        fx: &mut Effects,
+    ) {
+        self.whole.item = Some(Made::place(n));
+        self.refuse_item(c, ask, &Write { next: &[], ..w }, seat, f, fx);
+        self.whole.item = None;
     }
 
     /// Where the key of `w`, refused by `code`, sits at the log end as it

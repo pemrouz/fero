@@ -340,6 +340,52 @@ pub struct RootBack {
     pub places: Option<Vec<(u16, Version)>>,
 }
 
+/// A check's word as a golden case says it (SHAPES 10.2): the look, how many
+/// writes it takes, and the refusal of the one behind them: its code, the
+/// key of the row refused, and the reason.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct W<'a> {
+    pub look: (u64, u16, u64),
+    pub taken: u64,
+    pub refused: Option<(u8, &'a [Step<'a>], &'a str)>,
+}
+
+impl<'a> W<'a> {
+    fn write(&self, out: &mut Vec<u8>) {
+        let mut row = Vec::new();
+        put_steps(&mut row, self.refused.map_or(&[], |r| r.1));
+        let refused = self.refused.map(|(code, _, why)| (code, Reader::new(&row).steps().unwrap(), why));
+        let (resource, slot, look) = self.look;
+        put_word(out, &Word { resource, slot, look, taken: self.taken, refused });
+    }
+
+    fn back(&self) -> WBack<'a> {
+        WBack {
+            look: self.look,
+            taken: self.taken,
+            refused: self.refused.map(|(code, row, why)| (code, row.to_vec(), why)),
+        }
+    }
+}
+
+/// A check's word as the reader gives it back.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WBack<'a> {
+    pub look: (u64, u16, u64),
+    pub taken: u64,
+    pub refused: Option<(u8, Vec<Step<'a>>, &'a str)>,
+}
+
+impl<'a> WBack<'a> {
+    fn of(w: &Word<'a>) -> Self {
+        WBack {
+            look: (w.resource, w.slot, w.look),
+            taken: w.taken,
+            refused: w.refused.map(|(code, row, why)| (code, row.collect(), why)),
+        }
+    }
+}
+
 /// A step's question as a golden case says it (SHAPES 10.2): its call, its
 /// flags, how the handler ended with the code and the value, its writes, and
 /// its reads, each of a partition or a row, by its key, or of a place in a
@@ -478,7 +524,8 @@ pub enum Meaning<'a> {
     /// A question as the reader gives it back.
     QuestionBack(QBack<'a>),
     /// A check's word (SHAPES 10.2).
-    Word(Word<'a>),
+    Word(W<'a>),
+    WordBack(WBack<'a>),
 }
 
 /// Which form a file's bytes are read as.
@@ -547,7 +594,7 @@ impl Meaning<'_> {
             Meaning::AskMark(_) => Form::AskMark,
             Meaning::Root(_) | Meaning::RootBack(_) => Form::Root,
             Meaning::Question(_) | Meaning::QuestionBack(_) => Form::Question,
-            Meaning::Word(_) => Form::Word,
+            Meaning::Word(_) | Meaning::WordBack(_) => Form::Word,
         }
     }
 
@@ -565,6 +612,7 @@ impl Meaning<'_> {
                 Meaning::RootBack(RootBack { call: *call, end: (*code, v.value()), places: places.map(<[_]>::to_vec) })
             }
             Meaning::Question(q) => Meaning::QuestionBack(q.back()),
+            Meaning::Word(w) => Meaning::WordBack(w.back()),
             other => other.clone(),
         }
     }
@@ -616,7 +664,7 @@ impl Meaning<'_> {
             Meaning::AskWrite(ref c, guard, mark, x) => put_one(out, c, guard, mark, x),
             Meaning::AskMark(slot) => put_ask_mark(out, slot),
             Meaning::Question(ref q) => q.write(out),
-            Meaning::Word(ref w) => put_word(out, w),
+            Meaning::Word(ref w) => w.write(out),
             Meaning::Root(Root { call, end: (code, ref v), places }) => {
                 let (mut value, mut at) = (Vec::new(), Vec::new());
                 put_value(&mut value, &v.value());
@@ -629,6 +677,7 @@ impl Meaning<'_> {
             | Meaning::BatchBack(..)
             | Meaning::AskWriteBack(..)
             | Meaning::RootBack(_)
+            | Meaning::WordBack(_)
             | Meaning::QuestionBack(_) => {
                 unreachable!("a meaning read back is never written")
             }
@@ -705,7 +754,7 @@ pub fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> 
             Item::Write(_) => panic!("an ask-mark file holds a write"),
         },
         Form::Question => Meaning::QuestionBack(QBack::of(&r.question(&mut Keys::new())?)),
-        Form::Word => Meaning::Word(r.word()?),
+        Form::Word => Meaning::WordBack(WBack::of(&r.word()?)),
         Form::Root => {
             let e = r.root_end(&mut Keys::new())?;
             Meaning::RootBack(RootBack {

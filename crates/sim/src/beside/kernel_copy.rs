@@ -230,7 +230,7 @@ impl KernelCopy {
     pub fn refuse(&mut self, ask: &Ask, out: &mut Vec<AnswerOut>) -> Judged {
         let writes = self.bytes_of(core::slice::from_ref(ask));
         let given = kernel_ask(ask, &writes[0], &mut self.keys);
-        door(&mut self.g, &mut self.chunks, &mut self.fx, Input::Refuse(&given, RULE), &self.held);
+        door(&mut self.g, &mut self.chunks, &mut self.fx, Input::Refuse(&given, RULE, &[]), &self.held);
         self.answers(out);
         self.judged()[0]
     }

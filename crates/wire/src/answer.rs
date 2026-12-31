@@ -11,14 +11,15 @@
 //! | 7 | where | `text` | code `moved` |
 //! | 8 | current | a position | code `conflict` or `fenced` |
 //! | 9 | reason | `text`, one byte or more | flag bit 6 |
-//! | 10 | result | a value | flag bit 2 |
+//! | 10 | result | a value | flag bit 2, with code 0 |
 //! | 12 | resource check answer | see below | flag bit 1 |
 //! | 13 | home incarnation | `varint` | code `wrong-cluster` |
 //! | 14 | grant | `varint`, 1 or more | flag bit 4 |
 //! | 15 | places | a slot list, as [`crate::cursor`]'s fields 4 to 6, at most 16 slots | flag bit 5 |
+//! | 16 | item | `varint` | flag bit 2, with a refusal's code |
 //!
 //! The bytes say which fields follow, so a reader needs no memory of the
-//! ask; none has number 11. **One legal form**: bits 0, 2, 3 and 5 only with code 0, bit 6 only with another, and at
+//! ask; none has number 11. **One legal form**: bits 0, 3 and 5 only with code 0, bit 6 only with another, and at
 //! most one of 0, 3 and 5; bits 2 and 3 together are an op's done answer,
 //! its version and its result; bit 1 never with `wrong-cluster` (124),
 //! since a failed check is answered with it clear.
@@ -38,6 +39,9 @@
 //! **Field 15**, the places (spec/METHODS.md pick 20): where a call's run
 //! wrote, each slot's last version there; a count of 0 for more than this
 //! names. It goes as its bytes ([`Reader::places`] walks them).
+//!
+//! **Field 16**, the item (spec/SURFACE.md 5.8 pick 12): on a refusal of a
+//! batch for one of its writes, that write's place, from 0.
 //!
 //! **Field 12**, in order: the resource id (`id16`); the protocol version
 //! (`u8`); the home group's incarnation (`varint`); the layout, a `varint`
@@ -77,7 +81,8 @@ use crate::Refused;
 pub const SKIPPED: u8 = 1;
 /// Flag bit 1: the resource check's answer follows (field 12).
 pub const HAS_CHECK: u8 = 1 << 1;
-/// Flag bit 2: a result follows (field 10).
+/// Flag bit 2: with done a result follows (field 10), with a refusal the
+/// place of the write refused (field 16).
 pub const HAS_RESULT: u8 = 1 << 2;
 /// Flag bit 3: a version follows (field 4).
 pub const HAS_VERSION: u8 = 1 << 3;
@@ -420,6 +425,8 @@ pub struct Answer<'a> {
     pub home: Option<u64>,
     /// Field 15, flag bit 5: a slot list's bytes ([`Reader::places`]).
     pub places: Option<&'a [u8]>,
+    /// Field 16, flag bit 2: on a batch's refusal, its write refused.
+    pub item: Option<u64>,
 }
 
 impl Answer<'_> {
@@ -439,6 +446,7 @@ impl Answer<'_> {
             check: None,
             home: None,
             places: None,
+            item: None,
         }
     }
 }
@@ -482,7 +490,7 @@ pub fn put_granted(out: &mut Vec<u8>, a: &Answer<'_>, grant: Option<&Grant>) -> 
     let reason = a.reason.filter(|r| !r.is_empty());
     let flags = if a.skipped { SKIPPED } else { 0 }
         | if a.check.is_some() { HAS_CHECK } else { 0 }
-        | if a.result.is_some() { HAS_RESULT } else { 0 }
+        | if a.result.is_some() || a.item.is_some() { HAS_RESULT } else { 0 }
         | if a.version.is_some() { HAS_VERSION } else { 0 }
         | if grant.is_some() { HAS_GRANT } else { 0 }
         | if a.places.is_some() { HAS_PLACES } else { 0 }
@@ -526,6 +534,9 @@ pub fn put_granted(out: &mut Vec<u8>, a: &Answer<'_>, grant: Option<&Grant>) -> 
     if let Some(places) = a.places {
         out.extend_from_slice(places);
     }
+    if let Some(item) = a.item {
+        put_varint(out, item);
+    }
     end_message(out, at, 0)
 }
 
@@ -566,7 +577,7 @@ pub fn granted<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<(Answer
         return Err(Refused::BadCode);
     }
     let one = SKIPPED | HAS_VERSION | HAS_PLACES;
-    if flags & if code == DONE { HAS_REASON } else { one | HAS_RESULT } != 0
+    if flags & if code == DONE { HAS_REASON } else { one } != 0
         || (flags & one).count_ones() > 1
         || (code == WRONG_CLUSTER && flags & HAS_CHECK != 0)
     {
@@ -580,7 +591,8 @@ pub fn granted<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<(Answer
     if reason == Some("") {
         return Err(Refused::BadFlags);
     }
-    let result = if flags & HAS_RESULT != 0 { Some(r.value(keys)?) } else { None };
+    let more = flags & HAS_RESULT != 0;
+    let result = if more && code == DONE { Some(r.value(keys)?) } else { None };
     let check = if flags & HAS_CHECK != 0 { Some(r.check_answer()?) } else { None };
     let home = if code == WRONG_CLUSTER { Some(r.varint()?) } else { None };
     let grant = if flags & HAS_GRANT != 0 { Some(r.varint()?) } else { None };
@@ -588,6 +600,7 @@ pub fn granted<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<(Answer
         return Err(Refused::BadCount);
     }
     let places = if flags & HAS_PLACES != 0 { Some(r.places()?.bytes()) } else { None };
+    let item = if more && code != DONE { Some(r.varint()?) } else { None };
     if !r.is_done() {
         return Err(Refused::Trailing);
     }
@@ -605,6 +618,7 @@ pub fn granted<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<(Answer
         check,
         home,
         places,
+        item,
     };
     Ok((a, grant))
 }

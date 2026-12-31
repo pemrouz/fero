@@ -480,7 +480,7 @@ impl Group {
         // send's does, and starts no run.
         if fit == Fit::Never {
             let a = Answer::plain(reply, copy, TOO_LARGE);
-            self.tail.rest(a, self.open.count, true, fx);
+            self.tail.rest(a, self.open.count, true, None, fx);
             judged(fx, Verdict::Refused(TOO_LARGE), None, mark);
             return;
         }

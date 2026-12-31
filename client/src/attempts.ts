@@ -82,8 +82,8 @@ const under = (stream: Stream, resource: string, slot: number | null): Pick<Atte
   return { stream, number: slot === null ? 0n : stream.take(resource, slot), call, life: stream.life, name: { stream: stream.id, call } }
 }
 
-/** The key an attempt's FeroError names: a batch's names none (spec/SURFACE.md 7.3 item 15). */
-const keyOf = (a: Attempt): readonly string[] | undefined => (a.items === undefined ? a.key : undefined)
+/** The key an attempt's FeroError names: a batch's the one of its write refused, `item`, if the answer names one (spec/SURFACE.md 5.8 pick 12). */
+const keyOf = (a: Attempt, item = -1): readonly string[] | undefined => (a.items === undefined ? a.key : a.items[item])
 
 /**
  * Where `a`, answered done, wrote (spec/METHODS.md pick 20); null where its answer does not say: a
@@ -99,7 +99,7 @@ const wroteOf = (a: Attempt, { places, version, skipped }: Answer): readonly Slo
  * whether what it wrote stays.
  */
 const refusal = (a: Attempt, ans: Answer, outcome: 'refused' | 'unknown'): Error =>
-  refusalOf(ans, { ...(a.body.kind === 'call' ? callWords(ans.code, ans.reason, a.key.length > 0 && outcome === 'refused') : {}), outcome, resource: a.resource, key: keyOf(a), attempt: a.name, retryAfter: ans.retryAfter ?? undefined }, a.body)
+  refusalOf(ans, { ...(a.body.kind === 'call' ? callWords(ans.code, ans.reason, a.key.length > 0 && outcome === 'refused') : {}), outcome, resource: a.resource, key: keyOf(a, ans.item), attempt: a.name, retryAfter: ans.retryAfter ?? undefined }, a.body)
 
 /** The attempts not ended. */
 export class Attempts {

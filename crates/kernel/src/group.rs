@@ -230,7 +230,7 @@ impl Group {
             Input::Call(call) => self.call(&call, fx),
             Input::Step(q) => self.question(c, &q, held, fx),
             Input::Look(asks) => self.look_at(c, asks, held, fx),
-            Input::Refuse(ask, code) => self.refuse_checked(c, ask, code, fx),
+            Input::Refuse(ask, code, row) => self.refuse_checked(c, ask, code, row, fx),
             Input::Seal { clock } => self.seal(c, clock, fx),
             Input::Appended { index, term } => self.appended(index, term),
             Input::Dropped { target, tail } => self.dropped(c, target, tail, fx),

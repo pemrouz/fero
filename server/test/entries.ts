@@ -8,6 +8,7 @@ import { type Ask, readAsk } from '../../client/src/codec/ask.ts'
 import { readValue } from '../../client/src/codec/value.ts'
 import { RULE, RULE_THREW, codeName } from '../../client/src/codec/code.ts'
 import { readText } from '../../client/src/codec/text.ts'
+import { readSteps } from '../../client/src/codec/change.ts'
 
 /** One own ask of a call 1: its local link, its message's verb and flags, and its ASK read. */
 export interface Own { link: number, verb: number, flags: number, ask: Ask }
@@ -32,7 +33,7 @@ export const readRootEnd = (b: Uint8Array): RootEnd => {
 }
 
 /** A check's word (SHAPES 10.2), read: the look it answers, how many of its writes it takes, and the refusal of the next. */
-export interface Word { readonly number: number, readonly slot: number, readonly look: number, readonly taken: number, readonly no: readonly [number, string] | null }
+export interface Word { readonly number: number, readonly slot: number, readonly look: number, readonly taken: number, readonly no: readonly [number, string] | null, readonly row: readonly unknown[] | null }
 
 /** Call 1's verb for a check's word. */
 export const WORD = 254
@@ -41,9 +42,10 @@ const readWord = (b: Uint8Array): Word => {
   const r = new Reader(b)
   const number = r.varint(), slot = r.u16(), look = r.varint(), taken = r.varint(), code = r.u8()
   if (code !== 0 && code !== RULE && code !== RULE_THREW) throw new Error(`a word that refuses by code ${code}`)
-  const no = code === 0 ? null : [code, readText(r)] as const
+  const row = code === 0 ? null : readSteps(r), no = code === 0 ? null : [code, readText(r)] as const
+  if (row?.length === 0) throw new Error('a word that refuses no row')
   if (!r.done()) throw new Error('bytes after a word')
-  return { number, slot, look, taken, no }
+  return { number, slot, look, taken, no, row }
 }
 
 /** A call 1's entries, read strictly as Node reads them: each a local link, then a whole message, a root call's end, a check's word or, last, the notes. */

@@ -61,9 +61,9 @@ const withCheck = (check: Check, fn: (line: Script, m: Main) => Promise<void> | 
   })
 
 /** What `check` is told of `writes`, and the word it gives. */
-const told = async (check: Check, ...writes: Pair[][]): Promise<{ seen: unknown[][], word: unknown }> => {
+const told = async (check: Check, ...writes: Pair[][]): Promise<{ seen: unknown[][], word: unknown, row: unknown }> => {
   const seen: unknown[][] = []
-  let word: unknown
+  let word: unknown, row: unknown
   await withCheck((next, now) => { seen.push([next, now]); return check(next, now) }, (line, m) => {
     line.takes.push(take(item(looked(...writes))))
     m.turn()
@@ -71,24 +71,25 @@ const told = async (check: Check, ...writes: Pair[][]): Promise<{ seen: unknown[
     const all = line.words()
     assert.equal(all.length, 1, 'one word a look')
     word = [all[0]!.taken, all[0]!.no]
+    row = all[0]!.row
   })
-  return { seen, word }
+  return { seen, word, row }
 }
 
 test('a look is answered in the step that took it, by one word: the writes the check takes, and the refusal of the first it does not (leader-code.2)', async () => {
   const check: Check = (next) => (next as { n: number }).n < 3 || 'too many'
   assert.deepEqual(await told(check, [[undefined, { n: 1 }]], [[LEFT, { n: 2 }]]), {
-    seen: [[{ n: 1 }, undefined], [{ n: 2 }, { n: 1 }]], word: [2, null],
+    seen: [[{ n: 1 }, undefined], [{ n: 2 }, { n: 1 }]], word: [2, null], row: null,
   })
   // What the look says of those behind the refused one no longer holds.
   assert.deepEqual(await told(check, [[undefined, { n: 1 }]], [[LEFT, { n: 3 }]], [[LEFT, { n: 1 }]]), {
-    seen: [[{ n: 1 }, undefined], [{ n: 3 }, { n: 1 }]], word: [1, [RULE, 'too many']],
+    seen: [[{ n: 1 }, undefined], [{ n: 3 }, { n: 1 }]], word: [1, [RULE, 'too many']], row: ['k0'],
   })
 })
 
-test('a remove has no next, and each row a batch changes is checked, up to the first refused', async () => {
+test('a remove has no next, and each row a batch changes is checked, up to the first refused, which the word names', async () => {
   const all: Pair[][] = [[[{ n: 1 }, undefined]], [[1, 2], [3, 4], [5, 6]]]
-  assert.deepEqual(await told((next) => next !== 4 || 'four', ...all), { seen: [[undefined, { n: 1 }], [2, 1], [4, 3]], word: [1, [RULE, 'four']] })
+  assert.deepEqual(await told((next) => next !== 4 || 'four', ...all), { seen: [[undefined, { n: 1 }], [2, 1], [4, 3]], word: [1, [RULE, 'four']], row: ['k1'] })
 })
 
 test('true takes a write, false and a text refuse it; anything else is a throw, and so is a promise, which is not awaited (leader-code.1)', async () => {

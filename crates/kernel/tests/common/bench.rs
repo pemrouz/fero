@@ -65,7 +65,8 @@ pub struct Said {
     pub skipped: bool,
     /// The server a `moved` names.
     pub server: Option<u32>,
-    /// The value it carries: an op's result, a batch's list.
+    /// The value it carries: an op's result, a batch's list, or the place of
+    /// a batch's item refused, a varint.
     pub value: Option<Vec<u8>>,
 }
 
@@ -93,6 +94,11 @@ impl Said {
     /// The answer to copy `copy`.
     pub fn copy(self, copy: u64) -> Said {
         Said { link: link(copy), copy, ..self }
+    }
+
+    /// A batch's refusal, for its item `n`.
+    pub fn item(self, n: u8) -> Said {
+        Said { value: Some(vec![n]), ..self }
     }
 
     /// The same, carrying `value`.
@@ -404,10 +410,11 @@ impl Bench {
         Some(all)
     }
 
-    /// `a`, a numbered write, refused by its resource's check, with `code`.
-    pub fn refuse(&mut self, a: &Ask, code: u8) {
+    /// `a`, a numbered write, refused by its resource's check, with `code`,
+    /// for the row with the key `row`.
+    pub fn refuse(&mut self, a: &Ask, code: u8, row: &[u8]) {
         let number = a.number.expect("the test numbers this ask");
-        self.as_read(core::slice::from_ref(a), &[number], |b, list| b.step(Input::Refuse(&list[0], code)));
+        self.as_read(core::slice::from_ref(a), &[number], |b, list| b.step(Input::Refuse(&list[0], code, row)));
         assert_eq!(self.fx.full, None);
     }
 

@@ -40,7 +40,7 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::code::DONE;
-use wire::num::{ix, ix64, len64};
+use wire::num::{ix, ix64, len64, varint_into};
 use wire::record::{Body, Numbers, Outcome};
 use wire::Version;
 
@@ -192,6 +192,15 @@ impl Made {
         let mut made = Made { len, bytes: [0; ix(NUMBER_MOST)] };
         made.bytes[..ix(u32::from(len))].copy_from_slice(value);
         made
+    }
+
+    /// The place `n` of the write a client's batch is refused for (SHAPES
+    /// 7.5 `ANSWER` field 16): its varint's bytes, which a place of 9 bytes
+    /// or fewer always fits, since a batch is at most a frame.
+    pub(crate) fn place(n: u64) -> Made {
+        let mut room = [0u8; 10];
+        let len = varint_into(&mut room, n);
+        Made::of(&room[..len])
     }
 
     /// Its bytes.
@@ -530,11 +539,11 @@ impl Tail {
     /// Sends an answer that rests on the log end it was judged on (DESIGN
     /// 2.5): the open batch if it holds records (`open` of them), else the
     /// newest batch not yet committed, else it goes at once. `call`: it
-    /// answers a copy of a call.
-    pub(crate) fn rest(&mut self, answer: Answer, open: u32, call: bool, fx: &mut Effects) {
+    /// answers a copy of a call. `made` goes with it.
+    pub(crate) fn rest(&mut self, answer: Answer, open: u32, call: bool, made: Option<Made>, fx: &mut Effects) {
         match self.newest(open) {
-            0 => fx.answers.push(answer),
-            on => self.hold(answer, on, call),
+            0 => give(fx, answer, made, &mut self.lists),
+            on => self.hold(answer, on, call, made),
         }
     }
 
@@ -549,9 +558,9 @@ impl Tail {
     }
 
     /// Keeps an answer waiting until what `on` names has committed.
-    /// `call`: it answers a copy of a call.
-    pub(crate) fn hold(&mut self, answer: Answer, on: u64, call: bool) {
-        self.rests.push(Rest { on, after: self.pushed, answer, call, made: None });
+    /// `call`: it answers a copy of a call. `made` goes with it.
+    pub(crate) fn hold(&mut self, answer: Answer, on: u64, call: bool, made: Option<Made>) {
+        self.rests.push(Rest { on, after: self.pushed, answer, call, made });
         touch!(self, rests, 0);
     }
 

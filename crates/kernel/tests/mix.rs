@@ -255,7 +255,7 @@ impl Run {
             (0..if self.s.one_in(2) { 1 } else { 1 + self.s.below(5) }).map(|_| self.drawn()).collect();
         let tried = if self.s.one_in(2) { self.tried(&asks) } else { Vec::new() };
         if tried.first().is_some_and(|t| !t.is_empty()) && self.s.one_in(4) {
-            return self.refuse(&asks);
+            return self.refuse(&asks, &tried[0]);
         }
         let b = &mut self.on[self.lead];
         b.asks(&asks);
@@ -305,12 +305,17 @@ impl Run {
         tried
     }
 
-    /// The first of `asks`, new and tried, refused by the app's check; the
-    /// rest are never sent.
-    fn refuse(&mut self, asks: &[Ask]) {
+    /// The first of `asks`, new and tried, refused by the app's check on a
+    /// row of its pairs; the rest are never sent.
+    fn refuse(&mut self, asks: &[Ask], pairs: &[Pair]) {
         let (a, ctx) = (&asks[0], format!("{}: {:?} refused", self.ctx, asks[0]));
+        let row = &pairs[usize::try_from(self.s.below(pairs.len() as u64)).unwrap()].key;
+        // A batch names its first item on that row.
+        let is = |m: &Ask| m.rows() == *row;
+        let item =
+            (0u8..).zip(core::iter::once(a).chain(&a.more)).find(|(_, m)| a.count > 1 && is(m)).map(|(n, _)| vec![n]);
         let b = &mut self.on[self.lead];
-        b.refuse(a, RULE);
+        b.refuse(a, RULE, row);
         let (now, waiting) = (b.now(), b.waiting());
         let (link, ask) = a.token.unwrap();
         let want = Said {
@@ -322,7 +327,7 @@ impl Run {
             current: None,
             skipped: false,
             server: None,
-            value: None,
+            value: item,
         };
         if a.copy != 0 {
             let slot = slot_of(a);
@@ -333,7 +338,7 @@ impl Run {
             s.kept.insert(s.mark, (RULE, None, None, None));
         }
         // It waits for what it was judged on, as any refusal does.
-        if waiting.iter().rfind(|s| (s.link, s.ask) == (link, ask)) == Some(&want) {
+        if waiting.iter().rfind(|s| (s.link, s.ask) == (link, ask)) == Some(&Said { value: None, ..want.clone() }) {
             self.due.insert((link, ask), want);
         } else {
             assert_eq!((now, a.copy), (vec![want], 0), "{ctx}");

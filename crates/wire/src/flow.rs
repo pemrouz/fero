@@ -356,7 +356,7 @@ fn put_coded(out: &mut Vec<u8>, code: u8, put: impl FnOnce(&mut Vec<u8>)) {
 }
 
 /// A row key's list that names a row: at least one step.
-fn row_key<'a>(r: &mut Reader<'a>) -> Result<Steps<'a>, Refused> {
+pub(crate) fn row_key<'a>(r: &mut Reader<'a>) -> Result<Steps<'a>, Refused> {
     let mut c = *r;
     let key = c.steps()?;
     if key.left() == 0 {

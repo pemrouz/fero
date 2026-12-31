@@ -242,15 +242,22 @@ impl Group {
     }
 
     /// Refuses `ask` by the app's check, with `code`: past its stream's
-    /// check, as any final refusal is (`Group::refuse`).
-    pub(crate) fn refuse_checked(&mut self, c: &mut Chunks, ask: &Ask<'_>, code: u8, fx: &mut Effects) {
+    /// check, as any final refusal is (`Group::refuse`). A batch is refused
+    /// for its first item on `row`, the row's key the check refused.
+    pub(crate) fn refuse_checked(&mut self, c: &mut Chunks, ask: &Ask<'_>, code: u8, row: &[u8], fx: &mut Effects) {
         let Item::Write(w) = &ask.parts.item else { return };
         match self.fit(RECORD_MOST + len64(w.change.rows().bytes())) {
             Fit::Full => fx.full = Some(0),
             Fit::Wait => retry(ask.reply, ask.parts.copy, 0, fx),
             Fit::Fits | Fit::Never => {
                 let Some(seat) = self.admit(ask, w, fx) else { return };
-                self.refuse_item(c, ask, w, seat, Fail::Refused { code }, fx);
+                let mut items = (0u64..).zip(core::iter::once(Ok(*w)).chain(w.more()));
+                let on = |m: &Write<'_>| ask.parts.count > 1 && m.change.rows().bytes() == row;
+                let item = items.find_map(|(n, m)| Some((n, m.ok().filter(on)?)));
+                match item {
+                    Some(item) => self.refuse_nth(c, ask, item, seat, Fail::Refused { code }, fx),
+                    None => self.refuse_item(c, ask, w, seat, Fail::Refused { code }, fx),
+                }
             }
         }
     }

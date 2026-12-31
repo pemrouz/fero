@@ -416,14 +416,14 @@ Words used here, in 5.9 and in 5.10, beside those of "Before you read":
    - `bad-path`: an item's key that is not an array. Any other fault of a key is refused as a write's is.
    - `cross-partition`: items in two partitions (`write-surface.6`).
    - An op is taken as an item's whole value. `batch` on a lens is `no-such-method`, and its hint names `f.batch`.
-   - A batch the leader refuses rejects with one `FeroError`, the item's code and `current`, and no `key` (pick 12). An answer whose list is not one version an item is a link fault, and the batch goes again.
+   - A batch the leader refuses rejects with one `FeroError`, the item's code, `current` and `key` (pick 12). An answer whose list is not one version an item is a link fault, and the batch goes again.
    - The hints are in the code, the owner's to reword (7.3 item 18).
 10. **`field-ttl` where it is issued** (`field-records.2`): `ttl` or `while` on a field write, a field item of a batch included, is refused `field-ttl` on a client and in a handler, before it is looked at as not built. The leader's half is 5.13 pick 9.
 11. **A handler's batch**: `ctx.batch(writes, opts)`, checked as pick 9 says.
     - In a step its writes are the step's, in their place among the others, and one refused takes the batch out of the step.
     - In a root run it goes as an own ask (pick 1).
     - A refused change rejects the batch with that item's key. `unknown` rejects it with no key, since no item is to blame.
-12. **Naming a client's refused item: not built yet**, and what the error says is settled: `key`, as in a handler (V5-116). `ANSWER` would gain a last field, the refused item's place as a `varint`, with flag bit 4 (SHAPES 11.11's growth rule). The kernel would give the place beside the refusal, and `route.rs` (`answers`, `said`) would write it. It takes the next free number: 13 is now the home incarnation's in SHAPES 7.5.
+12. **A client's refused batch names its item** by the error's `key`, as in a handler (V5-116). The answer carries the item's place, a last field of a byte or two (SHAPES 7.5 `ANSWER` field 16), and the client, which holds the batch's keys, reads the key from it. The place waits beside the refusal as an op's result does (`Whole::item`, `tail::Made`), so no other answer grows. A batch the app's check refuses names its first item on the row the check refused: the check's word says which row (SHAPES 10.2). A batch refused whole names none: its stream passed it, or it is too large. So does a repeat's answer, until a repeat says all its first answer did.
 13. **A merge** (`field-records.1`): `op.merge(fields)` on a row's lens is op kind 5 (SHAPES 7.5 field 16), its operand the change's value, an object. On a row there that is an object, the judge logs one field set a key of the operand, each at the path `[key]`, in one entry, all or none by pick 4. On a row not there it logs the operand as the whole row, one record. On any other value it is `conflict`, as an op on what it does not work on. 5.9 has the rest.
 14. **A merge's size** counts every record it makes (5.9, merges, item 3). One that could never fit an empty batch is refused `too-large`.
 15. **A merge's answer** is its last record's version, with no `value`: its result would be the whole row after it, which no ask bounds (V5-116).
@@ -960,7 +960,7 @@ Each is asked before the step it names, A16 if it names none. Where something is
 - **10. Which web pages may open a WebSocket link** ([BROWSER.md](BROWSER.md) 3): only pages served from this computer. The key that names others comes with the door.
 - **12, 16 and 29. A repeat's answer says less than the first one did** (5.6 pick 8, 5.8 pick 2, 5.16 pick 4): an op's result, each item's version, and the row at a logged `fenced` are missing. Settled by V5-116, to be built: it says all of it, from a kept answer that grows, a byte shape. Its cost is read first: a plain write gets no slower.
 - **14. `me`, a key API.md 9 does not list** (5.7): this server's place in `hosts`. Built: a flag, the call or `FERO_ME`, never a file, since one file shared by a machine's servers would give each the same place. API.md's table gains its row, or the key gets another name or form, such as `listen` as this server's address.
-- **15. A refused batch of a client names no item** (5.8 picks 9 and 12); a handler's does, by the error's `key`. Settled by V5-116, to be built: a client's does too, from the item's place in `ANSWER`, a byte shape.
+- **15. A refused batch of a client names no item** (5.8 picks 9 and 12); a handler's does, by the error's `key`. Closed: built (V5-116; 5.8 pick 12).
 - **18. The hints of a batch's refusals**, on a client and in a handler (5.8). The builder wrote them.
 - **19. The hints of ops, sizes, `set(fn)`, the write queue, `ttl` and `touch`** (5.6, 5.10, 5.13), the builder's words too. They are:
   - an op given what it does not take (5.6 picks 12, 14 and 15);

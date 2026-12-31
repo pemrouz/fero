@@ -33,6 +33,7 @@ use crate::ask::Write;
 use crate::change::Steps;
 use crate::code::{is_named, DONE, RULE, RULE_THREW};
 use crate::cursor::Slots;
+use crate::flow::row_key;
 use crate::num::{put_u16, put_u32, put_varint, Reader};
 use crate::slot::SLOTS;
 use crate::text::put_text;
@@ -116,8 +117,9 @@ pub struct Word<'a> {
     pub look: u64,
     /// How many of its writes the check takes, from the first.
     pub taken: u64,
-    /// The code and the reason of the write behind those, when refused.
-    pub refused: Option<(u8, &'a str)>,
+    /// The write behind those, when refused: the code, the key of the row
+    /// the check refused, and the reason.
+    pub refused: Option<(u8, Steps<'a>, &'a str)>,
 }
 
 /// One read of a look (field 5).
@@ -218,7 +220,8 @@ pub fn put_word(out: &mut Vec<u8>, w: &Word<'_>) {
     put_varint(out, w.look);
     put_varint(out, w.taken);
     out.push(w.refused.map_or(0, |r| r.0));
-    if let Some((_, reason)) = w.refused {
+    if let Some((_, row, reason)) = w.refused {
+        out.extend_from_slice(row.bytes());
         put_text(out, reason);
     }
 }
@@ -276,14 +279,14 @@ impl<'a> Reader<'a> {
     ///
     /// # Errors
     /// [`Refused::BadHand`] for a slot past the 4,096 and for a refusal by
-    /// another code than a check's three; and as the numbers' and the text's
-    /// reads. A refused read leaves the reader where it was.
+    /// another code than a check's three; and as the numbers', the row
+    /// key's and the text's reads. A refused read leaves the reader where it was.
     pub fn word(&mut self) -> Result<Word<'a>, Refused> {
         let mut r = *self;
         let (resource, slot, look, taken) = (r.varint()?, r.u16()?, r.varint()?, r.varint()?);
         let refused = match r.u8()? {
             0 => None,
-            code @ (RULE | RULE_THREW) => Some((code, r.text()?)),
+            code @ (RULE | RULE_THREW) => Some((code, row_key(&mut r)?, r.text()?)),
             _ => return Err(Refused::BadHand),
         };
         if slot >= SLOTS {

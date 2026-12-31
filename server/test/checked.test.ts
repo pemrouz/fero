@@ -44,6 +44,11 @@ test('every write passes the check, a client\'s, the server\'s own and a method\
   // Two items on one row are one change: the row between them is never seen.
   assert.equal(await end(c.batch([{ key: ['tea', 'left'], value: -1 }, { key: ['tea', 'left'], value: 2 }])), 'ok')
   assert.equal(await end(c.batch([{ key: ['tea', 'sold'], value: 9 }, { key: ['tea', 'left'], value: -1 }])), 'rule refused: only 2 left')
+  // A batch refused names its item: one the leader refuses, and the first on the row the check refuses.
+  const itemOf = (items: any[]): Promise<unknown> => Promise.resolve(c.batch(items)).then(() => 'ok', (e: unknown) => [(e as FeroError).code, (e as FeroError).key])
+  const sold = { key: ['tea', 'sold'], value: 9 }
+  assert.deepEqual(await itemOf([sold, { key: ['tea', 'left'], value: 1, if: { equals: 7 } }]), ['conflict', ['tea', 'left']])
+  assert.deepEqual(await itemOf([sold, { key: ['tea', 'left'], value: -1 }]), ['rule', ['tea', 'sold']])
   assert.deepEqual(await tea.get({ fresh: true }), { left: 2, sold: 0 })
   // Many at once to one row: each on what the one before it left.
   const all = await Promise.all(Array.from({ length: 5 }, () => end(tea.left.set(op.incr(-1)))))

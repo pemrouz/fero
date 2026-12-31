@@ -387,11 +387,11 @@ fn v20_a_refusal_leaves_nothing_of_a_batch() {
     let made = || [merge("o", &[("a", int(2)), ("k", int(3))]), push("o", &["l"], &[int(3), int(4)])];
     let [m, p] = made();
     for (items, answer) in [
-        (vec![first(), merge("n", &[("a", int(1))])], conflict(0, 3)),
-        (vec![first(), merge("o", &[("a", int(2)), ("__proto__", int(3))])], refused(0, BAD_KEY)),
-        (vec![first(), push("o", &["s"], &[int(1)])], conflict(0, 1)),
-        (vec![first(), m, p, push("o", &["l"], &[int(1)]).guard(G::Absent)], conflict(0, 1)),
-        (made().into_iter().chain([set("no", &["a"], int(1))]).collect(), refused(0, ABSENT_ROW)),
+        (vec![first(), merge("n", &[("a", int(1))])], conflict(0, 3).item(1)),
+        (vec![first(), merge("o", &[("a", int(2)), ("__proto__", int(3))])], refused(0, BAD_KEY).item(1)),
+        (vec![first(), push("o", &["s"], &[int(1)])], conflict(0, 1).item(1)),
+        (vec![first(), m, p, push("o", &["l"], &[int(1)]).guard(G::Absent)], conflict(0, 1).item(3)),
+        (made().into_iter().chain([set("no", &["a"], int(1))]).collect(), refused(0, ABSENT_ROW).item(2)),
         (made().into_iter().chain([op("o", &[], O::Merge, obj(&[]))]).collect(), refused(0, LEFT_OUT)),
     ] {
         let n = j.ask(batch(&items));

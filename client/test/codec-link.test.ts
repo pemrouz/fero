@@ -367,7 +367,7 @@ test('ANSWER: each code\'s fields round trip, and only with their code', () => {
   const cases: [Answer, Why, string][] = [
     [{ ...base, code: 50, current: { epoch: 0, seq: 1 }, skipped: true }, 'BadFlags', 'skipped with a refusal'],
     [{ ...base, code: 50, current: { epoch: 0, seq: 1 }, version: { epoch: 0, seq: 1 } }, 'BadFlags', 'a version with a refusal'],
-    [{ ...base, code: 56, reason: 'x', result: { value: 1 } }, 'BadFlags', 'a result with a refusal'],
+    [{ ...base, code: 56, reason: 'x', result: { value: 1 } }, 'Unencodable', 'a result with a refusal'],
     [{ ...base, skipped: true, version: { epoch: 0, seq: 1 } }, 'BadFlags', 'skipped with a version'],
     [{ ...base, skipped: true, result: { value: 1 }, version: { epoch: 0, seq: 1 } }, 'BadFlags', 'skipped with a result and a version'],
     [{ ...base, code: 124, check }, 'BadFlags', 'a check\'s answer with wrong-cluster'],
@@ -436,6 +436,9 @@ test('ANSWER: each code\'s fields round trip, and only with their code', () => {
     [{ ...base, version: { epoch: 0, seq: 77 }, places: [] }, 'BadFlags', 'places beside a version'],
     [{ ...base, skipped: true, places: [] }, 'BadFlags', 'places beside a skip'],
     [{ ...base, code: 60, reason: 'r', places: [] }, 'BadFlags', 'places on a refusal'],
+    // The item (field 16): on a refusal alone.
+    [{ ...base, item: 1 }, 'Unencodable', 'an item with done'],
+    [{ ...base, code: 15, item: 2 ** 53 }, 'UnsafeNumber', 'an item past 2^53'],
     [{ ...base, ask: 2 ** 53, places: [{ slot: 4096, at: { epoch: 0, seq: 77 } }] }, 'BadSlot', 'a slot past the last, with an ask number past 2^53'],
   ]
   for (const [a, why, what] of cases) putRefuses(putAnswer, a, why, what)
@@ -552,6 +555,14 @@ test('ANSWER: the read refuses by wire\'s names, in wire\'s order', () => {
   refuses(() => readAnswer(32, body('03' + '00' + '00')), 'PastEnd')
   refuses(() => readAnswer(32, body('03' + '00' + '00' + '11')), 'BadCursor')
   refuses(() => readAnswer(32, body('03' + '00' + '00' + '00' + '00')), 'Trailing')
+  // The place of a batch's write refused (field 16) is flag bit 2 on a refusal, last: after a grant.
+  assert.equal(readAnswer(4, body('03' + '00' + '0f' + '03')).item, 3)
+  assert.equal(readAnswer(20, body('03' + '00' + '0f' + '8004' + '00')).item, 0)
+  assert.equal(readAnswer(4, body('03' + '00' + '0f' + '03')).result, null)
+  assert.equal('item' in readAnswer(0, body('03' + '00' + '0f')), false)
+  refuses(() => readAnswer(4, body('03' + '00' + '0f')), 'PastEnd')
+  refuses(() => readAnswer(4, body('03' + '00' + '0f' + '03' + '00')), 'Trailing')
+  refuses(() => readAnswer(4, body('03' + '00' + '0f' + '80808080808080' + '10')), 'UnsafeNumber')
   // The grant (field 14, flag bit 4) comes after the rest: 1 or more, then nothing.
   assert.equal(readAnswer(16, body('03' + '00' + '00' + '8004')).grant, 512)
   assert.equal(readAnswer(0, body('03' + '00' + '00')).grant, undefined)

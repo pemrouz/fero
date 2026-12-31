@@ -571,7 +571,7 @@ fn v8_a_plain_field_write_in_a_batch_or_a_step_keeps_its_row_within_64_mib() {
     // A new field `m`: its name, its length, the int's 2 bytes.
     let past = || set("big", &["m"], Value::Int(1));
     let n = j.ask(batch(&[set("o", &[], Value::Int(1)), past()]));
-    assert_eq!(j.answer(n), refused(n, TOO_LARGE), "a batch's item");
+    assert_eq!(j.answer(n), refused(n, TOO_LARGE).item(1), "a batch's item");
     assert_eq!(j.count(), 0, "nothing of the batch is logged");
     let n = j.ask(batch(&[set("o", &[], Value::Int(1)), set("big", &["n"], Value::Int(2))]));
     assert_eq!(j.answer(n).code, 0, "the same size, taken");

@@ -18,6 +18,7 @@
 //! - The faults: a word that does not read, and one of more writes than its
 //!   look has.
 
+use wire::change::put_steps;
 use wire::code::{RULE, RULE_THREW};
 use wire::line::{item, WORD_VERB};
 use wire::num::{put_u16, put_u32};
@@ -137,9 +138,11 @@ impl T {
     }
 }
 
-/// A word's entry in call 1.
+/// A word's entry in call 1. The row it refuses matters to a batch alone.
 fn word(look: u64, taken: u64, refused: Option<(u8, &str)>) -> Vec<u8> {
-    let mut b = Vec::new();
+    let (mut b, mut row) = (Vec::new(), Vec::new());
+    put_steps(&mut row, &[Step::Text("r")]);
+    let refused = refused.map(|(code, why)| (code, Reader::new(&row).steps().unwrap(), why));
     put_word(&mut b, &Word { resource: 1, slot: slot(&part(0)), look, taken, refused });
     said(&b)
 }

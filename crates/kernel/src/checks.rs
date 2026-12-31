@@ -237,9 +237,9 @@ impl Node {
             let (number, group) = (at.0, slot_group(at.1));
             let taken = ix(told - u32::from(w.refused.is_some()));
             self.judge_group(number, group, &list[..taken], OPEN, out);
-            if let (Some((code, reason)), Some(ask)) = (w.refused, list.get(taken)) {
+            if let (Some((code, row, reason)), Some(ask)) = (w.refused, list.get(taken)) {
                 self.checks.reasons.insert((ask.reply.link, ask.reply.ask), (number, code, String::from(reason)));
-                self.step_judged(number, group, Input::Refuse(ask, code), OPEN);
+                self.step_judged(number, group, Input::Refuse(ask, code, row.bytes()), OPEN);
                 self.answers(number, group, None, out);
             }
             asks.drain(..list.len());

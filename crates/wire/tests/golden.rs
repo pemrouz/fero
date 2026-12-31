@@ -16,11 +16,10 @@ mod golden_common;
 
 use std::fs;
 
-use golden_cases::{nested, read, Case, Form, Meaning, Root, C, CASES, Q, R, RB, V, X};
+use golden_cases::{nested, read, Case, Form, Meaning, Root, C, CASES, Q, R, RB, V, W, X};
 use golden_common::{bytes_of, golden_dir, is_link, meaning_of};
 use wire::batch::Head;
 use wire::change::Type;
-use wire::step::Word;
 use wire::{Reader, Version};
 use Case::{Bad, Good};
 
@@ -114,13 +113,14 @@ mod json {
 
     /// A check's word: its look, how many writes it takes, and the refusal of
     /// the one behind them.
-    fn word_fields(w: &Word<'_>) -> String {
-        let refused = w.refused.map_or_else(|| "null".into(), |(code, why)| format!("[{},{}]", num(code), text(why)));
+    fn word_fields(w: &W<'_>) -> String {
+        let no = |(code, row, why): (u8, &[_], &str)| format!("[{},{},{}]", num(code), steps(row), text(why));
+        let refused = w.refused.map_or_else(|| "null".into(), no);
         format!(
             "\"resource\":{},\"slot\":{},\"look\":{},\"taken\":{},\"refused\":{refused}",
-            num(w.resource),
-            num(w.slot),
-            num(w.look),
+            num(w.look.0),
+            num(w.look.1),
+            num(w.look.2),
             num(w.taken)
         )
     }
@@ -224,6 +224,7 @@ mod json {
                     | Meaning::BatchBack(..)
                     | Meaning::AskWriteBack(..)
                     | Meaning::RootBack(_)
+                    | Meaning::WordBack(_)
                     | Meaning::QuestionBack(_) => unreachable!("a case's meaning is never one read back"),
                 },
             ),

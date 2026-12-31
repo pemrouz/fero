@@ -55,7 +55,7 @@ export interface Attempt {
   readonly key: readonly string[]
   /**
    * A batch's items' keys, in its order, one `Ack` each (spec/SURFACE.md 5.8 pick 2); absent on
-   * any other attempt. A batch's FeroError names no key (7.3 item 15).
+   * any other attempt. A refused batch's FeroError names its refused item's (5.8 pick 12).
    */
   readonly items?: readonly (readonly string[])[] | undefined
   /** What names it in an Ack and a FeroError (SHAPES 2). */

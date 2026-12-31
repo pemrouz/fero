@@ -181,8 +181,9 @@ pub enum Input<'a> {
     /// reads before they are judged (spec/RULES.md 3; `check.rs`). It
     /// changes nothing.
     Look(&'a [Ask<'a>]),
-    /// The app's check refused this write, by this code (`check.rs`).
-    Refuse(&'a Ask<'a>, u8),
+    /// The app's check refused this write, by this code, for the row with
+    /// this key's bytes (`check.rs`).
+    Refuse(&'a Ask<'a>, u8, &'a [u8]),
     /// E5: close the open batch, stamped with this clock as writer time.
     Seal { clock: u64 },
     /// E5: the batch just sealed is in the log at this index and term.

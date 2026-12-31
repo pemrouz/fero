@@ -1,7 +1,8 @@
-= {"form":"word","resource":"1","slot":"0","look":"1","taken":"0","refused":["52","only 3 left"]}
+= {"form":"word","resource":"1","slot":"0","look":"1","taken":"0","refused":["52",[["text","u1"]],"only 3 left"]}
 01           # SHAPES 10.2 field 1 the resource's number: 1
 00 00        # SHAPES 10.2 field 1 the slot: u16, 0
 01           # SHAPES 10.2 field 1 the look's own number: 1
 00           # SHAPES 10.2 field 2 taken: none
 34           # SHAPES 10.2 field 3 code 52: rule
+01 01 02 75 31 # SHAPES 10.2 field 3 the row refused: a row key as 5.1's list, one step, "u1"
 0b 6f 6e 6c 79 20 33 20 6c 65 66 74 # SHAPES 10.2 field 3 the reason: 11 bytes, "only 3 left"

@@ -429,6 +429,8 @@ impl Model {
             };
         }
         let was = self.clone();
+        // A batch's item refused, by its place.
+        let mut item = None;
         let got = if matches!(a.what, What::Room(_)) {
             self.room(a, removes)
         } else if a.more.is_empty() {
@@ -440,7 +442,7 @@ impl Model {
             put_varint(&mut list, a.count);
             let mut last = None;
             let mut no = None;
-            for i in core::iter::once(a).chain(&a.more) {
+            for (nth, i) in (0u8..).zip(core::iter::once(a).chain(&a.more)) {
                 let i = Ask { stream: a.stream, ..i.clone() };
                 match self.one(&i, w, removes) {
                     Ok(k) => {
@@ -465,6 +467,7 @@ impl Model {
                             _ => None,
                         };
                         no = Some((code, current));
+                        item = (![RETRY, LEFT_OUT].contains(&code)).then(|| vec![nth]);
                         break;
                     }
                 }
@@ -478,7 +481,7 @@ impl Model {
             Ok(k) => k,
             Err((code, current)) => {
                 *self = was;
-                let k = (code, None, current, None);
+                let k = (code, None, current, item);
                 if (a.copy == 0 && !a.marked) || code == RETRY || code == LEFT_OUT || (a.marked && code == FENCED) {
                     return (k, false);
                 }

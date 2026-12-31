@@ -189,15 +189,15 @@ const answerOf = (m: J): Answer => ({
   retryAfter: nullOr(m.retry_after, Number), where: m.where, current: nullOr(m.current, partsOf), reason: m.reason,
   result: nullOr(m.result, (v: J) => ({ value: valueOf(v) })), check: nullOr(m.check, checkAnswerOf),
   home: nullOr(m.home, Number), ...(m.grant === undefined ? {} : { grant: Number(m.grant) }),
-  ...(m.places === undefined ? {} : { places: slotsOf(m.places) }),
+  ...(m.places === undefined ? {} : { places: slotsOf(m.places) }), ...(m.item === undefined ? {} : { item: Number(m.item) }),
 })
 const answerJson = (a: Answer): J => ({
   ask: String(a.ask), stage: String(a.stage), code: String(a.code), version: nullOr(a.version, partsJson), skipped: a.skipped,
   retry_after: nullOr(a.retryAfter, String), where: a.where, current: nullOr(a.current, partsJson), reason: a.reason,
   result: nullOr(a.result, (r) => valueJson(r.value)), check: nullOr(a.check, checkAnswerJson),
-  // A grant and the places name themselves only when they ride, so a file of before reads as it did.
+  // A grant, the places and an item name themselves only when they ride, so a file of before reads as it did.
   home: nullOr(a.home, String), ...(a.grant == null ? {} : { grant: String(a.grant) }),
-  ...(a.places == null ? {} : { places: slotsJson(a.places) }),
+  ...(a.places == null ? {} : { places: slotsJson(a.places) }), ...(a.item === undefined ? {} : { item: String(a.item) }),
 })
 
 // An entry of a group's log: a SUB's and a log read's end with how many of its records were read, a SNAP's and an END's without.

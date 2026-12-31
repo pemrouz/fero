@@ -427,9 +427,9 @@ const COPY_SITES: [(&str, &str, usize, &str); 98] = [
     (
         "tail.rs",
         "push",
-        7,
+        6,
         "`Tail::push` itself, which takes a tail row; an answer sent at once when nothing is left to wait for, in \
-         `rest` and in the two ways an end's answer goes; and a rest kept, in `hold`, in `as_call` and in the list \
+         `give` and in the two ways an end's answer goes; and a rest kept, in `hold`, in `as_call` and in the list \
          a drop builds again: tokens and numbers",
     ),
     (

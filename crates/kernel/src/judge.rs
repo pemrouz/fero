@@ -340,7 +340,7 @@ impl Group {
     fn lapsed(&mut self, s: &Sent, fx: &mut Effects) {
         let a = s.answer(LAPSED);
         if rule!("client-sessions.9", true, off = false) {
-            self.tail.rest(a, self.open.count, s.call, fx);
+            self.tail.rest(a, self.open.count, s.call, None, fx);
         } else {
             fx.answers.push(a);
         }
@@ -359,7 +359,7 @@ impl Group {
     /// `too-large`, and a later attempt ends the session.
     fn end_session(&mut self, rows: &Steps<'_>, s: &Sent, slot: u16, sid: u32, mark: u64, fx: &mut Effects) {
         if !outcome_fits(rows) {
-            self.tail.rest(s.answer(TOO_LARGE), self.open.count, s.call, fx);
+            self.tail.rest(s.answer(TOO_LARGE), self.open.count, s.call, None, fx);
             judged(fx, Verdict::Refused(TOO_LARGE), None, mark);
             return;
         }
@@ -1118,12 +1118,12 @@ impl Group {
                 if committed(&k, commit) {
                     fx.answers.push(a);
                 } else {
-                    self.tail.hold(a, k.at, s.call);
+                    self.tail.hold(a, k.at, s.call, None);
                 }
             }
             None => {
                 let a = Answer { skipped: true, ..s.answer(DONE) };
-                self.tail.rest(a, self.open.count, s.call, fx);
+                self.tail.rest(a, self.open.count, s.call, None, fx);
             }
         }
         judged(fx, Verdict::Repeat, None, mark);
@@ -1172,7 +1172,7 @@ impl Group {
                 || rule!("client-sessions.7", ask.parts.copy != 0, off = true))
             && outcome_fits(&w.change.rows());
         if !logged {
-            self.rest(Answer { current, ..ask.answer(code) }, fx);
+            self.rest(Answer { current, ..ask.answer(code) }, self.whole.item, fx);
             judged(fx, verdict, None, seat.mark);
             return;
         }
@@ -1188,7 +1188,8 @@ impl Group {
         let kept = Kept::new(n.number, code, false, None, current.filter(|_| code == CONFLICT), self.tail.open_mark());
         self.streams.note(seat.sid, Side::End, n.floor, kept, true);
         touch!(self.tally, streams, 8 + size::<Kept>());
-        self.keep(ask, seat, Kind::Refusal(code), spot, w, current.unwrap_or(Version::ZERO), None, fx);
+        let item = self.whole.item;
+        self.keep(ask, seat, Kind::Refusal(code), spot, w, current.unwrap_or(Version::ZERO), item, fx);
         judged(fx, verdict, Some(version_of(w.seq)), n.number);
     }
 
@@ -1228,7 +1229,7 @@ impl Group {
                 self.whole.taken.push(Taken::of(v, None, Verdict::Nothing(v), None));
                 return;
             }
-            self.rest(Answer { version: Some(v), ..ask.answer(DONE) }, fx);
+            self.rest(Answer { version: Some(v), ..ask.answer(DONE) }, None, fx);
             judged(fx, Verdict::Nothing(v), None, seat.mark);
             return;
         }
@@ -1318,7 +1319,7 @@ impl Group {
         // record. Off, the log end's mark is raised and no record is put.
         if !rule!("srchi-marks.12", true, off = false) {
             self.streams.note(sid, Side::End, p.floor, kept, true);
-            self.rest(ask.answer(DONE), fx);
+            self.rest(ask.answer(DONE), None, fx);
             judged(fx, Verdict::Taken(Version::ZERO), None, p.number);
             return;
         }
@@ -1334,8 +1335,9 @@ impl Group {
     /// Sends a write's answer, or a bare mark's, that rests on the log end
     /// it was judged on (DESIGN 2.5): the open batch if it holds records,
     /// else the newest batch not yet committed, else it goes at once.
-    fn rest(&mut self, a: Answer, fx: &mut Effects) {
-        self.tail.rest(a, self.open.count, false, fx);
+    /// `made` goes with it.
+    fn rest(&mut self, a: Answer, made: Option<Made>, fx: &mut Effects) {
+        self.tail.rest(a, self.open.count, false, made, fx);
     }
 }
 

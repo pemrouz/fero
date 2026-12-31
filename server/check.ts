@@ -4,7 +4,7 @@
 //
 // Writes come up as looks (SHAPES 10.3, kind 16), those of one partition's slot in the order they
 // came. A look is answered in the turn that took it, by one word (10.2): how many of its writes the
-// check takes, from the first, and the refusal of the one it does not. Nothing of it is kept. A
+// check takes, from the first, and the refusal of the one it does not, with the row's key. Nothing of it is kept. A
 // method's writes are checked in its step instead, at its end (handler/step.ts).
 import { rule } from '../client/src/rule.ts'
 import { RULE, RULE_THREW } from '../client/src/codec/code.ts'
@@ -72,14 +72,21 @@ export class Looks {
 /** The word on look `l`, all it says in `said`: its writes checked in order, to the first `check` refuses. */
 export const wordOn = (l: Look, said: Uint8Array, check: Check, name: string, print: Printer): Uint8Array => {
   const r = new Reader(said)
-  let taken = 0, no: Refusal | null = null, last: unknown
+  let taken = 0, no: Refusal | null = null, last: unknown, from = 0, to = 0
   const row = (): unknown => {
     const kind = r.u8()
     if (kind !== GONE && kind !== IS && kind !== LAST) throw new Error(`fero: a look with a row of kind ${kind}`)
     return kind === LAST ? last : kind === IS ? freeze(readValue(r)) : undefined
   }
+  /** Whether another row of the write follows, its key read: at `from`, up to `to`. */
+  const more = (): boolean => {
+    from = r.at
+    const any = readSteps(r).length > 0
+    to = r.at
+    return any
+  }
   while (no === null && !r.done()) {
-    while (no === null && readSteps(r).length > 0) {
+    while (no === null && more()) {
       const now = row()
       last = row()
       no = refusalBy(check, last, now, name, print)
@@ -93,6 +100,9 @@ export const wordOn = (l: Look, said: Uint8Array, check: Check, name: string, pr
   w.varint(taken)
   w.u8(no === null ? 0 : no.code)
   // Half a character, as a cut text ends in, has no bytes: U+FFFD stands for it.
-  if (no !== null) putText(w, no.reason.replace(/\p{Surrogate}/gu, '\ufffd'))
+  if (no !== null) {
+    w.raw(said.subarray(from, to))
+    putText(w, no.reason.replace(/\p{Surrogate}/gu, '\ufffd'))
+  }
   return w.copy()
 }

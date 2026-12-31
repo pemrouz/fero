@@ -950,8 +950,13 @@ fn each_refusal_is_named() {
     // An op's done answer carries both a version and the value it made, so
     // the two bits together read.
     assert!(again(&ans(answer::HAS_VERSION | answer::HAS_RESULT, 0, &[0, 5, 1])).is_ok());
-    // A refusal with a result: only done carries one.
-    cases.push((ans(answer::HAS_RESULT, 50, &[0, 5, 1]), Refused::BadFlags));
+    // A refusal's bit 2 is the place of a batch's write refused, last, and
+    // never a result: one not there, a short read; a byte past it, trailing.
+    assert!(again(&ans(answer::HAS_RESULT, 50, &[0, 5, 1])).is_ok());
+    assert!(again(&ans(answer::HAS_RESULT | answer::HAS_GRANT, 50, &[0, 5, 9, 1])).is_ok());
+    cases.push((ans(answer::HAS_RESULT, 50, &[0, 5]), Refused::PastEnd));
+    cases.push((ans(answer::HAS_RESULT, 50, &[0, 5, 1, 0]), Refused::Trailing));
+    cases.push((ans(answer::HAS_RESULT, 50, &[0, 5, 0x80, 0]), Refused::LongVarint));
     cases.push((ans(answer::HAS_CHECK, answer::WRONG_CLUSTER, &[]), Refused::BadFlags));
     cases.push((msg(ANSWER, 0, &[3, 3, 0]), Refused::BadCode));
     // A grant of 0 admits no write (field 14); one not there, a short read;
