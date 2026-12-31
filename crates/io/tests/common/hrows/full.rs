@@ -47,17 +47,17 @@ fn a_table_opened_on_a_full_disk_waits_for_room_alone() -> Result<(), String> {
     let answered = w.end();
     check!(a.stopped().is_empty(), "the server stopped: {:?}", a.stopped());
     check!(a.stop(), "the stop is not clean");
-    no_side_file(root.path())?;
+    let left = side_files(root.path());
+    check!(left.is_empty(), "side files are left: {left:?}");
     kept(root.path(), TABLE, &[(FIRST, answered)])
 }
 
-/// A file written whole goes by a side name, `*.new`: none is left.
-fn no_side_file(root: &Path) -> Result<(), String> {
-    let mut left = Vec::new();
-    walk_down(root, false, &mut left);
-    left.retain(|p| p.extension().is_some_and(|x| x == "new"));
-    check!(left.is_empty(), "side files are left: {left:?}");
-    Ok(())
+/// The side files left under `root`: a file made whole goes by a name
+/// `*.new`.
+pub(super) fn side_files(root: &Path) -> Vec<String> {
+    let mut all = Vec::new();
+    walk_down(root, false, &mut all);
+    all.iter().map(|p| rel(root, p)).filter(|p| p.ends_with(".new")).collect()
 }
 
 /// Wherever the disk fills up in a start, the start is refused
@@ -72,7 +72,8 @@ fn a_start_on_a_full_disk_is_refused_by_that_name() -> Result<(), String> {
             Ok(a) => a.die(&world),
             Err(e) => {
                 check!(e.contains("disk-full (71): "), "with room for {room} bytes: {e}");
-                no_side_file(root.path())?;
+                let left = side_files(root.path());
+                check!(left.is_empty(), "with room for {room} bytes side files are left: {left:?}");
                 refused += 1;
             }
         }

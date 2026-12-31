@@ -214,3 +214,8 @@ fn a_table_opened_on_a_full_disk_waits_for_room_alone() {
 fn a_start_on_a_full_disk_is_refused_by_that_name() {
     row("a_start_on_a_full_disk_is_refused_by_that_name");
 }
+
+#[test]
+fn a_side_file_a_crash_left_goes_at_a_later_start() {
+    row("a_side_file_a_crash_left_goes_at_a_later_start");
+}

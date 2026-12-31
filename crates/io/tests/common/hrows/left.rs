@@ -2,6 +2,9 @@
 //! (spec/DISK.md 2.2, 2.3): names no flush covers, a log damaged or gone.
 //! Rows of `tests/holds.rs`, made of the servers and writes of `hrows.rs`.
 
+use std::time::SystemTime;
+
+use super::full::side_files;
 use super::*;
 
 pub const LEFT_ROWS: &[(&str, Row)] = &[
@@ -14,7 +17,53 @@ pub const LEFT_ROWS: &[(&str, Row)] = &[
         a_dead_holder_s_log_gone_or_damaged_is_never_read_as_empty,
     ),
     ("a_start_file_waits_for_the_first_log_file_s_name", a_start_file_waits_for_the_first_log_file_s_name),
+    ("a_side_file_a_crash_left_goes_at_a_later_start", a_side_file_a_crash_left_goes_at_a_later_start),
 ];
+
+/// DISK 2.3: a first start is killed between the side file and the name of
+/// `project`, the root's id, its record and a table's note. A start a lease
+/// later deletes what it left; it keeps a side file made now, whose maker
+/// may have no record yet, and the note of a table named as one is.
+fn a_side_file_a_crash_left_goes_at_a_later_start() -> Result<(), String> {
+    for at in ["project", "#id", "#log/*", "#held/*"] {
+        let (root, world) = (Scratch::new(), World::new());
+        let r = root.path();
+        let d = FaultDisk::new(who(41), &world);
+        d.crash_at(Op::HardLink, at);
+        match start(r, &d, 41) {
+            Ok(a) => {
+                let _ = open(&a.s, TABLE);
+                check!(turn(&[&a], 5_000, || d.down()), "{at} is never made");
+                a.die(&world);
+            }
+            Err(_) => world.kill(41),
+        }
+        check!(side_files(r).len() == 1, "killed at {at}, it leaves {:?}", side_files(r));
+        thread::sleep(Duration::from_nanos(DIALS.lease_ns + DIALS.touch_ns));
+        let (held, log) = (r.join("data").join("#held"), r.join("data").join("#log"));
+        let (note, new) = (held.join(format!("{TABLE}-{NOBODY}.new")), log.join(format!("{NOBODY}.new")));
+        // Only a root with an id has either.
+        let there = r.join("data").join("#id").exists();
+        for (path, age) in [(&note, 60), (&new, 0)].into_iter().filter(|_| there) {
+            let write = || {
+                fs::create_dir_all(path.parent().unwrap_or(r))?;
+                let f = fs::File::create(path)?;
+                // Ahead of the clock, it stays new however slow the row is.
+                f.set_modified(SystemTime::now() + Duration::from_secs(60) - Duration::from_secs(2 * age))
+            };
+            write().map_err(|e| e.to_string())?;
+        }
+        let b = start(r, &FaultDisk::new(who(42), &world), 42)?;
+        let nb = open(&b.s, TABLE);
+        check!(turn(&[&b], 5_000, || b.holds(nb)), "killed at {at}, the next start never holds the table");
+        check!(b.stop(), "the stop is not clean");
+        let mut left = side_files(r);
+        left.sort();
+        let kept = if there { vec![rel(r, &note), rel(r, &new)] } else { Vec::new() };
+        check!(left == kept, "killed at {at}, a later start leaves {left:?}, not {kept:?}");
+    }
+    Ok(())
+}
 
 /// Segments of 1 MiB, since a cut that is followed reads each file whole.
 const SMALL: journal::Dials =

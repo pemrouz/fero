@@ -57,7 +57,7 @@ use crate::journal::Offsets;
 use crate::lease::{judge_start, live_now, Dials, Error, Holder, Judged, Me};
 use crate::look::Eye;
 use crate::read::{head_of, read_segment, Found, Head, Read, Refusal};
-use crate::root::{folder_name, make_dir, make_file, own, word_name, word_of, DATA, HELD, LOG};
+use crate::root::{folder_name, make_dir, make_file, own, side_word, word_name, word_of, DATA, HELD, LOG};
 use crate::Refused;
 
 /// A hold line's head (DISK 3).
@@ -772,9 +772,7 @@ impl Takes {
             .chain(holds(&names).into_iter().filter(|&m| m < n).map(|m| (m, 1, format!("hold-{m}"))))
             .collect();
         for name in names {
-            let Some(w) = name.strip_suffix(".new").and_then(|s| word_of(s.rsplit_once('-')?.1)) else { continue };
-            // One whose start's record does not read stays.
-            if let Ok(None) = live_now(&*self.disk, &self.me, self.dials, &self.log().join(word_name(w))) {
+            if self.left(&name) {
                 old.push((0, 0, name));
             }
         }
@@ -786,6 +784,36 @@ impl Takes {
             self.disk.sync_dir(folder)?;
         }
         Ok(())
+    }
+
+    /// Whether `name` is a side file's ([`make_file`]) whose start does not
+    /// look live; no, for one whose start's record does not read.
+    fn left(&self, name: &str) -> bool {
+        side_word(name).is_some_and(|w| {
+            let record = self.log().join(word_name(w));
+            matches!(live_now(&*self.disk, &self.me, self.dials, &record), Ok(None))
+        })
+    }
+
+    /// Deletes the side files that starts killed in the middle of a make left
+    /// of `project`, the root's id, their records and a table's note: each
+    /// as old as a lease, since the first three are made before the start
+    /// has a record. One that cannot be deleted harms nothing.
+    pub fn sweep(&self) {
+        let (d, data) = (&*self.disk, self.root.join(DATA));
+        let old = |path: &Path| {
+            let made = d.open_read(path).and_then(|h| d.modified_ns(&h));
+            made.is_ok_and(|ns| clock::wall_ns().saturating_sub(ns) > self.dials.lease_ns)
+        };
+        let folders = [(self.root.clone(), "project-"), (data.join(HELD), "#"), (self.log(), ""), (data, "#id-")];
+        for (folder, first) in folders {
+            for name in d.list(&folder).unwrap_or_default() {
+                let path = folder.join(&name);
+                if name.starts_with(first) && self.left(&name) && old(&path) {
+                    let _ = d.remove_file(&path);
+                }
+            }
+        }
     }
 
     /// `r`'s lines, those of each log file a range of their own.

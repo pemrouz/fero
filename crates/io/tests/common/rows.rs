@@ -57,6 +57,8 @@ pub const ROWS: &[(&str, Row)] = &[
     ("the_record_is_whole_and_flushed_before_any_other_file", the_record_is_whole_and_flushed_before_any_other_file),
     ("two_starts_at_once_agree_on_the_root_s_id", two_starts_at_once_agree_on_the_root_s_id),
     ("an_id_file_of_another_length_is_refused", an_id_file_of_another_length_is_refused),
+    ("a_root_whose_id_file_is_gone_is_refused", a_root_whose_id_file_is_gone_is_refused),
+    ("a_start_that_another_overtakes_at_its_id_takes_that_id", a_start_that_another_overtakes_at_its_id_takes_that_id),
     ("a_network_file_system_is_refused_before_the_record", a_network_file_system_is_refused_before_the_record),
     ("a_file_system_with_no_hard_links_is_refused_by_name", a_file_system_with_no_hard_links_is_refused_by_name),
     ("roll_leaves_a_reader_whole", roll_leaves_a_reader_whole),
@@ -731,6 +733,53 @@ fn an_id_file_of_another_length_is_refused() -> Result<(), String> {
     }
     check!(fs::read(dir.join("data").join("#id")).unwrap_or_default() == [1u8; 15], "the id file changed");
     check!(records(&dir).is_empty(), "a record was left: {:?}", records(&dir));
+    Ok(())
+}
+
+/// DISK 2.9: a root with no `#id` that has a start's file, a table's folder
+/// or a note is refused, naming `data/#id`, and is given no new id: each
+/// file in it is the old one's, so every table would be broken. One with
+/// nothing in it but what a first start makes before its id is opened.
+fn a_root_whose_id_file_is_gone_is_refused() -> Result<(), String> {
+    let word = "00000000000000aa";
+    let made = ["#log/00000000000000aa", "#log/00000000000000aa-1", "orders/0/hold-1", "#held/orders"];
+    let nothing = format!("#id-{word}.new");
+    for (left, refused) in made.map(|m| (m, true)).into_iter().chain([(&*nothing, false)]) {
+        let dir = Scratch::new();
+        let path = dir.join("data").join(left);
+        fs::create_dir_all(log_of(dir.path())).unwrap();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "x").unwrap();
+        let said = match open(&process(&World::new(), who(ME)), &dir) {
+            Err(Error::Refused(r)) => r.to_string(),
+            Err(e) => return Err(format!("{left}: refused, but not by name: {e}")),
+            Ok(_) => String::new(),
+        };
+        let id = dir.join("data").join("#id");
+        if refused {
+            let named = said.starts_with("dir-condemned (129): ") && said.contains("data/#id is not there");
+            check!(named && !id.exists(), "{left} is there and no #id: {said:?}, a new id made {}", id.exists());
+        } else {
+            check!(said.is_empty(), "{left} alone is there: {said:?}");
+        }
+    }
+    Ok(())
+}
+
+/// The same, of two starts at once: the first finds no `#id`, then the
+/// second makes it, and its record. The first takes that id: what it finds
+/// in the root by now is no sign that an id is gone.
+fn a_start_that_another_overtakes_at_its_id_takes_that_id() -> Result<(), String> {
+    let (dir, w) = (Arc::new(Scratch::new()), World::new());
+    let a = process(&w, who(ME));
+    let read = a.pause(&[Op::List], "data");
+    let (a2, d2) = (Arc::clone(&a), Arc::clone(&dir));
+    let first = thread::spawn(move || open(&a2, &d2));
+    check!(read.arrived(), "the first start never looks at what the root holds");
+    let second = open(&process(&w, who(OTHER)), &dir).map_err(|e| format!("the second start: {e}"))?;
+    read.go();
+    let first = joined(first, "the first start")?.map_err(|e| format!("the first start: {e}"))?;
+    check!(first.member() == second.member(), "two ids: {:?} and {:?}", first.member(), second.member());
     Ok(())
 }
 
