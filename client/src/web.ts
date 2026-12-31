@@ -19,8 +19,8 @@ const dial = (address: string, ends: Ends): Dialed => {
   const late = later(DIAL_MS, () => { s.close() })
   s.onopen = () => { late(); ends.up() }
   s.onmessage = (e: MessageEvent<ArrayBuffer>) => { ends.data(new Uint8Array(e.data)) }
-  // An error is followed by a close, which says the link is down.
-  s.onclose = () => { late(); ends.down() }
+  // A browser says close after an error; Node 22 says the error alone when a dial fails.
+  s.onerror = s.onclose = () => { s.onerror = s.onclose = null; late(); ends.down() }
   return {
     write: (bytes) => { if (s.readyState === WebSocket.OPEN) s.send(bytes as Uint8Array<ArrayBuffer>) },
     // What was sent goes first, a session's end among it.

@@ -96,8 +96,7 @@ test('a page goes on when the server it dialled is killed and comes back', { tim
   const p = page(`
     const n = await fero('n', { project: 'page-back', hosts: ${JSON.stringify(host)} })
     for (let k = 1; ; k++) {
-      await n.set(['k'], k, { retry: true }).catch(() => {})
-      said(k)
+      await n.set(['k'], k).then(() => { said(k) }, () => {})
       await new Promise((ok) => setTimeout(ok, 20))
     }
   `)
