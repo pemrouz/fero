@@ -1483,6 +1483,7 @@ fn a_walk_stopped_at_the_bound_goes_on_at_once() {
         links: 1,
         tls: None,
         credit: false,
+        ws: false,
     };
     let start = Instant::now();
     let (w, _threads) = watch::start(&o).unwrap();

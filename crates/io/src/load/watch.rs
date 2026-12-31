@@ -48,6 +48,7 @@ use wire::Keys;
 
 use crate::clock;
 use crate::disk::{Disk, RealDisk};
+use crate::load::page::Page;
 use crate::sock::{self, ClientLink};
 
 /// What the subscribers are started with.
@@ -66,6 +67,8 @@ pub struct Opts {
     pub tls: Option<sock::Keys>,
     /// Each link sends a window and frees what it reads (`load --credit`).
     pub credit: bool,
+    /// Each link is a page's, a WebSocket (`load --ws`).
+    pub ws: bool,
 }
 
 /// A client's window: the most of `flow`'s messages a frame holds, so a
@@ -188,8 +191,10 @@ pub fn start(o: &Opts) -> Result<(Arc<Watched>, Vec<JoinHandle<()>>), String> {
         // Under TLS the handshake runs here, with two seconds for it; the
         // reads after it wait as long as they must.
         let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
-        let mut s = ClientLink::new(s, o.tls.as_ref(), addr.ip()).map_err(|e| format!("load: watch link {k}: {e}"))?;
-        let _ = s.tcp().set_read_timeout(o.credit.then_some(QUIET));
+        let mut s = ClientLink::new(s, o.tls.as_ref(), addr.ip())
+            .and_then(|s| Page::new(s, o.ws))
+            .map_err(|e| format!("load: watch link {k}: {e}"))?;
+        let _ = s.under.tcp().set_read_timeout(o.credit.then_some(QUIET));
         let nonce = clock::random16().unwrap_or([9; 16]);
         let window = o.credit.then_some(WINDOW);
         s.write_all(&first_frame(&o.project, &id, nonce, window)).map_err(|e| format!("load: watch link {k}: {e}"))?;
@@ -300,7 +305,7 @@ impl Link {
     }
 
     /// Reads until the link closes: whole frames by their head's length.
-    fn serve(&mut self, s: &mut ClientLink, w: &Watched) -> Result<(), String> {
+    fn serve(&mut self, s: &mut Page<ClientLink>, w: &Watched) -> Result<(), String> {
         let mut buf = vec![0u8; 256 << 10];
         let mut inb: Vec<u8> = Vec::with_capacity(1 << 20);
         loop {
@@ -331,7 +336,7 @@ impl Link {
 
     /// Frees `n` more bytes, read whole and counted, and sends what waits
     /// in a `CREDIT` once it reaches [`CREDIT_AT`], or with `quiet` (pick 6).
-    fn free(&mut self, s: &mut ClientLink, n: u64, quiet: bool) -> Result<(), String> {
+    fn free(&mut self, s: &mut Page<ClientLink>, n: u64, quiet: bool) -> Result<(), String> {
         self.owed += n;
         if !self.credit || !owes(self.owed, quiet) {
             return Ok(());

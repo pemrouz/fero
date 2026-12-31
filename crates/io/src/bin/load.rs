@@ -40,7 +40,8 @@
 //! or delivery may follow it (5.5, "The rows on the addon", the pictures).
 //! With `--credit` each link sends a window of 2 MiB and frees what it
 //! reads, as a client does (spec/SURFACE.md 5.19 picks 1 and 6); without,
-//! it sends none.
+//! it sends none. With `--ws` each link is a web page's, a WebSocket
+//! (spec/BROWSER.md 5).
 //!
 //! `--tls <dir>`, only in a build with the test feature `tls-timing`
 //! (spec/SHELL.md 2.11): each link, the writer's and the subscribers',
@@ -77,7 +78,7 @@ mod linux {
 
     fn usage() -> ! {
         let _ =
-            writeln!(io::stderr(), "usage: load <hosts> <seconds> [<window> [<rows> [<calls> [<rate> [<spread>]]]]] [--bytes <n>] [--draw <seed>] [--fill] [--marks] [--frame <n>] [--every] [--number] [--one] [--watch <n> [--cpu <pid>] [--late <s>] [--credit]] [--tls <dir>]");
+            writeln!(io::stderr(), "usage: load <hosts> <seconds> [<window> [<rows> [<calls> [<rate> [<spread>]]]]] [--bytes <n>] [--draw <seed>] [--fill] [--marks] [--frame <n>] [--every] [--number] [--one] [--watch <n> [--cpu <pid>] [--late <s>] [--credit] [--ws]] [--tls <dir>]");
         std::process::exit(2)
     }
 
@@ -96,6 +97,7 @@ mod linux {
         cpu: u32,
         late: u64,
         credit: bool,
+        ws: bool,
         tls: Option<sock::Keys>,
     }
 
@@ -126,6 +128,7 @@ mod linux {
                 "--cpu" => n.cpu = u32::try_from(value()).unwrap_or_else(|_| usage()),
                 "--late" => n.late = value(),
                 "--credit" => n.credit = true,
+                "--ws" => n.ws = true,
                 _ if a.starts_with("--") => usage(),
                 _ => args.push(a),
             }
@@ -149,6 +152,7 @@ mod linux {
             links: named.watch,
             tls: named.tls.clone(),
             credit: named.credit,
+            ws: named.ws,
         };
         let (w, _threads) = watch::start(&o).unwrap_or_else(|e| {
             let _ = writeln!(io::stderr(), "{e}");

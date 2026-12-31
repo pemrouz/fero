@@ -6,7 +6,8 @@
 //! before the links are made come in each link's pictures, each row once;
 //! every write after them comes to every link once, as one record of a
 //! `DELTA`, and no `END` comes; so too on two links that send a window and
-//! free what they read (`load --credit`). Then the binary's own lines, which the
+//! free what they read (`load --credit`), and on two such links of a page
+//! (`--ws`, spec/BROWSER.md 5). Then the binary's own lines, which the
 //! pins' runner reads: `pictured`, a line a second from the first delivery
 //! with the server's CPU ticks, and the last line's counts; and server 2's
 //! `flow` line, at most one part a batch.
@@ -77,16 +78,20 @@ fn a_follower_serves_every_write_to_every_subscriber_once() {
         links: 4,
         tls: None,
         credit: false,
+        ws: false,
     };
     let (w, _threads) = watch::start(&o).unwrap();
     assert!(until(|| w.pictured.load(Ordering::Acquire) == 4), "every link has both pictures");
     assert_eq!(w.rows.load(Ordering::Acquire), 4 * 40, "each row once in each link's pictures");
     assert_eq!(w.delivered.load(Ordering::Acquire), 0);
     // Two links more that send a window and free what they read
-    // (`--credit`): the same.
-    let (wc, _more) = watch::start(&watch::Opts { links: 2, credit: true, ..o }).unwrap();
-    assert!(until(|| wc.pictured.load(Ordering::Acquire) == 2), "every credited link has both pictures");
-    assert_eq!(wc.rows.load(Ordering::Acquire), 2 * 40, "each row once in each credited link's pictures");
+    // (`--credit`), then two that do so as a page (`--ws`): the same.
+    let more = [false, true].map(|ws| {
+        let (w, _) = watch::start(&watch::Opts { links: 2, credit: true, ws, ..o.clone() }).unwrap();
+        assert!(until(|| w.pictured.load(Ordering::Acquire) == 2), "every such link has both pictures, ws {ws}");
+        assert_eq!(w.rows.load(Ordering::Acquire), 2 * 40, "each row once in each one's pictures, ws {ws}");
+        w
+    });
 
     // 300 writes after: each comes to each link once.
     let mut l = writer(&hosts, 0x7702, 100, 0);
@@ -96,13 +101,12 @@ fn a_follower_serves_every_write_to_every_subscriber_once() {
     assert!(caught_up(&procs), "server 2 has applied every write");
     assert_eq!(w.delivered.load(Ordering::Acquire), 4 * 300, "and none twice");
     assert_eq!((w.ended.load(Ordering::Acquire), w.broken.load(Ordering::Acquire)), (0, 0), "no END, no break");
-    assert!(until(|| wc.delivered.load(Ordering::Acquire) >= 2 * 300), "every write to every credited link");
-    assert_eq!(wc.delivered.load(Ordering::Acquire), 2 * 300, "and none twice");
-    assert_eq!(
-        (wc.ended.load(Ordering::Acquire), wc.broken.load(Ordering::Acquire)),
-        (0, 0),
-        "no END on a credited link"
-    );
+    for w in &more {
+        assert!(until(|| w.delivered.load(Ordering::Acquire) >= 2 * 300), "every write to every credited link");
+        assert_eq!(w.delivered.load(Ordering::Acquire), 2 * 300, "and none twice");
+        let ends = (w.ended.load(Ordering::Acquire), w.broken.load(Ordering::Acquire));
+        assert_eq!(ends, (0, 0), "no END on a credited link");
+    }
     assert!(w.first.load(Ordering::Acquire) > 0, "the first delivery's time");
 
     // The binary, as the runner reads it: two links for 3 s from the first
