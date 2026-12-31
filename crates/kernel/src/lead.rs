@@ -576,7 +576,7 @@ mod tests {
             ("x", &["b"], None, None, 2, 0),
             ("y", &[], None, None, 2, 0),
             ("z", &[], Some(5), Some(9), 1, 1),
-            ("x", &["c", "d", "e"], Some(6), None, 2, 0),
+            ("x", &["c"], Some(6), None, 2, 0),
             ("x", &[], Some(7), None, 1, 0),
             ("x", &[], None, None, 1, 0),
         ];

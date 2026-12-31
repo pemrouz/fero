@@ -106,8 +106,8 @@ use crate::tally::size;
 use crate::whole::{inherits, Fact, Fail, Given, Taken};
 
 pub use wire::code::{
-    ABSENT_ROW, BAD_ARG, BAD_KEY, BAD_SHAPE, CONFLICT, CROSS_PARTITION, FENCED, FIELD_TTL, FORBIDDEN, GAP, NO_ROWS,
-    ROOM_TOO_LARGE, SPARSE_HOLE, TOO_LARGE, UNENCODABLE,
+    ABSENT_PATH, ABSENT_ROW, BAD_ARG, BAD_KEY, BAD_SHAPE, CONFLICT, CROSS_PARTITION, FENCED, FIELD_TTL, FORBIDDEN, GAP,
+    NO_ROWS, ROOM_TOO_LARGE, SPARSE_HOLE, TOO_LARGE, UNENCODABLE,
 };
 
 /// The code the judge refuses what slice 1 leaves out with. It is no code

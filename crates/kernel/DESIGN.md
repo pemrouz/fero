@@ -231,6 +231,7 @@ Past step 5 only writes go on. Step 6 reads the ask's form and the row's shape, 
 | more than an empty batch could hold | `too-large` |
 | a `lock` guard whose token is below the fence at the log end | `fenced` with the fence (`fence-tokens.1`) |
 | a field write below bytes by a name that is not an index or `length` | `bad-shape` (`shape-rule.3`) |
+| a parent on the path that is not there | `absent-path` (`shape-rule.1`) |
 | a parent on the path that cannot hold the step | `bad-shape` or `sparse-hole` (`shape-rule.2`) |
 | a field write to a row not there | `absent-row` (`judged-writes.6`) |
 
@@ -245,17 +246,18 @@ A left-out ask must change nothing, not even the mark. That is why the first row
 
 #### Shape rules
 
-`shape-rule.2` walks the path a step at a time (`wire::edit::shape_at`). The first parent that refuses decides:
+`shape-rule.1` and `.2` walk the path a step at a time (`wire::edit::shape_at`). The first parent that refuses decides:
 
 | Parent | A field write | A field remove |
 |---|---|---|
 | object | goes on | goes on |
-| absent, `undefined`, boolean | taken: a clean `{}` is made there | taken, changes nothing |
+| absent, `undefined` | `absent-path`: only the last step may be missing | taken, changes nothing |
+| boolean | a clean `{}` takes its place, then as an object | taken, changes nothing |
 | text, number, null | `bad-shape` | taken, changes nothing |
 | array | an index inside it, or equal to its length (an append), is taken and the array kept; any other step is `bad-shape` | its own index or `length` as the last step is `sparse-hole`; else taken |
-| bytes | an index or `length` reads a number, so a step below that is `bad-shape`; any other name is `shape-rule.3`'s | an index inside them as the last step is taken, and spreads the others into an object (3.6); else taken, changes nothing |
+| bytes | an index inside them or `length` reads a number, so a step below that is `bad-shape`, and one below an index past them `absent-path`; any other name is `shape-rule.3`'s | an index inside them as the last step is taken, and spreads the others into an object (3.6); else taken, changes nothing |
 
-"Taken, changes nothing" still logs a remove, so the row's version moves. The rules refuse exactly what the log end refuses, so a legal write beside bytes always goes through (V5-48, V5-50, V5-59). Not built yet: `shape-rule.1`, `absent-path` for a missing parent (SURFACE 7.2 item 13).
+"Taken, changes nothing" still logs a remove, so the row's version moves. The rules refuse exactly what the log end refuses, so a legal write beside bytes always goes through (V5-48, V5-50, V5-59).
 
 #### Guards
 
@@ -397,7 +399,7 @@ A resource opened with `rows: false`, which API.md calls a stream (SURFACE 5.18)
 |---|---|---|---|
 | sent again by the client | `moved`, `gap`, `retry` | none | at once |
 | the caller's or left out | `forbidden`, `LEFT_OUT` | none | at once |
-| final | `conflict`, `absent-row`, `bad-shape`, `bad-key`, `no-rows`, `sparse-hole`, `too-large`, `field-ttl`, `cross-partition`, `unencodable`, `room-too-large` | a first send's: none. A resend's, or a marked write's on any copy: an outcome record with its code | with no record, it rests on the log end; with one, at its commit |
+| final | `conflict`, `absent-row`, `absent-path`, `bad-shape`, `bad-key`, `no-rows`, `sparse-hole`, `too-large`, `field-ttl`, `cross-partition`, `unencodable`, `room-too-large` | a first send's: none. A resend's, or a marked write's on any copy: an outcome record with its code | with no record, it rests on the log end; with one, at its commit |
 
 A first send is copy 0 (`client-sessions.7`). A resend's refusal is logged so that every copy of the ask gets the same answer though the row changes; the slot's mark then covers it. `too-large` is not logged when even the row's steps could not fit a batch, nor for a call.
 
@@ -574,7 +576,7 @@ A server folds a field edit into bytes, and a client folds the same record throu
 
 The version moves even when the value does not (`row-version.1`).
 
-**Where the laws are not enough**, the judge refuses the write before it reaches the fold (`shape-rule.2`, `.3`; 2.5, "Shape rules"). One of its refusals, `sparse-hole`, stands where `data` 5 throws.
+**Where the laws are not enough**, the judge refuses the write before it reaches the fold (`shape-rule.1` to `.3`; 2.5, "Shape rules"). One of its refusals, `sparse-hole`, stands where `data` 5 throws.
 - Two edges are taken and copied from `data` 5. A write to an index inside an array, or at its end, keeps the array. A write below bytes at an index or `length` spreads the bytes into keys `0`, `1`, and on, with their numbers; so does a remove of one of the numbers, for those left. The keys nest one deeper than the bytes did, so where that passes 60 the remove is `bad-shape`, logged on a resend: no copy could read a record of that row, and a client sends such a remove, since the row alone shows it.
 - A step by one of the other eleven names of `Object.prototype` is left out, with the internal code (7.3 item 11). It is not copied, because `data` 5 reads a step as a JavaScript property: an inherited name reads what the prototype holds, so the two sides would split, and engines differ in it. `wire`'s edits refuse those names themselves too (`Refused::Inherited`).
 
@@ -622,6 +624,7 @@ An off form is a block (skipped), a guard (lets all through) or a value (the pla
 | `row-store.4` | `window.rs` | block: no notice at a listened take |
 | `shape-rule.3` | `end_value.rs` | guard: the field write is taken |
 | `shape-rule.2` | `judge.rs` | guard: the write or the remove is taken |
+| `shape-rule.1` | `end_value.rs` | guard: the write is taken, and the apply's fold makes a clean `{}` for the parent |
 | `stream-numbers.12` | `step.rs` | value: the call's stream and number |
 | `stream-numbers.13` | `step.rs` | guard: a late question judged, while the copy leads |
 | `writer-judging.9` | `step.rs` | guard: no guard check on a step's write |
@@ -847,7 +850,7 @@ What this page designs is built, but for:
 
 - the cuts owed for PK1, PK2, PK3 and PK6, due by the first release (V5-63; 7.2);
 - the warming of the apply from bytes, and rules that give room back (7.2);
-- `shape-rule.1`, and a merge inside a batch (SURFACE 7.2 items 13 and 17);
+- a merge inside a batch (SURFACE 7.2 item 17);
 - the read of system records in a group's log, which comes with healing (7.2; HEAL 6);
 - the drop of a window that grows past a set size, `row-store.8` (HEAL 2.16);
 - the counting allocator, if the owner allows it (7.3 item 12).

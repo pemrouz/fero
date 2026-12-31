@@ -17,6 +17,8 @@ pub const DONE: u8 = 0;
 pub const BAD_KEY: u8 = 3;
 pub const BAD_SHAPE: u8 = 5;
 pub const ABSENT_ROW: u8 = 15;
+/// `absent-path`: a field write whose parent field is not there.
+pub const ABSENT_PATH: u8 = 16;
 /// `sparse-hole`, a remove of an array's own item or its `length`
 /// (`shape-rule.2`, V5-59).
 pub const SPARSE_HOLE: u8 = 17;

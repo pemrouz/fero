@@ -35,7 +35,7 @@
 extern crate alloc;
 
 use alloc::collections::BTreeMap;
-use kernel::judge::{ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, GAP, LEFT_OUT, SPARSE_HOLE};
+use kernel::judge::{ABSENT_PATH, ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, GAP, LEFT_OUT, SPARSE_HOLE};
 use kernel::{EndItem, Group, GroupOpts, TableItem};
 #[cfg(feature = "switch")]
 use rule::copy::bites_each;
@@ -812,7 +812,7 @@ fn a_field_write_below_bytes_by_a_name_is_refused() {
     // none: taken.
     j.asks(&[
         set("z", &[], obj(&[("b", bytes())]), 10),
-        set("w", &[], obj(&[]), 11),
+        set("w", &[], obj(&[("a", Value::Bool(true))]), 11),
         set("z", &["a"], Value::Int(1), 12),
         set("w", &["a", "b"], Value::Int(1), 13),
         set("z", &["b", "c"], Value::Int(1), 14),
@@ -932,26 +932,27 @@ fn a_gain_folds_bytes_judged_in_the_tail() {
 #[test]
 fn a_drop_lets_the_dropped_batchs_bytes_go() {
     let mut j = Bench::lead(1);
-    j.asks(&[set("x", &[], obj(&[]), 1)]);
+    j.asks(&[set("x", &[], obj(&[("b", Value::Bool(true))]), 1)]);
     j.through();
     j.asks(&[set("x", &["b"], Value::Bytes(vec![1]), 2)]);
     assert_eq!(j.count(), 1);
     j.seal();
     j.drop_batch(None);
-    // x is `{}` at the log end. A logged record of x makes the judge read
+    // x is `{b: true}` at the log end. A logged record of x makes the judge read
     // the log; a write below where the dropped bytes were is taken.
     j.asks(&[set("x", &["d"], Value::Bytes(vec![2]), 1).stream(20)]);
     j.asks(&[set("x", &["b", "c"], Value::Int(1), 1).stream(21)]);
-    assert_eq!((j.now(), j.count()), (vec![], 2), "x has no b at the log end: a write below it is taken");
+    assert_eq!((j.now(), j.count()), (vec![], 2), "x has no bytes at b at the log end: a write below it is taken");
     // A key only the dropped batch held leaves the overlay, and its id
     // may name another key next: that key must not read the dropped
     // bytes as its own.
     j.asks(&[set("q", &[], obj(&[("b", Value::Bytes(vec![1]))]), 1).stream(30)]);
     j.seal();
     j.drop_batch(None);
-    j.asks(&[set("r", &[], obj(&[]), 1).stream(31), set("r", &["d"], Value::Bytes(vec![1]), 1).stream(32)]);
+    j.asks(&[set("r", &[], obj(&[("b", Value::Bool(true))]), 1).stream(31)]);
+    j.asks(&[set("r", &["d"], Value::Bytes(vec![1]), 1).stream(32)]);
     j.asks(&[set("r", &["b", "c"], Value::Int(1), 1).stream(33)]);
-    assert_eq!((j.now(), j.count()), (vec![], 3), "r has no b at the log end: taken");
+    assert_eq!((j.now(), j.count()), (vec![], 3), "r has no bytes at b at the log end: taken");
 }
 
 /// A drop with a tail: the batch still in the log is folded and logged
@@ -959,14 +960,14 @@ fn a_drop_lets_the_dropped_batchs_bytes_go() {
 #[test]
 fn a_drop_with_a_tail_logs_the_tails_bytes_again() {
     let mut j = Bench::lead(1);
-    j.asks(&[set("x", &[], obj(&[]), 1)]);
+    j.asks(&[set("x", &[], obj(&[("e", Value::Bool(true))]), 1)]);
     j.through();
     j.asks(&[set("x", &["b"], Value::Bytes(vec![1]), 2)]);
     j.append();
     j.asks(&[set("x", &["b"], obj(&[]), 3), set("x", &["e"], Value::Bytes(vec![1]), 4)]);
     j.seal();
     j.drop_batch(None);
-    // At the log end x is `{b: bytes}`: entry 2 stays, the batch that put
+    // At the log end x is `{b: bytes, e: true}`: entry 2 stays, the batch that put
     // `{}` over the bytes and the bytes at e is gone.
     j.asks(&[
         set("x", &["c"], Value::Int(1), 1).stream(20),
@@ -974,7 +975,7 @@ fn a_drop_with_a_tail_logs_the_tails_bytes_again() {
         set("x", &["b", "c"], Value::Int(1), 1).stream(22),
     ]);
     rests(&j, refused(1, BAD_SHAPE));
-    assert_eq!(j.count(), 2, "beside them, and below e, which the drop took away, taken");
+    assert_eq!(j.count(), 2, "beside them, and below e, whose bytes the drop took away, taken");
 }
 
 /// A loss empties the bytes log, and a gain with no tail starts with it
@@ -983,7 +984,7 @@ fn a_drop_with_a_tail_logs_the_tails_bytes_again() {
 #[test]
 fn a_loss_then_a_gain_with_no_tail_forgets_the_lost_bytes() {
     let mut j = Bench::lead(1);
-    j.asks(&[set("x", &[], obj(&[]), 1)]);
+    j.asks(&[set("x", &[], obj(&[("b", Value::Bool(true))]), 1)]);
     j.through();
     j.asks(&[set("x", &["b"], Value::Bytes(vec![1]), 2)]);
     // Sealed, and the term lost before the append.
@@ -992,7 +993,7 @@ fn a_loss_then_a_gain_with_no_tail_forgets_the_lost_bytes() {
     j.gain(3);
     j.asks(&[set("x", &["d"], Value::Bytes(vec![2]), 1).stream(20)]);
     j.asks(&[set("x", &["b", "c"], Value::Int(1), 1).stream(21)]);
-    assert_eq!((j.now(), j.count()), (vec![], 2), "x has no b at the log end: taken");
+    assert_eq!((j.now(), j.count()), (vec![], 2), "x has no bytes at b at the log end: taken");
 }
 
 #[test]
@@ -1507,10 +1508,10 @@ mod counted {
 }
 
 /// The code the log end refuses a field write (or, with `rm`, a field
-/// remove) at `path` with, of the four the judge reads from the path and
+/// remove) at `path` with, of the five the judge reads from the path and
 /// the value there (DESIGN 2.5), by `wire`'s own reads: `bad-key` for
 /// `__proto__`, left out for another inherited name, `bad-shape` below
-/// bytes by a name (`shape-rule.3`), then `shape-rule.2`'s kinds. `None`
+/// bytes by a name (`shape-rule.3`), then `shape-rule.1` and `.2`'s kinds. `None`
 /// when none of them refuses it, or the row is not there (`cur`), where
 /// other rules answer.
 fn shape_code(cur: Option<&[u8]>, path: &[Step<'_>], rm: bool) -> Option<u8> {
@@ -1527,6 +1528,7 @@ fn shape_code(cur: Option<&[u8]>, path: &[Step<'_>], rm: bool) -> Option<u8> {
     }
     match shape_at(cur, path, rm).expect("a row the fold wrote reads") {
         Shape::Fits => None,
+        Shape::AbsentPath => Some(ABSENT_PATH),
         Shape::BadShape => Some(BAD_SHAPE),
         Shape::SparseHole => Some(SPARSE_HOLE),
     }
@@ -1640,13 +1642,13 @@ fn seeded_judge_refuses_exactly_what_the_log_end_refuses() {
                         // path alone, `__proto__` refused `bad-key`; a
                         // write below bytes by a name is refused
                         // `bad-shape` (V5-50); and since V5-59 the kinds on
-                        // the path refuse `bad-shape` or `sparse-hole`.
+                        // the path refuse `shape-rule.1`'s and `.2`'s codes.
                         let code = j
                             .now()
                             .iter()
                             .chain(j.waiting().get(waited..).unwrap_or_default())
                             .map(|w| w.code)
-                            .find(|&c| [LEFT_OUT, BAD_SHAPE, BAD_KEY, SPARSE_HOLE].contains(&c));
+                            .find(|&c| [LEFT_OUT, ABSENT_PATH, BAD_SHAPE, BAD_KEY, SPARSE_HOLE].contains(&c));
                         let want = if path.is_empty() { None } else { shape_code(cur.as_deref(), &steps[..], rm) };
                         assert_eq!(
                             code, want,
@@ -1793,7 +1795,7 @@ fn needs_door(sits: Sits, ask: &Ask) -> bool {
 /// number or null is refused `bad-shape`, and below an array by a name,
 /// by `length` or by an index past its end; a remove of an array's item
 /// or of its `length` is refused `sparse-hole`; any other remove below
-/// them is taken, as is a write below a boolean or a field not there.
+/// them is taken, as is a write one step below a boolean or an object.
 /// Each row with the door and without it: without, a walk that needs a
 /// held batch panics naming the rule, and every other answer is the same.
 #[test]
@@ -1814,7 +1816,7 @@ fn shape_rule_2_reads_each_parents_kind_at_the_log_end() {
         (arr.clone(), remove("x", &["p", "5"], 7), None),
         (Value::Int(5), remove("x", &["p", "a", "b"], 7), None),
         (Value::Bool(true), set("x", &["p", "a"], Value::Int(5), 7), None),
-        (obj(&[]), set("x", &["p", "a", "b"], Value::Int(5), 7), None),
+        (obj(&[]), set("x", &["p", "a"], Value::Int(5), 7), None),
     ];
     for (parent, ask, want) in &cases {
         for sits in SITS {
@@ -1958,7 +1960,7 @@ fn an_overlay_key_moved_to_its_place_keeps_its_later_rows() {
 
 /// What the log end answers a write or remove at `path` of a row whose
 /// log-end value is `row`, read by the seeded test's own walk of the value
-/// as a tree (DESIGN 2.5, `shape-rule.2`'s frame and `shape-rule.3`): the
+/// as a tree (DESIGN 2.5, `shape-rule.1` to `.3`): the
 /// code it is refused with, or `None` when it is taken. A first step whose
 /// parent refuses decides.
 fn model_answer(row: Option<&Value>, path: &[&str], rm: bool) -> Option<u8> {
@@ -1996,11 +1998,16 @@ fn model_answer(row: Option<&Value>, path: &[&str], rm: bool) -> Option<u8> {
             .flatten()
     };
     let refuse = |code: u8| (!rm).then_some(code);
+    let gone = |last: bool| if last { None } else { refuse(ABSENT_PATH) };
     for (i, name) in path.iter().enumerate() {
         let last = i + 1 == path.len();
         cur = match cur {
-            Value::Object(fields) => &fields.iter().find(|f| f.0 == *name)?.1,
-            Value::Undefined | Value::Bool(_) => return None,
+            Value::Object(fields) => match fields.iter().find(|f| f.0 == *name) {
+                Some(f) => &f.1,
+                None => return gone(last),
+            },
+            Value::Undefined => return refuse(ABSENT_PATH),
+            Value::Bool(_) => return gone(last),
             Value::Null | Value::Int(_) | Value::Float(_) | Value::Text(_) => return refuse(BAD_SHAPE),
             Value::Array(items) => match index(name) {
                 Some(k) if k < items.len() => {
@@ -2009,7 +2016,7 @@ fn model_answer(row: Option<&Value>, path: &[&str], rm: bool) -> Option<u8> {
                     }
                     &items[k]
                 }
-                Some(k) if k == items.len() && !rm => return None,
+                Some(k) if k == items.len() && !rm => return gone(last),
                 _ if rm => return (last && *name == "length").then_some(SPARSE_HOLE),
                 _ => return Some(BAD_SHAPE),
             },
@@ -2020,7 +2027,7 @@ fn model_answer(row: Option<&Value>, path: &[&str], rm: bool) -> Option<u8> {
                     // `shape-rule.3`: a name below bytes.
                     None => return refuse(BAD_SHAPE),
                 };
-                return if number && !last { refuse(BAD_SHAPE) } else { None };
+                return if number && !last { refuse(BAD_SHAPE) } else { gone(last) };
             }
         };
     }

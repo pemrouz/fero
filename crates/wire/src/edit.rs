@@ -239,14 +239,18 @@ pub fn names_inherited_but_proto<'s>(path: impl FieldPath<'s>) -> bool {
     false
 }
 
-/// What `shape-rule.2` reads of a write at a path ([`shape_at`]).
+/// What `shape-rule.1` and `.2` read of a write at a path ([`shape_at`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[must_use]
 pub enum Shape {
     /// The rule refuses nothing: every parent the path walks takes the
-    /// step, or a step reaches a place where the rest of the path makes a
-    /// clean `{}` (or, for a remove, changes nothing).
+    /// step, or, for a remove, a step reaches a place where the rest of
+    /// the path changes nothing.
     Fits,
+    /// A field write with a parent that is missing or holds `undefined`,
+    /// where the edit would make a clean `{}` (`shape-rule.1`,
+    /// `absent-path`).
+    AbsentPath,
     /// A field write whose parent is a text, a number or null, or an array
     /// stepped by a name, `length` or an index past its end (`bad-shape`).
     BadShape,
@@ -255,11 +259,11 @@ pub enum Shape {
     SparseHole,
 }
 
-/// What `shape-rule.2` reads of a field write of `path` on `row`, or with
-/// `remove` of a field remove, `row` being the row's value at the log end
-/// (V5-59; the kernel's design 2.5, "How the judge reads the log end for
-/// `shape-rule.2`"). One walk, a step at a time, each step read by the
-/// kind of its parent, the first that refuses deciding:
+/// What `shape-rule.1` and `.2` read of a field write of `path` on `row`,
+/// or with `remove` of a field remove, `row` being the row's value at the
+/// log end (V5-59; the kernel's design 2.5, "Shape rules"). One walk, a
+/// step at a time, each step read by the kind of its parent, the first
+/// that refuses deciding:
 /// - an object: the step reads its field, absent or its value;
 /// - an array: an index below its length reads the item; an index equal
 ///   to it is an append, with nothing below it; any other step refuses a
@@ -273,8 +277,11 @@ pub enum Shape {
 ///   any other name is `shape-rule.3`'s, judged before, so the walk stops
 ///   there with no refusal of its own. A remove through bytes is not this
 ///   rule's;
-/// - absent, undefined or a boolean: a write makes a clean `{}` there and
-///   a remove changes nothing, so the walk stops with no refusal.
+/// - a boolean: a write makes a clean `{}` in its place;
+/// - absent or undefined: a write is [`Shape::AbsentPath`].
+///
+/// A remove past a boolean, or past what is absent or undefined, changes
+/// nothing.
 ///
 /// A path that names an inherited name is never walked by the judge: it
 /// is refused or left out before. `row` is one value read strictly already.
@@ -292,6 +299,7 @@ pub fn shape_at<'s>(row: &[u8], path: impl FieldPath<'s>, remove: bool) -> Resul
         let name = step.name(&mut buf);
         let below = match part(cur)? {
             Part::Object(fields) => fields.find(name)?,
+            Part::Undefined if !remove => return Ok(Shape::AbsentPath),
             Part::Undefined | Part::Bool(_) => None,
             Part::Null | Part::Int(_) | Part::Float(_) | Part::Text(_) => {
                 return Ok(if remove { Shape::Fits } else { Shape::BadShape });
@@ -332,7 +340,8 @@ pub fn shape_at<'s>(row: &[u8], path: impl FieldPath<'s>, remove: bool) -> Resul
         };
         match below {
             Some(v) => cur = v,
-            None => return Ok(Shape::Fits),
+            // The last step may be missing: the write makes it.
+            None => return Ok(if remove || last { Shape::Fits } else { Shape::AbsentPath }),
         }
     }
     Ok(Shape::Fits)

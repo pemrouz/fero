@@ -7,7 +7,7 @@
 
 use rule::rule;
 use wire::change::Change;
-use wire::code::{ABSENT_ROW, BAD_SHAPE, CONFLICT, SPARSE_HOLE, TOO_LARGE};
+use wire::code::{ABSENT_PATH, ABSENT_ROW, BAD_SHAPE, CONFLICT, SPARSE_HOLE, TOO_LARGE};
 use wire::edit::{leaf_at, remove_at, set_at, set_each, shape_at, Edit, FieldPath, Leaf, Shape};
 use wire::flow::ROW_CAP;
 use wire::num::{ix, len64, Reader};
@@ -154,10 +154,11 @@ impl Group {
     /// or `length`, which `wire`'s edits refuse (`Inherited`) and `data` 5
     /// does not (`shape-rule.3`, V5-50, judged first); then, with `shape`
     /// on, `bad-shape` or `sparse-hole` by the kinds of the path's parents
-    /// (`shape-rule.2`, V5-59). `shape-rule.3` reads only where bytes may
-    /// sit: `ba` for a place at its applied version, `bp` or the overlay's
-    /// flag past it. So the judge refuses exactly what the log end refuses
-    /// (V5-48). Then whether the field is there, and what it holds for an
+    /// (`shape-rule.2`, V5-59) and `absent-path` for a write with one that
+    /// is missing (`shape-rule.1`; SURFACE 5.6 pick 13). `shape-rule.3`
+    /// reads only where bytes may sit: `ba` for a place at its applied
+    /// version, `bp` or the overlay's flag past it. So the judge refuses
+    /// exactly what the log end refuses (V5-48). Then whether the field is there, and what it holds for an
     /// op, or for a whole row what the row holds; and whether an `equals`
     /// guard's operand is what the path holds (5.11), compared in the
     /// group's room for keys, which after the compare gives back what it
@@ -197,6 +198,8 @@ impl Group {
         if want.shape {
             read.refusal = match shape_at(value, path, remove) {
                 Ok(Shape::Fits) => None,
+                // Off, the write is taken, and a clean `{}` is made there.
+                Ok(Shape::AbsentPath) => rule!("shape-rule.1", Some(ABSENT_PATH), off = None),
                 Ok(Shape::BadShape) => Some(BAD_SHAPE),
                 Ok(Shape::SparseHole) => Some(SPARSE_HOLE),
                 Err(why) => panic!("shape-rule.2: a row at the log end does not read: {why:?}"),

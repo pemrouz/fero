@@ -4,7 +4,7 @@
 //! as a [`Said`].
 
 use kernel::judge::CONFLICT;
-use kernel::{Answer, CallAsk, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply, TableItem};
+use kernel::{Answer, CallAsk, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem};
 use wire::ask::{AskParts, Item, Write};
 use wire::num::{len64, put_varint};
 use wire::step::{flag, put_look, put_question, said, End};
@@ -182,6 +182,20 @@ fn tail(log: &[Logged], applied: u64) -> Vec<Entry<'_>> {
 }
 
 impl Bench {
+    /// The version's sequence a row holds at the log end.
+    pub fn end_seq(&self, row: &str) -> u64 {
+        let want = key(P, row);
+        let mut found = 0;
+        self.g.log_end(&self.c, &mut |e| {
+            if let EndItem::Row { key, version, .. } = e {
+                if key == want {
+                    found = version.seq();
+                }
+            }
+        });
+        found
+    }
+
     /// A new copy that leads in `term`, with nothing to fold.
     pub fn lead(term: u64) -> Bench {
         let mut b = Bench::follower();

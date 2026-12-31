@@ -1247,9 +1247,16 @@ fn shape_at_reads_each_parent_by_its_kind() {
         ("b", Value::Bool(true)),
         ("y", Value::Bytes(vec![1, 2])),
     ]);
-    // Objects, absent fields, undefined and booleans take any step below.
-    for path in [vec![s("o"), s("x")], vec![s("o"), s("q"), s("r")], vec![s("u"), s("r")], vec![s("b"), s("r")]] {
+    // Objects and booleans take any step below, absent or not.
+    for path in [vec![s("o"), s("x")], vec![s("o"), s("q")], vec![s("q")], vec![s("b"), s("r")]] {
         assert_eq!(at(&row, &path, false), Shape::Fits, "{path:?}");
+        assert_eq!(at(&row, &path, true), Shape::Fits, "{path:?}");
+    }
+    // A parent absent, undefined, or below what a boolean gives way to
+    // refuses a write; a remove past it changes nothing.
+    let below = |a, b| vec![s(a), s("q"), s(b)];
+    for path in [below("o", "r"), below("q", "r"), vec![s("u"), s("r")], below("u", "r"), below("b", "r")] {
+        assert_eq!(at(&row, &path, false), Shape::AbsentPath, "{path:?}");
         assert_eq!(at(&row, &path, true), Shape::Fits, "{path:?}");
     }
     // A text, a number, a float and null refuse a write below them; a
@@ -1265,13 +1272,13 @@ fn shape_at_reads_each_parent_by_its_kind() {
     assert_eq!(at(&n(1), &[s("x")], false), Shape::BadShape);
     assert_eq!(at(&Value::Null, &[s("x")], false), Shape::BadShape);
     assert_eq!(at(&Value::Bool(false), &[s("x")], false), Shape::Fits);
-    assert_eq!(at(&U, &[s("x")], false), Shape::Fits);
+    assert_eq!(at(&U, &[s("x")], false), Shape::AbsentPath);
     // An array: an index inside it or at its end is taken, and a step
     // below an item reads the item; a name, `length` or an index past its
     // end refuses a write.
     assert_eq!(at(&row, &[s("a"), Step::Number(1)], false), Shape::Fits);
     assert_eq!(at(&row, &[s("a"), Step::Number(2)], false), Shape::Fits);
-    assert_eq!(at(&row, &[s("a"), Step::Number(2), s("x")], false), Shape::Fits);
+    assert_eq!(at(&row, &[s("a"), Step::Number(2), s("x")], false), Shape::AbsentPath);
     assert_eq!(at(&row, &[s("a"), Step::Number(0), s("x")], false), Shape::Fits);
     assert_eq!(at(&row, &[s("a"), Step::Number(1), s("x")], false), Shape::BadShape);
     assert_eq!(at(&row, &[s("a"), Step::Number(3)], false), Shape::BadShape);
@@ -1296,7 +1303,8 @@ fn shape_at_reads_each_parent_by_its_kind() {
     assert_eq!(at(&row, &[s("y"), Step::Number(0)], false), Shape::Fits);
     assert_eq!(at(&row, &[s("y"), Step::Number(0), s("x")], false), Shape::BadShape);
     assert_eq!(at(&row, &[s("y"), s("length"), s("x")], false), Shape::BadShape);
-    assert_eq!(at(&row, &[s("y"), Step::Number(5), s("x")], false), Shape::Fits);
+    assert_eq!(at(&row, &[s("y"), Step::Number(5)], false), Shape::Fits);
+    assert_eq!(at(&row, &[s("y"), Step::Number(5), s("x")], false), Shape::AbsentPath);
     assert_eq!(at(&row, &[s("y"), s("x"), s("q")], false), Shape::Fits);
     assert_eq!(at(&row, &[s("y"), Step::Number(0)], true), Shape::Fits);
     // The first step that refuses decides: a hole past a text is not read.
@@ -1316,26 +1324,30 @@ fn proto_is_told_apart_from_the_other_inherited_names() {
     assert!(!names_proto(p) && !names_inherited_but_proto(p) && !names_inherited(p));
 }
 
-/// `shape-rule.2` read on a row of the model of data 5, by the rule's own
-/// words: each step's parent by its kind, the first refusal deciding.
+/// `shape-rule.1` and `.2` read on a row of the model of data 5, by the
+/// rules' own words: each step's parent by its kind, the first refusal
+/// deciding.
 fn model_shape(row: &Js, path: &[String], remove: bool) -> wire::edit::Shape {
     use wire::edit::Shape;
     let mut cur = row.clone();
     for (k, p) in path.iter().enumerate() {
         let last = k + 1 == path.len();
+        // What the step leads to is not there.
+        let gone = if remove || last { Shape::Fits } else { Shape::AbsentPath };
         cur = match &cur {
             Js::Object(f) => match f.iter().find(|(key, _)| key == p) {
                 Some((_, v)) => v.clone(),
-                None => return Shape::Fits,
+                None => return gone,
             },
-            Js::Undefined | Js::Bool(_) => return Shape::Fits,
+            Js::Undefined => return if remove { Shape::Fits } else { Shape::AbsentPath },
+            Js::Bool(_) => return gone,
             Js::Null | Js::Num(_) | Js::Float(_) | Js::Text(_) => {
                 return if remove { Shape::Fits } else { Shape::BadShape };
             }
             Js::Array(a) => match index(p) {
                 Some(i) if i < a.len() && remove && last => return Shape::SparseHole,
                 Some(i) if i < a.len() => a[i].clone(),
-                Some(i) if i == a.len() && !remove => return Shape::Fits,
+                Some(i) if i == a.len() && !remove => return gone,
                 _ if remove => return if last && p == "length" { Shape::SparseHole } else { Shape::Fits },
                 _ => return Shape::BadShape,
             },
@@ -1345,10 +1357,7 @@ fn model_shape(row: &Js, path: &[String], remove: bool) -> wire::edit::Shape {
                     None if p == "length" => true,
                     None => return Shape::Fits,
                 };
-                if remove || !number || last {
-                    return Shape::Fits;
-                }
-                return Shape::BadShape;
+                return if number && !remove && !last { Shape::BadShape } else { gone };
             }
         };
     }
@@ -1359,7 +1368,7 @@ fn model_shape(row: &Js, path: &[String], remove: bool) -> wire::edit::Shape {
 fn seeded_shape_at_reads_as_the_rule_and_keeps_the_edits_from_their_splits() {
     use wire::edit::{shape_at, Shape};
     let mut rng = Rng(0x510e_527f_ade6_82d1);
-    let (mut fits, mut bad, mut holes) = (0u32, 0u32, 0u32);
+    let (mut fits, mut absent, mut bad, mut holes) = (0u32, 0u32, 0u32, 0u32);
     for _ in 0..40_000 {
         let row = rng.value(3);
         let row_js = js(&row);
@@ -1374,6 +1383,7 @@ fn seeded_shape_at_reads_as_the_rule_and_keeps_the_edits_from_their_splits() {
             assert_eq!(got, model_shape(&row_js, &path, remove), "{row:?} {path:?} remove {remove}");
             match got {
                 Shape::Fits => fits += 1,
+                Shape::AbsentPath => absent += 1,
                 Shape::BadShape => bad += 1,
                 Shape::SparseHole => holes += 1,
             }
@@ -1383,16 +1393,17 @@ fn seeded_shape_at_reads_as_the_rule_and_keeps_the_edits_from_their_splits() {
                 if !inherited(&row_js, &path, false) {
                     assert_eq!(got == Shape::SparseHole, path_delete(&row_js, &path).is_err(), "{row:?} {path:?}");
                 }
-            } else if got == Shape::Fits && !inherited(&row_js, &path, true) {
-                // A write the rule takes meets no split: the edits give data
-                // 5's row.
+            } else if got != Shape::BadShape && !inherited(&row_js, &path, true) {
+                // A write `shape-rule.2` takes meets no split: the edits
+                // give data 5's row, under a missing parent too.
                 let mut splits = 0;
                 let _ = path_copy(&row_js, &path, &js(&n(1)), &mut splits);
                 assert_eq!(splits, 0, "{row:?} {path:?}");
             }
         }
     }
-    assert!(fits > 20_000 && bad > 5_000 && holes > 300, "{fits} taken, {bad} bad-shape, {holes} holes");
+    let said = format!("{fits} taken, {absent} absent-path, {bad} bad-shape, {holes} holes");
+    assert!(fits > 20_000 && absent > 1_000 && bad > 5_000 && holes > 300, "{said}");
 }
 
 // S3 (spec/SURFACE.md 5.12): `set_each`, a run of field sets one step

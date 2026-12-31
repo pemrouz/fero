@@ -8,8 +8,8 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 
 use kernel::judge::{
-    ABSENT_ROW, BAD_ARG, BAD_KEY, BAD_SHAPE, CONFLICT, CROSS_PARTITION, FENCED, FIELD_TTL, LEFT_OUT, SPARSE_HOLE,
-    UNENCODABLE,
+    ABSENT_PATH, ABSENT_ROW, BAD_ARG, BAD_KEY, BAD_SHAPE, CONFLICT, CROSS_PARTITION, FENCED, FIELD_TTL, LEFT_OUT,
+    SPARSE_HOLE, UNENCODABLE,
 };
 use wire::change::put_steps;
 use wire::code::RETRY;
@@ -154,6 +154,7 @@ impl Model {
             }
             match shape_at(&row.value, path, gone).unwrap() {
                 Shape::Fits => {}
+                Shape::AbsentPath => return Err((ABSENT_PATH, None)),
                 Shape::BadShape => return Err((BAD_SHAPE, None)),
                 Shape::SparseHole => return Err((SPARSE_HOLE, None)),
             }

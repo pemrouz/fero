@@ -71,6 +71,5 @@ Each goes to the plain model of [beside.rs](../../crates/sim/src/beside.rs), bef
 
 - With `row-store.7` (slice 3): the free list. The runs must see a place given to another key, and one held back because a judged record named it.
 - With slice 4's code ([SURFACE](../../spec/SURFACE.md) 2.2, 5.2): the hold, with its six planted mistakes, and the step, with its ten.
-- With `shape-rule.1` (SURFACE 7.2 item 13): `absent-path`.
 - Before a leader answers any code from 70 to 89: a resend refused outside the log and told `unknown` while an earlier copy is in flight ([server DESIGN](../../server/DESIGN.md) 7.2).
 - If SHAPES question 34 gives a key's depth to its resource, the runs' keys change.

@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 
 use super::shapes::{self, Step, Value};
 use crate::num::{ix64, len64};
-use crate::words::{Key, Val, BAD_SHAPE, SPARSE_HOLE};
+use crate::words::{Key, Val, ABSENT_PATH, BAD_SHAPE, SPARSE_HOLE};
 
 /// A value as a tree. Object fields keep the order they were written in.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,7 +65,7 @@ impl Tree {
         }
     }
 
-    /// What `shape-rule.2` refuses of a field write at `path`, or with
+    /// What `shape-rule.1` and `.2` refuse of a field write at `path`, or with
     /// `remove` a field remove, on this value, the row's at the log end
     /// (V5-59; the kernel's design 2.5): the first parent that refuses
     /// decides. A text, a number or null refuses a write, `bad-shape`. An
@@ -74,27 +74,34 @@ impl Tree {
     /// refuses a write, `bad-shape`, and a remove's last step that is an
     /// item of it or its `length` is `sparse-hole`. One of some bytes, or
     /// their `length`, is a number, so a write below it is `bad-shape`.
-    /// Absent, `undefined` or a boolean ends the walk: no refusal of this
-    /// rule.
+    /// A boolean gives way to a clean `{}`. A parent that is absent or
+    /// `undefined` refuses a write, `absent-path`. A remove past any of
+    /// these changes nothing.
     pub fn shape(&self, path: &[Vec<u8>], remove: bool) -> Option<u8> {
+        let gone = |last: bool| (!remove && !last).then_some(ABSENT_PATH);
         let mut cur = self;
         for (n, step) in path.iter().enumerate() {
             let last = n + 1 == path.len();
             cur = match cur {
-                Tree::Object(_) => cur.child(step)?,
+                Tree::Object(_) => match cur.child(step) {
+                    Some(below) => below,
+                    None => return gone(last),
+                },
                 Tree::Null | Tree::Int(_) | Tree::Text(_) => return (!remove).then_some(BAD_SHAPE),
                 Tree::Array(items) => match item_index(step) {
                     Some(i) if i < len64(items) && remove && last => return Some(SPARSE_HOLE),
                     Some(i) if i < len64(items) => &items[ix64(i)],
-                    Some(i) if i == len64(items) && !remove => return None,
+                    Some(i) if i == len64(items) && !remove => return gone(last),
                     _ if remove => return (last && step == b"length").then_some(SPARSE_HOLE),
                     _ => return Some(BAD_SHAPE),
                 },
                 Tree::Bytes(b) => {
                     let number = step == b"length" || item_index(step).is_some_and(|i| i < len64(b));
-                    return (number && !last && !remove).then_some(BAD_SHAPE);
+                    let past = !number && item_index(step).is_some();
+                    return if past { gone(last) } else { (number && !last && !remove).then_some(BAD_SHAPE) };
                 }
-                Tree::Undefined | Tree::False | Tree::True => return None,
+                Tree::Undefined => return gone(false),
+                Tree::False | Tree::True => return gone(last),
             };
         }
         None
