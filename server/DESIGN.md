@@ -589,7 +589,7 @@ An open that waits (kind 15) is said in the server's log, as one line; its words
 - *The table is broken* (DISK 2.3): the refusal's words. An open not yet answered fails with them, a `FeroError` whose code is the refusal's name, and so does each later open of the name.
 - *Neither*: the home copy has heard of no leader for 10 s while it may not stand (HEAL 2.3). The line names the store's file for the name (`objects` beside the dir, SHAPES 6.1's name hash).
 
-Until a leader of the table's home group is known, `health()` lists it under `waits`: its name, the state (`waits for a holder`, `waits for room` or `broken`), since when, the file the line names (the table's folder for the last two) and the line. It is said again only when the table was led here in between, then lost.
+Until a leader of the table's home group is known, `health()` lists it under `waits`: its name, the state (`waits for a holder`, `waits for room` or `broken`), since when, the file the line names (the table's folder for the last two) and the line. It is said again when its words change, as when another server holds the table now, or when the table was led here in between, then lost.
 
 `server/config.ts` alone reads flags, `FERO_` variables and `fero.opt.ts` files (`config-cascade.1`, `.2`; [CONFIG.md](../spec/CONFIG.md) has the order, the refusals and the client pin).
 

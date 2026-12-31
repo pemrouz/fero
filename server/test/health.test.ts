@@ -72,7 +72,7 @@ test('an open that waits for a holder (kind 15) is said once in the log and list
   })
 })
 
-test('a table another server holds: the line names it, its computer and its record; said again only once the table was led here (DISK 2.10)', async () => {
+test('a table another server holds: the line names it, its computer and its record; said again once another server holds it, or once it was led here (DISK 2.10)', async () => {
   const said: string[] = []
   let why: Why | null = null
   await aroundMain({ say: (l) => { said.push(l) }, store: file, why: () => why, now: () => since + 50 }, async (line, m) => {
@@ -83,18 +83,36 @@ test('a table another server holds: the line names it, its computer and its reco
     assert.deepEqual([said, m.holders()], [[], []])
     why = { state: 'held', address: '10.0.0.2:4000', machine: 'host-b', file: '/r/data/#log/ab' }
     turn([WAITS, waits(1, since)])
-    why = { ...why, address: '10.0.0.3:4000' }
     turn([WAITS, waits(1, since)])
     assert.equal(said.length, 1, 'said once')
     assert.match(said[0]!, /^orders is waiting for the server at 10\.0\.0\.2:4000, .*machine id is host-b.* delete \/r\/data\/#log\/ab: orders then opens here\.$/)
-    assert.deepEqual(m.holders(), [{ name: 'orders', state: 'waits for a holder', since, file: '/r/data/#log/ab', line: said[0] }])
+    // 10.0.0.2 stopped, and 10.0.0.3 took the table before this server did.
+    why = { ...why, address: '10.0.0.3:4000', file: '/r/data/#log/cc' }
+    turn([WAITS, waits(1, since)])
+    assert.match(said[1] ?? '', /10\.0\.0\.3:4000.*#log\/cc/)
+    assert.deepEqual(m.holders(), [{ name: 'orders', state: 'waits for a holder', since, file: '/r/data/#log/cc', line: said[1] }])
     assert.equal(await outcome(open), 'waiting')
     turn([OPENED, opened(1)], [LEADERSHIP, leadership(1, true, 3)])
     assert.equal(m.holders().length, 1, 'its home group is not led yet')
     turn([LEADERSHIP, leadership(0, true, 3)])
     assert.deepEqual(m.holders(), [])
     turn([WAITS, waits(1, since + 40)])
-    assert.deepEqual([said.length, m.holders()[0]?.since], [2, since + 40], 'lost after it was led: said again')
+    assert.deepEqual([said.length, m.holders()[0]?.since], [3, since + 40], 'lost after it was led: said again')
+  })
+})
+
+test('an open no server was known to hold, once one does: the line names it, and no more what to delete to make the table new', async () => {
+  const said: string[] = []
+  let why: Why | null = null
+  await aroundMain({ say: (l) => { said.push(l) }, store: file, why: () => why, now: () => since + 20_000 }, async (line, m) => {
+    void fero('orders', { server: true })
+    const turn = (): void => { line.takes.push(take([WAITS, waits(1, since)])); m.turn() }
+    turn()
+    assert.match(m.holders()[0]?.line ?? '', /no server has answered/)
+    why = { state: 'held', address: '10.0.0.3:4000', machine: 'host-b', file: '/r/data/#log/cc' }
+    turn()
+    assert.match(m.holders()[0]?.line ?? '', /10\.0\.0\.3:4000.*#log\/cc/)
+    assert.equal(said.length, 2)
   })
 })
 

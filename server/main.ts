@@ -604,15 +604,15 @@ export class Main {
   }
 
   /**
-   * Kind 15: `r` waits, since `since`. Its line is said and health lists it, once for what it
-   * waits for until this server leads it. A broken table's open fails, as each later one does.
+   * Kind 15: `r` waits, since `since`. Its line is said and health lists it, once until the line
+   * changes or this server leads it. A broken table's open fails, as each later one does.
    */
   #waits(r: Res, since: number): void {
     const why = this.#why?.(r.name) ?? null
     // A holder that is gone by now, so the table is about to be held: no line, unless it waits on.
     if (why === null && this.#why !== null && wall() - since < UNLED_MS) return
     const said = waitLine(r.name, since, why, this.#store(r.name))
-    if (r.holder?.state === said.state) return
+    if (r.holder?.line === said.line) return
     r.holder = said
     this.say(said.line)
     if (why?.state !== 'broken') return
