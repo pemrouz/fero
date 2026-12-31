@@ -74,8 +74,8 @@ const w = fero.world({ rows: { orders, prices: { tea: { cents: 310 } } } })
 
 - **It is one plain object a name**, from each row's key to the row: what `fero get orders --json` prints. So rows saved from an app that runs are a file a test imports, and a file needs no way of its own.
 - **The name is bound from the start.** A client of it finds the rows with no server opened: the world serves them itself, with no methods and no check. It reads, links and writes as anywhere; what it writes stays in the world, never in the file.
-- **A server of the app's that opens the name finds them there**, as rows it had before it stopped: its methods and its `check` are on top, and the `check` is not asked about them, as live it is not about old rows. Its close closes the name, and it opens again with its rows as any other.
-- **They are written before the first open of the name is answered**, each a write of its own in the object's order. So a `changes()` reader from the earliest and a deriver get them, their versions are the first of the log, and no time passes. A row of them has no end: `ttl` is a write's.
+- **A server of the app's that opens the name finds them there**, as rows it had before it stopped: its methods and its `check` are on top, and the `check` is not asked about them, as live it is not about old rows. Its close closes the name, and it opens again with its rows as any other. A test opens its servers first here too: one that comes after a client's open joins the world's own serving of the name, so it is refused `config` if it brings methods or a check, as any second open beside a first is.
+- **They are written before the first open of the name is answered**, each a write of its own, a partition's in the object's order. So a `changes()` reader from the earliest and a deriver get them, their versions are the first of the log, and no time passes. A row of them has no end: `ttl` is a write's.
 - **What is no rows is refused** where it is given: `fero.world()` throws `config` for anything but an object of objects. A row that no write could write (a value fero cannot hold, a key past its cap) refuses the first open of the name, in the write's own words.
 
 ## 5. How it is made
@@ -102,7 +102,7 @@ A live process has three things of its own: a clock with its timers (client/src/
 
 - **W1, the world**: sections 1 to 5. Built.
 - **W2, the shuffle** (`world.3`, TEST-12): section 9. Built, but for what it does not part yet.
-- **W3, stand-ins** (`world.4`, TEST-04): section 4's rows. The live service and the tape join with tapes (slice 6), since both need the outside.
+- **W3, stand-ins** (`world.4`, TEST-04): section 4's rows. Built. The live service and the tape join with tapes (slice 6), since both need the outside.
 
 ## 7. The checks, fixed before the first run
 
@@ -120,7 +120,7 @@ In `server/test/test-world.test.ts` unless said. Each is red with the piece it n
 - **T10** In Rust (`crates/solo`): the driver's time jump equals a tick a millisecond: over 100 seeds of writes with ends, both give equal journal bytes.
 - **T11** The example of 1 runs as written (`examples/`).
 - **T16** A resource closed while a client holds it, and opened again a second later: the client's write made between, and its link, go on within 2 s of world time.
-- **T17** A name with rows and no server: a client's `get()` and link give each row; a `changes()` reader from the earliest gives each once, in the object's order; its write is told to a second client and is not in the next world; a method call on it is refused; the object given is as it was (`world.4`).
+- **T17** A name with rows and no server: a client's `get()` and link give each row; a `changes()` reader from the earliest gives each once, a partition's in the object's order; its write is told to a second client and is not in the next world; a method call on it is refused; the object given is as it was (`world.4`).
 - **T18** A server that opens a name with rows, with methods and a `check` that would refuse one of them, finds them all, and a method on one reads it; the next write the `check` refuses is refused. Closed, the name is not served, and opened again it has its rows.
 - **T19** `rows` that is no object of objects throws `config` and names what it is. A row that holds a function refuses the open of its name alone, and another name opens.
 

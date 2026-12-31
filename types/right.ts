@@ -135,3 +135,7 @@ fero.derive(visits, pages, (visit) => {
 const log = await fero<typeof visits>('visits')
 await log.data.ada.set({ page: '/' })
 for await (const e of log.data.changes({ from: 'earliest' })) is<typeof e.value, { page: string } | undefined>(true)
+
+// ---- A test world ----
+const w = fero.world({ seed: 2, start: new Date(0), rows: { prices: { tea: { cents: 310 }, 7: 'seven' } } })
+await w.advance('10m')

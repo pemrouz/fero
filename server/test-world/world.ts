@@ -6,6 +6,8 @@
 // server/line.ts's `standIn` and server/shared.ts's `setStage`). So an app's open starts its
 // server and its client as it does live, and its last close ends them.
 //
+// A name in `rows` is served by the world itself, until a server of the app's opens it.
+//
 // `advance` goes from one due time to the next. At each, fero's own goes first (the kernel's
 // clock, then the server's step and the client's tick), then the app's timers one at a time, and
 // after each the world comes to rest before anything else happens (`world.6`).
@@ -14,10 +16,12 @@ import { durationMs } from '../../client/src/duration.ts'
 import { idBytes, idText } from '../../client/src/id.ts'
 import { liveClient, stopClient } from '../../client/src/live.ts'
 import { rule } from '../../client/src/rule.ts'
+import { isFn, isPlainObject } from '../../client/src/lens.ts'
 import { type When, dateMs, install, seeded, uninstall, worldOn } from '../../client/src/world.ts'
 import type { Duration } from '../../client/src/types.ts'
 import { standIn } from '../line.ts'
-import { setStage, startsNow } from '../shared.ts'
+import { type ServerOpened, fero } from '../open.ts'
+import { type Stage, setStage, startsNow } from '../shared.ts'
 import { settingsNow, stopShell } from '../shell.ts'
 import { Clock } from './clock.ts'
 import { Core, PROJECT } from './core.ts'
@@ -33,7 +37,15 @@ export interface WorldOpts {
    * may live, each partition's own kept. On unless false.
    */
   shuffle?: boolean
+  /**
+   * Rows it begins with, by resource, then by each row's key: what `fero get <name> --json`
+   * prints. A client finds them with no server opened, and a server of the app's that opens the
+   * name has them from before.
+   */
+  rows?: Readonly<Record<string, Rows>>
 }
+/** A resource's rows, by key. */
+type Rows = Readonly<Record<string, unknown>>
 
 /** A test's own world. */
 export interface World {
@@ -59,13 +71,55 @@ const MOST = 8.64e15
 
 const wrong = (detail: string, hint: string): FeroError => refused('config', '', { detail, hint })
 
+/**
+ * Puts the rows a world begins with in place before the first open of their name is answered
+ * (`world.4`). A client's gets a server of the world's own, with no methods; a server's gets them
+ * through its own handle, its check not asked about them.
+ */
+const beginner = (rows: Readonly<Record<string, Rows>>): Stage['first'] => {
+  const owed = new Map(Object.entries(rows))
+  const under = new Map<string, Promise<unknown>>()
+  /** The options of the opens made here, which wait for nothing. */
+  const own = new WeakSet<object>()
+  const put = async (name: string, its: Rows, opts: Readonly<Record<string, unknown>>): Promise<ServerOpened> => {
+    const { check } = opts
+    let putting = true
+    const o = { ...opts, server: true, ...(isFn(check) ? { check: (next: unknown, now: unknown) => putting || check(next, now) } : {}) }
+    own.add(o)
+    const server = await fero(name, o) as ServerOpened
+    try {
+      await Promise.all(Object.entries(its).map(([key, row]) => server.set([key], row)))
+    } catch (e) {
+      await server.close()
+      throw e
+    }
+    putting = false
+    return server
+  }
+  return (name, opts, server, go) => {
+    if (own.has(opts)) return null
+    const before = under.get(name)
+    if (before !== undefined) return before.then(go, go)
+    // Off, a name is bound and has no rows, and nothing serves it.
+    const its = rule('world.4', () => owed.get(name), undefined)
+    if (its === undefined) return null
+    owed.delete(name)
+    const made = put(name, its, server ? opts : {})
+    under.set(name, made)
+    made.then(() => { under.delete(name) }, () => { under.delete(name); owed.set(name, its) })
+    return server ? made : made.then(go)
+  }
+}
+
 /** Begins a world, and puts this process in it. */
 export const world = (opts: WorldOpts = {}): World => {
-  const { seed = 1, start = START, shuffle = true, ...rest } = opts
+  const { seed = 1, start = START, shuffle = true, rows = {}, ...rest } = opts
   const more = Object.keys(rest)[0]
-  if (more !== undefined) throw wrong(`the option ${more}`, 'A world takes seed, start and shuffle.')
+  if (more !== undefined) throw wrong(`the option ${more}`, 'A world takes seed, start, shuffle and rows.')
   if (!Number.isSafeInteger(seed) || seed < 0) throw wrong(`a seed of ${String(seed)}`, 'Give seed as a whole number from 0.')
   if (typeof shuffle !== 'boolean') throw wrong(`a shuffle of ${String(shuffle)}`, 'Give shuffle as true or false.')
+  const odd = isPlainObject(rows) ? Object.keys(rows).find((name) => !isPlainObject(rows[name])) : ''
+  if (odd !== undefined) throw wrong(odd === '' ? 'rows that are no object' : `rows of ${odd} that are no object`, 'Give rows as { name: { key: row } }, as fero get <name> --json prints a name\'s.')
   const from = dateMs(start) ?? start as number
   if (!Number.isSafeInteger(from) || from < 0 || from > MOST) throw wrong(`a start of ${String(start)}`, 'Give start as a Date, or as milliseconds since 1970.')
   if (worldOn()) throw wrong('a second world in this process', 'Close the first one: a process has one world at a time.')
@@ -74,10 +128,10 @@ export const world = (opts: WorldOpts = {}): World => {
   const fill = seeded(BigInt(seed))
   const clock: Clock = new Clock(from, fill, () => { core.pump() }, () => core.loosen())
   const core = new Core(() => clock.now, () => { clock.moved() }, rule('world.3', () => shuffle, false))
-  const names = new Set<string>()
+  const names = new Set<string>(Object.keys(rows))
   install({ now: () => clock.now, fill, binds: (name) => names.has(name), timers: clock, leaseMs: LEASE_MS })
   standIn(core.addon)
-  setStage({ settings: { project: PROJECT, hosts: [HOST], me: 0, dir: '.' }, half: core.half, names })
+  setStage({ settings: { project: PROJECT, hosts: [HOST], me: 0, dir: '.' }, half: core.half, names, first: beginner(rows) })
   const back = clock.take()
 
   let over = false

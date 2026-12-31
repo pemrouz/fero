@@ -108,13 +108,17 @@ export const fero = (name: string, opts?: Readonly<Record<string, unknown>>): Pr
     return Promise.reject(refused('config', String(name), { detail: 'options that are not an object' }))
   }
   // In an app's test world, a server's open binds its name.
-  if (isServer(opts ?? {})) stageNow()?.names.add(name)
+  const stage = stageNow()
+  if (stage !== null && isServer(opts ?? {})) stage.names.add(name)
   // Under a world, a name it does not bind never makes a call or a frame (`world.1`).
   // Off, every name goes on, as live.
   if (typeof name === 'string' && !rule('world.1', () => binds(name), true)) {
     return Promise.reject(refused('unbound', name, { detail: 'a name this world does not bind', hint: 'Open its server in this world first.' }))
   }
   const call = opts ?? {}
+  const again = (): Promise<ServerOpened | Opened> => fero(name, opts)
+  const first = stage?.first(name, call, isServer(call), again) ?? null
+  if (first !== null) return first
   // The cascade's `server`, and below a client's `hosts` (config.ts). Whatever the reader
   // throws, the open rejects with it: it never throws.
   let c: ReturnType<typeof openConfig>
@@ -134,7 +138,6 @@ export const fero = (name: string, opts?: Readonly<Record<string, unknown>>): Pr
   // A server that is starting settles what this process runs with, for either role. One that
   // did not start leaves this open to its own settings.
   const under = startsNow()
-  const again = (): Promise<ServerOpened | Opened> => fero(name, opts)
   if (under !== null) return under.then(again, again)
   // Off, every open is a client's, whatever its options say.
   return rule('open.1', () => isServer(o), false) ? serve(name, o, c) : openHere(name, o, c)

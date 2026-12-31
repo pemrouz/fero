@@ -16,6 +16,8 @@ import { type FolderSettings, type OpenConfig, RUN_VAR, type Runs, developing, j
 import { BESIDE, inFolder, upInstead } from './folder.ts'
 import type { Settings } from './line.ts'
 import type { Main } from './main.ts'
+import type { ServerOpened } from './open.ts'
+import type { Opened } from '../client/src/index.ts'
 import { type Health, health, settingsNow, startShell } from './shell.ts'
 import { onExit } from './signals.ts'
 
@@ -27,6 +29,11 @@ export interface Stage {
   readonly half: Half
   /** The names its servers opened, which a client may open (`world.1`). */
   readonly names: Set<string>
+  /**
+   * An open of a name the world begins with rows of, answered once they are there (`world.4`);
+   * null when it owes the name none. `go` is the open once more.
+   */
+  readonly first: (name: string, opts: Readonly<Record<string, unknown>>, server: boolean, go: () => Promise<ServerOpened | Opened>) => Promise<ServerOpened | Opened> | null
 }
 let stage: Stage | null = null
 /** The app's test world this process is in, or null. */

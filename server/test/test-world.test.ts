@@ -233,6 +233,74 @@ seeds('T9: a resource closed and opened again in one world has its rows, and a r
   assert.deepEqual(told, want)
 })
 
+// ── Rows a world begins with (spec/WORLD.md 4) ──────────────────────────────────────────────
+
+const PRICES = { tea: { cents: 310 }, cake: { cents: 450, of: ['oat', 'plum'] }, 7: 'seven' }
+
+seeds('T17: a name with rows and no server gives each to a client, takes its writes, and has no methods (world.4)', async () => {
+  const given = structuredClone(PRICES)
+  begin({ rows: { prices: given, none: {} } })
+  const [a, b]: any[] = [await fero('prices'), await fero('prices')]
+  assert.deepEqual(await a.data.cake.get(), PRICES.cake)
+  const seen: any[] = []
+  b.data.connect((rows: any) => { seen.push({ ...rows }) })
+  await last?.advance(0)
+  assert.deepEqual(seen.at(-1), PRICES)
+  const told: Record<string, unknown[]> = {}
+  for await (const { rec } of a.data.changes({ from: 'earliest', to: 'latest' })) (told[rec.key[0]] ??= []).push(rec.value)
+  assert.deepEqual(told, { tea: [PRICES.tea], cake: [PRICES.cake], 7: ['seven'] })
+  await a.data.tea.cents.set(320)
+  await last?.advance(0)
+  assert.deepEqual(seen.at(-1).tea, { cents: 320 })
+  assert.equal((await refusal(a.data.tea.brew())).code, 'no-such-method')
+  const none = new Promise((ok) => { fero('none').then((c: any) => { c.data.connect(ok) }, ok) })
+  assert.deepEqual({ ...await none as object }, {})
+  assert.equal(at(), 0)
+  await end()
+  begin({ rows: { prices: given } })
+  assert.deepEqual(await (await fero('prices') as any).data.tea.get(), PRICES.tea, 'the write stayed in its world')
+  assert.deepEqual(given, PRICES)
+})
+
+seeds('T18: a server that opens a name with rows has them from before, its methods and its check on top', async () => {
+  begin({ rows: { prices: PRICES } })
+  const opts = {
+    server: true, check: (next: any) => next === undefined || next.cents >= 400 || 'too cheap',
+    methods: { price: { at: 'row', run: async (cents: number | undefined, ctx: any) => { if (cents !== undefined) await ctx.at.cents.set(cents); return (await ctx.at.get()).cents } } },
+  }
+  const first = both('prices', opts)
+  // An open beside it is answered with the rows there too.
+  assert.deepEqual(await fero('prices', { server: true }).then(async (o: any) => { const rows = o.data.get(); await o.close(); return rows }), PRICES)
+  let [server, client] = await first
+  assert.deepEqual(server.data.get(), PRICES)
+  assert.equal(await client.data.tea.price(), 310)
+  assert.equal((await refusal(client.data.tea.price(320))).reason, 'too cheap')
+  assert.equal(await client.data.tea.price(420), 420)
+  await server.close()
+  const waits = client.data.tea.get({ fresh: true })
+  assert.equal(await Promise.race([waits, last?.advance('1s').then(() => 'nobody')]), 'nobody')
+  ;[server, client] = await both('prices', opts)
+  await last?.advance('2s')
+  assert.deepEqual(await waits, { cents: 420 })
+  assert.deepEqual(server.data.get(), { ...PRICES, tea: { cents: 420 } })
+  // After a client's open the world serves the name itself: a server joins it, and brings nothing.
+  await end()
+  begin({ rows: { prices: PRICES } })
+  await fero('prices')
+  assert.equal((await refusal(fero('prices', opts as any))).code, 'config')
+  assert.deepEqual((await fero('prices', { server: true }) as any).data.tea.get(), PRICES.tea)
+})
+
+test('T19: rows that are no object of objects are refused, and a row no write could write refuses its name alone', async () => {
+  for (const [rows, detail] of [[3, /rows that are no object/], [[{}], /rows that are no object/], [{ prices: [1] }, /rows of prices/], [{ prices: 'prices.json' }, /rows of prices/]] as const) {
+    assert.throws(() => fero.world({ rows } as unknown as WorldOpts), (e: FeroError) => e.code === 'config' && detail.test(e.message))
+  }
+  begin({ rows: { prices: { tea: { cents: () => 3 } }, stock: { a: 1 } } })
+  assert.equal((await refusal(fero('prices'))).code, 'unencodable')
+  assert.equal((await refusal(fero('prices', { server: true }))).code, 'unencodable')
+  assert.equal(await (await fero('stock') as any).data.a.get(), 1)
+})
+
 // ── The shuffle (spec/WORLD.md 9) ───────────────────────────────────────────────────────────
 
 /** The first of `name`0, `name`1, ... in a resource's group `group`. */
