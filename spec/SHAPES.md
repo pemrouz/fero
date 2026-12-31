@@ -121,16 +121,18 @@ Shape state: **draft**. Built in slice 1.
 
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
-| 1 | format | `u8` | The cursor layout's version: 1 in slice 1 | N |
+| 1 | format | `u8` | 1, a row's: fields 4 to 6, one slot. 2, a whole resource's (V5-110): fields 7 and 8 | N |
 | 2 | resource id | `id16` | A cursor of another resource is refused `bad-cursor` | S (field) |
 | 3 | incarnation | `varint` | The resource's incarnation. A cursor from before a restore is refused `bad-cursor` | S (field), P (encoding) |
 | 4 | count | `varint` | How many slots follow, at most 4,096 | P |
 | 5 | per slot: slot | `u16` | Which slot | P |
 | 6 | per slot: position | as 3.1 | The reader's place in that slot | S (field) |
+| 7 | count of groups | `varint` | 1 or more, their numbers rising | P |
+| 8 | per group: its place | group `u16`, then a position (3.1) and a count, a `varint` | An entry of the group's log, as its epoch and index, and how many of its records were read, 0 for all ([LOG](LOG.md)) | S (V5-110), P (encoding) |
 
-**One legal form** (a draft, for slice 1's codec). A count of at most 4,096; slots strictly rising, so none twice, each below 4,096; each position within 3.1's bound. A count of 0 is legal only where a shape says so, as a `SUB`'s "from now" (7.6). The slots touched of a `DELTA` (7.6 field 2) follow the same rules, with at least one slot.
+**One legal form** (a draft, for slice 1's codec). A count of at most 4,096; slots strictly rising, so none twice, each below 4,096; each position within 3.1's bound. A count of 0 is legal only where a shape says so, as a `SUB`'s "from now" (7.6). Fields 4 to 6 also stand alone in messages. In field 8, a count beside index 0 is `BadCount`.
 
-As text, a cursor is these bytes in base64url: 28 to 35 characters for one partition *(checked: API 3.10, E-56)*, 21,878 or more for a whole resource, which names all 4,096 slots however few rows it has *(checked)*. The whole's is to get much shorter (V5-108): [LOG](LOG.md), "A whole resource's place"; question 29.
+As text, a cursor is these bytes in base64url: 28 to 35 characters for one partition *(checked: API 3.10, E-56)*, some 35 for a whole resource of one group. The client alone reads one.
 
 Rules that depend on section 3: `slot-sequence`, `fence-tokens`, `subscribe`, `restore-mark` (later), `srchi-marks`, `slot-move`, `lock-rows`.
 
@@ -467,7 +469,7 @@ One link joins a pair of machines and serves every group and resource they share
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
 | 1 | verb | `u8` | Section 11.1 | S (20 verbs; slice 2's draft adds 7), P (codes) |
-| 2 | flags | `u8` | By verb. A bit a verb does not name must be zero: a message with one does not decode (`links.3`). A `SUB` names bit 0 (7.6 field 3), a `SNAP` bits 0 to 3 | P |
+| 2 | flags | `u8` | By verb. A bit a verb does not name must be zero: a message with one does not decode (`links.3`). A `SUB` names bits 0 and 1 (7.6 field 3), a `SNAP` 0 to 4, a `DELTA` and an `END` 0 | P |
 | 3 | length | `u32` | Bytes of the body. Fixed size, so it can be filled in last | P |
 | 4 | body | by verb | Sections 7.3 to 7.6 | |
 
@@ -627,13 +629,13 @@ Slice 1 builds three selectors: the whole resource, one partition (since V5-49 i
 |---|---|---|---|---|
 | 1 | sub number | `varint` | This link's count of its subscriptions. Later frames name it | N |
 | 2 | resource id | `id16` | Which resource. In slice 1 no resource check rides a `SUB`: a hint `ASK` goes first on a new link (7.5 field 4) | S (field) |
-| 3 | selector kind | `u8` | Section 11.8. Flag bit 0, `fresh` (V5-107), beside kind 3 alone, or the message does not decode: the leader answers at or past Raft's read index (`get.3`) | S (the kinds), P (codes) |
+| 3 | selector kind | `u8` | Section 11.8. Flag bit 0, `fresh` (V5-107), beside kind 3 alone, or the message does not decode: the leader answers at or past Raft's read index (`get.3`). Bit 1: field 6 is a group's place, beside kinds 1 (mode 1) and 4 alone | S (the kinds), P (codes) |
 | 4 | mode | `u8` | 1 `state`: a picture, then changes. 2 `log`: records from a place, by selector 1 in the server's own process (10.1 call 3), by 4 over a link. Selectors 2 and 3 are state mode alone, 4 log mode alone: another pair does not decode. Only a place the log no longer holds ends `expired` | S (a mode), P (codes) |
 | 5 | group number | `u16` | Which group's part of the resource this link serves | N, question 6 |
-| 6 | cursor | as 3.3 fields 4 to 6 | Where the reader is. Empty for "from now". For a partition (kind 2), it names the partition's slot alone: a cursor of two or more slots does not decode, refused as the cursor is read, before field 7's key. A slot that is not the key's slot decodes; the server ends that `SUB` `bad-cursor`, as a one-time read of a partition not the group's | S |
+| 6 | cursor | as 3.3 fields 4 to 6; with flag bit 1, field 8's position and count | Where the reader is. Empty for "from now". Kind 1 in mode 1 and a root's log read name a place so alone, kind 1's of count 0, a log read's with start 0. For a partition (kind 2), it names the partition's slot alone: two or more do not decode, refused as the cursor is read. A slot that is not the key's slot decodes; the server ends that `SUB` `bad-cursor`, as a one-time read of a partition not the group's | S |
 | 7 | selector body | by kind: for kinds 2 and 3, a partition's key as 5.1's row-key list of exactly one step, the partition (`record-key.1`): a count of 1, then the step; kind 4's below; later, a view's method and argument, a page, a scan's pin | | S (partition), O for the later kinds |
 
-**A log read's body** (kind 4, spec/LOG.md picks 1, 2): the lens as a key's two lists (5.1), 0 to 2 row steps, no field path on the root; a start `u8`: 0 after field 6's place (empty: now), 1 `earliest`, 2 a version (3.1), 3 a count back of 1 or more (`varint`), 4 a writer time (`varint` ms); an end `u8`: 0 none, 1 a place as field 6 (empty: now), 2 a version, 3 a time. A version or count back on the root, or field 6 beside starts 1, 2 and 4, does not decode (`links.3`). A mode 2 `SNAP` is one part, first and last, its place now, of no row but below a row, where it holds the row as kind 3 does: one at once, one more for a start found later.
+**A log read's body** (kind 4, spec/LOG.md picks 1, 2): the lens as a key's two lists (5.1), 0 to 2 row steps, no field path on the root; a start `u8`: 0 after field 6's place (empty: now), 1 `earliest`, 2 a version (3.1), 3 a count back of 1 or more (`varint`), 4 a writer time (`varint` ms); an end `u8`: 0 none, 1 a place as field 6 (empty: now), 2 a version, 3 a time, 4 a group's place, as field 6 with bit 1. A version or count back on the root, or field 6 beside starts 1, 2 and 4, does not decode (`links.3`). A mode 2 `SNAP` is one part, first and last, its place now, of no row but below a row, where it holds the row as kind 3 does: one at once, one more for a start found later.
 
 **`SNAP`**, a picture: the rows at one place. It names its format and holds rows as key, version and bytes, never a dump of one engine's objects (V5-21 item 1). The subscriber clears its view, puts in the rows, then sets its cursor *(checked: `subscribe.11`, `subscribe.12`, `subscribe.13`)*.
 
@@ -641,10 +643,10 @@ Slice 1 builds three selectors: the whole resource, one partition (since V5-49 i
 |---|---|---|---|---|
 | 1 | sub number | `varint` | | N |
 | 2 | format | `u16` | Section 11.9. 1 is "rows as key, version and bytes" | S (a picture names its format), P (size) |
-| 3 | part | the message's flags (7.2 field 2), no body byte: bit 0 first, bit 1 last; a picture in one part sets both. Bit 2 cut: the part ends inside a row. Bit 3 piece: it begins with the next piece of a row cut before (field 9). Bit 3 is never on a first part, and bit 2 never on a last one. A part of no row is refused unless it is the last, which may hold none, since its cursor says where the picture stands, or has bit 3; an empty resource's picture is one part, first and last, of no row | A picture too big for one frame comes in parts, between a first and a last; a row too big for one part is cut across parts (question 27) | S (begin and end markers, DESIGN-V5 4.1), P (encoding), N (bits 2 and 3, question 27) |
-| 4 | cursor | as 3.3 fields 4 to 6; with flag bit 1, the last part | The picture's place, one position per slot it covers | S |
-| 5 | count | `u32` | Rows that begin in this part, a cut row's head among them; a leading piece (field 9) is no row. Fixed size, so a server can fill it in last, as a batch's count (5.3 field 8), and need not hold a part's rows before it writes them | P |
-| 9 | leading piece | `bytes`, one byte or more; with flag bit 3 only, here, after field 5 | The next piece of the row the part before cut. With flag bit 2 and a count of 0 the part is this piece alone, a middle piece; else it ends the row. Numbered after field 8, since field numbers are never moved or reused | N (question 27) |
+| 3 | part | the message's flags (7.2 field 2), no body byte: bit 0 first, bit 1 last; a picture in one part sets both. Bit 2 cut: the part ends inside a row. Bit 3 piece: it begins with the next piece of a row cut before (field 9). Bit 3 is never on a first part, and bit 2 never on a last one. A part of no row is refused unless it is the last or has bit 3; an empty resource's picture is one part, first and last, of no row | A picture too big for one frame comes in parts; a row too big for one part is cut across parts (question 27) | S (begin and end markers, DESIGN-V5 4.1), P (encoding), N (bits 2 and 3, question 27) |
+| 4 | cursor | as 3.3 fields 4 to 6; with flag bit 1, the last part. With bit 4, the last part's alone, an entry's position goes first | The picture's place, one position per slot it covers; with bit 4, a whole's: the group's last entry applied, then each slot written to, or none | S |
+| 5 | count | `u32` | Rows that begin in this part, a cut row's head among them, a leading piece (field 9) not. Fixed size, so a server fills it in last, as a batch's count (5.3 field 8), and need not hold a part's rows | P |
+| 9 | leading piece | `bytes`, one byte or more; with flag bit 3 only, here, after field 5 | The next piece of the row the part before cut. With flag bit 2 and a count of 0 the part is this piece alone, a middle piece; else it ends the row | N (question 27) |
 | 6 | per row: key | as the row key's list of 5.1 field 2: a `varint` count, then the steps | The row's key | S (field), P (encoding: this page's two lists, question 34) |
 | 7 | per row: version | a position | The row's version | S |
 | 8 | per row: bytes | `bytes`, holding a value | The row | S (field), question 2 |
@@ -658,13 +660,14 @@ Slice 1 builds three selectors: the whole resource, one partition (since V5-49 i
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
 | 1 | sub number | `varint` | | N |
-| 2 | slots touched | `varint` count, then per slot: slot `u16`, epoch `varint`, last sequence `varint` | The position of each slot this frame touched. On a partition's link, the partition's slot alone, at the slot's last sequence in the frame's batches, the records of other partitions in that slot counted, so the cursor moves past them | S (field, V5-13), P (encoding), question 8 |
-| 3 | runs | `varint` | How many runs follow. A run is one batch: on a whole-resource link its records are the batch's, in order and unchanged; on a partition's link (selector 2) they are the batch's records of that partition, in order, each unchanged, and a batch with none of them is no run | N |
+| 2 | slots touched | `varint` count, then per slot: slot `u16`, epoch `varint`, last sequence `varint` | The position of each slot this frame touched. On a partition's link, its slot alone, at the slot's last sequence in the frame's batches, other partitions' records counted, so the cursor moves past them | S (field, V5-13), P (encoding), question 8 |
+| 3 | runs | `varint` | How many runs follow. A run is one batch: on a whole's link its records are the batch's, in order and unchanged; on a partition's (selector 2) the batch's records of that partition, in order and unchanged, and a batch with none is no run | N |
 | 4 | per run: time step | `varint`, milliseconds | The run's writer time less the last writer time sent on this subscription; on a subscription's first run, milliseconds since 1970. Never below 0: a subscription serves one group, and a group's writer time never goes back (`writer-time.3`) | S (field: `subscribe.41`, the API's `e.time`), P (encoding) |
 | 5 | per run: count | `varint` | Records in the run, at least 1: a leader seals no batch of no record (5.3 field 7) | P |
+| 7 | per run: index | `varint`, 1 or more; with flag bit 0, a whole's | Its entry's index, after field 5: the first run's whole, a later one's step from the run before | P |
 | 6 | per run: records | as 5.2, the log's own bytes | Each with its slot sequence, so each record's version | S (records with slot sequences), O question 17 |
 
-Why runs *(reasoned)*: the API gives every log entry its batch's writer time (`e.time`), which the batch header holds and a record does not. A run's step and count cost 2 to 5 bytes a batch (a step of 1 byte under 128 ms, 3 under 35 minutes; a count of 1 up to 127 records), a subscription's first step 6 bytes once, where a `u64` on each record costs 8: under 0.02 bytes a record at 256 records a batch, 2 to 4 at one. The fan-out already sends whole batches, so Rust keeps one last time per subscription and cuts no record.
+Why runs *(reasoned)*: the API gives every log entry its batch's writer time (`e.time`), which the batch header holds and a record does not. A run's step and count cost 2 to 5 bytes a batch (a step of 1 byte under 128 ms, 3 under 35 minutes; a count of 1 up to 127 records), a subscription's first step 6 bytes once, where a `u64` on each record costs 8: under 0.02 bytes a record at 256 records a batch, 2 to 4 at one.
 
 **`END`**, either way. From a server it ends a subscription. From a subscriber it is the unsubscribe *(a reading of LAYERS 7)*.
 
@@ -673,7 +676,7 @@ Why runs *(reasoned)*: the API gives every log entry its batch's writer time (`e
 | 1 | sub number | `varint` | | N |
 | 2 | code | `u8` | Section 11.7: `moved`, `expired`, `retry`, `end`, `backpressure` (a link past its byte cap, before it is cut, `subscribe.31`), `bad-cursor`, and for views `redeployed`, `view-too-big` | S (names), O question 19 |
 | 3 | where | `text`; with `moved` | The server that serves it now | S (field), P (encoding) |
-| 4 | earliest | as 3.3 fields 4 to 6, as `SUB` field 6; with `expired`, and only with it | Each slot's last change no longer kept | S (field), P (encoding) |
+| 4 | earliest | as 3.3 fields 4 to 6; with flag bit 0, a whole's, an entry's position; with `expired`, and only with it | Each slot's last change, or the last entry, no longer kept | S (field), P (encoding) |
 
 **`CREDIT`** paces a link (spec/SURFACE.md 5.19) or, by a sub number other than 0, its log reader (spec/LOG.md pick 8). Its flags are zero. Fields: the sub number `varint`, 0 the link's; then bytes `varint`: the first is a window, each later one frees bytes.
 
@@ -683,7 +686,7 @@ Rules that depend on it: `subscribe`, `slot-sequence`, `slot-move`, `admission-c
 
 Shape state: **draft**. Slice 1 writes none of it: its two groups and its slot table are fixed at founding and held in memory, and the open's answer carries the layout to a client (7.5 `ANSWER` field 12). The records open in slice 2, the moves in slice 3, and the slot move's entries and carried set are on the list of fields that stay open past slice 1 (section 0).
 
-A system record is a record of kind 4 (11.3); its first body byte says which (11.11). Most live in the home log and say how the resource is laid out. Some live in every group's log, because each group must take a change up at one offset of its own: the fold version (`fold-version.1`) and the settings version (`meta-catalog.5`). A slot move's entries live in the logs of the two groups it joins. So a reader of any group's log can meet kind 4, not only a reader of the home log.
+A system record is a record of kind 4 (11.3); its first body byte says which (11.11). Most live in the home log and say how the resource is laid out. Some live in every group's log, since each group takes a change up at one offset of its own: the fold version (`fold-version.1`) and the settings version (`meta-catalog.5`). A slot move's entries live in the logs of the two groups it joins. So a reader of any group's log can meet kind 4.
 
 | Record | Log | Fields | Slice | State |
 |---|---|---|---|---|
@@ -1127,7 +1130,6 @@ Each has a number for good, and code cites it by that. An open one closes by a m
 | 25 | Which raw health numbers does Rust hand up, and in what layout? | Section 10.5 has the least | Slice 2 (whole, OPS-02) |
 | 27 | A row past the 8 MiB queue cap ends its subscription `backpressure` | None | client/DESIGN.md 7.2 item 7 |
 | 28 | The fields of `DOOR` and `DIAG`; how a frame sits in a WebSocket message; what TLS changes in "encode once" | One frame per WebSocket message; the rest not drafted | The TLS timing (SHELL 5.5); slice 7 |
-| 29 | A tighter cursor for runs of slots | No run packing | The read-cost timing |
 | 31 | Does a `moved` answer, and an `END` with code `moved`, carry the slot's row and its version, so that a client that keeps only the newest row (`slot-table.6`) takes it? Which version does a target that gave a move up name (`slot-move.23`)? A leader's refusal during a transfer is a `moved` with no row, whose `where` a client takes as the leader of the slot's group (`route-smart.1`, `writer-judging.11`). So if a slot that moved is answered with no row too, the client cannot tell the two apart, and the transfer's refusal needs a code of its own | Not drafted | A model of versioned routes with a give-up (slice 3) |
 | 32 | How does a picture list the slots its group handed off and where each went (`subscribe.39`)? | Not drafted | Slice 3 |
 | 33 | An old client that meets a must-understand item it does not know stops (11.11): a log reader at once, a state link when its fresh picture holds the item too. What does it tell the app? | Not picked | The owner, before the first public release: it is a name users read (V5-40). Before that release no old client exists |

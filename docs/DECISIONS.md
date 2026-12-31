@@ -1352,3 +1352,15 @@ Consequences:
 - A wrong name costs one trip. In a roll the server that has the code says what it takes, and no client holds an old list.
 
 The second answer, on what a handler does not get: `connect()`, `changes()` and `while: 'session'` stay refused in one, for now. A handler runs for a moment, and `get()` and `get({ when })` do a link's work in it. Presence is a resource of its own, which its clients write. Each could be added later with nothing taken back; a row a method ties to its caller is the likelier, for a server that checks who may join.
+
+## V5-110 — A whole resource's version is its place in the log (2026-12-31; the owner's answer to SURFACE 7.3 item 54, the lean)
+
+Context: V5-108 item 1 gave a whole resource a version, the text `c.cursor` gives. That text named each of the 4,096 slots: 21,878 characters, though the resource had two rows, and some 16 KB in each frame that carried it. The ways were: its place in each group's log, an entry's index; or only the slots in use, with no new byte in a frame, short for a small resource and as long as before for a full old one.
+
+Decision: the place in each group's log ([LOG](../spec/LOG.md), "A whole resource's place"). The text is some 35 characters with one group, whatever the resource holds.
+
+Consequences:
+- The text's bytes are kept by apps, so format 2 stands from the first release. No text of the old form was ever released, and none is read.
+- A whole reader that comes back below what a server holds in memory is sent the log from its place, not from the first entry kept.
+- An empty resource's picture goes from 16 KB to some 20 bytes, and a small one's to its rows'.
+- A row's version stays its slot's position. A whole's place starts a row's log read too; a row's version never starts a whole's.

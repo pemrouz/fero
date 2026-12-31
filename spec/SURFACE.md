@@ -330,7 +330,7 @@ An app can read a row's version beside its value, and can make a write land only
 
 1. **`get({ version: true })`** (`get.3`) on a row's or a field's lens gives `{ value, version }` while the row is there. `version` is the row's, as text, the same text as the write's `ack.version`: a field has no version of its own (V5-15). With no row there it gives `undefined`. On a row that lacks the field it gives `{ value: undefined, version }`.
 2. **Where the version comes from.** For a row held here there is no trip (`get.2`): the row and its version, from `data`'s version column, are read in the same turn. For any other row it comes from the one-time read's picture, whose row carries it (SHAPES 7.6, `SNAP` field 7), and nothing is kept (`get.1`).
-3. **What `get` takes**: its options, one reader of them ([READS.md](READS.md) pick 7). Anything else is `bad-arg` where it is called, and nothing is sent. On the root `{ version: true }` is `bad-arg` until its place is built (V5-108 item 1).
+3. **What `get` takes**: its options, one reader of them ([READS.md](READS.md) pick 7). Anything else is `bad-arg` where it is called, and nothing is sent. On the root `{ version: true }` gives the resource's place, the text `c.cursor` gives (V5-110); `fresh` there is `bad-arg`.
 4. **`c.version`** (`connect.9`), on a row's or a field's link, is the row's version after the commit, the same text as `ack.version` and as the entry's `version`. A record that changed no row (a logged refusal, a remove of nothing) does not count, so `if: { version: c.version }` keeps meaning "not changed since this commit". A link's first commit has the version at its picture, or `undefined` with no row there. A whole resource's link has none. The text is made at the first read and kept, so a commit nobody reads makes none.
 5. **`if: { absent: true }` and `if: { present: true }`**, on a set or a remove, go out as guard kinds 3 and 4 (SHAPES 7.5 field 15). An `if` holds one condition: `version`, one of these two, `equals` (5.11) or `expired` (5.13 pick 10). Any other is `bad-arg` where it is issued, `{ absent: false }` among them. A handler's write takes the same ones, by the same check (`guardOf`). On a field's lens these two read the field (5.6 pick 12).
 6. **The leader judges them at the log end** (`judged-writes.1`), on whether the row is there with every judged record counted, applied or not. A failed one is `conflict` with the version the row holds there, (0, 0) if it was never written. It is final: a first send leaves no record, and a resend is logged (`client-sessions.7`). A remove of a row not there is a remove of nothing under `absent` (`judged-writes.4`), and is refused under `present`.
@@ -905,7 +905,7 @@ Each step has a short code, which comments, tests and other pages use.
 | A4 | app rules and the hold (2.2) | `rules`; the hold's planted mistakes | AM; slice 2's fold version entry and watchdog wait |
 | A5 | P4's plain case against v5 747ac3b4's build (5.19's lines) | P4 by `turns.sh` | nothing |
 | A6 | a log reader's rate (LOG.md, *The lines*): `load` has no `--log` yet | the line read, three runs in one sitting | nothing |
-| A7 | a table's version as its place in the log (V5-108 item 1; [LOG.md](LOG.md)); `open.5` | its tests | its byte form (7.3 item 54); slice 2's settings record for `open.5` |
+| A7 | `open.5` | its tests | slice 2's settings record |
 | A8 | a row past 64 MiB refused where it is issued (`write-surface.4`'s row half, 5.10); a write's `timeout` option (2.6) | the client's table | nothing |
 | A9 | the rest of a handler ([METHODS.md](METHODS.md) A9d); then a method on a row or a partition as a step (2.17), A9e | `methods` for TEST-09; `steps` and `alone` | for the step, A4's hold and AN |
 | A10 | `f.cluster` and the memory guard (2.8) | OPS-08's test; the guard's table | A7; slice 2's write gate for `memory-guard.4` |
@@ -955,7 +955,7 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 
 Closed, and still cited by number:
 - **1.** The log end is read by a walk (5.6 pick 1).
-- **12.** The root's `get({ version: true })`: its place (V5-108 item 1; 7.3 item 54), not built.
+- **12.** The root's `get({ version: true })`: its place (V5-110).
 - **4.** A start by time before group segments: a search over the group's log (5.20 pick 6).
 - **2.** The grant's first rule (5.19 picks 7 and 11).
 - **14.** The rules no world draws are pinned `undrawn` (`crates/sim-run/tests/kernel.rs`), each biting in the kernel's own tests.
@@ -1004,9 +1004,8 @@ Each is asked before the step it names, A16 if it names none. Where something is
 - **31. Text cut inside a character**, which has no bytes to send (`name.slice(0, 20)` can make it), and the words that refuse it. Built: in the text of an error a handler throws, `U+FFFD` stands for the half, and the call ends `threw`; a derive's name with one is refused `bad-arg`, as one that is empty is; a row key with one is refused `unencodable` where it is read, as where it is written. That hint, and the one of a row key past one frame (`too-large`), are the builder's words. The other way: `unencodable` for the derive's name too.
 - **34. What users see of credits** (5.19 pick 13). Lean: nothing new. Other ways: a link's pauses and skips in its health row (SHAPES 10.5), a group's grant in `f.cluster`. Before A10.
 - **51. `get()` beside a new link on kept rows** (READS.md pick 17). Under `hold: '200MB'` a link made again is ready at once with the rows its selection left, however old, and what came since follows. A `get()` made then answers from them, as beside any link. Lean, built: so, since the link holds them on purpose. Other way: the link is ready at the server's first word, and a `get()` waits for it: a trip, and a new empty `DELTA` where nothing came since. Before A16.
-- **54. A whole resource's place, its bytes** (V5-108 item 1; SHAPES 3.3, its question 29). `c.cursor` names all 4,096 slots: 21,878 characters or more. The lean: its place in each group's log, about 40 characters whatever the resource holds, and a reader that comes back reads only what it missed. The other way: only the slots in use, with no new byte in a frame, some 45 characters for two rows and up to 16,000 for a full resource. Both in [LOG](LOG.md), "A whole resource's place". Its bytes are kept by apps, so it is settled before the first release.
 
-Answered, and cited by number: 1, steps beside slice 2 (V5-66); 32, a write's grant in each answer (V5-99); 9, what `equals` may cost (V5-70); 26, `touch()` with no `ttl` (V5-81, [card 0025](cards/0025-touch-length.md); 5.13 picks 4 and 6 to 8); 27, a plain write's speed line (V5-73); 28, one notice a row a take (V5-72); 35 and 38 to 42, the seven choices left in `changes()` (V5-105); 44 to 50, the seven left in a client's reads (V5-108); 55 and 56, the list of methods and what a handler does not get (V5-109).
+Answered, and cited by number: 1, steps beside slice 2 (V5-66); 32, a write's grant in each answer (V5-99); 9, what `equals` may cost (V5-70); 26, `touch()` with no `ttl` (V5-81, [card 0025](cards/0025-touch-length.md); 5.13 picks 4 and 6 to 8); 27, a plain write's speed line (V5-73); 28, one notice a row a take (V5-72); 35 and 38 to 42, the seven choices left in `changes()` (V5-105); 44 to 50, the seven left in a client's reads (V5-108); 54, a whole resource's place (V5-110); 55 and 56, the list of methods and what a handler does not get (V5-109).
 
 ### 7.4 Edits to other pages
 
