@@ -178,15 +178,7 @@ Its own page: [METHODS.md](METHODS.md), the frame of step A9 but for the method 
 
 ### 2.11 The browser
 
-**Not built yet**, but the client's build is already free of `node:` modules and of top-level `await` (wall 6 of `tools/walls.mjs`).
-
-- **The listener** (`ws-listener.1` to `.3`; pick 11) lives in `io`, on the member port.
-  - It tells an HTTP upgrade from a member's `HELLO` by its first bytes, `GET `. It takes one only for fero's own protocol name, within 8 KiB and 2 s *(a guess; 7.2 item 5)*, and closes anything else.
-  - After it, one binary message is one whole frame, and any other message closes the link. It is a client link only: a member's frame closes it.
-  - The upgrade's SHA-1 and base 64 are written in `io`, so no outside crate is added. The parser joins the fuzz targets.
-- **Which pages may open a link.** Without a check, any web page open in the developer's browser could read and write the project through loopback. So an `Origin` header from a page not on the allowed list is refused. The lean: until the door, only pages served from this machine (`localhost`, `127.0.0.1`, `[::1]`, any port), with a key to name others. The key and its words are the owner's (7.3 item 10).
-- **The client** (`browser.1`). The same code dials one address from `hosts` with the platform's `WebSocket`. Only `client/src/world.ts` may name it (wall 7 of `tools/walls.mjs`, which holds this already). The size of the browser's build is to be a recorded pin (7.3 item 7).
-- **The demo.** A page on the local machine, live on one row. The example serves the page with a small file server of its own, so `io` speaks no HTTP but the upgrade.
+**Not built yet.** Its own page: [BROWSER.md](BROWSER.md), pick 11 and rules `ws-listener.1` to `.3` and `browser.1` among it: a WebSocket on the port a TCP client dials, for pages served from this computer, and the client's entry for a page. The client's build is already free of `node:` modules and of top-level `await` (wall 6 of `tools/walls.mjs`).
 
 ### 2.12 Looking back
 
@@ -915,7 +907,7 @@ AM, the model of the hold, is next, since A4 waits on it. A2 and A5 need nothing
 The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is the plan a step writes, with its tests, before its code.
 
 - **3. The hold's clock** (`app-judging.4`): a time tied to the watchdog's wait (slice 2). Closes at A4's frame.
-- **5. The bounds of the WebSocket upgrade** (2.11): 8 KiB and 2 s. Closes at A12's frame.
+- **5. The bounds of the WebSocket upgrade** ([BROWSER.md](BROWSER.md) 2): closed: 8 KiB, and the time a link's `HELLO` has, 1 s.
 - **6. The one-box store's delete-if-equal** (2.13). Closes at A14's frame, with the store's table under the power-cut sweep.
 - **7. A replayed kernel that judges one ask without applying it** (2.14), so the debugger can say what a new write would have been answered. It is built as a test-only input under `sim`, or left to the hosted stage's forks. Closes at A15's frame.
 - **8. How a client hears `f.cluster`'s numbers** (2.8). Closes at A10's frame.
@@ -953,7 +945,7 @@ Each is asked before the step it names, A16 if it names none. Where something is
 - **4. What a test world does with a handler that reads the clock** (2.10). The lean: stand-ins for the whole process that count and name such reads, which also give a user's own test code the world's clock. The other ways: refuse the read, or no stand-ins and the debugger's repeat check alone. Before A11.
 - **5. The words of the clock's line and of "not repeatable"** in the debugger (2.10, 2.14). Before A15.
 - **7. The browser client's size**, once measured. It has no bar yet. Before A17.
-- **10. Which web pages may open a WebSocket link** (2.11): only pages served from this machine until the door, and the key that names others. Before A12.
+- **10. Which web pages may open a WebSocket link** ([BROWSER.md](BROWSER.md) 3): only pages served from this computer. The key that names others comes with the door.
 - **11. An op on a value that is not a number** (5.6 pick 6). Built: `conflict` with the row's version, since an op asks that what is there be a number. The other ways are `bad-shape` or a new code.
 - **12. A repeat of an op carries no result** (5.6 pick 8). After a retry that met a repeat `a.value` is missing, where API.md's P-11 promises the count. The ways: a kept answer grows from 32 bytes to 40 to hold it (PK1 read again); the leader reads the record back from the log; or the promise is read as "on the first answer".
 - **13. How a `fero.opt.ts` file is read** (5.7 pick 4). Built: as data, never run, which is the lean, since a file in a home folder that runs code in every fero process is a door nothing else opens. The other ways: run it as a module, or a file of another name (`fero.opt.json`). Also open: whether `fero.opt.js` is read, and whether a text such as `'true'` for a key that is not a text is read as a flag's, or refused, as built. Every file read today reads the same under each other answer.
