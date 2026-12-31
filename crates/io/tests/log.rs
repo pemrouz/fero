@@ -26,6 +26,7 @@ mod common;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::net::TcpStream;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -334,6 +335,8 @@ fn each_start(ring_cap: u64, n: u8) -> Result<(), String> {
     ];
     let mut c = Client::new(&hosts[0]);
     let mut time = 0;
+    let applied = || all[0].stats().applied[0].load(Ordering::Acquire);
+    let before = applied();
     for (n, (row, path, v)) in (1u64..).zip(&writes) {
         let mut m = Vec::new();
         put(&mut m, n, &[&p, row[0]], path, v);
@@ -348,6 +351,9 @@ fn each_start(ring_cap: u64, n: u8) -> Result<(), String> {
             thread::sleep(Duration::from_millis(100));
         }
     }
+    // A leader answers once two of three disks hold a write, and applies it
+    // once its own does, so now is the last write only from then on.
+    check!(turn_all(&all, &mut room, 10_000, || applied() >= before + 8), "server 0 has applied every write");
     let v = |q| Start::Version(Version::new(0, q).unwrap());
     let cases: [Case; 12] = [
         (&[], Start::Place, Some(4), 5, None),
