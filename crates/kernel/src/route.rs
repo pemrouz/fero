@@ -347,12 +347,8 @@ impl Node {
             // A write the app checks waits for its check (`app-judging.2`;
             // `checks.rs`). Off, it is judged as any other.
             if rule!("app-judging.2", self.resources[&number].checked, off = false) {
-                let checked = match &parts {
-                    Some(AskParts { item: Item::Write(w), .. }) => !w.marked,
-                    Some(_) => false,
-                    None => true,
-                };
-                if checked && self.waits((number, slot), write, reply, flags, body) {
+                let checked = |p: &AskParts<'_>| matches!(p.item, Item::Write(w) if !w.marked);
+                if parts.as_ref().is_none_or(checked) && self.waits((number, slot), write, reply, flags, body) {
                     return;
                 }
             }

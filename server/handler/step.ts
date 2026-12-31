@@ -378,11 +378,10 @@ export class Step {
   said(r: Reader): void {
     const t = this.#try as Try, rows = this.#unchecked
     if (rows === null) {
-      if (this.#stands(t, r)) {
-        const last = t.ends !== null
-        if (this.#keeps) t.stands(r)
-        if (last) this.lose()
-      }
+      const last = t.ends !== null
+      if (!this.#stands(t, r)) return
+      if (this.#keeps) t.stands(r)
+      if (last) this.lose()
       return
     }
     const was = this.#stands(t, r) ? readRows(r, rows) : null, { room } = this

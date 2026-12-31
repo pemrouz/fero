@@ -280,20 +280,17 @@ impl Group {
         }
     }
 
+    /// Appends the row of `key` whole, with no version, as a check reads it.
+    pub(crate) fn put_whole(&mut self, c: &Chunks, key: &[u8], held: &dyn Held, out: &mut Vec<u8>) {
+        self.put_row(c, key, Steps::NONE, 0, held, out);
+    }
+
     /// Appends the row of `key`, a row key's bytes, at the log end, as a
     /// step reads it (SHAPES 10.2): not there; or its version and value; or
     /// its value alone when its newest record is past `before`, the slot's
     /// last sequence before the step's own writes. With a `path`, how much
     /// of it is left and the value it reaches, in place of the row's.
-    pub(crate) fn put_row(
-        &mut self,
-        c: &Chunks,
-        key: &[u8],
-        path: Steps<'_>,
-        before: u64,
-        held: &dyn Held,
-        out: &mut Vec<u8>,
-    ) {
+    fn put_row(&mut self, c: &Chunks, key: &[u8], path: Steps<'_>, before: u64, held: &dyn Held, out: &mut Vec<u8>) {
         let h = self.index.hash(key);
         let store = Store { chunks: c, big: &self.big, index: &self.index, overlay: &self.overlay };
         let end = end_of(store, h, &KeyWords::pack(key), self.index.first(h), false);

@@ -97,7 +97,7 @@ const COPY_WORDS: [&str; 37] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 97] = [
+const COPY_SITES: [(&str, &str, usize, &str); 98] = [
     ("batch.rs", "Vec", 3, "the open batch's bytes, brought in and held, and the steps that looked, numbers"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
@@ -362,7 +362,7 @@ const COPY_SITES: [(&str, &str, usize, &str); 97] = [
          buffer (spec/SURFACE.md 5.12), brought in and called",
     ),
     ("step.rs", "vec", 1, "the path that brings `Vec` in"),
-    ("step.rs", "Vec", 2, "brought in, and the answer's own room, which a row is written to"),
+    ("step.rs", "Vec", 3, "brought in, and the room a row is written to: the answer's own, or a look's for a check"),
     (
         "step.rs",
         "push",
@@ -376,7 +376,8 @@ const COPY_SITES: [(&str, &str, usize, &str); 97] = [
         "brought in, and a refusal's place, a partition's count of rows and the steps left of a place's path written",
     ),
     ("step.rs", "put_position", 3, "brought in, and a refusal's version and a row's"),
-    ("step.rs", "put_row", 3, "a row a step looked at, written into the answer: defined and called"),
+    ("step.rs", "put_row", 4, "a row a step or a check looks at, written into the answer: defined and called"),
+    ("step.rs", "put_whole", 1, "defined: `put_row` of a whole row, as a check reads it"),
     (
         "step.rs",
         "extend_from_slice",

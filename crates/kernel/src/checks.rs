@@ -272,13 +272,11 @@ impl Node {
     /// leading in it go as any ask of a copy that does not lead.
     pub(crate) fn unled(&mut self, out: &mut NodeOut) {
         for at in core::mem::take(&mut self.checks.due) {
-            let Some(q) = self.checks.queues.get_mut(&at) else { continue };
-            let asks = core::mem::take(&mut q.asks);
-            if self.passes_on(at, &asks) {
-                self.checks.queues.remove(&at);
-                self.pass_on(at.0, asks, out);
+            let Some(q) = self.checks.queues.remove(&at) else { continue };
+            if self.passes_on(at, &q.asks) {
+                self.pass_on(at.0, q.asks, out);
             } else {
-                self.checks.queues.entry(at).or_default().asks = asks;
+                self.checks.queues.insert(at, q);
                 self.checks.due.push(at);
             }
         }

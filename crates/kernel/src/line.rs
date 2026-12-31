@@ -947,11 +947,9 @@ fn option<'a>(options: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
 /// `check`, which are this server's alone (spec/METHODS.md pick 15).
 pub(crate) fn settings_of(options: &[u8]) -> Vec<u8> {
     let Ok(Part::Object(fields)) = part(options) else { return options.to_vec() };
-    let own = ["methods", "check"];
-    let left = own.iter().filter(|name| option(options, name.as_bytes()).is_some());
-    let kept = fields.flatten().filter(|f| !own.contains(&f.0));
+    let kept: Vec<_> = fields.flatten().filter(|f| !matches!(f.0, "methods" | "check")).collect();
     let mut out = alloc::vec![OBJECT];
-    put_varint(&mut out, fields.left() - len64(&left.collect::<Vec<_>>()));
+    put_varint(&mut out, len64(&kept));
     for (name, value) in kept {
         put_text(&mut out, name);
         out.extend_from_slice(value);

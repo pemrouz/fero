@@ -32,7 +32,6 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use wire::ask::{AskParts, Item, Write};
-use wire::change::Steps;
 use wire::num::len64;
 use wire::op::Op;
 use wire::step::said;
@@ -55,7 +54,7 @@ use crate::whole::{keys, Fail};
 const LOOK_MOST: u64 = 1 << 20;
 
 /// Rows a write changes, each by its key: before it and after, as
-/// [`Group::put_row`] says one, or empty for none.
+/// [`Group::put_whole`] says one, or empty for none.
 type Pairs = BTreeMap<Vec<u8>, [Vec<u8>; 2]>;
 
 /// Says each of `pairs` whose row is there before it or after. Gives
@@ -181,13 +180,13 @@ impl Group {
             let (key, at, from) = (one.change.rows().bytes(), fx.said.len(), self.whole.taken.len());
             let mut row = Vec::new();
             if batch {
-                self.put_row(c, key, Steps::NONE, 0, held, &mut row);
+                self.put_whole(c, key, held, &mut row);
             } else {
                 fx.said.extend_from_slice(key);
                 if *last == Some(key) {
                     fx.said.push(said::LAST);
                 } else {
-                    self.put_row(c, key, Steps::NONE, 0, held, &mut fx.said);
+                    self.put_whole(c, key, held, &mut fx.said);
                 }
             }
             self.item::<ROWLESS>(c, &a, &one, seat, held, fx);
@@ -209,14 +208,14 @@ impl Group {
                     fx.said.push(said::WROTE);
                     fx.said.extend_from_slice(v);
                 }
-                _ => self.put_row(c, key, Steps::NONE, 0, held, &mut fx.said),
+                _ => self.put_whole(c, key, held, &mut fx.said),
             }
             (*last, any) = ((!ROWLESS).then_some(key), true);
         }
         if batch {
             *last = None;
             for (key, [_, is]) in &mut was {
-                self.put_row(c, key, Steps::NONE, 0, held, is);
+                self.put_whole(c, key, held, is);
             }
             any = say(&was, &mut fx.said);
         }
@@ -235,7 +234,7 @@ impl Group {
             there.clear();
             self.room_held(c, room, (&[], &[]), &mut there, &mut buf);
             for key in keys(&there) {
-                self.put_row(c, key, Steps::NONE, 0, held, &mut pairs.entry(key.to_vec()).or_default()[side]);
+                self.put_whole(c, key, held, &mut pairs.entry(key.to_vec()).or_default()[side]);
             }
         }
         self.whole.walked = (there, buf);
