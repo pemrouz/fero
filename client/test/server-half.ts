@@ -472,8 +472,10 @@ export const putAnswer = (w: Writer, a: Answer): void => {
   if (typeof a.skipped !== 'boolean') throw new Refused('Unencodable', `skipped of ${String(a.skipped)}`)
   const grant = a.grant ?? null
   const places = a.places ?? null
+  // A reason of no byte is no reason, as the server's writer has it.
+  const reason = a.reason === '' ? null : a.reason
   const flags = (a.skipped ? SKIPPED : 0) | (a.check !== null ? HAS_CHECK : 0) | (a.result !== null ? HAS_RESULT : 0) | (a.version !== null ? HAS_VERSION : 0)
-    | (grant !== null ? HAS_GRANT : 0) | (places !== null ? HAS_PLACES : 0) | (a.reason !== null ? HAS_REASON : 0)
+    | (grant !== null ? HAS_GRANT : 0) | (places !== null ? HAS_PLACES : 0) | (reason !== null ? HAS_REASON : 0)
   message(w, ANSWER, flags, () => {
     let wide = isWide(a.ask, 'ask number')
     w.varint(wide ? 0 : a.ask)
@@ -494,7 +496,7 @@ export const putAnswer = (w: Writer, a: Answer): void => {
     }
     if (carried(hasWhere(code), a.where, 'where')) putText(w, a.where as string)
     if (carried(hasCurrent(code), a.current, 'current')) putPosition(w, (a.current as Parts).epoch, (a.current as Parts).seq)
-    if (a.reason !== null) putText(w, a.reason)
+    if (reason !== null) putText(w, reason)
     if (a.result !== null) putValue(w, a.result.value)
     if (a.check !== null) wide = putCheckAnswer(w, a.check) || wide
     if (carried(hasHome(code), a.home, 'home incarnation')) {
