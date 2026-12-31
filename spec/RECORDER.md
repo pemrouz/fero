@@ -113,7 +113,7 @@ A replay must know when it has gone wrong, and the inputs alone cannot say so. S
 3. the batches proposed: resource, group, length and the last 4 bytes, the checksum
 4. the line call's answer, and whether the main thread is to be woken
 5. the caller's buffer as far as a take or a read filled it
-6. only when there are any: the read indexes asked; the rows handed to the journal, with whether a flush is needed; the read-backs asked; the restores asked; what a save's step handed out: the head's index and term, or each row's key, version and bytes, or how many entries each table has
+6. only when there are any: the read indexes asked; the rows handed to the journal, with whether a flush is needed; the read-backs asked; the restores asked; what a save's step handed out: the head's places, or each row's version and length, or how many entries each table has
 
 The last group is folded only when it holds something, so that a new kind of effect leaves other steps' digests as they were. Keep to that when you add one.
 

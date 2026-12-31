@@ -385,7 +385,7 @@ Both rows are copied into the group's segments as they are, like any other row.
 
 ### 6.8 A local snapshot's file
 
-A snapshot file is the file header (6.2, file kind 4), then section 9 from its field 2 on. Its name says its incarnation and index (6.1).
+A snapshot file is section 9 from its field 1 on, the file header's kind 4. Two copies' files of one index are the same from field 2 on. Its name says its hold and its index (6.1).
 
 ### 6.9 A group segment
 
@@ -734,10 +734,10 @@ Shape state: **draft**. A picture on the wire (7.6) is built in slice 1. A local
 
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
-| 1 | file header | 6.2 | For a file | N |
+| 1 | file header, then the copy's own part | 6.2; then the mark, the term and the vote, `u64` each, and their `crc` | *Slice 2's draft (DISK 2.7):* for a file. The own part is what the file says of its copy alone: the mark, the chain number, in the log of the header's word, up to which every line of the group is in the rows; and the copy's Raft term and its vote in it, 0 for none, as the rows were cut | N |
 | 2 | format | `u16` | Section 11.9 | S (field), P (size) |
 | 3 | group | 18 | Whose rows | S (field), P (encoding) |
-| 4 | last index and term | `u64`, `u64` | The log place the snapshot stands at, for Raft | S (etcd), P (bytes) |
+| 4 | last index, its term and offset | `u64`, `u64`, `u64` | The log place the snapshot stands at, for Raft; and the offset (5.3's numbering) of the last record there, 0 for none, from which the next batch's goes on. The cursor does not give it: a system record takes an offset and no slot's sequence | S (etcd), P (bytes) |
 | 5 | members | *Slice 2's draft (HEAL 3.3, 3.5):* the voters, a `varint` count then a peer id `u64` each, rising; then the learners, the same; then the index `u64` of the entry that made that config, 0 for the one a group began with. A joint config (HEAL 2.4) is never saved: below | The group's voters and learners at that place (etcd's config state) | S (etcd), P (question 11, closed for it) |
 | 6 | cursor | as 3.3 fields 4 to 6 | One position per slot held. It is also each slot's sequence, so field 8 does not repeat it | S |
 | 7 | rows | in blocks: `varint` count, then per row its key, version and bytes as 7.6 fields 6 to 8, then a `crc` per block. *Slice 2's draft (HEAL 3.5):* a block of count 0, with its `crc`, ends the rows. The rows are in slot order, rising, and within a slot in the order of their keys' encoded bytes, so two copies' snapshots of one index are byte for byte equal (the `snapshot-equal` monitor). The writer puts the rows into blocks in that order and ends a block after the first row that brings the block's row bytes (key, version and bytes, as encoded) to 64 KiB or more, or after the last row; so each block but the ending one holds a row or more, and two copies cut the same blocks. A block's `crc` covers its count's bytes and its rows', from the count's first byte to the last row's last; the ending block's, its one count byte. An absent row: a remove that takes a row out leaves its key's place, with the remove's version, which a later remove answers (`judged-writes.4`) and a guarded write is judged against, so a snapshot carries the key as an absent row: its key and version as any row's, then a `bytes` of length 0 in place of the value, which is one byte or more (section 4). An absent row takes its place in the rows' order and in a block's cut as any row does, its one length byte counted. A key never written is no row | The folded rows, and the keys a remove took out, each with its remove's version | S (key, version, bytes), N (blocks, absent rows) |
