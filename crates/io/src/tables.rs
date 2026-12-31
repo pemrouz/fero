@@ -61,8 +61,8 @@ pub struct Tables {
     /// `own_from`), and where a take's offsets go.
     feed: Arc<Feed>,
     state: Mutex<State>,
-    /// The reads of a table's lines so far, each a take's or a restore's
-    /// or a read-back's pass: a view for tests.
+    /// The reads of a table's lines so far, each a take's pass or a
+    /// restore's: a view for tests.
     reads: AtomicU64,
 }
 

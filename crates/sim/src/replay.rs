@@ -319,15 +319,27 @@ pub struct Made<'a> {
 }
 
 /// The rows a real life's takes read, each group's apart, in the order
-/// read (spec/DISK.md 2.3 step 2). Its restores, read-backs and log reads
-/// number a group's rows from 1: these, then the group's own rows in the life's
-/// view (step 5).
+/// read (spec/DISK.md 2.3 step 2). Its restores number a group's rows from
+/// 1: these, then the group's own rows in the life's view (step 5). Its
+/// read-backs and log reads number them alike, but an own row by its chain
+/// number past these.
 pub type Taken<'a> = &'a [(tape::Group, Vec<&'a [u8]>)];
 
-/// The rows of `g` a real life's restore, read-back or log read numbers from 1
-/// ([`Taken`]): what its take read, then its own rows of `g` in the view,
-/// as far as `own` lets them go: by chain number under `one`, by count of
-/// the group's rows under every other setting.
+/// Where the row of `g` a real life's read-back or log read numbers `c` is
+/// ([`Taken`]): among those its take read, or in the life's view `rows`; and
+/// its place there, from 1.
+fn placed<'r>(taken: Taken<'r>, g: tape::Group, rows: &'r [&'r [u8]], c: u64) -> (&'r [&'r [u8]], u64) {
+    let read = taken.iter().find(|t| t.0 == g).map_or(&[][..], |t| &t.1);
+    match c.checked_sub(len64(read)) {
+        Some(own @ 1..) => (rows, own),
+        _ => (read, c),
+    }
+}
+
+/// The rows of `g` a real life's restore numbers from 1 ([`Taken`]): what
+/// its take read, then its own rows of `g` in the view, as far as `own` lets
+/// them go: by chain number under `one`, by count of the group's rows under
+/// every other setting.
 fn numbered<'j>(taken: Taken<'j>, g: tape::Group, rows: &[&'j [u8]], own: (bool, u64)) -> Vec<&'j [u8]> {
     let mut out: Vec<&'j [u8]> = taken.iter().filter(|t| t.0 == g).flat_map(|t| t.1.iter().copied()).collect();
     let mine = (1u64..).zip(rows).filter(|(_, raw)| Reader::new(raw).log_row().is_ok_and(|r| r.group == g));
@@ -631,19 +643,17 @@ fn replay_with(
                 NodeIn::Log { link, sub, read: LogRead::From { first, cut: &cut } }
             }
             Event::Past { link, sub, index, entry } => {
-                let seq;
-                let from = match made.taken {
+                let (from, first) = match made.taken {
                     Some(t) => {
                         // The feed names the group whose rows it numbers.
                         let f = node.feeds().find(|f| (f.link, f.sub) == (link, sub));
                         let g = f.and_then(|f| Some(tape::Group { resource: node.id(f.resource)?, group: f.group }));
                         let g = g.ok_or_else(|| format!("input {n}: a log read no feed waits for"))?;
-                        seq = numbered(t, g, rows, (false, u64::MAX));
-                        &seq[..]
+                        placed(t, g, rows, entry.first)
                     }
-                    None => rows,
+                    None => (rows, entry.first),
                 };
-                let batch = named(entry, from, n)?.first().copied().unwrap_or_default();
+                let batch = named(Pointer { first, ..entry }, from, n)?.first().copied().unwrap_or_default();
                 NodeIn::Log { link, sub, read: LogRead::Past { index, batch, chain: entry.first } }
             }
             // The disk's answers (spec/SHELL.md 5.1), their rows read from
@@ -690,15 +700,11 @@ fn replay_with(
             Event::Back { group, first, rows: list, .. } => {
                 chains.clear();
                 chains.extend(tape::chains(list));
-                let seq;
-                let from = match made.taken {
-                    Some(t) => {
-                        seq = numbered(t, group, rows, (false, u64::MAX));
-                        &seq[..]
-                    }
-                    None => rows,
+                let read = |&c: &u64| {
+                    let (from, c) = made.taken.map_or((rows, c), |t| placed(t, group, rows, c));
+                    entry_at(from, c, n)
                 };
-                back = chains.iter().map(|&c| entry_at(from, c, n)).collect::<Result<_, _>>()?;
+                back = chains.iter().map(read).collect::<Result<_, _>>()?;
                 NodeIn::Back { group, first, entries: &back, chains: &chains }
             }
             line => NodeIn::Line(

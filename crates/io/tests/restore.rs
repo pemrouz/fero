@@ -21,12 +21,13 @@ use std::time::{Duration, Instant};
 
 use ::io::disk::RealDisk;
 use ::io::journal::{Buffer, Dials as JDials, Journal, Start};
-use ::io::reader::{BackRead, JournalReader, Piece};
+use ::io::reader::{BackRead, JournalReader, LogAsk, Piece};
 use ::io::tables::Tables;
 use ::io::tape::Trace;
 use ::io::Refused;
 use common::jr::{mark, send, Machine, Opened, Rows, GA, GB, GC};
-use kernel::{name_hash, Back, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Restore, Row, RowBody, Tape};
+use kernel::flow::Ask;
+use kernel::{name_hash, Back, Dials, Feed, LineCall, Node, NodeIn, NodeOpts, NodeOut, Restore, Row, RowBody, Tape};
 use wire::answer::Member;
 use wire::frame;
 use wire::link::{put_hello, Hello};
@@ -526,8 +527,10 @@ fn a_restore_checks_each_batch() {
 
 /// Read-backs (spec/SHELL.md 2.2): a group's entries from a first index to
 /// a last, each index's last row, cuts applied, across the life before and
-/// this one, the top part given, each entry's row by its place in the
-/// order read; a range the table does not hold reads as none.
+/// this one, the top part given, each entry's row by its place among those
+/// the take read, or past them by its chain number; a range the table does
+/// not hold reads as none; and a later read-back opens fewer files, since
+/// each file read whole keeps what it holds of the group.
 #[test]
 fn a_read_back_gives_the_top_of_its_range_as_the_table_holds_it() {
     let mut m = Machine::new();
@@ -557,13 +560,12 @@ fn a_read_back_gives_the_top_of_its_range_as_the_table_holds_it() {
     rows.extend(again.iter().cloned());
     send(&j, rows, true).unwrap();
     let mark = *mark(&j, again[1].chain).unwrap().last().unwrap();
-    // GA's rows in the order read, each entry with its place.
-    let mut ga: Vec<&Row> = of(&before, GA);
-    ga.extend(of(&own, GA));
-    ga.push(&cut);
-    ga.extend(&again);
+    // GA's rows in the order read, each entry with its number.
+    let ga = of(&before, GA);
+    let read = u64::try_from(ga.len()).unwrap();
+    let mine = of(&own, GA).into_iter().chain([&cut]).chain(&again).map(|row| (read + row.chain, row));
     let mut held: Vec<(u64, u64, Vec<u8>, u64)> = Vec::new();
-    for (at, row) in (1..).zip(&ga) {
+    for (at, row) in (1..).zip(ga).chain(mine) {
         match &row.body {
             RowBody::Entry { index, term, batch } => held.push((*index, *term, batch.clone(), at)),
             RowBody::Cut { from } => held.retain(|e| e.0 < *from),
@@ -581,6 +583,15 @@ fn a_read_back_gives_the_top_of_its_range_as_the_table_holds_it() {
     // Index 12 went with the cut and was not written again.
     assert_eq!(back(&reader, &b(3, 12), mark).unwrap(), None, "12 is not held");
     assert_eq!(back(&reader, &b(0, 4), mark).unwrap(), None, "index 0 is no row's");
+    // The first two opened every file of this life, and those of the life
+    // before that hold a row of the range; one of the last entries, the
+    // newest alone.
+    let all = |k| u64::try_from(firsts(o.folder(), m.words[k]).len()).unwrap();
+    let opened = reader.opened();
+    assert!(all(1) >= 3 && opened > all(1), "opened {opened} of {} and {}", all(0), all(1));
+    assert_eq!(back(&reader, &b(10, 11), mark).unwrap().map(|read| read.first), Some(10));
+    let second = reader.opened() - opened;
+    assert!(second <= 2, "a read-back of the newest file's entries opened {second}");
     j.stop();
 }
 
@@ -615,30 +626,59 @@ fn a_read_back_past_a_mebibyte_gives_its_top_part() {
 }
 
 /// A voter far behind is asked for the top of its gap again and again
-/// (spec/SHELL.md 2.6, "Read-backs"): each part ends where the one before
-/// began, the entries whole, until the first.
+/// (spec/SHELL.md 2.6, "Read-backs"), and a log's reader for what follows
+/// its last piece (spec/LOG.md pick 5). Each part opens the files that hold
+/// it and the newest, not every one its range runs over, in a table taken
+/// from a killed server start, whose files are of both. A feed's first part
+/// opens each file no read opened yet, since a later one may cut its
+/// entries: here none, since the read-backs come first, from the newest file
+/// back to the oldest.
 #[test]
-fn a_read_back_of_a_long_range_comes_in_parts_from_the_top() {
+fn a_part_of_a_long_range_opens_the_files_that_hold_it_alone() {
     const BIG: JDials = JDials { segment: 3 << 20, margin: 1 << 20, cap: 512 << 10, row: 600 << 10, piece: 1 << 20 };
+    /// Entries `of` of `GA`, 300 KiB each, one a flush.
+    fn write(j: &Journal, next: u64, of: std::ops::RangeInclusive<u64>) {
+        for (chain, index) in (next..).zip(of) {
+            let batch = common::jr::batch(GA, 3 * index, 3, 300 << 10, u8::try_from(index).unwrap());
+            send(j, vec![Row { chain, group: GA, body: RowBody::Entry { index, term: 1, batch } }], true).unwrap();
+            mark(j, chain).unwrap();
+        }
+    }
     let mut m = Machine::new();
+    {
+        let (o, j, _) = before(&mut m, BIG);
+        write(&j, o.next, 1..=20);
+        j.stop();
+    }
     let (o, j, reader, _) = this(&mut m, BIG);
     opened(&reader, &[GA]);
-    for index in 1..=40u64 {
-        let batch = common::jr::batch(GA, 3 * index, 3, 300 << 10, u8::try_from(index).unwrap());
-        let row = Row { chain: o.next + index - 1, group: GA, body: RowBody::Entry { index, term: 1, batch } };
-        send(&j, vec![row], true).unwrap();
-        mark(&j, o.next + index - 1).unwrap();
-    }
-    let all = firsts(o.folder(), o.word()).len();
-    assert!(all >= 5, "{all} segments");
+    write(&j, o.next, 21..=40);
+    let to = o.next + 19;
+    let all = m.words.iter().map(|w| firsts(o.folder(), *w).len()).collect::<Vec<_>>();
+    assert!(all.iter().all(|n| *n >= 3), "files: {all:?}");
+    let number = |index: u64| if index > 20 { 20 + o.next + index - 21 } else { index };
     // As Node asks: from the voter's place up to a floor that each part lowers.
     let (mut last, mut parts) = (40, 0);
     while last > 1 {
-        let read = back(&reader, &Back { group: GA, voter: 1, first: 1, last }, o.next + 39).unwrap().unwrap();
-        assert_eq!(read.chains, (read.first..=last).collect::<Vec<_>>());
+        let read = back(&reader, &Back { group: GA, voter: 1, first: 1, last }, to).unwrap().unwrap();
+        assert_eq!(read.chains, (read.first..=last).map(number).collect::<Vec<_>>());
         (last, parts) = (read.first, parts + 1);
     }
-    assert!(parts >= 13, "{parts} parts of 1 MiB at most");
+    let down = reader.opened();
+    assert!(down <= 3 * parts, "{parts} parts of {all:?} files opened {down}");
+    // As `flow` asks: from the log's first, then from what follows each part.
+    let (mut next, mut fed) = (None, 0);
+    while next.is_none_or(|n| n <= 40) {
+        let feed =
+            Feed { link: 1, sub: 1, resource: 1, group: 0, to: 41, next, owed: next.is_none(), ask: Ask::From(1) };
+        let read = waited(|| reader.log(&LogAsk { feed, group: GA }, to)).unwrap().unwrap();
+        let end = read.first + u64::try_from(read.entries.len()).unwrap();
+        assert_eq!(read.first, next.unwrap_or(1));
+        assert_eq!(read.chains, (read.first..end).map(number).collect::<Vec<_>>());
+        (next, fed) = (Some(end), fed + 1);
+    }
+    let up = reader.opened() - down;
+    assert!(up <= 3 * fed, "{fed} parts of {all:?} files opened {up}");
     j.stop();
 }
 

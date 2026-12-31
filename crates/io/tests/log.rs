@@ -16,7 +16,8 @@
 //! - `a_real_servers_reader_from_each_start` and `..._below_the_ring`: a
 //!   server's readers over a link from each start, on a row and below it,
 //!   with the ring holding every batch and with it holding the last alone,
-//!   so each read of the log goes through the journal reader.
+//!   so each read of the log goes through the journal reader; again once the
+//!   server started anew; and each server start replayed.
 //! - `a_grown_groups_reader_from_each_start` and `..._below_the_ring`: the
 //!   same on three servers that start together, whose log begins with the
 //!   member changes that grew it.
@@ -38,6 +39,7 @@ use ::io::server::Server;
 use ::io::tables::{Table, Tables};
 use common::client::{head, hello, part, sealed, Client, Frames};
 use common::jr::{mark, send, Machine, Opened, Rows, GA, GB, TABLES};
+use common::replay::{replay_dir, Replayed};
 use common::server::{halted, leads, open, opts, ports, turn_all, Halts};
 use common::Scratch;
 use kernel::flow::Ask;
@@ -307,20 +309,20 @@ fn grown(s: &Server, n: u8) -> bool {
 /// before the servers' first start. Then a reader link, a `SUB` of selector
 /// 4 for each start: at the row as built, and below it, at `[p, r].a`, its
 /// first `SNAP` the row at 7 and its feed from the last whole value at or
-/// before its start, here 2.
+/// before its start, here 2. A server of one then starts again and its
+/// readers have the same, from the rows its take read and its own; and each
+/// server start replays `same`, its reads of the log with it.
 fn each_start(ring_cap: u64, n: u8) -> Result<(), String> {
     let dirs = Scratch::cluster(n.into());
     let halts: Halts = Arc::default();
     let hosts = ports(n.into());
-    let started: Vec<Server> = (0..)
-        .zip(&dirs)
-        .map(|(me, dir)| {
-            let mut o = opts(dir, &hosts, me, &halts);
-            o.flow.ring_cap = ring_cap;
-            o.raft.transfer = Some((kernel::Dials::EVERY_GROUP, 0));
-            Server::start(o).unwrap()
-        })
-        .collect();
+    let start = |(me, dir)| {
+        let mut o = opts(dir, &hosts, me, &halts);
+        o.flow.ring_cap = ring_cap;
+        o.raft.transfer = Some((kernel::Dials::EVERY_GROUP, 0));
+        Server::start(o).unwrap()
+    };
+    let started: Vec<Server> = (0..).zip(&dirs).map(start).collect();
     let all: Vec<&Server> = started.iter().collect();
     for s in &all {
         open(s, "orders");
@@ -380,40 +382,56 @@ fn each_start(ring_cap: u64, n: u8) -> Result<(), String> {
         let cursor: Vec<(u16, Version)> = cursor.iter().map(|&q| (slot, Version::new(0, q).unwrap())).collect();
         put_log_read(&mut m, sub, &id, 0, &cursor, (&rows, &path), *start, Until::Never).unwrap();
     }
-    let mut sock = TcpStream::connect(&hosts[0]).unwrap();
-    sock.write_all(&[hello(), sealed(&m)].concat()).unwrap();
-    let seen: Seen = Arc::default();
-    read_link(sock.try_clone().unwrap(), slot, Arc::clone(&seen));
     let fed = |k: usize| (cases[k].3..=8).collect::<Vec<u64>>();
-    let done = || {
-        let s = seen.lock().unwrap();
-        s.1.is_some() || (0..cases.len()).all(|k| s.0.get(&(k as u64 + 1)).is_some_and(|h| h.seqs == fed(k)))
+    let read = |servers: &[&Server], room: &mut Room| {
+        let mut sock = TcpStream::connect(&hosts[0]).unwrap();
+        sock.write_all(&[hello(), sealed(&m)].concat()).unwrap();
+        let seen: Seen = Arc::default();
+        read_link(sock.try_clone().unwrap(), slot, Arc::clone(&seen));
+        let done = || {
+            let s = seen.lock().unwrap();
+            s.1.is_some() || (0..cases.len()).all(|k| s.0.get(&(k as u64 + 1)).is_some_and(|h| h.seqs == fed(k)))
+        };
+        let fed_all = turn_all(servers, room, 20_000, done);
+        let (had, why) = seen.lock().unwrap().clone();
+        (fed_all, had, why)
     };
-    let fed_all = turn_all(&all, &mut room, 20_000, done);
-    let (had, why) = seen.lock().unwrap().clone();
+    let mut reads = vec![read(&all, &mut room)];
     check!(started.into_iter().all(Server::stop), "a clean stop");
+    if n == 1 {
+        let s = start((0, &dirs[0]));
+        open(&s, "orders");
+        check!(turn_all(&[&s], &mut room, 30_000, || leads(&s)), "the server leads again");
+        reads.push(read(&[&s], &mut room));
+        check!(s.stop(), "a clean stop");
+    }
     check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
-    check!(why.is_none(), "the reader link: {why:?}");
     // The row `[p, r]` now, at 7.
     let mut key = Vec::new();
     wire::change::put_steps(&mut key, &[Step::Text(&p), Step::Text("r")]);
     let mut now = Vec::new();
     put_value(&mut now, &obj(&[("a", obj(&[("x", int(6))])), ("b", int(7))]));
-    for (k, (path, start, _, _, second)) in cases.iter().enumerate() {
-        let h = had.get(&(k as u64 + 1)).cloned().unwrap_or_default();
-        let at = format!("{n} servers, ring {ring_cap}, lens path {path:?}, {start:?}");
-        check!(h.ends.is_empty(), "{at}: ended {:?}", h.ends);
-        check!(h.seqs == fed(k), "{at}: fed {:?}, want {:?}", h.seqs, fed(k));
-        let places: Vec<Option<u64>> = h.snaps.iter().map(|x| x.1).collect();
-        let mut want = vec![Some(8)];
-        want.extend(second.map(Some));
-        check!(places == want, "{at}: the SNAPs' places {places:?}, want {want:?}");
-        let first = &h.snaps[0].0;
-        let holds = first.len() == 1 && first[0].0 == key && first[0].1 == 7 && equals(&first[0].2, &now);
-        check!(if path.is_empty() { first.is_empty() } else { holds }, "{at}: the first SNAP's rows {first:?}");
-        check!(h.snaps.iter().skip(1).all(|x| x.0.is_empty()), "{at}: a second SNAP of rows");
+    for (fed_all, had, why) in reads {
+        check!(why.is_none(), "the reader link: {why:?}");
+        for (k, (path, start, _, _, second)) in cases.iter().enumerate() {
+            let h = had.get(&(k as u64 + 1)).cloned().unwrap_or_default();
+            let at = format!("{n} servers, ring {ring_cap}, lens path {path:?}, {start:?}");
+            check!(h.ends.is_empty(), "{at}: ended {:?}", h.ends);
+            check!(h.seqs == fed(k), "{at}: fed {:?}, want {:?}", h.seqs, fed(k));
+            let places: Vec<Option<u64>> = h.snaps.iter().map(|x| x.1).collect();
+            let mut want = vec![Some(8)];
+            want.extend(second.map(Some));
+            check!(places == want, "{at}: the SNAPs' places {places:?}, want {want:?}");
+            let first = &h.snaps[0].0;
+            let holds = first.len() == 1 && first[0].0 == key && first[0].1 == 7 && equals(&first[0].2, &now);
+            check!(if path.is_empty() { first.is_empty() } else { holds }, "{at}: the first SNAP's rows {first:?}");
+            check!(h.snaps.iter().skip(1).all(|x| x.0.is_empty()), "{at}: a second SNAP of rows");
+        }
+        check!(fed_all, "not every reader was fed");
     }
-    check!(fed_all, "not every reader was fed");
+    for (life, r) in dirs.iter().flat_map(|d| replay_dir(d.path()).unwrap()) {
+        check!(matches!(r, Replayed::Same(k) if k > 0), "{n} servers, ring {ring_cap}, start {life}: {r:?}");
+    }
     Ok(())
 }
 

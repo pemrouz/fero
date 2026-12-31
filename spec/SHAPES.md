@@ -873,7 +873,7 @@ A tape file is a file header (6.2), file kind 3 and format version 3, then event
 | free space | *Slice 2's draft (HEAL 2.11):* what the journal thread read of the disk, posted to this kernel thread: the free space in bytes `u64`, the bytes of this thread's rows written since its last such post `u64`, the reserve's size in bytes `u64`, the count of the disk's kernel threads that hold groups `u32`, and the disk's snapshot room in bytes `u64` (36 bytes) | N |
 | a seal held | no body. It stands just before the input it holds: the step on that input seals nothing at its end, and the step after it seals what both touched (SHELL 2.2). It is no input of its own and counts in no digest's inputs. The loop writes one only with the next input in hand | N |
 
-**Whose row numbers.** Kinds 1, 4 and 25 name rows by the kernel thread's own numbers, counted from 1 in its life; under the test setting `one` they are the chain numbers. Kinds 2, 6 and 21 name them by the journal's chain numbers.
+**Whose row numbers.** Kinds 1, 4 and 25 name rows by the kernel thread's own numbers, counted from 1 in its life; under the test setting `one` they are the chain numbers. Kinds 2, 6 and 21 name them by the journal's chain numbers; a server's restores and reads, which reach into other server starts' files, number them as DISK 2.3 step 5 says.
 
 **A frame in part** (kind 25) is cut only from a frame that read whole: the link thread, or Node, checked it. So the messages left out had no effect here, and a replay needs none. A damaged frame is an input too, which closes the link: it is kind 1's, whole, also when Node was handed it in part.
 

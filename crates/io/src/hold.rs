@@ -132,15 +132,53 @@ struct Made {
 }
 
 /// What a take read of each group: its newest `start`, the ranges that
-/// held its rows, and the rows.
-type Groups = Vec<(Option<Start>, Vec<Range>, Vec<Row>)>;
+/// held its rows, their files, and the rows.
+type Groups = Vec<(Option<Start>, Vec<Range>, Vec<File>, Vec<Row>)>;
 
-/// What a take that stands wrote and read: each group's `start`, and the
-/// table's rows, group 0's first.
-type Stood = (Vec<Start>, Vec<Row>);
+/// What a take that stands wrote and read: each group's `start` and the
+/// files it names, and the table's rows, group 0's first.
+type Stood = (Vec<(Start, Vec<File>)>, Vec<Row>);
+
+/// A log file that holds lines of a group's: those of it that count, and
+/// what they hold of the group, once they were read whole and grow no more.
+#[derive(Clone, Copy, Debug)]
+pub struct File {
+    /// Its lines that count.
+    pub lines: Range,
+    /// What they hold.
+    pub span: Option<Span>,
+}
+
+/// What a file's lines hold of a group: the lowest index its entries and
+/// cuts name, the highest its entries name, or `u64::MAX` with a cut, which
+/// drops every entry from its index on, and how many rows.
+#[derive(Clone, Copy, Debug)]
+pub struct Span {
+    /// The lowest index.
+    pub lo: u64,
+    /// The highest.
+    pub hi: u64,
+    /// The rows.
+    pub rows: u64,
+}
+
+impl Span {
+    /// The span of `rows`, one group's.
+    pub(crate) fn of<'a>(rows: impl IntoIterator<Item = &'a Row>) -> Span {
+        rows.into_iter().fold(Span { lo: u64::MAX, hi: 0, rows: 0 }, |s, row| {
+            let (lo, hi) = match row.body {
+                RowBody::Entry { index, .. } | RowBody::Member { index, .. } => (index, index),
+                RowBody::Cut { from } => (from, u64::MAX),
+                RowBody::Hard { .. } => (u64::MAX, 0),
+            };
+            Span { lo: s.lo.min(lo), hi: s.hi.max(hi), rows: s.rows + 1 }
+        })
+    }
+}
 
 /// A group this start holds: its hold's number, its open file, where a
-/// let-go line goes, the look at it, and the `start` it wrote.
+/// let-go line goes, the look at it, the `start` it wrote, and the files its
+/// rows are in.
 #[derive(Debug)]
 pub struct Hold {
     /// The hold's number.
@@ -151,6 +189,9 @@ pub struct Hold {
     pub eye: Eye,
     /// The `start`, as written.
     pub start: Start,
+    /// The files of the ranges `start` names, in order, then this start's
+    /// own as [`Takes::files`] last found them, the last with no span.
+    pub files: Vec<File>,
 }
 
 /// A table taken: both groups held, group 0's first, and the table's rows
@@ -306,7 +347,14 @@ impl Takes {
                 self.stand(table, &made, place, early)
             });
             if let Ok(Some((starts, rows))) = stood {
-                let hold = |(m, start): (Made, _)| Hold { n: m.n, handle: m.handle, end: m.end, eye: m.eye, start };
+                let hold = |(m, (start, files)): (Made, _)| Hold {
+                    n: m.n,
+                    handle: m.handle,
+                    end: m.end,
+                    eye: m.eye,
+                    start,
+                    files,
+                };
                 return Ok(Taken { holds: made.into_iter().zip(starts).map(hold).collect(), rows });
             }
             // Beaten or refused, it keeps no hold another take would wait
@@ -470,23 +518,28 @@ impl Takes {
             }
             let (Some(s), Some(id)) = (s.as_ref(), id) else {
                 // No id yet: the table has no row to read.
-                out.push((s, Vec::new(), Vec::new()));
+                out.push((s, Vec::new(), Vec::new(), Vec::new()));
                 continue;
             };
             let mut rows = Vec::new();
-            let mut named = Vec::new();
+            let (mut named, mut files) = (Vec::new(), Vec::new());
             for r in &ranges_of(s, let_go_of(&*self.disk, &folder, s.hold)?) {
                 self.sound(r.word)?;
                 let (got, last) = reads.read((&*self.disk, &self.log(), self.member), r, id, g)?;
                 // A range that holds none of the group's rows is not named
                 // again.
                 if !got.is_empty() {
-                    named.push(Range { hi: last, ..*r });
+                    let r = Range { hi: last, ..*r };
+                    named.push(r);
+                    files.extend(self.by_file(&r)?.into_iter().map(|lines| {
+                        let of = got.iter().filter(|row| (lines.lo..=lines.hi).contains(&row.chain));
+                        File { lines, span: Some(Span::of(of)) }
+                    }));
                 }
                 rows.extend(got);
             }
             chained(id, g, &rows)?;
-            out.push((Some(s.clone()), named, rows));
+            out.push((Some(s.clone()), named, files, rows));
         }
         for h in &reads.files {
             self.disk.sync_data(h).map_err(|e| self.condemn(&format!("a flush of a log file read failed: {e}")))?;
@@ -521,10 +574,10 @@ impl Takes {
     /// the old holds and `start` files deleted.
     fn write(&self, table: &str, made: &[Made], read: Groups, own_from: u64) -> Result<Option<Stood>, Error> {
         let mut rows = Vec::new();
-        let mut mark = read.first().and_then(|(s, _, _)| s.as_ref()).map_or(Table::None, |s| s.table);
+        let mut mark = read.first().and_then(|(s, ..)| s.as_ref()).map_or(Table::None, |s| s.table);
         // A take that reads its candidate's first entry keeps the id
         // (DISK 2.9).
-        if let (Table::Candidate(c), Some((_, _, r0))) = (mark, read.first()) {
+        if let (Table::Candidate(c), Some((.., r0))) = (mark, read.first()) {
             let mut offsets = Offsets::default();
             r0.iter().for_each(|r| offsets.see(r));
             if offsets.home(c) == kernel::found::Held::First {
@@ -532,7 +585,7 @@ impl Takes {
             }
         }
         let mut starts = Vec::new();
-        for (g, (m, (s, named, got))) in (0u16..).zip(made.iter().zip(read)) {
+        for (g, (m, (s, named, files, got))) in (0u16..).zip(made.iter().zip(read)) {
             let (mut term, mut vote, mut commit) = s.as_ref().map_or((0, 0, 0), |s| (s.term, s.vote, s.commit));
             for r in &got {
                 if let RowBody::Hard { term: t, vote: v, commit: c } = r.body {
@@ -558,7 +611,7 @@ impl Takes {
                 return Ok(None);
             }
             rows.extend(got);
-            starts.push(start);
+            starts.push((start, files));
         }
         if !self.looks(made.iter().map(|m| &m.eye))? {
             return Ok(None);
@@ -618,31 +671,48 @@ impl Takes {
         Ok(())
     }
 
-    /// The rows of resource `id` in `groups` that `starts` (each group's,
-    /// as this start wrote it) stand on: the ranges each names, then this start's own lines
-    /// from where they begin to chain `mark` (a restore's or a read-back's,
-    /// SHELL 2.6), each range read once.
-    ///
-    /// # Errors
-    /// As [`Takes::take`]'s read: a file a `start` names that is gone is
-    /// `journal-unreadable`.
-    pub fn rows(&self, starts: &[Start], id: [u8; 16], groups: &[u16], mark: u64) -> Result<[Vec<Row>; 2], Error> {
-        let mut reads = Reads::default();
-        let mut out = [Vec::new(), Vec::new()];
-        for &g in groups {
-            let Some(s) = starts.get(usize::from(g)) else { continue };
-            for r in &ranges_of(s, Some(mark)) {
-                match reads.read((&*self.disk, &self.log(), self.member), r, id, g) {
-                    Ok((got, _)) => out[usize::from(g.min(1))].extend(got),
-                    Err(Lack::Stop(e)) => return Err(e),
-                    Err(Lack::Missing(file)) => {
-                        let why = format!("a file this start's take named, {file}, is not there");
-                        return Err(Refused::journal_unreadable(why).into());
-                    }
-                }
+    /// `r`'s lines, those of each log file a range of their own.
+    fn by_file(&self, r: &Range) -> io::Result<Vec<Range>> {
+        let mut out = vec![*r];
+        for n in segments(&*self.disk, &self.log(), r.word)?.iter().filter_map(|n| chain_of(n, r.word)) {
+            if n > r.lo && n <= r.hi {
+                out.last_mut().into_iter().for_each(|f| f.hi = n - 1);
+                out.push(Range { lo: n, ..*r });
             }
         }
         Ok(out)
+    }
+
+    /// The files `h`'s group stands on, in the order they are read (DISK
+    /// 2.3): those of the ranges its `start` names, then this start's own to
+    /// chain `mark`, the last of which grows.
+    ///
+    /// # Errors
+    /// The disk's error.
+    pub(crate) fn files<'h>(&self, h: &'h mut Hold, mark: u64) -> io::Result<&'h [File]> {
+        let own = ranges_of(&h.start, Some(mark)).pop();
+        let grew = h.files.pop_if(|f| f.span.is_none()).map(|f| Range { hi: f.lines.hi.max(mark), ..f.lines });
+        if let Some(r) = grew.or(own) {
+            h.files.extend(self.by_file(&r)?.into_iter().map(|lines| File { lines, span: None }));
+        }
+        Ok(&h.files)
+    }
+
+    /// Group `g`'s rows of resource `id` in a file's `lines`, read once by
+    /// `reads` for both groups (a restore's or a read-back's, SHELL 2.6).
+    ///
+    /// # Errors
+    /// As [`Takes::take`]'s read: a file that is gone is
+    /// `journal-unreadable`.
+    pub(crate) fn rows(&self, reads: &mut Reads, lines: &Range, id: [u8; 16], g: u16) -> Result<Vec<Row>, Error> {
+        match reads.read((&*self.disk, &self.log(), self.member), lines, id, g) {
+            Ok((rows, _)) => Ok(rows),
+            Err(Lack::Stop(e)) => Err(e),
+            Err(Lack::Missing(file)) => {
+                let why = format!("a file this start's take named, {file}, is not there");
+                Err(Refused::journal_unreadable(why).into())
+            }
+        }
     }
 
     /// The tables of this root and each one's id as group 0's newest
@@ -798,7 +868,7 @@ type BadRow = (u64, Option<wire::tape::Group>, usize, Vec<([u8; 16], u16)>);
 /// Each range read once for both groups, and the files read. A group
 /// takes its own rows out, so no row is copied.
 #[derive(Default)]
-struct Reads {
+pub(crate) struct Reads {
     done: Vec<(Range, Got)>,
     files: Vec<Handle>,
 }

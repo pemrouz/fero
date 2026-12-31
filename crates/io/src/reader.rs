@@ -2,26 +2,29 @@
 //! a reopen's restore (`NodeOut.restores`, SHELL 2.6) and Raft's
 //! read-backs (SHELL 2.2), from the tables this start took.
 //!
-//! A restore names its resource, which names its table. The table's rows
-//! are those its take read, given once, to the first restore of each group;
-//! a later restore (a table closed and opened again) reads them again from
-//! the ranges each group's `start` names, then this start's own lines from
-//! where they begin to the durable mark ([`Takes::rows`]). Every row is
-//! checked under its checksum as the take checks it. The pieces (tape kind
-//! 6) number the rows from 1 in the order read (DISK 2.3 step 5): both
-//! groups under `one`, the group a restore names under `group` (SHELL
-//! 2.15). A restore of a table whose take still runs waits and holds up no
+//! A table's rows are in files, in the order they are read
+//! ([`Takes::files`]): those of the ranges each group's `start` names, then
+//! this start's own from where its lines begin to the durable mark. Every
+//! row is checked under its checksum as the take checks it.
+//!
+//! A restore names its resource, which names its table. Its rows are those
+//! the take read, given once, to the first restore of each group; a later
+//! restore (a table closed and opened again) reads every file again. The
+//! pieces (tape kind 6) number the rows from 1 in the order read (DISK 2.3
+//! step 5): both groups under `one`, the group a restore names under
+//! `group` (SHELL 2.15). A restore of a table whose take still runs waits and holds up no
 //! other ask. Under `group` a group's restore waits [`PAIR_NS`] at most
 //! for its resource's other group's, which its other thread asks a moment
 //! later, so a reopen reads the table's lines once and not once a group
 //! (SHELL 2.3).
 //!
-//! A read-back reads its group's rows the same way and gives the top part
-//! of its range, each entry's last row, cuts applied. So does a read of the
-//! log for a reader below `flow`'s ring (spec/LOG.md pick 5), a top part or
-//! the entries from an index up. The reader runs on a thread of its own
-//! ([`ReaderThread`]), so a read holds up neither the kernel thread nor a
-//! flush.
+//! A read-back gives the top part of its range, each entry's last row, cuts
+//! applied. So does a read of the log for a reader below `flow`'s ring
+//! (spec/LOG.md pick 5), or the entries from an index up. Each opens the
+//! files that can hold its part alone, since a file that grows no more keeps
+//! the span of indexes it was read to hold ([`Span`]). The reader runs on a
+//! thread of its own ([`ReaderThread`]), so a read holds up neither the
+//! kernel thread nor a flush.
 //!
 //! An ask of a table broken or held by another server is answered once
 //! every kernel thread is told so ([`Told`]), as the journal's thread tells
@@ -42,10 +45,11 @@ use std::time::Duration;
 use kernel::flow::Ask;
 use kernel::{Back, Feed, Restore, Row, RowBody};
 use wire::journal::ROW_HEAD;
-use wire::start::Start;
 use wire::tape::Group;
 
 use crate::clock;
+use crate::hold::{File, Hold, Reads, Span};
+use crate::lease::Error;
 use crate::port::{Bell, PortIn, PortOut, Taker, Weigh};
 use crate::tables::{Table, Tables};
 use crate::Refused;
@@ -69,30 +73,42 @@ pub struct Piece {
 }
 
 /// A read-back's answer: the entries from `first` to the read-back's last,
-/// each its index, its term and its batch, and each one's row by its place
-/// in the order read.
+/// each its index, its term and its batch, and each one's row (DISK 2.3
+/// step 5).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BackRead {
     /// The first entry's index.
     pub first: u64,
     /// Each entry: its index, its term and its batch.
     pub entries: Vec<(u64, u64, Vec<u8>)>,
-    /// Each entry's row, by its place in the order read.
+    /// Each entry's row: one of another server start by its place, from 1,
+    /// among the group's the take read of others; one of this start's own by
+    /// its chain number, past all of those before it.
     pub chains: Vec<u64>,
 }
 
 /// An entry as a read of the log keeps it by its index: its term, its row's
-/// place in the order read, and its batch.
+/// number ([`BackRead::chains`]), and its batch.
 type Kept = (u64, u64, Vec<u8>);
 
-/// What the reader has of the groups an ask names.
-enum Got {
-    /// Their table's take runs, or it is lost and not yet told so.
+/// What the reader has of the table an ask names.
+enum Got<T> {
+    /// Its take runs, or it is lost and not yet told so.
     Taking,
-    /// This start does not hold their table.
+    /// This start does not hold it.
     Lost,
-    /// Each one's rows.
-    Rows(Vec<Vec<Row>>),
+    /// What was read of it.
+    Here(T),
+}
+
+/// A read's answer as its thread gives it: `None` while the table's take
+/// runs, and nothing read of one not held here.
+fn some<T>(got: Got<Option<T>>) -> Option<Option<T>> {
+    match got {
+        Got::Taking => None,
+        Got::Lost => Some(None),
+        Got::Here(read) => Some(read),
+    }
 }
 
 /// A table every kernel thread is told is lost, by its name, and the
@@ -111,13 +127,21 @@ pub struct JournalReader {
     /// Whether an ask waits for the journal's thread to tell a loss, which
     /// wakes no reader.
     soon: Cell<bool>,
+    /// The files read-backs and reads of the log opened: a view for tests.
+    opened: Cell<u64>,
 }
 
 impl JournalReader {
     /// The reader of this start's tables, with the pieces' cap.
     #[must_use]
     pub fn new(tables: Arc<Tables>, piece: u64) -> JournalReader {
-        JournalReader { tables, piece, tells: RefCell::default(), soon: Cell::default() }
+        JournalReader { tables, piece, tells: RefCell::default(), soon: Cell::default(), opened: Cell::default() }
+    }
+
+    /// The files read-backs and reads of the log opened so far.
+    #[must_use]
+    pub fn opened(&self) -> u64 {
+        self.opened.get()
     }
 
     /// What every kernel thread must be told before the answers made so
@@ -129,54 +153,85 @@ impl JournalReader {
         told
     }
 
-    /// The rows of resource `id`'s `groups` up to chain `mark`, each
-    /// group's in the order read (when `fresh`, those its take read and no
-    /// restore took yet); its take is started.
-    fn rows(&self, id: [u8; 16], groups: &[u16], mark: u64, fresh: bool) -> Result<Got, Refused> {
+    /// Notes that every kernel thread must be told table `name` is lost, and
+    /// the live server that holds it.
+    fn away<T>(&self, name: &str, address: &str) -> Got<T> {
+        self.tells.borrow_mut().push((name.into(), address.into()));
+        Got::Lost
+    }
+
+    /// Runs `f` on resource `id`'s table, given its name, its holds and the
+    /// rows its take read that no restore took, once its take, which is
+    /// started here, is done.
+    fn held<T>(
+        &self,
+        id: [u8; 16],
+        f: impl FnOnce(&mut [Hold], &mut [Option<Vec<Row>>; 2]) -> io::Result<T>,
+    ) -> Result<Got<(String, T)>, Refused> {
         let Some(name) = self.tables.name_of(id) else {
             let id: String = id.iter().map(|b| format!("{b:02x}")).collect();
             return Err(Refused::journal_unreadable(format!("no table this server start opened has the id {id}")));
         };
         self.tables.want(&name).map_err(|e| Refused::dir_condemned(format!("the take of the table {name}: {e}")))?;
-        let away = |address: &str| {
-            self.tells.borrow_mut().push((name.clone(), address.into()));
-            Ok(Got::Lost)
-        };
-        let held = self.tables.with(&name, |t| match t {
-            Table::Taking(None) => Err(Ok(Got::Taking)),
-            Table::Taking(Some(address)) => Err(away(address)),
-            Table::Lost => Err(Ok(Got::Lost)),
-            Table::Broken(_) => Err(away("")),
-            Table::Stopped(r) => Err(Err(r.clone())),
-            Table::Held(holds, rows, _) => {
-                let starts: Vec<Start> = holds.iter().map(|h| h.start.clone()).collect();
-                let got = groups.iter().map(|&g| (g, if fresh { rows[usize::from(g.min(1))].take() } else { None }));
-                Ok((starts, got.collect::<Vec<_>>()))
-            }
+        let got = self.tables.with(&name, |t| match t {
+            Table::Taking(None) => Ok(Got::Taking),
+            Table::Taking(Some(address)) => Ok(self.away(&name, address)),
+            Table::Lost => Ok(Got::Lost),
+            Table::Broken(_) => Ok(self.away(&name, "")),
+            Table::Stopped(r) => Err(r.clone()),
+            Table::Held(holds, rows, _) => Ok(Got::Here(f(holds, rows))),
         });
-        let (starts, got) = match held.unwrap_or(Err(Ok(Got::Taking))) {
-            Ok(held) => held,
-            Err(got) => return got,
+        Ok(match got.unwrap_or(Ok(Got::Taking))? {
+            Got::Taking => Got::Taking,
+            Got::Lost => Got::Lost,
+            Got::Here(Ok(t)) => Got::Here((name, t)),
+            Got::Here(Err(e)) => self.unread(&name, e.into()),
+        })
+    }
+
+    /// What a read of `name` that failed with `why` comes to: broken, or
+    /// lost, which the journal's thread then tells.
+    fn unread<T>(&self, name: &str, why: Error) -> Got<T> {
+        if self.tables.unread(name, why) {
+            return self.away(name, "");
+        }
+        self.soon.set(true);
+        Got::Taking
+    }
+
+    /// The rows of resource `id`'s `groups` up to chain `mark`, each
+    /// group's in the order read: those its take read, once, and later its
+    /// files read again, each once for both groups.
+    fn rows(&self, id: [u8; 16], groups: &[u16], mark: u64) -> Result<Got<Vec<Vec<Row>>>, Refused> {
+        let takes = self.tables.takes();
+        let got = self.held(id, |holds, rows| {
+            groups
+                .iter()
+                .map(|&g| usize::from(g.min(1)))
+                .map(|g| match rows[g].take() {
+                    Some(rows) => Ok(Ok(rows)),
+                    None => Ok(Err(takes.files(&mut holds[g], mark)?.to_vec())),
+                })
+                .collect::<io::Result<Vec<_>>>()
+        })?;
+        let (name, got) = match got {
+            Got::Taking => return Ok(Got::Taking),
+            Got::Lost => return Ok(Got::Lost),
+            Got::Here(got) => got,
         };
-        let missing: Vec<u16> = got.iter().filter(|(_, r)| r.is_none()).map(|(g, _)| *g).collect();
-        let mut read = if missing.is_empty() {
-            [Vec::new(), Vec::new()]
-        } else {
+        if got.iter().any(Result::is_err) {
             self.tables.read_once();
-            match self.tables.takes().rows(&starts, id, &missing, mark) {
-                Ok(read) => read,
-                Err(e) => {
-                    if self.tables.unread(&name, e) {
-                        return away("");
-                    }
-                    self.soon.set(true);
-                    return Ok(Got::Taking);
-                }
-            }
+        }
+        let mut reads = Reads::default();
+        let mut read = |g: u16, files: Vec<File>| -> Result<Vec<Row>, Error> {
+            let rows = files.iter().map(|f| takes.rows(&mut reads, &f.lines, id, g));
+            Ok(rows.collect::<Result<Vec<_>, _>>()?.concat())
         };
-        let out =
-            got.into_iter().map(|(g, rows)| rows.unwrap_or_else(|| std::mem::take(&mut read[usize::from(g.min(1))])));
-        Ok(Got::Rows(out.collect()))
+        let out = groups.iter().zip(got).map(|(&g, got)| got.or_else(|files| read(g, files)));
+        Ok(match out.collect() {
+            Ok(rows) => Got::Here(rows),
+            Err(e) => self.unread(&name, e),
+        })
     }
 
     /// Answers restores of one resource asked together, given each one's
@@ -192,10 +247,10 @@ impl JournalReader {
         let Some((first, _)) = asks.first() else { return Ok(Some(Vec::new())) };
         let groups: Vec<u16> = asks.iter().flat_map(|(r, _)| r.group.map_or(vec![0, 1], |g| vec![g])).collect();
         let mark = asks.iter().map(|(_, m)| *m).max().unwrap_or(0);
-        let mut rows = match self.rows(first.resource, &groups, mark, true)? {
+        let mut rows = match self.rows(first.resource, &groups, mark)? {
             Got::Taking => return Ok(None),
             Got::Lost => return Ok(Some(vec![Vec::new(); asks.len()])),
-            Got::Rows(rows) => rows,
+            Got::Here(rows) => rows,
         }
         .into_iter();
         let mut out = Vec::new();
@@ -233,11 +288,7 @@ impl JournalReader {
     /// # Errors
     /// As [`JournalReader::restores`].
     pub fn back(&self, b: &Back, mark: u64) -> Result<Option<Option<BackRead>>, Refused> {
-        let kept = match self.entries(b, mark)? {
-            Some(Some(kept)) => kept,
-            none => return Ok(none.map(|_| None)),
-        };
-        Ok(Some(top(&kept, b).map(|first| given(kept, first..=b.last))))
+        self.part(b, false, mark).map(some)
     }
 
     /// A piece of a group's log for a reader below `flow`'s ring
@@ -262,35 +313,90 @@ impl JournalReader {
             return Ok(Some(Some(BackRead { first: f.to, entries: Vec::new(), chains: Vec::new() })));
         }
         let b = Back { group: a.group, voter: 0, first, last: f.to - 1 };
-        if down {
-            return self.back(&b, mark);
-        }
-        let kept = match self.entries(&b, mark)? {
-            Some(Some(kept)) => kept,
-            none => return Ok(none.map(|_| None)),
-        };
-        let Some((&first, _)) = kept.first_key_value() else { return Ok(Some(None)) };
-        let last = bottom(&kept, first);
-        Ok(Some(Some(given(kept, first..=last))))
+        self.part(&b, !down, mark).map(some)
     }
 
     /// The entries of `b`'s range as its group's rows hold them up to
-    /// `mark`, by index: each index's last row, cuts applied. `None` while
-    /// its table's take runs; `Some(None)` for a table not held here.
-    fn entries(&self, b: &Back, mark: u64) -> Result<Option<Option<BTreeMap<u64, Kept>>>, Refused> {
-        let rows = match self.rows(b.group.resource, &[b.group.group], mark, false)? {
-            Got::Taking => return Ok(None),
-            Got::Lost => return Ok(Some(None)),
-            Got::Rows(rows) => rows.into_iter().flatten(),
+    /// `mark`, each index's last row, cuts applied: the lowest of them with
+    /// `up`, else the top part, at most [`BACK_MOST`] bytes and at least one
+    /// entry. A top part is read from the newest file back, until it is
+    /// whole; the lowest from the oldest on. A file whose span the range
+    /// does not touch is passed over: the take gave its files' spans, and
+    /// one of this start's own is kept once it was read and grows no more.
+    fn part(&self, b: &Back, up: bool, mark: u64) -> Result<Got<Option<BackRead>>, Refused> {
+        if b.first == 0 || b.first > b.last {
+            return Ok(Got::Here(None));
+        }
+        let (takes, id, g) = (self.tables.takes(), b.group.resource, usize::from(b.group.group.min(1)));
+        let (name, files) = match self.held(id, |holds, _| Ok(takes.files(&mut holds[g], mark)?.to_vec()))? {
+            Got::Taking => return Ok(Got::Taking),
+            Got::Lost => return Ok(Got::Lost),
+            Got::Here(got) => got,
         };
-        let mut kept = BTreeMap::new();
-        for (at, row) in (1..).zip(rows) {
-            match row.body {
-                RowBody::Cut { from } => drop(kept.split_off(&from)),
-                _ => kept.extend(entry(row, at, b.first.max(1)..=b.last)),
+        // Past what each file's rows are numbered: this start's own by their
+        // chain numbers, another's by their place among those the take
+        // read, each past the others before it.
+        let mine = |f: &File| f.lines.word == takes.word;
+        let (mut read, mut chain) = (0, 0);
+        let mut past = Vec::new();
+        for f in &files {
+            past.push(if mine(f) { read } else { chain + read });
+            if mine(f) {
+                chain = f.lines.hi;
+            } else {
+                read += f.span.map_or(0, |s| s.rows);
             }
         }
-        Ok(Some(Some(kept)))
+        // The entries so far; the lowest index a newer file cut, from which
+        // an older one's are gone; and the last a part may still hold.
+        let (mut kept, mut gone, mut last) = (BTreeMap::new(), u64::MAX, b.last);
+        for i in 0..files.len() {
+            let k = if up { i } else { files.len() - 1 - i };
+            let f = &files[k];
+            if f.span.is_some_and(|s| s.lo > last || s.hi < b.first) {
+                continue;
+            }
+            self.opened.set(self.opened.get() + 1);
+            let mut reads = Reads::default();
+            let mut of = |g| takes.rows(&mut reads, &f.lines, id, g);
+            let mut both = match of(0).and_then(|rows| Ok([rows, of(1)?])) {
+                Ok(both) => both,
+                Err(e) => return Ok(self.unread(&name, e)),
+            };
+            self.tables.with(&name, |t| {
+                let Table::Held(holds, ..) = t else { return };
+                for (h, rows) in holds.iter_mut().zip(&both) {
+                    if let Some(own) = h.files.iter_mut().rev().skip(1).find(|own| own.lines == f.lines) {
+                        own.span = Some(Span::of(rows));
+                    }
+                }
+            });
+            let (mut own, mut cut) = (BTreeMap::new(), u64::MAX);
+            for (at, row) in (1..).zip(std::mem::take(&mut both[g])) {
+                let at = past[k] + if mine(f) { row.chain } else { at };
+                match row.body {
+                    RowBody::Cut { from } => {
+                        drop(own.split_off(&from));
+                        cut = cut.min(from);
+                    }
+                    _ => own.extend(entry(row, at, b.first..=last)),
+                }
+            }
+            if up {
+                drop(kept.split_off(&cut));
+                kept.append(&mut own);
+                last = bottom(&kept, last);
+                drop(kept.split_off(&(last + 1)));
+            } else {
+                drop(own.split_off(&gone));
+                own.append(&mut kept);
+                (kept, gone) = (own, gone.min(cut));
+                if let Some(first) = top(&kept, b) {
+                    return Ok(Got::Here(Some(given(kept.split_off(&first)))));
+                }
+            }
+        }
+        Ok(Got::Here((up && !kept.is_empty()).then(|| given(kept))))
     }
 
     /// One ask's answer; `None` while its table's take runs.
@@ -687,9 +793,6 @@ fn serve(reader: &JournalReader, first: Joined, joins: &Receiver<Joined>, stop: 
 /// missing, to its first or to where one more entry would pass
 /// [`BACK_MOST`]. None while `kept` cannot say.
 fn top(kept: &BTreeMap<u64, Kept>, b: &Back) -> Option<u64> {
-    if b.first == 0 || b.first > b.last {
-        return None;
-    }
     let mut bytes = 0;
     for i in (b.first..=b.last).rev() {
         bytes += wire::num::len64(&kept.get(&i)?.2);
@@ -700,26 +803,34 @@ fn top(kept: &BTreeMap<u64, Kept>, b: &Back) -> Option<u64> {
     Some(b.first)
 }
 
-/// Where a feed's piece in `kept` ends: up from its first, `first`, with no
-/// index missing, at the last entry before one more would pass
-/// [`BACK_MOST`].
-fn bottom(kept: &BTreeMap<u64, Kept>, first: u64) -> u64 {
-    let mut bytes = 0;
-    let whole = (first..).zip(kept).take_while(|(want, (i, e))| {
+/// Where a feed's piece in `kept` ends: up from its first with no index
+/// missing, at the last entry before one more would pass [`BACK_MOST`];
+/// `end` while `kept` cannot say.
+fn bottom(kept: &BTreeMap<u64, Kept>, end: u64) -> u64 {
+    let (mut bytes, mut next) = (0, None);
+    for (&i, e) in kept {
+        if next.is_some_and(|n| n != i) {
+            return end;
+        }
         bytes += wire::num::len64(&e.2);
-        want == *i && (**i == first || bytes <= BACK_MOST)
-    });
-    whole.last().map_or(first, |(i, _)| i)
+        if next.is_some() && bytes > BACK_MOST {
+            return i - 1;
+        }
+        next = Some(i + 1);
+    }
+    end
 }
 
-/// The entries of `kept` in `of`, as an answer.
-fn given(mut kept: BTreeMap<u64, Kept>, of: RangeInclusive<u64>) -> BackRead {
+/// The entries of `kept` from its first on with no index missing, as an
+/// answer.
+fn given(kept: BTreeMap<u64, Kept>) -> BackRead {
+    let first = kept.first_key_value().map_or(0, |(i, _)| *i);
     let (mut entries, mut chains) = (Vec::new(), Vec::new());
-    for (i, (term, at, batch)) in kept.split_off(of.start()).into_iter().take_while(|(i, _)| of.contains(i)) {
+    for (_, (i, (term, at, batch))) in (first..).zip(kept).take_while(|(want, (i, _))| want == i) {
         entries.push((i, term, batch));
         chains.push(at);
     }
-    BackRead { first: *of.start(), entries, chains }
+    BackRead { first, entries, chains }
 }
 
 /// The entry a row holds, by its index, when that is in `of`, `at` its
