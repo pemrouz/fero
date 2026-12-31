@@ -68,6 +68,9 @@ const ready = (line: Script, m: Main): void => {
   answerAll(line, m, hints)
 }
 
+/** Whether the main thread is due for no more than the resend of a copy that left at `at`: a client draws its span from 1 to 2 s. */
+const onlyResend = (m: Main, at: number): boolean => { const due = m.due(); return due !== null && due >= at + 1_000 && due <= at + 2_000 }
+
 /** The change type of an own ask's one item, when it is a write. */
 const changeType = (o: Own): string | null => (o.ask.item?.kind === 'write' ? o.ask.item.write.change.type : null)
 
@@ -80,7 +83,7 @@ test('a handle\'s write counts its timeout from its making, however long ago the
     void h.set(['p0', 'q'], 1)
     ready(line, m)
     m.finish()
-    assert.equal(m.due(), null, 'a write that left has no deadline')
+    assert.ok(onlyResend(m, 1_000), 'a write that left has no deadline: it goes again')
     t += 3_000
     const w = h.set(['p0', 'r'], 1, { timeout: 200 })
     m.finish()
@@ -91,7 +94,7 @@ test('a handle\'s write counts its timeout from its making, however long ago the
     t = 4_200
     m.finish()
     assert.equal(code(await outcome(w)), 'timeout unknown')
-    assert.equal(m.due(), null)
+    assert.ok(onlyResend(m, 4_000), 'the first write is still out, its second copy left at 4,000')
   }, true, false, () => t)
 })
 
@@ -149,6 +152,21 @@ test('an own write answered unknown goes again in the next step, with no wait', 
   })
 })
 
+test('an own ask Node never answers goes again at the time the server asks for a step, however quiet it is', async () => {
+  let t = 1_000
+  await withMain(async (line, m) => {
+    const h = await handle(line, m)
+    void h.set(['p0', 'r'], 1)
+    ready(line, m)
+    m.finish()
+    t = m.due() ?? 0
+    assert.ok(t >= 2_000 && t <= 3_000, 'a resend span after the copy left')
+    const at = line.calls.length
+    m.finish()
+    assert.deepEqual(handed(line, at).map((o) => [o.ask.kind, o.ask.copy]), [['write', 1]])
+  }, true, false, () => t)
+})
+
 test('an own write refused no-leader waits the line wait; a kind 3 item the turn takes ends it (SHELL 2.8)', async () => {
   let t = 0
   await withMain(async (line, m) => {
@@ -173,7 +191,7 @@ test('an own write refused no-leader waits the line wait; a kind 3 item the turn
     m.finish()
     const again = handed(line, next)
     assert.deepEqual(again.map((o) => [o.ask.kind, o.ask.copy]), [['write', 1]])
-    assert.equal(m.due(), null)
+    assert.ok(onlyResend(m, 10), 'no wait is left')
     answerAll(line, m, again)
     assert.ok(!((await outcome(w)) instanceof Error))
   }, true, false, () => t, 50)
@@ -339,7 +357,7 @@ test('a life\'s client holds a lease: its register beside the first own write, a
     const writes = handed(line, at)
     assert.equal(writes.length, 2, 'the lease\'s register and the write')
     assert.ok(writes.every((o) => o.ask.numbers?.stream === (writes[0] as Own).ask.numbers?.stream), 'both in the life\'s session')
-    assert.equal(m.due(), null, 'no renew is due while the register is out')
+    assert.ok(onlyResend(m, 1_000), 'no renew is due while the register is out')
     answerAll(line, m, writes)
     m.finish()
     assert.equal(m.due(), 1_500, 'a renew is due a third of session.ms after the register\'s done')
@@ -352,6 +370,6 @@ test('a life\'s client holds a lease: its register beside the first own write, a
     const renews = handed(line, before)
     assert.equal(renews.length, 1, 'the renew goes at its due time')
     assert.equal(changeType(renews[0] as Own), 'update')
-    assert.equal(m.due(), null, 'none is due while it is out')
+    assert.ok(onlyResend(m, 1_500), 'none is due while it is out')
   }, true, true, () => t)
 })

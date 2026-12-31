@@ -342,18 +342,15 @@ export class Attempts {
 
   // ---- Sending ----
 
-  /** Whether an attempt is due to go. */
-  due(): boolean { return this.#open.some((a) => this.#isDue(a)) }
+  /** Whether an attempt is due to go. One whose resource has no layout yet waits for it: `learned()` asks for its drain. */
+  due(): boolean { return this.#open.some((a) => this.#isDue(a) && (this.#opens.get(a.resource)?.routes ?? null) !== null) }
 
   #isDue(a: Attempt): boolean {
-    switch (a.state) {
-      case 'new': return a.held?.() !== true
-      case 'again': return a.at <= this.#net.now
-      // A write's copy out with no answer goes again after the resend span, once it left.
-      case 'out': return a.kind !== 'call' && a.left && a.at <= this.#net.now
-      default: return false
-    }
+    return a.state === 'new' ? a.held?.() !== true : this.#goesAgain(a) && a.at <= this.#net.now
   }
+
+  /** Whether a copy goes at `at`: its wait's end; or, for a write's out with no answer, the resend span's, once it left. */
+  #goesAgain(a: Attempt): boolean { return a.state === 'again' || (a.state === 'out' && a.kind !== 'call' && a.left) }
 
   /** Puts a copy of each attempt that is due on its link. */
   send(): void {
@@ -366,6 +363,7 @@ export class Attempts {
    * dials, leaves `a` waiting on it, with no copy put.
    */
   #send(a: Attempt): void {
+    this.#notNow.delete(a)
     const { now, span } = this.#net
     const res = this.#opens.get(a.resource)
     const routes = res?.routes ?? null
@@ -516,14 +514,13 @@ export class Attempts {
     }
   }
 
-  /** When an attempt next needs a tick, or null: a copy has waited out its not-now wait, or a deadline that `tick()` acts on passes. */
+  /** When an attempt next needs a tick, or null: a copy goes again, or a deadline that `tick()` acts on passes. */
   next(): number | null {
     let at = Infinity
-    for (const a of this.#notNow) {
-      if (a.state !== 'again') this.#notNow.delete(a)
-      else if (a.at < at) at = a.at
+    for (const a of this.#open) {
+      if (a.at < at && this.#goesAgain(a)) at = a.at
+      if (a.until < at && a.state !== 'done' && (a.kind === 'call' || !a.left || a.timed)) at = a.until
     }
-    for (const a of this.#open) if (a.until < at && a.state !== 'done' && (a.kind === 'call' || !a.left || a.timed)) at = a.until
     return at === Infinity ? null : at
   }
 
@@ -531,9 +528,8 @@ export class Attempts {
   resend(which: (a: Attempt) => boolean = () => true): void {
     let any = false
     for (const a of this.#notNow) {
-      if (a.state === 'again' && !which(a)) continue
+      if (!which(a)) continue
       this.#notNow.delete(a)
-      if (a.state !== 'again') continue
       a.at = this.#net.now
       any = true
     }
@@ -701,6 +697,7 @@ export class Attempts {
       a.place = null
     }
     a.state = 'done'
+    this.#notNow.delete(a)
     // A call that did not end done may have written, as may anything that ended `unknown`.
     if (!ok && (a.kind === 'call' || (value as FeroError).outcome === 'unknown')) a.stream.onWrote?.(null, a.kind === 'call')
     if (state === 'lease') this.#unheld(a)

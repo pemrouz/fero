@@ -44,6 +44,7 @@ import { type LogRecord } from '../src/codec/record.ts'
 import { type Parts, putPosition } from '../src/codec/version.ts'
 import { type EntryAt, type SlotAt } from '../src/codec/cursor.ts'
 import { type End as EndMsg, type Sub as SubMsg, LOG_READ, ONE_READ, PARTITION, STATE, WHOLE, putEnd, readEnd, readSub } from '../src/codec/flow.ts'
+import { TICK_MS } from '../src/net.ts'
 import { hex } from './bytes.ts'
 import { type DeltaOut, type SnapOut, putAnswer, putDelta, putSnap, readCredit } from './server-half.ts'
 
@@ -298,11 +299,23 @@ export class Script {
     this.client.up(link)
   }
 
-  /** The client's time moves on by `ms`; then it is pumped. */
+  /**
+   * The client's time moves on by `ms`; then it is pumped. A tick that asks for a drain is one
+   * `due()` named, or one a `CREDIT` waits for, which counts ticks and not time: a shell that
+   * ticks the client only when it is due would miss any other.
+   */
   tick(ms: number): void {
     this.now += ms
+    const [woken, due] = [this.#woken, this.client.due()]
     this.client.tick(this.now)
+    if (this.#woken && !woken && (due === null || due > this.now + TICK_MS)) throw new Error(`the tick at ${this.now} asked for a drain, and due() named ${due}`)
     this.pump()
+  }
+
+  /** Two ticks: the first finds the frees since the tick before, the second none, so the `CREDIT` that waits goes. */
+  quiet(): void {
+    this.tick(TICK_MS)
+    this.tick(TICK_MS)
   }
 
   #read(link: number, bytes: Uint8Array): void {

@@ -12,6 +12,9 @@ import { type Stream } from './stream.ts'
  */
 export const AGAIN_MS = 200
 
+/** How often the live client is ticked, in milliseconds. */
+export const TICK_MS = 10
+
 /** What the client gives its selections (select.ts), its opens (opens.ts) and its attempts (attempts.ts). */
 export interface Net {
   /** The client's time, the latest it was told. */

@@ -401,11 +401,13 @@ test('C6 a selection\'s END goes linger.ms after its last link ended, by the cli
     await h.ready
     const subs = on === 'row' ? [subOf(s, PARTITION, K)] : [whole(s, 0), whole(s, 1)]
     h.disconnect()
+    const at = s.now
     await settle()
     assert.deepEqual(subs.map((x) => endsOf(s, x)), subs.map(() => 0), `${on}: no END at the last disconnect`)
     assert.equal(await h.closed, undefined, `${on}: the link ended at once`)
-    assert.equal(s.client.due(), s.now + 500, `${on}: due() names the linger's end`)
-    s.tick(499)
+    s.quiet()
+    assert.equal(s.client.due(), at + 500, `${on}: due() names the linger's end`)
+    s.tick(at + 499 - s.now)
     await settle()
     assert.deepEqual(subs.map((x) => endsOf(s, x)), subs.map(() => 0), `${on}: none before linger.ms`)
     assert.deepEqual(s.client.reads.held('orders'), [K], `${on}: its rows stay while it lingers`)

@@ -7,7 +7,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { CREDIT_AT, type Drained, WINDOW } from '../src/link.ts'
-import { TICK_MS } from '../src/live.ts'
+import { TICK_MS } from '../src/net.ts'
 import { AGAIN_MS } from '../src/net.ts'
 import { CREDIT, DELTA, END, MESSAGE_HEAD, SNAP, readFrame } from '../src/codec/frame.ts'
 import { END_CODE } from '../src/codec/code.ts'
@@ -44,12 +44,6 @@ const wrap = (s: Script): { link: number, bytes: Uint8Array }[] => {
 
 /** A string value of `n` bytes' text. */
 const big = (n: number): string => 'x'.repeat(n)
-
-/** Two ticks: the first finds the frees since the tick before, the second none, so what waits goes. */
-const quiet = (s: Script): void => {
-  s.tick(TICK_MS)
-  s.tick(TICK_MS)
-}
 
 // ---- C1: the window, and SUBs from 1 ----
 
@@ -111,7 +105,7 @@ test('C2: a message\'s bytes are freed once its frame\'s fold has returned, sink
   ss = whole(s, 0)
   const link = ss.link
   // The picture's few bytes go at the quiet tick, before what is counted here.
-  quiet(s)
+  s.quiet()
   const had = creditsOn(s, link).length
   const last = (): number => flowBytes((frames.at(-1) as { bytes: Uint8Array }).bytes)
   // A: one DELTA of 600 KB, past a quarter of W. Inside its sink nothing of it is freed; after, all of it.
@@ -141,7 +135,7 @@ test('C2: a message\'s bytes are freed once its frame\'s fold has returned, sink
   assert.deepEqual(creditsOn(s, link, had + 1), [], 'a tick that finds frees since the one before sends none')
   s.tick(TICK_MS)
   assert.deepEqual(creditsOn(s, link, had + 1), [B + C], 'a tick that finds none since the one before: the rest')
-  quiet(s)
+  s.quiet()
   assert.deepEqual(creditsOn(s, link, had + 1), [B + C], 'and nothing more while nothing is freed')
   assert.deepEqual(s.faults, [])
 })
@@ -154,7 +148,7 @@ test('C2: a busy link sends a CREDIT a quarter of W, not one a drain: 40 DELTAs 
   await settle()
   const ss = whole(s, 0)
   const link = ss.link
-  quiet(s)
+  s.quiet()
   const had = creditsOn(s, link).length
   const sizes: number[] = []
   for (let i = 0; i < 40; i++) {
@@ -170,7 +164,7 @@ test('C2: a busy link sends a CREDIT a quarter of W, not one a drain: 40 DELTAs 
   while (upTo < CREDIT_AT) upTo += sizes[n++] as number
   assert.ok(n > 1 && n < 40, 'a quarter of W takes several of them')
   assert.deepEqual(creditsOn(s, link, had), [upTo], 'one CREDIT, at the drain that passed a quarter of W')
-  quiet(s)
+  s.quiet()
   assert.deepEqual(creditsOn(s, link, had), [upTo, sum(sizes) - upTo], 'the rest at the quiet tick')
   assert.deepEqual(s.faults, [])
 })
@@ -189,13 +183,13 @@ test('C3: a subscription that leaves a server leaves no credit there: its late m
   deltaOn(s, ss, [[slot(K), 2]], [change(K, 2, 'gap')])
   await go(s)
   assert.ok(s.ends.some((e) => e.link === link && e.end.sub === ss.sub.sub), 'it left')
-  quiet(s)
+  s.quiet()
   const had = creditsOn(s, link).length
   deltaOn(s, ss, [[slot(K), 3]], [change(K, 3, 'late')])
   deltaOn(s, ss, [[slot(J), 1]], [change(J, 1, 'late too')])
   await go(s)
   const late = flowBytes((frames.at(-1) as { bytes: Uint8Array }).bytes)
-  quiet(s)
+  s.quiet()
   assert.deepEqual(creditsOn(s, link, had), [late], 'the late messages\' bytes are freed')
   assert.equal(s.client.reads.held('orders').includes(J), false, 'and the messages dropped')
   assert.deepEqual(s.faults, [])
@@ -213,7 +207,7 @@ test('C3: a link that ends takes its credit with it; a new link, to another memb
   for (let round = 0; round < 3; round++) {
     const link = whole(s, 0).link
     // What was freed before goes at the quiet tick; the round's frame alone is lost unfreed.
-    quiet(s)
+    s.quiet()
     s.drive = false
     const from = frames.length
     s.put({ [K]: { n: round } })
@@ -227,7 +221,7 @@ test('C3: a link that ends takes its credit with it; a new link, to another memb
   }
   s.put({ [K]: { n: 'last' } })
   await settle()
-  quiet(s)
+  s.quiet()
   const links = [...new Set(s.subs.map((x) => x.link))]
   assert.ok(links.length >= 4, 'four links carried the whole')
   for (const link of links) {

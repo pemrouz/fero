@@ -39,7 +39,7 @@ import { type Batched, batchAtIssue } from './batch.ts'
 import { roomAtIssue } from './room.ts'
 import { callAtIssue } from './call.ts'
 import { isFn } from './lens.ts'
-import { AGAIN_MS, type Net, Timers, soonest } from './net.ts'
+import { AGAIN_MS, TICK_MS, type Net, Timers, soonest } from './net.ts'
 import { KEYS } from './opening.ts'
 import { Selections } from './select.ts'
 import { type Rt, runtime } from './data.ts'
@@ -732,11 +732,16 @@ export class Client {
   get over(): boolean { return this.#ended }
 
   /**
-   * When the client next needs a tick, or null: its lease's next renew, a wait's end, a deadline. A
-   * shell that ticks the client only on a wake ticks it then too (the server page's 2.12).
+   * When the client next needs a tick, or null: its lease's next renew, a wait's end, a deadline, an
+   * ask that goes again, a `CREDIT` that waits for its frees to stop. All `tick()` acts on: a shell
+   * that ticks the client only on a wake ticks it then too (the server page's 2.12), and so does an
+   * app's test world, where a wait left out here would never end (spec/WORLD.md 2).
    */
   due(): number | null {
-    return soonest(this.#lease?.due ?? null, this.#attempts.next(), this.#opens.nextWait(), this.#timers.next(), this.unread.due(), this.#finds ? this.#finder.next() : null)
+    return soonest(
+      this.#lease?.due ?? null, this.#opens.next(), this.#attempts.next(), this.reads.next(), this.#timers.next(), this.unread.due(),
+      this.#finds ? this.#finder.next() : null, this.#links.owes() ? this.#now + TICK_MS : null,
+    )
   }
 
   /** Whether a lookup through the directory is due or out (find.ts). */

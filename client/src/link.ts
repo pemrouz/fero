@@ -163,6 +163,9 @@ export class Link {
     this.#quiet = false
   }
 
+  /** Whether frees wait here for a tick to find that they stopped. */
+  get owes(): boolean { return this.#windowed && this.freed > 0 && this.state === 'up' }
+
   /** One `CREDIT`, written in place among the turn's messages. */
   #credit(bytes: number): void {
     putCredit(this.#out, 0, bytes)
@@ -328,6 +331,12 @@ export class Links {
     let quiet = false
     for (const link of this.#all.values()) if (link.state === 'up' && link.tick()) quiet = true
     return quiet
+  }
+
+  /** Whether a link waits for ticks to send the `CREDIT` of its last frees. */
+  owes(): boolean {
+    for (const link of this.#all.values()) if (link.owes) return true
+    return false
   }
 
   /** Every link but the line goes, and its socket closes once what the link was given has gone. */

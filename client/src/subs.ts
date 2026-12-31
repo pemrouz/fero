@@ -121,6 +121,13 @@ export class Subs {
     return false
   }
 
+  /** When one next goes again, its wait over, or null. */
+  next(): number | null {
+    let at: number | null = null
+    for (const s of this.#all) if (s.state === 'again' && (at === null || s.at < at)) at = s.at
+    return at
+  }
+
   #isDue(s: Sub): boolean {
     switch (s.state) {
       // With no layout there is no copy to ask (`open.4`).
