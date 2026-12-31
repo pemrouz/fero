@@ -1409,3 +1409,15 @@ Consequences:
 - A person can read a hold with any text tool.
 - A folder of the older format is not carried over: to go on, a server starts in a new folder. A converter would serve only folders made before the first release.
 - A change to these bytes is a decision of its own.
+
+## V5-115 — One function says which writes a resource takes: `check(next, now)` (2026-12-31; the owner's pick)
+
+Context: the design record had three keys for it, `validation(rec)`, `schema` and `rules.write(who, rec, current)`, each with a code of its own, `invalid`, `schema` and `rule`. The ways put to the owner were one function that sees both rows, or the three.
+
+Decision: one function in the options of a server's open, `check: (next, now) => …`. `next` is the row as the write would leave it, whole, whatever the write was; `now` is the row it lands on. `true` takes the write, a text refuses it and is the reason its writer reads, `false` refuses it with none. Anything else is a mistake in the check and lets nothing by ([RULES](../spec/RULES.md)).
+
+Consequences:
+- The codes are `rule` and `rule-threw`. `schema` and `invalid` keep their numbers on the wire (18 and 19), and nothing gives them.
+- `validation`, `schema` and `rules` are no options, and are refused as any other unknown one is.
+- A write is held nowhere while its check runs: it is tried, checked, then judged if nothing has joined its slot since (`app-judging.1`, `.2`). The hold SURFACE 2.2 planned is not built.
+- The row's key, a schema object given as the `check`, and who writes can each be added later with nothing taken back.

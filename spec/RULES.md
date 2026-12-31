@@ -1,6 +1,6 @@
 # A check of the app's own on each write (A4)
 
-This page is the plan of step A4 of slice 4 ([SURFACE.md](SURFACE.md) section 6): a resource says, in a function, which writes it takes. **Built so far: the model, the kernel's and Node's parts, and the server's** (section 5). Section 1's words are the owner's to pick (section 8).
+This page is step A4 of slice 4 ([SURFACE.md](SURFACE.md) section 6): a resource says, in a function, which writes it takes. **It is built** (section 5). Section 1's words are the owner's pick (V5-115).
 
 ## 1. What a user writes
 
@@ -145,5 +145,5 @@ Both lines pass: one row takes over 30,000 writes a second where one at a time t
 
 ## 8. Open
 
-1. **The words of section 1** are the owner's. The design record has three keys in place of one: `validation(rec)`, `schema`, and `rules.write(who, rec, current)`, with three codes, `invalid`, `schema` and `rule`. One function that sees both rows does the work of all three. A schema of the common form (an object with `~standard`) can be given as the `check` itself.
-2. **Who is writing.** `rules.write` was to be told who. Nothing says who a client is before the door is built (the `design` branch). `check` can take it as a third argument then.
+1. **A schema as the check.** An app that has a schema of the common form (an object with `~standard`) calls it in its `check` today. The object itself could be taken as the `check` later, with nothing taken back.
+2. **Who is writing.** Nothing says who a client is before the door is built (the `design` branch). `check` can take it as a third argument then.
