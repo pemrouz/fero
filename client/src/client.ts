@@ -631,10 +631,17 @@ export class Client {
    * No resource is left, the last closed or its open refused. The lease stops with `#sessions`
    * (2.7); the next first open starts it again, for a new session. A lease write still out ends
    * `closed`, as an app's does at its resource's last handle, since its links go now.
+   *
+   * The session ends with it, so its tied rows go at once: one copy goes of a remove of its lease
+   * row, where its link is up, and nothing waits for the answer (2.7, "A clean end").
    */
   #over(): void {
     this.#ended = true
-    this.#lease?.stop()
+    const sessions = this.#opens.get(SESSIONS)
+    if (this.#lease?.stop() === true && sessions !== undefined) {
+      this.write(sessions, [leaseKey(this.session.id)], 'remove', undefined, undefined)
+      this.#attempts.send()
+    }
     this.#attempts.drop((a) => a.resource === SESSIONS, 'closed', 'close() while it was in flight')
     this.#links.closeAll()
     this.#poke()

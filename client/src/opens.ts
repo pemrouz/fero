@@ -379,11 +379,11 @@ export class Opens {
    */
   #last(): void {
     if (this.apps().length > 0) return
+    this.#over()
     this.#resources.clear()
     this.#finder.clear()
     for (const h of this.#hints) h.state = 'done'
     this.#hints = []
-    this.#over()
   }
 
   #forget(res: Resource): void {

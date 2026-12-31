@@ -253,6 +253,7 @@ export class Links {
   /** The directory links, by address: apart from the servers' (spec/HEAL.md 2.13). */
   readonly #dirs = new Map<string, Link>()
   #dial: Drained['dial'] = []
+  #frames: Drained['frames'] = []
   #close: Drained['close'] = []
 
   constructor(project: string, line: boolean) {
@@ -329,13 +330,19 @@ export class Links {
     return quiet
   }
 
-  /** Every link but the line goes, and its socket closes. */
+  /** Every link but the line goes, and its socket closes once what the link was given has gone. */
   closeAll(): void {
+    this.#dial = []
     for (const link of this.#all.values()) {
       if (link === this.line) continue
+      this.#seal(link)
       this.drop(link)
       this.close(link)
     }
+  }
+
+  #seal(link: Link): void {
+    if (link.state === 'up' && link.waiting()) for (const bytes of link.seal()) this.#frames.push({ link: link.id, bytes })
   }
 
   /**
@@ -343,15 +350,14 @@ export class Links {
    * messages into its frame.
    */
   drain(): Drained {
-    const out: Drained = { dial: this.#dial, frames: [], close: this.#close }
-    this.#dial = []
-    this.#close = []
     for (const link of this.#all.values()) {
-      if (link.state !== 'up') continue
-      link.credit()
-      if (!link.waiting()) continue
-      for (const bytes of link.seal()) out.frames.push({ link: link.id, bytes })
+      if (link.state === 'up') link.credit()
+      this.#seal(link)
     }
+    const out: Drained = { dial: this.#dial, frames: this.#frames, close: this.#close }
+    this.#dial = []
+    this.#frames = []
+    this.#close = []
     return out
   }
 }

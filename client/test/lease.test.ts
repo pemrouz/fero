@@ -10,7 +10,7 @@ import { SESSIONS } from '../src/opens.ts'
 import { streamHex } from '../src/error.ts'
 import { SESSION_MS, leaseKey } from '../src/lease.ts'
 import { versionText } from '../src/codec/version.ts'
-import { answer, fails, keyIn, opened, Script, settled, type Got } from './script.ts'
+import { answer, fails, keyIn, opened, Script, settle, settled, type Got } from './script.ts'
 
 /** A script whose client holds its lease, with its open of `orders` answered. */
 const leased = async (sessionMs = SESSION_MS): Promise<{ s: Script, f: Awaited<ReturnType<typeof opened>> }> => {
@@ -244,6 +244,41 @@ test('a close stops the lease and ends a renew out; the next first open register
   const reg = leaseOf(after[0] as Got)
   assert.notEqual(s.client.session.id, id, 'a session registered once is registered again')
   assert.deepEqual([reg.key, reg.value, reg.version, reg.stream], [leaseKey(s.client.session.id), 0, null, s.client.session.id])
+})
+
+test('the last close ends the session: one copy of a remove of its lease row, then the links close, and no answer is waited for (2.7, "A clean end")', async () => {
+  const { s, f } = await leased(3_000)
+  const items = await opened(s, 'items')
+  const row = leaseKey(s.client.session.id)
+  const n = leaseAsks(s).length
+  await f.close()
+  s.pump()
+  assert.equal(leaseAsks(s).length, n, 'not while another resource is open')
+  s.auto.writes = false
+  void items.set([keyIn(0)], 1).then(() => {}, () => {})
+  await settle()
+  const sent = s.got.length
+  await items.close()
+  s.pump()
+  const bye = s.got.slice(sent)
+  assert.deepEqual(bye.map((g) => [leaseOf(g).key, g.ask.item?.kind === 'write' && g.ask.item.write.change.type, leaseOf(g).version, leaseOf(g).number]), [[row, 'remove', null, 2]])
+  assert.ok(s.closed.includes((bye[0] as Got).link), 'its link closes behind it')
+  s.tick(20_000)
+  assert.equal(s.got.length, sent + 1, 'it goes once')
+})
+
+test('the last close sends nothing for a session with no done register, or whose link is not up, and dials nothing', async () => {
+  for (const registered of [false, true]) {
+    const s = new Script({ lease: true, sessionMs: 3_000 })
+    s.auto.writes = registered
+    const f = await opened(s)
+    s.pump()
+    if (registered) for (const g of new Set(s.got.map((x) => x.link))) s.drop(g)
+    const [n, dials] = [s.got.length, s.drains.flatMap((d) => d.dial).length]
+    await f.close()
+    s.pump()
+    assert.deepEqual([s.got.length, s.drains.flatMap((d) => d.dial).length], [n, dials], String(registered))
+  }
 })
 
 test('session.ms is a whole number of at least 3', () => {

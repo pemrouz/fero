@@ -72,10 +72,12 @@ export class Lease {
     this.#due = this.#on ? now + this.span : null
   }
 
-  /** The lease ends: no renew goes; one out ends as it does. */
-  stop(): void {
+  /** The lease ends: no renew goes; one out ends as it does. Gives whether the session was on, its register `done`. */
+  stop(): boolean {
+    const was = this.#on && this.#version !== null
     this.#on = false
     this.#due = null
+    return was
   }
 
   /**

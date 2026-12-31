@@ -141,9 +141,9 @@ let live: Live | null = null
 /**
  * Makes this process's client for `project` and drives it on Node's sockets, until the last
  * resource opened on it ends. Throws if one is already running, under a world, and off Node.
- * `development`: whether the app is in development (`link-ends.6`).
+ * `development`: whether the app is in development (`link-ends.6`). `ended` is told of its stop.
  */
-export const startClient = (project: string, development = false): Client => {
+export const startClient = (project: string, development = false, ended: () => void = () => {}): Client => {
   onlyLive('no client runs in this process; its runner gives it one')
   if (live !== null) throw new Error('fero: a live client already runs in this process')
   let queued = false
@@ -160,13 +160,16 @@ export const startClient = (project: string, development = false): Client => {
     if (client.waits()) release ??= hold()
     else if (release !== null) { release(); release = null }
   }
-  function drive (): void {
-    queued = false
-    if (live === null || live.client !== client) return
+  const flush = (): void => {
     const d = client.drain()
     for (const x of d.dial) sockets.open(x.link, x.address)
     for (const f of d.frames) sockets.write(f.link, f.bytes)
     for (const x of d.close) sockets.close(x.link)
+  }
+  function drive (): void {
+    queued = false
+    if (live === null || live.client !== client) return
+    flush()
     if (client.over) stopClient()
     else sync()
   }
@@ -177,9 +180,12 @@ export const startClient = (project: string, development = false): Client => {
     client,
     stop: () => {
       untick()
+      // The session's end goes out in this turn: at the process's exit there is no other.
+      flush()
       sockets.closeAll()
       client.unread.end()
       if (release !== null) { release(); release = null }
+      ended()
     },
   }
   useClient(client)

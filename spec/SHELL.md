@@ -751,6 +751,7 @@ A process has one server and one client at most, and an app names neither. `serv
 - **The last close.** Once no resource is open, a deriver's hold counted, the server or the client ends and lets the process go: its timers, links, lines and listeners. `close()` resolves after that; what is in flight ends `closed`. An open made in the same step joins, and nothing ends.
 - **Both in one process** end apart. A client's open there uses a socket.
 - **Ctrl-C**, or `SIGTERM`, stops a server cleanly and ends its process with 0 (`open.7`), unless the app listens for that signal itself: then the app ends the process, and the server stops as it exits.
+- **A client's process** ends its client at `exit`, and its session with it (client DESIGN 2.7). A signal not heard goes there too.
 - A start on a dir whose holder is judged by its lease holds the JavaScript thread up to a lease, about 10.5 s (2.4).
 
 #### The live client

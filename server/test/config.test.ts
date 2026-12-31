@@ -959,7 +959,7 @@ const LEFT = (rel: string): boolean => rel === 'client/src/rule-env.ts' || /(^|\
  * The members of `process` the product reads today, none of them config: any other member, and
  * `process` taken whole, are reads the scan names.
  */
-const MEMBERS = new Set(['on', 'prependListener', 'off', 'exit', 'platform', 'arch', 'dlopen', 'listenerCount', 'execPath', 'pid'])
+const MEMBERS = new Set(['on', 'prependListener', 'off', 'exit', 'platform', 'arch', 'dlopen', 'listenerCount', 'execPath', 'pid', 'kill'])
 
 /** The reads in one file's text, comments masked, each where it starts and what it is. */
 const readsIn = (text: string, strings: Uint8Array): [number, string][] => {

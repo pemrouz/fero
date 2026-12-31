@@ -296,11 +296,13 @@ export class Main {
    * opens not opened yet.
    */
   end(): void {
-    this.#ended = true
     for (const r of this.#byNumber.values()) r.copy?.close()
     for (const run of this.#runs.values()) run.closed('closed', 'the server\'s stop while it was in flight')
     this.#runs.clear()
     this.#client?.end('the server\'s stop')
+    // Its last hand-in, the end of the life's session with it (client DESIGN 2.7). A line a fault stopped takes none.
+    try { this.finish() } catch { /* the fault was told */ }
+    this.#ended = true
     for (const r of this.#byNumber.values()) if (!r.ready) r.fail(refused('closed', r.name, { detail: 'the server\'s stop while it was opening' }))
   }
 

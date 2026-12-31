@@ -1364,3 +1364,14 @@ Consequences:
 - A whole reader that comes back below what a server holds in memory is sent the log from its place, not from the first entry kept.
 - An empty resource's picture goes from 16 KB to some 20 bytes, and a small one's to its rows'.
 - A row's version stays its slot's position. A whole's place starts a row's log read too; a row's version never starts a whole's.
+
+## V5-111 — A clean end ends the session at once (2026-12-31; the owner's yes)
+
+Context: a row written `while: 'session'` goes when its writer's session ends, and a session ended only by its lease running out, 10 s after the last renew. So a person who closed the app on purpose stayed on the others' screens for 10 s, and an app that wanted better removed its own row first.
+
+Decision: a client's last `close()`, or its process's `exit`, removes the session's lease row. So its tied rows go at once: a program that ran out, a `process.exit()`, an error nothing catches, Ctrl-C and `SIGTERM` all end that way ([client DESIGN](../client/DESIGN.md) 2.7). A server's stop ends the session of its own writes too.
+
+Consequences:
+- One copy goes and no answer is waited for, so an end takes no longer than before. A copy that does not land leaves the 10 s, as does a hard kill, a lost network or a machine that stops.
+- A process with a client now has a listener for each of the two signals. It ends by the signal still, as Node.js has it, and an app's own listener keeps the end to itself.
+- What an app left in flight at its end is told `closed`, as before, and may now meet the session's end at its group: it then never lands.
