@@ -101,11 +101,12 @@ const INCLUDE: [&str; 3] = ["include", "include_bytes", "include_str"];
 /// 2.3), its machines' peer ids (`full_machines.rs`), its config
 /// monitors (`full_voters.rs`, 5.1), a client link's credit and socket
 /// (`full_credit.rs`, spec/SURFACE.md 5.19), the log a kernel thread's
-/// Node feeds on (`full_feed.rs`, spec/LOG.md pick 5) and the root its
-/// servers share (`full_root.rs`, spec/DISK.md 5.1), and no other. So no
-/// other file can hand a plain-side file `wire`'s or the kernel's code,
-/// whatever the manifest says.
-const DRIVES_THE_KERNEL: [&str; 20] = [
+/// Node feeds on (`full_feed.rs`, spec/LOG.md pick 5), the root its servers
+/// share (`full_root.rs`, spec/DISK.md 5.1) and its monitor of fresh reads
+/// (`full_fresh.rs`, the same), and no other. So no other file can hand a
+/// plain-side file `wire`'s or the kernel's code, whatever the manifest
+/// says.
+const DRIVES_THE_KERNEL: [&str; 21] = [
     "beside/kernel_copy.rs",
     "kernel_events.rs",
     "full.rs",
@@ -119,6 +120,7 @@ const DRIVES_THE_KERNEL: [&str; 20] = [
     "full_threads.rs",
     "full_directory.rs",
     "full_found.rs",
+    "full_fresh.rs",
     "full_journal.rs",
     "full_machines.rs",
     "full_root.rs",
