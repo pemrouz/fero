@@ -16,6 +16,7 @@ import { Client } from './client.ts'
 import { CAP, HEAD } from './codec/frame.ts'
 import { useClient } from './index.ts'
 import { TICK_MS } from './net.ts'
+import { WAITS } from './silence.ts'
 import { every, mono, onlyLive } from './world.ts'
 
 /** What a link's owner gives `dial`: the link is up, bytes came, the link is down (once). */
@@ -83,10 +84,12 @@ export class Cutter {
   }
 }
 
-/** What the links tell the client: a link is up, a whole frame came, a link is down. */
+/** What the links tell the client: a link is up, a whole frame came or a part of one, a link is down. */
 export interface SocketSink {
   up(link: number): void
   deliver(link: number, frame: Uint8Array): void
+  /** Bytes came that end no frame: a sign of life. */
+  heard(link: number): void
   down(link: number): void
 }
 
@@ -115,7 +118,9 @@ export class Sockets {
       // An `up` from a link that is gone (closed, or down) is the client's no more.
       up: () => { if (this.#links.get(id) !== undefined) this.#sink.up(id) },
       data: (bytes: Uint8Array) => {
-        for (const frame of cut.push(bytes)) {
+        const frames = cut.push(bytes)
+        if (frames.length === 0 && !down) this.#sink.heard(id)
+        for (const frame of frames) {
           if (down) return
           this.#sink.deliver(id, frame)
         }
@@ -176,7 +181,7 @@ export const startClient = (half: Half, project: string, development = false, en
     queued = true
     queueMicrotask(drive)
   }
-  const client = new Client({ project, wake, clock: mono, development })
+  const client = new Client({ project, wake, clock: mono, development, silence: WAITS })
   const sockets = new Sockets(client, half.dial)
   // What lets the process go, while the client holds it.
   let release: (() => void) | null = null

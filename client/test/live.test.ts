@@ -177,6 +177,7 @@ const fakes = (): { dialer: (address: string, ends: Ends) => Dialed, made: Fake[
     sink: {
       up: (id) => { said.push(`up ${id}`) },
       deliver: (id, frame) => { said.push(`frame ${id} ${frame.length}`) },
+      heard: (id) => { said.push(`part ${id}`) },
       down: (id) => { said.push(`down ${id}`) },
     },
   }
@@ -243,7 +244,7 @@ test('links: closeAll ends every socket; a dial that throws is a link down at on
   assert.deepEqual(t.made.map((f) => f.closed), [1, 1])
   assert.equal(sockets.size, 0)
   const said: string[] = []
-  const bad = new Sockets({ up: () => {}, deliver: () => {}, down: (id) => { said.push(`down ${id}`) } }, () => { throw new Error('no port') })
+  const bad = new Sockets({ up: () => {}, deliver: () => {}, heard: () => {}, down: (id) => { said.push(`down ${id}`) } }, () => { throw new Error('no port') })
   bad.open(3, 'nonsense')
   assert.deepEqual(said, [], 'not at once: in a microtask')
   await Promise.resolve()
