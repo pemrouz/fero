@@ -16,8 +16,6 @@ export interface Options {
   shard: { i: number, n: number } | null
   clients: 'typescript' | 'rust'
   readers: boolean
-  /** `--owed`: a shared root gives what `io` owes (spec/DISK.md 5.1). */
-  owed: boolean
   /** How a server's groups sit on its kernel threads. */
   threads: Threads
   plant: ConfigName | null
@@ -47,7 +45,7 @@ export const ledgerIds = (): Set<string> => {
 }
 /** The command's options, read; a Usage when they do not read. */
 export const readArgs = (argv: readonly string[], env: Readonly<Record<string, string | undefined>>): Options => {
-  const o: Options = { configs: [...SEEDED], from: 1, to: 20, shard: null, clients: 'typescript', readers: false, owed: false, threads: DEFAULT_THREADS, plant: null, history: null, off: null, every: 1, again: false, keep: null, digests: false, reach: false, still: { sets: 10_000, rows: 100, bytes: 100, listen: 'none' } }
+  const o: Options = { configs: [...SEEDED], from: 1, to: 20, shard: null, clients: 'typescript', readers: false, threads: DEFAULT_THREADS, plant: null, history: null, off: null, every: 1, again: false, keep: null, digests: false, reach: false, still: { sets: 10_000, rows: 100, bytes: 100, listen: 'none' } }
   let seeds = false
   const config = (s: string | undefined): ConfigName => {
     if (!(CONFIGS as readonly string[]).includes(s ?? '')) throw new Usage(`no configuration ${s ?? ''}; there are ${CONFIGS.join(', ')}`)
@@ -88,9 +86,6 @@ export const readArgs = (argv: readonly string[], env: Readonly<Record<string, s
         break
       case '--readers':
         o.readers = true
-        break
-      case '--owed':
-        o.owed = true
         break
       case '--reach':
         o.reach = true

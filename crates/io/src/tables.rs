@@ -176,6 +176,17 @@ impl Tables {
         broken.unwrap_or(false)
     }
 
+    /// One look at group 0's hold, which a taker makes first, of each table
+    /// held. The journal's thread looks again at one that fails, and tells.
+    pub fn look(&self) {
+        let held = |t: &Table| match t {
+            Table::Held(_, _, w) if !w.lost() => Some(Arc::clone(w)),
+            _ => None,
+        };
+        let watches: Vec<Arc<Watch>> = self.state().tables.values().filter_map(held).collect();
+        watches.into_iter().filter(|w| !w.holds(0)).for_each(|w| self.feed.suspect(w));
+    }
+
     /// Why `name`'s open waits (spec/SHELL.md 2.8), in four lines: `held`,
     /// its live holder's address, machine id and record; or `broken`, the
     /// refusal's name, the table's folder and the refusal's words. `None`
@@ -189,8 +200,7 @@ impl Tables {
         })??;
         Some(match broken {
             Some((code, why)) => {
-                let folder = self.takes.folder(name, 0);
-                format!("broken\n{code}\n{}\n{why}", folder.parent().unwrap_or(&folder).display())
+                format!("broken\n{code}\n{}\n{why}", self.takes.table(name).display())
             }
             None => {
                 let h = self.takes.holder(name)?;

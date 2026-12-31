@@ -268,12 +268,15 @@ impl Machines {
 
     /// A member's `HELLO` of name `name` on disk `disk`, before a Node of
     /// `machine` takes it: kept, if its dir keeps no disk id of that host
-    /// and the name is not its own.
+    /// and neither the name nor the disk is its own. Another host kept with
+    /// that disk is none again (spec/DISK.md 2.2).
     pub(crate) fn keep(&mut self, machine: u32, name: [u8; 16], disk: [u8; 16]) {
         let own = self.name(machine);
         let kept = &mut self.kept[ix(machine)];
-        if let Some(k) = (0..len32(kept)).find(|&k| member_id(k) == name && k != own) {
-            kept[ix(k)].get_or_insert(disk);
+        let host = (0..len32(kept)).find(|&k| member_id(k) == name && k != own);
+        if let Some(k) = host.filter(|&k| kept[ix(k)].is_none() && disk != disk_id(machine)) {
+            kept.iter_mut().filter(|d| **d == Some(disk)).for_each(|d| *d = None);
+            kept[ix(k)] = Some(disk);
         }
     }
 
@@ -411,6 +414,20 @@ mod tests {
             assert!((0..cfg.servers).all(|k| m.name(k) == k && m.starts_at_once(k)));
             assert_eq!(cfg.names(), cfg.servers);
         }
+    }
+
+    #[test]
+    fn a_root_is_kept_for_the_last_host_it_is_heard_at_and_never_this_servers_own() {
+        let mut m = seeded(&FullConfig::BASE, 1);
+        m.form = Form::Io;
+        let (one, two) = (disk_id(1), disk_id(2));
+        m.keep(0, member_id(1), disk_id(0));
+        assert_eq!(m.kept(0).unwrap(), [None; 3], "its own root");
+        m.keep(0, member_id(1), one);
+        m.keep(0, member_id(1), two);
+        assert_eq!(m.kept(0).unwrap(), [None, Some(one), None], "the first one kept stands");
+        m.keep(0, member_id(2), one);
+        assert_eq!(m.kept(0).unwrap(), [None, None, Some(one)], "a root at a second host");
     }
 
     #[test]

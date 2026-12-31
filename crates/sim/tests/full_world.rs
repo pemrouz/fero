@@ -94,7 +94,7 @@ fn a_life_the_heal_starts_gets_its_turn() {
         assert!(e.world().node(0, 0).is_none(), "solo seed {seed}: server 0 is down at the heal");
         heal_start(&mut e, &mut d);
         d.run_to_end(&mut e);
-        let why = e.world().unsettled();
+        let why = e.world().unsettled(false);
         assert!(
             d.settled() && why.as_deref() == Some("server 0's main thread is owed a turn"),
             "solo seed {seed}: {why:?}"

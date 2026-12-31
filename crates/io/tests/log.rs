@@ -18,6 +18,9 @@
 //!   with the ring holding every batch and with it holding the last alone,
 //!   so each read of the log goes through the journal reader; again once the
 //!   server started anew; and each server start replayed.
+//! - `a_table_lost_and_taken_again_is_read_whole_and_replays`: the log then
+//!   holds a server's own rows with another's between them; its readers have
+//!   every entry, before the loss and after, and its tape replays.
 //! - `a_grown_groups_reader_from_each_start` and `..._below_the_ring`: the
 //!   same on three servers that start together, whose log begins with the
 //!   member changes that grew it.
@@ -453,4 +456,77 @@ fn a_grown_groups_reader_from_each_start() {
 #[test]
 fn a_grown_groups_reader_from_each_start_below_the_ring() {
     each_start(1, 3).unwrap();
+}
+
+/// A server that loses a table to another of its root and takes it again
+/// (spec/DISK.md 2.6) has its own rows on both sides of the other's, and all
+/// of them past a start's before it. A reader from the log's first entry,
+/// before the loss and after, is fed each write once, the ring holding none;
+/// and each start's tape replays `same`, its restores and its reads of the
+/// log with it: the numbers they gave name the same rows (2.3 step 5).
+#[test]
+fn a_table_lost_and_taken_again_is_read_whole_and_replays() {
+    let (dir, hosts, halts) = (Scratch::new(), ports(2), Halts::default());
+    let mut room = Room::new(1 << 20);
+    // Each server's own list names itself alone, so one root may be both's.
+    let start = |k: usize| {
+        let mut o = opts(&dir, &hosts[k..=k], 0, &halts);
+        o.flow.ring_cap = 1;
+        Server::start(o).unwrap()
+    };
+    let led = |s: &Server, room: &mut Room| assert!(turn_all(&[s], room, 30_000, || leads(s)), "the table is led");
+    let p = part(0);
+    let slot = wire::slot::slot_of(p.as_bytes(), wire::slot::SLOT_MASK);
+    let writes = |s: &Server, k: usize, of: [u64; 2], room: &mut Room| {
+        let mut c = Client::new(&hosts[k]);
+        for n in of {
+            let mut m = Vec::new();
+            put(&mut m, n, &[&p, "r"], &[], &Value::Int(i32::try_from(n).unwrap()));
+            c.send(&sealed(&m));
+            assert!(turn_all(&[s], room, 10_000, || !c.codes(n).is_empty()), "write {n} answered");
+            assert_eq!(c.codes(n), [0], "write {n}");
+        }
+    };
+    let read = |s: &Server, to: u64, room: &mut Room| {
+        let id = common::scratch::founded(dir.path(), "shop", "orders");
+        let mut m = Vec::new();
+        put_log_read(&mut m, 1, &id, 0, &[], (&[Step::Text(&p)], &[]), Start::Earliest, Until::Never).unwrap();
+        let mut sock = TcpStream::connect(&hosts[0]).unwrap();
+        sock.write_all(&[hello(), sealed(&m)].concat()).unwrap();
+        let seen: Seen = Arc::default();
+        read_link(sock.try_clone().unwrap(), slot, Arc::clone(&seen));
+        let fed = || seen.lock().unwrap().0.get(&1).map(|h| h.seqs.clone()).unwrap_or_default();
+        turn_all(&[s], room, 20_000, || fed().len() as u64 >= to);
+        assert_eq!(fed(), (1..=to).collect::<Vec<_>>());
+    };
+    let first = start(0);
+    open(&first, "orders");
+    led(&first, &mut room);
+    writes(&first, 0, [1, 2], &mut room);
+    assert!(first.stop(), "a clean stop");
+    let (own, other) = (start(0), start(1));
+    open(&own, "orders");
+    led(&own, &mut room);
+    writes(&own, 0, [3, 4], &mut room);
+    read(&own, 4, &mut room);
+    // The other's holds above, as its take makes them: a look at rest tells
+    // this one that it lost the table, and it waits while the other lives.
+    let holds = [0, 1].map(|g| dir.path().join(format!("data/orders/{g}")));
+    for at in &holds {
+        std::fs::write(at.join("hold-3"), format!("fero-hold 1 word={:016x} made=1\n", other.word())).unwrap();
+    }
+    assert!(turn_all(&[&own], &mut room, 10_000, || own.why("orders").is_some()), "it never lost the table");
+    open(&other, "orders");
+    led(&other, &mut room);
+    writes(&other, 1, [5, 6], &mut room);
+    assert!(other.stop(), "a clean stop");
+    assert!(turn_all(&[&own], &mut room, 10_000, || own.why("orders").is_none()), "it never held it again");
+    led(&own, &mut room);
+    writes(&own, 0, [7, 8], &mut room);
+    read(&own, 8, &mut room);
+    assert!(own.stop(), "a clean stop");
+    assert!(holds[0].join("hold-5").exists(), "the table was not taken again");
+    assert!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    let lives = replay_dir(dir.path()).unwrap();
+    assert!(lives.iter().all(|l| matches!(l.1, Replayed::Same(k) if k > 0)), "{lives:?}");
 }

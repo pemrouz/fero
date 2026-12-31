@@ -327,7 +327,6 @@ export class Runner {
   #dials(): void {
     this.sim.threads(this.#o.threads)
     this.sim.readers(this.#o.readers)
-    this.sim.owed(this.#o.owed)
     if (this.#o.readers) this.sim.ringCap(1)
     if (this.#o.clients === 'typescript') this.sim.healTicks(this.#config === 'methods' ? METHODS_HEAL_TICKS : HEAL_TICKS)
     this.sim.ruleOff(this.#planted && this.#o.off !== null ? this.#o.off.id : null)

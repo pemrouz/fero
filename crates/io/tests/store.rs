@@ -92,6 +92,11 @@ fn an_ask_made_again_takes_the_place_of_the_one_that_waits() {
 }
 
 #[test]
+fn a_founding_stopped_at_any_call_goes_on_and_none_is_made_twice() {
+    row("a_founding_stopped_at_any_call_goes_on_and_none_is_made_twice");
+}
+
+#[test]
 fn a_failed_ask_stops_the_thread() {
     row("a_failed_ask_stops_the_thread");
 }

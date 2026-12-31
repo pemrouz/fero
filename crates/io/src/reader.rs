@@ -48,7 +48,7 @@ use wire::journal::ROW_HEAD;
 use wire::tape::Group;
 
 use crate::clock;
-use crate::hold::{File, Hold, Reads, Span};
+use crate::hold::{File, Hold, Numbers, Reads, Span};
 use crate::lease::Error;
 use crate::port::{Bell, PortIn, PortOut, Taker, Weigh};
 use crate::tables::{Table, Tables};
@@ -86,9 +86,7 @@ pub struct BackRead {
     pub first: u64,
     /// Each entry: its index, its term and its batch.
     pub entries: Vec<(u64, u64, Vec<u8>)>,
-    /// Each entry's row: one of another server start by its place, from 1,
-    /// among the group's the take read of others; one of this start's own by
-    /// its chain number, past all of those before it.
+    /// Each entry's row, by the number `Numbers` gives it.
     pub chains: Vec<u64>,
 }
 
@@ -323,20 +321,8 @@ impl JournalReader {
         let (takes, id, g) = (self.tables.takes(), b.group.resource, b.group.group.min(1));
         let files = |holds: &mut [Hold], _: &mut _| Ok(takes.files(&mut holds[usize::from(g)], mark)?.to_vec());
         let (name, files) = self.held(id, files)?;
-        // Past what each file's rows are numbered: this start's own by their
-        // chain numbers, another's by their place among those the take
-        // read, each past the others before it.
-        let mine = |f: &File| f.lines.word == takes.word;
-        let (mut read, mut chain) = (0, 0);
-        let mut past = Vec::new();
-        for f in &files {
-            past.push(if mine(f) { read } else { chain + read });
-            if mine(f) {
-                chain = f.lines.hi;
-            } else {
-                read += f.span.map_or(0, |s| s.rows);
-            }
-        }
+        let mut numbers = Numbers::of(takes.word);
+        let past: Vec<u64> = files.iter().map(|f| numbers.past(&f.lines, f.span.map_or(0, |s| s.rows))).collect();
         // The entries so far; the lowest index a newer file cut, from which
         // an older one's are gone; and the last a part may still hold.
         let (mut kept, mut gone, mut last) = (BTreeMap::new(), u64::MAX, b.last);
@@ -359,7 +345,7 @@ impl JournalReader {
             let mut own = if up { std::mem::take(&mut kept) } else { BTreeMap::new() };
             let mut cut = gone;
             for (at, row) in (1..).zip(rows) {
-                let at = past[k] + if mine(f) { row.chain } else { at };
+                let at = past[k] + if numbers.own(&f.lines) { row.chain } else { at };
                 match row.body {
                     RowBody::Cut { from } => {
                         drop(own.split_off(&from));

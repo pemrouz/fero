@@ -43,6 +43,10 @@ pub const ID_ROWS: &[(&str, Row)] = &[
         an_ask_made_again_takes_the_place_of_the_one_that_waits,
     ),
     ("an_open_of_a_lost_table_is_answered_under_threads", an_open_of_a_lost_table_is_answered_under_threads),
+    (
+        "a_founding_stopped_at_any_call_goes_on_and_none_is_made_twice",
+        a_founding_stopped_at_any_call_goes_on_and_none_is_made_twice,
+    ),
     ("a_failed_ask_stops_the_thread", a_failed_ask_stops_the_thread),
 ];
 
@@ -429,6 +433,76 @@ fn an_open_of_a_lost_table_is_answered_under_threads() -> Result<(), String> {
     check!(asked(&ends, WRITE, C2)? == Some((WRITE, C1)), "the ask after the loss");
     check!(hold(3).exists(), "the table is not taken again");
     Ok(())
+}
+
+/// DISK 2.9, "What a root remembers": a founding killed, or cut by the
+/// power, at each of its disk calls. The next start goes on with the id it
+/// was at. With the table's folder deleted between the two, a create that
+/// was answered, whose copy may have opened and answered, is never made
+/// again: the table is broken.
+fn a_founding_stopped_at_any_call_goes_on_and_none_is_made_twice() -> Result<(), String> {
+    for power in [false, true] {
+        for at in 0.. {
+            if !founding_stopped(at, power).map_err(|e| format!("call {at}, power {power}: {e}"))? {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One founding stopped at call `at`, then each next start; false once it
+/// makes no such call.
+fn founding_stopped(at: u64, power: bool) -> Result<bool, String> {
+    let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
+    let a = process(&w, who(ME));
+    a.track();
+    let (_o, _t, ends) = thread_life(&a, &dir, &objects)?;
+    let from = a.calls();
+    if power {
+        a.cut_at_call(from + at, Keep::Nothing);
+    } else {
+        a.crash_at_call(from + at);
+    }
+    let mut done = 0;
+    for form in [WRITE, CREATE, KEEP] {
+        if asked(&ends, form, C1)? != Some((form, C1)) {
+            break;
+        }
+        done = form;
+    }
+    let whole = a.calls() <= from + at;
+    a.kill();
+    w.kill(ME);
+    for deleted in [false, true] {
+        let b = FaultDisk::after(&a, who(if deleted { OTHER } else { NEXT }));
+        if deleted {
+            fs::remove_dir_all(dir.join("data").join("orders")).or_else(gone_already).map_err(|e| e.to_string())?;
+        }
+        let (_ob, _tb, ends) = thread_life(&b, &dir, &objects)?;
+        check!(ends.ask(ask(1, WRITE, C2), &Bell::new()), "the store thread is gone");
+        let got = answers(&ends, 1)?;
+        let fine = match (got.first(), deleted) {
+            (Some(Ok(Stored::Id(1, WRITE, C2))), false) => done == 0,
+            (Some(Ok(Stored::Id(1, WRITE, C1))), false) => done < KEEP,
+            (Some(Ok(Stored::Id(1, KEEP, C1))), false) => done >= CREATE,
+            (Some(Ok(Stored::Id(1, WRITE, C2))), true) => done < CREATE,
+            (Some(Ok(Stored::Holder(1, address))), true) => done >= WRITE && address.is_empty(),
+            _ => false,
+        };
+        check!(fine, "stopped after form {done}, folder deleted {deleted}: answered {got:?}");
+        b.kill();
+        w.kill(who(NEXT).pid);
+    }
+    Ok(!whole)
+}
+
+fn gone_already(e: std::io::Error) -> std::io::Result<()> {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        Ok(())
+    } else {
+        Err(e)
+    }
 }
 
 /// The store thread: an ask that fails answers what stops the server, and

@@ -16,12 +16,15 @@
 //! back with another disk id is a new peer (`raft-config.15`).
 
 use std::io;
+use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
+use rule::rule;
 use wire::link::Role;
 
-use crate::dir::Files;
+use crate::dir::{Files, Life};
 use crate::disk::found;
+use crate::lease::{live_now, Dials, Holder};
 use crate::names::Cluster;
 use crate::root::word_of;
 use crate::segment::full;
@@ -126,6 +129,33 @@ impl Kept {
             false => Ok(()),
         }
     }
+}
+
+/// Refuses the start `life` of the root at `dir` while a live start there is
+/// another place of its own `hosts` list: each place is a voter, and a root
+/// is one (spec/DISK.md 2.12).
+///
+/// # Errors
+/// `config`, naming both places and the root, or with the disk's words.
+pub fn alone(cluster: &Cluster, life: &Life, dir: &Path, dials: Dials) -> Result<(), Refused> {
+    let (files, record, mine) = (life.files(), life.lease().record(), cluster.mine());
+    for name in files.disk().list(files.folder())? {
+        if name.len() != 16 || word_of(&name).is_none() {
+            continue;
+        }
+        let live = live_now(files.disk(), &record.who, dials, &files.folder().join(&name))?;
+        let other = |h: &Holder| cluster.members.iter().any(|m| m.text == h.address && m.text != mine.text);
+        if let Some(h) = live.filter(|h| rule!("dir-lease.19/hosts", other(h), off = false)) {
+            return Err(Refused::config(format!(
+                "hosts: {} and {} are both on the dir {}, which can be only one of a list's servers: give each a dir \
+                 of its own",
+                mine.text,
+                h.address,
+                dir.display()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Host `k` is kept with `disk`, unless one is kept for it: whether it was.

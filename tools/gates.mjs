@@ -27,8 +27,8 @@ const kept = (threads, configs, name = 'kept') => `node world/sweep.ts --kept --
 const FIRST = 'base,methods,lapse,disk,crash,two', REST = 'solo,derive,behind,cut,cut-one,churn,text-key'
 /** `grow`, `short`, `quiet`, `directory` and `pace`, the worlds of growth, a full disk, quiet groups, the soft directory and slow readers (spec/HEAL.md 5.1, spec/SURFACE.md 5.1), 200 seeds green: their lines are not kept yet. */
 const green = (config, threads) => `node world/sweep.ts --threads ${threads} --configs ${config} --seeds 1..200 --jobs 3 --out target/world/${config}-${threads}`
-/** The root several servers share (spec/DISK.md 5.1), with what `io` owes given. */
-const sharedRoot = (threads) => `node world/run.ts --config shared-root --seeds 1..200 --threads ${threads} --owed`
+/** The root several servers share (spec/DISK.md 5.1). */
+const sharedRoot = (threads) => `node world/run.ts --config shared-root --seeds 1..200 --threads ${threads}`
 /** `io`'s form (spec/HEAL.md 2.1): each Node given only the disk ids its dir keeps; `wipe` red only at its end, by `finish` or `voters` (2), while Node does not heal (5.1). */
 const ioForm = (threads) => ['base', 'crash', 'quiet', 'wipe']
   .map((c) => `cargo run -q --release -p sim-run -- full ${c} 1 200 --threads ${threads} --form io --every off${c === 'wipe' ? " --may-fail 'finish,voters: at the end'" : ''}`)
@@ -55,7 +55,7 @@ const GATES = [
   { id: 'clippy-kernel', set: 'full', cargo: true, run: 'cargo clippy -q -p kernel -- -D warnings && cargo clippy -q -p kernel --features switch -- -D warnings && cargo clippy -q -p kernel --all-targets -- -D warnings' },
   { id: 'test', set: 'full', cargo: true, run: 'cargo test -q --release --no-fail-fast' },
   { id: 'test-kernel', set: 'full', cargo: true, run: 'cargo test -q --release -p kernel' },
-  { id: 'alloc', set: 'full', cargo: true, run: 'cargo test -q --release -p kernel --features switch,tally --test alloc' },
+  { id: 'alloc', set: 'full', cargo: true, run: 'cargo test -q --release -p kernel --features switch,tally --test alloc --test members_room' },
   // flow's tables with its check that a seal passes over no subscription with work, as the world builds it.
   { id: 'flow-tally', set: 'full', cargo: true, run: 'cargo test -q --release -p flow --features tally' },
   { id: 'raft', set: 'full', cargo: true, run: 'cargo run -q --release -p raft-harness --bin raft-datadriven', ends: 'ok raft: 41 of 41 etcd files' },

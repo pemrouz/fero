@@ -1296,13 +1296,18 @@ fn no_two_hosts_are_kept_with_one_root() {
     };
     for own in [false, true] {
         let (a, b) = (Scratch::new(), Scratch::new());
-        let hosts = ports(3);
+        // Ports whose first place dials the second: the one on its own root
+        // knows of no other place, so it dials none.
+        let dials = |h: &Vec<String>| ::io::names::Cluster::new("shop", &[&h[0], &h[1]], 0).unwrap().dials(1);
+        let hosts = std::iter::repeat_with(|| ports(3)).find(dials).unwrap();
         let (halts, others): (Halts, Halts) = Default::default();
         let s = led(opts(&a, &hosts, 0, &halts));
         // The other root, stopped and started again at the next address; or
-        // a second server on this one's root.
+        // a second server on this one's root, whose own list names no other
+        // place, which a start refuses (spec/DISK.md 2.12).
         for me in if own { 1..2 } else { 1..3 } {
-            let peer = Server::start(opts(if own { &a } else { &b }, &hosts, me, &others)).unwrap();
+            let at = if own { opts(&a, &hosts[1..2], 0, &others) } else { opts(&b, &hosts, me, &others) };
+            let peer = Server::start(at).unwrap();
             let heard = turn_until(&s, if own { 1_000 } else { 10_000 }, |s| kept(s) == me);
             assert!(heard != own, "own root {own}: {} hosts files with {me} hosts heard", kept(&s));
             assert!(peer.stop());

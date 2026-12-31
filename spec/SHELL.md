@@ -753,7 +753,7 @@ What a slice leaves out is a named refusal, never a stand-in (BUILD 3.2). The na
 | Another server start's mark of one, or a log file of another dir (SHAPES 6.2 field 6) | a table's take | `dir-condemned` (129); the table is broken |
 | A bad row with whole rows after it (`journal.16`) | a table's take or restore | `group-tainted` (130); the table is broken |
 | A log file whose kind or version cannot be read (`journal.17`) | a table's take or restore | `dir-version` (131); the table is broken |
-| A file that a table's `start` names and that is gone, or that the disk cannot read | a table's take, restore or read-back | `journal-unreadable` (132); the table is broken |
+| A file that a table's `start` names and that is gone, or that the disk cannot read; the table's folder deleted ([DISK](DISK.md) 2.3) | a table's take, restore or read-back | `journal-unreadable` (132); the table is broken |
 | A read-back of rows a table held does not have | a kernel thread | `journal-unreadable` (132); the process stops |
 | A write or a call from outside in stream 0, the slot leader's own | the link's read | `forbidden` (21), as its answer; it is about the writer, not the row |
 

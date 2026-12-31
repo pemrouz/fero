@@ -37,10 +37,12 @@ use std::thread::{self, JoinHandle};
 use kernel::found::{Dir, Held};
 use kernel::NodeOpts;
 use wire::num::len64;
+use wire::start::Range;
 use wire::tape::Header;
 
 use crate::dir::{chain_of, segments, Files};
 use crate::disk::{found, Disk, Handle};
+use crate::hold::Numbers;
 use crate::port::{Gone, PortIn, PortOut, Taker, Weigh};
 use crate::read::whole;
 use crate::root;
@@ -1000,6 +1002,11 @@ fn made_of(name: &str) -> Option<u64> {
 /// rows' whole bytes in chain order.
 pub type Journal = (u64, u64, Vec<Vec<u8>>);
 
+/// A group's rows as a life may have read them ([`Trace::taken`]): each its
+/// chain number when it is the life's own, else 0; its number in a read-back
+/// or a log read; and its whole bytes.
+pub type Taken<'t> = (wire::tape::Group, Vec<(u64, u64, &'t [u8])>);
+
 /// A root read back as a trace (SHELL 2.9): each life's kernel threads'
 /// tapes and `node-<k>`, and each server start's journal rows.
 #[derive(Debug, Default)]
@@ -1015,7 +1022,7 @@ pub struct Trace {
     pub words: Vec<(u64, u64)>,
     /// Each table group's newest `start`: its group and the ranges it
     /// names, its taker's own last ([`Trace::taken`]).
-    pub starts: Vec<(wire::tape::Group, Vec<wire::start::Range>)>,
+    pub starts: Vec<(wire::tape::Group, Vec<Range>)>,
 }
 
 /// A file read from its start a piece at a time.
@@ -1108,30 +1115,34 @@ impl Trace {
         Ok(t)
     }
 
-    /// The rows life `epoch`'s takes read, each group's apart, in the
-    /// order read: the ranges its group's newest `start` names of earlier
-    /// lives (DISK 2.3 step 2). A take names the ranges it read after the
-    /// ones it found, and leaves out one with none of the group's rows,
-    /// the life's own too. The life's restores and read-backs number them
-    /// from 1, then its own rows of the group.
+    /// The rows of the root's tables life `epoch` may have read, each
+    /// group's apart, in the order the group's newest `start` names them
+    /// (DISK 2.3 step 2). A take names the ranges it read after the ones it
+    /// found, whichever of the two server starts is the older, and leaves out
+    /// one with none of the group's rows. So what the life's restores number
+    /// from 1 is the first of these, and its read-backs' numbers are the same
+    /// whichever `start` gave them; none is read past the life's last range.
     #[must_use]
-    pub fn taken(&self, epoch: u64) -> Vec<(wire::tape::Group, Vec<&[u8]>)> {
-        let epoch_of = |word: u64| self.words.iter().find(|w| w.1 == word).map(|w| w.0);
-        let rows_of = |r: &wire::start::Range, g: wire::tape::Group| -> Vec<&[u8]> {
-            let k = epoch_of(r.word);
-            if k.is_none_or(|k| k >= epoch) {
-                return Vec::new();
-            }
+    pub fn taken(&self, epoch: u64) -> Vec<Taken<'_>> {
+        let word = self.words.iter().find(|w| w.0 == epoch).map_or(0, |w| w.1);
+        let rows_of = |r: &Range, g: wire::tape::Group| -> Vec<(u64, &[u8])> {
+            let k = self.words.iter().find(|w| w.1 == r.word).map(|w| w.0);
             let Some((_, first, rows)) = self.journals.iter().find(|j| Some(j.0) == k) else { return Vec::new() };
             let of = |raw: &[u8]| wire::Reader::new(raw).log_row().is_ok_and(|x| x.group == g);
-            (*first..)
-                .zip(rows)
-                .filter(|(c, raw)| (r.lo..=r.hi).contains(c) && of(raw))
-                .map(|(_, raw)| &raw[..])
-                .collect()
+            let held = (*first..).zip(rows).filter(|(c, raw)| (r.lo..=r.hi).contains(c) && of(raw));
+            held.map(|(c, raw)| (c, &raw[..])).collect()
         };
-        let read = |(g, ranges): &(wire::tape::Group, Vec<wire::start::Range>)| {
-            (*g, ranges.iter().flat_map(|r| rows_of(r, *g)).collect())
+        let read = |(g, ranges): &(wire::tape::Group, Vec<Range>)| {
+            let mut numbers = Numbers::of(word);
+            let upto = ranges.iter().rposition(|r| numbers.own(r)).map_or(ranges.len(), |k| k + 1);
+            let mut out = Vec::new();
+            for r in &ranges[..upto] {
+                let (rows, own) = (rows_of(r, *g), numbers.own(r));
+                let past = numbers.past(r, len64(&rows));
+                let named = |(place, (c, raw))| if own { (c, past + c, raw) } else { (0, past + place, raw) };
+                out.extend((1..).zip(rows).map(named));
+            }
+            (*g, out)
         };
         self.starts.iter().map(read).collect()
     }

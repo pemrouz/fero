@@ -53,6 +53,26 @@ fn a_hold_made_above_as_a_start_is_written_beats_the_take() {
 }
 
 #[test]
+fn a_take_puts_nothing_in_a_folder_made_again_at_its_path() {
+    row("a_take_puts_nothing_in_a_folder_made_again_at_its_path");
+}
+
+#[test]
+fn a_take_whose_folder_goes_begins_again() {
+    row("a_take_whose_folder_goes_begins_again");
+}
+
+#[test]
+fn a_table_whose_folder_was_deleted_is_refused_and_none_made() {
+    row("a_table_whose_folder_was_deleted_is_refused_and_none_made");
+}
+
+#[test]
+fn a_kept_table_whose_folder_goes_is_never_begun_anew() {
+    row("a_kept_table_whose_folder_goes_is_never_begun_anew");
+}
+
+#[test]
 fn a_start_outlives_a_power_cut_after_the_take() {
     row("a_start_outlives_a_power_cut_after_the_take");
 }
@@ -85,6 +105,11 @@ fn a_value_of_zeros_as_long_as_a_read_is_read_whole() {
 #[test]
 fn a_folder_two_names_share_is_refused_config_naming_both() {
     row("a_folder_two_names_share_is_refused_config_naming_both");
+}
+
+#[test]
+fn a_folder_deleted_since_leaves_its_id_to_another_table() {
+    row("a_folder_deleted_since_leaves_its_id_to_another_table");
 }
 
 #[test]

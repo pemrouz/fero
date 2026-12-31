@@ -32,7 +32,7 @@ use wire::answer::Member;
 use wire::frame;
 use wire::link::{put_hello, Hello};
 use wire::raft::{self as rv, AppendHead, Data, Head, Kind, Vote};
-use wire::start::Table;
+use wire::start::{Range, Table};
 use wire::tape::{Group, Hand, Header};
 
 /// Dials small enough that a few dozen of Node's rows cross segment ends
@@ -595,6 +595,78 @@ fn a_read_back_gives_the_top_of_its_range_as_the_table_holds_it() {
     j.stop();
 }
 
+/// The table let go to another start and taken again (DISK 2.3 step 5): this
+/// start's rows stand on both sides of the other's, after a dead one's. A
+/// read-back, a read of the log and a restore then number the rows of four
+/// ranges; a trace ([`Trace::taken`]) finds by each number the row it named.
+#[test]
+fn a_number_names_the_same_row_once_the_table_is_taken_again() {
+    let mut m = Machine::new();
+    let mut r = {
+        let (_o, j, mut r) = before(&mut m, TINY);
+        three_resources(&j, &mut r, 6);
+        j.stop();
+        r
+    };
+    let (o, j, reader, t) = this(&mut m, TINY);
+    opened(&reader, &[GA]);
+    r.next = o.next;
+    let (_, mark) = three_resources(&j, &mut r, 6);
+    let own = r.next;
+    t.let_go(mark).unwrap();
+    {
+        let (o, j, reader, t) = this(&mut m, TINY);
+        opened(&reader, &[GA]);
+        r.next = o.next;
+        let (_, mark) = three_resources(&j, &mut r, 6);
+        t.let_go(mark).unwrap();
+        j.stop();
+    }
+    t.retake("a").unwrap();
+    opened(&reader, &[GA]);
+    r.next = own;
+    let (_, mark) = three_resources(&j, &mut r, 6);
+
+    let ranges = |t: &mut ::io::tables::Table| match t {
+        ::io::tables::Table::Held(holds, ..) => {
+            let s = &holds[0].start;
+            let last = Range { word: s.word, lo: s.own_from, hi: u64::MAX };
+            s.ranges.iter().copied().chain([last]).collect::<Vec<_>>()
+        }
+        _ => Vec::new(),
+    };
+    let ranges = t.with("a", ranges).unwrap();
+    let words: Vec<(u64, u64)> = (1..).zip(m.words.iter().copied()).collect();
+    assert_eq!(ranges.iter().map(|r| r.word).collect::<Vec<_>>(), [1, 2, 3, 2].map(|k: usize| m.words[k - 1]));
+    let journal = |&(k, w): &(u64, u64)| Trace::journal(&RealDisk, &m.log(), k, w).unwrap().unwrap();
+    let journals = words.iter().map(journal).collect();
+    let trace = Trace { words, journals, starts: vec![(GA, ranges)], ..Trace::default() };
+    let taken = trace.taken(2).remove(0).1;
+    assert!(taken.windows(2).all(|w| w[0].1 < w[1].1), "a replay finds a row by numbers that rise");
+    let entry = |number: u64| {
+        let (.., raw) = taken.iter().find(|r| r.1 == number).expect("a number no row has");
+        let row = wire::Reader::new(raw).log_row().unwrap();
+        let e = row.entry().unwrap();
+        (e.index, e.term, e.batch.unwrap().to_vec())
+    };
+    let last = 16;
+    let read = back(&reader, &Back { group: GA, voter: 1, first: 1, last }, mark).unwrap().unwrap();
+    assert_eq!((read.first, read.entries.len()), (1, 16));
+    assert_eq!(read.chains.iter().copied().map(entry).collect::<Vec<_>>(), read.entries);
+    let feed = Feed { link: 1, sub: 1, resource: 1, group: 0, to: last + 1, next: None, owed: true, ask: Ask::From(1) };
+    let fed = waited(|| reader.log(&LogAsk { feed, group: GA }, mark)).unwrap().unwrap();
+    assert_eq!(fed, read, "a read of the log gives and names what a read-back does");
+    let pieces = restore(&reader, &Restore { resource: GA.resource, last: mark, group: None }, mark).unwrap();
+    let restored: Vec<_> = pieces_whole(&pieces).into_iter().map(|row| (row.group, row.body)).collect();
+    let rows: Vec<_> = taken.iter().map(|r| wire::Reader::new(r.2).log_row().unwrap()).collect();
+    assert_eq!(restored.len(), rows.len());
+    assert!(restored.iter().zip(&rows).all(|((g, body), row)| match body {
+        RowBody::Entry { index, .. } => *g == row.group && row.entry().is_some_and(|e| e.index == *index),
+        _ => false,
+    }));
+    j.stop();
+}
+
 /// A read-back's answer is the top part of its range: at most 1 MiB of
 /// batches, whole entries that end at its last, and always one.
 #[test]
@@ -1112,7 +1184,9 @@ fn two_threads_replay_through_the_map() {
     for (t, g) in ts.iter().zip([0u16, 1]) {
         let group = Group { resource: id(), group: g };
         let of = |raw: &&Vec<u8>| wire::Reader::new(raw).log_row().is_ok_and(|r| r.group == group);
-        let taken = [(group, before.iter().filter(of).map(Vec::as_slice).collect::<Vec<&[u8]>>())];
+        // Its tape holds no read-back, so any rising numbers do for one.
+        let rows = before.iter().map(|r| (0, r)).chain((1..).zip(&own)).filter(|r| of(&r.1));
+        let taken = [(group, (1..).zip(rows).map(|(k, (c, r))| (c, k, &r[..])).collect::<Vec<_>>())];
         let groups = [group];
         let made = sim::replay::Made {
             opts: group_opts(t.thread),

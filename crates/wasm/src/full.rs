@@ -68,9 +68,7 @@
 //!   `rule_off(0)` switches every rule on. `full_readers(on)` and
 //!   `full_ring_cap(cap)`: the Rust driver's readers dial and `flow`'s ring
 //!   cap, for the seeds begun after. `full_heal_ticks(n)`: the heal's calm
-//!   ticks, for the seeds begun after. `full_owed(on)`: a shared root's
-//!   servers give the two answers `io` owes (spec/DISK.md 5.1).
-//!   `full_flow_dial(config, which) ->
+//!   ticks, for the seeds begun after. `full_flow_dial(config, which) ->
 //!   bytes`: a configuration's `flow` dial, 0 the ring cap, 1 the part cap, 2
 //!   the link queue cap, 3 the frame budget. Under the setting of
 //!   `full_threads`, which the queue cap follows (spec/SHELL.md 2.15).
@@ -112,7 +110,6 @@ use crate::{halves, hook_panics, whole};
 use sim::exec::{Exec, Outcome, Outside};
 use sim::full::{FullConfig, FullWorld, Refusal, Setting, START_MS};
 use sim::full_client::{finish, heal_more, heal_start, run_full_seed, settled, voters_end, Driver};
-use sim::full_root::Dials;
 use std::cell::RefCell;
 
 /// The setting a number names (`full_threads`).
@@ -154,7 +151,6 @@ struct Full {
     readers: bool,
     ring_cap: Option<u64>,
     heal_ticks: Option<u32>,
-    owed: bool,
     /// `every` for each tape begun after, `None` for no tape.
     every: Option<u32>,
     /// How a server's groups sit on its kernel threads.
@@ -193,7 +189,6 @@ impl Full {
         if let Some(n) = self.heal_ticks {
             w.set_heal_ticks(n);
         }
-        w.set_root_dials(Dials { owed: self.owed, ..Dials::default() });
         w.set_every(self.every);
         w.set_threads(self.threads);
         one.driver.set_readers(self.readers);
@@ -228,7 +223,6 @@ thread_local! {
         readers: false,
         ring_cap: None,
         heal_ticks: None,
-        owed: false,
         every: Some(1),
         threads: Setting::Group,
     }) };
@@ -834,17 +828,6 @@ pub extern "C" fn full_flow_dial(config: u32, which: u32) -> u32 {
 pub extern "C" fn full_heal_ticks(n: u32) {
     with(|f| {
         f.heal_ticks = Some(n);
-        f.dial_all();
-    });
-}
-
-/// Whether a shared root's servers give the answers `io` owes.
-// SAFETY: the name `full_owed` is unique in the module; see the note above.
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub extern "C" fn full_owed(on: u32) {
-    with(|f| {
-        f.owed = on != 0;
         f.dial_all();
     });
 }

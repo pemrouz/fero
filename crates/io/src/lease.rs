@@ -22,7 +22,7 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -31,6 +31,7 @@ use rule::rule;
 
 use crate::clock;
 use crate::disk::{found, Disk, FileId, Handle};
+use crate::tables::Tables;
 use crate::Refused;
 
 /// The lease's dials (SHELL 2.4; guesses, set with SHELL 7.2's dials from
@@ -456,6 +457,9 @@ struct Inner {
     handle: Handle,
     dials: Dials,
     stop: AtomicBool,
+    /// The tables this start holds, once it has them: looked at by each
+    /// touch.
+    tables: OnceLock<Weak<Tables>>,
 }
 
 impl Inner {
@@ -463,7 +467,14 @@ impl Inner {
     /// finds the record still its own (`.8`). A foreign record, or none, is
     /// a lost lease.
     fn touch(&self) -> Result<(), Refused> {
-        rule!("dir-lease.8", self.touch_own(), off = self.touch_by_name())
+        rule!("dir-lease.8", self.touch_own(), off = self.touch_by_name())?;
+        rule!("dir-lease.8/rest", {
+            // The touch first: a slow look never makes this start look hung.
+            if let Some(t) = self.tables.get().and_then(Weak::upgrade) {
+                t.look();
+            }
+        });
+        Ok(())
     }
 
     fn touch_own(&self) -> Result<(), Refused> {
@@ -548,7 +559,8 @@ impl Lease {
     ) -> io::Result<Lease> {
         dials.check()?;
         let line = record.start_line(address);
-        let inner = Arc::new(Inner { disk, path, line, handle, dials, stop: AtomicBool::new(false) });
+        let inner =
+            Arc::new(Inner { disk, path, line, handle, dials, stop: AtomicBool::default(), tables: OnceLock::new() });
         let mut lease = Lease { inner, record, thread: None };
         rule!("dir-lease.7", {
             let i = Arc::clone(&lease.inner);
@@ -572,6 +584,12 @@ impl Lease {
     #[must_use]
     pub const fn record(&self) -> &Record {
         &self.record
+    }
+
+    /// Looks at each table of `tables` this start holds after each touch
+    /// from here (`dir-lease.8`): a beaten holder at rest learns it so.
+    pub fn looks_at(&self, tables: &Arc<Tables>) {
+        let _ = self.inner.tables.set(Arc::downgrade(tables));
     }
 
     /// The record's line.

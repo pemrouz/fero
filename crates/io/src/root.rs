@@ -26,6 +26,9 @@ pub const DATA: &str = "data";
 pub const LOG: &str = "#log";
 /// The root's id under `data/`.
 pub const ID: &str = "#id";
+/// The folder under `data/` that names each table this root holds a copy
+/// of (DISK 2.9).
+pub const HELD: &str = "#held";
 /// A written name past this many bytes is cut (DISK 2.1).
 const LONG: usize = 200;
 /// Where a long name is cut, at most.
@@ -52,7 +55,7 @@ pub fn word_of(name: &str) -> Option<u64> {
 /// is ever named (DISK 2.1): a server refuses either from a link.
 #[must_use]
 pub fn own(name: &str) -> bool {
-    name == ID || name == LOG
+    [ID, LOG, HELD].contains(&name)
 }
 
 /// A table's folder under `data/` (DISK 2.1): its name with `/`, `\`, `:`,

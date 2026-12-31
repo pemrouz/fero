@@ -291,10 +291,10 @@ fn row_at<'j>(rows: &[&'j [u8]], c: u64, n: u64) -> Result<&'j [u8], String> {
         .ok_or_else(|| format!("input {n} names chain {c}, which the journal does not hold"))
 }
 
-/// The batches of the rows a pointer names, in order.
-fn named<'j>(p: Pointer, rows: &[&'j [u8]], n: u64) -> Result<Vec<&'j [u8]>, String> {
+/// The batches of the rows a pointer names, each `row`'s, in order.
+fn named<'j>(p: Pointer, row: impl Fn(u64) -> Result<&'j [u8], String>, n: u64) -> Result<Vec<&'j [u8]>, String> {
     (p.first..p.first.saturating_add(p.count))
-        .map(|c| batch_of(row_at(rows, c, n)?).ok_or_else(|| format!("input {n} names chain {c}, not an entry")))
+        .map(|c| batch_of(row(c)?).ok_or_else(|| format!("input {n} names row {c}, not an entry")))
         .collect()
 }
 
@@ -312,41 +312,37 @@ pub struct Made<'a> {
     pub plant: Option<&'static str>,
     /// How the Node's own row numbers name the journal's rows.
     pub own: Own<'a>,
-    /// For a real life: the rows its takes read, each group's, in the order
-    /// read ([`Taken`]). None for a world's life, whose restores and
-    /// read-backs name the rows of its view by their chain numbers.
+    /// For a real life: the rows its root's tables hold ([`Taken`]). None
+    /// for a world's life, whose restores and read-backs name the rows of
+    /// its view by their chain numbers.
     pub taken: Option<Taken<'a>>,
 }
 
-/// The rows a real life's takes read, each group's apart, in the order
-/// read (spec/DISK.md 2.3 step 2). Its restores number a group's rows from
-/// 1: these, then the group's own rows in the life's view (step 5). Its
-/// read-backs and log reads number them alike, but an own row by its chain
-/// number past these.
-pub type Taken<'a> = &'a [(tape::Group, Vec<&'a [u8]>)];
+/// The rows of a real root's tables a life may have read, each group's
+/// apart, in the order the newest `start` names them (spec/DISK.md 2.3
+/// step 2): each its chain number when it is the life's own, else 0; its
+/// number in a read-back or a log read (step 5), which rise; and its whole
+/// bytes. A restore numbers a group's rows from 1 in this order: a take only
+/// adds ranges after those it found, so what a life read of a group at any
+/// time is the first of these.
+pub type Taken<'a> = &'a [(tape::Group, Vec<(u64, u64, &'a [u8])>)];
 
-/// Where the row of `g` a real life's read-back or log read numbers `c` is
-/// ([`Taken`]): among those its take read, or in the life's view `rows`; and
-/// its place there, from 1.
-fn placed<'r>(taken: Taken<'r>, g: tape::Group, rows: &'r [&'r [u8]], c: u64) -> (&'r [&'r [u8]], u64) {
-    let read = taken.iter().find(|t| t.0 == g).map_or(&[][..], |t| &t.1);
-    match c.checked_sub(len64(read)) {
-        Some(own @ 1..) => (rows, own),
-        _ => (read, c),
-    }
+/// Group `g`'s rows of [`Taken`].
+fn taken_of<'j>(taken: Taken<'j>, g: tape::Group) -> &'j [(u64, u64, &'j [u8])] {
+    taken.iter().find(|t| t.0 == g).map_or(&[], |t| &t.1)
 }
 
-/// The rows of `g` a real life's restore numbers from 1 ([`Taken`]): what
-/// its take read, then its own rows of `g` in the view, as far as `own` lets
-/// them go: by chain number under `one`, by count of the group's rows under
-/// every other setting.
-fn numbered<'j>(taken: Taken<'j>, g: tape::Group, rows: &[&'j [u8]], own: (bool, u64)) -> Vec<&'j [u8]> {
-    let mut out: Vec<&'j [u8]> = taken.iter().filter(|t| t.0 == g).flat_map(|t| t.1.iter().copied()).collect();
-    let mine = (1u64..).zip(rows).filter(|(_, raw)| Reader::new(raw).log_row().is_ok_and(|r| r.group == g));
-    let (by_chain, most) = own;
-    let kept = mine.zip(1u64..).take_while(|((c, _), k)| if by_chain { *c <= most } else { *k <= most });
-    out.extend(kept.map(|((_, raw), _)| *raw));
-    out
+/// The rows of `g` a real life's restore numbers from 1, before the first of
+/// its own past chain number `last`.
+fn numbered<'j>(taken: Taken<'j>, g: tape::Group, last: u64) -> impl Iterator<Item = &'j [u8]> {
+    taken_of(taken, g).iter().take_while(move |r| r.0 <= last).map(|r| r.2)
+}
+
+/// The whole row of `g` a real life's read-back or log read numbers `c`.
+fn read_row<'j>(taken: Taken<'j>, g: tape::Group, c: u64, n: u64) -> Result<&'j [u8], String> {
+    let of = taken_of(taken, g);
+    let k = of.binary_search_by_key(&c, |r| r.1);
+    k.map(|k| of[k].2).map_err(|_| format!("input {n} reads row {c}, which no `start` names"))
 }
 
 /// How a replayed Node's own row numbers name the rows of the life's view
@@ -643,17 +639,17 @@ fn replay_with(
                 NodeIn::Log { link, sub, read: LogRead::From { first, cut: &cut } }
             }
             Event::Past { link, sub, index, entry } => {
-                let (from, first) = match made.taken {
+                let batch = match made.taken {
                     Some(t) => {
                         // The feed names the group whose rows it numbers.
                         let f = node.feeds().find(|f| (f.link, f.sub) == (link, sub));
                         let g = f.and_then(|f| Some(tape::Group { resource: node.id(f.resource)?, group: f.group }));
                         let g = g.ok_or_else(|| format!("input {n}: a log read no feed waits for"))?;
-                        placed(t, g, rows, entry.first)
+                        named(entry, |c| read_row(t, g, c, n), n)?
                     }
-                    None => (rows, entry.first),
+                    None => named(entry, |c| row_at(rows, c, n), n)?,
                 };
-                let batch = named(Pointer { first, ..entry }, from, n)?.first().copied().unwrap_or_default();
+                let batch = batch.first().copied().unwrap_or_default();
                 NodeIn::Log { link, sub, read: LogRead::Past { index, batch, chain: entry.first } }
             }
             // The disk's answers (spec/SHELL.md 5.1), their rows read from
@@ -672,10 +668,12 @@ fn replay_with(
                     if restoring.is_none() {
                         let r = asked.front().ok_or_else(|| format!("input {n}: a boot piece no restore asked"))?;
                         let groups = r.group.map_or([Some(0), Some(1)], |g| [Some(g), None]);
-                        let own = (made.own == Own::Chain, r.last);
                         let g = |k| tape::Group { resource: r.resource, group: k };
-                        restoring =
-                            Some(groups.into_iter().flatten().flat_map(|k| numbered(t, g(k), rows, own)).collect());
+                        // Both groups' rows, one's after the other's, end where
+                        // they did then: under `one`, which numbers by chain.
+                        let last = if r.group.is_none() { r.last } else { u64::MAX };
+                        let of = groups.into_iter().flatten().flat_map(|k| numbered(t, g(k), last));
+                        restoring = Some(of.collect::<Vec<_>>());
                     }
                     let all = restoring.as_deref().unwrap_or_default();
                     for (c, raw) in (first..=last).zip(all.get(ix64(first.saturating_sub(1))..).unwrap_or_default()) {
@@ -700,11 +698,8 @@ fn replay_with(
             Event::Back { group, first, rows: list, .. } => {
                 chains.clear();
                 chains.extend(tape::chains(list));
-                let read = |&c: &u64| {
-                    let (from, c) = made.taken.map_or((rows, c), |t| placed(t, group, rows, c));
-                    entry_at(from, c, n)
-                };
-                back = chains.iter().map(read).collect::<Result<_, _>>()?;
+                let row = |c| made.taken.map_or_else(|| row_at(rows, c, n), |t| read_row(t, group, c, n));
+                back = chains.iter().map(|&c| entry_of(row(c)?, c, n)).collect::<Result<_, _>>()?;
                 NodeIn::Back { group, first, entries: &back, chains: &chains }
             }
             line => NodeIn::Line(
@@ -864,15 +859,15 @@ fn sent_records(view: &mut Vec<u8>, n: u64, out: &NodeOut) {
     }
 }
 
-/// An entry row of a life's view as a read-back's entry: a member
-/// change's with no bytes, as `io`'s reader gives it.
-fn entry_at<'j>(rows: &[&'j [u8]], c: u64, n: u64) -> Result<Entry<'j>, String> {
+/// An entry row as a read-back's entry: a member change's with no bytes, as
+/// `io`'s reader gives it.
+fn entry_of(raw: &[u8], c: u64, n: u64) -> Result<Entry<'_>, String> {
     use wire::rows::Body;
-    let row = Reader::new(row_at(rows, c, n)?).log_row().map_err(|b| format!("input {n}: chain {c}: {b:?}"))?;
+    let row = Reader::new(raw).log_row().map_err(|b| format!("input {n}: row {c}: {b:?}"))?;
     match row.any_body() {
         Some(Body::Entry(e)) => Ok(Entry { index: e.index, term: e.term, data: e.batch.unwrap_or_default() }),
         Some(Body::Member { index, term, .. }) => Ok(Entry { index, term, data: &[] }),
-        _ => Err(format!("input {n} names chain {c}, not an entry")),
+        _ => Err(format!("input {n} names row {c}, not an entry")),
     }
 }
 

@@ -993,11 +993,12 @@ impl Driver {
         self.clients.iter().all(Scripted::settled)
     }
 
-    /// What is still open, for a seed that did not settle.
+    /// What is still open, for a seed that did not settle, but a write of a
+    /// resource `off` lets off.
     #[must_use]
-    pub fn unsettled(&self) -> Option<String> {
+    pub fn unsettled(&self, off: impl Fn(u32) -> bool) -> Option<String> {
         for c in &self.clients {
-            if let Some(w) = c.writes.iter().find(|w| !w.done) {
+            if let Some(w) = c.writes.iter().find(|w| !w.done && !off(w.resource)) {
                 return Some(format!(
                     "client {} write {} to server {} copies {} out {:?}: resource {} slot {} guard {:?} value {:?} codes {:?}",
                     c.index, w.number, w.target, w.copies, w.out, w.resource, w.slot, w.guard, w.value, w.codes
@@ -1176,7 +1177,7 @@ pub fn heal_start(exec: &mut Exec<FullWorld>, d: &mut Driver) {
 /// index, and every write the clients made with its final answer.
 #[must_use]
 pub fn settled(exec: &Exec<FullWorld>, d: &Driver) -> bool {
-    exec.world().unsettled().is_none() && d.settled() && voters_end(exec.world()).is_none()
+    exec.world().unsettled(false).is_none() && d.settled() && voters_end(exec.world()).is_none()
 }
 
 /// The heal's `n`th calm tick, from 1. Then a driver steps to `End`.
@@ -1190,7 +1191,7 @@ pub fn heal_more(exec: &mut Exec<FullWorld>, d: &Driver, n: u32) {
     if n > cfg.heal_ticks {
         // `directory`'s (3) is read once the world is calm, before any
         // other end check (spec/HEAL.md 5.1).
-        let world = exec.world().unsettled();
+        let world = exec.world().unsettled(false);
         if let Some(red) = exec.world().directory_end().filter(|_| world.is_none()) {
             panic!("{red}");
         }
@@ -1204,7 +1205,15 @@ pub fn heal_more(exec: &mut Exec<FullWorld>, d: &Driver, n: u32) {
             "monitor: node-asks: asks with no answer after {} calm ticks: {open:?}",
             cfg.heal_ticks
         );
-        let why = world.or_else(|| d.unsettled()).unwrap_or_default();
+        let why = world.or_else(|| d.unsettled(|_| false)).unwrap_or_default();
+        // A table whose folder was deleted, and nothing else (spec/DISK.md
+        // 5.1, *Found*): in words of its own.
+        let w = exec.world();
+        let gone = cfg.resources.iter().find_map(|r| w.deleted(r));
+        let rest = w.unsettled(true).or_else(|| d.unsettled(|n| w.deleted(cfg.resources[ix(n)]).is_some()));
+        if let Some(what) = gone.filter(|_| rest.is_none()) {
+            panic!("monitor: finish: {what} left it unsettled after {} calm ticks: {why}", cfg.heal_ticks);
+        }
         panic!("monitor: finish: not settled after {} calm ticks: {why}", cfg.heal_ticks);
     }
     exec.world_mut().counters.heal = u64::from(n);

@@ -71,11 +71,17 @@ const keepRows = (home: Home, name: string): void => {
   save(file, { project: home.project, folder: home.folder })
 }
 
-/** Writes a file whole or not at all: a kill midway leaves what was there. */
+/** Writes a file whole or not at all: a kill midway, or a power cut, leaves what was there. */
 const save = (file: string, value: unknown): void => {
   const made = `${file}.${process.pid}`
-  fs.writeFileSync(made, `${JSON.stringify(value, null, 2)}\n`)
+  fs.writeFileSync(made, `${JSON.stringify(value, null, 2)}\n`, { flush: true })
   fs.renameSync(made, file)
+}
+
+/** Flushes the names in a folder: a power cut may take one no flush covered, and every row under it. */
+const flush = (folder: string): void => {
+  const fd = fs.openSync(folder, 'r')
+  try { fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
 }
 
 /** How a server is started beside a run of its folder, for a hint. */
@@ -302,6 +308,8 @@ export const takePlace = async (w: Wanted, name: string): Promise<Place> => {
     const folder = folderOf(w.home.folder, took.run)
     const hosts = await hostsOf(folder, w.copies, name)
     hosts.forEach((_, i) => { fs.mkdirSync(dirOf(folder, i + 1), { recursive: true }) })
+    // Each name above the rows, made now or by a start killed before its flush.
+    for (const f of [folder, path.dirname(folder), w.home.folder]) flush(f)
     return { run: took.run, project: inRun(w.project, took.run), folder, hosts, door }
   } catch (e) {
     door?.close()

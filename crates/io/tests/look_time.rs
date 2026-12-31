@@ -2,14 +2,15 @@
 //! provisional (V5-41).
 //!
 //! Its frame: one journal thread on `RealDisk` with the shell's dials, in a
-//! folder under the system's temporary folder; 1, 16 and 1,000 groups, two
-//! a table, each table taken with its holds on the disk. A round is one
-//! buffer with one entry row of a 100-byte batch for each group, marked
-//! "flush", timed from its send to its last mark, the next round sent after.
-//! A's rows are of groups no table is known for, so a round looks at the
-//! segment alone; B's are of the tables taken, each looked at; three runs
-//! of each, A B A B A B. Then the looks alone, on the test's thread; and a
-//! fresh read, from its ask to its answer, with the journal idle and with
+//! folder under the system's temporary folder; 1,000 tables taken with their
+//! holds on the disk, and rounds of 1, 16 and 1,000 groups, two a table. A
+//! round is one buffer with one entry row of a 100-byte batch for each group,
+//! marked "flush", timed from its send to its last mark, the next round sent
+//! after. A's rows are of groups no table is known for, so a round looks at the
+//! segment alone; B's are of the tables taken, each looked at; three runs of
+//! each, A B A B A B. Then the looks alone, on the test's thread; what one
+//! touch of the start's record adds with 1,000 tables held, one each 100 ms;
+//! and a fresh read, from its ask to its answer, with the journal idle and with
 //! rows flushed one round after another beside it.
 //!
 //! Ignored in the suite: run it alone, under the box's timing lock, with
@@ -27,6 +28,7 @@ use ::io::disk::{Disk, RealDisk};
 use ::io::journal::{Buffer, Dials, Journal, Said, Start};
 use ::io::lease;
 use ::io::look::Watch;
+use ::io::tables::{Table, Tables};
 use common::jr::{batch, chain_of, Opened};
 use common::Scratch;
 use kernel::{Row, RowBody};
@@ -34,6 +36,10 @@ use wire::tape::Group;
 
 /// The groups looked at in a round, and the rounds of a run.
 const SIZES: [(u16, usize); 3] = [(1, 5_000), (16, 5_000), (1_000, 500)];
+
+/// The tables taken, all looked at by a touch, and the touches timed.
+const TABLES: u16 = 1_000;
+const TOUCHES: usize = 100;
 
 /// Fresh reads a run.
 const READS: usize = 5_000;
@@ -154,17 +160,24 @@ fn the_look_beside_a_round_s_flush() {
     let o = dir::open(Arc::clone(&disk), dir.path(), &opts, common::hook().0).unwrap();
     let o = Opened::new(o, disk, dir.path().to_path_buf(), 1);
     let j = Journal::start(o.files(), Start { next: 1, ..Start::default() }, Dials::SHELL).unwrap();
-    let watches: Vec<Arc<Watch>> = (0..500u16)
-        .map(|t| {
-            let name = format!("t{t}");
-            let taken = o.takes.take(&name, &|| Some(1), &|_| {}).unwrap();
-            let w = Watch::new(o.takes.clone(), &name, taken.holds.iter().map(|h| h.eye.clone()).collect());
-            Arc::new(w)
+    let t = Tables::new(o.takes.clone(), j.feed(), &[]);
+    let watches: Vec<Arc<Watch>> = (0..TABLES)
+        .map(|k| {
+            let name = format!("t{k}");
+            t.want(&name).unwrap();
+            t.note(group(2 * k, true).resource, &name);
+            let held = |t: &mut Table| match t {
+                Table::Held(_, _, w) => Some(Arc::clone(w)),
+                _ => None,
+            };
+            loop {
+                match t.with(&name, held).unwrap() {
+                    Some(w) => return w,
+                    None => thread::yield_now(),
+                }
+            }
         })
         .collect();
-    for (t, w) in (0u16..).zip(&watches) {
-        j.feed().watch(group(2 * t, true).resource, Arc::clone(w));
-    }
     let mut r = Rounds { j, chain: 0, index: vec![[0; 2]; 1_000] };
     let _ = r.run(1_000, true, 5);
     thread::sleep(Duration::from_secs(2));
@@ -185,6 +198,14 @@ fn the_look_beside_a_round_s_flush() {
         });
         let _ = writeln!(out, "{groups} groups, the looks alone: {}", shown(&alone));
     }
+    // What each touch of the start's record adds, on the lease thread.
+    let touch = timed(TOUCHES, || {
+        thread::sleep(Duration::from_millis(100));
+        let at = Instant::now();
+        t.look();
+        at.elapsed()
+    });
+    let _ = writeln!(out, "a touch's look at {TABLES} tables: {}", shown(&touch));
     for beside in [false, true, false, true] {
         let _ = writeln!(out, "a fresh read, rows beside it {beside}: {}", shown(&r.reads(beside)));
     }
