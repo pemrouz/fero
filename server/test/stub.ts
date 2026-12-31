@@ -4,6 +4,7 @@
 // it (hands.ts), and gives the count of its entries.
 import { type Hand, type Own, entries } from './hands.ts'
 import type { Note } from './notes.ts'
+import { Judge } from './asks.ts'
 import { Main, useMain } from '../main.ts'
 import { installLine, uninstallLine, type FieldList, type Line, type ReadQuery } from '../line.ts'
 import { install, seeded, uninstall } from '../../client/src/world.ts'
@@ -21,7 +22,7 @@ export type Call =
   | { call: 'take' } | { call: 'handIn', len: number, own: Own[], hands: Hand[], notes: Note[] } | { call: 'sub', body: Uint8Array }
   | { call: 'open', name: string, opts: Uint8Array } | { call: 'close', res: number } | { call: 'fresh', res: number }
   | { call: 'read', res: number, q: ReadQuery } | { call: 'listen', res: number, on: boolean, fields: FieldList | null }
-  | { call: 'other', name: string }
+  | { call: 'step', res: number, group: number } | { call: 'other', name: string }
 
 export const ID = Uint8Array.from({ length: 16 }, (_, k) => k + 1)
 
@@ -75,6 +76,15 @@ export class Script implements Line {
   close(res: number): void { this.guard('close'); this.calls.push({ call: 'close', res }) }
   #points = 0
   fresh(res: number): number { this.guard('fresh'); this.calls.push({ call: 'fresh', res }); return ++this.#points }
+  /** Who judges the steps' questions. */
+  readonly judge = new Judge()
+  step(res: number, group: number, questions: Uint8Array, buf: Uint8Array): number {
+    this.guard('step')
+    this.calls.push({ call: 'step', res, group })
+    const said = this.judge.said(questions)
+    buf.set(said)
+    return said.length
+  }
   /** The names of the calls taken, in order. */
   names(): string[] { return this.calls.map((c) => c.call) }
 }

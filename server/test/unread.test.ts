@@ -1,17 +1,16 @@
-// D4's server half (spec/METHODS.md pick 5): what a handler asked and never read, a write of its
-// run's own group, handed in, and one of the other, an own ask; and a server's own write. Each
-// that failed is one line a second later, by the main thread's steps; the run ends with its value.
+// D4's server half (spec/METHODS.md pick 5): what a root call's handler asked and never read, a write
+// or a call, and a server's own write. Each that failed is one line a second later, by the main
+// thread's steps; the run ends with its value. A step's ends its call (step.test.ts).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Main } from '../main.ts'
 import { ANSWERS } from '../items.ts'
-import type { Ctx } from '../handler/run.ts'
+import type { Ctx } from '../handler/ctx.ts'
 import type { Own } from './hands.ts'
 import { answer, answerItem, aroundMain, settle, take, type Script } from './stub.ts'
-import { answerWrite, call, finish, open, P0, P1 } from './runs.ts'
+import { brief, call, finish, open, P0, P1 } from './runs.ts'
 import { Client } from '../../client/src/client.ts'
 import { CONFLICT, DONE } from '../../client/src/codec/code.ts'
-import { type Handle } from '../../client/src/handle.ts'
 import { UNREAD_MS } from '../../client/src/unread.ts'
 import { layout } from '../../client/test/script.ts'
 
@@ -40,43 +39,40 @@ const answerOwn = async (line: Script, m: Main, asks: Own[], code: number): Prom
 
 const head = (l: string): string => l.replace(/^fero: (.*?) failed and nothing read its answer: (\S+) \((\w+)\).*$/, '$1: $2 $3')
 
-test('a handler\'s write of its own group that is refused and never read is one line, and the run ends with its value (error-shape.2)', async () => {
+test('a root call\'s write that is refused and never read is one line a second later, an assignment\'s at the next step, and the run ends with its value (error-shape.2)', async () => {
   await withSaid(async ({ line, m, said, pass }) => {
-    const handlers = { place: async (_: unknown, { at }: Ctx) => { (at as Any).set(1); (at as Any).n = 2; await new Promise(() => {}) }, read: async (_: unknown, { at }: Ctx) => { try { await (at as Any).set(1) } catch { /* read */ } return 'kept' } }
-    await open(line, m, handlers)
-    await call(line, m, 1, 'place', null)
-    finish(line, m)
-    await answerWrite(line, m, 1, 1, CONFLICT)
+    await open(line, m, {
+      place: (_: unknown, { data }: Ctx) => { (data as Any)[P0].set(1); return 'kept' },
+      assign: (_: unknown, { data }: Ctx) => { (data as Any)[P0].n = 2 },
+      read: async (_: unknown, { data }: Ctx) => { try { await (data as Any)[P0].set(1) } catch { /* read */ } },
+      bulk: async (_: unknown, { batch }: Ctx) => { void batch(1 as never); await new Promise(() => {}) },
+    })
+    const ends = async (ask: number, method: string): Promise<unknown[]> => {
+      await call(line, m, ask, method)
+      let asks = own(line, m)
+      if (asks.some((o) => o.ask.kind === 'hint')) { await answerOwn(line, m, asks, CONFLICT); asks = own(line, m) }
+      await answerOwn(line, m, asks, CONFLICT)
+      return finish(line, m).map(brief)
+    }
+    assert.deepEqual(await ends(1, 'place'), [['ended', 'kept']])
     assert.equal(m.due(), 1_000 + UNREAD_MS, 'the shell is told when to step')
     pass(UNREAD_MS - 1)
     assert.deepEqual(said, [])
     pass(1)
-    assert.deepEqual(said.map(head), [`set() on orders/${P0}: conflict refused`])
-    await call(line, m, 2, 'read', null)
-    finish(line, m)
-    await answerWrite(line, m, 2, 1, CONFLICT)
-    pass(UNREAD_MS)
-    assert.equal(said.length, 1, 'one that is read is not said')
-    const [h] = finish(line, m)
-    assert.deepEqual(h?.outcome.kind === 'ended' ? h.outcome.value : h?.outcome, 'kept')
-  })
-})
-
-test('an assignment in a handler that is refused is said at the next step; a touch and a batch are named', async () => {
-  await withSaid(async ({ line, m, said, pass }) => {
-    await open(line, m, { place: async (_: unknown, { at, batch }: Ctx) => { (at as Any).n = 2; (at as Any).touch(); void batch(1 as never); await new Promise(() => {}) } })
-    await call(line, m, 1, 'place', null)
-    finish(line, m)
-    await answerWrite(line, m, 1, 1, CONFLICT)
+    assert.deepEqual(said.splice(0).map(head), [`set() on orders/${P0}: conflict refused`])
+    await ends(2, 'assign')
     pass(0)
-    assert.deepEqual(said.map(head), [`set() on orders/${P0}/n: conflict refused`])
-    await answerWrite(line, m, 1, 2, 15)
+    assert.deepEqual(said.splice(0).map(head), [`set() on orders/${P0}/n: conflict refused`])
+    await ends(3, 'read')
     pass(UNREAD_MS)
-    assert.deepEqual(said.slice(1).map(head), ['batch() on orders: bad-arg refused', `touch() on orders/${P0}: absent-row refused`])
+    assert.deepEqual(said, [], 'one that is read is not said')
+    await call(line, m, 4, 'bulk')
+    pass(UNREAD_MS)
+    assert.deepEqual(said.map(head), ['batch() on orders: bad-arg refused'])
   })
 })
 
-test('a handler\'s ask to the other group, a write and a call, and a server\'s own write, refused and never read, are said too', async () => {
+test('a handler\'s write and its call, and a server\'s own write, refused and never read, are said too', async () => {
   await withSaid(async ({ line, m, said, pass }) => {
     const h = await open(line, m, { place: async (_: unknown, { data }: Ctx) => { (data as Any)[P1].set(1); (data as Any)[P1].add(2); await new Promise(() => {}) } })
     await call(line, m, 1, 'place', null)
@@ -87,19 +83,6 @@ test('a handler\'s ask to the other group, a write and a call, and a server\'s o
     await answerOwn(line, m, asks, CONFLICT)
     pass(UNREAD_MS)
     assert.deepEqual(said.map(head).sort(), [`add() on orders/${P1}: conflict refused`, `remove() on orders/${P1}/x: conflict refused`, `set() on orders/${P1}: conflict refused`])
-  })
-})
-
-test('a throw of a handler\'s own that its write\'s reader makes is the run\'s, not a line', async () => {
-  await withSaid(async ({ line, m, said, pass }) => {
-    let w: Handle<unknown> | null = null
-    await open(line, m, { place: async (_: unknown, { at }: Ctx) => { w = (at as Any).set(1) as Handle<unknown>; await w } })
-    await call(line, m, 1, 'place', null)
-    finish(line, m)
-    await answerWrite(line, m, 1, 1, CONFLICT)
-    pass(UNREAD_MS)
-    assert.deepEqual(said, [])
-    assert.equal(finish(line, m)[0]?.outcome.kind, 'refused')
   })
 })
 

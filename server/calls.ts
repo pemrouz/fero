@@ -1,6 +1,6 @@
 // The line's calls in bytes (SHAPES 10.1, "The calls' inputs in bytes"; spec/SHELL.md 2.8).
 // Each call's input becomes the bytes 10.1 draws for it, which are also the body the tape
-// records for it (SHAPES 10.4: kinds 8, 11 to 16, 19 and 22), and goes to one step that takes a
+// records for it (SHAPES 10.4: kinds 8, 11 to 16, 19, 22 and 28), and goes to one step that takes a
 // call in bytes: the native addon's on a live server, the WASM build's in the test world
 // (world/line.ts, which reads each input again as the tape's reader does first).
 //
@@ -15,7 +15,7 @@ import { readSteps } from '../client/src/codec/change.ts'
 import { readValue } from '../client/src/codec/value.ts'
 
 /** Each call's tape kind (SHAPES 11.10). Close shares open's: its first byte says which. */
-export const KIND = { handIn: 8, take: 11, listen: 12, read: 13, open: 14, drainTape: 15, health: 16, sub: 19, fresh: 22 } as const
+export const KIND = { handIn: 8, take: 11, listen: 12, read: 13, open: 14, drainTape: 15, health: 16, sub: 19, fresh: 22, step: 28 } as const
 
 /**
  * One line call in bytes: its tape kind, its input in 10.1's bytes, and the caller's buffer it
@@ -156,6 +156,10 @@ export const closeInput = (res: number): Uint8Array => new Out().u8(2).varint(re
 /** Call 9's input: the resource number (server/DESIGN.md 2.13). */
 export const freshInput = (res: number): Uint8Array => new Out().varint(res).done()
 
+/** Call 10's input: the resource number, the group, the buffer's size, then the questions (SHAPES 10.2). */
+export const stepInput = (res: number, group: number, questions: Uint8Array, room: number): Uint8Array =>
+  new Out().varint(res).u8(group & 0xff).u8(group >> 8).varint(room).raw(questions).done()
+
 /** Call 1's input: the buffer's first `len` bytes, whole (SHAPES 10.2), a view of the caller's. */
 export const handInInput = (buf: Uint8Array, len: number): Uint8Array => {
   if (!Number.isInteger(len) || len < 0 || len > buf.length) refuse(`a length of ${len} past the buffer's ${buf.length}`)
@@ -174,4 +178,5 @@ export const lineOver = (step: LineStep): Line => ({
   open: (name, opts) => step(KIND.open, openInput(name, opts), null),
   close: res => { step(KIND.open, closeInput(res), null) },
   fresh: res => step(KIND.fresh, freshInput(res), null),
+  step: (res, group, questions, buf) => step(KIND.step, stepInput(res, group, questions, buf.length), buf),
 })

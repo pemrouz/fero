@@ -6,7 +6,7 @@
 import { rule } from '../../client/src/rule.ts'
 import { FeroError, refused } from '../../client/src/error.ts'
 import { isFn, isPlainObject, isTaken, optionsOf } from '../../client/src/lens.ts'
-import type { Handler } from './run.ts'
+import type { Handler } from './ctx.ts'
 
 /** Where a method may be called (`call-path.1`): the root alone, as a bare function is; a row; a partition; or any of them. */
 type Where = 'root' | 'row' | 'partition' | 'any'

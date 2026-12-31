@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import { fero, type ServerOpened } from '../open.ts'
 import { Main } from '../main.ts'
 import { ANSWERS, CALL, LEADERSHIP, OPENED } from '../items.ts'
-import type { Ctx } from '../handler/run.ts'
+import type { Ctx } from '../handler/ctx.ts'
 import type { Own } from './hands.ts'
 import { answer, answerItem, aroundMain, callItem, leadership, opened, outcome, take, type Script } from './stub.ts'
 import { FeroError } from '../../client/src/error.ts'
@@ -105,7 +105,7 @@ test('a handle\'s write goes down call 1 after the open\'s hints, and its kind 9
     assert.deepEqual(removes.map(changeType), ['remove'], 'remove is a remove write')
     answerAll(line, m, removes)
     assert.ok(!((await outcome(r)) instanceof Error))
-    assert.deepEqual(m.counts, { handIns: 3, asks: 4, answers: 4, calls: 0, entries: 0, hands: 0 })
+    assert.deepEqual(m.counts, { handIns: 3, asks: 4, answers: 4, calls: 0, ends: 0 })
   })
 })
 
@@ -233,13 +233,13 @@ test('close() of a handle that is not the last leaves a run\'s own ask in flight
     const row = (g: number): string => { for (let k = 0; ; k++) if ((slotOfStep(`p${k}`) >= 2048 ? 1 : 0) === g) return `p${k}` }
     let w: PromiseLike<unknown> | null = null
     const p = fero('orders', { server: true, methods: {
-      spread: { at: 'row', async run(_: unknown, ctx: Ctx) { await (w = (ctx.data as unknown as Record<string, { set(v: unknown): PromiseLike<unknown> }>)[row(1)]!.set(1)) } },
+      async spread(_: unknown, ctx: Ctx) { await (w = (ctx.data as unknown as Record<string, { set(v: unknown): PromiseLike<unknown> }>)[row(1)]!.set(1)) },
     } })
     line.takes.push(take([LEADERSHIP, leadership(0, true, 1)], [OPENED, opened(1)]))
     m.turn()
     // This first handle holds the resource, and never writes.
     await p
-    line.takes.push(take([CALL, callItem(9, 0, 'spread', null, [row(0)])]))
+    line.takes.push(take([CALL, callItem(9, 0, 'spread', null, [])]))
     m.turn()
     ready(line, m)
     const from = line.calls.length

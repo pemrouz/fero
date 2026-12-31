@@ -5,10 +5,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fero, type ServerOpened } from '../open.ts'
 import type { Main } from '../main.ts'
-import type { Ctx } from '../handler/run.ts'
+import type { Ctx } from '../handler/ctx.ts'
 import { CALL, LEADERSHIP, OPENED } from '../items.ts'
 import { callItem, leadership, opened, outcome, settle, take, type Script } from './stub.ts'
-import { P0, P1, finish, withMain } from './runs.ts'
+import { P0, P1, asked, brief, finish, withMain } from './runs.ts'
 import { FeroError } from '../../client/src/error.ts'
 import { BAD_PATH } from '../../client/src/codec/code.ts'
 import { DEEP } from '../../client/src/key.ts'
@@ -20,6 +20,9 @@ const open = async (line: Script, m: Main, methods: unknown): Promise<ServerOpen
   m.turn()
   return await p as ServerOpened
 }
+
+/** How each call since `calls` steps ended, those called below the root before the root's own, short. */
+const ends = (line: Script, m: Main, calls = 0): unknown[] => [...line.judge.calls.slice(calls).flat().map(asked), ...finish(line, m).map(brief)]
 
 /** Each place a call may name: its row's steps, its field's, and what it is at depth 1 and at depth 2 (null: no place there). */
 const PATHS: readonly [string[], string[], string | null, string | null][] = [
@@ -53,17 +56,13 @@ test('D1: a method is called where its table says, and a call elsewhere ends bad
           for (const [method, takes] of Object.entries(TAKES)) {
             const what = `${method} on [${rows}] [${path}] at depth ${depth}`
             ran.length = 0
+            const from = line.judge.calls.length
             line.takes.push(take([CALL, callItem(9, ask++, method, 1, rows, path)]))
             m.turn()
             await settle()
-            const [h, more] = finish(line, m)
-            assert.equal(more, undefined, what)
-            assert.equal(h?.changes.length, 0, what)
-            if (place !== null && takes(place, depth)) {
-              assert.deepEqual([h?.outcome, ran], [{ kind: 'ended', value: 'ran' }, [['orders', ...rows, ...path].join('.')]], what)
-            } else {
-              assert.deepEqual([h?.outcome, ran], [{ kind: 'refused', code: BAD_PATH, reason: method }, []], what)
-            }
+            const runs = place !== null && takes(place, depth)
+            assert.deepEqual(ends(line, m, from), [runs ? ['ended', 'ran'] : [BAD_PATH, method]], what)
+            assert.deepEqual(ran, runs ? [['orders', ...rows, ...path].join('.')] : [], what)
           }
         }
       })
@@ -106,7 +105,7 @@ test('D1: the table is the open\'s own copy: app code that changes what it gave 
     line.takes.push(take([CALL, callItem(9, 0, 'sell', 1, [P0])], [CALL, callItem(9, 1, 'sell', 1, [])]))
     m.turn()
     await settle()
-    assert.deepEqual(finish(line, m).map((h) => h.outcome), [{ kind: 'ended', value: 'first' }, { kind: 'refused', code: BAD_PATH, reason: 'sell' }])
+    assert.deepEqual(ends(line, m), [['ended', 'first'], [BAD_PATH, 'sell']])
   })
 })
 
@@ -134,6 +133,6 @@ test('D2: a method named like a fero word where it would be called is bad-name a
     await open(line, m, Object.fromEntries(free.map((k) => [k, { at: 'row', run: () => k }])))
     free.forEach((k, ask) => { line.takes.push(take([CALL, callItem(9, ask, k, 1, [P0])])); m.turn() })
     await settle()
-    assert.deepEqual(finish(line, m).map((h) => h.outcome), free.map((value) => ({ kind: 'ended', value })))
+    assert.deepEqual(ends(line, m), free.map((k) => ['ended', k]))
   })
 })

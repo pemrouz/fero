@@ -9,7 +9,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fero } from '../index.ts'
-import type { Ctx } from '../handler/run.ts'
+import type { Ctx } from '../handler/ctx.ts'
 import { anywhere } from './runs.ts'
 import { health } from '../shell.ts'
 import { endAll, ownDir, port, until } from './real.ts'
@@ -34,7 +34,7 @@ const QUIET_MS = 400
 
 const sleep = (ms: number): Promise<void> => new Promise((ok) => { setTimeout(ok, ms) })
 interface At { set(v: unknown): PromiseLike<unknown> }
-const at = (ctx: Ctx): At => ctx.at as At
+const at = (ctx: Ctx): At => (ctx.data as unknown as { o1: At }).o1
 
 test('a handler that awaits a 20 ms timer, then writes, batches or ends, is answered within 200 ms on a quiet server (spec/SHELL.md 2.8)', { timeout: 120_000 }, async (t) => {
   const host = `127.0.0.1:${await port()}`
@@ -67,16 +67,15 @@ test('a handler that awaits a 20 ms timer, then writes, batches or ends, is answ
     }),
   })
   await until('both groups led here', () => health().groups.filter((g) => g.name === 'orders' && g.role === 'leads').length === 2)
-  const orders = await fero('orders', { hosts: host }) as unknown as { data: Record<string, Record<string, (arg: unknown) => PromiseLike<unknown>>> }
-  const row = orders.data['o1'] as Record<string, (arg: unknown) => PromiseLike<unknown>>
+  const orders = (await fero('orders', { hosts: host }) as unknown as { data: Record<string, (arg: unknown) => PromiseLike<unknown>> }).data
   // A first call, untimed: the client's open and the life's first steps are not what is read.
-  assert.equal(await row['end']?.(0), 'end')
+  assert.equal(await orders['end']?.(0), 'end')
   const took: Record<string, number[]> = {}
   for (let k = 1; k <= 3; k++) {
     for (const m of ['both', 'write', 'bulk', 'end']) {
       await sleep(QUIET_MS)
       const at0 = performance.now()
-      assert.equal(await row[m]?.(k), m)
+      assert.equal(await orders[m]?.(k), m)
       ;(took[m] ??= []).push(Math.round(performance.now() - at0))
     }
   }

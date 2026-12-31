@@ -15,13 +15,13 @@
 // loaded with it. Each ASK the client seals goes into the step's one hand-in as the local link
 // and the whole message; each kind 9 item comes back to the client as a frame of its message.
 //
-// Runs (2.9; server/handler/run.ts): a call up, kind 2, starts a run of its method's handler, from the
-// table its resource's open gave, bound to the term its group's copy leads in. At finish() each
-// run hands down what it made, as call 1 entries before the own asks; each kind 9 item with a
-// number goes to the run's write it names. A loss of the group, or a later term, ends the
-// group's runs, and so does a close of the resource. A root call (2.9) runs with no group, and
-// a run's own asks go through the life's client on a stream of the run's own, its id drawn from
-// the life's bytes.
+// Calls (2.9): a call up, kind 2, runs its method's handler, from the table its resource's open
+// gave. A call on a row or a partition is a step (handler/step.ts), bound to the term its group's
+// copy leads in: it asks its questions by call 10, in the turn and its microtasks (handler/steps.ts),
+// and a loss of the group, or a later term, lets it go. A call on the root is a run (handler/run.ts):
+// its own asks go through the life's client on a stream of its own, its id drawn from the life's
+// bytes, and at finish() its end goes down, a call 1 entry before the own asks. A close of the
+// resource ends both.
 //
 // Items (server/items.ts) go: leadership to the table of who leads each group; notices and
 // read-again items to their resource's backing, which tells `data` each take as one commit
@@ -37,8 +37,10 @@
 import { type Line, line } from './line.ts'
 import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, type Group, type Item, LEADERSHIP, MORE, NOTICES, OPENED, type SlotRun, WAITS, readItems } from './items.ts'
 import type { Backed, Data, MakeData, ToldItem } from './backing.ts'
-import { type Methods, fits, namesOf } from './handler/methods.ts'
+import { type Method, type Methods, fits, namesOf } from './handler/methods.ts'
 import { type Own, Run } from './handler/run.ts'
+import { Step } from './handler/step.ts'
+import { Steps } from './handler/steps.ts'
 import { Room } from './rows.ts'
 import { Copy } from './handler/reads.ts'
 import { type Given, Noted, Notes } from './handler/given.ts'
@@ -89,12 +91,9 @@ export interface Founding {
 /** The line's one local link: call 1 and call 3 serve local link 0 alone in slice 1. */
 const LINE_LINK = 0
 
-/** Call 1's verb for a run's hand-in (2.9, "In Node", item 5), and for the notes (SHAPES 10.2); an own ask's is ASK. */
-const HAND_IN = 0
+/** Call 1's verb for a run's end (2.9, "In Node", item 5), and for the notes (SHAPES 10.2); an own ask's is ASK. */
+const RUN_END = 0
 const NOTES = 255
-
-/** Notes past this many bytes go down with no other entry to ride: a handler that only reads makes no hand-in. */
-const NOTES_MOST = 1 << 14
 
 /**
  * Makes a server life's client for its own asks, on the line (`line: true`), with the project
@@ -182,7 +181,7 @@ export class Main {
   /** The step's own asks for its hand-in, each the local link and a whole ASK, and their count. */
   readonly #out = new Writer(0)
   #asks = 0
-  /** What the runs were given since the last hand-in (handler/given.ts). */
+  /** What the calls were given in the step (handler/given.ts). */
   readonly #notes = new Notes()
   /** The life's client for own asks, made at its first own write, and its maker. */
   readonly #maker: MakeClient | null
@@ -197,13 +196,13 @@ export class Main {
   #pending: { res: Res, items: ToldItem[], copied: number } | null = null
   /** The runs, by their call's link and ask, in the order they started. */
   readonly #runs = new Map<string, Run>()
-  /** The runs a resource's close ended, by the same key, for the life: a kind 9 gathered before the close may come many turns later (2.7). */
-  readonly #runsClosed = new Set<string>()
+  /** The calls that act alone, each partition's in a line. */
+  readonly #steps: Steps
   /**
    * Own asks handed in and kind 9 items taken for them in this life, for the counted pins
-   * (5.4); also the calls run, the runs' entries handed in and their writes' kind 9 items.
+   * (5.4); also the calls run and the runs' ends handed in.
    */
-  readonly counts = { handIns: 0, asks: 0, answers: 0, calls: 0, entries: 0, hands: 0 }
+  readonly counts = { handIns: 0, asks: 0, answers: 0, calls: 0, ends: 0 }
   /** Takes told to `data` in this life (2.8). */
   told = 0
   /** Whether the step may have left app code a promise reaction to run. */
@@ -234,9 +233,9 @@ export class Main {
   readonly #poke: (() => void) | null
   /** What the live shell does once app code has nothing open here, and when it is done; none in a world. */
   readonly #closed: (() => Promise<void>) | null
-  /** Whether a step runs, from its begin() to its finish()'s end: what a run makes then is that finish()'s. */
+  /** Whether a step runs, from its begin() to its finish()'s end: a run that ends then goes in that finish(). */
   #stepping = false
-  /** A run's ask for a step, outside one (spec/SHELL.md 2.8): its write or end waits for none inside one. */
+  /** A run's ask for a step, outside one (spec/SHELL.md 2.8): its end waits for none inside one. */
   readonly #runPoke = (): void => { if (!this.#stepping) this.#poke?.() }
 
   constructor(o: { founding: Founding, print?: Printer, client?: MakeClient, data?: MakeData, say?: (line: string) => void, store?: (name: string) => string, room?: Uint8Array | null, poke?: () => void, closed?: () => Promise<void> }) {
@@ -252,6 +251,7 @@ export class Main {
     this.say = o.say ?? ((line) => { console.error(line) })
     this.unread = new Unread(mono, this.say, [CLIENT_ROOT, SERVER_ROOT])
     this.#store = o.store ?? ((name) => `the store's file for ${name}`)
+    this.#steps = new Steps(() => this.#line(), () => { this.#poke?.() })
   }
 
   /** The fault printer app code's throws go to. */
@@ -268,8 +268,8 @@ export class Main {
       // The life's session holds a lease in `#sessions`, as a client's does (2.12).
       lease: true,
       // A drain asked outside a step, by app code a live server runs at any time, asks the
-      // shell for a step (spec/SHELL.md 2.8); a world steps it.
-      wake: () => { this.#drain = true; this.#poke?.() },
+      // shell for a step (spec/SHELL.md 2.8); one asked in a step is that step's finish()'s.
+      wake: () => { this.#drain = true; this.#runPoke() },
       // A frame the client cannot take on the line is Node's fault or the line's: it goes up.
       fault: (_link, e) => { throw e },
       now: mono(),
@@ -292,13 +292,14 @@ export class Main {
 
   /**
    * The life's end (shell.ts): no step runs any more, so what waits on one ends
-   * `closed`, as at a client's `close()`: its own asks in flight, its runs' writes, and its
-   * opens not opened yet.
+   * `closed`, as at a client's `close()`: its own asks in flight, and its opens not opened yet. Its
+   * calls are let go.
    */
   end(): void {
     for (const r of this.#byNumber.values()) r.copy?.close()
-    for (const run of this.#runs.values()) run.closed('closed', 'the server\'s stop while it was in flight')
+    for (const run of this.#runs.values()) run.close()
     this.#runs.clear()
+    this.#steps.lose(() => true)
     this.#client?.end('the server\'s stop')
     // Its last hand-in, the end of the life's session with it (client DESIGN 2.7). A line a fault stopped takes none.
     try { this.finish() } catch { /* the fault was told */ }
@@ -322,18 +323,19 @@ export class Main {
       this.#reacting = true
     }
     for (const t of this.#tickers) if (t.tick(now)) this.#reacting = true
+    if (this.#steps.tick()) this.#reacting = true
   }
 
   /** How many tickers tick at each step's start (for the tests). */
   get ticking(): number { return this.#tickers.size }
 
   /**
-   * The earliest time a ticker, the life's client, a wait or a failure no one has read wants a step, or
-   * null: a shell that steps a server only on a wake gives one then. The client's is its lease's
+   * The earliest time a ticker, the life's client, a wait, a failure no one has read or a call that
+   * acts alone wants a step, or null: a shell that steps a server only on a wake gives one then. The client's is its lease's
    * next renew.
    */
   due(): number | null {
-    return soonest(this.tickersDue(), this.#client?.due() ?? null, this.unread.due(), this.#timers.next())
+    return soonest(this.tickersDue(), this.#client?.due() ?? null, this.unread.due(), this.#timers.next(), this.#steps.waits ? mono() : null)
   }
 
   /** The earliest time a ticker wants a step, or null: `due()` without the client's lease. */
@@ -343,15 +345,16 @@ export class Main {
 
   /**
    * The step's end: the client's tick and, when it asked, its drain; one hand-in when the step
-   * left own asks; the main thread then waits for its wake.
+   * left own asks, ends or notes; the main thread then waits for its wake.
    */
   finish(): void {
-    // Each run's entries first, in the order the runs started; the own asks after.
-    let entries = 0
+    // The runs' ends first, in the order the runs started; the own asks after.
+    let ends = 0
     for (const [k, run] of this.#runs) {
-      for (const e of run.entries()) {
-        this.#entry(HAND_IN, e)
-        entries++
+      const end = run.handIn()
+      if (end !== null) {
+        this.#entry(RUN_END, end)
+        ends++
       }
       if (run.done) this.#runs.delete(k)
     }
@@ -367,19 +370,19 @@ export class Main {
       }
     }
     const { w: notes } = this.#notes
-    if (this.#out.n > 0 || notes.n >= NOTES_MOST) {
-      let gave = this.#asks + entries
-      if (notes.n > 0) {
-        this.#entry(NOTES, notes.bytes())
-        notes.clear()
-        gave++
-      }
+    let gave = this.#asks + ends
+    if (notes.n > 0) {
+      this.#entry(NOTES, notes.bytes())
+      notes.clear()
+      gave++
+    }
+    if (gave > 0) {
       const took = this.#line().handIn(this.#out.b, this.#out.n)
       if (took !== gave) throw new Error(`fero: Node took ${took} entries of the ${gave} handed in`)
       this.#notes.trips++
       this.counts.handIns++
       this.counts.asks += this.#asks
-      this.counts.entries += entries
+      this.counts.ends += ends
       this.#out.n = 0
       this.#asks = 0
     }
@@ -387,6 +390,7 @@ export class Main {
     if (rule('main-wake.1', () => false, true)) this.#takeAll()
     this.#reacting = false
     this.#stepping = false
+    if (this.#drain) this.#poke?.()
   }
 
   /** Whether the step settled a promise, so app code may have a reaction to run before finish(). */
@@ -460,19 +464,14 @@ export class Main {
     if (this.#ended) return
     switch (it.kind) {
       case LEADERSHIP: {
-        // A loss, or a gain in a later term, ends the group's runs (2.9 step 7); its own asks
-        // wait for their `unknown`.
+        // Own asks wait for their `unknown`.
         this.#leads.set(groupKey(it.group), { leads: it.gained, term: it.term })
         // A leader this main thread sees change: own asks waiting out the line wait go now
         // (spec/SHELL.md 2.8).
         this.#client?.resend()
-        for (const [k, run] of this.#runs) {
-          const p = run.place
-          // A root call's run has no group: no loss ends it.
-          if (p.group === null || p.group !== it.group.group || !sameBytes(p.id, it.group.id) || (it.gained && it.term <= p.term)) continue
-          run.lose()
-          if (run.done) this.#runs.delete(k)
-        }
+        // A loss, or a gain in a later term, lets the group's steps go (2.9 step 7).
+        const number = this.#withId(it.group.id)?.number
+        this.#steps.lose(({ at }) => at.number === number && at.group === it.group.group && (!it.gained || it.term > at.term))
         return
       }
       case CALL:
@@ -483,19 +482,6 @@ export class Main {
         this.#notices(it.group, { kind: it.kind, group: it.group.group, body: it.kind === NOTICES ? it.notices : it.rows })
         return
       case ANSWERS: {
-        if (it.number > 0) {
-          // A run's write: its handle ends (2.9).
-          const k = runKey(it.link, it.ask)
-          const run = this.#runs.get(k)
-          if (run === undefined && this.#runsClosed.has(k)) return
-          if (run === undefined || !run.answered(it.number, it.said)) {
-            throw new Error(`fero: an answer to write ${it.number} of the call ${it.ask} on link ${it.link}, which no run of this life holds`)
-          }
-          if (run.done) this.#runs.delete(k)
-          this.counts.hands++
-          this.#reacting = true
-          return
-        }
         // An answer to an own ask: to the life's client, as a frame of its one message.
         const c = this.#client
         if (c === null) throw new Error(`fero: an answer to own ask ${it.ask}, in a life that made no own ask`)
@@ -615,10 +601,9 @@ export class Main {
   }
 
   /**
-   * A call up: a run of its method's handler, in the turn. Its resource is the one its check
-   * names, or its id; its group is its path's first step's, by the resource's layout, and a root
-   * call, with no row step, has none. A method the table does not hold ends the run at once,
-   * `no-such-method`.
+   * A call up: its method's handler runs, in the turn. Its resource is the one its check names, or
+   * its id. With a row step it is a step, in the group of that step's slot by the resource's layout;
+   * a root call is a run. A method the table does not hold ends it at once, `no-such-method`.
    */
   #call(link: number, ask: Ask): void {
     const call = ask.call
@@ -633,35 +618,38 @@ export class Main {
       : r === undefined && this.#closedIds.some((x) => sameBytes(x, ask.resource))
     if (gone) return
     if (r === undefined || !r.ready || r.id === null) throw new Error(`fero: a call ${ask.ask} on link ${link} to a resource this life has not opened`)
-    const k = runKey(link, ask.ask)
-    if (this.#runs.has(k)) throw new Error(`fero: a call ${ask.ask} on link ${link} came up twice`)
-    const id = r.id
+    const { id, name, number } = r
     const layout = r.layout
     const groupOf = (slot: number): number => {
       const run = layout.find((x) => slot >= x.first && slot < x.first + x.len)
       if (run === undefined) throw new Error(`fero: slot ${slot} is in no run of ${r.name}'s layout`)
       return run.group
     }
-    let group: number | null = null
-    let term = 0
-    if (ask.rows.length > 0) {
-      group = groupOf(slotOfStep(ask.rows[0] as string | number))
-      const lead = this.#leads.get(groupKey({ id, group }))
-      if (lead === undefined || !lead.leads) throw new Error(`fero: a call ${ask.ask} on link ${link} to group ${group} of ${r.name}, which this copy does not lead`)
-      term = lead.term
-    }
-    const name = r.name
     const given = new Noted(this.#notes, link, ask.ask)
-    const place = { link, ask: ask.ask, name, id, group, term, groupOf, own: () => this.#own(name, given), copy: () => this.#copy(r, groupOf), given, print: this.#print, unread: this.unread, poke: this.#runPoke }
     const method = r.methods?.[call.method]
     this.counts.calls++
     this.#reacting = true
-    const run = new Run(place)
+    const refusal: [number, string] | null = method === undefined ? [NO_SUCH_METHOD, namesOf(r.methods)]
+      // Its path is checked before its handler runs (`call-path.1`). Off, it runs on any path.
+      : rule('call-path.1', () => !fits(method, ask.rows.length, ask.path.length, depthOf(name)), false) ? [BAD_PATH, call.method] : null
+    const path = [...ask.rows, ...ask.path]
+    const [on] = ask.rows
+    // Off, it is an ordinary handler, whose writes land one by one.
+    if (on !== undefined && rule('method-steps.1', () => true, false)) {
+      const group = groupOf(slotOfStep(on))
+      const lead = this.#leads.get(groupKey({ id, group }))
+      if (lead === undefined || !lead.leads) throw new Error(`fero: a call ${ask.ask} on link ${link} to group ${group} of ${name}, which this copy does not lead`)
+      const step = new Step({ link, ask: ask.ask, name, number, group, term: lead.term, given, print: this.#print }, method?.run, call.arg, path, this.#steps.moved)
+      if (refusal !== null) step.deny(...refusal)
+      this.#steps.add(step)
+      return
+    }
+    const k = runKey(link, ask.ask)
+    if (this.#runs.has(k)) throw new Error(`fero: a call ${ask.ask} on link ${link} came up twice`)
+    const run = new Run({ link, ask: ask.ask, name, own: () => this.#own(name, given), copy: () => this.#copy(r, groupOf), given, print: this.#print, unread: this.unread, poke: this.#runPoke })
     this.#runs.set(k, run)
-    if (method === undefined) run.deny(NO_SUCH_METHOD, namesOf(r.methods))
-    // Its path is checked before its handler runs (`call-path.1`). Off, it runs on any path.
-    else if (rule('call-path.1', () => !fits(method, ask.rows.length, ask.path.length, depthOf(name)), false)) run.deny(BAD_PATH, call.method)
-    else run.start(method.run, call.arg, [...ask.rows, ...ask.path])
+    if (refusal !== null) run.deny(...refusal)
+    else run.start((method as Method).run, call.arg, path)
   }
 
   /** What a handler's reads of `r` are answered from (2.9); null once it closed. */
@@ -846,15 +834,14 @@ export class Main {
     try {
       r.backed?.close()
     } finally {
-      // Whether or not that threw, the resource closes (2.8). A close ends the resource's runs,
-      // and the writes they handed in, whose group goes with it.
+      // Whether or not that threw, the resource closes (2.8), and its calls end.
       r.copy?.close()
       for (const [k, run] of this.#runs) {
         if (run.place.name !== name) continue
-        run.closed()
+        run.close()
         this.#runs.delete(k)
-        this.#runsClosed.add(k)
       }
+      this.#steps.lose(({ at }) => at.number === r.number)
       this.#line().close(r.number)
       // Its fresh points end with no item: each settles not reached (2.13).
       for (const [n, p] of this.#points) {

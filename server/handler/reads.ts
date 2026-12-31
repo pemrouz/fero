@@ -8,10 +8,9 @@
 // - for a fresh point alone, with `fresh: true`;
 // - with `when`, until its test passes, called on each new version of the row.
 //
-// What the handler was told is the highest place its server has been told in the row's slot, a
-// write's version or a refusal's current, by a run's hand-in or by the life's client, each place a
-// nested call's answer says its run wrote (pick 20) among them; and that a nested call has ended whose
-// answer does not say. A copy that leads may be behind too: it answers a write once two others hold it, and applies it once its
+// What the handler was told is the highest place the life's client has seen in the row's slot, a
+// write's version or a refusal's current, each place a nested call's answer says its run wrote (pick
+// 20) among them; and that a nested call has ended whose answer does not say. A copy that leads may be behind too: it answers a write once two others hold it, and applies it once its
 // own disk does.
 import { rule } from '../../client/src/rule.ts'
 import { type SlotAt } from '../../client/src/codec/cursor.ts'
@@ -25,7 +24,7 @@ import { keyToRead } from '../../client/src/key.ts'
 import { TIMEOUT } from '../../client/src/codec/code.ts'
 import { type Given } from './given.ts'
 import { type Places, type Positions, atOrPast, past } from '../../client/src/positions.ts'
-import { type Room, type Row, everyRow, placeOf, rowOf } from '../rows.ts'
+import { type Room, type Row, everyRow, rowOf } from '../rows.ts'
 
 /** A point not reached is asked again this long after, while a read waits for it (server/DESIGN.md 2.13). */
 export const POINT_AGAIN_MS = 200
@@ -34,7 +33,7 @@ export const POINT_AGAIN_MS = 200
 export interface Seams {
   readonly name: string
   readonly room: Room
-  /** The highest places the life's client has seen here; null when it has seen none (`tell` is given the runs'). */
+  /** The highest places the life's client has seen here; null when it has seen none. */
   readonly seen: () => Positions | null
   readonly groupOf: (slot: number) => number
   /** A fresh point of the resource (call 9). */
@@ -103,8 +102,6 @@ export class Copy {
   readonly #main: Seams
   /** The place each slot is known to have here, by a row read or a point reached. */
   readonly #held: Places = new Map()
-  /** The highest place a run was told in each slot, and its row, until the slot is known to have it. */
-  readonly #ahead = new Map<number, { readonly at: Parts, readonly row: string }>()
   readonly #waiting = new Set<Read>()
   /** The groups told of since the last look. */
   readonly #told = new Set<number>()
@@ -140,13 +137,6 @@ export class Copy {
     return this.#wait(r, named)
   }
 
-  /** A run's hand-in was answered with a place of `row`: its write's version, or a refusal's current. */
-  tell(row: string, at: Parts): void {
-    const slot = slotOfText(row)
-    const had = this.#ahead.get(slot)
-    if (had === undefined || past(at, had.at)) this.#ahead.set(slot, { at, row })
-  }
-
   /** What the copy must hold before `r` is answered (`positions.2`). Off, nothing: it may be behind. */
   #needs(r: Read): void {
     r.places = rule('positions.2', () => this.#unheld(r.row), NONE)
@@ -156,28 +146,10 @@ export class Copy {
   /** The places told that the copy is not known to hold: the slot of `row`, or every slot. */
   #unheld(row: string | undefined): readonly SlotAt[] {
     const seen = this.#main.seen()
-    if (row === undefined) return [...new Set([...seen?.behind(this.#held).map((x) => x[0]) ?? [], ...this.#ahead.keys()])].flatMap((slot) => this.#behind(slot, seen, row))
-    return this.#behind(slotOfText(row), seen, row)
-  }
-
-  /** The place `slot` must have for a read of `row`, or none. */
-  #behind(slot: number, seen: Positions | null, row: string | undefined): readonly SlotAt[] {
-    const ahead = this.#ahead.get(slot)
-    const mine = seen?.at(slot)
-    const at = ahead === undefined || (mine !== undefined && past(mine, ahead.at)) ? mine : ahead.at
-    if (at === undefined) return NONE
-    const held = this.#held.get(slot)
-    if (held !== undefined && atOrPast(held, at)) return NONE
-    // A slot is applied in its order, so the row told of says it of every other row there, with no
-    // point. The read's own row says it when it is looked at.
-    if (at === ahead?.at && ahead.row !== row) {
-      const has = placeOf(this.#main.room, ahead.row)
-      if (has !== null && atOrPast(has, at)) {
-        this.#holds([{ slot, at }])
-        return NONE
-      }
-    }
-    return [{ slot, at }]
+    if (seen === null) return NONE
+    if (row === undefined) return seen.behind(this.#held).map(([slot, at]) => ({ slot, at }))
+    const slot = slotOfText(row), at = seen.at(slot), held = this.#held.get(slot)
+    return at === undefined || (held !== undefined && atOrPast(held, at)) ? NONE : [{ slot, at }]
   }
 
   /** The copy holds `places`: a later read there needs no more. */
@@ -185,8 +157,6 @@ export class Copy {
     for (const { slot, at } of places) {
       const had = this.#held.get(slot)
       if (had === undefined || past(at, had)) this.#held.set(slot, at)
-      const ahead = this.#ahead.get(slot)
-      if (ahead !== undefined && atOrPast(at, ahead.at)) this.#ahead.delete(slot)
     }
   }
 

@@ -287,6 +287,7 @@ export interface Line {
   listen(res: number, on: boolean, fields: FieldList | null): void  // 7
   open(name: string, opts: Uint8Array): number; close(res: number): void  // 8 (E5)
   fresh(res: number): number                                       // 9: a fresh point (2.13, E13)
+  step(res: number, group: number, questions: Uint8Array, buf: Uint8Array): number  // 10: a step's questions (2.9)
 }
 export function installLine(l: Line): void                          // a test world's; a live server's is startLine (H8)
 ```
@@ -459,7 +460,7 @@ Their names never change while the server runs ([METHODS](../spec/METHODS.md) pi
 - Code cannot see an `await`. So at each `finish()` a run hands down the writes made since the last one, with outcome 0. A write, a batch or an end made after an `await` that left the step asks the live shell for a step ([SHELL 2.8](../spec/SHELL.md), "The live main thread"); one made in a step waits for that step's `finish()`.
 - The end goes down only once every own ask and every `set(fn)` of the run has ended (`writer-judging.10`). Its value is encoded then.
 - **`ctx.signal`** (`methods.3`) is an `AbortSignal`, made at its first read. It aborts once: when the handler has settled, or when the run's group or resource goes first. Its reason is a `FeroError` `aborted`.
-- **`ctx.now()` and `ctx.id()`** (`world.5`; METHODS pick 12). The time is read at the first ask and is the same until the handler next waits. An id is new at each call. Each is written down as a note of the run (SHAPES 10.2), with the id of its stream and how its reads that waited went ([given.ts](handler/given.ts)): the notes ride the step's hand-in, so the tape holds them, and the replay of a call gives them back ([RECORDER](../spec/RECORDER.md) 2.8).
+- **`ctx.now()` and `ctx.id()`** (`world.5`; METHODS pick 12). The time is read at the first ask and is the same until the handler next waits. An id is new at each call. Each is written down as a note of the run (SHAPES 10.2), with the id of its stream and how its reads that waited went ([given.ts](handler/given.ts)): the notes go down in the hand-in of the step they were made in, so the tape holds them, and the replay of a call gives them back ([RECORDER](../spec/RECORDER.md) 2.8).
 
 **Not in a handler**: `connect` and `changes`, refused `bad-arg` with what does their work in the hint ([METHODS](../spec/METHODS.md) pick 24). *Not built yet:* a method that acts as one step on its row (`method-steps.*`, V5-69) is slice 4's.
 
