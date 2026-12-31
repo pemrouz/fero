@@ -247,7 +247,7 @@ Rules that depend on it: `batch-checksum`, `journal`, `raft-log`, `raft-commit`,
 
 ### 6.1 The dir's files
 
-Shape state: **draft**, but for the bytes [DISK](DISK.md) 3 fixes: a hold, a `start`, and a journal segment in format 3 (V5-113). Slice 1 builds the journal and the disk form's step D1. Group segments and local snapshots come in slice 2. The store's objects come later still.
+Shape state: **draft**, but for the bytes [DISK](DISK.md) 3 fixes: a hold, a `start`, and a journal segment in format 3 (V5-113). Slice 1 builds the journal and the disk form's step D1. Local snapshots come in slice 2. The store's objects come later still.
 
 [DISK](DISK.md) 2.1 draws the tree. `<word>` is the word of the server start that made the file, 16 lowercase hex digits, and `<table>` a table's name written as a folder's. Files roll by a new file and an unlink, never by cutting in place *(checked: `dir-lease.14`, `dir-lease.18`)*. A file *made whole* is written as a side file beside its name, flushed and hard-linked onto it: the side name is the name, then `-<word>` where the name does not end in it, then `.new`, with a `#` before it all in `#held/`. A side file a crash left is never read.
 
@@ -272,8 +272,7 @@ Shape state: **draft**, but for the bytes [DISK](DISK.md) 3 fixes: a hold, a `st
 | File | Name (draft pick) | Holds | State |
 |---|---|---|---|
 | saved rows | `rows/rows-<n>-<word>-<index>`: the hold's number, its word, and the Raft index the rows stand at | Section 9 (DISK 2.7; HEAL 1.3) | P (name) |
-| group segment | `seg-<word>-<incarnation>-<first>`: the group's incarnation (section 2) and the Raft index of its first entry, in decimal | *Slice 2's draft (HEAL 2.10, 3.1):* a group's own journal rows, copied out of flushed ones, with an index by entry (6.9) | S (field, `journal.9`), P (name and bytes; question 3, closed) |
-| part file | `part-<word>-<n>`, `n` counting from 1 in a server start | *Slice 2's draft (HEAL 1.3):* a snapshot or a group segment still being written or received, in the bytes of the file it will be named as. It is flushed, closed and only then renamed to its own name, and the folder flushed (a sealed file, HEAL 1.3); nothing reads one, and a later take unlinks it. Its header's file kind is that of the file it becomes, so the rename makes it that file with no write: it has no kind of its own. Every sealed file is first a part file, so that kind is 4, 5, 7 or 8 | P |
+| part file | `part-<word>-<n>`, `n` counting from 1 in a server start | *Slice 2's draft (HEAL 1.3):* a snapshot still being written or received, in the bytes of the file it will be named as. It is flushed, closed and only then renamed to its own name, and the folder flushed (a sealed file, HEAL 1.3); nothing reads one, and a later take unlinks it. Its header's file kind is that of the file it becomes, so the rename makes it that file with no write: it has no kind of its own. Every sealed file is first a part file, so that kind is 4, 7 or 8 | P |
 | bad marks | `bad-<word>` | *Slice 2's draft (HEAL 2.12, 3.1):* this copy's bad batches (`disk-incarnation.1`), 6.11. Written sealed, as a part file renamed over the last; unlinked once no mark is left | P |
 | unsure mark | `unsure-<word>` | *Slice 2's draft (HEAL 2.12, 3.1):* the copy is unsure: boot cut a bad row at the journal's very end, so it grants no vote and does not stand until a leader's append has given it the leader's whole log. 6.11. Its being there is the mark; it is unlinked when the mark clears | P |
 
@@ -388,7 +387,7 @@ A snapshot file is the file header (6.2, file kind 4), then section 9 from its f
 
 ### 6.9 A group segment
 
-Shape state: **draft**, slice 2's (HEAL 2.10, 3.1; `journal.9`).
+Shape state: **draft**, slice 2's. The disk form has no use for it: a group's saved rows (DISK 2.7) and the delete of a log file (DISK 2.8) take its place.
 
 A group's own journal rows, copied as they are, out of journal rows a flush has covered, into the group's own file. Each new segment starts with the group's newest hard state row as of its first row, so a segment never needs an older one for its term and vote. Replaying a group's segments in order is the same as replaying its rows in the journal. A segment is written as a part file and renamed when whole (6.1), so it is never read short.
 
@@ -1136,7 +1135,7 @@ Each has a number for good, and code cites it by that. An open one closes by a m
 | # | The answer |
 |---|---|
 | 2 | A value is tagged binary, with keys in JavaScript's own order and `undefined` kept (section 4; [probe P4](../probes/p4/README.md), "How a value comes back"). It opens again only on new evidence, such as apps that write one resource's rows in many key orders |
-| 3 | A journal plus group segments (6.1, 6.9; HEAL 2.10) |
+| 3 | The log's files and each group's saved rows (6.1; DISK 2.7, 2.8) |
 | 4 | A batch is one Raft entry. It carries its base offset, not its index: the leader seals it before Raft gives the index. The journal's row carries the index, term and type (5.3, 6.3) |
 | 9 | One number per stream (V5-30). A record carries its stream, number and floor (5.2 fields 5 to 7); an ask also carries the number before, which is judged and not logged (7.5 field 10). A batch takes one number for all its writes (SURFACE 5.8) |
 | 11 | Flags on `APPEND` and `APPENDED`, etcd's own member change, and the bodies of `QUIET`, `REPAIR` and `REPAIRED` (7.4) |
