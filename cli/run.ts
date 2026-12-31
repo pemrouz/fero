@@ -60,7 +60,7 @@ export const run: Command = {
   words: '[file]',
   about: 'run your file as servers here, again when it changes',
   flags: {
-    copies: { value: '<1, 3 or 5>', about: 'how many servers (1, unless this run has more)' },
+    copies: { value: '<1 or 3>', about: 'how many servers (1, unless this run has more)' },
     as: { value: '<name>', about: 'the name of this run, whose rows are its own' },
   },
   passes: 'after --',
@@ -77,7 +77,8 @@ export const run: Command = {
     if (file === null) throw new Asked('no file to run', 'Name it, as in fero run server.ts, or give package.json a "main".')
     if (!fs.existsSync(file)) throw new Asked(`there is no file ${path.relative(process.cwd(), file)}`, 'Name the file that opens your resources with server: true.')
     const copies = ask.flags['copies'] === undefined ? undefined : Number(ask.flags['copies'])
-    if (copies !== undefined && copies !== 1 && copies !== 3 && copies !== 5) throw new Asked(`--copies ${ask.flags['copies']} is no number of servers`, 'Give 1, 3 or 5: more than half of them must be up to take a write.')
+    if (copies === 5) throw new Asked('five servers are not built yet', 'Give 1 or 3. Two of the five would have no copy of the rows, and could not read or write them.')
+    if (copies !== undefined && copies !== 1 && copies !== 3) throw new Asked(`--copies ${ask.flags['copies']} is no number of servers`, 'Give 1 or 3: more than half of them must be up to take a write.')
     for (const w of [...ask.settings, ...ask.rest]) {
       const key = /^--fero\.(\w+)(?==|$)/i.exec(w)?.[1]?.toLowerCase() ?? ''
       if (Object.hasOwn(OURS, key)) throw new Asked(`fero run takes no --fero.${key}`, OURS[key] ?? '')

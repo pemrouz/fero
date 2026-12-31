@@ -9,19 +9,21 @@
 #
 #   sh perf/addon/run.sh <row> > out.txt
 #
-#   p4-real      P4's batch line in V5-42's form: three cases, plain, 10 %
-#                calls and a running sum listening (`data`'s own `sum` over
-#                `orders`, connected before the timed part), each three
-#                runs on fresh servers. The calls case is not run: a
-#                resource with methods takes no plain write (V5-109), so
-#                its form waits on the owner, and it reads as no pass. A
-#                run: a million rows, each written once first (`load --fill
+#   p4-real      P4's batch line in V5-42's form: three cases, plain, 1 in
+#                10 writes a call (V5-113: 8 sessions of plain writes to
+#                `orders` at 5,625 a second each, and a ninth that calls
+#                method `m` on a second resource, `calls`, at 5,000 a
+#                second, its million rows filled by calls first; a resource
+#                with methods takes no plain write) and a running sum
+#                listening (`data`'s own `sum` over `orders`, connected
+#                before the timed part), each three runs on fresh servers.
+#                A run: a million rows, each written once first (`load --fill
 #                --one --number`, a window of 256), then 60 s at 50,000
 #                writes a second from 8 `load` sessions of 6,250 a second,
-#                a window of 256, rows drawn (`--draw <i>`), to server 1. The reading: the p99 of
-#                the three runs' windows pooled, with the wake counted,
-#                against 0.3 ms, judged; the window's p99 and the kernel
-#                step's p99 beside it.
+#                a window of 256, rows drawn (`--draw <i>`), to server 1.
+#                The reading: the p99 of the three runs' windows pooled,
+#                with the wake counted, against 0.3 ms, judged; the
+#                window's p99 and the kernel step's p99 beside it.
 #   kernel-step  the kernel step's p50, p99 and max from server 1's report,
 #                in two runs of the plain case's load: while server 1's
 #                main thread passes over every row (call 6's form 3, 64 KiB
@@ -200,10 +202,12 @@ wait_for() {
   done
 }
 
-# The three servers on dirs s0 to s2 (kept between lives), server 1 with
-# the flags given; each reads its input from a pipe the runner holds open
-# (3, 4 and 5). Waits until each is open and server 1 leads both groups
-# and holds the rows it should ($1).
+# The three servers on dirs s0 to s2 (kept between lives), each with the
+# flags in $every, server 1 also with the flags given; each reads its input
+# from a pipe the runner holds open (3, 4 and 5). Waits until each is open
+# and server 1 leads both groups of each resource and holds the rows it
+# should ($1, in each).
+every=""
 start() {
   have=$1
   shift
@@ -212,8 +216,8 @@ start() {
     rm -f "$work/in$i" "$work/out$i" "$work/err$i"
     mkdir -p "$work/s$i"
     mkfifo "$work/in$i"
-    sf=""
-    [ $i = 1 ] && sf="$given"
+    sf="$every"
+    [ $i = 1 ] && sf="$every $given"
     set -- node
     if [ -n "$alone" ] && [ $i = 1 ]; then set -- taskset -c "$alone" node; fi
     # shellcheck disable=SC2086
@@ -229,6 +233,11 @@ start() {
   wait_for "$work/out1" "leads orders/0" 60 "server 1" "$srv1"
   wait_for "$work/out1" "leads orders/1" 60 "server 1" "$srv1"
   wait_for "$work/out1" "rows $have\$" 600 "server 1" "$srv1"
+  if [ "$every" = --calls ]; then
+    wait_for "$work/out1" "leads calls/0" 60 "server 1" "$srv1"
+    wait_for "$work/out1" "leads calls/1" 60 "server 1" "$srv1"
+    wait_for "$work/out1" "calls rows $have\$" 600 "server 1" "$srv1"
+  fi
   if [ -n "$alone" ]; then sed -n 's/^Cpus_allowed_list:[[:space:]]*//p' "/proc/$srv1/status" >"$work/cpus1"; fi
 }
 
@@ -278,6 +287,15 @@ fill() {
     exit 1
   }
   wait_for "$work/out1" "rows $rows\$" 60 "server 1" "$srv1"
+  if [ "$every" = --calls ]; then
+    "$bin/load" "$to1" 0 256 $rows 100 0 1 --fill --one --number --resource calls >"$work/fill-calls" 2>&1 || {
+      echo "FAIL addon: the fill of calls ended badly"
+      tail -5 "$work/fill-calls"
+      exit 1
+    }
+    wait_for "$work/out1" "calls rows $rows\$" 60 "server 1" "$srv1"
+    echo "fill of calls: $(grep '^answered' "$work/fill-calls")"
+  fi
   stop
   echo "fill: $rows rows in $(($(date +%s) - t0)) s; $(grep '^answered' "$work/fill"); stop: $clean"
   [ "$clean" = yes ] || { echo "FAIL addon: the fill's life did not stop cleanly: $clean"; exit 1; }
@@ -299,8 +317,15 @@ timed() {
   fi
   i=1
   lps=""
+  plain=$each
+  if [ "$every" = --calls ]; then
+    plain=$((each * 9 / 10))
+    "$bin/load" "$to1" $secs 256 $rows 100 $((want / 10)) 1 --one --number --draw 99 --resource calls >"$work/lcalls" 2>&1 &
+    lps="$lps $!"
+    pids="$pids $!"
+  fi
   while [ $i -le $sessions ]; do
-    "$bin/load" "$to1" $secs 256 $rows 0 $each 1 --one --number --draw $i >"$work/l$i" 2>&1 &
+    "$bin/load" "$to1" $secs 256 $rows 0 $plain 1 --one --number --draw $i >"$work/l$i" 2>&1 &
     lps="$lps $!"
     pids="$pids $!"
     i=$((i + 1))
@@ -349,7 +374,9 @@ run() {
   k=$2
   flags=""
   side=""
+  every=""
   case $case_ in
+  calls) every="--calls" ;;
   sum) flags="--sum" ;;
   pass) flags="--pass" ;;
   pictures) side=pictures ;;
@@ -436,10 +463,6 @@ reading() {
 case $row in
 p4-real)
   for c in $cases; do
-    if [ "$c" = calls ]; then
-      echo "$row calls: not run, so no reading; not a pass: a resource with methods takes no plain write (V5-109), and the case's form waits on the owner"
-      continue
-    fi
     k=1
     while [ $k -le $runs ]; do
       run $c $k

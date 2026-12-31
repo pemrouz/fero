@@ -126,7 +126,8 @@ test('a live founding holds its hosts, each a voter: listen: false or copies unl
   try {
     for (const [opts, detail] of [
       [{ server: true, listen: false }, /listen asks for 1 voter, and this cluster has 3 hosts/],
-      [{ server: true, copies: 5 }, /copies asks for 5 voters, and this cluster has 3 hosts/],
+      [{ server: true, copies: 1 }, /copies asks for 1 voter, and this cluster has 3 hosts/],
+      [{ server: true, copies: 5 }, /copies 5/],
     ] as const) {
       const e = await outcome(fero('orders', opts))
       assert.equal(code(e), 'config')
@@ -140,6 +141,23 @@ test('a live founding holds its hosts, each a voter: listen: false or copies unl
     done()
   }
   assert.throws(() => new Main({ founding: { voters: 1, hosts: ['a:1', 'b:1'] } }), /voters are not its hosts/)
+})
+
+test('a server among more hosts than a group has copies is refused config', async () => {
+  const hosts = ['a:1', 'b:1', 'c:1', 'd:1', 'e:1']
+  const { line, done } = scripted(() => true)
+  useMain(new Main({ founding: { voters: 5, hosts }, print: () => {} }))
+  try {
+    for (const opts of [{ server: true }, { server: true, copies: 5 }]) {
+      const e = await outcome(fero('orders', opts))
+      assert.equal(code(e), 'config')
+      assert.match((e as FeroError).message, /5 hosts/)
+    }
+    assert.deepEqual(line.calls, [])
+  } finally {
+    useMain(null)
+    done()
+  }
 })
 
 test('under a world, a name it does not bind is refused unbound before any call (world.1)', async () => {

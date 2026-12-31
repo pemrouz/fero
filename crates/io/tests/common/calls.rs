@@ -810,9 +810,9 @@ fn ends(s: &Server) -> bool {
     s.ended()
 }
 
-/// The last kinds, `n` at most, on each thread's tape, by thread, but the
-/// ticks and the disk's free counts a thread may step between its last
-/// input and its halt.
+/// The last kinds, `n` at most, on each thread's tape, by thread, but what
+/// a thread may step at any time between its last input and its halt: ticks,
+/// and the disk's free space, posted when any program on the disk moves it.
 fn last_kinds(dir: &Scratch, n: usize) -> Result<Vec<Vec<(u8, u32)>>, String> {
     let of = |e: &[Seen]| {
         let mut k: Vec<_> =

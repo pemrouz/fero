@@ -79,7 +79,9 @@ const votersOf = (name: string, o: Readonly<Record<string, unknown>>, founding: 
   if (o['rows'] !== undefined && typeof o['rows'] !== 'boolean') return refused('config', name, { detail: 'rows that is not true or false' })
   if (o['rows'] === false && o['methods'] !== undefined) return refused('config', name, { detail: 'methods with rows: false' })
   const copies = o['copies']
-  if (copies !== undefined && copies !== 1 && copies !== 3 && copies !== 5) return refused('config', name, { detail: `copies ${String(copies)}`, hint: 'Give copies as 1, 3 or 5.' })
+  // A group has three copies at most, and a server with none can not read or write yet (spec/DISK.md 6, D4).
+  if (live && voters > 3) return refused('config', name, { detail: `${voters} hosts`, hint: 'Give 1 or 3: a server past the three copies is not built yet, and could not read or write the rows.' })
+  if (copies !== undefined && copies !== 1 && copies !== 3) return refused('config', name, { detail: `copies ${String(copies)}`, hint: 'Give copies as 1 or 3.' })
   if (o['standbys'] !== undefined && o['standbys'] !== 0) return refused('config', name, { detail: `standbys ${String(o['standbys'])}`, hint: `Leave standbys out: ${founded}.` })
   // listen: false is a solo node with no socket, the only voter of its groups (`open.8`).
   // Off, it asks for three.
