@@ -24,6 +24,7 @@ use ::io::room::Room;
 use ::io::saves;
 use ::io::server::{Opts, Server};
 use ::io::tape::{Threads, Trace};
+use wire::code;
 use wire::file::put_header;
 use wire::num::Reader;
 use wire::start::{read_start, Start, Table};
@@ -130,10 +131,15 @@ impl Root {
             let mut at = TcpStream::connect(host).unwrap();
             at.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
             at.write_all(&hello()).unwrap();
-            (1u64..)
-                .zip(rows)
-                .map(|(sub, r)| (r, fresh_read_of(&mut at, &id, sub, (&format!("p{r}"), "r"))))
-                .collect::<Vec<_>>()
+            let mut subs = 1u64..;
+            let mut read = |r| loop {
+                match fresh_read_of(&mut at, &id, subs.next().unwrap(), (&format!("p{r}"), "r")) {
+                    // Not now: a client asks again.
+                    Err(code::RETRY) => thread::sleep(Duration::from_millis(5)),
+                    got => return (r, got),
+                }
+            };
+            rows.into_iter().map(&mut read).collect::<Vec<_>>()
         });
         assert!(turn_all(&[s], &mut Room::new(TAKE_ROOM), 20_000, || reader.is_finished()), "the reads end");
         let head = token(stream, 0);
