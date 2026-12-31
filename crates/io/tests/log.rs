@@ -327,9 +327,7 @@ fn each_start(ring_cap: u64, n: u8) -> Result<(), String> {
     };
     let started: Vec<Server> = (0..).zip(&dirs).map(start).collect();
     let all: Vec<&Server> = started.iter().collect();
-    for s in &all {
-        open(s, "orders");
-    }
+    let opened: Vec<u64> = all.iter().map(|s| open(s, "orders")).collect();
     let mut room = Room::new(1 << 20);
     let ready = || leads(all[0]) && grown(all[0], n);
     check!(turn_all(&all, &mut room, 30_000, ready), "server 0 leads groups of {n} voters");
@@ -363,6 +361,14 @@ fn each_start(ring_cap: u64, n: u8) -> Result<(), String> {
             thread::sleep(Duration::from_millis(100));
         }
     }
+    // A write is answered once two of three disks have it, and a copy applies
+    // what its own disk has. So a leader whose flush is late has answered the
+    // last write and not applied it: the readers come once both rows are here.
+    let both = || {
+        let a = all[0].call(Call::Read { resource: opened[0], form: 4, operands: Vec::new(), room: Room::new(64) });
+        Reader::new(a.room.unwrap().filled(a.line)).varint() == Ok(2)
+    };
+    check!(turn_all(&all, &mut room, 10_000, both), "server 0 applied the last write");
     let v = |q| Start::Version(Version::new(0, q).unwrap());
     let cases: [Case; 12] = [
         (&[], Start::Place, Some(4), 5, None),
