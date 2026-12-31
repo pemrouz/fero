@@ -57,6 +57,8 @@ pub mod names;
 #[cfg(target_os = "linux")]
 pub mod offsets;
 #[cfg(target_os = "linux")]
+pub mod parts;
+#[cfg(target_os = "linux")]
 pub mod port;
 #[cfg(target_os = "linux")]
 pub mod read;
@@ -88,3 +90,5 @@ pub mod tape;
 pub mod timing;
 #[cfg(target_os = "linux")]
 pub mod wake;
+#[cfg(target_os = "linux")]
+pub mod ws;

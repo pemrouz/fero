@@ -17,7 +17,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ::io::journal::{Dials as JDials, Journal, Start};
-use ::io::reader::{BackRead, JournalReader, LogAsk};
+use ::io::parts::BackRead;
+use ::io::reader::{JournalReader, LogAsk};
 use ::io::tables::Tables;
 use common::jr::{batch, mark, send, Machine, Opened, GA, TABLES};
 use common::Draws;

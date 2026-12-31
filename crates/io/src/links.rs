@@ -738,7 +738,7 @@ struct Conn {
     inbound: Inbound,
     /// The slot it was dialled for.
     slot: Option<usize>,
-    /// A dial's connect has come up (a link taken has).
+    /// Its connect came up, or its first bytes said what it is ([`Sock::meet`]).
     connected: bool,
     born: u64,
     heard: u64,
@@ -822,6 +822,17 @@ struct Worker {
     quiet: bool,
     /// The stop's word, not yet answered.
     quieted: Option<Told>,
+}
+
+/// What a read that failed says of its link: whether another may give more
+/// before the poll speaks, and why it ends, if it does.
+fn failed(e: &std::io::Error) -> (bool, Option<Close>) {
+    match e.kind() {
+        ErrorKind::WouldBlock => (false, None),
+        ErrorKind::Interrupted => (true, None),
+        ErrorKind::InvalidData => (true, Some(Close::Shape)),
+        _ => (true, Some(Close::Ended)),
+    }
 }
 
 /// The thread must stop: the kernel side hung up, or a poll failed.
@@ -1101,7 +1112,7 @@ impl Worker {
             stream: s,
             inbound: Inbound::new(came),
             slot,
-            connected: came == Came::Taken,
+            connected: false,
             born: now,
             heard: now,
             readable: false,
@@ -1138,7 +1149,15 @@ impl Worker {
                 self.shut(&mut c);
             }
         }
-        if c.state == State::Open && !c.connected && c.writable {
+        if c.state == State::Open && !c.connected && c.slot.is_none() && c.readable {
+            match c.stream.meet() {
+                Ok(page) => {
+                    c.connected = true;
+                    c.inbound.met(page);
+                }
+                Err(e) => (c.readable, end) = failed(&e),
+            }
+        } else if c.state == State::Open && !c.connected && c.slot.is_some() && c.writable {
             match c.stream.tcp().take_error() {
                 Ok(None) => match c.stream.tcp().peer_addr() {
                     Ok(_) => c.connected = true,
@@ -1267,9 +1286,10 @@ impl Worker {
                     budget = budget.saturating_sub(k);
                     c.heard = now;
                 }
-                Err(e) if e.kind() == ErrorKind::WouldBlock => c.readable = false,
-                Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                Err(_) => return Ok(Some(Close::Ended)),
+                Err(e) => match failed(&e) {
+                    (readable, None) => c.readable = readable,
+                    (_, end) => return Ok(end),
+                },
             }
         }
         Ok(None)

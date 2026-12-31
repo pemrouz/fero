@@ -202,7 +202,7 @@ A person, the debugger or `unpack` reads a group by its newest `start`, as a tak
 - `start-<n>-<word>`: a file of SHAPES 6.2's header form (kind `start`), then the fields of 2.4, under one checksum.
 - Segments keep SHAPES 6.2 and 6.3 byte for byte; the header's epoch field holds the word and its member field the root's id. The journal's format version is 3.
 
-**These bytes are fixed** (V5-113): a hold's two lines, `start`'s fields, and the journal's format 3. A change to one is the owner's.
+**These bytes are fixed** (V5-114): a hold's two lines, `start`'s fields, and the journal's format 3. A change to one is the owner's.
 
 **A folder of an older form is refused by name, never misread, and nothing in it is deleted.** The builds before this form kept a server's log in `e<k>/` and `retired-<k>/`. A server start on a folder that has either is refused `dir-version` (131), naming one of its files; it reads no file of it, and makes and changes nothing. To go on, start in a new folder: nothing moves the old rows over. In a folder of this form, a log file or a `start` of another version breaks the tables that need it alone, by the same name (`journal.17`; 2.3).
 

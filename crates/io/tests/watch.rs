@@ -6,7 +6,8 @@
 //! before the links are made come in each link's pictures, each row once;
 //! every write after them comes to every link once, as one record of a
 //! `DELTA`, and no `END` comes; so too on two links that send a window and
-//! free what they read (`load --credit`). Then the binary's own lines, which the
+//! free what they read (`load --credit`), and on two such links of a page
+//! (`--ws`, spec/BROWSER.md 5). Then the binary's own lines, which the
 //! pins' runner reads: `pictured`, a line a second from the first delivery
 //! with the server's CPU ticks, and the last line's counts; and server 2's
 //! `flow` line, at most one part a batch.
@@ -76,17 +77,30 @@ fn a_follower_serves_every_write_to_every_subscriber_once() {
         resource: NAME.into(),
         links: 4,
         tls: None,
-        credit: false,
+        windows: [0; 3],
+        ws: false,
     };
     let (w, _threads) = watch::start(&o).unwrap();
     assert!(until(|| w.pictured.load(Ordering::Acquire) == 4), "every link has both pictures");
     assert_eq!(w.rows.load(Ordering::Acquire), 4 * 40, "each row once in each link's pictures");
     assert_eq!(w.delivered.load(Ordering::Acquire), 0);
     // Two links more that send a window and free what they read
-    // (`--credit`): the same.
-    let (wc, _more) = watch::start(&watch::Opts { links: 2, credit: true, ..o }).unwrap();
-    assert!(until(|| wc.pictured.load(Ordering::Acquire) == 2), "every credited link has both pictures");
-    assert_eq!(wc.rows.load(Ordering::Acquire), 2 * 40, "each row once in each credited link's pictures");
+    // (`--credit`), then two that do so as a page (`--ws`): the same. Then
+    // two that read the log (`--log`): the same records, and no picture.
+    let more =
+        [(false, watch::CREDIT, 80), (true, watch::CREDIT, 80), (false, watch::LOG, 0)].map(|(ws, windows, rows)| {
+            let (w, _) = watch::start(&watch::Opts { links: 2, windows, ws, ..o.clone() }).unwrap();
+            assert!(
+                until(|| w.pictured.load(Ordering::Acquire) == 2),
+                "every such link has begun, ws {ws}, {windows:?}"
+            );
+            assert_eq!(
+                w.rows.load(Ordering::Acquire),
+                rows,
+                "each row once in each one's pictures, ws {ws}, {windows:?}"
+            );
+            w
+        });
 
     // 300 writes after: each comes to each link once.
     let mut l = writer(&hosts, 0x7702, 100, 0);
@@ -96,13 +110,12 @@ fn a_follower_serves_every_write_to_every_subscriber_once() {
     assert!(caught_up(&procs), "server 2 has applied every write");
     assert_eq!(w.delivered.load(Ordering::Acquire), 4 * 300, "and none twice");
     assert_eq!((w.ended.load(Ordering::Acquire), w.broken.load(Ordering::Acquire)), (0, 0), "no END, no break");
-    assert!(until(|| wc.delivered.load(Ordering::Acquire) >= 2 * 300), "every write to every credited link");
-    assert_eq!(wc.delivered.load(Ordering::Acquire), 2 * 300, "and none twice");
-    assert_eq!(
-        (wc.ended.load(Ordering::Acquire), wc.broken.load(Ordering::Acquire)),
-        (0, 0),
-        "no END on a credited link"
-    );
+    for w in &more {
+        assert!(until(|| w.delivered.load(Ordering::Acquire) >= 2 * 300), "every write to every credited link");
+        assert_eq!(w.delivered.load(Ordering::Acquire), 2 * 300, "and none twice");
+        let ends = (w.ended.load(Ordering::Acquire), w.broken.load(Ordering::Acquire));
+        assert_eq!(ends, (0, 0), "no END on a credited link");
+    }
     assert!(w.first.load(Ordering::Acquire) > 0, "the first delivery's time");
 
     // The binary, as the runner reads it: two links for 3 s from the first
@@ -174,15 +187,29 @@ fn a_follower_serves_every_write_to_every_subscriber_once() {
 #[test]
 fn a_credited_link_sends_its_window_first_then_a_quarter_of_w_or_once_quiet() {
     use wire::frame::{self, CAP, CREDIT, HELLO, SUB};
-    let f = watch::first_frame("shop", &[0x5a; 16], [3; 16], Some(watch::WINDOW));
+    let f = watch::first_frame("shop", &[0x5a; 16], [3; 16], watch::CREDIT);
     let read = frame::read(&f, CAP).unwrap();
     let m: Vec<_> = read.messages().collect();
     assert_eq!(m.iter().map(|m| m.verb).collect::<Vec<_>>(), [HELLO, CREDIT, SUB, SUB], "the window before the SUBs");
     assert_eq!(wire::flow::credit(m[1].body).unwrap(), watch::WINDOW);
-    let (at, owes) = (watch::CREDIT_AT, watch::owes);
-    assert_eq!(at, watch::WINDOW / 4);
-    assert_eq!((owes(0, true), owes(at - 1, false)), (false, false), "none of nothing, none below a quarter");
-    assert_eq!((owes(at, false), owes(1, true)), (true, true), "a quarter at once, the rest once quiet");
+    // Log readers': the link's window first, each reader's after its
+    // `SUB`, since a server passes by a window of a sub it does not have.
+    let f = watch::first_frame("shop", &[0x5a; 16], [3; 16], watch::LOG);
+    let read = frame::read(&f, CAP).unwrap();
+    let m: Vec<_> = read.messages().collect();
+    let verbs: Vec<_> = m.iter().map(|m| m.verb).collect();
+    assert_eq!(verbs, [HELLO, CREDIT, SUB, CREDIT, SUB, CREDIT], "each reader's window after its SUB");
+    for (sub, m) in (0..).zip([m[1], m[3], m[5]]) {
+        assert_eq!(wire::flow::sub_credit(m.body).unwrap(), (sub, if sub == 0 { 2 << 20 } else { 1 << 20 }));
+    }
+    for (sub, m) in (1..).zip([m[2], m[4]]) {
+        let s = wire::flow::sub(m.flags, m.body).unwrap();
+        assert!(s.sub == sub && s.log.is_some(), "a log reader");
+    }
+    let (w, owes) = (watch::WINDOW, watch::owes);
+    assert_eq!((owes(0, w, true), owes(w / 4 - 1, w, false)), (false, false), "none of nothing, none below a quarter");
+    assert_eq!((owes(w / 4, w, false), owes(1, w, true)), (true, true), "a quarter at once, the rest once quiet");
+    assert!(!owes(w, 0, true), "none with no window");
 }
 
 #[test]

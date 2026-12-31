@@ -229,7 +229,8 @@ fn credited_watcher() -> Result<(), String> {
         resource: "orders".into(),
         links: 1,
         tls: None,
-        credit: true,
+        windows: watch::CREDIT,
+        ws: false,
     };
     let (w, _threads) = watch::start(&o)?;
     let mut room = Room::new(1 << 20);

@@ -22,8 +22,9 @@ const client = (address: string, last: string, ms: number): { opened: Promise<vo
   const src = (f: string): string => JSON.stringify(pathToFileURL(path.join(import.meta.dirname, '..', 'src', f)).href)
   fs.writeFileSync(file, [
     `import { startClient, stopClient } from ${src('live.ts')}`,
+    `import { half } from ${src('node.ts')}`,
     `import { open } from ${src('index.ts')}`,
-    'startClient(\'p\')',
+    'startClient(half, \'p\')',
     `const orders = await open('orders', { hosts: ${JSON.stringify(address)} })`,
     'console.log(\'opened\')',
     last,
@@ -212,8 +213,9 @@ test('a client awaiting a write while its one server is killed by SIGKILL and st
   const src = (f: string): string => JSON.stringify(pathToFileURL(path.join(import.meta.dirname, '..', 'src', f)).href)
   fs.writeFileSync(file, [
     `import { startClient, stopClient } from ${src('live.ts')}`,
+    `import { half } from ${src('node.ts')}`,
     `import { open } from ${src('index.ts')}`,
-    'startClient(\'p\')',
+    'startClient(half, \'p\')',
     `const orders = await open('orders', { hosts: ${JSON.stringify(`127.0.0.1:${port}`)} })`,
     'console.log(\'opened\')',
     // The one thing the script does: await a write. Nothing else holds the process.
@@ -259,8 +261,9 @@ const watcher = (address: string, end: 'disconnect' | 'stop'): { exited: Promise
   const src = (f: string): string => JSON.stringify(pathToFileURL(path.join(import.meta.dirname, '..', 'src', f)).href)
   fs.writeFileSync(file, [
     `import { startClient, stopClient } from ${src('live.ts')}`,
+    `import { half } from ${src('node.ts')}`,
     `import { open } from ${src('index.ts')}`,
-    'startClient(\'p\')',
+    'startClient(half, \'p\')',
     `const orders = await open('orders', { hosts: ${JSON.stringify(address)} })`,
     'let h',
     'h = orders.data.connect((v) => {',

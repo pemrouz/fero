@@ -17,6 +17,10 @@
 //! `WouldBlock` as a full socket would. A link's writer calls [`Sock::push`]
 //! on each pass it is writable, so what the connection holds goes out with
 //! nothing queued.
+//!
+//! Over either, a link a page dialled carries a WebSocket ([`crate::ws`];
+//! spec/BROWSER.md 2): its first bytes say so ([`Sock::meet`]), and from
+//! then on a read gives frames' own bytes and a write takes them.
 
 use std::io::{self, IoSlice, Read, Write};
 use std::path::Path;
@@ -27,6 +31,7 @@ use std::sync::Arc;
 use mio::net::TcpStream;
 
 use crate::disk::Disk;
+use crate::ws::{self, Ends, Ws};
 
 /// What the connection may hold to send once its handshake has ended.
 pub const SEND_BUFFER: usize = 64 << 10;
@@ -127,9 +132,175 @@ fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     })
 }
 
-/// A link's socket: plain, or under a rustls connection.
+/// A link's socket: plain, or under a rustls connection; and over either, a
+/// page's WebSocket ([`crate::ws`]), once a link taken has asked for one.
 #[derive(Debug)]
 pub struct Sock {
+    under: Under,
+    /// Whether it is known what the link is: a link dialled is a frame's
+    /// bytes, one taken says by its first ([`Sock::meet`]).
+    known: bool,
+    /// What came with those first bytes, not yet read.
+    first: Vec<u8>,
+    ws: Option<Box<Ws>>,
+}
+
+impl Sock {
+    /// The socket itself, a link dialled.
+    #[must_use]
+    pub const fn plain(tcp: TcpStream) -> Sock {
+        Sock::over(Under::plain(tcp), true)
+    }
+
+    const fn over(under: Under, known: bool) -> Sock {
+        Sock { under, known, first: Vec::new(), ws: None }
+    }
+
+    /// A link taken: under `keys`, the server's side of a connection;
+    /// with none, the socket itself.
+    ///
+    /// # Errors
+    /// Keys that cannot answer as a server.
+    pub fn taken(tcp: TcpStream, keys: Option<&Keys>) -> io::Result<Sock> {
+        Ok(Sock::over(Under::taken(tcp, keys)?, false))
+    }
+
+    /// A member dialled: under `keys`, the client's side of a connection,
+    /// the peer named by its IP; with none, the socket itself.
+    ///
+    /// # Errors
+    /// A peer whose address has no IP.
+    pub fn dialled(tcp: TcpStream, keys: Option<&Keys>, peer: std::net::IpAddr) -> io::Result<Sock> {
+        Ok(Sock::over(Under::dialled(tcp, keys, peer)?, true))
+    }
+
+    /// The socket beneath.
+    #[must_use]
+    pub const fn tcp(&self) -> &TcpStream {
+        &self.under.tcp
+    }
+
+    /// The socket beneath, for its registration.
+    pub fn tcp_mut(&mut self) -> &mut TcpStream {
+        &mut self.under.tcp
+    }
+
+    /// Reads a taken link's first bytes until they say what it is: a frame,
+    /// or a page's upgrade, read whole and answered ahead of what is written
+    /// first. Nothing is to be written before. Whether it is a page's.
+    ///
+    /// # Errors
+    /// `WouldBlock` while more must come, `InvalidData` for an upgrade that
+    /// is refused, which is told so, and the socket's own.
+    pub fn meet(&mut self) -> io::Result<bool> {
+        while !self.known {
+            match ws::tell(&self.first) {
+                Some(false) => self.known = true,
+                None => self.more()?,
+                Some(true) => match ws::upgrade(&self.first) {
+                    Ok(None) => self.more()?,
+                    Ok(Some((used, answer))) => {
+                        self.first.drain(..used);
+                        self.ws = Some(Box::new(Ws::new(answer)));
+                        self.known = true;
+                    }
+                    Err(no) => {
+                        // A socket just made has room for it; the link ends
+                        // whether it goes or not.
+                        let _ = self.under.write(no.answer().as_bytes());
+                        return Err(bad());
+                    }
+                },
+            }
+        }
+        Ok(self.ws.is_some())
+    }
+
+    /// One read more of the first bytes.
+    fn more(&mut self) -> io::Result<()> {
+        let mut buf = [0; 2048];
+        let n = self.under.read(&mut buf)?;
+        if n == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        self.first.extend_from_slice(&buf[..n]);
+        Ok(())
+    }
+
+    /// Whether bytes wait here that the socket has not taken.
+    #[must_use]
+    pub fn pending(&self) -> bool {
+        self.ws.as_ref().is_some_and(|w| w.pending()) || self.under.pending()
+    }
+
+    /// Pushes what waits here to the socket until nothing does or the socket
+    /// takes no more. Whether the socket refused some.
+    ///
+    /// # Errors
+    /// The socket's error but `WouldBlock`.
+    pub fn push(&mut self) -> io::Result<bool> {
+        if let Some(ws) = self.ws.as_mut().filter(|w| w.pending()) {
+            match ws.write(&[], &mut self.under) {
+                Ok(_) => {}
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(true),
+                Err(e) => return Err(e),
+            }
+        }
+        self.under.push()
+    }
+}
+
+/// The error of bytes that are no page's: the link ends for its shape.
+fn bad() -> io::Error {
+    io::ErrorKind::InvalidData.into()
+}
+
+impl Read for Sock {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.meet()?;
+        loop {
+            match self.ws.as_ref().and_then(|w| w.over()) {
+                Some(Ends::Closed) => return Ok(0),
+                Some(Ends::Bad) => return Err(bad()),
+                None => {}
+            }
+            let n = if self.first.is_empty() {
+                self.under.read(buf)?
+            } else {
+                let n = self.first.len().min(buf.len());
+                buf[..n].copy_from_slice(&self.first[..n]);
+                self.first.drain(..n);
+                n
+            };
+            let Some(ws) = &mut self.ws else { return Ok(n) };
+            let kept = ws.take(&mut buf[..n]);
+            if n == 0 || kept > 0 {
+                return Ok(kept);
+            }
+        }
+    }
+}
+
+impl Write for Sock {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.write_vectored(&[IoSlice::new(buf)])
+    }
+
+    fn write_vectored(&mut self, bufs: &[IoSlice<'_>]) -> io::Result<usize> {
+        match &mut self.ws {
+            None => self.under.write_vectored(bufs),
+            Some(ws) => ws.write(bufs, &mut self.under),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.push().map(|_| ())
+    }
+}
+
+/// What a link's bytes go through: the socket, or a rustls connection on it.
+#[derive(Debug)]
+struct Under {
     tcp: TcpStream,
     #[cfg(feature = "tls-timing")]
     tls: Option<Box<Tls>>,
@@ -143,29 +314,22 @@ struct Tls {
     held: bool,
 }
 
-impl Sock {
-    /// The socket itself.
-    #[must_use]
-    pub const fn plain(tcp: TcpStream) -> Sock {
-        Sock {
+impl Under {
+    const fn plain(tcp: TcpStream) -> Under {
+        Under {
             tcp,
             #[cfg(feature = "tls-timing")]
             tls: None,
         }
     }
 
-    /// A link taken: under `keys`, the server's side of a connection;
-    /// with none, the socket itself.
-    ///
-    /// # Errors
-    /// Keys that cannot answer as a server.
-    pub fn taken(tcp: TcpStream, keys: Option<&Keys>) -> io::Result<Sock> {
-        let Some(k) = keys else { return Ok(Sock::plain(tcp)) };
+    fn taken(tcp: TcpStream, keys: Option<&Keys>) -> io::Result<Under> {
+        let Some(k) = keys else { return Ok(Under::plain(tcp)) };
         #[cfg(feature = "tls-timing")]
         {
             let Some(s) = &k.server else { return Err(io::Error::other("tls: no server key")) };
             let conn = rustls::ServerConnection::new(Arc::clone(s)).map_err(io::Error::other)?;
-            Ok(Sock { tcp, tls: Some(Box::new(Tls { conn: conn.into(), held: false })) })
+            Ok(Under { tcp, tls: Some(Box::new(Tls { conn: conn.into(), held: false })) })
         }
         #[cfg(not(feature = "tls-timing"))]
         {
@@ -174,18 +338,13 @@ impl Sock {
         }
     }
 
-    /// A member dialled: under `keys`, the client's side of a connection,
-    /// the peer named by its IP; with none, the socket itself.
-    ///
-    /// # Errors
-    /// A peer whose address has no IP.
-    pub fn dialled(tcp: TcpStream, keys: Option<&Keys>, peer: std::net::IpAddr) -> io::Result<Sock> {
-        let Some(k) = keys else { return Ok(Sock::plain(tcp)) };
+    fn dialled(tcp: TcpStream, keys: Option<&Keys>, peer: std::net::IpAddr) -> io::Result<Under> {
+        let Some(k) = keys else { return Ok(Under::plain(tcp)) };
         #[cfg(feature = "tls-timing")]
         {
             let name = rustls::pki_types::ServerName::from(peer);
             let conn = rustls::ClientConnection::new(Arc::clone(&k.client), name).map_err(io::Error::other)?;
-            Ok(Sock { tcp, tls: Some(Box::new(Tls { conn: conn.into(), held: false })) })
+            Ok(Under { tcp, tls: Some(Box::new(Tls { conn: conn.into(), held: false })) })
         }
         #[cfg(not(feature = "tls-timing"))]
         {
@@ -194,20 +353,8 @@ impl Sock {
         }
     }
 
-    /// The socket beneath.
-    #[must_use]
-    pub const fn tcp(&self) -> &TcpStream {
-        &self.tcp
-    }
-
-    /// The socket beneath, for its registration.
-    pub fn tcp_mut(&mut self) -> &mut TcpStream {
-        &mut self.tcp
-    }
-
     /// Whether the connection holds records the socket has not taken.
-    #[must_use]
-    pub fn pending(&self) -> bool {
+    fn pending(&self) -> bool {
         #[cfg(feature = "tls-timing")]
         return self.tls.as_ref().is_some_and(|t| t.conn.wants_write());
         #[cfg(not(feature = "tls-timing"))]
@@ -216,10 +363,7 @@ impl Sock {
 
     /// Pushes the connection's records to the socket until it holds none
     /// or the socket takes no more. Whether the socket refused one.
-    ///
-    /// # Errors
-    /// The socket's error but `WouldBlock`.
-    pub fn push(&mut self) -> io::Result<bool> {
+    fn push(&mut self) -> io::Result<bool> {
         #[cfg(feature = "tls-timing")]
         if let Some(t) = &mut self.tls {
             return push(t, &mut self.tcp);
@@ -246,7 +390,7 @@ fn push(t: &mut Tls, tcp: &mut TcpStream) -> io::Result<bool> {
     Ok(false)
 }
 
-impl Read for Sock {
+impl Read for Under {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         #[cfg(feature = "tls-timing")]
         if let Some(t) = &mut self.tls {
@@ -267,7 +411,7 @@ impl Read for Sock {
     }
 }
 
-impl Write for Sock {
+impl Write for Under {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.write_vectored(&[IoSlice::new(buf)])
     }

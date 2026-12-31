@@ -45,5 +45,6 @@ The send takes a second or two, and the money moves once, also if the server die
   the first time.
 - The list of sends is the history, and also how the bank knows an id it has seen.
 - The servers check the amount, not the wallet's own code. Else a wallet could send -5, and take money.
+  They cannot check yet who calls: rules for who may do what are not built.
 - The row keeps every send, so each one makes the next a little slower. That is fine for some
   thousands. A bank with more must move old sends out of the row.

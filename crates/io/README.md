@@ -24,6 +24,7 @@ Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below i
 | `offsets.rs` | what the journal thread keeps of each group as its rows go by: its offsets, and when its rows are next to be saved |
 | `saver.rs`, `saves.rs` | a group's saved rows ([DISK](../../spec/DISK.md) 2.7): the thread that writes them, and the file as a take and a restore read it |
 | `reader.rs` | the reader thread: a group's restore, Raft's read-backs, and each read of the log a log reader asks ([LOG](../../spec/LOG.md) pick 5), from the tables taken; of a table not held here, every kernel thread told it is lost |
+| `parts.rs` | a part of a group's log read from its files, for a read-back or a log reader: each file looked over once, with places to read on from |
 | `root.rs` | the root's tree: `data/`, `data/#log/`, the root's id, a start's `runs/` folder, and `read`, the root read with no server ([DISK](../../spec/DISK.md) 2.11) |
 | `store.rs` | the store thread's work: each ask answered from the table's `start` ([DISK](../../spec/DISK.md) 2.9); the store's exclusive create ([HEAL](../../spec/HEAL.md) 2.3); the store thread, which does each kernel thread's asks and answers them as tape kind 5 |
 | `tape.rs` | the tape writer thread; `Made`, what a Node was made with; `Trace`, a root read back |
@@ -34,6 +35,7 @@ Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below i
 | `links.rs`, `links/` | the link threads: the port, the dials, the reads; a link's writes, the routing to kernel threads; a client link's credit, its frames held past the window and forms 13 and 14 (`credit.rs`, [SURFACE](../../spec/SURFACE.md) 5.19) |
 | `dirhost.rs` | the directory host: the box's soft directory at its `rendezvous` address, on a thread of its own, and the take-over when its host stops ([HEAL](../../spec/HEAL.md) 2.13) |
 | `sock.rs` | a link's socket, plain or (a test build) under TLS |
+| `ws.rs` | a web page's link: the upgrade, which pages are let in, and a WebSocket's messages, each one frame ([BROWSER](../../spec/BROWSER.md)) |
 | **The kernel threads** | |
 | `kthread.rs`, `kthread/` | a thread's loop over its Node; the calls that cross the line to it, how it ends, what it counts |
 | `hub.rs` | a line call over all the threads; how a thread is made; the halt they share |
@@ -43,7 +45,7 @@ Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below i
 | `server.rs`, `server/standin.rs` | one server's threads, started and stopped; the stand-in main thread |
 | `line.rs`, `room.rs` | the addon's safe half: the settings, each line call read; the buffer a call fills |
 | **Tests' tools** | |
-| `load.rs`, `load/watch.rs` | a client of one session; subscribers that count deliveries |
+| `load.rs`, `load/` | a client of one session; subscribers that count deliveries (`watch.rs`), as a page's too (`page.rs`) |
 | `meter.rs`, `steps.rs`, `timing.rs` | where the time goes: a server's, a kernel step's, an ask's |
 | `dials.rs` | the dials' test switch, read by `bare` and the addon's test build |
 | `bin/bare.rs`, `bin/load.rs` | the two programs below |
@@ -96,6 +98,7 @@ Its switches come from the environment. One shown with `=1` is on at any value, 
 | `--watch <n>` | no writes: `n` subscribers of the whole resource on the first host; the seconds count from the first delivery |
 | `--cpu <pid>` | with `--watch --every`, that process's CPU ticks on each line |
 | `--credit` | with `--watch`, each link sends a window of 2 MiB and frees what it reads, as a client does; without, it sends none |
+| `--ws` | with `--watch`, each link is a web page's, a WebSocket |
 | `--tls <dir>` | links under TLS, checked against `ca.pem`; needs `tls-timing` |
 
 A stopped server's dir, or a copy of a running one's, is a trace: `cargo run --release -p io --example trace -- --out <new folder> <dir>...` readies it for [the viewer](../../world/README.md) (2.9). The timed runs are in `perf/` (5.5).
@@ -113,6 +116,7 @@ A stopped server's dir, or a copy of a running one's, is a trace: `cargo run --r
 | `restore.rs`, `reads.rs` | restores and read-backs; each read of the log against a plain model, drawn from seeds |
 | `crash.rs` | a journal writer killed at drawn moments loses no row a mark covered |
 | `links.rs` | the links' rows under TLS, and out of handles |
+| `ws.rs` | a web page's upgrade and messages on bytes: what is let in, what closes the link, any bytes at all |
 | `log.rs` | L5: each read of the log across segments, in pieces of at most 1 MiB; a sub's `CREDIT` passed on, a link's stopped |
 | `credit.rs` | P2: a client link's window and count, forms 13 and 14 under `one`, `group` and `shared`, the close's `END`s, a link with no `CREDIT` cut at 8 MiB, a credited watcher |
 | `e2e_credit.rs` | P2 end to end: a slow reader of a real server under `one`, `group` and `shared`, paced, skipping, its rows a fresh picture's, the memory held for it bounded |

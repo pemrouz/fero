@@ -93,7 +93,7 @@ export abstract class Running {
     const signal = (): Stop => this.#signal()
     const ctx: Ctx = Object.freeze({
       at, data: root,
-      batch: (writes: readonly unknown[], opts?: unknown) => this.given(this.late('batch') ?? this.batch(writes, opts), 'batch', [], false),
+      batch: (writes: readonly unknown[], opts?: unknown) => this.given(this.late('batch', opts) ?? this.batch(writes, opts), 'batch', [], false),
       get signal() { return signal() },
       now: () => this.#time(),
       id: () => idText(this.#clock.id()),
@@ -137,13 +137,13 @@ export abstract class Running {
         // A room's verbs, on a lens of one step of a resource held at depth 2. An assignment is `bad-path`.
         const room = !assign && steps.length === 1 && depthOf(name) === 2
         const type = verb === 'set' ? 'update' : 'remove'
-        const made = this.late('write') ?? (room ? this.room(steps, type, value, opts)
+        const made = this.late('write', opts) ?? (room ? this.room(steps, type, value, opts)
           : type === 'update' && isFn(value) ? this.setFn(steps, value, opts) : this.plain(steps, type, value, opts))
         // A refusal at issue: an assignment throws it, a verb's handle ends with it.
         if (assign && made instanceof Error) throw made
         return this.given(made, verb, steps, assign)
       },
-      touch: (steps, opts) => this.given(this.late('write') ?? this.#checked(touchAtIssue(name, steps, opts)), 'touch', steps, false),
+      touch: (steps, opts) => this.given(this.late('write', opts) ?? this.#checked(touchAtIssue(name, steps, opts)), 'touch', steps, false),
       call: (steps, method, arg, opts) => this.given(this.late('call') ?? this.call(steps, method, arg, opts), wordOf(method), steps, false),
       get: (steps, args) => this.get(steps, args),
       connect: () => { throw none('connect') },
@@ -190,9 +190,15 @@ export abstract class Running {
   /** An end, the handler's or the run's: what waits no longer than it ends too. */
   protected stop(life: Life): void { for (const end of [...life.waits]) end() }
 
-  /** The refusal of a `what` made after the handler ended, which never leaves; null while it runs. */
-  protected late(what: 'call' | 'write' | 'batch'): FeroError | null {
-    if (!this.over && this.end === null) return null
+  /**
+   * The refusal of a `what` made after the handler ended, which never leaves, and of a write whose
+   * `opts` give a `timeout`: the handler's call has its own (spec/SURFACE.md 5.10 pick 12). Else null.
+   */
+  protected late(what: 'call' | 'write' | 'batch', opts?: unknown): FeroError | null {
+    if (!this.over && this.end === null) {
+      return (opts as { timeout?: unknown } | null | undefined)?.timeout === undefined ? null
+        : refused('bad-arg', this.name, { detail: 'a timeout in a handler', hint: 'Leave timeout out: the call that runs the handler has its own.' })
+    }
     return refused('unknown', this.name, { detail: `a ${what} after its run ended`, hint: `Make each ${what} before the handler returns: this one never left.` })
   }
 }

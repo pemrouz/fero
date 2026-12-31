@@ -17,11 +17,15 @@
 //! With `credit`, each link's first frame holds a `CREDIT` of [`WINDOW`]
 //! before its `SUB`s, and the link frees each frame's bytes of `flow`'s
 //! messages once it has counted the frame, in a `CREDIT` once a quarter
-//! of W waits ([`CREDIT_AT`]) or once a read has waited [`QUIET`] for a
+//! of W waits ([`owes`]) or once a read has waited [`QUIET`] for a
 //! frame, as a client sends one at a quarter of W or at a tick that finds
 //! no free since the one before (spec/SURFACE.md 5.19 picks 1 and 6).
 //! Without, it sends none, and the server's 8 MiB cap alone bounds its
 //! link.
+//!
+//! With [`LOG`]'s windows each `SUB` is a log reader's in their place: every
+//! record of its group's log from now on, whole (selector 4; spec/LOG.md),
+//! under a window of its own beside its link's, freed alike.
 //!
 //! Each run's records are also counted by their age as read: this
 //! machine's wall clock less the run's writer time, kept a sub from the
@@ -41,13 +45,14 @@ use std::time::Duration;
 use wire::answer::{answer, DONE};
 use wire::ask::{begin_ask, AskHead, AskKind, Check, NO_PATH};
 use wire::code::{NO_LEADER, RETRY, UNKNOWN};
-use wire::flow::{delta, end, put_credit, put_sub, snap, STATE, WHOLE};
+use wire::flow::{delta, end, put_credit, put_log_read, put_sub, snap, At, Start, Until, STATE, WHOLE};
 use wire::frame::{self, begin, end_message, seal, ANSWER, CAP, DELTA, END, HELLO, PING, SNAP, VERSION};
 use wire::link::{put_hello, Hello};
 use wire::Keys;
 
 use crate::clock;
 use crate::disk::{Disk, RealDisk};
+use crate::load::page::Page;
 use crate::sock::{self, ClientLink};
 
 /// What the subscribers are started with.
@@ -64,26 +69,34 @@ pub struct Opts {
     /// The test feature `tls-timing`'s keys (spec/SHELL.md 2.11): each
     /// link under TLS. `None`: plain.
     pub tls: Option<sock::Keys>,
-    /// Each link sends a window and frees what it reads (`load --credit`).
-    pub credit: bool,
+    /// The windows each link sends, then frees as it reads: its own, then
+    /// each sub's. `[0; 3]`: none; [`CREDIT`] or [`LOG`].
+    pub windows: [u64; 3],
+    /// Each link is a page's, a WebSocket (`load --ws`).
+    pub ws: bool,
 }
 
 /// A client's window: the most of `flow`'s messages a frame holds, so a
 /// frame always fits an empty one (spec/SURFACE.md 5.19 pick 1).
 pub const WINDOW: u64 = 2 << 20;
 
-/// What a `CREDIT` waits for, as a client's does: a quarter of W freed.
-pub const CREDIT_AT: u64 = WINDOW / 4;
+/// The windows of links that pace state subs (`load --credit`).
+pub const CREDIT: [u64; 3] = [WINDOW, 0, 0];
+
+/// The windows of links whose subs read the log (`load --log`): a log
+/// reader's is a client's unset one (spec/LOG.md pick 8).
+pub const LOG: [u64; 3] = [WINDOW, 1 << 20, 1 << 20];
 
 /// How long a credited link's read waits before it sends what it freed
-/// below [`CREDIT_AT`]: a client's tick.
+/// below a quarter of its window: a client's tick.
 pub const QUIET: Duration = Duration::from_millis(10);
 
-/// Whether a link that freed `owed` bytes and has not sent them sends a
-/// `CREDIT` now: once they reach [`CREDIT_AT`], or any once `quiet`.
+/// Whether a link, or a log reader, that freed `owed` bytes of its `window`
+/// and has not sent them sends a `CREDIT` now, as a client does: once they
+/// reach a quarter of it, or any once `quiet`; with no window, never.
 #[must_use]
-pub const fn owes(owed: u64, quiet: bool) -> bool {
-    owed >= CREDIT_AT || (quiet && owed > 0)
+pub const fn owes(owed: u64, window: u64, quiet: bool) -> bool {
+    owed > 0 && window > 0 && (quiet || owed >= window / 4)
 }
 
 /// What the subscribers count, for another thread.
@@ -156,16 +169,24 @@ pub fn ages_said(counts: &[u64]) -> String {
 }
 
 /// The first frame of a link: its `HELLO`, its window if it has one, then
-/// its two `SUB`s.
+/// its two `SUB`s, each a log reader's if it has a window, which follows it.
 #[must_use]
-pub fn first_frame(project: &str, id: &[u8; 16], nonce: [u8; 16], window: Option<u64>) -> Vec<u8> {
-    let h = Hello::client(project, VERSION, nonce);
+pub fn first_frame(project: &str, id: &[u8; 16], nonce: [u8; 16], windows: [u64; 3]) -> Vec<u8> {
     let mut f = Vec::new();
     begin(&mut f);
-    let _ = put_hello(&mut f, &h);
-    let _ = window.map(|w| put_credit(&mut f, 0, w));
-    for group in 0..2u16 {
-        let _ = put_sub(&mut f, u64::from(group) + 1, id, WHOLE, STATE, group, &[], None);
+    let _ = put_hello(&mut f, &Hello::client(project, VERSION, nonce));
+    let [own, readers @ ..] = windows;
+    if own > 0 {
+        let _ = put_credit(&mut f, 0, own);
+    }
+    for (group, window) in (0..2u16).zip(readers) {
+        let sub = u64::from(group) + 1;
+        if window > 0 {
+            let _ = put_log_read(&mut f, sub, id, group, At::Slots(&[]), (&[], &[]), Start::Place, Until::Never);
+            let _ = put_credit(&mut f, sub, window);
+        } else {
+            let _ = put_sub(&mut f, sub, id, WHOLE, STATE, group, &[], None);
+        }
     }
     let _ = seal(&mut f, VERSION, &[]);
     f
@@ -188,15 +209,17 @@ pub fn start(o: &Opts) -> Result<(Arc<Watched>, Vec<JoinHandle<()>>), String> {
         // Under TLS the handshake runs here, with two seconds for it; the
         // reads after it wait as long as they must.
         let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
-        let mut s = ClientLink::new(s, o.tls.as_ref(), addr.ip()).map_err(|e| format!("load: watch link {k}: {e}"))?;
-        let _ = s.tcp().set_read_timeout(o.credit.then_some(QUIET));
+        let mut s = ClientLink::new(s, o.tls.as_ref(), addr.ip())
+            .and_then(|s| Page::new(s, o.ws))
+            .map_err(|e| format!("load: watch link {k}: {e}"))?;
+        let _ = s.under.tcp().set_read_timeout((o.windows[0] > 0).then_some(QUIET));
         let nonce = clock::random16().unwrap_or([9; 16]);
-        let window = o.credit.then_some(WINDOW);
-        s.write_all(&first_frame(&o.project, &id, nonce, window)).map_err(|e| format!("load: watch link {k}: {e}"))?;
+        s.write_all(&first_frame(&o.project, &id, nonce, o.windows))
+            .map_err(|e| format!("load: watch link {k}: {e}"))?;
         let w2 = Arc::clone(&w);
-        let credit = o.credit;
+        let windows = o.windows;
         threads.push(thread::spawn(move || {
-            if let Err(e) = Link::new(k, credit).serve(&mut s, &w2) {
+            if let Err(e) = Link::new(k, windows).serve(&mut s, &w2) {
                 w2.broken.fetch_add(1, Ordering::AcqRel);
                 let _ = writeln!(std::io::stderr(), "{e}");
             }
@@ -288,19 +311,18 @@ struct Link {
     /// Each sub's last writer time, milliseconds since 1970; 0 before its
     /// first run.
     time: [u64; 2],
-    /// It frees what it reads.
-    credit: bool,
-    /// The bytes it freed and has not sent in a `CREDIT`.
-    owed: u64,
+    /// Its windows, and the bytes of each freed and not sent in a `CREDIT`.
+    windows: [u64; 3],
+    owed: [u64; 3],
 }
 
 impl Link {
-    fn new(k: usize, credit: bool) -> Link {
-        Link { k, keys: Keys::new(), last: [false; 2], ended: false, time: [0; 2], credit, owed: 0 }
+    fn new(k: usize, windows: [u64; 3]) -> Link {
+        Link { k, keys: Keys::new(), last: [false; 2], ended: false, time: [0; 2], windows, owed: [0; 3] }
     }
 
     /// Reads until the link closes: whole frames by their head's length.
-    fn serve(&mut self, s: &mut ClientLink, w: &Watched) -> Result<(), String> {
+    fn serve(&mut self, s: &mut Page<ClientLink>, w: &Watched) -> Result<(), String> {
         let mut buf = vec![0u8; 256 << 10];
         let mut inb: Vec<u8> = Vec::with_capacity(1 << 20);
         loop {
@@ -311,7 +333,7 @@ impl Link {
                 Err(e) if e.kind() == ErrorKind::Interrupted => continue,
                 // A quiet link: what it freed goes now.
                 Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-                    self.free(s, 0, true)?;
+                    self.free(s, true)?;
                     continue;
                 }
                 Err(_) if self.ended => return Ok(()),
@@ -319,42 +341,43 @@ impl Link {
             };
             inb.extend_from_slice(&buf[..n]);
             let mut at = 0;
-            let mut freed = 0;
             while let Some(end) = whole(&inb[at..]) {
-                freed += self.frame(&inb[at..at + end], w)?;
+                self.frame(&inb[at..at + end], w)?;
                 at += end;
             }
             inb.drain(..at);
-            self.free(s, freed, false)?;
+            self.free(s, false)?;
         }
     }
 
-    /// Frees `n` more bytes, read whole and counted, and sends what waits
-    /// in a `CREDIT` once it reaches [`CREDIT_AT`], or with `quiet` (pick 6).
-    fn free(&mut self, s: &mut ClientLink, n: u64, quiet: bool) -> Result<(), String> {
-        self.owed += n;
-        if !self.credit || !owes(self.owed, quiet) {
-            return Ok(());
-        }
+    /// Sends what it freed, read whole and counted, in a `CREDIT` each once
+    /// it [`owes`] it.
+    fn free(&mut self, s: &mut Page<ClientLink>, quiet: bool) -> Result<(), String> {
         let mut f = Vec::new();
         begin(&mut f);
-        let _ = put_credit(&mut f, 0, std::mem::take(&mut self.owed));
+        let none = f.len();
+        for ((sub, owed), window) in (0..).zip(&mut self.owed).zip(self.windows) {
+            if owes(*owed, window, quiet) {
+                let _ = put_credit(&mut f, sub, std::mem::take(owed));
+            }
+        }
+        if f.len() == none {
+            return Ok(());
+        }
         let _ = seal(&mut f, VERSION, &[]);
         s.write_all(&f).map_err(|e| format!("load: watch link {}: a CREDIT: {e}", self.k))
     }
 
-    /// One frame's messages, each read strictly and counted: the bytes of
-    /// `flow`'s, verb to end.
-    fn frame(&mut self, f: &[u8], w: &Watched) -> Result<u64, String> {
+    /// One frame's messages, each read strictly and counted, the bytes of
+    /// `flow`'s, verb to end, as freed.
+    fn frame(&mut self, f: &[u8], w: &Watched) -> Result<(), String> {
         let k = self.k;
         let read =
             frame::read(f, CAP).map_err(|e| format!("load: watch link {k}: a frame that does not read: {e:?}"))?;
         let now = clock::wall_ms();
-        let mut flows = 0;
         for m in read.messages() {
-            if matches!(m.verb, SNAP | DELTA | END) {
-                flows += u64::from(frame::MESSAGE_HEAD) + m.body.len() as u64;
-            }
+            let bytes = u64::from(frame::MESSAGE_HEAD) + m.body.len() as u64;
+            self.owed[0] += if matches!(m.verb, SNAP | DELTA | END) { bytes } else { 0 };
             match m.verb {
                 HELLO | PING => {}
                 SNAP => {
@@ -362,7 +385,8 @@ impl Link {
                         .map_err(|e| format!("load: watch link {k}: a SNAP: {e:?}"))?;
                     let ix = sub_ix(s.sub).ok_or_else(|| format!("load: watch link {k}: a SNAP of sub {}", s.sub))?;
                     w.rows.fetch_add(s.rows.left(), Ordering::Relaxed);
-                    w.picture_bytes.fetch_add(u64::from(frame::MESSAGE_HEAD) + m.body.len() as u64, Ordering::Relaxed);
+                    self.owed[ix + 1] += bytes;
+                    w.picture_bytes.fetch_add(bytes, Ordering::Relaxed);
                     if s.last && !self.last[ix] {
                         self.last[ix] = true;
                         if self.last == [true; 2] {
@@ -377,6 +401,7 @@ impl Link {
                     if !self.last[ix] {
                         return Err(format!("load: watch link {k}: a DELTA of sub {} before its picture", d.sub));
                     }
+                    self.owed[ix + 1] += bytes;
                     let mut n = 0;
                     for r in d.runs {
                         self.time[ix] += r.time_step;
@@ -398,7 +423,7 @@ impl Link {
                 v => return Err(format!("load: watch link {k}: a message of verb {v:#04x}")),
             }
         }
-        Ok(flows)
+        Ok(())
     }
 }
 
@@ -446,7 +471,7 @@ mod tests {
     #[test]
     fn the_first_frame_is_a_hello_then_two_whole_state_subs() {
         let id = [0x5a; 16];
-        let f = first_frame("shop", &id, [3; 16], None);
+        let f = first_frame("shop", &id, [3; 16], [0; 3]);
         let read = frame::read(&f, CAP).unwrap();
         let m: Vec<_> = read.messages().collect();
         assert_eq!(m.iter().map(|m| m.verb).collect::<Vec<_>>(), vec![HELLO, frame::SUB, frame::SUB]);

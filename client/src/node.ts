@@ -1,38 +1,20 @@
 // Node's half of a live client process: a socket, a child process, and a hold on the process
 // (spec/SHELL.md 2.12). None of them is a clock, random source or timer, but a test world must
 // not meet them, and a browser must not load them: this is the one file that names `node:net`
-// and `node:child_process`, and it is reached only from `live.ts` (the client's live links) and
-// `server/spawn.ts` (`fero.spawn`), never from `index.ts`'s cone. The walls hold that (wall 6),
+// and `node:child_process`, and it is reached only from server/ and cli/, which give its `half` to
+// the live client (live.ts), never from `web.ts`'s cone, a page's. The walls hold that (wall 6),
 // and the clock lint lets this file name those two modules and no other (tools/clock-lint.mjs).
 // Under a world each call throws, by `onlyLive`.
 import net from 'node:net'
 import { spawn, type ChildProcess } from 'node:child_process'
+import { DIAL_MS, type Dialed, type Ends, type Half } from './live.ts'
 import { later, onlyLive } from './world.ts'
-
-/** What a link's owner gives `dial`: the link is up, bytes came, the link is down (once). */
-export interface Ends {
-  up(): void
-  data(bytes: Uint8Array): void
-  down(): void
-}
-
-/** A link `dial` made: bytes go out on it, and `close` ends it. */
-export interface Dialed {
-  write(bytes: Uint8Array): void
-  close(): void
-}
-
-/**
- * How long a dial may take, in ms: a host that is off or behind a wall answers nothing, and the
- * system would wait for minutes, before the next address is tried and while the process ends.
- */
-export const DIAL_MS = 5000
 
 /**
  * Dials `address` (`host:port`, a host in brackets for IPv6) over TCP with Nagle's wait off, a
  * client's live link. `ends.down` is called once, when the link ends for any reason, a failed
- * dial and `close` included. The socket never keeps the process: only `hold` does. Under a world it throws: the runner links each process, and a
- * browser's link is a later slice's.
+ * dial and `close` included. The socket never keeps the process: only `hold` does. Under a world
+ * it throws: the runner links each process.
  */
 export const dial = (address: string, ends: Ends): Dialed => {
   onlyLive('no socket is dialed under a world; its runner links each process')
@@ -78,3 +60,6 @@ export const hold = (): (() => void) => {
   port1.onmessage = () => {}
   return () => { port1.close() }
 }
+
+/** Node's half of a live client. */
+export const half: Half = { dial, hold }

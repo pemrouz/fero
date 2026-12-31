@@ -170,10 +170,12 @@ impl Links {
         members.extend(g.members.iter().copied());
         // A batch the ring dropped before a remote subscription got it
         // waits in that subscription's queue instead.
-        for d in &dropped {
+        let mut left = &dropped[..];
+        while let Some((d, after)) = left.split_first() {
             for &(link, sub) in &members {
-                self.keep(link, sub, d);
+                self.keep(link, sub, d, left);
             }
+            left = after;
         }
         // A log reader fed below the ring now needs the log up to its new
         // first entry.
@@ -222,8 +224,9 @@ impl Links {
     /// touched no slot, or that holds no record of its partition) is only
     /// passed. One whose picture is being written keeps the run for after
     /// its last part, counted in its link's queue all the same. One live
-    /// on a paused link skips first (`skip`).
-    fn keep(&mut self, link: LinkId, sub: u64, d: &Rc<Entry>) {
+    /// on a paused link skips first (`skip`). `left` is it and
+    /// those dropped with it past it.
+    fn keep(&mut self, link: LinkId, sub: u64, d: &Rc<Entry>, left: &[Rc<Entry>]) {
         // A state link behind its credit skips to the newest state. Off,
         // the batch moves into its queue, as on a link not paused.
         if self.pauses > 0 {
@@ -232,10 +235,10 @@ impl Links {
             });
         }
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
-        if link.local || !owed_runs(s) || s.next != d.n || crate::reader::dropped(s, d.index) {
+        let Some(g) = self.groups.get(&s.group) else { return };
+        if link.local || !owed_runs(s) || s.next != d.n || crate::reader::dropped(s, g, d.index, left) {
             return;
         }
-        let Some(g) = self.groups.get(&s.group) else { return };
         s.next = d.n + 1;
         let Some(run) = Run::of(s, d, g) else { return };
         if s.state == State::Live {

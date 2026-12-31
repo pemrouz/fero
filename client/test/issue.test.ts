@@ -106,7 +106,7 @@ test('what is not built yet is refused where it is called, and its hint says so'
   // batch() is the handle's (spec/SURFACE.md 5.8 pick 9): on a lens, its hint names it there.
   throwsCode(() => lens.batch([]), 'no-such-method', /f\.batch/)
   throwsCode(() => lens.scan(), 'no-such-method', /not built yet/)
-  for (const opts of [{ while: 'session' }, { once: 'x' }, { timeout: 5 }, { if: { lock: 'x' } }, { if: { version: '11', equals: 1 } }, { from: {} }, 5]) {
+  for (const opts of [{ while: 'session' }, { once: 'x' }, { if: { lock: 'x' } }, { if: { version: '11', equals: 1 } }, { from: {} }, 5]) {
     const e = await fails(f.set(['k'], 1, opts))
     assert.equal(e.code, 'bad-arg', JSON.stringify(opts))
   }

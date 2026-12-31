@@ -410,6 +410,7 @@ test('a step\'s write takes each condition, a ttl, a touch and an op as a client
         at.n!.set(1, { ttl: 5 }), at.remove({ ttl: 5 }), at.set(1, { while: 'session' }), at.set(1, { from: {} }), at.n!.touch({ ttl: 5 }),
         at.n!.set(op.push(1)), at.n!.set(op.merge({ a: 1 })), at.set('x'.repeat(2 ** 20)),
         batch([{ key: [P0, 'a'], value: 'x'.repeat(600_000) }, { key: [P0, 'b'], value: 'x'.repeat(600_000) }]),
+        at.set(1, { timeout: '1s' }),
       ]
       return Promise.all(no.map((p) => read(p).then((e) => { hints.push((e as FeroError).hint ?? ''); return code(e) })))
     },
@@ -419,7 +420,7 @@ test('a step\'s write takes each condition, a ttl, a touch and an op as a client
     const [q] = await on(line, m, 3, 'all')
     assert.deepEqual(q!.end!.value, [
       'bad-arg refused', 'unencodable refused', 'bad-position refused', 'field-ttl refused', 'bad-arg refused', 'bad-arg refused', 'bad-arg refused', 'bad-path refused',
-      'bad-arg refused', 'bad-arg refused', 'too-large refused', 'too-large refused',
+      'bad-arg refused', 'bad-arg refused', 'too-large refused', 'too-large refused', 'bad-arg refused',
     ])
     assert.deepEqual(q!.writes.map((w) => [w.change.type, w.guard.kind, w.ttl, w.op?.kind]), [
       ['update', 'absent', 30_000, undefined], ['update', 'present', undefined, undefined], ['update', 'equals', undefined, undefined], ['remove', 'expired', undefined, undefined],
@@ -427,6 +428,7 @@ test('a step\'s write takes each condition, a ttl, a touch and an op as a client
       ['update', 'none', 9, undefined], ['update', 'version', undefined, undefined],
     ])
     assert.match(hints[5]!, /a handler's writes ride no session with a lease/)
+    assert.match(hints[12]!, /the call that runs the handler has its own/)
   })
 })
 

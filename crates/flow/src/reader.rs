@@ -56,8 +56,8 @@ use crate::effect::{Ask, Effect, Effects};
 use crate::log::Feed;
 use crate::part::{partition_of, Part, Run};
 use crate::queue::Item;
-use crate::ring::Entry;
-use crate::{GroupNo, LinkId, Links, State, Sub, EPOCH};
+use crate::ring::{Entry, Touched};
+use crate::{Group, GroupNo, LinkId, Links, State, Sub, EPOCH};
 
 /// A log reader on a remote link.
 #[derive(Debug)]
@@ -398,7 +398,7 @@ impl Links {
                 return self.found(link, sub, found, fx);
             }
         }
-        let to = self.groups.get(&no).map_or(0, crate::Group::log_to);
+        let to = self.groups.get(&no).map_or(0, Group::log_to);
         self.ask_log(link, sub, to, Ask::Top, fx);
     }
 
@@ -482,23 +482,28 @@ impl Links {
     /// next end: the last record before it that gives the lens's whole
     /// value (pick 6).
     fn walk_one(&mut self, link: LinkId, sub: u64, index: u64, batch: Bytes<'_>) -> Option<Found> {
-        let found = self.look(link, sub, index, batch)?;
+        let found = self.look(link, sub, index, batch, u64::MAX)?;
         let k = self.subs.get_mut(&(link, sub)).and_then(|s| s.read.as_mut()).filter(|r| r.below);
         let Some(k) = k.and_then(|r| r.seek.as_mut()).filter(|k| !matches!(k.find, Find::Whole(_))) else {
             return Some(found);
         };
         let Some(at) = found else { return Some(None) };
+        // How many of the entry's first records lie before the start: all of
+        // an entry below it, and of its own those that its place holds.
+        let held = if let Find::After(p) = k.find { p.count } else { 0 };
+        let before = if at > index { u64::MAX } else { held };
         // The client folds the value before the start, so it can tell
         // whether the start's own record moved the lens's value: a remove
         // or a value from above may leave it as it was.
         k.find = Find::Whole(None);
-        (at > index).then(|| self.look(link, sub, index, batch)).flatten()
+        self.look(link, sub, index, batch, before)
     }
 
     /// What one entry is to the walk: the index the reader starts at, once
     /// found. The lens's slot's lowest sequence is taken from the entries
-    /// from now to the start. A batch of the ring's comes with its mark.
-    fn look(&mut self, link: LinkId, sub: u64, index: u64, (batch, checked): Bytes<'_>) -> Option<Found> {
+    /// from now to the start. A batch of the ring's comes with its mark. The
+    /// lens's whole value is looked for among its first `before` records.
+    fn look(&mut self, link: LinkId, sub: u64, index: u64, (batch, checked): Bytes<'_>, before: u64) -> Option<Found> {
         let s = self.subs.get_mut(&(link, sub))?;
         let mask = self.groups.get(&s.group)?.mask;
         let (key, r) = (&s.key, s.read.as_mut()?);
@@ -512,7 +517,8 @@ impl Links {
         if let Find::Whole(most) = k.find {
             // A whole row, a remove, or a write at or above the lens.
             let whole = |rec: &Record<'_>| matches!(reach(&r.rows, &r.path, rec), Some(Reach::At | Reach::Above));
-            return b.records().any(|rec| most.is_none_or(|q| rec.seq <= q) && whole(&rec)).then_some(Some(index));
+            let met = |(_, rec): (_, Record<'_>)| most.is_none_or(|q| rec.seq <= q) && whole(&rec);
+            return (0..before).zip(b.records()).any(met).then_some(Some(index));
         }
         let (mut reached, mut holds, mut past) = (false, None, false);
         // On a field, the lens's value after the entry's first record on its
@@ -605,12 +611,14 @@ impl Links {
     fn started_at(&mut self, link: LinkId, sub: u64, index: u64, fx: &mut Effects) {
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
         let own = !s.key.is_empty();
-        let Some(k) = s.read.as_mut().and_then(|r| r.seek.take()) else { return };
+        let Some((below, k)) = s.read.as_mut().and_then(|r| Some((r.below, r.seek.take()?))) else { return };
         let q = if own { k.first } else { index }.saturating_sub(1);
         if !matches!(k.find, Find::Whole(Some(_))) {
             self.read_snap(link, sub, q);
         }
-        self.begin(link, sub, index, own.then_some(q), fx);
+        // Below a row it needs its slot's records from `index` on, the
+        // lens's whole value first: any cut of its slot past it took that.
+        self.begin(link, sub, index, (own && !below).then_some(q), fx);
     }
 
     /// Node's `LogFrom` for a reader whose start is looked for: the first
@@ -733,8 +741,9 @@ impl Links {
         // after this batch.
         let mut ends = false;
         if let (Some(r), Some(f)) = (s.read.as_ref(), s.feed.as_mut()) {
-            touched.iter().filter(|t| Some(t.slot) == r.slot).for_each(|t| f.raise(t.slot, t.seq));
-            ends = r.reached(index, f.at(s.key_slot));
+            let had = touched.iter().find(|t| Some(t.slot) == r.slot).map_or(0, |t| t.seq);
+            f.raise(s.key_slot, had);
+            ends = r.reached(index, had);
         }
         let time = b.head().time;
         let run = if let Some((key, slot)) = s.part() {
@@ -889,18 +898,23 @@ pub(crate) fn seeks(s: &Sub) -> bool {
 /// reader never skips and its queue holds no copy (`subscribe.34`'s log
 /// half). Off, it is kept as a state link's run is.
 #[inline]
-pub(crate) fn dropped(s: &mut Sub, index: u64) -> bool {
-    s.read.is_some() && read_dropped(s, index)
+pub(crate) fn dropped(s: &mut Sub, g: &Group, index: u64, left: &[Rc<Entry>]) -> bool {
+    s.read.is_some() && read_dropped(s, g, index, left)
 }
 
 #[cold]
 #[inline(never)]
-fn read_dropped(s: &mut Sub, index: u64) -> bool {
+fn read_dropped(s: &mut Sub, g: &Group, index: u64, left: &[Rc<Entry>]) -> bool {
     if !rule!("subscribe.34", true, off = false) {
         return false;
     }
+    // A row's reader has had every change of its slot below the first one
+    // from `index` on: one the ring dropped just now, or past all it dropped.
+    let own = |d: &Rc<Entry>| d.touched.iter().find(|t| t.slot == s.key_slot).and_then(Touched::change);
+    let had = left.iter().find_map(own).map_or_else(|| g.lost(s.key_slot), |q| q.saturating_sub(1));
+    let cursor = s.part().map(|(_, slot)| (slot, had)).into_iter().collect();
     // `log_dropped`, next, asks the log up to the ring's new first entry.
     s.set(State::Log);
-    s.feed = Some(Feed { to: 0, next: None, started: true, cursor: Vec::new(), from: index.max(1), earliest: false });
+    s.feed = Some(Feed { to: 0, next: None, started: true, cursor, from: index.max(1), earliest: false });
     true
 }

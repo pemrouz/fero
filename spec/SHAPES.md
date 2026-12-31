@@ -249,7 +249,7 @@ Rules that depend on it: `batch-checksum`, `journal`, `raft-log`, `raft-commit`,
 
 ### 6.1 The dir's files
 
-Shape state: **draft**, but for the bytes [DISK](DISK.md) 3 fixes: a hold, a `start`, and a journal segment in format 3 (V5-113). Slice 1 builds the journal and the disk form's step D1. Local snapshots come in slice 2. The store's objects come later still.
+Shape state: **draft**, but for the bytes [DISK](DISK.md) 3 fixes: a hold, a `start`, and a journal segment in format 3 (V5-114). Slice 1 builds the journal and the disk form's step D1. Local snapshots come in slice 2. The store's objects come later still.
 
 [DISK](DISK.md) 2.1 draws the tree. `<word>` is the word of the server start that made the file, 16 lowercase hex digits, and `<table>` a table's name written as a folder's. Files roll by a new file and an unlink, never by cutting in place *(checked: `dir-lease.14`, `dir-lease.18`)*. A file *made whole* is written as a side file beside its name, flushed and hard-linked onto it: the side name is the name, then `-<word>` where the name does not end in it, then `.new`, with a `#` before it all in `#held/`. A side file a crash left is never read.
 

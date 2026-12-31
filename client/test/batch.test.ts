@@ -112,10 +112,9 @@ test('C1: each refusal at issue rejects with its code and sends nothing (5.8 pic
     // Items in two partitions (write-surface.6).
     [[{ key: [k, 'a'], value: 1 }, { key: [other, 'a'], value: 2 }], undefined, 'cross-partition', /one partition/],
     [[{ key: [k], value: 1 }, { key: [keyIn(1)], value: 2 }], undefined, 'cross-partition'],
-    // A batch takes no mark (srchi-marks.15), and no option is built yet.
+    // A batch takes no mark (srchi-marks.15), and `once` is not built yet.
     [[{ key: [k], value: 1 }, { key: [k, 'a'], value: 2 }], { from: {} }, 'bad-arg', /takes no mark/],
     [[{ key: [k], value: 1 }, { key: [k, 'a'], value: 2 }], { once: 'x' }, 'bad-arg', /not built yet/],
-    [[{ key: [k], value: 1 }, { key: [k, 'a'], value: 2 }], { timeout: 5 }, 'bad-arg', /not built yet/],
     [[{ key: [k], value: 1 }, { key: [k, 'a'], value: 2 }], 5, 'bad-arg'],
   ]
   for (const [writes, opts, code, hint] of bad) {

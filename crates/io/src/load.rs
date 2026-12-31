@@ -24,6 +24,7 @@
 //! before the clock), wait after each answer for the next mark of the
 //! steady clock (`marks`), and put at most `frame` asks in one frame.
 
+pub mod page;
 pub mod watch;
 
 use std::collections::{BTreeMap, BTreeSet};

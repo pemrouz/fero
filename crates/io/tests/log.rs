@@ -11,6 +11,15 @@
 //!   in 1 MiB and four do not: a feed comes in pieces of three, each read
 //!   from the next; a top part is the three below its index; one entry is
 //!   one. Plants: a top part an entry short; a piece past 1 MiB.
+//! - `random_logs_read_as_the_journal_holds_them`: seeded rows of two
+//!   groups over two lives, cuts and member changes among them, each read
+//!   of the log and each read-back against the rows themselves. Plants: a
+//!   read that stops before the last cut; an older segment's entries kept
+//!   past a newer one's cut, up and down; a read-back that never starts
+//!   further back; a segment looked over once and not as it grows.
+//! - `a_long_log_is_read_about_once_whatever_its_pieces`: 16 MiB in one
+//!   segment, fed up a piece at a time and read back down the same way: the
+//!   disk's calls. Plant: each piece read from the segment's start.
 //! - `a_sub_s_credit_goes_on_and_a_link_s_stops`: the link thread's row
 //!   (`common/lrows/credit.rs`). Plant: a sub's `CREDIT` stopped.
 //! - `a_real_servers_reader_from_each_start` and `..._below_the_ring`: a
@@ -24,35 +33,43 @@
 //! - `a_grown_groups_reader_from_each_start` and `..._below_the_ring`: the
 //!   same on three servers that start together, whose log begins with the
 //!   member changes that grew it.
+//! - `a_reader_behind_a_log_that_is_written_comes_forward`: a server whose
+//!   ring holds the last batch alone, so each write moves the end of what
+//!   the reader is owed from the disk while it is read. Plants: what was
+//!   read before the end moved dropped; a feed asked again from its start.
 
 mod common;
 
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::net::TcpStream;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ::io::journal::{Dials as JDials, Journal, Start as Begin};
 use ::io::kthread::Call;
-use ::io::reader::{BackRead, JournalReader, LogAsk};
+use ::io::parts::BackRead;
+use ::io::reader::{JournalReader, LogAsk};
 use ::io::room::Room;
 use ::io::server::Server;
 use ::io::tables::Tables;
 use common::client::{head, hello, part, sealed, Client, Frames};
+use common::fault::FaultDisk;
 use common::jr::{mark, send, Machine, Opened, Rows, GA, GB, TABLES};
 use common::replay::{replay_dir, Replayed};
 use common::server::{halted, leads, open, opts, ports, turn_all, Halts};
 use common::Scratch;
 use kernel::flow::Ask;
-use kernel::{Feed, Row, RowBody};
+use kernel::{Back, Feed, Row, RowBody};
 use rule::plants::red;
 use wire::ask::{begin_ask, put_ask_write, AskKind, Guard, NO_PATH};
 use wire::change::{Step, Type};
 use wire::flow::{delta, end, put_log_read, snap, At, Start, Until};
 use wire::frame::{self, end_message, CAP, DELTA, END, SNAP};
 use wire::line::health;
+use wire::start::Table;
 use wire::value::{equals, put_value, Value};
 use wire::{Keys, Reader, Version};
 
@@ -90,19 +107,26 @@ fn want(rows: &[Row], from: u64, to: u64) -> Vec<(u64, Vec<u8>)> {
     by.range(from..=to).map(|(i, b)| (*i, b.clone())).collect()
 }
 
-/// This life's journal on `dials` and the reader of its table `a`, taken
-/// before a row of it is written.
-fn reader(m: &mut Machine, dials: JDials) -> (Opened, Journal, JournalReader) {
-    let (_d, o) = m.life().unwrap();
+/// The next life's disk and root, its journal on `dials`, and the reader of
+/// its table `a`, taken, and its id kept, before a row of it is written.
+fn reader(m: &mut Machine, dials: JDials) -> (Arc<FaultDisk>, Opened, Journal, JournalReader) {
+    let (disk, o) = m.life().unwrap();
     let j = Journal::start(o.files(), Begin { next: o.next, ..Begin::default() }, dials).unwrap();
-    let tables = Tables::new(o.takes.clone(), j.feed(), &[(TABLES[0].0.into(), GA.resource)]);
-    tables.want(TABLES[0].0).unwrap();
+    let (name, id) = TABLES[0];
+    let tables = Tables::new(o.takes.clone(), j.feed(), &[(name.into(), id)]);
+    tables.want(name).unwrap();
     let end = Instant::now() + Duration::from_secs(10);
-    while tables.held(TABLES[0].0).is_none() {
+    let held = loop {
+        if let Some(held) = tables.held(name) {
+            break held;
+        }
         assert!(Instant::now() < end, "the table's take never ended");
         thread::sleep(Duration::from_millis(1));
+    };
+    if held.holds()[0].start.table == Table::None {
+        o.takes.mark(name, &mut held.holds(), Table::Kept(id)).unwrap();
     }
-    (o, j, JournalReader::new(tables, dials.piece))
+    (disk, o, j, JournalReader::new(tables, dials.piece))
 }
 
 /// One read of the log, its table held.
@@ -110,10 +134,15 @@ fn log(r: &JournalReader, a: &LogAsk, mark: u64) -> Option<BackRead> {
     r.log(a, mark).unwrap().expect("the table is held")
 }
 
+/// One read-back of `GA`, its table held.
+fn back(r: &JournalReader, first: u64, last: u64, mark: u64) -> Option<BackRead> {
+    r.back(&Back { group: GA, voter: 1, first, last }, mark).unwrap().expect("the table is held")
+}
+
 #[test]
 fn each_ask_reads_across_segments_as_the_journal_holds_it() {
     let mut m = Machine::new();
-    let (_o, j, r) = reader(&mut m, TINY);
+    let (_d, _o, j, r) = reader(&mut m, TINY);
     let mut rows = Rows::from(1);
     let mut all = Vec::new();
     for k in 0..20 {
@@ -141,6 +170,12 @@ fn each_ask_reads_across_segments_as_the_journal_holds_it() {
     // Again from its next.
     let read = log(&r, &feed(Ask::From(0), 41, Some(17)), mark).unwrap();
     assert_eq!(got(&read), want(&all, 17, 40));
+    // From its next too where its end rose since, so that a `LogFrom` is
+    // owed again: what it was fed is not read a second time.
+    let mut risen = feed(Ask::From(3), 41, Some(17));
+    risen.feed.owed = true;
+    let read = log(&r, &risen, mark).expect("17 on is held");
+    assert_eq!(got(&read), want(&all, 17, 40));
     // From an index: 30 to 33, the feed's end.
     let read = log(&r, &feed(Ask::From(30), 34, None), mark).unwrap();
     assert_eq!(got(&read), want(&all, 30, 33));
@@ -164,7 +199,7 @@ fn each_ask_reads_across_segments_as_the_journal_holds_it() {
 #[test]
 fn each_piece_is_at_most_a_mebibyte() {
     let mut m = Machine::new();
-    let (_o, j, r) = reader(&mut m, BIG);
+    let (_d, _o, j, r) = reader(&mut m, BIG);
     let mut rows = Rows::from(1);
     let mut all = Vec::new();
     for _ in 0..8 {
@@ -188,6 +223,117 @@ fn each_piece_is_at_most_a_mebibyte() {
     // The entry at 5, alone.
     let read = log(&r, &feed(Ask::From(5), 6, None), mark).unwrap();
     assert_eq!(got(&read), want(&all, 5, 5));
+    j.stop();
+}
+
+/// A seeded run's draws, so a red seed runs the same again.
+struct Draw(u64);
+
+impl Draw {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) % n
+    }
+}
+
+/// How many of `sizes` a piece holds: one, and more while they are at most
+/// 1 MiB together.
+fn fits(sizes: impl Iterator<Item = usize>) -> usize {
+    let mut sum = 0;
+    let most = sizes.take_while(|n| {
+        sum += n;
+        sum <= 1 << 20
+    });
+    most.count().max(1)
+}
+
+/// One read of `GA`'s log or one read-back, drawn, against the rows.
+fn ask_once(r: &JournalReader, all: &[Row], mark: u64, draw: &mut Draw) {
+    let Some(last) = want(all, 1, u64::MAX).last().map(|e| e.0) else { return };
+    // Half from the log's start, and one in four to past its end.
+    let first = if draw.below(2) == 0 { 1 } else { 1 + draw.below(last) };
+    let past = if draw.below(4) == 0 { 1 + draw.below(12) } else { 0 };
+    let to = first + 1 + if past > 0 { last - first + past } else { draw.below(last - first + 1) };
+    let kind = draw.below(4);
+    let whole = want(all, if kind == 2 { 1 } else { first }, to - 1);
+    let read = match kind {
+        0 => log(r, &feed(Ask::From(first), to, None), mark),
+        1 => log(r, &feed(Ask::From(1), to, Some(first)), mark),
+        2 => log(r, &feed(Ask::Top, to, None), mark),
+        _ => back(r, first, to - 1, mark),
+    };
+    if kind > 1 && past > 0 {
+        return assert_eq!(read, None, "ask {kind} of {first} to {to} past {last}");
+    }
+    let read = read.unwrap_or_else(|| panic!("ask {kind} of {first} to {to}, its last {last}, under {mark}: none"));
+    // Up, a piece may end sooner, where entries an older segment held of a
+    // tail cut since filled it.
+    let piece = if kind < 2 {
+        &whole[..fits(whole.iter().map(|e| e.1.len())).min(read.entries.len().max(1))]
+    } else {
+        &whole[whole.len() - fits(whole.iter().rev().map(|e| e.1.len()))..]
+    };
+    assert!(got(&read) == piece, "ask {kind} of {first} to {to}: not the {} from {}", piece.len(), piece[0].0);
+}
+
+#[test]
+fn random_logs_read_as_the_journal_holds_them() {
+    for seed in 1..=8 {
+        let (mut m, mut draw) = (Machine::new(), Draw(seed));
+        let (mut rows, mut all) = (Rows::from(1), Vec::new());
+        for _ in 0..2 {
+            let (_d, o, j, r) = reader(&mut m, BIG);
+            rows.next = o.next;
+            for _ in 0..40 {
+                let last = want(&all, 1, u64::MAX).last().map_or(0, |e| e.0);
+                let g = if draw.below(4) == 0 { GB } else { GA };
+                let b = match draw.below(8) {
+                    0 if last > 0 => vec![rows.cut(GA, last - draw.below(last.min(12)))],
+                    // The last again and one more, small ones.
+                    2 if last > 0 => [vec![rows.cut(GA, last)], rows.entries(GA, 2, 1 << 10)].concat(),
+                    1 => vec![rows.member(g)],
+                    n => rows.entries(g, 1 + usize::from(n > 4), 1 + usize::try_from(draw.below(150 << 10)).unwrap()),
+                };
+                send(&j, b.clone(), true).unwrap();
+                all.extend(b);
+                let mark = *mark(&j, rows.next - 1).unwrap().last().unwrap();
+                for _ in 0..draw.below(4) {
+                    ask_once(&r, &all, mark, &mut draw);
+                }
+            }
+            j.stop();
+        }
+    }
+}
+
+#[test]
+fn a_long_log_is_read_about_once_whatever_its_pieces() {
+    const LONG: JDials = JDials { segment: 20 << 20, ..BIG };
+    let mut m = Machine::new();
+    let (disk, _o, j, r) = reader(&mut m, LONG);
+    let mut rows = Rows::from(1);
+    for _ in 0..40 {
+        send(&j, rows.entries(GA, 4, 100 << 10), true).unwrap();
+        mark(&j, rows.next - 1).unwrap();
+    }
+    let calls = |up: bool| {
+        let (before, mut pieces) = (disk.calls(), 0);
+        let (mut next, mut last) = (1, 160);
+        while next <= last {
+            let read = match up {
+                true => log(&r, &feed(Ask::From(1), 161, Some(next)), 160),
+                false => back(&r, 1, last, 160),
+            };
+            let n = wire::num::len64(&read.unwrap().entries);
+            (next, last) = if up { (next + n, last) } else { (next, last - n) };
+            pieces += 1;
+        }
+        assert_eq!(pieces, 16, "ten entries of 100 KiB a piece");
+        disk.calls() - before
+    };
+    let (up, down) = (calls(true), calls(false));
+    // The look over it is a call a megabyte, and a piece five or so.
+    assert!(up <= 120 && down <= 120, "{up} calls up, {down} down");
     j.stop();
 }
 
@@ -328,7 +474,9 @@ fn each_start(ring_cap: u64, n: u8) -> Result<(), String> {
     };
     let started: Vec<Server> = (0..).zip(&dirs).map(start).collect();
     let all: Vec<&Server> = started.iter().collect();
-    let opened: Vec<u64> = all.iter().map(|s| open(s, "orders")).collect();
+    for s in &all {
+        open(s, "orders");
+    }
     let mut room = Room::new(1 << 20);
     let ready = || leads(all[0]) && grown(all[0], n);
     check!(turn_all(&all, &mut room, 30_000, ready), "server 0 leads groups of {n} voters");
@@ -348,6 +496,8 @@ fn each_start(ring_cap: u64, n: u8) -> Result<(), String> {
     ];
     let mut c = Client::new(&hosts[0]);
     let mut time = 0;
+    let applied = || all[0].stats().applied[0].load(Ordering::Acquire);
+    let before = applied();
     for (n, (row, path, v)) in (1u64..).zip(&writes) {
         let mut m = Vec::new();
         put(&mut m, n, &[&p, row[0]], path, v);
@@ -362,14 +512,9 @@ fn each_start(ring_cap: u64, n: u8) -> Result<(), String> {
             thread::sleep(Duration::from_millis(100));
         }
     }
-    // A write is answered once two of three disks have it, and a copy applies
-    // what its own disk has. So a leader whose flush is late has answered the
-    // last write and not applied it: the readers come once both rows are here.
-    let both = || {
-        let a = all[0].call(Call::Read { resource: opened[0], form: 4, operands: Vec::new(), room: Room::new(64) });
-        Reader::new(a.room.unwrap().filled(a.line)).varint() == Ok(2)
-    };
-    check!(turn_all(&all, &mut room, 10_000, both), "server 0 applied the last write");
+    // A leader answers once two of three disks hold a write, and applies it
+    // once its own does, so now is the last write only from then on.
+    check!(turn_all(&all, &mut room, 10_000, || applied() >= before + 8), "server 0 has applied every write");
     let v = |q| Start::Version(Version::new(0, q).unwrap());
     let cases: [Case; 12] = [
         (&[], Start::Place, Some(4), 5, None),
@@ -443,6 +588,52 @@ fn each_start(ring_cap: u64, n: u8) -> Result<(), String> {
         check!(matches!(r, Replayed::Same(k) if k > 0), "{n} servers, ring {ring_cap}, start {life}: {r:?}");
     }
     Ok(())
+}
+
+/// A write a batch on the row `r` of partition `p`, one after another, with
+/// no rest; after the first 40, a reader of the whole log from
+/// `'earliest'`, which must have had those 40 while the writes go on.
+#[test]
+fn a_reader_behind_a_log_that_is_written_comes_forward() {
+    let dirs = Scratch::cluster(1);
+    let halts: Halts = Arc::default();
+    let hosts = ports(1);
+    let mut o = opts(&dirs[0], &hosts, 0, &halts);
+    o.flow.ring_cap = 1;
+    let server = Server::start(o).unwrap();
+    open(&server, "orders");
+    let mut room = Room::new(1 << 20);
+    assert!(turn_all(&[&server], &mut room, 30_000, || leads(&server)), "it leads its groups");
+    let id = common::scratch::founded(dirs[0].path(), "shop", "orders");
+    let (p, seen) = (part(0), Seen::default());
+    let mut c = Client::new(&hosts[0]);
+    let mut link = None;
+    let until = now_ms() + 10_000;
+    let had = || seen.lock().unwrap().0.get(&1).map_or(0, |h| h.seqs.len());
+    let mut n = 0;
+    while had() < 40 && now_ms() < until {
+        n += 1;
+        let mut m = Vec::new();
+        put(&mut m, n, &[&p, "r"], &[], &Value::Int(1));
+        c.send(&sealed(&m));
+        assert!(turn_all(&[&server], &mut room, 10_000, || !c.codes(n).is_empty()), "write {n} answered");
+        if n == 40 {
+            let mut m = Vec::new();
+            put_log_read(&mut m, 1, &id, 0, At::Slots(&[]), (&[], &[]), Start::Earliest, Until::Never).unwrap();
+            let mut sock = TcpStream::connect(&hosts[0]).unwrap();
+            sock.write_all(&[hello(), sealed(&m)].concat()).unwrap();
+            read_link(sock.try_clone().unwrap(), 0, Arc::clone(&seen));
+            link = Some(sock);
+        }
+    }
+    let (had, why) = seen.lock().unwrap().clone();
+    drop(link);
+    assert!(server.stop(), "a clean stop");
+    assert!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    assert_eq!(why, None, "the reader link");
+    let seqs = had.get(&1).map(|h| h.seqs.clone()).unwrap_or_default();
+    assert!(seqs.len() >= 40, "{} entries after {n} writes", seqs.len());
+    assert!(seqs.iter().zip(1..).all(|(s, at)| *s == at), "each entry once, in order: {seqs:?}");
 }
 
 #[test]

@@ -69,7 +69,7 @@ impl Touched {
 
     /// The slot's last change in the batch. A gap in its records raised the
     /// place of each one before it (`Group::unseen`), so the count serves.
-    fn change(&self) -> Option<u64> {
+    pub(crate) fn change(&self) -> Option<u64> {
         (self.bare != Touched::NO_CHANGE).then(|| self.seq.saturating_sub(self.bare.into()))
     }
 }

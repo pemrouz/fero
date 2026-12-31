@@ -32,7 +32,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use directory::{Directory, Effect, Effects, Input, Takeover, SILENT_BEATS};
-use mio::net::{TcpListener, TcpStream};
+use mio::net::TcpListener;
 use mio::{Events, Interest, Poll, Token, Waker};
 use wire::frame::{self, CAP, HEAD, HELLO, VERSION};
 use wire::link::{put_hello, Hello, Role};
@@ -40,6 +40,7 @@ use wire::link::{put_hello, Hello, Role};
 use crate::clock;
 use crate::link::Frames;
 use crate::links::Dials;
+use crate::sock::Sock;
 
 /// What the link threads tell the host's thread, and what it shows.
 #[derive(Debug, Default)]
@@ -235,7 +236,7 @@ impl Beat {
 /// One link to the host.
 #[derive(Debug)]
 struct Conn {
-    stream: TcpStream,
+    stream: Sock,
     /// The bytes come, cut into frames as `links`' are.
     frames: Frames,
     /// The bytes queued to write, from `sent` on.
@@ -322,6 +323,8 @@ impl Host {
                     let token = Token(usize::try_from(link).unwrap_or(usize::MAX - 1) + 1);
                     if poll.registry().register(&mut stream, token, Interest::READABLE | Interest::WRITABLE).is_ok() {
                         let _ = stream.set_nodelay(true);
+                        // With no keys it is the socket itself: it can't fail.
+                        let Ok(stream) = Sock::taken(stream, None) else { continue };
                         let (frames, out, sent, born) = (Frames::default(), Vec::new(), 0, now);
                         let c = Conn { stream, frames, out, sent, born, up: false, readable: true, writable: true };
                         self.conns.insert(link, c);
@@ -456,6 +459,17 @@ impl Host {
     /// Writes what each link has queued, while its socket takes it.
     fn flush(&mut self) {
         for (&link, c) in &mut self.conns {
+            // A page's link has words of its own: its upgrade's answer, which
+            // it waits for before its `HELLO`, and a pong.
+            if c.writable && c.stream.pending() {
+                match c.stream.push() {
+                    Ok(full) => c.writable = !full,
+                    Err(_) => {
+                        self.ends.push(link);
+                        continue;
+                    }
+                }
+            }
             while c.writable && c.queued() > 0 {
                 match c.stream.write(&c.out[c.sent..]) {
                     Ok(0) => c.writable = false,

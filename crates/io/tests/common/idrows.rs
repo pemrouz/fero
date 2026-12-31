@@ -17,6 +17,8 @@ use ::io::store::{self, name_hash, Bad, Ends, Store, StoreThread, Stored};
 use ::io::tables::Tables;
 use kernel::opens::{StoreAsk, CREATE, KEEP, WRITE};
 use kernel::Back;
+use wire::file::Header;
+use wire::journal::{kind, put_row, put_segment, Row as Line, Segment};
 use wire::start::Table;
 use wire::tape::Group;
 
@@ -436,6 +438,23 @@ fn an_open_of_a_lost_table_is_answered_under_threads() -> Result<(), String> {
     Ok(())
 }
 
+/// Writes a line of `group` with no entry, chain 1, into this start's one log
+/// file.
+fn first_line(dir: &Scratch, group: Group) -> Result<(), String> {
+    let log = dir.join("data").join("#log");
+    let mut names =
+        fs::read_dir(&log).map_err(|e| e.to_string())?.filter_map(|f| f.ok()?.file_name().into_string().ok());
+    let path = log.join(names.find(|n| n.ends_with("-1")).ok_or("no log file")?);
+    let mut line = Vec::new();
+    put_segment(&mut line, &Segment { header: Header { epoch: 0, member: [0; 16] }, first: 1, reserve: false });
+    let head = line.len();
+    let body: Vec<u8> = [1u64, 1, 0].iter().flat_map(|v| v.to_le_bytes()).collect();
+    put_row(&mut line, &Line { kind: kind::TERM_VOTE, chain: 1, group, body: &body });
+    let mut bytes = fs::read(&path).map_err(|e| e.to_string())?;
+    bytes[head..line.len()].copy_from_slice(&line[head..]);
+    fs::write(&path, bytes).map_err(|e| e.to_string())
+}
+
 /// DISK 2.5: the lease's thread looks at each table at rest, and the main
 /// thread asks why an open waits. Neither waits for a disk call another
 /// thread makes for a table held: a create, a read of the log's names, a
@@ -464,10 +483,12 @@ fn a_slow_disk_call_holds_up_no_look_at_rest() -> Result<(), String> {
     check!(ends.ask(ask(1, CREATE, C1), &Bell::new()), "the store thread is gone");
     looked("a create", &create)?;
     answers(&ends, 1)?;
+    let group = Group { resource: C1, group: 0 };
+    first_line(&dir, group)?;
     let list = a.pause(&[Op::List], "#log");
-    let back = Back { group: Group { resource: C1, group: 0 }, voter: 1, first: 1, last: 1 };
+    let back = Back { group, voter: 1, first: 1, last: 1 };
     let reader = JournalReader::new(Arc::clone(&tables), JD.piece);
-    let read = thread::spawn(move || reader.back(&back, 0));
+    let read = thread::spawn(move || reader.back(&back, 1));
     looked("a read of the log", &list)?;
     let read = read.join().map_err(|_| "the read panicked")?;
     check!(matches!(read, Ok(Some(None))), "the read gives {read:?}");

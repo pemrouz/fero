@@ -38,6 +38,7 @@ grows by about 65 MB a server at each start. To start from nothing, stop them an
 | 11 | [streams](11-streams/README.md) | events pass through and are counted, not kept |
 | 12 | [changes](12-changes/README.md) | a client reads every change since it last looked |
 | 13 | [wait](13-wait/README.md) | a client waits until a row is as it wants it |
+| 15 | [page](15-page/README.md) | a web page reads and writes live, with the same calls |
 
 ## Several servers
 
@@ -67,7 +68,6 @@ Each waits for a part of fero that is still being built.
 | your own rules for what may be written | app rules ([SURFACE](../spec/SURFACE.md) 2.2) |
 | sorted, filtered and summed views in a client | operators on a client's rows (2.5) |
 | a row as it was | `past` (2.12) |
-| fero in a browser | the browser's link (2.11) |
 | rooms: rows inside a row | rows in two levels |
 | locks, queues, and a retry that cannot land twice | the libraries |
 | 21, a server lost for good, and the group heals | healing ([HEAL](../spec/HEAL.md) 2.18) |

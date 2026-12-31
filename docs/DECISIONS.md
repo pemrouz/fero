@@ -1385,7 +1385,7 @@ Decision: a call is taken behind a live call of its own writer to the same parti
 Consequences:
 - The writer's own order (A-10) stays: a call told `ok` has all its changes in the log before any change of a later one. The model of calls and streams holds it in a form of its own, `kags-c0b` ([models/call-stream](../models/call-stream/README.md), "Calls that act alone").
 - Many calls of one writer run at once in a line of the main thread, not in its client. A lost leadership answers all of them `unknown`, where before only the first was, and the others went to the next leader.
-## V5-113 — The bytes of a folder's files, and an older folder refused (2026-12-30; the owner's answer)
+## V5-114 — The bytes of a folder's files, and an older folder refused (2026-12-30; the owner's answer)
 
 Context: the disk form (spec/DISK.md) gives a server's folder new files: a hold and a `start` for each group, a record for each server start, and the log's files in one place. A folder made by the builds before it has another tree, and its log another format.
 
