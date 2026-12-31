@@ -34,9 +34,9 @@ Words used throughout:
 | `get <resource> [row] [field...]` | reads all rows, a row or a field | the preview |
 | `set <resource> <row> [field...] <value>` | writes a row or a field | the preview |
 | `remove <resource> <row> [field...]` | removes a row or a field | the preview |
+| `call <resource> [row] <method> [value]` | runs a method, on a row or on the whole resource, and prints its answer | the preview |
 | `watch <resource> [row]` | prints each change as it happens | the preview |
 | `help [command]` | every command, or one | the preview |
-| `call <resource> <method> [row] [value]` | runs a method | the full API |
 | `get --at <time>`, `watch --since <time>` | the row as it was, the changes from then | the full API |
 | `drop <resource>` | deletes a resource (SURFACE 2.13) | the full API |
 | `debug <resource, folder or saved call> [row]` | the debugger ([debug/DESIGN.md](../debug/DESIGN.md)) | the full API |
@@ -54,7 +54,7 @@ A command of a later stage is not in `help` until it is built. A word that is no
 - **Exit codes**: 0, done; 1, it failed; 2, it was asked wrongly, and nothing was changed.
 - **`--json`** prints what a program reads: one JSON value, or one a line for `run` and `watch`. The text form is for people and may change; the JSON form's fields only grow.
 - **Results go to standard output, everything else to standard error**, so `fero get orders --json > rows.json` holds rows alone.
-- **An error is two lines**: what went wrong, then what to do next. A `FeroError` shows its own words and hint.
+- **An error is two lines**: what went wrong, then what to do next. A `FeroError` shows its own words, its reason and its hint; one whose outcome is unknown says that no answer came, and to read the row before trying again.
 - **With no terminal it never waits for a person.** A command that must ask ends 2, having changed nothing.
 - **A command that can lose rows** says what will be lost and asks for the resource's name to be typed; `--yes` says it for a script.
 
@@ -72,7 +72,7 @@ A command of a later stage is not in `help` until it is built. A word that is no
 | `door.ts` | asking every run on this computer (2.4) |
 | `place.ts` | the config a command reads, which run it names, and how a project's name is shown |
 | `find.ts` | which run and which resource a command is about (1.1, 2.4) |
-| `init.ts`, `ls.ts`, `exec.ts`, `logs.ts`, `rows.ts` | `init`; `ls`; `exec`; `logs` (2.6); `get`, `set`, `remove`, `watch` (2.5) |
+| `init.ts`, `ls.ts`, `exec.ts`, `logs.ts`, `rows.ts` | `init`; `ls`; `exec`; `logs` (2.6); `get`, `set`, `remove`, `call`, `watch` (2.5) |
 
 A run's folder, its ports and its door are `server/folder.ts`'s, since a server started by `node` alone has them too (2.2).
 
@@ -90,7 +90,7 @@ The command is the project's own: `npx fero` runs the package the project instal
 - **The rows are in the folder**, under `.fero/`. A run's folder there is `.fero/<run>/`: `run.json`, its addresses; its log (2.6); and one folder a server, `m1` to `mN`. The ports are picked once, free ones between 21000 and 31999, and kept, since a server's name in its cluster is made of its address (SHELL 2.7). The user alone can read `.fero/`, and its own `.gitignore` keeps it out of a commit. Nothing in it is ever tidied: the debugger reads old lives there too.
 - **A folder that moves keeps its rows.** The rows are of one project, so `.fero/project.json` keeps its name and the folder it was in. A moved folder is still that project. A copied one is not, as the folder it was copied from is still there: its rows are refused, and it starts with none once `.fero/` is deleted. Two folders with one project, by a copy and a move or by `FERO_PROJECT`, are never up at once.
 - **`node server.ts` alone is a run of one server** (V5-96), when nothing sets its `hosts`, `me` or `dir` ([CONFIG.md](../spec/CONFIG.md) pick 18). It is the run a `fero run` would be: the one `FERO_RUN` names, else the first that is not up, with the same folder, address, rows and door, so either may go on with the other's rows. It says on standard error which run it is and where its rows are. Rows of three or five servers, or of another project, it refuses, with what to do instead. It has no restart on a change or after a crash, no copies and no log: those are `fero run`'s.
-- **`--copies`** is 1, 3 or 5, and 1 when nothing was said. It is fixed by a run's first start: another number later is refused until growing is built, naming `--as`.
+- **`--copies`** is 1 or 3, and 1 when nothing was said. Five is refused, by an open too: a resource has three copies at most, and a server without one can not read or write its rows until it follows them ([DISK.md](../spec/DISK.md) 6, D4). It is fixed by a run's first start: another number later is refused until growing is built, naming `--as`.
 
 **A server's states** are `starting`, `up`, `stopping` and `down`. It is up when its health answers and each group it holds knows its leader. One that ends after it was up is started again after a second. One that ends before it was up has a fault in its code, so it waits for a file to change. What a server started and left behind ends with it.
 
@@ -118,7 +118,11 @@ This is the preview's way to see health from outside. A client that hears a reso
 
 ### 2.5 Reading and writing rows
 
-`get`, `set`, `remove` and `watch` are a client like any other: a live link, the open, one verb. The run gives the project and the addresses. With no run in this folder they come from the config, and the box's directory finds the servers (HEAL 2.13). One row is read by a `get()` of its own, never the whole resource. An open or an answer of which nothing comes for 5 s ends 1. A whole resource comes in parts, so a `get` of a long one waits for as long as they keep coming.
+`get`, `set`, `remove`, `call` and `watch` are a client like any other: a live link, the open, one verb. The run gives the project and the addresses. With no run in this folder they come from the config, and the box's directory finds the servers (HEAL 2.13). One row is read by a `get()` of its own, never the whole resource. An open or an answer of which nothing comes for 5 s ends 1. A whole resource comes in parts, so a `get` of a long one waits for as long as they keep coming.
+
+A resource that has methods is changed by them alone, so `set` and `remove` are refused there, the hint naming the methods. `call` runs one: once, for as long as a call may take (METHODS pick 4). What it throws is printed in its own words. On a row it acts alone ([STEPS.md](../spec/STEPS.md)), so a throw keeps nothing it wrote. Its words stand as in code: `fero call shop tea sell 2` is `shop.data.tea.sell(2)`.
+
+Two words after the resource are a row and its method. When the resource has no method of the second word's name but has one of the first's, they are a method of the whole resource and its value: `fero call shop greet Ann`. The server's answer to the first try says so, and it comes before anything runs, so no method runs twice. A text value that is also a method's name is typed as JSON: `'"sell"'`.
 
 A name no server holds would wait for ever through the directory (V5-84), so a resource the run does not list is refused at once, naming those it has.
 
@@ -134,7 +138,7 @@ Each file of `cli/test/` runs alone, and at the same time as the others.
 - `ls.test.ts`: what `ls` makes of what the servers say, with no server; then a first start whose third server is held back: one copy, the server that has it standing still, and three once the third is there.
 - `run.test.ts`: three real servers, each command a process of its own, in a project and a home folder of the test's own. Rows set, read, watched and removed; the user's own client by plain `node`; the leader killed, writes taken by the others, and it is back; a file changed, and every server on the new code; a file broken, and two servers left on the old; Ctrl-C, and no process and no socket left. The watcher must have seen each change once.
 - `runs.test.ts`: code broken from the start and mended; a file that starts no server; a file made after its import, and a folder replaced; what the user's file forks and starts; a setting given to the run; two runs of one folder with rows of their own, a client that joins the second, and its log followed to its end; a run killed hard, and no server left; a folder moved with its rows, and its copy refused.
-- `node.test.ts`: `node server.ts` with nothing set: `node client.ts` and each command find it, a second start beside it is another run, and after its stop `fero run` has its rows; Ctrl-C; a start with some of `hosts`, `me` and `dir`.
+- `node.test.ts`: `node server.ts` with nothing set: `node client.ts` and each command find it, a second start beside it is another run, and after its stop `fero run` has its rows; Ctrl-C; a start with some of `hosts`, `me` and `dir`. And a resource with methods: `set` and `remove` refused, `call` run on a row and on the whole.
 - `restart.test.ts`: three servers and the run killed at once with writes on their way, and `fero run` again: every answered write is there.
 - `tools/pack.mjs --test --addon`: the installed package, as a new user has it: `fero init`, `fero run`, the starter's client, `fero get`.
 

@@ -1,8 +1,9 @@
-// `fero get`, `set`, `remove` and `watch` (cli/DESIGN.md 2.5): a client of the run in this folder,
+// `fero get`, `set`, `remove`, `call` and `watch` (cli/DESIGN.md 2.5): a client of the run in this folder,
 // or of the servers the config names.
 import { liveClient, startClient, stopClient } from '../client/src/live.ts'
 import { half } from '../client/src/node.ts'
 import { type Opened, open } from '../client/src/index.ts'
+import { FeroError } from '../client/src/error.ts'
 import type { Commit } from '../client/src/fold.ts'
 import { type Ask, Asked, type Command, Failed } from './ask.ts'
 import { AS, find } from './find.ts'
@@ -60,8 +61,8 @@ const rowOf = (o: Opened, row: string): Lens | undefined => (o.data as Readonly<
 const allRows = (o: Opened): Promise<Readonly<Record<string, unknown>>> =>
   within(new Promise((resolve) => { (o.data as Lens).connect((_, c) => { resolve(Object.fromEntries(c.diff.map((e) => [e.key, e.row]))) }) }), `reading ${o.name}`, seeHow(o.name), () => liveClient()?.folds.parts ?? 0)
 
-/** What to do about a write with no answer: it may have landed. */
-const LOOK = 'It may have landed: read the row before you write it again.'
+/** What to do about a write with no answer. */
+const LOOK = 'It may have happened or not: read the row before you try again.'
 
 /** A reviver that is also given each value's text, which the library's types do not have yet. */
 type Reviver = (key: string, value: unknown, at?: { source?: string }) => unknown
@@ -85,6 +86,9 @@ export const valueOf = (word: string): unknown => {
   }
 }
 
+/** A value as a result: text as it is, anything else as JSON. */
+const valueIn = (v: unknown, asJson: boolean): string => (asJson ? json(v) : typeof v === 'string' ? v : shown(v))
+
 export const get: Command = {
   name: 'get',
   words: '<resource> [row] [field...]',
@@ -107,7 +111,7 @@ export const get: Command = {
       v = typeof v === 'object' && v !== null && Object.hasOwn(v, step) ? (v as Record<string, unknown>)[step] : undefined
       if (v === undefined) { note(`${o.name} ${row} has no field ${path.join(' ')}`); return 1 }
     }
-    say(ask.json ? json(v) : typeof v === 'string' ? v : shown(v))
+    say(valueIn(v, ask.json))
     return 0
   }),
 }
@@ -145,6 +149,42 @@ export const remove: Command = {
     say(ask.json ? json({ version: ack.version }) : `done  ${o.name} ${path.join(' ')} removed`)
     return 0
   }),
+}
+
+/**
+ * Whether a call of `method` ended before anything ran, the resource having no such method but one
+ * named `other`: the server's answer names those there are (spec/METHODS.md pick 14).
+ */
+const hasOnly = (e: unknown, method: string, other: string): boolean => {
+  const names = e instanceof FeroError && e.code === 'no-such-method' ? e.reason?.split(', ') ?? [] : []
+  return names.includes(other) && !names.includes(method)
+}
+
+export const call: Command = {
+  name: 'call',
+  words: '<resource> [row] <method> [value]',
+  about: 'run one of a resource\'s methods, and print its answer',
+  flags: { as: AS },
+  more: [
+    'fero call shop tea sell 2   sell(2) on the row tea',
+    'fero call shop count        count() on the whole resource',
+  ],
+  run: (ask) => {
+    const [, first = '', second, word] = ask.names
+    const value = word === undefined ? undefined : valueOf(word)
+    return withOpen(ask, async (o) => {
+      // Its own deadline ends it (spec/METHODS.md pick 4): a method may take longer than a write.
+      const on = async (path: string[], method: string, arg?: unknown): Promise<unknown> =>
+        (o.at(...path) as { call(name: string, arg: unknown): Promise<unknown> }).call(method, arg)
+      const v = second === undefined ? await on([], first) : await on([first], second, value).catch((e: unknown) => {
+        // Two words that are no row and its method: a method of the whole resource, and its value.
+        if (word !== undefined || !hasOnly(e, second, first)) throw e
+        return on([], first, valueOf(second))
+      })
+      say(v === undefined && !ask.json ? `done  ${ask.names.join(' ')}` : valueIn(v, ask.json))
+      return 0
+    })
+  },
 }
 
 export const watch: Command = {
