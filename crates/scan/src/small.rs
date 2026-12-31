@@ -1,5 +1,5 @@
 //! The rules of a small crate in the kernel's graph, `flow` and
-//! `directory`, whole:
+//! `directory`, and of `solo`, which steps the kernel, whole:
 //!
 //! - no `std`: the crate is `#![no_std]` and no line names `std`;
 //! - no hashed container of `std`'s, no floats, no `unsafe`;
@@ -7,7 +7,8 @@
 //!   from `wire`'s number bridge;
 //! - no `static`, and nothing that reads a clock, the environment or a
 //!   file while building, and no `cfg` of the target's;
-//! - it depends on `wire` and `rule` and nothing else, with the workspace's
+//! - it depends on `wire` and `rule` and nothing else (`solo`, on `kernel`
+//!   and `wire`), with the workspace's
 //!   lints, no build script, and none of its features on by default.
 
 use super::{has_word, lex, sources};
@@ -39,13 +40,22 @@ const BANNED: [&str; 16] = [
 /// When a file of it cannot be read.
 #[must_use]
 pub fn broken(root: &Path) -> Vec<String> {
+    broken_on(root, &["rule", "wire"])
+}
+
+/// As [`broken`], for a crate that stands on the crates `on`, in order.
+///
+/// # Panics
+/// When a file of it cannot be read.
+#[must_use]
+pub fn broken_on(root: &Path, on: &[&str]) -> Vec<String> {
     let mut files = Vec::new();
     sources(&root.join("src"), "", &mut files);
     let mut out = Vec::new();
     for (name, path) in files {
         out.extend(broken_in(&name, &fs::read_to_string(path).unwrap()));
     }
-    out.extend(manifest_broken(&fs::read_to_string(root.join("Cargo.toml")).unwrap()));
+    out.extend(manifest_broken(&fs::read_to_string(root.join("Cargo.toml")).unwrap(), on));
     if root.join("build.rs").exists() {
         out.push("a build script".into());
     }
@@ -70,10 +80,10 @@ fn broken_in(name: &str, text: &str) -> Vec<String> {
     out
 }
 
-fn manifest_broken(toml: &str) -> Vec<String> {
+fn manifest_broken(toml: &str, on: &[&str]) -> Vec<String> {
     let mut out = Vec::new();
-    if deps(toml) != ["rule", "wire"] {
-        out.push(format!("it depends on {:?}, not on rule and wire alone", deps(toml)));
+    if deps(toml) != on {
+        out.push(format!("it depends on {:?}, not on {on:?} alone", deps(toml)));
     }
     if !toml.contains("[lints]\nworkspace = true") {
         out.push("it does not take the workspace's lints".into());
@@ -126,8 +136,10 @@ mod tests {
     fn the_manifest_check_can_fail() {
         let base = "[dependencies]\nrule = { path = \"../rule\" }\nwire = { path = \"../wire\" }\n";
         let lints = "[lints]\nworkspace = true\n";
-        assert_eq!(manifest_broken(&format!("{base}{lints}")), [""; 0]);
-        assert_eq!(manifest_broken(&format!("{base}[dev-dependencies]\nx = \"1\"\n{lints}")), [""; 0]);
+        let alone = |toml: &str| manifest_broken(toml, &["rule", "wire"]);
+        assert_eq!(alone(&format!("{base}{lints}")), [""; 0]);
+        assert_eq!(alone(&format!("{base}[dev-dependencies]\nx = \"1\"\n{lints}")), [""; 0]);
+        assert_eq!(manifest_broken(&format!("{base}{lints}"), &["wire"]).len(), 1);
         for more in [
             "[build-dependencies]\nx = \"1\"\n",
             "[target.'cfg(unix)'.dependencies]\nx = \"1\"\n",
@@ -137,7 +149,7 @@ mod tests {
         ] {
             assert_eq!(deps(&format!("{base}{more}")), ["rule", "wire", "x"], "{more}");
         }
-        assert_eq!(manifest_broken(base), ["it does not take the workspace's lints"]);
-        assert_eq!(manifest_broken(&format!("{base}{lints}default = []\n")), ["Cargo.toml: `default =`"]);
+        assert_eq!(alone(base), ["it does not take the workspace's lints"]);
+        assert_eq!(alone(&format!("{base}{lints}default = []\n")), ["Cargo.toml: `default =`"]);
     }
 }

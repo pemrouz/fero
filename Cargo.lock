@@ -242,6 +242,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "solo"
+version = "0.0.0"
+dependencies = [
+ "kernel",
+ "scan",
+ "wire",
+]
+
+[[package]]
 name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
