@@ -927,9 +927,9 @@ pub extern "C" fn full_every(n: u32) {
 
 /// The committed log of one group of a resource, its name the input
 /// buffer's first `len` bytes (UTF-8), in the output buffer: the bytes of
-/// each entry of server 0's copy that holds a batch, from index 1 to its
-/// applied index, one after another (client DESIGN 5.1). Gives the output's
-/// length. Read after `full_finish`; it changes nothing.
+/// each entry of server 0's copy that holds a batch, and a length of 0 for
+/// one that holds none, from index 1 to its applied index, one after another
+/// (client DESIGN 5.1). Gives the output's length. Read after `full_finish`; it changes nothing.
 // SAFETY: the name `full_log` is unique in the module; see the note above.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
