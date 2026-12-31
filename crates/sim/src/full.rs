@@ -2452,9 +2452,9 @@ impl FullWorld {
     /// at the end"). Each group also has a copy that leads and has applied every entry its log holds (spec/SHELL.md
     /// 5.1): a copy that restarts knows only the commit its hard state flushed, and an entry committed past it
     /// applies once a leader commits one of its own term after it, so without that a lone copy could end the seed
-    /// below a write told `done`.
+    /// below a write told `done`. With `but`, a table whose folder was deleted is let off (spec/DISK.md 5.1, *Found*).
     #[must_use]
-    pub fn unsettled(&self) -> Option<String> {
+    pub fn unsettled(&self, but: bool) -> Option<String> {
         let mut last: BTreeMap<([u8; 16], u16), (u32, u64)> = BTreeMap::new();
         let mut opened = None;
         for k in (0..self.cfg.servers).filter(|&k| !self.machines.is_gone(k)) {
@@ -2506,7 +2506,10 @@ impl FullWorld {
         }
         let mut led = BTreeSet::new();
         for k in 0..self.cfg.servers {
-            for (group, v) in self.views(k, None).into_iter().filter(|c| c.1.leads && self.root.held(k, c.0 .0)) {
+            let off = |id| but && self.cfg.resources.iter().any(|r| self.id(r) == id && self.deleted(r).is_some());
+            for (group, v) in
+                self.views(k, None).into_iter().filter(|c| c.1.leads && self.root.held(k, c.0 .0) && !off(c.0 .0))
+            {
                 let held = self.store[ix(k)].written.get(&group).and_then(|l| l.entries.keys().last().copied());
                 let held = held.unwrap_or(0);
                 if v.applied < held {
@@ -2521,7 +2524,7 @@ impl FullWorld {
         if let Some(group) = last.keys().find(|g| !led.contains(*g)) {
             return Some(format!("group {}: no copy leads", group.1));
         }
-        self.root_unsettled(&led).or_else(|| self.directory_unsettled())
+        self.root_unsettled(&led, but).or_else(|| self.directory_unsettled())
     }
 
     /// Each server's copies in words, for a seed that does not settle.
