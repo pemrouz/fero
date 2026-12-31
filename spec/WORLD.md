@@ -1,6 +1,6 @@
 # A test world for an app's own tests
 
-`fero.world()` puts a test in a world of its own: one server and any number of clients in the test's own process, with no socket, no disk and a clock that the test moves. The app's code runs in it unchanged. This is step A11 of [SURFACE.md](SURFACE.md) (its 2.10; `world.1` to `world.6`). Its first part, W1, is built: sections 1 to 5. The shuffle and names bound to a file are not (6).
+`fero.world()` puts a test in a world of its own: one server and any number of clients in the test's own process, with no socket, no disk and a clock that the test moves. The app's code runs in it unchanged. This is step A11 of [SURFACE.md](SURFACE.md) (its 2.10; `world.1` to `world.6`). Its first part, W1, is built: sections 1 to 5. The shuffle (9) and names bound to a file (6) are not.
 
 It is not [world/](../world/README.md), where fero tests itself: three servers whose disks, links and lives fail by a seed. An app's test wants its own code under test and fero working, so nothing fails here but what the test makes fail.
 
@@ -88,7 +88,7 @@ A live process has three things of its own: a clock with its timers (client/src/
 ## 6. The steps
 
 - **W1, the world**: sections 1 to 5. Built.
-- **W2, the shuffle** (`world.3`, TEST-12): changes of different partitions reach an app in a seeded order that keeps each partition's own, on unless `shuffle: false`. fero promises no order across partitions, and on one server they come in the log's, so an app that leans on it would pass every test and fail on the day its rows spread. Its own frame before its code: where a held change stands between the frame and the app, and what a link's position says meanwhile.
+- **W2, the shuffle** (`world.3`, TEST-12): section 9. Not built yet: the section is its frame, written before the code.
 - **W3, stand-ins** (`world.4`, TEST-04): a name bound to a file of rows. The live service and the tape join with tapes (slice 6), since both need the outside.
 
 ## 7. The checks, fixed before the first run
@@ -118,3 +118,30 @@ Read on the build box (`perf/test-world/bench.ts`): the first line 4.7 to 4.8 ms
 - **It breaks nothing by itself.** A server that dies, a link that drops, a disk that fills: an app meets those as `outcome: 'unknown'` and as links that come back, and fero's own world tries them. Letting an app's test ask for them is a later step.
 - **It says nothing of speed.** One copy in memory, stepped by the test, is no reading of a server.
 - **It is Node.js's.** A page has no server to stand in for.
+
+## 9. The shuffle
+
+fero keeps the order of one partition's changes, and promises none between two partitions. Live they come apart, since each of a resource's groups has its own log, leader, thread and links. In a world one thread does it all, so every reader would see every change in the log's order. An app that leans on that passes all its tests and fails once it is live: it adds a document, then points `latest` at it, and a reader of `latest` looks the document up and does not find it yet.
+
+So a world holds changes back on their way to a client, by draws of its seed (`world.3`). `fero.world({ shuffle: false })` holds none, for a test that wants the log's order while it looks for something else.
+
+- **A lane** is one group's changes on one link: the pictures, the changes and the ends of the live links and `changes()` readers the client has there. A lane keeps its order, as live.
+- **What a lane does.** A change that comes to an empty lane goes on at once or is held, one or the other as often. One that comes to a lane with something held waits behind it.
+- **When a held change goes on**: once nothing else is left to happen at that time. The world then draws one lane that holds something and lets it go, the app does what it does about it, and so on until no lane holds any. No time passes, and nothing is held when an `advance` ends.
+- **What is never held**: an answer to a write or a call, and a one-time read's. So a write can be answered, and the app go on from it, while a link still waits to show it, as live. A read that may not be behind such a write waits for its lane, and gets it.
+
+**Where.** `crates/solo` keeps each subscription's group by the `SUB` that asked for it, and parts a frame it is to send by its messages: what a lane holds back stays, all else goes on in its order.
+
+**What it does not part yet**, so that this half of `world.3` is unmet:
+
+- *Two partitions of one group.* They share a log, and live too every reader gets them in its order. A key alone says which group a partition is in, so for two rows that share one no seed shows an app's mistake. It takes a world that draws where its slots lie, which it can once slots can move (slice 3).
+- *A server's own copy*, which its `data`, its handlers and its derivers read: it takes both groups together, in the log's order. Live each group has a kernel thread of its own, and one group's copy here may be behind its leader elsewhere. It takes a `solo` with a Node a group.
+
+**The checks, fixed before the first run**, beside section 7's:
+
+- **T12** The app above, its two rows in different groups, each write awaited, a client's link on `latest` that looks its document up on another link: of 100 seeds at least 20 and at most 80 do not find it at first, and with `shuffle: false` none. With both rows in one partition, none of 100.
+- **T13** Over 100 seeds of 100 mixed writes to 12 rows: each link and each `changes()` reader sees each row's versions rise, and all end with the rows a `get()` gives.
+- **T14** After each write's answer a `get()` of the row, on the client that wrote it, gives that write or a later one: 100 seeds.
+- **T15** Two worlds of one seed tell their readers the same things in the same order; one of `shuffle: false` tells a reader of the whole resource each group's in the journal's order, with nothing between.
+- **T1 to T9** hold with the shuffle on, over 20 seeds each.
+- **The speed lines** of section 7 stand as they are, with the shuffle on.
