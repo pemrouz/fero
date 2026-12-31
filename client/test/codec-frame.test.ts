@@ -71,15 +71,15 @@ test('frames: a message is put as it stands only with a verb read here and its n
   for (const [verb, flags, why] of [
     [DOOR, 0, 'VerbNotYet'], [VOTE, 0, 'VerbNotYet'], [REPAIRED, 0, 'VerbNotYet'], [CREDIT, 1, 'BadFlags'],
     [0x05, 0, 'BadVerb'], [0x40, 0, 'BadVerb'], [0x00, 0, 'BadVerb'],
-    [SUB, 2, 'BadFlags'], [PING, 4, 'BadFlags'], [0x21, 0x20, 'BadFlags'], [0x20, 2, 'BadFlags'],
+    [SUB, 2, 'BadFlags'], [PING, 4, 'BadFlags'], [0x21, 0x40, 'BadFlags'], [0x20, 2, 'BadFlags'],
     [256, 0, 'Unencodable'], [PING, -1, 'Unencodable'],
   ] as const) {
     refuses(() => putMessage(w, { verb, flags, body: new Uint8Array(0) }), why, `verb ${verb} flags ${flags}`)
   }
   refuses(() => putMessage(w, { verb: PING, flags: 0, body: [1] as unknown as Uint8Array }), 'Unencodable')
   assert.equal(w.n, 1)
-  putMessage(w, { verb: 0x21, flags: 0xf, body: bytes('0102') })
-  assert.equal(hex(w.bytes()), '09' + '210f' + '02000000' + '0102')
+  putMessage(w, { verb: 0x21, flags: 0x3f, body: bytes('0102') })
+  assert.equal(hex(w.bytes()), '09' + '213f' + '02000000' + '0102')
 })
 
 test('frames: the read checks the header, then the checksum, then the walk', () => {
