@@ -17,7 +17,7 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 
 `data` 5 is built on its `data-5` branch, at the pin in `tools/data.mjs`, all but the raise of its schedule version, which waits on its publish. It is not on npm yet ([spec/SURFACE.md](spec/SURFACE.md) 2.15).
 
-**Speed.** Bars are judged on the owner's laptop alone (V5-41); a cloud number is advice. The last sittings are [2026-12-20](perf/laptop/results/2026-12-20/README.md), [2026-12-21](perf/laptop/results/2026-12-21/README.md) and, on shared threads, [2026-12-23](perf/laptop/results/2026-12-23/README.md), [2026-12-24](perf/laptop/results/2026-12-24/README.md), [2026-12-25](perf/laptop/results/2026-12-25/README.md), [2026-12-27](perf/laptop/results/2026-12-27/README.md) and the disk round's [2026-12-28](perf/laptop/results/2026-12-28/README.md).
+**Speed.** Bars are judged on the owner's laptop alone (V5-41); a cloud number is advice. The sittings on shared threads are [2026-12-23](perf/laptop/results/2026-12-23/README.md), [2026-12-24](perf/laptop/results/2026-12-24/README.md), [2026-12-25](perf/laptop/results/2026-12-25/README.md), [2026-12-27](perf/laptop/results/2026-12-27/README.md) and the disk round's [2026-12-28](perf/laptop/results/2026-12-28/README.md).
 
 | Bar | Asked | Last read there |
 |---|---|---|
@@ -33,7 +33,7 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 
 1. **Slice 1's speed:** delivery's round ([client/DESIGN.md](client/DESIGN.md) 2.10, "What a delivery costs") is done: its three steps and a 5 ms wait before a delivery took PERF-11 from 611,556 to 1,154,120 on the laptop (V5-91, V5-92). The disk round is done too ([probes/disk](probes/disk/README.md)): of four designs one is in, a smaller tape, which took PERF-09 from 401,046 to 445,096 (V5-98).
 2. **Healing:** the kernel's pieces wired into Node, the shell and the test world, one example that kills a server and heals.
-3. **Full API:** types and operators, then the test world for an app's own tests ([spec/SURFACE.md](spec/SURFACE.md) section 6).
+3. **Full API:** the test world for an app's own tests ([spec/SURFACE.md](spec/SURFACE.md) section 6).
 4. **Clean-up:** the pages say what is true now; the code follows, a small step at a time. [tools/tidy.json](tools/tidy.json) names the files still over their cap.
 
 ## Open bugs
@@ -42,10 +42,11 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 2. **The client model's lapse part catches 16 of 20 planted mistakes**, bar 17; accepted for slice 1 with the bar missed (V5-57, [models/client](models/client/README.md)). Closes when a wider model catches 17.
 3. **Raft: a plain `u64` sum may panic where Go's wraps**, on a run longer than one node and four messages, on the copy's own numbers alone. A peer cannot cause it (`links.7`). Closes with an edge value check over longer runs ([crates/raft-harness](crates/raft-harness/README.md)).
 4. **A table's folder and its `#held/` note both deleted by hand, `#id` kept,** begin that copy anew under its old vote, so with copies on several computers an answered write can be lost. One gone is refused ([spec/DISK.md](spec/DISK.md) 2.3), both look like a new table. Closes when a leader refuses a voter whose log ends below its answers.
+5. **`op.now()` can step back after a change of leader:** a batch may be stamped below the time its writes were judged at. Closes with the full API's next part.
 
 ## Waiting on the owner
 
 Each is written out, with a lean, in section 7.3 of its page, and is asked when its step is near.
 
-- **Full API** ([spec/SURFACE.md](spec/SURFACE.md) 7.3): the words users read in hints and refusals, a room write's answer, which web pages may open a link, whether a throw nothing catches ends the server, and whether a client may filter a whole resource with no named view.
+- **Full API** ([spec/SURFACE.md](spec/SURFACE.md) 7.3): the words users read in hints and refusals, a room write's answer, which web pages may open a link, and whether a client may filter a whole resource with no named view.
 - **Healing** ([spec/HEAL.md](spec/HEAL.md) 7.3): the recover call's words, the hint call, defaults users see, a power cut of a whole box.
