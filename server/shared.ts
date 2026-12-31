@@ -11,8 +11,9 @@ import { FeroError, refused } from '../client/src/error.ts'
 import { theClient } from '../client/src/index.ts'
 import { liveClient, startClient, stopClient } from '../client/src/live.ts'
 import { half } from '../client/src/node.ts'
-import { type FolderSettings, type OpenConfig, type Runs, developing, joinRun, leaveRun } from './config.ts'
-import { BESIDE, inFolder } from './folder.ts'
+import { later } from '../client/src/world.ts'
+import { type FolderSettings, type OpenConfig, RUN_VAR, type Runs, developing, joinRun, leaveRun, runOf } from './config.ts'
+import { BESIDE, inFolder, upInstead } from './folder.ts'
 import type { Settings } from './line.ts'
 import type { Main } from './main.ts'
 import { type Health, health, settingsNow, startShell } from './shell.ts'
@@ -75,4 +76,19 @@ export const clientFor = (c: OpenConfig): Client => {
   if (project instanceof FeroError) throw project
   // Its session ends as the process does (client DESIGN 2.7).
   return startClient(half, project, developing(), onExit(stopClient, false))
+}
+
+/** How long an open waits for a server before it looks for other runs, in ms. */
+const ALONE_MS = 1000
+let looked = false
+/** Says, once a process, which other runs a client whose own is not up can join (cli/DESIGN.md 2.2); `opened` is its open. */
+export const sayRuns = (opened: Promise<unknown>): void => {
+  const answered = later(ALONE_MS, async () => {
+    const project = liveClient()?.project
+    if (looked || project === undefined) return
+    looked = true
+    const runs = await upInstead(project).catch(() => [])
+    if (runs.length > 0) console.error(`fero: no server of this project's run ${runOf(project)} answers yet. To join a run that is up, start this program with ${runs.map((r) => `${RUN_VAR}=${r}`).join(' or ')}.`)
+  })
+  opened.then(answered, answered)
 }
