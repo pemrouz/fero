@@ -68,10 +68,11 @@ Each thread owns its things and hands work on by queues. There is no async runti
 |---|---|---|
 | main | JavaScript, `data`, app code, the line's hub | line calls (2.8, 2.15) |
 | front, kernel thread 0 | a Node with no group; the tape of every line call | as a kernel thread |
-| kernel threads, T of them | a Node over its groups, with their Raft, `flow`, rows and tape buffer | rows to the journal; frames and closes to the link threads; tape buffers to the tape writer; restores and read-backs to the reader; hand-offs to other kernel threads; the wake |
-| journal | the rows' chain numbers, writes and flushes | durable marks and stops to the kernel threads |
+| kernel threads, T of them | a Node over its groups, with their Raft, `flow`, rows and tape buffer | rows to the journal; frames and closes to the link threads; tape buffers to the tape writer; restores and read-backs to the reader; saves' pieces to the saver; hand-offs to other kernel threads; the wake |
+| journal | the rows' chain numbers, writes and flushes | durable marks, stops and groups to save to the kernel threads |
 | segment maker | the spare segment and its rename | the next segment, named and on disk |
-| journal reader | read handles on journal segments | rows for restores and read-backs |
+| journal reader | read handles on journal segments and saved rows | rows for restores and read-backs |
+| saver | the side file of each save ([DISK](DISK.md) 2.7) | the file, named in its group's `start`; word of the bytes written, to the kernel threads |
 | link threads (`threads`: 1, 2 or 4; 2) | their sockets, each link on one thread | whole frames read into parts, links up and down, bytes sent |
 | a take's, one a table while it is taken | the holds it makes ([DISK](DISK.md) 2.3) | the table held, its rows for the reader; or why not |
 | store | each table's id: its `start`, its note, the store's file (DISK 2.9) | an answer for each open that asks |
@@ -253,7 +254,7 @@ Boot is a server's start: from nothing to a kernel thread that steps. `server.rs
 3. Read each table's id from its newest `start` (DISK 2.9), then start the store's and the reader's threads and the link threads.
 4. Write `node-0` (2.9), and start the tape writer and the kernel thread. Further kernel threads are made at the first opens (2.15).
 
-**Boot reads no row and starts no copy.** A table is taken at its first open: the take reads the ranges of log lines its groups stand on, checks them and gives the rows once, to the copies' restores (2.2; 2.6, "A copy's start"; DISK 2.3). So an open reads each log file its table's ranges run over, and nothing cuts them yet. Slice 2's local snapshots end this ([HEAL.md](HEAL.md) 2.10).
+**Boot reads no row and starts no copy.** A table is taken at its first open: the take reads the ranges of log lines its groups stand on, checks them and gives the rows once, to the copies' restores (2.2; 2.6, "A copy's start"; DISK 2.3). So an open reads each group's saved rows and the log files its lines past them are in (DISK 2.7).
 
 #### What a take refuses
 
@@ -889,7 +890,7 @@ Every call is first left whole for the front to record (tape kind 24, `input-rec
 - **A mark** (`journal::Mark`) names its thread, that thread's last row flushed and the stream's (`journal.2`). A thread steps only its own number. A mark that names another thread is passed over.
 - **A restore** names its group and how many rows that group wrote in this life. The reader gives every row of earlier lives and that many of this one.
 - **Restores are stepped in the order asked** (`reader::Asked`), though the reader may answer out of order (2.3). A piece names no resource, and Node gives each to the restore it asked first and passes over other groups' rows: a mix-up leaves both groups empty, with no fault. Node must go on passing them over, since a replay gives it every row between a piece's two chain numbers.
-- **Restores take turns with other work.** A shared thread steps one piece of at most 64 KiB (`SHARED_PIECE`), or one row, then other inputs for as long as the piece took, one at least. With one piece a turn beside a flood, thousands of asks went between two pieces and the open took seconds. With every piece in one go, the thread's other groups stood still.
+- **Restores and saves take turns with other work.** A shared thread steps one piece of at most 64 KiB (`SHARED_PIECE`), or one row, then other inputs for as long as the piece took, one at least. With one piece a turn beside a flood, thousands of asks went between two pieces and the open took seconds. With every piece in one go, the thread's other groups stood still.
 
 #### What a step costs
 
@@ -1262,7 +1263,7 @@ Two things stand in for a later slice's, by the owner's leave (V5-61):
 - **1. P4's batch line.** Every line call hops to the kernel threads and back, and may wait for a step (2.8). The real server misses the line on the laptop (5.5). If the cuts do not close it, the ways left are 2.8's two (V5-58).
 - **2. PERF-09 on one laptop.** Three servers and the load share one machine's cores, so the leader may not have the cores it would have alone. With several kernel threads a server, the followers' threads or the link threads may bind next.
 - **3. The laptop's disk and clock.** A flush in WSL2 goes through Windows's disk layer, whose speed falls under steady flushing, and the clock is not always true (5.5). PERF-08's bar is set from floors read in the same session, which bounds the harm.
-- **5. Nothing cuts the journal.** A take's time and the disk used grow with the log (1.3, 2.5). Ends with snapshots and the trim (HEAL 2.10).
+- **5. No log file goes.** The disk used grows with the log (1.3, 2.5), though a take reads only the lines past the saved rows. Ends with the deletes (DISK 2.8).
 - **7. A voter far behind.** While it catches up by read-backs, its whole gap can sit in the leader's memory at once, past `memory_cap` (2.6). etcd's tests have no storage that lowers its floor again, so only `raft_door.rs` and the world's `durable` monitor hold that path.
 - **9. An external buffer refused.** The take room is read through an external `ArrayBuffer` over Rust's memory. A V8 built with its memory sandbox refuses one. Then `room()` gives `null` and every take is copied, which adds to its time. The sandbox is off in the Node 22 and Node 26 releases the packed install was tested on.
 
