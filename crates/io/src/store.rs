@@ -52,7 +52,7 @@ use crate::kthread::Halt;
 use crate::lease::live_now;
 use crate::port::{Bell, PortIn};
 use crate::refuse::Refused;
-use crate::root::{make_dir, word_name, LOG};
+use crate::root::{link, make_dir, word_name, LOG};
 use crate::segment::{full, AGAIN};
 use crate::tables::{Table, Tables};
 
@@ -170,7 +170,7 @@ impl Store {
         // `genesis-conditional-create.1`: the create takes only a free
         // name. Off, it is put over what the name held.
         let linked = written.and_then(|()| {
-            rule!("genesis-conditional-create.1", d.hard_link(&side, &target), off = d.rename(&side, &target))
+            rule!("genesis-conditional-create.1", link(d, &side, &target), off = d.rename(&side, &target))
         });
         let answer = match linked {
             Ok(()) => Ok(id),

@@ -6,13 +6,12 @@
 //! `retired-<k>/` folders hold journal format 2 (`journal.17`), and a root
 //! whose `project` names another project (`.19`), each before anything is
 //! made; refuse a network or synced `data/` (2.12); make `data/`,
-//! `data/#log/` and the root's id; draw the word and write the record
-//! `#log/<word>` whole (a side name, a rename, the file and the folder
-//! flushed), then start the lease thread that touches it; raise the soft
-//! limit of open files to the hard one. Nothing of another start is read
-//! here: a table is read by its take (`hold.rs`). A start makes only names
-//! that carry its word (`.14`) and rolls a file by a new file and an
-//! unlink (`.18`).
+//! `data/#log/` and the root's id; draw the word and make the record
+//! `#log/<word>` whole, the folder flushed after it; then start the lease
+//! thread that touches it; raise the soft limit of open files to the hard
+//! one. Nothing of another start is read here: a table is read by its take
+//! (`hold.rs`). A start makes only names that carry its word (`.14`) and
+//! rolls a file by a new file and an unlink (`.18`).
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -116,17 +115,16 @@ pub fn open(disk: Arc<dyn Disk>, dir: &Path, opts: &Opts, on_lost: OnLost) -> Re
     }
     let log = root::make(d, dir)?;
     let member = root::id(d, dir, word)?;
-    // The record, whole before its name (DISK 2.2): written to a side
-    // name, flushed, renamed, and the folder flushed.
+    // The record, whole before its name, and the folder flushed (DISK 2.2).
     let record = Record::now(&me);
     let path = log.join(word_name(word));
     let line = record.start_line(&opts.address);
-    let made = root::make_file(d, &path, word, line.as_bytes(), true)?;
-    let h = made.ok_or_else(|| io::Error::from(io::ErrorKind::AlreadyExists))?;
     let made = record.made;
-    let started = d
-        .sync_dir(&log)
-        .and_then(|()| Lease::start(Arc::clone(&disk), (path.clone(), record, h), &opts.address, opts.dials, on_lost));
+    let started = root::make_file(d, &path, word, line.as_bytes(), false).and_then(|h| {
+        let h = h.ok_or(io::ErrorKind::AlreadyExists)?;
+        d.sync_dir(&log)?;
+        Lease::start(Arc::clone(&disk), (path.clone(), record, h), &opts.address, opts.dials, on_lost)
+    });
     let lease = match started {
         Ok(l) => l,
         Err(e) => {

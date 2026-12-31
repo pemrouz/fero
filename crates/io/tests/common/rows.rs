@@ -58,6 +58,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("two_starts_at_once_agree_on_the_root_s_id", two_starts_at_once_agree_on_the_root_s_id),
     ("an_id_file_of_another_length_is_refused", an_id_file_of_another_length_is_refused),
     ("a_network_file_system_is_refused_before_the_record", a_network_file_system_is_refused_before_the_record),
+    ("a_file_system_with_no_hard_links_is_refused_by_name", a_file_system_with_no_hard_links_is_refused_by_name),
     ("roll_leaves_a_reader_whole", roll_leaves_a_reader_whole),
     ("roll_survives_a_power_cut", roll_survives_a_power_cut),
 ];
@@ -644,7 +645,7 @@ fn a_first_open_writes_the_project() -> Result<(), String> {
 }
 
 /// spec/DISK.md 2.2: the start's record goes whole: written to a side name,
-/// flushed, renamed onto `#log/<word>` and `log/` flushed, before any other
+/// flushed, linked onto `#log/<word>` and `#log/` flushed, before any other
 /// file of the start is made.
 fn the_record_is_whole_and_flushed_before_any_other_file() -> Result<(), String> {
     let dir = Scratch::new();
@@ -658,13 +659,13 @@ fn the_record_is_whole_and_flushed_before_any_other_file() -> Result<(), String>
     let at = |op: Op, path: &Path| log.iter().position(|c| c.op == op && c.path == path);
     let wrote = at(Op::WriteAllAt, &side);
     let flushed = at(Op::SyncAll, &side);
-    let renamed = at(Op::Rename, &side);
+    let linked = at(Op::HardLink, &record_path(&dir, &o));
     let named =
-        renamed.and_then(|r| log[r..].iter().position(|c| c.op == Op::SyncDir && c.path == folder).map(|k| r + k));
+        linked.and_then(|r| log[r..].iter().position(|c| c.op == Op::SyncDir && c.path == folder).map(|k| r + k));
     let other = log.iter().position(|c| c.op == Op::CreateNew && c.path.starts_with(folder) && c.path != side);
     check!(
-        wrote.is_some() && flushed > wrote && renamed > flushed && named > renamed && other > named,
-        "written {wrote:?}, flushed {flushed:?}, renamed {renamed:?}, log/ flushed {named:?}, another file {other:?}"
+        wrote.is_some() && flushed > wrote && linked > flushed && named > linked && other > named,
+        "written {wrote:?}, flushed {flushed:?}, linked {linked:?}, log/ flushed {named:?}, another file {other:?}"
     );
     check!(
         !side.exists() && record_of(&dir, &o).starts_with("fero-lock 1 pid=4101 "),
@@ -730,6 +731,27 @@ fn an_id_file_of_another_length_is_refused() -> Result<(), String> {
     }
     check!(fs::read(dir.join("data").join("#id")).unwrap_or_default() == [1u8; 15], "the id file changed");
     check!(records(&dir).is_empty(), "a record was left: {:?}", records(&dir));
+    Ok(())
+}
+
+/// spec/DISK.md 2.12: a root on a file system with no hard links, a new one
+/// or one copied there whole, is refused `config`, naming the folder and
+/// what it lacks.
+fn a_file_system_with_no_hard_links_is_refused_by_name() -> Result<(), String> {
+    let copied = Scratch::new();
+    drop(dir::open(Arc::new(RealDisk), copied.path(), &opts(), hook().0).map_err(|e| e.to_string())?);
+    for (what, dir) in [("a new root", Scratch::new()), ("a copied root", copied)] {
+        for errno in [nix::errno::Errno::EPERM, nix::errno::Errno::EOPNOTSUPP] {
+            let hook = move |op, _: &Path| match op {
+                Op::HardLink => Err(std::io::Error::from_raw_os_error(errno as i32)),
+                _ => Ok(()),
+            };
+            let said = dir::open(Arc::new(Hooked { hook, free: None }), dir.path(), &opts(), super::hook().0);
+            let said = said.map(drop).map_err(|e| ::io::Refused::from(e).to_string()).err().unwrap_or_default();
+            let named = said.starts_with("config (120): ") && said.contains(&*dir.path().to_string_lossy());
+            check!(named && said.contains("no hard links"), "{what}, {errno}: {said:?}");
+        }
+    }
     Ok(())
 }
 

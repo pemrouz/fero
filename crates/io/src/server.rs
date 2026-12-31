@@ -45,7 +45,7 @@ use crate::hub::{Env, Halter, Hub, Kt, Template, Ticks, View};
 use crate::journal::{self, Journal};
 use crate::kthread::{self, Answer, Call, Grouped, Halt, Halting, Kit, Lined, Loop, Posted, Stats, Wake};
 use crate::lapse::Relay;
-use crate::lease::{self, Error as LeaseError, OnLost};
+use crate::lease::{self, OnLost};
 use crate::links::{self, Links, Ups};
 use crate::meter::Meter;
 use crate::names::Cluster;
@@ -298,10 +298,7 @@ impl Server {
         let cluster = Cluster::new(&o.project, &refs, o.me)?;
         let dopts = dir::Opts { project: o.project.clone(), address: cluster.mine().text.clone(), dials: o.lease };
         let on_lost = std::mem::replace(&mut o.on_lost, Box::new(|_| {}));
-        let life = dir::open(Arc::clone(&o.disk), &o.dir, &dopts, on_lost).map_err(|e| match e {
-            LeaseError::Refused(r) => r,
-            LeaseError::Disk(e) => Refused::from(e),
-        })?;
+        let life = dir::open(Arc::clone(&o.disk), &o.dir, &dopts, on_lost)?;
         let mut tables = None;
         match Server::start_in(o, cluster, &life, &mut tables) {
             Ok(mut s) => {

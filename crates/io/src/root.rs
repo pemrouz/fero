@@ -13,6 +13,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use kernel::Row;
+use nix::errno::Errno;
 use rule::rule;
 
 use crate::clock;
@@ -170,7 +171,7 @@ pub fn make_file(disk: &dyn Disk, path: &Path, word: u64, bytes: &[u8], over: bo
         if over {
             disk.rename(&side, path)
         } else {
-            disk.hard_link(&side, path)
+            link(disk, &side, path)
         }
     });
     let gone = found(disk.remove_file(&side));
@@ -178,6 +179,22 @@ pub fn make_file(disk: &dyn Disk, path: &Path, word: u64, bytes: &[u8], over: bo
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(None),
         made => made.map(|()| Some(h)),
     }
+}
+
+/// Gives the file `side` the name `path` too, if it is free. A file system
+/// that has no hard links is named in the error: every server start meets
+/// it at its record (DISK 2.12).
+///
+/// # Errors
+/// The disk's error.
+pub fn link(disk: &dyn Disk, side: &Path, path: &Path) -> io::Result<()> {
+    disk.hard_link(side, path).map_err(|e| match e.raw_os_error().map(Errno::from_raw) {
+        Some(Errno::EPERM | Errno::EOPNOTSUPP) => io::Error::other(format!(
+            "the folder {} is on a file system that has no hard links: give the server a folder on a disk that has them",
+            path.parent().unwrap_or(path).display()
+        )),
+        _ => e,
+    })
 }
 
 /// Makes `data/` and `data/#log/` where they are not there, and flushes

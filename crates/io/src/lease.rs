@@ -94,6 +94,15 @@ impl From<Refused> for Error {
     }
 }
 
+impl From<Error> for Refused {
+    fn from(e: Error) -> Refused {
+        match e {
+            Error::Refused(r) => r,
+            Error::Disk(e) => e.into(),
+        }
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
