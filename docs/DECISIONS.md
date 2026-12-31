@@ -1339,3 +1339,16 @@ Consequences:
 - Equal versions of a resource say equal rows. Unequal ones may too: a write refused in the log moves the place and no row.
 - A version of a whole project, over its resources, is not built now. A short place a resource is what would make one cheap.
 - Whether a client may filter a whole resource with no view made for it on a server is still open. It is asked with the next stage.
+
+## V5-109 — An app holds no list of a resource's methods; a method opens no live link and ties no row to its caller (2026-12-31; the owner's answers to SURFACE 7.3 items 55 and 56)
+
+Context: the design sent each client the table of a server's methods, so that a call by a wrong name was refused in the client, with no trip (`methods.6` to `.8`; V5-13 pick 6, V5-18 item 14). The question was that table's bytes. The owner asked what it is for.
+
+Decision: there is none. An app sends the call, and the server that gets it runs the method or says that there is no such one. A refusal `no-such-method`, and one `methods-only`, name the methods there are, so the app's error still lists them.
+
+Consequences:
+- `methods.6`, `.7` and `.8` leave the ledger, and `write-surface.14` keeps its server's half alone.
+- `ANSWER` loses its field 11, a byte of every answer, and the list's part of field 12.
+- A wrong name costs one trip. In a roll the server that has the code says what it takes, and no client holds an old list.
+
+The second answer, on what a handler does not get: `connect()`, `changes()` and `while: 'session'` stay refused in one, for now. A handler runs for a moment, and `get()` and `get({ when })` do a link's work in it. Presence is a resource of its own, which its clients write. Each could be added later with nothing taken back; a row a method ties to its caller is the likelier, for a server that checks who may join.
