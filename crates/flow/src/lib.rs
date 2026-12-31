@@ -184,10 +184,12 @@ pub struct GroupOpts {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Input<'a> {
     /// The fold holds every committed entry it has (at the open, or after a
-    /// restart's replay): the group's slots, rising, and each one's applied
-    /// sequence, from the kernel's `Group::table`. Nothing is served before
-    /// it (`subscribe.1`, `subscribe.4`).
-    Loaded { group: GroupNo, slots: &'a [u16], seqs: &'a [u64] },
+    /// restart's replay): the index of the last one applied, 0 for none, the
+    /// group's slots, rising, and each one's applied sequence, from the
+    /// kernel's `Group::table`. The index may be past every `Applied`: a
+    /// save loaded gives none. Nothing is served before it (`subscribe.1`,
+    /// `subscribe.4`).
+    Loaded { group: GroupNo, applied: u64, slots: &'a [u16], seqs: &'a [u64] },
     /// A `SUB`, read strictly, for a group Node holds.
     Sub { link: LinkId, group: GroupNo, sub: wire::flow::Sub<'a> },
     /// A subscriber's `END`.
@@ -634,7 +636,7 @@ impl Links {
     pub fn step(&mut self, input: Input<'_>, fx: &mut Effects) {
         fx.clear();
         match input {
-            Input::Loaded { group, slots, seqs } => self.loaded(group, slots, seqs),
+            Input::Loaded { group, applied, slots, seqs } => self.loaded(group, applied, slots, seqs),
             Input::Sub { link, group, sub } => self.sub(link, group, &sub, fx),
             Input::End { link, sub } => {
                 // The subscription is dropped from its group and nothing
@@ -700,20 +702,20 @@ impl Links {
         }
     }
 
-    /// The fold is loaded: the group's slots and each one's applied
-    /// sequence. A slot whose sequence is past the last one flow saw had
+    /// The fold is loaded: its last entry applied, the group's slots and
+    /// each one's applied sequence. A slot whose sequence is past the last one flow saw had
     /// records applied that the ring never held, so its floor rises to it.
-    fn loaded(&mut self, no: GroupNo, slots: &[u16], seqs: &[u64]) {
+    fn loaded(&mut self, no: GroupNo, applied: u64, slots: &[u16], seqs: &[u64]) {
         let Some(g) = self.groups.get_mut(&no) else { return };
-        g.owned.iter_mut().for_each(|o| *o = false);
+        g.applied = g.applied.max((applied > 0).then_some(applied));
+        g.owned.fill(false);
         g.slots.clear();
         for (&slot, &seq) in slots.iter().zip(seqs) {
             let at = ix(u32::from(slot));
             let (Some(owned), Some(seen)) = (g.owned.get_mut(at), g.seen.get_mut(at)) else { continue };
-            if !*owned {
+            if !core::mem::replace(owned, true) {
                 g.slots.push(slot);
             }
-            *owned = true;
             if core::mem::replace(seen, seq) < seq {
                 g.unseen(slot, seq);
             }

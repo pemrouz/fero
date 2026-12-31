@@ -102,7 +102,7 @@ pub fn load(l: &mut Links, slots: &[(u16, u64)]) -> Effects {
 pub fn load_in(l: &mut Links, group: GroupNo, slots: &[(u16, u64)]) -> Effects {
     let (s, q): (Vec<u16>, Vec<u64>) = slots.iter().copied().unzip();
     let mut fx = Effects::new();
-    l.step(Input::Loaded { group, slots: &s, seqs: &q }, &mut fx);
+    l.step(Input::Loaded { group, applied: 0, slots: &s, seqs: &q }, &mut fx);
     fx
 }
 
