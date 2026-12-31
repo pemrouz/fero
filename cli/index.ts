@@ -76,9 +76,7 @@ try {
     wrong(`no answer came, so it may have happened or not (${e.code})`, 'Read the row before you try again.')
     process.exitCode = 1
   } else if (e instanceof FeroError) {
-    // What a method threw is the app's own words. A list of methods is in the hint already.
-    const why = e.reason === undefined || e.hint.includes(e.reason) ? '' : `: ${e.reason}`
-    wrong(e.message.replace(' config (refused):', '') + why, e.hint)
+    wrong(e.message.replace(' config (refused):', ''), e.hint)
     process.exitCode = e.code === 'config' ? 2 : 1
   } else { wrong(e instanceof Error ? e.message : String(e), ''); process.exitCode = 1 }
 }

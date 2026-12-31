@@ -72,7 +72,7 @@ test('a call its server refuses bad-path says where the method is called, and a 
     ['row', /a method that is called on a row/, 'Call it there: data[key].name(arg).'],
     ['root', /a method that is called on the whole resource/, 'Call it there: data.name(arg).'],
     ['partition', /a method that is called on a partition/, 'Call it there: data[partition].name(arg).'],
-    [own, /^fero: bad-path \(refused\)$/, refused('bad-path', 'orders').hint],
+    [own, /^fero: bad-path \(refused\): a method that is called on a row$/, refused('bad-path', 'orders').hint],
   ] as const) {
     const c = (f.data as Any).sell(1) as Handle<unknown>
     await settle()

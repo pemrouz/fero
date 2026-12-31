@@ -113,7 +113,11 @@ export class FeroError extends Error {
   readonly #attempt: AttemptName | null
 
   constructor(p: ErrorParts) {
-    super(`fero: ${p.code} (${p.outcome})${p.detail === undefined ? '' : `: ${p.detail}`}`)
+    // The app's own words, a check's or what its method threw, are what a log should show. A
+    // reason that is this error's message already, thrown on a server, stands as it is, and one
+    // the hint says, a list of methods, is not said twice.
+    const head = `fero: ${p.code} (${p.outcome})`, why = p.detail ?? (p.reason === undefined || p.hint?.includes(p.reason) === true ? '' : p.reason)
+    super(why === '' ? head : why.startsWith(head) ? why : `${head}: ${why}`)
     this.name = 'FeroError'
     this.code = p.code
     this.outcome = p.outcome
