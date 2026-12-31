@@ -5,37 +5,69 @@ use kernel::opens::{KEEP, WRITE};
 
 use super::*;
 
+const LOST: Hand<'_> = Hand::Holder { resource: ORDERS_NO, address: "10.0.0.2:4000" };
+
+/// The home thread of a table founded here, its first entry in its log and,
+/// if `applied`, applied, so it asked to keep the id; then the table lost.
+fn founder_lost(applied: bool) -> T {
+    let key = (id(ORDERS), 0);
+    let (mut home, mut other) = (T::new(1), two().1);
+    let open =
+        Hand::Open { resource: ORDERS_NO, group: 0, id: id(ORDERS), founds: true, name: ORDERS, options: &[8, 0] };
+    home.form(&open);
+    let (p, term) = (home.peers.helper(), home.view(key).term);
+    let (from, me) = (home.peers.id(p), home.peers.me_id());
+    home.by_peer(p, &peers::timeout_now(key, from, me, term));
+    home.durable();
+    home.by_peer(p, &peers::voted(key, from, me, term + 1));
+    home.durable();
+    home.ack_to(ORDERS, 0, if applied { 2 } else { 1 });
+    let kept: Vec<u8> = home.out.stores.iter().map(|a| a.form).collect();
+    assert_eq!(kept, if applied { vec![KEEP] } else { vec![] }, "its first entry applied asks to keep");
+    other.gain(ORDERS, 1);
+    other.gather();
+    for (_, body) in other.handed() {
+        home.hand(&body);
+    }
+    home.form(&LOST);
+    assert_eq!(home.out.stores[0].form, WRITE, "asked for again");
+    home
+}
+
 /// Founded here and lost before the store said its id is kept (spec/DISK.md
 /// 2.6), its first entry applied or not yet, then held again with the id
 /// another server start kept: the open waited for that word alone, so the
 /// home thread's next gather gives kind 10, and the restore is asked.
 #[test]
 fn an_open_founded_here_and_kept_by_another_start_is_answered_once_held_again() {
-    let key = (id(ORDERS), 0);
     for applied in [true, false] {
-        let (mut home, mut other) = (T::new(1), two().1);
-        let open =
-            Hand::Open { resource: ORDERS_NO, group: 0, id: id(ORDERS), founds: true, name: ORDERS, options: &[8, 0] };
-        home.form(&open);
-        let (p, term) = (home.peers.helper(), home.view(key).term);
-        let (from, me) = (home.peers.id(p), home.peers.me_id());
-        home.by_peer(p, &peers::timeout_now(key, from, me, term));
-        home.durable();
-        home.by_peer(p, &peers::voted(key, from, me, term + 1));
-        home.durable();
-        home.ack_to(ORDERS, 0, if applied { 2 } else { 1 });
-        let kept: Vec<u8> = home.out.stores.iter().map(|a| a.form).collect();
-        assert_eq!(kept, if applied { vec![KEEP] } else { vec![] }, "its first entry applied asks to keep");
-        other.gain(ORDERS, 1);
-        other.gather();
-        for (_, body) in other.handed() {
-            home.hand(&body);
-        }
-        home.form(&Hand::Holder { resource: ORDERS_NO, address: "10.0.0.2:4000" });
-        assert_eq!(home.out.stores[0].form, WRITE, "asked for again");
+        let mut home = founder_lost(applied);
         assert!(!kinds(&home.gather().0).contains(&OPENED), "the open waits for the id kept");
         home.step(NodeIn::Store { resource: ORDERS_NO, form: KEEP, id: id(ORDERS) });
         assert_eq!(home.out.restores.len(), 1, "held again, its log is read");
         assert!(kinds(&home.gather().0).contains(&OPENED));
     }
+}
+
+/// The answer to the founder's own keep can come after the loss: `io` marked
+/// the id kept, then lost the table, and a loss passes the store's answers.
+/// It reads as the answer to the ask made since, so the restore is asked too
+/// early. That ask is judged by the table as it stands: `io`'s reader says
+/// it is not held here, which is the loss told again. No copy starts, the
+/// table is asked for once more, and it comes back once it is held.
+#[test]
+fn a_keep_answered_before_the_loss_and_read_after_it_starts_no_copy() {
+    let kept = || NodeIn::Store { resource: ORDERS_NO, form: KEEP, id: id(ORDERS) };
+    let mut home = founder_lost(true);
+    home.step(kept());
+    assert_eq!(home.out.restores.len(), 1, "read as the new ask's answer");
+    home.form(&LOST);
+    assert_eq!(home.out.stores.iter().map(|a| a.form).collect::<Vec<_>>(), [WRITE], "asked for once more");
+    home.step(NodeIn::Boot { first: 1, last: 0, end: true, rows: &[] });
+    assert_eq!((home.node.copies().count(), home.node.held(&id(ORDERS))), (0, None));
+    // Both asks made since are answered once `io` holds it: one restore.
+    home.step(kept());
+    assert_eq!(home.out.restores.len(), 1, "held again, its log is read");
+    home.step(kept());
+    assert_eq!(home.out.restores.len(), 0, "the later answer says nothing new");
 }

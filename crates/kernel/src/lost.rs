@@ -84,7 +84,10 @@ impl Node {
 
     /// The store's answer of `form` to [`Node::holder`]'s ask: `io`
     /// holds the table, whose id is `id`. A folder that is another table's
-    /// by now stays lost.
+    /// by now stays lost. The answer to a founder's keep, made before the
+    /// loss and read after it, cannot be told from it, and need not be: the
+    /// restore it asks too early finds the table not held, and `io` says it
+    /// is lost, so it is asked for once more.
     pub(crate) fn taken_again(&mut self, number: u64, form: u8, id: [u8; 16]) {
         let Some(r) = self.resources.get_mut(&number) else { return };
         let Some(lost) = r.lost.as_mut().filter(|l| !l.held && r.id == id) else { return };
