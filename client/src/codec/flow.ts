@@ -4,7 +4,10 @@
 // (u8), the group number (u16), the cursor's slots (3.3 fields 4 to 6, empty for "from now"),
 // then the selector's body: for kinds 2 and 3, a partition's key as 5.1's row-key list of exactly
 // one step, the partition (`record-key.1`; BadCount for more); for kind 4, a log read's. Flag bit 0, `fresh`, asks a
-// one-time read of the partition's leader, and stands beside kind 3 alone (V5-107).
+// one-time read of the partition's leader, and stands beside kind 3 alone (V5-107). Bit 1: the
+// cursor is a place in the group's log (3.3 field 8: an entry, and how many of its records were
+// read), as a whole resource's is in state mode, of count 0, and a log read's on the root (V5-110):
+// a list of slots there is BadCursor, and bit 1 beside another kind, or kind 1 in log mode, BadFlags.
 // Selector kinds read here (11.8): 1 the whole resource, 2 one partition's link (since V5-49 item
 // 3), 3 a one-time read and 4 a log read over a link; modes 1 `state` and 2 `log`. Kinds 2 and 3
 // are state mode alone, kind 4 log mode alone (BadCode otherwise); kind 1 in log mode is the
@@ -18,12 +21,15 @@
 // its start, a u8 and what it names: 0 after field 6's place, or now with none there, 1
 // 'earliest', 2 a version (a position), 3 a count back of 1 or more (varint; BadCount for 0), 4 a
 // time (varint, ms since 1970); then its end, a u8: 0 none, 1 a place drawn as field 6 is, none
-// for now, 2 a version, 3 a time. A version or a count back on the root's lens is BadCode, as is
-// a code past those, and a place in field 6 beside starts 1, 2 and 4 BadCursor.
+// for now, 2 a version, 3 a time, 4 a group's place as field 6 is with bit 1. A version or a count
+// back on the root's lens is BadCode, as is a code past those, and a place in field 6 beside starts
+// 1, 2 and 4, or a group's beside 3, BadCursor.
 //
 // **SNAP**, a picture: the sub number, the format (u16, 1), the part in the flags (bit 0 first,
 // bit 1 last, bit 2 cut, bit 3 piece), the picture's place (3.3 fields 4 to 6, at least one
-// slot) with the last part only, the count of rows (u32, so a server can fill it last), with bit
+// slot) with the last part only, the count of rows (u32, so a server can fill it last), with bit 4,
+// the last part's alone, the group's last entry applied (a position) before the slots, which may
+// then be none: a whole resource's, whose slots are those something was written to. With bit
 // 3 the piece that goes on a row cut before (`bytes`, a byte or more: BadLength), then each row:
 // its key (a row-key list), its version (a position) and its bytes (`bytes` holding exactly one
 // value). With bit 2 and a count of one or more the last row is a cut row's head: its key, its
@@ -38,11 +44,14 @@
 // **DELTA**: the sub number, the slots touched (at least one), the count of runs (varint, at
 // least one), then each run: a time step (varint, milliseconds), a count of records (varint)
 // and the records, as 5.2, the log's own bytes. A run is one batch and holds a record or more
-// (BadCount), since a leader seals no batch of no record (5.3 field 7).
+// (BadCount), since a leader seals no batch of no record (5.3 field 7). With flag bit 0, a whole
+// resource's, each run says its entry's index after its count of records: the first whole, a later
+// one as the step from the run before, never 0 (BadCount).
 //
 // **END**: the sub number, the code (u8): moved (141), expired (104), retry (142), end (143),
 // backpressure (72), bad-cursor (105), redeployed (106) or view-too-big (107); where (text) with
-// moved; the earliest place still kept (3.3 fields 4 to 6, at least one slot) with expired.
+// moved; the earliest place still kept (3.3 fields 4 to 6, at least one slot) with expired, or with
+// flag bit 0, a whole resource's and expired's alone (BadFlags), the last entry gone (a position).
 //
 // **CREDIT**, the client's pacing of its link (spec/SURFACE.md 5.19 pick 1) or of one log reader
 // on it (spec/LOG.md pick 8): the sub number, 0 for the link's, then a count of bytes (varint):
@@ -67,8 +76,8 @@ import { readValue } from './value.ts'
 import { type Parts, putPosition, readPosition } from './version.ts'
 import { type Step, putSteps, readSteps } from './change.ts'
 import { type LogRecord, checkSafe, readRecordLoose } from './record.ts'
-import { SUB, SNAP, END, CREDIT, beginMessage, checkFlags, endMessage, message } from './frame.ts'
-import { type SlotAt, checkId16, putSlots, readId16, readSlots } from './cursor.ts'
+import { SUB, SNAP, DELTA, END, CREDIT, beginMessage, checkFlags, endMessage, message } from './frame.ts'
+import { type EntryAt, type SlotAt, checkId16, putPlace, putSlots, readId16, readPlace, readSlots } from './cursor.ts'
 
 /** Selector kind 1: the whole resource. */
 export const WHOLE = 1
@@ -92,6 +101,11 @@ export const LAST = 2
 export const CUT = 4
 /** SNAP's flag bit 3: the part begins with the next piece of a row cut before. */
 export const PIECE = 8
+/** SUB's flag bit 0: a fresh read, of the leader. */
+const FRESH = 1
+/** The flag bits that say an entry of a group's log stands there: a SUB's, a SNAP's, a DELTA's and an END's. */
+const SUB_AT = 2, END_AT = 1
+export const SNAP_AT = 16, DELTA_AT = 1
 /** The largest row, in bytes: 64 MiB (SHAPES 1). A cut row's whole length past it does not decode. */
 export const ROW_CAP = 2 ** 26
 
@@ -99,18 +113,19 @@ export const ROW_CAP = 2 ** 26
 const END_CODES: readonly number[] = [MOVED, EXPIRED, RETRY, END_CODE, BACKPRESSURE, BAD_CURSOR, REDEPLOYED, VIEW_TOO_BIG]
 
 /**
- * A SUB. `cursor` may be empty ("from now"), one slot at most for kind 2; `key` is the
- * partition's, one step, for kinds 2 and 3; `log` is kind 4's body, and there only.
+ * A SUB. `cursor` may be empty ("from now"), one slot at most for kind 2; `at` stands in its
+ * place, for kind 1 in state mode and kind 4; `key` is the partition's, one step, for kinds 2 and
+ * 3; `log` is kind 4's body, and there only.
  */
 export interface Sub {
-  sub: number, resource: Uint8Array, selector: number, mode: number, group: number, cursor: SlotAt[], key: Step[] | null, log?: LogRead, fresh?: boolean
+  sub: number, resource: Uint8Array, selector: number, mode: number, group: number, cursor: readonly SlotAt[], at?: EntryAt | null, key: Step[] | null, log?: LogRead, fresh?: boolean
 }
 
 /** Where a log read starts (spec/LOG.md pick 1): after field 6's place (or now), all the log keeps, a version, a count back, a time. */
 export type Start = { kind: 'place' } | { kind: 'earliest' } | { kind: 'version', version: Parts } | { kind: 'back', count: number } | { kind: 'time', ms: number }
 
-/** Where a log read ends: nowhere, a place (none for now), after a version, or a time. */
-export type Until = { kind: 'never' } | { kind: 'place', place: SlotAt[] } | { kind: 'version', version: Parts } | { kind: 'time', ms: number }
+/** Where a log read ends: nowhere, a place (none for now), a place in the group's log, after a version, or a time. */
+export type Until = { kind: 'never' } | { kind: 'place', place: SlotAt[] } | { kind: 'entry', at: EntryAt } | { kind: 'version', version: Parts } | { kind: 'time', ms: number }
 
 /** A log read's body: its lens's row key (0 to 2 steps) and field path, its start and its end. */
 export interface LogRead { rows: Step[], path: Step[], start: Start, end: Until }
@@ -122,46 +137,64 @@ export interface Row { key: Step[], version: Parts, value: unknown }
 export interface CutRow { key: Step[], version: Parts, whole: number, piece: Uint8Array }
 
 /**
- * A SNAP: one part of a picture. `place` is given with the last part, and only then. `piece`
+ * A SNAP: one part of a picture. `place` is given with the last part, and only then, `at` with a
+ * whole resource's: the group's last entry applied. `piece`
  * (flag bit 3) goes on the row cut before. With `cut` (flag bit 2) the part ends inside a row:
  * `head` is that row's head, after `rows`, or null when the part holds a piece alone and the row
  * goes on past it.
  */
 export interface Snap {
-  sub: number, first: boolean, last: boolean, cut: boolean, place: SlotAt[] | null, piece: Uint8Array | null, rows: Row[], head: CutRow | null
+  sub: number, first: boolean, last: boolean, cut: boolean, place: SlotAt[] | null, at: EntryAt | null, piece: Uint8Array | null, rows: Row[], head: CutRow | null
 }
 
-/** One run of a DELTA: one batch's records, and its time step in milliseconds. */
-export interface Run { timeStep: number, records: LogRecord[] }
+/** One run of a DELTA: one batch's records, its time step in milliseconds, and on a whole resource's its entry's index, else 0. */
+export interface Run { timeStep: number, index: number, records: LogRecord[] }
 
-/** A DELTA. */
-export interface Delta { sub: number, touched: SlotAt[], runs: Run[] }
+/** A DELTA; `whole`: a whole resource's, whose runs say their entries. */
+export interface Delta { sub: number, touched: SlotAt[], whole: boolean, runs: Run[] }
 
-/** An END. `where` rides with moved, `earliest` with expired, and neither with another code. */
-export interface End { sub: number, code: number, where: string | null, earliest: SlotAt[] | null }
+/** An END. `where` rides with moved, `earliest` or a whole resource's `at` with expired, and none with another code. */
+export interface End { sub: number, code: number, where: string | null, earliest: SlotAt[] | null, at?: EntryAt | null }
 
-/** Refuses a selector or a mode SHAPES does not name for a SUB, a partition's link or a one-time read in log mode, or a log read in state mode. */
-const checkSelector = (selector: number, mode: number): void => {
+/**
+ * Refuses a selector or a mode SHAPES does not name for a SUB, a partition's link or a one-time
+ * read in log mode, or a log read in state mode; then `fresh`, or a place in the group's log
+ * (`at`), beside a kind that takes none. Gives whether it is a whole resource's live link.
+ */
+const checkSelector = (selector: number, mode: number, fresh: boolean, at: boolean): boolean => {
   const fits = selector === WHOLE ? mode === STATE || mode === LOG
     : selector === PARTITION || selector === ONE_READ ? mode === STATE
     : selector === LOG_READ && mode === LOG
   if (!fits) throw new Refused('BadCode', `selector ${selector} in mode ${mode}`)
+  const whole = selector === WHOLE && mode === STATE
+  if ((fresh && selector !== ONE_READ) || (at && !whole && selector !== LOG_READ)) throw new Refused('BadFlags')
+  return whole
+}
+
+/** Refuses slots on a whole resource's live link, two on a partition's, and a whole's place inside an entry. */
+const checkCursorOf = (selector: number, whole: boolean, slots: number, at: EntryAt | null): void => {
+  if ((whole && slots > 0) || (selector === PARTITION && slots > 1)) throw new Refused('BadCursor', whole ? 'a whole resource\'s cursor of slots' : 'a partition\'s cursor of more than one slot')
+  if (whole && at !== null && at.count > 0) throw new Refused('BadCount', 'a whole resource\'s link from inside an entry')
 }
 
 /** The start codes, and the end codes, by kind (SHAPES 7.6). */
 const START: Record<Start['kind'], number> = { place: 0, earliest: 1, version: 2, back: 3, time: 4 }
-const UNTIL: Record<Until['kind'], number> = { never: 0, place: 1, version: 2, time: 3 }
+const UNTIL: Record<Until['kind'], number> = { never: 0, place: 1, version: 2, time: 3, entry: 4 }
 
-/** Checks a log read's start code against its lens and field 6, in wire's order: BadCode, then BadCursor. */
-const checkStart = (code: number, root: boolean, placed: boolean): void => {
+/**
+ * Checks a log read's start code against its lens and field 6 (`slots` of them, or `at`, a place in
+ * the group's log), in wire's order: BadCode, then BadCursor.
+ */
+const checkStart = (code: number, root: boolean, slots: number, at: boolean): void => {
   if (code > 4 || (root && (code === 2 || code === 3))) throw new Refused('BadCode', `a log read's start ${code}${root ? ' on the root' : ''}`)
-  // A place in field 6 beside a start that names its own would be a second start.
-  if (placed && (code === 1 || code === 2 || code === 4)) throw new Refused('BadCursor', `a place beside a log read's start ${code}`)
+  // A place in field 6 beside a start that names its own would be a second start; a count back
+  // starts from a slot's, and the root's is the group's log's alone.
+  if (at ? code !== 0 : slots > 0 && (root || code === 1 || code === 2 || code === 4)) throw new Refused('BadCursor', `a place beside a log read's start ${code}`)
 }
 
-/** Checks a log read's end code against its lens: BadCode for a code past 3, or a version on the root. */
+/** Checks a log read's end code against its lens: BadCode for a code past 4, or a version on the root. */
 const checkUntil = (code: number, root: boolean): void => {
-  if (code > 3 || (root && code === 2)) throw new Refused('BadCode', `a log read's end ${code}${root ? ' on the root' : ''}`)
+  if (code > 4 || (root && code === 2)) throw new Refused('BadCode', `a log read's end ${code}${root ? ' on the root' : ''}`)
 }
 
 /** A lens names the root, a partition or a row: a row key of 2 steps at most (BadCount). */
@@ -181,8 +214,13 @@ const putWhole = (w: Writer, v: number, what: string): boolean => {
   return wide
 }
 
+/** The root's end is a place in the group's log: slots there are BadCursor. */
+const checkEnd = (root: boolean, place: readonly SlotAt[]): void => {
+  if (root && place.length > 0) throw new Refused('BadCursor', 'an end of slots on the root')
+}
+
 /** Puts a log read's body, checked as it is read; gives true if a number in it is 2^53 or more. */
-const putLogRead = (w: Writer, l: LogRead, placed: boolean): boolean => {
+const putLogRead = (w: Writer, l: LogRead, slots: number, at: boolean): boolean => {
   if (typeof l !== 'object' || l === null) throw new Refused('Unencodable', 'a log read that is no object')
   checkList(l.rows, 'steps')
   checkList(l.path, 'steps')
@@ -194,7 +232,7 @@ const putLogRead = (w: Writer, l: LogRead, placed: boolean): boolean => {
   const s = l.start
   const code = START[s?.kind]
   if (code === undefined) throw new Refused('Unencodable', 'a log read\'s start of no kind')
-  checkStart(code, root, placed)
+  checkStart(code, root, slots, at)
   w.u8(code)
   let wide = false
   if (s.kind === 'version') putPosition(w, s.version.epoch, s.version.seq)
@@ -207,21 +245,24 @@ const putLogRead = (w: Writer, l: LogRead, placed: boolean): boolean => {
   if (end === undefined) throw new Refused('Unencodable', 'a log read\'s end of no kind')
   checkUntil(end, root)
   w.u8(end)
-  if (e.kind === 'place') putSlots(w, e.place, true)
+  if (e.kind === 'place') {
+    putSlots(w, e.place, true)
+    checkEnd(root, e.place)
+  } else if (e.kind === 'entry') wide = putPlace(w, e.at) || wide
   else if (e.kind === 'version') putPosition(w, e.version.epoch, e.version.seq)
   else if (e.kind === 'time') wide = putWhole(w, e.ms, 'time') || wide
   return wide
 }
 
-/** A log read's body, read strictly; `placed` says field 6 holds a slot. */
-const readLogRead = (r: Reader, placed: boolean): LogRead => {
+/** A log read's body, read strictly; `slots` and `at` say what field 6 holds. */
+const readLogRead = (r: Reader, slots: number, at: boolean): LogRead => {
   const rows = readSteps(r)
   checkRows(rows.length)
   const path = readSteps(r)
   checkPath(rows.length, path.length)
   const root = rows.length === 0
   const code = r.u8()
-  checkStart(code, root, placed)
+  checkStart(code, root, slots, at)
   let start: Start
   if (code === 0) start = { kind: 'place' }
   else if (code === 1) start = { kind: 'earliest' }
@@ -236,13 +277,15 @@ const readLogRead = (r: Reader, placed: boolean): LogRead => {
   const until: Until = end === 0 ? { kind: 'never' }
     : end === 1 ? { kind: 'place', place: readSlots(r, true) }
     : end === 2 ? { kind: 'version', version: readPosition(r) }
-    : { kind: 'time', ms: r.varintOrBig() }
+    : end === 3 ? { kind: 'time', ms: r.varintOrBig() }
+    : { kind: 'entry', at: readPlace(r) }
+  if (until.kind === 'place') checkEnd(root, until.place)
   return { rows, path, start, end: until }
 }
 
-/** Whether a log read's count back or times reach 2^53. */
+/** Whether a log read's counts or times reach 2^53. */
 const wideLog = (l: LogRead): boolean =>
-  ((l.start.kind === 'back' && !(l.start.count < SAFE_END)) || (l.start.kind === 'time' && !(l.start.ms < SAFE_END)) || (l.end.kind === 'time' && !(l.end.ms < SAFE_END)))
+  ((l.start.kind === 'back' && !(l.start.count < SAFE_END)) || (l.start.kind === 'time' && !(l.start.ms < SAFE_END)) || (l.end.kind === 'time' && !(l.end.ms < SAFE_END)) || (l.end.kind === 'entry' && !(l.end.at.count < SAFE_END)))
 
 /** A partition's key: one step, the partition (`record-key.1`). No step is EmptyKey, two or more BadCount. */
 const readPartitionKey = (r: Reader): Step[] => {
@@ -265,7 +308,7 @@ export const putRowKey = (w: Writer, key: readonly Step[]): void => {
 }
 
 /** Puts a SUB message. A refusal leaves the writer as it was. */
-export const putSub = (w: Writer, s: Sub): void => message(w, SUB, s.fresh ? 1 : 0, () => {
+export const putSub = (w: Writer, s: Sub): void => message(w, SUB, (s.fresh ? FRESH : 0) | (s.at ? SUB_AT : 0), () => {
   const wide = isWide(s.sub, 'sub number')
   w.varint(wide ? 0 : s.sub)
   w.raw(checkId16(s.resource, 'resource id'))
@@ -273,12 +316,17 @@ export const putSub = (w: Writer, s: Sub): void => message(w, SUB, s.fresh ? 1 :
   const mode = checkUint(s.mode, 0xff, 'mode')
   w.u8(selector)
   w.u8(mode)
-  checkSelector(selector, mode)
+  const at = s.at ?? null
+  const whole = checkSelector(selector, mode, s.fresh === true, at !== null)
   w.u16(checkUint(s.group, 0xffff, 'group number'))
-  putSlots(w, s.cursor, true)
-  // A partition's cursor names the partition's slot alone (SHAPES 7.6 field 6), checked as it is put.
-  if (selector === PARTITION && s.cursor.length > 1) throw new Refused('BadCursor', 'a partition\'s cursor of more than one slot')
   let big = false
+  if (at === null) putSlots(w, s.cursor, true)
+  else {
+    checkList(s.cursor, 'slots')
+    if (s.cursor.length > 0) throw new Refused('Unencodable', 'slots beside a place in the group\'s log')
+    big = putPlace(w, at)
+  }
+  checkCursorOf(selector, whole, s.cursor.length, at)
   if (selector === WHOLE || selector === LOG_READ) {
     if (s.key !== null) throw new Refused('Unencodable', `a key on selector ${selector}'s SUB`)
   } else {
@@ -288,36 +336,40 @@ export const putSub = (w: Writer, s: Sub): void => message(w, SUB, s.fresh ? 1 :
   }
   if (selector === LOG_READ) {
     if (s.log == null) throw new Refused('Unencodable', 'a log read with no body')
-    big = putLogRead(w, s.log, s.cursor.length > 0)
+    big = putLogRead(w, s.log, s.cursor.length, at !== null) || big
   } else if (s.log != null) {
     throw new Refused('Unencodable', `a log read's body on selector ${selector}`)
   }
-  if (s.fresh && selector !== ONE_READ) throw new Refused('BadFlags')
-  if (wide || big) throw new Refused('UnsafeNumber', wide ? 'a sub number of 2^53 or more' : 'a count back or a time of 2^53 or more')
+  if (wide || big) throw new Refused('UnsafeNumber', wide ? 'a sub number of 2^53 or more' : 'a count or a time of 2^53 or more')
 })
 
-/** A SUB's body and flags, read strictly. */
-export const readSub = (body: Uint8Array, flags = 0): Sub => {
+/** A SUB's flags and body, read strictly. */
+export const readSub = (flags: number, body: Uint8Array): Sub => {
   checkFlags(SUB, flags)
   const r = new Reader(body)
   const sub = r.varintOrBig()
   const resource = readId16(r)
   const selector = r.u8()
   const mode = r.u8()
-  checkSelector(selector, mode)
+  const fresh = (flags & FRESH) !== 0
+  const whole = checkSelector(selector, mode, fresh, (flags & SUB_AT) !== 0)
   const group = r.u16()
-  const cursor = readSlots(r, true)
-  // A partition's cursor names the partition's slot alone (SHAPES 7.6 field 6), checked as it is
-  // read, before the key, as wire checks it.
-  if (selector === PARTITION && cursor.length > 1) throw new Refused('BadCursor', 'a partition\'s cursor of more than one slot')
+  const at = flags & SUB_AT ? readPlace(r) : null
+  const cursor = at === null ? readSlots(r, true) : []
+  // Checked as it is read, before the key, as wire checks it.
+  checkCursorOf(selector, whole, cursor.length, at)
   const key = selector === PARTITION || selector === ONE_READ ? readPartitionKey(r) : null
-  const log = selector === LOG_READ ? readLogRead(r, cursor.length > 0) : null
+  const log = selector === LOG_READ ? readLogRead(r, cursor.length, at !== null) : null
   if (!r.done()) throw new Refused('Trailing')
-  if (flags !== 0 && selector !== ONE_READ) throw new Refused('BadFlags')
   if (!(sub < SAFE_END)) throw new Refused('UnsafeNumber', 'a sub number of 2^53 or more')
-  if (log === null) return { sub, resource, selector, mode, group, cursor, key, ...(flags === 0 ? {} : { fresh: true }) }
-  if (wideLog(log)) throw new Refused('UnsafeNumber', 'a count back or a time of 2^53 or more')
-  return { sub, resource, selector, mode, group, cursor, key, log }
+  if ((at !== null && !(at.count < SAFE_END)) || (log !== null && wideLog(log))) throw new Refused('UnsafeNumber', 'a count or a time of 2^53 or more')
+  return { sub, resource, selector, mode, group, cursor, key, ...(at === null ? {} : { at }), ...(log === null ? {} : { log }), ...(fresh ? { fresh } : {}) }
+}
+
+/** An entry of a group's log, read whole: its epoch and index alone. */
+const readEntry = (r: Reader): EntryAt => {
+  const { epoch, seq } = readPosition(r)
+  return { epoch, index: seq, count: 0 }
 }
 
 /** A cut row's head: its key, version, whole length and first piece, which is not read as a value. */
@@ -343,12 +395,14 @@ export const readSnap = (flags: number, body: Uint8Array): Snap => {
   const last = (flags & LAST) !== 0
   const cut = (flags & CUT) !== 0
   const piece = (flags & PIECE) !== 0
+  const placed = (flags & SNAP_AT) !== 0
   // No row is cut before the first part, and the last never ends inside one.
-  if ((first && piece) || (last && cut)) throw new Refused('BadFlags', last && cut ? 'a last part that ends inside a row' : 'a first part with a piece')
+  if ((first && piece) || (last && cut) || (placed && !last)) throw new Refused('BadFlags', last && cut ? 'a last part that ends inside a row' : placed ? 'an entry on a part that is not the last' : 'a first part with a piece')
   const r = new Reader(body)
   const sub = r.varintOrBig()
   if (r.u16() !== ROWS) throw new Refused('BadCode', 'a picture format other than 1')
-  const place = last ? readSlots(r, false) : null
+  const at = placed ? readEntry(r) : null
+  const place = last ? readSlots(r, placed) : null
   const count = r.u32()
   // A part of no row and no piece says nothing unless it is the last, whose place says where the
   // picture stands; with or without it, a picture would have two forms.
@@ -376,35 +430,44 @@ export const readSnap = (flags: number, body: Uint8Array): Snap => {
   }
   if (!r.done()) throw new Refused('Trailing')
   if (!(sub < SAFE_END)) throw new Refused('UnsafeNumber', 'a sub number of 2^53 or more')
-  return { sub, first, last, cut, place, piece: lead, rows, head }
+  return { sub, first, last, cut, place, at, piece: lead, rows, head }
 }
 
-/** A DELTA's body, read strictly. It has no flag: the frame's walk refused any. */
-export const readDelta = (body: Uint8Array): Delta => {
+/** A DELTA's flags and body, read strictly. */
+export const readDelta = (flags: number, body: Uint8Array): Delta => {
+  checkFlags(DELTA, flags)
+  const whole = (flags & DELTA_AT) !== 0
   const r = new Reader(body)
   const sub = r.varintOrBig()
   const touched = readSlots(r, false)
   const count = r.varintOrBig()
   if (count === 0) throw new Refused('BadCount', 'a DELTA of no run')
   const runs: Run[] = []
+  let index = 0
   for (let i = 0; i < count; i++) {
     const timeStep = r.varintOrBig()
     const n = r.varintOrBig()
     // A run is one batch, and a leader seals no batch of no record (5.3 field 7).
     if (n === 0) throw new Refused('BadCount', 'a run of no record')
+    if (whole) {
+      // Two runs are two entries, so an index rises; none is 0.
+      const step = r.varintOrBig()
+      if (step === 0) throw new Refused('BadCount', 'a run at the entry of the one before')
+      index += step
+    }
     const records: LogRecord[] = []
     // Each record takes two bytes at least, so a count past the bytes left ends in PastEnd.
     for (let k = 0; k < n; k++) records.push(readRecordLoose(r))
-    runs.push({ timeStep, records })
+    runs.push({ timeStep, index, records })
   }
   if (!r.done()) throw new Refused('Trailing')
-  if (!(sub < SAFE_END && runs.every((run) => run.timeStep < SAFE_END))) throw new Refused('UnsafeNumber', 'a number of 2^53 or more')
+  if (!(sub < SAFE_END && index < SAFE_END && runs.every((run) => run.timeStep < SAFE_END))) throw new Refused('UnsafeNumber', 'a number of 2^53 or more')
   for (const run of runs) for (const rec of run.records) checkSafe(rec)
-  return { sub, touched, runs }
+  return { sub, touched, whole, runs }
 }
 
 /** Puts an END message. A refusal leaves the writer as it was. */
-export const putEnd = (w: Writer, e: End): void => message(w, END, 0, () => {
+export const putEnd = (w: Writer, e: End): void => message(w, END, e.at ? END_AT : 0, () => {
   const wide = isWide(e.sub, 'sub number')
   w.varint(wide ? 0 : e.sub)
   const code = checkUint(e.code, 0xff, 'code')
@@ -412,22 +475,27 @@ export const putEnd = (w: Writer, e: End): void => message(w, END, 0, () => {
   w.u8(code)
   if ((code === MOVED) !== (e.where !== null)) throw new Refused('Unencodable', 'where rides with moved, and only with it')
   if (e.where !== null) putText(w, e.where)
-  if ((code === EXPIRED) !== (e.earliest !== null)) throw new Refused('Unencodable', 'the earliest place rides with expired, and only with it')
+  if ((code === EXPIRED) !== (e.earliest !== null || e.at != null) || (e.earliest !== null && e.at != null)) throw new Refused('Unencodable', 'one earliest place rides with expired, and only with it')
   if (e.earliest !== null) putSlots(w, e.earliest, false)
+  if (e.at) putPosition(w, e.at.epoch, e.at.index)
   if (wide) throw new Refused('UnsafeNumber', 'a sub number of 2^53 or more')
 })
 
-/** An END's body, read strictly. It has no flag: the frame's walk refused any. */
-export const readEnd = (body: Uint8Array): End => {
+/** An END's flags and body, read strictly. */
+export const readEnd = (flags: number, body: Uint8Array): End => {
+  checkFlags(END, flags)
+  const whole = (flags & END_AT) !== 0
   const r = new Reader(body)
   const sub = r.varintOrBig()
   const code = r.u8()
   if (!END_CODES.includes(code)) throw new Refused('BadCode', `an END of code ${code}`)
+  if (whole && code !== EXPIRED) throw new Refused('BadFlags')
   const where = code === MOVED ? readText(r) : null
-  const earliest = code === EXPIRED ? readSlots(r, false) : null
+  const at = whole ? readEntry(r) : null
+  const earliest = code === EXPIRED && !whole ? readSlots(r, false) : null
   if (!r.done()) throw new Refused('Trailing')
   if (!(sub < SAFE_END)) throw new Refused('UnsafeNumber', 'a sub number of 2^53 or more')
-  return { sub, code, where, earliest }
+  return { sub, code, where, earliest, ...(at === null ? {} : { at }) }
 }
 
 /** Puts a CREDIT message: `sub`, 0 for the link's, then `bytes`. A refusal leaves the writer as it was. */

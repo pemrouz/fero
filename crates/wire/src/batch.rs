@@ -35,7 +35,7 @@
 //! ([`Refused::BadCrc`]), an entry kind other than 0
 //! ([`Refused::BadEntryKind`]: a member change's bytes are open, SHAPES
 //! question 11), bytes after the counted records ([`Refused::Trailing`]),
-//! and, as [`Reader::logged_record`] does, a record that does not read: a
+//! and, as [`Reader::record`] does, a record that does not read; but a
 //! log's batch may hold system records (SHAPES 8), which a client's
 //! records never are.
 //!
@@ -295,7 +295,7 @@ fn head(fields: &[u8]) -> Result<(Head, u32, Reader<'_>), Refused> {
 /// # Errors
 /// [`Refused::BadLength`], [`Refused::BadCrc`], [`Refused::BadEntryKind`]
 /// and [`Refused::Trailing`] as the module says, and as
-/// [`Reader::logged_record`] for a record that does not read,
+/// [`Reader::record`] for a record that does not read,
 /// [`Refused::PastEnd`] among them when the records end before the count
 /// does.
 pub fn read<'a>(entry: &'a [u8], keys: &mut Keys) -> Result<Batch<'a>, Refused> {

@@ -2,18 +2,19 @@
 //! folder, which files hold the link messages, and the parts of a meaning
 //! line both tests print. `tests/golden.rs` checks the files of SHAPES 1 to
 //! 5 and an ask's write; `tests/golden_link.rs` checks the link messages'
-//! files, the frame and the cursor (SHAPES 3.3, 7.1 to 7.6).
+//! files and the frame (SHAPES 7.1 to 7.6). A cursor's text is the client's
+//! alone to read, so its files are its tests'.
 
 #![allow(dead_code)]
 
 use std::path::Path;
 
 /// The names of the link messages' files, past a `bad-` for a refused one:
-/// a frame, a message, a cursor, and a Raft message or frame.
-pub const LINK: &[&str] = &["frame-", "msg-", "cursor-", "raft-"];
+/// a frame, a message, and a Raft message or frame.
+pub const LINK: &[&str] = &["frame-", "msg-", "raft-"];
 
-/// Whether the file named `name` holds a link message, a frame, a cursor or
-/// a Raft message, which `tests/golden_link.rs` checks.
+/// Whether the file named `name` holds a link message, a frame or a Raft
+/// message, which `tests/golden_link.rs` checks.
 pub fn is_link(name: &str) -> bool {
     let name = name.strip_prefix("bad-").unwrap_or(name);
     LINK.iter().any(|p| name.starts_with(p))

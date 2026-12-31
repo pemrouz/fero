@@ -68,8 +68,11 @@ fn after_count(flags: u8, body: &[u8]) -> Result<u64, String> {
     let head = |r: &mut wire::num::Reader<'_>| -> Result<(), Refused> {
         r.varint()?;
         r.u16()?;
+        if flags & wire::flow::SNAP_AT != 0 {
+            r.position()?;
+        }
         if flags & wire::flow::LAST != 0 {
-            r.slots(wire::cursor::Empty::Refused)?;
+            r.slots(wire::cursor::Empty::Allowed)?;
         }
         r.u32()?;
         Ok(())
@@ -99,7 +102,7 @@ pub fn big_row_is_cut_across_parts() -> Result<(), String> {
     let mut l = links_with(Dials { part_cap: 40, ..Dials::default() });
     let (a, b, c) = (slot("u1"), slot("u2"), slot("u3"));
     load(&mut l, &[(a, 1), (b, 1), (c, 1)]);
-    sub(&mut l, L1, 1, &[]);
+    sub(&mut l, L1, 1, None);
     let rows = vec![(key("u1"), 1, int(1)), (key("u2"), 1, bytes_value(100, 7)), (key("u3"), 1, int(3))];
     picture_of(&mut l, 1, &rows)?;
     let got = sealed(&mut l, L1)?;
@@ -156,7 +159,7 @@ pub fn cut_rows_join_whatever_the_cap() -> Result<(), String> {
             .collect();
         let at = format!("seed {seed}, cap {part_cap}");
         load(&mut l, &[(0, 0)]);
-        sub(&mut l, L1, 1, &[]);
+        sub(&mut l, L1, 1, None);
         picture_of(&mut l, 1, &rows)?;
         let (msgs, _, after) = all_parts(&mut l)?;
         let (got, _) = joined(&msgs, 1).map_err(|e| format!("{at}: {e}"))?;
@@ -174,10 +177,10 @@ pub fn cut_rows_join_whatever_the_cap() -> Result<(), String> {
 /// them: no message passes 2 MiB, every frame reads under the cap, and the
 /// row joins whole.
 pub fn row_past_a_frame_goes_in_frames() -> Result<(), String> {
-    let mut l = links();
+    let mut l = links_with(Dials { queue_cap: 16 << 20, ..Dials::default() });
     let a = slot("u1");
     load(&mut l, &[(a, 1)]);
-    sub(&mut l, L1, 1, &[]);
+    sub(&mut l, L1, 1, None);
     let rows = vec![(key("u1"), 1, bytes_value(5 << 20, 3))];
     picture_of(&mut l, 1, &rows)?;
     let (msgs, longest) = all_of(&mut l)?;
@@ -239,7 +242,7 @@ pub fn batch_past_a_message_faults_the_group() -> Result<(), String> {
     let mut l = links();
     let a = slot("u1");
     load(&mut l, &[(a, 0)]);
-    sub(&mut l, L1, 1, &[(a, 0)]);
+    sub(&mut l, L1, 1, Some(0));
     let fx = apply(&mut l, &batch(&[rec_of_len(1, "u1", bound)], T));
     same("at the bound", kinds(&fx), vec![])?;
     let (msgs, longest) = all_of(&mut l)?;

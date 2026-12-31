@@ -33,6 +33,8 @@
 //! - O15: an id adopted from the store whose home copy hears of no
 //!   leader for 10 s says once that it waits for a holder (kind 15); one
 //!   that hears a leader first says nothing.
+//! - O16: the settings the first entry logs are the open's options but for
+//!   its methods, one server's own (spec/METHODS.md pick 15).
 
 use super::*;
 
@@ -659,4 +661,29 @@ fn o15_an_adopted_id_no_server_holds_says_once_that_it_waits_for_a_holder() {
         assert_eq!(waits(&mut t), Vec::<Vec<u8>>::new(), "and never again");
         t.done();
     }
+}
+
+#[test]
+fn o16_the_settings_logged_are_the_options_but_for_the_methods() {
+    use super::methods::options;
+    use wire::Reader;
+    let mut t = booted(&[], [7; 16]);
+    let with = options("add");
+    t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &with }));
+    let [(n, WRITE, c)] = asks(&mut t)[..] else { panic!("the first ask writes a candidate") };
+    answer(&mut t, n, WRITE, c);
+    answer(&mut t, n, CREATE, c);
+    t.elect((c, 0), 1);
+    let logged = t.peers.journal.values().find_map(|r| {
+        let RowBody::Entry { batch, .. } = &r.body else { return None };
+        let read = wire::batch::read(batch, &mut Keys::new()).ok()?;
+        read.records().find_map(|r| match Reader::new(r.bytes).system_record().ok()?.body {
+            wire::system::Body::Settings(s) => Some(s.options.to_vec()),
+            _ => None,
+        })
+    });
+    let kept = Value::Object(vec![("rows".into(), Value::Bool(true)), ("other".into(), Value::Int(1))]);
+    let mut want = Vec::new();
+    put_value(&mut want, &kept);
+    assert_eq!(logged, Some(want));
 }

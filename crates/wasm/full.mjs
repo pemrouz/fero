@@ -405,7 +405,8 @@ const exportCheck = () => {
   fresh()
   stepsAcked('solo', 1, 1n, [])
   mustTrap('full_acked', () => stepsAcked('solo', 1, 1n, acked), ['monitor: finish: a write told `done`'])
-  // `full_log` gives each group's committed batches, one after another:
+  // `full_log` gives each group's committed entries, one after another, a
+  // length of 0 alone for one of Raft's own with no batch. The batches:
   // each reads whole (its length, its checksum over the rest, its group,
   // one resource's id), their offsets run on with no gap, and there are
   // records; a name not open traps `monitor: log:`. That every write told
@@ -421,6 +422,10 @@ const exportCheck = () => {
     let at = 0, next = null, id = null
     while (at < n) {
       const len = u32at(b, at)
+      if (len === 0) {
+        at += 4
+        continue
+      }
       if (len < 55 || at + len > n) throw new Error(`full_log: group ${group}: a batch of ${len} bytes at ${at} of ${n}`)
       if (crc32(b.subarray(at, at + len - 4)) !== u32at(b, at + len - 4)) throw new Error(`full_log: group ${group}: a batch at ${at} whose checksum fails`)
       const rid = Array.from(b.subarray(at + 4, at + 20)).join()

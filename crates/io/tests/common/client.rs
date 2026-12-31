@@ -229,7 +229,7 @@ impl Client {
                             let sub = wire::Reader::new(m.body).varint().unwrap();
                             let group = match m.verb {
                                 frame::DELTA => {
-                                    let mut d = wire::flow::delta(m.body, &mut Keys::new()).unwrap();
+                                    let mut d = wire::flow::delta(m.flags, m.body, &mut Keys::new()).unwrap();
                                     Some(d.touched.next().map_or(0, |(slot, _)| wire::slot::slot_group(slot)))
                                 }
                                 // A picture's last part: its place's group.

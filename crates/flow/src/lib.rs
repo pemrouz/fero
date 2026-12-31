@@ -73,7 +73,7 @@ use wire::flow::{BAD_CURSOR, LOG, LOG_READ, ONE_READ, PARTITION, RETRY, STATE, W
 use wire::num::{ix, len64};
 use wire::slot::SLOTS;
 use wire::value::Keys;
-use wire::Refused;
+use wire::{Refused, Version};
 
 pub use effect::{Ask, Cause, Effect, Effects, Piece, Records, Span};
 pub use snap::{Picture, Took, PART_HEAD};
@@ -438,6 +438,11 @@ impl Group {
         self.held.get(key).is_some_and(|h| h.hold <= walked)
     }
 
+    /// The last entry applied, as a place names it: index 0 before any.
+    pub(crate) fn entry(&self) -> Option<Version> {
+        Version::new(EPOCH, self.applied.unwrap_or(0)).ok()
+    }
+
     /// The slot's floor.
     pub(crate) fn floor(&self, slot: u16) -> u64 {
         self.floor.get(ix(u32::from(slot))).copied().unwrap_or(0)
@@ -727,7 +732,7 @@ impl Links {
         let bad = s.resource != g.opts.resource
             || (log && !reads) != link.local
             || !(s.mode == STATE || log)
-            || s.cursor.into_iter().any(|(_, v)| v.epoch() != EPOCH);
+            || s.cursor.into_iter().map(|c| c.1).chain(s.at.map(|p| p.at)).any(|v| v.epoch() != EPOCH);
         if bad {
             self.end_new(link, s.sub, no, BAD_CURSOR, None, fx);
             return;
@@ -751,8 +756,10 @@ impl Links {
             self.end_new(link, s.sub, no, BAD_CURSOR, None, fx);
             return;
         }
-        let behind = s.cursor.into_iter().any(|(slot, v)| v.seq() > g.seen(slot));
-        // Only once the fold has reached the cursor in every slot: a picture
+        let behind = s.cursor.into_iter().any(|(slot, v)| v.seq() > g.seen(slot))
+            || s.at.is_some_and(|p| p.at.seq() > g.applied.unwrap_or(0));
+        // Only once the fold has reached the cursor in every slot, or its
+        // entry: a picture
         // (`subscribe.2`), and records, which go only up to the fold
         // (`subscribe.5`). Off, it is served from where the fold is.
         let wait =
@@ -786,74 +793,90 @@ impl Links {
         if reads {
             return self.read_start(link, s.sub, no, s, fx);
         }
-        self.join(link, s.sub, no, s.cursor, fx);
+        self.join(link, no, s, fx);
     }
 
     /// Where a subscription that passed its checks joins. The cursor's
     /// sequences are set out by slot, a slot it leaves out at 0.
     ///
     /// - State mode: a one-time read, an empty cursor, or a cursor below
-    ///   the ring's floor in some slot of the group, needs a picture
+    ///   the ring's floor in the partition's slot, needs a picture
     ///   ([`Effect::NeedPicture`]), whose place and place in the ring are
     ///   taken now, the ring's end, so it gets every batch applied after
     ///   it, after its last part; else it joins at the ring's first batch
-    ///   with a record past the cursor and gets every batch from there. A
-    ///   partition's link reads its slot alone: below the slot's floor it
-    ///   needs a picture, else it joins at the first batch with a record
-    ///   past the cursor in that slot.
+    ///   with a record past the cursor in that slot and gets every batch
+    ///   from there. A whole resource's link joins at the entry after its
+    ///   place `at`, or needs a picture when the ring starts past it.
     /// - Log mode: an empty cursor joins at the ring's end, from now; a
     ///   cursor at or above the last change the ring dropped in every slot
     ///   joins as above, since a dropped outcome or bare mark is nothing
     ///   missed; else it is fed the log below the ring
     ///   ([`Effect::NeedLog`], `log`).
-    fn join(&mut self, link: LinkId, sub: u64, no: GroupNo, cursor: wire::cursor::Slots<'_>, fx: &mut Effects) {
+    fn join(&mut self, link: LinkId, no: GroupNo, s: &wire::flow::Sub<'_>, fx: &mut Effects) {
+        let (sub, at, cursor) = (s.sub, s.at, s.cursor);
         let Some(g) = self.groups.get(&no) else { return };
         let Some(s) = self.subs.get(&(link, sub)) else { return };
-        let (log, one_read) = (s.mode == LOG, s.selector == ONE_READ);
+        let log = s.mode == LOG;
+        // From now is from the entry after the last one applied.
+        let now = (log && cursor.left() == 0).then(|| g.applied.map_or(0, |a| a.saturating_add(1)));
+        if let Some(next) = at.map(|p| p.next()).or(now).filter(|&next| log || next >= g.log_to()) {
+            return self.begin(link, sub, next, None, fx);
+        }
+        if s.selector == ONE_READ || cursor.left() == 0 {
+            return self.need_picture(link, sub, fx);
+        }
         // A partition's link reads its own slot alone: every other slot
         // stands past any batch.
         let own = (s.selector == PARTITION).then_some(s.key_slot);
-        self.cursor.clear();
-        self.cursor.resize(ix(g.opts.slots), if own.is_some() { u64::MAX } else { 0 });
-        if let Some(c) = own.and_then(|slot| self.cursor.get_mut(ix(u32::from(slot)))) {
-            *c = 0;
-        }
-        for (slot, v) in cursor {
-            if let Some(c) = self.cursor.get_mut(ix(u32::from(slot))) {
-                *c = v.seq();
-            }
-        }
+        let rest = if own.is_some() { u64::MAX } else { 0 };
+        by_slot(&mut self.cursor, g.opts.slots, rest, cursor.map(|(slot, v)| (slot, v.seq())));
         let kept = |slot| if log { g.lost(slot) } else { g.floor(slot) };
         let is_below = |slot: u16| self.cursor.get(ix(u32::from(slot))).is_some_and(|&c| c < kept(slot));
         let below = own.map_or_else(|| g.slots.iter().any(|&slot| is_below(slot)), is_below);
-        let from = if cursor.left() == 0 && log {
-            g.ring.end()
-        } else if one_read || cursor.left() == 0 || (below && !log) {
-            self.need_picture(link, sub, fx);
-            return;
-        } else if below {
-            self.need_log(link, sub, no, cursor, false, fx);
-            return;
-        } else {
-            g.ring.first_past(g.ring.first(), &self.cursor)
-        };
+        if below && !log {
+            return self.need_picture(link, sub, fx);
+        }
+        if below {
+            return self.need_log(link, sub, no, cursor, false, fx);
+        }
+        let from = g.ring.first_past(g.ring.first(), &self.cursor);
         if let (Some(g), Some(s)) = (self.groups.get_mut(&no), self.subs.get(&(link, sub))) {
             g.join((link, sub), s.part());
         }
         self.catch_up(link, sub, no, from, fx);
     }
 
+    /// A subscription begins at the entry at `index`: in the ring, or, a log
+    /// reader below it, fed the log from there. `q` is a row's reader's
+    /// place before it, in its slot.
+    pub(crate) fn begin(&mut self, link: LinkId, sub: u64, index: u64, q: Option<u64>, fx: &mut Effects) {
+        let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
+        let no = s.group;
+        let Some(g) = self.groups.get_mut(&no) else { return };
+        g.join((link, sub), s.part());
+        let to = g.log_to();
+        if index >= to {
+            s.set(State::Live);
+            let from = g.ring.at_index(index);
+            return self.catch_up(link, sub, no, from, fx);
+        }
+        s.set(State::Log);
+        let cursor = q.map(|q| (s.key_slot, q)).into_iter().collect();
+        let from = index.max(1);
+        s.feed = Some(log::Feed { to, next: None, started: true, cursor, from, earliest: false });
+        fx.list.push(Effect::NeedLog { link, sub, group: no, to, ask: Ask::From(from) });
+    }
+
     /// A subscription's picture is taken now: its place, and its place in
     /// its group's ring, the ring's end, so it gets every batch applied
     /// after it, after its last part. It is one of its group's members.
     pub(crate) fn need_picture(&mut self, link: LinkId, sub: u64, fx: &mut Effects) {
-        let Some(s) = self.subs.get(&(link, sub)) else { return };
-        let (no, whole, key_slot) = (s.group, s.selector == WHOLE, s.key_slot);
-        let place = snap::place_now(self, no, whole, key_slot);
-        let (Some(g), Some(s)) = (self.groups.get_mut(&no), self.subs.get_mut(&(link, sub))) else { return };
+        let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
+        let Some(g) = self.groups.get_mut(&s.group) else { return };
+        let pic = snap::Pic::new(snap::place_now(g, s.selector == WHOLE, s.key_slot));
         g.join((link, sub), s.part());
-        (s.state, s.next, s.pic) = (State::Picture, g.ring.end(), Some(snap::Pic::new(place)));
-        fx.list.push(Effect::NeedPicture { link, sub, group: no });
+        (s.state, s.next, s.pic) = (State::Picture, g.ring.end(), Some(pic));
+        fx.list.push(Effect::NeedPicture { link, sub, group: s.group });
     }
 
     /// Ends a subscription that cannot be served yet with `retry`, and the
@@ -897,6 +920,16 @@ impl Links {
         if self.links.remove(&link).is_some_and(|l| l.paused) {
             self.pauses -= 1;
         }
+    }
+}
+
+/// Sets a cursor's sequences out by slot in `out`, each slot it leaves out
+/// at `rest`.
+pub(crate) fn by_slot(out: &mut Vec<u64>, slots: u32, rest: u64, cursor: impl Iterator<Item = (u16, u64)>) {
+    out.clear();
+    out.resize(ix(slots), rest);
+    for (slot, seq) in cursor {
+        out.get_mut(ix(u32::from(slot))).into_iter().for_each(|c| *c = seq);
     }
 }
 

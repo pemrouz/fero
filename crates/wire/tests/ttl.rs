@@ -247,7 +247,7 @@ fn t2_each_form_out_of_its_one_form_is_refused_by_name() {
         *b.last_mut().unwrap() = kind;
         assert_eq!(refused(&b), Refused::BadOp, "op kind {kind}");
     }
-    // A touch in a batch, first or later, and in a hand-in.
+    // A touch in a batch, first or later.
     let mut touch = Vec::new();
     put_ask_touch(&mut touch, &U1, Guard::None, 1000);
     let plain = write(&[], &one, Guard::None, 0, None);
@@ -257,11 +257,6 @@ fn t2_each_form_out_of_its_one_form_is_refused_by_name() {
     }
     let (flags, body) = whole(&[touch.clone()]);
     assert!(ask::ask(flags, &body, &mut Keys::new()).is_ok(), "a touch alone reads");
-    let mut h = Vec::new();
-    put_hand_in(&mut h, &HEAD, Outcome::Goes, 1);
-    put_number(&mut h, 1);
-    h.extend_from_slice(&touch);
-    assert_eq!(hand::read(&h, &mut Keys::new()).map(|_| ()), Err(Refused::BadOp));
     // A ttl cut short.
     let mut b = write(&[], &one, Guard::None, 1000, None);
     b.pop();

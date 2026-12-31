@@ -48,7 +48,8 @@ export const dial = (address: string, ends: Ends): Dialed => {
   s.on('close', () => { late(); ends.down() })
   return {
     write: (bytes) => { if (!s.destroyed) s.write(bytes) },
-    close: () => { s.destroy() },
+    // What was written goes first, a session's end among it; a dial not up yet has nothing.
+    close: () => { if (s.connecting) s.destroy(); else s.destroySoon() },
   }
 }
 

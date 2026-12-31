@@ -21,10 +21,11 @@ import { type Draws, type Feed, type Tables, CallReplay, worldTables } from './c
 import { type Reach, Derivation, DeriveRed, livesOf } from './derive.ts'
 import type { Endpoint } from './endpoint.ts'
 import { History } from './history.ts'
-import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, hex, readHandIn, readItems, waitedBehind } from './items.ts'
+import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, hex, readItems, waitedBehind } from './items.ts'
+import { type Hand, entries } from '../server/test/hands.ts'
 import { type LapseCounts, type LeaseCounts, LapseRed, checkLapse, checkLease } from './lapse.ts'
 import { KIND, lineOver } from './line.ts'
-import { Fold, LogFault, batchesIn, readLog } from './log.ts'
+import { Fold, LogFault, readLog } from './log.ts'
 import { logExact } from './readers.ts'
 import { READS, loopLast } from './reads.ts'
 import { type Final, MonitorRed, behindOf, checkSeed, flowOf } from './monitor.ts'
@@ -230,16 +231,16 @@ export class Runner {
       if (st.handIns > 1) red(`turn: server ${st.at} handed in twice in one step`)
       // Each write a run hands in waits for its kind 9; only `methods` runs a call.
       const s = this.#servers[st.at] as Server
-      let hands: ReturnType<typeof readHandIn>['hands']
+      let hands: Hand[]
       try {
-        hands = readHandIn(input).hands
+        hands = entries(input).hands
       } catch (e) {
         return red(`turn: server ${st.at}'s call 1 does not read: ${textOf(e)}`)
       }
       if (hands.length > 0 && this.#config !== 'methods') red(`turn: server ${st.at} handed in a run's hand-in on ${this.#config}, where no call is made`)
       for (const h of hands) {
         this.counts.runEntries++
-        for (const n of h.numbers) {
+        for (const { number: n } of h.changes) {
           const k = `${h.link}:${h.ask}:${n}`
           if (s.hands.has(k)) red(`turn: server ${st.at} handed in write ${n} of the run of call ${h.ask} on link ${h.link} twice`)
           s.hands.add(k)
@@ -607,8 +608,8 @@ export class Runner {
       // `log-exact` (spec/LOG.md, "The world"): each reader's entries against the plain fold.
       if (config === 'log') {
         const orders = folds.get('orders') as Fold
-        // Each cut's first kept batch: its place in the log, past the entries the cut took.
-        const kept = (c: Cut): number => (orders.logs.find((l) => l.group === c.group)?.times.length ?? 0) - batchesIn(this.sim.committed('orders', c.group, c.index + 1).batches)
+        // Each cut's first kept batch: how many the cut took.
+        const kept = (c: Cut): number => orders.logs.find((l) => l.group === c.group)?.indexes.filter((i) => i <= c.index).length ?? 0
         const cuts = this.#endpoints.flatMap((p) => p.readers?.cuts ?? []).map((c) => ({ ...c, kept: kept(c) }))
         for (const p of this.#endpoints) {
           const rs = p.readers
@@ -907,7 +908,9 @@ export class Runner {
     s.main = main
     const deriving = d === null ? null : { d, derives: cfg.derivers.includes(s.at), pause: cfg.pause ?? null, cut: (name: string) => { this.#cut(name) }, ...(cfg.after === undefined ? {} : { after: cfg.after }) }
     const extra = this.sim.extra(s.at)
-    s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, this.#o.clients === 'typescript', s.life, this.#config === 'methods', deriving, cfg.points === true, this.#config === 'short', extra === null ? null : START_MS + extra, () => this.sim.wakeOwed(s.at))
+    // The Rust stand-in's clients call no method, so its `totals` has none: with some, their writes are `methods-only`.
+    const scripts = this.#o.clients === 'typescript'
+    s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, scripts, s.life, scripts && this.#config === 'methods', deriving, cfg.points === true, this.#config === 'short', extra === null ? null : START_MS + extra, () => this.sim.wakeOwed(s.at))
     this.#apps.push(s.app)
     const outputs = this.#outputs
     if (outputs !== null) s.app.opened = (name, h) => { outputs.open(s.at, s.life, name, h.data) }

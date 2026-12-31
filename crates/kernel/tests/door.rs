@@ -31,7 +31,7 @@ fn filled() -> Effects {
     fx.listened = true;
     fx.made = 3;
     fx.hands.push(HandAnswer { answer: 0, number: 1 });
-    fx.ends.push(CallEnd { answer: 0, value: Span { at: 0, len: 2 } });
+    fx.ends.push(CallEnd { answer: 0, value: Span { at: 0, len: 2 }, places: Span::default() });
     fx.results.extend_from_slice(&[6, 7]);
     fx
 }

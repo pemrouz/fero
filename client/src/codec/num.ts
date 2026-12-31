@@ -152,16 +152,13 @@ export class Reader {
 
   /** A varint as a number. It refuses UnsafeNumber at 2^53 or more, after its form. */
   varint(): number {
-    const b = this.b
-    const first = this.at < this.end ? (b[this.at] as number) : 0x80
+    const { at } = this
+    const first = at < this.end ? (this.b[at] as number) : 0x80
     if (first < 0x80) { this.at++; return first }
-    const n = this.varintSpan()
-    if (n > 8) throw new Refused('UnsafeNumber')
-    let v = 0
-    for (let k = n - 1; k >= 0; k--) v = v * 128 + ((b[this.at + k] as number) & 0x7f)
-    if (v >= SAFE_END) throw new Refused('UnsafeNumber')
-    this.at += n
-    return v
+    const v = this.varintOrBig()
+    if (v < SAFE_END) return v
+    this.at = at
+    throw new Refused('UnsafeNumber')
   }
 
   /** A varint as a number, or Infinity when it is 2^53 or more: for a bound its caller checks. */

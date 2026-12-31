@@ -77,14 +77,14 @@
 use rule::rule;
 use wire::ask::{AskParts, Item, Write};
 use wire::hand::{read, Head, Outcome, Writes};
-use wire::num::len64;
+use wire::num::{ix, len64};
 
 use crate::batch::{Fit, RECORD_MOST, ROOM_MOST};
 use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects, Reply, Verdict};
 use crate::group::Group;
 use crate::input::{Ask, Held};
-use crate::judge::{count, judged, CROSS_PARTITION, FORBIDDEN, TOO_LARGE};
+use crate::judge::{count, judged, version_of, CROSS_PARTITION, FORBIDDEN, TOO_LARGE};
 use crate::lead::UNKNOWN;
 use crate::reckon::{hand_most, OP_MORE, TTL_MORE};
 use crate::streams::Side;
@@ -132,7 +132,7 @@ impl Group {
         }
         let first = h.writes().next().map(|w| w.number);
         if let (Some(i), Some(first)) = (run, first) {
-            let last = self.calls.last(i);
+            let last = self.calls.runs[ix(i)].last;
             assert!(
                 first > last,
                 "kernel: a hand-in's first change is numbered {first} in its run (SHAPES 10.2 field 6), not above \
@@ -149,11 +149,11 @@ impl Group {
         // batch is judged write by write, or, taken whole, refused.
         let writes = h.writes();
         let quick = len64(writes.bytes()) + writes.left() * (RECORD_MOST + OP_MORE + TTL_MORE);
-        // A merge makes a record a key of its operand, more than its bytes
-        // say, so a hand-in that holds one is reckoned change by change
-        // (spec/SURFACE.md 5.9, merges, item 3).
+        // A merge or a room write makes more records than its bytes say,
+        // and a touch's holds its row's value, so a hand-in with one is
+        // reckoned change by change (spec/SURFACE.md 5.9, merges, item 3).
         let (fit, most) = match self.fit(quick) {
-            Fit::Fits if !h.merges() => (Fit::Fits, quick),
+            Fit::Fits if !h.grows() => (Fit::Fits, quick),
             _ => {
                 let most = writes.map(|w| hand_most(&w.write)).sum();
                 (self.fit(most), most)
@@ -163,10 +163,13 @@ impl Group {
             fx.full = Some(0);
             return;
         }
-        let split = fit == Fit::Never;
+        // And each change is held to what is left as it is judged, since
+        // the change before may have logged more than was reckoned
+        // (spec/METHODS.md pick 23).
+        let split = fit == Fit::Never || h.grows();
         // The token a write's answer carries: its call's, or the hand-in's
         // two numbers alone when no call runs.
-        let reply = run.map_or_else(|| token(&head), |i| self.calls.reply(i));
+        let reply = run.map_or_else(|| token(&head), |i| self.calls.runs[ix(i)].reply);
         let mut last = 0;
         let mut stopped = false;
         if h.whole() {
@@ -176,7 +179,7 @@ impl Group {
             // check says `Wait`, not `Never`, for one past any batch too.
             // Read only once that check, which holds `links.4`, has found
             // it does not fit.
-            let never = split || (fit == Fit::Wait && most > ROOM_MOST);
+            let never = fit == Fit::Never || (fit == Fit::Wait && most > ROOM_MOST);
             // One test of the group's flag a hand-in, none an item.
             last = if self.keeps_rows {
                 self.hand_whole::<false>(c, reply, run, h.writes(), never, held, fx)
@@ -188,26 +191,33 @@ impl Group {
                 // Past an empty batch's room, the hand-in stops before the
                 // first write that does not fit what is left of a batch
                 // that holds records, its place said; the caller seals,
-                // and hands in the writes left with the outcome.
-                if split && self.fit(hand_most(&w.write)) == Fit::Full {
+                // and hands in the writes left with the outcome. A touch or
+                // a room write says so itself, once its rows are read.
+                if split && self.fit(hand_most(&w.write)) == Fit::Full
+                    || self.hand_write(c, reply, run, w.number, &w.write, held, fx)
+                {
                     fx.full = Some(k);
                     stopped = true;
                     break;
                 }
-                self.hand_write(c, reply, run, w.number, &w.write, held, fx);
                 last = w.number;
             }
         }
         let Some(i) = run else { return };
         if last != 0 {
-            self.calls.numbered(i, last);
+            self.calls.runs[ix(i)].last = last;
         }
         if stopped {
             return;
         }
         match h.outcome() {
             Outcome::Goes => {}
-            Outcome::Ended(value) => self.calls.end(i, 0, value, &self.tail, fx),
+            Outcome::Ended(value) => {
+                if let Some(places) = h.places() {
+                    self.calls.wrote(i, places);
+                }
+                self.calls.end(i, 0, value, &self.tail, fx);
+            }
             Outcome::Refused { code, reason } => self.calls.end(i, code, reason, &self.tail, fx),
         }
     }
@@ -299,10 +309,7 @@ impl Group {
             for t in &self.whole.taken {
                 judged(fx, t.verdict, t.stamped, t.stamped.map_or(0, wire::Version::seq));
             }
-            if let (Some(i), true) = (run, self.open.count > records) {
-                // The batch's last record is the run's newest.
-                self.calls.logged(i, self.tail.open_mark());
-            }
+            self.hand_logged(run, records, first.write.change.slot(mask));
             return last;
         };
         // Refused: everything put back, and only the refused change is
@@ -332,7 +339,9 @@ impl Group {
         // The slot leader's own stream, numbered by the slot sequence, its
         // floor that number. Off, the call's stream and number.
         let own = (OWN, next, next);
-        let (stream, n, floor) = rule!("stream-numbers.12", own, off = run.map_or(own, |i| self.calls.as_call(i)));
+        // Off, the call's own numbers, and a floor of 0.
+        let as_call = |i| (self.calls.runs[ix(i)].stream, self.calls.runs[ix(i)].number, 0);
+        let (stream, n, floor) = rule!("stream-numbers.12", own, off = run.map_or(own, as_call));
         // Only the guard the write carries. Off, not even that.
         let guard = rule!("writer-judging.9", w.guard, off = wire::ask::Guard::None);
         let write = Write {
@@ -351,7 +360,9 @@ impl Group {
 
     /// One change of a hand-in, numbered `number` in its run, judged at
     /// the log end as an ask of one write. `run`: its call's place in the
-    /// running calls, none when a late hand-in is judged.
+    /// running calls, none when a late hand-in is judged. Gives whether it
+    /// does not fit what is left of the open batch, with nothing of it
+    /// done: a touch or a room write, measured by the rows it reads.
     #[allow(clippy::too_many_arguments)]
     fn hand_write(
         &mut self,
@@ -362,19 +373,30 @@ impl Group {
         w: &Write<'_>,
         held: &dyn Held,
         fx: &mut Effects,
-    ) {
+    ) -> bool {
         let ask = self.hand_ask(reply, run, w);
         let (answers, records, stand) = (fx.count(), self.open.count, self.tail.stand());
         self.asks(c, core::slice::from_ref(&ask), true, held, fx);
+        if fx.full.is_some() {
+            return true;
+        }
         if fx.count() > answers {
             // Answered at once.
             fx.hand(answers, number);
         } else {
             self.tail.hand(stand, number);
         }
+        self.hand_logged(run, records, w.change.slot(self.opts.mask()));
+        false
+    }
+
+    /// After a hand-in's write, or its batch, to `slot`: if it logged past
+    /// `records`, the last is the newest of `run`, and the slot's end where
+    /// it wrote.
+    fn hand_logged(&mut self, run: Option<u32>, records: u32, slot: u16) {
         if let (Some(i), true) = (run, self.open.count > records) {
-            // The record just logged is the run's newest.
-            self.calls.logged(i, self.tail.open_mark());
+            self.calls.runs[ix(i)].on = self.tail.open_mark();
+            self.calls.wrote(i, core::iter::once((slot, version_of(self.seq.end(slot)))));
         }
     }
 }

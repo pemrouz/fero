@@ -31,8 +31,9 @@
 // And two that read (spec/METHODS.md, "The tests"): `look(v)` sets the row, then `totals.<q>`, to
 // v, awaiting each and then a `get()` of the row it wrote; then waits up to 100 ms for the row to
 // hold another value; and returns its path, whether it did, the time and an id. `bump(v)` adds v to
-// each of the two, by `set(fn)`, in the same way, and returns its path; what it writes is 2,000 or
-// more, which no ask of the world's holds. `run-reads`: each such `get()` gives the row at or past
+// each of the two, by `set(fn)`, then touches it with a ttl of a day, which no seed reaches, in the
+// same way, and returns its path; what it writes is 2,000 or more, which no ask of the world's
+// holds. `run-reads`: each such `get()` gives the row at or past
 // the version its write was told.
 //
 // The deriver's (server/derive/DESIGN.md 5.1), in a configuration with a deriver and
@@ -117,9 +118,14 @@ export const METHODS = ['stamp', 'twice', 'boom', 'spread', 'chain', 'relay', 'f
 /** How long `look` waits for another value. */
 const LOOK_MS = 100
 
+/** What a table's `write` is given in place of a value for `touch({ ttl: DAY_MS })`. */
+const TOUCH = Symbol('touch')
+const DAY_MS = 86_400_000
+
 /** A lens as a handler writes, reads and calls through it. */
 export interface At {
   set(v: unknown): Handle<Ack>
+  touch(o: { readonly ttl: number }): Handle<Ack>
   get(o: Waits & { version: true }): PromiseLike<{ readonly value: unknown, readonly version: string | undefined }>
   relay(v: unknown): PromiseLike<unknown>
   stamp(v: unknown): PromiseLike<unknown>
@@ -127,6 +133,12 @@ export interface At {
 
 /** What a read waits for, and how long. */
 export interface Waits { readonly when?: (v: unknown) => boolean, readonly timeout?: number }
+
+/** The writes a `set(fn)` sends before it gives up `conflict` (API 3.7). */
+const SETFN_TRIES = 8
+
+/** Sends one write of a table's: a value, or `TOUCH`. */
+export const sendWrite = (at: At, v: unknown): Handle<Ack> => (v === TOUCH ? at.touch({ ttl: DAY_MS }) : at.set(v))
 
 /** A row's group, by the world's layout: split at slot 2,048. */
 const groupOfRow = (row: string): number => (slotOfText(row) >= 2048 ? 1 : 0)
@@ -136,6 +148,10 @@ const otherOf = (row: string): string => PARTS.find((p) => groupOfRow(p) !== gro
 
 /** The row a lens's path names: its text's second step. */
 const rowOfLens = (at: unknown): string => String(at).split('.')[1] as string
+
+/** A row a method wrote and the version it was told: its caller's next read of it is at or past that. */
+export type Wrote = readonly [row: string, version: string]
+const wroteAt = (at: At, ack: Ack): Wrote => [rowOfLens(at), ack.version as string]
 
 /**
  * The handlers of `totals` on `methods`, each on the row it is called on, every write a handler
@@ -177,15 +193,22 @@ export const methodTable = (write: (at: At, v: unknown) => Handle<Ack>, read: (a
     const at = ctx.at as At, far = (ctx.data as Record<string, At>)[otherOf(rowOfLens(at))] as At
     const told = await write(at, v)
     await read(at, told)
-    await read(far, await write(far, v))
+    const there = await write(far, v)
+    await read(far, there)
     const moved = await read(at, told, { when: (is) => is !== v, timeout: LOOK_MS }).then(() => true, () => false)
-    return { at: String(at), moved, now: ctx.now(), id: ctx.id() }
+    return { at: String(at), moved, now: ctx.now(), id: ctx.id(), wrote: [wroteAt(at, told), wroteAt(far, there)] }
   },
   bump: async (v, ctx) => {
     const at = ctx.at as At, far = (ctx.data as Record<string, At>)[otherOf(rowOfLens(at))] as At
     const add = (is: unknown): number => 2000 + ((typeof is === 'number' ? is : 0) + v) % 1000
-    for (const row of [at, far]) await read(row, await write(row, add))
-    return String(at)
+    const wrote = []
+    for (const row of [at, far]) {
+      await write(row, add)
+      const told = await write(row, TOUCH)
+      await read(row, told)
+      wrote.push(wroteAt(row, told))
+    }
+    return { at: String(at), wrote }
   },
 })
 
@@ -322,9 +345,11 @@ export class ServerApp {
     return { fan, ...Object.fromEntries(Object.entries(onRow).map(([k, run]) => [k, { at: 'row', run }])) }
   }
 
-  /** One write of a handler, watched by `run-writes`: done or `unknown`, unless refused at issue. */
+  /** One write of a handler, watched by `run-writes`: done or `unknown`, unless refused at issue; a `set(fn)` whose every try was beaten, `conflict`. */
   #runWrite(at: At, v: unknown): Handle<Ack> {
-    const handle = at.set(v)
+    let tries = 0
+    const fn = typeof v === 'function' ? v as (now: unknown) => unknown : null
+    const handle = sendWrite(at, fn === null ? v : (now: unknown) => { tries++; return fn(now) })
     const w: RunWrite = { row: String(at), atIssue: handle.settled, answer: null }
     this.#runWrites.push(w)
     const where = `monitor: run-writes: server ${this.at} life ${this.#life}: a handler's write to ${w.row}`
@@ -337,8 +362,9 @@ export class ServerApp {
     }, (e: unknown) => {
       const code = e instanceof FeroError ? e.code : String(e)
       w.answer = { done: false, code }
-      // A `set(fn)` that read, or waited to, as its run ended made no write.
-      if (!w.atIssue && code !== 'unknown' && !(typeof v === 'function' && code === 'aborted')) this.fault ??= `${where} ended ${code}, not done or unknown`
+      // A `set(fn)` that read, or waited to, as its run ended made no write; its eighth `conflict` gives up (SETFN_TRIES).
+      const gaveUp = fn !== null && (code === 'aborted' || (code === 'conflict' && tries === SETFN_TRIES))
+      if (!w.atIssue && code !== 'unknown' && !gaveUp) this.fault ??= `${where} ended ${code}, not done or unknown`
     })
     return handle
   }

@@ -37,7 +37,7 @@
 import { type Line, line } from './line.ts'
 import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, type Group, type Item, LEADERSHIP, MORE, NOTICES, OPENED, type SlotRun, WAITS, readItems } from './items.ts'
 import type { Backed, Data, MakeData, ToldItem } from './backing.ts'
-import { type Methods, fits } from './handler/methods.ts'
+import { type Methods, fits, namesOf } from './handler/methods.ts'
 import { type Own, Run } from './handler/run.ts'
 import { Room } from './rows.ts'
 import { Copy } from './handler/reads.ts'
@@ -48,7 +48,7 @@ import { CLIENT_ROOT, type Printer, printer } from '../client/src/fault.ts'
 import { refused } from '../client/src/error.ts'
 import { Timers, soonest } from '../client/src/net.ts'
 import { Unread } from '../client/src/unread.ts'
-import { Writer } from '../client/src/codec/num.ts'
+import { Writer, sameBytes } from '../client/src/codec/num.ts'
 import { putValue } from '../client/src/codec/value.ts'
 import { BAD_PATH, END_CODE, NO_SUCH_METHOD } from '../client/src/codec/code.ts'
 import { depthOf } from '../client/src/key.ts'
@@ -64,18 +64,17 @@ export const TAKE_ROOM = 1 << 20
 /** fero's server files, as their URL's prefix, for the fault printer's place. */
 export const SERVER_ROOT: string = new URL('./', import.meta.url).href
 
-/** Call 8's options as a value's bytes. Node reads `rows` in them and nothing else (2.10, check 8). */
-const optionsOf = (o: Readonly<Record<string, unknown>>): Uint8Array => {
+/**
+ * What an open gives call 8, as a value's bytes: `rows: false` for a stream (`stream-rows.1`),
+ * and the names of `methods`, for the plain writes Node refuses (spec/METHODS.md pick 15). Node
+ * reads no other (2.10, check 8).
+ */
+export const openingOf = (rows: boolean, methods: Methods | null): Uint8Array => {
+  const names = namesOf(methods)
   const w = new Writer(8)
-  putValue(w, o)
+  putValue(w, { ...(rows ? {} : { rows }), ...(names === '' ? {} : { methods: names }) })
   return w.copy()
 }
-
-/** Call 8's options for a resource that keeps rows: the empty object. */
-const NO_OPTIONS: Uint8Array = optionsOf({})
-
-/** Call 8's options for a stream, a resource opened with `rows: false` (`stream-rows.1`). */
-const NO_ROWS: Uint8Array = optionsOf({ rows: false })
 
 /**
  * What the shell founds this server's groups with: in a world its voters, three or one; on a
@@ -125,7 +124,7 @@ interface Res {
   /** Its id and layout, as kind 10 gave them; the id null until then. */
   id: Uint8Array | null
   layout: readonly SlotRun[]
-  /** Its method table, given once a life by an open (2.9). */
+  /** Its methods, as the open that made call 8 gave them (2.9). */
   methods: Methods | null
   /** Whether `Main.system` opened it, with no handle and so no backing. */
   readonly system: boolean
@@ -163,12 +162,6 @@ export interface Ticker {
 /** A group's key in the leadership table. */
 const groupKey = (g: Group): string => `${Array.from(g.id, (b) => b.toString(16).padStart(2, '0')).join('')}:${g.group}`
 
-const sameId = (a: Uint8Array, b: Uint8Array): boolean => {
-  if (a.length !== b.length) return false
-  for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) return false
-  return true
-}
-
 /** A run's key: its call's link and ask number. */
 const runKey = (link: number, ask: number): string => `${link}:${ask}`
 
@@ -180,8 +173,8 @@ export class Main {
   readonly #byName = new Map<string, Res>()
   /** The resources this life closed, by name: a kind 2 gathered before a close can come after it. */
   readonly #closedNames = new Set<string>()
-  /** Whether each name opened in this life keeps rows, false for a stream, as its first open gave it: kept past a close, as `#closedNames` keeps names (2.10, check 8). */
-  readonly #rows = new Map<string, boolean>()
+  /** What each name's first open in this life gave: kept past a close, as `#closedNames` keeps names (2.10, check 8). */
+  readonly #first = new Map<string, { readonly rows: boolean, readonly options: Uint8Array }>()
   readonly #closedIds: Uint8Array[] = []
   readonly #byNumber = new Map<number, Res>()
   readonly #readers = new Map<number, { reader: LocalReader, resource: Uint8Array, group: number }>()
@@ -303,11 +296,13 @@ export class Main {
    * opens not opened yet.
    */
   end(): void {
-    this.#ended = true
     for (const r of this.#byNumber.values()) r.copy?.close()
     for (const run of this.#runs.values()) run.closed('closed', 'the server\'s stop while it was in flight')
     this.#runs.clear()
     this.#client?.end('the server\'s stop')
+    // Its last hand-in, the end of the life's session with it (client DESIGN 2.7). A line a fault stopped takes none.
+    try { this.finish() } catch { /* the fault was told */ }
+    this.#ended = true
     for (const r of this.#byNumber.values()) if (!r.ready) r.fail(refused('closed', r.name, { detail: 'the server\'s stop while it was opening' }))
   }
 
@@ -474,7 +469,7 @@ export class Main {
         for (const [k, run] of this.#runs) {
           const p = run.place
           // A root call's run has no group: no loss ends it.
-          if (p.group === null || p.group !== it.group.group || !sameId(p.id, it.group.id) || (it.gained && it.term <= p.term)) continue
+          if (p.group === null || p.group !== it.group.group || !sameBytes(p.id, it.group.id) || (it.gained && it.term <= p.term)) continue
           run.lose()
           if (run.done) this.#runs.delete(k)
         }
@@ -519,7 +514,7 @@ export class Main {
         const held = this.#readerOf(it.sub, 'a batch')
         if (held === undefined) return
         // A local reader serves one group: a batch of another is Node's fault (2.10).
-        if (it.group.group !== held.group || !sameId(it.group.id, held.resource)) {
+        if (it.group.group !== held.group || !sameBytes(it.group.id, held.resource)) {
           throw new Error(`fero: a batch of group ${it.group.group} for sub ${it.sub}, a reader of group ${held.group} or of another resource`)
         }
         this.#guard('local reader', () => held.reader.batch(it.group, it.batch))
@@ -635,7 +630,7 @@ export class Main {
     // has no resource, and none starts (2.9, "In Node", item 10).
     const gone = ask.check !== null
       ? this.#closedNames.has(ask.check.name) && (r === undefined || !r.ready)
-      : r === undefined && this.#closedIds.some((x) => sameId(x, ask.resource))
+      : r === undefined && this.#closedIds.some((x) => sameBytes(x, ask.resource))
     if (gone) return
     if (r === undefined || !r.ready || r.id === null) throw new Error(`fero: a call ${ask.ask} on link ${link} to a resource this life has not opened`)
     const k = runKey(link, ask.ask)
@@ -663,7 +658,7 @@ export class Main {
     this.#reacting = true
     const run = new Run(place)
     this.#runs.set(k, run)
-    if (method === undefined) run.deny(NO_SUCH_METHOD, call.method)
+    if (method === undefined) run.deny(NO_SUCH_METHOD, namesOf(r.methods))
     // Its path is checked before its handler runs (`call-path.1`). Off, it runs on any path.
     else if (rule('call-path.1', () => !fits(method, ask.rows.length, ask.path.length, depthOf(name)), false)) run.deny(BAD_PATH, call.method)
     else run.start(method.run, call.arg, [...ask.rows, ...ask.path])
@@ -711,12 +706,12 @@ export class Main {
 
   /**
    * Opens `name` as a server's resource: call 8 while it is not open, a stream's with `rows`
-   * false, else the open already made, whatever `rows` says (open.ts checks it against
-   * `keepsRows` first). Gives a promise that settles once kind 10 names its number.
+   * false, else the open already made, whatever `rows` and `methods` say (open.ts checks them
+   * first). Gives a promise that settles once kind 10 names its number.
    */
-  open(name: string, rows = true): Promise<void> {
+  open(name: string, rows = true, methods: Methods | null = null): Promise<void> {
     this.#reacting = true
-    return (this.#byName.get(name) ?? this.#make(name, false, rows)).opened
+    return (this.#byName.get(name) ?? this.#make(name, false, rows, methods)).opened
   }
 
   /** Opens a system resource with no handle and no check: the shell and the world each open `#sessions` this way at a life's start. */
@@ -724,34 +719,27 @@ export class Main {
     if (!this.#byName.has(name)) this.#make(name, true)
   }
 
-  #make(name: string, system = false, rows = true): Res {
-    const number = this.#line().open(name, rows ? NO_OPTIONS : NO_ROWS)
+  #make(name: string, system = false, rows = true, methods: Methods | null = null): Res {
+    const options = openingOf(rows, methods)
+    const number = this.#line().open(name, options)
     if (this.#byNumber.has(number)) throw new Error(`fero: Node gave ${name} the number of an open resource, ${number}`)
     let done: () => void = () => {}
     let fail: (e: Error) => void = () => {}
     const opened = new Promise<void>((ok, no) => { done = ok; fail = no })
     // A system resource's open has no one waiting on it.
     opened.catch(() => {})
-    const r: Res = { name, number, opened, done, fail, ready: false, handles: 0, id: null, layout: [], methods: null, system, backed: null, copy: null, holder: null }
-    if (!this.#rows.has(name)) this.#rows.set(name, rows)
+    const r: Res = { name, number, opened, done, fail, ready: false, handles: 0, id: null, layout: [], methods, system, backed: null, copy: null, holder: null }
+    if (!this.#first.has(name)) this.#first.set(name, { rows, options })
     this.#byName.set(name, r)
     this.#byNumber.set(number, r)
     return r
   }
 
-  /** Whether `name` keeps rows, as its first open in this life gave it, closed since or not: false for a stream; undefined before that open. */
-  keepsRows(name: string): boolean | undefined { return this.#rows.get(name) }
+  /** What `name`'s first open in this life gave, closed since or not: whether it keeps rows, and call 8's options; undefined before that open. */
+  first(name: string): { readonly rows: boolean, readonly options: Uint8Array } | undefined { return this.#first.get(name) }
 
-  /** Whether `name` holds a method table in this life. */
-  holdsMethods(name: string): boolean { return this.#byName.get(name)?.methods != null }
-
-  /** Gives `name`, opened, its method table: once a life (2.9). */
-  giveMethods(name: string, table: Methods): void {
-    const r = this.#byName.get(name)
-    if (r === undefined) throw new Error(`fero: methods for ${name}, which is not open`)
-    if (r.methods !== null) throw new Error(`fero: ${name} was given its methods already`)
-    r.methods = table
-  }
+  /** Whether `name` is open. */
+  isOpen(name: string): boolean { return this.#byName.has(name) }
 
   /** Each open kind 15 named, while it is open: health lists it until its home group names a leader. */
   holders(): Holder[] {
@@ -775,7 +763,7 @@ export class Main {
 
   /** The open resource whose id is `id`: a look through all of them, since a life opens few. */
   #withId(id: Uint8Array): Res | undefined {
-    for (const r of this.#byNumber.values()) if (r.id !== null && sameId(r.id, id)) return r
+    for (const r of this.#byNumber.values()) if (r.id !== null && sameBytes(r.id, id)) return r
     return undefined
   }
 
@@ -903,7 +891,7 @@ export class Main {
    */
   sub(message: Uint8Array, reader: LocalReader): number {
     if (message[0] !== SUB || message.length < MESSAGE_HEAD) throw new Error('fero: a local reader takes one SUB message')
-    const s = readSub(message.subarray(MESSAGE_HEAD))
+    const s = readSub(message[1] as number, message.subarray(MESSAGE_HEAD))
     if (this.#readers.has(s.sub)) throw new Error(`fero: sub ${s.sub} is already a reader's`)
     this.#line().sub(message)
     this.#readers.set(s.sub, { reader, resource: s.resource, group: s.group })

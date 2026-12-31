@@ -141,7 +141,7 @@ impl Node {
         }
         for (link, sub, body) in p.subs {
             if reached {
-                self.serve(remote(link), wire::flow::sub(&body).expect(KEPT));
+                self.serve(remote(link), wire::flow::sub(wire::flow::FRESH, &body).expect(KEPT));
             } else {
                 self.unserved(link, sub, None, out);
             }

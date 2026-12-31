@@ -280,30 +280,8 @@ pub enum EndItem {
     Time(u64),
 }
 
-/// One fact of a copy's applied tables.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum TableItem {
-    Seq {
-        slot: u32,
-        seq: u64,
-    },
-    Mark {
-        slot: u32,
-        stream: u64,
-        mark: u64,
-    },
-    /// An answer kept for a stream's number, and the entry that holds it.
-    Kept {
-        slot: u32,
-        stream: u64,
-        number: u64,
-        code: u8,
-        version: Option<Version>,
-        current: Option<Version>,
-        index: u64,
-    },
-    Time(u64),
-}
+/// One fact of a copy's applied tables, never a row.
+pub type TableItem = EndItem;
 
 /// What a copy counts of its own work.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

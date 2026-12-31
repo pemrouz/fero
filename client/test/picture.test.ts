@@ -8,7 +8,7 @@ import { RETRY } from '../src/codec/code.ts'
 import { ONE_READ, PARTITION } from '../src/codec/flow.ts'
 import { versionText } from '../src/codec/version.ts'
 import { Script, settle, settled, type Any, type ServerSub } from './script.ts'
-import { K, J, M, X, slot, start, go, whole, subOf, keeper, placeOf, valueBytes, plain } from './reading.ts'
+import { K, J, M, X, slot, start, go, whole, subOf, keeper, placed, placeOf, valueBytes, plain } from './reading.ts'
 
 // ---- What a picture changes ----
 
@@ -30,7 +30,7 @@ test('a picture: held rows it lacks are removed, rows whose version differs are 
   s.tick(AGAIN_MS)
   await settle()
   const again = whole(s, 0)
-  assert.ok(again.sub.cursor.length > 0, 'it went with its cursor')
+  assert.ok(placed(again), 'it went with its cursor')
   // The server answers with a picture: K changed, J the same, M gone.
   const book = s.book()
   s.snap(again.link, {

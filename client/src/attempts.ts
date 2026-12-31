@@ -6,6 +6,7 @@
 import { rule } from './rule.ts'
 import { type AskBody, type AskHead } from './codec/ask.ts'
 import { type Answer } from './codec/answer.ts'
+import { type SlotAt } from './codec/cursor.ts'
 import { BAD_PATH, DONE, FENCED, GAP, MOVED, NO_LEADER, RETRY, UNKNOWN, WRONG_CLUSTER } from './codec/code.ts'
 import { VERSION } from './codec/frame.ts'
 import { slotOfStep } from './codec/slot.ts'
@@ -21,7 +22,7 @@ import { Queue } from './queue.ts'
 import { NOT_NOW_MS, notNow } from './route.ts'
 import { AGAIN_MS, type Net } from './net.ts'
 import { type Selections } from './select.ts'
-import { type Attempt, type Grant, gapAgain, isLatest, leftOut, neverLogged, numbersOf } from './attempt.ts'
+import { type Attempt, type Grant, before, gapAgain, isLatest, leftOut, neverLogged, numbersOf } from './attempt.ts'
 import { type Stream, type Streams } from './stream.ts'
 import { type Tally, ackOf, bodyOf, refusalOf } from './write.ts'
 
@@ -84,8 +85,17 @@ const under = (stream: Stream, resource: string, slot: number | null): Pick<Atte
 const keyOf = (a: Attempt): readonly string[] | undefined => (a.items === undefined ? a.key : undefined)
 
 /** The FeroError `a` ends with at an answer's refusal: a call's `bad-path` says how a method names its place. */
+/**
+ * Where `a`, answered done, wrote (spec/METHODS.md pick 20); null where its answer does not say: a
+ * call that wrote more than it names, and a repeat whose answer is no longer kept.
+ */
+const wroteOf = (a: Attempt, { places, version, skipped }: Answer): readonly SlotAt[] | null => {
+  if (a.kind === 'call') return places?.length === 0 ? null : places ?? []
+  return version !== null && a.slot !== null ? [{ slot: a.slot, at: version }] : skipped ? null : []
+}
+
 const refusal = (a: Attempt, ans: Answer, outcome: 'refused' | 'unknown'): Error =>
-  refusalOf(ans, { ...(a.body.kind === 'call' && ans.code === BAD_PATH ? MISPLACED : {}), outcome, resource: a.resource, key: keyOf(a), attempt: a.name, retryAfter: ans.retryAfter ?? undefined }, a.body.kind === 'item' && a.body.kept === true)
+  refusalOf(ans, { ...(a.body.kind === 'call' && ans.code === BAD_PATH ? MISPLACED : {}), outcome, resource: a.resource, key: keyOf(a), attempt: a.name, retryAfter: ans.retryAfter ?? undefined }, a.body)
 
 /** The attempts not ended. */
 export class Attempts {
@@ -430,7 +440,7 @@ export class Attempts {
     const paced = this.#paced(a)
     if ((!paced && this.#granting === 0) || a.place !== null) return false
     const g = this.#grantOf(a.resource, group)
-    if (rule('admission-credits.1', () => (paced && g.out >= g.most) || g.waiting.some((b) => b.stream === a.stream && b.slot === a.slot && b.number < a.number), false)) {
+    if (rule('admission-credits.1', () => (paced && g.out >= g.most) || g.waiting.some((b) => before(b, a)), false)) {
       a.state = 'grant'
       a.place = g
       g.waiting.push(a)
@@ -502,7 +512,7 @@ export class Attempts {
     let at: number | null = null
     for (const a of this.#notNow) {
       if (a.state !== 'again') this.#notNow.delete(a)
-      else if (at === null || a.at < at) at = a.at
+      else if (a.at < (at ?? Infinity)) at = a.at
     }
     return at
   }
@@ -562,6 +572,8 @@ export class Attempts {
     // slot or group: no position here (spec/SURFACE.md 5.16).
     const seen = ans.code === DONE ? ans.version : ans.code === FENCED ? null : ans.current
     if (seen !== null && res !== undefined && a.slot !== null) this.#reads.positions(res).see(a.slot, seen)
+    // And each place a call's run wrote (spec/METHODS.md pick 20).
+    if (ans.places != null && res !== undefined) this.#reads.positions(res).seeAll(ans.places)
     const routes = res?.routes ?? null
     const group = a.slot === null || routes === null ? null : routes.groupOf(a.slot)
     // A write's answer carries its group's grant, which holds until the next (5.19 pick 7).
@@ -575,6 +587,7 @@ export class Attempts {
     const onLine = this.#links.line !== null
     switch (ans.code) {
       case DONE:
+        a.stream.onWrote?.(wroteOf(a, ans), a.kind === 'call')
         if (a.kind === 'call') this.#end(a, true, ans.result?.value, false)
         else {
           const at = ans.version
@@ -592,6 +605,7 @@ export class Attempts {
       case GAP:
         // Again at once; a write with every lower open write of its stream, in order (`stream-numbers.6`).
         a.clear = true
+        if (this.#waitsCall(a)) return this.#again(a, 0, true)
         for (const b of [a, ...(a.kind === 'call' ? [] : gapAgain(a, this.#open))]) this.#again(b, GAP_MS)
         return
       case RETRY: case NO_LEADER:
@@ -637,21 +651,28 @@ export class Attempts {
    * `a` goes again after `ms`; on the line at once, in the turn that took its answer, but a copy
    * refused `retry`, `no-leader` or `moved`, or a write's told `unknown` (`notNow`), which waits
    * the line wait. Off the line such a copy told a retry after of 0, or `unknown`, waits
-   * `NOT_NOW_MS`, or less at a new leader (2.4).
+   * `NOT_NOW_MS`, or less at a new leader (2.4). One behind a call waits for its end.
    */
   #again(a: Attempt, ms: number, notNow = false): void {
     if (a.state === 'done') return
     this.#notNow.delete(a)
-    if (this.#links.line !== null) {
-      ms = notNow ? this.#lineWait : 0
+    const line = this.#links.line !== null
+    if (notNow && (line || ms === 0)) {
+      ms = this.#waitsCall(a) ? Infinity : line ? this.#lineWait : NOT_NOW_MS
       if (ms > 0) this.#notNow.add(a)
-    } else if (notNow && ms === 0) {
-      ms = NOT_NOW_MS
-      this.#notNow.add(a)
-    }
+    } else if (line) ms = 0
     a.state = 'again'
     a.at = this.#net.now + ms
     if (ms === 0) this.#net.poke()
+  }
+
+  /**
+   * Whether no copy of `a` can be taken yet, however long it waits: a call before it to its
+   * partition is open, whose run may still write (`stream-numbers.16`), or one before it waits so
+   * (2.4, "The wait after not now").
+   */
+  #waitsCall(a: Attempt): boolean {
+    return this.#open.some((b) => b.state !== 'done' && before(b, a) && ((b.kind === 'call' && b.key[0] === a.key[0]) || b.at === Infinity))
   }
 
   /**
@@ -667,6 +688,8 @@ export class Attempts {
       a.place = null
     }
     a.state = 'done'
+    // A call that did not end done may have written, as may anything that ended `unknown`.
+    if (!ok && (a.kind === 'call' || (value as FeroError).outcome === 'unknown')) a.stream.onWrote?.(null, a.kind === 'call')
     if (state === 'lease') this.#unheld(a)
     const at = state === 'line' ? this.#line.indexOf(a) : -1
     if (at >= 0) this.#line.splice(at, 1)
@@ -678,6 +701,7 @@ export class Attempts {
     // in line was never kept.
     if (a.slot !== null && a.life === a.stream.life && state !== 'line') a.stream.settle(a.resource, a.slot, a.number, hole)
     if (place !== null) this.#freed(place)
+    if (this.#notNow.size > 0) this.resend((b) => b.at === Infinity && before(a, b) && !this.#waitsCall(b))
     if (!waits) a.end(ok, value)
     this.#fromLine()
   }

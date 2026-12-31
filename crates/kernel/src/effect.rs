@@ -13,6 +13,7 @@
 
 use alloc::vec::Vec;
 
+use wire::cursor::put_slots;
 use wire::num::len32;
 use wire::Version;
 
@@ -63,7 +64,7 @@ impl Answer {
 
 /// Where some bytes sit in a buffer of the effects: a notice's in
 /// [`Effects::arena`], a call's value in [`Effects::results`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Span {
     pub at: u32,
     pub len: u32,
@@ -164,6 +165,9 @@ pub struct CallEnd {
     /// Its value's bytes in [`Effects::results`] (SHAPES 4): the return
     /// value or an op's result with code 0, else the refusal's reason.
     pub value: Span,
+    /// Where the call's run wrote, a slot list's bytes beside its value's;
+    /// empty when the answer names no place (spec/METHODS.md pick 20).
+    pub places: Span,
 }
 
 /// What the judge made of one ask.
@@ -322,7 +326,7 @@ impl Effects {
         if hand != 0 {
             self.hands.push(HandAnswer { answer: self.count(), number: hand });
         }
-        self.end(a, value);
+        self.end(a, value, None);
     }
 
     /// Names the answer at place `answer` a handed-in write's, numbered
@@ -331,12 +335,18 @@ impl Effects {
         self.hands.push(HandAnswer { answer, number });
     }
 
-    /// Gives a call's answer at its handler's end, with its value's bytes.
-    pub(crate) fn end(&mut self, a: Answer, value: &[u8]) {
-        let at = len32(&self.results).expect("kernel: a step's values are below 4 GiB");
-        let len = len32(value).expect("kernel: a value is below 4 GiB");
+    /// Gives a call's answer at its handler's end, with its value's bytes
+    /// and, if it names any, the places its run wrote.
+    pub(crate) fn end(&mut self, a: Answer, value: &[u8], places: Option<&[(u16, Version)]>) {
+        let to = |b: &[u8]| len32(b).expect("kernel: a step's values are below 4 GiB");
+        let at = to(&self.results);
         self.results.extend_from_slice(value);
-        self.ends.push(CallEnd { answer: self.count(), value: Span { at, len } });
+        let mid = to(&self.results);
+        if let Some(places) = places {
+            put_slots(&mut self.results, places);
+        }
+        let (value, places) = (Span { at, len: mid - at }, Span { at: mid, len: to(&self.results) - mid });
+        self.ends.push(CallEnd { answer: self.count(), value, places });
         self.answers.push(a);
     }
 }

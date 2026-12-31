@@ -23,8 +23,8 @@ These pages steer the build: a change starts here, then goes to the code. [STATU
 
 Counted by the tools from `ledger.json`; the gate fails if these lines drift.
 
-Records by layer: L0 88, L1 228, L2 126, L3 151, L4 115, L5 107, D 57.
-Records by slice: S0 0, S1 275, S2 142, S3 57, S4 160, S5 78, S6 84, S7 22, S8 54.
+Records by layer: L0 88, L1 228, L2 126, L3 151, L4 112, L5 107, D 57.
+Records by slice: S0 0, S1 275, S2 142, S3 57, S4 157, S5 78, S6 84, S7 22, S8 54.
 
 ## The bars
 

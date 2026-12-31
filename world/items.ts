@@ -31,19 +31,17 @@
 //   15 an open that waits for a holder: the resource number, then the wall time of its open
 //
 // Anything else is refused, naming the item and what failed, so the runner fails the seed.
-// `readHandIn` reads call 1's entries the same way: own asks, and runs' hand-ins
-// (SHAPES 10.2), so the `turn` monitor knows each write a run handed in, and the notes.
+// Call 1's entries are read as strictly by the server's test reader (server/test/hands.ts).
 import { Reader } from '../client/src/codec/num.ts'
 import { readId16 } from '../client/src/codec/cursor.ts'
 import { readPosition } from '../client/src/codec/version.ts'
 import { readBatch } from '../client/src/codec/batch.ts'
 import { readEnd } from '../client/src/codec/flow.ts'
 import { readAnswer } from '../client/src/codec/answer.ts'
-import { readAsk, readAskWrite } from '../client/src/codec/ask.ts'
+import { readAsk } from '../client/src/codec/ask.ts'
 import { readValue } from '../client/src/codec/value.ts'
 import { ANSWER, ASK } from '../client/src/codec/frame.ts'
 import { RETRY } from '../client/src/codec/code.ts'
-import { NOTES, readNotes } from '../server/test/notes.ts'
 
 export const BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, AGAIN = 8, ANSWERS = 9, OPENED = 10, ENDED = 11, FRESH = 12, MORE = 13, WAITS = 15
 
@@ -219,7 +217,7 @@ export const readItems = (buf: Uint8Array, n: number): Item[] => {
         }
         case ENDED: {
           const number = r.varint()
-          const end = readEnd(body.subarray(r.at))
+          const end = readEnd(0, body.subarray(r.at))
           // The item's sub number and the END body's name one subscription (SHAPES 10.3 kind 11, 7.6).
           if (end.sub !== number) fail(at, kind, `sub ${number} with an END body for sub ${end.sub}`)
           items.push({ kind, number })
@@ -257,55 +255,4 @@ export const readItems = (buf: Uint8Array, n: number): Item[] => {
     }
   }
   return items
-}
-
-/** One run's hand-in as call 1 carried it: its call's link and ask, and its changes' numbers. */
-export interface HandEntry { link: number, ask: number, numbers: number[] }
-
-/**
- * Call 1's entries, read strictly: each a local link, a verb, flags, a length and that many
- * bytes. An own ask is a whole ASK message's verb and body; a run's hand-in (verb 0, flags 0) is
- * SHAPES 10.2's bytes: the group, the link and ask, the outcome with its code and value, then
- * the changes, each numbered above the one before, and nothing after. The notes (verb 255, flags
- * 0) come once at most, last, and are counted.
- */
-export const readHandIn = (buf: Uint8Array): { own: number, hands: HandEntry[], notes: number } => {
-  const r = new Reader(buf)
-  let own = 0, notes = 0
-  const hands: HandEntry[] = []
-  while (!r.done()) {
-    r.u32()
-    const verb = r.u8()
-    const flags = r.u8()
-    const body = r.take(r.u32())
-    if (verb === ASK) {
-      readAsk(flags, body)
-      own++
-      continue
-    }
-    if (verb === NOTES && flags === 0) {
-      notes = readNotes(body).length
-      if (!r.done()) throw new Error('call 1: an entry after the notes')
-      continue
-    }
-    if (verb !== 0 || flags !== 0) throw new Error(`call 1: an entry of verb ${verb}, flags ${flags}`)
-    const h = new Reader(body)
-    h.take(18)
-    const link = h.u32()
-    const ask = h.varint()
-    const outcome = h.u8()
-    if (outcome === 1) readValue(h)
-    else if (outcome === 2) { h.u8(); readValue(h) } else if (outcome !== 0) throw new Error(`call 1: a hand-in of outcome ${outcome}`)
-    const count = h.varint()
-    const numbers: number[] = []
-    for (let k = 0; k < count; k++) {
-      const n = h.varint()
-      if (n <= (numbers[numbers.length - 1] ?? 0)) throw new Error(`call 1: a hand-in's change numbered ${n}`)
-      numbers.push(n)
-      readAskWrite(h)
-    }
-    if (!h.done()) throw new Error('call 1: bytes after a hand-in\'s last change')
-    hands.push({ link, ask, numbers })
-  }
-  return { own, hands, notes }
 }

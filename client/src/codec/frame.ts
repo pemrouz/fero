@@ -67,19 +67,20 @@ const U32_MAX = 0xffffffff
 /**
  * The flag bits a verb read here names: PING's state (bit 0 draining, bit 1 retiring), ASK's
  * resource check (bit 0; bit 1 is kept for slice 7's trace context, so it is not named yet),
- * ANSWER's five, SUB's fresh read (bit 0), and SNAP's part (bit 0 first, bit 1 last, bit 2 cut, bit 3 piece). HELLO, DELTA, END,
- * CREDIT, LOOKUP and LISTING name none. VerbNotYet for a verb SHAPES 11.1 lists that is not read here, BadVerb for one it does
+ * ANSWER's six, SUB's fresh read (bit 0) and its place (bit 1), SNAP's part (bit 0 first, bit 1 last, bit 2 cut, bit 3 piece)
+ * and its entry (bit 4), a DELTA's and an END's entries (bit 0). HELLO, CREDIT, LOOKUP and LISTING name none. VerbNotYet for a verb SHAPES 11.1 lists that is not read here, BadVerb for one it does
  * not list.
  */
 export const flagsNamed = (verb: number): number => {
   switch (verb) {
-    case HELLO: case DELTA: case END: case CREDIT: case LOOKUP: case LISTING: return 0
+    case HELLO: case CREDIT: case LOOKUP: case LISTING: return 0
+    case ASK: case DELTA: case END: return 0b1
     // Bits 2 (disk full) and 3 (drained) are a member's alone (SHAPES 7.3 PING field 2): Node pings
     // member links only (spec/SHELL.md 2.6, `link-pings.1`), so no client link carries them.
     case PING: return 0b11
-    case SNAP: return 0b1111
-    case ASK: case SUB: return 0b1
-    case ANSWER: return 0b1_1111
+    case SUB: return 0b11
+    case SNAP: return 0b1_1111
+    case ANSWER: return 0b11_1111
     case DOOR: case DIAG: throw new Refused('VerbNotYet')
     default:
       if (verb >= VOTE && verb <= REPAIRED) throw new Refused('VerbNotYet')

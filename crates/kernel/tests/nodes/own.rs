@@ -14,7 +14,7 @@ use wire::line::NOTES_VERB;
 impl T {
     /// One hand-in of `asks`, each on local link 0: the count Node took,
     /// with nothing sent on a link.
-    fn hand(&mut self, asks: &[W]) -> u64 {
+    pub(super) fn hand(&mut self, asks: &[W]) -> u64 {
         let b: Vec<u8> = asks.iter().flat_map(|w| entry(0, w)).collect();
         self.step(NodeIn::Line(LineCall::HandIn(&b)));
         self.out.line

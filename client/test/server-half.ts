@@ -1,5 +1,5 @@
 // The server's half of the codec, for tests and the world alone: what the kernel writes and a
-// client only reads (a record, a batch, a SNAP, a DELTA, a PING), and a CREDIT's read. The twins
+// client only reads (a record, a batch, a SNAP, a DELTA, a PING, an ANSWER), and a CREDIT's read. The twins
 // of wire's writers, byte for byte, by the shared golden files. No product file imports it
 // (wall 1), so no app loads it.
 //
@@ -16,12 +16,21 @@
 // **A batch**: a term, base or time of 2^53 or more is refused as a record's number is. The 1 MB
 // cap is not checked here (SHAPES question 27), nor whether the group, term, offset or time are
 // right, which the leader judges.
+//
+// **An answer** puts a field only with the code or flag that carries it: one given that the bytes
+// cannot hold, or missing where they need one, is Unencodable.
+import {
+  type Answer, type CheckAnswer, HAS_CHECK, HAS_GRANT, HAS_PLACES, HAS_RESULT, HAS_VERSION, NO_LEADER_HINT, SKIPPED,
+  checkAnswerFlags, hasCurrent, hasHome, hasReason, hasRetry, hasWhere,
+} from '../src/codec/answer.ts'
+import { checkStage } from '../src/codec/ask.ts'
 import { type Head, CRC_LEN, ENTRY_RECORDS, HEAD } from '../src/codec/batch.ts'
 import { type Step, HAS_MARK, HAS_MORE, changeBits, putChange, putSteps, step, whole } from '../src/codec/change.ts'
 import { crc32 } from '../src/codec/crc.ts'
-import { putSlots } from '../src/codec/cursor.ts'
-import { type CutRow, type Delta, type Snap, CUT, FIRST, LAST, PIECE, ROWS, ROW_CAP, putRowKey } from '../src/codec/flow.ts'
-import { DELTA, PING, SNAP, beginMessage, endMessage } from '../src/codec/frame.ts'
+import { isNamed } from '../src/codec/code.ts'
+import { type EntryAt, PLACES_MOST, checkId16, putSlots } from '../src/codec/cursor.ts'
+import { type CutRow, type Delta, type Run, type Snap, CUT, DELTA_AT, FIRST, LAST, PIECE, ROWS, ROW_CAP, SNAP_AT, putRowKey } from '../src/codec/flow.ts'
+import { ANSWER, DELTA, PING, SNAP, beginMessage, endMessage, message } from '../src/codec/frame.ts'
 import { type Ping, DRAINING, RETIRING } from '../src/codec/link.ts'
 import { Reader, Refused, SAFE_END, Writer, checkList, checkUint, isWide, varintLen } from '../src/codec/num.ts'
 import {
@@ -29,9 +38,9 @@ import {
   OUTCOME_ROOM_NOTHING, REASONS, SKIPPED_BITS, checkMoreFields, checkSafe, isMarkStream, readRecordLoose,
 } from '../src/codec/record.ts'
 import { SLOTS } from '../src/codec/slot.ts'
-import { putBytes } from '../src/codec/text.ts'
+import { putBytes, putText } from '../src/codec/text.ts'
 import { putValue } from '../src/codec/value.ts'
-import { putPosition } from '../src/codec/version.ts'
+import { type Parts, putPosition } from '../src/codec/version.ts'
 
 const U32_MAX = 0xffffffff
 
@@ -260,7 +269,9 @@ export const putBatch = (w: Writer, head: Head, records: readonly LogRecord[]): 
 // ---- Messages ----
 
 /** A SNAP to put: `cut`, `piece` and `head` may be left out for a part of whole rows alone. */
-export type SnapOut = Omit<Snap, 'cut' | 'piece' | 'head'> & { cut?: boolean, piece?: Uint8Array | null, head?: CutRow | null }
+export type SnapOut = Omit<Snap, 'cut' | 'piece' | 'head' | 'at'> & { cut?: boolean, piece?: Uint8Array | null, head?: CutRow | null, at?: EntryAt | null }
+/** A DELTA as a test writes it: with `whole`, each run says its entry's index. */
+export type DeltaOut = Omit<Delta, 'whole' | 'runs'> & { whole?: boolean, runs: (Omit<Run, 'index'> & { index?: number })[] }
 
 /** Puts a value as `bytes`: its length, then its bytes. One byte is kept for the length and moved over if it is longer. */
 const putValueBytes = (w: Writer, v: unknown): void => {
@@ -291,18 +302,21 @@ export const putSnap = (w: Writer, s: SnapOut): void => {
   const cut = s.cut ?? false
   const piece = s.piece ?? null
   const head = s.head ?? null
+  const entry = s.at ?? null
   try {
     if (typeof s.first !== 'boolean' || typeof s.last !== 'boolean' || typeof cut !== 'boolean') throw new Refused('Unencodable', 'a part that is not true or false')
     if ((s.first && piece !== null) || (s.last && cut)) throw new Refused('BadFlags', s.last && cut ? 'a last part that ends inside a row' : 'a first part with a piece')
+    if (entry !== null && !s.last) throw new Refused('BadFlags', 'an entry on a part that is not the last')
     if (!cut && head !== null) throw new Refused('Unencodable', 'a cut row on a part not flagged cut')
     if (cut && head === null && s.rows.length > 0) throw new Refused('Unencodable', 'a cut part whose last row is whole')
-    const at = beginMessage(w, SNAP, (s.first ? FIRST : 0) | (s.last ? LAST : 0) | (cut ? CUT : 0) | (piece !== null ? PIECE : 0))
+    const at = beginMessage(w, SNAP, (s.first ? FIRST : 0) | (s.last ? LAST : 0) | (cut ? CUT : 0) | (piece !== null ? PIECE : 0) | (entry !== null ? SNAP_AT : 0))
     const wide = isWide(s.sub, 'sub number')
     w.varint(wide ? 0 : s.sub)
     w.u16(ROWS)
     if (s.last) {
       if (s.place === null) throw new Refused('Unencodable', 'a last part with no place')
-      putSlots(w, s.place, false)
+      if (entry !== null) putPosition(w, entry.epoch, entry.index)
+      putSlots(w, s.place, entry !== null)
     } else if (s.place !== null) {
       throw new Refused('Unencodable', 'a place on a part that is not the last')
     }
@@ -335,16 +349,18 @@ export const putSnap = (w: Writer, s: SnapOut): void => {
 }
 
 /** Puts a DELTA message. A refusal leaves the writer as it was. */
-export const putDelta = (w: Writer, d: Delta): void => {
+export const putDelta = (w: Writer, d: DeltaOut): void => {
   const start = w.n
+  const whole = d.whole === true
   try {
-    const at = beginMessage(w, DELTA, 0)
+    const at = beginMessage(w, DELTA, whole ? DELTA_AT : 0)
     let wide = isWide(d.sub, 'sub number')
     w.varint(wide ? 0 : d.sub)
     putSlots(w, d.touched, false)
     checkList(d.runs, 'runs')
     if (d.runs.length === 0) throw new Refused('BadCount', 'a DELTA of no run')
     w.varint(d.runs.length)
+    let before = 0
     for (const run of d.runs) {
       const step = isWide(run.timeStep, 'time step')
       wide = wide || step
@@ -352,6 +368,15 @@ export const putDelta = (w: Writer, d: Delta): void => {
       checkList(run.records, 'records')
       if (run.records.length === 0) throw new Refused('BadCount', 'a run of no record')
       w.varint(run.records.length)
+      if (whole) {
+        const { index } = run
+        if (index === undefined) throw new Refused('Unencodable', 'a whole\'s run with no index')
+        if (index <= before) throw new Refused('BadCount', 'a run at the entry of the one before')
+        const far = isWide(index, 'index')
+        wide = wide || far
+        w.varint(far ? 1 : index - before)
+        before = index
+      }
       // A record's number past 2^53 is refused at the message's end, as the read refuses it.
       for (const rec of run.records) wide = putRecordLoose(w, rec) || wide
     }
@@ -383,4 +408,105 @@ export const putPing = (w: Writer, p: Ping): void => {
   const at = beginMessage(w, PING, (p.draining ? DRAINING : 0) | (p.retiring ? RETIRING : 0))
   w.u64n(p.clock)
   endMessage(w, at)
+}
+
+// ---- An answer ----
+
+/** Puts a resource check's answer (field 12); gives true when an incarnation is 2^53 or more. */
+const putCheckAnswer = (w: Writer, c: CheckAnswer): boolean => {
+  w.raw(checkId16(c.resource, 'resource id'))
+  w.u8(checkUint(c.version, 0xff, 'protocol version'))
+  let wide = isWide(c.incarnation, 'incarnation')
+  w.varint(wide ? 0 : c.incarnation)
+  checkList(c.layout, 'layout runs')
+  w.varint(c.layout.length)
+  let next = 0
+  let before = -1
+  for (const run of c.layout) {
+    const first = checkUint(run.first, 0xffff, 'first slot')
+    const past = isWide(run.len, 'run length')
+    const group = checkUint(run.group, 0xffff, 'group number')
+    if (past || first !== next || run.len === 0 || run.len > SLOTS - next) throw new Refused('BadLayout', 'a run that is not where the last ended')
+    if (group === before) throw new Refused('BadLayout', 'two touching runs of one group')
+    w.u16(first)
+    w.varint(run.len)
+    w.u16(group)
+    w.u32(0)
+    before = group
+    next += run.len
+  }
+  if (next !== SLOTS) throw new Refused('BadLayout', 'a layout that does not end at slot 4,096')
+  checkList(c.groups, 'groups')
+  w.varint(c.groups.length)
+  const listed = new Set<number>()
+  let last = -1
+  for (const g of c.groups) {
+    const number = checkUint(g.number, 0xffff, 'group number')
+    w.u16(number)
+    wide = isWide(g.incarnation, 'incarnation') || wide
+    w.varint(wide ? 0 : g.incarnation)
+    checkList(g.members, 'members')
+    w.varint(g.members.length)
+    let peerBefore = -1n
+    for (const m of g.members) {
+      if (!(typeof m.peer === 'bigint' && m.peer >= 0n && m.peer < 1n << 64n)) throw new Refused('Unencodable', `a peer id of ${String(m.peer)}`)
+      w.u64(m.peer)
+      w.raw(checkId16(m.id, 'member id'))
+      putText(w, m.address)
+      if (m.peer <= peerBefore) throw new Refused('BadLayout', 'members that do not rise by peer id')
+      peerBefore = m.peer
+    }
+    const leader = checkUint(g.leader, 0xff, 'leader hint')
+    if (leader !== NO_LEADER_HINT && leader >= g.members.length) throw new Refused('BadCode', 'a leader hint past the members')
+    w.u8(leader)
+    if (number <= last) throw new Refused('BadLayout', 'groups that do not rise')
+    last = number
+    listed.add(number)
+  }
+  if (c.layout.some((run) => !listed.has(run.group))) throw new Refused('BadLayout', 'a run whose group is not listed')
+  return wide
+}
+
+/** Puts an ANSWER message in its one legal form. A refusal leaves the writer as it was. */
+export const putAnswer = (w: Writer, a: Answer): void => {
+  if (typeof a.skipped !== 'boolean') throw new Refused('Unencodable', `skipped of ${String(a.skipped)}`)
+  const grant = a.grant ?? null
+  const places = a.places ?? null
+  const flags = (a.skipped ? SKIPPED : 0) | (a.check !== null ? HAS_CHECK : 0) | (a.result !== null ? HAS_RESULT : 0) | (a.version !== null ? HAS_VERSION : 0)
+    | (grant !== null ? HAS_GRANT : 0) | (places !== null ? HAS_PLACES : 0)
+  message(w, ANSWER, flags, () => {
+    let wide = isWide(a.ask, 'ask number')
+    w.varint(wide ? 0 : a.ask)
+    w.u8(checkStage(a.stage))
+    const code = checkUint(a.code, 0xff, 'code')
+    if (!isNamed(code)) throw new Refused('BadCode', `code ${code}`)
+    w.u8(code)
+    checkAnswerFlags(flags, code)
+    if (a.version !== null) putPosition(w, a.version.epoch, a.version.seq)
+    // A field rides only with the code that carries it, so it arrives as it was given.
+    const carried = (has: boolean, v: unknown, what: string): boolean => {
+      if (has !== (v !== null)) throw new Refused('Unencodable', has ? `code ${code} with no ${what}` : `a ${what} with code ${code}`)
+      return has
+    }
+    if (carried(hasRetry(code), a.retryAfter, 'retry after')) {
+      wide = isWide(a.retryAfter, 'retry after') || wide
+      w.varint(wide ? 0 : a.retryAfter as number)
+    }
+    if (carried(hasWhere(code), a.where, 'where')) putText(w, a.where as string)
+    if (carried(hasCurrent(code), a.current, 'current')) putPosition(w, (a.current as Parts).epoch, (a.current as Parts).seq)
+    if (carried(hasReason(code), a.reason, 'reason')) putText(w, a.reason as string)
+    if (a.result !== null) putValue(w, a.result.value)
+    if (a.check !== null) wide = putCheckAnswer(w, a.check) || wide
+    if (carried(hasHome(code), a.home, 'home incarnation')) {
+      wide = isWide(a.home, 'home incarnation') || wide
+      w.varint(wide ? 0 : a.home as number)
+    }
+    if (grant !== null) {
+      wide = isWide(grant, 'grant') || wide
+      if (grant === 0) throw new Refused('BadCount', 'a grant of 0')
+      w.varint(wide ? 0 : grant)
+    }
+    if (places !== null) putSlots(w, places, true, PLACES_MOST)
+    if (wide) throw new Refused('UnsafeNumber', 'a number of 2^53 or more')
+  })
 }

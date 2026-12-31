@@ -33,7 +33,7 @@ use common::{
 };
 use flow::{Dials, Effect, Effects, Input, LinkId, Links};
 use wire::change::Step;
-use wire::flow::{put_log_read, Start, Until};
+use wire::flow::{put_log_read, At, Start, Until};
 
 #[test]
 #[ignore = "a count, run alone under callgrind"]
@@ -43,7 +43,7 @@ fn a_batchs_count() {
     let mut l = links();
     load(&mut l, &[(s, 0)]);
     for link in [L1, L2, L3, L4] {
-        sub(&mut l, link, 1, &[(s, 0)]);
+        sub(&mut l, link, 1, Some(0));
     }
     let batches: Vec<Vec<u8>> = (0..n)
         .map(|b| {
@@ -79,8 +79,8 @@ fn batches(n: u64) -> Vec<Vec<u8>> {
 fn reader(l: &mut Links, link: LinkId, row: Option<&str>, start: Start) -> Effects {
     let rows: Vec<Step<'_>> = row.into_iter().map(Step::Text).collect();
     let mut msg = Vec::new();
-    put_log_read(&mut msg, 1, &RES, G.group, &[], (&rows, &[]), start, Until::Never).unwrap();
-    step(l, Input::Sub { link, group: G, sub: wire::flow::sub(body(&msg)).unwrap() })
+    put_log_read(&mut msg, 1, &RES, G.group, At::Slots(&[]), (&rows, &[]), start, Until::Never).unwrap();
+    step(l, Input::Sub { link, group: G, sub: wire::flow::sub(msg[1], body(&msg)).unwrap() })
 }
 
 /// Seals once, the network taking each frame: how many there were.

@@ -5,10 +5,12 @@
 //! an end that no later write passes; 'earliest' on a cut log.
 
 use flow::Dials;
-use wire::flow::{Start, Until, EXPIRED, RETRY};
+use wire::flow::{At, Start, Until, EXPIRED, RETRY};
 use wire::Version;
 
-use super::log::{check, drain, field_log, field_rows, gone, got, logged, model, reader, rec_at, serve, serve_with};
+use super::log::{
+    check, drain, field_log, field_rows, gone, got, logged, model, reader, reader_from, rec_at, serve, serve_with,
+};
 use super::*;
 
 /// The rows, beside `log.rs`'s in tests/plants.rs.
@@ -25,7 +27,6 @@ pub const ROWS: Table = &[
     ("a_time_over_raft_entries_alone_waits", a_time_over_raft_entries_alone_waits),
     ("a_time_below_raft_entries_at_the_top_is_found", a_time_below_raft_entries_at_the_top_is_found),
     ("an_end_no_write_passes_ends_at_once", an_end_no_write_passes_ends_at_once),
-    ("an_outcome_past_an_end_place_ends_nothing", an_outcome_past_an_end_place_ends_nothing),
     ("earliest_on_a_cut_log_reads_from_the_cut", earliest_on_a_cut_log_reads_from_the_cut),
     ("earliest_is_told_where_the_cut_left_it", earliest_is_told_where_the_cut_left_it),
 ];
@@ -367,11 +368,11 @@ fn an_end_no_write_passes_ends_at_once() -> Result<(), String> {
     // leaves its group once u1's 2 is fed, the root's once u2's 1 is too
     // (each a batch, so the count fed is the count it gets).
     let recs = [rec(1, "u1", 0), rec(2, "u1", 0), rec(1, "u2", 0), rec(2, "u2", 0), rec(3, "u2", 0)];
-    let (v1, v2) = (Version::new(0, 1).unwrap(), Version::new(0, 2).unwrap());
-    let (at2, both) = ([(a, v2)], [(a, v2), (slot("u2"), v1)]);
-    for (lens, end, want) in [(u1, &at2[..], &[1, 2][..]), ((&[][..], &[][..]), &both[..], &[1, 2, 1])] {
+    let v2 = Version::new(0, 2).unwrap();
+    let (at2, third) = (At::Slots(&[(a, v2)][..]), At::Entry(entry(3)));
+    for (lens, end, want) in [(u1, at2, &[1, 2][..]), ((&[][..], &[][..]), third, &[1, 2, 1])] {
         let (mut l, log) = logged(1, &["u1", "u2"], &recs);
-        reader(&mut l, 1, lens, Start::Earliest, Until::Place(end), &[]);
+        reader_from(&mut l, 1, lens, Start::Earliest, Until::Place(end), At::Slots(&[]));
         step(&mut l, Input::LogFrom { link: L1, sub: 1, first: 1, slots: &[], seqs: &[] });
         for (index, b) in &log[..want.len()] {
             step(&mut l, Input::Past { link: L1, sub: 1, batch: b, applied: *index });
@@ -379,43 +380,6 @@ fn an_end_no_write_passes_ends_at_once() -> Result<(), String> {
         check(l.members(G) == 0, &format!("fed past its end {end:?}, the reader is still a member of its group"))?;
         let (seqs, _, code) = got(&drain(&mut l)?, 1);
         check(seqs == want && code == Some(wire::code::END), &format!("fed past {end:?}: {seqs:?} then {code:?}"))?;
-    }
-    Ok(())
-}
-
-/// An end at a place comes at the first batch with a change past it in a
-/// slot it names (LOG.md pick 2, `log-reader.5`), so a reader gets the
-/// same entries whether the ring still holds an outcome past the end or
-/// has dropped it, which is no change it would read the log for. Red when
-/// an outcome ends it: with the ring whole it ends two batches early.
-fn an_outcome_past_an_end_place_ends_nothing() -> Result<(), String> {
-    // u2 starts at 10, so each record has a sequence of its own.
-    let (a, b) = (slot("u1"), slot("u2"));
-    let log = [
-        batch(&[rec(1, "u1", 1)], T + 1),
-        batch(&[rec(11, "u2", 1)], T + 2),
-        batch(&[outcome(2, "u1")], T + 3),
-        batch(&[rec(12, "u2", 2)], T + 4),
-        batch(&[rec(3, "u1", 3)], T + 5),
-        batch(&[rec(13, "u2", 3)], T + 6),
-    ];
-    let end = [(a, Version::new(0, 1).unwrap())];
-    // The ring whole, from the change after the outcome, and one batch.
-    for (ring, what) in
-        [(1 << 20, "whole"), (log[3..].iter().map(|x| held(x)).sum(), "past the outcome"), (1, "one batch")]
-    {
-        let mut l = links_with(Dials { ring_cap: ring, ..Dials::default() });
-        load(&mut l, &[(a, 0), (b, 10)]);
-        let mut entries = Vec::new();
-        for (index, x) in (1..).zip(&log) {
-            apply_at(&mut l, x, index);
-            entries.push((index, x.clone()));
-        }
-        let fx = reader(&mut l, 1, (&[], &[]), Start::Place, Until::Place(&end), &[(a, 1), (b, 11)]);
-        let (mut seqs, _, code) = got(&serve(&mut l, &fx, &entries, &[], 2)?, 1);
-        // The outcome itself comes where the ring or the log feeds it.
-        seqs.retain(|&q| q != 2);
-        check(seqs == [12] && code == Some(wire::code::END), &format!("the ring {what}: {seqs:?} then {code:?}"))?;
     }
     Ok(())
 }

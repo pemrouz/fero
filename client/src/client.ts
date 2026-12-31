@@ -241,30 +241,11 @@ export class Client {
 
   // ---- What app code issues (2.3, 2.6, 2.9) ----
 
-  /**
-   * The resource an issue names and the handle it came from, or why it takes none: `closed`,
-   * then, for a plain write or a bare mark (`plain`), `methods-only`.
-   */
-  #to(at: Resource | Holder, what: string, plain: 'write' | 'mark' | null): To | FeroError {
+  /** The resource an issue names and the handle it came from, or `closed`. */
+  #to(at: Resource | Holder, what: string): To | FeroError {
     const to: To = 'res' in at ? { res: at.res, holder: at } : { res: at, holder: null }
     if (to.res.closed || to.holder?.closed === true) return to.res.failed ?? refused('closed', to.res.name, { detail: `${what} on a closed handle` })
-    return (plain === null ? null : this.#methodsOnly(to.res, plain)) ?? to
-  }
-
-  /**
-   * `methods-only` for a client's plain write (`write-surface.14`) or bare mark
-   * (`write-surface.15`) to a resource whose method table is known and not empty: its hint lists
-   * the methods (2.3). Never on the line: a server's own write is its handler's. Null when it goes.
-   */
-  #methodsOnly(res: Resource, what: 'write' | 'mark'): FeroError | null {
-    if (this.#links.line !== null || res.methods.length === 0) return null
-    // Off, the write goes.
-    const on = what === 'mark' ? rule('write-surface.15', () => true, false) : rule('write-surface.14', () => true, false)
-    if (!on) return null
-    return refused('methods-only', res.name, {
-      detail: `${what === 'mark' ? 'a bare mark' : 'a write'} on a resource written through its methods`,
-      hint: `Call one of its methods: ${res.methods.join(', ')}.`,
-    })
+    return to
   }
 
   /**
@@ -275,7 +256,7 @@ export class Client {
    */
   write(at: Resource | Holder, steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown,
     given?: { stream: Stream, number: bigint }, told?: Told): Handle<unknown> | FeroError {
-    const to = this.#to(at, 'a write', 'write')
+    const to = this.#to(at, 'a write')
     if (to instanceof FeroError) return to
     const name = to.res.name
     // An app's set(fn). A caller's stream, the lease's write and the line take none: itemAtIssue refuses it.
@@ -318,7 +299,7 @@ export class Client {
    * numbers: a handler's, whose run reads the row's group first (the server page's 2.9).
    */
   writeChecked(at: Resource | Holder, item: Item, stream: Stream): Handle<Ack> | FeroError {
-    const to = this.#to(at, 'a write', 'write')
+    const to = this.#to(at, 'a write')
     return to instanceof FeroError ? to : this.#issueWrite(to, item, stream)
   }
 
@@ -363,7 +344,7 @@ export class Client {
    * then, not what its value holds now (`write-surface.2`).
    */
   writeGiven(at: Resource | Holder, w: Issued, given: { stream: Stream, number: bigint }): Handle<Ack> | FeroError {
-    const to = this.#to(at, 'a write', null)
+    const to = this.#to(at, 'a write')
     if (to instanceof FeroError) return to
     const name = to.res.name
     if (w.resource !== name) throw new RangeError(`fero: a write to ${w.resource} issued on ${name}`)
@@ -374,7 +355,7 @@ export class Client {
 
   /** `touch({ ttl, if })` on a row's lens, or `f.touch([k], opts)` (2.29): the row's end anew, its value kept. Answered as a set is. */
   touch(at: Resource | Holder, steps: readonly unknown[], opts: unknown): Handle<Ack> | FeroError {
-    const to = this.#to(at, 'a touch', 'write')
+    const to = this.#to(at, 'a touch')
     if (to instanceof FeroError) return to
     const item = touchAtIssue(to.res.name, steps, opts)
     return item instanceof FeroError ? item : this.#issueWrite(to, item, this.session)
@@ -386,7 +367,7 @@ export class Client {
    * that one write, answered `[ack]`.
    */
   batch(at: Resource | Holder, writes: unknown, opts: unknown): Handle<Ack[]> | FeroError {
-    const to = this.#to(at, 'a batch', 'write')
+    const to = this.#to(at, 'a batch')
     if (to instanceof FeroError) return to
     const b = batchAtIssue(to.res.name, writes, opts, this.tally, this.#noTie(false, false))
     return b instanceof FeroError ? b : this.#issueBatch(to, b, this.session)
@@ -394,7 +375,7 @@ export class Client {
 
   /** A batch its caller has checked, and so encoded and counted (`batchAtIssue`), on the caller's stream, as `writeChecked` is a write. */
   batchChecked(at: Resource | Holder, b: Batched, stream: Stream): Handle<Ack[]> | FeroError {
-    const to = this.#to(at, 'a batch', 'write')
+    const to = this.#to(at, 'a batch')
     return to instanceof FeroError ? to : this.#issueBatch(to, b, stream)
   }
 
@@ -416,7 +397,7 @@ export class Client {
    * session's but for a server's run stream, as a call's is.
    */
   room(at: Resource | Holder, steps: readonly unknown[], type: 'update' | 'remove', rows: unknown, opts: unknown, stream: Stream = this.session): Handle<Ack> | FeroError {
-    const to = this.#to(at, 'a write', 'write')
+    const to = this.#to(at, 'a write')
     if (to instanceof FeroError) return to
     // A room write takes no mark (`srchi-marks.15`), and a deriver's stream marks every write it carries.
     if (stream.mark) throw new RangeError('fero: a room write goes on a stream with no mark')
@@ -427,7 +408,7 @@ export class Client {
 
   /** A deriver's bare mark (SHAPES 7.5 field 14) of its output slot `slot`, on its stream. */
   mark(at: Resource | Holder, stream: Stream, slot: number, number: bigint): Handle<Ack> | FeroError {
-    const to = this.#to(at, 'a mark', 'mark')
+    const to = this.#to(at, 'a mark')
     if (to instanceof FeroError) return to
     if (!stream.mark) throw new RangeError('fero: a bare mark goes on a deriver\'s stream, bit 63 set')
     if (!(Number.isInteger(slot) && slot >= 0 && slot < SLOTS)) throw new RangeError(`fero: an output slot below 4,096, not ${slot}`)
@@ -441,7 +422,7 @@ export class Client {
    * `stream` is the session's but for a server's run stream (the server page's 2.9).
    */
   call(at: Resource | Holder, steps: readonly unknown[], method: unknown, arg: unknown, opts: unknown, stream: Stream = this.session): Handle<unknown> | FeroError {
-    const to = this.#to(at, 'a call', null)
+    const to = this.#to(at, 'a call')
     if (to instanceof FeroError) return to
     const c = callAtIssue(to.res.name, steps, method, arg, opts, this.tally)
     return c instanceof FeroError ? c : this.#attempts.issue(to, { kind: 'call', stream, marked: false, ...c })
@@ -452,7 +433,7 @@ export class Client {
    * at issue, and a refusal throws there.
    */
   connect(at: Resource | Holder, steps: readonly unknown[], args: readonly unknown[]): unknown {
-    const to = this.#to(at, 'connect()', null)
+    const to = this.#to(at, 'connect()')
     if (to instanceof FeroError) throw to
     const { res } = to
     const opts = linkArgs(res.name, args)
@@ -470,7 +451,7 @@ export class Client {
    * the call. Its arguments and its key are checked at issue, and a refusal throws there.
    */
   changes(at: Resource | Holder, steps: readonly unknown[], args: readonly unknown[]): unknown {
-    const to = this.#to(at, 'changes()', null)
+    const to = this.#to(at, 'changes()')
     if (to instanceof FeroError) throw to
     const key = keyToRead(to.res.name, steps)
     if (key instanceof FeroError) throw key
@@ -479,7 +460,7 @@ export class Client {
 
   /** `get()` on the root or at `steps` (2.9): a promise of the value. */
   get(at: Resource | Holder, steps: readonly unknown[], args: readonly unknown[]): Promise<unknown> {
-    const to = this.#to(at, 'get()', null)
+    const to = this.#to(at, 'get()')
     if (to instanceof FeroError) return Promise.reject(to)
     const { res } = to
     const opts = getArgs(res.name, args, steps.length === 0)
@@ -650,10 +631,17 @@ export class Client {
    * No resource is left, the last closed or its open refused. The lease stops with `#sessions`
    * (2.7); the next first open starts it again, for a new session. A lease write still out ends
    * `closed`, as an app's does at its resource's last handle, since its links go now.
+   *
+   * The session ends with it, so its tied rows go at once: one copy goes of a remove of its lease
+   * row, where its link is up, and nothing waits for the answer (2.7, "A clean end").
    */
   #over(): void {
     this.#ended = true
-    this.#lease?.stop()
+    const sessions = this.#opens.get(SESSIONS)
+    if (this.#lease?.stop() === true && sessions !== undefined) {
+      this.write(sessions, [leaseKey(this.session.id)], 'remove', undefined, undefined)
+      this.#attempts.send()
+    }
     this.#attempts.drop((a) => a.resource === SESSIONS, 'closed', 'close() while it was in flight')
     this.#links.closeAll()
     this.#poke()

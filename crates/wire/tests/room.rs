@@ -5,13 +5,11 @@
 //! strict read, by `put_item` and by the read that encodes again; each
 //! form the strict read refuses `BadRoom`, bits 5 and 6 together
 //! `BadKind`, a mark `BadMark`; a batch that holds one, first or later,
-//! `BadRoom`; and a hand-in's change that is one `BadRoom`, since a
-//! handler's room write is an own ask.
+//! `BadRoom`.
 
 use wire::again;
 use wire::ask::{self, put_ask_room_write, put_ask_write, put_item, Guard, Item, MORE_OP, MORE_ROOM};
 use wire::change::{Step, Type};
-use wire::hand::{self, put_hand_in, put_number, Head, Outcome};
 use wire::record::{HAS_AT, HAS_MARK, HAS_MORE};
 use wire::value::{put_value, Value};
 use wire::{Keys, Reader, Refused};
@@ -168,16 +166,4 @@ fn a_batch_takes_no_room_write_and_the_read_that_encodes_again_keeps_one() {
     let mut bits = set_bytes();
     bits[1] = MORE_OP | MORE_ROOM;
     assert_eq!(again::ask(0, &ask_of(1, &[&bits]), &mut out), Err(Refused::BadKind));
-}
-
-#[test]
-fn a_hand_in_carries_no_room_write() {
-    let head = Head { resource: [0; 16], group: 1, link: 7, ask: 3 };
-    for w in [set_bytes(), remove_bytes()] {
-        let mut h = Vec::new();
-        put_hand_in(&mut h, &head, Outcome::Goes, 1);
-        put_number(&mut h, 1);
-        h.extend_from_slice(&w);
-        assert_eq!(hand::read(&h, &mut Keys::new()).map(|_| ()), Err(Refused::BadRoom));
-    }
 }

@@ -9,21 +9,19 @@ import { Writer } from '../../client/src/codec/num.ts'
 import { EMPTY } from '../../client/src/codec/batch.ts'
 import { crc32 } from '../../client/src/codec/crc.ts'
 import { type LogRecord } from '../../client/src/codec/record.ts'
-import { type SlotAt } from '../../client/src/codec/cursor.ts'
-import { SLOTS, slotOfStep } from '../../client/src/codec/slot.ts'
+import { type EntryAt, type GroupAt, type Place, type SlotAt, putCursor } from '../../client/src/codec/cursor.ts'
+import { slotOfStep } from '../../client/src/codec/slot.ts'
 import { type Parts, versionText } from '../../client/src/codec/version.ts'
 import { beginFrame, sealFrame } from '../../client/src/codec/frame.ts'
 import { BACKPRESSURE, END_CODE, RETRY, THREW } from '../../client/src/codec/code.ts'
 import { type Row, type Run, PARTITION, STATE, WHOLE, putEnd, putSub } from '../../client/src/codec/flow.ts'
 import { putAsk } from '../../client/src/codec/ask.ts'
-import { putAnswer } from '../../client/src/codec/answer.ts'
-import { putCursor } from '../../client/src/codec/cursor.ts'
 import { Fold, LogFault, readLog, withField } from '../log.ts'
-import { type DiffEntry, History, Place, placeOfCursor } from '../history.ts'
+import { type DiffEntry, History, placeOfCursor } from '../history.ts'
 import { Watch, awayOf, callKey, rowBytes } from '../watch.ts'
 import { type Final, MonitorRed, type SeedView, behindCalls, checkSeed, insideFault, rywFault } from '../monitor.ts'
 import { type Pair, loopLast } from '../reads.ts'
-import { putBatch, putDelta, putRecordLoose, putSnap } from '../../client/test/server-half.ts'
+import { putAnswer, putBatch, putDelta, putRecordLoose, putSnap } from '../../client/test/server-half.ts'
 
 const ID = Uint8Array.from({ length: 16 }, (_, k) => k + 1)
 const OTHER = Uint8Array.from({ length: 16 }, (_, k) => 99 - k)
@@ -104,12 +102,10 @@ const G1: BatchIn[] = [
 const foldOf = (g0: readonly BatchIn[] = G0, g1: readonly BatchIn[] = G1): Fold =>
   new Fold([readLog('orders', ID, 0, logBytes(0, g0)), readLog('orders', ID, 1, logBytes(1, g1))])
 
-/** A whole link's place: every slot at sequence 0 but those given. */
-const placeAt = (at: Record<number, number>): Place => {
-  const p = new Place()
-  for (let s = 0; s < SLOTS; s++) p.set(s, { epoch: 0, seq: at[s] ?? 0 })
-  return p
-}
+/** An entry of a group's log; in this log an entry holds one record, and a group one slot, so its index is the slot's sequence. */
+const entry = (index: number, count = 0): EntryAt => ({ epoch: 0, index, count })
+/** A whole link's place: an entry of each group. */
+const placeAt = (g0: number, g1: number): GroupAt[] => [{ group: 0, ...entry(g0) }, { group: 1, ...entry(g1) }]
 
 const v = (seq: number): string => versionText(0, seq)
 const parts = (seq: number): Parts => ({ epoch: 0, seq })
@@ -122,10 +118,12 @@ const frame = (...put: ((w: Writer) => void)[]): Uint8Array => {
   sealFrame(w)
   return w.copy()
 }
-const sub = (n: number, group: number, cursor: SlotAt[] = []) => (w: Writer) => putSub(w, { sub: n, resource: ID, selector: WHOLE, mode: STATE, group, cursor, key: null })
+const sub = (n: number, group: number, from: number | null = null) => (w: Writer) => putSub(w, { sub: n, resource: ID, selector: WHOLE, mode: STATE, group, cursor: [], ...(from === null ? {} : { at: entry(from) }), key: null })
 const part = (n: number, key: string, cursor: SlotAt[] = []) => (w: Writer) => putSub(w, { sub: n, resource: ID, selector: PARTITION, mode: STATE, group: P0 === slotOfStep(key) ? 1 : 0, cursor, key: [key] })
-const snap = (n: number, rows: Row[], place: SlotAt[]) => (w: Writer) => putSnap(w, { sub: n, first: true, last: true, place, rows })
-const delta = (n: number, touched: SlotAt[], runs: Run[]) => (w: Writer) => putDelta(w, { sub: n, touched, runs })
+/** A whole's picture at an entry, and its frames; a partition's (`one`) name slots alone. */
+const snap = (n: number, rows: Row[], place: SlotAt[], one = false) => (w: Writer) => putSnap(w, { sub: n, first: true, last: true, place, ...(one ? {} : { at: entry(place[0]?.at.seq ?? 0) }), rows })
+type RunIn = Omit<Run, 'index'> & { index?: number }
+const delta = (n: number, touched: SlotAt[], runs: RunIn[], one = false) => (w: Writer) => putDelta(w, { sub: n, touched, whole: !one, runs: runs.map((r) => (one ? r : { index: r.records.at(-1)?.seq ?? 0, ...r })) })
 const end = (n: number, code: number) => (w: Writer) => putEnd(w, { sub: n, code, where: null, earliest: null })
 const row = (key: string, seq: number, value: unknown): Row => ({ key: [key], version: parts(seq), value })
 const at = (slot: number, seq: number): SlotAt => ({ slot, at: parts(seq) })
@@ -170,7 +168,7 @@ const seed = (plant: Plant = {}): SeedView => {
   h.answerWrite(a, { done: true, version: parts(1), text: v(1) })
   h.answerWrite(b, { done: true, version: parts(1), text: v(1) })
   h.callback({
-    process: PROCESS, resource: 'orders', part: null, first: true, time: undefined, place: placeAt({ [P3]: 1, [P0]: 1 }),
+    process: PROCESS, resource: 'orders', part: null, first: true, time: undefined, place: placeAt(1, 1),
     rows: new Map<string, unknown>([['p3', 5], ['p0', 2]]),
     diff: [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }, { type: 'add', key: 'p0', row: 2, prev: undefined, version: v(1) }],
     ...plant.first,
@@ -182,7 +180,7 @@ const seed = (plant: Plant = {}): SeedView => {
   h.at = 12
   h.answerWrite(c, { done: true, version: parts(2), text: v(2) })
   h.callback({
-    process: PROCESS, resource: 'orders', part: null, first: false, time: 1010, place: placeAt({ [P3]: 2, [P0]: 1 }),
+    process: PROCESS, resource: 'orders', part: null, first: false, time: 1010, place: placeAt(2, 1),
     rows: new Map<string, unknown>([['p3', 7], ['p0', 2]]),
     diff: [{ type: 'update', key: 'p3', row: 7, prev: 5, version: v(2) }],
     ...plant.second,
@@ -199,7 +197,7 @@ const seed = (plant: Plant = {}): SeedView => {
     nameOf: (id) => (id.every((x, k) => x === ID[k]) ? 'orders' : null),
     notReady: plant.notReady ?? [],
     // The whole link after the heal: the log's end, p0's refusal record included.
-    finals: plant.finals ?? [{ process: PROCESS, resource: 'orders', part: null, rows: new Map<string, unknown>([['p3', 7], ['p0', 2]]), place: placeAt({ [P3]: 2, [P0]: 2 }) }],
+    finals: plant.finals ?? [{ process: PROCESS, resource: 'orders', part: null, rows: new Map<string, unknown>([['p3', 7], ['p0', 2]]), place: placeAt(2, 2) }],
   }
 }
 
@@ -254,11 +252,10 @@ test('M-order: a number a stream skips is a write told refused, or not now on a 
 })
 
 test('M-cover, F-04, M-rows, total and M-time at each callback', () => {
-  const short = placeAt({ [P3]: 1, [P0]: 1 })
-  const cut = new Place()
-  for (const s of short.moved(undefined)) if (s !== 7) cut.set(s, short.get(s) as Parts)
-  red(seed({ first: { place: cut } }), 'M-cover', /names 4095 of 4096 slots/)
-  red(seed({ second: { place: placeAt({ [P3]: 2, [P0]: 0 }) } }), 'F-04', /slot 3181's place went back from sequence 1 to 0/)
+  red(seed({ first: { place: placeAt(1, 1).slice(0, 1) } }), 'M-cover', /not an entry read whole in each of 2 groups/)
+  red(seed({ first: { place: [{ group: 0, ...entry(1, 1) }, { group: 1, ...entry(1) }] } }), 'M-cover', /not an entry read whole in each of 2 groups/)
+  red(seed({ first: { place: at(P3, 1) } }), 'M-cover', /not an entry read whole in each of 2 groups/)
+  red(seed({ second: { place: placeAt(2, 0) } }), 'F-04', /group 1's place went back from entry 1 to 0/)
   red(seed({ second: { rows: new Map<string, unknown>([['p3', 6], ['p0', 2]]) } }), 'M-rows', /row p3 is 6, the fold's 7/)
   red(seed({ second: { rows: new Map<string, unknown>([['p3', 7]]) } }), 'M-rows', /lacks row p0/)
   red(seed({ second: { diff: [{ type: 'update', key: 'p3', row: 7, prev: 5, version: v(2) }, { type: 'update', key: 'p0', row: 2, prev: 2, version: v(1) }] } }), 'F-04', /entry for orders row p0, whose version did not move/)
@@ -329,10 +326,14 @@ test('M-flow and M-time over the frames: each planted frame is red', () => {
     h.at = 2
     w.handed(1, frame(snap(1, rows, place)))
   }
-  const run = (timeStep: number, ...records: LogRecord[]): Run => ({ timeStep, records })
+  const run = (timeStep: number, ...records: LogRecord[]): RunIn => ({ timeStep, records })
   red(seed({ frames: (w, h) => pic(w, h, [row('p3', 1, 6)], [at(P3, 1)]) }), 'M-flow', /picture's row p3 is 6 at sequence 1, the fold's 5/)
   red(seed({ frames: (w, h) => pic(w, h, [], [at(P3, 1)]) }), 'M-flow', /picture lacks row p3/)
-  red(seed({ frames: (w, h) => pic(w, h, [row('p0', 1, 2)], [at(P3, 1), at(P0, 1)]) }), 'M-flow', /picture holds row p0/)
+  red(seed({ frames: (w, h) => pic(w, h, [row('p0', 1, 2)], [at(P3, 1)]) }), 'M-flow', /picture holds row p0/)
+  // Its slots: the group's written to by its entry, each at its last there, and no other.
+  red(seed({ frames: (w, h) => pic(w, h, [row('p3', 1, 5)], [at(P3, 1), at(P4, 1)].sort((a, b) => a.slot - b.slot)) }), 'M-flow', /a picture names slots .*, the fold's at its entry are 1876 at 1/)
+  // A run's entry is its batch's.
+  red(seed({ frames: (w) => { w.sent(1, frame(sub(1, 0))); w.handed(1, frame(delta(1, [at(P3, 1)], [{ index: 2, ...run(1000, change(1, S1, 1, 'p3', 5)) }]))) } }), 'M-flow', /a run of entry 2, its batch's entry 1/)
   // A record skipped: from the start, the DELTA brings sequence 2 alone.
   red(seed({ frames: (w) => { w.sent(1, frame(sub(1, 0))); w.handed(1, frame(delta(1, [at(P3, 2)], [run(1010, change(2, S1, 2, 'p3', 7))]))) } }), 'M-flow', /sequence 2, where the log's next after its start is slot 1876 sequence 1/)
   red(seed({ frames: (w, h) => { pic(w, h, [row('p3', 1, 5)], [at(P3, 1)]); w.handed(1, frame(delta(1, [at(P3, 3)], [run(1030, change(3, S1, 3, 'p3', 8))]))) } }), 'M-flow', /sequence 3 the group's log does not hold/)
@@ -468,8 +469,8 @@ test('the fold at a place: a row\'s last version at or below its slot\'s positio
   assert.equal(f.rowAt('p3', parts(0)), undefined)
   assert.equal(f.rowAt('p3', parts(1))?.value, 5)
   assert.equal(f.rowAt('p3', parts(2))?.value, 7)
-  assert.deepEqual([...f.rowsAt(placeAt({ [P3]: 2, [P0]: 1 }), slotOfStep)].map(([k, x]) => [k, x.value]), [['p3', 7], ['p0', 2]])
-  assert.deepEqual([...f.rowsAt(placeAt({ [P3]: 3, [P0]: 1 }), slotOfStep)].map(([k]) => k), ['p0'])
+  assert.deepEqual([...f.rowsAt(f.placed(placeAt(2, 1)), slotOfStep)].map(([k, x]) => [k, x.value]), [['p3', 7], ['p0', 2]])
+  assert.deepEqual([...f.rowsAt(f.placed(placeAt(3, 1)), slotOfStep)].map(([k]) => k), ['p0'])
   assert.deepEqual(f.between(P3, parts(1), parts(3)).map((r) => r.seq), [2, 3])
   assert.equal(f.at(P0, 2)?.refusal, 61)
 })
@@ -478,23 +479,25 @@ test('the history\'s lines: a write\'s invoke and answer, a read, and a callback
   const h = seed().history
   const lines = h.text().trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>)
   assert.deepEqual(lines[0], { process: PROCESS, type: 'invoke', f: 'write', key: 'orders/p3', value: 5, version: null, stream: S1.toString(16).padStart(16, '0'), slot: P3, number: '1', at: 0 })
-  assert.deepEqual(lines.filter((l) => l.type === 'commit').map((l) => (l.positions as { slot: number }[]).length), [SLOTS, 1])
-  assert.deepEqual(lines.filter((l) => l.type === 'commit')[1], { process: PROCESS, type: 'commit', positions: [{ slot: P3, epoch: 0, seq: 2 }], at: 12 })
+  assert.deepEqual(lines.filter((l) => l.type === 'commit').map((l) => (l.positions as object[]).length), [2, 1])
+  assert.deepEqual(lines.filter((l) => l.type === 'commit')[1], { process: PROCESS, type: 'commit', positions: [{ group: 0, epoch: 0, index: 2 }], at: 12 })
   const cas = lines.find((l) => l.f === 'cas' && l.type === 'invoke' && l.key === 'orders/p0')
   assert.equal(cas?.version, v(0))
   assert.deepEqual(lines.find((l) => l.key === 'orders/p0' && l.type !== 'invoke' && l.f === 'cas'), { process: PROCESS, type: 'fail', f: 'cas', key: 'orders/p0', value: 'conflict', version: null, stream: S2.toString(16).padStart(16, '0'), slot: P0, number: '2', at: 22 })
   assert.deepEqual(lines.find((l) => l.f === 'read' && l.type === 'ok'), { process: PROCESS, type: 'ok', f: 'read', key: 'orders/p3', value: 7, version: null, stream: null, slot: P3, number: null, at: 14 })
 })
 
-test('a place\'s moved slots: those it names whose position differs, all with nothing before', () => {
-  const a = Place.of([at(1, 1), at(5, 2), at(9, 3)])
-  const b = Place.of([at(1, 1), at(5, 3), at(9, 3)])
-  assert.deepEqual(a.moved(undefined), [1, 5, 9])
-  assert.deepEqual(b.moved(a), [5])
-  assert.deepEqual(Place.of([at(1, 1), at(2, 1)]).moved(a), [2])
-  const e = new Place()
-  e.set(5, { epoch: 1, seq: 2 })
-  assert.deepEqual(e.moved(a), [5])
+test('what a place says of a slot: a row\'s own; a whole\'s, the slot\'s last record up to each group\'s entry, an entry read in part up to its count; an entry with no batch holds none (spec/LOG.md, "A whole resource\'s place")', () => {
+  // Group 0's entries: Raft's own, p3 with p4 twice, Raft's own, p3.
+  const own = new Uint8Array(4)
+  const bytes = joined(own, logBytes(0, [{ time: 1, records: [change(1, S1, 1, 'p3', 1), change(1, S1, 2, 'p4', 2), change(2, S1, 3, 'p4', 3)] }]), own, logBytes(0, [{ base: 4, time: 2, records: [change(2, S1, 4, 'p3', 4)] }]))
+  const log = readLog('orders', ID, 0, bytes)
+  assert.deepEqual([log.indexes, log.records.map((r) => [r.batch, r.index, r.nth])], [[2, 4], [[0, 2, 0], [0, 2, 1], [0, 2, 2], [1, 4, 0]]])
+  const f = new Fold([log, readLog('orders', ID, 1, logBytes(1, G1))])
+  const says = (index: number, count = 0): (number | undefined)[] => [P3, P4].map((s) => f.placed([{ group: 0, ...entry(index, count) }]).get(s)?.seq)
+  assert.deepEqual([says(0), says(1), says(2, 1), says(2, 2), says(2), says(3), says(4)], [[0, 0], [0, 0], [1, 0], [1, 1], [1, 2], [1, 2], [2, 2]])
+  assert.equal(f.placed([{ group: 0, ...entry(4) }]).get(P0), undefined, 'a group it does not name')
+  assert.deepEqual([P3, P4].map((s) => f.placed(at(P3, 1)).get(s)?.seq), [1, undefined])
 })
 
 test('F-02, field by field: a done write whose record has another row, value, stream or number; a refusal after the attempt applied', () => {
@@ -514,21 +517,21 @@ test('a picture\'s row at another version than the fold\'s, with the right value
 })
 
 test('M-flow reads each record\'s bytes, its group, its row on a partition, and a resume\'s records before its start', () => {
-  const run = (timeStep: number, ...records: LogRecord[]): Run => ({ timeStep, records })
-  const whole = (w: Watch, cursor: SlotAt[], ...runs: Run[]): void => {
-    w.sent(1, frame(sub(1, 0, cursor)))
+  const run = (timeStep: number, ...records: LogRecord[]): RunIn => ({ timeStep, records })
+  const whole = (w: Watch, from: number | null, ...runs: RunIn[]): void => {
+    w.sent(1, frame(sub(1, 0, from)))
     w.handed(1, frame(delta(1, [at(P3, 2)], runs)))
   }
   // At p3's slot and sequence 2, another stream, number and value than the log's.
-  red(seed({ frames: (w) => whole(w, [], run(1000, change(1, S1, 1, 'p3', 5)), run(10, change(2, S2, 9, 'p3', 99))) }), 'M-flow', /slot 1876 sequence 2 is not the log's record there \(group 0 record 1\)/)
-  red(seed({ frames: (w) => whole(w, [], run(1005, change(1, S2, 1, 'p0', 2))) }), 'M-flow', /a record of slot 3181 sequence 1 the group's log does not hold/)
+  red(seed({ frames: (w) => whole(w, null, run(1000, change(1, S1, 1, 'p3', 5)), run(10, change(2, S2, 9, 'p3', 99))) }), 'M-flow', /slot 1876 sequence 2 is not the log's record there \(group 0 record 1\)/)
+  red(seed({ frames: (w) => whole(w, null, run(1005, change(1, S2, 1, 'p0', 2))) }), 'M-flow', /a record of slot 3181 sequence 1 the group's log does not hold/)
   // A resume from p3 at 1: sequence 1 may come again in the run that joins, never after.
-  checkSeed(seed({ frames: (w) => whole(w, [at(P3, 1)], run(1000, change(1, S1, 1, 'p3', 5)), run(10, change(2, S1, 2, 'p3', 7))) }))
-  red(seed({ frames: (w) => whole(w, [at(P3, 1)], run(1010, change(2, S1, 2, 'p3', 7)), run(0, change(1, S1, 1, 'p3', 5))) }), 'M-flow', /sequence 1, from before its start, in a run after one past it/)
+  checkSeed(seed({ frames: (w) => whole(w, 1, run(1000, change(1, S1, 1, 'p3', 5)), run(10, change(2, S1, 2, 'p3', 7))) }))
+  red(seed({ frames: (w) => { w.sent(1, frame(part(1, 'p3', [at(P3, 1)]))); w.handed(1, frame(delta(1, [at(P3, 2)], [run(1010, change(2, S1, 2, 'p3', 7)), run(0, change(1, S1, 1, 'p3', 5))], true))) } }), 'M-flow', /sequence 1, from before its start, in a run after one past it/)
   // A partition's link: its row's records alone; p4 has none in the log.
-  checkSeed(seed({ frames: (w) => { w.sent(1, frame(part(1, 'p4'))); w.handed(1, frame(snap(1, [], [at(P4, 0)]))) } }))
-  red(seed({ frames: (w) => { w.sent(1, frame(part(1, 'p4'))); w.handed(1, frame(snap(1, [], [at(P4, 0)]))); w.handed(1, frame(delta(1, [at(P3, 1)], [run(1000, change(1, S1, 1, 'p3', 5))]))) } }), 'M-flow', /a record of row p3 on a link of row p4/)
-  checkSeed(seed({ frames: (w) => { w.sent(1, frame(part(1, 'p3'))); w.handed(1, frame(snap(1, [row('p3', 1, 5)], [at(P3, 1)]))); w.handed(1, frame(delta(1, [at(P3, 2)], [run(1010, change(2, S1, 2, 'p3', 7))]))) } }))
+  checkSeed(seed({ frames: (w) => { w.sent(1, frame(part(1, 'p4'))); w.handed(1, frame(snap(1, [], [at(P4, 0)], true))) } }))
+  red(seed({ frames: (w) => { w.sent(1, frame(part(1, 'p4'))); w.handed(1, frame(snap(1, [], [at(P4, 0)], true))); w.handed(1, frame(delta(1, [at(P3, 1)], [run(1000, change(1, S1, 1, 'p3', 5))], true))) } }), 'M-flow', /a record of row p3 on a link of row p4/)
+  checkSeed(seed({ frames: (w) => { w.sent(1, frame(part(1, 'p3'))); w.handed(1, frame(snap(1, [row('p3', 1, 5)], [at(P3, 1)], true))); w.handed(1, frame(delta(1, [at(P3, 2)], [run(1010, change(2, S1, 2, 'p3', 7))], true))) } }))
 })
 
 test('after the heal a subscription still open has every record of its log after its start; one ended need not', () => {
@@ -544,24 +547,24 @@ test('after the heal a subscription still open has every record of its log after
 
 test('M-rows on each link\'s last state: its place at the log\'s last record of each slot, its rows the fold\'s there', () => {
   const final = (rows: [string, unknown][], place: Place, partOf: string | null = null): Final[] => [{ process: PROCESS, resource: 'orders', part: partOf, rows: new Map(rows), place }]
-  red(seed({ finals: final([['p3', 7], ['p0', 2]], placeAt({ [P3]: 2, [P0]: 1 })) }), 'M-rows', /orders ends at sequence 1 in slot 3181, where the log's last record is at 2/)
-  red(seed({ finals: final([['p3', 5], ['p0', 2]], placeAt({ [P3]: 2, [P0]: 2 })) }), 'M-rows', /orders, after the heal, row p3 is 5, the fold's 7/)
-  checkSeed(seed({ finals: final([['p3', 7]], Place.of([at(P3, 2)]), 'p3') }))
-  red(seed({ finals: final([['p3', 5]], Place.of([at(P3, 1)]), 'p3') }), 'M-rows', /orders \(the link on row p3\) ends at sequence 1 in slot 1876/)
+  red(seed({ finals: final([['p3', 7], ['p0', 2]], placeAt(2, 1)) }), 'M-rows', /orders ends at sequence 1 in slot 3181, where the log's last record is at 2/)
+  red(seed({ finals: final([['p3', 5], ['p0', 2]], placeAt(2, 2)) }), 'M-rows', /orders, after the heal, row p3 is 5, the fold's 7/)
+  checkSeed(seed({ finals: final([['p3', 7]], at(P3, 2), 'p3') }))
+  red(seed({ finals: final([['p3', 5]], at(P3, 1), 'p3') }), 'M-rows', /orders \(the link on row p3\) ends at sequence 1 in slot 1876/)
 })
 
 test('a partition\'s callbacks: its one slot, its row', () => {
   const cb = (h: History, place: Place, rows: [string, unknown][], diff: DiffEntry[]): void => {
     h.callback({ process: PROCESS, resource: 'orders', part: 'p3', first: true, time: undefined, place, rows: new Map(rows), diff })
   }
-  checkSeed(seed({ history: (h) => cb(h, Place.of([at(P3, 1)]), [['p3', 5]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }]) }))
-  red(seed({ history: (h) => cb(h, Place.of([at(P3, 1), at(P0, 1)]), [['p3', 5]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }]) }), 'M-cover', /orders \(the link on row p3\) has a place of 2 slots/)
-  red(seed({ history: (h) => cb(h, Place.of([at(P3, 1)]), [['p3', 5], ['p0', 2]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }]) }), 'M-rows', /orders \(the link on row p3\) holds row p0/)
+  checkSeed(seed({ history: (h) => cb(h, at(P3, 1), [['p3', 5]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }]) }))
+  red(seed({ history: (h) => cb(h, placeAt(1, 1), [['p3', 5]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }]) }), 'M-cover', /orders \(the link on row p3\) has a place of 2 groups, not its row's slot/)
+  red(seed({ history: (h) => cb(h, at(P3, 1), [['p3', 5], ['p0', 2]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }]) }), 'M-rows', /orders \(the link on row p3\) holds row p0/)
   // A link made again: its first call starts afresh, its row an add at the version the last link
   // held.
   const again = (first: boolean) => (h: History): void => {
-    cb(h, Place.of([at(P3, 1)]), [['p3', 5]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }])
-    h.callback({ process: PROCESS, resource: 'orders', part: 'p3', first, time: undefined, place: Place.of([at(P3, 1)]), rows: new Map([['p3', 5]]), diff: [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }] })
+    cb(h, at(P3, 1), [['p3', 5]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }])
+    h.callback({ process: PROCESS, resource: 'orders', part: 'p3', first, time: undefined, place: at(P3, 1), rows: new Map([['p3', 5]]), diff: [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }] })
   }
   checkSeed(seed({ history: again(true) }))
   red(seed({ history: again(false) }), 'F-04', /an entry for orders \(the link on row p3\) row p3, whose version did not move/)
@@ -583,11 +586,13 @@ test('TEST-13 orders only a write answered strictly before another is invoked, a
 
 test('M-ryw and M-inside, as the app calls them', () => {
   const w = 'a write to orders row p3'
-  assert.equal(rywFault(1, w, parts(2), v(2), null, null), null)
-  assert.equal(rywFault(1, w, parts(2), v(2), parts(2), { what: 'the whole link', at: parts(3) }), null)
-  assert.match(rywFault(1, w, parts(2), v(2), parts(1), null) ?? '', /^monitor: M-ryw: client 1: a write to orders row p3 told done at .*, where the selection holding it is at sequence 1$/)
-  assert.match(rywFault(1, w, parts(2), v(2), parts(2), { what: 'the whole link', at: parts(1) }) ?? '', /where the whole link's cursor is at sequence 1$/)
-  assert.match(rywFault(1, w, parts(2), v(2), parts(2), { what: 'the partition link', at: undefined }) ?? '', /where the partition link's cursor is at no place$/)
+  const done = { process: 1, resource: 'orders', row: 'p3', at: 12, version: parts(2) }
+  assert.equal(rywFault(done, 'the selection holding it', parts(2)), null)
+  assert.equal(rywFault(done, 'the selection holding it', parts(1))?.message, 'monitor: M-ryw: client 1: a write to orders row p3 told done at sequence 2, where the selection holding it is at sequence 1')
+  assert.match(rywFault(done, 'the partition link\'s cursor', undefined)?.message ?? '', /where the partition link's cursor is at no place$/)
+  // A whole link's cursor, at the seed's end.
+  checkSeed(seed({ history: (h) => { h.dones.push({ ...done, place: placeAt(2, 0) }) } }))
+  red(seed({ history: (h) => { h.dones.push({ ...done, place: placeAt(1, 2) }) } }), 'M-ryw', /row p3 told done at sequence 2, where the whole link's cursor is at sequence 1/)
   const fe = (code: unknown, outcome: unknown = 'refused', hint: unknown = 'Read it again.') => ({ isFeroError: true, code, outcome, hint, text: '' })
   assert.equal(insideFault(1, fe('conflict'), w), null)
   assert.equal(insideFault(1, fe('timeout', 'unknown'), w), null)
@@ -598,30 +603,21 @@ test('M-ryw and M-inside, as the app calls them', () => {
   assert.match(insideFault(1, fe('conflict', 'refused', ''), w) ?? '', /hint ""/)
 })
 
-test('a cursor\'s text is read strictly: its one base64url form, a slot at least, no byte after', () => {
-  const text = (slots: SlotAt[], extra: number[] = []): string => {
+test('a cursor\'s text is read strictly: its one base64url form, a place of one slot or of groups, no byte after', () => {
+  const text = (place: Place, extra: number[] = []): string => {
     const w = new Writer(64)
-    w.u8(1); w.raw(ID); w.varint(0); w.varint(slots.length)
-    for (const s of slots) { w.u16(s.slot); w.varint(s.at.epoch); w.varint(s.at.seq) }
+    putCursor(w, { resource: ID, incarnation: 0, place })
     for (const b of extra) w.u8(b)
     return Buffer.from(w.copy()).toString('base64url')
   }
-  const good = Buffer.from((() => { const w = new Writer(64); putCursor(w, { resource: ID, incarnation: 0, slots: [at(5, 2), at(9, 3)] }); return w.copy() })()).toString('base64url')
-  assert.deepEqual([...placeOfCursor(good).moved(undefined)], [5, 9])
-  assert.equal(placeOfCursor(good).get(9)?.seq, 3)
+  for (const place of [at(5, 2), placeAt(2, 7), [{ group: 1, ...entry(9, 3) }]]) assert.deepEqual(placeOfCursor(text(place)), place)
+  const good = text(at(5, 2))
   assert.throws(() => placeOfCursor(`${good}=`), /one base64url form/)
   // Node's reader takes the standard alphabet too: a 0xfb byte is `+` there, `-` in base64url.
   let seq = 0
-  while (!text([at(5, seq)]).includes('-')) seq++
-  const plus = text([at(5, seq)])
-  assert.throws(() => placeOfCursor(plus.replace(/-/g, '+')), /one base64url form/)
-  assert.throws(() => placeOfCursor(text([])), /a cursor of 0 slots/)
-  // An incarnation of 2^53: its varint, seven bytes of 0x80 and then 0x10.
-  const wide = Buffer.from(text([at(5, 1)]), 'base64url')
-  const big = Buffer.concat([wide.subarray(0, 17), Buffer.from([0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x10]), wide.subarray(18)]).toString('base64url')
-  assert.throws(() => placeOfCursor(big), /an incarnation of 2\^53 or more/)
-  assert.throws(() => placeOfCursor(text([at(9, 1), at(5, 1)])), /slot 5 after 9/)
-  assert.throws(() => placeOfCursor(text([at(5, 1)], [0])), /bytes after its slots/)
+  while (!text(at(5, seq)).includes('-')) seq++
+  assert.throws(() => placeOfCursor(text(at(5, seq)).replace(/-/g, '+')), /one base64url form/)
+  assert.throws(() => placeOfCursor(text(at(5, 1), [0])), /bytes after its place/)
 })
 
 // The calls (client DESIGN 5.1). They go to a second resource, `totals`, whose group 0 holds
@@ -640,7 +636,7 @@ const callAsk = (n: number, number: number, callId: number, row: string | null) 
 })
 const answer = (n: number, code: number) => (w: Writer) => putAnswer(w, {
   ask: n, stage: 0, code, version: null, skipped: false, retryAfter: code === RETRY ? 10 : null, where: null, current: null,
-  reason: code === THREW ? 'boom' : null, result: code === 0 ? { value: 'totals.p3' } : null, methods: 0, check: null, home: null,
+  reason: code === THREW ? 'boom' : null, result: code === 0 ? { value: 'totals.p3' } : null, check: null, home: null,
 })
 
 interface CallPlant {
@@ -782,7 +778,7 @@ const removes = (told: [number, number] = [0, 0], read: unknown = undefined, g0:
   frames: (w, h) => {
     seedFrames(w, h)
     h.at = 30
-    w.handed(1, frame(delta(1, [at(P4, 2)], [{ timeStep: 20, records: NOTHING.records }])))
+    w.handed(1, frame(delta(1, [at(P4, 2)], [{ index: 3, timeStep: 20, records: NOTHING.records }])))
   },
   history: (h) => {
     h.at = 24
@@ -797,7 +793,7 @@ const removes = (told: [number, number] = [0, 0], read: unknown = undefined, g0:
     h.at = 31
     h.answerRead(r, { ok: true, value: read })
   },
-  finals: [{ process: PROCESS, resource: 'orders', part: null, rows: new Map<string, unknown>([['p3', 7], ['p0', 2]]), place: placeAt({ [P3]: 2, [P0]: 2, [P4]: 2 }) }],
+  finals: [{ process: PROCESS, resource: 'orders', part: null, rows: new Map<string, unknown>([['p3', 7], ['p0', 2]]), place: placeAt(3, 2) }],
 })
 
 test('a remove of nothing: F-02 finds its record with no change, TEST-13 takes two at one version, M-mono reads the row absent at version 0', () => {
@@ -834,7 +830,7 @@ test('CL3: a row\'s SUB inside a ready whole, a second SUB of a whole; a whole e
     w.sent(2, frame(part(5, 'p3', [at(P3, 2)])))
     w.sent(1, frame(end(1, END_CODE)))
     h.at = 31
-    w.handed(2, frame(snap(5, [row('p3', 2, 7)], [at(P3, 2)])))
+    w.handed(2, frame(snap(5, [row('p3', 2, 7)], [at(P3, 2)], true)))
   })
   checkSeed(seed({ frames: turn }))
 })
@@ -845,7 +841,7 @@ const writeAsk = (n: number, copy: number, number = 1) => (w: Writer) => putAsk(
   rows: [], path: [], item: { kind: 'write', write: { change: { type: 'update', rows: ['p3'], path: [], at: null, value: 5 }, guard: { kind: 'none' } } }, call: null,
 })
 const writeAnswer = (n: number, code = 0) => (w: Writer) => putAnswer(w, {
-  ask: n, stage: 0, code, version: code === 0 ? parts(1) : null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null, home: null,
+  ask: n, stage: 0, code, version: code === 0 ? parts(1) : null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, check: null, home: null,
 })
 
 test('taken: a write told done by an older copy\'s answer is red; by its latest copy\'s, or before a later copy\'s answer it waited for, green', () => {
@@ -911,10 +907,10 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
     w.sent(2, frame(end(3, END_CODE)))
     w.sent(1, frame(end(3, END_CODE)))
   }
-  const lost = (cursor: SlotAt[]) => after((w, h) => { h.at = 30; w.down(1); h.at = 31; w.sent(2, frame(sub(3, 0, cursor))) })
-  red(seed({ frames: lost([]) }), 'M-move', /sub 3 on link 2 went with no cursor after sub 1, which had a picture, was sent away \(link 0\)/)
-  notRed(seed({ frames: lost([at(P3, 2)]) }), 'M-move', 'a cursor')
-  const back = (link: number, members: number) => after((w, h) => { w.members = members; h.at = 30; w.handed(1, frame(end(1, 142))); h.at = 31; w.sent(link, frame(sub(3, 0, [at(P3, 2)]))) })
+  const lost = (from: number | null) => after((w, h) => { h.at = 30; w.down(1); h.at = 31; w.sent(2, frame(sub(3, 0, from))) })
+  red(seed({ frames: lost(null) }), 'M-move', /sub 3 on link 2 went with no cursor after sub 1, which had a picture, was sent away \(link 0\)/)
+  notRed(seed({ frames: lost(2) }), 'M-move', 'a cursor')
+  const back = (link: number, members: number) => after((w, h) => { w.members = members; h.at = 30; w.handed(1, frame(end(1, 142))); h.at = 31; w.sent(link, frame(sub(3, 0, 2))) })
   red(seed({ frames: back(1, 3) }), 'M-move', /sub 3 went back to a, which ended sub 1 with END retry, while 2 member\(s\) were not left/)
   // The app ended its link and made it again: a new selection, held to nothing before it.
   const remade = after((w, h) => { h.at = 30; w.down(1); h.at = 31; w.appEnded(null); w.sent(2, frame(sub(3, 0))) })
@@ -925,7 +921,7 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
   // The bound on the servers left: a link lost while the selection had no SUB out counts, so with
   // two members both may be left and the client may have cleared its record; one lost while a SUB
   // was out on another link does not count.
-  const waited = (down: number) => after((w, h) => { w.members = 2; w.addresses.set(3, 'b'); h.at = down; w.down(3); h.at = 30; w.handed(1, frame(end(1, 142))); h.at = 31; w.sent(1, frame(sub(3, 0, [at(P3, 2)]))) })
+  const waited = (down: number) => after((w, h) => { w.members = 2; w.addresses.set(3, 'b'); h.at = down; w.down(3); h.at = 30; w.handed(1, frame(end(1, 142))); h.at = 31; w.sent(1, frame(sub(3, 0, 2))) })
   notRed(seed({ frames: waited(30) }), 'M-move', 'a link lost while it waited')
   // Before its first SUB the selection may have waited on a link lost then (the bound before this
   // counted links lost from the first SUB on, and was red here).
@@ -934,16 +930,16 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
   // Once the bound held every member, the selection is not held again: here link 2's server, then 1's.
   const twice = after((w, h) => {
     w.members = 2
-    h.at = 30; w.handed(1, frame(end(1, 142))); h.at = 31; w.sent(2, frame(sub(3, 0, [at(P3, 2)])))
-    h.at = 33; w.handed(2, frame(end(3, 142))); h.at = 34; w.sent(1, frame(sub(4, 0, [at(P3, 2)])))
-    h.at = 36; w.handed(1, frame(end(4, 142))); h.at = 37; w.sent(1, frame(sub(3, 0, [at(P3, 2)])))
+    h.at = 30; w.handed(1, frame(end(1, 142))); h.at = 31; w.sent(2, frame(sub(3, 0, 2)))
+    h.at = 33; w.handed(2, frame(end(3, 142))); h.at = 34; w.sent(1, frame(sub(4, 0, 2)))
+    h.at = 36; w.handed(1, frame(end(4, 142))); h.at = 37; w.sent(1, frame(sub(3, 0, 2)))
   })
   notRed(seed({ frames: twice }), 'M-move', 'a record the client may have cleared')
   // A lost link and END backpressure leave the server as END retry does.
   const lostBack = (address: string, members: number) => after((w, h) => {
     w.members = members
     w.addresses.set(3, address)
-    h.at = 30; w.down(1); h.at = 31; w.sent(3, frame(sub(3, 0, [at(P3, 2)])))
+    h.at = 30; w.down(1); h.at = 31; w.sent(3, frame(sub(3, 0, 2)))
     h.at = 40; w.sent(3, frame(end(3, END_CODE)))
   })
   red(seed({ frames: lostBack('a', 3) }), 'M-move', /sub 3 went back to a, whose link it lost under sub 1, while 2 member\(s\) were not left/)
@@ -960,11 +956,11 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
     w.appEnded(null)
     w.sent(1, frame(end(1, END_CODE), sub(5, 0)))
     h.at = 32; w.handed(1, frame(end(5, 142)))
-    h.at = 33; w.sent(2, frame(sub(6, 0, [at(P3, 2)])))
+    h.at = 33; w.sent(2, frame(sub(6, 0, 2)))
     h.at = 35; w.handed(2, frame(end(6, 142)))
-    h.at = 36; w.sent(3, frame(sub(7, 0, [at(P3, 2)])))
+    h.at = 36; w.sent(3, frame(sub(7, 0, 2)))
     h.at = 38; w.handed(3, frame(end(7, 142)))
-    h.at = 39; w.sent(3, frame(sub(8, 0, [at(P3, 2)])))
+    h.at = 39; w.sent(3, frame(sub(8, 0, 2)))
     h.at = 40; w.sent(3, frame(end(8, END_CODE)))
   })
   notRed(seed({ frames: cycled }), 'M-move', 'an app end in the tick of the next SUB')
@@ -983,13 +979,13 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
   // a cursor.
   const carried = after((w, h) => {
     h.at = 30; w.handed(1, frame(end(1, 142)))
-    h.at = 31; w.sent(2, frame(sub(3, 0, [at(P3, 2)])))
+    h.at = 31; w.sent(2, frame(sub(3, 0, 2)))
     h.at = 32; w.down(2)
     h.at = 33; w.sent(1, frame(sub(4, 0)))
     h.at = 40; w.sent(1, frame(end(4, END_CODE)))
   })
   red(seed({ frames: carried }), 'M-move', /sub 4 on link 1 went with no cursor after sub 3, which carried a cursor, was sent away \(link 0\)/)
-  const pressed = after((w, h) => { h.at = 30; w.handed(1, frame(end(1, 72))); h.at = 31; w.sent(1, frame(sub(3, 0, [at(P3, 2)]))) })
+  const pressed = after((w, h) => { h.at = 30; w.handed(1, frame(end(1, 72))); h.at = 31; w.sent(1, frame(sub(3, 0, 2))) })
   red(seed({ frames: pressed }), 'M-move', /sub 3 went back to a, which ended sub 1 with END backpressure, while 2 member\(s\) were not left/)
 })
 
@@ -1032,7 +1028,7 @@ const hint = (n: number) => (w: Writer) => putAsk(w, {
   copy: 0, callId: 0, timeLeft: 5000, stage: 0, rows: [], path: [], item: null, call: null,
 })
 const checked = (n: number, id: Uint8Array) => (w: Writer) => putAnswer(w, {
-  ask: n, stage: 0, code: 0, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0,
+  ask: n, stage: 0, code: 0, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null,
   check: { resource: id, version: 1, incarnation: 0, layout: [{ first: 0, len: 4096, group: 0 }], groups: [{ number: 0, incarnation: 0, members: [{ peer: 1n, id: ID, address: 'a:1' }], leader: 255 }] }, home: null,
 })
 

@@ -19,6 +19,7 @@ use wire::{Keys, Refused};
 use crate::batch::{Fit, CAP, RECORD_MOST, ROOM_MOST};
 use crate::big::Big;
 use crate::chunks::Chunks;
+use crate::effect::Effects;
 use crate::end::At;
 use crate::group::Group;
 use crate::input::Held;
@@ -357,7 +358,8 @@ impl Group {
     /// read, with `more`, the bytes a lock adds to it
     /// ([`lock_more`](crate::reckon::lock_more)): `too-large` past an
     /// empty batch's room (`writer-judging.8`), `retry` when it does not
-    /// fit what is left.
+    /// fit what is left, with `fx.full` when the open batch may be sealed
+    /// now, so the step stops at it (`links.4`).
     #[cold]
     pub(crate) fn touch_value(
         &mut self,
@@ -366,6 +368,7 @@ impl Group {
         at: At,
         more: u64,
         held: &dyn Held,
+        fx: &mut Effects,
     ) -> Result<bool, u8> {
         let Group { walk, big, overlay, tail, open, warm, room: apply, .. } = self;
         let mut room = [0; ix(INLINE)];
@@ -383,10 +386,9 @@ impl Group {
         warm.made.extend_from_slice(value);
         let holds = may
             && Reader::new(&warm.made).value_tags(&mut apply.keys).map_or(true, |(_, tags)| tags & (1 << BYTES) != 0);
-        if self.fit(most) != Fit::Fits {
-            return Err(RETRY);
-        }
-        Ok(holds)
+        let fit = self.fit(most);
+        fx.full = (fit == Fit::Full).then_some(0);
+        (fit == Fit::Fits).then_some(holds).ok_or(RETRY)
     }
 
     /// The other way timed (feature `overlay`): the write just kept at

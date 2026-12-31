@@ -58,7 +58,7 @@ impl Watcher {
                 }
                 DELTA => {
                     assert!(self.done(), "a DELTA before the picture's last part");
-                    let d = wire::flow::delta(m.body, &mut keys).unwrap();
+                    let d = wire::flow::delta(m.flags, m.body, &mut keys).unwrap();
                     for run in d.runs {
                         for rec in run.records() {
                             let wire::record::Body::Change { change, .. } = rec.body else { continue };
@@ -72,7 +72,7 @@ impl Watcher {
                         }
                     }
                 }
-                END => self.ends.push(wire::flow::end(m.body).unwrap().code),
+                END => self.ends.push(wire::flow::end(m.flags, m.body).unwrap().code),
                 v => panic!("verb {v:#x} on a watched link"),
             }
         }

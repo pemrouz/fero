@@ -1,8 +1,8 @@
 // One method call (client DESIGN 2.6): one ASK of kind 2 with the path (field 12) and the
 // method and argument (field 18). A call on a path goes to the leader of its slot, numbered in
 // the session's stream like a write; a call on the root lens goes to any linked server, with
-// the session in field 5 and 0 in fields 6, 7 and 10 (`methods.1`). With slice 1's empty method
-// table every name is sent, and a wrong one comes back `no-such-method`.
+// the session in field 5 and 0 in fields 6, 7 and 10 (`methods.1`). A client knows no method: every
+// name is sent, and a wrong one comes back `no-such-method`, with the names there are.
 //
 // A call goes again only after an answer that it was not taken (`gap`, `retry`, `no-leader`,
 // `moved`). `unknown`, or a lost link after a copy left, is final: its number is a hole and it

@@ -20,11 +20,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use sim::beside::codes::{code_name, CODES};
 use sim::beside::shapes::{
-    ask_write_fault, code_name, crc32, hand_in_fault, put_ask_mark, put_ask_write, put_batch, put_bytes, put_change,
-    put_hand_in, put_int, put_outcome, put_position, put_record, put_u16, put_u32, put_u64, put_value, put_varint,
-    read_batch, read_hand_in, slot, AskWrite, Body, Change, Guard, HandIn, Head, Numbers, Op, Outcome, Position,
-    Reader, Reason, Record, Refused, Step, Turn, Type, Value, CODES,
+    ask_write_fault, crc32, hand_in_fault, put_ask_mark, put_ask_write, put_batch, put_bytes, put_change, put_hand_in,
+    put_int, put_outcome, put_position, put_record, put_u16, put_u32, put_u64, put_value, put_varint, read_batch,
+    read_hand_in, slot, AskWrite, Body, Change, Guard, HandIn, Head, Numbers, Op, Outcome, Position, Reader, Reason,
+    Record, Refused, Step, Turn, Type, Value,
 };
 
 /// JSON, as the golden files use it: strings, arrays, objects (their keys
@@ -418,16 +419,23 @@ enum Meaning {
 /// then the group number as a `u16`, least significant byte first. A
 /// hand-in taken whole (field 3's bit 7, since slice 4's batches) has a
 /// `whole` field after `ask`, always `true`, as `wire`'s golden test writes
-/// it; any other has none. A change there has no `mark` field: a hand-in
-/// holds no mark.
+/// it; any other has none. So has one whose end names places (field 3's
+/// bit 6, spec/METHODS.md pick 20) a `places` field after `outcome`. A
+/// change there has no `mark` field: a hand-in holds no mark.
 fn hand_in(j: &J) -> HandIn {
     let J::Obj(top) = j else { panic!("an object wanted: {j:?}") };
-    let whole = top.iter().any(|(k, _)| k == "whole");
-    let mut f = if whole {
-        fields(j, &["form", "resource", "group", "link", "ask", "whole", "outcome", "changes"])
-    } else {
-        fields(j, &["form", "resource", "group", "link", "ask", "outcome", "changes"])
-    };
+    let has = |name: &str| top.iter().any(|(k, _)| k == name);
+    let (whole, placed) = (has("whole"), has("places"));
+    let mut names = vec!["form", "resource", "group", "link", "ask", "whole", "outcome", "places", "changes"];
+    names.retain(|n| (*n != "whole" || whole) && (*n != "places" || placed));
+    let mut f = fields(j, &names);
+    let places = placed.then(|| {
+        let at = |p: &J| {
+            let p = fields(p, &["slot", "at"]);
+            (u16::try_from(num(p[0])).unwrap(), position(p[1]))
+        };
+        arr(f.remove(names.len() - 2)).iter().map(at).collect()
+    });
     if whole {
         let said = f.remove(5);
         assert!(matches!(said, J::Bool(true)), "a hand-in's `whole` is true: {said:?}");
@@ -449,7 +457,7 @@ fn hand_in(j: &J) -> HandIn {
         })
         .collect();
     let (link, ask) = (u32::try_from(num(f[3])).unwrap(), num(f[4]));
-    HandIn { group: group.try_into().unwrap(), link, ask, whole, turn, changes }
+    HandIn { group: group.try_into().unwrap(), link, ask, whole, turn, places, changes }
 }
 
 /// A case's meaning from its JSON: the form, then the form's fields.
@@ -999,6 +1007,13 @@ fn a_hand_in_bent_past_one_law_is_refused_by_name() {
         let h = hand_in(&j);
         assert_eq!(hand_in_fault(&h), None, "{name}: a good file breaks a law");
         files += 1;
+        // Places with the handler going on, and with a refusal.
+        if h.places.is_some() {
+            for turn in [Turn::Goes, Turn::Refused(56, Value::Null)] {
+                refused(&HandIn { turn, ..h.clone() }, Refused::BadHand, &name);
+            }
+        }
+        let h = HandIn { places: None, ..h };
         // A refusal with code 0.
         refused(&HandIn { turn: Turn::Refused(0, Value::Null), ..h.clone() }, Refused::BadHand, &name);
         bent += 1;
@@ -1044,8 +1059,8 @@ fn a_hand_in_bent_past_one_law_is_refused_by_name() {
         let mut b = h.clone();
         b.changes.last_mut().unwrap().1.mark = true;
         refused(&b, Refused::BadMark, &name);
-        // A touch, and a room write, each legal in an ask of its own: a
-        // hand-in holds neither.
+        // A touch, and a room write: each legal in an ask of its own and in
+        // a hand-in, but in none taken whole.
         let row =
             |ty: Type, value: Option<Value>| Change { ty, rows: vec![Step::Number(7)], path: vec![], at: None, value };
         let touch =
@@ -1054,7 +1069,14 @@ fn a_hand_in_bent_past_one_law_is_refused_by_name() {
         for (own, why) in [(touch, Refused::BadOp), (room, Refused::BadRoom)] {
             assert_eq!(ask_write_fault(&own), None);
             let mut b = h.clone();
-            b.changes.last_mut().unwrap().1 = own;
+            b.changes.truncate(1);
+            b.changes[0].1 = own;
+            b.whole = false;
+            assert_eq!(hand_in_fault(&b), None, "{name}");
+            let mut bytes = Vec::new();
+            put_hand_in(&mut bytes, &b);
+            assert_eq!(read_hand_in(&bytes).as_ref(), Ok(&b), "{name}");
+            b.whole = true;
             refused(&b, why, &name);
         }
         // The file's changes after a named code that is not `threw`.

@@ -130,7 +130,7 @@ Not built yet: a group's incarnation read from an answer, and a link again after
 
 A write is checked in full before it takes a number (`write-surface.3`). One that fails sends nothing, takes no number, and its handle rejects with the outcome `refused`. In order:
 
-1. `closed`, then `methods-only`.
+1. `closed`.
 2. The options, the guard, the op, the key and the ttl (2.23 to 2.29).
 3. The value's one encode: `unencodable`, `too-large`.
 4. The queue: `backpressure`.
@@ -152,7 +152,7 @@ A row's own bound of 64 MiB is not checked here: the client does not see the row
 
 **The line** (`srchi-marks.13`; 5.19 pick 12). A marked write is never refused `backpressure`: past the limit it waits in line, unsent, in the order made, in the state `line`. A caller's number is checked at issue, so none below it can be given, but it is kept only as the write leaves the line; a drawn one is drawn then. A bare mark waits behind a lined write of its stream. A freed place goes to the line first. While the line holds a write, a plain write is refused `backpressure` though it would fit, with the text of the limit the line met. The line is short when it holds none: `client.short`, and `whenShort()` resolves then, which a `changes()` reader waits on (2.30).
 
-**Methods only** (`write-surface.14`, `write-surface.15`). When the client knows that a resource has methods, a plain write or a bare mark on it is `methods-only`, and the hint lists the methods. A server's own asks pass. Not built yet: the open's answer that brings the method table (`methods.6`), so the table is empty in every live client.
+**Methods only** (`write-surface.14`, `write-surface.15`). A client knows no method of a resource. The server that gets its plain write or its bare mark refuses it `methods-only` where it has methods, and one that gets a call of a name it does not have, `no-such-method`; each brings the names, which the error's hint tells ([METHODS.md](../spec/METHODS.md) picks 14 and 19; `write.ts`'s `refusalOf`).
 
 #### The handle and the answer
 
@@ -202,7 +202,7 @@ Only the latest copy's answer counts (`client-sessions.1`).
 |---|---|---|
 | `done` | resolves | resolves |
 | `done`, skipped | resolves with `skipped` and no version | resolves |
-| `gap` | goes again after 1 ms (`GAP_MS`), after every lower open write of the stream and slot, in order (`stream-numbers.6`) | goes again alone |
+| `gap` | goes again after 1 ms (`GAP_MS`), after every lower open write of the stream and slot, in order (`stream-numbers.6`); behind a call it waits for (below), with it | goes again alone; the same behind a call |
 | `retry` | goes again after the wait below; also for an ask behind its writer's own live call (`stream-numbers.16`) | the same |
 | `no-leader` | the same, to the member after the one that answered (`route-smart.2`) | the same |
 | `moved` | the leader is the address named (`route-smart.1`), and it goes at once, but on the line | the same |
@@ -217,6 +217,7 @@ An answer that the ask cannot get is a link fault: `end`, `stale-attempt` or `em
 - A copy told `retry` or `no-leader` waits its retry-after when that is above 0. The kernel gives none, so it waits 50 ms (`NOT_NOW_MS`), one Raft tick.
 - That wait ends at once when a check's answer or a `moved` names another leader for the group than the one held, the answering copy included. A retry-after above 0 is waited in full, and a root call has no group, so it waits too.
 - Without the wait, a group with no leader was sent hundreds of copies of one write.
+- **Behind a call.** An ask is refused `retry` while the run of a call before it, of its stream and to its partition, is live (`stream-numbers.16`), and each ask behind that one meets `gap`. No time ends that, only the call's end, so none of them goes on a clock: they go when the call ends, a write with the writes after it, and a call alone, since what follows it would wait for it in turn. Each ask still goes once at once, as the run may be over when it gets there. So calls to one row follow each other a round trip apart.
 - On the line (2.15) the wait is `lineWait`, 50 ms on the live shell. It covers `retry`, `no-leader`, `moved` and `unknown`, and `resend()` ends it, which the main thread calls when it hears that a leader moved. Every other answer sends a line copy again at once.
 
 #### The wait after `unknown`
@@ -239,6 +240,7 @@ A hole is a number the server will never have, so the next copy's "number before
 
 - a refusal of copy 0 (`client-sessions.7`, the writer's half);
 - a not-now code (70 to 89) or `wrong-cluster`, on any copy: the leader gives it before it reads the stream's table, and logs nothing;
+- `methods-only`, on any copy: the server that receives the write gives it, and logs nothing ([METHODS](../spec/METHODS.md) pick 19);
 - a call's `too-large`, on any copy: no batch can hold its record, so the leader logs none ([SHELL](../spec/SHELL.md) 2.6);
 - a call's `unknown`, its deadline or its lost link;
 - an attempt that never left, and one answered `closed`.
@@ -261,7 +263,7 @@ A name on a lens that is not one of its verbs is a method call: an `ASK` of kind
 
 A call goes again only after an answer that says it was not taken (`retry`, `no-leader`, `moved`, `gap`), since a second copy could run it twice.
 
-**Its options**, after its argument ([METHODS.md](../spec/METHODS.md) pick 4), are a plain object of `timeout` and `retry: true`. Anything else in it is `bad-arg`, `once` too, which is not built yet: dropping it in silence would let a call meant once run twice. The client has no method table yet, so it sends any name and the server answers `no-such-method`.
+**Its options**, after its argument ([METHODS.md](../spec/METHODS.md) pick 4), are a plain object of `timeout` and `retry: true`. Anything else in it is `bad-arg`, `once` too, which is not built yet: dropping it in silence would let a call meant once run twice. Its name and its place are its server's to judge (METHODS pick 14).
 
 **`retry: true`** (`methods.11`, `methods.13`): a call lost with its server or its link is asked anew until its deadline. That is a new ask, of the session as it is then, with a new number and call id; the lost number is a hole, and the one handle ends with the last ask. The method may then run twice. An answer that says how the call went (`threw`, any refusal) ends it, as without `retry`; after a lost ask its outcome is `unknown` whatever the code, since the lost one may have run.
 
@@ -280,7 +282,9 @@ A client holds its session by a row in `#sessions`: the key is the session id in
 
 **A lapse** is a renew told `conflict` (`presence-rows.2`): the row was removed. The client makes a new session at once and registers it; new writes go on it. The old session's open attempts go on under their own stream and numbers, each to its group's own answer, `done` or `lapsed` (`client-sessions.5`, `client-sessions.9`). `lapsed` is final and means the write never landed, so an app can write again. The old stream is let go with its last open attempt.
 
-The lease stops at the client's last `close()`. On the line there is none unless its maker asks (`lease: true`), as a server life's main thread does.
+**A clean end** is the client's last `close()`, or its process's `exit`: a program that ran out, a `process.exit()`, an error nothing catches, Ctrl-C or `SIGTERM` ([SHELL](../spec/SHELL.md) 2.12). The client removes its lease row, so its session ends as at a lapse and its tied rows go at once. It sends one copy, once the register is `done` and only on a link that is up, then closes its links; it waits for no answer, so an end is held up by nothing. A copy that does not land leaves the lease to lapse, as after a hard kill or a lost network. What is in flight is told `closed` first, as at any last `close()`, and one that meets the session's end at its group never lands (`client-sessions.5`).
+
+On the line there is no lease unless its maker asks (`lease: true`), as a server life's main thread does.
 
 **A tied write** (`while: 'session'`; [SURFACE](../spec/SURFACE.md) 5.17) ties its row to the session, so the row goes at the session's lapse. A whole row's set takes it, plain or an op, and so does a batch's row item. A field write or item is `field-ttl`; a remove, `set(fn)`, a touch, a merge, a room write, a marked write, a caller's stream, a handler and a client with no lease are `bad-arg`, since no lease covers what they ride. A tied write waits in the state `lease` until its session's register is `done` (`presence-rows.5`, the writer's half), and so does any later attempt of its stream, resource and slot, so the numbers still go in the order made and none meets `gap` behind it. When the session moves on, at a lapse or a span after a register with no `done`, a tied write with no copy sent yet goes under the new session: a new number and the new session's next call id, its old number a hole, and it waits for the new register. Each attempt with no copy sent made after it in its resource and slot goes with it, in the order made, so none lands before it; one made before it stays. A tied write with a copy out goes on under its own session, to `done` or `lapsed`. Past 10 s unsent, it ends `timeout` as any write.
 
@@ -309,7 +313,7 @@ Its parts are counted as they come, so that a long picture is told from silence,
 
 **Never behind.** The client keeps the highest position it has seen in each slot, its floor (`positions.2`), and never shows a picture behind it. A whole that is not ready takes such a picture and is ready only once `DELTA`s bring it to the floor. Any other subscription drops it and goes to another member.
 
-A whole is ready when every group's picture is in, all 4,096 slots are covered and the floors are reached. A partition is ready at its own picture, or, when it reads a covering whole's rows, once the whole is at the floor held when it began.
+A whole is ready when every group's picture is in and the floors are reached. A picture names the slots something was written to; any other slot of the group stands at 0. A partition is ready at its own picture, or, when it reads a covering whole's rows, once the whole is at the floor held when it began.
 
 #### A `DELTA`
 
@@ -373,7 +377,7 @@ The handle has:
 
 A read that steps into an array by a name, not an index's text (`'01'`, `'-1'` and `'length'` are names), is `bad-path` (`lens.6`): `get()` rejects with it, and a link ends with it, its `ready` and `closed` rejecting, at its picture or at the first commit that makes it so; `value` throws it. A step past an array's end reads `undefined`. A log reader below a row reads such a name as a field.
 
-`get({ version: true })` on a row's or a field's lens gives a frozen `{ value, version }`, or `undefined` with no row (`get.3`). On the root it is `bad-arg`: its version, its place in the logs, is not built yet (V5-108 item 1). Two version texts compare with `<` only inside one partition.
+`get({ version: true })` on a row's or a field's lens gives a frozen `{ value, version }`, or `undefined` with no row (`get.3`). On the root the version is the resource's place, the text `c.cursor` gives (V5-110). Two row version texts compare with `<` only inside one partition.
 
 `get({ fresh: true })` always makes the trip, a held row's too (`get.3`; spec/READS.md picks 2 to 6). Its `SUB` has flag bit 0 and goes where an attempt of its group goes (2.4, "Routing"): to the leader, else to the next member in turn. The leader answers once its copy holds every write answered before the `SUB` came. `moved`, `retry` and a lost link send it on as they do a plain read, and teach the routes, so the next one goes to the right server. With `version` it gives both. On the root it is `bad-arg`: there is no one leader to ask.
 
@@ -472,7 +476,7 @@ A large picture is walked while its link has room, over many steps, and is still
 - **At the start** Node holds a place in the group's rows, and `flow` notes each slot's sequence and the ring's end.
 - **Rows as they stood.** Before an entry applies, Node saves a copy of each row it changes that the walk has not passed. The walk reads a copy where there is one. A leader change does not matter: only applied rows are read.
 - **After the last part** come the batches since the start, each once, as `DELTA`s. A batch that the ring drops meanwhile is kept for the picture.
-- **Room.** A row is taken only when what the link holds, the parts its pictures are writing, the row, two parts' heads and the place stay within the queue cap, or when the link has nothing on its way and writes no part, so a picture always moves. Two pictures that together pass the cap take turns.
+- **Room.** A row is taken only when what the link holds, the parts its pictures are writing, the row, two parts' heads and the place stay within half the queue cap, so the rest is for what comes while it is walked, or when the link has nothing on its way and writes no part, so a picture always moves. Two pictures that together pass the cap take turns.
 - **What counts.** The kept batches and the copies (each row's bytes and 128 more, `COPY`) count against the cap, apart from the bytes on their way. A picture that waits while many rows change can so end its link `backpressure`.
 - **A step's bound**: 4,096 places (`WALK_PLACES`) and 64 KiB of rows (`WALK_BYTES`) over all pictures, which take turns. Both are guesses. A walk stopped at the bound makes `Node::walk_owed` true, and the shell steps a `Tick` at once.
 - A hold goes when its walk ends, or when `flow` no longer waits for it: an `END`, a link gone, `backpressure`, a fault.
@@ -595,7 +599,7 @@ The rules on the bytes and the kernel's expansion are [SURFACE](../spec/SURFACE.
 
 A ttl is a number of ms above 0, rounded up, or text: a number and `ms`, `s`, `m`, `h` or `d`, its decimals read exactly. It is from 1 to 2^53 - 1 ms, else `bad-arg`. A plain row write, a batch's row item and a handler's `set` take one. On a field or a merge it is `field-ttl` (`field-records.2`); on a remove or a `set(fn)` it is `bad-arg`.
 
-`touch({ ttl, if })` on a row's lens, or `f.touch([key], opts)`, moves the row's end and keeps its value (`judged-writes.5`); on a row that is not there the leader refuses it `absent-row`. With no ttl the ask carries none (op kind 6, no field 20), and the leader resets the end by the length the row's ttl had (V5-81); on a row with no end it refuses it `bad-arg`, which the client shows with a hint to give a ttl. On a field it is `bad-path`. In a method's handler it is `bad-arg`: not built there yet (SURFACE 7.2 item 28).
+`touch({ ttl, if })` on a row's lens, or `f.touch([key], opts)`, moves the row's end and keeps its value (`judged-writes.5`); on a row that is not there the leader refuses it `absent-row`. With no ttl the ask carries none (op kind 6, no field 20), and the leader resets the end by the length the row's ttl had (V5-81); on a row with no end it refuses it `bad-arg`, which the client shows with a hint to give a ttl. On a field it is `bad-path`. In a method's handler it goes as the handler's other writes do ([METHODS.md](../spec/METHODS.md) pick 21).
 
 A row past its end is removed by the leader's own record (kind 3), which a reader folds as any remove. A write that must not depend on when that record comes asks `if: { expired: true }`.
 
@@ -713,9 +717,9 @@ These run at the end of every seed that has the TypeScript clients, on every con
 | F-04 | At each callback a link's place never goes back, and its entries are the rows whose version moved since the last callback, every row whose value changed among them, each with its right type, row, `prev` and version |
 | M-rows | A link's rows are the plain fold at its place, at each callback and after the heal |
 | `total` | The sum of the rows, the sum kept from `c.diff` and the fold's sum agree |
-| M-cover | A ready whole's place names all 4,096 slots |
-| M-ryw | A write told `done` finds the selection that holds its row at or past its version |
-| M-mono | A `get` never gives a row older than one this process saw |
+| M-cover | A ready whole's place names an entry of every group, and its slots are the fold's at that entry |
+| M-ryw | A write told `done` finds the selection that holds its row at or past its version, and so is the cursor of the app's link over it, a whole link's read beside the log at the seed's end |
+| M-mono | A `get` never gives a row older than one this process saw, or than what a method it called says it wrote |
 | M-order | A stream's changes in a slot commit in number order; a write whose number it skips was told `refused`; and a slot leader's own stream numbers a change by its slot sequence. A call on a row told `done` or `threw` changed it before its writer's later asks to that row did (`O1Def` of [models/call-stream](../models/call-stream/README.md)) |
 | M-inside | No code of block 140 reaches app code, and every rejection has a code, an outcome and a hint |
 | M-finish | After the heal every write, read and call has had one reaction, and every link is ready |
@@ -790,7 +794,7 @@ CL2 and CL6 read the client's own counters and CL5 reads `flow`'s, so none can c
 
 #### `churn`, the configuration that strains the live link
 
-It is `base` with `flow`'s dials made small, so pictures come in parts and a client away a while finds the ring gone past it: a ring of 1 KiB, a part cap of 24 bytes, a frame budget of 4 KiB, and a queue cap of 12 KiB on one kernel thread, or 8,256 bytes a thread on several. Its rows are `{ n }`, and its apps also:
+It is `base` with `flow`'s dials made small, so pictures come in parts and a client away a while finds the ring gone past it: a ring of 1 KiB, a part cap of 24 bytes, a frame budget of 64 bytes, and a queue cap of 256 bytes on one kernel thread, or 128 a thread on several. Its rows are `{ n }`, and its apps also:
 
 - remove rows, set the one field `n`, and write a row again before its last write is answered;
 - as client 0, hold row `p3` inside a whole of `orders`, by two links, then end the whole and keep the row;

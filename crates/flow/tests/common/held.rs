@@ -86,7 +86,7 @@ pub fn picture_past_the_cap_is_served_whole() -> Result<(), String> {
     let mut l = links_with(Dials { queue_cap: cap, part_cap: 64, ..Dials::default() });
     let a = slot("u1");
     load(&mut l, &[(a, 1)]);
-    sub(&mut l, L1, 1, &[]);
+    sub(&mut l, L1, 1, None);
     let rows = rows_of(100);
     let (msgs, rounds) = walk_across(&mut l, L1, &[(1, &rows)], &mut none)?;
     same("ends", ends_in(&msgs), vec![])?;
@@ -97,7 +97,7 @@ pub fn picture_past_the_cap_is_served_whole() -> Result<(), String> {
     hold(l.counts().peak <= cap, &format!("peak {} past the cap {cap}", l.counts().peak))?;
     same("waited", l.counts().waited, 1)?;
     apply(&mut l, &u1(2, T));
-    let want = Msg::Delta { sub: 1, touched: vec![(a, 2)], runs: vec![(T, vec![2])] };
+    let want = Msg::Delta { sub: 1, touched: vec![(a, 2)], runs: vec![(T, vec![2])], at: vec![1] };
     same("after", sealed(&mut l, L1)?, vec![want])
 }
 
@@ -105,13 +105,13 @@ pub fn picture_past_the_cap_is_served_whole() -> Result<(), String> {
 /// but not together: the second waits for room while the first goes, and
 /// both are served whole.
 pub fn two_pictures_past_the_cap_together_are_both_served() -> Result<(), String> {
-    let cap = 600;
+    let cap = 1200;
     let mut l = links_with(Dials { queue_cap: cap, ..Dials::default() });
     let (a, b) = (slot("u1"), slot("u2"));
     load(&mut l, &[(a, 1)]);
     load_in(&mut l, G2, &[(b, 1)]);
-    sub(&mut l, L1, 1, &[]);
-    sub_in(&mut l, L1, G2, 2, &[]);
+    sub(&mut l, L1, 1, None);
+    sub_in(&mut l, L1, G2, 2, None);
     let (one, two) = (rows_of(30), rows_of(31));
     let (msgs, _) = walk_across(&mut l, L1, &[(1, &one), (2, &two)], &mut none)?;
     same("ends", ends_in(&msgs), vec![])?;
@@ -121,6 +121,22 @@ pub fn two_pictures_past_the_cap_together_are_both_served() -> Result<(), String
     same("waited", l.counts().waited, 1)
 }
 
+/// A picture that waits for room holds at most half its link's cap, so
+/// copies of rows changed meanwhile, up to the other half, cut no link.
+pub fn a_picture_that_waits_leaves_half_the_cap() -> Result<(), String> {
+    let cap = 800;
+    let mut l = links_with(Dials { queue_cap: cap, part_cap: 64, ..Dials::default() });
+    load(&mut l, &[(slot("u1"), 1)]);
+    sub(&mut l, L1, 1, None);
+    let mut p = l.picture(L1, 1).ok_or("no picture waits")?;
+    let waits = rows_of(200).iter().any(|(k, seq, v)| p.row(k, Version::new(0, *seq).unwrap(), v) == Took::Wait);
+    hold(waits, "the picture waits for room")?;
+    p.pause();
+    hold(l.waiting(L1) > cap / 4, "parts are queued")?;
+    hold(l.copies(L1, 1, cap / 2), "copies of half the cap are held")?;
+    hold(l.walking(L1, 1), "the picture still waits")
+}
+
 /// `subscribe.3`, `subscribe.6`: batches applied while a picture waits for
 /// room are not in it: its place is the start's, and each comes once, as a
 /// run of a `DELTA` after its last part, in order.
@@ -128,7 +144,7 @@ pub fn writes_while_a_picture_waits_come_after_it_once() -> Result<(), String> {
     let mut l = links_with(Dials { queue_cap: 400, part_cap: 64, ..Dials::default() });
     let a = slot("u1");
     load(&mut l, &[(a, 1)]);
-    sub(&mut l, L1, 1, &[]);
+    sub(&mut l, L1, 1, None);
     let rows = rows_of(100);
     let mut mid = |l: &mut Links, round: u64| {
         if (2..=4).contains(&round) {
@@ -152,7 +168,7 @@ pub fn batches_dropped_while_a_picture_waits_are_kept_for_it() -> Result<(), Str
     let mut l = links_with(Dials { queue_cap: cap, part_cap: 64, ring_cap: 1, ..Dials::default() });
     let a = slot("u1");
     load(&mut l, &[(a, 1)]);
-    sub(&mut l, L1, 1, &[]);
+    sub(&mut l, L1, 1, None);
     let rows = rows_of(100);
     let mut mid = |l: &mut Links, round: u64| {
         if (2..=4).contains(&round) {
@@ -174,7 +190,7 @@ pub fn cut_row_waits_between_its_parts() -> Result<(), String> {
     let mut l = links_with(Dials { queue_cap: cap, part_cap: 16, ..Dials::default() });
     let a = slot("u1");
     load(&mut l, &[(a, 1)]);
-    sub(&mut l, L1, 1, &[]);
+    sub(&mut l, L1, 1, None);
     let rows = vec![(key("u0"), 1, int(0)), (key("u1"), 1, bytes_value(300, 7)), (key("u2"), 1, int(2))];
     let (msgs, rounds) = walk_across(&mut l, L1, &[(1, &rows)], &mut none)?;
     hold(rounds > 3, &format!("the row went in {rounds} rounds"))?;
@@ -190,7 +206,7 @@ pub fn writer_budget_stops_a_cut_row_between_its_parts() -> Result<(), String> {
     let mut l = links_with(Dials { part_cap: 16, ..Dials::default() });
     let a = slot("u1");
     load(&mut l, &[(a, 1)]);
-    sub(&mut l, L1, 1, &[]);
+    sub(&mut l, L1, 1, None);
     let (k, v) = (key("u1"), bytes_value(300, 7));
     let version = Version::new(0, 1).unwrap();
     let mut p = l.picture(L1, 1).ok_or("no picture waits")?;
@@ -224,7 +240,7 @@ pub fn writer_budget_stops_a_cut_row_between_its_parts() -> Result<(), String> {
 pub fn picture_row_says_when_to_wait() -> Result<(), String> {
     let mut l = links_with(Dials { queue_cap: 100, part_cap: 16, ..Dials::default() });
     load(&mut l, &[(slot("u1"), 0)]);
-    sub(&mut l, L1, 1, &[]);
+    sub(&mut l, L1, 1, None);
     let rows = rows_of(40);
     let mut p = l.picture(L1, 1).ok_or("no picture waits")?;
     let mut taken = 0;
@@ -259,7 +275,7 @@ pub fn a_picture_owed_kept_runs_still_moves() -> Result<(), String> {
         let mut l = links_with(Dials { queue_cap: cap, part_cap: 64, ring_cap: 1, ..Dials::default() });
         let a = slot("u1");
         load(&mut l, &[(a, 1)]);
-        sub(&mut l, L1, 1, &[]);
+        sub(&mut l, L1, 1, None);
         let rows = rows_of(2 + rest);
         let mut p = l.picture(L1, 1).ok_or("no picture waits")?;
         for (k, seq, v) in &rows[..2] {
@@ -298,11 +314,11 @@ pub fn a_picture_owed_kept_runs_still_moves() -> Result<(), String> {
 /// the parts, `Sent` makes room, and the next seal sends the last part,
 /// its kept runs after it.
 pub fn a_last_part_that_waits_goes_at_a_later_seal() -> Result<(), String> {
-    let cap = 400;
+    let cap = 800;
     let mut l = links_with(Dials { queue_cap: cap, part_cap: 64, ring_cap: 1, ..Dials::default() });
     let a = slot("u1");
     load(&mut l, &[(a, 1)]);
-    sub(&mut l, L1, 1, &[]);
+    sub(&mut l, L1, 1, None);
     let rows = rows_of(20);
     let mut p = l.picture(L1, 1).ok_or("no picture waits")?;
     for (k, seq, v) in &rows {
@@ -369,7 +385,7 @@ pub fn an_end_lets_a_waiting_picture_s_kept_runs_go() -> Result<(), String> {
     let cap = 400;
     let mut l = links_with(Dials { queue_cap: cap, part_cap: 64, ring_cap: 1, ..Dials::default() });
     load(&mut l, &[(slot("u1"), 1)]);
-    sub(&mut l, L1, 1, &[]);
+    sub(&mut l, L1, 1, None);
     let mut p = l.picture(L1, 1).ok_or("no picture waits")?;
     for (k, seq, v) in &rows_of(2) {
         same("took", p.row(k, Version::new(0, *seq).unwrap(), v), Took::Row)?;
@@ -381,7 +397,7 @@ pub fn an_end_lets_a_waiting_picture_s_kept_runs_go() -> Result<(), String> {
     hold(l.waiting(L1) > 0, "runs are kept for the picture")?;
     step(&mut l, Input::End { link: L1, sub: 1 });
     same("held after the end", l.waiting(L1), 0)?;
-    sub(&mut l, L1, 2, &[]);
+    sub(&mut l, L1, 2, None);
     let rows = rows_of(100);
     let (msgs, _) = walk_across(&mut l, L1, &[(2, &rows)], &mut none)?;
     same("ends", ends_in(&msgs), vec![])?;

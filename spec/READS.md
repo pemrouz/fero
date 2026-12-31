@@ -86,7 +86,7 @@ Also left: `past` to A13; reads at depth 2 wait on 7.3 item 22, so A7's tests re
 - A hold as a size is an open's option, in the call alone, as API.md's client open has it: no key.
 - Fixed: `fresh_ms` (a longer wait gains little, since Raft drops late asks: server DESIGN 2.13); one read index a group a step; `get`'s `timeout`, none unless given (API.md); a loop's merge, which has no number.
 
-*The owner's points*, SURFACE 7.3 items 44 to 50, are answered by V5-108: each stands as built here, but the root's `get({ version: true })`, which is to give its place (LOG.md, "A whole resource's place"), and is `bad-arg` until that is built.
+*The owner's points*, SURFACE 7.3 items 44 to 50, are answered by V5-108: each stands as built here, but the root's `get({ version: true })`, which gives its place (LOG.md, "A whole resource's place").
 
 **The tests**, written before the code. Each plant turns its test red; each new marker bites switched off.
 - **R1** (`crates/wire/tests/golden_link.rs`, A7b): a fresh `SUB`'s golden file, each way. Plants: the flag taken beside selectors 1, 2 and 4; the flag dropped at decode.

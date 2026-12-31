@@ -8,7 +8,9 @@ import { AGAIN_MS } from '../src/net.ts'
 import { FeroError, streamHex } from '../src/error.ts'
 import { versionText } from '../src/codec/version.ts'
 import { slotOfText } from '../src/codec/slot.ts'
-import { answer, codeOf, groupOfSlot, keyIn, layout, manual, notNow, opened, rejection, sent, settle, settled, slotOfAsk } from './script.ts'
+import { type Handle } from '../src/handle.ts'
+import { type Opened } from '../src/index.ts'
+import { type Any, type Got, type Script, answer, codeOf, groupOfSlot, keyIn, layout, manual, notNow, opened, rejection, sent, settle, settled, slotMate, slotOfAsk } from './script.ts'
 
 // ---- Not now (route-smart.2) ----
 
@@ -60,6 +62,95 @@ test('off the line, retry or no-leader with a retry after of 0 waits 50 ms, not 
     await answer(s, s.last(), { code, retryAfter: 5 })
     s.tick(5)
     assert.deepEqual(sent(s, n).map((x) => x[1]), [1, 2, 3], `${code}: at its 5 ms`)
+  }
+})
+
+// ---- Behind a call (2.4, "The wait after not now") ----
+
+/** An open resource and one row of it, whose asks the test answers itself. */
+const oneRow = async (): Promise<{ s: Script, f: Opened, k: string, row: Any }> => {
+  const { s, f } = await manual()
+  return { s, f, k: keyIn(0), row: (f.data as Any)[keyIn(0)] }
+}
+
+/** Refuses each of `asks` as a leader does while the first call's run is live: the one after it `retry`, the rest `gap`. */
+const refuse = async (s: Script, asks: readonly Got[]): Promise<void> => {
+  for (const [i, g] of asks.entries()) await answer(s, g, i === 0 ? { code: 142, retryAfter: 0 } : { code: 144 })
+}
+
+test('calls to one row go one after another, each the moment the one before it ends, and none on a clock', async () => {
+  const { s, row } = await oneRow()
+  const calls = [1, 2, 3, 4].map((n) => row.ping(n) as Handle<unknown>)
+  await settle()
+  const first = s.kind('call')
+  assert.deepEqual(first.map((g) => [g.ask.numbers.number, g.ask.copy]), [[1, 0], [2, 0], [3, 0], [4, 0]], 'each goes once at once')
+  const n = s.got.length
+  await refuse(s, first.slice(1))
+  s.tick(5 * NOT_NOW_MS)
+  assert.deepEqual(sent(s, n), [], 'no time ends the wait')
+  assert.equal(s.client.due(), null, 'and none asks for a tick')
+  await answer(s, first[0]!, { result: { value: 'one' } })
+  assert.equal(await calls[0], 'one')
+  assert.deepEqual(sent(s, n), [[2, 1, 'a']], 'the next alone, with no tick')
+  await answer(s, s.last(), { code: 22 })
+  assert.deepEqual(sent(s, n), [[2, 1, 'a'], [3, 1, 'a']], 'one refused ends too')
+  await answer(s, s.last(), { result: { value: 'three' } })
+  await answer(s, s.last(), { result: { value: 'four' } })
+  assert.deepEqual([await calls[2], await calls[3]], ['three', 'four'])
+  assert.equal(s.got.length, n + 3)
+})
+
+test('writes behind a call go together at its end, in order, up to the next call to the row; one to another row of the slot does not wait for that call', async () => {
+  const { s, f, k, row } = await oneRow()
+  void row.ping(1)
+  for (const v of [2, 3]) f.set([k], v)
+  void row.ping(4)
+  f.set([k], 5)
+  f.set([slotMate(k)], 6)
+  await settle()
+  const [call, ...rest] = s.got.filter((g) => g.ask.kind !== 'hint') as [Got, ...Got[]]
+  const n = s.got.length
+  await refuse(s, rest)
+  s.tick(NOT_NOW_MS)
+  assert.deepEqual(sent(s, n), [])
+  await answer(s, call, { result: { value: null } })
+  assert.deepEqual(sent(s, n).map((x) => x[0]), [2, 3, 4], 'up to the next call')
+  await answer(s, s.got[n + 2]!, { result: { value: null } })
+  assert.deepEqual(sent(s, n).map((x) => x[0]), [2, 3, 4, 5, 6])
+})
+
+test('an ask behind a call goes when the call ends with no answer: past its deadline, or its link lost', async () => {
+  {
+    const { s, f, k, row } = await oneRow()
+    const c = row.call('ping', 1, { timeout: 200 }) as Handle<unknown>
+    const w = f.set([k], 2)
+    await settle()
+    const n = s.got.length
+    await answer(s, s.last(), { code: 142, retryAfter: 0 })
+    s.tick(199)
+    assert.deepEqual(sent(s, n), [])
+    s.tick(1)
+    await settle()
+    assert.deepEqual(await codeOf(c), ['timeout', 'unknown'])
+    assert.deepEqual(sent(s, n), [[2, 1, 'a']], 'the run may be live still')
+    await notNow(s, s.last(), 142)
+    assert.deepEqual(sent(s, n), [[2, 1, 'a'], [2, 2, 'a']], 'so with no call before it, a clock again')
+    await answer(s, s.last(), { version: { epoch: 0, seq: 1 } })
+    assert.equal((await w).version, versionText(0, 1))
+  }
+  {
+    const { s, f, k, row } = await oneRow()
+    const c = row.ping(1) as Handle<unknown>
+    f.set([k], 2)
+    await settle()
+    const n = s.got.length
+    await answer(s, s.last(), { code: 142, retryAfter: 0 })
+    s.drop(s.last().link)
+    await settle()
+    s.tick(AGAIN_MS)
+    await settle()
+    assert.deepEqual(await codeOf(c), ['unknown', 'unknown'])
+    assert.deepEqual(sent(s, n).map((x) => [x[0], x[1]]), [[2, 1]])
   }
 })
 

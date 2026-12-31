@@ -120,8 +120,8 @@ fn credit_is_red_on_a_frame_of_credits_alone_that_reaches_a_thread() {
 }
 
 /// `credit`'s plant: at Node's close each frame that waits goes whole, not
-/// its `END`s alone. Such a close is rare: seed 42 is the first under `one`
-/// that holds one.
+/// its `END`s alone. Such a close is rare: which seed is the first to hold
+/// one moves with the world's bytes.
 #[test]
 fn credit_is_red_on_a_close_that_sends_what_waits_whole() {
     let (seed, text) = first_red(42, |w, _| w.set_close_whole(true)).expect("no seed of 42 red");

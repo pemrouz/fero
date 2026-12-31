@@ -13,7 +13,7 @@ import { Refused } from './codec/num.ts'
 import { type AskBody, type AskWrite, type Guard, type Op, MORE_OP, TTL_MOST, encodeAskItem } from './codec/ask.ts'
 import { type Change, HAS_MORE } from './codec/change.ts'
 import { type Answer } from './codec/answer.ts'
-import { BAD_ARG, FENCED, NO_ROWS } from './codec/code.ts'
+import { BAD_ARG, FENCED, METHODS_ONLY, NO_ROWS, NO_SUCH_METHOD } from './codec/code.ts'
 import { type Parts, readVersionText, versionText } from './codec/version.ts'
 import { type AttemptName, type ErrorParts, FeroError, fromWire, refused } from './error.ts'
 import { Ack, type Handle } from './handle.ts'
@@ -311,12 +311,24 @@ const LEADER_BAD_ARG = { detail: 'touch() with no ttl on a row with no end', hin
 const LEADER_NO_ROWS = { detail: 'a write other than a set of a whole row with no if, op, ttl or while, on a resource opened with rows: false' }
 
 /**
- * The FeroError of an answer's refusal (`error-shape.1`), with the version and the reason it
- * brought, and what the leader's `bad-arg` of a touch with no ttl (`kept`) and its `no-rows`
- * name. Its retry after is the caller's to pass: a handler's error carries none.
+ * What a server's refusal says beside its code: its `bad-arg` of a `body` that is a touch with
+ * no ttl, its `no-rows`, and the names of the resource's methods, which its `no-such-method` and its
+ * `methods-only` bring as their reason (spec/METHODS.md pick 14).
  */
-export const refusalOf = (ans: Answer, parts: Omit<ErrorParts, 'code'>, kept = false): Error =>
-  fromWire(ans.code, { ...(kept && ans.code === BAD_ARG ? LEADER_BAD_ARG : ans.code === NO_ROWS ? LEADER_NO_ROWS : {}), ...parts, current: versionOf(ans.code === FENCED && isZero(ans.current) ? null : ans.current), reason: ans.reason ?? undefined })
+const wordsOf = ({ code, reason }: Answer, body?: AskBody): Partial<ErrorParts> => {
+  if (code === BAD_ARG && body?.kind === 'item' && body.kept === true) return LEADER_BAD_ARG
+  if (code === NO_ROWS) return LEADER_NO_ROWS
+  const named = (code === NO_SUCH_METHOD || code === METHODS_ONLY) && reason
+  return named ? { hint: `Call one of its methods: ${named}.` } : {}
+}
+
+/**
+ * The FeroError of an answer's refusal (`error-shape.1`), with the version and the reason it
+ * brought. Its `body` tells a touch with no ttl; its retry after is the caller's to pass: a
+ * handler's error carries none.
+ */
+export const refusalOf = (ans: Answer, parts: Omit<ErrorParts, 'code'>, body?: AskBody): Error =>
+  fromWire(ans.code, { ...wordsOf(ans, body), ...parts, current: versionOf(ans.code === FENCED && isZero(ans.current) ? null : ans.current), reason: ans.reason ?? undefined })
 
 /**
  * Whether a position is (0, 0). A `fenced`'s current of (0, 0) names none (SHAPES 7.5 field 8):

@@ -13,7 +13,7 @@ import { Writer } from '../src/codec/num.ts'
 import { ONE_READ, PARTITION } from '../src/codec/flow.ts'
 import { type LogRecord } from '../src/codec/record.ts'
 import { EPOCH_MS, Script, frameOf, groupOfSlot, keyIn, opened, rejection, settle, settled, type Any, type ServerSub } from './script.ts'
-import { K, J, M, X, slot, NONE, start, go, whole, subOf, cursorOf, seqIn, keeper, change, deltaOn, placeOf, plain } from './reading.ts'
+import { K, J, M, X, slot, NONE, start, go, whole, subOf, cursorOf, entriesIn, seqIn, keeper, change, deltaOn, placed, placeOf, plain } from './reading.ts'
 import { putDelta, putSnap } from './server-half.ts'
 
 // ---- Sent again ----
@@ -37,7 +37,7 @@ test('END retry, backpressure and moved: again after 200 ms, at another member o
     assert.notEqual(again, w0, String(code))
     if (code === MOVED) assert.equal(again.address, 'c')
     else assert.notEqual(again.address, w0.address, String(code))
-    assert.ok(again.sub.cursor.length > 0, `${code}: with its cursor`)
+    assert.ok(placed(again), `${code}: with its cursor`)
     // A picture for the old number, late: dropped.
     s.snap(w0.link, { sub: w0.sub.sub, first: true, last: true, place: placeOf(s, 0), rows: [{ key: [K], version: { epoch: 0, seq: 9 }, value: 'stale' }] })
     await go(s)
@@ -70,10 +70,7 @@ test('a lost link sends its subscriptions to another member with their cursors, 
   const again = whole(s, 0)
   assert.notEqual(again, w0)
   assert.notEqual(again.address, w0.address, 'not the server it left')
-  assert.equal(seqIn(again.sub.cursor, slot(K)), 4, 'its slot\'s sequence, the server\'s')
-  assert.equal(seqIn(again.sub.cursor, slot(J)), 1)
-  assert.ok(again.sub.cursor.every((x) => groupOfSlot(x.slot) === 0), 'its group\'s slots alone')
-  assert.equal(again.sub.cursor.length, 2048)
+  assert.deepEqual([again.sub.at, again.sub.cursor], [{ epoch: 0, index: 5, count: 0 }, []], 'its group\'s entry, the server\'s')
   s.put({ [K]: { n: 10 } })
   await settle()
   assert.deepEqual(h.value[K], { n: 10 }, 'resumed with no picture')
@@ -113,7 +110,7 @@ test('a resume may send again the batch that holds its cursor\'s record, as flow
   s.tick(AGAIN_MS)
   await settle()
   const again = whole(s, 0)
-  assert.equal(seqIn(again.sub.cursor, slot(K)), 2)
+  assert.deepEqual(again.sub.at, { epoch: 0, index: 2, count: 0 })
   assert.deepEqual(plain(h.value), { [K]: { n: 2 }, [J]: { n: 3 } })
   assert.equal(s.ends.length, 0, 'no gap')
   assert.equal(s.subs.length, 4, 'no SUB again')
@@ -328,7 +325,7 @@ test('a must-understand record: a fresh picture at the same server; one in that 
   s.tick(AGAIN_MS)
   await settle()
   const out = new Writer(64)
-  putSnap(out, { sub: again().sub.sub, first: true, last: true, place: placeOf(s, 0), rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: new Uint8Array([0xab, 0xcd]) }] })
+  putSnap(out, { sub: again().sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 1 }), at: s.entryAt(0), rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: new Uint8Array([0xab, 0xcd]) }] })
   const snap = out.copy()
   const at = snap.findIndex((b, i) => b === 10 && snap[i + 1] === 2 && snap[i + 2] === 0xab)
   snap[at] = 11
@@ -367,7 +364,7 @@ test('a version past 2^53 or a number step in a key stops the subscription with 
     const rec = bad === 'step'
       ? { seq: 1, more: NONE, body: { kind: 'change', numbers: { stream: 1n, number: 1, floor: 0 }, change: { type: 'update', rows: [K], path: [3], at: null, value: 1 } }, tail: NONE } as LogRecord
       : change(K, 1, 1)
-    if (bad === 'picture') s.snap(ss.link, { sub: ss.sub.sub, first: true, last: true, place: placeOf(s, 0), rows: [{ key: [K], version: { epoch: 64, seq: 1 }, value: 1 }] })
+    if (bad === 'picture') s.snap(ss.link, { sub: ss.sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 1 }), rows: [{ key: [K], version: { epoch: 64, seq: 1 }, value: 1 }] })
     else s.delta(ss.link, { sub: ss.sub.sub, touched: [{ slot: slot(K), at: { epoch: bad === 'version' ? 64 : 0, seq: 1 } }], runs: [{ timeStep: 1, records: [rec] }] })
     await go(s)
     assert.equal(s.client.folds.lanes, lanes, bad)
@@ -698,7 +695,8 @@ test('C6 under a hold as a size a closed selection\'s rows stay with their place
     assert.deepEqual(got.map((x) => [x.v, x.c.first]), [[first, true]], `${on}: the rows it kept are its picture`)
     const subs = s.subs.slice(n)
     assert.deepEqual(subs.map((x) => x.sub.group), on === 'root' ? [0, 1] : [0], `${on}: its SUBs go all the same`)
-    assert.equal(seqIn((subs[0] as ServerSub).sub.cursor, slot(K)), 1, `${on}: with the place the rows were good at`)
+    const { cursor, at } = (subs[0] as ServerSub).sub
+    assert.deepEqual([seqIn(cursor, slot(K)), at?.index], on === 'root' ? [undefined, 1] : [1, undefined], `${on}: with the place the rows were good at`)
     s.auto.subs = true
     for (const x of subs) s.answer(x)
     await go(s)
@@ -707,7 +705,7 @@ test('C6 under a hold as a size a closed selection\'s rows stay with their place
     s.put({ [K]: { n: 8 } })
     await settle()
     assert.deepEqual(got.at(-1)?.v, third, `${on}: the link is live`)
-    assert.equal(seqIn(cursorOf(old.cursor).slots, slot(K)), 1, `${on}: the ended link's cursor stays where it ended`)
+    assert.equal(on === 'root' ? entriesIn(old.cursor)[0] : seqIn(cursorOf(old.cursor).place, slot(K)), 1, `${on}: the ended link's cursor stays where it ended`)
     // With nothing new since, the server sends nothing: ready all the same.
     h.disconnect()
     await settle()
@@ -801,7 +799,7 @@ test('C6 a resume the server cannot give, its place below the ring, brings a pic
     const h = lens.connect(fn)
     await h.ready
     for (const x of s.live()) {
-      assert.ok(x.sub.cursor.length > 0)
+      assert.ok(placed(x))
       s.pictureOf(x)
       x.live = true
     }
@@ -826,7 +824,7 @@ test('C6 kept rows behind the floor show no row older than one seen here: a part
     const h = lens.connect(fn)
     assert.equal(await settled(h.ready), false, `${on}: not ready with a row behind the write`)
     const subs = s.live()
-    assert.deepEqual(subs.map((x) => x.sub.cursor.length > 0), on === 'row' ? [false] : [true, true], on)
+    assert.deepEqual(subs.map(placed), on === 'row' ? [false] : [true, true], on)
     for (const x of subs) s.answer(x)
     await go(s)
     await h.ready

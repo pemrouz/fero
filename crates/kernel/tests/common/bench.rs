@@ -6,7 +6,7 @@
 use kernel::judge::CONFLICT;
 use kernel::{Answer, CallAsk, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply, TableItem};
 use wire::ask::{AskParts, Item, Write};
-use wire::hand::{put_hand_in, put_number, put_whole_hand_in, Head, Outcome};
+use wire::hand::{put_hand_in_as, put_number, Head, Outcome};
 use wire::value::Value;
 use wire::{Keys, Reader};
 
@@ -116,8 +116,7 @@ pub fn head((link, ask): (u32, u64)) -> Head {
 /// its place from 1 when it has none.
 pub fn hand_in(head: &Head, outcome: Outcome<'_>, whole: bool, changes: &[Ask]) -> Vec<u8> {
     let mut out = Vec::new();
-    let put = if whole { put_whole_hand_in } else { put_hand_in };
-    put(&mut out, head, outcome, changes.len() as u64);
+    put_hand_in_as(&mut out, head, outcome, None, whole, changes.len() as u64);
     for (change, place) in changes.iter().zip(1..) {
         put_number(&mut out, change.number.unwrap_or(place));
         out.extend(change.bytes());

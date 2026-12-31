@@ -7,13 +7,11 @@ import fs from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { FeroError } from '../src/error.ts'
-import { Reader } from '../src/codec/num.ts'
-import { readCursor } from '../src/codec/cursor.ts'
 import { type LogRecord } from '../src/codec/record.ts'
 import { type Change } from '../src/codec/change.ts'
 import { versionText } from '../src/codec/version.ts'
 import { EPOCH_MS, opened, Script, settle, settled, type Any, type ServerSub } from './script.ts'
-import { start, J, K, NONE, X, slot } from './reading.ts'
+import { cursorOf, entriesIn, seqIn, start, J, K, NONE, X, slot } from './reading.ts'
 
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '../src')
 
@@ -71,13 +69,9 @@ test('a run\'s change records go to lane() in one call with their versions, one 
   assert.deepEqual(c.diff.map((e: Any) => [e.type, e.key, e.partition, e.version]), [['add', K, K, versionText(0, 2)], ['add', J, J, versionText(0, 1)]])
   assert.deepEqual(c.diff[0].row, { n: 2, m: 1 })
   assert.equal(c.version, undefined, 'a whole\'s commit names no version')
-  assert.equal(seqOf(c.cursor, slot(K)), 2, 'its cursor: the place right after it')
+  assert.deepEqual(entriesIn(c.cursor), [1, 0], 'its cursor: the place right after its entry')
   assert.ok(Object.isFrozen(c) && Object.isFrozen(c.diff) && Object.isFrozen(c.diff[0]) && Object.isFrozen(c.diff[0].row))
 })
-
-/** The sequence a cursor's text names for `s`. */
-const seqOf = (text: string, s: number): number | undefined =>
-  readCursor(new Reader(new Uint8Array(Buffer.from(text, 'base64url')))).slots.find((x) => x.slot === s)?.at.seq
 
 test('prev is the row before the run, by reference; a run that changes no row is no commit and calls no one (commit-object.2)', async () => {
   const k = keeper()
@@ -190,7 +184,7 @@ test('the handle: value throws not-ready until the picture is in, then is the st
   s.flush()
   assert.equal(await h.ready, h)
   assert.equal(h.value, undefined, 'no row')
-  assert.equal(seqOf(h.cursor, slot(K)), 0)
+  assert.equal(seqIn(cursorOf(h.cursor).place, slot(K)), 0)
   const off = h.disconnect
   off()
   off()

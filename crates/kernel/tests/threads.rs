@@ -1126,19 +1126,8 @@ fn a_forward_s_ask_number_is_its_thread_s_tag() {
     assert_eq!(hub::tagged(asks[0]), 2);
     // The leader's answer under the tagged number: the client's own back.
     let said = wire::answer::Answer {
-        ask: asks[0],
-        stage: 0,
-        code: DONE,
         version: Some(wire::Version::new(0, 1).unwrap()),
-        skipped: false,
-        retry_after: None,
-        moved_to: None,
-        current: None,
-        reason: None,
-        result: None,
-        methods: 0,
-        check: None,
-        home: None,
+        ..wire::answer::Answer::of(asks[0], DONE)
     };
     let mut m = Vec::new();
     wire::answer::put_answer(&mut m, &said).unwrap();

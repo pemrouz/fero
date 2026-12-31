@@ -45,16 +45,20 @@ pub type NumberedVisit<'f> = dyn FnMut(u32, &[u8], Version, &[u8]) + 'f;
 /// [`NumberedVisit`]: false when it takes no more.
 pub type PassVisit<'f> = dyn FnMut(u32, &[u8], Version, &[u8]) -> bool + 'f;
 
-/// One fact of the applied tables: the slot sequences, the stream table
-/// and writer time.
+/// One fact of a group's tables, applied or at the log end the judge
+/// reads: the rows (the log end's alone), the slot sequences, the stream
+/// table and writer time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum TableItem {
+pub enum EndItem<'a> {
+    /// A key's version and presence at the log end, and whether only the
+    /// overlay holds it (the key has no place yet).
+    Row { key: &'a [u8], version: Version, here: bool, overlay: bool },
     /// A slot's sequence.
     Seq { slot: u32, seq: u64 },
     /// A stream's mark.
     Mark { slot: u32, stream: u64, mark: u64 },
-    /// An answer kept for a stream's number, and the index of the entry
-    /// that holds its record.
+    /// An answer kept for a stream's number, applied or pending in the
+    /// tail, and the index of the entry that holds its record.
     Kept {
         slot: u32,
         stream: u64,
@@ -68,30 +72,8 @@ pub enum TableItem {
     Time(u64),
 }
 
-/// One fact of the log end the judge reads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum EndItem<'a> {
-    /// A key's version and presence at the log end, and whether only the
-    /// overlay holds it (the key has no place yet).
-    Row { key: &'a [u8], version: Version, here: bool, overlay: bool },
-    /// A slot's sequence at the log end.
-    Seq { slot: u32, seq: u64 },
-    /// A stream's mark at the log end.
-    Mark { slot: u32, stream: u64, mark: u64 },
-    /// An answer kept for a stream's number, applied or pending in the
-    /// tail, and the index of the entry that holds its record.
-    Kept {
-        slot: u32,
-        stream: u64,
-        number: u64,
-        code: u8,
-        version: Option<Version>,
-        current: Option<Version>,
-        index: u64,
-    },
-    /// Writer time at the log end.
-    Time(u64),
-}
+/// One fact of the applied tables, never a row.
+pub type TableItem = EndItem<'static>;
 
 /// A row at a place: its key, its version and its value, none when the row
 /// is not there.
@@ -246,18 +228,32 @@ impl Group {
     /// then writer time. A new group shows each slot's sequence and the
     /// time, all 0.
     pub fn table(&self, f: &mut dyn FnMut(TableItem)) {
-        for (slot, &seq) in (0u32..).zip(self.seq.applied_all()) {
-            f(TableItem::Seq { slot, seq });
+        self.facts(Side::Applied, f);
+    }
+
+    /// The facts of one side but its rows, as [`Group::table`] orders them.
+    fn facts(&self, side: Side, f: &mut dyn FnMut(TableItem)) {
+        let (seqs, time) = match side {
+            Side::Applied => (self.seq.applied_all(), self.time.applied),
+            Side::End => (self.seq.end_all(), self.time.end),
+        };
+        for (slot, &seq) in (0u32..).zip(seqs) {
+            f(EndItem::Seq { slot, seq });
         }
-        for (i, s) in (0u32..).zip(self.streams.all()).filter(|(_, s)| s.applied.noted) {
+        for (i, s) in (0u32..).zip(self.streams.all()) {
+            let layer = if side == Side::End { &s.end } else { &s.applied };
+            if !layer.noted {
+                continue;
+            }
             let (slot, stream) = (u32::from(s.slot), s.stream);
-            f(TableItem::Mark { slot, stream, mark: s.applied.mark });
-            for k in self.streams.each(i, Side::Applied) {
-                let (number, code, version, current, index) = (k.number, k.code, k.version(), k.current(), k.at);
-                f(TableItem::Kept { slot, stream, number, code, version, current, index });
+            f(EndItem::Mark { slot, stream, mark: layer.mark });
+            for k in self.streams.each(i, side) {
+                let (number, code, version, current) = (k.number, k.code, k.version(), k.current());
+                let index = self.tail.index_of(k.at);
+                f(EndItem::Kept { slot, stream, number, code, version, current, index });
             }
         }
-        f(TableItem::Time(self.time.applied));
+        f(EndItem::Time(time));
     }
 
     /// The fence table (DESIGN 2.5, "Fences"): each lock its slot, its
@@ -284,19 +280,7 @@ impl Group {
             f(EndItem::Row { key: p.key(&self.big, &mut key), version, here, overlay: false });
         }
         self.overlay.each(|key, version, here| f(EndItem::Row { key, version, here, overlay: true }));
-        for (slot, &seq) in (0u32..).zip(self.seq.end_all()) {
-            f(EndItem::Seq { slot, seq });
-        }
-        for (i, s) in (0u32..).zip(self.streams.all()).filter(|(_, s)| s.end.noted) {
-            let (slot, stream) = (u32::from(s.slot), s.stream);
-            f(EndItem::Mark { slot, stream, mark: s.end.mark });
-            for k in self.streams.each(i, Side::End) {
-                let (number, code, version, current) = (k.number, k.code, k.version(), k.current());
-                let index = self.tail.index_of(k.at);
-                f(EndItem::Kept { slot, stream, number, code, version, current, index });
-            }
-        }
-        f(EndItem::Time(self.time.end));
+        self.facts(Side::End, &mut |i| f(i));
     }
 
     /// A deriver's marks (call 6; the deriver's design, 2.9): each deriver

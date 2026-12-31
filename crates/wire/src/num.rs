@@ -186,7 +186,7 @@ const fn stepped(_: usize) {}
 
 /// A strict reader: each read takes one field from the front of the bytes
 /// left. A refused read leaves the reader where it was.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Reader<'a> {
     rest: &'a [u8],
 }

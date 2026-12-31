@@ -2,11 +2,11 @@
 // the store, so no read is served from them, each with the place they were good at, up to the
 // size, the least recently used first to go.
 import { type Parts } from './codec/version.ts'
-import { type Places } from './positions.ts'
+import { type WholeAt } from './positions.ts'
 import { type Put } from './fold.ts'
 
 /** One closed selection's rows, their place, the whole's or a partition's in its slot, and their bytes as `data` counts them. */
-export interface Kept { readonly rows: readonly Put[], readonly at: Places | Parts, readonly bytes: number }
+export interface Kept { readonly rows: readonly Put[], readonly at: WholeAt | Parts, readonly bytes: number }
 
 /** One of the list, between the one used before it and the one used after; the list's own end closes the ring. */
 class Link { older: Link = this; newer: Link = this; readonly key: string | null = null; readonly kept: Kept | null = null }

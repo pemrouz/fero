@@ -8,6 +8,7 @@ mod fresh;
 mod held;
 mod link;
 mod machines;
+mod methods;
 mod opener;
 mod own;
 mod quiet;
@@ -43,7 +44,7 @@ use wire::ask::{
 use wire::change::{Step, Type};
 use wire::code::{self, ABSENT_ROW, CONFLICT, DONE, GAP, MOVED, NO_LEADER, RETRY, THREW, UNKNOWN, WRONG_CLUSTER};
 use wire::frame::{self, end_message, ANSWER, ASK, CREDIT, DELTA, END, HELLO, PING, SNAP, SUB};
-use wire::hand::{put_hand_in, put_number, Head, Outcome};
+use wire::hand::{put_hand_in, put_hand_in_as, put_number, Head, Outcome};
 use wire::link::Role;
 use wire::op::Op;
 use wire::raft::Kind;
@@ -413,19 +414,9 @@ impl W {
 /// done, `where` with `moved`.
 fn answer_msg(ask: u64, code: u8, version: Option<u64>, moved_to: Option<&str>) -> Vec<u8> {
     let a = wire::answer::Answer {
-        ask,
-        stage: 0,
-        code,
         version: version.map(|s| Version::new(0, s).unwrap()),
-        skipped: false,
-        retry_after: None,
         moved_to,
-        current: None,
-        reason: None,
-        result: None,
-        methods: 0,
-        check: None,
-        home: None,
+        ..wire::answer::Answer::of(ask, code)
     };
     let mut out = Vec::new();
     wire::answer::put_answer(&mut out, &a).unwrap();

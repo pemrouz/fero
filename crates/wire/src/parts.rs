@@ -217,10 +217,10 @@ fn messages(
                 }
             }
             SUB => {
-                crate::flow::sub(m.body)?.fresh(m.flags)?;
+                crate::flow::sub(m.flags, m.body)?;
             }
             END => {
-                crate::flow::end(m.body)?;
+                crate::flow::end(m.flags, m.body)?;
             }
             CREDIT if role == Role::Client => {
                 crate::flow::sub_credit(m.body)?;

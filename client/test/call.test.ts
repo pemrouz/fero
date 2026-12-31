@@ -134,6 +134,23 @@ test('a call\'s later copy answered bad-shape: refused, and no hole (V5-50)', as
   assert.deepEqual([s.last().ask.numbers.number, s.last().ask.numbers.before], [2, 1])
 })
 
+test('a write\'s later copy answered methods-only leaves a hole, as a first copy does: no server logs that refusal, so the next call names no number below it', async () => {
+  const { s, f } = await manual()
+  const k = keyIn(0)
+  const w = f.set([k], 1)
+  await settle()
+  await answer(s, s.last(), { code: 140 })
+  await settle()
+  s.tick(AGAIN_MS)
+  await settle()
+  assert.equal(s.last().ask.copy, 1, 'no-leader: the write went again')
+  await answer(s, s.last(), { code: 20, reason: 'ping' })
+  assert.deepEqual(await codeOf(w), ['methods-only', 'refused'])
+  void (f.data as Any)[k].ping(1).then(() => {}, () => {})
+  await settle()
+  assert.deepEqual([s.last().ask.numbers.number, s.last().ask.numbers.before], [2, 0])
+})
+
 test('a lost link: a call whose copy left is unknown, and its number a hole (stream-numbers.14)', async () => {
   const { s, f } = await manual()
   const k = keyIn(1)

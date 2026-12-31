@@ -1,0 +1,42 @@
+= {"form":"answer","refused":"BadCursor"}
+21           # SHAPES 7.2 field 1 verb: 0x21, ANSWER (11.1)
+20           # SHAPES 7.2 field 2 flags: bit 5 places
+48 00 00 00  # SHAPES 7.2 field 3 length: u32, 72 bytes of body
+03           # SHAPES 7.5 ANSWER field 1 ask number: 3
+00           # SHAPES 7.5 ANSWER field 2 stage: 0
+00           # SHAPES 7.5 ANSWER field 3 code: 0, done
+11           # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: count, 17
+00 00        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 0
+00 01        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 1
+01 00        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 1
+00 01        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 1
+02 00        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 2
+00 01        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 1
+03 00        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 3
+00 01        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 1
+04 00        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 4
+00 01        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 1
+05 00        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 5
+00 01        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 1
+06 00        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 6
+00 01        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 1
+07 00        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 7
+00 01        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 1
+08 00        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 8
+00 01        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 1
+09 00        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 9
+00 01        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 1
+0a 00        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 10
+00 01        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 1
+0b 00        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 11
+00 01        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 1
+0c 00        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 12
+00 01        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 1
+0d 00        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 13
+00 01        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 1
+0e 00        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 14
+00 01        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 1
+0f 00        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 15
+00 01        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 1
+10 00        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 16
+00 01        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 1; past the 16 an answer names, refused

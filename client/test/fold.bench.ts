@@ -10,11 +10,10 @@
 // run's microseconds a frame and the middle of the five. Not a pin: a reading taken before a
 // change and after it, on the same box, to see what the change costs.
 import { Writer } from '../src/codec/num.ts'
-import { type Delta } from '../src/codec/flow.ts'
 import { slotOfText } from '../src/codec/slot.ts'
 import { Script, frameOf, groupOfSlot, opened, settle, type Any, type ServerSub } from './script.ts'
 import { change, placeOf } from './reading.ts'
-import { putDelta, putSnap } from './server-half.ts'
+import { type DeltaOut, putDelta, putSnap } from './server-half.ts'
 
 const WARM = 20
 const RUNS = 5
@@ -67,6 +66,7 @@ const wholeOf = (s: Script, g: number): ServerSub => s.subs.filter((x) => x.sub.
   const seq = new Map<number, number>()
   const ss = wholeOf(s, 0)
   let round = 0
+  let entry = 0
   const one = async (): Promise<number> => {
     round++
     const w = new Writer(1 << 16)
@@ -74,7 +74,7 @@ const wholeOf = (s: Script, g: number): ServerSub => s.subs.filter((x) => x.sub.
       const sl = slotOfText(k)
       const n = (seq.get(sl) ?? 0) + 1
       seq.set(sl, n)
-      const d: Delta = { sub: ss.sub.sub, touched: [{ slot: sl, at: { epoch: 0, seq: n } }], runs: [{ timeStep: 1, records: [change(k, n, { n: round, s: 'a row of the bench' })] }] }
+      const d: DeltaOut = { sub: ss.sub.sub, touched: [{ slot: sl, at: { epoch: 0, seq: n } }], whole: true, runs: [{ timeStep: 1, index: ++entry, records: [change(k, n, { n: round, s: 'a row of the bench' })] }] }
       putDelta(w, d)
     }
     const frame = frameOf(w.copy())
@@ -96,7 +96,7 @@ const wholeOf = (s: Script, g: number): ServerSub => s.subs.filter((x) => x.sub.
   const snapFor = (ss: ServerSub, seq: number): Uint8Array => {
     const w = new Writer(1 << 20)
     const place = placeOf(s, 0, Object.fromEntries(keys.map((k) => [slotOfText(k), seq])))
-    putSnap(w, { sub: ss.sub.sub, first: true, last: true, place, rows: keys.map((k) => ({ key: [k], version: { epoch: 0, seq }, value: { n: seq } })) })
+    putSnap(w, { sub: ss.sub.sub, first: true, last: true, place, at: { epoch: 0, index: seq, count: 1 }, rows: keys.map((k) => ({ key: [k], version: { epoch: 0, seq }, value: { n: seq } })) })
     return frameOf(w.copy())
   }
   /** A connect, group 1's picture in, empty; group 0's waits. */

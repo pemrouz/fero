@@ -54,7 +54,7 @@ fn pictures_in_turn_hold_no_more_than_the_cap() -> Result<(), String> {
     let mut left: Vec<(u64, Rows)> = Vec::new();
     let mut taken = 0;
     for n in 1..=8 {
-        sub(&mut l, L1, n, &[]);
+        sub(&mut l, L1, n, None);
         let mut p = l.picture(L1, n).ok_or("no picture waits")?;
         let mut next = 0;
         for (k, seq, v) in &rows[..60] {
@@ -82,18 +82,18 @@ fn pictures_in_turn_hold_no_more_than_the_cap() -> Result<(), String> {
 /// resource closed, stops no other. An `END` lets its room go at once.
 fn a_picture_moves_past_one_not_walked() -> Result<(), String> {
     for ends in [false, true] {
-        let mut l = links_with(Dials { queue_cap: 400, ..Dials::default() });
+        let mut l = links_with(Dials { queue_cap: 800, ..Dials::default() });
         let a = slot("u1");
         load(&mut l, &[(a, 1)]);
-        sub(&mut l, L1, 1, &[]);
+        sub(&mut l, L1, 1, None);
         let rows = rows_of(80);
         let mut p = l.picture(L1, 1).ok_or("no picture waits")?;
         let took = |(k, seq, v): &(Vec<u8>, u64, Vec<u8>)| p.row(k, Version::new(0, *seq).unwrap(), v);
-        // Its rows leave little of the cap, and none of them has gone.
+        // Its rows leave little of a picture's half of the cap, and none of them has gone.
         hold(rows[..30].iter().map(took).all(|t| t == Took::Row), "the first picture takes its rows")?;
         p.pause();
         same("nothing on its way", l.waiting(L1), 0)?;
-        sub(&mut l, L1, 2, &[]);
+        sub(&mut l, L1, 2, None);
         if ends {
             step(&mut l, Input::End { link: L1, sub: 1 });
         }

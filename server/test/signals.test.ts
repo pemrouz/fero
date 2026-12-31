@@ -14,7 +14,7 @@ test('a signal runs every stop, waits for them, then ends the process with 0; wi
   const said: string[] = []
   let letGo = (): void => {}
   const off = [
-    onStop(),
+    onStop(() => {}),
     onStop(() => new Promise<void>((ok) => { said.push('asked'); letGo = ok })),
     onStop(() => Promise.reject(new Error('a stop that fails holds no other'))),
   ]
@@ -38,7 +38,7 @@ test('a signal runs every stop, waits for them, then ends the process with 0; wi
 
   // One the app gave by `once`, and before anything was opened.
   process.once('SIGTERM', own)
-  const last = onStop()
+  const last = onStop(() => {})
   process.emit('SIGTERM', 'SIGTERM')
   await settle()
   assert.deepEqual([said.at(-1), exits], ['own', [0]])

@@ -314,21 +314,7 @@ mod tests {
         let mut f = Vec::new();
         frame::begin(&mut f);
         for &(ask, code) in of {
-            let a = wire::answer::Answer {
-                ask,
-                stage: 0,
-                code,
-                version: None,
-                skipped: false,
-                retry_after: None,
-                moved_to: None,
-                current: None,
-                reason: None,
-                result: None,
-                methods: 0,
-                check: None,
-                home: None,
-            };
+            let a = wire::answer::Answer::of(ask, code);
             wire::answer::put_answer(&mut f, &a).unwrap();
         }
         frame::seal(&mut f, frame::VERSION, &[]).unwrap();

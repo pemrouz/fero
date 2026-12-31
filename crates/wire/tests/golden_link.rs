@@ -25,14 +25,14 @@ use link_common::again;
 use wire::answer::{self, CheckAnswer};
 use wire::ask::{self, Item};
 use wire::change::{Change, Step, Steps, Type};
-use wire::cursor::{put_cursor, Slots};
-use wire::flow::{self, Start, Until};
+use wire::cursor::{Place, Slots};
+use wire::flow::{self, At, Start, Until};
 use wire::frame::{self, begin, begin_message, end_message, seal, CAP};
 use wire::link::{self, put_hello, Hello, Role};
 use wire::raft::{self, Data, Kind, Raft};
 use wire::record::{Body, Record, HAS_MARK};
 use wire::rows::{Change as MemberKind, Conf};
-use wire::{Keys, Reader, Refused};
+use wire::{Keys, Reader, Refused, Version};
 
 /// Every link file: `good` ones hold a meaning, the others a refusal.
 const CASES: &[&str] = &[
@@ -50,14 +50,6 @@ const CASES: &[&str] = &[
     "bad-frame-verb-unlisted",
     "bad-frame-flags",
     "bad-frame-message-past-body",
-    "cursor-one",
-    "cursor-three",
-    "bad-cursor-format-2",
-    "bad-cursor-empty",
-    "bad-cursor-falls",
-    "bad-cursor-slot-4096",
-    "bad-cursor-count-4097",
-    "bad-cursor-short",
     "msg-hello-client",
     "msg-hello-member",
     "msg-hello-directory",
@@ -184,6 +176,8 @@ const CASES: &[&str] = &[
     "msg-answer-retry",
     "msg-answer-read-only",
     "msg-answer-threw",
+    "msg-answer-no-such-method",
+    "msg-answer-methods-only",
     "msg-answer-invalid",
     "msg-answer-schema",
     "msg-answer-wrong-cluster",
@@ -213,7 +207,6 @@ const CASES: &[&str] = &[
     "bad-msg-answer-code-255",
     "bad-msg-answer-code-76",
     "bad-msg-answer-code-89",
-    "bad-msg-answer-check-methods",
     "bad-msg-answer-slot-version",
     "bad-msg-answer-run-empty",
     "bad-msg-answer-runs-overlap",
@@ -233,14 +226,22 @@ const CASES: &[&str] = &[
     "bad-msg-answer-leader",
     "msg-answer-granted",
     "msg-answer-conflict-grant-1",
+    "msg-answer-places",
+    "msg-answer-places-more",
+    "msg-answer-places-16",
     "bad-msg-answer-grant-0",
     "bad-msg-answer-grant-short",
+    "bad-msg-answer-places-17",
+    "bad-msg-answer-places-falls",
+    "bad-msg-answer-places-refusal",
+    "bad-msg-answer-places-version",
+    "bad-msg-answer-places-skipped",
     "msg-credit-window",
     "msg-credit-free",
     "msg-credit-sub",
     "bad-msg-credit-flag",
     "bad-msg-credit-trailing",
-    "msg-sub-cursor",
+    "msg-sub-at",
     "msg-sub-from-now",
     "msg-sub-one-read",
     "msg-sub-one-read-two-slots",
@@ -256,6 +257,8 @@ const CASES: &[&str] = &[
     "bad-msg-sub-partition-two-slots-two-steps",
     "msg-sub-log-read-now",
     "msg-sub-log-read-place",
+    "msg-sub-log-read-at",
+    "msg-sub-log-read-row-at",
     "msg-sub-log-read-earliest",
     "msg-sub-log-read-version",
     "msg-sub-log-read-back",
@@ -273,7 +276,7 @@ const CASES: &[&str] = &[
     "bad-msg-sub-log-read-rows-3",
     "bad-msg-sub-log-read-field-root",
     "bad-msg-sub-log-read-start-5",
-    "bad-msg-sub-log-read-end-4",
+    "bad-msg-sub-log-read-end-5",
     "bad-msg-sub-log-read-trailing",
     "bad-msg-sub-log-read-no-end",
     "bad-msg-sub-mode-3",
@@ -281,12 +284,22 @@ const CASES: &[&str] = &[
     "bad-msg-sub-key-empty",
     "bad-msg-sub-one-read-two-steps",
     "bad-msg-sub-flag",
+    "bad-msg-sub-whole-slot",
+    "bad-msg-sub-at-count",
+    "bad-msg-sub-at-index-0",
+    "bad-msg-sub-at-partition",
+    "bad-msg-sub-at-whole-log",
+    "bad-msg-sub-log-read-root-slot",
+    "bad-msg-sub-log-read-root-until-slot",
+    "bad-msg-sub-log-read-back-at",
     "bad-msg-sub-fresh-whole",
     "bad-msg-sub-fresh-partition",
     "bad-msg-sub-fresh-log-read",
     "bad-msg-sub-cursor-twice",
     "bad-msg-sub-trailing",
     "msg-snap-whole",
+    "msg-snap-at",
+    "msg-snap-at-no-slot",
     "msg-snap-first",
     "msg-snap-middle",
     "msg-snap-last",
@@ -295,6 +308,7 @@ const CASES: &[&str] = &[
     "bad-msg-snap-row-two-values",
     "bad-msg-snap-row-no-key",
     "bad-msg-snap-flag",
+    "bad-msg-snap-at-first",
     "bad-msg-snap-trailing",
     "bad-msg-snap-first-empty",
     "bad-msg-snap-middle-empty",
@@ -316,6 +330,8 @@ const CASES: &[&str] = &[
     "bad-msg-snap-cut-whole-big",
     "bad-msg-snap-cut-trailing",
     "msg-delta",
+    "msg-delta-at",
+    "bad-msg-delta-at-step-0",
     "msg-delta-one",
     "bad-msg-delta-no-slot",
     "bad-msg-delta-no-run",
@@ -334,6 +350,8 @@ const CASES: &[&str] = &[
     "msg-end-backpressure",
     "msg-end-moved",
     "msg-end-expired",
+    "msg-end-expired-at",
+    "bad-msg-end-at-retry",
     "msg-end-retry",
     "msg-end-bad-cursor",
     "msg-end-redeployed",
@@ -431,6 +449,16 @@ fn value_of(bytes: &[u8]) -> String {
 
 fn slots(s: Slots<'_>) -> String {
     list(s.map(|(slot, at)| format!("{{\"slot\":{},\"at\":{}}}", num(slot), version(at))))
+}
+
+/// An entry of a group's log: its epoch and its index.
+fn entry(at: Version) -> String {
+    format!("{{\"epoch\":{},\"index\":{}}}", num(at.epoch()), num(at.seq()))
+}
+
+/// A place in a group's log: its entry, then how many of its records.
+fn place(p: Place) -> String {
+    format!("{{\"epoch\":{},\"index\":{},\"count\":{}}}", num(p.at.epoch()), num(p.at.seq()), num(p.count))
 }
 
 /// A change's fields, as golden.rs prints a change.
@@ -602,10 +630,11 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
         }
         frame::ANSWER => {
             let (a, grant) = answer::granted(m.flags, m.body, &mut keys)?;
-            // A grant prints only when given, so a file of before reads as
-            // it did.
+            // A grant and places print only when given, so a file of
+            // before reads as it did.
+            let places = a.places.map(|p| slots(Reader::new(p).places().unwrap()));
             format!(
-                "{{\"form\":\"answer\",\"ask\":{},\"stage\":{},\"code\":{},\"version\":{},\"skipped\":{},\"retry_after\":{},\"where\":{},\"current\":{},\"reason\":{},\"result\":{},\"methods\":{},\"check\":{},\"home\":{}{}}}",
+                "{{\"form\":\"answer\",\"ask\":{},\"stage\":{},\"code\":{},\"version\":{},\"skipped\":{},\"retry_after\":{},\"where\":{},\"current\":{},\"reason\":{},\"result\":{},\"check\":{},\"home\":{}{}{}}}",
                 num(a.ask),
                 num(a.stage),
                 num(a.code),
@@ -616,10 +645,10 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
                 opt(a.current, version),
                 opt(a.reason, text),
                 opt(a.result, value_of),
-                num(a.methods),
                 opt(a.check, |c| check_answer(&c)),
                 opt(a.home, num),
                 grant.map_or_else(String::new, |g| format!(",\"grant\":{}", num(g))),
+                places.map_or_else(String::new, |p| format!(",\"places\":{p}")),
             )
         }
         frame::CREDIT => {
@@ -627,10 +656,11 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
             format!("{{\"form\":\"credit\",\"sub\":{},\"bytes\":{}}}", num(sub), num(bytes))
         }
         frame::SUB => {
-            let s = flow::sub(m.body)?;
-            // Fresh prints only when set, so a file of before reads as it
-            // did.
-            let fresh = if s.fresh(m.flags)? { ",\"fresh\":true" } else { "" };
+            let s = flow::sub(m.flags, m.body)?;
+            // Fresh and a place in the group's log print only when set, so
+            // a file of before reads as it did.
+            let fresh = if s.fresh { ",\"fresh\":true" } else { "" };
+            let at = s.at.map_or_else(String::new, |p| format!(",\"at\":{}", place(p)));
             // A log read's body prints only on a log read, so a file of
             // before reads as it did.
             let log = s.log.map(flow::LogBody::read).transpose()?.map_or_else(String::new, |l| {
@@ -643,7 +673,8 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
                 };
                 let end = match l.end {
                     Until::Never => "[\"never\"]".into(),
-                    Until::Place(p) => format!("[\"place\",{}]", slots(p)),
+                    Until::Place(At::Slots(p)) => format!("[\"place\",{}]", slots(p)),
+                    Until::Place(At::Entry(p)) => format!("[\"entry\",{}]", place(p)),
                     Until::Version(v) => format!("[\"version\",{}]", version(v)),
                     Until::Time(t) => format!("[\"time\",{}]", num(t)),
                 };
@@ -651,7 +682,7 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
                 format!(",\"log\":{{\"rows\":{rows},\"path\":{path},\"start\":{start},\"end\":{end}}}")
             });
             format!(
-                "{{\"form\":\"sub\",\"sub\":{},\"resource\":{},\"selector\":{},\"mode\":{},\"group\":{},\"cursor\":{},\"key\":{}{log}{fresh}}}",
+                "{{\"form\":\"sub\",\"sub\":{},\"resource\":{},\"selector\":{},\"mode\":{},\"group\":{},\"cursor\":{},\"key\":{}{log}{fresh}{at}}}",
                 num(s.sub),
                 hex(&s.resource),
                 num(s.selector),
@@ -682,32 +713,35 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
                 ),
             }));
             format!(
-                "{{\"form\":\"snap\",\"sub\":{},\"first\":{},\"last\":{}{},\"place\":{}{},\"rows\":{rows}}}",
+                "{{\"form\":\"snap\",\"sub\":{},\"first\":{},\"last\":{}{},\"place\":{}{}{},\"rows\":{rows}}}",
                 num(s.sub),
                 s.first,
                 s.last,
                 if s.cut { ",\"cut\":true" } else { "" },
                 opt(s.place, slots),
+                s.at.map_or(String::new(), |at| format!(",\"at\":{}", entry(at))),
                 s.piece.map_or(String::new(), |p| format!(",\"piece\":{}", hex(p))),
             )
         }
         frame::DELTA => {
-            let d = flow::delta(m.body, &mut keys)?;
+            let d = flow::delta(m.flags, m.body, &mut keys)?;
             let runs = list(d.runs.map(|run| {
                 let records = list(run.records().map(|rec| record(&rec)));
                 assert_eq!(run.records().count(), usize::try_from(run.count).unwrap());
-                format!("{{\"time_step\":{},\"records\":{records}}}", num(run.time_step))
+                let index = if d.whole { format!(",\"index\":{}", num(run.index)) } else { String::new() };
+                format!("{{\"time_step\":{}{index},\"records\":{records}}}", num(run.time_step))
             }));
             format!("{{\"form\":\"delta\",\"sub\":{},\"touched\":{},\"runs\":{runs}}}", num(d.sub), slots(d.touched))
         }
         _ => {
-            let e = flow::end(m.body)?;
+            let e = flow::end(m.flags, m.body)?;
             format!(
-                "{{\"form\":\"end\",\"sub\":{},\"code\":{},\"where\":{},\"earliest\":{}}}",
+                "{{\"form\":\"end\",\"sub\":{},\"code\":{},\"where\":{},\"earliest\":{}{}}}",
                 num(e.sub),
                 num(e.code),
                 opt(e.moved_to, text),
                 opt(e.earliest, slots),
+                e.at.map_or(String::new(), |at| format!(",\"at\":{}", entry(at))),
             )
         }
     })
@@ -822,24 +856,6 @@ fn read(form: &str, bytes: &[u8]) -> Result<(String, Vec<u8>), Refused> {
             seal(&mut out, f.head.version, &[])?;
             Ok((format!("{{\"form\":\"{form}\",\"version\":{},\"messages\":{messages}}}", num(f.head.version)), out))
         }
-        "cursor" => {
-            let mut r = Reader::new(bytes);
-            let c = r.cursor()?;
-            if !r.is_done() {
-                return Err(Refused::Trailing);
-            }
-            let mut out = Vec::new();
-            put_cursor(&mut out, &c.resource, c.incarnation, &c.slots.collect::<Vec<_>>());
-            Ok((
-                format!(
-                    "{{\"form\":\"cursor\",\"resource\":{},\"incarnation\":{},\"slots\":{}}}",
-                    hex(&c.resource),
-                    num(c.incarnation),
-                    slots(c.slots)
-                ),
-                out,
-            ))
-        }
         "raft" => {
             let back = again(bytes)?;
             Ok((raft_line(bytes)?, back))
@@ -879,22 +895,8 @@ fn every_link_file_reads_as_its_meaning_and_writes_back_or_is_refused_by_name() 
 /// what is wrong with it.
 fn check(name: &str, line: &str, bytes: &[u8]) -> Result<bool, String> {
     let (form, refused) = form_of(line);
-    if ![
-        "frame",
-        "raft-frame",
-        "raft",
-        "cursor",
-        "hello",
-        "ping",
-        "ask",
-        "answer",
-        "sub",
-        "snap",
-        "delta",
-        "end",
-        "credit",
-    ]
-    .contains(&form)
+    if !["frame", "raft-frame", "raft", "hello", "ping", "ask", "answer", "sub", "snap", "delta", "end", "credit"]
+        .contains(&form)
     {
         return Err(format!("{name}: the form `{form}`"));
     }
@@ -910,7 +912,7 @@ fn check(name: &str, line: &str, bytes: &[u8]) -> Result<bool, String> {
             if back != bytes {
                 return Err(format!("{name}: what was read is written as other bytes"));
             }
-            if form != "frame" && form != "cursor" && !read_line.starts_with(&format!("{{\"form\":\"{form}\"")) {
+            if form != "frame" && !read_line.starts_with(&format!("{{\"form\":\"{form}\"")) {
                 return Err(format!("{name}: another verb"));
             }
             Ok(true)
@@ -922,13 +924,6 @@ fn check(name: &str, line: &str, bytes: &[u8]) -> Result<bool, String> {
             let got = read(form, bytes).map(|_| ()).map_err(|e| format!("{e:?}"));
             if got != Err(why.to_string()) {
                 return Err(format!("{name}: the bytes are not refused by that name, but {got:?}"));
-            }
-            if form == "cursor" {
-                let mut r = Reader::new(bytes);
-                let _ = r.cursor();
-                if r.rest() != bytes {
-                    return Err(format!("{name}: a refused read moved the reader"));
-                }
             }
             Ok(false)
         }

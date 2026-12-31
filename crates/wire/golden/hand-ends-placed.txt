@@ -1,0 +1,19 @@
+= {"form":"hand-in","resource":"00000000000000000000000000000000","group":"1","link":"7","ask":"3","outcome":["ended",["undefined"]],"places":[{"slot":"9","at":{"epoch":"0","seq":"77"}},{"slot":"4095","at":{"epoch":"3","seq":"300"}}],"changes":[{"number":"1","change":{"type":"update","rows":[["text","u1"]],"path":[],"at":null,"value":["null"]},"guard":["none"]}]}
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 10.2 field 1 group: the resource id, 16 bytes, zero as the simulator's groups have
+01 00           # SHAPES 10.2 field 1 group: the group number, u16, 1
+07 00 00 00     # SHAPES 10.2 field 2 link: u32, 7
+03              # SHAPES 10.2 field 2 ask number: 3
+41              # SHAPES 10.2 field 3 outcome 1 with bit 6: the handler ended, and field 8 follows field 5
+02              # SHAPES 10.2 field 5 the return value, as SHAPES 4: tag 2 undefined
+02              # SHAPES 10.2 field 8 places, as SHAPES 3.3 fields 4 to 6: count, 2
+09 00           # SHAPES 10.2 field 8 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 9
+00 4d           # SHAPES 10.2 field 8 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 77
+ff 0f           # SHAPES 10.2 field 8 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 4095
+03 ac 02        # SHAPES 10.2 field 8 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 3, sequence 300
+01              # SHAPES 10.2 field 6 count: 1 change
+01              # SHAPES 10.2 field 6 the change's number in the run: 1
+00              # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 kind byte: type 0 update, record kind 0, no at, bits 6 and 7 clear
+01 01 02 75 31  # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: row key, 1 step, "u1"
+00              # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: field path, 0 steps
+01              # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: the value, null
+00              # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 15 guard kind 0: none

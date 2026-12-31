@@ -1339,3 +1339,39 @@ Consequences:
 - Equal versions of a resource say equal rows. Unequal ones may too: a write refused in the log moves the place and no row.
 - A version of a whole project, over its resources, is not built now. A short place a resource is what would make one cheap.
 - Whether a client may filter a whole resource with no view made for it on a server is still open. It is asked with the next stage.
+
+## V5-109 — An app holds no list of a resource's methods; a method opens no live link and ties no row to its caller (2026-12-31; the owner's answers to SURFACE 7.3 items 55 and 56)
+
+Context: the design sent each client the table of a server's methods, so that a call by a wrong name was refused in the client, with no trip (`methods.6` to `.8`; V5-13 pick 6, V5-18 item 14). The question was that table's bytes. The owner asked what it is for.
+
+Decision: there is none. An app sends the call, and the server that gets it runs the method or says that there is no such one. A refusal `no-such-method`, and one `methods-only`, name the methods there are, so the app's error still lists them.
+
+Consequences:
+- `methods.6`, `.7` and `.8` leave the ledger, and `write-surface.14` keeps its server's half alone.
+- `ANSWER` loses its field 11, a byte of every answer, and the list's part of field 12.
+- A wrong name costs one trip. In a roll the server that has the code says what it takes, and no client holds an old list.
+
+The second answer, on what a handler does not get: `connect()`, `changes()` and `while: 'session'` stay refused in one, for now. A handler runs for a moment, and `get()` and `get({ when })` do a link's work in it. Presence is a resource of its own, which its clients write. Each could be added later with nothing taken back; a row a method ties to its caller is the likelier, for a server that checks who may join.
+
+## V5-110 — A whole resource's version is its place in the log (2026-12-31; the owner's answer to SURFACE 7.3 item 54, the lean)
+
+Context: V5-108 item 1 gave a whole resource a version, the text `c.cursor` gives. That text named each of the 4,096 slots: 21,878 characters, though the resource had two rows, and some 16 KB in each frame that carried it. The ways were: its place in each group's log, an entry's index; or only the slots in use, with no new byte in a frame, short for a small resource and as long as before for a full old one.
+
+Decision: the place in each group's log ([LOG](../spec/LOG.md), "A whole resource's place"). The text is some 35 characters with one group, whatever the resource holds.
+
+Consequences:
+- The text's bytes are kept by apps, so format 2 stands from the first release. No text of the old form was ever released, and none is read.
+- A whole reader that comes back below what a server holds in memory is sent the log from its place, not from the first entry kept.
+- An empty resource's picture goes from 16 KB to some 20 bytes, and a small one's to its rows'.
+- A row's version stays its slot's position. A whole's place starts a row's log read too; a row's version never starts a whole's.
+
+## V5-111 — A clean end ends the session at once (2026-12-31; the owner's yes)
+
+Context: a row written `while: 'session'` goes when its writer's session ends, and a session ended only by its lease running out, 10 s after the last renew. So a person who closed the app on purpose stayed on the others' screens for 10 s, and an app that wanted better removed its own row first.
+
+Decision: a client's last `close()`, or its process's `exit`, removes the session's lease row. So its tied rows go at once: a program that ran out, a `process.exit()`, an error nothing catches, Ctrl-C and `SIGTERM` all end that way ([client DESIGN](../client/DESIGN.md) 2.7). A server's stop ends the session of its own writes too.
+
+Consequences:
+- One copy goes and no answer is waited for, so an end takes no longer than before. A copy that does not land leaves the 10 s, as does a hard kill, a lost network or a machine that stops.
+- A process with a client now has a listener for each of the two signals. It ends by the signal still, as Node.js has it, and an app's own listener keeps the end to itself.
+- What an app left in flight at its end is told `closed`, as before, and may now meet the session's end at its group: it then never lands.

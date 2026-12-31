@@ -6,7 +6,8 @@ import assert from 'node:assert/strict'
 import type { Main } from '../main.ts'
 import { ANSWERS } from '../items.ts'
 import type { Ctx } from '../handler/run.ts'
-import { answer, answerItem, aroundMain, settle, take, type Own, type Script } from './stub.ts'
+import type { Own } from './hands.ts'
+import { answer, answerItem, aroundMain, settle, take, type Script } from './stub.ts'
 import { answerWrite, call, finish, open, P0, P1 } from './runs.ts'
 import { Client } from '../../client/src/client.ts'
 import { CONFLICT, DONE } from '../../client/src/codec/code.ts'
@@ -69,8 +70,9 @@ test('an assignment in a handler that is refused is said at the next step; a tou
     await answerWrite(line, m, 1, 1, CONFLICT)
     pass(0)
     assert.deepEqual(said.map(head), [`set() on orders/${P0}/n: conflict refused`])
+    await answerWrite(line, m, 1, 2, 15)
     pass(UNREAD_MS)
-    assert.deepEqual(said.slice(1).map(head), [`touch() on orders/${P0}: bad-arg refused`, 'batch() on orders: bad-arg refused'])
+    assert.deepEqual(said.slice(1).map(head), ['batch() on orders: bad-arg refused', `touch() on orders/${P0}: absent-row refused`])
   })
 })
 

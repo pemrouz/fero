@@ -371,8 +371,8 @@ impl Link {
                     }
                 }
                 DELTA => {
-                    let d =
-                        delta(m.body, &mut self.keys).map_err(|e| format!("load: watch link {k}: a DELTA: {e:?}"))?;
+                    let d = delta(m.flags, m.body, &mut self.keys)
+                        .map_err(|e| format!("load: watch link {k}: a DELTA: {e:?}"))?;
                     let ix = sub_ix(d.sub).ok_or_else(|| format!("load: watch link {k}: a DELTA of sub {}", d.sub))?;
                     if !self.last[ix] {
                         return Err(format!("load: watch link {k}: a DELTA of sub {} before its picture", d.sub));
@@ -390,7 +390,7 @@ impl Link {
                     w.delivered.fetch_add(n, Ordering::Release);
                 }
                 END => {
-                    let e = end(m.body).map_err(|e| format!("load: watch link {k}: an END: {e:?}"))?;
+                    let e = end(m.flags, m.body).map_err(|e| format!("load: watch link {k}: an END: {e:?}"))?;
                     let _ = writeln!(std::io::stderr(), "load: watch link {k}: END of sub {} code {}", e.sub, e.code);
                     self.ended = true;
                     w.ended.fetch_add(1, Ordering::AcqRel);
@@ -453,7 +453,7 @@ mod tests {
         let h = wire::link::hello(m[0].body).unwrap();
         assert_eq!((h.project, h.role), ("shop", wire::link::Role::Client));
         for (g, m) in (0u16..).zip(&m[1..]) {
-            let s = wire::flow::sub(m.body).unwrap();
+            let s = wire::flow::sub(m.flags, m.body).unwrap();
             assert_eq!((s.sub, s.resource, s.selector, s.mode, s.group), (u64::from(g) + 1, id, WHOLE, STATE, g));
             assert_eq!(s.cursor.left(), 0, "no cursor: a picture first");
             assert!(s.key.is_none());
