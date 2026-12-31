@@ -36,7 +36,7 @@ Elsewhere `io` is only its start check, `io::start::check()`, which refuses `no-
 
 [crates.json](crates.json) lists each outside crate `io` or `node` reaches, with its exact version, its licence and why. `tools/crates-gate.mjs` holds the list to what is reached, both ways. Allowed licences are MIT, Apache-2.0 (with or without the LLVM exception), ISC and the two BSD ones. No other crate of the workspace may reach an outside crate. A crate of the feature `tls-timing` must not be reached without it.
 
-`nix` is there for `fallocate` alone. It goes through `libc`, as `mio` does; `rustix` would bring a second outside layer of `unsafe` over the system.
+`nix` is there for four system calls ([crates.json](crates.json) names them). It goes through `libc`, as `mio` does; `rustix` would bring a second outside layer of `unsafe` over the system.
 
 #### Refusals
 
@@ -71,7 +71,7 @@ Each thread owns its things and hands work on by queues. There is no async runti
 | kernel threads, T of them | a Node over its groups, with their Raft, `flow`, rows and tape buffer | rows to the journal; frames and closes to the link threads; tape buffers to the tape writer; restores and read-backs to the reader; saves' pieces to the saver; hand-offs to other kernel threads; the wake |
 | journal | the rows' chain numbers, writes and flushes | durable marks, stops and groups to save to the kernel threads |
 | segment maker | the spare segment and its rename | the next segment, named and on disk |
-| journal reader | read handles on journal segments and saved rows | rows for restores and read-backs |
+| journal reader | read handles on journal segments and saved rows | rows for restores, read-backs and the tables it follows |
 | saver | the side file of each save ([DISK](DISK.md) 2.7) | the file, named in its group's `start`; word of the bytes written, to the kernel threads |
 | link threads (`threads`: 1, 2 or 4; 2) | their sockets, each link on one thread | whole frames read into parts, links up and down, bytes sent |
 | a take's, one a table while it is taken | the holds it makes ([DISK](DISK.md) 2.3) | the table held, its rows for the reader; or why not |
@@ -220,6 +220,7 @@ Restores and read-backs go to a thread of their own, never to the journal thread
 
 - Restores asked together are read in one pass, each segment once. A group's restore waits up to 50 ms (`PAIR_NS`) for its resource's other group's, so an open reads the journal once and not twice. It holds up no other ask, so answers may come out of order (2.15).
 - It looks each log file over once, the newest as it grows, and keeps each group's lowest and highest index in it and places to start at, so a read-back or a log read opens only the files that can hold its range, and starts near its first.
+- It follows the tables another start of the root holds ([DISK](DISK.md) 2.13): a restore of one goes on with the holder's log, which it reads on whenever a file of it grows, up to 1 MiB of it at a time, so the asks that came meanwhile wait for no more than that. So it waits by readiness (`mio`), as a link thread does, and not by a park.
 
 Group segments and their indexes (`journal.9`) are slice 2's (V5-62).
 
@@ -325,7 +326,7 @@ A `Tick` gives each copy one Raft tick for each whole `tick_ms` of steady time, 
 
 `Node::settle` hands the copies the batches sealed and the read indexes asked, then drains each copy it touched, `Ready` by `Ready`, each word stepped into its group, which may seal again, until no copy has more to say. A group whose batch Raft dropped seals again only for asks judged since; the ends and ties the drop put back wait for its next commit, or a second, since each drop folds the uncommitted log again. Then Raft's messages leave as verbs ([SHAPES 7.4](SHAPES.md)) in this step's frame to each member, and the rows go out in `NodeOut.rows`. A message to a member with no link up is dropped: Raft sends again by its own timers.
 
-A `Ready` is told in this order: the lead lost, the lead gained (with the log's tail past the applied index), the leader known, the messages in Raft's order, the commit index, the entries to apply, the read states. Read states come after the applies, so a fresh point already applied is reached at once. A read index's context is the first 8 bytes of the life's seed and the point's number, and an answer that names another life is dropped.
+A `Ready` is told in this order: the lead lost, the lead gained (with the log's tail past the applied index), the leader known, the messages in Raft's order, the commit index, the entries to apply, the read states. Read states come after the applies, so a fresh point already applied is reached at once. A read index's context is the first 8 bytes of the life's seed and the point's number, and an answer that names another life is dropped. One asked for another start of this server's root (DISK 2.13) has, in the number's place, the link it came on (`u32`) and the context it came with, and its answer goes back there.
 
 #### What waits for the disk
 
@@ -424,6 +425,7 @@ A server's links, to members and to clients, live on the link threads. `links.rs
 - A **member name** is `kernel::name_hash(project, address)` (SHAPES 6.1), over the address as `hosts` writes it. Every member works out every other's, so a `HELLO` (field 5) is checked with no exchange. It is not the root's id, the disk incarnation (DISK 2.9).
 - A **peer id**, the member's Raft id, is made from the root's id (DISK 2.9), so a wiped root comes back as a new peer (`raft-config.15`). A server knows its own; another's comes with its first `HELLO` (HEAL 2.1).
 - Of two members, the one with the lower name dials, so two servers never dial each other at once.
+- Two starts of one root are no members of each other. One that follows a table ([DISK](DISK.md) 2.13) dials its holder, at the address in the holder's record, whatever their names, for as long as it follows it (`links/dial.rs`).
 
 The start refuses `config` (120), naming `hosts`, for an entry that does not read, a place past the list, or two entries with one name.
 
@@ -485,7 +487,7 @@ A client link's first `CREDIT` is its window; `flow`'s frames past it wait, form
 
 #### When a link ends
 
-- **Silence.** There is no TCP keepalive. A member link that has read no byte for 10 x `ping_ms` closes, and so does any link whose peer's `HELLO` has not come in that time. Node's pings keep a quiet member link up (`link-pings.1`). A client link is never closed for silence, since a client sends no `PING`.
+- **Silence.** There is no TCP keepalive. A member link that has read no byte for 10 x `ping_ms` closes, and so does any link whose peer's `HELLO` has not come in that time. Node's pings keep a quiet member link up (`link-pings.1`). A client link is never closed for silence, since a client sends no `PING`; nor is a link between two starts of one root ([DISK](DISK.md) 2.13), which are on one computer, whose system ends the link when either dies.
 - **A newer link from the same member wins** (`links.1`). Node closes the older with `ended` (102); the link thread passes both up like any other.
 - **A close from the kernel** writes what is queued first and shuts the write side. It drops what the peer still sends until the peer ends: a socket closed with bytes unread is reset, and the last frame may be lost. What is not out within 10 x `ping_ms` is dropped. With several kernel threads the link's down goes to all of them, since only one asked for the close.
 - **A close by the link thread** sends the link's down after its frames, if its up went.

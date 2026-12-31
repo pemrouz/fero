@@ -5,8 +5,8 @@
   "allowed": ["MIT", "Apache-2.0", "ISC", "BSD-2-Clause", "BSD-3-Clause"],
   "exceptions": ["LLVM-exception"],
   "crates": [
-    { "name": "nix", "version": "0.32.0", "licence": "MIT", "for": "io", "why": "fallocate for the journal's segments made at full size (SHELL 2.3), statfs for a root's file system kind (DISK 2.12) and the open-file limit (DISK 2.2), safe calls over libc; picked over rustix at H1 by size (SHELL 1.1)" },
-    { "name": "mio", "version": "1.2.6", "licence": "MIT", "for": "io", "why": "the link threads' readiness loops (Linux's epoll) and their sockets (SHELL 2.7, As built at H5), with only os-poll and net; on Linux it brings libc alone" },
+    { "name": "nix", "version": "0.32.0", "licence": "MIT", "for": "io", "why": "fallocate for the journal's segments made at full size (SHELL 2.3), statfs for a root's file system kind (DISK 2.12), the open-file limit (DISK 2.2) and inotify for a log followed (DISK 2.13), safe calls over libc; picked over rustix at H1 by size (SHELL 1.1)" },
+    { "name": "mio", "version": "1.2.6", "licence": "MIT", "for": "io", "why": "the link threads' readiness loops (Linux's epoll) and their sockets (SHELL 2.7, As built at H5), and the reader's, which waits for a file too (DISK 2.13), with only os-poll, os-ext and net; on Linux it brings libc alone" },
     { "name": "libc", "version": "0.2.191", "licence": "MIT OR Apache-2.0", "for": "io", "why": "under nix and mio: the system's C interface" },
     { "name": "bitflags", "version": "2.13.2", "licence": "MIT OR Apache-2.0", "for": "io", "why": "under nix: its flag types" },
     { "name": "cfg-if", "version": "1.0.5", "licence": "MIT OR Apache-2.0", "for": "io", "why": "under nix: picks code by platform while compiling" },
