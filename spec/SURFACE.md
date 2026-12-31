@@ -35,7 +35,7 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 
 ### 1.1 What slice 4 adds, by mechanism
 
-155 rules of [ledger.json](ledger.json), by the part that holds them. Where each runs follows [README.md](README.md), "Which side runs a rule".
+156 rules of [ledger.json](ledger.json), by the part that holds them. Where each runs follows [README.md](README.md), "Which side runs a rule".
 
 | Part | Rules | Runs in | Section | Built |
 |---|---|---|---|---|
@@ -49,7 +49,7 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 | A method acts alone | `method-steps.1` to `.9` | the kernel for `.2` to `.5` and `.8`; the server's TypeScript for the rest | 2.17 | all but `.8`, the hold |
 | `f.cluster`, the memory guard | `cluster.1` to `.4`, `memory-guard.1` to `.7` | the client and the server's TypeScript; Node's health | 2.8 | no |
 | Config | `config-cascade.1` to `.3` | the server's TypeScript | 2.9 | yes |
-| The test world | `world.3`, `world.4` | the world | 2.10 | no |
+| The test world | `world.3`, `world.4`, `world.6` | `server/test-world/`, `crates/solo` | [WORLD.md](WORLD.md) | no |
 | The types | `types.1` | `tools/typecheck.mjs` | [TYPES.md](TYPES.md) | yes |
 | The browser | `ws-listener.1` to `.3`, `browser.1` | `io`; the client | 2.11 | yes |
 | Looking back | `past-reader.1` to `.5`, `derive-rows.1` to `.3` | the client and the deriver | 2.12 | no |
@@ -60,9 +60,9 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 
 ### 1.2 Crates and files
 
-Slice 4 adds no crate. Each 5.x section names the files of what is built. Still to come:
-- *Rust:* the WebSocket listener in `io` (`ws.rs`, beside `links.rs`); the export that replays a real dir in `crates/wasm` (2.14).
-- *TypeScript:* the client's `past.ts` and `cluster.ts`; the server's `rules.ts` and `memory.ts`.
+Slice 4 adds one crate, `crates/solo` ([WORLD.md](WORLD.md) 5). Each 5.x section names the files of what is built. Still to come:
+- *Rust:* the export that replays a real dir in `crates/wasm` (2.14).
+- *TypeScript:* the client's `past.ts` and `cluster.ts`; the server's `memory.ts`.
 - *`debug/`*, a new folder that the package takes (SHELL 2.13). `world/` is not shipped, so the parts of its viewer that the debugger needs move into `debug/`, and `world/` imports them from there. The walls (`tools/walls.mjs`) gain one: `debug/` imports nothing from `world/`, and no browser's build has any of it.
 
 ### 1.3 What slice 4 needs from slices 2 and 3
@@ -154,13 +154,9 @@ Its own page: [METHODS.md](METHODS.md), the frame of step A9 but for the method 
 **Built** (`config-cascade.1` to `.3`): [CONFIG.md](CONFIG.md), 5.7. An app calls no entry of its own for keys: they are read at each open (V5-95).
 ### 2.10 The test world
 
-**Not built yet.** The world itself is slice 1's ([world/README.md](../world/README.md)). Slice 4 adds:
-- **The shuffle** (`world.3`). Deliveries from different partitions come in a seeded order that keeps each partition's own.
-- **Binding** (`world.4`, TEST-04). A name bound through config reaches only the stand-in its binding picks: the simulator, a file or the live service. The tape as a stand-in joins in slice 6. A name nothing binds is `unbound` (`world.1`, slice 1's).
-- **A handler that reads a clock or a random source** (pick 14). What the world does then is the owner's (7.3 item 4).
-  - The lean: the runner puts stand-ins on `Date.now`, `new Date()` with no argument, `performance.now`, `Math.random`, and `crypto`'s `getRandomValues` and `randomUUID`, for the whole process, a user's own test code too. They give the world's clock and seeded bytes, so a seed still runs the same. A read inside a handler's run is counted by method and named once, in one line and in the debugger's replay. fero's own code reads none of them (the clock lint). Nothing is refused.
-  - The other ways: refuse such a read, or have no stand-ins. With none, only the debugger's "replay twice" check (2.14) finds the call, and it cannot say why it differs.
-- **TEST-09.** The world already runs a method's handler as steps of the simulator. Each server is to get its own copy of the handlers, and 5.1 has the cases that the `methods` configuration gains.
+[WORLD.md](WORLD.md) is its page: `fero.world()`, one server and its clients in a test's own process on a clock the test moves; then the shuffle (`world.3`) and names bound to a file (`world.4`). **Not built yet.** What the clocks in app code read there is the owner's (7.3 item 4).
+
+- **TEST-09.** fero's own world ([world/README.md](../world/README.md)) runs a method's handler as steps of the simulator. Each server is to get its own copy of the handlers, and 5.1 has the cases that the `methods` configuration gains.
 - **`types.1`** is built: [TYPES.md](TYPES.md).
 
 ### 2.11 The browser
@@ -236,7 +232,7 @@ What each part needs of [SHAPES.md](SHAPES.md), where a byte is drawn before any
 
 ## 4. Rules
 
-Slice 4 holds **155 rules, of the 160 its cap allows** ([card 0023](cards/0023-methods-act-alone.md)), and layers L1 and L2 are at their caps (`node tools/grid.mjs`). A rule past a cap is a card (pick 15). No ask of the sketches ([SKETCHES.md](SKETCHES.md)) needs one: each is met by a tool (the debugger), a pick inside a rule that exists, or a test.
+Slice 4 holds **156 rules, of the 160 its cap allows** ([card 0023](cards/0023-methods-act-alone.md)), and layers L1 and L2 are at their caps (`node tools/grid.mjs`). A rule past a cap is a card (pick 15). No ask of the sketches ([SKETCHES.md](SKETCHES.md)) needs one: each is met by a tool (the debugger), a pick inside a rule that exists, or a test.
 
 1.1 has each rule's part and section. The code that holds a rule carries its id. Before the slice closes, each of its rules is switched off in turn, where it can be, and at least 85 % of them must turn a test red.
 ## 5. What is built, and its tests
@@ -903,7 +899,7 @@ Each step has a short code, which comments, tests and other pages use.
 | A7 | `open.5` | its tests | slice 2's settings record |
 | A9 | a step's hold (2.17, `method-steps.8`) | `methods` for TEST-09; `steps` and `alone` | A4's hold |
 | A10 | `f.cluster` and the memory guard (2.8) | OPS-08's test; the guard's table | A7; slice 2's write gate for `memory-guard.4` |
-| A11 | the test world (2.10): the shuffle, the binding, the clock stand-ins | TEST-04; the clock's count named | A9 |
+| A11 | the test world ([WORLD.md](WORLD.md)): W1 the world, W2 the shuffle, W3 names bound to a file | its section 7; TEST-04, TEST-12 | A9 |
 | A12 | the browser (2.11): fan-out over WebSocket read on the laptop | [BROWSER.md](BROWSER.md) 5, B1 and B2 | nothing |
 | A13 | `past` and derive rows (2.12) | `past`'s law in `log-exact`; the deriver's restart | A6, AD; slice 2's snapshots |
 | A14 | `fero.drop` (2.13) | `drop`; SC-13's drop clause | slice 2's home log and store |
@@ -919,7 +915,7 @@ A2 and A5 need nothing of each other. A15 can run beside A10 to A14 once A9 is d
 
 1. **Reading the log end costs the hot path.** A plain write reads only what a rule needs there (5.6 pick 1). PERF-09's per-writer rate is read with it in, on the laptop, at the slice's end. A miss is investigated, and no bar is loosened.
 2. **A slow check holds the main thread.** No clock can stop code that never waits, so an app's slow check slows its other checks and methods, and no plain resource ([RULES.md](RULES.md) 3).
-3. **The budget is nearly full**, 155 of 160 (section 4). A rule past it is a card, with its record and what it costs.
+3. **The budget is nearly full**, 156 of 160 (section 4). A rule past it is a card, with its record and what it costs.
 4. **`data` 5's second part is on the critical path.** A7 and A13 wait on it. It needs nothing of fero's, so it can start at any time.
 5. **The browser's link has no TLS.** The listener binds to this machine alone until the door (slice 7). A browser on another machine is refused, and the demo says so.
 
@@ -960,7 +956,7 @@ Each is asked before the step it names, A16 if it names none. Where something is
 
 - **2. `fero.drop`'s words** (2.13). A handle of a dropped resource ends with `closed` and `ended`, codes that exist, and a hint that names the drop (V5-64). A handle's own `close()` gives the same codes, so an app tells the two apart only by the hint. The other way is a code of its own, such as `dropped`. Before A14.
 - **3. The words of the room's size rule**: "one batch", 1 MiB, refused `room-too-large`. Built so (5.9).
-- **4. What a test world does with a handler that reads the clock** (2.10). The lean: stand-ins for the whole process that count and name such reads, which also give a user's own test code the world's clock. The other ways: refuse the read, or no stand-ins and the debugger's repeat check alone. Before A11.
+- **4. What the clocks in app code read under a test world** ([WORLD.md](WORLD.md) 3). The lean: `Date`, the timers and the random sources follow the world for the whole process, app code and a test's own alike, so a seed always runs the same. The other ways: a method that reads one itself fails, naming `ctx.now()`; or they stay real. Before A11 is on v5.
 - **5. The words of the clock's line and of "not repeatable"** in the debugger (2.10, 2.14). Before A15.
 - **7. The browser client's size**, once measured. It has no bar yet. Before A17.
 - **10. Which web pages may open a WebSocket link** ([BROWSER.md](BROWSER.md) 3): only pages served from this computer. The key that names others comes with the door.
