@@ -133,6 +133,16 @@ Read before and after on one box, in turn, and recorded:
 
 **The line each must pass, written before the first run.** On one busy row, more than one write a commit, or the step has no case over the hold. On 1,000 rows, at least a quarter of the plain rate of the same harness.
 
+**Read** (a cloud box, 4 cores, one server, the app's own function in Node; provisional; three runs each):
+
+| Writes a second | Plain | Checked | Share |
+|---|---|---|---|
+| One busy row, 64 in flight | 39,444, 41,056, 32,986 | 31,450, 34,083, 30,299 | 80 to 92% |
+| 1,000 rows, 256 in flight | 81,823, 73,922, 81,721 | 53,922, 46,408, 52,178 | 63 to 66% |
+| One at a time, the median | 0.16 to 0.37 ms | 0.19 to 0.46 ms | |
+
+Both lines pass: one row takes over 30,000 writes a second where one at a time takes at most about 5,000, so many share a commit. The instruction count of a plain write is read with gate 9, before this step joins the main line.
+
 ## 8. Open
 
 1. **The words of section 1** are the owner's. The design record has three keys in place of one: `validation(rec)`, `schema`, and `rules.write(who, rec, current)`, with three codes, `invalid`, `schema` and `rule`. One function that sees both rows does the work of all three. A schema of the common form (an object with `~standard`) can be given as the `check` itself.
