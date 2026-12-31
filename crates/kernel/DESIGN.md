@@ -83,7 +83,7 @@ One file a form. [crates/wire/README.md](../wire/README.md) maps files to SHAPES
 - **The caller owns the room.** A strict read finds a key named twice in the caller's `Keys`, so a warm read makes no heap call.
 - **A batch is checked once.** `batch::read` gives a mark, `Checked`. `batch::open` takes the same bytes again by that mark, and checks only the length, the head and the checksum they carry (2.4, `Opened`).
 - **`AskParts`** (`ask.rs`) is what the judge reads of a write or of a deriver's bare mark. It sits in `wire` so the link and the kernel share it (`links.8`).
-- **`edit.rs`** holds the edit laws (3.6) and `leaf_span`, which finds a leaf's bytes for a write in place (2.3).
+- **`edit.rs`** holds the edit laws (3.6) and `set_or_span`, which finds a leaf's bytes for a write in place (2.3).
 - **No float type.** `value.rs` reads a float as its bits, and `op.rs` works the ops' numbers in whole-number arithmetic.
 
 `version.rs` holds the split of a version's 63 bits in one constant, `SEQ_BITS`: 47 bits of sequence, 16 of epoch. The split is the owner's, and stays (V5-63).
@@ -147,7 +147,7 @@ The flags of word 4: the row is there as applied (`pa`) and at the log end (`pe`
 
 **Why words and not bytes.** Only the group's own kernel thread reads the store: a main-thread read is a kernel input (SHELL 2.8). Words keep the way open to a reader on another thread, with atomic words and no lock (ROWSTORE part 2; V5-58). PK8 pins what they cost (5.6). To pack little, a key is packed once an ask (`KeyWords`) and compared word by word, and a write touches only the words its bytes cover.
 
-**A field write in place.** Where every step of the path walks into an object that holds the field, `wire::edit::leaf_span` says where the old leaf sits. A new leaf of the same length is written over it; one of another length is spliced in. Every other write runs `set_at` and sets the whole value, a path through an array among them. `leaf_span` makes `set_at`'s checks in the same order, so the row, the answer and each refusal are always `set_at`'s. It is `wire`'s, since the kernel's wall bars addresses.
+**A field write in place.** Where the path leads through objects and arrays to a leaf that is there, `wire::edit::set_or_span` says where the leaf sits. A new leaf of the same length is written over it; one of another length is spliced in. For every other write it makes the whole row. `set_at` is the same function with the splice made, so the row, the answer and each refusal are always its own. It is `wire`'s, since the kernel's wall bars addresses.
 
 **What changes nothing.** A field write, a field remove or a whole remove on a row that is not there changes nothing, not even the version, and makes no notice. So does a field edit that `wire` refuses.
 

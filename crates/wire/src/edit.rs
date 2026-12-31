@@ -74,14 +74,13 @@
 //! change read strictly, which they walk in place: an apply needs no copy
 //! of a change's path, so it makes no heap call for one.
 //!
-//! **A leaf written in place, or spliced.** [`leaf_span`] makes `set_at`'s
-//! checks in its order, then says where the old leaf's bytes sit in the
-//! row, but only where every step walks into an object that holds the
-//! field: only there is `set_at`'s row the old one with the leaf replaced,
-//! at any length. A server writes a new leaf of the same length over those
-//! bytes, with no copy, and splices one of another length in, with no
-//! second walk of the path (the kernel's design, 2.3). A write the span
-//! does not find runs `set_at`.
+//! **A leaf written in place, or spliced.** Where a path leads through
+//! objects and arrays to a value that is there, `set_at`'s row is the old
+//! one with that value replaced, at any length. [`set_or_span`] is `set_at`,
+//! but there it says where the value's bytes sit and makes no row. So a
+//! server writes a new leaf of the same length over them, with no copy, and
+//! splices one of another length in, with one walk of the row in all (the
+//! kernel's design, 2.3).
 //!
 //! **A run written in one pass.** [`set_each`] writes a run of field sets,
 //! each one step deep, on an object, in one pass: the row `set_at` of each
@@ -439,6 +438,18 @@ pub enum Leaf<'a> {
 }
 
 impl Leaf<'_> {
+    /// The leaf with a value's bytes cut at its end, for one [`leaf_from`]
+    /// gave.
+    ///
+    /// # Errors
+    /// As [`Reader::skip_value`].
+    pub fn whole(self) -> Result<Self, Refused> {
+        match self {
+            Leaf::Value(v) => Reader::new(v).skip_value().map(Leaf::Value),
+            leaf => Ok(leaf),
+        }
+    }
+
     /// Whether `new`, a value's bytes, is this leaf, as `Object.is` says.
     #[must_use]
     pub fn is(&self, new: &[u8]) -> bool {
@@ -460,11 +471,22 @@ impl Leaf<'_> {
 /// those from a prototype. As [`part`] and
 /// [`crate::value::Fields::find`], for the values a step reads.
 pub fn leaf_at<'a, 's>(row: &'a [u8], path: impl FieldPath<'s>) -> Result<Leaf<'a>, Refused> {
+    let leaf = leaf_from(row, path)?;
+    if path.step_count() == 0 {
+        return Ok(leaf);
+    }
+    leaf.whole()
+}
+
+/// As [`leaf_at`], but a value it gives runs on to the end of `row`:
+/// [`part`] reads it as it is, and [`Leaf::whole`] cuts it at its own end,
+/// which walks it.
+///
+/// # Errors
+/// As [`leaf_at`].
+pub fn leaf_from<'a, 's>(row: &'a [u8], path: impl FieldPath<'s>) -> Result<Leaf<'a>, Refused> {
     if names_inherited(path) {
         return Err(Refused::Inherited);
-    }
-    if path.step_count() == 0 {
-        return Ok(Leaf::Value(row));
     }
     let mut cur = Leaf::Value(row);
     let mut path = path;
@@ -486,10 +508,7 @@ pub fn leaf_at<'a, 's>(row: &'a [u8], path: impl FieldPath<'s>) -> Result<Leaf<'
             Leaf::Value(v) => step_into(v, name)?,
         };
     }
-    match cur {
-        Leaf::Value(v) => Reader::new(v).skip_value().map(Leaf::Value),
-        cur => Ok(cur),
-    }
+    Ok(cur)
 }
 
 /// How far `path` leads in `row` through objects and arrays alone (SHAPES
@@ -557,6 +576,34 @@ fn step_into<'a>(v: &'a [u8], name: &[u8]) -> Result<Leaf<'a>, Refused> {
 /// when the new row would nest past 60; and as [`depth`] for bytes that do
 /// not parse, `new`'s, or those of `row` it steps over.
 pub fn set_at<'s>(row: &[u8], path: impl FieldPath<'s>, new: &[u8], out: &mut Vec<u8>) -> Result<Edit, Refused> {
+    match set_or_span(row, path, new, out)? {
+        Span::Same => return Ok(Edit::Same),
+        Span::Leaf { start, len } => splice(row, start, len, new, out),
+        Span::Made => {}
+    }
+    Ok(Edit::Changed)
+}
+
+/// Appends to `out` the row [`set_or_span`] gave a [`Span::Leaf`] for: `row`
+/// with the `len` bytes at `start` replaced by `new`.
+///
+/// # Panics
+/// For a span past `row`'s end.
+pub fn splice(row: &[u8], start: u64, len: u64, new: &[u8], out: &mut Vec<u8>) {
+    out.extend_from_slice(&row[..ix64(start)]);
+    out.extend_from_slice(new);
+    out.extend_from_slice(&row[ix64(start + len)..]);
+}
+
+/// As [`set_at`], but where the leaf is there its row is not made: the
+/// answer says where the leaf sits, so a server's fold writes one of the
+/// same length in place, and splices in another, with one walk of the row
+/// (the kernel's design, 2.3).
+///
+/// # Errors
+/// As [`set_at`].
+#[inline]
+pub fn set_or_span<'s>(row: &[u8], path: impl FieldPath<'s>, new: &[u8], out: &mut Vec<u8>) -> Result<Span, Refused> {
     let deep = depth(new)?;
     if names_inherited(path) {
         return Err(Refused::Inherited);
@@ -568,39 +615,37 @@ pub fn set_at<'s>(row: &[u8], path: impl FieldPath<'s>, new: &[u8], out: &mut Ve
         Place::Else => leaf_at(row, path)?.is(new),
     };
     if same {
-        return Ok(Edit::Same);
+        return Ok(Span::Same);
     }
-    // Each step is an object around the new value, and the rest of a row
-    // read strictly nests 60 deep at most.
+    // Each step is an object or an array around the new value, and the rest
+    // of a row read strictly nests 60 deep at most.
     let steps = u32::try_from(path.step_count()).map_err(|_| Refused::TooDeep)?;
     if steps.saturating_add(deep) > DEPTH_MAX {
         return Err(Refused::TooDeep);
     }
     match place {
-        Place::There { before, after, .. } => {
+        Place::There { before, old } => return Ok(Span::Leaf { start: len64(before), len: len64(old) }),
+        Place::Lacks { name, before, count, inside, after } => {
             out.extend_from_slice(before);
-            out.extend_from_slice(new);
-            out.extend_from_slice(after);
-            return Ok(Edit::Changed);
-        }
-        Place::Lacks { name, before, count, fields, after } => {
-            out.extend_from_slice(before);
-            out.push(OBJECT);
+            out.push(if name.is_some() { OBJECT } else { ARRAY });
             put_varint(out, count + 1);
-            out.extend_from_slice(fields);
-            put_bytes(out, name.name(&mut [0; ix(DIGITS)]));
+            out.extend_from_slice(inside);
+            if let Some(name) = name {
+                put_bytes(out, name.name(&mut [0; ix(DIGITS)]));
+            }
             out.extend_from_slice(new);
             out.extend_from_slice(after);
-            return Ok(Edit::Changed);
         }
-        Place::Else => {}
+        Place::Else => {
+            let mark = out.len();
+            let done = copy_set(Some(row), path, new, true, out);
+            if done.is_err() {
+                out.truncate(mark);
+            }
+            done?;
+        }
     }
-    let mark = out.len();
-    let done = copy_set(Some(row), path, new, true, out);
-    if done.is_err() {
-        out.truncate(mark);
-    }
-    done.map(|()| Edit::Changed)
+    Ok(Span::Made)
 }
 
 /// No set: a field the row holds that no set of a run changes, or one no
@@ -853,101 +898,68 @@ fn each_in(row: &[u8], room: &mut EachRoom, out: &mut Vec<u8>) -> Option<Edit> {
     Some(Edit::Changed)
 }
 
-/// Where a field write's old leaf sits in the row, as [`leaf_span`] finds
-/// it.
+/// What a write does to its row, as [`set_or_span`] gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[must_use]
 pub enum Span {
-    /// The write leaves the leaf as it was: [`set_at`] gives
-    /// [`Edit::Same`].
+    /// The write leaves the leaf as it was: [`Edit::Same`].
     Same,
-    /// Every step walks into an object that holds the field, and the old
-    /// leaf is the `len` bytes at `start` in the row. [`set_at`] gives
-    /// [`Edit::Changed`], and its row is the old one with those bytes
-    /// replaced by the new value's, at any length. So a new value of `len`
-    /// bytes can be written over them in place, and one of another length
-    /// spliced in.
+    /// The path leads through objects and arrays to a value that is there,
+    /// the `len` bytes at `start` in the row. The new row is the old one
+    /// with those bytes replaced by the new value's, at any length. So a new
+    /// value of `len` bytes can be written over them in place, and one of
+    /// another length spliced in ([`splice`]).
     Leaf {
         /// Where the old leaf's bytes start in the row.
         start: u64,
         /// How many bytes the old leaf takes.
         len: u64,
     },
-    /// A step walks into something that is not an object, or into an
-    /// object that lacks the field. Only [`set_at`] says what such a write
-    /// gives: through an array, for one, it keeps the array for an index
-    /// inside it or at its end, and makes a clean `{}` for any other step.
-    Copy,
+    /// The new row is made.
+    Made,
 }
 
-/// Where a path of objects' own fields leads in a row.
+/// Where a path of objects' own fields and arrays' items leads in a row.
 enum Place<'a, 's> {
-    /// To the value `old`, with the row's bytes before and after it.
-    There { before: &'a [u8], old: &'a [u8], after: &'a [u8] },
-    /// To an object that lacks the last step, `name`: its `count` fields'
-    /// bytes, with the row's before its tag and after it.
-    Lacks { name: Step<'s>, before: &'a [u8], count: u64, fields: &'a [u8], after: &'a [u8] },
+    /// To the value `old`, with the row's bytes before it.
+    There { before: &'a [u8], old: &'a [u8] },
+    /// To an object that lacks the last step, its `name`, or to the end of an
+    /// array, with none: the bytes of the `count` in it, with the row's
+    /// before its tag and after it.
+    Lacks { name: Option<Step<'s>>, before: &'a [u8], count: u64, inside: &'a [u8], after: &'a [u8] },
     /// Through anything else, or to a parent that is not there.
     Else,
 }
 
-/// Where `path` leads in `row`, stepping over each field before it once.
+/// Where `path` leads in `row`, stepping over each value before it once.
 fn place<'a, 's>(row: &'a [u8], mut path: impl FieldPath<'s>) -> Place<'a, 's> {
     if path.step_count() == 0 {
-        return Place::There { before: &[], old: row, after: &[] };
+        return Place::There { before: &[], old: row };
     }
     let up_to = |at: &'a [u8], from: &'a [u8]| Reader::new(at).since(Reader::new(from));
     let mut cur = row;
     while let Some((step, rest)) = path.split_step() {
-        let Ok(Part::Object(fields)) = part(cur) else { return Place::Else };
-        let (count, all) = (fields.left(), fields.rest());
         let mut buf = [0; ix(DIGITS)];
-        cur = match fields.stop_at(step.name(&mut buf)) {
+        let key = step.name(&mut buf);
+        let (name, count, all, stop) = match part(cur) {
+            Ok(Part::Object(fields)) => (Some(step), fields.left(), fields.rest(), fields.stop_at(key)),
+            Ok(Part::Array(items)) => match index_of(key).filter(|&i| i <= items.left()) {
+                Some(i) => (None, items.left(), items.rest(), items.stop_at(i)),
+                None => return Place::Else,
+            },
+            _ => return Place::Else,
+        };
+        cur = match stop {
             Ok((true, value)) => value,
-            // The row's own object ends with the row.
+            // The row's own object or array ends with the row.
             Ok((false, after)) if rest.step_count() == 0 && (after.is_empty() || len64(cur) < len64(row)) => {
-                return Place::Lacks { name: step, before: up_to(cur, row), count, fields: up_to(after, all), after };
+                return Place::Lacks { name, before: up_to(cur, row), count, inside: up_to(after, all), after };
             }
             _ => return Place::Else,
         };
         path = rest;
     }
-    let mut r = Reader::new(cur);
-    r.skip_value().map_or(Place::Else, |old| Place::There { before: up_to(cur, row), old, after: r.rest() })
-}
-
-/// Where the leaf that a write of `new` at `path` would replace sits in
-/// `row`, after [`set_at`]'s own checks, made in its order. A server's
-/// fold uses it to write a same-length leaf in place, and to splice in a
-/// leaf of another length with no second walk (the kernel's design, 2.3).
-/// It finds the span only where every step walks into an object that
-/// holds the field: only there is `set_at`'s row the old one with the leaf
-/// replaced.
-///
-/// `row` and `new` are each one value read strictly already.
-///
-/// # Errors
-/// What [`set_at`] gives before it writes: as [`depth`] for `new`;
-/// [`Refused::Inherited`] for a path that [`names_inherited`]; and
-/// [`Refused::TooDeep`] when every step walks into an object, the leaf is
-/// not `new` and the new row would nest past 60. Where a step walks into
-/// anything else the answer is [`Span::Copy`], and `set_at` gives what it
-/// gives.
-#[inline]
-pub fn leaf_span<'s>(row: &[u8], path: impl FieldPath<'s>, new: &[u8]) -> Result<Span, Refused> {
-    let deep = depth(new)?;
-    if names_inherited(path) {
-        return Err(Refused::Inherited);
-    }
-    let Place::There { before, old, .. } = place(row, path) else { return Ok(Span::Copy) };
-    if Leaf::Value(old).is(new) {
-        return Ok(Span::Same);
-    }
-    let steps = u32::try_from(path.step_count()).map_err(|_| Refused::TooDeep)?;
-    if steps.saturating_add(deep) > DEPTH_MAX {
-        return Err(Refused::TooDeep);
-    }
-    Ok(Span::Leaf { start: len64(before), len: len64(old) })
+    Reader::new(cur).skip_value().map_or(Place::Else, |old| Place::There { before: up_to(cur, row), old })
 }
 
 /// Appends `cur`, or nothing when `cur` is `None`, with `new` at `path`:

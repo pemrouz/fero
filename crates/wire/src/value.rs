@@ -491,37 +491,48 @@ fn walk(r: &mut Reader<'_>, around: u32, mut check: Check<'_>) -> Result<Walked,
     }
 }
 
-/// Steps over the rest of one value, its tag read, as [`walk`] with
+/// The bytes past the front value of `rest`, stepped over as [`walk`] with
 /// [`Check::Structure`] reads it, for a caller that wants its end alone. A
-/// read or a write of a field steps over each field before it, so what a big
-/// row costs is spent here: a member that holds nothing takes no call.
+/// read or a write of a field steps over each value before it, so what a big
+/// row costs is spent here: a member that holds nothing takes no call, and
+/// the bytes left go from one to the next with no write to memory.
 #[inline]
-fn step_over(r: &mut Reader<'_>, tag: u8, around: u32) -> Result<(), Refused> {
-    match tag {
-        NULL | UNDEFINED | FALSE | TRUE => Ok(()),
-        TEXT | BYTES => r.bytes().map(|_| ()),
-        INT if r.varint()? > u64::from(u32::MAX) => Err(Refused::IntTooBig),
-        INT => Ok(()),
-        FLOAT => float_form(r.u64()?),
-        OBJECT | ARRAY => step_over_members(r, tag == OBJECT, around),
-        PAST_BASE.. => Err(past_base(r)),
-        _ => Err(Refused::BadTag),
+fn past(rest: &[u8], around: u32) -> Result<&[u8], Refused> {
+    let mut r = Reader::new(rest);
+    match r.u8()? {
+        NULL | UNDEFINED | FALSE | TRUE => {}
+        // Most ints take a byte or two.
+        INT => match r.rest() {
+            [0..0x80, ..] => _ = r.u8()?,
+            [_, 1..0x80, ..] => _ = r.u16()?,
+            _ if r.varint()? > u64::from(u32::MAX) => return Err(Refused::IntTooBig),
+            _ => {}
+        },
+        TEXT | BYTES => _ = r.bytes()?,
+        FLOAT => float_form(r.u64()?)?,
+        tag @ (OBJECT | ARRAY) => return past_members(r, tag == OBJECT, around),
+        PAST_BASE.. => return Err(past_base(&mut r)),
+        _ => return Err(Refused::BadTag),
     }
+    Ok(r.rest())
 }
 
-/// As [`step_over`], for an object or an array, from its count on.
-fn step_over_members(r: &mut Reader<'_>, keyed: bool, around: u32) -> Result<(), Refused> {
+/// As [`past`], for an object or an array, from its count on.
+fn past_members(mut r: Reader<'_>, keyed: bool, around: u32) -> Result<&[u8], Refused> {
     if around >= DEPTH_MAX {
         return Err(Refused::TooDeep);
     }
-    for _ in 0..r.varint()? {
+    let count = r.varint()?;
+    let mut rest = r.rest();
+    for _ in 0..count {
         if keyed {
-            r.bytes()?;
+            let mut key = Reader::new(rest);
+            key.bytes()?;
+            rest = key.rest();
         }
-        let tag = r.u8()?;
-        step_over(r, tag, around + 1)?;
+        rest = past(rest, around + 1)?;
     }
-    Ok(())
+    Ok(rest)
 }
 
 /// A value of a tag past the base set, its tag read: why it is refused. Its
@@ -613,9 +624,7 @@ impl<'a> Reader<'a> {
     /// [`Refused::DuplicateKey`].
     #[inline]
     pub fn skip_value(&mut self) -> Result<&'a [u8], Refused> {
-        let mut r = *self;
-        let tag = r.u8()?;
-        step_over(&mut r, tag, 0)?;
+        let r = Reader::new(past(self.rest(), 0)?);
         let v = r.since(*self);
         *self = r;
         Ok(v)
@@ -798,14 +807,16 @@ impl<'a> Fields<'a> {
     /// # Errors
     /// As [`Fields::find`].
     pub(crate) fn stop_at(self, name: &[u8]) -> Result<(bool, &'a [u8]), Refused> {
-        let mut r = self.r;
+        let mut rest = self.r.rest();
         for _ in 0..self.left {
-            if r.bytes()? == name {
+            let mut r = Reader::new(rest);
+            let key = r.bytes()?;
+            if key == name {
                 return Ok((true, r.rest()));
             }
-            r.skip_value()?;
+            rest = past(r.rest(), 0)?;
         }
-        Ok((false, r.rest()))
+        Ok((false, rest))
     }
 
     /// The bytes from the first field left on.
@@ -859,11 +870,25 @@ impl<'a> Items<'a> {
         if i >= self.left {
             return Ok(None);
         }
-        let mut r = self.r;
-        for _ in 0..i {
-            r.skip_value()?;
+        self.stop_at(i).map(|(_, rest)| Some(rest))
+    }
+
+    /// Whether the item `i` is there, and the bytes from it on, or else those
+    /// past the last item.
+    ///
+    /// # Errors
+    /// As [`Fields::find`].
+    pub(crate) fn stop_at(self, i: u64) -> Result<(bool, &'a [u8]), Refused> {
+        let mut rest = self.r.rest();
+        for _ in 0..i.min(self.left) {
+            rest = past(rest, 0)?;
         }
-        Ok(Some(r.rest()))
+        Ok((i < self.left, rest))
+    }
+
+    /// The bytes from the first item left on.
+    pub(crate) const fn rest(&self) -> &'a [u8] {
+        self.r.rest()
     }
 }
 

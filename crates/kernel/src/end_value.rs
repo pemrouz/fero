@@ -8,7 +8,7 @@
 use rule::rule;
 use wire::change::Change;
 use wire::code::{ABSENT_PATH, ABSENT_ROW, BAD_SHAPE, CONFLICT, SPARSE_HOLE, TOO_LARGE};
-use wire::edit::{leaf_at, remove_at, set_at, set_each, shape_at, Edit, FieldPath, Leaf, Shape};
+use wire::edit::{leaf_from, remove_at, set_at, set_each, shape_at, Edit, FieldPath, Leaf, Shape};
 use wire::flow::ROW_CAP;
 use wire::num::{ix, len64, varint_len, Reader};
 use wire::op::{add, less, max, min, number_of, of_i32, of_whole, whole_of, Op};
@@ -196,7 +196,7 @@ impl Group {
         // it. Off, the field write is taken, and the apply's fold refuses
         // it and changes nothing.
         let field = want.field || want.op;
-        let leaf = ((!remove && bytes) || field).then(|| leaf_at(value, path));
+        let leaf = ((!remove && bytes) || field).then(|| leaf_from(value, path));
         if rule!("shape-rule.3", !remove && bytes && matches!(leaf, Some(Err(Refused::Inherited))), off = false) {
             read.refusal = Some(BAD_SHAPE);
             return read;
@@ -226,7 +226,7 @@ impl Group {
         if let (true, Some(leaf)) = (field, leaf) {
             read.there = match leaf {
                 Ok(Leaf::Undefined) => false,
-                Ok(Leaf::Value(v)) => v != [UNDEFINED],
+                Ok(Leaf::Value(v)) => v.first() != Some(&UNDEFINED),
                 Ok(Leaf::Number(_) | Leaf::Unit(_)) | Err(_) => true,
             };
             read.found = found(leaf);
@@ -235,8 +235,11 @@ impl Group {
             // as a row's `equals` reads it.
             if let Some(operand) = want.equals {
                 let keys = &mut apply.keys;
-                read.equal =
-                    rule!("field-guards.1", equal_at(leaf, operand, keys), off = equals_in(value, operand, keys));
+                read.equal = rule!(
+                    "field-guards.1",
+                    equal_at(leaf.and_then(Leaf::whole), operand, keys),
+                    off = equals_in(value, operand, keys)
+                );
                 read.gave_back = give_back(keys);
             }
         }

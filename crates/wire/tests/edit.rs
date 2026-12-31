@@ -13,7 +13,7 @@ mod draw;
 use draw::Rng;
 use wire::change::{put_change, Type};
 use wire::edit::{
-    leaf_at, leaf_span, names_inherited, remove_at, set_at, set_each, EachRoom, Edit, FieldPath, Leaf, Span, Step,
+    leaf_at, names_inherited, remove_at, set_at, set_each, set_or_span, EachRoom, Edit, FieldPath, Leaf, Span, Step,
 };
 use wire::value::{put_value, Value, DEPTH_MAX, OBJECT};
 use wire::{Keys, Reader, Refused};
@@ -891,14 +891,11 @@ fn seeded_edits_agree_with_a_model_of_data_5() {
 }
 
 // A field write of the same length, written over the old leaf's bytes in
-// place (the kernel's design 2.3). Where every step of the path walks into
-// an object that holds the field, `copy_set` copies the row around the new
-// leaf, so `set_at`'s row is the old one with the leaf's bytes written
-// over. Through an array's item it is too, since V5-59: `set_at` keeps the
-// array for an index inside it, as data 5 does (3.6), though the kernel's
-// fold still writes in place only through objects (`leaf_span`). And a
-// leaf of the same length can still nest past
-// 60. These pin what that way of writing may lean on, and where it must
+// place (the kernel's design 2.3). Where the path leads through objects and
+// arrays' items to a value that is there, `set_at`'s row is the old one with
+// that value's bytes written over: it keeps the array for an index inside
+// it, as data 5 does (3.6; V5-59). A leaf of the same length can still nest
+// past 60. These pin what that way of writing may lean on, and where it must
 // not.
 
 /// `row` with the bytes of the leaf at `path` written over by `new`: none
@@ -1008,11 +1005,11 @@ fn seeded_same_length_writes_through_objects_give_set_ats_row() {
     assert!(over > 2_000 && same > 500 && items > 800, "{over} written over, {same} same, {items} through an item");
 }
 
-// `leaf_span` says where the old leaf sits only where every step walks
-// into an object that holds the field, after `set_at`'s own checks in its
-// order. The kernel's fold writes a new leaf of the same length there in
-// place, and splices one of another length in, so each answer must be
-// `set_at`'s, and its row the splice, at any length.
+// `set_or_span` says where the old leaf sits only where the path leads
+// through objects and arrays to a value that is there, after `set_at`'s own
+// checks in its order. The kernel's fold writes a new leaf of the same
+// length there in place, and splices one of another length in, so each
+// answer must be `set_at`'s, and its row the splice, at any length.
 
 /// `row` with its bytes `start..start + len` replaced by `new`.
 fn spliced(row: &[u8], start: u64, len: u64, new: &[u8]) -> Vec<u8> {
@@ -1023,13 +1020,26 @@ fn spliced(row: &[u8], start: u64, len: u64, new: &[u8]) -> Vec<u8> {
     out
 }
 
+/// `set_or_span`'s answer, its row held to be `set_at`'s where it makes one
+/// and nothing written where it makes none.
+fn leaf_span(row: &[u8], path: &[Step<'_>], new: &[u8]) -> Result<Span, Refused> {
+    let mut out = Vec::new();
+    let span = set_or_span(row, path, new, &mut out);
+    if span == Ok(Span::Made) {
+        assert_eq!(set_bytes(row, path, new), Ok((Edit::Changed, out)));
+    } else {
+        assert!(out.is_empty(), "{path:?}: {span:?}");
+    }
+    span
+}
+
 #[test]
-fn a_leaf_span_is_given_only_where_every_step_walks_an_object() {
+fn a_leaf_span_is_given_only_for_a_value_that_is_there() {
     // Through objects: the old leaf's bytes, and `set_at`'s row is the old
     // one with them replaced, at the same length or not.
     let row = enc(&obj(&[("a", obj(&[("b", n(1)), ("c", t("x"))])), ("d", n(2))]));
     let path = [s("a"), s("c")];
-    let Ok(Span::Leaf { start, len }) = leaf_span(&row, &path[..], &enc(&t("y"))) else { panic!("a span") };
+    let Ok(Span::Leaf { start, len }) = leaf_span(&row, &path, &enc(&t("y"))) else { panic!("a span") };
     assert_eq!(
         Ok(Leaf::Value(&row[usize::try_from(start).unwrap()..][..usize::try_from(len).unwrap()])),
         leaf_at(&row, &path[..])
@@ -1038,35 +1048,33 @@ fn a_leaf_span_is_given_only_where_every_step_walks_an_object() {
         assert_eq!(set_bytes(&row, &path, &new), Ok((Edit::Changed, spliced(&row, start, len, &new))));
     }
     // An empty path's leaf is the whole row.
-    assert_eq!(
-        leaf_span(&row, &[][..], &enc(&n(1))),
-        Ok(Span::Leaf { start: 0, len: u64::try_from(row.len()).unwrap() })
-    );
+    assert_eq!(leaf_span(&row, &[], &enc(&n(1))), Ok(Span::Leaf { start: 0, len: u64::try_from(row.len()).unwrap() }));
     // `Same` is `Leaf::is`, as `set_at` gives it: an equal object is not.
-    assert_eq!(leaf_span(&row, &[s("a"), s("b")][..], &enc(&n(1))), Ok(Span::Same));
+    assert_eq!(leaf_span(&row, &[s("a"), s("b")], &enc(&n(1))), Ok(Span::Same));
     let row = enc(&obj(&[("a", obj(&[]))]));
-    assert_eq!(leaf_span(&row, &[s("a")][..], &enc(&obj(&[]))), Ok(Span::Leaf { start: 4, len: 2 }));
+    assert_eq!(leaf_span(&row, &[s("a")], &enc(&obj(&[]))), Ok(Span::Leaf { start: 4, len: 2 }));
 
-    // Through an array, a missing field, a text or bytes: only `set_at`
-    // says what the write gives.
+    // Through an array too, for an index inside it.
     let row = enc(&obj(&[("a", arr(&[n(1), n(2)]))]));
-    assert_eq!(leaf_span(&row, &[s("a"), Step::Number(0)][..], &enc(&n(3))), Ok(Span::Copy));
-    assert_eq!(leaf_span(&enc(&arr(&[n(1)])), &[Step::Number(0)][..], &enc(&n(3))), Ok(Span::Copy));
-    assert_eq!(leaf_span(&row, &[s("b")][..], &enc(&n(3))), Ok(Span::Copy));
-    assert_eq!(leaf_span(&enc(&t("ab")), &[Step::Number(0)][..], &enc(&t("c"))), Ok(Span::Copy));
-    assert_eq!(leaf_span(&enc(&obj(&[("a", n(1))])), &[s("a"), s("b")][..], &enc(&n(3))), Ok(Span::Copy));
-    // A write of undefined to a field the row lacks is `Same` in
-    // `set_at`, by its leaf; here it is `Copy`, and `set_at` says so.
-    let (row, new) = (enc(&obj(&[])), enc(&U));
-    assert_eq!(leaf_span(&row, &[s("a")][..], &new), Ok(Span::Copy));
-    assert_eq!(set_bytes(&row, &[s("a")], &new), Ok((Edit::Same, Vec::new())));
+    assert_eq!(leaf_span(&row, &[s("a"), Step::Number(0)], &enc(&n(3))), Ok(Span::Leaf { start: 6, len: 2 }));
+    assert_eq!(leaf_span(&enc(&arr(&[n(1)])), &[s("0")], &enc(&n(3))), Ok(Span::Leaf { start: 2, len: 2 }));
+
+    // At an array's end, on a missing field, and into a text or a number,
+    // the row is made.
+    assert_eq!(leaf_span(&row, &[s("a"), Step::Number(2)], &enc(&n(3))), Ok(Span::Made));
+    assert_eq!(leaf_span(&row, &[s("a"), Step::Number(3)], &enc(&n(3))), Ok(Span::Made));
+    assert_eq!(leaf_span(&row, &[s("b")], &enc(&n(3))), Ok(Span::Made));
+    assert_eq!(leaf_span(&enc(&t("ab")), &[Step::Number(0)], &enc(&t("c"))), Ok(Span::Made));
+    assert_eq!(leaf_span(&enc(&obj(&[("a", n(1))])), &[s("a"), s("b")], &enc(&n(3))), Ok(Span::Made));
+    // A write of undefined to a field the row lacks leaves it as it was.
+    assert_eq!(leaf_span(&enc(&obj(&[])), &[s("a")], &enc(&U)), Ok(Span::Same));
 
     // The refusals `set_at` makes before it writes, in its order.
     let row = enc(&obj(&[("a", n(1))]));
-    assert_eq!(leaf_span(&row, &[s("toString")][..], &enc(&n(1))), Err(Refused::Inherited));
-    assert_eq!(leaf_span(&row, &[s("b"), s("__proto__")][..], &enc(&n(1))), Err(Refused::Inherited));
+    assert_eq!(leaf_span(&row, &[s("toString")], &enc(&n(1))), Err(Refused::Inherited));
+    assert_eq!(leaf_span(&row, &[s("b"), s("__proto__")], &enc(&n(1))), Err(Refused::Inherited));
     // A new value that does not parse, as `depth` refuses it.
-    let bad = leaf_span(&row, &[s("a")][..], &[OBJECT]);
+    let bad = leaf_span(&row, &[s("a")], &[OBJECT]);
     assert!(bad.is_err());
     assert_eq!(bad.map(|_| ()), set_bytes(&row, &[s("a")], &[OBJECT]).map(|_| ()));
     // A leaf of the same length that would nest past 60 is refused, as
@@ -1077,18 +1085,18 @@ fn a_leaf_span_is_given_only_where_every_step_walks_an_object() {
     }
     let new = enc(&deep);
     let row = enc(&obj(&[("s", t(&"x".repeat(new.len() - 3)))]));
-    assert_eq!(leaf_span(&row, &[s("s")][..], &new), Err(Refused::TooDeep));
+    assert_eq!(leaf_span(&row, &[s("s")], &new), Err(Refused::TooDeep));
     assert_eq!(set_bytes(&row, &[s("s")], &new), Err(Refused::TooDeep));
     let row = enc(&obj(&[("s", n(5))]));
-    assert_eq!(leaf_span(&row, &[s("s")][..], &enc(&n(5))), Ok(Span::Same));
+    assert_eq!(leaf_span(&row, &[s("s")], &enc(&n(5))), Ok(Span::Same));
 }
 
 #[test]
 fn seeded_leaf_spans_agree_with_set_at() {
-    // Every answer of `leaf_span` is `set_at`'s: a refusal is the same
+    // Every answer of `set_or_span` is `set_at`'s: a refusal is the same
     // refusal, `Same` is `Same`, and a span is where `set_at` writes the
-    // new leaf into the old row, at any length. `Copy` comes only where a
-    // step does not walk into an object that holds the field.
+    // new leaf into the old row, at any length. A row is made only where no
+    // value is there.
     let mut rng = Rng(0xbb67_ae85_84ca_a73b);
     let (mut at, mut in_place, mut same, mut copy, mut refused) = (0u32, 0u32, 0u32, 0u32, 0u32);
     for _ in 0..100_000 {
@@ -1097,14 +1105,10 @@ fn seeded_leaf_spans_agree_with_set_at() {
         let path_steps = steps(&path, &mut rng);
         let row_bytes = enc(&row);
         let Ok(old) = leaf_at(&row_bytes, &path_steps[..]) else {
-            // `set_at` refuses as its leaf does: `leaf_span` gives the
-            // same refusal, or leaves it to `set_at`.
+            // Both refuse as the leaf does.
             let new = enc(&rng.value(2));
-            let edit = set_bytes(&row_bytes, &path_steps, &new);
-            match leaf_span(&row_bytes, &path_steps[..], &new) {
-                Err(why) => assert_eq!(edit, Err(why), "{row:?} {path:?}"),
-                Ok(span) => assert!(span == Span::Copy && edit.is_err(), "{row:?} {path:?}: {span:?}"),
-            }
+            let (edit, span) = (set_bytes(&row_bytes, &path_steps, &new), leaf_span(&row_bytes, &path_steps, &new));
+            assert!(edit.is_err() && edit.map(|_| ()) == span.map(|_| ()), "{row:?} {path:?}");
             refused += 1;
             continue;
         };
@@ -1115,9 +1119,9 @@ fn seeded_leaf_spans_agree_with_set_at() {
             }
             _ => enc(&rng.value(2)),
         };
-        let span = leaf_span(&row_bytes, &path_steps[..], &new_bytes);
+        let span = leaf_span(&row_bytes, &path_steps, &new_bytes);
         let edit = set_bytes(&row_bytes, &path_steps, &new_bytes);
-        let through = walks_objects_only(&row_bytes, &path_steps) && matches!(old, Leaf::Value(_));
+        let there = matches!(old, Leaf::Value(_));
         match span {
             Err(why) => {
                 assert_eq!(edit, Err(why), "{row:?} {path:?}");
@@ -1128,7 +1132,7 @@ fn seeded_leaf_spans_agree_with_set_at() {
                 same += 1;
             }
             Ok(Span::Leaf { start, len }) => {
-                assert!(through, "{row:?} {path:?}");
+                assert!(there, "{row:?} {path:?}");
                 let start_ix = usize::try_from(start).unwrap();
                 assert_eq!(old, Leaf::Value(&row_bytes[start_ix..start_ix + usize::try_from(len).unwrap()]));
                 assert_eq!(edit, Ok((Edit::Changed, spliced(&row_bytes, start, len, &new_bytes))), "{row:?} {path:?}");
@@ -1137,15 +1141,15 @@ fn seeded_leaf_spans_agree_with_set_at() {
                     in_place += 1;
                 }
             }
-            Ok(Span::Copy) => {
-                assert!(!through, "{row:?} {path:?}");
+            Ok(Span::Made) => {
+                assert!(!there, "{row:?} {path:?}");
                 copy += 1;
             }
         }
     }
     assert!(
         at > 10_000 && in_place > 2_000 && same > 1_000 && copy > 10_000 && refused > 2_000,
-        "{at} spans, {in_place} of the same length, {same} same, {copy} copied, {refused} refused"
+        "{at} spans, {in_place} of the same length, {same} same, {copy} made, {refused} refused"
     );
 }
 
@@ -1209,7 +1213,7 @@ fn a_nan_over_a_nan_is_the_same_and_minus_zero_is_not_zero() {
         let mut out = Vec::new();
         assert_eq!(set_at(&row, &leaf[..], &enc(new), &mut out), Ok(want), "{held:?} {new:?}");
         assert_eq!(leaf_at(&row, &leaf[..]).unwrap().is(&enc(new)), want == Edit::Same, "{held:?} {new:?}");
-        let span = leaf_span(&row, &leaf[..], &enc(new)).unwrap();
+        let span = leaf_span(&row, &leaf, &enc(new)).unwrap();
         assert_eq!(span == Span::Same, want == Edit::Same, "{held:?} {new:?}");
         if want == Edit::Changed {
             assert_eq!(out, enc(&obj(&[("x", new.clone())])));
@@ -1219,7 +1223,7 @@ fn a_nan_over_a_nan_is_the_same_and_minus_zero_is_not_zero() {
     let row = enc(&obj(&[("x", nan.clone())]));
     let other = enc(&Value::Float(0x7ff8_0000_0000_0001));
     assert_eq!(set_at(&row, &leaf[..], &other, &mut Vec::new()), Err(Refused::OtherNan));
-    assert_eq!(leaf_span(&row, &leaf[..], &other), Err(Refused::OtherNan));
+    assert_eq!(leaf_span(&row, &leaf, &other), Err(Refused::OtherNan));
     // Below a float, as below an int, a write makes a clean `{}`.
     let mut out = Vec::new();
     assert_eq!(set_at(&row, &[s("x"), s("y")][..], &enc(&n(1)), &mut out), Ok(Edit::Changed));
