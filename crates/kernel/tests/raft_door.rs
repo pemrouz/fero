@@ -26,7 +26,7 @@ use wire::code::{MOVED, TOO_LARGE};
 use wire::frame::{self, end_message, ANSWER};
 use wire::link::Role;
 use wire::raft::{self as rv, AppendHead, Appended, Data, Head, Kind, Raft, Vote, Voted};
-use wire::tape::{Group, Header};
+use wire::tape::{Ends, Group, Header};
 use wire::value::{put_value, Value};
 use wire::{Keys, Refused};
 
@@ -1494,10 +1494,10 @@ fn d20_a_reopen_restores_its_copies_from_the_journal() {
     assert_eq!(t.rows(), (vec![], false));
     // The journal's answer, in two pieces.
     let rows: Vec<Row> = t.journal.values().cloned().collect();
-    t.step(NodeIn::Boot { group: g0(), first: 1, last: 2, end: false, rows: &rows[..2] });
+    t.step(NodeIn::Boot { group: g0(), first: 1, last: 2, end: Ends::More, rows: &rows[..2] });
     assert_eq!(t.node.kept(2, 0), None);
     assert_eq!(kinds(&mut t), [], "no kind 10 before the replay ends");
-    t.step(NodeIn::Boot { group: g0(), first: 3, last, end: true, rows: &rows[2..] });
+    t.step(NodeIn::Boot { group: g0(), first: 3, last, end: Ends::Last, rows: &rows[2..] });
     assert_eq!(t.node.kept(2, 0), Some((2, 2)), "applied 1, entry 2 above it");
     assert_eq!(t.node.group(2, 0).unwrap().0.applied(), 1);
     assert_eq!(kinds(&mut t), [10]);
@@ -1526,9 +1526,9 @@ fn d20_a_close_during_a_restore_drops_it() {
     t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
     assert_eq!(t.out.restores, [Restore { resource: id(), last: 1, group: None, anew: true }], "asked again");
     let rows: Vec<Row> = t.journal.values().cloned().collect();
-    t.step(NodeIn::Boot { group: g0(), first: 1, last: 1, end: true, rows: &rows });
+    t.step(NodeIn::Boot { group: g0(), first: 1, last: 1, end: Ends::Last, rows: &rows });
     assert_eq!(t.node.kept(3, 0), None, "the first answer is passed over");
-    t.step(NodeIn::Boot { group: g0(), first: 1, last: 1, end: true, rows: &rows });
+    t.step(NodeIn::Boot { group: g0(), first: 1, last: 1, end: Ends::Last, rows: &rows });
     assert_eq!(t.node.kept(3, 0), Some((1, 0)));
     let s = t.heard(TO_OTHER, &vote(OTHER_ID, ME_ID, 1, (0, 0), false));
     assert_eq!(s, [(TO_OTHER, V::Voted { from: ME_ID, to: OTHER_ID, term: 1, pre: false, refused: true })]);
@@ -1542,10 +1542,16 @@ fn d20_two_restores_take_their_pieces_side_by_side() {
     let (mut t, asked) = a_life_after(&rows, 1);
     t.step(NodeIn::Line(LineCall::Open { name: "totals", options: &[8, 0] }));
     let (first, second) = (asked[0].named(), t.out.restores[0].named());
-    t.step(NodeIn::Boot { group: first, first: 1, last: 2, end: false, rows: &rows[..2] });
-    t.step(NodeIn::Boot { group: second, first: 1, last: 0, end: true, rows: &[] });
+    t.step(NodeIn::Boot { group: first, first: 1, last: 2, end: Ends::More, rows: &rows[..2] });
+    t.step(NodeIn::Boot { group: second, first: 1, last: 0, end: Ends::Last, rows: &[] });
     assert_eq!((t.node.kept(1, 0), t.node.kept(2, 0)), (None, Some((1, 0))), "the second asked is whole first");
-    t.step(NodeIn::Boot { group: first, first: 3, last: rows.last().unwrap().chain, end: true, rows: &rows[2..] });
+    t.step(NodeIn::Boot {
+        group: first,
+        first: 3,
+        last: rows.last().unwrap().chain,
+        end: Ends::Last,
+        rows: &rows[2..],
+    });
     assert_eq!(t.node.kept(1, 0), Some((2, 2)), "applied 1, entry 2 above it");
 }
 
@@ -1556,7 +1562,7 @@ fn d20_a_piece_with_no_restore_waiting_is_the_caller_s_fault() {
     let mut t = T::usual();
     t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
     let rows: Vec<Row> = t.journal.values().cloned().collect();
-    t.step(NodeIn::Boot { group: g0(), first: 1, last: 1, end: true, rows: &rows });
+    t.step(NodeIn::Boot { group: g0(), first: 1, last: 1, end: Ends::Last, rows: &rows });
 }
 
 /// D21 (`link-pings.1`): a member link's first frame after `HELLO` is a
@@ -2230,7 +2236,7 @@ fn d35_a_reopen_s_notices_past_the_take_room_are_told_in_parts() {
         let last = *t.journal.keys().last().unwrap();
         assert_eq!(t.out.restores, [Restore { resource: id(), last, group: None, anew: true }]);
         let rows: Vec<Row> = t.journal.values().cloned().collect();
-        t.step(NodeIn::Boot { group: g0(), first: 1, last, end: true, rows: &rows });
+        t.step(NodeIn::Boot { group: g0(), first: 1, last, end: Ends::Last, rows: &rows });
         assert_eq!(t.node.group(2, 0).unwrap().0.applied(), 41, "the restore applied every entry");
         t
     };

@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use raft::raftpb as pb;
 use wire::num::ix;
 use wire::snapshot::ReadHead;
-use wire::tape::Group;
+use wire::tape::{Ends, Group};
 
 use super::config::{self, Config};
 use super::log::Log;
@@ -96,6 +96,11 @@ impl Replay {
 }
 
 impl Drive {
+    /// Whether a restore of resource `id` is under way.
+    pub(crate) fn restores(&self, id: &[u8; 16]) -> bool {
+        self.restoring.iter().any(|r| r.resource == *id && !r.dropped)
+    }
+
     /// Whether a run of a save of `key`'s group may be loaded now: no piece
     /// of its restore came yet. Not once a close dropped it, whose runs are
     /// passed over.
@@ -128,13 +133,15 @@ impl Drive {
     }
 
     /// One piece of the rows of `of`'s restore (tape kind 6): every row from
-    /// chain `first` to `last`, `end` on the last piece. Node takes the rows of
+    /// chain `first` to `last`, and what comes after it. Node takes the rows of
     /// the groups the restore is for and passes over the rest: the term, the vote in it and the
     /// commit are the highest any hard state's row gave; a cut drops the entries
     /// from its index on; an entry is added, but one the save loaded before them
     /// stands past. Each entry up to the commit known so far is applied, and only
     /// those above it are kept; one the group applied before its table was lost
-    /// is passed over. At the last piece each copy starts with its hard state,
+    /// is passed over. A piece that has all there was tells each group its
+    /// commit, so its rows are served from then on, by a server that waits
+    /// for the table (spec/DISK.md 2.13). At the last piece each copy starts with its hard state,
     /// applied at the last entry applied, its storage from just after it; then
     /// its group hears the leader known (the hard state's term, none) and the
     /// commit.
@@ -144,7 +151,7 @@ impl Drive {
     /// does not start where the last ended, a last piece that does not end at
     /// the restore's last chain number, and rows no copy could have handed
     /// out (an entry that does not follow, a cut at or below the commit).
-    pub(crate) fn boot(&mut self, of: Group, first: u64, last: u64, end: bool, rows: &[Row]) {
+    pub(crate) fn boot(&mut self, of: Group, first: u64, last: u64, end: Ends, rows: &[Row]) {
         // Of the restores of that group, the one asked first.
         let k = self
             .restoring
@@ -155,7 +162,7 @@ impl Drive {
         // Under `Threads::Group` the restore's last is a group's own count,
         // and a take's rows are numbered from 1 (`held`; spec/DISK.md 2.3):
         // no piece's chain number is held to it.
-        let ends = r.group.is_some() || self.dials.held || (last <= r.last && (!end || last == r.last));
+        let ends = r.group.is_some() || self.dials.held || (last <= r.last && (end != Ends::Last || last == r.last));
         assert!(
             r.next.is_none_or(|n| n == first) && ends,
             "kernel: a restore's piece from {first} to {last} that does not follow the last, or ends past or short of \
@@ -209,7 +216,11 @@ impl Drive {
             }
             g.advance(r.floor[ix(u32::from(row.group.group))], |e| self.said.push((key, Said::Apply(e))));
         }
-        if !end {
+        if end == Ends::Now && !r.dropped {
+            let commits = (0u16..).zip(&r.groups).filter(|(g, _)| r.held[ix(u32::from(*g))]);
+            self.said.extend(commits.map(|(g, at)| ((resource, g), Said::Committed { index: at.commit })));
+        }
+        if end != Ends::Last {
             return;
         }
         let Some(r) = self.restoring.remove(k).filter(|r| !r.dropped) else { return };

@@ -14,7 +14,7 @@ use ::io::journal::{Dials, Journal, Stop};
 use kernel::Row;
 use wire::file::put_header;
 use wire::journal as wj;
-use wire::tape::Group;
+use wire::tape::{Ends, Group};
 use wire::Reader;
 
 use super::fault::{FaultDisk, Keep, Op, Tear};
@@ -193,7 +193,8 @@ fn rows_switch_segments_and_read_back() -> Result<(), String> {
         check!(bytes <= JD.piece || p.rows.len() == 1, "a piece of {bytes} bytes");
         check!(p.first == p.rows[0].chain && p.last == p.rows.last().unwrap().chain, "a piece's ends");
     }
-    check!(pieces.iter().filter(|p| p.end).count() == 1 && pieces.last().unwrap().end, "the last piece marked");
+    let ends = pieces.iter().filter(|p| p.end == Ends::Last).count();
+    check!(ends == 1 && pieces.last().unwrap().end == Ends::Last, "the last piece marked");
     Ok(())
 }
 

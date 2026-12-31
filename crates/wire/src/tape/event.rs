@@ -69,11 +69,10 @@ pub enum Event<'a> {
         group: Group,
         /// The piece's first chain number.
         first: u64,
-        /// Its last; never below `first`, but in a take's one empty last
-        /// piece, 1 to 0.
+        /// Its last; one below `first` in a piece with no row.
         last: u64,
-        /// Whether it is the restore's last piece.
-        end: bool,
+        /// What comes after it.
+        end: Ends,
     },
     /// Kind 7: a bad batch found, named as its row's head names it, as
     /// `REPAIR` names it (spec/HEAL.md 2.12).
@@ -442,7 +441,7 @@ pub fn put_event(out: &mut Vec<u8>, e: &Event<'_>) {
             put_group(out, group);
             put_u64(out, *first);
             put_u64(out, *last);
-            out.push(u8::from(*end));
+            out.push(*end as u8);
         }
         Event::Store { resource, form, id } => {
             put_varint(out, *resource);
@@ -595,6 +594,19 @@ pub fn put_body(out: &mut Vec<u8>, e: &Event<'_>) {
     put_event(out, e);
     let head = 1 + crate::num::ix64(u64::from(varint_len(e.body_len())));
     out.drain(at..at + head);
+}
+
+/// What comes after a piece of a restore (kind 6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Ends {
+    /// More rows that were there as it was read.
+    More = 0,
+    /// Nothing: it is the last.
+    Last = 1,
+    /// What the table's holder writes from now on: with it, a server that
+    /// waits for the table has every row that was there (spec/DISK.md 2.13).
+    Now = 2,
 }
 
 /// A group (SHAPES 2): the resource id, then the group number.

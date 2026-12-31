@@ -46,7 +46,7 @@ use kernel::flow::Ask;
 use kernel::{Back, Feed, Restore, Row};
 use wire::journal::ROW_HEAD;
 use wire::start::Range;
-use wire::tape::Group;
+use wire::tape::{Ends, Group};
 
 use crate::clock;
 use crate::hold::Reads;
@@ -58,22 +58,22 @@ use crate::tables::{Held, Table, Tables};
 use crate::Refused;
 
 /// One piece of a restore (tape kind 6): its first and last chain number,
-/// whether it is the last, and its rows in chain order.
+/// what comes after it, and its rows in chain order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Piece {
     /// Its first chain number.
     pub first: u64,
     /// Its last.
     pub last: u64,
-    /// Whether it is the last piece.
-    pub end: bool,
+    /// What comes after it.
+    pub end: Ends,
     /// The rows, in chain order.
     pub rows: Vec<Row>,
 }
 
 impl Piece {
     /// The one piece of a restore with no row (DISK 2.3 step 5).
-    pub const NONE: Piece = Piece { first: 1, last: 0, end: true, rows: Vec::new() };
+    pub const NONE: Piece = Piece { first: 1, last: 0, end: Ends::Last, rows: Vec::new() };
 }
 
 /// One step of a restore, in the order Node takes them.
@@ -391,12 +391,12 @@ pub fn pieces(rows: Vec<Row>, cap: u64) -> Vec<Piece> {
             }
             _ => {
                 bytes = len;
-                out.push(Piece { first: row.chain, last: row.chain, end: false, rows: vec![row] });
+                out.push(Piece { first: row.chain, last: row.chain, end: Ends::More, rows: vec![row] });
             }
         }
     }
     match out.last_mut() {
-        Some(p) => p.end = true,
+        Some(p) => p.end = Ends::Last,
         None => out.push(Piece::NONE),
     }
     out

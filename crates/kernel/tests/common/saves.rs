@@ -11,7 +11,7 @@ use kernel::saves::{Save, SaveHead, HEAD, ROWS, TABLES};
 use kernel::{NodeIn, Row};
 use wire::file::Header;
 use wire::snapshot::{head, seal, Head, Own, RowBlocks, Writer};
-use wire::tape::Group;
+use wire::tape::{Ends, Group};
 
 /// A saved rows file whole, and the last row handed out as its save began.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -140,7 +140,7 @@ pub fn take(id: [u8; 16], journal: &[Row], whole: &BTreeMap<([u8; 16], u16), Fil
         group: Group { resource: id, group: 0 },
         first: 1,
         last: wire::num::len64(&rows),
-        end: true,
+        end: Ends::Last,
         rows: &rows,
     });
 }

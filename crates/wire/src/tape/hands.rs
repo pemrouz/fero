@@ -55,6 +55,9 @@ pub mod hand {
     /// or a group record asked of the home group, from group 1's thread
     /// to group 0's (spec/HEAL.md 2.5).
     pub const RECORDS: u8 = 26;
+    /// The holder a restore reads after: the address of the live server that
+    /// holds the table, from `io` (spec/DISK.md 2.13).
+    pub const FOLLOWS: u8 = 27;
 }
 
 /// One hand-off (SHAPES 10.4, kind 23): what crosses from one kernel thread
@@ -212,6 +215,15 @@ pub enum Hand<'a> {
         /// The records.
         records: &'a [u8],
     },
+    /// Form 27: the restore of resource number `resource` goes on with the
+    /// lines that the live server at `address` writes, which holds the table
+    /// (spec/DISK.md 2.13).
+    Follows {
+        /// The resource number.
+        resource: u64,
+        /// The holder's address.
+        address: &'a str,
+    },
 }
 
 impl Hand<'_> {
@@ -234,6 +246,7 @@ impl Hand<'_> {
             Hand::Paused { .. } => hand::PAUSED,
             Hand::Go { .. } => hand::GO,
             Hand::Holder { .. } => hand::HOLDER,
+            Hand::Follows { .. } => hand::FOLLOWS,
             Hand::Known { .. } => hand::KNOWN,
             Hand::Taken => hand::TAKEN,
             Hand::Records { .. } => hand::RECORDS,
@@ -280,7 +293,7 @@ impl Hand<'_> {
             Hand::Fresh { resource, point } => v(*resource) + v(*point),
             Hand::Gather | Hand::Taken => 0,
             Hand::Paused { .. } | Hand::Go { .. } => 4,
-            Hand::Holder { resource, address } => {
+            Hand::Holder { resource, address } | Hand::Follows { resource, address } => {
                 let n = len64(address.as_bytes());
                 v(*resource) + v(n) + n
             }
@@ -351,7 +364,7 @@ pub fn put_hand(out: &mut Vec<u8>, h: &Hand<'_>) {
         }
         Hand::Gather | Hand::Taken => {}
         Hand::Paused { link } | Hand::Go { link } => put_u32(out, *link),
-        Hand::Holder { resource, address } => {
+        Hand::Holder { resource, address } | Hand::Follows { resource, address } => {
             put_varint(out, *resource);
             put_text(out, address);
         }
@@ -433,6 +446,7 @@ pub(super) fn hand_body<'a>(b: &mut Reader<'a>, keys: &mut Keys) -> Result<Hand<
         hand::PAUSED => Hand::Paused { link: b.u32()? },
         hand::GO => Hand::Go { link: b.u32()? },
         hand::HOLDER => Hand::Holder { resource: b.varint()?, address: b.text()? },
+        hand::FOLLOWS => Hand::Follows { resource: b.varint()?, address: b.text()? },
         hand::KNOWN => Hand::Known { sessions: session_list(b)? },
         hand::TAKEN => Hand::Taken,
         hand::RECORDS => {

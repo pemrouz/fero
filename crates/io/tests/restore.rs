@@ -34,7 +34,7 @@ use wire::frame;
 use wire::link::{put_hello, Hello};
 use wire::raft::{self as rv, AppendHead, Data, Head, Kind, Vote};
 use wire::start::{Range, Table};
-use wire::tape::{Group, Hand, Header};
+use wire::tape::{Ends, Group, Hand, Header};
 
 /// Dials small enough that a few dozen of Node's rows cross segment ends
 /// and fill several pieces: segments of 1 KiB, a margin of 384 bytes,
@@ -347,7 +347,7 @@ fn pieces_whole(pieces: &[Piece]) -> Vec<Row> {
         assert_eq!(p.first, next, "piece {k} does not start where the last ended");
         assert!(p.first <= p.last);
         assert!(p.rows.iter().map(|row| row.chain).eq(p.first..=p.last), "piece {k}'s rows are not whole");
-        assert_eq!(p.end, k + 1 == pieces.len(), "piece {k}'s end");
+        assert_eq!(p.end == Ends::Last, k + 1 == pieces.len(), "piece {k}'s end");
         next = p.last + 1;
     }
     pieces.iter().flat_map(|p| p.rows.iter().cloned()).collect()
@@ -420,7 +420,7 @@ fn a_restore_of_a_table_with_no_row_is_one_empty_piece() {
     let mut m = Machine::new();
     let (_o, j, reader, _) = this(&mut m, TINY);
     let pieces = restore(&reader, &Restore { resource: id(), last: 0, group: None, anew: true }, 0).unwrap();
-    assert_eq!(pieces, [Piece { first: 1, last: 0, end: true, rows: Vec::new() }]);
+    assert_eq!(pieces, [Piece { first: 1, last: 0, end: Ends::Last, rows: Vec::new() }]);
     j.stop();
 }
 

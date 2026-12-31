@@ -702,7 +702,7 @@ fn replay_with(
                         let row = node_row(raw).ok_or_else(|| format!("input {n}: row {c} does not read"))?;
                         taken.push(kernel::Row { chain: c, ..row });
                     }
-                    if end {
+                    if end == tape::Ends::Last {
                         restoring.remove(&of);
                     }
                 } else {

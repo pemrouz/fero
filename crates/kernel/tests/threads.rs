@@ -66,7 +66,7 @@ use wire::code::NO_LEADER;
 use wire::frame::{self, end_message, ANNOUNCE, ANSWER, ASK, DELTA, END, PING, SNAP, WITHDRAW};
 use wire::link::Role;
 use wire::raft::Kind;
-use wire::tape::{self, put_sessions, read_hand, Hand, Header};
+use wire::tape::{self, put_sessions, read_hand, Ends, Hand, Header};
 use wire::value::{put_value, Value};
 use wire::Keys;
 
@@ -373,7 +373,7 @@ impl T {
         let group = self.out.restores[0].named();
         let rows: Vec<kernel::Row> = self.peers.journal.values().cloned().collect();
         let (first, last) = (rows[0].chain, rows[rows.len() - 1].chain);
-        self.step(NodeIn::Boot { group, first, last, end: true, rows: &rows });
+        self.step(NodeIn::Boot { group, first, last, end: Ends::Last, rows: &rows });
     }
 
     /// Server `leader` leads group `g` of `name` in term 1, by its
@@ -1686,7 +1686,7 @@ impl Stream {
     /// A restore's pieces as the reader makes them: the rows of `g` of
     /// `name` up to chain number `to`, in pieces of `rows` rows that tile
     /// the chain numbers from 1 to `to`, the last one the end.
-    fn pieces(&self, name: &str, g: u16, to: u64, rows: usize) -> Vec<(u64, u64, bool, Vec<kernel::Row>)> {
+    fn pieces(&self, name: &str, g: u16, to: u64, rows: usize) -> Vec<(u64, u64, Ends, Vec<kernel::Row>)> {
         let mine: Vec<kernel::Row> = self
             .rows
             .iter()
@@ -1698,7 +1698,7 @@ impl Stream {
         for (k, part) in mine.chunks(rows).enumerate() {
             let end = (k + 1) * rows >= mine.len();
             let last = if end { to } else { part[part.len() - 1].chain };
-            out.push((first, last, end, part.to_vec()));
+            out.push((first, last, if end { Ends::Last } else { Ends::More }, part.to_vec()));
             first = last + 1;
         }
         out
@@ -1870,7 +1870,7 @@ fn row_14_a_group_made_while_its_restore_runs_is_made_at_its_last_piece() {
     kernel::found::first_entry(&f, &kernel::found::Seed::none(), &mut records).expect("a founding of two groups");
     t.form(&Hand::Records { resource: ORDERS_NO, index: 1, records: &records });
     let group = tape::Group { resource: id(ORDERS), group: 1 };
-    t.step(NodeIn::Boot { group, first: 1, last: 0, end: true, rows: &[] });
+    t.step(NodeIn::Boot { group, first: 1, last: 0, end: Ends::Last, rows: &[] });
     for ms in [2, 60] {
         t.durable();
         t.tick(ms);
@@ -2550,7 +2550,7 @@ fn a_group_being_restored_leaves_the_other_rows_of_the_hub_s_health() {
         let rows: Vec<kernel::Row> = t.peers.journal.values().cloned().collect();
         let (first, last) = (rows[0].chain, rows[rows.len() - 1].chain);
         let group = rows[0].group;
-        t.step(NodeIn::Boot { group, first, last, end: true, rows: &rows });
+        t.step(NodeIn::Boot { group, first, last, end: Ends::Last, rows: &rows });
     };
     boot(&mut door, 2);
     assert_eq!(kinds(&mut line, &mut door), [(3, 0), (1, 1), (2, 0), (5, 0), (5, 0)], "group 0 being restored");

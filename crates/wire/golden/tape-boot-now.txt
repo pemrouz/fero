@@ -1,0 +1,8 @@
+= {"form":"tape-event","event":{"kind":"boot","group":{"resource":"00000000000000000000000000000000","group":"1"},"first":"78","last":"77","end":"now"}}
+06                       # SHAPES 10.4 field 1 kind: 6, boot replay (11.10)
+23                       # SHAPES 10.4 field 2 length: varint, 35 bytes of body
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 10.4 body: group, SHAPES 2: the resource id, 16 bytes, zero as in the simulator
+01 00                    # SHAPES 10.4 body: group, SHAPES 2: the group number u16, 1
+4e 00 00 00 00 00 00 00  # SHAPES 10.4 body: the piece's first chain number u64, 78
+4d 00 00 00 00 00 00 00  # SHAPES 10.4 body: its last chain number u64, 77: a piece with no row (SHAPES 11)
+02                       # SHAPES 10.4 body: u8, 2, all that was there: the holder's next rows come after it (DISK 2.13)

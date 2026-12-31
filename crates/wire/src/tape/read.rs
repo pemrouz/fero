@@ -34,7 +34,7 @@
 //! [`crate::Refused`], since only a tape has them; a field's own refusal
 //! comes as [`Bad::Field`].
 
-use super::event::{call_kind, form, log, Event, Group, Pointer};
+use super::event::{call_kind, form, log, Ends, Event, Group, Pointer};
 use super::hands::hand_body;
 use super::lists::{chain_list, cut_list, rising_list};
 use super::part::fits;
@@ -98,8 +98,10 @@ pub enum Bad {
     /// more than one batch; or a read-back with a link or sub number other
     /// than 0, no entry, or chain numbers that do not rise strictly.
     LogRead,
-    /// A boot piece whose first chain number is past its last, but a
-    /// take's one empty last piece, 1 to 0.
+    /// A boot piece that says neither that more comes, nor that it is the
+    /// last, nor that the rest is not written yet; or whose first chain
+    /// number is past its last, but one with no row, not before more, whose
+    /// last is one less.
     Boot,
     /// A store call done (kind 5) of a form other than 1 to 3.
     Store,
@@ -324,10 +326,16 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
             Event::Store { resource, form, id: b.id16()? }
         }
         kind::BOOT => {
-            let (group, first, last, end) = (b.group()?, b.u64()?, b.u64()?, b.flag()?);
-            // A take's one empty last piece runs from 1 to 0 (spec/SHAPES.md
-            // 11, "One legal form"; spec/DISK.md 2.3 step 5).
-            if first > last && (first, last, end) != (1, 0, true) {
+            let (group, first, last) = (b.group()?, b.u64()?, b.u64()?);
+            let end = match b.u8()? {
+                0 => Ends::More,
+                1 => Ends::Last,
+                2 => Ends::Now,
+                _ => return Err(Bad::Boot),
+            };
+            // A piece with no row (spec/SHAPES.md 11, "One legal form").
+            let none = end != Ends::More && last.checked_add(1) == Some(first);
+            if first > last && !none {
                 return Err(Bad::Boot);
             }
             Event::Boot { group, first, last, end }

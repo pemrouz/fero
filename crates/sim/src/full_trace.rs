@@ -43,7 +43,7 @@ use alloc::vec::Vec;
 
 use wire::file::MAGIC;
 use wire::frame::{END, MESSAGE_HEAD, SUB};
-use wire::tape::{self, Event, Fnv, Group, Hand};
+use wire::tape::{self, Ends, Event, Fnv, Group, Hand};
 use wire::{Keys, Reader};
 
 use crate::full::{member_id, Setting};
@@ -277,7 +277,7 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &View<
                         "event {n}: a boot piece of chains {first} to {last}, where the restore's next is {boot}, or past the view's rows"
                     ));
                 }
-                *boot = if end { 1 } else { last + 1 };
+                *boot = if end == Ends::Last { 1 } else { last + 1 };
             }
             Event::Back { group, first, count, rows } => {
                 pointers += 1;
@@ -422,7 +422,7 @@ mod tests {
     use wire::file::Header;
     use wire::file::HEADER;
     use wire::journal::{put_row, put_segment, Row, Segment};
-    use wire::tape::{self, Event, Group};
+    use wire::tape::{self, Ends, Event, Group};
     use wire::Reader;
 
     /// One seed's trace: for each server, its tapes and its journal.
@@ -617,7 +617,7 @@ mod tests {
         };
         for (kind, skip, to, says) in [
             // A boot piece that does not start the restore at chain 1.
-            (boot, 0, Event::Boot { group, first: 2, last: 2, end: true }, "where the restore's next is 1"),
+            (boot, 0, Event::Boot { group, first: 2, last: 2, end: Ends::Last }, "where the restore's next is 1"),
             // A durable mark past the rows.
             (mark, 0, Event::Fsync { durable: u64::MAX }, "a durable mark"),
             // The second mark below the first.

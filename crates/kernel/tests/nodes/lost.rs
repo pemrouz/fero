@@ -45,7 +45,7 @@ fn restored(t: &mut T, bodies: Vec<RowBody>) {
         row.group.group = 0;
         row.body = body;
     }
-    t.step(NodeIn::Boot { group: of, first: 1, last, end: true, rows: &rows });
+    t.step(NodeIn::Boot { group: of, first: 1, last, end: Ends::Last, rows: &rows });
 }
 
 /// Group 0's entries as this server start logged them.
@@ -56,7 +56,7 @@ fn logged(t: &T) -> Vec<RowBody> {
 
 /// The `END`s in the last step's frames on `link`: each one's sub number,
 /// its code and where it sends the client.
-fn ends(t: &T, link: u32) -> Vec<(u64, u8, Option<String>)> {
+pub(super) fn ends(t: &T, link: u32) -> Vec<(u64, u8, Option<String>)> {
     let mut got = Vec::new();
     for (_, f) in t.out.frames.iter().filter(|(l, _)| *l == link) {
         let read = frame::read(f, frame::CAP).unwrap();

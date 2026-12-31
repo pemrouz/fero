@@ -13,6 +13,13 @@
 //! gives that ask once this thread's rows are flushed, and it is answered
 //! once `io` holds the table; then the copies come back from its log, the
 //! entries the groups here had applied passed over (`consensus/replay.rs`).
+//!
+//! **Followed** (2.13): the ask may also be answered while another server
+//! holds the table, whose log `io` then reads as it grows. Its restore goes
+//! on for as long, and form 27 names the holder: the app's reads and
+//! subscriptions here are served from the rows, which its pieces bring up
+//! to date, and every ask goes to the holder. The restore's last piece ends
+//! it, once `io` took the table.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -24,22 +31,36 @@ use crate::node::{Fact, Node, NodeOut, IN};
 use crate::opens::{Founds, StoreAsk, KEEP, WRITE};
 use crate::resource::made;
 
-/// A table lost, until a copy of it speaks again.
+/// A table lost or followed, until a copy of it speaks again.
 #[derive(Debug)]
 pub(crate) struct Lost {
     /// The live server that holds it, `""` when none is known.
     pub(crate) holder: String,
-    /// Whether `io` holds it again, its restore asked: else the store
-    /// thread's answer is waited for.
-    held: bool,
+    stage: Stage,
     /// The wall time of the loss.
     wall: u64,
+}
+
+/// What a table lost waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    /// The store thread's answer.
+    Asked,
+    /// Its restore, `io` holding it again.
+    Held,
+    /// The end of its restore, which reads another server's log.
+    Follows,
 }
 
 impl Lost {
     /// The live server that holds it while this one waits for it.
     pub(crate) fn holder(&self) -> Option<&str> {
-        (!self.held).then_some(&self.holder)
+        (self.stage != Stage::Held).then_some(&self.holder)
+    }
+
+    /// Whether its rows here go on as its holder's do.
+    pub(crate) fn follows(&self) -> bool {
+        self.stage == Stage::Follows
     }
 }
 
@@ -55,9 +76,9 @@ impl Node {
         let Some(r) = self.resources.get_mut(&number) else {
             return self.opens.held_by(number, address);
         };
-        let waits = r.lost.as_ref().filter(|l| !l.held).map(|l| l.wall);
+        let waits = r.lost.as_ref().filter(|l| l.stage == Stage::Asked).map(|l| l.wall);
         let wall = waits.unwrap_or(self.wall);
-        r.lost = Some(Lost { holder: String::from(address), held: false, wall });
+        r.lost = Some(Lost { holder: String::from(address), stage: Stage::Asked, wall });
         if r.holds(0) {
             self.opens.said.push((number, wall));
         }
@@ -96,6 +117,19 @@ impl Node {
         self.roots_unknown(number, out);
     }
 
+    /// Form 27: the restore of the table numbered `number` goes on with the
+    /// lines of the live server at `address`. For a table with no restore
+    /// under way, as one closed or lost since, it says nothing.
+    pub(crate) fn follows(&mut self, number: u64, address: &str, out: &mut NodeOut) {
+        let Some(r) = self.resources.get_mut(&number) else { return };
+        let asked = r.lost.as_ref().is_some_and(|l| l.stage == Stage::Asked);
+        if asked || !self.drive.as_ref().expect(IN).restores(&r.id) {
+            return;
+        }
+        r.lost = Some(Lost { holder: String::from(address), stage: Stage::Follows, wall: self.wall });
+        self.subs_moved(number, address, out);
+    }
+
     /// Each root call of the table `number`, which this server says it
     /// waits for (kind 15), is answered `unknown`: no loss of a group ends
     /// one, and its run's own asks could wait here for good. The main
@@ -116,7 +150,7 @@ impl Node {
     /// lost. A view.
     #[must_use]
     pub fn held(&self, id: &[u8; 16]) -> Option<u64> {
-        self.ids.get(id).copied().filter(|n| self.resources[n].lost.as_ref().is_none_or(|l| l.held))
+        self.ids.get(id).copied().filter(|n| self.resources[n].lost.as_ref().is_none_or(|l| l.stage != Stage::Asked))
     }
 
     /// The store's answer of `form` to [`Node::holder`]'s ask: `io`
@@ -127,8 +161,8 @@ impl Node {
     /// is lost, so it is asked for once more.
     pub(crate) fn taken_again(&mut self, number: u64, form: u8, id: [u8; 16]) {
         let Some(r) = self.resources.get_mut(&number) else { return };
-        let Some(lost) = r.lost.as_mut().filter(|l| !l.held && r.id == id) else { return };
-        lost.held = true;
+        let Some(lost) = r.lost.as_mut().filter(|l| l.stage == Stage::Asked && r.id == id) else { return };
+        lost.stage = Stage::Held;
         // Another server may have founded it meanwhile.
         if form == KEEP {
             r.founds = Founds::No;

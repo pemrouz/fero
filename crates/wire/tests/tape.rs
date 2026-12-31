@@ -20,7 +20,9 @@ use std::path::Path;
 
 use wire::num::ix64;
 use wire::slot::fnv1a64;
-use wire::tape::{self, form, kind, put_event, put_header, Bad, Event, Fnv, Group, Hand, Header, Pointer, Refusal};
+use wire::tape::{
+    self, form, kind, put_event, put_header, Bad, Ends, Event, Fnv, Group, Hand, Header, Pointer, Refusal,
+};
 use wire::{Reader, Refused};
 
 /// A tape case: a meaning to write and read back, or bytes to refuse.
@@ -137,12 +139,13 @@ const CASES: &[(&str, Case)] = &[
     ),
     ("tape-store", Case::Event(Event::Store { resource: 300, form: 2, id: ID })),
     ("bad-tape-store-form-4", BadEvent(Bad::Store)),
-    ("tape-boot", Case::Event(Event::Boot { group: G1, first: 70, last: 77, end: true })),
-    ("tape-boot-piece", Case::Event(Event::Boot { group: G1, first: 1, last: 1, end: false })),
-    ("tape-boot-none", Case::Event(Event::Boot { group: G1, first: 1, last: 0, end: true })),
+    ("tape-boot", Case::Event(Event::Boot { group: G1, first: 70, last: 77, end: Ends::Last })),
+    ("tape-boot-piece", Case::Event(Event::Boot { group: G1, first: 1, last: 1, end: Ends::More })),
+    ("tape-boot-none", Case::Event(Event::Boot { group: G1, first: 1, last: 0, end: Ends::Last })),
+    ("tape-boot-now", Case::Event(Event::Boot { group: G1, first: 78, last: 77, end: Ends::Now })),
     ("bad-tape-boot-falls", BadEvent(Bad::Boot)),
     ("bad-tape-boot-none-not-last", BadEvent(Bad::Boot)),
-    ("bad-tape-boot-end-2", BadEvent(Bad::Flag)),
+    ("bad-tape-boot-end-3", BadEvent(Bad::Boot)),
     ("tape-bad-batch", Case::Event(Event::BadBatch { group: G1, index: 12, term: 3 })),
     ("bad-tape-bad-batch-short", BadEvent(Bad::Field(Refused::PastEnd))),
     ("tape-hand-in", Case::Event(Event::HandIn(&[1, 2, 3, 4, 5]))),
@@ -288,13 +291,14 @@ const CASES: &[(&str, Case)] = &[
     ("tape-hand-paused", Case::Event(Event::Hand(Hand::Paused { link: 5 }))),
     ("tape-hand-go", Case::Event(Event::Hand(Hand::Go { link: u32::MAX }))),
     ("tape-hand-holder", Case::Event(Event::Hand(Hand::Holder { resource: 3, address: "127.0.0.1:4000" }))),
+    ("tape-hand-follows", Case::Event(Event::Hand(Hand::Follows { resource: 3, address: "127.0.0.1:4000" }))),
     ("tape-hand-known", Case::Event(Event::Hand(Hand::Known { sessions: SESSIONS_TWO }))),
     ("tape-hand-taken", Case::Event(Event::Hand(Hand::Taken))),
     ("tape-hand-records", Case::Event(Event::Hand(Hand::Records { resource: 3, index: 300, records: &[9, 8, 7] }))),
     ("bad-tape-hand-form-0", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-form-16", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-form-23", BadEvent(Bad::HandOff)),
-    ("bad-tape-hand-form-27", BadEvent(Bad::HandOff)),
+    ("bad-tape-hand-form-28", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-open-code-4", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-group-2", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-half-reserved", BadEvent(Bad::HandOff)),
@@ -367,7 +371,7 @@ const CASES: &[(&str, Case)] = &[
 
 /// The case's meaning as one line of JSON: the golden file's first line.
 mod json {
-    use super::{Case, Event, Group, Hand, Header, Pointer};
+    use super::{Case, Ends, Event, Group, Hand, Header, Pointer};
 
     pub fn num(n: impl core::fmt::Display) -> String {
         format!("\"{n}\"")
@@ -430,10 +434,15 @@ mod json {
             }
             Event::Boot { group: g, first, last, end } => {
                 format!(
-                    "{{\"kind\":\"boot\",\"group\":{},\"first\":{},\"last\":{},\"end\":{end}}}",
+                    "{{\"kind\":\"boot\",\"group\":{},\"first\":{},\"last\":{},\"end\":\"{}\"}}",
                     group(g),
                     num(first),
-                    num(last)
+                    num(last),
+                    match end {
+                        Ends::More => "more",
+                        Ends::Last => "last",
+                        Ends::Now => "now",
+                    }
                 )
             }
             Event::BadBatch { group: g, index, term } => {
@@ -601,6 +610,9 @@ mod json {
             Hand::Holder { resource, address } => {
                 format!("\"form\":\"holder\",\"resource\":{},\"address\":{}", num(resource), text(address))
             }
+            Hand::Follows { resource, address } => {
+                format!("\"form\":\"follows\",\"resource\":{},\"address\":{}", num(resource), text(address))
+            }
             Hand::Taken => "\"form\":\"taken\"".to_string(),
             Hand::Records { resource, index, records } => format!(
                 "\"form\":\"records\",\"resource\":{},\"index\":{},\"records\":{}",
@@ -761,7 +773,7 @@ fn one_of_each() -> Vec<Event<'static>> {
         Event::Tick { steady_ns: u64::MAX, wall_ms: 1 },
         Event::Fsync { durable: 1 << 33 },
         Event::Store { resource: u64::MAX, form: 3, id: [0xff; 16] },
-        Event::Boot { group: g, first: 0, last: u64::MAX, end: true },
+        Event::Boot { group: g, first: 0, last: u64::MAX, end: Ends::Last },
         Event::BadBatch { group: g, index: u64::MAX, term: u64::MAX },
         Event::HandIn(&[9; 200]),
         Event::LinkUp { link: 0, hello: &[] },

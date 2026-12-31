@@ -41,7 +41,7 @@ use rule::copy::{bites, bites_saying};
 use wire::answer::Member;
 use wire::link::Role;
 use wire::rows::Conf;
-use wire::tape::{self, Event, Header};
+use wire::tape::{self, Ends, Event, Header};
 
 /// The names these rows open, each founded in an earlier life, so each
 /// opens at once (spec/HEAL.md 2.3, "Wired in Node and `io`").
@@ -540,9 +540,9 @@ fn the_fault_table_ends_with_the_input_that_panicked() {
         (
             vec![
                 NodeIn::Line(LineCall::Open { name: "orders", options: &[8, 0] }),
-                NodeIn::Boot { group: journal[0].group, first: 1, last: 2, end: true, rows: &journal },
+                NodeIn::Boot { group: journal[0].group, first: 1, last: 2, end: Ends::Last, rows: &journal },
             ],
-            Event::Boot { group: journal[0].group, first: 1, last: 2, end: true },
+            Event::Boot { group: journal[0].group, first: 1, last: 2, end: Ends::Last },
             "batch-checksum.1: entry 1 does not read as a batch: BadCrc",
         ),
     ];

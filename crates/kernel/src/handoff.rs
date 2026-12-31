@@ -159,10 +159,12 @@ impl Node {
 
     /// One hand-off, stepped (tape kind 23).
     pub(crate) fn hand_off(&mut self, h: &Hand<'_>, out: &mut NodeOut) {
-        // Forms 13, 14 and 15 come under every setting: under `one` its
-        // Node takes them (spec/SURFACE.md 5.19 pick 4; spec/DISK.md 2.10).
+        // Forms 13, 14, 15 and 27 come under every setting: under `one` its
+        // Node takes them (spec/SURFACE.md 5.19 pick 4; spec/DISK.md 2.10,
+        // 2.13).
+        let every = matches!(h, Hand::Paused { .. } | Hand::Go { .. } | Hand::Holder { .. } | Hand::Follows { .. });
         assert!(
-            self.thread.is_some() || matches!(h, Hand::Paused { .. } | Hand::Go { .. } | Hand::Holder { .. }),
+            self.thread.is_some() || every,
             "kernel: a hand-off on a Node of `Threads::One` is the caller's fault (spec/SHELL.md 2.15)"
         );
         match *h {
@@ -229,6 +231,7 @@ impl Node {
             }
             Hand::Paused { link } | Hand::Go { link } => self.paused(link, matches!(h, Hand::Paused { .. })),
             Hand::Holder { resource, address } => self.holder(resource, address, out),
+            Hand::Follows { resource, address } => self.follows(resource, address, out),
             Hand::Open { resource, group, id, founds, name, options } => {
                 assert!(
                     group < 2 && !self.resources.contains_key(&resource) && !self.names.contains_key(name),

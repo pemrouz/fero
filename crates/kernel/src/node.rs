@@ -18,7 +18,7 @@ use rule::rule;
 use wire::answer::Member;
 use wire::num::{ix, len64};
 use wire::slot::SLOTS;
-use wire::tape::{Event, Group as TapeGroup, Hand};
+use wire::tape::{Ends, Event, Group as TapeGroup, Hand};
 
 use crate::chunks::Chunks;
 use crate::consensus::{Back, Dials, Drive, Restore, Row, Said};
@@ -174,17 +174,16 @@ pub enum NodeIn<'a> {
     },
     /// Tape 6: one piece of a restore (spec/SHELL.md 2.6): every row of
     /// `group`, or of both groups under `Threads::One`, which names the
-    /// first, from chain number `first` to `last`; `end` on the restore's
-    /// last piece.
+    /// first, from chain number `first` to `last`.
     Boot {
         /// The group the restore names.
         group: TapeGroup,
         /// The piece's first chain number.
         first: u64,
-        /// Its last; never below `first`.
+        /// Its last; one below `first` in a piece with no row.
         last: u64,
-        /// Whether it is the restore's last piece.
-        end: bool,
+        /// What comes after it.
+        end: Ends,
         /// Each row from `first` to `last`, in chain order.
         rows: &'a [Row],
     },
@@ -819,10 +818,11 @@ impl Node {
                 rows.windows(2).all(|w| w[0].chain < w[1].chain)
                     && rows.iter().all(|r| (*first..=*last).contains(&r.chain))
             };
-            // A take that read no row gives one empty last piece, its
-            // last one below its first (spec/DISK.md 2.3 step 5).
+            // A piece that holds no row says so, its last one below its
+            // first, and is none that others follow (spec/DISK.md 2.3 step
+            // 5, 2.13).
             assert!(
-                (first <= last || *end && rows.is_empty()) && whole,
+                (first <= last || *end != Ends::More && rows.is_empty() && *first == last + 1) && whole,
                 "kernel: a boot's piece whose rows are not every chain number from its first to its last, or under \
                  `group` not its group's rows rising inside them, is the caller's fault (spec/SHELL.md 2.6)"
             );

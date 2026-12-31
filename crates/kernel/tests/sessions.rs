@@ -45,7 +45,7 @@ use wire::code::{CONFLICT, RETRY, UNKNOWN};
 use wire::frame::{self, end_message, ANSWER};
 use wire::link::{put_ping, Ping, Role};
 use wire::record::{Body, Outcome, Reason};
-use wire::tape::{self, Header};
+use wire::tape::{self, Ends, Header};
 use wire::value::{put_value, Value};
 use wire::{Keys, Version};
 
@@ -994,7 +994,7 @@ fn a_close_of_sessions_keeps_the_writer_s_numbers() {
     let group = t.out.restores[0].named();
     let rows: Vec<Row> = t.peers.journal.values().cloned().collect();
     let (first, last) = (rows[0].chain, rows[rows.len() - 1].chain);
-    t.step(NodeIn::Boot { group, first, last, end: true, rows: &rows });
+    t.step(NodeIn::Boot { group, first, last, end: Ends::Last, rows: &rows });
     t.gain(SESSIONS, 0);
     // The session renews, its second write in its slot.
     let k = lease(s);

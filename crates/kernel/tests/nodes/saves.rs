@@ -27,7 +27,7 @@ const LOGGED: kernel::Dials = kernel::Dials { members_vote: false, ..peers::DIAL
 /// The journal of a table that server 0 founds alone, its id, and writes to
 /// each group; then, by hand, what growth to three voters logs in group 0,
 /// a tail another leader cut, and one more entry, of a system record.
-fn founded() -> ([u8; 16], Vec<Row>) {
+pub(super) fn founded() -> ([u8; 16], Vec<Row>) {
     let mut t = T::made(&NodeOpts { ids: &[], members: &MEMBERS[..1], consensus: LOGGED, ..OPTS });
     let n = t.open(NAME);
     let x = t.stores[0].id;
@@ -80,7 +80,7 @@ fn founded() -> ([u8; 16], Vec<Row>) {
 
 /// Server 1 in a new life, its folder holding the table's id: what its log
 /// holds, a boot does not know.
-fn after(x: [u8; 16]) -> T {
+pub(super) fn after(x: [u8; 16]) -> T {
     let known = [kernel::Known { name: NAME, dir: Dir::Id(x), home: Held::Nothing }];
     let consensus = kernel::Dials { held: true, ..LOGGED };
     T::made(&NodeOpts { ids: &known, member: PEER, consensus, ..OPTS })
@@ -88,7 +88,7 @@ fn after(x: [u8; 16]) -> T {
 
 /// That life begun at the saves in `whole` and the rows of
 /// `journal` above them.
-fn life(x: [u8; 16], journal: &[Row], whole: &BTreeMap<Key, File>) -> T {
+pub(super) fn life(x: [u8; 16], journal: &[Row], whole: &BTreeMap<Key, File>) -> T {
     let mut t = after(x);
     t.open(NAME);
     assert!(t.out.restores[0].anew, "its groups hold nothing");
@@ -99,7 +99,7 @@ fn life(x: [u8; 16], journal: &[Row], whole: &BTreeMap<Key, File>) -> T {
 }
 
 /// Group `g`'s save, whole, or what its first step said.
-fn save(t: &mut T, x: [u8; 16], group: u16) -> Option<File> {
+pub(super) fn save(t: &mut T, x: [u8; 16], group: u16) -> Option<File> {
     saves::save(tape::Group { resource: x, group }, |i| {
         t.step(i);
         t.out.save.take().expect("a save's step answers")

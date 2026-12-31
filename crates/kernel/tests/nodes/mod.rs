@@ -4,6 +4,7 @@
 //! open, whose Raft facts a row hands in through [`Raft`].
 
 mod call;
+mod follow;
 mod fresh;
 mod held;
 mod link;
@@ -50,7 +51,7 @@ use wire::frame::{self, end_message, ANSWER, ASK, CREDIT, DELTA, END, HELLO, PIN
 use wire::link::Role;
 use wire::op::Op;
 use wire::raft::Kind;
-use wire::tape::{self, Header};
+use wire::tape::{self, Ends, Header};
 use wire::value::{put_value, Value};
 use wire::{Keys, Version};
 

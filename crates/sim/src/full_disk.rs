@@ -60,7 +60,7 @@ use alloc::vec::Vec;
 use kernel::{Back, NodeIn, Restore, Row, RowBody};
 use wire::ask::{Ask, AskKind, Item, Write};
 use wire::change::Type;
-use wire::tape::Group;
+use wire::tape::{Ends, Group};
 
 /// The most bytes of row bodies in one kind 6 piece, and of batches in one
 /// read-back's answer: 1 MiB, as `io`'s reader gives them.
@@ -306,7 +306,7 @@ impl Disk {
 pub struct Piece {
     pub first: u64,
     pub last: u64,
-    pub end: bool,
+    pub end: Ends,
     pub rows: Vec<Row>,
 }
 
@@ -331,12 +331,12 @@ pub fn pieces(rows: Vec<Row>, cap: u64) -> Vec<Piece> {
             }
             _ => {
                 bytes = len;
-                out.push(Piece { first: row.chain, last: row.chain, end: false, rows: alloc::vec![row] });
+                out.push(Piece { first: row.chain, last: row.chain, end: Ends::More, rows: alloc::vec![row] });
             }
         }
     }
     if let Some(p) = out.last_mut() {
-        p.end = true;
+        p.end = Ends::Last;
     }
     out
 }
@@ -355,7 +355,7 @@ pub fn spread(rows: Vec<Row>, cap: u64, first: u64, to: u64) -> Vec<Piece> {
     }
     match out.last_mut() {
         Some(p) => p.last = to,
-        None => out.push(Piece { first, last: to, end: true, rows: Vec::new() }),
+        None => out.push(Piece { first, last: to, end: Ends::Last, rows: Vec::new() }),
     }
     out
 }
@@ -837,7 +837,7 @@ mod tests {
         let big = vec![1u8; (1 << 20) - 17];
         let rows = vec![entry(1, 1, 1, b"a"), entry(2, 2, 1, &big), hard(3, 1, 2), entry(4, 3, 1, &big)];
         let p = pieces(rows, PIECE);
-        let spans: Vec<(u64, u64, bool)> = p.iter().map(|p| (p.first, p.last, p.end)).collect();
+        let spans: Vec<(u64, u64, bool)> = p.iter().map(|p| (p.first, p.last, p.end == Ends::Last)).collect();
         assert_eq!(spans, [(1, 1, false), (2, 2, false), (3, 3, false), (4, 4, true)]);
         assert!(pieces(Vec::new(), PIECE).is_empty());
     }

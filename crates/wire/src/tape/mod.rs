@@ -27,7 +27,7 @@ mod part;
 mod pointed;
 mod read;
 
-pub use event::{call_kind, form, kind_call, log, put_body, put_event, Event, Group, Pointer};
+pub use event::{call_kind, form, kind_call, log, put_body, put_event, Ends, Event, Group, Pointer};
 pub use fnv::Fnv;
 pub use hands::{hand, put_hand, read_hand, Hand};
 pub use lists::{

@@ -118,7 +118,7 @@ impl T {
         let rows: Vec<Row> = self.peers.journal.values().cloned().collect();
         let (first, last) = (rows[0].chain, rows[rows.len() - 1].chain);
         let group = tape::Group { group: 0, ..rows[0].group };
-        self.step(NodeIn::Boot { group, first, last, end: true, rows: &rows });
+        self.step(NodeIn::Boot { group, first, last, end: Ends::Last, rows: &rows });
     }
 
     /// Client link `link`'s write `n` to `[p, "r"]` of group 0, which this
@@ -198,7 +198,7 @@ impl T {
 
     /// A take's local items: each kind 1 item's sub number and batch, and
     /// each kind 11 item's sub number and `END` code.
-    fn local(&mut self) -> Vec<(u8, u64, Vec<u8>)> {
+    pub(super) fn local(&mut self) -> Vec<(u8, u64, Vec<u8>)> {
         items(&self.take(1 << 20))
             .into_iter()
             .filter(|i| i.0 == 1 || i.0 == 11)
