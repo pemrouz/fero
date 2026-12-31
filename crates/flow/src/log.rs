@@ -32,9 +32,10 @@
 //!   entries it dropped come the same way.
 //! - **A later `LogFrom`**, which Node gives at each `NeedLog`, restates
 //!   the log's start: at or below the feed's next index it changes
-//!   nothing; past it, entries the reader has not had are gone, so a
-//!   reader that has had a batch go up ends `expired`, and one that has
-//!   not is checked as at the first.
+//!   nothing; past it, entries the reader has not had are gone. A whole's
+//!   reader that has had a batch go up ends `expired`; one that has not,
+//!   and a row's, whose cursor is the place it has reached, is checked as
+//!   at the first.
 //!
 //! A `LogFrom` or a `Past` for a subscription not reading the log is
 //! passed over, since Node may have read ahead of the feed's end.
@@ -63,7 +64,8 @@ pub(crate) struct Feed {
     /// Whether a batch has gone up: from then on, each one does.
     pub(crate) started: bool,
     /// The reader's cursor, each slot it names with its sequence, rising
-    /// by slot; once a batch has gone up, the place it has reached.
+    /// by slot; once a batch has gone up, the place it has reached, none
+    /// below a row while the lens's whole value is still to come.
     pub(crate) cursor: Vec<(u16, u64)>,
     /// The index it reads from, a remote reader's (`reader.rs`); 0 from
     /// the log's start, past its cursor.
@@ -134,12 +136,7 @@ impl Links {
         let (State::Log, Some(f)) = (s.state, s.feed.as_mut()) else { return };
         // A feed from an index is fed from it, or the log no longer holds
         // it.
-        if f.from > 0 && f.next.is_none() {
-            if first > f.from {
-                return self.log_expired(link, sub, first, &[], fx);
-            }
-            f.next = Some(first);
-        }
+        f.next = f.next.or((f.from > 0 && first <= f.from).then_some(first));
         // The cut's places, each one a version can name, one for each
         // slot; else flow cannot read them, and the reader ends `retry`.
         let at = |(&slot, &seq): (&u16, &u64)| Version::new(EPOCH, seq).map(|v| (slot, v));
@@ -163,13 +160,10 @@ impl Links {
                 told = f.next.is_none().then_some(place);
             }
             let below = cut.iter().any(|&(slot, v)| own.is_none_or(|o| o == slot) && f.at(slot) < v.seq());
-            if f.started || below {
-                return self.log_expired(link, sub, first, &cut, fx);
-            }
             // Past the cut's changes, a reader misses nothing that a log cut
             // above `to` lacks: the ring holds every entry from `to` on.
-            if first > f.to && cut.is_empty() {
-                return self.log_expired(link, sub, first, &[], fx);
+            if below || f.started && own.is_none() || first > f.to && cut.is_empty() {
+                return self.log_expired(link, sub, first, &cut, fx);
             }
             f.next = Some(first);
         }

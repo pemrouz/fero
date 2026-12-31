@@ -18,6 +18,7 @@ pub const ROWS: Table = &[
     ("a_time_search_reads_an_empty_entry_as_the_next", a_time_search_reads_an_empty_entry_as_the_next),
     ("a_row_reader_past_the_cut_in_its_slot_reads_on", a_row_reader_past_the_cut_in_its_slot_reads_on),
     ("a_walk_that_meets_a_cut_ends_expired", a_walk_that_meets_a_cut_ends_expired),
+    ("a_row_reader_behind_the_ring_misses_its_own_alone", a_row_reader_behind_the_ring_misses_its_own_alone),
     ("a_found_start_is_placed_as_at_the_call", a_found_start_is_placed_as_at_the_call),
     ("an_end_at_the_logs_last_entry_ends_the_reader", an_end_at_the_logs_last_entry_ends_the_reader),
     ("a_time_past_a_cut_is_never_skipped_ahead", a_time_past_a_cut_is_never_skipped_ahead),
@@ -119,6 +120,82 @@ fn a_walk_that_meets_a_cut_ends_expired() -> Result<(), String> {
         let fx = reader(&mut l, 1, lens, start, Until::Never, cursor);
         let (seqs, _, end) = got(&serve_with(&mut l, &fx, &log[2..], &[(slot("u2"), 2)], 2, &[])?, 1);
         check(seqs == [1, 2] && end.is_none(), &format!("{start:?}, u2 cut alone: {seqs:?} then {end:?}"))?;
+    }
+    Ok(())
+}
+
+/// A live reader the ring left behind asks the log from the first entry
+/// it is owed. Where a cut has taken that one, a row's reader reads on
+/// from the log's first kept index if no change of its own slot past its
+/// place is gone, and ends `expired` if one is; a whole's reader misses
+/// what was cut, whosever it was. The ring drops two entries in one push,
+/// so the reader's own may be the second of them. A start found below the
+/// ring is fed the same way when the log is cut before its feed comes, but
+/// below a row it needs its slot's records from the start on, the lens's
+/// whole value first. Red when any entry gone ends a row's reader, when its
+/// place is taken from what the ring dropped past what it is owed, or when
+/// below a row it goes on without the whole value.
+fn a_row_reader_behind_the_ring_misses_its_own_alone() -> Result<(), String> {
+    let (a, b) = (slot("u1"), slot("u2"));
+    let (row, root) = ((&["u1"][..], &[][..]), (&[][..], &[][..]));
+    // Entry 1 is u1's 1, had. The last entry is large, so its push drops
+    // the two before it at once.
+    let big = |q, key| rec_at(q, key, &[], &[&[7, 0xe8, 7][..], &[b'x'; 1000]].concat());
+    let theirs = [rec(1, "u2", 0), rec(2, "u2", 0), big(3, "u2")];
+    let mine = [rec(1, "u2", 0), rec(2, "u1", 0), big(2, "u2")];
+    // The lens, the entries from 2, the log's first kept index and its cut,
+    // and what is fed of the entries, none when it ends `expired`.
+    type Case<'a> = ((&'a [&'a str], &'a [&'a str]), &'a [Vec<u8>; 3], u64, &'a [(u16, u64)], Option<&'a [u64]>);
+    let cases: [Case<'_>; 7] = [
+        (row, &theirs, 4, &[(b, 2)], Some(&[])),
+        (row, &theirs, 4, &[(a, 1), (b, 2)], Some(&[])),
+        (row, &mine, 3, &[(a, 1), (b, 1)], Some(&[2])),
+        (row, &mine, 4, &[(a, 2), (b, 1)], None),
+        (row, &mine, 2, &[(a, 1)], Some(&[2])),
+        (root, &theirs, 4, &[(a, 1), (b, 2)], None),
+        (root, &theirs, 2, &[(a, 1)], Some(&[1, 2, 3])),
+    ];
+    for (k, (lens, recs, first, cut, want)) in cases.into_iter().enumerate() {
+        let start = batch(&[rec(1, "u1", 0)], T + 1);
+        let log: Vec<_> = (2..).zip(recs).map(|(i, r)| (i, batch(core::slice::from_ref(r), T + i))).collect();
+        let ring_cap = held(&start) + held(&log[0].1) + held(&log[1].1);
+        let mut l = links_with(Dials { ring_cap, ..Dials::default() });
+        load(&mut l, &[(a, 0), (b, 0)]);
+        apply_at(&mut l, &start, 1);
+        let fx = reader(&mut l, 1, lens, Start::Earliest, Until::Never, &[]);
+        let (seqs, _, _) = got(&serve(&mut l, &fx, &[], &[], 2)?, 1);
+        check(seqs == [1], &format!("case {k}: had {seqs:?}"))?;
+        let mut fx = Effects::new();
+        for (i, x) in &log {
+            fx = apply_at(&mut l, x, *i);
+        }
+        let kept: Vec<_> = log.iter().filter(|e| e.0 >= first).cloned().collect();
+        let (seqs, _, end) = got(&serve(&mut l, &fx, &kept, cut, 2)?, 1);
+        let ok = seqs == want.unwrap_or(&[]) && end == want.is_none().then_some(EXPIRED);
+        check(ok, &format!("case {k}, the log from {first}, cut {cut:?}: fed {seqs:?} then {end:?}, want {want:?}"))?;
+    }
+    // Found starts: a row's after a whole's entry 1, and below the row at
+    // the whole value in it, cut before each is fed.
+    let recs = [rec(1, "u1", 0), rec(1, "u2", 0), rec_at(2, "u1", &["a"], &int(4)), rec(2, "u2", 0)];
+    let (below, v2) = ((&["u1"][..], &["a"][..]), Start::Version(Version::new(0, 2).unwrap()));
+    for (lens, start, from, want) in
+        [(row, Start::Place, At::Entry(entry(1)), Some(&[2][..])), (below, v2, At::Slots(&[][..]), None)]
+    {
+        let (mut l, log) = logged(1, &["u1", "u2"], &recs);
+        reader_from(&mut l, 1, lens, start, Until::Never, from);
+        if lens == below {
+            picture(&mut l, L1, 1, &[("u1", 2, 0)])?;
+        }
+        for (first, cut) in [(1, &[][..]), (3, &[(a, 1), (b, 1)])] {
+            let (slots, seqs): (Vec<u16>, Vec<u64>) = cut.iter().copied().unzip();
+            step(&mut l, Input::LogFrom { link: L1, sub: 1, first, slots: &slots, seqs: &seqs });
+            for (index, b) in log.iter().filter(|e| (first..4).contains(&e.0)) {
+                step(&mut l, Input::Past { link: L1, sub: 1, batch: b, applied: *index });
+            }
+        }
+        let (seqs, _, end) = got(&drain(&mut l)?, 1);
+        let ok = seqs == want.unwrap_or(&[]) && end == want.is_none().then_some(EXPIRED);
+        check(ok, &format!("{start:?} cut before its feed: fed {seqs:?} then {end:?}, want {want:?}"))?;
     }
     Ok(())
 }
