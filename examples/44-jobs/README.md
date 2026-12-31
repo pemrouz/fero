@@ -49,6 +49,7 @@ Try `kill -9` too, on a worker, or on a server: `fero ls jobs` shows their pids.
   the whole row, so no crash leaves a job half taken.
 - A worker's every write says `{ if: { version } }`: it lands only if nobody has written the row since. That
   keeps two workers from taking one job, and a late worker from writing over a newer result.
+- `add.ts` waits for each job's end with `get({ when })`: it gives the row once your test says yes.
 - A worker that dies says nothing. The others see that its job is still `taken` past the deadline,
   and one of them takes it. So the deadline must be longer than the work.
 - A late worker's result still counts if nobody has taken the job again.

@@ -3,8 +3,8 @@
 // - Each lot is sold once, and it stays so: every watcher sees the same winner, a late watcher too.
 // - The winner is the highest bid that a bidder was told is taken.
 // - Each bid taken is at least one step above the one before. A bid sent twice is taken once.
-// - A watcher sees the price go up alone, and only prices that were taken. A bidder who had to ask
-//   again may hear that someone has bid more since.
+// - A watcher sees the price go up alone, and only prices that were taken. A bidder whose answer died
+//   with a server may hear that someone has bid more since: once each, for the one server that died.
 // - A lot stays open for 5 seconds after its last bid. After the close no bid is taken, and the
 //   name does not open again.
 import { check, same, sleep, type Terminal, until } from '../lib.ts'
@@ -26,8 +26,7 @@ await check(import.meta, async (t) => {
 
   type Bidder = typeof bidders[number]
   const type = (b: Bidder, amount: number) => { b.says.type(String(amount)); b.typed++ }
-  const askedAgain = (b: Bidder, price: string) => b.says.lines.includes(`${price}: no answer, asking again`)
-  const answered = (b: Bidder) => b.says.lines.filter((l) => !l.endsWith('asking again')).length === b.typed + 1
+  const answered = (b: Bidder) => b.says.lines.length === b.typed + 1
 
   /** The bids on a lot that were answered `taken`, lowest first, as a watcher prints them. */
   const taken = (lot: string) => bidders.filter((b) => b.lot === lot)
@@ -82,6 +81,7 @@ await check(import.meta, async (t) => {
   await until('the teapot is sold', () => watchers.every((w) => isSold(w, 'teapot')))
   same('the teapot stayed open for 5 seconds', performance.now() - last > 4900, true)
 
+  same('the bids with no answer', bidders.flatMap((b) => b.says.lines).filter((l) => l.endsWith('no answer')), [])
   watchers.push(t.start('watch'))
   for (const lot of ['teapot', 'cup']) {
     const bids = taken(lot)
@@ -97,7 +97,9 @@ await check(import.meta, async (t) => {
       const [close, ...before] = about(w, lot).reverse()
       same('the end a watcher saw', close, end)
       const seen = before.reverse().map((l) => /^\w+: (\d+)(?: from (\w+))?, \d+ s left$/.exec(l)?.slice(1) ?? [l])
-      same('a price that nobody was told is taken', seen.filter(([p, who]) => who && !bids.some((b) => b.price === Number(p) && b.who === who) && !bidders.some((b) => b.lot === lot && b.who === who && askedAgain(b, p!))), [])
+      const untold = seen.filter(([p, who]) => who && !bids.some((b) => b.price === Number(p) && b.who === who))
+      same('a price that nobody was told is taken', untold.filter(([, who], i) => untold.findIndex((u) => u[1] === who) !== i), [])
+      same('the answer to it', untold.map(([p, who]) => bidders.find((b) => b.lot === lot && b.who === who)?.says.lines.some((l) => l.startsWith(`${p}: refused, bid `))), untold.map(() => true))
       same('the prices a watcher saw', seen, seen.toSorted(([a], [b]) => Number(a) - Number(b)))
     }
   }

@@ -47,13 +47,13 @@ back, the winner stays.
 - An open lot is one row in `lots`, with a **ttl**. When the ttl ends, fero removes the row, and that
   is the close. It has one place in the log among the bids, so each bid came before it or after it.
 - `bid` is a **method**: the server checks the step, not each bidder's own code.
-- Two bids can pass that check at once. The **guard** `equals` lets a bid land only on the row it was
-  checked against. The other one looks again.
+- The method reads the lot, checks the bid, and writes it with the version it read as a **guard**. Two
+  bids can pass the check at once. The guard lets one land, and the other one looks again.
 - A bid near the end writes the row with a longer ttl. The lot stays open for 5 more seconds.
 - `board` is a **derived** resource. When a lot goes, the board gets `sold: true` beside the last bid,
   once, though each of the three servers runs that code.
-- A bidder's program asks again if the server died before it answered. That is safe: the method
-  knows the highest bid. If someone has bid more by then, the answer is `refused`: bid more.
+- `{ retry: true }` on the call asks again if the server died before it answered. That is safe: the
+  method knows the highest bid. If someone has bid more by then, the answer is `refused`: bid more.
 - If the leader dies near the end, no bid is taken until another leads, and the lot may close a
   little late. A lot whose time runs out in that gap may close before the next bid gets in.
 - Anyone who can reach the servers can write a row by hand. Rules for who may write are not built yet.

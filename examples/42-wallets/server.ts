@@ -1,4 +1,5 @@
 // The bank's server.
+import { isDeepStrictEqual } from 'node:util'
 import { fero, FeroError, op } from '../../server/index.ts'
 
 const bank = await fero('bank', {
@@ -16,9 +17,9 @@ const bank = await fero('bank', {
           { key: ['all', 'money', to], value: op.incr(amount), if: { present: true } },
         ])
       } catch (e) {
-        if (!(e instanceof FeroError) || e.code !== 'conflict') throw e
-        // Which one said no? If this very send is there, an earlier try did it. If not, this is a conflict too.
-        await ctx.at.sends[id].set(send, { if: { equals: send } })
+        // If this very send is there, an earlier try did it, and all is well.
+        const before = e instanceof FeroError && e.code === 'conflict' ? await ctx.at.sends[id].get() : undefined
+        if (!isDeepStrictEqual(before, send)) throw e
       }
     } },
   },

@@ -8,12 +8,7 @@ await Promise.all(process.argv.slice(2).map(async (address) => {
   // The deadline is how long one try may take, in ms.
   await jobs.data[id].set({ address, deadline: 3000, state: 'waiting', tries: 0 })
   console.log(`${id} added: a label for '${address}'`)
-  await new Promise<void>((ended) => {
-    jobs.data[id].connect((job: any) => {
-      if (job.state === 'done') console.log(`${id} done: ${job.label}, by ${job.worker} on try ${job.tries}`)
-      if (job.state === 'failed') console.log(`${id} failed after ${job.tries} tries`)
-      if (job.state === 'done' || job.state === 'failed') ended()
-    })
-  })
+  const job = await jobs.data[id].get({ when: (now: any) => now.state === 'done' || now.state === 'failed' })
+  console.log(job.state === 'done' ? `${id} done: ${job.label}, by ${job.worker} on try ${job.tries}` : `${id} failed after ${job.tries} tries`)
 }))
 await jobs.close()

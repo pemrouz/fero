@@ -8,19 +8,6 @@ const all = bank.data.all
 
 all.money[me].connect((money: number) => { console.log(`${me} has ${money}`) })
 
-const send = async (to: string, amount: number) => {
-  const send = { id: crypto.randomUUID(), from: me, to, amount, at: Date.now() }
-  for (;;) {
-    try {
-      return await all.send(send)
-    } catch (e: any) {
-      // Unknown: the money may have moved. Asking again is safe, since it is the same send.
-      if (e.outcome !== 'unknown') throw e
-      console.log('no answer, asking again')
-    }
-  }
-}
-
 for await (const line of readline.createInterface({ input: process.stdin })) {
   const [to = '', amount] = line.split(' ')
   if (to === 'history') {
@@ -32,11 +19,15 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     console.log(`history: 100 at first, ${money[me]} now`)
     continue
   }
+  const send = { id: crypto.randomUUID(), from: me, to, amount: Number(amount), at: Date.now() }
   try {
-    await send(to, Number(amount))
+    // If its server dies the money may have moved. Asking again is safe, since the send has an id.
+    await all.send(send, { retry: true })
     console.log(`sent ${amount} to ${to}`)
   } catch (e: any) {
-    console.log(`not sent: ${e.code === 'conflict' ? 'too little money, or no such wallet' : e.reason ?? e.message}`)
+    // A conflict or a reason is the method's own answer, on a second try too. Anything else is none.
+    const why = e.code === 'conflict' ? 'too little money, or no such wallet' : e.reason
+    console.log(why ? `not sent: ${why}` : 'no answer: `history` shows if it was sent')
   }
 }
 await bank.close()

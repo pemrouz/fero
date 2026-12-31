@@ -12,9 +12,7 @@ for (let round = 0; round < 10; round++) {
 console.log(`sent 1000 visits in ${Math.round(performance.now() - started)} ms`)
 console.log('a visit, read back:', await visits.data['visitor-1'].get())
 
-await new Promise<void>((counted) => {
-  pages.data.home.connect((count: number) => { if (count === before + 1000) counted() })
-})
+await pages.data.home.get({ when: (count: number) => count === before + 1000 })
 console.log('counted 1000 more')
 
 await Promise.all([visits.close(), pages.close()])

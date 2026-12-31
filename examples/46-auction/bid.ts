@@ -7,16 +7,12 @@ const lots: any = await fero('lots')
 
 const bid = async (amount: number): Promise<string> => {
   try {
-    await lots.data[lot].bid({ who, amount })
+    // Asked again if the server dies before it answers: the same bid is never taken twice.
+    await lots.data[lot].bid({ who, amount }, { retry: true })
     return 'taken'
   } catch (e) {
     if (!(e instanceof FeroError)) throw e
-    if (e.outcome === 'unknown') {
-      // The server died before it answered. The same bid is never taken twice, so ask again.
-      console.log(`${amount}: no answer, asking again`)
-      return bid(amount)
-    }
-    return `refused, ${e.reason ?? e.hint}`
+    return e.reason ? `refused, ${e.reason}` : 'no answer'
   }
 }
 
