@@ -101,9 +101,9 @@
 use alloc::vec::Vec;
 
 use crate::change::Steps;
-use crate::num::{ix, ix64, len32, len64, put_int, put_varint, Reader};
+use crate::num::{ix, ix64, len32, len64, put_int, put_varint, varint_len, Reader};
 use crate::text::{put_bytes, put_text};
-use crate::value::{by_value, depth, part, Part, ARRAY, BYTES, DEPTH_MAX, INT, OBJECT, TEXT, UNDEFINED};
+use crate::value::{by_value, depth, part, Part, ARRAY, DEPTH_MAX, INT, OBJECT, TEXT, UNDEFINED};
 use crate::Refused;
 
 /// What an edit did.
@@ -406,15 +406,6 @@ fn one_unit(s: &str) -> Option<u16> {
     }
 }
 
-/// Appends a text of one UTF-16 unit; half of a character past U+FFFF is
-/// written as U+FFFD, as `TextEncoder` writes it.
-fn put_unit(out: &mut Vec<u8>, u: u16) {
-    let c = char::from_u32(u32::from(u)).unwrap_or(char::REPLACEMENT_CHARACTER);
-    let mut buf = [0; 4];
-    out.push(TEXT);
-    put_text(out, c.encode_utf8(&mut buf));
-}
-
 /// The `i`th of `s`, if `i` is within it.
 fn get<T>(s: &[T], i: u64) -> Option<&T> {
     s.get(ix(u32::try_from(i).ok()?))
@@ -488,8 +479,12 @@ pub fn leaf_from<'a, 's>(row: &'a [u8], path: impl FieldPath<'s>) -> Result<Leaf
     if names_inherited(path) {
         return Err(Refused::Inherited);
     }
-    let mut cur = Leaf::Value(row);
-    let mut path = path;
+    leaf_below(row, path)
+}
+
+/// As [`leaf_from`], for a path whose names were checked.
+fn leaf_below<'a, 's>(value: &'a [u8], mut path: impl FieldPath<'s>) -> Result<Leaf<'a>, Refused> {
+    let mut cur = Leaf::Value(value);
     while let Some((step, rest)) = path.split_step() {
         path = rest;
         let mut buf = [0; ix(DIGITS)];
@@ -521,22 +516,13 @@ pub fn leaf_from<'a, 's>(row: &'a [u8], path: impl FieldPath<'s>) -> Result<Leaf
 /// As [`part`] and [`crate::value::Fields::find`], for the values a step
 /// reads.
 pub fn reach<'a, 's>(row: &'a [u8], mut path: impl FieldPath<'s>) -> Result<(u64, &'a [u8]), Refused> {
-    let mut value = row;
-    while let Some((step, rest)) = path.split_step() {
-        let mut buf = [0; ix(DIGITS)];
-        let name = step.name(&mut buf);
-        let below = match part(value)? {
-            Part::Object(fields) => fields.seek(name)?,
-            Part::Array(items) => match index_of(name).filter(|&i| i < INDEXES) {
-                Some(i) => items.seek(i)?,
-                None => break,
-            },
-            _ => break,
-        };
-        let Some(below) = below else { return Ok((0, &[UNDEFINED])) };
-        (value, path) = (below, rest);
+    let Place::At { old, .. } = place(row, &mut path, 0)? else { return Ok((0, &[UNDEFINED])) };
+    // Only an index past an array's end stops the walk at the array.
+    let past = |(step, _): (Step<'s>, _)| index_of(step.name(&mut [0; ix(DIGITS)])).is_some_and(|i| i < INDEXES);
+    if old.first() == Some(&ARRAY) && path.split_step().is_some_and(past) {
+        return Ok((0, &[UNDEFINED]));
     }
-    Ok((path.step_count(), Reader::new(value).skip_value()?))
+    Ok((path.step_count(), old))
 }
 
 /// JavaScript's array indexes: 0 to this, not counted.
@@ -603,29 +589,44 @@ pub fn splice(row: &[u8], start: u64, len: u64, new: &[u8], out: &mut Vec<u8>) {
 /// # Errors
 /// As [`set_at`].
 #[inline]
-pub fn set_or_span<'s>(row: &[u8], path: impl FieldPath<'s>, new: &[u8], out: &mut Vec<u8>) -> Result<Span, Refused> {
+pub fn set_or_span<'s>(
+    row: &[u8],
+    mut path: impl FieldPath<'s>,
+    new: &[u8],
+    out: &mut Vec<u8>,
+) -> Result<Span, Refused> {
     let deep = depth(new)?;
     if names_inherited(path) {
         return Err(Refused::Inherited);
     }
-    let place = place(row, path);
-    let same = match place {
-        Place::There { old, .. } => Leaf::Value(old).is(new),
-        Place::Lacks { .. } => Leaf::Undefined.is(new),
-        Place::Else => leaf_at(row, path)?.is(new),
-    };
-    if same {
-        return Ok(Span::Same);
-    }
     // Each step is an object or an array around the new value, and the rest
     // of a row read strictly nests 60 deep at most.
-    let steps = u32::try_from(path.step_count()).map_err(|_| Refused::TooDeep)?;
-    if steps.saturating_add(deep) > DEPTH_MAX {
-        return Err(Refused::TooDeep);
-    }
-    match place {
-        Place::There { before, old } => return Ok(Span::Leaf { start: len64(before), len: len64(old) }),
+    let steps = u32::try_from(path.step_count()).unwrap_or(u32::MAX);
+    let fits = if steps.saturating_add(deep) > DEPTH_MAX { Err(Refused::TooDeep) } else { Ok(()) };
+    match place(row, &mut path, 0)? {
+        Place::At { before, old } => {
+            let leaf = if path.step_count() == 0 { Leaf::Value(old) } else { leaf_below(old, path)? };
+            if leaf.is(new) {
+                return Ok(Span::Same);
+            }
+            fits?;
+            let (start, len) = (len64(before), len64(old));
+            let Some((step, rest)) = path.split_step() else { return Ok(Span::Leaf { start, len }) };
+            out.extend_from_slice(before);
+            match part(old)? {
+                Part::Text(s) if before.is_empty() => {
+                    spread(units(s), s.encode_utf16().map(Leaf::Unit), step, Some((rest, new)), out);
+                }
+                Part::Bytes(b) => spread(len64(b), numbers(b), step, Some((rest, new)), out),
+                _ => put_below(path, new, out),
+            }
+            out.extend_from_slice(&row[ix64(start + len)..]);
+        }
         Place::Lacks { name, before, count, inside, after } => {
+            if Leaf::Undefined.is(new) {
+                return Ok(Span::Same);
+            }
+            fits?;
             out.extend_from_slice(before);
             out.push(if name.is_some() { OBJECT } else { ARRAY });
             put_varint(out, count + 1);
@@ -633,19 +634,75 @@ pub fn set_or_span<'s>(row: &[u8], path: impl FieldPath<'s>, new: &[u8], out: &m
             if let Some(name) = name {
                 put_bytes(out, name.name(&mut [0; ix(DIGITS)]));
             }
-            out.extend_from_slice(new);
+            put_below(path, new, out);
             out.extend_from_slice(after);
-        }
-        Place::Else => {
-            let mark = out.len();
-            let done = copy_set(Some(row), path, new, true, out);
-            if done.is_err() {
-                out.truncate(mark);
-            }
-            done?;
         }
     }
     Ok(Span::Made)
+}
+
+/// Appends `new` at `path` below nothing: each step makes a clean `{}`
+/// holding the next.
+fn put_below<'s>(mut path: impl FieldPath<'s>, new: &[u8], out: &mut Vec<u8>) {
+    while let Some((step, rest)) = path.split_step() {
+        out.extend_from_slice(&[OBJECT, 1]);
+        put_bytes(out, step.name(&mut [0; ix(DIGITS)]));
+        path = rest;
+    }
+    out.extend_from_slice(new);
+}
+
+/// The numbers bytes hold, in order.
+fn numbers(b: &[u8]) -> impl Iterator<Item = Leaf<'_>> {
+    b.iter().map(|&n| Leaf::Number(u64::from(n)))
+}
+
+/// Appends the object a text or bytes spread into: each of its `count`
+/// `parts` under its place, but for the one `step` names. That field holds
+/// `new` at the path left, after the others when `step` names none of them;
+/// with none, it is left out.
+fn spread<'a, 's>(
+    count: u64,
+    parts: impl Iterator<Item = Leaf<'a>>,
+    step: Step<'s>,
+    new: Option<(impl FieldPath<'s>, &[u8])>,
+    out: &mut Vec<u8>,
+) {
+    let (mut a, mut b) = ([0; ix(DIGITS)], [0; ix(DIGITS)]);
+    let name = step.name(&mut a);
+    let hit = index_of(name).filter(|&i| i < count);
+    let set = |out: &mut Vec<u8>| {
+        if let Some((path, new)) = new {
+            put_bytes(out, name);
+            put_below(path, new, out);
+        }
+    };
+    out.push(OBJECT);
+    put_varint(out, count - u64::from(hit.is_some()) + u64::from(new.is_some()));
+    for (j, part) in (0u64..).zip(parts) {
+        if Some(j) == hit {
+            set(out);
+            continue;
+        }
+        put_bytes(out, decimal(j, &mut b));
+        match part {
+            Leaf::Number(n) => {
+                out.push(INT);
+                put_int(out, n.cast_signed());
+            }
+            // Half of a character past U+FFFF is written as U+FFFD, as
+            // `TextEncoder` writes it.
+            Leaf::Unit(u) => {
+                let c = char::from_u32(u32::from(u)).unwrap_or(char::REPLACEMENT_CHARACTER);
+                out.push(TEXT);
+                put_text(out, c.encode_utf8(&mut [0; 4]));
+            }
+            _ => {}
+        }
+    }
+    if hit.is_none() {
+        set(out);
+    }
 }
 
 /// No set: a field the row holds that no set of a run changes, or one no
@@ -919,222 +976,62 @@ pub enum Span {
     Made,
 }
 
-/// Where a path of objects' own fields and arrays' items leads in a row.
+/// Where a path leads in a row by objects' own fields and arrays' items
+/// alone.
 enum Place<'a, 's> {
-    /// To the value `old`, with the row's bytes before it.
-    There { before: &'a [u8], old: &'a [u8] },
-    /// To an object that lacks the last step, its `name`, or to the end of an
-    /// array, with none: the bytes of the `count` in it, with the row's
-    /// before its tag and after it.
+    /// To `old`, a value that is there, with the row's bytes `before` it. A
+    /// `path` still left, past what was asked, has a step no object or array
+    /// takes there: a text, bytes or a scalar, or an array and a step that is
+    /// neither an item's index nor its end's.
+    At { before: &'a [u8], old: &'a [u8] },
+    /// To an object that lacks the step's `name`, or to the end of an array,
+    /// with none: the bytes of the `count` in it, with the row's before its
+    /// tag and after it, and the `path` left below it.
     Lacks { name: Option<Step<'s>>, before: &'a [u8], count: u64, inside: &'a [u8], after: &'a [u8] },
-    /// Through anything else, or to a parent that is not there.
-    Else,
 }
 
-/// Where `path` leads in `row`, stepping over each value before it once.
-fn place<'a, 's>(row: &'a [u8], mut path: impl FieldPath<'s>) -> Place<'a, 's> {
-    if path.step_count() == 0 {
-        return Place::There { before: &[], old: row };
-    }
-    let up_to = |at: &'a [u8], from: &'a [u8]| Reader::new(at).since(Reader::new(from));
+/// The bytes of `from` before `at`, its end.
+fn up_to<'a>(at: &'a [u8], from: &'a [u8]) -> &'a [u8] {
+    Reader::new(at).since(Reader::new(from))
+}
+
+/// Where all but the last `leave` steps of `path` lead in `row`, stepping
+/// over each value before it once.
+#[inline]
+fn place<'a, 's>(row: &'a [u8], path: &mut impl FieldPath<'s>, leave: u64) -> Result<Place<'a, 's>, Refused> {
     let mut cur = row;
-    while let Some((step, rest)) = path.split_step() {
+    while path.step_count() > leave {
+        let Some((step, rest)) = path.split_step() else { break };
         let mut buf = [0; ix(DIGITS)];
         let key = step.name(&mut buf);
-        let (name, count, all, stop) = match part(cur) {
-            Ok(Part::Object(fields)) => (Some(step), fields.left(), fields.rest(), fields.stop_at(key)),
-            Ok(Part::Array(items)) => match index_of(key).filter(|&i| i <= items.left()) {
-                Some(i) => (None, items.left(), items.rest(), items.stop_at(i)),
-                None => return Place::Else,
+        let (name, count, all, (there, at)) = match part(cur)? {
+            Part::Object(fields) => (Some(step), fields.left(), fields.rest(), fields.stop_at(key)?),
+            Part::Array(items) => match index_of(key).filter(|&i| i <= items.left()) {
+                Some(i) => (None, items.left(), items.rest(), items.stop_at(i)?),
+                None => break,
             },
-            _ => return Place::Else,
+            _ => break,
         };
-        cur = match stop {
-            Ok((true, value)) => value,
+        *path = rest;
+        if !there {
             // The row's own object or array ends with the row.
-            Ok((false, after)) if rest.step_count() == 0 && (after.is_empty() || len64(cur) < len64(row)) => {
-                return Place::Lacks { name, before: up_to(cur, row), count, inside: up_to(after, all), after };
-            }
-            _ => return Place::Else,
-        };
-        path = rest;
-    }
-    Reader::new(cur).skip_value().map_or(Place::Else, |old| Place::There { before: up_to(cur, row), old })
-}
-
-/// Appends `cur`, or nothing when `cur` is `None`, with `new` at `path`:
-/// `data` 5's `pathCopy`.
-fn copy_set<'s, P: FieldPath<'s>>(
-    cur: Option<&[u8]>,
-    path: P,
-    new: &[u8],
-    root: bool,
-    out: &mut Vec<u8>,
-) -> Result<(), Refused> {
-    let Some((step, rest)) = path.split_step() else {
-        out.extend_from_slice(new);
-        return Ok(());
-    };
-    let mut buf = [0; ix(DIGITS)];
-    let name = step.name(&mut buf);
-    let Some(cur) = cur else { return clean(name, rest, new, out) };
-    if root && cur.first() != Some(&OBJECT) {
-        depth(cur)?;
-    }
-    match cur.first() {
-        Some(&OBJECT) => {
-            let spot = locate(cur, name)?;
-            out.push(OBJECT);
-            match spot.hit {
-                Some(hit) => {
-                    put_varint(out, spot.count);
-                    out.extend_from_slice(hit.before);
-                    out.extend_from_slice(hit.key);
-                    copy_set(Some(hit.value), rest, new, false, out)?;
-                    out.extend_from_slice(hit.after);
-                }
-                None => {
-                    put_varint(out, spot.count + 1);
-                    out.extend_from_slice(spot.fields);
-                    put_bytes(out, name);
-                    copy_set(None, rest, new, false, out)?;
-                }
-            }
-            Ok(())
-        }
-        Some(&TEXT) if root => {
-            let mut r = Reader::new(cur);
-            r.u8()?;
-            let s = r.text()?;
-            let hit = index_of(name).filter(|&i| i < units(s));
-            out.push(OBJECT);
-            put_varint(out, units(s) + u64::from(hit.is_none()));
-            for (j, u) in (0u64..).zip(s.encode_utf16()) {
-                put_bytes(out, decimal(j, &mut buf));
-                if Some(j) == hit {
-                    copy_set(None, rest, new, false, out)?;
-                } else {
-                    put_unit(out, u);
-                }
-            }
-            if hit.is_none() {
-                put_bytes(out, step.name(&mut buf));
-                copy_set(None, rest, new, false, out)?;
-            }
-            Ok(())
-        }
-        Some(&ARRAY) => {
-            let mut r = Reader::new(cur);
-            r.u8()?;
-            let count = r.varint()?;
-            // An index inside the array sets its item, and one equal to its
-            // length appends, as `data` 5 does; any other step makes a
-            // clean `{}`, which `shape-rule.2` keeps a judged write from.
-            let Some(i) = index_of(name).filter(|&i| i <= count) else { return clean(name, rest, new, out) };
-            let start = r;
-            let mut found = None;
-            for j in 0..count {
-                let at = r;
-                let item = r.skip_value()?;
-                if j == i {
-                    found = Some((at, item, r));
-                }
-            }
-            if !r.is_done() {
+            if !at.is_empty() && len64(cur) == len64(row) {
                 return Err(Refused::Trailing);
             }
-            out.push(ARRAY);
-            put_varint(out, count + u64::from(i == count));
-            match found {
-                Some((at, item, after)) => {
-                    out.extend_from_slice(at.since(start));
-                    copy_set(Some(item), rest, new, false, out)?;
-                    out.extend_from_slice(r.since(after));
-                }
-                None => {
-                    out.extend_from_slice(r.since(start));
-                    copy_set(None, rest, new, false, out)?;
-                }
-            }
-            Ok(())
+            return Ok(Place::Lacks { name, before: up_to(cur, row), count, inside: up_to(at, all), after: at });
         }
-        Some(&BYTES) => {
-            let mut r = Reader::new(cur);
-            r.u8()?;
-            let b = r.bytes()?;
-            let hit = index_of(name).filter(|&i| i < len64(b));
-            out.push(OBJECT);
-            put_varint(out, len64(b) + u64::from(hit.is_none()));
-            for (j, &n) in (0u64..).zip(b) {
-                put_bytes(out, decimal(j, &mut buf));
-                if Some(j) == hit {
-                    copy_set(None, rest, new, false, out)?;
-                } else {
-                    out.push(INT);
-                    put_int(out, i64::from(n));
-                }
-            }
-            if hit.is_none() {
-                put_bytes(out, step.name(&mut buf));
-                copy_set(None, rest, new, false, out)?;
-            }
-            Ok(())
+        cur = at;
+    }
+    // A whole row is its own value, with no walk to its end.
+    let old = if len64(cur) < len64(row) {
+        Reader::new(cur).skip_value()?
+    } else {
+        if path.step_count() > leave {
+            depth(row)?;
         }
-        _ => clean(name, rest, new, out),
-    }
-}
-
-/// Appends a clean `{}` holding `name`, with `new` at `rest` below it.
-fn clean<'s>(name: &[u8], rest: impl FieldPath<'s>, new: &[u8], out: &mut Vec<u8>) -> Result<(), Refused> {
-    out.push(OBJECT);
-    put_varint(out, 1);
-    put_bytes(out, name);
-    copy_set(None, rest, new, false, out)
-}
-
-/// An object's fields, and the first one named as asked for.
-struct Spot<'a> {
-    count: u64,
-    /// All the fields' bytes.
-    fields: &'a [u8],
-    hit: Option<Hit<'a>>,
-}
-
-/// One field of an object, and the fields' bytes around it.
-struct Hit<'a> {
-    before: &'a [u8],
-    /// The key, with its length.
-    key: &'a [u8],
-    value: &'a [u8],
-    after: &'a [u8],
-}
-
-/// Reads the object `v` by its structure, and finds its field `name`.
-fn locate<'a>(v: &'a [u8], name: &[u8]) -> Result<Spot<'a>, Refused> {
-    let mut r = Reader::new(v);
-    r.u8()?;
-    let count = r.varint()?;
-    let start = r;
-    let mut found = None;
-    for _ in 0..count {
-        let at = r;
-        let key = r.bytes()?;
-        let key_end = r;
-        let value = r.skip_value()?;
-        if found.is_none() && key == name {
-            found = Some((at, key_end, value, r));
-        }
-    }
-    if !r.is_done() {
-        return Err(Refused::Trailing);
-    }
-    let hit = found.map(|(at, key_end, value, after)| Hit {
-        before: at.since(start),
-        key: key_end.since(at),
-        value,
-        after: r.since(after),
-    });
-    Ok(Spot { count, fields: r.since(start), hit })
+        row
+    };
+    Ok(Place::At { before: up_to(cur, row), old })
 }
 
 /// Removes the field at `path` from `row`, by `data` 5's laws, and appends
@@ -1148,101 +1045,45 @@ fn locate<'a>(v: &'a [u8], name: &[u8]) -> Result<Spot<'a>, Refused> {
 /// for a path that [`names_inherited`]; [`Refused::SparseHole`] for an
 /// array's item or its `length`; and as [`depth`] for bytes of `row` that
 /// do not parse.
-pub fn remove_at<'s>(row: &[u8], path: impl FieldPath<'s>, out: &mut Vec<u8>) -> Result<Edit, Refused> {
+pub fn remove_at<'s>(row: &[u8], mut path: impl FieldPath<'s>, out: &mut Vec<u8>) -> Result<Edit, Refused> {
     if path.step_count() == 0 {
         return Err(Refused::EmptyPath);
     }
     if names_inherited(path) {
         return Err(Refused::Inherited);
     }
-    let mark = out.len();
-    let done = remove_in(row, path, true, out);
-    if done != Ok(Edit::Changed) {
-        out.truncate(mark);
-    }
-    done
-}
-
-/// Appends `cur` with the field at `path` removed: `data` 5's
-/// `pathDelete`. On [`Edit::Same`], what it appended is not a value.
-fn remove_in<'s, P: FieldPath<'s>>(cur: &[u8], path: P, root: bool, out: &mut Vec<u8>) -> Result<Edit, Refused> {
-    let Some((step, rest)) = path.split_step() else { return Ok(Edit::Same) };
+    let Place::At { before, old } = place(row, &mut path, 1)? else { return Ok(Edit::Same) };
+    let Some((step, _)) = path.split_step().filter(|(_, rest)| rest.step_count() == 0) else { return Ok(Edit::Same) };
     let mut buf = [0; ix(DIGITS)];
     let name = step.name(&mut buf);
-    if root && cur.first() != Some(&OBJECT) {
-        depth(cur)?;
-    }
-    match cur.first() {
-        Some(&OBJECT) => {
-            let spot = locate(cur, name)?;
-            let Some(hit) = spot.hit else { return Ok(Edit::Same) };
+    match part(old)? {
+        Part::Object(fields) => {
+            let (count, all) = (fields.left(), fields.rest());
+            let (true, at) = fields.stop_at(name)? else { return Ok(Edit::Same) };
+            let value = Reader::new(at).skip_value()?;
+            if value == [UNDEFINED] {
+                return Ok(Edit::Same);
+            }
+            let left = up_to(at, all);
+            let key = u64::from(varint_len(len64(name))) + len64(name);
+            out.extend_from_slice(before);
             out.push(OBJECT);
-            if rest.step_count() == 0 {
-                if hit.value == [UNDEFINED] {
-                    return Ok(Edit::Same);
-                }
-                put_varint(out, spot.count - 1);
-                out.extend_from_slice(hit.before);
-                out.extend_from_slice(hit.after);
-                return Ok(Edit::Changed);
-            }
-            put_varint(out, spot.count);
-            out.extend_from_slice(hit.before);
-            out.extend_from_slice(hit.key);
-            let inner = remove_in(hit.value, rest, false, out)?;
-            out.extend_from_slice(hit.after);
-            Ok(inner)
+            put_varint(out, count - 1);
+            out.extend_from_slice(&left[..ix64(len64(left) - key)]);
+            out.extend_from_slice(&at[value.len()..]);
         }
-        Some(&ARRAY) => {
-            let mut r = Reader::new(cur);
-            r.u8()?;
-            let count = r.varint()?;
-            let i = index_of(name).filter(|&i| i < count);
-            if rest.step_count() == 0 {
-                // An item is always the array's own, and so is `length`.
-                return if i.is_some() || name == LENGTH { Err(Refused::SparseHole) } else { Ok(Edit::Same) };
-            }
-            let Some(i) = i else { return Ok(Edit::Same) };
-            let start = r;
-            let mut found = None;
-            for j in 0..count {
-                let at = r;
-                let item = r.skip_value()?;
-                if j == i {
-                    found = Some((at, item, r));
-                }
-            }
-            if !r.is_done() {
-                return Err(Refused::Trailing);
-            }
-            let Some((at, item, after)) = found else { return Ok(Edit::Same) };
-            out.push(ARRAY);
-            put_varint(out, count);
-            out.extend_from_slice(at.since(start));
-            let inner = remove_in(item, rest, false, out)?;
-            out.extend_from_slice(r.since(after));
-            Ok(inner)
+        // An item is always the array's own, and so is `length`.
+        Part::Array(items) if name == LENGTH || index_of(name).is_some_and(|i| i < items.left()) => {
+            return Err(Refused::SparseHole)
         }
-        Some(&BYTES) => {
-            let mut r = Reader::new(cur);
-            r.u8()?;
-            let b = r.bytes()?;
-            // Below a byte is a number, which holds no field; `length` is
-            // not the bytes' own.
-            let hit = index_of(name).filter(|&i| i < len64(b));
-            let (Some(i), true) = (hit, rest.step_count() == 0) else { return Ok(Edit::Same) };
-            out.push(OBJECT);
-            put_varint(out, len64(b) - 1);
-            for (j, &n) in (0u64..).zip(b) {
-                if j != i {
-                    put_bytes(out, decimal(j, &mut buf));
-                    out.push(INT);
-                    put_int(out, i64::from(n));
-                }
-            }
-            Ok(Edit::Changed)
+        // `length` is not the bytes' own.
+        Part::Bytes(b) if index_of(name).is_some_and(|i| i < len64(b)) => {
+            out.extend_from_slice(before);
+            spread(len64(b), numbers(b), step, None::<(Steps<'s>, _)>, out);
         }
         // A text, and every other value, holds no field of its own.
-        _ => Ok(Edit::Same),
+        _ => return Ok(Edit::Same),
     }
+    out.extend_from_slice(&row[ix64(len64(before) + len64(old))..]);
+    Ok(Edit::Changed)
 }
