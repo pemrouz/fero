@@ -168,23 +168,25 @@ pub fn ages_said(counts: &[u64]) -> String {
     format!("p50 {} p99 {} most {} of {n} deliveries", ms(at(50)), ms(at(99)), ms(most))
 }
 
-/// The first frame of a link: its `HELLO`, its windows if it has any, then
-/// its two `SUB`s, log readers' if they have a window.
+/// The first frame of a link: its `HELLO`, its window if it has one, then
+/// its two `SUB`s, each a log reader's if it has a window, which follows it.
 #[must_use]
 pub fn first_frame(project: &str, id: &[u8; 16], nonce: [u8; 16], windows: [u64; 3]) -> Vec<u8> {
     let mut f = Vec::new();
     begin(&mut f);
     let _ = put_hello(&mut f, &Hello::client(project, VERSION, nonce));
-    for (sub, w) in (0..).zip(windows).filter(|(_, w)| *w > 0) {
-        let _ = put_credit(&mut f, sub, w);
+    let [own, readers @ ..] = windows;
+    if own > 0 {
+        let _ = put_credit(&mut f, 0, own);
     }
-    for group in 0..2u16 {
+    for (group, window) in (0..2u16).zip(readers) {
         let sub = u64::from(group) + 1;
-        let _ = if windows[1] > 0 {
-            put_log_read(&mut f, sub, id, group, At::Slots(&[]), (&[], &[]), Start::Place, Until::Never)
+        if window > 0 {
+            let _ = put_log_read(&mut f, sub, id, group, At::Slots(&[]), (&[], &[]), Start::Place, Until::Never);
+            let _ = put_credit(&mut f, sub, window);
         } else {
-            put_sub(&mut f, sub, id, WHOLE, STATE, group, &[], None)
-        };
+            let _ = put_sub(&mut f, sub, id, WHOLE, STATE, group, &[], None);
+        }
     }
     let _ = seal(&mut f, VERSION, &[]);
     f

@@ -192,19 +192,17 @@ fn a_credited_link_sends_its_window_first_then_a_quarter_of_w_or_once_quiet() {
     let m: Vec<_> = read.messages().collect();
     assert_eq!(m.iter().map(|m| m.verb).collect::<Vec<_>>(), [HELLO, CREDIT, SUB, SUB], "the window before the SUBs");
     assert_eq!(wire::flow::credit(m[1].body).unwrap(), watch::WINDOW);
-    // Log readers': every window before its `SUB`.
+    // Log readers': the link's window first, each reader's after its
+    // `SUB`, since a server passes by a window of a sub it does not have.
     let f = watch::first_frame("shop", &[0x5a; 16], [3; 16], watch::LOG);
     let read = frame::read(&f, CAP).unwrap();
     let m: Vec<_> = read.messages().collect();
     let verbs: Vec<_> = m.iter().map(|m| m.verb).collect();
-    assert_eq!(verbs, [HELLO, CREDIT, CREDIT, CREDIT, SUB, SUB], "the windows before the SUBs");
-    for (sub, m) in (0..).zip(&m[1..4]) {
-        assert_eq!(
-            wire::flow::sub_credit(m.body).unwrap(),
-            (sub, [2 << 20, 1 << 20, 1 << 20][usize::try_from(sub).unwrap()])
-        );
+    assert_eq!(verbs, [HELLO, CREDIT, SUB, CREDIT, SUB, CREDIT], "each reader's window after its SUB");
+    for (sub, m) in (0..).zip([m[1], m[3], m[5]]) {
+        assert_eq!(wire::flow::sub_credit(m.body).unwrap(), (sub, if sub == 0 { 2 << 20 } else { 1 << 20 }));
     }
-    for (sub, m) in (1..).zip(&m[4..]) {
+    for (sub, m) in (1..).zip([m[2], m[4]]) {
         let s = wire::flow::sub(m.flags, m.body).unwrap();
         assert!(s.sub == sub && s.log.is_some(), "a log reader");
     }
