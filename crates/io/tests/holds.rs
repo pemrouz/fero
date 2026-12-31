@@ -5,8 +5,9 @@ mod common;
 
 /// Runs row `name` of the table.
 fn row(name: &str) {
-    use common::hrows::{fresh, full, left, lost, takers, HOLD_ROWS};
-    let more = [fresh::FRESH_ROWS, full::FULL_ROWS, left::LEFT_ROWS, lost::LOST_ROWS, takers::TAKER_ROWS];
+    use common::hrows::{fresh, full, left, lost, sweeps, takers, HOLD_ROWS};
+    let more =
+        [fresh::FRESH_ROWS, full::FULL_ROWS, left::LEFT_ROWS, lost::LOST_ROWS, sweeps::SWEEP_ROWS, takers::TAKER_ROWS];
     let mut rows = HOLD_ROWS.iter().chain(more.into_iter().flatten());
     let (_, r) = rows.find(|(n, _)| *n == name).expect("a row of the table");
     if let Err(e) = r() {
@@ -218,6 +219,41 @@ fn a_start_on_a_full_disk_is_refused_by_that_name() {
 #[test]
 fn a_side_file_a_crash_left_goes_at_a_later_start() {
     row("a_side_file_a_crash_left_goes_at_a_later_start");
+}
+
+#[test]
+fn a_server_stopped_at_any_call_of_its_life_loses_no_answered_write() {
+    row("a_server_stopped_at_any_call_of_its_life_loses_no_answered_write");
+}
+
+#[test]
+fn a_beaten_holder_stopped_at_any_call_of_its_next_take_loses_no_answered_write() {
+    row("a_beaten_holder_stopped_at_any_call_of_its_next_take_loses_no_answered_write");
+}
+
+#[test]
+fn of_two_takers_one_stopped_at_any_call_leaves_the_table_to_the_other() {
+    row("of_two_takers_one_stopped_at_any_call_leaves_the_table_to_the_other");
+}
+
+#[test]
+fn a_harmed_file_costs_no_answered_write_unsaid() {
+    row("a_harmed_file_costs_no_answered_write_unsaid");
+}
+
+#[test]
+fn a_delete_in_any_order_leaves_no_answer_after_it() {
+    row("a_delete_in_any_order_leaves_no_answer_after_it");
+}
+
+#[test]
+fn a_copy_made_under_a_live_server_is_whole_or_says_why_not() {
+    row("a_copy_made_under_a_live_server_is_whole_or_says_why_not");
+}
+
+#[test]
+fn a_broken_table_slows_no_other_and_no_clean_stop() {
+    row("a_broken_table_slows_no_other_and_no_clean_stop");
 }
 
 #[test]

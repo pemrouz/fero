@@ -20,6 +20,7 @@ use ::io::journal::{Dials as JDials, Journal, Start};
 use ::io::reader::{BackRead, JournalReader, LogAsk};
 use ::io::tables::Tables;
 use common::jr::{batch, mark, send, Machine, Opened, GA, TABLES};
+use common::Draws;
 use kernel::flow::Ask;
 use kernel::{Back, Feed, Row, RowBody};
 use wire::start::Table;
@@ -29,22 +30,9 @@ use wire::tape::Group;
 const TINY: JDials = JDials { segment: 1 << 10, margin: 384, cap: 256, row: 192, piece: 256 };
 const SEEDS: u64 = 60;
 
-/// A seed's draws.
-struct Draws(u64);
-
-impl Draws {
-    /// A number below `n`.
-    fn below(&mut self, n: u64) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0 % n.max(1)
-    }
-
-    /// A group of the table.
-    fn group(&mut self) -> Group {
-        Group { group: u16::from(self.below(2) == 1), ..GA }
-    }
+/// A group of the table, drawn.
+fn group(d: &mut Draws) -> Group {
+    Group { group: u16::from(d.below(2) == 1), ..GA }
 }
 
 /// The model: the rows written so far by every start, and the term.
@@ -117,7 +105,7 @@ impl Life {
     fn write(&mut self, d: &mut Draws, all: &mut Model) {
         let from = all.rows.len();
         for _ in 0..=d.below(4) {
-            let group = d.group();
+            let group = group(d);
             let mut next = all.log(group).last_key_value().map_or(1, |(i, _)| i + 1);
             let mut bodies = Vec::new();
             if d.below(8) == 0 {
@@ -149,7 +137,7 @@ impl Life {
     fn check(&self, d: &mut Draws, all: &Model, n: usize) {
         let to = self.next - 1;
         for _ in 0..n {
-            let group = d.group();
+            let group = group(d);
             let log = all.log(group);
             let end = log.last_key_value().map_or(0, |(i, _)| *i);
             let first = 1 + d.below(end + 2);
@@ -189,7 +177,7 @@ fn same(got: &Option<BackRead>, want: &[u64], log: &Entries, what: &str) {
 /// One seed: one to three server starts one after another, each losing the
 /// table up to twice to one that then ends, and taking it again.
 fn one(seed: u64) {
-    let (mut d, mut m) = (Draws(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1), Machine::new());
+    let (mut d, mut m) = (Draws::of(seed), Machine::new());
     {
         let (_d, o) = m.life().unwrap();
         let mut t = o.takes.take(TABLES[0].0, &|| o.own_from(), &|_| {}).unwrap();

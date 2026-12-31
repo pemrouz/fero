@@ -18,6 +18,7 @@ pub const LEFT_ROWS: &[(&str, Row)] = &[
     ),
     ("a_start_file_waits_for_the_first_log_file_s_name", a_start_file_waits_for_the_first_log_file_s_name),
     ("a_side_file_a_crash_left_goes_at_a_later_start", a_side_file_a_crash_left_goes_at_a_later_start),
+    ("a_broken_table_slows_no_other_and_no_clean_stop", a_broken_table_slows_no_other_and_no_clean_stop),
 ];
 
 /// DISK 2.3: a first start is killed between the side file and the name of
@@ -65,10 +66,6 @@ fn a_side_file_a_crash_left_goes_at_a_later_start() -> Result<(), String> {
     Ok(())
 }
 
-/// Segments of 1 MiB, since a cut that is followed reads each file whole.
-const SMALL: journal::Dials =
-    journal::Dials { segment: 1 << 20, margin: 128 << 10, cap: 64 << 10, row: 128 << 10, piece: 1 << 20 };
-
 /// The first start of an empty root is killed at each of its calls, its
 /// take's among them. The next server takes the table and answers writes,
 /// then the power goes: each folder and name it found there stands, and so
@@ -81,18 +78,7 @@ fn a_first_start_killed_at_each_call_then_a_power_cut_loses_no_answered_write() 
     check!(turn(&[&a], 10_000, || a.holds(na)), "a first start never holds the table");
     let calls = d.calls();
     a.die(&world);
-    // A few at a time: each is three servers' lives.
-    thread::scope(|s| {
-        let runs: Vec<_> = (0..4u8)
-            .map(|t| s.spawn(move || (u64::from(t)..calls).step_by(4).try_for_each(first_start_killed_at)))
-            .collect();
-        runs.into_iter().try_for_each(|r| r.join().map_err(|_| "a run panicked".to_string())?)
-    })
-}
-
-/// A server with small segments.
-fn small(root: &Path, disk: &Arc<FaultDisk>, pid: u32) -> Result<Up, String> {
-    start_on(root, disk, pid, (SMALL, Threads::One), thread::current())
+    each(&(0..calls).collect::<Vec<_>>(), |&k| first_start_killed_at(k))
 }
 
 fn first_start_killed_at(k: u64) -> Result<(), String> {
@@ -201,5 +187,34 @@ fn a_start_file_waits_for_the_first_log_file_s_name() -> Result<(), String> {
     named.go();
     check!(turn(&[&a], 5_000, || a.holds(na)), "the table is never held once the file is named");
     check!(start_there(), "the table is held with no start file");
+    Ok(())
+}
+
+/// DISK 2.3: a table whose `start` does not read is broken. Asked for again
+/// and again, it slows no other table's writes, and the stop is clean.
+fn a_broken_table_slows_no_other_and_no_clean_stop() -> Result<(), String> {
+    let mut answers = [0, 0];
+    for broken in [false, true] {
+        let world = World::new();
+        let (root, _) = a_dead_holder(&world, 41, 1)?;
+        let r = root.path();
+        if broken {
+            let start = group(r, TABLE, 0).join(format!("start-1-{}", hold_word(r, TABLE, 0, 1)?));
+            fs::write(start, "no start").map_err(|e| e.to_string())?;
+        }
+        let b = start(r, &FaultDisk::new(who(42), &world), 42)?;
+        let n = open(&b.s, OTHER);
+        check!(turn(&[&b], 10_000, || b.s.is_open(n)), "the other table is never held");
+        let w = Writer::new(&b.host, OTHER, 0xb1, 0);
+        for _ in 0..20 {
+            open(&b.s, TABLE);
+            let _ = turn(&[&b], 100, || false);
+        }
+        answers[usize::from(broken)] = w.end().len();
+        let why = b.s.why(TABLE);
+        check!(why.as_ref().is_some_and(|w| w.starts_with("broken")) == broken, "the table says {why:?}");
+        check!(b.stop(), "the stop is not clean");
+    }
+    check!(answers[1] * 2 > answers[0], "in two seconds each: {answers:?} writes, with none broken and one");
     Ok(())
 }
