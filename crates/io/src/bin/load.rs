@@ -190,27 +190,21 @@ mod linux {
             ));
             std::process::exit(code)
         };
-        while w.pictured.load(Ordering::Acquire) < links {
-            if broken() {
-                quit(1, base.as_deref());
+        let wait = |done: &dyn Fn() -> bool| {
+            while !done() {
+                if broken() {
+                    quit(1, base.as_deref());
+                }
+                if cut() {
+                    say("cut");
+                    quit(1, base.as_deref());
+                }
+                thread::park_timeout(Duration::from_millis(1));
             }
-            if cut() {
-                say("cut");
-                quit(1, base.as_deref());
-            }
-            thread::park_timeout(Duration::from_millis(1));
-        }
+        };
+        wait(&|| w.pictured.load(Ordering::Acquire) >= links);
         say("pictured");
-        while w.first.load(Ordering::Acquire) == 0 {
-            if broken() {
-                quit(1, base.as_deref());
-            }
-            if cut() {
-                say("cut");
-                quit(1, base.as_deref());
-            }
-            thread::park_timeout(Duration::from_millis(1));
-        }
+        wait(&|| w.first.load(Ordering::Acquire) > 0);
         let start = w.first.load(Ordering::Acquire);
         let end = start.saturating_add(seconds.saturating_mul(1_000_000_000));
         let late = start.saturating_add(named.late.saturating_mul(1_000_000_000));
@@ -287,9 +281,7 @@ mod linux {
                 thread::park_timeout(Duration::from_millis(1));
             }
             if fill {
-                let mut out = io::stdout().lock();
-                let _ = writeln!(out, "filled");
-                let _ = out.flush();
+                say("filled");
             }
             let start = clock::steady_ns();
             let end = start.saturating_add(seconds.saturating_mul(1_000_000_000));
@@ -298,11 +290,9 @@ mod linux {
             loop {
                 let now = clock::steady_ns();
                 if every && now >= start.saturating_add(next * 1_000_000_000) {
-                    let mut out = io::stdout().lock();
                     let answered = sh.answered.load(Ordering::Acquire);
                     let most = sh.most.swap(0, Ordering::Relaxed);
-                    let _ = writeln!(out, "at {next} answered {answered} most {most}");
-                    let _ = out.flush();
+                    say(&format!("at {next} answered {answered} most {most}"));
                     next += 1;
                 }
                 if now >= end {
