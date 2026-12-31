@@ -13,7 +13,7 @@
 7. A log file is deleted only under four rules, in order.
 8. On one computer, a table is founded through today's store, `objects/` beside the roots, while one computer may have several roots. Once it has one, the server that takes the home group and finds its log empty founds, and the store goes.
 9. A copy's id is its root's, drawn once when `data/` is made. It no longer depends on a server's address.
-10. Build order: the folder and the take on one computer (D1), saves and deletes (D2), handing groups between servers (D3), a follower in memory (D4), a second form in the test world (D5), then several machines.
+10. Build order: the folder and the take on one computer (D1), saves and deletes (D2), handing groups between servers (D3), a follower in memory (D4), then several machines. Local files are the storage, and no other form is planned.
 
 ## 1. Where it sits
 
@@ -242,9 +242,9 @@ The `dir-lease` family is said again of holds, in place: `.1` (a hold made in on
 - **D2.** Saves into `rows/` (`snap.rs` wired), the delete rule, the tidier for tables nobody opens.
 - **D3.** Handing a group to another server of the root, one at a time, and the client following it.
 - **D4.** A follower with no folder, in memory, so a take reads only the tail.
-- **D5.** A tiny second form in the test world (a map with a conditional write) that passes the same answer tests.
 - **Once a computer has one root** (D3 and D4): founding by the take, and `objects/` goes (2.9).
 - Then several machines, each with its own root.
+- Later, after several machines: the disk form run as a program of its own, so that every copy can be read with no app running.
 
 ## 7. Open points
 
