@@ -79,6 +79,8 @@ export class Readers {
   readonly #client: number
   readonly #handle: () => Opened | undefined
   readonly #cursors: string[] = []
+  /** The last place inside a batch a reader of the whole resource stopped at, and the row of the record before it. */
+  #inside: { readonly row: string, readonly text: string } | null = null
   readonly #versions = new Map<string, string[]>()
   readonly #times: number[] = []
   #tick = 0
@@ -121,7 +123,9 @@ export class Readers {
     const pick = <T>(xs: readonly T[]): T | undefined => xs.length === 0 ? undefined : xs[d.below(xs.length)]
     // Half the time a row read before, and half of such a row's starts at a version of it: a seed
     // opens some 7 readers, so left to the draws below one start in 30 was at a version.
-    const row = lens === 0 ? null : (d.chance(500) ? pick([...this.#versions.keys()]) : undefined) ?? PARTS[d.below(PARTS.length)] as string
+    // Now and then a row from a whole's place inside a batch, just past the row's own record: what a place's count is for.
+    const inside = lens !== 0 && this.#inside !== null && d.chance(300) ? this.#inside : null
+    const row = lens === 0 ? null : inside?.row ?? (d.chance(500) ? pick([...this.#versions.keys()]) : undefined) ?? PARTS[d.below(PARTS.length)] as string
     const versions = row === null ? [] : this.#versions.get(row) ?? []
     const back = (): number => -(1 + d.below(8))
     const at = (): number => (pick(this.#times) ?? now) - 2 + d.below(5)
@@ -130,7 +134,8 @@ export class Readers {
     const c = pick(this.#cursors.filter((t) => { const p = placeOfCursor(t); return !('slot' in p) || p.slot === slot }))
     const v = pick(versions)
     let start: Start
-    switch (v !== undefined && d.chance(500) ? 4 : d.below(row === null ? 4 : 6)) {
+    if (inside !== null) start = { kind: 'cursor', text: inside.text }
+    else switch (v !== undefined && d.chance(500) ? 4 : d.below(row === null ? 4 : 6)) {
       case 0: start = { kind: 'earliest' }; break
       case 1: start = c === undefined ? { kind: 'latest' } : { kind: 'cursor', text: c }; break
       case 2: start = { kind: 'time', ms: d.chance(500) ? at() : now - d.below(3000) }; break
@@ -192,7 +197,9 @@ export class Readers {
       if (left) return
       this.#place(r)
       // Now and then it stops at an entry till the next tick, where it may be opened again: inside a batch too.
-      if (!this.#draw.chance(50)) this.#pull(r)
+      if (!this.#draw.chance(50)) return this.#pull(r)
+      const at = r.row !== null || r.cursor === null ? [] : placeOfCursor(r.cursor)
+      if (r.cursor !== null && !('slot' in at) && at.some((g) => g.count > 0)) this.#inside = { row: e.partition, text: r.cursor }
     }, (e: unknown) => {
       if (r.loop !== loop) return
       r.waiting = false
