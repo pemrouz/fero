@@ -16,9 +16,10 @@ use wire::journal::Entry;
 use wire::num::{put_u32, put_u64, put_varint};
 use wire::raft::Head;
 use wire::raft_heal::{self, FirstChunk};
+use wire::record::Ending;
 use wire::rows::{put_any_row, Body, Change, Conf, MemberChange};
 use wire::slot::SLOT_MASK;
-use wire::snapshot::{self, Answer, Row, Snapshot, Stream};
+use wire::snapshot::{self, Answer, Extra, Fence, Row, Rows, Stream, Tables};
 use wire::system::{self, GroupKind, GroupRecord};
 use wire::tape::Group;
 use wire::{Reader, Refused, Version};
@@ -249,25 +250,46 @@ fn a_snapshot_reads_exactly_when_its_parts_are_in_order() {
                 answers[0].number = answers[1].number;
                 legal = false;
             }
-            streams.push(Stream { slot: 5, stream: i, high: rng.next(), floor: rng.below(300), answers });
+            streams.push((i, rng.next(), rng.below(300), answers));
         }
-        let s = Snapshot {
+        let index = rng.next();
+        let h = snapshot::Head {
             header: HEADER,
             group: GROUP,
-            index: rng.next(),
+            index,
             term: 1,
             voters: &lists[0],
             learners: &lists[1],
             cursor: &cursor,
-            streams: &streams,
+        };
+        let names: Vec<String> = (0..rng.below(4)).map(|i| format!("lock {i}")).collect();
+        let token = |i: usize| Version::new(0, 1 + i as u64).unwrap();
+        let fences: Vec<Fence<'_>> =
+            names.iter().enumerate().map(|(i, name)| Fence { slot: 7, name, token: token(i) }).collect();
+        let t = Tables {
+            fences: &fences,
             writer_time: rng.next(),
             sessions: &lists[2],
             lapsed: &lists[3],
             leases: &leases,
+            system: &[(3, &[4, 0x10, 0, 6, 2])],
         };
+        // About one row in three has an end, and one in three a tie.
+        let held: Vec<Extra> = rows
+            .iter()
+            .map(|_| Extra {
+                ending: match rng.below(3) {
+                    0 => Ending { end: 1 + rng.below(1 << 40), length: 1 + rng.below(1000) },
+                    _ => Ending::NONE,
+                },
+                tie: (rng.below(3) == 0).then(|| rng.next()),
+            })
+            .collect();
         let given = rows.iter().map(|(_, key, version, bytes)| Row { key, version: *version, bytes });
         let mut out = Vec::new();
-        snapshot::put_snapshot(&mut out, &s, given.clone());
+        let listed =
+            streams.iter().map(|&(stream, high, floor, ref answers)| Stream { slot: 5, stream, high, floor, answers });
+        snapshot::put_snapshot(&mut out, &h, given.clone().zip(held.iter().copied()), listed, &t);
         let got = snapshot::read(&out);
         assert_eq!(got.is_ok(), legal, "round {round}: {:?}", got.map(|_| ()));
         let Ok(x) = got else {
@@ -275,11 +297,20 @@ fn a_snapshot_reads_exactly_when_its_parts_are_in_order() {
             continue;
         };
         good += 1;
-        assert!(x.rows().eq(given), "round {round}");
-        assert_eq!(x.streams(), streams);
-        assert_eq!((x.sessions(), x.lapsed(), x.leases()), (lists[2].clone(), lists[3].clone(), leases.clone()));
-        assert!(x.cursor.eq(cursor.iter().copied()) && x.voters.iter().eq(lists[0].iter().copied()));
-        assert_eq!((x.index, x.writer_time), (s.index, s.writer_time));
+        assert!(Rows::new(x.rows).eq(given), "round {round}");
+        let (head, tables) = (x.head, x.tables);
+        let mut again = Vec::new();
+        tables.streams(|s| again.push((s.stream, s.high, s.floor, s.answers.to_vec())));
+        assert_eq!(again, streams);
+        let ids = (tables.sessions(), tables.lapsed(), tables.leases());
+        assert_eq!(ids, (lists[2].clone(), lists[3].clone(), leases.clone()));
+        let (mut locks, mut extras, mut system) = (Vec::new(), vec![Extra::default(); held.len()], Vec::new());
+        tables.fences(|f| locks.push(f));
+        tables.extras(|place, x| extras[usize::try_from(place).unwrap()] = x);
+        tables.system(|index, record| system.push((index, record)));
+        assert_eq!((locks.as_slice(), extras, system.as_slice()), (t.fences, held, t.system));
+        assert!(head.cursor.eq(cursor.iter().copied()) && head.voters.iter().eq(lists[0].iter().copied()));
+        assert_eq!((head.index, tables.writer_time), (index, t.writer_time));
     }
     assert!(good > 200 && bad > 100, "{good} {bad}");
 }
@@ -359,22 +390,10 @@ fn two_lists_of_members_cost_what_one_as_long_does() {
     use core::time::Duration;
     use std::time::Instant;
     let snapshot_file = |voters: &[u64], learners: &[u64]| {
-        let s = Snapshot {
-            header: HEADER,
-            group: GROUP,
-            index: 1,
-            term: 1,
-            voters,
-            learners,
-            cursor: &[(0, Version::ZERO)],
-            streams: &[],
-            writer_time: 5,
-            sessions: &[],
-            lapsed: &[],
-            leases: &[],
-        };
+        let cursor = &[(0, Version::ZERO)];
+        let h = snapshot::Head { header: HEADER, group: GROUP, index: 1, term: 1, voters, learners, cursor };
         let mut out = Vec::new();
-        snapshot::put_snapshot(&mut out, &s, []);
+        snapshot::put_snapshot(&mut out, &h, [], [], &Tables::default());
         out
     };
     let chunk = |voters: &[u64], learners: &[u64]| {

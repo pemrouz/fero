@@ -55,8 +55,8 @@ ba 0a                     # SHAPES 9 field 8 (1) stream: slot u16, 2746
 7a 9a f6 4b               # SHAPES 9 field 8 (1) streams: the block's crc over its count and entries, 0x4bf69a7a
 00                        # SHAPES 9 field 8 (1) streams, the ending block: a block, its varint count, 0
 8d ef 02 d2               # SHAPES 9 field 8 (1) streams, the ending block: the block's crc over its count and entries, 0xd202ef8d
-00                        # SHAPES 9 field 8 (2) fence table, empty until slice 4, the ending block: a block, its varint count, 0
-8d ef 02 d2               # SHAPES 9 field 8 (2) fence table, empty until slice 4, the ending block: the block's crc over its count and entries, 0xd202ef8d
+00                        # SHAPES 9 field 8 (2) fence table, the ending block: a block, its varint count, 0
+8d ef 02 d2               # SHAPES 9 field 8 (2) fence table, the ending block: the block's crc over its count and entries, 0xd202ef8d
 00                        # SHAPES 9 field 8 (3) caller keys, empty until slice 6, the ending block: a block, its varint count, 0
 8d ef 02 d2               # SHAPES 9 field 8 (3) caller keys, empty until slice 6, the ending block: the block's crc over its count and entries, 0xd202ef8d
 01                        # SHAPES 9 field 8 (4) writer time: a block, its varint count, 1
@@ -74,3 +74,7 @@ ba 0a                     # SHAPES 9 field 8 (1) stream: slot u16, 2746
 8d ef 02 d2               # SHAPES 9 field 8 (6) sessions lapsed, the ending block: the block's crc over its count and entries, 0xd202ef8d
 00                        # SHAPES 9 field 8 (7) leases, the ending block: a block, its varint count, 0
 8d ef 02 d2               # SHAPES 9 field 8 (7) leases, the ending block: the block's crc over its count and entries, 0xd202ef8d
+00                        # SHAPES 9 field 8 (8) rows' ends and ties, the ending block: a block, its varint count, 0
+8d ef 02 d2               # SHAPES 9 field 8 (8) rows' ends and ties, the ending block: the block's crc over its count and entries, 0xd202ef8d
+00                        # SHAPES 9 field 8 (9) system records, the ending block: a block, its varint count, 0
+8d ef 02 d2               # SHAPES 9 field 8 (9) system records, the ending block: the block's crc over its count and entries, 0xd202ef8d

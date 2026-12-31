@@ -248,7 +248,15 @@ const CASES: &[&str] = &[
     "bad-heal-snapshot-cursor-empty",
     "bad-heal-snapshot-cut-short",
     "bad-heal-snapshot-digest",
-    "bad-heal-snapshot-fence",
+    "bad-heal-snapshot-fences-order",
+    "bad-heal-snapshot-caller-key",
+    "heal-snapshot-held",
+    "bad-heal-snapshot-held-flags",
+    "bad-heal-snapshot-held-length-0",
+    "bad-heal-snapshot-held-no-row",
+    "bad-heal-snapshot-held-twice",
+    "bad-heal-snapshot-system-order",
+    "bad-heal-snapshot-system-trailing",
     "bad-heal-snapshot-file-kind",
     "bad-heal-snapshot-format-2",
     "bad-heal-snapshot-head-crc",
@@ -733,28 +741,46 @@ fn version(v: wire::Version) -> String {
 
 /// A snapshot file: its meaning line and its bytes again.
 fn snapshot_line(x: &snapshot::Read<'_>) -> (String, Vec<u8>) {
-    let (voters, learners): (Vec<u64>, Vec<u64>) = (x.voters.iter().collect(), x.learners.iter().collect());
-    let cursor: Vec<_> = x.cursor.collect();
-    let (streams, sessions, lapsed, leases) = (x.streams(), x.sessions(), x.lapsed(), x.leases());
-    let rows: Vec<_> = x.rows().collect();
+    let (h, t) = (&x.head, &x.tables);
+    let (voters, learners): (Vec<u64>, Vec<u64>) = (h.voters.iter().collect(), h.learners.iter().collect());
+    let cursor: Vec<_> = h.cursor.collect();
+    let (sessions, lapsed, leases) = (t.sessions(), t.lapsed(), t.leases());
+    let mut streams = Vec::new();
+    t.streams(|s| streams.push((s.slot, s.stream, s.high, s.floor, s.answers.to_vec())));
+    let rows: Vec<_> = snapshot::Rows::new(x.rows).collect();
+    let (mut fences, mut held, mut system) = (Vec::new(), Vec::new(), Vec::new());
+    t.fences(|f| fences.push(f));
+    t.extras(|place, x| held.push((place, x)));
+    t.system(|index, record| system.push((index, record)));
+    let of = |place: u64| held.iter().find(|h| h.0 == place).map_or(snapshot::Extra::default(), |h| h.1);
     let mut out = Vec::new();
     snapshot::put_snapshot(
         &mut out,
-        &snapshot::Snapshot {
-            header: x.header,
-            group: x.group,
-            index: x.index,
-            term: x.term,
+        &snapshot::Head {
+            header: h.header,
+            group: h.group,
+            index: h.index,
+            term: h.term,
             voters: &voters,
             learners: &learners,
             cursor: &cursor,
-            streams: &streams,
-            writer_time: x.writer_time,
+        },
+        (0..).zip(&rows).map(|(k, r)| (*r, of(k))),
+        streams.iter().map(|&(slot, stream, high, floor, ref answers)| snapshot::Stream {
+            slot,
+            stream,
+            high,
+            floor,
+            answers,
+        }),
+        &snapshot::Tables {
+            fences: &fences,
+            writer_time: t.writer_time,
             sessions: &sessions,
             lapsed: &lapsed,
             leases: &leases,
+            system: &system,
         },
-        x.rows(),
     );
     let ids = |l: &[u64]| list(l.iter().map(num));
     let answer = |a: &snapshot::Answer| {
@@ -771,34 +797,48 @@ fn snapshot_line(x: &snapshot::Read<'_>) -> (String, Vec<u8>) {
         )
     };
     let line = format!(
-        "{{\"form\":\"journal\",\"shape\":\"snapshot\",\"header\":{{\"epoch\":{},\"member\":{}}},\"group\":{},\"index\":{},\"term\":{},\"voters\":{},\"learners\":{},\"cursor\":{},\"digest\":\"{:016x}\",\"rows\":{},\"streams\":{},\"writer_time\":{},\"sessions\":{},\"lapsed\":{},\"leases\":{}}}",
-        num(x.header.epoch),
-        hex(&x.header.member),
-        group(&x.group),
-        num(x.index),
-        num(x.term),
+        "{{\"form\":\"journal\",\"shape\":\"snapshot\",\"header\":{{\"epoch\":{},\"member\":{}}},\"group\":{},\"index\":{},\"term\":{},\"voters\":{},\"learners\":{},\"cursor\":{},\"digest\":\"{:016x}\",\"rows\":{},\"streams\":{},\"writer_time\":{},\"sessions\":{},\"lapsed\":{},\"leases\":{},\"fences\":{},\"extras\":{},\"system\":{}}}",
+        num(h.header.epoch),
+        hex(&h.header.member),
+        group(&h.group),
+        num(h.index),
+        num(h.term),
         ids(&voters),
         ids(&learners),
         list(cursor.iter().map(|(s, v)| format!("{{\"slot\":{},\"version\":{}}}", num(s), version(*v)))),
-        x.digest,
+        h.digest,
         list(rows.iter().map(|r| format!(
             "{{\"key\":{},\"version\":{},\"bytes\":{}}}",
             hex(r.key),
             version(r.version),
             hex(r.bytes)
         ))),
-        list(streams.iter().map(|st| format!(
+        list(streams.iter().map(|(slot, stream, high, floor, answers)| format!(
             "{{\"slot\":{},\"stream\":{},\"high\":{},\"floor\":{},\"answers\":{}}}",
-            num(st.slot),
-            num(st.stream),
-            num(st.high),
-            num(st.floor),
-            list(st.answers.iter().map(answer))
+            num(slot),
+            num(stream),
+            num(high),
+            num(floor),
+            list(answers.iter().map(answer))
         ))),
-        num(x.writer_time),
+        num(t.writer_time),
         ids(&sessions),
         ids(&lapsed),
-        list(leases.iter().map(|&(id, time)| format!("{{\"session\":{},\"time\":{}}}", num(id), num(time))))
+        list(leases.iter().map(|&(id, time)| format!("{{\"session\":{},\"time\":{}}}", num(id), num(time)))),
+        list(fences.iter().map(|f| format!(
+            "{{\"slot\":{},\"name\":\"{}\",\"token\":{}}}",
+            num(f.slot),
+            f.name,
+            version(f.token)
+        ))),
+        list(held.iter().map(|(place, x)| format!(
+            "{{\"row\":{},\"end\":{},\"length\":{},\"tie\":{}}}",
+            num(place),
+            num(x.ending.end),
+            num(x.ending.length),
+            x.tie.map_or("null".into(), num)
+        ))),
+        list(system.iter().map(|(at, r)| format!("{{\"index\":{},\"record\":{}}}", num(at), hex(r)))),
     );
     (line, out)
 }
@@ -1010,7 +1050,7 @@ fn every_heal_file_reads_as_its_meaning_and_writes_back_or_is_refused_by_name() 
             Err(e) => panic!("{e}"),
         }
     }
-    assert!(good == 83 && bad == 191, "{good} good and {bad} bad files");
+    assert!(good == 84 && bad == 198, "{good} good and {bad} bad files");
 }
 
 #[test]
@@ -1199,7 +1239,7 @@ fn a_snapshot_past_64_kib_is_cut_into_blocks_by_the_rule() {
         .zip(&values)
         .map(|(k, v)| snapshot::Row { key: k, version: wire::Version::new(0, 1).unwrap(), bytes: v })
         .collect();
-    let s = snapshot::Snapshot {
+    let h = snapshot::Head {
         header: Header { epoch: 1, member: [9; 16] },
         group: Group { resource: [1; 16], group: 0 },
         index: 3,
@@ -1207,16 +1247,12 @@ fn a_snapshot_past_64_kib_is_cut_into_blocks_by_the_rule() {
         voters: &[1],
         learners: &[],
         cursor: &[(0, wire::Version::new(0, 1).unwrap())],
-        streams: &[],
-        writer_time: 5,
-        sessions: &[],
-        lapsed: &[],
-        leases: &[],
     };
     let mut good = Vec::new();
-    snapshot::put_snapshot(&mut good, &s, rows.iter().copied());
+    let plain = rows.iter().map(|r| (*r, snapshot::Extra::default()));
+    snapshot::put_snapshot(&mut good, &h, plain, [], &snapshot::Tables::default());
     let x = snapshot::read(&good).unwrap();
-    assert_eq!(x.rows().collect::<Vec<_>>(), rows);
+    assert_eq!(snapshot::Rows::new(x.rows).collect::<Vec<_>>(), rows);
     let mut r = Reader::new(x.rows);
     let counts: Vec<u64> = core::iter::from_fn(|| {
         let n = r.varint().ok()?;
@@ -1237,6 +1273,36 @@ fn a_snapshot_past_64_kib_is_cut_into_blocks_by_the_rule() {
         let bad = cut_by_hand(&good, &rows, cuts);
         assert_eq!(snapshot::read(&bad).map(|_| ()), Err(snapshot::Bad::Cut), "{cuts:?}");
     }
+    // Read a run of bytes at a time, whatever the runs, each block is
+    // taken once, when it is whole, and the ending block's digest checked.
+    let (head, at) = snapshot::head(&good).unwrap();
+    let end = usize::try_from(at).unwrap() + x.rows.len();
+    for step in [1000, 70_000, 200_000] {
+        let mut blocks = snapshot::RowBlocks::new(&head);
+        let (mut at, mut to, mut got) = (usize::try_from(at).unwrap(), 0, Vec::new());
+        loop {
+            to = (to + step).min(end);
+            let (len, ended) = blocks.take(&good[at.min(to)..to]).unwrap();
+            let whole = &good[at..at + usize::try_from(len).unwrap()];
+            got.extend(snapshot::Rows::new(whole));
+            at += whole.len();
+            if ended {
+                break;
+            }
+        }
+        assert_eq!((at, got), (end, rows.clone()), "{step}");
+    }
+    // A cut missed is found across two runs of bytes too.
+    let bad = cut_by_hand(&good, &rows, &[2, 3]);
+    let (head, at) = snapshot::head(&bad).unwrap();
+    let rest = &bad[usize::try_from(at).unwrap()..];
+    // The first block: its count, two rows of a key, a version in 2 bytes
+    // and a value behind its length in 3, and its checksum.
+    let first = 1 + rows[..2].iter().map(|r| r.key.len() + 2 + 3 + r.bytes.len()).sum::<usize>() + 4;
+    let mut blocks = snapshot::RowBlocks::new(&head);
+    assert_eq!(blocks.take(&rest[..first]), Ok((first as u64, false)));
+    let rest = &rest[first..];
+    assert_eq!(blocks.take(rest).map(|_| ()), Err(snapshot::Bad::Cut));
 }
 
 #[test]

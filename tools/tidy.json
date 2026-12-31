@@ -5,7 +5,7 @@
   },
   "files": {"crates/**": 1500, "tools/**": 1000, "**": 1200},
   "trees": {
-    "crates/kernel/src/**": 25448, "crates/wire/src/**": 11060, "crates/flow/src/**": 3192, "crates/directory/src/**": 1500,
+    "crates/kernel/src/**": 25457, "crates/wire/src/**": 11198, "crates/flow/src/**": 3192, "crates/directory/src/**": 1500,
     "crates/raft/src/**": 6000, "crates/io/src/**": 15557, "crates/node/src/**": 600, "crates/wasm/src/**": 1000,
     "crates/sim/src/**": 22210, "crates/sim-run/src/**": 400,
     "client/src/**": 9024, "server/*.ts": 2986, "server/handler/*.ts": 1050, "server/derive/*.ts": 1500, "cli/*.ts": 1200, "world/**": 15145, "tools/**": 3000

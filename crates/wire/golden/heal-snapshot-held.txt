@@ -1,4 +1,4 @@
-= {"form":"journal","shape":"snapshot","refused":"NotYet"}
+= {"form":"journal","shape":"snapshot","header":{"epoch":"3","member":"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"},"group":{"resource":"101112131415161718191a1b1c1d1e1f","group":"1"},"index":"40","term":"5","voters":["3","7","9"],"learners":["12"],"cursor":[{"slot":"964","version":{"epoch":"0","seq":"1"}},{"slot":"2311","version":{"epoch":"0","seq":"5"}},{"slot":"2746","version":{"epoch":"0","seq":"3"}}],"digest":"a2cba665e466163f","rows":[{"key":"010209","version":{"epoch":"0","seq":"1"},"bytes":"01"},{"key":"02010270320204","version":{"epoch":"0","seq":"5"},"bytes":"0801016e0506"},{"key":"0101027031","version":{"epoch":"0","seq":"3"},"bytes":"070161"}],"streams":[{"slot":"2746","stream":"77","high":"4","floor":"3","answers":[{"number":"3","index":"12","code":"0","skipped":false,"position":["version",{"epoch":"0","seq":"3"}]},{"number":"4","index":"13","code":"52","skipped":false,"position":null}]},{"slot":"2746","stream":"90","high":"1","floor":"1","answers":[{"number":"1","index":"9","code":"0","skipped":true,"position":null}]}],"writer_time":"1766400000000","sessions":["5","11"],"lapsed":[],"leases":[],"fences":[{"slot":"1","name":"L","token":{"epoch":"0","seq":"1"}},{"slot":"1","name":"M","token":{"epoch":"0","seq":"7"}}],"extras":[{"row":"0","end":"1766400060000","length":"60000","tie":null},{"row":"2","end":"1766400060000","length":"60000","tie":"5"}],"system":[{"index":"1","record":"0410000602"},{"index":"1","record":"0410000602"},{"index":"9","record":"0410000603"}]}
 f5 46 45 52               # SHAPES 6.2 field 1 magic: "a fero v5 file"
 04                        # SHAPES 6.2 field 2 file kind: 4 (11.4)
 01 00                     # SHAPES 6.2 field 3 format version: u16, 1
@@ -69,13 +69,16 @@ ba 0a                     # SHAPES 9 field 8 (1) stream: slot u16, 2746
 d2 2a 65 a9               # SHAPES 9 field 8 (1) streams: the block's crc over its count and entries, 0xa9652ad2
 00                        # SHAPES 9 field 8 (1) streams, the ending block: a block, its varint count, 0
 8d ef 02 d2               # SHAPES 9 field 8 (1) streams, the ending block: the block's crc over its count and entries, 0xd202ef8d
-01                        # SHAPES 9 field 8 (2) fence table: a block, its varint count, 1
+02                        # SHAPES 9 field 8 (2) fence table: a block, its varint count, 2
 01 00                     # SHAPES 9 field 8 (2) a lock: slot u16, 1
 01 4c                     # SHAPES 9 field 8 (2) a lock: its name text
 00 01                     # SHAPES 9 field 8 (2) a lock: its highest token, a position
-38 24 7c 46               # SHAPES 9 field 8 (2) fence table: the block's crc over its count and entries, 0x467c2438
-00                        # SHAPES 9 field 8 (2) fence table, empty until slice 4, the ending block: a block, its varint count, 0
-8d ef 02 d2               # SHAPES 9 field 8 (2) fence table, empty until slice 4, the ending block: the block's crc over its count and entries, 0xd202ef8d
+01 00                     # SHAPES 9 field 8 (2) a lock: slot u16, 1
+01 4d                     # SHAPES 9 field 8 (2) a lock: its name text
+00 07                     # SHAPES 9 field 8 (2) a lock: its highest token, a position
+cf 10 58 10               # SHAPES 9 field 8 (2) fence table: the block's crc over its count and entries, 0x105810cf
+00                        # SHAPES 9 field 8 (2) fence table, the ending block: a block, its varint count, 0
+8d ef 02 d2               # SHAPES 9 field 8 (2) fence table, the ending block: the block's crc over its count and entries, 0xd202ef8d
 00                        # SHAPES 9 field 8 (3) caller keys, empty until slice 6, the ending block: a block, its varint count, 0
 8d ef 02 d2               # SHAPES 9 field 8 (3) caller keys, empty until slice 6, the ending block: the block's crc over its count and entries, 0xd202ef8d
 01                        # SHAPES 9 field 8 (4) writer time: a block, its varint count, 1
@@ -93,3 +96,26 @@ d2 2a 65 a9               # SHAPES 9 field 8 (1) streams: the block's crc over i
 8d ef 02 d2               # SHAPES 9 field 8 (6) sessions lapsed, the ending block: the block's crc over its count and entries, 0xd202ef8d
 00                        # SHAPES 9 field 8 (7) leases, the ending block: a block, its varint count, 0
 8d ef 02 d2               # SHAPES 9 field 8 (7) leases, the ending block: the block's crc over its count and entries, 0xd202ef8d
+02                        # SHAPES 9 field 8 (8) rows' ends and ties: a block, its varint count, 2
+00                        # SHAPES 9 field 8 (8) a row: its place among the rows varint, 0
+01                        # SHAPES 9 field 8 (8) a row: its flags u8, 0x01
+e0 d4 97 ad b4 33         # SHAPES 9 field 8 (8) a row: its end varint, 1766400060000
+e0 d4 03                  # SHAPES 9 field 8 (8) a row: its length varint, 60000
+02                        # SHAPES 9 field 8 (8) a row: its place among the rows varint, 2
+03                        # SHAPES 9 field 8 (8) a row: its flags u8, 0x03
+e0 d4 97 ad b4 33         # SHAPES 9 field 8 (8) a row: its end varint, 1766400060000
+e0 d4 03                  # SHAPES 9 field 8 (8) a row: its length varint, 60000
+05 00 00 00 00 00 00 00   # SHAPES 9 field 8 (8) a row: the session it is tied to u64, 5
+51 58 e0 4c               # SHAPES 9 field 8 (8) rows' ends and ties: the block's crc over its count and entries, 0x4ce05851
+00                        # SHAPES 9 field 8 (8) rows' ends and ties, the ending block: a block, its varint count, 0
+8d ef 02 d2               # SHAPES 9 field 8 (8) rows' ends and ties, the ending block: the block's crc over its count and entries, 0xd202ef8d
+03                        # SHAPES 9 field 8 (9) system records: a block, its varint count, 3
+01 00 00 00 00 00 00 00   # SHAPES 9 field 8 (9) a record: its entry's index u64, 1
+05 04 10 00 06 02         # SHAPES 9 field 8 (9) a record: as the log holds it (SHAPES 8), as bytes
+01 00 00 00 00 00 00 00   # SHAPES 9 field 8 (9) a record: its entry's index u64, 1
+05 04 10 00 06 02         # SHAPES 9 field 8 (9) a record: as the log holds it (SHAPES 8), as bytes
+09 00 00 00 00 00 00 00   # SHAPES 9 field 8 (9) a record: its entry's index u64, 9
+05 04 10 00 06 03         # SHAPES 9 field 8 (9) a record: as the log holds it (SHAPES 8), as bytes
+7c 39 63 2d               # SHAPES 9 field 8 (9) system records: the block's crc over its count and entries, 0x2d63397c
+00                        # SHAPES 9 field 8 (9) system records, the ending block: a block, its varint count, 0
+8d ef 02 d2               # SHAPES 9 field 8 (9) system records, the ending block: the block's crc over its count and entries, 0xd202ef8d

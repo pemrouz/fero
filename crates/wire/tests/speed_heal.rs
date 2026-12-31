@@ -14,7 +14,7 @@ use wire::groupseg;
 use wire::journal::Entry;
 use wire::rows::{put_any_row, Body, Change, Conf, MemberChange};
 use wire::slot::SLOT_MASK;
-use wire::snapshot::{self, Row, Snapshot};
+use wire::snapshot::{self, Extra, Head, Row, Rows, Tables};
 use wire::tape::Group;
 use wire::{Reader, Version};
 
@@ -67,8 +67,10 @@ fn snapshot_rows() -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
 fn snapshot_write_and_read() {
     let (keys, values) = snapshot_rows();
     let v = Version::new(1, 7).unwrap();
-    let rows: Vec<Row<'_>> = keys.iter().zip(&values).map(|(k, b)| Row { key: k, version: v, bytes: b }).collect();
-    let s = Snapshot {
+    let row = |(key, bytes)| (Row { key, version: v, bytes }, Extra::default());
+    let rows: Vec<(Row<'_>, Extra)> =
+        keys.iter().map(Vec::as_slice).zip(values.iter().map(Vec::as_slice)).map(row).collect();
+    let h = Head {
         header: Header { epoch: 1, member: [9; 16] },
         group: Group { resource: [1; 16], group: 1 },
         index: 3,
@@ -76,19 +78,14 @@ fn snapshot_write_and_read() {
         voters: &[1, 2, 3],
         learners: &[],
         cursor: &[(0, v)],
-        streams: &[],
-        writer_time: 5,
-        sessions: &[],
-        lapsed: &[],
-        leases: &[],
     };
     let mut out = Vec::new();
-    snapshot::put_snapshot(&mut out, &s, rows.iter().copied());
+    snapshot::put_snapshot(&mut out, &h, rows.iter().copied(), [], &Tables::default());
     let size = out.len() as u64;
     let mut out = Vec::with_capacity(out.len());
     let write = median(|| {
         out.clear();
-        snapshot::put_snapshot(&mut out, &s, rows.iter().copied());
+        snapshot::put_snapshot(&mut out, &h, rows.iter().copied(), [], &Tables::default());
     });
     print("snapshot write", ROWS, size, write);
     let read = median(|| {
@@ -98,7 +95,7 @@ fn snapshot_write_and_read() {
     print("snapshot read (check)", ROWS, size, read);
     let x = snapshot::read(&out).unwrap();
     let walk = median(|| {
-        let n = x.rows().count();
+        let n = Rows::new(x.rows).count();
         black_box(n);
     });
     print("snapshot rows (walk)", ROWS, size, walk);
