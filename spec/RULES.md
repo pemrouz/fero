@@ -141,7 +141,7 @@ Read before and after on one box, in turn, and recorded:
 | 1,000 rows, 256 in flight | 81,823, 73,922, 81,721 | 53,922, 46,408, 52,178 | 63 to 66% |
 | One at a time, the median | 0.16 to 0.37 ms | 0.19 to 0.46 ms | |
 
-Both lines pass: one row takes over 30,000 writes a second where one at a time takes at most about 5,000, so many share a commit. The instruction count of a plain write is read with gate 9, before this step joins the main line.
+Both lines pass: one row takes over 30,000 writes a second where one at a time takes at most about 5,000, so many share a commit. A plain write's instructions, counted by cachegrind in gate 9's harness, a record at 64 writers and at one: 4,844 and 4,873 before this step, 4,850 and 4,879 with it, and 4,841 and 4,870 with the changes that joined the main line beside it. So on its own the step costs a resource with no check 6 instructions a write, and the main line got none slower.
 
 ## 8. Open
 
