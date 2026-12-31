@@ -138,8 +138,12 @@ export class Client {
   constructor(opts: ClientOptions) {
     this.project = opts.project
     this.#wake = opts.wake
-    const print = printer()
-    this.#fault = opts.fault ?? ((link, e) => print(`link ${link}`, e))
+    const print = opts.print ?? printer()
+    // By its address: a server that is dialed again and again gives its line once.
+    this.#fault = opts.fault ?? ((id, e) => {
+      const link = this.#links.get(id)
+      print(link === undefined ? 'a read' : `the link to ${link.address}`, e)
+    })
     this.#now = opts.now ?? 0
     this.#links = new Links(opts.project, opts.line === true)
     this.#finder = new Finder(this.#links)
@@ -161,7 +165,7 @@ export class Client {
       hint: (res, link) => { this.#opens.check(res, link) },
       poke: () => { this.#poke() },
       fault: (link, e) => { this.#fault(link, e) },
-      print: opts.print ?? print,
+      print,
       say: opts.say ?? stderr,
       moved: (res) => { this.#behind.moved(res) },
       lined: (reader) => this.#attempts.lined(reader),
@@ -785,7 +789,7 @@ export class Client {
         if (link === this.#links.line) throw new LinkFault('a HELLO on the line')
         if (link.peer !== null) throw new LinkFault('a second HELLO')
         const h = readHello(m.body)
-        if (h.project !== this.project) throw new LinkFault(`a HELLO of the project ${h.project}`)
+        if (h.project !== this.project) throw new LinkFault(`its server is in the project ${h.project}, not ${this.project}`)
         if (h.role !== 'member') throw new LinkFault(`a HELLO of a ${h.role}`)
         link.peer = h
         this.#opens.reached(link)

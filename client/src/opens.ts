@@ -181,7 +181,7 @@ export class Opens {
    */
   #late(res: Resource): void {
     rule('open.4', () => {
-      this.#net.say(clean(`fero: no server of ${res.learned ? SESSIONS : res.name} answered in ${res.wait / 1000} s, so open() goes on without one, and what needs one waits for it. ${res.seeds.missing}`))
+      this.#net.say(clean(`fero: no server of ${res.learned ? SESSIONS : res.name} in the project ${this.#links.project} answered in ${res.wait / 1000} s, so open() goes on without one, and what needs one waits for it. ${res.seeds.missing}`))
       this.#emit(res, { kind: 'late' })
     })
   }
