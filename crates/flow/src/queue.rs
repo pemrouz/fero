@@ -334,8 +334,8 @@ impl Links {
     }
 
     /// One link's frame, from the subscriptions `due` on it, in the order
-    /// of their numbers.
-    pub(crate) fn frame(&mut self, link: LinkId, due: &[(LinkId, u64)], fx: &mut Effects) {
+    /// of their numbers. Gives its bytes.
+    pub(crate) fn frame(&mut self, link: LinkId, due: &[(LinkId, u64)], fx: &mut Effects) -> u64 {
         let budget = self.dials.frame_budget;
         let first_piece = len64(&fx.pieces);
         let mut used = 0u64;
@@ -441,8 +441,7 @@ impl Links {
             // `Sent` will come to make room for the runs held back.
             self.overflow(link);
             let all: Vec<(LinkId, u64)> = self.subs.range((link, 0)..=(link, u64::MAX)).map(|(&at, _)| at).collect();
-            self.frame(link, &all, fx);
-            return;
+            return self.frame(link, &all, fx);
         }
         if self.links.get(&link).is_some_and(|l| l.closing)
             && self.subs.range((link, 0)..=(link, u64::MAX)).all(|(_, s)| s.queue.is_empty())
@@ -454,6 +453,7 @@ impl Links {
             }
             self.unlink(link);
         }
+        used
     }
 
     /// Whether a subscription has runs to send: one in its queue, or, live
