@@ -402,7 +402,6 @@ const putCheckAnswer = (w: Writer, c: CheckAnswer): boolean => {
   w.u8(checkUint(c.version, 0xff, 'protocol version'))
   let wide = isWide(c.incarnation, 'incarnation')
   w.varint(wide ? 0 : c.incarnation)
-  w.varint(0)
   checkList(c.layout, 'layout runs')
   w.varint(c.layout.length)
   let next = 0
@@ -481,8 +480,6 @@ export const putAnswer = (w: Writer, a: Answer): void => {
     if (carried(hasCurrent(code), a.current, 'current')) putPosition(w, (a.current as Parts).epoch, (a.current as Parts).seq)
     if (carried(hasReason(code), a.reason, 'reason')) putText(w, a.reason as string)
     if (a.result !== null) putValue(w, a.result.value)
-    wide = isWide(a.methods, 'method table version') || wide
-    w.varint(wide ? 0 : a.methods)
     if (a.check !== null) wide = putCheckAnswer(w, a.check) || wide
     if (carried(hasHome(code), a.home, 'home incarnation')) {
       wide = isWide(a.home, 'home incarnation') || wide

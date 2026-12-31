@@ -45,7 +45,8 @@ use wire::line::{health, item, HAND_IN_VERB, NOTES_VERB};
 use wire::num::{ix, ix64, len64, put_u16, put_u32, put_u64, put_varint, varint_len};
 use wire::slot::{slot_group, SLOT_MASK};
 use wire::tape::{Event, Hand};
-use wire::value::{part, Part, FALSE};
+use wire::text::put_text;
+use wire::value::{part, Part, FALSE, OBJECT};
 use wire::version::put_position;
 use wire::{Reader, Version};
 
@@ -374,9 +375,9 @@ impl Node {
     /// Call 8, an open: the resource's number, made the first time its
     /// name is opened. It opens with its id, its two groups over one
     /// `Chunks`, at once when the dir held the id, else once its opener
-    /// holds one (spec/HEAL.md 2.3). Node reads `rows` in the options and
-    /// nothing else ([`copy_of`]); a second open of the name keeps the
-    /// first's.
+    /// holds one (spec/HEAL.md 2.3). Node reads `rows` ([`copy_of`]) and
+    /// `methods` in the options and nothing else; a second open of the
+    /// name keeps the first's.
     fn open(&mut self, name: &str, options: &[u8], out: &mut NodeOut) -> u64 {
         assert!(
             self.thread.is_none(),
@@ -391,29 +392,51 @@ impl Node {
         }
         let number = self.next;
         self.next += 1;
-        if let Some((id, founds)) = self.open_name(number, name, options, out) {
-            self.open_with(number, id, name, options, founds, out);
+        if let Some(opened) = self.open_name(number, name, options, out) {
+            self.open_with(number, opened, name, options, None, out);
         }
         number
     }
 
-    /// Opens `name` with `id` as resource `number`, both groups, founding
-    /// it when `founds`.
+    /// Opens `name` with `id` as resource `number`, founding it when
+    /// `founds`: both groups, or `only` one, over a chunk list and a key
+    /// index of their own.
     pub(crate) fn open_with(
         &mut self,
         number: u64,
-        id: [u8; 16],
+        (id, founds): ([u8; 16], bool),
         name: &str,
         options: &[u8],
-        founds: bool,
+        only: Option<u16>,
         out: &mut NodeOut,
     ) {
         assert!(!self.ids.contains_key(&id), "kernel: two names of one project open with one resource id");
-        let groups = [Some(copy_of(id, 0, &self.index_key, options)), Some(copy_of(id, 1, &self.index_key, options))];
-        self.add_resource(number, id, name, groups);
-        let gate = self.home_gate(number, id, name, options, founds);
+        let methods = String::from(option(options, b"methods").map_or("", reason));
+        let held = |g| only.is_none_or(|o| o == g).then(|| copy_of(id, g, &self.index_key, options));
+        let r = Resource {
+            id,
+            name: String::from(name),
+            chunks: Chunks::new(),
+            groups: [held(0), held(1)],
+            opened: false,
+            other: crate::node::Other::default(),
+            founds: crate::opens::Founds::No,
+            woke: false,
+            homes: None,
+            methods,
+        };
+        self.resources.insert(number, r);
+        self.touch(number);
+        self.ids.insert(id, number);
+        self.names.insert(String::from(name), number);
+        self.flow_open(number);
+        self.sessions_opened(number, name);
+        self.set_level(number);
+        self.next = self.next.max(number + 1);
+        let home = only != Some(1);
+        let gate = home && self.home_gate(number, id, name, options, founds);
         // A copy of each group starts (spec/SHELL.md 2.6).
-        self.drive.as_mut().expect(crate::node::IN).open(id, None, (gate, founds));
+        self.drive.as_mut().expect(crate::node::IN).open(id, only, (gate, founds && home));
         self.announce_opened(number, out);
     }
 
@@ -432,56 +455,6 @@ impl Node {
             self.opens.unled.push((number, id, self.now, self.wall));
         }
         !founds && !first
-    }
-
-    /// Form 10's open (spec/SHELL.md 2.15): group `group` of `name`, of id
-    /// `id`, numbered `number` by the hub, held alone, over a chunk list
-    /// and a key index of its own, its `options` read as call 8's. A
-    /// number this thread holds already, or a name, is the hub's fault.
-    pub(crate) fn open_group(
-        &mut self,
-        number: u64,
-        group: u16,
-        (id, founds): ([u8; 16], bool),
-        name: &str,
-        options: &[u8],
-        out: &mut NodeOut,
-    ) {
-        assert!(group < 2, "kernel: form 10 names group {group}: a resource has groups 0 and 1");
-        assert!(
-            !self.resources.contains_key(&number) && !self.names.contains_key(name),
-            "kernel: form 10 opens resource {number} on a thread that holds it (spec/SHELL.md 2.15)"
-        );
-        let mut groups = [None, None];
-        groups[ix(u32::from(group))] = Some(copy_of(id, group, &self.index_key, options));
-        self.add_resource(number, id, name, groups);
-        self.next = self.next.max(number + 1);
-        let gate = group == 0 && self.home_gate(number, id, name, options, founds);
-        self.drive.as_mut().expect(crate::node::IN).open(id, Some(group), (gate, founds && group == 0));
-        self.announce_opened(number, out);
-    }
-
-    /// Enters an opened resource under its number, its id and its name, with
-    /// the groups this thread holds, over a chunk list of its own.
-    fn add_resource(&mut self, number: u64, id: [u8; 16], name: &str, groups: [Option<Held>; 2]) {
-        let r = Resource {
-            id,
-            name: String::from(name),
-            chunks: Chunks::new(),
-            groups,
-            opened: false,
-            other: crate::node::Other::default(),
-            founds: crate::opens::Founds::No,
-            woke: false,
-            homes: None,
-        };
-        self.resources.insert(number, r);
-        self.touch(number);
-        self.ids.insert(id, number);
-        self.names.insert(String::from(name), number);
-        self.flow_open(number);
-        self.sessions_opened(number, name);
-        self.set_level(number);
     }
 
     /// Call 8, a close: the resource and its groups go, with what waits on
@@ -928,14 +901,34 @@ pub(crate) fn put_group(out: &mut Vec<u8>, id: &[u8; 16], group: u16) {
 }
 
 /// A new copy of group `group` of the resource `id`, told whether it keeps
-/// rows: none when the open's `options` are an object whose `rows` is
-/// `false` (`stream-rows.1`; spec/SURFACE.md 5.18 pick 2). Any other
-/// options, ones that do not read among them, keep rows.
+/// rows: none when the open's `rows` is `false` (`stream-rows.1`;
+/// spec/SURFACE.md 5.18 pick 2). Any other options, ones that do not read
+/// among them, keep rows.
 fn copy_of(id: [u8; 16], group: u16, key: &crate::index::Key, options: &[u8]) -> Held {
-    let rows = |f: wire::value::Fields<'_>| f.find(b"rows") == Ok(Some(&[FALSE][..]));
     let mut held = made(id, group, key);
-    held.g.keep_rows(!matches!(part(options), Ok(Part::Object(f)) if rows(f)));
+    held.g.keep_rows(option(options, b"rows") != Some(&[FALSE]));
     held
+}
+
+/// Option `name`'s value in call 8's `options`, when they are an object
+/// that holds it.
+fn option<'a>(options: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
+    let Ok(Part::Object(fields)) = part(options) else { return None };
+    fields.find(name).ok().flatten()
+}
+
+/// The settings a founding logs: call 8's `options` but for `methods`,
+/// which are this server's alone (spec/METHODS.md pick 15).
+pub(crate) fn settings_of(options: &[u8]) -> Vec<u8> {
+    let Ok(Part::Object(fields)) = part(options) else { return options.to_vec() };
+    let kept = fields.flatten().filter(|f| f.0 != "methods");
+    let mut out = alloc::vec![OBJECT];
+    put_varint(&mut out, fields.left() - u64::from(option(options, b"methods").is_some()));
+    for (name, value) in kept {
+        put_text(&mut out, name);
+        out.extend_from_slice(value);
+    }
+    out
 }
 
 impl Resource {

@@ -206,17 +206,3 @@ test('C3: a room write waits in the queue as any app write does: with 512 unansw
   assert.deepEqual([e.code, e.outcome, e.retryAfter, e.key], ['backpressure', 'refused', NOT_NOW_MS, [room]])
   assert.equal(s.kind('write').length - n, QUEUE_MOST, 'each of the 512 went, and no other')
 })
-
-test('M1: with a method table known, a room write is methods-only, before any other check, and no frame is sent (write-surface.14)', async () => {
-  const s = new Script()
-  const f = await opened(s)
-  const data = f.data as Any
-  s.client.resource('orders', []).methods = ['add']
-  const frames = s.frames.length
-  for (const h of [data[keyIn(0)].set({ u: 1 }), data[keyIn(0)].remove(), data[keyIn(0)].set(1)]) {
-    const e = await fails(h)
-    assert.deepEqual([e.code, e.hint], ['methods-only', 'Call one of its methods: add.'])
-  }
-  await settle()
-  assert.equal(s.frames.length, frames)
-})

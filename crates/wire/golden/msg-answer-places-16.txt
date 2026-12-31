@@ -1,11 +1,10 @@
-= {"form":"answer","ask":"3","stage":"0","code":"0","version":null,"skipped":false,"retry_after":null,"where":null,"current":null,"reason":null,"result":null,"methods":"0","check":null,"home":null,"places":[{"slot":"1","at":{"epoch":"0","seq":"1"}},{"slot":"257","at":{"epoch":"0","seq":"2"}},{"slot":"513","at":{"epoch":"0","seq":"3"}},{"slot":"769","at":{"epoch":"0","seq":"4"}},{"slot":"1025","at":{"epoch":"0","seq":"5"}},{"slot":"1281","at":{"epoch":"0","seq":"6"}},{"slot":"1537","at":{"epoch":"0","seq":"7"}},{"slot":"1793","at":{"epoch":"0","seq":"8"}},{"slot":"2049","at":{"epoch":"0","seq":"9"}},{"slot":"2305","at":{"epoch":"0","seq":"10"}},{"slot":"2561","at":{"epoch":"0","seq":"11"}},{"slot":"2817","at":{"epoch":"0","seq":"12"}},{"slot":"3073","at":{"epoch":"0","seq":"13"}},{"slot":"3329","at":{"epoch":"0","seq":"14"}},{"slot":"3585","at":{"epoch":"0","seq":"15"}},{"slot":"3841","at":{"epoch":"0","seq":"16"}}]}
+= {"form":"answer","ask":"3","stage":"0","code":"0","version":null,"skipped":false,"retry_after":null,"where":null,"current":null,"reason":null,"result":null,"check":null,"home":null,"places":[{"slot":"1","at":{"epoch":"0","seq":"1"}},{"slot":"257","at":{"epoch":"0","seq":"2"}},{"slot":"513","at":{"epoch":"0","seq":"3"}},{"slot":"769","at":{"epoch":"0","seq":"4"}},{"slot":"1025","at":{"epoch":"0","seq":"5"}},{"slot":"1281","at":{"epoch":"0","seq":"6"}},{"slot":"1537","at":{"epoch":"0","seq":"7"}},{"slot":"1793","at":{"epoch":"0","seq":"8"}},{"slot":"2049","at":{"epoch":"0","seq":"9"}},{"slot":"2305","at":{"epoch":"0","seq":"10"}},{"slot":"2561","at":{"epoch":"0","seq":"11"}},{"slot":"2817","at":{"epoch":"0","seq":"12"}},{"slot":"3073","at":{"epoch":"0","seq":"13"}},{"slot":"3329","at":{"epoch":"0","seq":"14"}},{"slot":"3585","at":{"epoch":"0","seq":"15"}},{"slot":"3841","at":{"epoch":"0","seq":"16"}}]}
 21           # SHAPES 7.2 field 1 verb: 0x21, ANSWER (11.1)
 20           # SHAPES 7.2 field 2 flags: bit 5 places
-45 00 00 00  # SHAPES 7.2 field 3 length: u32, 69 bytes of body
+44 00 00 00  # SHAPES 7.2 field 3 length: u32, 68 bytes of body
 03           # SHAPES 7.5 ANSWER field 1 ask number: 3
 00           # SHAPES 7.5 ANSWER field 2 stage: 0
 00           # SHAPES 7.5 ANSWER field 3 code: 0, done
-00           # SHAPES 7.5 ANSWER field 11 method table version: 0
 10           # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: count, 16
 01 00        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 1
 00 01        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 1

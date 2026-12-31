@@ -187,14 +187,14 @@ const checkAnswerJson = (c: CheckAnswer): J => ({
 const answerOf = (m: J): Answer => ({
   ask: Number(m.ask), stage: Number(m.stage), code: Number(m.code), version: nullOr(m.version, partsOf), skipped: m.skipped,
   retryAfter: nullOr(m.retry_after, Number), where: m.where, current: nullOr(m.current, partsOf), reason: m.reason,
-  result: nullOr(m.result, (v: J) => ({ value: valueOf(v) })), methods: Number(m.methods), check: nullOr(m.check, checkAnswerOf),
+  result: nullOr(m.result, (v: J) => ({ value: valueOf(v) })), check: nullOr(m.check, checkAnswerOf),
   home: nullOr(m.home, Number), ...(m.grant === undefined ? {} : { grant: Number(m.grant) }),
   ...(m.places === undefined ? {} : { places: slotsOf(m.places) }),
 })
 const answerJson = (a: Answer): J => ({
   ask: String(a.ask), stage: String(a.stage), code: String(a.code), version: nullOr(a.version, partsJson), skipped: a.skipped,
   retry_after: nullOr(a.retryAfter, String), where: a.where, current: nullOr(a.current, partsJson), reason: a.reason,
-  result: nullOr(a.result, (r) => valueJson(r.value)), methods: String(a.methods), check: nullOr(a.check, checkAnswerJson),
+  result: nullOr(a.result, (r) => valueJson(r.value)), check: nullOr(a.check, checkAnswerJson),
   // A grant and the places name themselves only when they ride, so a file of before reads as it did.
   home: nullOr(a.home, String), ...(a.grant == null ? {} : { grant: String(a.grant) }),
   ...(a.places == null ? {} : { places: slotsJson(a.places) }),

@@ -8,6 +8,7 @@ const ANSWER_MS = 5000
 const lots = await fero('lots', {
   server: true,
   methods: {
+    start: { at: 'row', async run(lot: any, ctx: any) { await ctx.at.set(lot, { ttl: lot.ends - Date.now() }) } },
     bid: { at: 'row', async run({ who, amount }: { who: string, amount: number }, ctx: any) {
       const name = String(ctx.at).slice('lots.'.length)
       for (;;) {

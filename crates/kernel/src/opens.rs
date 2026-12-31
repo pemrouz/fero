@@ -214,12 +214,13 @@ impl Node {
 
     /// The founding this server makes of a resource first opened with
     /// `options`, handed to `f`: the founder this server alone, the
-    /// settings the options with no code hash and the gate open, two
+    /// settings the options (`settings_of`) with no code hash and the gate open, two
     /// groups (today's two runs), no seed.
     fn founding<T>(&self, options: &[u8], f: impl FnOnce(&Founding<'_>) -> T) -> T {
         let m = self.machines.get(self.me).expect(IN);
         let founder = Member { peer: m.peer, name: self.member, disk: self.disk, address: &m.address, gone: false };
-        let settings = Settings { version: 1, options, hashes: &[], gate: Gate::Open };
+        let settings =
+            Settings { version: 1, options: &crate::line::settings_of(options), hashes: &[], gate: Gate::Open };
         f(&Founding { founder, settings, version: wire::frame::VERSION, groups: 2 })
     }
 
@@ -334,7 +335,7 @@ impl Node {
             if !founds {
                 self.opens.holds(&w.name, Dir::Id(id));
             }
-            self.open_with(number, id, &w.name, &w.options, founds, out);
+            self.open_with(number, (id, founds), &w.name, &w.options, None, out);
             return;
         }
         self.opens.held.insert(w.name, id);

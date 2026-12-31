@@ -10,16 +10,15 @@
 //! | 6 | retry after | `varint`, milliseconds | code `no-leader`, `moved`, `retry` or 70 to 89 |
 //! | 7 | where | `text` | code `moved` |
 //! | 8 | current | a position | code `conflict` or `fenced` |
-//! | 9 | reason | `text` | code `rule`, `invalid`, `schema` or `threw` |
+//! | 9 | reason | `text` | code `rule`, `invalid`, `schema`, `threw`, `no-such-method` or `methods-only` |
 //! | 10 | result | a value | flag bit 2 |
-//! | 11 | method table version | `varint`; 0 until slice 4 | always |
 //! | 12 | resource check answer | see below | flag bit 1 |
 //! | 13 | home incarnation | `varint` | code `wrong-cluster` |
 //! | 14 | grant | `varint`, 1 or more | flag bit 4 |
 //! | 15 | places | a slot list, as [`crate::cursor`]'s fields 4 to 6, at most 16 slots | flag bit 5 |
 //!
 //! The bytes say which fields follow, so a reader needs no memory of the
-//! ask. **One legal form**: bits 0, 2, 3 and 5 only with code 0, and at
+//! ask; none has number 11. **One legal form**: bits 0, 2, 3 and 5 only with code 0, and at
 //! most one of 0, 3 and 5; bits 2 and 3 together are an op's done answer,
 //! its version and its result; bit 1 never with `wrong-cluster` (124),
 //! since a failed check is answered with it clear.
@@ -41,9 +40,8 @@
 //! names. It goes as its bytes ([`Reader::places`] walks them).
 //!
 //! **Field 12**, in order: the resource id (`id16`); the protocol version
-//! (`u8`); the home group's incarnation (`varint`); the method table, a
-//! `varint` count, 0 until slice 4 ([`Refused::NotZero`]); the layout, a
-//! `varint` count of runs, each a first slot (`u16`), a length (`varint`),
+//! (`u8`); the home group's incarnation (`varint`); the layout, a `varint`
+//! count of runs, each a first slot (`u16`), a length (`varint`),
 //! a group number (`u16`) and the slot's version as four zero bytes
 //! ([`Refused::NotZero`]); the groups, a `varint` count, each a group
 //! number (`u16`), an incarnation (`varint`), a `varint` count of members,
@@ -66,7 +64,9 @@
 
 use alloc::vec::Vec;
 
-use crate::code::{is_named, CONFLICT, FENCED, INVALID, MOVED, NO_LEADER, RETRY, RULE, SCHEMA};
+use crate::code::{
+    is_named, CONFLICT, FENCED, INVALID, METHODS_ONLY, MOVED, NO_LEADER, NO_SUCH_METHOD, RETRY, RULE, SCHEMA,
+};
 use crate::frame::{begin_message, end_message, ANSWER};
 use crate::num::{ix, ix8, put_u16, put_u64, put_varint, varint_into, Reader};
 use crate::slot::SLOTS;
@@ -112,13 +112,14 @@ pub const fn has_current(code: u8) -> bool {
 }
 
 /// Whether a code carries field 9, reason: `rule`, `invalid`, `schema` and
-/// `threw`.
+/// `threw`, the app's own words; and `no-such-method` and `methods-only`,
+/// the names of the resource's methods (spec/METHODS.md pick 14).
 #[must_use]
 pub const fn has_reason(code: u8) -> bool {
-    matches!(code, RULE | INVALID | SCHEMA | THREW)
+    matches!(code, RULE | INVALID | SCHEMA | THREW | NO_SUCH_METHOD | METHODS_ONLY)
 }
 
-/// One run of a layout (field 12, part 5): `len` slots from `first`, held
+/// One run of a layout (field 12, part 4): `len` slots from `first`, held
 /// by group `group`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Run {
@@ -130,7 +131,7 @@ pub struct Run {
     pub group: u16,
 }
 
-/// One member of a group (field 12, part 6).
+/// One member of a group (field 12, part 5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Member<'a> {
     /// The member's peer id.
@@ -141,7 +142,7 @@ pub struct Member<'a> {
     pub address: &'a str,
 }
 
-/// One group (field 12, part 6), to write.
+/// One group (field 12, part 5), to write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Group<'a> {
     /// The group's number.
@@ -167,7 +168,6 @@ pub fn put_check_answer(
     out.extend_from_slice(resource);
     out.push(version);
     put_varint(out, incarnation);
-    put_varint(out, 0);
     put_varint(out, crate::num::len64(layout));
     for run in layout {
         put_u16(out, run.first);
@@ -198,9 +198,9 @@ pub struct CheckAnswer<'a> {
     pub version: u8,
     /// Part 3: the home group's incarnation.
     pub incarnation: u64,
-    /// Part 5: the layout's runs, as a walk.
+    /// Part 4: the layout's runs, as a walk.
     pub layout: Layout<'a>,
-    /// Part 6: the groups, as a walk.
+    /// Part 5: the groups, as a walk.
     pub groups: Groups<'a>,
     /// The whole field's bytes, as read, so a writer can copy them.
     pub bytes: &'a [u8],
@@ -332,8 +332,7 @@ impl<'a> Reader<'a> {
     /// form.
     ///
     /// # Errors
-    /// [`Refused::NotZero`] for a method count or a slot version that is
-    /// not 0; [`Refused::BadLayout`] for a layout in any form but its one
+    /// [`Refused::NotZero`] for a slot version that is not 0; [`Refused::BadLayout`] for a layout in any form but its one
     /// legal form (a run of no slot, a gap, an overlap, a run past slot
     /// 4,095, a layout that ends short, two touching runs of one group,
     /// groups whose numbers do not strictly rise, a group whose members do
@@ -345,9 +344,6 @@ impl<'a> Reader<'a> {
         let resource = r.take16()?;
         let version = r.u8()?;
         let incarnation = r.varint()?;
-        if r.varint()? != 0 {
-            return Err(Refused::NotZero);
-        }
         // The runs: each starts where the last ended, from slot 0, holds a
         // slot or more, and names another group than the run before it;
         // the last ends at slot 4,095. So the layout covers every slot once,
@@ -415,12 +411,10 @@ pub struct Answer<'a> {
     pub moved_to: Option<&'a str>,
     /// Field 8, with `conflict` and `fenced`.
     pub current: Option<Version>,
-    /// Field 9, with `rule`, `invalid`, `schema` and `threw`.
+    /// Field 9, with the codes [`has_reason`] names.
     pub reason: Option<&'a str>,
     /// Field 10, flag bit 2: a value's bytes.
     pub result: Option<&'a [u8]>,
-    /// Field 11.
-    pub methods: u64,
     /// Field 12, flag bit 1.
     pub check: Option<CheckAnswer<'a>>,
     /// Field 13, with `wrong-cluster`: the answering server's home group's
@@ -445,7 +439,6 @@ impl Answer<'_> {
             current: None,
             reason: None,
             result: None,
-            methods: 0,
             check: None,
             home: None,
             places: None,
@@ -517,7 +510,6 @@ pub fn put_granted(out: &mut Vec<u8>, a: &Answer<'_>, grant: Option<&Grant>) -> 
     if let Some(value) = a.result {
         out.extend_from_slice(value);
     }
-    put_varint(out, a.methods);
     if let Some(c) = a.check {
         out.extend_from_slice(c.bytes);
     }
@@ -586,7 +578,6 @@ pub fn granted<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<(Answer
     let current = if has_current(code) { Some(r.position()?) } else { None };
     let reason = if has_reason(code) { Some(r.text()?) } else { None };
     let result = if flags & HAS_RESULT != 0 { Some(r.value(keys)?) } else { None };
-    let methods = r.varint()?;
     let check = if flags & HAS_CHECK != 0 { Some(r.check_answer()?) } else { None };
     let home = if code == WRONG_CLUSTER { Some(r.varint()?) } else { None };
     let grant = if flags & HAS_GRANT != 0 { Some(r.varint()?) } else { None };
@@ -608,7 +599,6 @@ pub fn granted<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<(Answer
         current,
         reason,
         result,
-        methods,
         check,
         home,
         places,

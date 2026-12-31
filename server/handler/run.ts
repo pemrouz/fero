@@ -37,7 +37,7 @@ import { runSetFn, setFnAtIssue } from '../../client/src/setfn.ts'
 import { type Printer } from '../../client/src/fault.ts'
 import { type Stop, type Stopper, stopper } from '../../client/src/world.ts'
 import { rule } from '../../client/src/rule.ts'
-import { DONE, THREW, UNKNOWN, codeNumber } from '../../client/src/codec/code.ts'
+import { DONE, NO_SUCH_METHOD, THREW, UNKNOWN, codeNumber } from '../../client/src/codec/code.ts'
 import { FeroError, fromWire, refused } from '../../client/src/error.ts'
 import { type Ack, Handle, ended } from '../../client/src/handle.ts'
 import { type Unread, wordOf } from '../../client/src/unread.ts'
@@ -224,8 +224,8 @@ export class Run {
     this.#asker = { called: () => this.#dark, held: 0, reads: 0, given: place.given }
   }
 
-  /** Ends the run at once with `code`, its handler never called: no such `method`, or one not called there. */
-  deny(code: number, method: string): void { this.#end = { kind: 'refuse', code, reason: method } }
+  /** Ends the run at once with `code`, its handler never called: no such method, `reason` the names there are, or one not called there. */
+  deny(code: number, reason: string): void { this.#end = { kind: 'refuse', code, reason } }
 
   /** Calls the handler, in the turn: a throw before its first `await` is the run's throw. */
   start(handler: Handler, arg: unknown, path: readonly Step[]): void {
@@ -236,7 +236,7 @@ export class Run {
     const signal = (): Stop => this.#signal()
     const ctx: Ctx = Object.freeze({
       at, data: root,
-      batch: (writes: readonly unknown[], opts?: unknown) => this.#given(this.#batch(writes, opts), 'batch', []),
+      batch: (writes: readonly unknown[], opts?: unknown) => this.#given(this.#late('batch') ?? this.#batch(writes, opts), 'batch', []),
       get signal() { return signal() },
       now: () => this.#clock(),
       id: () => idText(this.place.given.id()),
@@ -283,8 +283,8 @@ export class Run {
         // forms, item 4). An assignment is `bad-path`.
         const room = !assign && steps.length === 1 && depthOf(name) === 2
         const type = verb === 'set' ? 'update' : 'remove'
-        const made = room ? this.#room(steps, type, value, opts)
-          : type === 'update' && isFn(value) ? this.#setFn(steps, value, opts) : this.#write(steps, type, value, opts)
+        const made = this.#late('write') ?? (room ? this.#room(steps, type, value, opts)
+          : type === 'update' && isFn(value) ? this.#setFn(steps, value, opts) : this.#write(steps, type, value, opts))
         // A refusal at issue: an assignment throws it, a verb's handle ends with it.
         if (assign && made instanceof Error) throw made
         return this.#given(made, verb, steps, assign)
@@ -292,7 +292,7 @@ export class Run {
       // A hand-in's cap is reckoned from its bytes, and a touch's record holds the row's value:
       // so not built in a handler yet (spec/SURFACE.md 7.2 item 28).
       touch: (steps) => this.#given<Ack>(later('touch()'), 'touch', steps),
-      call: (steps, method, arg, opts) => this.#given(this.#call(steps, method, arg, opts), wordOf(method), steps),
+      call: (steps, method, arg, opts) => this.#given(this.#late('call') ?? this.#call(steps, method, arg, opts), wordOf(method), steps),
       get: (steps, args) => this.#get(steps, args, this.#handler),
       connect: () => { throw later('connect()') },
       changes: () => { throw later('changes()') },
@@ -382,7 +382,7 @@ export class Run {
    * client's: none is built yet, so any is refused `bad-arg` (client/src/call.ts).
    */
   #call(steps: readonly unknown[], method: unknown, arg: unknown, opts: unknown): Handle<unknown> | Error {
-    return this.#late('call') ?? this.#ownAsk((c, res, stream) => c.call(res, steps, method, arg, opts, stream))
+    return this.#ownAsk((c, res, stream) => c.call(res, steps, method, arg, opts, stream))
   }
 
   /**
@@ -425,8 +425,6 @@ export class Run {
    */
   #setFn(steps: readonly unknown[], fn: (now: unknown) => unknown, opts: unknown): Handle<unknown> | Error {
     const name = this.place.name
-    const late = this.#late('write')
-    if (late !== null) return late
     const key = setFnAtIssue(name, steps, opts)
     if (key instanceof FeroError) return key
     const at = [...key.rows, ...key.path]
@@ -437,7 +435,8 @@ export class Run {
       // The read itself waits until this copy holds the refusal's `current` (reads.ts).
       wait: () => false,
       write: (value, cond, told) => {
-        const h = this.#write(at, 'update', value, { if: cond }, true)
+        // It may come after the handler's end, which the run's end waits for, not after the run's.
+        const h = (this.#over ? this.#late('write') : null) ?? this.#write(at, 'update', value, { if: cond })
         if (h instanceof Error) return h
         void h.then((ack) => { told(true, ack) }, (e: unknown) => { told(false, e) })
         return null
@@ -448,14 +447,9 @@ export class Run {
     return handle
   }
 
-  /**
-   * One write, checked and encoded at issue as a client's, in the same order (client DESIGN 2.3).
-   * `owed` is a `set(fn)`'s, which the run's end waits for, so it may come after the handler's.
-   */
-  #write(steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown, owed = false): Handle<Ack> | Error {
+  /** One write, checked and encoded at issue as a client's, in the same order (client DESIGN 2.3). */
+  #write(steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown): Handle<Ack> | Error {
     const name = this.place.name
-    const late = owed && !this.#over ? null : this.#late('write')
-    if (late !== null) return late
     const o = optsOf(name, opts, steps.length > depthOf(name))
     if (o instanceof FeroError) return o
     if (o.from !== undefined) return refused('bad-arg', name, { detail: 'a from in a handler', hint: 'Leave from out: only a running deriver\'s write carries it.' })
@@ -482,26 +476,20 @@ export class Run {
    */
   #batch(writes: unknown, opts: unknown): Handle<Ack[]> | Error {
     const name = this.place.name
-    const late = this.#late('batch')
-    if (late !== null) return late
     const b = batchAtIssue(name, writes, opts, this.#tally, IN_HANDLER)
     if (b instanceof FeroError) return b
     const first = b.items[0]
     if (first === undefined) return ended(name, true, [])
     if (this.#outside(first.key.rows[0])) return this.#ownAsk((c, res, stream) => c.batchChecked(res, b, stream))
     // The items were encoded together for their bounds (`write-surface.4`); a hand-in takes each alone.
-    const bodies: AskBody[] = []
-    for (const i of b.items) {
+    const whole: Whole = { handle: new Handle<Ack[]>(name), items: [], acks: [], left: b.items.length }
+    for (const [at, i] of b.items.entries()) {
       const body = encodeWrite(name, i, false, this.#tally)
       if (body instanceof FeroError) return body
-      bodies.push(body)
+      whole.items.push({ number: this.#next + at, body, key: i.key.text, whole, at })
     }
-    const whole: Whole = { handle: new Handle<Ack[]>(name), items: [], acks: [], left: b.items.length }
-    b.items.forEach((i, at) => {
-      const m: Made = { number: this.#next++, body: bodies[at] as AskBody, key: i.key.text, whole, at }
-      whole.items.push(m)
-      this.#waiting.push(m)
-    })
+    this.#next += whole.left
+    this.#waiting.push(...whole.items)
     this.place.poke?.()
     return whole.handle
   }
@@ -540,7 +528,8 @@ export class Run {
         // An `unknown` let through, a write's or a nested call's, is no code of the call's own:
         // the call ran, so it ends `threw` as any other throw (V5-55). Off, it ends `unknown`.
         const own = code > 0 && code !== THREW && rule('methods.10', () => code !== UNKNOWN, true)
-        if (own) return [...this.#wholes(), ...this.#refuse(code, reasonOf(e))]
+        // A `no-such-method` made here names no methods, which are what its answer's reason holds.
+        if (own) return [...this.#wholes(), ...this.#refuse(code, code === NO_SUCH_METHOD ? (e as FeroError).reason ?? '' : reasonOf(e))]
         return this.#threw(reasonOf(e))
       }
     }

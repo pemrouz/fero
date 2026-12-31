@@ -128,6 +128,9 @@ export interface At {
 /** What a read waits for, and how long. */
 export interface Waits { readonly when?: (v: unknown) => boolean, readonly timeout?: number }
 
+/** The writes a `set(fn)` sends before it gives up `conflict` (API 3.7). */
+const SETFN_TRIES = 8
+
 /** A row's group, by the world's layout: split at slot 2,048. */
 const groupOfRow = (row: string): number => (slotOfText(row) >= 2048 ? 1 : 0)
 
@@ -332,9 +335,11 @@ export class ServerApp {
     return { fan, ...Object.fromEntries(Object.entries(onRow).map(([k, run]) => [k, { at: 'row', run }])) }
   }
 
-  /** One write of a handler, watched by `run-writes`: done or `unknown`, unless refused at issue. */
+  /** One write of a handler, watched by `run-writes`: done or `unknown`, unless refused at issue; a `set(fn)` whose every try was beaten, `conflict`. */
   #runWrite(at: At, v: unknown): Handle<Ack> {
-    const handle = at.set(v)
+    let tries = 0
+    const fn = typeof v === 'function' ? v as (now: unknown) => unknown : null
+    const handle = at.set(fn === null ? v : (now: unknown) => { tries++; return fn(now) })
     const w: RunWrite = { row: String(at), atIssue: handle.settled, answer: null }
     this.#runWrites.push(w)
     const where = `monitor: run-writes: server ${this.at} life ${this.#life}: a handler's write to ${w.row}`
@@ -347,8 +352,9 @@ export class ServerApp {
     }, (e: unknown) => {
       const code = e instanceof FeroError ? e.code : String(e)
       w.answer = { done: false, code }
-      // A `set(fn)` that read, or waited to, as its run ended made no write.
-      if (!w.atIssue && code !== 'unknown' && !(typeof v === 'function' && code === 'aborted')) this.fault ??= `${where} ended ${code}, not done or unknown`
+      // A `set(fn)` that read, or waited to, as its run ended made no write; its eighth `conflict` gives up (SETFN_TRIES).
+      const gaveUp = fn !== null && (code === 'aborted' || (code === 'conflict' && tries === SETFN_TRIES))
+      if (!w.atIssue && code !== 'unknown' && !gaveUp) this.fault ??= `${where} ended ${code}, not done or unknown`
     })
     return handle
   }

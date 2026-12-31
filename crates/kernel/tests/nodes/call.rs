@@ -18,7 +18,7 @@ use super::*;
 /// A path call of method `m`, its argument the int 7, on
 /// `["<a partition of group g>", "r"]`: ask `ask` on its link, number
 /// `number` in stream 5, with a check that passes. The whole `ASK` message.
-fn call(ask: u64, g: u16, number: u64) -> Vec<u8> {
+pub(super) fn call(ask: u64, g: u16, number: u64) -> Vec<u8> {
     call_on(ask, g, 5, number)
 }
 
@@ -276,7 +276,9 @@ fn n_call_a_reason_that_is_no_text() {
     t.gain(0, 1);
     t.held();
     t.client(9);
-    for (ask, code, reason, said) in [(0, 56, int(3), Some("")), (1, 22, text("m"), None)] {
+    for (ask, code, reason, said) in
+        [(0, 56, int(3), Some("")), (1, 22, text("a, b"), Some("a, b")), (2, 4, text("m"), None)]
+    {
         assert_eq!(t.messages(9, &call(ask, 0, ask + 1)), []);
         assert_eq!(t.place(0), []);
         assert_eq!(t.ups().len(), 1);

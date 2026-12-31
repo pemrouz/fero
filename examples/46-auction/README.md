@@ -46,7 +46,8 @@ back, the winner stays.
 
 - An open lot is one row in `lots`, with a **ttl**. When the ttl ends, fero removes the row, and that
   is the close. It has one place in the log among the bids, so each bid came before it or after it.
-- `bid` is a **method**: the server checks the step, not each bidder's own code.
+- `bid` is a **method**: the server checks the step, not each bidder's own code. With methods, `lots`
+  is changed through them alone, so a lot is opened by one too, `start`.
 - The method reads the lot, checks the bid, and writes it with the version it read as a **guard**. Two
   bids can pass the check at once. The guard lets one land, and the other one looks again.
 - A bid near the end writes the row with a longer ttl. The lot stays open for 5 more seconds.

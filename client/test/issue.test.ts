@@ -4,11 +4,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { codeName } from '../src/codec/code.ts'
 import { FeroError, refused } from '../src/error.ts'
-import { FROM, refusalOf } from '../src/write.ts'
+import { refusalOf } from '../src/write.ts'
 import { op, open } from '../src/index.ts'
-import { Client } from '../src/client.ts'
-import { MARK_STREAM } from '../src/codec/record.ts'
-import { deep, fails, keyIn, opened, Script, settle, throwsCode, type Any } from './script.ts'
+import { answer, deep, fails, keyIn, opened, Script, settle, throwsCode, type Any } from './script.ts'
 
 test('the checks at issue refuse, send nothing and take no number (write-surface.3)', async () => {
   const s = new Script()
@@ -137,8 +135,8 @@ test('no hint or message a user reads names a build step or a slice', async () =
   // touch with no ttl (pick 7).
   for (const w of [f.set(['k'], 1, { ttl: 0 }), f.set(['k', 'n'], 1, { ttl: 5 }), f.remove(['k'], { ttl: 5 }), f.touch(['k'], { ttl: 5, lease: 5 }),
     f.touch(['k', 'n'], { ttl: 5 }), f.set(['k'], () => 1, { ttl: 5 })]) take(await fails(w))
-  const leader = { ask: 0, stage: 0, code: 7, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null }
-  take(refusalOf(leader as Any, { outcome: 'refused', resource: 'r', key: ['k'] }, true))
+  const leader = { ask: 0, stage: 0, code: 7, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, check: null }
+  take(refusalOf(leader as Any, { outcome: 'refused', resource: 'r', key: ['k'] }, { kind: 'item', marked: false, bytes: new Uint8Array(0), kept: true }))
   // set(fn)'s refusals (spec/SURFACE.md 5.10 picks 2, 4, 6 and 7).
   for (const w of [f.set([], () => 1), f.set(['k'], () => 1, { from: {} }), f.set(['k'], () => 1, { if: { absent: true } }), f.set(['k'], () => () => 1)]) take(await fails(w))
   take(await fails(f.batch([{ key: ['k'], value: () => 1 }])))
@@ -163,50 +161,27 @@ test('no hint or message a user reads names a build step or a slice', async () =
   for (const t of texts) assert.doesNotMatch(t, /\b(slice|step) ?[0-9A-Z]|\b[A-Z][0-9]+[a-z]?\b/, t)
 })
 
-// ---- Methods only (spec/SURFACE.md 5.10) ----
+// ---- What a server says of its methods (spec/METHODS.md pick 14) ----
 
-test('M1: with a method table known, a client\'s plain write in each form is methods-only, its hint naming the methods, and no frame is sent; a call and a get go (write-surface.14)', async () => {
+test('T4: a methods-only and a no-such-method tell the names their server gave, as the reason and in the hint; with no name, the code\'s own hint', async () => {
   const s = new Script()
   const f = await opened(s)
   const data = f.data as Any
+  s.auto.writes = false
+  s.auto.calls = false
   const k = keyIn(0)
-  s.client.resource('orders', []).methods = ['add', 'close']
-  const frames = s.frames.length
-  const only = (e: FeroError, form: string): void => {
-    assert.deepEqual([e.code, e.outcome], ['methods-only', 'refused'], form)
-    assert.equal(e.hint, 'Call one of its methods: add, close.', form)
+  const told = async (make: () => unknown, code: number, reason: string): Promise<FeroError> => {
+    const h = make() as PromiseLike<unknown>
+    s.pump()
+    await answer(s, s.last(), { code, reason })
+    return await fails(h)
   }
-  only(await fails(f.set([k], 1)), 'set')
-  only(await fails(f.remove([k])), 'remove')
-  only(await fails(data[k].n.set(op.incr(1))), 'an op')
-  only(await fails(f.batch([{ key: [k], value: 1 }, { key: [k, 'a'], value: 2 }])), 'a batch')
-  only(await fails(f.set([k], () => 1)), 'set(fn)')
-  only(await fails(f.set([k], 1, { from: { [FROM]: () => 'taken' } }) as PromiseLike<unknown>), 'a deriver\'s marked write')
-  assert.throws(() => { data[k] = 1 }, (e: unknown) => e instanceof FeroError && e.code === 'methods-only')
-  only(await fails(f.set([''], 1)), 'before any other check')
-  await settle()
-  assert.equal(s.frames.length, frames, 'no frame sent')
-  assert.equal(await data[k].add(1), 'add:ok', 'a call goes')
-  assert.equal(await data[k].get(), undefined, 'a read goes')
-  // On the line nothing is refused so: a server's own write is its handler's.
-  const line = new Client({ project: 'shop', wake: () => {}, line: true, now: 0 })
-  const res = line.resource('orders', ['line'])
-  res.methods = ['add']
-  assert.ok(!(line.write(line.hold(res), [k], 'update', 1, undefined) instanceof FeroError))
-})
-
-test('M1: with a method table known, a bare mark is methods-only, and no frame is sent (write-surface.15)', async () => {
-  const s = new Script()
-  await opened(s)
-  const res = s.client.resource('orders', [])
-  res.methods = ['add']
-  const frames = s.frames.length
-  const st = s.client.stream(MARK_STREAM | 0x31n)
-  const m = s.client.mark(res, st, 3000, 1n << 20n)
-  assert.ok(m instanceof FeroError)
-  assert.deepEqual([m.code, m.hint], ['methods-only', 'Call one of its methods: add.'])
-  await settle()
-  assert.equal(s.frames.length, frames)
-  res.methods = []
-  assert.ok(!(s.client.mark(res, st, 3000, 1n << 20n) instanceof FeroError), 'with no table, it goes')
+  const named = 'Call one of its methods: add, close.'
+  for (const write of [() => f.set([k], 1), () => f.remove([k]), () => data[k].touch({ ttl: 5 }), () => data[k].n.set(op.incr(1))]) {
+    const e = await told(write, 20, 'add, close')
+    assert.deepEqual([e.code, e.outcome, e.hint, e.reason], ['methods-only', 'refused', named, 'add, close'])
+  }
+  const e = await told(() => data[k].ad(1), 22, 'add, close')
+  assert.deepEqual([e.code, e.outcome, e.hint, e.reason], ['no-such-method', 'refused', named, 'add, close'])
+  assert.equal((await told(() => data[k].ad(1), 22, '')).hint, 'Call a method the resource declares.')
 })

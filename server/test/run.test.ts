@@ -8,12 +8,12 @@
 // and the end waits for them (`writer-judging.10`); a root call's end names group "none".
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { fero } from '../open.ts'
+import { type ServerOpened, fero } from '../open.ts'
 import { Main } from '../main.ts'
-import { ANSWERS, CALL, LEADERSHIP } from '../items.ts'
+import { ANSWERS, CALL, LEADERSHIP, OPENED } from '../items.ts'
 import type { Ctx } from '../handler/run.ts'
 import type { Hand } from './hands.ts'
-import { answer, answerItem, aroundMain, callItem, leadership, outcome, settle, take, type Script } from './stub.ts'
+import { answer, answerItem, aroundMain, callItem, leadership, opened, outcome, settle, take, type Script } from './stub.ts'
 import { Client } from '../../client/src/client.ts'
 import { CONFLICT, DONE, FENCED, UNKNOWN } from '../../client/src/codec/code.ts'
 import { FeroError, refused } from '../../client/src/error.ts'
@@ -21,7 +21,8 @@ import { versionText } from '../../client/src/codec/version.ts'
 import { type Ack } from '../../client/src/handle.ts'
 import { FIELD_MORE, RECORD_MOST, ROOM_MOST, changeBytes } from '../../client/src/size.ts'
 import { putSteps } from '../../client/src/codec/change.ts'
-import { Writer } from '../../client/src/codec/num.ts'
+import { Reader, Writer } from '../../client/src/codec/num.ts'
+import { readValue } from '../../client/src/codec/value.ts'
 import { positionBytes } from '../../client/test/script.ts'
 import { type Answer } from '../../client/src/codec/answer.ts'
 import { op } from '../index.ts'
@@ -469,16 +470,16 @@ test('the merges\' S2: a handler\'s ctx.at.set(op.merge(fields)) goes in its han
   })
 })
 
-test('a method the table does not hold, or a resource opened with none, ends the call no-such-method', async () => {
+test('T1: a method the resource does not have, or one opened with none, ends the call no-such-method, its reason the names there are, and no handler runs (spec/METHODS.md pick 14)', async () => {
   await withMain(async (line, m) => {
-    await open(line, m, { a() { return 1 } })
+    await open(line, m, { a() { return 1 }, c() { return 2 } })
     await call(line, m, 0, 'b', null)
-    assert.deepEqual(finish(line, m).map(brief), [[['refused', 22, 'b'], []]])
+    assert.deepEqual(finish(line, m).map(brief), [[['refused', 22, 'a, c'], []]])
   })
   await withMain(async (line, m) => {
     await open(line, m, undefined)
     await call(line, m, 0, 'a', null)
-    assert.deepEqual(finish(line, m).map(brief), [[['refused', 22, 'a'], []]])
+    assert.deepEqual(finish(line, m).map(brief), [[['refused', 22, ''], []]])
   })
 })
 
@@ -497,16 +498,54 @@ test('the runs\' entries go before the own asks in one call 1, in the order the 
   })
 })
 
-test('methods is checked at the open: an object of functions, given once a life', async () => {
+test('methods is checked at the open: an object of functions', async () => {
   await withMain(async (line, m) => {
     const why = async (o: unknown): Promise<string> => code(await outcome(fero('orders', { server: true, methods: o })))
     assert.equal(await why(5), 'config refused')
     assert.equal(await why([() => 1]), 'config refused')
     assert.equal(await why({ a: 1 }), 'config refused')
-    await open(line, m, { a() { return 1 } })
-    assert.equal(await why({ b() { return 2 } }), 'config refused')
-    const again = fero('orders', { server: true })
-    assert.ok(!(await outcome(again) instanceof Error), 'an open with no methods joins the first')
+    assert.deepEqual(line.calls, [])
+  })
+})
+
+test('T3: an open gives call 8 the names of its methods; they never change while the server runs (spec/METHODS.md pick 15)', async () => {
+  await withMain(async (line, m) => {
+    const run = (): number => 1
+    const methods = { total: run, add: { at: 'row', run }, part: { at: 'partition', run }, any: { at: 'any', run } }
+    const p = fero('orders', { server: true, methods })
+    line.takes.push(take([OPENED, opened(1)]))
+    m.turn()
+    const f = await p as ServerOpened
+    const opts = (): unknown[] => line.calls.flatMap((c) => (c.call === 'open' ? [readValue(new Reader(c.opts))] : []))
+    const table = { methods: 'total, add, part, any' }
+    assert.deepEqual(opts(), [table])
+    const other = /methods other than its first open in this life gave/
+    const refusedAs = async (name: string, o: object, why = other): Promise<void> => {
+      const e = await outcome(fero(name, { server: true, ...o }))
+      assert.ok(e instanceof FeroError && e.code === 'config', String(e))
+      assert.match(e.message, why)
+    }
+    // Beside it while it is open: none, not even the same ones.
+    await refusedAs('orders', { methods })
+    const beside = await outcome(fero('orders', { server: true })) as ServerOpened
+    assert.ok(!(beside instanceof Error), 'an open with no methods joins the first')
+    // Again after its last close: the same names at the same places, or it is refused.
+    beside.close()
+    f.close()
+    line.calls.length = 0
+    await refusedAs('orders', {})
+    await refusedAs('orders', { methods: { ...methods, more: run } })
+    assert.deepEqual(opts(), [], 'no call 8 for a refused open')
+    void fero('orders', { server: true, methods: { ...methods, total: () => 2 } })
+    assert.deepEqual(opts(), [table])
+    // A resource opened first with none has none for the life; no method is no table.
+    void fero('plain', { server: true, methods: {} })
+    void fero('plain', { server: true })
+    await refusedAs('plain', { methods })
+    // A refusal gives the names' first 1,000 characters.
+    void fero('wide', { server: true, methods: { ['m'.repeat(996)]: run, ['\u{1F600}']: run } })
+    void fero('wider', { server: true, methods: { ['m'.repeat(997)]: run, ['\u{1F600}']: run } })
+    assert.deepEqual(opts().slice(1), [{}, { methods: `${'m'.repeat(996)}, \u{1F600}` }, { methods: `${'m'.repeat(997)}, \ufffd...` }])
   })
 })
 

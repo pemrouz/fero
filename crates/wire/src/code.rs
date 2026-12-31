@@ -39,6 +39,10 @@ pub const SPARSE_HOLE: u8 = 17;
 pub const SCHEMA: u8 = 18;
 /// `invalid`: a value the resource's validation refuses.
 pub const INVALID: u8 = 19;
+/// `methods-only`: a plain write where the server has methods.
+pub const METHODS_ONLY: u8 = 20;
+/// `no-such-method`: a call of a method the server does not have.
+pub const NO_SUCH_METHOD: u8 = 22;
 /// `forbidden`: an ask from outside on a slot leader's own stream.
 pub const FORBIDDEN: u8 = 21;
 

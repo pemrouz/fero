@@ -148,7 +148,7 @@ export const subMessage = (sub: number): Uint8Array => {
 
 /** An answer to ask `ask`: `code`, every other field empty but those given. */
 export const answer = (ask: number, code: number, more: Partial<Answer> = {}): Answer => ({
-  ask, stage: 0, code, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null,
+  ask, stage: 0, code, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, check: null,
   home: hasHome(code) ? 0 : null, ...more,
 })
 

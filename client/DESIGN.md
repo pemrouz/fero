@@ -130,7 +130,7 @@ Not built yet: a group's incarnation read from an answer, and a link again after
 
 A write is checked in full before it takes a number (`write-surface.3`). One that fails sends nothing, takes no number, and its handle rejects with the outcome `refused`. In order:
 
-1. `closed`, then `methods-only`.
+1. `closed`.
 2. The options, the guard, the op, the key and the ttl (2.23 to 2.29).
 3. The value's one encode: `unencodable`, `too-large`.
 4. The queue: `backpressure`.
@@ -152,7 +152,7 @@ A row's own bound of 64 MiB is not checked here: the client does not see the row
 
 **The line** (`srchi-marks.13`; 5.19 pick 12). A marked write is never refused `backpressure`: past the limit it waits in line, unsent, in the order made, in the state `line`. A caller's number is checked at issue, so none below it can be given, but it is kept only as the write leaves the line; a drawn one is drawn then. A bare mark waits behind a lined write of its stream. A freed place goes to the line first. While the line holds a write, a plain write is refused `backpressure` though it would fit, with the text of the limit the line met. The line is short when it holds none: `client.short`, and `whenShort()` resolves then, which a `changes()` reader waits on (2.30).
 
-**Methods only** (`write-surface.14`, `write-surface.15`). When the client knows that a resource has methods, a plain write or a bare mark on it is `methods-only`, and the hint lists the methods. A server's own asks pass. Not built yet: the open's answer that brings the method table (`methods.6`), so the table is empty in every live client.
+**Methods only** (`write-surface.14`, `write-surface.15`). A client knows no method of a resource. The server that gets its plain write or its bare mark refuses it `methods-only` where it has methods, and one that gets a call of a name it does not have, `no-such-method`; each brings the names, which the error's hint tells ([METHODS.md](../spec/METHODS.md) picks 14 and 19; `write.ts`'s `refusalOf`).
 
 #### The handle and the answer
 
@@ -261,7 +261,7 @@ A name on a lens that is not one of its verbs is a method call: an `ASK` of kind
 
 A call goes again only after an answer that says it was not taken (`retry`, `no-leader`, `moved`, `gap`), since a second copy could run it twice.
 
-**Its options**, after its argument ([METHODS.md](../spec/METHODS.md) pick 4), are a plain object of `timeout` and `retry: true`. Anything else in it is `bad-arg`, `once` too, which is not built yet: dropping it in silence would let a call meant once run twice. The client has no method table yet, so it sends any name and the server answers `no-such-method`.
+**Its options**, after its argument ([METHODS.md](../spec/METHODS.md) pick 4), are a plain object of `timeout` and `retry: true`. Anything else in it is `bad-arg`, `once` too, which is not built yet: dropping it in silence would let a call meant once run twice. Its name and its place are its server's to judge (METHODS pick 14).
 
 **`retry: true`** (`methods.11`, `methods.13`): a call lost with its server or its link is asked anew until its deadline. That is a new ask, of the session as it is then, with a new number and call id; the lost number is a hole, and the one handle ends with the last ask. The method may then run twice. An answer that says how the call went (`threw`, any refusal) ends it, as without `retry`; after a lost ask its outcome is `unknown` whatever the code, since the lost one may have run.
 
@@ -595,7 +595,7 @@ The rules on the bytes and the kernel's expansion are [SURFACE](../spec/SURFACE.
 
 A ttl is a number of ms above 0, rounded up, or text: a number and `ms`, `s`, `m`, `h` or `d`, its decimals read exactly. It is from 1 to 2^53 - 1 ms, else `bad-arg`. A plain row write, a batch's row item and a handler's `set` take one. On a field or a merge it is `field-ttl` (`field-records.2`); on a remove or a `set(fn)` it is `bad-arg`.
 
-`touch({ ttl, if })` on a row's lens, or `f.touch([key], opts)`, moves the row's end and keeps its value (`judged-writes.5`); on a row that is not there the leader refuses it `absent-row`. With no ttl the ask carries none (op kind 6, no field 20), and the leader resets the end by the length the row's ttl had (V5-81); on a row with no end it refuses it `bad-arg`, which the client shows with a hint to give a ttl. On a field it is `bad-path`. In a method's handler it is `bad-arg`: not built there yet (SURFACE 7.2 item 28).
+`touch({ ttl, if })` on a row's lens, or `f.touch([key], opts)`, moves the row's end and keeps its value (`judged-writes.5`); on a row that is not there the leader refuses it `absent-row`. With no ttl the ask carries none (op kind 6, no field 20), and the leader resets the end by the length the row's ttl had (V5-81); on a row with no end it refuses it `bad-arg`, which the client shows with a hint to give a ttl. On a field it is `bad-path`. In a method's handler it goes as the handler's other writes do ([METHODS.md](../spec/METHODS.md) pick 21).
 
 A row past its end is removed by the leader's own record (kind 3), which a reader folds as any remove. A write that must not depend on when that record comes asks `if: { expired: true }`.
 

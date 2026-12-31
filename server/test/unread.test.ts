@@ -70,8 +70,9 @@ test('an assignment in a handler that is refused is said at the next step; a tou
     await answerWrite(line, m, 1, 1, CONFLICT)
     pass(0)
     assert.deepEqual(said.map(head), [`set() on orders/${P0}/n: conflict refused`])
+    await answerWrite(line, m, 1, 2, 15)
     pass(UNREAD_MS)
-    assert.deepEqual(said.slice(1).map(head), [`touch() on orders/${P0}: bad-arg refused`, 'batch() on orders: bad-arg refused'])
+    assert.deepEqual(said.slice(1).map(head), ['batch() on orders: bad-arg refused', `touch() on orders/${P0}: absent-row refused`])
   })
 })
 

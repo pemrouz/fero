@@ -473,6 +473,9 @@ pub(crate) struct Resource {
     /// records fill (spec/HEAL.md 2.3).
     pub(crate) founds: crate::opens::Founds,
     pub(crate) homes: Option<alloc::boxed::Box<crate::opens::Homes>>,
+    /// Its methods' names as this server's open gave them, empty for none:
+    /// what a refused plain write is told (spec/METHODS.md pick 15).
+    pub(crate) methods: String,
     /// Ready at a wake: its kind 10 stays owed to the next take, though a
     /// commit comes before its apply in between (`main-wake.1`).
     pub(crate) woke: bool,

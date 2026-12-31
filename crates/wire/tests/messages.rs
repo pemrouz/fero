@@ -524,12 +524,11 @@ fn a_layout_run_of_any_length_is_refused_not_a_panic() {
     ];
     for (first, len) in tried.into_iter().chain([(2048, 2048)]) {
         for lead in [false, true] {
-            // Fields 1 to 3 and 11, then field 12: the resource, version 1,
-            // incarnation 0, no method, the runs, then groups 0 and 1 of no
-            // member.
-            let mut b = vec![3, 0, 0, 0];
+            // Fields 1 to 3, then field 12: the resource, version 1,
+            // incarnation 0, the runs, then groups 0 and 1 of no member.
+            let mut b = vec![3, 0, 0];
             b.extend_from_slice(&RES);
-            b.extend_from_slice(&[1, 0, 0, if lead { 2 } else { 1 }]);
+            b.extend_from_slice(&[1, 0, if lead { 2 } else { 1 }]);
             if lead {
                 b.extend_from_slice(&[0, 0, 0x80, 0x10, 0, 0, 0, 0, 0, 0]);
             }
@@ -912,8 +911,8 @@ fn each_refusal_is_named() {
         );
         end_message(&mut early, at, 0).unwrap();
         cases.push((early, Refused::NotZero));
-        cases.push((msg(ANSWER, 0, &[3, stage, 0, 0]), Refused::NotZero));
-        cases.push((msg(ANSWER, 0, &[3, stage, 50, 0, 5, 0]), Refused::NotZero));
+        cases.push((msg(ANSWER, 0, &[3, stage, 0]), Refused::NotZero));
+        cases.push((msg(ANSWER, 0, &[3, stage, 50, 0, 5]), Refused::NotZero));
     }
     // ANSWER: each flag that does not fit.
     let ans = |flags: u8, code: u8, rest: &[u8]| {
@@ -921,22 +920,22 @@ fn each_refusal_is_named() {
         body.extend_from_slice(rest);
         msg(ANSWER, flags, &body)
     };
-    cases.push((ans(answer::SKIPPED, 50, &[0, 0, 0]), Refused::BadFlags));
-    cases.push((ans(answer::HAS_VERSION | answer::SKIPPED, 0, &[0, 5, 0]), Refused::BadFlags));
+    cases.push((ans(answer::SKIPPED, 50, &[0, 0]), Refused::BadFlags));
+    cases.push((ans(answer::HAS_VERSION | answer::SKIPPED, 0, &[0, 5]), Refused::BadFlags));
     // An op's done answer carries both a version and the value it made, so
     // the two bits together read.
-    assert!(again(&ans(answer::HAS_VERSION | answer::HAS_RESULT, 0, &[0, 5, 1, 0])).is_ok());
+    assert!(again(&ans(answer::HAS_VERSION | answer::HAS_RESULT, 0, &[0, 5, 1])).is_ok());
     // A refusal with a result: only done carries one.
-    cases.push((ans(answer::HAS_RESULT, 50, &[0, 5, 1, 0]), Refused::BadFlags));
-    cases.push((ans(answer::HAS_CHECK, answer::WRONG_CLUSTER, &[0]), Refused::BadFlags));
-    cases.push((msg(ANSWER, 0, &[3, 3, 0, 0]), Refused::BadCode));
+    cases.push((ans(answer::HAS_RESULT, 50, &[0, 5, 1]), Refused::BadFlags));
+    cases.push((ans(answer::HAS_CHECK, answer::WRONG_CLUSTER, &[]), Refused::BadFlags));
+    cases.push((msg(ANSWER, 0, &[3, 3, 0]), Refused::BadCode));
     // A grant of 0 admits no write (field 14); one not there, a short read;
     // a byte past it, trailing.
-    cases.push((ans(answer::HAS_GRANT, 0, &[0, 0]), Refused::BadCount));
-    cases.push((ans(answer::HAS_GRANT | answer::HAS_VERSION, 0, &[0, 5, 0, 0]), Refused::BadCount));
-    cases.push((ans(answer::HAS_GRANT, 50, &[0, 5, 0]), Refused::PastEnd));
-    cases.push((ans(answer::HAS_GRANT, 0, &[0, 1, 0]), Refused::Trailing));
-    assert!(again(&ans(answer::HAS_GRANT, 50, &[0, 5, 0, 1])).is_ok());
+    cases.push((ans(answer::HAS_GRANT, 0, &[0]), Refused::BadCount));
+    cases.push((ans(answer::HAS_GRANT | answer::HAS_VERSION, 0, &[0, 5, 0]), Refused::BadCount));
+    cases.push((ans(answer::HAS_GRANT, 50, &[0, 5]), Refused::PastEnd));
+    cases.push((ans(answer::HAS_GRANT, 0, &[1, 0]), Refused::Trailing));
+    assert!(again(&ans(answer::HAS_GRANT, 50, &[0, 5, 1])).is_ok());
     // CREDIT: sub 0, the link's, or a log reader's own (spec/LOG.md pick
     // 8); its count, then nothing.
     assert!(again(&msg(CREDIT, 0, &[1, 0])).is_ok());
@@ -944,13 +943,13 @@ fn each_refusal_is_named() {
     cases.push((msg(CREDIT, 0, &[0]), Refused::PastEnd));
     cases.push((msg(CREDIT, 0, &[0, 5, 0]), Refused::Trailing));
     cases.push((msg(CREDIT, 0, &[0x80, 0, 5]), Refused::LongVarint));
-    // A check's answer: methods, a slot version, a layout and a leader.
+    // A check's answer: a slot version, a layout and a leader.
     // Each run is a first slot, a length, a group and a slot version; the
     // one group listed is group 0.
-    let check_answer = |methods: u8, runs: &[(u16, u64, u16, u32)], leader: u8| {
-        let mut b = vec![3, 0, 0, 0];
+    let check_answer = |runs: &[(u16, u64, u16, u32)], leader: u8| {
+        let mut b = vec![3, 0, 0];
         b.extend_from_slice(&RES);
-        b.extend_from_slice(&[1, 0, methods, u8::try_from(runs.len()).unwrap()]);
+        b.extend_from_slice(&[1, 0, u8::try_from(runs.len()).unwrap()]);
         for &(first, len, group, version) in runs {
             b.extend_from_slice(&first.to_le_bytes());
             put_varint(&mut b, len);
@@ -960,9 +959,8 @@ fn each_refusal_is_named() {
         b.extend_from_slice(&[1, 0, 0, 0, 0, leader]);
         msg(ANSWER, answer::HAS_CHECK, &b)
     };
-    assert!(again(&check_answer(0, &[(0, 4096, 0, 0)], 255)).is_ok());
-    cases.push((check_answer(1, &[(0, 4096, 0, 0)], 255), Refused::NotZero));
-    cases.push((check_answer(0, &[(0, 4096, 0, 1)], 255), Refused::NotZero));
+    assert!(again(&check_answer(&[(0, 4096, 0, 0)], 255)).is_ok());
+    cases.push((check_answer(&[(0, 4096, 0, 1)], 255), Refused::NotZero));
     for runs in [
         &[(0, 0, 0, 0)][..],
         &[],
@@ -974,15 +972,15 @@ fn each_refusal_is_named() {
         &[(0, 2048, 0, 0), (2048, 2048, 0, 0)],
         &[(0, 4096, 1, 0)],
     ] {
-        cases.push((check_answer(0, runs, 255), Refused::BadLayout));
+        cases.push((check_answer(runs, 255), Refused::BadLayout));
     }
-    cases.push((check_answer(0, &[(0, 4096, 0, 0)], 0), Refused::BadCode));
+    cases.push((check_answer(&[(0, 4096, 0, 0)], 0), Refused::BadCode));
     // A group's members out of order, and one member twice: they strictly
     // rise by peer id.
     let members = |peers: &[u8]| {
-        let mut b = vec![3, 0, 0, 0];
+        let mut b = vec![3, 0, 0];
         b.extend_from_slice(&RES);
-        b.extend_from_slice(&[1, 0, 0, 1, 0, 0, 0x80, 0x20, 0, 0, 0, 0, 0, 0]);
+        b.extend_from_slice(&[1, 0, 1, 0, 0, 0x80, 0x20, 0, 0, 0, 0, 0, 0]);
         b.extend_from_slice(&[1, 0, 0, 0, u8::try_from(peers.len()).unwrap()]);
         for &p in peers {
             b.extend_from_slice(&u64::from(p).to_le_bytes());

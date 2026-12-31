@@ -207,8 +207,9 @@ test('a handler reads its own write back, a row of the other group and every row
   }) as ServerOpened
   await led('orders')
   const orders = await fero('orders', { hosts: at.hosts })
-  await orders.set(['k1'], { qty: 9 })
-  await orders.set(['k2'], 'two')
+  // The rows are the server's own writes: a client writes them through the method alone.
+  await served.set(['k1'], { qty: 9 })
+  await served.set(['k2'], 'two')
   const got = await (orders.data as unknown as { k1: { take(n: number): PromiseLike<unknown> } }).k1.take(4)
   assert.deepEqual(got, { was: 9, now: { qty: 5 }, same: true, other: 'two', rows: ['k1', 'k2'] })
   await orders.close()

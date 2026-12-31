@@ -8,6 +8,7 @@ mod fresh;
 mod held;
 mod link;
 mod machines;
+mod methods;
 mod opener;
 mod own;
 mod quiet;

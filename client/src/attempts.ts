@@ -95,7 +95,7 @@ const wroteOf = (a: Attempt, { places, version, skipped }: Answer): readonly Slo
 }
 
 const refusal = (a: Attempt, ans: Answer, outcome: 'refused' | 'unknown'): Error =>
-  refusalOf(ans, { ...(a.body.kind === 'call' && ans.code === BAD_PATH ? MISPLACED : {}), outcome, resource: a.resource, key: keyOf(a), attempt: a.name, retryAfter: ans.retryAfter ?? undefined }, a.body.kind === 'item' && a.body.kept === true)
+  refusalOf(ans, { ...(a.body.kind === 'call' && ans.code === BAD_PATH ? MISPLACED : {}), outcome, resource: a.resource, key: keyOf(a), attempt: a.name, retryAfter: ans.retryAfter ?? undefined }, a.body)
 
 /** The attempts not ended. */
 export class Attempts {

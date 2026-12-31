@@ -14,6 +14,8 @@
 // - On `methods` (server/DESIGN.md 2.9), a call, with a chance of 100 in 1,000: one of `totals`' eight
 //   methods with a value below 1,000, on `totals.<p>`, `p` one of the six partitions, but `fan` on
 //   the root, with the partition its value names, v mod 6. The heal waits for every call to end.
+//   `totals` is written through its methods alone: a write drawn for it is a call of `stamp`, but
+//   for one in a hundred, a plain write (`#refused`).
 // - On `churn` (client DESIGN 5.1), at each write drawn: with a chance of 150 in 1,000 a remove of
 //   the row in place of its set; with a chance of 300 in 1,000 a write to a row whose last write is
 //   not answered, in place of skipping it.
@@ -277,11 +279,11 @@ export class App {
     if (this.takeAway !== null && !healing) this.#take(this.takeAway)
     if (!healing) this.reads?.tick()
     if (this.#still !== null) {
-      if (!healing) this.#write()
+      if (!healing) this.#write(healing)
       return
     }
     if (healing && !this.writeInHeal) return
-    this.#write()
+    this.#write(healing)
     if (!healing) this.#read()
     if (!healing) this.#call()
   }
@@ -290,9 +292,11 @@ export class App {
   #call(): void {
     const d = this.#calling
     if (d === null || !d.chance(100)) return
-    const method = METHODS[d.below(METHODS.length)] as string
-    const part = d.below(PARTS.length)
-    const v = d.below(1000)
+    this.#callOf(METHODS[d.below(METHODS.length)] as string, d.below(PARTS.length), d.below(1000))
+  }
+
+  /** The call `method(v)` on `totals`' partition `part`, unless one waits there. */
+  #callOf(method: string, part: number, v: number): void {
     const f = this.#opened.get(CALLED)
     // A root call's `fan` stamps the partition its value names: its row is that one.
     const root = method === 'fan'
@@ -384,7 +388,7 @@ export class App {
   made(): number { return this.#made }
 
   /** A write, with a chance of 300 in 1,000; on `still` the next set, one a tick. */
-  #write(): void {
+  #write(healing: boolean): void {
     const still = this.#still
     let name: string
     let part: number
@@ -394,6 +398,11 @@ export class App {
       part = this.#draw.below(PARTS.length)
       // On `churn`, row `p3` once taken away is not written again (`TakeAway`).
       if (this.takeAway?.retired === true && name === 'orders' && PARTS[part] === PART_LINK) return
+      if (this.#calling !== null && name === CALLED && !this.#calling.chance(10)) {
+        const v = this.#calling.below(1000)
+        if (!healing) this.#callOf('stamp', part, v)
+        return
+      }
     } else {
       if (this.#made >= still.sets) return
       name = 'orders'
@@ -449,6 +458,7 @@ export class App {
         return
       }
       const text = ack.version
+      this.#refused(name, key, 'done')
       const v = readVersionText(text)
       w.answer = { done: true, version: text }
       this.#history.answerWrite(op, { done: true, version: v, text })
@@ -460,12 +470,19 @@ export class App {
       if (!this.#inside(e, `a write to ${name} row ${key}`)) return
       const fe = e as FeroError
       w.answer = { done: false, code: fe.code }
+      this.#refused(name, key, fe.code)
       this.#history.answerWrite(op, { done: false, code: fe.code, outcome: fe.outcome })
       if (fe.code === 'conflict' && fe.current !== undefined) {
         this.#see(row, fe.current)
         this.saw(name, key, fe.current)
       }
     })
+  }
+
+  /** On `methods`, a plain write to `totals` ended `code`: `methods-only` (`write-surface.14`), or with no answer in time. */
+  #refused(name: string, key: string, code: string): void {
+    if (this.#calling === null || name !== CALLED || code === 'methods-only' || code === 'timeout' || code === 'unknown') return
+    this.fault ??= `monitor: methods-only: client ${this.#process}: a plain write to ${name} row ${key} told ${code}`
   }
 
   /**

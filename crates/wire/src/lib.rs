@@ -194,10 +194,9 @@ pub enum Refused {
     /// disk id (7.3 `HELLO` fields 5 and 7), a
     /// hint's fields 3, 6, 7, 10 and 19, a write's or a hint's path, a root
     /// call's fields 6, 7 and 10, an ask's or an answer's stage of 1 or 2,
-    /// not built yet (7.5, 11.6), a resource check answer's method count,
-    /// and a layout run's slot version (7.5 field 12), until the slices
-    /// that give them their bytes; and a log reader's `CREDIT` where a
-    /// link's is read. A hint's field 13, its count, is
+    /// not built yet (7.5, 11.6), and a layout run's slot version (7.5
+    /// field 12), until the slices that give them their bytes; and a log
+    /// reader's `CREDIT` where a link's is read. A hint's field 13, its count, is
     /// [`Refused::BadCount`].
     NotZero,
     /// A frame whose body is past the cap its reader's caller gives (SHAPES

@@ -10,7 +10,7 @@ const lot = { price, step, by: '', ends: Date.now() + seconds * 1000 }
 try {
   // The board keeps every lot, so a name is taken once and a lot that closed never opens again.
   await board.data[name].set(lot, { if: { absent: true } })
-  await lots.data[name].set(lot, { ttl: `${seconds}s` })
+  await lots.data[name].start(lot)
   console.log(`${name} is open for ${seconds} s, from ${price}, in steps of ${step}`)
 } catch (e) {
   if (!(e instanceof FeroError && e.code === 'conflict')) throw e

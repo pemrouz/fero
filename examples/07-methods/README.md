@@ -23,6 +23,8 @@ the row: { stock: 3, sold: 2 }
 - `at` says where it may be called: a call elsewhere is refused `bad-path`, and your code does not
   run. A plain function, `sell(n, ctx) { ... }`, is called on the whole table: `shop.data.sell(2)`.
 - What the method returns is the caller's answer. It comes once the method's writes are safe.
+- With methods, a table is changed through them alone: a client's own `tea.set(...)` is refused
+  `methods-only`, and the answer names the methods. The server's own writes go.
 - What it throws reaches the caller as a `FeroError` with the code `threw`, and your words in
   `reason`.
 - Always `await` a write in a method. Then, if it is refused, the caller gets its code, as the sale

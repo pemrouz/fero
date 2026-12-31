@@ -639,7 +639,7 @@ const callAsk = (n: number, number: number, callId: number, row: string | null) 
 })
 const answer = (n: number, code: number) => (w: Writer) => putAnswer(w, {
   ask: n, stage: 0, code, version: null, skipped: false, retryAfter: code === RETRY ? 10 : null, where: null, current: null,
-  reason: code === THREW ? 'boom' : null, result: code === 0 ? { value: 'totals.p3' } : null, methods: 0, check: null, home: null,
+  reason: code === THREW ? 'boom' : null, result: code === 0 ? { value: 'totals.p3' } : null, check: null, home: null,
 })
 
 interface CallPlant {
@@ -844,7 +844,7 @@ const writeAsk = (n: number, copy: number, number = 1) => (w: Writer) => putAsk(
   rows: [], path: [], item: { kind: 'write', write: { change: { type: 'update', rows: ['p3'], path: [], at: null, value: 5 }, guard: { kind: 'none' } } }, call: null,
 })
 const writeAnswer = (n: number, code = 0) => (w: Writer) => putAnswer(w, {
-  ask: n, stage: 0, code, version: code === 0 ? parts(1) : null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null, home: null,
+  ask: n, stage: 0, code, version: code === 0 ? parts(1) : null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, check: null, home: null,
 })
 
 test('taken: a write told done by an older copy\'s answer is red; by its latest copy\'s, or before a later copy\'s answer it waited for, green', () => {
@@ -1031,7 +1031,7 @@ const hint = (n: number) => (w: Writer) => putAsk(w, {
   copy: 0, callId: 0, timeLeft: 5000, stage: 0, rows: [], path: [], item: null, call: null,
 })
 const checked = (n: number, id: Uint8Array) => (w: Writer) => putAnswer(w, {
-  ask: n, stage: 0, code: 0, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0,
+  ask: n, stage: 0, code: 0, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null,
   check: { resource: id, version: 1, incarnation: 0, layout: [{ first: 0, len: 4096, group: 0 }], groups: [{ number: 0, incarnation: 0, members: [{ peer: 1n, id: ID, address: 'a:1' }], leader: 255 }] }, home: null,
 })
 

@@ -97,7 +97,7 @@ test('a listened kind 7 item and a kind 8 item read whole', () => {
 const answered = (link: number, ask: number, said = ask, run = 0, after: number | null = null): Uint8Array => body((w) => {
   w.u32(link); w.varint(ask); w.varint(run)
   const code = after === null ? 0 : RETRY
-  putAnswer(w, { ask: said, stage: 0, code, version: after === null ? { epoch: 0, seq: 3 } : null, skipped: false, retryAfter: after, where: null, current: null, reason: null, result: null, methods: 0, check: null, home: null })
+  putAnswer(w, { ask: said, stage: 0, code, version: after === null ? { epoch: 0, seq: 3 } : null, skipped: false, retryAfter: after, where: null, current: null, reason: null, result: null, check: null, home: null })
 })
 
 test('kind 9 reads whole, named by its ask number and its number in a run', () => {

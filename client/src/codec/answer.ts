@@ -10,15 +10,15 @@
 // | 6 | retry after | varint, milliseconds | code no-leader, moved, retry or 70 to 89 |
 // | 7 | where | text | code moved |
 // | 8 | current | a position | code conflict or fenced |
-// | 9 | reason | text | code rule, invalid, schema or threw |
+// | 9 | reason | text | code rule, invalid, schema, threw, no-such-method or methods-only |
 // | 10 | result | a value | flag bit 2 |
-// | 11 | method table version | varint; 0 until slice 4 | always |
 // | 12 | resource check answer | see below | flag bit 1 |
 // | 13 | home incarnation | varint | code wrong-cluster |
 // | 14 | grant | varint, 1 or more (BadCount for 0) | flag bit 4 |
 // | 15 | places | a cursor's fields 4 to 6, 0 to 16 slots | flag bit 5 |
 //
-// The bytes say which fields follow, so a reader needs no memory of the ask. **One legal
+// The bytes say which fields follow, so a reader needs no memory of the ask; none
+// has number 11. **One legal
 // form**: bits 0, 2, 3 and 5 only with code 0; at most one of bits 0, 3 and 5; bits 2 and 3
 // together only as bits 2 and 3 are, with code 0: an op's done answer, its version and the value
 // it made; bit 1 never with wrong-cluster (124), since a failed check is answered with it clear. Flags that
@@ -27,7 +27,7 @@
 // flags, so an unnamed code is BadCode: the client never reads a refusal it cannot name.
 //
 // **Field 12**, in order: the resource id (id16); the protocol version (u8); the home group's
-// incarnation (varint); the method table, a varint count, 0 until slice 4 (NotZero); the layout,
+// incarnation (varint); the layout,
 // a varint count of runs, each a first slot (u16), a length (varint), a group number (u16) and
 // the slot's version as four zero bytes (NotZero); the groups, a varint count, each a group
 // number (u16), an incarnation (varint), a varint count of members, each a peer id (u64, a
@@ -39,12 +39,11 @@
 // its group's count of members, or 255 (BadCode). As in wire, a run whose group is not listed
 // is found only once every group is read, so a later group's own fault is named first.
 //
-// The ask number, the retry after, the method table version and the incarnations, field 13's
-// too, are JavaScript numbers, refused UnsafeNumber from 2^53 once every other check has passed. A run's
+// The ask number, the retry after and the incarnations, field 13's too, are JavaScript numbers, refused UnsafeNumber from 2^53 once every other check has passed. A run's
 // length is a JavaScript number too: one past 4,096 is BadLayout already. A client only reads
 // one: the writer is the server's half of the tests' (client/test/server-half.ts).
 import { Reader, Refused, SAFE_END } from './num.ts'
-import { CONFLICT, DONE, FENCED, INVALID, MOVED, RULE, SCHEMA, THREW, WRONG_CLUSTER, isNamed } from './code.ts'
+import { CONFLICT, DONE, FENCED, INVALID, METHODS_ONLY, MOVED, NO_SUCH_METHOD, RULE, SCHEMA, THREW, WRONG_CLUSTER, isNamed } from './code.ts'
 import { SLOTS } from './slot.ts'
 import { readText } from './text.ts'
 import { readValue } from './value.ts'
@@ -75,21 +74,21 @@ export const hasRetry = (code: number): boolean => (code >= 140 && code <= 142) 
 export const hasWhere = (code: number): boolean => code === MOVED
 /** Whether a code carries field 8, current: conflict and fenced. */
 export const hasCurrent = (code: number): boolean => code === CONFLICT || code === FENCED
-/** Whether a code carries field 9, reason: rule, invalid, schema and threw. */
-export const hasReason = (code: number): boolean => code === RULE || code === INVALID || code === SCHEMA || code === THREW
+/** Whether a code carries field 9, reason: rule, invalid, schema and threw, the app's own words; no-such-method and methods-only, the names of the resource's methods. */
+export const hasReason = (code: number): boolean => code === RULE || code === INVALID || code === SCHEMA || code === THREW || code === NO_SUCH_METHOD || code === METHODS_ONLY
 /** Whether a code carries field 13, home incarnation: wrong-cluster. */
 export const hasHome = (code: number): boolean => code === WRONG_CLUSTER
 
-/** One run of a layout (field 12, part 5): `len` slots from `first`, held by group `group`. */
+/** One run of a layout (field 12, part 4): `len` slots from `first`, held by group `group`. */
 export interface LayoutRun { first: number, len: number, group: number }
 
-/** One member of a group (field 12, part 6). The peer id is 8 bytes, a bigint. */
+/** One member of a group (field 12, part 5). The peer id is 8 bytes, a bigint. */
 export interface Member { peer: bigint, id: Uint8Array, address: string }
 
-/** One group (field 12, part 6). `leader` is an index into `members`, 255 for none. */
+/** One group (field 12, part 5). `leader` is an index into `members`, 255 for none. */
 export interface Group { number: number, incarnation: number, members: Member[], leader: number }
 
-/** A resource check's answer (field 12). Its method table is empty until slice 4, so it is not here. */
+/** A resource check's answer (field 12). */
 export interface CheckAnswer { resource: Uint8Array, version: number, incarnation: number, layout: LayoutRun[], groups: Group[] }
 
 /**
@@ -107,7 +106,6 @@ export interface Answer {
   current: Parts | null
   reason: string | null
   result: { value: unknown } | null
-  methods: number
   check: CheckAnswer | null
   /** Field 13: the answering server's home incarnation for the checked name, 0 when it holds no copy. */
   home: number | null
@@ -138,7 +136,6 @@ const readCheckAnswer = (r: Reader): CheckAnswer => {
   const resource = readId16(r)
   const version = r.u8()
   const incarnation = r.varintOrBig()
-  if (r.varintOrBig() !== 0) throw new Refused('NotZero', 'a method table')
   const runs = r.varintOrBig()
   const layout: LayoutRun[] = []
   let next = 0
@@ -200,7 +197,6 @@ export const readAnswer = (flags: number, body: Uint8Array): Answer => {
   const current = hasCurrent(code) ? readPosition(r) : null
   const reason = hasReason(code) ? readText(r) : null
   const result = flags & HAS_RESULT ? { value: readValue(r) } : null
-  const methods = r.varintOrBig()
   const check = flags & HAS_CHECK ? readCheckAnswer(r) : null
   const home = hasHome(code) ? r.varintOrBig() : null
   const grant = flags & HAS_GRANT ? r.varintOrBig() : null
@@ -208,12 +204,12 @@ export const readAnswer = (flags: number, body: Uint8Array): Answer => {
   if (grant === 0) throw new Refused('BadCount', 'a grant of 0')
   const places = flags & HAS_PLACES ? readSlots(r, true, PLACES_MOST) : null
   if (!r.done()) throw new Refused('Trailing')
-  if (!(ask < SAFE_END && (retryAfter === null || retryAfter < SAFE_END) && methods < SAFE_END && (home === null || home < SAFE_END)
+  if (!(ask < SAFE_END && (retryAfter === null || retryAfter < SAFE_END) && (home === null || home < SAFE_END)
     && (grant === null || grant < SAFE_END)
     && (check === null || (check.incarnation < SAFE_END && check.groups.every((g) => g.incarnation < SAFE_END))))) {
     throw new Refused('UnsafeNumber', 'a number of 2^53 or more')
   }
-  const a: Answer = { ask, stage, code, version, skipped: (flags & SKIPPED) !== 0, retryAfter, where, current, reason, result, methods, check, home }
+  const a: Answer = { ask, stage, code, version, skipped: (flags & SKIPPED) !== 0, retryAfter, where, current, reason, result, check, home }
   if (grant !== null) a.grant = grant
   if (places !== null) a.places = places
   return a

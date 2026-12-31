@@ -12,6 +12,7 @@ import { Main, useMain } from '../main.ts'
 import { AGAIN, CALL, LEADERSHIP, NOTICES, OPENED, readItems } from '../items.ts'
 import { fero, type ServerOpened } from '../open.ts'
 import type { FieldList, ReadQuery } from '../line.ts'
+import type { Methods } from '../handler/methods.ts'
 import { aroundMain, ID, callItem, leadership, opened, scripted, settle, take, type Script } from './stub.ts'
 import { Reader, Writer } from '../../client/src/codec/num.ts'
 import { readSteps } from '../../client/src/codec/change.ts'
@@ -32,8 +33,8 @@ const withData = async (fn: (o: { line: Script, m: Main, rows: Rows, lines: stri
 }
 
 /** Opens `orders` (number 1) on `m`, its kind 10 taken. */
-const open = (line: Script, m: Main): void => {
-  void m.open('orders')
+const open = (line: Script, m: Main, methods: Methods | null = null): void => {
+  void m.open('orders', true, methods)
   line.takes.push(take([OPENED, opened(1)]))
   m.turn()
 }
@@ -425,12 +426,11 @@ test('a call after the notices in one take sees data told first (the flush at th
     rows.put('p0', 1)
     rows.put('p3', 1)
     line.takes.push(take([LEADERSHIP, leadership(0, true, 1)]))
-    open(line, m)
-    const d = m.data('orders')
     const { sets, obj } = mirror()
-    d.connect(obj, 'v')
     let seen = -1
-    m.giveMethods('orders', { peek: { at: 'row', run: () => { seen = sets.length } } })
+    open(line, m, { peek: { at: 'row', run: () => { seen = sets.length } } })
+    const d = m.data('orders')
+    d.connect(obj, 'v')
     line.takes.push(take(...rows.items([['p0', 10]], 'listened'), [CALL, callItem(9, 0, 'peek', null, ['p3'])]))
     m.turn()
     assert.equal(seen, 2, 'the handler ran after the take was told: the initial set and the commit')

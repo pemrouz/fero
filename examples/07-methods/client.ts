@@ -1,10 +1,10 @@
-// Sells tea by calling the server's method.
+// Fills the shelf and sells tea by calling the server's methods.
 import { fero, FeroError } from '../../server/index.ts'
 
 const shop: any = await fero('shop')
 const tea = shop.data.tea
 
-await tea.set({ stock: 5, sold: 0 })
+await tea.fill(5)
 
 for (const n of [2, 4, 0.5]) {
   try {

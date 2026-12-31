@@ -1,12 +1,11 @@
-= {"form":"answer","ask":"3","stage":"0","code":"0","version":null,"skipped":false,"retry_after":null,"where":null,"current":null,"reason":null,"result":["undefined"],"methods":"0","check":null,"home":null,"places":[{"slot":"9","at":{"epoch":"0","seq":"77"}},{"slot":"4095","at":{"epoch":"3","seq":"300"}}]}
+= {"form":"answer","ask":"3","stage":"0","code":"0","version":null,"skipped":false,"retry_after":null,"where":null,"current":null,"reason":null,"result":["undefined"],"check":null,"home":null,"places":[{"slot":"9","at":{"epoch":"0","seq":"77"}},{"slot":"4095","at":{"epoch":"3","seq":"300"}}]}
 21           # SHAPES 7.2 field 1 verb: 0x21, ANSWER (11.1)
 24           # SHAPES 7.2 field 2 flags: bit 2 result, bit 5 places
-0f 00 00 00  # SHAPES 7.2 field 3 length: u32, 15 bytes of body
+0e 00 00 00  # SHAPES 7.2 field 3 length: u32, 14 bytes of body
 03           # SHAPES 7.5 ANSWER field 1 ask number: 3
 00           # SHAPES 7.5 ANSWER field 2 stage: 0
 00           # SHAPES 7.5 ANSWER field 3 code: 0, done
 02           # SHAPES 7.5 ANSWER field 10 result: undefined, what a handler that returns nothing gives
-00           # SHAPES 7.5 ANSWER field 11 method table version: 0
 02           # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: count, 2
 09 00        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: slot, u16, 9
 00 4d        # SHAPES 7.5 ANSWER field 15 places, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 77

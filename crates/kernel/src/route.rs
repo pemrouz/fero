@@ -47,7 +47,7 @@ use rule::rule;
 use wire::answer::{put_answer, put_check_answer, put_granted, Answer as Said, Group as CheckGroup, Member, Run};
 use wire::answer::{Grant, DONE, NO_LEADER_HINT, WRONG_CLUSTER};
 use wire::ask::{ask as read_ask, Ask, AskKind, AskParts, Item};
-use wire::code::RETRY;
+use wire::code::{METHODS_ONLY, RETRY};
 use wire::frame::{self, ANSWER, ASK, CAP, CREDIT, END, HEAD, SUB};
 use wire::line::call::OPEN;
 use wire::line::item;
@@ -265,7 +265,22 @@ impl Node {
         };
         // 4. The slot and its group.
         let group = slot_group(slot);
-        let h = self.resources[&number].groups[ix(u32::from(group))].as_ref().expect(
+        let r = &self.resources[&number];
+        // `methods-only`: a client's plain write or mark where this server
+        // has methods, whoever leads; no record (spec/METHODS.md pick 19).
+        if !r.methods.is_empty()
+            && parts.is_some()
+            && link & LOCAL == 0
+            && self.links.role(link) == Some(Role::Client)
+            && ((write && rule!("write-surface.14", true, off = false))
+                || (!write && rule!("write-surface.15", true, off = false)))
+        {
+            let names = r.methods.clone();
+            let answer = Said { reason: Some(&names), ..said(a.ask, METHODS_ONLY) };
+            self.answer_with(link, &answer, owed.then_some(number), None, out);
+            return;
+        }
+        let h = r.groups[ix(u32::from(group))].as_ref().expect(
             "kernel: an ask for the other group's slot on a thread is the hub's fault: it routes each ask by its \
              slot (spec/SHELL.md 2.15)",
         );
@@ -715,10 +730,9 @@ pub(crate) const LAYOUT: [Run; 2] = [Run { first: 0, len: 2048, group: 0 }, Run 
 // The layout splits the slots where Node's groups do.
 const _: () = assert!(SPLIT == 2048 && SLOTS == 4096);
 
-/// An answer of `code` to ask `ask`, every other field empty: stage 0,
-/// method table version 0, and on `wrong-cluster` home incarnation 0
-/// (SHAPES 7.5 `ANSWER`), as every name's is while the resource check in
-/// `ask` passes only incarnation 0.
+/// An answer of `code` to ask `ask`, every other field empty: stage 0, and
+/// on `wrong-cluster` home incarnation 0 (SHAPES 7.5 `ANSWER`), as every
+/// name's is while the resource check in `ask` passes only incarnation 0.
 pub(crate) fn said<'a>(ask: u64, code: u8) -> Said<'a> {
     Said { retry_after: crate::full::retry_after(code), ..Said::of(ask, code) }
 }

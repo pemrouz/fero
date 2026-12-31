@@ -184,6 +184,8 @@ const CASES: &[&str] = &[
     "msg-answer-retry",
     "msg-answer-read-only",
     "msg-answer-threw",
+    "msg-answer-no-such-method",
+    "msg-answer-methods-only",
     "msg-answer-invalid",
     "msg-answer-schema",
     "msg-answer-wrong-cluster",
@@ -213,7 +215,6 @@ const CASES: &[&str] = &[
     "bad-msg-answer-code-255",
     "bad-msg-answer-code-76",
     "bad-msg-answer-code-89",
-    "bad-msg-answer-check-methods",
     "bad-msg-answer-slot-version",
     "bad-msg-answer-run-empty",
     "bad-msg-answer-runs-overlap",
@@ -614,7 +615,7 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
             // before reads as it did.
             let places = a.places.map(|p| slots(Reader::new(p).places().unwrap()));
             format!(
-                "{{\"form\":\"answer\",\"ask\":{},\"stage\":{},\"code\":{},\"version\":{},\"skipped\":{},\"retry_after\":{},\"where\":{},\"current\":{},\"reason\":{},\"result\":{},\"methods\":{},\"check\":{},\"home\":{}{}{}}}",
+                "{{\"form\":\"answer\",\"ask\":{},\"stage\":{},\"code\":{},\"version\":{},\"skipped\":{},\"retry_after\":{},\"where\":{},\"current\":{},\"reason\":{},\"result\":{},\"check\":{},\"home\":{}{}{}}}",
                 num(a.ask),
                 num(a.stage),
                 num(a.code),
@@ -625,7 +626,6 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
                 opt(a.current, version),
                 opt(a.reason, text),
                 opt(a.result, value_of),
-                num(a.methods),
                 opt(a.check, |c| check_answer(&c)),
                 opt(a.home, num),
                 grant.map_or_else(String::new, |g| format!(",\"grant\":{}", num(g))),
