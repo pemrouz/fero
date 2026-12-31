@@ -240,6 +240,7 @@ A hole is a number the server will never have, so the next copy's "number before
 
 - a refusal of copy 0 (`client-sessions.7`, the writer's half);
 - a not-now code (70 to 89) or `wrong-cluster`, on any copy: the leader gives it before it reads the stream's table, and logs nothing;
+- `methods-only`, on any copy: the server that receives the write gives it, and logs nothing ([METHODS](../spec/METHODS.md) pick 19);
 - a call's `too-large`, on any copy: no batch can hold its record, so the leader logs none ([SHELL](../spec/SHELL.md) 2.6);
 - a call's `unknown`, its deadline or its lost link;
 - an attempt that never left, and one answered `closed`.

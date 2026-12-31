@@ -404,12 +404,13 @@ const holes = (v: SeedView): void => {
  * Whether an answer leaves its write's number a hole, by the client's list (client/DESIGN.md 2.4,
  * "Holes"): a refusal with no record, outcome `refused`; and, outcome `unknown` where an earlier
  * copy may have been taken, a not-now code (70 to 89) or `wrong-cluster` on any copy, which the
- * leader gives before it reads the stream's table, and `closed`.
+ * leader gives before it reads the stream's table, `methods-only`, which the server that receives the
+ * write gives, and `closed`.
  */
 const leavesHole = (a: NonNullable<WriteOp['answer']>): boolean => {
   if (a.done) return false
   const n = codeNumber(a.code)
-  return a.outcome === 'refused' || (n >= 70 && n < 90) || a.code === 'wrong-cluster' || a.code === 'closed'
+  return a.outcome === 'refused' || (n >= 70 && n < 90) || ['wrong-cluster', 'methods-only', 'closed'].includes(a.code)
 }
 
 /**

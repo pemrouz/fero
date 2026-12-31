@@ -4,7 +4,7 @@
 import { rule } from './rule.ts'
 import { type AskBody, type AskNumbers } from './codec/ask.ts'
 import { type Step } from './codec/change.ts'
-import { TOO_LARGE } from './codec/code.ts'
+import { METHODS_ONLY, TOO_LARGE } from './codec/code.ts'
 import { type AttemptName } from './error.ts'
 import { type Stream } from './stream.ts'
 
@@ -117,11 +117,12 @@ export const isLatest = (copy: number, a: Attempt): boolean =>
 
 /**
  * Whether a refusal adds no record on any copy (the server page's 2.5): a not-now code (70 to
- * 89), which the leader gives before it reads the stream table. Not `bad-shape`: since V5-50
+ * 89), which the leader gives before it reads the stream table, and `methods-only`, which any
+ * server gives before it looks for a leader (`write-surface.14`). Not `bad-shape`: since V5-50
  * the kernel answers it for a field write below bytes (`shape-rule.3`) and logs it on a resend,
  * as any final refusal (`client-sessions.7`), so it reads as `conflict` does.
  */
-export const neverLogged = (code: number): boolean => code >= 70 && code < 90
+export const neverLogged = (code: number): boolean => (code >= 70 && code < 90) || code === METHODS_ONLY
 
 /**
  * Whether a refusal on `copy` was left out of the log, so its number is a hole: a first send's
