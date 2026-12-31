@@ -120,6 +120,11 @@ test('node alone where it can not be the folder\'s own is refused, and says what
   const later = await node(p, '--fero.run=own', '--fero.project=other')
   assert.equal(await later.code, 1)
   assert.match(later.err.join('\n'), /it holds project "shop-\w+@own", not "other@own".*start this one beside it/s)
+  // Rows in an older form stay as they are, and the way on is named.
+  p.write('.fero/old/m1/e1/journal-1-1', 'rows')
+  const old = await node(p, '--fero.run=old')
+  assert.equal(await old.code, 1)
+  assert.match(old.err.join('\n'), /dir-version \(refused\): .*journal-1-1.*Another version of fero wrote it\..* or start with no rows: fero run --as <name>/s)
   // With a name of its own it starts beside them.
   const beside = await node(p, '--fero.run=b')
   assert.match(beside.err.join('\n'), /run b of this folder/)

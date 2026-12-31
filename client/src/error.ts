@@ -43,11 +43,10 @@ const HINTS: Readonly<Record<string, string>> = {
   'lapsed': 'Write again: its session lapsed before a server took it, so it never landed.',
   'absent-row': 'Write the whole row first.',
   'threw': 'The method threw; read its reason. Writes it made before the throw stay.',
-  'timeout': 'Look at the row to learn whether the attempt committed; fero did not send it again.',
-  'unknown': 'Look at the row to learn whether the attempt committed; fero did not send it again.',
   'closed': 'Open the resource again to write: this handle is closed.',
   'config': 'Fix the open\'s options.',
   'dir-held': 'Stop the server that holds the dir, or give this one a dir of its own.',
+  'dir-version': 'Another version of fero wrote it. Go on with that version, or start with no rows: fero run --as <name>, or in a new dir.',
   'wrong-cluster': 'Check the name and the hosts: the server holds another resource of that name, or none.',
   'wrong-project': 'Check the project and the hosts: the server serves another project.',
 }
@@ -67,7 +66,7 @@ export const hintOf = (code: Code): string => {
   if (n >= 1 && n < 50) return 'Fix the call: sent again, it fails the same way.'
   if (n >= 50 && n < 70) return 'The state said no: read the row and decide.'
   if (n >= 70 && n < 90) return 'Slow down, and try again after retryAfter.'
-  if (n >= 90 && n < 100) return 'Look at the row to learn whether the attempt committed.'
+  if (n >= 90 && n < 100) return 'Look at the row to learn whether the attempt committed; fero did not send it again.'
   if (n >= 100 && n < 120) return 'The read or the link ended: open it again.'
   if (n >= 120 && n < 140) return 'Fix the open.'
   return 'fero acts on this code by itself.'
