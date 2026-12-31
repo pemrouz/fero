@@ -267,6 +267,18 @@ fn n_check_a_word_on_a_log_end_that_moved_counts_for_nothing() {
     t.done();
 }
 
+/// Each rule of a checked write, switched off, turns its test red.
+#[cfg(feature = "switch")]
+#[test]
+fn n_check_each_rule_switched_off_bites() {
+    for (id, test) in [
+        ("app-judging.1", "nodes::check::n_check_a_word_on_a_log_end_that_moved_counts_for_nothing"),
+        ("app-judging.2", "nodes::check::n_check_a_write_waits_for_the_word_and_then_lands"),
+    ] {
+        bites(id, test);
+    }
+}
+
 #[test]
 fn n_check_a_call_waits_behind_a_write_of_its_own_stream_alone_and_a_marked_write_never() {
     let mut t = checked();

@@ -25,6 +25,7 @@ use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use rule::rule;
 use wire::ask::ask as read_ask;
 use wire::line::item;
 use wire::num::{ix, put_u16, put_varint};
@@ -254,7 +255,8 @@ impl Node {
     fn as_looked(&mut self, at: At, look: &Look, asks: &VecDeque<Waiting>, out: &mut NodeOut) -> bool {
         let (number, group) = (at.0, slot_group(at.1));
         for again in [false, true] {
-            if self.passes_on(at, asks) || self.stamp_at(at) != look.stamp {
+            // Off, the word counts whatever joined the slot meanwhile.
+            if self.passes_on(at, asks) || rule!("app-judging.1", self.stamp_at(at) != look.stamp, off = false) {
                 return false;
             }
             match self.resources[&number].groups[ix(u32::from(group))].as_ref().expect(HELD).g.fit(look.need) {

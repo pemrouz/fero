@@ -344,8 +344,9 @@ impl Node {
             }
             let reply =
                 Reply { link, tag: OWED * u32::from(owed) + WRITE * u32::from(write), ask: a.ask, session: a.stream };
-            // A write the app checks waits for its check (`checks.rs`).
-            if self.resources[&number].checked {
+            // A write the app checks waits for its check (`app-judging.2`;
+            // `checks.rs`). Off, it is judged as any other.
+            if rule!("app-judging.2", self.resources[&number].checked, off = false) {
                 let checked = match &parts {
                     Some(AskParts { item: Item::Write(w), .. }) => !w.marked,
                     Some(_) => false,
