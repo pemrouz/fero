@@ -15,6 +15,13 @@ sell 0.5: threw sell a whole number, 1 or more
 the row: { stock: 3, sold: 2 }
 ```
 
+You can call them without a program of your own, too: the row, the method, its value.
+
+```sh
+fero call shop tea sell 1
+fero call shop tea fill 5
+```
+
 ## What to look at
 
 - `sell: { at: 'row', run(n, ctx) { ... } }` declares it, and `shop.data.tea.sell(2)` calls it on the

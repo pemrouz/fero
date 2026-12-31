@@ -9,7 +9,7 @@ await fero('shop', {
     // It acts alone on the row: no other sale comes between what it reads and what it writes.
     sell: { at: 'row', async run(n: number, ctx: any) {
       if (!Number.isInteger(n) || n < 1) throw new Error('sell a whole number, 1 or more')
-      const { stock, sold } = await ctx.at.get()
+      const { stock, sold } = await ctx.at.get() ?? { stock: 0, sold: 0 }
       if (n > stock) throw new Error(`only ${stock} left`)
       ctx.at.set({ stock: stock - n, sold: sold + n })
       return { left: stock - n }
