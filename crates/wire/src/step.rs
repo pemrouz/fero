@@ -15,7 +15,7 @@
 //! | 2 | link and ask number | a `u32`, then a `varint`: the call it is of |
 //! | 3 | end | only with bit 0: a code `u8`, 0 for a return value, else one SHAPES 11.7 names; then a value, the return value or the reason |
 //! | 4 | writes | a `varint` count, then each write as SHAPES 7.5 fields 14 to 16 (an op): all the step made so far, in order; none beside a code |
-//! | 5 | reads | only without bit 0: a `varint` count, then each a `u8`, 0 for a row and 1 for a partition, and its row key |
+//! | 5 | reads | only without bit 0: a `varint` count, then each a `u8`, 0 for a row, 1 for a partition and 2 for a place in a row, its row key, and with 2 its path, of a step or more |
 //!
 //! The read is strict and in place, and refuses by name what SHAPES 10.2
 //! makes illegal ([`Refused::BadHand`]), and all that the readers of a
@@ -53,7 +53,9 @@ pub mod said {
     /// a write with none; then each read's rows. A row read is [`GONE`],
     /// [`ROW`], its version and its value, or [`WROTE`] and its value; a
     /// partition is a `varint` count and that many rows there, each its
-    /// row key and then as a row read.
+    /// row key and then as a row read. A place in a row is as a row read,
+    /// with a `varint` before its value: how many steps of its path are
+    /// left ([`crate::edit::reach`]).
     pub const STANDS: u8 = 0;
     /// One of its writes is refused: which, a `varint` from 0; the code, a
     /// `u8`; then 0, or 1 and the version a `conflict` or a `fenced` names.
@@ -106,7 +108,14 @@ pub struct Look<'a> {
     pub partition: bool,
     /// The row key.
     pub key: Steps<'a>,
+    /// Where in the row; no step for a whole one, and for a partition.
+    pub path: Steps<'a>,
 }
+
+/// The forms of a read, its first byte.
+const ROW: u8 = 0;
+const PARTITION: u8 = 1;
+const PLACE: u8 = 2;
 
 /// A walk of a question's writes, or of its reads, made by the strict read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,8 +208,16 @@ pub fn put_question(out: &mut Vec<u8>, (link, ask): (u32, u64), flags: u8, end: 
 
 /// Appends one read of a look, `key` a row key's bytes.
 pub fn put_look(out: &mut Vec<u8>, partition: bool, key: &[u8]) {
-    out.push(u8::from(partition));
+    out.push(if partition { PARTITION } else { ROW });
     out.extend_from_slice(key);
+}
+
+/// Appends a read of the place `path` in the row of `key`, each a list's
+/// bytes.
+pub fn put_look_at(out: &mut Vec<u8>, key: &[u8], path: &[u8]) {
+    out.push(PLACE);
+    out.extend_from_slice(key);
+    out.extend_from_slice(path);
 }
 
 impl<'a> Reader<'a> {
@@ -237,17 +254,17 @@ impl<'a> Reader<'a> {
 
     fn look(&mut self) -> Result<Look<'a>, Refused> {
         let mut r = *self;
-        let partition = match r.u8()? {
-            0 => false,
-            1 => true,
-            _ => return Err(Refused::BadHand),
-        };
+        let form = r.u8()?;
+        if form > PLACE {
+            return Err(Refused::BadHand);
+        }
         let key = r.steps()?;
-        if key.left() == 0 {
+        let path = if form == PLACE { r.steps()? } else { Steps::NONE };
+        if key.left() == 0 || (form == PLACE && path.left() == 0) {
             return Err(Refused::BadHand);
         }
         *self = r;
-        Ok(Look { partition, key })
+        Ok(Look { partition: form == PARTITION, key, path })
     }
 
     /// `count` of what `read` reads, each strictly, as a walk.

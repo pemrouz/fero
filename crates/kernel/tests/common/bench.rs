@@ -6,10 +6,10 @@
 use kernel::judge::CONFLICT;
 use kernel::{Answer, CallAsk, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem};
 use wire::ask::{AskParts, Item, Write};
-use wire::change::{Step, Steps};
+use wire::change::{put_steps, Step, Steps};
 use wire::num::{len64, put_varint};
 use wire::record::Body;
-use wire::step::{flag, put_look, put_question, said, End};
+use wire::step::{flag, put_look, put_look_at, put_question, said, End};
 use wire::value::{Value, ARRAY};
 use wire::version::put_position;
 use wire::{Keys, Reader, Version};
@@ -141,11 +141,13 @@ impl Ask {
 /// The flag of a step's first question.
 pub const FIRST: u8 = flag::FIRST;
 
-/// What a look reads: the room of the partition `P`, or a row of it.
+/// What a look reads: the room of the partition `P`, or a row of it, or a
+/// place in one.
 #[derive(Clone, Copy)]
 pub enum Look<'a> {
     Room,
     Row(&'a str),
+    Place(&'a str, &'a [Step<'a>]),
 }
 
 /// The bytes of a question (SHAPES 10.2) of the step of `call`, its token's
@@ -164,6 +166,11 @@ pub fn question(call: (u32, u64), flags: u8, end: Option<(u8, &Value)>, writes: 
         match look {
             Look::Room => put_look(&mut out, true, &ask("", &[], What::Remove).keyed(&[P]).rows()),
             Look::Row(row) => put_look(&mut out, false, &key(P, row)),
+            Look::Place(row, path) => {
+                let mut steps = Vec::new();
+                put_steps(&mut steps, path);
+                put_look_at(&mut out, &key(P, row), &steps);
+            }
         }
     }
     out

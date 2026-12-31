@@ -806,7 +806,7 @@ A method's handler runs on the main thread. Called on the root it is an ordinary
 | 2 | link and ask number | as above | The call it is of | N |
 | 3 | end | with bit 0: as above | How the handler ended | N |
 | 4 | writes | a `varint` count, then each write as 7.5's fields 14 to 16, and its ttl and op | All the step has written so far, in order. None beside a refusal, since a step that throws keeps none | N |
-| 5 | reads | without bit 0: a `varint` count, then each a `u8`, 0 for a row and 1 for a partition's room, and its row key as 5.1's list | What the handler waits for. A room is every row whose key is that key and one step more | N |
+| 5 | reads | without bit 0: a `varint` count, then each a `u8`: 0 for a row, 1 for a partition's room, 2 for a place in a row; its row key as 5.1's list; and with 2 its path as 5.1's list, of a step or more | What the handler waits for. A room is every row whose key is that key and one step more | N |
 
 **A write in a step** is judged at the log end with those before it, with only the guard it carries (`writer-judging.9`), and logged in the slot leader's stream (`stream-numbers.12`). It may carry a ttl, be an op, a touch or a room write. It holds no mark, record kind 2 is none of its kinds, and it is not tied. All a step's writes and reads are in the one partition its call is on: a write elsewhere is refused `cross-partition`, and a read elsewhere is the caller's fault (`method-steps.9`).
 
@@ -822,6 +822,8 @@ A method's handler runs on the main thread. Called on the root it is an ordinary
 | 5 | A look's rows do not fit the buffer | The size what is said takes, a `varint`: the caller asks again with that room |
 
 *A row* is a `u8`: 0, there is none; 1, then its version, an epoch and a sequence, each a `varint`, and its value; 2, then its value: the step's own write is its newest, so it has no version yet.
+
+*A place in a row* is a row, but before its value comes a `varint`: how many of the path's last steps are left, and the value is what the steps before them reach. So a look at one field of a big row brings that field alone. The kernel steps by a name into an object, and by an index into an array: a whole number below 2^32 - 1, as a number or as its text. What an object or an array has not got is `undefined`, with none left. It stops before a step into any other value, or into an array by a name, and the main thread takes the steps left as a read elsewhere does (`lens.6`).
 
 **The buffer always holds what is said to an end**: 32 bytes a question, and 9 for each of its writes, an op's longest result. Less is the caller's fault. Only a look's rows may need more: such a look is told *short* wherever it stands, and those after it keep their room. A full open batch is never said: Node seals it and asks the same again.
 

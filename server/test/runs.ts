@@ -55,7 +55,7 @@ export const on = async (line: Script, m: Main, ask: number, method: string, arg
 
 /** A question, short: a look with its reads, or how it ends; then its writes, each its path and its value. */
 export const asked = (q: Asked): unknown[] => [
-  ...(q.end === null ? ['look', q.reads.map((r) => (r.room ? 'room' : 'row'))] : q.end.code === 0 ? ['ended', q.end.value] : [q.end.code, q.end.value]),
+  ...(q.end === null ? ['look', q.reads.map((r) => (r.room ? 'room' : ['row', ...r.path].join('.')))] : q.end.code === 0 ? ['ended', q.end.value] : [q.end.code, q.end.value]),
   ...q.writes.map((w) => [w.change.path.join('.'), w.change.value]),
 ]
 

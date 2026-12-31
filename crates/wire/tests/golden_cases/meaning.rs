@@ -18,7 +18,7 @@ use wire::record::{
     Outcome, Reason, Record, HAS_AT, HAS_MARK, HAS_MORE, KIND_CHANGE,
 };
 use wire::slot::{slot_of, SLOT_MASK};
-use wire::step::{flag, put_look, put_question, put_root_end, End, Question};
+use wire::step::{flag, put_look, put_look_at, put_question, put_root_end, End, Question};
 use wire::text::{put_bytes, put_text};
 use wire::value::{put_value, Value};
 use wire::version::put_position;
@@ -342,7 +342,8 @@ pub struct RootBack {
 
 /// A step's question as a golden case says it (SHAPES 10.2): its call, its
 /// flags, how the handler ended with the code and the value, its writes, and
-/// its reads, each of a partition or a row.
+/// its reads, each of a partition or a row, by its key, or of a place in a
+/// row, by its path too.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Q<'a> {
     pub call: (u32, u64),
@@ -350,7 +351,7 @@ pub struct Q<'a> {
     pub behind: bool,
     pub end: Option<(u8, V<'a>)>,
     pub writes: &'a [(C<'a>, Guard<'a>, X<'a>)],
-    pub reads: &'a [(bool, &'a [Step<'a>])],
+    pub reads: &'a [(bool, &'a [Step<'a>], &'a [Step<'a>])],
 }
 
 /// A step's question as the reader gives it back.
@@ -361,7 +362,7 @@ pub struct QBack<'a> {
     pub behind: bool,
     pub end: Option<(u8, Value)>,
     pub writes: Vec<(CBack<'a>, Guard<'a>, X<'a>)>,
-    pub reads: Vec<(bool, Vec<Step<'a>>)>,
+    pub reads: Vec<(bool, Vec<Step<'a>>, Vec<Step<'a>>)>,
 }
 
 impl<'a> Q<'a> {
@@ -379,10 +380,14 @@ impl<'a> Q<'a> {
         if self.end.is_none() {
             put_varint(out, len64(self.reads));
         }
-        for (partition, key) in self.reads {
-            let mut steps = Vec::new();
+        for (partition, key, path) in self.reads {
+            let (mut steps, mut below) = (Vec::new(), Vec::new());
             put_steps(&mut steps, key);
-            put_look(out, *partition, &steps);
+            put_steps(&mut below, path);
+            match path.is_empty() {
+                true => put_look(out, *partition, &steps),
+                false => put_look_at(out, &steps, &below),
+            }
         }
     }
 
@@ -393,7 +398,7 @@ impl<'a> Q<'a> {
             behind: self.behind,
             end: self.end.as_ref().map(|(code, v)| (*code, v.value())),
             writes: self.writes.iter().map(|(c, g, x)| (c.back(), *g, *x)).collect(),
-            reads: self.reads.iter().map(|(p, key)| (*p, key.to_vec())).collect(),
+            reads: self.reads.iter().map(|(p, key, path)| (*p, key.to_vec(), path.to_vec())).collect(),
         }
     }
 }
@@ -409,7 +414,9 @@ impl<'a> QBack<'a> {
             writes: core::iter::from_fn(|| writes.write())
                 .map(|w| (CBack::of(&w.change), w.guard, X { ttl: w.ttl, tie: w.tie, op: w.op, room: w.room }))
                 .collect(),
-            reads: core::iter::from_fn(|| reads.look()).map(|l| (l.partition, l.key.collect())).collect(),
+            reads: core::iter::from_fn(|| reads.look())
+                .map(|l| (l.partition, l.key.collect(), l.path.collect()))
+                .collect(),
         }
     }
 }

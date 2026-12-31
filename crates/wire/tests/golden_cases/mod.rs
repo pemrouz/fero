@@ -747,7 +747,7 @@ pub const CASES: &[(&str, Case)] = &[
             behind: false,
             end: None,
             writes: &[],
-            reads: &[(false, &[U1])],
+            reads: &[(false, &[U1], &[])],
         })),
     ),
     (
@@ -758,7 +758,18 @@ pub const CASES: &[(&str, Case)] = &[
             behind: true,
             end: None,
             writes: &[(u1_set(&[], V::Int(7)), Guard::None, PLAIN)],
-            reads: &[(false, &[U1]), (true, G1)],
+            reads: &[(false, &[U1], &[]), (true, G1, &[])],
+        })),
+    ),
+    (
+        "step-look-place",
+        Good(Meaning::Question(Q {
+            call: (7, 3),
+            first: true,
+            behind: false,
+            end: None,
+            writes: &[],
+            reads: &[(false, &[U1], &[Step::Text("list"), Step::Number(2)])],
         })),
     ),
     (
@@ -813,7 +824,8 @@ pub const CASES: &[(&str, Case)] = &[
     ("bad-step-refused-write", Bad(Form::Question, Refused::BadHand)),
     ("bad-step-marked", Bad(Form::Question, Refused::BadMark)),
     ("bad-step-tied", Bad(Form::Question, Refused::BadKind)),
-    ("bad-step-read-2", Bad(Form::Question, Refused::BadHand)),
+    ("bad-step-read-3", Bad(Form::Question, Refused::BadHand)),
+    ("bad-step-place-no-step", Bad(Form::Question, Refused::BadHand)),
     ("bad-step-read-no-step", Bad(Form::Question, Refused::BadHand)),
     ("bad-step-no-reads", Bad(Form::Question, Refused::PastEnd)),
     ("bad-step-count-past", Bad(Form::Question, Refused::PastEnd)),

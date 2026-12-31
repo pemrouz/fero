@@ -160,6 +160,9 @@ pub struct Steps<'a> {
 }
 
 impl<'a> Steps<'a> {
+    /// A list of no step.
+    pub const NONE: Steps<'static> = Steps { left: 0, r: Reader::new(&[]), bytes: &[0] };
+
     /// How many steps are left to walk: all of them, for a list not walked.
     #[inline]
     #[must_use]

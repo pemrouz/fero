@@ -28,6 +28,7 @@ import { type Ack, Handle, asHandle, ended } from '../../client/src/handle.ts'
 import { depthOf, keyToRead, stepOf, textOf } from '../../client/src/key.ts'
 import { roomAtIssue } from '../../client/src/room.ts'
 import { TRIES, setFnAtIssue, valueFrom } from '../../client/src/setfn.ts'
+import { nameBytes } from '../../client/src/size.ts'
 import { wordOf } from '../../client/src/unread.ts'
 import { IN_HANDLER, type Item, type Tally, ackOf, encodeWrite, itemAtIssue, optsOf, refusalOf } from '../../client/src/write.ts'
 import { type Look, READ, RESULT_ROOM, SAID, SAID_ROOM, putQuestion } from './ask.ts'
@@ -53,24 +54,27 @@ export interface At {
 interface One { readonly body: AskBody, readonly key: readonly string[] }
 /** What one call of a verb made, all or none: a write, or a batch's; and its handle. */
 interface Unit { readonly handle: Handle<unknown>, readonly writes: readonly One[], readonly batch: boolean }
-/** A row a look read: its value, and its version unless the step wrote it. */
-interface Row { readonly value: unknown, readonly at: Parts | null }
+/** A row a look read: its version unless the step wrote it, and its value; or what the steps of a path before `left` reach in it. */
+interface Row { readonly at: Parts | null, readonly left: number, readonly value: unknown }
 /** A read that waits for the next look, by the handler or, `own` false, by a `set(fn)`. */
 interface Read extends Look { readonly own: boolean, readonly ok: (r: Reader) => void, readonly err: (e: unknown) => void }
 
-const readRow = (r: Reader): Row | null => {
+const readRow = (r: Reader, path: readonly KeyStep[]): Row | null => {
   const kind = r.u8()
   if (kind === READ.gone) return null
   const at = kind === READ.wrote ? null : readPosition(r)
-  return { at, value: readValue(r) }
+  return { at, left: path.length > 0 ? r.varint() : 0, value: readValue(r) }
 }
+
+/** The path a look asks for: `path`, or the whole row where a step has no UTF-8 form, which no field has. */
+const asked = (path: readonly string[]): readonly string[] => path.every((s) => nameBytes(s) !== null) ? path : []
 
 /** Every row of a room, by the last step of its key as text, in the order of those texts. */
 const readRoom = (r: Reader): Record<string, unknown> => {
   const rows: [string, unknown][] = []
   for (let left = r.varint(); left > 0; left--) {
     const key = readSteps(r)
-    rows.push([String(key[key.length - 1]), readRow(r)?.value])
+    rows.push([String(key[key.length - 1]), readRow(r, [])?.value])
   }
   rows.sort(([a], [b]) => (a < b ? -1 : 1))
   return rowsObject((put) => { for (const [key, value] of rows) put(key, value) })
@@ -184,7 +188,7 @@ class Try extends Running {
     if (out !== null) return out
     const handle = new Handle<unknown>(name)
     const no = (e: unknown): void => { handle.end(false, e) }
-    void this.#read({ room: false, key: key.rows }, false, (r) => this.#leaf(readRow(r), key.rows, key.path)).then((now) => {
+    void this.#place(key.rows, key.path, false, (value) => value).then((now) => {
       const made = valueFrom(name, key.text, fn, now, this.#print)
       if ('error' in made) return no(made.error)
       if (made.value === undefined) return handle.end(true, undefined)
@@ -214,19 +218,22 @@ class Try extends Running {
     if (key instanceof FeroError) return no(key)
     if (opts.signal?.aborted === true) return no(aborted(name, [...key.rows, ...key.path], false, null))
     if (this.handler.over()) return no(refused('aborted', name, { key: key.rows.map(String), detail: 'get() after its handler ended', hint: 'Read before the handler returns.' }))
-    return this.#read({ room, key: key.rows }, true, (r) => {
-      if (room) return readRoom(r)
-      const row = readRow(r)
-      const value = this.#leaf(row, key.rows, key.path)
+    if (room) return this.#read({ room, key: key.rows, path: [] }, true, readRoom)
+    return this.#place(key.rows, key.path, true, (value, row) => {
       if (!opts.version || row === null) return value
       return Object.freeze({ value, version: row.at === null ? undefined : versionText(row.at.epoch, row.at.seq) })
     })
   }
 
-  #leaf(row: Row | null, key: readonly KeyStep[], path: readonly KeyStep[]): unknown {
-    const v = row === null ? undefined : leafAt(freeze(row.value), path)
-    if (v === NAMED) throw namedStep(this.name, [...key, ...path])
-    return v
+  /** A read of `path` in the row `key`, `of` taking the value there and the row. */
+  #place<T>(key: readonly KeyStep[], path: readonly string[], own: boolean, of: (value: unknown, row: Row | null) => T): Promise<T> {
+    const down = asked(path)
+    return this.#read({ room: false, key, path: down }, own, (r) => {
+      const row = readRow(r, down)
+      const value = row === null ? undefined : leafAt(freeze(row.value), path.slice(down.length - row.left))
+      if (value === NAMED) throw namedStep(this.name, [...key, ...path])
+      return of(value, row)
+    })
   }
 
   /** A read for the next look, `of` making its value of what comes back. */

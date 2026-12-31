@@ -30,6 +30,7 @@
 
 use kernel::full::Level;
 use wire::batch::read;
+use wire::change::Step;
 use wire::code::{ABSENT_ROW, CONFLICT, CROSS_PARTITION, DISK_FULL, TOO_LARGE, UNKNOWN};
 use wire::num::put_varint;
 use wire::record::{Body, Ending};
@@ -221,6 +222,41 @@ fn s2_a_look_is_told_each_writes_result_then_each_row_with_the_steps_own_writes_
     let row = wrote(&obj(&[("x", one.clone()), ("l", Value::Array(vec![one.clone(); 3]))]));
     let said = [NONE, &enc(&two), &enc(&Value::Int(3)), &enc(&Value::Int(6)), &row];
     assert_eq!(t.look(A, 0, &writes, &[Look::Row("d")]), stands(&said));
+}
+
+/// A place in a row: what is there, with the row's version while the row is
+/// not the step's own write, wherever its newest record sits.
+#[test]
+fn s11_a_look_at_a_place_in_a_row_is_told_what_is_there_alone() {
+    let mut t = lead(&[A]);
+    let long = Value::Text("a text that no place of these holds, and that goes in no answer".into());
+    let list = Value::Array(vec![Value::Int(7), Value::Int(8)]);
+    t.ask(set("a", &[], obj(&[("list", list.clone()), ("long", long.clone())])));
+    t.through();
+    t.ask(set("b", &[], obj(&[("n", Value::Int(1)), ("long", long)])));
+    let at = |head: Vec<u8>, left: u8, value: &Value| [head, vec![left], enc(value)].concat();
+    let version = |seq: u64| row(seq, &Value::Null)[..3].to_vec();
+    let (n, item, name) =
+        ([Step::Text("n")], [Step::Text("list"), Step::Number(1)], [Step::Text("list"), Step::Text("length")]);
+    let looks = [
+        Look::Place("a", &item),
+        Look::Place("a", &name),
+        Look::Place("a", &n),
+        Look::Place("b", &n),
+        Look::Place("no", &n),
+    ];
+    let said_of = [
+        at(version(2), 0, &Value::Int(8)),
+        at(version(2), 1, &list),
+        at(version(2), 0, &Value::Undefined),
+        at(version(3), 0, &Value::Int(1)),
+        vec![said::GONE],
+    ];
+    assert_eq!(t.look(A, FIRST, &[], &looks), stands(&[&said_of.concat()]));
+    let writes = [add("b", &["n"], Value::Int(4))];
+    let rows = [at(version(2), 0, &Value::Int(8)), at(vec![said::WROTE], 0, &Value::Int(5))];
+    let looks = [Look::Place("a", &item), Look::Place("b", &n)];
+    assert_eq!(t.look(A, 0, &writes, &looks), stands(&[&enc(&Value::Int(5)), &rows.concat()]));
 }
 
 #[test]

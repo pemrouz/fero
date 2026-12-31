@@ -285,8 +285,7 @@ impl AskWrite {
 /// One question of a step (SHAPES 10.2): the call it is of, by its link and
 /// ask number; `end`, how the handler ended, a code, 0 for a return value,
 /// and the value or the reason, none for a look; the step's writes so far;
-/// and what a look reads, each a row or, with `true`, a partition, by its row
-/// key. An end reads nothing.
+/// and what a look reads. An end reads nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Question {
     pub link: u32,
@@ -295,7 +294,16 @@ pub struct Question {
     pub behind: bool,
     pub end: Option<(u8, Value)>,
     pub writes: Vec<AskWrite>,
-    pub reads: Vec<(bool, Vec<Step>)>,
+    pub reads: Vec<Read>,
+}
+
+/// One read of a look: its form, 0 a row, 1 a partition and 2 a place in a
+/// row; its row key; and with form 2 its path, else no step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Read {
+    pub form: u8,
+    pub key: Vec<Step>,
+    pub path: Vec<Step>,
 }
 
 /// SHAPES 1: a value nests at most this deep.
@@ -887,12 +895,12 @@ pub fn read_question(bytes: &[u8]) -> Result<Question, Refused> {
     }
     let mut reads = Vec::new();
     for _ in 0..if end.is_none() { r.varint()? } else { 0 } {
-        let partition = match r.byte()? {
-            0 => false,
-            1 => true,
-            _ => return Err(Refused::BadHand),
-        };
-        reads.push((partition, r.steps()?));
+        let form = r.byte()?;
+        if form > 2 {
+            return Err(Refused::BadHand);
+        }
+        let key = r.steps()?;
+        reads.push(Read { form, key, path: if form == 2 { r.steps()? } else { Vec::new() } });
     }
     if r.left() != 0 {
         return Err(Refused::Trailing);
@@ -903,12 +911,13 @@ pub fn read_question(bytes: &[u8]) -> Result<Question, Refused> {
 
 /// What SHAPES 10.2's laws find wrong in a question read whole, if anything.
 /// The laws: an end's code is 0, done, or one SHAPES 11.7 names, and beside
-/// one there is no write; no write holds a mark; and a read's key has a step.
+/// one there is no write; no write holds a mark; and a read's key has a step,
+/// and so has the path of a place.
 #[must_use]
 pub fn question_fault(q: &Question) -> Option<Refused> {
     let code = q.end.as_ref().map_or(0, |e| e.0);
     let ends = code == 0 || code_name(code).is_some() && q.writes.is_empty();
-    if !ends || q.reads.iter().any(|(_, key)| key.is_empty()) {
+    if !ends || q.reads.iter().any(|r| r.key.is_empty() || r.form == 2 && r.path.is_empty()) {
         return Some(Refused::BadHand);
     }
     q.writes.iter().any(|w| w.mark).then_some(Refused::BadMark)
@@ -1210,9 +1219,12 @@ pub fn put_question(out: &mut Vec<u8>, q: &Question) {
     if q.end.is_none() {
         put_varint(out, len64(&q.reads));
     }
-    for (partition, key) in &q.reads {
-        out.push(u8::from(*partition));
-        put_steps(out, key);
+    for r in &q.reads {
+        out.push(r.form);
+        put_steps(out, &r.key);
+        if r.form == 2 {
+            put_steps(out, &r.path);
+        }
     }
 }
 

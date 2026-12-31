@@ -25,7 +25,7 @@ use sim::beside::shapes::{
     ask_write_fault, crc32, put_ask_mark, put_ask_write, put_batch, put_bytes, put_change, put_int, put_outcome,
     put_position, put_question, put_record, put_u16, put_u32, put_u64, put_value, put_varint, question_fault,
     read_batch, read_question, slot, AskWrite, Body, Change, Guard, Head, Numbers, Op, Outcome, Position, Question,
-    Reader, Reason, Record, Refused, Step, Type, Value,
+    Read, Reader, Reason, Record, Refused, Step, Type, Value,
 };
 
 /// JSON, as the golden files use it: strings, arrays, objects (their keys
@@ -427,7 +427,9 @@ fn question(j: &J) -> Question {
         other => panic!("a question's end: {other:?}"),
     });
     let read = |j: &J| match tagged(j) {
-        (of @ ("row" | "partition"), [key]) => (of == "partition", steps(key)),
+        ("row", [key]) => Read { form: 0, key: steps(key), path: vec![] },
+        ("partition", [key]) => Read { form: 1, key: steps(key), path: vec![] },
+        ("place", [key, path]) => Read { form: 2, key: steps(key), path: steps(path) },
         other => panic!("a question's read: {other:?}"),
     };
     Question {
@@ -1008,8 +1010,11 @@ fn a_question_bent_past_one_law_is_refused_by_name() {
         let write = AskWrite::plain(c, Guard::None);
         refused(Question { writes: vec![write.clone()], ..end(56) }, Refused::BadHand, &name);
         refused(Question { writes: vec![AskWrite { mark: true, ..write }], ..end(0) }, Refused::BadMark, &name);
-        // A read of no step.
-        refused(Question { end: None, reads: vec![(true, vec![])], ..q.clone() }, Refused::BadHand, &name);
+        // A read of no step, and a place of none.
+        for (form, key) in [(1, vec![]), (2, vec![Step::Number(7)])] {
+            let reads = vec![Read { form, key, path: vec![] }];
+            refused(Question { end: None, reads, ..q.clone() }, Refused::BadHand, &name);
+        }
     }
     assert!(files >= 6, "{files} good question files");
 }

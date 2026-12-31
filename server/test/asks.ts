@@ -48,10 +48,10 @@ export const questions = (b: Uint8Array): Asked[] => {
     if (writes.length > 0 && end !== null && end.code !== 0) throw new Error(`a write beside a refusal of code ${end.code} (BadHand)`)
     const reads = end !== null ? [] : many(r, (): Look => {
       const form = r.u8()
-      if (form > 1) throw new Error(`a read of form ${form} (BadHand)`)
-      const key = readSteps(r)
-      if (key.length === 0) throw new Error('a read of a key of no step (BadHand)')
-      return { room: form === 1, key }
+      if (form > 2) throw new Error(`a read of form ${form} (BadHand)`)
+      const key = readSteps(r), path = form === 2 ? readSteps(r) : []
+      if (key.length === 0 || form === 2 && path.length === 0) throw new Error('a read of a key or a place of no step (BadHand)')
+      return { room: form === 1, key, path }
     })
     out.push({ link, ask, first: (flags & 2) !== 0, behind: (flags & 4) !== 0, end, writes, reads, bytes: b.slice(from, r.at) })
   }
@@ -61,19 +61,21 @@ export const questions = (b: Uint8Array): Asked[] => {
 /** What call 10 said to each of `asked`, its bytes, read as strictly as the questions are. */
 export const saidTo = (b: Uint8Array, asked: readonly Asked[]): Uint8Array[] => {
   const r = new Reader(b)
-  const row = (): void => {
+  const row = (path: readonly Step[]): void => {
     const kind = r.u8()
     if (kind > READ.wrote) throw new Error(`a row read of kind ${kind}`)
     if (kind === READ.row) readPosition(r)
-    if (kind !== READ.gone) readValue(r)
+    if (kind === READ.gone) return
+    if (path.length > 0 && r.varint() > path.length) throw new Error('more steps left than the path has')
+    readValue(r)
   }
   const out = asked.map((q) => {
     const from = r.at, what = r.u8()
     if (what === SAID.stands) {
       for (const _ of q.writes) readValue(r)
-      for (const { room } of q.reads) {
-        if (room) many(r, () => { readSteps(r); row() })
-        else row()
+      for (const { room, path } of q.reads) {
+        if (room) many(r, () => { readSteps(r); row([]) })
+        else row(path)
       }
     } else if (what === SAID.refused) {
       r.varint()
@@ -88,6 +90,18 @@ export const saidTo = (b: Uint8Array, asked: readonly Asked[]): Uint8Array[] => 
 }
 
 interface Kept { value: unknown, seq: number }
+
+/** What `path` reaches in `row` through objects and arrays alone, and how many of its last steps are left. */
+const reach = (row: unknown, path: readonly Step[]): { left: number, value: unknown } => {
+  let value = row
+  for (const [at, step] of path.entries()) {
+    const list = Array.isArray(value)
+    if (value === null || typeof value !== 'object' || value instanceof Uint8Array || list && !/^(0|[1-9]\d{0,8})$/.test(String(step))) return { left: path.length - at, value }
+    if (!Object.hasOwn(value, step)) return { left: 0, value: undefined }
+    value = (value as Record<string, unknown>)[String(step)]
+  }
+  return { left: 0, value }
+}
 
 /** One group's rows and its steps: enough of a slot leader to say what SHAPES 10.2 draws. */
 export class Judge {
@@ -154,26 +168,24 @@ export class Judge {
       for (const [k, value] of made) this.#join(JSON.parse(k) as Step[], value)
       return true
     }
-    const row = (k: string): void => {
-      if (made.has(k)) {
-        if (made.get(k) === undefined) w.u8(READ.gone)
-        else { w.u8(READ.wrote); putValue(w, made.get(k)) }
-        return
-      }
-      const is = this.rows.get(k)
-      if (is === undefined) { w.u8(READ.gone); return }
-      w.u8(READ.row)
-      putPosition(w, 0, is.seq)
-      putValue(w, is.value)
+    const row = (k: string, path: readonly Step[]): void => {
+      const is = made.has(k) ? { value: made.get(k), seq: null } : this.rows.get(k)
+      if (is?.value === undefined) { w.u8(READ.gone); return }
+      w.u8(is.seq === null ? READ.wrote : READ.row)
+      if (is.seq !== null) putPosition(w, 0, is.seq)
+      if (path.length === 0) { putValue(w, is.value); return }
+      const { left, value } = reach(is.value, path)
+      w.varint(left)
+      putValue(w, value)
     }
-    for (const { room, key } of q.reads) {
+    for (const { room, key, path } of q.reads) {
       if (!room) {
-        row(JSON.stringify(key))
+        row(JSON.stringify(key), path)
         continue
       }
       const all = [...new Set([...this.rows.keys(), ...made.keys()])].filter((k) => (JSON.parse(k) as Step[]).length === key.length + 1 && (JSON.parse(k) as Step[])[0] === key[0] && (made.has(k) ? made.get(k) : this.rows.get(k)) !== undefined)
       w.varint(all.length)
-      for (const k of all) { putSteps(w, JSON.parse(k) as Step[]); row(k) }
+      for (const k of all) { putSteps(w, JSON.parse(k) as Step[]); row(k, []) }
     }
     return true
   }

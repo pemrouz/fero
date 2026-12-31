@@ -119,10 +119,11 @@ mod json {
             .writes
             .iter()
             .map(|(c, g, x)| format!("{{\"change\":{},\"guard\":{}{}}}", change(c), guard(*g), more(*x)));
-        let reads = q
-            .reads
-            .iter()
-            .map(|(partition, key)| format!("[\"{}\",{}]", if *partition { "partition" } else { "row" }, steps(key)));
+        let reads = q.reads.iter().map(|(partition, key, path)| match (partition, path.is_empty()) {
+            (true, _) => format!("[\"partition\",{}]", steps(key)),
+            (_, true) => format!("[\"row\",{}]", steps(key)),
+            _ => format!("[\"place\",{},{}]", steps(key), steps(path)),
+        });
         format!(
             "\"link\":{},\"ask\":{},\"first\":{},\"behind\":{},\"end\":{end},\"writes\":{},\"reads\":{}",
             num(q.call.0),

@@ -104,7 +104,7 @@ use alloc::vec::Vec;
 use crate::change::Steps;
 use crate::num::{ix, ix64, len32, len64, put_int, put_varint, Reader};
 use crate::text::{put_bytes, put_text};
-use crate::value::{by_value, depth, part, Part, ARRAY, BYTES, DEPTH_MAX, INT, OBJECT, TEXT, UNDEFINED};
+use crate::value::{by_value, depth, part, Items, Part, ARRAY, BYTES, DEPTH_MAX, INT, OBJECT, TEXT, UNDEFINED};
 use crate::Refused;
 
 /// What an edit did.
@@ -489,6 +489,48 @@ pub fn leaf_at<'a, 's>(row: &'a [u8], path: impl FieldPath<'s>) -> Result<Leaf<'
     Ok(cur)
 }
 
+/// The item `i` of an array's, or `None` past its end.
+fn item<'a>(mut items: Items<'a>, i: u64) -> Result<Option<&'a [u8]>, Refused> {
+    if i >= items.left() {
+        return Ok(None);
+    }
+    for _ in 0..i {
+        items.next().transpose()?;
+    }
+    items.next().transpose()
+}
+
+/// How far `path` leads in `row` through objects and arrays alone (SHAPES
+/// 10.2): how many of its last steps are left, and the value the ones before
+/// them reach. A field or an item that is not there is `undefined`, with
+/// none left. It stops before a step into any other value, and into an array
+/// by what JavaScript does not count as an index.
+///
+/// # Errors
+/// As [`part`] and [`crate::value::Fields::find`], for the values a step
+/// reads.
+pub fn reach<'a, 's>(row: &'a [u8], mut path: impl FieldPath<'s>) -> Result<(u64, &'a [u8]), Refused> {
+    let mut value = row;
+    while let Some((step, rest)) = path.split_step() {
+        let mut buf = [0; ix(DIGITS)];
+        let name = step.name(&mut buf);
+        let below = match part(value)? {
+            Part::Object(fields) => fields.find(name)?,
+            Part::Array(items) => match index_of(name).filter(|&i| i < INDEXES) {
+                Some(i) => item(items, i)?,
+                None => break,
+            },
+            _ => break,
+        };
+        let Some(below) = below else { return Ok((0, &[UNDEFINED])) };
+        (value, path) = (below, rest);
+    }
+    Ok((path.step_count(), value))
+}
+
+/// JavaScript's array indexes: 0 to this, not counted.
+const INDEXES: u64 = (1 << 32) - 1;
+
 /// What one step by `name` reads from the value `v`.
 fn step_into<'a>(v: &'a [u8], name: &[u8]) -> Result<Leaf<'a>, Refused> {
     Ok(match part(v)? {
@@ -497,13 +539,8 @@ fn step_into<'a>(v: &'a [u8], name: &[u8]) -> Result<Leaf<'a>, Refused> {
         Part::Text(s) => index_of(name).and_then(|i| unit_at(s, i)).map_or(Leaf::Undefined, Leaf::Unit),
         Part::Object(fields) => fields.find(name)?.map_or(Leaf::Undefined, Leaf::Value),
         Part::Array(items) if name == LENGTH => Leaf::Number(items.left()),
-        Part::Array(mut items) => match index_of(name).filter(|&i| i < items.left()) {
-            Some(i) => {
-                for _ in 0..i {
-                    items.next().transpose()?;
-                }
-                items.next().transpose()?.map_or(Leaf::Undefined, Leaf::Value)
-            }
+        Part::Array(items) => match index_of(name) {
+            Some(i) => item(items, i)?.map_or(Leaf::Undefined, Leaf::Value),
             None => Leaf::Undefined,
         },
         Part::Bytes(b) if name == LENGTH => Leaf::Number(len64(b)),

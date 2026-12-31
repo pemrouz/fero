@@ -45,7 +45,7 @@ Where the open batch has no room for a question's writes, Node seals it and asks
 
 ## 2. What a handler has in a step
 
-- **Reads.** `ctx.at.get()`, and `ctx.data...get()` at or below the partition, are answered by looks, so each shows the step's own writes. `fresh` asks for what it already is. `when` is refused `bad-arg`: no one else can write while the step waits.
+- **Reads.** `ctx.at.get()`, and `ctx.data...get()` at or below the partition, are answered by looks, so each shows the step's own writes. A read of a field brings that field alone, however big its row. `fresh` asks for what it already is. `when` is refused `bad-arg`: no one else can write while the step waits.
 - **Writes.** Every write a handler has: `set`, `remove`, ops, guards, `ttl`, `touch`, `set(fn)`, a room write, and `ctx.batch`. A write that is awaited is judged by a look, so its refusal is caught where it is awaited, as in a root method. One that is not awaited is judged at the end, and its refusal ends the call with its code.
 - **An ack's `version` is `undefined`**, and so is the version of a row the step wrote and reads again: the number is not given until the step is taken. The caller's answer holds its place (METHODS pick 20).
 - **`ctx.id()`** gives the same ids, in their order, on each try. **`ctx.now()`** gives the new try's time.

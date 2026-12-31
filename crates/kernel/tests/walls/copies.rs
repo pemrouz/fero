@@ -369,15 +369,20 @@ const COPY_SITES: [(&str, &str, usize, &str); 97] = [
         9,
         "the step's answer: whether it stands, a refusal's place and code, a row's kind; and a watched slot: numbers",
     ),
-    ("step.rs", "put_varint", 3, "brought in, and a refusal's place and a partition's count of rows written"),
+    (
+        "step.rs",
+        "put_varint",
+        4,
+        "brought in, and a refusal's place, a partition's count of rows and the steps left of a place's path written",
+    ),
     ("step.rs", "put_position", 3, "brought in, and a refusal's version and a row's"),
     ("step.rs", "put_row", 3, "a row a step looked at, written into the answer: defined and called"),
     (
         "step.rs",
         "extend_from_slice",
-        3,
+        4,
         "into the answer, never the batch: an op's result, at most 9 bytes, and what the step looked at, a row's key \
-         in a partition and a row's value at the log end",
+         in a partition, and a row's value at the log end or what a place in it holds",
     ),
     ("step.rs", "pack", 1, "a looked row's key packed into words on the stack, to find its end"),
     (
