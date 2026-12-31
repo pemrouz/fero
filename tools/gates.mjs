@@ -25,7 +25,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 /** Some configurations of the world, 200 seeds each, each seed's line the kept one (world/sweep/). */
 const kept = (threads, configs, name = 'kept') => `node world/sweep.ts --kept --threads ${threads} --configs ${configs} --seeds 1..200 --jobs 3 --out target/world/${name}-${threads}`
 const FIRST = 'base,methods,lapse,disk,crash,two', REST = 'solo,derive,behind,cut,cut-one,churn,text-key'
-/** `grow`, `short`, `quiet`, `directory`, `pace` and `reads`, the worlds of growth, a full disk, quiet groups, the soft directory, slow readers and fresh ones (spec/HEAL.md 5.1, spec/SURFACE.md 5.1, spec/READS.md), 200 seeds green: their lines are not kept yet. */
+/** `grow`, `short`, `quiet`, `directory`, `pace`, `reads` and `checked`, the worlds of growth, a full disk, quiet groups, the soft directory, slow readers, fresh ones and an app's check (spec/HEAL.md 5.1, spec/SURFACE.md 5.1, spec/READS.md, spec/RULES.md), 200 seeds green: their lines are not kept yet. */
 const green = (config, threads) => `node world/sweep.ts --threads ${threads} --configs ${config} --seeds 1..200 --jobs 3 --out target/world/${config}-${threads}`
 /** The root several servers share (spec/DISK.md 5.1). */
 const sharedRoot = (threads) => `node world/run.ts --config shared-root --seeds 1..200 --threads ${threads}`
@@ -87,6 +87,8 @@ const GATES = [
   { id: 'world-reads-one', set: 'full', cargo: true, run: green('reads', 'one'), ends: 'ok sweep' },
   { id: 'world-shared-root-group', set: 'full', cargo: true, run: sharedRoot('group'), ends: 'ok world: shared-root' },
   { id: 'world-shared-root-one', set: 'full', cargo: true, run: sharedRoot('one'), ends: 'ok world: shared-root' },
+  { id: 'world-checked-group', set: 'full', cargo: true, run: green('checked', 'group'), ends: 'ok sweep' },
+  { id: 'world-checked-one', set: 'full', cargo: true, run: green('checked', 'one'), ends: 'ok sweep' },
   { id: 'world-io-group', set: 'full', cargo: true, run: ioForm('group'), ends: 'ok full wipe: 200 seeds' },
   { id: 'world-io-one', set: 'full', cargo: true, run: ioForm('one'), ends: 'ok full wipe: 200 seeds' },
   { id: 'world-directory-group', set: 'full', cargo: true, run: green('directory', 'group'), ends: 'ok sweep' },

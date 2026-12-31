@@ -34,7 +34,8 @@ export const readRootEnd = (b: Uint8Array): RootEnd => {
 /** A check's word (SHAPES 10.2), read: the look it answers, how many of its writes it takes, and the refusal of the next. */
 export interface Word { readonly number: number, readonly slot: number, readonly look: number, readonly taken: number, readonly no: readonly [number, string] | null }
 
-const WORD = 254
+/** Call 1's verb for a check's word. */
+export const WORD = 254
 
 const readWord = (b: Uint8Array): Word => {
   const r = new Reader(b)

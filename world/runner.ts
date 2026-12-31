@@ -21,7 +21,7 @@ import { type Draws, type Feed, type Tables, CallReplay, worldTables } from './c
 import { type Reach, Derivation, DeriveRed, livesOf } from './derive.ts'
 import type { Endpoint } from './endpoint.ts'
 import { History } from './history.ts'
-import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, WAITS, hex, readItems, waitedBehind } from './items.ts'
+import { AGAIN, ANSWERS, BATCH, CALL, CHECK, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, WAITS, hex, readItems, waitedBehind } from './items.ts'
 import { type Asked, questions, saidTo } from '../server/test/asks.ts'
 import { entries } from '../server/test/entries.ts'
 import { type LapseCounts, type LeaseCounts, LapseRed, checkLapse, checkLease } from './lapse.ts'
@@ -29,6 +29,7 @@ import { KIND, lineOver } from './line.ts'
 import { Fold, LogFault, readLog } from './log.ts'
 import { logExact } from './readers.ts'
 import { READS, loopLast } from './reads.ts'
+import { type Checked, checksHold, worldCheck } from './checked.ts'
 import { type Final, MonitorRed, behindOf, checkSeed, flowOf } from './monitor.ts'
 import type { Options } from './options.ts'
 import type { Outputs } from './outputs.ts'
@@ -37,7 +38,7 @@ import { METHODS, PEEK, ServerApp } from './server-app.ts'
 import { type SeedTrace, Recorder } from './tape.ts'
 import {
   type ConfigName, type Cut, type WasmModule, CLIENT_TICK, CONFIG, DELIVER, END, EXTRA, HAND_FORMS, PROJECT, START, START_MS, Sim,
-  TURN, callsMethods, churns, directs, rests, shares, votersOf,
+  TURN, callsMethods, churns, directs, rests, runsMethods, shares, votersOf,
 } from './wasm.ts'
 import { type ClientReach, clientReach } from './watch.ts'
 
@@ -45,7 +46,7 @@ import { type ClientReach, clientReach } from './watch.ts'
  * Pick 16's order of a take's items: each kind's rank, never falling within one take; a fresh
  * point's end after the answers; a kind 8 item in its group's notices' place.
  */
-const RANK: Readonly<Record<number, number>> = { [LEADERSHIP]: 0, [NOTICES]: 1, [AGAIN]: 1, [ANSWERS]: 2, [FRESH]: 3, [BATCH]: 4, [ENDED]: 4, [OPENED]: 5, [WAITS]: 5, [CALL]: 6, [MORE]: 7 }
+const RANK: Readonly<Record<number, number>> = { [LEADERSHIP]: 0, [NOTICES]: 1, [AGAIN]: 1, [ANSWERS]: 2, [FRESH]: 3, [BATCH]: 4, [ENDED]: 4, [OPENED]: 5, [WAITS]: 5, [CALL]: 6, [CHECK]: 6, [MORE]: 7 }
 /** The heal's calm ticks with the TypeScript clients: the resend span's top and 300 more. */
 const HEAL_TICKS = 4300
 /** A resting seed's calm ticks at least: a world client's `session.ms`, 1,500, and 300. */
@@ -112,6 +113,8 @@ export interface Counts {
   reads: typeof READS
   /** On `shared-root`: the fresh reads made inside a handler, `peek`, and answered. */
   peeked: number
+  /** On `checked`: what `check-holds` and `check-saw` held (checked.ts). */
+  checked: Checked
   /** The answers that carried each refusal code, by the code's number, and the hand-offs a Node stepped, by form. */
   refused: number[], hands: number[]
 }
@@ -178,7 +181,7 @@ export class Runner {
   waited = 0
   /** The most bytes a picture's row held on the last seed's clients' frames, as `flow` counts them against its part cap. */
   rowMost = 0
-  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, said: [0, 0, 0, 0, 0, 0], calls: 0, runDone: 0, runReads: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0), fresh: [0, 0, 0, 0], lapse: { removed: 0, ended: 0, told: 0 }, lease: { lapsed: 0, stopped: 0, renewed: 0, answered: 0, conflicts: 0 }, stopped: 0, outputs: { captures: 0, compared: 0, told: 0 }, reads: { ...READS }, peeked: 0, refused: new Array<number>(256).fill(0), hands: new Array<number>(HAND_FORMS + 1).fill(0) }
+  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, said: [0, 0, 0, 0, 0, 0], calls: 0, runDone: 0, runReads: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(17).fill(0), fresh: [0, 0, 0, 0], lapse: { removed: 0, ended: 0, told: 0 }, lease: { lapsed: 0, stopped: 0, renewed: 0, answered: 0, conflicts: 0 }, stopped: 0, outputs: { captures: 0, compared: 0, told: 0 }, reads: { ...READS }, peeked: 0, checked: { changes: 0, writes: 0, calls: 0 }, refused: new Array<number>(256).fill(0), hands: new Array<number>(HAND_FORMS + 1).fill(0) }
   /** Whether the Rust half's rule is switched off now. */
   #planted = false
   /** The recorder's side: each seed's tapes and journals, and their checks (tape.ts). */
@@ -238,8 +241,9 @@ export class Runner {
       st.handIns++
       this.counts.handIns++
       if (st.handIns > 1) red(`turn: server ${st.at} handed in twice in one step`)
-      const { ends } = asRead('call 1', () => entries(input))
-      // Only where a client calls a method does a server run one.
+      const { ends, words } = asRead('call 1', () => entries(input))
+      // Only where a client calls a method does a server run one, and only `checked` has a check.
+      if (words.length > 0 && this.#config !== 'checked') red(`turn: server ${st.at} handed in a check's word on ${this.#config}, where no resource has a check`)
       if (ends.length > 0 && !callsMethods(this.#config)) red(`turn: server ${st.at} handed in a call's end on ${this.#config}, where no call is made`)
       this.counts.runEntries += ends.length
     } else if (kind === KIND.step) {
@@ -292,6 +296,7 @@ export class Runner {
           st.lastRun = null
         }
         if (it.kind === NOTICES) this.largest7 = Math.max(this.largest7, it.size ?? 0)
+        if (it.kind === CHECK && this.#config !== 'checked') throw new Error(`writes to check on ${this.#config}, where no resource has a check`)
         // Kind 2 only where a life holds methods, each a call to a method the life's table holds: a client's, on
         // a row or the root, or a server's own, on local link 0 with bit 31.
         if (it.kind === CALL) {
@@ -299,9 +304,9 @@ export class Runner {
           if (methods === null) throw new Error(`a call of ${it.method} on ${this.#config}, where no life holds methods`)
           if (!methods.has(it.method as string)) throw new Error(`a call of ${it.method}, which the life's table does not hold`)
         }
-        // On `methods` no writer of a server's code asks of a partition while a call of its own
+        // There no writer of a server's code asks of a partition while a call of its own
         // runs there, so a run's own stream (`stream-numbers.15`, J4) leaves no own ask to wait.
-        if (this.#config === 'methods' && waitedBehind(it)) {
+        if (runsMethods(this.#config) && waitedBehind(it)) {
           throw new Error(`own ask ${it.number} answered retry: it waited behind a call of its own writer`)
         }
       }
@@ -528,7 +533,7 @@ export class Runner {
     }
     // Each method call replayed alone, last of the monitors (spec/RECORDER.md 2.8).
     const trace = this.tapes.trace
-    if (config === 'methods' && this.#makeClient !== null && trace !== null) {
+    if (runsMethods(config) && this.#makeClient !== null && trace !== null) {
       const red = await this.calls.seed(this.callFeed(worldTables), trace)
       if (red !== null) throw new Red('at its end', `monitor: call-replay: ${red}`)
     }
@@ -565,7 +570,7 @@ export class Runner {
         this.#current = was
       }
     }
-    return { sim: this.sim, makeClient: make, draws, tables }
+    return { sim: this.sim, makeClient: make, draws, tables, check: this.#config === 'checked' ? worldCheck : null }
   }
 
   /**
@@ -617,6 +622,11 @@ export class Runner {
           rs.last()
           logExact(rs.reads, orders, cuts, (r) => rs.paused(r))
         }
+      }
+      // `check-holds` and `check-saw` (checked.ts), over every resource's log.
+      if (config === 'checked') {
+        const c = checksHold({ folds, history: this.#history })
+        for (const k of Object.keys(c) as (keyof Checked)[]) this.counts.checked[k] += c[k]
       }
       // `loop-last` (spec/READS.md, "The world"): each link left open, against the plain fold.
       for (const { reads } of this.#endpoints.map((p) => p.app)) {
@@ -913,7 +923,7 @@ export class Runner {
     // The Rust stand-in's clients call no method, so its `totals` has none: with some, their writes are `methods-only`.
     const scripts = this.#o.clients === 'typescript'
     const methods = !scripts || !callsMethods(this.#config) ? [] : shares(this.#config) ? [...METHODS, PEEK] : METHODS
-    s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, scripts, s.life, methods, deriving, cfg.points === true, this.#config === 'short', extra === null ? null : START_MS + extra, () => this.sim.wakeOwed(s.at))
+    s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, scripts, s.life, methods, deriving, cfg.points === true, this.#config === 'short', extra === null ? null : START_MS + extra, () => this.sim.wakeOwed(s.at), scripts && this.#config === 'checked')
     this.#apps.push(s.app)
     if (shares(this.#config)) s.app.holds = (name) => this.sim.holds(s.at, cfg.resources.indexOf(name))
     const outputs = this.#outputs

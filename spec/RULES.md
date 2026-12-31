@@ -109,6 +109,10 @@ The first, third, fourth and fifth stand for four of the six that SURFACE 2.2 na
 
 **The server's part is built** ([check.ts](../server/check.ts), [step.ts](../server/handler/step.ts)): the check at the open, the word on each look, and a method's writes at its end. A test on a real server holds the answers a client, the server itself, a batch and a method read.
 
+**The test world runs it** ([checked.ts](../world/checked.ts)): on `checked` whole servers and clients write, remove and call methods under the chaos of `base`, on resources whose check turns down one change in five by both rows, now and then by a throw. At a seed's end each change in the log is put to the check again, alone, on the row right before it. Each refusal an app read must be the check's own word on a row the log held then. `leader-code.1` or `leader-code.2` switched off goes red on seed 1.
+
+It found two faults. One was the simulator's: a kernel thread ran ahead of a turn's next take before the turn had read the answer to its last line call. The other was the server's: a handler's read that had ended left its 200 ms timer, which later woke the main thread for nothing.
+
 ## 6. Order of work
 
 1. The model, its reading and its six mistakes.

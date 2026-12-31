@@ -28,6 +28,8 @@
 //   13 more: no body, and only last in a take that holds another item: the take
 //      left items behind (10.3)
 //   15 an open that waits for a holder: the resource number, then the wall time of its open
+//   16 writes to check, on `checked` alone: the resource number, the slot, the look's number, a u8
+//      1 when another part of the look follows, then the part's bytes, at least one
 //
 // Anything else is refused, naming the item and what failed, so the runner fails the seed.
 // Call 1's entries are read as strictly by the server's test reader (server/test/entries.ts).
@@ -42,12 +44,12 @@ import { readValue } from '../client/src/codec/value.ts'
 import { ANSWER, ASK } from '../client/src/codec/frame.ts'
 import { RETRY } from '../client/src/codec/code.ts'
 
-export const BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, AGAIN = 8, ANSWERS = 9, OPENED = 10, ENDED = 11, FRESH = 12, MORE = 13, WAITS = 15
+export const CHECK = 16, BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, AGAIN = 8, ANSWERS = 9, OPENED = 10, ENDED = 11, FRESH = 12, MORE = 13, WAITS = 15
 
 /** What a take held, for the runner: each item's kind, and what it named. */
 export interface Item {
   kind: number
-  /** Kinds 1 and 11: the sub number. Kinds 2 and 9: the ask number. Kinds 10 and 15: the resource number. Kind 12: the point. */
+  /** Kinds 1 and 11: the sub number. Kinds 2 and 9: the ask number. Kinds 10, 15 and 16: the resource number. Kind 12: the point. */
   number?: number
   /** Kinds 2 and 9: the link. */
   link?: number
@@ -233,6 +235,15 @@ export const readItems = (buf: Uint8Array, n: number): Item[] => {
           if (number === 0) fail(at, kind, 'resource number 0')
           r.varint()
           if (!r.done()) fail(at, kind, 'bytes after the time')
+          items.push({ kind, number })
+          continue
+        }
+        case CHECK: {
+          const number = r.varint(), slot = r.u16(), look = r.varint(), more = r.u8()
+          if (number === 0 || look === 0) fail(at, kind, `look ${look} of resource ${number}`)
+          if (slot >= 4096) fail(at, kind, `slot ${slot}`)
+          if (more > 1) fail(at, kind, `a flag of ${more}, not 0 or 1`)
+          if (r.done()) fail(at, kind, 'a part with no bytes')
           items.push({ kind, number })
           continue
         }

@@ -38,7 +38,7 @@ export interface WriteOp {
   readonly number: bigint | null
   readonly invoked: number
   /** What its reaction read: `done` at a version, or a refusal's code and outcome. */
-  answer: { done: true, version: Parts, text: string } | { done: false, code: string, outcome: string } | null
+  answer: { done: true, version: Parts, text: string } | { done: false, code: string, outcome: string, reason?: unknown } | null
   answered: number | null
   /** How many reactions ran: one, for M-finish. */
   reactions: number
@@ -60,7 +60,7 @@ export interface CallOp {
   readonly call: number | null
   readonly invoked: number
   /** What its reaction read: the value of a `done`, or a refusal's code and outcome. */
-  answer: { ok: true, value: unknown } | { ok: false, code: string, outcome: string } | null
+  answer: { ok: true, value: unknown } | { ok: false, code: string, outcome: string, reason?: unknown } | null
   answered: number | null
   /** How many reactions ran: one, for M-finish. */
   reactions: number

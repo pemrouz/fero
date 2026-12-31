@@ -11,7 +11,7 @@ import { putAnswer } from '../../client/test/server-half.ts'
 import { beginAsk, encodeAskCall, putAskBody } from '../../client/src/codec/ask.ts'
 import { endMessage } from '../../client/src/codec/frame.ts'
 import { putValue } from '../../client/src/codec/value.ts'
-import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, readItems, waitedBehind } from '../items.ts'
+import { CHECK, AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, readItems, waitedBehind } from '../items.ts'
 
 const ID = Uint8Array.from({ length: 16 }, (_, k) => k + 1)
 
@@ -91,6 +91,19 @@ test('a listened kind 7 item and a kind 8 item read whole', () => {
   refused(AGAIN, body((w) => { w.raw(ID); w.u16(0); w.varint(4); w.u8(0); w.varint(2); w.u8(0) }), /row 2 after row 4/)
   refused(AGAIN, body((w) => { w.raw(ID); w.u16(0); w.varint(4); w.u8(2) }), /a flag of 2/)
   refused(AGAIN, body((w) => { w.raw(ID); w.u16(0); w.varint(4); w.u8(1); putPosition(w, 0, 5) }), /its body does not read/)
+})
+
+test('a kind 16 item: one part of a look, read whole', () => {
+  const part = (number: number, slot: number, look: number, more: number, bytes: number[]): Uint8Array => body((w) => { w.varint(number); w.u16(slot); w.varint(look); w.u8(more); w.raw(new Uint8Array(bytes)) })
+  const t = take([CHECK, part(2, 4095, 7, 0, [1, 2])], [CHECK, part(1, 0, 1, 1, [9])])
+  assert.deepEqual(readItems(t, t.length).map((i) => [i.kind, i.number]), [[CHECK, 2], [CHECK, 1]])
+  for (const [b, why] of [
+    [part(0, 1, 1, 0, [1]), /look 1 of resource 0/], [part(1, 1, 0, 0, [1]), /look 0 of resource 1/], [part(1, 4096, 1, 0, [1]), /slot 4096/],
+    [part(1, 1, 1, 2, [1]), /a flag of 2, not 0 or 1/], [part(1, 1, 1, 0, []), /a part with no bytes/],
+  ] as const) {
+    const x = take([CHECK, b])
+    assert.throws(() => readItems(x, x.length), (e: Error) => why.test(e.message), String(why))
+  }
 })
 
 /** A kind 9 item's body: link `link`, ask number `ask`, then an ANSWER to ask `said`, done with a version, or `retry` after `after` ms. */

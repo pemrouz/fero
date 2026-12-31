@@ -152,7 +152,7 @@ export class Endpoint {
     // In a directory world the apps name no servers: they find them (spec/HEAL.md 5.1).
     const servers = directs(config) ? [] : ADDRESSES.slice(0, namesOf(config))
     // The reads draw from a stream of their own, so the writes keep the draws they had.
-    // On `methods` and `shared-root`, the calls draw from a third stream, so the writes and reads keep theirs.
+    // On `methods`, `checked` and `shared-root`, the calls draw from a third stream, so the writes and reads keep theirs.
     const calls = callsMethods(config) ? new Draw(mix(mix(mix(own)))) : null
     // On `churn` and `short`, its removes and second writes draw from a fourth, so `base`'s keep theirs.
     const churn = writesChurn(config) ? new Draw(mix(mix(mix(mix(own))))) : null
@@ -167,6 +167,8 @@ export class Endpoint {
     if (!lingers) this.app.keys = { linger: { ms: 0 } }
     // On those two, its reads draw from a ninth.
     if (reads) this.app.reads = new Reads(this.app, this.at, history, new Draw(mix(eighth)), lingers ? LINGER_MS : 0)
+    // On `checked`, its removes draw from a tenth, so `methods`' other draws stay.
+    if (config === 'checked') this.app.removes = new Draw(mix(mix(eighth)))
     // On `log`, its readers draw from a seventh stream, so every other draw stays `base`'s.
     this.readers = config === 'log' ? new Readers(index, () => this.app.handleOf('orders'), new Draw(mix(mix(mix(mix(mix(mix(mix(own))))))))) : null
     this.watch.finds = directs(config)

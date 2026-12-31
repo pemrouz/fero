@@ -44,6 +44,7 @@ import { putText } from '../client/src/codec/text.ts'
 import { slotOfText } from '../client/src/codec/slot.ts'
 import { type Parts, putPosition, readVersionText } from '../client/src/codec/version.ts'
 import { seeded } from '../client/src/world.ts'
+import { isCheck } from './checked.ts'
 import { type History, type ReadOp, type WriteOp, placeOfCursor } from './history.ts'
 import { past } from './log.ts'
 import { type Final, MonitorRed, insideFault, rywFault } from './monitor.ts'
@@ -255,6 +256,9 @@ export class App {
   /** Set by the runner: in the heal, no write of the seed is told done yet, so the app writes on (2.1). */
   writeInHeal = false
 
+  /** On `checked`, whose resources have a check (checked.ts), its removes' own draws; null elsewhere. */
+  removes: Draw | null = null
+
   /** Whether `churn`'s link games run: not on `log`, whose writes alone are `churn`'s. */
   games = true
 
@@ -364,12 +368,13 @@ export class App {
       c.read = true
       if (!this.#inside(e, what)) return
       const fe = e as FeroError
-      this.#history.answerCall(op, { ok: false, code: fe.code, outcome: fe.outcome })
+      this.#history.answerCall(op, { ok: false, code: fe.code, outcome: fe.outcome, reason: fe.reason })
       if (peek !== null) this.#history.answerRead(peek, { ok: false, code: fe.code })
       // The scenario calls only methods the table holds, with whole numbers, none of which waits for
       // anything outside its row; and no step is beaten eight times (`method-steps.6`), though a
       // `bump`'s `set(fn)` may be: no other of these refusals is ever right here (2.9).
-      if (['no-such-method', 'bad-arg', 'rule-timeout'].includes(fe.code) || (fe.code === 'conflict' && method !== 'bump')) this.fault ??= `${where} refused ${fe.code}`
+      // A check refuses a call only on `checked`, where `check-saw` reads its word.
+      if (['no-such-method', 'bad-arg', 'rule-timeout'].includes(fe.code) || (fe.code === 'conflict' && method !== 'bump') || (this.removes === null && isCheck(fe))) this.fault ??= `${where} refused ${fe.code}`
       if (fe.code !== 'threw') return
       // A root call's handler that awaits a nested call or a write and lets its `unknown` through ends
       // its call `threw`, that error's message the reason (V5-55): `fan` awaits a nested `stamp`,
@@ -437,7 +442,7 @@ export class App {
     if (f === undefined) return
     // On `churn` a row whose last write is not answered takes another now and then.
     if (still === null && this.#writes.some((w) => w.resource === name && w.part === part && !w.handle.settled) && !(this.#churn?.chance(300) ?? false)) return
-    const remove = still === null && (this.#churn?.chance(150) ?? false)
+    const remove = still === null && ((this.#churn ?? this.removes)?.chance(150) ?? false)
     const row = `${name}/${part}`
     let guard: string | null = null
     if (still === null && !remove && this.#draw.chance(200)) {
@@ -495,7 +500,7 @@ export class App {
       const fe = e as FeroError
       w.answer = { done: false, code: fe.code }
       this.#refused(name, key, fe.code)
-      this.#history.answerWrite(op, { done: false, code: fe.code, outcome: fe.outcome })
+      this.#history.answerWrite(op, { done: false, code: fe.code, outcome: fe.outcome, reason: fe.reason })
       if (fe.code === 'conflict' && fe.current !== undefined) {
         this.#see(row, fe.current)
         this.saw(name, key, fe.current)
