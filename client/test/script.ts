@@ -35,8 +35,8 @@ import { RENDEZVOUS } from '../src/find.ts'
 import { crc32, crcUpdate } from '../src/codec/crc.ts'
 import { type Hello, putHello, readHello } from '../src/codec/link.ts'
 import { type Ask, type AskItem, encodeAskItem, readAsk } from '../src/codec/ask.ts'
-import { BACKPRESSURE, END_CODE } from '../src/codec/code.ts'
-import { type Answer, type CheckAnswer, hasCurrent, hasReason, hasRetry, hasWhere } from '../src/codec/answer.ts'
+import { BACKPRESSURE, DONE, END_CODE } from '../src/codec/code.ts'
+import { type Answer, type CheckAnswer, hasCurrent, hasRetry, hasWhere } from '../src/codec/answer.ts'
 import { slotOfStep, slotOfText } from '../src/codec/slot.ts'
 import { type Change, type Step } from '../src/codec/change.ts'
 import { type LogRecord } from '../src/codec/record.ts'
@@ -624,7 +624,7 @@ export class Script {
     const ans: Answer = {
       ask: g.ask.ask, stage: 0, code, version: null, skipped: false,
       retryAfter: hasRetry(code) ? 0 : null, where: hasWhere(code) ? 'c' : null,
-      current: hasCurrent(code) ? { epoch: 0, seq: 1 } : null, reason: hasReason(code) ? 'a reason' : null,
+      current: hasCurrent(code) ? { epoch: 0, seq: 1 } : null, reason: code === DONE ? null : 'a reason',
       result: null, check, home: code === 124 ? 0 : null,
       ...r,
     }

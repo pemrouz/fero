@@ -789,7 +789,7 @@ fn each_refusal_is_named() {
         (HELLO, 1),
         (PING, 0x10),
         (ASK, 2),
-        (ANSWER, 0x40),
+        (ANSWER, 0x80),
         (SUB, 4),
         (SNAP, 32),
         (DELTA, 2),

@@ -20,8 +20,8 @@
 // **An answer** puts a field only with the code or flag that carries it: one given that the bytes
 // cannot hold, or missing where they need one, is Unencodable.
 import {
-  type Answer, type CheckAnswer, HAS_CHECK, HAS_GRANT, HAS_PLACES, HAS_RESULT, HAS_VERSION, NO_LEADER_HINT, SKIPPED,
-  checkAnswerFlags, hasCurrent, hasHome, hasReason, hasRetry, hasWhere,
+  type Answer, type CheckAnswer, HAS_CHECK, HAS_GRANT, HAS_PLACES, HAS_REASON, HAS_RESULT, HAS_VERSION, NO_LEADER_HINT, SKIPPED,
+  checkAnswerFlags, hasCurrent, hasHome, hasRetry, hasWhere,
 } from '../src/codec/answer.ts'
 import { checkStage } from '../src/codec/ask.ts'
 import { type Head, CRC_LEN, ENTRY_RECORDS, HEAD } from '../src/codec/batch.ts'
@@ -473,7 +473,7 @@ export const putAnswer = (w: Writer, a: Answer): void => {
   const grant = a.grant ?? null
   const places = a.places ?? null
   const flags = (a.skipped ? SKIPPED : 0) | (a.check !== null ? HAS_CHECK : 0) | (a.result !== null ? HAS_RESULT : 0) | (a.version !== null ? HAS_VERSION : 0)
-    | (grant !== null ? HAS_GRANT : 0) | (places !== null ? HAS_PLACES : 0)
+    | (grant !== null ? HAS_GRANT : 0) | (places !== null ? HAS_PLACES : 0) | (a.reason !== null ? HAS_REASON : 0)
   message(w, ANSWER, flags, () => {
     let wide = isWide(a.ask, 'ask number')
     w.varint(wide ? 0 : a.ask)
@@ -494,7 +494,7 @@ export const putAnswer = (w: Writer, a: Answer): void => {
     }
     if (carried(hasWhere(code), a.where, 'where')) putText(w, a.where as string)
     if (carried(hasCurrent(code), a.current, 'current')) putPosition(w, (a.current as Parts).epoch, (a.current as Parts).seq)
-    if (carried(hasReason(code), a.reason, 'reason')) putText(w, a.reason as string)
+    if (a.reason !== null) putText(w, a.reason)
     if (a.result !== null) putValue(w, a.result.value)
     if (a.check !== null) wide = putCheckAnswer(w, a.check) || wide
     if (carried(hasHome(code), a.home, 'home incarnation')) {

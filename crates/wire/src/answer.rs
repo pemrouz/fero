@@ -10,7 +10,7 @@
 //! | 6 | retry after | `varint`, milliseconds | code `no-leader`, `moved`, `retry` or 70 to 89 |
 //! | 7 | where | `text` | code `moved` |
 //! | 8 | current | a position | code `conflict` or `fenced` |
-//! | 9 | reason | `text` | code `rule`, `invalid`, `schema`, `threw`, `no-such-method` or `methods-only` |
+//! | 9 | reason | `text`, one byte or more | flag bit 6 |
 //! | 10 | result | a value | flag bit 2 |
 //! | 12 | resource check answer | see below | flag bit 1 |
 //! | 13 | home incarnation | `varint` | code `wrong-cluster` |
@@ -18,7 +18,7 @@
 //! | 15 | places | a slot list, as [`crate::cursor`]'s fields 4 to 6, at most 16 slots | flag bit 5 |
 //!
 //! The bytes say which fields follow, so a reader needs no memory of the
-//! ask; none has number 11. **One legal form**: bits 0, 2, 3 and 5 only with code 0, and at
+//! ask; none has number 11. **One legal form**: bits 0, 2, 3 and 5 only with code 0, bit 6 only with another, and at
 //! most one of 0, 3 and 5; bits 2 and 3 together are an op's done answer,
 //! its version and its result; bit 1 never with `wrong-cluster` (124),
 //! since a failed check is answered with it clear.
@@ -32,7 +32,7 @@
 //! of 0 is refused ([`Refused::BadCount`]): a grant always admits one
 //! write. The code is 0 or one of the 77 11.7 names
 //! ([`crate::code::is_named`]), else [`Refused::BadCode`]: the code says
-//! which of fields 6 to 9 and 13 follow, so it is must-understand (SHAPES
+//! which of fields 6 to 8 and 13 follow, so it is must-understand (SHAPES
 //! 7.5 field 3, 11.11), and a new code comes with a new protocol version.
 //!
 //! **Field 15**, the places (spec/METHODS.md pick 20): where a call's run
@@ -64,9 +64,7 @@
 
 use alloc::vec::Vec;
 
-use crate::code::{
-    is_named, CONFLICT, FENCED, INVALID, METHODS_ONLY, MOVED, NO_LEADER, NO_SUCH_METHOD, RETRY, RULE, SCHEMA,
-};
+use crate::code::{is_named, CONFLICT, FENCED, MOVED, NO_LEADER, RETRY};
 use crate::frame::{begin_message, end_message, ANSWER};
 use crate::num::{ix, ix8, put_u16, put_u64, put_varint, varint_into, Reader};
 use crate::slot::SLOTS;
@@ -87,6 +85,8 @@ pub const HAS_VERSION: u8 = 1 << 3;
 pub const HAS_GRANT: u8 = 1 << 4;
 /// Flag bit 5: a call's places follow (field 15).
 pub const HAS_PLACES: u8 = 1 << 5;
+/// Flag bit 6: a refusal's reason follows (field 9), of one byte or more.
+pub const HAS_REASON: u8 = 1 << 6;
 
 pub use crate::code::{DONE, LAPSED, THREW, WRONG_CLUSTER};
 /// A leader hint that names no member.
@@ -109,14 +109,6 @@ pub const fn has_where(code: u8) -> bool {
 #[must_use]
 pub const fn has_current(code: u8) -> bool {
     matches!(code, CONFLICT | FENCED)
-}
-
-/// Whether a code carries field 9, reason: `rule`, `invalid`, `schema` and
-/// `threw`, the app's own words; and `no-such-method` and `methods-only`,
-/// the names of the resource's methods (spec/METHODS.md pick 14).
-#[must_use]
-pub const fn has_reason(code: u8) -> bool {
-    matches!(code, RULE | INVALID | SCHEMA | THREW | NO_SUCH_METHOD | METHODS_ONLY)
 }
 
 /// One run of a layout (field 12, part 4): `len` slots from `first`, held
@@ -416,7 +408,7 @@ pub struct Answer<'a> {
     pub moved_to: Option<&'a str>,
     /// Field 8, with `conflict` and `fenced`.
     pub current: Option<Version>,
-    /// Field 9, with the codes [`has_reason`] names.
+    /// Field 9, flag bit 6: why, on a refusal. An empty one is not written.
     pub reason: Option<&'a str>,
     /// Field 10, flag bit 2: a value's bytes.
     pub result: Option<&'a [u8]>,
@@ -452,7 +444,7 @@ impl Answer<'_> {
 }
 
 /// Appends an `ANSWER` message with no grant. The flags come from the
-/// fields given; fields 6 to 9 and 13 are written when the code calls for
+/// fields given; fields 6 to 8 and 13 are written when the code calls for
 /// them, as 0 or empty when not given, and not written when it does not.
 /// A check's answer is copied as it was read ([`CheckAnswer::bytes`]).
 ///
@@ -487,12 +479,14 @@ impl Grant {
 /// # Errors
 /// As [`put_answer`].
 pub fn put_granted(out: &mut Vec<u8>, a: &Answer<'_>, grant: Option<&Grant>) -> Result<(), Refused> {
+    let reason = a.reason.filter(|r| !r.is_empty());
     let flags = if a.skipped { SKIPPED } else { 0 }
         | if a.check.is_some() { HAS_CHECK } else { 0 }
         | if a.result.is_some() { HAS_RESULT } else { 0 }
         | if a.version.is_some() { HAS_VERSION } else { 0 }
         | if grant.is_some() { HAS_GRANT } else { 0 }
-        | if a.places.is_some() { HAS_PLACES } else { 0 };
+        | if a.places.is_some() { HAS_PLACES } else { 0 }
+        | if reason.is_some() { HAS_REASON } else { 0 };
     let at = begin_message(out, ANSWER, flags);
     put_varint(out, a.ask);
     out.push(a.stage);
@@ -509,8 +503,8 @@ pub fn put_granted(out: &mut Vec<u8>, a: &Answer<'_>, grant: Option<&Grant>) -> 
     if has_current(a.code) {
         put_position(out, a.current.unwrap_or(Version::ZERO));
     }
-    if has_reason(a.code) {
-        put_text(out, a.reason.unwrap_or(""));
+    if let Some(why) = reason {
+        put_text(out, why);
     }
     if let Some(value) = a.result {
         out.extend_from_slice(value);
@@ -548,7 +542,8 @@ pub fn answer<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Answer<'
 /// [`answer`], and field 14, the grant, if the answer carries one.
 ///
 /// # Errors
-/// [`Refused::BadFlags`] for flags that do not fit the code, or each other;
+/// [`Refused::BadFlags`] for flags that do not fit the code, or each other,
+/// and for a reason of no byte, which the clear flag says;
 /// [`Refused::BadCode`] for a stage past 2 or a code 11.7 does not name;
 /// [`Refused::NotZero`] for stage 1 or 2, not built yet;
 /// [`Refused::BadCount`] for a grant of 0;
@@ -571,7 +566,7 @@ pub fn granted<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<(Answer
         return Err(Refused::BadCode);
     }
     let one = SKIPPED | HAS_VERSION | HAS_PLACES;
-    if (code != DONE && flags & (one | HAS_RESULT) != 0)
+    if flags & if code == DONE { HAS_REASON } else { one | HAS_RESULT } != 0
         || (flags & one).count_ones() > 1
         || (code == WRONG_CLUSTER && flags & HAS_CHECK != 0)
     {
@@ -581,7 +576,10 @@ pub fn granted<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<(Answer
     let retry_after = if has_retry(code) { Some(r.varint()?) } else { None };
     let moved_to = if has_where(code) { Some(r.text()?) } else { None };
     let current = if has_current(code) { Some(r.position()?) } else { None };
-    let reason = if has_reason(code) { Some(r.text()?) } else { None };
+    let reason = if flags & HAS_REASON != 0 { Some(r.text()?) } else { None };
+    if reason == Some("") {
+        return Err(Refused::BadFlags);
+    }
     let result = if flags & HAS_RESULT != 0 { Some(r.value(keys)?) } else { None };
     let check = if flags & HAS_CHECK != 0 { Some(r.check_answer()?) } else { None };
     let home = if code == WRONG_CLUSTER { Some(r.varint()?) } else { None };

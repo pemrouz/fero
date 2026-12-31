@@ -7,7 +7,7 @@ import { endMessage, readMessage } from '../src/codec/frame.ts'
 import { type Hello, type Ping, putHello, readHello, readPing } from '../src/codec/link.ts'
 import { type Ask, type AskBody, type AskHead, type AskNumbers, beginAsk, encodeAskCall, encodeAskItem, putAsk, putAskBody, readAsk } from '../src/codec/ask.ts'
 import { isNamed } from '../src/codec/code.ts'
-import { type Answer, type CheckAnswer, type Group, hasCurrent, hasHome, hasReason, hasRetry, hasWhere, readAnswer } from '../src/codec/answer.ts'
+import { type Answer, type CheckAnswer, type Group, hasCurrent, hasHome, hasRetry, hasWhere, readAnswer } from '../src/codec/answer.ts'
 import { again, hex, bytes, putRefuses, refuses, write } from './bytes.ts'
 import { putAnswer, putPing } from './server-half.ts'
 
@@ -346,6 +346,10 @@ test('ANSWER: each code\'s fields round trip, and only with their code', () => {
     { ...base, code: 75, retryAfter: 100 },
     { ...base, code: 51, current: { epoch: 2, seq: 1 } },
     { ...base, code: 56, reason: 'threw' },
+    // A reason rides with any refusal, or with none.
+    { ...base, code: 56 },
+    { ...base, code: 4, reason: 'row' },
+    { ...base, code: 50, current: { epoch: 0, seq: 80 }, reason: '8 tries' },
     { ...base, code: 144 },
     { ...base, code: 1 },
     { ...base, code: 26 },
@@ -381,7 +385,7 @@ test('ANSWER: each code\'s fields round trip, and only with their code', () => {
     [{ ...base, code: 140 }, 'Unencodable', 'no-leader with no retry after'],
     [{ ...base, code: 141, retryAfter: 0 }, 'Unencodable', 'moved with no where'],
     [{ ...base, code: 50 }, 'Unencodable', 'conflict with no current'],
-    [{ ...base, code: 52 }, 'Unencodable', 'rule with no reason'],
+    [{ ...base, reason: 'x' }, 'BadFlags', 'a reason with done'],
     [{ ...base, where: 'x' }, 'Unencodable', 'a where with done'],
     [{ ...base, code: 140, retryAfter: 2 ** 53 }, 'UnsafeNumber', 'a retry after past 2^53'],
     [{ ...base, skipped: 1 as unknown as boolean }, 'Unencodable', 'skipped that is not true or false'],
@@ -456,23 +460,21 @@ const ELEVEN_SEVEN: Record<number, string> = {
   140: 'no-leader', 141: 'moved', 142: 'retry', 143: 'end', 144: 'gap', 145: 'stale-attempt', 146: 'empty',
 }
 
-// SHAPES 7.5's ANSWER fields 6 to 9 and 13, and the codes each rides with, by name: retry after
+// SHAPES 7.5's ANSWER fields 6 to 8 and 13, and the codes each rides with, by name: retry after
 // with no-leader, moved, retry and the "not now" block (70 to 89); where with moved; current
-// with conflict and fenced; reason with rule, invalid, schema and threw; home incarnation with
-// wrong-cluster.
+// with conflict and fenced; home incarnation with wrong-cluster.
 const notNow = (code: number): boolean => code >= 70 && code <= 89
-const RIDES: Record<'retryAfter' | 'where' | 'current' | 'reason' | 'home', (code: number) => boolean> = {
+const RIDES: Record<'retryAfter' | 'where' | 'current' | 'home', (code: number) => boolean> = {
   retryAfter: (code) => notNow(code) || ['no-leader', 'moved', 'retry'].includes(ELEVEN_SEVEN[code] ?? ''),
   where: (code) => ELEVEN_SEVEN[code] === 'moved',
   current: (code) => ['conflict', 'fenced'].includes(ELEVEN_SEVEN[code] ?? ''),
-  reason: (code) => ['rule', 'invalid', 'schema', 'threw', 'no-such-method', 'methods-only'].includes(ELEVEN_SEVEN[code] ?? ''),
   home: (code) => ELEVEN_SEVEN[code] === 'wrong-cluster',
 }
 
 test('ANSWER: each code SHAPES 11.7 names reads with the fields 7.5 gives it, and no other code reads', () => {
   assert.equal(Object.keys(ELEVEN_SEVEN).length, 77)
   const base: Answer = { ask: 3, stage: 0, code: 0, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, check: null, home: null }
-  const given = { retryAfter: 250, where: '10.0.0.2:7000', current: { epoch: 0, seq: 5 }, reason: 'no', home: 2 }
+  const given = { retryAfter: 250, where: '10.0.0.2:7000', current: { epoch: 0, seq: 5 }, home: 2 }
   const fields = Object.keys(RIDES) as (keyof typeof RIDES)[]
   let named = 0
   for (let code = 0; code <= 255; code++) {
@@ -488,7 +490,7 @@ test('ANSWER: each code SHAPES 11.7 names reads with the fields 7.5 gives it, an
     }
     named++
     const carried = fields.filter((f) => RIDES[f](code))
-    for (const f of fields) assert.equal(({ retryAfter: hasRetry, where: hasWhere, current: hasCurrent, reason: hasReason, home: hasHome })[f](code), carried.includes(f), `code ${code}: ${f}`)
+    for (const f of fields) assert.equal(({ retryAfter: hasRetry, where: hasWhere, current: hasCurrent, home: hasHome })[f](code), carried.includes(f), `code ${code}: ${f}`)
     if (carried.length === 0) assert.equal(readAnswer(0, bare).code, code)
     else refuses(() => readAnswer(0, bare), 'PastEnd', `code ${code}`)
     const a: Answer = { ...base, code }

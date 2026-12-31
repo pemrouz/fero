@@ -13,7 +13,7 @@ import { Refused } from './codec/num.ts'
 import { type AskBody, type AskWrite, type Guard, type Op, MORE_OP, encodeAskItem } from './codec/ask.ts'
 import { type Change, HAS_MORE } from './codec/change.ts'
 import { type Answer } from './codec/answer.ts'
-import { BAD_ARG, FENCED, METHODS_ONLY, NO_ROWS, NO_SUCH_METHOD } from './codec/code.ts'
+import { BAD_ARG, FENCED, METHODS_ONLY, NO_ROWS, NO_SUCH_METHOD, THREW } from './codec/code.ts'
 import { type Parts, readVersionText, versionText } from './codec/version.ts'
 import { durationOf, timeoutOf } from './duration.ts'
 import { type AttemptName, type ErrorParts, FeroError, fromWire, refused } from './error.ts'
@@ -272,11 +272,11 @@ const wordsOf = ({ code, reason }: Pick<Answer, 'code' | 'reason'>, body?: AskBo
 
 /**
  * The FeroError of an answer's refusal (`error-shape.1`), with the version and the reason it
- * brought. Its `body` tells a touch with no ttl; its retry after is the caller's to pass: a
- * handler's error carries none.
+ * brought: a `threw` with none was an empty one. Its `body` tells a touch with no ttl; its retry
+ * after is the caller's to pass: a handler's error carries none.
  */
 export const refusalOf = (ans: Pick<Answer, 'code' | 'current' | 'reason'>, parts: Omit<ErrorParts, 'code'>, body?: AskBody): Error =>
-  fromWire(ans.code, { ...wordsOf(ans, body), ...parts, current: versionOf(ans.code === FENCED && isZero(ans.current) ? null : ans.current), reason: ans.reason ?? undefined })
+  fromWire(ans.code, { ...wordsOf(ans, body), ...parts, current: versionOf(ans.code === FENCED && isZero(ans.current) ? null : ans.current), reason: ans.reason ?? (ans.code === THREW ? '' : undefined) })
 
 /**
  * Whether a position is (0, 0). A `fenced`'s current of (0, 0) names none (SHAPES 7.5 field 8):
