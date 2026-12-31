@@ -5,6 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import { inspect } from 'node:util'
 import { Writer } from '../src/codec/num.ts'
 import { CAP, HEAD, readFrame } from '../src/codec/frame.ts'
 import { putHello } from '../src/codec/link.ts'
@@ -456,6 +457,7 @@ test('C4 after a link\'s end its value throws ended, on a row, a field and the r
     const [view, live] = [root.value, other.value]
     assert.notEqual(view, live, 'each link on the root has its own view')
     const kept = view[K]
+    assert.equal(inspect(view), inspect({ ...view }), 'console.log says the rows')
     if (by === 'disconnect') root.disconnect()
     else if (by === 'close') await f.close()
     else {

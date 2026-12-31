@@ -41,6 +41,7 @@ import { KeptRows } from './kept.ts'
 import { Picture } from './picture.ts'
 import { depthOf } from './key.ts'
 import { type Sub, type Subs } from './subs.ts'
+import { View } from './view.ts'
 
 const NONE: ReadonlySet<string> = new Set()
 const NOWHERE: ReadonlyMap<number, Parts> = new Map()
@@ -123,44 +124,6 @@ export type Served = Whole | Part | Read
 
 /** What a subscription of this file serves: a log reader's are log.ts's. */
 const selOf = (s: Sub): Served => s.sel as Served
-
-const TRAPS = ['get', 'has', 'ownKeys', 'getOwnPropertyDescriptor', 'set', 'deleteProperty', 'defineProperty', 'setPrototypeOf', 'preventExtensions'] as const
-
-/**
- * A link's own live view of the whole (spec/READS.md pick 13), made at its first read: a key
- * gives its row, frozen; its keys are the rows'. At the link's end each trap is shadowed by one
- * that throws `ended` (`link-ends.7`), so a live read pays no test for it.
- */
-export class View implements ProxyHandler<object> {
-  readonly proxy: object
-  readonly #store: Store
-
-  constructor(store: Store) {
-    this.#store = store
-    this.proxy = new Proxy(Object.create(null) as object, this)
-  }
-
-  get(_t: object, k: string | symbol): unknown { return typeof k === 'string' ? freeze(this.#store.row(k)) : undefined }
-  has(_t: object, k: string | symbol): boolean { return typeof k === 'string' && this.#store.row(k) !== undefined }
-  ownKeys(): string[] { return this.#store.keys() }
-  getOwnPropertyDescriptor(_t: object, k: string | symbol): PropertyDescriptor | undefined {
-    if (typeof k !== 'string') return undefined
-    const v = this.#store.row(k)
-    return v === undefined ? undefined : { value: freeze(v), enumerable: true, configurable: true, writable: false }
-  }
-  set(): boolean { return false }
-  deleteProperty(): boolean { return false }
-  defineProperty(): boolean { return false }
-  setPrototypeOf(): boolean { return false }
-  // The target holds no key, so once it took no more keys, the engine would refuse to list the rows.
-  preventExtensions(): boolean { return false }
-
-  /** Its link ended: every trap throws `e()`. */
-  end(e: () => Error): void {
-    const no = (): never => { throw e() }
-    for (const t of TRAPS) Object.defineProperty(this, t, { value: no })
-  }
-}
 
 /** One resource's read side. */
 export class Reads {

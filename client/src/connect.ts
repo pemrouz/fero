@@ -24,7 +24,7 @@ import { type Collected, type Stop } from './world.ts'
 import { type Target, listen, signalOf, untilOf } from './ends.ts'
 import { isFn, isLens, isPlainObject, optionsOf } from './lens.ts'
 import { NAMED, namedStep } from './get.ts'
-import { type View } from './reads.ts'
+import { type View } from './view.ts'
 
 /** A link's callback. */
 export type Callback = (value: unknown, c: Commit) => void
