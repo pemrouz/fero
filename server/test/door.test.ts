@@ -9,7 +9,7 @@ import type { Ctx } from '../handler/ctx.ts'
 import { CALL, LEADERSHIP, OPENED } from '../items.ts'
 import { callItem, leadership, opened, outcome, settle, take, type Script } from './stub.ts'
 import { P0, P1, asked, brief, finish, withMain } from './runs.ts'
-import { FeroError } from '../../client/src/error.ts'
+import { FeroError, refused } from '../../client/src/error.ts'
 import { BAD_PATH } from '../../client/src/codec/code.ts'
 import { DEEP } from '../../client/src/key.ts'
 
@@ -61,7 +61,7 @@ test('D1: a method is called where its table says, and a call elsewhere ends bad
             m.turn()
             await settle()
             const runs = place !== null && takes(place, depth)
-            assert.deepEqual(ends(line, m, from), [runs ? ['ended', 'ran'] : [BAD_PATH, method]], what)
+            assert.deepEqual(ends(line, m, from), [runs ? ['ended', 'ran'] : [BAD_PATH, method === 'bare' ? 'root' : method]], what)
             assert.deepEqual(ran, runs ? [['orders', ...rows, ...path].join('.')] : [], what)
           }
         }
@@ -94,6 +94,16 @@ test('D1: a method is a function or { at, run }: anything else is config at the 
   })
 })
 
+test('D1: a bad-path that a handler lets through names no place, since its own method was called where it is', async () => {
+  await withMain(async (line, m) => {
+    await open(line, m, { sell: () => { throw refused('bad-path', 'orders', { reason: 'row', detail: 'a method that is called on a row' }) } })
+    line.takes.push(take([CALL, callItem(9, 0, 'sell', 1, [])]))
+    m.turn()
+    await settle()
+    assert.deepEqual(ends(line, m), [[BAD_PATH, 'fero: bad-path (refused): a method that is called on a row']])
+  })
+})
+
 test('D1: the table is the open\'s own copy: app code that changes what it gave changes no method', async () => {
   await withMain(async (line, m) => {
     const sell = { at: 'row', run: () => 'first' }
@@ -105,7 +115,7 @@ test('D1: the table is the open\'s own copy: app code that changes what it gave 
     line.takes.push(take([CALL, callItem(9, 0, 'sell', 1, [P0])], [CALL, callItem(9, 1, 'sell', 1, [])]))
     m.turn()
     await settle()
-    assert.deepEqual(ends(line, m), [['ended', 'first'], [BAD_PATH, 'sell']])
+    assert.deepEqual(ends(line, m), [['ended', 'first'], [BAD_PATH, 'row']])
   })
 })
 

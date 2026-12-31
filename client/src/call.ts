@@ -19,18 +19,29 @@ import { rule } from './rule.ts'
 import { Refused } from './codec/num.ts'
 import { type AskBody, encodeAskCall } from './codec/ask.ts'
 import { type Attempt } from './attempt.ts'
-import { codeName } from './codec/code.ts'
-import { FeroError, NEVER_LEFT, refused } from './error.ts'
+import { BAD_PATH, CONFLICT, RULE_TIMEOUT, THREW, codeName } from './codec/code.ts'
+import { type ErrorParts, FeroError, NEVER_LEFT, refused } from './error.ts'
 import { type Key, keyAtIssue, noKey } from './key.ts'
 import { pastCap, stepBytes } from './size.ts'
 import { isPlainObject, optionsOf } from './lens.ts'
 import { TIMEOUT_MOST, durationMs, named } from './duration.ts'
 import { type Tally } from './write.ts'
 
-/** What a call's `bad-path` from its server names (`call-path.1`; spec/METHODS.md pick 1). */
-export const MISPLACED = { detail: 'a method called where its server does not declare it', hint: 'Call it where it is declared: a function on the root, { at: \'row\', run } on a row.' }
-/** What `threw` says of a method called on a row: it acts alone there, so none of its writes landed (`method-steps.3`). */
-export const LEFT_NONE = { hint: 'The method threw; read its reason. It acts alone on its row, so nothing it wrote was kept.' }
+const on = (what: string, how: string): Partial<ErrorParts> => ({ detail: `a method that is called on ${what}`, hint: `Call it there: ${how}.` })
+/** What a `bad-path` says, by the place its server gives as the reason: where the method is called (`call-path.1`; spec/METHODS.md pick 1). */
+const PLACES: Readonly<Record<string, Partial<ErrorParts>>> = { root: on('the whole resource', 'data.name(arg)'), row: on('a row', 'data[key].name(arg)'), partition: on('a partition', 'data[partition].name(arg)') }
+
+const ALONE = 'It acts alone on its row, so nothing it wrote was kept.'
+/** What a refusal says of a method called on a row: it acts alone there, so none of its writes landed (`method-steps.3`). */
+const LEFT_NONE: Readonly<Record<number, Partial<ErrorParts>>> = {
+  [THREW]: { hint: `The method threw; read its reason. ${ALONE}` },
+  [CONFLICT]: { hint: `Other writes came first each time it ran, or an if of its own did not hold; read its reason. ${ALONE}` },
+  [RULE_TIMEOUT]: { hint: 'A method called on a row waits for nothing outside it: do that work before the call, or in a method called on the root.' },
+}
+
+/** What a call's refusal says beside its code and its reason; `alone`, that it was refused on a row. */
+export const callWords = (code: number, reason: string | null, alone: boolean): Partial<ErrorParts> =>
+  (code === BAD_PATH ? PLACES[reason ?? ''] : alone ? LEFT_NONE[code] : code === CONFLICT ? { hint: 'A write the method waited for was refused; read its reason. What it wrote before that stays.' } : undefined) ?? {}
 
 /** A call's deadline with no `timeout`, from when it was made (`error-shape.3`). No later copy moves it. */
 export const CALL_MS = 10_000

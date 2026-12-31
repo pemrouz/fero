@@ -693,7 +693,7 @@ export class Main {
     this.#reacting = true
     const refusal: [number, string] | null = method === undefined ? [NO_SUCH_METHOD, namesOf(r.methods)]
       // Its path is checked before its handler runs (`call-path.1`). Off, it runs on any path.
-      : rule('call-path.1', () => !fits(method, ask.rows.length, ask.path.length, depthOf(name)), false) ? [BAD_PATH, call.method] : null
+      : rule('call-path.1', () => !fits(method, ask.rows.length, ask.path.length, depthOf(name)), false) ? [BAD_PATH, method.at] : null
     const path = [...ask.rows, ...ask.path]
     const [on] = ask.rows
     // Off, it is an ordinary handler, whose writes land one by one.

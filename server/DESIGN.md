@@ -457,7 +457,7 @@ Their names never change while the server runs ([METHODS](../spec/METHODS.md) pi
 
 #### A handler as it runs
 
-- A run starts in the turn that took its call; a step once it is first in its partition's line, and it is bound to its group's term. A name that is no method ends the call `no-such-method`, its reason the names there are ([METHODS](../spec/METHODS.md) pick 14), and one called on a path its `at` does not take ends it `bad-path` (`call-path.1`); no code of the app's ran. A call for a group this copy does not lead is Node's fault.
+- A run starts in the turn that took its call; a step once it is first in its partition's line, and it is bound to its group's term. A name that is no method ends the call `no-such-method`, its reason the names there are ([METHODS](../spec/METHODS.md) pick 14), and one called on a path its `at` does not take ends it `bad-path`, its reason the place its `at` names (`call-path.1`); no code of the app's ran. A call for a group this copy does not lead is Node's fault.
 - The handler gets `(arg, ctx)`. `ctx` is frozen: `at`, a lens on the call's path (`methods.2`), `data`, the root lens, `batch`, `signal`, `now` and `id`. In a root call `at` is the root too.
 - A run's writes and calls are own asks (2.10). One made after an `await` that left the main thread's step, or an end, asks the live shell for a step ([SHELL 2.8](../spec/SHELL.md), "The live main thread"). Its end goes down only once every own ask and every `set(fn)` of it has ended (`writer-judging.10`). Its value is encoded then.
 - A step's questions go down in the turn and its microtasks, by call 10, its end the last of them.
@@ -500,7 +500,7 @@ Each write is checked and encoded where it is issued, as a client's is, with the
 
 A throw undoes no write of a run, and keeps none of a step.
 
-A `threw` carries a reason: the thrown `FeroError`'s own reason if it has one, else the error's message, else its text. So a method that calls a method that throws passes the first reason up, at each level. On the wire only `rule`, `invalid`, `schema` and `threw` have a reason (SHAPES 7.5). Node sends it as text, empty when it was not text (V5-61). A callee's reason under any other code is lost (an owner's point, 7.3).
+A `threw` carries a reason: the thrown `FeroError`'s own reason if it has one, else the error's message, else its text. So a method that calls a method that throws passes the first reason up, at each level. Any refusal carries its reason to the caller (SHAPES 7.5 field 9). Node sends it as text, and none when it was not text (V5-61).
 
 #### A loss, a close, and late writes
 
@@ -904,6 +904,5 @@ What this page designs is built, but for:
 
 None has a number, and each is due by slice 4.
 
-- **A callee's reason under a code that has no field for it.** A handler may refuse with a code and a reason, but an `ANSWER` carries a reason only with `rule`, `invalid`, `schema` and `threw` (SHAPES 7.5). With any other code the reason is lost on the way to the caller. Does the reason get a field on more codes, or does the answer say that it was dropped? Either is a byte change.
 - **`dispose` on a server handle's `data`.** `data`'s type offers it. Today the next read of the handle makes a fresh source. Should a server handle offer it at all, and what should it mean?
 - **A sum after a NaN row has left.** `data`'s `sum()` stays NaN by `data`'s own stated rule, while the same view made fresh does not. Should it heal?

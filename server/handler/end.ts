@@ -7,7 +7,7 @@
 // nested call's `threw` keeps its callee's words one level up; else its message.
 import { rule } from '../../client/src/rule.ts'
 import { FeroError } from '../../client/src/error.ts'
-import { DONE, NO_SUCH_METHOD, THREW, UNKNOWN, codeNumber } from '../../client/src/codec/code.ts'
+import { BAD_PATH, DONE, NO_SUCH_METHOD, THREW, UNKNOWN, codeNumber } from '../../client/src/codec/code.ts'
 import { Writer } from '../../client/src/codec/num.ts'
 import { putValue } from '../../client/src/codec/value.ts'
 
@@ -61,6 +61,7 @@ export const endedAs = (end: End): Ended => {
   // An `unknown` let through, a write's or a nested call's, is no code of the call's own: the call
   // ran, so it ends `threw` as any other throw (V5-55). Off, it ends `unknown`.
   if (code <= 0 || code === THREW || !rule('methods.10', () => code !== UNKNOWN, true)) return { code: THREW, value: text(reasonOf(e)) }
-  // A `no-such-method` made here names no methods, which are what its answer's reason holds.
-  return { code, value: text(code === NO_SUCH_METHOD ? (e as FeroError).reason ?? '' : reasonOf(e)) }
+  // A `no-such-method` made here names no methods, which are what its answer's reason holds; and a
+  // `bad-path` let through no place, since this handler was called where it is: its own words go.
+  return { code, value: text(code === NO_SUCH_METHOD ? (e as FeroError).reason ?? '' : code === BAD_PATH ? (e as FeroError).message : reasonOf(e)) }
 }

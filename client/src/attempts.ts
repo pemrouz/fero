@@ -7,12 +7,12 @@ import { rule } from './rule.ts'
 import { type AskBody, type AskHead } from './codec/ask.ts'
 import { type Answer } from './codec/answer.ts'
 import { type SlotAt } from './codec/cursor.ts'
-import { BAD_PATH, DONE, FENCED, GAP, LAPSED, MOVED, NO_LEADER, RETRY, THREW, UNKNOWN, WRONG_CLUSTER } from './codec/code.ts'
+import { DONE, FENCED, GAP, LAPSED, MOVED, NO_LEADER, RETRY, UNKNOWN, WRONG_CLUSTER } from './codec/code.ts'
 import { VERSION } from './codec/frame.ts'
 import { slotOfStep } from './codec/slot.ts'
 import { acksOf } from './batch.ts'
 import { type Behind } from './behind.ts'
-import { LEFT_NONE, MISPLACED, asksAnew, callTarget, newNumber, pastDeadline, unknownIsFinal } from './call.ts'
+import { asksAnew, callTarget, callWords, newNumber, pastDeadline, unknownIsFinal } from './call.ts'
 import { FeroError, NEVER_LEFT, refused } from './error.ts'
 import { Ack, Handle } from './handle.ts'
 import { type Key } from './key.ts'
@@ -95,11 +95,11 @@ const wroteOf = (a: Attempt, { places, version, skipped }: Answer): readonly Slo
 }
 
 /**
- * The FeroError `a` ends with at an answer's refusal: a call's `bad-path` says how a method names
- * its place, and a `threw` whether what the method wrote stays.
+ * The FeroError `a` ends with at an answer's refusal: a call's says where its method is called, or
+ * whether what it wrote stays.
  */
 const refusal = (a: Attempt, ans: Answer, outcome: 'refused' | 'unknown'): Error =>
-  refusalOf(ans, { ...(a.body.kind !== 'call' ? {} : ans.code === BAD_PATH ? MISPLACED : ans.code === THREW && a.key.length > 0 && outcome === 'refused' ? LEFT_NONE : {}), outcome, resource: a.resource, key: keyOf(a), attempt: a.name, retryAfter: ans.retryAfter ?? undefined }, a.body)
+  refusalOf(ans, { ...(a.body.kind === 'call' ? callWords(ans.code, ans.reason, a.key.length > 0 && outcome === 'refused') : {}), outcome, resource: a.resource, key: keyOf(a), attempt: a.name, retryAfter: ans.retryAfter ?? undefined }, a.body)
 
 /** The attempts not ended. */
 export class Attempts {
