@@ -26,12 +26,14 @@ use crate::full::{FullConfig, FullWorld, In, Msg, Setting, ADDRESSES};
 use crate::full_disk::{spread, GroupLog, Held, PIECE};
 use crate::full_journal::Journal;
 use crate::full_machines::Changes;
+use crate::full_saves::{File, Saves};
 use crate::num::{ix, ix64, len32, len64};
 use crate::rng::{mix, Rng};
 use alloc::collections::btree_map::Entry;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use kernel::found::{Dir, Held as Home};
@@ -55,6 +57,9 @@ impl FullConfig {
 
 /// Where the root's draws come from: `mix(seed ^ STREAM)`.
 const STREAM: u64 = 0x726f_6f74_7368_6172;
+
+/// Where its saves' draws come from, a stream of their own.
+const SAVES: u64 = 0x7361_7665_7368_6172;
 
 /// How long a server's record goes untouched before it is hung, in ticks.
 const LEASE: u32 = 20;
@@ -89,15 +94,15 @@ struct Start {
 /// Rows of a server start that count for a table: chain numbers `lo` to
 /// `hi`, `u64::MAX` for a holder's own, to where they stop.
 #[derive(Clone, Copy, Debug)]
-struct Range {
-    start: u32,
-    lo: u64,
-    hi: u64,
+pub(crate) struct Range {
+    pub(crate) start: u32,
+    pub(crate) lo: u64,
+    pub(crate) hi: u64,
 }
 
 /// A table's id as its `start` marks it (DISK 2.9).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Mark {
+pub(crate) enum Mark {
     #[default]
     None,
     Candidate([u8; 16]),
@@ -114,30 +119,31 @@ impl Mark {
 }
 
 /// What a hold's `start` says: the older ranges, where its own lines begin,
-/// the table's mark, and whether it is flushed.
+/// the table's mark, each group's saved rows, and whether it is flushed.
 #[derive(Debug)]
-struct Stands {
-    ranges: Vec<Range>,
-    own: u64,
+pub(crate) struct Stands {
+    pub(crate) ranges: Vec<Range>,
+    pub(crate) own: u64,
     mark: Mark,
+    pub(crate) saved: [Option<Arc<File>>; 2],
     flushed: bool,
 }
 
 /// One hold file: its inode, its server start, where its lines stop once
 /// let go, and its `start`, once written.
 #[derive(Debug)]
-struct Hold {
-    ino: u64,
+pub(crate) struct Hold {
+    pub(crate) ino: u64,
     start: u32,
     upto: Option<u64>,
-    stands: Option<Stands>,
+    pub(crate) stands: Option<Stands>,
 }
 
 /// A table's folder: its inode, and its holds.
 #[derive(Debug, Default)]
-struct Folder {
+pub(crate) struct Folder {
     ino: u64,
-    holds: BTreeMap<u64, Hold>,
+    pub(crate) holds: BTreeMap<u64, Hold>,
     /// For the monitor: each written `start`'s true lines: its hold, its
     /// server start, its first chain number, and the last one the `start`
     /// of a hold above could read.
@@ -150,7 +156,7 @@ struct Folder {
 
 /// The step a take makes next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Step {
+pub(crate) enum Step {
     /// Judge the highest hold.
     Judge,
     /// Make the hold with this number, then list again.
@@ -163,11 +169,11 @@ enum Step {
 }
 
 /// A hold as its holder names it: its number and its inode.
-type Name = (u64, u64);
+pub(crate) type Name = (u64, u64);
 
 /// A take under way.
 #[derive(Clone, Copy, Debug)]
-struct Take {
+pub(crate) struct Take {
     /// The next step, and its tick.
     step: Step,
     due: u32,
@@ -185,7 +191,7 @@ struct Take {
 /// A table as a server has it: held, or lost, the hold it had; or broken for
 /// its life, the folder deleted under a root that held it (DISK 2.3).
 #[derive(Clone, Copy, Debug)]
-enum Table {
+pub(crate) enum Table {
     Taking(Take),
     Held(Name),
     Lost(Name),
@@ -193,8 +199,8 @@ enum Table {
 }
 
 /// What a read of a table finds: its mark, the ranges that held a row of
-/// it, and each group's rows in the order read.
-type Found = (Mark, Vec<Range>, [Vec<u64>; 2]);
+/// it, each group's rows in the order read, and its saved rows.
+type Found = (Mark, Vec<Range>, [Vec<u64>; 2], [Option<Arc<File>>; 2]);
 
 /// A store ask that waits (`io`'s store thread): the thread, the chain
 /// number its flush must reach, the ask, and the holder it was told.
@@ -208,10 +214,10 @@ struct Asking {
 
 /// One server's side of the root, for one life.
 #[derive(Debug, Default)]
-struct Mine {
-    tables: BTreeMap<String, Table>,
+pub(crate) struct Mine {
+    pub(crate) tables: BTreeMap<String, Table>,
     /// Each table's id this start knows, and its name.
-    ids: BTreeMap<[u8; 16], String>,
+    pub(crate) ids: BTreeMap<[u8; 16], String>,
     asks: Vec<Asking>,
     /// The restores that wait for a take: the thread, the chain number its
     /// rows go to, and the restore.
@@ -230,6 +236,7 @@ struct Mine {
     early: BTreeMap<String, Found>,
     /// `data/` went: the process stops, as of the next tick.
     shut: bool,
+    pub(crate) saves: Saves,
 }
 
 /// A fault a seed plans.
@@ -253,6 +260,8 @@ pub struct Dials {
     pub mark_first: bool,
     /// A plant: the holder's address never told.
     pub untold: bool,
+    /// A plant: a save's mark as its file is whole, not as it began.
+    pub late_mark: bool,
 }
 
 /// The root of one seed.
@@ -260,12 +269,14 @@ pub struct Dials {
 pub(crate) struct Root {
     /// Whether the configuration's servers share one.
     pub(crate) on: bool,
-    rng: Rng,
+    pub(crate) rng: Rng,
+    /// The saves' draws ([`crate::full_saves`]).
+    pub(crate) saves: Rng,
     starts: Vec<Start>,
     /// Each server's start, its last the live one.
-    live: Vec<u32>,
-    mine: Vec<Mine>,
-    folders: BTreeMap<String, Folder>,
+    pub(crate) live: Vec<u32>,
+    pub(crate) mine: Vec<Mine>,
+    pub(crate) folders: BTreeMap<String, Folder>,
     /// The tables `data/#held/` names (DISK 2.9).
     noted: BTreeSet<String>,
     /// How many times `data/` was made, and the last inode given.
@@ -321,6 +332,7 @@ impl Root {
             return;
         }
         self.rng = Rng::new(mix(seed ^ STREAM));
+        self.saves = Rng::new(mix(seed ^ SAVES));
         self.mine.resize_with(ix(cfg.servers), Mine::default);
         self.live = vec![0; ix(cfg.servers)];
         let r = &mut self.rng;
@@ -343,6 +355,15 @@ impl Root {
     fn looks(&self, name: &str, (n, ino): Name) -> bool {
         let Some(f) = self.folders.get(name) else { return false };
         !f.holds.contains_key(&(n + 1)) && f.holds.get(&n).is_some_and(|h| h.ino == ino)
+    }
+
+    /// The table of id `id` that `server` holds: its name, and its `start`.
+    pub(crate) fn standing(&self, server: u32, id: [u8; 16]) -> Option<(&String, &Stands)> {
+        let m = &self.mine[ix(server)];
+        let name = m.ids.get(&id)?;
+        let Some(Table::Held(hold)) = m.tables.get(name) else { return None };
+        let h = self.folders.get(name)?.holds.get(&hold.0).filter(|h| h.ino == hold.1)?;
+        Some((name, h.stands.as_ref()?))
     }
 
     /// The highest hold of `name`, 0 for none.
@@ -368,27 +389,27 @@ impl Root {
     }
 
     /// The rows of `name` that a reader finds below hold `top` (DISK 2.3
-    /// step 2, 2.11), each group's in the order read, with the table's mark
-    /// and the ranges that held any.
+    /// step 2, 2.11), each group's in the order read, with the table's mark,
+    /// the ranges that held any and the saved rows.
     fn read(&self, name: &str, top: u64, journals: &[Journal]) -> Found {
         let mut rows = [Vec::new(), Vec::new()];
         let holds = self.folders.get(name).into_iter().flat_map(|f| f.holds.range(..=top).rev());
         let Some((h, s)) = holds.filter_map(|(_, h)| Some((h, h.stands.as_ref()?))).next() else {
-            return (Mark::None, Vec::new(), rows);
+            return (Mark::None, Vec::new(), rows, [None, None]);
         };
-        let Some(id) = s.mark.id() else { return (s.mark, Vec::new(), rows) };
+        let Some(id) = s.mark.id() else { return (s.mark, Vec::new(), rows, [None, None]) };
         let own = Range { start: h.start, lo: s.own, hi: h.upto.unwrap_or(u64::MAX) };
         let mut named = Vec::new();
         for r in s.ranges.iter().chain([&own]) {
             let last = self.lines(r, id, journals, &mut rows);
             named.extend(last.map(|hi| Range { hi, ..*r }));
         }
-        (s.mark, named, rows)
+        (s.mark, named, rows, s.saved.clone())
     }
 
     /// The rows of table `id` that range `r` counts, each in its group's
     /// list; the last one's chain number, if any.
-    fn lines(&self, r: &Range, id: [u8; 16], journals: &[Journal], rows: &mut [Vec<u64>; 2]) -> Option<u64> {
+    pub(crate) fn lines(&self, r: &Range, id: [u8; 16], journals: &[Journal], rows: &mut [Vec<u64>; 2]) -> Option<u64> {
         let s = &self.starts[ix(r.start)];
         if s.data != self.data {
             return None;
@@ -407,7 +428,7 @@ impl Root {
     }
 
     /// The seed reached case `what`, `n` times.
-    fn hit(&mut self, what: &'static str, n: u64) {
+    pub(crate) fn hit(&mut self, what: &'static str, n: u64) {
         *self.reach.entry(what).or_default() += n;
     }
 
@@ -543,7 +564,7 @@ impl FullWorld {
     /// table.
     pub(crate) fn root_reads(&self, when: &str) {
         for name in self.root.folders.keys() {
-            let (mark, _, rows) = self.root.read(name, u64::MAX, &self.journals);
+            let (mark, _, rows, _) = self.root.read(name, u64::MAX, &self.journals);
             if let Some(id) = mark.id() {
                 self.root_whole(name, id, &rows, when);
             }
@@ -628,6 +649,7 @@ impl FullWorld {
             self.root_step(server, &name, out.now);
         }
         self.root_serve(server, out.now);
+        self.root_saves(server, out);
         if out.now.is_multiple_of(LEASE / 2) {
             rule!("dir-lease.8/rest", {
                 let m = &mut self.root.mine[ix(server)];
@@ -748,7 +770,7 @@ impl FullWorld {
     fn root_read(&mut self, server: u32, name: &str, t: &Take) {
         let r = &mut self.root;
         let early = r.mine[ix(server)].early.remove(name);
-        let (mark, ranges, rows) = early.unwrap_or_else(|| r.read(name, t.hold.0, &self.journals));
+        let (mark, ranges, rows, saved) = early.unwrap_or_else(|| r.read(name, t.hold.0, &self.journals));
         for range in &ranges {
             let s = &mut r.starts[ix(range.start)];
             s.flushed = s.written;
@@ -775,7 +797,7 @@ impl FullWorld {
         }
         // `dir-lease.16`: `start` flushed before the holder adds anything.
         let flushed = rule!("dir-lease.16", true, off = false);
-        h.stands = Some(Stands { ranges, own: t.own.0, mark, flushed });
+        h.stands = Some(Stands { ranges, own: t.own.0, mark, saved, flushed });
         // The monitor: a line written by now was read or counts for nothing,
         // and this hold's lines begin.
         for s in f.spans.iter_mut().filter(|s| s.0 .0 < t.hold.0) {
@@ -789,7 +811,7 @@ impl FullWorld {
     }
 
     /// Each group's log as rows hold it, read in order.
-    fn root_logs(&self, server: u32, rows: &[Vec<u64>; 2]) -> [GroupLog; 2] {
+    pub(crate) fn root_logs(&self, server: u32, rows: &[Vec<u64>; 2]) -> [GroupLog; 2] {
         rows.each_ref().map(|rows| {
             let mut log = GroupLog::default();
             for &c in rows {
@@ -852,7 +874,7 @@ impl FullWorld {
         f.holds.retain(|n, _| *n >= hold.0);
         let Some(id) = f.holds[&hold.0].stands.as_ref().and_then(|s| s.mark.id()) else { return };
         self.root.mine[ix(server)].ids.insert(id, String::from(name));
-        let (_, _, rows) = self.root.read(name, hold.0, &self.journals);
+        let (_, _, rows, _) = self.root.read(name, hold.0, &self.journals);
         let logs = self.root_logs(server, &rows);
         for (g, log) in (0u16..).zip(logs) {
             self.store[ix(server)].written.insert((id, g), log);
@@ -1102,13 +1124,26 @@ impl FullWorld {
             if let Some(address) = m.tables.get(&name).and_then(Table::away).filter(|_| told.insert(name.clone())) {
                 self.root_away(server, &name, address);
             }
+            let mut loads = Vec::new();
             let of = (0u16..).zip(rows).filter(|(g, _)| r.group.is_none_or(|only| only == *g));
-            let rows = (1..).zip(of.flat_map(|(_, rows)| rows)).map(|(n, c)| {
+            // A copy that holds nothing loads its saved rows, and reads the
+            // lines past them alone (spec/DISK.md 2.7).
+            let of: Vec<_> = of
+                .map(|(g, rows)| match self.root_loads(server, (r.resource, g), upto).filter(|_| r.anew) {
+                    Some((mut its, rows)) => {
+                        loads.append(&mut its);
+                        (g, rows)
+                    }
+                    None => (g, rows),
+                })
+                .collect();
+            let rows = (1..).zip(of.into_iter().flat_map(|(_, rows)| rows)).map(|(n, c)| {
                 let (j, chain) = row_in(&self.journals, server, c);
                 kernel::Row { chain: n, ..j.node_row(chain).expect("full: a row read is in its journal") }
             });
             let rows: Vec<kernel::Row> = rows.collect();
             let last = len64(&rows);
+            self.servers[ix(server)].threads[ix(thread)].queue.extend(loads);
             self.restored(server, thread, upto, spread(rows, PIECE, 1, last), out);
         }
     }
@@ -1141,9 +1176,8 @@ impl FullWorld {
         match m.tables.get(name)? {
             t @ Table::Taking(_) if t.away().is_none() => return None,
             Table::Taking(_) | Table::Lost(_) | Table::Broken => {}
-            Table::Held(hold) => {
-                let h = self.root.folders.get(name).and_then(|f| f.holds.get(&hold.0)).filter(|h| h.ino == hold.1);
-                if let Some(s) = h.and_then(|h| h.stands.as_ref()) {
+            Table::Held(_) => {
+                if let Some((_, s)) = self.root.standing(server, id) {
                     let own = Range { start: self.root.live[ix(server)], lo: s.own, hi: upto };
                     for r in s.ranges.iter().chain([&own]) {
                         let _ = self.root.lines(r, id, &self.journals, &mut rows);

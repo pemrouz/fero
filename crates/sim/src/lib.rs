@@ -60,6 +60,7 @@ pub mod full_machines;
 pub mod full_monitor;
 pub mod full_raft;
 pub mod full_root;
+pub mod full_saves;
 pub mod full_threads;
 pub mod full_trace;
 pub mod full_voters;

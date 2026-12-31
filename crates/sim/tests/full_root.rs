@@ -12,35 +12,37 @@ use sim::full_root::{Dials, Reach};
 use std::panic::catch_unwind;
 
 /// No plant of the world's own.
-const NONE: Dials = Dials { mark_first: false, untold: false };
+const NONE: Dials = Dials { mark_first: false, untold: false, late_mark: false };
 
 /// Each plant: the rule off, or the dial; the first seed it turns red under
 /// `group`; and the start of the red text, with a piece of it.
-const PLANTS: [(Option<&str>, Dials, u64, &str, &str); 10] = [
+const PLANTS: [(Option<&str>, Dials, u64, &str, &str); 11] = [
     // Clause (2): a table read before its hold is made.
     (Some("dir-lease.2"), NONE, 1, "monitor: root:", "applied in term 1, reads None"),
     // Two holders each go on: `raft` reads the slip, or clause (1).
     (Some("dir-lease.8"), NONE, 1, "monitor: raft:", "applied a different entry"),
-    (Some("dir-lease.8"), NONE, 8, "monitor: root:", "beaten at hold"),
+    (Some("dir-lease.8"), NONE, 3, "monitor: root:", "beaten at hold"),
     // Clause (5): a beaten holder at rest that looks at nothing.
-    (Some("dir-lease.8/rest"), NONE, 77, "monitor: finish:", "table totals is Held"),
+    (Some("dir-lease.8/rest"), NONE, 202, "monitor: finish:", "table orders is Held"),
     // No second list, so two hold one table.
-    (Some("dir-lease.13"), NONE, 198, "monitor: finish:", "holds other rows"),
+    (Some("dir-lease.13"), NONE, 30, "monitor: finish:", "holds other rows"),
     // Clause (5): a crash of the computer loses the `start`, and the root's
     // note of the table refuses it.
     (Some("dir-lease.16"), NONE, 6, "monitor: finish:", "table orders is Broken"),
     // Lines a start wrote before the place its new `start` names count as an
     // older hold's.
-    (Some("dir-lease.16/place"), NONE, 11, "monitor: root:", "after the next one's take had read"),
+    (Some("dir-lease.16/place"), NONE, 14, "monitor: root:", "after the next one's take had read"),
     // Clause (4): a line past its range counts.
     (Some("dir-lease.17"), NONE, 1, "monitor: root:", "a row counted"),
     (None, Dials { mark_first: true, ..NONE }, 3, "monitor: root:", "beaten at hold"),
     (None, Dials { untold: true, ..NONE }, 1, "monitor: finish:", "not settled"),
+    // Clause (6): lines between a save's rows and its mark are read by none.
+    (None, Dials { late_mark: true, ..NONE }, 16, "monitor: root:", "the lines past the mark hold"),
 ];
 
 /// A copy begun anew in a deleted folder's place, `root-gone` under `group`
 /// with a root's note of its tables not read (2.9): two logs under one id.
-const ANEW: (&str, u64, &str, &str) = ("disk-incarnation.2/note", 436, "kernel:", "batch starts at offset");
+const ANEW: (&str, u64, &str, &str) = ("disk-incarnation.2/note", 6159, "kernel:", "batch starts at offset");
 
 /// A seed run whole in a fresh world: its red text, if any; what it reached
 /// goes into `reach`.
@@ -117,6 +119,11 @@ fn a_shared_root_is_green_and_each_plant_is_red_by_name() {
         "gave way",
         "lines lost",
         "late refusals",
+        "loads",
+        "saves named",
+        "saves dropped",
+        "saves that waited",
+        "saves gone",
     ];
     for what in cases {
         assert!(reach.get(what).is_some_and(|n| *n > 0), "{what} not reached: {reach:?}");

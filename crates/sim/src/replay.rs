@@ -324,18 +324,31 @@ pub struct Made<'a> {
 /// number in a read-back or a log read (step 5), which rise; and its whole
 /// bytes. A restore numbers a group's rows from 1 in this order: a take only
 /// adds ranges after those it found, so what a life read of a group at any
-/// time is the first of these.
-pub type Taken<'a> = &'a [(tape::Group, Vec<(u64, u64, &'a [u8])>)];
+/// time is the first of these; or, of a restore that loaded a saved rows
+/// file (2.7), of those past its mark. Beside them each such file of the
+/// group's.
+pub type Taken<'a> = &'a [(tape::Group, Vec<(u64, u64, &'a [u8])>, Vec<Saves<'a>>)];
+
+/// A saved rows file (spec/DISK.md 2.7), by its hold's number, its word and
+/// its index; how many of the group's rows lie before the first past its
+/// mark; and its bytes.
+pub type Saves<'a> = ((u64, u64, u64), usize, &'a [u8]);
 
 /// Group `g`'s rows of [`Taken`].
 fn taken_of<'j>(taken: Taken<'j>, g: tape::Group) -> &'j [(u64, u64, &'j [u8])] {
     taken.iter().find(|t| t.0 == g).map_or(&[], |t| &t.1)
 }
 
-/// The rows of `g` a real life's restore numbers from 1, before the first of
-/// its own past chain number `last`.
-fn numbered<'j>(taken: Taken<'j>, g: tape::Group, last: u64) -> impl Iterator<Item = &'j [u8]> {
-    taken_of(taken, g).iter().take_while(move |r| r.0 <= last).map(|r| r.2)
+/// The rows of `g` a real life's restore numbers from 1, past the first
+/// `skip` and before the first of its own past chain number `last`.
+fn numbered<'j>(taken: Taken<'j>, g: tape::Group, skip: usize, last: u64) -> impl Iterator<Item = &'j [u8]> {
+    taken_of(taken, g).iter().skip(skip).take_while(move |r| r.0 <= last).map(|r| r.2)
+}
+
+/// `g`'s saved rows file `file`, as [`Saves`].
+fn saved_of<'j>(taken: Taken<'j>, g: tape::Group, file: (u64, u64, u64), n: u64) -> Result<Saves<'j>, String> {
+    let of = taken.iter().find(|t| t.0 == g).and_then(|t| t.2.iter().find(|s| s.0 == file));
+    of.copied().ok_or_else(|| format!("input {n} loads saved rows the root does not hold: {file:?}"))
 }
 
 /// The whole row of `g` a real life's read-back or log read numbers `c`.
@@ -560,6 +573,9 @@ fn replay_with(
     // of the one answered now, numbered from 1 ([`Taken`]).
     let mut asked: alloc::collections::VecDeque<kernel::Restore> = alloc::collections::VecDeque::new();
     let mut restoring: Option<Vec<&[u8]>> = None;
+    // The groups whose saved rows that restore loaded, each with how many of
+    // its rows it leaves out.
+    let mut loaded: Vec<(tape::Group, usize)> = Vec::new();
     let map = Map::new(made.own, rows);
     if views.sent.is_some() {
         copies.index(rows, &map);
@@ -672,7 +688,10 @@ fn replay_with(
                         // Both groups' rows, one's after the other's, end where
                         // they did then: under `one`, which numbers by chain.
                         let last = if r.group.is_none() { r.last } else { u64::MAX };
-                        let of = groups.into_iter().flatten().flat_map(|k| numbered(t, g(k), last));
+                        let of = groups.into_iter().flatten().flat_map(|k| {
+                            let skip = loaded.iter().find(|(of, _)| *of == g(k)).map_or(0, |l| l.1);
+                            numbered(t, g(k), skip, last)
+                        });
                         restoring = Some(of.collect::<Vec<_>>());
                     }
                     let all = restoring.as_deref().unwrap_or_default();
@@ -682,6 +701,7 @@ fn replay_with(
                     }
                     if end {
                         restoring = None;
+                        loaded.clear();
                         asked.pop_front();
                     }
                 } else {
@@ -694,6 +714,17 @@ fn replay_with(
                 }
                 boot = taken;
                 NodeIn::Boot { first, last, end, rows: &boot }
+            }
+            Event::Save { group, begins } => NodeIn::Save { group, begins },
+            Event::Load { group, file, part, at, len } => {
+                let t = made.taken.ok_or_else(|| format!("input {n} loads saved rows in a world with none"))?;
+                let (_, skip, bytes) = saved_of(t, group, file, n)?;
+                if loaded.iter().all(|(g, _)| *g != group) {
+                    loaded.push((group, skip));
+                }
+                let run = bytes.get(ix64(at)..ix64(at.saturating_add(len)));
+                let bytes = run.ok_or_else(|| format!("input {n} loads bytes past the end of {file:?}"))?;
+                NodeIn::Load { group, file, part, at, bytes }
             }
             Event::Back { group, first, rows: list, .. } => {
                 chains.clear();
