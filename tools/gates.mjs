@@ -97,7 +97,7 @@ const GATES = [
   { id: 'world-again', set: 'full', cargo: true, run: 'node world/run.ts --again --config base --seeds 1..20', ends: /^ok world: .*, again$/m },
   { id: 'codec-guard', set: 'full', cargo: true, run: 'node world/guard.ts', ends: 'ok codec guard' },
   { id: 'codec-guard-plants', set: 'full', cargo: true, run: 'node world/guard.ts --plants', ends: 'ok codec guard plants' },
-  { id: 'pack', set: 'full', cargo: true, run: 'node tools/pack.mjs --test', ends: 'ok pack' },
+  { id: 'pack', set: 'full', cargo: true, run: 'node tools/pack.mjs --test --world "$(sh crates/wasm/solo.sh)"', ends: 'ok pack' },
   ...['gate-selftest.mjs', ...['tidy', 'line-check', 'walls', 'clock-lint', 'crates-gate', 'pack'].map((t) => `${t}.mjs --selftest`)]
     .map((run) => ({ id: `${run.split('.')[0].replace('-selftest', '')}-selftest`, set: 'full', run: `node tools/${run}` })),
   { id: 'examples', set: 'full', cargo: true, run: 'cargo build -q --release -p node && node examples/all.ts', ends: 'ok examples' },

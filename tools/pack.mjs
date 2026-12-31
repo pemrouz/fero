@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // The packed install's core (spec/SHELL.md 2.13): fero's TypeScript as one npm package, with `data`
-// 5 inside it. Run: node tools/pack.mjs [--addon <file>]           build target/pack/fero/ and its
-// tarball
-//      node tools/pack.mjs --test [--addon <file>]    the build, then the install test
-//      node tools/pack.mjs --selftest                 each gate seen to bite on a planted mistake
+// 5 inside it. Run: node tools/pack.mjs [--addon <file>] [--world <file>]   build
+// target/pack/fero/ and its tarball
+//      node tools/pack.mjs --test [the same]    the build, then the install test
+//      node tools/pack.mjs --selftest           each gate seen to bite on a planted mistake
 //
 // The build: the import cones of the entries below, walked from the stripped text, each `.ts`
 // file type-stripped file for file by Node's stripTypeScriptTypes (strip mode: types become
@@ -13,6 +13,8 @@
 // packed by `npm pack` and unpacked into the package's node_modules/data, a bundled dependency,
 // so an install needs no registry. `--addon` puts a built addon at native/linux-x64/fero.node;
 // what ships is built `cargo build --profile ship -p node` (target/ship/libfero_node.so, V5-73).
+// `--world` puts the module of an app's test world (spec/WORLD.md 5; crates/wasm/solo.sh builds
+// it) at native/world.wasm.
 // Gates after the build: every module passes `node --check`, no `.ts` specifier survives,
 // every bare specifier is `data` or a `node:` built-in, every relative one a file inside the
 // package, and no dependency but `data`. The static specifiers are read by V8's own parser
@@ -36,7 +38,8 @@
 // Node that runs this tool) and on Node 26 (NODE26; with none named the test says so). With
 // --addon, the check also starts a server through the packed loader, from the installed
 // package, outside the repo: so the addon it loads is the packed one; and the example's check
-// runs there with plain `node`, its three servers and its client on the installed package. Then
+// runs there with plain `node`, its three servers and its client on the installed package. With
+// --world, a test's own world runs there: an open, a write whose row ends, the time moved. Then
 // the command: `fero init` in an empty folder, `fero run`, the starter's client and `fero get`.
 // Last the types: types/'s right and wrong lines, naming `fero`, are checked there as Node's code
 // and as a bundled page's.
@@ -97,11 +100,15 @@ const out = path.join(root, 'target', 'pack')
 const pkgDir = path.join(out, 'fero')
 const argv = process.argv.slice(2)
 const testing = argv.includes('--test')
-const addonAt = argv.indexOf('--addon')
-const addonArg = addonAt >= 0 ? argv[addonAt + 1] : undefined
-argv.forEach((a, i) => { if (a !== '--test' && a !== '--selftest' && a !== '--addon' && !(addonAt >= 0 && i === addonAt + 1)) fail(`unknown argument ${a}`) })
-if (addonAt >= 0 && (addonArg === undefined || addonArg.startsWith('--'))) fail('--addon needs a file')
-const addon = addonArg !== undefined ? path.resolve(addonArg) : null
+/** The file `name` names, taken off the arguments, or null with no such argument. */
+const fileArg = (name) => {
+  const i = argv.indexOf(name)
+  if (i < 0) return null
+  const [, file] = argv.splice(i, 2)
+  return file === undefined || file.startsWith('--') ? fail(`${name} needs a file`) : path.resolve(file)
+}
+const addon = fileArg('--addon'), world = fileArg('--world')
+for (const a of argv) if (a !== '--test' && a !== '--selftest') fail(`unknown argument ${a}`)
 
 function fail (why) {
   console.log(`FAIL pack: ${why}`)
@@ -254,6 +261,14 @@ if (addon !== null) {
   fs.mkdirSync(path.join(pkgDir, 'native', 'linux-x64'), { recursive: true })
   fs.copyFileSync(addon, path.join(pkgDir, 'native', 'linux-x64', 'fero.node'))
 }
+if (world !== null) {
+  // The same crate builds the simulator's module, under the same name: only this one ships.
+  let names = []
+  try { names = WebAssembly.Module.exports(new WebAssembly.Module(fs.readFileSync(world))).map((e) => e.name) } catch { /* no module at all */ }
+  if (!names.includes('solo_begin') || names.some((n) => n.startsWith('full_'))) fail(`--world names ${world}, which is no test world's module`)
+  fs.mkdirSync(path.join(pkgDir, 'native'), { recursive: true })
+  fs.copyFileSync(world, path.join(pkgDir, 'native', 'world.wasm'))
+}
 
 const pkg = {
   name: 'fero',
@@ -266,7 +281,7 @@ const pkg = {
   engines: { node: '>=22.18' },
   exports: EXPORTS,
   bin: BIN,
-  files: ['server', 'client', 'cli', ...(addon !== null ? ['native'] : [])],
+  files: ['server', 'client', 'cli', ...(addon !== null || world !== null ? ['native'] : [])],
   dependencies: { data: dataPkg.version },
   bundleDependencies: ['data'],
 }
@@ -328,8 +343,9 @@ const packed = run('tar', ['-tzf', tgz]).split('\n').filter(Boolean)
 if (!packed.includes('package/node_modules/data/package.json')) fail('the tarball does not carry data')
 const built = `${own.length} modules (${Math.round(bytes / 1024)} KiB), ${typeFiles.size} type files (${Math.round(typeBytes / 1024)} KiB), data ${dataPkg.version} at ${PIN.slice(0, 12)} inside, ${packed.length} files in ${path.relative(root, tgz)}`
 const addonText = addon === null ? 'addon: none' : testing ? 'addon packed, and a server started through the packed loader' : 'addon put in'
+const worldText = world === null ? 'test world: none' : `test world of ${Math.round(fs.statSync(world).size / 1024)} KiB ${testing ? 'packed, and a test run in one' : 'put in'}`
 if (!testing) {
-  console.log(`ok pack: built, ${built}; ${addonText}`)
+  console.log(`ok pack: built, ${built}; ${addonText}; ${worldText}`)
   process.exit(0)
 }
 
@@ -354,7 +370,7 @@ const MUST = ${JSON.stringify(MUST)}
 const at = ${JSON.stringify(at + path.sep)}
 const viaName = await import('fero')
 for (const k of MUST['./server/index.js']) assert.equal(typeof viaName[k], 'function', 'fero on Node exports ' + k)
-for (const k of ['spawn', 'derive']) assert.equal(typeof viaName.fero[k], 'function', 'fero.' + k + ' is there')
+for (const k of ['spawn', 'derive', 'world']) assert.equal(typeof viaName.fero[k], 'function', 'fero.' + k + ' is there')
 for (const k of ['startShell', 'stopShell', 'health', 'startClient', 'stopClient', 'derive']) assert.equal(viaName[k], undefined, 'the entry no longer exports ' + k)
 for (const [file, names] of Object.entries(MUST)) {
   const m = await import(pathToFileURL(at + file.slice(2)).href)
@@ -376,6 +392,19 @@ if (${addon !== null}) {
   stopLine()
   fs.rmSync(dir, { recursive: true, force: true })
 }
+if (${world !== null}) {
+  // An app's own test, in a world of its own.
+  const { fero } = viaName
+  const w = fero.world()
+  await fero('seats', { server: true })
+  const seats = await fero('seats')
+  await seats.data.a1.set('ada', { ttl: '10m' })
+  await w.advance('9m')
+  assert.equal(await seats.data.a1.get(), 'ada')
+  await w.advance('1m')
+  assert.equal(await seats.data.a1.get(), undefined)
+  await w.close()
+}
 console.log('ok')
 `
 fs.writeFileSync(path.join(home, 'check.mjs'), check)
@@ -384,8 +413,8 @@ const ran = []
 const examples = []
 const commands = []
 for (const [, node] of nodes) {
-  // FERO_ADDON cleared: the loader must find the packed addon by itself.
-  const env = { ...process.env, FERO_ADDON: '' }
+  // FERO_ADDON and FERO_SOLO cleared: the packed files must be found with no word of where.
+  const env = { ...process.env, FERO_ADDON: '', FERO_SOLO: '' }
   const said = run(node, ['check.mjs'], { cwd: home, env }).trim()
   if (said !== 'ok') fail(`the check on ${node} said: ${said}`)
   const version = run(node, ['--version']).trim()
@@ -416,7 +445,7 @@ const wrong = [['nodenext', 'nodenext', ['right.ts', 'wrong.ts']], ['esnext', 'b
 const alone = process.env.NODE26 ? '' : ' (Node 22 alone: name Node 26 by NODE26)'
 const exampleText = addon === null ? 'the example\'s check needs --addon' : `the example's check ok on ${examples.join(' and ')}`
 const commandText = addon === null ? 'the command needs --addon' : `fero init, run and the starter's client ok on ${commands.join(' and ')}`
-console.log(`ok pack: ${built}; installed offline and imported on ${ran.join(' and ')}${alone}; ${addonText}; ${exampleText}; ${commandText}; its types hold on Node and in a bundled page, ${wrong[0]} wrong lines refused in each`)
+console.log(`ok pack: ${built}; installed offline and imported on ${ran.join(' and ')}${alone}; ${addonText}; ${worldText}; ${exampleText}; ${commandText}; its types hold on Node and in a bundled page, ${wrong[0]} wrong lines refused in each`)
 
 /**
  * The installed command, as a new user types it (cli/DESIGN.md 1.2): `fero init` in an empty folder
@@ -512,13 +541,13 @@ function selftest () {
   }
   // The addon's gate: a file that names a switch of the test feature `pins`, or `rustls`, is
   // refused, and one that names neither is packed.
-  for (const [name, bytes, want] of [['an addon built with pins', 'ELF..FERO_PINS_LEAD..', 'built with the test feature pins'], ['an addon built with tls-timing', 'ELF..rustls::conn..', 'built with the test feature tls-timing'], ['an addon without pins', 'ELF..fero..', 'ok']]) {
+  for (const [name, bytes, want, as = '--addon'] of [['an addon built with pins', 'ELF..FERO_PINS_LEAD..', 'built with the test feature pins'], ['an addon built with tls-timing', 'ELF..rustls::conn..', 'built with the test feature tls-timing'], ['an addon without pins', 'ELF..fero..', 'ok'], ['a world that is no module', 'ELF..fero..', 'no test world\'s module', '--world']]) {
     for (const [t, b] of bases) fs.writeFileSync(t, b)
     const file = path.join(copy, 'addon.node')
     fs.writeFileSync(file, bytes)
     let said = ''
     try {
-      said = execFileSync(process.execPath, [path.join(copy, 'tools', 'pack.mjs'), '--addon', file], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, DATA_DIR: dataDir } })
+      said = execFileSync(process.execPath, [path.join(copy, 'tools', 'pack.mjs'), as, file], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, DATA_DIR: dataDir } })
     } catch (e) {
       said = String(e.stdout ?? '')
     }
@@ -526,6 +555,6 @@ function selftest () {
     const good = want === 'ok' ? last.startsWith('ok pack') : last.startsWith('FAIL pack') && last.includes(want)
     if (!good) fail(`selftest: ${name} gave "${last}", not ${want === 'ok' ? 'ok' : `a FAIL naming "${want}"`}`)
   }
-  console.log(`ok pack selftest: ${PLANTS.filter(p => p[2] !== 'ok').length + 2} plants failed by their gates, ${PLANTS.filter(p => p[2] === 'ok').length + 1} good builds green`)
+  console.log(`ok pack selftest: ${PLANTS.filter(p => p[2] !== 'ok').length + 3} plants failed by their gates, ${PLANTS.filter(p => p[2] === 'ok').length + 1} good builds green`)
   process.exit(0)
 }
