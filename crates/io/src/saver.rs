@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle, Thread};
-use std::time::Instant;
+use std::time::Duration;
 
 use kernel::saves::{Save, SaveHead};
 use kernel::snap::{Piece, Tables as Judged};
@@ -29,6 +29,7 @@ use wire::snapshot::{Head, Own, Writer};
 use wire::start::Saved;
 use wire::tape::Group;
 
+use crate::clock::steady_ns;
 use crate::disk::{found, shown, Handle};
 use crate::hold::{at, Takes};
 use crate::port::{Bell, PortIn};
@@ -346,9 +347,9 @@ impl Writing {
             d.write_all_at(&self.h, self.at, &self.bytes)?;
             self.at += len64(&self.bytes);
             self.bytes.clear();
-            let begun = Instant::now();
+            let begun = steady_ns();
             d.sync_data(&self.h)?;
-            thread::sleep(begun.elapsed());
+            thread::sleep(Duration::from_nanos(steady_ns().saturating_sub(begun)));
         }
         Ok(self)
     }
