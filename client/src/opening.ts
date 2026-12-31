@@ -3,7 +3,7 @@
 // reader (server/config.ts) and a browser's open, its call alone, read alike.
 import { type FeroError, refused } from './error.ts'
 import { pastCap } from './size.ts'
-import { durationOf, textMs } from './write.ts'
+import { durationOf, textMs } from './duration.ts'
 
 /** A size: a number and a binary unit, 1KB 1,024 bytes (V5-102). */
 export type Size = `${number}${'B' | 'KB' | 'MB' | 'GB' | 'TB'}`

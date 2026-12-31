@@ -24,7 +24,8 @@ import { FeroError, NEVER_LEFT, refused } from './error.ts'
 import { type Key, keyAtIssue, noKey } from './key.ts'
 import { pastCap, stepBytes } from './size.ts'
 import { isPlainObject, optionsOf } from './lens.ts'
-import { TIMEOUT_MOST, type Tally, durationMs, named } from './write.ts'
+import { TIMEOUT_MOST, durationMs, named } from './duration.ts'
+import { type Tally } from './write.ts'
 
 /** What a call's `bad-path` from its server names (`call-path.1`; spec/METHODS.md pick 1). */
 export const MISPLACED = { detail: 'a method called where its server does not declare it', hint: 'Call it where it is declared: a function on the root, { at: \'row\', run } on a row.' }

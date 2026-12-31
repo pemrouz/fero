@@ -22,7 +22,7 @@ import { FeroError, refused } from './error.ts'
 import { type Stop } from './world.ts'
 import { listen, signalOf } from './ends.ts'
 import { isFn, isLens, isPlainObject, optionsOf } from './lens.ts'
-import { durationOf } from './write.ts'
+import { durationOf } from './duration.ts'
 
 /** What a `get()` asks (spec/READS.md pick 7): its value, with its version or not; a test to wait for; what ends a wait. */
 export interface GetOpts {
