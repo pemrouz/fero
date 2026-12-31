@@ -94,6 +94,9 @@ fn each_refusal_is_named_and_leaves_the_reader_where_it_was() {
         assert_eq!(r.slots(Empty::Allowed).map(|_| ()), Err(why), "{bytes:02x?}");
         assert_eq!(r.rest(), &bytes[..]);
     }
+    // A run's places: at most 16, said before a slot is read, as the client's reader says it.
+    let places = |count| Reader::new(&raw(count, &[])).places().map(|_| ());
+    assert_eq!((places(0), places(16), places(17)), (Ok(()), Err(Refused::PastEnd), Err(Refused::BadCursor)));
     // A position past 3.1's bound: an epoch past 16 bits.
     let mut far = raw(1, &[]);
     put_u16(&mut far, 1);

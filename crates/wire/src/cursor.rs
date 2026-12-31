@@ -160,9 +160,14 @@ impl<'a> Reader<'a> {
     /// [`Refused::BadSlot`] for a slot of 4,096 or more; and as
     /// [`Reader::varint`], [`Reader::u16`] and [`Reader::position`].
     pub fn slots(&mut self, empty: Empty) -> Result<Slots<'a>, Refused> {
+        self.slots_to(empty, u64::from(SLOTS))
+    }
+
+    /// [`Reader::slots`] of at most `most`, the count refused before a slot is read.
+    fn slots_to(&mut self, empty: Empty, most: u64) -> Result<Slots<'a>, Refused> {
         let mut r = *self;
         let count = r.varint()?;
-        if count > u64::from(SLOTS) || (count == 0 && empty == Empty::Refused) {
+        if count > most || (count == 0 && empty == Empty::Refused) {
             return Err(Refused::BadCursor);
         }
         let first = r;
@@ -189,7 +194,7 @@ impl<'a> Reader<'a> {
     /// # Errors
     /// [`Refused::BadCursor`] past [`PLACES_MOST`]; as [`Reader::slots`].
     pub fn places(&mut self) -> Result<Slots<'a>, Refused> {
-        self.slots(Empty::Allowed).and_then(|s| if s.left > PLACES_MOST { Err(Refused::BadCursor) } else { Ok(s) })
+        self.slots_to(Empty::Allowed, PLACES_MOST)
     }
 
     /// A whole cursor (SHAPES 3.3): format 1, the resource id, the
