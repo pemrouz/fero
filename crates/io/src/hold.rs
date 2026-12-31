@@ -918,7 +918,7 @@ impl Takes {
     ///
     /// # Errors
     /// As [`Takes::mark`].
-    pub(crate) fn saved(
+    pub fn saved(
         &self,
         table: &str,
         holds: &mut [Hold],
@@ -1310,6 +1310,17 @@ pub(crate) fn newest(disk: &dyn Disk, root: &Path) -> io::Result<Vec<(wire::tape
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Saved rows at entry 6, and after their mark a cut from 5, which a new
+    /// leader made below them: the log chains.
+    #[test]
+    fn a_cut_below_the_saved_rows_index_chains() {
+        let group = wire::tape::Group { resource: [1; 16], group: 0 };
+        let entry = |index| RowBody::Entry { index, term: 2, batch: Vec::new() };
+        let bodies = [RowBody::Cut { from: 5 }, entry(5), entry(6), entry(7)];
+        let rows: Vec<Row> = (10..).zip(bodies).map(|(chain, body)| Row { chain, group, body }).collect();
+        assert!(chained(group.resource, 0, 6, &rows).is_ok());
+    }
 
     #[test]
     fn a_hold_line_reads_back_and_a_let_go_needs_its_upto() {

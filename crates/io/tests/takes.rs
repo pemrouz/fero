@@ -155,3 +155,8 @@ fn a_take_notes_a_kept_table_before_its_start_says_so() {
 fn a_mark_writes_nothing_beside_another_start_s_hold() {
     row("a_mark_writes_nothing_beside_another_start_s_hold");
 }
+
+#[test]
+fn a_start_names_saved_rows_of_its_own_hold_and_the_lines_they_stand_for() {
+    row("a_start_names_saved_rows_of_its_own_hold_and_the_lines_they_stand_for");
+}

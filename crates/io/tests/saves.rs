@@ -16,6 +16,7 @@ use std::thread;
 use std::time::Duration;
 
 use ::io::disk::{Disk, Hooked, RealDisk};
+use ::io::hold::hold_line;
 use ::io::journal;
 use ::io::kthread::Call;
 use ::io::line::TAKE_ROOM;
@@ -335,7 +336,9 @@ fn a_save_the_disk_refuses_is_made_again_later() {
     let s = root.start(Arc::new(Hooked { hook, free: None }));
     root.wrote(&s, 0x10, 1000);
     assert!(*refused.lock().unwrap() >= 2, "{} saves refused", refused.lock().unwrap());
-    assert!((0..2).all(|g| root.newest(g).saved.is_none() && root.files(g).is_empty()), "a refused save stands");
+    // The next one's side file may be there.
+    let whole = |g| root.files(g).iter().any(|f| !f.ends_with(".new"));
+    assert!((0..2).all(|g| root.newest(g).saved.is_none() && !whole(g)), "a refused save stands");
     refuse.store(false, Ordering::Release);
     let last = root.wrote(&s, 0x20, 1000);
     assert!(turn_until(&s, 5_000, |_| (0..2).all(|g| root.newest(g).saved.is_some())), "a later save stands");
@@ -447,4 +450,31 @@ fn a_save_that_ends_in_the_middle_of_a_load_leaves_it_be() {
     root.holds(&s, 0x20, &last);
     assert!(s.stop());
     assert!(halted(&root.halts).is_empty(), "{:?}", halted(&root.halts));
+}
+
+/// A table saved, then lost to another start's hold and taken again: its
+/// groups hold their rows, so its log alone is read, its rows are saved
+/// again under the new hold, and a restart reads those.
+#[test]
+fn a_table_lost_after_a_save_goes_on_from_its_log() {
+    for threads in [Threads::One, Threads::Group] {
+        let root = Root::new(threads, 512 << 10);
+        let s = root.start(Arc::new(RealDisk));
+        root.wrote(&s, 0x10, 400);
+        let saved = || (0..2).all(|g| root.newest(g).saved.is_some_and(|f| f.hold == root.newest(g).hold));
+        assert!(turn_until(&s, 5_000, |_| saved()), "both groups are saved");
+        let hold = root.newest(0).hold + 1;
+        std::fs::write(root.folder(0).join(format!("hold-{hold}")), hold_line(0xaa, 1)).unwrap();
+        // A look comes with a flush, so with a write.
+        root.wrote(&s, 0x20, 40);
+        assert!(turn_until(&s, 10_000, |s| root.newest(0).hold > hold && leads(s)), "{:?}", s.why("orders"));
+        let last = root.wrote(&s, 0x30, 400);
+        root.holds(&s, 0x30, &last);
+        assert!(turn_until(&s, 5_000, |_| saved()), "saved again");
+        assert!(s.stop());
+        let s = root.start(Arc::new(RealDisk));
+        root.holds(&s, 0x30, &last);
+        assert!(s.stop());
+        assert!(halted(&root.halts).is_empty(), "{:?}", halted(&root.halts));
+    }
 }

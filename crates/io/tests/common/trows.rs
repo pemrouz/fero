@@ -14,10 +14,12 @@ use ::io::disk::{Disk, Hooked, Op, RealDisk};
 use ::io::hold::{hold_line, Taken, Takes};
 use ::io::lease::{Me, Record};
 use ::io::root;
+use ::io::saves::{self, SavedRows};
 use kernel::{Row as KRow, RowBody};
 use wire::file::Header;
 use wire::journal::{kind, put_entry, put_row, put_segment, Entry, Row as WireRow, Segment};
-use wire::start::{read_start, Range, Table};
+use wire::snapshot;
+use wire::start::{read_start, Range, Saved, Table};
 use wire::tape::Group;
 
 use super::fault::{FaultDisk, Keep, Who, World};
@@ -91,6 +93,10 @@ pub const TAKE_ROWS: &[(&str, Row)] = &[
     ("a_folder_two_names_share_is_refused_config_naming_both", a_folder_two_names_share_is_refused_config_naming_both),
     ("a_folder_deleted_since_leaves_its_id_to_another_table", a_folder_deleted_since_leaves_its_id_to_another_table),
     ("a_name_has_its_folder_and_two_names_never_share_one", a_name_has_its_folder_and_two_names_never_share_one),
+    (
+        "a_start_names_saved_rows_of_its_own_hold_and_the_lines_they_stand_for",
+        a_start_names_saved_rows_of_its_own_hold_and_the_lines_they_stand_for,
+    ),
     ("a_long_name_keeps_its_first_180_bytes_and_its_hash", a_long_name_keeps_its_first_180_bytes_and_its_hash),
 ];
 
@@ -536,9 +542,12 @@ fn a_mark_writes_nothing_beside_another_start_s_hold() -> Result<(), String> {
     let mut ta = take(&a)?;
     fs::remove_dir_all(r.join("data").join(TABLE)).map_err(|e| e.to_string())?;
     let _b = take(&takes(r, 0xb, Arc::new(RealDisk)))?;
+    let rows = saved_rows(r, 0xa, 1, 1, 1);
     let before = tree(r);
     let marked = a.mark(TABLE, &mut ta.holds, Table::Candidate(ID)).map_err(|e| e.to_string())?;
     check!(!marked, "A marks a table it lost");
+    let named = a.saved(TABLE, &mut ta.holds, &rows, (1, 1)).map_err(|e| e.to_string())?;
+    check!(!named, "A names saved rows of a table it lost");
     check!(tree(r) == before, "A's mark left {:?}, not {before:?}", tree(r));
     Ok(())
 }
@@ -715,6 +724,77 @@ fn a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table() -> Re
     );
     check!(root::read(&RealDisk, r, TABLE).is_err(), "the reader with no server reads a table whose file is gone");
     Ok(())
+}
+
+/// DISK 2.7: a `start` names the saved rows of its own hold, whose mark is
+/// one of the hold's own lines, with the term and vote they were cut at and
+/// the higher commit, and no others. A later take reads the lines past the
+/// mark alone, and still names, with their files, the ones the rows stand
+/// for: those of the range the mark is in and of each before it.
+fn a_start_names_saved_rows_of_its_own_hold_and_the_lines_they_stand_for() -> Result<(), String> {
+    let root = Scratch::new();
+    let r = root.path();
+    let g0 = Group { resource: ID, group: 0 };
+    let a = takes(r, 0xa, Arc::new(RealDisk));
+    let mut ta = a.take(TABLE, &|| Some(2), &|_| {}).map_err(|e| format!("a take: {e}"))?;
+    check!(a.mark(TABLE, &mut ta.holds, Table::Kept(ID)).unwrap_or(false), "the id is not kept");
+    segment(r, 0xa, 1, &[(g0, Some(1)), (g0, Some(1)), (g0, None)]);
+    let n = ta.holds[0].n;
+    let before = ta.holds[0].start.clone();
+    for (n, mark) in [(n, 1), (n + 1, 3)] {
+        let named = a.saved(TABLE, &mut ta.holds, &saved_rows(r, 0xa, n, 1, mark), (3, 1));
+        check!(!named.map_err(|e| e.to_string())?, "a save of hold {n} at line {mark} is named");
+    }
+    check!(ta.holds[0].start == before, "its start is {:?}", ta.holds[0].start);
+    let rows = saved_rows(r, 0xa, n, 1, 3);
+    check!(a.saved(TABLE, &mut ta.holds, &rows, (3, 1)).unwrap_or(false), "its own save is not named");
+    let s = fs::read(folder(r, 0).join(start_of(n, 0xa))).ok().and_then(|b| read_start(&b).ok()).ok_or("its start")?;
+    check!((s.saved, s.term, s.vote, s.commit) == (Some(rows.file), 3, 1, 1), "its start is {s:?}");
+    let_go(&a, &ta, 3)?;
+
+    let b = takes(r, 0xb, Arc::new(RealDisk));
+    let mut tb = take(&b)?;
+    let lines = |t: &Taken| {
+        // The last is the take's own, with no line yet.
+        let files = t.logs[0].files.iter().map(|f| f.lines).filter(|r| r.lo <= r.hi).collect::<Vec<_>>();
+        (chains(&taken_rows(t)), t.holds[0].start.ranges.clone(), files)
+    };
+    let own = Range { word: 0xa, lo: 2, hi: 3 };
+    check!(lines(&tb) == (vec![], vec![own], vec![own]), "a take at the mark: {:?}", lines(&tb));
+    segment(r, 0xb, 1, &[(g0, Some(2)), (g0, None), (g0, Some(3))]);
+    let rows = saved_rows(r, 0xb, tb.holds[0].n, 2, 2);
+    check!(b.saved(TABLE, &mut tb.holds, &rows, (3, 1)).unwrap_or(false), "B's save is not named");
+    let_go(&b, &tb, 3)?;
+    let tc = take(&takes(r, 0xc, Arc::new(RealDisk)))?;
+    let all = vec![own, Range { word: 0xb, lo: 1, hi: 3 }];
+    check!(lines(&tc) == (vec![(0, 3)], all.clone(), all), "a take past the mark: {:?}", lines(&tc));
+    Ok(())
+}
+
+/// A saved rows file of group 0 with no row, by hold `n` of `word`, at entry
+/// `index` with mark `mark`.
+fn saved_rows(root: &Path, word: u64, n: u64, index: u64, mark: u64) -> SavedRows {
+    let (group, file) = (Group { resource: ID, group: 0 }, Saved { hold: n, word, index, term: 1 });
+    let head = snapshot::Head {
+        header: Header { epoch: word, member: MEMBER },
+        own: snapshot::Own { mark, term: 3, vote: 1 },
+        group,
+        index,
+        term: 1,
+        offset: 0,
+        voters: &[],
+        learners: &[],
+        config_at: 0,
+        cursor: &[(0, wire::Version::ZERO)],
+    };
+    let mut bytes = Vec::new();
+    let w = snapshot::Writer::new(&mut bytes, &head);
+    let sealed = w.end(&mut bytes, [], &snapshot::Tables::default());
+    snapshot::seal(&mut bytes, &sealed);
+    let path = folder(root, 0).join("rows").join(saves::name(&file));
+    fs::create_dir_all(path.parent().expect("rows/")).expect("rows/");
+    fs::write(&path, &bytes).expect("the saved rows");
+    SavedRows { group, file, path, mark, offset: 0, bytes: bytes.len() as u64 }
 }
 
 /// DISK 2.3, "A missing file": rows that stop, with nothing after them,
