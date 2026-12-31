@@ -1385,3 +1385,16 @@ Decision: a call is taken behind a live call of its own writer to the same parti
 Consequences:
 - The writer's own order (A-10) stays: a call told `ok` has all its changes in the log before any change of a later one. The model of calls and streams holds it in a form of its own, `kags-c0b` ([models/call-stream](../models/call-stream/README.md), "Calls that act alone").
 - Many calls of one writer run at once in a line of the main thread, not in its client. A lost leadership answers all of them `unknown`, where before only the first was, and the others went to the next leader.
+
+## V5-113 — P4's calls case sends its calls to a second resource (2026-12-31; the owner's answer to card 0032, the card's lean)
+
+Context: V5-109 makes a server refuse a client's plain write to a resource with methods (`methods-only`). P4's batch line (V5-42) is read in three cases: plain, 1 in 10 writes a method call, and a running sum. The calls case sent its calls among plain writes to one resource, so it could not be made, and it was not run ([card 0032](../spec/cards/0032-calls-case.md)).
+
+Decision: **A.** In the calls case 1 in 10 writes is a call of a method that sets its row, on a second resource, `calls`, whose million rows are filled by calls first. The rest stay plain writes to `orders`. Eight sessions write plainly at 5,625 a second each, and a ninth calls at 5,000 a second ([SHELL](../spec/SHELL.md) 5.5).
+
+REJECTED: B, every write a call; C, drop the case from P4.
+
+Consequences:
+- The main thread runs app code as often a second as in V5-42's form, so a reading compares with those before it. The bar stays 0.3 ms.
+- The last reading of the calls case, 1.0245 ms on the laptop, is of V5-42's form. The next sitting reads the new one, on a build where a method on a row acts alone (V5-69).
+- `load --resource <name>` writes to a resource other than `orders`.
