@@ -865,7 +865,7 @@ Shape state: **draft**.
 
 Every kernel input is recorded whole, in order, before the kernel steps on it. An input is a whole frame, or the messages a thread takes of one, never a socket chunk. Bulk bytes are recorded as a pointer into the journal, which holds them in arrival order, and the journal keeps what the tape's window points at *(checked: `input-recorder`; E-42)*. A recorded run replays in the simulator.
 
-A tape file is a file header (6.2), file kind 3 and format version 3, then events. A tape is one kernel thread's of one life, from the thread's first step to its end (SHELL 2.15). Under a test world, which has no dir, the header's word names the life, and its member id is the world's id for the server.
+A tape file is a file header (6.2), file kind 3 and format version 4, then events. A tape is one kernel thread's of one life, from the thread's first step to its end (SHELL 2.15). Under a test world, which has no dir, the header's word names the life, and its member id is the world's id for the server.
 
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
@@ -880,7 +880,7 @@ A tape file is a file header (6.2), file kind 3 and format version 3, then event
 | tick | the steady clock in nanoseconds `u64`; the wall clock in milliseconds `u64` | S (a tick is an input), P (encoding) |
 | fsync done | the durable mark, a `u64`: the number of the kernel thread's last row the flush covers; the last mark given again says that the look the thread's fresh reads asked was made (DISK 2.5) | S (the durable mark), P (as a row number) |
 | store call done | *Slice 2's draft (HEAL 2.3):* the store thread's answer to the Node that asked: call 8's resource number `varint`, a form `u8` (1 written, 2 stored, 3 kept; another is refused), then the id `id16`: the candidate written, the id the store holds, or the id kept | S (the input), N |
-| boot replay | one piece of a restore, which each open of a resource asks (SHELL 2.6, "A copy's start"): its first and last row numbers `u64`, counted from 1 in the order the take read the rows (DISK 2.3 step 5), then a `u8`, 1 on the restore's last piece and 0 on any other. The rows are in the log. With several kernel threads they are those of the group the restore names; under `one`, of both | S (the input), P |
+| boot replay | one piece of a restore, which each open of a resource asks (SHELL 2.6, "A copy's start"): the group the restore names, 18, as section 2 (under `one`, whose restore is of both, group 0); its first and last row numbers `u64`, counted from 1 in the order the take read the rows (DISK 2.3 step 5), then a `u8`, 1 on the restore's last piece and 0 on any other. The rows are in the log. With several kernel threads they are those of the group the restore names; under `one`, of both | S (the input), P |
 | bad batch found | group, then the bad batch's index `u64` and term `u64` from its row's head, as `REPAIR` names it (HEAL 2.12) | S (the input), P |
 | writes handed in | call 1's buffer as it was handed in: the main thread's own asks and its root calls' ends (10.1 call 1; 10.2). Not a journal pointer: the batches do not exist before the kernel steps on the input (`input-recorder.1`) | N |
 | a step's questions | call 10's input in bytes (10.1): the questions, whole. What was said to them is an effect, and in the digest | N |

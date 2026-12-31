@@ -889,7 +889,7 @@ Every call is first left whole for the front to record (tape kind 24, `input-rec
 - **A thread numbers its own rows** from 1 each life, over all its groups. The journal thread gives each row its chain number as it takes the thread's buffer (`journal.1`). One flush covers every thread's rows handed over before it.
 - **A mark** (`journal::Mark`) names its thread, that thread's last row flushed and the stream's (`journal.2`). A thread steps only its own number. A mark that names another thread is passed over.
 - **A restore** names its group and how many rows that group wrote in this life. The reader gives every row of earlier lives and that many of this one.
-- **Restores are stepped in the order asked** (`reader::Asked`), though the reader may answer out of order (2.3). A piece names no resource, and Node gives each to the restore it asked first and passes over other groups' rows: a mix-up leaves both groups empty, with no fault. Node must go on passing them over, since a replay gives it every row between a piece's two chain numbers.
+- **A piece names its group**, so restores run side by side and the reader's answers may come in any order (2.3). Two restores of one group, a table closed and opened again, are answered in the order asked. Node passes over other groups' rows, since a replay gives it every row between a piece's two chain numbers.
 - **Restores and saves take turns with other work.** A shared thread steps one piece of at most 64 KiB (`SHARED_PIECE`), or one row, then other inputs for as long as the piece took, one at least. With one piece a turn beside a flood, thousands of asks went between two pieces and the open took seconds. With every piece in one go, the thread's other groups stood still.
 
 #### What a step costs
