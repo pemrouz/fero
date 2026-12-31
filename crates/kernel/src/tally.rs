@@ -26,6 +26,8 @@ pub struct Tally {
     pub never_written: u64,
     /// Guards that failed.
     pub conflicts: u64,
+    /// Questions of a step that were a clash (`method-steps.4`).
+    pub steps_clashed: u64,
     /// Removes of nothing.
     pub nothing: u64,
     /// Applies from the judge's tail rows.

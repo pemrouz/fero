@@ -152,6 +152,49 @@ pub struct HandIn {
     pub outcome: HandOutcome,
 }
 
+/// What a step's look reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StepReads {
+    None,
+    Row(Key),
+    /// Every row in this partition's room: those whose key has a second step.
+    Partition(Vec<u8>),
+}
+
+/// One question of a step (spec/STEPS.md 1): a look, or with `ends` its end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StepAsk {
+    pub call: CallId,
+    /// The first of its try.
+    pub first: bool,
+    /// It goes only if the question before it stood: the end of the step
+    /// before it in its line.
+    pub behind: bool,
+    /// All its writes so far.
+    pub changes: Vec<Change>,
+    pub reads: StepReads,
+    pub ends: Option<HandOutcome>,
+}
+
+/// A row a look read: its key's bytes, its version, none for one the step
+/// wrote, and its value's bytes.
+pub type StepRow = (Vec<u8>, Option<Version>, Vec<u8>);
+
+/// The answer to a step's question.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StepSaid {
+    Stands(Vec<StepRow>),
+    /// Its write `at`, from 0, was refused by `code`.
+    Refused {
+        at: u32,
+        code: u8,
+    },
+    Clash,
+    Late,
+    /// The question before it did not stand.
+    Skipped,
+}
+
 /// One copy of an ask on its way to a leader.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ask {

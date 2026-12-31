@@ -297,6 +297,18 @@ pub(crate) fn whole(mut writes: Writes<'_>) -> bool {
     writes.any(|w| data(&w.write))
 }
 
+/// The first of a step's writes that is data, by its place.
+pub(crate) fn first(mut writes: wire::step::Walk<'_>) -> Option<u64> {
+    let mut at = 0;
+    while let Some(w) = writes.write() {
+        if data(&w) {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
+}
+
 /// A call's take once low (`calls.rs`, after the cap's check and before
 /// the stream check): refused [`DISK_FULL`] at once, as a data write is at
 /// the door, with no record and its stream's mark not moved. Off, a call

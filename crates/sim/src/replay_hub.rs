@@ -59,6 +59,10 @@ impl Stepped {
                 filled = of(*size);
                 Ask::Read { resource: *resource, form: *form, operands: operands.to_vec(), room: *size }
             }
+            Event::Step { resource, group, asks, room: size } => {
+                filled = of(*size);
+                Ask::Step { resource: *resource, group: *group, asks: asks.to_vec(), room: *size }
+            }
             Event::Listen { resource, on, fields } => {
                 Ask::Listen { resource: *resource, on: *on, fields: fields.to_vec() }
             }
@@ -89,6 +93,7 @@ fn words(ask: &Ask) -> String {
         Ask::Sub(_) => "a call 3's message",
         Ask::Health { .. } => "a read of its health",
         Ask::Read { form, .. } => return format!("a read in form {form}"),
+        Ask::Step { .. } => "a step's questions",
         Ask::Listen { .. } => "a listen",
         Ask::Hand(body) => match hand(body) {
             Hand::Gather => "a gather",
@@ -382,10 +387,7 @@ fn hub(
         }
         (door.call, door.gathered) = (c.call, c.threads);
         let e = tape::called(c.call, &c.input).map_err(|b| format!("input {}: {b:?}", c.n))?;
-        let size = match e {
-            Event::Take { room } | Event::Read { room, .. } | Event::Health { room } => room,
-            _ => 0,
-        };
+        let size = e.room().unwrap_or(0);
         if len64(&room) < size {
             room.resize(ix64(size), 0);
         }

@@ -99,6 +99,10 @@ pub(crate) struct Whole {
     /// Its items' tail rows take no answer of their own: a client's batch,
     /// answered once. A hand-in's changes are each answered.
     pub(crate) quiet: bool,
+    /// Its items are a step's writes (`step.rs`): a merge's or a room
+    /// write's records go on in it, and the step puts back, or keeps, them
+    /// all.
+    pub(crate) step: bool,
     /// The first item not taken, and why.
     pub(crate) fail: Option<Fail>,
     /// The log-end facts the items changed, as they were, in order.
@@ -126,11 +130,27 @@ pub(crate) struct Whole {
     /// The keys of the rows a room write removes, each its length as a
     /// `u64` and its bytes, gathered by the walk before any is judged.
     going: Vec<u8>,
+    /// Room for the keys a step's look at a partition reads, and for one.
+    pub(crate) walked: (Vec<u8>, Vec<u8>),
+}
+
+/// The keys [`Group::room_held`] gathered, in order.
+pub(crate) fn keys(mut held: &[u8]) -> impl Iterator<Item = &[u8]> {
+    core::iter::from_fn(move || {
+        let (len, rest) = held.split_first_chunk::<8>()?;
+        let (key, rest) = rest.split_at_checked(ix64(u64::from_le_bytes(*len)))?;
+        held = rest;
+        Some(key)
+    })
 }
 
 impl Whole {
-    /// A batch starts: nothing kept from the one before.
+    /// A batch starts: nothing kept from the one before. Inside a step's
+    /// nothing starts: its records are the step's.
     pub(crate) fn begin(&mut self, quiet: bool) {
+        if self.step {
+            return;
+        }
         self.on = true;
         self.quiet = quiet;
         self.fail = None;
@@ -396,10 +416,7 @@ impl Group {
             given.sort_unstable_by(|a, b| steps[ix64(a.0)..ix64(a.1)].cmp(&steps[ix64(b.0)..ix64(b.1)]));
             let mut keys = core::mem::take(&mut self.whole.going);
             self.room_held(c, &rows[1..], (&steps, &given), &mut keys, &mut buf);
-            let mut rest = &keys[..];
-            while let Some((len, more)) = rest.split_first_chunk::<8>() {
-                let Some((key, more)) = more.split_at_checked(ix64(u64::from_le_bytes(*len))) else { break };
-                rest = more;
+            for key in self::keys(&keys) {
                 buf.clear();
                 buf.extend_from_slice(key);
                 buf.push(0);
@@ -418,7 +435,16 @@ impl Group {
         self.whole.key = buf;
         self.whole.steps = steps;
         self.whole.given = given;
-        self.whole.on = false;
+        self.whole.on = self.whole.step;
+        if self.whole.step {
+            // One that made no record logs its outcome record too.
+            if self.open.count == undo.open.count() && stop.is_none() && self.whole.fail.is_none() {
+                let v = version_of(self.seq.end(seat.slot) + 1);
+                self.nothing(ask, w, seat, Spot::None, v, None, fx);
+            }
+            fx.full = stop.map(|_| 0);
+            return false;
+        }
         if let Some(fit) = stop {
             self.undo_batch(c, undo);
             if !held_records || fit == Fit::Never {
@@ -491,7 +517,7 @@ impl Group {
     /// first, then every key of the overlay, in the order judged. A step
     /// is compared by its bytes, so a number step is never a given row's.
     /// `key` is room to read a place's key into, when it is not in place.
-    fn room_held(
+    pub(crate) fn room_held(
         &self,
         c: &Chunks,
         room: &[u8],
@@ -595,7 +621,10 @@ impl Group {
             self.whole.refuse(Fail::Refused { code: TOO_LARGE });
         }
         self.whole.key = buf;
-        self.whole.on = false;
+        self.whole.on = self.whole.step;
+        if self.whole.step {
+            return;
+        }
         if let Some(f) = self.whole.fail {
             self.undo_batch(c, undo);
             self.refuse_item(c, ask, w, seat, f, fx);
@@ -697,19 +726,25 @@ impl Group {
                 self.refuse(ask, w, seat, Spot::None, code, Version::ZERO, fx);
             }
             Fail::Refused { code } => {
-                let rows = w.change.rows().bytes();
-                let h = self.index.hash(rows);
-                let found = self.index.first(h);
-                let key = KeyWords::pack(rows);
-                let store = Store { chunks: c, big: &self.big, index: &self.index, overlay: &self.overlay };
-                let end = end_of(store, h, &key, found, w.change.ty() == Type::Remove);
-                let current = match w.guard {
-                    Guard::Lock(name, _) if code == FENCED => self.fences.at_end(seat.slot, name).0,
-                    _ => end.version,
-                };
-                self.refuse(ask, w, seat, spot_of(end.at), code, current, fx);
+                let (spot, current) = self.named(c, w, seat.slot, code);
+                self.refuse(ask, w, seat, spot, code, current, fx);
             }
         }
+    }
+
+    /// Where the key of `w`, refused by `code`, sits at the log end as it
+    /// stands, and the version its refusal may name: its row's, or a
+    /// `fenced`'s fence.
+    pub(crate) fn named(&self, c: &Chunks, w: &Write<'_>, slot: u16, code: u8) -> (Spot, Version) {
+        let rows = w.change.rows().bytes();
+        let h = self.index.hash(rows);
+        let store = Store { chunks: c, big: &self.big, index: &self.index, overlay: &self.overlay };
+        let end = end_of(store, h, &KeyWords::pack(rows), self.index.first(h), w.change.ty() == Type::Remove);
+        let current = match w.guard {
+            Guard::Lock(name, _) if code == FENCED => self.fences.at_end(slot, name).0,
+            _ => end.version,
+        };
+        (spot_of(end.at), current)
     }
 
     /// Where the group stands before a batch's first item, in slot `slot`.
@@ -735,6 +770,10 @@ impl Group {
         self.tail.undo(u.tail, &mut self.overlay);
         self.open.undo(u.open);
         self.seq.set_end(u.slot, u.seq);
+        // A record put back takes the mark it made with it (`step.rs`).
+        for w in self.open.watch.iter_mut().filter(|w| w.slot == u.slot && w.moved > u.seq) {
+            w.moved = 0;
+        }
         while let Some(f) = self.whole.facts.pop() {
             match f {
                 Fact::Place { row, end, here, bytes } => {

@@ -24,6 +24,8 @@ pub mod call {
     pub const OPEN: u8 = 8;
     /// `a fresh point`.
     pub const FRESH: u8 = 9;
+    /// `ask a step's questions`.
+    pub const STEP: u8 = 10;
 }
 
 /// The verb of a hand-in's entry in call 1, where an own ask has `ASK`'s:

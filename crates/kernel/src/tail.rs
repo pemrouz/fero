@@ -544,14 +544,20 @@ impl Tail {
     /// newest batch not yet committed, else it goes at once. `call`: it
     /// answers a copy of a call.
     pub(crate) fn rest(&mut self, answer: Answer, open: u32, call: bool, fx: &mut Effects) {
+        match self.newest(open) {
+            0 => fx.answers.push(answer),
+            on => self.hold(answer, on, call),
+        }
+    }
+
+    /// What an answer that rests on the log end waits for, as a rest names
+    /// it: the open batch when it holds records, `open` of them, else the
+    /// newest batch not yet committed, else 0.
+    pub(crate) fn newest(&self, open: u32) -> u64 {
         if open > 0 {
-            self.hold(answer, self.open_mark(), call);
-            return;
+            return self.open_mark();
         }
-        match self.batches.back() {
-            Some(b) if !committed(b, self.commit) => self.hold(answer, BATCH | b.number, call),
-            _ => fx.answers.push(answer),
-        }
+        self.batches.back().filter(|b| !committed(b, self.commit)).map_or(0, |b| BATCH | b.number)
     }
 
     /// Keeps an answer waiting until what `on` names has committed.

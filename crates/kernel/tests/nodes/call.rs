@@ -23,7 +23,7 @@ pub(super) fn call(ask: u64, g: u16, number: u64) -> Vec<u8> {
 }
 
 /// A call as [`call`], on stream `stream`.
-fn call_on(ask: u64, g: u16, stream: u64, number: u64) -> Vec<u8> {
+pub(super) fn call_on(ask: u64, g: u16, stream: u64, number: u64) -> Vec<u8> {
     call_in(NAME, ask, g, stream, number)
 }
 

@@ -497,9 +497,9 @@ impl Group {
             self.out::<B>(ask, mark, fx);
             return;
         }
-        // A merge as a batch's item or a whole hand-in's change is not
-        // built: left out (spec/SURFACE.md 5.9, merges, item 1).
-        if B && w.op == Some(Op::Merge) {
+        // A merge as a batch's item is not built: left out (spec/SURFACE.md
+        // 5.9, merges, item 1). A step's has its place (`step.rs`).
+        if B && w.op == Some(Op::Merge) && !self.whole.step {
             self.out::<B>(ask, mark, fx);
             return;
         }

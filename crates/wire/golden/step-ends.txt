@@ -1,0 +1,20 @@
+= {"form":"question","link":"7","ask":"3","first":false,"behind":false,"end":["ended",["int","7"]],"writes":[{"change":{"type":"update","rows":[["text","u1"]],"path":[["text","n"]],"at":null,"value":["int","1"]},"guard":["none"],"ttl":"1000","op":["add"]},{"change":{"type":"remove","rows":[["text","g1"]],"path":[],"at":null,"value":null},"guard":["none"],"room":true}],"reads":[]}
+01              # SHAPES 10.2 field 1 flags: bit 0, the step's end
+07 00 00 00     # SHAPES 10.2 field 2 link: u32, 7
+03              # SHAPES 10.2 field 2 ask number: 3
+00              # SHAPES 10.2 field 3 code 0: a return value
+05 0e           # SHAPES 10.2 field 3 the return value, as SHAPES 4: int 7
+02              # SHAPES 10.2 field 4 count: 2 writes
+80              # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 14 kind byte: type 0 update, record kind 0, no at, no mark, bit 7 more flags
+21              # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 14 more flags, as SHAPES 5.2 field 3: bits 0 and 5, a ttl and an op follow the guard
+01 01 02 75 31  # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 14 the change: row key, 1 step, "u1"
+01 01 01 6e     # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 14 the change: field path, 1 step, "n"
+05 02           # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 14 the change: the value, the operand, int 1
+00              # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 15 guard kind 0: none
+e8 07           # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 20 ttl: 1000 ms
+01              # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 16 op kind 1: add
+82              # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 14 kind byte: type 2 remove, record kind 0, no at, no mark, bit 7 more flags
+40              # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 14 more flags, as SHAPES 5.2 field 3: bit 6, a room write (spec/SURFACE.md 5.9)
+01 01 02 67 31  # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 14 the change: row key, 1 step, "g1", the room
+00              # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 14 the change: field path, 0 steps
+00              # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 15 guard kind 0: none

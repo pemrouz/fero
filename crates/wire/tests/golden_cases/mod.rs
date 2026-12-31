@@ -3,7 +3,7 @@
 
 mod meaning;
 
-pub use meaning::{nested, read, Case, Form, Meaning, C, H, HO, R, RB, X};
+pub use meaning::{nested, read, Case, Form, Meaning, C, H, HO, Q, R, RB, X};
 
 use meaning::{with_op, with_ttl, PLAIN, ROOM, V};
 use wire::ask::{Guard, TTL_KEPT, TTL_MOST};
@@ -1008,6 +1008,85 @@ pub const CASES: &[(&str, Case)] = &[
             changes: &[(1, U1_NULL, Guard::None, PLAIN)],
         })),
     ),
+    // The questions of a step (spec/STEPS.md 1).
+    (
+        "step-look",
+        Good(Meaning::Question(Q {
+            call: (7, 3),
+            first: true,
+            behind: false,
+            end: None,
+            writes: &[],
+            reads: &[(false, &[U1])],
+        })),
+    ),
+    (
+        "step-look-behind",
+        Good(Meaning::Question(Q {
+            call: (7, 3),
+            first: true,
+            behind: true,
+            end: None,
+            writes: &[(u1_set(&[], V::Int(7)), Guard::None, PLAIN)],
+            reads: &[(false, &[U1]), (true, G1)],
+        })),
+    ),
+    (
+        "step-ends",
+        Good(Meaning::Question(Q {
+            call: (7, 3),
+            first: false,
+            behind: false,
+            end: Some((0, V::Int(7))),
+            writes: &[
+                (u1_set(N, V::Int(1)), Guard::None, with_op(Op::Add, 1000)),
+                (C { ty: Type::Remove, rows: G1, path: &[], at: None, value: None }, Guard::None, ROOM),
+            ],
+            reads: &[],
+        })),
+    ),
+    (
+        "step-ends-empty",
+        Good(Meaning::Question(Q {
+            call: (7, 3),
+            first: true,
+            behind: false,
+            end: Some((0, V::Undefined)),
+            writes: &[],
+            reads: &[],
+        })),
+    ),
+    (
+        "step-refused",
+        Good(Meaning::Question(Q {
+            call: (7, 3),
+            first: false,
+            behind: false,
+            end: Some((52, V::Text("no"))),
+            writes: &[],
+            reads: &[],
+        })),
+    ),
+    (
+        "step-wide",
+        Good(Meaning::Question(Q {
+            call: (0x0102_0304, 300),
+            first: false,
+            behind: false,
+            end: None,
+            writes: &[],
+            reads: &[],
+        })),
+    ),
+    ("bad-step-flag-3", Bad(Form::Question, Refused::BadHand)),
+    ("bad-step-code-27", Bad(Form::Question, Refused::BadHand)),
+    ("bad-step-refused-write", Bad(Form::Question, Refused::BadHand)),
+    ("bad-step-marked", Bad(Form::Question, Refused::BadMark)),
+    ("bad-step-tied", Bad(Form::Question, Refused::BadKind)),
+    ("bad-step-read-2", Bad(Form::Question, Refused::BadHand)),
+    ("bad-step-read-no-step", Bad(Form::Question, Refused::BadHand)),
+    ("bad-step-no-reads", Bad(Form::Question, Refused::PastEnd)),
+    ("bad-step-count-past", Bad(Form::Question, Refused::PastEnd)),
     ("bad-hand-refused-placed", Bad(Form::Hand, Refused::BadHand)),
     ("bad-hand-placed-17", Bad(Form::Hand, Refused::BadCursor)),
     ("bad-hand-whole-check", Bad(Form::Hand, Refused::BadHand)),

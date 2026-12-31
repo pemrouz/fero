@@ -123,6 +123,7 @@ pub(crate) struct Run {
     /// (`run_stream.rs`).
     pub(crate) stream: u64,
     pub(crate) number: u64,
+    slot: u16,
     /// Where the name of the call's partition sits in [`Calls::names`]:
     /// its first byte, and how many bytes.
     name: (u32, u32),
@@ -257,6 +258,28 @@ impl Calls {
             .map(|(_, i)| i)
     }
 
+    /// Whether the handler of the call at `i` has not ended.
+    pub(crate) fn goes(&self, i: u32) -> bool {
+        self.runs[ix(i)].end.is_none()
+    }
+
+    /// The reply token of the call at `i`, and its slot.
+    pub(crate) fn at(&self, i: u32) -> (Reply, u16) {
+        let r = &self.runs[ix(i)];
+        (r.reply, r.slot)
+    }
+
+    /// Whether the call at `i` is on `part`.
+    pub(crate) fn is_on(&self, i: u32, part: &Part<'_>) -> bool {
+        let (from, len) = self.runs[ix(i)].name;
+        part.is(&self.names[ix(from)..ix(from + len)])
+    }
+
+    /// The answer of the call at `i` waits for `on`, as a rest names it.
+    pub(crate) fn rest(&mut self, i: u32, on: u64) {
+        self.runs[ix(i)].on = on;
+    }
+
     /// The run of the call at `i` wrote in `slots`, each with its version
     /// there; none, in more slots than they say.
     pub(crate) fn wrote(&mut self, i: u32, slots: impl Iterator<Item = (u16, Version)>) {
@@ -371,7 +394,9 @@ impl Calls {
         self.retain(|c, r| {
             fx.answers.push(r.unknown());
             c.release(r);
-            false
+            // No run outlives its term. Off, each does, and a later term
+            // takes what it hands down.
+            rule!("stream-numbers.13", false, off = true)
         });
     }
 
@@ -517,7 +542,7 @@ impl Group {
         self.streams.note(sid, Side::End, floor, kept, true);
         touch!(self.tally, streams, 8 + size::<Kept>());
         let name = self.calls.name(&rows);
-        self.calls.runs.push(Run { reply, copy, on, last: 0, stream, number, name, places: None, end: None });
+        self.calls.runs.push(Run { reply, copy, on, last: 0, stream, number, slot, name, places: None, end: None });
         self.calls.fresh += 1;
         judged(fx, Verdict::Call, stamped, number);
     }

@@ -70,6 +70,17 @@ pub enum Ask {
         /// The buffer's size.
         room: u64,
     },
+    /// Call 10, into a buffer of `room` bytes.
+    Step {
+        /// The resource's number.
+        resource: u64,
+        /// The group.
+        group: u16,
+        /// The questions.
+        asks: Vec<u8>,
+        /// The buffer's size.
+        room: u64,
+    },
     /// Call 7.
     Listen {
         /// The resource's number.
@@ -129,6 +140,13 @@ pub trait Door {
     /// straight into `buf` (spec/SHELL.md 2.15).
     fn read(&mut self, thread: u64, resource: u64, form: u8, operands: &[u8], buf: &mut [u8]) -> u64 {
         let ask = Ask::Read { resource, form, operands: operands.to_vec(), room: len64(buf) };
+        self.step(vec![Part { thread, ask }]).first().map_or(0, |g| fill(&g.filled, buf))
+    }
+
+    /// Call 10, whose questions are all of `group`, `thread`'s: what is said
+    /// to each in the caller's buffer, and its length. As [`Door::read`].
+    fn ask(&mut self, thread: u64, (resource, group): (u64, u16), asks: &[u8], buf: &mut [u8]) -> u64 {
+        let ask = Ask::Step { resource, group, asks: asks.to_vec(), room: len64(buf) };
         self.step(vec![Part { thread, ask }]).first().map_or(0, |g| fill(&g.filled, buf))
     }
 
@@ -321,6 +339,12 @@ impl Line {
                 let ask = Ask::hand(&Hand::Fresh { resource, point });
                 door.step(threads.map(|thread| Part { thread, ask: ask.clone() }).into());
                 point
+            }
+            Event::Step { resource, group, asks, .. } => {
+                let threads = self.of(resource, "step's question to");
+                let thread = threads.get(ix(u32::from(group)));
+                let thread = thread.expect("kernel: a call 10 to a group past 1 is the caller's fault (SHAPES 10.1)");
+                door.ask(*thread, (resource, group), asks, buf)
             }
             // Call 5: the front's tape, which the caller copies itself.
             _ => 0,

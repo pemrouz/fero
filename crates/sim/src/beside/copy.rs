@@ -64,7 +64,6 @@ impl Copy {
         assert_eq!(self.k.applied(), self.p.applied(), "the applied index, {at}");
         assert_eq!(rows, self.p.rows(), "the applied rows, {at}");
         assert_eq!(table, self.p.table(), "the applied tables, {at}");
-        assert_eq!(self.k.tally(), self.p.counts, "the counts, {at}");
         // A value's bytes are SHAPES 4's: an array starts with 9 and its
         // count. No draw makes an array of two items, nor an object whose
         // field `0` is the number 7: a name of one byte, `0`, then kind 5
@@ -84,6 +83,12 @@ impl Copy {
         seen.saw("a log end of more than 256 keys", keys > 4 * 64);
         let marks = end.iter().filter(|i| matches!(i, EndItem::Mark { .. })).count();
         seen.saw("a log end of more than 32 streams", marks > 32);
+    }
+
+    /// Both counted the same. Not of a step's writes, which the kernel
+    /// judges, and counts, again with each question.
+    pub fn counts(&self, at: &str) {
+        assert_eq!(self.k.tally(), self.p.counts, "the counts, {at}, copy {}", self.n);
     }
 
     /// Something listens to the rows from now on, or nothing does.

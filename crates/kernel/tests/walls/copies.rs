@@ -98,7 +98,7 @@ const COPY_WORDS: [&str; 37] = [
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
 const COPY_SITES: [(&str, &str, usize, &str); 90] = [
-    ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
+    ("batch.rs", "Vec", 3, "the open batch's bytes, brought in and held, and the steps that looked, numbers"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
     ("batch.rs", "put_change_record", 2, "the one copy of a change, brought in and called"),
@@ -472,7 +472,7 @@ const COPY_SITES: [(&str, &str, usize, &str); 90] = [
     (
         "whole.rs",
         "Vec",
-        13,
+        15,
         "brought in; a batch's log-end facts, stream notes and versions, kept while it is judged; its answer list, \
          and the room of one version in it: numbers, never a change; the room of one record's key a merge or a room \
          write makes; a room write's given rows' steps, where each sits, and the keys of the rows it removes; and the \
@@ -639,7 +639,7 @@ fn the_copy_scan_can_fail() {
     assert_eq!(
         copy_broken("batch.rs", ""),
         [
-            "batch.rs: `Vec` 0 times, not 2",
+            "batch.rs: `Vec` 0 times, not 3",
             "batch.rs: `vec` 0 times, not 1",
             "batch.rs: `put` 0 times, not 1",
             "batch.rs: `put_change_record` 0 times, not 2",

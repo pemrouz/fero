@@ -59,6 +59,8 @@ mod state;
 pub mod steps;
 mod tree;
 
+pub use state::Wrong;
+
 use draws::How;
 use run::Run;
 

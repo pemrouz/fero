@@ -16,7 +16,7 @@ mod golden_common;
 
 use std::fs;
 
-use golden_cases::{nested, read, Case, Form, Meaning, C, CASES, H, HO, R, RB, X};
+use golden_cases::{nested, read, Case, Form, Meaning, C, CASES, H, HO, Q, R, RB, X};
 use golden_common::{bytes_of, golden_dir, is_link, meaning_of};
 use wire::batch::Head;
 use wire::change::Type;
@@ -121,6 +121,32 @@ mod json {
         )
     }
 
+    /// A step's question: its call, its flags, how the handler ended, its
+    /// writes and its reads.
+    fn question_fields(q: &Q<'_>) -> String {
+        let end = q.end.as_ref().map_or("null".into(), |(code, v)| match code {
+            0 => format!("[\"ended\",{}]", value(&v.value())),
+            _ => format!("[\"refused\",{},{}]", num(code), value(&v.value())),
+        });
+        let writes = q
+            .writes
+            .iter()
+            .map(|(c, g, x)| format!("{{\"change\":{},\"guard\":{}{}}}", change(c), guard(*g), more(*x)));
+        let reads = q
+            .reads
+            .iter()
+            .map(|(partition, key)| format!("[\"{}\",{}]", if *partition { "partition" } else { "row" }, steps(key)));
+        format!(
+            "\"link\":{},\"ask\":{},\"first\":{},\"behind\":{},\"end\":{end},\"writes\":{},\"reads\":{}",
+            num(q.call.0),
+            num(q.call.1),
+            q.first,
+            q.behind,
+            list(writes),
+            list(reads),
+        )
+    }
+
     /// What a write's more flags say, each only when it is there, so a
     /// write with none prints as it did before them.
     fn more(x: X<'_>) -> String {
@@ -152,6 +178,7 @@ mod json {
             Form::AskWrite => "ask-write",
             Form::AskMark => "ask-mark",
             Form::Hand => "hand-in",
+            Form::Question => "question",
         }
     }
 
@@ -185,13 +212,15 @@ mod json {
                     }
                     Meaning::AskMark(slot) => format!("\"slot\":{}", num(slot)),
                     Meaning::Hand(h) => hand_fields(h),
+                    Meaning::Question(q) => question_fields(q),
                     Meaning::Decoded(_)
                     | Meaning::ChangeBack(_)
                     | Meaning::OutcomeBack(..)
                     | Meaning::RecordBack(_)
                     | Meaning::BatchBack(..)
                     | Meaning::AskWriteBack(..)
-                    | Meaning::HandBack(_) => unreachable!("a case's meaning is never one read back"),
+                    | Meaning::HandBack(_)
+                    | Meaning::QuestionBack(_) => unreachable!("a case's meaning is never one read back"),
                 },
             ),
         };

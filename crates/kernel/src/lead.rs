@@ -69,6 +69,7 @@ use wire::record::{Body, Ending};
 use wire::Version;
 
 use crate::apply::{check_bare, check_head, kept, parts, version};
+use crate::batch::Watch;
 use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects};
 use crate::end::after;
@@ -139,6 +140,7 @@ impl Group {
         });
         // This term's running calls go: no run can end here any more.
         self.calls.lost(fx);
+        self.open.watch.clear();
         // The table of ends ordered by time goes, and W with it, and the
         // sessions whose rows were to go.
         self.expiry.drop_heap();
@@ -181,6 +183,10 @@ impl Group {
         // The calls whose take record went with the batch leave, while the
         // batch rows still say which batches were appended.
         self.calls.dropped(d.number, &self.tail, fx);
+        // What it took back was at the log end each step that goes on read.
+        let calls = &self.calls;
+        self.open.watch.retain(|w| calls.find(w.link, w.ask).is_some());
+        self.open.watch.iter_mut().for_each(|w| w.moved = Watch::DROPPED);
         // The log end is built again without the batch dropped. Off, the
         // log end it built stays: only its rows, and the open batch's,
         // leave the tail.

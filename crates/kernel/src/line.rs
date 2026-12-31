@@ -64,7 +64,12 @@ const LINE_LINK: u32 = 0;
 /// 3).
 const PASS_END: u64 = 6;
 
-/// One call over the line: calls 1 to 9 of SHAPES 10.1.
+/// What a question's words take at most, but a look's rows: a refusal's, and
+/// for each write an op's result (SHAPES 10.2).
+const SAID_ROOM: u64 = 32;
+const SAID_WRITE: u64 = 9;
+
+/// One call over the line: calls 1 to 10 of SHAPES 10.1.
 #[derive(Debug, PartialEq, Eq)]
 pub enum LineCall<'a> {
     /// Call 1: the writes of runs and own asks, back to back, each a
@@ -131,6 +136,18 @@ pub enum LineCall<'a> {
         /// The resource's number.
         resource: u64,
     },
+    /// Call 10: questions of steps on one group's partitions, what is said
+    /// to each into the caller's buffer.
+    Step {
+        /// The resource's number.
+        resource: u64,
+        /// The group.
+        group: u16,
+        /// The questions, back to back (SHAPES 10.2).
+        asks: &'a [u8],
+        /// The caller's buffer.
+        buf: &'a mut [u8],
+    },
 }
 
 impl LineCall<'_> {
@@ -150,15 +167,20 @@ impl LineCall<'_> {
             LineCall::Open { name, options } => Event::Open { name, options },
             LineCall::Close { resource } => Event::Close { resource: *resource },
             LineCall::Fresh { resource } => Event::Fresh { resource: *resource },
+            LineCall::Step { resource, group, asks, buf } => {
+                Event::Step { resource: *resource, group: *group, room: len64(buf), asks }
+            }
         }
     }
 
     /// The bytes the call filled: the first `line` of its buffer, for a take,
-    /// a read or a read of health; none for the others, and none when `line`
+    /// a read, a read of health or a step's questions; none for the others, and none when `line`
     /// is the bytes a read needs past its buffer ([`Node::read`]).
     pub(crate) fn filled(&self, line: u64) -> &[u8] {
         match self {
-            LineCall::Take(buf) | LineCall::Read { buf, .. } | LineCall::Health(buf) if line <= len64(buf) => {
+            LineCall::Take(buf) | LineCall::Read { buf, .. } | LineCall::Health(buf) | LineCall::Step { buf, .. }
+                if line <= len64(buf) =>
+            {
                 &buf[..ix64(line)]
             }
             _ => &[],
@@ -192,6 +214,9 @@ impl Node {
             LineCall::Close { resource } if self.opens.waiting.remove(resource).is_some() => {}
             LineCall::Close { resource } => self.close(*resource, out),
             LineCall::Fresh { resource } => out.line = self.fresh(*resource, out),
+            LineCall::Step { resource, group, asks, buf } => {
+                out.line = self.questions((*resource, *group), asks, buf, out);
+            }
         }
     }
 
@@ -285,6 +310,57 @@ impl Node {
         }
         self.judge(&judge, out);
         count
+    }
+
+    /// Call 10: the questions `asks`, in order, each to the group `to`
+    /// (`method-steps.2` to `.5`; spec/STEPS.md 1). What is said to each goes
+    /// in `buf`, one after another; the bytes filled. One that does not fit
+    /// what is left of the open batch is asked again once that has sealed.
+    /// When all that is said does not fit `buf`, each look past the room kept
+    /// for it is told the size it takes in place of its rows.
+    ///
+    /// # Panics
+    /// The caller's faults: questions that do not read, a resource or a
+    /// group not here, a buffer too small for what is said to an end.
+    fn questions(&mut self, to: (u64, u16), asks: &[u8], buf: &mut [u8], out: &mut NodeOut) -> u64 {
+        let bad = "kernel: a call 10 whose questions do not read is the caller's fault (SHAPES 10.2)";
+        let mut rd = Reader::new(asks);
+        let mut said = core::mem::take(&mut self.said);
+        said.clear();
+        // Where each look's words start and end, and the room kept for it.
+        let mut looks = Vec::new();
+        while !rd.is_done() {
+            let q = rd.question(&mut self.keys).unwrap_or_else(|r| panic!("{bad}: {r:?}"));
+            let from = said.len();
+            loop {
+                self.step_judged(to.0, to.1, Input::Step(q), "kernel: a call 10 names an open resource");
+                let full = self.fx.full.is_some();
+                said.extend_from_slice(&self.fx.said);
+                self.answers(to.0, to.1, None, out);
+                if !full {
+                    break;
+                }
+                self.seal_full(to.0, to.1, out);
+            }
+            if q.end.is_none() {
+                looks.push((from..said.len(), SAID_ROOM + SAID_WRITE * q.writes.left()));
+            }
+        }
+        if len64(&said) > len64(buf) {
+            for (at, kept) in looks.into_iter().rev() {
+                let len = len64(&said[at.clone()]);
+                if len > kept {
+                    let mut short = [wire::step::said::SHORT].to_vec();
+                    put_varint(&mut short, len);
+                    said.splice(at, short);
+                }
+            }
+        }
+        let given = buf.get_mut(..said.len()).expect("kernel: a call 10's buffer holds what is said to each end");
+        given.copy_from_slice(&said);
+        let n = len64(&said);
+        self.said = said;
+        n
     }
 
     /// One hand-in, into the group its field 1 names (2.9, "In Node", item

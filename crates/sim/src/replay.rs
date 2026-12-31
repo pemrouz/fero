@@ -736,17 +736,14 @@ fn had(events: &[u8], past: impl Fn(u64) -> bool, every: u32) -> Had {
 /// One record of a line view (see [`crate::replay_hub::replay_views`]), for an input of kind
 /// `k`, number `n`, that gave `line`: nothing for an input not a line call.
 pub(crate) fn line_record(view: &mut Vec<u8>, k: u8, n: u64, line: u64, room: &[u8]) {
-    if !matches!(
-        k,
-        kind::HAND_IN | kind::TAKE | kind::LISTEN | kind::READ | kind::OPEN | kind::DRAIN | kind::SUB | kind::FRESH
-    ) {
+    if tape::kind_call(k).is_none_or(|n| n == wire::line::call::HEALTH) {
         return;
     }
     view.push(k);
     view.extend_from_slice(&u32::try_from(n).expect("a life's inputs fit 32 bits").to_le_bytes());
     view.extend_from_slice(&line.to_le_bytes());
-    if matches!(k, kind::TAKE | kind::READ) {
-        view.extend_from_slice(room.get(..ix64(line)).expect("a take or a read gave no more than its room"));
+    if matches!(k, kind::TAKE | kind::READ | kind::STEP) {
+        view.extend_from_slice(room.get(..ix64(line)).expect("a call gave no more than its room"));
     }
 }
 

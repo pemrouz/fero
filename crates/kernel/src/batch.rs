@@ -123,9 +123,30 @@ pub(crate) struct Open {
     pub(crate) level: crate::full::Level,
     /// Whether it holds the home group's first entry (HEAL 2.3).
     pub(crate) system: bool,
+    /// The steps that looked and have not ended (`step.rs`, "The watch").
+    /// It sits here since every record joins the log end here.
+    pub(crate) watch: Vec<Watch>,
     /// What it wrote, when the tally is built (CP2).
     #[cfg(feature = "tally")]
     pub(crate) wrote: Wrote,
+}
+
+/// A step that looked (`step.rs`): its call, and the slot it may have read.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Watch {
+    pub(crate) link: u32,
+    pub(crate) ask: u64,
+    pub(crate) slot: u16,
+    /// The sequence of the first record with a change that joined the
+    /// slot's log end since its try's first look, 0 for none; or
+    /// [`Watch::DROPPED`].
+    pub(crate) moved: u64,
+}
+
+impl Watch {
+    /// A dropped batch took records back. It is below every sequence a
+    /// step's undo goes back to, which is its call's take record's or more.
+    pub(crate) const DROPPED: u64 = 1;
 }
 
 /// What the open batch wrote, counted as it writes (CP2).
@@ -157,6 +178,13 @@ pub(crate) struct OpenMark {
     count: u32,
     #[cfg(feature = "tally")]
     wrote: Wrote,
+}
+
+impl OpenMark {
+    /// How many records it held.
+    pub(crate) fn count(self) -> u32 {
+        self.count
+    }
 }
 
 impl Open {
@@ -219,9 +247,29 @@ impl Open {
                 (0, Bytes { at: self.end() - 2, len: 1 }, Bytes::default())
             }
         };
+        self.wrote(slot, from, change, Written { seq: s, path, value })
+    }
+
+    /// The record that starts at `from` is written: `w`, `change` bytes of
+    /// it copied from an ask's change. One with a change marks each step
+    /// that watches its slot.
+    #[inline(always)]
+    #[allow(clippy::inline_always)]
+    fn wrote(&mut self, slot: u16, from: u64, change: u64, w: Written) -> Written {
         self.count += 1;
         self.count_wrote(len64(&self.bytes) - from, change);
-        Written { seq: s, path, value }
+        if !self.watch.is_empty() && w.path.len != 0 {
+            self.joined(slot, w.seq);
+        }
+        w
+    }
+
+    /// A record with a change took `seq` in `slot`.
+    #[cold]
+    fn joined(&mut self, slot: u16, seq: u64) {
+        for w in self.watch.iter_mut().filter(|w| w.slot == slot && w.moved == 0) {
+            w.moved = seq;
+        }
     }
 
     /// [`Open::put`] of a write's first record under `lock`, or that ties
@@ -272,9 +320,7 @@ impl Open {
                 panic!("kernel: only a data change and a remove of nothing carry a lock, and only a change a tie (SHAPES 5.2)")
             }
         };
-        self.count += 1;
-        self.count_wrote(len64(&self.bytes) - from, change);
-        Written { seq: s, path, value }
+        self.wrote(slot, from, change, Written { seq: s, path, value })
     }
 
     /// What every record takes before its bytes: the batch opened with its

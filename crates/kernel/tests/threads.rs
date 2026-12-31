@@ -2276,6 +2276,11 @@ impl hub::Door for Hubbed {
                     let (resource, form) = (*resource, *form);
                     t.step(NodeIn::Line(LineCall::Read { resource, form, operands, buf: &mut filled }));
                 }
+                hub::Ask::Step { resource, group, asks, room } => {
+                    filled.resize(usize::try_from(*room).unwrap(), 0);
+                    let (resource, group) = (*resource, *group);
+                    t.step(NodeIn::Line(LineCall::Step { resource, group, asks, buf: &mut filled }));
+                }
                 hub::Ask::Listen { resource, on, fields } => {
                     t.step(NodeIn::Line(LineCall::Listen { resource: *resource, on: *on, fields }));
                 }

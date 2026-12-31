@@ -121,8 +121,10 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // `presence-rows` ids, as no world draws a tie, in one of
     // `tests/tied.rs`; `stream-rows.1`, as no world opens a stream, in one
     // of `tests/rowless.rs`; `raft-readindex.4`, as no world of the group
-    // tables asks for a fresh read, in one of `tests/nodes/fresh.rs`.
-    let undrawn: [&str; 19] = [
+    // tables asks for a fresh read, in one of `tests/nodes/fresh.rs`; the
+    // `method-steps` ids, as no table asks a step's questions, in one of
+    // `tests/step.rs` and `tests/nodes/step.rs`.
+    let undrawn: [&str; 22] = [
         "field-guards.1",
         "judged-writes.2",
         "judged-writes.3",
@@ -142,6 +144,9 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "presence-rows.6",
         "raft-readindex.4",
         "stream-rows.1",
+        "method-steps.2",
+        "method-steps.4",
+        "method-steps.5",
     ];
     // The seal at 1 MiB, the batch's half of `links.4` (spec/SHELL.md
     // 2.6): no world of the simulator fills a batch near 1 MiB, so it is
@@ -442,7 +447,10 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         ("srchi-marks.14", &["marks-of (KM6)"]),
         ("srchi-marks.6", &["mark-refused (KM3)"]),
         ("stream-numbers.12", &["retry (E2)", "hand (E3)", "hand-threw (E3)", "hand-drop (E5)", "hand-loss (E9)"]),
-        ("stream-numbers.13", &["hand-late (E3)", "hand-drop (E5)", "hand-loss (E9)"]),
+        (
+            "stream-numbers.13",
+            &["hand-late (E3)", "hand-drop (E5)", "call-loss (E9)", "hand-loss (E9)", "retry-loss (E9)"],
+        ),
         ("stream-numbers.16", &["retry (E2)", "retry-part (E2)", "retry-drop (E5)", "retry-loss (E9)"]),
         (
             "stream-numbers.4",

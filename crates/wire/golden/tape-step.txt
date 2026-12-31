@@ -1,0 +1,7 @@
+= {"form":"tape-event","event":{"kind":"step","resource":"300","group":"1","room":"4096","asks":"010700000003000200"}}
+1c                          # SHAPES 10.4 field 1 kind: 28, a step's questions (11.10)
+0f                          # SHAPES 10.4 field 2 length: varint, 15 bytes of body
+ac 02                       # SHAPES 10.4 body: call 10's input, 10.1: the resource number varint, 300
+01 00                       # SHAPES 10.4 body: the group u16, 1
+80 20                       # SHAPES 10.4 body: the buffer's size varint, 4096
+01 07 00 00 00 03 00 02 00  # SHAPES 10.4 body: the questions, as SHAPES 10.2: one, the end of call 3 of link 7, undefined, with no write

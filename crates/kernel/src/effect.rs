@@ -262,6 +262,9 @@ pub struct Effects {
     /// a call, or among a hand-in's writes. The caller seals the group and
     /// steps the item and those after it again (spec/SHELL.md 2.6).
     pub full: Option<u32>,
+    /// With a `Step`: what the kernel says to the question (SHAPES 10.2);
+    /// nothing with [`Effects::full`].
+    pub said: Vec<u8>,
     /// Which answers are handed-in writes', in rising place.
     pub hands: Vec<HandAnswer>,
     /// Which answers are calls' at their handler's end, and which are ops'
@@ -297,6 +300,7 @@ impl Effects {
         self.system.clear();
         self.checked = None;
         self.full = None;
+        self.said.clear();
         self.hands.clear();
         self.ends.clear();
         self.results.clear();

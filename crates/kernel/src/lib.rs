@@ -103,6 +103,7 @@ mod shape;
 mod side;
 pub mod snap;
 mod space;
+mod step;
 pub mod stop;
 mod streams;
 mod tail;

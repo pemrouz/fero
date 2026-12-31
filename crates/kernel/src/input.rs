@@ -179,6 +179,10 @@ pub enum Input<'a> {
     /// changes anything. A caller steps a server's hand-ins in the order
     /// its main thread handed them down.
     HandIn(&'a [u8]),
+    /// E3: one question of a method that acts alone (`step.rs`), of a call
+    /// this copy took. A caller steps a server's questions in the order its
+    /// main thread asked them.
+    Step(wire::step::Question<'a>),
     /// E5: close the open batch, stamped with this clock as writer time.
     Seal { clock: u64 },
     /// E5: the batch just sealed is in the log at this index and term.

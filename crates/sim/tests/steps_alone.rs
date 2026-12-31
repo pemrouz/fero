@@ -2,11 +2,12 @@
 //! each step the model keeps ran as if nothing else did, and each of the ten
 //! planted mistakes is caught.
 
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use core::panic::AssertUnwindSafe;
+use std::panic::catch_unwind;
 
 use sim::beside::alone::alone;
-use sim::beside::steps::Wrong;
 use sim::beside::Seen;
+use sim::beside::Wrong;
 
 /// The first of `n` seeds that is red with `wrong`, and its text.
 fn first_red(n: u64, wrong: Wrong) -> Option<(u64, String)> {

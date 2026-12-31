@@ -16,13 +16,12 @@ use super::shapes::Numbers;
 use crate::num::{ix, len64};
 use crate::words::{
     slot_of, Answer, AnswerOut, Ask, AskBody, CallId, Change, ChangeKind, EndItem, Guard, HandIn, HandOutcome, Judged,
-    Key, LogEntry, PathTally, RowRead, TableItem, Val, Verdict, Version, ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT,
-    DONE, GAP, LEFT_OUT, MOVED, NO_LEADER, RETRY, THREW, UNKNOWN,
+    Key, LogEntry, PathTally, RowRead, StepAsk, StepReads, StepRow, StepSaid, TableItem, Val, Verdict, Version,
+    ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, DONE, GAP, LEFT_OUT, MOVED, NO_LEADER, RETRY, THREW, UNKNOWN,
 };
 
 use super::record::{write, Item, What};
-use super::state::{Moved, Row, Said, State, Steps, CALL_SAID};
-use super::steps::Wrong;
+use super::state::{Moved, Row, Said, State, Steps, Wrong, CALL_SAID};
 use super::tree::{key_out, steps_of, tree_of, value_out};
 
 /// The names a JavaScript value inherits from `Object.prototype`, but
@@ -99,54 +98,15 @@ struct Run {
     moved: Option<bool>,
 }
 
-/// What a step's look reads.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum StepReads {
-    None,
-    Row(Key),
-    Partition(Vec<u8>),
-}
-
-/// One question of a step (spec/STEPS.md 1): a look, or with `ends` its end.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StepAsk {
-    pub call: CallId,
-    /// The first of its try.
-    pub first: bool,
-    /// It goes only if the question before it stood: the end of the step
-    /// before it in its line.
-    pub behind: bool,
-    /// All its writes so far.
-    pub changes: Vec<Change>,
-    pub reads: StepReads,
-    pub ends: Option<HandOutcome>,
-}
-
-/// A row a look read: its key's bytes, its version, none for one the step
-/// wrote, and its value's bytes.
-pub type StepRow = (Vec<u8>, Option<Version>, Vec<u8>);
-
-/// The answer to a step's question.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum StepSaid {
-    Stands(Vec<StepRow>),
-    /// Its write `at`, from 0, was refused by `code`.
-    Refused {
-        at: usize,
-        code: u8,
-    },
-    Clash,
-    Late,
-    /// The question before it did not stand.
-    Skipped,
-}
+/// A question's log end, its records and the rows it reads.
+type Tried = (State, Vec<Item>, Vec<StepRow>);
 
 /// A step's question tried on the log end `end`: the log end with its writes
 /// on it, their records, and the rows it reads there; or which write was
 /// refused, and its code.
-pub fn tried(end: &State, q: &StepAsk) -> Result<(State, Vec<Item>, Vec<StepRow>), (usize, u8)> {
+pub fn tried(end: &State, q: &StepAsk) -> Result<Tried, (u32, u8)> {
     let (mut on, mut made) = (end.clone(), Vec::new());
-    for (i, c) in q.changes.iter().enumerate() {
+    for (i, c) in (0..).zip(&q.changes) {
         let (key, slot) = (steps_of(&c.key), slot_of(&c.key.partition));
         let seq = on.seqs[ix(slot)] + 1;
         let (said, what) = outcome(c, plan(on.rows.get(&key), c, Version { epoch: 0, seq }));
@@ -160,7 +120,7 @@ pub fn tried(end: &State, q: &StepAsk) -> Result<(State, Vec<Item>, Vec<StepRow>
     let rows = on.rows.iter().filter(|(k, _)| match &q.reads {
         StepReads::None => false,
         StepReads::Row(key) => **k == steps_of(key),
-        StepReads::Partition(p) => k[0] == *p,
+        StepReads::Partition(p) => k[0] == *p && k.len() > 1,
     });
     let own = |k: &Steps| made.iter().any(|it: &Item| it.key == *k && matches!(it.what, What::Change { .. }));
     let rows = rows

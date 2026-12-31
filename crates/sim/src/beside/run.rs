@@ -135,6 +135,7 @@ impl Run<'_> {
             }
             let keys = [self.w.key(&mut self.d), self.w.key(&mut self.d)];
             self.c[ix(n)].agrees(self.lead == Some(n), &self.at, self.seen, &mut self.t);
+            self.c[ix(n)].counts(&self.at);
             self.c[ix(n)].reads(&keys, &self.at, self.seen);
         }
     }

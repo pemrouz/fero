@@ -1,7 +1,11 @@
-//! The model of methods that act alone (spec/STEPS.md 6), run with no
-//! kernel: two copies of a group by the plain model, plain writes and calls
-//! among them, a main thread's stand-in on each ([`Lines`]), and each step
-//! kept held to its program run alone.
+//! Methods that act alone (spec/STEPS.md 6): two copies of a group by the
+//! plain model, plain writes and calls among them, a main thread's stand-in
+//! on each ([`Lines`]), and each step kept held to its program run alone.
+//!
+//! The kernel runs beside it ([`Copy`]), and is asked each thing the model
+//! is: every judgement, every answer, what is said to every question, each
+//! batch byte for byte, and the log end after each. Only a run with a
+//! mistake planted in the model goes without it.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -9,12 +13,14 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::num::{ix, ix64};
-use crate::words::{slot_of, AnswerOut, AskBody, CallId, Verdict, Version, UNKNOWN};
+use crate::trace::Trace;
+use crate::words::{slot_of, AnswerOut, AskBody, CallId, StepAsk, StepSaid, Verdict, Version, UNKNOWN};
 
+use super::copy::Copy;
 use super::draws::{Draw, How, Writers};
-use super::plain::{Plain, StepAsk, StepSaid};
 use super::record::{read, Item};
-use super::steps::{Kept, Lines, Wrong};
+use super::state::Wrong;
+use super::steps::{Kept, Lines};
 use super::{Seen, HANDS};
 
 /// How many steps a seed has.
@@ -24,7 +30,10 @@ struct Alone<'a> {
     d: Draw,
     w: Writers,
     seen: &'a mut Seen,
-    c: [Plain; 2],
+    c: [Copy; 2],
+    /// The kernel is asked too.
+    beside: bool,
+    t: Trace,
     lines: [Lines; 2],
     lead: Option<u32>,
     term: u64,
@@ -36,7 +45,7 @@ struct Alone<'a> {
     told: BTreeSet<CallId>,
     /// The calls in the order taken, and the last kept in each partition.
     order: Vec<CallId>,
-    last: BTreeMap<Vec<u8>, usize>,
+    last: BTreeMap<Vec<u8>, u32>,
     partition: BTreeMap<CallId, Vec<u8>>,
     at: String,
 }
@@ -47,13 +56,15 @@ struct Alone<'a> {
 /// When a step did not act alone, or a call is answered twice or too soon.
 pub fn alone(seed: u64, wrong: Option<Wrong>, seen: &mut Seen) {
     let how = How { writers: 6, most: 2, stays: 3, ..HANDS };
-    let mut c = [Plain::new(0, Vec::new()), Plain::new(1, Vec::new())];
-    c.iter_mut().for_each(|c| c.wrong = wrong);
+    let mut c = [Copy::new(0, Vec::new()), Copy::new(1, Vec::new())];
+    c.iter_mut().for_each(|c| c.p.wrong = wrong);
     let mut r = Alone {
         d: Draw::new(seed.wrapping_mul(0x2545_f491_4f6c_dd1d)),
         w: Writers::new(how),
         seen,
         c,
+        beside: wrong.is_none(),
+        t: Trace::new(),
         lines: [Lines::default(), Lines::default()],
         lead: None,
         term: 0,
@@ -87,17 +98,39 @@ impl Alone<'_> {
             (Some(l), _) if !self.d.one_in(3) => self.commits(l),
             _ => self.leads(),
         }
+        for n in 0..if self.beside { 2 } else { 0 } {
+            let (c, leads) = (&mut self.c[ix(n)], self.lead == Some(n));
+            if self.d.one_in(8) {
+                let up = c.take(&self.at, self.seen, &mut self.t);
+                self.seen.add("a call handed up", up.len());
+            }
+            c.agrees(leads, &self.at, self.seen, &mut self.t);
+        }
+    }
+
+    /// The kernel answered as the model did. The answers of one step may
+    /// leave in another order: the running calls' own are a set.
+    fn same(&self, mut kernel: Vec<AnswerOut>, model: &[AnswerOut]) {
+        let mut model = model.to_vec();
+        kernel.sort();
+        model.sort();
+        assert!(!self.beside || kernel == model, "the answers, {}: {kernel:?}, the model's {model:?}", self.at);
     }
 
     /// A write, or a call, which goes up to the stand-in at once.
     fn judge(&mut self, l: u32) {
-        self.w.marks(&self.c[ix(l)].log_end());
+        self.w.marks(&self.c[ix(l)].p.log_end());
         // An ask sent again has an ask number of its own on its link (SHAPES
         // 10.2, "A hand-in names its call by link and ask number alone").
         let mut a = self.w.ask(&mut self.d);
         a.link_ask += u64::from(core::mem::take(&mut a.copy)) << 32;
-        let mut out = Vec::new();
-        let j = self.c[ix(l)].judge(&a, &mut out);
+        let (mut out, mut ko) = (Vec::new(), Vec::new());
+        let j = self.c[ix(l)].p.judge(&a, &mut out);
+        if self.beside {
+            let kj = self.c[ix(l)].k.judge(core::slice::from_ref(&a), &mut ko);
+            assert_eq!(kj, [j], "the judgement, {}: {a:?}", self.at);
+        }
+        self.same(ko, &out);
         let slot = slot_of(&a.body.key().partition);
         match (&a.body, j.verdict) {
             (AskBody::Write(c), Verdict::Taken(v)) => {
@@ -119,9 +152,12 @@ impl Alone<'_> {
     /// A turn of one partition's line on copy `n`.
     fn turn(&mut self, n: u32) {
         let (c, moved) = (&mut self.c[ix(n)], core::cell::Cell::new(self.moved));
-        let (mut out, mut kept, mut versions) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut out, mut ko, mut kept, mut versions) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let ask = |q: &StepAsk| {
-            let (said, before) = c.step(q, &mut out);
+            let (said, before) = c.p.step(q, &mut out);
+            if self.beside {
+                assert_eq!(c.k.ask(q, &mut ko), said, "what is said to a question, {}: {q:?}", self.at);
+            }
             if let (StepSaid::Stands(_), true) = (&said, q.ends.is_some()) {
                 for c in &q.changes {
                     let mut m = moved.get();
@@ -135,17 +171,19 @@ impl Alone<'_> {
         let count = |slot: u32| moved.get()[ix(slot)];
         let did = self.lines[ix(n)].turn(&mut self.d, &count, ask, |c, k| kept.push((c, k)), &self.at);
         self.moved = moved.get();
+        self.same(ko, &out);
         for what in did {
             self.seen.add(what, 1);
         }
         for (call, k) in kept {
-            let (order, part) = (self.order.iter().position(|c| *c == call).expect("taken"), &self.partition[&call]);
+            let (order, part) =
+                ((0..).zip(&self.order).find(|(_, c)| **c == call).expect("taken").0, &self.partition[&call]);
             let last = self.last.insert(part.clone(), order);
             assert!(last.is_none_or(|l| l < order), "steps kept out of the order taken, {}: {call:?}", self.at);
             self.kept.insert(call, k);
         }
         // The versions the writers know are of the log end.
-        let end = self.c[ix(n)].log_end();
+        let end = self.c[ix(n)].p.log_end();
         for key in versions {
             let bytes = super::tree::key_out(&super::tree::steps_of(&key));
             for i in &end {
@@ -173,8 +211,8 @@ impl Alone<'_> {
                 self.seen.add("a call answered unknown", 1);
                 continue;
             }
-            let commit = self.c[ix(n)].commit;
-            let entries = self.c[ix(n)].log.iter().filter(|e| e.index <= commit && !e.data.is_empty());
+            let commit = self.c[ix(n)].p.commit;
+            let entries = self.c[ix(n)].p.log.iter().filter(|e| e.index <= commit && !e.data.is_empty());
             let records: Vec<Item> = entries.flat_map(|e| read(&e.data).1).collect();
             kept.expect("a step answered was kept").check(&records, &self.at);
             self.seen.add("a step's answer checked", 1);
@@ -182,7 +220,11 @@ impl Alone<'_> {
     }
 
     fn seal(&mut self, l: u32) {
-        if self.c[ix(l)].seal(0).is_none() {
+        let batch = self.c[ix(l)].p.seal(0);
+        if self.beside {
+            assert_eq!(self.c[ix(l)].k.batch(0), batch, "the batch, byte for byte, {}", self.at);
+        }
+        if batch.is_none() {
             return;
         }
         // Now and then steps look at the batch before its fate is known.
@@ -190,10 +232,19 @@ impl Alone<'_> {
             self.turn(l);
         }
         if !self.d.one_in(4) {
-            self.c[ix(l)].append();
+            let index = self.c[ix(l)].p.append();
+            if self.beside {
+                self.c[ix(l)].k.appended(index, self.term);
+            }
             return;
         }
-        let out = self.c[ix(l)].dropped(None);
+        let mut ko = Vec::new();
+        if self.beside {
+            let tail = self.c[ix(l)].p.tail();
+            self.c[ix(l)].k.dropped(None, &tail, &mut ko);
+        }
+        let out = self.c[ix(l)].p.dropped(None);
+        self.same(ko, &out);
         self.moved.iter_mut().for_each(|m| *m += 1);
         self.seen.add("a drop", 1);
         self.told(l, &out);
@@ -202,30 +253,43 @@ impl Alone<'_> {
     /// The follower takes the leader's log, cut first where its own differs.
     fn follow(&mut self, l: u32) {
         let from = self.shared();
-        let more = self.c[ix(l)].log[ix64(from)..].to_vec();
+        let more = self.c[ix(l)].p.log[ix64(from)..].to_vec();
         let f = &mut self.c[ix(1 - l)];
-        f.log.truncate(ix64(from));
-        f.log.extend(more);
+        if let Some(e) = f.p.log.get(ix64(from)).filter(|_| self.beside) {
+            f.k.cut(e.index);
+        }
+        f.p.log.truncate(ix64(from));
+        f.p.log.extend(more);
     }
 
     fn shared(&self) -> u64 {
-        let both = self.c[0].log.iter().zip(&self.c[1].log);
+        let both = self.c[0].p.log.iter().zip(&self.c[1].p.log);
         both.map_while(|(a, b)| (a == b).then_some(a.index)).last().unwrap_or(0)
     }
 
     /// What both logs hold commits, up to an entry of the leader's term, and
     /// each copy applies some of it.
     fn commits(&mut self, l: u32) {
-        let same = &self.c[ix(l)].log[..ix64(self.shared())];
+        let same = &self.c[ix(l)].p.log[..ix64(self.shared())];
         let top = same.iter().rev().find(|e| e.term == self.term).map_or(0, |e| e.index);
         self.commit = self.commit.max(top);
         for n in 0..2 {
             let c = &mut self.c[ix(n)];
-            let out = if self.commit > c.commit { c.committed(self.commit) } else { Vec::new() };
-            let upto = c.applied() + self.d.below(self.commit - c.applied() + 1);
-            for e in c.tail().iter().filter(|e| e.index <= upto) {
-                c.apply(e);
+            let (mut out, mut ko) = (Vec::new(), Vec::new());
+            if self.commit > c.p.commit {
+                out = c.p.committed(self.commit);
+                if self.beside {
+                    c.k.committed(self.commit, &mut ko);
+                }
             }
+            let upto = c.p.applied() + self.d.below(self.commit - c.p.applied() + 1);
+            for e in c.p.tail().iter().filter(|e| e.index <= upto) {
+                c.p.apply(e);
+                if self.beside {
+                    c.k.apply(e);
+                }
+            }
+            self.same(ko, &out);
             self.told(n, &out);
         }
     }
@@ -234,7 +298,12 @@ impl Alone<'_> {
     /// hears of a loss only by a late question.
     fn leads(&mut self) {
         if let Some(l) = self.lead.take() {
-            let out = self.c[ix(l)].lost();
+            let mut ko = Vec::new();
+            if self.beside {
+                self.c[ix(l)].k.lost(&mut ko);
+            }
+            let out = self.c[ix(l)].p.lost();
+            self.same(ko, &out);
             self.told(l, &out);
             self.seen.add("a loss", 1);
             if self.d.one_in(4) {
@@ -243,7 +312,11 @@ impl Alone<'_> {
         }
         self.term += 1;
         let n = self.d.either();
-        self.c[ix(n)].gained(self.term);
+        if self.beside {
+            let tail = self.c[ix(n)].p.tail();
+            self.c[ix(n)].k.gained(self.term, &tail);
+        }
+        self.c[ix(n)].p.gained(self.term);
         self.moved.iter_mut().for_each(|m| *m += 1);
         self.lead = Some(n);
     }

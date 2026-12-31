@@ -2,7 +2,7 @@
 
 This page is the design of a method that acts alone, step A9e of slice 4 ([SURFACE.md](SURFACE.md) section 6; [METHODS.md](METHODS.md) has the rest of a handler).
 
-**Not built yet.** A method called on a row or a partition is a **step** (`method-steps.1`; the owner's pick, V5-69): it reads and writes as if nothing else ran there. A method called on the root stays the ordinary handler that runs today, whose writes each land on their own. The numbers of a throwaway of both forms are in [SKETCHES.md](SKETCHES.md) 2.
+**It is built but for the hold** (section 4): the kernel's half is line call 10 (SHAPES 10.1 and 10.2), the server's is `server/handler/`. A method called on a row or a partition is a **step** (`method-steps.1`; the owner's pick, V5-69): it reads and writes as if nothing else ran there. A method called on the root stays the ordinary handler that runs today, whose writes each land on their own. The numbers of a throwaway of both forms are in [SKETCHES.md](SKETCHES.md) 2.
 
 ```ts
 // Called as rooms.data.r12.book({ id, from, to }) at depth 2: r12 is a room, each row in it a booking.
@@ -22,10 +22,12 @@ book: { at: 'partition', async run({ id, from, to }, ctx) {
 - *refused*: which write, and why. The handler hears it as that write's refusal; if it goes on, the write, or the whole `ctx.batch` it came in, is out of the step, and the next look leaves it out;
 - *clash*: another write changed the partition since the step's first look;
 - *skipped*: it was asked behind another step's end, which did not stand;
-- *full*: the open batch has no room now; the same look is asked again at the next turn;
-- *late*: this copy leads no more, or the call has gone.
+- *late*: this copy leads no more, or the call has gone;
+- *short*: its rows do not fit the caller's buffer; it says how many bytes they take.
 
-**The end** is the last question: the writes, and the value returned or the refusal thrown. It has the same answers, but *stands* means kept. A refusal of a write that no one awaited comes here: the call then ends by its code, in one more question, which is checked as any other. Its writes and its call's answer land as one entry (`method-steps.3`), and a step that throws hands down no write.
+Where the open batch has no room for a question's writes, Node seals it and asks the question again before it answers, so the main thread never hears of it.
+
+**The end** is the last question: the writes, and the value returned or the refusal thrown. It has the same answers, but *stands* means kept. A refusal of a write that no one awaited comes here, and one that a look brought and the handler never read counts the same: the call then ends by its code, in one more question, which is checked as any other. Its writes and its call's answer land as one entry (`method-steps.3`), and a step that throws hands down no write.
 
 **The watch.** The kernel notes on the running call that it looked. From then on, each record that joins the log end in the call's slot marks the call *moved*, whoever wrote it: an app, a root method, a deriver, or fero itself. So does a batch that is dropped, for each call that looked, since the rows it took back were at the log end (`writer-judging.11`). A look or an end of a call that has moved is a clash (`method-steps.4`). A step that never looked read nothing, so its end has nothing to check. A refusal is an answer too, so a question that was refused is a look.
 - So a row put in the partition is seen, and no number crosses the line for a check. A row removed and made again, or a version given out twice after a drop, cannot pass for an unchanged one.
@@ -51,7 +53,7 @@ book: { at: 'partition', async run({ id, from, to }, ctx) {
 
 **What a step may not do** (`method-steps.9`). Each is refused where it is written, and the refusal says where that work goes:
 - *Reach past what it was called on*, by a read or a write: `cross-partition`. A method over several partitions is a root method that calls steps.
-- *Wait for anything outside*: a fetch, a timer, another method. A call of a method and `connect()` are refused where they are made. A step still running one macrotask after its last look was answered is refused `rule-timeout`. The request itself may have left; only its answer is not waited for. Outside work goes through the outbox.
+- *Wait for anything outside*: a fetch, a timer, another method. A call of a method and `connect()` are refused where they are made. A step that has asked for nothing and not returned when a round of questions goes down has until the next step of the main thread; then it is refused `rule-timeout`. The request itself may have left; only its answer is not waited for. Outside work goes through the outbox.
 
 **Outside work: the outbox.** The step writes what is to be done in the row it changes (`charge: 'due'`), so the intent lands with the change or not at all. A deriver makes a row of an outbox resource from it, by a key of its own. A worker reads the outbox, calls out with that key, and brings the result back with a method call on the row. So no order is lost, but one is done exactly once only if the outside service checks the key.
 
@@ -107,4 +109,4 @@ Read on the cloud box, base against tip, and recorded: calls a second and the me
 - *A step whose writes pass one batch*, 1 MiB, is refused `too-large`, with no second run.
 - *A step still in line when its caller's deadline has passed* runs, as an ordinary handler does once its call is taken.
 - *A method declared for any place* is a step where it is called on a row or a partition, and an ordinary handler on the root. A lens on a field counts as its row.
-- *At most 64 handlers of a server run at once*, and a turn gives steps at most 2 ms before app code and other work have theirs. Both are dials, not rules.
+- *At most 64 rounds of questions between two steps of the main thread*, so app code and other work have their turn: what is asked after that waits for the next one. A dial, not a rule. Nothing bounds how many handlers run at once: a take starts what it brought.

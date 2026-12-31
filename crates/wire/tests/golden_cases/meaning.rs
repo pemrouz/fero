@@ -19,6 +19,7 @@ use wire::record::{
     Outcome, Reason, Record, HAS_AT, HAS_MARK, HAS_MORE, KIND_CHANGE,
 };
 use wire::slot::{slot_of, SLOT_MASK};
+use wire::step::{flag, put_look, put_question, End, Question};
 use wire::text::{put_bytes, put_text};
 use wire::value::{put_value, Value};
 use wire::version::put_position;
@@ -386,6 +387,80 @@ impl<'a> H<'a> {
     }
 }
 
+/// A step's question as a golden case says it (SHAPES 10.2): its call, its
+/// flags, how the handler ended with the code and the value, its writes, and
+/// its reads, each of a partition or a row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Q<'a> {
+    pub call: (u32, u64),
+    pub first: bool,
+    pub behind: bool,
+    pub end: Option<(u8, V<'a>)>,
+    pub writes: &'a [(C<'a>, Guard<'a>, X<'a>)],
+    pub reads: &'a [(bool, &'a [Step<'a>])],
+}
+
+/// A step's question as the reader gives it back.
+#[derive(Clone, Debug, PartialEq)]
+pub struct QBack<'a> {
+    pub call: (u32, u64),
+    pub first: bool,
+    pub behind: bool,
+    pub end: Option<(u8, Value)>,
+    pub writes: Vec<(CBack<'a>, Guard<'a>, X<'a>)>,
+    pub reads: Vec<(bool, Vec<Step<'a>>)>,
+}
+
+impl<'a> Q<'a> {
+    fn write(&self, out: &mut Vec<u8>) {
+        let flags = (if self.first { flag::FIRST } else { 0 }) | (if self.behind { flag::BEHIND } else { 0 });
+        let mut value = Vec::new();
+        let end = self.end.as_ref().map(|(code, v)| {
+            put_value(&mut value, &v.value());
+            End { code: *code, value: &value }
+        });
+        put_question(out, self.call, flags, end.as_ref(), len64(self.writes));
+        for (c, guard, x) in self.writes {
+            put_one(out, c, *guard, false, *x);
+        }
+        if self.end.is_none() {
+            put_varint(out, len64(self.reads));
+        }
+        for (partition, key) in self.reads {
+            let mut steps = Vec::new();
+            put_steps(&mut steps, key);
+            put_look(out, *partition, &steps);
+        }
+    }
+
+    fn back(&self) -> QBack<'a> {
+        QBack {
+            call: self.call,
+            first: self.first,
+            behind: self.behind,
+            end: self.end.as_ref().map(|(code, v)| (*code, v.value())),
+            writes: self.writes.iter().map(|(c, g, x)| (c.back(), *g, *x)).collect(),
+            reads: self.reads.iter().map(|(p, key)| (*p, key.to_vec())).collect(),
+        }
+    }
+}
+
+impl<'a> QBack<'a> {
+    pub fn of(q: &Question<'a>) -> Self {
+        let (mut writes, mut reads) = (q.writes, q.reads);
+        QBack {
+            call: (q.link, q.ask),
+            first: q.first,
+            behind: q.behind,
+            end: q.end.map(|e| (e.code, Reader::new(e.value).value_tree().unwrap())),
+            writes: core::iter::from_fn(|| writes.write())
+                .map(|w| (CBack::of(&w.change), w.guard, X { ttl: w.ttl, tie: w.tie, op: w.op, room: w.room }))
+                .collect(),
+            reads: core::iter::from_fn(|| reads.look()).map(|l| (l.partition, l.key.collect())).collect(),
+        }
+    }
+}
+
 /// What a golden file's bytes say.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Meaning<'a> {
@@ -438,6 +513,10 @@ pub enum Meaning<'a> {
     Hand(H<'a>),
     /// A hand-in as the reader gives it back.
     HandBack(HBack<'a>),
+    /// A question of a step (SHAPES 10.2).
+    Question(Q<'a>),
+    /// A question as the reader gives it back.
+    QuestionBack(QBack<'a>),
 }
 
 /// Which form a file's bytes are read as.
@@ -470,6 +549,7 @@ pub enum Form {
     AskMark,
     /// A hand-in: all the bytes the kernel's door is given.
     Hand,
+    Question,
 }
 
 /// A golden file's case: bytes that say a meaning, or bytes the page makes
@@ -503,6 +583,7 @@ impl Meaning<'_> {
             Meaning::AskWrite(..) | Meaning::AskWriteBack(..) => Form::AskWrite,
             Meaning::AskMark(_) => Form::AskMark,
             Meaning::Hand(_) | Meaning::HandBack(_) => Form::Hand,
+            Meaning::Question(_) | Meaning::QuestionBack(_) => Form::Question,
         }
     }
 
@@ -517,6 +598,7 @@ impl Meaning<'_> {
             Meaning::Batch(head, records) => Meaning::BatchBack(*head, records.iter().map(R::back).collect()),
             Meaning::AskWrite(c, guard, mark, x) => Meaning::AskWriteBack(c.back(), *guard, *mark, *x),
             Meaning::Hand(h) => Meaning::HandBack(h.back()),
+            Meaning::Question(q) => Meaning::QuestionBack(q.back()),
             other => other.clone(),
         }
     }
@@ -567,6 +649,7 @@ impl Meaning<'_> {
             }
             Meaning::AskWrite(ref c, guard, mark, x) => put_one(out, c, guard, mark, x),
             Meaning::AskMark(slot) => put_ask_mark(out, slot),
+            Meaning::Question(ref q) => q.write(out),
             Meaning::Hand(ref h) => {
                 let mut value = Vec::new();
                 let outcome = match &h.outcome {
@@ -594,7 +677,8 @@ impl Meaning<'_> {
             | Meaning::RecordBack(_)
             | Meaning::BatchBack(..)
             | Meaning::AskWriteBack(..)
-            | Meaning::HandBack(_) => {
+            | Meaning::HandBack(_)
+            | Meaning::QuestionBack(_) => {
                 unreachable!("a meaning read back is never written")
             }
         }
@@ -669,6 +753,7 @@ pub fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> 
             Item::Mark(slot) => Meaning::AskMark(slot),
             Item::Write(_) => panic!("an ask-mark file holds a write"),
         },
+        Form::Question => Meaning::QuestionBack(QBack::of(&r.question(&mut Keys::new())?)),
         Form::Hand => {
             // A hand-in is all the bytes the kernel's door is given.
             let h = hand::read(r.rest(), &mut Keys::new())?;

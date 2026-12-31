@@ -55,6 +55,7 @@ pub mod record;
 pub mod rows;
 pub mod slot;
 pub mod snapshot;
+pub mod step;
 pub mod system;
 pub mod tape;
 pub mod text;

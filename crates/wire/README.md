@@ -66,7 +66,7 @@ First the meaning, after `= `. Then hex bytes, each line with `#` and its SHAPES
 | Names, also after `bad-` | Cases in `tests/` | Second reader, sharing no code |
 |---|---|---|
 | all not named below | `golden.rs` | the [plain codec](../sim/tests/plain_shapes.rs), the [client's codec](../../client/test/golden.test.ts); for values, texts and varints the [world's](../../world/test/bytes.test.ts) |
-| `hand-` | `golden.rs` | the plain codec, the [server's tests](../../server/test/hand.test.ts) |
+| `hand-` | `golden.rs` | the plain codec, the [server's tests](../../server/test/ask.test.ts) |
 | `frame-`, `msg-`, `cursor-` | `golden_link.rs` | the client's codec |
 | `raft-` | `golden_link.rs` | none |
 | `tape-` | `tape.rs` | the world's, for line calls |

@@ -19,9 +19,10 @@ use alloc::vec::Vec;
 
 use crate::num::{ix, len64};
 use crate::words::{slot_of, CallId, Change, ChangeKind, Guard, HandOutcome, Key, Val, Version};
+use crate::words::{StepAsk, StepReads, StepRow, StepSaid};
 
 use super::draws::Draw;
-use super::plain::{tried, StepAsk, StepReads, StepRow, StepSaid};
+use super::plain::tried;
 use super::record::{Item, What};
 use super::state::State;
 use super::tree::{key_out, steps_of};
@@ -78,7 +79,7 @@ impl Program {
 /// One try of a program: how far it is, and what it has heard.
 #[derive(Clone, Debug, Default)]
 struct Try {
-    at: usize,
+    at: u32,
     looked: bool,
     /// A hash of all it has heard.
     heard: u64,
@@ -103,7 +104,7 @@ impl Try {
     /// The next question: a look, or the end.
     fn asks(&mut self, p: &Program, call: CallId, behind: bool) -> StepAsk {
         let first = !self.looked;
-        while let Some(m) = p.moves.get(self.at).filter(|_| !self.refused) {
+        while let Some(m) = p.moves.get(ix(self.at)).filter(|_| !self.refused) {
             let (reads, waits) = match m {
                 Move::Read(r) => (r.clone(), true),
                 Move::Write { row, field, set, guarded, waits } => {
@@ -154,12 +155,12 @@ impl Try {
 
     /// Hears that write `at` was refused. In a look it leaves the step, and
     /// the same is asked again; at the end the call ends by it.
-    fn refused(&mut self, at: usize, code: u8, ended: bool) {
+    fn refused(&mut self, at: u32, code: u8, ended: bool) {
         // A refusal heard is a look: what it rests on may change before the
         // next question.
         self.looked = true;
         self.hear(u64::from(code) << 32);
-        self.changes.remove(at);
+        self.changes.remove(ix(at));
         self.refused = ended;
         if !ended {
             self.at -= 1;
@@ -170,7 +171,7 @@ impl Try {
 /// Whether the move a look was asked at made a write, so that asking again
 /// must not make it twice.
 fn again(p: &Program, t: &mut Try) {
-    if let Some(Move::Write { waits: true, .. }) = p.moves.get(t.at) {
+    if let Some(Move::Write { waits: true, .. }) = p.moves.get(ix(t.at)) {
         t.at += 1;
     }
 }
@@ -272,7 +273,7 @@ impl Lines {
     ) -> Did {
         let mut did = Did::new();
         let part = self.steps[ix(u32::try_from(d.below(len64(&self.steps))).expect("few"))].program.partition.clone();
-        let line: Vec<usize> = (0..self.steps.len()).filter(|i| self.steps[*i].program.partition == part).collect();
+        let line: Vec<_> = (0..self.steps.len()).filter(|i| self.steps[*i].program.partition == part).collect();
         let slot = slot_of(&part);
         let mut asked = Vec::new();
         for i in line {
@@ -336,30 +337,4 @@ impl Lines {
         }
         did
     }
-}
-
-/// The mistakes planted in the model (spec/STEPS.md 6), by their numbers
-/// there.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Wrong {
-    /// 1. A call that has moved is not a clash.
-    Unchecked,
-    /// 2. A new row marks no call.
-    NewRow,
-    /// 3. A refusal is taken without the check.
-    Refusal,
-    /// 4. An answer leaves before its log end has committed.
-    Early,
-    /// 5. A step goes on, though the end of the one before it did not stand.
-    GoesOn,
-    /// 6. A look's writes stay.
-    Stay,
-    /// 7. An end of an earlier term is taken.
-    Late,
-    /// 8. A dropped batch marks no call.
-    Dropped,
-    /// 9. A try starts with the mark of the one before.
-    Marked,
-    /// 10. A read shows the log end without the step's writes.
-    Behind,
 }

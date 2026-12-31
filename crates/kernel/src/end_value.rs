@@ -109,7 +109,7 @@ impl EndRead {
 /// only a key whose records may hold bytes, which `shape-rule.3` reads.
 /// `None` for no row.
 #[allow(clippy::too_many_arguments)]
-fn end_value<'a>(
+pub(crate) fn end_value<'a>(
     c: &'a Chunks,
     at: At,
     need: bool,
@@ -387,7 +387,8 @@ impl Group {
         let holds = may
             && Reader::new(&warm.made).value_tags(&mut apply.keys).map_or(true, |(_, tags)| tags & (1 << BYTES) != 0);
         let fit = self.fit(most);
-        fx.full = (fit == Fit::Full).then_some(0);
+        // A step waits for the seal whole, whatever it waits for.
+        fx.full = (fit == Fit::Full || (self.whole.step && fit != Fit::Fits)).then_some(0);
         (fit == Fit::Fits).then_some(holds).ok_or(RETRY)
     }
 

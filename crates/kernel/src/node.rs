@@ -608,6 +608,8 @@ pub struct Node {
     pub(crate) check: Vec<u8>,
     /// The room the strict reads keep a wide object's keys in.
     pub(crate) keys: wire::Keys,
+    /// Room for what is said to a call 10's questions.
+    pub(crate) said: Vec<u8>,
     /// The live link's server half, and its effects, reused.
     pub(crate) flow: flow::Links,
     pub(crate) ffx: flow::Effects,
@@ -747,6 +749,7 @@ impl Node {
             msg: Vec::new(),
             check: Vec::new(),
             keys: wire::Keys::new(),
+            said: Vec::new(),
             flow: flow::Links::new(o.dials),
             ffx: flow::Effects::new(),
             feeds: BTreeMap::new(),

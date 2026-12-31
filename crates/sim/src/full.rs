@@ -2013,7 +2013,7 @@ impl FullWorld {
         let closed = if let Event::Close { resource } = &e { Some(*resource) } else { None };
         let local = if let Event::Sub { message, .. } = &e { Some(message.to_vec()) } else { None };
         let took = matches!(e, Event::Take { .. });
-        let filled = took || matches!(e, Event::Read { .. } | Event::Health { .. });
+        let filled = e.room().is_some();
         let let_go = if took { self.rows_let_go(server) } else { 0 };
         let named = self.servers[ix(server)].hub.named();
         // The room grows to the largest asked and is never zeroed: Node
@@ -2029,10 +2029,7 @@ impl FullWorld {
             let Some(call) = kind_call(e.kind()) else {
                 return Err(Refusal::Bytes(String::from("not a line call")));
             };
-            let size = match e {
-                Event::Take { room } | Event::Health { room } | Event::Read { room, .. } => room,
-                _ => 0,
-            };
+            let size = e.room().unwrap_or(0);
             self.hub_call(server, call, threads::body_of(event), grown(&mut fill, size), out)
         };
         if let Some(want) = fresh {
@@ -2905,6 +2902,9 @@ pub(crate) fn line_call<'a>(e: &Event<'a>, room: &'a mut Vec<u8>) -> Option<Line
         Event::Open { name, options } => LineCall::Open { name, options },
         Event::Close { resource } => LineCall::Close { resource },
         Event::Fresh { resource } => LineCall::Fresh { resource },
+        Event::Step { resource, group, room: size, asks } => {
+            LineCall::Step { resource, group, asks, buf: grown(room, size) }
+        }
         _ => return None,
     })
 }
@@ -2958,6 +2958,7 @@ fn kind_of(i: &NodeIn<'_>) -> u8 {
             LineCall::Health(_) => 16,
             LineCall::Sub { .. } => 19,
             LineCall::Fresh { .. } => 22,
+            LineCall::Step { .. } => 28,
         },
         NodeIn::Hand(_) => 23,
         NodeIn::Called { .. } => 24,

@@ -87,6 +87,8 @@ pub struct Group {
     pub(crate) lapses: Lapses,
     /// The batch being judged whole, if any (`writer-judging.6`; `whole.rs`).
     pub(crate) whole: Whole,
+    /// Whether the last question of a step stood (`step.rs`, "Behind").
+    pub(crate) stood: bool,
     /// The rows' ends: the side table, the leader's heap and W
     /// (`writer-time.4`, `.5`; `expiry.rs`).
     pub(crate) expiry: Expiry,
@@ -152,6 +154,7 @@ impl Group {
             walk: Walk::default(),
             lapses: Lapses::default(),
             whole: Whole::default(),
+            stood: false,
             expiry: Expiry::new(place_key(&o.key)),
             ties: Ties::new(place_key(&o.key)),
             keeps_rows: true,
@@ -217,6 +220,7 @@ impl Group {
             Input::Asks(asks) => self.asks(c, asks, false, held, fx),
             Input::Call(call) => self.call(&call, fx),
             Input::HandIn(bytes) => self.hand_in(c, bytes, held, fx),
+            Input::Step(q) => self.question(c, &q, held, fx),
             Input::Seal { clock } => self.seal(c, clock, fx),
             Input::Appended { index, term } => self.appended(index, term),
             Input::Dropped { target, tail } => self.dropped(c, target, tail, fx),

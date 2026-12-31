@@ -1,0 +1,12 @@
+= {"form":"question","refused":"BadHand"}
+01              # SHAPES 10.2 field 1 flags: bit 0, the step's end
+07 00 00 00     # SHAPES 10.2 field 2 link: u32, 7
+03              # SHAPES 10.2 field 2 ask number: 3
+34              # SHAPES 10.2 field 3 code 52: rule
+01              # SHAPES 10.2 field 3 the reason: null
+01              # SHAPES 10.2 field 4 count: 1 write, beside a code; refused
+00              # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 14 kind byte: type 0 update, record kind 0
+01 01 02 75 31  # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 14 the change: row key, 1 step, "u1"
+00              # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 14 the change: field path, 0 steps
+01              # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 14 the change: the value, null
+00              # SHAPES 10.2 field 4 the write, as SHAPES 7.5 field 15 guard kind 0: none
