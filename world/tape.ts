@@ -50,7 +50,7 @@ const GATHER = 12
 /** Form 25 of kind 23: a take made ahead is taken. */
 const TAKEN = 25
 /** A line call's tape kind, by its call number (SHAPES 10.1), as the front's record names it. */
-const CALL_OF: Readonly<Record<number, number>> = { 1: KIND.handIn, 2: KIND.take, 3: KIND.sub, 4: KIND.health, 5: KIND.drainTape, 6: KIND.read, 7: KIND.listen, 8: KIND.open, 9: KIND.fresh }
+const CALL_OF: Readonly<Record<number, number>> = { 1: KIND.handIn, 2: KIND.take, 3: KIND.sub, 4: KIND.health, 5: KIND.drainTape, 6: KIND.read, 7: KIND.listen, 8: KIND.open, 9: KIND.fresh, 10: KIND.step }
 /** The trap table's row: four u64 a kernel thread (RECORDER 2.5). */
 const TRAP_ROW = 4
 
@@ -125,7 +125,7 @@ export const events = (tape: Uint8Array): Ev[] => {
   return out
 }
 
-/** One record of a life's line view (`full_replay_views`): the call's kind, its input's number, what it gave, and the bytes a take or a read gave. */
+/** One record of a life's line view (`full_replay_views`): the call's kind, its input's number, what it gave, and the bytes a take, a read or a step gave. */
 export interface LineRecord { readonly kind: number, readonly input: number, readonly line: number, readonly bytes: Uint8Array | null }
 
 /** A line view's records, one by one, each one's bytes a view of it. */
@@ -136,7 +136,7 @@ export function* lineView(view: Uint8Array): Generator<LineRecord> {
     const input = dv.getUint32(at + 1, true)
     const line = Number(dv.getBigUint64(at + 5, true))
     at += 13
-    const gave = kind === TAPE.take || kind === TAPE.read ? line : null
+    const gave = kind === TAPE.take || kind === TAPE.read || kind === TAPE.step ? line : null
     yield { kind, input, line, bytes: gave === null ? null : view.subarray(at, at + gave) }
     at += gave ?? 0
   }

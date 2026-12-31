@@ -129,7 +129,7 @@ const drain = (x: Ran, { counts: c }: Counted): string => {
     `turns ${per(c.turns)}, takes ${per(c.takes)}, hand-ins ${per(c.handIns)}, ` +
     `kind 9 items ${kind(ANSWERS)}, own writes done ${per(c.ownDone)}, fault lines ${per(c.faults)}, ` +
     (x.config === 'methods'
-      ? `kind 2 items ${kind(CALL)}, run entries ${per(c.runEntries)}, run kind 9 items ${per(c.runAnswers)}, ` +
+      ? `kind 2 items ${kind(CALL)}, root ends ${per(c.runEntries)}, steps' questions ${per(c.said.reduce((a, b) => a + b))} (stood, refused, clash, skipped, late, short: ${c.said.join(', ')} in all), ` +
         `calls ended ${per(c.calls)}, run writes done ${per(c.runDone)}, read back ${per(c.runReads)}, ` +
         `CL7: calls on the frames ${per(c.trips)}, still ${per(c.still)}, their copies ${per(c.stillCopies)}, `
       : '') +

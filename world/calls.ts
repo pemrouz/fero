@@ -1,21 +1,27 @@
 // The replay of one method call (spec/RECORDER.md 2.8): each call a server life ran, its handler
-// run again alone, fed by the replayed kernel, and held to what the run handed down, hand-in by
-// hand-in and own ask by own ask.
+// run again alone, fed by the replayed kernel, and held to what the run handed down: its end, and own
+// ask by own ask, for a call on the root; question by question for a step, a call on a row.
 //
 // For each server life it replays its tapes, one a kernel thread, through the WASM build's
 // `full_replay_views`, which gives what each line call gave the main thread (a take's bytes, an
 // open's number), the line's hub run again over the front's records of the calls where the life
 // has more than one (spec/SHELL.md 2.15), and walks the life's steps as the main thread took
 // them: a turn's takes until one leaves nothing behind, then app code's calls, then at most one
-// hand-in. Each kind 2 item starts a call of its own: a fresh handler table, a fresh `Run`
-// (server/handler/run.ts) with the place the main thread gives it, and, at its first own ask, a `Client`
-// of its own on the line, made as the life's client stood then. Only the call's own items reach
-// it: its writes' answers, its group's leadership, its resource's close, and the answers to its
-// own stream's asks, each with the ask number its own client gave that copy. At each step's end,
-// after a macrotask, the run's entries must be the recorded hand-in entries of its call, byte for
-// byte, and its client's asks the recorded asks of the run's stream, byte for byte once the ask
-// number, the stream id and the resource check are set to the recorded ones. The first difference
-// ends that call's replay and is named; the other calls go on.
+// hand-in. Each kind 2 item starts a call of its own, with a fresh handler table. The first
+// difference ends that call's replay and is named; the other calls go on.
+//
+// A root call gets a fresh `Run` (server/handler/run.ts) with the place the main thread gives it,
+// and, at its first own ask, a `Client` of its own on the line, made as the life's client stood then.
+// Only the call's own items reach it: its resource's close, and the answers to its own stream's asks,
+// each with the ask number its own client gave that copy. At each step's end, after a macrotask, the
+// run's end must be the recorded hand-in entry of its call, byte for byte, and its client's asks the
+// recorded asks of the run's stream, byte for byte once the ask number, the stream id and the resource
+// check are set to the recorded ones.
+//
+// A call on a row gets a fresh `Step` (server/handler/step.ts). At each call 10 that holds a question
+// of it, after a macrotask, the question it has must be the recorded one, byte for byte but for the
+// bit that says it goes behind another's, which is its line's to say; and it is told what the kernel
+// said to that one.
 //
 // It runs only where every step of the main thread that matters to a call is on the tape. A step
 // that takes nothing shows by its hand-in: one made at a later tick than the step before's calls
@@ -23,14 +29,17 @@
 // neither, a reader's due or a deriver's pause, shows nowhere, and no configuration that has one
 // runs a method.
 import { isDeepStrictEqual } from 'node:util'
-import { Run, type Handler, type Own, type Place } from '../server/handler/run.ts'
+import type { Handler } from '../server/handler/ctx.ts'
+import { Run, type Own, type Place } from '../server/handler/run.ts'
+import { Step } from '../server/handler/step.ts'
 import { ANSWERS, CALL, LEADERSHIP, MORE, OPENED, type Group, type Item, readItems } from '../server/items.ts'
 import type { Client } from '../client/src/client.ts'
 import type { Resource } from '../client/src/opens.ts'
 import type { MakeClient } from '../server/main.ts'
 import type { Stream } from '../client/src/stream.ts'
-import { Writer, sameBytes as same } from '../client/src/codec/num.ts'
-import { DONE, NO_SUCH_METHOD } from '../client/src/codec/code.ts'
+import type { Ack, Handle } from '../client/src/handle.ts'
+import { Reader, Writer, sameBytes as same } from '../client/src/codec/num.ts'
+import { DONE, NO_SUCH_METHOD, RULE_TIMEOUT } from '../client/src/codec/code.ts'
 import { type Answer } from '../client/src/codec/answer.ts'
 import { putAnswer } from '../client/test/server-half.ts'
 import { type Ask, encodeAskCall, encodeAskItem, putAsk, readAsk } from '../client/src/codec/ask.ts'
@@ -41,13 +50,14 @@ import { install, mono, uninstall } from '../client/src/world.ts'
 import { readCall } from './bytes.ts'
 import { CALL_KINDS, type LineRecord, type SeedTrace, type ServerTrace, TAPE, calledOf, entriesOf, events, isInput, layout, lineView } from './tape.ts'
 import { type RunInfo, type Sim, type Threads, PROJECT } from './wasm.ts'
-import { OWN, methodTable, sendWrite } from './server-app.ts'
+import { type At, OWN, methodTable, sendWrite } from './server-app.ts'
 import { LifeGiven, RunGiven } from './given.ts'
 import { NOTES } from '../server/test/notes.ts'
-import { type Hand, readHand } from '../server/test/hands.ts'
+import { readHand } from '../server/test/hands.ts'
+import { type Asked, questions, saidTo } from '../server/test/asks.ts'
 
-/** Call 1's verb for a run's hand-in. */
-const HAND = 0
+/** Call 1's verb for a root call's end. */
+const END = 0
 /** The bytes a call's client draws its session id from: never the run stream's. */
 const SESSION_BYTE = 0x11
 /** A write's resend span is 1,000 ms and the drawn 2 bytes mod 1,001 (client/src/client.ts). */
@@ -60,12 +70,13 @@ export type Tables = (name: string) => Readonly<Record<string, Handler>> | null
  * The world's tables: `totals`' methods, made anew for each call, each write watched as a life's
  * table watches it (one `then`), so a handler meets the same promises it met in the run.
  */
+const watched = (at: At, v: unknown): Handle<Ack> => {
+  const h = sendWrite(at, v)
+  h.then(() => {}, () => {})
+  return h
+}
 export const worldTables: Tables = (name) => (name === OWN
-  ? methodTable((at, v) => {
-    const h = sendWrite(at, v)
-    h.then(() => {}, () => {})
-    return h
-  }, async (at, _ack, o) => { await at.get({ version: true, ...o }) }) as unknown as Readonly<Record<string, Handler>>
+  ? methodTable(watched, watched, async (at, _ack, o) => { await at.get({ version: true, ...o }) }) as unknown as Readonly<Record<string, Handler>>
   : null)
 
 /**
@@ -83,8 +94,12 @@ export interface Feed {
   readonly tables: Tables
 }
 
-/** One call's replay: where it ran, what it was, its first difference or null, and the recorded hand-in entries and own asks it was held to. */
-export interface CallOne { readonly server: number, readonly life: number, readonly link: number, readonly ask: number, readonly what: string, readonly differs: string | null, readonly entries: number, readonly asks: number }
+/** What calls were held to: the recorded ends of root calls, own asks, and questions. */
+export interface Held { ends: number, asks: number, questions: number }
+const nothing = (): Held => ({ ends: 0, asks: 0, questions: 0 })
+
+/** One call's replay: where it ran, what it was, its first difference or null, and what it was held to. */
+export interface CallOne { readonly server: number, readonly life: number, readonly link: number, readonly ask: number, readonly what: string, readonly differs: string | null, readonly held: Readonly<Held> }
 
 /** What a seed's calls came to: the first difference the walk met, named, or null when every call replays the same; and each call, life by life. */
 export interface CallsResult { readonly red: string | null, readonly calls: readonly CallOne[] }
@@ -94,17 +109,12 @@ const macrotask = (): Promise<void> => new Promise((ok) => { setImmediate(ok) })
 
 const groupKey = (g: Group): string => `${Array.from(g.id, (b) => b.toString(16).padStart(2, '0')).join('')}:${g.group}`
 
-/** Where two hand-ins of one call part: its head, its end, or its write by number. */
-const handDiffers = (got: Uint8Array, want: Uint8Array): string => {
-  const g = readHand(got), w = readHand(want)
-  const headOf = (h: Hand): unknown[] => [h.resource, h.group, h.link, h.ask]
-  if (!isDeepStrictEqual(headOf(g), headOf(w))) return 'its head'
-  if (!isDeepStrictEqual([g.outcome, g.places, g.whole], [w.outcome, w.places, w.whole])) return 'its end'
-  for (let k = 0; k < Math.max(g.changes.length, w.changes.length); k++) {
-    const a = g.changes[k], b = w.changes[k]
-    if (!isDeepStrictEqual(a, b)) return `its write ${(a ?? b as { number: number }).number}`
-  }
-  return 'its bytes'
+/** Where two questions of one call part. */
+const questionDiffers = (g: Asked, w: Asked): string => {
+  if (g.first !== w.first) return 'whether its try begins'
+  if (!isDeepStrictEqual(g.end, w.end)) return 'its end'
+  for (let k = 0; k < Math.max(g.writes.length, w.writes.length); k++) if (!isDeepStrictEqual(g.writes[k], w.writes[k])) return `its write ${k + 1}`
+  return isDeepStrictEqual(g.reads, w.reads) ? 'its bytes' : 'its reads'
 }
 
 /** An ask's message with the two fields the life's client owns set to `rec`'s: the ask number and the check. */
@@ -143,7 +153,10 @@ class Replayed {
   readonly what: string
   /** What its run was given by itself, and its reads. */
   readonly given: RunGiven
+  /** Its run, a root call's; or its step, and the group it acts in. */
   run: Run | null = null
+  step: Step | null = null
+  group: Group | null = null
   client: Client | null = null
   resource: Resource | null = null
   /** Whether its client asked for a drain. */
@@ -154,13 +167,9 @@ class Replayed {
   readonly asks = new Map<number, number>()
   /** Its client's hint, by the resource it names, until the life's client learned that resource. */
   readonly hints = new Map<string, number>()
-  /** Its run's hand-ins held so far. */
-  hands = 0
   /** Its first difference, or null. */
   differs: string | null = null
-  /** The recorded hand-in entries and own asks it was held to. */
-  heldEntries = 0
-  heldAsks = 0
+  readonly held = nothing()
 
   constructor(name: string, link: number, ask: number, what: string, given: (differ: (what: string) => void) => RunGiven, differ: (c: Replayed, what: string) => void) {
     this.name = name
@@ -319,11 +328,8 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
     switch (it.kind) {
       case LEADERSHIP: {
         leads.set(groupKey(it.group), { leads: it.gained, term: it.term })
-        for (const c of calls) {
-          const p = c.run?.place
-          if (p === undefined || p.group === null || p.group !== it.group.group || !same(p.id, it.group.id) || (it.gained && it.term <= p.term)) continue
-          c.run?.lose()
-        }
+        const key = groupKey(it.group)
+        for (const { step, group } of calls) if (step !== null && group !== null && groupKey(group) === key && (!it.gained || it.term > step.at.term)) step.lose()
         return
       }
       case OPENED: {
@@ -347,34 +353,33 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
           if (run === undefined) throw new Error(`slot ${slot} is in no run of ${r.name}'s layout`)
           return run.group
         }
-        let group: number | null = null, term = 0
-        if (ask.rows.length > 0) {
-          group = groupOf(slotOfStep(ask.rows[0] as string | number))
-          const lead = leads.get(groupKey({ id, group }))
-          if (lead === undefined || !lead.leads) throw new Error(`call ${ask.ask} on link ${it.link} to group ${group}, which the life does not lead`)
-          term = lead.term
-        }
         const c = new Replayed(r.name, it.link, ask.ask, `${call.method} on ${[r.name, ...ask.rows, ...ask.path].join('.')}`,
           (said) => new RunGiven(told, told.notes(it.link, ask.ask), number as number, r.name, groupOf, said), differ)
         const key = `${it.link}:${ask.ask}`
         if (byCall.has(key)) throw new Error(`call ${ask.ask} on link ${it.link} came up twice`)
         byCall.set(key, c)
         calls.push(c)
-        const place: Place = { link: it.link, ask: ask.ask, name: r.name, id, group, term, groupOf, own: () => own(c), copy: () => c.given.copy(), given: c.given, print: () => {}, unread, poke: () => {} }
         const handler = feed.tables(r.name)?.[call.method]
+        const path = [...ask.rows, ...ask.path]
+        const at = { link: it.link, ask: ask.ask, name: r.name, given: c.given, print: () => {} }
+        const [on] = ask.rows
+        if (on !== undefined) {
+          const group = groupOf(slotOfStep(on))
+          c.group = { id, group }
+          const lead = leads.get(groupKey(c.group))
+          if (lead === undefined || !lead.leads) throw new Error(`call ${ask.ask} on link ${it.link} to group ${group}, which the life does not lead`)
+          // Its handler is called at its first question: its line's turn shows nowhere before that.
+          c.step = new Step({ ...at, number: number as number, group, term: lead.term }, handler, call.arg, path, () => {})
+          if (handler === undefined) c.step.deny(NO_SUCH_METHOD, call.method)
+          return
+        }
+        const place: Place = { ...at, own: () => own(c), copy: () => c.given.copy(), unread }
         c.run = new Run(place)
         if (handler === undefined) c.run.deny(NO_SUCH_METHOD, call.method)
-        else c.run.start(handler, call.arg, [...ask.rows, ...ask.path])
+        else c.run.start(handler, call.arg, path)
         return
       }
       case ANSWERS: {
-        if (it.number > 0) {
-          const c = byCall.get(`${it.link}:${it.ask}`)
-          if (c === undefined) throw new Error(`an answer to write ${it.number} of call ${it.ask} on link ${it.link}, a call the life never ran`)
-          if (c.differs !== null) return
-          if (c.run?.answered(it.number, it.said) !== true) differ(c, `an answer to its write ${it.number}, which its run did not hand in`)
-          return
-        }
         const sent = lifeAsks.get(it.ask)
         if (sent === undefined) throw new Error(`an answer to own ask ${it.ask}, which no hand-in of the life sent`)
         // What the life's client learned of a resource, from the first answer with a check.
@@ -398,7 +403,38 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
     }
   }
 
-  /** A step's end: each run's entries against the recorded ones, then each call's client ticked and drained. */
+  /** A call 10: each question against the one its call has, and what was said to it. */
+  const asks = async (body: Uint8Array, said: Uint8Array): Promise<void> => {
+    const r = new Reader(body)
+    r.varint()
+    r.u16()
+    r.varint()
+    const all = questions(body.subarray(r.at)).map((q) => {
+      const c = byCall.get(`${q.link}:${q.ask}`), step = c?.step
+      if (c === undefined || step === undefined || step === null) throw new Error(`a question of call ${q.ask} on link ${q.link}, no step the life took`)
+      return { q, c, step }
+    })
+    for (const { step } of all) if (!step.over) step.start()
+    // Each handler goes as far as it can.
+    await macrotask()
+    const saids = saidTo(said, all.map(({ q }) => q))
+    for (const [k, { q, c, step }] of all.entries()) {
+      if (c.differs !== null) continue
+      const n = ++c.held.questions
+      // What waits for something outside is ended by the main thread, which shows only so.
+      if (!step.over && !step.asks && q.end?.code === RULE_TIMEOUT) step.waited()
+      if (step.over || !step.asks) {
+        differ(c, `question ${n}: none where the run asked one`)
+        continue
+      }
+      const w = new Writer(64)
+      step.put(w, q.behind)
+      if (same(w.bytes(), q.bytes)) step.said(new Reader(saids[k] as Uint8Array))
+      else differ(c, `question ${n}: ${questionDiffers(questions(w.bytes())[0] as Asked, q)}`)
+    }
+  }
+
+  /** A step's end: each run's end against the recorded one, then each call's client ticked and drained. */
   const finish = (hand: Uint8Array | null): void => {
     const entries = hand === null ? [] : [...entriesOf(hand)]
     const recAsks: LifeAsk[] = []
@@ -412,26 +448,20 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
         continue
       }
       if (x.verb === NOTES) continue
-      if (x.verb !== HAND) throw new Error(`call 1: an entry of verb ${x.verb}`)
+      if (x.verb !== END) throw new Error(`call 1: an entry of verb ${x.verb}`)
       const k = readHand(x.body)
       runs.push({ link: k.link, ask: k.ask, body: x.body })
-      if (!byCall.has(`${k.link}:${k.ask}`)) throw new Error(`a hand-in of call ${k.ask} on link ${k.link}, a call the life never ran`)
+      if ((byCall.get(`${k.link}:${k.ask}`)?.run ?? null) === null) throw new Error(`an end of call ${k.ask} on link ${k.link}, no root call the life ran`)
     }
     for (const c of calls) {
       if (c.run === null) continue
-      const got = c.run.entries()
+      const got = c.run.handIn()
       if (c.differs !== null) continue
-      const want = runs.filter((x) => x.link === c.link && x.ask === c.ask)
-      c.heldEntries += want.length
-      for (let k = 0; k < Math.max(got.length, want.length); k++) {
-        const g = got[k], w = want[k]
-        const h = c.hands + k + 1
-        if (g === undefined) differ(c, `hand-in ${h}: none where the run made one`)
-        else if (w === undefined) differ(c, `hand-in ${h}: one the run did not make`)
-        else if (!same(g, w.body)) differ(c, `hand-in ${h}: ${handDiffers(g, w.body)}`)
-        if (c.differs !== null) break
-      }
-      c.hands += want.length
+      const want = runs.find((x) => x.link === c.link && x.ask === c.ask)?.body
+      if (want !== undefined) c.held.ends++
+      if (got === null && want !== undefined) differ(c, 'its end: none where the run made one')
+      else if (got !== null && want === undefined) differ(c, 'its end: one the run did not make')
+      else if (got !== null && want !== undefined && !same(got, want)) differ(c, 'its end')
     }
     for (const c of calls) {
       if (c.client === null) continue
@@ -444,7 +474,7 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
         continue
       }
       const want = recAsks.filter((x) => x.ask.numbers.stream === c.stream)
-      c.heldAsks += want.length
+      c.held.asks += want.length
       for (let k = 0; k < Math.max(got.length, want.length); k++) {
         const g = got[k], w = want[k]
         const name = (a: Ask): string => `own ask ${a.callId} copy ${a.copy}`
@@ -521,6 +551,10 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
       await begin('start')
       ends('time')
     }
+    if (ev.kind === TAPE.step) {
+      await asks(ev.body, rec.bytes as Uint8Array)
+      continue
+    }
     if (ev.kind === TAPE.handIn) {
       // App code's calls after the takes may have queued reactions: they run before `finish()`.
       await macrotask()
@@ -545,7 +579,8 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
         if (r.id !== null) closedIds.push(r.id)
         for (const x of calls) if (x.name === r.name) {
           x.given.close()
-          x.run?.closed()
+          x.run?.close()
+          x.step?.lose()
         }
       }
     }
@@ -558,10 +593,13 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
   await macrotask()
   for (const k of told.named) if (!byCall.has(k)) throw new Error(`server ${server} life ${life}: a note of call ${k}, a call the life never ran`)
   for (const c of calls) {
+    // A step still behind another's in its line was given nothing the walk can show. One that has a
+    // question here waited for the main thread's next step, which its life did not live to take.
+    if (c.step?.started === false) continue
     const more = c.given.left()
     if (more !== null) differ(c, more)
   }
-  return { red, calls: calls.map((c) => ({ server, life, link: c.link, ask: c.ask, what: c.what, differs: c.differs, entries: c.heldEntries, asks: c.heldAsks })) }
+  return { red, calls: calls.map(({ link, ask, what, differs, held }) => ({ server, life, link, ask, what, differs, held })) }
 }
 
 /** Replays every call of every server life of a seed's trace. */
@@ -580,9 +618,18 @@ export const replayCalls = async (feed: Feed, trace: SeedTrace): Promise<CallsRe
   return { red, calls }
 }
 
-/** The recorded hand-in entries and own asks some calls were held to, together. */
-export const heldOf = (calls: readonly CallOne[]): { entries: number, asks: number } =>
-  calls.reduce((n, c) => ({ entries: n.entries + c.entries, asks: n.asks + c.asks }), { entries: 0, asks: 0 })
+const add = (to: Held, { ends, asks, questions }: Readonly<Held>): Held => {
+  to.ends += ends
+  to.asks += asks
+  to.questions += questions
+  return to
+}
+
+/** What some calls were held to, together. */
+export const heldOf = (calls: readonly CallOne[]): Held => calls.reduce((n, c) => add(n, c.held), nothing())
+
+/** What calls were held to, in words. */
+export const heldText = ({ ends, questions, asks }: Readonly<Held>): string => `${ends} ends, ${questions} questions, ${asks} own asks`
 
 /**
  * As `replayCalls`, with no run around it, for a kept trace: in a world of its own, which gives a call's
@@ -616,14 +663,14 @@ export const replayAlone = async (sim: Sim, trace: SeedTrace): Promise<CallsResu
 }
 
 /** The call replay's counts over a run's seeds, for its line on the error stream. */
-export interface CallCounts { seeds: number, calls: number, entries: number, asks: number, ms: number }
+export interface CallCounts extends Held { seeds: number, calls: number, ms: number }
 
 /**
  * The `call-replay` monitor in the runner: each seed's calls replayed at its end, counted. Gives
  * the red text, or null; a walk that cannot go on gives why.
  */
 export class CallReplay {
-  readonly counts: CallCounts = { seeds: 0, calls: 0, entries: 0, asks: 0, ms: 0 }
+  readonly counts: CallCounts = { seeds: 0, calls: 0, ms: 0, ...nothing() }
 
   async seed(feed: Feed, trace: SeedTrace): Promise<string | null> {
     const t0 = performance.now()
@@ -634,11 +681,10 @@ export class CallReplay {
       // A walk that cannot go on is red too: the tape and the line view do not tell one story.
       return e instanceof Error ? e.message : String(e)
     }
-    const c = this.counts, held = heldOf(r.calls)
+    const c = this.counts
     c.seeds++
     c.calls += r.calls.length
-    c.entries += held.entries
-    c.asks += held.asks
+    add(c, heldOf(r.calls))
     c.ms += performance.now() - t0
     return r.red
   }
@@ -647,5 +693,5 @@ export class CallReplay {
 /** The replay's line, on the error stream: a configuration's calls replayed a seed, and their time. */
 export const callsLine = (config: string, c: CallCounts): string => {
   const per = (k: keyof CallCounts): string => (c.seeds === 0 ? '0' : (c[k] / c.seeds).toFixed(1))
-  return `call-replay ${config}: ${c.seeds} seeds; a seed: ${per('calls')} calls, ${per('entries')} hand-ins, ${per('asks')} own asks, ${per('ms')} ms (provisional)\n`
+  return `call-replay ${config}: ${c.seeds} seeds; a seed: ${per('calls')} calls, ${per('ends')} ends, ${per('questions')} questions, ${per('asks')} own asks, ${per('ms')} ms (provisional)\n`
 }

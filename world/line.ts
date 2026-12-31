@@ -29,6 +29,7 @@ export const listenInput = kept(calls.listenInput)
 export const openInput = kept(calls.openInput)
 export const closeInput = kept(calls.closeInput)
 export const freshInput = kept(calls.freshInput)
+export const stepInput = kept(calls.stepInput)
 export const handInInput = kept(calls.handInInput)
 
 const refuse = (why: string): never => { throw new Error(`fero: a line call refused: ${why}`) }

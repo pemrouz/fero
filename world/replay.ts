@@ -29,7 +29,7 @@ import { readArgs } from './options.ts'
 import { Red, Runner } from './runner.ts'
 import { type SeedTrace, type ServerTrace, TAPE, events, isInput, layout, readTrace, replayServer, replayed, writeTrace, HEADER, faultText } from './tape.ts'
 import { type ConfigName, ROOT, Sim, type WasmModule, loadModule, modulePath } from './wasm.ts'
-import { type CallsResult, heldOf, replayAlone } from './calls.ts'
+import { type CallsResult, heldOf, heldText, replayAlone } from './calls.ts'
 
 /** Where the kept traces live. */
 export const SEEDS = path.join(ROOT, 'world', 'seeds')
@@ -224,8 +224,7 @@ const replayCallsOf = async (module: WasmModule, folders: readonly string[]): Pr
       console.log(`FAIL calls ${at}: ${r.red}`)
       return 1
     }
-    const held = heldOf(r.calls)
-    console.log(`calls ${path.relative(ROOT, at).startsWith('..') ? at : path.relative(ROOT, at)}: ${r.calls.length} calls same (${held.entries} hand-ins, ${held.asks} own asks)`)
+    console.log(`calls ${path.relative(ROOT, at).startsWith('..') ? at : path.relative(ROOT, at)}: ${r.calls.length} calls same (${heldText(heldOf(r.calls))})`)
     calls += r.calls.length
   }
   if (calls === 0) {

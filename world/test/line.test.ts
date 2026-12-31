@@ -9,7 +9,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { ReadQuery } from '../../server/line.ts'
 import {
-  KIND, roomInput, subInput, readInput, listenInput, openInput, closeInput, handInInput, freshInput, lineOver,
+  KIND, roomInput, subInput, readInput, listenInput, openInput, closeInput, handInInput, freshInput, stepInput, lineOver,
 } from '../line.ts'
 import { Refused } from '../bytes.ts'
 
@@ -51,6 +51,7 @@ test('each call writes the bytes of its golden tape event', () => {
     ['tape-sub-end', KIND.sub, subInput(bytes(0x33, 0, 0, 0, 0, 0))],
     ['tape-hand-in', KIND.handIn, handInInput(bytes(1, 2, 3, 4, 5, 9, 9), 5)],
     ['tape-fresh', KIND.fresh, freshInput(300)],
+    ['tape-step', KIND.step, stepInput(300, 1, bytes(1, 7, 0, 0, 0, 3, 0, 2, 0), 4096)],
   ]
   for (const [name, kind, input] of cases) {
     const e = event(name)

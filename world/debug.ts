@@ -33,7 +33,7 @@ import { type Arrival, type At, type Write, LOCAL, Trace, ZERO, idOf, joins, pos
 import { sealLost } from './view.ts'
 import { type SeedTrace, events, isInput, layout, readTrace, replayed } from './tape.ts'
 import { ROOT, Sim, loadModule, modulePath } from './wasm.ts'
-import { type CallOne, replayAlone } from './calls.ts'
+import { type CallOne, heldText, replayAlone } from './calls.ts'
 
 /** A record's epoch: 0 in slice 1 (`row-version.1`), as the viewer sets it. */
 const EPOCH = 0
@@ -491,7 +491,7 @@ export const replayCallsOf = async (o: Opened): Promise<readonly CallOne[]> => {
 }
 
 /** One call's line. */
-export const callLine = (c: CallOne): string => `${c.server}/${c.life}/${c.link}:${c.ask}  ${c.what}  ${c.differs === null ? `same (${c.entries} hand-ins, ${c.asks} own asks)` : c.differs}`
+export const callLine = (c: CallOne): string => `${c.server}/${c.life}/${c.link}:${c.ask}  ${c.what}  ${c.differs === null ? `same (${heldText(c.held)})` : c.differs}`
 
 /** The page (spec/DEBUGGER.md 7): the log, a search box, each write's hops folded under its line. One file, nothing outside it. */
 export const pageOf = (o: Opened, log: Log): string => {
