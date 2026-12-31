@@ -39,7 +39,16 @@ impl Taker {
         let life = dir::open(Arc::clone(&d), root, &opts, Box::new(|_| {})).map_err(|e| e.to_string())?;
         let me = life.lease().record().who.clone();
         let (word, member) = (life.word(), life.member());
-        let takes = Takes { disk: d, root: root.into(), word, member, me, dials: DIALS, held: Arc::default() };
+        let takes = Takes {
+            disk: d,
+            root: root.into(),
+            word,
+            member,
+            me,
+            dials: DIALS,
+            held: Arc::default(),
+            noted: Arc::default(),
+        };
         let waits: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
         let told = Arc::clone(&waits);
         let waiting = move |w: Option<&str>| {

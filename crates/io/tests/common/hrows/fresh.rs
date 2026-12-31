@@ -87,10 +87,10 @@ fn three(asks: usize, beaten: &[usize]) -> Result<(), String> {
     let disks: Vec<Arc<FaultDisk>> = [41, 42, 43].map(|pid| FaultDisk::new(who(pid), &world)).into();
     let mut ups = Vec::new();
     for (me, disk) in disks.iter().enumerate() {
-        ups.push(lost::member(&dirs, disk, &hosts, me)?);
+        ups.push(lost::member(&dirs, disk, &hosts, me, &[TABLE, OTHER])?);
     }
     let all: Vec<&Up> = ups.iter().collect();
-    check!(turn(&all, 20_000, || lost::leads_both(all[0])), "server 0 never leads both tables");
+    check!(turn(&all, 20_000, || lost::leads_all(all[0], 2)), "server 0 never leads both tables");
     // Each server's first open is `TABLE`'s.
     check!(turn(&all, 10_000, || all.iter().all(|u| u.s.is_open(1))), "a server never opens the table");
     let up = all[asks];

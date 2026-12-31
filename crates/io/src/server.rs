@@ -337,6 +337,7 @@ impl Server {
             me: life.lease().record().who.clone(),
             dials: o.lease,
             held: Arc::default(),
+            noted: Arc::default(),
         };
         // The ids this start knows at boot, from each table's newest start
         // (DISK 2.9); what the take then finds answers the opener.

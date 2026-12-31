@@ -104,7 +104,16 @@ const ID: [u8; 16] = [9; 16];
 
 fn takes(root: &Path, word: u64, disk: Arc<dyn Disk>) -> Takes {
     let me = Me::read(&RealDisk).expect("this process");
-    Takes { disk, root: root.to_path_buf(), word, member: MEMBER, me, dials: DIALS, held: Arc::default() }
+    Takes {
+        disk,
+        root: root.to_path_buf(),
+        word,
+        member: MEMBER,
+        me,
+        dials: DIALS,
+        held: Arc::default(),
+        noted: Arc::default(),
+    }
 }
 
 /// A take of `TABLE`, by a start whose first log file is named, as its

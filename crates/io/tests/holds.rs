@@ -219,3 +219,8 @@ fn a_start_on_a_full_disk_is_refused_by_that_name() {
 fn a_side_file_a_crash_left_goes_at_a_later_start() {
     row("a_side_file_a_crash_left_goes_at_a_later_start");
 }
+
+#[test]
+fn a_voter_whose_note_and_folder_went_forgets_nothing() {
+    row("a_voter_whose_note_and_folder_went_forgets_nothing");
+}

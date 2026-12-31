@@ -39,9 +39,10 @@
 //! folder (2.1): a take of a folder this start holds for another table, or
 //! whose `start` names another table, is refused `config`, naming both.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -265,6 +266,8 @@ pub struct Takes {
     /// The tables this start holds, by their folder's id: a folder is
     /// never taken for two (DISK 2.1).
     pub held: Arc<Mutex<Vec<(FileId, String)>>>,
+    /// The tables this start noted in `#held/`, or found there.
+    pub noted: Arc<Mutex<BTreeSet<String>>>,
 }
 
 /// The path under which the open folder `folder` names its files
@@ -456,15 +459,24 @@ impl Takes {
         let held = data.join(HELD);
         make_dir(d, &held)?;
         make_file(d, &self.note(table), self.word, &id, false)?;
+        self.seen().insert(String::from(table));
         d.sync_dir(&held)?;
         d.sync_dir(&data)
     }
 
-    /// Whether this root notes `table`; then a group's folder with no hold
-    /// or no `start` was deleted, in part or whole. Off, no note is read.
+    /// The tables noted here, as this start found or made the notes.
+    fn seen(&self) -> MutexGuard<'_, BTreeSet<String>> {
+        self.noted.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether this root notes `table`, or did since this start: a delete
+    /// may take the note too. Then a group's folder with no hold or no
+    /// `start` was deleted, in part or whole. Off, no note is read.
     fn noted(&self, table: &str) -> io::Result<bool> {
-        let note = found(self.disk.file_id_of(&self.note(table)))?;
-        Ok(rule!("disk-incarnation.2/note", note.is_some(), off = false))
+        if found(self.disk.file_id_of(&self.note(table)))?.is_some() {
+            self.seen().insert(String::from(table));
+        }
+        Ok(rule!("disk-incarnation.2/note", self.seen().contains(table), off = false))
     }
 
     /// Makes `table`'s folder and its groups' where they are not there, and
