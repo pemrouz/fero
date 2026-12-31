@@ -1220,10 +1220,11 @@ impl FullWorld {
         out.trace.u8(kind);
         out.trace.u64(tape.digest());
         let role = |l: u32| roles.get(&l).copied();
-        let refused = self.monitor.judged();
+        let refused = self.root.on.then(|| self.monitor.judged());
         self.monitor.step((server, thread), &seen, waiting, nout, node, &role);
-        let judged = self.monitor.judged() - refused;
-        self.root.refused(server, judged);
+        if let Some(was) = refused {
+            self.root.refused(server, self.monitor.judged() - was);
+        }
         self.configs_step(server, thread, member_frame.as_deref());
         if self.setting == Setting::One {
             self.start_copies(server);
