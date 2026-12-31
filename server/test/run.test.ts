@@ -71,6 +71,24 @@ test('an await on a write yields: its write goes in outcome 0, and what follows 
   })
 })
 
+test('a handler gives back its write\'s answer, awaited or not, alone or inside a value: a plain object of the fields it has', async () => {
+  await withMain(async (line, m) => {
+    type At = { set(v: unknown): PromiseLike<Ack> }
+    await open(line, m, {
+      handle: (v: unknown, ctx: Ctx) => (ctx.at as At).set(v),
+      async one(v: unknown, ctx: Ctx) { return await (ctx.at as At).set(v) },
+      async inside(v: unknown, ctx: Ctx) { return { sold: [await (ctx.at as At).set(v)] } },
+    })
+    const gives = { key: [P0], version: versionText(0, 5) }
+    for (const [i, [name, want]] of ([['handle', gives], ['one', gives], ['inside', { sold: [gives] }]] as const).entries()) {
+      await call(line, m, i, name, 1)
+      assert.deepEqual(finish(line, m).map(brief), [['goes', [[1, [P0], [], 1]]]], name)
+      await answerWrite(line, m, i, 1, DONE, 5)
+      assert.deepEqual(finish(line, m).map(brief), [[['ended', want], []]], name)
+    }
+  })
+})
+
 test('a throw hands the writes made before it with threw and the message (methods.10)', async () => {
   await withMain(async (line, m) => {
     let w: PromiseLike<Ack> | null = null
@@ -106,16 +124,18 @@ test('a FeroError\'s code ends the call with no change, the writes waiting in an
         (ctx.at as { set(v: unknown): unknown }).set(v)
         throw refused('conflict', 'orders', { detail: 'taken' })
       },
-      bad() { return () => {} },
+      bad(v: unknown, ctx: Ctx) {
+        (ctx.at as { set(v: unknown): unknown }).set(v)
+        return () => {}
+      },
     })
     await call(line, m, 0, 'no', 1)
     const hands = finish(line, m)
     assert.deepEqual(hands.map(brief), [['goes', [[1, [P0], [], 1]]], [['refused', 50, 'fero: conflict (refused): taken'], []]])
     assert.equal(line.calls.filter((c) => c.call === 'handIn').length, 1, 'both entries in one call 1')
-    // A value the codec cannot encode: `unencodable`.
-    await call(line, m, 1, 'bad', null)
-    const [h] = finish(line, m)
-    assert.equal(h?.outcome.kind === 'refused' ? h.outcome.code : -1, 2)
+    // A value the codec cannot encode is no code of the call's own: its writes stay, so it ends `threw`.
+    await call(line, m, 1, 'bad', 2)
+    assert.deepEqual(finish(line, m).map(brief), [[['refused', 56, 'the return value: refused: Unencodable: a function'], [[1, [P0], [], 2]]]])
   })
 })
 

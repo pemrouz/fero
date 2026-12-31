@@ -9,7 +9,7 @@ import { ANSWERS, CALL, LEADERSHIP, OPENED } from '../items.ts'
 import type { Ctx } from '../handler/run.ts'
 import { answer, answerItem, aroundMain, callItem, leadership, opened, outcome, settle, take, type Script } from './stub.ts'
 import { anywhere } from './runs.ts'
-import { DONE, THREW, UNENCODABLE } from '../../client/src/codec/code.ts'
+import { DONE, THREW } from '../../client/src/codec/code.ts'
 import { refused } from '../../client/src/error.ts'
 import { slotOfStep } from '../../client/src/codec/slot.ts'
 
@@ -43,7 +43,7 @@ const ENDS: readonly [string, () => unknown, number, unknown][] = [
   ['an error whose message has no form', () => { throw Object.assign(new Error('x'), { message: new Map() }) }, THREW, ''],
   ['an error whose message throws when read', () => { throw Object.defineProperty(new Error('x'), 'message', { get: boom }) }, THREW, '(object)'],
   ['a value whose then throws when read', () => ({ get then() { return boom() } }), THREW, 'boom'],
-  ['a value whose field throws when read', () => ({ get a() { return boom() } }), UNENCODABLE, null],
+  ['a value whose field throws when read', () => ({ get a() { return boom() } }), THREW, 'the return value: boom'],
 ]
 
 test('whatever a handler throws or returns, its call ends in a hand-in the kernel reads (methods.10, fault.1)', async () => {

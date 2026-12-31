@@ -19,7 +19,8 @@
 // is put in its one form, 0x7FF8000000000000, whatever bits the engine holds it in (SHAPES 4).
 // Anything else is refused Unencodable, by name and with what it was: a bigint, a symbol, a function,
 // an object of another kind (a date, a map, a set, another typed array or a Buffer, a class's instance), an
-// array with a hole, and a text with a lone surrogate (NotUtf8). An object is its own enumerable
+// array with a hole, and a text with a lone surrogate (NotUtf8); but a write's answer goes as a plain
+// object of its fields (`PLAIN`), so a method may give one back. An object is its own enumerable
 // string keys, as Object.keys gives them, each value read once; as in JSON, a symbol key, a
 // field that does not enumerate and an array's named fields are not part of a value, and are
 // left out. A Proxy cannot be told apart from what it stands for here: the lens is refused where
@@ -61,6 +62,9 @@ const INT_MIN = -(2 ** 31)
 const INT_MAX = 2 ** 31 - 1
 /** Past this many keys an object's keys are checked for a repeat at its end, as wire does. */
 const FEW_KEYS = 16
+
+/** The method of a class of fero's own that app code may give back, a write's answer: the plain object that goes in its place. */
+export const PLAIN = Symbol('fero.plain')
 
 /** What a value of another kind is, for a refusal's text, with no name a lint reads as a clock. */
 const kindName = (v: object): string => Object.prototype.toString.call(v).slice(8, -1)
@@ -159,7 +163,10 @@ const put = (w: Writer, v: unknown, around: number): void => {
         }
         return
       }
-      throw new Refused('Unencodable', `a ${kindName(v)}`)
+      const plain = (v as { [PLAIN]?: () => unknown })[PLAIN]
+      if (plain === undefined) throw new Refused('Unencodable', `a ${kindName(v)}`)
+      put(w, plain.call(v), around)
+      return
     }
     default:
       throw new Refused('Unencodable', `a ${typeof v}`)

@@ -3,6 +3,7 @@
 // The handle is a PromiseLike whose promise is made at the first `then`, so a refusal nobody
 // awaits makes no unhandled rejection.
 import { type AttemptName, FeroError, attemptText, refused } from './error.ts'
+import { PLAIN } from './codec/value.ts'
 
 /**
  * The committed answer to a write (API 6's Ack). Its version is the version's text, `38S9`
@@ -13,9 +14,10 @@ import { type AttemptName, FeroError, attemptText, refused } from './error.ts'
  */
 export class Ack {
   readonly key: readonly string[]
-  readonly version?: string
-  readonly skipped?: true
-  readonly value?: unknown
+  // Declared alone, so one it has not is no key of it.
+  declare readonly version?: string
+  declare readonly skipped?: true
+  declare readonly value?: unknown
   readonly #name: AttemptName | null
 
   constructor(key: readonly string[], version: string | undefined, skipped: boolean, name: AttemptName | null, result: { value: unknown } | null = null) {
@@ -30,6 +32,9 @@ export class Ack {
   get attempt(): string | undefined {
     return this.#name === null ? undefined : attemptText(this.#name)
   }
+
+  /** What a method that gives it back gives: its fields. */
+  [PLAIN](): object { return { ...this } }
 }
 
 /** A write's or a call's handle: a PromiseLike whose promise is made only when it is awaited (2.3 step 4). */

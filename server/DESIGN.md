@@ -505,8 +505,8 @@ A hand-in that does not fit the open batch stops before a write. The group seals
 
 | The handler | The call's answer | Writes still waiting |
 |---|---|---|
-| returns a value, or nothing | that value, or `undefined` | go with it |
-| returns what cannot be encoded | `unencodable` | go first, in a hand-in of their own |
+| returns a value, or nothing | that value, or `undefined`; a write's answer in it goes as a plain object of its fields | go with it |
+| returns what cannot be encoded | `threw`: `unencodable` says that nothing went | go with it, and stay |
 | throws a `FeroError` whose code has a number in SHAPES 11.7, but `threw` or `unknown` | that code | go first, in a hand-in of their own |
 | throws anything else, or lets an `unknown` through (V5-55) | `threw` | go with it, and stay (`methods.10`) |
 

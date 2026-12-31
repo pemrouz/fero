@@ -26,6 +26,7 @@ test('done resolves a write with its version; done and skipped, with skipped and
   assert.deepEqual([x.version, x.skipped], [versionText(0, 9), undefined])
   assert.equal(x.version, '19', 'the version is its text (SHAPES 3.2)')
   assert.deepEqual([y.version, y.skipped], [undefined, true])
+  assert.deepEqual([Object.keys(x), Object.keys(y)], [['key', 'version'], ['key', 'skipped']], 'it has the fields it was given alone')
 })
 
 // ---- Gap ----
