@@ -397,7 +397,7 @@ While Raft's `lead_transferee` names a server, the leader refuses each write and
 
 #### Writer time
 
-A `PING` carries its sender's wall clock. Node keeps each member's last reading with its own steady time when it came, and carries it forward by its own steady clock (`writer-time.1`). A batch is stamped with the median of the leader's own wall clock and those readings, the lower of the two in the middle for an even count (`writer-time.2`), and never below the last time in the log (`writer-time.3`). `.1` and `.2` have no switch. They are in `kernel/src/time.rs`.
+A `PING` carries its sender's wall clock. Node keeps each member's last reading with its own steady time when it came, and carries it forward by its own steady clock (`writer-time.1`). A batch is stamped with the median of the leader's own wall clock and those readings, the lower of the two in the middle for an even count (`writer-time.2`), and never below the last time in the log, nor below the time its writes were judged at (`writer-time.3`). `.1` and `.2` have no switch. They are in `kernel/src/time.rs`.
 
 #### Pings
 
