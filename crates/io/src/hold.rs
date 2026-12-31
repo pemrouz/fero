@@ -467,16 +467,6 @@ impl Takes {
         Ok(rule!("disk-incarnation.2/note", note.is_some(), off = false))
     }
 
-    /// The refusal of a table whose folder was deleted (DISK 2.3).
-    fn deleted(&self, table: &str) -> Error {
-        Refused::journal_unreadable(format!(
-            "this server held a copy of {table}, and its folder {} was deleted: put the folder back and start the \
-             server again, or, to have this server take a new copy, stop it and delete its data/",
-            self.table(table).display()
-        ))
-        .into()
-    }
-
     /// Makes `table`'s folder and its groups' where they are not there, and
     /// flushes each into its parent, one found there too: a taker killed
     /// before its flush leaves a name the power may still take. Nothing for
@@ -490,16 +480,20 @@ impl Takes {
         let (d, data, own) = (&*self.disk, self.root.join(DATA), self.table(table));
         // Before the lists: another server may found the table meanwhile.
         let noted = self.noted(table)?;
-        let mut whole = true;
+        let mut gone = None;
         for g in 0..2 {
-            let names = found(d.list(&self.folder(table, g)))?.unwrap_or_default();
-            whole &= !starts(&names).is_empty() && !holds(&names).is_empty();
+            let folder = self.folder(table, g);
+            gone = gone.or(match found(d.list(&folder))? {
+                None => Some(folder),
+                Some(names) if holds(&names).is_empty() => Some(folder.join("hold-*")),
+                Some(names) if starts(&names).is_empty() => Some(folder.join("start-*")),
+                Some(_) => None,
+            });
         }
-        if whole {
-            return Ok(true);
-        }
+        let Some(gone) = gone else { return Ok(true) };
         if noted {
-            return Err(self.deleted(table));
+            let gone = if found(d.file_id_of(&own))?.is_some() { &gone } else { &own };
+            return Err(missing(table, &gone.display().to_string()));
         }
         make_dir(d, &data)?;
         let under = || {
@@ -605,8 +599,7 @@ impl Takes {
                         return Ok(None);
                     }
                     if missed.as_ref() == Some(&file) {
-                        let why = format!("the table {table} is broken: {file} is not there");
-                        return Err(Refused::journal_unreadable(why).into());
+                        return Err(missing(table, &file));
                     }
                     missed = Some(file);
                 }
@@ -686,10 +679,7 @@ impl Takes {
         match read_start(&bytes) {
             Ok(s) if s.name != table => Err(alias(&self.table(table), &s.name, table).into()),
             Ok(s) if s.hold == m && s.word == w => Ok(Some(s)),
-            _ => {
-                let why = format!("the table's start {} does not read: the table is broken", shown(&path).display());
-                Err(Refused::journal_unreadable(why).into())
-            }
+            _ => Err(Refused::journal_unreadable(format!("{} does not read", shown(&path).display())).into()),
         }
     }
 
@@ -975,6 +965,17 @@ fn alias(folder: &Path, other: &str, table: &str) -> Error {
         "the tables {other} and {table} would share the folder {}: this file system does not tell their names \
          apart, so open only one of them on this root",
         folder.display()
+    ))
+    .into()
+}
+
+/// The refusal of `table`, which stands on `file`, a file or a folder that
+/// is not there: the table is broken, and no other (DISK 2.3).
+fn missing(table: &str, file: &str) -> Error {
+    Refused::journal_unreadable(format!(
+        "{file} is not there, and this server's copy of {table} stands on it: put it back from a backup taken with \
+         the server stopped, or, only where other servers hold copies, stop this server and delete its data/, which \
+         drops its copy of every table"
     ))
     .into()
 }

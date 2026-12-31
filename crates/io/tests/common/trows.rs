@@ -500,11 +500,12 @@ fn tree(r: &Path) -> Vec<String> {
 
 /// DISK 2.3, "A deleted folder": a root that held a copy of a table takes
 /// it no more once its folder was deleted, or lacks a group's folder, its
-/// holds or its `start`s: the table is broken, in words that say what to
-/// do, and nothing is made there. Another table is taken, and so is this
-/// one under a `data/` made anew.
+/// holds or its `start`s: the table is broken, in words that name what is
+/// not there and what to do, and nothing is made there. Another table is
+/// taken, and so is this one under a `data/` made anew.
 fn a_table_whose_folder_was_deleted_is_refused_and_none_made() -> Result<(), String> {
-    for gone in ["", "1", "0/hold-1", "1/start-1-000000000000000a"] {
+    let files = [("1", "/1"), ("0/hold-1", "/0/hold-*"), ("1/start-1-000000000000000a", "/1/start-*")];
+    for (gone, named) in [("", "")].into_iter().chain(files) {
         let root = Scratch::new();
         let r = root.path();
         kept_table(r)?;
@@ -515,9 +516,11 @@ fn a_table_whose_folder_was_deleted_is_refused_and_none_made() -> Result<(), Str
             Ok(t) => return Err(format!("{gone:?} deleted: the table is held at {:?}", numbers(&t))),
             Err(why) => why,
         };
-        for word in ["journal-unreadable", "data/orders was deleted", "put the folder back", "delete its data/"] {
+        let named = format!("data/orders{named} is not there");
+        for word in ["journal-unreadable", &named, "from a backup", "other servers hold copies", "every table"] {
             check!(why.contains(word), "{gone:?} deleted: the refusal does not say {word:?}: {why}");
         }
+        check!(!why.contains("broken"), "{gone:?} deleted: the line that calls the table broken says it again: {why}");
         check!(tree(r) == before, "{gone:?} deleted: the refused take left {:?}", tree(r));
         b.take("people", &|| Some(1), &|_| {}).map_err(|e| format!("another table: {e}"))?;
         fs::remove_dir_all(r.join("data")).map_err(|e| e.to_string())?;
@@ -559,8 +562,7 @@ fn a_kept_table_whose_folder_goes_is_never_begun_anew() -> Result<(), String> {
                     check!(ids == [Table::Kept(ID); 2], "call {at}, whole {whole}: held anew: {ids:?}");
                 }
                 Err(e) => {
-                    let said = e.contains("was deleted: put the folder back") || e.contains("start-* is not there");
-                    check!(said, "call {at}, whole {whole}: {e}");
+                    check!(e.contains(" is not there"), "call {at}, whole {whole}: {e}");
                 }
             }
             if calls.load(Ordering::Acquire) <= at {
@@ -649,7 +651,10 @@ fn a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table() -> Re
     let_go(&c, &tc, 0)?;
     fs::remove_file(r.join("data").join("#log").join("000000000000000a-1")).map_err(|e| e.to_string())?;
     let broken = takes(r, 0xd, Arc::new(RealDisk)).take(TABLE, &|| Some(1), &|_| {});
-    check!(broken.as_ref().is_err_and(|e| e.to_string().contains("broken")), "the table is not broken: {broken:?}");
+    check!(
+        broken.as_ref().is_err_and(|e| e.to_string().contains("a-2 is not there")),
+        "the table is not broken: {broken:?}"
+    );
     check!(root::read(&RealDisk, r, TABLE).is_err(), "the reader with no server reads a table whose file is gone");
     Ok(())
 }
@@ -673,10 +678,8 @@ fn a_range_that_stops_short_of_its_end_is_missing_its_next_file() -> Result<(), 
         let_go(&a, &ta, 6)?;
         fs::remove_file(log_file(r, 0xa, gone)).map_err(|e| e.to_string())?;
         let said = take(&takes(r, 0xb, Arc::new(RealDisk))).err().unwrap_or_default();
-        check!(
-            said.contains("is broken") && said.contains(&format!("a-{gone} is not there")),
-            "the file from chain {gone} is gone, and the take says {said:?}"
-        );
+        let named = said.contains(&format!("a-{gone} is not there"));
+        check!(named, "the file from chain {gone} is gone, and the take says {said:?}");
     }
     Ok(())
 }
