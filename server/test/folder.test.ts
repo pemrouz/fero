@@ -43,7 +43,8 @@ test('every name above the rows is flushed before a server starts, at each start
   const d = scratch()
   const real = fs.fsyncSync
   let flushed: number[] = []
-  t.mock.method(fs, 'fsyncSync', (fd: number) => { flushed.push(fs.fstatSync(fd).ino); real(fd) })
+  fs.fsyncSync = (fd) => { flushed.push(fs.fstatSync(fd).ino); real(fd) }
+  t.after(() => { fs.fsyncSync = real })
   for (const when of ['the first start', 'one that found its folders there']) {
     flushed = []
     await took(d, { copies: 3 })
