@@ -11,7 +11,7 @@ import { later, mono, now, randomBytes } from '../client/src/world.ts'
 import { FeroError, refused } from '../client/src/error.ts'
 import { RENDEZVOUS } from '../client/src/find.ts'
 import { hold } from '../client/src/node.ts'
-import { FIRST, type FolderSettings, KEEPS, RUN_VAR, inRun, jsonOf, script } from './config.ts'
+import { FIRST, type FolderSettings, KEEPS, RUN_VAR, inRun, jsonOf, runOf, script } from './config.ts'
 import type { Settings } from './line.ts'
 import { type Health, isUp } from './shell.ts'
 
@@ -266,6 +266,13 @@ export const askRun = async (project: string): Promise<RunState | 'silent' | nul
       try { resolve(JSON.parse(text) as RunState) } catch { resolve(null) }
     })
   })
+}
+
+/** The runs of a project that are up while the one its servers name `project` is not; none while it is. */
+export const upInstead = async (project: string): Promise<string[]> => {
+  const all = haveDoors().filter((p) => p.split('@')[0] === project.split('@')[0])
+  const up = await Promise.all(all.map(held))
+  return up[all.indexOf(project)] === true ? [] : all.filter((_, i) => up[i]).map(runOf)
 }
 
 // ── A place ─────────────────────────────────────────────────────────────────────────────────

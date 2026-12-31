@@ -39,7 +39,7 @@ import { sameBytes } from '../client/src/codec/num.ts'
 import { type Ack, type Handle } from '../client/src/handle.ts'
 import { type Founding, type Main, currentMain, openingOf } from './main.ts'
 import { type Methods, methodsOf } from './handler/methods.ts'
-import { clientFor, runsNow, startServer, startsNow } from './shared.ts'
+import { clientFor, runsNow, sayRuns, startServer, startsNow } from './shared.ts'
 import { settingsNow } from './shell.ts'
 import type { Data } from './backing.ts'
 
@@ -152,7 +152,10 @@ const openHere = (name: string, o: Readonly<Record<string, unknown>>, c: OpenCon
   // The project is the process's. Hosts from another layer win, and the call's rendezvous is
   // passed over then (SURFACE 5.7). A client beside a server looks where that server is found.
   const { project: _, ...rest } = o
-  return openClient(name, { ...(seeds === undefined ? rest : { ...rest, hosts: undefined, rendezvous: undefined, ...seeds }), ...keys } as OpenOptions, worldOn() ? theClient() : () => clientFor(c))
+  const asks = { ...(seeds === undefined ? rest : { ...rest, hosts: undefined, rendezvous: undefined, ...seeds }), ...keys } as OpenOptions
+  const opened = openClient(name, asks, worldOn() ? theClient() : () => clientFor(c))
+  if (asks.hosts === undefined && !worldOn()) sayRuns(opened)
+  return opened
 }
 
 /** A server's open, on this process's main thread, started when there is none. */
