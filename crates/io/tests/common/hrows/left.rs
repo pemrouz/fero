@@ -193,7 +193,8 @@ fn a_start_file_waits_for_the_first_log_file_s_name() -> Result<(), String> {
 /// DISK 2.3: a table whose `start` does not read is broken. Asked for again
 /// and again, it slows no other table's writes, and the stop is clean.
 fn a_broken_table_slows_no_other_and_no_clean_stop() -> Result<(), String> {
-    let mut answers = [0, 0];
+    // Both at once, so what else the box does slows both.
+    let mut ups = Vec::new();
     for broken in [false, true] {
         let world = World::new();
         let (root, _) = a_dead_holder(&world, 41, 1)?;
@@ -205,12 +206,18 @@ fn a_broken_table_slows_no_other_and_no_clean_stop() -> Result<(), String> {
         let b = start(r, &FaultDisk::new(who(42), &world), 42)?;
         let n = open(&b.s, OTHER);
         check!(turn(&[&b], 10_000, || b.s.is_open(n)), "the other table is never held");
-        let w = Writer::new(&b.host, OTHER, 0xb1, 0);
-        for _ in 0..20 {
+        ups.push((root, b));
+    }
+    let both: Vec<&Up> = ups.iter().map(|u| &u.1).collect();
+    let writers: Vec<Writer> = both.iter().map(|b| Writer::new(&b.host, OTHER, 0xb1, 0)).collect();
+    for _ in 0..20 {
+        for b in &both {
             open(&b.s, TABLE);
-            let _ = turn(&[&b], 100, || false);
         }
-        answers[usize::from(broken)] = w.end().len();
+        let _ = turn(&both, 100, || false);
+    }
+    let answers: Vec<usize> = writers.into_iter().map(|w| w.end().len()).collect();
+    for (broken, (_root, b)) in [false, true].into_iter().zip(ups) {
         let why = b.s.why(TABLE);
         check!(why.as_ref().is_some_and(|w| w.starts_with("broken")) == broken, "the table says {why:?}");
         check!(b.stop(), "the stop is not clean");
