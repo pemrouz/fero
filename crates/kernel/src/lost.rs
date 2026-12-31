@@ -76,11 +76,16 @@ impl Node {
             let Some(h) = h else { continue };
             h.save = None;
             // One half loaded holds the save's index with part of its rows:
-            // it is made again, to begin at a save or at the whole log.
+            // it is made again, to begin at a save or at the whole log, with
+            // what the open gave it.
             if h.load.is_some() {
+                let rows = h.g.keeps_rows();
                 mem::replace(h, made(id, group, &self.index_key)).g.leave(&mut r.chunks);
+                h.g.keep_rows(rows);
             }
         }
+        self.sessions_opened(number);
+        self.set_level(number);
         for (group, led) in (0u16..).zip(led) {
             let Some(led) = led else { continue };
             if led {

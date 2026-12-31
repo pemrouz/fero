@@ -357,15 +357,15 @@ impl Node {
         self.sessions.known.len()
     }
 
-    /// Call 8 opened resource `number` as `name`: `#sessions` is noted, and
-    /// any other resource's groups are fed every session this life has
-    /// lapsed.
-    pub(crate) fn sessions_opened(&mut self, number: u64, name: &str) {
-        if name == SESSIONS {
+    /// Resource `number` was opened, or a group of it made again:
+    /// `#sessions` is noted, and any other resource's groups are fed every
+    /// session this life has lapsed, one fed before being no news to it.
+    pub(crate) fn sessions_opened(&mut self, number: u64) {
+        let r = self.resources.get_mut(&number).expect("kernel: a resource just opened is open");
+        if r.name == SESSIONS {
             self.sessions.resource = Some(number);
             return;
         }
-        let r = self.resources.get_mut(&number).expect("kernel: a resource just opened is open");
         let mut fx = Effects::new();
         for &session in &self.sessions.lapsed {
             for h in r.groups.iter_mut().flatten() {

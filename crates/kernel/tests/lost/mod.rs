@@ -1,7 +1,9 @@
 //! A table lost to another server start (spec/DISK.md 2.6), its groups on
 //! threads of their own: what `tests/nodes/lost.rs` cannot show on one Node.
 
+use common::saves;
 use kernel::opens::{KEEP, WRITE};
+use wire::code::DISK_FULL;
 
 use super::*;
 
@@ -70,4 +72,67 @@ fn a_keep_answered_before_the_loss_and_read_after_it_starts_no_copy() {
     assert_eq!(home.out.restores.len(), 1, "held again, its log is read");
     home.step(kept());
     assert_eq!(home.out.restores.len(), 0, "the later answer says nothing new");
+}
+
+/// A group lost before its save is loaded, or with part of it loaded, when
+/// it is made again: it holds what the open and this life gave it either
+/// way. A session's lapse, which Node feeds once, ends its writes; a table
+/// opened to keep no rows keeps none; and on a full disk no write is taken.
+#[test]
+fn a_group_lost_in_the_middle_of_its_load_keeps_what_its_open_gave_it() {
+    let (lapsed, live, p) = (session(0, 1), session(0, 2), part(0));
+    let key = tape::Group { resource: id(ORDERS), group: 0 };
+    let mut first = T::new(1);
+    let ask = |t: &mut T, ask, who, number| {
+        t.send(LINK, &write(ask, ORDERS, &[&p, "r"], who, number));
+        t.commit(ORDERS, 0);
+        t.said()
+    };
+    first.form(&opened(true));
+    first.gain(ORDERS, 0);
+    first.client(LINK);
+    assert_eq!(ask(&mut first, 1, lapsed, 1), [(LINK, 1, DONE)]);
+    let save = saves::save(key, |i| {
+        first.step(i);
+        first.out.save.take().unwrap()
+    });
+    let save = save.expect("nothing waits").bytes;
+    let runs = saves::runs(&save);
+    let mut one = Vec::new();
+    put_sessions(&mut one, &[lapsed]);
+    for (loaded, rows, full) in
+        [(0, true, false), (1, true, false), (0, true, true), (1, true, true), (0, false, false), (1, false, false)]
+    {
+        let what = format!("{loaded} runs loaded, rows {rows}, full {full}");
+        let mut t = T::with(1, kernel::Dials { held: true, ..peers::DIALS });
+        t.form(&opened(rows));
+        t.form(&Hand::Lapses { lapsed: &one, waiting: &[0] });
+        let free = if full { 0 } else { 1 << 40 };
+        t.step(NodeIn::Free { free, written: 0, reserve: 1 << 20, threads: 1, room: 0 });
+        let load = |t: &mut T, n| {
+            for (part, at, bytes) in runs.iter().take(n) {
+                t.step(NodeIn::Load { group: key, file: (1, 1, 1), part: *part, at: *at, bytes });
+            }
+        };
+        let end = || NodeIn::Boot { first: 1, last: 0, end: true, rows: &[] };
+        load(&mut t, loaded);
+        t.form(&LOST);
+        t.step(end());
+        t.step(NodeIn::Store { resource: ORDERS_NO, form: KEEP, id: id(ORDERS) });
+        assert!(t.out.restores[0].anew, "{what}");
+        load(&mut t, runs.len());
+        t.step(end());
+        assert_eq!(t.node.group(ORDERS_NO, 0).unwrap().0.keeps_rows(), rows, "{what}");
+        t.gain(ORDERS, 0);
+        t.client(LINK);
+        let code = |code| if full { DISK_FULL } else { code };
+        assert_eq!(ask(&mut t, 2, lapsed, 2), [(LINK, 2, code(LAPSED))], "{what}");
+        assert_eq!(ask(&mut t, 3, live, 1), [(LINK, 3, code(DONE))], "{what}");
+    }
+}
+
+/// Orders' home group opened, to keep its rows or none.
+fn opened(rows: bool) -> Hand<'static> {
+    let options: &[u8] = if rows { &[8, 0] } else { &[8, 1, 4, b'r', b'o', b'w', b's', wire::value::FALSE] };
+    Hand::Open { resource: ORDERS_NO, group: 0, id: id(ORDERS), founds: false, name: ORDERS, options }
 }

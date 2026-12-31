@@ -450,7 +450,7 @@ impl Node {
         self.ids.insert(id, number);
         self.names.insert(String::from(name), number);
         self.flow_open(number);
-        self.sessions_opened(number, name);
+        self.sessions_opened(number);
         self.set_level(number);
         self.next = self.next.max(number + 1);
         let home = only != Some(1);

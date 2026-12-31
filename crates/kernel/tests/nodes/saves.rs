@@ -7,7 +7,7 @@
 use alloc::collections::BTreeMap;
 
 use super::*;
-use crate::common::peers::{timeout_now, Key};
+use crate::common::peers::{append, timeout_now, Key};
 use crate::common::saves::{self, File};
 use kernel::found::{Dir, Held};
 use kernel::opens::{CREATE, KEEP, WRITE};
@@ -234,6 +234,29 @@ fn n_saves_a_save_waits_for_what_is_logged_and_ends_with_its_table() {
     let mut t = applied();
     t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
     assert_eq!(step(&mut t, 0, true), Save::Gone, "closed");
+}
+
+/// A save begun with entries logged and not committed goes on once a new
+/// leader has cut them, though the log stays shorter than it was: a group
+/// gone quiet after it is saved.
+#[test]
+fn n_saves_a_save_waits_for_no_entry_that_was_cut() {
+    let (mut t, key) = (T::cluster(), T::key(1));
+    let group = tape::Group { resource: key.0, group: key.1 };
+    let leads = |t: &mut T, n, term, prev, commit, entries: &[_]| {
+        let (from, me) = (t.peers.id(n), t.peers.me_id());
+        t.by_peer(n, &append(key, (from, me, term), prev, commit, Kind::Entries, None, entries));
+        t.durable();
+    };
+    let step = |t: &mut T, begins| {
+        t.step(NodeIn::Save { group, begins });
+        matches!(t.out.save.take(), Some(Save::Head(h)) if h.index == 2)
+    };
+    leads(&mut t, 1, 1, (0, 0), 1, &[(1, None), (1, None), (1, None)]);
+    assert!(!step(&mut t, true), "entries 2 and 3 may yet be committed");
+    leads(&mut t, 2, 2, (1, 1), 2, &[(2, None)]);
+    assert!(step(&mut t, false), "entry 3 is gone, and all the log holds is applied");
+    t.done();
 }
 
 /// A table lost while its saves load, at any run of them, and taken again:

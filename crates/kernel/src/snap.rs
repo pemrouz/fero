@@ -54,10 +54,8 @@
 //!
 //! Every read and every save is on the kernel thread, between two steps
 //! (HEAL pick 8), so the cut needs no atomics and no lock: it relies on no
-//! other thread reading the row store.
-//!
-//! Node does not call it yet: the wiring is owed (HEAL 6, "Owed to Node
-//! and the front").
+//! other thread reading the row store. Node cuts and loads a group's save
+//! by `saves.rs`.
 
 use alloc::vec;
 use alloc::vec::Vec;
