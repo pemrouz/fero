@@ -147,7 +147,7 @@ await (await fero('menu', { connect: { wait: 1500 } })).close()
 `)
   const menu = p.start(['menu.ts'])
   assert.equal(await menu.code, 0)
-  assert.match(menu.err.join('\n'), /^fero: no server of menu answered in 1\.5 s[^\n]*$/)
+  assert.match(menu.err.join('\n'), /^fero: no server of menu in the project shop-\w+ answered in 1\.5 s[^\n]*$/)
 })
 
 test('a resource with methods is changed by them alone, and call runs one', { timeout: 60_000 }, async (t) => {
