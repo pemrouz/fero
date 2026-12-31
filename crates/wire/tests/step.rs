@@ -15,7 +15,7 @@ use wire::edit::reach;
 use wire::num::put_varint;
 use wire::op::Op;
 use wire::step::{flag, put_look, put_look_at, put_question, End, Question};
-use wire::value::{put_value, Value};
+use wire::value::{put_value, Value, DEPTH_MAX};
 use wire::{Keys, Reader, Refused, Version};
 
 /// A question's parts, its writes and its row keys in bytes.
@@ -222,4 +222,21 @@ fn a_place_is_reached_through_objects_and_arrays_alone() {
         put_value(&mut want, value);
         assert_eq!(reach(&row, path), Ok((left, &want[..])), "{path:?}");
     }
+}
+
+/// A field past a value nested as deep as a value may be is reached; one a
+/// level deeper, which no record holds, is refused by its name and not
+/// walked to its end.
+#[test]
+fn a_field_past_a_value_nested_too_deep_is_refused() {
+    let row = |deep: u32| {
+        let nested = (0..deep).fold(Value::Null, |inner, _| Value::Array(vec![inner]));
+        let mut row = Vec::new();
+        put_value(&mut row, &Value::Object(vec![("a".into(), nested), ("z".into(), Value::Int(1))]));
+        row
+    };
+    let (z, mut one) = ([Step::Text("z")], Vec::new());
+    put_value(&mut one, &Value::Int(1));
+    assert_eq!(reach(&row(DEPTH_MAX), &z[..]), Ok((0, &one[..])));
+    assert_eq!(reach(&row(DEPTH_MAX + 1), &z[..]), Err(Refused::TooDeep));
 }
