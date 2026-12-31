@@ -126,7 +126,7 @@ export function checkLedger() {
     if (!strList(retired) && !(Array.isArray(retired) && retired.length === 0)) { fail('spec/retired.json: must be a list of ids'); retired = [] }
     const live = new Set([...ids, ...later.filter(r => r && isStr(r.id)).map(r => r.id)]), gone = new Set(retired), max = {}
     for (const id of retired) if (live.has(id)) fail(`${id}: a retired id is used again`)
-    for (const id of live) max[mech(id)] = Math.max(max[mech(id)] || 0, +id.replace(/^.*\./, ''))
+    for (const id of [...live, ...gone]) max[mech(id)] = Math.max(max[mech(id)] || 0, +id.replace(/^.*\./, ''))
     for (const m of Object.keys(max)) for (let n = 1; n <= max[m]; n++) if (!live.has(`${m}.${n}`) && !gone.has(`${m}.${n}`)) fail(`${m}.${n}: the number is skipped but not listed in retired.json`)
   }
   return { errors, ledger: formOk ? ledger : ledger.filter(r => r && typeof r === 'object' && isInt(r.low) && isInt(r.high) && isStr(r.id)), later, retired, ids, formOk }
