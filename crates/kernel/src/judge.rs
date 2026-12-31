@@ -97,7 +97,7 @@ use crate::input::{Ask, Held};
 use crate::lapse::Lapse;
 use crate::lead::MOVED;
 use crate::place::KeyWords;
-use crate::reckon::{items_of, keys_of, lock_more, most, write_most, TTL_MORE};
+use crate::reckon::{items_of, keys_of, lock_more, most, pushes, write_most, TTL_MORE};
 use crate::run_stream::RETRY;
 use crate::streams::{committed, Kept, Side, OWN};
 use crate::tail::{Kind, Made, Row, Spot, BATCH};
@@ -1412,9 +1412,9 @@ fn op_left_out(op: Op<'_>, ch: &wire::change::Change<'_>, ttl: u64) -> bool {
             return (ch.path().left() != 0 && ttl == 0) || keys_of(ch.value()).is_none_or(|k| k == 0);
         }
         // A time's operand is whole milliseconds, from 0 to 2^53 - 1, and
-        // a push's an array of an item at least (5.6 picks 14 and 15).
+        // a push's an array of items (5.6 picks 14 and 15).
         Op::Now => return ch.value().and_then(number_of).and_then(whole_of).is_none(),
-        Op::Push => return items_of(ch.value()).is_none_or(|n| n == 0),
+        Op::Push => return !pushes(ch.value()),
         // A touch with no ttl reads as `TTL_KEPT` (spec/SURFACE.md 5.13
         // pick 7), so a 0 is a write made by hand.
         Op::Touch => return ttl == 0,

@@ -135,7 +135,9 @@ impl Model {
             What::Op(O::Merge, m) => {
                 left(!matches!(m, Value::Object(f) if !f.is_empty()) || (!path.is_empty() && a.ttl == 0))?;
             }
-            What::Op(O::Push, m) => left(!matches!(m, Value::Array(i) if !i.is_empty()))?,
+            What::Op(O::Push, m) => {
+                left(!matches!(m, Value::Array(i) if !i.is_empty() && !i.contains(&Value::Undefined)))?;
+            }
             What::Op(O::Now, x) => {
                 left(!number(&enc(x)).is_some_and(|x| (0.0..SAFE).contains(&x) && x.fract() == 0.0 && !minus(x)))?;
             }

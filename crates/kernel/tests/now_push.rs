@@ -252,7 +252,10 @@ fn v18_a_push_on_anything_else_is_conflict() {
         let n = j.ask(push(row, path, &[int(1)]));
         assert_eq!((j.now(), j.count()), (vec![conflict(n, at)], 0), "{row} {path:?}");
     }
-    for x in [Value::Array(vec![]), int(1), Value::Undefined, obj(&[("0", int(1))])] {
+    // An `undefined` set past the last would change nothing, and the item
+    // after it would then be past the end.
+    let gap = Value::Array(vec![Value::Undefined, int(1)]);
+    for x in [Value::Array(vec![]), gap, int(1), Value::Undefined, obj(&[("0", int(1))])] {
         let n = j.ask(op("o", &["l"], O::Push, x.clone()));
         assert_eq!((j.now(), j.count()), (vec![refused(n, LEFT_OUT)], 0), "{x:?}");
     }

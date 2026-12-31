@@ -101,6 +101,7 @@ test('A2\'s C1: an op given what it does not take, and max or min of a text, is 
   const encodes = s.client.tally.encodes
   const bad: [unknown, RegExp][] = [
     [op.push(), /the items to put/],
+    [op.push('a', undefined), /null, where there is none/],
     [op.now(-1), /time for op.now as milliseconds, or as text such as '30s'/],
     [op.now(NaN), /time for op.now/],
     [op.now('soon'), /time for op.now/],
@@ -154,9 +155,9 @@ test('A2\'s C2: op.now and op.push put their kind on the wire, how much later an
   assert.deepEqual([sent(), lastWrite(s).write.ttl], [[[], 0, { kind: 'now' }], 3_600_000], 'a row of its own may have a ttl')
   await f.set([k, 'tags'], op.push('a'), { if: { present: true } })
   assert.deepEqual([sent(), lastWrite(s).write.guard], [[['tags'], ['a'], { kind: 'push' }], { kind: 'present' }])
-  data[k] = op.push({ a: [1] }, undefined, null)
+  data[k] = op.push({ a: [1, undefined] }, null)
   await settle()
-  assert.deepEqual(sent(), [[], [{ a: [1] }, undefined, null], { kind: 'push' }])
+  assert.deepEqual(sent(), [[], [{ a: [1, undefined] }, null], { kind: 'push' }])
   s.auto.writes = false
   const h = f.set([k, 'tags'], op.push(1, 2))
   await settle()

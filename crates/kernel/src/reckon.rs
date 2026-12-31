@@ -8,7 +8,7 @@ use wire::ask::{Guard, Item, Write};
 use wire::num::len64;
 use wire::op::Op;
 use wire::record::Lock;
-use wire::value::{part, Part};
+use wire::value::{part, Part, UNDEFINED};
 
 use crate::batch::RECORD_MOST;
 use crate::input::Ask;
@@ -137,6 +137,15 @@ pub(crate) fn items_of(value: Option<&[u8]>) -> Option<u64> {
         Ok(Part::Array(items)) => Some(items.left()),
         _ => None,
     }
+}
+
+/// Whether `value` is what a push puts: an array of an item at least, none
+/// of them `undefined`. Set past the last item, an `undefined` leaves an
+/// array as it is, so an item after it would be set past its end, which
+/// makes a clean `{}` of it (DESIGN 3.6; spec/SURFACE.md 5.6 pick 15).
+pub(crate) fn pushes(value: Option<&[u8]>) -> bool {
+    let Some(Ok(Part::Array(mut items))) = value.map(part) else { return false };
+    items.left() > 0 && !items.any(|item| item == Ok(&[UNDEFINED]))
 }
 
 /// How many keys the object at the front of `value` has; `None` for no

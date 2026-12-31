@@ -126,6 +126,7 @@ export const opAtIssue = (resource: string, value: unknown): OpAtIssue | FeroErr
     }
     case 'push':
       if (args.length === 0) return notBuilt('op.push with no item', 'Give op.push the items to put at the array\'s end: op.push(a, b).')
+      if (args.includes(undefined)) return notBuilt('op.push of undefined', 'Give op.push items with a value: null, where there is none.')
       return { op: { kind: 'push' }, operand: args }
     case 'now': {
       const [plus] = args
