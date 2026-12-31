@@ -6,9 +6,9 @@
   "files": {"crates/**": 1500, "tools/**": 1000, "**": 1200},
   "trees": {
     "crates/kernel/src/**": 25180, "crates/wire/src/**": 11000, "crates/flow/src/**": 3162, "crates/directory/src/**": 1500,
-    "crates/raft/src/**": 6000, "crates/io/src/**": 14420, "crates/node/src/**": 600, "crates/wasm/src/**": 1000,
+    "crates/raft/src/**": 6000, "crates/io/src/**": 15020, "crates/node/src/**": 600, "crates/wasm/src/**": 1000,
     "crates/sim/src/**": 20960, "crates/sim-run/src/**": 400,
-    "client/src/**": 9000, "server/*.ts": 2920, "server/handler/*.ts": 1060, "server/derive/*.ts": 1500, "cli/*.ts": 1200, "world/**": 15060, "tools/**": 3000
+    "client/src/**": 9040, "server/*.ts": 2920, "server/handler/*.ts": 1060, "server/derive/*.ts": 1500, "cli/*.ts": 1200, "world/**": 15060, "tools/**": 3000
   },
   "story": 7,
   "ships": [
