@@ -255,6 +255,9 @@ pub struct Monitor {
     /// Whether the servers have several kernel threads, so an attempt held
     /// for a lapse may go out steps after it was read.
     split: bool,
+    /// Whether the servers share a root: a link between two of them is no
+    /// machine's (spec/DISK.md 2.13).
+    shared: bool,
     /// Counts for the seed line and the tests.
     pub counts: Counts,
     /// How many answers a client link or a kind 9 item carried with each refusal code (spec/SHELL.md 2.15).
@@ -363,8 +366,8 @@ fn open(a: &wire::ask::Ask<'_>, thread: u32) -> Open {
 
 impl Monitor {
     /// A new seed, whose Nodes have `past_cap` as their dial; `split` when its servers have several kernel threads.
-    pub fn reset(&mut self, past_cap: u64, split: bool) {
-        self.split = split;
+    pub fn reset(&mut self, past_cap: u64, split: bool, shared: bool) {
+        (self.split, self.shared) = (split, shared);
         self.lives.clear();
         self.raft.clear();
         self.led.clear();
@@ -732,7 +735,7 @@ impl Monitor {
                         hl.project
                     );
                 }
-                Ok(hl) if role(*link) == Some(Role::Member) && !closed.contains(link) => {
+                Ok(hl) if role(*link) == Some(Role::Member) && !closed.contains(link) && !self.shared => {
                     of.members.insert(*link, kernel::members::peer_id(&hl.disk));
                 }
                 _ => {}

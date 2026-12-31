@@ -24,6 +24,7 @@
 use crate::exec::Out;
 use crate::full::{FullConfig, FullWorld, In, Msg, Setting, ADDRESSES};
 use crate::full_disk::{spread, GroupLog, Held, PIECE};
+use crate::full_follow::Follow;
 use crate::full_journal::Journal;
 use crate::full_machines::Changes;
 use crate::full_saves::{File, Saves};
@@ -79,10 +80,10 @@ pub(crate) fn row_in(journals: &[Journal], server: u32, chain: u64) -> (&Journal
 
 /// One server start.
 #[derive(Debug)]
-struct Start {
-    server: u32,
+pub(crate) struct Start {
+    pub(crate) server: u32,
     /// The last chain number in its file, and the last one flushed.
-    written: u64,
+    pub(crate) written: u64,
     flushed: u64,
     /// The `data/` its log is in.
     data: u32,
@@ -110,7 +111,7 @@ pub(crate) enum Mark {
 }
 
 impl Mark {
-    fn id(self) -> Option<[u8; 16]> {
+    pub(crate) fn id(self) -> Option<[u8; 16]> {
         match self {
             Mark::None => None,
             Mark::Candidate(id) | Mark::Kept(id) => Some(id),
@@ -124,7 +125,7 @@ impl Mark {
 pub(crate) struct Stands {
     pub(crate) ranges: Vec<Range>,
     pub(crate) own: u64,
-    mark: Mark,
+    pub(crate) mark: Mark,
     pub(crate) saved: [Option<Arc<File>>; 2],
     flushed: bool,
 }
@@ -134,7 +135,7 @@ pub(crate) struct Stands {
 #[derive(Debug)]
 pub(crate) struct Hold {
     pub(crate) ino: u64,
-    start: u32,
+    pub(crate) start: u32,
     upto: Option<u64>,
     pub(crate) stands: Option<Stands>,
 }
@@ -237,6 +238,8 @@ pub(crate) struct Mine {
     /// `data/` went: the process stops, as of the next tick.
     shut: bool,
     pub(crate) saves: Saves,
+    /// The groups it follows ([`crate::full_follow`]).
+    pub(crate) follows: BTreeMap<Group, Follow>,
 }
 
 /// A fault a seed plans.
@@ -272,7 +275,7 @@ pub(crate) struct Root {
     pub(crate) rng: Rng,
     /// The saves' draws ([`crate::full_saves`]).
     pub(crate) saves: Rng,
-    starts: Vec<Start>,
+    pub(crate) starts: Vec<Start>,
     /// Each server's start, its last the live one.
     pub(crate) live: Vec<u32>,
     pub(crate) mine: Vec<Mine>,
@@ -289,7 +292,7 @@ pub(crate) struct Root {
     falls: Vec<(u32, u32)>,
     dark: bool,
     /// The last tick each table was deleted at, for the writes let off.
-    deleted: BTreeMap<String, u32>,
+    pub(crate) deleted: BTreeMap<String, u32>,
     pub(crate) reach: Reach,
     pub(crate) dials: Dials,
 }
@@ -352,7 +355,7 @@ impl Root {
 
     /// The look (DISK 2.5): whether hold `n` of `name` has no hold one above
     /// it, and is still this file.
-    fn looks(&self, name: &str, (n, ino): Name) -> bool {
+    pub(crate) fn looks(&self, name: &str, (n, ino): Name) -> bool {
         let Some(f) = self.folders.get(name) else { return false };
         !f.holds.contains_key(&(n + 1)) && f.holds.get(&n).is_some_and(|h| h.ino == ino)
     }
@@ -374,7 +377,7 @@ impl Root {
     /// The address of the live server that holds `name` by its highest
     /// hold, another than `server`'s start, at tick `now`; and how its
     /// holder went, by its name in [`Reach`], when none is live.
-    fn holder(&self, name: &str, server: u32, now: u32) -> Result<&'static str, &'static str> {
+    pub(crate) fn holder(&self, name: &str, server: u32, now: u32) -> Result<&'static str, &'static str> {
         let Some((_, h)) = self.folders.get(name).and_then(|f| f.holds.last_key_value()) else {
             return Err("taken new");
         };
@@ -388,19 +391,24 @@ impl Root {
         }
     }
 
+    /// The newest `start` of `name` at or below hold `top`, and the ranges it
+    /// counts, its holder's own lines last.
+    pub(crate) fn newest(&self, name: &str, top: u64) -> Option<(&Stands, Vec<Range>)> {
+        let holds = self.folders.get(name)?.holds.range(..=top).rev();
+        let (h, s) = holds.filter_map(|(_, h)| Some((h, h.stands.as_ref()?))).next()?;
+        let own = Range { start: h.start, lo: s.own, hi: h.upto.unwrap_or(u64::MAX) };
+        Some((s, s.ranges.iter().chain([&own]).copied().collect()))
+    }
+
     /// The rows of `name` that a reader finds below hold `top` (DISK 2.3
     /// step 2, 2.11), each group's in the order read, with the table's mark,
     /// the ranges that held any and the saved rows.
     fn read(&self, name: &str, top: u64, journals: &[Journal]) -> Found {
         let mut rows = [Vec::new(), Vec::new()];
-        let holds = self.folders.get(name).into_iter().flat_map(|f| f.holds.range(..=top).rev());
-        let Some((h, s)) = holds.filter_map(|(_, h)| Some((h, h.stands.as_ref()?))).next() else {
-            return (Mark::None, Vec::new(), rows, [None, None]);
-        };
+        let Some((s, ranges)) = self.newest(name, top) else { return (Mark::None, Vec::new(), rows, [None, None]) };
         let Some(id) = s.mark.id() else { return (s.mark, Vec::new(), rows, [None, None]) };
-        let own = Range { start: h.start, lo: s.own, hi: h.upto.unwrap_or(u64::MAX) };
         let mut named = Vec::new();
-        for r in s.ranges.iter().chain([&own]) {
+        for r in &ranges {
             let last = self.lines(r, id, journals, &mut rows);
             named.extend(last.map(|hi| Range { hi, ..*r }));
         }
@@ -589,8 +597,9 @@ impl FullWorld {
             self.applied.retain(|((r, _), _), _| *r != id);
             self.monitor.forget(id);
             self.configs.forget(id);
-            for d in &mut self.store {
-                d.written.retain(|(r, _), _| *r != id);
+            // What a follower was given of it, it still applies.
+            for (d, m) in self.store.iter_mut().zip(&self.root.mine) {
+                d.written.retain(|&(r, g), _| r != id || m.follows.contains_key(&Group { resource: r, group: g }));
             }
         }
     }
@@ -649,6 +658,7 @@ impl FullWorld {
             self.root_step(server, &name, out.now);
         }
         self.root_serve(server, out.now);
+        self.root_reads_on(server, out);
         self.root_saves(server, out);
         if out.now.is_multiple_of(LEASE / 2) {
             rule!("dir-lease.8/rest", {
@@ -903,9 +913,10 @@ impl FullWorld {
     /// holder, once each time it changes.
     pub(crate) fn root_serve(&mut self, server: u32, now: u32) {
         let durable = self.store[ix(server)].durable();
-        let parts = if self.setting == Setting::One { 1 } else { 2 };
+        let (parts, follows) = if self.setting == Setting::One { (1, false) } else { (2, true) };
         let mut k = 0;
         while k < self.root.mine[ix(server)].asks.len() {
+            let id = self.root.follows(&self.root.mine[ix(server)].asks[k].ask.name, server, now).filter(|_| follows);
             let r = &mut self.root;
             let m = &mut r.mine[ix(server)];
             let a = &m.asks[k];
@@ -915,21 +926,27 @@ impl FullWorld {
             }
             let (name, form, thread, resource) = (a.ask.name.clone(), a.ask.form, a.thread, a.ask.resource);
             let same = m.asks.iter().filter(|b| b.ask.form == WRITE && b.ask.name == name && b.upto <= durable).count();
-            match m.tables.get(&name) {
-                None => m.want(&name, now),
-                Some(&Table::Taking(Take { holder, .. })) => {
+            match (m.tables.get(&name), id) {
+                (None, _) => m.want(&name, now),
+                (Some(Table::Taking(_)), Some(id)) => {
+                    m.asks.remove(k);
+                    m.ids.insert(id, name);
+                    let t = &mut self.servers[ix(server)].threads[ix(thread)];
+                    t.queue.push_back(In::Store { resource, form: KEEP, id });
+                }
+                (Some(&Table::Taking(Take { holder, .. })), None) => {
                     let told = core::mem::replace(&mut m.asks[k].told, holder);
                     if let Some(address) = holder.filter(|h| told != Some(h) && !r.dials.untold) {
                         self.root_tells(server, thread, resource, address);
                     }
                     k += 1;
                 }
-                Some(Table::Broken) => {
+                (Some(Table::Broken), _) => {
                     m.asks.remove(k);
                     self.root_tells(server, thread, resource, "");
                 }
-                Some(Table::Lost(_)) if form == KEEP => _ = m.asks.remove(k),
-                Some(Table::Lost(_)) => {
+                (Some(Table::Lost(_)), _) if form == KEEP => _ = m.asks.remove(k),
+                (Some(Table::Lost(_)), _) => {
                     if form == CREATE || same >= parts {
                         m.tables.remove(&name);
                         r.hit("retaken", 1);
@@ -937,7 +954,7 @@ impl FullWorld {
                         k += 1;
                     }
                 }
-                Some(&Table::Held(hold)) => {
+                (Some(&Table::Held(hold)), _) => {
                     let ask = m.asks.remove(k).ask;
                     if let Some((form, id)) = self.root_answers(server, &ask, hold) {
                         self.root.mine[ix(server)].ids.insert(id, ask.name);
@@ -1087,7 +1104,7 @@ impl FullWorld {
     }
 
     /// Each thread of `server` that has `name` told that it is not held here.
-    fn root_away(&mut self, server: u32, name: &str, address: &str) {
+    pub(crate) fn root_away(&mut self, server: u32, name: &str, address: &str) {
         for thread in 0..len32(&self.servers[ix(server)].threads) {
             if let Some(n) = self.servers[ix(server)].threads[ix(thread)].node.resource(name) {
                 self.root_tells(server, thread, n, address);
@@ -1112,6 +1129,13 @@ impl FullWorld {
         let reads = core::mem::take(&mut m.reads);
         let mut told = BTreeSet::new();
         for (thread, upto, r) in reads {
+            let m = &self.root.mine[ix(server)];
+            let name = m.ids.get(&r.resource).filter(|n| matches!(m.tables.get(*n), Some(Table::Taking(_))));
+            let follows = name.and_then(|name| self.root.follows(name, server, self.now));
+            if self.setting != Setting::One && follows == Some(r.resource) {
+                self.root_follows(server, thread, r, out);
+                continue;
+            }
             let Some(rows) = self.root_rows(server, r.resource, upto) else {
                 self.root.mine[ix(server)].reads.push((thread, upto, r));
                 continue;
@@ -1169,6 +1193,10 @@ impl FullWorld {
     pub(crate) fn root_rows(&self, server: u32, id: [u8; 16], upto: u64) -> Option<[Vec<u64>; 2]> {
         let m = &self.root.mine[ix(server)];
         let name = m.ids.get(&id)?;
+        let given = |group| m.follows.get(&Group { resource: id, group }).map(|f| f.lines.clone());
+        if let (Some(a), Some(b)) = (given(0), given(1)) {
+            return Some([a, b]);
+        }
         let mut rows = [Vec::new(), Vec::new()];
         match m.tables.get(name)? {
             t @ Table::Taking(_) if t.away().is_none() => return None,
@@ -1201,6 +1229,7 @@ impl FullWorld {
                             return Some(format!("group {g} of {name}, held by server {k}, has no copy that leads"));
                         }
                     }
+                    Table::Taking(_) if self.root.follows_all(k, self.id(name), name) => {}
                     Table::Taking(Take { holder: Some(a), .. })
                         if m.asks.iter().any(|w| w.ask.name == *name && w.told == Some(a)) => {}
                     t => return Some(format!("server {k}'s table {name} is {t:?}")),

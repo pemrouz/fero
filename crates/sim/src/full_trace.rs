@@ -46,7 +46,7 @@ use wire::frame::{END, MESSAGE_HEAD, SUB};
 use wire::tape::{self, Ends, Event, Fnv, Group, Hand};
 use wire::{Keys, Reader};
 
-use crate::full::{member_id, Setting};
+use crate::full::{member_id, shared_id, Setting};
 use crate::full_threads::groups_of;
 use crate::num::{ix, ix64, len64};
 
@@ -79,7 +79,7 @@ pub fn read_server(
     journal: &[u8],
 ) -> Result<Read, String> {
     assert!(every > 0, "tape-read: every is 1 or more");
-    let member = member_id(server);
+    let member = if shared { shared_id(server) } else { member_id(server) };
     let lives = len64(tapes);
     let segs = read_segments(member, lives, journal)?;
     let mut fnv = Fnv::new();

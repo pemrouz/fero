@@ -35,7 +35,7 @@ pub(crate) struct File {
     hold: Name,
     start: u32,
     mark: u64,
-    index: u64,
+    pub(crate) index: u64,
     term: u64,
     bytes: Vec<u8>,
 }
@@ -80,6 +80,12 @@ impl File {
         let end = at + len;
         snapshot::tables(&self.bytes[ix64(end)..], blocks.count()).expect(READS);
         [(HEAD, 0, part(0, at)), (ROWS, at, part(at, end)), (TABLES, end, part(end, len64(&self.bytes)))]
+    }
+
+    /// Its runs as a thread is given them.
+    pub(crate) fn loads(&self) -> impl Iterator<Item = In> {
+        let (group, file) = (self.group, (self.hold.0, u64::from(self.start) + 1, self.index));
+        self.runs().into_iter().map(move |(part, at, bytes)| In::Load { group, file, part, at, bytes })
     }
 }
 
@@ -254,16 +260,17 @@ impl FullWorld {
             above(some),
             above(all)
         );
-        let file_of = (file.hold.0, u64::from(file.start) + 1, file.index);
-        let of = file.group;
-        let load = |(part, at, bytes)| In::Load { group: of, file: file_of, part, at, bytes };
-        let loads = file.runs().into_iter().map(load).collect();
         let [a, b] = rows;
         self.root.hit("loads", 1);
-        // Its rows are read with no gather of their own.
+        self.root_gathered(server, file.group, file.index);
+        Some((file.loads().collect(), if group == 0 { a } else { b }))
+    }
+
+    /// The saved rows of `group`, at entry `index`, are read with no gather
+    /// of their own.
+    pub(crate) fn root_gathered(&mut self, server: u32, group: Group, index: u64) {
         let s = &mut self.servers[ix(server)];
-        let numbers = s.numbers.iter().filter(|(_, x)| **x == id);
-        s.hub.gathered.extend(numbers.map(|(n, _)| ((*n, group), file.index)));
-        Some((loads, if group == 0 { a } else { b }))
+        let numbers = s.numbers.iter().filter(|(_, id)| **id == group.resource);
+        s.hub.gathered.extend(numbers.map(|(n, _)| ((*n, group.group), index)));
     }
 }

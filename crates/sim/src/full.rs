@@ -679,8 +679,8 @@ pub struct Counters {
     pub restores: u64,
     pub backs: u64,
     /// Under `group`, the hand-offs of each form of kind 23 a Node stepped,
-    /// by the form's number, 1 to 26 (spec/SHELL.md 2.15).
-    pub hands: [u64; 27],
+    /// by the form's number, 1 to 27 (spec/SHELL.md 2.15).
+    pub hands: [u64; 28],
     /// Tables of the directory host its machine's crash ended.
     pub host_ends: u64,
     /// The client links' credit and sockets (`full_credit.rs`).
@@ -1083,7 +1083,7 @@ impl FullWorld {
         s.next_link = 1;
         let life = u64::from(s.life);
         self.fresh.down(server);
-        self.journals[ix(server)].segment_at(life, member_id(self.machines.name(server)), first);
+        self.journals[ix(server)].segment_at(life, self.machines.member(server), first);
         let ids = self.boot_ids(server);
         self.servers[ix(server)].hub = Hub::new(&known(&ids));
         self.servers[ix(server)].ids.push(crate::full_found::ids_text(&ids));
@@ -1108,7 +1108,7 @@ impl FullWorld {
         let thread = crate::num::len32(&s.threads);
         assert!(thread < TRAP_THREADS, "monitor: world: server {server}'s life made more than {TRAP_THREADS} threads");
         let (_, seed) = life_seed_of(self.seed, server, s.life);
-        let member = member_id(self.machines.name(server));
+        let member = self.machines.member(server);
         self.machines.made(server);
         let d = match self.root.on {
             true => shared_dials(),
@@ -1392,7 +1392,7 @@ impl FullWorld {
         };
         for (key, index, term) in self.monitor.copies(server, &views, &entry, rows, &done, &real) {
             self.root_applied(server, key, index, term);
-            if self.applied.insert((key, index), term).is_none() {
+            if !self.root.outlives(server, key) && self.applied.insert((key, index), term).is_none() {
                 self.durable(key, index, term);
             }
         }
@@ -1861,13 +1861,16 @@ impl FullWorld {
     }
 
     /// The lower server of each pair dials the higher, when both are up,
-    /// neither is cut and the pair has no link.
+    /// neither is cut and the pair has no link. Servers of one root are no
+    /// members of each other: each dials those whose tables it follows
+    /// (spec/DISK.md 2.13).
     fn dial_members(&mut self, server: u32, out: &mut Out<'_, Msg>) {
-        // Servers of one root are no members of each other (spec/DISK.md 2.10).
-        if self.root.on {
-            return;
-        }
-        for peer in server + 1..self.cfg.servers {
+        let peers: Vec<u32> = if self.root.on {
+            self.root.follows_of(server).into_iter().collect()
+        } else {
+            (server + 1..self.cfg.servers).collect()
+        };
+        for peer in peers {
             if !self.servers[ix(peer)].up || self.is_cut(server) || self.is_cut(peer) {
                 continue;
             }
@@ -2729,6 +2732,13 @@ pub fn member_id(server: u32) -> [u8; 16] {
     [u8::try_from(server + 1).expect("a server number fits a byte"); 16]
 }
 
+/// The member id of a server whose root others share: by its address, as a
+/// follower knows its holder (spec/DISK.md 2.13).
+#[must_use]
+pub fn shared_id(server: u32) -> [u8; 16] {
+    kernel::name_hash(PROJECT, ADDRESSES[ix(server)])
+}
+
 /// A server life's seed, from the run's seed, the server and the life, and
 /// the 16 bytes Node takes from it (`NodeOpts::seed`). The world's life
 /// start and a replay both make Node with it (spec/RECORDER.md 2.7).
@@ -2911,7 +2921,7 @@ impl World for FullWorld {
         self.next_link = 0;
         self.clients.clear();
         self.clients.resize_with(ix(self.cfg.clients), Cli::default);
-        self.monitor.reset(self.dials.past_cap, self.setting != Setting::One);
+        self.monitor.reset(self.dials.past_cap, self.setting != Setting::One, self.cfg.changes.shared());
         self.readers.clear();
         self.left.clear();
         self.fresh = crate::full_fresh::Fresh::default();

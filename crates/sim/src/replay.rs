@@ -55,7 +55,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::{btree_map, BTreeMap, BTreeSet};
 use kernel::flow::Dials;
 use kernel::{Entry, HandTo, LogRead, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape, Threads};
 use wire::file::MAGIC;
@@ -682,7 +682,7 @@ fn replay_with(
                 // rows from 1 ([`Taken`]).
                 let mut taken = Vec::new();
                 if let Some(t) = made.taken {
-                    if !restoring.contains_key(&of) {
+                    if let btree_map::Entry::Vacant(first) = restoring.entry(of) {
                         let r = asked.iter().position(|r| r.named() == of);
                         let r = r.map(|k| asked.remove(k));
                         let r = r.ok_or_else(|| format!("input {n}: a boot piece no restore asked"))?;
@@ -695,7 +695,7 @@ fn replay_with(
                             let skip = loaded.iter().position(|(of, _)| *of == g(k)).map_or(0, |k| loaded.remove(k).1);
                             numbered(t, g(k), skip, last)
                         });
-                        restoring.insert(of, all.collect());
+                        first.insert(all.collect());
                     }
                     let all = restoring.get(&of).map(Vec::as_slice).unwrap_or_default();
                     for (c, raw) in (first..=last).zip(all.get(ix64(first.saturating_sub(1))..).unwrap_or_default()) {

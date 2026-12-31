@@ -432,7 +432,7 @@ impl FullWorld {
         if self.root.on {
             // A server on this one's own root is no member (`TwoMachines`).
             let own = members(names)[ix(server)];
-            let own = Member { peer: self.machines.peer_id(server), ..own };
+            let own = Member { peer: self.machines.peer_id(server), id: self.machines.member(server), ..own };
             return (alloc::vec![own], alloc::vec![Some(self.machines.disk(server))]);
         }
         let Some(kept) = self.machines.kept(server) else { return (members(names), disks(names)) };

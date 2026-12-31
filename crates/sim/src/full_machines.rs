@@ -33,7 +33,7 @@
 //! ([`Machines::machine_of`]); it is `full_voters.rs`'s.
 
 use crate::exec::Change;
-use crate::full::{member_id, FullConfig, FullWorld, Link, ADDRESSES};
+use crate::full::{member_id, shared_id, FullConfig, FullWorld, Link, ADDRESSES};
 use crate::full_disk::Disks;
 use crate::num::{ix, len32};
 use crate::rng::{mix, Rng};
@@ -310,7 +310,27 @@ impl Machines {
     /// the one root's.
     #[must_use]
     pub fn disk(&self, machine: u32) -> [u8; 16] {
-        disk_id(if self.shared { 0 } else { machine })
+        disk_id(self.root(machine))
+    }
+
+    /// The machine whose root server `server` runs on: its own, or the
+    /// first, whose root every server shares.
+    const fn root(&self, server: u32) -> u32 {
+        if self.shared {
+            0
+        } else {
+            server
+        }
+    }
+
+    /// The member id machine `machine`'s server goes by.
+    #[must_use]
+    pub fn member(&self, machine: u32) -> [u8; 16] {
+        if self.shared {
+            shared_id(machine)
+        } else {
+            member_id(self.name(machine))
+        }
     }
 
     /// The machine whose peer id is `peer`, started or not.
@@ -346,6 +366,7 @@ impl Machines {
     /// # Panics
     /// `monitor: new-peer: ...` when a field names another machine's peer.
     pub(crate) fn sent(&mut self, server: u32, far: Option<u32>, (from, to, asks): (u64, u64, bool)) {
+        let (server, far) = (self.root(server), far.map(|f| self.root(f)));
         if !(asks && self.asked.contains(&(server, from))) {
             self.peer(from, server, &|| format!("machine {server} sent a Raft message under it"));
         }
