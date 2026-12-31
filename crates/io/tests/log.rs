@@ -509,12 +509,11 @@ fn a_table_lost_and_taken_again_is_read_whole_and_replays() {
     led(&own, &mut room);
     writes(&own, 0, [3, 4], &mut room);
     read(&own, 4, &mut room);
-    // The other's holds above, as its take makes them: a look at rest tells
-    // this one that it lost the table, and it waits while the other lives.
-    let holds = [0, 1].map(|g| dir.path().join(format!("data/orders/{g}")));
-    for at in &holds {
-        std::fs::write(at.join("hold-3"), format!("fero-hold 1 word={:016x} made=1\n", other.word())).unwrap();
-    }
+    // The other's hold of group 0 above, as its take makes it first: a look
+    // at rest tells this one that it lost the table, and it asks for it
+    // again, its hold of group 1 never let go.
+    let hold = |n: u64| dir.path().join(format!("data/orders/0/hold-{n}"));
+    std::fs::write(hold(3), format!("fero-hold 1 word={:016x} made=1\n", other.word())).unwrap();
     assert!(turn_all(&[&own], &mut room, 10_000, || own.why("orders").is_some()), "it never lost the table");
     open(&other, "orders");
     led(&other, &mut room);
@@ -525,7 +524,7 @@ fn a_table_lost_and_taken_again_is_read_whole_and_replays() {
     writes(&own, 0, [7, 8], &mut room);
     read(&own, 8, &mut room);
     assert!(own.stop(), "a clean stop");
-    assert!(holds[0].join("hold-5").exists(), "the table was not taken again");
+    assert!(hold(5).exists(), "the table was not taken again");
     assert!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
     let lives = replay_dir(dir.path()).unwrap();
     assert!(lives.iter().all(|l| matches!(l.1, Replayed::Same(k) if k > 0)), "{lives:?}");

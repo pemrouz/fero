@@ -130,8 +130,13 @@ fn two_takers_never_each_keep_one_group() {
 }
 
 #[test]
-fn a_take_that_waits_for_group_1_gives_way_once_group_0_is_taken() {
-    row("a_take_that_waits_for_group_1_gives_way_once_group_0_is_taken");
+fn a_holder_of_group_0_waits_for_no_live_start_at_group_1() {
+    row("a_holder_of_group_0_waits_for_no_live_start_at_group_1");
+}
+
+#[test]
+fn a_take_beaten_at_group_0_leaves_group_1_alone() {
+    row("a_take_beaten_at_group_0_leaves_group_1_alone");
 }
 
 #[test]

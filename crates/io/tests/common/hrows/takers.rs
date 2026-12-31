@@ -14,10 +14,8 @@ use crate::common::first_file;
 
 pub const TAKER_ROWS: &[(&str, Row)] = &[
     ("two_takers_never_each_keep_one_group", two_takers_never_each_keep_one_group),
-    (
-        "a_take_that_waits_for_group_1_gives_way_once_group_0_is_taken",
-        a_take_that_waits_for_group_1_gives_way_once_group_0_is_taken,
-    ),
+    ("a_holder_of_group_0_waits_for_no_live_start_at_group_1", a_holder_of_group_0_waits_for_no_live_start_at_group_1),
+    ("a_take_beaten_at_group_0_leaves_group_1_alone", a_take_beaten_at_group_0_leaves_group_1_alone),
     ("a_folder_deleted_under_a_waiting_take_is_made_again", a_folder_deleted_under_a_waiting_take_is_made_again),
     ("a_hold_half_made_is_never_judged_free", a_hold_half_made_is_never_judged_free),
     ("starts_at_one_moment_on_an_empty_root_all_open_it", starts_at_one_moment_on_an_empty_root_all_open_it),
@@ -100,27 +98,52 @@ fn two_takers_never_each_keep_one_group() -> Result<(), String> {
     Ok(())
 }
 
-/// DISK 2.3 step 1: a take that waits for group 1 looks that group 0 is
-/// still its own each time it judges again. Group 1's holder lives; X waits
-/// for it, and another live start takes group 0 above X's hold: X waits for
-/// that one from then on, with nothing of its own in its way.
-fn a_take_that_waits_for_group_1_gives_way_once_group_0_is_taken() -> Result<(), String> {
+/// A live start on `r` at `address` that takes nothing.
+fn idle(r: &Path, world: &Arc<World>, pid: u32, address: &str) -> Result<dir::Life, String> {
+    let d = FaultDisk::new(who(pid), world);
+    let opts = dir::Opts { project: "shop".into(), address: address.into(), dials: DIALS };
+    dir::open(d as Arc<dyn Disk>, r, &opts, Box::new(|_| {})).map_err(|e| e.to_string())
+}
+
+/// DISK 2.10: group 0's holder waits for nobody at group 1. A holder hung
+/// past its lease wakes when a taker has group 0 above it and has yet to
+/// come to group 1, whose hold the woken one, beaten, never let go: it lives,
+/// and asks for the table again at group 0. Neither would ever end, the taker
+/// waiting for it and it for the taker.
+fn a_holder_of_group_0_waits_for_no_live_start_at_group_1() -> Result<(), String> {
     let (root, world) = (Scratch::new(), World::new());
     let r = root.path();
-    let holders = [(1u16, "127.0.0.1:4001"), (0, "127.0.0.1:4002")].map(|(g, at)| {
-        let d = FaultDisk::new(who(50 + u32::from(g)), &world);
-        let opts = dir::Opts { project: "shop".into(), address: at.into(), dials: DIALS };
-        (g, at, dir::open(d as Arc<dyn Disk>, r, &opts, Box::new(|_| {})))
-    });
-    let [(g1, at1, h1), (g0, at0, h0)] = holders;
-    let (h1, h0) = (h1.map_err(|e| e.to_string())?, h0.map_err(|e| e.to_string())?);
+    let woken = idle(r, &world, 51, "127.0.0.1:4001")?;
     fs::create_dir_all(group(r, TABLE, 1)).map_err(|e| e.to_string())?;
-    plant_hold(r, TABLE, g1, 1, &format!("{:016x}", h1.word()))?;
+    plant_hold(r, TABLE, 1, 1, &format!("{:016x}", woken.word()))?;
     let x = Taker::start(r, &FaultDisk::new(who(42), &world), "127.0.0.1:4003")?;
-    check!(within(5_000, || x.waits_for().as_deref() == Some(at1)), "X waits for {:?}", x.waits_for());
-    plant_hold(r, TABLE, g0, 2, &format!("{:016x}", h0.word()))?;
-    check!(within(5_000, || x.waits_for().as_deref() == Some(at0)), "X still waits for {:?}", x.waits_for());
+    check!(within(5_000, || x.thread.is_finished()), "the take never ends: it waits for {:?}", x.waits_for());
+    let held = x.done()?;
+    check!(held() && top(r, TABLE, 1) == Some(2), "the take ends without group 1: {:?}", holds(r, TABLE, 1));
+    Ok(())
+}
+
+/// DISK 2.3 step 1: a take looks that group 0 is still its own before it
+/// takes group 1. Another live start takes group 0 above X's hold while X is
+/// held up as it judges group 1: X waits for that one from then on, with
+/// nothing of its own in its way, group 1 not taken from it.
+fn a_take_beaten_at_group_0_leaves_group_1_alone() -> Result<(), String> {
+    let (root, world) = (Scratch::new(), World::new());
+    let r = root.path();
+    let at = "127.0.0.1:4002";
+    let other = idle(r, &world, 51, at)?;
+    let word = format!("{:016x}", other.word());
+    fs::create_dir_all(group(r, TABLE, 1)).map_err(|e| e.to_string())?;
+    plant_hold(r, TABLE, 1, 5, &word)?;
+    let dx = FaultDisk::new(who(42), &world);
+    let judges = dx.pause(&[Op::ReadSmall], "hold-5");
+    let x = Taker::start(r, &dx, "127.0.0.1:4003")?;
+    check!(judges.arrived(), "X never comes to group 1");
+    plant_hold(r, TABLE, 0, 2, &word)?;
+    judges.go();
+    check!(within(5_000, || x.waits_for().as_deref() == Some(at)), "X waits for {:?}", x.waits_for());
     check!(let_go(r, TABLE, 0, 1), "X keeps the hold of group 0 it was beaten at");
+    check!(top(r, TABLE, 1) == Some(5), "X took group 1 from the holder of group 0");
     x.disk.kill();
     Ok(())
 }

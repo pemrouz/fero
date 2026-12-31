@@ -526,17 +526,19 @@ impl Takes {
             let n = holds(&names).last().copied().unwrap_or(0);
             if n > 0 {
                 match self.judge(&folder, n)? {
-                    Judged::Gone => {}
                     Judged::Changed => continue,
-                    Judged::Live(address) => {
+                    // Group 0's holder waits for nobody (DISK 2.10).
+                    Judged::Live(address) if made.is_empty() => {
                         waiting(Some(&address));
                         self.nap();
-                        if !self.looks(made.iter().map(|m| &m.eye))? {
-                            return Ok(false);
-                        }
                         continue;
                     }
+                    Judged::Live(_) | Judged::Gone => {}
                 }
+            }
+            // Beaten at group 0, it takes nothing from its new holder.
+            if !self.looks(made.iter().map(|m| &m.eye))? {
+                return Ok(false);
             }
             let (own, above) = (format!("hold-{}", n + 1), format!("hold-{}", n + 2));
             let line = hold_line(self.word, clock::wall_ns());
