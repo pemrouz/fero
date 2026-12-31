@@ -9,13 +9,26 @@ import { fero, FeroError, op } from '../index.ts'
 import type { World, WorldOpts } from '../test-world/world.ts'
 import { Core } from '../test-world/core.ts'
 import { liveClient, stopClient } from '../../client/src/live.ts'
+import { slotOfText } from '../../client/src/codec/slot.ts'
 
 /** The start of 2030 in UTC: when a world begins. */
 const START = Date.UTC(2030, 0, 1)
 
 let last: World | null = null
-const begin = (o?: WorldOpts): World => (last = fero.world(o))
-afterEach(async () => { await last?.close(); last = null })
+let seed = 1
+const begin = (o?: WorldOpts): World => (last = fero.world({ seed, ...o }))
+const end = async (): Promise<void> => { await last?.close(); last = null }
+afterEach(end)
+/** A test in 20 worlds, each of a seed of its own, so each with its own order of what a client is told. */
+const seeds = (name: string, fn: () => Promise<void>): void => {
+  test(name, async () => {
+    for (seed = 1; seed <= 20; seed++) {
+      await fn().catch((e: unknown) => { throw new Error(`seed ${seed}: ${e instanceof Error ? e.message : String(e)}`, { cause: e }) })
+      await end()
+    }
+    seed = 1
+  })
+}
 /** The world's time since it began. */
 const at = (): number => fero.now() - START
 
@@ -34,8 +47,8 @@ const methods = {
   hang: () => new Promise(() => {}),
 }
 
-test('T1: an open, a write, a read, a call, a check, a reader, a deriver and a link finish with no time passing', async () => {
-  begin()
+seeds('T1: an open, a write, a read, a call, a check, a reader, a deriver and a link finish with no time passing', async () => {
+  const world = begin()
   const [stock, client] = await both('stock', { server: true, check: (next: any) => next === undefined || next.n >= 0 || 'below none' })
   const [, shop] = await both('shop', { methods })
   const [sums, total] = await both('sums')
@@ -46,7 +59,8 @@ test('T1: an open, a write, a read, a call, a check, a reader, a deriver and a l
 
   const ack = await client.set(['a'], { n: 1 })
   assert.equal((await stock.set(['a'], { n: 2 })).version > ack.version, true)
-  assert.deepEqual(await client.data.a.get(), { n: 2 })
+  // The write was the server's, so the client's own link may still be behind it.
+  assert.deepEqual(await client.data.a.get({ fresh: true }), { n: 2 })
   assert.equal((await refusal(client.set(['a'], { n: -1 }))).reason, 'below none')
   assert.equal(await shop.data.x.add(3), START, 'a method is told the world\'s time')
   assert.deepEqual(await shop.data.x.get(), { n: 3 })
@@ -54,11 +68,13 @@ test('T1: an open, a write, a read, a call, a check, a reader, a deriver and a l
   for await (const { rec } of client.data.changes({ from: 'earliest', to: 'latest' })) told.push(rec.value.n)
   assert.deepEqual(told, [1, 2])
   await summed
+  // Its link may still be behind: nothing left to happen, it is not.
+  await world.advance(0)
   assert.deepEqual(seen.at(-1), { n: 2 })
   assert.equal(at(), 0)
 })
 
-test('T2: a row with a ttl is there 1 ms before its end and gone at it, on the server, by a get and on a link', async () => {
+seeds('T2: a row with a ttl is there 1 ms before its end and gone at it, on the server, by a get and on a link', async () => {
   const world = begin()
   const [seats, client] = await both('seats')
   const seen: [number, unknown][] = []
@@ -75,7 +91,7 @@ test('T2: a row with a ttl is there 1 ms before its end and gone at it, on the s
   assert.deepEqual(seen.filter(([t, v]) => t > 0 && v === undefined).map(([t]) => t), [600_000, 1_200_000])
 })
 
-test('T3: timers, a ttl and a call\'s timeout happen in time order, each at its time, and a write in a timer is answered before the next (world.6)', async () => {
+seeds('T3: timers, a ttl and a call\'s timeout happen in time order, each at its time, and a write in a timer is answered before the next (world.6)', async () => {
   const world = begin()
   const [, client] = await both('stock')
   const [, shop] = await both('shop', { methods })
@@ -132,7 +148,7 @@ test('T4: one seed gives the same ids, versions, answers and journal, and anothe
   assert.equal(one.ids.filter((id) => other.ids.includes(id)).length, 0)
 })
 
-test('T5: a client\'s open of a name no server opened is unbound and sends nothing; one after the server\'s ask is taken (world.1)', async () => {
+seeds('T5: a client\'s open of a name no server opened is unbound and sends nothing; one after the server\'s ask is taken (world.1)', async () => {
   begin()
   const e = await refusal(fero('stock'))
   assert.deepEqual([e.code, e.outcome], ['unbound', 'refused'])
@@ -144,7 +160,7 @@ test('T5: a client\'s open of a name no server opened is unbound and sends nothi
   assert.equal(((await server) as any).data.a.get(), 1)
 })
 
-test('T6: close() tells what waits, puts the clocks back, and the next world has no row of this one', async () => {
+seeds('T6: close() tells what waits, puts the clocks back, and the next world has no row of this one', async () => {
   const now = (): unknown[] => [Date, setTimeout, setInterval, clearTimeout, clearInterval, performance.now, Math.random, crypto.getRandomValues, crypto.randomUUID]
   const own = [performance, crypto].map((on) => Object.keys(on).length)
   const was = now()
@@ -174,7 +190,7 @@ test('T6: close() tells what waits, puts the clocks back, and the next world has
   assert.equal(next.data.a.get(), undefined)
 })
 
-test('T7: a second world, one in a process with a live client, and an option it does not know are refused', async () => {
+seeds('T7: a second world, one in a process with a live client, and an option it does not know are refused', async () => {
   const refused = (f: () => unknown, detail: RegExp): void => { assert.throws(f, (e: FeroError) => e.code === 'config' && detail.test(e.message)) }
   begin()
   refused(() => fero.world(), /second world/)
@@ -188,7 +204,7 @@ test('T7: a second world, one in a process with a live client, and an option it 
   assert.equal(begin({ start: new Date(5_000), seed: 0 }).now(), 5_000)
 })
 
-test('T8: a server\'s open with its hosts, copies and a dir runs unchanged, and makes no file and no port', async () => {
+seeds('T8: a server\'s open with its hosts, copies and a dir runs unchanged, and makes no file and no port', async () => {
   begin()
   const dir = `${process.cwd()}/no-such-dir-of-a-test-world`
   const [server, client] = await both('stock', { server: true, hosts: ['127.0.0.1:47811', '127.0.0.1:47812', '127.0.0.1:47813'], me: 0, dir, project: 'shop', copies: 3 })
@@ -199,7 +215,7 @@ test('T8: a server\'s open with its hosts, copies and a dir runs unchanged, and 
   assert.equal(refusedDial, true)
 })
 
-test('T9: a resource closed and opened again in one world has its rows, and a reader from the earliest gets every change', async () => {
+seeds('T9: a resource closed and opened again in one world has its rows, and a reader from the earliest gets every change', async () => {
   begin()
   const pad = 'x'.repeat(2_000)
   let [server, client] = await both('stock')
@@ -215,4 +231,121 @@ test('T9: a resource closed and opened again in one world has its rows, and a re
   const want = Object.fromEntries(Array.from({ length: 50 }, (_, k) => [`k${k}`, Array.from({ length: 40 }, (_, i) => i * 50 + k)]))
   want['k7']?.push(-1)
   assert.deepEqual(told, want)
+})
+
+// ── The shuffle (spec/WORLD.md 9) ───────────────────────────────────────────────────────────
+
+/** The first of `name`0, `name`1, ... in a resource's group `group`. */
+const keyIn = (group: 0 | 1, name = 'k'): string => {
+  for (let i = 0; ; i++) if (slotOfText(name + i) >= 2048 === (group === 1)) return name + i
+}
+
+/** Of 100 seeds, those in which a reader of `latest` did not find the document it names, each write awaited. */
+const missed = async (shuffle: boolean, add: (server: any) => Promise<void>, read: (client: any, miss: () => void) => void): Promise<number> => {
+  let n = 0
+  for (let seed = 1; seed <= 100; seed++) {
+    const world = begin({ seed, shuffle })
+    const [server, client] = await both('docs')
+    let miss = false
+    read(client, () => { miss = true })
+    await world.advance(0)
+    await add(server)
+    await world.advance(0)
+    await world.close()
+    if (miss) n++
+  }
+  return n
+}
+
+seeds('T16: a client holds on while its resource is closed: its write and its link go on once a server opens it again', async () => {
+  const world = begin()
+  const [stock, client] = await both('stock')
+  const seen: unknown[] = []
+  client.data.a.connect((v: unknown) => { seen.push(v) })
+  await client.set(['a'], 1)
+  await stock.close()
+  let told = -1
+  void client.set(['a'], 2).then(() => { told = at() })
+  await world.advance('1s')
+  const again = await fero('stock', { server: true }) as any
+  await world.advance('2s')
+  assert.ok(told >= 1_000 && told < 3_000, `told at ${told} ms`)
+  assert.equal(again.data.a.get(), 2)
+  assert.equal(seen.at(-1), 2)
+})
+
+test('T12: an app that leans on order across partitions fails under the shuffle, and never without (world.3)', async () => {
+  const doc = keyIn(0, 'doc'), latest = keyIn(1, 'latest')
+  const add = async (server: any): Promise<void> => { await server.set([doc], 'its text'); await server.set([latest], doc) }
+  const read = (client: any, miss: () => void): void => {
+    const docs = new Map<string, unknown>()
+    client.data[doc].connect((v: unknown) => { docs.set(doc, v) })
+    client.data[latest].connect((v: string | undefined) => { if (v !== undefined && docs.get(v) === undefined) miss() })
+  }
+  const n = await missed(true, add, read)
+  assert.ok(n >= 20 && n <= 80, `${n} of 100 with the shuffle`)
+  assert.equal(await missed(false, add, read), 0)
+  // One row keeps its order.
+  const one = await missed(true, async (server) => {
+    await server.set([doc], { text: 'its text' })
+    await server.set([doc, 'latest'], true)
+  }, (client, miss) => { client.data[doc].connect((v: any) => { if (v?.latest === true && v.text === undefined) miss() }) })
+  assert.equal(one, 0)
+})
+
+test('T13, T14: under the shuffle each row\'s versions rise for every reader, all end with the rows a get() gives, and a get() is never behind its writer', async () => {
+  for (let seed = 1; seed <= 100; seed++) {
+    const world = begin({ seed })
+    const [, client] = await both('stock')
+    const keys = Array.from({ length: 12 }, (_, i) => `r${i}`)
+    const seen = keys.map((k) => { const told: unknown[] = []; client.data[k].connect((v: unknown) => { told.push(v) }); return told })
+    let all: any
+    client.data.connect((v: unknown) => { all = v })
+    const read: { key: string, value: any, version: string }[] = []
+    const loop = (async () => { for await (const { rec, version } of client.data.changes({ from: 'earliest' })) read.push({ key: rec.key[0], value: rec.value, version }) })()
+    const going: Promise<unknown>[] = []
+    for (let i = 1; i <= 100; i++) {
+      const key = keys[Math.floor(Math.random() * 12)] as string
+      const write = i % 9 === 0 ? client.remove([key]) : client.set([key], i)
+      if (i % 3 !== 0) going.push(write)
+      else {
+        await write
+        const got = await client.data[key].get()
+        assert.ok(i % 9 === 0 ? got === undefined : got === i, `seed ${seed}: the row its write ${i} left, not ${String(got)}`)
+      }
+    }
+    await Promise.all(going)
+    await world.advance(0)
+    const rows = await Promise.all(keys.map((k) => client.data[k].get()))
+    const rises = (told: readonly unknown[]): boolean => told.filter((v) => v !== undefined).every((v, i, a) => i === 0 || (v as number) > (a[i - 1] as number))
+    keys.forEach((k, i) => {
+      const told = seen[i] as unknown[], mine = read.filter((c) => c.key === k)
+      assert.ok(rises(told), `seed ${seed}: ${k} on its link: ${String(told)}`)
+      assert.ok(mine.every((c, j) => j === 0 || (mine[j - 1] as typeof c).version < c.version), `seed ${seed}: ${k} in changes()`)
+      assert.deepEqual([told.at(-1), all[k], mine.at(-1)?.value], [rows[i], rows[i], rows[i]], `seed ${seed}: ${k} at the end`)
+    })
+    await world.close()
+    await loop
+  }
+})
+
+test('T15: one seed tells its readers the same things in the same order, and without the shuffle they come in the journal\'s', async () => {
+  const keys = [keyIn(0), keyIn(1)]
+  const told = async (o: WorldOpts): Promise<string[]> => {
+    const world = begin(o)
+    const [server, client] = await both('stock')
+    const log: string[] = []
+    for (const k of keys) client.data[k].connect((v: unknown) => { if (v !== undefined) log.push(`${k} ${String(v)}`) })
+    await world.advance(0)
+    for (let i = 0; i < 40; i++) await server.set([keys[i % 2]], i)
+    await world.advance(0)
+    await world.close()
+    return log
+  }
+  const straight = Array.from({ length: 40 }, (_, i) => `${keys[i % 2]} ${i}`)
+  assert.deepEqual(await told({ shuffle: false }), straight)
+  const one = await told({ seed: 3 })
+  assert.deepEqual(await told({ seed: 3 }), one)
+  assert.notDeepEqual(one, straight)
+  assert.notDeepEqual(await told({ seed: 4 }), one)
 })

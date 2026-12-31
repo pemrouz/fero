@@ -24,6 +24,8 @@ export class Clock implements Timers {
   readonly #fill: (into: Uint8Array) => void
   /** Runs what waits, once, soon after something moved. */
   readonly #pump: () => void
+  /** Lets go of some of what is held back; false when nothing is. */
+  readonly #loosen: () => boolean
   /** The timers by the handle each was given, in the order they were set. */
   readonly #timers = new Map<object, Timer>()
   readonly #beats = new Set<Beat>()
@@ -31,11 +33,14 @@ export class Clock implements Timers {
   #moves = 0
   #waits = 0
   #pumping = false
+  /** The wait for stillness under way: one for all who ask, since each lets go of what is held. */
+  #rest: Promise<void> | null = null
 
-  constructor(start: number, fill: (into: Uint8Array) => void, pump: () => void) {
+  constructor(start: number, fill: (into: Uint8Array) => void, pump: () => void, loosen: () => boolean) {
     this.now = this.#start = start
     this.#fill = fill
     this.#pump = pump
+    this.#loosen = loosen
   }
 
   /** Something may wait to be handed out, or to be due now. */
@@ -45,7 +50,7 @@ export class Clock implements Timers {
     this.#pumping = true
     this.soon(() => {
       this.#pumping = false
-      this.run()
+      void this.still()
     })
   }
 
@@ -58,13 +63,22 @@ export class Clock implements Timers {
     }
   }
 
-  /** Resolves once nothing is left to happen at this time: two turns of the process with nothing moved. */
-  async still(): Promise<void> {
+  /** Resolves once nothing is left to happen at this time: two turns of the process with nothing moved, and nothing held back. */
+  still(): Promise<void> {
+    // What the caller did may move something yet.
+    this.#moves++
     this.run()
-    for (let quiet = 0, seen = -1; quiet < 2; quiet = seen === this.#moves && this.#waits === 0 ? quiet + 1 : 0) {
-      seen = this.#moves
-      await new Promise<void>((ok) => { real.setImmediate(ok) })
-    }
+    return this.#rest ??= this.#still()
+  }
+
+  async #still(): Promise<void> {
+    do {
+      for (let quiet = 0, seen = -1; quiet < 2; quiet = seen === this.#moves && this.#waits === 0 ? quiet + 1 : 0) {
+        seen = this.#moves
+        await new Promise<void>((ok) => { real.setImmediate(ok) })
+      }
+    } while (this.#loosen())
+    this.#rest = null
   }
 
   /** When something is next due, past now, or `until`. */

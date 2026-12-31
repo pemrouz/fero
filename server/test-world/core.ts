@@ -27,7 +27,7 @@ interface Exports {
   solo_in(len: number): number
   solo_out(): number
   solo_out_len(): number
-  solo_begin(len: number, lo: number, hi: number): void
+  solo_begin(len: number, lo: number, hi: number, shuffle: number): void
   solo_end(): void
   solo_run(lo: number, hi: number): number
   solo_line(kind: number, len: number): number
@@ -36,6 +36,7 @@ interface Exports {
   solo_frame(link: number, len: number): void
   solo_hang_up(link: number): void
   solo_next(): number
+  solo_loosen(): number
   solo_journal(): void
   panic_ptr(): number
   panic_len(): number
@@ -67,18 +68,20 @@ export class Core {
   #failed = false
   readonly #now: () => number
   readonly #moved: () => void
+  readonly #shuffle: boolean
   /** The main thread's wake while a server runs, else null. */
   #wake: (() => void) | null = null
   readonly #links = new Map<number, Ends>()
   #link = 0
 
-  /** `now`: the world's time. `moved` is told of every call that may leave something for `pump()`. */
-  constructor(now: () => number, moved: () => void) {
+  /** `now`: the world's time. `moved` is told of every call that may leave something for `pump()`. `shuffle`: whether changes are held back. */
+  constructor(now: () => number, moved: () => void, shuffle: boolean) {
     compiled ??= new WebAssembly.Module(readFileSync(moduleFile()))
     this.#x = spare ?? new WebAssembly.Instance(compiled).exports as Exports
     spare = null
     this.#now = now
     this.#moved = moved
+    this.#shuffle = shuffle
   }
 
   /** One call into the module. A fault in it is said with the words it left, and spends the world. */
@@ -108,7 +111,7 @@ export class Core {
       // The life's bytes; the module's server takes any project's name, since each client here gives the same.
       const life = new Uint8Array([...randomBytes(16), ...new TextEncoder().encode(PROJECT)])
       const now = this.#now()
-      this.#call((x) => { x.solo_begin(this.#put(life), now % TWO32, Math.floor(now / TWO32)) })
+      this.#call((x) => { x.solo_begin(this.#put(life), now % TWO32, Math.floor(now / TWO32), Number(this.#shuffle)) })
       this.#wake = wake
       this.#moved()
     },
@@ -181,6 +184,15 @@ export class Core {
       else this.#links.get(link)?.data(frame)
     }
     if (this.#call((x) => x.solo_woke()) !== 0) this.#wake()
+  }
+
+  /** Hands out one lane's changes held back on their way to a client (`world.3`); false when none are. */
+  loosen(): boolean {
+    const link = this.#wake === null ? 0 : this.#call((x) => x.solo_loosen())
+    if (link === 0) return false
+    this.#links.get(link)?.data(this.#out().slice())
+    this.#moved()
+    return true
   }
 
   /** Moves the server's time to `until`, or to the first before it at which something waits for `pump()`; gives the time it reached. */

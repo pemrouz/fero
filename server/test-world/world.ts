@@ -28,6 +28,11 @@ export interface WorldOpts {
   seed?: number
   /** The time it begins at: a Date or milliseconds since 1970, the start of 2030 in UTC unless given. */
   start?: When | number
+  /**
+   * Whether changes of different partitions come to a client in an order the seed draws, as they
+   * may live, each partition's own kept. On unless false.
+   */
+  shuffle?: boolean
 }
 
 /** A test's own world. */
@@ -56,18 +61,19 @@ const wrong = (detail: string, hint: string): FeroError => refused('config', '',
 
 /** Begins a world, and puts this process in it. */
 export const world = (opts: WorldOpts = {}): World => {
-  const { seed = 1, start = START, ...rest } = opts
+  const { seed = 1, start = START, shuffle = true, ...rest } = opts
   const more = Object.keys(rest)[0]
-  if (more !== undefined) throw wrong(`the option ${more}`, 'A world takes seed and start.')
+  if (more !== undefined) throw wrong(`the option ${more}`, 'A world takes seed, start and shuffle.')
   if (!Number.isSafeInteger(seed) || seed < 0) throw wrong(`a seed of ${String(seed)}`, 'Give seed as a whole number from 0.')
+  if (typeof shuffle !== 'boolean') throw wrong(`a shuffle of ${String(shuffle)}`, 'Give shuffle as true or false.')
   const from = dateMs(start) ?? start as number
   if (!Number.isSafeInteger(from) || from < 0 || from > MOST) throw wrong(`a start of ${String(start)}`, 'Give start as a Date, or as milliseconds since 1970.')
   if (worldOn()) throw wrong('a second world in this process', 'Close the first one: a process has one world at a time.')
   if (settingsNow() !== null || liveClient() !== null || startsNow() !== null) throw wrong('a world in a process with a live server or client', 'Make the world before the first open.')
 
   const fill = seeded(BigInt(seed))
-  const clock: Clock = new Clock(from, fill, () => { core.pump() })
-  const core = new Core(() => clock.now, () => { clock.moved() })
+  const clock: Clock = new Clock(from, fill, () => { core.pump() }, () => core.loosen())
+  const core = new Core(() => clock.now, () => { clock.moved() }, rule('world.3', () => shuffle, false))
   const names = new Set<string>()
   install({ now: () => clock.now, fill, binds: (name) => names.has(name), timers: clock, leaseMs: LEASE_MS })
   standIn(core.addon)
