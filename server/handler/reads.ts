@@ -24,7 +24,7 @@ import { type GetOpts, NAMED, aborted, endsOf, getArgs, leafAt, namedStep, withV
 import { keyToRead } from '../../client/src/key.ts'
 import { TIMEOUT } from '../../client/src/codec/code.ts'
 import { type Given } from './given.ts'
-import { Places, type Positions, atOrPast, past } from '../../client/src/positions.ts'
+import { type Places, type Positions, atOrPast, past } from '../../client/src/positions.ts'
 import { type Room, type Row, everyRow, placeOf, rowOf } from '../rows.ts'
 
 /** A point not reached is asked again this long after, while a read waits for it (server/DESIGN.md 2.13). */
@@ -102,7 +102,7 @@ const unsettled = (): void => {}
 export class Copy {
   readonly #main: Seams
   /** The place each slot is known to have here, by a row read or a point reached. */
-  readonly #held = new Places()
+  readonly #held: Places = new Map()
   /** The highest place a run was told in each slot, and its row, until the slot is known to have it. */
   readonly #ahead = new Map<number, { readonly at: Parts, readonly row: string }>()
   readonly #waiting = new Set<Read>()
@@ -119,6 +119,8 @@ export class Copy {
     const { name } = this.#main
     const opts = getArgs(name, args, steps.length === 0)
     if (opts instanceof FeroError) return Promise.reject(opts)
+    // The copy holds no place in the log to give (spec/METHODS.md).
+    if (opts.version && steps.length === 0) return Promise.reject(refused('bad-arg', name, { detail: 'get({ version: true }) of every row in a handler', hint: 'Call it on a row\'s lens: a handler reads every row with no version.' }))
     const key = keyToRead(name, steps)
     if (key instanceof FeroError) return Promise.reject(key)
     const named = [...key.rows, ...key.path]
@@ -154,7 +156,7 @@ export class Copy {
   /** The places told that the copy is not known to hold: the slot of `row`, or every slot. */
   #unheld(row: string | undefined): readonly SlotAt[] {
     const seen = this.#main.seen()
-    if (row === undefined) return [...new Set([...seen?.behind(this.#held) ?? [], ...this.#ahead.keys()])].flatMap((slot) => this.#behind(slot, seen, row))
+    if (row === undefined) return [...new Set([...seen?.behind(this.#held).map((x) => x[0]) ?? [], ...this.#ahead.keys()])].flatMap((slot) => this.#behind(slot, seen, row))
     return this.#behind(slotOfText(row), seen, row)
   }
 
@@ -165,7 +167,7 @@ export class Copy {
     const at = ahead === undefined || (mine !== undefined && past(mine, ahead.at)) ? mine : ahead.at
     if (at === undefined) return NONE
     const held = this.#held.get(slot)
-    if (held !== null && atOrPast(held, at)) return NONE
+    if (held !== undefined && atOrPast(held, at)) return NONE
     // A slot is applied in its order, so the row told of says it of every other row there, with no
     // point. The read's own row says it when it is looked at.
     if (at === ahead?.at && ahead.row !== row) {
@@ -182,7 +184,7 @@ export class Copy {
   #holds(places: readonly SlotAt[]): void {
     for (const { slot, at } of places) {
       const had = this.#held.get(slot)
-      if (had === null || past(at, had)) this.#held.set(slot, at)
+      if (had === undefined || past(at, had)) this.#held.set(slot, at)
       const ahead = this.#ahead.get(slot)
       if (ahead !== undefined && atOrPast(at, ahead.at)) this.#ahead.delete(slot)
     }

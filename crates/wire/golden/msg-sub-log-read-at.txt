@@ -1,0 +1,17 @@
+= {"form":"sub","sub":"16","resource":"07070707070707070707070707070707","selector":"4","mode":"2","group":"0","cursor":[],"key":null,"log":{"rows":[],"path":[],"start":["place"],"end":["entry",{"epoch":"0","index":"301","count":"2"}]},"at":{"epoch":"0","index":"300","count":"5"}}
+30                                               # SHAPES 7.2 field 1 verb: 0x30, SUB (11.1)
+02                                               # SHAPES 7.2 field 2 flags: bit 1, field 6 is a place
+21 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 33 bytes of body
+10                                               # SHAPES 7.6 SUB field 1 sub number: 16
+07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.6 SUB field 2 resource id: id16
+04                                               # SHAPES 7.6 SUB field 3 selector kind: 4 (11.8)
+02                                               # SHAPES 7.6 SUB field 4 mode: 2, log
+00 00                                            # SHAPES 7.6 SUB field 5 group number: u16, 0
+00 ac 02                                         # SHAPES 7.6 SUB field 6 cursor, a place, as SHAPES 3.3 field 8: a position, epoch 0, index 300
+05                                               # SHAPES 7.6 SUB field 6 cursor, a place, as SHAPES 3.3 field 8: records read: 5
+00                                               # SHAPES 7.6 SUB field 7 log read: the lens, as SHAPES 5.1 field 2: row key, 0 steps, the root
+00                                               # SHAPES 7.6 SUB field 7 log read: the lens: field path, 0 steps
+00                                               # SHAPES 7.6 SUB field 7 log read: start, u8: 0, after field 6's place
+04                                               # SHAPES 7.6 SUB field 7 log read: end, u8: 4, a place in the log
+00 ad 02                                         # SHAPES 7.6 SUB field 7 log read: end place, as SHAPES 3.3 field 8: a position, epoch 0, index 301
+02                                               # SHAPES 7.6 SUB field 7 log read: end place, as SHAPES 3.3 field 8: records read: 2

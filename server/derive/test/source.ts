@@ -27,7 +27,7 @@ export class Source implements Feed {
 
   nextSub(): number { return ++this.#n }
   sub(message: Uint8Array, fed: Fed): void {
-    this.subs.push({ sub: readSub(message.subarray(MESSAGE_HEAD)), fed, closed: false, served: 0 })
+    this.subs.push({ sub: readSub(message[1] as number, message.subarray(MESSAGE_HEAD)), fed, closed: false, served: 0 })
   }
   close(sub: number): void {
     const x = this.subs.find((y) => y.sub.sub === sub)

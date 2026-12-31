@@ -309,7 +309,7 @@ Its parts are counted as they come, so that a long picture is told from silence,
 
 **Never behind.** The client keeps the highest position it has seen in each slot, its floor (`positions.2`), and never shows a picture behind it. A whole that is not ready takes such a picture and is ready only once `DELTA`s bring it to the floor. Any other subscription drops it and goes to another member.
 
-A whole is ready when every group's picture is in, all 4,096 slots are covered and the floors are reached. A partition is ready at its own picture, or, when it reads a covering whole's rows, once the whole is at the floor held when it began.
+A whole is ready when every group's picture is in and the floors are reached. A picture names the slots something was written to; any other slot of the group stands at 0. A partition is ready at its own picture, or, when it reads a covering whole's rows, once the whole is at the floor held when it began.
 
 #### A `DELTA`
 
@@ -373,7 +373,7 @@ The handle has:
 
 A read that steps into an array by a name, not an index's text (`'01'`, `'-1'` and `'length'` are names), is `bad-path` (`lens.6`): `get()` rejects with it, and a link ends with it, its `ready` and `closed` rejecting, at its picture or at the first commit that makes it so; `value` throws it. A step past an array's end reads `undefined`. A log reader below a row reads such a name as a field.
 
-`get({ version: true })` on a row's or a field's lens gives a frozen `{ value, version }`, or `undefined` with no row (`get.3`). On the root it is `bad-arg`: its version, its place in the logs, is not built yet (V5-108 item 1). Two version texts compare with `<` only inside one partition.
+`get({ version: true })` on a row's or a field's lens gives a frozen `{ value, version }`, or `undefined` with no row (`get.3`). On the root the version is the resource's place, the text `c.cursor` gives (V5-110). Two row version texts compare with `<` only inside one partition.
 
 `get({ fresh: true })` always makes the trip, a held row's too (`get.3`; spec/READS.md picks 2 to 6). Its `SUB` has flag bit 0 and goes where an attempt of its group goes (2.4, "Routing"): to the leader, else to the next member in turn. The leader answers once its copy holds every write answered before the `SUB` came. `moved`, `retry` and a lost link send it on as they do a plain read, and teach the routes, so the next one goes to the right server. With `version` it gives both. On the root it is `bad-arg`: there is no one leader to ask.
 
@@ -472,7 +472,7 @@ A large picture is walked while its link has room, over many steps, and is still
 - **At the start** Node holds a place in the group's rows, and `flow` notes each slot's sequence and the ring's end.
 - **Rows as they stood.** Before an entry applies, Node saves a copy of each row it changes that the walk has not passed. The walk reads a copy where there is one. A leader change does not matter: only applied rows are read.
 - **After the last part** come the batches since the start, each once, as `DELTA`s. A batch that the ring drops meanwhile is kept for the picture.
-- **Room.** A row is taken only when what the link holds, the parts its pictures are writing, the row, two parts' heads and the place stay within the queue cap, or when the link has nothing on its way and writes no part, so a picture always moves. Two pictures that together pass the cap take turns.
+- **Room.** A row is taken only when what the link holds, the parts its pictures are writing, the row, two parts' heads and the place stay within half the queue cap, so the rest is for what comes while it is walked, or when the link has nothing on its way and writes no part, so a picture always moves. Two pictures that together pass the cap take turns.
 - **What counts.** The kept batches and the copies (each row's bytes and 128 more, `COPY`) count against the cap, apart from the bytes on their way. A picture that waits while many rows change can so end its link `backpressure`.
 - **A step's bound**: 4,096 places (`WALK_PLACES`) and 64 KiB of rows (`WALK_BYTES`) over all pictures, which take turns. Both are guesses. A walk stopped at the bound makes `Node::walk_owed` true, and the shell steps a `Tick` at once.
 - A hold goes when its walk ends, or when `flow` no longer waits for it: an `END`, a link gone, `backpressure`, a fault.
@@ -713,8 +713,8 @@ These run at the end of every seed that has the TypeScript clients, on every con
 | F-04 | At each callback a link's place never goes back, and its entries are the rows whose version moved since the last callback, every row whose value changed among them, each with its right type, row, `prev` and version |
 | M-rows | A link's rows are the plain fold at its place, at each callback and after the heal |
 | `total` | The sum of the rows, the sum kept from `c.diff` and the fold's sum agree |
-| M-cover | A ready whole's place names all 4,096 slots |
-| M-ryw | A write told `done` finds the selection that holds its row at or past its version |
+| M-cover | A ready whole's place names an entry of every group, and its slots are the fold's at that entry |
+| M-ryw | A write told `done` finds the selection that holds its row at or past its version, and so is the cursor of the app's link over it, a whole link's read beside the log at the seed's end |
 | M-mono | A `get` never gives a row older than one this process saw, or than what a method it called says it wrote |
 | M-order | A stream's changes in a slot commit in number order; a write whose number it skips was told `refused`; and a slot leader's own stream numbers a change by its slot sequence. A call on a row told `done` or `threw` changed it before its writer's later asks to that row did (`O1Def` of [models/call-stream](../models/call-stream/README.md)) |
 | M-inside | No code of block 140 reaches app code, and every rejection has a code, an outcome and a hint |
@@ -790,7 +790,7 @@ CL2 and CL6 read the client's own counters and CL5 reads `flow`'s, so none can c
 
 #### `churn`, the configuration that strains the live link
 
-It is `base` with `flow`'s dials made small, so pictures come in parts and a client away a while finds the ring gone past it: a ring of 1 KiB, a part cap of 24 bytes, a frame budget of 4 KiB, and a queue cap of 12 KiB on one kernel thread, or 8,256 bytes a thread on several. Its rows are `{ n }`, and its apps also:
+It is `base` with `flow`'s dials made small, so pictures come in parts and a client away a while finds the ring gone past it: a ring of 1 KiB, a part cap of 24 bytes, a frame budget of 64 bytes, and a queue cap of 256 bytes on one kernel thread, or 128 a thread on several. Its rows are `{ n }`, and its apps also:
 
 - remove rows, set the one field `n`, and write a row again before its last write is answered;
 - as client 0, hold row `p3` inside a whole of `orders`, by two links, then end the whole and keep the row;

@@ -138,8 +138,8 @@ const body = (kind: number, b: Uint8Array, at: number): Item => {
     }
     case ENDED: {
       const sub = r.varint()
-      const end = readEnd(b.subarray(r.at))
-      // The item's sub number and the END body's name one subscription (SHAPES 10.3 kind 11, 7.6).
+      const end = readEnd(0, b.subarray(r.at))
+      // The item's sub number and the END body's name one subscription (SHAPES 10.3 kind 11, 7.6), whose places are slots: no flag.
       if (end.sub !== sub) fail(at, kind, `sub ${sub} with an END body for sub ${end.sub}`)
       return { kind, sub, end }
     }

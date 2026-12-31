@@ -29,7 +29,7 @@ import { type LogRecord, type Numbers, type Outcome, isMarkStream, readOutcome, 
 import { type Head, readBatch } from '../src/codec/batch.ts'
 import { type Ask, type AskItem, type AskNumbers, type AskWrite, type Guard, type Op, putAsk, putAskMark, putAskWrite, readAsk, readAskItem, readAskWrite } from '../src/codec/ask.ts'
 import { type Message, CAP, ANSWER, ASK, CREDIT, DELTA, END, HELLO, PING, SNAP, SUB, beginFrame, putMessage, readFrame, readMessage, sealFrame } from '../src/codec/frame.ts'
-import { type SlotAt, checkCursor, putCursor, readCursorLoose } from '../src/codec/cursor.ts'
+import { type EntryAt, type SlotAt, checkCursor, putCursor, readCursorLoose } from '../src/codec/cursor.ts'
 import { putHello, readHello, readPing } from '../src/codec/link.ts'
 import { type Answer, type CheckAnswer, readAnswer } from '../src/codec/answer.ts'
 import { type Delta, type Snap, type Sub, type End, type LogRead, type Start, type Until, putCredit, putEnd, putSub, readDelta, readEnd, readSnap, readSub } from '../src/codec/flow.ts'
@@ -200,6 +200,11 @@ const answerJson = (a: Answer): J => ({
   ...(a.places == null ? {} : { places: slotsJson(a.places) }),
 })
 
+// An entry of a group's log: a SUB's and a log read's end with how many of its records were read, a SNAP's and an END's without.
+const entryOf = (j: J): EntryAt => ({ epoch: Number(j.epoch), index: Number(j.index), count: Number(j.count ?? 0) })
+const entryJson = (x: EntryAt): J => ({ epoch: String(x.epoch), index: String(x.index) })
+const placeJson = (x: EntryAt): J => ({ ...entryJson(x), count: String(x.count) })
+
 // A log read's start and end, as wire's golden test prints them: a kind, then what it names.
 const startOf = (j: J): Start => j[0] === 'version' ? { kind: 'version', version: partsOf(j[1]) }
   : j[0] === 'back' ? { kind: 'back', count: Number(j[1]) }
@@ -212,10 +217,12 @@ const startJson = (s: Start): J => s.kind === 'version' ? ['version', partsJson(
 const untilOf = (j: J): Until => j[0] === 'place' ? { kind: 'place', place: slotsOf(j[1]) }
   : j[0] === 'version' ? { kind: 'version', version: partsOf(j[1]) }
   : j[0] === 'time' ? { kind: 'time', ms: Number(j[1]) }
+  : j[0] === 'entry' ? { kind: 'entry', at: entryOf(j[1]) }
   : { kind: 'never' }
 const untilJson = (u: Until): J => u.kind === 'place' ? ['place', slotsJson(u.place)]
   : u.kind === 'version' ? ['version', partsJson(u.version)]
   : u.kind === 'time' ? ['time', String(u.ms)]
+  : u.kind === 'entry' ? ['entry', placeJson(u.at)]
   : ['never']
 const logOf = (j: J): LogRead => ({ rows: j.rows.map(stepOf), path: j.path.map(stepOf), start: startOf(j.start), end: untilOf(j.end) })
 const logJson = (l: LogRead): J => ({ rows: l.rows.map(stepJson), path: l.path.map(stepJson), start: startJson(l.start), end: untilJson(l.end) })
@@ -223,10 +230,12 @@ const logJson = (l: LogRead): J => ({ rows: l.rows.map(stepJson), path: l.path.m
 const subOf = (m: J): Sub => ({
   sub: Number(m.sub), resource: idOf(m.resource), selector: Number(m.selector), mode: Number(m.mode), group: Number(m.group),
   cursor: slotsOf(m.cursor), key: nullOr(m.key, (k: J) => k.map(stepOf)), ...(m.log === undefined ? {} : { log: logOf(m.log) }), ...(m.fresh === undefined ? {} : { fresh: m.fresh }),
+  ...(m.at === undefined ? {} : { at: entryOf(m.at) }),
 })
 const subJson = (s: Sub): J => ({
   sub: String(s.sub), resource: hex(s.resource), selector: String(s.selector), mode: String(s.mode), group: String(s.group),
   cursor: slotsJson(s.cursor), key: nullOr(s.key, (k) => k.map(stepJson)), ...(s.log === undefined ? {} : { log: logJson(s.log) }), ...(s.fresh === undefined ? {} : { fresh: s.fresh }),
+  ...(s.at == null ? {} : { at: placeJson(s.at) }),
 })
 // A SNAP's meaning names `cut` and `piece` only when set; its cut row, last of its rows, has
 // `whole` and `piece` in place of `value`.
@@ -234,30 +243,31 @@ const snapOf = (m: J): Snap => {
   const all: J[] = m.rows
   const cutRow = all.length > 0 && all[all.length - 1].whole !== undefined ? all[all.length - 1] : null
   return {
-    sub: Number(m.sub), first: m.first, last: m.last, cut: m.cut === true, place: nullOr(m.place, slotsOf),
+    sub: Number(m.sub), first: m.first, last: m.last, cut: m.cut === true, place: nullOr(m.place, slotsOf), at: m.at === undefined ? null : entryOf(m.at),
     piece: m.piece === undefined ? null : unhex(m.piece),
     rows: (cutRow === null ? all : all.slice(0, -1)).map((r: J) => ({ key: r.key.map(stepOf), version: partsOf(r.version), value: valueOf(r.value) })),
     head: cutRow === null ? null : { key: cutRow.key.map(stepOf), version: partsOf(cutRow.version), whole: Number(cutRow.whole), piece: unhex(cutRow.piece) },
   }
 }
 const snapJson = (s: Snap): J => ({
-  sub: String(s.sub), first: s.first, last: s.last, ...(s.cut ? { cut: true } : {}), place: nullOr(s.place, slotsJson),
+  sub: String(s.sub), first: s.first, last: s.last, ...(s.cut ? { cut: true } : {}), place: nullOr(s.place, slotsJson), ...(s.at === null ? {} : { at: entryJson(s.at) }),
   ...(s.piece === null ? {} : { piece: hex(s.piece) }),
   rows: [
     ...s.rows.map((r) => ({ key: r.key.map(stepJson), version: partsJson(r.version), value: valueJson(r.value) })),
     ...(s.head === null ? [] : [{ key: s.head.key.map(stepJson), version: partsJson(s.head.version), whole: String(s.head.whole), piece: hex(s.head.piece) }]),
   ],
 })
+// A whole link's DELTA is one whose runs say their index.
 const deltaOf = (m: J): Delta => ({
-  sub: Number(m.sub), touched: slotsOf(m.touched),
-  runs: m.runs.map((r: J) => ({ timeStep: Number(r.time_step), records: r.records.map(recordOf) })),
+  sub: Number(m.sub), touched: slotsOf(m.touched), whole: m.runs[0]?.index !== undefined,
+  runs: m.runs.map((r: J) => ({ timeStep: Number(r.time_step), index: Number(r.index ?? 0), records: r.records.map(recordOf) })),
 })
 const deltaJson = (d: Delta): J => ({
   sub: String(d.sub), touched: slotsJson(d.touched),
-  runs: d.runs.map((r) => ({ time_step: String(r.timeStep), records: r.records.map(recordJson) })),
+  runs: d.runs.map((r) => ({ time_step: String(r.timeStep), ...(d.whole ? { index: String(r.index) } : {}), records: r.records.map(recordJson) })),
 })
-const endOf = (m: J): End => ({ sub: Number(m.sub), code: Number(m.code), where: m.where, earliest: nullOr(m.earliest, slotsOf) })
-const endJson = (e: End): J => ({ sub: String(e.sub), code: String(e.code), where: e.where, earliest: nullOr(e.earliest, slotsJson) })
+const endOf = (m: J): End => ({ sub: Number(m.sub), code: Number(m.code), where: m.where, earliest: nullOr(m.earliest, slotsOf), ...(m.at === undefined ? {} : { at: entryOf(m.at) }) })
+const endJson = (e: End): J => ({ sub: String(e.sub), code: String(e.code), where: e.where, earliest: nullOr(e.earliest, slotsJson), ...(e.at == null ? {} : { at: entryJson(e.at) }) })
 
 /**
  * A form for one whole message of verb `verb`: written by `put`; read as wire's golden test reads
@@ -410,7 +420,7 @@ const FORMS: Record<string, Form> = {
     },
   },
   cursor: {
-    write: (w, m) => putCursor(w, { resource: idOf(m.resource), incarnation: Number(m.incarnation), slots: slotsOf(m.slots) }),
+    write: (w, m) => putCursor(w, { resource: idOf(m.resource), incarnation: Number(m.incarnation), place: m.slots !== undefined ? slotsOf(m.slots)[0] as SlotAt : m.groups.map((g: J) => ({ group: Number(g.group), ...entryOf(g) })) }),
     read: (r) => {
       // As wire's golden reader: the cursor, then nothing after it (Trailing), then the client's
       // own check of the incarnation, last.
@@ -423,7 +433,7 @@ const FORMS: Record<string, Form> = {
         r.at = at
         throw e
       }
-      return { resource: hex(c.resource), incarnation: String(c.incarnation), slots: slotsJson(c.slots) }
+      return { resource: hex(c.resource), incarnation: String(c.incarnation), ...('slot' in c.place ? { slots: slotsJson([c.place]) } : { groups: c.place.map((g) => ({ group: String(g.group), ...placeJson(g) })) }) }
     },
   },
   hello: message(HELLO,
@@ -438,10 +448,10 @@ const FORMS: Record<string, Form> = {
     (p) => ({ clock: String(p.clock), draining: p.draining, retiring: p.retiring })),
   ask: message(ASK, askOf, putAsk, (m) => readAsk(m.flags, m.body), askJson),
   answer: message(ANSWER, answerOf, putAnswer, (m) => readAnswer(m.flags, m.body), answerJson),
-  sub: message(SUB, subOf, putSub, (m) => readSub(m.body, m.flags), subJson),
+  sub: message(SUB, subOf, putSub, (m) => readSub(m.flags, m.body), subJson),
   snap: message(SNAP, snapOf, putSnap, (m) => readSnap(m.flags, m.body), snapJson),
-  delta: message(DELTA, deltaOf, putDelta, (m) => readDelta(m.body), deltaJson),
-  end: message(END, endOf, putEnd, (m) => readEnd(m.body), endJson),
+  delta: message(DELTA, deltaOf, putDelta, (m) => readDelta(m.flags, m.body), deltaJson),
+  end: message(END, endOf, putEnd, (m) => readEnd(m.flags, m.body), endJson),
   credit: message(CREDIT, (m) => ({ sub: Number(m.sub), bytes: Number(m.bytes) }), (w, c) => putCredit(w, c.sub, c.bytes), (m) => readCredit(m.body), (c) => ({ sub: String(c.sub), bytes: String(c.bytes) })),
 }
 

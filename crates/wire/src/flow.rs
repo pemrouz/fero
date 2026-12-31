@@ -2,10 +2,13 @@
 //!
 //! **`SUB`**: the sub number (`varint`), the resource id (`id16`), the
 //! selector kind (`u8`), the mode (`u8`), the group number (`u16`), the
-//! cursor's slots (3.3 fields 4 to 6, empty for "from now"), then the
+//! cursor's slots (3.3 fields 4 to 6, empty for "from now") or, with flag
+//! bit 1, a place in the group's log (3.3 field 8), then the
 //! selector's body: for kinds 2 and 3, a partition's key as 5.1's row-key
 //! list of exactly one step, the partition (`record-key.1`); for kind 4, a
-//! log read's. No flag. Selector kinds read here (11.8): 1 the whole
+//! log read's. Flag bit 0 is a fresh read's. A whole link and a root's log
+//! read name a place alone, never slots, and a whole link's has a count of
+//! 0. Selector kinds read here (11.8): 1 the whole
 //! resource, 2 one partition's link (since V5-49 item 3), 3 a one-time
 //! read and 4 a log read over a link; modes 1 `state` and 2 `log`. Kinds 2
 //! and 3 are state mode alone, kind 4 log mode alone; kind 1 in log mode
@@ -20,14 +23,17 @@
 //! cannot hold; its start, a `u8` and what it names: 0 after field 6's
 //! place, or now with none there, 1 `'earliest'`, 2 a version (a position),
 //! 3 a count back of 1 or more (`varint`), 4 a time (`varint`, ms since
-//! 1970); then its end, a `u8`: 0 none, 1 a place drawn as field 6 is, none
-//! for now, 2 a version, 3 a time. A version or a count back on the root's
-//! lens is [`Refused::BadCode`], and a place in field 6 beside starts 1, 2
-//! and 4 [`Refused::BadCursor`].
+//! 1970); then its end, a `u8`: 0 none, 1 a place as field 6's slots, none
+//! for now, 2 a version, 3 a time, 4 a place in the group's log. A version
+//! or a count back on the root's lens is [`Refused::BadCode`]; slots in
+//! field 6 beside starts 1, 2 and 4, a place there beside any start but 0,
+//! and slots on the root [`Refused::BadCursor`].
 //!
 //! **`SNAP`**, a picture: the sub number, the format (`u16`, 1), the part
 //! in the flags (bit 0 first, bit 1 last, bit 2 cut, bit 3 piece), the
-//! picture's place (3.3 fields 4 to 6) with the last part only, the count
+//! picture's place (3.3 fields 4 to 6) with the last part only, and with
+//! bit 4, a whole resource's, first the position of the group's last entry
+//! applied, then the slots something was written to, or none; the count
 //! of rows (`u32`, fixed so a writer fills it in last, as a batch's count),
 //! with bit 3 the piece that goes on a row cut before (`bytes`, one byte
 //! or more), then each row: its key (a row-key list), its version (a
@@ -50,13 +56,15 @@
 //! least one), the count of runs (`varint`, at least one), then each run: a
 //! time step (`varint`, milliseconds), a count of records (`varint`, at
 //! least one, since a run is one batch and a leader seals no batch of no
-//! record) and the records, as 5.2, the log's own bytes.
+//! record), with flag bit 0, a whole resource's, its entry's index in the
+//! group's log (the first run's whole, a later one's the step from the run
+//! before) and the records, as 5.2, the log's own bytes.
 //!
 //! **`END`**: the sub number, the code (`u8`): `moved` (141), `expired`
 //! (104), `retry` (142), `end` (143), `backpressure` (72), `bad-cursor`
 //! (105), `redeployed` (106) or `view-too-big` (107); where (`text`) with
 //! `moved`; the earliest place still kept (3.3 fields 4 to 6, at least one
-//! slot) with `expired`.
+//! slot, or with flag bit 0 an entry's position) with `expired`.
 //!
 //! **`CREDIT`**, a client's pacing of its link (spec/SURFACE.md 5.19,
 //! pick 1) or of one log reader on it (spec/LOG.md pick 8): the sub
@@ -95,7 +103,7 @@ use alloc::vec::Vec;
 
 use crate::change::{put_key, put_steps, Step, Steps};
 use crate::code;
-use crate::cursor::{put_slots, Empty, Slots};
+use crate::cursor::{put_place, put_slots, Empty, Place, Slots};
 use crate::frame::{begin_message, end_message, CREDIT, DELTA, END, SNAP, SUB};
 use crate::num::{ix64, len64, put_u16, put_u32, put_varint, Reader};
 use crate::record::Record;
@@ -130,6 +138,17 @@ pub const CUT: u8 = 1 << 2;
 /// `SNAP`'s flag bit 3: the part begins with the next piece of a row cut
 /// before.
 pub const PIECE: u8 = 1 << 3;
+/// `SNAP`'s flag bit 4: a whole resource's place, with the last part: an
+/// entry of the group's log, then the slots something was written to.
+pub const SNAP_AT: u8 = 1 << 4;
+/// `SUB`'s flag bit 0: a one-time read asked fresh (`get.3`; V5-107).
+pub const FRESH: u8 = 1;
+/// `SUB`'s flag bit 1: field 6 is a place in the group's log (V5-110).
+pub const SUB_AT: u8 = 1 << 1;
+/// `DELTA`'s flag bit 0: a whole resource's, each run with its index.
+pub const DELTA_AT: u8 = 1;
+/// `END`'s flag bit 0: its earliest place is an entry of the group's log.
+pub const END_AT: u8 = 1;
 /// The largest row, in bytes: 64 MiB (SHAPES 1). A cut row's whole length
 /// past it does not decode.
 pub const ROW_CAP: u64 = 1 << 26;
@@ -153,28 +172,14 @@ pub struct Sub<'a> {
     /// Field 6: the cursor's slots; none for "from now". For selector kind
     /// 2, one slot at most.
     pub cursor: Slots<'a>,
+    /// Field 6 with flag bit 1: a place in the group's log.
+    pub at: Option<Place>,
+    /// Flag bit 0: a one-time read asked fresh.
+    pub fresh: bool,
     /// Field 7: for selector kinds 2 and 3, the partition's key: one step.
     pub key: Option<Steps<'a>>,
     /// Field 7: for selector kind 4, the log read's body.
     pub log: Option<LogBody<'a>>,
-}
-
-/// A `SUB`'s flag bit 0: a one-time read asked fresh (`get.3`; V5-107).
-pub const FRESH: u8 = 1;
-
-impl Sub<'_> {
-    /// Whether the message's `flags` ask it fresh.
-    ///
-    /// # Errors
-    /// [`Refused::BadFlags`] for the bit beside any selector but a one-time
-    /// read's.
-    pub const fn fresh(&self, flags: u8) -> Result<bool, Refused> {
-        let fresh = flags & FRESH != 0;
-        if fresh && self.selector != ONE_READ {
-            return Err(Refused::BadFlags);
-        }
-        Ok(fresh)
-    }
 }
 
 /// A log read's body as a [`Sub`] holds it: read and checked with the
@@ -191,7 +196,7 @@ impl<'a> LogBody<'a> {
     /// None: the `SUB`'s read checked the bytes; a refusal is still named,
     /// as a read never panics.
     pub fn read(self) -> Result<LogRead<'a>, Refused> {
-        Reader::new(self.0).log_read(false)
+        Reader::new(self.0).log_read(None)
     }
 }
 
@@ -210,18 +215,32 @@ pub enum Start {
     Time(u64),
 }
 
-/// Where a log read ends: `P` is a place, its slots as read or to write.
+/// Where a log read ends: `P` is a place, as read ([`At`]) or to write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Until<P> {
     /// 0: nowhere; the reader goes on.
     Never,
-    /// 1: a place, drawn as field 6 is; with no slot, now.
+    /// 1: a place, its slots drawn as field 6's, none for now; 4: a place
+    /// in the group's log.
     Place(P),
     /// 2: after the commit that holds this version.
     Version(Version),
     /// 3: a writer time, ms since 1970.
     Time(u64),
 }
+
+/// Where a reader is: field 6 to write, a log read's end, or an `END`'s
+/// earliest place, whose entry has no count. `S` is its slots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum At<S> {
+    /// Its slots, each with its position; none for "from now".
+    Slots(S),
+    /// Its place in the group's log.
+    Entry(Place),
+}
+
+/// Slots to write, each with its position.
+pub type Places<'a> = &'a [(u16, Version)];
 
 /// A log read's body, read strictly: its lens's row key and field path,
 /// its start and its end.
@@ -235,7 +254,7 @@ pub struct LogRead<'a> {
     /// Its start.
     pub start: Start,
     /// Its end.
-    pub end: Until<Slots<'a>>,
+    pub end: Until<At<Slots<'a>>>,
 }
 
 /// Appends a `SUB` message's head, fields 1 to 6; gives where it starts.
@@ -246,15 +265,18 @@ fn begin_sub(
     selector: u8,
     mode: u8,
     group: u16,
-    cursor: &[(u16, Version)],
+    from: At<Places<'_>>,
 ) -> u64 {
-    let at = begin_message(out, SUB, 0);
+    let at = begin_message(out, SUB, if matches!(from, At::Entry(_)) { SUB_AT } else { 0 });
     put_varint(out, sub);
     out.extend_from_slice(resource);
     out.push(selector);
     out.push(mode);
     put_u16(out, group);
-    put_slots(out, cursor);
+    match from {
+        At::Slots(cursor) => put_slots(out, cursor),
+        At::Entry(p) => put_place(out, p),
+    }
     at
 }
 
@@ -274,15 +296,25 @@ pub fn put_sub(
     cursor: &[(u16, Version)],
     key: Option<&[Step<'_>]>,
 ) -> Result<(), Refused> {
-    let at = begin_sub(out, sub, resource, selector, mode, group, cursor);
+    let at = begin_sub(out, sub, resource, selector, mode, group, At::Slots(cursor));
     if let Some(steps) = key {
         put_steps(out, steps);
     }
     end_message(out, at, 0)
 }
 
-/// Appends a log read's `SUB` (selector kind 4, log mode): `cursor` as its
-/// slots, then its body, the lens's row key and field path, `start` and
+/// Appends a whole link's `SUB` (selector kind 1, state mode) from a place
+/// in the group's log.
+///
+/// # Errors
+/// As [`end_message`].
+pub fn put_whole(out: &mut Vec<u8>, sub: u64, resource: &[u8; 16], group: u16, at: Place) -> Result<(), Refused> {
+    let at = begin_sub(out, sub, resource, WHOLE, STATE, group, At::Entry(at));
+    end_message(out, at, 0)
+}
+
+/// Appends a log read's `SUB` (selector kind 4, log mode): `from` as its
+/// field 6, then its body, the lens's row key and field path, `start` and
 /// `end`. It writes what it is given; the read is the check.
 ///
 /// # Errors
@@ -293,12 +325,12 @@ pub fn put_log_read(
     sub: u64,
     resource: &[u8; 16],
     group: u16,
-    cursor: &[(u16, Version)],
+    from: At<Places<'_>>,
     lens: (&[Step<'_>], &[Step<'_>]),
     start: Start,
-    end: Until<&[(u16, Version)]>,
+    end: Until<At<Places<'_>>>,
 ) -> Result<(), Refused> {
-    let at = begin_sub(out, sub, resource, LOG_READ, LOG, group, cursor);
+    let at = begin_sub(out, sub, resource, LOG_READ, LOG, group, from);
     put_key(out, lens.0, lens.1);
     match start {
         Start::Place => out.push(0),
@@ -309,7 +341,8 @@ pub fn put_log_read(
     }
     match end {
         Until::Never => out.push(0),
-        Until::Place(p) => put_coded(out, 1, |o| put_slots(o, p)),
+        Until::Place(At::Slots(p)) => put_coded(out, 1, |o| put_slots(o, p)),
+        Until::Place(At::Entry(p)) => put_coded(out, 4, |o| put_place(o, p)),
         Until::Version(v) => put_coded(out, 2, |o| put_position(o, v)),
         Until::Time(ms) => put_coded(out, 3, |o| put_varint(o, ms)),
     }
@@ -334,8 +367,9 @@ fn row_key<'a>(r: &mut Reader<'a>) -> Result<Steps<'a>, Refused> {
 }
 
 impl<'a> Reader<'a> {
-    /// A log read's body; `placed` says field 6 holds a slot.
-    fn log_read(&mut self, placed: bool) -> Result<LogRead<'a>, Refused> {
+    /// A log read's body, with the `SUB`'s field 6 beside it to check: how
+    /// many slots it names, or none for a place in the group's log.
+    fn log_read(&mut self, beside: Option<Option<u64>>) -> Result<LogRead<'a>, Refused> {
         let mut r = *self;
         let rows = r.steps()?;
         // A lens names the root, a partition or a row (spec/LOG.md pick 1).
@@ -349,13 +383,19 @@ impl<'a> Reader<'a> {
         }
         // A version and a count back name one partition's commits; a
         // place in field 6 beside a start that names its own would be a
-        // second start.
+        // second start. The root's place is the group's log's alone, and a
+        // count back starts from a slot's.
         let root = rows.left() == 0;
         let code = r.u8()?;
         if code > 4 || (root && matches!(code, 2 | 3)) {
             return Err(Refused::BadCode);
         }
-        if placed && matches!(code, 1 | 2 | 4) {
+        let second = match beside {
+            Some(Some(slots)) => slots > 0 && (root || matches!(code, 1 | 2 | 4)),
+            Some(None) => code != 0,
+            None => false,
+        };
+        if second {
             return Err(Refused::BadCursor);
         }
         let start = match code {
@@ -369,33 +409,41 @@ impl<'a> Reader<'a> {
             _ => Start::Time(r.varint()?),
         };
         let code = r.u8()?;
-        if code > 3 || (root && code == 2) {
+        if code > 4 || (root && code == 2) {
             return Err(Refused::BadCode);
         }
         let end = match code {
             0 => Until::Never,
-            1 => Until::Place(r.slots(Empty::Allowed)?),
+            1 => match r.slots(Empty::Allowed)? {
+                p if root && p.left() > 0 => return Err(Refused::BadCursor),
+                p => Until::Place(At::Slots(p)),
+            },
             2 => Until::Version(r.position()?),
-            _ => Until::Time(r.varint()?),
+            3 => Until::Time(r.varint()?),
+            _ => Until::Place(At::Entry(r.place()?)),
         };
         *self = r;
         Ok(LogRead { rows, path, start, end })
     }
 }
 
-/// Reads a `SUB`'s body; its flag is [`Sub::fresh`]'s to read.
+/// Reads a `SUB`'s flags and body.
 ///
 /// # Errors
 /// In the order the fields are read: [`Refused::BadCode`] for a selector
 /// kind other than 1 to 4, a mode other than 1 or 2, a partition's link or
-/// a one-time read in log mode, or a log read in state mode; as
-/// [`Reader::slots`] for the cursor, and [`Refused::BadCursor`] for a
-/// partition's link whose cursor names more than one slot;
+/// a one-time read in log mode, or a log read in state mode;
+/// [`Refused::BadFlags`] for bit 0 beside any selector but a one-time
+/// read's, or bit 1 beside any but a whole link's or a log read's; as
+/// [`Reader::slots`] or [`Reader::place`] for the cursor;
+/// [`Refused::BadCursor`] for a whole link's that names a slot, or a
+/// partition's link's that names more than one, and [`Refused::BadCount`]
+/// for a whole link's place read in part;
 /// [`Refused::EmptyKey`] for a partition's key with no step,
 /// [`Refused::BadCount`] for one of more than one step; a log read's body
 /// as the module's head says; [`Refused::Trailing`]; and as the readers of
 /// each field.
-pub fn sub(body: &[u8]) -> Result<Sub<'_>, Refused> {
+pub fn sub(flags: u8, body: &[u8]) -> Result<Sub<'_>, Refused> {
     let mut r = Reader::new(body);
     let sub = r.varint()?;
     let resource = r.take16()?;
@@ -410,12 +458,22 @@ pub fn sub(body: &[u8]) -> Result<Sub<'_>, Refused> {
     if !fits {
         return Err(Refused::BadCode);
     }
+    let whole = selector == WHOLE && mode == STATE;
+    let fresh = flags & FRESH != 0;
+    if (fresh && selector != ONE_READ) || (flags & SUB_AT != 0 && !whole && selector != LOG_READ) {
+        return Err(Refused::BadFlags);
+    }
     let group = r.u16()?;
-    let cursor = r.slots(Empty::Allowed)?;
-    // A partition's cursor names the partition's slot alone (7.6 field 6);
-    // a one-time read's is not limited.
-    if selector == PARTITION && cursor.left() > 1 {
+    let at = if flags & SUB_AT != 0 { Some(r.place()?) } else { None };
+    let cursor = if at.is_none() { r.slots(Empty::Allowed)? } else { Slots::NONE };
+    // A whole link's place is the group's log's alone, and a picture is
+    // never of part of an entry. A partition's cursor names the partition's
+    // slot alone (7.6 field 6); a one-time read's is not limited.
+    if (whole && cursor.left() > 0) || (selector == PARTITION && cursor.left() > 1) {
         return Err(Refused::BadCursor);
+    }
+    if whole && at.is_some_and(|p| p.count > 0) {
+        return Err(Refused::BadCount);
     }
     // A partition's key is exactly one step, the partition (7.6 field 7,
     // `record-key.1`).
@@ -425,7 +483,7 @@ pub fn sub(body: &[u8]) -> Result<Sub<'_>, Refused> {
     }
     let log = if selector == LOG_READ {
         let from = r;
-        r.log_read(cursor.left() > 0)?;
+        r.log_read(Some(at.is_none().then(|| cursor.left())))?;
         Some(LogBody(r.since(from)))
     } else {
         None
@@ -433,7 +491,7 @@ pub fn sub(body: &[u8]) -> Result<Sub<'_>, Refused> {
     if !r.is_done() {
         return Err(Refused::Trailing);
     }
-    Ok(Sub { sub, resource, selector, mode, group, cursor, key, log })
+    Ok(Sub { sub, resource, selector, mode, group, cursor, at, fresh, key, log })
 }
 
 /// Where a `SNAP` begun by [`begin_snap`] starts in its buffer, and where
@@ -446,52 +504,29 @@ pub struct SnapAt {
     pub count: u64,
 }
 
-/// Which part of a picture a `SNAP` is: its four flags.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SnapPart {
-    /// Bit 0: the first part.
-    pub first: bool,
-    /// Bit 1: the last part, which carries the place.
-    pub last: bool,
-    /// Bit 2: the part ends inside a row.
-    pub cut: bool,
-    /// Bit 3: the part begins with the next piece of a row cut before.
-    pub piece: bool,
-}
-
-impl SnapPart {
-    /// The flags byte.
-    #[must_use]
-    pub const fn flags(self) -> u8 {
-        (if self.first { FIRST } else { 0 })
-            | (if self.last { LAST } else { 0 })
-            | (if self.cut { CUT } else { 0 })
-            | (if self.piece { PIECE } else { 0 })
-    }
-}
-
 /// Begins a `SNAP` message and appends its head: the sub number, format 1,
-/// the part in the flags, the place with the last part (`place`, written
-/// only when `part.last` is set), and room for the count of rows. The
-/// caller appends, in order, the leading piece with `part.piece`
-/// ([`put_piece`]), the rows as they come ([`put_row`]), and with
-/// `part.cut` the cut row last ([`put_cut_row`]), then ends the message
-/// with [`end_snap`].
-pub fn begin_part(out: &mut Vec<u8>, sub: u64, part: SnapPart, place: &[(u16, Version)]) -> SnapAt {
-    let message = begin_message(out, SNAP, part.flags());
+/// `part`, the flags that say which part it is ([`FIRST`], [`LAST`],
+/// [`CUT`] and [`PIECE`]), the place with the last part alone (`at`, a whole
+/// resource's entry, then the slots `place`), and room for the count of
+/// rows. The caller appends, in order, the leading piece with [`PIECE`]
+/// ([`put_piece`]), the rows as they come ([`put_row`]), and with [`CUT`]
+/// the cut row last ([`put_cut_row`]), then ends the message with
+/// [`end_snap`].
+pub fn begin_snap(out: &mut Vec<u8>, sub: u64, part: u8, at: Option<Version>, place: &[(u16, Version)]) -> SnapAt {
+    let last = part & LAST != 0;
+    let at = at.filter(|_| last);
+    let message = begin_message(out, SNAP, part | if at.is_some() { SNAP_AT } else { 0 });
     put_varint(out, sub);
     put_u16(out, ROWS);
-    if part.last {
+    if let Some(at) = at {
+        put_position(out, at);
+    }
+    if last {
         put_slots(out, place);
     }
     let count = len64(out);
     put_u32(out, 0);
     SnapAt { message, count }
-}
-
-/// [`begin_part`] for a part that holds whole rows alone.
-pub fn begin_snap(out: &mut Vec<u8>, sub: u64, first: bool, last: bool, place: &[(u16, Version)]) -> SnapAt {
-    begin_part(out, sub, SnapPart { first, last, cut: false, piece: false }, place)
 }
 
 /// Ends a `SNAP` begun at `at`: fills in its count of rows, `rows`, then
@@ -630,7 +665,9 @@ pub struct Snap<'a> {
     pub last: bool,
     /// Field 3, flag bit 2: the last row is cut.
     pub cut: bool,
-    /// Field 4, with the last part.
+    /// Field 4 with flag bit 4: a whole resource's entry.
+    pub at: Option<Version>,
+    /// Field 4's slots, with the last part.
     pub place: Option<Slots<'a>>,
     /// With flag bit 3, the piece that goes on the row cut before.
     pub piece: Option<&'a [u8]>,
@@ -642,10 +679,11 @@ pub struct Snap<'a> {
 /// keep a wide object's keys in.
 ///
 /// # Errors
-/// [`Refused::BadFlags`] for a first part with a leading piece, or a last
-/// part that ends inside a row; [`Refused::BadCode`] for a format other
-/// than 1; as [`Reader::slots`] for the place, which holds at least one
-/// slot; [`Refused::BadCount`] for a part of no row and no piece that is
+/// [`Refused::BadFlags`] for a first part with a leading piece, a last
+/// part that ends inside a row, or an entry with a part not the last;
+/// [`Refused::BadCode`] for a format other than 1; as [`Reader::position`]
+/// for the entry and [`Reader::slots`] for the slots, at least one but
+/// beside an entry; [`Refused::BadCount`] for a part of no row and no piece that is
 /// not the last; [`Refused::BadLength`] for a piece of no byte, or a cut
 /// row's first piece as long as its whole length or longer;
 /// [`Refused::TooBig`] for a whole length past [`ROW_CAP`];
@@ -657,7 +695,8 @@ pub fn snap<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Snap<'a>, 
     let (first, last, cut, piece) = (flags & FIRST != 0, flags & LAST != 0, flags & CUT != 0, flags & PIECE != 0);
     // No row is cut before the first part, and the last never ends inside
     // one: the picture holds every row whole once joined.
-    if (first && piece) || (last && cut) {
+    let placed = flags & SNAP_AT != 0;
+    if (first && piece) || (last && cut) || (placed && !last) {
         return Err(Refused::BadFlags);
     }
     let mut r = Reader::new(body);
@@ -665,7 +704,8 @@ pub fn snap<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Snap<'a>, 
     if r.u16()? != ROWS {
         return Err(Refused::BadCode);
     }
-    let place = if last { Some(r.slots(Empty::Refused)?) } else { None };
+    let at = if placed { Some(r.position()?) } else { None };
+    let place = if last { Some(r.slots(if placed { Empty::Allowed } else { Empty::Refused })?) } else { None };
     let count = u64::from(r.u32()?);
     // A part that is not the last holds a row or a piece: one of neither
     // says nothing, and a picture with or without it would be two forms.
@@ -696,15 +736,15 @@ pub fn snap<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Snap<'a>, 
     if !r.is_done() {
         return Err(Refused::Trailing);
     }
-    Ok(Snap { sub, first, last, cut, place, piece: lead, rows })
+    Ok(Snap { sub, first, last, cut, at, place, piece: lead, rows })
 }
 
 /// Begins a `DELTA` message and appends its head: the sub number, the
 /// slots touched and the count of runs; gives where the message starts.
 /// The caller appends each run ([`put_run`], then its records) and ends
-/// the message.
-pub fn begin_delta(out: &mut Vec<u8>, sub: u64, touched: &[(u16, Version)], runs: u64) -> u64 {
-    let at = begin_delta_of(out, sub);
+/// the message. With `whole`, each run says its entry's index.
+pub fn begin_delta(out: &mut Vec<u8>, sub: u64, whole: bool, touched: &[(u16, Version)], runs: u64) -> u64 {
+    let at = begin_delta_of(out, sub, whole);
     put_delta_head(out, touched, runs);
     at
 }
@@ -712,8 +752,8 @@ pub fn begin_delta(out: &mut Vec<u8>, sub: u64, touched: &[(u16, Version)], runs
 /// Begins a `DELTA` message and appends its sub number alone; gives where
 /// the message starts. The rest of its head ([`put_delta_head`]) and its
 /// runs follow, written here or kept from another subscription's.
-pub fn begin_delta_of(out: &mut Vec<u8>, sub: u64) -> u64 {
-    let at = begin_message(out, DELTA, 0);
+pub fn begin_delta_of(out: &mut Vec<u8>, sub: u64, whole: bool) -> u64 {
+    let at = begin_message(out, DELTA, if whole { DELTA_AT } else { 0 });
     put_varint(out, sub);
     at
 }
@@ -725,11 +765,16 @@ pub fn put_delta_head(out: &mut Vec<u8>, touched: &[(u16, Version)], runs: u64) 
     put_varint(out, runs);
 }
 
-/// Appends a run's head: its time step and its count of records. The
-/// records follow, as the log's own bytes.
-pub fn put_run(out: &mut Vec<u8>, time_step: u64, count: u64) {
+/// Appends a run's head: its time step, its count of records and, in a
+/// whole resource's `DELTA`, its index: the first run's whole, a later
+/// one's the step from the run before. The records follow, as the log's own
+/// bytes.
+pub fn put_run(out: &mut Vec<u8>, time_step: u64, count: u64, index: Option<u64>) {
     put_varint(out, time_step);
     put_varint(out, count);
+    if let Some(index) = index {
+        put_varint(out, index);
+    }
 }
 
 /// One run of a `DELTA`, read strictly.
@@ -739,6 +784,9 @@ pub struct Run<'a> {
     pub time_step: u64,
     /// How many records it holds.
     pub count: u64,
+    /// In a whole resource's `DELTA`, its entry's index in the group's log;
+    /// 0 in any other.
+    pub index: u64,
     /// The records' bytes, each read strictly.
     pub bytes: &'a [u8],
 }
@@ -775,6 +823,8 @@ impl<'a> Iterator for RunRecords<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Runs<'a> {
     left: u64,
+    /// The index of the run before, in a whole resource's `DELTA`.
+    after: Option<u64>,
     r: Reader<'a>,
 }
 
@@ -785,16 +835,18 @@ impl<'a> Iterator for Runs<'a> {
         if self.left == 0 {
             return None;
         }
-        let run = self.r.delta_run(None).ok()?;
+        let run = self.r.delta_run(self.after, None).ok()?;
         self.left -= 1;
+        self.after = self.after.map(|_| run.index);
         Some(run)
     }
 }
 
 impl<'a> Reader<'a> {
-    /// One run: its time step, count and records, read strictly with
-    /// `keys`, or by their structure without.
-    fn delta_run(&mut self, mut keys: Option<&mut Keys>) -> Result<Run<'a>, Refused> {
+    /// One run: its time step, its count, its index with `after`, the index
+    /// before it, and its records, read strictly with `keys`, or by their
+    /// structure without.
+    fn delta_run(&mut self, after: Option<u64>, mut keys: Option<&mut Keys>) -> Result<Run<'a>, Refused> {
         let mut r = *self;
         let time_step = r.varint()?;
         let count = r.varint()?;
@@ -804,6 +856,14 @@ impl<'a> Reader<'a> {
         if count == 0 {
             return Err(Refused::BadCount);
         }
+        // Two runs are two entries, so an index rises; none is 0.
+        let index = match after {
+            None => 0,
+            Some(after) => {
+                let step = r.varint()?;
+                after.checked_add(step).filter(|_| step > 0).ok_or(Refused::BadCount)?
+            }
+        };
         let first = r;
         for _ in 0..count {
             match keys.as_deref_mut() {
@@ -813,7 +873,7 @@ impl<'a> Reader<'a> {
         }
         let bytes = r.since(first);
         *self = r;
-        Ok(Run { time_step, count, bytes })
+        Ok(Run { time_step, count, index, bytes })
     }
 }
 
@@ -824,19 +884,19 @@ pub struct Delta<'a> {
     pub sub: u64,
     /// Field 2: at least one slot.
     pub touched: Slots<'a>,
-    /// Fields 3 to 6.
+    /// Whether it is a whole resource's, each run with its index.
+    pub whole: bool,
+    /// Fields 3 to 7.
     pub runs: Runs<'a>,
 }
 
-/// Reads a `DELTA`'s body. It has no flag: the frame's walk refused any.
-/// `keys` is the room the records' values keep a wide object's keys in.
+/// Reads a `DELTA`'s flags and body. `keys` is the room the records' values keep a wide object's keys in.
 ///
 /// # Errors
 /// As [`Reader::slots`] for the slots touched, which hold at least one;
-/// [`Refused::BadCount`] for no run or a run of no record; as
-/// [`Reader::record`] for each
-/// record; [`Refused::Trailing`] for bytes after the last run.
-pub fn delta<'a>(body: &'a [u8], keys: &mut Keys) -> Result<Delta<'a>, Refused> {
+/// [`Refused::BadCount`] for no run, a run of no record, or an index's step
+/// of 0 or past a `u64`; as [`Reader::record`] for each record; [`Refused::Trailing`] for bytes after the last run.
+pub fn delta<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Delta<'a>, Refused> {
     let mut r = Reader::new(body);
     let sub = r.varint()?;
     let touched = r.slots(Empty::Refused)?;
@@ -845,14 +905,17 @@ pub fn delta<'a>(body: &'a [u8], keys: &mut Keys) -> Result<Delta<'a>, Refused> 
         return Err(Refused::BadCount);
     }
     let first = r;
+    let whole = flags & DELTA_AT != 0;
+    let mut after = whole.then_some(0);
     for _ in 0..count {
-        r.delta_run(Some(keys))?;
+        let index = r.delta_run(after, Some(keys))?.index;
+        after = after.map(|_| index);
     }
-    let runs = Runs { left: count, r: Reader::new(r.since(first)) };
+    let runs = Runs { left: count, after: whole.then_some(0), r: Reader::new(r.since(first)) };
     if !r.is_done() {
         return Err(Refused::Trailing);
     }
-    Ok(Delta { sub, touched, runs })
+    Ok(Delta { sub, touched, whole, runs })
 }
 
 /// An `END`, read strictly, or to write.
@@ -864,8 +927,10 @@ pub struct End<'a> {
     pub code: u8,
     /// Field 3, with `moved`.
     pub moved_to: Option<&'a str>,
-    /// Field 4, with `expired`.
+    /// Field 4, with `expired`, as slots.
     pub earliest: Option<Slots<'a>>,
+    /// Field 4 with flag bit 0: a whole resource's, the last entry gone.
+    pub at: Option<Version>,
 }
 
 /// Appends an `END` message: `moved_to` is written with `moved` and
@@ -879,39 +944,49 @@ pub fn put_end(
     sub: u64,
     code: u8,
     moved_to: Option<&str>,
-    earliest: Option<&[(u16, Version)]>,
+    earliest: Option<At<Places<'_>>>,
 ) -> Result<(), Refused> {
-    let at = begin_message(out, END, 0);
+    let earliest = (code == EXPIRED).then(|| earliest.unwrap_or(At::Slots(&[])));
+    let at = begin_message(out, END, if matches!(earliest, Some(At::Entry(_))) { END_AT } else { 0 });
     put_varint(out, sub);
     out.push(code);
     if code == MOVED {
         put_text(out, moved_to.unwrap_or(""));
     }
-    if code == EXPIRED {
-        put_slots(out, earliest.unwrap_or(&[]));
+    match earliest {
+        Some(At::Slots(slots)) => put_slots(out, slots),
+        Some(At::Entry(p)) => put_position(out, p.at),
+        None => {}
     }
     end_message(out, at, 0)
 }
 
-/// Reads an `END`'s body. It has no flag: the frame's walk refused any.
+/// Reads an `END`'s flags and body.
 ///
 /// # Errors
-/// [`Refused::BadCode`] for a code 7.6 does not name for `END`; as
-/// [`Reader::slots`] for the earliest place, which holds at least one slot;
+/// [`Refused::BadCode`] for a code 7.6 does not name for `END`;
+/// [`Refused::BadFlags`] for bit 0 beside any code but `expired`; as
+/// [`Reader::slots`] for the earliest place, at least one slot, or
+/// [`Reader::position`] for a whole resource's;
 /// [`Refused::Trailing`]; and as the readers of each field.
-pub fn end(body: &[u8]) -> Result<End<'_>, Refused> {
+pub fn end(flags: u8, body: &[u8]) -> Result<End<'_>, Refused> {
     let mut r = Reader::new(body);
     let sub = r.varint()?;
     let code = r.u8()?;
     if !matches!(code, MOVED | EXPIRED | RETRY | code::END | BACKPRESSURE | BAD_CURSOR | REDEPLOYED | VIEW_TOO_BIG) {
         return Err(Refused::BadCode);
     }
+    let whole = flags & END_AT != 0;
+    if whole && code != EXPIRED {
+        return Err(Refused::BadFlags);
+    }
     let moved_to = if code == MOVED { Some(r.text()?) } else { None };
-    let earliest = if code == EXPIRED { Some(r.slots(Empty::Refused)?) } else { None };
+    let at = if whole { Some(r.position()?) } else { None };
+    let earliest = if code == EXPIRED && !whole { Some(r.slots(Empty::Refused)?) } else { None };
     if !r.is_done() {
         return Err(Refused::Trailing);
     }
-    Ok(End { sub, code, moved_to, earliest })
+    Ok(End { sub, code, moved_to, earliest, at })
 }
 
 /// Appends a `CREDIT` message: sub `sub`, 0 for the link's, then `bytes`.

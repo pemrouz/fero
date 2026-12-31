@@ -208,7 +208,7 @@ fn credits_read(f: &[u8]) -> Option<Vec<u64>> {
 
 /// The socket's room: the bytes a client link on `pace` carries that its
 /// client has not read, past which the rest wait.
-const SOCKET: u64 = 4 << 10;
+const SOCKET: u64 = 64;
 
 /// What `pace` draws of a seed, apart from the executive's stream and the
 /// servers' own, so no other draw moves.
@@ -257,9 +257,9 @@ impl Pace {
 
 impl FullConfig {
     /// `pace` (spec/SURFACE.md 5.1, 5.19): `base`'s world with a socket of
-    /// 4 KiB on each client link, `flow`'s ring at 1 KiB, its pictures in
-    /// parts of 24 bytes as on `churn`, its queues at 16 KiB and its frames
-    /// at 4 KiB, so a reader that stops is held back and one that grants
+    /// 64 bytes on each client link, `flow`'s ring at 1 KiB, its pictures in
+    /// parts of 24 bytes as on `churn`, its queues at 256 bytes and its
+    /// frames at 64, so a reader that stops is held back and one that grants
     /// little is paused, skips, or is cut. Every client's
     /// links are cut at one tick, drawn ([`Pace`]). The Rust driver's reader
     /// grants a window drawn from 0 to 64 KiB and stops reading once; the
@@ -269,9 +269,9 @@ impl FullConfig {
         name: "pace",
         ring_cap: 1 << 10,
         part_cap: 24,
-        queue_cap: 16 << 10,
-        thread_queue_cap: 16 << 10,
-        frame_budget: 4 << 10,
+        queue_cap: 256,
+        thread_queue_cap: 256,
+        frame_budget: 64,
         pace: true,
         ..FullConfig::BASE
     };
@@ -716,14 +716,15 @@ pub fn fold(rows: &mut Held, change: &Change<'_>, seq: u64) -> Result<(), String
 
 impl FullWorld {
     /// `skip`'s truth: the rows of group `group` of resource `name` at a
-    /// picture's place, each slot's sequence there (a slot not named is at
-    /// 0). It folds the records of every entry a copy applied this seed, as
-    /// a disk holds it at its term, each at or below its slot's sequence.
+    /// picture's place, the entry `at` and each slot's sequence there (a
+    /// slot not named is at 0). It folds the records of every entry a copy
+    /// applied this seed, as a disk holds it at its term, up to `at`.
     ///
     /// # Errors
     /// An entry applied that no disk holds at its term, one that does not
-    /// read, or a change the fold does not read.
-    pub fn rows_at(&self, name: &str, group: u16, place: &[(u16, u64)]) -> Result<Held, String> {
+    /// read, a change the fold does not read, or a place whose slots do not
+    /// stand where its entry left them.
+    pub fn rows_at(&self, name: &str, group: u16, at: u64, place: &[(u16, u64)]) -> Result<Held, String> {
         let id = self.id(name);
         let mut keys = wire::value::Keys::default();
         let mut rows = Held::new();
@@ -747,7 +748,11 @@ impl FullWorld {
             for rec in b.records() {
                 let Body::Change { change, .. } = rec.body else { continue };
                 let slot = change.slot(SLOT_MASK);
-                if rec.seq <= place.iter().find(|p| p.0 == slot).map_or(0, |p| p.1) {
+                let had = rec.seq <= place.iter().find(|p| p.0 == slot).map_or(0, |p| p.1);
+                if had != (index <= at) {
+                    return Err(format!("a picture at entry {at}, slot {slot} there: {had} of entry {index}'s change"));
+                }
+                if had {
                     fold(&mut rows, &change, rec.seq)?;
                 }
             }

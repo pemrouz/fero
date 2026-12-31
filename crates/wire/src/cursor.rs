@@ -1,18 +1,19 @@
-//! A cursor (SHAPES 3.3): where a reader is, one position per slot.
+//! A reader's place (SHAPES 3.3): one position per slot, or, a whole
+//! resource's in one group, an entry of the group's log. A cursor's text is
+//! the client's alone to read, so its head (format, resource, incarnation)
+//! has no reader here.
 //!
 //! | # | Field | Bytes |
 //! |---|---|---|
-//! | 1 | format | `u8`: 1, the one layout slice 1 reads |
-//! | 2 | resource id | `id16` |
-//! | 3 | incarnation | `varint` |
 //! | 4 | count | `varint`, at most 4,096 |
 //! | 5 | per slot: slot | `u16`, below 4,096 |
 //! | 6 | per slot: position | as 3.1 |
+//! | 8 | a group's place | a position as 3.1, then a count, `varint` |
 //!
-//! Fields 4 to 6 alone, the slots, also stand inside messages: a `SUB`'s
-//! cursor and an `END`'s earliest place, a `SNAP`'s place and a `DELTA`'s
-//! slots touched (7.6). They are read with [`Reader::slots`], the whole
-//! cursor with [`Reader::cursor`].
+//! They stand inside messages (7.6): a `SUB`'s cursor and an `END`'s
+//! earliest place, a `SNAP`'s place and a `DELTA`'s slots touched. The
+//! slots are read with [`Reader::slots`], a group's place with
+//! [`Reader::place`].
 //!
 //! **One legal form.** A count of at most 4,096; slots strictly rising, so
 //! none twice, each below 4,096 ([`Refused::BadSlot`]); each position
@@ -20,9 +21,8 @@
 //! count of 0 is legal only where a shape says so, as a `SUB`'s "from now":
 //! the caller says whether it may be empty ([`Empty`]). A count past 4,096,
 //! slots out of order and a count of 0 where none is allowed are refused as
-//! [`Refused::BadCursor`]. The whole cursor's format must be 1
-//! ([`Refused::BadCode`]): SHAPES 3.3's format byte, "the cursor layout's
-//! version", is 1 in slice 1.
+//! [`Refused::BadCursor`]; a count of records beside index 0, which is no
+//! entry's, as [`Refused::BadCount`].
 
 use alloc::vec::Vec;
 
@@ -30,9 +30,6 @@ use crate::num::{put_u16, put_varint, Reader};
 use crate::slot::SLOTS;
 use crate::version::{put_position, Version};
 use crate::Refused;
-
-/// The one cursor layout slice 1 reads and writes (field 1).
-pub const FORMAT: u8 = 1;
 
 /// The most slots a call's answer names of those its run wrote.
 pub const PLACES_MOST: u64 = 16;
@@ -57,13 +54,32 @@ pub fn put_slots(out: &mut Vec<u8>, slots: &[(u16, Version)]) {
     }
 }
 
-/// Appends a whole cursor: format 1, the resource id, the incarnation, then
-/// the slots ([`put_slots`]).
-pub fn put_cursor(out: &mut Vec<u8>, resource: &[u8; 16], incarnation: u64, slots: &[(u16, Version)]) {
-    out.push(FORMAT);
-    out.extend_from_slice(resource);
-    put_varint(out, incarnation);
-    put_slots(out, slots);
+/// A place in a group's log (field 8): an entry, and how many of its
+/// records were read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    /// The log's epoch and the entry's index, written as a position is.
+    pub at: Version,
+    /// How many of the entry's records were read; 0 for all.
+    pub count: u64,
+}
+
+impl Place {
+    /// The index of the first entry not read whole.
+    #[must_use]
+    pub const fn next(&self) -> u64 {
+        if self.count == 0 {
+            self.at.seq() + 1
+        } else {
+            self.at.seq()
+        }
+    }
+}
+
+/// Appends a group's place: its position, then its count.
+pub fn put_place(out: &mut Vec<u8>, p: Place) {
+    put_position(out, p.at);
+    put_varint(out, p.count);
 }
 
 /// Fields 4 to 6, read strictly, in place: a walk over the slots and their
@@ -87,6 +103,9 @@ impl PartialEq for Slots<'_> {
 impl Eq for Slots<'_> {}
 
 impl<'a> Slots<'a> {
+    /// No slot, where a place stands in their stead.
+    pub(crate) const NONE: Slots<'static> = Slots { left: 0, r: Reader::new(&[]), bytes: &[] };
+
     /// How many entries are left to walk: all of them, for a run not walked.
     #[inline]
     #[must_use]
@@ -124,17 +143,6 @@ impl Iterator for Slots<'_> {
             }
         }
     }
-}
-
-/// A whole cursor, read strictly (SHAPES 3.3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Cursor<'a> {
-    /// Field 2.
-    pub resource: [u8; 16],
-    /// Field 3.
-    pub incarnation: u64,
-    /// Fields 4 to 6.
-    pub slots: Slots<'a>,
 }
 
 impl<'a> Reader<'a> {
@@ -197,21 +205,18 @@ impl<'a> Reader<'a> {
         self.slots_to(Empty::Allowed, PLACES_MOST)
     }
 
-    /// A whole cursor (SHAPES 3.3): format 1, the resource id, the
-    /// incarnation, then at least one slot.
+    /// A group's place: a position, then a count.
     ///
     /// # Errors
-    /// [`Refused::BadCode`] for a format other than 1, and as
-    /// [`Reader::slots`] with no count of 0.
-    pub fn cursor(&mut self) -> Result<Cursor<'a>, Refused> {
+    /// [`Refused::BadCount`] for a count beside index 0; and as
+    /// [`Reader::position`] and [`Reader::varint`].
+    pub fn place(&mut self) -> Result<Place, Refused> {
         let mut r = *self;
-        if r.u8()? != FORMAT {
-            return Err(Refused::BadCode);
+        let p = Place { at: r.position()?, count: r.varint()? };
+        if p.count > 0 && p.at.seq() == 0 {
+            return Err(Refused::BadCount);
         }
-        let resource = r.take16()?;
-        let incarnation = r.varint()?;
-        let slots = r.slots(Empty::Refused)?;
         *self = r;
-        Ok(Cursor { resource, incarnation, slots })
+        Ok(p)
     }
 }

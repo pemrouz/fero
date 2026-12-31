@@ -241,7 +241,7 @@ impl<'a> Runs<'a> {
     /// Its runs, in slot order.
     pub fn iter(&self) -> impl Iterator<Item = Run> + 'a {
         let mut r = Reader::new(self.bytes);
-        core::iter::from_fn(move || r.sys_run().ok())
+        core::iter::from_fn(move || r.layout_run().ok())
     }
 }
 
@@ -469,20 +469,6 @@ fn fits(g: &GroupRead<'_>) -> bool {
 }
 
 impl<'a> Reader<'a> {
-    /// One slot table run: its first slot, length, group and four zero
-    /// bytes.
-    fn sys_run(&mut self) -> Result<Run, Refused> {
-        let mut r = *self;
-        let first = r.u16()?;
-        let len = r.varint()?;
-        let group = r.u16()?;
-        if r.u32()? != 0 {
-            return Err(Refused::NotZero);
-        }
-        *self = r;
-        Ok(Run { first, len, group })
-    }
-
     /// One member of the members record.
     fn sys_member(&mut self) -> Result<Member<'a>, Refused> {
         let mut r = *self;
@@ -539,19 +525,7 @@ impl<'a> Reader<'a> {
         let mut r = *self;
         let count = r.varint()?;
         let from = r;
-        let mut next = 0u64;
-        let mut before: Option<u16> = None;
-        for _ in 0..count {
-            let run = r.sys_run()?;
-            if u64::from(run.first) != next || run.len == 0 || run.len > u64::from(SLOTS) - next {
-                return Err(Refused::BadLayout);
-            }
-            if before == Some(run.group) {
-                return Err(Refused::BadLayout);
-            }
-            before = Some(run.group);
-            next += run.len;
-        }
+        let (next, before) = r.layout_runs(count)?;
         // Runs cover every slot once; a lone run of the home group says
         // what a count of 0 says, so it is not the one form.
         if count != 0 && next != u64::from(SLOTS) || count == 1 && before == Some(0) {

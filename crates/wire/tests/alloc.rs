@@ -59,10 +59,11 @@ use wire::ask::{self, begin_ask, put_ask_write, AskHead, AskKind, Check, Guard, 
 use wire::batch::{self, Head};
 use wire::change::{put_change, put_steps, Step, Type};
 use wire::crc::crc32;
+use wire::cursor::Place;
 use wire::edit::{set_each, EachRoom, Edit};
 use wire::flow::{
-    self, begin_delta, begin_part, begin_snap, end_snap, put_cut_row, put_end, put_piece, put_row, put_run, put_sub,
-    SnapPart,
+    self, begin_delta, begin_snap, end_snap, put_cut_row, put_end, put_piece, put_row, put_run, put_sub, At, CUT,
+    FIRST, LAST, PIECE,
 };
 use wire::frame::{self, Splice};
 use wire::hand::{self, put_hand_in, put_number};
@@ -571,23 +572,23 @@ fn the_link_message_writers_keep_the_buffer_s_block_and_the_reads_a_warm_room() 
         put_ask_write(&mut buf, Type::Update, &[Step::Text("u1")], &[], None, Some(&v), Guard::Equals(&v));
         frame::end_message(&mut buf, m, 0).unwrap();
         put_answer(&mut buf, &done).unwrap();
-        put_sub(&mut buf, 1, &[7; 16], flow::WHOLE, flow::STATE, 0, &at, None).unwrap();
+        flow::put_whole(&mut buf, 1, &[7; 16], 0, Place { at: at[0].1, count: 0 }).unwrap();
         put_sub(&mut buf, 2, &[7; 16], flow::PARTITION, flow::STATE, 0, &at[..1], Some(&[Step::Text("u1")])).unwrap();
-        let m = begin_snap(&mut buf, 1, true, true, &at);
+        let m = begin_snap(&mut buf, 1, FIRST | LAST, None, &at);
         put_row(&mut buf, &key, at[0].1, &v);
         put_row(&mut buf, &key, at[1].1, &v);
         end_snap(&mut buf, m, 2).unwrap();
         // A part of the cut form: a piece, a whole row, then a cut row.
-        let m = begin_part(&mut buf, 1, SnapPart { first: false, last: false, cut: true, piece: true }, &[]);
+        let m = begin_snap(&mut buf, 1, CUT | PIECE, None, &[]);
         put_piece(&mut buf, &v);
         put_row(&mut buf, &key, at[0].1, &v);
         put_cut_row(&mut buf, &key, at[1].1, len64(&v) + 1, &v);
         end_snap(&mut buf, m, 2).unwrap();
-        let m = begin_delta(&mut buf, 1, &at, 1);
-        put_run(&mut buf, 12, 4);
+        let m = begin_delta(&mut buf, 1, true, &at, 1);
+        put_run(&mut buf, 12, 4, Some(7));
         buf.extend_from_slice(&records);
         frame::end_message(&mut buf, m, 0).unwrap();
-        put_end(&mut buf, 1, flow::EXPIRED, None, Some(&at)).unwrap();
+        put_end(&mut buf, 1, flow::EXPIRED, None, Some(At::Slots(&at))).unwrap();
     }
     assert_eq!((buf.as_ptr(), buf.capacity()), (place, room));
     // Every message read with one room: once warm, its block stays.
@@ -602,13 +603,13 @@ fn the_link_message_writers_keep_the_buffer_s_block_and_the_reads_a_warm_room() 
                 frame::PING => assert!(link::ping(m.flags, m.body).is_ok()),
                 frame::ASK => assert!(ask::ask(m.flags, m.body, keys).is_ok()),
                 frame::ANSWER => assert!(answer::answer(m.flags, m.body, keys).is_ok()),
-                frame::SUB => assert!(flow::sub(m.body).is_ok()),
+                frame::SUB => assert!(flow::sub(m.flags, m.body).is_ok()),
                 frame::SNAP => assert_eq!(flow::snap(m.flags, m.body, keys).unwrap().rows.count(), 2),
                 frame::DELTA => {
-                    let d = flow::delta(m.body, keys).unwrap();
+                    let d = flow::delta(m.flags, m.body, keys).unwrap();
                     assert_eq!(d.runs.map(|run| run.records().count()).sum::<usize>(), 4);
                 }
-                _ => assert!(flow::end(m.body).is_ok()),
+                _ => assert!(flow::end(m.flags, m.body).is_ok()),
             }
             n += 1;
         }

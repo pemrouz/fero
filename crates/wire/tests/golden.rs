@@ -233,6 +233,8 @@ fn every_golden_case_encodes_to_its_bytes_and_decodes_to_its_meaning() {
 /// Golden files whose cases live in another test file, by the start of
 /// their names, each with that file.
 const ELSEWHERE: &[&str] = &[
+    "cursor-",      // the client's, the only reader of a cursor's text (SHAPES 3.3)
+    "bad-cursor-",  // the client's
     "tape-",        // tests/tape.rs: the recorder's tape (SHAPES 10.4)
     "bad-tape-",    // tests/tape.rs
     "again-",       // tests/again.rs: the read that encodes again (`links.5`)

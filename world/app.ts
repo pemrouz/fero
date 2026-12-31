@@ -45,7 +45,7 @@ import { type Parts, putPosition, readVersionText } from '../client/src/codec/ve
 import { seeded } from '../client/src/world.ts'
 import { type History, type ReadOp, type WriteOp, placeOfCursor } from './history.ts'
 import { past } from './log.ts'
-import { type Final, insideFault, rywFault } from './monitor.ts'
+import { type Final, MonitorRed, insideFault, rywFault } from './monitor.ts'
 import { type Reads } from './reads.ts'
 import type { Wrote } from './server-app.ts'
 import { PARTS } from './wasm.ts'
@@ -464,7 +464,7 @@ export class App {
       this.#history.answerWrite(op, { done: true, version: v, text })
       this.#see(row, text)
       this.saw(name, key, text)
-      this.#history.timed(() => this.#ryw(name, key, v, text))
+      this.#history.timed(() => this.#ryw(name, key, v))
     }, (e: unknown) => {
       this.#waiting.delete(part)
       if (!this.#inside(e, `a write to ${name} row ${key}`)) return
@@ -542,27 +542,29 @@ export class App {
   /**
    * M-ryw: a write told `done` where a selection here holds its row finds that selection's place
    * at or past its version, and the cursor of the link app code holds over the row too (client
-   * 0's whole link, or client 1's partition link on its row), as app code reads it.
+   * 0's whole link, or client 1's partition link on its row), as app code reads it: a whole
+   * link's place at the seed's end, beside the log.
    */
-  #ryw(name: string, key: string, v: Parts, text: string): void {
+  #ryw(name: string, key: string, v: Parts): void {
     const slot = slotOfText(key)
     const held = this.#client.reads.heldAt(name, slot, key)?.at ?? null
     const over = name !== 'orders' ? null : this.#index === 0 && !this.#wholeGone ? this.#link : key === PART_LINK ? this.#part : null
     // A link app code holds only once its first call has run: before its picture, `h.cursor` is
     // `not-ready` (`connect.2`), and another selection may already hold the row (a `get`'s read).
     const called = over === this.#link ? this.#connect === 'called' : this.#partConnect === 'called'
-    let link: { what: string, at: Parts | undefined } | null = null
-    if (held !== null && over !== null && called) {
-      const what = over === this.#link ? 'the whole link' : 'the partition link'
+    if (held === null) return
+    const done = { process: this.#process, resource: name, row: key, at: this.#history.at, version: v }
+    let red = rywFault(done, 'the selection holding it', held)
+    if (over !== null && called) {
       try {
-        link = { what, at: placeOfCursor(over.cursor).get(slot) }
+        const place = placeOfCursor(over.cursor)
+        if ('slot' in place) red ??= rywFault(done, 'the partition link\'s cursor', place.slot === slot ? place.at : undefined)
+        else this.#history.dones.push({ ...done, place })
       } catch (e) {
-        this.fault ??= `monitor: M-ryw: client ${this.#process}: ${what}'s cursor does not read: ${e instanceof Error ? e.message : String(e)}`
-        return
+        red ??= new MonitorRed('M-ryw', this.#process, null, `a held link's cursor does not read: ${e instanceof Error ? e.message : String(e)}`)
       }
     }
-    const red = rywFault(this.#process, `a write to ${name} row ${key}`, v, text, held, link)
-    if (red !== null) this.fault ??= red
+    if (red !== null) this.fault ??= red.message
   }
 
   /**

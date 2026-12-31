@@ -192,9 +192,7 @@ pub fn put_ask_write(
     value: Option<&[u8]>,
     guard: Guard<'_>,
 ) {
-    put_kind(out, ty, at.is_some(), false, 0);
-    put_change(out, rows, path, at, value);
-    put_guard(out, guard);
+    put_more_write(out, false, ty, rows, path, at, value, guard, (0, 0), None);
 }
 
 /// Appends one write with an op (SHAPES 7.5 fields 14 to 16): the kind
@@ -261,7 +259,7 @@ pub fn put_ask_tied_write(
     put_more_write(out, marked, ty, rows, path, at, value, guard, (MORE_TIE, ttl), op);
 }
 
-/// [`put_ask_more_write`]'s bytes, with the more-flags bits `tie` besides
+/// [`put_ask_more_write`]'s bytes, with the more-flags bits `more` besides
 /// the ttl's and the op's.
 #[allow(clippy::too_many_arguments)]
 fn put_more_write(
@@ -273,10 +271,10 @@ fn put_more_write(
     at: Option<Step<'_>>,
     value: Option<&[u8]>,
     guard: Guard<'_>,
-    (tie, ttl): (u8, u64),
+    (more, ttl): (u8, u64),
     op: Option<Op<'_>>,
 ) {
-    let more = tie | if ttl != 0 { MORE_TTL } else { 0 } | if op.is_some() { MORE_OP } else { 0 };
+    let more = more | if ttl != 0 { MORE_TTL } else { 0 } | if op.is_some() { MORE_OP } else { 0 };
     put_kind(out, ty, at.is_some(), marked, more);
     put_change(out, rows, path, at, value);
     put_guard(out, guard);
@@ -310,9 +308,7 @@ pub fn put_ask_room_write(
     value: Option<&[u8]>,
     guard: Guard<'_>,
 ) {
-    put_kind(out, ty, at.is_some(), false, MORE_ROOM);
-    put_change(out, rows, path, at, value);
-    put_guard(out, guard);
+    put_more_write(out, false, ty, rows, path, at, value, guard, (MORE_ROOM, 0), None);
 }
 
 /// Appends one write of a deriver's ask, as [`put_ask_write`] with bit 6
@@ -327,9 +323,7 @@ pub fn put_ask_marked_write(
     value: Option<&[u8]>,
     guard: Guard<'_>,
 ) {
-    put_kind(out, ty, at.is_some(), true, 0);
-    put_change(out, rows, path, at, value);
-    put_guard(out, guard);
+    put_more_write(out, true, ty, rows, path, at, value, guard, (0, 0), None);
 }
 
 /// Appends a write's kind byte: `ty`, whether it has an `at` and whether it
@@ -510,11 +504,20 @@ impl<'a> Reader<'a> {
     /// [`Reader::position`], [`Reader::value`] and [`Reader::text`] for the
     /// operand.
     pub fn guard(&mut self, keys: &mut Keys) -> Result<Guard<'a>, Refused> {
+        self.guard_as(|r| r.value(keys))
+    }
+
+    /// A guard, its `equals` value's bytes read by `value`.
+    #[inline]
+    fn guard_as(
+        &mut self,
+        value: impl FnOnce(&mut Reader<'a>) -> Result<&'a [u8], Refused>,
+    ) -> Result<Guard<'a>, Refused> {
         let mut r = *self;
         let guard = match r.u8()? {
             GUARD_NONE => Guard::None,
             GUARD_VERSION => Guard::Version(r.position()?),
-            GUARD_EQUALS => Guard::Equals(r.value(keys)?),
+            GUARD_EQUALS => Guard::Equals(value(&mut r)?),
             GUARD_ABSENT => Guard::Absent,
             GUARD_PRESENT => Guard::Present,
             GUARD_LOCK => {
@@ -674,29 +677,6 @@ impl<'a> Reader<'a> {
         Ok(Item::Mark(slot))
     }
 
-    /// A guard, its operand read by its structure: for bytes
-    /// [`Reader::guard`] read strictly before. An `equals` guard's value is
-    /// stepped over with no UTF-8 check and no check for a key named twice.
-    /// Every other part is read as [`Reader::guard`] reads it.
-    fn guard_by_structure(&mut self) -> Result<Guard<'a>, Refused> {
-        let mut r = *self;
-        let guard = match r.u8()? {
-            GUARD_NONE => Guard::None,
-            GUARD_VERSION => Guard::Version(r.position()?),
-            GUARD_EQUALS => Guard::Equals(r.skip_value()?),
-            GUARD_ABSENT => Guard::Absent,
-            GUARD_PRESENT => Guard::Present,
-            GUARD_LOCK => {
-                let name = r.text()?;
-                Guard::Lock(name, r.position()?)
-            }
-            GUARD_EXPIRED => Guard::Expired,
-            _ => return Err(Refused::BadGuard),
-        };
-        *self = r;
-        Ok(guard)
-    }
-
     /// One write of an ask, its values read by their structure: for bytes
     /// [`Reader::ask_write`] read strictly before, such as a hand-in's
     /// changes once the hand-in is read ([`crate::hand`]). It gives what
@@ -708,7 +688,10 @@ impl<'a> Reader<'a> {
         let ty = Type::from_code(kind)?;
         let more = r.write_head(kind, ty)?;
         let change = r.change_as(ty, kind & HAS_AT != 0, crate::value::Check::Structure)?;
-        let guard = r.guard_by_structure()?;
+        // An `equals` guard's value is stepped over, with no UTF-8 check and
+        // no check for a key named twice; the rest is read as the strict read
+        // has it.
+        let guard = r.guard_as(Reader::skip_value)?;
         let ttl = if more & MORE_TTL != 0 { r.ttl()? } else { 0 };
         let op = if more & MORE_OP != 0 { Some(r.op_by_structure()?) } else { None };
         // As the strict read has it: a touch with no ttl keeps its row's.

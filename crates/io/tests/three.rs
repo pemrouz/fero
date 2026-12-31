@@ -616,7 +616,7 @@ fn fresh_read(s: &mut TcpStream, id: &[u8; 16], sub: u64, row: &str) -> Result<O
         while let Some(f) = inb.whole() {
             for m in wire::frame::read(&f, wire::frame::CAP).unwrap().messages() {
                 if m.verb == wire::frame::END {
-                    return Err(wire::flow::end(m.body).unwrap().code);
+                    return Err(wire::flow::end(m.flags, m.body).unwrap().code);
                 }
                 if m.verb == wire::frame::SNAP {
                     let p = wire::flow::snap(m.flags, m.body, &mut keys).unwrap();

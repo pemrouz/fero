@@ -13,6 +13,7 @@ import { Writer } from '../src/codec/num.ts'
 import { ONE_READ, PARTITION, STATE } from '../src/codec/flow.ts'
 import { type Answer, NO_LEADER_HINT } from '../src/codec/answer.ts'
 import { versionText } from '../src/codec/version.ts'
+import { cursorText } from '../src/positions.ts'
 import { type ServerSub, Script, EPOCH_MS, layout, frameOf, groupOfSlot, keyIn, settle, settled } from './script.ts'
 import { K, J, M, X, slot, start, go, whole, subOf, seqIn, change, deltaOn } from './reading.ts'
 import { putSnap } from './server-half.ts'
@@ -129,6 +130,32 @@ test('get() on the root gives a frozen object: no row can be added, removed or p
   assert.throws(() => { all[J] = 1 }, TypeError)
   assert.throws(() => { delete all[K] }, TypeError)
   assert.ok(Object.isFrozen(all[K]))
+})
+
+test('get({ version: true }) on the root: every row, with its place in its groups\' logs beside them, the text a commit\'s c.cursor gives and changes({ from }) takes; from a root read that waits too (get.3; spec/LOG.md, "A whole resource\'s place")', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const texts: string[] = []
+  const w = f.data.connect((_v: unknown, c: { cursor: string }) => { texts.push(c.cursor) })
+  await w.ready
+  const id = s.idOf('orders')
+  const at = await f.data.get({ version: true })
+  assert.deepEqual(at, { value: { [K]: { n: 1 } }, version: cursorText(id, 1, [{ group: 0, epoch: 0, index: 1, count: 0 }, { group: 1, epoch: 0, index: 0, count: 0 }]) })
+  assert.ok(Object.isFrozen(at) && Object.isFrozen(at.value))
+  assert.deepEqual(texts, [at.version])
+  const r = f.data.changes({ from: at.version })
+  assert.equal(r.cursor, at.version)
+  r.disconnect()
+  // One that waits for this process's own write answers with the place that holds it.
+  s.auto.deltas = false
+  f.set([K], { n: 2 })
+  await settle()
+  const late = f.data.get({ version: true })
+  assert.equal(await settled(late), false)
+  s.deltaOf(whole(s, 0), [s.book().batches.at(-1)!])
+  await go(s)
+  assert.deepEqual(await late, { value: { [K]: { n: 2 } }, version: texts[1] })
+  assert.equal(texts[1], cursorText(id, 1, [{ group: 0, epoch: 0, index: 2, count: 0 }, { group: 1, epoch: 0, index: 0, count: 0 }]))
 })
 
 test('get() on the root once a stop ended the whole is refused not-held, a FeroError, at once or while it waits (connect.8)', async () => {
@@ -266,11 +293,6 @@ test('C2 the option reader: a plain object of version, fresh, when, signal and t
   const fresh = await rejection(f.data.get({ fresh: true }))
   assert.equal(fresh.code, 'bad-arg')
   assert.match(fresh.hint, /a row's lens, get\(\{ fresh: true \}\)/)
-  // The root's version is refused for good (SURFACE 7.3 item 44's lean), its hint naming a row's.
-  const root = await rejection(f.data.get({ version: true }))
-  assert.equal(root.code, 'bad-arg')
-  assert.match(root.hint, /a row's lens, get\(\{ version: true \}\)/)
-  assert.doesNotMatch(root.hint, /not built/)
   assert.equal(s.subs.length, subs, 'no SUB')
   assert.equal(s.drains.length, drains, 'nothing sent')
   // Each option's one form is taken.

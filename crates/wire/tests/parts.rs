@@ -8,7 +8,8 @@
 use wire::answer::{put_answer, Answer};
 use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Check, Guard, NO_PATH};
 use wire::change::{put_change, Step, Type};
-use wire::flow::{self, begin_snap, end_snap, put_credit, put_end, put_sub};
+use wire::cursor::Place;
+use wire::flow::{self, begin_snap, end_snap, put_credit, put_end};
 use wire::frame::{self, begin, end_message, seal, ASK, CAP, CREDIT, DELTA, LISTING, PING};
 use wire::link::{put_hello, put_ping, Hello, Ping, Role};
 use wire::link_heal::{self, Link};
@@ -101,7 +102,7 @@ fn from_anyone() -> Vec<Vec<u8>> {
     all.push(an_ask(AskKind::Write, 9, 1));
     all.push(an_ask(AskKind::Call, 0, 0));
     all.push(an_ask(AskKind::Hint, 0, 0));
-    put_sub(&mut m, 1, &RES, flow::WHOLE, flow::STATE, 0, &[(3, Version::new(0, 7).unwrap())], None).unwrap();
+    flow::put_whole(&mut m, 1, &RES, 0, Place { at: Version::new(0, 7).unwrap(), count: 0 }).unwrap();
     all.push(core::mem::take(&mut m));
     put_end(&mut m, 1, wire::code::END, None, None).unwrap();
     all.push(core::mem::take(&mut m));
@@ -284,7 +285,7 @@ fn a_hello_a_picture_or_a_delta_is_never_taken() {
     let h = Hello::member("shop", 1, [9; 16], [0; 16], [5; 16]);
     put_hello(&mut hello, &h).unwrap();
     let mut snap = Vec::new();
-    let at = begin_snap(&mut snap, 1, false, true, &[]);
+    let at = begin_snap(&mut snap, 1, flow::LAST, None, &[]);
     end_snap(&mut snap, at, 0).unwrap();
     for m in [hello, snap, msg(DELTA, 0, &[0])] {
         let f = frame_of(&[from_anyone()[0].clone(), m], frame::VERSION);

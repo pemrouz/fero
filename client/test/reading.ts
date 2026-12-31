@@ -2,7 +2,7 @@
 // frames made by hand, and a callback that keeps what it is told.
 import assert from 'node:assert/strict'
 import { Reader, Writer } from '../src/codec/num.ts'
-import { type Cursor, readCursor } from '../src/codec/cursor.ts'
+import { type Cursor, type Place, type SlotAt, readCursor } from '../src/codec/cursor.ts'
 import { WHOLE } from '../src/codec/flow.ts'
 import { type LogRecord } from '../src/codec/record.ts'
 import { slotOfText } from '../src/codec/slot.ts'
@@ -45,11 +45,21 @@ export const subOf = (s: Script, sel: number, key: string): ServerSub => {
   return x
 }
 
+/** Whether a SUB goes from a place, so the server may resume it with no picture. */
+export const placed = (x: ServerSub): boolean => x.sub.cursor.length > 0 || x.sub.at !== undefined
+
 /** A cursor's text, read back. */
 export const cursorOf = (text: string): Cursor => readCursor(new Reader(new Uint8Array(Buffer.from(text, 'base64url'))))
 
-/** The sequence a cursor names for `s`, if any. */
-export const seqIn = (slots: Cursor['slots'], s: number): number | undefined => slots.find((x) => x.slot === s)?.at.seq
+/** The sequence that slots, or a row's cursor, name for `s`, if any. */
+export const seqIn = (place: readonly SlotAt[] | Place, s: number): number | undefined => ('slot' in place ? [place] : place as readonly SlotAt[]).find((x) => x.slot === s)?.at.seq
+
+/** The entry of each group's log that a whole's cursor names, by its index. */
+export const entriesIn = (text: string): number[] => {
+  const { place } = cursorOf(text)
+  assert.ok(!('slot' in place), 'a row\'s cursor')
+  return place.map((x) => x.index)
+}
 
 /** A callback that keeps what it is handed. */
 export const keeper = (): { fn: (v: unknown, c: Any) => void, got: { v: unknown, c: Any }[] } => {
@@ -66,10 +76,13 @@ export const deltaOn = (s: Script, ss: ServerSub, touched: [number, number][], r
   s.delta(ss.link, { sub: ss.sub.sub, touched: touched.map(([sl, seq]) => ({ slot: sl, at: { epoch: 0, seq } })), runs: [{ timeStep: step, records }] })
 }
 
-/** A whole resource's place for group `g`, every slot at the book's sequence but those given. */
+/** A whole resource's slots in group `g` that something was written to, each at the book's sequence but those given. */
 export const placeOf = (s: Script, g: number, at: Record<number, number> = {}): { slot: number, at: { epoch: number, seq: number } }[] => {
   const out = []
-  for (let sl = 0; sl < 4096; sl++) if (groupOfSlot(sl) === g) out.push({ slot: sl, at: { epoch: 0, seq: at[sl] ?? s.book().seq.get(sl) ?? 0 } })
+  for (let sl = 0; sl < 4096; sl++) {
+    const seq = at[sl] ?? s.book().seq.get(sl) ?? 0
+    if (groupOfSlot(sl) === g && seq > 0) out.push({ slot: sl, at: { epoch: 0, seq } })
+  }
   return out
 }
 

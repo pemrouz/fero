@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { Reader, Writer, Refused } from '../src/codec/num.ts'
 import { crc32 } from '../src/codec/crc.ts'
 import { CAP, DOOR, CREDIT, HEAD, PING, END, SUB, VOTE, REPAIRED, beginFrame, putMessage, readFrame, readHead, readMessage, sealFrame } from '../src/codec/frame.ts'
-import { type SlotAt, checkCursor, putCursor, putSlots, readCursor, readCursorLoose, readSlots } from '../src/codec/cursor.ts'
+import { type GroupAt, type Place, type SlotAt, checkCursor, putCursor, putSlots, readCursor, readCursorLoose, readSlots } from '../src/codec/cursor.ts'
 import { hex, bytes, refuses, readRefuses, write } from './bytes.ts'
 
 /** A PING, retiring, at 1,700,000,000,000 ms: its message as it stands. */
@@ -48,7 +48,7 @@ test('frames: the seal refuses what the read refuses, and leaves the writer as i
     [(w) => putPing(w), 'Unencodable', 256],
     [(w) => { putPing(w); w.raw(bytes('05000000000000')) }, 'BadVerb'],
     [(w) => w.raw(bytes('1000' + '00000000')), 'VerbNotYet'],
-    [(w) => w.raw(bytes('3002' + '00000000')), 'BadFlags'],
+    [(w) => w.raw(bytes('3004' + '00000000')), 'BadFlags'],
     [(w) => w.raw(bytes('3300' + '05000000' + '01')), 'PastEnd'],
     [(w) => w.raw(bytes('33')), 'PastEnd'],
   ]
@@ -71,7 +71,7 @@ test('frames: a message is put as it stands only with a verb read here and its n
   for (const [verb, flags, why] of [
     [DOOR, 0, 'VerbNotYet'], [VOTE, 0, 'VerbNotYet'], [REPAIRED, 0, 'VerbNotYet'], [CREDIT, 1, 'BadFlags'],
     [0x05, 0, 'BadVerb'], [0x40, 0, 'BadVerb'], [0x00, 0, 'BadVerb'],
-    [SUB, 2, 'BadFlags'], [PING, 4, 'BadFlags'], [0x21, 0x40, 'BadFlags'], [0x20, 2, 'BadFlags'],
+    [SUB, 4, 'BadFlags'], [PING, 4, 'BadFlags'], [0x21, 0x40, 'BadFlags'], [0x20, 2, 'BadFlags'],
     [256, 0, 'Unencodable'], [PING, -1, 'Unencodable'],
   ] as const) {
     refuses(() => putMessage(w, { verb, flags, body: new Uint8Array(0) }), why, `verb ${verb} flags ${flags}`)
@@ -129,10 +129,13 @@ test('frames: the read checks the header, then the checksum, then the walk', () 
 const at = (slot: number, epoch: number, seq: number): SlotAt => ({ slot, at: { epoch, seq } })
 const resource = new Uint8Array(16).fill(7)
 
-test('cursors: one slot to all 4,096 round trip; the read and the writer refuse the same forms', () => {
+const group = (g: number, epoch: number, index: number, count = 0): GroupAt => ({ group: g, epoch, index, count })
+
+test('cursors: a row\'s slot and a whole\'s groups round trip; the read and the writer refuse the same forms', () => {
   const all = Array.from({ length: 4096 }, (_, i) => at(i, i % 3, i * 1000))
-  for (const slots of [[at(0, 0, 1)], [at(9, 0, 0), at(4095, 3, 300)], all]) {
-    const c = { resource, incarnation: 2 ** 53 - 1, slots }
+  const places: Place[] = [at(0, 0, 1), at(4095, 3, 300), [group(0, 0, 0)], [group(0, 0, 300), group(7, 3, 2 ** 40, 12), group(65535, 1, 2 ** 47 - 1)]]
+  for (const place of places) {
+    const c = { resource, incarnation: 2 ** 53 - 1, place }
     const r = new Reader(write((w) => putCursor(w, c)))
     assert.deepEqual(readCursor(r), c)
     assert.ok(r.done())
@@ -150,21 +153,47 @@ test('cursors: one slot to all 4,096 round trip; the read and the writer refuse 
   for (const [slots, why] of cases) {
     const w = new Writer()
     w.u8(1)
-    refuses(() => putCursor(w, { resource, incarnation: 0, slots }), why)
+    if (slots.length === 1) refuses(() => putCursor(w, { resource, incarnation: 0, place: slots[0] as SlotAt }), why)
     refuses(() => putSlots(w, slots, false), why, 'slots')
     assert.equal(w.n, 1, `${why}: the writer moved`)
   }
-  refuses(() => putCursor(new Writer(), { resource: new Uint8Array(15), incarnation: 0, slots: [at(0, 0, 0)] }), 'Unencodable')
-  refuses(() => putCursor(new Writer(), { resource, incarnation: -1, slots: [at(0, 0, 0)] }), 'Unencodable')
+  const wrong: [GroupAt[], Parameters<typeof refuses>[1]][] = [
+    [[], 'BadCursor'],
+    [[group(3, 0, 1), group(3, 0, 2)], 'BadCursor'],
+    [[group(9, 0, 1), group(3, 0, 2)], 'BadCursor'],
+    [[group(65536, 0, 1)], 'Unencodable'],
+    [[group(1, 2 ** 16, 1)], 'EpochTooBig'],
+    [[group(1, 0, 2 ** 47)], 'SeqTooBig'],
+    [[group(1, 0, 0, 1)], 'BadCount'],
+    [[group(1, 0, 3, 2 ** 53)], 'UnsafeNumber'],
+  ]
+  for (const [place, why] of wrong) {
+    const w = new Writer()
+    w.u8(1)
+    refuses(() => putCursor(w, { resource, incarnation: 0, place }), why)
+    assert.equal(w.n, 1, `${why}: the writer moved`)
+  }
+  refuses(() => putCursor(new Writer(), { resource: new Uint8Array(15), incarnation: 0, place: at(0, 0, 0) }), 'Unencodable')
+  refuses(() => putCursor(new Writer(), { resource, incarnation: -1, place: at(0, 0, 0) }), 'Unencodable')
   // An empty run of slots is legal only where the caller says so, as a SUB's "from now".
   assert.deepEqual(readSlots(new Reader(bytes('00')), true), [])
   readRefuses(bytes('00'), (r) => readSlots(r, false), 'BadCursor')
 })
 
 test('cursors: the read\'s order, and an incarnation past 2^53 refused last', () => {
-  const good = write((w) => putCursor(w, { resource, incarnation: 2, slots: [at(0, 0, 1), at(9, 0, 0)] }))
+  const good = write((w) => putCursor(w, { resource, incarnation: 2, place: at(0, 0, 1) }))
   const head = hex(good.subarray(0, 18))
-  readRefuses(bytes('02' + head.slice(2) + '01' + '0000' + '0001'), readCursor, 'BadCode')
+  readRefuses(bytes('03' + head.slice(2) + '01' + '0000' + '0001'), readCursor, 'BadCode')
+  readRefuses(bytes('00' + head.slice(2) + '01' + '0000' + '0001'), readCursor, 'BadCode')
+  // A row's names one slot; a whole's groups rise, each with its place.
+  readRefuses(bytes(head + '02' + '0000' + '0001' + '0900' + '0000'), readCursor, 'BadCursor')
+  const whole2 = '02' + head.slice(2)
+  assert.deepEqual(readCursor(new Reader(bytes(whole2 + '01' + '0700' + '00ac02' + '05'))).place, [group(7, 0, 300, 5)])
+  readRefuses(bytes(whole2 + '00'), readCursor, 'BadCursor')
+  readRefuses(bytes(whole2 + '02' + '0700' + '0001' + '00' + '0700' + '0002' + '00'), readCursor, 'BadCursor')
+  readRefuses(bytes(whole2 + '01' + '0700' + '0000' + '01'), readCursor, 'BadCount')
+  readRefuses(bytes(whole2 + '01' + '0700' + '0001'), readCursor, 'PastEnd')
+  readRefuses(bytes(whole2 + '01' + '0700' + '0001' + '808080808080' + '8010'), readCursor, 'UnsafeNumber')
   readRefuses(good.subarray(0, 10), readCursor, 'PastEnd')
   // A count past 4,096, however it is written, before any slot is read.
   readRefuses(bytes(head + '8120'), readCursor, 'BadCursor')
@@ -172,8 +201,8 @@ test('cursors: the read\'s order, and an incarnation past 2^53 refused last', ()
   readRefuses(bytes(head + 'ffffffffffffffffff02'), readCursor, 'BigVarint')
   readRefuses(bytes(head + '8000'), readCursor, 'LongVarint')
   // BadSlot is seen before the slots' order.
-  readRefuses(bytes(head + '02' + '0900' + '0001' + '0010' + '0001'), readCursor, 'BadSlot')
-  readRefuses(bytes(head + '02' + '0900' + '0001' + '0900' + '0001'), readCursor, 'BadCursor')
+  readRefuses(bytes('02' + '0900' + '0001' + '0010' + '0001'), (r) => readSlots(r, false), 'BadSlot')
+  readRefuses(bytes('02' + '0900' + '0001' + '0900' + '0001'), (r) => readSlots(r, false), 'BadCursor')
   readRefuses(bytes(head + '01' + '0900' + '808004' + '01'), readCursor, 'EpochTooBig')
   // An incarnation of 2^53: wire reads it; the client refuses it, once the slots read.
   const wide = (slots: string): Uint8Array => write((w) => { w.u8(1); w.raw(resource); w.varintBig(2n ** 53n); w.raw(bytes(slots)) })
@@ -196,9 +225,9 @@ test('cursors: the read\'s order, and an incarnation past 2^53 refused last', ()
   const loose = new Reader(bytes(incarnation53 + 'ff'))
   assert.equal(readCursorLoose(loose).incarnation, Infinity)
   assert.equal(loose.at, 30)
-  readRefuses(bytes('02' + incarnation53.slice(2)), readCursorLoose, 'BadCode')
-  refuses(() => putCursor(new Writer(), { resource, incarnation: 2 ** 53, slots: [at(0, 0, 0)] }), 'UnsafeNumber')
-  refuses(() => putCursor(new Writer(), { resource, incarnation: 2 ** 53, slots: [] }), 'BadCursor')
+  readRefuses(bytes('03' + incarnation53.slice(2)), readCursorLoose, 'BadCode')
+  refuses(() => putCursor(new Writer(), { resource, incarnation: 2 ** 53, place: at(0, 0, 0) }), 'UnsafeNumber')
+  refuses(() => putCursor(new Writer(), { resource, incarnation: 2 ** 53, place: [] }), 'BadCursor')
   // The resource id is a copy, never a view of the bytes.
   const c = readCursor(new Reader(good))
   good[1] = 0

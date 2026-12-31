@@ -519,7 +519,7 @@ impl Router {
                 Routed::To(if named { t } else { FRONT })
             }
             SUB => {
-                let Ok(s) = wire::flow::sub(body) else { return Routed::To(FRONT) };
+                let Ok(s) = wire::flow::sub(flags, body) else { return Routed::To(FRONT) };
                 let Some(to) = self.by_id(&s.resource, s.group) else { return Routed::To(FRONT) };
                 let ended = self.used_again(link, s.sub);
                 match self.subs.insert((link, s.sub), to).or(ended) {

@@ -889,7 +889,7 @@ export class Main {
    */
   sub(message: Uint8Array, reader: LocalReader): number {
     if (message[0] !== SUB || message.length < MESSAGE_HEAD) throw new Error('fero: a local reader takes one SUB message')
-    const s = readSub(message.subarray(MESSAGE_HEAD))
+    const s = readSub(message[1] as number, message.subarray(MESSAGE_HEAD))
     if (this.#readers.has(s.sub)) throw new Error(`fero: sub ${s.sub} is already a reader's`)
     this.#line().sub(message)
     this.#readers.set(s.sub, { reader, resource: s.resource, group: s.group })

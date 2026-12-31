@@ -10,7 +10,8 @@
 // checks and the rules, and the one reader of its options (spec/READS.md pick 7).
 // `{ version: true }` (`get.3`; spec/SURFACE.md 5.5 picks 1 to 3): on a row's or a field's lens
 // the answer is `{ value, version }`, the row's version as text, from the store's version column
-// where held and from the picture's row on a trip, or `undefined` with no row there. `{ when }`
+// where held and from the picture's row on a trip, or `undefined` with no row there; on the root,
+// `version` is the whole's place in its logs (spec/LOG.md, "A whole resource's place"). `{ when }`
 // waits (`get.4`; pick 8); `signal` and `timeout` end a wait `aborted`. `{ fresh: true }` (pick 6)
 // always makes the trip, to the group's leader, which answers once it holds every write answered
 // before the `SUB` came.
@@ -23,7 +24,7 @@ import { listen, signalOf } from './ends.ts'
 import { isFn, isLens, isPlainObject, optionsOf } from './lens.ts'
 import { durationOf } from './write.ts'
 
-/** What a `get()` asks (spec/READS.md pick 7): its value, with the row's version or not; a test to wait for; what ends a wait. */
+/** What a `get()` asks (spec/READS.md pick 7): its value, with its version or not; a test to wait for; what ends a wait. */
 export interface GetOpts {
   readonly version: boolean
   /** The newest row there is: from the group's leader, or a handler's by a point asked now. */
@@ -47,10 +48,8 @@ const TAKES = 'get() takes version: true, fresh: true, when: a function, signal:
  * `get()`'s one option reader (spec/READS.md pick 7), which A9's handler reads take too: nothing,
  * or a plain object (its prototype `Object.prototype`, or none) of enumerable data properties
  * named `version`, `fresh`, `when`, `signal` and `timeout`, each `undefined` or its one form.
- * `when` beside `version` or `fresh` is `bad-arg`; so are both on the root (`root`): it has no
- * one version to give until its place is built (V5-108; spec/LOG.md, "A whole resource's
- * place"), and no one leader to ask. Anything else is `bad-arg`. Off, `version` is read as
- * absent (`get.3`).
+ * `when` beside `version` or `fresh` is `bad-arg`; so is `fresh` on the root (`root`): it has no
+ * one leader to ask. Anything else is `bad-arg`. Off, `version` is read as absent (`get.3`).
  */
 export const getArgs = (resource: string, args: readonly unknown[], root: boolean): GetOpts | FeroError => {
   const bad = (detail: string, hint = TAKES): FeroError => refused('bad-arg', resource, { detail, hint })
@@ -87,7 +86,6 @@ export const getArgs = (resource: string, args: readonly unknown[], root: boolea
   if (when !== null && (version || fresh)) {
     return bad(`get() given when beside ${version ? 'version' : 'fresh'}`, 'Wait with when alone; then read the version with get({ version: true }): when gives the value alone.')
   }
-  if (version && root) return bad('get({ version: true }) of every row', 'Call it on a row\'s lens, get({ version: true }): each row has its own version, so the root has no one version to give.')
   if (fresh && root) return bad('get({ fresh: true }) of every row', 'Call it on a row\'s lens, get({ fresh: true }).')
   return { version: version && rule('get.3', on, false), fresh, when, signal, timeout }
 }

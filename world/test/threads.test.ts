@@ -293,7 +293,7 @@ test('a picture holds a write by its place, whether or not its row is still ther
   const log: readonly Did1[] = [{ row: [key, 'a'], value: 1 }, { row: [key, 'a'], path: ['x'], value: 2 }, { row: [key, 'a'] }, { row: [key, 'b'], value: 3 }, { row: [other, 'a'], value: 4 }, { row: [key, 'a'], path: ['x'], value: 5 }]
   const resource = id('orders')
   const change = (x: Did1) => ({ type: x.value === undefined ? 'remove' as const : 'update' as const, rows: [...x.row], path: [...x.path ?? []], at: null, value: x.value })
-  type Part = Partial<SnapOut> & { readonly again?: string, readonly delta?: number, readonly at?: number, readonly has?: readonly (readonly [string, string, number])[] }
+  type Part = Omit<Partial<SnapOut>, 'at'> & { readonly again?: string, readonly delta?: number, readonly upTo?: number, readonly has?: readonly (readonly [string, string, number])[] }
   const rowsOf = (has: Part['has'] = []) => has.map(([p, row, seq]) => ({ key: [p, row], version: { epoch: 0, seq }, value: 1 }))
   // One client writes `did`, all the log unless told; another subscribes and is sent `parts`, a Tick
   // apart: a picture's part, or a `DELTA` of one record, its sub number used `again` for a partition
@@ -307,10 +307,10 @@ test('a picture holds a write by its place, whether or not its row is still ther
     const asks = did.map((x, i) => ask(i + 1, 'orders', 0, { item: item(x), ...(x.and === undefined ? {} : { more: [item(x.and)] }) }))
     const answers = batches.map((rs, i) => (w: Writer): void => putAnswer(w, { ask: i + 1, stage: 0, code: 0, version: { epoch: 0, seq: (rs.at(-1) as LogRecord).seq }, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, check: null, home: null }))
     const sub = (of: string | null): Step => whole(OTHER, frame((w) => putSub(w, { sub: 1, resource, selector: of === null ? WHOLE : PARTITION, mode: STATE, group: 0, cursor: [], key: of === null ? null : [of] })))
-    const sent = ({ again: _a, delta, at, has, ...more }: Part) => frame((w) => {
+    const sent = ({ again: _a, delta, upTo, has, ...more }: Part) => frame((w) => {
       const place = (x: number) => [{ slot, at: { epoch: 0, seq: x } }]
-      if (delta === undefined) putSnap(w, { sub: 1, first: true, last: at !== undefined, place: at === undefined ? null : place(at), rows: rowsOf(has), ...more })
-      else putDelta(w, { sub: 1, touched: place(delta), runs: [{ timeStep: 0, records: batches.flat().filter((x) => x.seq === delta) }] })
+      if (delta === undefined) putSnap(w, { sub: 1, first: true, last: upTo !== undefined, place: upTo === undefined ? null : place(upTo), rows: rowsOf(has), ...more })
+      else putDelta(w, { sub: 1, touched: place(delta), runs: [{ timeStep: 0, index: 0, records: batches.flat().filter((x) => x.seq === delta) }] })
     })
     return life([FRONT, [
       ...start(1), up(LINK), up(OTHER), sub(part), { ...whole(LINK, frame(...asks)), did: all(SEALED) },
@@ -329,27 +329,27 @@ test('a picture holds a write by its place, whether or not its row is still ther
   const rest = { first: false, piece: new Uint8Array(5) }
   for (const [name, tr, want, held] of [
     // `k/a` was removed at 9: the first picture holds its three writes, though no row of the slot is in it.
-    ['a row removed before the picture', seen([{ at: 9 }, { at: 11, has: [b(10), q(11)] }]), null, [60, 60, 60, 70, 70, null]],
-    ['the picture of a row as it was made', seen([{ at: 7, has: [a(7)] }]), null, [60, null, null, null, null, null]],
-    ['and as a field of it was changed', seen([{ at: 8, has: [a(8)] }]), null, [60, 60, null, null, null, null]],
-    ['a picture of two parts, held at its last', seen([{ has: [b(10)] }, { first: false, at: 11, has: [q(11)] }]), null, [70, 70, 70, 70, 70, null]],
-    ['a row cut across them', seen([{ ...cut }, { ...rest, at: 11, has: [q(11)] }]), null, [70, 70, 70, 70, 70, null]],
+    ['a row removed before the picture', seen([{ upTo: 9 }, { upTo: 11, has: [b(10), q(11)] }]), null, [60, 60, 60, 70, 70, null]],
+    ['the picture of a row as it was made', seen([{ upTo: 7, has: [a(7)] }]), null, [60, null, null, null, null, null]],
+    ['and as a field of it was changed', seen([{ upTo: 8, has: [a(8)] }]), null, [60, 60, null, null, null, null]],
+    ['a picture of two parts, held at its last', seen([{ has: [b(10)] }, { first: false, upTo: 11, has: [q(11)] }]), null, [70, 70, 70, 70, 70, null]],
+    ['a row cut across them', seen([{ ...cut }, { ...rest, upTo: 11, has: [q(11)] }]), null, [70, 70, 70, 70, 70, null]],
     ['a picture whose last part never came', seen([{ has: [b(10)] }]), null, [null, null, null, null, null, null]],
-    ['one begun again before its last part', seen([{ has: [a(7)] }, { at: 11, has: [b(10), q(11)] }]), null, [70, 70, 70, 70, 70, null]],
-    ['a field\'s change of a row that is gone makes none', seen([{ at: 12, has: [b(10), q(11)] }]), null, [60, 60, 60, 60, 60, 60]],
-    ['a partition\'s picture', seen([{ at: 11, has: [b(10)] }], { part: key }), null, [60, 60, 60, 60, null, null]],
-    ['the other partition\'s of the slot', seen([{ at: 11, has: [q(11)] }], { part: other }), null, [null, null, null, null, 60, null]],
-    ['a sub number used again, for that one', seen([{ at: 11, has: [b(10)] }, { again: other, at: 11, has: [q(11)] }], { part: key }), null, [60, 60, 60, 60, 70, null]],
-    ['a last part with no first', seen([{ has: [a(7)] }, { first: false, at: 7 }, { first: false, at: 11, has: [b(10), q(11)] }]), null, [70, null, null, null, null, null]],
-    ['a DELTA of a write, then a picture', seen([{ delta: 7 }, { at: 12, has: [b(10), q(11)] }]), null, [60, 70, 70, 70, 70, 70]],
-    ['a picture, then a DELTA of a write in it', seen([{ at: 12, has: [b(10), q(11)] }, { delta: 7 }]), null, [60, 60, 60, 60, 60, 60]],
-    ['the log read last first', seen([{ at: 8, has: [a(8)] }], { late: true }), null, [60, 60, null, null, null, null]],
-    ['a picture that lost a row', seen([{ at: 11, has: [q(11)] }]), `holds no row "${key}"."b", and the log has it at 0.10`, null],
-    ['a picture that lost a batch\'s second row', seen([{ at: 8, has: [[key, 'c', 7]] }], { did: [{ row: [key, 'c'], value: 1, and: { row: [key, 'd'], value: 2 } }] }), `holds no row "${key}"."d", and the log has it at 0.8`, null],
-    ['one that kept a removed row', seen([{ at: 9, has: [a(8)] }]), `holds row "${key}"."a" at 0.8, and the log has it removed`, null],
-    ['a row a field\'s change made of nothing', seen([{ at: 12, has: [a(12), b(10), q(11)] }]), `holds row "${key}"."a" at 0.12, and the log has it removed`, null],
-    ['a row at an older version than its place', seen([{ at: 8, has: [a(7)] }]), `holds row "${key}"."a" at 0.7, and the log has it at 0.8`, null],
-    ['a row of its first part lost with a second begun', seen([{ has: [b(10)] }, { at: 11, has: [q(11)] }]), `holds no row "${key}"."b", and the log has it at 0.10`, null],
+    ['one begun again before its last part', seen([{ has: [a(7)] }, { upTo: 11, has: [b(10), q(11)] }]), null, [70, 70, 70, 70, 70, null]],
+    ['a field\'s change of a row that is gone makes none', seen([{ upTo: 12, has: [b(10), q(11)] }]), null, [60, 60, 60, 60, 60, 60]],
+    ['a partition\'s picture', seen([{ upTo: 11, has: [b(10)] }], { part: key }), null, [60, 60, 60, 60, null, null]],
+    ['the other partition\'s of the slot', seen([{ upTo: 11, has: [q(11)] }], { part: other }), null, [null, null, null, null, 60, null]],
+    ['a sub number used again, for that one', seen([{ upTo: 11, has: [b(10)] }, { again: other, upTo: 11, has: [q(11)] }], { part: key }), null, [60, 60, 60, 60, 70, null]],
+    ['a last part with no first', seen([{ has: [a(7)] }, { first: false, upTo: 7 }, { first: false, upTo: 11, has: [b(10), q(11)] }]), null, [70, null, null, null, null, null]],
+    ['a DELTA of a write, then a picture', seen([{ delta: 7 }, { upTo: 12, has: [b(10), q(11)] }]), null, [60, 70, 70, 70, 70, 70]],
+    ['a picture, then a DELTA of a write in it', seen([{ upTo: 12, has: [b(10), q(11)] }, { delta: 7 }]), null, [60, 60, 60, 60, 60, 60]],
+    ['the log read last first', seen([{ upTo: 8, has: [a(8)] }], { late: true }), null, [60, 60, null, null, null, null]],
+    ['a picture that lost a row', seen([{ upTo: 11, has: [q(11)] }]), `holds no row "${key}"."b", and the log has it at 0.10`, null],
+    ['a picture that lost a batch\'s second row', seen([{ upTo: 8, has: [[key, 'c', 7]] }], { did: [{ row: [key, 'c'], value: 1, and: { row: [key, 'd'], value: 2 } }] }), `holds no row "${key}"."d", and the log has it at 0.8`, null],
+    ['one that kept a removed row', seen([{ upTo: 9, has: [a(8)] }]), `holds row "${key}"."a" at 0.8, and the log has it removed`, null],
+    ['a row a field\'s change made of nothing', seen([{ upTo: 12, has: [a(12), b(10), q(11)] }]), `holds row "${key}"."a" at 0.12, and the log has it removed`, null],
+    ['a row at an older version than its place', seen([{ upTo: 8, has: [a(7)] }]), `holds row "${key}"."a" at 0.7, and the log has it at 0.8`, null],
+    ['a row of its first part lost with a second begun', seen([{ has: [b(10)] }, { upTo: 11, has: [q(11)] }]), `holds no row "${key}"."b", and the log has it at 0.10`, null],
   ] as const) {
     const { red, counts } = checkTrace(tr)
     if (want === null) assert.deepEqual([red, counts.done], [null, log.length], name)

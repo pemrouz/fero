@@ -33,8 +33,8 @@ fn a_paused_link_frames_nothing() -> Result<(), String> {
     let mut l = links();
     let a = slot("u1");
     load(&mut l, &[(a, 0)]);
-    sub(&mut l, L1, 1, &[(a, 0)]);
-    sub(&mut l, L2, 1, &[(a, 0)]);
+    sub(&mut l, L1, 1, Some(0));
+    sub(&mut l, L2, 1, Some(0));
     step(&mut l, Input::Paused { link: L1 });
     hold(l.paused(L1), "form 13 pauses the link")?;
     apply(&mut l, &u1(1, T));
@@ -61,7 +61,7 @@ fn a_drop_while_paused_skips_and_frees_the_owed_runs() -> Result<(), String> {
     let mut l = links_with(Dials { ring_cap: held(&u1(1, T)), ..Dials::default() });
     let a = slot("u1");
     load(&mut l, &[(a, 0)]);
-    sub(&mut l, L1, 1, &[(a, 0)]);
+    sub(&mut l, L1, 1, Some(0));
     apply(&mut l, &u1(1, T));
     apply(&mut l, &u1(2, T));
     hold(l.waiting(L1) > 0, "a drop before the pause moves into the queue")?;
@@ -93,8 +93,8 @@ fn a_drop_skips_on_the_paused_link_alone() -> Result<(), String> {
     let mut l = links_with(Dials { ring_cap: held(&u1(1, T)), ..Dials::default() });
     let a = slot("u1");
     load(&mut l, &[(a, 0)]);
-    sub(&mut l, L1, 1, &[(a, 0)]);
-    sub(&mut l, L2, 1, &[(a, 0)]);
+    sub(&mut l, L1, 1, Some(0));
+    sub(&mut l, L2, 1, Some(0));
     step(&mut l, Input::Paused { link: L1 });
     apply(&mut l, &u1(1, T));
     apply(&mut l, &u1(2, T));
@@ -132,7 +132,7 @@ fn a_picture_under_way_is_cut_at_the_cap() -> Result<(), String> {
     let mut l = links_with(Dials { ring_cap: held(&u1(1, T)), queue_cap: 100, ..Dials::default() });
     let a = slot("u1");
     load(&mut l, &[(a, 0)]);
-    same("a picture", kinds(&sub(&mut l, L1, 1, &[])), vec!["picture"])?;
+    same("a picture", kinds(&sub(&mut l, L1, 1, None)), vec!["picture"])?;
     step(&mut l, Input::Paused { link: L1 });
     apply(&mut l, &u1(1, T));
     apply(&mut l, &u1(2, T));
@@ -142,7 +142,7 @@ fn a_picture_under_way_is_cut_at_the_cap() -> Result<(), String> {
     }
     let fx = seal(&mut l);
     let msgs = decode(&frame_of(&fx, L1)?)?;
-    same("cut", msgs, vec![Msg::End { sub: 1, code: BACKPRESSURE, earliest: None }])?;
+    same("cut", msgs, vec![Msg::End { sub: 1, code: BACKPRESSURE, earliest: None, at: None }])?;
     let close = fx.list.iter().position(|e| *e == Effect::Close { link: L1 });
     let frame = fx.list.iter().position(|e| matches!(e, Effect::Frame { link: L1, .. }));
     hold(close.is_some() && frame < close, "the link closes after its frame")
@@ -180,7 +180,7 @@ fn a_reader_on_a_paused_link_reads_what_the_ring_dropped() -> Result<(), String>
     let mut l = links_with(Dials { ring_cap: held(&u1(1, T)), ..Dials::default() });
     let a = slot("u1");
     load(&mut l, &[(a, 0)]);
-    sub(&mut l, L1, 2, &[(a, 0)]);
+    sub(&mut l, L1, 2, Some(0));
     reader(&mut l, 1, (&["u1"], &[]), Start::Place, Until::Never, &[(a, 0)]);
     drain(&mut l)?;
     step(&mut l, Input::Paused { link: L1 });

@@ -365,11 +365,11 @@ fn sub_or_end(
 ) -> Result<(), String> {
     match verb {
         Some(SUB) => {
-            let s = wire::flow::sub(body).map_err(|e| format!("event {n}: a SUB that does not read: {e:?}"))?;
+            let s = wire::flow::sub(0, body).map_err(|e| format!("event {n}: a SUB that does not read: {e:?}"))?;
             readers.insert((link, s.sub), Group { resource: s.resource, group: s.group });
         }
         Some(END) => {
-            let end = wire::flow::end(body).map_err(|e| format!("event {n}: an END that does not read: {e:?}"))?;
+            let end = wire::flow::end(0, body).map_err(|e| format!("event {n}: an END that does not read: {e:?}"))?;
             readers.remove(&(link, end.sub));
         }
         _ => return Err(format!("event {n}: a local subscription of neither SUB nor END")),
@@ -384,10 +384,10 @@ fn remote(link: u32, frame: &[u8], readers: &mut BTreeMap<(u32, u64), Group>) {
     for m in wire::frame::messages(frame) {
         match m.verb {
             SUB => drop(
-                wire::flow::sub(m.body)
+                wire::flow::sub(m.flags, m.body)
                     .map(|s| readers.insert((link, s.sub), Group { resource: s.resource, group: s.group })),
             ),
-            END => drop(wire::flow::end(m.body).map(|e| readers.remove(&(link, e.sub)))),
+            END => drop(wire::flow::end(m.flags, m.body).map(|e| readers.remove(&(link, e.sub)))),
             _ => {}
         }
     }

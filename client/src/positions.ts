@@ -6,28 +6,30 @@
 // version and a refusal's current one. A one-time read carries its slot's as its floor
 // (`positions.2`), so no copy behind what this process saw answers it.
 //
-// `Places` is a selection's cursor: one position per slot it covers, all 4,096 for a whole
-// resource, one for a partition. Each commit object keeps a copy of it, for its cursor, so it
-// is kept in 64 pieces of 64 slots, and a copy shares the pieces until a slot in one moves.
+// `Places` is a selection's place per slot, by which a record it had is told from a new one. Its
+// cursor, what `c.cursor` gives and a `SUB` takes up again from, is its slot's for a row, and for a
+// whole resource a list of its groups', each an entry of the group's log (V5-110; spec/LOG.md "A
+// whole resource's place"): a commit keeps the list, and the next one makes its own (`withGroup`).
 //
 // `posOf` reads a position as app code gives one at the call (spec/LOG.md pick 10): 'earliest',
 // 'latest', a version's text (2 to 14 characters) or a cursor's (28 or more), a negative safe
 // integer as a count back, a valid date from 1970 as a time; a promise is awaited first. Anything
 // else is `bad-position` at the call, as is a version or a count back on the root, which no
 // partition holds; a text of a cursor's length that is no cursor is `bad-cursor`. `logReadOf`
-// makes a log read's SUB body of a start and an end (SHAPES 7.6).
+// makes a log read's plan of a start and an end, whose `SUB`s log.ts makes, one a group.
 import { rule } from './rule.ts'
 import { Reader, Refused, Writer } from './codec/num.ts'
-import { SLOTS } from './codec/slot.ts'
 import { type Parts, readVersionText } from './codec/version.ts'
-import { type Cursor, type SlotAt, putCursor, readCursor } from './codec/cursor.ts'
-import { type Step } from './codec/change.ts'
-import { type LogRead, type Start, type Until } from './codec/flow.ts'
+import { type Cursor, type GroupAt, type Place, type SlotAt, putCursor, readCursor } from './codec/cursor.ts'
+import { type Start, type Until } from './codec/flow.ts'
 import { FeroError, refused } from './error.ts'
 import { dateMs } from './world.ts'
 
 /** Whether `a` is past `b`: a later epoch, or the same epoch and a higher sequence. */
 export const past = (a: Parts, b: Parts): boolean => a.epoch > b.epoch || (a.epoch === b.epoch && a.seq > b.seq)
+
+/** Where a slot that holds nothing stands. */
+export const ZERO: Parts = { epoch: 0, seq: 0 }
 
 /** Whether `a` is at or past `b`. */
 export const atOrPast = (a: Parts, b: Parts): boolean => !past(b, a)
@@ -53,22 +55,10 @@ export class Positions {
   /** Each slot's position, by slot rising. */
   all(): SlotAt[] { return [...this.#at].map(([slot, at]) => ({ slot, at })).sort((a, b) => a.slot - b.slot) }
 
-  /** Whether a selection's places are at or past every position seen, slot by slot (M-mono). */
-  reached(places: Places): boolean {
-    for (const [slot, p] of this.#at) {
-      const at = places.get(slot)
-      if (at === null || past(p, at)) return false
-    }
-    return true
-  }
-
-  /** Each slot where a selection's place is behind the position seen, or has none. */
-  behind(places: Places): number[] {
-    const out: number[] = []
-    for (const [slot, p] of this.#at) {
-      const at = places.get(slot)
-      if (at === null || past(p, at)) out.push(slot)
-    }
+  /** Each slot, of `among`'s or of all, where `places` is behind the position seen (M-mono), with that position; a slot it does not name holds nothing. */
+  behind(places: ReadonlyMap<number, Parts>, among: { covers(slot: number): boolean } | null = null): [number, Parts][] {
+    const out: [number, Parts][] = []
+    for (const x of this.#at) if (past(x[1], places.get(x[0]) ?? ZERO) && among?.covers(x[0]) !== false) out.push(x)
     return out
   }
 
@@ -80,103 +70,44 @@ export class Positions {
   }
 }
 
-const PIECE = 64
-const PIECES = SLOTS / PIECE
-/** A piece no slot of which has a place: shared by every Places until one is set. */
-const NONE = new Float64Array(PIECE * 2).fill(Number.NaN)
+/** A selection's place per slot, set in the order its records come. */
+export type Places = Map<number, Parts>
 
-/** A copy of a selection's places, as a commit keeps it. */
-export type PlacesCopy = readonly Float64Array[]
+/** A whole resource's place: per slot, and its cursor, in each group's log. */
+export interface WholeAt { readonly places: Places, cursor: readonly GroupAt[] }
 
-/** A selection's cursor: per slot, its epoch and sequence, or none. */
-export class Places {
-  #pieces: Float64Array[] = new Array<Float64Array>(PIECES).fill(NONE)
-  /** Whether each piece is shared with a copy, or is NONE: a set copies it first. */
-  #shared: boolean[] = new Array<boolean>(PIECES).fill(true)
-  /** How many slots have a place. */
-  count = 0
-
-  /** The place of `slot`, or null. */
-  get(slot: number): Parts | null {
-    const p = this.#pieces[slot >> 6] as Float64Array
-    const i = (slot & (PIECE - 1)) * 2
-    const epoch = p[i] as number
-    return Number.isNaN(epoch) ? null : { epoch, seq: p[i + 1] as number }
-  }
-
-  /** Sets the place of `slot`. */
-  set(slot: number, at: Parts): void {
-    const n = slot >> 6
-    if (this.#shared[n]) {
-      this.#pieces[n] = (this.#pieces[n] as Float64Array).slice()
-      this.#shared[n] = false
-    }
-    const p = this.#pieces[n] as Float64Array
-    const i = (slot & (PIECE - 1)) * 2
-    if (Number.isNaN(p[i] as number)) this.count++
-    p[i] = at.epoch
-    p[i + 1] = at.seq
-  }
-
-  /** A copy that later sets do not change. */
-  copy(): PlacesCopy {
-    this.#shared.fill(true)
-    return this.#pieces.slice()
-  }
-
-  /** Every slot with a place, rising. */
-  slots(): SlotAt[] { return slotsOf(this.#pieces) }
-}
-
-/** Every slot with a place in a copy, rising. */
-export const slotsOf = (pieces: PlacesCopy): SlotAt[] => {
-  const out: SlotAt[] = []
-  for (let n = 0; n < PIECES; n++) {
-    const p = pieces[n] as Float64Array
-    if (p === NONE) continue
-    for (let j = 0; j < PIECE; j++) {
-      const epoch = p[j * 2] as number
-      if (!Number.isNaN(epoch)) out.push({ slot: n * PIECE + j, at: { epoch, seq: p[j * 2 + 1] as number } })
-    }
-  }
+/** `all` with `x` as its group's place: a new list, so what holds the old one, a commit's cursor, keeps it. */
+export const withGroup = (all: readonly GroupAt[], x: GroupAt): GroupAt[] => {
+  const out = all.slice()
+  const i = out.findIndex((g) => g.group >= x.group)
+  out.splice(i < 0 ? out.length : i, out[i]?.group === x.group ? 1 : 0, x)
   return out
 }
 
-const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
-const B64_CODES = Uint8Array.from(B64, (c) => c.charCodeAt(0))
-const ascii = new TextDecoder()
+/** What `place` names for group `g`: a row's slot, or a whole resource's place in the group's log; null for none. */
+export const placeIn = (place: Place | null, g: number): SlotAt | GroupAt | null =>
+  place === null || 'slot' in place ? place : place.find((x) => x.group === g) ?? null
 
-/**
- * Bytes as base64url, with no padding. The letters go into a byte array that is read as text
- * once: a whole link's cursor is some 16 KB, and a string built a letter at a time costs several
- * times as much, most of it when the string is first read.
- */
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+
+/** Bytes as base64url, with no padding. */
 export const base64url = (b: Uint8Array): string => {
-  const n = b.length
-  const out = new Uint8Array(Math.ceil((n * 4) / 3))
-  let o = 0
-  let i = 0
-  for (; i + 2 < n; i += 3) {
-    const x = ((b[i] as number) << 16) | ((b[i + 1] as number) << 8) | (b[i + 2] as number)
-    out[o++] = B64_CODES[x >> 18] as number
-    out[o++] = B64_CODES[(x >> 12) & 63] as number
-    out[o++] = B64_CODES[(x >> 6) & 63] as number
-    out[o++] = B64_CODES[x & 63] as number
+  let out = '', acc = 0, bits = 0
+  for (let i = 0; i < b.length; i++) {
+    acc = (acc << 8) | (b[i] as number)
+    for (bits += 8; bits >= 6;) {
+      bits -= 6
+      out += B64[(acc >> bits) & 63]
+    }
+    acc &= 63
   }
-  const left = n - i
-  if (left > 0) {
-    const x = ((b[i] as number) << 16) | ((left > 1 ? (b[i + 1] as number) : 0) << 8)
-    out[o++] = B64_CODES[x >> 18] as number
-    out[o++] = B64_CODES[(x >> 12) & 63] as number
-    if (left > 1) out[o++] = B64_CODES[(x >> 6) & 63] as number
-  }
-  return ascii.decode(out)
+  return bits > 0 ? out + B64[(acc << (6 - bits)) & 63] : out
 }
 
 /** A cursor's text (SHAPES 3.3, as API 3.10 gives it): its bytes in base64url. */
-export const cursorText = (resource: Uint8Array, incarnation: number, slots: readonly SlotAt[]): string => {
+export const cursorText = (resource: Uint8Array, incarnation: number, place: Place): string => {
   const w = new Writer(64)
-  putCursor(w, { resource, incarnation, slots: slots.slice() })
+  putCursor(w, { resource, incarnation, place })
   return base64url(w.bytes())
 }
 
@@ -304,17 +235,18 @@ export const cursorOfOther = (p: Pos, res: CursorHome): FeroError | null => {
 }
 
 /**
- * A log read's SUB body and its cursor (field 6), of a lens's row key and field path, a start
- * and an end, or none (SHAPES 7.6): a cursor's place rides in field 6, now is a place of no
- * slot. A count back and 'earliest' start a read and never end one: as `to`, `bad-position`.
+ * A log read's plan (SHAPES 7.6): its start and its end, and the places a cursor gave them. A start
+ * or an end at a place with no cursor is now's.
  */
-export const logReadOf = (rows: Step[], path: Step[], from: Pos, to: Pos | null, resource: string): { cursor: SlotAt[], log: LogRead } | FeroError => {
+export interface LogPlan { readonly from: Place | null, readonly start: Start, readonly to: Place | null, readonly end: Until }
+
+/** The plan of a start and an end, or none: a count back and 'earliest' start a read and never end one, so as `to` they are `bad-position`. */
+export const logReadOf = (from: Pos, to: Pos | null, resource: string): LogPlan | FeroError => {
   let end: Until
   if (to === null) end = { kind: 'never' }
-  else if (to.kind === 'latest') end = { kind: 'place', place: [] }
-  else if (to.kind === 'cursor') end = { kind: 'place', place: to.cursor.slots }
+  else if (to.kind === 'latest' || to.kind === 'cursor') end = { kind: 'place', place: [] }
   else if (to.kind === 'version' || to.kind === 'time') end = to
   else return badPosition(resource, `to: ${to.kind === 'back' ? 'a count back' : '\'earliest\''}, which starts a read`, 'End at a version, a cursor, a Date or \'latest\'.')
   const start: Start = from.kind === 'latest' || from.kind === 'cursor' ? { kind: 'place' } : from
-  return { cursor: from.kind === 'cursor' ? from.cursor.slots : [], log: { rows, path, start, end } }
+  return { from: from.kind === 'cursor' ? from.cursor.place : null, start, to: to?.kind === 'cursor' ? to.cursor.place : null, end }
 }

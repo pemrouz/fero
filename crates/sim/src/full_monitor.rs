@@ -336,8 +336,8 @@ fn expect(bytes: &[u8], role: Role, list: Option<&[u8]>, keys: &mut Keys) -> Opt
                 }
                 Err(_) => false,
             },
-            SUB => wire::flow::sub(m.body).is_ok(),
-            END => wire::flow::end(m.body).is_ok(),
+            SUB => wire::flow::sub(m.flags, m.body).is_ok(),
+            END => wire::flow::end(m.flags, m.body).is_ok(),
             PING => ping(m.flags, m.body).is_ok(),
             _ => return None,
         };
@@ -936,8 +936,8 @@ impl Monitor {
                         }
                     }
                     SNAP => reads(server, "a SNAP", wire::flow::snap(m.flags, m.body, &mut self.keys)),
-                    DELTA => reads(server, "a DELTA", wire::flow::delta(m.body, &mut self.keys)),
-                    END => reads(server, "an END", wire::flow::end(m.body)),
+                    DELTA => reads(server, "a DELTA", wire::flow::delta(m.flags, m.body, &mut self.keys)),
+                    END => reads(server, "an END", wire::flow::end(m.flags, m.body)),
                     PING => reads(server, "a PING", ping(m.flags, m.body)),
                     // A server's announcements, on its directory links
                     // alone (spec/HEAL.md 2.13).

@@ -290,7 +290,7 @@ impl T {
                     let at = s.place.unwrap().max_by_key(|p| p.1.seq()).unwrap().1.seq();
                     format!("picture {} at {at}, {} rows", s.sub, s.rows.count())
                 } else {
-                    let e = wire::flow::end(m.body).unwrap();
+                    let e = wire::flow::end(m.flags, m.body).unwrap();
                     let code = [(MOVED, "moved"), (RETRY, "retry"), (code::END, "end")];
                     let code = code.iter().find(|c| c.0 == e.code).unwrap().1;
                     format!("{code} {} {}", e.sub, e.moved_to.unwrap_or("")).trim_end().into()

@@ -32,7 +32,7 @@ fn pictures_that_wait_keep_no_room_of_the_parts_they_sent() {
     let mut l = links();
     load(&mut l, &[(slot("u1"), 1)]);
     for n in 1..=PICTURES {
-        sub(&mut l, L1, n, &[]);
+        sub(&mut l, L1, n, None);
     }
     let (k, v) = (key("r"), bytes_value(900_000, 7));
     let before = resident();

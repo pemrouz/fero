@@ -6,9 +6,10 @@
 use wire::answer::{self, put_granted, Grant};
 use wire::ask::{self, begin_ask, put_call, put_item, AskHead};
 use wire::change::Step;
+use wire::cursor::Place;
 use wire::flow::{
-    self, begin_delta, begin_part, end_snap, put_credit, put_cut_row, put_end, put_log_read, put_piece, put_row,
-    put_run, put_sub, SnapPart, Until,
+    self, begin_delta, begin_snap, end_snap, put_credit, put_cut_row, put_end, put_log_read, put_piece, put_row,
+    put_run, put_sub, put_whole, At, Until,
 };
 use wire::frame::{
     end_message, ANSWER, APPEND, APPENDED, ASK, CREDIT, DELTA, END, HELLO, PING, SNAP, SUB, TIMEOUT_NOW, VOTE, VOTED,
@@ -65,36 +66,40 @@ pub fn again(bytes: &[u8]) -> Result<Vec<u8>, Refused> {
             put_granted(&mut out, &a, grant.map(Grant::new).as_ref())?;
         }
         SUB => {
-            let s = flow::sub(msg.body)?;
-            let fresh = s.fresh(msg.flags)?;
+            let s = flow::sub(msg.flags, msg.body)?;
             let cursor: Vec<_> = s.cursor.collect();
+            let from = s.at.map_or(At::Slots(&cursor[..]), At::Entry);
             let key: Option<Vec<Step<'_>>> = s.key.map(Iterator::collect);
             match s.log {
                 Some(l) => {
                     let l = l.read()?;
                     let (rows, path): (Vec<_>, Vec<_>) = (l.rows.collect(), l.path.collect());
                     let place: Vec<_> = match l.end {
-                        Until::Place(p) => p.collect(),
+                        Until::Place(At::Slots(p)) => p.collect(),
                         _ => Vec::new(),
                     };
                     let end = match l.end {
                         Until::Never => Until::Never,
-                        Until::Place(_) => Until::Place(&place[..]),
+                        Until::Place(At::Slots(_)) => Until::Place(At::Slots(&place[..])),
+                        Until::Place(At::Entry(p)) => Until::Place(At::Entry(p)),
                         Until::Version(v) => Until::Version(v),
                         Until::Time(t) => Until::Time(t),
                     };
-                    put_log_read(&mut out, s.sub, &s.resource, s.group, &cursor, (&rows, &path), l.start, end)?;
+                    put_log_read(&mut out, s.sub, &s.resource, s.group, from, (&rows, &path), l.start, end)?;
+                }
+                None if s.at.is_some() => {
+                    s.at.map_or(Ok(()), |at| put_whole(&mut out, s.sub, &s.resource, s.group, at))?;
                 }
                 None => put_sub(&mut out, s.sub, &s.resource, s.selector, s.mode, s.group, &cursor, key.as_deref())?,
             }
             // Its writers put none: the client's codec is the one that asks.
-            out[1] = u8::from(fresh);
+            out[1] |= u8::from(s.fresh);
         }
         SNAP => {
             let s = flow::snap(msg.flags, msg.body, &mut keys)?;
             let place: Vec<_> = s.place.map(Iterator::collect).unwrap_or_default();
-            let part = SnapPart { first: s.first, last: s.last, cut: s.cut, piece: s.piece.is_some() };
-            let at = begin_part(&mut out, s.sub, part, &place);
+            let part = msg.flags & !flow::SNAP_AT;
+            let at = begin_snap(&mut out, s.sub, part, s.at, &place);
             if let Some(piece) = s.piece {
                 put_piece(&mut out, piece);
             }
@@ -109,21 +114,24 @@ pub fn again(bytes: &[u8]) -> Result<Vec<u8>, Refused> {
             end_snap(&mut out, at, rows)?;
         }
         DELTA => {
-            let d = flow::delta(msg.body, &mut keys)?;
+            let d = flow::delta(msg.flags, msg.body, &mut keys)?;
             let touched: Vec<_> = d.touched.collect();
             let runs: Vec<_> = d.runs.collect();
-            let at = begin_delta(&mut out, d.sub, &touched, len64(&runs));
+            let at = begin_delta(&mut out, d.sub, d.whole, &touched, len64(&runs));
+            let mut before = 0;
             for run in runs {
-                put_run(&mut out, run.time_step, run.count);
+                put_run(&mut out, run.time_step, run.count, d.whole.then_some(run.index - before));
+                before = run.index;
                 assert_eq!(len64(&run.records().collect::<Vec<_>>()), run.count);
                 out.extend_from_slice(run.bytes);
             }
             end_message(&mut out, at, 0)?;
         }
         END => {
-            let e = flow::end(msg.body)?;
+            let e = flow::end(msg.flags, msg.body)?;
             let earliest: Option<Vec<_>> = e.earliest.map(Iterator::collect);
-            put_end(&mut out, e.sub, e.code, e.moved_to, earliest.as_deref())?;
+            let earliest = earliest.as_deref().map(At::Slots).or(e.at.map(|at| At::Entry(Place { at, count: 0 })));
+            put_end(&mut out, e.sub, e.code, e.moved_to, earliest)?;
         }
         CREDIT => {
             let (sub, bytes) = flow::sub_credit(msg.body)?;

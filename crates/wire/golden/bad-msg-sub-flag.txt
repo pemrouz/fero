@@ -1,6 +1,6 @@
 = {"form":"sub","refused":"BadFlags"}
 30                                               # SHAPES 7.2 field 1 verb: 0x30, SUB (11.1)
-02                                               # SHAPES 7.2 field 2 flags: 0x02, which SUB does not name
+04                                               # SHAPES 7.2 field 2 flags: 0x04, which SUB does not name
 1b 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 27 bytes of body
 03                                               # SHAPES 7.6 SUB field 1 sub number: 3
 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.6 SUB field 2 resource id: id16

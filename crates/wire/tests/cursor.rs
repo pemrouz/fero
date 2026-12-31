@@ -1,13 +1,11 @@
-//! A cursor (SHAPES 3.3), read strictly: a whole cursor and its slots read
-//! back what was written, and each refusal is by name and leaves the reader
-//! where it was.
+//! A reader's place (SHAPES 3.3), read strictly: slots and a place in a
+//! group's log read back what was written, and each refusal is by name and
+//! leaves the reader where it was.
 
-use wire::cursor::{put_cursor, put_slots, Empty, FORMAT};
+use wire::cursor::{put_place, put_slots, Empty, Place};
 use wire::num::{put_u16, put_varint};
 use wire::version::put_position;
 use wire::{Reader, Refused, Version};
-
-const RES: [u8; 16] = [7; 16];
 
 fn v(epoch: u32, seq: u64) -> Version {
     Version::new(epoch, seq).unwrap()
@@ -41,24 +39,27 @@ fn a_walk_of_slots_compares_by_what_is_left() {
     assert_eq!(walked, fresh);
 }
 
+/// A place in a group's log reads back, and names its next entry: the one
+/// after an entry read whole, else the entry itself. A count beside index 0
+/// is no place.
 #[test]
-fn a_whole_cursor_reads_back_what_was_written() {
-    let slots = [(0, v(0, 1)), (9, v(0, 0)), (4095, v(3, 9))];
-    let mut c = Vec::new();
-    put_cursor(&mut c, &RES, 2, &slots);
-    assert_eq!(c[0], FORMAT);
-    let mut r = Reader::new(&c);
-    let read = r.cursor().unwrap();
-    assert!(r.is_done());
-    assert_eq!((read.resource, read.incarnation), (RES, 2));
-    assert_eq!(read.slots.left(), 3);
-    assert_eq!(read.slots.bytes(), &c[18..]);
-    assert_eq!(read.slots.collect::<Vec<_>>(), slots);
-    // The run of slots alone, as messages hold it.
-    let mut run = Vec::new();
-    put_slots(&mut run, &slots);
-    assert_eq!(run, c[18..]);
-    assert_eq!(Reader::new(&run).slots(Empty::Refused).unwrap().collect::<Vec<_>>(), slots);
+fn a_place_in_a_group_s_log_reads_back_and_names_its_next_entry() {
+    for (at, count, next) in [(v(0, 0), 0, 1), (v(0, 7), 0, 8), (v(3, 1 << 40), 2, 1 << 40)] {
+        let p = Place { at, count };
+        let mut out = Vec::new();
+        put_place(&mut out, p);
+        let mut r = Reader::new(&out);
+        assert_eq!((r.place(), p.next()), (Ok(p), next));
+        assert!(r.is_done());
+    }
+    for (bytes, why) in [
+        (&[0, 0, 1][..], Refused::BadCount),
+        (&[0, 7], Refused::PastEnd),
+        (&[0x80, 0x80, 4, 7, 0], Refused::EpochTooBig),
+    ] {
+        let mut r = Reader::new(bytes);
+        assert_eq!((r.place(), r.rest()), (Err(why), bytes));
+    }
 }
 
 #[test]
@@ -72,9 +73,6 @@ fn every_slot_once_reads_and_a_count_of_0_only_where_allowed() {
     let none = raw(0, &[]);
     assert_eq!(Reader::new(&none).slots(Empty::Allowed).map(|s| s.left()), Ok(0));
     assert_eq!(Reader::new(&none).slots(Empty::Refused).map(|_| ()), Err(Refused::BadCursor));
-    let mut c = Vec::new();
-    put_cursor(&mut c, &RES, 2, &[]);
-    assert_eq!(Reader::new(&c).cursor().map(|_| ()), Err(Refused::BadCursor));
 }
 
 #[test]
@@ -103,15 +101,4 @@ fn each_refusal_is_named_and_leaves_the_reader_where_it_was() {
     put_varint(&mut far, 1 << 16);
     put_varint(&mut far, 0);
     assert_eq!(Reader::new(&far).slots(Empty::Refused).map(|_| ()), Err(Refused::EpochTooBig));
-    // The whole cursor: a format other than 1; cut in its id.
-    let mut c = Vec::new();
-    put_cursor(&mut c, &RES, 2, &[(0, v(0, 1))]);
-    for format in [0, 2, 255] {
-        let mut bad = c.clone();
-        bad[0] = format;
-        let mut r = Reader::new(&bad);
-        assert_eq!(r.cursor().map(|_| ()), Err(Refused::BadCode));
-        assert_eq!(r.rest(), &bad[..]);
-    }
-    assert_eq!(Reader::new(&c[..10]).cursor().map(|_| ()), Err(Refused::PastEnd));
 }

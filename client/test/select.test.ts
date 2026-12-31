@@ -11,7 +11,7 @@ import { type LensHost, lens } from '../src/lens.ts'
 import { offHits, switchAllOn, switchOff } from '../src/rule.ts'
 import { ONE_READ, PARTITION, STATE, WHOLE } from '../src/codec/flow.ts'
 import { EPOCH_MS, groupOfSlot, opened, rejection, settle, settled, throwsCode, type Any } from './script.ts'
-import { K, J, M, X, slot, NONE, start, go, whole, subOf, seqIn, keeper, change, cursorOf, deltaOn, placeOf, plain } from './reading.ts'
+import { K, J, M, X, slot, NONE, start, go, whole, subOf, seqIn, keeper, change, cursorOf, entriesIn, deltaOn, placed, placeOf, plain } from './reading.ts'
 
 const isCode = (e: unknown, code: string): boolean => e instanceof FeroError && e.code === code
 
@@ -116,17 +116,84 @@ test('a SUB goes only where the resource\'s check was answered: on a new link a 
 
 // ---- Ready, and the floor this process holds (M-mono) ----
 
-test('a whole is not ready while its pictures\' places leave a slot out, though every group\'s picture is in (selection.1)', async () => {
+test('a whole\'s picture names no slot that nothing was written to: it is ready without them, but not while one was seen written here (selection.1; positions.2)', async () => {
+  for (const seen of [false, true]) {
+    const { s, f } = await start()
+    if (seen) await f.set([M], { n: 1 })
+    s.auto.subs = false
+    const w = f.data.connect()
+    await settle()
+    const w0 = whole(s, 0)
+    s.answer(whole(s, 1))
+    s.snap(w0.link, { sub: w0.sub.sub, first: true, last: true, place: [], at: { epoch: 0, index: 0, count: 0 }, rows: [] })
+    await go(s)
+    assert.equal(await settled(w.ready), !seen)
+    if (!seen) s.put({ [M]: { n: 1 } })
+    s.deltaOf(w0, [s.book().batches[0]!])
+    await go(s)
+    assert.equal(await settled(w.ready), true)
+    assert.deepEqual([plain(w.value), entriesIn(w.cursor)], [{ [M]: { n: 1 } }, [1, 0]])
+    assert.deepEqual([s.faults, s.ends], [[], []])
+  }
+})
+
+test('a whole\'s cursor never goes back: a run at or below its entry moves neither it nor a row (subscribe.16)', async () => {
   const { s, f } = await start()
   s.auto.subs = false
   const w = f.data.connect()
   await settle()
-  s.answer(whole(s, 1))
   const w0 = whole(s, 0)
-  s.snap(w0.link, { sub: w0.sub.sub, first: true, last: true, place: placeOf(s, 0).filter((x) => x.slot !== slot(M)), rows: [] })
+  s.answer(whole(s, 1))
+  s.snap(w0.link, { sub: w0.sub.sub, first: true, last: true, place: [{ slot: slot(K), at: { epoch: 0, seq: 3 } }], at: { epoch: 0, index: 5, count: 0 }, rows: [{ key: [K], version: { epoch: 0, seq: 3 }, value: { n: 3 } }] })
   await go(s)
-  assert.equal(await settled(w.ready), false, 'M\'s slot has no place')
-  assert.deepEqual(s.faults, [])
+  for (const [index, seq] of [[4, 2], [5, 3], [6, 4]] as const) {
+    s.delta(w0.link, { sub: w0.sub.sub, touched: [{ slot: slot(K), at: { epoch: 0, seq } }], whole: true, runs: [{ timeStep: 1, index, records: [change(K, seq, { n: seq })] }] })
+    await go(s)
+    assert.deepEqual([plain(w.value), entriesIn(w.cursor)], [{ [K]: { n: Math.max(3, seq) } }, [Math.max(5, index), 0]], `a run of entry ${index}`)
+  }
+  assert.deepEqual([s.faults, s.ends], [[], []])
+})
+
+test('a DELTA or a picture that names entries on a row\'s link, or none on a whole\'s, is that link\'s fault', async () => {
+  for (const root of [true, false]) {
+    for (const verb of ['delta', 'snap'] as const) {
+      const { s, f } = await start()
+      if (verb === 'snap') s.auto.subs = false
+      const h = root ? f.data.connect() : f.data[K].connect()
+      if (verb === 'delta') await h.ready
+      await settle()
+      const ss = root ? whole(s, 0) : subOf(s, PARTITION, K)
+      const touched = [{ slot: slot(K), at: { epoch: 0, seq: 1 } }]
+      if (verb === 'delta') s.delta(ss.link, { sub: ss.sub.sub, touched, whole: !root, runs: [{ timeStep: 1, index: root ? undefined : 1, records: [change(K, 1, { n: 1 })] }] })
+      else s.snap(ss.link, { sub: ss.sub.sub, first: true, last: true, place: touched, at: root ? null : { epoch: 0, index: 1, count: 0 }, rows: [] })
+      await go(s)
+      assert.equal(s.faults.length, 1, `${root ? 'root' : 'row'}, ${verb}`)
+      assert.match(String(s.faults[0]), /of another selector/)
+      if (verb === 'delta') assert.deepEqual({ ...h.value as object }, {})
+    }
+  }
+})
+
+test('an older picture takes a whole that is not ready back: a slot it leaves out holds nothing again, so the record there is taken (subscribe.13)', async () => {
+  const { s, f } = await start()
+  s.put({ [M]: { n: 1 } })
+  s.auto.subs = false
+  const w = f.data.connect()
+  await settle()
+  s.answer(whole(s, 0))
+  await go(s)
+  // A record the client cannot place asks for a fresh picture; a copy that is behind sends one.
+  deltaOn(s, whole(s, 0), [[slot(M), 1]], [{ seq: 1, more: NONE, body: { kind: 'skipped', code: 5, bits: 0 }, tail: NONE }])
+  await go(s)
+  const again = whole(s, 0)
+  assert.equal(placed(again), false)
+  s.snap(again.link, { sub: again.sub.sub, first: true, last: true, place: [], at: { epoch: 0, index: 0, count: 0 }, rows: [] })
+  for (const x of s.live()) if (x.sub.group === 1) s.answer(x)
+  await go(s)
+  assert.equal(await settled(w.ready), false, 'behind what it saw')
+  s.deltaOf(again, [s.book().batches[0]!])
+  await go(s)
+  assert.deepEqual([await settled(w.ready), plain(w.value)], [true, { [M]: { n: 1 } }])
 })
 
 test('a whole whose picture is behind this process\'s floor is not ready until its DELTAs reach it; get() meanwhile makes a trip', async () => {
@@ -268,7 +335,8 @@ test('the handover: a partition ahead of a whole\'s picture sends its END as it 
     s.snap(w.link, { sub: w.sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 1 }), rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: { n: 1 } }] })
     await go(s)
     assert.equal(own.ended, true, 'its own SUB ends')
-    const at = (h: Any): number | undefined => seqIn(cursorOf(h.cursor).slots, slot(K))
+    // The row's own sequence: a partition's place, and the whole's entry, each of whose here is a write to K.
+    const at = (h: Any): number | undefined => (h === p ? seqIn(cursorOf(h.cursor).place, slot(K)) : entriesIn(h.cursor)[0])
     assert.deepEqual([plain(p.value), at(p), await settled(h.ready)], [{ n: 3 }, 3, false], 'it keeps its row and its place; the whole waits for it')
     if (ended) p.disconnect()
     await settle()

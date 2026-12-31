@@ -149,6 +149,15 @@ impl Run {
         }
     }
 
+    /// A whole batch's index in its group's log, which its `DELTA` tells; a
+    /// part's `DELTA` tells none.
+    pub(crate) fn index(&self) -> Option<u64> {
+        match self {
+            Run::Whole(e) => Some(e.index),
+            Run::Part(_) => None,
+        }
+    }
+
     /// Its batch's writer time.
     pub(crate) fn time(&self) -> u64 {
         match self {

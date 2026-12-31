@@ -1,0 +1,8 @@
+= {"form":"cursor","refused":"BadCount"}
+02                                               # SHAPES 3.3 field 1 format: 2, a whole resource's
+07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 3.3 field 2 resource id: id16
+02                                               # SHAPES 3.3 field 3 incarnation: 2
+01                                               # SHAPES 3.3 field 7 groups: count, 1
+00 00                                            # SHAPES 3.3 field 8 place: group, u16, 0
+00 00                                            # SHAPES 3.3 field 8 place: a position, epoch 0, index 0
+03                                               # SHAPES 3.3 field 8 place: records read: 3

@@ -15,9 +15,9 @@
 //!
 //! A picture takes a row only while its link has room for it: what the
 //! link holds, queued and framed but not yet taken, the parts its pictures
-//! are writing, the row, two parts' heads and the place stay within the
-//! queue's cap (`subscribe.31`), or the link holds nothing at all, so a
-//! picture always moves. A row it has no room for is not taken
+//! are writing, the row, two parts' heads and the place stay within half
+//! the queue's cap (`subscribe.31`), so the rest is for what comes while it
+//! is walked, or the link holds nothing at all, so a picture always moves. A row it has no room for is not taken
 //! ([`Took::Wait`]), and Node gives it again at a later step; the picture
 //! keeps the part being written meanwhile. [`Picture::row`] says too when
 //! the subscription has gone ([`Took::Gone`]), and the walk can stop. A
@@ -59,12 +59,12 @@ use rule::rule;
 use wire::change::put_step;
 use wire::code;
 use wire::cursor::put_slots;
-use wire::flow::{begin_part, end_snap, put_cut_row, put_piece, put_row, SnapPart, ONE_READ, WHOLE};
+use wire::flow::{begin_snap, end_snap, put_cut_row, put_piece, put_row, CUT, FIRST, LAST, ONE_READ, PIECE, WHOLE};
 use wire::num::{ix64, len64, varint_len, Reader};
 use wire::Version;
 
 use crate::queue::{Item, Link};
-use crate::{GroupNo, LinkId, Links, State, EPOCH};
+use crate::{Group, GroupNo, LinkId, Links, State, EPOCH};
 
 /// The room a part's head is given beside its rows: its message head, its
 /// sub number, its two bytes of row-key list and its count take 22 bytes
@@ -90,8 +90,9 @@ pub enum Took {
 /// steps").
 #[derive(Debug, Default)]
 pub(crate) struct Pic {
-    /// The place, taken at the `NeedPicture`, and its bytes in the last
-    /// part.
+    /// The place, taken at the `NeedPicture`: a whole resource's entry,
+    /// and the slots; and its bytes in the last part.
+    at: Option<Version>,
     place: Vec<(u16, Version)>,
     place_len: u64,
     /// The part being written: its rows' bytes and its count of rows.
@@ -120,11 +121,12 @@ pub(crate) struct Pic {
 }
 
 impl Pic {
-    /// A picture whose rows are good at `place`.
-    pub(crate) fn new(place: Vec<(u16, Version)>) -> Pic {
+    /// A picture whose rows are good at `at`, a whole resource's, and
+    /// `place`.
+    pub(crate) fn new((at, place): (Option<Version>, Vec<(u16, Version)>)) -> Pic {
         let mut bytes = Vec::new();
         put_slots(&mut bytes, &place);
-        Pic { place, place_len: len64(&bytes), ..Pic::default() }
+        Pic { at, place, place_len: len64(&bytes) + at.map_or(0, position_len), ..Pic::default() }
     }
 
     /// The bytes its owed runs take in the link's queue.
@@ -421,8 +423,9 @@ impl Picture<'_> {
     /// Whether the link has room for `more` bytes of rows beside the part
     /// being written: what it holds, queued and framed but not yet taken,
     /// the parts its other pictures are writing, the part, them, the heads
-    /// of the part and of one more (of the last part alone with `last`) and
-    /// the place stay within its cap. A link with nothing on its way has
+    /// of the part and of one more and the place stay within half its cap,
+    /// whose rest is for the copies and the batches that come while the
+    /// picture is walked; the last part's (`last`) within all of it. A link with nothing on its way has
     /// room for the last part, and for a row when no picture of it is
     /// writing a part either, so a picture always moves:
     /// the bytes kept for pictures that wait count against the cap, but no
@@ -433,9 +436,10 @@ impl Picture<'_> {
         let rows = others.saturating_add(self.pic.writing());
         let free = going == 0 && (last || rows == 0);
         let heads = if last { PART_HEAD } else { 2 * PART_HEAD };
+        let cap = self.links.dials.queue_cap / if last { 1 } else { 2 };
         let past =
             held.saturating_add(rows).saturating_add(more).saturating_add(heads).saturating_add(self.pic.place_len)
-                > self.links.dials.queue_cap;
+                > cap;
         // A picture takes a row, and its last part goes, only while its
         // link has room for them. Off, whatever its link holds.
         !rule!("subscribe.31", !free && past, off = false)
@@ -547,8 +551,9 @@ impl Picture<'_> {
         let (link, sub) = (self.link, self.sub);
         let place: &[(u16, Version)] = if last { &self.pic.place } else { &[] };
         let mut msg = Vec::with_capacity(self.pic.rows.len() + 64);
-        let part = SnapPart { first: !self.pic.started, last, cut, piece: self.pic.piece };
-        let at = begin_part(&mut msg, sub, part, place);
+        let bits = [(FIRST, !self.pic.started), (LAST, last), (CUT, cut), (PIECE, self.pic.piece)];
+        let part = bits.iter().map(|&(bit, on)| if on { bit } else { 0 }).sum();
+        let at = begin_snap(&mut msg, sub, part, self.pic.at, place);
         msg.extend_from_slice(&self.pic.rows);
         // A part holds fewer rows than a `u32` counts: it is cut first.
         let _ = end_snap(&mut msg, at, self.pic.count);
@@ -585,15 +590,15 @@ impl Drop for Picture<'_> {
     }
 }
 
-/// The place a picture's rows are good at: each slot it covers at the
-/// sequence flow knows the fold applied, now.
-pub(crate) fn place_now(links: &Links, group: GroupNo, whole: bool, key_slot: u16) -> Vec<(u16, Version)> {
-    let Some(g) = links.groups.get(&group) else { return Vec::new() };
-    let at = |slot: u16| Version::new(EPOCH, g.seen(slot)).ok().map(|v| (slot, v));
+/// The place a picture's rows are good at, now: a whole resource's, the last
+/// entry flow knows the fold applied, then each slot something was written
+/// to at its sequence; a partition's, its slot at its sequence.
+pub(crate) fn place_now(g: &Group, whole: bool, key_slot: u16) -> (Option<Version>, Vec<(u16, Version)>) {
+    let at = |&slot: &u16| Version::new(EPOCH, g.seen(slot)).ok().map(|v| (slot, v));
     if whole {
-        g.slots.iter().filter_map(|&slot| at(slot)).collect()
+        (g.entry(), g.slots.iter().filter_map(at).filter(|p| p.1.seq() > 0).collect())
     } else {
-        at(key_slot).into_iter().collect()
+        (None, at(&key_slot).into_iter().collect())
     }
 }
 

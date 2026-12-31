@@ -89,7 +89,7 @@ test('the main thread keeps each id, gives fresh sub numbers above app code\'s, 
     const last = line.calls[line.calls.length - 1] as { call: 'sub', body: Uint8Array }
     assert.equal(last.call, 'sub')
     assert.equal(last.body[0], END)
-    assert.deepEqual(readEnd(last.body.subarray(MESSAGE_HEAD)), { sub: 4, code: END_CODE, where: null, earliest: null })
+    assert.deepEqual(readEnd(0, last.body.subarray(MESSAGE_HEAD)), { sub: 4, code: END_CODE, where: null, earliest: null })
     line.takes.push(take([BATCH, batch(4, 0, 1)], [ENDED, ended(4, 142)]))
     m.turn()
     assert.deepEqual([batches, ends], [0, 0], 'dropped')
@@ -244,7 +244,7 @@ test('a deriver\'s life runs whole through the main thread, every line call insi
     await steps(12)
     const subs = line.calls.filter((c) => c.call === 'sub').map((c) => (c as { body: Uint8Array }).body)
     assert.equal(subs.length, 2, 'one SUB a source group')
-    const made = subs.map((b) => readSub(b.subarray(MESSAGE_HEAD)))
+    const made = subs.map((b) => readSub(0, b.subarray(MESSAGE_HEAD)))
     assert.deepEqual(made.map((x) => [x.sub, x.group, x.mode]), [[SUB_BASE + 1, 0, LOG], [SUB_BASE + 2, 1, LOG]])
     // A record of group 0's, on its SUB.
     const k = ((): string => { for (let i = 0; ; i++) if (slotOfText(`k${i}`) < 2048) return `k${i}` })()
@@ -272,7 +272,7 @@ test('a deriver\'s life runs whole through the main thread, every line call insi
     assert.deepEqual(printed, ['deriver'], 'fn\'s throw went to the main thread\'s printer')
     assert.match(said[0] ?? '', /ended a life: fn threw/)
     const ends = line.calls.filter((c) => c.call === 'sub' && (c as { body: Uint8Array }).body[0] === END)
-    assert.deepEqual(ends.map((c) => readEnd((c as { body: Uint8Array }).body.subarray(MESSAGE_HEAD)).sub), [SUB_BASE + 1, SUB_BASE + 2])
+    assert.deepEqual(ends.map((c) => readEnd(0, (c as { body: Uint8Array }).body.subarray(MESSAGE_HEAD)).sub), [SUB_BASE + 1, SUB_BASE + 2])
     assert.ok(m.due() !== null, 'the pause asks for a step at its end')
     const marksReads = (): number => line.calls.filter((c) => c.call === 'read' && c.q.form === 'marks').length
     const before = marksReads()
@@ -282,7 +282,7 @@ test('a deriver\'s life runs whole through the main thread, every line call insi
     await steps(4)
     assert.equal(marksReads(), before + 1, 'the next life reads the marks')
     assert.equal(line.calls.filter((c) => c.call === 'sub' && (c as { body: Uint8Array }).body[0] !== END).length, 4, 'and subscribes again')
-    const last = line.calls.filter((c) => c.call === 'sub').slice(-2).map((c) => readSub((c as { body: Uint8Array }).body.subarray(MESSAGE_HEAD)))
+    const last = line.calls.filter((c) => c.call === 'sub').slice(-2).map((c) => readSub(0, (c as { body: Uint8Array }).body.subarray(MESSAGE_HEAD)))
     assert.deepEqual(last[0]?.cursor, [{ slot: slotOfText(k), at: { epoch: 0, seq: 1 } }], 'from after the record its done mark names')
     assert.equal(m.due(), null)
     assert.deepEqual(outside, [], 'no line call outside a step')

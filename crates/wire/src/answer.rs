@@ -281,7 +281,7 @@ impl<'a> Iterator for Members<'a> {
 
 impl<'a> Reader<'a> {
     /// One layout run: its first slot, length, group and four zero bytes.
-    fn layout_run(&mut self) -> Result<Run, Refused> {
+    pub(crate) fn layout_run(&mut self) -> Result<Run, Refused> {
         let mut r = *self;
         let first = r.u16()?;
         let len = r.varint()?;
@@ -291,6 +291,26 @@ impl<'a> Reader<'a> {
         }
         *self = r;
         Ok(Run { first, len, group })
+    }
+
+    /// `count` layout runs: each starts where the last ended, from slot 0,
+    /// holds a slot or more, and names another group than the run before it.
+    /// Gives the slot after the last and the last's group.
+    pub(crate) fn layout_runs(&mut self, count: u64) -> Result<(u64, Option<u16>), Refused> {
+        let (mut next, mut before) = (0u64, None);
+        for _ in 0..count {
+            let run = self.layout_run()?;
+            if u64::from(run.first) != next
+                || run.len == 0
+                || run.len > u64::from(SLOTS) - next
+                || before == Some(run.group)
+            {
+                return Err(Refused::BadLayout);
+            }
+            before = Some(run.group);
+            next += run.len;
+        }
+        Ok((next, before))
     }
 
     /// One member: its peer id, member id and address.
@@ -344,26 +364,11 @@ impl<'a> Reader<'a> {
         let resource = r.take16()?;
         let version = r.u8()?;
         let incarnation = r.varint()?;
-        // The runs: each starts where the last ended, from slot 0, holds a
-        // slot or more, and names another group than the run before it;
-        // the last ends at slot 4,095. So the layout covers every slot once,
-        // in the one form with no run split in two.
+        // The last run ends at slot 4,095, so the layout covers every slot
+        // once, in the one form with no run split in two.
         let runs = r.varint()?;
         let first = r;
-        let mut next = 0u64;
-        let mut before: Option<u16> = None;
-        for _ in 0..runs {
-            let run = r.layout_run()?;
-            if u64::from(run.first) != next || run.len == 0 || run.len > u64::from(SLOTS) - next {
-                return Err(Refused::BadLayout);
-            }
-            if before == Some(run.group) {
-                return Err(Refused::BadLayout);
-            }
-            before = Some(run.group);
-            next += run.len;
-        }
-        if next != u64::from(SLOTS) {
+        if r.layout_runs(runs)?.0 != u64::from(SLOTS) {
             return Err(Refused::BadLayout);
         }
         let layout = Layout { left: runs, r: Reader::new(r.since(first)) };

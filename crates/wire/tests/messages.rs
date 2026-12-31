@@ -18,10 +18,10 @@ use wire::ask::{
 };
 use wire::change::{put_change, put_key, Step, Type};
 use wire::crc::crc32;
-use wire::cursor::put_slots;
+use wire::cursor::{put_slots, Place};
 use wire::flow::{
-    self, begin_delta, begin_part, begin_snap, end_snap, put_credit, put_cut_row, put_end, put_piece, put_row, put_run,
-    put_sub, SnapPart, Start, Until,
+    self, begin_delta, begin_snap, end_snap, put_credit, put_cut_row, put_end, put_piece, put_row, put_run, put_sub,
+    put_whole, At, Places, Start, Until, CUT, FIRST, LAST, PIECE,
 };
 use wire::frame::{self, begin, end_message, seal, ANSWER, ASK, CAP, CREDIT, DELTA, END, HELLO, PING, SNAP, SUB};
 use wire::link::{put_hello, put_ping, Hello, Ping, Role};
@@ -38,6 +38,11 @@ const DERIVER: u64 = MARK_STREAM | (0x3_9cf6_1f15_2e4a << 12) | 7;
 
 fn v(epoch: u32, seq: u64) -> Version {
     Version::new(epoch, seq).unwrap()
+}
+
+/// A place in a group's log.
+fn entry(epoch: u32, index: u64, count: u64) -> Place {
+    Place { at: v(epoch, index), count }
 }
 
 fn value(v: &Value) -> Vec<u8> {
@@ -175,8 +180,9 @@ fn corpus() -> Vec<Vec<u8>> {
     put_answer(&mut m, &Answer { version: None, check: Some(check), ..done }).unwrap();
     all.push(core::mem::take(&mut m));
 
-    // Subscriptions: from a cursor, from now, a one-time read, a log read.
-    put_sub(&mut m, 1, &RES, flow::WHOLE, flow::STATE, 0, &[(3, v(0, 7)), (9, v(1, 2))], None).unwrap();
+    // Subscriptions: from a place in the group's log, from now, a one-time
+    // read, a log read.
+    put_whole(&mut m, 1, &RES, 0, entry(1, 7, 0)).unwrap();
     all.push(core::mem::take(&mut m));
     put_sub(&mut m, 2, &RES, flow::WHOLE, flow::STATE, 1, &[], None).unwrap();
     all.push(core::mem::take(&mut m));
@@ -195,15 +201,19 @@ fn corpus() -> Vec<Vec<u8>> {
     let row = [Step::Text("eu"), Step::Number(7)];
     let name = [Step::Text("name")];
     let place = [(655, v(0, 12))];
-    type Read<'a> = (&'a [(u16, Version)], (&'a [Step<'a>], &'a [Step<'a>]), Start, Until<&'a [(u16, Version)]>);
-    let reads: [Read<'_>; 7] = [
-        (&[], (&[], &[]), Start::Place, Until::Never),
-        (&place, (&[], &[]), Start::Place, Until::Place(&[])),
-        (&[], (&[], &[]), Start::Earliest, Until::Place(&place)),
-        (&[], (&[], &[]), Start::Time(1_767_000_000_000), Until::Time(1_767_000_360_000)),
-        (&[], (&eu, &[]), Start::Version(v(0, 12)), Until::Version(v(1, 3))),
-        (&place, (&row, &name), Start::Back(5), Until::Never),
-        (&[], (&eu, &name), Start::Back(1_000), Until::Place(&[])),
+    type From<'a> = At<Places<'a>>;
+    type Read<'a> = (From<'a>, (&'a [Step<'a>], &'a [Step<'a>]), Start, Until<From<'a>>);
+    let now: From<'_> = At::Slots(&[]);
+    let reads: [Read<'_>; 9] = [
+        (now, (&[], &[]), Start::Place, Until::Never),
+        (At::Entry(entry(0, 300, 2)), (&[], &[]), Start::Place, Until::Place(now)),
+        (now, (&[], &[]), Start::Earliest, Until::Place(At::Entry(entry(0, 0, 0)))),
+        (now, (&[], &[]), Start::Time(1_767_000_000_000), Until::Time(1_767_000_360_000)),
+        (now, (&eu, &[]), Start::Version(v(0, 12)), Until::Version(v(1, 3))),
+        (At::Slots(&place), (&row, &name), Start::Back(5), Until::Never),
+        (now, (&eu, &name), Start::Back(1_000), Until::Place(now)),
+        (At::Entry(entry(0, 300, 0)), (&row, &name), Start::Place, Until::Place(At::Entry(entry(0, 301, 4)))),
+        (now, (&eu, &[]), Start::Earliest, Until::Place(At::Slots(&place))),
     ];
     for (n, (cursor, lens, start, end)) in (7..).zip(reads) {
         flow::put_log_read(&mut m, n, &RES, 0, cursor, lens, start, end).unwrap();
@@ -218,16 +228,16 @@ fn corpus() -> Vec<Vec<u8>> {
     let mut key2 = Vec::new();
     wire::change::put_steps(&mut key2, &[Step::Text("u2")]);
     let row = value(&Value::Object(vec![("a".into(), Value::Int(1))]));
-    let at = begin_snap(&mut m, 1, true, true, &[(2035, v(0, 7))]);
+    let at = begin_snap(&mut m, 1, FIRST | LAST, None, &[(2035, v(0, 7))]);
     put_row(&mut m, &key, v(0, 7), &row);
     end_snap(&mut m, at, 1).unwrap();
     all.push(core::mem::take(&mut m));
-    let at = begin_snap(&mut m, 1, true, false, &[]);
+    let at = begin_snap(&mut m, 1, FIRST, None, &[]);
     put_row(&mut m, &key, v(0, 7), &row);
     put_row(&mut m, &key2, v(1, 3), &value(&Value::Null));
     end_snap(&mut m, at, 2).unwrap();
     all.push(core::mem::take(&mut m));
-    let at = begin_snap(&mut m, 1, false, true, &[(2035, v(0, 7)), (2470, v(1, 3))]);
+    let at = begin_snap(&mut m, 1, LAST, None, &[(2035, v(0, 7)), (2470, v(1, 3))]);
     end_snap(&mut m, at, 0).unwrap();
     all.push(core::mem::take(&mut m));
     // A row cut across three parts (question 27): its head and first piece,
@@ -236,23 +246,30 @@ fn corpus() -> Vec<Vec<u8>> {
     let mut key3 = Vec::new();
     wire::change::put_steps(&mut key3, &[Step::Text("u3")]);
     let whole = wire::num::len64(&big);
-    let part = |first, last, cut, piece| SnapPart { first, last, cut, piece };
-    let at = begin_part(&mut m, 1, part(true, false, true, false), &[]);
+    let at = begin_snap(&mut m, 1, FIRST | CUT, None, &[]);
     put_row(&mut m, &key, v(0, 7), &row);
     put_cut_row(&mut m, &key3, v(0, 9), whole, &big[..5]);
     end_snap(&mut m, at, 2).unwrap();
     all.push(core::mem::take(&mut m));
-    let at = begin_part(&mut m, 1, part(false, false, true, true), &[]);
+    let at = begin_snap(&mut m, 1, CUT | PIECE, None, &[]);
     put_piece(&mut m, &big[5..9]);
     end_snap(&mut m, at, 0).unwrap();
     all.push(core::mem::take(&mut m));
-    let at = begin_part(&mut m, 1, part(false, true, false, true), &[(2035, v(0, 7))]);
+    let at = begin_snap(&mut m, 1, LAST | PIECE, None, &[(2035, v(0, 7))]);
     put_piece(&mut m, &big[9..]);
     put_row(&mut m, &key2, v(1, 3), &value(&Value::Null));
     end_snap(&mut m, at, 1).unwrap();
     all.push(core::mem::take(&mut m));
 
-    // A DELTA of two runs: a change, then a deriver's bare mark.
+    // A whole resource's picture: its entry, then the slots written to, or none.
+    for place in [&[][..], &[(2035, v(0, 7))]] {
+        let at = begin_snap(&mut m, 1, FIRST | LAST, Some(v(0, 300)), place);
+        end_snap(&mut m, at, 0).unwrap();
+        all.push(core::mem::take(&mut m));
+    }
+
+    // A DELTA of two runs: a change, then a deriver's bare mark; a
+    // partition's, then a whole resource's, each run with its index.
     let mut change = Vec::new();
     put_change(&mut change, &[Step::Text("u1")], &[Step::Text("a")], None, Some(&[0x05, 0x0a]));
     let c = Reader::new(&change).change(Type::Update, false, &mut Keys::new()).unwrap();
@@ -262,20 +279,28 @@ fn corpus() -> Vec<Vec<u8>> {
     put_mark_record(&mut recs, 8, &Numbers { stream: DERIVER, number: 77055, floor: 76801 }, 9);
     // The slots touched are the records' own: the mark's output slot 9 at
     // sequence 8, and "u1"'s slot 2,035 at sequence 7.
-    let at = begin_delta(&mut m, 1, &[(9, v(0, 8)), (2035, v(0, 7))], 2);
-    put_run(&mut m, 1_700_000_000_000, 1);
-    m.extend_from_slice(&recs[..split]);
-    put_run(&mut m, 12, 1);
-    m.extend_from_slice(&recs[split..]);
-    end_message(&mut m, at, 0).unwrap();
-    all.push(core::mem::take(&mut m));
+    for whole in [false, true] {
+        let at = begin_delta(&mut m, 1, whole, &[(9, v(0, 8)), (2035, v(0, 7))], 2);
+        put_run(&mut m, 1_700_000_000_000, 1, whole.then_some(300));
+        m.extend_from_slice(&recs[..split]);
+        put_run(&mut m, 12, 1, whole.then_some(2));
+        m.extend_from_slice(&recs[split..]);
+        end_message(&mut m, at, 0).unwrap();
+        let sent = Reader::new(&m).message().unwrap();
+        let d = flow::delta(sent.flags, sent.body, &mut Keys::new()).unwrap();
+        let of = d.runs.map(|r| r.index).collect::<Vec<_>>();
+        assert_eq!((d.whole, of), (whole, if whole { vec![300, 302] } else { vec![0, 0] }));
+        all.push(core::mem::take(&mut m));
+    }
 
     // Ends: a plain end, moved, expired.
     put_end(&mut m, 1, wire::code::END, None, None).unwrap();
     all.push(core::mem::take(&mut m));
     put_end(&mut m, 1, flow::MOVED, Some("10.0.0.3:7000"), None).unwrap();
     all.push(core::mem::take(&mut m));
-    put_end(&mut m, 1, flow::EXPIRED, None, Some(&[(3, v(0, 2))])).unwrap();
+    put_end(&mut m, 1, flow::EXPIRED, None, Some(At::Slots(&[(3, v(0, 2))]))).unwrap();
+    all.push(core::mem::take(&mut m));
+    put_end(&mut m, 1, flow::EXPIRED, None, Some(At::Entry(entry(0, 300, 0)))).unwrap();
     all.push(core::mem::take(&mut m));
     all.extend(raft_corpus());
     // A disk short and a stop drained (SHAPES 7.3 field 2, bits 2 and 3).
@@ -625,7 +650,7 @@ fn a_key_twice_is_refused_in_each_message_that_holds_a_value() {
         let mut m = Vec::new();
         let mut key = Vec::new();
         wire::change::put_steps(&mut key, &[Step::Text("u1")]);
-        let at = begin_snap(&mut m, 1, true, false, &[]);
+        let at = begin_snap(&mut m, 1, FIRST, None, &[]);
         put_row(&mut m, &key, v(0, 7), value);
         end_snap(&mut m, at, 1).unwrap();
         m
@@ -639,8 +664,8 @@ fn a_key_twice_is_refused_in_each_message_that_holds_a_value() {
     let mut recs = Vec::new();
     put_change_record(&mut recs, 7, &Numbers { stream: 9, number: 4, floor: 2 }, &c);
     let mut delta = Vec::new();
-    let at = begin_delta(&mut delta, 1, &[(2035, v(0, 7))], 1);
-    put_run(&mut delta, 0, 1);
+    let at = begin_delta(&mut delta, 1, false, &[(2035, v(0, 7))], 1);
+    put_run(&mut delta, 0, 1, None);
     delta.extend_from_slice(&recs);
     end_message(&mut delta, at, 0).unwrap();
     let twice_delta = {
@@ -765,9 +790,9 @@ fn each_refusal_is_named() {
         (PING, 0x10),
         (ASK, 2),
         (ANSWER, 0x40),
-        (SUB, 2),
-        (SNAP, 16),
-        (DELTA, 1),
+        (SUB, 4),
+        (SNAP, 32),
+        (DELTA, 2),
         (END, 0x80),
         (CREDIT, 1),
         (frame::VOTE, 4),
@@ -1011,6 +1036,31 @@ fn each_refusal_is_named() {
         m
     };
     assert!(again(&fresh(sub(3, 1, &[0], &[1, 1, 1, b'a']))).is_ok());
+    // Flag bit 1, a place in the group's log (V5-110), beside a whole
+    // link's, read whole, and a log read's from there alone. The whole link
+    // and the root take no slot.
+    let at = |mut m: Vec<u8>| {
+        m[1] = flow::SUB_AT;
+        m
+    };
+    let slot = [1u8, 3, 0, 0, 1];
+    for good in [
+        sub(1, 1, &[1, 7, 0], &[]),
+        sub(4, 2, &[0, 7, 2], &[0, 0, 0, 0]),
+        sub(4, 2, &[0, 7, 2], &[1, 1, 1, b'a', 0, 0, 4, 0, 9, 1]),
+    ] {
+        assert!(again(&at(good)).is_ok());
+    }
+    cases.push((at(sub(1, 1, &[0, 7, 2], &[])), Refused::BadCount));
+    cases.push((at(sub(4, 2, &[0, 0, 2], &[0, 0, 0, 0])), Refused::BadCount));
+    cases.push((at(sub(1, 2, &[0, 7, 0], &[])), Refused::BadFlags));
+    cases.push((at(sub(2, 1, &[0, 7, 0], &[1, 1, 1, b'a'])), Refused::BadFlags));
+    cases.push((at(sub(3, 1, &[0, 7, 0], &[1, 1, 1, b'a'])), Refused::BadFlags));
+    cases.push((at(sub(4, 2, &[0, 7, 0], &[1, 1, 1, b'a', 0, 1, 0])), Refused::BadCursor));
+    cases.push((at(sub(4, 2, &[0, 7, 0], &[1, 1, 1, b'a', 0, 3, 5, 0])), Refused::BadCursor));
+    cases.push((sub(1, 1, &slot, &[]), Refused::BadCursor));
+    cases.push((sub(4, 2, &slot, &[0, 0, 0, 0]), Refused::BadCursor));
+    cases.push((sub(4, 2, &[0], &[&[0, 0, 0, 1], &slot[..]].concat()), Refused::BadCursor));
     cases.push((fresh(sub(1, 1, &[0], &[])), Refused::BadFlags));
     cases.push((fresh(sub(1, 2, &[0], &[])), Refused::BadFlags));
     cases.push((fresh(sub(2, 1, &[0], &[1, 1, 1, b'a'])), Refused::BadFlags));
@@ -1067,8 +1117,9 @@ fn each_refusal_is_named() {
     let log = |cursor: &[u8], lens: &[u8], start_end: &[u8]| sub(4, 2, cursor, &[lens, start_end].concat());
     for (cursor, lens, start_end) in [
         (&[0u8][..], root, &[0u8, 0][..]),
-        (place, root, &[0, 1, 0]),
-        (&[0], root, &[1, 1, 1, 3, 0, 0, 9]),
+        (place, part, &[0, 1, 0]),
+        (&[0], root, &[1, 4, 0, 9, 3]),
+        (&[0], part, &[1, 1, 1, 3, 0, 0, 9]),
         (&[0], root, &[4, 0x80, 0x01, 3, 0x81, 0x01]),
         (&[0], part, &[2, 0, 5, 2, 0, 9]),
         (place, part, &[3, 5, 0]),
@@ -1080,7 +1131,7 @@ fn each_refusal_is_named() {
     cases.push((sub(4, 1, &[0], &[0, 0, 0, 0]), Refused::BadCode));
     cases.push((sub(5, 2, &[0], &[0, 0, 0, 0]), Refused::BadCode));
     cases.push((log(&[0], root, &[5, 0]), Refused::BadCode));
-    cases.push((log(&[0], root, &[0, 4]), Refused::BadCode));
+    cases.push((log(&[0], root, &[0, 5]), Refused::BadCode));
     cases.push((log(&[0], root, &[2, 0, 5, 0]), Refused::BadCode));
     cases.push((log(&[0], root, &[3, 5, 0]), Refused::BadCode));
     cases.push((log(&[0], root, &[0, 2, 0, 9]), Refused::BadCode));
@@ -1097,6 +1148,9 @@ fn each_refusal_is_named() {
     // hold two values.
     cases.push((msg(SNAP, 3, &[1, 2, 0, 1, 0, 0, 0, 0]), Refused::BadCode));
     cases.push((msg(SNAP, 3, &[1, 1, 0, 0, 0]), Refused::BadCursor));
+    // A whole resource's entry goes with the last part alone.
+    assert!(again(&msg(SNAP, 3 | flow::SNAP_AT, &[1, 1, 0, 0, 9, 0, 0, 0, 0, 0])).is_ok());
+    cases.push((msg(SNAP, FIRST | flow::SNAP_AT, &[1, 1, 0, 0, 9, 0, 0, 0, 0, 0]), Refused::BadFlags));
     cases.push((msg(SNAP, 1, &[1, 1, 0, 1, 0, 0, 0, 1, 1, 1, b'a', 0, 1, 2, 1, 1]), Refused::Trailing));
     // A first part and a middle part of no row: only the last may hold
     // none.
@@ -1112,33 +1166,48 @@ fn each_refusal_is_named() {
         b.extend_from_slice(piece);
         b
     };
-    cases.push((msg(SNAP, flow::FIRST | flow::PIECE, &[1, 1, 0, 0, 0, 0, 0, 1, 9]), Refused::BadFlags));
-    cases.push((msg(SNAP, flow::LAST | flow::CUT, &[1, 1, 0, 1, 3, 0, 0, 0, 0, 0, 0]), Refused::BadFlags));
-    cases.push((msg(SNAP, flow::CUT, &[1, 1, 0, 0, 0, 0, 0]), Refused::BadCount));
-    cases.push((msg(SNAP, flow::PIECE, &[1, 1, 0, 0, 0, 0, 0, 0]), Refused::BadLength));
-    cases.push((msg(SNAP, flow::CUT, &cut_row(&[12], &[0])), Refused::BadLength));
-    cases.push((msg(SNAP, flow::CUT, &cut_row(&[2], &[2, 1, 1])), Refused::BadLength));
-    cases.push((msg(SNAP, flow::CUT, &cut_row(&[0x81, 0x80, 0x80, 0x20], &[1, 1])), Refused::TooBig));
+    cases.push((msg(SNAP, FIRST | PIECE, &[1, 1, 0, 0, 0, 0, 0, 1, 9]), Refused::BadFlags));
+    cases.push((msg(SNAP, LAST | CUT, &[1, 1, 0, 1, 3, 0, 0, 0, 0, 0, 0]), Refused::BadFlags));
+    cases.push((msg(SNAP, CUT, &[1, 1, 0, 0, 0, 0, 0]), Refused::BadCount));
+    cases.push((msg(SNAP, PIECE, &[1, 1, 0, 0, 0, 0, 0, 0]), Refused::BadLength));
+    cases.push((msg(SNAP, CUT, &cut_row(&[12], &[0])), Refused::BadLength));
+    cases.push((msg(SNAP, CUT, &cut_row(&[2], &[2, 1, 1])), Refused::BadLength));
+    cases.push((msg(SNAP, CUT, &cut_row(&[0x81, 0x80, 0x80, 0x20], &[1, 1])), Refused::TooBig));
     // A first piece's length decides it before its bytes are taken: one as
     // long as its whole is refused by name in a body that ends early.
-    cases.push((msg(SNAP, flow::CUT, &cut_row(&[2], &[2, 1])), Refused::BadLength));
+    cases.push((msg(SNAP, CUT, &cut_row(&[2], &[2, 1])), Refused::BadLength));
     // A whole length past 64 MiB is refused as it is read, though the body
     // ends there; an empty leading piece before any row, though the rows
     // the count names are not there.
-    cases.push((msg(SNAP, flow::FIRST | flow::CUT, &cut_row(&[0x81, 0x80, 0x80, 0x20], &[])), Refused::TooBig));
-    cases.push((msg(SNAP, flow::PIECE, &[1, 1, 0, 1, 0, 0, 0, 0]), Refused::BadLength));
+    cases.push((msg(SNAP, FIRST | CUT, &cut_row(&[0x81, 0x80, 0x80, 0x20], &[])), Refused::TooBig));
+    cases.push((msg(SNAP, PIECE, &[1, 1, 0, 1, 0, 0, 0, 0]), Refused::BadLength));
     // DELTA: no slot touched; no run; a run of no record; a record a
     // reader must understand.
     cases.push((msg(DELTA, 0, &[1, 0, 1, 0, 0]), Refused::BadCursor));
     cases.push((msg(DELTA, 0, &[1, 1, 3, 0, 0, 1, 0]), Refused::BadCount));
     cases.push((msg(DELTA, 0, &[1, 1, 3, 0, 0, 1, 1, 0, 0]), Refused::BadCount));
     cases.push((msg(DELTA, 0, &[1, 1, 3, 0, 0, 1, 1, 0, 1, 2, 0x1c, 1]), Refused::MustUnderstand));
+    // A whole resource's runs, each with its index: a step of 0, the first's
+    // too, and one past a `u64`.
+    let mut mark = Vec::new();
+    put_mark_record(&mut mark, 7, &Numbers { stream: DERIVER, number: 77055, floor: 76801 }, 3);
+    let run = |step: &[u8]| [&[5, 1][..], step, &mark].concat();
+    let delta = |steps: [&[u8]; 2]| {
+        msg(DELTA, flow::DELTA_AT, &[&[1, 1, 3, 0, 0, 1, 2], &run(steps[0])[..], &run(steps[1])].concat())
+    };
+    let most = [&[0xff; 9][..], &[1]].concat();
+    assert!(again(&delta([&[7], &[1]])).is_ok());
+    for steps in [[&[0][..], &[1]], [&[7], &[0]], [&most, &[1]]] {
+        cases.push((delta(steps), Refused::BadCount));
+    }
     // Record kind 3 is an expiry, a remove alone: an update of kind 3 is
     // not its form.
     cases.push((msg(DELTA, 0, &[1, 1, 3, 0, 0, 1, 1, 0, 1, 2, 0x0c, 1]), Refused::BadKind));
     // END: a code it does not name; expired with no slot.
     cases.push((msg(END, 0, &[1, 50]), Refused::BadCode));
     cases.push((msg(END, 0, &[1, flow::EXPIRED, 0]), Refused::BadCursor));
+    assert!(again(&msg(END, flow::END_AT, &[1, flow::EXPIRED, 0, 9])).is_ok());
+    cases.push((msg(END, flow::END_AT, &[1, flow::RETRY]), Refused::BadFlags));
     for (bytes, why) in cases {
         assert_eq!(again(&bytes), Err(why), "{bytes:02x?}");
     }

@@ -1,0 +1,9 @@
+= {"form":"snap","sub":"1","first":true,"last":true,"place":[],"at":{"epoch":"0","index":"300"},"rows":[]}
+31           # SHAPES 7.2 field 1 verb: 0x31, SNAP (11.1)
+13           # SHAPES 7.2 field 2 flags: SNAP field 3 part: bit 0 first, bit 1 last; bit 4 a whole resource's place
+0b 00 00 00  # SHAPES 7.2 field 3 length: u32, 11 bytes of body
+01           # SHAPES 7.6 SNAP field 1 sub number: 1
+01 00        # SHAPES 7.6 SNAP field 2 format: u16, 1, rows as key, version and bytes (11.9)
+00 ac 02     # SHAPES 7.6 SNAP field 4 cursor: a whole resource's entry, as SHAPES 3.1: epoch 0, index 300
+00           # SHAPES 7.6 SNAP field 4 cursor, as SHAPES 3.3 fields 4 to 6: count, 0
+00 00 00 00  # SHAPES 7.6 SNAP field 5 count: u32, 0 rows, filled in last

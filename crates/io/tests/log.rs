@@ -45,7 +45,7 @@ use kernel::{Feed, Row, RowBody};
 use rule::plants::red;
 use wire::ask::{begin_ask, put_ask_write, AskKind, Guard, NO_PATH};
 use wire::change::{Step, Type};
-use wire::flow::{delta, end, put_log_read, snap, Start, Until};
+use wire::flow::{delta, end, put_log_read, snap, At, Start, Until};
 use wire::frame::{self, end_message, CAP, DELTA, END, SNAP};
 use wire::line::health;
 use wire::value::{equals, put_value, Value};
@@ -220,7 +220,7 @@ fn read_link(mut sock: TcpStream, slot: u16, seen: Seen) {
                             s.0.entry(p.sub).or_default().snaps.push((rows.collect(), at));
                         }
                         DELTA => {
-                            let Ok(d) = delta(m.body, &mut keys) else { break 'link "a DELTA".into() };
+                            let Ok(d) = delta(m.flags, m.body, &mut keys) else { break 'link "a DELTA".into() };
                             let had = s.0.entry(d.sub).or_default();
                             if had.snaps.is_empty() {
                                 break 'link format!("sub {}: a DELTA before its SNAP", d.sub);
@@ -228,7 +228,7 @@ fn read_link(mut sock: TcpStream, slot: u16, seen: Seen) {
                             had.seqs.extend(d.runs.flat_map(|r| r.records().map(|rec| rec.seq).collect::<Vec<_>>()));
                         }
                         END => {
-                            let Ok(e) = end(m.body) else { break 'link "an END".into() };
+                            let Ok(e) = end(m.flags, m.body) else { break 'link "an END".into() };
                             s.0.entry(e.sub).or_default().ends.push(e.code);
                         }
                         _ => {}
@@ -368,7 +368,7 @@ fn each_start(ring_cap: u64, n: u8) -> Result<(), String> {
         let rows = [Step::Text(&p), Step::Text("r")];
         let path: Vec<Step<'_>> = path.iter().map(|k| Step::Text(k)).collect();
         let cursor: Vec<(u16, Version)> = cursor.iter().map(|&q| (slot, Version::new(0, q).unwrap())).collect();
-        put_log_read(&mut m, sub, &id, 0, &cursor, (&rows, &path), *start, Until::Never).unwrap();
+        put_log_read(&mut m, sub, &id, 0, At::Slots(&cursor), (&rows, &path), *start, Until::Never).unwrap();
     }
     let mut sock = TcpStream::connect(&hosts[0]).unwrap();
     sock.write_all(&[hello(), sealed(&m)].concat()).unwrap();

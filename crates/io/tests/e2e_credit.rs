@@ -103,7 +103,7 @@ fn fold(s: &mut Seen, f: &[u8], keys: &mut Keys) -> Result<u64, String> {
                 }
             }
             DELTA => {
-                let d = delta(m.body, keys).map_err(|e| format!("a DELTA: {e:?}"))?;
+                let d = delta(m.flags, m.body, keys).map_err(|e| format!("a DELTA: {e:?}"))?;
                 if !s.live[ix(d.sub)?] {
                     return Err(format!("a DELTA on sub {} before its picture", d.sub));
                 }
@@ -124,7 +124,7 @@ fn fold(s: &mut Seen, f: &[u8], keys: &mut Keys) -> Result<u64, String> {
                     }
                 }
             }
-            _ => s.ended.push(end(m.body).map_err(|e| format!("an END: {e:?}"))?.code),
+            _ => s.ended.push(end(m.flags, m.body).map_err(|e| format!("an END: {e:?}"))?.code),
         }
     }
     Ok(flows)

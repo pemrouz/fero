@@ -28,8 +28,8 @@ import { type Head, CRC_LEN, ENTRY_RECORDS, HEAD } from '../src/codec/batch.ts'
 import { type Step, HAS_MARK, HAS_MORE, changeBits, putChange, putSteps, step, whole } from '../src/codec/change.ts'
 import { crc32 } from '../src/codec/crc.ts'
 import { isNamed } from '../src/codec/code.ts'
-import { PLACES_MOST, checkId16, putSlots } from '../src/codec/cursor.ts'
-import { type CutRow, type Delta, type Snap, CUT, FIRST, LAST, PIECE, ROWS, ROW_CAP, putRowKey } from '../src/codec/flow.ts'
+import { type EntryAt, PLACES_MOST, checkId16, putSlots } from '../src/codec/cursor.ts'
+import { type CutRow, type Delta, type Run, type Snap, CUT, DELTA_AT, FIRST, LAST, PIECE, ROWS, ROW_CAP, SNAP_AT, putRowKey } from '../src/codec/flow.ts'
 import { ANSWER, DELTA, PING, SNAP, beginMessage, endMessage, message } from '../src/codec/frame.ts'
 import { type Ping, DRAINING, RETIRING } from '../src/codec/link.ts'
 import { Reader, Refused, SAFE_END, Writer, checkList, checkUint, isWide, varintLen } from '../src/codec/num.ts'
@@ -269,7 +269,9 @@ export const putBatch = (w: Writer, head: Head, records: readonly LogRecord[]): 
 // ---- Messages ----
 
 /** A SNAP to put: `cut`, `piece` and `head` may be left out for a part of whole rows alone. */
-export type SnapOut = Omit<Snap, 'cut' | 'piece' | 'head'> & { cut?: boolean, piece?: Uint8Array | null, head?: CutRow | null }
+export type SnapOut = Omit<Snap, 'cut' | 'piece' | 'head' | 'at'> & { cut?: boolean, piece?: Uint8Array | null, head?: CutRow | null, at?: EntryAt | null }
+/** A DELTA as a test writes it: with `whole`, each run says its entry's index. */
+export type DeltaOut = Omit<Delta, 'whole' | 'runs'> & { whole?: boolean, runs: (Omit<Run, 'index'> & { index?: number })[] }
 
 /** Puts a value as `bytes`: its length, then its bytes. One byte is kept for the length and moved over if it is longer. */
 const putValueBytes = (w: Writer, v: unknown): void => {
@@ -300,18 +302,21 @@ export const putSnap = (w: Writer, s: SnapOut): void => {
   const cut = s.cut ?? false
   const piece = s.piece ?? null
   const head = s.head ?? null
+  const entry = s.at ?? null
   try {
     if (typeof s.first !== 'boolean' || typeof s.last !== 'boolean' || typeof cut !== 'boolean') throw new Refused('Unencodable', 'a part that is not true or false')
     if ((s.first && piece !== null) || (s.last && cut)) throw new Refused('BadFlags', s.last && cut ? 'a last part that ends inside a row' : 'a first part with a piece')
+    if (entry !== null && !s.last) throw new Refused('BadFlags', 'an entry on a part that is not the last')
     if (!cut && head !== null) throw new Refused('Unencodable', 'a cut row on a part not flagged cut')
     if (cut && head === null && s.rows.length > 0) throw new Refused('Unencodable', 'a cut part whose last row is whole')
-    const at = beginMessage(w, SNAP, (s.first ? FIRST : 0) | (s.last ? LAST : 0) | (cut ? CUT : 0) | (piece !== null ? PIECE : 0))
+    const at = beginMessage(w, SNAP, (s.first ? FIRST : 0) | (s.last ? LAST : 0) | (cut ? CUT : 0) | (piece !== null ? PIECE : 0) | (entry !== null ? SNAP_AT : 0))
     const wide = isWide(s.sub, 'sub number')
     w.varint(wide ? 0 : s.sub)
     w.u16(ROWS)
     if (s.last) {
       if (s.place === null) throw new Refused('Unencodable', 'a last part with no place')
-      putSlots(w, s.place, false)
+      if (entry !== null) putPosition(w, entry.epoch, entry.index)
+      putSlots(w, s.place, entry !== null)
     } else if (s.place !== null) {
       throw new Refused('Unencodable', 'a place on a part that is not the last')
     }
@@ -344,16 +349,18 @@ export const putSnap = (w: Writer, s: SnapOut): void => {
 }
 
 /** Puts a DELTA message. A refusal leaves the writer as it was. */
-export const putDelta = (w: Writer, d: Delta): void => {
+export const putDelta = (w: Writer, d: DeltaOut): void => {
   const start = w.n
+  const whole = d.whole === true
   try {
-    const at = beginMessage(w, DELTA, 0)
+    const at = beginMessage(w, DELTA, whole ? DELTA_AT : 0)
     let wide = isWide(d.sub, 'sub number')
     w.varint(wide ? 0 : d.sub)
     putSlots(w, d.touched, false)
     checkList(d.runs, 'runs')
     if (d.runs.length === 0) throw new Refused('BadCount', 'a DELTA of no run')
     w.varint(d.runs.length)
+    let before = 0
     for (const run of d.runs) {
       const step = isWide(run.timeStep, 'time step')
       wide = wide || step
@@ -361,6 +368,15 @@ export const putDelta = (w: Writer, d: Delta): void => {
       checkList(run.records, 'records')
       if (run.records.length === 0) throw new Refused('BadCount', 'a run of no record')
       w.varint(run.records.length)
+      if (whole) {
+        const { index } = run
+        if (index === undefined) throw new Refused('Unencodable', 'a whole\'s run with no index')
+        if (index <= before) throw new Refused('BadCount', 'a run at the entry of the one before')
+        const far = isWide(index, 'index')
+        wide = wide || far
+        w.varint(far ? 1 : index - before)
+        before = index
+      }
       // A record's number past 2^53 is refused at the message's end, as the read refuses it.
       for (const rec of run.records) wide = putRecordLoose(w, rec) || wide
     }

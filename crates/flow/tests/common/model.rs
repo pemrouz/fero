@@ -23,6 +23,8 @@ struct Side {
     seqs: BTreeMap<u16, u64>,
     rows: Rows,
     log: BTreeMap<(u16, u64), Kept>,
+    /// Each entry's records, by index; Raft's own holds none.
+    entries: BTreeMap<u64, Vec<(u16, u64)>>,
     index: u64,
 }
 
@@ -44,10 +46,19 @@ struct Sel {
     /// Whether its last `SUB` was not taken, on a link past its cap.
     untaken: bool,
     cursor: BTreeMap<u16, u64>,
+    /// A whole resource's place: the last entry it has had.
+    at: Option<u64>,
     rows: Rows,
     time: Option<u64>,
     /// The parts of a picture not yet whole.
     parts: Vec<Msg>,
+}
+
+impl Sel {
+    /// Whether a picture gave it a place.
+    fn placed(&self) -> bool {
+        self.at.is_some() || !self.cursor.is_empty()
+    }
 }
 
 /// Node's hold of a picture: the rows as they stood, and where it stands.
@@ -114,12 +125,12 @@ impl World {
     }
 
     /// One batch of sets, outcomes and bare marks, its writer time at times
-    /// behind the one before.
+    /// behind the one before, and at times Raft's own entry ahead of it.
     fn write(&mut self, r: &mut Seeds, g: GroupNo) -> Result<(), String> {
         let side = self.sides.get_mut(&g).expect("a side");
         self.time = if r.below(8) == 0 { self.time - r.below(50) } else { self.time + r.below(300) };
         let n = if r.below(12) == 0 { 20 } else { 1 + r.below(4) };
-        let mut recs = Vec::new();
+        let (mut recs, mut entry) = (Vec::new(), Vec::new());
         for _ in 0..n {
             let k = &self.keys[wire::num::ix64(r.below(9))];
             let q = side.seqs.entry(slot(k)).or_default();
@@ -142,6 +153,7 @@ impl World {
                 }
             };
             side.log.insert((slot(k), *q), (kept, self.time));
+            entry.push((slot(k), *q));
         }
         for h in &mut self.holds {
             let grew = r.below(3) * 40;
@@ -149,10 +161,13 @@ impl World {
                 h.copies += grew;
             }
         }
-        side.index += 1;
         let b = batch(&recs, self.time);
-        let fx = step(&mut self.l, Input::Applied { group: g, batch: &b, applied: side.index, checked: None });
-        same("an apply's effects", &fx.list, &Vec::new())?;
+        for b in if r.below(6) == 0 { vec![Vec::new(), b] } else { vec![b] } {
+            side.index += 1;
+            let fx = step(&mut self.l, Input::Applied { group: g, batch: &b, applied: side.index, checked: None });
+            same("an apply's effects", &fx.list, &Vec::new())?;
+        }
+        side.entries.insert(side.index, entry);
         Ok(())
     }
 
@@ -168,17 +183,20 @@ impl World {
         s.untaken = false;
         s.time = None;
         s.parts.clear();
-        let cursor: Vec<(u16, u64)> = s.cursor.iter().map(|(&k, &q)| (k, q)).collect();
         let (selector, k) = match s.kind {
             Kind::Whole => (WHOLE, None),
             Kind::Part(k) => (PARTITION, Some(k)),
             Kind::Read(k) => (ONE_READ, Some(k)),
         };
+        let mut cursor: Vec<(u16, u64)> = s.cursor.iter().map(|(&k, &q)| (k, q)).collect();
+        cursor.retain(|_| k.is_some());
+        let placed = s.placed();
         let a = SubArgs {
             group: s.group,
             sub: s.sub,
             selector,
             cursor: &cursor,
+            at: s.at,
             key: k.map(|k| self.keys[k].as_str()),
             ..SubArgs::default()
         };
@@ -191,7 +209,7 @@ impl World {
                 self.sels[n].untaken = !self.l.has(at.0, at.1);
                 Ok(())
             }
-            [] => hold(!cursor.is_empty() && selector != ONE_READ, "an empty cursor gets a picture"),
+            [] => hold(placed && selector != ONE_READ, "a client with no place gets a picture"),
             ["picture"] => {
                 let rows = self.sides[&group].rows.iter().map(|(k, (q, v))| (k.clone(), *q, v.clone())).collect();
                 self.holds.push(Hold { at, rows, next: 0, copies: 0 });
@@ -204,7 +222,7 @@ impl World {
     /// Whether `link` is past its cap and not closed yet: a `SUB` with a
     /// number of its own is not taken.
     fn cutting(&mut self, link: LinkId) -> bool {
-        sub(&mut self.l, link, 1 << 40, &[]);
+        sub(&mut self.l, link, 1 << 40, None);
         let took = self.l.has(link, 1 << 40);
         step(&mut self.l, Input::End { link, sub: 1 << 40 });
         !took
@@ -283,15 +301,16 @@ impl World {
         // A read whose picture a close dropped ends before it.
         let dropping = self.waits.is_some();
         if verb == DELTA {
-            let d = wire::flow::delta(body, &mut words).map_err(|e| format!("{e:?}"))?;
+            let d = wire::flow::delta(flags, body, &mut words).map_err(|e| format!("{e:?}"))?;
             let s = self.sels.iter_mut().find(|s| s.live && (s.link, s.sub) == (link, d.sub));
             let s = s.ok_or_else(|| format!("a DELTA for sub {}, not live", d.sub))?;
             hold(s.parts.is_empty(), "a DELTA inside a picture")?;
-            hold(!s.cursor.is_empty(), "a DELTA before a picture")?;
-            let log = &self.sides[&s.group].log;
+            hold(s.placed(), "a DELTA before a picture")?;
+            let Side { log, entries, .. } = &self.sides[&s.group];
+            same("whether a DELTA says its entries", d.whole, s.at.is_some())?;
             let listed: BTreeMap<u16, u64> = d.touched.map(|(k, v)| (k, v.seq())).collect();
             for run in d.runs {
-                let mut time = None;
+                let (mut time, mut had) = (None, Vec::new());
                 for x in run.records() {
                     let (k, at) = match x.body {
                         Body::Change { change, .. } => (Some(change.rows().bytes().to_vec()), change.slot(4095)),
@@ -302,11 +321,12 @@ impl World {
                     let (kept, wrote) = log.get(&(at, x.seq)).ok_or("a record nobody wrote")?;
                     time = Some(*wrote);
                     let list = *listed.get(&at).ok_or("a record of a slot not listed")?;
+                    had.push((at, x.seq));
                     let c = s.cursor.entry(at).or_default();
                     let take = match s.kind {
                         Kind::Whole => {
-                            hold(x.seq <= *c + 1, "a gap")?;
-                            x.seq == *c + 1
+                            same("a whole's next record in its slot", x.seq, *c + 1)?;
+                            true
                         }
                         Kind::Part(p) => {
                             same("a partition's record", k, Some(key(&self.keys[p])))?;
@@ -323,6 +343,13 @@ impl World {
                             s.rows.insert(k.clone(), (x.seq, v.clone()));
                         }
                     }
+                }
+                if let Some(last) = s.at {
+                    let index = run.index;
+                    // Each entry whole, and none that holds a record left out.
+                    let next = entries.range(last + 1..).next();
+                    same("a whole's next entry", Some((&index, &had)), next)?;
+                    s.at = Some(index);
                 }
                 // A reader's time never goes back (`subscribe.41`).
                 let now = s.time.unwrap_or(0) + run.time_step;
@@ -351,12 +378,17 @@ impl World {
                     hold(read || code == wire::flow::BACKPRESSURE, &format!("END {code}"))?;
                     s.live = false;
                     if read {
-                        hold(!s.cursor.is_empty() || dropping, "a read ended before its picture")?;
+                        hold(s.placed() || dropping, "a read ended before its picture")?;
                         s.cursor.clear();
                     }
                 }
                 m => {
                     let last = matches!(m, Msg::Snap { last: true, .. });
+                    if let Msg::Snap { last: true, at, .. } = m {
+                        same("a whole picture's entry", at.is_some(), s.kind == Kind::Whole)?;
+                        hold(at >= s.at, "a picture behind the place")?;
+                        s.at = at;
+                    }
                     s.parts.push(m);
                     if last {
                         let (rows, place) = joined(&core::mem::take(&mut s.parts), sub)?;
@@ -411,7 +443,10 @@ impl World {
                     }
                     same(&format!("rows of {:?}", s.kind), &s.rows, &want)?;
                     if s.kind == Kind::Whole {
-                        same("cursor", &s.cursor, &side.seqs)?;
+                        let had = |c: &BTreeMap<u16, u64>| {
+                            c.iter().filter(|c| *c.1 > 0).map(|(&s, &q)| (s, q)).collect::<Vec<_>>()
+                        };
+                        same("places", had(&s.cursor), had(&side.seqs))?;
                     }
                 }
                 return Ok(());
@@ -440,6 +475,7 @@ fn run(r: &mut Seeds, dials: Dials, credit: bool) -> Result<(u64, u64), String> 
                     live: false,
                     untaken: false,
                     cursor: BTreeMap::new(),
+                    at: None,
                     rows: Rows::new(),
                     time: None,
                     parts: Vec::new(),

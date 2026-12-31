@@ -41,10 +41,10 @@ import { slotOfStep, slotOfText } from '../src/codec/slot.ts'
 import { type Change, type Step } from '../src/codec/change.ts'
 import { type LogRecord } from '../src/codec/record.ts'
 import { type Parts, putPosition } from '../src/codec/version.ts'
-import { type SlotAt } from '../src/codec/cursor.ts'
-import { type Delta, type End as EndMsg, type Sub as SubMsg, ONE_READ, PARTITION, putEnd, readEnd, readSub } from '../src/codec/flow.ts'
+import { type EntryAt, type SlotAt } from '../src/codec/cursor.ts'
+import { type End as EndMsg, type Sub as SubMsg, LOG_READ, ONE_READ, PARTITION, STATE, WHOLE, putEnd, readEnd, readSub } from '../src/codec/flow.ts'
 import { hex } from './bytes.ts'
-import { type SnapOut, putAnswer, putDelta, putSnap, readCredit } from './server-half.ts'
+import { type DeltaOut, type SnapOut, putAnswer, putDelta, putSnap, readCredit } from './server-half.ts'
 
 export const PROJECT = 'shop'
 export const MEMBERS = ['a', 'b', 'c'] as const
@@ -76,8 +76,8 @@ export const keyIn = (group: number, skip = 0): string => {
 /** A row the script's servers hold. */
 export interface HeldRow { version: Parts, value: unknown }
 
-/** One batch a group committed: its writer time, in milliseconds since 1970, and its records with their slots. */
-export interface Batch { group: number, time: number, recs: { slot: number, rec: LogRecord }[] }
+/** One batch a group committed: its entry's index, its writer time, in milliseconds since 1970, and its records with their slots. */
+export interface Batch { group: number, index: number, time: number, recs: { slot: number, rec: LogRecord }[] }
 
 /** One resource on the script's servers: its rows, each slot's last sequence, its batches. */
 export class Book {
@@ -185,8 +185,10 @@ export class Script {
    * (0: its link's), its bytes, and how many `SUB`s its link had carried before it.
    */
   readonly credits: { link: number, address: string, sub: number, bytes: number, subs: number }[] = []
-  /** The epoch of the versions the servers give. */
+  /** The epoch of the versions the servers give, and of the entries of their logs. */
   epoch = 0
+  /** The last entry of each group's log, which every resource shares. */
+  readonly entry = [0, 0]
   /**
    * Whether a resume starts at the batch that holds a record at its cursor, as flow's may: it
    * sends whole batches from its ring, so the records at the cursor come again (2.8).
@@ -311,8 +313,8 @@ export class Script {
       }
       if (m.verb === SUB || m.verb === END || m.verb === CREDIT) {
         if (end.hello === null) throw new Error('the client sent a live link\'s message before its HELLO')
-        if (m.verb === SUB) this.#sub(link, end, readSub(m.body, m.flags))
-        else if (m.verb === END) this.#unsub(link, end, readEnd(m.body))
+        if (m.verb === SUB) this.#sub(link, end, readSub(m.flags, m.body))
+        else if (m.verb === END) this.#unsub(link, end, readEnd(m.flags, m.body))
         else this.credits.push({ link, address: end.address, ...readCredit(m.body), subs: this.subs.filter((x) => x.link === link).length })
         continue
       }
@@ -446,10 +448,12 @@ export class Script {
     return this.commit(Object.entries(rows).map(([k, v]) => ({ type: v === undefined ? 'remove' : 'update', rows: [k], path: [], at: null, value: v })), name)
   }
 
+  #next(group: number): number { return (this.entry[group] = (this.entry[group] as number) + 1) }
+
   #record(book: Book, changes: readonly Change[]): Batch {
     if (changes.length === 0) throw new Error('a batch of no change')
     const group = groupOfSlot(slotOfStep(changes[0]!.rows[0] as Step))
-    const batch: Batch = { group, time: EPOCH_MS + this.now, recs: [] }
+    const batch: Batch = { group, index: this.#next(group), time: EPOCH_MS + this.now, recs: [] }
     for (const change of changes) {
       const slot = slotOfStep(change.rows[0] as Step)
       if (groupOfSlot(slot) !== group) throw new Error('a batch of two groups')
@@ -500,7 +504,8 @@ export class Script {
       ss.ended = true
       return
     }
-    if (ss.sub.cursor.length === 0) {
+    const { at: entry } = ss.sub
+    if (ss.sub.cursor.length === 0 && entry === undefined) {
       if (this.cuts > 0) {
         this.cuts--
         this.cutOf(ss)
@@ -510,7 +515,7 @@ export class Script {
     } else {
       const at = new Map(ss.sub.cursor.map((x) => [x.slot, x.at.seq]))
       const sends = (seq: number, slot: number): boolean => seq > (at.get(slot) ?? 0) || (this.overlap && seq === at.get(slot))
-      const past = (b: Batch): boolean => b.recs.some((r) => this.#holds(ss, r.slot, keyOf(this.#rowsOf(r.rec))) && sends(r.rec.seq, r.slot))
+      const past = (b: Batch): boolean => (entry != null ? b.index > entry.index || (this.overlap && b.index === entry.index) : b.recs.some((r) => this.#holds(ss, r.slot, keyOf(this.#rowsOf(r.rec))) && sends(r.rec.seq, r.slot)))
       const from = ss.book.batches.findIndex((b) => b.group === ss.sub.group && past(b))
       if (from >= 0) this.deltaOf(ss, ss.book.batches.slice(from).filter((b) => b.group === ss.sub.group))
     }
@@ -522,12 +527,12 @@ export class Script {
     return b.kind === 'change' ? b.change.rows : b.kind === 'outcome' ? b.rows : []
   }
 
-  /** The place a subscription's picture names: each slot of its group, or its partition's slot. */
+  /** The place a subscription's picture names: its partition's slot, or each slot of its group that something was written to. */
   placeOf(ss: ServerSub): SlotAt[] {
     const at = (slot: number): SlotAt => ({ slot, at: { epoch: this.epoch, seq: ss.book.seq.get(slot) ?? 0 } })
     if (ss.sub.selector !== 1) return [at(slotOfStep(ss.sub.key?.[0] as Step))]
     const out: SlotAt[] = []
-    for (let slot = 0; slot < 4096; slot++) if (groupOfSlot(slot) === ss.sub.group) out.push(at(slot))
+    for (let slot = 0; slot < 4096; slot++) if (groupOfSlot(slot) === ss.sub.group && ss.book.seq.has(slot)) out.push(at(slot))
     return out
   }
 
@@ -557,21 +562,31 @@ export class Script {
       const touched = [...last].sort((x, y) => x[0] - y[0]).map(([slot, seq]) => ({ slot, at: { epoch: this.epoch, seq } }))
       const step = ss.lastTime === null ? b.time : b.time - ss.lastTime
       ss.lastTime = b.time
-      this.delta(ss.link, { sub: ss.sub.sub, touched, runs: [{ timeStep: step, records: recs.map((r) => r.rec) }] })
+      this.delta(ss.link, { sub: ss.sub.sub, touched, runs: [{ timeStep: step, index: b.index, records: recs.map((r) => r.rec) }] })
     }
   }
 
-  /** Puts a `SNAP` part on link `link`, for the next flush. */
+  /** The subscription `sub` names on a link, when its frames say entries: a whole resource's, live or a log read's. */
+  #rooted(link: number, sub: number): ServerSub | undefined {
+    return this.subs.findLast((x) => x.link === link && x.sub.sub === sub && (x.sub.selector === LOG_READ ? x.sub.log?.rows.length === 0 : x.sub.selector === WHOLE && x.sub.mode === STATE))
+  }
+
+  /** The place of group `g`'s last entry. */
+  entryAt(g: number): EntryAt { return { epoch: this.epoch, index: this.entry[g] as number, count: 0 } }
+
+  /** Puts a `SNAP` part on link `link`, for the next flush; a whole's last part that names no entry is at its log's end. */
   snap(link: number, m: SnapOut): void {
     const end = this.#ends.get(link) as End
-    putSnap(end.out, m)
+    const ss = m.last && m.at === undefined ? this.#rooted(link, m.sub) : undefined
+    putSnap(end.out, ss === undefined ? m : { ...m, at: this.entryAt(ss.sub.group) })
     end.waiting = true
   }
 
-  /** Puts a `DELTA` on link `link`, for the next flush. */
-  delta(link: number, m: Delta): void {
+  /** Puts a `DELTA` on link `link`, for the next flush; a whole's run that names no entry is a new one of its log. */
+  delta(link: number, m: DeltaOut): void {
     const end = this.#ends.get(link) as End
-    putDelta(end.out, m)
+    const ss = m.whole === undefined ? this.#rooted(link, m.sub) : undefined
+    putDelta(end.out, ss === undefined ? m : { ...m, whole: true, runs: m.runs.map((r) => ({ ...r, index: r.index ?? this.#next(ss.sub.group) })) })
     end.waiting = true
   }
 
