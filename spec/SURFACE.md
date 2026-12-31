@@ -242,9 +242,9 @@ Slice 4 holds **157 rules, of the 160 its cap allows** ([card 0023](cards/0023-m
 
 ### 5.1 The world
 
-No world draws an op, a batch, a merge, a room write, a ttl, a touch, or a guard but `version`. The tests of the kernel, of `wire`, of the client and of the server hold those parts alone (5.5 to 5.16).
+No world but `judge` draws an op, a batch, a merge, a ttl, a touch, or a guard but `version`, and none a room write. The tests of the kernel, of `wire`, of the client and of the server hold those parts alone (5.5 to 5.16).
 
-**Not built yet: new configurations.** Each gets its monitors and its planted mistakes before its step's code. Each must be green on seeds 1 to 200 twice, with the same lines.
+**New configurations.** Each gets its monitors and its planted mistakes before its step's code. Each must be green on seeds 1 to 200 twice, with the same lines.
 
 | Configuration | What it draws | What its monitors hold |
 |---|---|---|
@@ -254,6 +254,16 @@ No world draws an op, a batch, a merge, a room write, a ttl, a touch, or a guard
 | `log` | log readers from versions, cursors, counts back and times, below the ring's floor too | `log-exact`: a reader's records are exactly the log's (`past-reader.5`) |
 | `reads` | fresh reads, waits, callbacks and loops ended each way, lingers | `fresh-read`, `loop-last` (spec/READS.md) |
 | `drop` | drops under writes and live links, a home leader killed at each point of the drop, a copy that is down across it, a name opened again | `no-old-row`; `dropped-freed`: every copy frees it within `settle.ms`; `no-done-after`: no ask to a dropped resource is answered `done` once the drop has resolved |
+
+**`judge`'s frame**, written before its code (`world/judge.ts`). Rooms wait for a user resource of two levels (7.2 item 19), so `room` waits with them. Locks and ties keep their own tests (5.16, 5.17).
+
+- *Its world* is `methods`' in the module, with no calls: three servers, two clients, two groups, crashes, cuts and lost frames, and no scripted client. The apps do what `base`'s do. Beside it each client writes to four rows of `orders` that nothing else writes, two in each group, so client 0's link on the whole table folds what they make too.
+- *What is drawn.* At each tick before the heal, with a chance of 300 in 1,000 and at most 4 a client not answered: one write, or one time in five a batch of 2 to 4 on one row. A write is a set, a remove, a merge, a push, an add with and without bounds, a max, a min, a `now` or a touch, of the row or of a field one or two steps down, some below a parent that is missing or a text. One in three has a guard: `version`, `absent`, `present`, `equals` or `expired`. One whole-row write in three has a ttl of 20 to 400 ms. Values are few, so guards pass and fail both.
+- *The plain model* works a write out on a plain JavaScript row, with JavaScript's own operators, from this page and not from the judge's code.
+- *`log-end`*, at the seed's end, reads each such row's log from its start. The records of one stream and number are one write, which a client made, once. On the row right before it the model takes it, and makes the same records in the same order. The answer told gives the versions and the results the model gives, a batch's one by one. A refusal in the log is the model's there. A write told `done` is in the log, and one told refused is not. A `conflict` names the row's version, and on the row at that version the model refuses it; any other refusal of the judge's is the model's on some row since the last version told before the write was made. No write is told a code the model does not know.
+- *`ttl`*: a write's end is its length after a time from the batch before its own up to its own batch's; a field's write, a merge and a push keep the end, a whole row's write with no ttl ends it; `op.now` gives a time in the same span. fero removes a row only past its end, and no batch in the log leaves a row whose end is below the batch's own time (5.13 pick 2). What a client's link shows is the fold of the log (M-rows), so no copy reads a row past the record that ended it.
+- *Planted mistakes*, each red within 20 seeds: `judged-writes.2`, `.3` and `.6`, `field-guards.1`, `shape-rule.1`, `field-records.1`, `writer-judging.6` and `writer-time.4` switched off. One the world cannot reach is said so here, with the test that holds it.
+- *The reading.* Seeds 1 to 200 green twice with the same lines, with a thread a group and with one for all; then 1 to 1,000 once. Over 200 seeds each verb is taken and refused, each guard passes and fails, a batch is taken and refused whole, a row expires, and a write sent again is told its result.
 
 `methods` runs today with one table of handlers. For TEST-09 it is widened: a table for each server, a copy that dies between ask and answer, two copies that race, a retry that lands twice, and a planner whose hints come late, twice and out of order.
 
