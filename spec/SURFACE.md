@@ -102,8 +102,8 @@ Slice 4 makes no need of the hosted stage harder:
 - *An expiry is a record* (pick 4). So every copy removes the row at one place in the log, and no copy reads a clock.
 
 **Not built yet:**
-- **A missing parent** (`shape-rule.1`). A field write whose parent is missing is to be refused `absent-path`, before the judge's other checks. Today a clean `{}` is made there. It waits for the simulator's plain model (7.2 item 13).
-- **Smaller gaps** of ops (5.6), of merges and rooms (7.2 items 17 to 19) and of `ttl` and `touch` (5.13).
+- **A missing parent** (`shape-rule.1`), `op.now`, `op.push`, and a merge as a batch's item: 5.6 picks 13 to 16, being built.
+- **Smaller gaps** of ops (5.6), of rooms (7.2 items 18 and 19) and of `ttl` and `touch` (5.13).
 
 ### 2.2 App rules and the hold
 
@@ -360,11 +360,35 @@ The judge's steps and tables are in the kernel's [DESIGN](../crates/kernel/DESIG
 11. **Bytes.** In an ask or a hand-in, the kind byte's bit 7 says a more-flags byte follows, and that byte's bit 5 says an op follows the guard (field 16). A more-flags byte of 0 is refused, so a write has one form. The operand is the change's own value, so it is written once. A record never holds an op, so bit 5 is the ask's alone. The reader checks the bytes. The judge checks that the operand and the bounds are numbers, and leaves out the ask if not ("left out": the kernel's DESIGN 2.5).
 12. **On a client and in a handler.** `op.incr(n, { min, max })`, `op.max(x)` and `op.min(x)` give a frozen value and never throw. What they were given is checked where the write is issued. An op is a set's whole value only: one inside another value, a bound that is not a number or a bounds object with another key is `bad-arg`, with nothing sent. Bounds with neither `min` nor `max` are the plain add. `Ack.value` is the result, on an op's answer only. A field's `absent` and `present` go out as guard kinds 3 and 4. The hints are in `client/src/op.ts`; they are the builder's words, the owner's to reword.
 
-**Held back, not built yet.** The numbers are the ones other places cite. Items 1, 3, 4 and 5 are built: `equals` (5.11), batches (5.8) and merges (5.9), `touch` and the refusal of a field's ttl (5.13).
+**Picks 13 to 16, being built** (frame first: the rules, the planted mistakes and the readings below were written before their code).
 
-- **2. The shape rule's first half** (`shape-rule.1`): a field write whose parent is missing is to be refused `absent-path`. Today the kernel takes it and makes a clean `{}` there. The simulator's runs beside the plain model draw such writes, so the model must learn the rule in the same change, and the runs' lines move once (7.2 item 13).
-- **6. `op.max` and `op.min` on texts**, which API.md takes. The result may be the row's own text, which the ask's bytes do not bound, so the batch's cap cannot be reckoned before the row is read. Left out by the judge, `bad-arg` where it is issued. To be weighed again once a step reckons the cap after the read, as `touch` now does (5.13 pick 7).
-- **7. `op.push` and `op.now`**: `bad-arg` where they are issued, the hint saying they are not built yet.
+13. **A missing parent** (`shape-rule.1`; V5-15 pick 6). A field write whose path has a parent that is missing, or holds `undefined`, is refused `absent-path`, final, with the row's version, where a clean `{}` was made before.
+    - It is found by `shape-rule.2`'s own walk of the path at the log end, so the first parent that refuses decides, and it comes in the same place: after the fence, before the guard.
+    - An op on a field and a field item of a batch are field writes. An item sees the ones before it, so `a` set to `{}` and then `a.b` in one batch passes.
+    - The last step may be missing: it is what the write makes. The row itself not there stays `absent-row` (`judged-writes.6`). A parent that is a boolean still gives way to a clean `{}` (V5-59). A remove below a missing parent still changes nothing.
+    - `wire::edit`, the fold of what a log holds, does not change: it still makes the `{}`, since a log written before holds such records.
+14. **`op.now(plus)`**: the leader's writer time, in milliseconds since 1970, plus `plus`. It is op kind 7, its operand `plus`, a whole number of milliseconds from 0 to 2^53 - 1; `op.now()` sends 0.
+    - The time is the W a ttl counts from (5.13 pick 1), so before the term's first seal the write is `retry`, as a ttl's is.
+    - It replaces whatever the path holds, so it is never `conflict` but by its guard. The record holds the number, as every op's does (pick 7), and the answer carries it (pick 8).
+    - An operand that is not such a number, or a sum past 2^53 - 1, is left out by the judge. On a client `plus` is a Duration as `ttl` takes one, or 0; anything else is `bad-arg`.
+15. **`op.push(...items)`**: the items put at the end of the array the path holds. It is op kind 8, its operand an array of the items, one at least.
+    - On an array it makes one field set an item, at the index past the last, all or none and in one entry, as a merge makes one a key (5.9). So a reader of the log sees each item come, and no copy works the op again.
+    - On what is missing, and as a whole-row op on a row that is not there, the operand is set whole, one record (pick 5).
+    - On anything else it is `conflict` (pick 6).
+    - The answer carries the array's new length, as JavaScript's `push` gives. The array itself may be the whole row, which no ask bounds. The words are the owner's to change (7.3 item 59).
+    - Its size is reckoned as a merge's: for each item a record's most, its key, its path with the index, and its value. The row after it is at most 64 MiB, reckoned exactly from the row read: an array's bytes are its count, then its items.
+    - A push of no item is `bad-arg` on a client, and left out at the judge.
+16. **A merge or a push as a batch's item.** The judge expands it inside the batch's own put back, so it stands or falls with the batch, and an item after it sees what it made. The batch's answer list gives it one entry: its last record's version, and for a push the new length. It is reckoned as it is alone, and the batch as the sum.
+
+**Planted mistakes for them, each to turn a named test red:** a missing parent taken (`shape-rule.1` off); a missing last step refused; `undefined` read as there; a remove refused; `op.now` with the machine's clock in place of W; `op.now` before the first seal taken; a push that starts one index late; a push on a missing field logged item by item; a push's row not measured; an item refused that leaves the items before it; a merge in a batch that gives an entry a key; one whose refusal leaves the batch's first item.
+
+**Readings.** The judge's plain write and plain field write, counted under callgrind before and after, may not cost more than 1 % more. A push of 1 and of 100 items on an array of 10,000, judged and applied, against 1 and 100 field sets in a batch: no slower.
+
+**What moves.** The simulator's runs beside the plain model draw field writes under missing parents, so with pick 13 their lines move once. Written before the run: every seed stays green, each run's count of answers gains `absent-path` where the plain model gives it, and no line of a configuration that draws no field write moves.
+
+**Held back, not built yet.** The numbers are the ones other places cite. Items 1 to 5 and 7 are built, or being built above: `equals` (5.11), batches (5.8) and merges (5.9), `touch` and the refusal of a field's ttl (5.13).
+
+- **6. `op.max` and `op.min` on texts**, which API.md takes. Left out by the judge, `bad-arg` where it is issued. Two things to settle: the result may be the row's own text, which the ask's bytes do not bound, so a record of it is reckoned only after the read, as `touch`'s is (5.13 pick 7); and the answer's result has room for 9 bytes (pick 8), so a text's would go in the buffer that holds the batches' answer lists (5.8 pick 2).
 - **8. The world's `judge` configuration** (5.1). No world draws an op or a field's guard yet; the tests below are what holds them.
 
 **The timed reading** (pick 1; 7.2 item 1). `crates/kernel/tests/log_end_time.rs` times an op beside a plain write through the leader's whole step; its head describes the frames: H and F, one row written over and over, whole and at a field, and S, 10,000 rows in turn.
@@ -437,7 +461,7 @@ The leader turns either into plain row records, judged as a batch's items are, w
 1. **What is judged.**
    - The field sets go in the order the operand's bytes hold its keys.
    - The merge's guard is judged once, on the row, before the merge is expanded. Its field sets carry none.
-   - A merge is taken as an ask's one write or as a step's write. *Not built yet:* a merge as a batch's item. It is `bad-arg` where it is issued and left out at the judge, since an item has one answer and a merge makes several records (7.2 item 17).
+   - A merge is taken as an ask's one write, as a step's write, and as a batch's item (5.6 pick 16, being built).
    - A merge is a row's. On a field's lens it is `bad-arg` where it is issued, and left out at the judge.
 2. **Its operand** is one plain object (its prototype `Object.prototype` or null) with a key at least, else `bad-arg`. A key that is `''` or an inherited name, such as `toString`, is `invalid-key` (`write-surface.3`), and a value that would not arrive unchanged is `unencodable`. At the judge, an operand that is not an object with a key is left out. A key `__proto__` refuses the whole merge `bad-key`, and another inherited name leaves it all out (`shape-rule.2`).
 3. **Its size**: a record's most and the change's bytes, and for each key a record's most, the row key's bytes and 2 (the path's count and its step's tag). A step's is reckoned as the judge comes to it, since its bytes say less than its records. The client reckons a merge the same way (5.12).
@@ -918,8 +942,8 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 - **6. The one-box store's delete-if-equal** (2.13). Closes at A14's frame, with the store's table under the power-cut sweep.
 - **7. A replayed kernel that judges one ask without applying it** (2.14), so the debugger can say what a new write would have been answered. It is built as a test-only input under `sim`, or left to the hosted stage's forks. Closes at A15's frame.
 - **8. How a client hears `f.cluster`'s numbers** (2.8). Closes at A10's frame.
-- **13. `shape-rule.1`, not built yet.** A field write whose parent is missing is to be refused `absent-path`. The kernel, the simulator's plain model (`crates/sim/src/beside/plain.rs`) and the kernel's event tables learn it in one change. The seed lines then move once, and are read against a reading written before that run.
-- **17. A merge as a batch's item, not built yet**: left out at the judge, `bad-arg` where it is issued. The way: the judge expands it inside the batch's own undo, and the batch's answer list gives it one entry, its last record's version. Closes before A16's tour.
+- **13. `shape-rule.1`, being built** (5.6 pick 13): the kernel, the simulator's plain model (`crates/sim/src/beside/plain.rs`) and the kernel's event tables learn it in one change, and the seed lines move once, against what 5.6 wrote before that run.
+- **17. A merge as a batch's item, being built**: 5.6 pick 16.
 - **18. A room write walks every row of its group**, as does a server's read of one partition, since no index goes from a partition to its rows. It is not timed. Closes before any bar reads a room write: an index by partition that the apply keeps, or a reading that shows the walk is cheap enough at the sizes the owner names.
 - **19. No user resource has depth 2 yet**, keys of a partition and a row. The client holds each at depth 1 (`depthOf` in `client/src/key.ts`), so an app cannot reach a room. Only the tests can, by a list of names held at depth 2. It needs slice 2's settings record (`data`'s two levels are at the pin), and no step builds it: which one does is the owner's (7.3 item 22).
 - **30. A take past 4 GiB stops the kernel thread.** While something listens, a take holds each changed row twice in one buffer with `u32` offsets, and its item's length is a `u32` too (SHAPES 10.3). So about 32 rows near 64 MiB, changed in one take, reach it. The window's saved copies have the same bound at about 64 such rows, listening or not. The thread panics, so no wrong answer goes out. Closes with `row-store.8` in slice 2 ([HEAL](HEAL.md) 2.16). A read-again item of more than 64 such rows would meet the same `u32`, and a wider item is a byte shape, the owner's.
@@ -985,6 +1009,7 @@ Each is asked before the step it names, A16 if it names none. Where something is
 - **51. `get()` beside a new link on kept rows** (READS.md pick 17). Under `hold: '200MB'` a link made again is ready at once with the rows its selection left, however old, and what came since follows. A `get()` made then answers from them, as beside any link. Lean, built: so, since the link holds them on purpose. Other way: the link is ready at the server's first word, and a `get()` waits for it: a trip, and a new empty `DELTA` where nothing came since. Before A16.
 - **57. The words of a method that acts alone** ([STEPS.md](STEPS.md)), the builder's (`server/handler/step.ts`): a read or a write outside its row, `cross-partition`; another method called in it, `get({ when })`, and `get({ version: true })` of every row of a partition, each `bad-arg`; a wait for something outside, `rule-timeout`; the reason after eight tries; and a throw's hint, that nothing it wrote was kept. Each hint sends the work to a method called on the root.
 - **58. A server's own `connect(fn)` gives another thing than a client's.** Built: a server's hands `fn` `data`'s live handle, whose `Object.keys` is empty, and a client's an object of the rows, so code moved from one to the other reads no rows and is told nothing. The lean: a server's gives an object of rows too, made when the function takes one. The other way: as built, with a line in API.md. Before A16.
+- **59. What `op.push` answers** (5.6 pick 15): the array's new length, as JavaScript's `push` gives. The other ways: no `value`, as a merge, or the whole array, which no ask bounds.
 
 Answered, and cited by number: 1, steps beside slice 2 (V5-66); 32, a write's grant in each answer (V5-99); 9, what `equals` may cost (V5-70); 26, `touch()` with no `ttl` (V5-81, [card 0025](cards/0025-touch-length.md); 5.13 picks 4 and 6 to 8); 27, a plain write's speed line (V5-73); 28, one notice a row a take (V5-72); 35 and 38 to 42, the seven choices left in `changes()` (V5-105); 44 to 50, the seven left in a client's reads (V5-108); 54, a whole resource's place (V5-110); 55 and 56, the list of methods and what a handler does not get (V5-109).
 
