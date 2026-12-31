@@ -382,7 +382,6 @@ The judge's steps and tables are in the kernel's [DESIGN](../crates/kernel/DESIG
 **Held back, not built yet.** The numbers are the ones other places cite. Items 1 to 5 and 7 are built: `equals` (5.11), batches (5.8) and merges (5.9), `touch` and the refusal of a field's ttl (5.13), and picks 13 to 16.
 
 - **6. `op.max` and `op.min` on texts**, which API.md takes. Left out by the judge, `bad-arg` where it is issued. Two things to settle: the result may be the row's own text, which the ask's bytes do not bound, so a record of it is reckoned only after the read, as `touch`'s is (5.13 pick 7); and the answer's result has room for 9 bytes (pick 8), so a text's would go in the buffer that holds the batches' answer lists (5.8 pick 2).
-- **8. The world's `judge` configuration** (5.1). No world draws an op or a field's guard yet; the tests below are what holds them.
 
 **The timed reading** (pick 1; 7.2 item 1). `crates/kernel/tests/log_end_time.rs` times an op beside a plain write through the leader's whole step; its head describes the frames: H and F, one row written over and over, whole and at a field, and S, 10,000 rows in turn.
 - *The rule.* The walk misses on a frame when (a) an op reads above 500 ns an ask (PERF-09's 2 million writes a second for one writer) where the plain write reads below it; or (b), on H or F, the time an op adds at 64 asks a step with the commit 4 steps late is more than twice what it adds at 1 ask with the commit at once, and at least 50 ns more. Rule (b) would show a cost that grows with what is pending. A reading is the middle of three runs.
@@ -903,8 +902,8 @@ Each step has a short code, which comments, tests and other pages use.
 | Step | What is left | What turns it green | Waits on |
 |---|---|---|---|
 | AD | the raise of `data`'s schedule version (`data-contract.2`, 2.15) | the raise in both repos; `data`'s suite and pins; fero's pin moved | the owner's publish of `data` 5 |
-| A2 | `op.max` and `op.min` on texts (5.6); the world's `judge` configuration (5.1) | `judge` without rooms or expiry, with `log-end`; PERF-09's per-writer reading | |
-| A3 | the world drawing ttl, `touch`, ties and streams, in A2's `judge` configuration (7.2 items 14 and 38) | `judge` whole, with `ttl` and `room` | `judge` as A2 leaves it |
+| A2 | `op.max` and `op.min` on texts (5.6) | PERF-09's per-writer reading | |
+| A3 | the world drawing rooms, ties and streams, in its `judge` configuration (5.1; 7.2 items 19 and 38) | `judge` whole, with `room` | |
 | A4 | `fold-version.2`: `data`'s build digest as the fold version (2.2) | its row in `fold-version`'s tests | slice 2's fold version entry |
 | A5 | P4's plain case against v5 747ac3b4's build (5.19's lines) | P4 by `turns.sh` | nothing |
 | A6 | a log reader's rate, 1.3 % under its line (LOG.md, *The lines*) | another cut of some 25 ns a frame, the line read again | nothing |
@@ -956,7 +955,7 @@ Closed, and still cited by number:
 - **12.** The root's `get({ version: true })`: its place (V5-110).
 - **4.** A start by time before group segments: a search over the group's log (5.20 pick 6).
 - **2.** The grant's first rule (5.19 picks 7 and 11).
-- **14.** The rules no world draws are pinned `undrawn` (`crates/sim-run/tests/kernel.rs`), each biting in the kernel's own tests.
+- **14.** The rules no run of the simulator draws are pinned `undrawn` (`crates/sim-run/tests/kernel.rs`), each biting in the kernel's own tests.
 - **16.** A plain field write's row is checked, and a merge's (5.16 pick 5).
 - **29.** The writer time a ttl counts from never goes back in a term (5.13).
 - **31.** A quiet group's row expires at a tick, with no write to wake it (5.13).

@@ -54,7 +54,7 @@ export const same = (a: unknown, b: unknown): boolean =>
   Object.is(a, b) || (typeof a === 'object' && a !== null && typeof b === 'object' && b !== null && JSON.stringify(a) === JSON.stringify(b))
 
 const seqText = (v: Version | undefined): string => (v === undefined ? 'no version' : `sequence ${v.seq}`)
-const show = (x: unknown): string => (x === undefined ? 'absent' : typeof x === 'number' && !Number.isFinite(x) ? String(x) : JSON.stringify(x))
+export const show = (x: unknown): string => (x === undefined ? 'absent' : typeof x === 'number' && !Number.isFinite(x) ? String(x) : JSON.stringify(x))
 const big = (n: number | bigint | null): bigint | null => (n === null ? null : BigInt(n))
 
 /** The group of a slot: two groups split at slot 2,048 (the server page 2.4). */
@@ -132,6 +132,9 @@ const foldOf = (v: SeedView, resource: string): Fold => {
   return f
 }
 
+/** Whether `b` comes right after `a` in one entry, as the records of one merge, push or batch do, which share its one number (`judge`). */
+const beside = (a: Rec, b: Rec): boolean => a.index === b.index && a.at + 1 === b.at
+
 /**
  * F-02: an attempt applies at most once, and has no change after its refusal's record; a write
  * told `done` at v has its change record at v; one told `refused` has none.
@@ -149,7 +152,7 @@ const f02 = (v: SeedView): void => {
         // nothing's record (`judged-writes.4`; `churn`).
         if (r.kind === 'change' || isTake(r) || isNothing(r)) {
           const was = changed.get(id)
-          if (was !== undefined) throw new MonitorRed('F-02', null, null, `${what} applies the attempt of record ${was.at} again (stream ${r.stream?.toString(16)}, slot ${r.slot}, number ${r.number})`)
+          if (was !== undefined && !beside(was, r)) throw new MonitorRed('F-02', null, null, `${what} applies the attempt of record ${was.at} again (stream ${r.stream?.toString(16)}, slot ${r.slot}, number ${r.number})`)
           const no = refused.get(id)
           if (no !== undefined) throw new MonitorRed('F-02', null, null, `${what} applies an attempt whose refusal record ${no.at} came before it`)
           changed.set(id, r)
@@ -355,14 +358,17 @@ const order = (v: SeedView): void => {
   for (const [res, fold] of v.folds) {
     for (const log of fold.logs) {
       const last = new Map<string, bigint>()
+      let before: Rec | null = null
       for (const r of log.records) {
+        const one = before !== null && beside(before, r) && before.stream === r.stream && before.number === r.number
+        before = r
         if (r.kind !== 'change' || r.stream === null) continue
         const what = `${res} group ${log.group} record ${r.at}`
         const id = `${r.stream}/${r.slot}`
         const n = big(r.number) as bigint
         if (r.stream === 0n && n !== BigInt(r.seq)) throw new MonitorRed('M-order', null, null, `${what}: the slot leader's own stream in slot ${r.slot} has number ${n} at sequence ${r.seq}`)
         const was = last.get(id)
-        if (was !== undefined && n <= was) throw new MonitorRed('M-order', null, null, `${what}: stream ${r.stream.toString(16)} slot ${r.slot} commits number ${n} after ${was}`)
+        if (was !== undefined && (n < was || (n === was && !one))) throw new MonitorRed('M-order', null, null, `${what}: stream ${r.stream.toString(16)} slot ${r.slot} commits number ${n} after ${was}`)
         last.set(id, n)
       }
     }
@@ -513,6 +519,9 @@ const num = (x: unknown, process: number, at: number, what: string): number => {
   return x
 }
 
+/** Whether a row counts for `total`: one an app writes numbers to, not one of `judge`'s, which hold any value (judge.ts). */
+const sums = (row: string): boolean => !row.startsWith('j')
+
 /** The rows a link holds at a place by the plain fold: every row, or the partition's alone. */
 const wantAt = (fold: Fold, place: PlaceLike, part: string | null): Map<string, Version> => {
   const all = fold.rowsAt(place, slotOfStep)
@@ -618,10 +627,10 @@ const callbacks = (v: SeedView): void => {
       }
       // `total`: the rows' sum, the total kept from the entries, the fold's sum.
       let rows = 0
-      for (const [row, value] of c.rows) rows += num(value, p, c.at, `row ${row}`)
-      for (const e of c.diff) total += num(e.row, p, c.at, `an entry's row ${e.key}`) - num(e.prev, p, c.at, `an entry's prev of ${e.key}`)
+      for (const [row, value] of c.rows) if (sums(row)) rows += num(value, p, c.at, `row ${row}`)
+      for (const e of c.diff) if (sums(e.key)) total += num(e.row, p, c.at, `an entry's row ${e.key}`) - num(e.prev, p, c.at, `an entry's prev of ${e.key}`)
       let folded = 0
-      for (const [row, w] of want) folded += num(w.value, p, c.at, `the fold's row ${row}`)
+      for (const [row, w] of want) if (sums(row)) folded += num(w.value, p, c.at, `the fold's row ${row}`)
       if (rows !== total || total !== folded) throw new MonitorRed('total', p, c.at, `${what}: the rows sum to ${rows}, the entries kept ${total}, the fold sums to ${folded}`)
       // M-time: a commit's entries are one run's, of one batch, and its time is that batch's
       // writer time. A run with no row changed (a refusal's record alone) makes no commit, so the

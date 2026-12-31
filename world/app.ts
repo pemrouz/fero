@@ -46,6 +46,7 @@ import { slotOfText } from '../client/src/codec/slot.ts'
 import { type Parts, putPosition, readVersionText } from '../client/src/codec/version.ts'
 import { seeded } from '../client/src/world.ts'
 import { isCheck } from './checked.ts'
+import { JUDGED_ON, type Judges } from './judge.ts'
 import { type History, type ReadOp, type WriteOp, placeOfCursor } from './history.ts'
 import { past } from './log.ts'
 import { type Final, MonitorRed, insideFault, rywFault } from './monitor.ts'
@@ -237,6 +238,9 @@ export class App {
   /** On `reads`, its fresh reads, waits and pairs of links (reads.ts), set by the endpoint; null elsewhere. */
   reads: Reads | null = null
 
+  /** On `judge`, its judged writes (judge.ts); null elsewhere. */
+  judges: Judges | null = null
+
   /** On `dirhost`, client 1's: its opens wait until this says the host's machine is killed (spec/HEAL.md 5.1). */
   opensWhen: (() => boolean) | null = null
 
@@ -285,6 +289,8 @@ export class App {
     if (this.#churn !== null && this.games && this.#index === 1 && !healing) this.#cycle(this.#churn)
     if (this.takeAway !== null && !healing) this.#take(this.takeAway)
     if (!healing) this.reads?.tick()
+    const judged = this.#opened.get(JUDGED_ON)
+    if (!healing && judged !== undefined) this.judges?.tick(judged, () => this.#history.at)
     if (this.#still !== null) {
       if (!healing) this.#write(healing)
       return
@@ -727,7 +733,7 @@ export class App {
    */
   started(): boolean {
     return this.#opening > 0 || this.#connect === 'made' || this.#partConnect === 'made' || this.#reading !== null || this.#writes.some((w) => w.answer === null && w.handle.settled) ||
-      this.#calls.some((c) => !c.read && c.handle.settled) || this.reads?.started() === true
+      this.#calls.some((c) => !c.read && c.handle.settled) || this.reads?.started() === true || this.judges?.started() === true
   }
 
   /**
@@ -736,7 +742,7 @@ export class App {
    * lost late in a seed sends its SUB again, and its picture may still be on its way.
    */
   settled(): boolean {
-    return this.#opening === 0 && this.#asked && this.#reading === null && this.#writes.every((w) => w.handle.settled) && this.#calls.every((c) => c.read) && (this.reads?.unsettled() ?? this.notReady()) === null
+    return this.#opening === 0 && this.#asked && this.#reading === null && this.#writes.every((w) => w.handle.settled) && this.#calls.every((c) => c.read) && (this.reads?.unsettled() ?? this.judges?.unsettled() ?? this.notReady()) === null
   }
 
   /** What is still open, for a seed that does not settle. */
@@ -749,7 +755,7 @@ export class App {
     if (w !== undefined) return `a write to ${w.resource} row ${this.#key(w.part)} not answered`
     const c = this.#calls.find((x) => !x.read)
     if (c !== undefined) return `a call of ${c.method} on ${CALLED}.${PARTS[c.part]} not ended (call-ends)`
-    return this.reads?.unsettled() ?? this.notReady()
+    return this.reads?.unsettled() ?? this.judges?.unsettled() ?? this.notReady()
   }
 
   /**

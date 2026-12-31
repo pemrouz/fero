@@ -8,8 +8,8 @@
 // and its position: epoch 0, as slice 1 raises no epoch (client DESIGN 2.9), and its slot
 // sequence.
 //
-// The plain fold reads the changes the world's apps make and nothing else: a whole-row `set` or
-// a remove at a key of one step, a deriver's marked ones too. Any other change throws,
+// The plain fold reads the changes the world's apps make and nothing else: a set or a remove of a
+// row at a key of one step, or of a field of it, a deriver's marked ones too. Any other change throws,
 // so a later app cannot pass unread.
 // "The fold at a place" is each row at its last version at or below its slot's position there.
 import { type Batch, EMPTY, readBatch } from '../client/src/codec/batch.ts'
@@ -45,7 +45,7 @@ export interface Rec {
   readonly row: string | null
   /** A change's value: the value set, or undefined for a remove; for a field write, the field's. */
   readonly value: unknown
-  /** A change's field steps: none for a whole row, one for a field write (`churn`). */
+  /** A change's field steps: none for a whole row, one or two for a field write (`churn`, `judge`). */
   readonly path: readonly string[]
   /** An outcome's refusal code, or null. */
   readonly refusal: number | null
@@ -71,13 +71,13 @@ export interface PlaceLike { get(slot: number): Parts | undefined }
 export const past = (a: Parts, b: Parts): boolean => a.epoch > b.epoch || (a.epoch === b.epoch && a.seq > b.seq)
 
 /**
- * A row key's one step as the fold names it, with its field steps: none, or one text step for a
- * field write (`churn`); a key of another shape throws.
+ * A row key's one step as the fold names it, with its field steps: none, or one or two text steps
+ * for a field write (`churn`, `judge`); a key of another shape throws.
  */
 const rowOf = (rows: readonly (string | number)[], path: readonly (string | number)[], what: string): { row: string, path: string[] } => {
   const row = rows[0]
-  if (rows.length !== 1 || typeof row !== 'string' || path.length > 1 || path.some((p) => typeof p !== 'string')) {
-    throw new LogFault(`${what}: a key of ${rows.length} row steps and ${path.length} field steps, where the world's apps write a whole row at one text step, or one field of it`)
+  if (rows.length !== 1 || typeof row !== 'string' || path.length > 2 || path.some((p) => typeof p !== 'string')) {
+    throw new LogFault(`${what}: a key of ${rows.length} row steps and ${path.length} field steps, where the world's apps write a whole row at one text step, or a field at most two steps down`)
   }
   return { row, path: path as string[] }
 }
@@ -103,6 +103,15 @@ export const withField = (row: unknown, path: readonly string[], value: unknown)
   }
   to[path[path.length - 1] as string] = value
   return root
+}
+
+/** A row after a remove of what is at `path`, as `data` 5 makes it (`pathDelete`): the parents copied, or the row as it is where nothing is there. */
+export const lessField = (row: unknown, path: readonly string[]): unknown => {
+  const [k, ...rest] = path
+  if (k === undefined) return undefined
+  if (typeof row !== 'object' || row === null || Array.isArray(row) || !(k in row)) return row
+  const { [k]: was, ...others } = row as Record<string, unknown>
+  return rest.length === 0 ? others : { ...row, [k]: lessField(was, rest) }
 }
 
 /** SHAPES 5.2's record kind 4, a system record (spec/HEAL.md 2.2). */
@@ -203,7 +212,6 @@ const recOf = (resource: string, base: Pick<Rec, 'group' | 'at' | 'batch' | 'ind
         throw new LogFault(`${what}: a change of type ${c.type}${c.at === null ? '' : ' at a place'}, which the plain fold does not read`)
       }
       const { row, path } = rowOf(c.rows, c.path, what)
-      if (c.type === 'remove' && path.length > 0) throw new LogFault(`${what}: a field's remove, which the world's apps never make`)
       return { ...base, kind: 'change', slot: slotOfStep(row), stream: body.numbers.stream, number: body.numbers.number, row, path, value: c.type === 'remove' ? undefined : c.value, refusal: null }
     }
     case 'outcome': {
@@ -244,7 +252,8 @@ export class Fold {
         const row = r.row as string
         const vs = this.rows.get(row)
         // A field write's row is the row before it with the field set.
-        const value = r.path.length === 0 ? r.value : withField(vs?.at(-1)?.value, r.path, r.value)
+        const was = vs?.at(-1)?.value
+        const value = r.path.length === 0 ? r.value : r.value === undefined ? lessField(was, r.path) : withField(was, r.path, r.value)
         const v = { seq: r.seq, value, rec: r }
         if (vs === undefined) this.rows.set(row, [v])
         else vs.push(v)

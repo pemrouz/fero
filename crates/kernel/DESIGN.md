@@ -199,7 +199,7 @@ Not built yet: a bound on a window that is never taken (`row-store.8`, HEAL 2.16
 
 The leader judges each ask at the **log end**: the applied state and every record judged since, committed or not (`writer-judging.1`). The checks run in one fixed order (`writer-judging.7`). An ask is answered, or taken as records of the open batch, and the next ask sees what it left. No answer that says what the log holds leaves before the log does (`writer-judging.2`, `.10`).
 
-`judge.rs` holds the order. The simulator draws no op, batch, ttl or guard but `version`, so the kernel's own tests alone hold those until the full-stack world's `judge` configuration (SURFACE 5.1). Codes and their numbers are SHAPES 11.7's.
+`judge.rs` holds the order. The simulator draws no op, batch, ttl or guard but `version`: the kernel's own tests hold those, and the full-stack world's `judge` configuration (SURFACE 5.1). Codes and their numbers are SHAPES 11.7's.
 
 #### The order of checks
 

@@ -813,6 +813,7 @@ A configuration is a row of `CONFIG` (`world/wasm.ts`) over a `FullConfig` (`cra
 | `cut-one` | `behind`, with the log cut too and `crash`'s crashes |
 | `methods` | `base` with no scripted frames; clients call `totals`' methods; the longer heal (2.1) |
 | `checked` | `methods` with both resources opened with a check that turns down one change in five; clients also remove rows of `orders` |
+| `judge` | `methods` with no calls; clients also write to four rows of `orders` with every op, guard, batch, ttl and touch (SURFACE 5.1) |
 | `churn` | `base` with tiny `flow` dials, rows removed and links made again ([the client's page](../client/DESIGN.md) 2.18, 2.21) |
 | `disk` | `base` with drawn flush times and `crash`'s crashes (SHELL 5.1) |
 | `lapse` | `base`; client 0 stops once, with a write open, until its lease has lapsed |
@@ -839,6 +840,7 @@ Every seed runs all that apply, and a red line names its monitor. The client's, 
 | `outputs` | a server's kept views equal fresh ones, any server's on the same rows, and the log's fold |
 | `run-writes`, `run-reads`, `step-writes`, `call-ends` | each write of a root run is followed to its end; a run's read is not behind its own write; each call ends once, a path method on its own path |
 | `check-holds`, `check-saw` | on `checked`: each change in the committed log passes the app's check again, on the row right before it; a refusal an app reads is the check's own word, on a row the log held since the version the app last knew ([RULES.md](../spec/RULES.md) 6) |
+| `log-end`, `ttl` | on `judge`: the log of each of those rows, and what its writers were told, are what a plain model makes of the same writes; a row goes once its end has passed, never before (SURFACE 5.1) |
 | `after-lapse` | in the committed logs, a group holds nothing of a session after its end there, each end comes after the lease's remove, and no write told `lapsed` is in the log. At Node (SHELL 5.1): once a life has applied a lapse, it judges nothing of that session but its end |
 | `lapse-writer` | each lease is removed at most once and never written after; client 0's stopped lease is removed |
 | `finish` | the heal settled (2.1), every copy holds the same rows, and each acked write reads at its version or later |
