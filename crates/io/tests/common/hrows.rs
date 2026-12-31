@@ -521,8 +521,10 @@ fn each_call(power: bool) -> Result<(), String> {
             d.crash_at_call(k);
         }
         if let Ok(b) = start(root.path(), &d, 43) {
-            let n = open(&b.s, TABLE);
-            let _ = turn(&[&b], 2_000, || d.down() || b.holds(n));
+            // A server whose disk went may have ended before it is asked.
+            if let Ok(n) = catch_unwind(AssertUnwindSafe(|| open(&b.s, TABLE))) {
+                let _ = turn(&[&b], 2_000, || d.down() || b.holds(n));
+            }
             b.die(&w);
         }
         let before = records(root.path());
