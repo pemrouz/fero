@@ -252,8 +252,13 @@ pub(crate) fn read_pieces(d: &dyn Disk, h: &Handle, room: usize, short: bool) ->
         }
         at += n;
         if !blank {
-            out.resize(out.len().max(at), 0);
-            out[at - n..at].copy_from_slice(&piece[..n]);
+            match out.get_mut(at - n..at) {
+                Some(to) => to.copy_from_slice(&piece[..n]),
+                None => {
+                    out.resize(at - n, 0);
+                    out.extend_from_slice(&piece[..n]);
+                }
+            }
             end = at;
         }
     }

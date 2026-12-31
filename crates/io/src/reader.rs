@@ -72,6 +72,11 @@ pub struct Piece {
     pub rows: Vec<Row>,
 }
 
+impl Piece {
+    /// The one piece of a restore with no row (DISK 2.3 step 5).
+    pub const NONE: Piece = Piece { first: 1, last: 0, end: true, rows: Vec::new() };
+}
+
 /// A read-back's answer: the entries from `first` to the read-back's last,
 /// each its index, its term and its batch, and each one's row (DISK 2.3
 /// step 5).
@@ -91,23 +96,24 @@ pub struct BackRead {
 /// number ([`BackRead::chains`]), and its batch.
 type Kept = (u64, u64, Vec<u8>);
 
-/// What the reader has of the table an ask names.
-enum Got<T> {
+/// Why a read of a table gives nothing.
+enum Not {
     /// Its take runs, or it is lost and not yet told so.
     Taking,
     /// This start does not hold it.
     Lost,
-    /// What was read of it.
-    Here(T),
+    /// The process must stop: this start's own disk.
+    Stop(Refused),
 }
 
 /// A read's answer as its thread gives it: `None` while the table's take
-/// runs, and nothing read of one not held here.
-fn some<T>(got: Got<Option<T>>) -> Option<Option<T>> {
+/// runs, and `lost` for one not held here.
+fn answered<T>(got: Result<T, Not>, lost: T) -> Result<Option<T>, Refused> {
     match got {
-        Got::Taking => None,
-        Got::Lost => Some(None),
-        Got::Here(read) => Some(read),
+        Ok(read) => Ok(Some(read)),
+        Err(Not::Taking) => Ok(None),
+        Err(Not::Lost) => Ok(Some(lost)),
+        Err(Not::Stop(r)) => Err(r),
     }
 }
 
@@ -155,9 +161,9 @@ impl JournalReader {
 
     /// Notes that every kernel thread must be told table `name` is lost, and
     /// the live server that holds it.
-    fn away<T>(&self, name: &str, address: &str) -> Got<T> {
+    fn away(&self, name: &str, address: &str) -> Not {
         self.tells.borrow_mut().push((name.into(), address.into()));
-        Got::Lost
+        Not::Lost
     }
 
     /// Runs `f` on resource `id`'s table, given its name, its holds and the
@@ -167,44 +173,43 @@ impl JournalReader {
         &self,
         id: [u8; 16],
         f: impl FnOnce(&mut [Hold], &mut [Option<Vec<Row>>; 2]) -> io::Result<T>,
-    ) -> Result<Got<(String, T)>, Refused> {
-        let Some(name) = self.tables.name_of(id) else {
+    ) -> Result<(String, T), Not> {
+        let name = self.tables.name_of(id).ok_or_else(|| {
             let id: String = id.iter().map(|b| format!("{b:02x}")).collect();
-            return Err(Refused::journal_unreadable(format!("no table this server start opened has the id {id}")));
-        };
-        self.tables.want(&name).map_err(|e| Refused::dir_condemned(format!("the take of the table {name}: {e}")))?;
+            Not::Stop(Refused::journal_unreadable(format!("no table this server start opened has the id {id}")))
+        })?;
+        let wanted = self.tables.want(&name);
+        wanted.map_err(|e| Not::Stop(Refused::dir_condemned(format!("the take of the table {name}: {e}"))))?;
         let got = self.tables.with(&name, |t| match t {
-            Table::Taking(None) => Ok(Got::Taking),
-            Table::Taking(Some(address)) => Ok(self.away(&name, address)),
-            Table::Lost => Ok(Got::Lost),
-            Table::Broken(_) => Ok(self.away(&name, "")),
-            Table::Stopped(r) => Err(r.clone()),
-            Table::Held(holds, rows, _) => Ok(Got::Here(f(holds, rows))),
+            Table::Taking(None) => Err(Not::Taking),
+            Table::Taking(Some(address)) => Err(self.away(&name, address)),
+            Table::Lost => Err(Not::Lost),
+            Table::Broken(_) => Err(self.away(&name, "")),
+            Table::Stopped(r) => Err(Not::Stop(r.clone())),
+            Table::Held(holds, rows, _) => Ok(f(holds, rows)),
         });
-        Ok(match got.unwrap_or(Ok(Got::Taking))? {
-            Got::Taking => Got::Taking,
-            Got::Lost => Got::Lost,
-            Got::Here(Ok(t)) => Got::Here((name, t)),
-            Got::Here(Err(e)) => self.unread(&name, e.into()),
-        })
+        match got.unwrap_or(Err(Not::Taking))? {
+            Ok(t) => Ok((name, t)),
+            Err(e) => Err(self.unread(&name, e.into())),
+        }
     }
 
     /// What a read of `name` that failed with `why` comes to: broken, or
     /// lost, which the journal's thread then tells.
-    fn unread<T>(&self, name: &str, why: Error) -> Got<T> {
+    fn unread(&self, name: &str, why: Error) -> Not {
         if self.tables.unread(name, why) {
             return self.away(name, "");
         }
         self.soon.set(true);
-        Got::Taking
+        Not::Taking
     }
 
     /// The rows of resource `id`'s `groups` up to chain `mark`, each
     /// group's in the order read: those its take read, once, and later its
     /// files read again, each once for both groups.
-    fn rows(&self, id: [u8; 16], groups: &[u16], mark: u64) -> Result<Got<Vec<Vec<Row>>>, Refused> {
+    fn rows(&self, id: [u8; 16], groups: &[u16], mark: u64) -> Result<Vec<Vec<Row>>, Not> {
         let takes = self.tables.takes();
-        let got = self.held(id, |holds, rows| {
+        let (name, got) = self.held(id, |holds, rows| {
             groups
                 .iter()
                 .map(|&g| usize::from(g.min(1)))
@@ -214,24 +219,19 @@ impl JournalReader {
                 })
                 .collect::<io::Result<Vec<_>>>()
         })?;
-        let (name, got) = match got {
-            Got::Taking => return Ok(Got::Taking),
-            Got::Lost => return Ok(Got::Lost),
-            Got::Here(got) => got,
-        };
         if got.iter().any(Result::is_err) {
             self.tables.read_once();
         }
         let mut reads = Reads::default();
         let mut read = |g: u16, files: Vec<File>| -> Result<Vec<Row>, Error> {
-            let rows = files.iter().map(|f| takes.rows(&mut reads, &f.lines, id, g));
-            Ok(rows.collect::<Result<Vec<_>, _>>()?.concat())
+            let mut out = Vec::new();
+            for f in &files {
+                out.extend(takes.rows(&mut reads, &f.lines, id, g)?);
+            }
+            Ok(out)
         };
         let out = groups.iter().zip(got).map(|(&g, got)| got.or_else(|files| read(g, files)));
-        Ok(match out.collect() {
-            Ok(rows) => Got::Here(rows),
-            Err(e) => self.unread(&name, e),
-        })
+        out.collect::<Result<_, _>>().map_err(|e| self.unread(&name, e))
     }
 
     /// Answers restores of one resource asked together, given each one's
@@ -247,25 +247,18 @@ impl JournalReader {
         let Some((first, _)) = asks.first() else { return Ok(Some(Vec::new())) };
         let groups: Vec<u16> = asks.iter().flat_map(|(r, _)| r.group.map_or(vec![0, 1], |g| vec![g])).collect();
         let mark = asks.iter().map(|(_, m)| *m).max().unwrap_or(0);
-        let mut rows = match self.rows(first.resource, &groups, mark)? {
-            Got::Taking => return Ok(None),
-            Got::Lost => return Ok(Some(vec![Vec::new(); asks.len()])),
-            Got::Here(rows) => rows,
-        }
-        .into_iter();
-        let mut out = Vec::new();
-        for (r, _) in asks {
-            let mut mine: Vec<Row> = Vec::new();
-            for _ in 0..r.group.map_or(2, |_| 1) {
-                mine.extend(rows.next().unwrap_or_default());
-            }
-            for (c, row) in (1..).zip(mine.iter_mut()) {
-                row.chain = c;
-            }
-            let n = wire::num::len64(&mine);
-            out.push(spread(mine, self.piece, 1, n));
-        }
-        Ok(Some(out))
+        let read = self.rows(first.resource, &groups, mark).map(|rows| {
+            let mut rows = rows.into_iter();
+            let each = asks.iter().map(|(r, _)| {
+                let mut mine: Vec<Row> = rows.by_ref().take(r.group.map_or(2, |_| 1)).flatten().collect();
+                for (c, row) in (1..).zip(mine.iter_mut()) {
+                    row.chain = c;
+                }
+                pieces(mine, self.piece)
+            });
+            each.collect()
+        });
+        answered(read, vec![Vec::new(); asks.len()])
     }
 
     /// Answers a restore, given the durable mark `mark`
@@ -288,7 +281,7 @@ impl JournalReader {
     /// # Errors
     /// As [`JournalReader::restores`].
     pub fn back(&self, b: &Back, mark: u64) -> Result<Option<Option<BackRead>>, Refused> {
-        self.part(b, false, mark).map(some)
+        answered(self.part(b, false, mark), None)
     }
 
     /// A piece of a group's log for a reader below `flow`'s ring
@@ -313,7 +306,7 @@ impl JournalReader {
             return Ok(Some(Some(BackRead { first: f.to, entries: Vec::new(), chains: Vec::new() })));
         }
         let b = Back { group: a.group, voter: 0, first, last: f.to - 1 };
-        self.part(&b, !down, mark).map(some)
+        answered(self.part(&b, !down, mark), None)
     }
 
     /// The entries of `b`'s range as its group's rows hold them up to
@@ -323,16 +316,13 @@ impl JournalReader {
     /// whole; the lowest from the oldest on. A file whose span the range
     /// does not touch is passed over: the take gave its files' spans, and
     /// one of this start's own is kept once it was read and grows no more.
-    fn part(&self, b: &Back, up: bool, mark: u64) -> Result<Got<Option<BackRead>>, Refused> {
+    fn part(&self, b: &Back, up: bool, mark: u64) -> Result<Option<BackRead>, Not> {
         if b.first == 0 || b.first > b.last {
-            return Ok(Got::Here(None));
+            return Ok(None);
         }
-        let (takes, id, g) = (self.tables.takes(), b.group.resource, usize::from(b.group.group.min(1)));
-        let (name, files) = match self.held(id, |holds, _| Ok(takes.files(&mut holds[g], mark)?.to_vec()))? {
-            Got::Taking => return Ok(Got::Taking),
-            Got::Lost => return Ok(Got::Lost),
-            Got::Here(got) => got,
-        };
+        let (takes, id, g) = (self.tables.takes(), b.group.resource, b.group.group.min(1));
+        let files = |holds: &mut [Hold], _: &mut _| Ok(takes.files(&mut holds[usize::from(g)], mark)?.to_vec());
+        let (name, files) = self.held(id, files)?;
         // Past what each file's rows are numbered: this start's own by their
         // chain numbers, another's by their place among those the take
         // read, each past the others before it.
@@ -357,22 +347,18 @@ impl JournalReader {
                 continue;
             }
             self.opened.set(self.opened.get() + 1);
-            let mut reads = Reads::default();
-            let mut of = |g| takes.rows(&mut reads, &f.lines, id, g);
-            let mut both = match of(0).and_then(|rows| Ok([rows, of(1)?])) {
-                Ok(both) => both,
-                Err(e) => return Ok(self.unread(&name, e)),
-            };
-            self.tables.with(&name, |t| {
-                let Table::Held(holds, ..) = t else { return };
-                for (h, rows) in holds.iter_mut().zip(&both) {
-                    if let Some(own) = h.files.iter_mut().rev().skip(1).find(|own| own.lines == f.lines) {
-                        own.span = Some(Span::of(rows));
-                    }
-                }
-            });
-            let (mut own, mut cut) = (BTreeMap::new(), u64::MAX);
-            for (at, row) in (1..).zip(std::mem::take(&mut both[g])) {
+            let rows = takes.rows(&mut Reads::only(g), &f.lines, id, g).map_err(|e| self.unread(&name, e))?;
+            if f.span.is_none() && k + 1 < files.len() {
+                let span = Some(Span::of(&rows));
+                self.tables.with(&name, |t| {
+                    let Table::Held(holds, ..) = t else { return };
+                    let own = holds[usize::from(g)].files.get_mut(k).filter(|own| own.lines == f.lines);
+                    own.into_iter().for_each(|own| own.span = span);
+                });
+            }
+            let mut own = if up { std::mem::take(&mut kept) } else { BTreeMap::new() };
+            let mut cut = gone;
+            for (at, row) in (1..).zip(rows) {
                 let at = past[k] + if mine(f) { row.chain } else { at };
                 match row.body {
                     RowBody::Cut { from } => {
@@ -383,20 +369,19 @@ impl JournalReader {
                 }
             }
             if up {
-                drop(kept.split_off(&cut));
-                kept.append(&mut own);
+                kept = own;
                 last = bottom(&kept, last);
                 drop(kept.split_off(&(last + 1)));
             } else {
                 drop(own.split_off(&gone));
                 own.append(&mut kept);
-                (kept, gone) = (own, gone.min(cut));
+                (kept, gone) = (own, cut);
                 if let Some(first) = top(&kept, b) {
-                    return Ok(Got::Here(Some(given(kept.split_off(&first)))));
+                    return Ok(Some(given(kept.split_off(&first))));
                 }
             }
         }
-        Ok(Got::Here((up && !kept.is_empty()).then(|| given(kept))))
+        Ok((up && !kept.is_empty()).then(|| given(kept)))
     }
 
     /// One ask's answer; `None` while its table's take runs.
@@ -423,27 +408,8 @@ impl JournalReader {
     }
 }
 
-/// A group's rows in kind 6's pieces: at most `cap` bytes of bodies a
-/// piece, one row at least; the pieces tile the chain numbers from `first`
-/// to `to`, each from one past the last one's end and to its last row, the
-/// last piece to `to`, marked the end. No row: one piece of none.
-#[must_use]
-pub fn spread(rows: Vec<Row>, cap: u64, first: u64, to: u64) -> Vec<Piece> {
-    let mut out = pieces(rows, cap);
-    let mut from = first;
-    for p in &mut out {
-        p.first = from;
-        from = p.last + 1;
-    }
-    match out.last_mut() {
-        Some(p) => p.last = to,
-        None => out.push(Piece { first, last: to, end: true, rows: Vec::new() }),
-    }
-    out
-}
-
-/// Rows in kind 6's pieces of at most `cap` bytes of bodies, one row at
-/// least, the last marked the end.
+/// Rows numbered from 1 in kind 6's pieces of at most `cap` bytes of bodies,
+/// one row at least, the last marked the end.
 #[must_use]
 pub fn pieces(rows: Vec<Row>, cap: u64) -> Vec<Piece> {
     let mut out: Vec<Piece> = Vec::new();
@@ -462,8 +428,9 @@ pub fn pieces(rows: Vec<Row>, cap: u64) -> Vec<Piece> {
             }
         }
     }
-    if let Some(p) = out.last_mut() {
-        p.end = true;
+    match out.last_mut() {
+        Some(p) => p.end = true,
+        None => out.push(Piece::NONE),
     }
     out
 }

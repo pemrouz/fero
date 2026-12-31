@@ -207,9 +207,16 @@ fn look((bytes, blank): (&[u8], usize), start: usize, (low, base): (u64, u64), g
 
 /// Reads one segment's rows, to chain `ends` when the segment has one, else
 /// to where its chain stops, with a look past that place through the rest
-/// and the folder's `later` segments. Gives the next chain: at or below
-/// `ends` with no bad row told, its rows stop there with nothing after them.
-pub(crate) fn read_segment(seg: &Found, ends: Option<u64>, later: &[Found], read: &mut Read) -> u64 {
+/// and the folder's `later` segments. Every row is checked, and those `ours`
+/// names are kept. Gives the next chain: at or below `ends` with no bad row
+/// told, its rows stop there with nothing after them.
+pub(crate) fn read_segment(
+    seg: &Found,
+    ends: Option<u64>,
+    later: &[Found],
+    ours: impl Fn(&WireRow<'_>) -> bool,
+    read: &mut Read,
+) -> u64 {
     let end = rule!("journal.4", ends, off = None);
     let mut next = seg.n;
     let Some(mut r) = seg.rows() else {
@@ -228,9 +235,7 @@ pub(crate) fn read_segment(seg: &Found, ends: Option<u64>, later: &[Found], read
         let mut probe = r;
         match probe.log_row() {
             Ok(row) if row.chain == next && whole(&row) => {
-                if let Some(row) = Row::of(&row) {
-                    read.rows.push(row);
-                }
+                read.rows.extend(ours(&row).then(|| Row::of(&row)).flatten());
                 r = probe;
                 next += 1;
             }

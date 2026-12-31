@@ -865,15 +865,21 @@ struct Got {
 /// it.
 type BadRow = (u64, Option<wire::tape::Group>, usize, Vec<([u8; 16], u16)>);
 
-/// Each range read once for both groups, and the files read. A group
-/// takes its own rows out, so no row is copied.
+/// Each range read once for both groups, or for `only` one, and the files
+/// read. A group takes its own rows out, so no row is copied.
 #[derive(Default)]
 pub(crate) struct Reads {
+    only: Option<u16>,
     done: Vec<(Range, Got)>,
     files: Vec<Handle>,
 }
 
 impl Reads {
+    /// Reads for group `g` alone.
+    pub(crate) fn only(g: u16) -> Reads {
+        Reads { only: Some(g), ..Reads::default() }
+    }
+
     /// Group `g`'s rows of resource `id` in range `r` (an open one's `hi`
     /// is `u64::MAX`), and the last chain number read; each range read
     /// once.
@@ -888,7 +894,7 @@ impl Reads {
             Some(k) => k,
             None => {
                 // A file the disk cannot read breaks this table alone (2.3).
-                let read = read_range(d, log, member, r, id, &mut self.files).map_err(|e| match e {
+                let read = read_range(d, log, member, r, (id, self.only), &mut self.files).map_err(|e| match e {
                     Lack::Stop(Error::Disk(e)) => {
                         let why = format!("the log of the server start {} does not read: {e}", word_name(r.word));
                         Lack::Stop(Refused::journal_unreadable(why).into())
@@ -904,19 +910,19 @@ impl Reads {
     }
 }
 
-/// The rows of resource `id` among start `r.word`'s lines from chain
-/// `r.lo` to `r.hi`, read as boot reads (SHELL 2.5): each segment's end
-/// from the next one's name; an open range's trailing segments with no
-/// row passed over, and the last one read to where its chain stops, its
-/// torn end cut. Each file read kept in `files`. A range with no file,
-/// whose first line is below its first file, or whose rows stop short in a
-/// file with nothing after them, is [`Lack::Missing`].
+/// The rows of resource `id`, both groups' or `only` one's, among start
+/// `r.word`'s lines from chain `r.lo` to `r.hi`, read as SHELL 2.5 says:
+/// each segment's end from the next one's name; an open range's trailing
+/// segments with no row passed over, and the last one read to where its
+/// chain stops, its torn end cut. Each file read kept in `files`. A range
+/// with no file, whose first line is below its first file, or whose rows
+/// stop short in a file with nothing after them, is [`Lack::Missing`].
 fn read_range(
     d: &dyn Disk,
     log: &Path,
     member: [u8; 16],
     r: &Range,
-    id: [u8; 16],
+    (id, only): ([u8; 16], Option<u16>),
     files: &mut Vec<Handle>,
 ) -> Result<Got, Lack> {
     if r.hi < r.lo {
@@ -965,7 +971,8 @@ fn read_range(
     // a torn one. A closed range has a row in each.
     let last = if open { segs_read.iter().rposition(Found::has_row).unwrap_or(0) } else { segs_read.len() - 1 };
     let mut got = Got { rows: [Vec::new(), Vec::new()], last: r.lo.saturating_sub(1) };
-    let ours = |row: &Row| row.chain >= r.lo && row.group.resource == id && row.group.group < 2;
+    let of = |g: u16| only.map_or(g < 2, |only| g == only);
+    let ours = |row: &wire::journal::Row<'_>| row.chain >= r.lo && row.group.resource == id && of(row.group.group);
     // The first row that cannot be read, its file and the groups the look
     // found past it; the read goes on from the next segment, so the
     // groups with a row after it are known.
@@ -978,7 +985,7 @@ fn read_range(
         };
         let later = if k == last { segs_read.get(last + 1..).unwrap_or_default() } else { &[] };
         let mut one = Read::default();
-        let mut to = read_segment(seg, ends, later, &mut one);
+        let mut to = read_segment(seg, ends, later, ours, &mut one);
         let short = |to| ends.is_some_and(|e| to <= e);
         if (!one.bad.is_empty() || short(to)) && (!open || ends.is_none()) {
             // A holder not proven gone may be writing as the file is read:
@@ -986,7 +993,7 @@ fn read_range(
             // again once before it is judged (DISK 2.3 step 2).
             let again = read(segs[k0 + k], files, false)?;
             one = Read::default();
-            to = read_segment(&again, ends, later, &mut one);
+            to = read_segment(&again, ends, later, ours, &mut one);
         }
         match one.bad.first() {
             Some(&(chain, g)) if bad.is_none() => {
@@ -995,7 +1002,7 @@ fn read_range(
             None if short(to) => return missing(to),
             _ => {}
         }
-        for row in one.rows.into_iter().filter(ours) {
+        for row in one.rows {
             got.rows[usize::from(row.group.group)].push(row);
         }
         got.last = got.last.max(to.saturating_sub(1));

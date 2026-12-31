@@ -60,7 +60,7 @@ use crate::lease::Toucher;
 use crate::links::{Arrived, Out, Outgoing, Returned, ToLinks};
 use crate::meter::{self, Meter};
 use crate::port::{Bell, Lane, PortBack, PortIn, PortOut, NONE};
-use crate::reader::{spread, Asked, BackRead, LogAsk, Piece, ReadAnswer, ReadAsk};
+use crate::reader::{Asked, BackRead, LogAsk, Piece, ReadAnswer, ReadAsk};
 use crate::steps::{Input, StepTimes};
 use crate::store::Stored;
 use crate::tape::TapeEnd;
@@ -563,7 +563,7 @@ impl Run {
                         // Its table is not held here, and may have been lost
                         // while no copy of it was open: no copy starts.
                         self.lost(Input::Read, self.node.held(&r.resource), "");
-                        pieces = spread(Vec::new(), 0, 1, 0);
+                        pieces.push(Piece::NONE);
                     }
                     self.pieces.extend(self.asked.answer(&r, pieces));
                 }
