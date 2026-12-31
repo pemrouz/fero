@@ -10,7 +10,7 @@
 //       Exit 0 when nothing read is red, 1 when a seed or a run is red, 2 when it cannot run.
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { CONFIG, CONFIGS, type ConfigName, ROOT } from './wasm.ts'
+import { CONFIG, CONFIGS, type ConfigName, ROOT, callsMethods } from './wasm.ts'
 
 /** `flow`'s own caps (crates/flow/src/lib.rs), and the world each configuration runs: a copy of `FullConfig` in crates/sim/src/full.rs, full_machines.rs and full_root.rs, field for field. test/dash.test.ts holds the two equal. */
 const FLOW = { ring_cap: 4 << 20, part_cap: 1 << 20, queue_cap: 8 << 20, thread_queue_cap: 8 << 20, frame_budget: 2 << 20 }
