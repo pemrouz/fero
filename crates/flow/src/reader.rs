@@ -836,16 +836,12 @@ impl Links {
                 self.due.push(at);
                 continue;
             }
-            // Counted from its first `CREDIT` on, as a link's credit is.
-            let Some(room) = room else {
-                self.frame(at.0, &[at], fx);
-                continue;
-            };
             let budget = self.dials.frame_budget;
-            self.dials.frame_budget = budget.min(room);
+            self.dials.frame_budget = budget.min(room.unwrap_or(u64::MAX));
             let sent = self.frame(at.0, &[at], fx);
             self.dials.frame_budget = budget;
-            if let Some(r) = self.subs.get_mut(&at).and_then(|s| s.read.as_mut()) {
+            // Counted from its first `CREDIT` on, as a link's credit is.
+            if let Some(r) = room.and_then(|_| self.subs.get_mut(&at)?.read.as_mut()) {
                 r.out = r.out.saturating_add(sent);
             }
         }
@@ -872,9 +868,7 @@ impl Links {
             runs.extend(Run::of(s, e, g));
         }
         if ends {
-            for run in runs {
-                self.enqueue(link, sub, Item::Run(run));
-            }
+            runs.into_iter().for_each(|run| self.enqueue(link, sub, Item::Run(run)));
             self.read_end(link, sub);
         }
     }

@@ -333,6 +333,15 @@ impl Links {
         true
     }
 
+    /// Counts `n` bytes framed for a link, and `queued` of its queue's gone.
+    /// Gives what it then holds.
+    fn framed(&mut self, link: LinkId, queued: u64, n: u64) -> u64 {
+        let Some(l) = self.links.get_mut(&link) else { return 0 };
+        l.queued = l.queued.saturating_sub(queued);
+        l.sent = l.sent.saturating_add(n);
+        l.held()
+    }
+
     /// One link's frame, from the subscriptions `due` on it, in the order
     /// of their numbers. Gives its bytes.
     pub(crate) fn frame(&mut self, link: LinkId, due: &[(LinkId, u64)], fx: &mut Effects) -> u64 {
@@ -362,10 +371,7 @@ impl Links {
                     fx.cut(from);
                     used += n;
                     last = Some(sub);
-                    if let Some(l) = self.links.get_mut(&link) {
-                        l.queued = l.queued.saturating_sub(n);
-                        l.sent = l.sent.saturating_add(n);
-                    }
+                    self.framed(link, n, n);
                     continue;
                 }
                 if !self.has_runs(link, sub) {
@@ -375,10 +381,7 @@ impl Links {
                 if let Some(n) = self.shared((link, sub), used, fx) {
                     used += n;
                     last = Some(sub);
-                    if let Some(l) = self.links.get_mut(&link) {
-                        l.sent = l.sent.saturating_add(n);
-                        self.counts.peak = self.counts.peak.max(l.held());
-                    }
+                    self.counts.peak = self.counts.peak.max(self.framed(link, 0, n));
                     continue;
                 }
                 let Some(t) = self.take(link, sub, used) else { break };
@@ -394,11 +397,7 @@ impl Links {
                     let n = t.plan.len();
                     used += n;
                     last = Some(sub);
-                    if let Some(l) = self.links.get_mut(&link) {
-                        l.queued = l.queued.saturating_sub(t.cost);
-                        l.sent = l.sent.saturating_add(n);
-                        self.counts.peak = self.counts.peak.max(l.held());
-                    }
+                    self.counts.peak = self.counts.peak.max(self.framed(link, t.cost, n));
                 }
                 match t.stop {
                     Stop::Done => {}
