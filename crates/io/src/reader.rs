@@ -835,7 +835,9 @@ fn serve(
         let soon = reader.soon.take().then(|| now + crate::journal::IDLE_NS);
         let next = follows.then_some(next);
         let ends = asks.iter().map(|w| w.until).filter(|u| *u > now).chain(soon).chain(next).min();
-        wakes.wait(ends.map(|end| Duration::from_nanos(end.saturating_sub(clock::steady_ns()))));
+        if wakes.wait(ends.map(|end| Duration::from_nanos(end.saturating_sub(clock::steady_ns())))) {
+            reader.tables.takes().naps.ended();
+        }
     }
 }
 

@@ -49,6 +49,7 @@ impl Taker {
             follows: true,
             held: Arc::default(),
             noted: Arc::default(),
+            naps: Arc::default(),
         };
         let waits: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
         let told = Arc::clone(&waits);

@@ -120,6 +120,7 @@ fn takes(root: &Path, word: u64, disk: Arc<dyn Disk>) -> Takes {
         follows: true,
         held: Arc::default(),
         noted: Arc::default(),
+        naps: Arc::default(),
     }
 }
 

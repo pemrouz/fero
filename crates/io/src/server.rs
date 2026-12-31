@@ -341,6 +341,7 @@ impl Server {
             follows: o.threads != Threads::One,
             held: Arc::default(),
             noted: Arc::default(),
+            naps: Arc::default(),
         };
         // The ids this start knows at boot, from each table's newest start
         // (DISK 2.9); what the take then finds answers the opener.

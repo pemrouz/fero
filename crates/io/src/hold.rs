@@ -44,8 +44,7 @@
 use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::thread;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use kernel::{Row, RowBody};
@@ -258,6 +257,34 @@ pub struct Takes {
     pub held: Arc<Mutex<Vec<(FileId, String)>>>,
     /// The tables this start noted in `#held/`, or found there.
     pub noted: Arc<Mutex<BTreeSet<String>>>,
+    /// What its takes that wait are woken by.
+    pub naps: Arc<Naps>,
+}
+
+/// How a take waits: a poll at a time, or less once a holder ends.
+#[derive(Debug, Default)]
+pub struct Naps {
+    /// Until when a take looks again after a millisecond.
+    soon: Mutex<u64>,
+    ends: Condvar,
+}
+
+impl Naps {
+    /// How long after its record closed a holder may still look live, at
+    /// most: a process that ends closes its files first.
+    const SOON_NS: u64 = 100_000_000;
+
+    /// The record of a start followed closed (DISK 2.13): the takes look now.
+    pub(crate) fn ended(&self) {
+        *self.soon.lock().unwrap_or_else(PoisonError::into_inner) = clock::steady_ns() + Self::SOON_NS;
+        self.ends.notify_all();
+    }
+
+    fn nap(&self, poll_ns: u64) {
+        let soon = self.soon.lock().unwrap_or_else(PoisonError::into_inner);
+        let ns = if clock::steady_ns() < *soon { poll_ns.min(1_000_000) } else { poll_ns };
+        drop(self.ends.wait_timeout(soon, Duration::from_nanos(ns)));
+    }
 }
 
 /// The path under which the open folder `folder` names its files
@@ -429,7 +456,7 @@ impl Takes {
     }
 
     fn nap(&self) {
-        thread::sleep(Duration::from_nanos(self.dials.poll_ns));
+        self.naps.nap(self.dials.poll_ns);
     }
 
     /// Step 1 for both groups, group 0 first, each hold made put in `made`:

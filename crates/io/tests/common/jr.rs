@@ -95,6 +95,7 @@ impl Opened {
             follows: true,
             held: Arc::default(),
             noted: Arc::default(),
+            naps: Arc::default(),
         };
         Opened { life, takes, next, taken: Mutex::default() }
     }

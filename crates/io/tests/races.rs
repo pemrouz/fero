@@ -139,6 +139,7 @@ fn starter(w: &Arc<World>, dir: &Scratch, lives: &Mutex<Lives>, pid: u32, seed: 
                 follows: true,
                 held: Arc::default(),
                 noted: Arc::default(),
+                naps: Arc::default(),
             };
             let taken =
                 takes.take(TABLE, &|| common::first_file(&life.files(), 1), &|_| {}).map_err(|e| e.to_string())?;
@@ -211,6 +212,7 @@ fn random_races_keep_every_life_in_order() {
             follows: true,
             held: Arc::default(),
             noted: Arc::default(),
+            naps: Arc::default(),
         };
         let taken = takes
             .take(TABLE, &|| common::first_file(&life.files(), 1), &|_| {})

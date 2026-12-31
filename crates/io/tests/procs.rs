@@ -3,7 +3,8 @@
 //! `a` until it is killed with `SIGKILL`, while this test's take waits; a
 //! child left a zombie; two children racing for a table whose holder died;
 //! six children racing for a table held by a dead start, never two holding
-//! at once.
+//! at once. And a server that follows the table of a `bare` process killed
+//! (2.13).
 //!
 //! A child is this test binary run again on its test `child`, which does
 //! nothing unless `IO_LEASE_CHILD` names a root. It opens the root, takes
@@ -30,7 +31,10 @@ use std::time::{Duration, Instant};
 use ::io::dir::{self, Life};
 use ::io::disk::{Disk, RealDisk};
 use ::io::hold::{Taken, Takes, Waits};
-use ::io::lease::{stop_process, Error, Me, OnLost};
+use ::io::lease::{stop_process, Dials, Error, Me, OnLost};
+use ::io::server::{Opts, Server};
+use common::bare::{Proc, NAME};
+use common::server::{halted, leads, open, opts as opts_at, ports, turn_until, Halts};
 use common::{opts, Scratch, DIALS};
 
 /// A start on the root and its take of `a`.
@@ -56,6 +60,7 @@ impl Holding {
             follows: true,
             held: Arc::default(),
             noted: Arc::default(),
+            naps: Arc::default(),
         };
         let taken = takes.take("a", &|| common::first_file(&life.files(), 1), waiting)?;
         Ok(Holding { life, takes, taken })
@@ -221,6 +226,23 @@ fn a_live_child_holds_the_table_until_it_is_killed() {
     let o = t.join().unwrap().unwrap();
     assert_eq!(o.n(), 2);
     o.release();
+}
+
+/// DISK 2.13, "When to take": a follower's take is woken as its holder's
+/// process ends, here with half a minute between its own looks.
+#[test]
+fn a_follower_takes_the_table_as_its_holder_dies() {
+    let (dir, hosts, halts) = (Scratch::new(), ports(2), Halts::default());
+    let mut held = Proc::start_up(dir.path(), &hosts[..1], 0, &[]);
+    let second = 1_000_000_000;
+    let lease = Dials { lease_ns: 90 * second, touch_ns: 30 * second, poll_ns: 30 * second };
+    let s = Server::start(Opts { lease, ..opts_at(&dir, &hosts[1..], 0, &halts) }).unwrap();
+    let n = open(&s, NAME);
+    assert!(turn_until(&s, 10_000, |s| s.is_open(n)), "the server does not follow the holder");
+    assert!(!leads(&s), "a follower leads");
+    held.kill();
+    assert!(turn_until(&s, 10_000, leads), "the follower does not take the table of a holder that died");
+    assert!(halted(&halts).is_empty(), "{:?}", halted(&halts));
 }
 
 #[test]

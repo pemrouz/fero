@@ -246,7 +246,7 @@ impl Follower {
     /// log is read on, up to [`TURN`] of it; and the rows read are given,
     /// in pieces of at most `cap` bytes, once a look says their hold stands.
     /// `watch` is called with a log file read to its end, before a last read
-    /// of it.
+    /// of it, and with the record of a start whose log is read first.
     pub(crate) fn turn(&mut self, t: &Tables, cap: u64, now: u64, watch: &mut dyn FnMut(&Path)) -> Turn {
         if !self.any() && self.holders.is_empty() {
             self.tails.clear();
@@ -478,6 +478,7 @@ impl Tail {
     /// The holder may be writing the last line as it is read, so one that is
     /// not whole is not there yet. At the end `watch` is given the file, which
     /// is then read once more: a line written before the watch is not missed.
+    /// It is given its start's record at first, which closes as the start ends.
     ///
     /// # Errors
     /// `journal-unreadable` for a line that is not whole with a later file
@@ -503,6 +504,7 @@ impl Tail {
             let Some(first) = first else { return Ok(false) };
             self.file = opened(takes, &path(first))?;
             self.next = first;
+            watch(&takes.log().join(word_name(word)));
         }
         while got < TURN {
             let Some((h, at)) = &mut self.file else { return Ok(false) };
@@ -599,18 +601,24 @@ impl Wakes {
         }
     }
 
-    /// Tells once when `file` grows.
+    /// Tells once when `file` grows, or its writer closes it.
     pub(crate) fn watch(&self, file: &Path) {
         if let Some(files) = &self.files {
-            let _ = files.add_watch(file, AddWatchFlags::IN_MODIFY | AddWatchFlags::IN_ONESHOT);
+            let told = AddWatchFlags::IN_MODIFY | AddWatchFlags::IN_CLOSE_WRITE | AddWatchFlags::IN_ONESHOT;
+            let _ = files.add_watch(file, told);
         }
     }
 
-    /// Waits for one of them, `most` at most.
-    pub(crate) fn wait(&mut self, most: Option<Duration>) {
+    /// Waits for one of them, `most` at most: whether a file watched was
+    /// closed by its writer.
+    pub(crate) fn wait(&mut self, most: Option<Duration>) -> bool {
         let _ = self.poll.poll(&mut self.events, most);
-        if self.events.iter().any(|e| e.token() == GREW) {
-            while self.files.as_ref().is_some_and(|files| files.read_events().is_ok_and(|e| !e.is_empty())) {}
+        let mut closed = false;
+        if let (Some(files), true) = (&self.files, self.events.iter().any(|e| e.token() == GREW)) {
+            while let Some(told) = files.read_events().ok().filter(|told| !told.is_empty()) {
+                closed |= told.iter().any(|e| e.mask.contains(AddWatchFlags::IN_CLOSE_WRITE));
+            }
         }
+        closed
     }
 }
