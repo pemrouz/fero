@@ -25,6 +25,15 @@ impl Node {
         self.drive.as_ref().expect(IN).quiet_state((id, group))
     }
 
+    /// Tells Node, before its first open, that the clocks it is given are
+    /// the time itself, as a test world's are. A live clock's reading is the
+    /// last whole millisecond, and some of the next may be gone: so a row
+    /// goes once the clock reads past its end, and never early. Of a whole
+    /// clock's nothing is left at the end, and the row goes at it.
+    pub fn whole_clock(&mut self) {
+        self.whole_clock = true;
+    }
+
     /// When this thread must next take a `Tick`, as steady milliseconds:
     /// none while it ticks at each tick, as it does with a copy in a turn,
     /// a copy stirred, a relay, a fresh point or a picture's walk waiting,
@@ -39,7 +48,9 @@ impl Node {
         if !self.relays.entries.is_empty() || !self.points.is_empty() || self.walk_owed() {
             return None;
         }
-        let mut at = due.min(self.now.saturating_add(PARK_MOST_MS));
+        // A test world's one thread has no dir's lease to touch.
+        let most = if self.whole_clock { due } else { self.now.saturating_add(PARK_MOST_MS) };
+        let mut at = due.min(most);
         if let Some((ping_ms, most_ms)) = self.ping_dials() {
             for (_, link) in self.member_links() {
                 at = at.min(d.pings.next(link, self.now, ping_ms, most_ms));

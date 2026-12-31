@@ -436,7 +436,8 @@ impl Node {
     ) {
         assert!(!self.ids.contains_key(&id), "kernel: two names of one project open with one resource id");
         let methods = String::from(option(options, b"methods").map_or("", reason));
-        let held = |g| only.is_none_or(|o| o == g).then(|| copy_of(id, g, &self.index_key, options));
+        let whole = self.whole_clock;
+        let held = |g| only.is_none_or(|o| o == g).then(|| copy_of(id, g, &self.index_key, whole, options));
         let r = Resource {
             id,
             name: String::from(name),
@@ -929,9 +930,10 @@ pub(crate) fn put_group(out: &mut Vec<u8>, id: &[u8; 16], group: u16) {
 /// A new copy of group `group` of the resource `id`, told whether it keeps
 /// rows: none when the open's `rows` is `false` (`stream-rows.1`;
 /// spec/SURFACE.md 5.18 pick 2). Any other options, ones that do not read
-/// among them, keep rows.
-fn copy_of(id: [u8; 16], group: u16, key: &crate::index::Key, options: &[u8]) -> Held {
+/// among them, keep rows. `whole`: Node's clock reads the time itself.
+fn copy_of(id: [u8; 16], group: u16, key: &crate::index::Key, whole: bool, options: &[u8]) -> Held {
     let mut held = made(id, group, key);
+    held.g.expiry.hook.whole = whole;
     held.g.keep_rows(option(options, b"rows") != Some(&[FALSE]));
     held
 }
