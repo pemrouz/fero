@@ -449,3 +449,47 @@ fn a_dir_of_several_journal_segments_replays() {
         assert!(viewed(&trace, l).is_ok(), "life {} thread {}", l.epoch, l.thread);
     }
 }
+
+/// Two servers of one root, the older one taking the table the younger let
+/// go, then taking it again above a hold made by hand: `start` names the
+/// younger's lines before the older's, and the older's own from before the
+/// loss among the lines read after it. Both lives replay.
+#[test]
+fn a_table_taken_from_a_younger_start_and_taken_again_replays() {
+    taken_again_replays(Threads::Group, "orders");
+    taken_again_replays(Threads::One, "orders");
+    // One of fero's own, as `#sessions` is.
+    taken_again_replays(Threads::Group, "#tasks");
+}
+
+fn taken_again_replays(threads: Threads, table: &str) {
+    let (dir, halts) = (Scratch::new(), Halts::default());
+    let server = || {
+        let hosts = ports(1);
+        let o = member_opts(&dir, &hosts, 0, kernel::Dials::default(), links::Dials::default(), &halts);
+        (Server::start(Opts { threads, ..o }).unwrap(), hosts)
+    };
+    let (older, younger) = (server(), server());
+    let mut t = Turns::new(1 << 20, &dir);
+    let mut writes = |(s, hosts): &(Server, Vec<String>), stream: u64| {
+        let o = load::Opts { window: 8, spread: true, ..load::Opts::new("shop", hosts, table, stream) };
+        let writer = thread::spawn(move || Load::new(o).run(300, &AtomicBool::new(false), true));
+        t.until(s, || writer.is_finished());
+        writer.join().unwrap().unwrap();
+    };
+    open(&younger.0, table);
+    writes(&younger, 1);
+    assert!(younger.0.stop(), "a clean stop");
+    open(&older.0, table);
+    writes(&older, 2);
+    let line = "fero-hold 1 word=00000000000000aa made=1700000000000000000\n";
+    let holds = dir.path().join("data").join(table).join("0");
+    std::fs::write(holds.join("hold-3"), line).unwrap();
+    writes(&older, 3);
+    assert!(older.0.stop(), "a clean stop");
+    assert!(holds.join("hold-4").exists(), "the older start never took the table again");
+    let trace = Trace::read(&RealDisk, dir.path()).unwrap();
+    for l in &trace.lives {
+        assert_eq!(viewed(&trace, l).err(), None, "{threads:?} {table}, life {} thread {}", l.epoch, l.thread);
+    }
+}

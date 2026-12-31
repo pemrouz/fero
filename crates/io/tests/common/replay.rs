@@ -122,8 +122,7 @@ pub fn with_made<T>(trace: &Trace, life: &Traced, f: impl FnOnce(&Made<'_>, u32)
     let disk = wire::Reader::new(&life.tape).tape_header().map_or([0; 16], |h| h.member);
     let members = cluster.for_node(&disk, &m.disks);
     let ids = m.known();
-    // Its restores and read-backs number the rows its takes read, then its
-    // own (spec/DISK.md 2.3 step 5).
+    // What its restores and read-backs number (spec/DISK.md 2.3 step 5).
     let taken = trace.taken(life.epoch);
     let made = Made {
         opts: m.opts(cluster.mine().name, disk, &members, &ids),

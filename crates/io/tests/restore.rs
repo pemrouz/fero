@@ -1072,7 +1072,8 @@ fn two_threads_replay_through_the_map() {
     for (t, g) in ts.iter().zip([0u16, 1]) {
         let group = Group { resource: id(), group: g };
         let of = |raw: &&Vec<u8>| wire::Reader::new(raw).log_row().is_ok_and(|r| r.group == group);
-        let taken = [(group, before.iter().filter(of).map(Vec::as_slice).collect::<Vec<&[u8]>>())];
+        let rows = before.iter().map(|r| (0, r)).chain((1..).zip(&own));
+        let taken = [(group, rows.filter(|r| of(&r.1)).map(|(c, r)| (c, &r[..])).collect::<Vec<_>>())];
         let groups = [group];
         let made = sim::replay::Made {
             opts: group_opts(t.thread),

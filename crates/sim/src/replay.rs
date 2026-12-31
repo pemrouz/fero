@@ -312,29 +312,25 @@ pub struct Made<'a> {
     pub plant: Option<&'static str>,
     /// How the Node's own row numbers name the journal's rows.
     pub own: Own<'a>,
-    /// For a real life: the rows its takes read, each group's, in the order
-    /// read ([`Taken`]). None for a world's life, whose restores and
-    /// read-backs name the rows of its view by their chain numbers.
+    /// For a real life: the rows its root's tables hold ([`Taken`]). None
+    /// for a world's life, whose restores and read-backs name the rows of
+    /// its view by their chain numbers.
     pub taken: Option<Taken<'a>>,
 }
 
-/// The rows a real life's takes read, each group's apart, in the order
-/// read (spec/DISK.md 2.3 step 2). Its restores and read-backs number a
-/// group's rows from 1: these, then the group's own rows in the life's
-/// view (step 5).
-pub type Taken<'a> = &'a [(tape::Group, Vec<&'a [u8]>)];
+/// The rows of a real root's tables a life may have read, each group's
+/// apart, in the order the newest `start` names them (spec/DISK.md 2.3
+/// step 2), each with its chain number when it is the life's own, else 0.
+/// A life's restores and read-backs number a group's rows from 1 in this
+/// order (step 5): a take only adds ranges after those it found, so what a
+/// life read of a group at any time is the first of these.
+pub type Taken<'a> = &'a [(tape::Group, Vec<(u64, &'a [u8])>)];
 
-/// The rows of `g` a real life's restore or read-back numbers from 1
-/// ([`Taken`]): what its take read, then its own rows of `g` in the view,
-/// as far as `own` lets them go: by chain number under `one`, by count of
-/// the group's rows under every other setting.
-fn numbered<'j>(taken: Taken<'j>, g: tape::Group, rows: &[&'j [u8]], own: (bool, u64)) -> Vec<&'j [u8]> {
-    let mut out: Vec<&'j [u8]> = taken.iter().filter(|t| t.0 == g).flat_map(|t| t.1.iter().copied()).collect();
-    let mine = (1u64..).zip(rows).filter(|(_, raw)| Reader::new(raw).log_row().is_ok_and(|r| r.group == g));
-    let (by_chain, most) = own;
-    let kept = mine.zip(1u64..).take_while(|((c, _), k)| if by_chain { *c <= most } else { *k <= most });
-    out.extend(kept.map(|((_, raw), _)| *raw));
-    out
+/// The rows of `g` a real life's restore or read-back numbers from 1, before
+/// the first of its own past chain number `last`.
+fn numbered<'j>(taken: Taken<'j>, g: tape::Group, last: u64) -> impl Iterator<Item = &'j [u8]> {
+    let of = taken.iter().find(|t| t.0 == g).map_or(&[][..], |t| &t.1);
+    of.iter().take_while(move |r| r.0 <= last).map(|r| r.1)
 }
 
 /// How a replayed Node's own row numbers name the rows of the life's view
@@ -650,10 +646,12 @@ fn replay_with(
                     if restoring.is_none() {
                         let r = asked.front().ok_or_else(|| format!("input {n}: a boot piece no restore asked"))?;
                         let groups = r.group.map_or([Some(0), Some(1)], |g| [Some(g), None]);
-                        let own = (made.own == Own::Chain, r.last);
                         let g = |k| tape::Group { resource: r.resource, group: k };
-                        restoring =
-                            Some(groups.into_iter().flatten().flat_map(|k| numbered(t, g(k), rows, own)).collect());
+                        // Both groups' rows, one's after the other's, end where
+                        // they did then: under `one`, which numbers by chain.
+                        let last = if r.group.is_none() { r.last } else { u64::MAX };
+                        let of = groups.into_iter().flatten().flat_map(|k| numbered(t, g(k), last));
+                        restoring = Some(of.collect::<Vec<_>>());
                     }
                     let all = restoring.as_deref().unwrap_or_default();
                     for (c, raw) in (first..=last).zip(all.get(ix64(first.saturating_sub(1))..).unwrap_or_default()) {
@@ -678,14 +676,8 @@ fn replay_with(
             Event::Back { group, first, rows: list, .. } => {
                 chains.clear();
                 chains.extend(tape::chains(list));
-                let seq;
-                let from = match made.taken {
-                    Some(t) => {
-                        seq = numbered(t, group, rows, (false, u64::MAX));
-                        &seq[..]
-                    }
-                    None => rows,
-                };
+                let of = made.taken.map(|t| numbered(t, group, u64::MAX).collect::<Vec<_>>());
+                let from = of.as_deref().unwrap_or(rows);
                 back = chains.iter().map(|&c| entry_at(from, c, n)).collect::<Result<_, _>>()?;
                 NodeIn::Back { group, first, entries: &back, chains: &chains }
             }

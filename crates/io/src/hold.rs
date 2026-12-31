@@ -1125,7 +1125,7 @@ pub(crate) fn read(disk: &dyn Disk, root: &Path, table: &str) -> io::Result<Vec<
 pub(crate) fn newest(disk: &dyn Disk, root: &Path) -> io::Result<Vec<(wire::tape::Group, Vec<Range>)>> {
     let data = root.join(DATA);
     let mut out = Vec::new();
-    for t in found(disk.list(&data))?.unwrap_or_default().iter().filter(|t| !t.starts_with('#')) {
+    for t in found(disk.list(&data))?.unwrap_or_default().iter().filter(|t| !own(t)) {
         let mut id = None;
         for g in 0..2u16 {
             let Some(s) = newest_in(disk, &data.join(t).join(g.to_string()))? else { break };
