@@ -491,6 +491,39 @@ fn walk(r: &mut Reader<'_>, around: u32, mut check: Check<'_>) -> Result<Walked,
     }
 }
 
+/// Steps over the rest of one value, its tag read, as [`walk`] with
+/// [`Check::Structure`] reads it, for a caller that wants its end alone. A
+/// read or a write of a field steps over each field before it, so what a big
+/// row costs is spent here: a member that holds nothing takes no call.
+#[inline]
+fn step_over(r: &mut Reader<'_>, tag: u8, around: u32) -> Result<(), Refused> {
+    match tag {
+        NULL | UNDEFINED | FALSE | TRUE => Ok(()),
+        TEXT | BYTES => r.bytes().map(|_| ()),
+        INT if r.varint()? > u64::from(u32::MAX) => Err(Refused::IntTooBig),
+        INT => Ok(()),
+        FLOAT => float_form(r.u64()?),
+        OBJECT | ARRAY => step_over_members(r, tag == OBJECT, around),
+        PAST_BASE.. => Err(past_base(r)),
+        _ => Err(Refused::BadTag),
+    }
+}
+
+/// As [`step_over`], for an object or an array, from its count on.
+fn step_over_members(r: &mut Reader<'_>, keyed: bool, around: u32) -> Result<(), Refused> {
+    if around >= DEPTH_MAX {
+        return Err(Refused::TooDeep);
+    }
+    for _ in 0..r.varint()? {
+        if keyed {
+            r.bytes()?;
+        }
+        let tag = r.u8()?;
+        step_over(r, tag, around + 1)?;
+    }
+    Ok(())
+}
+
 /// A value of a tag past the base set, its tag read: why it is refused. Its
 /// body's length and the body are read as `bytes` are, so a body that does
 /// not fit is refused as bytes that end too soon are; one that fits, as a
@@ -580,7 +613,12 @@ impl<'a> Reader<'a> {
     /// [`Refused::DuplicateKey`].
     #[inline]
     pub fn skip_value(&mut self) -> Result<&'a [u8], Refused> {
-        self.walked(Check::Structure).map(|(v, _)| v)
+        let mut r = *self;
+        let tag = r.u8()?;
+        step_over(&mut r, tag, 0)?;
+        let v = r.since(*self);
+        *self = r;
+        Ok(v)
     }
 
     /// One value, read as `check` says, [`Reader::value`] or
@@ -742,15 +780,37 @@ impl<'a> Fields<'a> {
     /// # Errors
     /// As [`Reader::skip_value`], for a field before it.
     pub fn find(self, name: &[u8]) -> Result<Option<&'a [u8]>, Refused> {
+        self.seek(name)?.map(|v| Reader::new(v).skip_value()).transpose()
+    }
+
+    /// As [`Fields::find`], with no walk to the value's end: the bytes from
+    /// it on.
+    ///
+    /// # Errors
+    /// As [`Fields::find`].
+    pub(crate) fn seek(self, name: &[u8]) -> Result<Option<&'a [u8]>, Refused> {
+        self.stop_at(name).map(|(there, rest)| there.then_some(rest))
+    }
+
+    /// Whether `name` is a key, and the bytes from its value on, or else
+    /// those past the last field.
+    ///
+    /// # Errors
+    /// As [`Fields::find`].
+    pub(crate) fn stop_at(self, name: &[u8]) -> Result<(bool, &'a [u8]), Refused> {
         let mut r = self.r;
         for _ in 0..self.left {
-            let key = r.bytes()?;
-            let v = r.skip_value()?;
-            if key == name {
-                return Ok(Some(v));
+            if r.bytes()? == name {
+                return Ok((true, r.rest()));
             }
+            r.skip_value()?;
         }
-        Ok(None)
+        Ok((false, r.rest()))
+    }
+
+    /// The bytes from the first field left on.
+    pub(crate) const fn rest(&self) -> &'a [u8] {
+        self.r.rest()
     }
 }
 
@@ -782,12 +842,28 @@ pub struct Items<'a> {
     r: Reader<'a>,
 }
 
-impl Items<'_> {
+impl<'a> Items<'a> {
     /// How many items are left to walk.
     #[inline]
     #[must_use]
     pub const fn left(&self) -> u64 {
         self.left
+    }
+
+    /// The bytes from item `i` on, with no walk to its end; `None` past the
+    /// last.
+    ///
+    /// # Errors
+    /// As [`Reader::skip_value`], for an item before it.
+    pub(crate) fn seek(self, i: u64) -> Result<Option<&'a [u8]>, Refused> {
+        if i >= self.left {
+            return Ok(None);
+        }
+        let mut r = self.r;
+        for _ in 0..i {
+            r.skip_value()?;
+        }
+        Ok(Some(r.rest()))
     }
 }
 

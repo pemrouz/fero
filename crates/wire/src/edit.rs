@@ -104,7 +104,7 @@ use alloc::vec::Vec;
 use crate::change::Steps;
 use crate::num::{ix, ix64, len32, len64, put_int, put_varint, Reader};
 use crate::text::{put_bytes, put_text};
-use crate::value::{by_value, depth, part, Items, Part, ARRAY, BYTES, DEPTH_MAX, INT, OBJECT, TEXT, UNDEFINED};
+use crate::value::{by_value, depth, part, Part, ARRAY, BYTES, DEPTH_MAX, INT, OBJECT, TEXT, UNDEFINED};
 use crate::Refused;
 
 /// What an edit did.
@@ -298,23 +298,20 @@ pub fn shape_at<'s>(row: &[u8], path: impl FieldPath<'s>, remove: bool) -> Resul
         let mut buf = [0; ix(DIGITS)];
         let name = step.name(&mut buf);
         let below = match part(cur)? {
-            Part::Object(fields) => fields.find(name)?,
+            Part::Object(fields) => fields.seek(name)?,
             Part::Undefined if !remove => return Ok(Shape::AbsentPath),
             Part::Undefined | Part::Bool(_) => None,
             Part::Null | Part::Int(_) | Part::Float(_) | Part::Text(_) => {
                 return Ok(if remove { Shape::Fits } else { Shape::BadShape });
             }
-            Part::Array(mut items) => {
+            Part::Array(items) => {
                 let count = items.left();
                 match index_of(name) {
                     Some(i) if i < count => {
                         if remove && last {
                             return Ok(Shape::SparseHole);
                         }
-                        for _ in 0..i {
-                            items.next().transpose()?;
-                        }
-                        items.next().transpose()?
+                        items.seek(i)?
                     }
                     Some(i) if i == count && !remove => None,
                     _ if remove => {
@@ -466,6 +463,9 @@ pub fn leaf_at<'a, 's>(row: &'a [u8], path: impl FieldPath<'s>) -> Result<Leaf<'
     if names_inherited(path) {
         return Err(Refused::Inherited);
     }
+    if path.step_count() == 0 {
+        return Ok(Leaf::Value(row));
+    }
     let mut cur = Leaf::Value(row);
     let mut path = path;
     while let Some((step, rest)) = path.split_step() {
@@ -486,18 +486,10 @@ pub fn leaf_at<'a, 's>(row: &'a [u8], path: impl FieldPath<'s>) -> Result<Leaf<'
             Leaf::Value(v) => step_into(v, name)?,
         };
     }
-    Ok(cur)
-}
-
-/// The item `i` of an array's, or `None` past its end.
-fn item<'a>(mut items: Items<'a>, i: u64) -> Result<Option<&'a [u8]>, Refused> {
-    if i >= items.left() {
-        return Ok(None);
+    match cur {
+        Leaf::Value(v) => Reader::new(v).skip_value().map(Leaf::Value),
+        cur => Ok(cur),
     }
-    for _ in 0..i {
-        items.next().transpose()?;
-    }
-    items.next().transpose()
 }
 
 /// How far `path` leads in `row` through objects and arrays alone (SHAPES
@@ -515,9 +507,9 @@ pub fn reach<'a, 's>(row: &'a [u8], mut path: impl FieldPath<'s>) -> Result<(u64
         let mut buf = [0; ix(DIGITS)];
         let name = step.name(&mut buf);
         let below = match part(value)? {
-            Part::Object(fields) => fields.find(name)?,
+            Part::Object(fields) => fields.seek(name)?,
             Part::Array(items) => match index_of(name).filter(|&i| i < INDEXES) {
-                Some(i) => item(items, i)?,
+                Some(i) => items.seek(i)?,
                 None => break,
             },
             _ => break,
@@ -525,22 +517,23 @@ pub fn reach<'a, 's>(row: &'a [u8], mut path: impl FieldPath<'s>) -> Result<(u64
         let Some(below) = below else { return Ok((0, &[UNDEFINED])) };
         (value, path) = (below, rest);
     }
-    Ok((path.step_count(), value))
+    Ok((path.step_count(), Reader::new(value).skip_value()?))
 }
 
 /// JavaScript's array indexes: 0 to this, not counted.
 const INDEXES: u64 = (1 << 32) - 1;
 
-/// What one step by `name` reads from the value `v`.
+/// What one step by `name` reads from the value at the front of `v`: a value
+/// is the bytes from it on.
 fn step_into<'a>(v: &'a [u8], name: &[u8]) -> Result<Leaf<'a>, Refused> {
     Ok(match part(v)? {
         Part::Null | Part::Undefined | Part::Bool(_) | Part::Int(_) | Part::Float(_) => Leaf::Undefined,
         Part::Text(s) if name == LENGTH => Leaf::Number(units(s)),
         Part::Text(s) => index_of(name).and_then(|i| unit_at(s, i)).map_or(Leaf::Undefined, Leaf::Unit),
-        Part::Object(fields) => fields.find(name)?.map_or(Leaf::Undefined, Leaf::Value),
+        Part::Object(fields) => fields.seek(name)?.map_or(Leaf::Undefined, Leaf::Value),
         Part::Array(items) if name == LENGTH => Leaf::Number(items.left()),
         Part::Array(items) => match index_of(name) {
-            Some(i) => item(items, i)?.map_or(Leaf::Undefined, Leaf::Value),
+            Some(i) => items.seek(i)?.map_or(Leaf::Undefined, Leaf::Value),
             None => Leaf::Undefined,
         },
         Part::Bytes(b) if name == LENGTH => Leaf::Number(len64(b)),
@@ -561,11 +554,20 @@ fn step_into<'a>(v: &'a [u8], name: &[u8]) -> Result<Leaf<'a>, Refused> {
 ///
 /// # Errors
 /// [`Refused::Inherited`] as [`leaf_at`] gives it; [`Refused::TooDeep`]
-/// when the new row would nest past 60; and as [`depth`] for bytes of
-/// `row` or `new` that do not parse.
+/// when the new row would nest past 60; and as [`depth`] for bytes that do
+/// not parse, `new`'s, or those of `row` it steps over.
 pub fn set_at<'s>(row: &[u8], path: impl FieldPath<'s>, new: &[u8], out: &mut Vec<u8>) -> Result<Edit, Refused> {
     let deep = depth(new)?;
-    if leaf_at(row, path)?.is(new) {
+    if names_inherited(path) {
+        return Err(Refused::Inherited);
+    }
+    let place = place(row, path);
+    let same = match place {
+        Place::There { old, .. } => Leaf::Value(old).is(new),
+        Place::Lacks { .. } => Leaf::Undefined.is(new),
+        Place::Else => leaf_at(row, path)?.is(new),
+    };
+    if same {
         return Ok(Edit::Same);
     }
     // Each step is an object around the new value, and the rest of a row
@@ -573,6 +575,25 @@ pub fn set_at<'s>(row: &[u8], path: impl FieldPath<'s>, new: &[u8], out: &mut Ve
     let steps = u32::try_from(path.step_count()).map_err(|_| Refused::TooDeep)?;
     if steps.saturating_add(deep) > DEPTH_MAX {
         return Err(Refused::TooDeep);
+    }
+    match place {
+        Place::There { before, after, .. } => {
+            out.extend_from_slice(before);
+            out.extend_from_slice(new);
+            out.extend_from_slice(after);
+            return Ok(Edit::Changed);
+        }
+        Place::Lacks { name, before, count, fields, after } => {
+            out.extend_from_slice(before);
+            out.push(OBJECT);
+            put_varint(out, count + 1);
+            out.extend_from_slice(fields);
+            put_bytes(out, name.name(&mut [0; ix(DIGITS)]));
+            out.extend_from_slice(new);
+            out.extend_from_slice(after);
+            return Ok(Edit::Changed);
+        }
+        Place::Else => {}
     }
     let mark = out.len();
     let done = copy_set(Some(row), path, new, true, out);
@@ -859,6 +880,42 @@ pub enum Span {
     Copy,
 }
 
+/// Where a path of objects' own fields leads in a row.
+enum Place<'a, 's> {
+    /// To the value `old`, with the row's bytes before and after it.
+    There { before: &'a [u8], old: &'a [u8], after: &'a [u8] },
+    /// To an object that lacks the last step, `name`: its `count` fields'
+    /// bytes, with the row's before its tag and after it.
+    Lacks { name: Step<'s>, before: &'a [u8], count: u64, fields: &'a [u8], after: &'a [u8] },
+    /// Through anything else, or to a parent that is not there.
+    Else,
+}
+
+/// Where `path` leads in `row`, stepping over each field before it once.
+fn place<'a, 's>(row: &'a [u8], mut path: impl FieldPath<'s>) -> Place<'a, 's> {
+    if path.step_count() == 0 {
+        return Place::There { before: &[], old: row, after: &[] };
+    }
+    let up_to = |at: &'a [u8], from: &'a [u8]| Reader::new(at).since(Reader::new(from));
+    let mut cur = row;
+    while let Some((step, rest)) = path.split_step() {
+        let Ok(Part::Object(fields)) = part(cur) else { return Place::Else };
+        let (count, all) = (fields.left(), fields.rest());
+        let mut buf = [0; ix(DIGITS)];
+        cur = match fields.stop_at(step.name(&mut buf)) {
+            Ok((true, value)) => value,
+            // The row's own object ends with the row.
+            Ok((false, after)) if rest.step_count() == 0 && (after.is_empty() || len64(cur) < len64(row)) => {
+                return Place::Lacks { name: step, before: up_to(cur, row), count, fields: up_to(after, all), after };
+            }
+            _ => return Place::Else,
+        };
+        path = rest;
+    }
+    let mut r = Reader::new(cur);
+    r.skip_value().map_or(Place::Else, |old| Place::There { before: up_to(cur, row), old, after: r.rest() })
+}
+
 /// Where the leaf that a write of `new` at `path` would replace sits in
 /// `row`, after [`set_at`]'s own checks, made in its order. A server's
 /// fold uses it to write a same-length leaf in place, and to splice in a
@@ -882,30 +939,15 @@ pub fn leaf_span<'s>(row: &[u8], path: impl FieldPath<'s>, new: &[u8]) -> Result
     if names_inherited(path) {
         return Err(Refused::Inherited);
     }
-    let steps = path.step_count();
-    let (mut cur, mut start, mut path) = (row, 0u64, path);
-    while let Some((step, rest)) = path.split_step() {
-        path = rest;
-        if cur.first() != Some(&OBJECT) {
-            return Ok(Span::Copy);
-        }
-        let mut buf = [0; ix(DIGITS)];
-        let Ok(Spot { hit: Some(hit), .. }) = locate(cur, step.name(&mut buf)) else {
-            return Ok(Span::Copy);
-        };
-        // `locate` read the object to its end, so the field's value sits
-        // just before the fields after it.
-        start += len64(cur) - len64(hit.after) - len64(hit.value);
-        cur = hit.value;
-    }
-    if Leaf::Value(cur).is(new) {
+    let Place::There { before, old, .. } = place(row, path) else { return Ok(Span::Copy) };
+    if Leaf::Value(old).is(new) {
         return Ok(Span::Same);
     }
-    let steps = u32::try_from(steps).map_err(|_| Refused::TooDeep)?;
+    let steps = u32::try_from(path.step_count()).map_err(|_| Refused::TooDeep)?;
     if steps.saturating_add(deep) > DEPTH_MAX {
         return Err(Refused::TooDeep);
     }
-    Ok(Span::Leaf { start, len: len64(cur) })
+    Ok(Span::Leaf { start: len64(before), len: len64(old) })
 }
 
 /// Appends `cur`, or nothing when `cur` is `None`, with `new` at `path`:
