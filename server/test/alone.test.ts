@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { FeroError, fero, type ServerOpened } from '../index.ts'
+import { FeroError, fero, type Served } from '../index.ts'
 import { doors, folderOf, inFolder, openDoor } from '../folder.ts'
 import { hostSeam } from '../line.ts'
 import { settingsNow } from '../shell.ts'
@@ -42,7 +42,7 @@ test('beside a run that is up, a process is in the next one from then on: its cl
   const one = await inFolder({ home: { folder: d, project: 'shop' }, project: 'shop', run: undefined }, 'orders')
   one.up(() => null)
   const project = { project: 'shop' }
-  const [served, orders] = await Promise.all([fero('orders', { server: true, ...project }) as Promise<ServerOpened>, client('orders')])
+  const [served, orders] = await Promise.all([fero('orders', { server: true, ...project }) as Promise<Served>, client('orders')])
   assert.deepEqual([settingsNow()?.project, settingsNow()?.dir, liveClient()?.project], ['shop@2', path.join(folderOf(d, '2'), 'm1'), 'shop@2'], 'a client opened with the server waits for its run')
   await orders.set(['k'], 1)
   await until('the server has its write', () => JSON.stringify(served.data.get()) === '{"k":1}')
@@ -55,7 +55,7 @@ test('beside a run that is up, a process is in the next one from then on: its cl
   // A client alone is of that run still, and waits for its server.
   const reads = client('orders', project)
   assert.equal(liveClient()?.project, 'shop@2')
-  const again = await fero('orders', { server: true, ...project }) as ServerOpened
+  const again = await fero('orders', { server: true, ...project }) as Served
   assert.equal(settingsNow()?.project, 'shop@2')
   assert.equal(await (await reads).data['k']?.get(), 1)
   await (await reads).close()
@@ -63,7 +63,7 @@ test('beside a run that is up, a process is in the next one from then on: its cl
 
   // One set by hand is not: its rows are of one project, whichever run the process took before.
   fs.mkdirSync(path.join(d, 'hand'))
-  const hand = await fero('orders', { server: true, ...project, hosts: [`127.0.0.1:${await port()}`], me: 0, dir: path.join(d, 'hand') }) as ServerOpened
+  const hand = await fero('orders', { server: true, ...project, hosts: [`127.0.0.1:${await port()}`], me: 0, dir: path.join(d, 'hand') }) as Served
   assert.equal(settingsNow()?.project, 'shop')
   await (await client('orders', project)).close()
   await hand.close()
@@ -76,7 +76,7 @@ test('beside a run that is up, a process is in the next one from then on: its cl
 test('a client of another project is in none of its process\'s runs, and a server beside it is of its project, its rows the folder\'s', LIMIT, async () => {
   const d = goTo('beside')
   const reads = client('orders', { project: 'market' })
-  const served = await fero('orders', { server: true }) as ServerOpened
+  const served = await fero('orders', { server: true }) as Served
   assert.deepEqual([settingsNow()?.project, settingsNow()?.dir], ['market', path.join(folderOf(d, '1'), 'm1')])
   await (await reads).close()
   await served.close()

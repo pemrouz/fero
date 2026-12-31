@@ -3,7 +3,7 @@
 // thing that may come: an own ask's answer, a take of rows, a point's end, time.
 import assert from 'node:assert/strict'
 import type { Main } from '../main.ts'
-import type { Ctx } from '../handler/ctx.ts'
+import type { Ctx } from '../../client/src/types.ts'
 import { ANSWERS, FRESH } from '../items.ts'
 import type { Own } from './entries.ts'
 import { type Script, answer, answerItem, aroundMain, freshEnded, settle, take } from './stub.ts'
@@ -17,11 +17,11 @@ export interface Lens { get(o?: unknown): Promise<unknown>, set(v: unknown, o?: 
 
 /** The lens at `steps` from the root. */
 export const at = (ctx: Ctx, ...steps: string[]): Lens => {
-  let l = ctx.data as Lens
+  let l = ctx.data as unknown as Lens
   for (const s of steps) l = l[s] as Lens
   return l
 }
-export const root = (ctx: Ctx): Lens => ctx.data as Lens
+export const root = (ctx: Ctx): Lens => ctx.data as unknown as Lens
 /** What a read came to: its value, or its error's code. */
 export const said = (p: PromiseLike<unknown>): Promise<unknown> => Promise.resolve(p).then((v) => v, code)
 

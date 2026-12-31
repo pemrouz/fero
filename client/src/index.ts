@@ -28,22 +28,9 @@ import { FeroError, refused } from './error.ts'
 import { type Ack, type Handle } from './handle.ts'
 import { wordOf } from './unread.ts'
 import { depthOf, pathOf } from './key.ts'
-import { type Keys, type Size, KEYS, READING, SERVER_KEYS, badName, holdOf, serverKey } from './opening.ts'
+import { type Keys, KEYS, READING, SERVER_KEYS, badName, holdOf, serverKey } from './opening.ts'
 import { RENDEZVOUS } from './find.ts'
-
-/**
- * What a client's open takes: its seeds, or the directories that find them (spec/HEAL.md 2.13);
- * and its reading keys (opening.ts), a Duration's milliseconds or text for `connect.wait`.
- */
-export interface OpenOptions {
-  server?: false, hosts?: string | readonly string[], rendezvous?: string | readonly string[]
-  linger?: { ms?: number }, connect?: { wait?: number | string }
-  /**
-   * `'all'`: every row, kept live here until `close()`, for a sync read of every one. A size,
-   * `'200MB'`: the rows of links that ended stay up to it, for the next link on them to start from.
-   */
-  hold?: 'all' | Size
-}
+import type { OpenOptions } from './types.ts'
 
 /** A resource's handle, as a client holds it. */
 export interface Opened {

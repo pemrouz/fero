@@ -6,7 +6,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { ANSWERS, LEADERSHIP, WAITS } from '../items.ts'
-import type { Ctx } from '../handler/ctx.ts'
+import type { Ctx } from '../../client/src/types.ts'
 import type { Own, RootEnd } from './entries.ts'
 import { answer, answerItem, leadership, outcome, settle, take, waits } from './stub.ts'
 import { CONFLICT, DONE, THREW, UNKNOWN } from '../../client/src/codec/code.ts'

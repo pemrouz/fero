@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { FeroError, fero, op, type Opened, type ServerOpened } from '../index.ts'
+import { FeroError, fero, op, type Opened, type Served } from '../index.ts'
 import { endAll, ownDir, port } from './real.ts'
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-checked-'))
@@ -24,16 +24,16 @@ const end = (p: PromiseLike<unknown>): Promise<string> => Promise.resolve(p).the
 })
 
 test('every write passes the check, a client\'s, the server\'s own and a method\'s, on the row as it is', { timeout: 60_000 }, async () => {
-  const check = (next: Row | undefined, now: Row | undefined): unknown => {
+  const check = (next: Row | undefined, now: Row | undefined): boolean | string => {
     if (next === undefined) return now?.left === 0 || `${now?.left} left`
     if (next.left === 13) throw new Error('unlucky')
     return next.left >= 0 || `only ${now?.left} left`
   }
-  const methods = { sell: { at: 'row', run: (n: number, ctx: any) => { ctx.at.left.set(op.incr(-n)); ctx.at.sold.set(op.incr(n)) } } }
+  const methods = { sell: { at: 'row' as const, run: (n: number, ctx: any) => { ctx.at.left.set(op.incr(-n)); ctx.at.sold.set(op.incr(n)) } } }
   const hosts = [`127.0.0.1:${await port()}`]
-  const here = { server: true, project: 'checked-test', hosts, me: 0, dir: ownDir(scratch) }
-  const own = await fero('stock', { ...here, check }) as ServerOpened
-  const shop = await fero('shop', { server: true, check, methods }) as ServerOpened
+  const here = { server: true as const, project: 'checked-test', hosts, me: 0, dir: ownDir(scratch) }
+  const own = await fero('stock', { ...here, check }) as Served
+  const shop = await fero('shop', { server: true, check, methods }) as Served
   const c = await fero('stock', { hosts }) as Opened, tea = c.at('tea') as any
 
   assert.equal(await end(own.set(['tea'], { left: 3, sold: 0 })), 'ok')

@@ -47,7 +47,7 @@ const GATES = [
   { id: 'clock-lint', set: 'quick', run: 'node tools/clock-lint.mjs', ends: 'ok clock-lint' },
   { id: 'kernel-switch', set: 'quick', run: 'node tools/kernel-switch.mjs', ends: 'ok kernel-switch' },
   { id: 'crates', set: 'quick', run: 'node tools/crates-gate.mjs', ends: 'ok crates-gate' },
-  { id: 'typecheck', set: 'quick', run: 'node tools/typecheck.mjs client server cli world examples perf/addon', ends: 'ok typecheck' },
+  { id: 'typecheck', set: 'quick', run: 'node tools/typecheck.mjs client server cli world examples perf/addon types', ends: 'ok typecheck' },
   // Rust.
   { id: 'fmt', set: 'quick', run: 'cargo fmt --check' },
   { id: 'source-rules', set: 'quick', cargo: true, run: 'cargo test -q --release --test rules' },

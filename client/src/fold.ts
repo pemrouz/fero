@@ -18,6 +18,7 @@ import { type Printer } from './fault.ts'
 import { type LiveLink, call } from './connect.ts'
 import { refused } from './error.ts'
 import { NAMED } from './get.ts'
+import type { Rec } from './types.ts'
 
 /** One changed row of a commit (API 3.10's `c.diff`). */
 export interface Entry {
@@ -49,9 +50,6 @@ export interface Commit {
   /** Their JSON text, made once; a commit holding bytes has none. */
   text(): string
 }
-
-/** A record as app code reads it (API's `Rec`): a change at its whole key, frozen. */
-export interface Rec { readonly type: 'update' | 'insert' | 'remove', readonly key: readonly Step[], readonly value: unknown, readonly at?: Step }
 
 /** A change as a `Rec`, its value frozen deeply: an entry's `rec`, and each of `c.recs()`. */
 export const recOf = (c: Change): Rec => {

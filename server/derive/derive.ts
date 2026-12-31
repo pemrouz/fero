@@ -27,7 +27,9 @@ import { FeroError, refused } from '../../client/src/error.ts'
 import { type Printer } from '../../client/src/fault.ts'
 import { mono } from '../../client/src/world.ts'
 import { type Step } from '../../client/src/codec/change.ts'
-import { type Rec as AppRec, recOf } from '../../client/src/fold.ts'
+import { recOf } from '../../client/src/fold.ts'
+import type { Entry, Version } from '../../client/src/types.ts'
+import type { Runner } from '../types.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 import { type End } from '../../client/src/codec/flow.ts'
 import { Issuer, OutStreams, namePart } from './issue.ts'
@@ -37,30 +39,8 @@ import { type Feed, type Rec, SourceReader, type Source } from './reader.ts'
 /** The pause between a life's end and the next life's start (a guess). */
 export const PAUSE_MS = 100
 
-/** One source record, as `fn` gets it. */
-export interface Entry {
-  /** The record, as `changes()` gives one. */
-  readonly rec: AppRec
-  /** What a whole-row write wrote; undefined for a field write and a remove. */
-  readonly value: unknown
-  /** The row key's first step, as text. */
-  readonly partition: string
-  /** The record's version, as text. */
-  readonly version: string
-  /** Its batch's writer time, in ms. */
-  readonly time: number
-  /** The source's name. */
-  readonly source: string
-  readonly [FROM]: (w: Issued) => unknown
-}
-
-/** What `derive()` gives back (API 3.11). */
-export interface Runner {
-  /** Records read and not yet given to `fn`. */
-  readonly lag: number
-  /** Ends the running life, or the pause, and starts none; resolves once the life has ended. */
-  stop(): Promise<void>
-}
+/** One source record, as `fn` gets it: an entry as `changes()` gives it, and what a write `{ from: e }` tells. */
+export interface Given extends Entry { readonly [FROM]: (w: Issued) => unknown }
 
 /** What a deriver runs on: its seams over a server's main thread (`index.ts`). */
 export interface StartOpts {
@@ -73,7 +53,7 @@ export interface StartOpts {
   source: Source
   /** Call 3. */
   feed: Feed
-  fn: (e: Entry) => unknown
+  fn: (e: Given) => unknown
   /** The reader name. */
   name: string
   /** The fault printer, for `fn`'s throw. */
@@ -91,7 +71,7 @@ type Again = 'again' | 'stopped'
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 /** `e` for record `r` of `source`, with the issuer's hook. */
-const entryOf = (source: string, r: Rec, hook: (w: Issued) => unknown): Entry => {
+const entryOf = (source: string, r: Rec, hook: (w: Issued) => unknown): Given => {
   const c = r.change
   const rec = recOf(c)
   const whole = c.type === 'update' && c.path.length === 0 && c.at === null
@@ -99,7 +79,7 @@ const entryOf = (source: string, r: Rec, hook: (w: Issued) => unknown): Entry =>
     rec,
     value: whole ? rec.value : undefined,
     partition: String(c.rows[0] as Step),
-    version: versionText(0, r.q),
+    version: versionText(0, r.q) as Version,
     time: r.time,
     source,
     [FROM]: hook,

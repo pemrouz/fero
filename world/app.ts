@@ -34,7 +34,8 @@
 // each call with its attempt's stream, slot and number, read from the client's open attempts as its
 // handle is made, and its answer; client 0's callbacks, each with its rows, diff, time and place;
 // and each row read. M-inside and M-ryw run here, at each reaction.
-import { type OpenOptions, type Opened, open } from '../client/src/index.ts'
+import { type Opened, open } from '../client/src/index.ts'
+import type { OpenOptions } from '../client/src/types.ts'
 import { type Client } from '../client/src/client.ts'
 import { FeroError } from '../client/src/error.ts'
 import { type Ack } from '../client/src/handle.ts'

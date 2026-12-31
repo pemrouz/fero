@@ -38,7 +38,7 @@ Step A7 of the full API (slice 4), on a page of its own because [SURFACE.md](SUR
 | `link-ends.6` | the line in development | at item 45's lean; the answer is still the owner's | A12: the browser's |
 | `link-ends.7` | `ended` for a read after the link's end | on a row, a field and the root, through `h.value` and the root's view | a partition's view where keys have two steps, with 7.3 item 22: a room's link gives its room frozen today, no view |
 | `share.2`, `.3` | the linger; a hold as a size | both | A7a |
-| `line.1`, `.2` | only plain data left of `connect()`; `not-held` for an operator over rows not held | both at run time; `line.1`'s types have no typed lens yet | served views, slice 5 |
+| `line.1`, `.2` | only plain data left of `connect()`; `not-held` for an operator over rows not held | both, and `line.1` in the types too ([TYPES.md](TYPES.md)) | served views, slice 5 |
 | `open.3`, `.4` | `hold: 'all'`; `connect.wait` | both | A7a |
 | `open.5` | `config-differs` for a resource key unlike the stored one | nothing | slice 2's settings record |
 | `selection.6` | a read over every row waits while a group is down; health names it | the wait | A7a; health, A10 (`f.cluster`) |

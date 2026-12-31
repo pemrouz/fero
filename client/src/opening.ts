@@ -5,9 +5,7 @@ import { type FeroError, refused } from './error.ts'
 import { pastCap } from './size.ts'
 import { durationOf, textMs } from './duration.ts'
 
-/** A size: a number and a binary unit, 1KB 1,024 bytes (V5-102). */
-export type Size = `${number}${'B' | 'KB' | 'MB' | 'GB' | 'TB'}`
-/** Its units, binary (V5-102; owner's 7.3 item 36, answered as a lean). */
+/** A size's units, binary (V5-102; owner's 7.3 item 36, answered as a lean). */
 const UNITS: Readonly<Record<string, number>> = { B: 1, KB: 2 ** 10, MB: 2 ** 20, GB: 2 ** 30, TB: 2 ** 40 }
 const SIZE = /(KB|MB|GB|TB|B)$/
 

@@ -36,7 +36,7 @@
 //   stopped                            after the stop, the addon's report already on the error stream
 import { createInterface } from 'node:readline'
 import { PerformanceObserver, performance } from 'node:perf_hooks'
-import { fero, type ServerOpened } from '../../server/index.ts'
+import { fero, type Served } from '../../server/index.ts'
 import { currentMain } from '../../server/main.ts'
 import { line } from '../../server/line.ts'
 import { health, settingsNow, stopShell, watchSteps } from '../../server/shell.ts'
@@ -75,7 +75,7 @@ const opened = fero('orders', { server: true, project: 'shop', hosts, me: n, dir
 const main = currentMain()
 if (main === null) { await opened; throw new Error('perf: no main thread after the server started') }
 say(`up ${Math.round(performance.now() - started)} ms pid ${process.pid}`)
-const orders = await opened as ServerOpened
+const orders = await opened as Served
 interface At { set(v: unknown): unknown }
 const m = { at: 'row', run: (v: unknown, ctx: { at: unknown }) => { (ctx.at as At).set(v) } } as const
 if (callsOn) await fero('calls', { server: true, project: 'shop', hosts, me: n, dir, methods: { m } })

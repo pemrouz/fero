@@ -6,7 +6,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { CALL, LEADERSHIP } from '../items.ts'
-import type { Ctx } from '../handler/ctx.ts'
+import type { Ctx } from '../../client/src/types.ts'
 import { SAID } from '../handler/ask.ts'
 import { aroundMain, callItem, leadership, outcome, settle, take, type Script } from './stub.ts'
 import type { Asked } from './asks.ts'
@@ -29,7 +29,7 @@ type Run = (arg: any, at: Lens, ctx: { data: Lens, batch: Batch, now(): number, 
 
 /** Handlers written on `ctx.at`. */
 const steps = (all: Record<string, Run>): Record<string, unknown> =>
-  Object.fromEntries(Object.entries(all).map(([k, run]) => [k, (arg: unknown, ctx: Ctx) => run(arg, ctx.at as Lens, ctx as never)]))
+  Object.fromEntries(Object.entries(all).map(([k, run]) => [k, (arg: unknown, ctx: Ctx) => run(arg, ctx.at as unknown as Lens, ctx as never)]))
 
 /** `fn` with `orders` opened with these handlers. */
 const withSteps = (all: Record<string, Run>, fn: (line: Script, m: Main) => Promise<void>): Promise<void> =>

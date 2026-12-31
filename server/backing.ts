@@ -20,37 +20,38 @@ import { Reader } from '../client/src/codec/num.ts'
 import { type Step, readSteps } from '../client/src/codec/change.ts'
 import { type Parts, readPosition, versionNumber } from '../client/src/codec/version.ts'
 import { View } from '../client/src/view.ts'
+import type { Rows } from '../client/src/types.ts'
 import { ARRAY, BYTES, DEPTH_MAX, FALSE, FLOAT, INT, NULL, OBJECT, PAST_BASE, TEXT, TRUE, UNDEFINED } from '../client/src/codec/value.ts'
 import { AGAIN, NOTICES } from './items.ts'
 import type { FieldList, FieldPath, ReadQuery } from './line.ts'
 import { Room, keyBytes, textKeyOf } from './rows.ts'
 
-/** Rows as a link's function gets them: each key's row, frozen, as it is now. */
-export type Rows = Readonly<Record<string, unknown>>
-
 /**
  * A server resource's rows as app code reads them: `data`'s handle, read-only, keyed by text. Its
- * `connect(fn)` gives `fn` the rows, as a client's does, and so does a view's of it.
+ * `connect(fn)` gives `fn` the rows, frozen, as a client's does, and so does a view's of it.
  */
-export type Data = { connect(fn: (rows: Rows, c: Commit<unknown>) => void, opts?: LinkOpts): Link<Rows> } & ReadonlyData<Record<string, unknown>>
+export type ServerData<Row = any> = { connect(fn: (rows: Rows<Row>, c: Commit<Row>) => unknown, opts?: LinkOpts): Link<Rows<Row>> } & ReadonlyData<Record<string, Row>>
+/** @internal */
+export type Data = ServerData<unknown>
 
-/** A resource's calls 6 and 7, bound to its number: what its backing reads and listens by. */
+/** A resource's calls 6 and 7, bound to its number: what its backing reads and listens by. @internal */
 export interface ResLine {
   read(q: ReadQuery, buf: Uint8Array): number
   listen(on: boolean, fields: FieldList | null): void
 }
 
-/** One kind 7 or kind 8 item of a take, for its resource's backing: its kind, and its body past the group. */
+/** One kind 7 or kind 8 item of a take, for its resource's backing: its kind, and its body past the group. @internal */
 export interface ToldItem { readonly kind: typeof NOTICES | typeof AGAIN, readonly group: number, readonly body: Uint8Array }
 
 /**
  * What a tell came to: nothing told (`data` does not listen, or the take is lean), told, or told
  * with an `end()` that threw while the source stayed whole: a sink's or a view's throw in a
  * commit that completed, for the fault printer.
+ * @internal
  */
 export type Telling = 'none' | 'told' | { readonly threw: unknown }
 
-/** A resource's backed source, as the main thread holds it. */
+/** A resource's backed source, as the main thread holds it. @internal */
 export interface Backed {
   /** The handle app code reads: a fresh source once user code disposed the last one. */
   readonly data: Data
@@ -64,7 +65,7 @@ export interface Backed {
   close(): void
 }
 
-/** Makes `name`'s backed source over its calls 6 and 7. */
+/** Makes `name`'s backed source over its calls 6 and 7. @internal */
 export type MakeData = (name: string, io: ResLine) => Backed
 
 /** SHAPES 10.6 field 1's bits: the row before follows, the row left as it was, the row taken out. */
@@ -122,7 +123,7 @@ const versionOf = (r: Reader): number => {
   return versionNumber(p.epoch, p.seq)
 }
 
-/** One resource's backing. */
+/** One resource's backing. @internal */
 export class Backing implements RowBacking {
   readonly #name: string
   readonly #io: ResLine
@@ -425,6 +426,7 @@ const linked = (lens: Data, rt: Runtime): object => {
 /**
  * A maker of backed sources for one server life (picks 1 and 2): every source it makes commits on
  * one Runtime, made at its first source.
+ * @internal
  */
 export const lifeData = (): MakeData => {
   let runtime: Runtime | null = null

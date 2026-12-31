@@ -49,7 +49,8 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 | A method acts alone | `method-steps.1` to `.9` | the kernel for `.2` to `.5` and `.8`; the server's TypeScript for the rest | 2.17 | all but `.8`, the hold |
 | `f.cluster`, the memory guard | `cluster.1` to `.4`, `memory-guard.1` to `.7` | the client and the server's TypeScript; Node's health | 2.8 | no |
 | Config | `config-cascade.1` to `.3` | the server's TypeScript | 2.9 | yes |
-| The test world | `world.3`, `world.4`, `types.1` | the world; the type gate | 2.10 | no |
+| The test world | `world.3`, `world.4` | the world | 2.10 | no |
+| The types | `types.1` | `tools/typecheck.mjs` | [TYPES.md](TYPES.md) | yes |
 | The browser | `ws-listener.1` to `.3`, `browser.1` | `io`; the client | 2.11 | yes |
 | Looking back | `past-reader.1` to `.5`, `derive-rows.1` to `.3` | the client and the deriver | 2.12 | no |
 | `fero.drop` | `resource-drop.1` to `.3` | the kernel and `io`; the client | 2.13 | no |
@@ -160,7 +161,7 @@ Its own page: [METHODS.md](METHODS.md), the frame of step A9 but for the method 
   - The lean: the runner puts stand-ins on `Date.now`, `new Date()` with no argument, `performance.now`, `Math.random`, and `crypto`'s `getRandomValues` and `randomUUID`, for the whole process, a user's own test code too. They give the world's clock and seeded bytes, so a seed still runs the same. A read inside a handler's run is counted by method and named once, in one line and in the debugger's replay. fero's own code reads none of them (the clock lint). Nothing is refused.
   - The other ways: refuse such a read, or have no stand-ins. With none, only the debugger's "replay twice" check (2.14) finds the call, and it cannot say why it differs.
 - **TEST-09.** The world already runs a method's handler as steps of the simulator. Each server is to get its own copy of the handlers, and 5.1 has the cases that the `methods` configuration gains.
-- **`types.1`.** One file of wrong lines, each a type error whose message names the right call, run by `tools/typecheck.mjs`.
+- **`types.1`** is built: [TYPES.md](TYPES.md).
 
 ### 2.11 The browser
 
@@ -286,7 +287,7 @@ Not read yet. [slices.json](slices.json) lists them, and each gets a reading wri
 
 ### 5.4 Gates
 
-`node tools/gates.mjs --list` has the gates of every change. Slice 4 adds these, each with its step: the seeds of 5.1's configurations; one file of wrong lines, each a type error that names the right call (`types.1`), run by `tools/typecheck.mjs`; the WebSocket upgrade's parser in the fuzz loop; `node debug/check.mjs`, which opens kept traces and real dirs and ends `ok debug`; and the example ladder's one script.
+`node tools/gates.mjs --list` has the gates of every change. Slice 4 adds these, each with its step: the seeds of 5.1's configurations; the WebSocket upgrade's parser in the fuzz loop; `node debug/check.mjs`, which opens kept traces and real dirs and ends `ok debug`; and the example ladder's one script.
 
 ### 5.5 Versions read, and guards on a whole row
 
@@ -902,7 +903,7 @@ Each step has a short code, which comments, tests and other pages use.
 | A7 | `open.5` | its tests | slice 2's settings record |
 | A9 | a step's hold (2.17, `method-steps.8`) | `methods` for TEST-09; `steps` and `alone` | A4's hold |
 | A10 | `f.cluster` and the memory guard (2.8) | OPS-08's test; the guard's table | A7; slice 2's write gate for `memory-guard.4` |
-| A11 | the test world (2.10): the shuffle, the binding, the clock stand-ins, `types.1` | TEST-04; the clock's count named; the file of wrong lines | A9 |
+| A11 | the test world (2.10): the shuffle, the binding, the clock stand-ins | TEST-04; the clock's count named | A9 |
 | A12 | the browser (2.11): fan-out over WebSocket read on the laptop | [BROWSER.md](BROWSER.md) 5, B1 and B2 | nothing |
 | A13 | `past` and derive rows (2.12) | `past`'s law in `log-exact`; the deriver's restart | A6, AD; slice 2's snapshots |
 | A14 | `fero.drop` (2.13) | `drop`; SC-13's drop clause | slice 2's home log and store |

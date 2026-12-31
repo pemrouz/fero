@@ -68,7 +68,7 @@
 // throw there is the life's fault.
 import { fero, type ServerOpened } from '../server/open.ts'
 import { type Main } from '../server/main.ts'
-import type { Ctx } from '../server/handler/ctx.ts'
+import type { Ctx } from '../client/src/types.ts'
 import { FeroError } from '../client/src/error.ts'
 import { type Ack, type Handle } from '../client/src/handle.ts'
 import { Writer } from '../client/src/codec/num.ts'
@@ -82,7 +82,8 @@ import { EXTRA, PARTS } from './wasm.ts'
 import { derive } from '../server/derive/index.ts'
 import type { Keep } from './app.ts'
 import { byCheck, worldCheck } from './checked.ts'
-import { type Entry, type Runner } from '../server/derive/derive.ts'
+import { type Given } from '../server/derive/derive.ts'
+import type { Runner } from '../server/types.ts'
 import { type Derivation, NAME, SOURCE, TARGET } from './derive.ts'
 import { type Pause } from './wasm.ts'
 import { mono } from '../client/src/world.ts'
@@ -191,22 +192,22 @@ export const methodTable = (write: Writes, inStep: Writes, read: (at: At, ack: A
   }
   return {
     stamp: (v, ctx) => {
-      inStep(ctx.at as At, v)
+      inStep(ctx.at as unknown as At, v)
       return String(ctx.at)
     },
     twice: async (v, ctx) => {
-      await inStep(ctx.at as At, v)
-      inStep(ctx.at as At, v + 1)
+      await inStep(ctx.at as unknown as At, v)
+      inStep(ctx.at as unknown as At, v + 1)
       return String(ctx.at)
     },
     boom: async (v, ctx) => {
-      const at = ctx.at as At
+      const at = ctx.at as unknown as At
       await at.set(v, { if: { absent: true } }).then(() => {}, (e: unknown) => { if ((e as FeroError).code !== 'conflict') throw e })
       inStep(at, v)
       throw new Error('boom')
     },
     add: async (v, ctx) => {
-      const at = ctx.at as At
+      const at = ctx.at as unknown as At
       const was = await at.get() ?? 0
       for (let k = 0; v >= 1000 && k < READS; k++) if (await at.get() !== was && was !== 0) throw new Error('its row changed as it ran')
       inStep(at, 2000 + ((was as number) + v) % 1000)
@@ -528,7 +529,7 @@ export class ServerApp {
     const inner = d.fn(this.at, this.#main, target)
     let ran = 0
     // The life's pause, once fn has run its records.
-    const fn = this.#pause === null ? inner : async (e: Entry): Promise<void> => {
+    const fn = this.#pause === null ? inner : async (e: Given): Promise<void> => {
       await inner(e)
       if (++ran !== this.#after || this.#paused) return
       this.#paused = true

@@ -6,7 +6,6 @@ import { Writer } from '../src/codec/num.ts'
 import { versionText } from '../src/codec/version.ts'
 import { FeroError } from '../src/error.ts'
 import { offHits, switchAllOn, switchOff } from '../src/rule.ts'
-import { type ChangesOf, type Cursor, type Version } from '../src/log.ts'
 
 // A seeded byte source, so a failure names bytes that come again.
 const bytesOf = (n: number, seed: number): Uint8Array => {
@@ -204,32 +203,3 @@ test('C1 a log read\'s plan of a start and an end: the places cursors gave besid
   assert.equal(read('latest', -5), 'bad-position')
   assert.equal(read('latest', 'earliest'), 'bad-position')
 })
-
-// The types' half of pick 10, on changes()'s signature: a count back typed number, a positive
-// count, a version or a count back on the root, and a credit that is no size's text do not
-// type-check. Checked by the client's type check (`typecheck`), never run.
-const typed = (row: ChangesOf<true>, root: ChangesOf<false>, v: Version, cur: Cursor, n: number): void => {
-  const back = -5
-  row({ from: -5 })
-  row({ from: back, to: 'latest' })
-  row({ from: v, to: v })
-  row({ from: cur, credit: '64KB' })
-  row({ from: new Date(0), to: new Date(1) })
-  row({ from: Promise.resolve(cur), signal: new AbortController().signal })
-  root()
-  root({ from: 'earliest', to: cur })
-  root({ from: new Date(0) })
-  // @ts-expect-error a count back typed number, most often a time
-  row({ from: n })
-  // @ts-expect-error a count back is negative
-  row({ from: 5 })
-  // @ts-expect-error a version names one partition
-  root({ from: v })
-  // @ts-expect-error a count back names one partition
-  root({ from: -5 })
-  // @ts-expect-error a version's text as a plain string is no Version
-  row({ from: '38S9' })
-  // @ts-expect-error a credit is a size's text
-  row({ credit: 65_536 })
-}
-void typed

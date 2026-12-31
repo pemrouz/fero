@@ -26,7 +26,7 @@ export const withMain = (fn: (line: Script, m: Main) => Promise<void>): Promise<
   aroundMain({ client: (o) => new Client({ ...o, project: 'shop', lease: false }) }, fn)
 
 /** `handlers` as a table's methods, each called anywhere. */
-export const anywhere = (handlers: object): Record<string, unknown> =>
+export const anywhere = (handlers: object): Record<string, { at: 'any', run: (arg: any, ctx: any) => unknown }> =>
   Object.fromEntries(Object.entries(handlers).map(([k, run]) => [k, { at: 'any', run }]))
 
 /** `orders` opened with `handlers`, held, and its group `g` led in term 1. */

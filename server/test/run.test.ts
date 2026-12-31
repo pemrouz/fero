@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { type ServerOpened, fero } from '../open.ts'
 import { ANSWERS, CALL, OPENED } from '../items.ts'
-import type { Ctx } from '../handler/ctx.ts'
+import type { Ctx } from '../../client/src/types.ts'
 import { answer, answerItem, aroundMain, callItem, opened, outcome, settle, take } from './stub.ts'
 import { Client } from '../../client/src/client.ts'
 import { DONE } from '../../client/src/codec/code.ts'
@@ -23,7 +23,7 @@ import { P0, P1, answerOwn, brief, call, code, drive, finish, open, step, withMa
 type W = { set(v: unknown, o?: unknown): PromiseLike<Ack>, touch(): PromiseLike<Ack>, connect(): unknown, changes(): unknown }
 type Lens = W & { [k: string]: Lens }
 type Batch = (writes: readonly unknown[], opts?: unknown) => PromiseLike<Ack[]>
-const root = (ctx: Ctx): Lens => ctx.data as Lens
+const root = (ctx: Ctx): Lens => ctx.data as unknown as Lens
 
 test('a call on the root runs with ctx.at and ctx.data the root; its end goes in an entry of call 1, of group "none", once what it wrote is answered', async () => {
   await withMain(async (line, m) => {
@@ -102,7 +102,7 @@ test('left of connect() in a handler, on a server, which serves the resource: an
     const got: string[] = []
     await open(line, m, {
       ops(_v: unknown, ctx: Ctx) {
-        const root = ctx.data as { filter(a: unknown): unknown, limit(n: number): unknown }
+        const root = ctx.data as unknown as { filter(a: unknown): unknown, limit(n: number): unknown }
         const ops = [() => root.filter({ n: 1 }), () => root.filter({ by: 'n' }), () => root.filter((x: unknown) => x), () => root.limit(1)]
         for (const op of ops) got.push(code((() => { try { return op() } catch (e) { return e } })()))
         return null
@@ -232,7 +232,7 @@ test('A2\'s S1: ctx.batch in a call on the root is one own ask of count n in the
     let b: PromiseLike<Ack[]> | null = null
     await open(line, m, {
       bulk(_v: number, ctx: Ctx) {
-        b = (ctx.batch as Batch)([{ key: [P1, 'a'], value: 1 }, { key: [P1, 'b'], remove: true }])
+        b = (ctx.batch as unknown as Batch)([{ key: [P1, 'a'], value: 1 }, { key: [P1, 'b'], remove: true }])
         return 'ok'
       },
     })
@@ -261,7 +261,7 @@ test('A2\'s S1 and C2: in a handler, a batch is checked as a client\'s, and a fi
     await open(line, m, {
       async bad(_v: number, ctx: Ctx) {
         const at = root(ctx)[P0]!
-        const batch = ctx.batch as Batch
+        const batch = ctx.batch as unknown as Batch
         const all = [
           at.a!.set(1, { ttl: 5 }),
           at.a!.set(1, { while: 'session' }),
@@ -296,7 +296,7 @@ test('a write, a batch and an end a run makes after an await that left the step 
     const set = (ctx: Ctx, v: unknown): void => { void root(ctx)[P0]!.set(v) }
     await open(line, m, {
       write: async (_: unknown, ctx: Ctx) => { set(ctx, 1); await outside; set(ctx, 2); await never },
-      bulk: async (_: unknown, ctx: Ctx) => { await outside; void (ctx.batch as Batch)([{ key: [P0, 'a'], value: 3 }]); await never },
+      bulk: async (_: unknown, ctx: Ctx) => { await outside; void (ctx.batch as unknown as Batch)([{ key: [P0, 'a'], value: 3 }]); await never },
       end: async () => { await outside; return 'end' },
     })
     m.begin()

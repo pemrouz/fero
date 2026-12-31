@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { fero, type ServerOpened, type Spawned } from '../index.ts'
+import { fero, type Served, type Spawned } from '../index.ts'
 import { slotOfText } from '../../client/src/codec/slot.ts'
 import { stopShell } from '../shell.ts'
 import { liveClient, stopClient } from '../../client/src/live.ts'
@@ -46,7 +46,7 @@ test('a second life\'s journal holds the names the first wrote', { timeout: 60_0
   host = `127.0.0.1:${await port()}`
   await serve()
   for (const name of ['orders', 'items', 'later']) {
-    const r = await fero(name, { server: true }) as ServerOpened
+    const r = await fero(name, { server: true }) as Served
     await r.set(['k'], 1)
   }
   stopShell()
@@ -63,7 +63,7 @@ test('a check before the app\'s open is answered retry, and the open resolves on
 
 test('a name the app opened and closed in this life is wrong-cluster', { timeout: 60_000 }, async () => {
   stopClient()
-  const items = await fero('items', { server: true }) as ServerOpened
+  const items = await fero('items', { server: true }) as Served
   assert.equal(await items.close(), true, 'the last handle closes the name')
   await assert.rejects(fero('items', { hosts: host }), (e: unknown) => (e as { code?: string }).code === 'wrong-cluster')
   assert.equal(liveClient(), null, 'the client of an only open that was refused has ended')

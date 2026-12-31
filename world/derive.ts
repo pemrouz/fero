@@ -14,7 +14,8 @@
 // what it says, and D-done, whose check the heal waits on: each slot's cursor is at its last change
 // record. After every outside step, D-lost, over the committed logs as the copy with the highest
 // commit holds them, read as they grow; at each `expired` stop, D-stop. And 5.3's reach counts.
-import { type Entry, Loop, type Runner } from '../server/derive/derive.ts'
+import { type Given, Loop } from '../server/derive/derive.ts'
+import type { Runner } from '../server/types.ts'
 import { DONE_PART, homeSlot, namePart, sid } from '../server/derive/issue.ts'
 import { type Main } from '../server/main.ts'
 import { type ServerOpened } from '../server/open.ts'
@@ -153,7 +154,7 @@ export class Derivation {
   readonly #home = homeSlot(NAME)
 
   /** `fn` for one life of server `at`, on its main thread and its handle of the target. */
-  fn(at: number, main: Main, target: ServerOpened): (e: Entry) => Promise<void> {
+  fn(at: number, main: Main, target: ServerOpened): (e: Given) => Promise<void> {
     return async (e) => {
       const k = e.partition
       const s = slotOfText(k)
