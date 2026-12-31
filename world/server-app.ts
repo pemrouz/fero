@@ -31,8 +31,9 @@
 // And two that read (spec/METHODS.md, "The tests"): `look(v)` sets the row, then `totals.<q>`, to
 // v, awaiting each and then a `get()` of the row it wrote; then waits up to 100 ms for the row to
 // hold another value; and returns its path, whether it did, the time and an id. `bump(v)` adds v to
-// each of the two, by `set(fn)`, in the same way, and returns its path; what it writes is 2,000 or
-// more, which no ask of the world's holds. `run-reads`: each such `get()` gives the row at or past
+// each of the two, by `set(fn)`, then touches it with a ttl of a day, which no seed reaches, in the
+// same way, and returns its path; what it writes is 2,000 or more, which no ask of the world's
+// holds. `run-reads`: each such `get()` gives the row at or past
 // the version its write was told.
 //
 // The deriver's (server/derive/DESIGN.md 5.1), in a configuration with a deriver and
@@ -117,9 +118,14 @@ export const METHODS = ['stamp', 'twice', 'boom', 'spread', 'chain', 'relay', 'f
 /** How long `look` waits for another value. */
 const LOOK_MS = 100
 
+/** What a table's `write` is given in place of a value for `touch({ ttl: DAY_MS })`. */
+const TOUCH = Symbol('touch')
+const DAY_MS = 86_400_000
+
 /** A lens as a handler writes, reads and calls through it. */
 export interface At {
   set(v: unknown): Handle<Ack>
+  touch(o: { readonly ttl: number }): Handle<Ack>
   get(o: Waits & { version: true }): PromiseLike<{ readonly value: unknown, readonly version: string | undefined }>
   relay(v: unknown): PromiseLike<unknown>
   stamp(v: unknown): PromiseLike<unknown>
@@ -130,6 +136,9 @@ export interface Waits { readonly when?: (v: unknown) => boolean, readonly timeo
 
 /** The writes a `set(fn)` sends before it gives up `conflict` (API 3.7). */
 const SETFN_TRIES = 8
+
+/** Sends one write of a table's: a value, or `TOUCH`. */
+export const sendWrite = (at: At, v: unknown): Handle<Ack> => (v === TOUCH ? at.touch({ ttl: DAY_MS }) : at.set(v))
 
 /** A row's group, by the world's layout: split at slot 2,048. */
 const groupOfRow = (row: string): number => (slotOfText(row) >= 2048 ? 1 : 0)
@@ -194,7 +203,8 @@ export const methodTable = (write: (at: At, v: unknown) => Handle<Ack>, read: (a
     const add = (is: unknown): number => 2000 + ((typeof is === 'number' ? is : 0) + v) % 1000
     const wrote = []
     for (const row of [at, far]) {
-      const told = await write(row, add)
+      await write(row, add)
+      const told = await write(row, TOUCH)
       await read(row, told)
       wrote.push(wroteAt(row, told))
     }
@@ -339,7 +349,7 @@ export class ServerApp {
   #runWrite(at: At, v: unknown): Handle<Ack> {
     let tries = 0
     const fn = typeof v === 'function' ? v as (now: unknown) => unknown : null
-    const handle = at.set(fn === null ? v : (now: unknown) => { tries++; return fn(now) })
+    const handle = sendWrite(at, fn === null ? v : (now: unknown) => { tries++; return fn(now) })
     const w: RunWrite = { row: String(at), atIssue: handle.settled, answer: null }
     this.#runWrites.push(w)
     const where = `monitor: run-writes: server ${this.at} life ${this.#life}: a handler's write to ${w.row}`

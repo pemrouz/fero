@@ -413,7 +413,8 @@ impl Group {
     /// record (5.16; SHAPES 5.2 field 13). The cap is reckoned again with
     /// their bytes ([`TTL_MORE`], [`lock_more`]), then the write is judged
     /// as [`Group::judge`] judges, with its ttl and its lock. Gives whether
-    /// the step stops here, as the door's cap stops it ([`Fit::Full`]). A
+    /// the step stops here, as the door's cap stops it ([`Fit::Full`]), a
+    /// touch once its row's value is read. A
     /// hand-in's writes were reckoned together (`hand.rs`), so for one only
     /// a write that could never fit is told here, as the door tells it. It
     /// is the `k`th of the step's asks with a key, whose hash and find the
@@ -452,7 +453,8 @@ impl Group {
         } else {
             self.judge_one::<false, false, true>(c, ask, w, None, seat, found, never, held, fx);
         }
-        false
+        // A touch whose row does not fit stops the step.
+        fx.full.is_some()
     }
 
     /// The judge of one write past its stream's check, which gave `seat`,
@@ -675,8 +677,9 @@ impl Group {
             // whole-row write with a ttl: on a row there, a whole-row set
             // of its value at the log end with a new end; a row not there
             // is `absent-row`. Its record is reckoned once the value is
-            // read: past an empty batch's room `too-large`, not fitting
-            // what is left `retry`. Off, it is left out.
+            // read: past an empty batch's room `too-large`, and one that
+            // does not fit what is left stops the step, as at the door.
+            // Off, it is left out.
             Some(Op::Touch) if T => {
                 if !rule!("judged-writes.5", true, off = false) {
                     self.out::<B>(ask, mark, fx);
@@ -698,16 +701,12 @@ impl Group {
                     }
                 }
                 let more = if L { lock_more(w) } else { 0 };
-                match self.touch_value(c, &ch, end.at, more, held) {
+                match self.touch_value(c, &ch, end.at, more, held, fx) {
                     Ok(holds) => touched = Some(holds),
-                    Err(RETRY) => {
-                        self.retry::<B>(ask, mark, fx);
-                        return;
-                    }
-                    Err(code) => {
-                        self.refuse(ask, w, seat, spot_of(end.at), code, end.version, fx);
-                        return;
-                    }
+                    // The step stops here, or it is refused `retry`.
+                    Err(RETRY) if fx.full.is_some() => return,
+                    Err(RETRY) => return self.retry::<B>(ask, mark, fx),
+                    Err(code) => return self.refuse(ask, w, seat, spot_of(end.at), code, end.version, fx),
                 }
                 None
             }

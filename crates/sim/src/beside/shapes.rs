@@ -955,10 +955,10 @@ pub fn read_hand_in(bytes: &[u8]) -> Result<HandIn, Refused> {
 /// anything. The laws: a refusal's code is one SHAPES 11.7 names, so never
 /// 0, which means done; only `threw` comes with changes, so after any other
 /// code there is none; the numbers in the run start at 1 and rise; a
-/// hand-in holds no mark, no room write (spec/SURFACE.md 5.9) and no touch
-/// (spec/SURFACE.md 5.13 pick 7); group "none", all 18 bytes zero, hands
-/// down only an end, with no change, and is never taken whole; and only an
-/// end names places, at most 16, their slots below 4,096 and rising.
+/// hand-in holds no mark, and one taken whole no room write and no touch
+/// (spec/METHODS.md pick 23); group "none", all 18 bytes zero, hands down
+/// only an end, with no change, and is never taken whole; and only an end
+/// names places, at most 16, their slots below 4,096 and rising.
 #[must_use]
 pub fn hand_in_fault(h: &HandIn) -> Option<Refused> {
     if let Some(places) = &h.places {
@@ -991,10 +991,10 @@ pub fn hand_in_fault(h: &HandIn) -> Option<Refused> {
     if h.changes.iter().any(|(_, write)| write.mark) {
         return Some(Refused::BadMark);
     }
-    if h.changes.iter().any(|(_, write)| write.room) {
+    if h.whole && h.changes.iter().any(|(_, write)| write.room) {
         return Some(Refused::BadRoom);
     }
-    if h.changes.iter().any(|(_, write)| write.op == Some(Op::Touch)) {
+    if h.whole && h.changes.iter().any(|(_, write)| write.op == Some(Op::Touch)) {
         return Some(Refused::BadOp);
     }
     let none = h.group.iter().all(|b| *b == 0);

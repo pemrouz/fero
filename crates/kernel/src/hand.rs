@@ -149,11 +149,11 @@ impl Group {
         // batch is judged write by write, or, taken whole, refused.
         let writes = h.writes();
         let quick = len64(writes.bytes()) + writes.left() * (RECORD_MOST + OP_MORE + TTL_MORE);
-        // A merge makes a record a key of its operand, more than its bytes
-        // say, so a hand-in that holds one is reckoned change by change
-        // (spec/SURFACE.md 5.9, merges, item 3).
+        // A merge or a room write makes more records than its bytes say,
+        // and a touch's holds its row's value, so a hand-in with one is
+        // reckoned change by change (spec/SURFACE.md 5.9, merges, item 3).
         let (fit, most) = match self.fit(quick) {
-            Fit::Fits if !h.merges() => (Fit::Fits, quick),
+            Fit::Fits if !h.grows() => (Fit::Fits, quick),
             _ => {
                 let most = writes.map(|w| hand_most(&w.write)).sum();
                 (self.fit(most), most)
@@ -163,7 +163,10 @@ impl Group {
             fx.full = Some(0);
             return;
         }
-        let split = fit == Fit::Never;
+        // And each change is held to what is left as it is judged, since
+        // the change before may have logged more than was reckoned
+        // (spec/METHODS.md pick 23).
+        let split = fit == Fit::Never || h.grows();
         // The token a write's answer carries: its call's, or the hand-in's
         // two numbers alone when no call runs.
         let reply = run.map_or_else(|| token(&head), |i| self.calls.runs[ix(i)].reply);
@@ -176,7 +179,7 @@ impl Group {
             // check says `Wait`, not `Never`, for one past any batch too.
             // Read only once that check, which holds `links.4`, has found
             // it does not fit.
-            let never = split || (fit == Fit::Wait && most > ROOM_MOST);
+            let never = fit == Fit::Never || (fit == Fit::Wait && most > ROOM_MOST);
             // One test of the group's flag a hand-in, none an item.
             last = if self.keeps_rows {
                 self.hand_whole::<false>(c, reply, run, h.writes(), never, held, fx)
@@ -188,13 +191,15 @@ impl Group {
                 // Past an empty batch's room, the hand-in stops before the
                 // first write that does not fit what is left of a batch
                 // that holds records, its place said; the caller seals,
-                // and hands in the writes left with the outcome.
-                if split && self.fit(hand_most(&w.write)) == Fit::Full {
+                // and hands in the writes left with the outcome. A touch or
+                // a room write says so itself, once its rows are read.
+                if split && self.fit(hand_most(&w.write)) == Fit::Full
+                    || self.hand_write(c, reply, run, w.number, &w.write, held, fx)
+                {
                     fx.full = Some(k);
                     stopped = true;
                     break;
                 }
-                self.hand_write(c, reply, run, w.number, &w.write, held, fx);
                 last = w.number;
             }
         }
@@ -355,7 +360,9 @@ impl Group {
 
     /// One change of a hand-in, numbered `number` in its run, judged at
     /// the log end as an ask of one write. `run`: its call's place in the
-    /// running calls, none when a late hand-in is judged.
+    /// running calls, none when a late hand-in is judged. Gives whether it
+    /// does not fit what is left of the open batch, with nothing of it
+    /// done: a touch or a room write, measured by the rows it reads.
     #[allow(clippy::too_many_arguments)]
     fn hand_write(
         &mut self,
@@ -366,10 +373,13 @@ impl Group {
         w: &Write<'_>,
         held: &dyn Held,
         fx: &mut Effects,
-    ) {
+    ) -> bool {
         let ask = self.hand_ask(reply, run, w);
         let (answers, records, stand) = (fx.count(), self.open.count, self.tail.stand());
         self.asks(c, core::slice::from_ref(&ask), true, held, fx);
+        if fx.full.is_some() {
+            return true;
+        }
         if fx.count() > answers {
             // Answered at once.
             fx.hand(answers, number);
@@ -377,6 +387,7 @@ impl Group {
             self.tail.hand(stand, number);
         }
         self.hand_logged(run, records, w.change.slot(self.opts.mask()));
+        false
     }
 
     /// After a hand-in's write, or its batch, to `slot`: if it logged past

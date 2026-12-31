@@ -15,7 +15,6 @@ import { versionText } from '../../client/src/codec/version.ts'
 import { type Ack } from '../../client/src/handle.ts'
 import { DEEP } from '../../client/src/key.ts'
 import { type Answer, hasReason } from '../../client/src/codec/answer.ts'
-import { ROOM_OWN } from '../handler/run.ts'
 import { P0, P1, answerOwn, answerWrite, brief, call, code, open, rowOfOwn, step, withMain } from './runs.ts'
 
 test('a write to the other group\'s row is an own ask in the run\'s stream, not the life\'s; the end waits for its answer', async () => {
@@ -56,13 +55,14 @@ test('a write to the other group\'s row is an own ask in the run\'s stream, not 
   })
 })
 
-test('the rooms\' S2: a handler\'s room.set on a room of its own group is refused bad-arg at issue, saying it is not built yet, and nothing is sent for it; its row writes after it go in the hand-in; a room\'s assignment throws bad-path there (spec/SURFACE.md 5.9, the client\'s room forms, item 4)', async () => {
+test('the rooms\' S2: a handler\'s room.set and room.remove on a room of its own group go down in the hand-in, in the order made among its writes to the room\'s rows; a room\'s assignment throws bad-path there (spec/METHODS.md pick 22)', async () => {
   // Only tests hold a resource at depth 2 (spec/SURFACE.md 5.9, the client's room forms, item 3).
   DEEP.add('orders')
   try {
     await withMain(async (line, m) => {
       let w: PromiseLike<Ack> | null = null
       let u: PromiseLike<Ack> | null = null
+      let bad: PromiseLike<Ack> | null = null
       let thrown: unknown = null
       await open(line, m, {
         fill(_v: unknown, ctx: Ctx) {
@@ -71,26 +71,25 @@ test('the rooms\' S2: a handler\'s room.set on a room of its own group is refuse
           } catch (e) {
             thrown = e
           }
-          // A room write, then a row write in the room. Sent as made, the room write as an own ask
-          // and the row write in the hand-in, the row could land first and the room write then
-          // remove it.
-          const at = ctx.at as { set(v: unknown): PromiseLike<Ack>, u9: { set(v: unknown): PromiseLike<Ack> } }
+          // Sent apart, the row write could land first and the room write then remove it.
+          const at = ctx.at as { set(v: unknown): PromiseLike<Ack>, remove(): PromiseLike<Ack>, u9: { set(v: unknown): PromiseLike<Ack> } }
+          void at.remove()
           w = at.set({ u1: 1 })
           u = at.u9.set(9)
+          bad = at.set([1])
           return null
         },
       })
       await call(line, m, 0, 'fill', null)
       assert.equal(code(thrown), 'bad-path refused')
-      const e = await outcome(w!)
-      assert.ok(e instanceof FeroError)
-      assert.deepEqual([e.code, e.key, e.hint], ['bad-arg', [P0], ROOM_OWN])
-      assert.match(e.hint ?? '', /not built yet/)
+      assert.equal(code(await outcome(bad!)), 'bad-arg refused', 'checked as a client\'s, and it takes no number')
       const first = step(line, m)
-      assert.deepEqual(first.own, [], 'nothing of the room write is sent')
-      assert.deepEqual(first.hands.map(brief), [[['ended', null], [[1, [P0, 'u9'], [], 9]]]], 'the row write after it goes in the hand-in')
-      await answerWrite(line, m, 0, 1)
-      assert.deepEqual((await outcome(u!) as Ack).key, [P0, 'u9'])
+      assert.deepEqual(first.own, [], 'nothing goes by an ask of its own')
+      assert.deepEqual(first.hands.map(brief), [[['ended', null], [[1, [P0], [], undefined], [2, [P0], [], { u1: 1 }], [3, [P0, 'u9'], [], 9]]]])
+      assert.deepEqual(first.hands[0]?.changes.map((c) => c.write.room === true), [true, true, false])
+      await answerWrite(line, m, 0, 2)
+      await answerWrite(line, m, 0, 3)
+      assert.deepEqual([(await outcome(w!) as Ack).key, (await outcome(u!) as Ack).key], [[P0], [P0, 'u9']])
     })
   } finally {
     DEEP.delete('orders')
@@ -408,10 +407,10 @@ test('a handler that lets a nested call\'s refusal through ends with the callee\
   assert.equal(lost[0], null)
   assert.match(String((lost[1] as unknown[])[1]), /^fero: unknown \(unknown\)/)
   assert.deepEqual(lost[2], lost[1], 'chain ends with relay\'s reason')
-  // `stamp` lets its `touch()`'s `bad-arg` through: the code reaches each caller as itself, but its
+  // `stamp` lets its write's `bad-arg` through: the code reaches each caller as itself, but its
   // reason has no field on the wire, so no caller learns it (an open point: server/DESIGN.md 7.2).
-  const bad = (await nested(async (_v: unknown, ctx: Ctx) => await (ctx.at as { touch(): PromiseLike<unknown> }).touch(), null)).map(endOf)
-  assert.deepEqual(bad[0], [7, 'fero: bad-arg (refused): touch() in a handler'])
+  const bad = (await nested(async (_v: unknown, ctx: Ctx) => await (ctx.at as { set(v: unknown, o: unknown): PromiseLike<unknown> }).set(1, { from: {} }), null)).map(endOf)
+  assert.deepEqual(bad[0], [7, 'fero: bad-arg (refused): a from in a handler'])
   assert.deepEqual(bad.slice(1), [[7, 'fero: bad-arg (refused)'], [7, 'fero: bad-arg (refused)']], 'the code as itself; its words lost at the wire')
 })
 

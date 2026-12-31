@@ -63,10 +63,10 @@ export const readHand = (b: Uint8Array): Hand => {
     if (number <= (changes[changes.length - 1]?.number ?? 0)) throw new Error(`a change numbered ${number}`)
     const write = readAskWrite(r)
     if (write.marked === true) throw new Error('a hand-in\'s change that is marked (BadMark)')
-    // A handler's room write is an own ask: wire's hand-in reader refuses one (BadRoom).
-    if (write.room === true) throw new Error('a hand-in\'s change that is a room write (BadRoom)')
-    // Nor a touch (BadOp): its record would hold the row's value, which a hand-in's cap cannot count.
-    if (write.op?.kind === 'touch') throw new Error('a hand-in\'s change that is a touch (BadOp)')
+    // Taken whole it is never split, so it holds no room write and no touch, each measured only as
+    // it is judged (spec/METHODS.md pick 23).
+    if (whole && write.room === true) throw new Error('a whole hand-in\'s change that is a room write (BadRoom)')
+    if (whole && write.op?.kind === 'touch') throw new Error('a whole hand-in\'s change that is a touch (BadOp)')
     // Nor a tie (BadKind): a handler's stream has no lease (spec/SURFACE.md 5.17 pick 1).
     if (write.tie === true) throw new Error('a hand-in\'s change that is tied to a session (BadKind)')
     changes.push({ number, write })

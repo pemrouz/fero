@@ -6,7 +6,7 @@ mod meaning;
 pub use meaning::{nested, read, Case, Form, Meaning, C, H, HO, R, RB, X};
 
 use meaning::{with_op, with_ttl, PLAIN, ROOM, V};
-use wire::ask::{Guard, TTL_MOST};
+use wire::ask::{Guard, TTL_KEPT, TTL_MOST};
 use wire::batch::Head;
 use wire::change::{Step, Type};
 use wire::hand;
@@ -956,6 +956,23 @@ pub const CASES: &[(&str, Case)] = &[
                 (1, u1_set(&[], V::Int(7)), Guard::None, with_ttl(1000)),
                 (2, u1_set(N, V::Int(1)), Guard::None, with_op(Op::Add, 0)),
                 (3, C { ty: Type::Remove, rows: &[U1], path: &[], at: None, value: None }, Guard::None, PLAIN),
+            ],
+        })),
+    ),
+    // A handler's touch, with a ttl and with none, and its room writes
+    // (spec/METHODS.md picks 21 to 23); in a hand-in taken whole, neither.
+    (
+        "hand-touch-room",
+        Good(Meaning::Hand(H {
+            head: HAND,
+            whole: false,
+            outcome: HO::Goes,
+            places: None,
+            changes: &[
+                (1, u1_set(&[], V::Undefined), Guard::None, with_op(Op::Touch, 1000)),
+                (2, u1_set(&[], V::Undefined), Guard::None, with_op(Op::Touch, TTL_KEPT)),
+                (3, C { ty: Type::Update, rows: G1, path: &[], at: None, value: Some(ROWS) }, Guard::None, ROOM),
+                (4, C { ty: Type::Remove, rows: G1, path: &[], at: None, value: None }, Guard::None, ROOM),
             ],
         })),
     ),

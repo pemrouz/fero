@@ -461,7 +461,7 @@ Their names never change while the server runs ([METHODS](../spec/METHODS.md) pi
 - **`ctx.signal`** (`methods.3`) is an `AbortSignal`, made at its first read. It aborts once: when the handler has settled, or when the run's group or resource goes first. Its reason is a `FeroError` `aborted`.
 - **`ctx.now()` and `ctx.id()`** (`world.5`; METHODS pick 12). The time is read at the first ask and is the same until the handler next waits. An id is new at each call. Each is written down as a note of the run (SHAPES 10.2), with the id of its stream and how its reads that waited went ([given.ts](handler/given.ts)): the notes ride the step's hand-in, so the tape holds them, and the replay of a call gives them back ([RECORDER](../spec/RECORDER.md) 2.8).
 
-**Not built yet**, and refused `bad-arg` in a handler: `connect`, `changes` and `touch`. A method that acts as one step on its row (`method-steps.*`, V5-69) is slice 4's.
+**Not in a handler**: `connect` and `changes`, refused `bad-arg` with what does their work in the hint ([METHODS](../spec/METHODS.md) pick 24). *Not built yet:* a method that acts as one step on its row (`method-steps.*`, V5-69) is slice 4's.
 
 #### A handler's reads
 
@@ -497,9 +497,9 @@ A hand-in that does not fit the open batch stops before a write. The group seals
 - In the other group, or in a root run, it is one own ask.
 - An empty batch gives `[]`.
 
-#### A handler's room write
+#### A handler's touch and room write
 
-`room.set(rows)` and `room.remove()` are own asks. A hand-in cannot carry them, because the judge learns which rows to remove only when it reads the room. On a room of the run's own group they are refused `bad-arg` (`ROOM_OWN`): they could land in another order than the run's other writes.
+`touch()`, `room.set(rows)` and `room.remove()` are changes of the hand-in on a row or a room of the run's own group, in their place among its other writes, and own asks on another's. The judge measures each once it has read the rows it logs, so a hand-in that holds one may stop before it, as one past a batch's room does ([METHODS](../spec/METHODS.md) pick 23).
 
 #### How a run ends
 
@@ -862,7 +862,6 @@ The sweep, by hand, is `node world/sweep.ts`: every configuration but `still`, s
 What this page designs is built, but for:
 
 - methods in full ([METHODS](../spec/METHODS.md)) and a method that acts alone (V5-69; SURFACE 2.17);
-- in a handler, `connect`, `changes`, `touch` and a write to a room of the handler's own group, each refused `bad-arg` until then (METHODS);
 - the scripted configurations, and the model bound that 2.5 owes (7.2);
 - founding through the store, in place of the fixed layout (HEAL 2.1, 2.3), and a clean stop that hands its groups' lead away (HEAL 2.7);
 - a server with no socket under `listen: false` (2.10);

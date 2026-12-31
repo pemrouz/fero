@@ -1059,8 +1059,8 @@ fn a_hand_in_bent_past_one_law_is_refused_by_name() {
         let mut b = h.clone();
         b.changes.last_mut().unwrap().1.mark = true;
         refused(&b, Refused::BadMark, &name);
-        // A touch, and a room write, each legal in an ask of its own: a
-        // hand-in holds neither.
+        // A touch, and a room write: each legal in an ask of its own and in
+        // a hand-in, but in none taken whole.
         let row =
             |ty: Type, value: Option<Value>| Change { ty, rows: vec![Step::Number(7)], path: vec![], at: None, value };
         let touch =
@@ -1069,7 +1069,14 @@ fn a_hand_in_bent_past_one_law_is_refused_by_name() {
         for (own, why) in [(touch, Refused::BadOp), (room, Refused::BadRoom)] {
             assert_eq!(ask_write_fault(&own), None);
             let mut b = h.clone();
-            b.changes.last_mut().unwrap().1 = own;
+            b.changes.truncate(1);
+            b.changes[0].1 = own;
+            b.whole = false;
+            assert_eq!(hand_in_fault(&b), None, "{name}");
+            let mut bytes = Vec::new();
+            put_hand_in(&mut bytes, &b);
+            assert_eq!(read_hand_in(&bytes).as_ref(), Ok(&b), "{name}");
+            b.whole = true;
             refused(&b, why, &name);
         }
         // The file's changes after a named code that is not `threw`.

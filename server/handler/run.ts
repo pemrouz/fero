@@ -30,8 +30,7 @@
 // the run's end waits for it as for an own ask. `ctx.signal` aborts once the handler has settled,
 // or the run's group or resource went first (`methods.3`).
 //
-// Not built yet, each refused `bad-arg` where it is called: `connect`, `changes`, and `touch`
-// (spec/SURFACE.md 7.2 item 28).
+// `connect` and `changes` are refused `bad-arg` where they are called (spec/METHODS.md pick 24).
 import { isFn, lens, type LensHost } from '../../client/src/lens.ts'
 import { runSetFn, setFnAtIssue } from '../../client/src/setfn.ts'
 import { type Printer } from '../../client/src/fault.ts'
@@ -42,8 +41,9 @@ import { FeroError, fromWire, refused } from '../../client/src/error.ts'
 import { type Ack, Handle, ended } from '../../client/src/handle.ts'
 import { type Unread, wordOf } from '../../client/src/unread.ts'
 import { depthOf, stepOf } from '../../client/src/key.ts'
-import { IN_HANDLER, type Tally, ackOf, encodeWrite, itemAtIssue, optsOf, refusalOf } from '../../client/src/write.ts'
+import { IN_HANDLER, type Item, type Tally, ackOf, encodeWrite, itemAtIssue, optsOf, refusalOf, touchAtIssue } from '../../client/src/write.ts'
 import { batchAtIssue } from '../../client/src/batch.ts'
+import { roomAtIssue } from '../../client/src/room.ts'
 import type { Step } from '../../client/src/codec/change.ts'
 import type { AskBody } from '../../client/src/codec/ask.ts'
 import type { Answer } from '../../client/src/codec/answer.ts'
@@ -60,12 +60,11 @@ import type { Client } from '../../client/src/client.ts'
 import type { Resource } from '../../client/src/opens.ts'
 import type { Stream } from '../../client/src/stream.ts'
 
-/**
- * The hint of a handler's room write on a room of its own group, refused while nothing orders a
- * handler's writes (spec/SURFACE.md 5.9, the client's room forms, item 4; 7.3 item 21, the owner's
- * to reword).
- */
-export const ROOM_OWN = 'Write this room from a client, or from a handler of another group: in a handler of its own group a room write is not built yet.'
+/** What does the work of each verb a handler has not (spec/METHODS.md pick 24). */
+const INSTEAD = {
+  connect: 'Read with get(), or wait for a value with get({ when }): a link made in a handler would live as long as its one call.',
+  changes: 'Read the changes on the handle its open gave, outside the handler.',
+}
 
 /** What a handler is given beside its argument. */
 export interface Ctx {
@@ -270,17 +269,15 @@ export class Run {
 
   #host(): LensHost {
     const name = this.place.name
-    const later = (what: string): FeroError =>
-      refused('bad-arg', name, { detail: `${what} in a handler`, hint: `Leave ${what} out of the handler: it is not built there yet.` })
+    const none = (verb: 'connect' | 'changes'): FeroError => refused('bad-arg', name, { detail: `${verb}() in a handler`, hint: INSTEAD[verb] })
     return {
       name,
       // `every`: line.2's not-held is not a server's refusal, since a server serves the resource,
       // though it may host some of its groups only and so not hold every row (READS.md pick 18).
       every: true,
       write: (steps, verb, value, opts, assign) => {
-        // A room's verbs, on a lens of one step of a resource held at depth 2: an own ask, refused
-        // on a room of the run's own group (`#room`; spec/SURFACE.md 5.9, the client's room
-        // forms, item 4). An assignment is `bad-path`.
+        // A room's verbs, on a lens of one step of a resource held at depth 2 (`#room`). An
+        // assignment is `bad-path`.
         const room = !assign && steps.length === 1 && depthOf(name) === 2
         const type = verb === 'set' ? 'update' : 'remove'
         const made = this.#late('write') ?? (room ? this.#room(steps, type, value, opts)
@@ -289,13 +286,11 @@ export class Run {
         if (assign && made instanceof Error) throw made
         return this.#given(made, verb, steps, assign)
       },
-      // A hand-in's cap is reckoned from its bytes, and a touch's record holds the row's value:
-      // so not built in a handler yet (spec/SURFACE.md 7.2 item 28).
-      touch: (steps) => this.#given<Ack>(later('touch()'), 'touch', steps),
+      touch: (steps, opts) => this.#given(this.#late('write') ?? this.#checked(touchAtIssue(name, steps, opts)), 'touch', steps),
       call: (steps, method, arg, opts) => this.#given(this.#late('call') ?? this.#call(steps, method, arg, opts), wordOf(method), steps),
       get: (steps, args) => this.#get(steps, args, this.#handler),
-      connect: () => { throw later('connect()') },
-      changes: () => { throw later('changes()') },
+      connect: () => { throw none('connect') },
+      changes: () => { throw none('changes') },
     }
   }
 
@@ -398,24 +393,14 @@ export class Run {
 
   /**
    * A room write from the handler: checked and encoded once by the client's room path
-   * (client/src/room.ts), an own ask on the run's stream. A hand-in carries no room write, since
-   * its removes are known only once the judge reads the room; so a room of the run's own group,
-   * whose rows' writes go down in the run's hand-in, could take it in another order than made,
-   * and is refused `bad-arg` while nothing orders a handler's writes. A room of the other group,
-   * or any room in a root call's run, goes: the run's writes to its rows are own asks in the same
-   * stream and slot, numbered in the order made (spec/SURFACE.md 5.9, the client's room forms,
-   * item 4).
+   * (client/src/room.ts), then sent as any write of the run is, with the run's writes to that
+   * room's rows and in the order made: in the hand-in for a room of its own group, else an own
+   * ask (spec/METHODS.md pick 22).
    */
   #room(steps: readonly unknown[], type: 'update' | 'remove', rows: unknown, opts: unknown): Handle<Ack> | Error {
-    const name = this.place.name
-    const late = this.#late('write')
-    if (late !== null) return late
-    // A step the room path refuses (not text or a number) goes on to its refusal there.
-    const room = stepOf(steps[0])
-    if ((typeof room === 'string' || typeof room === 'number') && !this.#outside(room)) {
-      return refused('bad-arg', name, { key: [String(room)], detail: 'a room write in a handler of the room\'s own group', hint: ROOM_OWN })
-    }
-    return this.#ownAsk((c, res, stream) => c.room(res, steps, type, rows, opts, stream))
+    if (this.#outside(steps[0])) return this.#ownAsk((c, res, stream) => c.room(res, steps, type, rows, opts, stream))
+    const r = roomAtIssue(this.place.name, steps, type, rows, opts, this.#tally)
+    return r instanceof FeroError ? r : this.#hands(r.key.text, r.body)
   }
 
   /**
@@ -454,16 +439,26 @@ export class Run {
     if (o instanceof FeroError) return o
     if (o.from !== undefined) return refused('bad-arg', name, { detail: 'a from in a handler', hint: 'Leave from out: only a running deriver\'s write carries it.' })
     // A handler's stream has no lease yet, so its while is bad-arg (spec/SURFACE.md 5.17 pick 1; the server page's 2.12).
-    const w = itemAtIssue(name, steps, type, value, o, IN_HANDLER)
+    return this.#checked(itemAtIssue(name, steps, type, value, o, IN_HANDLER))
+  }
+
+  /**
+   * A write its checks passed, or their refusal. A row of the run's own group goes down in a
+   * hand-in, in its slot leader's stream; any other write is an own ask in the run's stream
+   * (`stream-numbers.12`). Every check comes first, so a refusal is the same on either row and
+   * makes no stream.
+   */
+  #checked(w: Item | FeroError): Handle<Ack> | Error {
     if (w instanceof FeroError) return w
-    // A row of the run's own group goes down in a hand-in, in its slot leader's stream; any other
-    // write is an own ask in the run's stream (`stream-numbers.12`). Every check comes first, so a
-    // refusal is the same on either row and makes no stream.
     if (this.#outside(w.key.rows[0])) return this.#ownAsk((c, res, stream) => c.writeChecked(res, w, stream))
-    const body = encodeWrite(name, w, false, this.#tally)
-    if (body instanceof FeroError) return body
-    const handle = new Handle<Ack>(name)
-    this.#waiting.push({ number: this.#next++, body, handle, key: w.key.text, whole: null })
+    const body = encodeWrite(this.place.name, w, false, this.#tally)
+    return body instanceof FeroError ? body : this.#hands(w.key.text, body)
+  }
+
+  /** One write for the run's next hand-in, with the run's next number. */
+  #hands(key: readonly string[], body: AskBody): Handle<Ack> {
+    const handle = new Handle<Ack>(this.place.name)
+    this.#waiting.push({ number: this.#next++, body, handle, key, whole: null })
     this.place.poke?.()
     return handle
   }
@@ -617,7 +612,7 @@ export class Run {
       m.handle.end(true, ackOf(m.key, said, m.body, null))
       return true
     }
-    m.handle.end(false, refusalOf(said, { outcome: said.code === UNKNOWN ? 'unknown' : 'refused', resource: this.place.name, key: m.key }))
+    m.handle.end(false, refusalOf(said, { outcome: said.code === UNKNOWN ? 'unknown' : 'refused', resource: this.place.name, key: m.key }, m.body))
     return true
   }
 

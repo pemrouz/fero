@@ -1,0 +1,37 @@
+= {"form":"hand-in","resource":"00000000000000000000000000000000","group":"1","link":"7","ask":"3","outcome":["goes"],"changes":[{"number":"1","change":{"type":"update","rows":[["text","u1"]],"path":[],"at":null,"value":["undefined"]},"guard":["none"],"ttl":"1000","op":["touch"]},{"number":"2","change":{"type":"update","rows":[["text","u1"]],"path":[],"at":null,"value":["undefined"]},"guard":["none"],"op":["touch"]},{"number":"3","change":{"type":"update","rows":[["text","g1"]],"path":[],"at":null,"value":["object",[["u1",["int","1"]]]]},"guard":["none"],"room":true},{"number":"4","change":{"type":"remove","rows":[["text","g1"]],"path":[],"at":null,"value":null},"guard":["none"],"room":true}]}
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 10.2 field 1 group: the resource id, 16 bytes, zero as the simulator's groups have
+01 00                 # SHAPES 10.2 field 1 group: the group number, u16, 1
+07 00 00 00           # SHAPES 10.2 field 2 link: u32, 7
+03                    # SHAPES 10.2 field 2 ask number: 3
+00                    # SHAPES 10.2 field 3 outcome 0: the handler goes on
+04                    # SHAPES 10.2 field 6 count: 4 changes
+01                    # SHAPES 10.2 field 6 the change's number in the run: 1
+80                    # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 kind byte: type 0 update, record kind 0, no at, no mark, bit 7 more flags
+21                    # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 more flags, as SHAPES 5.2 field 3: bits 0 and 5, a ttl and an op follow the guard
+01 01 02 75 31        # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: row key, 1 step, "u1"
+00                    # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: field path, 0 steps
+02                    # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: the value, undefined
+00                    # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 15 guard kind 0: none
+e8 07                 # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 20 ttl: 1000 ms
+06                    # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 16 op kind 6: touch
+02                    # SHAPES 10.2 field 6 the change's number in the run: 2
+80                    # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 kind byte: type 0 update, record kind 0, no at, no mark, bit 7 more flags
+20                    # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 more flags, as SHAPES 5.2 field 3: bit 5, an op follows the guard
+01 01 02 75 31        # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: row key, 1 step, "u1"
+00                    # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: field path, 0 steps
+02                    # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: the value, undefined
+00                    # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 15 guard kind 0: none
+06                    # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 16 op kind 6: touch
+03                    # SHAPES 10.2 field 6 the change's number in the run: 3
+80                    # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 kind byte: type 0 update, record kind 0, no at, no mark, bit 7 more flags
+40                    # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 more flags, as SHAPES 5.2 field 3: bit 6, a room write (spec/SURFACE.md 5.9)
+01 01 02 67 31        # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: row key, 1 step, "g1", the room
+00                    # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: field path, 0 steps
+08 01 02 75 31 05 02  # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: the value, the room's rows, an object of 1 key, "u1", its row int 1
+00                    # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 15 guard kind 0: none
+04                    # SHAPES 10.2 field 6 the change's number in the run: 4
+82                    # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 kind byte: type 2 remove, record kind 0, no at, no mark, bit 7 more flags
+40                    # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 more flags, as SHAPES 5.2 field 3: bit 6, a room write (spec/SURFACE.md 5.9)
+01 01 02 67 31        # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: row key, 1 step, "g1", the room
+00                    # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: field path, 0 steps
+00                    # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 15 guard kind 0: none

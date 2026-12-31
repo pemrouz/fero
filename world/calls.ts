@@ -41,7 +41,7 @@ import { install, mono, uninstall } from '../client/src/world.ts'
 import { readCall } from './bytes.ts'
 import { CALL_KINDS, type LineRecord, type SeedTrace, type ServerTrace, TAPE, calledOf, entriesOf, events, isInput, layout, lineView } from './tape.ts'
 import { type RunInfo, type Sim, type Threads, PROJECT } from './wasm.ts'
-import { OWN, methodTable } from './server-app.ts'
+import { OWN, methodTable, sendWrite } from './server-app.ts'
 import { LifeGiven, RunGiven } from './given.ts'
 import { NOTES } from '../server/test/notes.ts'
 import { type Hand, readHand } from '../server/test/hands.ts'
@@ -62,7 +62,7 @@ export type Tables = (name: string) => Readonly<Record<string, Handler>> | null
  */
 export const worldTables: Tables = (name) => (name === OWN
   ? methodTable((at, v) => {
-    const h = at.set(v)
+    const h = sendWrite(at, v)
     h.then(() => {}, () => {})
     return h
   }, async (at, _ack, o) => { await at.get({ version: true, ...o }) }) as unknown as Readonly<Record<string, Handler>>

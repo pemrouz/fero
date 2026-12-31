@@ -15,7 +15,7 @@ import type { Ctx } from '../handler/run.ts'
 import type { Hand } from './hands.ts'
 import { answer, answerItem, aroundMain, callItem, leadership, opened, outcome, settle, take, type Script } from './stub.ts'
 import { Client } from '../../client/src/client.ts'
-import { CONFLICT, DONE, FENCED, UNKNOWN } from '../../client/src/codec/code.ts'
+import { BAD_ARG, CONFLICT, DONE, FENCED, UNKNOWN } from '../../client/src/codec/code.ts'
 import { FeroError, refused } from '../../client/src/error.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 import { type Ack } from '../../client/src/handle.ts'
@@ -211,26 +211,28 @@ test('a loss, or a gain in a later term, ends the group\'s runs: their writes wa
   })
 })
 
-test('a write after its run ended, or with a from, is refused at issue; touch() and connect() are not built in a handler', async () => {
+test('a write after its run ended, or with a from, is refused at issue; connect() and changes() in a handler are bad-arg, their hints naming what does the work (spec/METHODS.md pick 24)', async () => {
   await withMain(async (line, m) => {
     let late: (() => unknown) | null = null
     const got: string[] = []
     await open(line, m, {
       tries(_v: unknown, ctx: Ctx) {
-        const root = ctx.data as Record<string, { set(v: unknown, o?: unknown): PromiseLike<Ack>, touch(o: unknown): PromiseLike<unknown>, connect(): unknown }>
-        const mine = root[P0] as { set(v: unknown, o?: unknown): PromiseLike<Ack>, touch(o: unknown): PromiseLike<unknown>, connect(): unknown }
-        got.push('from', 'touch', 'connect')
-        const results = [mine.set(1, { from: {} }), mine.touch('1s')]
-        try { mine.connect() } catch (e) { got.push(code(e)) }
-        late = () => mine.set(2)
-        return Promise.all(results.map((r) => outcome(r).then(code)))
+        type W = { set(v: unknown, o?: unknown): PromiseLike<Ack>, touch(): PromiseLike<Ack>, connect(): unknown, changes(): unknown }
+        const mine = (ctx.data as Record<string, W>)[P0] as W
+        for (const verb of ['connect', 'changes'] as const) {
+          try { mine[verb]() } catch (e) { got.push(code(e), (e as FeroError).hint ?? '') }
+        }
+        late = () => [mine.set(2), mine.touch()]
+        return outcome(mine.set(1, { from: {} })).then(code)
       },
     })
     await call(line, m, 0, 'tries', null)
     const hands = finish(line, m)
-    assert.deepEqual(hands.map(brief), [[['ended', ['bad-arg refused', 'bad-arg refused']], []]])
-    assert.equal(got[3], 'bad-arg refused')
-    assert.equal(code(await outcome(late!() as PromiseLike<Ack>)), 'unknown refused')
+    assert.deepEqual(hands.map(brief), [[['ended', 'bad-arg refused'], []]])
+    assert.deepEqual([got[0], got[2]], ['bad-arg refused', 'bad-arg refused'])
+    assert.match(got[1] as string, /get\(\{ when \}\)/)
+    assert.match(got[3] as string, /outside the handler/)
+    for (const w of late!() as PromiseLike<Ack>[]) assert.equal(code(await outcome(w)), 'unknown refused')
   })
 })
 
@@ -841,9 +843,10 @@ test('A2\'s S1 and C2: in a handler, a batch is checked as a client\'s, and a fi
   })
 })
 
-test('C5 (spec/SURFACE.md 5.13 pick 12): a handler\'s set and batch item take a ttl and an expired guard, which go down in its hand-in; its touch is bad-arg there (7.2 item 28), and a remove\'s, a merge\'s or a bad ttl is refused', async () => {
+test('C5 (spec/SURFACE.md 5.13 pick 12): a handler\'s set, touch and batch item take a ttl and an expired guard, which go down in its hand-in (spec/METHODS.md pick 21), and a remove\'s, a merge\'s, a field\'s or a bad ttl is refused', async () => {
   await withMain(async (line, m) => {
     const got: string[] = []
+    let kept: PromiseLike<Ack> | null = null
     await open(line, m, {
       ttl(_v: unknown, ctx: Ctx) {
         type W = { set(v: unknown, o?: unknown): PromiseLike<Ack>, remove(o?: unknown): PromiseLike<Ack>, touch(o?: unknown): PromiseLike<Ack> }
@@ -852,21 +855,30 @@ test('C5 (spec/SURFACE.md 5.13 pick 12): a handler\'s set and batch item take a 
         void row.set({ a: 1 }, { ttl: '30s' })
         void row.n!.set(2, { if: { expired: true } })
         void row.set(3, { ttl: 5, if: { expired: true } })
+        void row.touch({ ttl: '1h', if: { present: true } })
+        kept = row.touch()
         void (ctx.batch as Batch)([{ key: [P0], value: 4, ttl: 9 }, { key: [P0, 'b'], value: 5, if: { expired: true } }])
-        const refusedHere = [row.touch({ ttl: 5 }), row.remove({ ttl: 5 }), row.set(op.merge({ a: 1 }), { ttl: 5 }), row.set(1, { ttl: 0 }), row.n!.set(1, { ttl: 5 })]
+        const refusedHere = [row.n!.touch({ ttl: 5 }), row.remove({ ttl: 5 }), row.set(op.merge({ a: 1 }), { ttl: 5 }), row.set(1, { ttl: 0 }), row.n!.set(1, { ttl: 5 })]
         return Promise.all(refusedHere.map((r) => outcome(r).then((x) => { got.push(x instanceof FeroError ? x.hint : String(x)); return code(x) })))
       },
     })
     await call(line, m, 3, 'ttl', null)
     const hands = finish(line, m)
     assert.deepEqual(hands.map(brief), [
-      ['goes', [[1, [P0], [], { a: 1 }], [2, [P0], ['n'], 2], [3, [P0], [], 3]]],
-      ['goes', [[4, [P0], [], 4], [5, [P0], ['b'], 5]]],
-      [['ended', ['bad-arg refused', 'bad-arg refused', 'field-ttl refused', 'bad-arg refused', 'field-ttl refused']], []],
+      ['goes', [[1, [P0], [], { a: 1 }], [2, [P0], ['n'], 2], [3, [P0], [], 3], [4, [P0], [], undefined], [5, [P0], [], undefined]]],
+      ['goes', [[6, [P0], [], 4], [7, [P0], ['b'], 5]]],
+      [['ended', ['bad-path refused', 'bad-arg refused', 'field-ttl refused', 'bad-arg refused', 'field-ttl refused']], []],
     ])
     assert.deepEqual(hands.flatMap((h) => h.changes.map((c) => [c.write.ttl, c.write.guard.kind])),
-      [[30_000, 'none'], [undefined, 'expired'], [5, 'expired'], [9, 'none'], [undefined, 'expired']])
-    assert.match(got[0] as string, /touch\(\) out of the handler: it is not built there yet/)
+      [[30_000, 'none'], [undefined, 'expired'], [5, 'expired'], [3_600_000, 'present'], [undefined, 'none'], [9, 'none'], [undefined, 'expired']])
+    assert.deepEqual(hands[0]?.changes.map((c) => c.write.op?.kind), [undefined, undefined, undefined, 'touch', 'touch'])
+    assert.match(got[0] as string, /a field has no touch/)
+    // The leader's bad-arg of a touch with no ttl, a row with no end, says so as a client's does.
+    await answerWrite(line, m, 3, 5, BAD_ARG)
+    const e = await outcome(kept!)
+    assert.ok(e instanceof FeroError)
+    assert.deepEqual([e.code, e.key], ['bad-arg', [P0]])
+    assert.match(e.hint ?? '', /Give the ttl/)
   })
 })
 

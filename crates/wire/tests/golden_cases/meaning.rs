@@ -5,7 +5,7 @@
 
 use wire::ask::{
     put_ask_mark, put_ask_marked_write, put_ask_more_write, put_ask_room_write, put_ask_tied_write, put_ask_write,
-    Guard, Item, Write,
+    Guard, Item, Write, TTL_KEPT,
 };
 use wire::batch::{self, Head};
 use wire::change::{put_change, put_steps, Change, Step, Steps, Type};
@@ -325,6 +325,8 @@ pub fn put_one(out: &mut Vec<u8>, c: &C<'_>, guard: Guard<'_>, marked: bool, x: 
         b
     });
     let value = value.as_deref();
+    // A touch with no ttl reads as one that keeps its row's.
+    let x = if x.ttl == TTL_KEPT { X { ttl: 0, ..x } } else { x };
     if x.tie {
         assert!(!x.room, "no golden write ties a room write");
         return put_ask_tied_write(out, marked, c.ty, c.rows, c.path, c.at, value, guard, x.ttl, x.op);

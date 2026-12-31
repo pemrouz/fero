@@ -711,6 +711,8 @@ impl<'a> Reader<'a> {
         let guard = r.guard_by_structure()?;
         let ttl = if more & MORE_TTL != 0 { r.ttl()? } else { 0 };
         let op = if more & MORE_OP != 0 { Some(r.op_by_structure()?) } else { None };
+        // As the strict read has it: a touch with no ttl keeps its row's.
+        let ttl = if ttl == 0 && op == Some(Op::Touch) { TTL_KEPT } else { ttl };
         *self = r;
         let (room, tie) = (more == MORE_ROOM, more & MORE_TIE != 0);
         Ok(Write { change, guard, marked: kind & HAS_MARK != 0, op, room, ttl, tie, next: &[] })

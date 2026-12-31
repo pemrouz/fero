@@ -11,7 +11,8 @@
 mod draw;
 
 use draw::Rng;
-use wire::ask::{put_ask_mark, put_ask_marked_write, put_ask_write, put_guard, Guard, Write, MORE_OP, MORE_TTL};
+use wire::ask::{put_ask_mark, put_ask_marked_write, put_ask_room_write, put_ask_touch, put_ask_write, put_guard};
+use wire::ask::{Guard, Write, MORE_OP, MORE_ROOM, MORE_TTL, TTL_KEPT};
 use wire::change::{put_change, Step, Type};
 use wire::hand::{self, put_hand_in_as, put_number, HandIn, HandWrite, Head, Outcome};
 use wire::num::put_varint;
@@ -54,9 +55,12 @@ fn lay_write(out: &mut Vec<u8>, w: &Write<'_>) {
     let rows: Vec<Step<'_>> = c.rows().collect();
     let path: Vec<Step<'_>> = c.path().collect();
     let mark_bit = if w.marked { HAS_MARK } else { 0 };
-    // A change may carry a ttl (more-flags bit 0), and since its A2 an op
-    // (bit 5): each after the guard, the ttl first.
-    let more = if w.ttl != 0 { MORE_TTL } else { 0 } | if w.op.is_some() { MORE_OP } else { 0 };
+    // A change may carry a ttl (more-flags bit 0) and an op (bit 5), each
+    // after the guard, the ttl first; or be a room write (bit 6).
+    let ttl = if w.ttl == TTL_KEPT { 0 } else { w.ttl };
+    let more = if ttl != 0 { MORE_TTL } else { 0 }
+        | if w.op.is_some() { MORE_OP } else { 0 }
+        | if w.room { MORE_ROOM } else { 0 };
     let more_bit = if more != 0 { HAS_MORE } else { 0 };
     out.push(c.ty().code() | if c.at().is_some() { HAS_AT } else { 0 } | mark_bit | more_bit);
     if more != 0 {
@@ -64,8 +68,8 @@ fn lay_write(out: &mut Vec<u8>, w: &Write<'_>) {
     }
     put_change(out, &rows, &path, c.at(), c.value());
     put_guard(out, w.guard);
-    if w.ttl != 0 {
-        put_varint(out, w.ttl);
+    if ttl != 0 {
+        put_varint(out, ttl);
     }
     if let Some(op) = w.op {
         put_op(out, op);
@@ -116,6 +120,23 @@ fn write_bytes(ty: Type, rows: &[Step<'_>], path: &[Step<'_>], value: Option<&[u
 /// A write that sets row `u1` to null, with no guard: 9 bytes.
 fn u1_null() -> Vec<u8> {
     write_bytes(Type::Update, &U1, &[], Some(&NULL), Guard::None)
+}
+
+/// A touch of row `u1`, `absent` its guard; a `ttl` of 0 is none.
+fn touch_bytes(ttl: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    put_ask_touch(&mut out, &U1, Guard::Absent, ttl);
+    out
+}
+
+/// A room's rows, `u1` its one: 1.
+const ROOM_ROWS: [u8; 7] = [0x08, 0x01, 0x02, 0x75, 0x31, 0x05, 0x02];
+
+/// A room write on room `u1`.
+fn room_bytes(ty: Type, rows: Option<&[u8]>) -> Vec<u8> {
+    let mut out = Vec::new();
+    put_ask_room_write(&mut out, ty, &U1, &[], None, rows, Guard::None);
+    out
 }
 
 fn v(epoch: u32, seq: u64) -> Version {
@@ -308,6 +329,31 @@ fn a_marked_write_and_a_bare_mark_are_no_change_of_a_hand_in() {
     assert!(Reader::new(&bare).ask_item(&mut Keys::new()).is_ok());
     assert_eq!(refusal_of(&lay(&HEAD, Outcome::Goes, &[(1, bare.clone())])), Refused::BadKind);
     assert_eq!(refusal_of(&lay(&HEAD, Outcome::Ended(&NULL), &[(1, u1_null()), (2, bare)])), Refused::BadKind);
+}
+
+/// A touch, with a ttl and with none, and a room write (spec/METHODS.md
+/// picks 21 to 23) are changes in their ask's form, and say that the
+/// hand-in may log more than its bytes, as a merge does. In a hand-in taken
+/// whole each is refused by its name.
+#[test]
+fn a_touch_and_a_room_write_are_changes_of_a_hand_in_not_taken_whole() {
+    let plain = hand::read(&lay(&HEAD, Outcome::Goes, &[(1, u1_null())]), &mut Keys::new()).map(|h| h.grows());
+    assert_eq!(plain, Ok(false));
+    for (write, why) in [
+        (touch_bytes(0), Refused::BadOp),
+        (touch_bytes(30_000), Refused::BadOp),
+        (room_bytes(Type::Update, Some(&ROOM_ROWS)), Refused::BadRoom),
+        (room_bytes(Type::Remove, None), Refused::BadRoom),
+    ] {
+        for changes in [vec![(1, write.clone())], vec![(1, u1_null()), (4, write.clone()), (5, u1_null())]] {
+            let bytes = lay(&HEAD, Outcome::Goes, &changes);
+            let mut keys = Keys::new();
+            let h = hand::read(&bytes, &mut keys).unwrap();
+            assert!(h.grows(), "{why:?}");
+            assert_eq!(again(&h), bytes, "{why:?}: one legal form");
+            assert_eq!(refusal_of(&lay_as(true, &HEAD, Outcome::Goes, &changes)), why, "taken whole");
+        }
+    }
 }
 
 #[test]
@@ -695,7 +741,10 @@ fn the_walk_gives_what_the_strict_read_gave() {
     let rest = [Guard::Present, Guard::Expired, Guard::Version(v(0, 0))]
         .map(|g| write_bytes(Type::Remove, &U1, &[Step::Text("x")], None, g));
     let mut changes = vec![(1, equals), (2, lock), (3, insert), (4, u1_null())];
-    changes.extend(rest.into_iter().zip(5..).map(|(w, n)| (n, w)));
+    // A touch with no ttl keeps its row's, by either read; and room writes.
+    let rows =
+        [touch_bytes(0), touch_bytes(9), room_bytes(Type::Update, Some(&ROOM_ROWS)), room_bytes(Type::Remove, None)];
+    changes.extend(rest.into_iter().chain(rows).zip(5..).map(|(w, n)| (n, w)));
     let bytes = lay(&HEAD, Outcome::Ended(&wide), &changes);
     let mut keys = Keys::new();
     let h = hand::read(&bytes, &mut keys).unwrap();
@@ -743,8 +792,22 @@ impl Rng {
         ])
     }
 
-    /// One write of an ask, never marked.
-    fn write(&mut self) -> Vec<u8> {
+    /// One write of an ask, never marked. `alone`: its hand-in is not taken
+    /// whole, so it may be a touch or a room write.
+    fn write(&mut self, alone: bool) -> Vec<u8> {
+        let kind = if alone { self.below(8) } else { 7 };
+        if kind < 2 {
+            let (row, guard, mut out) = (self.step(), self.guard(), Vec::new());
+            if kind == 0 {
+                let ttl = *self.pick(&[0, 1, 30_000]);
+                put_ask_touch(&mut out, &[row], guard, ttl);
+            } else if self.below(2) == 0 {
+                put_ask_room_write(&mut out, Type::Remove, &[row], &[], None, None, Guard::None);
+            } else {
+                put_ask_room_write(&mut out, Type::Update, &[row], &[], None, Some(&[0x08, 0x00]), Guard::None);
+            }
+            return out;
+        }
         let ty = *self.pick(&[Type::Update, Type::Insert, Type::Remove]);
         let at = (ty == Type::Insert && self.below(2) == 0).then(|| self.step());
         let value = (ty != Type::Remove).then(|| self.value());
@@ -783,14 +846,15 @@ impl Rng {
         // Of the refusals, only `threw` comes with changes.
         let bare = none || matches!(outcome, Outcome::Refused { code, .. } if code != THREW);
         let count = if bare { 0 } else { self.below(4) };
+        // A whole hand-in now and then, never of group "none".
+        let whole = !none && self.below(4) == 0;
         let changes: Vec<(u64, Vec<u8>)> = (0..count)
             .map(|_| {
                 number += *self.pick(&[1, 1, 2, 128, 1 << 40]);
-                (number, self.write())
+                (number, self.write(!whole))
             })
             .collect();
-        // A whole hand-in now and then, never of group "none".
-        lay_as(!none && self.below(4) == 0, &head, outcome, &changes)
+        lay_as(whole, &head, outcome, &changes)
     }
 }
 
@@ -981,7 +1045,7 @@ fn a_code_drawn_from_the_whole_byte_reads_only_as_the_page_says() {
         let changes: Vec<(u64, Vec<u8>)> = (0..count)
             .map(|_| {
                 number += *rng.pick(&[1, 2, 300]);
-                (number, rng.write())
+                (number, rng.write(true))
             })
             .collect();
         let outcome = Outcome::Refused { code, reason: rng.value() };

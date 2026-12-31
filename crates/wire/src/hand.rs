@@ -46,11 +46,12 @@
 //! ([`Refused::BadMark`]), and so is a bare mark ([`Refused::BadKind`]),
 //! as [`Reader::ask_write`] refuses one.
 //!
-//! **No touch.** A change may carry a ttl as an ask's write does, but never
-//! a touch (op kind 6): a hand-in's cap is reckoned from its bytes before
-//! any row is read, and a touch's record holds its row's value
-//! (spec/SURFACE.md 5.13 pick 7). The read refuses one
-//! ([`Refused::BadOp`]).
+//! **A touch or a room write** (op kind 6; more-flags bit 6) is a change
+//! like any other, in its ask's form, but for one hand-in: one taken whole
+//! holds neither ([`Refused::BadOp`], [`Refused::BadRoom`]). Each logs rows
+//! its bytes do not hold, so it is measured only as it is judged
+//! ([`HandIn::grows`]; spec/METHODS.md pick 23), and a hand-in taken whole
+//! is never split.
 //!
 //! **No tie.** A change is in the slot leader's own stream, stream 0, which
 //! no lease binds, so a change with more-flags bit 1 is refused
@@ -99,6 +100,7 @@ use crate::ask::Write;
 use crate::code::{is_named, DONE, THREW};
 use crate::cursor::Slots;
 use crate::num::{put_u16, put_u32, put_varint, Reader};
+use crate::op::Op;
 use crate::value::Keys;
 use crate::Refused;
 
@@ -297,7 +299,7 @@ pub struct HandIn<'a> {
     outcome: Outcome<'a>,
     places: Option<Slots<'a>>,
     whole: bool,
-    merges: bool,
+    grows: bool,
     writes: Writes<'a>,
     bytes: &'a [u8],
 }
@@ -330,13 +332,13 @@ impl<'a> HandIn<'a> {
         self.whole
     }
 
-    /// Whether a change of it carries a merge (op kind 5; spec/SURFACE.md
-    /// 5.9), whose records are more than its bytes say, so the kernel's cap
-    /// reckons each change's most.
+    /// Whether a change of it is a merge, a room write (spec/SURFACE.md
+    /// 5.9) or a touch (5.13), whose records are more than its bytes say,
+    /// so the kernel's cap measures each change before it is judged.
     #[inline]
     #[must_use]
-    pub const fn merges(&self) -> bool {
-        self.merges
+    pub const fn grows(&self) -> bool {
+        self.grows
     }
 
     /// Field 6's count: how many changes it holds.
@@ -377,7 +379,8 @@ impl<'a> Reader<'a> {
     /// above the number before it, and for group "none" with outcome 0 or
     /// with a change;
     /// [`Refused::BadMark`] for a marked write, once the write has read;
-    /// [`Refused::BadOp`] for a touch; [`Refused::BadKind`] for a tie;
+    /// [`Refused::BadOp`] and [`Refused::BadRoom`] for a touch and a room
+    /// write in a hand-in taken whole; [`Refused::BadKind`] for a tie;
     /// [`Refused::PastEnd`] for bytes that end inside a field or before the
     /// count of changes does; and as [`Reader::varint`], [`Reader::value`]
     /// and [`Reader::ask_write`] for its parts, a bare mark among them
@@ -434,7 +437,7 @@ impl<'a> Reader<'a> {
         // Each change takes a byte at least, so a count past the bytes left
         // ends in a refusal, never in a long loop.
         let mut last = 0;
-        let mut merges = false;
+        let mut grows = false;
         for _ in 0..count {
             // From 1, and rising: above the number before it.
             let number = r.varint()?;
@@ -446,27 +449,22 @@ impl<'a> Reader<'a> {
             if w.marked {
                 return Err(Refused::BadMark);
             }
-            // A handler's room write is an own ask: its removes are known
-            // only once the judge reads the room (spec/SURFACE.md 5.9).
-            if w.room {
-                return Err(Refused::BadRoom);
+            // A room write, and a touch: not in one taken whole (the
+            // module's "A touch or a room write").
+            let touch = w.op == Some(Op::Touch);
+            if whole && (w.room || touch) {
+                return Err(if w.room { Refused::BadRoom } else { Refused::BadOp });
             }
-            // Nor a touch: a hand-in's cap is reckoned before any row is
-            // read, and a touch's record holds its row's value
-            // (spec/SURFACE.md 5.13 pick 7).
-            if w.op == Some(crate::op::Op::Touch) {
-                return Err(Refused::BadOp);
-            }
-            // Nor a tie: stream 0 has no lease (spec/SURFACE.md 5.17).
+            // No tie: stream 0 has no lease (spec/SURFACE.md 5.17).
             if w.tie {
                 return Err(Refused::BadKind);
             }
-            merges |= w.op == Some(crate::op::Op::Merge);
+            grows |= w.room | touch | (w.op == Some(Op::Merge));
         }
         let writes = Writes { left: count, rest: r.since(first) };
         let bytes = r.since(*self);
         *self = r;
-        Ok(HandIn { head, outcome, places, whole, merges, writes, bytes })
+        Ok(HandIn { head, outcome, places, whole, grows, writes, bytes })
     }
 }
 

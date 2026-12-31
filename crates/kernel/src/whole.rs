@@ -337,9 +337,9 @@ impl Group {
     ) -> bool {
         let Some(seat) = self.admit(ask, w, own, fx) else { return false };
         let p = &ask.parts;
-        // A hand-in carries no room write, and a room write no mark: the
-        // reads refuse both, so this is a guard.
-        if own || check_mark(p.stream, w.marked).is_err() {
+        // A room write has no mark: the reads refuse one, so this is a
+        // guard.
+        if check_mark(p.stream, w.marked).is_err() {
             leave_out(ask, seat.mark, fx);
             return false;
         }

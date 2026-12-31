@@ -51,6 +51,7 @@ test('each legal golden hand-in file: its meaning writes its bytes, and its byte
   assert.ok(files.includes('hand-whole-goes.txt'), 'a hand-in taken whole is among them')
   for (const f of ['ends', 'none-ends', 'whole-ends']) assert.ok(files.includes(`hand-${f}-placed.txt`), f)
   assert.ok(files.includes('hand-ttl-op.txt'), 'a write with a ttl and one with an op are among them')
+  assert.ok(files.includes('hand-touch-room.txt'), 'and a touch and a room write')
 })
 
 test('the reader refuses every hand-in wire refuses: each bad golden file', () => {
@@ -62,19 +63,19 @@ test('the reader refuses every hand-in wire refuses: each bad golden file', () =
     assert.throws(() => readHand(bytes), Error, f)
   }
   // Taken whole with a check and on group "none" (spec/SURFACE.md 5.8 pick 7); bit 6 with no end, and
-  // places on a refusal or past 16 (spec/METHODS.md pick 20); a touch and a room write.
+  // places on a refusal or past 16 (spec/METHODS.md pick 20); a touch and a room write in one taken whole (pick 23).
   for (const f of ['whole-check', 'whole-none', 'bit-6', 'refused-placed', 'placed-17', 'touch', 'room']) assert.ok(bad.includes(`bad-hand-${f}.txt`), f)
 })
 
 /** A hand-in on group 1 that ends as `outcome`, with these writes, numbered from 1. */
-const handOf = (outcome: HandOutcome, writes: AskWrite[]): Uint8Array => {
+const handOf = (outcome: HandOutcome, writes: AskWrite[], whole = false): Uint8Array => {
   const w = new Writer(64)
-  putHandIn(w, { resource: new Uint8Array(16), group: 1, link: 7, ask: 3 }, outcome, writes.length)
+  putHandIn(w, { resource: new Uint8Array(16), group: 1, link: 7, ask: 3 }, outcome, writes.length, whole)
   writes.forEach((write, k) => putChange(w, k + 1, encodeAskItem({ kind: 'write', write }).bytes))
   return w.copy()
 }
 
-test('the reader holds each law of a hand-in\'s changes at every place: any code but threw, and any change that is marked, a touch, a room write or tied', () => {
+test('the reader holds each law of a hand-in\'s changes at every place: any code but threw, any change that is marked or tied, and a touch or a room write in one taken whole', () => {
   const set: AskWrite = { change: { type: 'update', rows: ['u1'], path: [], at: null, value: 1 }, guard: { kind: 'none' }, marked: false }
   const none = valueBytes(['undefined'])
   for (let code = 0; code < 256; code++) {
@@ -85,15 +86,19 @@ test('the reader holds each law of a hand-in\'s changes at every place: any code
       else assert.throws(read, Error, `code ${code} with ${writes.length} changes`)
     }
   }
-  const own: [AskWrite, RegExp][] = [
-    [{ ...set, marked: true }, /marked/],
-    [{ ...set, change: { ...set.change, value: undefined }, op: { kind: 'touch' } }, /touch/],
-    [{ ...set, change: { ...set.change, value: {} }, room: true }, /room write/],
-    [{ ...set, tie: true }, /tied/],
+  // Each with whether a hand-in not taken whole holds it.
+  const own: [AskWrite, RegExp, boolean][] = [
+    [{ ...set, marked: true }, /marked/, false],
+    [{ ...set, change: { ...set.change, value: undefined }, op: { kind: 'touch' } }, /touch/, true],
+    [{ ...set, change: { ...set.change, value: {} }, room: true }, /room write/, true],
+    [{ ...set, tie: true }, /tied/, false],
   ]
-  for (const [write, why] of own) {
+  for (const [write, why, reads] of own) {
     for (const writes of [[write], [write, set], [set, write], [set, set, write]]) {
-      assert.throws(() => readHand(handOf({ kind: 'goes' }, writes)), why)
+      assert.throws(() => readHand(handOf({ kind: 'goes' }, writes, true)), why)
+      const plain = () => readHand(handOf({ kind: 'goes' }, writes))
+      if (reads) assert.equal(plain().changes.length, writes.length)
+      else assert.throws(plain, why)
     }
   }
 })
