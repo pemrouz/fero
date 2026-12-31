@@ -44,6 +44,7 @@ mod ahead;
 mod common;
 mod in_part;
 mod lapses;
+mod lost;
 use common::KNOWN;
 
 extern crate alloc;

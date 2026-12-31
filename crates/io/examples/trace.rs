@@ -5,21 +5,24 @@
 //! cargo run --release -p io --example trace -- --out <folder> <dir>...
 //! ```
 //!
-//! Each dir is read as a trace (`io::tape::Trace`): a life is an epoch, on
-//! one kernel thread or several. Each thread's Node is made from its
-//! `node-<E>-<k>` and the members' names, as the tests' replay makes it,
-//! and its tape is replayed once through `sim`'s loop, which gives its sent
-//! view and its side of the line's calls; a life's line view is then the
-//! hub run again over its threads'. A world life's views come from the same
-//! code, so `world/view.ts --real` reads these as it reads a world's.
+//! Each dir is read as a trace (`io::tape::Trace`): a life is a server
+//! start, numbered from 1 in the order the root's starts began, on one
+//! kernel thread or several. Servers that share a root (spec/DISK.md
+//! 2.10) are lives of one dir that overlap in time. Each thread's Node is
+//! made from its start's `node-<k>` and the members' names, as the tests'
+//! replay makes it, and its tape is replayed once through `sim`'s loop,
+//! which gives its sent view and its side of the line's calls; a life's
+//! line view is then the hub run again over its threads'. A world life's
+//! views come from the same code, so `world/view.ts --real` reads these as
+//! it reads a world's.
 //!
 //! It writes a folder a server, `s<k>`, `k` its place in `hosts`. In it,
-//! for thread `k` of the life of epoch `E`: `<E>-<k>.tape`, its tape files
-//! joined, and `<E>-<k>.sent`, or `<E>-<k>.gap`, why it has none: it does
-//! not replay the same or cannot be replayed. For the life: `<E>.threads`,
+//! for thread `k` of life `L`: `<L>-<k>.tape`, its tape files joined, and
+//! `<L>-<k>.sent`, or `<L>-<k>.gap`, why it has none: it does not replay
+//! the same or cannot be replayed. For the life: `<L>.threads`,
 //! how its groups sat on its threads (`one`, `group`, or `shared` and the
-//! most threads that share); `<E>.lines`, its line view, or `<E>.gap`, why
-//! it has none; and `<E>.end`, when a hard kill lost a tape's end, where
+//! most threads that share); `<L>.lines`, its line view, or `<L>.gap`, why
+//! it has none; and `<L>.end`, when a hard kill lost a tape's end, where
 //! the line view ends and why. A tape that a kill left ahead of its
 //! journal, naming a row the journal has not, ends before that event: it is
 //! written so, and a line says it (SHELL 2.9).
@@ -124,7 +127,7 @@ mod linux {
     }
 
     /// One life of one dir: the dir's place among the traces, its server's
-    /// folder, its epoch, and its threads' places among the trace's lives.
+    /// folder, its number, and its threads' places among the trace's lives.
     struct Life {
         trace: usize,
         folder: PathBuf,
@@ -140,28 +143,29 @@ mod linux {
     fn run(out: &Path, dirs: &[String]) -> Result<Counts, String> {
         let read = |k: usize| Trace::read(&RealDisk, Path::new(&dirs[k])).map_err(|e| format!("{}: {e}", dirs[k]));
         let traces = at_once(dirs.len(), read).into_iter().collect::<Result<Vec<Trace>, String>>()?;
-        let (mut lives, mut seen) = (Vec::<Life>::new(), Vec::new());
+        let (mut lives, mut seen) = (Vec::<Life>::new(), Vec::<(usize, usize)>::new());
         for (t, (dir, trace)) in dirs.iter().zip(&traces).enumerate() {
-            let Some(first) = trace.lives.first() else {
+            if trace.lives.is_empty() {
                 return Err(format!("{dir}: no life wrote its node record"));
-            };
-            let me = first.made.me;
-            if seen.contains(&me) {
-                return Err(format!("{dir}: a second dir of server {me}"));
             }
-            seen.push(me);
-            let folder = out.join(format!("s{me}"));
-            if fs::read_dir(&folder).is_ok_and(|mut held| held.next().is_some()) {
-                return Err(format!("{}: holds files already; give --out a new folder", folder.display()));
-            }
-            fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
             for (k, life) in trace.lives.iter().enumerate() {
-                if life.made.me != me {
-                    return Err(format!("{dir}: life {} is server {}, not {me}", life.epoch, life.made.me));
+                // Servers of two places in `hosts` may share a root (spec/DISK.md 2.10), each its own folder here.
+                let me = life.made.me;
+                let folder = out.join(format!("s{me}"));
+                match seen.iter().find(|s| s.0 == me) {
+                    Some(&(_, of)) if of != t => return Err(format!("{dir}: a second dir of server {me}")),
+                    Some(_) => {}
+                    None if fs::read_dir(&folder).is_ok_and(|mut held| held.next().is_some()) => {
+                        return Err(format!("{}: holds files already; give --out a new folder", folder.display()));
+                    }
+                    None => {
+                        fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+                        seen.push((me, t));
+                    }
                 }
                 match lives.last_mut() {
                     Some(l) if l.trace == t && l.epoch == life.epoch => l.threads.end = k + 1,
-                    _ => lives.push(Life { trace: t, folder: folder.clone(), epoch: life.epoch, threads: k..k + 1 }),
+                    _ => lives.push(Life { trace: t, folder, epoch: life.epoch, threads: k..k + 1 }),
                 }
             }
         }

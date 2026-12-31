@@ -139,6 +139,24 @@ test('due() of a client with only not-now waits is the earliest of them, and non
   assert.equal(c.due(), null, 'none is left')
 })
 
+test('on the line a hint told retry, no-leader or moved waits the line wait too, and due() names it: a resource another server holds makes no step after step', () => {
+  for (const code of [RETRY, NO_LEADER, MOVED]) {
+    const c = new Client({ project: 'shop', wake: () => {}, line: true, now: 0, lineWait: 50 })
+    c.hold(c.resource('orders', ['line']))
+    const hints = (): { link: number, ask: Ask }[] => drained(c).asks.filter((a) => a.ask.kind === 'hint' && a.ask.check?.name === 'orders')
+    const [first] = hints()
+    assert.ok(first !== undefined)
+    c.deliver(first.link, frameOf(answerBytes({ ...answer(first.ask, code), where: code === MOVED ? 'b' : null, retryAfter: 5 })))
+    assert.equal(hints().length, 0, `${code}: not in the turn that took the answer`)
+    assert.equal(c.due(), 50, `${code}: due after the line wait`)
+    c.tick(49)
+    assert.equal(hints().length, 0, `${code}: nor before it`)
+    c.tick(50)
+    assert.deepEqual(hints().map((a) => [a.link, a.ask.copy]), [[first.link, 1]], `${code}: then once`)
+    assert.equal(c.due(), null, `${code}: nothing more is due`)
+  }
+})
+
 test('with the option off, a write answered unknown waits 50 ms, and a HELLO is sent', async () => {
   const s = new Script()
   const f = await opened(s)

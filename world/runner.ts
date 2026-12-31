@@ -21,7 +21,7 @@ import { type Draws, type Feed, type Tables, CallReplay, worldTables } from './c
 import { type Reach, Derivation, DeriveRed, livesOf } from './derive.ts'
 import type { Endpoint } from './endpoint.ts'
 import { History } from './history.ts'
-import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, hex, readHandIn, readItems, waitedBehind } from './items.ts'
+import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, WAITS, hex, readHandIn, readItems, waitedBehind } from './items.ts'
 import { type LapseCounts, type LeaseCounts, LapseRed, checkLapse, checkLease } from './lapse.ts'
 import { KIND, lineOver } from './line.ts'
 import { Fold, LogFault, readLog } from './log.ts'
@@ -33,7 +33,7 @@ import { ServerApp } from './server-app.ts'
 import { type SeedTrace, Recorder } from './tape.ts'
 import {
   type ConfigName, type WasmModule, CLIENT_TICK, CONFIG, DELIVER, END, EXTRA, HAND_FORMS, PROJECT, START, START_MS, Sim,
-  TURN, churns, directs, namesOf, rests,
+  TURN, churns, directs, rests, shares, votersOf,
 } from './wasm.ts'
 import { type ClientReach, clientReach } from './watch.ts'
 
@@ -41,7 +41,7 @@ import { type ClientReach, clientReach } from './watch.ts'
  * Pick 16's order of a take's items: each kind's rank, never falling within one take; a fresh
  * point's end after the answers; a kind 8 item in its group's notices' place.
  */
-const RANK: Readonly<Record<number, number>> = { [LEADERSHIP]: 0, [NOTICES]: 1, [AGAIN]: 1, [ANSWERS]: 2, [FRESH]: 3, [BATCH]: 4, [ENDED]: 4, [OPENED]: 5, [CALL]: 6, [MORE]: 7 }
+const RANK: Readonly<Record<number, number>> = { [LEADERSHIP]: 0, [NOTICES]: 1, [AGAIN]: 1, [ANSWERS]: 2, [FRESH]: 3, [BATCH]: 4, [ENDED]: 4, [OPENED]: 5, [WAITS]: 5, [CALL]: 6, [MORE]: 7 }
 /** The heal's calm ticks with the TypeScript clients: the resend span's top and 300 more. */
 const HEAL_TICKS = 4300
 /** A resting seed's calm ticks at least: a world client's `session.ms`, 1,500, and 300. */
@@ -326,6 +326,7 @@ export class Runner {
   #dials(): void {
     this.sim.threads(this.#o.threads)
     this.sim.readers(this.#o.readers)
+    this.sim.owed(this.#o.owed)
     if (this.#o.readers) this.sim.ringCap(1)
     if (this.#o.clients === 'typescript') this.sim.healTicks(this.#config === 'methods' ? METHODS_HEAL_TICKS : HEAL_TICKS)
     this.sim.ruleOff(this.#planted && this.#o.off !== null ? this.#o.off.id : null)
@@ -352,7 +353,10 @@ export class Runner {
     const endpoint = await import('./endpoint.ts')
     this.#endpointClass = endpoint.Endpoint
     // A server life's client renews its lease as the world's clients do.
-    this.#makeClient = (o) => new endpoint.WorldClient({ ...o, project: PROJECT })
+    // Where another server may hold a table for good, its own asks of it wait between tries as the
+    // shell has them wait; elsewhere they go again at once, for more orders.
+    const { LINE_WAIT_MS } = await import('../server/shell.ts')
+    this.#makeClient = (o) => new endpoint.WorldClient({ ...o, project: PROJECT, ...(shares(this.#config) ? { lineWait: LINE_WAIT_MS } : {}) })
     this.#sessionMs = endpoint.SESSION_MS
     // The backing, which loads `data`, only with the TypeScript clients.
     this.#lifeData = (await import('../server/backing.ts')).lifeData
@@ -865,16 +869,18 @@ export class Runner {
     if (s.marksOut > 0) this.#crashedMarks++
     s.marksOut = 0
     const d = this.#derivation
-    const say = d === null ? {} : { say: (line: string) => { d.said(s.at, line, s.app?.deriving()?.runner ?? null) } }
+    // On a shared root the opens of a table another server holds wait, and say so: that is what it is for.
+    const say = d !== null ? { say: (line: string) => { d.said(s.at, line, s.app?.deriving()?.runner ?? null) } } : shares(this.#config) ? { say: () => {} } : {}
     const make = this.#makeClient
     const client = make === null ? {} : { client: d === null ? make : (o: Parameters<MakeClient>[0]) => this.#spied(make(o), s, d) }
     const data = this.#lifeData === null ? {} : { data: this.#lifeData() }
-    const main = new Main({ founding: { voters: namesOf(this.#config) }, print: () => { this.counts.faults++ }, ...say, ...client, ...data })
+    const main = new Main({ founding: { voters: votersOf(this.#config) }, print: () => { this.counts.faults++ }, ...say, ...client, ...data })
     s.main = main
     const deriving = d === null ? null : { d, derives: cfg.derivers.includes(s.at), pause: cfg.pause ?? null, cut: (name: string) => { this.#cut(name) }, ...(cfg.after === undefined ? {} : { after: cfg.after }) }
     const extra = this.sim.extra(s.at)
     s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, this.#o.clients === 'typescript', s.life, this.#config === 'methods', deriving, cfg.points === true, this.#config === 'short', extra === null ? null : START_MS + extra, () => this.sim.wakeOwed(s.at))
     this.#apps.push(s.app)
+    if (shares(this.#config)) s.app.holds = (name) => this.sim.holds(s.at, cfg.resources.indexOf(name))
     const outputs = this.#outputs
     if (outputs !== null) s.app.opened = (name, h) => { outputs.open(s.at, s.life, name, h.data) }
     // On `still`, `--listen early` builds a listening view when the life opens `orders`; `late`, server 0's, keeps the handle's `data` for `#late`.

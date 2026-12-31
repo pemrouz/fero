@@ -103,7 +103,7 @@ The steps (`open.2`):
 
 A failed open is forgotten, so the next open of the name starts again.
 
-**A check on every link.** The first `ASK` for a resource on a new link carries the resource check. A check that did not pass, as `retry` from a server whose app has not opened the resource yet, rides the next copy there again. Until one passes there, `wrong-cluster` to an ask with no check is no verdict: the attempt goes again after the not-now wait. A `SUB` never carries one, and goes only on a link where the check was answered: a hint goes first. A check on a `SUB` would have nothing to answer it, since a resume gets no `SNAP`.
+**A check on every link.** The first `ASK` for a resource on a new link carries the resource check. A check that did not pass, as `retry` from a server whose app has not opened the resource yet, rides the next copy there again. Until one passes there, `wrong-cluster` to an ask with no check is no verdict: the attempt goes again after the not-now wait. A `SUB` never carries one, and goes only on a link where the check was answered: a hint goes first. Told `moved` there, the `SUB` goes to the server it names, as at an `END moved`. A check on a `SUB` would have nothing to answer it, since a resume gets no `SNAP`.
 
 **The handle** is `{ name, data, set, remove, touch, batch, close }`, one an open. `close()` gives true the first time. It answers only this handle's writes and calls in flight, `closed`: outcome `unknown` once a copy left, else `refused`, and their numbers become holes (2.4). The resource ends with its last handle: its selections end, reads in flight reject `closed`, and a later write is `closed` at issue. Links close only with the client's last resource, closed or refused at its open; then `#sessions` is forgotten and the lease stops, and the next open starts as the first did (`open.6`).
 
@@ -208,7 +208,7 @@ An answer that the ask cannot get is a link fault: `end`, `stale-attempt` or `em
 - A copy told `retry` or `no-leader` waits its retry-after when that is above 0. The kernel gives none, so it waits 50 ms (`NOT_NOW_MS`), one Raft tick.
 - That wait ends at once when a check's answer or a `moved` names another leader for the group than the one held, the answering copy included. A retry-after above 0 is waited in full, and a root call has no group, so it waits too.
 - Without the wait, a group with no leader was sent hundreds of copies of one write.
-- On the line (2.15) the wait is `lineWait`, 50 ms on the live shell. It covers `retry`, `no-leader`, `moved` and `unknown`, and `resend()` ends it, which the main thread calls when it hears that a leader moved. Every other answer sends a line copy again at once.
+- On the line (2.15) the wait is `lineWait`, 50 ms on the live shell. It covers `retry`, `no-leader`, `moved` and `unknown`, and `resend()` ends it, which the main thread calls when it hears that a leader moved. A hint told `retry`, `no-leader` or `moved` there waits as long, as for a resource that another server of a shared root holds; `resend()` leaves its wait. Every other answer sends a line copy again at once.
 
 #### The wait after `unknown`
 
@@ -313,7 +313,7 @@ For each record, against its slot's cursor (`selection.3`):
 | End | What the client does |
 |---|---|
 | `retry`, `backpressure`, a gap, a lost link | leaves that server (`subscribe.18`) and, after 200 ms, subscribes at another member with its cursor (`subscribe.20`) |
-| `moved` | the same, at the address it names |
+| `moved`, or its check told `moved` | the same, at the address it names |
 | `end`, `bad-cursor`, `expired` (`subscribe.22`), `redeployed`, `view-too-big`; a refused check; a version past 2^53; a number step in a key | stops, with one named fault line |
 
 A cursor is each slot's position as the server gave it, never a count of what came (`selection.2`). A lost link is never read as `expired` (`subscribe.21`). A stopped selection keeps its last value, and its links' `ready` and `closed` stay unsettled: what the app is told is the owner's (7.3 item 5). A later `connect` on it takes the stopped part again, as one fresh picture.

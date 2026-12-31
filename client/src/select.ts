@@ -100,6 +100,11 @@ export class Selections {
     for (const s of this.#subs.waitingFor(res, link)) s.sel.reads.checkRefused(s, link.address, code)
   }
 
+  /** The check on `link` for `res` was told moved: each subscription waiting on it goes to `where`, as at an `END moved`. */
+  movedCheck(res: Resource, link: Link, where: string): void {
+    for (const s of this.#subs.waitingFor(res, link)) this.#subs.again(s, where, false)
+  }
+
   // ---- For the tests ----
 
   /** How many subscriptions are not ended. */

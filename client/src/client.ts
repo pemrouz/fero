@@ -82,7 +82,7 @@ export interface ClientOptions {
   /**
    * On the line, how long a copy refused `retry` or `no-leader` waits before it goes again, in
    * ms; 0 unless given, so it goes again at once (spec/SHELL.md 2.8: the live shell's is 50).
-   * `resend()` ends every such wait at once.
+   * `resend()` ends every such wait of a write or a call at once.
    */
   lineWait?: number
 }
@@ -143,10 +143,13 @@ export class Client {
     this.span = 1000 + (((b[0] as number) | ((b[1] as number) << 8)) % 1001)
     const clock = (): number => this.#now
     const session = (): bigint => this.session.id
+    const lineWait = opts.lineWait ?? 0
+    if (!(lineWait >= 0)) throw new RangeError('fero: a line wait of no length')
     const net: Net = {
       get now() { return clock() },
       get session() { return session() },
       span: this.span,
+      lineWait,
       rt: this.rt,
       tally: this.folds,
       linkTo: (address) => this.#links.to(address),
@@ -158,12 +161,10 @@ export class Client {
       moved: (res) => { this.#behind.moved(res) },
     }
     this.#net = net
-    const lineWait = opts.lineWait ?? 0
-    if (!(lineWait >= 0)) throw new RangeError('fero: a line wait of no length')
     this.reads = new Selections(net)
     this.#behind = new Behind(this.reads)
     this.#opens = new Opens(net, this.#links, this.reads, this.#finder, (res, fresh) => { this.#attempts.learned(res, fresh) }, () => { this.#over() })
-    this.#attempts = new Attempts(net, this.#links, this.#opens, this.#streams, this.reads, this.#behind, this.tally, lineWait)
+    this.#attempts = new Attempts(net, this.#links, this.#opens, this.#streams, this.reads, this.#behind, this.tally)
     const lease = opts.line === true ? opts.lease === true : opts.lease !== false
     this.#lease = lease ? new Lease(this.sessionMs()) : null
   }
@@ -675,7 +676,7 @@ export class Client {
    * client only on a wake ticks it then too (the server page's 2.12).
    */
   due(): number | null {
-    const at = soonest(this.#lease?.due ?? null, this.#attempts.nextWait())
+    const at = soonest(soonest(this.#lease?.due ?? null, this.#attempts.nextWait()), this.#opens.nextWait())
     return this.#finds ? soonest(at, this.#finder.next()) : at
   }
 

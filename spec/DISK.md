@@ -176,9 +176,61 @@ The `dir-lease` family is said again of holds, in place: `.1` (a hold made in on
 ## 5. Tests
 
 - **Rows tables** in `io` over `FaultDisk`: each step of the take killed at each point; a taker held up between the list and the make; a table let go and taken again by one server with lines still queued; a hung holder that wakes; `data/` deleted and moved aside under a live server, and `rm -rf data/` one file at a time under two servers; one table's folder deleted; each order of the look and of the deletes, the three bad ones red (`look.py`'s cases); an idle group beside a busy one, the log staying bounded; a missing file found once and twice.
-- **The test world** gains roots shared by several servers, a server that hangs past the lease, and `data/` deleted under a live server. Its monitors: no answer from a beaten holder; nothing answered is lost; a reader sees only what a `start` names. Every kept line moves once, with the file names and the start order.
+- **The test world** gains roots shared by several servers, a server that hangs past the lease, and `data/` deleted under a live server: 5.1. Every kept line moves once, with the file names and the start order.
 - **The models** (`models/disk-form/`): `Take.tla`, `Wipe.tla`, `Share.tla`, `ShareWipe.tla`, `Speak.tla`, and the searches `look.py`, `names.py`, `ranges.py`, `wipe.py`, run again with the page; `HealFound`'s sixth reading, the take in place of the store (2.9), done.
 - **Timing**: the look (2.5), a take with and without saved rows, and a clean stop's hand to the next server.
+
+### 5.1 The test world's shared root
+
+*Fixed before the code and before any run. The world is SHELL 5.1's; `crates/sim/src/full_root.rs` holds what is new.*
+
+**The world.** Three servers of one computer share one root: one disk, one root id, so one peer id, and no member link, since a server on this server's own root is no peer. Two clients, `orders` and `totals`, `base`'s chaos with no scripted frames, each flush taking one of E-01's times as on `disk`. The world stands in for `io` in a small form of its own:
+- A server start's word is its server and its life. It has its own lines in the log. A row handed over is queued, reaches the file when the next flush starts, and is flushed when that lands.
+- A table is one folder with one line of numbered holds for both its groups (`io` keeps one a group; its tables of 5 hold that half), each with the `start` written for it: the ranges, where its own lines begin, the table's id and its mark.
+- A take goes by steps, each at a tick of its server, 0 to 3 ticks after the one before, drawn: judge the highest hold; make the next; list again; read the newest `start` and the lines it names, flush them and write the new `start`; look, delete the old holds, answer. One take in eight is held up for 20 to 99 ticks between its list and its make.
+- A server touches its record at each tick. One not touched for 20 ticks is hung, and its tables may be taken.
+- Node is handed what `io` hands it: the store's answers (kind 5), the holder of a table waited for or lost (kind 23, form 15), a loss before the mark of the same flush, a fresh read's look as the last mark again, and a restore's and a read-back's rows numbered from 1 in the order read (kinds 6 and 22).
+
+**The configurations and their faults**, each drawn from the world's own stream, so no other configuration draws or hashes otherwise:
+
+| Fault | Where | Odds |
+|---|---|---|
+| A server is killed: its queued rows go, its written ones stay | both | two in three of the crashes `base`'s chaos draws |
+| A server stops clean: all flushed, its tables let go, its record deleted | both | the other third |
+| A server hangs, then goes on where it was | both | each server 0 to 2 times a seed, from a tick in 20 to 379, for 5 to 84 ticks |
+| The computer crashes: every server down for 3 to 12 ticks, every line no flush covered lost | both | half the seeds, once, at a tick in 100 to 299 |
+| Something is deleted under live servers | `root-gone` | each seed once, at a tick in 100 to 299: half the time `data/` whole, else one table's folder, drawn |
+
+`shared-root` runs with the product's clients and with the Rust driver's. `root-gone` runs with the Rust driver's alone: a deleted table begins again at entry 1, and the product's clients' monitors read each log from its first entry.
+
+**The monitor `root`**, five clauses. A plant is the rule named switched off in the world's own stand-in, or in the kernel where it says so; each is to be red by the clause named, or by one that reads the same slip later (`raft`, `one-leader`, a restore the kernel refuses), on some seed of 1 to 200 of `shared-root`, `group`, except where a scripted run is named.
+
+| Clause | It is red when | Its rules | Its plants |
+|---|---|---|---|
+| (1) `beaten` | a server applies an entry, and so may answer from it, once a later hold's `start` was written that does not name it | `dir-lease.8` | the look always passes; the mark handed before the loss (a dial of the world) |
+| (2) `lost` | an entry any copy applied is not at its index, in its term, in what a reader finds: read at each new `start`, after a crash of the computer from flushed lines alone, and at the end. Entries applied before the table's folder went are let off | `dir-lease.2`, `.13`, `.16` | read before the hold is made; no second list; `start` left unflushed |
+| (3) `fresh` | a fresh point the product's clients ask is reached below the highest commit any server's lines hold at the call: the `fresh` monitor every configuration has, over the servers of the root | `dir-lease.8` | the kernel's `dir-lease.8/read` |
+| (4) `reader` | a row a take, or a reader with no server (2.11), counts was written under a hold after the next hold's take had read | `dir-lease.17`, `.16` | the ranges passed over, a start's lines read to their end; its own lines said to begin after the last line flushed, asked before its queued rows are (`dir-lease.16/place`) |
+| (5) `rest` | the seed does not settle: once calm, each table is held by one live server whose copies lead and have applied all they hold, every open there is answered, every other live server's open waits and was last told that server's address, and each client's write has its last answer, so each client followed | 2.6, 2.10 | the holder's address never told (a dial of the world) |
+
+- *No second list* needs two more takes while one is held up; if no seed of 1 to 1,000 reaches it, a scripted run in `sim`'s tests does.
+- `raft`, `one-leader`, `one-id`, `journal`, `frames`, `node-asks` and `flow` read this world as any other. `finish` reads each table on the server that holds it. `durable`'s majority and `voters` (2) are of several copies, and a shared root has one: clause (2) reads it.
+- A refusal of a first send waits for no mark once the log end it was judged on has committed (`client-sessions.7`), so a beaten holder can still give one, as a leader cut off on another computer can. It is counted (`late-refusals`), not red: 2.5 asks no look of it.
+- *Reach*, over seeds 1 to 200 of each, counted and printed: a table taken from a server killed, from one that let go and from one that hangs; a hung server that wakes with lines queued and finds a table lost; a table taken again by a server that lost it; a make that lost to another's; a second list that gave way; a computer's crash that lost lines; and on `root-gone` a server that stopped `gone` and a table founded again. Each is above 0, or named here as not reached.
+- *What must not move*: no other configuration shares a root, so every other line stays the same byte for byte.
+
+**Found** by the first runs, seeds 1 to 1,000 under `group` and under `one` where no range is named. The frame above did not move.
+
+- **Four things a shared root does not get from `io` or from this page yet.** The world does as `io` does; the dial `--owed` gives it the first three.
+  1. *A look at rest.* A beaten holder with no answer waiting looks at nothing (2.5), so it never learns that its table went, and its readers wait on rows that stand still. A look at each held table on a timer ends it.
+  2. *A restore at boot that waits for a live holder* (2.10), when another server took the table between the boot's read and the open. `io`'s reader answers a thread's restores in order, so the later ones of that thread wait behind it. Answered as a table lost, it ends.
+  3. *A hold in a folder made again.* A taker lists the folder and judges, the folder is deleted and made again, and the taker makes `hold-<n+1>` by its path in the new one, with a number missing below it. The new folder's holder looks for the number just above its own, finds none, and answers until its own file is deleted: what it answers after the taker's read is lost. A make through the folder that was listed ends it; 2.3's second list does not, since it looks only above.
+  4. *A folder deleted while `objects/` keeps the table's id* (2.9). Either nobody may found the table again, and it is dead for good; or a taker whose candidate is that same id founds a second log under it. Then a client whose write numbers go on is told `gap` for ever, and a server that lost the first log and kept its rows (`consensus/replay.rs` passes over what it applied) stops its whole process on the second. This one is a choice, not a slip, so the dial leaves it.
+- **`shared-root`** is green with the dial, with the Rust driver's clients and with the product's. As `io` is it is red at its end alone (`finish`): 6 seeds under `group`, each by the first (370 is one), and 93 under `one`, 33 by the first (46) and 60 by the second (40).
+- **`root-gone`** is red on every seed, at its end, by the fourth. Over seeds 1 to 6,000 the third is red by clause (1) (`group` 2029), and the fourth stops a server at `group` 4721 and `one` 3965.
+- **Each plant is red**, first on the seed named: `dir-lease.2` 1, `.8` 1 (`raft`; clause (1) on 3), `.13` 32, `.16` 6, `.16/place` 26, `.17` 1, `dir-lease.8/read` 1, the mark handed first 3, the holder never told 1. So no scripted run is needed for `.13`.
+- **Reach**, seeds 1 to 200 of each setting together: taken new 750, from one killed 1,728, let go 539, hung 452; lost by one that woke 249; taken again 1,150; a make that lost 3,260; a second list that gave way 161; lines a crash lost 318; late refusals 42. On `root-gone`, stopped `gone` 574, founded again 26.
+- **`replay` does not read a shared root**: a server's trace holds its own rows alone, and a group's log there is several servers'.
 
 ## 6. Order of work
 

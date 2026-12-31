@@ -1074,20 +1074,22 @@ A take puts in whole items, in order, while kind 13's 5 bytes still fit after th
 
 The full-stack world (`crates/sim/src/full*.rs`; [server/DESIGN](../server/DESIGN.md) 2.1) runs the kernel's Node as the shell does. Each server life's Node drives its own Raft with a Raft tick of 1 ms. The world stands in for the journal, the reader and the links. `--threads` says how a server's groups sit on kernel threads (2.15).
 
-`sim` takes no `io`, so the world's disk is its own code. It proves the kernel over a disk that keeps the shell's contract; `io`'s tables (5.3) prove that the real journal keeps it.
+`sim` takes no `io`, so the disk is the world's own. It proves the kernel over a disk that keeps the shell's contract; `io`'s tables (5.3) prove that the real journal keeps it.
 
 #### The world's disk (`full_disk.rs`)
 
 - Each server keeps one journal across its lives, a segment a life, in SHAPES 6's bytes. A step's rows are written at its end.
-- A flush asked while one is under way starts after it. A flush covers every row written before it starts. It lands some ticks later, at the server's first tick at or past that, and Node hears the mark before its `Tick`.
-- A flush takes one tick, which already gives a crash a window. The configuration `disk` draws each from E-01's 1,000 one-writer times and crashes three times as often.
+- A flush asked while one is under way starts after it, and covers every row written before it starts. It lands some ticks later, at the server's first tick at or past that, and Node hears the mark before its `Tick`.
+- A flush takes one tick, which already gives a crash a window. `disk` draws each from E-01's 1,000 one-writer times and crashes three times as often.
 - **A crash loses** the flush under way and every row past the last one that landed. The next life's chain numbers start there. The lost rows' bytes stay in the dead life's segment, ended by the next segment's first chain number (`journal.4`), so a dead life's tape still finds the rows it names.
-- A restore is answered once the mark covers its last row, as by `io`'s reader; a read-back at once, from the rows written. One difference: the world checks no batch's checksum as it reads, so a batch gone bad reaches the kernel's apply.
+- A restore is answered once the mark covers its last row, as by `io`'s reader; a read-back at once, from the rows written. The world checks no batch's checksum as it reads, so one gone bad reaches the kernel's apply.
 - **A life restores its copies at each open** (2.5). One that started on an empty log could vote twice in one term.
+
+`shared-root` and `root-gone` put three servers on one root: [DISK](DISK.md) 5.1.
 
 #### Links
 
-On a **member link**, a message the chaos loses goes again at its sender's next tick, its delay and loss drawn again. The frames behind it wait, and the link stays up, as TCP does with a lost segment. Do not let a loss end the link: a pair of servers is then linked about a third of the time and most ticks have no leader, which models nothing real. A member link ends at a cut, a close, a message the network cannot deliver, or a crash, which the peer hears 20 ticks later.
+On a **member link**, a message the chaos loses goes again at its sender's next tick, its delay and loss drawn again. The frames behind it wait, and the link stays up, as TCP does with a lost segment. Do not let a loss end the link: a pair of servers is then linked a third of the time and most ticks have no leader. A member link ends at a cut, a close, a message the network cannot deliver, or a crash, which the peer hears 20 ticks later.
 
 On a **client link** a lost message ends the link at once: the client's resume is tested by it.
 

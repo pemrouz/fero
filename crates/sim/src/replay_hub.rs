@@ -566,7 +566,7 @@ mod tests {
                 let mut inputs = 0;
                 for s in 0..cfg.servers {
                     let (lives, ids, journal) = (w.trace(s), w.ids(s), w.journal(s).bytes());
-                    read_server(s, (1, setting), &lives, journal)
+                    read_server(s, (1, setting, false), &lives, journal)
                         .unwrap_or_else(|why| panic!("{name} seed {seed} server {s}: {why}"));
                     let (o, mut at) = (opts(cfg, setting, seed, s), [0; 4]);
                     inputs += replay_server(&o, 1, (&lives, &ids), journal, &mut at)

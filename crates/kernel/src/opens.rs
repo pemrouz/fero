@@ -277,8 +277,9 @@ impl Node {
             let name = r.name.clone();
             self.opens.holds(&name, Dir::Id(id));
             self.touch(number);
-            return;
         }
+        // One lost meanwhile and asked for again hears by this that it is
+        // held.
         self.taken_again(number, form, id);
     }
 

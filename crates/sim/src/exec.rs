@@ -215,6 +215,13 @@ pub trait World {
     fn kill_of(&self, server: u32) -> u32 {
         server
     }
+    /// A server the world itself takes down in phase 1 of tick `now`, and
+    /// the tick it is down until, asked until it gives none; one that is
+    /// down already stays so till then. None unless a world says otherwise.
+    fn falls(&mut self, now: u32) -> Option<(u32, u32)> {
+        let _ = now;
+        None
+    }
     /// A machine killed for good, after its crash if it was up.
     fn gone(&mut self, _server: u32) {}
     /// Back to the first state, for this seed.
@@ -489,6 +496,11 @@ impl<W: World> Exec<W> {
             self.kill(server);
         }
 
+        while let Some((s, until)) = self.world.falls(now) {
+            if !self.crash_now(s, until) && !self.gone[ix(s)] {
+                self.down_until[ix(s)] = until.max(self.down_until[ix(s)]);
+            }
+        }
         if self.rng.chance(c.crash_per_1000) {
             let s = self.rng.below(n);
             let until = now + c.crash_min + self.rng.below(c.crash_span);

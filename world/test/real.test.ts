@@ -5,8 +5,9 @@
 // example by cargo, and runs on Linux alone. It runs twice (spec/SHELL.md 2.15), side by
 // side, the servers with a kernel thread a group and with one for every group, and the writers
 // write to both groups. A second run of each has its leader ended by SIGKILL while the writers
-// write, and is read the same.
-import { test } from 'node:test'
+// write, and is read the same. Then two servers on one folder (spec/DISK.md 2.10), the one that
+// holds the table killed and the other's log going on from its: two lives of one root.
+import { before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, truncateSync } from 'node:fs'
@@ -125,13 +126,63 @@ const realRun = async (at: string, threads: Setting, kill = false): Promise<{ tr
   }
 }
 
-test('TEST-08 on a real run: every write answered done is found once and in time order, from its arrival to the DELTA leaving', { concurrency: 2, skip: process.platform !== 'linux' && 'Linux only' }, async (t) => {
+before(() => {
+  if (process.platform !== 'linux') return
   const built = spawnSync('cargo', ['build', '--release', '-p', 'io', '--bin', 'bare', '--bin', 'load', '--example', 'trace'], { cwd: ROOT, stdio: ['ignore', 'inherit', 'inherit'] })
   assert.equal(built.status, 0, 'cargo builds bare, load and the example trace')
+})
+
+test('TEST-08 on a real run: every write answered done is found once and in time order, from its arrival to the DELTA leaving', { concurrency: 2, skip: process.platform !== 'linux' && 'Linux only' }, async (t) => {
   await Promise.all(SETTINGS.flatMap((threads) => [
     t.test(`with --threads ${threads}`, (u) => oneRun(u, threads)),
     t.test(`with --threads ${threads}, its leader killed`, (u) => killedRun(u, threads)),
   ]))
+})
+
+test('two servers on one folder, the one that holds the table killed: the example and the viewer read both as lives of one root', { concurrency: 2, skip: process.platform !== 'linux' && 'Linux only' }, async (t) => {
+  await Promise.all((['one', 'group'] as const).map((threads) => t.test(`with --threads ${threads}`, async (u) => {
+    const at = mkdtempSync(path.join(os.tmpdir(), 'fero-real-folder-'))
+    u.after(() => { rmSync(at, { recursive: true, force: true }) })
+    const root = path.join(at, 'root'), views = path.join(at, 'views')
+    mkdirSync(root)
+    const procs: Proc[] = []
+    const run = (file: string, args: string[], env: Record<string, string> = {}): Proc => {
+      const p = new Proc(path.join(RELEASE, file), args, env)
+      procs.push(p)
+      return p
+    }
+    /** So many writes answered by the server at `host`. */
+    const write = async (host: string): Promise<number> => {
+      const w = run('load', [host, '1', '16', '64', '0', String(RATE), '1'])
+      assert.equal(await w.ended, 0, w.out)
+      return Number(/^answered (\d+) /m.exec(w.out)?.[1] ?? Number.NaN)
+    }
+    try {
+      const [a, b] = (await ports()).map((p) => `127.0.0.1:${p}`) as [string, string, string]
+      const first = run('bare', [root, a, '0'], told(threads))
+      await first.line('lead 1 ', 60_000)
+      const second = run('bare', [root, b, '0'], told(threads))
+      await second.line('dials ', 60_000)
+      await write(a)
+      first.p.kill('SIGKILL')
+      await second.line('lead 1 ', 60_000)
+      const answered = await write(b)
+      second.p.stdin?.end()
+      assert.equal(await second.ended, 0, second.out)
+      const read = run(path.join('examples', 'trace'), ['--out', views, root])
+      assert.equal(await read.ended, 0, read.out)
+      assert.match(read.out, new RegExp(`^ok trace: 1 servers, 2 lives, ${threads === 'one' ? 2 : 6} threads, 0 gaps$`, 'm'))
+      const tr = readReal(views), r = checkTrace(tr)
+      assert.equal(r.red, null)
+      // The second's tapes are whole; the kill took the end of the first's.
+      assert.equal(tr.writes().filter((w) => isDone(tr, follow(tr, w)) && w.link?.startsWith('0/2/')).length, answered)
+      assert.ok([...tr.seals.values()].flat().some((x) => x.l === 1), 'writes the first sealed')
+      const c = spawnSync(process.execPath, [path.join(ROOT, 'world', 'view.ts'), '--check', '--real', views], { encoding: 'utf8' })
+      assert.equal(c.status, 0, c.stdout + c.stderr)
+    } finally {
+      for (const p of procs) if (p.p.exitCode === null) p.p.kill('SIGKILL')
+    }
+  })))
 })
 
 /**
@@ -268,10 +319,11 @@ const oneRun = async (t: { after: (f: () => void) => void }, threads: Setting): 
   // leaves it; under `group` the larger of its two groups' threads'. The check is ok, each write
   // whose seal went with the cut named by the leader's life and that thread, and every client
   // write still followed done.
-  const life = readdirSync(path.join(at, 's1')).find((x) => /^e\d+$/.test(x)) as string
-  const tapes = readdirSync(path.join(at, 's1', life)).flatMap((x) => {
-    const m = /^tape-\d+-(\d+)-\d+$/.exec(x)
-    return m === null ? [] : [{ thread: Number(m[1]), file: path.join(at, 's1', life, x), size: statSync(path.join(at, 's1', life, x)).size }]
+  const runs = path.join(at, 's1', 'runs')
+  const life = path.join(runs, readdirSync(runs)[0] as string)
+  const tapes = readdirSync(life).flatMap((x) => {
+    const m = /^tape-(\d+)-\d+$/.exec(x)
+    return m === null ? [] : [{ thread: Number(m[1]), file: path.join(life, x), size: statSync(path.join(life, x)).size }]
   })
   const { thread, file, size } = tapes.sort((a, b) => b.size - a.size)[0] as (typeof tapes)[number]
   assert.equal(thread === 0, threads === 'one', `the thread cut: ${thread}`)

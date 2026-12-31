@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'n
 import path from 'node:path'
 import { CONFIG, CONFIGS, type ConfigName, ROOT } from './wasm.ts'
 
-/** `flow`'s own caps (crates/flow/src/lib.rs), and the world each configuration runs: a copy of `FullConfig` in crates/sim/src/full.rs and full_machines.rs, field for field. test/dash.test.ts holds the two equal. */
+/** `flow`'s own caps (crates/flow/src/lib.rs), and the world each configuration runs: a copy of `FullConfig` in crates/sim/src/full.rs, full_machines.rs and full_root.rs, field for field. test/dash.test.ts holds the two equal. */
 const FLOW = { ring_cap: 4 << 20, part_cap: 1 << 20, queue_cap: 8 << 20, thread_queue_cap: 8 << 20, frame_budget: 2 << 20 }
 const BASE = {
   name: 'base', servers: 3, clients: 2, resources: ['orders', 'totals'],
@@ -42,6 +42,8 @@ export const WORLDS: Readonly<Record<string, World>> = {
   directory: { ...BASE, name: 'directory', changes: 'directory' },
   dirhost: { ...BASE, name: 'dirhost', changes: 'dirhost' },
   pace: { ...BASE, name: 'pace', ring_cap: 1 << 10, part_cap: 24, queue_cap: 16 << 10, thread_queue_cap: 16 << 10, frame_budget: 4 << 10, pace: true },
+  'shared-root': { ...BASE, name: 'shared-root', scripted: false, e01: true, changes: 'shared' },
+  'root-gone': { ...BASE, name: 'root-gone', scripted: false, e01: true, changes: 'sharedgone' },
 }
 /** The heal's most calm ticks with the TypeScript clients (world/runner.ts; the test holds them to it). */
 export const HEAL = { typescript: 4300, methods: 10_300 }
@@ -70,6 +72,8 @@ const DOES: Record<ConfigName, string> = {
   directory: '`base` with the directory: one machine hosts its table, bound by the first take-over try, and each server announces what it opens there and withdraws what it closes. Each server life also opens `extra`, which no client asks, and closes it 20 to 119 ticks later. At the end the table must list each resource a live machine holds, and nothing else (spec/HEAL.md 5.1).',
   dirhost: '`directory`, but the host\'s machine is killed for good at a tick from 100 to 299, so another must take the table over and each server announce there again. Red at its end, as `heal` is, until the group heals the dead machine out.',
   pace: '`base`, but each client link carries at most 4 KiB its client has not read, and the rest wait at the server, so a client that stops reading holds its links back; `flow`\'s ring is 1 KiB, its pictures go in parts of 24 bytes, its queues hold 16 KiB and its frames 4 KiB. Each client stops reading once, for 30 to 149 ticks from a tick from 20 to 319, and every client\'s links are cut at one tick from 50 to 349, so all dial again at once. With the Rust driver, its reader alone stops, and grants a window of 0 to 64 KiB, so its links pause and its subscriptions skip to a fresh picture.',
+  'shared-root': '`base` with no scripted frames and `disk`\'s flushes, but the three servers run on one computer and share one root (spec/DISK.md 5.1): each opens both tables, one of them holds each whole, and the others wait and send its clients there. A server dies, is stopped and lets go, or hangs past its lease and wakes, and once in some seeds the computer itself goes down; another then takes the table and reads its log.',
+  'root-gone': '`shared-root`, and once a seed `data/` or one table\'s folder is deleted under the servers. The Rust driver runs it. Red until a table whose folder is gone, its id kept beside the roots, can be founded again (spec/DISK.md 5.1).',
 }
 /** A configuration's words: the sentences above, and its fresh points from `CONFIG`. */
 const does = (c: ConfigName): string => `${DOES[c]}${CONFIG[c].points === true ? ' Each server life also asks whether its copies have caught up (a fresh point).' : ''}`

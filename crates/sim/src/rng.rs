@@ -4,7 +4,7 @@
 //! 1,000, and a pick below `n` is the high half of a 64-bit product.
 
 /// A seeded stream of numbers.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Rng(u64);
 
 impl Rng {

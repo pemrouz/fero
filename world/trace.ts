@@ -1027,10 +1027,11 @@ export const worldSource = (sim: Sim, folder: string, trace: SeedTrace): Source 
 export const readFolder = (sim: Sim, folder: string): Trace => new Trace(folder, worldSource(sim, folder, readTrace(folder).trace))
 /**
  * A real run's folder, as `io`'s example `trace` writes it (spec/SHELL.md 2.15): a folder `s<k>` a
- * server; in it, a kernel thread by its life's epoch and its number, `<E>-<k>.tape` and
- * `<E>-<k>.sent`, or `<E>-<k>.gap` for one that gave no view; and a life by its epoch, `<E>.lines`,
- * or `<E>.gap`, `<E>.end` when its line view stops early, and `<E>.threads`, how its groups sat on
- * its threads.
+ * server's dir; in it, a kernel thread by its life's number and its own, `<L>-<k>.tape` and
+ * `<L>-<k>.sent`, or `<L>-<k>.gap` for one that gave no view; and a life by its number, `<L>.lines`,
+ * or `<L>.gap`, `<L>.end` when its line view stops early, and `<L>.threads`, how its groups sat on
+ * its threads. A life is a server start, numbered in the order the dir's starts began: servers that
+ * share a root (spec/DISK.md 2.10) are lives of one folder.
  */
 export const readReal = (folder: string): Trace => {
   const servers: LifeIn[][] = []
@@ -1057,7 +1058,7 @@ const settingOf = (file: string): string => {
   if (!/^(one|group|shared \d+)$/.test(text)) throw new Error(`view ${file}: ${text === '' ? 'it is not there' : `it says "${text}"`}; make the folder again with io's example trace`)
   return text
 }
-/** The lives in a real run's server folder, by their epochs, each with its threads' numbers. */
+/** The lives in a real run's server folder, by their numbers, each with its threads' numbers. */
 export const realLives = (dir: string): { l: number, ks: number[] }[] => {
   const of = new Map<number, number[]>()
   for (const file of readdirSync(dir)) {

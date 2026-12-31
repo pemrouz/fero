@@ -23,7 +23,8 @@
 //!   [`full_lapse`], `after-lapse`'s Node half), [`full_directory`] (the
 //!   directory host and each server's link there), [`full_machines`]
 //!   (machines that start late, die for good or come back wiped, and the
-//!   monitors that read them), [`full_threads`] (a server of several kernel
+//!   monitors that read them), [`full_root`] (a root shared by several
+//!   servers), [`full_threads`] (a server of several kernel
 //!   threads), [`full_credit`] (a client link's credit and socket, and
 //!   `pace`), [`full_trace`] (`tape-read`, the check of a seed's tapes and
 //!   journals) and [`full_client`] (the Rust driver and the scripted client,
@@ -56,6 +57,7 @@ pub mod full_lapse;
 pub mod full_machines;
 pub mod full_monitor;
 pub mod full_raft;
+pub mod full_root;
 pub mod full_threads;
 pub mod full_trace;
 pub mod full_voters;

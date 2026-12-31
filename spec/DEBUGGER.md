@@ -8,7 +8,7 @@ It is test code that builders use, beside the viewer. It stands on the recorder'
 
 `node world/debug.ts <folder> [<command>]` opens one run:
 - **a world's kept trace**: a folder the runner's `--keep` writes (`run.txt`, tapes, journals, history). Each life is replayed by the WASM build, as the viewer does.
-- **a real run's trace**: a folder `io`'s example `trace` writes: a folder a server, `s<k>`; in it, for each life by its epoch `E` and each of its kernel threads `k`, `<E>-<k>.tape` and `<E>-<k>.sent`, or `<E>-<k>.gap` with why there is no sent view; and for the life, `<E>.lines`, or `<E>.gap` with why there is none, `<E>.end` with why it ends early, and `<E>.threads`, how its groups sat on its threads: `one`, `group`, or `shared` and the most threads that share ([SHELL.md](SHELL.md) 2.15).
+- **a real run's trace**: a folder `io`'s example `trace` writes: a folder a server, `s<k>`; in it, for each life `L`, a server start by its place among the dir's, and each of its kernel threads `k`, `<L>-<k>.tape` and `<L>-<k>.sent`, or `<L>-<k>.gap` with why there is no sent view; and for the life, `<L>.lines`, or `<L>.gap` with why there is none, `<L>.end` with why it ends early, and `<L>.threads`, how its groups sat on its threads: `one`, `group`, or `shared` and the most threads that share ([SHELL.md](SHELL.md) 2.15).
 - **a real run's dirs**, with `--dirs <dir>... [--out <folder>]`: it runs `io`'s example `trace` on the dirs first, into `--out`, a new folder, or a fresh one of the system's temporary folder, then opens that. This needs the Rust toolchain; the other two need only Node.
 
 ## 2. The log: every write by its log position
@@ -23,7 +23,7 @@ It is test code that builders use, beside the viewer. It stands on the recorder'
 - `<version>` is the version a user reads (`versionText` of the record's epoch and sequence; every epoch is 0 in slice 1). It is per partition, so many lines share it.
 - `<what>` is `write` for a change record, `mark` for a deriver's bare mark, `refused <code>`, `nothing` or `call taken` for an outcome record, `skipped` for a record the reader steps over.
 - `<key>` is the resource's name and the row's key, then its field path, as `orders/o12` or `totals/p4.sum`.
-- `<who>` is who asked: in a world, `client <c>` (the history ties its stream to its endpoint) or `server <k>` for an own write; in a real run, `server <k> life <E> link <n>` (the link its first copy came on) or `server <k>`. A deriver's marked write reads `deriver on server <k>`.
+- `<who>` is who asked: in a world, `client <c>` (the history ties its stream to its endpoint) or `server <k>` for an own write; in a real run, `server <k> life <L> link <n>` (the link its first copy came on) or `server <k>`. A deriver's marked write reads `deriver on server <k>`.
 - `<outcome>` is the answer to the write's latest copy: `done`, another code by name, `no answer`, or `answer lost with a tape's end` (section 4). With no answer on any tape but a history line, the history's end, as `done (its history)`; and a write whose seal a tape's end lost (section 4) but whose answer is found reads `done; its seal lost with a tape's end`, so the log shows where to look.
 
 After the log, a second part, **not in the log**: each write whose copies arrived but that no copy applied, with its latest answer. So every write the trace holds is listed once, in the log or after it.

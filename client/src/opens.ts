@@ -160,6 +160,13 @@ export class Opens {
   /** Whether a hint is due: new, its wait passed, or its copy out with no answer in the resend span. */
   due(): boolean { return this.#hints.some((h) => this.#isDue(h)) }
 
+  /** The earliest time a hint that waits out the line wait goes again, or null. */
+  nextWait(): number | null {
+    let at: number | null = null
+    for (const h of this.#hints) if (this.#net.lineWait > 0 && h.state === 'again' && (at === null || h.at < at)) at = h.at
+    return at
+  }
+
   #isDue(h: Hint): boolean { return h.state === 'new' || ((h.state === 'again' || h.state === 'out') && h.at <= this.#net.now) }
 
   /** Puts each hint that is due on its link. */
@@ -238,14 +245,20 @@ export class Opens {
     // link"): an id alone would be told `wrong-cluster` for ever, with no verdict.
     link.checked.delete(res.name)
     if (hasRetry(ans.code)) {
+      // A link's own hint told moved: what waits for it goes to the server named, and asks there.
+      if (h.fixed !== null && ans.code === MOVED && ans.where !== null) {
+        h.state = 'done'
+        this.#reads.movedCheck(res, link, ans.where)
+        return
+      }
       // A moved names who answers the check: the hint goes there next. A retry's goes to the next
       // seed, and comes back round to this one in turn (spec/HEAL.md 2.13, V5-84).
-      if (h.fixed === null && ans.code === MOVED && ans.where !== null) h.to = ans.where
+      if (ans.code === MOVED && ans.where !== null) h.to = ans.where
       else if (h.fixed === null && ans.code === RETRY) {
         h.to = null
         h.turn++
       }
-      this.#again(h, h.fixed === null ? ans.retryAfter ?? 0 : Math.max(ans.retryAfter ?? 0, AGAIN_MS))
+      this.#again(h, Math.max(ans.retryAfter ?? 0, h.fixed === null ? this.#net.lineWait : AGAIN_MS))
       if (h.at <= this.#net.now) this.#net.poke()
       return
     }

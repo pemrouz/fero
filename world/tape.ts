@@ -25,7 +25,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import path from 'node:path'
 import { Reader, sameBytes as same } from '../client/src/codec/num.ts'
 import { KIND } from '../server/calls.ts'
-import { CONFIGS, type ConfigName, ROOT, type ReplayAt, type RunInfo, type Sim, THREADS, TRAP_THREADS, type Threads } from './wasm.ts'
+import { CONFIGS, type ConfigName, ROOT, type ReplayAt, type RunInfo, type Sim, THREADS, TRAP_THREADS, type Threads, shares } from './wasm.ts'
 
 /** SHAPES 6.2's header: the first bytes of a tape and of a journal segment. */
 export const HEADER = 36
@@ -342,7 +342,7 @@ export class Recorder {
     if (this.every === null) return null
     const trace = this.#readAll(sim)
     this.trace = trace
-    const threads = sim.run().threads
+    const { threads, config } = sim.run()
     let h = FNV_OFFSET
     const c = this.counts
     c.seeds++
@@ -361,9 +361,10 @@ export class Recorder {
       for (const tape of t.tapes.flat()) c.tapeBytes += tape.length
     }
     this.digest = h.toString(16).padStart(16, '0')
-    // `replay`: each server's tapes, fed to a fresh Node, replay the same.
+    // `replay`: each server's tapes, fed to a fresh Node, replay the same. On a shared root a
+    // restore's rows are of other servers' logs too, which a server's trace does not hold.
     const run = this.#run
-    if (run === null) return null
+    if (run === null || shares(config)) return null
     const t0 = performance.now(), before = c.replayInputs
     try {
       for (const [s, t] of trace.entries()) {

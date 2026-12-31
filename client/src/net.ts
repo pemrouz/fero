@@ -17,6 +17,8 @@ export interface Net {
   readonly now: number
   /** The resend span: how long an ask waits for its answer before it goes again (2.4). */
   readonly span: number
+  /** How long an ask refused `retry`, `no-leader` or `moved` on the line waits before it goes again there (2.4, "The wait after not now"); 0 off it. */
+  readonly lineWait: number
   /** The session's id: a hint's stream, and what turns the order of a group's members (2.8). */
   readonly session: bigint
   readonly rt: Rt

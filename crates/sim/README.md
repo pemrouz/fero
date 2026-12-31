@@ -36,6 +36,7 @@ An **executive** owns the seed's draws, the clock in ticks, the fake network, th
 | `full_voters.rs` | the config monitors (spec/HEAL.md 5.1), read from each copy's config as its Node applied it: `voters`, `one-change`, `promote-now` and `durable`'s voters |
 | `full_directory.rs` | the soft directory in the world (spec/HEAL.md 5.1): the host, run by the `directory` crate, on the machine whose take-over try binds first; each server's link there and its `extra`; `directory`'s stale entries at `s9`, whose checks are refused; `directory` and `dirhost`, and the `directory` monitor's clause (3) |
 | `full_found.rs` | the store in the world (spec/HEAL.md 2.3, 5.1): one folder, each machine's id files, which a crash keeps and a wipe loses; the `one-id` monitor |
+| `full_root.rs` | a root several servers share ([DISK](../../spec/DISK.md) 5.1): `shared-root` and `root-gone`, the world's stand-in for `io`'s takes, looks and let go, its faults, and the `root` monitor |
 | `full_trace.rs` | `tape-read`: a server's tapes and journal read whole and strictly |
 | `replay.rs`, `replay_hub.rs` | a thread's tape fed to a fresh Node and its effects compared; the line's calls run again over several threads' replays |
 
@@ -63,11 +64,12 @@ Unit tests sit beside the code they test: the order of the executive's steps, th
 | `full_plants.rs` | each rule `base` and `pace` can plant, switched off in turn, is caught by the monitor its row names |
 | `full_short.rs` | `short`'s seeds 1 to 20 green under both settings, with writes refused `disk-full` among them |
 | `full_pace.rs` | `pace`'s seeds 1 to 30 green under three settings, with frames held and cut, sockets full, the storm, forms 13 and 14, and skips; `skip` and `credit` red on their plants |
+| `full_root.rs` | `shared-root`'s seeds 1 to 40 green under both settings with what `io` owes given, each case reached; the seeds red without them; each plant red by name; `root-gone` red at its end, and by name where a deleted folder breaks more |
 | `kernel_beside/` | seeded steps given to the kernel and to a plain model of each copy: judgements, answers, rows, log ends and batches alike, through gains, losses, drops, cuts and restarts, and between a seal and its append; what a take tells, and each row as a read then shows it. `switches.rs` holds which of the kernel's rules, switched off, turn the runs red |
 | `plain_shapes.rs`, `hand_readers.rs`, `slot.rs` | the plain codec against `wire`'s golden files; it and `wire` take and refuse the same hand-ins; `sim`'s slot is SHAPES's |
 | `rules.rs` | the walls below |
 
-No test switches a rule off on a thread that other tests share: the switch is one for the whole process. `full_plants.rs` is alone in its binary, and `kernel_beside` runs each rule switched off in a copy of its own binary.
+No test switches a rule off on a thread that other tests share: the switch is one for the whole process. `full_plants.rs` and `full_root.rs` are each one test, alone in its binary, and `kernel_beside` runs each rule switched off in a copy of its own binary.
 
 ## Walls
 

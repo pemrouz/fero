@@ -559,7 +559,7 @@ A server's own writes go through one client step object a life, the product's ow
 - Every address leads to one local link, 0, always up, with no `HELLO`, dial or close: the main thread holds no socket (`links.1`), and Node routes each ask itself.
 - Node treats an own ask as a client's (2.5): judged here, forwarded once (`client-sessions.14`), or refused at once. Its answer comes up as kind 9. Inside Node a local link's number has bit 31 set, so it never meets a socket's.
 - The codec writes an ask's one legal form, so Node does not encode it again. A hand-in that does not read is the caller's fault: a panic after the record.
-- An own ask answered `retry`, `no-leader` or `moved`, or a write told `unknown`, goes again: at once in a world, after `LINE_WAIT_MS` (50 ms) live. A leadership item ends the wait early, but a change of leader between two other servers gives this main thread no such item.
+- An own ask answered `retry`, `no-leader` or `moved`, or a write told `unknown`, goes again: after `LINE_WAIT_MS` (50 ms) live, and in a world whose servers share one root; at once in the other worlds. A leadership item ends the wait early, but a change of leader between two other servers gives this main thread no such item.
 
 #### The server the opens share
 
@@ -618,7 +618,7 @@ A frame is read whole before any of it goes on (`links.3`), by `wire::parts::rea
 - `Loaded`, once a life, when the group has applied the index the life's first `Committed` named (`subscribe.4`, Node's half). It waits for the *first* commit, not the last: a busy group whose commit runs ahead must still load.
 - `Sent`, with only the share of the count that falls on `flow`'s bytes.
 
-A peer's `SUB` and `END`, call 3, a link's end and a log read go straight on. A `SUB` for a resource not open, or for a group past 1, ends `retry`.
+A peer's `SUB` and `END`, call 3, a link's end and a log read go straight on. A `SUB` for a resource not open, or for a group past 1, ends `retry`; a client's for a table lost, and each it had there, ends `moved` (spec/DISK.md 2.6).
 
 #### Local readers (call 3)
 

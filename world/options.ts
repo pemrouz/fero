@@ -16,6 +16,8 @@ export interface Options {
   shard: { i: number, n: number } | null
   clients: 'typescript' | 'rust'
   readers: boolean
+  /** `--owed`: a shared root gives what `io` owes (spec/DISK.md 5.1). */
+  owed: boolean
   /** How a server's groups sit on its kernel threads. */
   threads: Threads
   plant: ConfigName | null
@@ -30,12 +32,12 @@ export interface Options {
   /** What `still` writes, and which servers' lives listen through `data` (the recorder's page 5.4). */
   still: Still & { listen: 'none' | 'early' | 'late' }
 }
-/** RULE_OFF=<id>[:rust|:ts], read; the id must be the ledger's. */
+/** RULE_OFF=<id>[:rust|:ts], read; the id, or what stands before the `/` of one place of a rule, must be the ledger's. */
 export const readOff = (value: string | undefined, ids: ReadonlySet<string>): Options['off'] => {
   if (value === undefined || value === '') return null
   const half = value.endsWith(':rust') ? 'rust' : value.endsWith(':ts') ? 'ts' : 'both'
   const id = half === 'both' ? value : value.slice(0, value.lastIndexOf(':'))
-  if (!ids.has(id)) throw new Usage(`RULE_OFF names ${id}, which spec/ledger.json does not hold`)
+  if (!ids.has(id.replace(/\/.*$/, ''))) throw new Usage(`RULE_OFF names ${id}, which spec/ledger.json does not hold`)
   return { id, rust: half !== 'ts', ts: half !== 'rust' }
 }
 /** The ledger's rule ids. */
@@ -45,7 +47,7 @@ export const ledgerIds = (): Set<string> => {
 }
 /** The command's options, read; a Usage when they do not read. */
 export const readArgs = (argv: readonly string[], env: Readonly<Record<string, string | undefined>>): Options => {
-  const o: Options = { configs: [...SEEDED], from: 1, to: 20, shard: null, clients: 'typescript', readers: false, threads: DEFAULT_THREADS, plant: null, history: null, off: null, every: 1, again: false, keep: null, digests: false, reach: false, still: { sets: 10_000, rows: 100, bytes: 100, listen: 'none' } }
+  const o: Options = { configs: [...SEEDED], from: 1, to: 20, shard: null, clients: 'typescript', readers: false, owed: false, threads: DEFAULT_THREADS, plant: null, history: null, off: null, every: 1, again: false, keep: null, digests: false, reach: false, still: { sets: 10_000, rows: 100, bytes: 100, listen: 'none' } }
   let seeds = false
   const config = (s: string | undefined): ConfigName => {
     if (!(CONFIGS as readonly string[]).includes(s ?? '')) throw new Usage(`no configuration ${s ?? ''}; there are ${CONFIGS.join(', ')}`)
@@ -86,6 +88,9 @@ export const readArgs = (argv: readonly string[], env: Readonly<Record<string, s
         break
       case '--readers':
         o.readers = true
+        break
+      case '--owed':
+        o.owed = true
         break
       case '--reach':
         o.reach = true

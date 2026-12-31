@@ -119,6 +119,12 @@ impl Configs {
         self.heard.retain(|k, _| k.0 != server);
     }
 
+    /// Table `id` begins again, in a new folder (`root-gone`).
+    pub(crate) fn forget(&mut self, id: [u8; 16]) {
+        self.seen.retain(|k, _| k.1 .0 != id);
+        self.commits.retain(|k, _| k.0 != id);
+    }
+
     /// The place of `voters` in `sets`.
     fn set(&mut self, voters: [&[u64]; 2]) -> u32 {
         if let Some(at) = self.sets.iter().position(|s| s[0] == voters[0] && s[1] == voters[1]) {
@@ -332,6 +338,10 @@ impl FullWorld {
     /// `voters` (2) and (3), a seed's last check: what is wrong, in words.
     #[must_use]
     pub fn voters_calm(&self) -> Option<String> {
+        // A shared root is one disk, so each group has one voter.
+        if self.root.on {
+            return None;
+        }
         let m = &self.machines;
         let n = len32(&self.servers);
         let live: Vec<(u32, u64)> =
@@ -359,6 +369,10 @@ impl FullWorld {
     /// # Panics
     /// `monitor: durable: ...` when it is not.
     pub(crate) fn durable(&self, key: Key, index: u64, term: u64) {
+        // One copy on a shared root: `root` reads its lines.
+        if self.root.on {
+            return;
+        }
         let Some((before, after)) = self.configs.under(key, index) else {
             panic!("monitor: durable: group {} index {index} applied, and no copy was seen to commit it", key.1)
         };
