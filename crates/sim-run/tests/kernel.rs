@@ -121,8 +121,10 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // `presence-rows` ids, as no world draws a tie, in one of
     // `tests/tied.rs`; `stream-rows.1`, as no world opens a stream, in one
     // of `tests/rowless.rs`; `raft-readindex.4`, as no world of the group
-    // tables asks for a fresh read, in one of `tests/nodes/fresh.rs`.
-    let undrawn: [&str; 18] = [
+    // tables asks for a fresh read, in one of `tests/nodes/fresh.rs`;
+    // `shape-rule.1`, as no world writes below a missing parent, in one of
+    // `tests/parents.rs`.
+    let undrawn: [&str; 19] = [
         "field-guards.1",
         "judged-writes.2",
         "judged-writes.3",
@@ -140,6 +142,7 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "presence-rows.5",
         "presence-rows.6",
         "raft-readindex.4",
+        "shape-rule.1",
         "stream-rows.1",
     ];
     // The seal at 1 MiB, the batch's half of `links.4` (spec/SHELL.md
