@@ -215,7 +215,7 @@ Open: how a one-box store deletes only if equal, which needs a lock where its cr
 
 **Not shipped yet.** Its design, by example and for all its stages, is [debug/DESIGN.md](../debug/DESIGN.md). An early tool runs from the repo ([DEBUGGER.md](DEBUGGER.md)). Slice 4 ships what opens folders, of stopped and of running servers (pick 13):
 
-- **No cargo.** The list, a write's steps and a call run again read the files alone. The proof that a recording is whole replays the kernel through the WASM build of `sim`, which gains one export, `real_replay`: a life's `node-<E>-<k>` files and each kernel thread's tape, each replayed alone, then the line's view made again from the front thread's record (SHELL 2.9, 2.15). So the package carries `debug/` and one `.wasm` file.
+- **No cargo.** The list, a write's steps and a call run again read the files alone. The proof that a recording is whole replays the kernel through the WASM build of `sim`, which gains one export, `real_replay`: a life's `node-<k>` files and each kernel thread's tape, each replayed alone, then the line's view made again from the front thread's record (SHELL 2.9, 2.15). So the package carries `debug/` and one `.wasm` file.
 - **Calls on a real run** need nothing new on the tape: each is held to its own order of events. They need the run's stream id, and `ctx`'s ids and times, on the tape ([METHODS](METHODS.md) picks 12 and 13).
 - **The last call.** **Built** (SHELL 2.8; 7.3 item 30).
 - **A call tree.** Running a call again runs the calls it made and those that made it. Each callee's new end is fed to its caller until nothing moves, with a cap on the passes that names what did not settle.
