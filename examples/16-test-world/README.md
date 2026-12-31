@@ -26,6 +26,8 @@ a timer of your own runs in the world's time
   timeout, your own timers.
 - `new Date()`, `Date.now()`, `setTimeout` and `Math.random()` follow the world until it is closed.
 - Two runs give the same ids, times and order. `fero.world({ seed: 2 })` gives others.
+- A client may hear of two rows' changes in another order than they were made, as it may live. The seed
+  draws the order, so try a few seeds on code that writes one row and then another that points to it.
 - Open the server first. A client's open of a name that no server of the world has opened is refused at
   once, `unbound`.
 - Nothing breaks here: no server dies and no link drops. Example

@@ -1,6 +1,6 @@
 # A test world for an app's own tests
 
-`fero.world()` puts a test in a world of its own: one server and any number of clients in the test's own process, with no socket, no disk and a clock that the test moves. The app's code runs in it unchanged. This is step A11 of [SURFACE.md](SURFACE.md) (its 2.10; `world.1` to `world.6`). Its first part, W1, is built: sections 1 to 5. The shuffle (9) and names bound to a file (6) are not.
+`fero.world()` puts a test in a world of its own: one server and any number of clients in the test's own process, with no socket, no disk and a clock that the test moves. The app's code runs in it unchanged. This is step A11 of [SURFACE.md](SURFACE.md) (its 2.10; `world.1` to `world.6`). Built: the world (W1, sections 1 to 5) and its shuffle (W2, section 9). Names bound to a file (6) are not.
 
 It is not [world/](../world/README.md), where fero tests itself: three servers whose disks, links and lives fail by a seed. An app's test wants its own code under test and fero working, so nothing fails here but what the test makes fail.
 
@@ -26,13 +26,14 @@ test('a hold on a seat ends after ten minutes', async () => {
 
 | Word | What it is |
 |---|---|
-| `fero.world({ seed, start })` | puts the world on, and gives it. `seed` is a whole number, 1 unless given; `start` is the time it begins at, a `Date` or milliseconds, the start of 2030 in UTC unless given |
+| `fero.world({ seed, start, shuffle })` | puts the world on, and gives it. `seed` is a whole number, 1 unless given; `start` is the time it begins at, a `Date` or milliseconds, the start of 2030 in UTC unless given; `shuffle: false` tells every reader all changes in the log's order (9) |
 | `w.now()`, `w.id()` | what `fero.now()` and `fero.id()` give in it: its time, and ids from its seed |
 | `w.advance('10m')` | moves its time on, and is done once all that was due by then has happened |
 | `w.close()` | ends it. What waits is told `closed`; the process's own clock is back; another world may be made |
 | `w.seed` | its seed, for a test that fails to print |
 
 - **The same seed runs the same.** Two runs give the same ids, versions, times and order. A test that wants many tries a loop of seeds.
+- **A client's link may be behind a server's write**, as live (9), and a `get()` beside the link gives what the link holds. A test that wants the newest row asks `get({ fresh: true })`, or calls `advance(0)` first.
 - **A process has one world at a time**, made before its first open. A second `fero.world()`, or one in a process that has a live server or client, throws `config` and says which.
 - **Each world starts empty**, and nothing of it is kept. A resource closed and opened again in one world has its rows.
 - **An app opens its resources in a function**, which its server's file calls and each test does. Node.js runs a file once a process, so a second test that imports the server's file again opens nothing; its client's open is then refused `unbound` (4). Example [16](../examples/16-test-world/README.md) shows the form.
@@ -88,7 +89,7 @@ A live process has three things of its own: a clock with its timers (client/src/
 ## 6. The steps
 
 - **W1, the world**: sections 1 to 5. Built.
-- **W2, the shuffle** (`world.3`, TEST-12): section 9. Not built yet: the section is its frame, written before the code.
+- **W2, the shuffle** (`world.3`, TEST-12): section 9. Built, but for what it does not part yet.
 - **W3, stand-ins** (`world.4`, TEST-04): a name bound to a file of rows. The live service and the tape join with tapes (slice 6), since both need the outside.
 
 ## 7. The checks, fixed before the first run
@@ -106,6 +107,7 @@ In `server/test/test-world.test.ts` unless said. Each is red with the piece it n
 - **T9** A resource closed and opened again in one world has its rows (the reopen from the journal); a reader from `earliest` gets every change, past what the kernel keeps in memory.
 - **T10** In Rust (`crates/solo`): the driver's time jump equals a tick a millisecond: over 100 seeds of writes with ends, both give equal journal bytes.
 - **T11** The example of 1 runs as written (`examples/`).
+- **T16** A resource closed while a client holds it, and opened again a second later: the client's write made between, and its link, go on within 2 s of world time.
 
 **The speed lines**, read alone on a quiet box and judged on the owner's laptop:
 - TEST-01's: a fresh world, an open, a method's call, ten writes and the close, at most 5 ms at the 99th percentile of 200, the first 20 left out.
@@ -128,7 +130,7 @@ So a world holds changes back on their way to a client, by draws of its seed (`w
 - **A lane** is one group's changes on one link: the pictures, the changes and the ends of the live links and `changes()` readers the client has there. A lane keeps its order, as live.
 - **What a lane does.** A change that comes to an empty lane goes on at once or is held, one or the other as often. One that comes to a lane with something held waits behind it.
 - **When a held change goes on**: once nothing else is left to happen at that time. The world then draws one lane that holds something and lets it go, the app does what it does about it, and so on until no lane holds any. No time passes, and nothing is held when an `advance` ends.
-- **What is never held**: an answer to a write or a call, and a one-time read's. So a write can be answered, and the app go on from it, while a link still waits to show it, as live. A read that may not be behind such a write waits for its lane, and gets it.
+- **What is never held**: an answer to a write or a call, and a one-time read's. So a server's write can be answered, and its app go on from it, while a client's link still waits to show it, as live. A read that may not be behind such a write waits for its lane, and gets it. Nor is a picture, a link's first rows, held: it takes along what its lane holds. A client that gets one behind its own answered write asks for another 200 ms later, and in a world that time would never come.
 
 **Where.** `crates/solo` keeps each subscription's group by the `SUB` that asked for it, and parts a frame it is to send by its messages: what a lane holds back stays, all else goes on in its order.
 
@@ -139,7 +141,7 @@ So a world holds changes back on their way to a client, by draws of its seed (`w
 
 **The checks, fixed before the first run**, beside section 7's:
 
-- **T12** The app above, its two rows in different groups, each write awaited, a client's link on `latest` that looks its document up on another link: of 100 seeds at least 20 and at most 80 do not find it at first, and with `shuffle: false` none. With both rows in one partition, none of 100.
+- **T12** The app above, its two rows in different groups, written by its server, each write awaited (a client's own write is not told before its own links show it), a client's link on `latest` that looks its document up on another link: of 100 seeds at least 20 and at most 80 do not find it at first, and with `shuffle: false` none. With both written to one row, as two of its fields, none of 100.
 - **T13** Over 100 seeds of 100 mixed writes to 12 rows: each link and each `changes()` reader sees each row's versions rise, and all end with the rows a `get()` gives.
 - **T14** After each write's answer a `get()` of the row, on the client that wrote it, gives that write or a later one: 100 seeds.
 - **T15** Two worlds of one seed tell their readers the same things in the same order; one of `shuffle: false` tells a reader of the whole resource each group's in the journal's order, with nothing between.

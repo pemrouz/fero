@@ -5,7 +5,7 @@ This page is the design of slice 4, "the read surface" in [slices.json](slices.j
 The page says what is true now. The longer text it was cut from, with how each part came to be, is at `git show cb7cfd4d:spec/SURFACE.md`, under the same section numbers.
 
 - **Built**, each with its picks and tests: section 6's list.
-- **Not built yet**: the rest of the judge (2.1), `data`'s build digest as the fold version (2.2), the log over a link (2.4), most read options (2.5), the hold of a method that acts alone (2.17), `f.cluster` and the memory guard (2.8), the test world's shuffle and stand-ins (2.10), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
+- **Not built yet**: the rest of the judge (2.1), `data`'s build digest as the fold version (2.2), the log over a link (2.4), most read options (2.5), the hold of a method that acts alone (2.17), `f.cluster` and the memory guard (2.8), the test world's stand-ins from a file (2.10), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
 
 Section 6 has the order of the rest, 7.2 the builder's open points and 7.3 the owner's.
 
@@ -49,7 +49,7 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 | A method acts alone | `method-steps.1` to `.9` | the kernel for `.2` to `.5` and `.8`; the server's TypeScript for the rest | 2.17 | all but `.8`, the hold |
 | `f.cluster`, the memory guard | `cluster.1` to `.4`, `memory-guard.1` to `.7` | the client and the server's TypeScript; Node's health | 2.8 | no |
 | Config | `config-cascade.1` to `.3` | the server's TypeScript | 2.9 | yes |
-| The test world | `world.3`, `world.4`, `world.6` | `server/test-world/`, `crates/solo` | [WORLD.md](WORLD.md) | `world.6` |
+| The test world | `world.3`, `world.4`, `world.6` | `server/test-world/`, `crates/solo` | [WORLD.md](WORLD.md) | `world.6`; `world.3` between two groups |
 | The types | `types.1` | `tools/typecheck.mjs` | [TYPES.md](TYPES.md) | yes |
 | The browser | `ws-listener.1` to `.3`, `browser.1` | `io`; the client | 2.11 | yes |
 | Looking back | `past-reader.1` to `.5`, `derive-rows.1` to `.3` | the client and the deriver | 2.12 | no |
@@ -154,7 +154,7 @@ Its own page: [METHODS.md](METHODS.md), the frame of step A9 but for the method 
 **Built** (`config-cascade.1` to `.3`): [CONFIG.md](CONFIG.md), 5.7. An app calls no entry of its own for keys: they are read at each open (V5-95).
 ### 2.10 The test world
 
-[WORLD.md](WORLD.md) is its page: `fero.world()`, one server and its clients in a test's own process on a clock the test moves; then the shuffle (`world.3`) and names bound to a file (`world.4`). The first is built. What the clocks in app code read there is the owner's (7.3 item 4).
+[WORLD.md](WORLD.md) is its page: `fero.world()`, one server and its clients in a test's own process on a clock the test moves; its shuffle, which tells a client the changes of two partitions in an order the seed draws (`world.3`); then names bound to a file (`world.4`). The first two are built. What the clocks in app code read there is the owner's (7.3 item 4).
 
 - **TEST-09.** fero's own world ([world/README.md](../world/README.md)) runs a method's handler as steps of the simulator. Each server is to get its own copy of the handlers, and 5.1 has the cases that the `methods` configuration gains.
 - **`types.1`** is built: [TYPES.md](TYPES.md).
