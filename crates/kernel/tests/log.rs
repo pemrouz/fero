@@ -25,6 +25,9 @@
 //!   go out as its `DELTA`s, link 0's feed as it was, and a replay gives
 //!   the same feeds and tape. Red with Node looking up link 0's feed for a
 //!   remote link.
+//! - Pick 5, a time: a whole resource's reader from a time is fed from the
+//!   first batch stamped after it, whichever entry its last probe asked.
+//!   Red with a feed fed to its end taken on for the next ask.
 
 extern crate alloc;
 
@@ -385,6 +388,48 @@ fn a_remote_reader_s_reads_reach_flow_under_its_own_link() {
     assert_eq!(sent, [(vec![1], 1), (vec![3], 2)], "each entry, then the ring's, sub 3's DELTAs on link 1");
     let rows: BTreeMap<u64, Vec<u8>> = b.iter().map(|(_, batch, chain)| (*chain, batch.clone())).collect();
     assert_eq!(replay(&t, &o, &rows), feeds, "the replay's feeds");
+}
+
+/// Pick 5, a time: six batches, five of them below the ring, and a reader
+/// of the whole resource from just before each, one after another. The
+/// halving search may find its start at the index its last probe asked, and
+/// the start's feed is a new one all the same: every reader is fed each
+/// batch from its start, once, and none ends. The reads are given as `io`
+/// gives them: from the feed's next index, else the one it asks from. Red
+/// with the probe's feed, fed to its end, taken on by the start's ask.
+#[test]
+fn a_reader_from_a_time_is_fed_from_the_batch_it_finds() {
+    let mut t = T::up(&opts(Threads::One, 1));
+    t.step(NodeIn::Line(LineCall::Open { name: ORDERS, options: &[8, 0] }));
+    t.gain(ORDERS, 0);
+    for n in 1..7 {
+        t.tick(10 * n);
+        t.write(&format!("r{n}"), n);
+    }
+    let log: BTreeMap<u64, (Vec<u8>, u64)> = t.batches().into_iter().map(|(i, b, chain)| (i, (b, chain))).collect();
+    let mut had = [0; 6];
+    for (n, fed) in (1u64..).zip(&mut had) {
+        let mut m = Vec::new();
+        let start = wire::flow::Start::Time(1_700_000_000_000 + 10 * n - 1);
+        let (id, none) = (name_hash("shop", ORDERS), wire::flow::At::Slots(&[][..]));
+        wire::flow::put_log_read(&mut m, n, &id, 0, none, (&[], &[]), start, wire::flow::Until::Never).unwrap();
+        t.step(NodeIn::Frame { link: LINK, bytes: &framed(&m) });
+        while let Some(f) = t.feeds().first().copied() {
+            let Ask::From(from) = f.ask else { panic!("a time is searched for by index: {f:?}") };
+            let first = f.next.unwrap_or(from).max(1);
+            if f.owed {
+                t.step(NodeIn::Log { link: LINK, sub: n, read: LogRead::From { first, cut: &[] } });
+                *fed += deltas(&t, LINK, n).iter().map(|d| d.1).sum::<u64>();
+            }
+            for index in first..f.to {
+                let (batch, chain) = log.get(&index).cloned().unwrap_or_default();
+                t.step(NodeIn::Log { link: LINK, sub: n, read: LogRead::Past { index, batch: &batch, chain } });
+                *fed += deltas(&t, LINK, n).iter().map(|d| d.1).sum::<u64>();
+            }
+        }
+    }
+    assert_eq!(had, [6, 5, 4, 3, 2, 1], "each reader is fed the batch its time is just before, and each after it");
+    assert_eq!(t.node.faults(), [], "no fault");
 }
 
 /// Pick 8, the hub's map: a sub's own `CREDIT` goes to the thread that
