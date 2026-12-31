@@ -79,6 +79,8 @@ Every line call, meaning every call from JavaScript into the kernel, is an input
 | `Durable` | 4 | how far the journal is flushed |
 | `Back` | 21, form 4 | entries read back from the journal, as pointers |
 | `Boot` | 6 | a piece of a restore, as the range of its rows |
+| `Save` | 29, form 1 | the group whose save takes one more step |
+| `Load` | 29, form 2 | a run of a saved rows file, by the file's name and the run's place in it |
 | `Log` | 21, forms 1 and 2 | where a log read starts, and each entry as a pointer |
 | `Line` | 8, 11 to 16, 19, 22 | writes handed in, a take, a listen, a read, an open or close, a drain, a health read, a local subscription, a fresh point |
 | `Hand` | 23 | what one kernel thread hands another, on the thread that takes it |
@@ -87,7 +89,7 @@ Every line call, meaning every call from JavaScript into the kernel, is an input
 - **Writes handed in are kept whole**, not by pointer: no journal holds them before the step that judges them.
 - **Clocks are inputs.** Nothing below the step reads a clock, so a replay needs none.
 - **Row numbers.** With several kernel threads, the flush mark and the pointers of kinds 1 and 25 use the thread's own row numbers, counted from 1 in its life. Kinds 6 and 21 use the journal's chain numbers.
-- Kind 17 is the digest and is no input. Kinds 2, 5 and 7 have bytes, but nothing writes them yet. Kind 18 is retired: it is refused, and its number is not used again. The next free kind is 26 (SHAPES 10.4).
+- Kind 17 is the digest and is no input. Kinds 2 and 7 have bytes, but nothing writes them yet. Kind 18 is retired: it is refused, and its number is not used again.
 
 ### 2.3 Bulk bytes by reference
 
@@ -111,7 +113,7 @@ A replay must know when it has gone wrong, and the inputs alone cannot say so. S
 3. the batches proposed: resource, group, length and the last 4 bytes, the checksum
 4. the line call's answer, and whether the main thread is to be woken
 5. the caller's buffer as far as a take or a read filled it
-6. only when there are any: the read indexes asked; the rows handed to the journal, with whether a flush is needed; the read-backs asked; the restores asked
+6. only when there are any: the read indexes asked; the rows handed to the journal, with whether a flush is needed; the read-backs asked; the restores asked; what a save's step handed out: the head's index and term, or each row's key, version and bytes, or how many entries each table has
 
 The last group is folded only when it holds something, so that a new kind of effect leaves other steps' digests as they were. Keep to that when you add one.
 
