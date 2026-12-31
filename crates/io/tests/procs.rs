@@ -54,6 +54,7 @@ impl Holding {
             me,
             dials: DIALS,
             held: Arc::default(),
+            noted: Arc::default(),
         };
         let taken = takes.take("a", &|| common::first_file(&life.files(), 1), waiting)?;
         Ok(Holding { life, takes, taken })
@@ -278,6 +279,7 @@ fn six_children_race_for_a_table_whose_holder_died_and_never_hold_at_once() {
         common::ADDRESS
     );
     fs::create_dir_all(dir.join("data/#log")).unwrap();
+    fs::write(dir.join("data/#id"), [7; 16]).unwrap();
     common::plant(&dir, &format!("data/#log/{word:016x}"), &record, common::OLD);
     for g in 0..2 {
         fs::create_dir_all(dir.join(&format!("data/a/{g}"))).unwrap();

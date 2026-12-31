@@ -73,7 +73,9 @@ Each thread owns its things and hands work on by queues. There is no async runti
 | segment maker | the spare segment and its rename | the next segment, named and on disk |
 | journal reader | read handles on journal segments | rows for restores and read-backs |
 | link threads (`threads`: 1, 2 or 4; 2) | their sockets, each link on one thread | whole frames read into parts, links up and down, bytes sent |
-| lease | the touch of the lock | a lost lease, which stops the process |
+| a take's, one a table while it is taken | the holds it makes ([DISK](DISK.md) 2.3) | the table held, its rows for the reader; or why not |
+| store | each table's id: its `start`, its note, the store's file (DISK 2.9) | an answer for each open that asks |
+| lease | the touch of the start's record; a look at each table held | a lost record, which stops the process; a table lost, to the journal |
 | tape writer | the tape files | tape buffers back, emptied |
 
 A link thread waits in a readiness loop with a waker, the main thread in Node.js's event loop, every other thread in a park.
@@ -224,7 +226,7 @@ Group segments and their indexes (`journal.9`) are slice 2's (V5-62).
 
 Any number of servers of one computer may start on one root, and each table is held by one of them at a time. [DISK](DISK.md) 2.2 to 2.6 say how a start is recorded, how it takes a table, how it looks that it still holds it, and how it loses one or lets it go. Every disk call, the reads of `/proc` and `/etc/machine-id` among them, goes through one trait, `io::disk::Disk`, so tests can make faults and power cuts on cue.
 
-A start's record is one line of text (SHAPES 6.1), written whole under a side name, flushed and renamed. The touch time is the file's modified time, not a field, so a touch never writes the line. The start sets it through the handle of the file it wrote, so it can never touch another's record (`.8`).
+A start's record is one line of text (SHAPES 6.1), made whole: a side file with the line in it is flushed, then hard-linked onto the name. The touch time is the file's modified time, not a field, so a touch never writes the line. The start sets it through the handle of the file it wrote, so it can never touch another's record (`.8`).
 
 | The record's process | Judged by |
 |---|---|
@@ -240,7 +242,7 @@ The lease thread starts as soon as the record is written and touches it each `to
 
 A start's own files go through `Files`, which refuses any name that does not carry its word before it touches the disk (`.14`). A file rolls by a new file and an unlink, never by a cut in place (`.18`). Every file and folder `io` makes is its owner's alone (0600, 0700): they hold the rows and the server's secrets (2.9).
 
-A root of another project is refused `config`, naming both, before anything in it is made (`dir-lease.19`); one of the older form, with a `lock` in it, is refused `dir-version`.
+A root of another project is refused `config`, naming both, before anything in it is made (`dir-lease.19`); one of an older form is refused `dir-version`, and nothing in it is deleted (DISK 3).
 
 ### 2.5 Boot
 
@@ -500,7 +502,7 @@ The **line** is the one boundary between a server's JavaScript and its Rust ([SH
 | `start(settings, wake)` | starts the process's one server; `wake` is called with no arguments when the main thread has a turn to take |
 | `step(kind, input, buf)` | one line call: its tape kind, its input in SHAPES 10.1's bytes, and the buffer it fills or `null`; gives a number below 2^53 |
 | `room()` | one external `ArrayBuffer` over the take room, or `null` |
-| `why(name)` | why a table's open waits, for the server's log and health (server/DESIGN.md 2.10), its name given as a `Uint8Array` of UTF-8: `null` when `io` knows nothing, else one text of four lines: `held`, the holder's address, its computer (the machine id) and its record's file; or `broken`, the refusal's name (SHAPES 11.7), the table's folder and the refusal's words. It reads what the take found and is no input of a kernel thread, so no tape holds it |
+| `why(name)` | why a table's open waits, for the server's log and health (server/DESIGN.md 2.10), its name given as a `Uint8Array` of UTF-8: `null` when `io` knows nothing, else one text of four lines: `held`, the holder's address, its computer (the machine id) and its record's file; or `full` or `broken`, the refusal's name (SHAPES 11.7), the table's folder and its words. It reads what the take found and is no input of a kernel thread, so no tape holds it |
 | `stop()` | a clean stop, then the wake let go |
 
 `crates/node` is the boundary alone. All that can be safe Rust is in `io/src/line.rs`, tested with no Node.js.
@@ -748,8 +750,11 @@ What a slice leaves out is a named refusal, never a stand-in (BUILD 3.2). The na
 |---|---|---|
 | A server off Linux, or the addon off Linux x64 | start | `no-server-here` (126) |
 | Listening past loopback, without the test setting (`links.6`) | start | `config` (120), saying it is not built yet |
-| A start that fails on the system: no such dir, a disk or system call that fails | start | `config` (120), `the server did not start: ` and the system's words (V5-61) |
+| A start that fails on the system: no such dir, a disk or system call that fails | start | `config` (120), or `disk-full` (71) with no room, `the server did not start: ` and the system's words (V5-61) |
+| A root of an older form ([DISK](DISK.md) 3) | start | `dir-version` (131) |
+| A root whose `data/#id` is gone while what a server kept under it is there (DISK 2.9) | start | `dir-condemned` (129) |
 | A full disk, the reserve too (`journal.13`, `.14`) | the next segment, or a peer's first `HELLO` (HEAL 2.1) | `disk-full` (71); the process stops |
+| No room for a take's files or a table's id ([DISK](DISK.md) 2.3) | an open | `disk-full` (71) in the server's log and in health; the open waits for room |
 | A failed write or flush of this server start's own (`journal.12`) | the journal thread, or a table's take | `dir-condemned` (129); the process stops |
 | Another server start's mark of one, or a log file of another dir (SHAPES 6.2 field 6) | a table's take | `dir-condemned` (129); the table is broken |
 | A bad row with whole rows after it (`journal.16`) | a table's take or restore | `group-tainted` (130); the table is broken |

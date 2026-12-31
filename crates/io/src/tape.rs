@@ -573,7 +573,7 @@ pub struct Made {
     /// `NodeOpts.one_box`: whether the settings name one box (spec/HEAL.md
     /// 2.3, "The one-box check").
     pub one_box: bool,
-    /// `NodeOpts.ids`: each resource id file the dir held at boot, rising
+    /// `NodeOpts.ids`: each table's id the root held at boot, rising
     /// by name, the front's and the one Node's; none for a thread that
     /// holds groups (spec/HEAL.md 2.3, "Wired in Node and `io`").
     pub ids: Vec<Id>,
@@ -599,14 +599,12 @@ pub struct Made {
     pub threads: Threads,
 }
 
-/// One resource id file the dir held at boot: the name, the file's state
-/// and id, and what the journal holds of the id's home group
-/// ([`kernel::Known`]).
+/// One table's id the root held at boot ([`kernel::Known`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Id {
     /// The name.
     pub name: String,
-    /// The file's state and id.
+    /// The candidate or the id.
     pub dir: Dir,
     /// What the journal holds of the id's home group.
     pub home: Held,

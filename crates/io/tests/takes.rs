@@ -78,6 +78,11 @@ fn a_kept_table_whose_folder_goes_is_never_begun_anew() {
 }
 
 #[test]
+fn a_hold_or_a_record_that_does_not_read_breaks_its_table_alone() {
+    row("a_hold_or_a_record_that_does_not_read_breaks_its_table_alone");
+}
+
+#[test]
 fn a_start_outlives_a_power_cut_after_the_take() {
     row("a_start_outlives_a_power_cut_after_the_take");
 }
@@ -139,4 +144,14 @@ fn a_take_of_64_mib_of_log_timed() {
     let line = |t: &[u64]| format!("median {} ms ({} to {})", ms(t[t.len() / 2]), ms(t[0]), ms(t[t.len() - 1]));
     let said = format!("take of 64 MiB: {}; read with no server: {}\n", line(&take), line(&read));
     let _ = std::io::Write::write_all(&mut std::io::stderr(), said.as_bytes());
+}
+
+#[test]
+fn a_take_notes_a_kept_table_before_its_start_says_so() {
+    row("a_take_notes_a_kept_table_before_its_start_says_so");
+}
+
+#[test]
+fn a_mark_writes_nothing_beside_another_start_s_hold() {
+    row("a_mark_writes_nothing_beside_another_start_s_hold");
 }

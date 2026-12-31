@@ -627,15 +627,12 @@ fn a_number_names_the_same_row_once_the_table_is_taken_again() {
     r.next = own;
     let (_, mark) = three_resources(&j, &mut r, 6);
 
-    let ranges = |t: &mut ::io::tables::Table| match t {
-        ::io::tables::Table::Held(holds, ..) => {
-            let s = &holds[0].start;
-            let last = Range { word: s.word, lo: s.own_from, hi: u64::MAX };
-            s.ranges.iter().copied().chain([last]).collect::<Vec<_>>()
-        }
-        _ => Vec::new(),
+    let ranges: Vec<Range> = {
+        let held = t.held("a").unwrap();
+        let s = &held.holds()[0].start;
+        let last = Range { word: s.word, lo: s.own_from, hi: u64::MAX };
+        s.ranges.iter().copied().chain([last]).collect()
     };
-    let ranges = t.with("a", ranges).unwrap();
     let words: Vec<(u64, u64)> = (1..).zip(m.words.iter().copied()).collect();
     assert_eq!(ranges.iter().map(|r| r.word).collect::<Vec<_>>(), [1, 2, 3, 2].map(|k: usize| m.words[k - 1]));
     let journal = |&(k, w): &(u64, u64)| Trace::journal(&RealDisk, &m.log(), k, w).unwrap().unwrap();

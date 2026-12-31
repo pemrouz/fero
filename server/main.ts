@@ -143,7 +143,7 @@ interface Res {
 /** An open that waits, as health lists it (2.10): since when, the file its line names, and the line the server's log says. */
 export interface Holder {
   readonly name: string
-  readonly state: 'waits for a holder' | 'broken'
+  readonly state: 'waits for a holder' | 'waits for room' | 'broken'
   readonly since: number
   readonly file: string
   readonly line: string
@@ -162,14 +162,17 @@ export const waitLine = (name: string, since: number, why: Why | null, file: str
       `If the servers that hold it will come back, start them and ${name} opens. ` +
       `Only if no copy of its data is left anywhere: stop every server, delete ${file}, and start again: ${name} is then made new and empty.` }
   }
-  if (why.held) {
+  if (why.state === 'held') {
     return { name, state, since, file: why.file, line:
       `${name} is waiting for the server at ${why.address}, which holds its data. ${name} opens here once that server stops. ` +
       `If that server is gone for good (its computer's machine id is ${why.machine}), delete ${why.file}: ${name} then opens here.` }
   }
-  return { name, state: 'broken', since, file: why.folder, line:
-    `${name} is broken and stays closed on this server: ${why.code}: ${why.words}. ` +
-    `Its files are in ${why.folder}. This server's other tables go on. ${name} is read again when the server starts again.` }
+  const [folder, words, on] = [why.folder, `${why.code}: ${why.words}`, 'This server\'s other tables go on.']
+  return why.state === 'full'
+    ? { name, state: 'waits for room', since, file: folder, line:
+        `${name} is waiting for room on this server's disk: ${words}. It opens once its files fit in ${folder}. ${on}` }
+    : { name, state: 'broken', since, file: folder, line: `${name} is broken and stays closed on this server: ${words}. ` +
+        `Its files are in ${folder}. ${on} ${name} is read again when the server starts again.` }
 }
 
 /** How long, in ms, a home copy hears of no leader before its open is said to wait (HEAL 2.3, "Wired"). */
@@ -601,8 +604,8 @@ export class Main {
   }
 
   /**
-   * Kind 15: `r` waits, since `since`. Its line is said and health lists it, once for what it
-   * waits for until this server leads it. A broken table's open fails, as each later one does.
+   * Kind 15: `r` waits, since `since`. Its line is said and health lists it, once until the line
+   * changes or this server leads it. A broken table's open fails, as each later one does.
    * Node answered its root calls `unknown`, so their runs end; and what a run asked of it ends too:
    * else it would wait here for the table, and be written when this server holds it again.
    */
@@ -618,10 +621,10 @@ export class Main {
     // A holder that is gone by now, so the table is about to be held: no line, unless it waits on.
     if (why === null && this.#why !== null && wall() - since < UNLED_MS) return
     const said = waitLine(r.name, since, why, this.#store(r.name))
-    if (r.holder?.state === said.state) return
+    if (r.holder?.line === said.line) return
     r.holder = said
     this.say(said.line)
-    if (why === null || why.held) return
+    if (why?.state !== 'broken') return
     r.broken = refused(why.code, r.name, { detail: why.words, hint: `Look at ${why.folder}, then start the server again.` })
     this.#reacting = true
     r.fail(r.broken)

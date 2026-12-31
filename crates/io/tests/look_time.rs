@@ -28,7 +28,7 @@ use ::io::disk::{Disk, RealDisk};
 use ::io::journal::{Buffer, Dials, Journal, Said, Start};
 use ::io::lease;
 use ::io::look::Watch;
-use ::io::tables::{Table, Tables};
+use ::io::tables::Tables;
 use common::jr::{batch, chain_of, Opened};
 use common::Scratch;
 use kernel::{Row, RowBody};
@@ -166,13 +166,9 @@ fn the_look_beside_a_round_s_flush() {
             let name = format!("t{k}");
             t.want(&name).unwrap();
             t.note(group(2 * k, true).resource, &name);
-            let held = |t: &mut Table| match t {
-                Table::Held(_, _, w) => Some(Arc::clone(w)),
-                _ => None,
-            };
             loop {
-                match t.with(&name, held).unwrap() {
-                    Some(w) => return w,
+                match t.held(&name) {
+                    Some(h) => return Arc::clone(&h.watch),
                     None => thread::yield_now(),
                 }
             }

@@ -29,7 +29,7 @@ server again with the same command. Nothing does that for you now.
 - The client gets the whole list too, and finds its way when a server is gone. A client that opens
   several resources gives it at each open.
 - On Ctrl-C a server stops cleanly by itself. After a crash, start it again the same way. It first
-  makes sure that the old process is gone, since two may never write in one folder.
+  makes sure that the old process is gone, since one server at a time holds a table in a folder.
 - Each of these can also be a flag or a variable, such as `--fero.dir=/srv/shop`. That is how
   `fero run` gives them to a server file that has none of them.
 - `fero ls` does not show these servers: it knows those whose folder `fero` picked.

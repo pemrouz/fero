@@ -27,7 +27,7 @@ use golden_common::json::{hex, list, num, text};
 use golden_common::{bytes_of, golden_dir, meaning_of};
 use wire::file::Header;
 use wire::groupseg;
-use wire::ids::{self, ResourceId, State, StoreId};
+use wire::ids::{self, StoreId};
 use wire::journal::Row;
 use wire::link::{self, put_ping};
 use wire::link_heal::{self, HintKind, Link, Machine};
@@ -291,16 +291,6 @@ const CASES: &[&str] = &[
     "bad-heal-groupseg-places",
     "bad-heal-groupseg-row-crc",
     "bad-heal-groupseg-rows-end",
-    "heal-resource-id",
-    "heal-resource-id-candidate",
-    "bad-heal-resource-id-crc",
-    "bad-heal-resource-id-file-kind",
-    "bad-heal-resource-id-not-utf8",
-    "bad-heal-resource-id-short",
-    "bad-heal-resource-id-state-0",
-    "bad-heal-resource-id-state-3",
-    "bad-heal-resource-id-trailing",
-    "bad-heal-resource-id-version",
     "heal-store-id",
     "heal-store-id-bom",
     "bad-heal-store-id-crc",
@@ -845,23 +835,6 @@ fn header_json(h: &Header) -> String {
     format!("{{\"epoch\":{},\"member\":{}}}", num(h.epoch), hex(&h.member))
 }
 
-/// A resource id file: its meaning line and its bytes again.
-fn resource_id_line(x: &ResourceId<'_>) -> (String, Vec<u8>) {
-    let state = match x.state {
-        State::Candidate => "candidate",
-        State::Id => "id",
-    };
-    let mut out = Vec::new();
-    ids::put_resource_id(&mut out, x);
-    let line = format!(
-        "{{\"form\":\"journal\",\"shape\":\"resource-id\",\"header\":{},\"state\":\"{state}\",\"id\":{},\"name\":{}}}",
-        header_json(&x.header),
-        hex(&x.id),
-        text(x.name)
-    );
-    (line, out)
-}
-
 /// The store's id object: its meaning line and its bytes again.
 fn store_id_line(x: &StoreId<'_>) -> (String, Vec<u8>) {
     let mut out = Vec::new();
@@ -931,12 +904,11 @@ fn read(shape: &str, bytes: &[u8]) -> Result<Result<(String, Vec<u8>), String>, 
         // own reader moves past it only once it reads.
         "system" => r.system_record().map(|x| system_line(&x)).map_err(|e| format!("{e:?}")),
         // A file's reader takes the whole file's bytes, not a reader.
-        "snapshot" | "groupseg" | "resource-id" | "store-id" | "bad-marks" | "unsure" => {
+        "snapshot" | "groupseg" | "store-id" | "bad-marks" | "unsure" => {
             let e = |e: &dyn core::fmt::Debug| format!("{e:?}");
             let got = match shape {
                 "snapshot" => snapshot::read(bytes).map(|x| snapshot_line(&x)).map_err(|x| e(&x)),
                 "groupseg" => groupseg::read(bytes).map(|x| groupseg_line(&x)).map_err(|x| e(&x)),
-                "resource-id" => ids::read_resource_id(bytes).map(|x| resource_id_line(&x)).map_err(|x| e(&x)),
                 "store-id" => ids::read_store_id(bytes).map(|x| store_id_line(&x)).map_err(|x| e(&x)),
                 "bad-marks" => marks::read_bad_marks(bytes).map(|x| bad_marks_line(&x)).map_err(|x| e(&x)),
                 _ => marks::read_unsure(bytes).map(|x| unsure_line(&x, bytes)).map_err(|x| e(&x)),
@@ -987,7 +959,7 @@ fn shape_of(line: &str) -> (&str, &str, Option<&str>) {
 fn form_for(shape: &str) -> &'static str {
     match shape {
         "row" | "system" => "journal-row",
-        "snapshot" | "groupseg" | "resource-id" | "store-id" | "bad-marks" | "unsure" => "journal",
+        "snapshot" | "groupseg" | "store-id" | "bad-marks" | "unsure" => "journal",
         "raft" | "link" | "ask-system" | "ping" => "raft",
         _ => "",
     }
@@ -1038,7 +1010,7 @@ fn every_heal_file_reads_as_its_meaning_and_writes_back_or_is_refused_by_name() 
             Err(e) => panic!("{e}"),
         }
     }
-    assert!(good == 85 && bad == 199, "{good} good and {bad} bad files");
+    assert!(good == 83 && bad == 191, "{good} good and {bad} bad files");
 }
 
 #[test]

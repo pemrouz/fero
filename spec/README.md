@@ -9,7 +9,7 @@ These pages steer the build: a change starts here, then goes to the code. [STATU
    - [SHELL.md](SHELL.md): the server's process: files, sockets, threads, the addon.
    - [ROWSTORE.md](ROWSTORE.md): how a server's row store keeps its rows.
    - [HEAL.md](HEAL.md): groups that heal, grow, stop and come back (slice 2).
-   - [DISK.md](DISK.md): a group's copy in a folder any server may take, the disk form under the storage part's face (slice 2, next).
+   - [DISK.md](DISK.md): a server's folder: how a server takes a table there and holds it, and which bytes are fixed (slice 2; its first step is built).
    - [RECORDER.md](RECORDER.md): the record of a run, one trace format for simulated and real runs, and replay. [DEBUGGER.md](DEBUGGER.md): finding one write among many; [debug/DESIGN.md](../debug/DESIGN.md): the debugger users get.
    - [HOSTED.md](HOSTED.md): what a host needs from the engine, a checklist each slice's page reads at its start (V5-65). [SKETCHES.md](SKETCHES.md): what the top-down sketches found, as asks of named slices.
 2. [ledger.json](ledger.json): every first-build rule, one record each, sorted by layer then id. [later.json](later.json): rules kept for after the first build. [retired.json](retired.json): ids that were given up and are never used again.

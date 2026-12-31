@@ -16,6 +16,7 @@ pub const TAKER_ROWS: &[(&str, Row)] = &[
     ("two_takers_never_each_keep_one_group", two_takers_never_each_keep_one_group),
     ("a_holder_of_group_0_waits_for_no_live_start_at_group_1", a_holder_of_group_0_waits_for_no_live_start_at_group_1),
     ("a_take_beaten_at_group_0_leaves_group_1_alone", a_take_beaten_at_group_0_leaves_group_1_alone),
+    ("a_taker_hung_before_its_read_is_beaten_not_broken", a_taker_hung_before_its_read_is_beaten_not_broken),
     ("a_folder_deleted_under_a_waiting_take_is_made_again", a_folder_deleted_under_a_waiting_take_is_made_again),
     ("a_hold_half_made_is_never_judged_free", a_hold_half_made_is_never_judged_free),
     ("starts_at_one_moment_on_an_empty_root_all_open_it", starts_at_one_moment_on_an_empty_root_all_open_it),
@@ -27,7 +28,7 @@ pub const TAKER_ROWS: &[(&str, Row)] = &[
 struct Taker {
     disk: Arc<FaultDisk>,
     waits: Arc<Mutex<Vec<Option<String>>>>,
-    thread: JoinHandle<Result<Taken, Error>>,
+    thread: JoinHandle<(dir::Life, Result<Taken, Error>)>,
 }
 
 impl Taker {
@@ -38,14 +39,26 @@ impl Taker {
         let life = dir::open(Arc::clone(&d), root, &opts, Box::new(|_| {})).map_err(|e| e.to_string())?;
         let me = life.lease().record().who.clone();
         let (word, member) = (life.word(), life.member());
-        let takes = Takes { disk: d, root: root.into(), word, member, me, dials: DIALS, held: Arc::default() };
+        let takes = Takes {
+            disk: d,
+            root: root.into(),
+            word,
+            member,
+            me,
+            dials: DIALS,
+            held: Arc::default(),
+            noted: Arc::default(),
+        };
         let waits: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
         let told = Arc::clone(&waits);
         let waiting = move |w: Option<&str>| {
             told.lock().unwrap_or_else(PoisonError::into_inner).push(w.map(String::from));
         };
-        // Its root stays open while it takes, so its record is touched.
-        let thread = thread::spawn(move || takes.take(TABLE, &|| first_file(&life.files(), 1), &waiting));
+        // Its root stays open as long as it is looked at, its record touched.
+        let thread = thread::spawn(move || {
+            let taken = takes.take(TABLE, &|| first_file(&life.files(), 1), &waiting);
+            (life, taken)
+        });
         Ok(Taker { disk: Arc::clone(disk), waits, thread })
     }
 
@@ -55,8 +68,12 @@ impl Taker {
 
     /// The take, done, and whether its look at each group still holds.
     fn done(self) -> Result<impl Fn() -> bool, String> {
-        let t = self.thread.join().map_err(|_| "a take panicked".to_string())?.map_err(|e| e.to_string())?;
-        Ok(move || t.holds.iter().all(|h| h.eye.holds(&*self.disk).is_ok_and(|held| held)))
+        let (life, t) = self.thread.join().map_err(|_| "a take panicked".to_string())?;
+        let t = t.map_err(|e| e.to_string())?;
+        Ok(move || {
+            let _open = &life;
+            t.holds.iter().all(|h| h.eye.holds(&*self.disk).is_ok_and(|held| held))
+        })
     }
 }
 
@@ -145,6 +162,41 @@ fn a_take_beaten_at_group_0_leaves_group_1_alone() -> Result<(), String> {
     check!(let_go(r, TABLE, 0, 1), "X keeps the hold of group 0 it was beaten at");
     check!(top(r, TABLE, 1) == Some(5), "X took group 1 from the holder of group 0");
     x.disk.kill();
+    Ok(())
+}
+
+/// DISK 2.3, "A missing file": A makes both its holds above a dead holder's
+/// and hangs past its lease before it reads. B takes the table above it and
+/// deletes the old `start`s. A wakes and finds no `start` below its hold: it
+/// was beaten, so it waits for B, and its table is not broken.
+fn a_taker_hung_before_its_read_is_beaten_not_broken() -> Result<(), String> {
+    let world = World::new();
+    let (root, _) = a_dead_holder(&world, 40, 1)?;
+    let r = root.path();
+    let da = FaultDisk::new(who_ns2(41), &world);
+    // The first of these links is group 0's.
+    let first = da.pause(&[Op::HardLink], "hold-2");
+    let a = Taker::start(r, &da, "127.0.0.1:4001")?;
+    check!(first.arrived(), "A never makes group 0's hold");
+    let second = da.pause(&[Op::HardLink], "hold-2");
+    first.go();
+    check!(second.arrived(), "A never makes group 1's hold");
+    let read = da.pause(&[Op::List], "0");
+    second.go();
+    check!(read.arrived(), "A never reads group 0");
+    da.touches(false);
+    let at = "127.0.0.1:4002";
+    let b = Taker::start(r, &FaultDisk::new(who(42), &world), at)?;
+    check!(within(20_000, || b.thread.is_finished()), "B never takes the table above a hung start");
+    let b = b.done()?;
+    da.touches(true);
+    read.go();
+    let waits = within(5_000, || a.waits_for().as_deref() == Some(at) || a.thread.is_finished());
+    if a.thread.is_finished() {
+        return Err(format!("A does not wait for B: {:?}", a.done().map(|_| "it holds the table")));
+    }
+    check!(waits && b(), "A waits for {:?}, or B lost the table", a.waits_for());
+    da.kill();
     Ok(())
 }
 

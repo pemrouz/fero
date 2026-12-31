@@ -1375,3 +1375,14 @@ Consequences:
 - One copy goes and no answer is waited for, so an end takes no longer than before. A copy that does not land leaves the 10 s, as does a hard kill, a lost network or a machine that stops.
 - A process with a client now has a listener for each of the two signals. It ends by the signal still, as Node.js has it, and an app's own listener keeps the end to itself.
 - What an app left in flight at its end is told `closed`, as before, and may now meet the session's end at its group: it then never lands.
+
+## V5-113 — The bytes of a folder's files, and an older folder refused (2026-12-30; the owner's answer)
+
+Context: the disk form (spec/DISK.md) gives a server's folder new files: a hold and a `start` for each group, a record for each server start, and the log's files in one place. A folder made by the builds before it has another tree, and its log another format.
+
+Decision: the bytes are those of DISK 3: a hold's text line and the line that lets it go, the fields of `start`, and the journal's format 3. A folder in the older format is refused by name (`dir-version`), and nothing in it is read, changed or deleted.
+
+Consequences:
+- A person can read a hold with any text tool.
+- A folder of the older format is not carried over: to go on, a server starts in a new folder. A converter would serve only folders made before the first release.
+- A change to these bytes is a decision of its own.

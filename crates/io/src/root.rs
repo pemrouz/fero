@@ -9,10 +9,12 @@
 //! ([`folder_name`]). A root on a network or synced file system is refused
 //! before anything in it is made or read (2.12).
 
+use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use kernel::Row;
+use nix::errno::Errno;
 use rule::rule;
 
 use crate::clock;
@@ -148,27 +150,65 @@ pub fn make_dir(disk: &dyn Disk, path: &Path) -> io::Result<()> {
     }
 }
 
+/// The side file of `path` ([`make_file`]): its name, then start `word`'s
+/// where it does not end in it, then `.new`. A table's note's begins with
+/// `#`, as no table an app opens does, so it is never taken for the note of
+/// a table named like one.
+fn side_of(path: &Path, word: u64) -> PathBuf {
+    let (name, word) = (path.file_name().and_then(OsStr::to_str).unwrap_or_default(), word_name(word));
+    let note = path.parent().is_some_and(|folder| folder.ends_with(HELD));
+    let end = if name.ends_with(&word) { String::new() } else { format!("-{word}") };
+    path.with_file_name(format!("{}{name}{end}.new", if note { "#" } else { "" }))
+}
+
+/// The word of the start that made side file `name`, if it is one's.
+#[must_use]
+pub fn side_word(name: &str) -> Option<u64> {
+    let made = name.strip_suffix(".new")?;
+    word_of(made.get(made.len().checked_sub(16)?..)?)
+}
+
 /// Makes the file `path` with `bytes`, whole or not at all (DISK 2.3 step
 /// 1): written to a side file named by `word` too, flushed and hard-linked
-/// onto the name, the side file then gone. Its handle, or `None` when the
-/// name is taken. The flush of the folder is the caller's. With `over`, the
-/// off form of the caller's rule, it goes over what the name holds.
+/// onto the name, the side file then gone, whatever came of it, so one that
+/// found no room can be tried again. Its handle, or `None` when the name is
+/// taken. The flush of the folder is the caller's. With `over` it is renamed
+/// over what the name holds: a name that carries `word`, which no other
+/// start writes, or the off form of the caller's rule.
 ///
 /// # Errors
 /// The disk's error.
 pub fn make_file(disk: &dyn Disk, path: &Path, word: u64, bytes: &[u8], over: bool) -> io::Result<Option<Handle>> {
-    let mut side = path.as_os_str().to_os_string();
-    side.push(format!("-{}.new", word_name(word)));
-    let side = PathBuf::from(side);
+    let side = side_of(path, word);
     let h = disk.create_new(&side)?;
-    disk.write_all_at(&h, 0, bytes)?;
-    disk.sync_all(&h)?;
-    let made = if over { disk.rename(&side, path) } else { disk.hard_link(&side, path) };
-    found(disk.remove_file(&side))?;
-    match made {
+    let made = disk.write_all_at(&h, 0, bytes).and_then(|()| disk.sync_all(&h)).and_then(|()| {
+        if over {
+            disk.rename(&side, path)
+        } else {
+            link(disk, &side, path)
+        }
+    });
+    let gone = found(disk.remove_file(&side));
+    match made.and_then(|()| gone.map(|_| ())) {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(None),
         made => made.map(|()| Some(h)),
     }
+}
+
+/// Gives the file `side` the name `path` too, if it is free. A file system
+/// that has no hard links is named in the error: every server start meets
+/// it at its record (DISK 2.12).
+///
+/// # Errors
+/// The disk's error.
+pub fn link(disk: &dyn Disk, side: &Path, path: &Path) -> io::Result<()> {
+    disk.hard_link(side, path).map_err(|e| match e.raw_os_error().map(Errno::from_raw) {
+        Some(Errno::EPERM | Errno::EOPNOTSUPP) => io::Error::other(format!(
+            "the folder {} is on a file system that has no hard links: give the server a folder on a disk that has them",
+            path.parent().unwrap_or(path).display()
+        )),
+        _ => e,
+    })
 }
 
 /// Makes `data/` and `data/#log/` where they are not there, and flushes
@@ -187,19 +227,31 @@ pub fn make(disk: &dyn Disk, root: &Path) -> io::Result<PathBuf> {
     Ok(log)
 }
 
-/// The root's id (`disk-incarnation.2`): `data/#id` as it is, or, with none
-/// yet, 16 random bytes made whole ([`make_file`]), the first start's of
-/// several at once. `data/` is flushed whoever made it, as [`make`] flushes
-/// the root.
+/// The root's id (`disk-incarnation.2`): `data/#id` as it is, or, in a root
+/// with nothing in it yet, 16 random bytes made whole ([`make_file`]), the
+/// first start's of several at once. `data/` is flushed whoever made it, as
+/// [`make`] flushes the root.
 ///
 /// # Errors
-/// `dir-condemned` for an id file that does not hold 16 bytes; the disk's
-/// error.
+/// `dir-condemned` for an id file that does not hold 16 bytes, or is gone;
+/// the disk's error.
 pub fn id(disk: &dyn Disk, root: &Path, word: u64) -> Result<[u8; 16], Refused> {
     let data = root.join(DATA);
     let path = data.join(ID);
-    let bytes = match found(disk.read_small(&path))? {
+    let read = || found(disk.read_small(&path));
+    let bytes = match read()? {
         Some(kept) => kept,
+        // What is there came after the id, whoever made it meanwhile: with
+        // none still, it was deleted, and each file here is the old id's.
+        None if used(disk, &data)? => read()?.ok_or_else(|| {
+            Refused::dir_condemned(format!(
+                "the root's id file {} is not there, and what a server kept under it is: put it back from a backup \
+                 taken with the server stopped, or, only where other servers hold copies, delete {}, which drops \
+                 this server's copy of every table",
+                path.display(),
+                data.display()
+            ))
+        })?,
         None => {
             let made = clock::random16()?;
             // Off, the id goes over the name, so two starts at once can each
@@ -213,6 +265,13 @@ pub fn id(disk: &dyn Disk, root: &Path, word: u64) -> Result<[u8; 16], Refused> 
     };
     disk.sync_dir(&data)?;
     id_of(&path, &bytes)
+}
+
+/// Whether `data/` holds more than a first start makes before its id: a
+/// start's file, a table's folder or a note.
+fn used(disk: &dyn Disk, data: &Path) -> io::Result<bool> {
+    let first = |n: &String| n == LOG || n.starts_with(ID);
+    Ok(!disk.list(data)?.iter().all(first) || !disk.list(&data.join(LOG))?.is_empty())
 }
 
 /// An id file's 16 bytes.

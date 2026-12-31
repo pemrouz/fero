@@ -2,7 +2,7 @@
 
 The shell: everything around the kernel that touches the world (files, sockets, clocks, threads), so the same pure kernel runs in the simulator and in a real process. `io` decides nothing about a write: it hands [the kernel](../kernel/README.md) inputs and carries out the effects it gives back. Its one duty: an answer goes out only after the flush that covers its rows. The product reaches it through [the addon](../node/README.md) alone. Off Linux the crate is its start check alone, which refuses `no-server-here`.
 
-Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below is a section there.
+Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below is a section there. What a server keeps in its folder, and who may use it, is [spec/DISK.md](../../spec/DISK.md): which bytes are fixed, and what is done with a folder of an older form, is its section 3.
 
 ## Files
 
@@ -106,8 +106,9 @@ A stopped server's dir, or a copy of a running one's, is a trace: `cargo run --r
 |---|---|
 | `rules.rs` | the walls below |
 | `disk.rs` | each call of the disk seam on the real file system |
-| `plants.rs` | the tables: the lock, the take, the journal with a power cut at every disk call, the boot, the links on bytes and on real sockets, one server's threads, a kernel thread a group. Each row is green, and each rule marker, switched off, turns its named rows red ([rule](../rule/src/plants.rs); `PLANTS_SHOW=<id>` prints every row one id turns red) |
-| `procs.rs`, `restore.rs` | the lock between real processes; restores and read-backs |
+| `plants.rs` | the tables: the root and a start's record, the take, the journal with a power cut at every disk call, the boot, the links on bytes and on real sockets, one server's threads, a kernel thread a group. Each row is green, and each rule marker, switched off, turns its named rows red ([rule](../rule/src/plants.rs); `PLANTS_SHOW=<id>` prints every row one id turns red) |
+| `procs.rs`, `races.rs` | a table's take between real processes; four starters at a time racing for one, against a plain model |
+| `restore.rs`, `reads.rs` | restores and read-backs; each read of the log against a plain model, drawn from seeds |
 | `crash.rs` | a journal writer killed at drawn moments loses no row a mark covered |
 | `links.rs` | the links' rows under TLS, and out of handles |
 | `log.rs` | L5: each read of the log across segments, in pieces of at most 1 MiB; a sub's `CREDIT` passed on, a link's stopped |
@@ -115,7 +116,7 @@ A stopped server's dir, or a copy of a running one's, is a trace: `cargo run --r
 | `e2e_credit.rs` | P2 end to end: a slow reader of a real server under `one`, `group` and `shared`, paced, skipping, its rows a fresh picture's, the memory held for it bounded |
 | `dirhost.rs` | a server hosts the directory and announces to it; another takes the host's place; a lookup's round trip, timed and ignored |
 | `takes.rs` | the take as a library ([DISK](../../spec/DISK.md) 2.3): holds made, judged, beaten and let go, a `start` through a power cut, the read of what a `start` names and a missing file |
-| `holds.rs` | the disk form's rows ([DISK](../../spec/DISK.md) 5): servers sharing a root, the take killed and held up at each call, `data/` deleted under them, each order of the look and the deletes |
+| `holds.rs` | the disk form's rows ([DISK](../../spec/DISK.md) 5): servers sharing a root, the take killed and held up at each call, `data/` deleted under them, each order of the look and the deletes; and sweeps: a server's life stopped at its disk calls, each file harmed, a delete or a copy in any order |
 | `store.rs` | the store's rows: an id file and a create, with a power cut, a crash or a pause at each step; the thread's answers, each to the thread that asked |
 | `server.rs`, `line.rs` | one server's threads in this process; the same driven as the addon drives it |
 | `shared.rs` | the rows of several kernel threads again, on shared ones (`IO_GROUP_ROW=<name>` runs one) |
@@ -137,4 +138,4 @@ A stopped server's dir, or a copy of a running one's, is a trace: `cargo run --r
 
 ## The why
 
-[SHELL](../../spec/SHELL.md): the crate 1.1, threads and queues 2.1, the loop 2.2, the journal 2.3, the lock 2.4, boot 2.5, links 2.7, the line 2.8, the recorder 2.9, time 2.10, several kernel threads 2.15, tests 5.2 to 5.4, pins 5.5.
+[SHELL](../../spec/SHELL.md): the crate 1.1, threads and queues 2.1, the loop 2.2, the journal 2.3, the root and a start's record 2.4, boot 2.5, links 2.7, the line 2.8, the recorder 2.9, time 2.10, several kernel threads 2.15, tests 5.2 to 5.4, pins 5.5.

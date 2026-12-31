@@ -1,22 +1,17 @@
-//! Slice 2's two id files: the resource id file (SHAPES 6.10, file kind
-//! 6; spec/HEAL.md 2.3, 3.1) and the store's id object (SHAPES 6.12, file
-//! kind 9; `store-calls.1`, `genesis-conditional-create.1`).
+//! The store's id object (SHAPES 6.12, file kind 9; `store-calls.1`,
+//! `genesis-conditional-create.1`), and the tables' ids a server start knows
+//! at boot, as its node settings write them (SHAPES 6.1).
 //!
-//! **The resource id file.** The file header (6.2), the state (`u8`: 1 a
-//! candidate this dir drew and has not yet seen stored, 2 the resource's
-//! id), the id (`id16`), the resource's name (`text`) and a `crc` over
-//! those three fields.
+//! **The store's id object.** The file header, with the word and member id
+//! of the server start that made it; the project (`text`), the resource's
+//! name (`text`), the id (`id16`) and a `crc` over those three fields.
 //!
-//! **The store's id object.** The file header, with the epoch and member
-//! id of the dir that made it; the project (`text`), the resource's name
-//! (`text`), the id (`id16`) and a `crc` over those three fields.
-//!
-//! Each file is the whole of its bytes: bytes after the checksum are
-//! refused. A reader here checks the bytes only. A file that holds another
+//! The file is the whole of its bytes: bytes after the checksum are
+//! refused. The reader here checks the bytes only. A file that holds another
 //! name than the one its name's hash was taken from (a collision of the
-//! hash), or a store object of another project (`wrong-project`), reads
-//! well here, and its caller, who knows the name and the project it asked
-//! for, refuses it.
+//! hash), or an object of another project (`wrong-project`), reads well
+//! here, and its caller, who knows the name and the project it asked for,
+//! refuses it.
 
 use alloc::format;
 use alloc::string::String;
@@ -28,12 +23,9 @@ use crate::num::{ix64, len64, put_u32};
 use crate::text::put_text;
 use crate::{Reader, Refused};
 
-/// The file kind of a resource id file (SHAPES 11.4).
-pub const RESOURCE_KIND: u8 = 6;
 /// The file kind of the store's id object (SHAPES 11.4).
 pub const STORE_KIND: u8 = 9;
-/// The header's format version this module writes and reads, for both
-/// files.
+/// The header's format version this module writes and reads.
 pub const FILE_VERSION: u16 = 1;
 
 /// Why an id file was refused.
@@ -42,8 +34,7 @@ pub enum Bad {
     /// The file header's refusal (6.2).
     Header(file::Bad),
     /// A field's own refusal: bytes that end inside a field, a name that is
-    /// not UTF-8, a state that is not 1 or 2 ([`Refused::BadCode`]), or
-    /// bytes after the checksum ([`Refused::Trailing`]).
+    /// not UTF-8, or bytes after the checksum ([`Refused::Trailing`]).
     Field(Refused),
     /// A checksum that is not the CRC of the fields it covers.
     Crc,
@@ -55,38 +46,20 @@ impl From<Refused> for Bad {
     }
 }
 
-/// A resource id file's state (SHAPES 6.10 field 2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum State {
-    /// 1: a candidate this dir drew and has not yet seen stored.
-    Candidate,
-    /// 2: the resource's id, founded or adopted.
-    Id,
-}
-
-impl State {
-    const fn code(self) -> u8 {
-        match self {
-            State::Candidate => 1,
-            State::Id => 2,
-        }
-    }
-}
-
-/// What the dir's resource id file holds for the name (SHAPES 6.10's
-/// state).
+/// What a root holds of a table's id (spec/DISK.md 2.9; SHAPES 6.1's
+/// `<mark>`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dir {
-    /// No file: the dir holds nothing for the name.
+    /// None.
     Nothing,
-    /// State 1: a candidate this dir drew and has not yet seen stored.
+    /// 1: a candidate, written before the store is asked.
     Candidate([u8; 16]),
-    /// State 2: the resource's id, founded or adopted.
+    /// 2: the table's id, kept.
     Id([u8; 16]),
 }
 
 impl Dir {
-    /// The resource's id, at state 2.
+    /// The table's id, once kept.
     #[must_use]
     pub const fn id(self) -> Option<[u8; 16]> {
         if let Dir::Id(id) = self {
@@ -114,15 +87,15 @@ pub enum Held {
     First,
 }
 
-/// SHAPES 6.1's `ids` field, onto `out`: each id file a dir held at boot,
-/// in the order given (rising by name), `<name in hex>:<state>:<id in 32
-/// hex digits>:<home>`, a comma between; `-` for none. A name the dir
-/// holds no file of is no file, so it is left out.
+/// SHAPES 6.1's `ids` field, onto `out`: each table's id a start knew at
+/// boot, in the order given (rising by name), `<name in hex>:<mark>:<id in
+/// 32 hex digits>:<home>`, a comma between; `-` for none. A table with no id
+/// is left out.
 pub fn put_ids<'a>(out: &mut String, ids: impl IntoIterator<Item = (&'a str, Dir, Held)>) {
     let start = out.len();
     let hex = |out: &mut String, bytes: &[u8]| bytes.iter().for_each(|b| out.push_str(&format!("{b:02x}")));
     for (name, dir, home) in ids {
-        let (state, id) = match dir {
+        let (mark, id) = match dir {
             Dir::Nothing => continue,
             Dir::Candidate(id) => ('1', id),
             Dir::Id(id) => ('2', id),
@@ -131,7 +104,7 @@ pub fn put_ids<'a>(out: &mut String, ids: impl IntoIterator<Item = (&'a str, Dir
             out.push(',');
         }
         hex(out, name.as_bytes());
-        out.extend([':', state, ':']);
+        out.extend([':', mark, ':']);
         hex(out, &id);
         out.extend([':', char::from(b'0' + home as u8)]);
     }
@@ -141,7 +114,7 @@ pub fn put_ids<'a>(out: &mut String, ids: impl IntoIterator<Item = (&'a str, Dir
 }
 
 /// [`put_ids`]'s field read back; none for a field that does not read: a
-/// name empty or not rising, a state or a home not listed, an id not of
+/// name empty or not rising, a mark or a home not listed, an id not of
 /// 16 bytes.
 #[must_use]
 pub fn read_ids(text: &str) -> Option<Vec<(String, Dir, Held)>> {
@@ -153,9 +126,9 @@ pub fn read_ids(text: &str) -> Option<Vec<(String, Dir, Held)>> {
     for one in text.split(',').filter(|_| text != "-") {
         let mut part = one.split(':');
         let name = String::from_utf8(unhex(part.next()?)?).ok()?;
-        let state = part.next()?;
+        let mark = part.next()?;
         let id: [u8; 16] = unhex(part.next()?)?.try_into().ok()?;
-        let dir = match state {
+        let dir = match mark {
             "1" => Dir::Candidate(id),
             "2" => Dir::Id(id),
             _ => return None,
@@ -174,23 +147,10 @@ pub fn read_ids(text: &str) -> Option<Vec<(String, Dir, Held)>> {
     Some(ids)
 }
 
-/// A resource id file (SHAPES 6.10), its name a slice of the bytes read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ResourceId<'a> {
-    /// The file header's epoch and member id.
-    pub header: Header,
-    /// Field 2: a candidate, or the id.
-    pub state: State,
-    /// Field 3: the candidate, or the id.
-    pub id: [u8; 16],
-    /// Field 4: the resource's name.
-    pub name: &'a str,
-}
-
 /// The store's id object (SHAPES 6.12), its texts slices of the bytes read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StoreId<'a> {
-    /// The file header: the epoch and member id of the dir that made it.
+    /// The file header: the word and member id of the start that made it.
     pub header: Header,
     /// Field 2: the project.
     pub project: &'a str,
@@ -204,17 +164,6 @@ pub struct StoreId<'a> {
 fn put_crc(out: &mut Vec<u8>, from: u64) {
     let crc = out.get(ix64(from)..).map_or(0, crc32);
     put_u32(out, crc);
-}
-
-/// Appends a resource id file: the header (file kind 6), the three fields
-/// and the CRC over them.
-pub fn put_resource_id(out: &mut Vec<u8>, f: &ResourceId<'_>) {
-    put_header(out, RESOURCE_KIND, FILE_VERSION, &f.header);
-    let from = len64(out);
-    out.push(f.state.code());
-    out.extend_from_slice(&f.id);
-    put_text(out, f.name);
-    put_crc(out, from);
 }
 
 /// Appends the store's id object: the header (file kind 9), the three
@@ -240,27 +189,6 @@ fn end(r: &mut Reader<'_>, from: Reader<'_>) -> Result<(), Bad> {
         return Err(Bad::Field(Refused::Trailing));
     }
     Ok(())
-}
-
-/// A resource id file, read whole.
-///
-/// # Errors
-/// The [`Bad`] that names the first thing that is wrong: the header, a
-/// field that ends early, the checksum, then the state.
-pub fn read_resource_id(bytes: &[u8]) -> Result<ResourceId<'_>, Bad> {
-    let mut r = Reader::new(bytes);
-    let header = r.file_header(RESOURCE_KIND, FILE_VERSION).map_err(Bad::Header)?;
-    let from = r;
-    let state = r.u8()?;
-    let id = r.take16()?;
-    let name = r.text()?;
-    end(&mut r, from)?;
-    let state = match state {
-        1 => State::Candidate,
-        2 => State::Id,
-        _ => return Err(Bad::Field(Refused::BadCode)),
-    };
-    Ok(ResourceId { header, state, id, name })
 }
 
 /// The store's id object, read whole.

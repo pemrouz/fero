@@ -59,11 +59,17 @@ pub const TAKE_ROWS: &[(&str, Row)] = &[
     ),
     ("a_take_puts_nothing_in_a_folder_made_again_at_its_path", a_take_puts_nothing_in_a_folder_made_again_at_its_path),
     ("a_take_whose_folder_goes_begins_again", a_take_whose_folder_goes_begins_again),
+    ("a_take_notes_a_kept_table_before_its_start_says_so", a_take_notes_a_kept_table_before_its_start_says_so),
+    ("a_mark_writes_nothing_beside_another_start_s_hold", a_mark_writes_nothing_beside_another_start_s_hold),
     (
         "a_table_whose_folder_was_deleted_is_refused_and_none_made",
         a_table_whose_folder_was_deleted_is_refused_and_none_made,
     ),
     ("a_kept_table_whose_folder_goes_is_never_begun_anew", a_kept_table_whose_folder_goes_is_never_begun_anew),
+    (
+        "a_hold_or_a_record_that_does_not_read_breaks_its_table_alone",
+        a_hold_or_a_record_that_does_not_read_breaks_its_table_alone,
+    ),
     ("a_start_outlives_a_power_cut_after_the_take", a_start_outlives_a_power_cut_after_the_take),
     (
         "a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table",
@@ -98,7 +104,16 @@ const ID: [u8; 16] = [9; 16];
 
 fn takes(root: &Path, word: u64, disk: Arc<dyn Disk>) -> Takes {
     let me = Me::read(&RealDisk).expect("this process");
-    Takes { disk, root: root.to_path_buf(), word, member: MEMBER, me, dials: DIALS, held: Arc::default() }
+    Takes {
+        disk,
+        root: root.to_path_buf(),
+        word,
+        member: MEMBER,
+        me,
+        dials: DIALS,
+        held: Arc::default(),
+        noted: Arc::default(),
+    }
 }
 
 /// A take of `TABLE`, by a start whose first log file is named, as its
@@ -488,6 +503,46 @@ fn kept_table(r: &Path) -> Result<(), String> {
     let_go(&a, &ta, 0)
 }
 
+/// DISK 2.9, "What a root remembers": a table marked kept that has no note,
+/// as in a root an older fero made, is noted by its next take, before a
+/// `start` of that take says the id is kept.
+fn a_take_notes_a_kept_table_before_its_start_says_so() -> Result<(), String> {
+    let root = Scratch::new();
+    let note = root.path().join("data").join("#held").join(TABLE);
+    kept_table(root.path())?;
+    fs::remove_file(&note).map_err(|e| e.to_string())?;
+    let (at, late) = (note.clone(), Arc::new(AtomicUsize::new(0)));
+    let l = Arc::clone(&late);
+    let hook = move |op: Op, path: &Path| -> io::Result<()> {
+        let start = path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("start-"));
+        if op == Op::Rename && start && !at.exists() {
+            l.fetch_add(1, Ordering::AcqRel);
+        }
+        Ok(())
+    };
+    let _ = take(&takes(root.path(), 0xb, Arc::new(Hooked { hook, free: None })))?;
+    check!(fs::read(&note).is_ok_and(|id| id == ID), "the note is not made");
+    check!(late.load(Ordering::Acquire) == 0, "a start is written before the note");
+    Ok(())
+}
+
+/// DISK 2.9: the folder of a table A holds is deleted, and B takes the
+/// table anew: its holds have the names A's had. A's mark finds holds that
+/// are not its own: it writes no `start` beside them, and the table is lost.
+fn a_mark_writes_nothing_beside_another_start_s_hold() -> Result<(), String> {
+    let root = Scratch::new();
+    let r = root.path();
+    let a = takes(r, 0xa, Arc::new(RealDisk));
+    let mut ta = take(&a)?;
+    fs::remove_dir_all(r.join("data").join(TABLE)).map_err(|e| e.to_string())?;
+    let _b = take(&takes(r, 0xb, Arc::new(RealDisk)))?;
+    let before = tree(r);
+    let marked = a.mark(TABLE, &mut ta.holds, Table::Candidate(ID)).map_err(|e| e.to_string())?;
+    check!(!marked, "A marks a table it lost");
+    check!(tree(r) == before, "A's mark left {:?}, not {before:?}", tree(r));
+    Ok(())
+}
+
 /// Every name in the table's folder and its groups'.
 fn tree(r: &Path) -> Vec<String> {
     let own: Vec<String> = RealDisk.list(&r.join("data").join(TABLE)).unwrap_or_default();
@@ -496,11 +551,12 @@ fn tree(r: &Path) -> Vec<String> {
 
 /// DISK 2.3, "A deleted folder": a root that held a copy of a table takes
 /// it no more once its folder was deleted, or lacks a group's folder, its
-/// holds or its `start`s: the table is broken, in words that say what to
-/// do, and nothing is made there. Another table is taken, and so is this
-/// one under a `data/` made anew.
+/// holds or its `start`s: the table is broken, in words that name what is
+/// not there and what to do, and nothing is made there. Another table is
+/// taken, and so is this one under a `data/` made anew.
 fn a_table_whose_folder_was_deleted_is_refused_and_none_made() -> Result<(), String> {
-    for gone in ["", "1", "0/hold-1", "1/start-1-000000000000000a"] {
+    let files = [("1", "/1"), ("0/hold-1", "/0/hold-*"), ("1/start-1-000000000000000a", "/1/start-*")];
+    for (gone, named) in [("", "")].into_iter().chain(files) {
         let root = Scratch::new();
         let r = root.path();
         kept_table(r)?;
@@ -511,9 +567,11 @@ fn a_table_whose_folder_was_deleted_is_refused_and_none_made() -> Result<(), Str
             Ok(t) => return Err(format!("{gone:?} deleted: the table is held at {:?}", numbers(&t))),
             Err(why) => why,
         };
-        for word in ["journal-unreadable", "data/orders was deleted", "put the folder back", "delete its data/"] {
+        let named = format!("data/orders{named} is not there");
+        for word in ["journal-unreadable", &named, "from a backup", "other servers hold copies", "every table"] {
             check!(why.contains(word), "{gone:?} deleted: the refusal does not say {word:?}: {why}");
         }
+        check!(!why.contains("broken"), "{gone:?} deleted: the line that calls the table broken says it again: {why}");
         check!(tree(r) == before, "{gone:?} deleted: the refused take left {:?}", tree(r));
         b.take("people", &|| Some(1), &|_| {}).map_err(|e| format!("another table: {e}"))?;
         fs::remove_dir_all(r.join("data")).map_err(|e| e.to_string())?;
@@ -554,12 +612,38 @@ fn a_kept_table_whose_folder_goes_is_never_begun_anew() -> Result<(), String> {
                     let ids: Vec<Table> = t.holds.iter().map(|h| h.start.table).collect();
                     check!(ids == [Table::Kept(ID); 2], "call {at}, whole {whole}: held anew: {ids:?}");
                 }
-                Err(e) => check!(e.contains("was deleted: put the folder back"), "call {at}, whole {whole}: {e}"),
+                Err(e) => {
+                    check!(e.contains(" is not there"), "call {at}, whole {whole}: {e}");
+                }
             }
             if calls.load(Ordering::Acquire) <= at {
                 break;
             }
         }
+    }
+    Ok(())
+}
+
+/// DISK 2.3, "A broken table stops alone": the highest hold, its start's
+/// record or the hold of the newest `start` cannot be read, as on a bad
+/// sector. The take is refused, naming the file; it does not fail with the
+/// disk's error, which would stop the server, and another table is taken.
+fn a_hold_or_a_record_that_does_not_read_breaks_its_table_alone() -> Result<(), String> {
+    for bad in ["data/orders/0/hold-2", "data/#log/000000000000000c", "data/orders/0/hold-1"] {
+        let root = Scratch::new();
+        let r = root.path();
+        kept_table(r)?;
+        // A taker that ended before it wrote a `start`.
+        fs::write(folder(r, 0).join("hold-2"), hold_line(0xc, 1)).map_err(|e| e.to_string())?;
+        // A folder at its name reads as an error, as a bad sector does.
+        let path = r.join(bad);
+        let _ = fs::remove_file(&path);
+        fs::create_dir(&path).map_err(|e| e.to_string())?;
+        let b = takes(r, 0xb, Arc::new(RealDisk));
+        let why = take(&b).err().ok_or_else(|| format!("{bad} does not read, and the table is held"))?;
+        let named = why.contains("journal-unreadable") && why.contains(&*path.to_string_lossy());
+        check!(named, "{bad} does not read: {why}");
+        b.take("people", &|| Some(1), &|_| {}).map_err(|e| format!("another table: {e}"))?;
     }
     Ok(())
 }
@@ -618,7 +702,10 @@ fn a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table() -> Re
     let_go(&c, &tc, 0)?;
     fs::remove_file(r.join("data").join("#log").join("000000000000000a-1")).map_err(|e| e.to_string())?;
     let broken = takes(r, 0xd, Arc::new(RealDisk)).take(TABLE, &|| Some(1), &|_| {});
-    check!(broken.as_ref().is_err_and(|e| e.to_string().contains("broken")), "the table is not broken: {broken:?}");
+    check!(
+        broken.as_ref().is_err_and(|e| e.to_string().contains("a-2 is not there")),
+        "the table is not broken: {broken:?}"
+    );
     check!(root::read(&RealDisk, r, TABLE).is_err(), "the reader with no server reads a table whose file is gone");
     Ok(())
 }
@@ -642,10 +729,8 @@ fn a_range_that_stops_short_of_its_end_is_missing_its_next_file() -> Result<(), 
         let_go(&a, &ta, 6)?;
         fs::remove_file(log_file(r, 0xa, gone)).map_err(|e| e.to_string())?;
         let said = take(&takes(r, 0xb, Arc::new(RealDisk))).err().unwrap_or_default();
-        check!(
-            said.contains("is broken") && said.contains(&format!("a-{gone}, is not there")),
-            "the file from chain {gone} is gone, and the take says {said:?}"
-        );
+        let named = said.contains(&format!("a-{gone} is not there"));
+        check!(named, "the file from chain {gone} is gone, and the take says {said:?}");
     }
     Ok(())
 }

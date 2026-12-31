@@ -144,10 +144,10 @@ A trace is the same thing from the world and from a real server:
 
 | Part | The world | A real server |
 |---|---|---|
-| Each kernel thread's tape of each life | `s<k>/tape-<life>-<thread>` | `tape-<epoch>-<thread>-<first event>` |
+| Each kernel thread's tape of each life | `s<k>/tape-<life>-<thread>` | `runs/<time>/tape-<thread>-<first event>` |
 | The journal | `s<k>/journal-<life>-<first row>` | its segments |
-| The id files the dir held at each boot (`NodeOpts.ids`, [HEAL](HEAL.md) 2.3) | `s<k>/ids-<life>` | `e<epoch>/resource-<name hash>-<epoch>` |
-| What Node was made with | `run.txt` | `node-<epoch>-<thread>` (SHAPES 6.1) |
+| The ids of the tables the root held at each boot (`NodeOpts.ids`, [HEAL](HEAL.md) 2.3) | `s<k>/ids-<life>` | `data/<table>/0/start-<n>-<word>` |
+| What Node was made with | `run.txt` | `runs/<time>/node-<thread>` (SHAPES 6.1) |
 | The clients' history | `history.jsonl` | none |
 | The seed's line, or its red text | `seed.txt` | none |
 

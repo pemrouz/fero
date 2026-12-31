@@ -39,7 +39,7 @@ use ::io::kthread::Call;
 use ::io::reader::{BackRead, JournalReader, LogAsk};
 use ::io::room::Room;
 use ::io::server::Server;
-use ::io::tables::{Table, Tables};
+use ::io::tables::Tables;
 use common::client::{head, hello, part, sealed, Client, Frames};
 use common::jr::{mark, send, Machine, Opened, Rows, GA, GB, TABLES};
 use common::replay::{replay_dir, Replayed};
@@ -97,7 +97,7 @@ fn reader(m: &mut Machine, dials: JDials) -> (Opened, Journal, JournalReader) {
     let tables = Tables::new(o.takes.clone(), j.feed(), &[(TABLES[0].0.into(), GA.resource)]);
     tables.want(TABLES[0].0).unwrap();
     let end = Instant::now() + Duration::from_secs(10);
-    while !tables.with(TABLES[0].0, |t| matches!(t, Table::Held(..))).unwrap_or(false) {
+    while tables.held(TABLES[0].0).is_none() {
         assert!(Instant::now() < end, "the table's take never ended");
         thread::sleep(Duration::from_millis(1));
     }

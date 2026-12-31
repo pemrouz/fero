@@ -8,11 +8,12 @@
 //! The runner is `tests/holds.rs`; [`LOOK_ROWS`] and [`fresh::FRESH_ROWS`],
 //! the ones a marker's off form must turn red, run in `plants.rs` too.
 
+use std::fmt::Debug;
 use std::fs;
 use std::io;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -35,8 +36,10 @@ use super::{who, who_ns2, Row, Scratch, DIALS};
 use crate::check;
 
 pub mod fresh;
+pub mod full;
 pub mod left;
 pub mod lost;
+pub mod sweeps;
 pub mod takers;
 
 pub const HOLD_ROWS: &[(&str, Row)] = &[
@@ -236,9 +239,10 @@ struct Up {
 }
 
 impl Up {
-    /// Whether it answered the open numbered `n` and leads both groups.
+    /// Whether it answered the open numbered `n` and leads both groups. No,
+    /// for one whose kernel thread stopped as it was asked, which panics.
     fn holds(&self, n: u64) -> bool {
-        self.s.is_open(n) && leads(&self.s)
+        self.s.is_open(n) && catch_unwind(AssertUnwindSafe(|| leads(&self.s))).unwrap_or(false)
     }
 
     fn stopped(&self) -> Vec<String> {
@@ -298,6 +302,13 @@ fn start_at(
 /// A server of the root, started and woken on this thread.
 fn start(root: &Path, disk: &Arc<FaultDisk>, pid: u32) -> Result<Up, String> {
     start_on(root, disk, pid, (journal::Dials::SHELL, Threads::One), thread::current())
+}
+
+/// The same with segments of 1 MiB, for a disk that keeps what it was given
+/// (`track`), which reads each file whole at each flush.
+fn small(root: &Path, disk: &Arc<FaultDisk>, pid: u32) -> Result<Up, String> {
+    let dials = journal::Dials { segment: 1 << 20, margin: 128 << 10, cap: 64 << 10, row: 128 << 10, piece: 1 << 20 };
+    start_on(root, disk, pid, (dials, Threads::One), thread::current())
 }
 
 /// A server of the root started on a thread of its own, its open of
@@ -415,6 +426,22 @@ fn answered_by_now(up: &Up, w: &Writer) -> usize {
     w.count()
 }
 
+/// Runs `one` on each job, four at a time: what the first that fails says.
+fn each<J: Debug + Sync>(jobs: &[J], one: impl Fn(&J) -> Result<(), String> + Sync) -> Result<(), String> {
+    let next = AtomicUsize::new(0);
+    let work = || {
+        while let Some(job) = jobs.get(next.fetch_add(1, Ordering::AcqRel)) {
+            let said = catch_unwind(AssertUnwindSafe(|| one(job))).unwrap_or_else(|_| Err("it panicked".into()));
+            said.map_err(|e| format!("{job:?}: {e}"))?;
+        }
+        Ok(())
+    };
+    thread::scope(|s| {
+        let runs: Vec<_> = (0..4).map(|_| s.spawn(work)).collect();
+        runs.into_iter().try_for_each(|r| r.join().map_err(|_| "a run panicked".to_string())?)
+    })
+}
+
 /// Every answered write of each stream is in what the root keeps of
 /// `table`, read with no server on it (DISK 2.11). A write sent again
 /// may be kept twice; its id keeps it from counting twice.
@@ -510,7 +537,7 @@ fn each_call(power: bool) -> Result<(), String> {
     let calls = d.calls();
     b.die(&world);
     // From the server start's first call, its record's write included.
-    for k in 0..calls {
+    each(&(0..calls).collect::<Vec<_>>(), |&k| {
         let root = copied(template.path())?;
         let w = World::new();
         let d = FaultDisk::new(who(43), &w);
@@ -532,31 +559,22 @@ fn each_call(power: bool) -> Result<(), String> {
             start(root.path(), &FaultDisk::after(&d, next), 44)
         } else {
             start(root.path(), &FaultDisk::new(who(44), &w), 44)
-        }
-        .map_err(|e| format!("after call {k}: {e}"))?;
+        }?;
         let n = open(&c.s, TABLE);
-        check!(
-            turn(&[&c], 5_000, || c.holds(n)),
-            "the take stopped at call {k}: the next server never holds the table"
-        );
+        check!(turn(&[&c], 5_000, || c.holds(n)), "the next server never holds the table");
         let word = records(root.path()).into_iter().find(|w| !before.contains(w));
-        check!(word.is_some(), "the take stopped at call {k}: the next server wrote no record in data/#log");
-        check!(c.stop(), "the take stopped at call {k}: the next server's stop is not clean");
+        check!(word.is_some(), "the next server wrote no record in data/#log");
+        check!(c.stop(), "the next server's stop is not clean");
         for g in 0..2 {
             let t = top(root.path(), TABLE, g).unwrap_or(0);
-            check!(
-                let_go(root.path(), TABLE, g, t),
-                "the take stopped at call {k}: group {g}'s hold-{t} is not the next server's"
-            );
+            check!(let_go(root.path(), TABLE, g, t), "group {g}'s hold-{t} is not the next server's");
         }
         check!(
             word.is_some_and(|w| !records(root.path()).contains(&w)),
-            "the take stopped at call {k}: the next server's clean stop left its record"
+            "the next server's clean stop left its record"
         );
         kept(root.path(), TABLE, &[(FIRST, answered.clone())])
-            .map_err(|e| format!("the take stopped at call {k}: {e}"))?;
-    }
-    Ok(())
+    })
 }
 
 /// DISK 2.3, step 1 (`names.py`): B lists `hold-1` and is held up before

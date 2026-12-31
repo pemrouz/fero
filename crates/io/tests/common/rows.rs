@@ -54,10 +54,13 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_failed_open_leaves_no_record", a_failed_open_leaves_no_record),
     ("only_own_word_names_are_made", only_own_word_names_are_made),
     ("a_root_of_the_older_tree_is_refused_and_left_as_it_was", a_root_of_the_older_tree_is_refused_and_left_as_it_was),
-    ("the_record_is_whole_and_flushed_before_any_other_file", the_record_is_whole_and_flushed_before_any_other_file),
+    ("the_record_is_whole_before_any_other_file", the_record_is_whole_before_any_other_file),
     ("two_starts_at_once_agree_on_the_root_s_id", two_starts_at_once_agree_on_the_root_s_id),
     ("an_id_file_of_another_length_is_refused", an_id_file_of_another_length_is_refused),
+    ("a_root_whose_id_file_is_gone_is_refused", a_root_whose_id_file_is_gone_is_refused),
+    ("a_start_that_another_overtakes_at_its_id_takes_that_id", a_start_that_another_overtakes_at_its_id_takes_that_id),
     ("a_network_file_system_is_refused_before_the_record", a_network_file_system_is_refused_before_the_record),
+    ("a_file_system_with_no_hard_links_is_refused_by_name", a_file_system_with_no_hard_links_is_refused_by_name),
     ("roll_leaves_a_reader_whole", roll_leaves_a_reader_whole),
     ("roll_survives_a_power_cut", roll_survives_a_power_cut),
 ];
@@ -143,16 +146,16 @@ fn an_empty_root_makes_its_id_and_record() -> Result<(), String> {
     Ok(())
 }
 
-/// DISK 2.2: the power goes just after the record is renamed onto its
-/// name and the folder flushed. Its bytes were flushed before the rename,
-/// so the record reads whole, and a judge finds its pid dead.
+/// DISK 2.2: the power goes just after the first flush of the record's
+/// name, the journal's. Its bytes were flushed before it had the name, so
+/// the record reads whole, and a judge finds its pid dead.
 fn a_record_reads_whole_after_a_power_cut() -> Result<(), String> {
     let dir = Scratch::new();
     let w = World::new();
     let a = process(&w, who(ME));
     a.cut_after(Op::SyncDir, "#log", Keep::Nothing);
-    let r = open(&a, &dir);
-    check!(r.is_err(), "the open ran past the cut");
+    let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    check!(o.files().sync().is_err(), "the flush ran past the cut");
     let names = records(&dir);
     let [name] = &names[..] else { return Err(format!("records: {names:?}")) };
     let path = log_of(dir.path()).join(name);
@@ -603,9 +606,8 @@ fn a_root_of_the_older_tree_is_refused_and_left_as_it_was() -> Result<(), String
 }
 
 /// spec/DISK.md 2.9: a root is the same root at another address: its id
-/// stays, and its new start's record names the new address. (Today's
-/// refusal of a dir whose boot record named another peer id goes: the peer
-/// id is made from the root's id alone.)
+/// stays, and its new start's record names the new address.
+/// The peer id is made from the root's id alone.
 fn a_root_at_another_address_is_the_same_root() -> Result<(), String> {
     let dir = Scratch::new();
     let w = World::new();
@@ -644,9 +646,9 @@ fn a_first_open_writes_the_project() -> Result<(), String> {
 }
 
 /// spec/DISK.md 2.2: the start's record goes whole: written to a side name,
-/// flushed, renamed onto `#log/<word>` and `log/` flushed, before any other
-/// file of the start is made.
-fn the_record_is_whole_and_flushed_before_any_other_file() -> Result<(), String> {
+/// flushed and linked onto `#log/<word>`, before any other file of the start
+/// is made.
+fn the_record_is_whole_before_any_other_file() -> Result<(), String> {
     let dir = Scratch::new();
     let w = World::new();
     let a = process(&w, who(ME));
@@ -658,13 +660,11 @@ fn the_record_is_whole_and_flushed_before_any_other_file() -> Result<(), String>
     let at = |op: Op, path: &Path| log.iter().position(|c| c.op == op && c.path == path);
     let wrote = at(Op::WriteAllAt, &side);
     let flushed = at(Op::SyncAll, &side);
-    let renamed = at(Op::Rename, &side);
-    let named =
-        renamed.and_then(|r| log[r..].iter().position(|c| c.op == Op::SyncDir && c.path == folder).map(|k| r + k));
+    let linked = at(Op::HardLink, &record_path(&dir, &o));
     let other = log.iter().position(|c| c.op == Op::CreateNew && c.path.starts_with(folder) && c.path != side);
     check!(
-        wrote.is_some() && flushed > wrote && renamed > flushed && named > renamed && other > named,
-        "written {wrote:?}, flushed {flushed:?}, renamed {renamed:?}, log/ flushed {named:?}, another file {other:?}"
+        wrote.is_some() && flushed > wrote && linked > flushed && other > linked,
+        "written {wrote:?}, flushed {flushed:?}, linked {linked:?}, another file {other:?}"
     );
     check!(
         !side.exists() && record_of(&dir, &o).starts_with("fero-lock 1 pid=4101 "),
@@ -730,6 +730,74 @@ fn an_id_file_of_another_length_is_refused() -> Result<(), String> {
     }
     check!(fs::read(dir.join("data").join("#id")).unwrap_or_default() == [1u8; 15], "the id file changed");
     check!(records(&dir).is_empty(), "a record was left: {:?}", records(&dir));
+    Ok(())
+}
+
+/// DISK 2.9: a root with no `#id` that has a start's file, a table's folder
+/// or a note is refused, naming `data/#id`, and is given no new id: each
+/// file in it is the old one's, so every table would be broken. One with
+/// nothing in it but what a first start makes before its id is opened.
+fn a_root_whose_id_file_is_gone_is_refused() -> Result<(), String> {
+    let word = "00000000000000aa";
+    let made = ["#log/00000000000000aa", "#log/00000000000000aa-1", "orders/0/hold-1", "#held/orders"];
+    let nothing = format!("#id-{word}.new");
+    for (left, refused) in made.map(|m| (m, true)).into_iter().chain([(&*nothing, false)]) {
+        let dir = Scratch::new();
+        let path = dir.join("data").join(left);
+        fs::create_dir_all(log_of(dir.path())).unwrap();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "x").unwrap();
+        let said = match open(&process(&World::new(), who(ME)), &dir) {
+            Err(Error::Refused(r)) => r.to_string(),
+            Err(e) => return Err(format!("{left}: refused, but not by name: {e}")),
+            Ok(_) => String::new(),
+        };
+        let id = dir.join("data").join("#id");
+        if refused {
+            let named = said.starts_with("dir-condemned (129): ") && said.contains("data/#id is not there");
+            check!(named && !id.exists(), "{left} is there and no #id: {said:?}, a new id made {}", id.exists());
+        } else {
+            check!(said.is_empty(), "{left} alone is there: {said:?}");
+        }
+    }
+    Ok(())
+}
+
+/// The same, of two starts at once: the first finds no `#id`, then the
+/// second makes it, and its record. The first takes that id: what it finds
+/// in the root by now is no sign that an id is gone.
+fn a_start_that_another_overtakes_at_its_id_takes_that_id() -> Result<(), String> {
+    let (dir, w) = (Arc::new(Scratch::new()), World::new());
+    let a = process(&w, who(ME));
+    let read = a.pause(&[Op::List], "data");
+    let (a2, d2) = (Arc::clone(&a), Arc::clone(&dir));
+    let first = thread::spawn(move || open(&a2, &d2));
+    check!(read.arrived(), "the first start never looks at what the root holds");
+    let second = open(&process(&w, who(OTHER)), &dir).map_err(|e| format!("the second start: {e}"))?;
+    read.go();
+    let first = joined(first, "the first start")?.map_err(|e| format!("the first start: {e}"))?;
+    check!(first.member() == second.member(), "two ids: {:?} and {:?}", first.member(), second.member());
+    Ok(())
+}
+
+/// spec/DISK.md 2.12: a root on a file system with no hard links, a new one
+/// or one copied there whole, is refused `config`, naming the folder and
+/// what it lacks.
+fn a_file_system_with_no_hard_links_is_refused_by_name() -> Result<(), String> {
+    let copied = Scratch::new();
+    drop(dir::open(Arc::new(RealDisk), copied.path(), &opts(), hook().0).map_err(|e| e.to_string())?);
+    for (what, dir) in [("a new root", Scratch::new()), ("a copied root", copied)] {
+        for errno in [nix::errno::Errno::EPERM, nix::errno::Errno::EOPNOTSUPP] {
+            let hook = move |op, _: &Path| match op {
+                Op::HardLink => Err(std::io::Error::from_raw_os_error(errno as i32)),
+                _ => Ok(()),
+            };
+            let said = dir::open(Arc::new(Hooked { hook, free: None }), dir.path(), &opts(), super::hook().0);
+            let said = said.map(drop).map_err(|e| ::io::Refused::from(e).to_string()).err().unwrap_or_default();
+            let named = said.starts_with("config (120): ") && said.contains(&*dir.path().to_string_lossy());
+            check!(named && said.contains("no hard links"), "{what}, {errno}: {said:?}");
+        }
+    }
     Ok(())
 }
 

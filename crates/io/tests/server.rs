@@ -7,9 +7,8 @@
 //! without one (2.2). `load` writes over a real socket; a raw client makes
 //! one call on a path, which the turn answers with a hand-in. Then the
 //! server stops cleanly, a second life boots the dir, and its open
-//! restores what the first life applied, through the reader's thread.
-//! The counted block (5.5) is read in both lives: it must be 0. Each life's
-//! clean stop leaves its tape whole, its last event a digest of every
+//! restores what the first life applied, through the reader's thread. Each
+//! life's clean stop leaves its tape whole, its last event a digest of every
 //! input, and `node-<k>`, what its Node was made with (2.9).
 
 mod common;
@@ -47,6 +46,15 @@ fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
         threads: ::io::tape::Threads::One,
         ..server::opts(dir, hosts, me, halts)
     }
+}
+
+/// It has not stopped, and counts one block at most (spec/SHELL.md 2.1): a
+/// busy machine can hold a sender 10 ms between its send and its wake, once.
+/// A fault in the loop counts one at each such send; the pin of 0 is the
+/// bench's (5.5).
+fn ran_well(s: &Server, halts: &Halts) {
+    let (blocks, halts) = (s.stats().blocks.load(Ordering::Acquire), halts.lock().unwrap());
+    assert!(blocks <= 1 && halts.is_empty(), "{blocks} blocks counted; {halts:?}");
 }
 
 /// What a stopped start left in `runs`: its tape files' events joined,
@@ -226,9 +234,8 @@ fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
     let st = s.stats();
     let applied = st.applied[0].load(Ordering::Acquire);
     assert!(applied > 2, "group 0 applied the writes and the call's: {applied}");
-    assert_eq!(st.blocks.load(Ordering::Acquire), 0, "the counted block");
     assert!(st.parks.load(Ordering::Acquire) > 0, "the loop parked");
-    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    ran_well(&s, &halts);
     let (runs, word, member, first) = (s.runs().to_path_buf(), s.word(), s.member(), s.first_chain());
     assert!(s.stop(), "the clean stop releases its own record");
     let made = clean_tape_at(&runs, word, member, first, &hosts);
@@ -250,8 +257,7 @@ fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
     let st = s.stats();
     assert!(caught, "the second life applies past {applied}: {}", st.applied[0].load(Ordering::Acquire));
     assert!(st.restores.load(Ordering::Acquire) >= 1, "the open asked a restore");
-    assert_eq!(st.blocks.load(Ordering::Acquire), 0, "the counted block");
-    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    ran_well(&s, &halts);
     // The lock, both lives' folders and all in them: the rows, the seed and
     // the key are no other user's to read (spec/SHELL.md 2.4).
     assert_eq!(open_to_others(dir.path()), Vec::<String>::new(), "files other users may open");
@@ -304,9 +310,7 @@ fn a_server_with_its_meter_on_counts_where_its_time_goes() {
     let o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
     assert_eq!(load_while_turning(&[&s], o, 50, 20_000).unwrap().len(), 50, "each write answered");
     assert!(turn_until(&s, 5_000, |_| r(&m.applied) > applied0), "the writes' entries applied");
-    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
-    let client = ::io::steps::Input::Client as usize;
-    let line = ::io::steps::Input::Line as usize;
+    let (client, line) = (::io::steps::Input::Client as usize, ::io::steps::Input::Line as usize);
     assert_eq!(r(&m.asks) - asks0, 50, "each write's ask counted once");
     assert!(r(&m.frames) >= 1 && r(&m.steps[client]) >= r(&m.frames), "each client frame a client step");
     assert!(r(&m.step_ns[client]) > 0 && r(&m.effect_ns[client]) > 0, "a client step's time and its effects'");
@@ -316,7 +320,7 @@ fn a_server_with_its_meter_on_counts_where_its_time_goes() {
     assert!(r(&m.sent) >= 1 && r(&m.tape) > 0 && r(&m.passes) >= 1, "frames out, the tape, the passes");
     assert!(r(&m.rounds) >= 1 && r(&m.flushes) >= 1 && r(&m.jrows) >= r(&m.entries), "the journal's rounds");
     assert!(r(&m.write_ns) > 0 && r(&m.flush_ns) > 0 && r(&m.jbytes) > 0, "its writes' and flushes' time");
-    assert_eq!(s.stats().blocks.load(Ordering::Acquire), 0, "the counted block");
+    ran_well(&s, &halts);
     assert!(s.stop(), "a clean stop");
 }
 
@@ -438,8 +442,7 @@ fn load_fills_then_writes_one_a_mark() {
     // that saw the fill end late.
     let took = end.duration_since(filled);
     assert!(took >= Duration::from_millis(30), "one write a mark: {took:?}");
-    assert_eq!(s.stats().blocks.load(Ordering::Acquire), 0, "the counted block");
-    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    ran_well(&s, &halts);
     assert!(s.stop());
 }
 
@@ -671,7 +674,7 @@ fn a_paused_ask_inbox_holds_its_asks_and_parks() {
         let mut l = Load::new(o);
         l.run(WRITES, &sp, true).map(|()| l.done().len())
     });
-    assert!(pause.arrived(), "the journal's flush is held");
+    assert!(turn_until(&s, 10_000, |_| pause.try_arrived()), "the journal's flush is held");
     let paused = |s: &Server| s.stats().paused.load(Ordering::Acquire);
     assert!(turn_until(&s, 10_000, paused), "the ask inbox pauses");
     assert!(st.pauses[0].load(Ordering::Acquire) >= 1, "its cause: the journal's outbox");
@@ -689,8 +692,7 @@ fn a_paused_ask_inbox_holds_its_asks_and_parks() {
     assert!(turn_until(&s, 60_000, |_| writer.is_finished()), "load ends");
     let done = writer.join().unwrap().unwrap();
     assert_eq!(done, usize::try_from(WRITES).unwrap(), "every write answered");
-    assert_eq!(st.blocks.load(Ordering::Acquire), 0, "the counted block");
-    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    ran_well(&s, &halts);
     assert!(s.stop());
 }
 
@@ -1342,10 +1344,9 @@ fn a_start_that_fails_on_the_system_is_refused_config() {
     assert_eq!((r.name, r.code), ("config", 120), "{r}");
 }
 
-/// A real process on a root whose table a live first one holds, at
-/// another address, waits for it and does not stop (spec/DISK.md 2.10;
-/// `dir-held` is no longer a start's refusal): once the first stops, it
-/// takes the table and comes up.
+/// A real process on a root whose table a live first one holds, at another
+/// address, waits for it (spec/DISK.md 2.10): once the first stops, it takes
+/// the table and comes up.
 #[test]
 fn a_real_process_on_a_held_root_waits_and_comes_up_once_the_holder_stops() {
     use common::bare::{until, Proc};

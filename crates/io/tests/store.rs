@@ -100,3 +100,8 @@ fn a_founding_stopped_at_any_call_goes_on_and_none_is_made_twice() {
 fn a_failed_ask_stops_the_thread() {
     row("a_failed_ask_stops_the_thread");
 }
+
+#[test]
+fn a_slow_disk_call_holds_up_no_look_at_rest() {
+    row("a_slow_disk_call_holds_up_no_look_at_rest");
+}

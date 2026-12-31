@@ -51,21 +51,21 @@ use crate::home::Home;
 
 pub use wire::ids::{Dir, Held};
 
-/// One resource id file the dir held at boot, as `io` reads it
-/// (`NodeOpts.ids`; SHAPES 6.1's node settings): the name, what the file
-/// holds and, for its id, what the journal holds of its home group.
+/// One table's id the root held at boot, as `io` reads it (`NodeOpts.ids`;
+/// SHAPES 6.1's node settings): the name, what the root holds and, for its
+/// id, what the journal holds of its home group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Known<'a> {
     /// The name.
     pub name: &'a str,
-    /// The file's state and id.
+    /// The candidate or the id.
     pub dir: Dir,
     /// What the journal holds of the id's home group.
     pub home: Held,
 }
 
 impl<'a> Known<'a> {
-    /// The id file of a name founded before: `id` kept, the journal
+    /// A name founded before: `id` kept, the journal
     /// holding its home group's first entry.
     #[must_use]
     pub const fn kept(name: &'a str, id: [u8; 16]) -> Known<'a> {
@@ -76,7 +76,7 @@ impl<'a> Known<'a> {
 /// SHAPES 6.1's name hash of `name` in `project`: FNV-1a 64 over the
 /// project's UTF-8, the byte 0, the name's UTF-8 and the byte 0, then over
 /// the same bytes with that last byte 1, each hash low byte first. It names
-/// a resource id file and a store object, and a member by its address; a
+/// a store object, and a member by its address; a
 /// resource's id is the one founded or adopted (HEAL 2.3).
 /// A `const fn`, so a table of known ids may be a constant.
 #[must_use]
@@ -213,8 +213,8 @@ pub struct Opener {
 }
 
 impl Opener {
-    /// The opener of a name, made at its open: `dir` is what the dir's
-    /// resource id file holds; `home` what the journal holds of the home
+    /// The opener of a name, made at its open: `dir` is what the root
+    /// holds of its id; `home` what the journal holds of the home
     /// group of the candidate it holds, founded only by its first entry
     /// (a copy with none is founded on again); `one_box` whether the
     /// settings name one box ([`one_box`]); `fits` the founding check's

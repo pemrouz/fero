@@ -92,10 +92,12 @@ impl Refused {
 
 /// A start that failed on the system (a dir that does not exist, a disk or
 /// an operating system call that fails before the server is up): `config`,
-/// with the system's words in its sentence (SHELL 1.1).
+/// or `disk-full` for a disk with no room, with the system's words in its
+/// sentence (SHELL 1.1).
 impl From<std::io::Error> for Refused {
     fn from(e: std::io::Error) -> Refused {
-        Refused::config(format!("the server did not start: {e}"))
+        let named = if crate::segment::full(&e) { Refused::disk_full } else { Refused::config };
+        named(format!("the server did not start: {e}"))
     }
 }
 

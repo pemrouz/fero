@@ -137,8 +137,9 @@ struct Making {
     room: Arc<Room>,
 }
 
-/// How long the maker waits, under a quota, before it tries a make again.
-const AGAIN: Duration = Duration::from_secs(1);
+/// How long the maker waits, under a quota, before it tries a make again,
+/// and a table's take or an ask of its store that found no room.
+pub(crate) const AGAIN: Duration = Duration::from_secs(1);
 
 /// A segment made and not yet named: its open file and its name.
 type Spare = io::Result<(Handle, String)>;

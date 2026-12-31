@@ -82,8 +82,16 @@ impl Opened {
     /// The start on `life` over `disk`, its lines from `next`.
     pub fn new(life: Life, disk: Arc<dyn Disk>, root: PathBuf, next: u64) -> Opened {
         let me = life.lease().record().who.clone();
-        let takes =
-            Takes { disk, root, word: life.word(), member: life.member(), me, dials: DIALS, held: Arc::default() };
+        let takes = Takes {
+            disk,
+            root,
+            word: life.word(),
+            member: life.member(),
+            me,
+            dials: DIALS,
+            held: Arc::default(),
+            noted: Arc::default(),
+        };
         Opened { life, takes, next, taken: Mutex::default() }
     }
 
