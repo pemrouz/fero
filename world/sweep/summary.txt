@@ -88,11 +88,11 @@ sweep text-key: seeds 1..1000, 1000 green, 0 red, 0 not run; 824.3 ms a seed (pr
   lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 237; at 0: renewed late, answered late
   outputs: captures 187924, states compared across servers 94091, takes told 166969, kind 8 items 12908
 ok sweep: 13 configurations, 13000 seeds green
-sweep log: seeds 1..1000, 1000 green, 0 red, 0 not run; 755.6 ms a seed (provisional)
-  client reach: a 1091, b 1030, c 0, d 0, e 0; at 0: c, d, e
-  refused: bad-shape 374, absent-row 9709, conflict 6989, unknown 10201, no-leader 710097, moved 70324, gap 12190, lapsed 837, retry 1
-  handoffs: 1 308271, 2 25140, 3 5028, 4 63736, 5 31476, 6 76472, 7 25140, 8 31011, 9 0, 10 63736, 11 158136, 12 935189, 13 0, 14 0, 15 0, 16 0, 17 0, 18 0, 19 0, 20 0, 21 0, 22 0, 23 0, 24 0, 25 931619; at 0: 9, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
-  lapse: removed 1692, ended 402, told lapsed 837
-  lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 241; at 0: renewed late, answered late
-  fresh: asked 79068, reached 30804, not 44898, another life's 0; at 0: another life's
+sweep log: seeds 1..1000, 1000 green, 0 red, 0 not run; 1285.8 ms a seed (provisional)
+  client reach: a 397, b 381, c 0, d 0, e 0; at 0: c, d, e
+  refused: bad-shape 403, absent-row 9693, conflict 6992, unknown 10157, no-leader 711538, moved 69078, gap 12047, lapsed 866, retry 1
+  handoffs: 1 308290, 2 25200, 3 5040, 4 63862, 5 31556, 6 76691, 7 25200, 8 31078, 9 0, 10 63862, 11 158602, 12 936150, 13 0, 14 0, 15 0, 16 0, 17 0, 18 0, 19 0, 20 0, 21 0, 22 0, 23 0, 24 0, 25 932574; at 0: 9, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
+  lapse: removed 1695, ended 413, told lapsed 866
+  lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 240; at 0: renewed late, answered late
+  fresh: asked 79301, reached 30871, not 45078, another life's 0; at 0: another life's
 ok sweep: 1 configurations, 1000 seeds green

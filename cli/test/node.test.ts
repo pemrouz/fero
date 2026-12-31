@@ -126,3 +126,37 @@ test('node alone where it can not be the folder\'s own is refused, and says what
   beside.child.kill('SIGINT')
   assert.equal(await beside.code, 0)
 })
+
+test('a resource with methods is changed by them alone, and call runs one', { timeout: 60_000 }, async (t) => {
+  const p = await project(t)
+  p.write('server.ts', `import { fero, op } from ${ENTRY}
+await fero('shop', { server: true, methods: {
+  fill: { at: 'row', async run(n: number, ctx: any) { await ctx.at.set({ stock: n }) } },
+  sell: { at: 'row', async run(n: number, ctx: any) {
+    if (n < 1) throw new Error('sell 1 or more')
+    return { left: (await ctx.at.stock.set(op.incr(-n))).value }
+  } },
+  motto: () => 'open late',
+  greet: (who: unknown) => ({ hello: who }),
+  crash: { at: 'row', run: () => process.exit(1) },
+} })
+console.log('up')
+`)
+  await node(p)
+  const said = async (...words: string[]): Promise<[number | null, string]> => { const { code, out, err } = await p.fero(...words); return [code, out + err] }
+  const only = 'fero: methods-only (refused)\n      Call one of its methods: fill, sell, motto, greet, crash.'
+  assert.deepEqual(await said('set', 'shop', 'tea', 'stock', '5'), [1, only])
+  assert.deepEqual(await said('remove', 'shop', 'tea'), [1, only])
+  assert.deepEqual(await said('call', 'shop', 'tea', 'fill', '5'), [0, 'done  shop tea fill 5'])
+  assert.deepEqual(await said('call', 'shop', 'tea', 'sell', '2'), [0, '{ "left": 3 }'])
+  assert.deepEqual(await said('call', 'shop', 'tea', 'sell', '1', '--json'), [0, '{"left":2}'])
+  assert.deepEqual(await said('call', 'shop', 'motto'), [0, 'open late'])
+  assert.deepEqual(await said('call', 'shop', 'greet', 'Ann'), [0, '{ "hello": "Ann" }'], 'no row greet: a method of the whole resource, and its value')
+  assert.deepEqual(await said('call', 'shop', 'greet', '"sell"'), [0, '{ "hello": "sell" }'], 'a method\'s name as text')
+  assert.deepEqual(await said('call', 'shop', 'tea', 'sel'), [1, 'fero: no-such-method (refused)\n      Call one of its methods: fill, sell, motto, greet, crash.'], 'tea is no method')
+  assert.match((await said('call', 'shop', 'tea', 'sell', '0'))[1], /^fero: threw \(refused\): sell 1 or more\n/)
+  assert.deepEqual(await said('call', 'shop', 'tea', 'sel', '1'), [1, 'fero: no-such-method (refused)\n      Call one of its methods: fill, sell, motto, greet, crash.'])
+  assert.match((await said('call', 'shop', 'sell'))[1], /^fero: bad-path/, 'a row\'s method, with no row')
+  assert.deepEqual(await said('get', 'shop'), [0, 'row  stock\ntea  2'])
+  assert.deepEqual(await said('call', 'shop', 'tea', 'crash'), [1, 'fero: no answer came, so it may have happened or not (unknown)\n      Read the row before you try again.'])
+})

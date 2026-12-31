@@ -8,7 +8,7 @@
 //! calls (0), at most `rate` asks a second (0, as fast as the window
 //! lets), with `spread` 1 each row in a partition of its own (0). It then
 //! waits for the asks in flight and prints `answered <n> again <n> links
-//! <n>`.
+//! <n>`. `--resource <name>` writes to that resource in place of `orders`.
 //!
 //! The pins' options (spec/SHELL.md 5.5), anywhere among the arguments:
 //! `--bytes <n>`, each value a text of `n` bytes; `--draw <seed>`, each
@@ -79,13 +79,14 @@ mod linux {
 
     fn usage() -> ! {
         let _ =
-            writeln!(io::stderr(), "usage: load <hosts> <seconds> [<window> [<rows> [<calls> [<rate> [<spread>]]]]] [--bytes <n>] [--draw <seed>] [--fill] [--marks] [--frame <n>] [--every] [--number] [--one] [--watch <n> [--cpu <pid>] [--late <s>] [--credit] [--log] [--ws]] [--tls <dir>]");
+            writeln!(io::stderr(), "usage: load <hosts> <seconds> [<window> [<rows> [<calls> [<rate> [<spread>]]]]] [--resource <name>] [--bytes <n>] [--draw <seed>] [--fill] [--marks] [--frame <n>] [--every] [--number] [--one] [--watch <n> [--cpu <pid>] [--late <s>] [--credit] [--log] [--ws]] [--tls <dir>]");
         std::process::exit(2)
     }
 
     /// The pins' options, taken out of the arguments.
     #[derive(Default)]
     struct Named {
+        resource: Option<String>,
         bytes: usize,
         draw: u64,
         fill: bool,
@@ -113,6 +114,10 @@ mod linux {
                     let _ = writeln!(io::stderr(), "load: --tls: {e}");
                     std::process::exit(2)
                 }));
+                continue;
+            }
+            if a == "--resource" {
+                n.resource = Some(it.next().unwrap_or_else(|| usage()));
                 continue;
             }
             let mut value = || it.next().and_then(|v| v.parse::<u64>().ok()).unwrap_or_else(|| usage());
@@ -150,7 +155,7 @@ mod linux {
         let o = watch::Opts {
             project: "shop".into(),
             host: hosts[0].clone(),
-            resource: "orders".into(),
+            resource: named.resource.clone().unwrap_or_else(|| "orders".into()),
             links: named.watch,
             tls: named.tls.clone(),
             windows: named.windows,
@@ -185,27 +190,21 @@ mod linux {
             ));
             std::process::exit(code)
         };
-        while w.pictured.load(Ordering::Acquire) < links {
-            if broken() {
-                quit(1, base.as_deref());
+        let wait = |done: &dyn Fn() -> bool| {
+            while !done() {
+                if broken() {
+                    quit(1, base.as_deref());
+                }
+                if cut() {
+                    say("cut");
+                    quit(1, base.as_deref());
+                }
+                thread::park_timeout(Duration::from_millis(1));
             }
-            if cut() {
-                say("cut");
-                quit(1, base.as_deref());
-            }
-            thread::park_timeout(Duration::from_millis(1));
-        }
+        };
+        wait(&|| w.pictured.load(Ordering::Acquire) >= links);
         say("pictured");
-        while w.first.load(Ordering::Acquire) == 0 {
-            if broken() {
-                quit(1, base.as_deref());
-            }
-            if cut() {
-                say("cut");
-                quit(1, base.as_deref());
-            }
-            thread::park_timeout(Duration::from_millis(1));
-        }
+        wait(&|| w.first.load(Ordering::Acquire) > 0);
         let start = w.first.load(Ordering::Acquire);
         let end = start.saturating_add(seconds.saturating_mul(1_000_000_000));
         let late = start.saturating_add(named.late.saturating_mul(1_000_000_000));
@@ -254,7 +253,7 @@ mod linux {
         let seed = clock::random16().unwrap_or([7; 16]);
         let stream =
             u64::from_le_bytes([seed[0], seed[1], seed[2], seed[3], seed[4], seed[5], seed[6], seed[7]]) >> 2 | 1;
-        let mut o = Opts::new("shop", &hosts, "orders", stream);
+        let mut o = Opts::new("shop", &hosts, named.resource.as_deref().unwrap_or("orders"), stream);
         o.window = usize::try_from(num(2, 8)).unwrap_or(8);
         o.rows = num(3, 0);
         let rows = o.rows;
@@ -282,9 +281,7 @@ mod linux {
                 thread::park_timeout(Duration::from_millis(1));
             }
             if fill {
-                let mut out = io::stdout().lock();
-                let _ = writeln!(out, "filled");
-                let _ = out.flush();
+                say("filled");
             }
             let start = clock::steady_ns();
             let end = start.saturating_add(seconds.saturating_mul(1_000_000_000));
@@ -293,11 +290,9 @@ mod linux {
             loop {
                 let now = clock::steady_ns();
                 if every && now >= start.saturating_add(next * 1_000_000_000) {
-                    let mut out = io::stdout().lock();
                     let answered = sh.answered.load(Ordering::Acquire);
                     let most = sh.most.swap(0, Ordering::Relaxed);
-                    let _ = writeln!(out, "at {next} answered {answered} most {most}");
-                    let _ = out.flush();
+                    say(&format!("at {next} answered {answered} most {most}"));
                     next += 1;
                 }
                 if now >= end {

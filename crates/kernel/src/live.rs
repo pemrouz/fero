@@ -395,9 +395,10 @@ impl Node {
                 Effect::NeedLog { link, sub, group, to, ask } => {
                     let (res, group) = (u64::from(group.res), group.group);
                     let fresh = Feed { link: link.no, sub, resource: res, group, to, next: None, owed: true, ask };
-                    // Another ask, or a top part, is a feed of its own.
+                    // Another ask, a top part, or one after a feed fed to its
+                    // end (a time found at its last probe), is a new feed.
                     let f = self.feeds.entry((link.no, sub)).or_insert(fresh);
-                    if f.ask != ask || ask == Ask::Top {
+                    if f.ask != ask || ask == Ask::Top || f.next.is_some_and(|n| n >= f.to) {
                         *f = fresh;
                     }
                     (f.to, f.owed) = (f.to.max(to), true);
