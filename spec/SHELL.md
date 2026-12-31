@@ -494,7 +494,7 @@ Members and clients dial the same port, and `HELLO`'s role says which they are (
 
 Thread 0 listens and gives each link to the thread with the fewest. Each member this server dials has a slot on one thread, which makes every dial. Link thread `t` of `n` numbers a link `t + 1 + k * n`, `k` the links accepted or dialed before it, so a link's thread is `(link - 1) mod n` and a newer link has the higher number (`links.1`). A number is used once a life and stays below 2^30: bit 30 marks a directory link, bit 31 a local one.
 
-The loop is edge-triggered. So an accept that fails for any reason but `WouldBlock` (no file handles left) is tried again within `retry_ms`: no new event would come for it.
+The loop is edge-triggered. So an accept that fails but for `WouldBlock` (no file handles left) is tried again within `retry_ms`, as no event comes for it.
 
 | Dial (`links::Dials`) | Value | What it sets |
 |---|---|---|
@@ -505,7 +505,7 @@ The loop is edge-triggered. So an accept that fails for any reason but `WouldBlo
 
 #### `HELLO`
 
-Each side sends its `HELLO` first. The link thread writes this server's and reads nothing before it has gone whole, so a peer that is refused still learns this server's project. Its nonce is made from the life's seed and the link's number.
+Each side sends its `HELLO` first. On a link it took, the link thread writes this server's once the peer's first 8 bytes say what the link is: a frame's, or a web page's upgrade, answered first ([BROWSER](BROWSER.md) 2). It reads no more before its own has gone whole, so a peer that is refused still learns this server's project. Its nonce is made from the life's seed and the link's number.
 
 The peer's first frame must begin with its `HELLO`. It is checked before Node hears of the link:
 
@@ -761,9 +761,9 @@ The client is a step object with no socket or timer ([client/DESIGN.md](../clien
 - It drains the client once, in a microtask after each wake, dials what it asks for and sends its frames.
 - It cuts each socket's bytes into frames by the length in the header. A header with a bad length goes in alone, so the client's own reader refuses it and the link closes.
 - A link's `down` is said once. An `up` or a frame from a link that is gone is dropped.
-- It ticks the client each `TICK_MS`, 10. Keep it from 1 to 50: a longer tick makes lease renews and call deadlines late.
+- It ticks the client each `TICK_MS`, 10. Past 50, lease renews and deadlines come late.
 
-`client/src/node.ts` is Node's half: `dial` (TCP, Nagle's wait off), `child` and `hold`. Only `live.ts` and `server/` import it, and it alone may name `node:net` and `node:child_process`, but for `net` in `server/folder.ts` ([cli/DESIGN.md](../cli/DESIGN.md) 2.2). A browser loads `client/` alone, so wall 6 keeps the import cone of `client/src/index.ts` free of `node:` modules and of any top-level `await`. Under a test world each of the three throws.
+It is started with a half: how it dials, and what keeps its process alive. `client/src/web.ts` has a page's ([BROWSER](BROWSER.md) 4). `client/src/node.ts` has Node's: `dial` (TCP, Nagle's wait off), `child` and `hold`. Only `server/` and `cli/` import it, and it alone may name `node:net` and `node:child_process`, but for `net` in `server/folder.ts` ([cli/DESIGN.md](../cli/DESIGN.md) 2.2). A browser loads `client/` alone, so wall 6 keeps the import cone of `client/src/web.ts` free of `node:` modules and of any top-level `await`. Under a test world each of the three throws.
 
 #### What keeps a client's process alive
 
@@ -794,7 +794,7 @@ A client that reaches a server before that server's app has opened the resource 
 
 DEP-20: `npm install fero` runs with plain `node`, with `data` inside; a client needs no native code. Node.js does not strip types under `node_modules`, so `node tools/pack.mjs` builds the package as JavaScript and packs a private test tarball. Publishing, the version, and binaries made only in CI are the owner's (BUILD 4.4).
 
-- **What goes in.** The import cones of the entries, stripped file for file: on Node `server/index.ts`, anywhere else `client/src/index.ts`. Only files of `server/` and `client/src/`; a cone that reaches a test, the world or a tool stops the build.
+- **What goes in.** The import cones of the entries, stripped file for file: on Node `server/index.ts`, anywhere else `client/src/web.ts`. Only files of `server/` and `client/src/`; a cone that reaches a test, the world or a tool stops the build.
 - **`data`** is the checkout `tools/data.mjs` pins, put in as a bundled dependency, so an install needs no registry.
 - **The addon** goes in by `--addon <file>`, at `native/linux-x64/fero.node`. One built with the test feature `pins` or `tls-timing` is refused.
 - **The gates.** Every module parses. No `.ts` specifier is left. A bare specifier is `data` or a `node:` built-in, and a dynamic import is a literal. No module loads code by another road (`require`, `import.meta.resolve`, `dlopen`), but `dlopen` in `server/line.js`, the addon's loader.

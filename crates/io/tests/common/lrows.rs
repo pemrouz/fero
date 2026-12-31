@@ -757,8 +757,8 @@ fn a_clients_hello_and_ask_in_one_frame_go_up_in_order() -> Result<(), String> {
     let hosts = ports(1);
     let mut side = Side::start(&hosts, 0, DIALS, 64)?;
     let mut c = connect(side.links().local_addr());
-    check!(their_hello(&mut c)? == lower_than_none(&hosts), "the server's HELLO names another member");
     c.write_all(&frame_of(&[client_hello(), an_ask(AskKind::Write, 9, 1)])).unwrap();
+    check!(their_hello(&mut c)? == lower_than_none(&hosts), "the server's HELLO names another member");
     check!(side.until(WAIT_MS, |s| s.a.len() >= 2), "came: {:?}", side.a);
     let Arrived::Up { link, hello } = &side.a[0] else { return Err(format!("not an up first: {:?}", side.a)) };
     let link = *link;
@@ -800,8 +800,8 @@ fn closed_unheard(hello: Vec<u8>, why: Close) -> Result<(), String> {
     let hosts = ports(1);
     let mut side = Side::start(&hosts, 0, QUIET, 64)?;
     let mut c = connect(side.links().local_addr());
-    their_hello(&mut c)?;
     c.write_all(&frame_of(&[hello])).unwrap();
+    their_hello(&mut c)?;
     check!(ended_within(&mut c, WAIT_MS), "the link stayed open");
     check!(side.until(WAIT_MS, |s| s.links().closes(why) == 1), "not closed {why:?}");
     side.until(50, |_| false);
@@ -849,8 +849,8 @@ fn a_silent_member_link_is_closed_and_dialled_again() -> Result<(), String> {
     let (hosts, lo, other) = dialler();
     let mut side = Side::start(&hosts, lo, DIALS, 64)?;
     let mut first = accept_within(&other)?;
-    their_hello(&mut first)?;
     first.write_all(&member_hello(&hosts, 1 - lo, 1)).unwrap();
+    their_hello(&mut first)?;
     check!(side.until(WAIT_MS, |s| s.m.len() == 1), "no up: {:?}", side.m);
     // Silent from here: closed after 10 x 20 ms, and dialled again.
     let at = Instant::now();
@@ -866,13 +866,25 @@ fn a_silent_member_link_is_closed_and_dialled_again() -> Result<(), String> {
     side.stop()
 }
 
+/// A link taken whose peer's `HELLO` does not come is closed, whatever part
+/// of it came: this server speaks once the first 8 bytes are there, the last
+/// of them alone among them, and not before (spec/BROWSER.md 2).
 fn a_link_with_no_hello_is_closed_for_silence() -> Result<(), String> {
     let hosts = ports(1);
     let mut side = Side::start(&hosts, 0, DIALS, 64)?;
-    let mut c = connect(side.links().local_addr());
-    their_hello(&mut c)?;
-    check!(ended_within(&mut c, WAIT_MS), "a link with no HELLO stayed open");
-    check!(side.until(WAIT_MS, |s| s.links().closes(Close::Silent) == 1), "not counted silent");
+    let hello = frame_of(&[client_hello()]);
+    for (k, n) in (1..).zip([0, 1, 7, 8, 12, hello.len() - 1]) {
+        let mut c = connect(side.links().local_addr());
+        c.write_all(&hello[..n]).unwrap();
+        if n < 8 {
+            let got = c.read(&mut [0; 1]).map_err(|e| format!("{n} bytes: {e}"))?;
+            check!(got == 0, "{n} bytes said nothing of the link, and were answered");
+        } else {
+            their_hello(&mut c).map_err(|e| format!("{n} bytes: {e}"))?;
+            check!(ended_within(&mut c, WAIT_MS), "a link with {n} bytes of a HELLO stayed open");
+        }
+        check!(side.until(WAIT_MS, |s| s.links().closes(Close::Silent) == k), "{n} bytes: not counted silent");
+    }
     check!(side.a.is_empty() && side.m.is_empty(), "heard: {:?} {:?}", side.a, side.m);
     side.stop()
 }
@@ -881,8 +893,8 @@ fn a_client_link_is_never_closed_for_silence() -> Result<(), String> {
     let hosts = ports(1);
     let mut side = Side::start(&hosts, 0, DIALS, 64)?;
     let mut c = connect(side.links().local_addr());
-    their_hello(&mut c)?;
     c.write_all(&frame_of(&[client_hello()])).unwrap();
+    their_hello(&mut c)?;
     check!(side.until(WAIT_MS, |s| s.a.len() == 1), "no up");
     let Arrived::Up { link, .. } = side.a[0] else { return Err("no up".into()) };
     // Three times its silence.
@@ -918,8 +930,8 @@ fn of_two_member_links_the_higher_number_stays_with_a_real_node() -> Result<(), 
     let mut links = Vec::new();
     for k in 0..2 {
         let mut s = connect(side.links().local_addr());
-        their_hello(&mut s)?;
         s.write_all(&member_hello(&hosts, lo, 1)).unwrap();
+        their_hello(&mut s)?;
         check!(side.until(WAIT_MS, |s| s.m.len() > k), "link {k} did not come up");
         links.push(s);
         while let Some(x) = side.m.get(stepped).cloned() {
@@ -1000,8 +1012,8 @@ fn appends_with_no_ping_keep_a_member_heard_with_a_real_node() -> Result<(), Str
     };
     tick(&mut node, &mut tape, &mut out, 1);
     let mut s = connect(side.links().local_addr());
-    their_hello(&mut s)?;
     s.write_all(&member_hello(&hosts, lo, 1)).unwrap();
+    their_hello(&mut s)?;
     let refs: Vec<&str> = hosts.iter().map(String::as_str).collect();
     let peer = |k: usize| kernel::members::peer_id(&Cluster::new(PROJECT, &refs, k).unwrap().mine().name, &DISK);
     let append = frame_of(&[a_heartbeat(peer(lo), peer(1 - lo))]);
@@ -1030,8 +1042,8 @@ fn shared_parts_are_written_in_place() -> Result<(), String> {
     let hosts = ports(1);
     let mut side = Side::start(&hosts, 0, QUIET, 64)?;
     let mut c = connect(side.links().local_addr());
-    their_hello(&mut c)?;
     c.write_all(&frame_of(&[client_hello()])).unwrap();
+    their_hello(&mut c)?;
     check!(side.until(WAIT_MS, |s| s.a.len() == 1), "no up");
     let Arrived::Up { link, .. } = side.a[0] else { return Err("no up".into()) };
     // A frame of four pings, the second and the fourth shared parts.
@@ -1067,8 +1079,8 @@ fn a_client_links_deliveries_wait_and_an_answer_goes_at_once() -> Result<(), Str
     let hosts = ports(1);
     let mut side = Side::start(&hosts, 0, Dials { wait_ns: W * 1_000_000, ..QUIET }, 64)?;
     let mut c = connect(side.links().local_addr());
-    their_hello(&mut c)?;
     c.write_all(&frame_of(&[client_hello()])).unwrap();
+    their_hello(&mut c)?;
     check!(side.until(WAIT_MS, |s| s.a.len() == 1), "no up");
     let Arrived::Up { link, .. } = side.a[0] else { return Err("no up".into()) };
     let delta = |k: u8| frame_of(&[msg(frame::DELTA, 0, &[k; 9])]);
@@ -1119,7 +1131,6 @@ fn a_full_inbox_holds_frames_in_order() -> Result<(), String> {
     let hosts = ports(1);
     let mut side = Side::start(&hosts, 0, QUIET, 1)?;
     let mut c = connect(side.links().local_addr());
-    their_hello(&mut c)?;
     let mut bytes = frame_of(&[client_hello()]);
     let frames: Vec<Vec<u8>> = (0..300).map(|k| frame_of(&[ping(k)])).collect();
     for f in &frames {
@@ -1149,8 +1160,8 @@ fn a_kernel_close_writes_what_is_queued_then_shuts() -> Result<(), String> {
     let hosts = ports(1);
     let mut side = Side::start(&hosts, 0, QUIET, 64)?;
     let mut c = connect(side.links().local_addr());
-    their_hello(&mut c)?;
     c.write_all(&frame_of(&[client_hello()])).unwrap();
+    their_hello(&mut c)?;
     check!(side.until(WAIT_MS, |s| s.a.len() == 1), "no up");
     let Arrived::Up { link, .. } = side.a[0] else { return Err("no up".into()) };
     let big = frame_of(&(0..40_000).map(ping).collect::<Vec<_>>());
@@ -1168,8 +1179,8 @@ fn a_member_link_past_its_cap_is_closed_and_dialled_again() -> Result<(), String
     let (hosts, lo, other) = dialler();
     let mut side = Side::start(&hosts, lo, Dials { member_cap: 1 << 10, ..QUIET }, 64)?;
     let mut first = accept_within(&other)?;
-    their_hello(&mut first)?;
     first.write_all(&member_hello(&hosts, 1 - lo, 1)).unwrap();
+    their_hello(&mut first)?;
     check!(side.until(WAIT_MS, |s| s.m.len() == 1), "no up");
     let Arrived::Up { link, .. } = side.m[0] else { return Err("no up".into()) };
     // The peer reads nothing: 64 MiB fill its socket and pass the cap.
@@ -1190,8 +1201,8 @@ fn accepted_links_go_to_the_thread_with_fewest() -> Result<(), String> {
     let mut held = Vec::new();
     for _ in 0..4 {
         let mut c = connect(side.links().local_addr());
-        their_hello(&mut c)?;
         c.write_all(&frame_of(&[client_hello()])).unwrap();
+        their_hello(&mut c)?;
         held.push(c);
     }
     check!(side.until(WAIT_MS, |s| s.a.len() == 4), "{} ups", side.a.len());
@@ -1225,8 +1236,8 @@ fn one_port_on_this_machine_alone() -> Result<(), String> {
 /// A client link up on `side`: the raw client, and the link's number.
 fn client_up(side: &mut Side) -> Result<(TcpStream, u32), String> {
     let mut c = connect(side.links().local_addr());
-    their_hello(&mut c)?;
     c.write_all(&frame_of(&[client_hello()])).unwrap();
+    their_hello(&mut c)?;
     check!(side.until(WAIT_MS, |s| s.a.len() == 1), "no up");
     let Arrived::Up { link, .. } = side.a[0] else { return Err("no up".into()) };
     Ok((c, link))
@@ -1263,8 +1274,7 @@ fn a_link_waiting_for_its_inbox_is_not_read() -> Result<(), String> {
     use std::sync::atomic::{AtomicU64, Ordering};
     let hosts = ports(1);
     let side = Side::start(&hosts, 0, QUIET, 1)?;
-    let mut c = connect(side.links().local_addr());
-    their_hello(&mut c)?;
+    let c = connect(side.links().local_addr());
     let f = frame_of(&(0..1000).map(ping).collect::<Vec<_>>());
     let wrote = Arc::new(AtomicU64::new(0));
     let w = Arc::clone(&wrote);
@@ -1407,6 +1417,7 @@ pub fn an_accept_out_of_handles_is_tried_again() -> Result<(), String> {
     let addr = side.links().local_addr();
     let held = every_handle_but_one()?;
     let mut c = TcpStream::connect(addr).map_err(|e| format!("the dial: {e}"))?;
+    c.write_all(&frame_of(&[client_hello()])).unwrap();
     c.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
     let mut buf = [0; 64];
     let early = c.read(&mut buf);
@@ -1430,6 +1441,9 @@ pub mod tls;
 
 /// The rows on a link that waits, is closed or comes again.
 pub mod turns;
+
+/// The rows of a page's WebSocket.
+pub mod web;
 
 /// P2's rows on the link threads alone: a link's credit, forms 13 and 14.
 pub mod credit;

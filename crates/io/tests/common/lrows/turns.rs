@@ -152,16 +152,18 @@ fn a_members_newer_link_wins_on_any_link_thread() -> Result<(), String> {
     let (mut node, mut tape, mut out) = real_node(&hosts, 1 - lo);
     // One client stays on thread 0, and one comes to thread 1 and leaves.
     let mut stays = connect(addr);
+    stays.write_all(&frame_of(&[client_hello()])).unwrap();
     their_hello(&mut stays)?;
     let mut leaves = connect(addr);
+    leaves.write_all(&frame_of(&[client_hello()])).unwrap();
     their_hello(&mut leaves)?;
     drop(leaves);
     check!(side.until(WAIT_MS, |s| s.links().held() == [1, 0]), "held {:?}", side.links().held());
     let mut links = Vec::new();
     for k in 0..2 {
         let mut s = connect(addr);
-        their_hello(&mut s)?;
         s.write_all(&member_hello(&hosts, lo, 1)).unwrap();
+        their_hello(&mut s)?;
         check!(side.until(WAIT_MS, |s| s.m.len() > k), "link {k} did not come up");
         links.push(s);
         let Arrived::Up { link, hello } = &side.m[k] else { return Err(format!("no up: {:?}", side.m[k])) };
@@ -214,8 +216,9 @@ fn links_dropped_at_any_step_leave_nothing_behind() -> Result<(), String> {
             side.send(Out::Close { link, code: 102 });
             check!(ended_within(&mut c, WAIT_MS), "link {n} stayed open");
         }
-        // Half of them end with a reset: this server's `HELLO` unread.
-        if seed & (1 << 20) != 0 && !kernels {
+        // Half of them end with a reset: this server's `HELLO` unread. It
+        // sends none before the first 8 bytes.
+        if seed & (1 << 20) != 0 && !kernels && bytes.len() >= 8 {
             their_hello(&mut c).map_err(|e| format!("link {n}: {e}"))?;
         }
         // The links come up in order, so that `want` tells which is which.
@@ -250,6 +253,7 @@ fn two_links_taken_at_once_are_numbered_as_they_came() -> Result<(), String> {
     let addr = side.links().local_addr();
     // One client stays on thread 0, so the next link goes to thread 1.
     let mut stays = connect(addr);
+    stays.write_all(&frame_of(&[client_hello()])).unwrap();
     their_hello(&mut stays)?;
     let mut wrong = 0;
     for _ in 0..ROUNDS {

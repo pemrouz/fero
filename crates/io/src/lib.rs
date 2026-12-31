@@ -74,3 +74,5 @@ pub mod tape;
 pub mod timing;
 #[cfg(target_os = "linux")]
 pub mod wake;
+#[cfg(target_os = "linux")]
+pub mod ws;
