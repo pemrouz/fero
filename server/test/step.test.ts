@@ -138,7 +138,7 @@ test('a refusal no one read when the handler returned ends the call by its code,
     assert.deepEqual([issue.length, issue[0]!.end!.code, issue[0]!.writes.length], [1, BAD_ARG, 0])
     const end = await on(line, m, 1, 'end')
     assert.deepEqual(end.map((q) => [q.end!.code, q.writes.length]), [[0, 2], [50, 0]], 'the end is asked again as a refusal, with no write')
-    assert.match(String(end[1]!.end!.value), /conflict/)
+    assert.equal(end[1]!.end!.value, '', 'its code says it all')
     assert.deepEqual(asked((await on(line, m, 2, 'heard')).at(-1)!), ['ended', 'ok', ['a', 1]])
     assert.deepEqual([...line.judge.rows.values()].map((r) => r.value), [{ a: 1 }], 'only the last kept a write')
   })

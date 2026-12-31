@@ -58,17 +58,18 @@ test('a handler gives back its write\'s answer, awaited or not, alone or inside 
   })
 })
 
-test('a throw is threw with its text, sync or not, an Error or not; a FeroError\'s own code is the call\'s; a value the codec does not take is threw (methods.10)', async () => {
+test('a throw is threw with its text, sync or not, an Error or not; a FeroError\'s own code is the call\'s, with no reason where it says none; a value the codec does not take is threw (methods.10)', async () => {
   await withMain(async (line, m) => {
     await open(line, m, {
       raw() { throw 42 },
       async later() { await Promise.resolve(); throw new Error('late') },
       no() { throw refused('conflict', 'orders', { detail: 'taken' }) },
+      bare() { throw refused('rule', 'orders') },
       bad: () => () => {},
     })
-    for (const [k, name] of ['raw', 'later', 'no', 'bad'].entries()) await call(line, m, k, name)
+    for (const [k, name] of ['raw', 'later', 'no', 'bare', 'bad'].entries()) await call(line, m, k, name)
     assert.deepEqual(finish(line, m).map(brief), [
-      [56, '42'], [56, 'late'], [50, 'fero: conflict (refused): taken'], [56, 'the return value: refused: Unencodable: a function'],
+      [56, '42'], [56, 'late'], [50, 'fero: conflict (refused): taken'], [52, ''], [56, 'the return value: refused: Unencodable: a function'],
     ])
   })
 })

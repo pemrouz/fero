@@ -60,8 +60,9 @@ export const endedAs = (end: End): Ended => {
   const code = e instanceof FeroError ? codeNumber(e.code) : -1
   // An `unknown` let through, a write's or a nested call's, is no code of the call's own: the call
   // ran, so it ends `threw` as any other throw (V5-55). Off, it ends `unknown`.
-  if (code <= 0 || code === THREW || !rule('methods.10', () => code !== UNKNOWN, true)) return { code: THREW, value: text(reasonOf(e)) }
+  if (!(e instanceof FeroError) || code <= 0 || code === THREW || !rule('methods.10', () => code !== UNKNOWN, true)) return { code: THREW, value: text(reasonOf(e)) }
   // A `no-such-method` made here names no methods, which are what its answer's reason holds; and a
   // `bad-path` let through no place, since this handler was called where it is: its own words go.
-  return { code, value: text(code === NO_SUCH_METHOD ? (e as FeroError).reason ?? '' : code === BAD_PATH ? (e as FeroError).message : reasonOf(e)) }
+  // An error that says no more than its code, as a check's plain no, hands down no reason.
+  return { code, value: text(code === BAD_PATH ? e.message : e.reason ?? (code === NO_SUCH_METHOD || e.message === `fero: ${e.code} (${e.outcome})` ? '' : e.message)) }
 }
