@@ -28,4 +28,5 @@ the row: { stock: 3, sold: 2 }
 - Always `await` a write in a method. Then, if it is refused, the caller gets its code, as the sale
   of 4 does here. Without `await` nobody hears of it.
 - What a method wrote before it threw stays. So check first, and write after.
-- A method cannot read rows yet. It can write with a guard or an `op`, as `sell` does.
+- A method can read too: `await ctx.at.get()` gives the row as this server holds it, the method's own
+  writes in it. `sell` needs no read: the `op` counts down on the row as it is, and stops at 0.
