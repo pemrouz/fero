@@ -44,6 +44,11 @@ fn a_hung_holder_that_wakes_answers_nothing_more() {
 }
 
 #[test]
+fn a_beaten_holder_at_rest_loses_its_table() {
+    row("a_beaten_holder_at_rest_loses_its_table");
+}
+
+#[test]
 fn data_deleted_under_a_live_server_stops_it() {
     row("data_deleted_under_a_live_server_stops_it");
 }

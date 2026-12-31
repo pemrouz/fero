@@ -32,6 +32,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("dir-lease.8/order", "each_order_of_the_look_and_the_deletes_gives_way"),
     ("dir-lease.8/above", "each_order_of_the_look_and_the_deletes_gives_way"),
     ("dir-lease.8/log", "a_mark_needs_the_segment_s_name"),
+    ("dir-lease.8/rest", "a_beaten_holder_at_rest_loses_its_table"),
     ("dir-lease.13", "a_hold_made_above_before_the_second_list_wins_and_the_take_waits"),
     ("dir-lease.13/folder", "a_take_puts_nothing_in_a_folder_made_again_at_its_path"),
     ("dir-lease.14", "only_own_word_names_are_made"),

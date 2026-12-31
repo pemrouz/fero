@@ -358,6 +358,7 @@ impl Server {
             known.iter().filter_map(|(n, m)| crate::hold::id_of(*m).map(|id| (n.clone(), id))).collect();
         let t = Tables::new(takes, journal.feed(), &named);
         *tables = Some(Arc::clone(&t));
+        life.lease().looks_at(&t);
         let store = crate::store::Store::open(Arc::clone(&t), life.files(), &o.objects, &o.project)?;
         let store = crate::store::StoreThread::start(store, if o.threads == Threads::One { 1 } else { 2 })?;
         let bell = Bell::new();

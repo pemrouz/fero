@@ -51,6 +51,7 @@ pub const HOLD_ROWS: &[(&str, Row)] = &[
         a_table_lost_and_taken_again_by_one_server_reads_no_old_line,
     ),
     ("a_hung_holder_that_wakes_answers_nothing_more", a_hung_holder_that_wakes_answers_nothing_more),
+    ("a_beaten_holder_at_rest_loses_its_table", a_beaten_holder_at_rest_loses_its_table),
     ("data_deleted_under_a_live_server_stops_it", data_deleted_under_a_live_server_stops_it),
     ("data_moved_aside_under_a_live_server_stops_it", data_moved_aside_under_a_live_server_stops_it),
     (
@@ -78,6 +79,7 @@ pub const LOOK_ROWS: &[(&str, Row)] = &[
         a_table_lost_and_taken_again_by_one_server_reads_no_old_line,
     ),
     ("a_hung_holder_that_wakes_answers_nothing_more", a_hung_holder_that_wakes_answers_nothing_more),
+    ("a_beaten_holder_at_rest_loses_its_table", a_beaten_holder_at_rest_loses_its_table),
     ("each_order_of_the_look_and_the_deletes_gives_way", each_order_of_the_look_and_the_deletes_gives_way),
     ("a_fresh_point_of_a_beaten_holder_is_not_reached", a_fresh_point_of_a_beaten_holder_is_not_reached),
 ];
@@ -661,6 +663,31 @@ fn a_hung_holder_that_wakes_answers_nothing_more() -> Result<(), String> {
     let answered = w.end();
     check!(answered.len() == before, "A, woken, answered {} writes after B took its table", answered.len() - before);
     check!(!leads(&a.s), "A, beaten, leads on");
+    check!(b.stop(), "B's stop is not clean");
+    drop(a);
+    kept(r, TABLE, &[(FIRST, answered)])
+}
+
+/// DISK 2.5: A, hung past its lease with nobody writing to it, is beaten
+/// by B. No flush of A's looks at its hold, so its touches do, and it
+/// leads no more.
+fn a_beaten_holder_at_rest_loses_its_table() -> Result<(), String> {
+    let root = Scratch::new();
+    let r = root.path();
+    let world = World::new();
+    let da = FaultDisk::new(who_ns2(41), &world);
+    let a = start(r, &da, 41)?;
+    let na = open(&a.s, TABLE);
+    check!(turn(&[&a], 10_000, || a.holds(na)), "A never holds the table");
+    let w = Writer::new(&a.host, TABLE, FIRST, 0);
+    check!(turn(&[&a], 10_000, || w.count() >= 5), "A answers {} of 5 writes", w.count());
+    let answered = w.end();
+    da.touches(false);
+    let b = start(r, &FaultDisk::new(who(42), &world), 42)?;
+    let nb = open(&b.s, TABLE);
+    check!(turn(&[&a, &b], 5_000, || b.holds(nb)), "B never takes the table from A, hung past its lease");
+    check!(turn(&[&a, &b], 2_000, || !leads(&a.s)), "A, beaten with nobody writing to it, leads on");
+    check!(a.stopped().is_empty(), "A stopped whole for one table: {:?}", a.stopped());
     check!(b.stop(), "B's stop is not clean");
     drop(a);
     kept(r, TABLE, &[(FIRST, answered)])
