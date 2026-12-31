@@ -31,16 +31,17 @@
 //      share. Every file under examples/ is .ts, .json or .md, none
 //      a link, hidden or in node_modules; an example's own `.fero/` and `data/` folders, where its
 //      servers keep their rows and which git leaves out, are not read.
-//   6. A browser loads client/ alone (BUILD 2.1), so the import cone of client/src/index.ts, each
-//      import and import() by a path (an `import type` is taken away by a strip, and left out),
+//   6. A browser loads client/ alone (BUILD 2.1), so the import cone of client/src/web.ts, the
+//      package's entry in a page, each import and import() by a path (an `import type` is taken away by a strip, and left out),
 //      names no `node:` module or Node built-in, and no module of it has an `await` at its top
 //      (outside every brace, and not in an `async` arrow on its own line): a browser's bundler
 //      takes such a module whole, or fails at it. Node's half, `client/src/node.ts`, is reached
 //      from live.ts and server/ only (spec/SHELL.md 2.12).
 //   7. In client/src an import by a path stays in client/src; only data.ts imports `data`; a
 //      Node built-in is imported by node.ts alone (`net`, `child_process`) and by rule-env.ts
-//      (`fs`), which a runner loads and no module imports; only world.ts names a socket or
-//      `fetch`, or holds a socket's name as a string's whole text (`x['fetch']`); no file names
+//      (`fs`), which a runner loads and no module imports; only web.ts names `WebSocket`, a page's
+//      half (spec/BROWSER.md 4), and no file another way out of a page, such as `fetch`, or holds
+//      one's name as a string's whole text (`x['fetch']`); no file names
 //      `WeakRef`, and only world.ts names `FinalizationRegistry`, for the line in development
 //      (`link-ends.6`), since the collector never ends a link (`link-ends.1`).
 //
@@ -79,7 +80,7 @@ const EXAMPLES = 'examples'
 const ROWS = ['.fero', 'data']
 const EXAMPLES_LIB = `${EXAMPLES}/lib.ts`
 const ENTRY = 'server/index.ts'
-const BROWSER_ENTRY = 'client/src/index.ts'
+const BROWSER_ENTRY = 'client/src/web.ts'
 const ASKS = new Set([WORLD_FILE, LINE_FILE, OPEN_FILE])
 const BINDS = new Set([WORLD_FILE, OPEN_FILE])
 const CLIENT_SRC = 'client/src'
@@ -355,10 +356,8 @@ export function walls(root) {
     }
     // Wall 7, what a file of client/src names.
     if (under(f, CLIENT_SRC)) {
-      if (f !== WORLD_FILE) {
-        for (const w of SOCKETS) for (const u of uses(w)) say(7, f, u.line, `names \`${w}\`, a socket, outside ${WORLD_FILE}`)
-        for (const { text, line } of me.texts) if (SOCKETS.includes(text)) say(7, f, line, `holds '${text}', a socket's name, as a string: \`x['${text}']\` reaches it`)
-      }
+      for (const w of SOCKETS) if (f !== BROWSER_ENTRY || w !== 'WebSocket') for (const u of uses(w)) say(7, f, u.line, `names \`${w}\`, a way out of a page: ${BROWSER_ENTRY} alone has one, \`WebSocket\``)
+      for (const { text, line } of me.texts) if (SOCKETS.includes(text)) say(7, f, line, `holds '${text}', a socket's name, as a string: \`x['${text}']\` reaches it`)
       for (const w of COLLECTOR) if (f !== WORLD_FILE || w !== REGISTRY) for (const u of uses(w)) say(7, f, u.line, `names \`${w}\`: the collector never ends a link`)
     }
     if (product && f !== LINE_FILE) {
@@ -408,7 +407,7 @@ export function walls(root) {
     }
     for (const w of LOADERS) for (const at of names(me.code, me.strings, w)) say(5, f, lineOf(me.code, at), `names \`${w}\`, which loads code by a path the walls cannot read`)
   }
-  // Wall 6: the browser's cone, from client/src/index.ts.
+  // Wall 6: the browser's cone, from client/src/web.ts.
   if (fs.existsSync(path.join(root, 'client'))) {
     if (!fs.existsSync(path.join(root, BROWSER_ENTRY))) say(6, BROWSER_ENTRY, 1, 'is not there: the browser\'s cone starts here')
     const seen = new Set()
@@ -460,6 +459,7 @@ const CLEAN = {
   'client/src/world.ts': 'export const worldOn = (): boolean => false\nexport const install = (): void => {}\nexport const uninstall = (): void => {}\nexport const now = (): number => 0\n',
   'client/src/lens.ts': "import { now } from './world.ts'\nexport const t = now()\n",
   'client/src/index.ts': "export { t } from './lens.ts'\n",
+  'client/src/web.ts': "export { t } from './index.ts'\nexport const dial = (to: string): unknown => new WebSocket(to)\n",
   'server/line.ts': "import { worldOn } from '../client/src/world.ts'\nexport const installLine = (): void => { if (!worldOn()) throw new Error('no') }\nexport const uninstallLine = (): void => {}\nexport const line = (): number => 0\n",
   'server/open.ts': "import { worldOn, now } from '../client/src/world.ts'\nexport const bound = (): boolean => worldOn() && now() >= 0\n",
   'server/backing.ts': "import { $ } from 'data'\nexport const b = $\n",
@@ -631,7 +631,7 @@ const PLANTS = [
   [[5], 'examples/a.ts', { 'examples/a.ts': "import { b } from './b.ts'" }],
   [[5], 'examples/01/a.ts', { 'examples/01/a.ts': "import { b } from '../lib.ts'", 'examples/lib.ts': 'export const b = 1' }],
   [[5], 'examples/01/check.ts', { 'examples/01/check.ts': "import { b } from '../all.ts'", 'examples/all.ts': 'export const b = 1' }],
-  // Wall 6, the browser's cone from client/src/index.ts.
+  // Wall 6, the browser's cone from client/src/web.ts.
   [[6, 7], 'client/src/lens.ts', { 'client/src/lens.ts': "import path from 'node:path'\nexport const n = path.join" }],
   [[6, 7], 'client/src/lens.ts', { 'client/src/lens.ts': "import { readFileSync } from 'fs'\nexport const n = readFileSync" }],
   [[6, 7], 'client/src/lens.ts', { 'client/src/lens.ts': "export const n = import('node:path')" }],
@@ -660,6 +660,9 @@ const PLANTS = [
   [[7], 'client/src/lens.ts', { 'client/src/lens.ts': 'export const s = (url: string) => new WebSocket(url)' }],
   [[7], 'client/src/lens.ts', { 'client/src/lens.ts': 'export const s = (url: string) => `${new WebSocket(url)}`' }],
   [[7], 'client/src/lens.ts', { 'client/src/lens.ts': 'export const f = fetch' }],
+  [[7], 'client/src/web.ts', { 'client/src/web.ts': 'export const f = fetch' }],
+  [[7], 'client/src/world.ts', { 'client/src/world.ts': 'export const s = (url: string) => new WebSocket(url)' }],
+  [[6, 7], 'client/src/web.ts', { 'client/src/web.ts': "import path from 'node:path'\nexport const n = path.join" }],
   [[7], 'client/src/lens.ts', { 'client/src/lens.ts': 'export const f = (url: string) => fetch?.(url)' }],
   [[7], 'client/src/lens.ts', { 'client/src/lens.ts': 'export const f = (url: string) => globalThis?.fetch(url)' }],
   [[7], 'client/src/lens.ts', { 'client/src/lens.ts': 'export const f = (url: string) => self.fetch(url)' }],

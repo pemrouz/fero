@@ -1,6 +1,6 @@
 # A web page as a client (A12)
 
-This page is the plan of step A12 of slice 4 ([SURFACE.md](SURFACE.md) section 6): a page in a browser opens a resource and reads and writes it live, over a WebSocket. **Not built yet.** Its bars and its tables are set here before any code. Section 8 is the owner's.
+This page is the plan of step A12 of slice 4 ([SURFACE.md](SURFACE.md) section 6): a page in a browser opens a resource and reads and writes it live, over a WebSocket. Its bars and its tables were set here before any code; section 7 says what is built. Section 8 is the owner's.
 
 ## 1. What a user writes
 
@@ -57,7 +57,8 @@ There is no key to let others in, and none is needed yet: a server listens on th
 
 - **`client/src/web.ts`** is the package's entry for all but Node: `fero`, `FeroError`, `op`. It is the browser's half beside `node.ts`: its `dial` makes a `WebSocket` to `ws://<address>/`, protocol `fero`; its `hold` does nothing, since a page's life is its tab's.
 - **`live.ts` takes its half** from whoever starts it, and imports neither. So a page never loads `node:net`. Wall 6 starts at `web.ts`, and wall 7 lets it alone name a `WebSocket`.
-- **A message is a frame**, so nothing is cut: `Cutter` stays Node's.
+- **A message is a frame**, each way. `live.ts` cuts what comes by the length in the header, as it does a stream's, and finds each message whole.
+- **One client a page**, on one project: the first open starts it, and one that names another project is refused `config`.
 - **It dials as a Node client does**: the first address it has, then each server its rows' leaders are on. One address for all, for a page outside this computer, comes with the door: it needs a server that passes on reads, not writes alone.
 - **A page that goes away ends its session at once**, as a program that stops does (V5-111): on `pagehide`, unless the browser may bring the page back. A tab that crashes is found out when its lease lapses, as a killed process is.
 - **A hidden page's timers slow down**, to one a second, and in some browsers after five minutes to one a minute. A lease is 10 s. So the rows tied to a page hidden that long lapse, and the page has a new session once it is looked at again. The client ticks at once when it is. This is read in a real browser before a cure is weighed.
@@ -72,6 +73,8 @@ Set before the first run. On the cloud box they are provisional (V5-41).
 | B2. A TCP client | unmoved: its fan-out and its write rate within the noise of the tip before | the same tool |
 | B3. A page's first write | an open and its first acknowledged write within 50 ms of a loaded page | 10 runs in headless Chromium |
 | B4. The size | recorded, no bar (SURFACE 7.3 item 7): the page's code minified and gzipped, with `data` and without | esbuild, in scratch |
+
+**Read so far**, on a busy cloud box: B3, 21 to 41 ms over 10 runs, of which the open is 15 to 30. B4, 129 KB gzipped (110 with brotli): fero's own part is 64 KB, and `data` the rest.
 
 ## 6. The tables
 
@@ -96,12 +99,15 @@ Set before the first run. On the cloud box they are provisional (V5-41).
 
 **The example**, `examples/15-page`: a page and a server, live in two tabs, with a small file server of its own.
 
-## 7. Order of work
+## 7. What is built
 
-1. `ws.rs` with w1 to w7 and w9, no socket.
-2. The link threads and the address book: w8, w10, B1, B2.
-3. `web.ts`, the package's entry, the page's tests, B3, B4.
-4. The example, the pages, the rules (`ws-listener.1` to `.3`, `browser.1`), each with a switch and its test.
+- **The listener**, `ws.rs`, on the member port and the address book, with its table. Three rules have switches: `ws-listener.1` (an upgrade told from a frame), `.2` (a page's link is a client's alone), `.3` (another site's page refused).
+- **The page**, `web.ts`, and the package's entry. [page.test.ts](../server/test/page.test.ts) runs it over Node's own `WebSocket`; `examples/15-page` runs in a browser.
+- **`load --watch --ws`**, subscribers as pages, for B1.
+
+Run by hand in headless Chromium: the example, two tabs live, and a closed tab's row gone in 25 ms.
+
+**Left:** B1 and B2 on a quiet box; a page hidden for long (section 4); `browser.1`'s switch.
 
 ## 8. The owner's
 

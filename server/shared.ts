@@ -10,6 +10,7 @@ import { codeNumber } from '../client/src/codec/code.ts'
 import { FeroError, refused } from '../client/src/error.ts'
 import { theClient } from '../client/src/index.ts'
 import { liveClient, startClient, stopClient } from '../client/src/live.ts'
+import { half } from '../client/src/node.ts'
 import { type FolderSettings, type OpenConfig, type Runs, developing, joinRun, leaveRun } from './config.ts'
 import { BESIDE, inFolder } from './folder.ts'
 import type { Settings } from './line.ts'
@@ -73,5 +74,5 @@ export const clientFor = (c: OpenConfig): Client => {
   const project = settingsNow()?.project ?? c.project()
   if (project instanceof FeroError) throw project
   // Its session ends as the process does (client DESIGN 2.7).
-  return startClient(project, developing(), onExit(stopClient, false))
+  return startClient(half, project, developing(), onExit(stopClient, false))
 }

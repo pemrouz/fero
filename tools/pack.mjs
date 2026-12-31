@@ -60,16 +60,16 @@ if (vm.SourceTextModule === undefined) {
 
 /**
  * The package's entries (spec/SHELL.md 2.12): on Node, what an example imports,
- * `server/index.ts` (`fero`, with `fero.spawn` and `fero.derive` on it); in any other place, the client's open.
+ * `server/index.ts` (`fero`, with `fero.spawn` and `fero.derive` on it); in any other place, a page's open, `client/src/web.ts` (spec/BROWSER.md 4).
  */
-const EXPORTS = { '.': { node: './server/index.js', default: './client/src/index.js' } }
+const EXPORTS = { '.': { node: './server/index.js', default: './client/src/web.js' } }
 /** The command, `fero` (cli/DESIGN.md), and the file it loads into each server it starts. */
 const BIN = { fero: './cli/index.js' }
 const LOADED = ['./cli/copy.js']
 /** What each entry must export, checked by the test. */
 const MUST = {
   './server/index.js': ['fero', 'FeroError'],
-  './client/src/index.js': ['open', 'useClient', 'FeroError'],
+  './client/src/web.js': ['fero', 'FeroError', 'op'],
 }
 /** The example the test runs in the installed folder, and its files. */
 const EXAMPLE = 'examples/20-kill-a-server'

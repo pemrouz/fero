@@ -28,8 +28,8 @@ Words used throughout:
 **Files.**
 
 ```
-client/src/   index.ts (the open)  opening.ts (what a server's open checks too)
-              client.ts (the step object)  live.ts (drives one on Node's sockets)
+client/src/   index.ts (the open)  opening.ts (what a server's open checks too)  web.ts (a page's entry and its sockets)
+              client.ts (the step object)  live.ts (drives one on the sockets it is given)
               world.ts (clock, ids, timers, collector)  node.ts (sockets, child processes)
               rule.ts (marker)  rule-env.ts (RULE_OFF, loaded by a runner)  fault.ts (fault printer)
               unread.ts (failures nobody read)
@@ -47,8 +47,8 @@ crates/flow/  lib.rs (the door)  effect.rs  ring.rs  delta.rs  part.rs  log.rs  
 **Walls**, held by `tools/walls.mjs`, and `flow`'s by its `tests/rules.rs`:
 
 - `client/` imports nothing from `server/`, `world/`, `crates/` or a native module.
-- Only `world.ts` names `Date`, `performance`, `Math.random`, `crypto` or a timer. Only `node.ts` names `net` or `child_process`.
-- The import cone of `index.ts` names no `node:` module and has no top-level `await`, so a browser can load it.
+- Only `world.ts` names `Date`, `performance`, `Math.random`, `crypto` or a timer. Only `node.ts` names `net` or `child_process`, and only `web.ts` a `WebSocket` ([BROWSER](../spec/BROWSER.md) 4).
+- The import cone of `web.ts` names no `node:` module and has no top-level `await`, so a browser can load it.
 - Only `data.ts` imports `data`. No fero table keeps `data`'s rows or compares them by identity (`fold-all.6`), with two exceptions on a client (V5-61): one fold compares a row's object before and after its own `lane()` call, and a field's link keeps the last value it gave.
 - No `WeakRef`, and `FinalizationRegistry` in `world.ts` alone, for the line in development (2.9): the collector never ends a link (`link-ends.1`).
 - `flow` has no std, no `unsafe`, no I/O, no clock and no randomness. It depends on `wire` and `rule` only, never on `kernel`.
