@@ -9,8 +9,9 @@ import { readArgs } from '../../world/options.ts'
 import { Runner } from '../../world/runner.ts'
 import type { SeedTrace } from '../../world/tape.ts'
 import type { Cut } from '../cut.ts'
-import { type Played, play } from '../play.ts'
-import { type Saved, cutOf, keep, plain, savedIn, textOf } from '../saved.ts'
+import { hide, valuesOf } from '../hide.ts'
+import { type Code, type Host, type Played, play } from '../play.ts'
+import { type Saved, cutOf, keep, save, savedIn, textOf } from '../saved.ts'
 
 const module = loadModule(modulePath())
 
@@ -30,24 +31,22 @@ for (const [threads, seed] of [['group', 7], ['shared2', 9]] as const) test(`eac
   const trace = await traceOf(threads, seed)
   const sizes: number[] = [], took = { looked: 0, rows: 0 }
   const red = await replayAlone(new Sim(module), trace, async (call, code, host): Promise<Played> => {
-    const kept = keep(call)
-    const first = await play(kept.call, code, host)
+    const kept = keep(call), first = await play(kept.call, code, host)
     assert.equal(first.differs, null)
-    // Whole, and plain: with its handler's own acts alone.
-    for (const s of [kept.saved, plain(kept.saved)]) {
+    const { saved } = await save(call, code, host)
+    // The plain form does for each of these; the whole one must too.
+    assert.ok(saved.plain)
+    for (const s of [kept.saved, saved]) {
       const text = textOf(s), back = savedIn(text)
       assert.deepEqual(back, s)
       assert.equal(textOf(back), text)
       const again = await play(cutOf(back), code, host)
       assert.equal(again.differs, null)
-      if (!s.plain) {
-        assert.deepEqual(again, first)
-        continue
-      }
-      sizes.push(text.length)
-      took.looked += back.looked.length
-      took.rows += back.looked.reduce((n, x) => n + x.found.length, 0)
+      if (!s.plain) assert.deepEqual(again, first)
     }
+    sizes.push(textOf(saved).length)
+    took.looked += saved.looked.length
+    took.rows += saved.looked.reduce((n, x) => n + x.found.length, 0)
     return first
   })
   assert.equal(red.red, null)
@@ -69,4 +68,61 @@ test('a file holds each value a row may, and says when it is none', () => {
   assert.throws(() => savedIn('{"fero":"a saved call","form":2}'), /form 2, and this fero reads form 1/)
   assert.throws(() => savedIn('null'), /not a saved call/)
   assert.ok((cutOf(s) as Cut).read(0, { form: 'count' }) === undefined)
+})
+
+const PAY = `{
+  "fero": "a saved call",
+  "form": 1,
+  "table": "orders",
+  "on": ["o12"],
+  "method": "pay",
+  "arg": {"card":"4242-4242","amount":1299,"note":"for Ann","gift":true},
+  "turns": [
+    {"did":[{"question":{"first":true,"end":{"code":0,"value":"1299 by 4242-4242"},"writes":[{"rows":["o12"],"value":{"paid":1299,"by":"4242-4242"}}]}}]},
+    {"told":[{"said":{"said":"stands","results":[{"$undefined":true}],"rows":[]}}]}
+  ]
+}
+`
+type Pay = { card: string, amount: number }
+const pays = (least: number): Code => ({
+  check: null,
+  methods: {
+    pay: {
+      at: 'row',
+      run: (arg, ctx) => {
+        const { card, amount } = arg as Pay
+        if (!/^\d{4}-\d{4}$/.test(card) || amount < least) throw new Error(`no ${card}`)
+        void (ctx.at as unknown as { set(row: unknown): void }).set({ paid: amount, by: card })
+        return `${amount} by ${card}`
+      },
+    },
+  } as Code['methods'],
+})
+const host: Host = { client: () => { throw new Error('a call on a row has no client') }, patience: 100 }
+
+test('a hidden value is nowhere in the file, and the call says when it mattered', async () => {
+  const call = cutOf(savedIn(PAY))
+  const open = await save(call, pays(0), host)
+  assert.deepEqual(Object.fromEntries(valuesOf(open.saved)), {
+    row: ['o12'], card: ['4242-4242'], amount: [1299], note: ['for Ann'], gift: [true], value: ['1299 by 4242-4242'], paid: [1299], by: ['4242-4242'],
+  })
+  const card = await save(call, pays(0), host, ['card', 'note'])
+  assert.equal(card.hidden, null)
+  const text = textOf(card.saved)
+  assert.ok(!/4242|Ann/.test(text) && text.includes('"0000-0000"') && text.includes('"xxx Xxx"') && text.includes('1299 by 0000-0000'), text)
+  // A stand-in the handler counts otherwise, which the run with it shows.
+  const amount = await save(call, pays(1000), host, ['amount'])
+  assert.ok(!textOf(amount.saved).includes('1299'))
+  assert.equal(amount.hidden?.what, 'question 1: its end')
+  await assert.rejects(save(call, pays(0), host, ['cvc']), /^Error: the call holds no cvc: it holds row, card, amount, note, gift, value, paid, by$/)
+  await assert.rejects(save(call, pays(0), host, ['gift']), /gift is true: a true or false has no stand-in/)
+  await assert.rejects(save(call, pays(2000), host), /the call does not run the same with this code, so it is not saved: question 1: its end/)
+})
+
+test('two hidden values stay two, and none becomes one the call has', () => {
+  const s = { arg: { who: ['ann', 'bob'], other: 'xxx', n: 0, big: -5n, raw: new Uint8Array([9, 9]) }, turns: [], looked: [] } as unknown as Saved
+  assert.deepEqual((hide(s, ['who', 'n', 'big', 'raw']) as unknown as { arg: unknown }).arg, { who: ['xxa', 'xxb'], other: 'xxx', n: 1, big: -1n, raw: new Uint8Array([0, 0]) })
+  // A short text is hidden where it stands alone; a longer one, and a long number, inside others too.
+  const t = { arg: { a: 'tea', b: 'green tea', c: 'green tea, 20 g of 1250', d: 1250 }, turns: [], looked: [] } as unknown as Saved
+  assert.deepEqual((hide(t, ['a', 'b', 'd']) as unknown as { arg: unknown }).arg, { a: 'xxx', b: 'xxxxx xxx', c: 'xxxxx xxx, 20 g of 1', d: 1 })
 })

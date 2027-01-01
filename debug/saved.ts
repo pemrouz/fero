@@ -17,6 +17,8 @@ import type { Rows } from '../client/src/shape.ts'
 import type { ReadQuery } from '../server/line.ts'
 import { type Call, type Cut, type Did, NOBODY, SOME_ID, SOME_STREAM, type Told, type Turn, plainAsk, plainEnd } from './cut.ts'
 import type { RootEnd } from './entries.ts'
+import { hide } from './hide.ts'
+import { type Code, type Host, type Played, play } from './play.ts'
 import type { Question, Said } from './questions.ts'
 
 /** A row as a handler on the root read it: its key, its version and its value. */
@@ -132,6 +134,22 @@ export const plain = (s: Saved): Saved => {
     turns: turns.filter((t, i) => i === 0 || t.told.length + t.did.length > 0),
     looked: s.looked.map((x) => ({ ...x, takes: nth(x.takes) })),
   }
+}
+
+/**
+ * Runs `call` with the code it ran with and keeps it, with each value under one of `names` hidden:
+ * plain, or whole where it does not run the same so. `hidden` is the first thing that then goes
+ * another way for want of a hidden value, which so matters to what the call did; else null.
+ */
+export const save = async (call: Cut, code: Code, host: Host, names: readonly string[] = []): Promise<{ readonly saved: Saved, readonly hidden: Played['differs'] }> => {
+  const kept = keep(call), { differs } = await play(kept.call, code, host)
+  // What it read is known once it has run the way it did.
+  if (differs !== null) throw new Error(`the call does not run the same with this code, so it is not saved: ${differs.what}`)
+  const runs = async (s: Saved): Promise<Played['differs']> => (await play(cutOf(s), code, host)).differs
+  const short = plain(kept.saved), saved = await runs(short) === null ? short : kept.saved
+  if (names.length === 0) return { saved, hidden: null }
+  const less = hide(saved, names)
+  return { saved: less, hidden: await runs(less) }
 }
 
 // ---- The file ----
