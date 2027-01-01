@@ -25,8 +25,8 @@ import { type Own, Run } from '../server/handler/run.ts'
 import { Step } from '../server/handler/step.ts'
 import { Room } from '../server/rows.ts'
 import { putAnswer } from './answer.ts'
-import { type Call, type Cut, type Turn, bare, plainAsk, plainEnd } from './cut.ts'
-import { type Given as Gave, readRootEnd } from './entries.ts'
+import { type Call, type Cut, type Did, type Turn, bare, plainAsk, plainEnd } from './cut.ts'
+import { type Given as Gave, type RootEnd, readRootEnd } from './entries.ts'
 import { type Question, putSaid, readQuestions } from './questions.ts'
 
 /** The app's code for one resource. */
@@ -43,11 +43,24 @@ export interface Host {
 /** What a play was held to: its questions, its own asks and its end. */
 export interface Held { questions: number, asks: number, ends: number }
 
-/** What came of a play: null for all the same, else the first thing that differs and the step it was in. */
-export interface Played { readonly differs: { readonly turn: Turn, readonly what: string } | null, readonly held: Readonly<Held> }
+/** The first thing that differs: the step it was in; and where that is an act, what the call did then and does now, null for none. */
+export interface Difference { readonly turn: Turn, readonly what: string, readonly then: Did | null, readonly now: Did | null }
+
+/** What came of a play: null for all the same, else the first thing that differs. */
+export interface Played { readonly differs: Difference | null, readonly held: Readonly<Held> }
 
 /** The first thing that differs, thrown to its play. */
-class Differs extends Error {}
+class Differs extends Error {
+  readonly then: Did | null
+  readonly now: Did | null
+  constructor(what: string, then: Did | null = null, now: Did | null = null) {
+    super(what)
+    this.then = then
+    this.now = now
+  }
+}
+const asking = (question: Question | undefined): Did | null => (question === undefined ? null : { kind: 'question', question })
+const ending = (end: RootEnd | undefined): Did | null => (end === undefined ? null : { kind: 'end', end })
 
 const macrotask = (): Promise<void> => new Promise((ok) => { setImmediate(ok) })
 
@@ -134,12 +147,13 @@ const playStep = async (call: Call, { methods, check }: Code, host: Host, gives:
     // What waited for something outside was ended by the main thread, which shows only so.
     await settle(host, () => s.over || s.asks || first.end?.code === RULE_TIMEOUT)
     if (!s.over && !s.asks && first.end?.code === RULE_TIMEOUT) s.waited()
-    if (s.over || !s.asks) throw new Differs(`question ${n}: none where the run asked one`)
+    if (s.over || !s.asks) throw new Differs(`question ${n}: none where the run asked one`, asking(first))
     const mine = bytesOf((w) => { s.put(w, first.behind) })
     if (sameBytes(mine, questionBytes(asked))) continue
     const got = readQuestions(new Reader(mine))
     const i = asked.findIndex((x, i) => got[i] === undefined || !isDeepStrictEqual(got[i], x))
-    throw new Differs(`question ${n}: ${i < 0 || got[i] === undefined ? `${got.length} together where the run asked ${asked.length}` : questionDiffers(got[i] as Question, asked[i] as Question)}`)
+    const then = asking(asked[Math.max(i, 0)]), now = asking(got[i < 0 ? asked.length : i])
+    throw new Differs(`question ${n}: ${i < 0 || got[i] === undefined ? `${got.length} together where the run asked ${asked.length}` : questionDiffers(got[i] as Question, asked[i] as Question)}`, then, now)
   }
 }
 
@@ -155,7 +169,7 @@ const askDiffers = (got: Ask, was: Ask): string => {
   const g = got.numbers, r = was.numbers
   const body = (a: Ask): string => Buffer.from(bodyOf(a)).toString('hex')
   const fields: [string, unknown, unknown][] = [
-    ['kind', got.kind, was.kind], ['resource', got.resource.join(), was.resource.join()],
+    ['kind', got.kind, was.kind],
     ['number', g.number, r.number], ['floor', g.floor, r.floor], ['number before', g.before, r.before], ['copy', got.copy, was.copy], ['time left', got.timeLeft, was.timeLeft], ['stage', got.stage, was.stage],
     ['row', JSON.stringify(got.rows), JSON.stringify(was.rows)], ['path', JSON.stringify(got.path), JSON.stringify(was.path)],
     [got.item !== null ? 'item' : 'method and argument', body(got), body(was)],
@@ -275,14 +289,14 @@ const playRun = async (call: Cut, { methods }: Code, host: Host, gives: Gives, h
     held.asks += asks.length
     for (let k = 0; k < Math.max(did.asks.length, asks.length); k++) {
       const g = did.asks[k], w = asks[k]
-      if (g === undefined) throw new Differs(`own ask ${(w as Ask).callId}: none where the run made one`)
-      if (w === undefined) throw new Differs(`own ask ${g.callId}: one the run did not make`)
-      if (!sameBytes(askBytes(g), askBytes(w))) throw new Differs(`own ask ${w.callId}: ${askDiffers(g, w)}`)
+      if (g === undefined) throw new Differs(`own ask ${(w as Ask).callId}: none where the run made one`, { kind: 'ask', ask: w as Ask })
+      if (w === undefined) throw new Differs(`own ask ${g.callId}: one the run did not make`, null, { kind: 'ask', ask: g })
+      if (!sameBytes(askBytes(g), askBytes(w))) throw new Differs(`own ask ${w.callId}: ${askDiffers(g, w)}`, { kind: 'ask', ask: w }, { kind: 'ask', ask: g })
     }
     if (end !== undefined) held.ends++
-    if (did.end === null && end !== undefined) throw new Differs('its end: none where the run made one')
-    if (did.end !== null && end === undefined) throw new Differs('its end: one the run did not make')
-    if (did.end !== null && end !== undefined && !isDeepStrictEqual(call.plain ? plainEnd(readRootEnd(did.end)) : readRootEnd(did.end), end)) throw new Differs('its end')
+    const got = did.end === null ? undefined : call.plain ? plainEnd(readRootEnd(did.end)) : readRootEnd(did.end)
+    if (isDeepStrictEqual(got, end)) continue
+    throw new Differs(got === undefined ? 'its end: none where the run made one' : end === undefined ? 'its end: one the run did not make' : 'its end', ending(end), ending(got))
   }
 }
 
@@ -307,7 +321,7 @@ export const play = async (call: Cut, code: Code, host: Host): Promise<Played> =
   } catch (e) {
     if (!(e instanceof Differs)) throw e
     // What it asked that it was not given comes before what came of that.
-    return { differs: { turn, what: first ?? e.message }, held }
+    return { differs: first === null ? { turn, what: e.message, then: e.then, now: e.now } : { turn, what: first, then: null, now: null }, held }
   }
   return { differs: null, held }
 }
