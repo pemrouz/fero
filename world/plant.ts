@@ -61,13 +61,13 @@ const RP5_SITE = '      if (room > before && mem[at + before] !== 0) {\n'
 const RP5 = { set: '      // RP5, planted: the step under way\'s record dropped.\n      if (room > before && mem[at + before] !== 0 && room < 0) {\n', top: '' }
 
 /**
- * A copy of the tree in the system's temporary folder: client/, server/, world/ and the ledger,
- * with `node_modules` linked, and the site in `file` (the handle's `set` in server/open.ts unless
+ * A copy of the tree in the system's temporary folder: client/, server/, world/, debug/ and the
+ * ledger, with `node_modules` linked, and the site in `file` (the handle's `set` in server/open.ts unless
  * named) made `plant.set`, with `plant.top` at the file's end. Gives its folder.
  */
 export const copy = (name: string, plant: { set: string, top: string }, file = path.join('server', 'open.ts'), site = SITE): string => {
   const at = mkdtempSync(path.join(os.tmpdir(), `fero-${name}-`))
-  for (const dir of ['client', 'server', 'world']) cpSync(path.join(ROOT, dir), path.join(at, dir), { recursive: true })
+  for (const dir of ['client', 'server', 'world', 'debug']) cpSync(path.join(ROOT, dir), path.join(at, dir), { recursive: true })
   mkdirSync(path.join(at, 'spec'))
   cpSync(path.join(ROOT, 'spec', 'ledger.json'), path.join(at, 'spec', 'ledger.json'))
   symlinkSync(path.join(ROOT, 'node_modules'), path.join(at, 'node_modules'), 'dir')
