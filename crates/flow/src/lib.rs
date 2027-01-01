@@ -192,6 +192,10 @@ pub enum Input<'a> {
     /// save loaded gives none. Nothing is served before it (`subscribe.1`,
     /// `subscribe.4`).
     Loaded { group: GroupNo, applied: u64, slots: &'a [u16], seqs: &'a [u64] },
+    /// The fold, which held nothing, begins to take a save's rows, which
+    /// come in no `Applied`: every subscription of the group ends `retry`,
+    /// and nothing is served until `Loaded` comes again.
+    Unloaded { group: GroupNo },
     /// A `SUB`, read strictly, for a group Node holds.
     Sub { link: LinkId, group: GroupNo, sub: wire::flow::Sub<'a> },
     /// A subscriber's `END`.
@@ -649,6 +653,7 @@ impl Links {
         fx.clear();
         match input {
             Input::Loaded { group, applied, slots, seqs } => self.loaded(group, applied, slots, seqs),
+            Input::Unloaded { group } => self.unload(group, fx),
             Input::Sub { link, group, sub } => self.sub(link, group, &sub, fx),
             Input::End { link, sub } => {
                 // The subscription is dropped from its group and nothing

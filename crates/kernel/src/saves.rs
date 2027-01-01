@@ -152,6 +152,7 @@ impl Node {
             assert!(h.load.is_none(), "kernel: a second save loads over one: the caller's fault");
             h.load = Some(Load::begin(&mut h.g, &head));
             d.begins_at(key, &head);
+            self.unload(number, of.group);
             return;
         }
         let load = h.load.as_mut().expect("kernel: a save's head loads first");

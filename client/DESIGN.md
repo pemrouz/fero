@@ -416,6 +416,7 @@ A read that steps into an array by a name, not an index's text (`'01'`, `'-1'` a
 | Input | Says |
 |---|---|
 | `Loaded` | the group's fold is loaded, with each slot's sequence. After a restart it comes once every replayed entry has been given as `Applied` |
+| `Unloaded` | a group that held nothing begins to load a save: its readers end `retry`, and nothing is served until the next `Loaded` |
 | `Applied` | one applied entry, an empty one too, with the mark of its strict read |
 | `Sub`, `End` | a subscriber came, or ended |
 | `LogFrom`, `Past` | the log's start and an entry of it, for a reader below the ring |

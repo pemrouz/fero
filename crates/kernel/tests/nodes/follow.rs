@@ -15,6 +15,7 @@ use super::saves::{after, among, founded, life, lone, ringed, save};
 use super::shape::{opened, WORDS};
 use super::subs::sub_msg;
 use super::*;
+use crate::common::saves;
 
 const B: &str = "10.0.0.2:4000";
 const C: &str = "10.0.0.3:4000";
@@ -175,6 +176,46 @@ fn n_follow_a_client_s_read_goes_on_once_the_table_is_followed() {
     assert_eq!(ends(&f.t, 1), []);
     f.t.step(follows(C));
     assert_eq!(ends(&f.t, 1), []);
+    f.t.done();
+}
+
+/// A restore ends with no row when the table is lost before one was read, so
+/// its groups are open and hold nothing; the next one begins with saves. A
+/// client that reads what was there asks again once the first is loaded, as
+/// one that comes meanwhile does, and gets every row at its place.
+#[test]
+fn n_follow_rows_saved_reach_whoever_read_the_group_empty() {
+    let (x, rows) = founded();
+    let pictures = |t: &mut T| {
+        t.client(3);
+        let subs = [0, 1].map(|g| sub_msg(1 + u64::from(g), x, wire::flow::WHOLE, wire::flow::STATE, g, &[], None));
+        t.frame(3, &framed(&subs.concat(), 1));
+        t.out.frames.clone()
+    };
+    let mut t = life(x, &rows, &BTreeMap::new());
+    let whole: BTreeMap<_, _> = [0, 1].map(|g| ((x, g), save(&mut t, x, g).expect("nothing waits"))).into();
+    let want = pictures(&mut t);
+    let mut f = Follower::new(x);
+    f.piece(&[], Ends::Last);
+    f.t.client(1);
+    let sub = |n| framed(&sub_msg(n, x, wire::flow::WHOLE, wire::flow::STATE, 0, &[], None), 1);
+    f.t.frame(1, &sub(7));
+    assert_eq!(verbs(&f.t, 1), [SNAP], "nothing is there");
+    f.t.step(NodeIn::Hand(Hand::Holder { resource: 1, address: "" }));
+    f.t.step(NodeIn::Store { resource: 1, form: KEEP, id: x });
+    f.t.step(follows(C));
+    for (part, at, bytes) in saves::runs(&whole[&(x, 0)].bytes) {
+        f.t.step(NodeIn::Load { group: tape::Group { resource: x, group: 0 }, file: (1, 1, 1), part, at, bytes });
+        assert_eq!(ends(&f.t, 1), if at == 0 { vec![(7, RETRY, None)] } else { vec![] });
+        f.t.frame(1, &sub(8));
+        assert_eq!(ends(&f.t, 1), [(8, RETRY, None)], "part {part}");
+    }
+    for (part, at, bytes) in saves::runs(&whole[&(x, 1)].bytes) {
+        f.t.step(NodeIn::Load { group: tape::Group { resource: x, group: 1 }, file: (1, 1, 1), part, at, bytes });
+    }
+    f.next = 1;
+    f.piece(&saves::above(x, &rows, &whole), Ends::Now);
+    assert_eq!(pictures(&mut f.t), want);
     f.t.done();
 }
 

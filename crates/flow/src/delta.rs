@@ -319,13 +319,21 @@ impl Links {
     fn fault(&mut self, no: GroupNo, why: Cause, fx: &mut Effects) {
         let Some(g) = self.groups.get_mut(&no) else { return };
         g.broken = true;
+        self.unload(no, fx);
+        fx.list.push(Effect::Fault { group: no, why });
+    }
+
+    /// Every subscription of the group ends `retry`, as each that comes does
+    /// until it is loaded again.
+    pub(crate) fn unload(&mut self, no: GroupNo, fx: &mut Effects) {
+        let Some(g) = self.groups.get_mut(&no) else { return };
+        g.loaded = false;
         g.held.clear();
         let members: Vec<(LinkId, u64)> = core::mem::take(&mut g.members).into_iter().collect();
         for (link, sub) in members {
             self.drop_sub(link, sub);
             self.end_new(link, sub, no, RETRY, None, fx);
         }
-        fx.list.push(Effect::Fault { group: no, why });
     }
 
     /// Writes the `DELTA` `plan` planned for subscription `sub`, of `runs`,

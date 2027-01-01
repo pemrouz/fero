@@ -208,9 +208,11 @@ impl Node {
         });
     }
 
-    /// `Loaded`, once a life, when the group has applied the index the
-    /// life's first `Committed` named: that index, its slots and each one's
-    /// sequence.
+    /// `Loaded`, once a life, and once more after an [`unload`], when the
+    /// group has applied the index the first `Committed` since named: that
+    /// index, its slots and each one's sequence.
+    ///
+    /// [`unload`]: Node::unload
     pub(crate) fn load(&mut self, number: u64, group: u16) {
         let Some(r) = self.resources.get_mut(&number) else { return };
         let Some(h) = r.groups[ix(u32::from(group))].as_mut() else { return };
@@ -236,6 +238,17 @@ impl Node {
             }
         });
         self.flows(FlowIn::Loaded { group: group_no(number, group), applied, slots: &slots, seqs: &seqs });
+    }
+
+    /// A group that holds nothing begins to load a save. A restore before
+    /// this one may have ended with no row (spec/DISK.md 2.13) and the group
+    /// been read so: `flow` ends those reads, and `Loaded` is due again.
+    pub(crate) fn unload(&mut self, number: u64, group: u16) {
+        let Some(h) = self.resources.get_mut(&number).and_then(|r| r.groups[ix(u32::from(group))].as_mut()) else {
+            return;
+        };
+        (h.loads, h.loaded) = (None, false);
+        self.flows(FlowIn::Unloaded { group: group_no(number, group) });
     }
 
     /// After a group applied the entry at `index`: `Applied`, Raft's own
