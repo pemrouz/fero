@@ -54,9 +54,9 @@ export interface CallsResult { readonly red: string | null, readonly calls: read
 
 /**
  * A life's line calls, each with what it gave: on the one tape under `one`; else on the front's, where
- * its records (kind 24) are the calls. Throws where the line view is not the tape's.
+ * its records (kind 24) are the calls. Throws where the line view is not the tape's, or stops before it, unless a kill took the tape's `end`.
  */
-const lineOf = (tape: Uint8Array, lines: Uint8Array, threads: Threads): LineCall[] => {
+export const lineOf = (tape: Uint8Array, lines: Uint8Array, threads: Threads, end = true): LineCall[] => {
   const recs = lineView(lines), out: LineCall[] = []
   let input = 0, time = 0
   for (const [event, ev] of events(tape).entries()) {
@@ -65,6 +65,7 @@ const lineOf = (tape: Uint8Array, lines: Uint8Array, threads: Threads): LineCall
     const call = threads === 'one' ? CALL_KINDS.has(ev.kind) ? ev : null : ev.kind === TAPE.called ? calledOf(ev.body) : null
     if (call === null || !CALL_KINDS.has(call.kind)) continue
     const rec = recs.next().value
+    if (rec === undefined && !end) break
     if (rec === undefined || rec.kind !== call.kind || rec.input !== input) throw new Error(`the line view's record ${out.length + 1} is not event ${event}'s`)
     out.push({ kind: call.kind, body: call.body, gave: rec.line, bytes: rec.bytes, time, input, event })
   }

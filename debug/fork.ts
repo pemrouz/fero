@@ -10,9 +10,8 @@ import { world } from '../server/test-world/world.ts'
 import { appIn } from './app.ts'
 import { type LineCall, cut } from './cut.ts'
 import { alone } from './host.ts'
-import { play } from './play.ts'
 import type { RowRead } from './questions.ts'
-import { type Saved, keep, plain } from './saved.ts'
+import { type Saved, plain, runs } from './saved.ts'
 
 /** How long the world's time goes on for the call to end, and by how much at once, in ms. */
 const LONG = 60_000, STEP = 50
@@ -103,11 +102,7 @@ export const fork = async (call: Saved, file: string): Promise<Forked> => {
   }
   // What a call on the root read is known once it is run over what it was given; and a call that it made of another reads as well.
   const all: Saved[] = []
-  for (const c of cut(line)) {
-    const kept = keep(c)
-    await alone((client) => play(kept.call, app, { client, patience: STEP }))
-    all.push(plain(kept.saved))
-  }
+  for (const c of cut(line)) all.push((await alone((client) => runs(plain(c), app, { client, patience: STEP }))).saved)
   const now = all[0]
   if (now === undefined) throw new Error('the call reached no server of its world')
   return { now, lacks: lacking(call, all) }

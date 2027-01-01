@@ -109,11 +109,12 @@ const someCheck = (rows: Rows): CheckAnswer => ({
 })
 
 /**
- * `s` with its handler's own acts alone. Of its client's copies of an ask the first stays, and of
- * their answers the last; the takes are counted from 0, and a step with nothing left in it goes.
+ * `s` with its handler's own acts alone, none of which is its client's clock's. Of its client's
+ * copies of an ask the first stays, and of their answers the last; the takes are counted from 0,
+ * and a step with nothing left in it goes.
  */
-export const plain = (s: Saved): Saved => {
-  const counts = [...new Set([...s.turns.flatMap((t) => [t.from, t.takes]), ...s.looked.map((x) => x.takes)])].sort((a, b) => a - b)
+export const plain = (s: Cut): Cut => {
+  const counts = [...new Set(s.turns.flatMap((t) => [t.from, t.takes]))].sort((a, b) => a - b)
   const nth = (takes: number): number => counts.indexOf(takes)
   const last = new Map<number, Told>()
   for (const t of s.turns) for (const x of t.told) if (x.kind === 'answer') last.set(x.to, x)
@@ -132,8 +133,14 @@ export const plain = (s: Saved): Saved => {
     ...s, ...me, plain: true, span: null, learned: s.learned && check,
     given: s.given.map((g) => (g.kind === 'stream' ? { kind: 'stream', stream: SOME_STREAM } : g.kind === 'ended' ? { ...g, trips: 0 } : g)),
     turns: turns.filter((t, i) => i === 0 || t.told.length + t.did.length > 0),
-    looked: s.looked.map((x) => ({ ...x, takes: nth(x.takes) })),
+    read: (takes, q) => s.read(counts[takes] ?? takes, q),
   }
+}
+
+/** Runs `call`, and gives it with what it then read. */
+export const runs = async (call: Cut, code: Code, host: Host): Promise<{ readonly saved: Saved, readonly differs: Played['differs'] }> => {
+  const kept = keep(call), { differs } = await play(kept.call, code, host)
+  return { saved: kept.saved, differs }
 }
 
 /**
@@ -142,14 +149,11 @@ export const plain = (s: Saved): Saved => {
  * another way for want of a hidden value, which so matters to what the call did; else null.
  */
 export const save = async (call: Cut, code: Code, host: Host, names: readonly string[] = []): Promise<{ readonly saved: Saved, readonly hidden: Played['differs'] }> => {
-  const kept = keep(call), { differs } = await play(kept.call, code, host)
-  // What it read is known once it has run the way it did.
+  const short = await runs(plain(call), code, host), { saved, differs } = short.differs === null ? short : await runs(call, code, host)
   if (differs !== null) throw new Error(`the call does not run the same with this code, so it is not saved: ${differs.what}`)
-  const runs = async (s: Saved): Promise<Played['differs']> => (await play(cutOf(s), code, host)).differs
-  const short = plain(kept.saved), saved = await runs(short) === null ? short : kept.saved
   if (names.length === 0) return { saved, hidden: null }
   const less = hide(saved, names)
-  return { saved: less, hidden: await runs(less) }
+  return { saved: less, hidden: (await play(cutOf(less), code, host)).differs }
 }
 
 // ---- The file ----
