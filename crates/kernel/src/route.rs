@@ -268,9 +268,12 @@ impl Node {
         };
         let owed = a.check.is_some();
         // A table lost: the client goes to the server that holds it, if one
-        // lives (spec/DISK.md 2.6). The app's own ask of a table followed
-        // goes there from here (2.13; step 6).
-        if let Some(l) = self.resources[&number].lost.as_ref().filter(|l| link & LOCAL == 0 || !l.follows()) {
+        // lives (spec/DISK.md 2.6). One followed is open here: its check is
+        // answered and its root calls run, the app's own asks go to the
+        // holder from here (2.13; step 6), and a client's go there straight.
+        let root = a.kind == AskKind::Call && a.rows.slot(SLOT_MASK).is_none();
+        let here = link & LOCAL != 0 || a.kind == AskKind::Hint || root;
+        if let Some(l) = self.resources[&number].lost.as_ref().filter(|l| !here || !l.follows()) {
             let holder = l.holder.clone();
             let said = if holder.is_empty() { said(a.ask, NO_LEADER) } else { self.sent_on(a.ask, &holder) };
             self.answer_with(link, &said, owed.then_some(number), None, out);

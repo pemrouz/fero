@@ -16,9 +16,9 @@
 //!
 //! **Followed** (2.13): the ask may also be answered while another server
 //! holds the table, whose log `io` then reads as it grows. Its restore goes
-//! on for as long, and form 27 names the holder: the app's reads and
-//! subscriptions here are served from the rows, which its pieces bring up
-//! to date, and every ask goes to the holder. The restore's last piece ends
+//! on for as long, and form 27 names the holder: reads and subscriptions
+//! here, a client's too, are served from the rows, which its pieces bring
+//! up to date, and every ask of a row goes to the holder. The restore's last piece ends
 //! it, once `io` took the table.
 
 use alloc::string::String;
@@ -128,7 +128,10 @@ impl Node {
         }
         let stage = Stage::Follows(name_hash(&self.project, address));
         r.lost = Some(Lost { holder: String::from(address), stage, wall: self.wall });
-        self.subs_moved(number, address, out);
+        // The reads stand, and a fresh one that waits goes to the holder.
+        if let Some(to) = self.moved_to(address) {
+            self.rounds_over(number, None, Some(to), out);
+        }
     }
 
     /// The link to the server whose log the table numbered `number` follows

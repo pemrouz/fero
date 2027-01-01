@@ -64,13 +64,17 @@ impl Follower {
     /// The code ask `ask` of link 1, a write to group 0, is answered, and
     /// where it is sent.
     fn ask(&mut self, ask: u64) -> (u8, Option<String>) {
-        let w = W { resource: self.x, ..w(ask, 0, ask) };
+        self.asks(W { resource: self.x, ..w(ask, 0, ask) })
+    }
+
+    /// As [`Follower::ask`], of the ask `w`.
+    fn asks(&mut self, w: W) -> (u8, Option<String>) {
         self.t.step(NodeIn::Frame { link: 1, bytes: &framed(&w.bytes(), 1) });
         let [(1, f)] = &self.t.out.frames[..] else { panic!("one frame on link 1") };
         let read = frame::read(f, frame::CAP).unwrap();
         let m = read.messages().next().unwrap();
         let said = wire::answer::answer(m.flags, m.body, &mut Keys::new()).unwrap();
-        assert_eq!(said.ask, ask);
+        assert_eq!(said.ask, w.ask);
         (said.code, said.moved_to.map(String::from))
     }
 
@@ -81,15 +85,22 @@ impl Follower {
     }
 }
 
+/// The verb of each message in the last step's frames on `link`.
+fn verbs(t: &T, link: u32) -> Vec<u8> {
+    let of = t.out.frames.iter().filter(|(l, _)| *l == link);
+    of.flat_map(|(_, f)| frame::read(f, frame::CAP).unwrap().messages().map(|m| m.verb).collect::<Vec<_>>()).collect()
+}
+
 /// Form 27: table 1 follows the server at `address`.
 fn follows(address: &str) -> NodeIn<'_> {
     NodeIn::Hand(Hand::Follows { resource: 1, address })
 }
 
 /// The open is answered at the first piece that has all there was, not
-/// before; the app's reader gets what each later piece commits; a client's
-/// ask and read are sent to the holder; no copy speaks here; and health
-/// says that each group is read along, and how far.
+/// before; the app's reader gets what each later piece commits; no copy
+/// speaks here; and health says that each group is read along, and how far.
+/// To a client it is open: its check passes, its read is served from the
+/// rows here, and its write and its fresh read are sent to the holder.
 #[test]
 fn n_follow_a_followed_table_is_open_and_goes_on_as_its_holder_does() {
     let (x, rows) = founded();
@@ -114,16 +125,20 @@ fn n_follow_a_followed_table_is_open_and_goes_on_as_its_holder_does() {
     assert_eq!(health(&mut f.t, wire::line::health::GROUP), read);
     f.t.client(1);
     assert_eq!(f.ask(2), (MOVED, Some(String::from(B))));
-    f.t.frame(1, &framed(&sub_msg(7, x, wire::flow::WHOLE, wire::flow::STATE, 0, &[], None), 1));
+    assert_eq!(f.asks(W { kind: AskKind::Hint, ..w(3, 0, 3) }), (DONE, None));
+    let mut read = sub_msg(7, x, wire::flow::ONE_READ, wire::flow::STATE, 0, &[], Some(&part(0)));
+    f.t.frame(1, &framed(&read, 1));
+    assert_eq!(verbs(&f.t, 1), [SNAP, END], "the row as it is here");
+    read[1] = wire::flow::FRESH;
+    f.t.frame(1, &framed(&read, 1));
     assert_eq!(ends(&f.t, 1), [(7, MOVED, Some(String::from(B)))]);
     f.t.done();
 }
 
 /// A client reads a table held here, which is lost with no word of who has
-/// it: the read stands until the holder is known, and is then sent there,
-/// since these rows come later than the holder's.
+/// it: the read stands, and goes on with the rows followed.
 #[test]
-fn n_follow_a_client_s_read_is_sent_to_the_holder_once_it_is_known() {
+fn n_follow_a_client_s_read_goes_on_once_the_table_is_followed() {
     let (x, rows) = founded();
     let mut f = Follower::new(x);
     f.piece(&rows, Ends::Last);
@@ -133,7 +148,7 @@ fn n_follow_a_client_s_read_is_sent_to_the_holder_once_it_is_known() {
     f.t.step(NodeIn::Store { resource: 1, form: KEEP, id: x });
     assert_eq!(ends(&f.t, 1), []);
     f.t.step(follows(C));
-    assert_eq!(ends(&f.t, 1), [(7, MOVED, Some(String::from(C)))]);
+    assert_eq!(ends(&f.t, 1), []);
     f.t.done();
 }
 

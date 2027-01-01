@@ -245,12 +245,11 @@ impl Node {
         self.flowed(None, false);
     }
 
-    /// The group a `SUB` on `link` names: the number of its resource, 0 for
+    /// The group a `SUB` names: the number of its resource, 0 for
     /// one not open, or lost, which names no `flow` group, so `flow` ends it
-    /// `retry`. The app reads one this server follows here.
-    fn named(&self, link: LinkId, s: &wire::flow::Sub<'_>) -> GroupNo {
-        let here = |l: &Lost| link.local && l.follows();
-        let held = self.ids.get(&s.resource).filter(|n| self.resources[n].lost.as_ref().is_none_or(here));
+    /// `retry`. One this server follows is read here.
+    fn named(&self, s: &wire::flow::Sub<'_>) -> GroupNo {
+        let held = self.ids.get(&s.resource).filter(|n| self.resources[n].lost.as_ref().is_none_or(Lost::follows));
         let res = held.map_or(0, |&n| group_no(n, s.group).res);
         GroupNo { res, group: s.group }
     }
@@ -262,10 +261,11 @@ impl Node {
         if verb == SUB {
             let s = wire::flow::sub(flags, body).expect(KEPT);
             self.fresh_dropped(link, Some(s.sub));
-            // A table another server holds is read there, a fresh read too
-            // (spec/DISK.md 2.6).
-            let group = self.named(remote(link), &s);
-            let holder = self.ids.get(&s.resource).and_then(|n| self.resources[n].lost.as_ref()?.holder());
+            // A table another server holds is read there (spec/DISK.md 2.6),
+            // or here from the rows followed, but for a fresh read (2.13).
+            let group = self.named(&s);
+            let lost = self.ids.get(&s.resource).and_then(|n| self.resources[n].lost.as_ref());
+            let holder = lost.filter(|l| s.fresh || !l.follows()).and_then(Lost::holder);
             if let Some(to) = holder.and_then(|h| self.moved_to(h)) {
                 self.feeds.remove(&(link, s.sub));
                 self.flow.step(FlowIn::SubMoved { link: remote(link), sub: s.sub, group, to }, &mut self.ffx);
@@ -297,7 +297,7 @@ impl Node {
     /// number had.
     pub(crate) fn serve(&mut self, link: LinkId, s: wire::flow::Sub<'_>) {
         self.feeds.remove(&(link.no, s.sub));
-        let group = self.named(link, &s);
+        let group = self.named(&s);
         self.flows(FlowIn::Sub { link, group, sub: s });
     }
 
