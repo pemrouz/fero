@@ -884,8 +884,9 @@ Each step has a short code, which comments, tests and other pages use.
 - A6, all but the row below: the log over a link, positions, `changes()`, the commit object (5.20).
 - A7, all but the row below: a client's reads and `fresh` ([READS.md](READS.md)).
 - A9's first three pieces: a method's place and name, its reads, waits, clock and ids, the places it wrote, and the refusals that name its methods ([METHODS.md](METHODS.md) A9a to A9c).
-- A10, all but the row below: `f.cluster`, a client's and a server's ([CLUSTER.md](CLUSTER.md)).
+- A10, all but the row below: `f.cluster`, a client's and a server's ([CLUSTER.md](CLUSTER.md)), and what a process may hold ([MEMORY.md](MEMORY.md)).
 - A11, all but the row below: a test world for an app's own tests, its shuffle, and the rows it begins with ([WORLD.md](WORLD.md)).
+- A13's first half: a row, a room or a field as it was ([PAST.md](PAST.md)).
 - AD, in `data` 5 (2.15), all but the schedule version's raise: the lens, paths found by key, two levels, bytes a row, owned views, the commit object and versions in the diff, three fixes and the build id. fero pins it in [tools/data.mjs](../tools/data.mjs).
 
 **Not built yet:**
@@ -903,7 +904,7 @@ Each step has a short code, which comments, tests and other pages use.
 | A10 | what only a server knows in a client's `f.cluster`, and the memory guard's end on a server (2.8) | OPS-08's test; [MEMORY.md](MEMORY.md)'s checks | 7.2 item 8; slice 2's write gate for `memory-guard.4` |
 | A11 | the shuffle between two partitions of one group, and on a server's own copy ([WORLD.md](WORLD.md) 9) | `world.3` whole; TEST-12 | slice 3's slot moves |
 | A12 | the browser (2.11): fan-out over WebSocket read on the laptop | [BROWSER.md](BROWSER.md) 5, B1 and B2 | nothing |
-| A13 | `past` ([PAST.md](PAST.md)) and derive rows (2.12) | `past`'s law in `log-exact`; the deriver's restart | A6, AD; slice 2's snapshots |
+| A13 | a deriver's rows (2.12) | the deriver's restart | nothing |
 | A14 | `fero.drop` (2.13) | `drop`; SC-13's drop clause | slice 2's home log and store |
 | A15 | the debugger's recordings half (2.14) | `debug/check.mjs`; OPS-04's pin; the early tool's tests kept in `debug/` | A9 |
 | A16 | the ladder and the tour (2.16) | the ladder's script ends `ok`; a browser tab live on a row | A1 to A15 |
