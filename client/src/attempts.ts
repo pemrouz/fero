@@ -539,15 +539,20 @@ export class Attempts {
   /**
    * `res`'s routes were read from a check's answer or a `moved`, and `fresh` are its groups with a
    * new leader: a copy that waits out a not-now wait for one of them goes at once (2.4, "The wait
-   * after not now"). On the line the sign of a leader change is a kind 3 item, which calls `resend`.
+   * after not now"), and so does one for a group of one member, which the server that answered may be.
+   * On the line the sign of a leader change is a kind 3 item, which calls `resend`.
    */
   learned(res: Resource, fresh: readonly number[]): void {
     // An attempt made before its resource's routes waits for them, new: the lease's register, made
     // beside `#sessions`' hint. It goes at the next drain.
     if (this.#open.some((a) => a.resource === res.name && a.state === 'new')) this.#net.poke()
     const routes = res.routes
-    if (this.#links.line !== null || routes === null || fresh.length === 0) return
-    this.resend((a) => a.resource === res.name && a.slot !== null && fresh.includes(routes.groupOf(a.slot)))
+    if (this.#links.line !== null || routes === null) return
+    this.resend((a) => {
+      if (a.resource !== res.name || a.slot === null) return false
+      const group = routes.groupOf(a.slot)
+      return fresh.includes(group) || routes.members(group).length === 1
+    })
   }
 
   // ---- Reading ----
@@ -730,15 +735,21 @@ export class Attempts {
 
   /**
    * `link` is lost (2.4's last row). What waited on it while it dialed goes again as it was, to
-   * the group's next guess, after 200 ms, no copy of it having been put. A write's copy out goes
-   * again at once to the group's next guess, and a call's is lost with it (`#lost`).
+   * the group's next guess, after 200 ms, no copy of it having been put; or, of a group of one
+   * member, at once to another server whose link is up, or after a not-now wait if one sent it here.
+   * A write's copy out goes again at once to the group's next guess, and a call's is lost with
+   * it (`#lost`).
    */
   lost(link: Link): void {
     for (const a of this.#open) {
       if (a.state !== 'wait' || a.wait !== link.id) continue
       a.wait = null
       this.#elsewhere(a, link)
-      this.#again(a, AGAIN_MS)
+      if (this.#other(a, link.address)) this.#again(a, 0, a.last === MOVED)
+      else {
+        this.#again(a, AGAIN_MS)
+        this.#notNow.add(a)
+      }
     }
     for (const { attempt: a, copy } of link.asks.values()) {
       if (a === null || a.state === 'done' || copy !== a.copies - 1) continue
@@ -774,6 +785,12 @@ export class Attempts {
       return
     }
     const routes = this.#opens.get(a.resource)?.routes ?? null
-    routes?.next(routes.groupOf(a.slot), link.address)
+    routes?.next(routes.groupOf(a.slot), link.address, true)
+  }
+
+  /** Whether `a`, whose link to `from` was lost, goes to another server at once: one whose link is up, for a group of one member. */
+  #other(a: Attempt, from: string): boolean {
+    const routes = this.#opens.get(a.resource)?.routes ?? null
+    return a.slot !== null && routes !== null && routes.other(routes.groupOf(a.slot), from, true) !== null
   }
 }

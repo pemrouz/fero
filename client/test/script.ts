@@ -168,6 +168,8 @@ export class Script {
   readonly frozen = new Set<string>()
   /** The check's answer a hint gets, and the names whose check fails `wrong-cluster`. */
   check: CheckAnswer = layout()
+  /** The check's answer the server at an address gives in place of `check`. */
+  readonly checkAt = new Map<string, CheckAnswer>()
   readonly wrongCluster = new Set<string>()
   /** The servers whose every check fails `wrong-cluster`, and those whose check names another id. */
   readonly wrongAt = new Set<string>()
@@ -654,7 +656,7 @@ export class Script {
   reply(g: Got, r: Reply = {}): void {
     const code = r.code ?? 0
     const id = this.otherIdAt.has(g.address) ? id16(0x77) : g.ask.check === null ? null : this.idOf(g.ask.check.name)
-    const check = g.ask.check !== null && code !== 124 ? { ...this.check, resource: id as Uint8Array } : null
+    const check = g.ask.check !== null && code !== 124 ? { ...this.checkAt.get(g.address) ?? this.check, resource: id as Uint8Array } : null
     const ans: Answer = {
       ask: g.ask.ask, stage: 0, code, version: null, skipped: false,
       retryAfter: hasRetry(code) ? 0 : null, where: hasWhere(code) ? 'c' : null,

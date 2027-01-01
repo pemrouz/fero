@@ -162,6 +162,13 @@ export class Opens {
     this.#net.poke()
   }
 
+  /** Each member of `s`'s resource has failed: every server whose link is up is asked its check (`soft-directory.9`). */
+  around(s: Seeds): void {
+    const res = this.#resources.get(s.name)
+    if (res?.seeds !== s) return
+    for (const link of this.#links.all()) if (link.state === 'up' && !link.directory && !link.known.has(s.name)) this.check(res, link)
+  }
+
   #hint(res: Resource, fixed: Link | null): Hint {
     const h: Hint = { res, turn: 0, copies: 0, state: 'new', at: this.#net.now, wait: null, to: null, fixed }
     this.#hints.push(h)
@@ -351,7 +358,7 @@ export class Opens {
     res.id = check.resource
     res.incarnation = check.incarnation
     res.seeds.answered(check)
-    res.routes ??= new Routes()
+    res.routes ??= new Routes((from, up) => this.#links.anyOf(res.name, res.seeds.left(), from) ?? (up ? null : res.seeds.after(from)))
     const fresh = res.routes.learn(check)
     res.knows()
     link.known.add(res.name)

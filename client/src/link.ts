@@ -323,12 +323,12 @@ export class Links {
    * The address of the first link made that is up and leads to a server of resource `name`: one
    * whose check was answered there, else one of `members`. Null with none. A server that refused
    * the check, a member among them, or holds other resources alone, may have its link up too
-   * (`soft-directory.8`).
+   * (`soft-directory.8`). Never `not`.
    */
-  anyOf(name: string, members: readonly string[]): string | null {
+  anyOf(name: string, members: readonly string[], not: string | null = null): string | null {
     let member: string | null = null
     for (const link of this.#all.values()) {
-      if (link.state !== 'up') continue
+      if (link.state !== 'up' || link.address === not) continue
       if (link.known.has(name)) return link.address
       if (member === null && members.includes(link.address)) member = link.address
     }

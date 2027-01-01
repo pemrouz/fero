@@ -913,7 +913,10 @@ export class Client {
     }
     const again = this.#finder.failed(link.address, this.#now)
     this.#opens.lost(link)
-    for (const s of again) this.#found(s, AGAIN_MS)
+    for (const s of again) {
+      this.#opens.around(s)
+      this.#found(s, AGAIN_MS)
+    }
     this.#attempts.lost(link)
     link.asks.clear()
     this.reads.lost(link)

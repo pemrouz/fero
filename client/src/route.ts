@@ -7,13 +7,19 @@ import { type CheckAnswer, NO_LEADER_HINT } from './codec/answer.ts'
 import { NO_LEADER } from './codec/code.ts'
 import { SLOTS } from './codec/slot.ts'
 
-/** One group as this client knows it: its members' addresses, its leader if known, its turn. */
-interface Group { members: string[], leader: string | null, turn: number }
+/** One group as this client knows it: its members' addresses, its leader if known, its turn; and, of one member, the last server lost since. */
+interface Group { members: string[], leader: string | null, turn: number, lost: string | null }
+
+/** Another server of a resource than `from`: one whose link is up, else, unless it must be (`up`), the seed after `from`. */
+export type Other = (from: string, up: boolean) => string | null
 
 /** A resource's routes: its layout and its groups' leaders. */
 export class Routes {
   readonly #groupOf = new Uint16Array(SLOTS)
   readonly #groups = new Map<number, Group>()
+  readonly #other: Other
+
+  constructor(other: Other) { this.#other = other }
 
   /** Takes a check's answer: the layout, the members, and each leader hint it gives. Gives the groups with a new leader. */
   learn(check: CheckAnswer): number[] {
@@ -24,7 +30,7 @@ export class Routes {
       const known = this.#groups.get(g.number)
       const hint = g.leader === NO_LEADER_HINT ? null : (members[g.leader] ?? null)
       if (hint !== null && hint !== known?.leader) fresh.push(g.number)
-      this.#groups.set(g.number, { members, leader: hint ?? known?.leader ?? null, turn: known?.turn ?? 0 })
+      this.#groups.set(g.number, { members, leader: hint ?? known?.leader ?? null, turn: known?.turn ?? 0, lost: null })
     }
     return fresh
   }
@@ -32,12 +38,19 @@ export class Routes {
   /** The group that holds `slot`. */
   groupOf(slot: number): number { return this.#groupOf[slot] as number }
 
-  /** Where an attempt of `group` goes: its leader, else its next member in turn. */
+  /** Where an attempt of `group` goes: its leader, else its next member in turn, or the `other` server after its only one was lost. */
   target(group: number): string {
     const g = this.#groups.get(group)
     if (g === undefined || g.members.length === 0) throw new Error(`fero: the layout names group ${group} with no member`)
-    return g.leader ?? (g.members[g.turn % g.members.length] as string)
+    return g.leader ?? (g.lost === null ? null : this.other(group, g.lost)) ?? (g.members[g.turn % g.members.length] as string)
   }
+
+  /**
+   * The server to ask for a group of one member once `from` was lost, or null: servers that share a
+   * folder are one member, each names itself as it, and each knows which of them holds the group
+   * (spec/DISK.md 2.14). `up`: one whose link is up, or null. Null too beside more members.
+   */
+  other(group: number, from: string, up = false): string | null { return this.members(group).length === 1 ? this.#other(from, up) : null }
 
   /** The leader of `group` this client knows, or null. */
   leader(group: number): string | null { return this.#groups.get(group)?.leader ?? null }
@@ -67,15 +80,16 @@ export class Routes {
     // Off, the same guess is tried again.
     return rule('route-smart.1', () => {
       g.leader = where
+      g.lost = null
       return true
     }, false)
   }
 
   /**
-   * The guess `from` failed (null: the group's leader is not known): try the member after it.
-   * A newer guess, learned since, stays.
+   * The guess `from` failed (null: the group's leader is not known), `lost` with its link: try the
+   * member after it, or the `other` server. A newer guess, learned since, stays.
    */
-  next(group: number, from: string | null): void {
+  next(group: number, from: string | null, lost = false): void {
     const g = this.#groups.get(group)
     if (g === undefined) return
     if (from !== null && g.leader !== null && g.leader !== from) return
@@ -83,6 +97,7 @@ export class Routes {
     const i = now === null ? -1 : g.members.indexOf(now)
     g.leader = null
     g.turn = (i >= 0 ? i : g.turn) + 1
+    if (lost || g.lost !== null) g.lost = from
   }
 }
 
