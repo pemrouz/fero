@@ -1,15 +1,15 @@
 // Someone in a room: node member.ts <name> <room>. Type a line to send it. Ctrl-C leaves.
 import readline from 'node:readline'
 import { fero, op, type Rows } from '../../server/index.ts'
-import type { Member, Message } from './server.ts'
+import type { Message } from './server.ts'
 
 const [name = 'ann', room = 'tea'] = process.argv.slice(2)
-const me = `${room}/${name}`
-const messages = (await fero<Message>('messages')).data
+// Only this room's messages come here, and who is in it.
+const messages = (await fero<Message>('messages', { rows: 'grouped' })).data[room]
+const here = (await fero<true>('here', { rows: 'grouped' })).data[room]
+const typing = (await fero<true>('typing', { rows: 'grouped' })).data[room]
 const counts = (await fero<number>('counts')).data
 const seen = (await fero<Record<string, number>>('seen')).data
-const here = (await fero<Member>('here')).data
-const typing = (await fero<Member>('typing')).data
 
 // The writes with no answer yet. A member waits for them before they leave.
 const waiting = new Set<Promise<unknown>>()
@@ -26,15 +26,15 @@ let quiet = 0
 process.stdin.on('data', () => {
   if (Date.now() < quiet) return
   quiet = Date.now() + 1000
-  typing[me].set({ name, room }, { ttl: '3s' }).catch(() => {})
+  typing[name].set(true, { ttl: '3s' }).catch(() => {})
 })
 const keys = readline.createInterface({ input: process.stdin, output: process.stdout, prompt: '' })
 keys.on('line', (text) => {
   if (process.stdout.isTTY) process.stdout.write('\x1b[A\x1b[K') // it comes back as a message
   quiet = 0
-  typing[me].remove().catch(() => {})
-  const id = crypto.randomUUID()
-  write(() => messages[id].set({ room, name, text, at: Date.now() }))
+  typing[name].remove().catch(() => {})
+  const id = fero.id()
+  write(() => messages[id].set({ name, text }))
     .catch((e) => { print(`-- not sent (${e.code}, ${e.outcome}): ${text}`) })
 })
 
@@ -46,12 +46,13 @@ const print = (line: string) => {
 }
 const said: Record<string, string> = {}
 const say = (what: string, text: string) => { if (said[what] !== text) print(`-- ${what}: ${said[what] = text}`) }
-const names = (rows: Rows<Member>) => Object.values(rows).filter((r) => r?.room === room).map((r) => r?.name).sort().join(', ')
+const names = (rows: Rows<true>) => Object.keys(rows).sort().join(', ')
 
 let shown = 0
-const reading = messages.connect((rows, c) => {
-  const news = c.diff.filter((e) => e.type === 'add').map((e) => e.row!).filter((m) => m.room === room)
-  for (const m of news.sort((a, b) => a.at - b.at)) print(`${m.name}: ${m.text}`)
+const reading = messages.connect((_rows, c) => {
+  // In a room a later write has a higher version, so everyone sees one order.
+  const news = c.diff.filter((e) => e.type === 'add').sort((a, b) => a.version! < b.version! ? -1 : 1)
+  for (const { row } of news) print(`${row!.name}: ${row!.text}`)
   shown += news.length
   if (c.first || news.length > 0) write(() => seen[name].set(op.merge({ [room]: shown }))).catch(() => {})
 })
@@ -74,8 +75,8 @@ await Promise.allSettled(waiting)
 // The row goes when this process ends. After a long cut it is gone too, so write it again.
 here.connect((rows, c) => {
   say('here', names(rows))
-  if (rows[me] && !c.first) return
-  write(() => here[me].set({ name, room }, { while: 'session' })).catch(() => {})
+  if (rows[name] && !c.first) return
+  write(() => here[name].set(true, { while: 'session' })).catch(() => {})
 })
 
 const leave = async () => {

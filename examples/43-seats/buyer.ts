@@ -28,7 +28,7 @@ const commands: Record<string, (words: string[]) => Promise<string>> = {
     if (words.length < 1 || words.length > 4) return 'ask for one to four seats'
     if (holding()) return 'pay or drop first'
     seats = words
-    hold = [who, crypto.randomUUID().slice(0, 8), ...seats].join(' ')
+    hold = [who, fero.id(), ...seats].join(' ')
     // The hold comes first: if this buyer dies between the two writes, its end still frees the seats.
     await holds.data[hold].set({ who }, { ttl: '20s' })
     await change({}, { hold })

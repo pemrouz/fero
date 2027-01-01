@@ -39,8 +39,8 @@ Now sell another lot, and bid on it. The server that takes the bids says so:
 ```
 
 `fero ls lots` shows the pid of server 2. Kill it with `kill -9` just before the end. Within a second
-or two the other two agree on who leads, and the watcher shows the winner. When the dead server is
-back, the winner stays.
+or two another server takes over, and the watcher shows the winner. When the dead server is back, the
+winner stays.
 
 ## What to look at
 

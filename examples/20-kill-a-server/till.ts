@@ -11,7 +11,7 @@ let failed = 0, total = 0
 totals.data.tea.connect((n: number) => { total = n ?? 0 })
 
 const selling = setInterval(() => {
-  const id = crypto.randomUUID()
+  const id = fero.id()
   answers.push(sales.data[id].set(1).then(() => { sold.push(id) }, () => { failed++ }))
 }, 50)
 const telling = setInterval(() => { console.log(`sold ${sold.length}, failed ${failed}, total ${total}`) }, 250)
