@@ -10,7 +10,7 @@
 const tea = shop.data.tea
 const ack = await tea.set({ left: 3 })
 
-const was = await tea.past(ack.version)          // tea right after that write
+const was = await tea.past(ack.version)          // tea right after that write's commit
 was.value                                        // { left: 3 }
 was.step(-1)?.value                              // and right before it
 await tea.left.past(-3)                          // a field, before its last three changes
@@ -28,7 +28,7 @@ for (const [row, c] of day) console.log(c.time, row?.left, c.diff)   // each com
 
 *What it gives.*
 
-1. **The positions are `changes()`'s** (`positions.6`): a version, a cursor, a count back, a `Date`, `'earliest'`, `'latest'`, or a promise of a cursor. A version names a commit, and `past` reads right after it. The others name a place between two commits, and `past` reads there. So `past(v)` holds `v`'s write, and `past(-3)` is before the last three.
+1. **The positions are `changes()`'s** (`positions.6`): a version, a cursor, a count back, a `Date`, `'earliest'`, `'latest'`, or a promise of a cursor. A version names a commit, and `past` reads right after it. Writes that one server logs together, as it does under load, are one commit here as for a link, so a past of a write may hold a later one to the same row; `c.recs()` has each. The others name a place between two commits, and `past` reads there. So `past(v)` holds `v`'s write, and `past(-3)` is before the last three.
 2. **`to` is the window's end**, as `changes()` takes it. Unset, or before the position, the window ends where the position is.
 3. **A past has** `value`, `version`, `cursor`, `step(n)` and a walk. `value` is what `get()` would have given then. `version` is the commit that made it, none for a place before the first. `cursor` is the place right after it, for `changes({ from })`.
 4. **A walk** (`for (const [value, c] of p)`) gives exactly the commits `changes({ from: pos, to })` gives records of, each with the value after it and its commit object, as a link is handed one: `diff` with `prev`, `version`, `cursor`, `time`, `recs()` and `text()`. From a version it begins with that version's commit. A stepped value's begins with the commit it is at.
@@ -55,11 +55,11 @@ Written before the code; each plant must turn the named check red.
 - **P5, the big world** (`world/`): a configuration `past`, so no kept line moves: `grouped`'s world, whose clients ask pasts of a row, a room, a row of a room and a field, from each position, to each end, while leaders are killed and moved. Monitor `past-exact`: the walk is the log's commits from the start to the end on the lens, and each value is the plain fold's there; a step back before the start too. Seeds 1 to 1,000 under each thread setting.
 - **P6, one app** (`examples/18-past`): an undo and a day's changes, its check run as the others.
 
-**The costs, set before any run.**
-- A past of a row whose last whole write is in the ring: at most twice a plain `get()` of the row that makes the trip, at the middle of 2,000.
-- A window of 1,000 commits of a row: at most 6 µs a commit, from the call to the value.
-- A step: under 1 µs.
-- A past of a room of 100 rows in a log of 64 MiB: read and written down, with no bar. Section 5 is what makes it less.
+**The costs, set before any run, and as read** by [perf/past/bench.ts](../perf/past/bench.ts) on the cloud box *(provisional)*.
+- A past of a row whose last whole write is in the ring: at most twice a plain `get()` of the row that makes the trip, at the middle of 2,000. 1.3 and 1.2 times, 0.12 and 0.11 ms, with 2,000 writes to other rows since. The ring is walked back by slot, so the writes beside cost about a nanosecond each: 9,000 of them took 1 ms before that, and 0.02 after.
+- A window of 1,000 commits of a row: at most 6 µs a commit, from the call to the value. 4.0.
+- A step: under 1 µs. 0.03.
+- A past of a room of 100 rows in a log of 64 MiB: no bar. 148 ms, and 1.1 ms with nothing beside it in the log. Section 5 is what makes it less.
 
 ## 4. The order
 
