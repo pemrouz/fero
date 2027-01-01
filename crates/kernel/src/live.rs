@@ -249,7 +249,7 @@ impl Node {
     /// one not open, or lost, which names no `flow` group, so `flow` ends it
     /// `retry`. One this server follows is read here.
     fn named(&self, s: &wire::flow::Sub<'_>) -> GroupNo {
-        let held = self.ids.get(&s.resource).filter(|n| self.resources[n].lost.as_ref().is_none_or(Lost::follows));
+        let held = self.ids.get(&s.resource).filter(|n| self.resources[n].lost.as_ref().is_none_or(Lost::goes_on));
         let res = held.map_or(0, |&n| group_no(n, s.group).res);
         GroupNo { res, group: s.group }
     }
@@ -265,7 +265,7 @@ impl Node {
             // or here from the rows followed, but for a fresh read (2.13).
             let group = self.named(&s);
             let lost = self.ids.get(&s.resource).and_then(|n| self.resources[n].lost.as_ref());
-            let holder = lost.filter(|l| s.fresh || !l.follows()).and_then(Lost::holder);
+            let holder = lost.filter(|l| s.fresh || !l.goes_on()).and_then(Lost::holder);
             if let Some(to) = holder.and_then(|h| self.moved_to(h)) {
                 self.feeds.remove(&(link, s.sub));
                 self.flow.step(FlowIn::SubMoved { link: remote(link), sub: s.sub, group, to }, &mut self.ffx);

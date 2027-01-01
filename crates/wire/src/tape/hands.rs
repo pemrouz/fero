@@ -220,11 +220,12 @@ pub enum Hand<'a> {
     },
     /// Form 27: the restore of resource number `resource` goes on with the
     /// lines that the live server at `address` writes, which holds the table
-    /// (spec/DISK.md 2.13).
+    /// (spec/DISK.md 2.13), or, with `""`, to its end, since this one holds it
+    /// (2.14).
     Follows {
         /// The resource number.
         resource: u64,
-        /// The holder's address.
+        /// The holder's address, or `""`.
         address: &'a str,
     },
     /// Form 28: this server start should hold the table of resource number

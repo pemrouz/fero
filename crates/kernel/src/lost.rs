@@ -21,18 +21,18 @@
 //! up to date, and every ask of a row goes to the holder. The restore's last piece ends
 //! it, once `io` took the table.
 //!
-//! **Given** (2.14; `give.rs`): a group this server let another start take is
-//! asked for again as one lost is, but its rows here are its holder's to the
-//! last, so what reads them and the table's root calls go on.
+//! **Taken and given** (2.14; `give.rs`). Once `io` holds the group of a table
+//! followed it says so, by form 27 with no holder: the restore goes on, and
+//! asks wait for it here. A group this server let another start take is asked
+//! for again as one lost is, but its rows here are its holder's to the last.
+//! What reads either's rows goes on, and so do the table's root calls.
 
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::mem;
 
-use wire::code::RETRY;
-
 use crate::found::{name_hash, Dir};
-use crate::lead::{NO_LEADER, UNKNOWN};
+use crate::lead::UNKNOWN;
 use crate::node::{Fact, Node, NodeOut, IN};
 use crate::opens::{Founds, StoreAsk, GIVE, KEEP, WRITE};
 use crate::resource::made;
@@ -41,12 +41,13 @@ use crate::resource::made;
 #[derive(Debug)]
 pub(crate) struct Lost {
     /// The live server that holds it, `""` when none is known.
-    pub(crate) holder: String,
+    holder: String,
     stage: Stage,
     /// The wall time of the loss.
     wall: u64,
-    /// Whether it was given (`give.rs`), and not lost.
-    given: bool,
+    /// Whether its rows here go on as its holder's do: it is followed, or was
+    /// given (`give.rs`), and not lost.
+    goes_on: bool,
 }
 
 /// What a table lost waits for.
@@ -62,9 +63,10 @@ enum Stage {
 }
 
 impl Lost {
-    /// The live server that holds it while this one waits for it.
+    /// The live server that holds it while this one waits for it, if one is
+    /// known.
     pub(crate) fn holder(&self) -> Option<&str> {
-        (self.stage != Stage::Held).then_some(&self.holder)
+        (self.stage != Stage::Held && !self.holder.is_empty()).then_some(&self.holder)
     }
 
     /// Whether the store thread's answer is out: no file of it is read here.
@@ -72,19 +74,10 @@ impl Lost {
         self.stage == Stage::Asked
     }
 
-    /// Whether its rows here go on as its holder's do.
-    pub(crate) fn follows(&self) -> bool {
-        self.given || matches!(self.stage, Stage::Follows(_))
-    }
-
-    /// What an ask is told while no holder is known: of a group given, the
-    /// next one is on its way.
-    pub(crate) fn nowhere(&self) -> u8 {
-        if self.given {
-            RETRY
-        } else {
-            NO_LEADER
-        }
+    /// Whether its rows here go on as its holder's do. With no holder known
+    /// one is on its way then: this server, or who it was given to.
+    pub(crate) fn goes_on(&self) -> bool {
+        self.goes_on
     }
 }
 
@@ -103,12 +96,12 @@ impl Node {
         };
         let waits = r.lost.as_mut().filter(|l| l.stage == Stage::Asked);
         let wall = match waits {
-            Some(l) if l.given && !address.is_empty() => return l.holder = String::from(address),
+            Some(l) if l.goes_on && !address.is_empty() => return l.holder = String::from(address),
             waits => waits.map(|l| l.wall),
         };
         let asked = wall.is_some();
         let wall = wall.unwrap_or(self.wall);
-        r.lost = Some(Lost { holder: String::from(address), stage: Stage::Asked, wall, given: false });
+        r.lost = Some(Lost { holder: String::from(address), stage: Stage::Asked, wall, goes_on: false });
         if r.holds(0) {
             self.opens.said.push((number, wall));
         }
@@ -123,7 +116,7 @@ impl Node {
     /// (`give.rs`).
     pub(crate) fn given(&mut self, number: u64, out: &mut NodeOut) {
         let r = self.resources.get_mut(&number).expect(IN);
-        r.lost = Some(Lost { holder: String::new(), stage: Stage::Asked, wall: self.wall, given: true });
+        r.lost = Some(Lost { holder: String::new(), stage: Stage::Asked, wall: self.wall, goes_on: true });
         self.parted(number, GIVE, out);
     }
 
@@ -161,15 +154,17 @@ impl Node {
     }
 
     /// Form 27: the restore of the table numbered `number` goes on with the
-    /// lines of the live server at `address`. For a table with no restore
-    /// under way, as one closed or lost since, it says nothing.
+    /// lines of the live server at `address`, or, with `""`, to its end, since
+    /// `io` holds the table. For a table with no restore under way, as one
+    /// closed or lost since, it says nothing.
     pub(crate) fn follows(&mut self, number: u64, address: &str, out: &mut NodeOut) {
         let Some(r) = self.resources.get_mut(&number) else { return };
         if !self.drive.as_ref().expect(IN).restores(&r.id) {
             return;
         }
-        let stage = Stage::Follows(name_hash(&self.project, address));
-        r.lost = Some(Lost { holder: String::from(address), stage, wall: self.wall, given: false });
+        let follows = || Stage::Follows(name_hash(&self.project, address));
+        let stage = if address.is_empty() { Stage::Held } else { follows() };
+        r.lost = Some(Lost { holder: String::from(address), stage, wall: self.wall, goes_on: true });
         // The reads stand, and a fresh one that waits goes to the holder.
         if let Some(to) = self.moved_to(address) {
             self.rounds_over(number, None, Some(to), out);

@@ -40,6 +40,7 @@
 //! knows nor saw lapse is answered `retry` before any group judges it
 //! (`presence-rows.5`; `sessions.rs`).
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use rule::rule;
@@ -81,6 +82,10 @@ const WRITE: u32 = 2;
 /// of a name the journal held but this server has not opened yet
 /// (spec/HEAL.md 2.13, "An open that comes too early").
 pub const EARLY_MS: u64 = 100;
+
+/// The retry-after, in milliseconds, of the `retry` of an ask of a group on its
+/// way between two starts of a root (spec/DISK.md 2.14).
+pub const COMING_MS: u64 = 10;
 
 /// How long, in milliseconds, the ends and ties a dropped batch put back
 /// wait for a commit before they are sealed again without one. A commit
@@ -208,11 +213,13 @@ impl Node {
     /// What ask `ask` for a table that the server at `holder` holds is told
     /// (spec/DISK.md 2.10): `moved` there, after the wait of an early
     /// `retry`, so a client that two servers send to each other goes round
-    /// no faster; `retry` when that is nowhere.
-    fn sent_on<'s>(&self, ask: u64, holder: &'s str) -> Said<'s> {
+    /// no faster, or at once where its rows here go on (`on`), since that
+    /// holder's `start` was read; `retry` when that is nowhere.
+    fn sent_on<'s>(&self, ask: u64, holder: &'s str, on: bool) -> Said<'s> {
         let to = self.moved_to(holder);
         let code = if to.is_some() { MOVED } else { RETRY };
-        Said { moved_to: to, retry_after: Some(EARLY_MS), ..said(ask, code) }
+        let wait = (!on || to.is_none()).then_some(EARLY_MS);
+        Said { moved_to: to, retry_after: wait, ..said(ask, code) }
     }
 
     /// Group `group` of the resource numbered `number` judges `asks`, and
@@ -258,9 +265,8 @@ impl Node {
             if self.early(link, a) {
                 // An open that waits for a table a live server holds sends
                 // the client there (spec/DISK.md 2.10).
-                let holder: alloc::string::String =
-                    a.check.and_then(|c| self.opens.holder(c.name)).unwrap_or_default().into();
-                self.answer_with(link, &self.sent_on(a.ask, &holder), None, None, out);
+                let holder: String = a.check.and_then(|c| self.opens.holder(c.name)).unwrap_or_default().into();
+                self.answer_with(link, &self.sent_on(a.ask, &holder, false), None, None, out);
             } else {
                 self.answer_code(link, a.ask, WRONG_CLUSTER, None, out);
             }
@@ -273,9 +279,13 @@ impl Node {
         // holder from here (2.13; step 6), and a client's go there straight.
         let root = a.kind == AskKind::Call && a.rows.slot(SLOT_MASK).is_none();
         let here = link & LOCAL != 0 || a.kind == AskKind::Hint || root;
-        if let Some(l) = self.resources[&number].lost.as_ref().filter(|l| !here || !l.follows()) {
-            let (holder, nowhere) = (l.holder.clone(), l.nowhere());
-            let said = if holder.is_empty() { said(a.ask, nowhere) } else { self.sent_on(a.ask, &holder) };
+        if let Some(l) = self.resources[&number].lost.as_ref().filter(|l| !here || !l.goes_on()) {
+            let (holder, on) = (l.holder().map(String::from), l.goes_on());
+            let said = match holder.as_deref() {
+                Some(holder) => self.sent_on(a.ask, holder, on),
+                None if on => coming(a.ask),
+                None => said(a.ask, NO_LEADER),
+            };
             self.answer_with(link, &said, owed.then_some(number), None, out);
             return;
         }
@@ -336,7 +346,7 @@ impl Node {
             }
             // The group is on its way to another start of this root.
             if self.gives(number, parts.is_none()) {
-                self.answer_code(link, a.ask, RETRY, owed.then_some(number), out);
+                self.answer_with(link, &coming(a.ask), owed.then_some(number), None, out);
                 return;
             }
             // Under `Threads::Group`, an attempt of a session whose lapse is
@@ -397,7 +407,7 @@ impl Node {
     /// Ask `ask` refused here, as [`Node::answer_with`] sends it: `moved`,
     /// naming server `to`, or `no-leader` with none.
     pub(crate) fn elsewhere(&mut self, link: u32, ask: u64, to: Option<u32>, owed: Option<u64>, out: &mut NodeOut) {
-        let address = to.map(|n| alloc::string::String::from(self.address_of(n)));
+        let address = to.map(|n| String::from(self.address_of(n)));
         let code = if to.is_some() { MOVED } else { NO_LEADER };
         self.answer_with(link, &Said { moved_to: address.as_deref(), ..said(ask, code) }, owed, None, out);
     }
@@ -515,7 +525,7 @@ impl Node {
                 (MOVED, None) => (NO_LEADER, None),
                 (c, _) => (c, None),
             };
-            let address = server.map(|n| alloc::string::String::from(self.address_of(n)));
+            let address = server.map(|n| String::from(self.address_of(n)));
             // A call's end: its return value with done, its reason, a text,
             // with a refusal (2.9, "In Node", item 7). A write's: what it
             // made with done, else the place of a batch's write refused.
@@ -743,6 +753,11 @@ pub(crate) const LAYOUT: [Run; 2] = [Run { first: 0, len: 2048, group: 0 }, Run 
 
 // The layout splits the slots where Node's groups do.
 const _: () = assert!(SPLIT == 2048 && SLOTS == 4096);
+
+/// What ask `ask` is told of a group on its way to its next holder.
+fn coming<'a>(ask: u64) -> Said<'a> {
+    Said { retry_after: Some(COMING_MS), ..said(ask, RETRY) }
+}
 
 /// An answer of `code` to ask `ask`, every other field empty: stage 0, and
 /// on `wrong-cluster` home incarnation 0 (SHAPES 7.5 `ANSWER`), as every

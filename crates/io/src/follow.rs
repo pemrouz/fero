@@ -138,6 +138,8 @@ pub struct Turn {
 enum Now {
     /// Another start's, or nobody's.
     Theirs,
+    /// This start's, its log still to be read; or not looked at yet.
+    Comes,
     Ours(Arc<Held>),
     /// Lost or broken: the reads of it say so.
     Gone(bool),
@@ -271,6 +273,7 @@ impl Follower {
                 reads = Reads::default();
             }
             let state = t.with(&f.name, f.group(), |t| match t {
+                Table::Taking(None) => Now::Comes,
                 Table::Taking(_) => Now::Theirs,
                 Table::Held(h) => Now::Ours(Arc::clone(h)),
                 Table::Lost => Now::Gone(false),
@@ -278,6 +281,13 @@ impl Follower {
                 Table::Stopped(r) => Now::Stopped(r.clone()),
             });
             let on = match state.unwrap_or(Now::Gone(false)) {
+                Now::Comes => {
+                    if f.fell().is_some() {
+                        let ours = (f.name.clone(), f.group(), String::new());
+                        self.out.steps.push((group, vec![Step::Follows(ours)]));
+                    }
+                    Ok(true)
+                }
                 Now::Theirs if f.at.is_some() => Ok(true),
                 Now::Theirs => match takes.standing(&f.name, f.group()) {
                     Ok(Some(s)) => self.stand(&mut f, takes, s, &mut reads),
@@ -374,7 +384,7 @@ impl Follower {
             }
             let look = || at.eye.holds(&*t.takes().disk).unwrap_or(false);
             if !rule!("dir-lease.8/follow", look(), off = true) {
-                (f.read, f.at, f.holder) = (Default::default(), None, None);
+                f.fell();
                 // Its holder's others may have fallen with it.
                 self.looks = 0;
                 continue;
@@ -419,6 +429,13 @@ impl Follow {
 
     fn group(&self) -> u16 {
         self.restore.named().group
+    }
+
+    /// The hold read under fell: what was read and not given is read again
+    /// under the next. Its holder, if the kernel was told of it.
+    fn fell(&mut self) -> Option<(u64, String)> {
+        (self.read, self.at) = (Default::default(), None);
+        self.holder.take()
     }
 
     /// The step that names the holder that `s` is of, unless the kernel is

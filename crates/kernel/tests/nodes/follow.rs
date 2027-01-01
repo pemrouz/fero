@@ -194,6 +194,35 @@ fn n_follow_a_table_followed_and_then_taken_is_one_taken_at_once() {
     }
 }
 
+/// A client's ask of a table followed goes to its holder at once. As soon as
+/// `io` holds the table here it waits for this server instead, for a moment at
+/// a time, while the rest of the lines come, and what reads the rows goes on.
+/// A take beaten after all follows the next holder.
+#[test]
+fn n_follow_a_table_taken_is_asked_for_here() {
+    let (x, rows) = founded();
+    let mut f = Follower::new(x);
+    f.piece(&rows[..rows.len() - 1], Ends::Now);
+    f.t.client(1);
+    f.t.frame(1, &framed(&sub_msg(7, x, wire::flow::WHOLE, wire::flow::STATE, 0, &[], None), 1));
+    let send = |f: &mut Follower, ask: u64| f.t.send(1, &[W { resource: x, ..w(ask, 0, ask) }]);
+    let (moved, coming) = (
+        |ask: u64, to: &str| a(1, ask, MOVED).to(to).hints(NONE).sent(),
+        |ask: u64| A { retry: Some(kernel::COMING_MS), ..a(1, ask, RETRY) }.hints(NONE).sent(),
+    );
+    assert_eq!(send(&mut f, 2), [moved(2, B)]);
+    f.t.stores.clear();
+    f.t.step(follows(""));
+    assert_eq!((send(&mut f, 3), f.t.stores.len(), ends(&f.t, 1)), (vec![coming(3)], 0, vec![]));
+    f.t.step(follows(C));
+    assert_eq!(send(&mut f, 4), [moved(4, C)]);
+    f.t.step(follows(""));
+    assert_eq!(send(&mut f, 5), [coming(5)]);
+    f.piece(&rows[rows.len() - 1..], Ends::Last);
+    assert_eq!((f.t.node.copies().count(), ends(&f.t, 1)), (2, vec![]));
+    f.t.done();
+}
+
 /// The holder's place goes to another server start: the table is asked for
 /// again, and nothing of the restore that read the first one's log starts a
 /// copy. A form 27 that comes for it late says nothing.

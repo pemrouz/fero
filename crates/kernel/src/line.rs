@@ -254,7 +254,7 @@ impl Node {
             row.extend_from_slice(&[count(&c.voters), count(&c.learners)]);
             put(health::GROUP, &mut row, &mut rows);
         }
-        for r in self.resources.values().filter(|r| r.lost.as_ref().is_some_and(Lost::follows)) {
+        for r in self.resources.values().filter(|r| r.lost.as_ref().is_some_and(Lost::goes_on)) {
             for (group, h) in (0u16..).zip(&r.groups) {
                 let Some(h) = h else { continue };
                 row.extend_from_slice(&r.id);

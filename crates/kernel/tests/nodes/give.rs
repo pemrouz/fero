@@ -108,7 +108,8 @@ fn n_give_a_table_is_handed_over_and_nothing_is_cut_off() {
     assert_eq!(p.write(23), DONE);
     p.h.over(0, (1, 21), (DONE, &int(1)), &[1]);
     assert_eq!(p.told(), [], "its end waits for the flush");
-    assert_eq!(p.write(24), RETRY);
+    let soon = A { retry: Some(kernel::COMING_MS), ..a(1, 24, RETRY) }.hints([0, 0]).sent();
+    assert_eq!(p.h.send(1, &[W { resource: p.x, ..w(24, 0, 24) }]), [soon]);
     assert_eq!(p.gave(), (vec![], 2));
     assert_eq!(p.flushed(), [(21, DONE)]);
     assert_eq!(p.gave(), (vec![GIVE], 0), "as its last answer goes");

@@ -41,6 +41,8 @@ pub(crate) struct Follow {
     /// that it has all there was.
     read: Vec<u64>,
     told: bool,
+    /// Whether the rest was read, by this server's take of the group.
+    taken: bool,
     /// Whether it is to be asked for again.
     over: bool,
     /// The tick of its next look and read.
@@ -129,6 +131,7 @@ impl FullWorld {
             lines,
             read,
             told: false,
+            taken: false,
             over: false,
             due,
         };
@@ -164,13 +167,19 @@ impl FullWorld {
                     Some(_) => self.root_looks(server, &of, &mut f, out),
                 }
             }
-            Some(Table::Held(_)) => {
-                if self.root_past(server, &of, &mut f) {
-                    self.root.hit("taken by a follower", 1);
-                    let rest = core::mem::take(&mut f.read);
-                    return self.root_gives(server, &mut f, rest, Ends::Last, out);
+            // Its take has read the rest. The thread is told whose the group is,
+            // and hears the rest a tick later.
+            Some(&Table::Held((n, _))) if !f.taken => {
+                f.taken = self.root_past(server, &of, &mut f, n);
+                f.over = !f.taken;
+                if f.taken {
+                    self.root_named(server, &of, &f, "");
                 }
-                f.over = true;
+            }
+            Some(Table::Held(_)) => {
+                self.root.hit("taken by a follower", 1);
+                let rest = core::mem::take(&mut f.read);
+                return self.root_gives(server, &mut f, rest, Ends::Last, out);
             }
             // Told that it is lost, as every thread that has it is.
             Some(Table::Broken) => f.over = true,
@@ -213,17 +222,23 @@ impl FullWorld {
         }
     }
 
+    /// Form 27 to the thread of `f`, whose group is `of`: its holder is the
+    /// server at `address`, or, with `""`, this one.
+    fn root_named(&mut self, server: u32, of: &Of, f: &Follow, address: &str) {
+        let t = &mut self.servers[ix(server)].threads[ix(f.thread)];
+        let Some(resource) = t.node.resource(&of.0, of.1) else { return };
+        let mut body = Vec::new();
+        put_hand(&mut body, &Hand::Follows { resource, address });
+        t.queue.push_back(In::Hand(body));
+    }
+
     /// Reads the `start` of `of`'s live holder: at first its saved rows,
     /// where the Node has none of the group's, then the lines after the last
     /// one given.
     fn root_stands(&mut self, server: u32, of: &Of, f: &mut Follow) {
         let Some((hold, holder)) = self.root.followed(of, server, self.now) else { return };
-        let t = &mut self.servers[ix(server)].threads[ix(f.thread)];
-        let Some(resource) = t.node.resource(&of.0, of.1) else { return };
-        let mut body = Vec::new();
-        put_hand(&mut body, &Hand::Follows { resource, address: ADDRESSES[ix(holder)] });
-        t.queue.push_back(In::Hand(body));
-        if !self.root_past(server, of, f) {
+        self.root_named(server, of, f, ADDRESSES[ix(holder)]);
+        if !self.root_past(server, of, f, u64::MAX) {
             f.over = true;
             return;
         }
@@ -232,15 +247,15 @@ impl FullWorld {
         (f.hold, f.told) = (Some((hold, on)), false);
     }
 
-    /// Reads the lines of `f`'s group that the newest `start` of `of` names
-    /// after the last one given; at first those its saved rows do not stand
-    /// for, and these rows into the thread's queue. False when it is another
-    /// table's or does not name that line, which only a deleted folder may
-    /// bring about.
-    fn root_past(&mut self, server: u32, of: &Of, f: &mut Follow) -> bool {
+    /// Reads the lines of `f`'s group that the newest `start` of `of` at or
+    /// below hold `top` names after the last one given; at first those its
+    /// saved rows do not stand for, and these rows into the thread's queue.
+    /// False when it is another table's or does not name that line, which only
+    /// a deleted folder may bring about.
+    fn root_past(&mut self, server: u32, of: &Of, f: &mut Follow, top: u64) -> bool {
         let group = f.restore.named();
         let ours = self.root.mark(&of.0).id() == Some(group.resource);
-        let newest = self.root.newest(of, u64::MAX).filter(|_| ours);
+        let newest = self.root.newest(of, top).filter(|_| ours);
         let (saved, ranges) = newest.map(|(s, ranges)| (s.saved.clone(), ranges)).unwrap_or_default();
         let read = |ranges: &[Range]| {
             let (key, mut rows) = ((group.resource, group.group), Vec::new());

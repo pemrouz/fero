@@ -146,7 +146,7 @@ pub use link::{Asks, BAD_SHAPE, DIRECTORY, ENDED, VERSION, WRONG_PROJECT};
 pub use live::{Feed, FlowFault};
 pub use node::{HandTo, LogRead, Node, NodeIn, NodeOpts, NodeOut, Threads};
 pub use place::{KeyWords, Place};
-pub use route::EARLY_MS;
+pub use route::{COMING_MS, EARLY_MS};
 #[cfg(feature = "tally")]
 pub use tally::Tally;
 pub use tape::Tape;
