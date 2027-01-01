@@ -23,7 +23,9 @@ import { type Reach, Derivation, DeriveRed, livesOf } from './derive.ts'
 import type { Endpoint } from './endpoint.ts'
 import { History } from './history.ts'
 import { AGAIN, ANSWERS, BATCH, CALL, CHECK, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, WAITS, hex, readItems, waitedBehind } from './items.ts'
-import { type Asked, questions, saidTo } from '../server/test/asks.ts'
+import { readSaid } from '../debug/questions.ts'
+import { SAID } from '../server/handler/ask.ts'
+import { type Asked, questions } from '../server/test/asks.ts'
 import { entries } from '../server/test/entries.ts'
 import { type LapseCounts, type LapseTold, type LeaseCounts, LapseRed, checkLapse, checkLease } from './lapse.ts'
 import { KIND, lineOver } from './line.ts'
@@ -220,7 +222,7 @@ export class Runner {
         if (out.length !== n || n > buf.length) throw new Error(`world: a line call gave ${n} and filled ${out.length} of ${buf.length}`)
         buf.set(out)
         if (kind === KIND.take) this.#took(out)
-        if (kind === KIND.step) for (const [what = 0] of saidTo(out, (this.#step as Step).asked)) this.counts.said[what]!++
+        if (kind === KIND.step) for (const { said } of readSaid(out, (this.#step as Step).asked)) this.counts.said[SAID[said]]!++
       }
       if (kind === KIND.open && input[0] === 1) this.#servers[this.#server]?.numbers.set(readText(new Reader(input, 1)), n)
       return n

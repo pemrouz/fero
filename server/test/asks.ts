@@ -1,91 +1,23 @@
-// Call 10's questions read back (SHAPES 10.2), for tests and the world alone, each as strictly as
-// Node reads it; and a small stand-in for a slot leader, which judges them over rows of its own.
-import type { Look, Of } from '../handler/ask.ts'
+// For tests and the world alone: call 10's questions (debug/questions.ts) with their bytes, and a small stand-in for a slot leader, which judges them over rows of its own.
 import { READ, SAID } from '../handler/ask.ts'
+import { type Question, readQuestion } from '../../debug/questions.ts'
 import { Reader, Writer } from '../../client/src/codec/num.ts'
-import { type Step, putSteps, readSteps } from '../../client/src/codec/change.ts'
-import { type AskWrite, readAskWrite } from '../../client/src/codec/ask.ts'
-import { putValue, readValue } from '../../client/src/codec/value.ts'
-import { CONFLICT, codeName } from '../../client/src/codec/code.ts'
-import { putPosition, readPosition } from '../../client/src/codec/version.ts'
+import { type Step, putSteps } from '../../client/src/codec/change.ts'
+import type { AskWrite } from '../../client/src/codec/ask.ts'
+import { putValue } from '../../client/src/codec/value.ts'
+import { CONFLICT } from '../../client/src/codec/code.ts'
+import { putPosition } from '../../client/src/codec/version.ts'
 
-/** A question, read. */
-export interface Asked extends Of {
-  readonly first: boolean
-  readonly behind: boolean
-  /** Null for a look. */
-  readonly end: { readonly code: number, readonly value: unknown } | null
-  readonly writes: readonly AskWrite[]
-  readonly reads: readonly Look[]
-  /** Its bytes. */
-  readonly bytes: Uint8Array
-}
-
-const many = <T>(r: Reader, one: () => T): T[] => {
-  const out: T[] = []
-  for (let left = r.varint(); left > 0; left--) out.push(one())
-  return out
-}
+/** A question, and its bytes. */
+export interface Asked extends Question { readonly bytes: Uint8Array }
 
 /** The questions in `b`, to its end. */
 export const questions = (b: Uint8Array): Asked[] => {
-  const r = new Reader(b)
-  const out: Asked[] = []
+  const r = new Reader(b), out: Asked[] = []
   while (!r.done()) {
     const from = r.at
-    const flags = r.u8()
-    if (flags > 7) throw new Error(`a question of flags ${flags} (BadHand)`)
-    const link = r.u32(), ask = r.varint()
-    let end: Asked['end'] = null
-    if ((flags & 1) !== 0) {
-      const code = r.u8()
-      if (code !== 0 && codeName(code) === null) throw new Error(`an end of code ${code}, which SHAPES 11.7 does not name (BadHand)`)
-      end = { code, value: readValue(r) }
-    }
-    const writes = many(r, () => readAskWrite(r))
-    if (writes.some((w) => w.marked === true)) throw new Error('a step\'s write that is marked (BadMark)')
-    if (writes.some((w) => w.tie === true)) throw new Error('a step\'s write that is tied to a session (BadKind)')
-    if (writes.length > 0 && end !== null && end.code !== 0) throw new Error(`a write beside a refusal of code ${end.code} (BadHand)`)
-    const reads = end !== null ? [] : many(r, (): Look => {
-      const form = r.u8()
-      if (form > 2) throw new Error(`a read of form ${form} (BadHand)`)
-      const key = readSteps(r), path = form === 2 ? readSteps(r) : []
-      if (key.length === 0 || form === 2 && path.length === 0) throw new Error('a read of a key or a place of no step (BadHand)')
-      return { room: form === 1, key, path }
-    })
-    out.push({ link, ask, first: (flags & 2) !== 0, behind: (flags & 4) !== 0, end, writes, reads, bytes: b.slice(from, r.at) })
+    out.push({ ...readQuestion(r), bytes: b.slice(from, r.at) })
   }
-  return out
-}
-
-/** What call 10 said to each of `asked`, its bytes, read as strictly as the questions are. */
-export const saidTo = (b: Uint8Array, asked: readonly Asked[]): Uint8Array[] => {
-  const r = new Reader(b)
-  const row = (path: readonly Step[]): void => {
-    const kind = r.u8()
-    if (kind > READ.wrote) throw new Error(`a row read of kind ${kind}`)
-    if (kind === READ.row) readPosition(r)
-    if (kind === READ.gone) return
-    if (path.length > 0 && r.varint() > path.length) throw new Error('more steps left than the path has')
-    readValue(r)
-  }
-  const out = asked.map((q) => {
-    const from = r.at, what = r.u8()
-    if (what === SAID.stands) {
-      for (const _ of q.writes) readValue(r)
-      for (const { room, path } of q.reads) {
-        if (room) many(r, () => { readSteps(r); row([]) })
-        else row(path)
-      }
-    } else if (what === SAID.refused) {
-      r.varint()
-      r.u8()
-      if (r.u8() !== 0) readPosition(r)
-    } else if (what === SAID.short) r.varint()
-    else if (what > SAID.short) throw new Error(`${what} said to a question`)
-    return b.slice(from, r.at)
-  })
-  if (!r.done()) throw new Error(`bytes after what was said to ${asked.length} questions`)
   return out
 }
 

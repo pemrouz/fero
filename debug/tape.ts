@@ -16,7 +16,7 @@ import { type Hello, readHello } from '../client/src/codec/link.ts'
 import { Reader, Refused, hexOf } from '../client/src/codec/num.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { readHead } from './disk.ts'
-import { type End, endsOf } from './ends.ts'
+import { type Ending, type Question, questionsOf } from './questions.ts'
 import { type Append, appendsOf, frameEvent, messagesOf } from './frames.ts'
 
 const TAPE_HEAD = 36, TAPE_KIND = 3, TAPE_VERSION = 4
@@ -65,11 +65,14 @@ export interface EntryAt { readonly resource: string, readonly group: number, re
 /** How an entry came to a server: from the leader whose disk id is `peer`, in its own term `term`. */
 export interface Copied { readonly time: number, readonly peer: string, readonly term: number }
 
+/** A question that ends its try. */
+type Last = Question & { readonly end: Ending }
+
 /** What is looked for on a tape: an ask, the answer to one, the end of a method on a row, or the entries a leader sent. */
 type Input =
   | { readonly what: 'ask', readonly link: number, readonly own: boolean, readonly ask: Ask }
   | { readonly what: 'answer', readonly link: number, readonly ask: number, readonly code: number }
-  | { readonly what: 'end', readonly end: End }
+  | { readonly what: 'end', readonly end: Last }
   | { readonly what: 'entries', readonly link: number, readonly append: Append }
 
 /** The slots an ask writes in: one, or those of a batch's rows; none for a call on a whole resource. */
@@ -121,7 +124,7 @@ const inputsOf = (kind: number, body: Uint8Array): Input[] => {
     }
     return out
   }
-  if (kind === QUESTIONS) return readable(() => endsOf(new Reader(body)).map((end): Input => ({ what: 'end', end })))
+  if (kind === QUESTIONS) return readable(() => questionsOf(new Reader(body)).flatMap((q): Input[] => (q.end === null ? [] : [{ what: 'end', end: { ...q, end: q.end } }])))
   const out: Input[] = []
   if (kind === HAND_IN) {
     for (const r = new Reader(body); !r.done();) {
@@ -313,7 +316,7 @@ class Start {
   }
 
   /** The last end of a call: one before it clashed, or a write of it was refused, and the method ran on. */
-  ended({ link, ask }: { link: number, ask: number }, time: number): { time: number, end: End, file: File, at: number } | null {
+  ended({ link, ask }: { link: number, ask: number }, time: number): { time: number, end: Last, file: File, at: number } | null {
     let last = null
     for (const file of this.#near(time)) for (const { x, time, at } of file.find(keyOf.call(link, ask))) if (x.what === 'end' && x.end.link === link && x.end.ask === ask) last = { time, end: x.end, file, at }
     return last
@@ -335,7 +338,7 @@ class Start {
     return out
   }
 
-  #call({ link, ask }: End, time: number): Ask | null {
+  #call({ link, ask }: Last, time: number): Ask | null {
     for (const f of this.#near(time)) for (const { x } of f.find(keyOf.call(link, ask))) if (x.what === 'ask' && x.link === link && x.ask.ask === ask) return x.ask
     return null
   }
@@ -388,7 +391,7 @@ export class Recording {
   /** How the call `a` ended here; null where its method ran at another server, or is not one on a row. */
   ended(a: Arrival): Ended | null {
     const e = a.method === null ? undefined : this.#starts.get(a.start)?.ended(a, a.time)
-    return e === undefined || e === null ? null : { time: e.time, code: e.end.code, value: e.end.value }
+    return e === undefined || e === null ? null : { time: e.time, ...e.end.end }
   }
 
   /** The calls whose methods wrote `w` at `time`, in the order of what they wrote, one for each write; none where this server did not lead then. */

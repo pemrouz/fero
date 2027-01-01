@@ -1,0 +1,312 @@
+// One method call run again alone (debug/DESIGN.md 2.4): its handler, as the app's code is now,
+// beside a life that is long over. It is the server's own Run or Step, and where it asks things of its
+// own, the client's own Client; what reaches them comes from the call as it was cut (cut.ts), step
+// by step, and what they do is held to what the call did then, byte for byte. The first thing that
+// differs ends it, and is named.
+import { isDeepStrictEqual } from 'node:util'
+import { type Answer } from '../client/src/codec/answer.ts'
+import { type Ask, encodeAskCall, putAsk, putAskItem, putAskWrite, readAsk } from '../client/src/codec/ask.ts'
+import { DONE, NO_SUCH_METHOD, BAD_PATH, RULE_TIMEOUT } from '../client/src/codec/code.ts'
+import { putValue } from '../client/src/codec/value.ts'
+import { ASK, beginFrame, readFrame, sealFrame } from '../client/src/codec/frame.ts'
+import { Reader, Writer, sameBytes } from '../client/src/codec/num.ts'
+import type { Client } from '../client/src/client.ts'
+import { KEYS } from '../client/src/opening.ts'
+import type { Resource } from '../client/src/opens.ts'
+import { depthOf } from '../client/src/shape.ts'
+import type { Stream } from '../client/src/stream.ts'
+import { Unread } from '../client/src/unread.ts'
+import type { Check } from '../server/check.ts'
+import { readInput } from '../server/calls.ts'
+import { putQuestion } from '../server/handler/ask.ts'
+import type { Given } from '../server/handler/given.ts'
+import { type Methods, fits, namesOf } from '../server/handler/methods.ts'
+import { Copy } from '../server/handler/reads.ts'
+import { type Own, Run } from '../server/handler/run.ts'
+import { Step } from '../server/handler/step.ts'
+import { Room } from '../server/rows.ts'
+import { putAnswer } from './answer.ts'
+import { type Call, type Turn, bare, readOf } from './cut.ts'
+import { type Given as Gave, readRootEnd } from './entries.ts'
+import { type Question, putSaid, readQuestions } from './questions.ts'
+
+/** The app's code for one resource. */
+export interface Code { readonly methods: Methods | null, readonly check: Check | null }
+
+/** What a play needs around it. */
+export interface Host {
+  /** A client on the line alone, its clock `now`, its resend span `span` ms, if any; `wake` asks for a drain. */
+  readonly client: (now: () => number, wake: () => void, span: number | null) => Client
+  /** How long a handler that waits for something outside fero is given to go on, in ms. */
+  readonly patience: number
+}
+
+/** What a play was held to: its questions, its own asks and its end. */
+export interface Held { questions: number, asks: number, ends: number }
+
+/** What came of a play: null for all the same, else the first thing that differs and the step it was in. */
+export interface Played { readonly differs: { readonly turn: Turn, readonly what: string } | null, readonly held: Readonly<Held> }
+
+/** The first thing that differs, thrown to its play. */
+class Differs extends Error {}
+
+const macrotask = (): Promise<void> => new Promise((ok) => { setImmediate(ok) })
+
+/** Waits until each microtask has run and, `host.patience` long at most, until `done`. */
+const settle = async (host: Host, done: () => boolean): Promise<void> => {
+  await macrotask()
+  for (const from = performance.now(); !done() && performance.now() - from < host.patience;) await new Promise((ok) => { setTimeout(ok, 1) })
+}
+
+const bytesOf = (put: (w: Writer) => void): Uint8Array => {
+  const w = new Writer(64)
+  put(w)
+  return w.copy()
+}
+
+/** What its server gave a call by itself, in the order it was given: a handler that asks for anything else differs. */
+class Gives implements Given {
+  readonly #given: readonly Gave[]
+  readonly #differ: (what: string) => void
+  #at = 0
+  constructor(given: readonly Gave[], differ: (what: string) => void) {
+    this.#given = given
+    this.#differ = differ
+  }
+
+  #next<K extends Gave['kind']>(kind: K, what: string): Extract<Gave, { kind: K }> | null {
+    const n = this.#given[this.#at]
+    if (n?.kind === kind) {
+      this.#at++
+      return n as Extract<Gave, { kind: K }>
+    }
+    this.#differ(`${what}, where its run's next note is ${n?.kind ?? 'none'}`)
+    return null
+  }
+
+  now(): number { return this.#next('time', 'it asks the time')?.ms ?? 0 }
+  id(): Uint8Array { return this.#next('id', 'it asks an id')?.id ?? new Uint8Array(16) }
+  stream(): bigint { return this.#next('stream', 'it makes its stream')?.stream ?? 0n }
+
+  waits(n: number): void {
+    const x = this.#next('waits', `its read ${n} waits`)
+    if (x !== null && x.read !== n) this.#differ(`its read ${n} waits, where its run's read ${x.read} did`)
+  }
+
+  ended(n: number, code: number): void {
+    const x = this.#next('ended', `its read ${n} ends`)
+    if (x !== null && (x.read !== n || x.code !== code)) this.#differ(`its read ${n} ends with ${code}, where its run's read ${x.read} did with ${x.code}`)
+  }
+
+  /** What it was given and never asked for, or null. */
+  get left(): string | null {
+    const n = this.#given[this.#at]
+    return n === undefined ? null : `its run was given more: its next note is ${n.kind}`
+  }
+}
+
+/** Questions as they went down. */
+const questionBytes = (qs: readonly Question[]): Uint8Array =>
+  bytesOf((w) => { for (const q of qs) putQuestion(w, { ...q, end: q.end === null ? null : { code: q.end.code, value: bytesOf((w) => { putValue(w, q.end!.value) }) } }, q.writes.map((x) => bytesOf((w) => { putAskWrite(w, x) })), q.reads) })
+
+/** Where two questions of one call part. */
+const questionDiffers = (g: Question, w: Question): string => {
+  if (g.first !== w.first) return 'whether its try begins'
+  if (!isDeepStrictEqual(g.end, w.end)) return 'its end'
+  for (let k = 0; k < Math.max(g.writes.length, w.writes.length); k++) if (!isDeepStrictEqual(g.writes[k], w.writes[k])) return `its write ${k + 1}`
+  return isDeepStrictEqual(g.reads, w.reads) ? 'its bytes' : 'its reads'
+}
+
+/** A call on a row, its questions held to the ones asked then. */
+const playStep = async (call: Call, { methods, check }: Code, host: Host, gives: Gives, held: Held, refusal: readonly [number, string] | null, at: (t: Turn) => void): Promise<void> => {
+  const s = new Step({ link: call.link, ask: call.ask, number: 0, group: 0, term: 0, name: call.table, depth: depthOf(call.rows), check, given: gives, print: () => {} },
+    methods?.[call.method]?.run, call.arg, [...call.on, ...call.path], () => {})
+  if (refusal !== null) s.deny(...refusal)
+  let asked: readonly Question[] = []
+  for (const t of call.turns) {
+    at(t)
+    if (asked.length > 0) s.said(new Reader(bytesOf((w) => { for (const [i, x] of t.told.entries()) if (x.kind === 'said') putSaid(w, x.said, asked[i] as Question) })))
+    else s.start()
+    asked = t.did.flatMap((d) => (d.kind === 'question' ? [d.question] : []))
+    const [first] = asked
+    // None more: it was done, or still behind another's in its line as the recording ends.
+    if (first === undefined) return
+    const n = ++held.questions
+    // What waited for something outside was ended by the main thread, which shows only so.
+    await settle(host, () => s.over || s.asks || first.end?.code === RULE_TIMEOUT)
+    if (!s.over && !s.asks && first.end?.code === RULE_TIMEOUT) s.waited()
+    if (s.over || !s.asks) throw new Differs(`question ${n}: none where the run asked one`)
+    const mine = bytesOf((w) => { s.put(w, first.behind) })
+    if (sameBytes(mine, questionBytes(asked))) continue
+    const got = readQuestions(new Reader(mine))
+    const i = asked.findIndex((x, i) => got[i] === undefined || !isDeepStrictEqual(got[i], x))
+    throw new Differs(`question ${n}: ${i < 0 || got[i] === undefined ? `${got.length} together where the run asked ${asked.length}` : questionDiffers(got[i] as Question, asked[i] as Question)}`)
+  }
+}
+
+/** A frame of one answer, as the main thread hands it to the client. */
+const frameOf = (a: Answer): Uint8Array => bytesOf((w) => {
+  beginFrame(w)
+  putAnswer(w, a)
+  sealFrame(w)
+})
+
+/** The first field where two own asks part. */
+const askDiffers = (got: Ask, was: Ask): string => {
+  const g = got.numbers, r = was.numbers
+  const body = (a: Ask): string => Buffer.from(bodyOf(a)).toString('hex')
+  const fields: [string, unknown, unknown][] = [
+    ['kind', got.kind, was.kind], ['resource', got.resource.join(), was.resource.join()],
+    ['number', g.number, r.number], ['floor', g.floor, r.floor], ['number before', g.before, r.before], ['copy', got.copy, was.copy], ['time left', got.timeLeft, was.timeLeft], ['stage', got.stage, was.stage],
+    ['row', JSON.stringify(got.rows), JSON.stringify(was.rows)], ['path', JSON.stringify(got.path), JSON.stringify(was.path)],
+    [got.item !== null ? 'item' : 'method and argument', body(got), body(was)],
+  ]
+  return `its ${fields.find(([, a, b]) => a !== b)?.[0] ?? 'bytes'}`
+}
+const bodyOf = ({ item, more, call }: Ask): Uint8Array => bytesOf((w) => {
+  for (const x of item === null ? [] : [item, ...more ?? []]) putAskItem(w, x)
+  if (call !== null) w.raw(encodeAskCall(call).bytes)
+})
+const askBytes = (a: Ask): Uint8Array => bytesOf((w) => { putAsk(w, a) })
+
+/** A call on the root, its own asks and its end held to those made then. */
+const playRun = async (call: Call, { methods }: Code, host: Host, gives: Gives, held: Held, refusal: readonly [number, string] | null, differ: (what: string) => void, at: (t: Turn) => void): Promise<void> => {
+  const { table: name, rows } = call, depth = depthOf(rows)
+  let now = call.turns[0]?.time ?? 0, takes = call.turns[0]?.from ?? 0, drains = false
+  let client = null as Client | null
+  /** Its client's number for each of its own asks, by its call id and its copy. */
+  const numbers = new Map<string, number>()
+  /** Its reads that wait, by their number: what looks again, and what ends one whose time ran out. */
+  const waiting = new Map<number, { look: () => void, late: (() => void) | null }>()
+  let late: (() => void) | null = null
+  const copy = new Copy({
+    name, depth, groupOf: () => 0,
+    room: new Room(name, depth, (q, buf) => {
+      const got = call.read(takes, readOf(readInput(0, q, 0)).question)
+      if (got === undefined) {
+        differ('a read of its rows its run did not make there')
+        throw new Error('a read the run did not make')
+      }
+      if (got.length > buf.length) return 0
+      buf.set(got)
+      return got.length
+    }),
+    seen: () => null,
+    point: () => { throw new Error('a call run again asks no point') },
+    after: (_ms, fire) => { late = fire; return () => {} },
+    replay: {
+      waited: (n) => call.given.some((x) => x.kind === 'waits' && x.read === n),
+      waits: (n, look) => { waiting.set(n, { look, late }); late = null },
+    },
+  })
+  const drained = (): Ask[] => {
+    drains = false
+    const d = client?.drain()
+    if (d === undefined) return []
+    if (d.dial.length > 0 || d.close.length > 0) throw new Error('a call\'s client dialed or closed a link')
+    return d.frames.flatMap((f) => readFrame(f.bytes).messages.map((m) => {
+      if (m.verb !== ASK) throw new Error(`a call's client sent a message of verb ${m.verb}`)
+      return readAsk(m.flags, m.body)
+    }))
+  }
+  const resource = (c: Client): Resource => c.resource(name, ['line'], [], KEYS, rows)
+  // What its server's client knew of the resource is the answer to what this one asks first.
+  let hint = null as number | null, { learned } = call
+  const teach = (): void => {
+    if (hint === null || learned === null) return
+    client?.deliver(0, frameOf({ ...learned, ask: hint, code: DONE, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null }))
+    hint = null
+  }
+  const own = (): Own => {
+    if (client === null) {
+      client = host.client(() => now, () => { drains = true }, call.span)
+      resource(client)
+      for (const a of drained()) if (a.kind === 'hint' && a.check?.name === name) hint = a.ask
+      teach()
+    }
+    const c = client
+    return { client: c, resource: resource(c), stream: (): Stream => c.stream(gives.stream(), false) }
+  }
+  const run = new Run({ link: call.link, ask: call.ask, name, depth, given: gives, print: () => {}, own, copy: () => copy, unread: new Unread(() => now, () => {}) })
+
+  const did: { asks: Ask[], end: Uint8Array | null } = { asks: [], end: null }
+  const look = (): void => {
+    const end = run.handIn()
+    if (end !== null) did.end = end
+    client?.tick(now)
+    for (const a of drains ? drained() : []) {
+      if (a.kind === 'hint') continue
+      numbers.set(`${a.callId}/${a.copy}`, a.ask)
+      did.asks.push(bare(a))
+    }
+  }
+  for (const [i, t] of call.turns.entries()) {
+    at(t)
+    now = t.time
+    if (i === 0) {
+      if (refusal !== null) run.deny(...refusal)
+      else run.start((methods?.[call.method] as Methods[string]).run, call.arg, [...call.on, ...call.path])
+    }
+    for (const x of t.told) {
+      // A read out of time ends before the step's takes; all else comes once they are in.
+      takes = x.kind === 'ended' && x.code !== 0 ? t.from : t.takes
+      if (x.kind === 'learned') {
+        learned = x.answer
+        teach()
+      }
+      if (x.kind === 'answer') client?.deliver(0, frameOf({ ...x.answer, ask: numbers.get(`${x.to}/${x.copy}`) ?? 0 }))
+      if (x.kind !== 'ended') continue
+      const w = waiting.get(x.read), end = x.code === 0 ? w?.look : w?.late
+      waiting.delete(x.read)
+      if (end === undefined || end === null) throw new Differs(`its read ${x.read} does not wait, where its run's ended`)
+      end()
+    }
+    takes = t.takes
+    const asks = t.did.flatMap((d) => (d.kind === 'ask' ? [d.ask] : []))
+    const end = t.did.find((d) => d.kind === 'end')?.end
+    did.asks = []
+    did.end = null
+    await settle(host, () => {
+      look()
+      return did.asks.length >= asks.length && (end === undefined || did.end !== null)
+    })
+    look()
+    held.asks += asks.length
+    for (let k = 0; k < Math.max(did.asks.length, asks.length); k++) {
+      const g = did.asks[k], w = asks[k]
+      if (g === undefined) throw new Differs(`own ask ${(w as Ask).callId}: none where the run made one`)
+      if (w === undefined) throw new Differs(`own ask ${g.callId}: one the run did not make`)
+      if (!sameBytes(askBytes(g), askBytes(w))) throw new Differs(`own ask ${w.callId}: ${askDiffers(g, w)}`)
+    }
+    if (end !== undefined) held.ends++
+    if (did.end === null && end !== undefined) throw new Differs('its end: none where the run made one')
+    if (did.end !== null && end === undefined) throw new Differs('its end: one the run did not make')
+    if (did.end !== null && end !== undefined && !isDeepStrictEqual(readRootEnd(did.end), end)) throw new Differs('its end')
+  }
+}
+
+/** Runs `call` again with `code`, up to the first thing that differs. */
+export const play = async (call: Call, code: Code, host: Host): Promise<Played> => {
+  const held: Held = { questions: 0, asks: 0, ends: 0 }
+  let turn = call.turns[0] as Turn, first: string | null = null
+  const differ = (what: string): void => { first ??= what }
+  const at = (t: Turn): void => {
+    if (first !== null) throw new Differs(first)
+    turn = t
+  }
+  const gives = new Gives(call.given, differ)
+  const method = code.methods?.[call.method]
+  const refusal = method === undefined ? [NO_SUCH_METHOD, namesOf(code.methods)] as const
+    : fits(method, call.on.length, call.path.length, depthOf(call.rows)) ? null : [BAD_PATH, method.at] as const
+  try {
+    if (call.on.length > 0) await playStep(call, code, host, gives, held, refusal, at)
+    else await playRun(call, code, host, gives, held, refusal, differ, at)
+    at(turn)
+    if (gives.left !== null) throw new Differs(gives.left)
+  } catch (e) {
+    if (!(e instanceof Differs)) throw e
+    // What it asked that it was not given comes before what came of that.
+    return { differs: { turn, what: first ?? e.message }, held }
+  }
+  return { differs: null, held }
+}

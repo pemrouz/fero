@@ -28,7 +28,8 @@ import { readValue } from '../client/src/codec/value.ts'
 import type { Parts } from '../client/src/codec/version.ts'
 import { frameEvent, messagesOf } from '../debug/frames.ts'
 import { readEntry } from './log.ts'
-import { type SeedTrace, TAPE, entriesOf, events, isInput, layout, lineView, readTrace, replayed } from './tape.ts'
+import { entriesOf } from '../debug/entries.ts'
+import { type SeedTrace, TAPE, events, isInput, layout, lineView, readTrace, replayed } from './tape.ts'
 import { type RunInfo, type Sim, START_MS } from './wasm.ts'
 
 /** The inputs between two digests of a real tape (`io::server::DIGEST_EVERY`). */

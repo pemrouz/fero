@@ -1,0 +1,269 @@
+// Each method call of a server's life cut out of what its main thread handed its kernel and was
+// given back (debug/DESIGN.md 2.4): what the call was asked, then step by step what it was told and
+// what it did. What the kernel gave is on no recording: a replay of the life's kernel gives it
+// (spec/RECORDER.md 2.7), call by call. A call so cut runs again alone (play.ts).
+import type { Answer } from '../client/src/codec/answer.ts'
+import { type Ask, readAsk } from '../client/src/codec/ask.ts'
+import type { Step } from '../client/src/codec/change.ts'
+import { ASK } from '../client/src/codec/frame.ts'
+import { Reader, sameBytes } from '../client/src/codec/num.ts'
+import { readText } from '../client/src/codec/text.ts'
+import type { Rows } from '../client/src/shape.ts'
+import { ANSWERS, CALL, MORE, OPENED, readItems } from '../server/items.ts'
+import { KIND } from '../server/calls.ts'
+import { END, type Given, NOTES, type Note, type RootEnd, entriesOf, readNotes, readRootEnd } from './entries.ts'
+import { type Question, type Said, questionsOf, readSaid } from './questions.ts'
+
+/** One call of the line: its kind, its input, and what it gave: a number, and the bytes a take, a read and a round of questions fill. */
+export interface LineCall {
+  readonly kind: number
+  readonly body: Uint8Array
+  readonly gave: number
+  readonly bytes: Uint8Array | null
+  /** The clock then, by the kernel's last tick, in ms; and where it is on the recording. */
+  readonly time: number
+  readonly input: number
+  readonly event: number
+}
+
+/** What a call was told: of its question; the answer to this copy of its own ask of that call id; what its server's client now knows of the resource; or how its read that waited ended, 0 for a look at the copy. */
+export type Told =
+  | { readonly kind: 'said', readonly said: Said }
+  | { readonly kind: 'answer', readonly to: number, readonly copy: number, readonly answer: Answer }
+  | { readonly kind: 'learned', readonly answer: Answer }
+  | { readonly kind: 'ended', readonly read: number, readonly code: number }
+
+/** What a call did: a question, on a row; on the root each copy of an ask of its own, and its end. */
+export type Did =
+  | { readonly kind: 'question', readonly question: Question }
+  | { readonly kind: 'ask', readonly ask: Ask }
+  | { readonly kind: 'end', readonly end: RootEnd }
+
+/** One step of a call: what reached it together, and what it then did. */
+export interface Turn {
+  readonly time: number
+  readonly told: Told[]
+  readonly did: Did[]
+  /** How many takes its server had made when the first of `told` came, and when all had. */
+  readonly from: number
+  takes: number
+  readonly input: number
+  readonly event: number
+}
+
+/** One call. */
+export interface Call {
+  /** The link it came up with, and its number there. */
+  readonly link: number
+  readonly ask: number
+  /** The resource, and how its rows are named. */
+  readonly table: string
+  readonly rows: Rows
+  readonly method: string
+  readonly arg: unknown
+  /** The row's steps it was called on, none for the root, and the path below them. */
+  readonly on: readonly Step[]
+  readonly path: readonly Step[]
+  /** The times, the ids and the stream it was given, and which of its reads waited, in order. */
+  readonly given: Given[]
+  readonly turns: Turn[]
+  /** What its server's client knew of the resource as it came up, which each own ask waits for; null for nothing yet. */
+  readonly learned: Answer | null
+  /** How long its server's client waited for an answer before it sent a write again, in ms; null where it sent none. */
+  readonly span: number | null
+  /** Call 6's answer to this question of `takes` takes, or undefined: no handler asked it then. */
+  readonly read: (takes: number, question: string) => Uint8Array | undefined
+}
+
+/** A read's resource, by its number, and its question. Its room is left out: one that found it too small asks the same again. */
+export const readOf = (body: Uint8Array): { resource: number, question: string } => {
+  const r = new Reader(body), resource = r.varint()
+  r.varint()
+  return { resource, question: Buffer.from(body.subarray(r.at)).toString('hex') }
+}
+
+/** What call 8 does, its first byte: an open, else a close. */
+const OPEN = 1
+
+const callKey = (link: number, ask: number): string => `${link}:${ask}`
+
+/** An own ask but for its number on the line and its resource's check, which are its server's client's. */
+export const bare = (a: Ask): Ask => ({ ...a, ask: 0, check: null })
+
+/** A resource of the life, by its name; its id once its open is done. */
+interface Res { readonly name: string, readonly number: number, rows: Rows, id: Uint8Array | null }
+
+/** The calls of one server life, in the order they came up, from its line calls in theirs. */
+export const cut = (line: readonly LineCall[]): Call[] => {
+  const calls: Call[] = [], byCall = new Map<string, Call>(), byStream = new Map<bigint, Call>()
+  const byNumber = new Map<number, Res>(), closed: Res[] = []
+  const learned = new Map<string, Answer>()
+  // A hand-in's notes are of the step it ends, so they are known before the walk.
+  const notes = new Map<string, Given[]>(), ends: Extract<Note, { kind: 'ended' }>[] = []
+  const answers = new Map<string, Uint8Array>()
+  let takes = 0, trips = 0, span = null as number | null
+  for (const c of line) {
+    if (c.kind === KIND.take) takes++
+    if (c.kind === KIND.read && c.gave > 0) {
+      const { resource, question } = readOf(c.body)
+      answers.set(`${takes}/${resource}/${question}`, c.bytes as Uint8Array)
+    }
+    if (c.kind !== KIND.handIn) continue
+    for (const x of entriesOf(c.body)) {
+      if (x.verb === ASK) {
+        const a = readAsk(x.flags, x.body)
+        if (a.kind === 'call') continue
+        if (span !== null && span !== a.timeLeft) throw new Error(`a life's writes with two resend spans, ${span} and ${a.timeLeft}`)
+        span = a.timeLeft
+      }
+      if (x.verb === NOTES) for (const { link, ask, ...given } of readNotes(x.body)) {
+        const key = callKey(link, ask), of = notes.get(key)
+        if (of === undefined) notes.set(key, [given])
+        else of.push(given)
+        if (given.kind === 'ended') ends.push({ link, ask, ...given })
+      }
+    }
+  }
+  takes = 0
+
+  /** The main thread's step: 0 between two; whether its takes still come; and its clock. */
+  let step = 0, taking = false, open = false, now = 0
+  let at = line[0] as LineCall
+  const stepOf = new Map<Turn, number>()
+  /** The call's turn in this step, made where it has none. */
+  const turnOf = (c: Call): Turn => {
+    const last = c.turns.at(-1)
+    if (last !== undefined && stepOf.get(last) === step) return last
+    const t: Turn = { time: at.time, told: [], did: [], from: takes, takes, input: at.input, event: at.event }
+    stepOf.set(t, step)
+    c.turns.push(t)
+    return t
+  }
+  const tell = (c: Call, told: Told): void => { turnOf(c).told.push(told) }
+  /** The reads that ended here: by a look once a step's takes are in, by time as it begins. */
+  const ended = (looked: boolean): void => {
+    for (let n = ends[0]; n !== undefined && n.trips <= trips && (n.code === 0) === looked; n = ends[0]) {
+      ends.shift()
+      const c = byCall.get(callKey(n.link, n.ask))
+      if (c === undefined) throw new Error(`a note of call ${n.ask} on link ${n.link}, a call the life never ran`)
+      tell(c, { kind: 'ended', read: n.read, code: n.code })
+    }
+  }
+  const begin = (): void => {
+    step++
+    open = true
+    now = at.time
+  }
+
+  /** The own asks that went out, by their numbers on the line. */
+  const out = new Map<number, Ask>()
+  const answered = ({ ask, said }: { ask: number, said: Answer }): void => {
+    const a = out.get(ask)
+    if (a === undefined) throw new Error(`an answer to own ask ${ask}, which no hand-in of the life sent`)
+    const { check } = said
+    const name = check === null ? undefined : named((x) => x.id !== null && sameBytes(x.id, check.resource))?.name ?? a.check?.name
+    if (name !== undefined && !learned.has(name)) {
+      learned.set(name, said)
+      for (const c of calls) if (c.on.length === 0 && c.table === name && c.turns.at(-1)?.did.at(-1)?.kind !== 'end') tell(c, { kind: 'learned', answer: said })
+    }
+    const call = byStream.get(a.numbers.stream)
+    if (call !== undefined) tell(call, { kind: 'answer', to: a.callId, copy: a.copy, answer: said })
+  }
+  const sent = (a: Ask): void => {
+    out.set(a.ask, a)
+    if (a.kind === 'hint') return
+    const call = byStream.get(a.numbers.stream)
+    if (call !== undefined) turnOf(call).did.push({ kind: 'ask', ask: bare(a) })
+  }
+  /** The newest open that is so. */
+  const named = (is: (r: Res) => boolean, of: Iterable<Res> = byNumber.values()): Res | undefined => [...of].findLast(is)
+  const called = ({ link, ask }: { link: number, ask: Ask }): void => {
+    const { call } = ask
+    if (call === null) throw new Error(`call ${ask.ask} carries no method`)
+    const is = (x: Res): boolean => (ask.check !== null ? x.name === ask.check.name : x.id !== null && sameBytes(x.id, ask.resource))
+    const r = named(is)
+    if (r === undefined || r.id === null) {
+      // Its resource closed before it came up: it is answered without its handler.
+      if (named(is, closed) !== undefined) return
+      throw new Error(`call ${ask.ask} on link ${link} to a resource the life has not opened`)
+    }
+    const key = callKey(link, ask.ask)
+    if (byCall.has(key)) throw new Error(`call ${ask.ask} on link ${link} came up twice`)
+    const c: Call = {
+      link, ask: ask.ask, table: r.name, rows: r.rows, method: call.method, arg: call.arg, on: ask.rows, path: ask.path,
+      given: notes.get(key) ?? [], turns: [], learned: learned.get(r.name) ?? null, span,
+      read: (takes, question) => answers.get(`${takes}/${r.number}/${question}`),
+    }
+    byCall.set(key, c)
+    calls.push(c)
+    turnOf(c)
+    for (const n of c.given) if (n.kind === 'stream') byStream.set(n.stream, c)
+  }
+
+  const took = (c: LineCall): void => {
+    takes++
+    trips++
+    let more = false
+    for (const it of c.gave > 0 ? readItems(c.bytes as Uint8Array, c.gave) : []) {
+      if (it.kind === MORE) more = true
+      else if (it.kind === CALL) called(it)
+      else if (it.kind === ANSWERS) answered(it)
+      else if (it.kind === OPENED) Object.assign(byNumber.get(it.number) as Res, { id: it.id.slice(), rows: it.holds })
+    }
+    if (more || !taking) return
+    taking = false
+    ended(true)
+    for (const x of calls) if (stepOf.get(x.turns.at(-1) as Turn) === step) (x.turns.at(-1) as Turn).takes = takes
+  }
+  const asked = (c: LineCall): void => {
+    const questions = questionsOf(new Reader(c.body)), said = readSaid(c.bytes as Uint8Array, questions)
+    for (let i = 0; i < questions.length;) {
+      const { link, ask } = questions[i] as Question, from = i
+      // The two that read its rows for the resource's check go down together, one behind the other.
+      while (questions[i]?.link === link && questions[i]?.ask === ask) i++
+      const call = byCall.get(callKey(link, ask))
+      if (call === undefined) throw new Error(`a question of call ${ask} on link ${link}, no call the life took`)
+      const told = said.slice(from, i).map((said): Told => ({ kind: 'said', said }))
+      ;(call.turns.at(-1) as Turn).did.push(...questions.slice(from, i).map((question): Did => ({ kind: 'question', question })))
+      call.turns.push({ time: c.time, told, did: [], from: takes, takes, input: c.input, event: c.event })
+    }
+  }
+  const handed = (c: LineCall): void => {
+    trips++
+    for (const x of entriesOf(c.body)) {
+      if (x.verb === ASK) sent(readAsk(x.flags, x.body))
+      if (x.verb !== END) continue
+      const end = readRootEnd(x.body), call = byCall.get(callKey(end.link, end.ask))
+      if (call === undefined) throw new Error(`an end of call ${end.ask} on link ${end.link}, no call the life ran`)
+      turnOf(call).did.push({ kind: 'end', end })
+    }
+  }
+
+  for (const c of line) {
+    const turns = c.kind === KIND.take && !taking
+    // A step that handed nothing in ended at its last call: a take begins another, and so does any
+    // call at a later tick. A step's calls are all made at one.
+    if (open && (turns || (c.kind !== KIND.take && c.time !== now))) open = false
+    at = c
+    if (!open) {
+      begin()
+      if (turns) taking = true
+      ended(false)
+    }
+    if (c.kind === KIND.take) took(c)
+    else if (c.kind === KIND.step) asked(c)
+    else if (c.kind === KIND.handIn) {
+      handed(c)
+      open = false
+    } else if (c.kind === KIND.open) {
+      const r = new Reader(c.body)
+      if (r.u8() === OPEN) byNumber.set(c.gave, { name: readText(r), number: c.gave, rows: true, id: null })
+      else {
+        const number = r.varint(), res = byNumber.get(number)
+        byNumber.delete(number)
+        if (res !== undefined) closed.push(res)
+      }
+    }
+  }
+  return calls
+}

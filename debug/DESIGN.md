@@ -147,7 +147,7 @@ A line comes from the log's rows in the server's journal, and its asker and its 
 
 **Who asked** ([tape.ts](tape.ts)). Each copy of a write or a call is an input of the server it came to, so it is on that server's recording as it came: from its own code, over a client's link, or passed on by another server. Table, stream, slot and number (`stream-numbers.2`) name it there and in the log alike. Only the recording's files about a line's time are read, and of those only where each ask is, so a recording of 1 GiB opens as fast as a small one.
 
-**What a method on a row wrote** is in the log in the leader's own stream, with no word of the call (`stream-numbers.12`). Its server handed those writes down with the call's end ([ends.ts](ends.ts)), and a line's time is that server's, to the tick. So the line's call is the one whose last end wrote the row in that tick. Where several did, they are taken in their order, if each write left a line; else the call is not known, and not guessed. The end says what the method returned, or why it refused.
+**What a method on a row wrote** is in the log in the leader's own stream, with no word of the call (`stream-numbers.12`). Its server handed those writes down with the call's end ([questions.ts](questions.ts)), and a line's time is that server's, to the tick. So the line's call is the one whose last end wrote the row in that tick. Where several did, they are taken in their order, if each write left a line; else the call is not known, and not guessed. The end says what the method returned, or why it refused.
 
 **A story** is told from inputs alone, each step by the clock of the server it happened on:
 

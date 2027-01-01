@@ -23,7 +23,7 @@
 // nothing, and none of this runs.
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { Reader, sameBytes as same } from '../client/src/codec/num.ts'
+import { sameBytes as same } from '../client/src/codec/num.ts'
 import { KIND } from '../server/calls.ts'
 import { CONFIGS, type ConfigName, ROOT, type ReplayAt, type RunInfo, type Sim, THREADS, TRAP_THREADS, type Threads, shares } from './wasm.ts'
 
@@ -139,22 +139,6 @@ export function* lineView(view: Uint8Array): Generator<LineRecord> {
     const gave = kind === TAPE.take || kind === TAPE.read || kind === TAPE.step ? line : null
     yield { kind, input, line, bytes: gave === null ? null : view.subarray(at, at + gave) }
     at += gave ?? 0
-  }
-}
-
-/** One entry of a hand-in (SHAPES 10.2): its local link, its verb, flags and body, and its message's bytes. */
-export interface Entry { readonly link: number, readonly verb: number, readonly flags: number, readonly body: Uint8Array, readonly message: Uint8Array }
-
-/** A hand-in's entries, one by one, as the tape holds them; items.ts reads them strictly. */
-export function* entriesOf(handIn: Uint8Array): Generator<Entry> {
-  const r = new Reader(handIn)
-  while (!r.done()) {
-    const link = r.u32()
-    const at = r.at
-    const verb = r.u8()
-    const flags = r.u8()
-    const body = r.take(r.u32())
-    yield { link, verb, flags, body, message: handIn.subarray(at, r.at) }
   }
 }
 

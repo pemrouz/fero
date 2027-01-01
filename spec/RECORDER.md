@@ -200,18 +200,16 @@ It works on a world's trace of the `methods` configuration (`world/calls.ts`):
 - The runner's last monitor there, `call-replay`, replays every call of every seed, nested calls and root calls too.
 - `node world/replay.ts --calls <folder>...` does it for kept traces and ends `ok calls: <n> traces, <c> calls`. A trace of a run with a TypeScript rule off needs the same `RULE_OFF`.
 
-**What it reads.** The replayed kernel gives a *line view* of each life: for each line call, its kind, its input's number, its answer, and the bytes a take or a read filled. From that the walk builds the main thread's turns again: the takes until one leaves nothing behind, then the calls app code made, then a pause of one macrotask for what those calls queued, then at most one hand-in. A step of the main thread that takes nothing shows only by its hand-in, at a later tick.
+**What it reads.** The replayed kernel gives a *line view* of each life: for each line call, its kind, its input's number, its answer, and the bytes a take or a read filled. The debugger's own code cuts each call out of those and runs it again ([debug/DESIGN](../debug/DESIGN.md) 2.4; [cut.ts](../debug/cut.ts), [play.ts](../debug/play.ts)), so what the big world holds to the run is what a person gets.
 
-**How a call runs.** Each call gets a fresh table of handlers. A call on the root gets a fresh product `Run`, and a client of its own for its own asks, set to the clock and the resend times the life had. A call on a row gets a fresh product `Step`, which is asked for a question at each call 10 that holds one of its own, and told what the kernel said to that one. Each gets its group's loss and its resource's close at the points the tape has them. The times, ids and stream the run was given come from its notes ([METHODS](METHODS.md) pick 13; `world/given.ts`), and so does how each of its reads went: the rows come from call 6's bytes, and a read that waited is answered where its note says.
-
-A run's own asks go down in a stream of their own, whose id its note gives, so the walk holds the asks of that stream to the replay's. Two fields are set to the recorded ones first, since a replay cannot know them: the ask's number and the resource check.
+**How a call runs.** Each call gets a fresh table of handlers and the server's own code for it: a `Run` for a call on the root, with a client of its own for its own asks, set to the clock and the resend span the life's had; a `Step` for a call on a row. Each is told what its run was told, in the order its run was. A run's own asks go down in a stream of their own, whose id its note gives ([METHODS](METHODS.md) pick 13), so the asks of that stream are the call's. Two fields of one are not held, since they count what other calls did too: its number on the line and its resource check.
 
 **What it says.** `server <s> life <l> call <ask> on link <link> (<method> on <path>): differs at input <n> (event <e>): <item>`. The item is the first thing that differs: a root call's end, a field of an own ask, the end, write `<k>` or reads of question `<n>`, or an item only one side has. A difference ends that call's replay and no other's.
 
 Not built yet:
 
 - `connect` and `changes` inside a handler, refused in the run and in the replay.
-- **A call from a real server's tape.** This walk cannot take one, since a real main thread's turns are on no tape. None is needed: a call held to its own order of events, what it did and what it was told, replays alone, whatever turns the thread took ([SKETCHES](SKETCHES.md) 3). The debugger does it so ([debug/DESIGN](../debug/DESIGN.md) 2.4), and this walk then goes.
+- **A call from a real server's tape.** It is cut and run again by the same code, once the WASM build replays a real life.
 
 `world/test/calls.test.ts` holds this section.
 

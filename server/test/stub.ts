@@ -3,7 +3,7 @@
 // it, then 0. Items are made by hand, in SHAPES 10.3's bytes. A hand-in is read as Node reads
 // it (entries.ts), and gives the count of its entries.
 import { type RootEnd, type Own, type Word, entries } from './entries.ts'
-import type { Note } from './notes.ts'
+import type { Note } from '../../debug/entries.ts'
 import { Judge } from './asks.ts'
 import { Main, useMain } from '../main.ts'
 import { installLine, uninstallLine, type FieldList, type Line, type ReadQuery } from '../line.ts'

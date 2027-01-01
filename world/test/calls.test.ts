@@ -67,7 +67,7 @@ for (const threads of ['group', 'shared2'] as const) test(`a methods seed's ever
     assert.match(add.red ?? '', named('add', 'question 2: its end'))
     // A write to the other partition, an own ask, with another value: that ask's item.
     const spread = await replayCalls(r.callFeed(planted('spread', (was) => (v, ctx) => was((v as number) + 1, ctx))), trace)
-    assert.match(spread.red ?? '', named('spread', 'own ask 1 copy 0: its item'))
+    assert.match(spread.red ?? '', named('spread', 'own ask 1: its item'))
     // What the main thread gave the run (METHODS pick 13): a time its run never asked, a read its
     // run never made, an id that is not the one it was given.
     const look = (change: (was: Handler, v: unknown, ctx: Ctx) => unknown): Promise<CallsResult> =>
