@@ -4,6 +4,8 @@
 import { codeName } from '../client/src/codec/code.ts'
 import { PLACES_MOST, type SlotAt, readSlots } from '../client/src/codec/cursor.ts'
 import { Reader } from '../client/src/codec/num.ts'
+import { type Step, readSteps } from '../client/src/codec/change.ts'
+import { readText } from '../client/src/codec/text.ts'
 import { readValue } from '../client/src/codec/value.ts'
 import { NOTE } from '../server/handler/given.ts'
 import type { Ending } from './questions.ts'
@@ -39,6 +41,17 @@ export const readRootEnd = (b: Uint8Array): RootEnd => {
   const places = placed === 1 ? readSlots(r, true, PLACES_MOST) : null
   if (!r.done()) throw new Error('bytes after an end')
   return { link, ask, code, value, places }
+}
+
+/** A check's word that turns a write down: its slot, its row, and why; null for one that takes all it was shown. */
+export const readWord = (b: Uint8Array): { slot: number, word: { key: readonly Step[], code: number, reason: string } } | null => {
+  const r = new Reader(b)
+  r.varint()
+  const slot = r.u16()
+  r.varint()
+  r.varint()
+  const code = r.u8()
+  return code === 0 ? null : { slot, word: { key: readSteps(r), code, reason: readText(r) } }
 }
 
 /** One note: its call, and what the run was given or how its read went. */

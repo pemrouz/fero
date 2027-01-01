@@ -1,6 +1,6 @@
 # The debugger: its design
 
-This page is the design of `fero debug`, the tool that answers "why is this row like this?", for all its stages. Section 1 is what a person sees. Section 3 says what works at which stage. Of it the reader of a server's folder is built ([log.ts](log.ts): the lines, and a row as it was); section 6 says what is next. An early tool that builders run from the repo has its own page ([DEBUGGER.md](../spec/DEBUGGER.md)); its parts move here with their tests.
+This page is the design of `fero debug`, the tool that answers "why is this row like this?", for all its stages. Section 1 is what a person sees. Section 3 says what works at which stage. Section 6 says what is built and what is next. An early tool that builders run from the repo has its own page ([DEBUGGER.md](../spec/DEBUGGER.md)); its parts move here with their tests.
 
 What sits beside it:
 
@@ -12,7 +12,7 @@ What sits beside it:
 
 ## 1. What a person sees
 
-Every name and word here is a lean until the owner picks them (7.2).
+The words are `list`, `show`, `row`, `run`, `save` and `watch`. How each is drawn is the command line's to say.
 
 ### 1.1 One row's log
 
@@ -22,12 +22,14 @@ fero keeps one log for each key, and the log makes the row. So the debugger open
 $ fero debug orders o12
 orders o12, live on this computer, 3 servers, read only
 
- #1  12:04:01.120  v11  place({ item: 'tea', amount: 2 })   a browser   done
- #2  12:04:09.412  v12  set note 'gift'                     a browser   done
- #3  12:04:09.915       ship()                              server m2   refused: not paid
- #4  12:05:30.002  v13  pay({ card: 'c_81' })               a browser   done, on its 3rd try
+ #1  12:04:01.120  v11  place({ item: 'tea', amount: 2 })   a client     done
+ #2  12:04:09.412  v12  set note 'gift'                     a client     done
+ #3  12:04:09.915       ship()                              the server   refused: not paid
+ #4  12:05:30.002  v14  pay({ card: 'c_81' })               a client     done
 >
 ```
+
+A call is one line of it, and so is a write, whether it was done or refused.
 
 With no row it lists the whole resource, the newest last. Words after `list` keep the lines that hold them: `list pay refused`.
 
@@ -35,17 +37,17 @@ With no row it lists the whole resource, the newest last. Words after `list` kee
 
 ```
 > show 4
-pay({ card: 'c_81' }) on orders o12, 14.2 ms
+pay({ card: 'c_81' }) on orders o12
 
-   0.0  a browser asks                          m2
-   0.4  passed on to the leader of orders/0     m1
-   0.9  try 1  reads   orders o12 at v12, stock tea at v88
-        writes  orders o12 paid true, stock tea left 4
-   1.6  clash: stock tea is now v89, by place() on o13 (#5)
-   ...
-  12.8  try 3  the same writes, on v90
-  13.3  on 2 of 3 disks: safe
-  14.0  the browser is told: done, v13
+  12:05:30.002  asked by a client                      127.0.0.1:3378
+  12:05:30.003  passed on to the one that leads o12    127.0.0.1:3376
+                try 1  read o12 at v12: not paid
+                clash: #5 changed o12 meanwhile
+                try 2  read o12 at v13: not paid
+                       wrote paid true
+  12:05:30.013  logged: v14                            127.0.0.1:3376
+  12:05:30.014  ended: done                            127.0.0.1:3376
+  12:05:30.014  on a second disk too                   127.0.0.1:3377
 ```
 
 Steps come by cause, never by comparing two servers' clocks. A step no server recorded any more, or that a crash lost, says so in its place.
@@ -66,8 +68,8 @@ pay, run again: the same. It read, wrote and answered what it did then.
 
 > run 4 --with ./app.ts
 pay, run again with ./app.ts: different
-  then   stock tea left 4
-  now    stock tea left 3
+  then   orders o12 paid true
+  now    orders o12 paid true, points 4
 Nothing was written, and nothing outside was reached.
 ```
 
@@ -89,7 +91,7 @@ $ fero debug pay-o12.case --with ./app.ts
 
 ```ts
 import { again } from 'fero/debug'
-test('pay takes one tea', async () => assert.equal((await again('./pay-o12.case', './app.ts')).differs, null))
+test('pay marks the order paid', async () => assert.equal((await again('./pay-o12.case', './app.ts')).differs, null))
 ```
 
 ### 1.6 Live, stopped, or far away
@@ -122,24 +124,28 @@ Each inside word has one JSON answer, and the text is drawn from it. The studio 
 
 The first two a server writes for its own safety and replay; a saved call is cut out of them. **The debugger costs a server nothing**: it only reads what is there.
 
-### 2.2 One shape for every place
+### 2.2 One answer for each word
 
-```ts
-interface Source {
-  lines(ask: { table?: string, row?: Step[], words?: string[], last?: number }): Line[]
-  story(line: Line): Happened[]
-  row(at: Place): { row: unknown, prev: unknown }
-  call(at: Place): SavedCall
-}
-```
+Each word is one call of the library ([words.ts](words.ts)), and answers one plain value that goes out as JSON: `list`, `show`, `row`. The command's text, the studio and the hosted dashboard are all drawn from that.
 
-A line is named by its place in the log, `{ table, group, index, k }`: its group's entry and its own place in that. A place never changes, so an answer kept, or asked of another server, means the same line. The `#4` a person types is the command's own count of what it printed.
+**An entry** is one thing asked of a table and all it left: a call, a write, or a row that fero itself took away (`reason` says by which rule: `ttl`, `max`, ...). It holds who asked, the call or the write, the changes it made, and how it ended, with the app's own word where it was refused. So a call that wrote five rows is one entry, and one that was refused and wrote none is one too.
 
-Four questions, all of them reads. A folder answers them, stopped or running; so does a saved call, for its one line; so does a reader beside a server on another machine (2.7). What is above the four, the words and the text, does not know which it has.
+| An entry | Its name |
+|---|---|
+| that left lines in the log | the place of the first, `orders/0/123.1`: its table, group, index, and its own place in that |
+| that left none | the ask's own name, `orders/-/2.k3f9.17`: its table, slot, stream and number |
+
+An entry that has ended keeps its name for good, so an answer kept, or asked of another server, means the same entry. The `#4` a person types is the command's own count of what it printed.
+
+**Which asks leave no line:** a plain write that was refused, and every call on the whole table (`stream-numbers.12`). A refused call on a row leaves the line that it was taken. The others are found on the recording alone, so `list` says how far back that goes. Beside the log's entries they stand where the clock of the server they came to puts them. One that no recording saw the end of says `gone` once a second has passed.
+
+fero's own tables, whose names begin with `#`, are listed only when named. A table that is not there is an error that names those that are.
+
+The questions under the words ([source.ts](source.ts)) are all reads: the lines, the asks, a row at a place, a line's story, a call. A folder answers them, stopped or running; so does a saved call, for its one entry; so does a reader beside a server on another machine (2.7). The words do not know which it is.
 
 ### 2.3 The list needs no replay
 
-A line comes from the log's rows in the server's journal, and its asker and its time from the recording's frames. Nothing is replayed. So the list opens at once, works while the server runs, and works when the recording's start is gone. A row is on the list once a commit covers it.
+A line comes from the log's rows in the server's journal, and its asker from the recording's. Nothing is replayed. So the list opens at once, works while the server runs, and works when the recording's start is gone. A row is on the list once a commit covers it.
 
 **How a folder is read** ([disk.ts](disk.ts)). As DISK 2.11 says: each group's newest `start` names which lines count, and the highest hold is looked at again after, since a take meanwhile makes another `start` say so. The files are walked once, by their rows' heads; a batch is read when a line of it is asked for. Files only grow, so a later look goes on from where the last one ended. An entry is a line once a commit its folder knows covers it. Of several folders each group's log is their union: copies agree up to a commit. A part of the log a `start` names and that is not there ends the read and is named, never passed over.
 
@@ -149,20 +155,25 @@ A line comes from the log's rows in the server's journal, and its asker and its 
 
 **What a method on a row wrote** is in the log in the leader's own stream, with no word of the call (`stream-numbers.12`). Its server handed those writes down with the call's end ([questions.ts](questions.ts)), and a line's time is that server's, to the tick. So the line's call is the one whose last end wrote the row in that tick. Where several did, they are taken in their order, if each write left a line; else the call is not known, and not guessed. The end says what the method returned, or why it refused.
 
+**Several servers of one folder.** The servers that `fero run` starts share a folder (DISK 2.13), each with a recording of its own in it. So a server is named by its address, which its recording's settings hold. One of them leads each table: where the entry's method ended, or where its last copy came and was not passed on from.
+
+**Why a write was refused** is what the server that passed it on was told, and for the app's `check`, the check's own word on the leader's recording.
+
 **A story** is told from inputs alone, each step by the clock of the server it happened on:
 
 | Step | What says so |
 |---|---|
-| asked | the ask, on the recording of the server it came to; a resend is a step of its own |
+| asked | the ask, on the recording of the server it came to; a resend is a step of its own. The client goes to the leader itself once it knows it, so most asks are passed on by none |
 | passed on | the same copy on the recording of another server, over the first one's link |
 | told | that server's answer, back on the first one's recording |
+| try, made | the call as it ran (2.4): what each try of a method on a row read and wrote, and, on a clash, the entries that changed what it read; what a call on the whole table asked. They have an order but no time |
 | ended | the last end of the call's method on a row, on the recording of the row's leader |
 | logged | the line itself. Who led is who sent the others the entry in its own term; with no other server's folder, the server that voted for itself and was sent nothing |
 | copied | the leader's frame, on the recording of each server that wrote it |
 
 A server killed hard takes the last 200 ms of its recording with it (RECORDER 2.4), so a step may be known only by what another server saw of it. What nobody recorded is not there, and never guessed.
 
-**A row as it was** is the client's own fold (`client/src/fold.ts`) over that row's lines, from the last one before it that wrote it whole. It is the one path every reader's rows take, so the debugger shows what an app saw.
+**A row as it was** is the client's own fold (`client/src/fold.ts`) over that row's lines, from the last one before it that wrote it whole. It is the one path every reader's rows take, so the debugger shows what an app saw. Each field names the last entry that changed it.
 
 *(Measured on the cloud box beside other work, so provisional: a folder of 100,000 writes opens in 7 ms, its last 50 lines take 3, every line of one row 11, and all 100,000 a quarter of a second. Who asked for the last 50 takes as long again the first time, for a recording of 27 MB, then nothing to speak of.)*
 
@@ -218,7 +229,7 @@ A file read while it is written may name a journal row that is not whole yet. Th
 
 ### 2.7 On another machine
 
-**Questions go there; recordings do not come here.** The machine that holds the folder runs the same reader beside its server, in a process of its own at low priority, started by the first question and gone after the last. The door (the network stage) takes the four questions of 2.2 from a caller whose token allows it, and each answer has a cap. So a debugger attached to a live cluster cannot slow its servers' threads, and no recording leaves the machine.
+**Questions go there; recordings do not come here.** The machine that holds the folder runs the same reader beside its server, in a process of its own at low priority, started by the first question and gone after the last. The door (the network stage) takes the words of 2.2 from a caller whose token allows it, and each answer has a cap. So a debugger attached to a live cluster cannot slow its servers' threads, and no recording leaves the machine.
 
 For a cluster the debugger asks each server and joins their steps by what they are of: a write's own number, a batch's term and index. Never by time.
 
@@ -234,7 +245,7 @@ A saved call is small, so keeping them for days is cheap: at 10 calls a second, 
 | healing done | the same, after old log was trimmed | rows from the newest snapshot below the place asked |
 | libraries | | outside answers given to a call run again (`tapes.1`) |
 | the network | a cluster far away, with a token | 2.7; who asked, by the name their token carries; trace ids (OPS-11(b)) |
-| hosted | a project, from its dashboard | the four questions over the dashboard's own link; calls kept for days (2.8) |
+| hosted | a project, from its dashboard | the words over the dashboard's own link; calls kept for days (2.8) |
 | agents | a fork | a changed call judged over the real rows, all of them; a week's calls run on a change |
 
 ## 4. What it asks of the other parts
@@ -252,7 +263,7 @@ Nothing asks for a change in the kernel now.
 
 The bars are fixed here, before the code.
 
-1. **The list is the log** ([test/log.test.ts](test/log.test.ts) and [test/world.test.ts](test/world.test.ts)). On the world's `base` seeds 1 to 3, and a real run with a leader killed, the list has each record some two copies hold and a commit covers, once, and equals the early tool's, which replays.
+1. **The list is the log** ([test/log.test.ts](test/log.test.ts), [test/world.test.ts](test/world.test.ts) and [test/words.test.ts](test/words.test.ts)). On the world's `base` seeds 1 to 3, and a real run with a leader killed, the list has each record some two copies hold and a commit covers, once, and equals the early tool's, which replays. On two servers of one folder, each thing an app asked is one entry, and ends with the value, or the code and word, the app was given.
 2. **Every call the same** ([test/saved.test.ts](test/saved.test.ts) and [test/real.test.ts](test/real.test.ts)). On `methods` traces and a real run with a kill, each call that reads no clock of its own runs again the same, and so it does saved to a file, in a new process that has nothing else. On the real run a call cut out of the folder alone is the one cut out of a replay of the whole life; and out of the same recording in files of 20 kB, the one cut from the file it came up in on. For methods that act alone, each try of each call, checks byte for byte.
 3. **A change is caught** ([test/real.test.ts](test/real.test.ts)). A planted change in a handler makes exactly the calls it touches differ, and no other.
 4. **Watching costs nothing.** On a steady load with the debugger attached every other 4 seconds, the calls a second and the p99 with it are within 3 % of those without, on the laptop. A live line is at most 250 ms late.
@@ -263,12 +274,10 @@ The bars are fixed here, before the code.
 ## 6. Order of work
 
 1. **D1, one library.** `debug/` with the folder source: the list with no replay, a story, a row; the early tool's tests kept. *Built.*
-2. **D2, calls.** A call cut out of a recording, run again, saved; changed code; nothing outside. It needs the methods in full, and tries need methods that act alone.
-3. **D3, the command.** `fero debug` on folders, running ones and saved calls, `watch`, `--json`. The words are settled with the owner first.
+2. **D2, calls.** A call cut out of a recording, run again, saved; changed code; nothing outside. *Built.*
+3. **D3, the command.** Its answers, in this folder: `list`, `show`, `row`. *Built.* Then `run`, `save`, `watch`, and a saved call as a source. Its words and text, in `cli/`.
 4. **D4, a long life.** RECORDER 2.13 step 4: a replay from a restart point. A call needs none.
 5. **D5, far away.** With the network stage.
-
-D1 waits for nothing.
 
 ## 7. Open points
 
@@ -279,6 +288,5 @@ D1 waits for nothing.
 
 ### 7.2 The owner's
 
-- **1. The words**: `list`, `show`, `row`, `run`, `save`, `watch`, and the text around them. Before D3.
-- **2. The saved call's file.** People will keep these as tests, so its form stays readable by later versions. Before D3.
-- **3. How long calls are kept** by default, and whether a value can be marked so the debugger never shows it. Before the hosted stage.
+- **1. The saved call's file.** People will keep these as tests, so its form stays readable by later versions. Before `save` is out.
+- **2. How long calls are kept** by default, and whether a value can be marked so the debugger never shows it. Before the hosted stage.
