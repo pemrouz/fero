@@ -38,7 +38,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
@@ -457,7 +457,7 @@ impl FaultDisk {
     /// The machine's power goes now, between calls: what no process of it
     /// flushed is lost, and this process stops as at a crash.
     pub fn power_cut_now(&self, keep: Keep) {
-        self.power_cut(keep);
+        self.power_gone(keep, self.cutting.write().unwrap_or_else(PoisonError::into_inner));
     }
 
     /// What this process's power cuts leave of bytes not flushed from now
@@ -528,8 +528,10 @@ impl FaultDisk {
     }
 
     /// The process is killed: every later call of it fails, and what it
-    /// wrote stays in the system's cache.
+    /// wrote stays in the system's cache. A power cut planted in it that
+    /// has not begun never comes: a dead process makes no call.
     pub fn kill(&self) {
+        let _no_cut_runs = self.cutting.write().unwrap_or_else(PoisonError::into_inner);
         self.crashed.store(true, Ordering::Release);
     }
 
@@ -575,10 +577,18 @@ impl FaultDisk {
         *lock(&self.cut) = Some((op, name.into(), when, keep));
     }
 
+    /// A planted cut's call is here: the power goes, unless the process was
+    /// killed while the call was on its way.
+    fn planted_cut(&self, keep: Keep) {
+        let no_call_runs = self.cutting.write().unwrap_or_else(PoisonError::into_inner);
+        if !self.crashed.load(Ordering::Acquire) {
+            self.power_gone(keep, no_call_runs);
+        }
+    }
+
     /// The power goes: what was not flushed is lost (see the module's
     /// page), and every process of the machine stops.
-    fn power_cut(&self, keep: Keep) {
-        let _no_call_runs = self.cutting.write().unwrap_or_else(PoisonError::into_inner);
+    fn power_gone(&self, keep: Keep, _no_call_runs: RwLockWriteGuard<'_, ()>) {
         let tear = *lock(&self.tear);
         self.crashed.store(true, Ordering::Release);
         self.power.fetch_add(1, Ordering::AcqRel);
@@ -697,7 +707,7 @@ impl FaultDisk {
         };
         match mine {
             Some(keep) => {
-                self.power_cut(keep);
+                self.planted_cut(keep);
                 Err(crashed())
             }
             None => r,
@@ -767,7 +777,7 @@ impl FaultDisk {
         };
         match cut {
             Some((When::Before, keep)) => {
-                self.power_cut(keep);
+                self.planted_cut(keep);
                 return Err(crashed());
             }
             Some((When::After, keep)) => *lock(&self.cut_after) = Some((thread::current().id(), keep)),
