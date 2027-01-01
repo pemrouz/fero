@@ -203,7 +203,7 @@ Only the latest copy's answer counts (`client-sessions.1`).
 
 | Answer | A write | A call |
 |---|---|---|
-| `done` | resolves | resolves |
+| `done` | resolves; with no leader known, the server that answered is asked who leads, by a hint on its link, as it may have passed the copy on | the same |
 | `done`, skipped | resolves with `skipped` and no version | resolves |
 | `gap` | goes again after 1 ms (`GAP_MS`), after every lower open write of the stream and slot, in order (`stream-numbers.6`); behind a call it waits for (below), with it | goes again alone; the same behind a call |
 | `retry` | goes again after the wait below; also for a write behind its writer's own live call (`stream-numbers.16`) | the same, but behind no call (V5-112) |

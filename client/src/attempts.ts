@@ -594,6 +594,9 @@ export class Attempts {
     const onLine = this.#links.line !== null
     switch (ans.code) {
       case DONE:
+        // A server that does not lead passes the copy on, and its `done` does not say so. With no leader
+        // known it is asked who leads, or each later write would go through it too.
+        if (!onLine && group !== null && res !== undefined && routes?.leader(group) === null) this.#opens.check(res, link)
         a.stream.onWrote?.(wroteOf(a, ans), a.kind === 'call')
         if (a.kind === 'call') this.#end(a, true, ans.result?.value, false)
         else {
