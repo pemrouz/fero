@@ -12,7 +12,7 @@ interface Timer { at: number, readonly fn: () => void, readonly every: number | 
 /** Something fero runs whenever it is due: its server's step, its client's tick. */
 interface Beat { readonly due: () => number | null, readonly fn: () => void }
 
-const real = { Date, setTimeout, clearTimeout, setInterval, clearInterval, setImmediate }
+const real = { Date, setImmediate }
 
 /** The longest a timer may be set for; a longer one runs at once, as the platform's does. */
 const MOST = 2 ** 31 - 1
@@ -139,15 +139,15 @@ export class Clock implements Timers {
   /** Puts this world's in the platform's place; what it gives puts the platform's own back. */
   take(): () => void {
     const now = (): number => this.now
-    const RealDate = real.Date
     const clear = (handle: unknown): void => { if (handle !== null && typeof handle === 'object') this.#timers.delete(handle) }
     const fill = (into: ArrayBufferView): void => { this.#fill(new Uint8Array(into.buffer, into.byteOffset, into.byteLength)) }
+    const drawn = (n: number): Uint8Array<ArrayBuffer> => { const b = new Uint8Array(n); this.#fill(b); return b }
     const puts: readonly [object, Readonly<Record<string, unknown>>][] = [
       [globalThis, {
         // A date is the platform's own, so every way to read one stays; only "now" is the world's.
-        Date: new Proxy(RealDate, {
+        Date: new Proxy(real.Date, {
           construct: (d, args, made) => Reflect.construct(d, args.length === 0 ? [now()] : args, made),
-          apply: () => new RealDate(now()).toString(),
+          apply: () => new real.Date(now()).toString(),
           get: (d, k) => (k === 'now' ? now : Reflect.get(d, k)),
         }),
         setTimeout: (fn: (...a: unknown[]) => void, ms?: number, ...a: unknown[]) => this.#set(() => { fn(...a) }, ms),
@@ -156,16 +156,12 @@ export class Clock implements Timers {
         clearInterval: clear,
       }],
       [performance, { now: () => this.now - this.#start }],
-      [Math, { random: () => { const b = new Uint8Array(8); this.#fill(b); return Number(new DataView(b.buffer).getBigUint64(0) >> 11n) / 2 ** 53 } }],
+      [Math, { random: () => Number(new DataView(drawn(8).buffer).getBigUint64(0) >> 11n) / 2 ** 53 }],
       [crypto, {
         getRandomValues: <T extends ArrayBufferView>(into: T): T => { fill(into); return into },
-        randomUUID: () => {
-          const b = new Uint8Array(16)
-          this.#fill(b)
-          b[6] = (b[6] as number) & 0x0f | 0x40
-          b[8] = (b[8] as number) & 0x3f | 0x80
-          return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('').replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-')
-        },
+        // Version 4: its seventh byte says so, and its ninth which form.
+        randomUUID: () => Array.from(drawn(16), (x, i) => (i === 6 ? x & 0x0f | 0x40 : i === 8 ? x & 0x3f | 0x80 : x).toString(16).padStart(2, '0'))
+          .join('').replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-'),
       }],
     ]
     const backs = puts.map(([on, names]) => {
