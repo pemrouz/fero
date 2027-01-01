@@ -87,11 +87,11 @@ sweep text-key: seeds 1..1000, 1000 green, 0 red, 0 not run; 432.8 ms a seed (pr
   lapse: removed 1808, ended 348, told lapsed 516
   lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 240; at 0: renewed late, answered late
   outputs: captures 214204, states compared across servers 111411, takes told 193897, kind 8 items 208
-sweep log: seeds 1..1000, 1000 green, 0 red, 0 not run; 440.2 ms a seed (provisional)
-  client reach: a 226, b 223, c 0, d 0, e 0; at 0: c, d, e
-  refused: bad-shape 423, absent-row 10119, conflict 7812, unknown 8945, no-leader 404789, moved 64026, gap 11393, lapsed 1070
+sweep log: seeds 1..1000, 1000 green, 0 red, 0 not run; 343.8 ms a seed (provisional)
+  client reach: a 294, b 290, c 0, d 0, e 0; at 0: c, d, e
+  refused: bad-shape 420, absent-row 10067, conflict 7771, unknown 9090, no-leader 406104, moved 64703, gap 11582, lapsed 974
   handoffs: 1 0, 2 0, 3 0, 4 0, 5 0, 6 0, 7 0, 8 0, 9 0, 10 0, 11 0, 12 0, 13 0, 14 0, 15 0, 16 0, 17 0, 18 0, 19 0, 20 0, 21 0, 22 0, 23 0, 24 0, 25 0, 26 0, 27 0; at 0: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27
-  lapse: removed 1749, ended 465, told lapsed 1070
-  lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 244; at 0: renewed late, answered late
-  fresh: asked 75166, reached 33324, not 39020, another life's 0; at 0: another life's
+  lapse: removed 1763, ended 433, told lapsed 974
+  lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 246; at 0: renewed late, answered late
+  fresh: asked 75490, reached 33449, not 39299, another life's 0; at 0: another life's
 ok sweep: 14 configurations, 14000 seeds green

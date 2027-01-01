@@ -629,7 +629,7 @@ export class Runner {
           const rs = p.readers
           if (rs === null) continue
           rs.last()
-          logExact(rs.reads, orders, cuts, (r) => rs.paused(r))
+          logExact(rs.reads, orders, cuts, this.#history.writes.filter((w) => w.resource === 'orders' && w.process === p.at), (r) => rs.paused(r))
         }
       }
       // `check-holds` and `check-saw` (checked.ts), over every resource's log.
