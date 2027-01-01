@@ -69,6 +69,8 @@ Every line call, meaning every call from JavaScript into the kernel, is an input
 - **They have a budget**: a 256th of the window at once, and as much again each second. So the fullest of them leaves the window four minutes. Past it a call's bytes are left out and the tape says so, and a run again of a call that got them says that it cannot.
 - **The test world leaves them out**, since it replays every life it makes.
 
+*(Measured on the cloud box, so provisional: a small call on a row puts 105 bytes more on the tapes beside its 280, and one on the root that reads 20 rows 520 beside 680. The main thread's time for a call stayed the same to 2 %, and the calls a second to the noise, 50,000 a second among them.)*
+
 **A line call that does not read is refused before the step.** Node takes a call as given, so one bad call would spoil the whole tape. The caller therefore reads each call's input with the tape's own reader first, and refuses a bad one with an error that says what is wrong (`crates/io/src/line.rs`, `world/line.ts`). A refused call never reaches Node and is no input. The shell also refuses the drain, call 5, since its tape goes to a writer thread; no product code calls it.
 
 ### 2.2 What each input becomes
