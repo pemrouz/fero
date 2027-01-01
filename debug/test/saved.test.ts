@@ -166,6 +166,24 @@ test('a handler that waits for its own clock reads what its run read then', asyn
   })
 })
 
+test('a handler that its server ended as it waited does not go on, however slow its run again is', async () => {
+  const ended = `{
+    "fero": "a saved call", "form": 1, "table": "stock", "on": ["tea"], "method": "slow",
+    "turns": [
+      {"did":[{"question":{"first":true,"end":{"code":54,"value":"the method was called on a row and waits for something outside its own reads and writes: do that work in a method called on the root, or write down in the row what is to be done"}}}]},
+      {"told":[{"said":{"said":"stands","results":[],"rows":[]}}]}
+    ]
+  }`
+  const slow = { check: null, methods: { slow: { at: 'row', run: async (_, ctx) => {
+    const waits = new Promise((ok) => { setTimeout(ok, 1) })
+    // What it waits for has come before anything else gets a turn.
+    for (const from = performance.now(); performance.now() - from < 5;);
+    await waits
+    void (ctx.at as unknown as { set(row: unknown): void }).set({ left: 1 })
+  } } } } satisfies Code
+  assert.equal((await play(cutOf(savedIn(ended)), slow, host)).differs, null)
+})
+
 test('two hidden values stay two, and none becomes one the call has', () => {
   const s = { arg: { who: ['ann', 'bob'], other: 'xxx', n: 0, big: -5n, raw: new Uint8Array([9, 9]) }, turns: [], looked: [] } as unknown as Saved
   assert.deepEqual((hide(s, ['who', 'n', 'big', 'raw']) as unknown as { arg: unknown }).arg, { who: ['xxa', 'xxb'], other: 'xxx', n: 1, big: -1n, raw: new Uint8Array([0, 0]) })

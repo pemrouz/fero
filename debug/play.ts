@@ -64,6 +64,9 @@ const ending = (end: RootEnd | undefined): Did | null => (end === undefined ? nu
 
 const macrotask = (): Promise<void> => new Promise((ok) => { setImmediate(ok) })
 
+/** Waits until each microtask has run, and nothing from outside comes meanwhile. */
+const drained = (): Promise<void> => new Promise((ok) => { queueMicrotask(() => { process.nextTick(ok) }) })
+
 /** Waits until each microtask has run and, `host.patience` turns at most, until `done`. */
 const settle = async (host: Host, done: () => boolean): Promise<void> => {
   await macrotask()
@@ -144,9 +147,10 @@ const playStep = async (call: Call, { methods, check }: Code, host: Host, gives:
     // None more: it was done, or still behind another's in its line as the recording ends.
     if (first === undefined) return
     const n = ++held.questions
-    // What waited for something outside was ended by the main thread, which shows only so.
-    await settle(host, () => s.over || s.asks || first.end?.code === RULE_TIMEOUT)
-    if (!s.over && !s.asks && first.end?.code === RULE_TIMEOUT) s.waited()
+    // What waited for something outside was ended by the main thread, which shows only so: it had not come.
+    const waited = first.end?.code === RULE_TIMEOUT
+    await (waited ? drained() : settle(host, () => s.over || s.asks))
+    if (waited && !s.over && !s.asks) s.waited()
     if (s.over || !s.asks) throw new Differs(`question ${n}: none where the run asked one`, asking(first))
     const mine = bytesOf((w) => { s.put(w, first.behind) })
     if (sameBytes(mine, questionBytes(asked))) continue
