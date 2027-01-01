@@ -45,6 +45,7 @@ grows by about 65 MB a server at each start. To start from nothing, stop them an
 | 16 | [test-world](16-test-world/README.md) | your tests run your servers and clients with no process to start, and move the time |
 | 17 | [rooms](17-rooms/README.md) | rows that belong together are read, watched and emptied together |
 | 18 | [past](18-past/README.md) | a row is read as it was: a wrong write put right, and the day's changes |
+| 19 | [cluster](19-cluster/README.md) | which servers an app has, a link it forgot, and how a write ended that timed out |
 
 ## Several servers
 
@@ -74,7 +75,7 @@ Each waits for a part of fero that is still being built.
 | sorted, filtered and summed views in a client | operators on a client's rows (2.5) |
 | locks, queues, and a retry that cannot land twice | the libraries |
 | 21, a server lost for good, and the group heals | healing ([HEAL](../spec/HEAL.md) 2.18) |
-| how the servers are doing, and a run step by step | `f.cluster` (2.8) and the debugger (2.14) |
+| a run step by step | the debugger (2.14) |
 
 ## The checks
 

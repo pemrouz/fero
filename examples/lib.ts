@@ -77,6 +77,12 @@ export class Terminal {
     if (code !== 0 && this.#child.child.signalCode !== 'SIGINT') throw new Failed(`${this.name} did not stop cleanly on Ctrl-C (exit code ${String(code)})`)
   }
 
+  /** Ctrl-Z: it stands still where it is, until `goesOn()`. */
+  freezes(): void { this.#child.child.kill('SIGSTOP') }
+
+  /** `fg`: it goes on. */
+  goesOn(): void { this.#child.child.kill('SIGCONT') }
+
   /** Dies at once, as in a crash: no clean stop, nothing said. */
   async crash(): Promise<void> {
     this.#crashed = true
