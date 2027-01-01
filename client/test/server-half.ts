@@ -27,13 +27,13 @@ import { DELTA, PING, SNAP, beginMessage, endMessage } from '../src/codec/frame.
 import { type Ping, DRAINING, RETIRING } from '../src/codec/link.ts'
 import { Reader, Refused, SAFE_END, Writer, checkList, checkUint, isWide, varintLen } from '../src/codec/num.ts'
 import {
-  type LogRecord, type Outcome, EXPIRY_KIND, KIND_MARK, KIND_OUTCOME, NOT_A_ROOM, OUTCOME_CALL_TAKEN, OUTCOME_NOTHING, OUTCOME_REFUSAL,
+  type LogRecord, type Outcome, EXPIRY_KIND, KIND_MARK, KIND_OUTCOME, MORE_EXPIRY, MORE_LOCK, NOT_A_ROOM, OUTCOME_CALL_TAKEN, OUTCOME_NOTHING, OUTCOME_REFUSAL,
   OUTCOME_ROOM_NOTHING, REASONS, SKIPPED_BITS, checkMoreFields, checkSafe, isMarkStream, readRecordLoose,
 } from '../src/codec/record.ts'
 import { SLOTS } from '../src/codec/slot.ts'
-import { putBytes } from '../src/codec/text.ts'
+import { putBytes, readText } from '../src/codec/text.ts'
 import { putValue } from '../src/codec/value.ts'
-import { putPosition } from '../src/codec/version.ts'
+import { putPosition, readPosition } from '../src/codec/version.ts'
 
 export { putAnswer } from '../../debug/answer.ts'
 
@@ -206,6 +206,28 @@ export const putRecord = (w: Writer, rec: LogRecord): void => {
   if (putRecordLoose(w, rec)) {
     w.n = start
     throw new Refused('UnsafeNumber', 'a slot sequence, number or floor of 2^53 or more')
+  }
+}
+
+/**
+ * Field 15, the length of a row's end, the ttl it came from, when more-flags bit 0 says it
+ * follows: last in the tail, after fields 12 and 13. Null when the bit is clear; a record read
+ * strictly has it.
+ */
+export const lengthOf = (rec: LogRecord): number | null => {
+  const flags = rec.more.length === 0 ? 0 : rec.more[0] as number
+  if ((flags & MORE_EXPIRY) === 0) return null
+  try {
+    const r = new Reader(rec.tail)
+    r.varintOrBig()
+    if (flags & MORE_LOCK) {
+      readText(r)
+      readPosition(r)
+    }
+    const v = r.varintOrBig()
+    return v < SAFE_END ? v : null
+  } catch {
+    return null
   }
 }
 
