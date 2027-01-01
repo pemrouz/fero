@@ -1,7 +1,7 @@
 // Moves tea from the shelf to the window: both counts change, or neither does.
 import { fero, FeroError, op } from '../../server/index.ts'
 
-const shop: any = await fero('shop')
+const shop = await fero('shop')
 const tea = shop.data.tea
 
 const move = async (n: number) => {
@@ -13,7 +13,7 @@ const move = async (n: number) => {
     console.log(`moved ${n}:`, await tea.get())
   } catch (e) {
     if (!(e instanceof FeroError)) throw e
-    console.log(`moving ${n}: ${e.code}, nothing changed:`, await tea.get())
+    console.log(`moving ${n}: ${e.code} at ${e.key?.join('.')}, nothing changed:`, await tea.get())
   }
 }
 
