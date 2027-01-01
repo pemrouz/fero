@@ -44,6 +44,10 @@ import { View, shown } from './view.ts'
 
 const NONE: ReadonlySet<string> = new Set()
 const NOWHERE: ReadonlyMap<number, Parts> = new Map()
+/** The rows of a whole that go in or out at once, where no one sees them go. */
+const SOME = 1024
+/** A picture's row, as a store takes it. */
+const putOf = (r: Row): Put => ({ key: r.key as unknown as RowKey, version: versionNo(r.version), value: r.value })
 
 /** A frame the client cannot take: its link closes (`links.3`'s client half). */
 function fault(what: string): never { throw new LinkFault(what) }
@@ -529,19 +533,27 @@ export class Reads {
     this.#kept.put(key, { rows, at, bytes }, most)
   }
 
-  /** As `sel` ends, removes as one change the rows of it no selection holds (2.9): a whole holds a group's rows once its picture is in. */
+  /**
+   * As `sel` ends, removes the rows of it no selection holds (2.9): a whole holds a group's rows once
+   * its picture is in. They go SOME at a time: no link is left to see them go, and one change of
+   * every row would need memory of its own, just where a whole may end for want of it.
+   */
   #prune(sel: Whole | Part): void {
     const { routes } = this.res
     if (routes === null) return
     const w = this.#whole
     const holds = (g: number): boolean => w !== null && !w.done && w.has.has(g)
     const store = this.#store
-    const gone: RowKey[] = []
+    let gone: RowKey[] = []
+    const go = (): void => { foldIn(this.#folder, pictureWrite(gone, [])); gone = [] }
     // A partition's end looks at its own rows alone, however many the store holds.
     for (const part of sel.kind === 'whole' ? store.parts() : [sel.key]) {
-      if (!this.#parts.has(part) && !holds(routes.groupOf(slotOfText(part)))) store.each((_p, key) => { gone.push(store.key(part, key)) }, part)
+      if (this.#parts.has(part) || holds(routes.groupOf(slotOfText(part)))) continue
+      const keys: string[] = []
+      store.each((_p, key) => { keys.push(key) }, part)
+      for (const key of keys) if (gone.push(store.key(part, key)) === SOME) go()
     }
-    if (gone.length > 0) foldIn(this.#folder, pictureWrite(gone, []))
+    if (gone.length > 0) go()
   }
 
   /**
@@ -687,7 +699,7 @@ export class Reads {
 
   /** A one-time read's picture: its answer, and nothing kept (`get.1`). */
   #answer(s: Sub, read: Read, rows: readonly Row[]): void {
-    if (keepsRow()) fold(this.#folder, pictureWrite([], rows.map((r) => ({ key: r.key as unknown as RowKey, version: versionNo(r.version), value: r.value }))))
+    if (keepsRow()) fold(this.#folder, pictureWrite([], rows.map(putOf)))
     const { length } = read.rows
     const row = rows.find((r) => length < 2 || r.key[1] === read.rows[1])
     // Settled: the `END end` that follows it is dropped as a frame of an ended subscription.
@@ -783,6 +795,43 @@ export class Reads {
     this.#take(s, picture.rows(), snap.place, snap.at)
   }
 
+  /**
+   * The first picture of a whole that no one else here reads from, with no row of `s` held yet: its
+   * rows go in SOME at a time and are let go of, as a second copy of every row
+   * beside the first would need twice the memory. No one sees it half in, as nothing else runs until
+   * all of it is. False where it is no such picture.
+   */
+  #load(s: Sub, sel: Whole, rows: readonly Row[]): boolean {
+    if (sel.ready || this.#parts.size > 0) return false
+    let held = false
+    this.#store.each((k) => { held ||= s.covers(slotOfText(k)) })
+    if (held) return false
+    const left = rows as (Row | null)[]
+    for (let at = 0; at < left.length; at += SOME) {
+      foldIn(this.#folder, pictureWrite([], (left.slice(at, at + SOME) as Row[]).map(putOf)))
+      left.fill(null, at, at + SOME)
+    }
+    return true
+  }
+
+  /** What a picture changes of the rows held, as one change: its entries, each one's place in `places`. */
+  #change(s: Sub, sel: Whole | Part, rows: readonly Row[], named: ReadonlyMap<number, Parts> | null, places: (Parts | undefined)[]): Entry[] {
+    const store = this.#store
+    const inPic = new Map(rows.map((r) => { const p = putOf(r); return [store.name(p.key[0], p.key[1] ?? p.key[0]), p] }))
+    const ahead = sel.kind === 'whole' ? this.#joined(sel, s.group, named ?? NOWHERE) : NONE
+    const removes: RowKey[] = []
+    // Held rows of its slots that the picture lacks are removed (`subscribe.11`). Off, none is.
+    if (rule('subscribe.11', () => true, false)) {
+      store.each((k, own) => {
+        if (inPic.has(store.name(k, own)) || ahead.has(k)) return
+        if (sel.kind === 'part' || s.covers(slotOfText(k))) removes.push(store.key(k, own))
+      }, sel.kind === 'whole' ? undefined : sel.key)
+    }
+    // Rows whose version differs are put (`subscribe.12`).
+    const puts = [...inPic.values()].filter((p) => !ahead.has(p.key[0]) && this.#differs(p))
+    return fold(this.#folder, pictureWrite(removes, puts), places)
+  }
+
   /** A picture, whole: its checks, then the store as one change. `entry`: a whole's place in its group's log, whose slots with nothing written `place` leaves out. */
   #take(s: Sub, rows: readonly Row[], place: readonly SlotAt[] | null, entry: EntryAt | null): void {
     const sel = selOf(s)
@@ -794,45 +843,30 @@ export class Reads {
     }
     const named = place === null ? null : new Map(place.map((x) => [x.slot, x.at]))
     const inPlace = (slot: number): boolean => (named === null ? s.covers(slot) : named.has(slot))
-    const store = this.#store
-    const inPic = new Map<string, Put>()
     for (const r of rows) {
-      checkKey(store, r.key, [])
-      const key = r.key as unknown as RowKey
-      const [k, own] = key
+      checkKey(this.#store, r.key, [])
+      const k = r.key[0] as string
       if (sel.kind !== 'whole' && k !== sel.key) fault('a partition\'s picture holding another\'s row')
       const slot = slotOfText(k)
       if (sel.kind === 'whole' && !inPlace(slot)) fault(`a picture's row of slot ${slot}, which its place does not name`)
-      if (sel.kind !== 'read') inPic.set(store.name(k, own ?? k), { key, version: versionNo(r.version), value: r.value })
     }
     if (sel.kind === 'read') {
       this.#answer(s, sel, rows)
       return
     }
-    // A picture behind the floor this process holds, of a partition's own subscription or of a
-    // selection that shows rows already, is not taken: it would show a row older than one seen
-    // here. It goes again elsewhere, as on END retry. A whole not ready yet takes it, and is
-    // ready once its DELTAs reach the floor (2.8).
-    if (named !== null && (sel.kind === 'part' || sel.ready) && this.positions.behind(named, s).length > 0) {
-      this.#subs.again(s, null, true)
-      return
-    }
-    const ahead = sel.kind === 'whole' ? this.#joined(sel, s.group, named ?? NOWHERE) : NONE
-    const removes: RowKey[] = []
-    // Held rows of its slots that the picture lacks are removed (`subscribe.11`). Off, none is.
-    if (rule('subscribe.11', () => true, false)) {
-      store.each((k, own) => {
-        if (inPic.has(store.name(k, own)) || ahead.has(k)) return
-        if (sel.kind === 'part' || s.covers(slotOfText(k))) removes.push(store.key(k, own))
-      }, sel.kind === 'whole' ? undefined : sel.key)
-    }
-    // Rows whose version differs are put (`subscribe.12`).
-    const puts: Put[] = []
-    for (const r of inPic.values()) {
-      if (!ahead.has(r.key[0]) && this.#differs(r)) puts.push(r)
-    }
     const places: (Parts | undefined)[] = []
-    const entries = fold(this.#folder, pictureWrite(removes, puts), places)
+    let entries: Entry[] = []
+    if (sel.kind === 'part' || named === null || !this.#load(s, sel, rows)) {
+      // A picture behind the floor this process holds, of a partition's own subscription or of a
+      // selection that shows rows already, is not taken: it would show a row older than one seen
+      // here. It goes again elsewhere, as on END retry. A whole not ready yet takes it, and is
+      // ready once its DELTAs reach the floor (2.8).
+      if (named !== null && (sel.kind === 'part' || sel.ready) && this.positions.behind(named, s).length > 0) {
+        this.#subs.again(s, null, true)
+        return
+      }
+      entries = this.#change(s, sel, rows, named, places)
+    }
     if (named !== null) {
       // The slots take its place, one it does not name none, and a whole's cursor its entry (`subscribe.13`). Off, they stay.
       rule('subscribe.13', () => {
