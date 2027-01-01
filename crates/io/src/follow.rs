@@ -98,7 +98,8 @@ struct Follow {
     next: u64,
     /// What the lines given say: its take goes on from there.
     seen: Arc<Mutex<Seen>>,
-    /// Its holder's word and address, once the kernel is told of it.
+    /// The holder the kernel was told of last, by its word and its address:
+    /// none once told that the group comes here.
     holder: Option<(u64, String)>,
     at: Option<At>,
     /// The rows read and not yet given, and the last one's line.
@@ -286,7 +287,9 @@ impl Follower {
             });
             let on = match state.unwrap_or(Now::Gone(false)) {
                 Now::Comes => {
-                    if f.fell().is_some() {
+                    f.fell();
+                    // However long ago a look found that the hold fell.
+                    if f.holder.take().is_some() {
                         let ours = (f.name.clone(), f.group(), String::new());
                         self.out.steps.push((group, vec![Step::Follows(ours)]));
                     }
@@ -459,10 +462,9 @@ impl Follow {
     }
 
     /// The hold read under fell: what was read and not given is read again
-    /// under the next. Its holder, if the kernel was told of it.
-    fn fell(&mut self) -> Option<(u64, String)> {
+    /// under the next.
+    fn fell(&mut self) {
         (self.read, self.at) = (Default::default(), None);
-        self.holder.take()
     }
 
     /// The step that names the holder that `s` is of, unless the kernel is

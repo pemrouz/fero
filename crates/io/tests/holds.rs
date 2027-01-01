@@ -59,6 +59,11 @@ fn asks_wait_for_a_group_s_next_holder_and_no_longer() {
 }
 
 #[test]
+fn asks_wait_for_a_next_holder_whose_follower_saw_its_hold_first() {
+    row("asks_wait_for_a_next_holder_whose_follower_saw_its_hold_first");
+}
+
+#[test]
 fn a_group_that_does_not_read_breaks_alone() {
     row("a_group_that_does_not_read_breaks_alone");
 }

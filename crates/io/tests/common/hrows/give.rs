@@ -17,7 +17,8 @@ pub const GIVE_ROWS: &[(&str, Row)] = &[
     ("a_group_moves_to_a_new_server_under_load", a_group_moves_to_a_new_server_under_load),
     ("new_servers_have_their_share_and_no_more", new_servers_have_their_share_and_no_more),
     ("a_group_given_comes_back_while_its_asker_hangs", a_group_given_comes_back_while_its_asker_hangs),
-    ("asks_wait_for_a_group_s_next_holder_and_no_longer", asks_wait_for_a_group_s_next_holder_and_no_longer),
+    ("asks_wait_for_a_group_s_next_holder_and_no_longer", || asks_wait(false)),
+    ("asks_wait_for_a_next_holder_whose_follower_saw_its_hold_first", || asks_wait(true)),
     ("a_group_that_does_not_read_breaks_alone", a_group_that_does_not_read_breaks_alone),
     (
         "a_server_killed_as_a_group_moves_loses_no_answered_write",
@@ -149,8 +150,10 @@ fn a_group_given_comes_back_while_its_asker_hangs() -> Result<(), String> {
 /// The asker holds the group and has yet to lead it: its last holder sends a
 /// client there, and the asker sends it nowhere, or it would go round between
 /// the two. A fresh point of the last holder's app, asked then, is reached as
-/// soon as the asker leads.
-fn asks_wait_for_a_group_s_next_holder_and_no_longer() -> Result<(), String> {
+/// soon as the asker leads. With `seen` the asker's own follower looks at the
+/// hold it read under, and sees it fell, before the take that made the new one
+/// says so: on a busy computer one take in fifteen.
+fn asks_wait(seen: bool) -> Result<(), String> {
     let (root, world) = (Scratch::new(), World::new());
     let (r, da) = (root.path(), FaultDisk::new(who(41), &world));
     let a = evens(r, &da, 41, 50)?;
@@ -158,8 +161,14 @@ fn asks_wait_for_a_group_s_next_holder_and_no_longer() -> Result<(), String> {
     check!(turn(&[&a], 10_000, || a.holds(na)), "the first server never holds the table");
     let db = FaultDisk::after(&da, who(42));
     let holds = db.pause(&[Op::RemoveFile], "1/hold-1");
+    let made = seen.then(|| db.pause(&[Op::RemoveFile], "1/hold-2-*.new"));
     let b = evens(r, &db, 42, 50)?;
     let nb = open(&b.s, TABLE);
+    if let Some(made) = made {
+        check!(turn(&[&a, &b], 5_000, || made.try_arrived()), "the second server never makes a hold");
+        turn(&[&a, &b], 200, || false);
+        made.go();
+    }
     check!(turn(&[&a, &b], 5_000, || holds.try_arrived()), "the second server never takes a group");
     for (u, want) in [(&a, MOVED), (&b, RETRY)] {
         let mut c = Client::new(&u.host);
