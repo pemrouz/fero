@@ -57,7 +57,7 @@ use alloc::vec::Vec;
 
 use alloc::collections::{btree_map, BTreeMap, BTreeSet};
 use kernel::flow::Dials;
-use kernel::{Entry, HandTo, LogRead, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape, Threads};
+use kernel::{HandTo, LogRead, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape, Threads};
 use wire::file::MAGIC;
 use wire::tape::{self, kind, Event, Pointer};
 use wire::Reader;
@@ -561,11 +561,10 @@ fn replay_with(
     // A take's or a read's buffer: it only grows, as the world's does.
     let mut room: Vec<u8> = Vec::new();
     let mut cut: Vec<(u16, u64)> = Vec::new();
-    // A boot piece's rows, a read-back's entries and their chain numbers,
-    // and what the sent view has seen of the copies.
+    // A boot piece's rows, a read-back's, and what the sent view has seen of
+    // the copies.
     let mut boot: Vec<kernel::Row>;
-    let mut back: Vec<Entry<'_>>;
-    let mut chains: Vec<u64> = Vec::new();
+    let mut back: Vec<kernel::Row>;
     // A frame in its pointer form, put back whole from the life's view.
     let mut whole: Vec<u8> = Vec::new();
     let mut copies = Copies::default();
@@ -727,12 +726,14 @@ fn replay_with(
                 let bytes = run.ok_or_else(|| format!("input {n} loads bytes past the end of {file:?}"))?;
                 NodeIn::Load { group, file, part, at, bytes }
             }
-            Event::Back { group, first, rows: list, .. } => {
-                chains.clear();
-                chains.extend(tape::chains(list));
-                let row = |c| made.taken.map_or_else(|| row_at(rows, c, n), |t| read_row(t, group, c, n));
-                back = chains.iter().map(|&c| entry_of(row(c)?, c, n)).collect::<Result<_, _>>()?;
-                NodeIn::Back { group, first, entries: &back, chains: &chains }
+            Event::Back { group, rows: list, .. } => {
+                let raw = |c| made.taken.map_or_else(|| row_at(rows, c, n), |t| read_row(t, group, c, n));
+                let row = |c| {
+                    let row = node_row(raw(c)?).ok_or_else(|| format!("input {n}: row {c} does not read"))?;
+                    Ok::<_, String>(kernel::Row { chain: c, ..row })
+                };
+                back = tape::chains(list).map(row).collect::<Result<_, _>>()?;
+                NodeIn::Back { group, rows: &back }
             }
             line => NodeIn::Line(
                 line_call(&line, &mut room)
@@ -885,18 +886,6 @@ fn sent_records(view: &mut Vec<u8>, n: u64, out: &NodeOut) {
         view.extend_from_slice(&resource.to_le_bytes());
         view.extend_from_slice(&group.to_le_bytes());
         bytes(view, body);
-    }
-}
-
-/// An entry row as a read-back's entry: a member change's with no bytes, as
-/// `io`'s reader gives it.
-fn entry_of(raw: &[u8], c: u64, n: u64) -> Result<Entry<'_>, String> {
-    use wire::rows::Body;
-    let row = Reader::new(raw).log_row().map_err(|b| format!("input {n}: row {c}: {b:?}"))?;
-    match row.any_body() {
-        Some(Body::Entry(e)) => Ok(Entry { index: e.index, term: e.term, data: e.batch.unwrap_or_default() }),
-        Some(Body::Member { index, term, .. }) => Ok(Entry { index, term, data: &[] }),
-        _ => Err(format!("input {n} names row {c}, not an entry")),
     }
 }
 

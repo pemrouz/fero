@@ -118,10 +118,11 @@ impl Tape {
                 self.put(&Event::Boot { group: *group, first: *first, last: *last, end: *end });
             }
             &NodeIn::Store { resource, form, id } => self.put(&Event::Store { resource, form, id }),
-            NodeIn::Back { group, first, entries, chains } => {
-                let mut rows = Vec::new();
-                wire::tape::put_chains(&mut rows, chains);
-                self.put(&Event::Back { group: *group, first: *first, count: len64(entries), rows: &rows });
+            NodeIn::Back { group, rows } => {
+                let mut list = Vec::new();
+                wire::tape::put_chains(&mut list, rows.iter().map(|r| r.chain));
+                let first = rows.first().and_then(Row::entry).map_or(0, |e| e.0);
+                self.put(&Event::Back { group: *group, first, count: len64(rows), rows: &list });
             }
             &NodeIn::Save { group, begins } => self.put(&Event::Save { group, begins }),
             &NodeIn::Load { group, file, part, at, bytes } => {

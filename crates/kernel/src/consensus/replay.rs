@@ -14,7 +14,7 @@ use super::config::{self, Config};
 use super::log::Log;
 use super::peers::Gate;
 use super::rows::{Row, RowBody};
-use super::{CopyView, Drive, Key, Owned, Said};
+use super::{own, CopyView, Drive, Key, Owned, Said};
 use crate::node::IN;
 
 /// A restore under way: its resource, whether a close dropped it, its
@@ -61,7 +61,7 @@ pub(super) struct Replay {
     commit: u64,
     applied: u64,
     applied_term: u64,
-    tail: VecDeque<Owned>,
+    tail: VecDeque<pb::Entry>,
     /// Whether an entry applied held a batch.
     batch: bool,
     /// The index of the save it began at, 0 for none: no entry up to it is
@@ -71,20 +71,21 @@ pub(super) struct Replay {
     /// taken as it began, among entries a later cut drops where the save
     /// stands before them: they are passed over until that cut.
     skipped: u64,
-    /// The config the applied entries left, and each config entry held.
+    /// The config the applied entries left, and each config entry's index.
     config: Config,
-    members: Vec<(u64, wire::rows::Conf)>,
+    confs: Vec<u64>,
 }
 
 impl Replay {
     /// Every entry held up to the commit is applied, in order: the config
     /// takes its change, and `apply` takes each past `floor`.
     fn advance(&mut self, floor: u64, mut apply: impl FnMut(Owned)) {
-        while self.tail.front().is_some_and(|e| e.index <= self.commit) {
+        while self.tail.front().is_some_and(|e| e.get_index() <= self.commit) {
             let Some(e) = self.tail.pop_front() else { break };
-            if let Some(&(_, m)) = self.members.iter().find(|m| m.0 == e.index) {
-                self.config.take(m, e.index);
+            if let Some(m) = config::change_of(&e) {
+                self.config.take(m, e.get_index());
             }
+            let e = own(&e);
             self.batch |= e.data.is_some();
             self.applied = e.index;
             self.applied_term = e.term;
@@ -199,32 +200,26 @@ impl Drive {
                         *from > g.commit || *from <= g.saved,
                         "kernel: a cut row at {from}, at or below the commit, is the journal's fault"
                     );
-                    g.tail.retain(|e| e.index < *from);
+                    g.tail.retain(|e| e.get_index() < *from);
+                    g.confs.retain(|i| i < from);
                     if *from <= g.skipped {
                         g.skipped = 0;
                     }
                 }
                 _ if g.skipped != 0 => {}
                 RowBody::Entry { index, .. } | RowBody::Member { index, .. } if *index <= g.saved => {}
-                RowBody::Entry { index, term, .. } | RowBody::Member { index, term, .. } => {
-                    let at = g.tail.back().map_or(g.applied, |e| e.index);
+                RowBody::Entry { index, .. } | RowBody::Member { index, .. } => {
+                    let at = g.tail.back().map_or(g.applied, pb::Entry::get_index);
                     if g.saved != 0 && g.applied == g.saved && g.tail.is_empty() && *index > at + 1 {
                         g.skipped = at + 1;
                         continue;
                     }
                     assert_eq!(*index, at + 1, "kernel: a restore's entry rows follow each other, after a cut");
-                    let data = match &row.body {
-                        RowBody::Entry { batch, .. } => (!batch.is_empty()).then(|| pb::Data::from(batch.clone())),
-                        _ => None,
-                    };
-                    if let RowBody::Member { change, .. } = row.body {
-                        g.members.push((*index, change));
+                    if matches!(row.body, RowBody::Member { .. }) {
+                        g.confs.push(*index);
                     }
-                    g.tail.push_back(Owned { index: *index, term: *term, data });
+                    g.tail.extend(config::of_row(row));
                 }
-            }
-            if let RowBody::Cut { from } = row.body {
-                g.members.retain(|m| m.0 < from);
             }
             g.advance(r.floor[ix(u32::from(row.group.group))], |e| self.said.push((key, Said::Apply(e))));
         }
@@ -248,18 +243,9 @@ impl Drive {
             if g.applied < floor {
                 continue;
             }
-            let member = |i: u64| g.members.iter().find(|m| m.0 == i).map(|m| m.1);
-            let tail: Vec<pb::Entry> = g
-                .tail
-                .iter()
-                .map(|e| match member(e.index) {
-                    Some(m) => config::entry(e.index, e.term, m),
-                    None => pb::Entry { term: Some(e.term), index: Some(e.index), r#type: None, data: e.data.clone() },
-                })
-                .collect();
             let hard = pb::HardState { term: Some(g.term), vote: Some(g.vote), commit: Some(g.commit) };
             let config = if self.dials.members_vote { Config::of(&self.voters) } else { g.config };
-            let log = Log::restored(config.conf_state(), (g.applied, g.applied_term), hard, &tail);
+            let log = Log::restored(config.conf_state(), (g.applied, g.applied_term), hard, g.tail.make_contiguous());
             // Restored rows are flushed: a log that applied a batch or holds
             // one may stand.
             let gate = if r.gate && group == 0 && !g.batch && log.bytes() == 0 { Gate::Shut } else { Gate::Open };
@@ -267,7 +253,7 @@ impl Drive {
             let me = self.id();
             if let Some(c) = self.copies.get_mut(&key) {
                 c.batched = g.batch;
-                c.confs = g.members;
+                c.confs = g.confs;
                 c.alone(me, self.durable);
             }
             self.said.push((key, Said::Leader { term: g.term, leader: None }));

@@ -160,18 +160,14 @@ pub enum NodeIn<'a> {
     /// (`opens::WRITE`, `CREATE` or `KEEP`), naming the id written,
     /// stored or kept (spec/HEAL.md 2.3).
     Store { resource: u64, form: u8, id: [u8; 16] },
-    /// Tape 21, form 4: a read-back's answer (spec/SHELL.md 2.6): a group's entries from `first` on, each with
-    /// its bytes and its row's chain number; of the first, only its term is
-    /// kept.
+    /// Tape 21, form 4: a read-back's answer (spec/SHELL.md 2.6): the rows that hold a group's entries, in the
+    /// log's order; of the first, only its term is kept.
     Back {
         /// The group.
         group: TapeGroup,
-        /// The first entry's index.
-        first: u64,
-        /// The entries, at least one, their indexes rising by one.
-        entries: &'a [Entry<'a>],
-        /// Each entry's row, by its chain number, strictly rising.
-        chains: &'a [u64],
+        /// The rows, at least one, each an entry's: their indexes rise by
+        /// one, and their chain numbers rise.
+        rows: &'a [Row],
     },
     /// Tape 6: one piece of a restore (spec/SHELL.md 2.6): every row of
     /// `group`, or of both groups under `Threads::One`, which names the
@@ -812,12 +808,11 @@ impl Node {
                  fault (server/DESIGN.md 2.11)"
             );
         }
-        if let NodeIn::Back { first, entries, chains, .. } = &input {
+        if let NodeIn::Back { rows, .. } = &input {
+            let index = |r: &Row| r.entry().map(|e| e.0);
             assert!(
-                !entries.is_empty()
-                    && entries.len() == chains.len()
-                    && (*first..).zip(entries.iter()).all(|(i, e)| e.index == i)
-                    && chains.windows(2).all(|w| w[0] < w[1]),
+                rows.first().is_some_and(|r| index(r).is_some())
+                    && rows.windows(2).all(|w| index(&w[1]) == index(&w[0]).map(|i| i + 1) && w[0].chain < w[1].chain),
                 "kernel: a read-back whose entries are none, do not follow from its first, or whose chain numbers \
                  do not rise one each is the caller's fault (spec/SHELL.md 2.6)"
             );
@@ -953,8 +948,8 @@ impl Node {
                 self.pings(out);
                 self.directory_pings(out);
             }
-            NodeIn::Back { group, first, entries, .. } => {
-                self.drive.as_mut().expect(IN).back((group.resource, group.group), *first, entries);
+            NodeIn::Back { group, rows } => {
+                self.drive.as_mut().expect(IN).back((group.resource, group.group), rows);
             }
             NodeIn::Durable { chain } => self.drive.as_mut().expect(IN).durable(*chain),
             post @ NodeIn::Free { .. } => self.posted(post),

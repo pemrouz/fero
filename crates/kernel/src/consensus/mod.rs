@@ -293,10 +293,10 @@ struct Copy {
     turn: Option<u32>,
     due: u64,
     reading: u32,
-    /// Its config, each config entry its log holds by index, and whether
+    /// Its config, the index of each config entry its log holds, and whether
     /// a change proposed has not shown in the log yet (spec/HEAL.md 2.4).
     config: Config,
-    confs: Vec<(u64, wire::rows::Conf)>,
+    confs: Vec<u64>,
     changing: bool,
 }
 
@@ -916,7 +916,7 @@ impl Drive {
         self.stirred = keys;
     }
 
-    /// A read-back's answer: the entries of `key` from `first` on. It ends
+    /// A read-back's answer: the rows of `key`'s entries. It ends
     /// the read in flight whose last index it ends at, taken or not. When
     /// it reaches the floor and adds entries below it, they go in below
     /// the floor, which falls to `first`: of that entry only its term is
@@ -924,31 +924,18 @@ impl Drive {
     /// start (index 0, term 0). An answer for a copy that is gone, or one
     /// that does not reach the floor or adds nothing below it, changes
     /// nothing; the next tick asks again for what a voter still lacks.
-    pub(crate) fn back(&mut self, key: Key, first: u64, entries: &[Entry<'_>]) {
+    pub(crate) fn back(&mut self, key: Key, rows: &[Row]) {
         let Some(c) = self.copies.get_mut(&key) else { return };
-        let Some(head) = entries.first() else { return };
-        let last = first + len64(entries) - 1;
+        let Some((first, term, _)) = rows.first().and_then(Row::entry) else { return };
+        let last = first + len64(rows) - 1;
         c.asked.retain(|_, l| *l != last);
         c.stir(key, &mut self.stirred);
         let floor = c.log.first() - 1;
-        let base = if first == 1 { (0, 0) } else { (first, head.term) };
+        let base = if first == 1 { (0, 0) } else { (first, term) };
         if base.0 >= floor || last < floor {
             return;
         }
-        // A config entry's row reads back with no bytes; the copy holds its
-        // change (spec/HEAL.md 2.4, "The config").
-        let es: Vec<pb::Entry> = entries
-            .iter()
-            .map(|e| match c.confs.iter().find(|m| m.0 == e.index) {
-                Some(&(_, m)) => config::entry(e.index, e.term, m),
-                None => pb::Entry {
-                    term: Some(e.term),
-                    index: Some(e.index),
-                    r#type: None,
-                    data: (!e.data.is_empty()).then(|| pb::Data::from(e.data.to_vec())),
-                },
-            })
-            .collect();
+        let es: Vec<pb::Entry> = rows.iter().filter_map(config::of_row).collect();
         c.log.below(base, &es);
     }
 
@@ -1345,7 +1332,7 @@ impl Drive {
             let cut = (first <= c.log.last()).then_some(first);
             let early = rule!("journal.7", true, off = false);
             let cut_at = |now: bool| cut.filter(|_| now).map(|from| RowBody::Cut { from });
-            c.confs.retain(|m| m.0 < first);
+            c.confs.retain(|i| *i < first);
             let confs = &mut c.confs;
             // Each row's own bytes, copied from the entry's handle: a row
             // goes to the journal's thread, and a handle (an `Rc`) cannot
@@ -1354,7 +1341,7 @@ impl Drive {
                 let (index, term) = (e.get_index(), e.get_term());
                 match config::change_of(e) {
                     Some(change) => {
-                        confs.push((index, change));
+                        confs.push(index);
                         RowBody::Member { index, term, change }
                     }
                     None => RowBody::Entry { index, term, batch: e.get_data().to_vec() },

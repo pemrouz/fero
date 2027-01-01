@@ -167,11 +167,12 @@ impl Life {
 /// Whether `got` holds the entries `want` of `log`, each as its last row
 /// has it, by numbers that rise.
 fn same(got: &Option<BackRead>, want: &[u64], log: &Entries, what: &str) {
-    let (entries, chains) = got.as_ref().map_or((&[][..], &[][..]), |r| (&r.entries, &r.chains));
+    let rows = got.as_ref().map_or(&[][..], |r| &r.rows);
+    let entries: Vec<_> = rows.iter().filter_map(Row::entry).collect();
     assert_eq!(entries.iter().map(|e| e.0).collect::<Vec<_>>(), want, "{what}");
-    assert!(chains.is_sorted_by(|a, b| a < b), "{what}: numbered {chains:?}");
+    assert!(rows.is_sorted_by(|a, b| a.chain < b.chain), "{what}: numbers that do not rise");
     for (i, term, batch) in entries {
-        assert_eq!((term, batch), (&log[i].0, &log[i].1), "{what}: the entry at {i} is an old one");
+        assert_eq!((term, batch), (log[&i].0, &log[&i].1[..]), "{what}: the entry at {i} is an old one");
     }
 }
 

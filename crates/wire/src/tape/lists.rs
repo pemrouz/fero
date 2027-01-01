@@ -170,9 +170,9 @@ impl Iterator for Cut<'_> {
 /// Writes a read-back's rows ([`Event::Back`](super::Event::Back)): the first chain number as
 /// a `u64`, then each next as a `varint` step up from the one before. It
 /// writes what it is given; the reader is the check.
-pub fn put_chains(out: &mut Vec<u8>, chains: &[u64]) {
+pub fn put_chains(out: &mut Vec<u8>, chains: impl IntoIterator<Item = u64>) {
     let mut last = None;
-    for &c in chains {
+    for c in chains {
         match last {
             None => put_u64(out, c),
             Some(l) => put_varint(out, c.wrapping_sub(l)),

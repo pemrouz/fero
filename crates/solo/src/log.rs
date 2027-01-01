@@ -3,7 +3,7 @@
 //! piece asked only while `flow` takes one.
 
 use kernel::flow::{Ask, LinkId, PAST_CAP};
-use kernel::{Feed, LogRead, NodeIn};
+use kernel::{Feed, LogRead, NodeIn, Row};
 use wire::num::len64;
 use wire::tape::Group;
 
@@ -58,7 +58,7 @@ impl Solo {
     /// top part down from its end; at most [`PAST_CAP`] bytes and at least
     /// one entry.
     fn piece(&self, f: &Feed, group: Group) -> Piece {
-        let size = |i: u64| self.journal.entry(group, i).map_or(0, |e| len64(e.1));
+        let size = |i: u64| self.journal.entry(group, i).and_then(Row::entry).map_or(0, |e| len64(e.2));
         let first = match f.ask {
             Ask::From(from) => f.next.unwrap_or(from).max(1),
             Ask::Top => f.next.unwrap_or(1).max(1),
@@ -84,9 +84,9 @@ impl Solo {
     fn past(&mut self, f: &Feed, group: Group, p: Piece) {
         let index = p.next;
         self.pieces.insert((f.link, f.sub), Piece { next: index + 1, ..p });
-        let (_, batch, chain) = self.journal.entry(group, index).expect("solo: a fed entry is held");
-        let batch = batch.to_vec();
-        let chain = if batch.is_empty() { 0 } else { chain };
+        let row = self.journal.entry(group, index).expect("solo: a fed entry is held");
+        let batch = row.entry().map_or(&[][..], |e| e.2).to_vec();
+        let chain = if batch.is_empty() { 0 } else { row.chain };
         self.step(NodeIn::Log { link: f.link, sub: f.sub, read: LogRead::Past { index, batch: &batch, chain } });
     }
 }

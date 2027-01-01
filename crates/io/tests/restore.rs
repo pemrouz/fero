@@ -125,6 +125,11 @@ fn restore(reader: &JournalReader, r: &Restore, mark: u64) -> Result<Vec<Piece>,
     waited(|| reader.restore(r, mark)).map(boots)
 }
 
+/// The number each row of a read has.
+fn chains(read: &BackRead) -> Vec<u64> {
+    read.rows.iter().map(|r| r.chain).collect()
+}
+
 /// One read-back, answered once its table is taken.
 fn back(reader: &JournalReader, b: &Back, mark: u64) -> Result<Option<BackRead>, Refused> {
     waited(|| reader.back(b, mark))
@@ -583,22 +588,20 @@ fn a_read_back_gives_the_top_of_its_range_as_the_table_holds_it() {
     let ga = of(&before, GA).into_iter().map(|row| (row.chain, row));
     let read = before.last().unwrap().chain;
     let mine = of(&own, GA).into_iter().chain([&cut]).chain(&again).map(|row| (read + row.chain, row));
-    let mut held: Vec<(u64, u64, Vec<u8>, u64)> = Vec::new();
-    for (at, row) in ga.chain(mine) {
+    let index = |r: &Row| r.entry().unwrap().0;
+    let mut held: Vec<Row> = Vec::new();
+    for (chain, row) in ga.chain(mine) {
         match &row.body {
-            RowBody::Entry { index, term, batch } => held.push((*index, *term, batch.clone(), at)),
-            RowBody::Cut { from } => held.retain(|e| e.0 < *from),
+            RowBody::Entry { .. } => held.push(Row { chain, ..row.clone() }),
+            RowBody::Cut { from } => held.retain(|r| index(r) < *from),
             _ => {}
         }
     }
-    assert_eq!(held.iter().map(|e| e.0).collect::<Vec<_>>(), (1..=11).collect::<Vec<_>>());
+    assert_eq!(held.iter().map(index).collect::<Vec<_>>(), (1..=11).collect::<Vec<_>>());
     // The whole of 3 to 11: entries of both lives, the cut's two again.
     let b = |first, last| Back { group: GA, voter: 1, first, last };
     let read = back(&reader, &b(3, 11), mark).unwrap().expect("3 to 11 is held");
-    let want: Vec<_> = held[2..11].to_vec();
-    assert_eq!(read.first, 3);
-    assert_eq!(read.entries, want.iter().map(|e| (e.0, e.1, e.2.clone())).collect::<Vec<_>>());
-    assert_eq!(read.chains, want.iter().map(|e| e.3).collect::<Vec<_>>());
+    assert_eq!((read.first, &read.rows[..]), (3, &held[2..11]));
     // Index 12 went with the cut and was not written again.
     assert_eq!(back(&reader, &b(3, 12), mark).unwrap(), None, "12 is not held");
     assert_eq!(back(&reader, &b(0, 4), mark).unwrap(), None, "index 0 is no row's");
@@ -659,16 +662,14 @@ fn a_number_names_the_same_row_once_the_table_is_taken_again() {
     let trace = Trace { words, journals, starts: vec![(GA, ranges)], ..Trace::default() };
     let taken = trace.taken(2).remove(0).1;
     assert!(taken.windows(2).all(|w| w[0].1 < w[1].1), "a replay finds a row by numbers that rise");
-    let entry = |number: u64| {
-        let (.., raw) = taken.iter().find(|r| r.1 == number).expect("a number no row has");
-        let row = wire::Reader::new(raw).log_row().unwrap();
-        let e = row.entry().unwrap();
-        (e.index, e.term, e.batch.unwrap().to_vec())
+    let named = |chain: u64| {
+        let (.., raw) = taken.iter().find(|r| r.1 == chain).expect("a number no row has");
+        Row { chain, ..Row::of(&wire::Reader::new(raw).log_row().unwrap()).unwrap() }
     };
     let last = 16;
     let read = back(&reader, &Back { group: GA, voter: 1, first: 1, last }, mark).unwrap().unwrap();
-    assert_eq!((read.first, read.entries.len()), (1, 16));
-    assert_eq!(read.chains.iter().copied().map(entry).collect::<Vec<_>>(), read.entries);
+    assert_eq!((read.first, read.rows.len()), (1, 16));
+    assert_eq!(read.rows.iter().map(|r| named(r.chain)).collect::<Vec<_>>(), read.rows);
     let feed = Feed { link: 1, sub: 1, resource: 1, group: 0, to: last + 1, next: None, owed: true, ask: Ask::From(1) };
     let fed = waited(|| reader.log(&LogAsk { feed, group: GA }, mark)).unwrap().unwrap();
     assert_eq!(fed, read, "a read of the log gives and names what a read-back does");
@@ -709,9 +710,9 @@ fn a_read_back_past_a_mebibyte_gives_its_top_part() {
     let mark = *mark(&j, o.next + 4).unwrap().last().unwrap();
     let read = back(&reader, &Back { group: GA, voter: 1, first: 1, last: 5 }, mark).unwrap().unwrap();
     // 300 KiB each: three fit in 1 MiB, four do not.
-    assert_eq!((read.first, read.chains), (3, vec![3, 4, 5]));
+    assert_eq!((read.first, chains(&read)), (3, vec![3, 4, 5]));
     let one = back(&reader, &Back { group: GA, voter: 1, first: 5, last: 5 }, mark).unwrap().unwrap();
-    assert_eq!(one.entries.len(), 1);
+    assert_eq!(one.rows.len(), 1);
     j.stop();
 }
 
@@ -752,7 +753,7 @@ fn a_part_of_a_long_range_opens_the_files_that_hold_it_alone() {
     let (mut last, mut parts) = (40, 0);
     while last > 1 {
         let read = back(&reader, &Back { group: GA, voter: 1, first: 1, last }, to).unwrap().unwrap();
-        assert_eq!(read.chains, (read.first..=last).map(number).collect::<Vec<_>>());
+        assert_eq!(chains(&read), (read.first..=last).map(number).collect::<Vec<_>>());
         (last, parts) = (read.first, parts + 1);
     }
     let down = reader.opened();
@@ -763,9 +764,9 @@ fn a_part_of_a_long_range_opens_the_files_that_hold_it_alone() {
         let feed =
             Feed { link: 1, sub: 1, resource: 1, group: 0, to: 41, next, owed: next.is_none(), ask: Ask::From(1) };
         let read = waited(|| reader.log(&LogAsk { feed, group: GA }, to)).unwrap().unwrap();
-        let end = read.first + u64::try_from(read.entries.len()).unwrap();
+        let end = read.first + u64::try_from(read.rows.len()).unwrap();
         assert_eq!(read.first, next.unwrap_or(1));
-        assert_eq!(read.chains, (read.first..end).map(number).collect::<Vec<_>>());
+        assert_eq!(chains(&read), (read.first..end).map(number).collect::<Vec<_>>());
         (next, fed) = (Some(end), fed + 1);
     }
     let up = reader.opened() - down;

@@ -9,7 +9,7 @@ use raft::raftpb as pb;
 use raft::{Error, Peer, StateType};
 use wire::rows::{Change, Conf, MemberChange};
 
-use super::{Drive, In, Key, Said};
+use super::{Drive, In, Key, Row, RowBody, Said};
 
 /// A copy's config as its last applied config entry left it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -180,6 +180,16 @@ pub(crate) fn entry(index: u64, term: u64, c: Conf) -> pb::Entry {
     pb::Entry { r#type: Some(ty), term: Some(term), index: Some(index), data: data.map(pb::Data::from) }
 }
 
+/// The entry a journal row holds, as Raft takes it.
+pub(super) fn of_row(row: &Row) -> Option<pb::Entry> {
+    if let RowBody::Member { index, term, change } = row.body {
+        return Some(entry(index, term, change));
+    }
+    let (index, term, batch) = row.entry()?;
+    let data = (!batch.is_empty()).then(|| pb::Data::from(batch.to_vec()));
+    Some(pb::Entry { term: Some(term), index: Some(index), r#type: None, data })
+}
+
 impl super::Copy {
     /// Whether its config is in flight for quiet's busy fact (spec/HEAL.md
     /// 2.9, `Facts`): a change proposed or logged and not applied, a
@@ -189,7 +199,7 @@ impl super::Copy {
         self.changing
             || !self.config.learners.is_empty()
             || self.config.joint()
-            || self.confs.last().is_some_and(|&(at, _)| at > self.config.at)
+            || self.confs.last().is_some_and(|&at| at > self.config.at)
     }
 
     /// A copy whose applied config names this server, `me`, its only

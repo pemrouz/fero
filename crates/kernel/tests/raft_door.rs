@@ -259,17 +259,15 @@ impl T {
         }
     }
 
-    /// The journal's entries of `group`, as it holds them after its cut
-    /// rows, each with its row's chain number.
-    fn entries(&self, group: &Group) -> BTreeMap<u64, (u64, Vec<u8>, u64)> {
+    /// The journal's entries of `group`, each one's row, as it holds them
+    /// after its cut rows.
+    fn entries(&self, group: &Group) -> BTreeMap<u64, Row> {
         let mut held = BTreeMap::new();
         for r in self.journal.values().filter(|r| r.group == *group) {
-            match &r.body {
-                RowBody::Cut { from } => held.retain(|i, _| i < from),
-                RowBody::Entry { index, term, batch } => _ = held.insert(*index, (*term, batch.clone(), r.chain)),
-                RowBody::Member { index, term, .. } => _ = held.insert(*index, (*term, Vec::new(), r.chain)),
-                RowBody::Hard { .. } => {}
+            if let RowBody::Cut { from } = r.body {
+                held.retain(|i, _| *i < from);
             }
+            held.extend(r.entry().map(|e| (e.0, r.clone())));
         }
         held
     }
@@ -277,16 +275,8 @@ impl T {
     /// The journal reader's answer to read-back `b`, at most `most`
     /// entries: the top part, ending at its last.
     fn answer(&mut self, b: &kernel::Back, most: usize) {
-        let held: Vec<(u64, u64, Vec<u8>, u64)> = self
-            .entries(&b.group)
-            .range(b.first..=b.last)
-            .map(|(i, (term, batch, chain))| (*i, *term, batch.clone(), *chain))
-            .collect();
-        let held = &held[held.len().saturating_sub(most)..];
-        let entries: Vec<kernel::Entry<'_>> =
-            held.iter().map(|h| kernel::Entry { index: h.0, term: h.1, data: &h.2 }).collect();
-        let chains: Vec<u64> = held.iter().map(|h| h.3).collect();
-        self.step(NodeIn::Back { group: b.group, first: held[0].0, entries: &entries, chains: &chains });
+        let held: Vec<Row> = self.entries(&b.group).range(b.first..=b.last).map(|(_, r)| r.clone()).collect();
+        self.step(NodeIn::Back { group: b.group, rows: &held[held.len().saturating_sub(most)..] });
     }
 
     /// A link comes up; the links closed.
@@ -1107,25 +1097,17 @@ fn d15_a_voter_below_the_floor_is_sent_a_read_back_pinned_until_taken() {
     t.tick(ms + 3);
     assert_eq!(t.out.backs, [], "one read-back at a time a voter");
     // The journal's answer: entries 1 to 3, each with its row.
-    let mut held: Vec<(u64, u64, Vec<u8>, u64)> = Vec::new();
-    for r in rows.values() {
-        if let RowBody::Entry { index, term, batch } = &r.body {
-            held.push((*index, *term, batch.clone(), r.chain));
-        }
-    }
-    assert_eq!(held.iter().map(|h| h.0).collect::<Vec<_>>(), [1, 2, 3]);
-    let entries: Vec<kernel::Entry<'_>> =
-        held.iter().map(|h| kernel::Entry { index: h.0, term: h.1, data: &h.2 }).collect();
-    let chains: Vec<u64> = held.iter().map(|h| h.3).collect();
+    let held: Vec<Row> = rows.values().filter(|r| r.entry().is_some()).cloned().collect();
+    assert_eq!(held.iter().filter_map(Row::entry).map(|e| e.0).collect::<Vec<_>>(), [1, 2, 3]);
     // An answer that stops short of the floor (as an answer to an older
     // read would, the floor risen since) changes nothing, and the read in
     // flight, which ends at 3, stays so: nothing is asked again.
-    t.step(NodeIn::Back { group: g0(), first: 1, entries: &entries[..2], chains: &chains[..2] });
+    t.step(NodeIn::Back { group: g0(), rows: &held[..2] });
     assert_eq!(t.node.kept(1, 0), Some((4, 3)));
     t.tick(ms + 3);
     assert_eq!(t.out.backs, [], "the read is still in flight");
     // An answer from index 1 is kept whole, over the log's start.
-    t.step(NodeIn::Back { group: g0(), first: 1, entries: &entries, chains: &chains });
+    t.step(NodeIn::Back { group: g0(), rows: &held });
     assert_eq!(t.node.kept(1, 0), Some((1, 3)), "below the floor, pinned");
     // Its next answer brings what it lacks.
     let s = t.heard(TO_OTHER, &beat_answer(OTHER_ID, ME_ID, 1));

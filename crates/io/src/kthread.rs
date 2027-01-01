@@ -579,14 +579,7 @@ impl Run {
                     self.read_ahead();
                 }
                 ReadAnswer::Back(b, read) => {
-                    let entries: Vec<kernel::input::Entry<'_>> = read
-                        .entries
-                        .iter()
-                        .map(|(index, term, data)| kernel::input::Entry { index: *index, term: *term, data })
-                        .collect();
-                    let input =
-                        NodeIn::Back { group: b.group, first: read.first, entries: &entries, chains: &read.chains };
-                    self.step(Input::Read, input);
+                    self.step(Input::Read, NodeIn::Back { group: b.group, rows: &read.rows });
                 }
                 ReadAnswer::Log(a, read) => self.fed(a, read),
                 // One asked before its table was lost went with the copy that
@@ -1210,13 +1203,16 @@ impl Run {
             if a.feed.owed {
                 self.step(Input::Read, NodeIn::Log { link, sub, read: LogRead::From { first: r.first, cut: &[] } });
             }
-            for ((index, _, batch), &chain) in r.entries.iter().zip(&r.chains) {
+            for (row, (index, _, batch)) in r.rows.iter().filter_map(|row| Some((row, row.entry()?))) {
                 match held(&self.node) {
-                    Some(f) if f.ask == a.feed.ask && f.next == Some(*index) => {}
-                    Some(f) if f.ask == a.feed.ask && f.next.is_some_and(|n| n > *index) => continue,
+                    Some(f) if f.ask == a.feed.ask && f.next == Some(index) => {}
+                    Some(f) if f.ask == a.feed.ask && f.next.is_some_and(|n| n > index) => continue,
                     _ => break,
                 }
-                self.step(Input::Read, NodeIn::Log { link, sub, read: LogRead::Past { index: *index, batch, chain } });
+                self.step(
+                    Input::Read,
+                    NodeIn::Log { link, sub, read: LogRead::Past { index, batch, chain: row.chain } },
+                );
             }
         }
         self.logs.retain(|(f, _)| (f.link, f.sub) != (link, sub));

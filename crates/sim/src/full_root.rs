@@ -26,7 +26,7 @@
 use crate::exec::Out;
 use crate::full::{FullConfig, FullWorld, In, Msg, ADDRESSES};
 use crate::full_directory::EXTRA;
-use crate::full_disk::{spread, GroupLog, Held, PIECE};
+use crate::full_disk::{spread, GroupLog, PIECE};
 use crate::full_follow::Follow;
 use crate::full_journal::Journal;
 use crate::full_machines::Changes;
@@ -1350,17 +1350,17 @@ impl FullWorld {
 
     /// A read-back's answer ([`crate::full_disk::Disk::back`]); on a shared
     /// root its rows are numbered as a restore's are.
-    pub(crate) fn back(&self, server: u32, b: &Back) -> Option<Vec<Held>> {
-        let batch = |c| {
+    pub(crate) fn back(&self, server: u32, b: &Back) -> Option<Vec<kernel::Row>> {
+        let row = |c| {
             let (j, chain) = row_in(&self.journals, server, c);
-            j.batch(chain)
+            j.node_row(chain)
         };
-        let mut got = self.store[ix(server)].back(b, batch)?;
+        let mut got = self.store[ix(server)].back(b, row)?;
         if self.root.on {
             let rows = self.root_rows(server, (b.group.resource, b.group.group), u64::MAX)?;
             for e in &mut got {
-                let c = if e.3 >> 48 == 0 { at(server, e.3) } else { e.3 };
-                e.3 = (1..).zip(&rows).find(|r| *r.1 == c)?.0;
+                let c = if e.chain >> 48 == 0 { at(server, e.chain) } else { e.chain };
+                e.chain = (1..).zip(&rows).find(|r| *r.1 == c)?.0;
             }
         }
         Some(got)

@@ -387,7 +387,7 @@ impl JournalReader {
             (false, Ask::Top) => (f.next.unwrap_or(1).max(1), false),
         };
         if f.to <= first {
-            return Ok(Some(Some(BackRead { first: f.to, entries: Vec::new(), chains: Vec::new() })));
+            return Ok(Some(Some(BackRead { first: f.to, rows: Vec::new() })));
         }
         let b = Back { group: a.group, voter: 0, first, last: f.to - 1 };
         answered(self.part(&b, !down, mark), None)

@@ -1116,14 +1116,14 @@ fn a_cut_names_each_slot_once_rising_inside_the_slots_and_an_entry_one_batch_at_
 fn a_read_back_s_rows_are_written_and_walked_as_chain_numbers() {
     // The golden file's rows: 40, then steps of 3 and 257.
     let mut out = Vec::new();
-    tape::put_chains(&mut out, &[40, 43, 300]);
+    tape::put_chains(&mut out, [40, 43, 300]);
     assert_eq!(out, [40, 0, 0, 0, 0, 0, 0, 0, 3, 0x81, 2]);
     assert_eq!(tape::chains(&out).collect::<Vec<_>>(), [40, 43, 300]);
     // One row at the last chain number; and the walk stops at bytes it
     // cannot read, or a step past the last.
-    tape::put_chains(&mut out, &[]);
+    tape::put_chains(&mut out, []);
     let mut one = Vec::new();
-    tape::put_chains(&mut one, &[u64::MAX]);
+    tape::put_chains(&mut one, [u64::MAX]);
     assert_eq!(tape::chains(&one).collect::<Vec<_>>(), [u64::MAX]);
     one.push(1);
     assert_eq!(tape::chains(&one).collect::<Vec<_>>(), [u64::MAX]);
@@ -1188,7 +1188,7 @@ fn a_frame_in_its_pointer_form_is_put_back_whole_from_its_rows() {
     // Rows 40, 41 and 300 hold the three batches.
     let chains = [40, 41, 300];
     let mut rows = Vec::new();
-    tape::put_chains(&mut rows, &chains);
+    tape::put_chains(&mut rows, chains);
     let e = Event::Pointed { link: 4, count: 3, rows: &rows, frame: &left };
     let mut out = Vec::new();
     put_event(&mut out, &e);
@@ -1209,7 +1209,7 @@ fn a_frame_in_its_pointer_form_is_put_back_whole_from_its_rows() {
     let none = |c: u64| if c == 300 { None } else { batch_of(c) };
     assert_eq!(tape::put_back(&left, &rows, none, &mut Vec::new()), Err(Bad::NotOneFrame));
     let mut more = Vec::new();
-    tape::put_chains(&mut more, &[40, 41, 300, 301]);
+    tape::put_chains(&mut more, [40, 41, 300, 301]);
     assert_eq!(tape::put_back(&left, &more, batch_of, &mut Vec::new()), Err(Bad::NotOneFrame));
     // A frame with no APPEND leaves nothing out, and is put back as it was.
     let mut ping = Vec::new();
@@ -1313,7 +1313,7 @@ fn a_frame_in_part_holds_its_listed_messages_and_no_byte_of_the_others() {
         }
         let chains: Vec<u64> = (0..count).map(|k| 7 + 2 * k).collect();
         let mut rows = Vec::new();
-        tape::put_chains(&mut rows, &chains);
+        tape::put_chains(&mut rows, chains.iter().copied());
         let batch_of = |c: u64| chains.iter().position(|&x| x == c).map(|k| batches[named[k]].as_slice());
         let mut again = Vec::new();
         tape::put_back(&left, &rows, batch_of, &mut again).unwrap();

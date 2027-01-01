@@ -12,7 +12,6 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::io;
-use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use kernel::{Back, Row, RowBody};
@@ -40,22 +39,15 @@ pub const STEP: u64 = 1 << 18;
 /// How much of a file a read takes at once.
 const CHUNK: usize = 1 << 20;
 
-/// A read-back's answer: the entries from `first` to the read-back's last,
-/// each its index, its term and its batch, and each one's row (DISK 2.3
-/// step 5).
+/// A read-back's answer: the entries from `first` to the read-back's last
+/// (DISK 2.3 step 5).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BackRead {
     /// The first entry's index.
     pub first: u64,
-    /// Each entry: its index, its term and its batch.
-    pub entries: Vec<(u64, u64, Vec<u8>)>,
     /// Each entry's row, by the number `Numbers` gives it.
-    pub chains: Vec<u64>,
+    pub rows: Vec<Row>,
 }
-
-/// An entry as a read of the log keeps it by its index: its term, its row's
-/// number ([`BackRead::chains`]), and its batch.
-type Kept = (u64, u64, Vec<u8>);
 
 /// How a read-back and a log read number a group's rows, over its lines in
 /// the order read (DISK 2.3 step 5): those of one server start, `word`, by
@@ -319,22 +311,18 @@ impl Ask<'_> {
         from: Option<(u64, Place)>,
         last: u64,
         most: u64,
-    ) -> Result<BTreeMap<u64, Kept>, Error> {
+    ) -> Result<BTreeMap<u64, Row>, Error> {
         let (mut own, mut bytes) = (BTreeMap::new(), 0);
         self.walk(f, from.map_or((HEAD, f.first), |p| p.1), &mut |row, _| {
             let mut done = false;
-            match Row::of(row)?.body {
-                RowBody::Cut { from } => {
-                    own.split_off(&from);
-                    bytes = own.values().map(|e: &Kept| wire::num::len64(&e.2)).sum();
-                }
-                body => {
-                    if let Some((i, e)) = entry(body, row.chain.wrapping_add(past), self.back.first..=last) {
-                        bytes += wire::num::len64(&e.2);
-                        done = i == last;
-                        own.insert(i, e);
-                    }
-                }
+            let held = Row::of(row)?;
+            if let RowBody::Cut { from } = held.body {
+                own.split_off(&from);
+                bytes = own.values().map(size).sum();
+            } else if let Some((i, ..)) = held.entry().filter(|e| (self.back.first..=last).contains(&e.0)) {
+                bytes += size(&held);
+                done = i == last;
+                own.insert(i, Row { chain: row.chain.wrapping_add(past), ..held });
             }
             Some(row.chain < f.known.cut || !(done || bytes > most))
         })?;
@@ -393,10 +381,10 @@ impl Ask<'_> {
 /// Where `b`'s top part starts in `kept`: down from its last with no index
 /// missing, to its first or to where one more entry would pass
 /// [`BACK_MOST`]. None while `kept` cannot say.
-fn top(kept: &BTreeMap<u64, Kept>, b: &Back) -> Option<u64> {
+fn top(kept: &BTreeMap<u64, Row>, b: &Back) -> Option<u64> {
     let mut bytes = 0;
     for i in (b.first..=b.last).rev() {
-        bytes += wire::num::len64(&kept.get(&i)?.2);
+        bytes += size(kept.get(&i)?);
         if i != b.last && bytes > BACK_MOST {
             return Some(i + 1);
         }
@@ -407,13 +395,13 @@ fn top(kept: &BTreeMap<u64, Kept>, b: &Back) -> Option<u64> {
 /// Where a feed's piece in `kept` ends: up from its first with no index
 /// missing, at the last entry before one more would pass [`BACK_MOST`];
 /// `end` while `kept` cannot say.
-fn bottom(kept: &BTreeMap<u64, Kept>, end: u64) -> u64 {
+fn bottom(kept: &BTreeMap<u64, Row>, end: u64) -> u64 {
     let (mut bytes, mut next) = (0, None);
-    for (&i, e) in kept {
+    for (&i, row) in kept {
         if next.is_some_and(|n| n != i) {
             return end;
         }
-        bytes += wire::num::len64(&e.2);
+        bytes += size(row);
         if next.is_some() && bytes > BACK_MOST {
             return i - 1;
         }
@@ -423,26 +411,12 @@ fn bottom(kept: &BTreeMap<u64, Kept>, end: u64) -> u64 {
 }
 
 /// A read's answer from `first` on, to the first index missing.
-fn read_of(kept: BTreeMap<u64, Kept>, first: u64) -> BackRead {
-    let (mut entries, mut chains) = (Vec::new(), Vec::new());
-    for (n, (i, (term, chain, batch))) in (first..).zip(kept) {
-        if i != n {
-            break;
-        }
-        entries.push((i, term, batch));
-        chains.push(chain);
-    }
-    BackRead { first, entries, chains }
+fn read_of(kept: BTreeMap<u64, Row>, first: u64) -> BackRead {
+    BackRead { first, rows: (first..).zip(kept).map_while(|(n, (i, row))| (i == n).then_some(row)).collect() }
 }
 
-/// The entry a row holds, by its index, when that is in `of`. A member
-/// change's has no bytes (spec/HEAL.md 2.4) and takes its index as any other
-/// does: a read that left it out would never go past it.
-fn entry(body: RowBody, chain: u64, of: RangeInclusive<u64>) -> Option<(u64, Kept)> {
-    let (index, term, batch) = match body {
-        RowBody::Entry { index, term, batch } => (index, term, batch),
-        RowBody::Member { index, term, .. } => (index, term, Vec::new()),
-        RowBody::Hard { .. } | RowBody::Cut { .. } => return None,
-    };
-    of.contains(&index).then_some((index, (term, chain, batch)))
+/// The bytes of a row's batch. A config entry has none, and counts as an
+/// entry does: a read that left it out would never go past it.
+fn size(row: &Row) -> u64 {
+    row.entry().map_or(0, |e| wire::num::len64(e.2))
 }

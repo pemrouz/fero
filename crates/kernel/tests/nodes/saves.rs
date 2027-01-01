@@ -184,6 +184,73 @@ fn n_saves_a_life_begun_at_a_save_is_the_life_begun_at_the_whole_log() {
     assert!(saved > rows.len(), "{saved} saves at {} lines", rows.len());
 }
 
+/// A leader whose life began at a save never read the entries before it,
+/// config changes among them. It sends them to a server that has none as they
+/// were logged, each change in its place: the journal's rows hold them.
+#[test]
+fn n_saves_entries_before_a_save_reach_a_new_server_with_their_config_changes() {
+    let (x, rows) = founded();
+    let mut old = life(x, &rows, &BTreeMap::new());
+    let mark = rows.last().map_or(0, |r| r.chain);
+    let whole = BTreeMap::from([((x, 0), File { mark, ..save(&mut old, x, 0).expect("nothing waits") })]);
+    let mut t = life(x, &rows, &whole);
+    let (v, me, key) = (t.view((x, 0)), 10, (x, 0));
+    t.by_peer(0, &timeout_now(key, 30, me, v.term));
+    t.durable();
+    t.by_peer(2, &peers::voted(key, 20, me, v.term + 1));
+    assert!(t.view(key).leads, "{:?}", t.view(key));
+    let held: BTreeMap<u64, Row> = rows.iter().filter(|r| r.group.group == 0).fold(BTreeMap::new(), |mut held, r| {
+        if let RowBody::Cut { from } = r.body {
+            held.split_off(&from);
+        }
+        held.extend(r.entry().map(|e| (e.0, r.clone())));
+        held
+    });
+    // Server 0 holds nothing: each entry it lacks is asked of the disk.
+    let refused = |index| {
+        let mut m = Vec::new();
+        let (head, kind) = (peers::head(key, 30, me, v.term + 1), Kind::Entries);
+        let a = wire::raft::Appended {
+            head,
+            index,
+            hint_index: 0,
+            hint_term: 0,
+            kind,
+            refused: true,
+            context: None,
+            unhealthy: false,
+        };
+        wire::raft::put_appended(&mut m, &a).unwrap();
+        m
+    };
+    t.by_peer(0, &refused(v.commit));
+    t.durable();
+    t.tick(1_000);
+    t.tick(1_001);
+    let b = t.out.backs[0].clone();
+    assert_eq!((b.first, b.last, b.voter), (1, v.commit, 0), "what its log does not hold");
+    let list: Vec<Row> = held.values().cloned().collect();
+    t.step(NodeIn::Back { group: b.group, rows: &list });
+    t.by_peer(0, &peers::appended(key, (30, me, v.term + 1), 0, Kind::Heartbeat, None));
+    let mut got = Vec::new();
+    for (_, f) in t.out.frames.iter().filter(|f| f.0 == peers::LINK) {
+        for m in frame::read(f, frame::CAP).unwrap().messages() {
+            if let Ok(wire::raft::Raft::Append(a)) = wire::raft::read(m.verb, m.flags, m.body, u64::MAX) {
+                got.extend(a.entries().filter_map(|e| match e.data {
+                    wire::raft::Data::Member(c) => Some((e.index, c)),
+                    _ => None,
+                }));
+            }
+        }
+    }
+    let changes = held.values().filter_map(|r| match r.body {
+        RowBody::Member { index, change, .. } => Some((index, change)),
+        _ => None,
+    });
+    let want: Vec<_> = changes.collect();
+    assert_eq!((got, want.len()), (want, 5), "the founding, two learners, the joint config and its leave");
+}
+
 /// The main thread reads a group as of its last take, and a group that has
 /// loaded rows and changes none wakes it for no take: so its rows stand as
 /// one left them.

@@ -26,7 +26,7 @@ use alloc::vec::Vec;
 
 use kernel::flow;
 use kernel::opens::{StoreAsk, CREATE};
-use kernel::{Dials, Entry, Known, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape, Threads};
+use kernel::{Dials, Known, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape, Threads};
 use wire::answer::Member;
 use wire::frame;
 use wire::num::{ix64, len64, put_varint, Reader};
@@ -307,13 +307,10 @@ impl Solo {
 
     /// A read-back's answer: a group's entries from `first` to `last`.
     fn back(&mut self, group: Group, first: u64, last: u64) {
-        let held = self.journal.entries(group, first, last);
-        if held.is_empty() {
-            return;
+        let rows = self.journal.entries(group, first, last);
+        if !rows.is_empty() {
+            self.step(NodeIn::Back { group, rows: &rows });
         }
-        let entries: Vec<Entry<'_>> = held.iter().map(|h| Entry { index: h.0, term: h.1, data: &h.2 }).collect();
-        let chains: Vec<u64> = held.iter().map(|h| h.3).collect();
-        self.step(NodeIn::Back { group, first, entries: &entries, chains: &chains });
     }
 
     /// A reopen's rows, in pieces: every one to chain number `last`.

@@ -92,10 +92,6 @@ impl GroupLog {
     }
 }
 
-/// An entry a read-back's answer holds: its index, its term, its batch and
-/// its row's chain number.
-pub type Held = (u64, u64, Vec<u8>, u64);
-
 /// Each group's log, by resource and group.
 pub type Logs = BTreeMap<([u8; 16], u16), GroupLog>;
 
@@ -278,22 +274,22 @@ impl Disk {
     /// page cache holds): the group's entries from its first to its last
     /// as the journal holds them after its cut rows, and, when their
     /// batches pass [`PIECE`], the top part, whole entries ending at the
-    /// last, one at least. Each is its index, its term, its batch and its
-    /// row's chain number. None when the log does not hold every index
+    /// last, one at least. None when the log does not hold every index
     /// asked: the next tick asks again.
     #[must_use]
-    pub fn back<'a>(&self, b: &Back, batch: impl Fn(u64) -> Option<&'a [u8]>) -> Option<Vec<Held>> {
+    pub fn back(&self, b: &Back, row: impl Fn(u64) -> Option<Row>) -> Option<Vec<Row>> {
         let log = self.written.get(&(b.group.resource, b.group.group))?;
-        let mut out: Vec<Held> = Vec::new();
+        let mut out: Vec<Row> = Vec::new();
         let mut bytes = 0u64;
         for index in (b.first..=b.last).rev() {
-            let &(term, chain) = log.entries.get(&index)?;
-            let batch = batch(chain)?;
-            if !out.is_empty() && bytes + len64(batch) > PIECE {
+            let &(_, chain) = log.entries.get(&index)?;
+            let row = Row { chain, ..row(chain)? };
+            let batch = row.entry().map_or(0, |e| len64(e.2));
+            if !out.is_empty() && bytes + batch > PIECE {
                 break;
             }
-            bytes += len64(batch);
-            out.push((index, term, batch.to_vec(), chain));
+            bytes += batch;
+            out.push(row);
         }
         out.reverse();
         (!out.is_empty()).then_some(out)
@@ -827,10 +823,11 @@ mod tests {
         let mut d = Disk::default();
         d.wrote(&rows);
         let b = Back { group: G, voter: 1, first: 1, last: 4 };
-        let got: Vec<(u64, u64)> = d.back(&b, |c| j.batch(c)).unwrap().iter().map(|e| (e.0, e.3)).collect();
+        let got = d.back(&b, |c| j.node_row(c)).unwrap();
+        let got: Vec<(u64, u64)> = got.iter().map(|r| (r.entry().unwrap().0, r.chain)).collect();
         assert_eq!(got, [(2, 2), (3, 3), (4, 4)], "the top part under 1 MiB");
         let b = Back { group: G, voter: 1, first: 4, last: 5 };
-        assert_eq!(d.back(&b, |c| j.batch(c)), None, "an index not held");
+        assert_eq!(d.back(&b, |c| j.node_row(c)), None, "an index not held");
     }
 
     #[test]

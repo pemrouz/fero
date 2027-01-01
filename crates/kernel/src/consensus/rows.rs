@@ -58,6 +58,17 @@ pub enum RowBody {
 }
 
 impl Row {
+    /// The entry it holds: its index, its term and its batch, which a config
+    /// entry has none of.
+    #[must_use]
+    pub fn entry(&self) -> Option<(u64, u64, &[u8])> {
+        match &self.body {
+            RowBody::Entry { index, term, batch } => Some((*index, *term, batch)),
+            RowBody::Member { index, term, .. } => Some((*index, *term, &[])),
+            RowBody::Cut { .. } | RowBody::Hard { .. } => None,
+        }
+    }
+
     /// Its bytes in the journal: SHAPES 6.3's head, then its body (an
     /// entry's head and batch, a cut's 16 bytes, a hard state's 24). What
     /// `io` writes, and what Node spends of a thread's free space

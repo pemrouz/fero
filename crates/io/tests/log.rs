@@ -91,9 +91,9 @@ fn feed(ask: Ask, to: u64, next: Option<u64>) -> LogAsk {
 
 /// A piece's indexes and batches.
 fn got(read: &BackRead) -> Vec<(u64, Vec<u8>)> {
-    assert_eq!(read.entries.len(), read.chains.len());
-    assert!(read.entries.first().is_none_or(|e| e.0 == read.first), "the first is the first fed");
-    read.entries.iter().map(|e| (e.0, e.2.clone())).collect()
+    let got: Vec<_> = read.rows.iter().map(|r| r.entry().expect("an entry's row")).collect();
+    assert!(got.first().is_none_or(|e| e.0 == read.first), "the first is the first fed");
+    got.iter().map(|e| (e.0, e.2.to_vec())).collect()
 }
 
 /// Group `GA`'s entries of `rows` from `from` to `to`, by index.
@@ -188,7 +188,7 @@ fn each_ask_reads_across_segments_as_the_journal_holds_it() {
     assert_eq!(got(&read), want(&all, 1, 37));
     // Below 1 the log holds nothing: an empty piece whose first is 1.
     let read = log(&r, &feed(Ask::Top, 1, None), mark).unwrap();
-    assert_eq!((read.first, read.entries.len()), (1, 0));
+    assert_eq!((read.first, read.rows.len()), (1, 0));
     // Past the log's end, none is held.
     assert_eq!(log(&r, &feed(Ask::From(0), 60, Some(45)), mark), None);
     j.stop();
@@ -267,7 +267,7 @@ fn ask_once(r: &JournalReader, all: &[Row], mark: u64, draw: &mut Draw) {
     // Up, a piece may end sooner, where entries an older segment held of a
     // tail cut since filled it.
     let piece = if kind < 2 {
-        &whole[..fits(whole.iter().map(|e| e.1.len())).min(read.entries.len().max(1))]
+        &whole[..fits(whole.iter().map(|e| e.1.len())).min(read.rows.len().max(1))]
     } else {
         &whole[whole.len() - fits(whole.iter().rev().map(|e| e.1.len()))..]
     };
@@ -322,7 +322,7 @@ fn a_long_log_is_read_about_once_whatever_its_pieces() {
                 true => log(&r, &feed(Ask::From(1), 161, Some(next)), 160),
                 false => back(&r, 1, last, 160),
             };
-            let n = wire::num::len64(&read.unwrap().entries);
+            let n = wire::num::len64(&read.unwrap().rows);
             (next, last) = if up { (next + n, last) } else { (next, last - n) };
             pieces += 1;
         }

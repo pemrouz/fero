@@ -47,7 +47,7 @@
 //! every batch up to its group's applied index.
 
 use crate::exec::{Change, Chaos, Out, World};
-use crate::full_disk::{Disk as Store, Held, Piece, Post};
+use crate::full_disk::{Disk as Store, Piece, Post};
 use crate::full_feed::LogPiece;
 use crate::full_found::known;
 use crate::full_journal::{Journal, Rot};
@@ -64,7 +64,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use kernel::flow::Dials;
-use kernel::{Entry, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Tape};
+use kernel::{LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Tape};
 use wire::answer::Member;
 use wire::frame;
 use wire::line::item;
@@ -469,8 +469,7 @@ pub(crate) enum In {
         chain: u64,
     },
     /// The durable mark, by the thread's own number, a read-back's answer
-    /// (each entry its index, term, batch and chain number) and a restore's
-    /// piece.
+    /// and a restore's piece.
     Durable {
         own: u64,
     },
@@ -484,7 +483,7 @@ pub(crate) enum In {
     },
     Back {
         group: Group,
-        entries: Vec<Held>,
+        rows: Vec<kernel::Row>,
     },
     Boot(Group, Piece),
     /// A run of a group's saved rows (`full_saves.rs`).
@@ -1487,17 +1486,17 @@ impl FullWorld {
         }
         self.store_out(server, thread, &mut o.stores, out);
         for b in o.backs.drain(..) {
-            let Some(entries) = self.back(server, &b) else { continue };
+            let Some(rows) = self.back(server, &b) else { continue };
             out.trace.u8(T_BACK);
             out.trace.varint(u64::from(server));
             out.trace.varint(u64::from(b.group.group));
-            out.trace.varint(entries[0].0);
-            out.trace.varint(len64(&entries));
+            out.trace.varint(rows[0].entry().map_or(0, |e| e.0));
+            out.trace.varint(len64(&rows));
             self.counters.backs += 1;
-            for e in &entries {
-                self.rot.read(server, e.3);
+            for r in &rows {
+                self.rot.read(server, r.chain);
             }
-            self.servers[k].threads[ix(thread)].queue.push_back(In::Back { group: b.group, entries });
+            self.servers[k].threads[ix(thread)].queue.push_back(In::Back { group: b.group, rows });
         }
         self.serve_restores(server, out);
         // No server of a world takes another's folder: each look passes at
@@ -1644,14 +1643,9 @@ impl FullWorld {
             In::Durable { own } => (NodeIn::Durable { chain: *own }, 64),
             In::Store { resource, form, id } => (NodeIn::Store { resource: *resource, form: *form, id: *id }, 64),
             In::Free(p) => (p.input(), room_for(36)),
-            In::Back { group, entries } => {
-                let es: Vec<Entry<'_>> = entries.iter().map(|e| Entry { index: e.0, term: e.1, data: &e.2 }).collect();
-                let chains: Vec<u64> = entries.iter().map(|e| e.3).collect();
-                let first = entries[0].0;
+            In::Back { group, rows } => {
                 // The chain numbers go on the tape, each at most 10 bytes.
-                let room = 128 + 10 * len64(&chains);
-                let input = NodeIn::Back { group: *group, first, entries: &es, chains: &chains };
-                return self.node_step(server, thread, input, room, out);
+                (NodeIn::Back { group: *group, rows }, 128 + 10 * len64(rows))
             }
             In::Boot(group, p) => {
                 (NodeIn::Boot { group: *group, first: p.first, last: p.last, end: p.end, rows: &p.rows }, 128)

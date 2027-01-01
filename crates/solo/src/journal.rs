@@ -15,10 +15,6 @@ use wire::tape::{Ends, Group};
 /// reads them.
 const PIECE: u64 = 1 << 20;
 
-/// An entry of a log: its index, its term, its batch and its row's chain
-/// number.
-pub(crate) type Held = (u64, u64, Vec<u8>, u64);
-
 /// The rows, from chain number 1.
 #[derive(Debug, Default)]
 pub struct Journal {
@@ -76,22 +72,16 @@ impl Journal {
         last
     }
 
-    /// Entry `index` of a group's log: its term, its batch, empty for one
-    /// that is Raft's own, and its row's chain number.
-    pub(crate) fn entry(&self, group: Group, index: u64) -> Option<(u64, &[u8], u64)> {
+    /// The row of entry `index` of a group's log.
+    pub(crate) fn entry(&self, group: Group, index: u64) -> Option<&Row> {
         let log = self.logs.get(&(group.resource, group.group))?;
         let &chain = log.get(ix64(index.checked_sub(1)?))?;
-        match &self.rows[ix64(chain - 1)].body {
-            RowBody::Entry { term, batch, .. } => Some((*term, batch, chain)),
-            RowBody::Member { term, .. } => Some((*term, &[], chain)),
-            RowBody::Cut { .. } | RowBody::Hard { .. } => unreachable!("solo: a log's index names entries"),
-        }
+        self.rows.get(ix64(chain - 1))
     }
 
-    /// A group's entries from `first` to `last`, those it holds.
-    pub(crate) fn entries(&self, group: Group, first: u64, last: u64) -> Vec<Held> {
-        let held = |i: u64| self.entry(group, i).map(|(term, batch, chain)| (i, term, batch.to_vec(), chain));
-        (first..=last).map_while(held).collect()
+    /// The rows of a group's entries from `first` to `last`, those it holds.
+    pub(crate) fn entries(&self, group: Group, first: u64, last: u64) -> Vec<Row> {
+        (first..=last).map_while(|i| self.entry(group, i).cloned()).collect()
     }
 
     /// Every row to chain number `last` in a reopen's pieces: each its first

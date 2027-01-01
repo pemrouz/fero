@@ -703,13 +703,12 @@ fn the_reader_keeps_up_with_the_segments() -> Result<(), String> {
                 .collect();
             check!(got == want, "step {step}: the restore to {mark} gave {:?}", chains(&got));
         }
-        let mut log: Vec<(u64, u64, Vec<u8>)> = Vec::new();
+        let mut log: Vec<&RowBody> = Vec::new();
         for row in held.iter().filter(|r| r.group == GA) {
             match &row.body {
-                RowBody::Entry { index, term, batch } => log.push((*index, *term, batch.clone())),
-                RowBody::Member { index, term, .. } => log.push((*index, *term, Vec::new())),
-                RowBody::Cut { from } => log.retain(|e| e.0 < *from),
+                RowBody::Cut { from } => log.truncate(usize::try_from(from - 1).unwrap_or(0)),
                 RowBody::Hard { .. } => {}
+                entry => log.push(entry),
             }
         }
         let most = u64::try_from(log.len()).unwrap_or(0);
@@ -725,7 +724,9 @@ fn the_reader_keeps_up_with_the_segments() -> Result<(), String> {
             let (a, b) = (usize::try_from(first - 1).unwrap_or(0), usize::try_from(last).unwrap_or(0));
             log[a..b].to_vec()
         });
-        check!(got.flatten().map(|g| g.entries) == want, "step {step}: {first} to {last} under {mark}");
+        let got = got.flatten();
+        let got = got.as_ref().map(|g| g.rows.iter().map(|r| &r.body).collect());
+        check!(got == want, "step {step}: {first} to {last} under {mark}");
         backs += 1;
     }
     j.stop();

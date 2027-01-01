@@ -307,7 +307,7 @@ fn a_follower_gives_each_line_once_as_the_log_grows() -> Result<(), String> {
     for (first, last) in [(1, 3), (entries - 1, entries)] {
         let b = Back { group: G0, voter: 0, first, last };
         let read = f.reader.back(&b, 0).map_err(|e| e.to_string())?.flatten();
-        let read = read.map(|r| (r.first, r.entries.len()));
+        let read = read.map(|r| (r.first, r.rows.len()));
         check!(read == Some((first, usize::try_from(last - first + 1).unwrap())), "{first} to {last} reads {read:?}");
     }
     Ok(())
