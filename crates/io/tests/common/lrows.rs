@@ -1434,9 +1434,8 @@ fn bound_bell() -> Bell {
     b
 }
 
-/// Every handle this process may open but one, which a dial after takes. A
-/// thread that just started may give one back a moment later, so they are
-/// all taken once a pause frees none.
+/// Every handle this process may open but one, which a dial after takes: all
+/// are held once a pause frees none, as a thread that just started may do.
 pub fn every_handle_but_one() -> Result<Vec<std::fs::File>, String> {
     let (mut held, mut full) = (Vec::new(), 0);
     loop {
