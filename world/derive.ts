@@ -10,11 +10,16 @@
 // A source slot's cursor is the record its done stream's highest mark names: a bare mark at the
 // name's home slot, sent once every write of every record of the slot up to it was answered.
 //
-// The monitors, at the seed's end: D-once, D-fold, D-answer, D-bare, which holds each done mark to
-// what it says, and D-done, whose check the heal waits on: each slot's cursor is at its last change
-// record. After every outside step, D-lost, over the committed logs as the copy with the highest
-// commit holds them, read as they grow; at each `expired` stop, D-stop. And 5.3's reach counts.
+// On `derive-rows` it is given the row after and before each record instead, and writes the one to
+// `o:k`, or removes it, the other to `p:k`, and the guarded `u:k`.
+//
+// The monitors, at the seed's end: D-once, D-fold, D-answer, D-rows, which holds each row given to
+// the log, D-bare, which holds each done mark to what it says, and D-done, whose check the heal
+// waits on: each slot's cursor is at its last change record. After every outside step, D-lost, over
+// the committed logs as the copy with the highest commit holds them, read as they grow; at each
+// `expired` stop, D-stop. And 5.3's reach counts.
 import { type Given, Loop } from '../server/derive/derive.ts'
+import { type Around } from '../server/derive/rows.ts'
 import type { Runner } from '../server/types.ts'
 import { DONE_PART, homeSlot, namePart, sid } from '../server/derive/issue.ts'
 import { type Main } from '../server/main.ts'
@@ -38,7 +43,7 @@ const ROW_REFUSALS: Readonly<Record<string, number>> = { conflict: 50, 'absent-r
 interface Out { readonly row: string, readonly o: number, readonly w: number }
 
 /** One of `fn`'s writes for a record, as planned: its row, and what it writes there. */
-interface Planned { readonly row: string, readonly kind: 'value' | 'remove' | 'seq' | 'guarded' }
+interface Planned { readonly row: string, readonly kind: 'value' | 'remove' | 'seq' | 'guarded' | 'row' | 'prev' }
 
 /**
  * `fn`'s writes for a record at row `k`: a function of the record alone, so D-lost reads them from
@@ -52,6 +57,12 @@ export const plan = (k: string, remove: boolean, value: unknown): Planned[] => {
   if (typeof value === 'number' && value % 4 === 0) out.push({ row: `u:${k}`, kind: 'guarded' })
   return out
 }
+
+/** `fn`'s writes for a record at row `k` where it is given rows. */
+const rowPlan = (k: string): Planned[] => (k.startsWith('x') ? [] : [{ row: `o:${k}`, kind: 'row' }, { row: `p:${k}`, kind: 'prev' }, { row: `u:${k}`, kind: 'guarded' }])
+
+/** A value as text, an object's fields in order of their names. */
+const text = (v: unknown): string => JSON.stringify(v, (_k, x: unknown) => (typeof x === 'object' && x !== null && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x)) ?? 'absent'
 
 /** Each planned write's output slot and its `w` there, counted per slot. */
 const outsOf = (p: readonly Planned[]): Out[] => {
@@ -108,10 +119,18 @@ export class Derivation {
   readonly h = namePart(NAME)
   /** The world's time, milliseconds since 1970: when each answer came. */
   readonly #now: () => number
+  /** Whether `fn` is given the source's rows (`derive-rows`). */
+  readonly rows: boolean
+  /** With rows, what `fn` was given with each record, `<s>/<q>`: the row after and before it, as text. */
+  readonly #given = new Map<string, string>()
 
-  constructor(now: () => number) {
+  constructor(now: () => number, rows = false) {
     this.#now = now
+    this.rows = rows
   }
+
+  /** `fn`'s writes for a record at row `k`, read from the record alone. */
+  #plan(k: string, remove: boolean, value: unknown): Planned[] { return this.rows ? rowPlan(k) : plan(k, remove, value) }
 
   /**
    * Each source record `fn` ran, `<s>/<q>`: its outputs, the same in every run, how many runs, the
@@ -154,15 +173,16 @@ export class Derivation {
   readonly #home = homeSlot(NAME)
 
   /** `fn` for one life of server `at`, on its main thread and its handle of the target. */
-  fn(at: number, main: Main, target: ServerOpened): (e: Given) => Promise<void> {
-    return async (e) => {
+  fn(at: number, main: Main, target: ServerOpened): (e: Given, rows?: Around) => Promise<void> {
+    return async (e, rows) => {
       const k = e.partition
       const s = slotOfText(k)
       const q = readVersionText(e.version).seq
-      const planned = plan(k, e.rec.type === 'remove', e.value)
+      if (this.rows) this.#rowsGiven(at, `${s}/${q}`, rows as Around)
+      const planned = this.#plan(k, e.rec.type === 'remove', e.value)
       const writes = planned.map((x) => ({
         row: x.row,
-        value: x.kind === 'remove' ? undefined : x.kind === 'seq' ? q : e.value,
+        value: x.kind === 'remove' ? undefined : x.kind === 'seq' || (x.kind === 'guarded' && this.rows) ? q : x.kind === 'row' ? rows?.row : x.kind === 'prev' ? rows?.prev ?? null : e.value,
         guard: x.kind === 'guarded' ? e.version : null,
       }))
       if (q % 8 === 0) {
@@ -192,6 +212,14 @@ export class Derivation {
         })
       })
     }
+  }
+
+  /** Notes the rows given with a record; another run of it must be given the same. */
+  #rowsGiven(at: number, key: string, { row, prev }: Around): void {
+    const now = `${text(row)} after ${text(prev)}`
+    const before = this.#given.get(key) ?? now
+    this.#given.set(key, before)
+    if (before !== now) this.fault ??= `monitor: D-rows: server ${at} was given record ${key} with ${now}, where an earlier run had ${before}`
   }
 
   /** Notes one run of record `s`/`q`; another run must have made the same outputs. */
@@ -356,7 +384,7 @@ export class Derivation {
           // As fn's entry reads it: a value only for a whole-row update.
           const c = body.change
           const whole = c.type === 'update' && c.path.length === 0 && c.at === null
-          const outs = outsOf(plan(row, c.type === 'remove', whole ? c.value : undefined))
+          const outs = outsOf(this.#plan(row, c.type === 'remove', whole ? c.value : undefined))
           if (outs.length === 0) continue
           const s = slotOfStep(row)
           let list = this.#owed.get(s)
@@ -443,6 +471,14 @@ export class Derivation {
   check(source: Fold, target: Fold, running = true): void {
     const red = (text: string): never => { throw new DeriveRed(`monitor: ${text}`) }
     if (this.fault !== null) red(this.fault.replace(/^monitor: /, ''))
+    // D-rows: what `fn` was given with each record is the log's fold right after and before it.
+    for (const vs of this.rows ? source.rows.values() : []) {
+      for (const [i, v] of vs.entries()) {
+        const key = `${v.rec.slot}/${v.seq}`, got = this.#given.get(key)
+        const want = `${text(v.value)} after ${text(vs[i - 1]?.value)}`
+        if (got !== undefined && got !== want) red(`D-rows: record ${key} was given with ${got}, where the log has ${want}`)
+      }
+    }
     const gone = this.stops > 0 && !running
     const points = this.points(source, target)
     const cursors = new Map(points.map((p) => [p.s, p.d]))
@@ -515,12 +551,12 @@ export class Derivation {
     const fold = new Map<string, string>()
     for (const [row, vs] of source.rows) {
       const v = vs[vs.length - 1]?.value
-      if (!row.startsWith('x') && v !== undefined) fold.set(`o:${row}`, JSON.stringify(v))
+      if (!row.startsWith('x') && v !== undefined) fold.set(`o:${row}`, text(v))
     }
     const got = new Map<string, string>()
     for (const [row, vs] of target.rows) {
       const v = vs[vs.length - 1]?.value
-      if (row.startsWith('o:') && v !== undefined) got.set(row, JSON.stringify(v))
+      if (row.startsWith('o:') && v !== undefined) got.set(row, text(v))
     }
     for (const [row, v] of fold) if (got.get(row) !== v) red(`D-fold: ${row} is ${got.get(row) ?? 'absent'}, where the source's fold through fn gives ${v}`)
     for (const [row, v] of got) if (!fold.has(row)) red(`D-fold: ${row} is ${v}, where the source's fold through fn gives none`)

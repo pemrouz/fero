@@ -29,7 +29,7 @@ export const JUDGED: readonly string[] = ['j0', 'j1', 'j4', 'j5']
 interface On { readonly resource: string, readonly rows: readonly string[] }
 /** What a configuration's judged writes go to, and the rows of each partition there; null on one that makes none. */
 export const judgedOn = (config: ConfigName): On | null =>
-  config === 'judge' ? { resource: 'orders', rows: [''] } : inRooms(config) ? { resource: 'rooms', rows: ['a', 'b', 'j0'] } : null
+  config === 'judge' || config === 'derive-rows' ? { resource: 'orders', rows: [''] } : inRooms(config) ? { resource: 'rooms', rows: ['a', 'b', 'j0'] } : null
 /** The most writes a client has out at once. */
 const OUT_MOST = 4
 

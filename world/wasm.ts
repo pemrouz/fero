@@ -12,8 +12,8 @@ import { fileURLToPath } from 'node:url'
 /** The repo's root. */
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
-/** The configurations. `lapse`, `text-key`, `reads`, `checked`, `judge`, `grouped` and `past` have no world of their own: each runs `base`'s, `reads` `disk`'s, and the last four `methods`' (`rustIndex`). */
-export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'still', 'disk', 'lapse', 'text-key', 'grow', 'heal', 'wipe', 'short', 'quiet', 'directory', 'dirhost', 'pace', 'log', 'reads', 'checked', 'judge', 'grouped', 'past', 'shared-root', 'root-gone'] as const
+/** The configurations. `lapse`, `text-key`, `reads`, `checked`, `judge`, `grouped`, `past` and `derive-rows` have no world of their own: each runs `base`'s, `reads` `disk`'s, and the last five `methods`' (`rustIndex`). */
+export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'still', 'disk', 'lapse', 'text-key', 'grow', 'heal', 'wipe', 'short', 'quiet', 'directory', 'dirhost', 'pace', 'log', 'reads', 'checked', 'judge', 'grouped', 'past', 'derive-rows', 'shared-root', 'root-gone'] as const
 export type ConfigName = typeof CONFIGS[number]
 
 /** The module's worlds, by their index: crates/sim's `FullConfig::ALL` (test/dash.test.ts holds the two equal). */
@@ -39,9 +39,9 @@ export type Pause = 'behind' | 'cut' | 'cut-one'
 /**
  * What each configuration is (the world's `FullConfig`; server/DESIGN.md 2.1, 5.1). `methods`
  * (2.9) is `base`'s world with no scripted frames, where the TypeScript clients call the methods
- * each server life gives `totals`. `ring` is its `flow` ring's cap in bytes, where its `world` has another.
+ * each server life gives `totals`. `rows`: its derivers are given the source's rows. `ring` is its `flow` ring's cap in bytes, where its `world` has another.
  */
-export const CONFIG: Record<ConfigName, { servers: number, clients: number, resources: readonly string[], scripted: boolean, derivers: readonly number[], pause?: Pause, after?: number, world?: ConfigName, points?: boolean, names?: number, ring?: number }> = {
+export const CONFIG: Record<ConfigName, { servers: number, clients: number, resources: readonly string[], scripted: boolean, derivers: readonly number[], pause?: Pause, after?: number, world?: ConfigName, points?: boolean, names?: number, rows?: boolean, ring?: number }> = {
   // `points` (server/DESIGN.md 2.13): each life asks fresh points.
   base: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], points: true },
   solo: { servers: 1, clients: 1, resources: ['orders'], scripted: false, derivers: [] },
@@ -65,6 +65,9 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   cut: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1], pause: 'cut', points: true },
   // `cut-one` and `behind` pause after 16 records, not 4.
   'cut-one': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'cut-one', after: 16 },
+  // The deriver's page 2.10: `judge`'s writes of every kind to `orders`, whose derivers are given
+  // its rows, one of them stopping as on `behind`, and a ring that every start reads below.
+  'derive-rows': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [0, 1], pause: 'behind', after: 16, world: 'methods', rows: true, ring: 1 << 10 },
   // The recorder's (RECORDER 5.4): three servers, one client, `orders` alone, no chaos; its
   // app makes the sets (`Still`, app.ts) and the runner leaves it out of the default list.
   still: { servers: 3, clients: 1, resources: ['orders'], scripted: false, derivers: [] },
@@ -153,10 +156,10 @@ export const OWED: readonly ConfigName[] = ['heal', 'wipe', 'dirhost', 'root-gon
 /**
  * The configurations a bare run and the sweep take: all but `still`, whose seed is 10,000 sets
  * (RECORDER 5.4), `grow`, `short`, `quiet`, `directory`, `pace`, `log`, `reads`, `checked`, `judge`,
- * `grouped`, `past` and `shared-root`, until their 1,000 seeds are kept (spec/HEAL.md 5.1, spec/SURFACE.md 5.1,
+ * `grouped`, `past`, `derive-rows` and `shared-root`, until their 1,000 seeds are kept (spec/HEAL.md 5.1, spec/SURFACE.md 5.1,
  * spec/LOG.md, spec/READS.md, spec/RULES.md 6, spec/DISK.md 5.1), and those `OWED`.
  */
-export const SEEDED: readonly ConfigName[] = CONFIGS.filter((c) => !['still', 'grow', 'short', 'quiet', 'directory', 'pace', 'log', 'reads', 'checked', 'judge', 'grouped', 'past', 'shared-root'].includes(c) && !OWED.includes(c))
+export const SEEDED: readonly ConfigName[] = CONFIGS.filter((c) => !['still', 'grow', 'short', 'quiet', 'directory', 'pace', 'log', 'reads', 'checked', 'judge', 'grouped', 'past', 'derive-rows', 'shared-root'].includes(c) && !OWED.includes(c))
 
 /** The Rust half's index of a configuration's world: its own, or that of the world it is made from. */
 export const rustIndex = (config: ConfigName): number => MODULE_WORLDS.indexOf(CONFIG[config].world ?? config)

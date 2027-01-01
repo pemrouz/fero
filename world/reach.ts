@@ -109,7 +109,7 @@ const zero = <K extends string>(word: string, x: Ran, sum: Readonly<Record<K, nu
 }
 
 /** The derivers' reach a configuration of 5.3's table must show, beside (a) to (e). */
-const DERIVE_MUST: Readonly<Partial<Record<ConfigName, readonly (keyof Reach)[]>>> = { crash: ['f'], two: [], behind: ['i'], cut: ['g'], 'cut-one': ['h'] }
+const DERIVE_MUST: Readonly<Partial<Record<ConfigName, readonly (keyof Reach)[]>>> = { crash: ['f'], two: [], behind: ['i'], cut: ['g'], 'cut-one': ['h'], 'derive-rows': ['i'] }
 
 /** The `q` quantile of `xs`, the nearest rank: p99 of 200 is the 198th. */
 const quantile = (xs: readonly number[], q: number): number => {

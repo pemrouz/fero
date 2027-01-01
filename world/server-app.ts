@@ -88,6 +88,7 @@ import { derive } from '../server/derive/index.ts'
 import type { Keep } from './app.ts'
 import { byCheck, worldCheck } from './checked.ts'
 import { type Given } from '../server/derive/derive.ts'
+import { type Around } from '../server/derive/rows.ts'
 import type { Runner } from '../server/types.ts'
 import { type Derivation, NAME, SOURCE, TARGET } from './derive.ts'
 import { type Pause } from './wasm.ts'
@@ -548,14 +549,14 @@ export class ServerApp {
     const inner = d.fn(this.at, this.#main, target)
     let ran = 0
     // The life's pause, once fn has run its records.
-    const fn = this.#pause === null ? inner : async (e: Given): Promise<void> => {
-      await inner(e)
+    const fn = this.#pause === null ? inner : async (e: Given, rows?: Around): Promise<void> => {
+      await inner(e, rows)
       if (++ran !== this.#after || this.#paused) return
       this.#paused = true
       this.#stopAndWrite()
     }
     try {
-      this.#runner = derive(this.#handles.get(SOURCE), target, fn, { name: NAME })
+      this.#runner = derive(this.#handles.get(SOURCE), target, fn, { name: NAME, rows: d.rows })
       this.runners.push(this.#runner)
     } catch (e) {
       // The deriver's fault, which the runner reads after the open monitor: an open resolved too

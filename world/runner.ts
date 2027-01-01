@@ -385,7 +385,7 @@ export class Runner {
     this.#lag = null
     this.reach = null
     this.clientReach = null
-    this.#derivation = this.#o.clients === 'typescript' && CONFIG[config].derivers.length > 0 ? new Derivation(() => this.#now) : null
+    this.#derivation = this.#o.clients === 'typescript' && CONFIG[config].derivers.length > 0 ? new Derivation(() => this.#now, CONFIG[config].rows === true) : null
     this.largest7 = 0
     this.#outputs = config === 'text-key' ? this.#outputMonitor : null
     this.#outputs?.begin()
