@@ -204,7 +204,9 @@ impl Drop for Saver {
 }
 
 /// The saver's loop: every kernel thread's save under way, by the thread.
+/// Before its first it gives back the room dead starts left.
 fn serve(tables: &Arc<Tables>, rx: &Receiver<(u64, Given)>) {
+    let _ = tables.give_back();
     let mut under: BTreeMap<u64, Under> = BTreeMap::new();
     loop {
         let (thread, given) = match rx.try_recv() {

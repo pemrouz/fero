@@ -12,5 +12,5 @@ totals.data.connect((sold) => {
 for await (const line of readline.createInterface({ input: process.stdin })) {
   const [what, n] = line.split(' ')
   // A sale is a row of its own, never changed again.
-  if (what && n) await sales.data[crypto.randomUUID()].set({ what, n: Number(n) })
+  if (what && n) await sales.data[fero.id()].set({ what, n: Number(n) })
 }

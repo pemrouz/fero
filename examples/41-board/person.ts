@@ -55,7 +55,7 @@ const commands: Record<string, (id: string, ...words: string[]) => unknown> = {
   // List and place change together. A merge would make a removed card again: `present` stops that.
   move: (id, l, before) => card[id].set(op.merge({ list: l, place: placeIn(l, id, before) }), { if: { present: true } }),
   // Each comment is a field of its own in the card's `comments`, so two at once never meet.
-  comment: (id, ...text) => card[id].comments[crypto.randomUUID()].set({ who, at: Date.now(), text: text.join(' ') }),
+  comment: (id, ...text) => card[id].comments[fero.id()].set({ who, at: Date.now(), text: text.join(' ') }),
   // The new tags depend on the old ones. If someone tags in between, fero runs this again.
   tag: (id, tag) => card[id].tags.set((tags = []) => !tag || tags.includes(tag) ? undefined : [...tags, tag]),
   remove: (id) => card[id].remove(),

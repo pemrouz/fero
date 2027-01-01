@@ -39,6 +39,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 
 use crate::clock;
+use crate::disk;
 use crate::hold::{id_of, Hold, Log, Says, Taken, Takes, Waits};
 use crate::journal::Feed;
 use crate::lease::{live_starts, Error};
@@ -46,6 +47,7 @@ use crate::look::Watch;
 use crate::naps::Pace;
 use crate::offsets::Offsets;
 use crate::port::{Bell, Taker};
+use crate::root::word_of;
 use crate::saves::SavedRows;
 use crate::seen::Seen;
 use crate::segment::{full, AGAIN};
@@ -756,6 +758,26 @@ impl Tables {
         let live = live_starts(&*t.disk, &t.me, t.dials, &t.log())?;
         let beside = live.into_iter().filter(|(_, h)| t.beside(&h.record));
         Ok(beside.map(|(word, h)| (word, h.address)).collect())
+    }
+
+    /// Gives the disk back the room that each start whose process is gone had
+    /// reserved in its log files and never wrote (DISK 2.8).
+    ///
+    /// # Errors
+    /// The disk's error, where the folder cannot be read. A file whose room
+    /// does not go back keeps it.
+    pub(crate) fn give_back(&self) -> io::Result<()> {
+        let (d, log) = (&*self.takes.disk, self.takes.log());
+        let files = d.list(&log)?.into_iter().filter(|name| name.split_once('-').and_then(|n| word_of(n.0)).is_some());
+        for name in files {
+            // Its writer's while that lives: one that only looks dead may yet
+            // write here.
+            let _ = d.open_write(&log.join(name)).and_then(|h| match d.hold(&h)? {
+                true => disk::give_back(d, &h),
+                false => Ok(()),
+            });
+        }
+        Ok(())
     }
 
     /// Whether group `g` of `name`, which is free, is this start's to take: it

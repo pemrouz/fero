@@ -20,7 +20,7 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     console.log(`history: 100 at first, ${money[me]} now`)
     continue
   }
-  const send = { id: crypto.randomUUID(), from: me, to, amount: Number(amount), at: Date.now() }
+  const send = { id: fero.id(), from: me, to, amount: Number(amount), at: Date.now() }
   try {
     // If its server dies the money may have moved. Asking again is safe, since the send has an id.
     await all.send(send, { retry: true })

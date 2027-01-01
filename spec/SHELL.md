@@ -207,7 +207,7 @@ A segment is 64 MiB (`segment`), reserved at full size before it is named (`jour
 
 The segment maker keeps one spare ahead: `<word>-spare-<n>`, with its header, reserved, flushed, and its folder flushed (`journal.11`). When a round leaves less than `margin` (5 MiB) in the segment, the journal thread asks for the next one, named by the next chain number, and then makes its own flush. The maker fills in the spare's head, flushes it, renames it `<word>-<chain>`, flushes the folder and makes the next spare, beside the journal's own flush; if it is late the journal thread waits. It keeps the reserve too, for when no spare can be made (`journal.13`, `.14`; HEAL 2.11).
 
-Before its first write into a new segment the journal thread flushes what is left in the old one. A row never crosses two segments: a round starts only with a margin left, and a margin holds the round's cap and the largest row (an entry with a batch of 1 MiB). `Dials::check` refuses dials that break this. A clean stop removes the spare and the reserve.
+Before its first write into a new segment the journal thread flushes what is left in the old one. A row never crosses two segments: a round starts only with a margin left, and a margin holds the round's cap and the largest row (an entry with a batch of 1 MiB). `Dials::check` refuses dials that break this. A clean stop removes the spare and the reserve, and gives the disk back the segment's room past its last row ([DISK](DISK.md) 2.8).
 
 #### When the disk fails
 

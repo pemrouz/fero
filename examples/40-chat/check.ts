@@ -3,7 +3,7 @@
 //
 // 1. A line a member typed is shown once to everyone in the room, or its sender was told it was
 //    not sent. What a member saw before their process died, everyone sees.
-// 2. A message is shown in its own room alone.
+// 2. A message is shown in its own room alone, and in one order to everyone there.
 // 3. A member who stops leaves the "here" list at once, and one whose process died soon after.
 //    Nobody else ever leaves it: not when a server dies, and not when they start again at once
 //    after a crash of their own.
@@ -80,9 +80,9 @@ await check(import.meta, async (t) => {
     })
   }
   await until('bob to have as many messages as ann', () => spoken(bob2).length >= spoken(ann).length)
-  const tea = spoken(ann).sort()
-  same('what bob was shown', spoken(bob2).sort(), tea)
-  same('what ann was shown twice', tea.filter((l, i) => l === tea[i - 1]), [])
+  const tea = spoken(ann)
+  same('what bob was shown', spoken(bob2), tea)
+  same('what ann was shown twice', tea.filter((l, i) => tea.indexOf(l) !== i), [])
   same('what ann was shown of cake', tea.filter((l) => l.startsWith('dan')), [])
   same('what a dead member saw and ann did not', [...spoken(bob), ...spoken(cat)].filter((l) => !tea.includes(l)), [])
   same('what dan was shown twice, or of tea', spoken(dan).filter((l, i, all) => all.indexOf(l) !== i || !l.startsWith('dan')), [])
@@ -96,7 +96,7 @@ await check(import.meta, async (t) => {
   await shows(moved, '-- here: ann, dan')
   for (const text of ['one', 'two', 'three']) bob2.type(text)
   await shows(moved, '-- unread: tea 3')
-  same('what ann was shown in cake', spoken(moved).sort(), spoken(dan).sort())
+  same('what ann was shown in cake', spoken(moved), spoken(dan))
 
   // Bob's laptop is closed. Cat, back again, sees him go.
   const cat2 = t.start('member', 'cat', 'tea')
@@ -123,7 +123,7 @@ await check(import.meta, async (t) => {
   await cat2.sees('bob: back')
   await shows(cat2, '-- here: bob, cat')
   await until('bob to have as many messages as cat', () => spoken(bob2).length >= spoken(cat2).length)
-  same('what bob was shown at the end', spoken(bob2).sort(), spoken(cat2).sort())
+  same('what bob was shown at the end', spoken(bob2), spoken(cat2))
   await bob2.stop()
 })
 // One that a failed check left running would keep this process from ending.

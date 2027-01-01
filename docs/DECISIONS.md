@@ -1462,6 +1462,30 @@ Consequences:
 - Copies on several computers come with the stage that starts servers on them, under a word of its own.
 - A run made with `--copies` is refused by name and nothing in its folder is touched: its rows stay in the old form.
 
+## V5-118 — A server waits as it opens a table it knows nothing about (2027-01-01; the owner's pick)
+
+Context: a server's folder may lack a table's first entry while another server has the table. Opened at once, the table shows no rows though it has some, and a write to it times out until another server opens it. And where every other server has closed the table, there is nobody to ask.
+
+Decision: **the open waits until another server answers**, however long that is, and comes back with the real rows. A table that is founded anew waits for nobody.
+
+Consequences:
+- The simulated world's `directory` runs no longer ask that such an open ends, where no live machine has the table ([HEAL](../spec/HEAL.md) 5.1). Every other open must end as before.
+
+## V5-119 — Seven test rules ask for less than they did (2027-01-01; the owner's pick)
+
+Context: seven rules of the tests were red on runs where the code had done what its page says. In five the rule misread the run; one world setting was a case that no server can have; and one count held only where two servers came at the same moment. Each was changed after its red run, which the owner alone may allow.
+
+Decision: **the seven stay as they now are.**
+
+Consequences, each with what it still catches:
+- `M-move`, its cursor: a picture behind what the client had already been handed is no place it held, if its link was lost in that tick. Any picture that the client took is.
+- `M-move`, its record of the servers left: it starts again for a partition that the whole had covered (`selection.5`).
+- `CL3`: a partition's `SUB` is judged by whether it was sent after the whole's picture came, not by its tick.
+- `run-writes`: a handler's write sent less than one wait ago is under way. One that never ends is red.
+- `churn`, a thread a group: a link's queue holds 256 bytes, not 128, so the largest batch of a seed fits it.
+- The recorder's row: a tick or a note of free space may stand between a call and its record.
+- Two servers that come to one with six groups: four moves or five, where it was four.
+
 ## V5-121 — A log read from a time can save its place at every change (2027-01-01; the owner's pick)
 
 Context: a loop over `changes({ from: { time } })` saves `cursor` and goes on from it later. Each group of a table has its own log, and the first change after the time may come to one group long before it comes to another. Two ways were put side by side: the cursor is there at each change from the first, and a read that goes on from it may give a change stamped at or before the time again, since a cursor carries no time; or it is exact to the time, and there only once every group has a change after it.

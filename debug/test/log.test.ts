@@ -7,13 +7,17 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fero, type Spawned } from '../../server/index.ts'
+import { Reader } from '../../client/src/codec/num.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 import { draws } from '../../client/test/script.ts'
 import { endAll, ownDir, port, until } from '../../server/test/real.ts'
 import { Folder, Unreadable } from '../disk.ts'
+import { eventsOf } from '../events.ts'
 import { type Line, Log, NotHere, byMethod, keyOf } from '../log.ts'
 import { Servers } from '../source.ts'
 
+/** A thread's look at the clock, as a recording has it (SHAPES 11.10). */
+const TICK = 3
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-debug-log-'))
 after(() => { endAll(); fs.rmSync(scratch, { recursive: true, force: true }) })
 
@@ -172,8 +176,18 @@ test('who asked: a client\'s write or call, by its method\'s name, refused or no
     for (const l of servers.lines()) assert.deepEqual(servers.story(l).map((h) => h.what), l.table === 'seats' ? ['asked', 'ended', 'logged'] : ['asked', 'logged'], 'one server, which led')
     const ends = servers.lines({ table: 'seats' }).map((l) => servers.story(l).find((h) => h.what === 'ended')!)
     assert.deepEqual(ends.map(({ code, value }) => [code === 0, value]), [[true, undefined], [true, undefined], [false, 'taken'], [true, undefined], [true, undefined]])
-    assert.ok(servers.lines().every((l) => servers.story(l).every((h) => h.server === dir)))
+    assert.ok(servers.lines().every((l) => servers.story(l).every((h) => h.server === host)))
+    // A server that stops in the tick of its last write led too: its recording ends with that tick.
+    const last = servers.lines().reduce((a, b) => (b.time > a.time ? b : a)), runs = path.join(dir, 'runs')
     servers.close()
+    for (const f of (fs.readdirSync(runs, { recursive: true }) as string[]).filter((f) => /tape-\d+-\d+$/.test(f)).map((f) => path.join(runs, f))) {
+      const later = [...eventsOf(f)].find((e) => e.kind === TICK && new Reader(e.body, 8).u64OrBig() > last.time)
+      if (later !== undefined) fs.truncateSync(f, later.at)
+    }
+    const short = new Servers([dir])
+    short.more()
+    assert.deepEqual(short.story(last).map((h) => h.what), ['asked', 'logged'])
+    short.close()
   } finally {
     server.child.kill('SIGKILL')
   }
@@ -230,7 +244,7 @@ test('three servers, one killed while it writes: their folders together give the
     return log
   }
   /** Which of them logged the newest line. */
-  const leaderOf = async (at: string[]): Promise<number> => {
+  const leaderOf = async (at: readonly string[]): Promise<number> => {
     const s = new Servers(at)
     let led: string | null = null
     await until('a leader on the recordings', () => {
@@ -240,7 +254,7 @@ test('three servers, one killed while it writes: their folders together give the
       return led !== null
     })
     s.close()
-    return at.indexOf(led!)
+    return hosts.indexOf(led!)
   }
   try {
     await until('the servers', () => servers.every((s) => s.out.includes('up')))
@@ -277,19 +291,23 @@ test('three servers, one killed while it writes: their folders together give the
     // What the killed server took in its last 200 ms went with its recording, and so did who asked it:
     // none of the writes after the kill. Those a live server hands to its recording a little later.
     const written = ({ record: { body } }: Line): number => (body.kind === 'change' ? (plain(body.change.value) as { n: number }).n : 0)
+    /** Where a line was logged, if a folder shows its ask come there. */
+    const loggedAt = (l: Line): string | null => {
+      const story = all3.story(l), { server } = story.find((h) => h.what === 'logged')!
+      return story.some((h) => (h.what === 'asked' || h.what === 'passed on') && h.server === server) ? server : null
+    }
     await until('who asked each write after the kill', () => {
       all3.more()
-      return all3.lines({ table: 'stock' }).every((l) => l.asked !== null || written(l) < 400)
+      return all3.lines({ table: 'stock' }).every((l) => written(l) < 400 || (l.asked !== null && loggedAt(l) !== null))
     }, 5_000)
     const names = new Set<string>()
     for (const l of all3.lines({ table: 'stock' })) {
       if (l.record.body.kind !== 'change') continue
       if (l.asked === null && written(l) >= 200 && written(l) < 400) continue
       assert.ok(l.asked?.from === 'client' && l.asked.method === null, 'a client asked')
-      const story = all3.story(l)
-      const logged = story.find((h) => h.what === 'logged')!
-      names.add(logged.server!)
-      assert.ok(story.some((h) => (h.what === 'asked' || h.what === 'passed on') && h.server === logged.server), JSON.stringify(story))
+      const story = all3.story(l), at = loggedAt(l)
+      assert.ok(at !== null, JSON.stringify(story))
+      names.add(at)
       for (const h of story) {
         if (h.what === 'asked') assert.ok(Math.abs(h.time - l.time) < 20_000)
       }

@@ -299,7 +299,7 @@ test('each call of three real servers, one killed, does the same again, and agai
     if (l.asked === null || n > 20) continue
     const found = log.call(l)
     // The killed one's last 200 ms are on no disk.
-    if (found === null && log.story(l).some((h) => h.server === dirs[0])) continue
+    if (found === null && log.story(l).some((h) => h.server === hosts[0])) continue
     assert.ok(found !== null && 'call' in found, `${l.table} ${l.index}`)
     // One with no method on its line is its call's own write.
     assert.ok(l.asked.method === null ? ['both', 'move'].includes(found.call.method) : found.call.method === l.asked.method)
@@ -348,7 +348,7 @@ test('each call of three real servers, one killed, does the same again, and agai
   const here = new Set(whole.filter((c) => (c.turns[0] as Turn).event >= begins - 1).map(nameOf))
   const gone = late.lines().filter((l) => {
     const [came, more] = late.story(l).filter((h) => h.what === 'asked')
-    return l.asked !== null && l.asked.from !== 'own' && l.asked.method !== null && more === undefined && !(came?.server === root && here.has(`${l.asked.link}.${l.asked.ask}`))
+    return l.asked !== null && l.asked.from !== 'own' && l.asked.method !== null && more === undefined && !(came?.server === hosts[dirs.indexOf(root)] && here.has(`${l.asked.link}.${l.asked.ask}`))
   })
   assert.ok(gone.length > 0)
   for (const l of gone.slice(0, 20)) assert.deepEqual(late.call(l), { lacks: 'start' })

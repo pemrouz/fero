@@ -24,6 +24,16 @@ fn row(name: &str) {
 }
 
 #[test]
+fn a_start_s_room_never_written_goes_back() {
+    row("a_start_s_room_never_written_goes_back");
+}
+
+#[test]
+fn a_start_that_only_looks_dead_keeps_the_room_it_writes_in() {
+    row("a_start_that_only_looks_dead_keeps_the_room_it_writes_in");
+}
+
+#[test]
 fn a_table_founded_after_its_follower_began_is_followed() {
     row("a_table_founded_after_its_follower_began_is_followed");
 }

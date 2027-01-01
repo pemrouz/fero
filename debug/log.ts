@@ -27,6 +27,8 @@ export interface Ask {
   readonly row?: readonly Step[]
   /** The newest this many, and not all. */
   readonly last?: number
+  /** None a leader took before this time, in milliseconds since 1970. */
+  readonly since?: number
 }
 
 /** A row right after a line and right before it; undefined where there was none. */
@@ -66,7 +68,7 @@ class Group {
 export const keyOf = (r: LogRecord): readonly Step[] =>
   r.body.kind === 'change' ? r.body.change.rows : r.body.kind === 'outcome' ? r.body.rows : []
 
-const begins = (key: readonly Step[], row: readonly Step[]): boolean => row.every((s, i) => key[i] === s)
+export const begins = (key: readonly Step[], row: readonly Step[]): boolean => row.every((s, i) => key[i] === s)
 
 /** Whether a method on a row wrote a record, or the row's `ttl` did: those are in the leader's own stream. */
 export const byMethod = (r: LogRecord): boolean => r.body.kind === 'change' && r.body.numbers.stream === 0n
@@ -155,15 +157,12 @@ export class Log {
     return g
   }
 
-  /** The tables found, by name. */
-  get tables(): string[] { return [...new Set(this.#groups.map((g) => g.table))].sort() }
-
   /**
    * The lines asked for, oldest first; none for fero's own records (SHAPES 8). Lines of two groups have no order of their own: they are
    * told by their leaders' clocks, and a group's own lines always in its log's order.
    */
   lines(ask: Ask = {}): Line[] {
-    const by = ask.last === undefined ? 1 : -1
+    const { since } = ask, by = ask.last === undefined && since === undefined ? 1 : -1
     const text = textOf(ask.row ?? [])
     const walks = this.#groups.filter((g) => ask.table === undefined || g.table === ask.table).map((g) => new Walk(g, by, text))
     const out: Line[] = []
@@ -175,7 +174,7 @@ export class Log {
         const ahead = next === null ? -1 : (w.batch.head.time - (next.batch as Batch).head.time) * by
         if (ahead < 0 || (ahead === 0 && by === -1)) next = w
       }
-      if (next === null) break
+      if (next === null || since !== undefined && (next.batch as Batch).head.time < since) break
       for (const l of next.lines()) if (ask.row === undefined ? l.record.body.kind !== 'skipped' : keyOf(l.record).length > 0 && begins(keyOf(l.record), ask.row)) out.push(l)
       if (ask.last !== undefined && out.length >= ask.last) break
       next.step()
@@ -184,13 +183,18 @@ export class Log {
     return out.slice(0, ask.last).reverse()
   }
 
+  #record(at: Place): { g: Group, batch: Batch, rec: LogRecord } {
+    const g = this.#group(at), batch = g.batch(at.index), rec = batch?.records[at.k]
+    if (batch === null || rec === undefined) throw new NotHere(`${at.table}/${at.group}:${at.index}.${at.k} is no line`)
+    return { g, batch, rec }
+  }
+
+  /** The key a line is about. */
+  keyAt(at: Place): readonly Step[] { return keyOf(this.#record(at).rec) }
+
   /** The row a line is about, right after the line and right before it, by the client's own fold. */
   row(at: Place): RowAt {
-    const g = this.#group(at)
-    const batch = g.batch(at.index)
-    const rec = batch?.records[at.k]
-    if (rec === undefined) throw new NotHere(`${at.table}/${at.group}:${at.index}.${at.k} is no line`)
-    const key = keyOf(rec)
+    const { g, batch, rec } = this.#record(at), key = keyOf(rec)
     if (key.length === 0) return { row: undefined, prev: undefined }
     const text = textOf(key)
     // Back to the last line before it that says the whole row, then forward from there.

@@ -71,7 +71,7 @@ test('three servers: rows from other terminals, a server killed, new code, and a
   await until('the watcher is caught up', () => w.out.length >= 2)
   w.child.kill('SIGINT')
   assert.equal(await w.code, 0)
-  assert.deepEqual(w.out.map((l) => { const { version: _, ...e } = JSON.parse(l) as Record<string, unknown>; return e }),
+  assert.deepEqual(w.out.map((l) => { const { version: _, time: __, ...e } = JSON.parse(l) as Record<string, unknown>; return e }),
     [{ type: 'add', row: 'o-2', value: { item: 'milk' } }, { type: 'remove', row: 'o-2' }])
 
   // Ctrl-C: a clean stop, and nothing left.

@@ -47,7 +47,7 @@ Now try three things:
 - `typing` is written with `{ ttl: '3s' }`. A row that ends by itself needs no timer on any screen.
 - The deriver in `server.ts` counts each message once, also when a server dies. Unread is that count
   less how many messages the member was shown, kept in the row `seen.<name>`.
-- Each member gets the messages of every room, and picks their own room's. A client cannot ask for
-  some of the rows yet.
-- Messages sent within a moment may change places on a screen, even two of one member. fero keeps
-  an order for each row, not for a room. On the start they are sorted by their senders' clocks.
+- Messages are kept in rooms with `rows: 'grouped'`, as in [17](../17-rooms/README.md). A member has
+  a link on their own room, so no message of another room is sent to them.
+- Everyone sees a room's messages in one order, a member who comes late too. fero gives each write in
+  a room a higher version than the one before, so nobody's clock has a say.
