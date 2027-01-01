@@ -47,7 +47,7 @@ export interface Rec {
   readonly rows: readonly string[]
   /** A change's value: the value set, or undefined for a remove; for a field write, the field's. */
   readonly value: unknown
-  /** A change's field steps: none for a whole row, one or two for a field write (`churn`, `judge`). */
+  /** A change's field steps: none for a whole row, one to three for a field write (`churn`, `judge`). */
   readonly path: readonly string[]
   /** An outcome's refusal code, or null. */
   readonly refusal: number | null
@@ -79,14 +79,15 @@ export const GROUPED: readonly string[] = ['rooms', 'halls']
 export const partOf = (row: string): string => row.split('/', 1)[0] as string
 
 /**
- * A row key's steps as the fold names it, with its field steps: none, or one or two text steps
- * for a field write (`churn`, `judge`); a key of another shape throws. `room` is an outcome's,
+ * A row key's steps as the fold names it, with its field steps: none, or up to three text steps
+ * for a field write (`churn`, `judge`), a push's item one below its array's two; a key of another
+ * shape throws. `room` is an outcome's,
  * which may be a room's.
  */
 const rowOf = (resource: string, rows: readonly (string | number)[], path: readonly (string | number)[], what: string, room = false): { row: string, rows: string[], path: string[] } => {
   const steps = GROUPED.includes(resource) ? 2 : 1
-  if ((rows.length !== steps && !(room && rows.length === 1)) || path.length > 2 || [...rows, ...path].some((p) => typeof p !== 'string')) {
-    throw new LogFault(`${what}: a key of ${rows.length} row steps and ${path.length} field steps, where the world's apps write a whole row at ${steps} text steps, or a field at most two steps down`)
+  if ((rows.length !== steps && !(room && rows.length === 1)) || path.length > 3 || [...rows, ...path].some((p) => typeof p !== 'string')) {
+    throw new LogFault(`${what}: a key of ${rows.length} row steps and ${path.length} field steps, where the world's apps write a whole row at ${steps} text steps, or a field at most three steps down`)
   }
   return { row: rows.join('/'), rows: rows as string[], path: path as string[] }
 }

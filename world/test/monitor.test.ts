@@ -403,9 +403,12 @@ test('the log is read strictly: another group, a gap in the offsets, bytes after
   const inserted: LogRecord = { seq: 1, more: NONE, tail: NONE, body: { kind: 'change', numbers: { stream: S1, number: 1, floor: 0 }, change: { type: 'insert', rows: ['p3'], path: [], at: 0, value: 5 } } }
   assert.throws(() => readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [inserted] }])), (e: unknown) => e instanceof LogFault && /a change of type insert/.test(e.message))
   const deep = { ...change(1, S1, 1, 'p3', 5) }
-  // One or two field steps read; three do not, nor a number step.
-  deep.body = { kind: 'change', numbers: { stream: S1, number: 1, floor: 0 }, change: { type: 'update', rows: ['p3'], path: ['a', 'b', 'c'], at: null, value: 5 } }
-  assert.throws(() => readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [deep] }])), (e: unknown) => e instanceof LogFault && /3 field steps/.test(e.message))
+  // One to three field steps read, a push's item in an array two steps down the deepest; four do not, nor a number step.
+  const at = (path: string[]): void => { deep.body = { kind: 'change', numbers: { stream: S1, number: 1, floor: 0 }, change: { type: 'update', rows: ['p3'], path, at: null, value: 5 } } }
+  at(['a', 'b', '0'])
+  assert.deepEqual(readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [deep] }])).records[0]?.path, ['a', 'b', '0'])
+  at(['a', 'b', 'c', 'd'])
+  assert.throws(() => readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [deep] }])), (e: unknown) => e instanceof LogFault && /4 field steps/.test(e.message))
   deep.body = { kind: 'change', numbers: { stream: S1, number: 1, floor: 0 }, change: { type: 'update', rows: ['p3'], path: [0], at: null, value: 5 } }
   assert.throws(() => readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [deep] }])), (e: unknown) => e instanceof LogFault && /1 field steps/.test(e.message))
   // A field's remove reads, as a remove that names its field.
