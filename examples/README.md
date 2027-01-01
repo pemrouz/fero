@@ -43,6 +43,7 @@ grows by about 65 MB a server at each start. To start from nothing, stop them an
 | 14 | [rules](14-rules/README.md) | the server says what a row may be, and every write is held to it |
 | 15 | [page](15-page/README.md) | a web page reads and writes live, with the same calls |
 | 16 | [test-world](16-test-world/README.md) | your tests run your servers and clients with no process to start, and move the time |
+| 17 | [rooms](17-rooms/README.md) | rows that belong together are read, watched and emptied together |
 
 ## Several servers
 
@@ -71,7 +72,6 @@ Each waits for a part of fero that is still being built.
 |---|---|
 | sorted, filtered and summed views in a client | operators on a client's rows (2.5) |
 | a row as it was | `past` (2.12) |
-| rooms: rows inside a row | rows in two levels |
 | locks, queues, and a retry that cannot land twice | the libraries |
 | 21, a server lost for good, and the group heals | healing ([HEAL](../spec/HEAL.md) 2.18) |
 | how the servers are doing, and a run step by step | `f.cluster` (2.8) and the debugger (2.14) |
