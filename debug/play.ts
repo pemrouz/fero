@@ -17,7 +17,6 @@ import { depthOf } from '../client/src/shape.ts'
 import type { Stream } from '../client/src/stream.ts'
 import { Unread } from '../client/src/unread.ts'
 import type { Check } from '../server/check.ts'
-import { readInput } from '../server/calls.ts'
 import { putQuestion } from '../server/handler/ask.ts'
 import type { Given } from '../server/handler/given.ts'
 import { type Methods, fits, namesOf } from '../server/handler/methods.ts'
@@ -26,7 +25,7 @@ import { type Own, Run } from '../server/handler/run.ts'
 import { Step } from '../server/handler/step.ts'
 import { Room } from '../server/rows.ts'
 import { putAnswer } from './answer.ts'
-import { type Call, type Turn, bare, readOf } from './cut.ts'
+import { type Call, type Cut, type Turn, bare, plainAsk, plainEnd } from './cut.ts'
 import { type Given as Gave, readRootEnd } from './entries.ts'
 import { type Question, putSaid, readQuestions } from './questions.ts'
 
@@ -170,7 +169,7 @@ const bodyOf = ({ item, more, call }: Ask): Uint8Array => bytesOf((w) => {
 const askBytes = (a: Ask): Uint8Array => bytesOf((w) => { putAsk(w, a) })
 
 /** A call on the root, its own asks and its end held to those made then. */
-const playRun = async (call: Call, { methods }: Code, host: Host, gives: Gives, held: Held, refusal: readonly [number, string] | null, differ: (what: string) => void, at: (t: Turn) => void): Promise<void> => {
+const playRun = async (call: Cut, { methods }: Code, host: Host, gives: Gives, held: Held, refusal: readonly [number, string] | null, differ: (what: string) => void, at: (t: Turn) => void): Promise<void> => {
   const { table: name, rows } = call, depth = depthOf(rows)
   let now = call.turns[0]?.time ?? 0, takes = call.turns[0]?.from ?? 0, drains = false
   let client = null as Client | null
@@ -182,7 +181,7 @@ const playRun = async (call: Call, { methods }: Code, host: Host, gives: Gives, 
   const copy = new Copy({
     name, depth, groupOf: () => 0,
     room: new Room(name, depth, (q, buf) => {
-      const got = call.read(takes, readOf(readInput(0, q, 0)).question)
+      const got = call.read(takes, q)
       if (got === undefined) {
         differ('a read of its rows its run did not make there')
         throw new Error('a read the run did not make')
@@ -214,7 +213,7 @@ const playRun = async (call: Call, { methods }: Code, host: Host, gives: Gives, 
   let hint = null as number | null, { learned } = call
   const teach = (): void => {
     if (hint === null || learned === null) return
-    client?.deliver(0, frameOf({ ...learned, ask: hint, code: DONE, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null }))
+    client?.deliver(0, frameOf({ check: learned, ask: hint, stage: 0, code: DONE, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, home: null }))
     hint = null
   }
   const own = (): Own => {
@@ -236,8 +235,10 @@ const playRun = async (call: Call, { methods }: Code, host: Host, gives: Gives, 
     client?.tick(now)
     for (const a of drains ? drained() : []) {
       if (a.kind === 'hint') continue
-      numbers.set(`${a.callId}/${a.copy}`, a.ask)
-      did.asks.push(bare(a))
+      // A plain call knows one copy of each: whichever its client sent last is the one answered.
+      numbers.set(`${a.callId}/${call.plain ? 0 : a.copy}`, a.ask)
+      if (!call.plain) did.asks.push(bare(a))
+      else if (a.copy === 0) did.asks.push(plainAsk(a))
     }
   }
   for (const [i, t] of call.turns.entries()) {
@@ -251,7 +252,7 @@ const playRun = async (call: Call, { methods }: Code, host: Host, gives: Gives, 
       // A read out of time ends before the step's takes; all else comes once they are in.
       takes = x.kind === 'ended' && x.code !== 0 ? t.from : t.takes
       if (x.kind === 'learned') {
-        learned = x.answer
+        learned = x.check
         teach()
       }
       if (x.kind === 'answer') client?.deliver(0, frameOf({ ...x.answer, ask: numbers.get(`${x.to}/${x.copy}`) ?? 0 }))
@@ -281,12 +282,12 @@ const playRun = async (call: Call, { methods }: Code, host: Host, gives: Gives, 
     if (end !== undefined) held.ends++
     if (did.end === null && end !== undefined) throw new Differs('its end: none where the run made one')
     if (did.end !== null && end === undefined) throw new Differs('its end: one the run did not make')
-    if (did.end !== null && end !== undefined && !isDeepStrictEqual(readRootEnd(did.end), end)) throw new Differs('its end')
+    if (did.end !== null && end !== undefined && !isDeepStrictEqual(call.plain ? plainEnd(readRootEnd(did.end)) : readRootEnd(did.end), end)) throw new Differs('its end')
   }
 }
 
 /** Runs `call` again with `code`, up to the first thing that differs. */
-export const play = async (call: Call, code: Code, host: Host): Promise<Played> => {
+export const play = async (call: Cut, code: Code, host: Host): Promise<Played> => {
   const held: Held = { questions: 0, asks: 0, ends: 0 }
   let turn = call.turns[0] as Turn, first: string | null = null
   const differ = (what: string): void => { first ??= what }

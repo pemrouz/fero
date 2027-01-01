@@ -2,7 +2,7 @@
 // given back (debug/DESIGN.md 2.4): what the call was asked, then step by step what it was told and
 // what it did. What the kernel gave is on no recording: a replay of the life's kernel gives it
 // (spec/RECORDER.md 2.7), call by call. A call so cut runs again alone (play.ts).
-import type { Answer } from '../client/src/codec/answer.ts'
+import { type Answer, type CheckAnswer, NO_LEADER_HINT } from '../client/src/codec/answer.ts'
 import { type Ask, readAsk } from '../client/src/codec/ask.ts'
 import type { Step } from '../client/src/codec/change.ts'
 import { ASK } from '../client/src/codec/frame.ts'
@@ -10,7 +10,8 @@ import { Reader, sameBytes } from '../client/src/codec/num.ts'
 import { readText } from '../client/src/codec/text.ts'
 import type { Rows } from '../client/src/shape.ts'
 import { ANSWERS, CALL, MORE, OPENED, readItems } from '../server/items.ts'
-import { KIND } from '../server/calls.ts'
+import { KIND, readInput } from '../server/calls.ts'
+import type { ReadQuery } from '../server/line.ts'
 import { END, type Given, NOTES, type Note, type RootEnd, entriesOf, readNotes, readRootEnd } from './entries.ts'
 import { type Question, type Said, questionsOf, readSaid } from './questions.ts'
 
@@ -30,7 +31,7 @@ export interface LineCall {
 export type Told =
   | { readonly kind: 'said', readonly said: Said }
   | { readonly kind: 'answer', readonly to: number, readonly copy: number, readonly answer: Answer }
-  | { readonly kind: 'learned', readonly answer: Answer }
+  | { readonly kind: 'learned', readonly check: CheckAnswer }
   | { readonly kind: 'ended', readonly read: number, readonly code: number }
 
 /** What a call did: a question, on a row; on the root each copy of an ask of its own, and its end. */
@@ -68,15 +69,19 @@ export interface Call {
   readonly given: Given[]
   readonly turns: Turn[]
   /** What its server's client knew of the resource as it came up, which each own ask waits for; null for nothing yet. */
-  readonly learned: Answer | null
+  readonly learned: CheckAnswer | null
   /** How long its server's client waited for an answer before it sent a write again, in ms; null where it sent none. */
   readonly span: number | null
-  /** Call 6's answer to this question of `takes` takes, or undefined: no handler asked it then. */
-  readonly read: (takes: number, question: string) => Uint8Array | undefined
+  /** Whether it has its handler's own acts alone (`plain`, saved.ts), without what its client added to send them. */
+  readonly plain: boolean
 }
 
+/** A call as its life has it: with the bytes call 6 gave for `q` after `takes` takes, or undefined, since no handler asked it then. */
+export interface Cut extends Call { readonly read: Reads }
+export type Reads = (takes: number, q: ReadQuery) => Uint8Array | undefined
+
 /** A read's resource, by its number, and its question. Its room is left out: one that found it too small asks the same again. */
-export const readOf = (body: Uint8Array): { resource: number, question: string } => {
+const readOf = (body: Uint8Array): { resource: number, question: string } => {
   const r = new Reader(body), resource = r.varint()
   r.varint()
   return { resource, question: Buffer.from(body.subarray(r.at)).toString('hex') }
@@ -90,14 +95,30 @@ const callKey = (link: number, ask: number): string => `${link}:${ask}`
 /** An own ask but for its number on the line and its resource's check, which are its server's client's. */
 export const bare = (a: Ask): Ask => ({ ...a, ask: 0, check: null })
 
+/** A stream and an id that stand for any other. */
+export const SOME_STREAM = 1n
+export const SOME_ID = new Uint8Array(16)
+
+/** An own ask as its handler made it: what its client added to send it, its numbers and its time, is no act of the handler's, and another fero may choose others. */
+export const plainAsk = (a: Ask): Ask => ({ ...bare(a), resource: SOME_ID, numbers: { stream: SOME_STREAM, number: 0, floor: 0, before: 0 }, copy: 0, timeLeft: 0 })
+
+/** A run's end, without where its own asks wrote, which its server adds. */
+export const plainEnd = (e: RootEnd): RootEnd => ({ ...e, places: null })
+
 /** A resource of the life, by its name; its id once its open is done. */
 interface Res { readonly name: string, readonly number: number, rows: Rows, id: Uint8Array | null }
 
+/** A server's address in a call's answers: a call's own client has the line alone, so a saved call names none. */
+export const SOMEWHERE = '-'
+export const NOBODY = { peer: 0n, id: SOME_ID, address: SOMEWHERE }
+/** A resource's check without its servers. */
+const serverless = (c: CheckAnswer): CheckAnswer => ({ ...c, groups: c.groups.map((g) => ({ ...g, members: [NOBODY], leader: NO_LEADER_HINT })) })
+
 /** The calls of one server life, in the order they came up, from its line calls in theirs. */
-export const cut = (line: readonly LineCall[]): Call[] => {
-  const calls: Call[] = [], byCall = new Map<string, Call>(), byStream = new Map<bigint, Call>()
+export const cut = (line: readonly LineCall[]): Cut[] => {
+  const calls: Cut[] = [], byCall = new Map<string, Cut>(), byStream = new Map<bigint, Cut>()
   const byNumber = new Map<number, Res>(), closed: Res[] = []
-  const learned = new Map<string, Answer>()
+  const learned = new Map<string, CheckAnswer>()
   // A hand-in's notes are of the step it ends, so they are known before the walk.
   const notes = new Map<string, Given[]>(), ends: Extract<Note, { kind: 'ended' }>[] = []
   const answers = new Map<string, Uint8Array>()
@@ -163,11 +184,12 @@ export const cut = (line: readonly LineCall[]): Call[] => {
     const { check } = said
     const name = check === null ? undefined : named((x) => x.id !== null && sameBytes(x.id, check.resource))?.name ?? a.check?.name
     if (name !== undefined && !learned.has(name)) {
-      learned.set(name, said)
-      for (const c of calls) if (c.on.length === 0 && c.table === name && c.turns.at(-1)?.did.at(-1)?.kind !== 'end') tell(c, { kind: 'learned', answer: said })
+      const known = serverless(check as CheckAnswer)
+      learned.set(name, known)
+      for (const c of calls) if (c.on.length === 0 && c.table === name && c.turns.at(-1)?.did.at(-1)?.kind !== 'end') tell(c, { kind: 'learned', check: known })
     }
     const call = byStream.get(a.numbers.stream)
-    if (call !== undefined) tell(call, { kind: 'answer', to: a.callId, copy: a.copy, answer: said })
+    if (call !== undefined) tell(call, { kind: 'answer', to: a.callId, copy: a.copy, answer: { ...said, ask: 0, check: null, where: said.where && SOMEWHERE } })
   }
   const sent = (a: Ask): void => {
     out.set(a.ask, a)
@@ -189,10 +211,10 @@ export const cut = (line: readonly LineCall[]): Call[] => {
     }
     const key = callKey(link, ask.ask)
     if (byCall.has(key)) throw new Error(`call ${ask.ask} on link ${link} came up twice`)
-    const c: Call = {
+    const c: Cut = {
       link, ask: ask.ask, table: r.name, rows: r.rows, method: call.method, arg: call.arg, on: ask.rows, path: ask.path,
-      given: notes.get(key) ?? [], turns: [], learned: learned.get(r.name) ?? null, span,
-      read: (takes, question) => answers.get(`${takes}/${r.number}/${question}`),
+      given: notes.get(key) ?? [], turns: [], learned: learned.get(r.name) ?? null, span, plain: false,
+      read: (takes, q) => answers.get(`${takes}/${r.number}/${readOf(readInput(r.number, q, 0)).question}`),
     }
     byCall.set(key, c)
     calls.push(c)

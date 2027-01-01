@@ -201,7 +201,9 @@ What one turn told a call reaches it together, since a handler that waits for tw
 
 ### 2.5 A saved call
 
-A text file, JSON a person can read: the method, its row and argument; in order, what it did and was told; the code's hash; and which fero wrote it. It holds no key of the server, no other call, and no other row.
+A text file, JSON a person can read: the method, its row and argument; in order, what it did and was told; and the rows it read. It holds no key of the server, no address, no other call, and no row the call did not read. Once a server records which code it runs, the file names that too.
+
+It is kept **plain**: the handler's own acts, without what its client added to send them (the copies of an ask, their numbers, where each one went), so a file still runs when a later fero sends the same in another way. A field that is as usual is left out: of the test world's calls, half are under 0.5 KB and nine in ten under 2 KB. Where the plain form does not run the same as the recording, `save` keeps the call whole. A file says its form, and a fero that does not know it says so.
 
 `save` prints every value the file holds. `--hide <name>` puts a stand-in of the same kind in place of that value wherever the call has it, and runs the call again; if it then does something else, it says so, since the value matters to the bug.
 

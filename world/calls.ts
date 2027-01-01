@@ -87,7 +87,7 @@ const lineOf = (tape: Uint8Array, lines: Uint8Array, threads: Threads): LineCall
 }
 
 /** Replays each call of one server life. `tapes` and `ids` are the life's, `journal` the server's. */
-const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number, tapes: Uint8Array[], ids: string, journal: Uint8Array): Promise<CallOne[]> => {
+const replayLife = async (feed: Feed, by: typeof play, run: RunInfo, server: number, life: number, tapes: Uint8Array[], ids: string, journal: Uint8Array): Promise<CallOne[]> => {
   const views = feed.sim.replayViews(run, server, life, tapes.length, layout({ tapes: [tapes], ids: [ids], journal }))
   if (typeof views === 'string') throw new Error(`server ${server} life ${life}: its tapes do not replay: ${views}`)
   const client = (now: () => number, wake: () => void, span: number | null): Client =>
@@ -98,20 +98,20 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
   return Promise.all(cut(lineOf(tapes[0] as Uint8Array, views.lines, run.threads)).map(async (call): Promise<CallOne> => {
     const table = feed.tables(call.table)
     const methods = table === null ? null : Object.fromEntries(Object.entries(table).map(([k, run]) => [k, { at: 'any' as const, run }]))
-    const { differs, held } = await play(call, { methods, check: feed.check }, { client, patience: 0 })
+    const { differs, held } = await by(call, { methods, check: feed.check }, { client, patience: 0 })
     const what = `${call.method} on ${[call.table, ...call.on, ...call.path].join('.')}`
     const where = `server ${server} life ${life} call ${call.ask} on link ${call.link} (${what})`
     return { server, life, link: call.link, ask: call.ask, what, held, differs: differs && `${where}: differs at input ${differs.turn.input} (event ${differs.turn.event}): ${differs.what}` }
   }))
 }
 
-/** Replays every call of every server life of a seed's trace. */
-export const replayCalls = async (feed: Feed, trace: SeedTrace): Promise<CallsResult> => {
+/** Replays every call of every server life of a seed's trace, each through `by`. */
+export const replayCalls = async (feed: Feed, trace: SeedTrace, by = play): Promise<CallsResult> => {
   const run = trace.run
   if (run === undefined) throw new Error('the trace has no run.txt: a replay cannot make its Node')
   const calls: CallOne[] = []
   for (const [s, t] of (trace as ServerTrace[]).entries()) {
-    for (const [l, tapes] of t.tapes.entries()) calls.push(...await replayLife(feed, run, s, l + 1, tapes, t.ids?.[l] ?? '-', t.journal))
+    for (const [l, tapes] of t.tapes.entries()) calls.push(...await replayLife(feed, by, run, s, l + 1, tapes, t.ids?.[l] ?? '-', t.journal))
   }
   return { red: calls.find((c) => c.differs !== null)?.differs ?? null, calls }
 }
@@ -134,7 +134,7 @@ export const heldText = ({ ends, questions, asks }: Readonly<Held>): string => `
  * client the replay's bytes, taken away again at the end. The client is loaded here, since a run
  * with the Rust clients loads none.
  */
-export const replayAlone = async (sim: Sim, trace: SeedTrace): Promise<CallsResult> => {
+export const replayAlone = async (sim: Sim, trace: SeedTrace, by = play): Promise<CallsResult> => {
   let bytes: ((into: Uint8Array) => void) | null = null
   install({
     now: () => 0,
@@ -154,7 +154,7 @@ export const replayAlone = async (sim: Sim, trace: SeedTrace): Promise<CallsResu
   }
   try {
     const { Client } = await import('../client/src/client.ts')
-    return await replayCalls({ sim, draws, tables: worldTables, check: trace.run?.config === 'checked' ? worldCheck : null, makeClient: (o) => new Client({ ...o, project: PROJECT }) }, trace)
+    return await replayCalls({ sim, draws, tables: worldTables, check: trace.run?.config === 'checked' ? worldCheck : null, makeClient: (o) => new Client({ ...o, project: PROJECT }) }, trace, by)
   } finally {
     uninstall()
   }
