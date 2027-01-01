@@ -67,9 +67,9 @@ A replay (RECORDER 2.8) runs each try again: the tape holds each step call's inp
 
 ## 4. The hold
 
-**Not built.** A step that reads a big partition under many other writers can clash every time: `method-steps.8` gives it the slot from its fourth try, with every other write to it waiting behind. Until then such a call is refused `conflict` after its 8 tries.
+**Not built, by the reading below.** A step that reads a big partition under many other writers can clash every time: `method-steps.8` would give it the slot from its fourth try, with every other write to it waiting behind. Without it such a call is refused `conflict` after its 8 tries, and the error says how the other writes can wait their turn: made by methods on the rows, they stand in the same line.
 
-It was to borrow the hold of app rules, which are built with no hold ([RULES.md](RULES.md) 2). So it would need all of that machine for itself: held rows, writes that wait in order, a clock, all dropped at a lost leadership. And fewer can clash with a step now: a client cannot write to a resource that has methods (V5-109), so the other writers are the server's own code, its root methods, derivers and expiries. Whether it is worth that is weighed by a reading of its own.
+It was to borrow the hold of app rules, which are built with no hold ([RULES.md](RULES.md) 2). So it would need all of that machine for itself: held rows, writes that wait in order, a clock, all dropped at a lost leadership. And fewer can clash with a step now: a client cannot write to a resource that has methods (V5-109), so the other writers are the server's own code, its root methods, derivers and expiries. Whether it is worth that was weighed by a reading of its own.
 
 **The reading, written before the run.** One server, one client, on the cloud box. A method of a room reads the whole room and writes one row, called one after another for 3 seconds: in rooms of 100, 1,000 and 10,000 rows, while 0, 50, 500 and 2,000 other writes a second go to rows of that room. The others are written once by a root method, which waits in no line, and once by a method on the row, which does. Each case gives the calls made, the calls refused `conflict`, the tries a call took, and its time.
 
@@ -78,6 +78,17 @@ The hold is worth its machine if, with 1,000 rows and 500 writes a second by the
 **As read:** no call was refused, and none was ever tried twice, up to 10,000 rows and 2,000 writes a second. The run could not have shown one. A root method on the server that leads the room runs on the thread the step's handler runs on, so nothing it writes comes between the step's read and its answer. What can is a write from another server.
 
 **So a second reading, written before its run.** As the first, but three servers, and the other writes come from a second client, by a root method that runs on a server that does not lead the room. The line past which the hold is built is the same.
+
+**As read** (tries a call, and calls refused of those made):
+
+| Rows | Others by | 50 a second | 500 | 2,000 |
+|---|---|---|---|---|
+| 100 | the root method | 1.01, none | 1.06, none | 1.13, none |
+| 1,000 | the root method | 1.05, none | **1.99, none of 948** | 4.33, 107 of 476 |
+| 10,000 | the root method | 2.20, none | 8, all 32 | 8, all 31 |
+| each size | a method on the row | 1, none | 1, none | 1, none |
+
+So the hold stays unbuilt: at the line no call was refused, and with the others in the line none was even tried twice. A room of 10,000 rows, read whole by a method while 500 other writes a second come from elsewhere, is where it ends. A call took 1.8 ms at 1,000 rows and 12 ms at 10,000, nearly all of it reading and walking the rows.
 
 ## 5. What it takes away
 

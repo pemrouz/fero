@@ -5,7 +5,7 @@ This page is the design of slice 4, "the read surface" in [slices.json](slices.j
 The page says what is true now. The longer text it was cut from, with how each part came to be, is at `git show cb7cfd4d:spec/SURFACE.md`, under the same section numbers.
 
 - **Built**, each with its picks and tests: section 6's list.
-- **Not built yet**: smaller gaps of the judge (2.1), `data`'s build digest as the fold version (2.2), the hold of a method that acts alone (2.17), what only a server knows in `f.cluster`, and the memory guard's end on a server (2.8), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15).
+- **Not built yet**: smaller gaps of the judge (2.1), `data`'s build digest as the fold version (2.2), what only a server knows in `f.cluster`, and the memory guard's end on a server (2.8), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15).
 
 Section 6 has the order of the rest, 7.2 the builder's open points and 7.3 the owner's.
 
@@ -47,7 +47,7 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 | Writes at any path | `write-surface.4` to `.9`, `.14`, `.15`, `srchi-marks.15` | the client; the kernel for `.14` and `.15` | 2.6 | yes |
 | A server that says nothing | `link-pings.5` | the client; Node answers | [client DESIGN](../client/DESIGN.md) 2.4 | yes |
 | Methods in full | `methods.3` to `.5`, `.11`, `.13`, `call-path.1`, `error-shape.2`, `data-views.1` | the server's TypeScript; the client | 2.7 | all but the handler's half of `data-views.1` |
-| A method acts alone | `method-steps.1` to `.9` | the kernel for `.2` to `.5` and `.8`; the server's TypeScript for the rest | 2.17 | all but `.8`, the hold |
+| A method acts alone | `method-steps.1` to `.9` | the kernel for `.2` to `.5` and `.8`; the server's TypeScript for the rest | 2.17 | all but `.8`, the hold, which its reading left unbuilt ([STEPS](STEPS.md) 4) |
 | `f.cluster`, the memory guard | `cluster.1` to `.4`, `memory-guard.1` to `.7` | the client and the server's TypeScript; Node's health | [CLUSTER.md](CLUSTER.md), [MEMORY.md](MEMORY.md), 2.8 | `cluster.1` to `.4`; `memory-guard.1`, `.2`, `.3`, `.6`, and `.5` but for a leader's skip |
 | Config | `config-cascade.1` to `.3` | the server's TypeScript | 2.9 | yes |
 | The test world | `world.3`, `world.4`, `world.6` | `server/test-world/`, `crates/solo` | [WORLD.md](WORLD.md) | `world.6`; `world.3` between two groups |
@@ -904,7 +904,7 @@ Each step has a short code, which comments, tests and other pages use.
 | A5 | P4's plain case against v5 747ac3b4's build (5.19's lines) | P4 by `turns.sh` | nothing |
 | A6 | a log reader's rate, 1.3 % under its line (LOG.md, *The lines*) | another cut of some 25 ns a frame, the line read again | nothing |
 | A7 | `open.5` | its tests | slice 2's settings record |
-| A9 | a step's hold (2.17, `method-steps.8`), if it is worth its machine ([STEPS](STEPS.md) 4) | the reading STEPS 4 asks for; then `methods` for TEST-09, `steps` and `alone` | nothing |
+| A9 | the worlds of methods: a server with other methods, a copy that dies between ask and answer, and `steps` (5.1) | `methods` for TEST-09; `steps` with `alone` | nothing |
 | A10 | what only a server knows in a client's `f.cluster`, and the memory guard's end on a server (2.8) | OPS-08's test; [MEMORY.md](MEMORY.md)'s checks | 7.2 item 8; slice 2's write gate for `memory-guard.4` |
 | A11 | the shuffle between two partitions of one group, and on a server's own copy ([WORLD.md](WORLD.md) 9) | `world.3` whole; TEST-12 | slice 3's slot moves |
 | A12 | the browser (2.11): fan-out over WebSocket read on the laptop | [BROWSER.md](BROWSER.md) 5, B1 and B2 | nothing |

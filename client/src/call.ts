@@ -37,7 +37,7 @@ const ALONE = 'It acts alone on its row, so nothing it wrote was kept.'
 /** What a refusal says of a method called on a row: it acts alone there, so none of its writes landed (`method-steps.3`). */
 const LEFT_NONE: Readonly<Record<number, Partial<ErrorParts>>> = {
   [THREW]: { hint: `The method threw; read its reason. ${ALONE}` },
-  [CONFLICT]: { hint: `Other writes came first each time it ran, or an if of its own did not hold; read its reason. ${ALONE}` },
+  [CONFLICT]: { hint: `Other writes came first each time it ran, or an if of its own did not hold; read its reason. Writes made by methods on the rows wait their turn. ${ALONE}` },
   [RULE_TIMEOUT]: { hint: 'A method called on a row waits for nothing outside it: do that work before the call, or in a method called on the root.' },
 }
 
