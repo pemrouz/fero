@@ -19,8 +19,11 @@ export const wrong = (what: string, hint: string): void => {
   if (hint !== '') note(`      ${hint}`)
 }
 
-/** Bytes have no form in JSON: they are shown as base64 text. */
-const plain = (_: string, v: unknown): unknown => (v instanceof Uint8Array ? Buffer.from(v).toString('base64') : v)
+/** Bytes have no form in JSON: they are shown as base64 text, a `Buffer`'s too, which makes one of its own first. */
+function plain (this: Readonly<Record<string, unknown>>, k: string, v: unknown): unknown {
+  const was = this[k]
+  return was instanceof Uint8Array ? Buffer.from(was).toString('base64') : v
+}
 
 /** A value as JSON, on one line. */
 export const json = (v: unknown): string => JSON.stringify(v, plain) ?? 'null'
@@ -36,19 +39,23 @@ export const shown = (v: unknown): string => {
   return parts.length === 0 ? '{}' : `{ ${parts.join(', ')} }`
 }
 
+/** A text on one line, with nothing in it that steers a terminal: a row's name and a method's own words may hold anything. */
+export const flat = (s: string): string => s.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]+/g, ' ')
+
 /** A cell of a table: text as it is, anything else as `shown`. */
 const cell = (v: unknown): string => (v === undefined ? '' : typeof v === 'string' ? v : shown(v))
 
 /** How many characters a text is: one past 16 bits is two units of a string. */
-const lengthOf = (s: string): number => (/[\ud800-\udfff]/.test(s) ? [...s].length : s.length)
+export const lengthOf = (s: string): number => (/[\ud800-\udfff]/.test(s) ? [...s].length : s.length)
+export const cut = (s: string, most: number): string => (lengthOf(s) > most ? `${[...s].slice(0, most - 1).join('')}…` : s)
 
-/** Lines in columns, each as wide as its longest cell; cut at `width` when it is given. */
+/** Lines in columns, each as wide as its longest cell; cut at `width` when it is given and known, which a terminal's 0 is not. */
 export const table = (head: readonly string[], rows: readonly (readonly unknown[])[], width = Infinity): string[] => {
   const all = [head, ...rows.map((r) => r.map(cell))]
   const wide = head.map((_, i) => all.reduce((w, r) => Math.max(w, lengthOf(r[i] ?? '')), 0))
   return all.map((r) => {
     const line = r.map((c, i) => c + ' '.repeat((wide[i] ?? 0) - lengthOf(c))).join('  ').trimEnd()
-    return lengthOf(line) > width ? `${[...line].slice(0, width - 1).join('')}…` : line
+    return width > 0 ? cut(line, width) : line
   })
 }
 
@@ -57,10 +64,9 @@ export type Row = readonly [keys: readonly string[], value: unknown]
 
 /** Rows as a table: under `head` the words that name each, then a column for each field any row has, or one `value` column. */
 export const rowsTable = (rows: readonly Row[], head: readonly string[], width?: number): string[] => {
-  // A text's line breaks would break the table's.
-  const flat = (v: unknown): unknown => (typeof v === 'string' ? v.replace(/\s+/g, ' ') : v)
+  const one = (v: unknown): unknown => (typeof v === 'string' ? flat(v) : v)
   const fields = rows.every(([, v]) => isObject(v)) ? [...new Set(rows.flatMap(([, v]) => Object.keys(v as object)))] : null
-  return table([...head, ...(fields ?? ['value'])], rows.map(([keys, v]) => [...keys.map(flat), ...(fields === null ? [flat(v)] : fields.map((f) => flat((v as Record<string, unknown>)[f])))]), width)
+  return table([...head, ...(fields ?? ['value'])], rows.map(([keys, v]) => [...keys.map(flat), ...(fields === null ? [one(v)] : fields.map((f) => one((v as Record<string, unknown>)[f])))]), width)
 }
 
 /** The leaves that differ between two values: `qty 3 -> 4`, `note added "x"`, `note removed`. */
