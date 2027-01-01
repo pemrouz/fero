@@ -226,13 +226,12 @@ impl Tables {
     /// take goes on waiting, and judges them once it holds the table. That
     /// start's address.
     pub(crate) fn unfollow(&self, name: &str) -> String {
-        let mut st = self.state();
-        st.unread.insert(String::from(name));
-        if let Some(Table::Taking(Some(w))) = st.tables.get_mut(name) {
-            w.follows = None;
-        }
-        drop(st);
-        self.holder(name)
+        let State { tables, unread, .. } = &mut *self.state();
+        // A take done meanwhile has judged them.
+        let Some(Table::Taking(Some(w))) = tables.get_mut(name) else { return String::new() };
+        unread.insert(String::from(name));
+        w.follows = None;
+        w.address.clone()
     }
 
     /// One look at group 0's hold, which a taker makes first, of each table

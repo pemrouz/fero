@@ -558,9 +558,8 @@ impl Takes {
                     // Group 0's holder waits for nobody (DISK 2.10).
                     Judged::Live(address) if made.is_empty() => {
                         // What does not read is found by the take.
-                        let s = self.newest(table, &folder, n).ok().flatten().filter(|s| s.hold == n);
-                        let s = s.filter(|s| self.follows && self.beside(s.word));
-                        waiting(Some(Waits { address, follows: s.and_then(|s| kept(s.table)) }));
+                        let s = self.standing(table, g).ok().flatten();
+                        waiting(Some(Waits { address, follows: s.and_then(|s| kept(s.start.table)) }));
                         self.nap();
                         continue;
                     }
@@ -931,13 +930,16 @@ impl Takes {
         record.is_ok_and(|b| Record::read_start(&b).is_some_and(|(r, _)| r.who.boot == self.me.boot))
     }
 
-    /// The live start that holds group `g` of `table`, once it wrote its
-    /// `start`; `None` until then, for one of another boot, and for this
-    /// start's own.
+    /// The live start that holds group `g` of `table` and that this one can
+    /// follow (DISK 2.13): `None` until it wrote its `start`, for one of
+    /// another boot, for this start's own, and where nothing is followed.
     ///
     /// # Errors
     /// As [`Takes::take`]'s read.
     pub(crate) fn standing(&self, table: &str, g: u16) -> Result<Option<Standing>, Lack> {
+        if !self.follows {
+            return Ok(None);
+        }
         let folder = self.folder(table, g);
         let names = found(self.disk.list(&folder))?.unwrap_or_default();
         let Some(&n) = holds(&names).last() else { return Ok(None) };
@@ -951,9 +953,6 @@ impl Takes {
         };
         let start = newest.filter(|s| s.hold == n && s.word != self.word);
         let Some(start) = start.filter(|s| self.beside(s.word)) else { return Ok(None) };
-        if let_go_of(&*self.disk, &folder, n)?.is_some() {
-            return Ok(None);
-        }
         let holder = live_now(&*self.disk, &self.me, self.dials, &self.log().join(word_name(start.word)))?;
         Ok(holder.map(|h| Standing { address: h.address, eye, start }))
     }

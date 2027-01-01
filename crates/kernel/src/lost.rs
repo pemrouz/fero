@@ -123,8 +123,7 @@ impl Node {
     /// under way, as one closed or lost since, it says nothing.
     pub(crate) fn follows(&mut self, number: u64, address: &str, out: &mut NodeOut) {
         let Some(r) = self.resources.get_mut(&number) else { return };
-        let asked = r.lost.as_ref().is_some_and(|l| l.stage == Stage::Asked);
-        if asked || !self.drive.as_ref().expect(IN).restores(&r.id) {
+        if !self.drive.as_ref().expect(IN).restores(&r.id) {
             return;
         }
         let stage = Stage::Follows(name_hash(&self.project, address));
