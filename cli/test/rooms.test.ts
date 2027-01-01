@@ -25,7 +25,8 @@ console.log('up')
   assert.deepEqual(one.err, ['watching notes general m1; Ctrl-C stops it'])
   assert.deepEqual(await said('set', 'notes', 'general', 'm1', '{"text":"hi"}'), [0, 'done  notes general m1'])
   assert.deepEqual(await said('set', 'notes', 'general', 'm1', 'text', 'ho'), [0, 'done  notes general m1 text'])
-  assert.deepEqual(await said('set', 'notes', 'help', '{"m1":{"text":"help!"},"m2":{"text":"me too"}}'), [0, 'done  notes help'])
+  assert.deepEqual(await said('set', 'notes', 'help', '{"m1":{"text":"help!"},"m2":{"text":"me too"}}'), [0, 'done  notes help, a room of 2 rows now'])
+  assert.deepEqual(await said('set', 'notes', 'help', 'me'), [2, 'fero: help is a room of notes, and holds rows\n      Type fero set notes help <row> [field...] <value>'])
   await Promise.all([
     said('get', 'notes').then((a) => { assert.deepEqual(a, [0, 'room     row  text\ngeneral  m1   ho\nhelp     m1   help!\nhelp     m2   me too']) }),
     said('get', 'notes', '--json').then((a) => { assert.deepEqual(a, [0, '{"general":{"m1":{"text":"ho"}},"help":{"m1":{"text":"help!"},"m2":{"text":"me too"}}}']) }),

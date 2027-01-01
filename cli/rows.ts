@@ -8,7 +8,7 @@ import type { Commit, Entry } from '../client/src/fold.ts'
 import type { Ack } from '../client/src/handle.ts'
 import { type Ask, Asked, type Command, Failed } from './ask.ts'
 import { AS, find } from './find.ts'
-import { type Row, change, json, note, rowsTable, say, sayAll, shown } from './out.ts'
+import { type Row, change, isObject, json, note, rowsTable, say, sayAll, shown } from './out.ts'
 import { settings } from './place.ts'
 
 /** How long an open, a read or a write waits while nothing comes, in ms. */
@@ -147,10 +147,13 @@ export const set: Command = {
   ],
   run: (ask) => {
     const value = valueOf(ask.names.at(-1) as string)
-    return withOpen(ask, async (o) => {
-      const path = ask.names.slice(1, -1)
+    return withOpen(ask, async (o, depth) => {
+      const path = ask.names.slice(1, -1), room = path.length < depth
+      if (room && !isObject(value)) throw new Asked(`${path[0]} is a room of ${o.name}, and holds rows`, `Type fero set ${o.name} ${path[0]} <row> [field...] <value>`)
       const ack = await within(at(o, path).set(value), 'the write', LOOK)
-      say(ask.json ? json({ version: ack.version }) : `done  ${o.name} ${path.join(' ')}`)
+      // Said for a row written with its room left out: the row's name was taken for a room's.
+      const rows = room ? Object.keys(value as object).length : 0
+      say(ask.json ? json({ version: ack.version }) : `done  ${o.name} ${path.join(' ')}${room ? `, a room of ${rows} ${rows === 1 ? 'row' : 'rows'} now` : ''}`)
       return 0
     })
   },
