@@ -760,7 +760,7 @@ These run at the end of every seed that has the TypeScript clients, on every con
 | M-lease | A session lapses only when its client could not have kept it (below), and a renew told `conflict`, or an attempt told `lapsed`, is followed at once by a new session's register |
 | M-flow | Each subscription's picture is the fold at its place, each part under the part cap; after it the subscription gets each record of its selection once, in order, byte for byte the log's |
 | M-time | A commit is one batch's, at that batch's writer time |
-| M-move | After `END retry` or `backpressure`, or a lost link, a selection does not go back to the server it left while another member is untried, and it carries the place it held (after `moved` too) |
+| M-move | After `END retry` or `backpressure`, or a lost link, a selection does not go back to the server it left while another member is untried, and it carries the place it held (after `moved` too). A whole's picture that covers a partition ends the partition's record of servers left: its next SUB is a new one, from the whole's place |
 
 **M-lease's rule.** Take each lease removed of a session that a world client wrote and did not stop. Let W be the writer time of its last lease write. One of these must hold:
 
