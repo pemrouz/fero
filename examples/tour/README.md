@@ -18,6 +18,7 @@ node client.ts      # terminal 2
 2.6 methods, on the lens where they run
 2.9 derive: once a record, and with the row before and after it
 2.10 one sync read, only where it is sure
+2.13 a table is removed, for everyone who has it open
 what comes later says so
 ```
 

@@ -238,6 +238,19 @@ await part('2.10 one sync read, only where it is sure', async () => {
   await parts.close()
 })
 
+await part('2.13 a table is removed, for everyone who has it open', async () => {
+  const chat = await fero<Chat>('chat')
+  const link = chat.data.connect()
+  await link.ready
+  // A link tells its `closed` how it ended; one nobody asks is said in the log.
+  const ends = assert.rejects(link.closed, { code: 'closed', hint: /fero\.drop/ })
+  await fero.drop('chat')
+  await ends
+  await assert.rejects(async () => chat.data.r1.m1.get(), { code: 'closed', hint: /Open chat again/ })
+  assert.equal(await fero.drop('parts-that-never-were', { timeout: '200ms' }).then(() => 'removed', (e) => e.code), 'timeout', 'no server has it open')
+  await chat.close()
+})
+
 await part('what comes later says so', async () => {
   const parts = await fero<Parts>('parts')
   // @ts-expect-error not built yet
