@@ -112,6 +112,9 @@ pub enum Bad {
     /// What a call gave (kind 30) of a call other than 2, 6, 8 or 10, of
     /// nothing, or of bytes that are not as many as it gave.
     Gave,
+    /// What stood at a file's start (kind 31) of an event other than a tick,
+    /// a link up, a call and what one gave.
+    Stood,
     /// A hand-off (kind 23) of a form other than 1 to 14, 24 or 25, a form
     /// 10 whose first byte is not 1, 2 or 3, or 3 with group 1, a group
     /// number past 1, or a list of sessions that does not read.
@@ -186,6 +189,23 @@ impl<'a> Reader<'a> {
         }
         *self = r;
         Ok(e)
+    }
+
+    /// What stood as a tape file began, read strictly.
+    fn tape_stood(&mut self) -> Result<Stood<'a>, Bad> {
+        let mut r = *self;
+        let _kind = r.u8()?;
+        let len = r.varint()?;
+        let mut b = Reader::new(r.take(len)?);
+        let (trips, events) = (b.varint()?, b.rest());
+        while !b.is_done() {
+            let e = b.tape_event()?;
+            if !matches!(e, Event::Tick { .. } | Event::LinkUp { .. } | Event::Called { .. } | Event::Gave { .. }) {
+                return Err(Bad::Stood);
+            }
+        }
+        *self = r;
+        Ok(Stood { trips, events })
     }
 
     /// Sixteen bytes, such as a member id or a resource id.
@@ -456,10 +476,23 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
 pub struct Read<'a> {
     /// The header.
     pub header: Header,
+    /// What stood as the file began; none in a life's first.
+    pub stood: Option<Stood<'a>>,
     /// Every whole event, each already read strictly.
     pub events: &'a [u8],
     /// How many bytes at the end were a torn last event, and cut.
     pub torn: u64,
+}
+
+/// What stood as a tape file began (kind 31), so that the file reads alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stood<'a> {
+    /// The main thread's takes and hand-ins so far.
+    pub trips: u64,
+    /// The events from before the file that still hold, whole: the last tick
+    /// and the links up; then opens, a take of their items, and the last
+    /// call while what it gave may come, as kinds 24 and 30 have them.
+    pub events: &'a [u8],
 }
 
 /// Where a tape was refused, and why.
@@ -472,29 +505,37 @@ pub struct Refusal {
     pub why: Bad,
 }
 
-/// Reads a tape file whole and strictly: the header, then every event. A
-/// torn last event is cut and counted ([`Read::torn`]); any other wrong
+/// Reads a tape file whole and strictly: the header, what stood as it
+/// began, then every event. A torn last event is cut and counted ([`Read::torn`]); any other wrong
 /// byte refuses the tape, saying where.
 ///
 /// # Errors
 /// A [`Refusal`]: the offset of the header or event that is wrong, and why.
-pub fn read(bytes: &[u8]) -> Result<Read<'_>, Refusal> {
+pub fn read<'a>(bytes: &'a [u8]) -> Result<Read<'a>, Refusal> {
     let mut r = Reader::new(bytes);
     let header = r.tape_header().map_err(|why| Refusal { at: 0, why })?;
-    let start = r;
-    loop {
-        let at = len64(bytes) - r.left();
-        if r.is_done() {
-            return Ok(Read { header, events: r.since(start), torn: 0 });
+    let whole = |r: Reader<'a>, why| {
+        let torn = why == Bad::Field(Refused::PastEnd) && torn_here(r);
+        if torn {
+            Ok(r.left())
+        } else {
+            Err(Refusal { at: len64(bytes) - r.left(), why })
         }
-        match r.tape_event() {
-            Ok(_) => {}
-            Err(Bad::Field(Refused::PastEnd)) if torn_here(r) => {
-                return Ok(Read { header, events: r.since(start), torn: r.left() });
-            }
-            Err(why) => return Err(Refusal { at, why }),
+    };
+    let (mut stood, mut torn) = (None, 0);
+    if r.rest().first() == Some(&kind::STOOD) {
+        match r.tape_stood() {
+            Ok(s) => stood = Some(s),
+            Err(why) => torn = whole(r, why)?,
         }
     }
+    let start = r;
+    while torn == 0 && !r.is_done() {
+        if let Err(why) = r.tape_event() {
+            torn = whole(r, why)?;
+        }
+    }
+    Ok(Read { header, stood, events: r.since(start), torn })
 }
 
 /// Whether an event whose read ran past the end of its bytes is torn: the

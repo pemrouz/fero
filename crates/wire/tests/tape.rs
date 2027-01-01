@@ -21,7 +21,8 @@ use std::path::Path;
 use wire::num::ix64;
 use wire::slot::fnv1a64;
 use wire::tape::{
-    self, form, kind, put_event, put_header, Bad, Ends, Event, Fnv, Group, Hand, Header, Pointer, Refusal,
+    self, form, kind, put_event, put_header, put_stood, Bad, Ends, Event, Fnv, Group, Hand, Header, Pointer, Refusal,
+    Stood, HEADER,
 };
 use wire::{Reader, Refused};
 
@@ -33,6 +34,9 @@ enum Case {
     Event(Event<'static>),
     /// A whole file: a header, events, then the bytes of a torn last event.
     File(Header, &'static [Event<'static>], &'static [u8]),
+    /// A life's later file: a header, the trips and the events that stood
+    /// as it began, then events.
+    Later(Header, u64, &'static [Event<'static>], &'static [Event<'static>]),
     /// A header's bytes, refused.
     BadHeader(Bad),
     /// An event's bytes, refused.
@@ -372,6 +376,24 @@ const CASES: &[(&str, Case)] = &[
     ),
     ("tape-file-torn", Case::File(H, &[Event::LinkDown { link: 1 }], &[0x03, 0x10, 0x40, 0x42])),
     ("tape-file-empty", Case::File(H, &[], &[])),
+    (
+        "tape-file-stood",
+        Case::Later(
+            H,
+            300,
+            &[
+                Event::Tick { steady_ns: 1_000_000, wall_ms: 1_700_000_000_001 },
+                Event::LinkUp { link: 2, hello: &[1, 2, 3] },
+                Event::Called { call: 8, input: &[1, 1, b'a', 8, 0], threads: &[] },
+                Event::Gave { call: 8, gave: 1, bytes: None },
+                Event::Called { call: 2, input: &[0], threads: &[0] },
+                Event::Gave { call: 2, gave: 7, bytes: Some(&[10, 2, 0, 0, 0, 1, 9]) },
+            ],
+            &[Event::LinkDown { link: 1 }],
+        ),
+    ),
+    ("bad-tape-file-stood-link-down", BadFile(36, Bad::Stood)),
+    ("bad-tape-file-stood-late", BadFile(42, Bad::Kind)),
     ("bad-tape-file-middle", BadFile(42, Bad::Trailing)),
     ("bad-tape-file-short-body-middle", BadFile(36, Bad::Field(Refused::PastEnd))),
     ("bad-tape-file-short-body-last", BadFile(36, Bad::Field(Refused::PastEnd))),
@@ -649,6 +671,13 @@ mod json {
                 events.iter().map(event).collect::<Vec<_>>().join(","),
                 hex(torn)
             ),
+            Case::Later(h, trips, stood, events) => format!(
+                "{{\"form\":\"tape\",\"header\":{},\"stood\":{{\"trips\":{},\"events\":[{}]}},\"events\":[{}]}}",
+                header(h),
+                num(trips),
+                stood.iter().map(event).collect::<Vec<_>>().join(","),
+                events.iter().map(event).collect::<Vec<_>>().join(","),
+            ),
             Case::BadHeader(why) => format!("{{\"form\":\"tape-header\",\"refused\":\"{why:?}\"}}"),
             Case::BadEvent(why) => format!("{{\"form\":\"tape-event\",\"refused\":\"{why:?}\"}}"),
             Case::BadFile(at, why) => format!("{{\"form\":\"tape\",\"refused\":\"{why:?}\",\"at\":{}}}", num(at)),
@@ -682,6 +711,15 @@ fn is_tape_file(name: &str) -> bool {
     name.starts_with("tape-") || name.starts_with("bad-tape-")
 }
 
+/// The events, one behind the other.
+fn encoded(events: &[Event<'_>]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for e in events {
+        put_event(&mut out, e);
+    }
+    out
+}
+
 fn write_case(c: &Case) -> Vec<u8> {
     let mut out = Vec::new();
     match c {
@@ -693,6 +731,11 @@ fn write_case(c: &Case) -> Vec<u8> {
                 put_event(&mut out, e);
             }
             out.extend_from_slice(torn);
+        }
+        Case::Later(h, trips, stood, events) => {
+            put_header(&mut out, h);
+            put_stood(&mut out, &Stood { trips: *trips, events: &encoded(stood) });
+            out.extend(encoded(events));
         }
         BadHeader(_) | BadEvent(_) | BadFile(..) => unreachable!("a bad case has no meaning to write"),
     }
@@ -722,6 +765,21 @@ fn every_tape_golden_case_encodes_to_its_bytes_and_decodes_to_its_meaning() {
                 assert_eq!(write_case(case), bytes, "{name}: the meaning encodes to other bytes");
                 assert_eq!(r.tape_event(), Ok(*e), "{name}: the bytes decode to another meaning");
                 assert!(r.is_done(), "{name}: bytes are left");
+            }
+            Case::Later(h, trips, stood, events) => {
+                assert_eq!(write_case(case), bytes, "{name}: the meaning encodes to other bytes");
+                let read = tape::read(&bytes).unwrap_or_else(|e| panic!("{name}: refused: {e:?}"));
+                assert_eq!(read.header, *h, "{name}: another header");
+                assert_eq!(read.stood, Some(Stood { trips: *trips, events: &encoded(stood) }), "{name}: stood");
+                assert_eq!(read.iter().collect::<Vec<_>>(), events.to_vec(), "{name}: other events");
+                // Cut inside what stood, it is torn there, with no event; cut anywhere else, as any file.
+                let first = HEADER as usize;
+                let last = bytes.len() - encoded(events).len();
+                for cut in first + 1..last {
+                    let read = tape::read(&bytes[..cut]).unwrap_or_else(|e| panic!("{name}: cut at {cut}: {e:?}"));
+                    assert_eq!((read.stood, read.events.len()), (None, 0), "{name}: cut at {cut}");
+                    assert_eq!(read.torn, (cut - first) as u64, "{name}: cut at {cut}");
+                }
             }
             Case::File(h, events, torn) => {
                 assert_eq!(write_case(case), bytes, "{name}: the meaning encodes to other bytes");
@@ -996,7 +1054,7 @@ fn a_torn_last_event_is_cut_at_every_byte() {
 #[test]
 fn a_torn_header_is_refused_not_cut() {
     let (bytes, _) = whole_tape();
-    for end in 0..tape::HEADER as usize {
+    for end in 0..HEADER as usize {
         assert_eq!(
             tape::read(&bytes[..end]),
             Err(Refusal { at: 0, why: Bad::Field(Refused::PastEnd) }),
@@ -1077,7 +1135,7 @@ fn the_kinds_read_are_those_of_shapes_11_10() {
         .split(", ")
         .map(|item| item.split(' ').next().unwrap().parse().unwrap_or_else(|_| panic!("`{item}`")))
         .collect();
-    let drawn: Vec<u8> = (1..=kind::LAST).collect();
+    let drawn: Vec<u8> = (1..=kind::LAST).chain([kind::STOOD]).collect();
     assert_eq!(numbers, drawn, "SHAPES 11.10 gives other kinds than this crate knows");
     // The retired kind keeps its place in the list, and the page says it is
     // retired; it is refused (`bad-tape-kind-18`).
