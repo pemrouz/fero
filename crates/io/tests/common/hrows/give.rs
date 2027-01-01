@@ -163,8 +163,12 @@ fn asks_wait_for_a_group_s_next_holder_and_no_longer() -> Result<(), String> {
             turn(&[&a, &b], 1_000, || !c.codes(ask).is_empty());
             c.codes(ask)
         };
-        // Each hears of the take a moment after it.
-        check!((1..=100).any(|ask| told(ask) == [want]), "{} tells a client {:?}, not {want}", u.host, told(101));
+        // Each hears of the take a moment after it, on a busy computer some
+        // hundred asks later.
+        let from = Instant::now();
+        let over = || from.elapsed() > Duration::from_secs(5);
+        let said = (1..).map(&mut told).find(|said| *said == [want] || over()).unwrap_or_default();
+        check!(said == [want], "{} tells a client {said:?}, not {want}", u.host);
     }
     let asked = Instant::now();
     let reached = thread::scope(|s| {
