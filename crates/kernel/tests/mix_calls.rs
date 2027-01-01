@@ -715,11 +715,11 @@ impl Run {
         }
         self.clock = (self.clock + self.s.below(12)).saturating_sub(self.s.below(3));
         let last = self.at.last().unwrap().time;
-        let time = self.clock.max(last);
+        let time = self.clock.max(last).max(self.w.unwrap_or(0));
         let b = &mut self.on[self.lead];
         let from = b.count();
         let data = b.at(self.clock).seal();
-        self.w = Some(time.max(self.w.unwrap_or(0)));
+        self.w = Some(time);
         let due = |m: &Model, k: &(String, String)| m.rows.get(k).map_or(0, |r| r.end);
         let mut last = 0;
         if !data.is_empty() {

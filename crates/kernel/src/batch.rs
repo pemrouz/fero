@@ -431,18 +431,20 @@ impl Group {
     }
 
     /// The time a batch sealed at `clock` is stamped with. It sets W to it
-    /// too, on a copy that leads and whose batch before has its place; W
-    /// never goes back in a term. Node calls it before each step it hands
-    /// the group to judge (`Node::step_judged`), since a quiet group's last
-    /// seal may be an hour old, and a ttl counted from it would be past
-    /// before its write (spec/SURFACE.md 5.13 pick 1).
+    /// too, on a copy that leads and whose batch before has its place. W
+    /// never goes back in a term, and no batch is stamped below it: a write
+    /// was judged at it, and `op.now` may have told it. Node calls it before
+    /// each step it hands the group to judge (`Node::step_judged`), since a
+    /// quiet group's last seal may be an hour old, and a ttl counted from it
+    /// would be past before its write (spec/SURFACE.md 5.13 pick 1).
     pub(crate) fn clocked(&mut self, clock: u64) -> u64 {
-        // Writer time never goes back: the larger of the clock and the
-        // last time at the log end. Off, the clock as given.
-        let time = rule!("writer-time.3", clock.max(self.time.end), off = clock);
+        // Writer time never goes back: the largest of the clock, the last
+        // time at the log end, and W, which a write may have been told.
+        // Off, the clock as given.
+        let least = self.time.end.max(self.expiry.hook.now.unwrap_or(0));
+        let time = rule!("writer-time.3", clock.max(least), off = clock);
         if self.term.is_some() && !self.tail.unplaced() {
-            let w = &mut self.expiry.hook.now;
-            *w = Some(w.map_or(time, |w| w.max(time)));
+            self.expiry.hook.now = Some(time);
         }
         time
     }
@@ -451,10 +453,7 @@ impl Group {
     /// writer time from `clock`. On a copy that leads, whose batch before
     /// has its place, first the time is stamped as now, W (`expiry.rs`),
     /// and each row whose end is below it goes, while its expiry fits
-    /// (`writer-time.4`, `.5`), the seal of an empty batch included. W
-    /// never goes back in a term: an empty seal stamps no batch, so the
-    /// log's last time may stay below the W it set, and a clock that went
-    /// back since stamps the next batch below that W.
+    /// (`writer-time.4`, `.5`), the seal of an empty batch included.
     ///
     /// # Panics
     /// On a copy that leads in no term, since the batch's head names one:

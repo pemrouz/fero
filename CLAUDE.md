@@ -63,7 +63,9 @@ Every change leaves the part it touches simpler than it found it. This is part o
 | crates/node | the addon Node loads | [SHELL](spec/SHELL.md) 2.8 |
 | crates/rule | the rule marker, the runner of a crate's plants, a test run again with a rule off | [README](spec/README.md) |
 | crates/scan | Rust source read for each crate's `tests/rules.rs` | its head |
-| crates/sim, sim-run, wasm | the simulator: its worlds, its runner, its build for Node | [server DESIGN](server/DESIGN.md) 2.1 |
+| crates/sim, sim-run | the simulator: its worlds, its runner | [server DESIGN](server/DESIGN.md) 2.1 |
+| crates/solo, server/test-world/ | `fero.world()`, a test world for an app's own tests: one server in memory, and the time a test moves | [WORLD](spec/WORLD.md) |
+| crates/wasm | the simulator built for Node; and, the one that ships, `solo`'s | [README](crates/wasm/README.md) |
 | crates/codec-guard | the same records through Rust and through the client, rows compared | [SHELL](spec/SHELL.md) 5.6 |
 | server/ | the server's TypeScript: the line, the main thread, methods, config | [DESIGN](server/DESIGN.md), [SURFACE](spec/SURFACE.md) |
 | server/derive/ | the deriver | [DESIGN](server/derive/DESIGN.md) |

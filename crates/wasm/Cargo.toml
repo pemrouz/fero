@@ -1,7 +1,7 @@
 [package]
 name = "wasm"
 version = "0.0.0"
-description = "The simulator built as WASM, behind a byte ABI. The boundary with JavaScript; no outside crates."
+description = "What runs as WASM, behind a byte ABI: the simulator, and a test world's one server. The boundary with JavaScript; no outside crates."
 license = "Apache-2.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -13,11 +13,20 @@ crate-type = ["cdylib"]
 doctest = false
 test = false
 
+# Two builds: the simulator, which never ships, and with `--no-default-features
+# --features solo` the server alone of an app's test world, which does and
+# takes nothing of the simulator's.
+[features]
+default = ["sim"]
+sim = ["dep:sim", "dep:flow"]
+solo = ["dep:solo"]
+
 [dependencies]
-sim = { path = "../sim" }
+sim = { path = "../sim", optional = true }
 # Named by no line of code: Node owns it, and this turns on its check that
 # no subscription a seal passed over had anything to send.
-flow = { path = "../flow", features = ["tally"] }
+flow = { path = "../flow", features = ["tally"], optional = true }
+solo = { path = "../solo", optional = true }
 
 # The workspace list, with one change: `unsafe_code` is "deny" here, not
 # "forbid". This is a boundary crate. Each place that needs `unsafe` allows it

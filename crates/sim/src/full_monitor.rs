@@ -77,7 +77,7 @@ use alloc::vec::Vec;
 use kernel::{LineCall, LogRead, Node, NodeIn, NodeOut, BAD_SHAPE, WRONG_PROJECT};
 use wire::answer::{answer, DONE};
 use wire::ask::AskKind;
-use wire::code::{CONFLICT, DISK_FULL, LAPSED, MOVED};
+use wire::code::{CONFLICT, DISK_FULL, LAPSED, MOVED, UNKNOWN};
 use wire::frame::{self, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
 use wire::line::{NOTES_VERB, ROOT_END_VERB, WORD_VERB};
 use wire::link::{hello, ping};
@@ -409,14 +409,11 @@ impl Monitor {
         }
     }
 
-    /// The answers of `code` so far.
-    pub(crate) fn refusals(&self, code: u8) -> u64 {
-        self.refused.get(&code).copied().unwrap_or(0)
-    }
-
-    /// The asks a judge refused so far, by the codes only a judge gives.
-    pub(crate) fn judged(&self) -> u64 {
-        self.refused.range(CONFLICT..=LAPSED).map(|c| c.1).sum()
+    /// The asks refused so far by a judge, by the codes only a judge gives,
+    /// and those answered `unknown`.
+    pub(crate) fn refusals(&self) -> [u64; 2] {
+        let sum = |codes| self.refused.range(codes).map(|c| c.1).sum();
+        [sum(CONFLICT..=LAPSED), sum(UNKNOWN..=UNKNOWN)]
     }
 
     /// A resource closed: its copies go.

@@ -100,22 +100,18 @@ fn frames_behind_a_wait_go_up_though_the_peer_has_left() -> Result<(), String> {
     let last = frame_of(&[ping(9)]);
     c.write_all(&[a_sub(0), a_sub(1), last.clone()].concat()).unwrap();
     c.shutdown(std::net::Shutdown::Write).unwrap();
-    let mut got = Vec::new();
-    let mut until = |done: fn(&Arrived) -> bool| {
-        let end = Instant::now() + Duration::from_millis(WAIT_MS);
-        while !got.last().is_some_and(done) && Instant::now() < end {
-            got.extend(one.try_recv());
-        }
-        got.last().is_some_and(done).then(|| got.clone())
-    };
-    check!(until(|x| matches!(x, Arrived::Hand(_))).is_some(), "the link did not wait");
+    let wait = Duration::from_millis(WAIT_MS);
+    while !matches!(one.recv_timeout(wait).map_err(|_| "the link did not wait")?, Arrived::Hand(_)) {}
     // The peer's end reaches the socket before the link goes on.
     thread::sleep(Duration::from_millis(50));
     side.send(Out::Dropped { link, sub: 5 });
-    let got = until(|x| matches!(x, Arrived::Down { .. })).ok_or("no down")?;
+    // A client's `PING` goes to thread 0 alone, which answers it.
+    let down = |s: &Side| s.a.iter().any(|x| matches!(x, Arrived::Down { .. }));
+    check!(side.until(WAIT_MS, down), "no down");
     check!(
-        got.iter().any(|x| matches!(x, Arrived::Frame { frame, .. } if *frame == last)),
-        "the last frame never went up: {got:?}"
+        side.a.iter().any(|x| matches!(x, Arrived::Frame { frame, .. } if *frame == last)),
+        "the last frame never went up: {:?}",
+        side.a
     );
     side.stop()
 }

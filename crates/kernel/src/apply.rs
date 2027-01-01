@@ -687,7 +687,7 @@ impl Rows<'_> {
                 // the overlay's log-end facts: its index entry names the
                 // place, with no new hash.
                 let Some(value) = value.filter(|_| whole_set) else { return false };
-                let r = self.share.give(c);
+                let r = self.share.give(c, self.overlay.key_of(o));
                 let p = c.place_mut(r);
                 p.make(self.big, self.overlay.key_of(o), value, v, self.overlay.end(o));
                 p.set_bytes_applied(bytes);
@@ -708,7 +708,7 @@ impl Rows<'_> {
             }
             To::New(hole) => {
                 let Some(value) = value.filter(|_| whole_set) else { return false };
-                let r = self.share.give(c);
+                let r = self.share.give(c, key);
                 let p = c.place_mut(r);
                 p.make(self.big, key, value, v, (v, true));
                 p.set_bytes_applied(bytes);

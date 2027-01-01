@@ -687,7 +687,7 @@ mod tests {
     /// A place in `c` given to `key`, a whole-row set of `value` at `v`:
     /// its row number.
     fn place(c: &mut Chunks, share: &mut Share, big: &mut Big, key: &[u8], value: &[u8], v: Version) -> u32 {
-        let row = share.give(c);
+        let row = share.give(c, key);
         c.place_mut(row).make(big, key, value, v, (v, true));
         row
     }

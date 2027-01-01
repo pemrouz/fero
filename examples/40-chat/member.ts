@@ -1,6 +1,6 @@
 // Someone in a room: node member.ts <name> <room>. Type a line to send it. Ctrl-C leaves.
 import readline from 'node:readline'
-import { fero, op, type Rows, type Sent } from '../../server/index.ts'
+import { fero, op, type Rows } from '../../server/index.ts'
 import type { Member, Message } from './server.ts'
 
 const [name = 'ann', room = 'tea'] = process.argv.slice(2)
@@ -14,8 +14,8 @@ const typing = (await fero<Member>('typing')).data
 // The writes with no answer yet. A member waits for them before they leave.
 const waiting = new Set<Promise<unknown>>()
 /** Does a write, and again if this process stood still so long that the servers gave it up. */
-const write = (make: () => Sent): Promise<unknown> => {
-  const again = (): Promise<unknown> => make().catch((e: any) => { if (e.code === 'lapsed') return again(); throw e })
+const write = (make: () => Promise<unknown>): Promise<unknown> => {
+  const again = (): Promise<unknown> => make().catch((e) => { if (e.code === 'lapsed') return again(); throw e })
   const answer = again().finally(() => waiting.delete(answer))
   waiting.add(answer)
   return answer

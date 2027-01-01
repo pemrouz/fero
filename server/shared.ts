@@ -9,15 +9,37 @@ import type { Client } from '../client/src/client.ts'
 import { codeNumber } from '../client/src/codec/code.ts'
 import { FeroError, refused } from '../client/src/error.ts'
 import { theClient } from '../client/src/index.ts'
-import { liveClient, startClient, stopClient } from '../client/src/live.ts'
+import { type Half, liveClient, startClient, stopClient } from '../client/src/live.ts'
 import { half } from '../client/src/node.ts'
 import { later } from '../client/src/world.ts'
 import { type FolderSettings, type OpenConfig, RUN_VAR, type Runs, developing, joinRun, leaveRun, runOf } from './config.ts'
 import { BESIDE, inFolder, upInstead } from './folder.ts'
 import type { Settings } from './line.ts'
 import type { Main } from './main.ts'
+import type { ServerOpened } from './open.ts'
+import type { Opened } from '../client/src/index.ts'
 import { type Health, health, settingsNow, startShell } from './shell.ts'
 import { onExit } from './signals.ts'
+
+/** What an app's test world (spec/WORLD.md) gives this process's server and client to run on. */
+export interface Stage {
+  /** What its server starts with, whatever the open says. */
+  readonly settings: Settings
+  /** Its links. */
+  readonly half: Half
+  /** The names its servers opened, which a client may open (`world.1`). */
+  readonly names: Set<string>
+  /**
+   * An open of a name the world begins with rows of, answered once they are there (`world.4`);
+   * null when it owes the name none. `go` is the open once more.
+   */
+  readonly first: (name: string, opts: Readonly<Record<string, unknown>>, server: boolean, go: () => Promise<ServerOpened | Opened>) => Promise<ServerOpened | Opened> | null
+}
+let stage: Stage | null = null
+/** The app's test world this process is in, or null. */
+export const stageNow = (): Stage | null => stage
+/** Puts the process in an app's test world, or takes it out: server/test-world alone calls it. */
+export const setStage = (s: Stage | null): void => { stage = s }
 
 let starting: Promise<Main> | null = null
 /** A server's start under way, or null. */
@@ -72,10 +94,10 @@ const startInFolder = async (s: FolderSettings, name: string): Promise<Main> => 
 export const clientFor = (c: OpenConfig): Client => {
   const has = theClient()
   if (has !== null) return has
-  const project = settingsNow()?.project ?? c.project()
+  const project = (stage?.settings ?? settingsNow())?.project ?? c.project()
   if (project instanceof FeroError) throw project
   // Its session ends as the process does (client DESIGN 2.7).
-  return startClient(half, project, developing(), onExit(stopClient, false))
+  return startClient(stage?.half ?? half, project, developing(), onExit(stopClient, false))
 }
 
 /** How long an open waits for a server before it looks for other runs, in ms. */

@@ -158,7 +158,7 @@ type Read = Readonly<Record<Layer, readonly Entry[]>> & { readonly own: Home | n
  * the switches' names out of `crates/` and `perf/`.
  */
 export const NOT_CONFIG: ReadonlySet<string> = new Set([
-  'FERO_ADDON', 'FERO_WASM', 'FERO_GUARD', 'FERO_TYPES', 'FERO_SPEC_DIR', 'FERO_SLOTS',
+  'FERO_ADDON', 'FERO_SOLO', 'FERO_WASM', 'FERO_GUARD', 'FERO_TYPES', 'FERO_SPEC_DIR', 'FERO_SLOTS',
   'FERO_BARE_ASKS', 'FERO_BARE_CORES', 'FERO_BARE_DIALS', 'FERO_BARE_EARLY', 'FERO_BARE_FAULT', 'FERO_BARE_FAULT_HUB', 'FERO_BARE_FLUSH_MS',
   'FERO_BARE_FREE', 'FERO_BARE_LEAD', 'FERO_BARE_LISTEN', 'FERO_BARE_METER', 'FERO_BARE_MORE', 'FERO_BARE_PANIC',
   'FERO_BARE_PANIC_KERNEL', 'FERO_BARE_TAPE', 'FERO_BARE_THREADS', 'FERO_BARE_TLS',
@@ -864,11 +864,17 @@ export const openConfig = (name: unknown, call: Readonly<Record<string, unknown>
   }
 }
 
-/** The addon's file a variable names (`FERO_ADDON`, SHELL 2.13), for server/line.ts; undefined for none. */
-export const addonNamed = (sources?: Sources): string | undefined => {
-  const v = (sources ?? seam ?? processSources()).env['FERO_ADDON']
+/** The file a variable names; undefined for none. */
+const fileNamed = (by: string, sources?: Sources): string | undefined => {
+  const v = (sources ?? seam ?? processSources()).env[by]
   return v === undefined || v === '' ? undefined : v
 }
+
+/** The addon's file a variable names (`FERO_ADDON`, SHELL 2.13), for server/line.ts. */
+export const addonNamed = (sources?: Sources): string | undefined => fileNamed('FERO_ADDON', sources)
+
+/** A test world's module a variable names (`FERO_SOLO`, WORLD.md 5), for server/test-world/core.ts. */
+export const moduleNamed = (sources?: Sources): string | undefined => fileNamed('FERO_SOLO', sources)
 
 /**
  * Whether the app is in development, for the line of `link-ends.6`, which only prints

@@ -36,7 +36,7 @@ test('a write refused with no one reading it is one line a second after it ended
   await answer(s, s.last(), { code: CONFLICT })
   e = await rejection(read)
   assert.ok(e instanceof FeroError)
-  assert.deepEqual(s.said, [`fero: set() on orders/${K}/note failed and nothing read its answer: conflict (refused). ${e.hint}`])
+  assert.deepEqual(s.said, [`fero: set() on orders/${K}/note failed and nothing read its answer: conflict (refused): a reason. ${e.hint}`])
   s.tick(10 * UNREAD_MS)
   assert.equal(s.said.length, 1, 'once')
   assert.deepEqual(s.printed, [], 'it is no throw of the app\'s code')

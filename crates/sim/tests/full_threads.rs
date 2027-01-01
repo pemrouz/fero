@@ -59,7 +59,7 @@ fn the_first_seeds_keep_their_recorded_lines_a_thread_a_group() {
     let want = [
         (FullConfig::BASE, false, "base 1 18149 ebf0e22e079a7211 heal 9 crashes 9 cuts 7 lost 667 gains 20"),
         (FullConfig::SOLO, false, "solo 1 1892 093912a70477195e heal 2 crashes 3 cuts 0 lost 17 gains 8"),
-        (FullConfig::BASE, true, "base 1 19662 3eb4bb48d8c44692 heal 10 crashes 5 cuts 7 lost 646 gains 17"),
+        (FullConfig::BASE, true, "base 1 19662 b60dcdc08f89c8ce heal 10 crashes 5 cuts 7 lost 646 gains 17"),
     ];
     let got = want.iter().map(|&(cfg, readers, _)| {
         let (mut e, mut d) = world(cfg, Setting::Group);

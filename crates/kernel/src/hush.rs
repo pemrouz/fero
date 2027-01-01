@@ -9,6 +9,7 @@ use core::cmp::Reverse;
 use crate::consensus::Drive;
 use crate::node::{Node, NodeOut, IN};
 use crate::quiet::State;
+use rule::rule;
 
 /// The most a thread parks: the front's lease touch waits for every
 /// thread's tick (`dir-lease.7`; spec/HEAL.md 2.9, "A thread's turns and
@@ -25,6 +26,15 @@ impl Node {
         self.drive.as_ref().expect(IN).quiet_state((id, group))
     }
 
+    /// Tells Node, before its first open, that the clocks it is given are
+    /// the time itself, as a test world's are. A live clock's reading is the
+    /// last whole millisecond, and some of the next may be gone: so a row
+    /// goes once the clock reads past its end, and never early. Of a whole
+    /// clock's nothing is left at the end, and the row goes at it.
+    pub fn whole_clock(&mut self) {
+        self.whole_clock = true;
+    }
+
     /// When this thread must next take a `Tick`, as steady milliseconds:
     /// none while it ticks at each tick, as it does with a copy in a turn,
     /// a copy stirred, a relay, a fresh point or a picture's walk waiting,
@@ -39,7 +49,9 @@ impl Node {
         if !self.relays.entries.is_empty() || !self.points.is_empty() || self.walk_owed() {
             return None;
         }
-        let mut at = due.min(self.now.saturating_add(PARK_MOST_MS));
+        // A test world's one thread has no dir's lease to touch.
+        let most = if self.whole_clock { due } else { self.now.saturating_add(PARK_MOST_MS) };
+        let mut at = due.min(most);
         if let Some((ping_ms, most_ms)) = self.ping_dials() {
             for (_, link) in self.member_links() {
                 at = at.min(d.pings.next(link, self.now, ping_ms, most_ms));
@@ -96,6 +108,23 @@ impl Node {
             Some(_) => None,
             None if !d.any() && !d.dials().ping_idle => None,
             None => Some((d.dials().ping_ms, d.dials().ping_most_ms)),
+        }
+    }
+
+    /// The clocks the last frame's `PING`s read, each kept with the steady
+    /// time it came (`writer-time.1`); or, a client's `PING`, this server's
+    /// own in answer, the sign of life it asks for (`link-pings.5`), which
+    /// says nothing of the disk, as no client link's does.
+    pub(crate) fn pings_in(&mut self, out: &mut NodeOut) {
+        for &(n, clock, flags) in self.links.pings() {
+            self.readings.came(n, clock, self.now);
+            self.machines.ping(n, flags, self.now, &mut self.mfx);
+        }
+        // Off, the question goes unanswered, and the client leaves.
+        if let Some(link) = self.links.asked().filter(|_| rule!("link-pings.5", true, off = false)) {
+            let mut msg = Vec::new();
+            wire::link::put_ping(&mut msg, wire::link::Ping::at(self.wall)).expect("kernel: a PING's body is 8 bytes");
+            self.send(link, &msg, out);
         }
     }
 

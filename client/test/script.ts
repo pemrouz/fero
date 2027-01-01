@@ -29,12 +29,13 @@ import { type Opened, open } from '../src/index.ts'
 import type { OpenOptions } from '../src/types.ts'
 import { type Resource } from '../src/opens.ts'
 import { NOT_NOW_MS } from '../src/route.ts'
+import { type Waits } from '../src/silence.ts'
 import { Reader, Writer } from '../src/codec/num.ts'
-import { ASK, CREDIT, END, HEAD, HELLO, LISTING, LOOKUP, MAGIC, SUB, VERSION, beginFrame, beginMessage, endMessage, readFrame, sealFrame } from '../src/codec/frame.ts'
+import { ASK, CREDIT, END, HEAD, HELLO, LISTING, LOOKUP, MAGIC, PING, SUB, VERSION, beginFrame, beginMessage, endMessage, readFrame, sealFrame } from '../src/codec/frame.ts'
 import { putText, readText } from '../src/codec/text.ts'
 import { RENDEZVOUS } from '../src/find.ts'
 import { crc32, crcUpdate } from '../src/codec/crc.ts'
-import { type Hello, putHello, readHello } from '../src/codec/link.ts'
+import { type Hello, putHello, readHello, readPing } from '../src/codec/link.ts'
 import { type Ask, type AskItem, encodeAskItem, readAsk } from '../src/codec/ask.ts'
 import { BACKPRESSURE, DONE, END_CODE } from '../src/codec/code.ts'
 import { type Answer, type CheckAnswer, hasCurrent, hasRetry, hasWhere } from '../src/codec/answer.ts'
@@ -46,7 +47,7 @@ import { type EntryAt, type SlotAt } from '../src/codec/cursor.ts'
 import { type End as EndMsg, type Sub as SubMsg, LOG_READ, ONE_READ, PARTITION, STATE, WHOLE, putEnd, readEnd, readSub } from '../src/codec/flow.ts'
 import { TICK_MS } from '../src/net.ts'
 import { hex } from './bytes.ts'
-import { type DeltaOut, type SnapOut, putAnswer, putDelta, putSnap, readCredit } from './server-half.ts'
+import { type DeltaOut, type SnapOut, putAnswer, putDelta, putPing, putSnap, readCredit } from './server-half.ts'
 
 export const PROJECT = 'shop'
 export const MEMBERS = ['a', 'b', 'c'] as const
@@ -139,6 +140,8 @@ export interface ScriptOptions {
   lease?: boolean
   /** The client's `session.ms`, given by a subclass of the step object, as no option names it (V5-61). */
   sessionMs?: number
+  /** The times by which the client asks a silent link and leaves it (silence.ts): none unless given. */
+  silence?: Waits
   /** Extra options for the client as plain JavaScript gives them, past its types (for a row on an option it ignores). */
   untyped?: Record<string, unknown>
 }
@@ -161,6 +164,8 @@ export class Script {
   /** Addresses whose dial fails at once, and those whose dial never comes up. */
   readonly refuse = new Set<string>()
   readonly hold = new Set<string>()
+  /** The servers that are frozen: a dial comes up, since the system takes it, and no word is read or sent. */
+  readonly frozen = new Set<string>()
   /** The check's answer a hint gets, and the names whose check fails `wrong-cluster`. */
   check: CheckAnswer = layout()
   readonly wrongCluster = new Set<string>()
@@ -192,6 +197,8 @@ export class Script {
    * (0: its link's), its bytes, and how many `SUB`s its link had carried before it.
    */
   readonly credits: { link: number, address: string, sub: number, bytes: number, subs: number }[] = []
+  /** Every `PING` the client sent, in order, each with its clock, answered with one while its server is not frozen. */
+  readonly pings: { link: number, address: string, clock: number, at: number }[] = []
   /** The epoch of the versions the servers give, and of the entries of their logs. */
   epoch = 0
   /** The last entry of each group's log, which every resource shares. */
@@ -236,6 +243,7 @@ export class Script {
       say: (line) => { this.said.push(line) },
       now: 0,
       lease: opts.lease === true,
+      ...(opts.silence === undefined ? {} : { silence: opts.silence }),
       ...opts.untyped,
     })
   }
@@ -322,6 +330,8 @@ export class Script {
     const end = this.#ends.get(link)
     if (end === undefined) throw new Error(`the script got a frame on link ${link}, which it never saw dialed`)
     this.frames.push({ link, address: end.address, bytes })
+    for (const m of readFrame(bytes).messages) if (m.verb === PING) this.pings.push({ link, address: end.address, clock: readPing(m.flags, m.body).clock, at: this.now })
+    if (this.frozen.has(end.address)) return
     if (this.directories.has(end.address)) return this.#directory(link, end, bytes)
     for (const m of readFrame(bytes).messages) {
       if (m.verb === HELLO) {
@@ -335,6 +345,12 @@ export class Script {
         if (m.verb === SUB) this.#sub(link, end, readSub(m.flags, m.body))
         else if (m.verb === END) this.#unsub(link, end, readEnd(m.flags, m.body))
         else this.credits.push({ link, address: end.address, ...readCredit(m.body), subs: this.subs.filter((x) => x.link === link).length })
+        continue
+      }
+      if (m.verb === PING) {
+        if (end.hello === null) throw new Error('the client sent a PING before its HELLO')
+        putPing(end.out, { clock: EPOCH_MS + this.now, draining: false, retiring: false })
+        end.waiting = true
         continue
       }
       if (m.verb !== ASK) throw new Error(`the client sent verb ${m.verb}`)
@@ -662,7 +678,7 @@ export class Script {
   /** Each link's waiting messages go to the client in one frame. */
   flush(): void {
     for (const [link, end] of this.#ends) {
-      if (!end.waiting) continue
+      if (!end.waiting || this.frozen.has(end.address)) continue
       end.waiting = false
       if (end.closed) {
         end.out.clear()

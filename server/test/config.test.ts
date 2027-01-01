@@ -11,7 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
-import { type OpenConfig, type Runs, type Sources, NOT_CONFIG, PROCESS_KEYS, addonNamed, commandConfig, developing, fileText, openConfig, outside, rungOf, sourcesSeam, unlike } from '../config.ts'
+import { type OpenConfig, type Runs, type Sources, NOT_CONFIG, PROCESS_KEYS, addonNamed, moduleNamed, commandConfig, developing, fileText, openConfig, outside, rungOf, sourcesSeam, unlike } from '../config.ts'
 import { readOpt } from '../opt-file.ts'
 import { fero } from '../index.ts'
 import { aroundMain, outcome } from './stub.ts'
@@ -496,7 +496,7 @@ test('T5: another resource\'s rung is not this entry\'s to judge (config-cascade
 })
 
 test('T5: the variables that are not config are neither refused nor read (5.7 pick 10)', () => {
-  const env = { FERO_ADDON: '/x.so', FERO_WASM: '/x.wasm', FERO_GUARD: '/g', FERO_TYPES: '/t', FERO_SPEC_DIR: '/s', FERO_SLOTS: '4', FERO_BARE_LEAD: '1', FERO_BARE_LISTEN: '1', FERO_BARE_FLUSH_MS: '5', FERO_PINS_STEPS: '1', NOT_FERO: 'x' }
+  const env = { FERO_ADDON: '/x.so', FERO_SOLO: '/x.wasm', FERO_WASM: '/x.wasm', FERO_GUARD: '/g', FERO_TYPES: '/t', FERO_SPEC_DIR: '/s', FERO_SLOTS: '4', FERO_BARE_LEAD: '1', FERO_BARE_LISTEN: '1', FERO_BARE_FLUSH_MS: '5', FERO_PINS_STEPS: '1', NOT_FERO: 'x' }
   assert.deepEqual(notError(settings(BASE, sources({ env }))), BASE)
   assert.equal(notError(openConfig('orders', {}, false, sources({ env }))).server, undefined)
 })
@@ -527,7 +527,7 @@ test('T5: every switch the shell\'s test binaries and the timed runs read is on 
   }
   assert.ok(names.has('FERO_BARE_LEAD') && names.has('FERO_PINS_STEPS'), 'the walk found the switches')
   assert.deepEqual([...names].filter((n) => !NOT_CONFIG.has(n)).sort(), [], 'switches missing from NOT_CONFIG')
-  for (const n of ['FERO_ADDON', 'FERO_WASM', 'FERO_GUARD', 'FERO_TYPES', 'FERO_SPEC_DIR', 'FERO_SLOTS']) assert.ok(NOT_CONFIG.has(n), n)
+  for (const n of ['FERO_ADDON', 'FERO_SOLO', 'FERO_WASM', 'FERO_GUARD', 'FERO_TYPES', 'FERO_SPEC_DIR', 'FERO_SLOTS']) assert.ok(NOT_CONFIG.has(n), n)
 })
 
 test('T5: FERO_CONFIG=off reads the call alone, with no flag, variable or file read; on, empty or unset reads the layers; any other value is config (V4-10)', () => {
@@ -928,6 +928,12 @@ test('T8: addonNamed() gives the loader FERO_ADDON: from the sources given, the 
     if (had === undefined) delete process.env['FERO_ADDON']
     else process.env['FERO_ADDON'] = had
   }
+})
+
+test('T8: moduleNamed() gives a test world FERO_SOLO, and neither file is taken for the other (spec/WORLD.md 5)', () => {
+  const both = sources({ env: { FERO_ADDON: '/x.so', FERO_SOLO: '/w.wasm' } })
+  assert.deepEqual([addonNamed(both), moduleNamed(both)], ['/x.so', '/w.wasm'])
+  assert.equal(moduleNamed(sources({ env: { FERO_ADDON: '/x.so', FERO_SOLO: '' } })), undefined)
 })
 
 test('T8: developing() says whether the app is in development: unless NODE_ENV is production, from the sources given, the seam\'s, else the process\'s (spec/READS.md pick 14)', () => {

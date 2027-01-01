@@ -16,7 +16,7 @@
 // two that every verb shares: `#to` here, and `Attempts.issue`, which numbers and queues the ask.
 // A process has one client and one session, shared by every resource it opens (API 7).
 import { rule } from './rule.ts'
-import { type Collected, collected, randomBytes } from './world.ts'
+import { type Collected, collected, leaseMs, randomBytes } from './world.ts'
 import { type Printer, type Sink, printer, stderr } from './fault.ts'
 import { Unread } from './unread.ts'
 import { EMPTY, END_CODE, STALE_ATTEMPT } from './codec/code.ts'
@@ -48,6 +48,7 @@ import { Handle as LinkHandle, type LiveLink, linkArgs } from './connect.ts'
 import { Lease, type LeaseWrite, SESSION_MS, leaseKey } from './lease.ts'
 import { VERSIONED, aborted, getArgs } from './get.ts'
 import { runSetFn, setFnAtIssue } from './setfn.ts'
+import { Silence, type Waits } from './silence.ts'
 import { FeroError, refused } from './error.ts'
 
 /** What makes a client. */
@@ -71,6 +72,8 @@ export interface ClientOptions {
   say?: Sink
   /** Whether the app is in development: a lost link gives a line then (`link-ends.6`). Off unless true. */
   development?: boolean
+  /** The times by which a link that says nothing is asked, and left (silence.ts): the live client's. With none, no link is. */
+  silence?: Waits
   /**
    * The line (the server page's 2.10): a server life's client for its own asks. Its one link is
    * the line's, local link 0; and a copy goes again with no wait, since Node answers each own ask
@@ -118,6 +121,8 @@ export class Client {
   readonly #clock: () => number
   readonly #timers = new Timers()
   readonly #links: Links
+  /** What it does of a server that says nothing; null where none can be (2.4). */
+  readonly #silence: Silence | null
   /** The lookups of each resource opened with no `hosts` (find.ts). */
   readonly #finder: Finder
   /** An open with no `hosts` was made: from then on the finder's lookups are walked. */
@@ -155,6 +160,7 @@ export class Client {
     const { clock: driver } = opts
     this.#now = opts.now ?? driver?.() ?? 0
     this.#links = new Links(opts.project, opts.line === true)
+    this.#silence = opts.silence === undefined ? null : new Silence(opts.silence)
     this.#finder = new Finder(this.#links)
     const b = randomBytes(2)
     this.span = 1000 + (((b[0] as number) | ((b[1] as number) << 8)) % 1001)
@@ -209,9 +215,10 @@ export class Client {
    * `session.ms`: a lease lapses this long after its last renew's writer time, and the client
    * renews every third of it (2.7). 10,000 ms (API 9), the span a server ends a lease at.
    * No option names it (V5-61; 2.7): the world's clients and the tests' take a shorter
-   * span from a subclass that overrides this, as a seed that runs 2 s of world time needs.
+   * span from a subclass that overrides this, as a seed that runs 2 s of world time needs, and
+   * an app's test world gives its own.
    */
-  protected sessionMs(): number { return SESSION_MS }
+  protected sessionMs(): number { return leaseMs(SESSION_MS) }
 
   /** The process's session: its stream (2.4). An attempt keeps the stream it was made on. */
   get session(): Stream { return this.#streams.session }
@@ -678,6 +685,7 @@ export class Client {
     const link = this.#links.get(id)
     if (link === undefined || link.state !== 'dialing') return
     link.state = 'up'
+    link.heard = this.#now
     // A directory link's lookups go at the next drain.
     if (!link.directory) this.#opens.up(link)
     this.#attempts.up(link)
@@ -700,7 +708,7 @@ export class Client {
     const link = this.#links.get(id)
     if (link === undefined || link.state === 'closed') return
     let freed = 0
-    this.#clock()
+    link.sign(this.#clock())
     try {
       for (const m of link.read(bytes)) freed += this.#message(link, m)
     } catch (e) {
@@ -713,6 +721,22 @@ export class Client {
     // Off, nothing is freed: the server sends no more past the window.
     if (freed > 0 && rule('subscribe.17', () => true, false)) {
       link.freed += freed
+      this.#poke()
+    }
+  }
+
+  /** Bytes came on link `id` that end no frame yet: its server lives. */
+  heard(id: number): void { this.#links.get(id)?.sign(this.#clock()) }
+
+  /** The silent links at a tick (silence.ts): one asked for a sign of life, or lost and closed. */
+  #listen(silence: Silence): void {
+    for (const link of this.#links.all()) {
+      const did = silence.tick(link, this.#now)
+      if (did === null) continue
+      if (did === 'lost') {
+        this.#links.close(link)
+        this.#lose(link)
+      }
       this.#poke()
     }
   }
@@ -740,7 +764,7 @@ export class Client {
   due(): number | null {
     return soonest(
       this.#lease?.due ?? null, this.#opens.next(), this.#attempts.next(), this.reads.next(), this.#timers.next(), this.unread.due(),
-      this.#finds ? this.#finder.next() : null, this.#links.owes() ? this.#now + TICK_MS : null,
+      this.#finds ? this.#finder.next() : null, this.#links.owes() ? this.#now + TICK_MS : null, this.#silence?.next(this.#links.all(), this.#now) ?? null,
     )
   }
 
@@ -765,6 +789,7 @@ export class Client {
     this.#attempts.tick()
     this.#timers.tick(this.#now)
     this.unread.tick(this.#now)
+    if (this.#silence !== null) this.#listen(this.#silence)
     if (this.#links.tick() || this.#due()) this.#poke()
   }
 
@@ -813,6 +838,7 @@ export class Client {
         if (h.project !== this.project) throw new LinkFault(`its server is in the project ${h.project}, not ${this.project}`)
         if (h.role !== 'member') throw new LinkFault(`a HELLO of a ${h.role}`)
         link.peer = h
+        this.#silence?.hello(link, this.#now)
         this.#opens.reached(link)
         return 0
       }
@@ -845,6 +871,7 @@ export class Client {
       const h = readHello(m.body)
       if (h.role !== 'directory' || h.project !== '') throw new LinkFault(`a directory link's HELLO of a ${h.role} of the project ${h.project}`)
       link.peer = h
+      this.#silence?.hello(link, this.#now)
       return
     }
     if (m.verb !== LISTING) throw new LinkFault(`a message of verb ${m.verb} on a directory link`)

@@ -136,6 +136,9 @@ export const readHello = (body: Uint8Array): Hello => {
   return { project, version, lowest, role, member, disk, nonce, hashes, folds }
 }
 
+/** Puts a client's PING, its question for a sign of life. Its clock is 0, since no client's clock counts. */
+export const putQuestion = (w: Writer): void => message(w, PING, 0, () => { w.u64n(0) })
+
 /** A PING's body and flags, read strictly. */
 export const readPing = (flags: number, body: Uint8Array): Ping => {
   checkFlags(PING, flags)

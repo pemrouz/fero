@@ -169,6 +169,8 @@ pub struct Plain {
     items: Vec<Item>,
     /// The batch it sealed and has not appended or lost.
     sealed: Option<Vec<u8>>,
+    /// The time this term's asks are judged at, 0 before its first seal.
+    judged_at: u64,
     /// The answers it owes, what each rests on, and what each answers.
     waits: Vec<(Rest, For, AnswerOut)>,
     /// The calls it took in this term.
@@ -284,6 +286,7 @@ impl Plain {
             end: None,
             items: Vec::new(),
             sealed: None,
+            judged_at: 0,
             waits: Vec::new(),
             runs: BTreeMap::new(),
             drops: 0,
@@ -597,15 +600,16 @@ impl Plain {
         out
     }
 
-    /// Seals the records taken since the last seal, stamped at the larger of
-    /// `clock` and the log end's last time.
+    /// Seals the records taken since the last seal, stamped at the largest
+    /// of `clock`, the log end's last time and the time asks were judged at.
     pub fn seal(&mut self, clock: u64) -> Option<Vec<u8>> {
         let term = self.term.expect("a copy that seals leads");
         assert!(self.sealed.is_none(), "plain: a batch sealed before the last was appended or dropped");
+        let (records, time) = (self.end().records, self.end().time.max(clock).max(self.judged_at));
+        self.judged_at = time;
         if self.items.is_empty() {
             return None;
         }
-        let (records, time) = (self.end().records, self.end().time.max(clock));
         let base = FIRST_OFFSET + records - len64(&self.items);
         self.sealed = Some(write(term, base, time, &self.items));
         self.items.clear();
@@ -674,7 +678,7 @@ impl Plain {
 
     /// The copy leads in `term`: its log takes the term's empty entry.
     pub fn gained(&mut self, term: u64) {
-        self.term = Some(term);
+        (self.term, self.judged_at) = (Some(term), 0);
         self.end = None;
         self.log.push(LogEntry { index: self.last() + 1, term, data: Vec::new() });
     }

@@ -5,6 +5,7 @@ import { codeName } from '../client/src/codec/code.ts'
 import { type CallCounts, callsLine } from './calls.ts'
 import type { Reach } from './derive.ts'
 import { AGAIN, ANSWERS, CALL, CHECK } from './items.ts'
+import { JUDGE_MUST } from './judge.ts'
 import type { Options } from './options.ts'
 import type { Counts, Runner } from './runner.ts'
 import { type TapeCounts, tapeLine } from './tape.ts'
@@ -101,7 +102,7 @@ const never = (x: Ran, word: string, count: number, what: string): string | null
 const letters = (word: string, x: Ran, sum: object): string => `${word} ${x.config}: ${Object.entries(sum).map(([k, n]) => `${k} ${n}`).join(', ')}\n`
 /** Those of `must` that stayed at 0. */
 const zero = <K extends string>(word: string, x: Ran, sum: Readonly<Record<K, number>>, must: readonly K[]): string | null => {
-  const at0 = must.filter((k) => sum[k] === 0)
+  const at0 = must.filter((k) => (sum[k] ?? 0) === 0)
   return at0.length === 0 ? null : `${word} ${x.config}: ${at0.map((k) => `(${k})`).join(', ')} at 0`
 }
 
@@ -176,6 +177,8 @@ const ROWS: readonly Row[] = [
   { when: (x) => x.config === 'checked' && x.client !== null,
     line: (x, { counts: { checked: c, kinds } }) => `checked ${x.config}: ${kinds[CHECK] ?? 0} looks, ${c.changes} changes in the log held to the check, ${c.writes} writes and ${c.calls} calls turned down\n`,
     reach: (x, { counts: { checked: c } }) => never(x, 'checked', c.changes, 'no change held') ?? never(x, 'checked', c.writes, 'no write turned down') ?? never(x, 'checked', c.calls, 'no call turned down') },
+  { when: (x) => x.config === 'judge' && x.client !== null, line: (x, { counts: { judged } }) => letters('judged', x, judged),
+    reach: (x, { counts: { judged } }) => zero('judged', x, judged, JUDGE_MUST) },
   { when: (x) => shares(x.config) && x.client !== null, line: (x, { counts: { peeked } }) => `peek ${x.config}: ${peeked} fresh reads answered inside a handler\n`,
     reach: (x, { counts: { peeked } }) => never(x, 'peek', peeked, 'no fresh read answered inside a handler') },
   { when: (x) => readsFresh(x.config) && x.client !== null, line: (x, { counts: { reads } }) => letters('got', x, reads),

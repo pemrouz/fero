@@ -24,7 +24,7 @@ import { randomBytes } from './world.ts'
 import { Writer } from './codec/num.ts'
 import { CAP, HEAD, VERSION, beginFrame, endMessage, readFrame, sealFrame, type Message } from './codec/frame.ts'
 import { crc32, crcUpdate } from './codec/crc.ts'
-import { type Hello, type Role, putHello } from './codec/link.ts'
+import { type Hello, type Role, putHello, putQuestion } from './codec/link.ts'
 import { putCredit } from './codec/flow.ts'
 import { type AskBody, type AskHead, beginAsk, putAskBody } from './codec/ask.ts'
 import { type Hint } from './opens.ts'
@@ -90,6 +90,13 @@ export class Link {
    * number is forgotten; `nextSub` tells a number it forgot from one it never named.
    */
   readonly subs = new Map<number, Sub>()
+  /** When something was last read on it, or it came up, or nothing waited on it (silence.ts). */
+  heard = 0
+  /** When it was asked for a sign of life and none has come, and the next ask's number at the last such question. */
+  asked: number | null = null
+  askedAt = 0
+  /** A tick found it past its time: the next one ends it. */
+  late = false
   /** The messages not sealed yet, one after another, and where each ends. */
   readonly #out = new Writer(256)
   readonly #ends: number[] = []
@@ -131,6 +138,20 @@ export class Link {
     if (this.state !== 'up') throw new Error(`fero: a message put on link ${this.id}, which is not up`)
     put(this.#out)
     this.#ends.push(this.#out.n)
+  }
+
+  /** Something was read on it at `now`: a sign of life. */
+  sign(now: number): void {
+    this.heard = now
+    this.asked = null
+    this.late = false
+  }
+
+  /** Asks the server for a sign of life. Only on a link that is up. */
+  ping(now: number): void {
+    this.asked = now
+    this.askedAt = this.next
+    this.message(putQuestion)
   }
 
   /** Puts its window, once, before its first `SUB` (`subscribe.33`). Only on a link that is up. */

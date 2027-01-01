@@ -42,9 +42,9 @@ The same server code runs in two places. **In the test world** one Node process 
 `tools/walls.mjs` holds the TypeScript ones, under these numbers:
 
 1. `server/` and `client/` never import `world/`, and `client/` never imports `server/`. Only a test imports a `test/` folder.
-2. Only `server/line.ts` puts a line in place or loads native code. Only `server/backing.ts` imports `data`.
-3. Only `client/src/world.ts` reads a clock, a random source or a timer (`tools/clock-lint.mjs`; [RECORDER.md](../spec/RECORDER.md) 2.9). The runner in `world/` times itself, so the lint leaves `world/` out.
-4. Only `client/src/world.ts`, `server/line.ts` and `server/open.ts` ask whether a world is on.
+2. Only `server/line.ts` puts a line in place or loads native code, and only `server/test-world/` puts a test world's server in the addon's place, or loads WebAssembly. Only `server/index.ts` imports that folder. Only `server/backing.ts` imports `data`.
+3. Only `client/src/world.ts` reads a clock, a random source or a timer (`tools/clock-lint.mjs`; [RECORDER.md](../spec/RECORDER.md) 2.9). `server/test-world/clock.ts` names the ones it replaces for an app's test. The runner in `world/` times itself, so the lint leaves `world/` out.
+4. Only `client/src/world.ts`, `server/line.ts`, `server/open.ts` and `server/test-world/world.ts` ask whether a world is on.
 5. An example imports only `node:` built-ins, `server/index.ts` and its own folder.
 6. What `client/src/index.ts` reaches names no `node:` module and has no top-level `await`: a browser loads it.
 7. In `client/src/`, only `data.ts` imports `data`, only `node.ts` imports a built-in (and `rule-env.ts`, for a runner), only `world.ts` names a socket, and nothing is weak ([client DESIGN](../client/DESIGN.md) 1).
@@ -651,7 +651,7 @@ They use local link 0 alone, since items of kinds 1 and 11 name no link. A call 
 
 A picture is the rows as they stood at its start. So Node saves a copy of a row not yet walked before an apply changes it. The copies count in the link's queue and can close it `backpressure`.
 
-A partition's picture and a one-time read walk the whole group, and `flow` keeps the partition's rows (7.2).
+A partition's picture and a one-time read walk their one row's place alone ([client/DESIGN.md](../client/DESIGN.md) 2.10). In a resource of rooms they walk the whole group, and `flow` keeps the partition's rows (7.2).
 
 #### The log read: a reader below the ring
 
@@ -813,6 +813,7 @@ A configuration is a row of `CONFIG` (`world/wasm.ts`) over a `FullConfig` (`cra
 | `cut-one` | `behind`, with the log cut too and `crash`'s crashes |
 | `methods` | `base` with no scripted frames; clients call `totals`' methods; the longer heal (2.1) |
 | `checked` | `methods` with both resources opened with a check that turns down one change in five; clients also remove rows of `orders` |
+| `judge` | `methods` with no calls; clients also write to four rows of `orders` with every op, guard, batch, ttl and touch (SURFACE 5.1) |
 | `churn` | `base` with tiny `flow` dials, rows removed and links made again ([the client's page](../client/DESIGN.md) 2.18, 2.21) |
 | `disk` | `base` with drawn flush times and `crash`'s crashes (SHELL 5.1) |
 | `lapse` | `base`; client 0 stops once, with a write open, until its lease has lapsed |
@@ -839,6 +840,7 @@ Every seed runs all that apply, and a red line names its monitor. The client's, 
 | `outputs` | a server's kept views equal fresh ones, any server's on the same rows, and the log's fold |
 | `run-writes`, `run-reads`, `step-writes`, `call-ends` | each write of a root run is followed to its end; a run's read is not behind its own write; each call ends once, a path method on its own path |
 | `check-holds`, `check-saw` | on `checked`: each change in the committed log passes the app's check again, on the row right before it; a refusal an app reads is the check's own word, on a row the log held since the version the app last knew ([RULES.md](../spec/RULES.md) 6) |
+| `log-end`, `ttl` | on `judge`: the log of each of those rows, and what its writers were told, are what a plain model makes of the same writes; a row goes once its end has passed, never before (SURFACE 5.1) |
 | `after-lapse` | in the committed logs, a group holds nothing of a session after its end there, each end comes after the lease's remove, and no write told `lapsed` is in the log. At Node (SHELL 5.1): once a life has applied a lapse, it judges nothing of that session but its end |
 | `lapse-writer` | each lease is removed at most once and never written after; client 0's stopped lease is removed |
 | `finish` | the heal settled (2.1), every copy holds the same rows, and each acked write reads at its version or later |
@@ -898,7 +900,7 @@ What this page designs is built, but for:
 - **A run stream's id is never let go.** The life's client keeps each run's stream id (`#ids`), so a server that runs many calls grows. Closed by [METHODS](../spec/METHODS.md) pick 13.
 - **A run's end held by an own ask its step's tick ended.** A run's end waits for its own asks (`writer-judging.10`), and `finish()` reads the runs before it ticks the life's client. So an own ask that the tick ends, at its deadline, lets the end go only at the next step, which on a quiet server can be long after. Closed when that end asks for a step too.
 - **A closed resource's groups stay in `flow`.** `flow` has no input that drops a group, so its ring stays until the life ends, and its subscribers are told nothing until their links end. Closed by such an input, or by `fero.drop` (SURFACE 2.13).
-- **A partition's read walks its whole group.** Call 6's form 3 over one partition, and a partition's picture, both pass every row of the group. Closed by an index by partition (SURFACE 7.2 item 18).
+- **A room's read walks its whole group.** Call 6's form 3 over one partition, and the picture of a partition of more rows than one, both pass every row of the group. Closed by an index by partition (SURFACE 7.2 item 18).
 - **Two resources in one turn.** `data` hears one commit a resource, so a view over two resources shows the first change before the second. Is that right for an app? Closed with the read surface.
 - **Whether a backed source broke.** `server/backing.ts` reads `broken` and `disposed` off `data`'s node, which its types leave out. Closed by a public field in `data`.
 - **A version past epoch 63.** The backing throws on it, since `data` takes a version as one number (SHAPES question 7). Closed in `data`, before a restore can raise an epoch.

@@ -31,7 +31,7 @@ test('under a world: its clock, its seeded bytes and its names, and no timer', (
     assert.deepEqual(randomBytes(8), (() => { const b = new Uint8Array(8); seeded(42n)(b); return b })())
     assert.equal(binds('shop'), true)
     assert.equal(binds('other'), false)
-    assert.throws(() => every(10, () => {}), /no timer is set under a world/)
+    assert.throws(() => every(10, () => {}, () => null), /no timer is set under a world/)
     assert.throws(() => install(fake(0, 1n, [])), /already installed/)
   } finally {
     uninstall()
@@ -60,7 +60,7 @@ test('seeded bytes are the same for a seed, differ across seeds, and fill any le
 
 test('a live timer runs and stops', async () => {
   let n = 0
-  const stop = every(1, () => { n++ })
+  const stop = every(1, () => { n++ }, () => null)
   await new Promise(r => setTimeout(r, 30))
   stop()
   const seen = n

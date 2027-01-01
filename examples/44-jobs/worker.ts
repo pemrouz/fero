@@ -44,5 +44,5 @@ for (;;) {
   // The job is still ours only if nobody has written it since we took it.
   await jobs.data[id].set({ ...mine, ...end }, { if: { version: took.version } }).then(
     () => console.log(`${name} ${end.state === 'done' ? 'has done' : 'gives back'} ${id}`),
-    (e: any) => console.log(`${name} is too late for ${id}: ${e.code}`))
+    (e) => console.log(`${name} is too late for ${id}: ${e.code}`))
 }

@@ -14,16 +14,21 @@
 //   2. Only server/line.ts names the line: in server/, but its test/ folders, no other file puts
 //      one in place (installLine, uninstallLine, by name or by taking line.ts whole) or loads
 //      native code (a .node or .wasm file, a path into crates/, a loader), so the line has one
-//      way in. Only server/backing.ts imports `data`: the package, a path that leaves the repo,
+//      way in. An app's test world has another end for it: only server/test-world/core.ts names
+//      `WebAssembly`, and only its world.ts puts that end in place (`standIn`, `setStage`), each
+//      named besides only where it is made. Only server/index.ts imports that folder, and
+//      types.ts its types. Only server/backing.ts imports `data`: the package, a path that leaves the repo,
 //      or a client file that re-exports a name of data's that the server file takes.
 //   3. Only client/src/world.ts reads a clock, a random source or a timer: the recorder page's
 //      clock lint (tools/clock-lint.mjs), run here as it is.
-//   4. Only three places ask whether a world is on: client/src/world.ts, which says; server/
-//      line.ts, the line's install; server/open.ts, the open's binding check. No other file
+//   4. Only four places ask whether a world is on: client/src/world.ts, which says; server/
+//      line.ts, the line's install; server/open.ts, the open's binding check; and server/
+//      test-world/world.ts, which begins an app's. No other file
 //      names `worldOn`, and in those it is only called or imported; `binds`, the binding check,
-//      is named only in world.ts and open.ts. No file takes world.ts whole (`import * as`,
-//      `import()`, `export *`, as types too) or takes its `install` or `uninstall`, the three
-//      that ask included. world/ and every test/ folder are the world's own and left out.
+//      is named only in world.ts, open.ts and test-world/world.ts. No file takes world.ts whole
+//      (`import * as`, `import()`, `export *`, as types too), and none but test-world/world.ts
+//      takes its `install` or `uninstall`. world/ and every test/ folder are the world's own and
+//      left out.
 //   5. An example imports only what a user's copy of it can (spec/SHELL.md 2.12): `node:`
 //      built-ins, the package's entry on Node (`server/index.ts`), and files of its own folder,
 //      each by one plain string, and names no loader. So the packed test can strip an example and
@@ -80,9 +85,15 @@ const EXAMPLES = 'examples'
 const ROWS = ['.fero', 'data']
 const EXAMPLES_LIB = `${EXAMPLES}/lib.ts`
 const ENTRY = 'server/index.ts'
+const TYPES = 'server/types.ts'
 const BROWSER_ENTRY = 'client/src/web.ts'
-const ASKS = new Set([WORLD_FILE, LINE_FILE, OPEN_FILE])
-const BINDS = new Set([WORLD_FILE, OPEN_FILE])
+// An app's test world, and its three files a rule names.
+const STAGE = 'server/test-world'
+const STAGE_WORLD = `${STAGE}/world.ts`, STAGE_CORE = `${STAGE}/core.ts`, STAGE_CLOCK = `${STAGE}/clock.ts`
+const ASKS = new Set([WORLD_FILE, LINE_FILE, OPEN_FILE, STAGE_WORLD])
+const BINDS = new Set([WORLD_FILE, OPEN_FILE, STAGE_WORLD])
+// What puts a test world's ends in place, and each other file that may name it: where it is made.
+const PUTS = { standIn: [LINE_FILE, STAGE_WORLD], setStage: ['server/shared.ts', STAGE_WORLD], WebAssembly: [STAGE_CORE] }
 const CLIENT_SRC = 'client/src'
 /** The built-ins a file of client/src may import; every other file there takes none. */
 const CLIENT_BUILTINS = { 'client/src/node.ts': ['net', 'child_process'], 'client/src/rule-env.ts': ['fs'] }
@@ -293,6 +304,7 @@ export function walls(root) {
       if (under(to, 'world')) say(1, f, line, `imports ${spec}, in world/`)
       if (inClient && under(to, 'server')) say(1, f, line, `imports ${spec}, in server/`)
       if (!test && to !== null && TEST.test(to)) say(1, f, line, `imports ${spec}, in a test folder: tests are the world's own`)
+      if (!test && under(to, STAGE) && !under(f, STAGE) && f !== ENTRY && !(f === TYPES && /^import\s+type\b/.test(me.code.slice(i.span[0])))) say(2, f, line, `imports ${spec}: only ${ENTRY} gives an app its test world`)
       // Where an import may land: a test may also use a tool, whose imports are followed.
       if (test && under(to, 'tools')) {
         for (const hop of reached(to)) {
@@ -326,7 +338,7 @@ export function walls(root) {
       // Wall 4.
       if (to === WORLD_FILE && !test && f !== WORLD_FILE) {
         if (how !== 'static') say(4, f, line, `takes ${WORLD_FILE} whole`)
-        for (const n of took) if (n === 'install' || n === 'uninstall') say(4, f, line, `takes \`${n}\` from ${WORLD_FILE}, which only world/ and tests may`)
+        for (const n of took) if (f !== STAGE_WORLD && (n === 'install' || n === 'uninstall')) say(4, f, line, `takes \`${n}\` from ${WORLD_FILE}, which only world/, ${STAGE_WORLD} and tests may`)
       }
       // A built-in taken whole or by default is used only as `X.<name>`.
       if (r.kind === 'builtin' && i.bound !== null) {
@@ -345,7 +357,7 @@ export function walls(root) {
       }
       for (const g of GLOBALS) {
         for (const at of names(code, strings, g)) {
-          if (!/^\s*(?:\?\.|\.)\s*[A-Za-z_$]/.test(code.slice(at + g.length))) say(loader, f, lineOf(code, at), `uses \`${g}\` as anything but \`${g}.<name>\`, which reaches a loader by any name`)
+          if (f !== STAGE_CLOCK && !/^\s*(?:\?\.|\.)\s*[A-Za-z_$]/.test(code.slice(at + g.length))) say(loader, f, lineOf(code, at), `uses \`${g}\` as anything but \`${g}.<name>\`, which reaches a loader by any name`)
         }
       }
     }
@@ -363,11 +375,12 @@ export function walls(root) {
     if (product && f !== LINE_FILE) {
       for (const w of ['installLine', 'uninstallLine']) for (const u of uses(w)) if (u.at >= 0) say(2, f, u.line, `names \`${w}\` outside ${LINE_FILE}`)
     }
+    if (!test) for (const [w, may] of Object.entries(PUTS)) if (!may.includes(f)) for (const u of uses(w)) say(2, f, u.line, `names \`${w}\`, which only ${may.at(-1)} puts to use`)
     if (!test) {
       for (const [word, allowed] of [['worldOn', ASKS], ['binds', BINDS]]) {
         for (const u of uses(word)) {
           if (!allowed.has(f)) { say(4, f, u.line, `names \`${word}\`, ${word === 'worldOn' ? 'asking whether a world is on' : 'the open\'s binding check'}`); continue }
-          if (f === WORLD_FILE || u.at < 0) continue
+          if (f === WORLD_FILE || u.at < 0 || (f === STAGE_WORLD && word === 'binds')) continue
           // Where it may be named, it is called or imported, never handed on.
           const called = /^\s*\(/.test(code.slice(u.at + word.length))
           const imported = /(?<![\w$.])import\s+(?:type\s+)?\{[^{}]*$/.test(code.slice(0, u.at))
@@ -460,10 +473,15 @@ const CLEAN = {
   'client/src/lens.ts': "import { now } from './world.ts'\nexport const t = now()\n",
   'client/src/index.ts': "export { t } from './lens.ts'\n",
   'client/src/web.ts': "export { t } from './index.ts'\nexport const dial = (to: string): unknown => new WebSocket(to)\n",
-  'server/line.ts': "import { worldOn } from '../client/src/world.ts'\nexport const installLine = (): void => { if (!worldOn()) throw new Error('no') }\nexport const uninstallLine = (): void => {}\nexport const line = (): number => 0\n",
+  'server/line.ts': "import { worldOn } from '../client/src/world.ts'\nexport const installLine = (): void => { if (!worldOn()) throw new Error('no') }\nexport const uninstallLine = (): void => {}\nexport const standIn = (): void => {}\nexport const line = (): number => 0\n",
   'server/open.ts': "import { worldOn, now } from '../client/src/world.ts'\nexport const bound = (): boolean => worldOn() && now() >= 0\n",
   'server/backing.ts': "import { $ } from 'data'\nexport const b = $\n",
   'server/main.ts': "import { line } from './line.ts'\n// installLine, worldOn and Date.now() in a comment are no names\nexport const s = ['worldOn installLine', `${'installLine'}`, line()]\n",
+  'server/test-world/world.ts': "import { install, uninstall, worldOn } from '../../client/src/world.ts'\nimport { standIn } from '../line.ts'\nexport const world = (): void => { if (worldOn()) uninstall(); else install(); standIn() }\n",
+  'server/test-world/core.ts': 'export const m = (b: never): unknown => new WebAssembly.Module(b)\n',
+  'server/test-world/clock.ts': 'export const on = [globalThis]\n',
+  'server/index.ts': "export { world } from './test-world/world.ts'\n",
+  'server/types.ts': "import type { world } from './test-world/world.ts'\nexport type W = typeof world\n",
   'server/test/line.test.ts': "import { installLine } from '../line.ts'\nimport { install, uninstall } from '../../client/src/world.ts'\nexport const t = [installLine, install, uninstall]\n",
   'client/test/world.test.ts': "import { worldOn, install } from '../src/world.ts'\nexport const t = [worldOn(), install]\n",
   'world/run.ts': "import { install } from '../client/src/world.ts'\nimport { installLine } from '../server/line.ts'\nexport const r = [install, installLine]\n",
@@ -494,6 +512,13 @@ const PLANTS = [
   // Wall 1's roads laid out as the reader does not know, each refused as unread.
   ...["import{r}from'../../world/run.ts'", "export*from '../../world/run.ts'", "import \u00e9 from '../../world/run.ts'", "import { 'a}' as a } from '../../world/run.ts'"].map(text => [['read'], 'client/src/lens.ts', { 'client/src/lens.ts': text }]),
   // Wall 2.
+  [[2], 'server/main.ts', { 'server/main.ts': "import { standIn } from './line.ts'" }],
+  [[2], 'server/open.ts', { 'server/open.ts': 'export const go = (s: never) => setStage(s)' }],
+  [[2], 'server/line.ts', { 'server/line.ts': 'export const m = (b: never) => new WebAssembly.Module(b)' }],
+  [[2], 'client/src/lens.ts', { 'client/src/lens.ts': 'export const m = (b: never) => new WebAssembly.Module(b)' }],
+  [[2], 'server/main.ts', { 'server/main.ts': "import { world } from './test-world/world.ts'" }],
+  [[2], 'server/types.ts', { 'server/types.ts': "import { world } from './test-world/world.ts'" }],
+  [[2], 'server/test-world/world.ts', { 'server/test-world/world.ts': 'export const g = [globalThis]' }],
   [[2], 'server/main.ts', { 'server/main.ts': 'export const go = (l: never) => installLine(l)' }],
   [[2], 'server/run.ts', { 'server/run.ts': "import { uninstallLine } from './line.ts'" }],
   [[2], 'server/main.ts', { 'server/main.ts': "import { 'installLine' as put } from './line.ts'" }],

@@ -560,21 +560,21 @@ pub struct Node {
     /// message, in the order taken: they go once their resource's kind 10
     /// has gone, and an answer that leaves first takes one out.
     pub(crate) going: Vec<(u64, u32, u64, Vec<u8>)>,
-    /// Each root call taken and not yet answered: its resource, and
-    /// whether its answer owes field 12, by its link and ask number. No
-    /// group holds it; its end comes by call 1.
+    /// Each root call not yet answered, by its link and ask number: its
+    /// resource, and whether its answer owes field 12. No group holds it.
     pub(crate) roots: BTreeMap<(u32, u64), (u64, bool)>,
     /// The asks that wait for a check of the app's own (`checks.rs`).
     pub(crate) checks: crate::checks::Checks,
+    /// Whether the clocks given are the time itself ([`Node::whole_clock`]).
+    pub(crate) whole_clock: bool,
     /// N18's off form alone: batches to copy at the take, by their place.
     pub(crate) later: Vec<(u64, flow::RingAt)>,
     /// What each link was handed, and where `flow`'s bytes lie in it.
     pub(crate) outs: BTreeMap<u32, Out>,
-    /// The open fresh points, by number; the next number, from 1; the
-    /// points ended and not yet gathered by a take, in the order they
-    /// ended, each its resource's number, its own and whether it was
-    /// reached; and how long a point may wait. The rounds of fresh `SUB`s
-    /// made (`fresh.rs`), points numbered past any of these.
+    /// The open fresh points, by number; the next number, from 1; those
+    /// ended and not yet gathered by a take, in that order, each its
+    /// resource's number, its own and whether it was reached; how long one
+    /// may wait; and the rounds of fresh `SUB`s made (`fresh.rs`).
     pub(crate) points: BTreeMap<u64, Point>,
     pub(crate) point_next: u64,
     pub(crate) ended: Vec<(u64, u64, bool)>,
@@ -688,6 +688,7 @@ impl Node {
             going: Vec::new(),
             roots: BTreeMap::new(),
             checks: crate::checks::Checks::default(),
+            whole_clock: false,
             later: Vec::new(),
             outs: BTreeMap::new(),
             points: BTreeMap::new(),
@@ -895,7 +896,7 @@ impl Node {
         self.heard_on(link);
         self.route(out);
         self.verbs_in();
-        self.clocks_in();
+        self.pings_in(out);
     }
 
     /// Node's code for one input, then the step's end: the seal, the frames
@@ -1441,15 +1442,6 @@ impl Node {
                 self.send(*link, &msg, out);
             }
             Said::Changed { .. } | Said::Unchanged | Said::Config => self.grow_said((*resource, group), s),
-        }
-    }
-
-    /// The clocks the last frame's `PING`s read, each kept with the
-    /// steady time it came (`writer-time.1`).
-    fn clocks_in(&mut self) {
-        for &(n, clock, flags) in self.links.pings() {
-            self.readings.came(n, clock, self.now);
-            self.machines.ping(n, flags, self.now, &mut self.mfx);
         }
     }
 

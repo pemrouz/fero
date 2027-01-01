@@ -10,6 +10,8 @@ node tools/data.mjs --get          # gets `data`, the library that holds a clien
 cargo build --release -p node      # builds fero's core
 ```
 
+Example 16 needs one more: `sh crates/wasm/solo.sh`.
+
 And in each terminal, from the repo's top, a short name for [the command line](../cli/DESIGN.md):
 
 ```sh
@@ -40,6 +42,7 @@ grows by about 65 MB a server at each start. To start from nothing, stop them an
 | 13 | [wait](13-wait/README.md) | a client waits until a row is as it wants it |
 | 14 | [rules](14-rules/README.md) | the server says what a row may be, and every write is held to it |
 | 15 | [page](15-page/README.md) | a web page reads and writes live, with the same calls |
+| 16 | [test-world](16-test-world/README.md) | your tests run your servers and clients with no process to start, and move the time |
 
 ## Several servers
 

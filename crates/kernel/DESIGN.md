@@ -163,7 +163,7 @@ A **kernel fault** or a **caller's fault** is a panic that names the fault, with
 | `Call` | E2 | one call, in arrival order between steps of `Asks`. Its slot and partition come from `CallAsk.rows`: a list already walked, or with no step, is a caller's fault. The kernel reads no method and no argument; the caller finds its call by the `Reply` in `CallUp` |
 | `Step` | E3 | one question of a step (SHAPES 10.2), read strictly before anything changes. 2.5, "Steps", has the caller's faults. A root call's end never comes here: Node answers it itself |
 | `Look`, `Refuse` | E1 | writes the app checks ([RULES.md](../../spec/RULES.md) 3; `check.rs`): a look tries asks of one slot at the log end, says each row they change, and puts all of it back; a refusal by the check goes past the stream's check, as any final one |
-| `Seal { clock }` | E5 | on a leader whose batches all have their place, logs the expiry of each row whose end has passed, with an open batch or none (2.5, "Rows with an end"). Then closes the open batch, if it holds a record. Its writer time is the clock, or the last batch's if that is later (`writer-time.3`) |
+| `Seal { clock }` | E5 | on a leader whose batches all have their place, logs the expiry of each row whose end has passed, with an open batch or none (2.5, "Rows with an end"). Then closes the open batch, if it holds a record. Its writer time is the clock, or W if that is later (`writer-time.3`; 2.5) |
 | `Appended`, `Dropped` | E5 | the sealed batch's index and term; or Raft dropped the newest sealed batch (2.7) |
 | `Committed` | E6 | sends the answers that waited (2.6) |
 | `Apply`, `Opened(entry, mark)` | E7, E11 | the next committed entry. `Apply` reads bytes strictly, checksum included. `Opened` is for a batch the link has read: opened by its mark, with no second read. Bytes that do not match the mark are a kernel fault (`batch-checksum.1`) |
@@ -199,7 +199,7 @@ Not built yet: a bound on a window that is never taken (`row-store.8`, HEAL 2.16
 
 The leader judges each ask at the **log end**: the applied state and every record judged since, committed or not (`writer-judging.1`). The checks run in one fixed order (`writer-judging.7`). An ask is answered, or taken as records of the open batch, and the next ask sees what it left. No answer that says what the log holds leaves before the log does (`writer-judging.2`, `.10`).
 
-`judge.rs` holds the order. The simulator draws no op, batch, ttl or guard but `version`, so the kernel's own tests alone hold those until the full-stack world's `judge` configuration (SURFACE 5.1). Codes and their numbers are SHAPES 11.7's.
+`judge.rs` holds the order. The simulator draws no op, batch, ttl or guard but `version`: the kernel's own tests hold those, and the full-stack world's `judge` configuration (SURFACE 5.1). Codes and their numbers are SHAPES 11.7's.
 
 #### The order of checks
 
@@ -296,7 +296,7 @@ The record sets the op's **result** as a plain value, so no copy of the group wo
 
 #### Rows with an end
 
-A ttl becomes an end, W + ttl. **W** is the largest writer time of the leader's judged steps and seals in its term, so it never goes back in one. Node sets it before each step it hands the group to judge (`Group::clocked`): a step's end seals only the groups the step touched, so a quiet group's last seal may be an hour old. A write with a ttl that finds no W is `retry` (`writer-time.4`; SURFACE 5.13).
+A ttl becomes an end, W + ttl. **W** is the largest writer time of the leader's judged steps and seals in its term, so it never goes back in one, and no batch is stamped below it (`writer-time.3`). Node sets it before each step it hands the group to judge (`Group::clocked`): a step's end seals only the groups the step touched, so a quiet group's last seal may be an hour old. A write with a ttl that finds no W is `retry` (`writer-time.4`; SURFACE 5.13).
 - A whole-row write with a ttl sets the end, one without clears it, a whole remove drops it, a field write keeps it. The end's **length**, the ttl it came from, goes and stays with it (V5-81).
 - A **touch** (`judged-writes.5`) logs a whole-row set of the value at the log end with a new end, so no copy learns a new kind of record. On a row not there it is `absent-row`. With no ttl the new end is W plus the row's length at the log end, and a row with no end there refuses it `bad-arg`; `wire` reads that ask's ttl as `TTL_KEPT`, so the door, `one` and the reckoning treat it as any write with a ttl. It is reckoned once the value is read: `too-large` past an empty batch's room, and one that does not fit what is left stops the step at it, as the door's cap does.
 - A **seal** first stamps W, then makes an expiry record for each row whose end is below W, the earliest first, while each fits the batch; the rest wait for the next seal (`writer-time.5`). An expiry is in the slot leader's own stream and makes no answer. A group that takes no write still seals once an end passes: Node keeps each group's earliest end as a wake (`Group::take_wake`).

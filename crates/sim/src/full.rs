@@ -64,10 +64,8 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use kernel::flow::Dials;
-use kernel::opens::GIVE;
 use kernel::{Entry, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Tape};
 use wire::answer::Member;
-use wire::code::UNKNOWN;
 use wire::frame;
 use wire::line::item;
 use wire::tape::{kind_call, Event, Group, Header};
@@ -1257,16 +1255,10 @@ impl FullWorld {
         out.trace.u8(kind);
         out.trace.u64(tape.digest());
         let role = |l: u32| roles.get(&l).copied();
-        let refused = self.root.on.then(|| (self.monitor.judged(), self.monitor.refusals(UNKNOWN)));
+        let refused = self.root.on.then(|| self.monitor.refusals());
         self.monitor.step((server, thread), &seen, waiting, nout, node, &role);
-        if let Some((judged, unknown)) = refused {
-            self.root.refused(server, self.monitor.judged() - judged);
-            // Clause (8) of `root`: no ask is cut off as its group is given.
-            let given = nout.stores.iter().any(|a| a.form == GIVE);
-            assert!(
-                !given || self.monitor.refusals(UNKNOWN) == unknown,
-                "monitor: root: server {server} answers an ask `unknown` as it gives a group"
-            );
+        if let Some(was) = refused {
+            self.root.refused(server, &nout.stores, was, self.monitor.refusals());
         }
         self.subs_answered(server, thread);
         self.configs_step(server, thread, member_frame.as_deref());

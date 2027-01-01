@@ -555,8 +555,15 @@ impl Root {
         self.mine.get(ix(server)).is_some_and(|m| m.shut || m.hangs > now)
     }
 
-    /// `server` gave `n` refusals only a judge gives.
-    pub(crate) fn refused(&mut self, server: u32, n: u64) {
+    /// A step of `server` with store asks `asks`: the refusals of a judge and
+    /// the answers `unknown` ([`crate::full_monitor::Monitor::refusals`]) before it and after.
+    pub(crate) fn refused(&mut self, server: u32, asks: &[StoreAsk], was: [u64; 2], now: [u64; 2]) {
+        // Clause (8): no ask is cut off as its group is given.
+        assert!(
+            was[1] == now[1] || asks.iter().all(|a| a.form != GIVE),
+            "monitor: root: server {server} answers an ask `unknown` as it gives a group"
+        );
+        let n = now[0] - was[0];
         let Some(m) = self.mine.get(ix(server)).filter(|_| n > 0) else { return };
         if m.tables.iter().any(|(of, t)| matches!(t, Table::Held(h) if !self.looks(of, *h))) {
             self.hit("late refusals", n);

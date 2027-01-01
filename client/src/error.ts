@@ -43,7 +43,7 @@ const HINTS: Readonly<Record<string, string>> = {
   'lapsed': 'Write again: its session lapsed before a server took it, so it never landed.',
   'absent-row': 'Write the whole row first.',
   'absent-path': 'Write the missing parent first, as an object, or with this field in it.',
-  'rule': 'The check of this resource said no: its reason says why.',
+  'rule': 'The check of this resource said no. The reason is the text it returned: false gives none.',
   'rule-threw': 'The check of this resource has a mistake: its server printed where.',
   'threw': 'The method threw; read its reason. Writes it made before the throw stay.',
   'closed': 'Open the resource again to write: this handle is closed.',
@@ -113,7 +113,11 @@ export class FeroError extends Error {
   readonly #attempt: AttemptName | null
 
   constructor(p: ErrorParts) {
-    super(`fero: ${p.code} (${p.outcome})${p.detail === undefined ? '' : `: ${p.detail}`}`)
+    // The app's own words, a check's or what its method threw, are what a log should show. A
+    // reason that is this error's message already, thrown on a server, stands as it is, and one
+    // the hint says, a list of methods, is not said twice.
+    const head = `fero: ${p.code} (${p.outcome})`, why = p.detail ?? (p.reason === undefined || p.hint?.includes(p.reason) === true ? '' : p.reason)
+    super(why === '' ? head : why.startsWith(head) ? why : `${head}: ${why}`)
     this.name = 'FeroError'
     this.code = p.code
     this.outcome = p.outcome

@@ -83,6 +83,7 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "link-pings.2",
         "link-pings.3",
         "link-pings.4",
+        "link-pings.5",
         "links.1",
         "links.2",
         "links.3",

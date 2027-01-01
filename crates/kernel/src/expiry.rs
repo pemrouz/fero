@@ -90,6 +90,10 @@ pub(crate) struct Ends {
     /// spec/SURFACE.md 5.13, "A quiet group"). A plain write never sets it,
     /// and it sits in the struct's spare room, so its size is as before.
     owes: bool,
+    /// Whether the clock's readings are the time itself
+    /// ([`Node::whole_clock`](crate::Node::whole_clock)), so an end stands
+    /// a millisecond sooner.
+    pub(crate) whole: bool,
     /// W: the largest writer time of the leader's judged steps and seals in
     /// its term, an empty batch's seal included; none before the first.
     pub(crate) now: Option<u64>,

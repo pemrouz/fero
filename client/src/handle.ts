@@ -37,7 +37,9 @@ export class Ack {
 }
 
 /** A write's or a call's handle: a PromiseLike whose promise is made only when it is awaited (2.3 step 4). */
-export class Handle<T> implements PromiseLike<T> {
+export class Handle<T> implements Promise<T> {
+  /** As a promise's: what takes a promise by its type, `assert.rejects` among them, takes a handle. */
+  get [Symbol.toStringTag](): string { return 'Promise' }
   #state: 0 | 1 | 2 = 0
   #value: unknown = undefined
   #promise: Promise<T> | null = null

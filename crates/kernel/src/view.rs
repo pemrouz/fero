@@ -217,9 +217,16 @@ impl Group {
         Some((p.key(&self.big, key), p.applied(), here.then(|| p.value(&self.big, value))))
     }
 
-    /// How many places the group has given.
-    pub(crate) fn places(&self) -> u32 {
-        self.share.given()
+    /// The places a picture walks, from the first to before the last: the
+    /// whole group's, or of the partition of `one`, a key of one step, its
+    /// row's place alone, none when it has none. A partition whose rows may
+    /// be more than one takes the whole group's walk (client/DESIGN.md
+    /// 2.10, "A picture across steps").
+    pub(crate) fn span(&self, c: &Chunks, one: Option<&[u8]>) -> (u32, u32) {
+        match one.filter(|_| !self.share.rooms()) {
+            Some(key) => self.place_of(c, key).map_or((0, 0), |k| (k, k + 1)),
+            None => (0, self.share.given()),
+        }
     }
 
     /// The applied tables: each slot's sequence, in slot order; each
