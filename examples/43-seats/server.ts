@@ -21,4 +21,4 @@ fero.derive(holds, shows, (e) => {
 // Each server tries to put the show up, and the first one does.
 const seats = ['A1', 'A2', 'A3', 'A4', 'B1', 'B2', 'B3', 'B4', 'C1', 'C2', 'C3', 'C4']
 await shows.set(['hamlet'], Object.fromEntries(seats.map((seat) => [seat, {}])), { if: { absent: true } })
-  .catch((e: any) => { if (e.code !== 'conflict') throw e })
+  .catch((e) => { if (e.code !== 'conflict') throw e })

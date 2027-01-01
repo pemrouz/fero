@@ -30,6 +30,6 @@ const bank = await fero.of<Money>()('bank', {
 
 // The first server to come here opens the wallets.
 await bank.set(['all'], { money: { ann: 100, ben: 100, cat: 100 }, sends: {} }, { if: { absent: true } })
-  .catch((e: any) => { if (e.code !== 'conflict') throw e })
+  .catch((e) => { if (e.code !== 'conflict') throw e })
 
 export type Bank = typeof bank
