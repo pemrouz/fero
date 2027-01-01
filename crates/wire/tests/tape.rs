@@ -209,6 +209,14 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-load-part-4", BadEvent(Bad::Save)),
     ("bad-tape-load-empty", BadEvent(Bad::Save)),
     ("bad-tape-load-past", BadEvent(Bad::Save)),
+    ("tape-gave-take", Case::Event(Event::Gave { call: 2, gave: 317, bytes: Some(GAVE_TAKE) })),
+    ("tape-gave-read", Case::Event(Event::Gave { call: 6, gave: 2, bytes: Some(&[7, 0]) })),
+    ("tape-gave-open", Case::Event(Event::Gave { call: 8, gave: 300, bytes: None })),
+    ("tape-gave-left-out", Case::Event(Event::Gave { call: 6, gave: 1 << 20, bytes: None })),
+    ("bad-tape-gave-nothing", BadEvent(Bad::Gave)),
+    ("bad-tape-gave-call-1", BadEvent(Bad::Gave)),
+    ("bad-tape-gave-short", BadEvent(Bad::Gave)),
+    ("bad-tape-gave-notices-whole", BadEvent(Bad::Gave)),
     (
         "tape-log-from",
         Case::Event(Event::LogFrom { link: 0, sub: 3, first: 120, cut: &[2, 7, 0, 0xac, 0x02, 0x01, 0x08, 5] }),
@@ -242,7 +250,7 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-log-past-pointer-first", BadEvent(Bad::EmptyPointer)),
     ("bad-tape-kind-0", BadEvent(Bad::Kind)),
     ("bad-tape-kind-18", BadEvent(Bad::Kind)),
-    ("bad-tape-kind-30", BadEvent(Bad::Kind)),
+    ("bad-tape-kind-31", BadEvent(Bad::Kind)),
     // Kinds 23 to 25 (SHAPES 10.4).
     ("tape-hand-leader", Case::Event(Event::Hand(Hand::Leader { resource: 3, group: G_BACK, term: 300, leader: 2 }))),
     ("tape-hand-coming", Case::Event(Event::Hand(Hand::Coming { resource: 300, sessions: SESSIONS_TWO }))),
@@ -525,6 +533,12 @@ mod json {
                 num(part),
                 num(at),
                 num(len)
+            ),
+            Event::Gave { call, gave, bytes } => format!(
+                "{{\"kind\":\"gave\",\"call\":{},\"gave\":{},\"bytes\":{}}}",
+                num(call),
+                num(gave),
+                bytes.map_or("null".to_owned(), hex)
             ),
             Event::Hand(h) => hand(h),
             Event::Called { call, input, threads } => format!(
@@ -870,7 +884,44 @@ fn one_of_each() -> Vec<Event<'static>> {
         Event::Step { resource: 300, group: u16::MAX, room: 1 << 20, asks: STEP_ENDS },
         Event::Save { group: g, begins: false },
         Event::Load { group: g, file: (u64::MAX, u64::MAX, 1), part: 3, at: u64::MAX - 1, len: 1 },
+        Event::Gave { call: 2, gave: 317, bytes: Some(GAVE_TAKE) },
+        Event::Gave { call: 10, gave: 1, bytes: Some(&[3]) },
+        Event::Gave { call: 8, gave: u64::MAX, bytes: None },
     ]
+}
+
+/// A take's three items as a tape keeps them: the 300 bytes of the one in
+/// the middle, notices, are left out.
+const GAVE_TAKE: &[u8] = &[12, 2, 0, 0, 0, 3, 0, 0x87, 0x2c, 1, 0, 0, 13, 0, 0, 0, 0];
+
+/// A tape leaves out of a take what the disk holds already, and the writer
+/// does it: a take's items as the take filled them go on as their kept form
+/// does.
+#[test]
+fn a_takes_items_go_on_without_what_the_disk_holds() {
+    let take =
+        |kinds: &[u8]| -> Vec<u8> { kinds.iter().flat_map(|&k| [&[k, 3, 0, 0, 0][..], &[k; 3]].concat()).collect() };
+    let put = |bytes: &[u8]| {
+        let mut out = Vec::new();
+        put_event(&mut out, &Event::Gave { call: 2, gave: bytes.len() as u64, bytes: Some(bytes) });
+        out
+    };
+    let kinds: Vec<u8> = (1..=16).collect();
+    for kinds in [&kinds[..], &[1, 9, 1, 1], &[2, 16], &[7]] {
+        let (whole, out) = (take(kinds), put(&take(kinds)));
+        let Ok(Event::Gave { call: 2, gave, bytes: Some(kept) }) = Reader::new(&out).tape_event() else {
+            panic!("{kinds:?}: does not read: {out:?}")
+        };
+        assert_eq!(gave, whole.len() as u64);
+        let want = kinds.iter().flat_map(|&k| match k {
+            1 | 7 | 8 | 16 => vec![k | 0x80, 3, 0, 0, 0],
+            _ => vec![k, 3, 0, 0, 0, k, k, k],
+        });
+        assert_eq!(kept, want.collect::<Vec<u8>>(), "{kinds:?}");
+        let mut again = Vec::new();
+        put_event(&mut again, &Event::Gave { call: 2, gave, bytes: Some(kept) });
+        assert_eq!(again, out, "{kinds:?}: the kept form is written as it is");
+    }
 }
 
 /// A cut at its edges: slots 0 and 4,095, the first and the last, with a

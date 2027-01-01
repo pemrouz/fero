@@ -586,6 +586,9 @@ fn replay_with(
         None => rule::switch_all_on(),
     }
     let (mut n, mut e) = (0u64, 0u64);
+    // Whether the tape stands behind a digest at its spacing, but for what
+    // calls gave.
+    let mut spaced = false;
     loop {
         let pos = mine.buf.len();
         let Some(rest) = t.get(pos..).filter(|r| !r.is_empty()) else { return Ok(n) };
@@ -616,7 +619,19 @@ fn replay_with(
             e += 1;
             continue;
         }
-        n += 1;
+        // Kind 30: no input either. The hub's replay makes it again.
+        if let Event::Gave { bytes, .. } = ev {
+            mine.buf.extend_from_slice(&rest[..span]);
+            if let Some(Calls::Parts(p)) = views.line.as_mut() {
+                p.gave(bytes.is_some(), &rest[..span]);
+            }
+            if spaced && rest.len() == span {
+                views.end(End::Spaced);
+            }
+            e += 1;
+            continue;
+        }
+        (n, spaced) = (n + 1, false);
         let input = match ev {
             Event::Frame { link, frame } => NodeIn::Frame { link, bytes: frame },
             // Kind 1's pointer form (R12): each batch put back from the row
@@ -762,7 +777,7 @@ fn replay_with(
         if !effects.is_empty() {
             match rest.get(span..span + effects.len()) {
                 Some(want) if want == effects => {
-                    e += 1;
+                    (e, spaced) = (e + 1, true);
                     if rest.len() == span + effects.len() {
                         views.end(End::Spaced);
                     }
@@ -831,6 +846,7 @@ fn had(events: &[u8], past: impl Fn(u64) -> bool, every: u32) -> Had {
             Ok(Event::Fsync { durable }) if past(durable) => return Had::Row,
             Ok(Event::Digest { inputs, .. }) if inputs.is_multiple_of(u64::from(every)) => Had::Spaced,
             Ok(Event::Digest { .. }) => Had::Row,
+            Ok(Event::Gave { .. }) => said,
             Ok(_) => Had::Not,
         };
     }

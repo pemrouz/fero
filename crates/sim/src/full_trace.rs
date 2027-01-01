@@ -254,7 +254,7 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &View<
         inputs += 1;
         owed = inputs.is_multiple_of(every);
         // A read of health is Node's (spec/SHELL.md 2.8).
-        let never = matches!(e, Event::Pointer(_) | Event::BadBatch { .. });
+        let never = matches!(e, Event::Pointer(_) | Event::BadBatch { .. } | Event::Gave { .. });
         let threads =
             matches!(e, Event::Hand(_) | Event::Called { .. } | Event::Part { .. } | Event::PartPointed { .. });
         // Who holds a table waited for or lost is told under each setting (SHAPES 10.4, kind 23, form 15).

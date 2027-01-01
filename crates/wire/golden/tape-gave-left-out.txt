@@ -1,0 +1,6 @@
+= {"form":"tape-event","event":{"kind":"gave","call":"6","gave":"1048576","bytes":null}}
+1e        # SHAPES 10.4 field 1 kind: 30, what a line call gave (11.10)
+05        # SHAPES 10.4 field 2 length: varint, 5 bytes of body
+06        # SHAPES 10.4 body: the call's number u8, 6, a read
+80 80 40  # SHAPES 10.4 body: what it gave varint, 1,048,576 bytes
+00        # SHAPES 10.4 body: u8 0, its bytes are left out

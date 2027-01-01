@@ -17,10 +17,11 @@
 //! `event` holds an event and its writer, `read` the strict reader and what
 //! a refused tape says, `hands` the hand-offs of kind 23, `lists` the lists
 //! an event holds as bytes, `part` a frame taken in part, `pointed` a
-//! frame's pointer form and `fnv` the digest.
+//! frame's pointer form, `gave` what a line call gave and `fnv` the digest.
 
 mod event;
 mod fnv;
+mod gave;
 mod hands;
 mod lists;
 mod part;
@@ -118,8 +119,18 @@ pub mod kind {
     /// A step of a group's save, or a run of a save loaded (spec/HEAL.md
     /// 2.10).
     pub const SAVE: u8 = 29;
+    /// What a line call gave the main thread, on the front thread's tape
+    /// under `group`: no input (spec/RECORDER.md 2.1).
+    pub const GAVE: u8 = 30;
     /// The highest kind; every kind from 1 to it is drawn but [`RETIRED`].
-    pub const LAST: u8 = 29;
+    pub const LAST: u8 = 30;
+
+    /// Whether an event of kind `k` is an input: neither a digest, a seal
+    /// held nor what a call gave.
+    #[must_use]
+    pub const fn is_input(k: u8) -> bool {
+        !matches!(k, DIGEST | HELD | GAVE)
+    }
 }
 
 /// Appends the header of a tape file: SHAPES 6.2, file kind 3, version 4.

@@ -109,6 +109,9 @@ pub enum Bad {
     /// 2, or a run of a part other than 1 to 3, of no byte, or that ends
     /// past a `u64`.
     Save,
+    /// What a call gave (kind 30) of a call other than 2, 6, 8 or 10, of
+    /// nothing, or of bytes that are not as many as it gave.
+    Gave,
     /// A hand-off (kind 23) of a form other than 1 to 14, 24 or 25, a form
     /// 10 whose first byte is not 1, 2 or 3, or 3 with group 1, a group
     /// number past 1, or a list of sessions that does not read.
@@ -442,6 +445,7 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
         }
         kind::HELD => Event::Held,
         kind::SAVE => return save(b),
+        kind::GAVE => return super::gave::read(b),
         _ => return Err(Bad::Kind),
     })
 }

@@ -4,12 +4,13 @@
 use alloc::vec::Vec;
 
 use super::hands::{put_hand, Hand};
-use super::{kind, POINTED};
+use super::{gave, kind, POINTED};
 use crate::line::call;
 use crate::num::{len64, put_u16, put_u32, put_u64, put_varint, varint_len};
 use crate::text::put_text;
 
-/// One event of a tape: an input the kernel stepped on, or the digest.
+/// One event of a tape: an input the kernel stepped on, or one of the few
+/// that are none ([`kind::is_input`]).
 /// Each byte run is a slice of the bytes read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event<'a> {
@@ -310,6 +311,18 @@ pub enum Event<'a> {
         /// How many bytes it has, at least 1.
         len: u64,
     },
+    /// Kind 30: what a line call that gave anything gave the main thread,
+    /// on the front thread. It is no input.
+    Gave {
+        /// The call's number: a take's, a read's, an open's or a step's.
+        call: u8,
+        /// What it gave: how many bytes it filled, or the number of an
+        /// open.
+        gave: u64,
+        /// The bytes it filled, a take's items whole or as a tape keeps
+        /// them; none for an open, and when they are left out.
+        bytes: Option<&'a [u8]>,
+    },
 }
 
 impl Event<'_> {
@@ -357,6 +370,7 @@ impl Event<'_> {
             Event::Free { .. } => kind::FREE,
             Event::Held => kind::HELD,
             Event::Save { .. } | Event::Load { .. } => kind::SAVE,
+            Event::Gave { .. } => kind::GAVE,
         }
     }
 
@@ -404,6 +418,7 @@ impl Event<'_> {
             Event::Held => 0,
             Event::Save { .. } => 1 + GROUP + 1,
             Event::Load { len, .. } => 1 + GROUP + 24 + 1 + 8 + v(*len),
+            Event::Gave { call, gave, bytes } => 1 + v(*gave) + gave::body_len(*call, *bytes),
         }
     }
 }
@@ -545,6 +560,11 @@ pub fn put_event(out: &mut Vec<u8>, e: &Event<'_>) {
             out.push(*part);
             put_u64(out, *at);
             put_varint(out, *len);
+        }
+        Event::Gave { call, gave, bytes } => {
+            out.push(*call);
+            put_varint(out, *gave);
+            gave::put_body(out, *call, *bytes);
         }
     }
 }
