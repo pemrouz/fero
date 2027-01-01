@@ -81,7 +81,8 @@ impl Root {
 
     /// The group `server` asks a live holder for at tick `now`: of the server
     /// with the most, once that has held two more than this one for long
-    /// enough, one that this server follows and has read to its end.
+    /// enough, one that this server follows and has read to its end: the last
+    /// by name, or, after one it was not given, the next before that.
     fn wants(&mut self, server: u32, now: u32) -> Option<Of> {
         let mut shares = self.shares(now);
         shares.sort_unstable();
@@ -99,8 +100,11 @@ impl Root {
         if e.out(now).is_some() || now - since < SETTLE * (1 + len32(&shares[..turn])) {
             return None;
         }
-        let of = self.follows_from(server, from).into_iter().max()?;
-        self.mine[ix(server)].evens.asked = Some((of.clone(), now));
+        let theirs = self.follows_from(server, from).into_iter();
+        let asked = &mut self.mine[ix(server)].evens.asked;
+        let last = asked.take().map(|(of, _)| of);
+        let of = theirs.max_by_key(|of| (last.as_ref().is_some_and(|last| of < last), of.clone()))?;
+        *asked = Some((of.clone(), now));
         self.hit("asked for", 1);
         Some(of)
     }

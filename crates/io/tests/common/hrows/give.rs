@@ -106,7 +106,7 @@ fn new_servers_have_their_share_and_no_more() -> Result<(), String> {
 
 /// The asker hangs between the group let go and its own take: the last holder
 /// takes the group back, with every row. Once the asker goes on it follows, as
-/// before, asks again, and holds the group.
+/// before, and asks for the table's other group, which it holds then.
 fn a_group_given_comes_back_while_its_asker_hangs() -> Result<(), String> {
     // Longer than the last holder waits for the asker.
     const SETTLE: u64 = 2_000;
@@ -128,7 +128,7 @@ fn a_group_given_comes_back_while_its_asker_hangs() -> Result<(), String> {
     check!(turn(&[&a, &b], 5_000, back), "the last holder does not take the group back: {:?}", held_of(r));
     check!(hangs.arrived() && !b.leads(1), "the asker never took the group");
     hangs.go();
-    check!(turn(&[&a, &b], 5_000, || b.leads(1) && a.leads(0)), "the asker never asks again: {:?}", held_of(r));
+    check!(turn(&[&a, &b], 5_000, || b.leads(0) && a.leads(1)), "the asker never asks again: {:?}", held_of(r));
     check!(settled(&[(&a, na), (&b, nb)])? == had, "the rows changed as the group moved");
     check!(rows(&b, nb) == had && a.stop() && b.stop(), "a stop is not clean");
     kept(r, TABLE, &[(FIRST, answered)])

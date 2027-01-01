@@ -79,9 +79,14 @@ impl Evens {
         now.saturating_sub(*since) >= settle.saturating_mul(turn + 1)
     }
 
-    /// `group` is asked for.
-    pub(crate) fn ask(&mut self, group: Of, now: u64) {
-        self.asked = Some((group, now));
+    /// The one of `groups` that is asked for at `now`: the last by name, or,
+    /// after one that was not given, the next before it, if any, so that one
+    /// whose calls never end in time keeps no other from moving.
+    pub(crate) fn ask(&mut self, groups: impl Iterator<Item = Of>, now: u64) -> Option<Of> {
+        let last = self.asked.take().map(|(of, _)| of);
+        let group = groups.max_by_key(|of| (last.as_ref().is_some_and(|last| of < last), of.clone()))?;
+        self.asked = Some((group.clone(), now));
+        Some(group)
     }
 
     /// The take of `group` is done.
@@ -145,12 +150,17 @@ mod tests {
         assert!(!e.due(vec![1, 2, 3], 0, 200, 30));
         assert!(e.due(vec![1, 2, 3], 0, 230, 30));
         // One ask at a time, until it is held or as long went by.
-        let group = || (String::from("orders"), 1);
-        e.ask(group(), 230);
-        assert_eq!((e.out(259, 30), e.out(260, 30)), (Some(&group()), None));
-        e.taken(&(String::from("orders"), 0));
-        assert_eq!(e.out(231, 30), Some(&group()));
-        e.taken(&group());
-        assert_eq!(e.out(231, 30), None);
+        let of = |g: u16| (String::from("orders"), g);
+        let all = || [1, 0, 2].into_iter().map(of);
+        assert_eq!(e.ask(all(), 230), Some(of(2)));
+        assert_eq!((e.out(259, 30), e.out(260, 30)), (Some(&of(2)), None));
+        // After one not given the next before it, and after the first the last.
+        assert_eq!([260, 290, 320].map(|now| e.ask(all(), now)), [Some(of(1)), Some(of(0)), Some(of(2))]);
+        e.taken(&of(1));
+        assert_eq!(e.out(321, 30), Some(&of(2)));
+        e.taken(&of(2));
+        assert_eq!(e.out(321, 30), None);
+        assert_eq!(e.ask(all(), 321), Some(of(2)));
+        assert_eq!(e.ask([].into_iter(), 351), None);
     }
 }

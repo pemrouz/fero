@@ -498,7 +498,7 @@ impl Tables {
 
     /// The group this start asks its live holder for, as at `now` (DISK 2.14):
     /// of those in `read`, each with its holder's word, which it follows and
-    /// has read to their end, the last by name of the start with the most.
+    /// has read to their end, the next of the start with the most.
     pub(crate) fn wants(&self, now: u64, read: impl Iterator<Item = (u64, Of)>) -> Option<Of> {
         let settle = self.takes.dials.settle_ns;
         {
@@ -518,9 +518,7 @@ impl Tables {
         if !st.evens.due(words, turn, now, settle) {
             return None;
         }
-        let group = read.filter(|(word, _)| *word == from).map(|(_, group)| group).max()?;
-        st.evens.ask(group.clone(), now);
-        Some(group)
+        st.evens.ask(read.filter(|(word, _)| *word == from).map(|(_, group)| group), now)
     }
 
     /// Group `g` of `name`, which has no row of this start's on its way, goes
