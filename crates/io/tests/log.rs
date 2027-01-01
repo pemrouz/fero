@@ -539,7 +539,8 @@ fn each_start(ring_cap: u64, n: u8) -> Result<(), String> {
         let cursor: Vec<(u16, Version)> = cursor.iter().map(|&q| (slot, Version::new(0, q).unwrap())).collect();
         put_log_read(&mut m, sub, &id, 0, At::Slots(&cursor), (&rows, &path), *start, Until::Never).unwrap();
     }
-    let fed = |k: usize| (cases[k].3..=8).collect::<Vec<u64>>();
+    // Each reads the row `r` alone, so the last write, `r2`'s, comes to none of them.
+    let fed = |k: usize| (cases[k].3..=7).collect::<Vec<u64>>();
     let read = |servers: &[&Server], room: &mut Room| {
         let mut sock = TcpStream::connect(&hosts[0]).unwrap();
         sock.write_all(&[hello(), sealed(&m)].concat()).unwrap();
