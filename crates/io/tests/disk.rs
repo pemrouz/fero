@@ -86,6 +86,30 @@ fn reserve_sets_the_size_and_writes_nothing() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// A file made ahead of its rows: what was written far into its empty rest is
+/// read, flushed or not, and no byte of it is passed over as never written.
+#[test]
+fn bytes_past_an_empty_part_are_read() {
+    let d = RealDisk;
+    let dir = scratch();
+    let h = d.create_new(&dir.join("seg")).unwrap();
+    let (size, far) = (8 << 20, (5 << 20) + 100);
+    d.reserve(&h, size).unwrap();
+    d.write_all_at(&h, 0, b"rows").unwrap();
+    d.write_all_at(&h, far, b"late").unwrap();
+    let mut want = vec![0; usize::try_from(size).unwrap()];
+    for (at, bytes) in [(0, b"rows"), (usize::try_from(far).unwrap(), b"late")] {
+        want[at..at + 4].copy_from_slice(bytes);
+    }
+    for _ in 0..2 {
+        assert!(d.read_all(&d.open_read(h.path()).unwrap()).unwrap() == want);
+        let parts = d.written(&h, 1 << 20).unwrap();
+        assert!(parts.iter().any(|p| p.start <= far && far + 4 <= p.end), "{parts:?}");
+        d.sync_all(&h).unwrap();
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn names_link_move_and_go() {
     let d = RealDisk;

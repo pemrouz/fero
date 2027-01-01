@@ -11,9 +11,13 @@
 use std::fmt;
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{self, Read};
+use std::ops::Range;
 use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+
+use nix::errno::Errno;
+use nix::unistd::{lseek, Whence};
 
 use crate::clock;
 
@@ -108,6 +112,14 @@ pub trait Disk: Send + Sync + fmt::Debug {
     /// # Errors
     /// The system's error (`StorageFull` on a full disk).
     fn write_at(&self, h: &Handle, at: u64, bytes: &[u8]) -> io::Result<usize>;
+    /// The parts of `h` from byte `from` on that may not be zeros, in order:
+    /// the system knows which of a file's blocks were never written (`lseek`,
+    /// `SEEK_DATA` and `SEEK_HOLE`). All of it where it does not say. Asked
+    /// before any of it is read: what a read brings in counts as written.
+    ///
+    /// # Errors
+    /// The system's error.
+    fn written(&self, h: &Handle, from: u64) -> io::Result<Vec<Range<u64>>>;
     /// Flushes the file's bytes to the disk (`fdatasync`).
     ///
     /// # Errors
@@ -257,9 +269,9 @@ fn not_utf8(path: &Path) -> io::Error {
 /// Reads file `h`, of about `room` bytes, from byte `from` in pieces of at
 /// most 256 KiB, which stay in the processor's cache between the read and
 /// the copy; with `short`, to its first piece of zeros alone. Gives its
-/// bytes and how many at their end are pieces of zeros. A log file is made
-/// ahead of its rows with zeros: those are made here as room never written,
-/// which costs no page and no copy.
+/// bytes and how many at their end are known to be zeros. A log file is made
+/// ahead of its rows with zeros: those never written are not read but made
+/// here, as room that costs no page and no copy.
 pub(crate) fn read_pieces(
     d: &dyn Disk,
     h: &Handle,
@@ -268,27 +280,35 @@ pub(crate) fn read_pieces(
     short: bool,
 ) -> io::Result<(Vec<u8>, usize)> {
     const PAGE: [u8; 4096] = [0; 4096];
+    let past = |at: u64| usize::try_from(at.saturating_sub(from)).unwrap_or(usize::MAX);
+    let (size, parts) = (past(d.size(h)?), d.written(h, from)?);
     let (mut out, mut piece) = (vec![0; if short { 0 } else { room }], vec![0; room.clamp(4096, 256 << 10)]);
-    let (mut at, mut end) = (0, 0);
-    loop {
-        let n = d.read_at(h, from + at as u64, &mut piece)?;
-        let blank = piece[..n].chunks(PAGE.len()).all(|p| *p == PAGE[..p.len()]);
-        if n == 0 || (short && blank) {
-            out.resize(at, 0);
-            return Ok((out, at - end));
-        }
-        at += n;
-        if !blank {
-            match out.get_mut(at - n..at) {
-                Some(to) => to.copy_from_slice(&piece[..n]),
-                None => {
-                    out.resize(at - n, 0);
-                    out.extend_from_slice(&piece[..n]);
-                }
+    let mut end = 0;
+    for part in parts.iter().take(if short { 1 } else { usize::MAX }) {
+        let mut at = past(part.start);
+        while at < past(part.end) {
+            let most = piece.len().min(past(part.end) - at);
+            let n = d.read_at(h, from + at as u64, &mut piece[..most])?;
+            let blank = piece[..n].chunks(PAGE.len()).all(|p| *p == PAGE[..p.len()]);
+            if n == 0 || (short && blank) {
+                break;
             }
-            end = at;
+            at += n;
+            if !blank {
+                match out.get_mut(at - n..at) {
+                    Some(to) => to.copy_from_slice(&piece[..n]),
+                    None => {
+                        out.resize(at - n, 0);
+                        out.extend_from_slice(&piece[..n]);
+                    }
+                }
+                end = at;
+            }
         }
     }
+    out.resize(if short { end } else { size.max(end) }, 0);
+    let blank = out.len() - end;
+    Ok((out, blank))
 }
 
 impl Disk for RealDisk {
@@ -320,6 +340,24 @@ impl Disk for RealDisk {
 
     fn write_at(&self, h: &Handle, at: u64, bytes: &[u8]) -> io::Result<usize> {
         h.file.write_at(bytes, at)
+    }
+
+    fn written(&self, h: &Handle, from: u64) -> io::Result<Vec<Range<u64>>> {
+        let (size, mut parts, mut at) = (self.size(h)?, Vec::new(), from);
+        let seek = |at: u64, to| {
+            let at = i64::try_from(at).map_err(|_| Errno::ENXIO)?;
+            lseek(h.file.as_fd(), at, to).map(|at| u64::try_from(at).map_or(size, |at| at.min(size)))
+        };
+        while at < size {
+            let (start, end) = match seek(at, Whence::SeekData) {
+                Ok(start) => (start, seek(start, Whence::SeekHole).unwrap_or(size)),
+                Err(Errno::ENXIO) => break,
+                Err(_) => (at, size),
+            };
+            parts.extend((start < end).then_some(start..end));
+            at = end.max(at + 1);
+        }
+        Ok(parts)
     }
 
     fn sync_data(&self, h: &Handle) -> io::Result<()> {
@@ -534,6 +572,9 @@ impl<F: Fn(Op, &Path) -> io::Result<()> + Send + Sync> Disk for Hooked<F> {
     fn write_at(&self, h: &Handle, at: u64, bytes: &[u8]) -> io::Result<usize> {
         (self.hook)(Op::WriteAt, h.path())?;
         RealDisk.write_at(h, at, bytes)
+    }
+    fn written(&self, h: &Handle, from: u64) -> io::Result<Vec<Range<u64>>> {
+        RealDisk.written(h, from)
     }
     fn sync_data(&self, h: &Handle) -> io::Result<()> {
         (self.hook)(Op::SyncData, h.path())?;

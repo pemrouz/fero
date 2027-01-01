@@ -34,6 +34,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -866,6 +867,10 @@ impl Disk for FaultDisk {
         }
         let r = self.real.write_at(h, at, bytes.get(..n).unwrap_or_default());
         self.leave(call, r)
+    }
+
+    fn written(&self, h: &Handle, from: u64) -> io::Result<Vec<Range<u64>>> {
+        self.real.written(h, from)
     }
 
     fn sync_data(&self, h: &Handle) -> io::Result<()> {
