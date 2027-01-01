@@ -159,7 +159,7 @@ export class Endpoint {
     // On `churn` and `short`, its removes and second writes draw from a fourth, so `base`'s keep theirs.
     const churn = writesChurn(config) ? new Draw(mix(mix(mix(mix(own))))) : null
     this.app = new App(index, this.at, servers, cfg.resources, draw, new Draw(mix(mix(own))), this.client, history, calls, churn, config === 'still' ? still : null)
-    this.app.onEnd = (part) => { this.watch.appEnded(part) }
+    this.app.onEnd = (resource, part) => { this.watch.appEnded(resource, part) }
     this.app.games = config !== 'log'
     if (config === 'shared-root') this.app.methods = this.app.methods.flatMap((m) => [m, 'peek'])
     // On `churn`, `reads` and `shared-root`, its linger draws from an eighth, 0 or the default, so every other draw keeps its own (client DESIGN 5.5).

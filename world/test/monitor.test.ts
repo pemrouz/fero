@@ -947,8 +947,11 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
   const back = (link: number, members: number) => after((w, h) => { w.members = members; h.at = 30; w.handed(1, frame(end(1, 142))); h.at = 31; w.sent(link, frame(sub(3, 0, 2))) })
   red(seed({ frames: back(1, 3) }), 'M-move', /sub 3 went back to a, which ended sub 1 with END retry, while 2 member\(s\) were not left/)
   // The app ended its link and made it again: a new selection, held to nothing before it.
-  const remade = after((w, h) => { h.at = 30; w.down(1); h.at = 31; w.appEnded(null); w.sent(2, frame(sub(3, 0))) })
+  const remade = after((w, h) => { h.at = 30; w.down(1); h.at = 31; w.appEnded('orders', null); w.sent(2, frame(sub(3, 0))) })
   notRed(seed({ frames: remade }), 'M-move', 'a selection made again')
+  // Another resource's end is not its own.
+  const other = after((w, h) => { h.at = 30; w.down(1); h.at = 31; w.appEnded('rooms', null); w.sent(2, frame(sub(3, 0))) })
+  red(seed({ frames: other }), 'M-move', /sub 3 on link 2 went with no cursor/)
   for (const [link, members] of [[2, 3], [1, 1]] as const) {
     notRed(seed({ frames: back(link, members) }), 'M-move', `link ${link}, members ${members}`)
   }
@@ -987,7 +990,7 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
   const cycled = after((w, h) => {
     w.addresses.set(3, 'c')
     h.at = 30
-    w.appEnded(null)
+    w.appEnded('orders', null)
     w.sent(1, frame(end(1, END_CODE), sub(5, 0)))
     h.at = 32; w.handed(1, frame(end(5, 142)))
     h.at = 33; w.sent(2, frame(sub(6, 0, 2)))
@@ -1002,7 +1005,7 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
   const cycledBack = after((w, h) => {
     w.addresses.set(4, 'a')
     h.at = 30
-    w.appEnded(null)
+    w.appEnded('orders', null)
     w.sent(1, frame(end(1, END_CODE), sub(5, 0)))
     h.at = 32; w.down(1)
     h.at = 33; w.sent(4, frame(sub(6, 0)))

@@ -181,14 +181,14 @@ export class Watch {
   partCap = PART_CAP
   rowMost = 0
   /**
-   * Each time the app ended its last link on a selection of `orders`, the whole (null) or a row: a
-   * new selection starts after it. `subs` is how many `SUB`s the client had sent by then, which
+   * Each time the app ended its last link on a selection of `resource`, the whole (null) or a
+   * partition: a new selection starts after it. `subs` is how many `SUB`s the client had sent by then, which
    * orders the end among them: the app ends a link and connects it again in one tick.
    */
-  readonly appEnds: { key: string | null, at: number, subs: number }[] = []
+  readonly appEnds: { resource: string, key: string | null, at: number, subs: number }[] = []
 
-  /** The app ended its last link on the whole (null) or on row `key`. */
-  appEnded(key: string | null): void { this.appEnds.push({ key, at: this.#now(), subs: this.subs.length }) }
+  /** The app ended its last link on `resource`'s whole (null) or on its partition `key`. */
+  appEnded(resource: string, key: string | null): void { this.appEnds.push({ resource, key, at: this.#now(), subs: this.subs.length }) }
   /** For each call open as the turn's drain began, where its routes named its copy to go, by its key. */
   targets: ReadonlyMap<string, string> = new Map()
   /** Every other write but a marked one, by `writeTripKey`: numbers are a resource's slot's, so the resource and row join them. */

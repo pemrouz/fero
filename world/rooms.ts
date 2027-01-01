@@ -219,6 +219,8 @@ export class Rooms {
       this.#links.delete(m)
       m.open = false
       link.disconnect()
+      // A room's links share the room's selection.
+      if (![...this.#links.keys()].some((x) => x.resource === m.resource && x.room === m.room)) this.#app.onEnd?.(m.resource, m.room)
       return
     }
     const m = new Mirror(`client ${this.#process}`, resource, level === 0 ? null : room, level === 2 ? row : null)

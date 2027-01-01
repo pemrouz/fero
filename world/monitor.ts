@@ -70,7 +70,7 @@ export const checkSeed = (v: SeedView): Trips => {
   f02Calls(v)
   taken(v)
   order(v)
-  for (const w of v.watches) move(w)
+  for (const w of v.watches) move(w, v.nameOf)
   callbacks(v)
   doneAt(v)
   finals(v)
@@ -295,12 +295,12 @@ const cl7 = (v: SeedView): Trips => {
  * its last link on the selection starts a new one, held to nothing before it; the end is placed
  * among the SUBs by how many the client had sent, not by its tick.
  */
-const move = (w: Watch): void => {
+const move = (w: Watch, nameOf: SeedView['nameOf']): void => {
   const keyOf = (s: Subscription): string => `${[...s.resource].join('.')}/${s.group}/${s.selector}/${s.mode}/${s.key ?? ''}`
   const addressOf = (link: number): string | null => w.addresses.get(link) ?? null
   /** Each selection as it stands: its last SUB and where it is in the frames, the bound on the servers left, and whether the client may have cleared its record. */
   const seen = new Map<string, { last: Subscription, index: number, left: Set<string>, open: boolean }>()
-  const ends = (s: Subscription, e: Watch['appEnds'][number]): boolean => e.key === null ? s.selector === WHOLE : s.selector === PARTITION && s.key === e.key
+  const ends = (s: Subscription, e: Watch['appEnds'][number]): boolean => nameOf(s.resource) === e.resource && (e.key === null ? s.selector === WHOLE : s.selector === PARTITION && s.key === e.key)
   // The app ended its last link on the selection between two SUBs, the `index`th and the `i`th of
   // the frames: the second starts a new one. Ordered by the SUBs sent, not by tick, since the app
   // ends a link and connects it again in one tick.

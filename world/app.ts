@@ -636,7 +636,7 @@ export class App {
   /** On `churn`, whether client 0 disconnected its whole link, leaving its link on row `p3`. */
   #wholeGone = false
   /** Told when the app ends its last link on a selection of `orders`, the whole (null) or a row, so its next SUB starts it anew. */
-  onEnd: ((part: string | null) => void) | null = null
+  onEnd: ((resource: string, part: string | null) => void) | null = null
   /** On `churn`, client 0's second link on row `p3`, beside its first, so a run calls two links of one selection. */
   #twin: Link | null = null
 
@@ -667,7 +667,7 @@ export class App {
       this.#second = 'done'
     } else if (!this.#wholeGone && this.#link !== null && d.chance(20)) {
       ;(this.#link as unknown as { disconnect(): void }).disconnect()
-      this.onEnd?.(null)
+      this.onEnd?.('orders', null)
       this.#link = null
       this.#wholeGone = true
     }
@@ -681,7 +681,7 @@ export class App {
   #cycle(d: Draw): void {
     if (this.#partConnect !== 'called' || !d.chance(20)) return
     ;(this.#part as unknown as { disconnect(): void }).disconnect()
-    this.onEnd?.(PART_LINK)
+    this.onEnd?.('orders', PART_LINK)
     this.#part = null
     this.#connectPart(this.#opened.get('orders') as Opened)
   }
