@@ -55,8 +55,9 @@
 // of server/ and client/. Each is .ts, .json or .md, in client/src .ts code alone; none is a
 // link, hidden, or in node_modules (in world/ too). Each import names one plain string: a
 // relative path of letters, digits and `. _ / @ : -` (Node reads a tab, a `%` or a `\` as
-// another path) that lands in server/ or client/ (world/ is wall 1's; crates/ and outside the
-// repo are wall 2's), a Node built-in, or `data`. No import() or require() takes a path made at
+// another path) that lands in server/ or client/, or from a test in tools/ or debug/, whose own
+// imports are followed (world/ is wall 1's; crates/ and outside the repo are wall 2's), a Node
+// built-in, or `data`. No import() or require() takes a path made at
 // run time, and an import laid out in a way not read here (`import{a}from`) is refused. No file
 // but line.ts names a loader (Worker, SharedWorker, importScripts, createRequire,
 // getBuiltinModule, dlopen, _linkedBinding, or process's binding and mainModule), and none of
@@ -268,7 +269,7 @@ export function walls(root) {
     for (const name of me.defaults) if (locals.has(name)) out.add('default')
     return out
   }
-  // What a tool reaches past tools/ and Node's built-ins, following tools/ only: [{ to, why }],
+  // What a tool, or a file of the debugger's, reaches past tools/, debug/ and Node's built-ins, following those two only: [{ to, why }],
   // `to` a file it lands on, or `why` it cannot be followed.
   const reached = (from, seen = new Set()) => {
     if (seen.has(from)) return []
@@ -280,7 +281,7 @@ export function walls(root) {
       const r = resolve(root, from, i.spec)
       if (r.kind === 'bad') out.push({ why: `${from}:${i.line} imports ${r.why}` })
       else if (r.kind === 'data' || (r.kind === 'path' && r.to === null)) out.push({ why: `${from}:${i.line} imports ${i.spec}` })
-      else if (r.kind === 'path' && under(r.to, 'tools')) out.push(...reached(r.to, seen))
+      else if (r.kind === 'path' && (under(r.to, 'tools') || under(r.to, 'debug'))) out.push(...reached(r.to, seen))
       else if (r.kind === 'path') out.push({ to: r.to })
     }
     return out
@@ -306,10 +307,12 @@ export function walls(root) {
       if (inClient && under(to, 'server')) say(1, f, line, `imports ${spec}, in server/`)
       if (!test && to !== null && TEST.test(to)) say(1, f, line, `imports ${spec}, in a test folder: tests are the world's own`)
       if (!test && under(to, STAGE) && !under(f, STAGE) && f !== ENTRY && !(f === TYPES && /^import\s+type\b/.test(me.code.slice(i.span[0])))) say(2, f, line, `imports ${spec}: only ${ENTRY} gives an app its test world`)
-      // Where an import may land: a test may also use a tool, whose imports are followed.
-      if (test && under(to, 'tools')) {
+      // Where an import may land: a test may also use a tool, or what the debugger reads and writes
+      // bytes with, which rests on client/ and server/; their imports are followed.
+      if (test && (under(to, 'tools') || under(to, 'debug'))) {
         for (const hop of reached(to)) {
           if (hop.to && under(hop.to, 'world')) say(1, f, line, `reaches ${hop.to}, in world/, through ${to}`)
+          else if (hop.to && under(to, 'debug') && (under(hop.to, 'client') || inServer && under(hop.to, 'server'))) continue
           else say('read', f, line, `uses ${to}, which ${hop.why ?? `reaches ${hop.to}`}: a tool a test uses reaches only tools/ and Node`)
         }
       } else if (to !== null && !under(to, 'server') && !under(to, 'client') && !under(to, 'world') && !(under(to, 'crates') && inServer)) {
@@ -642,6 +645,9 @@ const PLANTS = [
   [['read'], 'client/src/test/x.ts', { 'tools/x.mjs': 'export const x = 1', 'client/src/test/x.ts': "import { x } from '../../../tools/x.mjs'" }],
   [['read'], 'client/src/lens.ts', { 'client/src/lens.ts': "export const w = new Worker(new URL('../../world/run.ts', import.meta.url))" }],
   [['read'], 'server/test/x.test.ts', { 'server/test/x.test.ts': "export const g = globalThis['x']" }],
+  [['read'], 'client/test/x.test.ts', { 'debug/a.ts': "export * from '../server/main.ts'", 'client/test/x.test.ts': "import '../../debug/a.ts'" }],
+  [[1], 'server/test/x.test.ts', { 'debug/a.ts': "export * from './b.ts'", 'debug/b.ts': "export * from '../world/run.ts'", 'server/test/x.test.ts': "import '../../debug/a.ts'" }],
+  [['read'], 'server/main.ts', { 'debug/a.ts': 'export const a = 1', 'server/main.ts': "import { a } from '../debug/a.ts'" }],
   [['read'], 'client/test/x.test.ts', { 'tools/a.mjs': 'export const f = (p) => import(p)', 'client/test/x.test.ts': "import '../../tools/a.mjs'" }],
   // Wall 5, an example's imports and files.
   [[5], 'examples/01/a.ts', { 'examples/01/a.ts': "import { r } from '../../world/run.ts'" }],
@@ -711,6 +717,7 @@ const LET_IN = [
   ['a plain name from world.ts', { 'server/main.ts': `import { now } from '../${W}'` }],
   ['process by a name', { 'server/main.ts': 'export const e = process.env.X ?? process?.argv' }],
   ['a built-in by its bare name', { 'server/main.ts': "import fs from 'fs'\nexport const f = fs.readFileSync" }],
+  ['the debugger in a test', { 'debug/a.ts': "export * from './b.ts'\nexport * from '../server/main.ts'", 'debug/b.ts': "export * from '../client/src/lens.ts'", 'server/test/x.test.ts': "import '../../debug/a.ts'", 'client/test/x.test.ts': "import '../../debug/b.ts'" }],
   ['a tool in a test', { 'tools/scan.mjs': "import fs from 'node:fs'\nexport * from './more.mjs'\nexport const s = fs", 'tools/more.mjs': 'export const m = 1', 'client/test/x.test.ts': "import { s } from '../../tools/scan.mjs'" }],
   ['a client name that is not data\'s', { 'client/src/data.ts': "export { $ } from 'data'\nexport const fold = 1", 'client/src/index.ts': "export { fold } from './data.ts'", 'server/open.ts': "import { fold } from '../client/src/index.ts'" }],
   ['the open calling the binding check', { 'server/open.ts': `import { binds } from '../${W}'\nexport const b = binds('x')` }],
