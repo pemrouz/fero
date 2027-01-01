@@ -2,20 +2,24 @@
 // order runs each seed twice with another between; the options it goes not with are refused; a
 // green `--again` run ends `..., again`; and check 1 is red, naming where the traces part, in a
 // copy of the tree whose own writes carry the process's id, which runs A, B, A the same in one
-// process and differs between two.
+// process and differs between two. And each site world/plant.ts changes is where it says.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { rmSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { readArgs } from '../options.ts'
 import { Again, Second, againOrder } from '../again.ts'
 import type { SeedTrace } from '../tape.ts'
-import { copy, run } from '../plant.ts'
+import { SITES, copy, run } from '../plant.ts'
 import { ROOT, modulePath } from '../wasm.ts'
 
 const wasm = modulePath()
 const RUN = path.join(ROOT, 'world', 'run.ts')
+
+test('each plant\'s site is in its file once', () => {
+  assert.deepEqual(SITES.filter(([file, site]) => readFileSync(path.join(ROOT, file), 'utf8').split(site).length !== 2), [])
+})
 
 test('--again\'s order: each seed twice with another between, and a range of one takes a + 1 as its B', () => {
   const show = (seeds: number[]): string => againOrder(seeds).map((x) => `${x.seed}${x.again ? '*' : x.filler ? '~' : ''}`).join(' ')
