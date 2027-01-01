@@ -541,7 +541,10 @@ fn checks_each_batch(read: &dyn Fn(&JournalReader, u64, u64) -> Option<()>) {
     assert_eq!(read(&reader, rows[1].chain, mark), None, "a read over a batch that fails its checksum");
     // Each group read over it is lost, group 0's first.
     let told = reader.tells();
-    assert!(told.iter().enumerate().all(|(g, t)| *t == ("a".to_string(), u16::try_from(g).unwrap(), String::new())));
+    assert!(told
+        .iter()
+        .enumerate()
+        .all(|(g, t)| *t == (Group { group: u16::try_from(g).unwrap(), ..GA }, String::new())));
     assert!(!told.is_empty(), "nothing is said to be lost");
     let why = tables.why("a").unwrap_or_default();
     assert!(why.starts_with("broken\ngroup-tainted\n"), "{why}");

@@ -205,7 +205,7 @@ impl Follower {
             steps.extend(f.follows(&s));
             self.follows.insert(group, f);
         } else {
-            self.out.lost.push((f.name.clone(), group.group, t.unfollow(name, group.group)));
+            self.out.lost.push((group, t.unfollow(name, group.group)));
             steps.extend(f.ends().1);
         }
         Some(steps)
@@ -304,8 +304,7 @@ impl Follower {
                     f.fell();
                     // However long ago a look found that the hold fell.
                     if f.holder.take().is_some() {
-                        let ours = (f.name.clone(), f.group(), String::new());
-                        self.out.steps.push((group, vec![Step::Follows(ours)]));
+                        self.out.steps.push((group, vec![Step::Follows((group, String::new()))]));
                     }
                     Ok(true)
                 }
@@ -331,7 +330,7 @@ impl Follower {
                     none => none.map(|_| false),
                 },
                 Now::Gone(tell) => {
-                    self.out.lost.extend(tell.then(|| (f.name.clone(), f.group(), String::new())));
+                    self.out.lost.extend(tell.then(|| (group, String::new())));
                     self.out.steps.push(f.ends());
                     continue;
                 }
@@ -377,7 +376,7 @@ impl Follower {
         };
         let asked = read.into_iter().find(|(g, f, at)| at.watched && f.name == of.0 && g.group == of.1);
         if let Some((group, ..)) = asked {
-            self.out.steps.push((*group, vec![Step::Wants(of)]));
+            self.out.steps.push((*group, vec![Step::Wants(*group)]));
         }
     }
 
@@ -441,7 +440,7 @@ impl Follower {
     /// the start at `address`, so it is asked for again.
     fn over(&mut self, group: Group, address: String) {
         let Some(f) = self.follows.remove(&group) else { return };
-        self.out.lost.push((f.name.clone(), group.group, address));
+        self.out.lost.push((group, address));
         self.out.steps.push(f.ends());
     }
 }
@@ -485,7 +484,7 @@ impl Follow {
         let holder = Some((s.start.word, s.address.clone()));
         (self.holder != holder).then(|| {
             self.holder = holder;
-            Step::Follows((self.name.clone(), self.group(), s.address.clone()))
+            Step::Follows((self.restore.named(), s.address.clone()))
         })
     }
 

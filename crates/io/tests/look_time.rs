@@ -79,7 +79,7 @@ impl Rounds {
         loop {
             match self.j.said() {
                 Some(Said::Stop(s)) => panic!("the journal stopped: {s:?}"),
-                Some(Said::Lost((table, ..))) => panic!("{table} is lost"),
+                Some(Said::Lost((of, _))) => panic!("{of:?} is lost"),
                 Some(s) if done(&s) => return,
                 Some(_) => {}
                 None => thread::yield_now(),

@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
 use rule::rule;
+use wire::tape::Group;
 
 use crate::disk::{found, Disk, FileId};
 use crate::hold::Takes;
@@ -46,10 +47,11 @@ impl Eye {
     }
 }
 
-/// A group lost, as its kernel thread is told (spec/DISK.md 2.3, 2.10): its
-/// table's name, its number, group 0's for a table held whole, and the
-/// address of the live server that holds it, `""` for none or a broken one.
-pub type Told = (String, u16, String);
+/// A group lost, as the kernel threads are told (spec/DISK.md 2.3, 2.10),
+/// group 0 for a table held whole, and the address of the live server that
+/// holds it, `""` for none or a broken one. By the table's id, since its name
+/// may be a newer table's by then.
+pub type Told = (Group, String);
 
 /// A group this start holds, as the journal's thread looks at it: both of
 /// a table held whole.

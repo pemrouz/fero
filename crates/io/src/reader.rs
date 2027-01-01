@@ -61,7 +61,6 @@ use crate::port::{Bell, PortIn, PortOut, Taker, Weigh};
 use crate::ranges::Reads;
 use crate::root::hex;
 use crate::saves::{Cursor, Run, SavedRows};
-use crate::share::Of;
 use crate::tables::{Held, Table, Tables};
 use crate::Refused;
 
@@ -90,11 +89,11 @@ impl Piece {
 #[derive(Clone, Debug)]
 pub enum Step {
     /// The steps after it are of the log of the live server at an address,
-    /// which holds the table of this name (DISK 2.13).
+    /// which holds the group (DISK 2.13).
     Follows(Told),
     /// This start should hold the group, which it follows: its holder is
     /// asked for it (DISK 2.14).
-    Wants(Of),
+    Wants(Group),
     /// The next run of a group's saved rows, not yet read
     /// ([`ReadAsk::Run`]).
     Next(Cursor),
@@ -192,10 +191,10 @@ impl JournalReader {
         told
     }
 
-    /// Notes that group `g` of `name` must be told it is lost, and the live
-    /// server that holds it.
-    fn away(&self, name: &str, g: u16, address: &str) -> Not {
-        self.tells.borrow_mut().push((name.into(), g, address.into()));
+    /// Notes that group `of` must be told it is lost, and the live server that
+    /// holds it.
+    fn away(&self, of: Group, address: &str) -> Not {
+        self.tells.borrow_mut().push((of, address.into()));
         Not::Lost
     }
 
@@ -216,20 +215,20 @@ impl JournalReader {
         let got = self.tables.with(&name, g, |t| match t {
             Table::Taking(None) => Err(Not::Taking),
             Table::Taking(Some(w)) if w.follows == Some(id) => Err(Not::Theirs(name.clone())),
-            Table::Taking(Some(w)) => Err(self.away(&name, g, &w.address)),
+            Table::Taking(Some(w)) => Err(self.away(of, &w.address)),
             Table::Lost | Table::Left(_) => Err(Not::Lost),
-            Table::Broken(_) => Err(self.away(&name, g, "")),
+            Table::Broken(_) => Err(self.away(of, "")),
             Table::Stopped(r) => Err(Not::Stop(r.clone())),
             Table::Held(h) => Ok(Arc::clone(h)),
         });
         Ok((name, got.unwrap_or(Err(Not::Taking))?))
     }
 
-    /// What a read of group `g` of `name` that failed with `why` comes to:
+    /// What a read of group `of` of `name` that failed with `why` comes to:
     /// broken, or lost, which the journal's thread then tells.
-    fn unread(&self, name: &str, g: u16, why: Error) -> Not {
-        if self.tables.unread(name, g, why) {
-            return self.away(name, g, "");
+    fn unread(&self, name: &str, of: Group, why: Error) -> Not {
+        if self.tables.unread(name, of.group, why) {
+            return self.away(of, "");
         }
         self.soon.set(true);
         Not::Taking
@@ -241,7 +240,7 @@ impl JournalReader {
     /// read again, each once for every group.
     fn rows(&self, asks: &[&Mine], mark: u64) -> Vec<Result<Stood, Not>> {
         let takes = self.tables.takes();
-        let unread = |m: &Mine, e: Error| self.unread(&m.name, m.of.group, e);
+        let unread = |m: &Mine, e: Error| self.unread(&m.name, m.of, e);
         let kept = |m: &&Mine| {
             let hold = m.held.hold().n;
             let log = &mut m.held.log();
@@ -350,7 +349,7 @@ impl JournalReader {
             self.tells.borrow_mut().extend(self.follower.borrow_mut().lost());
             let name = || self.tables.name_of(of.resource).unwrap_or_default();
             return match read {
-                Err(e) if !gone => answered(Err(self.unread(&name(), of.group, e)), None),
+                Err(e) if !gone => answered(Err(self.unread(&name(), of, e)), None),
                 read => Ok(Some(read.ok())),
             };
         }
@@ -358,7 +357,7 @@ impl JournalReader {
             if held.hold().n != at.hold {
                 return Ok(None);
             }
-            at.run(&*self.tables.takes().disk, self.piece).map(Some).map_err(|e| self.unread(&name, of.group, e))
+            at.run(&*self.tables.takes().disk, self.piece).map(Some).map_err(|e| self.unread(&name, of, e))
         });
         answered(read, None)
     }
@@ -419,7 +418,7 @@ impl JournalReader {
         let mut files = std::mem::take(&mut held.log().files);
         let read = ask.read(&mut files, up, mark);
         held.log().files = files;
-        read.map_err(|e| self.unread(&name, back.group.group, e))
+        read.map_err(|e| self.unread(&name, back.group, e))
     }
 
     /// The next steps of the restores of the tables followed (DISK 2.13), as

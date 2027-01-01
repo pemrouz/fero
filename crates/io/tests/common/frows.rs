@@ -207,8 +207,8 @@ impl Follower {
         let got = &mut self.got[usize::from(g.group)];
         for s in steps {
             match s {
-                Step::Follows((name, of, address)) => {
-                    check!(name == NAME && of == g.group, "{g:?} follows {name}");
+                Step::Follows((of, address)) => {
+                    check!(of == g, "{g:?} follows {of:?}");
                     got.follows.push(address);
                 }
                 Step::Boot(of, p) => {
@@ -537,7 +537,7 @@ fn another_table_in_the_folder_ends_the_restore() -> Result<(), String> {
         f.turn(true)?;
         f.gives(&all, Ends::Last)?;
         let told = f.reader.tells();
-        check!(told.iter().any(|t| t.0 == NAME), "taken {taken}, {lines} lines: not said to be lost");
+        check!(told.iter().any(|t| t.0.resource == G0.resource), "taken {taken}, {lines} lines: not said to be lost");
     }
     Ok(())
 }
@@ -669,14 +669,14 @@ fn lines_that_do_not_read_are_left_to_the_take() -> Result<(), String> {
     f.asks()?;
     f.gives(&rows[..7], Ends::Last)?;
     // The groups share the lines of one log.
-    let both = [0, 1].map(|g| (NAME.into(), g, ADDRESS.into()));
+    let both = [G0, G1].map(|of| (of, String::from(ADDRESS)));
     check!(f.reader.tells() == both, "the table is not said to be lost");
     let why = f.tables.why(NAME).unwrap_or_default();
     check!(why.starts_with("held\n"), "its open is not said to wait: {why:?}");
     let r = Restore { resource: G0.resource, last: 0, group: Some(0), anew: true };
     let steps = f.reader.restore(&r, 0).map_err(|e| e.to_string())?;
     check!(steps.as_ref().is_some_and(Vec::is_empty), "a table that is not followed gives {steps:?}");
-    check!(f.reader.tells() == [(NAME.into(), 0, ADDRESS.into())], "its waiting is not said");
+    check!(f.reader.tells() == both[..1], "its waiting is not said");
     // Its take goes on judging the holder, which looks as it did.
     thread::sleep(Duration::from_nanos(4 * f.o.takes.dials.poll_ns));
     let steps = f.reader.restore(&r, 0).map_err(|e| e.to_string())?;

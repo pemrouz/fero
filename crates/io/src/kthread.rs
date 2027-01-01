@@ -589,9 +589,7 @@ impl Run {
                 // One asked before its table was lost went with the copy that
                 // asked, whether or not the table is held again.
                 ReadAnswer::Short(b, _) if !self.node.reads_back(&b) => {}
-                ReadAnswer::Lost((name, group, address)) => {
-                    self.lost(Input::Read, self.node.resource(&name, group), &address);
-                }
+                ReadAnswer::Lost((of, address)) => self.lost(Input::Read, self.node.numbered(of), &address),
                 ReadAnswer::Short(_, r) | ReadAnswer::Failed(r) => self.halt(Halt::Refused(r)),
             }
             self.line();
@@ -633,7 +631,7 @@ impl Run {
             // A look is told as the last mark again (SHAPES 10.4, kind 4).
             Said::Looked => self.step(Input::Mark, NodeIn::Durable { chain: self.mark }),
             Said::Save(group) => self.k.saves.ask(group),
-            Said::Lost((name, group, address)) => self.lost(Input::Mark, self.node.resource(&name, group), &address),
+            Said::Lost((of, address)) => self.lost(Input::Mark, self.node.numbered(of), &address),
             // A post rides with the marks, and is timed as one.
             Said::Free(f) => self.step(
                 Input::Mark,

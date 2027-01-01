@@ -154,6 +154,12 @@ impl State {
         });
     }
 
+    /// The table `id` was dropped: no name is its.
+    fn went(&mut self, id: [u8; 16]) {
+        self.gone.insert(id);
+        self.ids.remove(&id);
+    }
+
     /// Group `g` of `name` closed here, and was held by `held`: nothing waits
     /// for it any more, and nothing follows it.
     fn left(&mut self, name: &str, g: u16, held: Option<(Arc<Held>, u64)>) {
@@ -300,7 +306,7 @@ impl Tables {
     pub fn is_gone(&self, id: [u8; 16]) -> io::Result<bool> {
         let gone = self.gone(id) || self.takes.is_marked(id)?;
         if gone {
-            self.state().gone.insert(id);
+            self.state().went(id);
         }
         Ok(gone)
     }
@@ -323,7 +329,7 @@ impl Tables {
         held.retain(|(_, h)| id_of(h.hold().start.table) == Some(id));
         {
             let st = &mut *self.state();
-            st.gone.insert(id);
+            st.went(id);
             for (g, _) in &held {
                 st.left(name, *g, None);
             }
@@ -400,6 +406,7 @@ impl Tables {
         for (_, h) in held {
             let hold = h.hold();
             h.watch.lose(|| ());
+            self.feed.unwatch(&h.watch);
             match self.takes.let_go([&*hold], upto.max(hold.start.own_from - 1)) {
                 // With no room to say so, they go with this start's end.
                 Err(e) if full(&e) => {}

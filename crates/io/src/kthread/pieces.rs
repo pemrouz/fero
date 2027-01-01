@@ -39,13 +39,13 @@ impl Run {
                 let load = NodeIn::Load { group: rows.group, file, part: run.part, at: run.at, bytes: &run.bytes };
                 self.step(Input::Read, load);
             }
-            Some(Step::Follows((name, group, address))) => {
-                if let Some(resource) = self.node.resource(&name, group) {
+            Some(Step::Follows((of, address))) => {
+                if let Some(resource) = self.node.numbered(of) {
                     self.step(Input::Read, NodeIn::Hand(Hand::Follows { resource, address: &address }));
                 }
             }
-            Some(Step::Wants((name, group))) => {
-                if let Some(resource) = self.node.resource(&name, group) {
+            Some(Step::Wants(of)) => {
+                if let Some(resource) = self.node.numbered(of) {
                     self.step(Input::Read, NodeIn::Hand(Hand::Wants { resource }));
                 }
             }

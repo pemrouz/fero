@@ -1556,6 +1556,13 @@ impl Node {
         self.names.get(name).copied().filter(|n| self.resources[n].holds(group))
     }
 
+    /// The number of the open resource that group `of` is of, where this Node
+    /// holds it. A view.
+    #[must_use]
+    pub fn numbered(&self, of: TapeGroup) -> Option<u64> {
+        self.ids.get(&of.resource).copied().filter(|n| self.resources[n].holds(of.group))
+    }
+
     /// Whether the copy that asked read-back `b` still waits for it: one
     /// that a close or a loss of its table took waits for nothing. A view.
     #[must_use]

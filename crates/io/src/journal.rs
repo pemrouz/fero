@@ -322,6 +322,11 @@ impl Feed {
         self.watches().insert(group, w);
     }
 
+    /// The journal looks at no group by `w` any more.
+    pub(crate) fn unwatch(&self, w: &Arc<Watch>) {
+        self.watches().retain(|_, x| !Arc::ptr_eq(x, w));
+    }
+
     /// The journal looks at `w`'s groups before its next round, or within
     /// [`IDLE_NS`].
     pub fn suspect(&self, w: Arc<Watch>) {
@@ -1192,13 +1197,15 @@ impl Writer {
         Ok(())
     }
 
-    /// One look at `groups` of those `w` watches: lost, every thread is told.
-    fn watch(&mut self, w: &Watch, groups: impl IntoIterator<Item = u16>) {
+    /// One look at `groups` of those `w` watches: lost, every thread is told,
+    /// by each id the table is known by.
+    fn watch(&mut self, w: &Arc<Watch>, groups: impl IntoIterator<Item = u16>) {
         if !w.lost() && !groups.into_iter().all(|g| w.holds(g)) {
             self.feed.left(w.table(), w.groups());
-            let of = w.groups().next().unwrap_or(0);
-            let lost = Said::Lost((w.table().into(), of, w.holder()));
-            w.lose(|| self.give(lost));
+            let (group, holder) = (w.groups().next().unwrap_or(0), w.holder());
+            let of = |(of, x): (&Group, &Arc<Watch>)| (of.group == group && Arc::ptr_eq(x, w)).then_some(*of);
+            let lost: Vec<Group> = self.feed.watches().iter().filter_map(of).collect();
+            w.lose(|| lost.into_iter().for_each(|of| self.give(Said::Lost((of, holder.clone())))));
         }
     }
 
