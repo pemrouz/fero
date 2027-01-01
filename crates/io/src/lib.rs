@@ -65,6 +65,8 @@ pub mod parts;
 #[cfg(target_os = "linux")]
 pub mod port;
 #[cfg(target_os = "linux")]
+mod ranges;
+#[cfg(target_os = "linux")]
 pub mod read;
 #[cfg(target_os = "linux")]
 pub mod reader;

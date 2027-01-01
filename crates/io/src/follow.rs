@@ -40,10 +40,11 @@ use wire::Reader;
 
 use crate::dir::{chain_of, segments};
 use crate::disk::{found, Handle};
-use crate::hold::{after, chained, id_of, ranges_of, Lack, Place, Reads, Standing, Takes};
+use crate::hold::{id_of, Standing, Takes};
 use crate::look::{Eye, Told};
 use crate::parts::{by_file, File};
 use crate::port::Taker;
+use crate::ranges::{after, chained, ranges_of, Lack, Place, Reads};
 use crate::read::{head_of, whole, Head, Refusal};
 use crate::reader::{pieces, Step};
 use crate::root::word_name;

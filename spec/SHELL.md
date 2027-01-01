@@ -1006,7 +1006,7 @@ A take puts in whole items, in order, while kind 13's 5 bytes still fit after th
 | Ids | Marker | What bites |
 |---|---|---|
 | `dir-lease.1` to `.19` | `io/src/lease.rs`, `hold.rs`, `dir.rs`; `journal.rs` for `.8`'s look | the lease, take and journal tables; for `.7`, a long step on a kernel thread, which must keep the lease |
-| `journal.1` to `.8`, `.11`, `.12`, `.16` to `.18` | `io/src/journal.rs`, `segment.rs`, `read.rs`, `hold.rs` | the journal and take tables |
+| `journal.1` to `.8`, `.11`, `.12`, `.16` to `.18` | `io/src/journal.rs`, `segment.rs`, `read.rs`, `ranges.rs`, `hold.rs` | the journal and take tables |
 | `journal.7` at its source | `kernel/src/consensus/mod.rs`: the cut row goes before the entries that replace the tail | raft-door row D26; `io`'s own marker holds only that the journal keeps Node's order |
 | `links.2` to `.7`, `cluster-version.1` | `io/src/link.rs`, `links.rs`, `links/write.rs` | the links table, and the rows of a thread a group |
 | `links.4`, a batch's cap at the seal | `kernel/src/batch.rs` | D27 to D29 |

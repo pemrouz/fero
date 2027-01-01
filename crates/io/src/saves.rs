@@ -19,8 +19,8 @@ use wire::start::Saved;
 use wire::tape::Group;
 
 use crate::disk::{found, shown, Disk, Handle};
-use crate::hold::{Lack, Place};
 use crate::lease::Error;
+use crate::ranges::{Lack, Place};
 use crate::read::{head_of, Head, Refusal};
 use crate::root::{word_name, word_of};
 use crate::Refused;
