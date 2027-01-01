@@ -10,8 +10,6 @@ use std::time::Instant;
 
 use wire::change::{put_steps, Step};
 use wire::file::Header;
-use wire::groupseg;
-use wire::journal::Entry;
 use wire::rows::{put_any_row, Body, Change, Conf, MemberChange};
 use wire::slot::SLOT_MASK;
 use wire::snapshot::{self, Extra, Head, Own, Row, Rows, Tables};
@@ -106,56 +104,15 @@ fn snapshot_write_and_read() {
 
 const GROUP: Group = Group { resource: [1; 16], group: 1 };
 
-/// A segment's rows, as the journal holds them: its hard state, then
-/// `ROWS` entries of a 200-byte batch each, each row's bytes apart.
-fn segment_rows(batch: &[u8]) -> (Vec<u8>, Vec<(usize, usize)>) {
-    let mut bytes = Vec::new();
-    let mut spans = Vec::new();
-    let mut put = |chain, body: &Body<'_>| {
-        let from = bytes.len();
-        put_any_row(&mut bytes, chain, &GROUP, body);
-        spans.push((from, bytes.len()));
-    };
-    put(10, &Body::HardState { term: 3, vote: 2, commit: 4 });
-    for i in 0..ROWS {
-        put(11 + i, &Body::Entry(Entry { index: 5 + i, term: 3, batch: Some(batch) }));
-    }
-    (bytes, spans)
-}
-
-#[test]
-#[ignore = "a timed reading, run alone"]
-fn group_segment_write_and_read() {
-    let batch = vec![0xab; 200];
-    let (bytes, spans) = segment_rows(&batch);
-    let rows: Vec<&[u8]> = spans.iter().map(|&(a, b)| &bytes[a..b]).collect();
-    let header = Header { epoch: 1, member: [9; 16] };
-    let mut out = Vec::new();
-    groupseg::put_segment(&mut out, &header, &GROUP, 5, rows.iter().copied()).unwrap();
-    let size = out.len() as u64;
-    let mut out = Vec::with_capacity(out.len());
-    let write = median(|| {
-        out.clear();
-        groupseg::put_segment(&mut out, &header, &GROUP, 5, rows.iter().copied()).unwrap();
-    });
-    print("group segment write", ROWS, size, write);
-    let read = median(|| {
-        let x = groupseg::read(&out).unwrap();
-        black_box(x);
-    });
-    print("group segment read", ROWS, size, read);
-}
-
 #[test]
 #[ignore = "a timed reading, run alone"]
 fn slice_2_rows_write_and_read() {
     let batch = vec![0xab; 200];
     let bodies = [
         Body::Member { index: 7, term: 3, change: Conf::Simple(MemberChange { change: Change::Voter, peer: 9 }) },
-        Body::Install { index: 20, term: 5, kept: true },
         Body::Repair { index: 6, term: 3, batch: &batch },
     ];
-    for (name, body) in ["member change", "install", "repair"].iter().zip(&bodies) {
+    for (name, body) in ["member change", "repair"].iter().zip(&bodies) {
         let mut one = Vec::new();
         put_any_row(&mut one, 1, &GROUP, body);
         let size = one.len() as u64 * ROWS;

@@ -26,7 +26,6 @@ use draw::Rng;
 use golden_common::json::{hex, list, num, text};
 use golden_common::{bytes_of, golden_dir, meaning_of};
 use wire::file::Header;
-use wire::groupseg;
 use wire::ids::{self, StoreId};
 use wire::journal::Row;
 use wire::link::{self, put_ping};
@@ -44,8 +43,6 @@ use wire::{Reader, Refused};
 const CASES: &[&str] = &[
     "heal-ping-full",
     "heal-ping-drained",
-    "heal-row-install-kept",
-    "heal-row-install-whole",
     "heal-row-member-learner",
     "heal-row-member-remove",
     "heal-row-member-voter",
@@ -53,9 +50,7 @@ const CASES: &[&str] = &[
     "heal-row-leave",
     "heal-row-repair",
     "bad-heal-row-entry-type-4",
-    "bad-heal-row-install-kept-2",
-    "bad-heal-row-install-length",
-    "bad-heal-row-install-short",
+    "bad-heal-row-kind-5",
     "bad-heal-row-kind-6",
     "bad-heal-row-member-crc",
     "bad-heal-row-member-kind-2",
@@ -278,34 +273,6 @@ const CASES: &[&str] = &[
     "bad-heal-snapshot-voter-learner",
     "bad-heal-snapshot-writer-time-none",
     "bad-heal-snapshot-writer-time-two",
-    "heal-groupseg",
-    "heal-groupseg-cut",
-    "heal-groupseg-cut-start",
-    "heal-groupseg-install",
-    "heal-groupseg-install-kept",
-    "heal-groupseg-install-kept-next",
-    "heal-groupseg-no-entry",
-    "heal-groupseg-overwrite",
-    "heal-groupseg-repair",
-    "bad-heal-groupseg-below",
-    "bad-heal-groupseg-chain",
-    "bad-heal-groupseg-count",
-    "bad-heal-groupseg-crc",
-    "bad-heal-groupseg-cut-below",
-    "bad-heal-groupseg-cut-past",
-    "bad-heal-groupseg-file-kind",
-    "bad-heal-groupseg-first-entry",
-    "bad-heal-groupseg-group",
-    "bad-heal-groupseg-hole",
-    "bad-heal-groupseg-index",
-    "bad-heal-groupseg-install-first",
-    "bad-heal-groupseg-install-kept-first",
-    "bad-heal-groupseg-install-late",
-    "bad-heal-groupseg-no-row",
-    "bad-heal-groupseg-overwrite",
-    "bad-heal-groupseg-places",
-    "bad-heal-groupseg-row-crc",
-    "bad-heal-groupseg-rows-end",
     "heal-store-id",
     "heal-store-id-bom",
     "bad-heal-store-id-crc",
@@ -376,9 +343,6 @@ fn body(b: &Body<'_>) -> String {
         Body::Cut { offset, index } => format!("[\"cut\",{{\"offset\":{},\"index\":{}}}]", num(offset), num(index)),
         Body::Repair { index, term, batch } => {
             format!("[\"repair\",{{\"index\":{},\"term\":{},\"batch\":{}}}]", num(index), num(term), hex(batch))
-        }
-        Body::Install { index, term, kept } => {
-            format!("[\"install\",{{\"index\":{},\"term\":{},\"kept\":{kept}}}]", num(index), num(term))
         }
     }
 }
@@ -861,34 +825,6 @@ fn snapshot_line(x: &snapshot::Read<'_>) -> (String, Vec<u8>) {
     (line, out)
 }
 
-/// A group segment: its meaning line and its bytes again, each row's bytes
-/// copied as they are and the index made by the writer's own replay.
-fn groupseg_line(x: &groupseg::Segment<'_>) -> (String, Vec<u8>) {
-    let head = 36 + 18;
-    let mut r = Reader::new(x.rows);
-    let mut rows = Vec::new();
-    let mut lines = Vec::new();
-    while !r.is_done() {
-        let at = r;
-        let place = head + x.rows.len() - r.rest().len();
-        r.any_journal_row().unwrap();
-        rows.push(r.since(at));
-        lines.push(format!("{{\"place\":{},\"row\":{}}}", num(place), hex(r.since(at))));
-    }
-    let mut out = Vec::new();
-    groupseg::put_segment(&mut out, &x.header, &x.group, x.first, rows).unwrap();
-    let line = format!(
-        "{{\"form\":\"journal\",\"shape\":\"groupseg\",\"header\":{{\"epoch\":{},\"member\":{}}},\"group\":{},\"first\":{},\"rows\":{},\"index\":{}}}",
-        num(x.header.epoch),
-        hex(&x.header.member),
-        group(&x.group),
-        num(x.first),
-        list(lines),
-        list(x.places().map(num))
-    );
-    (line, out)
-}
-
 fn header_json(h: &Header) -> String {
     format!("{{\"epoch\":{},\"member\":{}}}", num(h.epoch), hex(&h.member))
 }
@@ -962,11 +898,10 @@ fn read(shape: &str, bytes: &[u8]) -> Result<Result<(String, Vec<u8>), String>, 
         // own reader moves past it only once it reads.
         "system" => r.system_record().map(|x| system_line(&x)).map_err(|e| format!("{e:?}")),
         // A file's reader takes the whole file's bytes, not a reader.
-        "snapshot" | "groupseg" | "store-id" | "bad-marks" | "unsure" => {
+        "snapshot" | "store-id" | "bad-marks" | "unsure" => {
             let e = |e: &dyn core::fmt::Debug| format!("{e:?}");
             let got = match shape {
                 "snapshot" => snapshot::read(bytes).map(|x| snapshot_line(&x)).map_err(|x| e(&x)),
-                "groupseg" => groupseg::read(bytes).map(|x| groupseg_line(&x)).map_err(|x| e(&x)),
                 "store-id" => ids::read_store_id(bytes).map(|x| store_id_line(&x)).map_err(|x| e(&x)),
                 "bad-marks" => marks::read_bad_marks(bytes).map(|x| bad_marks_line(&x)).map_err(|x| e(&x)),
                 _ => marks::read_unsure(bytes).map(|x| unsure_line(&x, bytes)).map_err(|x| e(&x)),
@@ -1017,7 +952,7 @@ fn shape_of(line: &str) -> (&str, &str, Option<&str>) {
 fn form_for(shape: &str) -> &'static str {
     match shape {
         "row" | "system" => "journal-row",
-        "snapshot" | "groupseg" | "store-id" | "bad-marks" | "unsure" => "journal",
+        "snapshot" | "store-id" | "bad-marks" | "unsure" => "journal",
         "raft" | "link" | "ask-system" | "ping" => "raft",
         _ => "",
     }
@@ -1068,7 +1003,7 @@ fn every_heal_file_reads_as_its_meaning_and_writes_back_or_is_refused_by_name() 
             Err(e) => panic!("{e}"),
         }
     }
-    assert!(good == 86 && bad == 203, "{good} good and {bad} bad files");
+    assert!(good == 75 && bad == 182, "{good} good and {bad} bad files");
 }
 
 #[test]
@@ -1102,12 +1037,12 @@ fn the_check_can_fail() {
         assert!(check(name, line, &b).is_err(), "byte {i}");
     }
     assert!(check("bad-heal-row-member-voter", line, &bytes).is_err());
-    let name = "bad-heal-row-install-kept-2";
+    let name = "bad-heal-row-kind-5";
     let text = fs::read_to_string(golden_dir().join(format!("{name}.txt"))).unwrap();
     let (line, bytes) = (meaning_of(name, &text), bytes_of(name, &text));
     assert_eq!(check(name, line, &bytes), Ok(false));
-    assert!(check(name, &line.replace("LogKept", "BodyLength"), &bytes).is_err());
-    assert!(check("heal-row-install-kept-2", line, &bytes).is_err());
+    assert!(check(name, &line.replace("Kind", "BodyLength"), &bytes).is_err());
+    assert!(check("heal-row-kind-5", line, &bytes).is_err());
     assert!(check(name, &line.replace("journal-row", "raft"), &bytes).is_err());
 }
 

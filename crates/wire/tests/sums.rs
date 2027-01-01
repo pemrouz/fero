@@ -1,23 +1,19 @@
 //! Bytes whose checksums hold but whose fields are drawn at random: a
-//! journal row (SHAPES 6.3 and 6.7), a group segment (6.9) and a snapshot
-//! (9), each read against a plain model of its page. The changes
+//! journal row (SHAPES 6.3 and 6.7) and a snapshot (9), each read against a plain model of its page. The changes
 //! `golden_heal.rs` makes to its files stop at a checksum, so these go past
 //! it. And the bar on a snapshot's lists of members.
 
 mod draw;
 
 use draw::Rng;
-use wire::batch;
 use wire::change::{put_steps, Step};
 use wire::crc::crc32;
-use wire::file::{put_header, Header};
-use wire::groupseg;
-use wire::journal::Entry;
+use wire::file::Header;
 use wire::num::{put_u32, put_u64, put_varint};
 use wire::raft::Head;
 use wire::raft_heal::{self, FirstChunk};
 use wire::record::Ending;
-use wire::rows::{put_any_row, Body, Change, Conf, MemberChange};
+use wire::rows::put_any_row;
 use wire::slot::SLOT_MASK;
 use wire::snapshot::{self, Answer, Extra, Fence, Row, Rows, Stream, Tables};
 use wire::system::{self, GroupKind, GroupRecord};
@@ -26,147 +22,6 @@ use wire::{Reader, Refused, Version};
 
 const HEADER: Header = Header { epoch: 3, member: [9; 16] };
 const GROUP: Group = Group { resource: [1; 16], group: 2 };
-
-fn a_batch() -> Vec<u8> {
-    let mut out = Vec::new();
-    batch::begin(&mut out);
-    batch::seal(&mut out, &batch::Head { resource: [1; 16], group: 2, term: 1, base: 1, time: 0 }, 0).unwrap();
-    out
-}
-
-/// What 6.9 says the rows leave: the place of each entry of the log, by
-/// index rising, or none when the rows break a rule.
-fn log_of(first: u64, rows: &[(u64, u64, Body<'_>)]) -> Option<Vec<u32>> {
-    // Each entry's index, term and place.
-    let mut log: Vec<(u64, u64, u64)> = Vec::new();
-    let mut last = None;
-    for (n, (place, chain, body)) in rows.iter().enumerate() {
-        if last.is_some_and(|l| *chain <= l) {
-            return None;
-        }
-        last = Some(*chain);
-        if n == 0 && !matches!(body, Body::HardState { .. }) {
-            return None;
-        }
-        let end = log.last().map_or(first, |e| e.0 + 1);
-        match *body {
-            Body::HardState { .. } => {}
-            Body::Entry(Entry { index, term, .. }) | Body::Member { index, term, .. } => {
-                if index != end {
-                    return None;
-                }
-                log.push((index, term, *place));
-            }
-            Body::Cut { index, .. } => {
-                if index + 1 < first || index + 1 > end {
-                    return None;
-                }
-                log.retain(|e| e.0 <= index);
-            }
-            Body::Repair { index, term, .. } => {
-                if let Some(e) = log.iter_mut().find(|e| (e.0, e.1) == (index, term)) {
-                    e.2 = *place;
-                }
-            }
-            Body::Install { index, kept, .. } => {
-                if n != 1 || (kept && index >= first) || (!kept && index + 1 != first) {
-                    return None;
-                }
-            }
-        }
-    }
-    last?;
-    Some(log.iter().map(|e| u32::try_from(e.2).unwrap()).collect())
-}
-
-#[test]
-fn a_group_segment_reads_exactly_when_its_index_is_the_log_its_rows_leave() {
-    let batch = a_batch();
-    let mut rng = Rng(0x5e91_0001);
-    let (mut good, mut bad) = (0, 0);
-    for round in 0..20_000 {
-        let first = 1 + rng.below(4);
-        let mut bytes = Vec::new();
-        put_header(&mut bytes, groupseg::FILE_KIND, groupseg::FILE_VERSION, &HEADER);
-        let mut group = [1; 18];
-        group[16..].copy_from_slice(&2u16.to_le_bytes());
-        bytes.extend_from_slice(&group);
-        let (mut rows, mut spans) = (Vec::new(), Vec::new());
-        let (mut end, mut chain) = (first, 0);
-        for n in 0..rng.below(9) {
-            // Mostly the next index, now and then one near it.
-            let near =
-                |rng: &mut Rng, at: u64| if rng.below(12) == 0 { (at + rng.below(4)).saturating_sub(2) } else { at };
-            chain += if rng.below(60) == 0 { 0 } else { 1 + rng.below(3) };
-            let term = 1 + rng.below(2);
-            let pick = if n == 0 && rng.below(30) != 0 { 5 } else { rng.below(9) };
-            let body = match pick {
-                0..=2 => {
-                    let index = near(&mut rng, end);
-                    end = index + 1;
-                    Body::Entry(Entry { index, term, batch: (pick > 0).then_some(&batch[..]) })
-                }
-                3 => {
-                    let index = near(&mut rng, end);
-                    end = index + 1;
-                    // A simple change, growth's joint one or Raft's leave,
-                    // by the index alone, so the draws stay as they were.
-                    let change = match index % 3 {
-                        0 => Conf::Simple(MemberChange { change: Change::Voter, peer: 7 }),
-                        1 => Conf::Enter([7, 8]),
-                        _ => Conf::Leave,
-                    };
-                    Body::Member { index, term, change }
-                }
-                4 | 5 => Body::HardState { term, vote: 0, commit: 0 },
-                6 => {
-                    let index = (first + rng.below(end - first.min(end) + 1)).saturating_sub(1);
-                    let index = near(&mut rng, index);
-                    end = index + 1;
-                    Body::Cut { offset: 0, index }
-                }
-                7 => Body::Repair { index: first + rng.below(5), term, batch: &batch },
-                _ => {
-                    let kept = rng.below(2) == 0;
-                    Body::Install { index: near(&mut rng, first - 1), term, kept }
-                }
-            };
-            let place = u64::try_from(bytes.len()).unwrap();
-            put_any_row(&mut bytes, chain, &GROUP, &body);
-            spans.push((usize::try_from(place).unwrap(), bytes.len()));
-            rows.push((place, chain, body));
-        }
-        let want = log_of(first, &rows);
-        let raw: Vec<Vec<u8>> = spans.iter().map(|&(a, b)| bytes[a..b].to_vec()).collect();
-        let mut written = Vec::new();
-        let put = groupseg::put_segment(&mut written, &HEADER, &GROUP, first, raw.iter().map(Vec::as_slice));
-        assert_eq!(put.is_ok(), want.is_some(), "round {round}: {first} {rows:?} {put:?}");
-        // The file by hand, with the model's index, or for rows that leave
-        // no log, each row's place.
-        let rows_end = u64::try_from(bytes.len()).unwrap();
-        let places = want.clone().unwrap_or_else(|| spans.iter().map(|s| u32::try_from(s.0).unwrap()).collect());
-        let at = bytes.len();
-        for p in &places {
-            put_u32(&mut bytes, *p);
-        }
-        put_u32(&mut bytes, u32::try_from(places.len()).unwrap());
-        put_u64(&mut bytes, first);
-        put_u64(&mut bytes, rows_end);
-        let crc = crc32(&[&group[..], &bytes[at..]].concat());
-        put_u32(&mut bytes, crc);
-        let got = groupseg::read(&bytes);
-        assert_eq!(got.is_ok(), want.is_some(), "round {round}: {first} {rows:?} {got:?}");
-        if let (Ok(s), Some(want)) = (got, want) {
-            assert_eq!(s.places().collect::<Vec<_>>(), want, "round {round}");
-            assert_eq!(written, bytes, "round {round}");
-            assert_eq!(s.rows().count(), rows.len());
-            good += 1;
-        } else {
-            bad += 1;
-        }
-    }
-    assert!(good > 1_000 && bad > 1_000, "{good} {bad}");
-}
 
 #[test]
 fn a_snapshot_reads_exactly_when_its_parts_are_in_order() {
@@ -332,7 +187,6 @@ fn reach(kind: u8, body: &[u8]) -> Option<usize> {
         (2, _) if len == 24 => Some(24),
         (3, _) if len == 16 => Some(16),
         (4, _) if len > 16 => Some(16),
-        (5, Some(0 | 1)) if len == 17 => Some(17),
         _ => None,
     }
 }
@@ -345,8 +199,8 @@ fn a_row_whose_checksum_holds_reads_exactly_when_its_kind_takes_its_body() {
         let kind = u8::try_from(rng.below(7)).unwrap();
         let len = [0, 1, 15, 16, 17, 18, 23, 24, 25, 26, 27, 35, 36, 80][rng.index(14)];
         let mut body: Vec<u8> = (0..len).map(|_| rng.byte()).collect();
-        // The type or "log kept", then a member change's kind or a joint
-        // change's count, then a joint change's two kinds, mostly small.
+        // The type, then a member change's kind or a joint change's count,
+        // then a joint change's two kinds, mostly small.
         for at in [16, 17, 18, 27] {
             if let (Some(b), true) = (body.get_mut(at), rng.below(8) != 0) {
                 *b = u8::try_from(rng.below(4)).unwrap();

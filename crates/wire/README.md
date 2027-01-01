@@ -34,8 +34,8 @@ Each file's head has its fields, its legal form and what it refuses.
 | `flow.rs` | `SUB`, `SNAP`, `DELTA`, `END`, `CREDIT` | 7.6 |
 | **Disk, and the line to JavaScript** | | |
 | `file.rs` | the header each binary file starts with | 6.2 |
-| `journal.rs`, `rows.rs` | a journal segment and its rows; repair, install and member change rows | 6.3 to 6.7 |
-| `snapshot.rs`, `groupseg.rs` | a local snapshot; a group's own segment | 6.8, 6.9, 9 |
+| `journal.rs`, `rows.rs` | a journal segment and its rows; repair and member change rows | 6.3 to 6.7 |
+| `snapshot.rs` | a group's saved rows | 6.8, 9 |
 | `ids.rs`, `marks.rs` | the store's id object; a copy's bad marks and unsure mark | 6.11, 6.12 |
 | `start.rs` | a group's `start`: what a hold stands on | [DISK](../../spec/DISK.md) 2.4, 3 |
 | `tape/` | the recorder's tape: `event` and its writer, `read` the strict reader, `hands` the hand-offs, `lists`, `pointed` a frame with its batches left out, `fnv` the digest | 10.4 |

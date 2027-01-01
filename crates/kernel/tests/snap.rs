@@ -31,7 +31,7 @@ use wire::value::Value;
 /// drop. And the `raft-snapshot` records the kernel holds: `.1`, a cut
 /// named one past its applied index (9 rows red); `.4`, the floor with no
 /// snapshot flushed (1); `.5`, the floor one past the flushed snapshot's
-/// index (4); `.9`, an install that keeps the log by its index alone (1).
+/// index (4).
 const PLANTS: &[(&str, &str)] = &[
     ("judging-state.1", "the_cut_holds_each_streams_mark_and_kept_answers"),
     ("judging-state.1", "the_cut_holds_the_ended_sessions"),
@@ -54,7 +54,6 @@ const PLANTS: &[(&str, &str)] = &[
     ("raft-snapshot.4", "no_log_goes_before_a_snapshot_is_flushed"),
     ("raft-snapshot.5", "log_goes_only_below_the_flushed_snapshots_index"),
     ("raft-snapshot.5", "a_segment_goes_once_its_last_entry_is_below_the_floor"),
-    ("raft-snapshot.9", "an_install_drops_the_whole_log_when_the_term_differs"),
 ];
 
 #[test]

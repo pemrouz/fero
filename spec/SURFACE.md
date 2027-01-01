@@ -11,7 +11,7 @@ Section 6 has the order of the rest, 7.2 the builder's open points and 7.3 the o
 
 ## Before you read
 
-**Words used here.** A life, Node (the kernel's top object, not Node.js), the kernel thread, the line, a take, a hand-in and the tape are as SHELL and [RECORDER.md](RECORDER.md) have them. The home group, the store, a snapshot and a group segment are as [HEAL.md](HEAL.md) has them.
+**Words used here.** A life, Node (the kernel's top object, not Node.js), the kernel thread, the line, a take, a hand-in and the tape are as SHELL and [RECORDER.md](RECORDER.md) have them. The home group, the store and a snapshot are as [HEAL.md](HEAL.md) has them.
 - **A lens** is a handle on one path of a resource, such as `f.data.users.u1.name`. Every lens reads and writes (V5-15). **The root** is the lens on the whole resource, `f.data`. **A selection** is what a read covers: the whole resource, one partition, one row or one field.
 - **Depth.** In a resource of depth 1 each row is its own partition. In one of depth 2 the partitions, also called **rooms**, hold rows.
 - **The log end** is a row with every judged record on it, committed or not. The leader judges there. A reader sees the rows as of the last take (`row-store.3`).
@@ -166,7 +166,7 @@ Its own page: [BROWSER.md](BROWSER.md), pick 11 and rules `ws-listener.1` to `.3
 1. **The ask** (`resource-drop.2`) goes to the resource's home group leader. A name that is not stored resolves at once, as a remove that finds nothing does. A system name, one that starts with `#`, is `bad-arg`. Until the door (slice 7) any process of the project may drop, as any may write (V5-24 item 2); the door adds `admin-only`.
 2. **The entries** (`resource-drop.1`). The home leader commits a drop entry in the home log, then writes one into each other group's log.
    - From its own entry on, a group refuses every new ask `closed`, with outcome `refused`: it was not taken.
-   - Each copy that applies the entry ends that group within `settle.ms` (30 s by default) of the commit. Its Raft node stops, its rows leave the row store and its ring leaves `flow`, its snapshots and group segments are deleted, the resource's id file leaves the dir, and the journal's cut no longer waits for it (`journal.10`).
+   - Each copy that applies the entry ends that group within `settle.ms` (30 s by default) of the commit. Its Raft node stops, its rows leave the row store and its ring leaves `flow`, its snapshots are deleted, the resource's id file leaves the dir, and the journal's cut no longer waits for it (`journal.10`).
    - A subscription on the group ends with `END` code `end`, so a client with a live link hears of the drop at once.
 3. **The store** (`resource-drop.2`). Once every group's entry has committed, the home leader removes the name's id from the store, only while that id is still the stored one. It then commits a last home entry, which ends the home group on each copy, and only then is the ask answered `done`. A new home leader that finds the drop entry without the last one carries on.
 4. **A copy that was down** never applies its group's entry, and its peers no longer hold the group. So a server checks each resource id it holds against the store at boot, and again for a group that has had no leader for `settle.ms`. If the store no longer names the id, the copy ends its group as in item 2. Until then it is a minority, so it takes no write.
@@ -941,7 +941,7 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 Closed, and still cited by number:
 - **1.** The log end is read by a walk (5.6 pick 1).
 - **12.** The root's `get({ version: true })`: its place (V5-110).
-- **4.** A start by time before group segments: a search over the group's log (5.20 pick 6).
+- **4.** A start by time: a search over the group's log (5.20 pick 6).
 - **2.** The grant's first rule (5.19 picks 7 and 11).
 - **14.** The rules no run of the simulator draws are pinned `undrawn` (`crates/sim-run/tests/kernel.rs`), each biting in the kernel's own tests.
 - **16.** A plain field write's row is checked, and a merge's (5.16 pick 5).

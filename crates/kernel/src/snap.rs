@@ -1,6 +1,5 @@
 //! A group's local snapshot, the kernel's half (spec/HEAL.md 2.10, "As
-//! built in the kernel"): the cut, the load, the install row's apply and
-//! the trim floor.
+//! built in the kernel"): the cut, the load and the trim floor.
 //!
 //! - [`Cut`]: a cut of the row store at the applied index, opened between
 //!   two steps and read one piece a step. Its rows come out in SHAPES 9's
@@ -10,9 +9,8 @@
 //!   before its first edit, so the cut sees no edit made after its index.
 //! - [`Load`]: a snapshot's head, its rows a piece a step, then its tables,
 //!   in the file's order, into a new group with nothing in it.
-//! - [`keeps`] and [`installed`]: the install row's apply.
-//! - [`Trim`]: the least log index the group must keep, and which group
-//!   segment and snapshot files may go.
+//! - [`Trim`]: the least log index the group must keep, and which log and
+//!   snapshot files may go.
 //!
 //! The rows are copied from the row store as key, version and bytes, and
 //! loaded back into it, never through `data` (`row-store.5`, no switch:
@@ -1213,39 +1211,6 @@ fn holds_bytes(value: &[u8], keys: &mut Keys) -> bool {
     }
 }
 
-/// A group's log: entries `first` to `last`, none when `last` is below
-/// `first`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Log {
-    /// Its first entry's index.
-    pub first: u64,
-    /// Its last entry's index.
-    pub last: u64,
-}
-
-/// Whether an install of a snapshot at `index` and `term` keeps the log
-/// after it: only when the log holds `index` with `term`
-/// (`raft-snapshot.9`). `term_at` is the term of the log's entry at
-/// `index`, none when it holds none.
-#[must_use]
-pub fn keeps(term_at: Option<u64>, term: u64) -> bool {
-    // Off, an entry at the index keeps the log whatever its term.
-    rule!("raft-snapshot.9", term_at == Some(term), off = term_at.is_some())
-}
-
-/// The group's log once an install row of a snapshot at `index` is
-/// applied, at the install and at boot: it starts after `index`, with the
-/// entries after it when the row says they are kept, and none when not.
-#[must_use]
-pub fn installed(log: Log, index: u64, kept: bool) -> Log {
-    let first = index + 1;
-    if kept {
-        Log { first, last: log.last.max(index) }
-    } else {
-        Log { first, last: index }
-    }
-}
-
 /// What holds a group's log and files back beside its snapshot: the
 /// start of the history window, as a log index, and the indexes readers
 /// and pins still need.
@@ -1310,7 +1275,7 @@ impl Trim {
         rule!("tier.10", floor.min(pinned), off = floor)
     }
 
-    /// Whether a group segment whose last entry is `last` may go: never
+    /// Whether a log file whose last entry is `last` may go: never
     /// the newest, which holds the group's newest hard state, and else
     /// only once no entry it holds is one the group keeps (`tier.10`).
     #[must_use]

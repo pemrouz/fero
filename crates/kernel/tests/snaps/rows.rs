@@ -4,7 +4,7 @@
 
 use kernel::index::Key;
 use kernel::judge::FENCED;
-use kernel::snap::{installed, keeps, Cut, Keep, Load, Log as Span, Piece, Size, Trim, PIECE};
+use kernel::snap::{Cut, Keep, Load, Piece, Size, Trim, PIECE};
 use kernel::{Big, Chunks, Input, Share, TableItem, BAD_SHAPE};
 use wire::answer::LAPSED;
 use wire::record::Ending;
@@ -67,12 +67,6 @@ pub const ROWS: Table = &[
     ("a_take_in_the_middle_of_a_load_hides_none_of_its_rows", a_take_in_the_middle_of_a_load_hides_none_of_its_rows),
     ("a_load_into_a_group_that_is_past_it_is_refused", a_load_into_a_group_that_is_past_it_is_refused),
     ("a_load_of_another_groups_snapshot_is_refused", a_load_of_another_groups_snapshot_is_refused),
-    ("an_install_keeps_the_log_after_its_index_and_term", an_install_keeps_the_log_after_its_index_and_term),
-    ("an_install_drops_the_whole_log_when_the_term_differs", an_install_drops_the_whole_log_when_the_term_differs),
-    (
-        "an_install_drops_the_whole_log_when_no_entry_is_at_its_index",
-        an_install_drops_the_whole_log_when_no_entry_is_at_its_index,
-    ),
     ("no_log_goes_before_a_snapshot_is_flushed", no_log_goes_before_a_snapshot_is_flushed),
     ("log_goes_only_below_the_flushed_snapshots_index", log_goes_only_below_the_flushed_snapshots_index),
     ("an_older_flush_never_moves_the_floor_back", an_older_flush_never_moves_the_floor_back),
@@ -943,31 +937,6 @@ fn a_load_of_another_groups_snapshot_is_refused() -> Result<(), String> {
     panics("a load of another group's snapshot", || {
         let _ = Load::begin(&mut x.g, &s.head, false);
     })
-}
-
-fn an_install_keeps_the_log_after_its_index_and_term() -> Result<(), String> {
-    let log = Span { first: 3, last: 20 };
-    hold(keeps(Some(4), 4), "the log holds the snapshot's index with its term")?;
-    same("the log kept after the install", installed(log, 12, true), Span { first: 13, last: 20 })
-}
-
-fn an_install_drops_the_whole_log_when_the_term_differs() -> Result<(), String> {
-    hold(!keeps(Some(3), 4), "the log's entry at the index is of another term")?;
-    same("the log after the install", installed(Span { first: 3, last: 20 }, 12, false), Span { first: 13, last: 12 })
-}
-
-fn an_install_drops_the_whole_log_when_no_entry_is_at_its_index() -> Result<(), String> {
-    hold(!keeps(None, 4), "the log holds no entry at the index")?;
-    same(
-        "a short log after the install",
-        installed(Span { first: 3, last: 9 }, 12, false),
-        Span { first: 13, last: 12 },
-    )?;
-    same(
-        "an empty log after the install",
-        installed(Span { first: 1, last: 0 }, 12, false),
-        Span { first: 13, last: 12 },
-    )
 }
 
 const NONE: Keep<'static> = Keep { history: None, pins: &[] };

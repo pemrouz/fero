@@ -316,7 +316,7 @@ One journal per process holds every group's rows. Writes go through one stream i
 
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
-| 1 | kind | `u8` | 1 an entry, 2 a term and vote, 3 a cut (section 11.5). *Slice 2's draft (HEAL 2.10, 2.12, 3.1):* 4 a repair, 5 an install (6.7) | S (three kinds), P (codes; 4 and 5, slice 2's) |
+| 1 | kind | `u8` | 1 an entry, 2 a term and vote, 3 a cut (section 11.5). *Slice 2's draft (HEAL 2.10, 2.12, 3.1):* 4 a repair (6.7). 5 is free and is never used (11.5) | S (three kinds), P (codes; 4, slice 2's) |
 | 2 | reserved | 3 bytes | Zero | N |
 | 3 | body length | `u32` | Bytes of the body | N |
 | 4 | chain number | `u64` | One more than the row before it, for the whole journal, over every kernel thread's rows: the journal thread numbers them in the order they reach it (SHELL 2.15) | S (field), P (size) |
@@ -361,7 +361,7 @@ A follower writes a cut before the entries that replace its tail. Boot replays c
 
 Segments are made ahead of use *(checked: LAYERS 1.2)*. Their size is question 15.
 
-### 6.7 The bodies of a repair row and an install row
+### 6.7 The body of a repair row
 
 Shape state: **draft**, slice 2's (HEAL 2.10, 2.12, 3.1).
 
@@ -373,38 +373,13 @@ Shape state: **draft**, slice 2's (HEAL 2.10, 2.12, 3.1).
 | 2 | term | `u64` | That entry's term, from the same head | N |
 | 3 | batch | 5.3, whole, with its own checksum | The good batch, as the peer's `REPAIRED` brought it and its checksum passed | N |
 
-**An install row** (kind 5). Written and flushed before Node tells Raft the snapshot is stored. Boot reads it as "the group's log starts at this snapshot" (`raft-snapshot.9`).
-
-| # | Field | Bytes | Meaning | State |
-|---|---|---|---|---|
-| 1 | index | `u64` | The snapshot's last index | N |
-| 2 | term | `u64` | Its term | N |
-| 3 | log kept | `u8` | 1 when the log after the snapshot is kept (it held the snapshot's last entry with the same index and term), 0 when the whole log goes. Any other value does not decode | N |
-
-Both rows are copied into the group's segments as they are, like any other row.
-
 ### 6.8 A local snapshot's file
 
 A snapshot file is section 9 from its field 1 on, the file header's kind 4. Two copies' files of one index are the same from field 2 on. Its name says its hold and its index (6.1).
 
-### 6.9 A group segment
+### 6.9 No group segment
 
-Shape state: **draft**, slice 2's. The disk form has no use for it: a group's saved rows (DISK 2.7) and the delete of a log file (DISK 2.8) take its place.
-
-A group's own journal rows, copied as they are, out of journal rows a flush has covered, into the group's own file. Each new segment starts with the group's newest hard state row as of its first row, so a segment never needs an older one for its term and vote. Replaying a group's segments in order is the same as replaying its rows in the journal. A segment is written as a part file and renamed when whole (6.1), so it is never read short.
-
-| # | Field | Bytes | Meaning | State |
-|---|---|---|---|---|
-| 1 | file header | 6.2, file kind 5 | | N |
-| 2 | group | 18, as section 2 | Whose rows. Every row's own group field (6.3 field 5) must match it, or the file is refused | N |
-| 3 | rows | 6.3, one after another | The group's rows of every kind in journal order: its hard state row first, then its entries, cuts, hard states, repairs and installs. Each keeps its journal chain number, the head's hard state row (a copy of an earlier row) that row's, so boot can tell which journal rows a segment covers | N |
-| 4 | index | a `u32` an entry | For each Raft index from the first, the place, in bytes from the file's start, of the row that holds its entry in the log as it stands at the segment's end: a later entry row for an index, after a cut, or a repair row for it replaces an earlier one, and a cut drops what is above it. A cut row that would drop an entry below the first index is not copied here: it ends this segment and is the next one's first row after its hard state row. An install row (6.7) ends the segment in the same way, whatever its log kept says: a far-behind learner's install can name an index far above the segment's last entry, which would leave a hole in this index. So no index here has a hole | N |
-| 5 | entries | `u32` | How many places field 4 holds | N |
-| 6 | first index | `u64` | The Raft index of field 4's first place, the `<first>` of the name: one more than the last index of the log below this segment's rows. That is the previous segment's last entry's index plus 1; after a cut row that ended the previous segment, the cut's last index kept plus 1; and after an install row, the snapshot's index plus 1 when the whole log went (log kept 0), or the last index the log kept plus 1 when it was kept (log kept 1). A copy's first segment starts at 1, or at the snapshot's index plus 1 when the copy was born from a snapshot. A segment that holds no entry yet names it too, with field 5 at 0 | N |
-| 7 | rows' end | `u64` | Where field 3 ends and field 4 starts | N |
-| 8 | checksum | `crc` over fields 2 and 4 to 7 | The index's own check; each row keeps its own. Fields 5 to 8 are a fixed 24 bytes at the file's end, so a reader finds the index without walking the rows | N |
-
-A group segment holds at most 4 GiB, by its `u32` places *(the builder's: a segment is cut long before it)*.
+A group's rows stay in the log files it shares with the others: its saved rows (DISK 2.7) and the delete of a log file (DISK 2.8) leave a file of its own no use. File kind 5 is given to nothing.
 
 ### 6.10 No resource id file
 
@@ -1040,11 +1015,11 @@ Change types: 0 update, 1 insert, 2 remove. All three are must-understand, and s
 
 ### 11.4 File kinds
 
-2 journal segment, 3 recorder tape, 4 local snapshot, 5 group segment, 10 a group's `start`. *Slice 2's draft* (HEAL 3.1): 7 bad marks, 8 unsure mark, 9 the store's id object. 1 and 6 are given to nothing. A part file has no kind of its own: its header holds the kind of the file it becomes (6.1).
+2 journal segment, 3 recorder tape, 4 local snapshot, 10 a group's `start`. *Slice 2's draft* (HEAL 3.1): 7 bad marks, 8 unsure mark, 9 the store's id object. 1, 5 and 6 are given to nothing. A part file has no kind of its own: its header holds the kind of the file it becomes (6.1).
 
 ### 11.5 Journal row kinds
 
-1 an entry (a batch, or Raft's own empty entry, 6.3), 2 a term and vote, 3 a cut. *Slice 2's draft* (HEAL 3.1): 4 a repair, 5 an install (6.7).
+1 an entry (a batch, or Raft's own empty entry, 6.3), 2 a term and vote, 3 a cut. *Slice 2's draft* (HEAL 3.1): 4 a repair (6.7). 5 is free: a draft gave it to a row that no build wrote, since a copy is replaced by its `start` (DISK 2.15), and it is never used again, so a reader refuses it as it does any kind not given here.
 
 An entry's type (6.3 field 8, and each entry of an `APPEND`): 0 Raft's own empty entry, 1 a batch, and *slice 2's draft* (HEAL 3.3) 2 a member change.
 

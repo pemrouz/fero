@@ -37,7 +37,6 @@ pub mod edit;
 pub mod file;
 pub mod flow;
 pub mod frame;
-pub mod groupseg;
 pub mod ids;
 pub mod journal;
 pub mod line;

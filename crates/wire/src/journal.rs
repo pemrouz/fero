@@ -164,9 +164,6 @@ pub enum Bad {
     /// A chain number that is not one more than the row before it, or a
     /// segment whose first chain number is 0 or whose rows run past 2^64.
     Chain,
-    /// An install row's "log kept" byte that is not 0 or 1 (SHAPES 6.7;
-    /// slice 2's, read by [`crate::rows`]).
-    LogKept,
     /// A member change's kind that is not 0, 1 or 3 (SHAPES 7.4, an entry
     /// of type 2), or a joint change's count or kinds that do not decode
     /// (type 3; slice 2's, read by [`crate::rows`]).

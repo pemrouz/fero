@@ -222,7 +222,7 @@ Restores and read-backs go to a thread of their own, never to the journal thread
 - It looks each log file over once, the newest as it grows, and keeps each group's lowest and highest index in it and places to start at, so a read-back or a log read opens only the files that can hold its range, and starts near its first.
 - It follows the tables another start of the root holds ([DISK](DISK.md) 2.13): a restore of one goes on with the holder's log, which it reads on whenever a file of it grows, up to 1 MiB of it at a time, so the asks that came meanwhile wait for no more than that, but at the first read, which has every line the restore needs. So it waits by readiness (`mio`), as a link thread does, and not by a park.
 
-Group segments and their indexes (`journal.9`) are slice 2's (V5-62).
+Which log files go, and when (`journal.9`, V5-62), is [DISK](DISK.md) 2.8's.
 
 ### 2.4 The root and a start's record
 

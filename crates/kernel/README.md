@@ -64,7 +64,7 @@ Each file's head says how it works.
 | `stop.rs` | a clean stop, a drain and a leave | 2.7 |
 | `watch.rs` | the watchdog: is the main thread stalled | 2.8 |
 | `quiet.rs` | when a copy goes quiet, and when it wakes | 2.9 |
-| `snap.rs` | a snapshot's cut, load and install, and the trim floor | 2.10 |
+| `snap.rs` | a snapshot's cut and load, and the trim floor | 2.10 |
 | `full.rs` | a full disk: free space and its two levels, data writes and calls refused, a full follower, a short leader | 2.11 |
 | `repair.rs` | bad batches, and their repair from a peer | 2.12 |
 | `version.rs` | the write gate, and the checks on settings and versions | 2.14 |
