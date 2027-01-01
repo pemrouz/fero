@@ -46,8 +46,12 @@ const planOf = (res: Resource, rows: string[], from: Parsed | FeroError, to: Par
     if (rows.length === 0) return refused('bad-cursor', res.name, { detail: 'a row\'s cursor on the root', hint: 'Pass a cursor the whole resource gave, c.cursor of a connect() or a changes() on it: a row\'s names that row alone.' })
     if (p.cursor.place.slot !== slotOfText(rows[0] as string)) return refused('bad-cursor', res.name, { detail: 'a cursor that names no place of the row', hint: 'Pass a cursor this lens gave: it names no place of this row.' })
   }
-  return logReadOf(from, to, res.name)
+  return logReadOf(placed(from, res, rows), to === null ? null : placed(to, res, rows), res.name)
 }
+
+/** The version of a row before any write, as a remove of nothing is told: no commit holds it, so it is the place before them all. */
+const placed = (p: Parsed, res: Resource, rows: string[]): Parsed =>
+  p.kind === 'version' && p.version.seq === 0 ? { kind: 'cursor', cursor: { resource: res.id, incarnation: res.incarnation, place: { slot: slotOfText(rows[0] as string), at: p.version } } } : p
 
 // ---- Every reader of a client ----
 

@@ -166,6 +166,8 @@ test('C1: each start and end as app code gives it, in the SUB\'s body and field 
     [{ from: versionText(0, 9), to: versionText(0, 12) }, { kind: 'version', version: { epoch: 0, seq: 9 } }, { kind: 'version', version: { epoch: 0, seq: 12 } }, []],
     [{ from: cur, to: new Date(EPOCH_MS + 50) }, { kind: 'place' }, { kind: 'time', ms: EPOCH_MS + 50 }, [at(slot(K), 4)]],
     [{ from: 'latest', to: cur }, { kind: 'place' }, { kind: 'place', place: [at(slot(K), 4)] }, []],
+    // A remove of a row never written is told (0, 0), which no commit holds: the place before them all.
+    [{ from: versionText(0, 0), to: versionText(0, 0) }, { kind: 'place' }, { kind: 'place', place: [at(slot(K), 0)] }, [at(slot(K), 0)]],
   ]
   for (const [opts, startAt, end, cursor] of cases) {
     data[K].changes(opts)

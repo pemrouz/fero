@@ -92,6 +92,11 @@ test('a past of a row, a field, a room and a row of one holds what each write le
     for (let n = 150; n < 250; n++) await write(n)
     await checkAll('with more written')
     for (const [name, { at: keys }] of rows) if (then.has(name)) assert.deepEqual((await (keys.length === 2 ? chat : stock).at(...keys).past(noon)).value, then.get(name), `${name} at a time`)
+    // A remove of a row never written is told a version no commit holds: the past there is from before them all.
+    const nothing = await stock.data.never.remove()
+    await stock.data.never.set({ n: 1 })
+    const before = await stock.data.never.past(nothing.version, { to: 'latest' })
+    assert.deepEqual([before.value, before.version, [...before].map(([v]: [unknown]) => plain(v))], [undefined, undefined, [{ n: 1 }]])
     await stock.close()
     await chat.close()
   } finally {

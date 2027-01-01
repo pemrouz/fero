@@ -325,6 +325,7 @@ test('P3: past() sends one SUB, flagged, with its start and end as changes() sen
   const cur = cursorOf(s, log, 4)
   const cases: [pos: unknown, to: unknown, start: unknown, end: unknown, cursor: unknown[], value: unknown][] = [
     [versionText(0, 2), undefined, { kind: 'version', version: { epoch: 0, seq: 2 } }, { kind: 'never' }, [], { n: 2 }],
+    [versionText(0, 0), undefined, { kind: 'place' }, { kind: 'never' }, [place(log.slot, 0)], undefined],
     [-3, undefined, { kind: 'back', count: 3 }, { kind: 'never' }, [], { n: 2 }],
     [new Date(EPOCH_MS + 30), 'latest', { kind: 'time', ms: EPOCH_MS + 30 }, { kind: 'place', place: [] }, [], { n: 3 }],
     [cur, new Date(EPOCH_MS + 50), { kind: 'place' }, { kind: 'time', ms: EPOCH_MS + 50 }, [place(log.slot, 4)], { n: 4 }],
