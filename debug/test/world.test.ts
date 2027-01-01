@@ -20,6 +20,7 @@ import { Runner } from '../../world/runner.ts'
 import { type SeedTrace, type ServerTrace, segments } from '../../world/tape.ts'
 import { draws } from '../../client/test/script.ts'
 import { Folder } from '../disk.ts'
+import { STOOD, eventsIn } from '../events.ts'
 import { Log } from '../log.ts'
 import { Servers } from '../source.ts'
 
@@ -47,7 +48,8 @@ const groupsOf = (segs: readonly { bytes: Uint8Array }[]): Map<string, { id: str
 
 /**
  * Puts a server's tapes in `root`, each life in a folder of its own and each tape in three files, as
- * a long one is. `ago` is how long before the third the first two are said to be, in ms.
+ * a long one is: the later two begin with the last tick and the links that were up. `ago` is how
+ * long before the third the first two are said to be, in ms.
  */
 const putTapes = (root: string, t: ServerTrace, ago = 0): void => {
   for (const [life, tapes] of t.tapes.entries()) {
@@ -63,9 +65,19 @@ const putTapes = (root: string, t: ServerTrace, ago = 0): void => {
       }
       const cuts = [0, ends.length >> 2, Math.floor(ends.length / 3), ends.length]
       const at = (n: number): number => (n === 0 ? 36 : ends[n - 1] as number)
+      const links = new Map<number, Uint8Array>()
+      let tick: Uint8Array = new Uint8Array()
       for (const [i, n] of cuts.slice(0, 3).entries()) {
         for (const w of ticks) if (at(n) <= w && w < at(cuts[i + 1]!)) b.writeBigUInt64LE(b.readBigUInt64LE(w) - BigInt((2 - i) * ago), w)
-        fs.writeFileSync(path.join(dir, `tape-${k}-${n}`), Buffer.concat([b.subarray(0, 36), b.subarray(at(n), at(cuts[i + 1]!))]))
+        const mine = b.subarray(at(n), at(cuts[i + 1]!)), w = new Writer(), held = Buffer.concat([tick, ...links.values()])
+        // How often the main thread had crossed the line, which no world's does.
+        if (i > 0) { w.u8(STOOD); w.varint(1 + held.length); w.varint(0) }
+        fs.writeFileSync(path.join(dir, `tape-${k}-${n}`), Buffer.concat([b.subarray(0, 36), w.bytes(), i > 0 ? held : new Uint8Array(), mine]))
+        for (const { kind, body, at, end } of eventsIn(mine)) {
+          if (kind === 3) tick = mine.subarray(at, end)
+          else if (kind === 9) links.set(new Reader(body).u32(), mine.subarray(at, end))
+          else if (kind === 10) links.delete(new Reader(body).u32())
+        }
       }
     }
   }

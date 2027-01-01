@@ -16,15 +16,17 @@ import { type Hello, readHello } from '../client/src/codec/link.ts'
 import { Reader, Refused, hexOf } from '../client/src/codec/num.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { FILE_HEAD } from './disk.ts'
-import { FEW, eventsOf, isTape } from './events.ts'
+import { FEW, eventsOf, eventsSince, isTape } from './events.ts'
 import { type Ending, type Question, questionsOf } from './questions.ts'
 import { type Append, appendsOf, frameEvent, messagesOf } from './frames.ts'
-import { type Found, callOf, runOf } from './front.ts'
+import { type Found, callOf, fileOf, runOf } from './front.ts'
 
 /** The event kinds read here (SHAPES 11.10). */
 const FRAME = 1, TICK = 3, HAND_IN = 8, LINK_UP = 9, IN_PART = 25, QUESTIONS = 28
 /** How far from a line's time its asks are looked for, in ms: a write's `timeout` and what two servers' clocks may differ by are well inside it. */
 const NEAR = 60_000
+/** What two threads' clocks of one server may differ by, in ms: each is its thread's last tick. */
+const TICKS = 1000
 
 /**
  * What names a write or a call on every copy of it, and in the log: its stream, its number and its
@@ -156,16 +158,16 @@ class File {
 
   constructor(file: string) { this.path = file }
 
-  /** Its first tick's time, 0 if it has none yet; null for a file that is gone or has no head yet. */
+  /** The time it began at, 0 if that is not there yet; null for a file that is gone or has no head yet. */
   from(): number | null {
     if (!isTape(this.path)) return null
-    for (const { kind, body } of eventsOf(this.path, FILE_HEAD, FEW)) if (kind === TICK) return wallOf(body)
+    for (const { kind, body } of eventsSince(this.path, FILE_HEAD, FEW)) if (kind === TICK) return wallOf(body)
     return 0
   }
 
-  /** Notes what came since the last look, and gives `linkUp` each link that came up. */
+  /** Notes what came since the last look, and gives `linkUp` each link that came up, or was up as the file began. */
   more(linkUp: (link: number, hello: Hello) => void): void {
-    for (const { kind, body, at, end } of eventsOf(this.path, this.#at)) {
+    for (const { kind, body, at, end } of eventsSince(this.path, this.#at)) {
       this.#at = end
       if (kind === TICK) this.time = wallOf(body)
       else if (kind === LINK_UP) {
@@ -243,9 +245,8 @@ class Start {
     return p.file
   }
 
-  /** The disk id of the server at the other end of a link, null for a client: a link that came up before the files read so far is looked for in the older ones. */
+  /** The disk id of the server at the other end of a link that an input was on, null for a client: the file with the input says who it is. */
   #peer(link: number): string | null {
-    for (let i = this.#parts.length - 1; i >= 0 && !this.#links.has(link); i--) this.#read(this.#parts[i] as Part)
     const hello = this.#links.get(link)
     return hello?.role === 'member' ? hexOf(hello.disk) : null
   }
@@ -308,10 +309,18 @@ class Start {
 
   /** The call `a` is a copy of, or the one on the root in whose run it was made, its asks in `stream`; null where it is neither. */
   call(a: Arrival, stream: bigint): Found | null {
-    const front = this.#parts.filter((p) => p.thread === 0), files = front.map((p) => p.file.path)
-    if (front[0]?.n !== 0 || !isTape(files[0] as string)) return { lacks: 'start' }
-    const name = a.method !== null ? a : a.from === 'own' ? runOf(files, stream) : null
-    return name === null ? null : callOf(files, name)
+    const front = this.#parts.filter((p) => p.thread === 0 && p.from > 0 && isTape(p.file.path)), files = front.map((p) => p.file.path)
+    const gone = front[0]?.n === 0 ? null : { lacks: 'start' } as const
+    /** How many of the files began by `time`. */
+    const by = (time: number): number => front.findLastIndex((p) => p.from <= time) + 1
+    if (a.method !== null) return callOf(files.slice(Math.max(0, by(a.time - TICKS) - 1)), a, a.time + NEAR) ?? (by(a.time - TICKS) === 0 ? gone : null)
+    if (a.from !== 'own') return null
+    // The run began before its ask, and its call came up before that.
+    for (let i = by(a.time + TICKS); i > 0; i--) {
+      const name = runOf([files[i - 1] as string], stream), at = name === null ? -1 : fileOf(files.slice(0, i), name)
+      if (name !== null) return at < 0 ? gone ?? { lacks: 'room' } : callOf(files.slice(at), name)
+    }
+    return gone
   }
 
   /** Whether it was recorded at `time` and after it. */

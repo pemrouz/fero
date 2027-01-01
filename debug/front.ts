@@ -6,7 +6,7 @@ import { KIND } from '../server/calls.ts'
 import { CALL } from '../server/items.ts'
 import { type Cut, Knows, type LineCall, cut, itemsOf } from './cut.ts'
 import { END, NOTES, entriesOf, readNotes, readRootEnd } from './entries.ts'
-import { eventsOf } from './events.ts'
+import { type Event, STOOD, eventsOf, stoodOf } from './events.ts'
 import { questionsOf, readSaid } from './questions.ts'
 
 const TICK = 3, DIGEST = 17, CALLED = 24, HELD = 27
@@ -36,10 +36,25 @@ export const recordOf = (record: Uint8Array): { call: { kind: number, body: Uint
 /** What a tape says of a call is what it gave (SHAPES 10.4, kind 30) for these alone. */
 const SAID: ReadonlySet<number> = new Set([KIND.take, KIND.read, KIND.open, KIND.step])
 
-/** The calls on a front's tape files, the first made first. One at their end is not among them while what it gave may still come. */
-export function* lineCalls(files: readonly string[]): Generator<LineCall> {
+/**
+ * The calls on a front's tape files, each file's next after the one before it, the first made
+ * first. One at their end is not among them while what it gave may still come. With files from
+ * later in the life, `before` is told what stood as the first of them began, and a call's `input`
+ * is counted from there.
+ */
+export function* lineCalls(files: readonly string[], before = new Knows()): Generator<LineCall> {
   let last: LineCall | null = null, time = 0, input = 0, event = -1
-  for (const file of files) for (const { kind, body } of eventsOf(file)) {
+  const calls = function* (events: Iterable<Event>): Generator<LineCall> { for (const { kind, body } of events) {
+    if (kind === STOOD) {
+      if (event >= 0) continue
+      const { trips, events } = stoodOf(body)
+      for (const c of calls(events)) before.pass(c)
+      // The last call is still to come, with what it gave.
+      Object.assign(before, { takes: 0, trips: trips - Number((last as LineCall | null)?.kind === KIND.take) });
+      // A file's name says which of the life's events its first is.
+      [input, event] = [0, Number(/\d+$/.exec(files[0] as string)?.[0]) - 1]
+      continue
+    }
     event++
     if (kind !== DIGEST && kind !== HELD && kind !== GAVE) input++
     if (kind === TICK) time = new Reader(body, 8).u64OrBig()
@@ -56,7 +71,8 @@ export function* lineCalls(files: readonly string[]): Generator<LineCall> {
       yield { ...last, gave, bytes: last.kind !== KIND.open && r.u8() === 1 ? body.subarray(r.at) : null }
       last = null
     }
-  }
+  } }
+  for (const file of files) yield* calls(eventsOf(file))
 }
 
 /** A call by the link it came up with and its number there. */
@@ -73,24 +89,31 @@ export const runOf = (files: readonly string[], stream: bigint): Name | null => 
   return null
 }
 
-/** What a recording has of a call: the call; or what it lacks for it, the life's start, whose files have gone, or room for all the call was told. */
+/** Whether the call `name` comes up with `c`. */
+const comes = (c: LineCall, { link, ask }: Name): boolean => [...itemsOf(c, CALL)].some((it) => it.kind === CALL && it.link === link && it.ask.ask === ask)
+
+/** The last of `files` in which the call `name` comes up, its place among them; -1 for none. */
+export const fileOf = (files: readonly string[], name: Name): number => files.findLastIndex((f) => { for (const c of lineCalls([f])) if (comes(c, name)) return true; return false })
+
+/** What a recording has of a call: the call; or what it lacks for it, the files of when it came up, which have gone, or room for all the call was told. */
 export type Found = { readonly call: Cut } | { readonly lacks: 'start' | 'room' }
 
 /**
- * The call `name` as a life has it, from the front's tape files, its first among them; null where
- * it never came up in it. One that is not there may have come up in a take there was no room for.
+ * The call `name`, from the front's tape files, the first of them the one it came up in or an
+ * earlier; null where it came up in none of them by the time `until`. One that is not there may
+ * have come up in a take there was no room for.
  */
-export const callOf = (files: readonly string[], { link, ask }: Name): Found | null => {
-  const mine = (x: Name): boolean => x.link === link && x.ask === ask
+export const callOf = (files: readonly string[], name: Name, until = Infinity): Found | null => {
+  const mine = (x: Name): boolean => x.link === name.link && x.ask === name.ask
   const before = new Knows(), line: LineCall[] = []
-  let over = false, lacks = false
-  for (const c of lineCalls(files)) {
-    if (line.length === 0 && ![...itemsOf(c, CALL)].some((it) => it.kind === CALL && mine({ link: it.link, ask: it.ask.ask }))) {
+  let over = false, missed = false, lacks = false
+  for (const c of lineCalls(files, before)) {
+    if (line.length === 0 && !comes(c, name)) {
+      if (c.time > until) break
       before.pass(c)
-      if (c.kind === KIND.take && c.gave > 0 && c.bytes === null) lacks = true
+      if (c.kind === KIND.take && c.gave > 0 && c.bytes === null) missed = true
       continue
     }
-    if (line.length === 0) lacks = false
     // What a step was given by itself comes down with the hand-in behind it.
     if (over && c.kind === KIND.take) break
     line.push(c)
@@ -103,6 +126,7 @@ export const callOf = (files: readonly string[], { link, ask }: Name): Found | n
     if (c.kind !== KIND.handIn) continue
     if (over || [...entriesOf(c.body)].some((x) => x.verb === END && mine(readRootEnd(x.body)))) break
   }
-  if (line.length === 0 && !lacks) return null
-  return lacks ? { lacks: 'room' } : { call: cut(line, before).find(mine) as Cut }
+  const call = lacks ? undefined : cut(line, before).find(mine)
+  if (call !== undefined) return { call }
+  return lacks || missed ? { lacks: 'room' } : null
 }

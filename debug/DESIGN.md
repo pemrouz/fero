@@ -172,7 +172,7 @@ Replaying the kernel (RECORDER 2.7) stays the proof that a recording is whole, a
 
 The handler runs alone, in a process of its own, held to **the call's own order of events**: what it did, then what it was told, then what it did next. A write, a read or an own ask that differs, or comes in another order, is the difference shown. How the main thread cut its work into turns does not matter, so nothing about turns is recorded.
 
-**What it did and what it was told are both on the recording** (RECORDER 2.1), on the files of its server's one front thread, in the order the main thread had them. So a call is cut out of the folder alone, by a walk of those files to the call's end ([front.ts](front.ts), [cut.ts](cut.ts)), and no kernel is replayed. A line leads to it by the ask's own number, or, for a write that a method on the root asked for, by the stream that call was given. A recording says so where it lacks one of two things: room for all the call was told (RECORDER 2.1), or the life's first file, without which the walk does not know what was open (RECORDER 2.13 step 3).
+**What it did and what it was told are both on the recording** (RECORDER 2.1), on the files of its server's one front thread, in the order the main thread had them. So a call is cut out of the folder alone, by a walk from the file it came up in to the call's end ([front.ts](front.ts), [cut.ts](cut.ts)), and no kernel is replayed. Each file says what stood as it began (RECORDER 2.13), so those before it are not read and may have gone. A line leads to it by the ask's own number, or, for a write that a method on the root asked for, by the stream that call was given. A recording says so where it lacks one of two things: room for all the call was told (RECORDER 2.1), or the file the call came up in, which the window took.
 
 A call's events, in the order its run had them:
 
@@ -246,7 +246,6 @@ Nothing asks for a change in the kernel now.
 | A run's own stream id is on the tape before its first use, so a replay finds it without a guess | [METHODS.md](../spec/METHODS.md) pick 13 | with the methods in full |
 | A step's reads and hand-ins stay in the order of the line's calls, each hand-in naming its call and each check what it read | SURFACE 2.17 | with methods that act alone |
 | Each life's folder names the code it ran | HEAL 2.14 | healing |
-| A life longer than the window still gives its calls: each file begins with what was open | RECORDER 2.13 step 3 | before the first release |
 | A sign-in token never reaches the recording: the link checks it, and the recording gets who it is | the door's page | with the door |
 
 ## 5. Tests
@@ -254,11 +253,11 @@ Nothing asks for a change in the kernel now.
 The bars are fixed here, before the code.
 
 1. **The list is the log** ([test/log.test.ts](test/log.test.ts) and [test/world.test.ts](test/world.test.ts)). On the world's `base` seeds 1 to 3, and a real run with a leader killed, the list has each record some two copies hold and a commit covers, once, and equals the early tool's, which replays.
-2. **Every call the same** ([test/saved.test.ts](test/saved.test.ts) and [test/real.test.ts](test/real.test.ts)). On `methods` traces and a real run with a kill, each call that reads no clock of its own runs again the same, and so it does saved to a file, in a new process that has nothing else. On the real run a call cut out of the folder alone is the one cut out of a replay of the whole life. For methods that act alone, each try of each call, checks byte for byte.
-3. **A change is caught.** A planted change in a handler makes exactly the calls it touches differ, and no other.
+2. **Every call the same** ([test/saved.test.ts](test/saved.test.ts) and [test/real.test.ts](test/real.test.ts)). On `methods` traces and a real run with a kill, each call that reads no clock of its own runs again the same, and so it does saved to a file, in a new process that has nothing else. On the real run a call cut out of the folder alone is the one cut out of a replay of the whole life; and out of the same recording in files of 20 kB, the one cut from the file it came up in on. For methods that act alone, each try of each call, checks byte for byte.
+3. **A change is caught** ([test/real.test.ts](test/real.test.ts)). A planted change in a handler makes exactly the calls it touches differ, and no other.
 4. **Watching costs nothing.** On a steady load with the debugger attached every other 4 seconds, the calls a second and the p99 with it are within 3 % of those without, on the laptop. A live line is at most 250 ms late.
 5. **Never outside.** A handler that fetches, opens a socket, sends a packet, starts a program or writes a file is stopped when run again, and a listener planted beside it hears nothing.
-6. **What a saved call holds.** No byte of the server's seed or keys, and no value of another call planted beside it. A hidden value is nowhere in the file.
+6. **What a saved call holds** ([test/real.test.ts](test/real.test.ts), [test/saved.test.ts](test/saved.test.ts)). No byte of the server's seed or keys, and no value of another call planted beside it. A hidden value is nowhere in the file.
 7. **The last call.** A call that throws where nothing catches it is on the recording its server left.
 
 ## 6. Order of work
@@ -266,7 +265,7 @@ The bars are fixed here, before the code.
 1. **D1, one library.** `debug/` with the folder source: the list with no replay, a story, a row; the early tool's tests kept. *Built.*
 2. **D2, calls.** A call cut out of a recording, run again, saved; changed code; nothing outside. It needs the methods in full, and tries need methods that act alone.
 3. **D3, the command.** `fero debug` on folders, running ones and saved calls, `watch`, `--json`. The words are settled with the owner first.
-4. **D4, a long life.** RECORDER 2.13.
+4. **D4, a long life.** RECORDER 2.13 step 4: a replay from a restart point. A call needs none.
 5. **D5, far away.** With the network stage.
 
 D1 waits for nothing.

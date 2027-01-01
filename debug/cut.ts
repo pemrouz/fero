@@ -2,11 +2,12 @@
 // given back (debug/DESIGN.md 2.4): what the call was asked, then step by step what it was told and
 // what it did. Both are on a real server's recording (front.ts), and a replay of a life's kernel
 // gives the second again (spec/RECORDER.md 2.7). A call so cut runs again alone (play.ts).
-import { type Answer, type CheckAnswer, NO_LEADER_HINT } from '../client/src/codec/answer.ts'
+import { type Answer, type CheckAnswer, GROUPED, NO_LEADER_HINT, ROWS, STREAM } from '../client/src/codec/answer.ts'
 import { type Ask, readAsk } from '../client/src/codec/ask.ts'
 import type { Step } from '../client/src/codec/change.ts'
-import { ASK } from '../client/src/codec/frame.ts'
+import { ASK, VERSION } from '../client/src/codec/frame.ts'
 import { Reader, sameBytes } from '../client/src/codec/num.ts'
+import { SLOTS } from '../client/src/codec/slot.ts'
 import { readText } from '../client/src/codec/text.ts'
 import type { Rows } from '../client/src/shape.ts'
 import { ANSWERS, CALL, type Item, MORE, OPENED, readItem } from '../server/items.ts'
@@ -68,8 +69,8 @@ export interface Call {
   /** The times, the ids and the stream it was given, and which of its reads waited, in order. */
   readonly given: Given[]
   readonly turns: Turn[]
-  /** What its server's client knew of the resource as it came up, which each own ask waits for; null for nothing yet. */
-  readonly learned: CheckAnswer | null
+  /** What its server's client knew of the resource before the first ask of its own, which waits for that; null for nothing yet, and where it made none. */
+  learned: CheckAnswer | null
   /** How long its server's client waited for an answer before it sent a write of its again, in ms; null where it made none. */
   span: number | null
   /** Whether it has its handler's own acts alone (`plain`, saved.ts), without what its client added to send them. */
@@ -117,6 +118,12 @@ export const SOMEWHERE = '-'
 export const NOBODY = { peer: 0n, id: SOME_ID, address: SOMEWHERE }
 /** A resource's check without its servers and its project. */
 const serverless = (c: CheckAnswer): CheckAnswer => ({ ...c, resource: SOME_ID, groups: c.groups.map((g) => ({ ...g, members: [NOBODY], leader: NO_LEADER_HINT })) })
+
+/** What a client knew of a resource where the recording's first files have gone, and what a saved call says it did: one group, led by nobody it knows. */
+export const someCheck = (rows: Rows): CheckAnswer => ({
+  resource: SOME_ID, version: VERSION, incarnation: 1, layout: [{ first: 0, len: SLOTS, group: 0 }],
+  groups: [{ number: 0, incarnation: 1, members: [NOBODY], leader: NO_LEADER_HINT }], shape: rows === true ? ROWS : rows === false ? STREAM : GROUPED,
+})
 
 /** Bit 7 of an item's kind: a recording has its head alone, since the disk holds its bytes (SHAPES 10.4). */
 const ALONE = 1 << 7
@@ -255,6 +262,11 @@ export const cut = (line: readonly LineCall[], before: Knows | null = null): Cut
     if (a.kind === 'hint') return
     const call = byStream.get(a.numbers.stream)
     if (call === undefined) return
+    if (call.learned === null && !call.turns.some((t) => t.told.some((x) => x.kind === 'learned'))) {
+      // One that names its resource by its id alone knew it, though the answer that taught it may be from before the recording's files.
+      if (a.check === null && !learned.has(call.table)) learned.set(call.table, someCheck(call.rows))
+      call.learned = learned.get(call.table) ?? null
+    }
     turnOf(call).did.push({ kind: 'ask', ask: bare(a) })
     if (a.kind !== 'call') call.span = a.timeLeft
   }
@@ -266,13 +278,13 @@ export const cut = (line: readonly LineCall[], before: Knows | null = null): Cut
     if (r === undefined || r.id === null) {
       // Its resource closed before it came up: it is answered without its handler.
       if (knows.named(is, false) !== undefined) return
-      throw new Error(`call ${ask.ask} on link ${link} to a resource the life has not opened`)
+      return strange(`call ${ask.ask} on link ${link} to a resource the life has not opened`)
     }
     const key = callKey(link, ask.ask)
     if (byCall.has(key)) throw new Error(`call ${ask.ask} on link ${link} came up twice`)
     const c: Cut = {
       link, ask: ask.ask, table: r.name, rows: r.rows, method: call.method, arg: call.arg, on: ask.rows, path: ask.path,
-      given: notes.get(key) ?? [], turns: [], learned: learned.get(r.name) ?? null, span: null, plain: false,
+      given: notes.get(key) ?? [], turns: [], learned: null, span: null, plain: false,
       read: (from, to, q) => answers.get(`${r.number}/${readOf(readInput(r.number, q, 0)).question}`)?.find((x) => x.takes >= from && x.takes <= to),
     }
     byCall.set(key, c)

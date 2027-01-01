@@ -5,17 +5,14 @@
 // It is kept plain: what its handler did, without what its client added to send that, so a file
 // stands when a later fero sends the same in another way.
 import { isDeepStrictEqual } from 'node:util'
-import { type Answer, type CheckAnswer, GROUPED, NO_LEADER_HINT, ROWS, STREAM } from '../client/src/codec/answer.ts'
+import type { Answer, CheckAnswer } from '../client/src/codec/answer.ts'
 import type { Ask, AskItem, AskWrite } from '../client/src/codec/ask.ts'
 import { type Change, type Step, putSteps, readSteps } from '../client/src/codec/change.ts'
-import { VERSION } from '../client/src/codec/frame.ts'
 import { Reader, Writer } from '../client/src/codec/num.ts'
-import { SLOTS } from '../client/src/codec/slot.ts'
 import { putValue, readValue } from '../client/src/codec/value.ts'
 import { type Parts, putPosition, readPosition } from '../client/src/codec/version.ts'
-import type { Rows } from '../client/src/shape.ts'
 import type { ReadQuery } from '../server/line.ts'
-import { type Call, type Cut, type Did, NOBODY, SOME_ID, SOME_STREAM, type Told, type Turn, plainAsk, plainEnd } from './cut.ts'
+import { type Call, type Cut, type Did, SOME_ID, SOME_STREAM, type Told, type Turn, plainAsk, plainEnd, someCheck } from './cut.ts'
 import type { RootEnd } from './entries.ts'
 import { hide } from './hide.ts'
 import { type Code, type Host, type Played, play } from './play.ts'
@@ -102,12 +99,6 @@ export const cutOf = ({ looked, ...rest }: Saved): Cut => ({
 })
 
 // ---- Plain ----
-
-/** What a client learns of a resource, made up for a plain call: one group, led by nobody it knows. */
-const someCheck = (rows: Rows): CheckAnswer => ({
-  resource: SOME_ID, version: VERSION, incarnation: 1, layout: [{ first: 0, len: SLOTS, group: 0 }],
-  groups: [{ number: 0, incarnation: 1, members: [NOBODY], leader: NO_LEADER_HINT }], shape: rows === true ? ROWS : rows === false ? STREAM : GROUPED,
-})
 
 /**
  * `s` with its handler's own acts alone, none of which is its client's clock's. Of its client's
