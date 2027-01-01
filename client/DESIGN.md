@@ -502,37 +502,23 @@ A large picture is walked while its link has room, over many steps, and is still
 
 **One row.** In a resource of one level a partition is one row. So a picture of it, and a one-time read, find the row's place by its key and walk that place alone: a `get()` costs the same whatever the table holds. In groups a partition is a room, and both walk the room's own places, which the kernel keeps in a list (`rooms.rs`): a write to another room saves no copy under them.
 
-#### What a delivery costs (PERF-11's round)
+#### What a delivery costs
 
-PERF-11 counts a follower's deliveries over its processor time, against 3,000,000 a core-second ([SHELL](../spec/SHELL.md) 5.5). Every link gets a frame for every batch, so a delivery's cost is its frame's cost shared by the writes in its batch. This round finds what each part costs, then what a frame could carry, before any code (V5-85).
+PERF-11 counts a follower's deliveries over its processor time, against 3,000,000 a core-second ([SHELL](../spec/SHELL.md) 5.5). Every link gets a frame for every batch, so a delivery's cost is its frame's, shared by the writes in its batch.
 
-**The look.** PERF-11's run on the cloud box (provisional), with the meter, shared threads, and server 2 on half the processors alone (`PINS_OWN=1`), three runs each:
+**Where the time goes** (33 runs on the cloud box, 2026-12-25, provisional, before the steps below). At 64 links and 20,000 writes a second a follower used 1.12 to 1.20 cores for 1,280,000 deliveries a second, 27 to 32 writes a batch:
 
-1. Links: 16, 32 and 64 at 20,000 writes a second (`PINS_LINKS`). Server 2's processor time a second against the links gives a link's share, the slope, and what server 2 pays once a batch, the rest.
-2. Batch size: 5,000, 10,000, 20,000 and 40,000 writes a second at 64 links (`PINS_RATE`). With the batches server 2 built, it splits a link's share into a part a frame and a part a write.
-3. Each thread's share of server 2: the link threads, and the kernel threads' work and spin.
+- Its kernel threads 0.62 cores, 0.26 of it spin: the wake's window and the spin before a park, about half each. The work fits 0.1 ms once a batch, 2 to 3 µs a link and frame, and 0.1 to 0.2 µs a link and write.
+- Its link threads 0.41: about 7 µs a frame, one socket write each. The journal 0.07.
+- Fewer links cost it little less, since spin fills the time. Smaller batches cost more: 1.38 to 1.42 cores at 4.6 writes a batch.
 
-A run counts only where PERF-11's own checks hold: the writer at 95 % of its rate, no `END`, no link broken. The model is server 2's time a second = its idle time + B × (once a batch + L × (a frame + w × a write)), for B batches a second of w writes each and L links.
+**What was built on it** (V5-91, V5-92). On the laptop the three took PERF-11 from 611,556 to 1,154,120:
 
-**What it decides.** Each candidate's gain is read off the model before it is built: a frame of k batches saves (k − 1)/k of the part a frame; a `DELTA`'s plan made once for the links that share it saves that plan on all but one; a kernel thread that does not spin when it leads no group saves the spin. A candidate whose bound is under 5 % of server 2's time is not built. What users would see, such as a wait before a delivery, goes to the owner.
+1. A kernel thread that leads no group does not spin: up to 24 % of a follower's time. No user sees it.
+2. A `DELTA` is made once for the links that share it ("One `DELTA` for a place" above): the plan, the head and the checksums were about 70 % of the kernel's work a frame.
+3. Several batches go in a frame ("The wait before a frame" above). A frame of k batches saves (k − 1)/k of what a frame costs, about 36 % of the time. A follower applies about one batch a step, so only a wait fills a frame, and users see a wait, so it was the owner's ([card 0028](../spec/cards/0028-delivery-wait.md)).
 
-**What the look found** (2026-12-25, 33 runs, provisional). At 64 links and 20,000 writes a second, server 2 used 1.12 to 1.20 cores for 1,280,000 deliveries a second, 1.07M to 1.15M a core-second, at 27 to 32 writes a batch and about 650 batches a second over both groups:
-
-- **Its kernel threads, 0.62 cores, of which 0.26 is spin.** About 0.14 is the wake's window ([SHELL](../spec/SHELL.md) 2.2), which each apply opens, since it owes the main thread a wake; about 0.10 is the spin before a park. Their work, 0.36, is about 0.55 ms a batch at 64 links. Against links and batch size it fits about 0.1 ms once a batch, 2 to 3 µs a link and frame, and 0.1 to 0.2 µs a link and write.
-- **Its link threads, 0.41 cores**: about 7 µs a frame, one socket write each, and about 0.13 cores whatever the frames.
-- The journal 0.07, the rest 0.03.
-- The runs at 40,000 writes a second do not count: the writer reached 28,000 to 31,000.
-- **Links cost less than they seem.** At 16 links server 2 used about the same, 1.07 to 1.21 cores, since spin filled the time the frames left: 0.45 of it. **Smaller batches cost more**: at 5,000 writes a second, 4.6 writes a batch, 1.38 to 1.42 cores.
-- **Server 2 with no spin** (`PINS_DIALS_MEASURED=spin=0,wake=0`) read 1.37M to 1.43M, each run above each of the code's three beside it (1.07M to 1.13M), at the same batches. With only the window off it read 1.24M to 1.31M; with only the spin before a park off, 1.17M to 1.28M.
-
-**What each part could gain**, at 64 links:
-
-1. **No spin on a kernel thread that leads no group**: up to 24 % of server 2, in two steps, each kept only by the rule (SHELL 5.5). First the wake's window: it keeps a thread awake for the calls its wake brings, and under several threads the take is already made ahead, so on a thread that leads no group only a read would find it parked (1.24M to 1.31M above). Then the spin before a park, which keeps such a thread's Raft answers quick, so PERF-08 and P4 must be no worse. No user sees either.
-2. **A `DELTA` made once for the links that share it** ("One `DELTA` for a place" above): the work a link and write is at most about 0.2 cores here, 18 %, an upper bound, since the apply's own work a write is in the fit too. So instructions were counted first, on `flow`'s seal and the kernel's frame of it alone, 26 records a batch at 64 links: about 14,700 a link and batch at one batch a frame, 13,000 at two, about 2 µs. At PERF-11's 50,000 links and batches a second that is 0.09 to 0.11 cores, 8 to 10 % of server 2. The plan, the head and all but one checksum combine a frame are about 70 % of it, so sharing could save 5.5 to 7 %: over the bound, so it is built (V5-91).
-3. **Several batches in a frame.** The part a frame costs, the link threads' write and the kernel's work a link, is about 0.40 cores, 36 %. A frame of k batches saves (k − 1)/k of it. At PERF-11's pace a follower applies 1.1 batches a step, so with no wait a frame carries no more; each group's thread frames its own batches, so the two groups' frames cannot join either. Only a wait helps: each link gets about 310 batches a second from each group, so a wait of T ms gives about 1 + 0.31 T batches a frame, 17 % at 3 ms and 27 % at 10 ms. A wait before a delivery is what users see, so the owner chose ([card 0028](../spec/cards/0028-delivery-wait.md), V5-87): a setting, 5 ms by default (V5-92, "The wait before a frame" below).
-4. **Fewer `Sent`s**: about 38,000 a second, 3 % of server 2, under the bound. Not built.
-
-Together, 1 and 2 could take the cloud's reading from about 1.1M to between 1.4M and 1.9M a core-second. 3,000,000 needs most of the part a frame costs gone as well, so it needs the wait, or a cheaper write than one socket call a frame.
+Fewer `Sent`s would save 3 %, under the 5 % a cut must promise before it is built. What is left is mostly a frame's socket write: 3,000,000 needs a cheaper one.
 
 ### 2.11 What is left out, each by name
 
@@ -544,7 +530,7 @@ An option or a form that is not built is refused at issue by name, never dropped
 | `bad-arg` | an `if` that is not one of 2.23's; a write's `while`, `once`; a `timeout` that is no Duration from 1 ms to 24 h, and one in a handler; `lease` on a touch; a call's `once`; `received`, `replicated`; `op.max` or `op.min` of text; `op.push` of no item; `op.now` of no Duration; a ttl on `set(fn)`; a `from` that is not a running deriver's; any other argument of `connect` (`connect.6`) |
 | `field-ttl` | a ttl or a `while` on a field; a ttl on a merge |
 | `bad-path` | a second loop over a link, or a loop over a link made with a callback; a write on the root; a call of the root lens itself; a key of one step where rows have two |
-| `no-such-method` | with no trip: `past`, `scan`; `batch` on a lens (the hint names `f.batch`); on the root lens where every row is held, a server's handler's, an operator of plain data (`filter`, `map`, `group`, `sum` and the rest) |
+| `no-such-method` | with no trip: `scan`; `batch` on a lens (the hint names `f.batch`); on the root lens where every row is held, a server's handler's, an operator of plain data (`filter`, `map`, `group`, `sum` and the rest) |
 
 A write's refusal rejects its handle. These have no handle to reject, so they throw at the call: `connect`'s, `at()`'s, a call of the root lens itself, the `no-such-method` ones and an operator's below.
 
@@ -864,7 +850,7 @@ The line `lease <config>: ...` counts (f), a renew told `conflict`. With `--reac
 
 **E-62** is a version's text made and read, each in 50 ns. [version-text.ts](bench/version-text.ts) times epochs 0, 1,000, 65,535 and the last two in turn; its worst line is judged. On the laptop: 45.5 ns made and 29.2 read at epoch 0, and 55.1 to 61.4 on the raised lines, a miss (7.2 item 23). The split stays 16 bits of epoch and 47 of sequence (V5-63).
 
-Two cuts, a text built flat and a text read unrolled, were not kept: readings on the cloud box spread by more than the gain. A new cut stays only if three readings, taken in turn with the base's three, are all below them on every raised line and none is above the base's worst at epoch 0, with the text byte for byte the same (`version-text.test.ts`, against `version-frozen.ts`, which is never edited).
+A new cut stays only if three readings, taken in turn with the base's three, are all below them on every raised line and none is above the base's worst at epoch 0, with the text byte for byte the same (`version-text.test.ts`, against `version-frozen.ts`, which is never edited).
 
 ### 5.6 Gates on every change
 
@@ -900,7 +886,7 @@ What this page designs is built, but for: `slow`, a world link that holds back w
 16. A partition with its own `SUB` that hands over to a whole connected later meets only the scripted server. The world reaches the other way, a whole that ends under a held row (`selection.5`), on `churn`. Closes when a world client connects a partition first and its whole after.
 19. `flow` reads an index past the next as a fault of the whole group. A copy that installs a snapshot skips indexes, so `flow` needs an input that gives each slot's sequence at the snapshot and starts its ring and floors again there. Closes with slice 2's snapshots ([HEAL](../spec/HEAL.md) 2.10).
 23. E-62 misses its bar at a raised epoch: 55 to 61 ns on the laptop, against 50 (5.5). Every epoch in use today is 0. Closes with a cut judged by 5.5's rule on a quieter box, or with a laptop reading of the code as it is that holds 50 ns.
-24. The client model's lapse part ([models/client](../models/client/README.md)) catches 16 of its 20 planted mistakes, below its bar of 17. It misses a renew's answer matched to the wrong ask (two mistakes), every waiting answer of `#sessions` sent at one commit, and the last renew sent again. The owner took 16 for slice 1, and the bar stays, as missed (V5-56, V5-57; [card 0016](../spec/cards/0016-lapse-plants-bar.md)). Closes when a step that widens the model reads it again and catches 17 or more.
+24. The client model's lapse part ([models/client](../models/client/README.md)) catches 16 of its 20 planted mistakes, below its bar of 17. The owner took 16 for slice 1, and the bar stays, as missed (V5-57; [card 0016](../spec/cards/0016-lapse-plants-bar.md)). Closes when a step that widens the model reads it again and catches 17 or more.
 25. A client learns a group's members again only when a link is new or each member it knows has failed (`soft-directory.9` says when they change). One that learned a single member from a server just started (2.2, "Finding"), and stays linked to it while that server is cut from the others, sends its writes there and nowhere else until the cut heals. Closes when a client hears of a change, with slice 2's member changes.
 
 ### 7.3 Owner points
