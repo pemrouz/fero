@@ -16,7 +16,7 @@ import { endAll, port, release, repo } from '../../server/test/real.ts'
 import { lineOf } from '../../world/calls.ts'
 import { type App, appIn } from '../app.ts'
 import { again } from '../again.ts'
-import { type Cut, type Turn, cut, someCheck } from '../cut.ts'
+import { type Cut, type Turn, cut, hasEnd, someCheck } from '../cut.ts'
 import { FILE_HEAD } from '../disk.ts'
 import { eventsOf, eventsSince } from '../events.ts'
 import { GAVE, callOf, fileOf, lineCalls } from '../front.ts'
@@ -153,8 +153,6 @@ const without = (file: string): Uint8Array => {
   return w.copy()
 }
 
-/** Whether a call ended in its server's life. */
-const ended = (c: Cut): boolean => c.turns.some((t) => t.did.some((d) => d.kind === 'end' || d.kind === 'question' && d.question.end !== null))
 
 test('each call of three real servers, one killed, does the same again, and again from its file alone', { timeout: 120_000 }, async () => {
   const hosts = (await Promise.all([port(), port(), port()])).map((p) => `127.0.0.1:${p}`)
@@ -210,7 +208,7 @@ test('each call of three real servers, one killed, does the same again, and agai
       const rerun = cut(lineOf(bytes('1-0.tape'), bytes('1.lines'), 'group', whole))
       // Of a killed life, the replay ends with the thread whose tape is the shortest, and the front's may go on past it: the calls with a part in their last step in common are left out.
       const upTo = whole ? Infinity : Math.min(...[rerun, calls].map((of) => Math.max(...of.flatMap((c) => c.turns.map((t) => t.event)))))
-      const open = new Set([...rerun, ...calls].filter((c) => !ended(c) || c.turns.some((t) => t.event >= upTo)).map(nameOf))
+      const open = new Set([...rerun, ...calls].filter((c) => !hasEnd(c) || c.turns.some((t) => t.event >= upTo)).map(nameOf))
       const [both, replayed] = [calls, rerun].map((of) => of.filter((c) => !open.has(nameOf(c)))) as [Cut[], Cut[]]
       assert.equal(both.length, replayed.length, s)
       held += both.length
@@ -218,7 +216,7 @@ test('each call of three real servers, one killed, does the same again, and agai
       for (const c of calls.slice(-5)) assert.deepEqual(told((callOf(files, c) as { call: Cut }).call), told(c))
       for (const [i, call] of calls.entries()) {
         // One that the kill cut short has nothing to be held to past there.
-        if (!ended(call)) continue
+        if (!hasEnd(call)) continue
         ran.set(s, (ran.get(s) ?? 0) + 1)
         try { texts.push([call, await kept(call, client)]) } catch (e) { red.push(`${s} call ${i}, ${call.method}: ${(e as Error).message}`) }
       }
@@ -243,7 +241,7 @@ test('each call of three real servers, one killed, does the same again, and agai
   const whole = cut([...lineCalls(front(root))]), files = front(small), from = new Set<number>()
   assert.deepEqual(cut([...lineCalls(files)]).map(told), whole.map(told))
   await alone(async (client) => {
-    for (const c of whole.filter((c, i) => i % 20 === 0 && ended(c))) {
+    for (const c of whole.filter((c, i) => i % 20 === 0 && hasEnd(c))) {
       const at = fileOf(files, c), { call } = callOf(files.slice(at), c) as { call: Cut }
       from.add(at)
       assert.deepEqual(placed(call), placed(c))
@@ -285,7 +283,7 @@ test('each call of three real servers, one killed, does the same again, and agai
   assert.deepEqual([...wrote].sort(), ['both', 'move', 'say', 'slow', 'take'])
 
   // A recording with no room for what a call was told says so.
-  const [file = ''] = front(root), call = cut([...lineCalls([file])]).find(ended) as Cut, less = path.join(dir, 'less')
+  const [file = ''] = front(root), call = cut([...lineCalls([file])]).find(hasEnd) as Cut, less = path.join(dir, 'less')
   fs.writeFileSync(less, without(file))
   assert.deepEqual(callOf([less], call), { lacks: 'room' })
 

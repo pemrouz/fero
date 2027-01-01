@@ -12,7 +12,7 @@ import { readArgs } from '../../world/options.ts'
 import { Runner } from '../../world/runner.ts'
 import type { SeedTrace } from '../../world/tape.ts'
 import { again } from '../again.ts'
-import type { Cut } from '../cut.ts'
+import { type Cut, hasEnd } from '../cut.ts'
 import { hide, valuesOf } from '../hide.ts'
 import { alone } from '../host.ts'
 import { type Code, type Host, type Played, play } from '../play.ts'
@@ -69,7 +69,10 @@ await fero('totals', { server: true, methods: Object.fromEntries(Object.entries(
     await Promise.all([...one].map(async ([method, text]) => {
       const file = path.join(dir, `${method}.case`)
       writeFileSync(file, text)
-      assert.deepEqual(await again(file, app), { differs: null, now: null, lacks: [], reached: [], repeats: true }, method)
+      const { now, lacks, ...ran } = await again(file, app)
+      assert.deepEqual(ran, { differs: null, reached: [], threw: null, repeats: true }, method)
+      // One its server ended before is run on.
+      assert.ok(hasEnd(savedIn(text)) ? now === null && lacks.length === 0 : now !== null, method)
     }))
   } finally {
     rmSync(dir, { recursive: true })
