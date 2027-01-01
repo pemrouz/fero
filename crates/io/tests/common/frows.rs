@@ -386,9 +386,9 @@ fn a_line_not_whole_is_not_there_yet() -> Result<(), String> {
     Ok(())
 }
 
-/// `dir-lease.8/follow`: a holder beaten while it hangs wakes and writes
-/// lines that no later holder stands on. The follower reads them, looks, and
-/// drops them; it goes on with the lines of the start that beat the holder.
+/// A holder beaten while it hangs wakes and writes lines that no later holder
+/// stands on. The follower reads them, looks, and drops them; it goes on with
+/// the lines of the start that beat the holder.
 fn lines_read_under_a_hold_that_fell_are_not_given() -> Result<(), String> {
     let mut m = Machine::new();
     let mut a = Holder::start(&mut m, 0, JD)?;
@@ -415,10 +415,10 @@ fn lines_read_under_a_hold_that_fell_are_not_given() -> Result<(), String> {
     Ok(())
 }
 
-/// The same while the beaten holder is awake again, so it looks live, and the
-/// start that beat it has made its holds and not yet written its `start`s:
-/// the newest `start` there is the beaten one's, and no line is read under
-/// it.
+/// `dir-lease.8/follow`: the same while the beaten holder is awake again, so
+/// it looks live, and the start that beat it has made its holds and not yet
+/// written its `start`s: the newest `start` there is the beaten one's, and no
+/// line is read under it.
 fn a_hold_with_no_start_yet_is_not_followed() -> Result<(), String> {
     let mut m = Machine::new();
     let mut a = Holder::start(&mut m, 0, JD)?;
@@ -430,6 +430,7 @@ fn a_hold_with_no_start_yet_is_not_followed() -> Result<(), String> {
     f.asks()?;
     f.gives(&all, Ends::Now)?;
     a.dies(&m);
+    check!(held.arrived(), "the follower makes no hold");
     let d = m.next();
     let o = m.opened(&d).map_err(|e| e.to_string())?;
     let start = d.pause(&[Op::Rename], "start-2-*.new");

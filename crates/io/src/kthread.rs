@@ -63,7 +63,7 @@ use crate::meter::{self, Meter};
 use crate::parts::BackRead;
 use crate::port::{Bell, Lane, PortBack, PortIn, PortOut, NONE};
 use crate::reader::{Asked, LogAsk, Piece, ReadAnswer, ReadAsk, Step};
-use crate::saver::Saves;
+use crate::saver::{Done, Saves};
 use crate::steps::{Input, StepTimes};
 use crate::store::Stored;
 use crate::tape::TapeEnd;
@@ -279,6 +279,10 @@ enum Held {
     /// To the store thread, for a table open here that was lost: its new
     /// hold's lines begin after them (spec/DISK.md 2.4).
     Store(StoreAsk),
+    /// To the saver: the rows that came for a group, saved at an index,
+    /// replace its copy, whose Raft term and vote these are. Then the restore
+    /// goes to the reader (spec/DISK.md 2.15).
+    Take(Group, u64, (u64, u64), Restore),
 }
 
 /// The loop's own state beside the kit.
@@ -543,6 +547,7 @@ impl Run {
             any = true;
             self.line();
         }
+        any |= self.unhold();
         while let Some(d) = self.take(|k| k.store.done.try_recv()) {
             any = true;
             match d {
@@ -592,9 +597,13 @@ impl Run {
             }
             self.line();
         }
-        while let Some(bytes) = self.take(|k| k.saves.wrote.try_recv()) {
+        while let Some(d) = self.take(|k| k.saves.done.try_recv()) {
             any = true;
-            self.k.saves.written(bytes);
+            match d {
+                Done::Wrote(bytes) => self.k.saves.written(bytes),
+                Done::Saved(group, index, term) => self.step(Input::Read, NodeIn::Saved { group, index, term }),
+                Done::Filled(r) => self.ask_reader(ReadAsk::Restore(r, self.chain)),
+            }
         }
         while self.piece() {
             any = true;
@@ -644,6 +653,7 @@ impl Run {
     /// lost, the live server at `address` its holder, `""` for none.
     fn lost(&mut self, by: Input, resource: Option<u64>, address: &str) {
         let Some(resource) = resource else { return };
+        self.untake(resource);
         self.step(by, NodeIn::Hand(Hand::Holder { resource, address }));
         self.unled(resource);
     }
@@ -658,11 +668,16 @@ impl Run {
         self.mark = m;
         self.k.stats.mark.store(m, Ordering::Release);
         self.step(Input::Mark, NodeIn::Durable { chain: m });
-        while self.held.front().is_some_and(|h| h.0 <= self.mark) {
-            if let Some((_, h)) = self.held.pop_front() {
-                self.unheld(h);
-            }
-        }
+    }
+
+    /// The asks whose rows are flushed go out, once all the journal said was
+    /// heard: a hold lost before rows came for its group is then known to be.
+    /// Whether any did.
+    fn unhold(&mut self) -> bool {
+        let n = self.held.partition_point(|h| h.0 <= self.mark);
+        let out: Vec<Held> = self.held.drain(..n).map(|(_, h)| h).collect();
+        out.into_iter().for_each(|h| self.unheld(h));
+        n > 0
     }
 
     /// An ask whose thread's rows are flushed goes out.
@@ -673,13 +688,18 @@ impl Run {
                 self.ask_reader(ReadAsk::Restore(r, chain));
             }
             Held::Store(a) => self.ask_store(a),
+            Held::Take(group, index, hard, r) => self.k.saves.take(group, index, hard, self.chain, r, &self.k.bell),
         }
     }
 
-    /// Asks that wait for every row this thread handed out to be flushed.
+    /// Asks that wait for every row this thread handed out to be flushed. What
+    /// takes rows that came waits for what the journal said before, too.
     fn once_flushed(&mut self, h: Held) {
         if self.handed <= self.mark {
-            return self.unheld(h);
+            return match h {
+                Held::Take(..) => self.held.push_back((self.handed, h)),
+                h => self.unheld(h),
+            };
         }
         // Rows that asked no flush get their mark by an empty buffer that
         // asks one.
@@ -1077,10 +1097,7 @@ impl Run {
                 false => self.ask_store(a),
             }
         }
-        for r in std::mem::take(&mut self.out.restores) {
-            self.k.stats.restores.fetch_add(1, Ordering::Relaxed);
-            self.once_flushed(Held::Restore(r));
-        }
+        self.restores();
         if !self.out.hands.is_empty() {
             let hands = std::mem::take(&mut self.out.hands);
             for (to, bytes) in hands {
@@ -1193,8 +1210,9 @@ impl Run {
     }
 
     /// A piece of a group's log for a feed, each entry stepped as kind 21's
-    /// form 2, after its form 1 when the feed owes one, whose first index is
-    /// the first fed (spec/LOG.md pick 5). It goes while the feed takes the
+    /// form 2, after its form 1 when the feed owes one, or the log begins past
+    /// what it asked, whose first index is the first fed (spec/LOG.md pick 5).
+    /// It goes while the feed takes the
     /// next index as at the ask, though the ring has dropped more since and
     /// so raised the feed's end; a top part goes for the end it was read to
     /// alone. A feed Node changed since is asked again.
@@ -1203,10 +1221,11 @@ impl Run {
         let held = |n: &Node| n.feeds().find(|f| (f.link, f.sub) == (link, sub)).copied();
         let live = held(&self.node)
             .is_some_and(|f| (f.ask, f.next) == (a.feed.ask, a.feed.next) && (f.ask != Ask::Top || f.to == a.feed.to));
-        let read = read.filter(|r| a.feed.owed || Some(r.first) == a.feed.next);
+        let starts = |r: &BackRead| a.feed.owed || !r.cut.is_empty();
+        let read = read.filter(|r| starts(r) || Some(r.first) == a.feed.next);
         if let (true, Some(r)) = (live, &read) {
-            if a.feed.owed {
-                self.step(Input::Read, NodeIn::Log { link, sub, read: LogRead::From { first: r.first, cut: &[] } });
+            if starts(r) {
+                self.step(Input::Read, NodeIn::Log { link, sub, read: LogRead::From { first: r.first, cut: &r.cut } });
             }
             for (row, (index, _, batch)) in r.rows.iter().filter_map(|row| Some((row, row.entry()?))) {
                 match held(&self.node) {

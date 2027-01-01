@@ -13,9 +13,11 @@ use wire::ask::AskKind;
 use wire::frame;
 use wire::link::Role;
 use wire::parts::Parts;
-use wire::tape::{put_rising, Hand};
+use wire::tape::{put_rising, Group, Hand};
 
-use super::{Arrived, Conn, Ups, Worker};
+use super::{Arrived, Conn, State, Ups, Worker};
+use crate::fill::Filling;
+use crate::link::Got;
 
 /// What the hub tells each link thread under `group` (pick 7), each
 /// answered on `back`, the hub's thread unparked after.
@@ -83,6 +85,37 @@ pub(super) struct Routing {
 }
 
 impl Worker {
+    /// A whole frame of `link` goes to the kernel thread, or the threads, it
+    /// is for.
+    pub(super) fn came(&mut self, link: u32, c: &mut Conn, frame: Vec<u8>, parts: Parts) {
+        match self.routing {
+            None => c.held.push_back((0, Arrived::Frame { link, frame, parts })),
+            Some(_) => self.route(link, c, frame, parts, 0),
+        }
+    }
+
+    /// The saver's word of saved rows goes up as a frame of `link`, or, with
+    /// the link gone, back to it: the rows are for nothing then.
+    pub(super) fn brought(&mut self, link: u32, group: Group, frame: Vec<u8>) {
+        if let Some(mut c) = self.conns.remove(&link) {
+            let read = (c.state == State::Open).then(|| c.inbound.frame(frame));
+            let up = match read {
+                Some(Ok(Got::Frame { frame, parts, .. })) => {
+                    self.came(link, &mut c, frame, parts);
+                    true
+                }
+                _ => false,
+            };
+            self.conns.insert(link, c);
+            if up {
+                return;
+            }
+        }
+        if let Some(saver) = &self.saver {
+            saver.fill(Filling::Drop(group));
+        }
+    }
+
     /// Under `group`, what the hub told this thread, each answered.
     pub(super) fn take_told(&mut self) {
         if self.counts.hold.load(Ordering::Acquire) {
@@ -146,6 +179,9 @@ impl Worker {
     pub(super) fn downs(&mut self, link: u32, c: &mut Conn) {
         while let Some(w) = c.waiting.take() {
             self.route(link, c, w.frame, w.parts, w.at);
+        }
+        if let Some(saver) = self.saver.as_ref().filter(|_| c.up == Some(Role::Member)) {
+            saver.fill(Filling::Down { link });
         }
         match self.routing.as_mut() {
             None => c.held.push_back((0, Arrived::Down { link })),

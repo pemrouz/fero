@@ -1,5 +1,6 @@
 //! A group's saved rows (spec/DISK.md 2.7): the file `rows/rows-<n>-<word>-<index>`
-//! in its folder (SHAPES 9), as a take and a restore read it.
+//! in its folder (SHAPES 9), or `came-` with the same for rows that came from
+//! another server (2.15), as a take and a restore read it.
 //!
 //! A take reads a file's head alone ([`SavedRows::find`]): the mark says from
 //! which line it reads the log. The restore that follows has the kernel load
@@ -15,12 +16,12 @@ use std::sync::Arc;
 use kernel::saves::{HEAD, ROWS, TABLES};
 use wire::num::{ix64, len64};
 use wire::snapshot::{self, Bad, RowBlocks, BLOCK};
-use wire::start::Saved;
+use wire::start::{Range, Saved, Start};
 use wire::tape::Group;
 
 use crate::disk::{found, shown, Disk, Handle};
 use crate::lease::Error;
-use crate::ranges::{Lack, Place};
+use crate::ranges::{within, Lack, Place};
 use crate::read::{head_of, Head, Refusal};
 use crate::root::{word_name, word_of};
 use crate::Refused;
@@ -32,10 +33,29 @@ pub const FOLDER: &str = "rows";
 /// twice as many.
 const FIRST: usize = 64 << 10;
 
-/// A rows file's name.
+/// Why a file is refused whose head says another word, group or index than
+/// its name and its folder, or another term than its `start`.
+const OTHER: &str = "it is another's";
+
+/// The name of a file of a copy's own rows.
 #[must_use]
 pub fn name(s: &Saved) -> String {
     format!("rows-{}-{}-{}", s.hold, word_name(s.word), s.index)
+}
+
+/// The name of one that came from another server (DISK 2.15): the group's log
+/// here begins after it.
+#[must_use]
+pub fn came(s: &Saved) -> String {
+    format!("came-{}-{}-{}", s.hold, word_name(s.word), s.index)
+}
+
+/// What the name of a rows file says, its term not known; none for a side
+/// name of one being written.
+fn named(name: &str) -> Option<Saved> {
+    let mut parts = name.strip_prefix("rows-").or_else(|| name.strip_prefix("came-"))?.split('-');
+    let (hold, word, index) = (parts.next()?.parse().ok()?, word_of(parts.next()?)?, parts.next()?.parse().ok()?);
+    parts.next().is_none().then_some(Saved { hold, word, index, term: 0 })
 }
 
 /// A group's saved rows, as the head of their file says.
@@ -66,10 +86,42 @@ impl SavedRows {
         group: Group,
         member: [u8; 16],
     ) -> Result<SavedRows, Lack> {
-        SavedRows::read(d, folder.join(FOLDER).join(name(&file)), file, group, member)
+        let read = |name| SavedRows::read(d, folder.join(FOLDER).join(name), file, group, member);
+        let rows = match read(name(&file)) {
+            Err(Lack::Missing(own)) => read(came(&file)).map_err(|e| match e {
+                Lack::Missing(_) => Lack::Missing(own),
+                e => e,
+            }),
+            read => read,
+        }?;
+        if rows.file.term != file.term {
+            return Err(unread(&rows.path, &OTHER).into());
+        }
+        Ok(rows)
     }
 
-    /// As [`SavedRows::find`], its file at `path`.
+    /// The last rows that came from another server and replaced the copy here,
+    /// of those up to the saved rows that `s`, its newest `start`, names: of
+    /// its `lines`, those up to their mark are no part of the group's log
+    /// (DISK 2.15). None for a copy never replaced.
+    pub(crate) fn base(
+        d: &dyn Disk,
+        folder: &Path,
+        (s, lines): (&Start, &[Range]),
+        group: Group,
+        member: [u8; 16],
+    ) -> Result<Option<SavedRows>, Lack> {
+        let Some(newest) = s.saved else { return Ok(None) };
+        let names = found(d.list(&folder.join(FOLDER)))?.unwrap_or_default();
+        let came = names.iter().filter(|name| name.starts_with("came-")).filter_map(|name| named(name));
+        let Some(file) = came.filter(|f| f.index <= newest.index).max_by_key(|f| (f.index, f.hold)) else {
+            return Ok(None);
+        };
+        let rows = SavedRows::read(d, folder.join(FOLDER).join(self::came(&file)), file, group, member)?;
+        Ok(lines.iter().any(|r| within(r, rows.place())).then_some(rows))
+    }
+
+    /// The rows in the file at `path`, whose name says `file`, its term apart.
     pub(crate) fn read(
         d: &dyn Disk,
         path: PathBuf,
@@ -83,11 +135,19 @@ impl SavedRows {
             return Err(Refusal::Version(shown(&path).display().to_string()).named().into());
         }
         let (h, _) = snapshot::head(&bytes).map_err(|e| unread(&path, &format_args!("{e:?}")))?;
-        let its = (h.header.epoch, h.header.member, h.group, h.index, h.term);
-        if its != (file.word, member, group, file.index, file.term) {
-            return Err(unread(&path, &"it is another's").into());
+        if (h.header.epoch, h.header.member, h.group, h.index) != (file.word, member, group, file.index) {
+            return Err(unread(&path, &OTHER).into());
         }
+        let file = Saved { term: h.term, ..file };
         Ok(SavedRows { group, file, path: shown(&path), mark: h.own.mark, offset: h.offset, bytes: size })
+    }
+
+    /// Each slot's last change in the rows, as `(slot, sequence)`, the slots
+    /// rising.
+    pub(crate) fn places(&self, d: &dyn Disk) -> Result<Vec<(u16, u64)>, Error> {
+        let bytes = d.open_read(&self.path).and_then(|h| begins(d, &h)).map_err(|e| unread(&self.path, &e))?;
+        let (head, _) = snapshot::head(&bytes).map_err(|e| unread(&self.path, &format_args!("{e:?}")))?;
+        Ok(head.cursor.map(|(slot, v)| (slot, v.seq())).collect())
     }
 
     /// The line its mark names.
@@ -104,20 +164,13 @@ impl SavedRows {
 pub(crate) fn all(d: &dyn Disk, folder: &Path, group: Group) -> io::Result<Vec<(SavedRows, Vec<u8>)>> {
     let mut out = Vec::new();
     for name in found(d.list(&folder.join(FOLDER)))?.unwrap_or_default() {
-        let mut parts = name.strip_prefix("rows-").unwrap_or_default().split('-');
-        let hold = parts.next().and_then(|n| n.parse().ok());
-        let word = parts.next().and_then(word_of);
-        let whole = parts.next().is_some_and(|i| i.parse::<u64>().is_ok()) && parts.next().is_none();
-        let (Some(hold), Some(word), true) = (hold, word, whole) else {
-            // A side name of one being written.
-            continue;
-        };
+        let Some(file) = named(&name) else { continue };
         let path = folder.join(FOLDER).join(&name);
         let h = d.open_read(&path)?;
         let bytes = part(d, &h, 0, ix64(d.size(&h)?))?;
         let (head, _) = snapshot::head(&bytes)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {e:?}", path.display())))?;
-        let file = Saved { hold, word, index: head.index, term: head.term };
+        let file = Saved { term: head.term, ..file };
         let rows = SavedRows { group, file, path, mark: head.own.mark, offset: head.offset, bytes: len64(&bytes) };
         out.push((rows, bytes));
     }

@@ -23,8 +23,10 @@ use wire::Reader;
 use crate::dir::{chain_of, segments};
 use crate::hold::Takes;
 use crate::lease::Error;
+use crate::ranges::within;
 use crate::read::{whole, Refusal};
 use crate::root::word_name;
+use crate::saves::SavedRows;
 use crate::segment::HEAD;
 
 /// The most bytes of batches a read-back's answer gives: the top part of
@@ -40,13 +42,29 @@ pub const STEP: u64 = 1 << 18;
 const CHUNK: usize = 1 << 20;
 
 /// A read-back's answer: the entries from `first` to the read-back's last
-/// (DISK 2.3 step 5).
+/// (DISK 2.3 step 5); or a piece of the log for a reader of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BackRead {
     /// The first entry's index.
     pub first: u64,
     /// Each entry's row, by the number `Numbers` gives it.
     pub rows: Vec<Row>,
+    /// For a reader of the log whose piece starts where a log that lacks its
+    /// first entries does: each slot's last change before it
+    /// ([`kernel::LogRead::From`]).
+    pub cut: Vec<(u16, u64)>,
+}
+
+/// Which entries of its range a read gives, at most [`BACK_MOST`] bytes of
+/// them and at least one entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Way {
+    /// For a read-back: the top part.
+    Back,
+    /// For a reader of the log, of those the log holds: the top part, or the
+    /// lowest.
+    Top,
+    Up,
 }
 
 /// How a read-back and a log read number a group's rows, over its lines in
@@ -183,6 +201,20 @@ pub(crate) fn by_file(takes: &Takes, r: &Range) -> io::Result<Vec<File>> {
     Ok(out)
 }
 
+/// How many of a group's `files` are of its lines up to `place`; the one it
+/// is in is made two there. `None` when it is in none.
+fn before(files: &mut Vec<File>, place: (u64, u64)) -> Option<usize> {
+    let k = files.iter().position(|f| within(&f.lines, place))?;
+    let f = files.get_mut(k).filter(|f| f.lines.lo <= place.1);
+    let Some(f) = f else { return Some(k) };
+    if f.lines.hi > place.1 {
+        let rest = File { first: f.first, ..File::of(Range { lo: place.1 + 1, ..f.lines }) };
+        (f.lines.hi, f.known) = (place.1, Known::NONE);
+        files.insert(k + 1, rest);
+    }
+    Some(k + 1)
+}
+
 /// Brings a group's `files` up to chain `mark`: the last, this start's own,
 /// grows, and those made after it come.
 ///
@@ -205,38 +237,48 @@ pub(crate) struct Ask<'a> {
     /// The takes that gave the files.
     pub takes: &'a Takes,
     /// The group, and the first and last index.
-    pub back: &'a Back,
+    pub back: Back,
+    /// The rows from another server that its log here begins after
+    /// ([`crate::hold::Log::base`]).
+    pub base: Option<&'a SavedRows>,
     /// Files opened: a view for tests.
     pub opened: &'a Cell<u64>,
 }
 
 impl Ask<'_> {
     /// The entries of the range as the lines of `files` up to `mark` hold
-    /// them, each index's last row, cuts applied: the lowest of them with
-    /// `up`, else the top part, at most [`BACK_MOST`] bytes and at least one
-    /// entry; `None` when an index it reaches is not there. A top part is
-    /// read from the newest file back, until it is whole: a voter far behind
-    /// is asked for a part at a time, so a part that read its whole range
-    /// would make a catch-up cost its square. The lowest is read from the
-    /// oldest file on.
+    /// them, each index's last row, cuts applied, those `way` says; `None`
+    /// when an index it reaches is not there. A top part is read from the
+    /// newest file back, until it is whole: a voter far behind is asked for a
+    /// part at a time, so a part that read its whole range would make a
+    /// catch-up cost its square. The lowest is read from the oldest file on.
+    /// Where the log begins after other rows, no line before them is read.
     ///
     /// # Errors
     /// The disk's error, or a row that does not read.
-    pub(crate) fn read(&self, files: &mut Vec<File>, up: bool, mark: u64) -> Result<Option<BackRead>, Error> {
+    pub(crate) fn read(mut self, files: &mut Vec<File>, way: Way, mark: u64) -> Result<Option<BackRead>, Error> {
         grow(self.takes, files, mark)?;
+        let Some(before) = self.base.map_or(Some(0), |b| before(files, b.place())) else { return Ok(None) };
+        let begins = self.base.filter(|_| way != Way::Back).map_or(0, |b| b.file.index + 1);
+        self.back.first = self.back.first.max(begins);
         let mut numbers = Numbers::of(self.takes.word);
         let past: Vec<u64> = files.iter().map(|f| numbers.past(&f.lines)).collect();
-        if up {
-            self.up(files.iter_mut().zip(past))
-        } else {
-            self.down(files.iter_mut().zip(past).rev())
+        let files = files.iter_mut().zip(past).skip(before);
+        let mut read = match way {
+            _ if self.back.last < begins => Some(BackRead { first: begins, rows: Vec::new(), cut: Vec::new() }),
+            Way::Up => self.up(files)?,
+            Way::Top | Way::Back => self.down(files.rev())?,
+        };
+        if let (Some(read), Some(base)) = (read.as_mut().filter(|r| r.first == begins), self.base) {
+            read.cut = base.places(&*self.takes.disk)?;
         }
+        Ok(read)
     }
 
     /// The top part, `files` from the newest back, each with what numbers
     /// its rows.
     fn down<'f>(&self, files: impl Iterator<Item = (&'f mut File, u64)>) -> Result<Option<BackRead>, Error> {
-        let b = self.back;
+        let b = &self.back;
         // The entries so far; and the lowest index a newer file cut, from
         // which an older one's are gone.
         let (mut kept, mut gone) = (BTreeMap::new(), u64::MAX);
@@ -271,7 +313,7 @@ impl Ask<'_> {
     /// The lowest entries, `files` from the oldest on, each with what
     /// numbers its rows. A file past the piece is passed by.
     fn up<'f>(&self, files: impl Iterator<Item = (&'f mut File, u64)>) -> Result<Option<BackRead>, Error> {
-        let b = self.back;
+        let b = &self.back;
         let (mut kept, mut end) = (BTreeMap::new(), b.last);
         for (f, past) in files {
             self.look(f)?;
@@ -412,7 +454,8 @@ fn bottom(kept: &BTreeMap<u64, Row>, end: u64) -> u64 {
 
 /// A read's answer from `first` on, to the first index missing.
 fn read_of(kept: BTreeMap<u64, Row>, first: u64) -> BackRead {
-    BackRead { first, rows: (first..).zip(kept).map_while(|(n, (i, row))| (i == n).then_some(row)).collect() }
+    let rows = (first..).zip(kept).map_while(|(n, (i, row))| (i == n).then_some(row)).collect();
+    BackRead { first, rows, cut: Vec::new() }
 }
 
 /// The bytes of a row's batch. A config entry has none, and counts as an

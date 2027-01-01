@@ -56,7 +56,7 @@ use crate::follow::{Follower, Wakes, PACE_NS, QUICK};
 use crate::lease::Error;
 use crate::links::Siblings;
 use crate::look::Told;
-use crate::parts::{self, BackRead};
+use crate::parts::{self, BackRead, Way};
 use crate::port::{Bell, PortIn, PortOut, Taker, Weigh};
 use crate::ranges::Reads;
 use crate::saves::{Cursor, Run, SavedRows};
@@ -363,7 +363,7 @@ impl JournalReader {
     /// # Errors
     /// As [`JournalReader::restores`].
     pub fn back(&self, b: &Back, mark: u64) -> Result<Option<Option<BackRead>>, Refused> {
-        answered(self.part(b, false, mark), None)
+        answered(self.part(b, Way::Back, mark), None)
     }
 
     /// A piece of a group's log for a reader below `flow`'s ring
@@ -371,42 +371,47 @@ impl JournalReader {
     /// [`JournalReader::back`]'s, below `to`. A feed's is the entries from
     /// its first (or from the feed's next, once fed) up, before `to`, at
     /// most [`parts::BACK_MOST`] bytes and at least one. Below 1, the log holds
-    /// nothing: an empty read whose first is `to`. `Ok(None)` while its
-    /// table's take runs; `Some(None)` for a table not held here, or when
+    /// nothing: an empty read whose first is `to`. Of a copy that rows from
+    /// another server replaced, the log begins after them (DISK 2.15): a read
+    /// that would start before says so ([`BackRead::cut`]). `Ok(None)` while
+    /// its table's take runs; `Some(None)` for a table not held here, or when
     /// its rows do not hold the first.
     ///
     /// # Errors
     /// As [`JournalReader::restores`].
     pub fn log(&self, a: &LogAsk, mark: u64) -> Result<Option<Option<BackRead>>, Refused> {
         let f = &a.feed;
-        let (first, down) = match (f.owed, f.ask) {
-            (true, Ask::Top) => (1, true),
-            (_, Ask::From(from)) => (f.next.unwrap_or(from).max(1), false),
-            (false, Ask::Top) => (f.next.unwrap_or(1).max(1), false),
+        let (first, way) = match (f.owed, f.ask) {
+            (true, Ask::Top) => (1, Way::Top),
+            (_, Ask::From(from)) => (f.next.unwrap_or(from).max(1), Way::Up),
+            (false, Ask::Top) => (f.next.unwrap_or(1).max(1), Way::Up),
         };
         if f.to <= first {
-            return Ok(Some(Some(BackRead { first: f.to, rows: Vec::new() })));
+            return Ok(Some(Some(BackRead { first: f.to, rows: Vec::new(), cut: Vec::new() })));
         }
         let b = Back { group: a.group, voter: 0, first, last: f.to - 1 };
-        answered(self.part(&b, !down, mark), None)
+        answered(self.part(&b, way, mark), None)
     }
 
     /// The entries of `b`'s range as its group's rows hold them up to
-    /// `mark`: the lowest of them with `up`, else the top part
-    /// ([`parts::Ask::read`]).
-    fn part(&self, back: &Back, up: bool, mark: u64) -> Result<Option<BackRead>, Not> {
+    /// `mark`, those `way` says ([`parts::Ask::read`]).
+    fn part(&self, back: &Back, way: Way, mark: u64) -> Result<Option<BackRead>, Not> {
         if back.first == 0 || back.first > back.last {
             return Ok(None);
         }
-        let ask = parts::Ask { takes: self.tables.takes(), back, opened: &self.opened };
-        if let Some((files, upto)) = self.follower.borrow_mut().files(back.group) {
+        let ask = |base| parts::Ask { takes: self.tables.takes(), back: back.clone(), base, opened: &self.opened };
+        let follower = &mut *self.follower.borrow_mut();
+        if let Some((files, base, upto)) = follower.files(back.group) {
             // What does not read here is its holder's to find.
-            return Ok(ask.read(files, up, upto).unwrap_or(None));
+            return Ok(ask(base).read(files, way, upto).unwrap_or(None));
         }
         let (name, held) = self.held(back.group)?;
         // The reader's thread alone uses them: no lock is held over a read.
-        let mut files = std::mem::take(&mut held.log().files);
-        let read = ask.read(&mut files, up, mark);
+        let (mut files, base) = {
+            let log = &mut held.log();
+            (std::mem::take(&mut log.files), log.base.clone())
+        };
+        let read = ask(base.as_deref()).read(&mut files, way, mark);
         held.log().files = files;
         read.map_err(|e| self.unread(&name, back.group.group, e))
     }

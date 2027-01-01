@@ -33,7 +33,7 @@ use wire::raft::{self, AppendHead, Data, Head as RaftHead, Kind};
 use wire::tape::{Group, Header};
 use wire::value::{put_value, Value};
 
-use super::server::ports;
+use super::server::{lower_of_two, ports};
 use super::Row;
 use crate::check;
 
@@ -94,7 +94,7 @@ const PROJECT: &str = "shop";
 const SEED: [u8; 16] = [3; 16];
 /// Member `me`'s root id, which its `HELLO` names: each its own, since
 /// the peer id is made from it alone (spec/DISK.md 2.9).
-fn disk(me: usize) -> [u8; 16] {
+pub fn disk(me: usize) -> [u8; 16] {
     [0x0d + u8::try_from(me).unwrap(); 16]
 }
 
@@ -558,6 +558,7 @@ const DIALS: Dials = Dials {
     read: 64 << 10,
     pass: 1 << 20,
     wait_ns: 0,
+    bulk: 64 << 20,
 };
 
 /// Dials under which no row waits on silence.
@@ -616,6 +617,7 @@ impl Side {
             rendezvous: Vec::new(),
             siblings: Arc::clone(&siblings),
             watch: None,
+            saver: None,
         };
         let start = if routed { Links::start_routed } else { Links::start };
         let (links, to) = start(opts, ups).map_err(|e| format!("{e:?}"))?;
@@ -714,19 +716,12 @@ fn ended_within(s: &mut TcpStream, ms: u64) -> bool {
 }
 
 /// The `HELLO` frame member `me` of `hosts` sends on `link`.
-fn member_hello(hosts: &[String], me: usize, link: u32) -> Vec<u8> {
+pub fn member_hello(hosts: &[String], me: usize, link: u32) -> Vec<u8> {
     let hosts: Vec<&str> = hosts.iter().map(String::as_str).collect();
     let c = Cluster::new(PROJECT, &hosts, me).unwrap();
     let mut f = Vec::new();
     link::hello(&c, disk(me), &SEED, link, &mut f);
     f
-}
-
-/// The place in `hosts` of the member with the lower name of the two.
-fn lower_of_two(hosts: &[String]) -> usize {
-    let hosts: Vec<&str> = hosts.iter().map(String::as_str).collect();
-    let c = Cluster::new(PROJECT, &hosts, 0).unwrap();
-    usize::from(c.members[1].name < c.members[0].name)
 }
 
 fn two_members_link_up_and_frames_go_both_ways() -> Result<(), String> {

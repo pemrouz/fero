@@ -11,6 +11,10 @@
 //! A save the disk refuses, for room or any other error, is dropped too:
 //! the old `start` stands, and the journal's thread asks again once as much
 //! more is logged.
+//!
+//! The same thread sends saved rows to copies on other computers, and takes
+//! those that come here (`fill.rs`), so a group's files are named one at a
+//! time.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
@@ -22,7 +26,7 @@ use std::time::Duration;
 
 use kernel::saves::{Save, SaveHead};
 use kernel::snap::{Piece, Tables as Judged};
-use kernel::NodeIn;
+use kernel::{NodeIn, Restore};
 use wire::file::Header;
 use wire::num::len64;
 use wire::snapshot::{Head, Own, Writer};
@@ -31,7 +35,9 @@ use wire::tape::Group;
 
 use crate::clock::steady_ns;
 use crate::disk::{found, shown, Handle};
-use crate::hold::{at, Takes};
+use crate::fill::{Filling, Fills};
+use crate::hold::{at, Hold, Takes};
+use crate::links::ToLinks;
 use crate::port::{Bell, PortIn};
 use crate::root::{make_dir, side_of};
 use crate::saves::{name, SavedRows, FOLDER};
@@ -44,26 +50,59 @@ const ROOM: u64 = 1 << 20;
 /// The bytes of pieces the saver gathers for one write. It flushes each, so
 /// that a flush of the log waits behind few of them, and then sleeps as long
 /// as that flush took, so the log has the disk half the time.
-const WRITE: u64 = ROOM / 4;
+pub(crate) const WRITE: u64 = ROOM / 4;
 
 /// How long a save that waits for its group is left before its next step,
 /// 5 ms, so that a group that cannot go on costs a busy thread nothing.
 const AGAIN_NS: u64 = 5_000_000;
 
-/// What a kernel thread hands the saver of the save it has under way.
+/// What the saver is handed.
 #[derive(Debug)]
 enum Given {
-    /// It begins: whose rows, their mark, their head, and where the bytes
-    /// written are told.
-    Head(Group, u64, Box<SaveHead>, Sender<u64>, Bell),
+    /// A step of the save a kernel thread has under way.
+    Save(u64, Saving),
+    /// Of saved rows on their way between two servers.
+    Fill(Filling),
+    /// The server stops: the thread ends, and each file not whole goes.
+    Stop,
+}
+
+/// What a kernel thread hands the saver of the save it has under way.
+#[derive(Debug)]
+enum Saving {
+    /// It begins: whose rows, their mark, their head, and the way back.
+    Head(Group, u64, Box<SaveHead>, Back),
     /// The next rows.
     Rows(Piece),
     /// The tables, which end it.
     Tables(Box<Judged>),
     /// Its copy is gone.
     Gone,
-    /// The server stops: the thread ends, and each file not whole goes.
-    Stop,
+}
+
+/// What the saver tells a kernel thread.
+#[derive(Debug)]
+pub enum Done {
+    /// It wrote so many bytes more of the pieces handed over.
+    Wrote(u64),
+    /// The group's `start` names the save at the entry of this index and term.
+    Saved(Group, u64, u64),
+    /// The rows that came for a group are named, or could not be: the restore
+    /// that replaces its copy may read them.
+    Filled(Restore),
+}
+
+/// The way back to a kernel thread.
+#[derive(Clone, Debug)]
+pub(crate) struct Back(Sender<Done>, Bell);
+
+impl Back {
+    /// Tells it `done`.
+    pub(crate) fn tell(&self, done: Done) {
+        if self.0.send(done).is_ok() {
+            self.1.ring();
+        }
+    }
 }
 
 /// A kernel thread's saves: those asked, and the one whose cut is open.
@@ -80,9 +119,9 @@ pub struct Saves {
     again: u64,
     thread: u64,
     to: ToSaver,
-    told: Sender<u64>,
-    /// The bytes the saver wrote, as it writes them.
-    pub wrote: PortIn<u64>,
+    told: Sender<Done>,
+    /// What the saver tells this thread.
+    pub done: PortIn<Done>,
 }
 
 impl Saves {
@@ -130,21 +169,36 @@ impl Saves {
             Save::Head(head) => {
                 let Some(&(group, mark)) = self.asked.front() else { return false };
                 self.open = true;
-                Given::Head(group, mark.unwrap_or(0), head, self.told.clone(), bell.clone())
+                Saving::Head(group, mark.unwrap_or(0), head, Back(self.told.clone(), bell.clone()))
             }
             Save::Rows(p) => {
                 self.out += p.bytes();
-                Given::Rows(p)
+                Saving::Rows(p)
             }
-            Save::Tables(t) => Given::Tables(t),
-            Save::Gone => Given::Gone,
+            Save::Tables(t) => Saving::Tables(t),
+            Save::Gone => Saving::Gone,
         };
-        if matches!(given, Given::Tables(_) | Given::Gone) {
+        if matches!(given, Saving::Tables(_) | Saving::Gone) {
             self.asked.pop_front();
             self.open = false;
         }
-        self.to.give(self.thread, given);
+        self.to.give(Given::Save(self.thread, given));
         true
+    }
+
+    /// What Node says of saved rows on their way between two servers, but
+    /// that those which came are taken ([`Saves::take`]).
+    pub(crate) fn fill(&self, f: Filling) {
+        self.to.fill(f);
+    }
+
+    /// The rows that came for `group`, saved at `index`, replace its copy
+    /// here, whose Raft term and vote are `hard`; `mark` is the stream's
+    /// durable mark, past each line the copy wrote. `restore` comes back
+    /// ([`Done::Filled`]) once its `start` names them.
+    pub(crate) fn take(&self, group: Group, index: u64, hard: (u64, u64), mark: u64, restore: Restore, bell: &Bell) {
+        let back = Back(self.told.clone(), bell.clone());
+        self.to.fill(Filling::Take { group, index, hard, mark, restore, back });
     }
 }
 
@@ -155,26 +209,32 @@ pub struct Saver {
     thread: Option<JoinHandle<()>>,
 }
 
-/// The way to the saver, which each kernel thread's saves are given.
+/// The way to the saver.
 #[derive(Clone, Debug)]
-pub struct ToSaver(Sender<(u64, Given)>, Thread);
+pub struct ToSaver(Sender<Given>, Thread);
 
 impl ToSaver {
-    /// Hands it `given` of kernel thread `thread`'s save. One that ended was
-    /// stopped with the server, and no save counts.
-    fn give(&self, thread: u64, given: Given) {
-        if self.0.send((thread, given)).is_ok() {
+    /// Hands it `given`. One that ended was stopped with the server, and no
+    /// save counts.
+    fn give(&self, given: Given) {
+        if self.0.send(given).is_ok() {
             self.1.unpark();
         }
+    }
+
+    /// Hands it what it must know of saved rows on their way between two
+    /// servers.
+    pub(crate) fn fill(&self, f: Filling) {
+        self.give(Given::Fill(f));
     }
 
     /// Kernel thread `thread`'s saves.
     #[must_use]
     pub fn saves(&self, thread: u64) -> Saves {
-        let (told, wrote) = mpsc::channel();
-        let wrote = PortIn::new(wrote);
+        let (told, done) = mpsc::channel();
+        let done = PortIn::new(done);
         let asked = VecDeque::new();
-        Saves { asked, open: false, out: 0, again: 0, thread, to: self.clone(), told, wrote }
+        Saves { asked, open: false, out: 0, again: 0, thread, to: self.clone(), told, done }
     }
 }
 
@@ -194,35 +254,51 @@ impl Saver {
     pub fn way(&self) -> ToSaver {
         self.tx.clone()
     }
+
+    /// Gives it the server's links, and the most bytes a second of saved rows
+    /// it sends on all of them.
+    pub fn links(&self, links: ToLinks, rate: u64) {
+        self.tx.fill(Filling::Links(links, rate));
+    }
 }
 
 impl Drop for Saver {
     fn drop(&mut self) {
-        self.tx.give(0, Given::Stop);
+        self.tx.give(Given::Stop);
         crate::port::finish(self.thread.take());
     }
 }
 
-/// The saver's loop: every kernel thread's save under way, by the thread.
-/// Before its first it gives back the room dead starts left.
-fn serve(tables: &Arc<Tables>, rx: &Receiver<(u64, Given)>) {
+/// The saver's loop: every kernel thread's save under way, by the thread, and
+/// beside them the rows on their way between servers. Before its first it
+/// gives back the room dead starts left.
+fn serve(tables: &Arc<Tables>, rx: &Receiver<Given>) {
     let _ = tables.give_back();
     let mut under: BTreeMap<u64, Under> = BTreeMap::new();
+    let mut fills = Fills::new(Arc::clone(tables));
     loop {
+        let wait = fills.send();
         let (thread, given) = match rx.try_recv() {
-            Ok(given) => given,
-            Err(TryRecvError::Empty) => {
-                thread::park();
+            Ok(Given::Save(thread, given)) => (thread, given),
+            Ok(Given::Fill(f)) => {
+                fills.hear(f);
                 continue;
             }
-            Err(TryRecvError::Disconnected) => return,
+            Err(TryRecvError::Empty) => {
+                match wait {
+                    Some(wait) => thread::park_timeout(wait),
+                    None => thread::park(),
+                }
+                continue;
+            }
+            Ok(Given::Stop) | Err(TryRecvError::Disconnected) => return,
         };
         match given {
-            Given::Head(group, mark, head, to, bell) => {
+            Saving::Head(group, mark, head, back) => {
                 let file = Writing::begin(tables, group, mark, &head).ok().flatten();
-                under.insert(thread, Under { file, unsaid: 0, to, bell });
+                under.insert(thread, Under { file, unsaid: 0, back });
             }
-            Given::Rows(p) => {
+            Saving::Rows(p) => {
                 let Some(u) = under.get_mut(&thread) else { continue };
                 u.unsaid += p.bytes();
                 let more = u.unsaid >= WRITE;
@@ -231,13 +307,13 @@ fn serve(tables: &Arc<Tables>, rx: &Receiver<(u64, Given)>) {
                     u.tell();
                 }
             }
-            Given::Tables(t) => {
-                if let Some(w) = under.remove(&thread).and_then(|mut u| u.file.take()) {
-                    let _ = w.end(tables, *t);
+            Saving::Tables(t) => {
+                let Some(mut u) = under.remove(&thread) else { continue };
+                if let Some(Ok(Some((group, file)))) = u.file.take().map(|w| w.end(tables, *t)) {
+                    u.back.tell(Done::Saved(group, file.index, file.term));
                 }
             }
-            Given::Gone => drop(under.remove(&thread)),
-            Given::Stop => return,
+            Saving::Gone => drop(under.remove(&thread)),
         }
     }
 }
@@ -248,16 +324,15 @@ fn serve(tables: &Arc<Tables>, rx: &Receiver<(u64, Given)>) {
 struct Under {
     file: Option<Writing>,
     unsaid: u64,
-    to: Sender<u64>,
-    bell: Bell,
+    back: Back,
 }
 
 impl Under {
     /// Tells the kernel thread it has room again.
     fn tell(&mut self) {
         let bytes = std::mem::take(&mut self.unsaid);
-        if bytes > 0 && self.to.send(bytes).is_ok() {
-            self.bell.ring();
+        if bytes > 0 {
+            self.back.tell(Done::Wrote(bytes));
         }
     }
 }
@@ -268,12 +343,56 @@ impl Drop for Under {
     }
 }
 
-/// The side name of a file being written, which goes with it.
-struct Side {
-    takes: Takes,
+/// A rows file being written under its side name, which goes with it.
+#[derive(Debug)]
+pub(crate) struct Side {
+    pub(crate) takes: Takes,
     /// The group's folder, open: its hold stands in it.
     folder: Handle,
-    path: PathBuf,
+    pub(crate) path: PathBuf,
+    h: Handle,
+}
+
+impl Side {
+    /// Begins a file of `table`'s group `hold` is of, in the folder the hold
+    /// stands in, its side name `name`'s.
+    pub(crate) fn begin(takes: &Takes, table: &str, hold: &Hold, name: &str) -> io::Result<Side> {
+        let (takes, folder) = (takes.clone(), takes.stands(table, hold)?);
+        let rows = at(&folder).join(FOLDER);
+        make_dir(&*takes.disk, &rows)?;
+        let path = side_of(&rows.join(name), takes.word);
+        // One of an earlier save that ended at the same index.
+        found(takes.disk.remove_file(&path))?;
+        let h = takes.disk.create_new(&path)?;
+        Ok(Side { takes, folder, path, h })
+    }
+
+    /// Writes `bytes` at `at`.
+    pub(crate) fn put(&self, at: u64, bytes: &[u8]) -> io::Result<()> {
+        self.takes.disk.write_all_at(&self.h, at, bytes)
+    }
+
+    /// Flushes what was written, then rests as long as that took, so the log
+    /// has the disk half the time.
+    pub(crate) fn rest(&self) -> io::Result<()> {
+        let begun = steady_ns();
+        self.takes.disk.sync_data(&self.h)?;
+        thread::sleep(Duration::from_nanos(steady_ns().saturating_sub(begun)));
+        Ok(())
+    }
+
+    /// Gives the file, written whole, its name `name`: flushed, and each
+    /// folder it is under. Its path, which names it once this folder is
+    /// closed.
+    pub(crate) fn name(self, name: &str) -> io::Result<PathBuf> {
+        let (d, folder) = (&*self.takes.disk, at(&self.folder));
+        let whole = folder.join(FOLDER).join(name);
+        d.sync_all(&self.h)?;
+        d.rename(&self.path, &whole)?;
+        d.sync_dir(&folder.join(FOLDER))?;
+        d.sync_dir(&folder)?;
+        Ok(shown(&whole))
+    }
 }
 
 impl Drop for Side {
@@ -286,10 +405,9 @@ impl Drop for Side {
 struct Writing {
     side: Side,
     table: String,
-    /// The rows it will hold; their size once it is whole.
+    /// The rows it will hold; their path and size once it is whole.
     rows: SavedRows,
     hard: (u64, u64),
-    h: Handle,
     w: Writer,
     /// The bytes not yet written, and where they go.
     bytes: Vec<u8>,
@@ -302,20 +420,11 @@ impl Writing {
     fn begin(tables: &Tables, group: Group, mark: u64, head: &SaveHead) -> io::Result<Option<Writing>> {
         let Some(table) = tables.name_of(group.resource) else { return Ok(None) };
         let Some(held) = tables.held(&table, group.group) else { return Ok(None) };
-        let takes = tables.takes().clone();
-        let d = &*takes.disk;
-        let (hold, folder) = {
-            let h = held.hold();
-            (h.n, takes.stands(&table, &h)?)
-        };
-        let file = Saved { hold, word: takes.word, index: head.index, term: head.term };
-        let named = at(&folder).join(FOLDER);
-        make_dir(d, &named)?;
-        let path = named.join(name(&file));
-        let side = side_of(&path, takes.word);
-        // One of an earlier save that ended at the same index.
-        found(d.remove_file(&side))?;
-        let h = d.create_new(&side)?;
+        let takes = tables.takes();
+        let hold = held.hold();
+        let file = Saved { hold: hold.n, word: takes.word, index: head.index, term: head.term };
+        let side = Side::begin(takes, &table, &hold, &name(&file))?;
+        drop(hold);
         let mut bytes = Vec::new();
         let (term, vote) = head.hard;
         let w = Writer::new(
@@ -333,9 +442,8 @@ impl Writing {
                 cursor: &head.cursor,
             },
         );
-        let rows = SavedRows { group, file, path, mark, offset: head.offset, bytes: 0 };
-        let side = Side { takes, folder, path: side };
-        Ok(Some(Writing { side, table, rows, hard: head.hard, h, w, bytes, at: 0 }))
+        let rows = SavedRows { group, file, path: PathBuf::new(), mark, offset: head.offset, bytes: 0 };
+        Ok(Some(Writing { side, table, rows, hard: head.hard, w, bytes, at: 0 }))
     }
 
     /// The rows of `p`, written out with those before them when `out`.
@@ -344,30 +452,24 @@ impl Writing {
             self.w.row(&mut self.bytes, &r, &x);
         }
         if out {
-            let d = &*self.side.takes.disk;
-            d.write_all_at(&self.h, self.at, &self.bytes)?;
+            self.side.put(self.at, &self.bytes)?;
             self.at += len64(&self.bytes);
             self.bytes.clear();
-            let begun = steady_ns();
-            d.sync_data(&self.h)?;
-            thread::sleep(Duration::from_nanos(steady_ns().saturating_sub(begun)));
+            self.side.rest()?;
         }
         Ok(self)
     }
 
-    /// Ends the file: written whole, flushed and named, each folder it is
-    /// under flushed; then the group's `start` names it.
-    fn end(mut self, tables: &Tables, t: Judged) -> io::Result<()> {
+    /// Ends the file, which is named; then the group's `start` names it: its
+    /// group and index, if so.
+    fn end(mut self, tables: &Tables, t: Judged) -> io::Result<Option<(Group, Saved)>> {
         let (seal, sealed) = t.end(self.w, &mut self.bytes);
-        let (d, folder) = (&*self.side.takes.disk, at(&self.side.folder));
-        d.write_all_at(&self.h, self.at, &self.bytes)?;
-        d.write_all_at(&self.h, seal, &sealed)?;
-        d.sync_all(&self.h)?;
-        d.rename(&self.side.path, &self.rows.path)?;
-        d.sync_dir(&folder.join(FOLDER))?;
-        d.sync_dir(&folder)?;
-        let rows = SavedRows { bytes: self.at + len64(&self.bytes), path: shown(&self.rows.path), ..self.rows };
-        tables.saved(&self.table, rows, self.hard)
+        self.side.put(self.at, &self.bytes)?;
+        self.side.put(seal, &sealed)?;
+        let path = self.side.name(&name(&self.rows.file))?;
+        let rows = SavedRows { bytes: self.at + len64(&self.bytes), path, ..self.rows };
+        let of = (rows.group, rows.file);
+        Ok(tables.saved(&self.table, rows, self.hard)?.then_some(of))
     }
 }
 
@@ -380,7 +482,7 @@ mod tests {
     }
 
     /// A thread's saves, and what the saver would be given.
-    fn saves() -> (Saves, Receiver<(u64, Given)>) {
+    fn saves() -> (Saves, Receiver<Given>) {
         let (tx, rx) = mpsc::channel();
         (ToSaver(tx, thread::current()).saves(3), rx)
     }
@@ -433,10 +535,11 @@ mod tests {
     #[test]
     fn a_save_that_ends_gives_its_room_back() {
         let (to, told) = mpsc::channel();
-        let mut u = Under { file: None, unsaid: 7, to, bell: Bell::default() };
+        let mut u = Under { file: None, unsaid: 7, back: Back(to, Bell::default()) };
         u.tell();
         u.unsaid = 5;
         drop(u);
-        assert_eq!(told.iter().collect::<Vec<_>>(), [7, 5]);
+        let wrote = |d| if let Done::Wrote(n) = d { n } else { 0 };
+        assert_eq!(told.iter().map(wrote).collect::<Vec<_>>(), [7, 5]);
     }
 }

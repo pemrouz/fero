@@ -27,6 +27,8 @@ pub mod dirhost;
 #[cfg(target_os = "linux")]
 pub mod disk;
 #[cfg(target_os = "linux")]
+mod fill;
+#[cfg(target_os = "linux")]
 mod follow;
 #[cfg(target_os = "linux")]
 pub mod hold;

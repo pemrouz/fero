@@ -781,7 +781,7 @@ fn a_start_names_saved_rows_of_its_own_hold_and_the_lines_they_stand_for() -> Re
     segment(r, 0xa, 1, &[(g0, Some(1)), (g0, Some(1)), (g0, None)]);
     let n = ta.holds[0].n;
     let before = ta.holds[0].start.clone();
-    for (n, mark) in [(n, 1), (n + 1, 3)] {
+    for (n, mark) in [(n, 0), (n + 1, 3)] {
         let named = a.saved(TABLE, &mut ta.holds[0], &saved_rows(r, 0xa, n, 1, mark), (3, 1));
         check!(!named.map_err(|e| e.to_string())?, "a save of hold {n} at line {mark} is named");
     }
@@ -805,9 +805,24 @@ fn a_start_names_saved_rows_of_its_own_hold_and_the_lines_they_stand_for() -> Re
     let rows = saved_rows(r, 0xb, tb.holds[0].n, 2, 2);
     check!(b.saved(TABLE, &mut tb.holds[0], &rows, (3, 1)).unwrap_or(false), "B's save is not named");
     let_go(&b, &tb, 3)?;
-    let tc = take(&takes(r, 0xc, Arc::new(RealDisk)))?;
+    let c = takes(r, 0xc, Arc::new(RealDisk));
+    let mut tc = take(&c)?;
     let all = vec![own, Range { word: 0xb, lo: 1, hi: 3 }];
-    check!(lines(&tc) == (vec![(0, 3)], all.clone(), all), "a take past the mark: {:?}", lines(&tc));
+    check!(lines(&tc) == (vec![(0, 3)], all.clone(), all.clone()), "a take past the mark: {:?}", lines(&tc));
+
+    // Saved rows that came from another server stand at the line before C's
+    // first: no take after them reads an older line, whoever wrote none since.
+    let rows = saved_rows(r, 0xc, tc.holds[0].n, 9, 0);
+    check!(c.saved(TABLE, &mut tc.holds[0], &rows, (3, 1)).unwrap_or(false), "the rows that came are not named");
+    let_go(&c, &tc, 0)?;
+    let all = [all, vec![Range { word: 0xc, lo: 1, hi: 0 }]].concat();
+    for word in [0xd, 0xe] {
+        let t = takes(r, word, Arc::new(RealDisk));
+        let taken = take(&t)?;
+        let (rows, named, _) = lines(&taken);
+        check!((&rows, &named) == (&vec![], &all), "{word:x}'s take after rows that came: {rows:?} {named:?}");
+        let_go(&t, &taken, 0)?;
+    }
     Ok(())
 }
 

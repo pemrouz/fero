@@ -1127,7 +1127,7 @@ Every frame below is written before its first run, on this page at its step, and
 - **DEP-01**: three copies roll onto new code in 10 s or less, with no failed call, no lost or doubled write, and a client paused for at most one hand-over (J's four-roll test). G10's frame writes the pause as a number. Without a drain, slice 1 pauses 0.5 to 1.4 s for each server it rolls (2.14).
 - **SC-11, as far as slice 2 reaches**: a quiet group sends nothing, and idle groups cost under 1 % of a core (PERF-12). Its project clauses are after the first build (V5-64: one project a process).
 - **SC-13, as far as slice 2 reaches**: a resource created within C + 10 ms, a cold one opened within 5 ms, an idle one at 2 KB or less on each member that holds it, sending no frames of its own. Its drop and limit clauses wait on card 0003's question 2.
-- **The byte rate's run** (LAYERS 1.6, owed): a 4 MB catch-up beside live writes, with and without the cap; it sets the cap's default.
+- **The byte rate's run** (LAYERS 1.6): `io`'s `fill_time`. A third machine is given 64,000 rows of 1,000 bytes beside one client's writes, each after the last, in 4.3 s at 16 MiB a second, 1.4 at 64, 0.5 at 256 and with no rate. A write's p50 goes from 0.11 ms to 0.13 at the first two, 0.16 past them; its p99 from 0.5 to 0.6, 0.8, 1.1 and 1.8 *(measured on the cloud box, provisional)*. So the cap is 64 *(the builder's pick)*.
 
 ### 5.4 Gates
 

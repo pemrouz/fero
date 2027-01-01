@@ -12,6 +12,8 @@ use ::io::line::TAKE_ROOM;
 use ::io::load::{self, Load};
 use ::io::room::Room;
 use ::io::server::{Opts, Server};
+use wire::line::health;
+use wire::num::Reader;
 
 use super::Scratch;
 
@@ -97,6 +99,26 @@ pub fn leads(s: &Server) -> bool {
     st.leads[0].load(Ordering::Acquire) && st.leads[1].load(Ordering::Acquire)
 }
 
+/// Whether `is` holds of group `g` of some resource that server `s` says it
+/// has (call 4): its commit and applied indexes, its voters and its learners.
+pub fn group_is(s: &Server, g: u16, is: impl Fn(u64, u64, &[u8]) -> bool) -> bool {
+    let a = s.call(Call::Health(Room::new(1 << 16)));
+    let room = a.room.expect("call 4 lends its room back");
+    let mut r = Reader::new(room.filled(a.line));
+    while let (Ok(kind), Ok(len)) = (r.u8(), r.varint()) {
+        let Ok(body) = r.take(len) else { break };
+        if kind != health::GROUP || body.get(16..18) != Some(&g.to_le_bytes()) {
+            continue;
+        }
+        let mut f = Reader::new(&body[19..]);
+        let [_term, _leader, commit, applied] = [(); 4].map(|()| f.varint().unwrap());
+        if is(commit, applied, &body[body.len() - 2..]) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Runs a `load` of `o` for `n` writes on a thread of its own while this
 /// one turns `servers`, at most `ms`: each write answered, as
 /// [`Load::done`] gives them.
@@ -138,4 +160,11 @@ pub fn turn_all(servers: &[&Server], room: &mut Room, ms: u64, what: impl Fn() -
         thread::park_timeout(Duration::from_millis(5));
     }
     false
+}
+
+/// The place in `hosts` of the member with the lower name of the two.
+pub fn lower_of_two(hosts: &[String]) -> usize {
+    let hosts: Vec<&str> = hosts.iter().map(String::as_str).collect();
+    let c = ::io::names::Cluster::new("shop", &hosts, 0).unwrap();
+    usize::from(c.members[1].name < c.members[0].name)
 }

@@ -33,7 +33,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("dir-lease.8/above", "each_order_of_the_look_and_the_deletes_gives_way"),
     ("dir-lease.8/log", "a_mark_needs_the_segment_s_name"),
     ("dir-lease.8/rest", "a_beaten_holder_at_rest_loses_its_table"),
-    ("dir-lease.8/follow", "lines_read_under_a_hold_that_fell_are_not_given"),
+    ("dir-lease.8/follow", "a_hold_with_no_start_yet_is_not_followed"),
     ("dir-lease.19/hosts", "two_places_of_one_hosts_list_on_one_root_are_refused_by_name"),
     ("dir-lease.13", "a_hold_made_above_at_group_1_before_its_second_list_leaves_no_start_below"),
     ("dir-lease.13/folder", "a_take_puts_nothing_in_a_folder_made_again_at_its_path"),
@@ -99,6 +99,10 @@ const PLANTS: &[(&str, &str)] = &[
     ("main-wake.1", "one_wake_until_a_take"),
     // `dir-lease.7`'s off form under `group`.
     ("dir-lease.7", "a_long_step_on_a_group_thread_keeps_the_lease"),
+    // Saved rows on their way (`common/fills.rs`).
+    ("healing-self.18", "a_server_takes_two_files_at_once_and_refuses_a_third"),
+    ("raft-snapshot.8", "a_file_is_used_only_once_it_is_whole"),
+    ("bulk-rate-cap.1", "saved_rows_go_no_faster_than_the_byte_rate"),
     // The store thread's (`common/idrows.rs`).
     ("store-calls.1", "a_create_in_flight_is_never_read_half_made"),
 ];
@@ -135,6 +139,7 @@ fn every_row_is_green_and_each_marker_bites() {
             common::damage::DAMAGE_ROWS,
             common::jspace::SPACE_ROWS,
             common::frows::FOLLOWER_ROWS,
+            common::fills::FILL_ROWS,
             common::lrows::LINK_ROWS,
             common::lrows::SOCKET_ROWS,
             common::lrows::turns::TURN_ROWS,

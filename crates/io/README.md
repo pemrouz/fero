@@ -23,6 +23,7 @@ Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below i
 | `tables.rs` | the tables this start took, each on a thread of its own, group 0 first, and taken again once lost; one refused stays broken, and why an open waits ([DISK](../../spec/DISK.md) 2.3, 2.10) |
 | `offsets.rs` | what the journal thread keeps of each group as its rows go by: its offsets, and when its rows are next to be saved |
 | `saver.rs`, `saves.rs` | a group's saved rows ([DISK](../../spec/DISK.md) 2.7): the thread that writes them, and the file as a take and a restore read it |
+| `fill.rs` | saved rows sent to a server far behind, and taken there (DISK 2.15), on the saver's thread: chunks behind a link's other frames, no faster than `links.bulk` |
 | `reader.rs` | the reader thread: a group's restore, Raft's read-backs, and each read of the log a log reader asks ([LOG](../../spec/LOG.md) pick 5), from the tables taken; of a table not held here, every kernel thread told it is lost |
 | `parts.rs` | a part of a group's log read from its files, for a read-back or a log reader: each file looked over once, with places to read on from |
 | `root.rs` | the root's tree: `data/`, `data/#log/`, the root's id, a start's `runs/` folder, and `read`, the root read with no server ([DISK](../../spec/DISK.md) 2.11) |
@@ -123,13 +124,14 @@ A stopped server's dir, or a copy of a running one's, is a trace: `cargo run --r
 | `dirhost.rs` | a server hosts the directory and announces to it; another takes the host's place; a lookup's round trip, timed and ignored |
 | `takes.rs` | the take as a library ([DISK](../../spec/DISK.md) 2.3): holds made, judged, beaten and let go, a `start` through a power cut, the read of what a `start` names and a missing file |
 | `holds.rs` | the disk form's rows ([DISK](../../spec/DISK.md) 5): servers sharing a root, the take killed and held up at each call, `data/` deleted under them, each order of the look and the deletes; and sweeps: a server's life stopped at its disk calls, each file harmed, a delete or a copy in any order |
+| `fill.rs` | a server far behind given its leader's saved rows (DISK 2.15): each way the send or its take is cut, late or refused |
 | `store.rs` | the store's rows: an id file and a create, with a power cut, a crash or a pause at each step; the thread's answers, each to the thread that asked |
 | `server.rs`, `line.rs` | one server's threads in this process; the same driven as the addon drives it |
 | `shared.rs` | the rows of several kernel threads again, on shared ones (`IO_GROUP_ROW=<name>` runs one) |
 | `three.rs`, `watch.rs` | three `bare` processes: leaders killed (`IO_THREE_SEED` is the seed); subscribers served by a follower |
 | `tape.rs`, `recorder.rs`, `lines.rs` | the tape writer; real tapes replay the same, after a fault too; a life's line view is what its main thread got |
 | `count.rs` | ignored: a frame's instructions on a link thread, run alone under callgrind (its head says how) |
-| `flush_time.rs`, `look_time.rs`, `opens.rs` | timed readings, ignored: run each alone, with `-- --ignored --nocapture`; and in `opens.rs`, the bar of a thread of quiet groups' park (PERF-12's reading is the addon's, `crates/node/tests/idle.rs`) |
+| `flush_time.rs`, `look_time.rs`, `fill_time.rs`, `opens.rs` | timed readings, ignored: run each alone, with `-- --ignored --nocapture`; and in `opens.rs`, the bar of a thread of quiet groups' park (PERF-12's reading is the addon's, `crates/node/tests/idle.rs`) |
 
 ## Walls
 

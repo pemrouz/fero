@@ -663,19 +663,42 @@ impl Tables {
         Ok(true)
     }
 
-    /// `name`'s `start` names the saved rows `rows`, which later reads of the
-    /// group then load; nothing for a save of a hold that is over.
+    /// `name`'s `start` names the saved rows `rows`, cut of the copy here,
+    /// which later reads of the group then load; false for a save of a hold
+    /// that is over, whose mark is no line of this one.
     ///
     /// # Errors
     /// The disk's error, on a group still held.
-    pub(crate) fn saved(&self, name: &str, rows: SavedRows, hard: (u64, u64)) -> io::Result<()> {
-        let Some(held) = self.held(name, rows.group.group) else { return Ok(()) };
+    pub(crate) fn saved(&self, name: &str, rows: SavedRows, hard: (u64, u64)) -> io::Result<bool> {
+        let Some(held) = self.held(name, rows.group.group) else { return Ok(false) };
+        let own_from = held.hold().start.own_from;
+        Ok(rows.mark >= own_from && self.named(name, &held, rows, hard)?)
+    }
+
+    /// As [`Tables::saved`], for rows that came from another server and
+    /// replace the copy here (DISK 2.15).
+    ///
+    /// # Errors
+    /// As [`Tables::saved`].
+    pub(crate) fn filled(&self, name: &str, rows: SavedRows, hard: (u64, u64)) -> io::Result<bool> {
+        let Some(held) = self.held(name, rows.group.group) else { return Ok(false) };
+        let base = Arc::new(rows.clone());
+        let named = self.named(name, &held, rows, hard)?;
+        if named {
+            held.log().base = Some(base);
+        }
+        Ok(named)
+    }
+
+    /// The `start` of the group `held` names `rows`, if they are its hold's.
+    fn named(&self, name: &str, held: &Held, rows: SavedRows, hard: (u64, u64)) -> io::Result<bool> {
         let mut hold = held.hold();
-        if !held.watch.lost() && self.takes.saved(name, &mut hold, &rows, hard)? {
+        let named = !held.watch.lost() && self.takes.saved(name, &mut hold, &rows, hard)?;
+        if named {
             self.feed.sized(name, &rows);
             held.log().saved = Some(Arc::new(rows));
         }
-        Ok(())
+        Ok(named)
     }
 
     /// The server stops: its takes end, in a process that may live on, and

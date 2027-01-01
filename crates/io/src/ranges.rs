@@ -60,9 +60,11 @@ pub(crate) fn after(lines: &[Range], (word, chain): Place) -> Option<Vec<Range>>
     Some([first].into_iter().chain(lines[k + 1..].iter().copied()).collect())
 }
 
-/// Whether a line is one of `r`'s.
+/// Whether a line is one of `r`'s, or the one before its first, which is the
+/// mark of saved rows that came from another server before the group had a line
+/// of its own here (spec/DISK.md 2.15).
 pub(crate) fn within(r: &Range, (word, chain): Place) -> bool {
-    r.word == word && (r.lo..=r.hi).contains(&chain)
+    r.word == word && (r.lo.saturating_sub(1)..=r.hi).contains(&chain)
 }
 
 /// The ranges `s` names, then its holder's own lines from where they

@@ -89,6 +89,7 @@ fn a_frames_count() {
         rendezvous: Vec::new(),
         siblings: std::sync::Arc::default(),
         watch: None,
+        saver: None,
     };
     let (links, mut to) = Links::start(opts, ups).unwrap();
     let mut c = TcpStream::connect(links.local_addr()).unwrap();

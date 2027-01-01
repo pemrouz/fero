@@ -403,6 +403,7 @@ impl Server {
             rendezvous: o.rendezvous.into_iter().collect(),
             watch: watch.clone(),
             siblings,
+            saver: Some(saver.way()),
         };
         let started = if grouped { Links::start_routed(lopts, ups) } else { Links::start(lopts, ups) };
         // Often a port in use, and an app may try again until it is free: the
@@ -420,6 +421,7 @@ impl Server {
                 return Err(r);
             }
         };
+        saver.links(to_links.another(), o.links.bulk);
         // Every open restores by its take, its rows numbered from 1 (DISK
         // 2.3 step 5), and every thread's own rows are numbered from 1.
         let own_first = 1;

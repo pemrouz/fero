@@ -42,9 +42,19 @@ impl Seen {
         }
     }
 
+    /// Whether it knows the rows that its group's log begins after, `base`
+    /// ([`crate::hold::Log::base`]), or later ones: no line says that they
+    /// came.
+    pub(crate) fn has(&self, base: Option<&SavedRows>) -> bool {
+        base.is_none_or(|b| b.file.index <= self.index.1)
+    }
+
     /// Of the group's `lines`, those not read yet; `None` when they do not name
-    /// its line.
-    pub(crate) fn rest(&self, lines: &[Range]) -> Option<Vec<Range>> {
+    /// its line, or begin after rows it lacks, `base`.
+    pub(crate) fn rest(&self, lines: &[Range], base: Option<&SavedRows>) -> Option<Vec<Range>> {
+        if !self.has(base) {
+            return None;
+        }
         let mut rest = after(lines, self.place?)?;
         if let (Some(r), Some(reach)) = (rest.first_mut(), self.reach) {
             if r.word == reach.word {
@@ -124,7 +134,7 @@ mod tests {
         let lines = [range(5, 1, 20), range(6, 3, 9), range(5, 40, u64::MAX)];
         let rest = |place, next| {
             let reach = Some(Reach { word: 5, next, first: 1, at: 99 });
-            Seen { place: Some(place), reach, ..Seen::of(G, None) }.rest(&lines)
+            Seen { place: Some(place), reach, ..Seen::of(G, None) }.rest(&lines, None)
         };
         assert_eq!(rest((5, 4), 12), Some(vec![range(5, 12, 20), lines[1], lines[2]]));
         assert_eq!(rest((5, 4), 50), Some(vec![range(5, 21, 20), lines[1], lines[2]]), "not past its range");

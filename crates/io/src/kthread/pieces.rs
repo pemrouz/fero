@@ -2,11 +2,14 @@
 //! inputs: the restores and saves of its groups (spec/SHELL.md 2.15,
 //! spec/DISK.md 2.3, 2.7).
 
-use kernel::NodeIn;
+use std::sync::atomic::Ordering;
+
+use kernel::{Fill, NodeIn};
 use wire::tape::Hand;
 
-use super::Run;
+use super::{Held, Run};
 use crate::clock;
+use crate::fill::Filling;
 use crate::reader::{ReadAsk, Step};
 use crate::steps::Input;
 
@@ -53,6 +56,41 @@ impl Run {
         }
         self.read_ahead();
         true
+    }
+
+    /// A step's words about saved rows for another copy, or for one here
+    /// (spec/DISK.md 2.15), and the restores it asked for.
+    pub(super) fn restores(&mut self) {
+        let mut takes = None;
+        for f in std::mem::take(&mut self.out.fills) {
+            match f {
+                Fill::Send { link, head } => self.k.saves.fill(Filling::Send { link, head }),
+                Fill::Drop { group } => self.k.saves.fill(Filling::Drop(group)),
+                Fill::Take { group, index, hard } => takes = Some((group, index, hard)),
+            }
+        }
+        for r in std::mem::take(&mut self.out.restores) {
+            self.k.stats.restores.fetch_add(1, Ordering::Relaxed);
+            let took = takes.take_if(|(group, ..)| group.resource == r.resource);
+            self.once_flushed(match took {
+                Some((group, index, hard)) => Held::Take(group, index, hard, r),
+                None => Held::Restore(r),
+            });
+        }
+    }
+
+    /// Rows that came for a copy of a hold that is over replace none, and go:
+    /// what another wrote since may hold a later vote.
+    pub(super) fn untake(&mut self, resource: u64) {
+        let id = self.node.id(resource);
+        for (_, h) in &mut self.held {
+            if let Held::Take(group, .., r) = h {
+                if Some(group.resource) == id {
+                    self.k.saves.fill(Filling::Drop(*group));
+                    *h = Held::Restore(r.clone());
+                }
+            }
+        }
     }
 
     /// Asks the reader for the next run of saved rows, once it may be read.

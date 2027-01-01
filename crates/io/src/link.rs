@@ -313,7 +313,7 @@ impl Inbound {
     }
 
     /// A frame after the `HELLO`, read into its parts.
-    fn frame(&mut self, frame: Vec<u8>) -> Result<Got, Why> {
+    pub(crate) fn frame(&mut self, frame: Vec<u8>) -> Result<Got, Why> {
         let role = self.role.unwrap_or(Role::Client);
         let limits = Limits {
             version: VERSION,

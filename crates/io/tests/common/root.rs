@@ -1,4 +1,4 @@
-//! A computer's root under the tests of saved rows (spec/DISK.md 2.7):
+//! A computer's root under the tests of saved rows (spec/DISK.md 2.7, 2.15):
 //! real servers on real sockets, with a small `save` dial, and a client that
 //! writes over a few large rows and reads them back.
 
@@ -19,6 +19,9 @@ use ::io::room::Room;
 use ::io::server::{Opts, Server};
 use ::io::tape::{Threads, Trace};
 use wire::code;
+use wire::frame::messages;
+use wire::raft::MOST;
+use wire::raft_heal::{self, Snapshot, Verb};
 use wire::start::{read_start, Start, Table};
 use wire::tape::Event;
 
@@ -46,6 +49,12 @@ pub struct Root {
     pub threads: Threads,
     /// The bytes logged between a group's saves.
     pub save: u64,
+    /// The rows its client writes over.
+    pub rows: u64,
+    /// The most bytes of a group's log a leader keeps in memory for a copy
+    /// behind, and of saved rows sent a second.
+    pub memory: u64,
+    pub bulk: u64,
 }
 
 impl Root {
@@ -57,8 +66,18 @@ impl Root {
     /// The roots of `n` computers.
     pub fn cluster(n: usize, threads: Threads, save: u64) -> Vec<Root> {
         let (hosts, halts) = (ports(n), Halts::default());
-        let root =
-            |(me, dir)| Root { dir, hosts: hosts.clone(), me, lead: None, halts: Arc::clone(&halts), threads, save };
+        let root = |(me, dir)| Root {
+            dir,
+            hosts: hosts.clone(),
+            me,
+            lead: None,
+            halts: Arc::clone(&halts),
+            threads,
+            save,
+            rows: ROWS,
+            memory: 64 << 20,
+            bulk: 64 << 20,
+        };
         (0..).zip(Scratch::cluster(n)).map(root).collect()
     }
 
@@ -76,18 +95,19 @@ impl Root {
         let journal = journal::Dials { piece: 64 << 10, save: self.save, ..small };
         let mut o = opts(&self.dir, &self.hosts, self.me, &self.halts);
         o.raft.transfer = self.lead.map(|to| (kernel::Dials::EVERY_GROUP, to));
+        (o.raft.memory_cap, o.links.bulk) = (self.memory, self.bulk);
         let s = Server::start(Opts { disk, journal, lease: DIALS, threads: self.threads, ..o });
         let s = s.map_err(|e| e.to_string())?;
         open(&s, "orders");
         Ok(s)
     }
 
-    /// `n` writes of a client under `stream`, over [`ROWS`] rows, each in a
+    /// `n` writes of a client under `stream`, over [`Root::rows`], each in a
     /// partition of its own, while this thread turns `s`; what was answered,
     /// by row: its last write.
     pub fn wrote(&self, s: &[&Server], stream: u64, n: u64) -> BTreeMap<u64, u64> {
         let o = load::Opts::new("shop", &self.hosts, "orders", stream);
-        let mut l = Load::new(load::Opts { window: 64, rows: ROWS, bytes: BYTES, spread: true, ..o });
+        let mut l = Load::new(load::Opts { window: 64, rows: self.rows, bytes: BYTES, spread: true, ..o });
         let stop = Arc::new(AtomicBool::new(false));
         let over = Arc::clone(&stop);
         let writer = thread::spawn(move || {
@@ -99,7 +119,7 @@ impl Root {
         stop.store(true, Ordering::Release);
         let mut last = BTreeMap::new();
         for (n, _) in writer.join().unwrap() {
-            let l = last.entry(n % ROWS).or_default();
+            let l = last.entry(n % self.rows).or_default();
             *l = n.max(*l);
         }
         last
@@ -164,6 +184,24 @@ impl Root {
         for ((life, r), t) in replay_dir(self.dir.path()).unwrap().iter().zip(&trace.lives) {
             assert!(matches!(r, Replayed::Same(_)), "life {life} thread {}: {r:?}", t.thread);
         }
+    }
+
+    /// How many files of saved rows came whole in life `life`, each given to
+    /// Node by its head (spec/DISK.md 2.15).
+    pub fn came(&self, life: u64) -> usize {
+        let trace = Trace::read(&RealDisk, self.dir.path()).unwrap();
+        let mut n = 0;
+        for t in trace.lives.iter().filter(|t| t.epoch == life) {
+            for e in wire::tape::read(&t.tape).unwrap().iter() {
+                let Event::Frame { frame, .. } = e else { continue };
+                let whole = |m: wire::frame::Message<'_>| {
+                    let read = raft_heal::read(m.verb, m.flags, m.body, MOST);
+                    matches!(read.map(|m| m.verb), Ok(Verb::Snapshot(Snapshot::Chunk { first: Some(_), .. })))
+                };
+                n += messages(frame).filter(|m| whole(*m)).count();
+            }
+        }
+        n
     }
 
     /// What life `life`'s restores were given: the runs of saved rows, and

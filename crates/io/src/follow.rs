@@ -22,7 +22,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::fd::{AsFd, AsRawFd};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use std::{io, mem};
@@ -34,12 +34,12 @@ use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify};
 use rule::rule;
 use wire::journal::Row as WireRow;
 use wire::num::{ix64, len64};
-use wire::start::Range;
+use wire::start::{Range, Start};
 use wire::tape::{Ends, Group};
 use wire::Reader;
 
 use crate::dir::{chain_of, segments};
-use crate::disk::{found, Handle};
+use crate::disk::{found, FileId, Handle};
 use crate::hold::{id_of, Standing, Takes};
 use crate::look::{Eye, Told};
 use crate::parts::{by_file, File};
@@ -108,6 +108,8 @@ struct Follow {
     /// for a reader of the log ([`Follower::files`]).
     files: Vec<File>,
     upto: u64,
+    /// As [`crate::hold::Log::base`].
+    base: Option<SavedRows>,
 }
 
 /// The hold a group is followed under.
@@ -120,6 +122,8 @@ struct At {
     /// The first of its holder's lines the tail gives it.
     from: u64,
     eye: Eye,
+    /// Its `start`, the file as read.
+    file: (PathBuf, FileId),
     /// Whether the kernel was told all there was is read.
     told: bool,
 }
@@ -160,9 +164,10 @@ impl Follower {
         self.looks
     }
 
-    /// The files of a group followed, and the last line of them it was given.
-    pub(crate) fn files(&mut self, group: Group) -> Option<(&mut Vec<File>, u64)> {
-        self.follows.get_mut(&group).map(|f| (&mut f.files, f.upto))
+    /// The files of a group followed, the rows its log begins after, and the
+    /// last line of them it was given.
+    pub(crate) fn files(&mut self, group: Group) -> Option<(&mut Vec<File>, Option<&SavedRows>, u64)> {
+        self.follows.get_mut(&group).map(|f| (&mut f.files, f.base.as_ref(), f.upto))
     }
 
     /// The addresses of the holders followed, when they changed since the last
@@ -223,8 +228,9 @@ impl Follower {
         }
         let mut steps = Vec::from_iter(f.follows(&s));
         let mut lines = ranges_of(&s.start, None);
+        f.base = f.based(takes, &s.start, &lines)?;
         let place = f.seen().place;
-        let mut rest = place.map_or_else(|| Some(lines.clone()), |_| f.seen().rest(&lines));
+        let mut rest = place.map_or_else(|| Some(lines.clone()), |_| f.seen().rest(&lines, f.base.as_ref()));
         if let (None, Some(file)) = (place, s.start.saved) {
             let (group, folder) = (f.restore.named(), takes.folder(&f.name, f.group()));
             let saved = SavedRows::find(&*takes.disk, &folder, file, group, takes.member)?;
@@ -247,7 +253,7 @@ impl Follower {
         }
         let files: io::Result<Vec<_>> = lines.iter().map(|r| by_file(takes, r)).collect();
         f.files = files?.into_iter().flatten().collect();
-        f.at = Some(At { hold: s.start.hold, word, from, eye: s.eye, told: false });
+        f.at = Some(At { hold: s.start.hold, word, from, eye: s.eye, file: s.file, told: false });
         Ok(true)
     }
 
@@ -332,8 +338,8 @@ impl Follower {
             }
             self.follows.insert(group, f);
         }
-        let unread = self.read(t, all, watch).into_iter().chain(self.give(t, all, cap));
-        over.extend(unread.map(|(group, name)| (group, t.unfollow(&name, group.group))));
+        over.extend(self.read(t, all, watch));
+        over.extend(self.give(t, all, cap));
         // First: a take must not go on past rows that were refused.
         for (group, address) in over {
             self.over(group, address);
@@ -370,7 +376,7 @@ impl Follower {
 
     /// Reads each log on, each row to the group it is of; with `all` each is
     /// checked to be at its end. The groups whose lines do not read, each with
-    /// its table's name.
+    /// its holder's address.
     fn read(&mut self, t: &Tables, all: bool, watch: &mut dyn FnMut(&Path, Until) -> bool) -> Vec<(Group, String)> {
         let mut over = Vec::new();
         for (&word, tail) in &mut self.tails {
@@ -384,7 +390,7 @@ impl Follower {
                 Ok(more) => self.out.more |= more,
                 Err(_) => {
                     let on = self.follows.iter().filter(|(_, f)| f.at.as_ref().is_some_and(|at| at.word == word));
-                    over.extend(on.map(|(group, f)| (*group, f.name.clone())));
+                    over.extend(on.map(|(group, f)| (*group, t.unfollow(&f.name, f.group()))));
                 }
             }
         }
@@ -392,7 +398,9 @@ impl Follower {
     }
 
     /// Gives what was read and looked at. With `all` each hold is looked at.
-    /// The groups whose rows do not chain, as [`Follower::read`].
+    /// The groups whose follow is over, as rows from another server replaced
+    /// their holder's copy, or as their rows do not chain: each as
+    /// [`Follower::read`]'s.
     fn give(&mut self, t: &Tables, all: bool, cap: u64) -> Vec<(Group, String)> {
         let mut over = Vec::new();
         for (group, f) in &mut self.follows {
@@ -404,21 +412,27 @@ impl Follower {
             if !says && !all {
                 continue;
             }
-            let look = || at.eye.holds(&*t.takes().disk).unwrap_or(false);
-            if !rule!("dir-lease.8/follow", look(), off = true) {
-                f.fell();
-                // Its holder's others may have fallen with it.
-                self.looks = 0;
-                continue;
-            }
-            if !says {
-                continue;
-            }
+            let on = match f.look(t.takes()) {
+                Ok(Some(true)) => says,
+                Ok(None) => {
+                    f.fell();
+                    // Its holder's others may have fallen with it.
+                    self.looks = 0;
+                    false
+                }
+                lacks => {
+                    let read = lacks.is_ok();
+                    let holder = if read { t.holder(&f.name, f.group()) } else { t.unfollow(&f.name, f.group()) };
+                    over.push((*group, holder));
+                    false
+                }
+            };
+            let Some(at) = f.at.as_mut().filter(|_| on) else { continue };
             at.told |= end;
             f.upto = f.upto.max(self.tails.get(&at.word).map_or(0, |tail| tail.next - 1));
             match f.pieces(cap, if end { Ends::Now } else { Ends::More }) {
                 Some(steps) => self.out.steps.push((*group, steps)),
-                None => over.push((*group, f.name.clone())),
+                None => over.push((*group, t.unfollow(&f.name, f.group()))),
             }
         }
         over
@@ -449,6 +463,7 @@ impl Follow {
             read: (Vec::new(), None),
             files: Vec::new(),
             upto: 0,
+            base: None,
         }
     }
 
@@ -464,6 +479,36 @@ impl Follow {
     /// under the next.
     fn fell(&mut self) {
         (self.read, self.at) = (Default::default(), None);
+    }
+
+    /// The rows that the log of the group begins after, by its holder's
+    /// `start`.
+    fn based(&self, takes: &Takes, s: &Start, lines: &[Range]) -> Result<Option<SavedRows>, Lack> {
+        let folder = takes.folder(&self.name, self.group());
+        SavedRows::base(&*takes.disk, &folder, (s, lines), self.restore.named(), takes.member)
+    }
+
+    /// A look at the hold read under, after a read: `None` when it is over.
+    /// Its `start` may be written again since: to name a save of its holder's
+    /// copy, or rows from another server that replaced it (DISK 2.15). Where
+    /// what is here lacks those it is false: a line after them came after that
+    /// `start`, so none was given.
+    fn look(&mut self, takes: &Takes) -> Result<Option<bool>, Lack> {
+        let Some(at) = &self.at else { return Ok(None) };
+        let holds = || at.eye.holds(&*takes.disk).unwrap_or(false);
+        if !rule!("dir-lease.8/follow", holds(), off = true) {
+            return Ok(None);
+        }
+        if found(takes.disk.file_id_of(&at.file.0)).ok().flatten() == Some(at.file.1) {
+            return Ok(Some(true));
+        }
+        let stands = takes.standing(&self.name, self.group())?;
+        let Some((s, at)) = stands.zip(self.at.as_mut()).filter(|(s, at)| s.start.hold == at.hold) else {
+            return Ok(None);
+        };
+        at.file = s.file;
+        let base = self.based(takes, &s.start, &ranges_of(&s.start, None))?;
+        Ok(Some(self.seen().has(base.as_ref())))
     }
 
     /// The step that names the holder that `s` is of, unless the kernel is
@@ -518,14 +563,14 @@ impl Follow {
             (id_of(hold.start.table), hold.start.ranges.clone())
         };
         // What the take read of them is not given again.
-        let none = {
+        let (none, base) = {
             let mut log = h.log();
             log.rows = None;
-            log.saved.is_none().then_some(lines.clone())
+            (log.saved.is_none().then_some(lines.clone()), log.base.clone())
         };
         let rest = match self.seen() {
             seen if seen.place.is_none() => none,
-            seen => seen.rest(&lines),
+            seen => seen.rest(&lines, base.as_deref()),
         };
         let Some(rest) = rest.filter(|_| id == Some(self.restore.resource)) else { return Ok(None) };
         self.read = Default::default();

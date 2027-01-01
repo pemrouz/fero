@@ -146,13 +146,14 @@ type GroupsRead = Result<Groups, (Option<u16>, Lack)>;
 /// Of one group: its newest `start`, the ranges to name again, and its log.
 type Stood = (Option<Start>, Vec<Range>, Log);
 
-/// What the newest `start` of group `g` names: its saved rows, the ranges of
-/// its lines, those of them past the saved rows, and what is read: the lines
+/// What the newest `start` of group `g` names: its saved rows, those its log
+/// begins after ([`Log::base`]), the ranges of its lines, those of them past the saved rows, and what is read: the lines
 /// past what is known of the group, none for a table with no id yet.
 struct Named {
     g: u16,
     start: Option<Start>,
     saved: Option<SavedRows>,
+    base: Option<SavedRows>,
     lines: Vec<Range>,
     past: Vec<Range>,
     rest: Vec<Range>,
@@ -171,6 +172,10 @@ pub struct Log {
     pub files: Vec<File>,
     /// Its newest saved rows.
     pub saved: Option<Arc<SavedRows>>,
+    /// The last rows that came from another server and replaced the copy here:
+    /// the log begins after them, and the lines before their mark are no part
+    /// of it (DISK 2.15).
+    pub base: Option<Arc<SavedRows>>,
     /// What is known of the group at the last line its take read or stood on.
     pub(crate) seen: Option<Seen>,
 }
@@ -243,8 +248,10 @@ pub(crate) struct Standing {
     pub(crate) address: String,
     /// The look at its hold.
     pub(crate) eye: Eye,
-    /// The `start` it wrote.
+    /// The `start` it wrote, and that file: another one is there once it is
+    /// written again.
     pub(crate) start: Start,
+    pub(crate) file: (PathBuf, FileId),
 }
 
 /// One server start's takes, on one root.
@@ -739,22 +746,26 @@ impl Takes {
         let (Some(s), Some(resource)) = (start.as_ref(), id_of(*mark)) else {
             // With no id yet the table has no row to read.
             let (lines, past, rest) = Default::default();
-            return Ok(Named { g, start, saved: None, lines, past, rest, seen: None });
+            return Ok(Named { g, start, saved: None, base: None, lines, past, rest, seen: None });
         };
         let group = wire::tape::Group { resource, group: g };
         let find = |f| SavedRows::find(&*self.disk, folder, f, group, self.member);
         let saved = s.saved.map(find).transpose()?;
         let lines = ranges_of(s, let_go_of(&*self.disk, folder, s.hold)?);
-        let past = saved.as_ref().and_then(|s| after(&lines, s.place())).unwrap_or_else(|| lines.clone());
+        let base = SavedRows::base(&*self.disk, folder, (s, &lines), group, self.member)?;
+        let past = match &saved {
+            Some(s) => after(&lines, s.place()).ok_or_else(|| unstood(s))?,
+            None => lines.clone(),
+        };
         let followed = (says.seen)(g).filter(|seen| seen.group == group);
-        let on = followed.and_then(|seen| Some((seen.rest(&lines)?, seen)));
+        let on = followed.and_then(|seen| Some((seen.rest(&lines, base.as_ref())?, seen)));
         let (rest, seen) = on.unwrap_or_else(|| (past.clone(), Seen::of(group, saved.as_ref())));
-        Ok(Named { g, start, saved, lines, past, rest, seen: Some(seen) })
+        Ok(Named { g, start, saved, base, lines, past, rest, seen: Some(seen) })
     }
 
     /// The rows of the group `n` is of.
     fn rows_of(&self, n: Named, reads: &mut Reads) -> Result<Stood, Lack> {
-        let Named { g, start, saved, lines, past, rest, seen } = n;
+        let Named { g, start, saved, base, lines, past, rest, seen } = n;
         let Some(mut seen) = seen else {
             return Ok((start, Vec::new(), Log { rows: Some(Vec::new()), ..Log::default() }));
         };
@@ -770,11 +781,14 @@ impl Takes {
             named.push(*r);
             files.extend(by_file(r)?);
         }
+        // A mark may be the line before the first of a range with no row of
+        // the group: with that range not named, a take would stand on none.
+        let mut stood = seen.place.is_some();
         for (whole, r) in lines[below..].iter().zip(&rest) {
             let (got, hi) = reads.read((&*self.disk, &self.log(), self.member), r, seen.group.resource, g)?;
             // Any other range that holds none of the group's rows is not
             // named again.
-            if !got.is_empty() || whole != r {
+            if !got.is_empty() || std::mem::take(&mut stood) {
                 let whole = Range { hi, ..*whole };
                 named.push(whole);
                 files.extend(by_file(&whole)?);
@@ -793,7 +807,7 @@ impl Takes {
         }
         seen.reads(&rows, last)?;
         let (rows, seen) = ((rest == past).then_some(rows), seen.place.is_some().then_some(seen));
-        Ok((start, named, Log { rows, files, saved: saved.map(Arc::new), seen }))
+        Ok((start, named, Log { rows, files, saved: saved.map(Arc::new), base: base.map(Arc::new), seen }))
     }
 
     /// The newest `start` of `folder` at or below hold `n`, read; `None`
@@ -1011,16 +1025,19 @@ impl Takes {
         let own = folder.join(format!("hold-{n}"));
         let Some(id) = found(self.disk.file_id_of(&own))? else { return Ok(None) };
         let eye = Eye { above: folder.join(format!("hold-{}", n + 1)), own, id };
+        let Some(&(m, w)) = starts(&names).last().filter(|s| s.0 == n) else { return Ok(None) };
+        let path = folder.join(start_name(m, w));
+        let file = found(self.disk.file_id_of(&path))?;
         let newest = match self.newest(table, &folder, n) {
             // A taker above deleted it since the list.
             Err(Lack::Missing(_)) if !eye.holds(&*self.disk)? => return Ok(None),
             newest => newest?,
         };
         let start = newest.filter(|s| s.hold == n && s.word != self.word);
-        let Some(start) = start else { return Ok(None) };
+        let (Some(start), Some(file)) = (start, file) else { return Ok(None) };
         let record = self.log().join(word_name(start.word));
         let holder = live_now(&*self.disk, &self.me, self.dials, &record)?.filter(|_| self.beside(&record));
-        Ok(holder.map(|h| Standing { address: h.address, eye, start }))
+        Ok(holder.map(|h| Standing { address: h.address, eye, start, file: (path, file) }))
     }
 
     /// Another server start that holds group `g` of `table` and looks live
@@ -1084,12 +1101,15 @@ impl Takes {
     /// Has a group's `start` name its saved rows `rows`, whole on the disk
     /// with their names, in the folder its hold stands in, with the copy's
     /// term and vote as the rows were cut (DISK 2.7). False when they are not
-    /// this hold's, whose mark would be another's line, or as [`Takes::mark`].
+    /// this hold's, or stand on a line queued before the one its own lines
+    /// begin after; when later ones are named, which replaced the copy these
+    /// were cut of (DISK 2.15); or as [`Takes::mark`].
     ///
     /// # Errors
     /// As [`Takes::mark`].
     pub fn saved(&self, table: &str, h: &mut Hold, rows: &SavedRows, (term, vote): (u64, u64)) -> io::Result<bool> {
-        if h.n != rows.file.hold || rows.mark < h.start.own_from {
+        let own = h.n == rows.file.hold && rows.mark.saturating_add(1) >= h.start.own_from;
+        if !own || h.start.saved.is_some_and(|s| s.index > rows.file.index) {
             return Ok(false);
         }
         let commit = h.start.commit.max(rows.file.index);
@@ -1158,6 +1178,13 @@ fn missing(table: &str, file: &str) -> Error {
 /// the table is broken, and no other (DISK 2.3).
 fn unread(file: &Path, e: &io::Error) -> Error {
     Refused::journal_unreadable(format!("{} does not read: {e}", shown(file).display())).into()
+}
+
+/// The refusal of a group whose saved rows stand on a line no range of its
+/// `start` holds: nothing says which lines come after them.
+fn unstood(s: &SavedRows) -> Error {
+    let why = format!("{} stands on a line of the log no `start` names", s.path.display());
+    Refused::journal_unreadable(why).into()
 }
 
 /// Hold `n` of `folder`, its bytes, if it is there.

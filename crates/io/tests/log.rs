@@ -46,12 +46,11 @@ mod common;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::net::TcpStream;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ::io::journal::{Dials as JDials, Journal, Start as Begin};
-use ::io::kthread::Call;
 use ::io::parts::BackRead;
 use ::io::reader::{JournalReader, LogAsk};
 use ::io::room::Room;
@@ -60,21 +59,22 @@ use ::io::tables::Tables;
 use common::client::{head, hello, part, sealed, write_under, Client, Frames};
 use common::fault::FaultDisk;
 use common::jr::{mark, send, Machine, Opened, Rows, GA, GB, TABLES};
+use common::logs::{read_link, Seen};
 use common::replay::{replay_dir, Replayed};
-use common::server::{halted, leads, open, opts, ports, turn_all, Halts};
+use common::server::{group_is, halted, leads, open, opts, ports, turn_all, Halts};
 use common::Scratch;
 use kernel::flow::Ask;
 use kernel::{Back, Feed, Row, RowBody};
 use rule::plants::red;
 use wire::ask::{begin_ask, put_ask_op_write, put_ask_write, AskHead, AskKind, Guard, NO_PATH};
 use wire::change::{Step, Type};
-use wire::flow::{delta, end, put_log_read, snap, At, Start, Until};
-use wire::frame::{self, end_message, CAP, DELTA, END, SNAP};
-use wire::line::health;
+use wire::flow::{put_log_read, At, Start, Until};
+use wire::frame::{self, end_message, CAP};
 use wire::op::Op;
 use wire::start::Table;
 use wire::value::{equals, put_value, Value};
-use wire::{Keys, Reader, Version};
+use wire::Keys;
+use wire::Version;
 
 /// Segments of 1 KiB: a few rows each.
 const TINY: JDials = JDials { segment: 1 << 10, margin: 384, cap: 256, row: 128, piece: 256, save: 64 << 20 };
@@ -342,69 +342,6 @@ fn a_sub_s_credit_goes_on_and_a_link_s_stops() {
     assert!(red.is_empty(), "red rows:\n{}", red.join("\n"));
 }
 
-/// A row a `SNAP` holds: its key's list, its sequence and its value.
-type SnapRow = (Vec<u8>, u64, Vec<u8>);
-
-/// What a reader link had, by sub: each `SNAP` as its rows and its place
-/// in the lens's slot, each record's sequence in order, and each `END`'s
-/// code.
-#[derive(Clone, Debug, Default)]
-struct Had {
-    snaps: Vec<(Vec<SnapRow>, Option<u64>)>,
-    seqs: Vec<u64>,
-    ends: Vec<u8>,
-}
-
-/// Each sub's [`Had`] on a link, and why its reading stopped.
-type Seen = Arc<Mutex<(BTreeMap<u64, Had>, Option<String>)>>;
-
-/// Reads a link's frames on a thread of its own into `seen`, strictly:
-/// a `SNAP` in parts, or with a cut row, is an error, as is a `DELTA`
-/// before its sub's first `SNAP`.
-fn read_link(mut sock: TcpStream, slot: u16, seen: Seen) {
-    thread::spawn(move || {
-        let (mut inb, mut keys) = (Frames::default(), Keys::new());
-        let why = 'link: loop {
-            while let Some(f) = inb.whole() {
-                let Ok(read) = frame::read(&f, CAP) else { break 'link "a frame that does not read".to_string() };
-                let mut s = seen.lock().unwrap();
-                for m in read.messages() {
-                    match m.verb {
-                        SNAP => {
-                            let Ok(p) = snap(m.flags, m.body, &mut keys) else { break 'link "a SNAP".into() };
-                            if !(p.first && p.last) || p.cut || p.piece.is_some() {
-                                break 'link format!("sub {}: a SNAP in parts", p.sub);
-                            }
-                            let rows = p.rows.map(|r| (r.key.bytes().to_vec(), r.version.seq(), r.value.to_vec()));
-                            let at = p.place.and_then(|mut x| x.find(|x| x.0 == slot)).map(|x| x.1.seq());
-                            s.0.entry(p.sub).or_default().snaps.push((rows.collect(), at));
-                        }
-                        DELTA => {
-                            let Ok(d) = delta(m.flags, m.body, &mut keys) else { break 'link "a DELTA".into() };
-                            let had = s.0.entry(d.sub).or_default();
-                            if had.snaps.is_empty() {
-                                break 'link format!("sub {}: a DELTA before its SNAP", d.sub);
-                            }
-                            had.seqs.extend(d.runs.flat_map(|r| r.records().map(|rec| rec.seq).collect::<Vec<_>>()));
-                        }
-                        END => {
-                            let Ok(e) = end(m.flags, m.body) else { break 'link "an END".into() };
-                            s.0.entry(e.sub).or_default().ends.push(e.code);
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            match inb.more(&mut sock) {
-                Ok(true) => {}
-                Ok(false) => break "ended".into(),
-                Err(e) => break e.to_string(),
-            }
-        };
-        seen.lock().unwrap().1 = Some(why);
-    });
-}
-
 /// A write of ask `n`, number `n` of stream 100: `value` at `path` of the
 /// row `rows`.
 fn put(m: &mut Vec<u8>, n: u64, rows: &[&str], path: &[&str], value: &Value) {
@@ -432,26 +369,6 @@ fn now_ms() -> u64 {
 /// from `'earliest'`, each slot at the cut's place, here none, so 0
 /// (LOG.md pick 2).
 type Case = (&'static [&'static str], Start, Option<u64>, u64, Option<u64>);
-
-/// Whether `is` holds of some copy of a group 0 that server `s` says it has
-/// (call 4): its commit and applied indexes, its voters and its learners.
-fn group_0(s: &Server, is: impl Fn(u64, u64, &[u8]) -> bool) -> bool {
-    let a = s.call(Call::Health(Room::new(1 << 16)));
-    let room = a.room.expect("call 4 lends its room back");
-    let mut r = Reader::new(room.filled(a.line));
-    while let (Ok(kind), Ok(len)) = (r.u8(), r.varint()) {
-        let Ok(body) = r.take(len) else { break };
-        if kind != health::GROUP || body.get(16..18) != Some(&[0, 0]) {
-            continue;
-        }
-        let mut f = Reader::new(&body[19..]);
-        let [_term, _leader, commit, applied] = [(); 4].map(|()| f.varint().unwrap());
-        if is(commit, applied, &body[body.len() - 2..]) {
-            return true;
-        }
-    }
-    false
-}
 
 /// The row: `n` servers that start together, their rings holding
 /// `ring_cap`, their groups grown to `n` voters, so on three the log
@@ -481,7 +398,7 @@ fn each_start(ring_cap: u64, n: u8) -> Result<(), String> {
         open(s, "orders");
     }
     let mut room = Room::new(1 << 20);
-    let ready = || leads(all[0]) && group_0(all[0], |_, _, members| members == [n, 0]);
+    let ready = || leads(all[0]) && group_is(all[0], 0, |_, _, members| members == [n, 0]);
     check!(turn_all(&all, &mut room, 30_000, ready), "server 0 leads groups of {n} voters");
     let id = common::scratch::founded(dirs[0].path(), "orders");
     let p = part(0);
@@ -515,7 +432,7 @@ fn each_start(ring_cap: u64, n: u8) -> Result<(), String> {
     }
     // A leader answers once two of three disks hold a write, and applies it
     // once its own does, so now is the last write only from then on.
-    let behind = || group_0(all[0], |commit, applied, _| applied < commit);
+    let behind = || group_is(all[0], 0, |commit, applied, _| applied < commit);
     check!(turn_all(&all, &mut room, 10_000, || !behind()), "server 0 has applied every write");
     let v = |q| Start::Version(Version::new(0, q).unwrap());
     let cases: [Case; 12] = [

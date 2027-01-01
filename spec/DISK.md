@@ -1,6 +1,6 @@
 # The disk form: a group's copy in a folder any server may take
 
-*Built: step D1 (6), which is 2.1 to 2.6 and 2.9 to 3, with [SHELL](SHELL.md) 1.3 and 2.3 to 2.5 beside them, 2.7's saves, a server that follows (2.13), and groups shared out between the servers of a root (2.14). Not built: the deletes of 2.8, and the steps after them. Section 3 says which bytes are fixed, and what a server does with a folder of an older form. "Checked", "modelled", "measured" and "reasoned" mean what they say elsewhere in the spec, and "searched" that a small program walked every order of steps; the models named below are in [models/disk-form/](../models/disk-form/README.md).*
+*Built: step D1 (6), which is 2.1 to 2.6 and 2.9 to 3, with [SHELL](SHELL.md) 1.3 and 2.3 to 2.5 beside them, 2.7's saves, a server that follows (2.13), groups shared out between the servers of a root (2.14), and saved rows sent to another computer (2.15). Not built: the deletes of 2.8, and the steps after them. Section 3 says which bytes are fixed, and what a server does with a folder of an older form. "Checked", "modelled", "measured" and "reasoned" mean what they say elsewhere in the spec, and "searched" that a small program walked every order of steps; the models named below are in [models/disk-form/](../models/disk-form/README.md).*
 
 ## 0. The picks, one line each
 
@@ -416,7 +416,7 @@ One more plant: a save begun before its copy was replaced, and named after (a di
 ## 6. Order of work
 
 - **D1, built.** The tree, the server start, the take of a whole table, the look, lost and gone, let go, the restore from `start`, founding through the store with the candidate in `start`, an open that waits for a table held elsewhere and `moved` for its clients, a fresh read that waits for a look.
-- **D2.** Saves into `rows/`, built. Left: a save sent to another computer, the delete rule, the tidier for tables nobody opens.
+- **D2.** Saves into `rows/`, and a save sent to another computer (2.15), built. Left: the delete rule (2.8), the tidier for tables nobody opens.
 - **D4, built.** A server that waits follows the holder in memory (2.13), so several servers share one root, as `fero run` starts them.
 - **D3, built.** The servers of a root share its groups (2.14): a group taken, looked at, lost and let go by itself; the share, and who takes first when a holder goes; the hand-over from a live holder; and the test world's shared root with a hold a group. Left: how many groups a table has (7).
 - Then several machines, each with its own root; `objects/` goes (2.9).

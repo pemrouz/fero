@@ -52,11 +52,15 @@ use mio::{Events, Interest, Poll, Token, Waker};
 use rule::rule;
 use wire::link::Role;
 use wire::parts::Parts;
+use wire::raft_heal::LOST;
+use wire::tape::Group;
 
 use crate::clock;
+use crate::fill::Filling;
 use crate::link::{Came, Got, Inbound, Why};
 use crate::names::Cluster;
 use crate::port::{Bell, Gone, PortOut, Taker, Weigh};
+use crate::saver::ToSaver;
 use crate::sock::{self, Sock};
 use crate::timing::AskTimes;
 use crate::Refused;
@@ -101,6 +105,9 @@ pub struct Dials {
     pub read: usize,
     /// The most bytes one link reads in a pass.
     pub pass: usize,
+    /// The most bytes of saved rows sent a second, on all links together
+    /// (`bulk-rate-cap.1`).
+    pub bulk: u64,
     /// How long a client link's deliveries may wait after its last write,
     /// in nanoseconds; 0, none. 5 ms (V5-92; client DESIGN 2.10, "The
     /// wait before a frame").
@@ -119,6 +126,7 @@ impl Default for Dials {
             member_cap: 64 << 20,
             read: 64 << 10,
             pass: 1 << 20,
+            bulk: 64 << 20,
             wait_ns: 5_000_000,
         }
     }
@@ -153,6 +161,9 @@ pub struct Opts {
     pub watch: Option<Arc<crate::dirhost::Watch>>,
     /// The root's other starts thread 0 dials (spec/DISK.md 2.13).
     pub siblings: Arc<Siblings>,
+    /// The saver, which takes the saved rows that come on a member link
+    /// (spec/DISK.md 2.15); without it none do.
+    pub saver: Option<ToSaver>,
 }
 
 /// Something a link brought, on the inbox of the link's kind.
@@ -262,6 +273,16 @@ pub enum Out {
         /// The sub's number.
         sub: u64,
     },
+    /// The saver's word to Node of saved rows, as a frame that came on a
+    /// member link (spec/DISK.md 2.15).
+    Came {
+        /// The link's number.
+        link: u32,
+        /// The group it is for.
+        group: Group,
+        /// The frame.
+        frame: Vec<u8>,
+    },
 }
 
 impl Out {
@@ -272,7 +293,8 @@ impl Out {
             Out::Frame { link, .. }
             | Out::Close { link, .. }
             | Out::Sealed { link, .. }
-            | Out::Dropped { link, .. } => *link,
+            | Out::Dropped { link, .. }
+            | Out::Came { link, .. } => *link,
         }
     }
 }
@@ -281,10 +303,14 @@ impl Weigh for Out {
     fn weight(&self) -> usize {
         match self {
             Out::Frame { frame, .. } | Out::Sealed { frame, .. } => frame.len(),
-            Out::Close { .. } | Out::Dropped { .. } => 0,
+            Out::Close { .. } | Out::Dropped { .. } | Out::Came { .. } => 0,
         }
     }
 }
+
+/// The number, as a kernel thread's is, under which the saver's frames go:
+/// their `Sent` is its own.
+pub(crate) const SAVER: u64 = u64::MAX;
 
 /// The link thread of `link` when there are `threads`.
 #[must_use]
@@ -575,6 +601,7 @@ impl Links {
                 woken: Vec::new(),
                 watch: opts.watch.clone(),
                 siblings: (t == 0).then(|| Arc::clone(&opts.siblings)),
+                saver: opts.saver.clone(),
             });
         }
         let mut handles = Vec::with_capacity(threads);
@@ -802,6 +829,8 @@ struct Worker {
     watch: Option<Arc<crate::dirhost::Watch>>,
     /// On thread 0, the root's other starts to dial.
     siblings: Option<Arc<Siblings>>,
+    /// The saver, which takes the saved rows that come.
+    saver: Option<ToSaver>,
     /// A test's timing of client asks.
     asks: Option<Arc<AskTimes>>,
     /// The test feature's keys, if its links run under TLS.
@@ -911,6 +940,10 @@ impl Worker {
                     self.route(link, &mut c, w.frame, w.parts, w.at);
                 }
                 self.conns.insert(link, c);
+                continue;
+            }
+            if let Out::Came { group, frame, .. } = out {
+                self.brought(link, group, frame);
                 continue;
             }
             let Some(c) = self.conns.get_mut(&link) else { continue };
@@ -1290,14 +1323,22 @@ impl Worker {
                     {
                         continue;
                     }
-                    if self.routing.is_none() {
-                        c.held.push_back((0, Arrived::Frame { link, frame, parts }));
-                    } else {
-                        if rule!("links.3", !calls_rise(c, &parts), off = false) {
-                            return Some(Close::Shape);
-                        }
-                        self.route(link, c, frame, parts, 0);
+                    if self.routing.is_some() && rule!("links.3", !calls_rise(c, &parts), off = false) {
+                        return Some(Close::Shape);
                     }
+                    // Saved rows are the saver's, and the word that some did
+                    // not come is Node's too (spec/DISK.md 2.15).
+                    let saver = self.saver.as_ref().filter(|_| c.up == Some(Role::Member));
+                    if let (Some(saver), [m]) = (saver, &parts.messages[..]) {
+                        if m.verb == wire::frame::SNAPSHOT {
+                            if m.flags != LOST {
+                                saver.fill(Filling::Came { link, frame });
+                                continue;
+                            }
+                            saver.fill(Filling::Came { link, frame: frame.clone() });
+                        }
+                    }
+                    self.came(link, c, frame, parts);
                 }
                 Err(why) => return Some(why.into()),
             }
@@ -1346,6 +1387,10 @@ impl Worker {
     fn post_counts(&mut self, link: u32, sent: &[(u64, u64)]) -> Result<(), Halt> {
         for &(t, count) in sent {
             if count == 0 {
+                continue;
+            }
+            if let Some(saver) = self.saver.as_ref().filter(|_| t == SAVER) {
+                saver.fill(Filling::Wrote { link, bytes: count });
                 continue;
             }
             let ups = self.ups_of(t);
