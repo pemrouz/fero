@@ -260,8 +260,8 @@ The order in a gather:
 | 3 | 9, answers to own asks | |
 | 4 | 12, fresh points | the changes up to the point are told before it |
 | 5 | 1 and 11, a local reader's batches and end | |
-| 6 | 10, an open done; 15, an open that waits for a holder | |
-| 7 | 2, a call | only once its resource's kind 10 has gone, which gives the resource's id and layout |
+| 6 | 10, an open done; 15, an open that waits for a holder; 17, a table removed | |
+| 7 | 2, a call; 16, a write for the app's check | only once its resource's kind 10 has gone, which gives the resource's id and layout |
 
 A resource's changes that do not fit the caller's buffer are given in parts, cut between entries. Any other item, or a single entry, that does not fit an empty buffer is the caller's fault, and Node panics.
 
@@ -339,6 +339,9 @@ Each item, in the order 2.5 gives ("Call 2, a take"):
 | 1, 11 | a local reader's batch, or its end | that reader. The item must name the group its `SUB` named |
 | 10 | a resource is open | the open that waits |
 | 2 | a method call | a new run (2.9) |
+| 15 | the table is lost to another server, or an open waits | its root runs (2.9); the log's line (2.10) |
+| 16 | a write that waits for the app's check | the check (2.9) |
+| 17 | the table was removed | the resource, which closes (2.10) |
 
 An item for a reader, a point, a run or a resource this life has closed is dropped. However late: each group's thread gathers by itself, so what it gathered before it heard of a close may come many turns later. Sub numbers only grow, so one that no reader holds, at or below the highest made, was closed. The runs a resource's close ended are remembered for the life: those in flight then, so few.
 
@@ -580,6 +583,14 @@ A server's own writes go through one client step object a life, the product's ow
 - Node treats an own ask as a client's (2.5): judged here, forwarded once (`client-sessions.14`), or refused at once. Its answer comes up as kind 9. Inside Node a local link's number has bit 31 set, so it never meets a socket's.
 - The codec writes an ask's one legal form, so Node does not encode it again. A hand-in that does not read is the caller's fault: a panic after the record.
 - An own ask answered `retry`, `no-leader` or `moved`, or a write told `unknown`, goes again: after `LINE_WAIT_MS` (50 ms) live, and in a world whose servers share one root; at once in the other worlds. A leadership item ends the wait early, but a change of leader between two other servers gives this main thread no such item.
+
+#### A table removed
+
+`fero.drop(name)` ([DROP.md](../spec/DROP.md) 3) is an own ask where this process has a server and the call names no others. One whose name is not open here is opened for it, with no handle, and a call that comes to it meanwhile is not run. Kind 17 says that a table is gone, whoever removed it:
+
+- The resource closes as at its last handle's `close()`, and call 8's close says `dropped`, so that its files go. Each handle and each deriver on it is told.
+- An open that still waits goes on under a new number: it asks for the name again, and gets its next table. So does a removal asked here that had not named its table yet.
+- An open of the name made while a removal goes on here waits for its end.
 
 #### The server the opens share
 
