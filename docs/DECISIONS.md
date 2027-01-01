@@ -1440,3 +1440,12 @@ Consequences:
 - 3 is built with this record, over an option of `data`'s `Runtime` (`linked`). An app's function moves from one side to the other unchanged. After its link's end a client's rows throw `ended` and a server's stay live, since a server holds them anyway.
 - 1 is read back from the log entry that holds the write, so no server keeps more for it. Once the log has let go of that entry, a write sent again is told its code and one version, as before.
 - 2 and 4 are byte shapes, drawn in SHAPES before their code.
+
+## V5-117 — In a test world, app code's own clocks follow the test's (2027-01-01; the owner's pick)
+
+Context: an app's tests run in a world of its own, on a clock the test moves (`fero.world()`, [spec/WORLD.md](../spec/WORLD.md)). App code may read a clock that fero does not hand it: `Date`, a timer, a random number. Three ways were put side by side: those follow the world; a method that reads one fails, and the error names `ctx.now()`; or they stay real.
+
+Decision: **they follow the world**, for the whole process, from `fero.world()` to `close()`, as it was built. A timer the app sets fires as the test moves the clock, and a seed runs the same each time.
+
+Consequences:
+- Nothing changes in the code. What a module keeps of its own, such as `node:timers/promises` or `process.hrtime`, stays real, and the page's section 3 says which.
