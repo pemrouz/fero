@@ -557,17 +557,14 @@ export class Attempts {
    * (`client-sessions.1`). A LinkFault leaves the copy out on the link, which is then lost.
    */
   answer(link: Link, { attempt: a, copy, check }: SentCopy, told: Answer): void {
-    let ans = told
     // A version rides a done answer to a write, but for a skipped one and a bare mark's (SHAPES 7.5 field 4).
-    if (ans.code === DONE && a.kind === 'write' && ans.version === null && !ans.skipped) throw new LinkFault('a write\'s done with no version')
-    if (ans.code === DONE && a.kind === 'mark' && ans.version !== null) throw new LinkFault('a bare mark\'s done with a version')
+    if (told.code === DONE && a.kind === 'write' && told.version === null && !told.skipped) throw new LinkFault('a write\'s done with no version')
+    if (told.code === DONE && a.kind === 'mark' && told.version !== null) throw new LinkFault('a bare mark\'s done with a version')
     // A batch's done carries its list, one version an item; a repeat's may have none (2.25).
-    const many = ans.code === DONE && a.items !== undefined && a.items.length > 1 ? a.items : null
-    const list = many === null ? null : acksOf(many, ans.result, (key, v, result) => new Ack(key, v, false, a.name, result))
-    if (many !== null && list === null) throw new LinkFault('a batch\'s done whose list is not one version an item')
-    const acks = list?.acks ?? null
+    const many = told.code === DONE && a.items !== undefined && a.items.length > 1 ? a.items : null
+    const list = many === null ? null : acksOf(many, told.result, (key, v, result) => new Ack(key, v, false, a.name, result))
     // What it wrote is seen and waited for at the newest: its own version is its last item's.
-    if (list?.newest != null) ans = { ...ans, version: list.newest }
+    const ans = list?.newest == null ? told : { ...told, version: list.newest }
     const res = this.#opens.get(a.resource)
     // A server holds every later link to the id the first check gave (`soft-directory.13`), so
     // one that names another took an ask that was not its own.
@@ -603,7 +600,7 @@ export class Attempts {
           const at = ans.version
           // A batch's Acks were read above, from its list; one of one item is its write's.
           const one = ackOf(a.key, ans, a.body, a.name)
-          const ack = acks ?? (a.items === undefined ? one : [one])
+          const ack = list?.acks ?? (a.items === undefined ? one : [one])
           // Under a selection here, its handle waits until the selection has its version. Off, it
           // ends at the answer. A write's key rides in its body; its text names the row.
           const [row] = a.key

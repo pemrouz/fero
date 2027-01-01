@@ -49,18 +49,16 @@ impl Rooms {
             self.next.push(vec![0; ix(CHUNK)].into_boxed_slice());
         }
         let hash = self.newest.hash(step);
-        match self.newest.find(hash, |id| matches!(id, Id::Row(n) if is(n))) {
-            Ok(id) => {
-                let last = place(id);
-                let first = core::mem::replace(self.next_of(last), k);
-                *self.next_of(k) = first;
-                self.newest.swap(hash, id, Id::Row(k));
+        *self.next_of(k) = match self.newest.find(hash, |id| matches!(id, Id::Row(n) if is(n))) {
+            Ok(newest) => {
+                self.newest.swap(hash, newest, Id::Row(k));
+                core::mem::replace(self.next_of(place(newest)), k)
             }
             Err(hole) => {
-                *self.next_of(k) = k;
                 self.newest.put(hole, Id::Row(k));
+                k
             }
-        }
+        };
     }
 
     /// The first place of the room of partition `step`, `is` as in

@@ -25,6 +25,7 @@ import { type Parts, readPosition, versionText } from './codec/version.ts'
 import { durationOf } from './duration.ts'
 import { FeroError, refused } from './error.ts'
 import { type Held, type Key } from './key.ts'
+import { LinkFault } from './link.ts'
 import { past } from './positions.ts'
 import { pastCap, pastRoom } from './size.ts'
 import { type Item, type NoTie, type Tally, askOf, guardOf, noWhile, timeoutAlone, whileOf } from './write.ts'
@@ -161,32 +162,27 @@ export const batchAtIssue = (on: Held, writes: unknown, opts: unknown, tally: Ta
  * The `Ack`s of a batch's done answer (pick 2): one an item, in its order, each with its key and
  * the batch's attempt. `list` is field 10's value, or null for a repeat's answer whose write the
  * log no longer holds, whose `Ack`s have no version (pick 16). Beside them `newest`, the newest
- * version among the items': in a room the last item's may be an older row's. Null when the list is
- * not one entry an item, each a position's bytes, or none, and, maybe, a result: the caller's link
- * fault.
+ * version among the items': in a room the last item's may be an older row's. A list that is not one
+ * entry an item, each a position's bytes, or none, and, maybe, a result, is the link's fault.
  */
 export const acksOf = <A>(keys: readonly (readonly string[])[], list: { value: unknown } | null,
-  ack: (key: readonly string[], version: string | undefined, result: { value: unknown } | null) => A): { acks: A[], newest: Parts | null } | null => {
+  ack: (key: readonly string[], version: string | undefined, result: { value: unknown } | null) => A): { acks: A[], newest: Parts | null } => {
   if (list === null) return { acks: keys.map((k) => ack(k, undefined, null)), newest: null }
+  const bad = (): LinkFault => new LinkFault('a batch\'s done whose list is not one version an item')
   const v = list.value
-  if (!Array.isArray(v) || v.length !== keys.length) return null
+  if (!Array.isArray(v) || v.length !== keys.length) throw bad()
   const acks: A[] = []
   let newest: Parts | null = null
   for (let i = 0; i < keys.length; i++) {
     const e: unknown = v[i]
-    if (!Array.isArray(e) || (e.length !== 1 && e.length !== 2) || !(e[0] instanceof Uint8Array)) return null
+    if (!Array.isArray(e) || (e.length !== 1 && e.length !== 2) || !(e[0] instanceof Uint8Array)) throw bad()
     const r = new Reader(e[0])
     let version: string | undefined
-    try {
-      if (!r.done()) {
-        const p = readPosition(r)
-        if (!r.done()) return null
-        version = versionText(p.epoch, p.seq)
-        if (newest === null || past(p, newest)) newest = p
-      }
-    } catch (x) {
-      if (x instanceof Refused) return null
-      throw x
+    if (!r.done()) {
+      const p = readPosition(r)
+      if (!r.done()) throw bad()
+      version = versionText(p.epoch, p.seq)
+      if (newest === null || past(p, newest)) newest = p
     }
     acks.push(ack(keys[i] as readonly string[], version, e.length === 2 ? { value: e[1] } : null))
   }
