@@ -44,7 +44,7 @@ fn each_constant_is_the_number_the_page_gives_its_name() {
 #[test]
 fn a_code_is_named_when_it_is_done_or_on_the_page() {
     let page = page();
-    assert_eq!(page.len(), 77);
+    assert_eq!(page.len(), 78);
     for code in 0..=u8::MAX {
         assert_eq!(wire::code::is_named(code), code == 0 || page.iter().any(|c| c.0 == code), "code {code}");
     }

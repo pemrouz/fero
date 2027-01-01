@@ -611,7 +611,7 @@ test('M-ryw and M-inside, as the app calls them', () => {
   assert.equal(insideFault(1, fe('conflict'), w), null)
   assert.equal(insideFault(1, fe('timeout', 'unknown'), w), null)
   assert.match(insideFault(1, { isFeroError: false, code: undefined, outcome: undefined, hint: undefined, text: 'Error: x' }, w) ?? '', /^monitor: M-inside: client 1: a write to orders row p3 failed with no FeroError: Error: x$/)
-  for (const code of ['no-leader', 'moved', 'empty', 'code 147', 'code 159']) assert.match(insideFault(1, fe(code), w) ?? '', /failed with code/, code)
+  for (const code of ['no-leader', 'moved', 'empty', 'code 148', 'code 159']) assert.match(insideFault(1, fe(code), w) ?? '', /failed with code/, code)
   assert.equal(insideFault(1, fe('code 160'), w), null)
   assert.match(insideFault(1, fe('conflict', 'done'), w) ?? '', /outcome done/)
   assert.match(insideFault(1, fe('conflict', 'refused', ''), w) ?? '', /hint ""/)

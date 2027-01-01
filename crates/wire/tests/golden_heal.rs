@@ -146,6 +146,9 @@ const CASES: &[&str] = &[
     "bad-heal-link-withdraw-empty",
     "bad-heal-link-withdraw-kind-0",
     "bad-heal-link-withdraw-machine-trailing",
+    "heal-sys-drop-closed",
+    "heal-sys-drop-gone",
+    "heal-sys-drop-told",
     "heal-sys-fold",
     "heal-sys-group-first-placement",
     "heal-sys-group-founding",
@@ -172,7 +175,10 @@ const CASES: &[&str] = &[
     "bad-heal-sys-change-type-3",
     "bad-heal-sys-code-0",
     "bad-heal-sys-code-127",
-    "bad-heal-sys-code-7",
+    "bad-heal-sys-code-8",
+    "bad-heal-sys-drop-closed-group",
+    "bad-heal-sys-drop-kind-4",
+    "bad-heal-sys-drop-told-home",
     "bad-heal-sys-group-first-placement-at",
     "bad-heal-sys-group-first-placement-empty",
     "bad-heal-sys-group-first-placement-voter",
@@ -216,7 +222,9 @@ const CASES: &[&str] = &[
     "bad-heal-sys-slot-table-version",
     "bad-heal-sys-trailing",
     "heal-ask-system",
+    "heal-ask-system-drop",
     "heal-ask-system-founding",
+    "heal-ask-system-told",
     "bad-heal-ask-system-before",
     "bad-heal-ask-system-call-id",
     "bad-heal-ask-system-check",
@@ -225,6 +233,7 @@ const CASES: &[&str] = &[
     "bad-heal-ask-system-count-0",
     "bad-heal-ask-system-field-path",
     "bad-heal-ask-system-floor",
+    "bad-heal-ask-system-gone",
     "bad-heal-ask-system-group",
     "bad-heal-ask-system-item-data",
     "bad-heal-ask-system-kind-5",
@@ -673,6 +682,10 @@ fn system_line(x: &system::System<'_>) -> (String, Vec<u8>) {
             system::put_version_taken(&mut body, v);
             (system::code::VERSION_TAKEN, format!("{{\"version\":{}}}", num(v)))
         }
+        system::Body::Drop(step) => {
+            system::put_drop(&mut body, step);
+            (system::code::DROP, drop_json(step))
+        }
         system::Body::Settings(st) => {
             system::put_settings(&mut body, &st);
             let gate = match st.gate {
@@ -723,17 +736,39 @@ fn system_line(x: &system::System<'_>) -> (String, Vec<u8>) {
     (line, out)
 }
 
+/// A step of a drop, as a meaning line has it.
+fn drop_json(step: system::DropStep) -> String {
+    let (kind, group) = match step {
+        system::DropStep::Closed => ("closed", 0),
+        system::DropStep::Told(group) => ("told", group),
+        system::DropStep::Gone => ("gone", 0),
+    };
+    format!("{{\"kind\":{},\"group\":{}}}", text(kind), num(group))
+}
+
 /// An `ASK` of kind 6: its meaning line and its bytes again.
 fn ask_system(verb: u8, flags: u8, body: &[u8]) -> Result<(String, Vec<u8>), Refused> {
     if verb != wire::frame::ASK {
         return Err(Refused::BadVerb);
     }
     let a = system::system_ask(flags, body)?;
-    let (g, lists) = group_json(&a.group);
     let mut out = Vec::new();
-    system::put_system_ask(&mut out, a.ask, &a.resource, a.time_left, &group_record(&a.group, &lists))?;
+    let record = match a.body {
+        system::Body::Group(g) => {
+            let (line, lists) = group_json(&g);
+            system::put_system_ask(&mut out, a.ask, &a.resource, a.time_left, &group_record(&g, &lists))?;
+            format!("\"group\":{line}")
+        }
+        system::Body::Drop(step) => {
+            let mut body = Vec::new();
+            system::put_drop(&mut body, step);
+            system::put_system_ask_of(&mut out, a.ask, &a.resource, a.time_left, &body)?;
+            format!("\"drop\":{}", drop_json(step))
+        }
+        _ => return Err(Refused::BadCode),
+    };
     let line = format!(
-        "{{\"form\":\"raft\",\"shape\":\"ask-system\",\"ask\":{},\"resource\":{},\"time_left\":{},\"group\":{g}}}",
+        "{{\"form\":\"raft\",\"shape\":\"ask-system\",\"ask\":{},\"resource\":{},\"time_left\":{},{record}}}",
         num(a.ask),
         hex(&a.resource),
         num(a.time_left)
@@ -1064,7 +1099,7 @@ fn every_heal_file_reads_as_its_meaning_and_writes_back_or_is_refused_by_name() 
             Err(e) => panic!("{e}"),
         }
     }
-    assert!(good == 85 && bad == 201, "{good} good and {bad} bad files");
+    assert!(good == 90 && bad == 205, "{good} good and {bad} bad files");
 }
 
 #[test]

@@ -380,7 +380,7 @@ test('ANSWER: each code\'s fields round trip, and only with their code', () => {
     [{ ...base, stage: 2 }, 'NotZero', 'stage 2, named but not built'],
     [{ ...base, code: 27 }, 'BadCode', 'code 27, which 11.7 does not name'],
     [{ ...base, code: 255 }, 'BadCode', 'code 255'],
-    [{ ...base, code: 147, skipped: true }, 'BadCode', 'an unnamed code before the flags'],
+    [{ ...base, code: 148, skipped: true }, 'BadCode', 'an unnamed code before the flags'],
     [{ ...base, code: 256 }, 'Unencodable', 'code 256'],
     [{ ...base, retryAfter: 5 }, 'Unencodable', 'a retry after with done'],
     [{ ...base, code: 140 }, 'Unencodable', 'no-leader with no retry after'],
@@ -461,7 +461,7 @@ const ELEVEN_SEVEN: Record<number, string> = {
   120: 'config', 121: 'config-differs', 122: 'dir-held', 123: 'wrong-project', 124: 'wrong-cluster', 125: 'bucket-collision',
   126: 'no-server-here', 127: 'unbound', 128: 'admin-only', 129: 'dir-condemned', 130: 'group-tainted', 131: 'dir-version',
   132: 'journal-unreadable',
-  140: 'no-leader', 141: 'moved', 142: 'retry', 143: 'end', 144: 'gap', 145: 'stale-attempt', 146: 'empty',
+  140: 'no-leader', 141: 'moved', 142: 'retry', 143: 'end', 144: 'gap', 145: 'stale-attempt', 146: 'empty', 147: 'dropped',
 }
 
 // SHAPES 7.5's ANSWER fields 6 to 8 and 13, and the codes each rides with, by name: retry after
@@ -476,7 +476,7 @@ const RIDES: Record<'retryAfter' | 'where' | 'current' | 'home', (code: number) 
 }
 
 test('ANSWER: each code SHAPES 11.7 names reads with the fields 7.5 gives it, and no other code reads', () => {
-  assert.equal(Object.keys(ELEVEN_SEVEN).length, 77)
+  assert.equal(Object.keys(ELEVEN_SEVEN).length, 78)
   const base: Answer = { ask: 3, stage: 0, code: 0, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, check: null, home: null }
   const given = { retryAfter: 250, where: '10.0.0.2:7000', current: { epoch: 0, seq: 5 }, home: 2 }
   const fields = Object.keys(RIDES) as (keyof typeof RIDES)[]
@@ -505,7 +505,7 @@ test('ANSWER: each code SHAPES 11.7 names reads with the fields 7.5 gives it, an
       putRefuses(putAnswer, { ...a, [f]: carried.includes(f) ? null : given[f] }, 'Unencodable', `code ${code}: ${f}`)
     }
   }
-  assert.equal(named, 78)
+  assert.equal(named, 79)
 })
 
 test('the link writers refuse a text that is not a string, and a list that is not a list, as Unencodable', () => {
@@ -544,7 +544,7 @@ test('ANSWER: the read refuses by wire\'s names, in wire\'s order', () => {
   refuses(() => readAnswer(0, body('03' + '01' + '00')), 'NotZero')
   refuses(() => readAnswer(0, body('03' + '02' + '1b')), 'NotZero')
   refuses(() => readAnswer(0, body('03' + '00' + '1b')), 'BadCode')
-  refuses(() => readAnswer(1, body('03' + '00' + '93')), 'BadCode')
+  refuses(() => readAnswer(1, body('03' + '00' + '94')), 'BadCode')
   refuses(() => readAnswer(0, body('03' + '00' + 'ff')), 'BadCode')
   refuses(() => readAnswer(1, body('03' + '00' + '32' + '0050')), 'BadFlags')
   refuses(() => readAnswer(64, body('03' + '00' + '00')), 'BadFlags')

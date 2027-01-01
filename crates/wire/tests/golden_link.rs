@@ -206,7 +206,7 @@ const CASES: &[&str] = &[
     "bad-msg-answer-result-key-twice",
     "bad-msg-answer-code-27",
     "bad-msg-answer-code-69",
-    "bad-msg-answer-code-147",
+    "bad-msg-answer-code-148",
     "bad-msg-answer-code-255",
     "bad-msg-answer-code-76",
     "bad-msg-answer-code-89",

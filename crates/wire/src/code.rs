@@ -131,9 +131,11 @@ pub const RETRY: u8 = 142;
 pub const END: u8 = 143;
 /// `gap`: a stream's numbers skipped one.
 pub const GAP: u8 = 144;
+/// `dropped`: the resource is being removed, or is gone (spec/DROP.md).
+pub const DROPPED: u8 = 147;
 
-/// Whether a code is 0, done, or one of the 77 SHAPES 11.7 names.
+/// Whether a code is 0, done, or one of the 78 SHAPES 11.7 names.
 #[must_use]
 pub const fn is_named(code: u8) -> bool {
-    matches!(code, 0..=26 | 50..=60 | 70..=75 | 90..=93 | 100..=109 | 120..=132 | 140..=146)
+    matches!(code, 0..=26 | 50..=60 | 70..=75 | 90..=93 | 100..=109 | 120..=132 | 140..=147)
 }

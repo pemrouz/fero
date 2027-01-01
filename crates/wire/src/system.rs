@@ -11,7 +11,7 @@
 //! ([`Reader::system_record`]) and each body is written by a writer of
 //! its own.
 //!
-//! **The codes** (11.11). 1 to 6 are read here; 7 to 127 are codes a reader
+//! **The codes** (11.11). 1 to 7 are read here; 8 to 127 are codes a reader
 //! must understand and does not ([`Refused::MustUnderstand`]); 128, 129,
 //! 131 and 132 are read here; 130 and 133 to 255 are codes a reader may
 //! skip, given back whole ([`Body::Skipped`]). Code 0 names nothing
@@ -31,12 +31,14 @@
 //! names one peer or more ([`Refused::BadCount`]). A group record's fields
 //! fit its kind, by SHAPES 8's table of kinds ([`Refused::BadGroup`]). A
 //! member's state is 0 or 1, a group record's kind 1 to 4 and a settings
-//! record's gate 0 or 1 ([`Refused::BadCode`]).
+//! record's gate 0 or 1 ([`Refused::BadCode`]); so is a drop record's kind, 1
+//! to 3, and its group is 0 but for kind 2 ([`Refused::BadGroup`]).
 //!
 //! **The ask of kind 6.** A group's leader sends its group record to the
-//! home group in an `ASK` whose fields 5 to 8, 10 and 19 are 0, field 11
+//! home group, and a client or a group's leader a drop record (spec/DROP.md),
+//! in an `ASK` whose fields 5 to 8, 10 and 19 are 0, field 11
 //! 0, field 12's counts 0, field 13 1, then one field 14 of record kind 4
-//! with body code 2 and no field 15. Field 4 is absent, so flag bit 0 is
+//! with body code 2 or 7 and no field 15. Field 4 is absent, so flag bit 0 is
 //! refused here. An ask has no record length, so the body ends the ask:
 //! a byte after it is refused ([`Refused::Trailing`]). Slice 1's reader
 //! of an `ASK` ([`crate::ask::ask`]) still refuses kind 6.
@@ -73,6 +75,8 @@ pub mod code {
     pub const MEMBERS: u8 = 5;
     /// The resource version taken up.
     pub const VERSION_TAKEN: u8 = 6;
+    /// Drop.
+    pub const DROP: u8 = 7;
     /// The settings.
     pub const SETTINGS: u8 = 128;
     /// The settings version taken up.
@@ -287,6 +291,19 @@ pub struct Recover<'a> {
     pub kept: Peers<'a>,
 }
 
+/// A step of a resource's drop (code 7; spec/DROP.md 6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropStep {
+    /// 1, in every group's log: the group takes no ask from here on. In the
+    /// home log it is the drop's start.
+    Closed,
+    /// 2, in the home log: the group named, not the home group, has applied
+    /// its own [`DropStep::Closed`].
+    Told(u16),
+    /// 3, in the home log, the drop's last: the store holds the id as gone.
+    Gone,
+}
+
 /// A system record's body, by code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Body<'a> {
@@ -307,6 +324,8 @@ pub enum Body<'a> {
     Members(Members<'a>),
     /// 6: the resource version taken up.
     VersionTaken(u8),
+    /// 7: a step of the resource's drop.
+    Drop(DropStep),
     /// 128: the settings.
     Settings(Settings<'a>),
     /// 129: the settings version taken up.
@@ -423,6 +442,17 @@ pub fn put_settings(out: &mut Vec<u8>, s: &Settings<'_>) {
             put_text(out, reason);
         }
     }
+}
+
+/// Appends code 7, a step of a drop.
+pub fn put_drop(out: &mut Vec<u8>, step: DropStep) {
+    let (kind, group) = match step {
+        DropStep::Closed => (1, 0),
+        DropStep::Told(group) => (2, group),
+        DropStep::Gone => (3, 0),
+    };
+    out.extend_from_slice(&[code::DROP, kind]);
+    put_u16(out, group);
 }
 
 /// Appends code 129, the settings version taken up.
@@ -572,7 +602,16 @@ impl<'a> Reader<'a> {
         if r.varint()? != 0 {
             return Err(Refused::NotZero);
         }
-        let body = match r.u8()? {
+        let body = r.system_body()?;
+        let tail = if matches!(body, Body::Skipped { .. }) { &[][..] } else { r.rest() };
+        *self = outer;
+        Ok(System { body, tail })
+    }
+
+    /// A system record's body code and its body.
+    fn system_body(&mut self) -> Result<Body<'a>, Refused> {
+        let r = self;
+        Ok(match r.u8()? {
             0 => return Err(Refused::BadCode),
             code::SLOT_TABLE => Body::SlotTable(r.slot_table()?),
             code::GROUP => Body::Group(r.group_record()?),
@@ -580,7 +619,7 @@ impl<'a> Reader<'a> {
             code::FOLD => Body::Fold { schedule: r.varint()?, fold: r.varint()? },
             code::MEMBERS => {
                 let count = r.varint()?;
-                let from = r;
+                let from = *r;
                 let mut last = None;
                 for _ in 0..count {
                     let p = r.sys_member()?.peer;
@@ -592,7 +631,14 @@ impl<'a> Reader<'a> {
                 Body::Members(Members { count, bytes: r.since(from) })
             }
             code::VERSION_TAKEN => Body::VersionTaken(r.u8()?),
-            7..=127 => return Err(Refused::MustUnderstand),
+            code::DROP => Body::Drop(match (r.u8()?, r.u16()?) {
+                (1, 0) => DropStep::Closed,
+                (2, group @ 1..) => DropStep::Told(group),
+                (3, 0) => DropStep::Gone,
+                (1..=3, _) => return Err(Refused::BadGroup),
+                _ => return Err(Refused::BadCode),
+            }),
+            8..=127 => return Err(Refused::MustUnderstand),
             code::SETTINGS => {
                 let version = r.varint()?;
                 let options = r.value(&mut Keys::new())?;
@@ -615,10 +661,7 @@ impl<'a> Reader<'a> {
                 Body::Placement(p)
             }
             code => Body::Skipped { code, bytes: r.rest() },
-        };
-        let tail = if matches!(body, Body::Skipped { .. }) { &[][..] } else { r.rest() };
-        *self = outer;
-        Ok(System { body, tail })
+        })
     }
 }
 
@@ -632,8 +675,8 @@ pub struct SystemAsk<'a> {
     pub resource: [u8; 16],
     /// Field 9: the time left, in milliseconds.
     pub time_left: u64,
-    /// The group record it carries.
-    pub group: GroupRead<'a>,
+    /// The record it carries: a group record or a step of a drop.
+    pub body: Body<'a>,
     /// Its body code and body, as a system record holds them
     /// ([`put_record`]'s `body`).
     pub record: &'a [u8],
@@ -655,8 +698,8 @@ pub fn put_system_ask(
     end_message(out, at, 0)
 }
 
-/// Appends an `ASK` of kind 6 that carries `record`, a group record's
-/// body code and body as [`put_group`] writes them.
+/// Appends an `ASK` of kind 6 that carries `record`, a group record's or a
+/// drop's body code and body as [`put_group`] and [`put_drop`] write them.
 ///
 /// # Errors
 /// As [`end_message`].
@@ -700,13 +743,14 @@ pub fn is_system_ask(body: &[u8]) -> bool {
 ///
 /// # Errors
 /// [`Refused::BadFlags`] for any flag; [`Refused::BadCode`] for a kind
-/// other than 6, a stage past 2 or a body code other than 2;
+/// other than 6, a stage past 2 a body code other than 2 and 7, or a
+/// drop's last step;
 /// [`Refused::NotZero`] for stage 1 or 2, or a field 5 to 8, 10, 12 or 19
 /// that is not 0 (a call id is named as a hint's is); [`Refused::BadCount`]
 /// for a count other than 1; [`Refused::BadKind`] for a kind byte other
 /// than 0x10;
-/// [`Refused::Trailing`] for bytes after the group record; and as the
-/// readers of each field and of a group record.
+/// [`Refused::Trailing`] for bytes after the record; and as the
+/// readers of each field and of the record.
 pub fn system_ask(flags: u8, body: &[u8]) -> Result<SystemAsk<'_>, Refused> {
     if flags != 0 {
         return Err(Refused::BadFlags);
@@ -752,12 +796,15 @@ pub fn system_ask(flags: u8, body: &[u8]) -> Result<SystemAsk<'_>, Refused> {
         return Err(Refused::BadKind);
     }
     let from = r;
-    if r.u8()? != code::GROUP {
+    if !matches!(r.clone().u8()?, code::GROUP | code::DROP) {
         return Err(Refused::BadCode);
     }
-    let group = r.group_record()?;
+    let body = r.system_body()?;
+    if body == Body::Drop(DropStep::Gone) {
+        return Err(Refused::BadCode);
+    }
     if !r.is_done() {
         return Err(Refused::Trailing);
     }
-    Ok(SystemAsk { ask, resource, time_left, group, record: r.since(from) })
+    Ok(SystemAsk { ask, resource, time_left, body, record: r.since(from) })
 }
