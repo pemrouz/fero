@@ -28,11 +28,12 @@ const PAGES = {
   SHELL: 'spec/SHELL.md', SURFACE: 'spec/SURFACE.md', HEAL: 'spec/HEAL.md', SHAPES: 'spec/SHAPES.md',
   RECORDER: 'spec/RECORDER.md', ROWSTORE: 'spec/ROWSTORE.md',
 }
-const DESIGNS = ['crates/kernel/DESIGN.md', 'server/DESIGN.md', 'client/DESIGN.md', 'server/derive/DESIGN.md']
-const designOf = (file) =>
-  file.startsWith('server/derive/') ? 'server/derive/DESIGN.md'
-    : file.startsWith('server/') || file.startsWith('world/') ? 'server/DESIGN.md'
-      : file.startsWith('client/') ? 'client/DESIGN.md' : 'crates/kernel/DESIGN.md'
+const DESIGNS = ['crates/kernel/DESIGN.md', 'server/DESIGN.md', 'client/DESIGN.md', 'server/derive/DESIGN.md', 'cli/DESIGN.md', 'debug/DESIGN.md']
+/** The design page of the folder a file is in, or of the nearest above it. */
+const designOf = (file, known) => {
+  for (let d = path.posix.dirname(file); d !== '.'; d = path.posix.dirname(d)) if (known.has(`${d}/DESIGN.md`)) return `${d}/DESIGN.md`
+  return file.startsWith('world/') ? 'server/DESIGN.md' : 'crates/kernel/DESIGN.md'
+}
 
 /** `a/b/*` is files right in a/b, `a/**` everything below a, a plain path itself. */
 const matches = (glob, file) => {
@@ -110,11 +111,11 @@ const check = (root, files, conf) => {
     const starts = []
     let text = ''
     for (const line of lines) { starts.push(text.length); text += line.replace(/^\s*(?:\/\/[/!]?|\*|#)?\s*/, '') + ' ' }
-    for (const m of text.matchAll(/\b(SHELL|SURFACE|HEAL|SHAPES|RECORDER|ROWSTORE|DESIGN)(?:\.md)?(?:\]\(([^)]*)\))? (\d+(?:\.\d+)*)/g)) {
-      const [, word, link, section] = m
+    for (const m of text.matchAll(/((?:[\w-]+\/)+)?\b(SHELL|SURFACE|HEAL|SHAPES|RECORDER|ROWSTORE|DESIGN)(?:\.md)?(?:\]\(([^)]*)\))? (\d+(?:\.\d+)*)/g)) {
+      const [, folder, word, link, section] = m, named = `${folder}${word}.md`
       const linked = link && path.posix.normalize(path.posix.join(path.posix.dirname(f), link.replace(/#.*/, '')))
-      // A bare "DESIGN 2.5" is read from where it stands; "the client's DESIGN 2.5" in another folder is right too.
-      const pages = PAGES[word] ? [PAGES[word]] : known.has(linked) ? [linked] : [designOf(f), ...DESIGNS]
+      // "debug/DESIGN.md 2.5" is that page's; a bare "DESIGN 2.5" is read from where it stands; "the client's DESIGN 2.5" in another folder is right too.
+      const pages = PAGES[word] ? [PAGES[word]] : known.has(linked) ? [linked] : known.has(named) ? [named] : [designOf(f, known), ...DESIGNS]
       if (!pages.some((p) => has(p, section))) errors.push(`${f}:${starts.filter((at) => at <= m.index).length}: points at ${word} ${section}, a section ${pages[0]} does not have`)
     }
   }
@@ -137,6 +138,7 @@ if (process.argv.includes('--selftest')) {
     ['a build step named', { 'src/a.ts': '// as it is since S5a\nconst a = 1\n' }, {}, /1 lines of code name the build step/],
     ['a build step\'s pick named', { 'src/a.ts': '// two layers (R4c\'s pick 3)\nconst a = 1\n' }, {}, /1 lines of code name the build step/],
     ['a stage named in a message', { 'src/a.ts': '// slice 1 has one\nconst a = `none in slice 1a`\n' }, {}, /a\.ts:2: a message names a stage/],
+    ['a section that only another page has', { 'b/DESIGN.md': '## 1. One\n', 'src/a.ts': '// b/DESIGN.md 1.2\nconst a = 1\n' }, {}, /points at DESIGN 1\.2, a section b\/DESIGN\.md/],
     ['a section that is gone', { 'src/a.ts': '// DESIGN 1.3\nconst a = 1\n' }, {}, /points at DESIGN 1\.3/],
   ]
   const bad = []
