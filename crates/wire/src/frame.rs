@@ -134,18 +134,18 @@ pub const CREDIT: u8 = 0x34;
 /// and `VOTED`'s bits 0 and 1, `APPEND`'s bits 0, 3 and 4, `APPENDED`'s
 /// bits 0, 1, 3, 4 and 5, and `TIMEOUT-NOW`'s bit 0; and `SUB`'s bit 0, a
 /// fresh read, and bit 1, `DELTA`'s bit 0 and `END`'s bit 0, a whole
-/// resource's place ([`crate::flow`]). `HELLO`, `CREDIT`, `QUIET` and the
-/// directory's four name none.
+/// resource's place ([`crate::flow`]). `HELLO`, `CREDIT`, `QUIET`,
+/// `TRANSFER` and the directory's four name none.
 ///
 /// # Errors
 /// [`Refused::VerbNotYet`] for a verb of SHAPES 11.1's table that is not
 /// read here and is not slice 2's draft. [`Refused::BadVerb`] for any
-/// other code, slice 2's draft verbs among them (`HINT`, `TRANSFER` and
-/// `LEAVE`, HEAL 3.2 and 3.3), which [`crate::link_heal`] and
+/// other code, slice 2's draft verbs among them (`HINT` and `LEAVE`, HEAL
+/// 3.2 and 3.3), which [`crate::link_heal`] and
 /// [`crate::raft_heal`] read but the frame's walk does not take yet.
 pub const fn flags_named(verb: u8) -> Result<u8, Refused> {
     match verb {
-        HELLO | CREDIT | QUIET | ANNOUNCE | WITHDRAW | LOOKUP | LISTING => Ok(0),
+        HELLO | CREDIT | QUIET | TRANSFER | ANNOUNCE | WITHDRAW | LOOKUP | LISTING => Ok(0),
         TIMEOUT_NOW | DELTA | END => Ok(0b1),
         PING => Ok(0b1111),
         VOTE | VOTED => Ok(0b11),

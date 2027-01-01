@@ -124,6 +124,15 @@ impl Drive {
         self.put_read(key, pb::MsgReadIndexResp, index, context.to_vec(), out);
     }
 
+    /// Writes into `out` the ask of the server whose log `key`'s group
+    /// follows for the group itself (DISK 2.14).
+    pub(crate) fn ask_lead(&self, key: Key, out: &mut Vec<u8>) {
+        let (id, group) = (self.id(), Group { resource: key.0, group: key.1 });
+        let head = wire::raft::Head { group, incarnation: 0, from: id, to: id, term: 0 };
+        wire::raft_heal::put(out, &wire::raft_heal::Message { head, verb: wire::raft_heal::Verb::Transfer })
+            .expect("kernel: a TRANSFER is shorter than 4 GiB");
+    }
+
     /// Both ends are of one root, so of one Raft id.
     fn put_read(&self, key: Key, t: pb::MessageType, index: u64, context: Vec<u8>, out: &mut Vec<u8>) {
         let entry = pb::Entry { data: Some(context.into()), ..Default::default() };

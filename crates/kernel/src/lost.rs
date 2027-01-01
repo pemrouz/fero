@@ -20,15 +20,21 @@
 //! here, a client's too, are served from the rows, which its pieces bring
 //! up to date, and every ask of a row goes to the holder. The restore's last piece ends
 //! it, once `io` took the table.
+//!
+//! **Given** (2.14; `give.rs`): a group this server let another start take is
+//! asked for again as one lost is, but its rows here are its holder's to the
+//! last, so what reads them and the table's root calls go on.
 
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::mem;
 
+use wire::code::RETRY;
+
 use crate::found::{name_hash, Dir};
-use crate::lead::UNKNOWN;
+use crate::lead::{NO_LEADER, UNKNOWN};
 use crate::node::{Fact, Node, NodeOut, IN};
-use crate::opens::{Founds, StoreAsk, KEEP, WRITE};
+use crate::opens::{Founds, StoreAsk, GIVE, KEEP, WRITE};
 use crate::resource::made;
 
 /// A table lost or followed, until a copy of it speaks again.
@@ -39,6 +45,8 @@ pub(crate) struct Lost {
     stage: Stage,
     /// The wall time of the loss.
     wall: u64,
+    /// Whether it was given (`give.rs`), and not lost.
+    given: bool,
 }
 
 /// What a table lost waits for.
@@ -66,7 +74,17 @@ impl Lost {
 
     /// Whether its rows here go on as its holder's do.
     pub(crate) fn follows(&self) -> bool {
-        matches!(self.stage, Stage::Follows(_))
+        self.given || matches!(self.stage, Stage::Follows(_))
+    }
+
+    /// What an ask is told while no holder is known: of a group given, the
+    /// next one is on its way.
+    pub(crate) fn nowhere(&self) -> u8 {
+        if self.given {
+            RETRY
+        } else {
+            NO_LEADER
+        }
     }
 }
 
@@ -77,25 +95,45 @@ impl Node {
     /// again at once. From then on the form says what the ask waits for:
     /// the holder, or, with `""`, nothing more, since the table is broken
     /// (2.3). The home group's Node says so each time, the loss too
-    /// (kind 15), so the main thread ends the table's root calls' runs.
+    /// (kind 15), so the main thread ends the table's root calls' runs. Of a
+    /// group given, the holder's name is all that is news.
     pub(crate) fn holder(&mut self, number: u64, address: &str, out: &mut NodeOut) {
         let Some(r) = self.resources.get_mut(&number) else {
             return self.opens.held_by(number, address);
         };
-        let waits = r.lost.as_ref().filter(|l| l.stage == Stage::Asked).map(|l| l.wall);
-        let wall = waits.unwrap_or(self.wall);
-        r.lost = Some(Lost { holder: String::from(address), stage: Stage::Asked, wall });
+        let waits = r.lost.as_mut().filter(|l| l.stage == Stage::Asked);
+        let wall = match waits {
+            Some(l) if l.given && !address.is_empty() => return l.holder = String::from(address),
+            waits => waits.map(|l| l.wall),
+        };
+        let asked = wall.is_some();
+        let wall = wall.unwrap_or(self.wall);
+        r.lost = Some(Lost { holder: String::from(address), stage: Stage::Asked, wall, given: false });
         if r.holds(0) {
             self.opens.said.push((number, wall));
         }
         self.subs_moved(number, address, out);
-        if waits.is_some() {
-            return;
+        if !asked {
+            self.parted(number, WRITE, out);
         }
+        self.roots_unknown(number, out);
+    }
+
+    /// The group of table `number` here is the next holder's from here
+    /// (`give.rs`).
+    pub(crate) fn given(&mut self, number: u64, out: &mut NodeOut) {
+        let r = self.resources.get_mut(&number).expect(IN);
+        r.lost = Some(Lost { holder: String::new(), stage: Stage::Asked, wall: self.wall, given: true });
+        self.parted(number, GIVE, out);
+    }
+
+    /// The copies here of the table numbered `number` close, and the store
+    /// thread is asked for it again, by `form`.
+    fn parted(&mut self, number: u64, form: u8, out: &mut NodeOut) {
         let r = &self.resources[&number];
         let id = r.id;
         let led = r.groups.each_ref().map(|h| h.as_ref().map(|h| h.term.is_some()));
-        out.stores.push(StoreAsk { resource: number, form: WRITE, name: r.name.clone(), id });
+        out.stores.push(StoreAsk { resource: number, form, name: r.name.clone(), id });
         self.drive.as_mut().expect(IN).close(id);
         self.unkept(number);
         let r = self.resources.get_mut(&number).expect(IN);
@@ -120,7 +158,6 @@ impl Node {
             }
             self.fact(None, &id, group, &Fact::Leader { leader: None }, out);
         }
-        self.roots_unknown(number, out);
     }
 
     /// Form 27: the restore of the table numbered `number` goes on with the
@@ -132,11 +169,12 @@ impl Node {
             return;
         }
         let stage = Stage::Follows(name_hash(&self.project, address));
-        r.lost = Some(Lost { holder: String::from(address), stage, wall: self.wall });
+        r.lost = Some(Lost { holder: String::from(address), stage, wall: self.wall, given: false });
         // The reads stand, and a fresh one that waits goes to the holder.
         if let Some(to) = self.moved_to(address) {
             self.rounds_over(number, None, Some(to), out);
         }
+        self.indexes_again(number, out);
     }
 
     /// The link to the server whose log the table numbered `number` follows

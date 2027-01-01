@@ -27,7 +27,7 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::ask::AskKind;
-use wire::frame::{self, Splice, ANSWER, ASK, CREDIT, END, LISTING, PING, SUB};
+use wire::frame::{self, Splice, ANSWER, ASK, CREDIT, END, LISTING, PING, SUB, TRANSFER};
 use wire::link::{put_hello, Hello, Role};
 use wire::num::len64;
 use wire::parts::{Limits, Part, Parts};
@@ -325,10 +325,12 @@ impl Links {
             // A Raft verb (SHAPES 7.4), from a member, read
             // under `links.7`'s bound and naming the link's member and this
             // server (spec/SHELL.md 2.6).
-            // One between two starts of one root is a read index's alone
-            // (spec/DISK.md 2.13).
+            // One between two starts of one root is a read index's alone,
+            // or the ask for a group, which no member sends yet
+            // (spec/DISK.md 2.13, 2.14).
             v if verbs::is_verb(v) => {
-                (l.server.is_some() || verbs::reads(v, p.flags)) && self.take_verb(link, l.peer, v, p.flags, body)
+                let named = if l.server.is_some() { v != TRANSFER } else { verbs::beside(v, p.flags) };
+                named && self.take_verb(link, l.peer, v, p.flags, body)
             }
             // The read refused every other verb.
             _ => false,

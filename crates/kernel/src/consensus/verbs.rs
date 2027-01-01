@@ -22,6 +22,7 @@ use alloc::vec::Vec;
 use raft::raftpb as pb;
 use rule::rule;
 use wire::batch::Checked;
+use wire::frame;
 use wire::raft::{self as verbs, AppendHead, Appended, Data, Head, Kind, Raft as Verb, TimeoutNow, Vote, Voted};
 use wire::tape::Group;
 use wire::{Keys, Refused};
@@ -125,15 +126,19 @@ pub(crate) fn bound() -> u64 {
     rule!("links.7", verbs::MOST, off = u64::MAX)
 }
 
-/// Whether `verb` is one of Raft's (SHAPES 7.4), or `QUIET`, which goes
-/// to its group's copy as they do (spec/HEAL.md 2.9).
+/// Whether `verb` is one of Raft's (SHAPES 7.4), or `QUIET` or `TRANSFER`,
+/// which go to their group's copy as they do (spec/HEAL.md 2.9;
+/// spec/DISK.md 2.14).
 pub(crate) const fn is_verb(verb: u8) -> bool {
-    verbs::is_raft(verb) || verb == wire::frame::QUIET
+    verbs::is_raft(verb) || matches!(verb, frame::QUIET | frame::TRANSFER)
 }
 
-/// Whether a message of `verb` with `flags` asks a read index or gives one.
-pub(crate) const fn reads(verb: u8, flags: u8) -> bool {
-    flags & verbs::READ_INDEX != 0 && matches!(verb, wire::frame::APPEND | wire::frame::APPENDED)
+/// Whether a message of `verb` with `flags` is one that two starts of one
+/// root send each other (spec/DISK.md 2.13, 2.14): a read index asked or
+/// given, or the ask for a group.
+pub(crate) const fn beside(verb: u8, flags: u8) -> bool {
+    let reads = flags & verbs::READ_INDEX != 0 && matches!(verb, frame::APPEND | frame::APPENDED);
+    reads || verb == frame::TRANSFER
 }
 
 /// A member's batch, copied out of its frame into an entry's data, with
@@ -177,7 +182,7 @@ pub(crate) fn check(
     keys: &mut Keys,
     marks: &mut Vec<Option<Checked>>,
 ) -> bool {
-    if verb == wire::frame::QUIET {
+    if matches!(verb, frame::QUIET | frame::TRANSFER) {
         let m = wire::raft_heal::read(verb, flags, body, bound());
         return m.is_ok_and(|m| m.head.from == from && m.head.to == to);
     }

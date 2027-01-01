@@ -274,8 +274,8 @@ impl Node {
         let root = a.kind == AskKind::Call && a.rows.slot(SLOT_MASK).is_none();
         let here = link & LOCAL != 0 || a.kind == AskKind::Hint || root;
         if let Some(l) = self.resources[&number].lost.as_ref().filter(|l| !here || !l.follows()) {
-            let holder = l.holder.clone();
-            let said = if holder.is_empty() { said(a.ask, NO_LEADER) } else { self.sent_on(a.ask, &holder) };
+            let (holder, nowhere) = (l.holder.clone(), l.nowhere());
+            let said = if holder.is_empty() { said(a.ask, nowhere) } else { self.sent_on(a.ask, &holder) };
             self.answer_with(link, &said, owed.then_some(number), None, out);
             return;
         }
@@ -332,6 +332,11 @@ impl Node {
             let to = self.drive.as_ref().expect(crate::node::IN).transferee((self.resources[&number].id, group));
             if to.is_some() && parts.is_some() {
                 self.elsewhere(link, a.ask, to, owed.then_some(number), out);
+                return;
+            }
+            // The group is on its way to another start of this root.
+            if self.gives(number, parts.is_none()) {
+                self.answer_code(link, a.ask, RETRY, owed.then_some(number), out);
                 return;
             }
             // Under `Threads::Group`, an attempt of a session whose lapse is

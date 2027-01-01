@@ -292,13 +292,14 @@ const CASES: &[(&str, Case)] = &[
     ("tape-hand-go", Case::Event(Event::Hand(Hand::Go { link: u32::MAX }))),
     ("tape-hand-holder", Case::Event(Event::Hand(Hand::Holder { resource: 3, address: "127.0.0.1:4000" }))),
     ("tape-hand-follows", Case::Event(Event::Hand(Hand::Follows { resource: 3, address: "127.0.0.1:4000" }))),
+    ("tape-hand-wants", Case::Event(Event::Hand(Hand::Wants { resource: 300 }))),
     ("tape-hand-known", Case::Event(Event::Hand(Hand::Known { sessions: SESSIONS_TWO }))),
     ("tape-hand-taken", Case::Event(Event::Hand(Hand::Taken))),
     ("tape-hand-records", Case::Event(Event::Hand(Hand::Records { resource: 3, index: 300, records: &[9, 8, 7] }))),
     ("bad-tape-hand-form-0", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-form-16", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-form-23", BadEvent(Bad::HandOff)),
-    ("bad-tape-hand-form-28", BadEvent(Bad::HandOff)),
+    ("bad-tape-hand-form-29", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-open-code-4", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-group-2", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-half-reserved", BadEvent(Bad::HandOff)),
@@ -613,6 +614,7 @@ mod json {
             Hand::Follows { resource, address } => {
                 format!("\"form\":\"follows\",\"resource\":{},\"address\":{}", num(resource), text(address))
             }
+            Hand::Wants { resource } => format!("\"form\":\"wants\",\"resource\":{}", num(resource)),
             Hand::Taken => "\"form\":\"taken\"".to_string(),
             Hand::Records { resource, index, records } => format!(
                 "\"form\":\"records\",\"resource\":{},\"index\":{},\"records\":{}",

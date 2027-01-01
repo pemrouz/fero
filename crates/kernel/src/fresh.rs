@@ -101,6 +101,12 @@ impl Node {
         let at = self.ticked.then_some(self.now);
         let p = Point { resource: number, at, index: [None; 2], waits, subs: Vec::new() };
         self.points.insert(point, p);
+        self.indexes(number, point, waits, out);
+    }
+
+    /// Asks for the read index of each group in `waits` for point `point`, of
+    /// its holder where another start of this root holds the table.
+    fn indexes(&mut self, number: u64, point: u64, waits: [bool; 2], out: &mut NodeOut) {
         let id = self.resources[&number].id;
         let groups = (0..2u16).filter(|&g| waits[ix(u32::from(g))]);
         let Some(holder) = self.followed_on(number) else {
@@ -111,6 +117,17 @@ impl Node {
             msg.clear();
             self.drive.as_ref().expect(IN).ask_read((id, g), point, &mut msg);
             self.send(holder, &msg, out);
+        }
+    }
+
+    /// Table `number` has another holder, or this server holds it again: the
+    /// read indexes its points still wait for are asked there, since the last
+    /// holder may have let them go with the group.
+    pub(crate) fn indexes_again(&mut self, number: u64, out: &mut NodeOut) {
+        let wants = |p: &Point| [0, 1].map(|g: usize| p.waits[g] && p.index[g].is_none());
+        let of = self.points.iter().filter(|(_, p)| p.resource == number && wants(p) != [false; 2]);
+        for (point, waits) in of.map(|(&n, p)| (n, wants(p))).collect::<Vec<_>>() {
+            self.indexes(number, point, waits, out);
         }
     }
 

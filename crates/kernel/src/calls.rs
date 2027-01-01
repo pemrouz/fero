@@ -195,6 +195,11 @@ impl Calls {
         self.runs.is_empty()
     }
 
+    /// Whether every running call's handler has ended, its answer waiting.
+    pub(crate) fn ended(&self) -> bool {
+        ix(self.ended) == self.runs.len()
+    }
+
     /// Whether a run of a call of `stream` to the partition `part` is
     /// live: among the running calls, its handler not ended
     /// (`run_stream.rs`). Each run's stream is compared first, then its

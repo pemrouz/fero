@@ -36,7 +36,7 @@
 use alloc::vec::Vec;
 
 use crate::ask::{ask, AskKind};
-use crate::frame::{self, ANSWER, ASK, CREDIT, END, HEAD, LISTING, MESSAGE_HEAD, PING, QUIET, SUB};
+use crate::frame::{self, ANSWER, ASK, CREDIT, END, HEAD, LISTING, MESSAGE_HEAD, PING, QUIET, SUB, TRANSFER};
 use crate::link::Role;
 use crate::num::{ix, len64, Reader};
 use crate::raft;
@@ -228,8 +228,8 @@ fn messages(
             ANSWER if member => {
                 crate::answer::answer(m.flags, m.body, keys)?;
             }
-            QUIET if member => {
-                raft_heal::read(QUIET, m.flags, m.body, limits.bound)?;
+            v @ (QUIET | TRANSFER) if member => {
+                raft_heal::read(v, m.flags, m.body, limits.bound)?;
             }
             v if member && raft::is_raft(v) => {
                 raft::read_within(v, m.flags, m.body, limits.bound, limits.batch)?;

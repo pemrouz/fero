@@ -34,7 +34,7 @@ use crate::node::{Fact, Node, NodeOut, IN};
 pub struct StoreAsk {
     /// The open's number, which the answer names.
     pub resource: u64,
-    /// [`WRITE`], [`CREATE`] or [`KEEP`].
+    /// [`WRITE`], [`CREATE`], [`KEEP`] or [`GIVE`].
     pub form: u8,
     /// The name.
     pub name: String,
@@ -50,6 +50,9 @@ pub const WRITE: u8 = 1;
 pub const CREATE: u8 = 2;
 /// Mark the id kept there; answered "kept".
 pub const KEEP: u8 = 3;
+/// Let the group go (spec/DISK.md 2.14), then ask for its table again as
+/// [`WRITE`] does, and answered as that.
+pub const GIVE: u8 = 4;
 
 /// Where a resource's founding stands on the home group's Node.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -20,8 +20,8 @@ const C: &str = "10.0.0.3:4000";
 
 /// Server 1 in a new life that follows a table at `B`: the table's id, and
 /// the number its restore's next row has.
-struct Follower {
-    t: T,
+pub(super) struct Follower {
+    pub(super) t: T,
     x: [u8; 16],
     next: u64,
 }
@@ -32,7 +32,7 @@ impl Follower {
         Follower::on(after(x), x)
     }
 
-    fn on(mut t: T, x: [u8; 16]) -> Follower {
+    pub(super) fn on(mut t: T, x: [u8; 16]) -> Follower {
         assert_eq!(t.open(NAME), 1);
         t.step(follows(B));
         t.named = x;
@@ -40,7 +40,7 @@ impl Follower {
     }
 
     /// The next piece of the restore: `rows`, and what comes after it.
-    fn piece(&mut self, rows: &[Row], end: Ends) {
+    pub(super) fn piece(&mut self, rows: &[Row], end: Ends) {
         let mut rows = rows.to_vec();
         for (row, chain) in rows.iter_mut().zip(self.next..) {
             row.chain = chain;
@@ -57,7 +57,7 @@ impl Follower {
     }
 
     /// Whether a take of the line answers the open.
-    fn opened(&mut self) -> bool {
+    pub(super) fn opened(&mut self) -> bool {
         items(&self.t.take(1 << 20)).iter().any(|i| i.0 == wire::line::item::OPENED)
     }
 
@@ -92,7 +92,7 @@ fn verbs(t: &T, link: u32) -> Vec<u8> {
 }
 
 /// Form 27: table 1 follows the server at `address`.
-fn follows(address: &str) -> NodeIn<'_> {
+pub(super) fn follows(address: &str) -> NodeIn<'_> {
     NodeIn::Hand(Hand::Follows { resource: 1, address })
 }
 

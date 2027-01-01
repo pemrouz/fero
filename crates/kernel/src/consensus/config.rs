@@ -211,6 +211,12 @@ impl Drive {
         self.copies.get(&key).map(|c| &c.config)
     }
 
+    /// Whether this server is the only voter of `key`'s group, which has no
+    /// learner.
+    pub(crate) fn lone(&self, key: Key) -> bool {
+        self.config(key).is_some_and(|c| c.voters[..] == [self.id()] && c.learners.is_empty())
+    }
+
     /// A copy whose log is empty, and its config too, starts its log with
     /// one config entry naming this server a voter, Raft's bootstrap
     /// (HEAL 2.4, "The config"): a group's founding copy.

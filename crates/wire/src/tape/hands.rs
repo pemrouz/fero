@@ -58,6 +58,9 @@ pub mod hand {
     /// The holder a restore reads after: the address of the live server that
     /// holds the table, from `io` (spec/DISK.md 2.13).
     pub const FOLLOWS: u8 = 27;
+    /// A table followed that this server start should hold: its holder is
+    /// asked for it, from `io` (spec/DISK.md 2.14).
+    pub const WANTS: u8 = 28;
 }
 
 /// One hand-off (SHAPES 10.4, kind 23): what crosses from one kernel thread
@@ -224,6 +227,12 @@ pub enum Hand<'a> {
         /// The holder's address.
         address: &'a str,
     },
+    /// Form 28: this server start should hold the table of resource number
+    /// `resource`, which it follows (spec/DISK.md 2.14).
+    Wants {
+        /// The resource number.
+        resource: u64,
+    },
 }
 
 impl Hand<'_> {
@@ -247,6 +256,7 @@ impl Hand<'_> {
             Hand::Go { .. } => hand::GO,
             Hand::Holder { .. } => hand::HOLDER,
             Hand::Follows { .. } => hand::FOLLOWS,
+            Hand::Wants { .. } => hand::WANTS,
             Hand::Known { .. } => hand::KNOWN,
             Hand::Taken => hand::TAKEN,
             Hand::Records { .. } => hand::RECORDS,
@@ -263,6 +273,7 @@ impl Hand<'_> {
             | Hand::Half { resource, .. }
             | Hand::FreshHalf { resource, .. }
             | Hand::Gone { resource }
+            | Hand::Wants { resource }
             | Hand::Open { resource, .. }
             | Hand::Close { resource }
             | Hand::Fresh { resource, .. }
@@ -283,7 +294,7 @@ impl Hand<'_> {
             }
             Hand::FreshHalf { resource, point, .. } => v(*resource) + v(*point) + 1,
             Hand::Applied { resource, sessions, .. } => v(*resource) + len64(sessions) + 1,
-            Hand::Gone { resource } => v(*resource),
+            Hand::Gone { resource } | Hand::Wants { resource } => v(*resource),
             Hand::Dropped { sub, .. } => 4 + v(*sub),
             Hand::Open { resource, name, options, .. } => {
                 let n = len64(name.as_bytes());
@@ -341,7 +352,7 @@ pub fn put_hand(out: &mut Vec<u8>, h: &Hand<'_>) {
             out.extend_from_slice(sessions);
             out.push(u8::from(*applied));
         }
-        Hand::Gone { resource } => put_varint(out, *resource),
+        Hand::Gone { resource } | Hand::Wants { resource } => put_varint(out, *resource),
         Hand::Dropped { link, sub } => {
             put_u32(out, *link);
             put_varint(out, *sub);
@@ -447,6 +458,7 @@ pub(super) fn hand_body<'a>(b: &mut Reader<'a>, keys: &mut Keys) -> Result<Hand<
         hand::GO => Hand::Go { link: b.u32()? },
         hand::HOLDER => Hand::Holder { resource: b.varint()?, address: b.text()? },
         hand::FOLLOWS => Hand::Follows { resource: b.varint()?, address: b.text()? },
+        hand::WANTS => Hand::Wants { resource: b.varint()? },
         hand::KNOWN => Hand::Known { sessions: session_list(b)? },
         hand::TAKEN => Hand::Taken,
         hand::RECORDS => {

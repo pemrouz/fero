@@ -89,7 +89,7 @@ fn end_entry(bytes: &[u8]) -> Vec<u8> {
 }
 
 /// An int's value bytes.
-fn int(n: i32) -> Vec<u8> {
+pub(super) fn int(n: i32) -> Vec<u8> {
     let mut v = Vec::new();
     put_value(&mut v, &Value::Int(n));
     v
@@ -104,7 +104,7 @@ fn text(s: &str) -> Vec<u8> {
 
 /// An item a take gave, as the main thread reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Up {
+pub(super) enum Up {
     /// Kind 2: the link, then the whole `ASK` message.
     Call(u32, Vec<u8>),
     /// Kind 9, the answer to an own ask.
@@ -116,10 +116,10 @@ enum Up {
 /// A call's end as it went on a link: its link, ask, code, value and
 /// reason.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct End {
+pub(super) struct End {
     link: u32,
-    ask: u64,
-    code: u8,
+    pub(super) ask: u64,
+    pub(super) code: u8,
     result: Option<Vec<u8>>,
     reason: Option<String>,
     /// Where its step wrote: each slot, with its last sequence there.
@@ -149,19 +149,19 @@ impl T {
     }
 
     /// The same, of one that stands.
-    fn over(&mut self, g: u16, call: (u32, u64), end: (u8, &[u8]), numbers: &[u64]) {
+    pub(super) fn over(&mut self, g: u16, call: (u32, u64), end: (u8, &[u8]), numbers: &[u64]) {
         assert_eq!(self.end_said(g, call, end, numbers), said::STANDS);
     }
 
     /// A take that hands the kind 10: both groups of `NAME` are held and
     /// applied from their open, and the main thread knows the resource.
-    fn held(&mut self) {
+    pub(super) fn held(&mut self) {
         assert!(items(&self.take(1 << 16)).iter().any(|i| i.0 == 10));
     }
 
     /// A take's items, as the main thread reads them, notices (kind 7)
     /// passed over: these rows read calls and answers.
-    fn ups(&mut self) -> Vec<Up> {
+    pub(super) fn ups(&mut self) -> Vec<Up> {
         let mut keys = Keys::new();
         let mut out = Vec::new();
         for (kind, body) in items(&self.take(1 << 16)).into_iter().filter(|i| i.0 != 7) {
@@ -189,7 +189,7 @@ impl T {
     }
 
     /// The last step's `ANSWER`s, each with its value and its reason.
-    fn ends(&self) -> Vec<End> {
+    pub(super) fn ends(&self) -> Vec<End> {
         let mut keys = Keys::new();
         let mut out = Vec::new();
         for (link, f) in &self.out.frames {
@@ -214,7 +214,7 @@ impl T {
 
     /// The last step's one batch, of group `g`, committed: the answers
     /// that commit sent.
-    fn place(&mut self, g: u16) -> Vec<End> {
+    pub(super) fn place(&mut self, g: u16) -> Vec<End> {
         let batch = self.proposed();
         assert_eq!(batch.len(), 1, "one batch proposed");
         assert_eq!(batch[0].0, g);
@@ -224,7 +224,7 @@ impl T {
 }
 
 /// A call's end, done, with its value.
-fn ended(link: u32, ask: u64, value: Vec<u8>) -> End {
+pub(super) fn ended(link: u32, ask: u64, value: Vec<u8>) -> End {
     End { link, ask, code: DONE, result: Some(value), reason: None, places: None }
 }
 

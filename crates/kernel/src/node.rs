@@ -589,6 +589,10 @@ pub struct Node {
     /// `#sessions`' leader half: the lease tables, the lapse writer and
     /// the sessions lapsed.
     pub(crate) sessions: Sessions,
+    /// The group handed over to another start of this root, and the time one
+    /// may take (`give.rs`).
+    pub(crate) giving: Option<crate::give::Giving>,
+    pub(crate) election_ms: u64,
     /// The thread's free space (spec/HEAL.md 2.11; `space.rs`).
     pub(crate) gauge: crate::space::Gauge,
     /// Under `Threads::Group`, this thread's number; none under `One`.
@@ -694,6 +698,8 @@ impl Node {
             drive,
             readings: Readings::new(count),
             sessions: Sessions::new(&o.seed, o.session_ms, o.election_ms),
+            giving: None,
+            election_ms: o.election_ms,
             gauge: crate::space::Gauge::default(),
             thread: match o.threads {
                 Threads::One => None,
@@ -987,6 +993,9 @@ impl Node {
             self.seal(clock, out);
         }
         self.settle(clock, out);
+        if self.giving.is_some() && self.give(out) {
+            self.settle(clock, out);
+        }
         self.spend(out);
         self.lost_lead(out);
         self.flush(out);
@@ -1214,7 +1223,13 @@ impl Node {
             }
             Fact::Read { index, point } => self.read_index(number, group, index, point, out),
             Fact::Committed { .. } => self.load(number, group),
-            Fact::Gained { .. } => self.sessions_lead(number, group, true),
+            Fact::Gained { .. } => {
+                self.sessions_lead(number, group, true);
+                // Taken from another start of this root, which has its points'.
+                if d.is_some_and(|d| d.lone((*id, group))) {
+                    self.indexes_again(number, out);
+                }
+            }
             Fact::Lost => {
                 self.sessions_lead(number, group, false);
                 self.checks.lost(number, group);
@@ -1439,16 +1454,22 @@ impl Node {
     }
 
     /// The Raft verbs the last frame brought from a member,
-    /// each into its copy, or the read index another start of this root
-    /// asked or gave (`consensus/voice.rs`). One for a resource not open
-    /// here, or a group past 1, is dropped: a peer may open a resource first
-    /// (spec/SHELL.md 2.6).
+    /// each into its copy, or what another start of this root asked or gave:
+    /// a read index (`consensus/voice.rs`) or a group (`give.rs`). One for a
+    /// resource not open here, or a group past 1, is dropped: a peer may
+    /// open a resource first (spec/SHELL.md 2.6).
     fn verbs_in(&mut self) {
+        let mut wanted = None;
         let d = self.drive.as_mut().expect(IN);
         let mut marks = self.links.marks().iter();
         for (link, verb, flags, body) in self.links.verbs() {
             if verb == wire::frame::QUIET {
                 d.quiet_take(flags, body);
+                continue;
+            }
+            if verb == wire::frame::TRANSFER {
+                let m = wire::raft_heal::read(verb, flags, body, u64::MAX);
+                wanted = Some(m.expect("kernel: a TRANSFER the link's read took reads again").head.group);
                 continue;
             }
             let (g, m) = crate::consensus::verbs::read(verb, flags, body, &mut marks)
@@ -1461,6 +1482,9 @@ impl Node {
                 self.grow.answer((g.resource, g.group), crate::consensus::answers(&m, term), self.now);
                 d.step((g.resource, g.group), m);
             }
+        }
+        if let Some(group) = wanted {
+            self.asked_for(group);
         }
     }
 
