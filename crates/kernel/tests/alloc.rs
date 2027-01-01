@@ -856,7 +856,7 @@ mod room {
                     durable: [0; 3],
                 };
                 for n in 0..3u32 {
-                    ring.step(n, NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
+                    ring.step(n, NodeIn::Line(LineCall::Open { name: NAME, options: IN_GROUPS }));
                     for m in (0..3u32).filter(|&m| m != n) {
                         let h = hello(Role::Member, IDS[m as usize]);
                         ring.step(n, NodeIn::LinkUp { link: m + 1, hello: &h });

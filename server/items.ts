@@ -30,9 +30,10 @@ import { Reader } from '../client/src/codec/num.ts'
 import { readId16 } from '../client/src/codec/cursor.ts'
 import { SLOTS } from '../client/src/codec/slot.ts'
 import { type End, readEnd } from '../client/src/codec/flow.ts'
-import { type Answer, readAnswer } from '../client/src/codec/answer.ts'
+import { type Answer, GROUPED, type Shape, readAnswer } from '../client/src/codec/answer.ts'
 import { type Ask, readAsk } from '../client/src/codec/ask.ts'
 import { ANSWER, ASK, MESSAGE_HEAD } from '../client/src/codec/frame.ts'
+import { type Rows, rowsAt } from '../client/src/shape.ts'
 import type { Look } from './check.ts'
 
 export const BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, AGAIN = 8, ANSWERS = 9, OPENED = 10, ENDED = 11, FRESH = 12, MORE = 13, WAITS = 15, CHECK = 16
@@ -51,7 +52,7 @@ export type Item =
   | { kind: typeof NOTICES, group: Group, notices: Uint8Array }
   | { kind: typeof AGAIN, group: Group, rows: Uint8Array }
   | { kind: typeof ANSWERS, link: number, ask: number, message: Uint8Array, said: Answer }
-  | { kind: typeof OPENED, number: number, id: Uint8Array, runs: number, layout: SlotRun[], rows: number }
+  | { kind: typeof OPENED, number: number, id: Uint8Array, runs: number, layout: SlotRun[], rows: number, holds: Rows }
   | { kind: typeof ENDED, sub: number, end: End }
   | { kind: typeof FRESH, point: number, reached: boolean }
   | { kind: typeof WAITS, number: number, since: number }
@@ -137,8 +138,10 @@ const body = (kind: number, b: Uint8Array, at: number): Item => {
       }
       if (next !== SLOTS) fail(at, kind, `a layout that ends at slot ${next}`)
       const rows = r.varint()
-      if (!r.done()) fail(at, kind, 'bytes after the row count')
-      return { kind, number, id, runs, layout, rows }
+      const shape = r.u8()
+      if (shape > GROUPED) fail(at, kind, `rows of shape ${shape}`)
+      if (!r.done()) fail(at, kind, 'bytes after the shape')
+      return { kind, number, id, runs, layout, rows, holds: rowsAt(shape as Shape) }
     }
     case ENDED: {
       const sub = r.varint()

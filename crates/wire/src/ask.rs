@@ -80,6 +80,7 @@
 
 use alloc::vec::Vec;
 
+use crate::answer::Shape;
 use crate::change::{put_change, Change, Step, Type};
 use crate::num::Reader;
 use crate::num::{put_u16, put_varint};
@@ -789,13 +790,13 @@ fn room_form(rows: u64, path: u64, ty: Type, first: Option<u8>, no_guard: bool) 
 /// `count` less one, each a write with bit 6 clear, their bytes kept in
 /// the first's [`Write::next`] (SHAPES 7.5 field 13 above 1). A tied one
 /// needs a `stream` a lease may bind ([`tie_stream`]). Whether any is
-/// tied.
+/// tied, and the shapes every one fits.
 fn batch<'a>(
     r: &mut Reader<'a>,
     item: &mut Item<'a>,
     (count, stream): (u64, u64),
     keys: &mut Keys,
-) -> Result<bool, Refused> {
+) -> Result<(bool, u8), Refused> {
     let Item::Write(first) = item else { return Err(Refused::BadCount) };
     if first.marked {
         return Err(Refused::BadMark);
@@ -809,7 +810,7 @@ fn batch<'a>(
         return Err(Refused::BadOp);
     }
     let from = *r;
-    let mut tied = false;
+    let (mut tied, mut fits) = (false, Shape::ALL);
     // Each write takes a byte at least, so a count past the bytes left
     // ends in a refusal, never in a long loop.
     for _ in 1..count {
@@ -834,9 +835,10 @@ fn batch<'a>(
             tie_stream(stream)?;
             tied = true;
         }
+        fits &= Shape::of_write(w.change.rows().left(), false);
     }
     first.next = r.since(from);
-    Ok(tied)
+    Ok((tied, fits))
 }
 
 /// An `ASK`'s kind (SHAPES 7.5 field 2), of those slice 1 reads.
@@ -1037,6 +1039,10 @@ pub struct Ask<'a> {
     /// 1, spec/SURFACE.md 5.17), its first or a later one of a batch: the
     /// door's one look before it asks whether the session is known.
     pub tied: bool,
+    /// The shapes whose rows every key of the ask can name, shape `s` as
+    /// bit `s` ([`Shape`]): the door's one look at how many steps they have
+    /// (`resource-shape.1`).
+    pub fits: u8,
     /// Field 18, for a call.
     pub call: Option<Call<'a>>,
 }
@@ -1133,7 +1139,7 @@ pub fn ask<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Ask<'a>, Re
     let path = r.steps()?;
     let count = r.varint()?;
     let no_path = rows.left() == 0 && path.left() == 0;
-    let mut tied = false;
+    let (mut tied, mut fits) = (false, Shape::ALL);
     let (item, call) = match kind {
         AskKind::Write => {
             if count == 0 || call_id == 0 {
@@ -1148,8 +1154,12 @@ pub fn ask<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Ask<'a>, Re
                 tie_stream(stream)?;
             }
             check_mark(stream, item.marked())?;
+            if let Item::Write(w) = &item {
+                fits = Shape::of_write(w.change.rows().left(), w.room);
+            }
             if count > 1 {
-                tied |= batch(&mut r, &mut item, (count, stream), keys)?;
+                let more = batch(&mut r, &mut item, (count, stream), keys)?;
+                (tied, fits) = (tied | more.0, fits & more.1);
             }
             (Some(item), None)
         }
@@ -1163,6 +1173,7 @@ pub fn ask<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Ask<'a>, Re
             if rows.left() == 0 && (number != 0 || floor != 0 || before != 0) {
                 return Err(Refused::NotZero);
             }
+            fits = Shape::of_call(rows.left());
             let method = r.text()?;
             let arg = r.value(keys)?;
             (None, Some(Call { method, arg }))
@@ -1201,6 +1212,7 @@ pub fn ask<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Ask<'a>, Re
         count,
         item,
         tied,
+        fits,
         call,
     })
 }

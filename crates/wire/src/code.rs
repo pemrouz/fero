@@ -22,6 +22,9 @@ pub const BAD_ARG: u8 = 7;
 pub const FIELD_TTL: u8 = 8;
 /// `too-large`: a write no batch takes (`links.4`).
 pub const TOO_LARGE: u8 = 11;
+/// `bad-path`: a key whose row has more or fewer steps than its resource's
+/// rows (`resource-shape.1`).
+pub const BAD_PATH: u8 = 4;
 /// `room-too-large`: a room write whose records could never fit one empty
 /// batch (`room-write.2`).
 pub const ROOM_TOO_LARGE: u8 = 12;

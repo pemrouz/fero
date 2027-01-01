@@ -26,6 +26,23 @@ pub mod saved;
 pub mod saves;
 pub mod writer;
 
+/// Call 8's options for rows in groups, `{ rows: 'grouped' }`: what a test
+/// whose row keys have two steps opens with.
+pub const IN_GROUPS: &[u8] = b"\x08\x01\x04rows\x07\x07grouped";
+
+/// What a test opens `name` with: rows in groups, but for `#sessions`, whose
+/// rows are plain.
+pub fn options_of(name: &str) -> &'static [u8] {
+    if name.starts_with('#') {
+        &[8, 0]
+    } else {
+        IN_GROUPS
+    }
+}
+
+/// The same for a stream, `{ rows: false }`.
+pub const NO_ROWS: &[u8] = b"\x08\x01\x04rows\x03";
+
 /// The names `raft_door.rs` and `threads.rs` open, each founded in an
 /// earlier life, so each opens at once (spec/HEAL.md 2.3, "Wired in Node
 /// and `io`").

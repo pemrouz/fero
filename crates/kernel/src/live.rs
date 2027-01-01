@@ -246,11 +246,17 @@ impl Node {
     }
 
     /// The group a `SUB` on `link` names: the number of its resource, 0 for
-    /// one not open, or lost, which names no `flow` group, so `flow` ends it
-    /// `retry`. The app reads one this server follows here.
+    /// one not open, lost, or closing for another word ([`differs`]), which
+    /// names no `flow` group, so `flow` ends it `retry`. The app reads one
+    /// this server follows here.
+    ///
+    /// [`differs`]: crate::resource::Resource::differs
     fn named(&self, link: LinkId, s: &wire::flow::Sub<'_>) -> GroupNo {
         let here = |l: &Lost| link.local && l.follows();
-        let held = self.ids.get(&s.resource).filter(|n| self.resources[n].lost.as_ref().is_none_or(here));
+        let held = self.ids.get(&s.resource).filter(|n| {
+            let r = &self.resources[n];
+            r.lost.as_ref().is_none_or(here) && !r.differs()
+        });
         let res = held.map_or(0, |&n| group_no(n, s.group).res);
         GroupNo { res, group: s.group }
     }

@@ -39,6 +39,7 @@ import type { Holder } from '../client/src/opens.ts'
 import { SERVER_KEYS, badName, serverKey } from '../client/src/opening.ts'
 import { liveClient } from '../client/src/live.ts'
 import { pathOf } from '../client/src/key.ts'
+import { type Rows, isRows, sayRows } from '../client/src/shape.ts'
 import { sameBytes } from '../client/src/codec/num.ts'
 import { type Ack, type Handle } from '../client/src/handle.ts'
 import { type Asks, type Founding, type Main, currentMain, openingOf } from './main.ts'
@@ -81,7 +82,7 @@ const votersOf = (name: string, o: Readonly<Record<string, unknown>>, founding: 
   const k = outside(o, TAKEN)
   if (k !== undefined) return refused('config', name, { detail: `the option ${k}`, hint: SERVER_KEYS.includes(k) ? `Leave ${k} out: it is not built yet.` : `Leave ${k} out: a server's open takes ${TAKEN.join(', ')}.` })
   if (o['listen'] !== undefined && typeof o['listen'] !== 'boolean') return refused('config', name, { detail: 'listen that is not true or false' })
-  if (o['rows'] !== undefined && typeof o['rows'] !== 'boolean') return refused('config', name, { detail: 'rows that is not true or false' })
+  if (!isRows(o['rows'])) return refused('config', name, { detail: "rows that is not true, false or 'grouped'" })
   if (o['rows'] === false && o['methods'] !== undefined) return refused('config', name, { detail: 'methods with rows: false' })
   const copies = o['copies']
   // A group has three copies at most, and a server with none can not read or write yet (spec/DISK.md 6, D4).
@@ -199,7 +200,7 @@ const optionsOf = (name: string, o: Readonly<Record<string, unknown>>, founding:
   const methods = methodsOf(name, o['methods'])
   if (methods instanceof FeroError) return methods
   const check = checkOf(name, o['check'])
-  return check instanceof FeroError ? check : { rows: o['rows'] !== false, methods, check }
+  return check instanceof FeroError ? check : { rows: (o['rows'] ?? true) as Rows, methods, check }
 }
 
 /** Opens `name` on the main thread `m`. */
@@ -213,7 +214,7 @@ const openOn = (m: Main, name: string, o: Readonly<Record<string, unknown>>): Pr
   const options = openingOf(asks)
   const first = m.first(name)
   if (first !== undefined && first.rows !== rows) {
-    return Promise.reject(refused('config', name, { detail: `rows: ${String(rows)}, where its first open in this life gave rows: ${String(first.rows)}` }))
+    return Promise.reject(refused('config', name, { detail: `${sayRows(rows)}, where its first open in this life gave ${sayRows(first.rows)}` }))
   }
   // Node refuses plain writes, and holds them for a check, by what the first open gave it (METHODS pick 15).
   if (first !== undefined && (m.isOpen(name) ? methods !== null || check !== null : !sameBytes(options, first.options))) {

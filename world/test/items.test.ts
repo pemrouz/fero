@@ -39,6 +39,7 @@ const opened = body((w) => {
   w.u16(0); w.varint(2048); w.u16(0); w.u32(0)
   w.u16(2048); w.varint(2048); w.u16(1); w.u32(0)
   w.varint(0)
+  w.u8(2)
 })
 
 test('kinds 3, 7 and 10 read whole, each item named', () => {

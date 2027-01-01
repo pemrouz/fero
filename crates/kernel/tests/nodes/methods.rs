@@ -20,7 +20,7 @@ pub(super) fn options(methods: &str) -> Vec<u8> {
     let field = |n: &str, v| (String::from(n), v);
     let mut out = Vec::new();
     let all = vec![
-        field("rows", Value::Bool(true)),
+        field("rows", Value::Text("grouped".into())),
         field("methods", Value::Text(methods.into())),
         field("other", Value::Int(1)),
     ];
@@ -120,7 +120,7 @@ fn t2_with_methods_an_own_write_is_judged_and_a_call_goes_up() {
 
 #[test]
 fn t2_with_no_names_a_client_s_plain_write_goes() {
-    for none in [options(""), Vec::new()] {
+    for none in [options(""), IN_GROUPS.to_vec()] {
         let mut t = opened(Threads::One, &none);
         t.client(1);
         t.gain(0, 1);

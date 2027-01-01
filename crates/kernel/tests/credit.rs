@@ -34,6 +34,7 @@ extern crate alloc;
 mod common;
 
 use common::peers::{self, framed, hello, part, Peers, Raft};
+use common::IN_GROUPS;
 use flow::LinkId;
 use kernel::{name_hash, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape, Threads};
 use wire::answer::Member;
@@ -161,7 +162,7 @@ impl T {
     fn led_of(o: &NodeOpts<'_>) -> T {
         let mut t = T::of(o);
         t.step(NodeIn::LinkUp { link: LINK, hello: &hello(Role::Client, [0; 16]) });
-        t.step(NodeIn::Line(LineCall::Open { name: ORDERS, options: &[8, 0] }));
+        t.step(NodeIn::Line(LineCall::Open { name: ORDERS, options: IN_GROUPS }));
         assert_eq!(t.out.line, 1);
         t.gain(ORDERS, 0);
         t
@@ -530,7 +531,7 @@ impl T {
     /// as its heartbeat says, on the harness's member link.
     fn followed() -> T {
         let mut t = T::dialed(Threads::One, peers::DIALS);
-        t.step(NodeIn::Line(LineCall::Open { name: ORDERS, options: &[8, 0] }));
+        t.step(NodeIn::Line(LineCall::Open { name: ORDERS, options: IN_GROUPS }));
         t.heartbeat(peers::key_of(ORDERS, 0), 1, 1);
         t
     }

@@ -18,6 +18,7 @@ mod quiet;
 mod relay;
 mod route;
 mod saves;
+mod shape;
 mod space;
 mod step;
 mod subs;
@@ -29,6 +30,7 @@ use crate::common::{
     self,
     golden::{golden, golden_names, golden_said, hex},
     peers::{self, hello, Peers, Raft},
+    IN_GROUPS, NO_ROWS,
 };
 
 use core::panic::AssertUnwindSafe;
@@ -500,8 +502,13 @@ impl T {
         t
     }
 
+    /// Opens `name` with rows in groups, as [`w`] writes them.
     fn open(&mut self, name: &str) -> u64 {
-        self.step(NodeIn::Line(LineCall::Open { name, options: &[8, 0] }));
+        self.open_as(name, IN_GROUPS)
+    }
+
+    fn open_as(&mut self, name: &str, options: &[u8]) -> u64 {
+        self.step(NodeIn::Line(LineCall::Open { name, options }));
         self.out.line
     }
 

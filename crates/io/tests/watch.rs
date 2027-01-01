@@ -225,7 +225,14 @@ fn an_end_before_the_picture_ends_the_watcher() {
         let mut check = Vec::new();
         let layout = [wire::answer::Run { first: 0, len: 4096, group: 0 }];
         let groups = [wire::answer::Group { number: 0, incarnation: 0, members: &[], leader: 255 }];
-        wire::answer::put_check_answer(&mut check, &[0x5a; 16], wire::frame::VERSION, 0, &layout, &groups);
+        wire::answer::put_check_answer(
+            &mut check,
+            &[0x5a; 16],
+            (wire::frame::VERSION, 0),
+            &layout,
+            &groups,
+            wire::answer::Shape::Rows,
+        );
         let check = wire::Reader::new(&check).check_answer().expect("a check answer reads");
         let done = wire::answer::Answer { check: Some(check), ..wire::answer::Answer::of(1, wire::answer::DONE) };
         let mut f = Vec::new();

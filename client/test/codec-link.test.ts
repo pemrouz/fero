@@ -7,7 +7,7 @@ import { endMessage, readMessage } from '../src/codec/frame.ts'
 import { type Hello, type Ping, putHello, readHello, readPing } from '../src/codec/link.ts'
 import { type Ask, type AskBody, type AskHead, type AskNumbers, beginAsk, encodeAskCall, encodeAskItem, putAsk, putAskBody, readAsk } from '../src/codec/ask.ts'
 import { isNamed } from '../src/codec/code.ts'
-import { type Answer, type CheckAnswer, type Group, hasCurrent, hasHome, hasRetry, hasWhere, readAnswer } from '../src/codec/answer.ts'
+import { type Answer, type CheckAnswer, type Group, GROUPED, STREAM, hasCurrent, hasHome, hasRetry, hasWhere, readAnswer } from '../src/codec/answer.ts'
 import { again, hex, bytes, putRefuses, refuses, write } from './bytes.ts'
 import { putAnswer, putPing } from './server-half.ts'
 
@@ -334,6 +334,7 @@ test('ANSWER: each code\'s fields round trip, and only with their code', () => {
       { number: 0, incarnation: 0, leader: 1, members: [{ peer: 1n, id: id(1), address: '10.0.0.1:7000' }, { peer: 2n ** 64n - 1n, id: id(2), address: 'b' }] },
       { number: 1, incarnation: 3, leader: 255, members: [] },
     ],
+    shape: GROUPED,
   }
   const answers: Answer[] = [
     base,
@@ -525,7 +526,7 @@ test('the link writers refuse a text that is not a string, and a list that is no
   const base: Answer = { ask: 3, stage: 0, code: 0, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, check: null, home: null }
   const group: Group = { number: 0, incarnation: 0, leader: 0, members: [{ peer: 1n, id: id(1), address: 'a' }] }
   const layout = [{ first: 0, len: 4096, group: 0 }]
-  const checkAnswer: CheckAnswer = { resource: R, version: 1, incarnation: 0, layout, groups: [group] }
+  const checkAnswer: CheckAnswer = { resource: R, version: 1, incarnation: 0, layout, groups: [group], shape: STREAM }
   assert.deepEqual(again(putAnswer, readAnswer, { ...base, check: checkAnswer }), { ...base, check: checkAnswer })
   for (const [a, what] of [
     [{ ...base, code: 141, retryAfter: 0, where: NaS }, 'a where that is a number'],
@@ -579,7 +580,7 @@ test('ANSWER: the read refuses by wire\'s names, in wire\'s order', () => {
   const whole = '01' + run('0000', '8020', '0000')
   const group = (number: string, members = '00', leader = 'ff'): string => number + '00' + members + leader
   const member = (peer: string): string => peer + '07'.repeat(16) + '0161'
-  const check = (layout: string, groups = '01' + group('0000')): Uint8Array => body('03' + '00' + '00' + '07'.repeat(16) + '01' + '00' + layout + groups)
+  const check = (layout: string, groups = '01' + group('0000'), shape = '00'): Uint8Array => body('03' + '00' + '00' + '07'.repeat(16) + '01' + '00' + layout + groups + shape)
   assert.equal(readAnswer(2, check(whole))?.check?.layout[0]?.len, 4096)
   refuses(() => readAnswer(2, check('01' + '0000' + '8020' + '0000' + '00000001')), 'NotZero')
   refuses(() => readAnswer(2, check('01' + run('0100', 'ff1f', '0000'))), 'BadLayout')
@@ -593,6 +594,10 @@ test('ANSWER: the read refuses by wire\'s names, in wire\'s order', () => {
   refuses(() => readAnswer(2, check('01' + '0000' + '00' + '0000' + '00000001')), 'NotZero')
   refuses(() => readAnswer(2, check(whole, '01' + group('0000', '00', '00'))), 'BadCode')
   assert.equal(readAnswer(2, check(whole))?.check?.groups[0]?.leader, 255)
+  // What rows it holds: one of three, and always there.
+  assert.equal(readAnswer(2, check(whole, undefined, '02'))?.check?.shape, GROUPED)
+  refuses(() => readAnswer(2, check(whole, undefined, '03')), 'BadCode')
+  refuses(() => readAnswer(2, check(whole, undefined, '')), 'PastEnd')
   // Groups rise; members rise by peer id; each run's group is listed.
   const halves = '02' + run('0000', '8010', '0000') + run('0008', '8010', '0100')
   assert.equal(readAnswer(2, check(halves, '02' + group('0000') + group('0100')))?.check?.groups.length, 2)
@@ -618,7 +623,7 @@ test('ANSWER: the read refuses by wire\'s names, in wire\'s order', () => {
   // incarnation and a group's.
   const W53 = '8080808080808010'
   const numbered = (f: { ask?: string, incarnation?: string, group?: string }, tail = ''): Uint8Array =>
-    body((f.ask ?? '03') + '00' + '00' + '07'.repeat(16) + '01' + (f.incarnation ?? '00') + whole + '01' + '0000' + (f.group ?? '00') + '00' + 'ff' + tail)
+    body((f.ask ?? '03') + '00' + '00' + '07'.repeat(16) + '01' + (f.incarnation ?? '00') + whole + '01' + '0000' + (f.group ?? '00') + '00' + 'ff' + '00' + tail)
   for (const f of [{ ask: W53 }, { incarnation: W53 }, { group: W53 }]) {
     assert.equal(readAnswer(2, numbered(Object.fromEntries(Object.keys(f).map((k) => [k, '01'])))).check?.groups.length, 1)
     refuses(() => readAnswer(2, numbered(f)), 'UnsafeNumber', JSON.stringify(f))

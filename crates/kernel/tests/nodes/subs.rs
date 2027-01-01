@@ -85,8 +85,13 @@ pub(super) fn end_msg(sub: u64) -> Vec<u8> {
 impl T {
     /// A Node with `dials`, `NAME` open as resource 1.
     pub(super) fn dialed(dials: Dials) -> T {
+        T::dialed_as(dials, IN_GROUPS)
+    }
+
+    /// The same, `NAME` opened with `options`.
+    pub(super) fn dialed_as(dials: Dials, options: &[u8]) -> T {
         let mut t = T::made(&NodeOpts { dials, ..OPTS });
-        assert_eq!(t.open(NAME), 1);
+        assert_eq!(t.open_as(NAME, options), 1);
         t
     }
 

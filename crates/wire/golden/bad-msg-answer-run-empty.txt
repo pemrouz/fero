@@ -1,7 +1,7 @@
 = {"form":"answer","refused":"BadLayout"}
 21                                               # SHAPES 7.2 field 1 verb: 0x21, ANSWER (11.1)
 02                                               # SHAPES 7.2 field 2 flags: bit 1 check
-c2 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 194 bytes of body
+c3 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 195 bytes of body
 03                                               # SHAPES 7.5 ANSWER field 1 ask number: 3
 00                                               # SHAPES 7.5 ANSWER field 2 stage: 0
 00                                               # SHAPES 7.5 ANSWER field 3 code: 0, done
@@ -31,3 +31,4 @@ c2 00 00 00                                      # SHAPES 7.2 field 3 length: u3
 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03  # SHAPES 7.5 ANSWER field 12 resource check answer: (5) member: member id, id16
 0d 31 30 2e 30 2e 30 2e 33 3a 37 30 30 30        # SHAPES 7.5 ANSWER field 12 resource check answer: (5) member: address, text, "10.0.0.3:7000"
 ff                                               # SHAPES 7.5 ANSWER field 12 resource check answer: (5) leader hint: 255, none
+00                                               # SHAPES 7.5 ANSWER field 12 resource check answer: (6) what rows it holds, u8, 0, rows

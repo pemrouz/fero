@@ -23,6 +23,7 @@ use alloc::collections::BTreeMap;
 use common::ask::{add, batch, obj, op, remove, set, text, v, Ask, What, O};
 use common::draw::Seeded;
 use common::peers::{self, appended, framed, hello, key_of, part, Peers, Raft};
+use common::IN_GROUPS;
 use kernel::flow::Ask as From;
 use kernel::{name_hash, Feed, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape, Threads};
 use wire::answer::Member;
@@ -115,7 +116,7 @@ impl T {
             told: BTreeMap::new(),
         };
         t.step(NodeIn::LinkUp { link: LINK, hello: &hello(Role::Client, [0; 16]) });
-        t.step(NodeIn::Line(LineCall::Open { name: ORDERS, options: &[8, 0] }));
+        t.step(NodeIn::Line(LineCall::Open { name: ORDERS, options: IN_GROUPS }));
         t.gain(ORDERS, 0);
         t
     }

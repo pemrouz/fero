@@ -55,6 +55,7 @@ import { Writer, sameBytes } from '../client/src/codec/num.ts'
 import { putValue } from '../client/src/codec/value.ts'
 import { BAD_PATH, END_CODE, NO_SUCH_METHOD } from '../client/src/codec/code.ts'
 import { depthOf } from '../client/src/key.ts'
+import { type Rows, otherRows } from '../client/src/shape.ts'
 import { type End, putEnd, readSub } from '../client/src/codec/flow.ts'
 import { ASK, MESSAGE_HEAD, SUB, beginFrame, putMessage, readFrame, sealFrame } from '../client/src/codec/frame.ts'
 import type { Client, ClientOptions } from '../client/src/client.ts'
@@ -67,19 +68,19 @@ export const TAKE_ROOM = 1 << 20
 /** fero's server files, as their URL's prefix, for the fault printer's place. */
 export const SERVER_ROOT: string = new URL('./', import.meta.url).href
 
-/** What an open says of its resource, checked: whether it keeps rows, its methods (2.9) and its check (spec/RULES.md). */
-export interface Asks { readonly rows: boolean, readonly methods: Methods | null, readonly check: Check | null }
+/** What an open says of its resource, checked: what rows it holds, its methods (2.9) and its check (spec/RULES.md). */
+export interface Asks { readonly rows: Rows, readonly methods: Methods | null, readonly check: Check | null }
 const PLAIN: Asks = { rows: true, methods: null, check: null }
 
 /**
- * What an open gives call 8, as a value's bytes: `rows: false` for a stream (`stream-rows.1`),
+ * What an open gives call 8, as a value's bytes: its `rows` when not plain (`resource-shape.1`),
  * the names of `methods`, for the plain writes Node refuses (spec/METHODS.md pick 15), and `check:
  * true` for writes that wait for one (spec/RULES.md). Node reads no other (2.10, check 8).
  */
 export const openingOf = ({ rows, methods, check }: Asks): Uint8Array => {
   const names = namesOf(methods)
   const w = new Writer(8)
-  putValue(w, { ...(rows ? {} : { rows }), ...(names === '' ? {} : { methods: names }), ...(check === null ? {} : { check: true }) })
+  putValue(w, { ...(rows === true ? {} : { rows }), ...(names === '' ? {} : { methods: names }), ...(check === null ? {} : { check: true }) })
   return w.copy()
 }
 
@@ -207,7 +208,7 @@ export class Main {
   /** The resources this life closed, by name: a kind 2 gathered before a close can come after it. */
   readonly #closedNames = new Set<string>()
   /** What each name's first open in this life gave: kept past a close, as `#closedNames` keeps names (2.10, check 8). */
-  readonly #first = new Map<string, { readonly rows: boolean, readonly options: Uint8Array }>()
+  readonly #first = new Map<string, { readonly rows: Rows, readonly options: Uint8Array }>()
   readonly #closedIds: Uint8Array[] = []
   readonly #byNumber = new Map<number, Res>()
   readonly #readers = new Map<number, { reader: LocalReader, resource: Uint8Array, group: number }>()
@@ -593,6 +594,15 @@ export class Main {
         r.id = it.id.slice()
         r.layout = it.layout
         this.#reacting = true
+        // Another server opened it first, with other rows. Node serves none of it here, so it
+        // closes, and this open is as one never made: the next may say the log's word.
+        // Off, it goes on with its own word.
+        if (rule('resource-shape.1', () => it.holds !== r.asks.rows, false)) {
+          this.#first.delete(r.name)
+          r.fail(otherRows(r.name, r.asks.rows, it.holds))
+          void this.close(r.name)
+          return
+        }
         r.done()
         return
       }
@@ -776,8 +786,7 @@ export class Main {
   leads(group: Group): { leads: boolean, term: number } | undefined { return this.#leads.get(groupKey(group)) }
 
   /**
-   * Opens `name` as a server's resource: call 8 while it is not open, a stream's with `rows`
-   * false, else the open already made, whatever `asks` says (open.ts checks it first). Gives a
+   * Opens `name` as a server's resource: call 8 while it is not open, else the open already made, whatever `asks` says (open.ts checks it first). Gives a
    * promise that settles once kind 10 names its number.
    */
   open(name: string, asks = PLAIN): Promise<void> {
@@ -806,8 +815,8 @@ export class Main {
     return r
   }
 
-  /** What `name`'s first open in this life gave, closed since or not: whether it keeps rows, and call 8's options; undefined before that open. */
-  first(name: string): { readonly rows: boolean, readonly options: Uint8Array } | undefined { return this.#first.get(name) }
+  /** What `name`'s first open in this life gave, closed since or not: what rows it said, and call 8's options; undefined before that open. */
+  first(name: string): { readonly rows: Rows, readonly options: Uint8Array } | undefined { return this.#first.get(name) }
 
   /** Whether `name` is open. */
   isOpen(name: string): boolean { return this.#byName.has(name) }

@@ -466,6 +466,7 @@ const putCheckAnswer = (w: Writer, c: CheckAnswer): boolean => {
     listed.add(number)
   }
   if (c.layout.some((run) => !listed.has(run.group))) throw new Refused('BadLayout', 'a run whose group is not listed')
+  w.u8(c.shape)
   return wide
 }
 

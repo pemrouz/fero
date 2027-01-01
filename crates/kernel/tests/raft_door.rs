@@ -34,7 +34,7 @@ mod common;
 mod restores;
 use common::golden::{golden_names, golden_said};
 use common::peers::{framed, hello};
-use common::KNOWN;
+use common::{IN_GROUPS, KNOWN};
 use restores::{a_life_after, a_life_before};
 
 /// This server, number 0, and its two peers, numbers 1 and 2.
@@ -222,7 +222,7 @@ impl T {
             out: NodeOut::default(),
             journal: BTreeMap::new(),
         };
-        t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
+        t.step(NodeIn::Line(LineCall::Open { name: NAME, options: IN_GROUPS }));
         assert_eq!(t.out.line, 1);
         assert_eq!(t.up(TO_PEER, Role::Member, PEER), []);
         assert_eq!(t.up(TO_OTHER, Role::Member, OTHER), []);
@@ -600,7 +600,7 @@ fn golden_peer() -> T {
         out: NodeOut::default(),
         journal: BTreeMap::new(),
     };
-    t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
+    t.step(NodeIn::Line(LineCall::Open { name: NAME, options: IN_GROUPS }));
     assert_eq!(t.up(TO_PEER, Role::Member, PEER), []);
     t
 }
@@ -702,7 +702,7 @@ impl Three {
             clients: vec![Vec::new(); 3],
         };
         for n in 0..3u32 {
-            c.step(n, NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
+            c.step(n, NodeIn::Line(LineCall::Open { name: NAME, options: IN_GROUPS }));
             for m in (0..3u32).filter(|&m| m != n) {
                 let h = hello(Role::Member, IDS[m as usize]);
                 c.step(n, NodeIn::LinkUp { link: m + 1, hello: &h });
@@ -1489,7 +1489,7 @@ fn d20_a_reopen_restores_its_copies_from_the_journal() {
     assert_eq!(t.node.group(1, 0).unwrap().0.applied(), 1);
     assert_eq!(kinds(&mut t), [10]);
     t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
-    t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
+    t.step(NodeIn::Line(LineCall::Open { name: NAME, options: IN_GROUPS }));
     assert_eq!(t.out.line, 2);
     assert_eq!(t.out.restores, [Restore { resource: id(), last, group: None, anew: true }]);
     assert_eq!(t.node.kept(2, 0), None, "no copy before the restore's last piece");
@@ -1524,10 +1524,10 @@ fn d20_a_close_during_a_restore_drops_it() {
     t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
     t.durable(1);
     t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
-    t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
+    t.step(NodeIn::Line(LineCall::Open { name: NAME, options: IN_GROUPS }));
     assert_eq!(t.out.restores, [Restore { resource: id(), last: 1, group: None, anew: true }]);
     t.step(NodeIn::Line(LineCall::Close { resource: 2 }));
-    t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
+    t.step(NodeIn::Line(LineCall::Open { name: NAME, options: IN_GROUPS }));
     assert_eq!(t.out.restores, [Restore { resource: id(), last: 1, group: None, anew: true }], "asked again");
     let rows: Vec<Row> = t.journal.values().cloned().collect();
     t.step(NodeIn::Boot { group: g0(), first: 1, last: 1, end: Ends::Last, rows: &rows });
@@ -1581,7 +1581,7 @@ fn d21_link_pings_1_a_member_link_s_first_frame_is_a_ping() {
         out: NodeOut::default(),
         journal: BTreeMap::new(),
     };
-    t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
+    t.step(NodeIn::Line(LineCall::Open { name: NAME, options: IN_GROUPS }));
     assert_eq!(t.up(TO_PEER, Role::Member, PEER), []);
     assert_eq!(t.sent(), [(TO_PEER, V::Other(frame::PING))]);
     assert_eq!(t.up(7, Role::Client, [0; 16]), []);
@@ -2236,7 +2236,7 @@ fn d35_a_reopen_s_notices_past_the_take_room_are_told_in_parts() {
         let mut buf = vec![0; 1 << 16];
         t.step(NodeIn::Line(LineCall::Take(&mut buf)));
         t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
-        t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
+        t.step(NodeIn::Line(LineCall::Open { name: NAME, options: IN_GROUPS }));
         let last = *t.journal.keys().last().unwrap();
         assert_eq!(t.out.restores, [Restore { resource: id(), last, group: None, anew: true }]);
         let rows: Vec<Row> = t.journal.values().cloned().collect();

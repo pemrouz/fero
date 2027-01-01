@@ -172,10 +172,10 @@ impl N {
         asks
     }
 
-    /// One ask of `items`, `(name, tied)`, each a whole-row set of the row
-    /// `[part, name]` of group 0's partition, in `stream`, number `number`:
-    /// a batch, its ask number.
-    pub fn batch(&mut self, name: &str, items: &[(&str, bool)], stream: u64, number: u64) -> u64 {
+    /// One ask of a whole-row set of group 0's partition for each of
+    /// `tied`, whether it is tied, in `stream`, number `number`: a batch,
+    /// its ask number.
+    pub fn batch(&mut self, name: &str, tied: &[bool], stream: u64, number: u64) -> u64 {
         let ask = self.ask;
         self.ask += 1;
         let head = AskHead {
@@ -192,15 +192,15 @@ impl N {
             before: number - 1,
             stage: 0,
             path: NO_PATH,
-            count: items.len() as u64,
+            count: tied.len() as u64,
         };
         let mut m = Vec::new();
         let at = begin_ask(&mut m, &head);
         let part = peers::part(0);
         let mut v = Vec::new();
         put_value(&mut v, &Value::Int(1));
-        for &(row, tied) in items {
-            let rows = [Step::Text(&part), Step::Text(row)];
+        let rows = [Step::Text(&part)];
+        for &tied in tied {
             if tied {
                 put_ask_tied_write(&mut m, false, Type::Update, &rows, &[], None, Some(&v), Guard::None, 0, None);
             } else {
@@ -301,7 +301,7 @@ fn a_batch_tied_past_its_first_item_meets_the_door() {
     n.gain(ORDERS, 0);
     let s = session(0, 1);
     n.gain(SESSIONS, peers::group_of(&lease(s)));
-    let items = [("x", false), ("y", true)];
+    let items = [false, true];
     let a = n.batch(ORDERS, &items, s, 1);
     assert_eq!(n.said(a), Some(RETRY), "a session not known, tied on its second item");
     assert_eq!(n.proposed(ORDERS, 0), 0, "judged by no group, logged nowhere");

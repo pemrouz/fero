@@ -174,6 +174,7 @@ const checkAnswerOf = (c: J): CheckAnswer => ({
     number: Number(g.number), incarnation: Number(g.incarnation), leader: Number(g.leader),
     members: g.members.map((m: J) => ({ peer: BigInt(m.peer), id: idOf(m.id), address: m.address })),
   })),
+  shape: Number(c.shape) as CheckAnswer['shape'],
 })
 const checkAnswerJson = (c: CheckAnswer): J => ({
   resource: hex(c.resource), version: String(c.version), incarnation: String(c.incarnation),
@@ -182,6 +183,7 @@ const checkAnswerJson = (c: CheckAnswer): J => ({
     number: String(g.number), incarnation: String(g.incarnation), leader: String(g.leader),
     members: g.members.map((m) => ({ peer: String(m.peer), id: hex(m.id), address: m.address })),
   })),
+  shape: String(c.shape),
 })
 
 const answerOf = (m: J): Answer => ({

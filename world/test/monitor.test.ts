@@ -1051,7 +1051,7 @@ const hint = (n: number) => (w: Writer) => putAsk(w, {
 })
 const checked = (n: number, id: Uint8Array) => (w: Writer) => putAnswer(w, {
   ask: n, stage: 0, code: 0, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null,
-  check: { resource: id, version: 1, incarnation: 0, layout: [{ first: 0, len: 4096, group: 0 }], groups: [{ number: 0, incarnation: 0, members: [{ peer: 1n, id: ID, address: 'a:1' }], leader: 255 }] }, home: null,
+  check: { resource: id, version: 1, incarnation: 0, layout: [{ first: 0, len: 4096, group: 0 }], groups: [{ number: 0, incarnation: 0, members: [{ peer: 1n, id: ID, address: 'a:1' }], leader: 255 }], shape: 0 }, home: null,
 })
 
 test('directory (1): a check\'s answer naming another id than the world founded the resource with is red; its own id, green', () => {

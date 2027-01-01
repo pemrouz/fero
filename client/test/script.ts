@@ -38,7 +38,7 @@ import { crc32, crcUpdate } from '../src/codec/crc.ts'
 import { type Hello, putHello, readHello, readPing } from '../src/codec/link.ts'
 import { type Ask, type AskItem, encodeAskItem, readAsk } from '../src/codec/ask.ts'
 import { BACKPRESSURE, DONE, END_CODE } from '../src/codec/code.ts'
-import { type Answer, type CheckAnswer, hasCurrent, hasRetry, hasWhere } from '../src/codec/answer.ts'
+import { type Answer, type CheckAnswer, ROWS, hasCurrent, hasRetry, hasWhere } from '../src/codec/answer.ts'
 import { slotOfStep, slotOfText } from '../src/codec/slot.ts'
 import { type Change, type Step } from '../src/codec/change.ts'
 import { type LogRecord } from '../src/codec/record.ts'
@@ -62,6 +62,7 @@ export const layout = (lead0 = 0, lead1 = 1): CheckAnswer => {
     resource: id16(0x5e), version: 1, incarnation: 1,
     layout: [{ first: 0, len: 2048, group: 0 }, { first: 2048, len: 2048, group: 1 }],
     groups: [{ number: 0, incarnation: 1, members, leader: lead0 }, { number: 1, incarnation: 1, members, leader: lead1 }],
+    shape: ROWS,
   }
 }
 

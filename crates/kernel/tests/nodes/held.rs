@@ -555,27 +555,26 @@ fn n_held_a_walk_stopped_at_the_bound_asks_for_a_step() {
 /// A picture of one row finds it by its key: a one-time read and a
 /// partition's link in a resource of one level walk one place whatever the
 /// group holds, a row removed is one place with nothing to write, and a
-/// key never written is none. Once a key has two steps a partition may
-/// hold more rows than one, and the walk is the whole group's.
+/// key never written is none.
 #[test]
 fn n_held_a_picture_of_one_row_walks_one_place() {
-    let mut t = T::dialed(DIALS);
+    let mut t = T::dialed_as(DIALS, &[8, 0]);
     t.gain(0, 1);
     t.client(3);
     let parts: Vec<String> = (0..).map(|k| format!("p{k}")).filter(|p| slot(p) < 2048).take(1201).collect();
     let (gone, parts) = parts.split_last().unwrap();
     let mut n = 0;
-    let mut one = |p: &str, row: &'static str, remove: bool| {
+    let mut one = |p: &str, remove: bool| {
         n += 1;
-        W { part: p.into(), row, remove, value: 7, stream: 1000 + n, ..w(n, 0, 1).plain() }
+        W { part: p.into(), row: "", remove, value: 7, stream: 1000 + n, ..w(n, 0, 1).plain() }
     };
-    let asks: Vec<W> = parts.iter().map(|p| one(p, "", false)).collect();
+    let asks: Vec<W> = parts.iter().map(|p| one(p, false)).collect();
     for chunk in asks.chunks(400) {
         t.send(3, chunk);
         t.ack(T::key(0));
     }
-    let (first, dead, last) = (&parts[0], &parts[700], &parts[1199]);
-    t.send(3, &[one(dead, "", true)]);
+    let dead = &parts[700];
+    t.send(3, &[one(dead, true)]);
     t.ack(T::key(0));
     t.client(4);
     let mut sub = 0;
@@ -604,14 +603,10 @@ fn n_held_a_picture_of_one_row_walks_one_place() {
         put_steps(&mut b, &steps.iter().map(|s| Step::Text(s)).collect::<Vec<_>>());
         b
     };
-    for p in [first, last] {
+    for p in [&parts[0], &parts[1199]] {
         assert_eq!(read(&mut t, p), (vec![key(&[p])], 1), "{p}");
     }
     assert_eq!(read(&mut t, dead), (vec![], 1), "a row removed");
     assert_eq!(read(&mut t, gone), (vec![], 0), "a key never written");
-    t.send(3, &[one(last, "r", false)]);
-    t.ack(T::key(0));
-    assert_eq!(read(&mut t, last), (vec![key(&[last]), key(&[last, "r"])], 1201), "a partition of two rows");
-    assert_eq!(read(&mut t, first), (vec![key(&[first])], 1201));
     t.done();
 }

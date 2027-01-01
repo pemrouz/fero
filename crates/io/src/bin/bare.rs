@@ -308,10 +308,12 @@ mod linux {
             st.store(true, Ordering::Release);
             main.unpark();
         });
-        let opened = s.call(Call::Open { name: resource, options: vec![8, 0] });
+        // In groups, as `load`'s rows are: `{ rows: 'grouped' }`.
+        let options = b"\x08\x01\x04rows\x07\x07grouped".to_vec();
+        let opened = s.call(Call::Open { name: resource, options: options.clone() });
         let mut numbers = vec![opened.line];
         for name in switch("FERO_BARE_MORE").iter().flat_map(|v| v.split(',')) {
-            numbers.push(s.call(Call::Open { name: name.into(), options: vec![8, 0] }).line);
+            numbers.push(s.call(Call::Open { name: name.into(), options: options.clone() }).line);
         }
         // A take's room: the main thread's 1 MiB (server/main.ts). A reopen's
         // notices past it come in parts (SHELL 2.8).

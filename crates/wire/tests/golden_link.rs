@@ -227,6 +227,8 @@ const CASES: &[&str] = &[
     "bad-msg-answer-members-fall",
     "bad-msg-answer-member-twice",
     "bad-msg-answer-leader",
+    "bad-msg-answer-shape-3",
+    "bad-msg-answer-no-shape",
     "msg-answer-granted",
     "msg-answer-conflict-grant-1",
     "msg-answer-conflict-item",
@@ -538,10 +540,11 @@ fn check_answer(c: &CheckAnswer<'_>) -> String {
         )
     }));
     format!(
-        "{{\"resource\":{},\"version\":{},\"incarnation\":{},\"layout\":{layout},\"groups\":{groups}}}",
+        "{{\"resource\":{},\"version\":{},\"incarnation\":{},\"layout\":{layout},\"groups\":{groups},\"shape\":{}}}",
         hex(&c.resource),
         num(c.version),
         num(c.incarnation),
+        num(c.shape as u8),
     )
 }
 

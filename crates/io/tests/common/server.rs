@@ -48,9 +48,14 @@ pub fn led_within(o: Opts, ms: u64) -> Server {
     s
 }
 
-/// Opens resource `name` with no options: its number.
+/// Call 8's options for rows in groups, `{ rows: 'grouped' }`: the tests'
+/// row keys have two steps.
+pub const IN_GROUPS: &[u8] = b"\x08\x01\x04rows\x07\x07grouped";
+
+/// Opens resource `name`, the sessions' rows plain: its number.
 pub fn open(s: &Server, name: &str) -> u64 {
-    s.call(Call::Open { name: name.into(), options: vec![8, 0] }).line
+    let options = if name == "#sessions" { &[8, 0] } else { IN_GROUPS };
+    s.call(Call::Open { name: name.into(), options: options.to_vec() }).line
 }
 
 /// A take's items (SHAPES 10.3): each one's kind and body.

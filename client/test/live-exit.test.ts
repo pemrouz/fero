@@ -182,7 +182,7 @@ const serverProc = async (port: number, killOnWrite: boolean, pushAfterSub = fal
     '        const check = a.check === null ? null : {',
     '          resource: new Uint8Array(16).fill(a.check.name.length), version: 1, incarnation: 1,',
     '          layout: [{ first: 0, len: 2048, group: 0 }, { first: 2048, len: 2048, group: 1 }],',
-    '          groups: [0, 1].map((number) => ({ number, incarnation: 1, members: [{ peer: 1n, id: new Uint8Array(16).fill(1), address }], leader: 0 })),',
+    '          groups: [0, 1].map((number) => ({ number, incarnation: 1, members: [{ peer: 1n, id: new Uint8Array(16).fill(1), address }], leader: 0 })), shape: 0,',
     '        }',
     '        const write = a.kind === \'write\'',
     '        putAnswer(out, { ask: a.ask, stage: 0, code: 0, version: write ? { epoch: 0, seq: 1 + a.ask } : null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, check, home: null })',

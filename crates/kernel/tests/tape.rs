@@ -27,7 +27,7 @@
 //! binary, which must fail (RP1 to RP4; the kernel's DESIGN 5.4, gate 10).
 
 mod common;
-use common::kept;
+use common::{kept, IN_GROUPS};
 
 use common::golden::{golden, hex};
 use common::peers::{self, framed, hello, hello_to, Peers, Raft};
@@ -539,7 +539,7 @@ fn the_fault_table_ends_with_the_input_that_panicked() {
         ),
         (
             vec![
-                NodeIn::Line(LineCall::Open { name: "orders", options: &[8, 0] }),
+                NodeIn::Line(LineCall::Open { name: "orders", options: IN_GROUPS }),
                 NodeIn::Boot { group: journal[0].group, first: 1, last: 2, end: Ends::Last, rows: &journal },
             ],
             Event::Boot { group: journal[0].group, first: 1, last: 2, end: Ends::Last },
@@ -562,7 +562,7 @@ fn the_fault_table_ends_with_the_input_that_panicked() {
 /// end, its entry row handed out in that step.
 fn sealed(id: &[u8; 16]) -> Vec<u8> {
     let mut t = T::new(1 << 20);
-    t.step(NodeIn::Line(LineCall::Open { name: "orders", options: &[8, 0] }));
+    t.step(NodeIn::Line(LineCall::Open { name: "orders", options: IN_GROUPS }));
     t.elect((*id, 0), 1);
     let h = hello(Role::Client, [0; 16]);
     t.step(NodeIn::LinkUp { link: 1, hello: &h });
@@ -623,7 +623,7 @@ fn a_read_a_listen_and_a_close_of_a_resource_open_go_on_the_tape() {
     let mut out = NodeOut::default();
     let mut buf = [0u8; 64];
     let ops = hex("0201010275310102ac02");
-    node.step(NodeIn::Line(LineCall::Open { name: "orders", options: &[8, 0] }), &mut tape, &mut out);
+    node.step(NodeIn::Line(LineCall::Open { name: "orders", options: IN_GROUPS }), &mut tape, &mut out);
     assert_eq!(out.line, 1);
     node.step(
         NodeIn::Line(LineCall::Read { resource: 1, form: 1, operands: &ops, buf: &mut buf }),
@@ -633,7 +633,7 @@ fn a_read_a_listen_and_a_close_of_a_resource_open_go_on_the_tape() {
     node.step(NodeIn::Line(LineCall::Listen { resource: 1, on: true, fields: &[0] }), &mut tape, &mut out);
     node.step(NodeIn::Line(LineCall::Close { resource: 1 }), &mut tape, &mut out);
     let want = [
-        Event::Open { name: "orders", options: &[8, 0] },
+        Event::Open { name: "orders", options: IN_GROUPS },
         Event::Read { resource: 1, room: 64, form: 1, operands: &ops },
         Event::Listen { resource: 1, on: true, fields: &[0] },
         Event::Close { resource: 1 },
@@ -732,7 +732,7 @@ fn the_digest_folds_frames_rows_and_filled_bytes() {
     }
     let f = framed(&msgs);
     let client = hello(Role::Client, [0; 16]);
-    t.step(NodeIn::Line(LineCall::Open { name: "orders", options: &[8, 0] }));
+    t.step(NodeIn::Line(LineCall::Open { name: "orders", options: IN_GROUPS }));
     // The gain: a peer's `TIMEOUT-NOW`, the durable mark, its `VOTED`, the
     // own entry's mark and its `APPENDED`, each step checked.
     t.elect((id, 0), 1);
@@ -759,7 +759,7 @@ fn the_digest_folds_frames_rows_and_filled_bytes() {
 fn the_digest_folds_a_fresh_points_read_indexes() {
     let mut t = T::new(1);
     let id = name_hash("shop", "orders");
-    t.step(NodeIn::Line(LineCall::Open { name: "orders", options: &[8, 0] }));
+    t.step(NodeIn::Line(LineCall::Open { name: "orders", options: IN_GROUPS }));
     let number = t.out.line;
     t.elect((id, 0), 1);
     t.heartbeat((id, 1), 1, 1);

@@ -36,7 +36,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use wire::answer::{Answer as Said, DONE};
+use wire::answer::{Answer as Said, Shape, DONE};
 use wire::ask::ask as read_ask;
 use wire::frame::{flags_named, ASK};
 use wire::line::{health, item, NOTES_VERB, ROOT_END_VERB, WORD_VERB};
@@ -465,6 +465,9 @@ impl Node {
             methods,
             lost: None,
             checked: option(options, b"check") == Some(&[TRUE]),
+            said: shape_of(options),
+            shape: shape_of(options),
+            unheard: false,
         };
         self.resources.insert(number, r);
         self.touch(number);
@@ -476,6 +479,7 @@ impl Node {
         self.next = self.next.max(number + 1);
         let home = only != Some(1);
         let gate = home && self.home_gate(number, id, name, options, founds);
+        self.resources.get_mut(&number).expect(crate::node::IN).unheard = gate;
         // A copy of each group starts (spec/SHELL.md 2.6).
         self.drive.as_mut().expect(crate::node::IN).open(id, only, (gate, founds && home), [0; 2]);
         self.announce_opened(number, out);
@@ -881,6 +885,7 @@ impl Node {
                     b.extend_from_slice(&[0; 4]);
                 }
                 put_varint(b, rows);
+                b.push(r.shape as u8);
             });
         }
         self.opens.said(&mut items);
@@ -948,7 +953,7 @@ pub(crate) fn put_group(out: &mut Vec<u8>, id: &[u8; 16], group: u16) {
 fn copy_of(id: [u8; 16], group: u16, key: &crate::index::Key, whole: bool, options: &[u8]) -> Held {
     let mut held = made(id, group, key);
     held.g.expiry.hook.whole = whole;
-    held.g.keep_rows(option(options, b"rows") != Some(&[FALSE]));
+    held.g.keep_rows(shape_of(options) != Shape::Stream);
     held
 }
 
@@ -957,6 +962,15 @@ fn copy_of(id: [u8; 16], group: u16, key: &crate::index::Key, whole: bool, optio
 fn option<'a>(options: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
     let Ok(Part::Object(fields)) = part(options) else { return None };
     fields.find(name).ok().flatten()
+}
+
+/// What rows an open with `options` says its resource holds.
+pub(crate) fn shape_of(options: &[u8]) -> Shape {
+    match option(options, b"rows") {
+        Some(&[FALSE]) => Shape::Stream,
+        Some(v) if reason(v) == "grouped" => Shape::Grouped,
+        _ => Shape::Rows,
+    }
 }
 
 /// The settings a founding logs: call 8's `options` but for `methods` and

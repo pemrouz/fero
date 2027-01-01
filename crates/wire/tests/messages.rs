@@ -11,7 +11,9 @@ mod link_common;
 
 use draw::Rng;
 use link_common::again;
-use wire::answer::{self, put_answer, put_check_answer, put_granted, Answer, Grant, Group, Member, Run as LayoutRun};
+use wire::answer::{
+    self, put_answer, put_check_answer, put_granted, Answer, Grant, Group, Member, Run as LayoutRun, Shape,
+};
 use wire::ask::{
     self, begin_ask, put_ask_mark, put_ask_marked_write, put_ask_write, put_call, AskHead, AskKind, AskParts, Check,
     Guard, Item, NO_PATH,
@@ -175,7 +177,7 @@ fn corpus() -> Vec<Vec<u8>> {
     ];
     let layout = [LayoutRun { first: 0, len: 2048, group: 0 }, LayoutRun { first: 2048, len: 2048, group: 1 }];
     let mut check = Vec::new();
-    put_check_answer(&mut check, &RES, 1, 0, &layout, &groups);
+    put_check_answer(&mut check, &RES, (1, 0), &layout, &groups, Shape::Grouped);
     let check = Reader::new(&check).check_answer().unwrap();
     put_answer(&mut m, &Answer { version: None, check: Some(check), ..done }).unwrap();
     all.push(core::mem::take(&mut m));
@@ -315,7 +317,14 @@ fn corpus() -> Vec<Vec<u8>> {
         .unwrap();
     all.push(core::mem::take(&mut m));
     let mut check = Vec::new();
-    put_check_answer(&mut check, &RES, 1, 0, &[LayoutRun { first: 0, len: 4096, group: 0 }], &groups[..1]);
+    put_check_answer(
+        &mut check,
+        &RES,
+        (1, 0),
+        &[LayoutRun { first: 0, len: 4096, group: 0 }],
+        &groups[..1],
+        Shape::Rows,
+    );
     let check = Reader::new(&check).check_answer().unwrap();
     put_granted(&mut m, &Answer { version: None, check: Some(check), ..done }, Some(&Grant::new(300))).unwrap();
     all.push(core::mem::take(&mut m));
@@ -550,7 +559,8 @@ fn a_layout_run_of_any_length_is_refused_not_a_panic() {
     for (first, len) in tried.into_iter().chain([(2048, 2048)]) {
         for lead in [false, true] {
             // Fields 1 to 3, then field 12: the resource, version 1,
-            // incarnation 0, the runs, then groups 0 and 1 of no member.
+            // incarnation 0, the runs, groups 0 and 1 of no member, then
+            // its shape, 0.
             let mut b = vec![3, 0, 0];
             b.extend_from_slice(&RES);
             b.extend_from_slice(&[1, 0, if lead { 2 } else { 1 }]);
@@ -560,7 +570,7 @@ fn a_layout_run_of_any_length_is_refused_not_a_panic() {
             b.extend_from_slice(&first.to_le_bytes());
             put_varint(&mut b, len);
             b.extend_from_slice(&[1, 0, 0, 0, 0, 0]);
-            b.extend_from_slice(&[2, 0, 0, 0, 0, 255, 1, 0, 0, 0, 255]);
+            b.extend_from_slice(&[2, 0, 0, 0, 0, 255, 1, 0, 0, 0, 255, 0]);
             let got = again(&msg(ANSWER, answer::HAS_CHECK, &b));
             if lead && (first, len) == (2048, 2048) {
                 // The legal layout these bytes are drawn from.
@@ -986,7 +996,7 @@ fn each_refusal_is_named() {
             b.extend_from_slice(&group.to_le_bytes());
             b.extend_from_slice(&version.to_le_bytes());
         }
-        b.extend_from_slice(&[1, 0, 0, 0, 0, leader]);
+        b.extend_from_slice(&[1, 0, 0, 0, 0, leader, 0]);
         msg(ANSWER, answer::HAS_CHECK, &b)
     };
     assert!(again(&check_answer(&[(0, 4096, 0, 0)], 255)).is_ok());
@@ -1005,6 +1015,21 @@ fn each_refusal_is_named() {
         cases.push((check_answer(runs, 255), Refused::BadLayout));
     }
     cases.push((check_answer(&[(0, 4096, 0, 0)], 0), Refused::BadCode));
+    // Its shape: one of three, and there.
+    let mut b = vec![3, 0, 0];
+    b.extend_from_slice(&RES);
+    b.extend_from_slice(&[1, 0, 1, 0, 0, 0x80, 0x20, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 255]);
+    cases.push((msg(ANSWER, answer::HAS_CHECK, &b), Refused::PastEnd));
+    for shape in 0..=3 {
+        let mut b = b.clone();
+        b.push(shape);
+        let m = msg(ANSWER, answer::HAS_CHECK, &b);
+        if shape < 3 {
+            assert!(again(&m).is_ok());
+        } else {
+            cases.push((m, Refused::BadCode));
+        }
+    }
     // A group's members out of order, and one member twice: they strictly
     // rise by peer id.
     let members = |peers: &[u8]| {
@@ -1017,7 +1042,7 @@ fn each_refusal_is_named() {
             b.extend_from_slice(&[p; 16]);
             b.extend_from_slice(&[1, b'a']);
         }
-        b.push(255);
+        b.extend_from_slice(&[255, 0]);
         msg(ANSWER, answer::HAS_CHECK, &b)
     };
     assert!(again(&members(&[1, 2])).is_ok());

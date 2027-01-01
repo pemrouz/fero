@@ -21,7 +21,7 @@ use wire::value::NULL;
 
 use crate::common::peers::{lease, session};
 
-use super::{framed, hello, id, items, w, Member, MEMBERS, NAME, OPTS, W};
+use super::{framed, hello, id, items, w, Member, IN_GROUPS, MEMBERS, NAME, OPTS, W};
 
 /// The resource that holds the leases.
 const SESSIONS: &str = "#sessions";
@@ -116,7 +116,7 @@ impl C {
         };
         c.all_tick();
         for n in 0..3 {
-            c.step(n, NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
+            c.step(n, NodeIn::Line(LineCall::Open { name: NAME, options: IN_GROUPS }));
             c.res = c.nodes[n].2.line;
         }
         for n in 0..3 {

@@ -11,6 +11,7 @@ import { Main, useMain } from '../main.ts'
 import { OPENED } from '../items.ts'
 import { aroundMain, opened, outcome, scripted, take } from './stub.ts'
 import { FeroError } from '../../client/src/error.ts'
+import { GROUPED, ROWS, STREAM } from '../../client/src/codec/answer.ts'
 
 const code = (x: unknown): string => (x instanceof FeroError ? x.code : x instanceof Error ? `error: ${x.message}` : String(x))
 
@@ -168,6 +169,36 @@ test('under a world, a name it does not bind is refused unbound before any call 
   })
 })
 
+test('a server\'s open whose log holds other rows is config, naming both, and closes; the next may say the log\'s word (resource-shape.1)', async () => {
+  const words = [undefined, false, 'grouped'], said = ['rows: true', 'rows: false', 'rows: \'grouped\'']
+  for (const [own, rows] of words.entries()) {
+    for (const log of [ROWS, STREAM, GROUPED] as const) {
+      await aroundMain({}, async (line, m) => {
+        const open = (): Promise<unknown> => fero('orders', { server: true, rows }).catch((e: unknown) => e)
+        const got = [open(), open()] as const
+        line.calls.length = 0
+        line.takes.push(take([OPENED, opened(1, log)]))
+        m.turn()
+        if (log === own) {
+          assert.equal((await outcome(got[0]) as ServerOpened).name, 'orders')
+          return
+        }
+        for (const e of await Promise.all(got)) {
+          assert.equal(code(e), 'config')
+          assert.match((e as FeroError).message, new RegExp(`${said[own]}, where its log holds ${said[log]}`))
+        }
+        assert.deepEqual(line.names().filter((n) => n !== 'take'), ['close'])
+        assert.equal(m.isOpen('orders'), false)
+        // Opened again with its log's word.
+        const again = fero('orders', { server: true, rows: words[log] })
+        line.takes.push(take([OPENED, opened(2, log)]))
+        m.turn()
+        assert.equal((await outcome(again) as ServerOpened).name, 'orders')
+      })
+    }
+  }
+})
+
 test('a server\'s options unlike the founding, or not taken, are refused config', async () => {
   await aroundMain({}, async (line) => {
     const refusedFor = async (opts: Record<string, unknown>, detail: RegExp): Promise<void> => {
@@ -178,6 +209,7 @@ test('a server\'s options unlike the founding, or not taken, are refused config'
     await refusedFor({ server: true, copies: 1 }, /copies asks for 1 voter, and this world has 3/)
     await refusedFor({ server: true, copies: 2 }, /copies 2/)
     await refusedFor({ server: true, standbys: 1 }, /standbys 1/)
+    await refusedFor({ server: true, rows: 'deep' }, /rows that is not true, false or 'grouped'/)
     await refusedFor({ server: true, data: { a: 1 } }, /the option data/)
     await refusedFor({ server: true, validation: {} }, /the option validation/)
     await refusedFor({ server: 'yes', listen: true }, /server that is not true/)

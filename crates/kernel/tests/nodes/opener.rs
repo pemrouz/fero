@@ -7,7 +7,8 @@
 //!   copy proposes the first entry, its records system records, before
 //!   any write; once it applies, keep; once kept, the open answers.
 //! - O2: the store names another id: keep it, open with it, the home
-//!   copy taking the voters but not standing until its log holds a batch.
+//!   copy taking the voters but not standing until its log holds a batch,
+//!   nor the open answering until that applies (`resource-shape.1`).
 //! - O3: a lost answer: nothing is asked again, the open waits; an answer
 //!   of another form, id or number changes nothing.
 //! - O4: a restart after each step, by what the dir and journal held.
@@ -65,7 +66,7 @@ fn asks(t: &mut T) -> Vec<(u64, u8, [u8; 16])> {
 }
 
 /// The store's answer to open `number`'s ask of `form`, naming `id`.
-fn answer(t: &mut T, number: u64, form: u8, id: [u8; 16]) {
+pub(super) fn answer(t: &mut T, number: u64, form: u8, id: [u8; 16]) {
     t.step(NodeIn::Store { resource: number, form, id });
 }
 
@@ -101,8 +102,13 @@ fn voters(t: &T, number: u64, g: u16) -> Vec<u64> {
 /// A founder on seed `seed`: its open's number and its candidate, which
 /// the store holds, so its home copy founds.
 fn founder(seed: [u8; 16]) -> (T, u64, [u8; 16]) {
+    founder_of(seed, IN_GROUPS)
+}
+
+/// As [`founder`], its open's options `options`.
+pub(super) fn founder_of(seed: [u8; 16], options: &[u8]) -> (T, u64, [u8; 16]) {
     let mut f = booted(&[], seed);
-    let n = f.open(NAME);
+    let n = f.open_as(NAME, options);
     let [(_, WRITE, x)] = asks(&mut f)[..] else { panic!("the founder writes") };
     answer(&mut f, n, WRITE, x);
     answer(&mut f, n, CREATE, x);
@@ -112,7 +118,12 @@ fn founder(seed: [u8; 16]) -> (T, u64, [u8; 16]) {
 
 /// The first entry a founder on another seed proposes, and its id.
 fn first_entry() -> ([u8; 16], Vec<u8>) {
-    let (mut f, _, x) = founder([8; 16]);
+    first_entry_of(IN_GROUPS)
+}
+
+/// As [`first_entry`], the founder's open's options `options`.
+pub(super) fn first_entry_of(options: &[u8]) -> ([u8; 16], Vec<u8>) {
+    let (mut f, _, x) = founder_of([8; 16], options);
     f.elect((x, 0), 1);
     let first = f.peers.journal.values().find_map(|r| match &r.body {
         RowBody::Entry { batch, .. } if r.group.resource == x && !batch.is_empty() => Some(batch.clone()),
@@ -124,9 +135,14 @@ fn first_entry() -> ([u8; 16], Vec<u8>) {
 /// A Node the store tells of id `x`, kept: its home copy does not found.
 /// Its Raft tick is a millisecond, so a row's ticks reach an election.
 fn follower(x: [u8; 16]) -> T {
+    follower_of(x, IN_GROUPS)
+}
+
+/// As [`follower`], its open's options `options`.
+pub(super) fn follower_of(x: [u8; 16], options: &[u8]) -> T {
     let consensus = kernel::Dials { tick_ms: 1, ..peers::DIALS };
     let mut t = T::made(&NodeOpts { ids: &[], seed: [7; 16], consensus, ..OPTS });
-    let n = t.open(NAME);
+    let n = t.open_as(NAME, options);
     let [(_, WRITE, c)] = asks(&mut t)[..] else { panic!("it writes") };
     answer(&mut t, n, WRITE, c);
     answer(&mut t, n, CREATE, x);
@@ -286,7 +302,7 @@ fn o2_an_id_the_store_names_is_kept_and_its_home_copy_stands_only_once_its_log_h
     assert_eq!(t.node.id(n), None);
     answer(&mut t, n, KEEP, x);
     assert_eq!(t.node.id(n), Some(x), "it opens with the stored id");
-    assert!(answered(&mut t), "and the open answers: it founds nothing");
+    assert!(!answered(&mut t), "the open waits for the log's word of its rows");
     assert_eq!(voters(&t, n, 0), [10, 20, 30], "its home copy takes the hosts' voters");
     assert_eq!(voters(&t, n, 1), [10, 20, 30]);
     let key = (x, 0);
@@ -299,6 +315,7 @@ fn o2_an_id_the_store_names_is_kept_and_its_home_copy_stands_only_once_its_log_h
     assert!(!asked(&t, key, 1), "its log holds no batch: it may not stand");
     // The founder's empty entry, then the first entry, flushed.
     t.feed(key, 1, &[&[], &first], true);
+    assert!(answered(&mut t), "the first entry applied, the open answers");
     t.by_peer(1, &timeout_now(key, 10, 30, 1));
     t.durable();
     assert!(asked(&t, key, 1), "its log holds the first entry, flushed: it stands");
@@ -377,7 +394,7 @@ fn o5_a_candidate_is_drawn_from_the_seed_and_the_open_s_number() {
         let mut t = booted(&[], seed);
         let mut drawn = Vec::new();
         for name in names {
-            t.step(NodeIn::Line(LineCall::Open { name, options: &[8, 0] }));
+            t.step(NodeIn::Line(LineCall::Open { name, options: IN_GROUPS }));
             drawn.extend(core::mem::take(&mut t.stores).into_iter().map(|a| a.id));
         }
         drawn
