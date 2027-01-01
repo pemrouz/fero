@@ -6,7 +6,7 @@ import type { AskWrite } from '../client/src/codec/ask.ts'
 import type { Step } from '../client/src/codec/change.ts'
 import type { Was } from './log.ts'
 
-const isObject = (v: unknown): v is Readonly<Record<string, unknown>> => typeof v === 'object' && v !== null && !Array.isArray(v) && !(v instanceof Uint8Array)
+export const isObject = (v: unknown): v is Readonly<Record<string, unknown>> => typeof v === 'object' && v !== null && !Array.isArray(v) && !(v instanceof Uint8Array)
 
 const fails = (guard: AskWrite['guard'], seq: number, held: unknown): boolean => {
   switch (guard.kind) {

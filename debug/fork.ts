@@ -13,6 +13,7 @@ import { world } from '../server/test-world/world.ts'
 import type { App } from './app.ts'
 import { type LineCall, cut } from './cut.ts'
 import { alone } from './host.ts'
+import { begins } from './log.ts'
 import { silently } from './prints.ts'
 import type { RowRead } from './questions.ts'
 import { type Saved, plain, runs } from './saved.ts'
@@ -22,8 +23,6 @@ const LONG = 60_000, STEP = 50
 
 /** One thing a call read: a row, or a place in it, or a room and every row in it. */
 type Read = Pick<Look, 'room' | 'key' | 'path'>
-
-const begins = (a: readonly Step[], by: readonly Step[]): boolean => by.every((x, i) => a[i] === x)
 
 /** One thing a call did by a row, or a place in it: a read, a write, with the code it was answered, null for none, or a call of another method. */
 interface Deed extends Read { readonly does: 'reads' | 'writes' | 'calls', readonly write: AskWrite | null, readonly code: number | null }

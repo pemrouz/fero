@@ -12,7 +12,7 @@ import { fromOf } from './again.ts'
 import { type Kept, type Ran, keptOf, ranOf } from './calls.ts'
 import type { RowWas } from './fork.ts'
 import type { Found } from './front.ts'
-import { isFree, turnedDown } from './judge.ts'
+import { isFree, isObject, turnedDown } from './judge.ts'
 import { NotHere, type Place, begins, byMethod, keyOf } from './log.ts'
 import { type Asked, type Asking, type Came, Servers } from './source.ts'
 import { type Name, type Word, apart } from './tape.ts'
@@ -174,8 +174,6 @@ const madeOf = (entry: Entry, asking: Asking | null, lines: readonly Asked[], la
   const { end, by, call } = entry
   return { entry, asking, lines, settled: end !== null && (late || by === 'fero' || by === 'method' || by === 'client' && (call === null || call.method !== null)) }
 }
-
-const isObject = (v: unknown): v is Readonly<Record<string, unknown>> => typeof v === 'object' && v !== null && !Array.isArray(v) && !(v instanceof Uint8Array)
 
 /** The steps all of `rows` begin with. */
 const common = (rows: readonly (readonly Step[])[]): readonly Step[] => {
