@@ -870,3 +870,14 @@ export const itemBytes = (k: string, value: unknown): number =>
 
 /** The lens as app code holds it, untyped. */
 export type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
+
+/** A fixed draw (mulberry32): each call gives a whole number from 0, below the `n` it is given. */
+export const draws = (seed: number): ((n: number) => number) => {
+  let x = seed
+  return (n) => {
+    x = (x + 0x6d2b79f5) | 0
+    let t = Math.imul(x ^ (x >>> 15), 1 | x)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) % n
+  }
+}

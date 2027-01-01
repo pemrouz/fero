@@ -2,7 +2,7 @@
 
 A resource can hold its rows in groups: a key is then a group, such as a chat room, and a row in it. This page says what a user writes, how each part of fero knows of it, what is fixed before the code, and the checks. It closes [SURFACE.md](SURFACE.md) 7.2 item 19. SURFACE 5.9 holds the room writes, [METHODS.md](METHODS.md) and [STEPS.md](STEPS.md) the methods.
 
-**State.** The choice of `rows: 'grouped'`, and of two levels and no more, is V5-88. Steps 1 to 4 of section 5 are built: the word is in the answer and in the log, the kernel and the server refuse another, the kernel finds a room's rows by the room, and a client reads and writes them. No server's open gives an app such a resource before step 5.
+**State.** The choice of `rows: 'grouped'`, and of two levels and no more, is V5-88. Steps 1 to 4 of section 5 are built, and a server's own rows of step 5: the word is in the answer and in the log, the kernel and the server refuse another, the kernel finds a room's rows by the room, a client reads and writes them, and a server's handle and its methods read them. TypeScript does not know the word yet.
 
 ## 1. What a user writes
 
@@ -14,7 +14,7 @@ const chat = await fero.of<Msg>()('chat', { server: true, rows: 'grouped' })
 
 // client.ts, or a page
 const chat = await fero<Msg>('chat', { rows: 'grouped' })
-await chat.data.general.m1.set({ by: 'ana', text: 'hi', at: op.now() })
+await chat.data.general.m1.set({ by: 'ana', text: 'hi', at: Date.now() })
 const one = await chat.data.general.m1.get()          // Msg | undefined
 const room = await chat.data.general.get()            // every row of the room, or undefined
 

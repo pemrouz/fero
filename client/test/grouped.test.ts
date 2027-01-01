@@ -11,7 +11,7 @@ import { ONE_READ, PARTITION } from '../src/codec/flow.ts'
 import { FeroError } from '../src/error.ts'
 import { type Opened } from '../src/index.ts'
 import { offHits, switchAllOn, switchOff } from '../src/rule.ts'
-import { Script, codeOf, keyIn, lastWrite, opened, rejection, settle, settled, throwsCode, type Any } from './script.ts'
+import { Script, codeOf, draws, keyIn, lastWrite, opened, rejection, settle, settled, throwsCode, type Any } from './script.ts'
 
 const HOSTS = { hosts: ['a', 'b', 'c'] }
 const [A, B, C] = [keyIn(0), keyIn(0, 1), keyIn(1)]
@@ -22,16 +22,6 @@ const ROWS: readonly string[] = [A, B, 'r1', 'get', '7']
 const start = async (opts: Any = {}): Promise<{ s: Script, f: Any }> => {
   const s = new Script({ grouped: ['orders'] })
   return { s, f: await opened(s, 'orders', { ...HOSTS, linger: { ms: 0 }, ...opts }) }
-}
-
-const draws = (seed: number): ((n: number) => number) => {
-  let x = seed
-  return (n) => {
-    x = (x + 0x6d2b79f5) | 0
-    let t = Math.imul(x ^ (x >>> 15), 1 | x)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) % n
-  }
 }
 
 type Rooms = Map<string, Map<string, Any>>

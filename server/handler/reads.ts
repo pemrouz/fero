@@ -15,11 +15,11 @@
 import { rule } from '../../client/src/rule.ts'
 import { type SlotAt } from '../../client/src/codec/cursor.ts'
 import { slotOfText } from '../../client/src/codec/slot.ts'
-import { type Parts, versionText } from '../../client/src/codec/version.ts'
+import { versionText } from '../../client/src/codec/version.ts'
 import { type Step } from '../../client/src/codec/change.ts'
 import { freeze } from '../../client/src/data.ts'
 import { FeroError, refused } from '../../client/src/error.ts'
-import { type GetOpts, NAMED, aborted, endsOf, getArgs, leafAt, namedStep, withVersion } from '../../client/src/get.ts'
+import { type GetOpts, NAMED, aborted, endsOf, getArgs, leafAt, namedStep, roomVersion, withVersion } from '../../client/src/get.ts'
 import { type Held, keyToRead } from '../../client/src/key.ts'
 import { TIMEOUT } from '../../client/src/codec/code.ts'
 import { type Given } from './given.ts'
@@ -75,8 +75,8 @@ interface Read {
   /** Which of its run's reads it is, from 1. */
   readonly n: number
   readonly life: Life
-  /** The row's key; undefined for the root. */
-  readonly row: string | undefined
+  /** The row's key, or a room's one step of it; none for the root. */
+  readonly rows: readonly string[]
   readonly path: readonly Step[]
   readonly opts: GetOpts
   /** The group whose takes it looks after, null for any; set once it waits. */
@@ -87,8 +87,8 @@ interface Read {
   point: boolean
   /** `run.called()` as it was made. */
   readonly called: number
-  /** The version `when` was last called on, null for no row; undefined before the first call. */
-  tested: Parts | null | undefined
+  /** What `when` was last called on, by its version and its count of rows, which a remove in a room moves alone; null for no row; undefined before the first call. */
+  tested: Pick<Row, 'at' | 'count'> | null | undefined
   value: unknown
   /** Drops the time at which it asks for another point: none may be left once it has ended. */
   drop: () => void
@@ -122,12 +122,12 @@ export class Copy {
     const key = keyToRead(this.#main, steps)
     if (key instanceof FeroError) return Promise.reject(key)
     const named = [...key.rows, ...key.path]
+    if (opts.version && key.rows.length < this.#main.depth) return Promise.reject(roomVersion(name))
     if (opts.signal?.aborted === true) return Promise.reject(aborted(name, named, opts.when !== null, null))
-    const row = key.rows[0]
     const called = run.called()
     const n = ++run.reads
     const { replay } = this.#main
-    const r: Read = { run, n, life, row, path: key.path, opts, group: null, places: NONE, point: opts.fresh, called, tested: undefined, value: undefined, drop: unsettled, ok: unsettled, err: unsettled }
+    const r: Read = { run, n, life, rows: key.rows, path: key.path, opts, group: null, places: NONE, point: opts.fresh, called, tested: undefined, value: undefined, drop: unsettled, ok: unsettled, err: unsettled }
     try {
       if (replay === undefined) this.#needs(r)
       else r.point = replay.waited(n)
@@ -140,16 +140,16 @@ export class Copy {
 
   /** What the copy must hold before `r` is answered (`positions.2`). Off, nothing: it may be behind. */
   #needs(r: Read): void {
-    r.places = rule('positions.2', () => this.#unheld(r.row), NONE)
+    r.places = rule('positions.2', () => this.#unheld(r.rows), NONE)
     if (r.called > r.run.held && rule('positions.2', () => true, false)) r.point = true
   }
 
-  /** The places told that the copy is not known to hold: the slot of `row`, or every slot. */
-  #unheld(row: string | undefined): readonly SlotAt[] {
+  /** The places told that the copy is not known to hold: the slot of `part`, or every slot. */
+  #unheld([part]: readonly string[]): readonly SlotAt[] {
     const seen = this.#main.seen()
     if (seen === null) return NONE
-    if (row === undefined) return seen.behind(this.#held).map(([slot, at]) => ({ slot, at }))
-    const slot = slotOfText(row), at = seen.at(slot), held = this.#held.get(slot)
+    if (part === undefined) return seen.behind(this.#held).map(([slot, at]) => ({ slot, at }))
+    const slot = slotOfText(part), at = seen.at(slot), held = this.#held.get(slot)
     return at === undefined || (held !== undefined && atOrPast(held, at)) ? NONE : [{ slot, at }]
   }
 
@@ -165,23 +165,25 @@ export class Copy {
   #look(r: Read): boolean {
     if (r.point) return false
     const { name, room } = this.#main
-    const got: Row | null = r.row === undefined ? null : rowOf(room, r.row)
+    const root = r.rows.length === 0
+    const got = root ? null : rowOf(room, r.rows)
     const [need] = r.places
     if (need !== undefined) {
-      // No one row's version says it of every row, so the root waits for the point.
+      // No one row's version says it of every slot, so the root waits for the point. A room's
+      // newest row says it of its room's: one leader orders them.
       if (got === null || !atOrPast(got.at, need.at)) return false
       this.#holds(r.places)
       r.places = NONE
     }
     const { when } = r.opts
-    if (when !== null && r.row !== undefined) {
+    if (when !== null && !root) {
       const last = r.tested
-      if (last !== undefined && (got === null ? last === null : last !== null && last.seq === got.at.seq && last.epoch === got.at.epoch)) return false
-      r.tested = got === null ? null : got.at
+      if (last !== undefined && (got === null ? last === null : last !== null && last.count === got.count && last.at.seq === got.at.seq && last.at.epoch === got.at.epoch)) return false
+      r.tested = got === null ? null : { at: got.at, count: got.count }
     }
-    const v = r.row === undefined ? everyRow(room) : got === null ? undefined
+    const v = root ? everyRow(room) : got === null ? undefined
       : r.opts.version ? withVersion(got.value, r.path, versionText(got.at.epoch, got.at.seq)) : leafAt(freeze(got.value), r.path)
-    if (v === NAMED) throw namedStep(name, [r.row as string, ...r.path])
+    if (v === NAMED) throw namedStep(name, [...r.rows, ...r.path])
     r.value = v
     return when === null || Boolean(when(v))
   }
@@ -194,7 +196,7 @@ export class Copy {
     // Nothing will end a wait made after its run did.
     if (when && r.life.over()) return Promise.reject(why())
     if (this.#closed) return Promise.reject(closed(name, named))
-    if (r.row !== undefined) r.group = this.#main.groupOf(slotOfText(r.row))
+    if (r.rows.length > 0) r.group = this.#main.groupOf(slotOfText(r.rows[0] as string))
     r.run.given.waits(r.n)
     const p = new Promise<unknown>((ok, err) => {
       const over = (): void => {
@@ -276,7 +278,7 @@ export class Copy {
   /** The resource closed, or the server stopped: what waits ends `closed`. */
   close(): void {
     this.#closed = true
-    for (const r of [...this.#waiting]) r.err(closed(this.#main.name, r.row === undefined ? [] : [r.row, ...r.path]))
+    for (const r of [...this.#waiting]) r.err(closed(this.#main.name, [...r.rows, ...r.path]))
   }
 }
 

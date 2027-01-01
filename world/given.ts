@@ -100,7 +100,7 @@ export class RunGiven implements Given {
     this.#differ = differ
     this.#copy = new Copy({
       name, depth: depthOf(rows), groupOf,
-      room: new Room(name, (q, buf) => {
+      room: new Room(name, depthOf(rows), (q, buf) => {
         const got = life.rows(questionOf(readInput(number, q, 0)))
         if (got === undefined) {
           differ('a read of its rows its run did not make there')

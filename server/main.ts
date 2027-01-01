@@ -753,7 +753,7 @@ export class Main {
     return r.copy ??= new Copy({
       name: r.name,
       depth: depthOf(r.asks.rows),
-      room: new Room(r.name, (q, buf) => this.#line().read(r.number, q, buf)),
+      room: new Room(r.name, depthOf(r.asks.rows), (q, buf) => this.#line().read(r.number, q, buf)),
       seen: () => this.#client?.reads.seen(r.name) ?? null,
       groupOf,
       point: () => this.point(r.name),
@@ -869,7 +869,7 @@ export class Main {
       r.backed = make(name, {
         read: (q, buf) => this.#line().read(number, q, buf),
         listen: (on, fields) => { this.#line().listen(number, on, fields) },
-      })
+      }, depthOf(r.asks.rows))
     }
     return r.backed.data
   }
