@@ -129,6 +129,8 @@ test('SUB: a log read (selector 4) round trips with each start and end; its refu
     sub(log({ start: { kind: 'back', count: 2 ** 53 - 1 } })),
     sub(log({ rows: [], start: { kind: 'time', ms: 1767000000000 }, end: { kind: 'time', ms: 1767003600000 } })),
     sub(log({ rows: [], start: { kind: 'earliest' } }), { group: 1, sub: 2 ** 53 - 1 }),
+    // What the root's reader has seen: now's floor, as its start and as its end.
+    sub(log({ rows: [] }), placed), sub(log({ rows: [], start: { kind: 'earliest' }, end: { kind: 'place', place: [at(655, 0, 40), at(700, 0, 1)] } })),
     // A whole's place, given to the root or a row, as a start and as an end.
     sub(log({ rows: [], end: { kind: 'entry', at: entry(0, 301, 2) } }), { at: entry(0, 300, 5) }), sub(log({ end: { kind: 'entry', at: entry(1, 9) } }), { at: entry(0, 300) }),
     // A past's (spec/PAST.md pick 9), its end of none where its start is.
@@ -145,8 +147,6 @@ test('SUB: a log read (selector 4) round trips with each start and end; its refu
     [sub(log({ start: { kind: 'earliest' } }), placed), 'BadCursor', 'a place beside earliest'],
     [sub(log({ start: { kind: 'version', version: { epoch: 0, seq: 3 } } }), placed), 'BadCursor', 'a place beside a version'],
     [sub(log({ start: { kind: 'time', ms: 5 } }), placed), 'BadCursor', 'a place beside a time'],
-    [sub(log({ rows: [] }), placed), 'BadCursor', 'a start of slots on the root'],
-    [sub(log({ rows: [], end: { kind: 'place', place: [at(655, 0, 40)] } })), 'BadCursor', 'an end of slots on the root'],
     [sub(log({ start: { kind: 'back', count: 3 } }), { at: entry(0, 300) }), 'BadCursor', 'an entry beside a count back'],
     [sub(log({ end: { kind: 'entry', at: entry(0, 0, 1) } })), 'BadCount', 'an end inside no entry'],
     [sub(log({}), { at: entry(0, 300, 2 ** 53) }), 'UnsafeNumber', 'a count of records past 2^53'],

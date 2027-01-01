@@ -26,7 +26,8 @@
 // its start, a u8 and what it names: 0 after field 6's place, or now with none there, 1
 // 'earliest', 2 a version (a position), 3 a count back of 1 or more (varint; BadCount for 0), 4 a
 // time (varint, ms since 1970); then its end, a u8: 0 none, 1 a place drawn as field 6 is, none
-// for now, 2 a version, 3 a time, 4 a group's place as field 6 is with bit 1. A version or a count
+// for now, 2 a version, 3 a time, 4 a group's place as field 6 is with bit 1. On the root's lens slots
+// are no place: they are now, no older than they say. A version or a count
 // back on the root's lens is BadCode, as is a code past those, and a place in field 6 beside starts
 // 1, 2 and 4, or a group's beside 3, BadCursor.
 //
@@ -198,8 +199,8 @@ const UNTIL: Record<Until['kind'], number> = { never: 0, place: 1, version: 2, t
 const checkStart = (code: number, root: boolean, slots: number, at: boolean): void => {
   if (code > 4 || (root && (code === 2 || code === 3))) throw new Refused('BadCode', `a log read's start ${code}${root ? ' on the root' : ''}`)
   // A place in field 6 beside a start that names its own would be a second start; a count back
-  // starts from a slot's, and the root's is the group's log's alone.
-  if (at ? code !== 0 : slots > 0 && (root || code === 1 || code === 2 || code === 4)) throw new Refused('BadCursor', `a place beside a log read's start ${code}`)
+  // starts from a slot's.
+  if (at ? code !== 0 : slots > 0 && (code === 1 || code === 2 || code === 4)) throw new Refused('BadCursor', `a place beside a log read's start ${code}`)
 }
 
 /** Checks a log read's end code against its lens: BadCode for a code past 4, or a version on the root. */
@@ -222,11 +223,6 @@ const putWhole = (w: Writer, v: number, what: string): boolean => {
   const wide = isWide(v, what)
   w.varint(wide ? 0 : v)
   return wide
-}
-
-/** The root's end is a place in the group's log: slots there are BadCursor. */
-const checkEnd = (root: boolean, place: readonly SlotAt[]): void => {
-  if (root && place.length > 0) throw new Refused('BadCursor', 'an end of slots on the root')
 }
 
 /** A past reads one partition: the root's lens is EmptyKey. */
@@ -262,7 +258,6 @@ const putLogRead = (w: Writer, l: LogRead, slots: number, at: boolean, past: boo
   w.u8(end)
   if (e.kind === 'place') {
     putSlots(w, e.place, true)
-    checkEnd(root, e.place)
   } else if (e.kind === 'entry') wide = putPlace(w, e.at) || wide
   else if (e.kind === 'version') putPosition(w, e.version.epoch, e.version.seq)
   else if (e.kind === 'time') wide = putWhole(w, e.ms, 'time') || wide
@@ -295,7 +290,6 @@ const readLogRead = (r: Reader, slots: number, at: boolean, past: boolean): LogR
     : end === 2 ? { kind: 'version', version: readPosition(r) }
     : end === 3 ? { kind: 'time', ms: r.varintOrBig() }
     : { kind: 'entry', at: readPlace(r) }
-  if (until.kind === 'place') checkEnd(root, until.place)
   checkPast(root, past)
   return { rows, path, start, end: until }
 }
