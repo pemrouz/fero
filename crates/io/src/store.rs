@@ -439,11 +439,13 @@ struct Waiting {
 
 /// Puts `asked` with those that wait: in the place of its thread's ask of
 /// the same form and name, if one waits. A name has one open at a time, so
-/// that one's was closed, and nothing waits for its answer.
+/// that one's was closed, and nothing waits for its answer. An ask about an
+/// id, which is of no open, takes no other's place.
 fn wait(waiting: &mut Vec<Waiting>, asked: Asked) {
     let same = |w: &&mut Waiting| {
         let (old, new) = (&w.asked.ask, &asked.ask);
-        old.form == new.form && old.name == new.name && w.asked.bell.is(&asked.bell)
+        let of_open = !matches!(new.form, MARK | LOOK | FREE);
+        of_open && old.form == new.form && old.name == new.name && w.asked.bell.is(&asked.bell)
     };
     match waiting.iter_mut().find(same) {
         Some(w) => *w = Waiting { asked, told: None },

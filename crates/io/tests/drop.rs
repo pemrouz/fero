@@ -22,6 +22,11 @@ fn a_root_alone_brings_its_marks_to_those_that_join_it() {
 }
 
 #[test]
+fn asks_about_two_ids_at_once_are_each_answered() {
+    row("asks_about_two_ids_at_once_are_each_answered");
+}
+
+#[test]
 fn a_start_that_founds_a_table_takes_both_its_groups() {
     row("a_start_that_founds_a_table_takes_both_its_groups");
 }

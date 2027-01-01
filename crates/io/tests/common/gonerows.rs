@@ -28,6 +28,7 @@ pub const GONE_ROWS: &[(&str, Row)] = &[
     ("a_server_stopped_as_its_id_lost_the_name_starts_again", a_server_stopped_as_its_id_lost_the_name_starts_again),
     ("a_start_that_founds_a_table_takes_both_its_groups", a_start_that_founds_a_table_takes_both_its_groups),
     ("an_ask_of_a_dropped_table_is_told_it_is_gone", an_ask_of_a_dropped_table_is_told_it_is_gone),
+    ("asks_about_two_ids_at_once_are_each_answered", asks_about_two_ids_at_once_are_each_answered),
     ("an_open_that_comes_before_the_free_founds_the_name", an_open_that_comes_before_the_free_founds_the_name),
     (
         "a_drop_stopped_at_any_call_leaves_the_whole_table_or_none",
@@ -283,6 +284,27 @@ fn an_ask_of_a_dropped_table_is_told_it_is_gone() -> Result<(), String> {
     let (old, new) = (reader.restore(&restore(C1), 1), reader.restore(&restore(C2), 1));
     check!(matches!(&old, Ok(Some(steps)) if steps.is_empty()), "a restore of the old one gives {old:?}");
     check!(matches!(&new, Ok(Some(steps)) if !steps.is_empty()), "a restore of the new one gives {new:?}");
+    Ok(())
+}
+
+/// Two drops at once in one kernel thread: it asks about each one's id while
+/// the store's thread is at work, and each ask is answered, in turn.
+fn asks_about_two_ids_at_once_are_each_answered() -> Result<(), String> {
+    let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
+    let a = process(&w, who(ME));
+    let (o, _a, ends) = thread_life(&a, &dir, Some(&objects))?;
+    o.takes.mark_gone(C3).map_err(|e| e.to_string())?;
+    let (bell, busy) = (Bell::new(), a.pause_at_call(a.calls()));
+    for id in [C1, C2, C3] {
+        let look = StoreAsk { name: String::new(), ..of(0, LOOK, id, None) };
+        check!(ends.ask(look, 0, &bell), "the store thread is gone");
+        check!(busy.arrived() || id != C1, "the store's thread looks nothing up");
+    }
+    busy.go();
+    for (n, want) in [[0; 16], [0; 16], C3].into_iter().enumerate() {
+        let got = answers(&ends, 1)?;
+        check!(matches!(&got[..], [Ok(Stored::Id(0, LOOK, id))] if *id == want), "ask {n} was answered {got:?}");
+    }
     Ok(())
 }
 
