@@ -24,12 +24,15 @@
 //!   or its sequence now. Below a row, from a place before now, the walk
 //!   goes on to the last record before the start that gives the lens's
 //!   whole value, or to the log's start, and the feed begins there (pick
-//!   6): the client folds the lens's value before the start.
+//!   6): the client folds the lens's value before the start. A past's
+//!   goes on to its whole row (spec/PAST.md pick 10), below a row too; no
+//!   record gives a room whole, so a room's begins where the log does.
 //! - **Its end** (`log-reader.5`): the first batch past its place, after
 //!   its version's commit, or stamped past its time is not sent, and
 //!   `END` `end` follows the last that is; at a place or a version, it
 //!   follows at once once every end slot's place in the group has reached
-//!   the end's, and the reader has had every batch up to there.
+//!   the end's, and the reader has had every batch up to there. A past
+//!   with no end ends where it starts.
 //! - **Its credit** (pick 8): its own window and the bytes framed since,
 //!   counted at each seal, where a reader is framed alone; past its window
 //!   it is framed nothing, but a message alone at 0. It never skips: a
@@ -65,8 +68,14 @@ pub(crate) struct Read {
     /// The lens's row key and field path, each a list of steps.
     pub(crate) rows: Vec<u8>,
     path: Vec<u8>,
-    /// Whether the lens is below a row: a field path.
-    below: bool,
+    /// Whether the feed begins at a whole value: of a lens below a row, or
+    /// of a past's row.
+    whole: bool,
+    /// A past's (`past-reader.1`).
+    past: bool,
+    /// The first index from its start on, once found, for a feed that
+    /// begins before it: no end lies below it.
+    from: u64,
     /// The lens's slot, its partition's; none for the root.
     slot: Option<u16>,
     end: End,
@@ -82,6 +91,8 @@ pub(crate) struct Read {
 #[derive(Clone, Copy, Debug)]
 enum End {
     Never,
+    /// Where it starts, a past's: its place there once that is found.
+    Start,
     /// The root's place: before the entry at this index, the first past it.
     /// One read in part is past it.
     Before(u64),
@@ -90,8 +101,9 @@ enum End {
     Past(u64),
     /// After the commit of this sequence in the lens's slot.
     After(u64),
-    /// Before the first batch stamped past this time.
-    Time(u64),
+    /// Before the first batch stamped past this time, or, a past's, the
+    /// entry at this index: the first after now.
+    Time(u64, u64),
 }
 
 /// Whether the record `n` of the entry at `index` is past the place `p`.
@@ -229,6 +241,13 @@ fn left(v: Option<&[u8]>, rest: Option<Steps<'_>>) -> Option<Vec<u8>> {
 }
 
 impl Read {
+    /// Its start is found: after sequence `q` of its slot.
+    fn starts_after(&mut self, q: u64) {
+        if matches!(self.end, End::Start) {
+            self.end = End::Past(q);
+        }
+    }
+
     /// Whether its credit holds it: past its window, with bytes not freed.
     pub(crate) fn held(&self) -> bool {
         self.window.is_some_and(|w| self.out >= w && self.out > 0)
@@ -237,9 +256,14 @@ impl Read {
     /// Whether the batch `b` is past its end. At a slot's place, a change
     /// alone ends it: an outcome past it may have left the ring unread.
     fn past_end(&self, b: &Batch<'_>, index: u64, mask: u16) -> bool {
+        // What lies before its start is the lens's value there: an end
+        // below the start is the start.
+        if index < self.from {
+            return false;
+        }
         match self.end {
-            End::Never => false,
-            End::Time(t) => b.head().time > t,
+            End::Never | End::Start => false,
+            End::Time(t, next) => b.head().time > t || index >= next,
             End::Before(next) => index >= next,
             End::Past(q) => b.records().any(|r| {
                 r.seq > q && matches!(r.body, Body::Change { change, .. } if self.slot == Some(change.slot(mask)))
@@ -253,13 +277,15 @@ impl Read {
 
     /// Whether a place, the entry at `index` and the lens's slot at `seq`,
     /// has reached the end, as `past_end` reads it, so no batch before the
-    /// end is still owed. A time is never known so: no node knows a later
-    /// batch's stamp.
+    /// end is still owed. A time alone is never known so: no node knows a
+    /// later batch's stamp.
     fn reached(&self, index: u64, seq: u64) -> bool {
+        let next = index.saturating_add(1);
         match self.end {
+            _ if next < self.from => false,
             End::Past(q) | End::After(q) => seq >= q,
-            End::Before(next) => index.saturating_add(1) >= next,
-            End::Never | End::Time(_) => false,
+            End::Before(end) | End::Time(_, end) => next >= end,
+            End::Never | End::Start => false,
         }
     }
 }
@@ -289,9 +315,9 @@ impl Links {
             _ => {}
         }
         let end = match body.end {
-            Until::Never => Some(End::Never),
+            Until::Never => Some(if s.past { End::Start } else { End::Never }),
             Until::Version(v) => Some(End::After(v.seq())),
-            Until::Time(t) => Some(End::Time(t)),
+            Until::Time(t) => Some(End::Time(t, if s.past { entry.seq().saturating_add(1) } else { u64::MAX })),
             Until::Place(At::Entry(p)) => (p.at.epoch() == EPOCH).then_some(End::Before(p.next())),
             Until::Place(At::Slots(p)) if p.left() == 0 => {
                 Some(slot.map_or(End::Before(entry.seq().saturating_add(1)), |_| End::Past(seen)))
@@ -305,13 +331,16 @@ impl Links {
         // the lens's whole value. Off, the `SNAP` holds none, and the feed
         // begins at the start.
         let below = rule!("log-reader.7", body.path.left() > 0, off = false);
+        // So does a past's, of a row or a room too. Off, at its start.
+        let whole = below || rule!("past-reader.1", s.past, off = false);
         let (rows, path) = (body.rows.bytes().to_vec(), body.path.bytes().to_vec());
-        let read = Read { rows, path, below, slot, end, window: None, out: 0, seek: None };
+        let read = Read { rows, path, whole, past: s.past, from: 0, slot, end, window: None, out: 0, seek: None };
         if let Some(me) = self.subs.get_mut(&(link, sub)) {
             me.read = Some(Box::new(read));
             self.readers += 1;
         }
-        if below {
+        // A past's feed gives all there is, so its `SNAP` holds no row.
+        if below && !s.past {
             self.need_picture(link, sub, fx);
         } else {
             self.read_snap(link, sub, slot.map_or(entry.seq(), |_| seen));
@@ -324,11 +353,14 @@ impl Links {
             (Start::Place, Some(p)) if slot.is_some() => Find::After(p),
             // A place before now, below a row: the walk looks for the lens's
             // whole value at or before it. At now, the picture's place is it.
-            (Start::Place, _) if below => match from.filter(|&q| q < seen) {
+            (Start::Place, _) if whole => match from.filter(|&q| q < seen) {
                 Some(q) => Find::Whole(Some(q)),
+                None if s.past => Find::Whole(Some(seen)),
                 None => return,
             },
             (Start::Place, _) => return self.join(link, no, s, fx),
+            // Before all there is: what a cut took is not known.
+            (Start::Earliest, _) if s.past => return self.past_from_start(link, sub, fx),
             (Start::Earliest, _) => return self.need_log(link, sub, no, s.cursor, true, fx),
             (Start::Back(n), _) => Find::Back(n),
             (Start::Version(v), _) => Find::Version(v.seq()),
@@ -353,6 +385,16 @@ impl Links {
                 self.enqueue(link, sub, Item::Msg(msg));
             }
         }
+    }
+
+    /// A past from the log's start: its place is before the slot's first
+    /// record, and its feed begins with the log, or ends `expired` where the
+    /// log was cut.
+    fn past_from_start(&mut self, link: LinkId, sub: u64, fx: &mut Effects) {
+        let Some(r) = self.subs.get_mut(&(link, sub)).and_then(|s| s.read.as_mut()) else { return };
+        r.starts_after(0);
+        self.read_snap(link, sub, 0);
+        self.begin(link, sub, 1, None, fx);
     }
 
     /// The walk begins: the ring back from now, then the log below it; a
@@ -433,7 +475,7 @@ impl Links {
     fn time_at(&mut self, link: LinkId, sub: u64, lo: u64, fx: &mut Effects) {
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
         let Some(g) = self.groups.get(&s.group) else { return };
-        let Some(k) = s.read.as_mut().and_then(|r| r.seek.as_mut()) else { return };
+        let Some((past, k)) = s.read.as_mut().and_then(|r| Some((r.past, r.seek.as_mut()?))) else { return };
         let Find::Time(t) = k.find else { return };
         if lo >= k.end && g.log_to() > k.top {
             (k.lo, k.hi, k.end, k.top) = (k.top, g.log_to(), g.log_to(), g.log_to());
@@ -441,6 +483,13 @@ impl Links {
         }
         let at = if lo < k.end { Some(lo) } else { g.ring.from(g.ring.first()).find(|e| e.time > t).map(|e| e.index) };
         let Some(at) = at else {
+            if past {
+                // A past of a time past every batch is of now.
+                let q = g.seen(s.key_slot);
+                k.find = Find::Whole(Some(q));
+                self.read_snap(link, sub, q);
+                return self.walk_ring(link, sub, fx);
+            }
             // An end the group has reached ends it at the seal.
             k.find = Find::Wait(t);
             return s.note((link, sub), &mut self.due);
@@ -483,11 +532,11 @@ impl Links {
     /// value (pick 6).
     fn walk_one(&mut self, link: LinkId, sub: u64, index: u64, batch: Bytes<'_>) -> Option<Found> {
         let found = self.look(link, sub, index, batch, u64::MAX)?;
-        let k = self.subs.get_mut(&(link, sub)).and_then(|s| s.read.as_mut()).filter(|r| r.below);
-        let Some(k) = k.and_then(|r| r.seek.as_mut()).filter(|k| !matches!(k.find, Find::Whole(_))) else {
-            return Some(found);
-        };
+        let r = self.subs.get_mut(&(link, sub)).and_then(|s| s.read.as_mut()).filter(|r| r.whole);
+        let Some(r) = r else { return Some(found) };
+        let Some(k) = r.seek.as_mut().filter(|k| !matches!(k.find, Find::Whole(_))) else { return Some(found) };
         let Some(at) = found else { return Some(None) };
+        r.from = at;
         // How many of the entry's first records lie before the start: all of
         // an entry below it, and of its own those that its place holds.
         let held = if let Find::After(p) = k.find { p.count } else { 0 };
@@ -515,10 +564,28 @@ impl Links {
         }
         let b = checked.map_or_else(|| read(batch, &mut self.keys), |c| open(batch, c)).ok()?;
         if let Find::Whole(most) = k.find {
-            // A whole row, a remove, or a write at or above the lens.
-            let whole = |rec: &Record<'_>| matches!(reach(&r.rows, &r.path, rec), Some(Reach::At | Reach::Above));
-            let met = |(_, rec): (_, Record<'_>)| most.is_none_or(|q| rec.seq <= q) && whole(&rec);
-            return (0..before).zip(b.records()).any(met).then_some(Some(index));
+            // A lens of one step is a room's where a record below it has two,
+            // and no record gives a room whole.
+            let lens = steps(&r.rows)?.chain(steps(&r.path)?).count();
+            let mut found = None;
+            for (n, rec) in (0..).zip(b.records()) {
+                let held = n < before && most.is_none_or(|q| rec.seq <= q);
+                if held && r.from == 0 && slot_of(&rec, mask) == r.slot {
+                    r.from = index + 1;
+                }
+                let (Some(on), Body::Change { change, .. }) = (reach(&r.rows, &r.path, &rec), rec.body) else {
+                    continue;
+                };
+                if r.from > 0 && lens == 1 && change.rows().left() == 2 {
+                    found = Some(Some(1));
+                }
+                // A whole row, a remove, or a write at or above the lens; for a
+                // past, whose commits give their row whole, not one below a row.
+                if held && !matches!(on, Reach::In) && !(r.past && change.path().left() > 0) {
+                    found = Some(Some(index));
+                }
+            }
+            return found;
         }
         let (mut reached, mut holds, mut past) = (false, None, false);
         // On a field, the lens's value after the entry's first record on its
@@ -611,14 +678,18 @@ impl Links {
     fn started_at(&mut self, link: LinkId, sub: u64, index: u64, fx: &mut Effects) {
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
         let own = !s.key.is_empty();
-        let Some((below, k)) = s.read.as_mut().and_then(|r| Some((r.below, r.seek.take()?))) else { return };
-        let q = if own { k.first } else { index }.saturating_sub(1);
-        if !matches!(k.find, Find::Whole(Some(_))) {
+        let Some(r) = s.read.as_mut() else { return };
+        let Some(k) = r.seek.take() else { return };
+        let place = if let Find::Whole(at) = k.find { at } else { None };
+        let q = place.unwrap_or(if own { k.first } else { index }.saturating_sub(1));
+        r.starts_after(q);
+        let whole = r.whole;
+        if place.is_none() {
             self.read_snap(link, sub, q);
         }
-        // Below a row it needs its slot's records from `index` on, the
-        // lens's whole value first: any cut of its slot past it took that.
-        self.begin(link, sub, index, (own && !below).then_some(q), fx);
+        // From the lens's whole value it needs its slot's records from
+        // `index` on, that value first: any cut of its slot past it took it.
+        self.begin(link, sub, index, (own && !whole).then_some(q), fx);
     }
 
     /// Node's `LogFrom` for a reader whose start is looked for: the first
@@ -630,7 +701,7 @@ impl Links {
     #[inline(never)]
     pub(crate) fn seek_from(&mut self, link: LinkId, sub: u64, first: u64, cut: bool, fx: &mut Effects) -> bool {
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return false };
-        let below = s.read.as_ref().is_some_and(|r| r.below);
+        let whole = s.read.as_ref().is_some_and(|r| r.whole);
         let Some(k) = s.read.as_mut().and_then(|r| r.seek.as_mut()) else { return false };
         k.started = true;
         if first < k.below {
@@ -645,7 +716,7 @@ impl Links {
             }
             Find::Version(..) => self.log_expired(link, sub, first, &[], fx),
             // The place named is the log's start.
-            Find::After(p) if !below && first <= p.next() => self.started_at(link, sub, first, fx),
+            Find::After(p) if !whole && first <= p.next() => self.started_at(link, sub, first, fx),
             // Below a row, the walk met the log's start first: the lens's
             // whole value is there if the log was never cut where the reader
             // reads, else it is gone, as for a count back too far.

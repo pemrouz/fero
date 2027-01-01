@@ -18,6 +18,7 @@ pub mod held;
 pub mod log;
 pub mod model;
 pub mod partition;
+pub mod past;
 pub mod pause;
 pub mod place;
 pub mod rows;
