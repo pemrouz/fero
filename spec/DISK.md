@@ -1,6 +1,6 @@
 # The disk form: a group's copy in a folder any server may take
 
-*Built: step D1 (6), which is 2.1 to 2.6 and 2.9 to 3, with [SHELL](SHELL.md) 1.3 and 2.3 to 2.5 beside them, 2.7's saves, a server that follows (2.13), and groups shared out between the servers of a root (2.14). Not built: the deletes of 2.8, `fero run` on one root, and the steps after them. Section 3 says which bytes are fixed, and what a server does with a folder of an older form. "Checked", "modelled", "measured" and "reasoned" mean what they say elsewhere in the spec, and "searched" that a small program walked every order of steps; the models named below are in [models/disk-form/](../models/disk-form/README.md).*
+*Built: step D1 (6), which is 2.1 to 2.6 and 2.9 to 3, with [SHELL](SHELL.md) 1.3 and 2.3 to 2.5 beside them, 2.7's saves, a server that follows (2.13), and groups shared out between the servers of a root (2.14). Not built: the deletes of 2.8, and the steps after them. Section 3 says which bytes are fixed, and what a server does with a folder of an older form. "Checked", "modelled", "measured" and "reasoned" mean what they say elsewhere in the spec, and "searched" that a small program walked every order of steps; the models named below are in [models/disk-form/](../models/disk-form/README.md).*
 
 ## 0. The picks, one line each
 
@@ -21,7 +21,7 @@
 
 **The line goes above replication.** The kernel's core hears `Gained`, `Appended`, `Committed`, `Apply`, `Dropped` and `Lost` and hands out a sealed batch; only `kernel/src/consensus/` names Raft *(checked: `kernel/src/input.rs`)*. So the disk form is that part of the kernel (Raft, the copy's config, healing's records) together with `io`'s journal and its folders. This page is the disk form's files on one computer. Raft stays in the kernel, so no commit gains a thread hop and the test world still replays it *(reasoned)*.
 
-**What a root is.** A root is the folder a server is given (`.fero/<project>/` by default). Every server started with that root on one computer shares it. In tests, each extra root plays an extra computer. Today's three servers, each with its own dir, become three roots: three computers, so three copies, and growth from one voter to three works as it does now *(reasoned)*.
+**What a root is.** A root is the folder a server is given (`.fero/<run>/` by default). Every server started with that root on one computer shares it. In tests, each extra root plays an extra computer: three servers that one `hosts` list names, each with its own dir, are three computers, so three copies, and a group grows from one voter to three.
 
 ## 2. How it works
 
@@ -184,7 +184,7 @@ In this order, all of them:
 
 **A root that came from another computer.** The record of its last holder names that computer, and a start on another machine is never judged dead (2.2), so each open here waits for good. That is the rule, not a fault: from here nobody can tell a server that stopped from one that runs on there with the same folder. The line in the server's log names the holder: its address, its computer (the machine id) and its record, `data/#log/<word>`. A person who knows that server is gone deletes that one file. A start with no record is gone (2.6), so the take goes on at its next poll, with every line the old start wrote; and if the old server did run after all, it finds its record gone at its next touch and stops (2.2).
 
-**`fero run --servers 3` keeps three roots** until it is changed to start its servers on one, each a holder or a follower of each table (2.13).
+**`fero run --servers 3`** starts its servers on one root, each with its own address alone, so each holds or follows each table (2.13; [cli/DESIGN.md](../cli/DESIGN.md) 2.2).
 
 ### 2.11 Reading a root with no server
 
@@ -341,8 +341,7 @@ The `dir-lease` family is said again of holds, in place: `.1` (a hold made in on
 
 - **D1, built.** The tree, the server start, the take of a whole table, the look, lost and gone, let go, the restore from `start`, founding through the store with the candidate in `start`, an open that waits for a table held elsewhere and `moved` for its clients, a fresh read that waits for a look.
 - **D2.** Saves into `rows/`, built. Left: a save sent to another computer, the delete rule, the tidier for tables nobody opens.
-- **D4, built but for its use.** A server that waits follows the holder in memory (2.13), so several servers share one root. Left: `fero run` and `hosts` on one root.
-- **Once a computer has one root** (D4): founding by the take, and `objects/` goes (2.9).
+- **D4, built.** A server that waits follows the holder in memory (2.13), so several servers share one root, as `fero run` starts them.
 - **D3, built.** The servers of a root share its groups (2.14): a group taken, looked at, lost and let go by itself; the share, and who takes first when a holder goes; the hand-over from a live holder; and the test world's shared root with a hold a group. Left: how many groups a table has (7).
 - Then several machines, each with its own root; `objects/` goes (2.9).
 - Later, after several machines: the disk form run as a program of its own, so that every copy can be read with no app running.
