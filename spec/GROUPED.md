@@ -81,7 +81,7 @@ Written before the code. Each plant must turn the named check red.
 - *`room-read`*: a `get()` of a room or of a row gives what the log had after some whole write, at or past the last version the client was told `done` there.
 - *Must be met* in seeds 1 to 200: what `judge` must, each kind of room write on a room with rows and on one with none, a batch over several rows, each method, each kind of link, and each kind of read with rows and with none.
 - *Plants*, each red within 20 seeds: a room write that leaves the rows not given; the places of a room's rows with one left out; a row's link handed another row's commit; a step that reads the room after its own writes; a picture of a room cut in two commits.
-- *As run.* Seeds 1 to 200 green under each thread setting, all of the above met. The plants are red within three seeds: the first is `room-write.1` switched off, the third `commit-object.3`.
+- *As run.* Seeds 1 to 1,000 green under each thread setting, all of the above met by seed 200. They found one fault in fero: a batch whose last write is of a row with an older version was seen at that version, so a read after it could miss the batch (SURFACE 5.8 pick 2). Four more reds were the checks', which did not know what an app, a lapse or a whole's picture does to a room's link and calls. The plants are red within three seeds: the first is `room-write.1` switched off, the third `commit-object.3`.
 
 **The costs, each before and after.** A write to a plain resource: instructions counted at 64 writers, no more than now. A new row in a room: one lookup, timed at 100,000 rooms of 10 rows. A room's `get()` at 100 rows in a group of 100,000: within twice a plain `get()` of a 100-row value. `data`'s fold at two levels: its own bars (D3).
 
