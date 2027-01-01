@@ -284,16 +284,16 @@ const cl7 = (v: SeedView): Trips => {
  * group, selector, mode and key; one-time reads are left out, since their cursor is the floor.
  * (`.20`) After a subscription of it that had a picture or a run, or carried a cursor, ended by
  * `END retry`, `backpressure` or `moved`, or by its link's loss, the selection's next `SUB` carries
- * a cursor: its places stay. (`.18`) After one ended by `END retry` or `backpressure` on a server,
- * or by its link's loss, its next `SUB` goes to another, unless every member of the
- * group may be among the servers the client left for it, a record the client clears once it holds
- * them all. The watch keeps a bound above that record: the server of each subscription of the
- * selection that ended, and of each link the client lost while the selection had no subscription
- * out, which its next one may have waited on. While the bound holds fewer than the group's members,
- * the client cannot have cleared its record, so a `SUB` back to the server it just left is red;
- * once the bound holds them all, the selection is not held to it again. A SUB after the app ended
- * its last link on the selection starts a new one, held to nothing before it; the end is placed
- * among the SUBs by how many the client had sent, not by its tick.
+ * a cursor: its places stay; but for what came in the tick its link was lost in. (`.18`) After one
+ * ended by `END retry` or `backpressure` on a server, or by its link's loss, its next `SUB` goes to
+ * another, unless every member of the group may be among the servers the client left for it, a
+ * record the client clears once it holds them all. The watch keeps a bound above that record: the
+ * server of each subscription of the selection that ended, and of each link the client lost while
+ * the selection had no subscription out, which its next one may have waited on. While the bound
+ * holds fewer than the group's members, the client cannot have cleared its record, so a `SUB` back
+ * to the server it just left is red; once the bound holds them all, the selection is not held to it
+ * again. A SUB after the app ended its last link on the selection starts a new one, held to nothing
+ * before it; the end is placed among the SUBs by how many the client had sent, not by its tick.
  */
 const move = (w: Watch): void => {
   const keyOf = (s: Subscription): string => `${[...s.resource].join('.')}/${s.group}/${s.selector}/${s.mode}/${s.key ?? ''}`
@@ -332,7 +332,11 @@ const move = (w: Watch): void => {
     if (last.end === null || last.end.at > s.at) continue
     const sent = last.end.by === 'link' || (last.end.by === 'server' && (last.end.code === RETRY || last.end.code === BACKPRESSURE || last.end.code === MOVED))
     // What the client held a place by: a picture or a run on the subscription, or the cursor it carried.
-    const held = last.pictures.length > 0 ? 'had a picture' : last.runs.length > 0 ? 'had a run' : last.cursor !== null ? 'carried a cursor' : null
+    // A picture behind what the client has seen is not taken, nor the runs after it, and the `END` it
+    // then owes dies with a link lost in that tick: what came in that tick is none it must hold by.
+    const { end } = last
+    const before = (x: { at: number }): boolean => end.by !== 'link' || x.at < end.at
+    const held = last.pictures.some(before) ? 'had a picture' : last.runs.some(before) ? 'had a run' : last.cursor !== null ? 'carried a cursor' : null
     if (sent && held !== null && s.cursor === null) {
       throw new MonitorRed('M-move', w.process, s.at, `sub ${s.sub} on link ${s.link} went with no cursor after sub ${last.sub}, which ${held}, was sent away (${last.end.by} ${last.end.code})`)
     }

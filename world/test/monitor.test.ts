@@ -932,6 +932,16 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
   const lost = (from: number | null) => after((w, h) => { h.at = 30; w.down(1); h.at = 31; w.sent(2, frame(sub(3, 0, from))) })
   red(seed({ frames: lost(null) }), 'M-move', /sub 3 on link 2 went with no cursor after sub 1, which had a picture, was sent away \(link 0\)/)
   notRed(seed({ frames: lost(2) }), 'M-move', 'a cursor')
+  // A picture of the tick its link was lost in, and a run after it, may be behind what the client had seen, not taken.
+  const cut = (at3: number) => after((w, h) => {
+    w.addresses.set(3, 'c')
+    h.at = 28; w.sent(3, frame(part(5, 'p3')))
+    h.at = at3; w.handed(3, frame(snap(5, [row('p3', 1, 5)], [at(P3, 1)], true), delta(5, [at(P3, 2)], [{ timeStep: 1010, records: [change(2, S1, 2, 'p3', 7)] }], true)))
+    h.at = 30; w.down(3); h.at = 31; w.sent(2, frame(part(4, 'p3')))
+    h.at = 40; w.sent(2, frame(end(4, END_CODE)))
+  })
+  red(seed({ frames: cut(29) }), 'M-move', /sub 4 on link 2 went with no cursor after sub 5, which had a picture/)
+  notRed(seed({ frames: cut(30) }), 'M-move', 'a picture and a run of its link\'s last tick')
   const back = (link: number, members: number) => after((w, h) => { w.members = members; h.at = 30; w.handed(1, frame(end(1, 142))); h.at = 31; w.sent(link, frame(sub(3, 0, 2))) })
   red(seed({ frames: back(1, 3) }), 'M-move', /sub 3 went back to a, which ended sub 1 with END retry, while 2 member\(s\) were not left/)
   // The app ended its link and made it again: a new selection, held to nothing before it.

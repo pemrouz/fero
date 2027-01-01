@@ -141,6 +141,8 @@ export class Runner {
   #endpointClass: typeof Endpoint | null = null
   /** A server life's client maker, with the TypeScript clients; and every server app of the seed. */
   #makeClient: MakeClient | null = null
+  /** How long a server life's own ask waits between tries on a shared root. */
+  #lineWait = 0
   /** With the TypeScript clients, what makes each life's maker of `data` sources, and the `outputs` monitor, on `text-key`. */
   #lifeData: (() => MakeData) | null = null
   #outputMonitor: Outputs | null = null
@@ -363,8 +365,9 @@ export class Runner {
     // A server life's client renews its lease as the world's clients do.
     // Where another server may hold a table for good, its own asks of it wait between tries as the
     // shell has them wait; elsewhere they go again at once, for more orders.
-    const { LINE_WAIT_MS } = await import('../server/shell.ts')
-    this.#makeClient = (o) => new endpoint.WorldClient({ ...o, project: PROJECT, ...(shares(this.#config) ? { lineWait: LINE_WAIT_MS } : {}) })
+    const lineWait = (await import('../server/shell.ts')).LINE_WAIT_MS
+    this.#lineWait = lineWait
+    this.#makeClient = (o) => new endpoint.WorldClient({ ...o, project: PROJECT, ...(shares(this.#config) ? { lineWait } : {}) })
     this.#sessionMs = endpoint.SESSION_MS
     // The backing, which loads `data`, only with the TypeScript clients.
     this.#lifeData = (await import('../server/backing.ts')).lifeData
@@ -675,11 +678,14 @@ export class Runner {
     if (this.#endpoints.some((p) => p.stopOwed)) return false
     // `run-writes`: once the world has settled and no Node holds an ask open, a handler's write of
     // a live life not yet ended never will: a run hands each down at its step's end. On a shared root
-    // one told to try again waits first (`lineWait`), and is no Node's meanwhile.
+    // one told to try again waits first (`lineWait`), and is no Node's meanwhile; nor is one that just
+    // went, until the server's next turn, which takes no longer.
     if (this.sim.openAsks() === 0) {
       for (const s of this.#servers) {
         const row = s.app?.runWaiting() ?? null
-        if (row === null || (shares(this.#config) && s.main?.client()?.open.some((a) => a.state !== 'out') === true)) continue
+        if (row === null) continue
+        const client = shares(this.#config) ? s.main?.client() ?? null : null
+        if (client?.open.some((a) => a.state !== 'out' || a.at - client.span > this.#now - this.#lineWait) === true) continue
         throw new Red(`tick ${this.#tick}`, `monitor: run-writes: server ${s.at} life ${s.life}: a handler's write to ${row} never ended, and the world has settled`)
       }
     }
