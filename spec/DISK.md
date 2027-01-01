@@ -37,6 +37,7 @@
       hold-<n>                    taken by number n: its server start's word; "let go" appended on a clean stop
       start-<n>-<word>            what number n stands on (2.4), written whole
       rows/rows-<n>-<word>-<index> saved rows at an index (2.7)
+      rows/came-<n>-<word>-<index> the same, from another computer (2.15)
     #held/<table>                 a table this root holds a copy of: its id, 16 bytes, made once (2.9)
     #log/
       <word>                      a server start's record: pid, start time, boot id, pid namespace, host, address; touched each second
@@ -142,13 +143,13 @@ So a hold's look costs about 1 µs, and only a round with many hundreds of group
 
 A save writes a group's rows, as they stood at one index, to one file. A take then reads that file and the lines after it, and not the whole log.
 
-**The file** is `rows/rows-<n>-<word>-<index>` in the group's folder, n and the word the hold's (SHAPES 9). Beside the rows it says what of this copy a take needs and no other copy shares: the term, the vote, and the **mark**, a chain number of `<word>`'s log. Every line of the group up to the mark is in the rows, or a later line cut it. The kernel thread takes the mark as it begins the save, the durable mark it heard last, and the cut opens only once the group has applied all its log held then (HEAL 2.10). It counts only as one of this hold's own lines, so a save begun before the table was lost and taken again (2.6) is dropped. *(The builder's pick: the mark is in the rows file, so `start` says nothing of which lines the rows stand for, and a save moves no range there. The other form split this holder's range at the mark, and then `start` needs one more count, of the ranges below.)*
+**The file** is `rows/rows-<n>-<word>-<index>` in the group's folder, n and the word the hold's (SHAPES 9). Beside the rows it says what of this copy a take needs and no other copy shares: the term, the vote, and the **mark**, a chain number of `<word>`'s log. Every line of the group up to the mark is in the rows, or a later line cut it. The kernel thread takes the mark as it begins the save, the durable mark it heard last, and the cut opens only once the group has applied all its log held then (HEAL 2.10). It counts only as one of this hold's own lines or the line before the first, so a save begun before the table was lost and taken again (2.6) is dropped. *(The builder's pick: the mark is in the rows file, so `start` says nothing of which lines the rows stand for, and a save moves no range there. The other form split this holder's range at the mark, and then `start` needs one more count, of the ranges below.)*
 
 **How.** The kernel thread cuts the rows a piece a step beside its other work, and one thread of the server, `fero-save`, writes the pieces of every group's save. It writes 256 KiB at a time, flushes that, and then sleeps as long as the flush took, so the log's flushes have the disk half the time. *(The builder's pick, measured on the cloud box at 40,000 writes a second of 1,000 bytes: a write's p99 is 1.3 ms with no save, 1.5 so, and 2.4 with a flush each 8 MiB and no sleep.)* It writes under a side name (2.3 step 1), flushes the file, renames it and flushes the folder. Then it writes this hold's `start` again, whole (`dir-lease.16`), with the file named and the cut's term, vote and commit, in the folder this hold still stands in, as a table's id is written (2.9). A save that a stop, a crash or the table's loss cuts short leaves the old `start` as it was, and at most a file nothing names; a side file goes at the next take. One the disk refuses, for room or any other error, is dropped in the same way, and asked for again once as much more is logged.
 
 **When** *(the builder's pick)*. The journal's thread notes, for each group, how much this server start had logged, every group's rows counted, when it wrote the group's first line since its last save. Once it has logged 64 MiB more, or as much as the newest saved rows of all the tables it holds are together where that is more, it asks for the group's save. So a group with few lines is saved too and never holds a busy neighbour's log, a group with no new line is not, and a server writes at most about twice what it logs. A group whose take read more than eight log files past the mark is saved at its first line, since each start of `fero run` is a server start with a file of its own. The 64 MiB stays fixed, as the journal's sizes are ([CONFIG.md](CONFIG.md), "When a number is a key"): it grows with the rows by itself, and a smaller one would save a restart at most the read of that much log, about half a second *(measured, provisional)*. A kernel thread has one cut open at a time; a save that waits for its group lets the next one go first.
 
-**What a take reads.** The rows file its `start` names, a run at a time, each checked before the kernel has it; then the lines past the mark: those of the range of `<word>` that the mark is in, and every later range. Where the mark is in no range, it reads every range: the kernel passes over what the rows hold. A server that followed the group reads on from its follower's place (2.3). A rows file that is not there or does not read is as a log file that is not there or does not read (2.3). A table lost and taken again (2.6) goes on from its log, since its groups still hold their rows, and loads no save.
+**What a take reads.** The rows file its `start` names, a run at a time, each checked before the kernel has it; then the lines past the mark: those of the range of `<word>` that the mark is in, and every later range. Each take names that range again, even where no line of the group is in it: lines before the mark may be ones that rows from another server replaced (2.15), and with no range to find the mark in, the group is broken as a file that does not read breaks it. A server that followed the group reads on from its follower's place (2.3). A rows file that is not there or does not read is as a log file that is not there or does not read (2.3). The groups of a table lost and taken again (2.6) still hold their rows: one that has applied the mark's index takes the file's head and no row, and one behind it, as a follower that got newer saved rows may be (2.15), loads them over its own.
 
 Lines the rows stand for stay named, and an older rows file stays, until the deletes (2.8) are built: a reader below the ring and a copy behind still read them.
 
@@ -156,7 +157,7 @@ Lines the rows stand for stay named, and an older rows file stays, until the del
 
 No row goes by this, only how it came to be. Nothing is deleted yet: how long changes are kept when an app says nothing is an open point (7).
 
-**The window.** A resource's `history` says how far back its changes can be read: a time, `'all'`, or nothing said. A group keeps the newest of its saves (2.7) whose last row is as old as the window, its **base**, and every line past the base's mark. So a read of the past finds each change in the window, and the rows as they stood where it begins. A group with no save that old keeps every line it has, so a small app keeps more than it asked: no save is made before a server has logged 64 MiB.
+**The window.** A resource's `history` says how far back its changes can be read: a time, `'all'`, or nothing said. A group keeps the newest of its saves (2.7) whose last row is as old as the window, its **base**, and every line past the base's mark. So a read of the past finds each change in the window, and the rows as they stood where it begins. The rows that replaced a copy are its first base (2.15). A group with no save that old keeps every line it has, so a small app keeps more than it asked: no save is made before a server has logged 64 MiB.
 
 **The saves between.** Of the saves past the base, one stays for each eighth of the window, and the newest. So there are ten at most, the base moves on by an eighth at a time, and a read of the past has one near to start from. Of a resource that keeps all, none goes.
 
@@ -228,6 +229,8 @@ One server start holds a table. Every other start of the root whose app opened i
 
 **Read, then look.** The follower reads what a log file has grown by, looks whether the hold it reads under is still the group's highest (2.5), and only then gives the rows to the kernel. A line read before such a look was in the file before any later taker read it, so every later holder stands on it. A look that fails drops what was read since the last one, and the follower waits for the new holder's `start`. *(Modelled: `Follow.tla`, three servers, three takes, three writes, kills and takes at any moment: what a follower applied is always in the log every later holder stands on, 519,994 states. With no look after the read, a follower keeps a line no holder has, in 13 steps.)*
 
+**A `start` written again** under the same hold is seen by the same look, as the file there is another one. It names a save of the holder's own, and the follower goes on. Or it names rows that replaced the holder's copy (2.15): what the follower has lacks them, and no line says so. Then its restore ends as a loss does, and the next begins with those rows. A take whose follower stands at a line before them begins with them too.
+
 **Committed.** The kernel applies an entry once it is committed, as in any restore, and the log says what is: the holder writes a hard state each time its commit moves, which is after the entries' flush and look. So a follower never shows a write before the holder may answer it, and where other computers vote it never applies a line they later cut. It keeps the rows past the commit, for a cut or for its own take.
 
 **When to read.** The system tells a follower that a file grew or that `#log/` has a new name (`inotify`), and while it follows, or an open waits, it looks every `Dials::SHELL.poll_ns` besides, for a file system that says nothing and a holder whose `start`s are not all there yet. It reads at once, a few times after a pause, and else once a millisecond *(fixed: woken at each of 20,000 writes a second it took half a core, and so a fifth, and a subscriber waits longer for a delivery as it is, `deliver.wait.ms`)*. The holder does nothing for it and does not know who follows: while a core is free its writes take as long as with none. The reader's thread, which answers every restore (SHELL 2.5), reads each holder's log once for every table followed. A line that is not whole is not there yet, as the holder may be writing it.
@@ -281,6 +284,28 @@ The system tells the asker when the holder closes the hold it let go, as it tell
 **A clean stop** does not do this yet: it lets its groups go as they stand, and a call it runs is cut off. It comes with the drain (HEAL 2.7).
 
 **Where other computers vote**, a group's hold is a voter's copy, and moving it restarts that voter. That waits for several machines (6): until then a holder that is not the group's only voter passes the ask over.
+
+### 2.15 Saved rows for another computer
+
+A copy on another computer may lack entries its leader no longer has in memory: it was away, or it is new. The leader reads them back from its log (SHELL 2.6), and that works as far back as its log goes. It is slow for a copy that lacks most of them, and below the base (2.8) the log is gone. So such a copy is given the leader's saved rows.
+
+**When.** A member's next entry is at or below the index of the save **before** the newest, or is no longer kept. Then the log it lacks is as large as what a group logs between two saves, which is at least as large as the rows *(2.7, "When")*. After a start, until the next save, the one before is not known, and the newest counts. *(The builder's pick.)* A read-back begins at the entry before the member's next, whose term tells Raft that the two logs agree there. The entry a save stands at may be in no line, as in a copy that was itself replaced, so its term is the save's, and a read-back after it begins at the next.
+
+**What is sent** is the newest rows file (2.7) without what it says of its own copy: its bytes past the header and the mark, the term and the vote, as `SNAPSHOT` chunks of 64 KiB at most (SHAPES 7.4). They wait behind the link's other frames, go no faster than the byte rate (HEAL 2.10), and no further than 4 MiB past what the one they go to says is on its disk *(a guess)*. So a slow disk there holds the sending up, and the chunks never fill its server's memory or its stop. The sender holds the file open, so a delete takes nothing from it. Its kernel thread keeps the member's place as it is, and sends it no entry, until the member says where it stands.
+
+**The one it is sent to** writes the chunks to a side file in its group's `rows/`, and leaves room for what the file will say of its own copy. It flushes them a few at a time, and says how far it is by `SNAPSHOT`'s flag bit 3. After the last it reads the file back, each block with its check. A chunk out of its order, a block that fails its check, the link's end, or a first chunk from another leader of a later term, ends the file. Where the link stands it tells the sender so, by `SNAPSHOT`'s flag bit 2. The sending then begins again from its start, an election timeout later *(a guess)*. Once the file is flushed and read whole, its kernel thread judges it once, as Raft judges a snapshot (`raft-snapshot.9`):
+- **It brings nothing**, if the copy's commit is at or past the index, or its log holds an entry of that index and term. The file goes, and its sender is told so as above. So does one that comes while the copy is not here, as in the middle of its restore.
+- **Else it replaces the copy.** The group takes no more frames or asks, as one that was lost (2.6). Its term and vote, and the mark, which is the last line this server start wrote, go into the file, which gets its name, `came-` in place of `rows-`; its `start` names it, as after a save of its own (2.7), with its own lines counting from the mark. Then the copy is dropped from memory and the group opens from its disk again, as at a start: the rows file, and no line after it.
+
+Either way the copy then tells its leader how far it has come, as Raft answers a snapshot, and the leader goes on from there. So does every copy that follows, when its table opens here again in one life of the server: its hold fell, or the table's other copy was replaced (a table's groups on one thread open together). The answer it owed went with its memory, and its leader would wait for it for ever. Where the disk refused the file its name, or the hold fell first, the sender is told that it did not come, and begins again.
+
+**So a copy is replaced by one write, its `start`.** Before it the old copy stands, whole; after it the new one. No line of the log says it, and a take reads nothing it does not read already. The copy gives no vote and no answer between the two, so the term and the vote it wrote are its last.
+
+**Who reads the copy** meanwhile reads its rows as they stood, until the saved ones load. Then a client's subscription is ended `retry` and is served the rows again, since the changes between were never here; nor does one that comes later with a place from before them go on from it. The main thread keeps the rows it has and is told each that changed once they are all here, as of any commit, so `data` learns nothing new.
+
+**Its log begins after those rows**, for whoever reads the group's changes here, in this life of the server and in each later one. The lines before the mark are no part of it: they stop short of the rows, and the last of them may never have been committed. So a reader of changes from before them ends `expired`, and one of all that the log keeps begins after them, each slot at its last change in the rows, which their head says, as for a base (2.8). The file's name says it, and no line and no field of a `start`: of the `came-` files up to the saved rows that a `start` names, the log begins after the last, if its mark is in the ranges *(the builder's pick)*.
+
+**Two at a time.** A server takes two rows files at once at most. Of a third it says at once that it did not come (`healing-self.18`).
 
 ## 3. Bytes
 
@@ -357,6 +382,28 @@ The `dir-lease` family is said again of holds, in place: `.1` (a hold made in on
 - **Two more plants**, for what was mended: `dir-lease.8/rest`, the look at rest, 26, by clause (5); and `disk-incarnation.2/note`, `#held/` not read, on `root-gone` 585, a second log under one id that stops the server's process.
 - **Reach**, seeds 1 to 200 of each setting together: taken new 1,483, from one killed 3,221, let go 1,693, hung 991, by a server that followed 2,169; lost by one that woke 378; taken again 565; asked for by another 722, given 562, and taken back by its last holder 87; a make that lost 3,735; a second list that gave way 155; lines a crash lost 564; late refusals 35; saves named in a `start` 7,902, dropped once whole 480, of a table gone meanwhile 229; steps of a save that waited 6,723; saves loaded 2,303, by followers 4,980 more; groups followed 8,265, and 12,018 lines read under a hold that fell before the look, and dropped. On `root-gone`, seeds 1 to 1,000 of `group`, stopped `gone` 1,368, a take refused by `#held/` 4,059. A table founded again is not reached there, and may not be: with `disk-incarnation.2/note` off it is.
 - **`replay` does not read a shared root**: a server's trace holds its own rows alone, and a group's log there is several servers'.
+
+### 5.2 The test world's far copies
+
+*Fixed before the code and before any run. `crates/sim/src/full_far.rs` holds what is new.*
+
+**The configuration `far`**: `base`'s three servers, each on a computer of its own, with no scripted frames, `disk`'s flushes, and a crash that lasts 3 to 62 ticks, so a server often comes back to a group that has saved twice. In half the seeds two of the three first start late, as on `grow`, so a new copy needs every entry. Its draws are a stream of their own, so no other line moves.
+
+**The world** stands in for `io`:
+- Each server saves the groups it has a copy of, as 5.1's do. The group's `start` is then its newest rows file and that file's mark: a restore loads the file and is given the lines past the mark alone. Node is told of each name.
+- A send goes as a link's own frames, in chunks of a size drawn so that the file takes 1 to 6 of them, each 1 to 4 ticks after the one before, behind what the link already has. It goes from the file that was the newest as it began. The link's end ends it.
+- The one it is sent to takes the chunks before Node sees them, two files at a time. It refuses a third. A whole file is flushed 0 to 9 ticks later, and its head goes to Node. What Node takes is named once the lines before it are flushed, and the restore reads it then.
+- A crash loses each file that is not named.
+
+**What the monitors read.** A copy that took rows holds the entries they were made of, so `durable`, `raft` and the end's checks read them as held there; and a read-back of one of them is red, since its line is not there. Clause (6) of `root` reads each load. One more:
+
+| Clause | It is red when | Its plants |
+|---|---|---|
+| (9) `filled` | a copy is replaced by rows no later than its commit, by rows at an entry that no copy applied in that term, or by rows at an entry its own log holds in that term | `raft-snapshot.7`, `.9` |
+
+One more plant: a save begun before its copy was replaced, and named after (a dial of the world), for clause (6). Each is to be red on some seed of 1 to 200, under `group`.
+
+*Reach*, over seeds 1 to 200 of each setting, counted and printed: files sent, whole and refused as a third; those a link's end stopped, at either side; those dropped as of no use; a copy replaced that held rows, and one that held none; whole files a crash lost.
 
 ## 6. Order of work
 
