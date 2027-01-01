@@ -36,6 +36,9 @@ it ended: committed
   fero goes on asking. `writes.lookup(e.attempt)` waits for the answer.
 - `writes.value` lists the writes on their way, and the last that were refused. A write that commits leaves
   it: its caller was told.
+- `health` is an empty list while all is well. A row in it warns that this process nears the memory it may
+  use, its Node's own limit or what `fero('shop', { memory: '2GB' })` gives it. At the limit a link on a whole
+  resource ends with `not-held`, and the app goes on.
 - A server's own handle has `f.cluster` too. There `me.id` is the server's address, and each group has a
   `lag`: what this server's rows do not show yet.
 

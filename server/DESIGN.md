@@ -565,7 +565,7 @@ A client's open inside a server's process goes by a socket, as any client's. Whe
 
 #### The handle
 
-`{ name, data, cluster, set, remove, close }`. A write takes its path as an array, and is an own ask. `data` is 2.8's source, and `cluster` what this server knows of its resource's servers ([CLUSTER](../spec/CLUSTER.md) pick 9).
+`{ name, data, cluster, set, remove, close }`. A write takes its path as an array, and is an own ask. `data` is 2.8's source, and `cluster` what this server knows of its resource's servers ([CLUSTER](../spec/CLUSTER.md) pick 9), its process's memory among it ([MEMORY](../spec/MEMORY.md)).
 
 `close()` gives `true` the first time and `false` after. This handle's writes in flight end `closed`: outcome `refused` when no copy of the write has left, else `unknown`. After it, or after the server's stop, a write or a read of `data` is `closed`. The last handle of a name closes the resource on this server.
 

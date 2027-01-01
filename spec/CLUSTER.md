@@ -2,7 +2,7 @@
 
 `f.cluster` says what this process knows of a resource's servers, and what of its own it has open there. This page is step A10 of [SURFACE.md](SURFACE.md) (2.8): what a user writes, what is fixed before the code, and the checks. Words are as SURFACE's "Before you read" has them.
 
-**State.** Its first part is built: what a process knows with no byte more on the wire (`cluster.1` to `.4`). The numbers only a server has, and the memory guard, are section 5.
+**State.** Its first part is built: what a process knows with no byte more on the wire (`cluster.1` to `.4`). So is health's first row, this process's memory ([MEMORY.md](MEMORY.md)). The numbers only a server has are section 5.
 
 ## 1. What a user writes
 
@@ -35,7 +35,7 @@ try { await shop.data.tea.left.set(3, { timeout: '1s' }) } catch (e) {
 5. **`writes.value` is a list of the writes and method calls that are not committed** (`cluster.4`): `{ attempt, key, state, code? }`, and `method` on a call. First those that ended, then those on their way, each the oldest first. `state` is `pending` from the call on; `refused`, with its `code`; or `unknown`, when its caller was told so, and its answer is still to come or never will. One that commits leaves the list, since its caller was told. The last 100 that ended so stay.
 6. **`lookup(attempt)`** takes the `attempt` an error carries, and gives a promise of that write's row once it has ended: `committed`, with its `version`, or `refused`. It waits while fero still asks. An attempt this process did not make, or has forgotten, gives `undefined` at once: this process cannot say. It forgets one that simply committed as it ends, since its caller was told, and of the others all but the last 100.
 7. **`connect(fn)`**, on `cluster` and on `writes`, follows a link's rules: the first call a microtask after it returns, then one a microtask after something changed, for all that changed before it, with the value then. While something listens to `cluster`, the client asks one server it is connected to, once a second however many listen, who leads and who the members are: the question each link begins with. Otherwise an app that only watches would never hear of a leader that died, or of a server that came. `signal`, `until`, `disconnect()` and `close()` end it. A throw in `fn` is one line of the fault printer.
-8. **What is not known is not there.** Which servers vote in a group, `writable`, `health`, each copy's lag, memory and clients come from a server (section 5). Until they do, no field stands for them, so none reads as a good state that nobody checked.
+8. **What is not known is not there.** Which servers vote in a group, `writable`, each copy's lag, memory and clients, and all of `health` but this process's own row come from a server (section 5). Until they do, no field stands for them, so none reads as a good state that nobody checked.
 9. **On a server's handle** `id`, `members` and `groups` are read from its own health at each read of `value`, with no trip, so they are never `undefined`. `me` is `{ id, role: 'server' }`, its `id` this server's address, so `groups[0].leader === me.id` says whether it leads. Each group has the `lag` of this server's copy too: how many committed entries its rows do not show yet, 0 but for a moment, or while it catches up. There are no `links`, as a server's handle opens none, and no `peers`, as health names no address. Health tells nobody when it changes, so `connect(fn)` looks once a second too. A person watches it, so a second is no key. `writes` are those of the process's server, its handlers' among them.
 
 ## 3. The checks
@@ -62,4 +62,4 @@ Written before the code; each plant must turn the named check red.
 ## 5. Left for later
 
 - **What only a server knows**: who votes in a group, whether its writes are open, each copy's lag, memory and clients, writes a second, and health's rows with what to do about each. A client has to hear it. Two ways are open (SURFACE 7.2 item 8): a field of the answer to a ping, sent only to a client that looks; or a system resource it links to. Either is a shape of bytes, and health's rows are slice 2's.
-- **The memory guard** (`memory-guard.1` to `.7`), which needs that field for its warning, and slice 2's shut writes.
+- **The memory guard's end on a server**: slice 2's shut writes ([MEMORY.md](MEMORY.md), "Left for a server").

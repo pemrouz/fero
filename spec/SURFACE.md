@@ -5,7 +5,7 @@ This page is the design of slice 4, "the read surface" in [slices.json](slices.j
 The page says what is true now. The longer text it was cut from, with how each part came to be, is at `git show cb7cfd4d:spec/SURFACE.md`, under the same section numbers.
 
 - **Built**, each with its picks and tests: section 6's list.
-- **Not built yet**: smaller gaps of the judge (2.1), `data`'s build digest as the fold version (2.2), the hold of a method that acts alone (2.17), what only a server knows in `f.cluster`, and the memory guard (2.8), a deriver's rows (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
+- **Not built yet**: smaller gaps of the judge (2.1), `data`'s build digest as the fold version (2.2), the hold of a method that acts alone (2.17), what only a server knows in `f.cluster`, and the memory guard's end on a server (2.8), a deriver's rows (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
 
 Section 6 has the order of the rest, 7.2 the builder's open points and 7.3 the owner's.
 
@@ -48,7 +48,7 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 | A server that says nothing | `link-pings.5` | the client; Node answers | [client DESIGN](../client/DESIGN.md) 2.4 | yes |
 | Methods in full | `methods.3` to `.5`, `.11`, `.13`, `call-path.1`, `error-shape.2`, `data-views.1` | the server's TypeScript; the client | 2.7 | all but the handler's half of `data-views.1` |
 | A method acts alone | `method-steps.1` to `.9` | the kernel for `.2` to `.5` and `.8`; the server's TypeScript for the rest | 2.17 | all but `.8`, the hold |
-| `f.cluster`, the memory guard | `cluster.1` to `.4`, `memory-guard.1` to `.7` | the client and the server's TypeScript; Node's health | [CLUSTER.md](CLUSTER.md), 2.8 | `cluster.1` to `.4` |
+| `f.cluster`, the memory guard | `cluster.1` to `.4`, `memory-guard.1` to `.7` | the client and the server's TypeScript; Node's health | [CLUSTER.md](CLUSTER.md), [MEMORY.md](MEMORY.md), 2.8 | `cluster.1` to `.4`; `memory-guard.1`, `.2`, `.3`, `.6`, and `.5` but for a leader's skip |
 | Config | `config-cascade.1` to `.3` | the server's TypeScript | 2.9 | yes |
 | The test world | `world.3`, `world.4`, `world.6` | `server/test-world/`, `crates/solo` | [WORLD.md](WORLD.md) | `world.6`; `world.3` between two groups |
 | The types | `types.1` | `tools/typecheck.mjs` | [TYPES.md](TYPES.md) | yes |
@@ -63,7 +63,6 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 
 Slice 4 adds one crate, `crates/solo` ([WORLD.md](WORLD.md) 5). Each 5.x section names the files of what is built. Still to come:
 - *Rust:* the export that replays a real dir in `crates/wasm` (2.14).
-- *TypeScript:* the server's `memory.ts`.
 - *`debug/`*, a new folder that the package takes (SHELL 2.13). `world/` is not shipped, so the parts of its viewer that the debugger needs move into `debug/`, and `world/` imports them from there. The walls (`tools/walls.mjs`) gain one: `debug/` imports nothing from `world/`, and no browser's build has any of it.
 
 ### 1.3 What slice 4 needs from slices 2 and 3
@@ -138,10 +137,7 @@ Its own page: [METHODS.md](METHODS.md), the frame of step A9 but for the method 
 ### 2.8 `f.cluster` and the memory guard
 
 - **`f.cluster`** (`cluster.1` to `.4`; OPS-08) has its own page, [CLUSTER.md](CLUSTER.md). **Built:** what a process knows by itself: the servers and who leads, its open links, its writes on their way and how one ended that timed out; and on a server's handle how far its copy is behind. **Not built yet:** what only a server knows, from Node's health (SHAPES 10.5), in a client: how it hears that is open (7.2 item 8).
-- **The memory guard** (`memory-guard.1` to `.7`), not built yet, counts a hold on a whole resource against the `memory` key, as RSS.
-  - Health warns at 80 %. A hold that will not fit is refused `not-held` when it opens. A live one past the line ends `not-held`, and its rows are dropped.
-  - Holds end one at a time, in a fixed order. Only when none is left does a server refuse writes `read-only`, by slice 2's write gate.
-  - Before it ends a hold it forces one full collection, through a `gc()` got with no flag. A process that leads groups skips that; there health warns once a full collection passes 0.5 s.
+- **The memory guard** (`memory-guard.1` to `.7`) has its own page, [MEMORY.md](MEMORY.md). **Built:** the holds on whole resources of a client, or of a server's process as one, against the `memory` key and the heap Node gives: a warning in health from 80 %, and near the limit a hold refused or ended `not-held`, one at a time. **Not built yet:** on a server, writes refused `read-only`, by slice 2's write gate; and for a process that leads groups, no forced collection, and health's warning of a slow one.
 
 ### 2.9 Config
 
@@ -904,7 +900,7 @@ Each step has a short code, which comments, tests and other pages use.
 | A6 | a log reader's rate, 1.3 % under its line (LOG.md, *The lines*) | another cut of some 25 ns a frame, the line read again | nothing |
 | A7 | `open.5` | its tests | slice 2's settings record |
 | A9 | a step's hold (2.17, `method-steps.8`), if it is worth its machine ([STEPS](STEPS.md) 4) | the reading STEPS 4 asks for; then `methods` for TEST-09, `steps` and `alone` | nothing |
-| A10 | what only a server knows in a client's `f.cluster`, and the memory guard (2.8) | OPS-08's test; the guard's table | 7.2 item 8; slice 2's write gate for `memory-guard.4` |
+| A10 | what only a server knows in a client's `f.cluster`, and the memory guard's end on a server (2.8) | OPS-08's test; [MEMORY.md](MEMORY.md)'s checks | 7.2 item 8; slice 2's write gate for `memory-guard.4` |
 | A11 | the shuffle between two partitions of one group, and on a server's own copy ([WORLD.md](WORLD.md) 9) | `world.3` whole; TEST-12 | slice 3's slot moves |
 | A12 | the browser (2.11): fan-out over WebSocket read on the laptop | [BROWSER.md](BROWSER.md) 5, B1 and B2 | nothing |
 | A13 | `past` ([PAST.md](PAST.md)) and derive rows (2.12) | `past`'s law in `log-exact`; the deriver's restart | A6, AD; slice 2's snapshots |

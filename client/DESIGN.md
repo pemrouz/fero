@@ -326,7 +326,7 @@ A `SUB` goes to a member of the group, the members turned by the session id so t
 
 #### A picture
 
-Its parts are counted as they come, so that a long picture is told from silence, and kept until the last. Then they go in as one change (`subscribe.10`, `subscribe.11`, `subscribe.12`, `subscribe.13`, `subscribe.37`): held rows of its slots that it lacks go, rows whose version differs are put, and each slot takes its place. A part out of order, or a slot or key that is not the subscription's, closes the link.
+Its parts are counted as they come, so that a long picture is told from silence, and kept until the last. Then they go in as one change, but for a whole's first, whose rows no link sees yet: 1,024 at a time, so that no second copy of them is made (`subscribe.10`, `subscribe.11`, `subscribe.12`, `subscribe.13`, `subscribe.37`): held rows of its slots that it lacks go, rows whose version differs are put, and each slot takes its place. A part out of order, or a slot or key that is not the subscription's, closes the link.
 
 **On a live subscription** a fresh picture comes on its own number, a skip's ([SURFACE.md](../spec/SURFACE.md) 5.19 pick 5, `subscribe.34`), and folds as any, so the app sees one change a row. The subscription stays live; its last run's writer time is kept, so the next `DELTA`'s time counts from the last run sent on that number. A `DELTA` between a picture's parts closes the link.
 
@@ -654,6 +654,16 @@ The client's half of [spec/CLUSTER.md](../spec/CLUSTER.md), picks 1 to 8: [clust
 **A pulse** says that something changed: a count, and a microtask for who listens. The client has two. One beats as a route, a connection or an open link changes, or the session; the other as a write or a call is issued, ends, or is told `timeout` with its answer still to come. A place that beats says no more than that, so it costs a write two counts and a look at who listens.
 
 **A value** is made when it is read. While its pulse is still it is the object it was; else it is made anew, and given only where it says something else, so a beat of another resource, or a link that came and went, changes nothing an app sees. A listener is told by the same test, a microtask after the beats it covers. While `cluster` has one, a hint with the resource's check goes each second on one link that is up, which is how it hears of a leader it never wrote to.
+
+### 2.33 What a process may hold: the guard
+
+[spec/MEMORY.md](../spec/MEMORY.md): [memory.ts](src/memory.ts) decides, [reads.ts](src/reads.ts) holds the wholes it may end, and [node.ts](src/node.ts) reads what the process uses. A page has no such reading, so there it has no guard.
+
+**One guard a client**, so one a process (SHELL 2.12), over the wholes of all its resources. A whole is asked about before its first `SUB`, and is told of its end as a stop is (2.8), each of its links with one error. It answers two things of itself: what its rows weigh, those of pictures still coming too (their bytes and 200 a row), and the largest piece its store asks for next, a doubled map.
+
+**What no link uses goes first**: `#spare` ends every selection that only lingers, and lets go of the rows kept by a size (2.8).
+
+**A whole's rows leave 1,024 at a time**, and without a list of every key: an end for want of memory must ask for none.
 
 ## 3. Bytes
 
