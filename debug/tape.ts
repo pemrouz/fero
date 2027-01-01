@@ -323,8 +323,8 @@ class Start {
     return gone
   }
 
-  /** Whether it was recorded at `time` and after it. */
-  past(time: number): boolean { return this.#near(time).some((f) => f.time > time) && this.#parts.some((p) => p.from <= time) }
+  /** Whether it was recorded before `time` and on to that tick. */
+  past(time: number): boolean { return this.#near(time).some((f) => f.time >= time) && this.#parts.some((p) => p.from <= time) }
 }
 
 /** One server's recording: all its starts. */
@@ -376,6 +376,6 @@ export class Recording {
     return null
   }
 
-  /** Whether the server was recorded at `time` and after it: then what it has no frame of did not come. */
+  /** Whether the server was recorded before `time` and on to that tick, its last one if it stopped then: what it has no frame of did not come. */
   past(time: number): boolean { return [...this.#starts.values()].some((s) => s.past(time)) }
 }
