@@ -111,6 +111,9 @@ pub enum Changes {
     Shared,
     /// `root-gone`: as `shared-root`, `data/` or a table deleted.
     SharedGone,
+    /// `far`: in half the seeds as `grow`; each machine saves its groups and
+    /// sends them to a copy far behind ([`crate::full_far`]).
+    Far,
 }
 
 impl Changes {
@@ -161,7 +164,9 @@ impl FullConfig {
         match self.changes {
             Changes::Wipe => self.servers - 1,
             Changes::None | Changes::Grow | Changes::Heal | Changes::Short => self.servers,
-            Changes::Directory | Changes::DirHost | Changes::Shared | Changes::SharedGone => self.servers,
+            Changes::Directory | Changes::DirHost | Changes::Shared | Changes::SharedGone | Changes::Far => {
+                self.servers
+            }
         }
     }
 }
@@ -206,7 +211,8 @@ impl Machines {
         match cfg.changes {
             Changes::None | Changes::Short | Changes::Directory | Changes::Shared | Changes::SharedGone => {}
             Changes::DirHost => self.changes.push(Change::Kill { server: 0, at: 100 + rng.below(200) }),
-            Changes::Grow => {
+            Changes::Far if rng.chance(500) => {}
+            Changes::Grow | Changes::Far => {
                 self.changes.push(Change::Start { server: 1, at: 20 + rng.below(100) });
                 self.changes.push(Change::Start { server: 2, at: 140 + rng.below(100) });
             }

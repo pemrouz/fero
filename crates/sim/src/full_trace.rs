@@ -47,7 +47,7 @@ use wire::frame::{END, MESSAGE_HEAD, SUB};
 use wire::tape::{self, Ends, Event, Fnv, Group, Hand};
 use wire::{Keys, Reader};
 
-use crate::full::{member_id, shared_id, Setting};
+use crate::full::Setting;
 use crate::full_threads::groups_of;
 use crate::num::{ix, ix64, len64};
 
@@ -63,24 +63,23 @@ pub struct Read {
     pub pointers: u64,
 }
 
-/// Reads one server's trace: its tapes, life 1 first and thread 0 first in
-/// it, and its journal. `every` is the tapes' digest spacing (`Tape::new`),
-/// `setting` how the run's servers laid their groups on kernel threads, and
-/// `shared` whether they shared a root (spec/DISK.md 5.1): a restore there
-/// reads other servers' logs too, its rows numbered from 1, so its pieces
-/// and read-backs are held to their form, not to this server's journal.
+/// Reads the trace of one server, of this member id: its tapes, life 1 first
+/// and thread 0 first in it, and its journal. `every` is the tapes' digest
+/// spacing (`Tape::new`), `setting` how the run's servers laid their groups on
+/// kernel threads, and `placed` whether a restore's rows are numbered from 1
+/// (`FullWorld::placed`): its pieces and read-backs are then held to their
+/// form, not to this server's journal.
 ///
 /// # Errors
 /// The first thing wrong, in words, naming the life it was found in, and
 /// the thread when it is not thread 0.
 pub fn read_server(
-    server: u32,
-    (every, setting, shared): (u32, Setting, bool),
+    member: [u8; 16],
+    (every, setting, placed): (u32, Setting, bool),
     tapes: &[Vec<&[u8]>],
     journal: &[u8],
 ) -> Result<Read, String> {
     assert!(every > 0, "tape-read: every is 1 or more");
-    let member = if shared { shared_id(server) } else { member_id(server) };
     let lives = len64(tapes);
     let segs = read_segments(member, lives, journal)?;
     let mut fnv = Fnv::new();
@@ -99,7 +98,7 @@ pub fn read_server(
                 let mine = (first..).zip(&seg).filter(|(_, h)| groups.contains(&h.group));
                 mine.map(|(chain, _)| chain).collect()
             });
-            let view = View { rows: &view, own, shared };
+            let view = View { rows: &view, own, placed };
             pointers += read_tape(life, member, every, t, &view).map_err(|e| match thread {
                 0 => format!("life {life}: {e}"),
                 _ => format!("life {life} thread {thread}: {e}"),
@@ -129,8 +128,8 @@ struct Held<'j> {
 struct View<'v, 'j> {
     rows: &'v [Held<'j>],
     own: Option<Vec<u64>>,
-    /// Whether the restores read other servers' logs too.
-    shared: bool,
+    /// Whether a restore's rows are numbered from 1.
+    placed: bool,
 }
 
 impl<'j> View<'_, 'j> {
@@ -229,7 +228,7 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &View<
     // The last durable mark, and the chain a restore's next piece starts at.
     let (mut durable, mut boot) = (0u64, BTreeMap::new());
     let entry = |chain: u64, group: Option<Group>| match view.held(chain) {
-        _ if view.shared => Ok(None),
+        _ if view.placed => Ok(None),
         None => Err(format!("chain {chain}, which the life's view of the journal does not hold")),
         Some(h) if h.kind != wire::journal::kind::ENTRY || group.is_some_and(|g| g != h.group) => {
             Err(format!("chain {chain}, a row of kind {} or of another group", h.kind))
@@ -271,7 +270,7 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &View<
             }
             Event::Boot { group, first, last, end } => {
                 pointers += 1;
-                let fits = if view.shared { last + 1 >= first } else { last >= first && view.held(last).is_some() };
+                let fits = if view.placed { last + 1 >= first } else { last >= first && view.held(last).is_some() };
                 let boot = boot.entry(group).or_insert(1);
                 if first != *boot || !fits {
                     return Err(format!(
@@ -415,7 +414,7 @@ fn remote(link: u32, frame: &[u8], readers: &mut BTreeMap<(u32, u64), Group>) {
 mod tests {
     use super::{read_server, Read};
     use crate::exec::{Exec, Outcome};
-    use crate::full::{FullConfig, FullWorld, Setting};
+    use crate::full::{member_id, FullConfig, FullWorld, Setting};
     use crate::full_client::{finish_trace, heal, seed_hash, Driver};
     use alloc::collections::BTreeMap;
     use alloc::format;
@@ -463,7 +462,8 @@ mod tests {
             .zip(0u32..)
             .map(|((tapes, journal), s)| {
                 let t: Vec<Vec<&[u8]>> = tapes.iter().map(|tape| vec![&tape[..]]).collect();
-                read_server(s, (every, Setting::One, false), &t, journal).map_err(|e| format!("server {s} {e}"))
+                read_server(member_id(s), (every, Setting::One, false), &t, journal)
+                    .map_err(|e| format!("server {s} {e}"))
             })
             .collect()
     }
@@ -576,7 +576,7 @@ mod tests {
         // A journal with a segment more than the lives: the text still names a life.
         let mut t = trace.clone();
         let lives = u64::try_from(t[0].0.len()).unwrap();
-        let header = Header { epoch: lives + 1, member: crate::full::member_id(0) };
+        let header = Header { epoch: lives + 1, member: member_id(0) };
         put_segment(&mut t[0].1, &Segment { header, first: 1, reserve: false });
         let e = first(&t);
         assert!(e.contains(&format!("server 0 life {lives}: the journal holds more segments")), "{e}");

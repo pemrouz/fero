@@ -27,8 +27,8 @@ const kept = (threads, configs, name = 'kept') => `node world/sweep.ts --kept --
 const FIRST = 'base,methods,lapse,disk,crash,two', REST = 'solo,derive,behind,cut,cut-one,churn,text-key'
 /** `grow`, `short`, `quiet`, `directory`, `pace`, `reads`, `checked`, `judge`, `grouped`, `past` and `derive-rows`, the worlds of growth, a full disk, quiet groups, the soft directory, slow readers, fresh ones, an app's check, every kind of write, rooms, the past and a deriver's rows (spec/HEAL.md 5.1, spec/SURFACE.md 5.1, spec/READS.md, spec/RULES.md, spec/GROUPED.md, spec/PAST.md, server/derive/DESIGN.md), 200 seeds green: their lines are not kept yet. */
 const green = (config, threads) => `node world/sweep.ts --threads ${threads} --configs ${config} --seeds 1..200 --jobs 3 --out target/world/${config}-${threads}`
-/** The root several servers share (spec/DISK.md 5.1). */
-const sharedRoot = (threads) => `node world/run.ts --config shared-root --seeds 1..200 --threads ${threads}`
+/** The root several servers share, and saved rows to a copy far behind (spec/DISK.md 5.1, 5.2). */
+const disk = (config, threads) => `node world/run.ts --config ${config} --seeds 1..200 --threads ${threads}`
 /** `io`'s form (spec/HEAL.md 2.1): each Node given only the disk ids its dir keeps; `wipe` red only at its end, by `finish` or `voters` (2), while Node does not heal (5.1). */
 const ioForm = (threads) => ['base', 'crash', 'quiet', 'wipe']
   .map((c) => `cargo run -q --release -p sim-run -- full ${c} 1 200 --threads ${threads} --form io --every off${c === 'wipe' ? " --may-fail 'finish,voters: at the end'" : ''}`)
@@ -87,8 +87,10 @@ const GATES = [
   { id: 'world-log-one', set: 'full', cargo: true, run: kept('one', 'log', 'log'), ends: 'ok sweep' },
   { id: 'world-reads-group', set: 'full', cargo: true, run: green('reads', 'group'), ends: 'ok sweep' },
   { id: 'world-reads-one', set: 'full', cargo: true, run: green('reads', 'one'), ends: 'ok sweep' },
-  { id: 'world-shared-root-group', set: 'full', cargo: true, run: sharedRoot('group'), ends: 'ok world: shared-root' },
-  { id: 'world-shared-root-one', set: 'full', cargo: true, run: sharedRoot('one'), ends: 'ok world: shared-root' },
+  { id: 'world-shared-root-group', set: 'full', cargo: true, run: disk('shared-root', 'group'), ends: 'ok world: shared-root' },
+  { id: 'world-shared-root-one', set: 'full', cargo: true, run: disk('shared-root', 'one'), ends: 'ok world: shared-root' },
+  { id: 'world-far-group', set: 'full', cargo: true, run: disk('far', 'group'), ends: 'ok world: far' },
+  { id: 'world-far-one', set: 'full', cargo: true, run: disk('far', 'one'), ends: 'ok world: far' },
   { id: 'world-checked-group', set: 'full', cargo: true, run: green('checked', 'group'), ends: 'ok sweep' },
   { id: 'world-checked-one', set: 'full', cargo: true, run: green('checked', 'one'), ends: 'ok sweep' },
   { id: 'world-judge-group', set: 'full', cargo: true, run: green('judge', 'group'), ends: 'ok sweep' },

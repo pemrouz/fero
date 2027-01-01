@@ -61,6 +61,7 @@
 
 use crate::exec::Out;
 use crate::full::{ClientEvent, FullConfig, FullWorld, In, Item, Msg};
+use crate::full_root::row_in;
 use crate::num::{ix, ix64, len64};
 use crate::rng::mix;
 use alloc::collections::{BTreeMap, VecDeque};
@@ -730,8 +731,9 @@ impl FullWorld {
         for (&(_, index), &term) in self.applied.range(((id, group), 0)..=((id, group), u64::MAX)) {
             let on = |s: u32| {
                 let &(t, chain) = self.store[ix(s)].written.get(&(id, group))?.entries.get(&index)?;
+                let (journal, at) = row_in(&self.journals, s, chain);
                 if t == term {
-                    self.journals[ix(s)].batch(chain)
+                    journal.batch(at)
                 } else {
                     None
                 }

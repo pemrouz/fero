@@ -137,8 +137,8 @@ pub(crate) fn full(args: &[String]) -> ExitCode {
     eprintln!("refused {name}: {}", codes.join(", "));
     let forms: Vec<String> = (1..hands.len()).map(|f| format!("{f} {}", hands[f])).collect();
     eprintln!("handoffs {name}: {}", forms.join(", "));
-    if cfg.changes.shared() {
-        // spec/DISK.md 5.1, *Reach*.
+    if !reach.is_empty() {
+        // spec/DISK.md 5.1 and 5.2, *Reach*.
         eprintln!("reach {name}: {reach:?}");
     }
     if let Some(m) = flag(args, "--may-fail") {

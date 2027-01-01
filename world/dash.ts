@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'n
 import path from 'node:path'
 import { CONFIG, CONFIGS, type ConfigName, ROOT, callsMethods } from './wasm.ts'
 
-/** `flow`'s own caps (crates/flow/src/lib.rs), and the world each configuration runs: a copy of `FullConfig` in crates/sim/src/full.rs, full_machines.rs and full_root.rs, field for field. test/dash.test.ts holds the two equal. */
+/** `flow`'s own caps (crates/flow/src/lib.rs), and the world each configuration runs: a copy of `FullConfig` in crates/sim/src/full.rs, full_machines.rs, full_root.rs and full_far.rs, field for field. test/dash.test.ts holds the two equal. */
 const FLOW = { ring_cap: 4 << 20, part_cap: 1 << 20, queue_cap: 8 << 20, frame_budget: 2 << 20 }
 const BASE = {
   name: 'base', servers: 3, clients: 2, resources: ['orders', 'totals'],
@@ -45,6 +45,7 @@ export const WORLDS: Readonly<Record<string, World>> = {
   log: { ...BASE, name: 'log', ring_cap: 1 << 10 },
   'shared-root': { ...BASE, name: 'shared-root', scripted: false, e01: true, changes: 'shared' },
   'root-gone': { ...BASE, name: 'root-gone', scripted: false, e01: true, changes: 'sharedgone' },
+  far: { ...BASE, name: 'far', scripted: false, chaos: { ...BASE.chaos, crash_span: 60, delay_span: 6 }, e01: true, changes: 'far' },
 }
 /** The heal's most calm ticks with the TypeScript clients (world/runner.ts; the test holds them to it). */
 export const HEAL = { typescript: 4300, methods: 10_300 }
@@ -82,6 +83,7 @@ const DOES: Record<ConfigName, string> = {
   log: '`base` with `flow`\'s ring at 1 KiB, whose apps write rows `{ n }`, set `n` alone and remove rows. Each client also opens readers of `orders`\' log, at the root, at a row or below it, from the newest place, the earliest, a cursor, a time, a version or a count back, with windows from 0 to 64 KiB, and stops reading now and then; the world cuts `orders`\' log once. Each reader\'s entries must be exactly the log\'s from its start to its end.',
   'shared-root': '`base` with no scripted frames and `disk`\'s flushes, but the three servers run on one computer and share one root (spec/DISK.md 5.1): each opens both tables, one of them holds each group, and the others follow it in memory and send the writes of its clients there. A server that holds two groups fewer than another asks for one of its. A server dies, is stopped and lets go, or hangs past its lease and wakes, and once in some seeds the computer itself goes down; another then takes its groups and reads their lines. The clients read, wait and link as on `reads`, and call a method that reads its row fresh.',
   'root-gone': '`shared-root`, and once a seed `data/` or one table\'s folder is deleted under the servers. The Rust driver runs it. Red as meant: a table whose folder alone went, its id kept in `#held/`, is refused, and after `data/` went whole the driver\'s clients, which begin no stream again, are left behind (spec/DISK.md 5.1).',
+  far: '`base` with no scripted frames, `disk`\'s flushes and crashes that last up to 62 ticks, whose servers save each group\'s rows as they go (spec/DISK.md 5.2). Its links are slower, a disk stalls now and then, and a leader keeps little in memory for a server that is behind. In half the seeds two of them first start late. A server that comes back to a group saved twice since is given the newest saved rows in place of the log it lacks, and its copy there is replaced by them.',
 }
 /** A configuration's words: the sentences above, and its fresh points from `CONFIG`. */
 const does = (c: ConfigName): string => `${DOES[c]}${CONFIG[c].points === true ? ' Each server life also asks whether its copies have caught up (a fresh point).' : ''}`

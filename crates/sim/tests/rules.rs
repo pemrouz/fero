@@ -104,16 +104,18 @@ const INCLUDE: [&str; 3] = ["include", "include_bytes", "include_str"];
 /// Node feeds on (`full_feed.rs`, spec/LOG.md pick 5), the root its servers
 /// share, those that follow in it and how they share its groups
 /// (`full_root.rs`, `full_follow.rs`, `full_share.rs`, spec/DISK.md 5.1), its
-/// monitor of fresh reads (`full_fresh.rs`, the same) and its groups' saves
-/// (`full_saves.rs`, the same), and no other. So no other file can hand a plain-side file
-/// `wire`'s or the kernel's code, whatever the manifest says.
-const DRIVES_THE_KERNEL: [&str; 24] = [
+/// monitor of fresh reads (`full_fresh.rs`, the same), its groups' saves
+/// (`full_saves.rs`, the same) and those sent to another computer
+/// (`full_far.rs`, 5.2), and no other. So no other file can hand a
+/// plain-side file `wire`'s or the kernel's code, whatever the manifest says.
+const DRIVES_THE_KERNEL: [&str; 25] = [
     "beside/kernel_copy.rs",
     "kernel_events.rs",
     "full.rs",
     "full_ahead.rs",
     "full_client.rs",
     "full_credit.rs",
+    "full_far.rs",
     "full_feed.rs",
     "full_follow.rs",
     "full_monitor.rs",

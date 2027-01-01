@@ -1041,7 +1041,7 @@ The full-stack world (`crates/sim/src/full*.rs`; [server/DESIGN](../server/DESIG
 - A restore is answered once the mark covers its last row, as by `io`'s reader; a read-back at once, from the rows written. The world checks no batch's checksum as it reads, so one gone bad reaches the kernel's apply.
 - **A life restores its copies at each open** (2.5). One that started on an empty log could vote twice in one term.
 
-`shared-root` and `root-gone` put three servers on one root: [DISK](DISK.md) 5.1.
+`shared-root` and `root-gone` put three servers on one root, and on `far` a copy far behind is given saved rows: [DISK](DISK.md) 5.1, 5.2.
 
 #### Links
 

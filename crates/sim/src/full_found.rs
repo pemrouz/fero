@@ -122,7 +122,15 @@ impl FullWorld {
         if self.root.on {
             return self.root_ids(server);
         }
-        self.objects.ids(server, self.journal(server))
+        let mut ids = self.objects.ids(server, self.journal(server));
+        for (_, dir, home) in &mut ids {
+            // A copy's saved rows may hold what its lines do not.
+            let (Dir::Candidate(id) | Dir::Id(id)) = dir else { continue };
+            if let Some(saved) = self.far_home(server, *id).filter(|_| *home != Held::First) {
+                *home = saved;
+            }
+        }
+        ids
     }
 
     /// A step's store asks: each done, its answer into the asking thread's

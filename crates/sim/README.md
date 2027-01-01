@@ -38,6 +38,7 @@ An **executive** owns the seed's draws, the clock in ticks, the fake network, th
 | `full_found.rs` | the store in the world (spec/HEAL.md 2.3, 5.1): one folder, each machine's id files, which a crash keeps and a wipe loses; the `one-id` monitor |
 | `full_fresh.rs` | the `fresh` monitor: a fresh point and a client's fresh read hold all that was committed as they were asked ([DISK](../../spec/DISK.md) 5.1, clause (3)) |
 | `full_feed.rs` | the log a kernel thread's Node feeds on, as `io`'s kernel thread reads it for `flow`'s log readers (spec/LOG.md pick 5): a top part or the entries from an index, in pieces of at most 1 MiB, asked only while `flow` takes the feed's log |
+| `full_far.rs` | `far` ([DISK](../../spec/DISK.md) 5.2): servers each on a disk of its own that save their groups, and the world's stand-in for `io`'s sending of saved rows to a copy far behind |
 | `full_root.rs` | a root several servers share ([DISK](../../spec/DISK.md) 5.1): `shared-root` and `root-gone`, the world's stand-in for `io`'s takes, looks and let go, its faults, and the `root` monitor |
 | `full_trace.rs` | `tape-read`: a server's tapes and journal read whole and strictly, a log reader over a link known by the `SUB`s of the frames its thread took |
 | `replay.rs`, `replay_hub.rs` | a thread's tape fed to a fresh Node and its effects compared; the line's calls run again over several threads' replays |
@@ -66,6 +67,7 @@ Unit tests sit beside the code they test: the order of the executive's steps, th
 | `full_plants.rs` | each rule `base` and `pace` can plant, switched off in turn, is caught by the monitor its row names |
 | `full_short.rs` | `short`'s seeds 1 to 20 green under both settings, with writes refused `disk-full` among them |
 | `full_pace.rs` | `pace`'s seeds 1 to 30 green under three settings, with frames held and cut, sockets full, the storm, forms 13 and 14, and skips; `skip` and `credit` red on their plants |
+| `full_far.rs` | `far`'s seeds 1 to 20 green under both settings, each case reached; each plant red by name |
 | `full_root.rs` | `shared-root`'s seeds 1 to 40 green under both settings, each case reached; each plant red by name; `root-gone` red at its end for a table whose folder went, or for the driver's clients where `data/` went whole, and by no other monitor |
 | `kernel_beside/` | seeded steps given to the kernel and to a plain model of each copy: judgements, answers, rows, log ends and batches alike, through gains, losses, drops, cuts and restarts, and between a seal and its append; what a take tells, and each row as a read then shows it. `switches.rs` holds which of the kernel's rules, switched off, turn the runs red |
 | `plain_shapes.rs`, `step_readers.rs`, `slot.rs` | the plain codec against `wire`'s golden files; it and `wire` take and refuse the same questions of a step; `sim`'s slot is SHAPES's |

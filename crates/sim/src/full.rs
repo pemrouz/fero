@@ -331,7 +331,7 @@ impl FullConfig {
     }
 
     /// The configurations, in the WASM build's order.
-    pub const ALL: [FullConfig; 23] = [
+    pub const ALL: [FullConfig; 24] = [
         Self::BASE,
         Self::SOLO,
         Self::DERIVE,
@@ -355,6 +355,7 @@ impl FullConfig {
         Self::LOG,
         Self::SHARED_ROOT,
         Self::ROOT_GONE,
+        Self::FAR,
     ];
 
     /// A configuration by its name.
@@ -775,6 +776,8 @@ pub struct FullWorld {
     pub(crate) pacing: crate::full_credit::Pacing,
     /// The root its servers share, in a configuration where they do.
     pub(crate) root: crate::full_root::Root,
+    pub(crate) saver: crate::full_saves::Saver,
+    pub(crate) far: crate::full_far::Far,
 }
 
 /// A local reader in log mode the `flow` monitor watches: each batch it
@@ -828,6 +831,8 @@ impl FullWorld {
             objects: crate::full_found::Objects::default(),
             pacing: crate::full_credit::Pacing::default(),
             root: crate::full_root::Root::default(),
+            saver: crate::full_saves::Saver::default(),
+            far: crate::full_far::Far::default(),
         };
         w.reset(0);
         w
@@ -1041,6 +1046,12 @@ impl FullWorld {
         self.servers[ix(server)].ids.iter().map(String::as_str).collect()
     }
 
+    /// The member id of a server.
+    #[must_use]
+    pub fn member(&self, server: u32) -> [u8; 16] {
+        self.machines.member(server)
+    }
+
     /// The journal of a server.
     #[must_use]
     pub fn journal(&self, server: u32) -> &Journal {
@@ -1105,6 +1116,8 @@ impl FullWorld {
             true => shared_dials(),
             false => raft_dials(s.first, self.setting, self.cfg.ping_ms),
         };
+        // Saved rows load at a restore, which an open with no row asks too.
+        let d = kernel::Dials { held: d.held || self.far.on, memory_cap: self.far.memory_cap(d.memory_cap), ..d };
         let raft = kernel::Dials { memory_cap: self.memory_cap.unwrap_or(d.memory_cap), ..d };
         let mut node = Node::new(&NodeOpts {
             project: PROJECT,
@@ -1406,7 +1419,7 @@ impl FullWorld {
 
     /// The view of each copy up on `server`, on `thread` alone when it
     /// names one, by resource number and group.
-    fn views(&self, server: u32, thread: Option<u32>) -> Vec<(([u8; 16], u16), kernel::CopyView)> {
+    pub(crate) fn views(&self, server: u32, thread: Option<u32>) -> Vec<(([u8; 16], u16), kernel::CopyView)> {
         let s = &self.servers[ix(server)];
         let mut views = Vec::new();
         for (&number, &id) in &s.numbers {
@@ -1474,6 +1487,7 @@ impl FullWorld {
             self.store[k].restore(thread, upto, r);
         }
         self.wrote(server, thread, &o.rows);
+        self.far_fills(server, &mut o.fills, out);
         if self.root.on {
             self.root_wrote(server, thread, &o.rows, o.flush, &core::mem::take(&mut o.looks));
         }
@@ -1754,6 +1768,7 @@ impl FullWorld {
     /// it is down, when they were told it was up.
     fn end_gone(&mut self, server: u32, nl: u32) {
         self.credit_gone(server, nl);
+        self.far_link_ends(server, nl);
         let s = &mut self.servers[ix(server)];
         s.ends.remove(&nl);
         for t in &mut s.threads {
@@ -1828,7 +1843,7 @@ impl FullWorld {
                     if let Some(rest) = rest {
                         self.hear_frame(server, nl, rest, out);
                     }
-                } else {
+                } else if !self.far_hears(server, nl, &bytes, out) {
                     self.hear_frame(server, nl, bytes, out);
                 }
             }
@@ -2934,6 +2949,7 @@ impl World for FullWorld {
         self.directory_reset();
         self.pacing.reset(&self.cfg, seed);
         self.root.reset(&self.cfg, self.setting != Setting::One, seed);
+        self.far_reset(seed);
         let first: Vec<u32> = (0..self.cfg.servers).filter(|&s| self.machines.starts_at_once(s)).collect();
         for s in first {
             self.new_life(s, 0);
@@ -2985,6 +3001,7 @@ impl World for FullWorld {
             return;
         }
         self.post_free(server);
+        self.far_tick(server, out);
         self.directory_tick(server, now, out);
         self.pump(server, out);
         // What waited for its client's socket goes as the client has read.
@@ -3073,6 +3090,7 @@ impl World for FullWorld {
         }
         // The flush under way and what no flush covered are lost.
         self.root_ends(server);
+        self.far_ends(server);
         let d = &mut self.store[ix(server)];
         self.counters.rows_lost += d.last() - d.durable();
         d.crash();

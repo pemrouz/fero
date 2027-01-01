@@ -14,7 +14,7 @@ use sim::full_root::{Dials, Reach};
 use std::panic::catch_unwind;
 
 /// No plant of the world's own.
-const NONE: Dials = Dials { mark_first: false, untold: false, late_mark: false, unasked: false };
+const NONE: Dials = Dials { mark_first: false, untold: false, late_mark: false, unasked: false, older: false };
 
 /// Each plant: the rule off, or the dial; the first seed it turns red so
 /// under `group`, or the one `one`'s; and the start of the red text, with a
@@ -38,18 +38,18 @@ const PLANTS: [(Option<&str>, Dials, u64, &str, &str); 15] = [
     (Some("dir-lease.16"), NONE, 6, "monitor: finish:", "group 0 of orders is Broken"),
     // Clause (4): lines a start queued before its new `start` was written
     // count as the new hold's.
-    (Some("dir-lease.16/place"), NONE, 303, "monitor: root:", "was queued under an older hold"),
+    (Some("dir-lease.16/place"), NONE, 180, "monitor: root:", "was queued under an older hold"),
     // Clause (4): a line past its range counts.
     (Some("dir-lease.17"), NONE, 1, "monitor: root:", "a row counted"),
     // Two holders again.
     (None, Dials { mark_first: true, ..NONE }, 10, "monitor: raft:", "applied a different entry"),
-    (None, Dials { mark_first: true, ..NONE }, 14, "monitor: root:", "beaten at hold"),
+    (None, Dials { mark_first: true, ..NONE }, 18, "monitor: root:", "beaten at hold"),
     // Under `one`, which follows nothing: a take that waits says for whom.
     (None, Dials { untold: true, ..NONE }, 1, "monitor: finish:", "not settled"),
     // Clause (6): lines between a save's rows and its mark are read by none.
     (None, Dials { late_mark: true, ..NONE }, 36, "monitor: root:", "the lines past the mark hold"),
     // Clause (8): nobody asks a live holder for a group.
-    (None, Dials { unasked: true, ..NONE }, 1, "monitor: finish:", "server 1 holds 4 groups, and server 0 holds 0"),
+    (None, Dials { unasked: true, ..NONE }, 1, "monitor: finish:", "server 0 holds 4 groups, and server 1 holds 0"),
 ];
 
 /// A copy begun anew in a deleted folder's place, `root-gone` under `group`

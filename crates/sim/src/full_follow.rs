@@ -276,14 +276,15 @@ impl FullWorld {
             return false;
         };
         let mut rest = lines.split_off(at);
-        if let Some(file) = saved.filter(|_| f.lines.is_empty() && f.restore.applied == [0; 2] && !f.loaded) {
+        if let Some(file) = saved.filter(|_| f.lines.is_empty() && !f.loaded) {
             f.loaded = true;
             let past = read(&past(&ranges, &file)).len();
             lines = core::mem::take(&mut rest);
             rest = lines.split_off(lines.len() - past);
-            self.servers[ix(server)].threads[ix(f.thread)].queue.extend(file.loads());
+            let applied = f.restore.applied[ix(u32::from(group.group))];
+            self.servers[ix(server)].threads[ix(f.thread)].queue.extend(file.loads(applied));
             self.root.hit("followers' loads", 1);
-            self.root_gathered(server, group, file.index);
+            self.gathered(server, &file, applied);
         }
         // Saved rows may be later than the last line they stand for, so the
         // copy's log is all that was read.

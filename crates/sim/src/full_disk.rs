@@ -60,7 +60,7 @@ use alloc::vec::Vec;
 use kernel::{Back, NodeIn, Restore, Row, RowBody};
 use wire::ask::{Ask, AskKind, Item, Write};
 use wire::change::Type;
-use wire::tape::{Ends, Group};
+use wire::tape::Ends;
 
 /// The most bytes of row bodies in one kind 6 piece, and of batches in one
 /// read-back's answer: 1 MiB, as `io`'s reader gives them.
@@ -191,6 +191,11 @@ impl Disk {
     /// lives before is its own (`full_root.rs`).
     pub(crate) fn begin(&mut self, first: u64) {
         *self = Disk { last: first - 1, durable: first - 1, count: self.count, ..Disk::default() };
+    }
+
+    /// The tick the flush under way lands at.
+    pub(crate) fn lands(&self) -> Option<u32> {
+        self.flush.map(|f| f.lands)
     }
 
     /// Whether a flush is under way.
@@ -513,7 +518,8 @@ impl FullWorld {
     /// else one more is asked.
     pub(crate) fn start_flush(&mut self, server: u32, out: &mut Out<'_, Msg>) {
         let k = ix(server);
-        let ticks = flush_ticks(self.cfg.e01, self.seed, server, self.store[k].count());
+        let stalls = self.far.stalls();
+        let ticks = flush_ticks(self.cfg.e01, self.seed, server, self.store[k].count()) + stalls;
         if let Some(covers) = self.store[k].ask(self.now, ticks) {
             self.root_writes(server);
             self.counters.flushes += 1;
@@ -565,7 +571,8 @@ impl FullWorld {
         }
         let k = ix(server);
         for (thread, upto, r) in self.store[k].ready() {
-            let mine = |row: &Row| r.group.is_none_or(|group| row.group == Group { resource: r.resource, group });
+            let marks = self.far_loads(server, thread, &r, upto);
+            let mine = |row: &Row| crate::full_far::past(&r, &marks, row);
             let read = |j: &Journal| -> Vec<Row> {
                 let rows = j.rows_to(upto).expect("full: a restore's rows are all in the journal");
                 rows.into_iter().filter(mine).collect()
@@ -582,7 +589,17 @@ impl FullWorld {
                 }
             }
             let rows = read(&self.journals[k]);
-            let ps = if r.group.is_none() { pieces(rows, PIECE) } else { spread(rows, PIECE, 1, upto) };
+            let ps = match (self.far.on, r.group) {
+                (true, _) => {
+                    // The lines past saved rows, numbered as `io`'s reader
+                    // gives them.
+                    let rows: Vec<Row> = (1..).zip(rows).map(|(chain, row)| Row { chain, ..row }).collect();
+                    let last = len64(&rows);
+                    spread(rows, PIECE, 1, last)
+                }
+                (false, None) => pieces(rows, PIECE),
+                (false, Some(_)) => spread(rows, PIECE, 1, upto),
+            };
             self.restored(server, thread, (&r, upto), ps, out);
         }
     }

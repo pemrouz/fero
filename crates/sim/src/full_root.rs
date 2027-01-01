@@ -30,7 +30,7 @@ use crate::full_disk::{spread, GroupLog, PIECE};
 use crate::full_follow::Follow;
 use crate::full_journal::Journal;
 use crate::full_machines::Changes;
-use crate::full_saves::{File, Saves};
+use crate::full_saves::File;
 use crate::full_share::Evens;
 use crate::num::{ix, ix64, len32, len64};
 use crate::rng::{mix, Rng};
@@ -63,9 +63,6 @@ impl FullConfig {
 /// Where the root's draws come from: `mix(seed ^ STREAM)`.
 const STREAM: u64 = 0x726f_6f74_7368_6172;
 
-/// Where its saves' draws come from, a stream of their own.
-const SAVES: u64 = 0x7361_7665_7368_6172;
-
 /// How long a server's record goes untouched before it is hung, in ticks.
 pub(crate) const LEASE: u32 = 20;
 
@@ -79,7 +76,7 @@ pub(crate) fn of(name: &str, g: u16) -> Of {
 
 /// A row's name on the root: its server and its chain number there. A chain
 /// number alone is the reading server's own.
-const fn at(server: u32, chain: u64) -> u64 {
+pub(crate) const fn at(server: u32, chain: u64) -> u64 {
     ((server as u64 + 1) << 48) | chain
 }
 
@@ -262,7 +259,6 @@ pub(crate) struct Mine {
     early: BTreeMap<Of, Found>,
     /// `data/` went: the process stops, as of the next tick.
     shut: bool,
-    pub(crate) saves: Saves,
     /// The groups it follows ([`crate::full_follow`]).
     pub(crate) follows: BTreeMap<Group, Follow>,
     pub(crate) evens: Evens,
@@ -293,6 +289,8 @@ pub struct Dials {
     pub late_mark: bool,
     /// A plant: nobody asks a live holder for a group.
     pub unasked: bool,
+    /// A plant of `far`: a save is named whatever its copy took since.
+    pub older: bool,
 }
 
 /// The root of one seed.
@@ -304,8 +302,6 @@ pub(crate) struct Root {
     /// own; else a table is held whole.
     pub(crate) apart: bool,
     pub(crate) rng: Rng,
-    /// The saves' draws ([`crate::full_saves`]).
-    pub(crate) saves: Rng,
     pub(crate) starts: Vec<Start>,
     /// Each server's start, its last the live one.
     pub(crate) live: Vec<u32>,
@@ -386,7 +382,6 @@ impl Root {
             return;
         }
         self.rng = Rng::new(mix(seed ^ STREAM));
-        self.saves = Rng::new(mix(seed ^ SAVES));
         self.mine.resize_with(ix(cfg.servers), Mine::default);
         self.live = vec![0; ix(cfg.servers)];
         let r = &mut self.rng;
@@ -458,6 +453,15 @@ impl Root {
         let Some(Table::Held(hold)) = m.tables.get(&of) else { return None };
         let h = self.folders.get(&of)?.holds.get(&hold.0).filter(|h| h.ino == hold.1)?;
         Some((of, h.stands.as_ref()?))
+    }
+
+    /// The hold `server` has of the group `key`.
+    pub(crate) fn held_by(&self, server: u32, key: ([u8; 16], u16)) -> Option<Name> {
+        let m = &self.mine[ix(server)];
+        match m.tables.get(&m.of(key)?) {
+            Some(Table::Held(hold)) => Some(*hold),
+            _ => None,
+        }
     }
 
     /// The highest hold of `of`, 0 for none.
@@ -771,7 +775,7 @@ impl FullWorld {
         self.root_serve(server, out.now);
         self.root_reads_on(server, out);
         self.root_evens(server, out.now);
-        self.root_saves(server, out);
+        self.saves(server, out);
         if out.now.is_multiple_of(LEASE / 2) {
             rule!("dir-lease.8/rest", {
                 let m = &mut self.root.mine[ix(server)];
@@ -1338,11 +1342,11 @@ impl FullWorld {
                 self.root_away(server, &its, address);
             }
             let mut loads = Vec::new();
-            // A copy that holds nothing loads its saved rows, and reads the
-            // lines past them alone (spec/DISK.md 2.7).
+            // Saved rows load first, then the lines past them alone
+            // (spec/DISK.md 2.7).
             let of: Vec<Vec<u64>> = rows
                 .into_iter()
-                .map(|(g, rows)| match self.root_loads(server, (r.resource, g), upto).filter(|_| r.applied == [0; 2]) {
+                .map(|(g, rows)| match self.root_loads(server, &r, g, upto) {
                     Some((mut its, rows)) => {
                         loads.append(&mut its);
                         rows
@@ -1362,7 +1366,8 @@ impl FullWorld {
     }
 
     /// A read-back's answer ([`crate::full_disk::Disk::back`]); on a shared
-    /// root its rows are numbered as a restore's are.
+    /// root its rows are numbered as a restore's are, and elsewhere each is a
+    /// line of this server's own.
     pub(crate) fn back(&self, server: u32, b: &Back) -> Option<Vec<kernel::Row>> {
         let row = |c| {
             let (j, chain) = row_in(&self.journals, server, c);
@@ -1375,6 +1380,9 @@ impl FullWorld {
                 let c = if e.chain >> 48 == 0 { at(server, e.chain) } else { e.chain };
                 e.chain = (1..).zip(&rows).find(|r| *r.1 == c)?.0;
             }
+        } else {
+            let own = got.iter().all(|e| e.chain >> 48 == 0);
+            assert!(own, "monitor: far: server {server} reads back entries it has saved rows of, and no line");
         }
         Some(got)
     }
@@ -1444,10 +1452,12 @@ impl FullWorld {
         self.root.deleted.contains_key(name).then_some(what)
     }
 
-    /// Whether its servers share one root.
+    /// Whether a restore's rows are numbered from 1, by their place in what it
+    /// reads: other servers' logs too on a shared root, and the lines past
+    /// saved rows.
     #[must_use]
-    pub const fn shares(&self) -> bool {
-        self.root.on
+    pub const fn placed(&self) -> bool {
+        self.root.on || self.far.on
     }
 
     /// Whether an open of the resource at place `resource` of the

@@ -51,6 +51,7 @@ pub mod full_client;
 pub mod full_credit;
 pub mod full_directory;
 pub mod full_disk;
+pub mod full_far;
 pub mod full_feed;
 pub mod full_follow;
 pub mod full_found;

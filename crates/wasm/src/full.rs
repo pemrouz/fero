@@ -909,8 +909,9 @@ pub extern "C" fn full_trace(server: u32, lives: u32, every: u32, threads: u32, 
     with(|f| {
         let bytes = f.input.get(..ix(len)).expect("full_trace: the trace is in the input buffer");
         let (tapes, _, journal) = split(bytes, lives);
-        let shared = f.worlds[f.current].as_ref().is_some_and(|one| one.exec.world().shares());
-        let out = sim::full_trace::read_server(server, (every, setting(threads), shared), &tapes, journal);
+        let world = f.worlds[f.current].as_ref().expect("full: no seed begun").exec.world();
+        let run = (every, setting(threads), world.placed());
+        let out = sim::full_trace::read_server(world.member(server), run, &tapes, journal);
         f.output.clear();
         match out {
             Ok(r) => {
