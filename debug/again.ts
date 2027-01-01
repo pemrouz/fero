@@ -1,15 +1,14 @@
 // A call run again with the app's code as it is now (debug/DESIGN.md 2.4), in a process
 // of its own that reaches nothing outside: a test can hold a call to what it did.
 import { type SpawnOptions, spawn } from 'node:child_process'
-import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Step } from '../client/src/codec/change.ts'
-import { hasEnd } from './cut.ts'
 import type { Forked, RowWas } from './fork.ts'
 import type { Found, Name } from './front.ts'
 import type { Difference } from './play.ts'
-import { type Saved, savedIn } from './saved.ts'
+import type { Saved } from './saved.ts'
+import type { Beside, Ran } from './types.ts'
 
 /** A call run over what it was told then. */
 export interface Over {
@@ -19,17 +18,14 @@ export interface Over {
   readonly repeats: boolean
 }
 
-/** What the app's code did that is no part of its call: what it tried to reach outside, each of which was stopped; and what it `threw` where nothing caught it, with its place, which ends a server's process, or null. */
-interface Beside { readonly reached: readonly string[], readonly threw: string | null }
-
 /** What came of a call run again. Where it differs, or its server ended before it did, it is run on to its end over the rows it read then, and `now` is the call as it is so; else that is null. */
-export interface Ran extends Over, Omit<Forked, 'now' | 'unread'>, Beside, Printed { readonly now: Saved | null }
+export interface Reran extends Over, Omit<Forked, 'now' | 'unread'>, Printed { readonly now: Saved | null }
 
-/** What the app's code printed in the run that is told of, however often it was run to know. */
-interface Printed { readonly printed: string }
+/** What the app's code did, in the run that is told of, however often it was run to know. */
+type Printed = Beside & Pick<Ran, 'printed'>
 
 /** A call as a file keeps it; the first thing that goes another way once it is run from there, for want of a hidden value, or null; and whether there is none. With other code than it ran with, which a call on a row may be kept with, `same` is null: that is not known. */
-export interface Kept extends Beside { readonly text: string, readonly differs: Difference | null, readonly same: boolean | null }
+export interface Filed extends Beside { readonly text: string, readonly differs: Difference | null, readonly same: boolean | null }
 
 /** How long a child may be busy with no pause, in ms: one that is not says each second that it is there. */
 const LONG = 30_000
@@ -46,7 +42,7 @@ export interface Rerun { readonly file: string, readonly from: From, readonly on
 export interface Keep { readonly file: string, readonly from: From, readonly hide: readonly string[] }
 
 /** What a child of its own makes of `ask`. Where it makes nothing, what the app printed goes where this process's errors do. */
-const childOf = <T>(ask: Rerun | Keep): Promise<T & Beside & Printed> => {
+const childOf = <T>(ask: Rerun | Keep): Promise<T & Printed> => {
   // Node keeps the process from a write to any file, from a program, a worker and native code.
   const options: SpawnOptions = { stdio: ['ignore', 2, 2, 'ipc'], serialization: 'advanced' }
   const child = spawn(process.execPath, ['--permission', '--allow-fs-read=*', '--disable-warning=ExperimentalWarning', CHILD], options)
@@ -86,7 +82,7 @@ export type RowsAt = (key: readonly Step[]) => readonly RowWas[] | null
  * Runs a call with what the app's file `app` gives its resource; `ended`, whether it did then. What
  * changed code goes by and the call does not tell is looked up in `rowsAt`, and the code run on again over that too.
  */
-export const rerun = async (from: From, ended: boolean, app: string, rowsAt: RowsAt = () => null): Promise<Ran> => {
+export const rerun = async (from: From, ended: boolean, app: string, rowsAt: RowsAt = () => null): Promise<Reran> => {
   const ask = { from, file: path.resolve(app) }, over = await childOf<Over>({ ...ask, on: false, rows: [] })
   if (over.differs === null && ended) return { ...over, now: null, lacks: [] }
   const rows: RowWas[] = [], looked = new Map<string, boolean>()
@@ -112,14 +108,8 @@ export const rerun = async (from: From, ended: boolean, app: string, rowsAt: Row
   }
 }
 
-/** Runs the saved call in the file `saved` with what the app's file `app` gives its resource. */
-export const again = async (saved: string, app: string): Promise<Ran> => {
-  const text = readFileSync(saved, 'utf8')
-  return rerun(text, hasEnd(savedIn(text)), app)
-}
-
 /** The file that keeps a call, run again with the code it ran with, `app`; each value under a name in `hide` is hidden. */
-export const keep = async (from: From, app: string, hide: readonly string[] = []): Promise<Kept> => {
-  const { printed, ...kept } = await childOf<Omit<Kept, keyof Beside>>({ file: path.resolve(app), from, hide })
+export const keep = async (from: From, app: string, hide: readonly string[] = []): Promise<Filed> => {
+  const { printed, ...kept } = await childOf<Omit<Filed, keyof Beside>>({ file: path.resolve(app), from, hide })
   return kept
 }

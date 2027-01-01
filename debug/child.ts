@@ -11,7 +11,7 @@ import { isStopped, shut } from './outside.ts'
 import { type Code, type Played, play } from './play.ts'
 import { hear, silently } from './prints.ts'
 import { cutOf, plain, runs, save, savedIn } from './saved.ts'
-import type { From, Keep, Kept, Over, Rerun } from './again.ts'
+import type { Filed, From, Keep, Over, Rerun } from './again.ts'
 
 /** How long a handler that waits for something outside fero is given to go on, in ms. */
 const PATIENCE = 2000
@@ -95,7 +95,7 @@ const runOn = async ({ from, file, rows }: Rerun): Promise<Forked> => {
 }
 
 /** The call, kept. */
-const keep = async ({ from, hide, file }: Keep): Promise<Omit<Kept, 'reached' | 'threw'>> => {
+const keep = async ({ from, hide, file }: Keep): Promise<Omit<Filed, 'reached' | 'threw'>> => {
   const call = callIn(from), code = await codeOf(file, call), { file: kept, ...rest } = await silently(() => alone((client) => save(call, code, { client, patience: PATIENCE }, hide)))
   return { text: textOf(kept), ...rest }
 }

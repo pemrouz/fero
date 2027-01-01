@@ -9,9 +9,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { fero } from '../../server/index.ts'
 import { endAll, ownDir, port, until } from '../../server/test/real.ts'
-import { again, fromOf, keep } from '../again.ts'
-import { cut, hasEnd } from '../cut.ts'
+import { fromOf, keep } from '../again.ts'
+import { cut } from '../cut.ts'
 import { type Found, callOf, lineCalls } from '../front.ts'
+import { again } from '../index.ts'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-ended-'))
 after(() => { endAll(); fs.rmSync(dir, { recursive: true, force: true }) })
@@ -59,10 +60,9 @@ for (const method of ['ship', 'round'] as const) {
     assert.match(same.threw ?? '', new RegExp(`^Error: no van to Xxxxx\\n    at .*${method}.ts:3:`))
     const mended = await again(file, write(`mended-${method}.ts`, SHOP.replace('n > 2', 'n > 3')))
     assert.deepEqual([same.differs, mended.differs, mended.threw], [null, null, null])
-    if (method === 'ship') return assert.deepEqual([same.now, mended.now], [null, null])
+    if (method === 'ship') return assert.deepEqual([same.now, mended.now], [same.then, same.then])
     // Its server ended before it did: it goes on to where the throw would end another, or to its own end.
-    assert.ok(same.now !== null && mended.now !== null && !hasEnd(same.now))
-    assert.equal(mended.now.turns.flatMap((t) => t.did).findLast((d) => d.kind === 'end')?.end.value, 'sent')
+    assert.deepEqual([same.then.end, same.now.end, mended.now.end, mended.now.returned], [null, null, 'done', 'sent'])
     // Code that now asks for more first comes to the throw as well.
     const more = await again(file, write('more.ts', SHOP.replace('ctx) => { van(await ctx.data.o3', "ctx) => { await ctx.data.o9.set({ n: 1 }); van(await ctx.data.o3")))
     assert.match(more.threw ?? '', /^Error: no van to Xxxxx/)

@@ -1,11 +1,10 @@
 // `fero debug` over a run of real servers (cli/DESIGN.md 2.7). Its text is story.test.ts's.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import type { List, Story } from '../../debug/words.ts'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import type { Ran } from '../../debug/calls.ts'
+import type { List, Ran, Story } from '../../debug/types.ts'
 import { until } from '../../server/test/real.ts'
 import { ENTRY, FERO, project } from './project.ts'
 

@@ -11,11 +11,11 @@ import { replayAlone } from '../../world/calls.ts'
 import { readArgs } from '../../world/options.ts'
 import { Runner } from '../../world/runner.ts'
 import type { SeedTrace } from '../../world/tape.ts'
-import { again } from '../again.ts'
-import { type Turn, hasEnd } from '../cut.ts'
+import type { Turn } from '../cut.ts'
 import { fileIn, textOf } from '../file.ts'
 import { hide, valuesOf } from '../hide.ts'
 import { alone } from '../host.ts'
+import { again } from '../index.ts'
 import { type Code, type Host, type Played, play } from '../play.ts'
 import type { Said } from '../questions.ts'
 import { cutOf, save, savedIn } from '../saved.ts'
@@ -64,10 +64,11 @@ await fero('totals', { server: true, methods: Object.fromEntries(Object.entries(
     await Promise.all([...one].map(async ([method, text]) => {
       const file = path.join(dir, `${method}.case`)
       writeFileSync(file, text)
-      const { now, lacks, ...ran } = await again(file, app)
-      assert.deepEqual(ran, { differs: null, reached: [], threw: null, repeats: true, printed: '' }, method)
+      const { then, now, lacks, ...ran } = await again(file, app)
+      assert.deepEqual(ran, { same: true, differs: null, reached: [], threw: null, repeats: true, printed: '' }, method)
       // One its server ended before is run on.
-      assert.ok(hasEnd(savedIn(text)) ? now === null && lacks.length === 0 : now !== null, method)
+      if (then.end === null) assert.notEqual(now.end, null, method)
+      else assert.deepEqual([now, lacks], [then, []], method)
     }))
   } finally {
     rmSync(dir, { recursive: true })
@@ -142,7 +143,7 @@ test('a hidden value is nowhere in the file, and the call says when it mattered'
   // A stand-in the handler counts otherwise, which the run with it shows.
   const amount = await save(call, pays(1000), host, ['amount'])
   assert.ok(!textOf(amount.file).includes('1299'))
-  assert.equal(amount.differs?.what, 'question 1: its end')
+  assert.equal(amount.differs?.what, 'its end')
   await assert.rejects(save(call, pays(0), host, ['cvc']), /^Error: the call holds no cvc: it holds row, card, amount, note, gift, paid, by, returned$/)
   await assert.rejects(save(call, pays(0), host, ['gift']), /gift is true: a true or false has no stand-in/)
   // With other code than it ran with it is kept as it ran, and what a hidden value does is not known.
@@ -174,7 +175,7 @@ test('a handler that waited long by its own clock is waited for as long again, a
   const slept = cutOf(savedIn(late('{ "ms": 300, "returned": "7" }')))
   await alone(async (client) => {
     const run = async (code: Code): Promise<string | undefined> => (await play(slept, code, { client, patience: 5 })).differs?.what
-    assert.deepEqual([await run(sleeps(300)), await run(sleeps(300, '!')), await run(sleeps(1000))], [undefined, 'its end', 'its end: none where the run made one'])
+    assert.deepEqual([await run(sleeps(300)), await run(sleeps(300, '!')), await run(sleeps(1000))], [undefined, 'its end', 'its end, which it does not come to now'])
   })
 })
 

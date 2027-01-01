@@ -1,9 +1,7 @@
 // What `fero debug` prints (cli/DESIGN.md 2.7), over answers written by hand: no run, no recording.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import type { Kept, Ran } from '../../debug/calls.ts'
-import type { Change, Did, Op } from '../../debug/tries.ts'
-import type { Entry, Happened } from '../../debug/words.ts'
+import type { Change, Did, Entry, Happened, Kept, Op, Ran } from '../../debug/types.ts'
 import { entries, keptText, ranText, rowText, story } from '../story.ts'
 
 const T = new Date().setHours(14, 31, 40, 0)
@@ -177,19 +175,19 @@ test('a row right after an entry, with the entry each field is from', () => {
 
 test('a call run again says what it did then and does now, and nothing twice', () => {
   const did = (d: Partial<Did>): Did => ({ changes: [], made: [], code: null, reason: null, returned: undefined, end: d.code === undefined ? 'done' : 'refused', ...d })
-  const ran = (r: Partial<Ran>): Ran => ({ same: true, differs: null, then: did({}), now: null, repeats: true, lacks: [], reached: [], threw: null, printed: '', ...r })
+  const ran = ({ then = did({}), ...r }: Partial<Ran>): Ran => ({ same: true, differs: null, then, now: then, repeats: true, lacks: [], reached: [], threw: null, printed: '', ...r })
   const again = (e: Entry, r: Partial<Ran>): string[] => ranText(e, ran(r), 'server.ts', numbers()), SAFE = 'No row was changed, and nothing outside was reached.'
   const no = did({ code: 'threw', reason: 'only 1 left' }), sold = did({ changes: [change({ path: ['qty'], value: -4 })], returned: { left: -4 } })
   assert.deepEqual(again(TOO_MANY, { then: no }), ['#1  sell(5) on orders o-1, again with server.ts: the same', SAFE])
-  assert.deepEqual(again(TOO_MANY, { same: false, differs: 'question 1: its end', then: no, now: sold }), [
+  assert.deepEqual(again(TOO_MANY, { same: false, differs: 'its end', then: no, now: sold }), [
     '#1  sell(5) on orders o-1, again with server.ts: not the same',
     '  then  refused: only 1 left',
     '  now   set qty -4',
     '        done, returned { "left": -4 }',
     SAFE,
   ])
-  assert.deepEqual(again(TOO_MANY, { same: false, differs: 'question 1: its write 1', then: no, now: no }).slice(1), [
-    '  then  refused: only 1 left', '  now   refused: only 1 left', 'The two read the same here. What differs first is question 1: its write 1.', SAFE,
+  assert.deepEqual(again(TOO_MANY, { same: false, differs: 'its write 1', then: no, now: no }).slice(1), [
+    '  then  refused: only 1 left', '  now   refused: only 1 left', 'The two read the same here. What differs first is its write 1.', SAFE,
   ])
 
   // What its code did beside its call.
@@ -225,7 +223,7 @@ test('a call kept in a file says every value in it, and what hiding one did', ()
   assert.match(kept({ text: 'é'.repeat(620) })[0] ?? '', /^sell-o-1\.case, 1\.2 KB:/)
   const line = (k: Partial<Kept>, hidden?: string[]): string[] => kept(k, hidden).slice(3, -1)
   assert.deepEqual(line({}, ['qty']), ['With qty hidden it still does the same.'])
-  assert.deepEqual(line({ same: false, differs: 'question 1: its end' }, ['qty', 'row']), ['With qty and row hidden it does something else, so the value matters to what it did.'])
-  assert.deepEqual(line({ same: false, differs: 'question 1: its end' }), ['Run from the file it does something else, and first differs in question 1: its end.'])
+  assert.deepEqual(line({ same: false, differs: 'its end' }, ['qty', 'row']), ['With qty and row hidden it does something else, so the value matters to what it did.'])
+  assert.deepEqual(line({ same: false, differs: 'its end' }), ['Run from the file it does something else, and first differs in its end.'])
   assert.deepEqual(line({ same: null }, ['qty']), ['server.ts is not the code it ran with: the file keeps what it did then.'])
 })

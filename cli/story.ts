@@ -1,9 +1,7 @@
-// What `fero debug` prints of the debugger's answers (cli/DESIGN.md 2.7; debug/words.ts): the text
+// What `fero debug` prints of the debugger's answers (cli/DESIGN.md 2.7; debug/types.ts): the text
 // alone. An entry is called `#3`, as the session has numbered it.
 import type { Step } from '../client/src/codec/change.ts'
-import type { Kept, Ran } from '../debug/calls.ts'
-import type { Change, Did, End, Made, Op } from '../debug/tries.ts'
-import type { Entry, Happened, List, Row, Story } from '../debug/words.ts'
+import type { Change, Did, End, Entry, Happened, Kept, List, Made, Op, Ran, Row, Story } from '../debug/types.ts'
 import { clockOf } from './time.ts'
 import { cut, isObject, lengthOf, shown, table } from './out.ts'
 
@@ -177,11 +175,11 @@ const cameTo = (d: Did, under: readonly Step[], end: string | null): string[] =>
 
 /** An entry's call run again with the code in `file`. */
 export const ranText = (e: Entry, r: Ran, file: string, n: Number): string[] => {
-  const over = r.then.end !== null, now = r.now ?? r.then
+  const over = r.then.end !== null, { now } = r
   const was = over ? ending(r.then) : e.end === 'gone' ? 'its server ended first' : e.end === null ? 'it has not ended yet' : ended(e, true)
   const both = [['then', cameTo(r.then, e.row, was)], ['now', cameTo(now, e.row, now.end !== null ? ending(now) : r.threw === null ? 'it does not end' : null)]] as const
   // One that had not ended did all it did then, and is run on.
-  const on = r.same && !over && r.now !== null && r.threw === null
+  const on = r.same && !over && r.threw === null
   const how = !r.same ? 'not the same' : over ? 'the same' : on && now.end !== null ? 'it comes to its end' : 'the same as far as it came'
   return [
     `${n(e.at)}  ${asked(e)} on ${nameOf(e)}, again with ${file}: ${how}`,

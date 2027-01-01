@@ -33,7 +33,7 @@ const placeIn = (row: unknown, path: readonly Step[]): { readonly is: unknown } 
 }
 
 /** The code `w` is refused with on a row that is so, in the leader's own order (kernel `judge.rs`); null where it is taken, or goes by more than the row. */
-export const whyNot = ({ change: { type, path, value }, guard, op }: AskWrite, { seq, row }: Pick<Was, 'seq' | 'row'>): string | null => {
+const whyNot = ({ change: { type, path, value }, guard, op }: AskWrite, { seq, row }: Pick<Was, 'seq' | 'row'>): string | null => {
   const place = placeIn(row, path), sets = path.length > 0 && type !== 'remove'
   if (place === null) return null
   const { is } = place

@@ -8,7 +8,8 @@ import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fero, op } from '../../server/index.ts'
 import { endAll, ownDir, port, until } from '../../server/test/real.ts'
-import { type Entry, Folders, NotHere } from '../words.ts'
+import type { Entry } from '../types.ts'
+import { Folders, NotHere } from '../words.ts'
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-debug-ends-'))
 after(() => { endAll(); fs.rmSync(scratch, { recursive: true, force: true }) })

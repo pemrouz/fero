@@ -1,6 +1,6 @@
-// What the words of `fero debug` answer (debug/DESIGN.md 2.2), as plain values that go out as JSON:
-// the command draws its text from them, and the studio its pictures. They are made of what the
-// folders say (source.ts): the lines an ask left are one entry, and so is an ask that left none.
+// What the words of `fero debug` answer (debug/DESIGN.md 2.2), as plain values (types.ts). They are
+// made of what the folders say (source.ts): the lines an ask left are one entry, and so is an ask
+// that left none.
 import { setTimeout as sleep } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
 import type { AskWrite, Guard } from '../client/src/codec/ask.ts'
@@ -9,94 +9,17 @@ import type { Outcome } from '../client/src/codec/record.ts'
 import { readVersionText, versionText } from '../client/src/codec/version.ts'
 import { depthOf } from '../client/src/shape.ts'
 import { fromOf } from './again.ts'
-import { type Kept, type Ran, keptOf, ranOf } from './calls.ts'
+import { keptOf, ranOf } from './calls.ts'
 import type { RowWas } from './fork.ts'
 import type { Found } from './front.ts'
 import { isFree, isObject, turnedDown } from './judge.ts'
 import { NotHere, type Place, begins, byMethod, keyOf } from './log.ts'
 import { type Asked, type Asking, type Came, Servers } from './source.ts'
 import { type Name, type Word, apart } from './tape.ts'
-import { type Called, type Change, DONE, type End, type Made as Asks, type Op, type Read, type Try, askedFor, endOf, opOf, stepsOf, textOf } from './tries.ts'
+import { DONE, askedFor, endOf, opOf, stepsOf, textOf } from './tries.ts'
+import type { Change, End, Entry, Happened, Kept, List, Ran, Read, Row, Story, Try, Which } from './types.ts'
 
 export { NotHere }
-
-/** One thing asked of a table, and all it left: a call, a write, or a row fero itself took away. */
-export interface Entry extends End {
-  /** Its name, the same each time it is listed. */
-  readonly at: string
-  /** Milliseconds since 1970. */
-  readonly time: number
-  readonly table: string
-  /** The row, or the room, it was asked on; no step for a call on the whole table, and for a batch over rows of several rooms. */
-  readonly row: readonly Step[]
-  /** Who asked: a client; the server's own code, or a method of its; a deriver; fero itself. Null where no recording says. */
-  readonly by: 'client' | 'server' | 'method' | 'deriver' | 'fero' | null
-  /** The entry of the call in whose run it was asked. */
-  readonly within: string | null
-  /** The call, its method null where no recording names it; null for a write. */
-  readonly call: Called | null
-  /** The operation a write asked for; null for a batch, whose changes each have their own. */
-  readonly op: Op | null
-  /** The condition a write was under, as its writer gave it. */
-  readonly if: unknown
-  readonly changes: readonly Change[]
-  /** `gone`: no recording says what came of it, or its server was over before it ended. Null: it has not ended. */
-  readonly end: 'done' | 'refused' | 'gone' | null
-  /** The row's version it left; null where it changed nothing. */
-  readonly version: string | null
-}
-
-export interface List {
-  /** The oldest first. */
-  readonly entries: readonly Entry[]
-  /** The time the recordings go back to, null with none: who asked before it is not known, and what changed nothing then is not listed. */
-  readonly recorded: number | null
-}
-
-/** Which entries are asked for. */
-export interface Which {
-  /** One table, or every one the app opened: fero's own, whose names begin with `#`, are only listed by name. */
-  readonly table?: string
-  readonly row?: readonly Step[]
-  /** Each of these is in the entry: its method, its row, a value, how it ended or why. */
-  readonly words?: readonly string[]
-  readonly last?: number
-}
-
-/** One step of an entry's story: by cause, its time by the clock of `server`, which is an address. */
-export type Happened = { readonly server: string | null, readonly time: number | null } & (
-  /** It came from its client, or from the server's own code; `copy` 1 and on was sent again. */
-  | { readonly what: 'asked', readonly from: 'client' | 'server', readonly copy: number }
-  /** To `server`, which leads the row, by the server `from`. */
-  | { readonly what: 'passed on', readonly from: string | null, readonly copy: number }
-  /** A method on a row ran once; on a clash `moved` is what changed what it had read. */
-  | { readonly what: 'try', readonly n: number, readonly moved: readonly string[] } & Try
-  | { readonly what: 'made' } & Asks
-  | { readonly what: 'ended' } & End
-  | { readonly what: 'logged', readonly term: number }
-  /** That server has it on its own disk too. */
-  | { readonly what: 'copied' }
-  /** The server that passed it on had its answer. */
-  | { readonly what: 'told' } & Pick<End, 'code' | 'reason'>)
-
-export interface Story {
-  readonly entry: Entry
-  readonly steps: readonly Happened[]
-  /** Of a call whose tries are not here: the files of when it began, which have gone, or room for all it was told. Null with nothing lacking. */
-  readonly lacks: 'start' | 'room' | null
-}
-
-export interface Row {
-  readonly at: string
-  readonly table: string
-  readonly row: readonly Step[]
-  /** The row as the entry left it, and as it found it; undefined where there was none. */
-  readonly value: unknown
-  readonly before: unknown
-  readonly version: string | null
-  /** For each of its fields, the entry that gave it the value it has. */
-  readonly fields: Readonly<Record<string, string>>
-}
 
 /** How often a watch looks for what is new, in ms: a server hands its recording on that often. */
 const LOOK = 200

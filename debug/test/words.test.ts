@@ -11,10 +11,10 @@ import { readVersionText } from '../../client/src/codec/version.ts'
 import { fero, op } from '../../server/index.ts'
 import { draws } from '../../client/test/script.ts'
 import { endAll, ownDir, port, until } from '../../server/test/real.ts'
-import type { Change } from '../tries.ts'
 import { Case } from '../calls.ts'
 import { Copy } from '../disk.ts'
-import { type Entry, Folders, NoTable, NotHere, type Story } from '../words.ts'
+import type { Change, Entry, Story } from '../types.ts'
+import { Folders, NoTable, NotHere } from '../words.ts'
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-debug-words-'))
 after(() => { endAll(); fs.rmSync(scratch, { recursive: true, force: true }) })
@@ -286,7 +286,7 @@ test('a call run again does what it did, and with changed code what that would h
   for (const [method, end] of [['sell', 'done'], ['sell', 'refused'], ['book', 'done'], ['book', 'refused'], ['move', 'done'], ['move', 'refused'], ['beside', 'done']] as const) {
     await Promise.all(some(of(method, end), 2).map(async (e) => {
       const { then, ...ran } = await look.run(e.at, SERVER)
-      assert.deepEqual(ran, { same: true, differs: null, now: null, repeats: true, reached: [], threw: null, lacks: [], printed: '' }, e.at)
+      assert.deepEqual(ran, { same: true, differs: null, now: then, repeats: true, reached: [], threw: null, lacks: [], printed: '' }, e.at)
       assert.deepEqual(plain([then.changes, then.code, then.reason, then.returned]), did(e), e.at)
       assert.deepEqual(then.made.length, entries.filter((x) => x.within === e.at).length)
     }))

@@ -9,47 +9,7 @@ import { Reader } from '../client/src/codec/num.ts'
 import { type Parts, readPosition, versionText } from '../client/src/codec/version.ts'
 import type { Call } from './cut.ts'
 import type { Question, RowRead, Said } from './questions.ts'
-
-/** What a change was asked as where its writer did not say the value itself: `incr`, 2, and with what it makes no less than `min`. A bound is null where there is none. */
-export interface Op { readonly name: 'incr' | 'max' | 'min' | 'merge' | 'push' | 'now' | 'touch', readonly value: unknown, readonly min: unknown, readonly max: unknown }
-
-/** A change of a row: as the log has it, or, where it was not kept, as it was asked. */
-export interface Change {
-  readonly row: readonly Step[]
-  readonly type: 'update' | 'insert' | 'remove'
-  /** Where in the row; no step for all of it. */
-  readonly path: readonly Step[]
-  /** Undefined where `op` is there. */
-  readonly value: unknown
-  /** The operation it was asked as, what came of it not said here; null in the log, which has the value. */
-  readonly op: Op | null
-  /** The row's version after it; null where it was not kept, or is not said. */
-  readonly version: string | null
-}
-
-/** How a call or a write ended. A code is a refusal's, and `reason` the app's or fero's own word with it. */
-export interface End { readonly code: string | null, readonly reason: string | null, readonly returned: unknown }
-
-/** What a method read: a row, or a place in it. The version is null where the try wrote the row itself, and where there is none. */
-export interface Read { readonly row: readonly Step[], readonly path: readonly Step[], readonly value: unknown, readonly version: string | null }
-
-/** A call of a method, its name null where no recording has it. */
-export interface Called { readonly method: string | null, readonly arg: unknown }
-
-/** One run of a method on a row. On a clash, another write came between, and it runs again. */
-export interface Try extends Pick<End, 'code' | 'reason'> {
-  readonly reads: readonly Read[]
-  readonly changes: readonly Change[]
-  readonly end: 'stands' | 'clash' | 'refused' | null
-}
-
-/** One thing a method on the whole table asked, and how it went: null where it was not told. */
-export interface Made extends End {
-  readonly row: readonly Step[]
-  readonly call: Called | null
-  readonly changes: readonly Change[]
-  readonly end: 'done' | 'refused' | null
-}
+import type { Change, Did, End, Made, Op, Read, Try } from './types.ts'
 
 export const DONE: End = { code: null, reason: null, returned: undefined }
 export const textOf = (p: Parts | null): string | null => (p === null ? null : versionText(p.epoch, p.seq))
@@ -136,9 +96,6 @@ export const stepsOf = (call: Call, server: string | null, moved: (t: Try, next:
   // The main thread's clock is not the one the ask and its end are told by.
   ...triesOf(call).map((t, i, all) => ({ what: 'try' as const, server, time: null, n: i + 1, ...t, moved: moved(t, all[i + 1]) })),
 ]
-
-/** What a call came to: what it changed, what it asked where it was on the whole table, and how it ended; `end` is null where it came to none. */
-export interface Did extends End { readonly changes: readonly Change[], readonly made: readonly Made[], readonly end: 'done' | 'refused' | null }
 
 /** What `call` came to. No change says its version: a call run again has others. */
 export const didOf = (call: Call): Did => {

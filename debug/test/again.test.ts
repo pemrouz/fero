@@ -9,10 +9,11 @@ import net, { type AddressInfo } from 'node:net'
 import { once } from 'node:events'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import '../../server/test/solo.ts'
-import { type Ran, again } from '../again.ts'
-import type { Did } from '../cut.ts'
+import { rerun } from '../again.ts'
 import { fileOf, textOf } from '../file.ts'
+import { type Change, type Did, type Ran, again } from '../index.ts'
 import type { Saved } from '../saved.ts'
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'fero-again-'))
@@ -28,6 +29,9 @@ const CALL = write('pay-o12.case', `{
   "steps": [[{ "set": ["o12"], "value": { "paid": 2 } }, { "returned": "paid" }]]
 }
 `)
+
+const PAID: Did = { code: null, reason: null, returned: 'paid', end: 'done', made: [], changes: [{ row: ['o12'], type: 'update', path: [], value: { paid: 2 }, op: null, version: null }] }
+const SAME: Ran = { same: true, differs: null, then: PAID, now: PAID, lacks: [], reached: [], threw: null, repeats: true, printed: '' }
 
 let n = 0
 /** An app's file whose `pay` runs `body` and then does what the recorded one did. */
@@ -51,7 +55,8 @@ void [net, fs, dgram, lookup, spawn]
 `)
 
 test('a call does the same with the code it ran with', async () => {
-  assert.deepEqual(await again(CALL, app('')), { differs: null, now: null, lacks: [], reached: [], threw: null, repeats: true, printed: '' })
+  assert.deepEqual(await again(CALL, app('')), SAME)
+  assert.deepEqual(await again(pathToFileURL(CALL), pathToFileURL(app(''))), SAME)
   // What it waits for in its own process is no difference.
   assert.equal((await again(CALL, app('await new Promise((ok) => setTimeout(ok, 30))'))).differs, null)
 })
@@ -63,18 +68,13 @@ test('what the code prints is told once, in its order, whether the call does the
   assert.equal((await again(CALL, loud)).printed, 'loads\npays { by: 2 }\nthen\nends\n')
 })
 
-/** What a call wrote and how it ended, by its last question. */
-const came = (now: Ran['now']): unknown => {
-  const q = now?.turns.flatMap((t) => t.did).findLast((d) => d.kind === 'question')?.question
-  return q && { end: q.end, writes: q.writes.map((w) => [w.change.rows, w.change.path, w.change.value]) }
-}
+/** What a call changed, each by its row, its place there and the value or the op; and how it ended. */
+const came = ({ changes, end, code, reason, returned }: Did): unknown => [changes.map(short), end === 'done' ? returned : [code, reason]]
+const short = ({ row, path, value, op }: Change): unknown => [[...row, ...path].join(' '), op === null ? value : `${op.name} ${op.value}`]
 
 test('a change shows as what the call did then and does now, to its end', async () => {
-  const { differs, repeats, now, lacks } = await again(CALL, app('', 'arg.amount + 1'))
-  const paid = (x: Did | null | undefined): unknown => (x?.kind === 'question' ? x.question.writes[0]?.change.value : null)
-  assert.deepEqual([differs?.what, paid(differs?.then), paid(differs?.now), repeats], ['question 1: its write 1', { paid: 2 }, { paid: 3 }, true])
-  assert.deepEqual(came(now), { end: { code: 0, value: 'paid' }, writes: [[['o12'], [], { paid: 3 }]] })
-  assert.deepEqual(lacks, [])
+  const more = await again(CALL, app('', 'arg.amount + 1'))
+  assert.deepEqual(more, { ...SAME, same: false, differs: 'its write 1', now: { ...PAID, changes: [{ ...PAID.changes[0], value: { paid: 3 } }] } })
   // One that draws its own number does another thing each time.
   assert.equal((await again(CALL, app('', 'Math.random()'))).repeats, false)
 })
@@ -93,17 +93,20 @@ await fero('orders', { server: true, check: (next: any) => next.left >= 0 || 'no
 } } } })
 `)
 
+/** The file `name` with what the call in the file `saved` does now. */
+const keptNow = async (name: string, saved: string, app: string): Promise<string> =>
+  write(name, textOf(fileOf((await rerun(readFileSync(saved, 'utf8'), false, app)).now as Saved)))
+
 test('changed code runs on over the rows the call read, judged as they would be live', async () => {
   // What a world records is a call as any other: it is kept, and runs again the same.
-  const first = await again(READ, taking('ctx.at.left.set(left - amount)'))
-  const TAKE = write('take-tea.case', textOf(fileOf(first.now as Saved)))
+  const TAKE = await keptNow('take-tea.case', READ, taking('ctx.at.left.set(left - amount)'))
   assert.equal((await again(TAKE, taking('ctx.at.left.set(left - amount)'))).differs, null)
   // It writes another thing, goes on, and reads what it wrote: none of it is on the recording.
   const more = await again(TAKE, taking('ctx.at.left.set(op.incr(-amount)); ctx.at.by.set(\'ann\'); const { left: now, by } = await ctx.at.get(); return `${by} left ${now}`'))
-  assert.deepEqual([more.differs?.what, came(more.now), more.lacks], ['question 2: its write 1', { end: { code: 0, value: 'ann left 1' }, writes: [[['tea'], ['left'], -4], [['tea'], ['by'], 'ann']] }, []])
+  assert.deepEqual([more.differs, came(more.now), more.lacks], ['its write 1', [[['tea left', 'incr -4'], ['tea by', 'ann']], 'ann left 1'], []])
   // The check refuses what the change would leave.
   const over = await again(TAKE, taking('ctx.at.left.set(left - 2 * amount)'))
-  assert.deepEqual(came(over.now), { end: { code: 52, value: 'none left' }, writes: [] })
+  assert.deepEqual([over.differs, came(over.now)], ['its write 1', [[], ['rule', 'none left']]])
 })
 
 // What a handler on the root reads is its server's own copy, and its writes are asks of their own.
@@ -120,24 +123,23 @@ await fero('orders', { server: true, methods: {
 } })
 `)
 /** The asks that a call on the root made, and its end. */
-const asked = (now: Ran['now']): unknown => now?.turns.flatMap((t) => t.did).map((d) => (d.kind === 'end' ? d.end.value
-  : d.kind !== 'ask' ? d : d.ask.call ? [d.ask.rows, d.ask.call.method, d.ask.call.arg] : d.ask.item?.kind === 'write' && [d.ask.item.write.change.rows, d.ask.item.write.change.value]))
+const asked = ({ made, returned, code }: Did): unknown => [...made.map((m) => (m.call === null ? short(m.changes[0] as Change) : [m.row.join(' '), m.call.method, m.call.arg])), code ?? returned]
 
 test('a method on the root runs on too, and each of its own asks is answered', async () => {
-  const first = await again(write('root.case', `{
+  const saved = write('root.case', `{
   "fero": "a saved call", "form": 1, "table": "orders", "method": "move", "arg": ["tea", "milk"],
   "time": "2023-11-14T22:13:20.000Z", "steps": [{ "read": ["tea"], "value": { "left": 5 }, "version": "17" }]
 }
-`), moving(''))
-  assert.deepEqual([asked(first.now), first.lacks], [[[['milk'], { left: 5 }], 5], []])
-  const ROOT = write('move-tea.case', textOf(fileOf(first.now as Saved)))
+`)
+  const first = await again(saved, moving('')), ROOT = await keptNow('move-tea.case', saved, moving(''))
+  assert.deepEqual([asked(first.now), first.lacks], [[['milk', { left: 5 }], 5], []])
   assert.equal((await again(ROOT, moving(''))).differs, null)
   // A call of another method runs too, on the row as the saved call read it.
   const calls = await again(ROOT, moving('await ctx.data[from].take(2)'))
-  assert.deepEqual([calls.differs?.what, asked(calls.now), calls.lacks], ['own ask 1: its kind', [[['tea'], 'take', 2], [['milk'], { left: 5 }], 5], []])
+  assert.deepEqual([calls.differs, asked(calls.now), calls.lacks], ['the kind of ask 1', [['tea', 'take', 2], ['milk', { left: 5 }], 5], []])
   // What the saved call wrote itself was not there before it: only the later read found it.
   const early = await again(ROOT, moving('if (await ctx.data[to].get()) throw new Error(\'there\'); await ctx.data.coffee.take(1)'))
-  assert.deepEqual([asked(early.now), early.lacks], [[[['coffee'], 'take', 1], [['milk'], { left: 5 }], 5], [['milk'], ['coffee']]])
+  assert.deepEqual([asked(early.now), early.lacks], [[['coffee', 'take', 1], ['milk', { left: 5 }], 5], [['milk'], ['coffee']]])
 })
 
 test('a file that does not load says where it goes wrong', async () => {
@@ -157,26 +159,25 @@ await fero('orders', { server: true, methods: { pay: ${on === '' ? '' : "{ at: '
 void op`))
 
 test('a row that a call wrote in, and did not read, was there', async () => {
-  const paid = '{ "set": ["o12"], "path": ["paid"], "value": true }', wrote = [['o12'], ['paid'], true]
-  const now = (r: Ran): unknown => [came(r.now), r.lacks], done = (...writes: unknown[]): object => ({ end: { code: 0, value: undefined }, writes: [wrote, ...writes] })
-  const pays = (pay: string): Promise<unknown> => paying(`[${paid}, { "done": true }]`, `at.paid.set(true); ${pay}`).then(now)
+  const paid = '{ "set": ["o12"], "path": ["paid"], "value": true }', wrote = ['o12 paid', true]
+  const pays = (pay: string): Promise<unknown> => paying(`[${paid}, { "done": true }]`, `at.paid.set(true); ${pay}`).then((r) => [came(r.now), r.lacks])
   // What else was in it the file does not say, so what goes by that is named; what goes by the call's own write is not.
   assert.deepEqual(await Promise.all(['at.points.set(4)', 'at.points.set(op.incr(4))', "at.to.city.set('Rome')", 'await at.paid.get()', 'await at.get()'].map(pays)), [
-    [done([['o12'], ['points'], 4]), []],
-    [done([['o12'], ['points'], 4]), [['o12', 'points']]],
-    [{ end: { code: 16, value: '' }, writes: [] }, [['o12', 'to']]],
-    [done(), []],
-    [done(), [['o12']]],
+    [[[wrote, ['o12 points', 4]], undefined], []],
+    [[[wrote, ['o12 points', 'incr 4']], undefined], [['o12', 'points']]],
+    [[[], ['absent-path', null]], [['o12', 'to']]],
+    [[[wrote], undefined], []],
+    [[[wrote], undefined], [['o12']]],
   ])
   // So is a row it did not write then, and not one it writes whole.
   const root = (pay: string): Promise<Ran> => paying(`{ "set": ["o12"], "path": ["to", "city"], "value": "Rome", "version": "14" }, { "done": true }`, `await data.o12.to.city.set('Rome'); ${pay}`, '')
   const more = await root("await data.o12.to.zip.set('00100'); await data.o12.paid.set(true); await data.o13.set({ n: 1 }); await data.o13.n.set(2)")
-  assert.deepEqual([asked(more.now), more.lacks], [[[['o12'], 'Rome'], [['o12'], '00100'], [['o12'], true], [['o13'], { n: 1 }], [['o13'], 2], undefined], []])
+  assert.deepEqual([asked(more.now), more.lacks], [[['o12 to city', 'Rome'], ['o12 to zip', '00100'], ['o12 paid', true], ['o13', { n: 1 }], ['o13 n', 2], undefined], []])
   const other = await root('await data.o14.paid.set(true)')
-  assert.deepEqual([other.now?.turns.at(-1)?.did, other.lacks], [[{ kind: 'end', end: { link: 1, ask: 1, code: 15, value: '', places: null } }], [['o14']]])
+  assert.deepEqual([other.now.code, other.lacks], ['absent-row', [['o14']]])
   // One that was refused since no row was there says so.
   const none = await paying(`[{ "set": ["o12"], "path": ["paid"], "value": true, "refused": "absent-row" }], { "refused": "absent-row" }`, 'await at.points.set(4)')
-  assert.deepEqual([came(none.now), none.lacks], [{ end: { code: 15, value: '' }, writes: [] }, []])
+  assert.deepEqual([came(none.now), none.lacks], [[[], ['absent-row', null]], []])
 })
 
 test('a row in a room is there as it was read', async () => {
@@ -193,7 +194,7 @@ await fero('chat', { server: true, rows: 'grouped', methods: { edit: { at: 'row'
 } } } })
 `))
   // It had read the row's text alone.
-  assert.deepEqual([came(now), lacks], [{ end: { code: 0, value: undefined }, writes: [[['den', 'm1'], [], { text: 'hi', was: 'ho', by: null }]] }, [['den', 'm1']]])
+  assert.deepEqual([came(now), lacks], [[[['den m1', { text: 'hi', was: 'ho', by: null }]], undefined], [['den', 'm1']]])
 })
 
 test('a call run again reaches nothing outside', async () => {
@@ -213,9 +214,9 @@ test('a call run again reaches nothing outside', async () => {
     ] as const) {
       const ran = await again(CALL, app(body))
       assert.deepEqual(ran.reached, [to])
-      assert.equal(ran.differs?.what, 'question 1: its end', body)
+      assert.equal(ran.differs, 'its end', body)
       // A handler that goes on without it is held to what it then does.
-      assert.deepEqual(await again(CALL, app(`try { ${body} } catch {}`)), { differs: null, now: null, lacks: [], reached: to.startsWith('writes') ? [] : [to], threw: null, repeats: true, printed: '' })
+      assert.deepEqual(await again(CALL, app(`try { ${body} } catch {}`)), { ...SAME, reached: to.startsWith('writes') ? [] : [to] })
     }
   } finally {
     server.close()
@@ -227,9 +228,8 @@ test('a call run again reaches nothing outside', async () => {
 
 test('a throw that nothing catches is named with its place, as the call did and as changed code does', async () => {
   for (const body of ['setTimeout(() => { throw new Error(\'no van\') }, 5)', 'void Promise.reject(new Error(\'no van\'))']) for (const paid of ['arg.amount', '1']) {
-    const file = app(body, paid), { differs, now, threw } = await again(CALL, file)
-    assert.equal(differs === null, paid !== '1')
-    assert.equal(now === null, paid !== '1')
+    const file = app(body, paid), { same, threw } = await again(CALL, file)
+    assert.equal(same, paid !== '1')
     assert.match(threw ?? '', new RegExp(`^Error: no van\\n    at .*${path.basename(file)}:12:`))
     assert.doesNotMatch(threw ?? '', /node:/)
   }
@@ -253,6 +253,6 @@ test('a file that gives the call no code says why', async () => {
     ['process.exit(3)', /ended its process, with 3, before the call had run$/],
   ] as const) await assert.rejects(again(CALL, write(`none-${++n}.ts`, text)), why)
   // One that lacks the method is refused as its server would.
-  assert.equal((await again(CALL, write('bare.ts', `${fero}await fero('orders', { server: true })`))).differs?.what, 'question 1: its end')
+  assert.equal((await again(CALL, write('bare.ts', `${fero}await fero('orders', { server: true })`))).differs, 'its end')
   await assert.rejects(again(write('not.case', '{}'), app('')), /not a saved call/)
 })

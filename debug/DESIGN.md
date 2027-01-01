@@ -95,8 +95,13 @@ $ fero debug pay-o12.case --with ./app.ts
 
 ```ts
 import { again } from 'fero/debug'
-test('pay marks the order paid', async () => assert.equal((await again('./pay-o12.case', './app.ts')).differs, null))
+test('pay marks the order paid', async () => {
+  const { then, now } = await again('./pay-o12.case', './app.ts')
+  assert.deepEqual(now, then)
+})
 ```
+
+`then` is what the call came to, and `now` what it comes to with the code as it is, in the words of 2.2: what it changed and asked, and what it returned or why it was refused. So a test that fails shows the two beside each other. One kept of a bug holds the mended code to what is right: `assert.equal(now.returned, 'paid')`. `same` is stricter: each thing it reads, writes and asks is as it was, and in that order; else `differs` names the first that is not, such as `its write 2`.
 
 ### 1.6 Live, stopped, or far away
 
@@ -130,7 +135,7 @@ The first two a server writes for its own safety and replay; a saved call is cut
 
 ### 2.2 One answer for each word
 
-Each word is one call of the library ([words.ts](words.ts)), and answers one plain value that goes out as JSON: `list`, `show`, `row`, `run`, `save`; `watch` gives an entry at a time. The command's text, the studio and the hosted dashboard are all drawn from that.
+Each word is one call of the library ([words.ts](words.ts)), and answers one plain value that goes out as JSON ([types.ts](types.ts)): `list`, `show`, `row`, `run`, `save`; `watch` gives an entry at a time. An app's own tests have `again` ([index.ts](index.ts)), which answers as `run` does. The command's text, the studio and the hosted dashboard are all drawn from that.
 
 **An entry** is one thing asked of a table and all it left: a call, a write, or a row that fero itself took away (`reason` says by which rule: `ttl`, `max`, ...). It holds who asked, the call or the write, the changes it made, and how it ended, with the app's own word where it was refused. A change the log does not have is as it was asked: a value, or the operation with its bounds. So a call that wrote five rows is one entry, and one that was refused and wrote none is one too.
 
