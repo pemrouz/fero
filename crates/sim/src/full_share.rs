@@ -120,7 +120,7 @@ impl Root {
     /// gave it.
     pub(crate) fn gave(&self, server: u32, of: &Of) -> bool {
         let last = self.folders.get(of).and_then(|f| f.holds.values().next_back());
-        last.is_some_and(|h| h.start == self.live[ix(server)] && h.upto.is_some())
+        last.is_some_and(|h| h.start == self.live[ix(server)] && h.stands.is_some() && h.upto.is_some())
     }
 
     /// Clause (8) of `root`: two live servers, one of which holds two groups
