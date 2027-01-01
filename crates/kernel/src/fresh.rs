@@ -125,7 +125,7 @@ impl Node {
     /// The read indexes the points of table `number` still wait for are asked
     /// where its groups are now: of its next holder, or here.
     pub(crate) fn indexes_again(&mut self, number: u64, out: &mut NodeOut) {
-        let wants = |p: &Point| [0, 1].map(|g: usize| p.waits[g] && p.index[g].is_none());
+        let wants = |p: &Point| core::array::from_fn(|g| p.waits[g] && p.index[g].is_none());
         let of = self.points.iter().filter(|(_, p)| p.resource == number && wants(p) != [false; 2]);
         for (point, waits) in of.map(|(&n, p)| (n, wants(p))).collect::<Vec<_>>() {
             self.indexes(number, point, waits, out);

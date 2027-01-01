@@ -172,7 +172,7 @@ pub(crate) enum Step {
     /// Judge the highest hold of each group that waits.
     Judge,
     /// Make the hold of the free group at this place.
-    Make(usize),
+    Make(u32),
     /// List each folder again.
     List,
     /// Read, and write each `start`.
@@ -810,12 +810,12 @@ impl FullWorld {
             Step::Make(at) => {
                 r.ino += 1;
                 let (ino, start) = (r.ino, r.live[k]);
-                let m = &mut t.made[at];
+                let m = &mut t.made[ix(at)];
                 match r.folders.get_mut(&of(name, m.group)).map(|f| f.holds.entry(m.hold.0)) {
                     Some(Entry::Vacant(e)) => {
                         e.insert(Hold { ino, start, upto: None, stands: None });
                         m.hold.1 = ino;
-                        Some(if at + 1 < t.made.len() { Step::Make(at + 1) } else { Step::List })
+                        Some(if at + 1 < len32(&t.made) { Step::Make(at + 1) } else { Step::List })
                     }
                     _ => None,
                 }
