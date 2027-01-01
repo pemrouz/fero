@@ -100,6 +100,10 @@ impl Root {
         if e.out(now).is_some() || now - since < SETTLE * (1 + len32(&shares[..turn])) {
             return None;
         }
+        // One of its own takes runs, or another's that it has not met.
+        if self.mine[ix(server)].tables.values().any(|t| matches!(t, Table::Taking(None))) {
+            return None;
+        }
         let theirs = self.follows_from(server, from).into_iter();
         let asked = &mut self.mine[ix(server)].evens.asked;
         let last = asked.take().map(|(of, _)| of);
