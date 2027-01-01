@@ -201,10 +201,13 @@ export interface GroupHealth {
   /** The resource's id, 32 lower-case hex digits. */
   readonly id: string
   readonly group: number
-  /** Whether this server's copy leads the group, follows it, or neither. */
-  readonly role: 'leads' | 'follows' | 'none'
+  /**
+   * Whether this server's copy leads the group, follows it, or neither; or this server has no copy
+   * of its own, and reads along as another server of its folder leads it (spec/DISK.md 2.13).
+   */
+  readonly role: 'leads' | 'follows' | 'reads' | 'none'
   readonly term: number
-  /** The leader's place in `hosts` plus 1, as call 4 gives it; 0 when none is known. */
+  /** The leader's place in `hosts` plus 1, as call 4 gives it; 0 when none is known, or the group is read along. */
   readonly leader: number
   readonly commit: number
   readonly applied: number
@@ -234,9 +237,12 @@ export const nameHash = (project: string, name: string): string => {
 export const storeFile = (s: Pick<Settings, 'project' | 'dir'>, name: string): string =>
   path.join(path.dirname(path.resolve(s.dir)), 'objects', `id-${nameHash(s.project, name)}`)
 
+/** Whether a group's leader is known here. */
+const isLed = (g: GroupHealth): boolean => g.leader > 0 || g.role === 'leads' || g.role === 'reads'
+
 /** The opens that wait still: those whose group 0 names no leader. */
 export const waiting = (holders: readonly Holder[], groups: readonly GroupHealth[]): Holder[] =>
-  holders.filter((h) => !groups.some((g) => g.name === h.name && g.group === 0 && (g.leader !== 0 || g.role === 'leads')))
+  holders.filter((h) => !groups.some((g) => g.name === h.name && g.group === 0 && isLed(g)))
 
 const HEALTH_ROOM = 64 * 1024
 
@@ -251,7 +257,7 @@ export const health = (): Health => {
 
 /** Whether a server is up: it holds groups, and each knows its leader. */
 export const isUp = (h: Health | null): h is Health =>
-  h !== null && h.groups.length > 0 && h.groups.every((g) => g.role === 'leads' || (g.role === 'follows' && g.leader > 0))
+  h !== null && h.groups.length > 0 && h.groups.every((g) => g.role !== 'none' && isLed(g))
 
 /**
  * Call 4's bytes (SHAPES 10.5's least) read into a `Health`: a row of kind 3 is the durable
@@ -276,7 +282,7 @@ export const decodeHealth = (bytes: Uint8Array, nameOf: (id: Uint8Array) => stri
       const role = body.u8()
       groups.push({
         name: nameOf(raw) ?? null, id, group,
-        role: role === 1 ? 'leads' : role === 2 ? 'follows' : 'none',
+        role: role === 1 ? 'leads' : role === 2 ? 'follows' : role === 3 ? 'reads' : 'none',
         term: body.varint(), leader: body.varint(), commit: body.varint(), applied: body.varint(),
         voters: body.u8(), learners: body.u8(),
       })

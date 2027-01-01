@@ -585,7 +585,7 @@ A server's own writes go through one client step object a life, the product's ow
 
 The first open that needs it starts the process's one server, and the close of the last resource ends it; [SHELL 2.12](../spec/SHELL.md) says how, for a client too. `Main` counts the handles of each resource, and a deriver's hold as one. When no app's resource is left it tells the shell, which stops a macrotask later if that still holds. So a handler or a deriver that closes the last handle in the middle of a step ends its step first, and an open made meanwhile keeps the server. A test world gives `Main` no such call: its runner ends each life.
 
-An open that waits (kind 15) is said in the server's log, as one line; its words are `waitLine`'s in `server/main.ts`, the one place they are made. The shell asks the addon why it waits (SHELL 2.8, `why`), and the line is one of four:
+An open that waits (kind 15) is said in the server's log, as one line; its words are `waitLine`'s in `server/main.ts`, the one place they are made. The shell asks the addon why it waits (SHELL 2.8, `why`). Of a table another server holds and this one reads along with (DISK 2.13) nothing is said: its groups are in `health()`, each with the role `reads` and how far it has read. Else the line is one of four:
 
 - *Another server holds the table* ([DISK 2.10](../spec/DISK.md)): the holder's address, its computer and its record's file, and that the open goes on when that server stops, or when a person who knows it is gone for good deletes that file.
 - *The disk has no room* (DISK 2.3): `disk-full`, the system's words and the table's folder. The open goes on once its files fit.

@@ -922,12 +922,15 @@ impl Takes {
         Ok(out)
     }
 
-    /// Whether the start `word` runs in this boot, by its record, dead or
-    /// alive: what it wrote and has not flushed is there to read until both
-    /// are gone.
-    fn beside(&self, word: u64) -> bool {
-        let record = self.disk.read_small(&self.log().join(word_name(word)));
-        record.is_ok_and(|b| Record::read_start(&b).is_some_and(|(r, _)| r.who.boot == self.me.boot))
+    /// Whether this start can follow the one of the record `path`: it runs
+    /// in this boot, dead or alive, so what it wrote and has not flushed is
+    /// there to read until both are gone.
+    pub(crate) fn beside(&self, path: &Path) -> bool {
+        self.follows
+            && self
+                .disk
+                .read_small(path)
+                .is_ok_and(|b| Record::read_start(&b).is_some_and(|(r, _)| r.who.boot == self.me.boot))
     }
 
     /// The live start that holds group `g` of `table` and that this one can
@@ -952,8 +955,9 @@ impl Takes {
             newest => newest?,
         };
         let start = newest.filter(|s| s.hold == n && s.word != self.word);
-        let Some(start) = start.filter(|s| self.beside(s.word)) else { return Ok(None) };
-        let holder = live_now(&*self.disk, &self.me, self.dials, &self.log().join(word_name(start.word)))?;
+        let Some(start) = start else { return Ok(None) };
+        let record = self.log().join(word_name(start.word));
+        let holder = live_now(&*self.disk, &self.me, self.dials, &record)?.filter(|_| self.beside(&record));
         Ok(holder.map(|h| Standing { address: h.address, eye, start }))
     }
 

@@ -259,9 +259,9 @@ impl Tables {
     }
 
     /// Why `name`'s open waits (spec/SHELL.md 2.8), in four lines: `held`,
-    /// its live holder's address, machine id and record; or `full` or
-    /// `broken`, the refusal's name, the table's folder and the words.
-    /// `None` for none of them.
+    /// or `followed` where its rows are read along here, its live holder's
+    /// address, machine id and record; or `full` or `broken`, the refusal's
+    /// name, the table's folder and the words. `None` for none of them.
     #[must_use]
     pub fn why(&self, name: &str) -> Option<String> {
         let folder = self.takes.table(name);
@@ -279,7 +279,9 @@ impl Tables {
             return broken;
         }
         let h = self.takes.holder(name)?;
-        Some(format!("held\n{}\n{}\n{}", h.address, h.machine, h.record.display()))
+        let follows = !self.state().unread.contains(name) && self.takes.beside(&h.record);
+        let state = if follows { "followed" } else { "held" };
+        Some(format!("{state}\n{}\n{}\n{}", h.address, h.machine, h.record.display()))
     }
 
     /// Notes whether `name` waits for room on the disk: `why`, the disk's

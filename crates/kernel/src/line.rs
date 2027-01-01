@@ -51,6 +51,7 @@ use wire::{Reader, Version};
 use crate::chunks::Chunks;
 use crate::effect::Span;
 use crate::input::Input;
+use crate::lost::Lost;
 use crate::node::{HandTo, Node, NodeOut, LOCAL};
 use crate::resource::{made, Held, Other, Resource};
 use crate::route::{reason, said, LAYOUT};
@@ -225,8 +226,9 @@ impl Node {
     /// copy's group row, by resource id and group, its role, term, the
     /// leader it knows (its place in `hosts` plus 1, 0 for none), its commit and
     /// applied indexes, its config's voter and learner counts (slice 2's);
-    /// each member link up, by link; each machine of the
-    /// table but this server, by number (`machines.rs`). The bytes filled.
+    /// each group followed (`lost.rs`), which has an applied index and no
+    /// more; each member link up, by link; each machine of the table but
+    /// this server, by number (`machines.rs`). The bytes filled.
     fn health(&mut self, buf: &mut [u8]) -> u64 {
         let (mut rows, mut row, mut ends) = (Vec::new(), Vec::new(), Vec::new());
         let mut put = |kind: u8, row: &mut Vec<u8>, rows: &mut Vec<u8>| {
@@ -251,6 +253,18 @@ impl Node {
             let count = |l: &[u64]| u8::try_from(l.len()).unwrap_or(u8::MAX);
             row.extend_from_slice(&[count(&c.voters), count(&c.learners)]);
             put(health::GROUP, &mut row, &mut rows);
+        }
+        for r in self.resources.values().filter(|r| r.lost.as_ref().is_some_and(Lost::follows)) {
+            for (group, h) in (0u16..).zip(&r.groups) {
+                let Some(h) = h else { continue };
+                row.extend_from_slice(&r.id);
+                put_u16(&mut row, group);
+                row.extend_from_slice(&[3, 0, 0]);
+                put_varint(&mut row, h.g.applied());
+                put_varint(&mut row, h.g.applied());
+                row.extend_from_slice(&[0, 0]);
+                put(health::GROUP, &mut row, &mut rows);
+            }
         }
         let mut links: Vec<u32> = self.member_links().map(|(_, l)| l).collect();
         links.sort_unstable();

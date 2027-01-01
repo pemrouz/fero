@@ -3,7 +3,7 @@
 // live read, over the addon, is live.test.ts's.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { type GroupHealth, decodeHealth, storeFile, waiting } from '../shell.ts'
+import { type GroupHealth, decodeHealth, isUp, storeFile, waiting } from '../shell.ts'
 import { waitLine } from '../main.ts'
 import type { Why } from '../line.ts'
 import { FeroError } from '../../client/src/error.ts'
@@ -25,6 +25,7 @@ test('call 4 is read by each row\'s kind: the durable mark, each group\'s number
     row(1, ...other, 0x02, 0x01, 2, 0xc8, 0x01, 2, 0xac, 0x02, 5, 4, 6),
     row(2, 5, 0, 0, 0),
     row(1, ...id(0xee), 0, 0, 0, 0, 0, 0, 0, 0, 0),
+    row(1, ...id(0xcc), 0, 0, 3, 0, 0, 6, 6, 0, 0),
     row(2, 0x10, 0x27, 0, 0),
   ), (r) => (r.every((b) => b === 0xab) ? 'orders' : undefined))
   assert.equal(got.durable, 9)
@@ -32,7 +33,10 @@ test('call 4 is read by each row\'s kind: the durable mark, each group\'s number
     { name: 'orders', id: 'ab'.repeat(16), group: 1, role: 'leads', term: 7, leader: 3, commit: 11, applied: 13, voters: 17, learners: 19 },
     { name: null, id: '0c'.repeat(16), group: 0x0102, role: 'follows', term: 200, leader: 2, commit: 300, applied: 5, voters: 4, learners: 6 },
     { name: null, id: 'ee'.repeat(16), group: 0, role: 'none', term: 0, leader: 0, commit: 0, applied: 0, voters: 0, learners: 0 },
+    { name: null, id: 'cc'.repeat(16), group: 0, role: 'reads', term: 0, leader: 0, commit: 6, applied: 6, voters: 0, learners: 0 },
   ])
+  const up = (...at: number[]): boolean => isUp({ ...got, groups: at.map((i) => got.groups[i]!) })
+  assert.deepEqual([up(0, 1, 3), up(3), up(0, 2), up()], [true, true, false, false], 'up once each group has a leader it knows or reads along with')
   assert.deepEqual(got.links, [5, 10_000])
 })
 
@@ -98,6 +102,23 @@ test('a table another server holds: the line names it, its computer and its reco
     assert.deepEqual(m.holders(), [])
     turn([WAITS, waits(1, since + 40)])
     assert.deepEqual([said.length, m.holders()[0]?.since], [3, since + 40], 'lost after it was led: said again')
+  })
+})
+
+test('a table read along with the server that holds it: nothing is said, and a line said before is health\'s no more (DISK 2.13)', async () => {
+  const said: string[] = []
+  let why: Why | null = { state: 'followed' }
+  await aroundMain({ say: (l) => { said.push(l) }, store: file, why: () => why, now: () => since + 20_000 }, async (line, m) => {
+    void fero('orders', { server: true })
+    const turn = (): void => { line.takes.push(take([WAITS, waits(1, since)])); m.turn() }
+    turn()
+    assert.deepEqual([said, m.holders()], [[], []])
+    why = { state: 'held', address: '10.0.0.3:4000', machine: 'host-b', file: '/r/data/#log/cc' }
+    turn()
+    assert.equal(m.holders().length, 1, 'its lines did not read here')
+    why = { state: 'followed' }
+    turn()
+    assert.deepEqual([said.length, m.holders()], [1, []])
   })
 })
 

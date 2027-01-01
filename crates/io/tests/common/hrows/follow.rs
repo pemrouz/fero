@@ -121,6 +121,8 @@ fn a_follower_has_each_row_and_takes_the_table_with_them() -> Result<(), String>
     let nb = open(&b.s, TABLE);
     check!(turn(&[&a, &b], 5_000, || b.s.is_open(nb)), "the second server's open waits though it can follow");
     check!(top(root.path(), TABLE, 0) == Some(1), "the follower made a hold: {:?}", holds(root.path(), TABLE, 0));
+    let why = b.s.why(TABLE).unwrap_or_default();
+    check!(why.starts_with(&format!("followed\n{}\n", a.host)), "the table is not said to be followed: {why:?}");
     let so_far = w.count();
     check!(turn(&[&a, &b], 10_000, || w.count() >= so_far + 50), "the holder stands still");
     let answered = w.end();

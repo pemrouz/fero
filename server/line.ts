@@ -245,14 +245,18 @@ export const lineRoom = (): Uint8Array | null => live?.room ?? null
  * on the computer of machine id `machine`, its record `file`; or the table, whose folder is
  * `folder`, waits for room on the disk, or is broken: a refusal of the name `code`, in its words.
  */
-export type Why =
+export type Waiting =
   | { readonly state: 'held', readonly address: string, readonly machine: string, readonly file: string }
   | { readonly state: 'full' | 'broken', readonly code: string, readonly folder: string, readonly words: string }
+
+/** A table's open, which waits; or reads along with the live server that holds the table (2.13). */
+export type Why = Waiting | { readonly state: 'followed' }
 
 /** Why the open of the table `name` waits, as the live server's `io` knows it (spec/SHELL.md 2.8); null when it knows nothing. */
 export const lineWhy = (name: string): Why | null => {
   const [state, a = '', b = '', c = ''] = live?.addon.why(new TextEncoder().encode(name))?.split('\n') ?? []
   if (state === undefined) return null
+  if (state === 'followed') return { state }
   return state === 'held' ? { state, address: a, machine: b, file: c }
     : { state: state === 'full' ? state : 'broken', code: a, folder: b, words: c }
 }

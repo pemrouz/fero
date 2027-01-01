@@ -26,7 +26,7 @@ pub(super) fn hello_on(member: [u8; 16], disk: [u8; 16]) -> Vec<u8> {
 }
 
 /// Health's rows (SHAPES 10.5) of kind `kind`, each its bytes.
-fn health(t: &mut T, kind: u8) -> Vec<Vec<u8>> {
+pub fn health(t: &mut T, kind: u8) -> Vec<Vec<u8>> {
     let mut buf = vec![0; 4096];
     t.step(NodeIn::Line(LineCall::Health(&mut buf)));
     let mut r = Reader::new(&buf[..usize::try_from(t.out.line).unwrap()]);

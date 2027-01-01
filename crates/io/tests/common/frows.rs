@@ -540,6 +540,8 @@ fn lines_that_do_not_read_are_left_to_the_take() -> Result<(), String> {
     f.asks()?;
     f.gives(&rows[..7], Ends::Last)?;
     check!(f.reader.tells() == [(NAME.into(), ADDRESS.into())], "the table is not said to be lost");
+    let why = f.tables.why(NAME).unwrap_or_default();
+    check!(why.starts_with("held\n"), "its open is not said to wait: {why:?}");
     let r = Restore { resource: G0.resource, last: 0, group: Some(0), anew: true };
     let steps = f.reader.restore(&r, 0).map_err(|e| e.to_string())?;
     check!(steps.as_ref().is_some_and(Vec::is_empty), "a table that is not followed gives {steps:?}");

@@ -34,7 +34,7 @@
 // The backing (2.8): the shell gives a maker of backed sources, one `data` Runtime a life
 // (server/backing.ts, the one file that loads `data`); a resource's source is made at the first
 // read of a handle's `data`. This file names only its types.
-import { type Line, type Why, line } from './line.ts'
+import { type Line, type Waiting, type Why, line } from './line.ts'
 import { AGAIN, ANSWERS, BATCH, CALL, CHECK, ENDED, FRESH, type Group, type Item, LEADERSHIP, MORE, NOTICES, OPENED, type SlotRun, WAITS, readItems } from './items.ts'
 import type { Backed, Data, MakeData, ToldItem } from './backing.ts'
 import { type Check, Looks, wordOn } from './check.ts'
@@ -157,7 +157,7 @@ export interface Holder {
  * (2.10; spec/DISK.md 2.3, 2.10; spec/HEAL.md 2.3, "Wired"): the one place the line's words are
  * made. With no `why`, no server is known to hold the table, and `file` is the store's.
  */
-export const waitLine = (name: string, since: number, why: Why | null, file: string): Holder => {
+export const waitLine = (name: string, since: number, why: Waiting | null, file: string): Holder => {
   const state = 'waits for a holder'
   if (why === null) {
     return { name, state, since, file, line:
@@ -610,7 +610,7 @@ export class Main {
 
   /**
    * Kind 15: `r` waits, since `since`. Its line is said and health lists it, once until the line
-   * changes or this server leads it. A broken table's open fails, as each later one does.
+   * changes or this server leads it or reads along with the one that does. A broken table's open fails, as each later one does.
    * Node answered its root calls `unknown`, so their runs end; and what a run asked of it ends too:
    * else it would wait here for the table, and be written when this server holds it again.
    */
@@ -620,6 +620,10 @@ export class Main {
     const why = this.#why?.(r.name) ?? null
     // A holder that is gone by now, so the table is about to be held: no line, unless it waits on.
     if (why === null && this.#why !== null && wall() - since < UNLED_MS) return
+    if (why?.state === 'followed') {
+      r.holder = null
+      return
+    }
     const said = waitLine(r.name, since, why, this.#store(r.name))
     if (r.holder?.line === said.line) return
     r.holder = said

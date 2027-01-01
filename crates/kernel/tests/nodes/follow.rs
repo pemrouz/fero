@@ -10,7 +10,7 @@ use kernel::opens::KEEP;
 use wire::tape::Hand;
 
 use super::lost::ends;
-use super::machines::hello_on;
+use super::machines::{health, hello_on};
 use super::saves::{after, among, founded, life, lone, save};
 use super::subs::sub_msg;
 use super::*;
@@ -88,7 +88,8 @@ fn follows(address: &str) -> NodeIn<'_> {
 
 /// The open is answered at the first piece that has all there was, not
 /// before; the app's reader gets what each later piece commits; a client's
-/// ask and read are sent to the holder; and no copy speaks here.
+/// ask and read are sent to the holder; no copy speaks here; and health
+/// says that each group is read along, and how far.
 #[test]
 fn n_follow_a_followed_table_is_open_and_goes_on_as_its_holder_does() {
     let (x, rows) = founded();
@@ -106,6 +107,11 @@ fn n_follow_a_followed_table_is_open_and_goes_on_as_its_holder_does() {
     assert_eq!(f.local(), [(1, 1); 2], "the two writes that commit there; a system record is no reader's");
     f.piece(&[], Ends::Now);
     assert_eq!((f.t.node.copies().count(), f.t.node.held(&x)), (0, Some(1)));
+    let read = [0, 1].map(|g| {
+        let at = u8::try_from(f.t.node.group(1, g).unwrap().0.applied()).unwrap();
+        [&x[..], &[u8::try_from(g).unwrap(), 0, 3, 0, 0, at, at, 0, 0]].concat()
+    });
+    assert_eq!(health(&mut f.t, wire::line::health::GROUP), read);
     f.t.client(1);
     assert_eq!(f.ask(2), (MOVED, Some(String::from(B))));
     f.t.frame(1, &framed(&sub_msg(7, x, wire::flow::WHOLE, wire::flow::STATE, 0, &[], None), 1));
