@@ -37,7 +37,7 @@ import { RENDEZVOUS } from '../src/find.ts'
 import { crc32, crcUpdate } from '../src/codec/crc.ts'
 import { type Hello, putHello, readHello, readPing } from '../src/codec/link.ts'
 import { type Ask, type AskItem, encodeAskItem, readAsk } from '../src/codec/ask.ts'
-import { BACKPRESSURE, DONE, END_CODE } from '../src/codec/code.ts'
+import { BACKPRESSURE, DONE, END_CODE, RETRY } from '../src/codec/code.ts'
 import { type Answer, type CheckAnswer, hasCurrent, hasRetry, hasWhere } from '../src/codec/answer.ts'
 import { slotOfStep, slotOfText } from '../src/codec/slot.ts'
 import { type Change, type Step } from '../src/codec/change.ts'
@@ -171,8 +171,9 @@ export class Script {
   /** The check's answer the server at an address gives in place of `check`. */
   readonly checkAt = new Map<string, CheckAnswer>()
   readonly wrongCluster = new Set<string>()
-  /** The servers whose every check fails `wrong-cluster`, and those whose check names another id. */
+  /** The servers whose every check fails `wrong-cluster`, is told `retry`, or names another id. */
   readonly wrongAt = new Set<string>()
+  readonly earlyAt = new Set<string>()
   readonly otherIdAt = new Set<string>()
   /** The addresses the script plays a directory at, and what each lists for a name: none unless named. */
   readonly directories = new Set<string>([RENDEZVOUS])
@@ -402,6 +403,7 @@ export class Script {
     if (a.kind === 'hint') {
       if (!this.auto.hints) return
       if (a.check !== null && (this.wrongCluster.has(a.check.name) || this.wrongAt.has(g.address))) this.reply(g, { code: 124 })
+      else if (this.earlyAt.has(g.address)) this.reply(g, { code: RETRY })
       else this.reply(g, { code: 0 })
     } else if (a.kind === 'write' && this.auto.writes) {
       const item = a.item

@@ -47,8 +47,11 @@ export class Selections {
     return this.#of(res).get(rows, path, opts)
   }
 
-  /** A check of `res` was answered, so its layout is known. */
-  learned(res: Resource): void { this.#reads.get(res.name)?.learned() }
+  /** A check of `res` was answered, so its layout is known, and `fresh` as `Routes.learn` gives them. */
+  learned(res: Resource, fresh: readonly number[]): void {
+    this.#reads.get(res.name)?.learned()
+    this.#subs.learned(res, fresh)
+  }
 
   /** An open that held `res` closed: what its closed selections keep fits the sizes left (`share.3`). */
   fit(res: Resource): void { this.#reads.get(res.name)?.fit() }

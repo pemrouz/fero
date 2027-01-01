@@ -39,7 +39,7 @@ import { type Batched, batchAtIssue } from './batch.ts'
 import { roomAtIssue } from './room.ts'
 import { callAtIssue } from './call.ts'
 import { isFn } from './lens.ts'
-import { AGAIN_MS, TICK_MS, type Net, Timers, soonest } from './net.ts'
+import { TICK_MS, type Net, Timers, soonest } from './net.ts'
 import { KEYS } from './opening.ts'
 import { Selections } from './select.ts'
 import { type Rt, runtime } from './data.ts'
@@ -200,7 +200,7 @@ export class Client {
     this.reads = new Selections(net)
     this.#behind = new Behind(this.reads)
     this.#opens = new Opens(net, this.#links, this.reads, this.#finder, (res, fresh) => {
-      this.reads.learned(res)
+      this.reads.learned(res, fresh)
       this.#attempts.learned(res, fresh)
     }, (res, why) => {
       this.reads.closed(res, why)
@@ -877,14 +877,14 @@ export class Client {
     if (m.verb !== LISTING) throw new LinkFault(`a message of verb ${m.verb} on a directory link`)
     if (link.peer === null) throw new LinkFault('a LISTING before the directory\'s HELLO')
     const s = this.#finder.listing(link, readListing(m.body), this.#now)
-    if ((s === null || !this.#found(s, 0)) && this.#due()) this.#poke()
+    if ((s === null || !this.#found(s, null)) && this.#due()) this.#poke()
   }
 
-  /** `s` has seeds to ask: its resource's hints may go to them after `ms`, unless a check was answered since. Gives whether they may. */
-  #found(s: Seeds, ms: number): boolean {
+  /** `s` has seeds to ask, as `Opens.found` says: its resource's hints may go to them, unless a check was answered since. Gives whether they may. */
+  #found(s: Seeds, lost: string | null): boolean {
     const res = this.#opens.get(s.name)
     if (res === undefined || res.seeds !== s || s.pick(0) === null || s.at !== null) return false
-    this.#opens.found(res, ms)
+    this.#opens.found(res, lost)
     return true
   }
 
@@ -913,10 +913,7 @@ export class Client {
     }
     const again = this.#finder.failed(link.address, this.#now)
     this.#opens.lost(link)
-    for (const s of again) {
-      this.#opens.around(s)
-      this.#found(s, AGAIN_MS)
-    }
+    for (const s of again) s.finds ? this.#opens.around(s) : this.#found(s, link.address)
     this.#attempts.lost(link)
     link.asks.clear()
     this.reads.lost(link)

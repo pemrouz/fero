@@ -75,24 +75,15 @@ export class Seeds {
   /** Whether it finds through a directory. */
   get finds(): boolean { return this.rendezvous.length > 0 }
 
-  /** The addresses that are not dropped. */
-  left(): readonly string[] {
-    const dropped = this.#dropped
-    return dropped === null || dropped.size === 0 ? this.list : this.list.filter((a) => !dropped.has(a))
-  }
-
-  /** The address after `from`, which is not dropped, or null while there is none but that. */
-  after(from: string): string | null {
-    const live = this.left()
-    const next = live[(live.indexOf(from) + 1) % live.length]
-    return next === undefined || next === from ? null : next
-  }
-
   /** The address of turn `turn` that is not dropped, or null while there is none. */
   pick(turn: number): string | null {
-    const live = this.left()
+    const dropped = this.#dropped
+    const live = dropped === null || dropped.size === 0 ? this.list : this.list.filter((a) => !dropped.has(a))
     return live.length === 0 ? null : live[turn % live.length] as string
   }
+
+  /** The turn of the address after `address`. */
+  after(address: string): number { return this.list.indexOf(address) + 1 }
 
   /** Who has not answered, for `connect.wait`'s line: each address asked, or the directory that gave none. */
   get missing(): string {
@@ -141,7 +132,7 @@ export class Seeds {
    * The seed at `address` failed: its link lost, its dial failed or, a member's, its check refused.
    * Once each seed is dropped or has failed, a lookup goes: at once for members, else after the wait
    * a listing that names nothing gives. Gives whether each member a check named has failed, so that
-   * the other servers linked are asked, and the hosts too, none of them dropped.
+   * the hosts are asked, none of them dropped, or the other servers linked beside that lookup.
    */
   fail(address: string, now: number): boolean {
     const list = this.finds ? this.list : this.#known

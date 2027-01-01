@@ -1,16 +1,17 @@
 // C-alone (client DESIGN 2.4, "Resends and deadlines"; spec/DISK.md 2.14): servers that share a folder
 // are one member, each names itself as it in a check's answer, and each knows which of them holds a
-// group. So once a group's holder is lost, what was for it goes to another of them, at once to one
-// whose link is up. Every step here but the named waits is at one moment of the client's clock.
+// group. So once a group's holder is lost, what was for it goes to the last other one that answered a
+// check; and once that one is lost, the rest are asked. Every step here but the named waits is at one
+// moment of the client's clock.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { type OpenOptions } from '../src/types.ts'
 import { type Opened } from '../src/index.ts'
 import { AGAIN_MS } from '../src/net.ts'
 import { NOT_NOW_MS } from '../src/route.ts'
-import { MOVED, NO_LEADER } from '../src/codec/code.ts'
+import { MOVED } from '../src/codec/code.ts'
 import { type CheckAnswer, NO_LEADER_HINT } from '../src/codec/answer.ts'
-import { type Any, type Got, Script, answer, keyIn, layout, opened, settle } from './script.ts'
+import { type Any, type Got, Script, answer, keyIn, layout, opened, settle, settled } from './script.ts'
 
 /** The check's answer of the server at `address`: it names itself alone, and as the leader of the groups it holds. */
 const at = (address: string, ...holds: number[]): CheckAnswer => {
@@ -87,11 +88,23 @@ test('the other server names the dead one still: that is dialed once more, and t
   assert.equal(s.kind('write').length, n, 'the wait bounds the round')
   s.tick(1)
   assert.deepEqual([s.kind('write').length, s.last().address], [n + 1, 'b'])
-  // It knows of no holder: the next server is asked.
-  await answer(s, s.last(), { code: NO_LEADER })
-  s.tick(NOT_NOW_MS)
-  await settle()
-  assert.equal(s.last().address, 'c')
+})
+
+test('asks of two groups sent to the dead one end no wait of each other', async () => {
+  const { s, f } = await both()
+  await write(s, f, 0)
+  await kill(s, 'a')
+  const x = s.last()
+  const y = await write(s, f, 1, 1)
+  await answer(s, x, { code: MOVED, where: 'a' })
+  s.tick(NOT_NOW_MS / 2)
+  await answer(s, y, { code: MOVED, where: 'a' })
+  const n = s.kind('write').length
+  const after = (ms: number): number => {
+    s.tick(ms)
+    return s.kind('write').length - n
+  }
+  assert.deepEqual([after(NOT_NOW_MS / 2 - 1), after(1), after(NOT_NOW_MS / 2 - 1), after(1)], [0, 1, 1, 2])
 })
 
 test('a client that asked a alone dials the next server at once, and the ones after it in turn, 200 ms apart, however many asks wait', async () => {
@@ -125,6 +138,28 @@ test('no other server is known to have the resource: each whose link is up is as
   assert.deepEqual([s.last().ask.kind, s.last().address], ['write', 'b'])
   await answer(s, s.last(), DONE)
   assert.equal(s.client.open.length, 0)
+})
+
+test('a host that refuses the check, or has the name and not the resource yet, is no other server of it: what waits goes on at the first one once that is back (soft-directory.8)', async () => {
+  for (const other of ['refuses', 'waits']) {
+    const { s, f } = await folder({ hosts: ['a', 'd'] })
+    if (other === 'refuses') s.wrongAt.add('d')
+    else s.earlyAt.add('d')
+    const h = (f.data as Any).connect()
+    s.pump()
+    await h.ready
+    const w = f.set([keyIn(0)], 1)
+    await settle()
+    await kill(s, 'a')
+    for (let k = 0; k < 10; k++) s.tick(AGAIN_MS)
+    assert.deepEqual(s.kind('write').filter((g) => g.address !== 'a'), [], other)
+    s.refuse.clear()
+    s.auto.writes = true
+    for (let k = 0; k < 10; k++) s.tick(AGAIN_MS)
+    await settle()
+    assert.equal(await settled(w), true, other)
+    assert.deepEqual(s.live().map((x) => x.address).slice(-2), ['a', 'a'], other)
+  }
 })
 
 test('a server that no other stands beside is dialed again after 200 ms, as ever', async () => {

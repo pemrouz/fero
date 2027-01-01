@@ -161,8 +161,6 @@ export class Subs {
     const order = [...members.slice(start), ...members.slice(0, start)]
     let free = order.filter((a) => !s.left.has(a))
     if (free.length === 0) {
-      const other = routes.other(s.group, [...s.left].at(-1) as string)
-      if (other !== null && !s.left.has(other)) return other
       s.left.clear()
       free = order
     }
@@ -296,24 +294,31 @@ export class Subs {
 
   /**
    * Sends it elsewhere with its cursor (`subscribe.18`, `.20`): `where` if `END moved` named
-   * one, else a member it did not leave, after `AGAIN_MS`; or, its link lost, at once to the
-   * `other` server of a group of one member. A fresh read's end teaches the routes its group's
-   * leader, as an attempt's does. `tell` as [`close`] has it.
+   * one, else a member it did not leave, after `AGAIN_MS`; or, its link lost, at once where another
+   * server whose link is up is its group's only member since. A fresh read's end teaches the routes
+   * its group's leader, as an attempt's does. `tell` as [`close`] has it.
    */
   again(s: Sub, where: string | null, tell: boolean): void {
     if (tell) this.#tell(s)
     const link = s.link ?? s.waitOn
     const from = link?.address
-    const lost = link?.state === 'closed'
     // Leave that server. Off, it may go back there.
     if (from !== undefined) rule('subscribe.18', () => { s.left.add(from) })
     const { routes } = s.sel.reads.res
-    if (s.leads && routes !== null) where === null ? routes.next(s.group, from ?? null, lost) : routes.moved(s.group, where)
+    if (s.leads && routes !== null) where === null ? routes.next(s.group, from ?? null) : routes.moved(s.group, where)
     s.next = where
     this.#leave(s)
     s.waitOn = null
     s.state = 'again'
-    s.at = this.#net.now + (lost && where === null && routes?.other(s.group, from as string, true) != null ? 0 : AGAIN_MS)
+    const only = link?.state === 'closed' && where === null ? routes?.only(s.group) ?? null : null
+    s.at = this.#net.now + (only !== null && only !== from && this.#net.isUp(only) ? 0 : AGAIN_MS)
+  }
+
+  /** What waits to go to `res`'s groups `fresh` goes at once, to one that has another server as its only member (`Routes.learn`). */
+  learned(res: Resource, fresh: readonly number[]): void {
+    for (const s of this.#all) {
+      if (s.state === 'again' && s.sel.reads.res === res && fresh.includes(s.group) && res.routes?.only(s.group) != null) s.at = this.#net.now
+    }
   }
 
   /** Subscribes it again at once, at the same server, with an empty cursor, for a fresh picture. */

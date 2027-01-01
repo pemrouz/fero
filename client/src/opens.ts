@@ -140,18 +140,18 @@ export class Opens {
   }
 
   /**
-   * `res` has seeds to ask, a listing's or its `hosts` once each member failed: its hints that waited
-   * for seeds go. Once its open has resolved, a hint goes with the check after `ms`, to learn the
-   * resource from them (`soft-directory.9`).
+   * `res` has seeds to ask, a listing's or its `hosts` once each member failed, `lost` the last: its
+   * hints that waited for seeds go. Once its open has resolved, a hint goes with the check, to learn
+   * the resource from them (`soft-directory.9`), the one after `lost` first.
    */
-  found(res: Resource, ms: number): void {
+  found(res: Resource, lost: string | null): void {
     let waits = false
     for (const h of this.#hints) {
       if (h.res !== res || h.fixed !== null || h.state === 'done') continue
       waits = true
       if (h.state === 'find') this.#again(h, 0)
     }
-    if (!waits && res.learned) this.#again(this.#hint(res, null), ms)
+    if (!waits && res.learned) this.#hint(res, null).turn = lost === null ? 0 : res.seeds.after(lost)
     this.#net.poke()
   }
 
@@ -162,11 +162,16 @@ export class Opens {
     this.#net.poke()
   }
 
-  /** Each member of `s`'s resource has failed: every server whose link is up is asked its check (`soft-directory.9`). */
+  /**
+   * Each member of `s`'s resource has failed: every server whose link is up is asked its check. One
+   * that answered before is asked again only where each names itself alone, as the servers that share
+   * a folder do.
+   */
   around(s: Seeds): void {
     const res = this.#resources.get(s.name)
     if (res?.seeds !== s) return
-    for (const link of this.#links.all()) if (link.state === 'up' && !link.directory && !link.known.has(s.name)) this.check(res, link)
+    const alone = new Set(res.routes?.all()).size === 1
+    for (const link of this.#links.all()) if (link.state === 'up' && !link.directory && (alone || !link.known.has(s.name))) this.check(res, link)
   }
 
   #hint(res: Resource, fixed: Link | null): Hint {
@@ -358,7 +363,7 @@ export class Opens {
     res.id = check.resource
     res.incarnation = check.incarnation
     res.seeds.answered(check)
-    res.routes ??= new Routes((from, up) => this.#links.anyOf(res.name, res.seeds.left(), from) ?? (up ? null : res.seeds.after(from)))
+    res.routes ??= new Routes()
     const fresh = res.routes.learn(check)
     res.knows()
     link.known.add(res.name)
