@@ -52,8 +52,8 @@ for (const method of ['ship', 'round'] as const) {
     assert.ok(last !== undefined)
     assert.deepEqual([last.method, last.arg], [method, { to: 'Leeds' }])
 
-    const { text, hidden, threw, reached } = await keep(fromOf(callOf(files, last) as Extract<Found, { call: unknown }>), shop, ['to'])
-    assert.deepEqual([hidden, reached, threw?.split('\n')[0]], [null, [], 'Error: no van to Leeds'])
+    const { text, differs, threw, reached } = await keep(fromOf(callOf(files, last) as Extract<Found, { call: unknown }>), shop, ['to'])
+    assert.deepEqual([differs, reached, threw?.split('\n')[0]], [null, [], 'Error: no van to Leeds'])
     assert.doesNotMatch(text, /Leeds/)
     const file = write(`${method}.case`, text), same = await again(file, shop)
     assert.match(same.threw ?? '', new RegExp(`^Error: no van to Xxxxx\\n    at .*${method}.ts:3:`))

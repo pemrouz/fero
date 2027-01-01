@@ -1,12 +1,12 @@
 // The app's own values in a saved call (debug/DESIGN.md 2.5): listed by name, so that who sends the
 // file sees what it tells; and hidden, each behind a stand-in of its own kind wherever the call has
 // it, so that the handler goes the way it went.
-import type { Saved } from './saved.ts'
+import type { File } from './file.ts'
 
-/** The parts of a saved call that are the app's whole; beside them each step of a key or a path is, which a list of steps or a place in a list holds. */
-const APP = new Set(['arg', 'value', 'results', 'reason', 'name'])
+/** The fields of a saved call's file that are the app's whole; beside them each step of a key or a path is. */
+const APP = new Set(['arg', 'value', 'result', 'returned', 'threw', 'reason', 'equals', 'min', 'max', 'lock', 'reaches'])
 /** The lists of steps that name a row, shown as `row`. */
-const KEYS = new Set(['on', 'key', 'rows', 'of'])
+const KEYS = new Set(['row', 'read', 'check', 'set', 'insert', 'remove', 'call'])
 
 const leaf = (x: unknown): boolean => typeof x !== 'object' || x === null || x instanceof Uint8Array
 
@@ -16,15 +16,15 @@ const through = (x: unknown, f: (x: unknown, under: readonly string[]) => unknow
   if (Array.isArray(x)) return x.map((v) => through(v, f, under, app || leaf(v) && v !== null))
   return Object.fromEntries(Object.entries(x as object).map(([k, v]) => {
     if (app) return [f(k, []) as string, through(v, f, [...under, k], true)]
-    return [k, through(v, f, [KEYS.has(k) ? 'row' : k], v !== null && (APP.has(k) || k === 'at' && leaf(v)))]
+    return [k, through(v, f, [KEYS.has(k) ? 'row' : k], APP.has(k) || k === 'at')]
   }))
 }
 
 /** Two values are one value where this is. */
 const same = (x: unknown): string => (x instanceof Uint8Array ? `bytes ${Buffer.from(x).toString('hex')}` : `${typeof x} ${Object.is(x, -0) ? '-0' : String(x)}`)
 
-/** Each value the file holds, by the name it is under: a field's, `arg`, `value` or `path`, or `row` for a step of a row's key. */
-export const valuesOf = (s: Saved): Map<string, unknown[]> => {
+/** Each value the file holds, by the name it is under: a field's, `arg`, `value`, `returned` or `path`, or `row` for a step of a row's key. */
+export const valuesOf = (s: File): Map<string, unknown[]> => {
   const all = new Map<string, Map<string, unknown>>()
   through(s, (x, under) => {
     const name = under.at(-1)
@@ -54,7 +54,7 @@ const standIn = (x: unknown, n: number): unknown => {
 }
 
 /** `s` with each value under one of `names` hidden: that value is then nowhere in the file. A number the handler counts with may send it another way, so the call is run again to see. */
-export const hide = (s: Saved, names: readonly string[]): Saved => {
+export const hide = (s: File, names: readonly string[]): File => {
   const there = new Set<string>(), hidden = new Map<string, unknown>(), found = new Set<string>()
   through(s, (x, under) => {
     there.add(same(x))
@@ -85,5 +85,5 @@ export const hide = (s: Saved, names: readonly string[]): Saved => {
   return through(s, (x) => {
     const by = stands.get(same(x))
     return by !== undefined || typeof x !== 'string' ? by ?? x : inside.reduce((text, [was, is]) => text.replaceAll(was, is), x)
-  }) as Saved
+  }) as File
 }

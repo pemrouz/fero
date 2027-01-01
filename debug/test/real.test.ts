@@ -25,7 +25,8 @@ import { alone } from '../host.ts'
 import type { Host } from '../play.ts'
 import { type Line, keyOf } from '../log.ts'
 import { questionsOf } from '../questions.ts'
-import { plain, runs, save, textOf } from '../saved.ts'
+import { textOf } from '../file.ts'
+import { plain, runs, save } from '../saved.ts'
 import { Servers } from '../source.ts'
 
 const built = spawnSync('cargo', ['build', '-q', '--release', '-p', 'io', '--example', 'trace', '--example', 'reroll'], { cwd: repo, stdio: 'inherit' })
@@ -207,7 +208,7 @@ test('each call of three real servers, one killed, does the same again, and agai
   const said = spawnSync(path.join(release, 'examples', 'trace'), ['--out', out, ...dirs], { encoding: 'utf8' }).stdout
   assert.match(said, /^ok trace: 3 servers, 3 lives, \d+ threads, 0 gaps$/m)
   const apps: Readonly<Record<string, App>> = { stock: await appIn(STOCK, 'stock', true), chat: await appIn(CHAT, 'chat', 'grouped') }
-  const kept = async (call: Cut, client: Host['client']): Promise<string> => textOf((await save(call, apps[call.table] as App, { client, patience: 40 })).saved)
+  const kept = async (call: Cut, client: Host['client']): Promise<string> => textOf((await save(call, apps[call.table] as App, { client, patience: 40 })).file)
   const texts: [Cut, string][] = [], ran = new Map<string, number>(), red: string[] = []
   let held = 0
   await alone(async (client) => {

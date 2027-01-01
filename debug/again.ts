@@ -25,8 +25,8 @@ interface Beside { readonly reached: readonly string[], readonly threw: string |
 /** What came of a call run again. Where it differs, or its server ended before it did, it is run on to its end over the rows it read then, and `now` is the call as it is so; else that is null. */
 export interface Ran extends Over, Omit<Forked, 'now'>, Beside { readonly now: Saved | null }
 
-/** A call as a file keeps it; the first thing that goes another way for want of a hidden value, or null; and whether `app` is the code it ran with: with other code, which a call on a row may be kept with, what a hidden value does is not known. */
-export interface Kept extends Beside { readonly text: string, readonly hidden: Difference | null, readonly same: boolean }
+/** A call as a file keeps it; the first thing that goes another way once it is run from there, for want of a hidden value, or null; and whether there is none. With other code than it ran with, which a call on a row may be kept with, `same` is null: that is not known. */
+export interface Kept extends Beside { readonly text: string, readonly differs: Difference | null, readonly same: boolean | null }
 
 /** How long the app's file may take to open the resource and the call to run, in ms. */
 const LONG = 30_000

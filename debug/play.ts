@@ -25,7 +25,7 @@ import { type Own, Run } from '../server/handler/run.ts'
 import { Step } from '../server/handler/step.ts'
 import { Room } from '../server/rows.ts'
 import { putAnswer } from './answer.ts'
-import { type Call, type Cut, type Did, type Turn, bare, plainAsk, plainEnd } from './cut.ts'
+import { type Call, type Cut, type Did, SOME_STREAM, type Turn, bare, plainAsk, plainEnd } from './cut.ts'
 import { type Given as Gave, type RootEnd, readRootEnd } from './entries.ts'
 import { type Question, putSaid, readQuestions } from './questions.ts'
 
@@ -81,21 +81,19 @@ const bytesOf = (put: (w: Writer) => void): Uint8Array => {
 
 /** What its server gave a call by itself, in the order it was given: a handler that asks for anything else differs. */
 class Gives implements Given {
-  readonly #given: readonly Gave[]
+  /** Those not given yet. */
+  readonly #given: Gave[]
   readonly #differ: (what: string) => void
-  #at = 0
   constructor(given: readonly Gave[], differ: (what: string) => void) {
-    this.#given = given
+    this.#given = [...given]
     this.#differ = differ
   }
 
+  /** The next of its kind: which of two kinds came first is nothing its handler can tell. */
   #next<K extends Gave['kind']>(kind: K, what: string): Extract<Gave, { kind: K }> | null {
-    const n = this.#given[this.#at]
-    if (n?.kind === kind) {
-      this.#at++
-      return n as Extract<Gave, { kind: K }>
-    }
-    this.#differ(`${what}, where its run's next note is ${n?.kind ?? 'none'}`)
+    const at = this.#given.findIndex((g) => g.kind === kind)
+    if (at >= 0) return this.#given.splice(at, 1)[0] as Extract<Gave, { kind: K }>
+    this.#differ(`${what}, where its run did not`)
     return null
   }
 
@@ -115,7 +113,7 @@ class Gives implements Given {
 
   /** What it was given and never asked for, or null. */
   get left(): string | null {
-    const n = this.#given[this.#at]
+    const [n] = this.#given
     return n === undefined ? null : `its run was given more: its next note is ${n.kind}`
   }
 }
@@ -245,7 +243,7 @@ const playRun = async (call: Cut, { methods }: Code, host: Host, gives: Gives, h
       teach()
     }
     const c = client
-    return { client: c, resource: resource(c), stream: (): Stream => c.stream(gives.stream(), false) }
+    return { client: c, resource: resource(c), stream: (): Stream => c.stream(call.plain ? SOME_STREAM : gives.stream(), false) }
   }
   const run = new Run({ link: call.link, ask: call.ask, name, depth, given: gives, print: () => {}, own, copy: () => copy, unread: new Unread(() => now, () => {}) })
 
@@ -298,6 +296,8 @@ const playRun = async (call: Cut, { methods }: Code, host: Host, gives: Gives, h
     did.end = null
     await settle(host, () => {
       look()
+      // Time goes on to the last of them, for an ask of its whose time runs out.
+      now = of.at(-1)?.time ?? now
       return did.asks.length >= asks.length && (end === undefined || did.end !== null)
     })
     look()

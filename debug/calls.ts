@@ -3,6 +3,7 @@
 import type { Step } from '../client/src/codec/change.ts'
 import { type From, type RowsAt, keep, rerun } from './again.ts'
 import { type Call, hasEnd } from './cut.ts'
+import { fileIn } from './file.ts'
 import { valuesOf } from './hide.ts'
 import { NotHere } from './log.ts'
 import { type Saved, savedIn } from './saved.ts'
@@ -49,8 +50,8 @@ export const ranOf = async (call: Call, from: From, file: string, rowsAt?: RowsA
 }
 
 export const keptOf = async (from: From, file: string, hide: readonly string[] = []): Promise<Kept> => {
-  const { text, hidden, same, ...rest } = await keep(from, file, hide)
-  return { text, values: Object.fromEntries(valuesOf(savedIn(text))), same: same ? hidden === null : null, differs: hidden?.what ?? null, ...rest }
+  const { text, differs, ...rest } = await keep(from, file, hide)
+  return { text, values: Object.fromEntries(valuesOf(fileIn(text))), differs: differs?.what ?? null, ...rest }
 }
 
 /** A debugger on one saved call. */

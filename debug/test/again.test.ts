@@ -12,7 +12,8 @@ import path from 'node:path'
 import '../../server/test/solo.ts'
 import { type Ran, again } from '../again.ts'
 import type { Did } from '../cut.ts'
-import { type Saved, textOf } from '../saved.ts'
+import { fileOf, textOf } from '../file.ts'
+import type { Saved } from '../saved.ts'
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'fero-again-'))
 after(() => { rmSync(dir, { recursive: true }) })
@@ -23,11 +24,8 @@ const write = (name: string, text: string): string => {
 }
 
 const CALL = write('pay-o12.case', `{
-  "fero": "a saved call", "form": 1, "table": "orders", "on": ["o12"], "method": "pay", "arg": {"amount":2},
-  "turns": [
-    {"did":[{"question":{"first":true,"end":{"code":0,"value":"paid"},"writes":[{"rows":["o12"],"value":{"paid":2}}]}}]},
-    {"told":[{"said":{"said":"stands","results":[{"$undefined":true}],"rows":[]}}]}
-  ]
+  "fero": "a saved call", "form": 1, "table": "orders", "row": ["o12"], "method": "pay", "arg": { "amount": 2 },
+  "steps": [[{ "set": ["o12"], "value": { "paid": 2 } }, { "returned": "paid" }]]
 }
 `)
 
@@ -76,12 +74,8 @@ test('a change shows as what the call did then and does now, to its end', async 
 
 /** A call that read a row: all of it that the worlds below begin with. */
 const READ = write('read-tea.case', `{
-  "fero": "a saved call", "form": 1, "table": "orders", "on": ["tea"], "method": "take", "arg": 4,
-  "turns": [
-    {"time":1700000000000,"did":[{"question":{"first":true,"reads":[{"room":false,"key":["tea"],"path":[]}]}}]},
-    {"time":1700000000001,"told":[{"said":{"said":"stands","results":[],"rows":[{"at":{"epoch":0,"seq":7},"left":0,"value":{"left":5,"of":9}}]}}],
-      "did":[{"question":{"end":{"code":0}}}]}
-  ]
+  "fero": "a saved call", "form": 1, "table": "orders", "row": ["tea"], "method": "take", "arg": 4, "time": "2023-11-14T22:13:20.000Z",
+  "steps": [{ "read": ["tea"], "value": { "left": 5, "of": 9 }, "version": "17" }, { "done": true }]
 }
 `)
 const taking = (body: string): string => write(`take-${++n}.ts`, `
@@ -95,7 +89,7 @@ await fero('orders', { server: true, check: (next: any) => next.left >= 0 || 'no
 test('changed code runs on over the rows the call read, judged as they would be live', async () => {
   // What a world records is a call as any other: it is kept, and runs again the same.
   const first = await again(READ, taking('ctx.at.left.set(left - amount)'))
-  const TAKE = write('take-tea.case', textOf(first.now as Saved))
+  const TAKE = write('take-tea.case', textOf(fileOf(first.now as Saved)))
   assert.equal((await again(TAKE, taking('ctx.at.left.set(left - amount)'))).differs, null)
   // It writes another thing, goes on, and reads what it wrote: none of it is on the recording.
   const more = await again(TAKE, taking('ctx.at.left.set(op.incr(-amount)); ctx.at.by.set(\'ann\'); const { left: now, by } = await ctx.at.get(); return `${by} left ${now}`'))
@@ -125,12 +119,11 @@ const asked = (now: Ran['now']): unknown => now?.turns.flatMap((t) => t.did).map
 test('a method on the root runs on too, and each of its own asks is answered', async () => {
   const first = await again(write('root.case', `{
   "fero": "a saved call", "form": 1, "table": "orders", "method": "move", "arg": ["tea", "milk"],
-  "looked": [{"one":true,"of":["tea"],"found":[{"key":["tea"],"at":{"epoch":0,"seq":7},"value":{"left":5}}]}],
-  "turns": [{"time":1700000000000}]
+  "time": "2023-11-14T22:13:20.000Z", "steps": [{ "read": ["tea"], "value": { "left": 5 }, "version": "17" }]
 }
 `), moving(''))
   assert.deepEqual([asked(first.now), first.lacks], [[[['milk'], { left: 5 }], 5], []])
-  const ROOT = write('move-tea.case', textOf(first.now as Saved))
+  const ROOT = write('move-tea.case', textOf(fileOf(first.now as Saved)))
   assert.equal((await again(ROOT, moving(''))).differs, null)
   // A call of another method runs too, on the row as the saved call read it.
   const calls = await again(ROOT, moving('await ctx.data[from].take(2)'))
@@ -142,11 +135,8 @@ test('a method on the root runs on too, and each of its own asks is answered', a
 
 test('a row in a room is there as it was read', async () => {
   const ROOM = write('room.case', `{
-  "fero": "a saved call", "form": 1, "table": "chat", "rows": "grouped", "on": ["den", "m1"], "method": "edit", "arg": "hi",
-  "turns": [
-    {"time":1700000000000,"did":[{"question":{"first":true,"reads":[{"room":false,"key":["den", "m1"],"path":["text"]}]}}]},
-    {"time":1700000000001,"told":[{"said":{"said":"stands","results":[],"rows":[{"at":{"epoch":0,"seq":7},"left":0,"value":"ho"}]}}],"did":[{"question":{"end":{"code":0}}}]}
-  ]
+  "fero": "a saved call", "form": 1, "table": "chat", "rows": "grouped", "row": ["den", "m1"], "method": "edit", "arg": "hi", "time": "2023-11-14T22:13:20.000Z",
+  "steps": [{ "read": ["den", "m1"], "path": ["text"], "value": "ho", "version": "17" }, { "done": true }]
 }
 `)
   const { now, lacks } = await again(ROOM, write('room.ts', `

@@ -1,34 +1,27 @@
-// A saved call (debug/DESIGN.md 2.5): one call in a text file, JSON a person can read and a test can
-// keep. It holds what the call did and was told, and nothing else of its server: no other call,
-// no row the call did not read, no key, no address.
+// A saved call (debug/DESIGN.md 2.5): one call, with what it did and was told, and nothing else of its
+// server: no other call, no row the call did not read, no key, no address. file.ts is its file.
 //
-// It is kept plain: what its handler did, without what its client added to send that, so a file
-// stands when a later fero sends the same in another way.
-import { isDeepStrictEqual } from 'node:util'
-import type { Answer, CheckAnswer } from '../client/src/codec/answer.ts'
-import type { Ask, AskItem, AskWrite } from '../client/src/codec/ask.ts'
-import { type Change, type Step, putSteps, readSteps } from '../client/src/codec/change.ts'
+// It is kept plain: what its handler did, without what its client or its server added to ask that,
+// so a file stands when a later fero asks the same in another way.
+import { type Step, putSteps, readSteps } from '../client/src/codec/change.ts'
 import { Reader, Writer } from '../client/src/codec/num.ts'
 import { putValue, readValue } from '../client/src/codec/value.ts'
 import { type Parts, putPosition, readPosition } from '../client/src/codec/version.ts'
 import type { ReadQuery } from '../server/line.ts'
-import { type Call, type Cut, type Did, SOME_ID, SOME_STREAM, type Told, type Turn, plainAsk, plainEnd, someCheck } from './cut.ts'
-import type { RootEnd } from './entries.ts'
+import { type Call, type Cut, type Did, type Told, type Turn, plainAsk, plainEnd, someCheck } from './cut.ts'
+import { type File, callOf, fileIn, fileOf, textOf } from './file.ts'
 import { hide } from './hide.ts'
 import { type Code, type Host, type Played, play } from './play.ts'
-import type { Question, Said } from './questions.ts'
+import type { Said } from './questions.ts'
 
 /** A row as a handler on the root read it: its key, its version and its value. */
 export interface RowIs { readonly key: readonly Step[], readonly at: Parts, readonly value: unknown }
 
 /** What a handler on the root read of its server's rows, after `takes` takes: one row, or all of a partition's, or of the resource's where `of` has no step. */
-interface Looked { readonly takes: number, readonly one: boolean, readonly of: readonly Step[], readonly found: RowIs[] }
+export interface Looked { readonly takes: number, readonly one: boolean, readonly of: readonly Step[], readonly found: RowIs[] }
 
 /** A call, and every row it read. */
 export interface Saved extends Call { readonly looked: readonly Looked[] }
-
-/** The file's first word, and its form. A later fero reads each one before its own. */
-const SAYS = 'a saved call', FORM = 1
 
 const THERE = 1, GONE = 0
 
@@ -100,33 +93,56 @@ export const cutOf = ({ looked, ...rest }: Saved): Cut => ({
 
 // ---- Plain ----
 
+/** More takes than any call is here for. A plain call's are counted from this many for each turn before, so that a read says which turn it was made in. */
+const TURN = 2 ** 26
+
+/** The turns of a call on a row, a question each, or two for its table's check: one that was only asked again, for want of room or behind a call that ran again, is as if it never was. */
+const rounds = (turns: readonly Turn[]): Turn[] => {
+  const out: Turn[] = []
+  /** How many of the try's writes its handler has been told stand. */
+  let stood = 0
+  for (const t of turns) {
+    const was = out.at(-1), said = t.told.flatMap((x) => (x.kind === 'said' ? [x.said] : []))
+    if (was !== undefined && (said[0]?.said === 'skipped' || said.some((s) => s.said === 'short'))) {
+      out[out.length - 1] = { ...was, did: t.did }
+      continue
+    }
+    // Its server leads no more, and tells it nothing.
+    if (said.some((s) => s.said === 'late')) break
+    // A write that stood and is then refused is a clash to its handler.
+    const now = said.map((s): Said => (s.said === 'refused' && s.write < stood ? { said: 'clash' } : s)), asked = was?.did.at(-1)
+    if (now.some((s) => s.said === 'clash')) stood = 0
+    else if (now.at(-1)?.said === 'stands' && asked?.kind === 'question') stood = asked.question.writes.length
+    out.push({ ...t, time: turns[0]?.time ?? 0, told: now.map((said) => ({ kind: 'said', said })) })
+  }
+  return out
+}
+
 /**
  * `s` with its handler's own acts alone, none of which is its client's clock's. Of its client's
  * copies of an ask the first stays, and of their answers the last; the takes are counted from the
  * call's first, and a step with nothing left in it goes.
  */
 export const plain = (s: Cut): Cut => {
-  const base = s.turns[0]?.from ?? 0
+  if (s.plain) return s
+  const base = s.turns[0]?.from ?? 0, root = s.on.length === 0, takesAt = (turn: number, takes: number): number => turn * TURN + takes - base
   const last = new Map<number, Told>()
   for (const t of s.turns) for (const x of t.told) if (x.kind === 'answer') last.set(x.to, x)
-  const check = someCheck(s.rows), me = { link: 1, ask: 1 }
-  const told = (x: Told): Told[] => {
-    if (x.kind === 'learned') return [{ kind: 'learned', check }]
-    return x.kind !== 'answer' ? [x] : x === last.get(x.to) ? [{ ...x, copy: 0 }] : []
-  }
-  const did = (x: Did): Did[] => {
-    if (x.kind === 'question') return [{ kind: 'question', question: { ...x.question, ...me } }]
+  const me = { link: 1, ask: 1 }
+  const told = (x: Told): Told[] => (x.kind === 'learned' ? [] : x.kind !== 'answer' ? [x] : x === last.get(x.to) ? [{ ...x, copy: 0 }] : [])
+  const did = (x: Did, i: number): Did[] => {
+    if (x.kind === 'question') return [{ kind: 'question', question: { ...x.question, ...me, behind: i > 0 } }]
     if (x.kind === 'end') return [{ kind: 'end', end: plainEnd({ ...x.end, ...me }) }]
     return x.ask.copy > 0 ? [] : [{ kind: 'ask', ask: plainAsk(x.ask) }]
   }
-  const turns = s.turns.map((t): Turn => ({ time: t.time, told: t.told.flatMap(told), did: t.did.flatMap(did), from: t.from - base, takes: t.takes - base, input: 0, event: 0 }))
+  const turns = (root ? s.turns : rounds(s.turns)).map((t) => ({ ...t, told: t.told.flatMap(told), did: t.did.flatMap(did) })).filter((t, i) => i === 0 || t.told.length + t.did.length > 0)
   return {
-    ...s, ...me, plain: true, span: null, learned: s.learned && check,
-    given: s.given.map((g) => (g.kind === 'stream' ? { kind: 'stream', stream: SOME_STREAM } : g.kind === 'ended' ? { ...g, trips: 0 } : g)),
-    turns: turns.filter((t, i) => i === 0 || t.told.length + t.did.length > 0),
+    ...s, ...me, plain: true, span: null, learned: root ? someCheck(s.rows) : null,
+    given: s.given.filter((g) => g.kind !== 'stream').map((g) => (g.kind === 'ended' ? { ...g, trips: 0 } : g)),
+    turns: turns.map(({ time, told, did, from, takes }, i): Turn => ({ time, told, did, from: takesAt(Math.max(0, i - 1), from), takes: takesAt(i, takes), input: 0, event: 0 })),
     read: (from, to, q) => {
-      const got = s.read(from + base, to + base, q)
-      return got && { ...got, takes: got.takes - base }
+      const got = s.read(from % TURN + base, to % TURN + base, q)
+      return got && { ...got, takes: takesAt(Math.floor(from / TURN), got.takes) }
     },
   }
 }
@@ -137,134 +153,25 @@ export const runs = async (call: Cut, code: Code, host: Host): Promise<{ readonl
   return { saved: kept.saved, differs }
 }
 
-/**
- * Runs `call` with the code it ran with and keeps it, with each value under one of `names` hidden:
- * plain, or whole where it does not run the same so. `hidden` is the first thing that then goes
- * another way for want of a hidden value, which so matters to what the call did; else null. With
- * other code, `same` false, a call on a row is kept too, since it was told each thing it read; of
- * one on the root the rows it read are known only as it reads them again.
- */
-export const save = async (call: Cut, code: Code, host: Host, names: readonly string[] = []): Promise<{ readonly saved: Saved, readonly hidden: Played['differs'], readonly same: boolean }> => {
-  const short = await runs(plain(call), code, host), whole = short.differs === null ? short : await runs(call, code, host), same = whole.differs === null
-  if (!same && call.on.length === 0) throw new Error(`the call does not run the same with this code, and what one on the whole table read is known only from the code it ran with: ${short.differs?.what}`)
-  const { saved } = same ? whole : short, less = names.length === 0 ? saved : hide(saved, names)
-  return { saved: less, hidden: same && less !== saved ? (await play(cutOf(less), code, host)).differs : null, same }
-}
-
-// ---- The file ----
-
-/** What each part says when the file does not: a field left out is the usual one. */
-const ASK: Ask = plainAsk({ ask: 0, kind: 'write', resource: SOME_ID, check: null, numbers: { stream: SOME_STREAM, number: 0, floor: 0, before: 0 }, copy: 0, callId: 0, timeLeft: 0, stage: 0, rows: [], path: [], item: null, call: null })
-const ANSWER: Answer = { ask: 0, stage: 0, code: 0, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, check: null, home: null }
-const WRITE = { type: 'update', rows: [], path: [], at: null, value: undefined, guard: { kind: 'none' }, marked: false }
-const QUESTION: Question = { link: 1, ask: 1, first: false, behind: false, end: null, writes: [], reads: [] }
-const END: RootEnd = { link: 1, ask: 1, code: 0, value: undefined, places: null }
-const TURN = { time: 0, from: 0, takes: 0, input: 0, event: 0, told: [], did: [] }
-const CALL = { link: 1, ask: 1, table: '', rows: true, on: [], path: [], method: '', arg: undefined, plain: true, span: null, learned: null, given: [], turns: [], looked: [] }
-
-/** `x` but for what is as usual, in the usual order, whoever made it. */
-const less = (x: object, usual: object): object =>
-  Object.fromEntries(Object.entries({ ...usual, ...x }).filter(([k, v]) => !(k in usual && isDeepStrictEqual(v, (usual as Record<string, unknown>)[k]))))
-
-/** A write as the file has it: its change's fields beside its own; and back. */
-const writeOut = ({ change, ...w }: AskWrite): object => less({ ...change, ...w }, WRITE)
-const writeIn = (x: object): AskWrite => {
-  const { type, rows, path, at, value, ...w } = { ...WRITE, ...x } as unknown as Change & Omit<AskWrite, 'change'>
-  return { change: { type, rows, path, at, value }, ...w }
-}
-const itemOut = (i: AskItem): object => (i.kind === 'write' ? { write: writeOut(i.write) } : { mark: i.slot })
-const itemIn = (x: { write?: object, mark?: number }): AskItem => (x.write === undefined ? { kind: 'mark', slot: x.mark as number } : { kind: 'write', write: writeIn(x.write) })
-
-/** One thing told or done as the file has it, under the name of its kind; and back. */
-const eventOut = (x: Told | Did, check: CheckAnswer): object => {
-  switch (x.kind) {
-    case 'said': return { said: x.said }
-    case 'answer': return { answer: less({ to: x.to, copy: x.copy, ...x.answer }, { to: 0, copy: 0, ...ANSWER }) }
-    case 'learned': return { learned: isDeepStrictEqual(x.check, check) || x.check }
-    case 'ended': return { ended: { read: x.read, code: x.code } }
-    case 'question': return { question: less({ ...x.question, writes: x.question.writes.map(writeOut) }, QUESTION) }
-    case 'ask': return { ask: less({ ...x.ask, item: x.ask.item && itemOut(x.ask.item), ...(x.ask.more && { more: x.ask.more.map(itemOut) }) }, ASK) }
-    case 'end': return { end: less(x.end, END) }
-  }
-}
-const eventIn = (x: object, check: CheckAnswer): Told | Did => {
-  const [[kind, v]] = Object.entries(x) as [[string, never]]
-  switch (kind) {
-    case 'said': return { kind, said: v as Said }
-    case 'answer': {
-      const { to, copy = 0, ...answer } = v as { to: number, copy?: number }
-      return { kind, to, copy, answer: { ...ANSWER, ...answer } }
-    }
-    case 'learned': return { kind, check: v === true ? check : v }
-    case 'ended': return { kind, ...v as { read: number, code: number } }
-    case 'question': {
-      const q = { ...QUESTION, ...v as object }
-      return { kind, question: { ...q, writes: q.writes.map(writeIn) } }
-    }
-    case 'ask': {
-      const a = { ...ASK, ...v as object }
-      return { kind, ask: { ...a, item: a.item && itemIn(a.item as object), ...(a.more && { more: a.more.map((i) => itemIn(i as object)) }) } }
-    }
-    case 'end': return { kind, end: { ...END, ...v as object } }
-    default: throw new Error(`a saved call with a ${kind}, which this fero does not know`)
-  }
-}
-
-// JSON has no bigint, no bytes, no -0 and no undefined, so each goes as an object of one key that
-// begins with `$`; an object of the app's that has such a key itself goes as its entries.
-const toJson = (x: unknown): unknown => {
-  if (x === undefined) return { $undefined: true }
-  if (typeof x === 'bigint') return { $int: String(x) }
-  if (typeof x === 'number' && (!Number.isFinite(x) || Object.is(x, -0))) return { $number: Object.is(x, -0) ? '-0' : String(x) }
-  if (x instanceof Uint8Array) return { $bytes: Buffer.from(x).toString('base64') }
-  if (Array.isArray(x)) return x.map(toJson)
-  if (x === null || typeof x !== 'object') return x
-  const all = Object.entries(x).map(([k, v]) => [k, toJson(v)] as const)
-  return all.some(([k]) => k.startsWith('$')) ? { $object: all } : Object.fromEntries(all)
-}
-
-const fromJson = (x: unknown): unknown => {
-  if (Array.isArray(x)) return x.map(fromJson)
-  if (x === null || typeof x !== 'object') return x
-  const all = Object.entries(x), [k, v] = all[0] ?? ['', null]
-  switch (k) {
-    case '$undefined': return undefined
-    case '$int': return BigInt(v as string)
-    case '$number': return Number(v)
-    case '$bytes': return new Uint8Array(Buffer.from(v as string, 'base64'))
-    case '$object': return Object.fromEntries((v as [string, unknown][]).map(([k, v]) => [k, fromJson(v)]))
-    default: return Object.fromEntries(all.map(([k, v]) => [k, fromJson(v)]))
-  }
-}
-
-/** What fits on one line of the file is not spread over many. */
-const WIDE = 100
-const lay = (x: unknown, pad: string): string => {
-  const line = JSON.stringify(x)
-  if (x === null || typeof x !== 'object' || pad.length + line.length <= WIDE) return line
-  const in_ = `${pad}  `, all = Array.isArray(x) ? x.map((v) => lay(v, in_)) : Object.entries(x).map(([k, v]) => `${JSON.stringify(k)}: ${lay(v, in_)}`)
-  const [open, close] = Array.isArray(x) ? '[]' : '{}'
-  return `${open}\n${all.map((l) => in_ + l).join(',\n')}\n${pad}${close}`
-}
-
-/** The file's text. */
-export const textOf = (s: Saved): string => {
-  const check = someCheck(s.rows)
-  const turns = s.turns.map((t) => less({ ...t, told: t.told.map((x) => eventOut(x, check)), did: t.did.map((x) => eventOut(x, check)) }, TURN))
-  return `${lay({ fero: SAYS, form: FORM, ...toJson({ ...less({ ...s, learned: isDeepStrictEqual(s.learned, check) || s.learned }, CALL), turns }) as object }, '')}\n`
-}
-
 /** The saved call a file's text holds, or an Error that says why there is none. */
-export const savedIn = (text: string): Saved => {
-  let x: Record<string, unknown>
-  try { x = JSON.parse(text) as Record<string, unknown> } catch (e) { throw new Error(`not a saved call: ${(e as Error).message}`) }
-  const { fero, form, ...rest } = x ?? {}
-  if (fero !== SAYS) throw new Error('not a saved call: it does not say it is one')
-  if (form !== FORM) throw new Error(`a saved call of form ${String(form)}, and this fero reads form ${FORM}`)
-  const s = { ...CALL, ...fromJson(rest) as object } as unknown as Saved
-  const check = someCheck(s.rows)
-  return {
-    ...s, learned: s.learned as unknown === true ? check : s.learned,
-    turns: s.turns.map((t) => ({ ...TURN, ...t, told: (t.told ?? []).map((x) => eventIn(x, check) as Told), did: (t.did ?? []).map((x) => eventIn(x, check) as Did) })),
+export const savedIn = (text: string): Saved => callOf(fileIn(text))
+
+/**
+ * Runs `call` with the code it ran with and keeps it, with each value under one of `names` hidden.
+ * `differs` is the first thing that goes another way once it is run from the file, for want of a
+ * hidden value, which so matters to what the call did; else null. With other code, `same` null, a
+ * call on a row is kept too, since it was told each thing it read; of one on the root the rows it
+ * read are known only as it reads them again.
+ */
+export const save = async (call: Cut, code: Code, host: Host, names: readonly string[] = []): Promise<{ readonly file: File, readonly same: boolean | null, readonly differs: Played['differs'] }> => {
+  const { saved, differs } = await runs(plain(call), code, host)
+  if (differs !== null && call.on.length === 0) {
+    const why = (await play(call, code, host)).differs === null ? 'a file can not keep this call, which would run another way out of one'
+      : 'the call does not run the same with this code, and what one on the whole table read is known only from the code it ran with'
+    throw new Error(`${why}: ${differs.what}`)
   }
+  const file = names.length === 0 ? fileOf(saved) : hide(fileOf(saved), names)
+  if (differs !== null) return { file, same: null, differs: null }
+  const again = (await play(cutOf(savedIn(textOf(file))), code, host)).differs
+  return { file, same: again === null, differs: again }
 }

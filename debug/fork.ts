@@ -6,6 +6,7 @@ import type { Step } from '../client/src/codec/change.ts'
 import type { Look } from '../server/handler/ask.ts'
 import type { Opened } from '../client/src/index.ts'
 import { fero } from '../server/open.ts'
+import type { Addon } from '../server/line.ts'
 import { world } from '../server/test-world/world.ts'
 import type { App } from './app.ts'
 import { type LineCall, cut } from './cut.ts'
@@ -80,17 +81,20 @@ export interface Forked {
   readonly lacks: readonly (readonly Step[])[]
 }
 
+/** What is put between a world's server and its kernel to have each call of the line, in `line`. */
+export const heard = (line: LineCall[], now: () => number) => (addon: Addon): Addon => ({
+  ...addon,
+  step: (kind, input, buf) => {
+    const body = input.slice(), gave = addon.step(kind, input, buf)
+    line.push({ kind, body, gave, bytes: buf === null || gave <= 0 ? null : buf.slice(0, gave), time: now(), input: 0, event: 0 })
+    return gave
+  },
+})
+
 /** Runs `call` with the `app`'s code in a world of the rows it read and `more`, to its end, or to where its code throws what nothing catches, which `threw` is given. */
 export const fork = async (call: Saved, app: App, threw: (e: unknown) => void, more: readonly RowWas[] = []): Promise<Forked> => {
   const { table, rows, on, path, method, arg, turns } = call, line: LineCall[] = []
-  const w = world({ start: turns[0]?.time || 1, shuffle: false, rows: { [table]: rowsOf(call, more) } }, (addon) => ({
-    ...addon,
-    step: (kind, input, buf) => {
-      const body = input.slice(), gave = addon.step(kind, input, buf)
-      line.push({ kind, body, gave, bytes: buf === null || gave <= 0 ? null : buf.slice(0, gave), time: w.now(), input: 0, event: 0 })
-      return gave
-    },
-  }))
+  const w = world({ start: turns[0]?.time || 1, shuffle: false, rows: { [table]: rowsOf(call, more) } }, heard(line, () => w.now()))
   try {
     await fero(table, { ...app.open, server: true, rows })
     const h = await fero(table, rows === 'grouped' ? { rows } : {}) as Opened

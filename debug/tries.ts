@@ -1,10 +1,12 @@
 // What a call did as it ran (debug/DESIGN.md 2.2): each try of a method on a row with what it read
 // and wrote, each thing a method on the whole table asked, and what came of it all. It is read from
 // the call as it was cut out of a recording or saved (cut.ts).
+import type { Answer } from '../client/src/codec/answer.ts'
 import type { AskWrite } from '../client/src/codec/ask.ts'
 import type { Step } from '../client/src/codec/change.ts'
 import { codeName } from '../client/src/codec/code.ts'
-import { type Parts, versionText } from '../client/src/codec/version.ts'
+import { Reader } from '../client/src/codec/num.ts'
+import { type Parts, readPosition, versionText } from '../client/src/codec/version.ts'
 import type { Call } from './cut.ts'
 import type { Question, RowRead, Said } from './questions.ts'
 
@@ -103,6 +105,10 @@ export const triesOf = (call: Call): Try[] => {
   }
   return tries
 }
+
+/** What a batch's answer gives each of its writes (client/src/batch.ts): the version it left, if any; and what its op came to, if it was one. */
+export const perWrite = ({ result }: Answer): { readonly version: Parts | null, readonly result: { readonly value: unknown } | null }[] =>
+  (result?.value as readonly (readonly [Uint8Array, unknown?])[] | undefined ?? []).map((w) => ({ version: w[0].length === 0 ? null : readPosition(new Reader(w[0])), result: w.length === 2 ? { value: w[1] } : null }))
 
 /** What a method on the whole table asked, in order, each once however often it was sent. */
 export const madeBy = (call: Call): Made[] => {
