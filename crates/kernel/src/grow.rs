@@ -218,6 +218,7 @@ impl Node {
         for rec in crate::opens::records(records) {
             homes.home.apply(index, rec).expect("kernel: a home record handed over reads (spec/HEAL.md 2.2)");
         }
+        r.hears();
         let id = r.id;
         self.grow.due(Some(&id));
         self.grow_makes(number);

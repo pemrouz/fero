@@ -42,6 +42,9 @@
 // `done` ones go to `finish`. `run-reads`: each such `get()` gives the row at or past the version its
 // write was told. `step-writes`: a step's ends done with no version, or is let go with its step.
 //
+// On `grouped` (spec/GROUPED.md 4) each life opens `rooms` and `halls` with their rows in groups,
+// `halls` with methods, and holds a link on the whole of `rooms` (rooms.ts).
+//
 // The deriver's (server/derive/DESIGN.md 5.1), in a configuration with a deriver and
 // the TypeScript clients: each life, once its opens of `orders` resolve, writes its own rows there,
 // `r<n>.<life>` set to the life, `x<n>.<life>` set to 1, then `r<n>.<life>` removed, each to end
@@ -79,10 +82,13 @@ import { putSteps } from '../client/src/codec/change.ts'
 import { putPosition, readVersionText } from '../client/src/codec/version.ts'
 import { atOrPast } from '../client/src/positions.ts'
 import { EXTRA, PARTS } from './wasm.ts'
+import { GROUPED } from './log.ts'
+import { HALLS, HALL_METHODS, Mirror, ROOMS, given } from './rooms.ts'
 import { derive } from '../server/derive/index.ts'
 import type { Keep } from './app.ts'
 import { byCheck, worldCheck } from './checked.ts'
 import { type Given } from '../server/derive/derive.ts'
+import { type Around } from '../server/derive/rows.ts'
 import type { Runner } from '../server/types.ts'
 import { type Derivation, NAME, SOURCE, TARGET } from './derive.ts'
 import { type Pause } from './wasm.ts'
@@ -287,7 +293,7 @@ export class ServerApp {
   readonly #life: number
   readonly #own: boolean
   readonly #writes: OwnWrite[] = []
-  /** The life's method table's names, on `methods` and `shared-root`; null elsewhere. */
+  /** The life's method table's names, where clients call methods; null elsewhere. */
   readonly methods: ReadonlySet<string> | null
   readonly #runWrites: RunWrite[] = []
   /** The reads `run-reads` held. */
@@ -319,9 +325,14 @@ export class ServerApp {
   /** The fresh points this life saw end, reached and not. */
   pointsReached = 0
   pointsNot = 0
+  /** On `grouped`, the life's link on the whole of `rooms`. */
+  mirror: Mirror | null = null
   /** What the runner does with each first open's handle once it resolves, or null. */
   opened: ((name: string, h: ServerOpened) => void) | null = null
-  /** Whether this server's open of a resource is answered: on a shared root another may hold it, and where this one cannot follow, an open or an own write of it waits here meanwhile (spec/DISK.md 2.10). */
+  /**
+   * Whether this server's open of a resource is answered: on a shared root another may hold it, and where this one cannot follow, an open or an own write of it
+   * waits here meanwhile (spec/DISK.md 2.10); in a directory world each that could say what `extra` holds may have closed it, and an open of it waits (spec/HEAL.md 5.1).
+   */
   answered: (name: string) => boolean = () => true
 
   constructor(at: number, main: Main, resources: readonly string[], solo: boolean, sessions: boolean, life = 1, methods: readonly string[] = [], deriving: Deriving | null = null, points = false, short = false, extra: number | null = null, owed: () => boolean = () => false, checks = false) {
@@ -459,6 +470,9 @@ export class ServerApp {
       ...(this.#solo ? { server: true, listen: false } : { server: true }),
       ...(name === OWN && this.methods !== null ? { methods: this.#table() } : {}),
       ...(this.#checks ? { check: worldCheck } : {}),
+      // The Rust stand-in's rows have keys of two steps.
+      ...(!this.#sessions || GROUPED.includes(name) ? { rows: 'grouped' as const } : {}),
+      ...(name === HALLS ? { methods: HALL_METHODS } : {}),
     }
     fero(name, opts).then((h) => {
       if ((h as ServerOpened).name !== name) this.fault ??= `monitor: open: server ${this.at}: ${name} resolved with a handle of ${(h as ServerOpened).name}`
@@ -473,10 +487,19 @@ export class ServerApp {
       if (name === EXTRA && this.#extra !== null) this.#closeAt(h as ServerOpened, this.#extra)
       else if (this.#points) this.#point(name)
       if (name === OWN && this.#own) this.#write(h as ServerOpened)
+      if (name === ROOMS) this.#mirror(h as ServerOpened)
       if (name === SOURCE && this.#derivation !== null) this.#source(h as ServerOpened)
       if (this.#derives && this.#runner === null && this.#handles.has(SOURCE) && this.#handles.has(TARGET)) this.#derive()
     }, (e: unknown) => {
       this.fault ??= `monitor: open: server ${this.at}: ${name} refused: ${e instanceof Error ? e.message : String(e)}`
+    })
+  }
+
+  #mirror(h: ServerOpened): void {
+    const m = this.mirror = new Mirror(`server ${this.at} life ${this.#life}`, ROOMS, null, null)
+    h.data.connect((rows, c) => {
+      const red = m.take(given(rows, 2), c as never)
+      if (red !== null) this.fault ??= `monitor: room-live: ${red}`
     })
   }
 
@@ -529,14 +552,14 @@ export class ServerApp {
     const inner = d.fn(this.at, this.#main, target)
     let ran = 0
     // The life's pause, once fn has run its records.
-    const fn = this.#pause === null ? inner : async (e: Given): Promise<void> => {
-      await inner(e)
+    const fn = this.#pause === null ? inner : async (e: Given, rows?: Around): Promise<void> => {
+      await inner(e, rows)
       if (++ran !== this.#after || this.#paused) return
       this.#paused = true
       this.#stopAndWrite()
     }
     try {
-      this.#runner = derive(this.#handles.get(SOURCE), target, fn, { name: NAME })
+      this.#runner = derive(this.#handles.get(SOURCE), target, fn, { name: NAME, rows: d.rows })
       this.runners.push(this.#runner)
     } catch (e) {
       // The deriver's fault, which the runner reads after the open monitor: an open resolved too

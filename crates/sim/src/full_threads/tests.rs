@@ -295,9 +295,14 @@ impl Small {
     }
 }
 
-/// A partition of group `g`.
+/// The first partition of group `g`.
 fn part(g: u16) -> String {
-    (0u32..).map(|n| format!("p{n}")).find(|p| of_group(p) == g).expect("a partition of each group")
+    nth(g, 0)
+}
+
+/// The `n`th partition of group `g`, from 0.
+fn nth(g: u16, n: u64) -> String {
+    (0u32..).map(|k| format!("p{k}")).filter(|p| of_group(p) == g).nth(wire::num::ix64(n)).expect("a partition")
 }
 
 fn sealed(messages: &[Vec<u8>]) -> Vec<u8> {
@@ -340,10 +345,10 @@ fn write(ask: u64, name: &str, key: &[&str], stream: u64, number: u64) -> Vec<u8
     m
 }
 
-/// Ask `ask`, a call of `m` on `[part, "r"]` of `orders`, in `stream`.
+/// Ask `ask`, a call of `m` on `part` of `orders`, in `stream`.
 fn call(ask: u64, name: &str, part: &str, stream: u64) -> Vec<u8> {
     let mut path = Vec::new();
-    wire::change::put_key(&mut path, &[Step::Text(part), Step::Text("r")], &[]);
+    wire::change::put_key(&mut path, &[Step::Text(part)], &[]);
     let mut m = Vec::new();
     let at = begin_ask(&mut m, &head(ask, AskKind::Call, name, stream, 1, &path));
     let mut v = Vec::new();
@@ -796,7 +801,7 @@ fn two_threads_full() -> (Small, u32) {
     let mut own = Vec::new();
     for g in 0..2u16 {
         own.extend_from_slice(&0u32.to_le_bytes());
-        own.extend_from_slice(&write(u64::from(g) + 1, "orders", &[&part(g), "own"], 7 + u64::from(g), 1));
+        own.extend_from_slice(&write(u64::from(g) + 1, "orders", &[&nth(g, 1)], 7 + u64::from(g), 1));
     }
     let _ = s.line(0, &Event::HandIn(&own));
     s.send(link, &[write(1, "orders", &[&part(0)], 5, 1), write(2, "orders", &[&part(1)], 6, 1)]);
@@ -880,8 +885,8 @@ fn a_line_view_gives_what_the_main_thread_was_given() {
     s.e.world_mut().servers[0].hub.taken = false;
     let link = s.dial(0);
     for n in 0..16u64 {
-        let (key, g) = (format!("r{n}"), u16::from(n % 2 == 1));
-        s.send(link, &[write(n + 1, "orders", &[&part(g), &key], 20 + u64::from(g), n / 2 + 1)]);
+        let g = u16::from(n % 2 == 1);
+        s.send(link, &[write(n + 1, "orders", &[&nth(g, n / 2)], 20 + n, 1)]);
     }
     s.run(30);
     s.took.clear();
@@ -927,7 +932,7 @@ fn a_line_view_gives_what_the_main_thread_was_given() {
 /// replay of its line: a world of `setting` begun from `seed`.
 fn lined(s: &Small, setting: Setting, seed: u64) -> Result<Vec<Given>, String> {
     let (w, cfg) = (s.w(), *s.w().config());
-    let dials = cfg.dials(setting);
+    let dials = cfg.dials();
     let (names, ping_ms) = (cfg.names(), cfg.ping_ms);
     let o = crate::replay::Opts { names, seed, server: 0, every: 1, dials, plant: None, setting, ping_ms };
     let (mut at, mut view) = ([0; 4], Vec::new());

@@ -7,7 +7,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { inspect } from 'node:util'
-import { node, value, type RowNumber, type Teller } from 'data'
+import { node, value, type RowNumber, type RowRead, type Teller } from 'data'
 import { Backing, lifeData, type Data, type ResLine, type ToldItem } from '../backing.ts'
 import { Main, useMain } from '../main.ts'
 import { AGAIN, CALL, LEADERSHIP, NOTICES, OPENED, readItems } from '../items.ts'
@@ -93,9 +93,9 @@ test('each RowBacking call is one call 6 form, as of the last take; a read past 
   const big = 'x'.repeat(100_000)
   rows.put('big', big)
   rows.put('p0', 9)
-  const k = new Backing('orders', io(rows, calls))
+  const k = new Backing('orders', io(rows, calls), 1)
   assert.equal(k.size(), 4)
-  const out = { num: 0, key: '', ver: 0, buf: new Uint8Array(0), at: 0, len: 0 } as unknown as Parameters<Backing['find']>[1]
+  const out = { num: 0, key: '', ver: 0, buf: new Uint8Array(0), at: 0, len: 0 } as unknown as RowRead
   assert.equal(k.find('p3', out), true)
   assert.equal(out.num, b)
   assert.equal(out.ver, 2)
@@ -133,14 +133,14 @@ test('a key not of one text step throws, which breaks the source (row 9)', () =>
   const rows = new Rows()
   const n = rows.put([7], 1)
   const m = rows.put(['a', 'b'], 1)
-  const k = new Backing('orders', io(rows))
+  const k = new Backing('orders', io(rows), 1)
   assert.throws(() => k.keyOf(n as never), /not one text step/)
   assert.throws(() => k.keyOf(m as never), /not one text step/)
 })
 
 test('listen is call 7 at once: fields as one-step paths, [] and null the whole row, off with none (data-backing.3)', () => {
   const calls: unknown[] = []
-  const k = new Backing('orders', io(new Rows(), calls))
+  const k = new Backing('orders', io(new Rows(), calls), 1)
   k.listen(true, ['a', 'b'])
   k.listen(true, [])
   k.listen(true, null)
@@ -201,7 +201,7 @@ test('a row number of 2^32 - 3, the most the line carries under `group`, is read
     line.takes.push(take(...items))
     m.turn()
     assert.deepEqual(sets, [{ p0: 1 }, { p0: 10 }], 'data took the row by its whole number')
-    const k = new Backing('orders', io(rows))
+    const k = new Backing('orders', io(rows), 1)
     assert.equal(k.numOf('p0'), top)
     assert.equal(k.keyOf(top as RowNumber), 'p0')
   })
@@ -448,7 +448,7 @@ const fakeTeller = (over: Partial<Record<'begin' | 'notice' | 'again' | 'end' | 
 const withTeller = (over: Parameters<typeof fakeTeller>[0] = {}, broken: boolean = false): { k: Backing, log: string[], rows: Rows } => {
   const rows = new Rows()
   rows.put('p0', 1)
-  const k = new Backing('orders', io(rows))
+  const k = new Backing('orders', io(rows), 1)
   const { t, log } = fakeTeller(over)
   k.bind(t)
   k.data = { [node]: { broken }, dispose: () => {} } as unknown as Data
@@ -572,8 +572,8 @@ test('a pass whose cursor does not rise is refused, not made again for ever', ()
     },
     listen: () => {},
   }
-  const k = new Backing('orders', io2)
-  const out = { num: 0, key: '', ver: 0, buf: new Uint8Array(0), at: 0, len: 0 } as unknown as Parameters<Backing['find']>[1]
+  const k = new Backing('orders', io2, 1)
+  const out = { num: 0, key: '', ver: 0, buf: new Uint8Array(0), at: 0, len: 0 } as unknown as RowRead
   assert.throws(() => k.pass(out, () => {}), /went from cursor 3 to 3/)
 })
 
@@ -628,7 +628,7 @@ test('a key error names no row number (data-backing.2)', () => {
   for (let k = 0; k < 7; k++) rows.put(`t${k}`, 1)
   const n = rows.put([7], 1)
   assert.ok(n >= 3)
-  const k = new Backing('orders', io(rows))
+  const k = new Backing('orders', io(rows), 1)
   try {
     k.keyOf(n as never)
     assert.fail('a key of a number step throws')
@@ -643,8 +643,8 @@ test('a version past epoch 63 is a plain error, not the codec\'s (pick 26)', () 
   const w = new Writer(32)
   w.u8(1); w.varint(0); putPosition(w, 64, 1); putValue(w, 1)
   const row = w.copy()
-  const k = new Backing('orders', { read: (_q, buf) => { buf.set(row); return row.length }, listen: () => {} })
-  const out = { num: 0, key: '', ver: 0, buf: new Uint8Array(0), at: 0, len: 0 } as unknown as Parameters<Backing['find']>[1]
+  const k = new Backing('orders', { read: (_q, buf) => { buf.set(row); return row.length }, listen: () => {} }, 1)
+  const out = { num: 0, key: '', ver: 0, buf: new Uint8Array(0), at: 0, len: 0 } as unknown as RowRead
   assert.throws(() => k.find('p0', out), /past epoch 63.*data/)
   const { k: l } = withTeller()
   const n = new Writer(32)
@@ -655,13 +655,13 @@ test('a version past epoch 63 is a plain error, not the codec\'s (pick 26)', () 
 
 test('a read grows its room on 0 alone: any other answer that is not a count within the room is a fault', () => {
   for (const bad of [-1, 1.5, Number.NaN, 1 << 20]) {
-    const k = new Backing('orders', { read: () => bad, listen: () => {} })
+    const k = new Backing('orders', { read: () => bad, listen: () => {} }, 1)
     assert.throws(() => k.size(), /call 6 gave/, String(bad))
   }
 })
 
 test('a close whose dispose throws still closes the backing; Main.close still closes the resource on the line', async () => {
-  const k = new Backing('orders', io(new Rows()))
+  const k = new Backing('orders', io(new Rows()), 1)
   k.data = { dispose: () => { throw new Error('dispose threw') } } as unknown as Data
   assert.throws(() => { k.close() }, /dispose threw/)
   assert.throws(() => k.size(), /is closed/)

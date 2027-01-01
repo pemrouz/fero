@@ -21,7 +21,7 @@ import { type AskBody, encodeAskCall } from './codec/ask.ts'
 import { type Attempt } from './attempt.ts'
 import { BAD_PATH, CONFLICT, RULE_TIMEOUT, THREW, codeName } from './codec/code.ts'
 import { type ErrorParts, FeroError, NEVER_LEFT, refused } from './error.ts'
-import { type Key, keyAtIssue, noKey } from './key.ts'
+import { type Held, type Key, isRoom, keyAtIssue, noKey } from './key.ts'
 import { pastCap, stepBytes } from './size.ts'
 import { isPlainObject, optionsOf } from './lens.ts'
 import { TIMEOUT_MOST, durationMs, named } from './duration.ts'
@@ -111,8 +111,10 @@ const encodeCall = (resource: string, key: readonly string[], steps: number, met
  * and not empty, whichever way it was called (`methods.4`); its options; and that the codec can
  * put its steps. Gives its key, its options, and its method and argument encoded once.
  */
-export const callAtIssue = (resource: string, steps: readonly unknown[], method: unknown, arg: unknown, opts: unknown, tally: Tally): CallOpts & { key: Key, body: AskBody } | FeroError => {
-  const key = steps.length === 0 ? noKey() : keyAtIssue(resource, steps, { type: 'remove', value: undefined })
+export const callAtIssue = (on: Held, steps: readonly unknown[], method: unknown, arg: unknown, opts: unknown, tally: Tally): CallOpts & { key: Key, body: AskBody, method: string } | FeroError => {
+  const resource = on.name
+  // A room takes a method, as a row does (spec/METHODS.md).
+  const key = steps.length === 0 ? noKey() : keyAtIssue(isRoom(on, steps) ? { name: resource, depth: 1 } : on, steps, { type: 'remove', value: undefined })
   if (key instanceof FeroError) return key
   if (typeof method !== 'string' || method === '') return refused('bad-arg', resource, { key: key.text, detail: `a method's name that is ${method === '' ? 'empty' : 'not text'}`, hint: 'Give the method\'s name as text: call(\'sell\', arg).' })
   const given = callOpts(resource, key.text, opts)
@@ -126,11 +128,11 @@ export const callAtIssue = (resource: string, steps: readonly unknown[], method:
     return refused('unencodable', resource, { key: key.text, detail: e.message })
   }
   const body = encodeCall(resource, key.text, bytes, method, arg, tally)
-  return body instanceof FeroError ? body : { key, body, ...given }
+  return body instanceof FeroError ? body : { key, body, method, ...given }
 }
 
 /** What a write past its `timeout` says once a copy left: unlike a call, it is still asked (spec/SURFACE.md 5.10 pick 12). */
-const STILL_ASKED = 'It may still commit: fero goes on asking until it has the answer. Look at the row to learn it.'
+const STILL_ASKED = 'It may still commit: fero goes on asking until it has the answer. To learn it: await f.cluster.writes.lookup(e.attempt).'
 
 /**
  * What a call whose deadline passed, or a write whose `timeout` did, rejects with

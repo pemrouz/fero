@@ -4,10 +4,11 @@ import { liveClient, startClient, stopClient } from '../client/src/live.ts'
 import { half } from '../client/src/node.ts'
 import { type Opened, open } from '../client/src/index.ts'
 import { FeroError } from '../client/src/error.ts'
-import type { Commit } from '../client/src/fold.ts'
+import type { Commit, Entry } from '../client/src/fold.ts'
+import type { Ack } from '../client/src/handle.ts'
 import { type Ask, Asked, type Command, Failed } from './ask.ts'
 import { AS, find } from './find.ts'
-import { change, json, note, rowsTable, say, sayAll, shown } from './out.ts'
+import { type Row, change, json, note, rowsTable, say, sayAll, shown } from './out.ts'
 import { settings } from './place.ts'
 
 /** How long an open, a read or a write waits while nothing comes, in ms. */
@@ -34,32 +35,50 @@ export const within = async <T>(p: Promise<T>, what: string, hint: string, came 
 /** What to do when a resource's servers do not answer. */
 const seeHow = (resource: string): string => `See how its servers are with fero ls ${resource}.`
 
-/** Opens the resource a command names, gives it to `f`, and ends the client. */
-const withOpen = async (ask: Ask, f: (o: Opened) => Promise<number>): Promise<number> => {
+/** Opens the resource a command names, gives `f` it and how many words name a row of it, and ends the client. */
+const withOpen = async (ask: Ask, f: (o: Opened, depth: number) => Promise<number>): Promise<number> => {
   const c = settings()
   const t = await find(ask.names[0] as string, c, ask.flags['as'])
   const client = startClient(half, t.project)
   try {
     const hosts = t.run === null ? c.hosts : t.run.servers.map((s) => s.address)
     const where = hosts !== undefined ? { hosts } : c.rendezvous === undefined ? {} : { rendezvous: c.rendezvous }
-    return await f(await within(open(t.resource, where, client), `opening ${t.resource}`, t.run === null ? 'Start its server first.' : seeHow(t.resource)))
+    const o = await within(open(t.resource, where, client), `opening ${t.resource}`, t.run === null ? 'Start its server first.' : seeHow(t.resource))
+    return await f(o, client.resource(t.resource, []).depth)
   } finally {
     stopClient()
   }
 }
 
-/** What a command asks of a lens: the whole resource's, or a row's. */
+/** What a command asks of a lens: the whole resource's, a room's, a row's or a field's. */
 interface Lens {
-  connect(fn: (value: Readonly<Record<string, unknown>>, c: Commit) => void): unknown
+  connect(fn: (value: unknown, c: Commit) => void): unknown
   get(): Promise<unknown>
+  set(value: unknown): Promise<Ack>
+  remove(): Promise<Ack>
+  call(name: string, arg: unknown): Promise<unknown>
 }
+const at = (o: Opened, path: readonly string[]): Lens => (path.length === 0 ? o.data : o.at(...path)) as Lens
 
-/** A row's lens; undefined for the few names a lens never steps to (`lens.3`), read from the whole. */
-const rowOf = (o: Opened, row: string): Lens | undefined => (o.data as Readonly<Record<string, Lens | undefined>>)[row]
+/** The words that name a changed row: in groups its room's, and its own. */
+const keysOf = (e: Entry, depth: number): string[] => (depth === 1 ? [e.key] : [e.partition, e.key])
 
 /** Every row, read once, for as long as they keep coming: the first commit's, since the live view looks up each. */
-const allRows = (o: Opened): Promise<Readonly<Record<string, unknown>>> =>
-  within(new Promise((resolve) => { (o.data as Lens).connect((_, c) => { resolve(Object.fromEntries(c.diff.map((e) => [e.key, e.row]))) }) }), `reading ${o.name}`, seeHow(o.name), () => liveClient()?.folds.parts ?? 0)
+const allRows = (o: Opened, depth: number): Promise<Row[]> =>
+  within(new Promise((resolve) => { at(o, []).connect((_, c) => { resolve(c.diff.map((e) => [keysOf(e, depth), e.row])) }) }), `reading ${o.name}`, seeHow(o.name), () => liveClient()?.folds.parts ?? 0)
+
+/** Rows as one object; in groups, of rooms. */
+const nested = (rows: readonly Row[], depth: number): unknown => {
+  if (depth === 1) return Object.fromEntries(rows.map(([[key], v]) => [key, v]))
+  const rooms = new Map<string, Row[]>()
+  for (const [[room = '', ...key], v] of rows) rooms.get(room)?.push([key, v]) ?? rooms.set(room, [[key, v]])
+  return Object.fromEntries([...rooms].map(([room, its]) => [room, nested(its, 1)]))
+}
+
+const tell = (name: string, rows: readonly Row[], head: readonly string[]): void => {
+  if (rows.length === 0) note(`${name} has no rows`)
+  else sayAll(rowsTable(rows, head, process.stdout.columns))
+}
 
 /** What to do about a write with no answer. */
 const LOOK = 'It may have happened or not: read the row before you try again.'
@@ -94,19 +113,18 @@ export const get: Command = {
   words: '<resource> [row] [field...]',
   about: 'read all rows, one row or one field',
   flags: { as: AS },
-  more: ['fero get orders', 'fero get orders o-1', 'fero get orders o-1 address city'],
-  run: (ask) => withOpen(ask, async (o) => {
-    const [row, ...path] = ask.names.slice(1)
-    if (row === undefined) {
-      const rows = await allRows(o)
-      if (ask.json) say(json(rows))
-      else if (Object.keys(rows).length === 0) note(`${o.name} has no rows`)
-      else sayAll(rowsTable(rows, process.stdout.columns))
+  more: ['fero get orders', 'fero get orders o-1', 'fero get orders o-1 address city', 'fero get chat general m1   the row m1 of the room general, where rows are in groups'],
+  run: (ask) => withOpen(ask, async (o, depth) => {
+    const keys = ask.names.slice(1, 1 + depth), path = ask.names.slice(1 + depth), row = keys.join(' ')
+    if (keys.length === 0) {
+      const rows = await allRows(o, depth)
+      if (ask.json) say(json(nested(rows, depth)))
+      else tell(o.name, rows, depth === 1 ? ['row'] : ['room', 'row'])
       return 0
     }
-    const lens = rowOf(o, row)
-    let v = lens === undefined ? (await allRows(o))[row] : await within(lens.get(), `reading ${o.name} ${row}`, seeHow(o.name))
-    if (v === undefined) { note(`${o.name} has no row ${row}`); return 1 }
+    let v = await within(at(o, keys).get(), `reading ${o.name} ${row}`, seeHow(o.name))
+    if (v === undefined) { note(`${o.name} has no ${keys.length < depth ? 'room' : 'row'} ${row}`); return 1 }
+    if (keys.length < depth && !ask.json) { tell(o.name, Object.entries(v as object).map(([key, its]) => [[key], its]), ['row']); return 0 }
     for (const step of path) {
       v = typeof v === 'object' && v !== null && Object.hasOwn(v, step) ? (v as Record<string, unknown>)[step] : undefined
       if (v === undefined) { note(`${o.name} ${row} has no field ${path.join(' ')}`); return 1 }
@@ -125,12 +143,13 @@ export const set: Command = {
     'fero set orders o-1 \'{"item":"tea","qty":2}\'   the whole row',
     'fero set orders o-1 qty 3                      one field',
     'fero set orders o-1 code \'"007"\'               text that looks like a number',
+    'fero set chat general m1 text hi               in the room general, where rows are in groups',
   ],
   run: (ask) => {
     const value = valueOf(ask.names.at(-1) as string)
     return withOpen(ask, async (o) => {
       const path = ask.names.slice(1, -1)
-      const ack = await within(Promise.resolve(o.set(path, value)), 'the write', LOOK)
+      const ack = await within(at(o, path).set(value), 'the write', LOOK)
       say(ask.json ? json({ version: ack.version }) : `done  ${o.name} ${path.join(' ')}`)
       return 0
     })
@@ -142,10 +161,10 @@ export const remove: Command = {
   words: '<resource> <row> [field...]',
   about: 'remove a row or a field',
   flags: { as: AS },
-  more: ['fero remove orders o-1', 'fero remove orders o-1 note'],
+  more: ['fero remove orders o-1', 'fero remove orders o-1 note', 'fero remove chat general   every row of the room general, where rows are in groups'],
   run: (ask) => withOpen(ask, async (o) => {
     const path = ask.names.slice(1)
-    const ack = await within(Promise.resolve(o.remove(path)), 'the remove', LOOK)
+    const ack = await within(at(o, path).remove(), 'the remove', LOOK)
     say(ask.json ? json({ version: ack.version }) : `done  ${o.name} ${path.join(' ')} removed`)
     return 0
   }),
@@ -161,53 +180,52 @@ const hasOnly = (e: unknown, method: string, other: string): boolean => {
 }
 
 /** A method called where it is not declared, as `e` says, told in the command's own words; nothing of it ran. */
-const placed = (e: unknown, resource: string, method: string): unknown => {
+const placed = (e: unknown, resource: string, method: string, depth: number): unknown => {
   const at = e instanceof FeroError && e.code === 'bad-path' ? e.reason : undefined
   if (at === 'root') return new Asked(`${method} is called on the whole of ${resource}`, `Type fero call ${resource} ${method} [value]`)
-  return at === 'row' || at === 'partition' ? new Asked(`${method} is called on a row`, `Type fero call ${resource} <row> ${method} [value]`) : e
+  if (at === 'partition' && depth === 2) return new Asked(`${method} is called on a room`, `Type fero call ${resource} <room> ${method} [value]`)
+  return at === 'row' || at === 'partition' ? new Asked(`${method} is called on a row`, `Type fero call ${resource} ${depth === 2 ? '<room> ' : ''}<row> ${method} [value]`) : e
 }
 
 export const call: Command = {
   name: 'call',
-  words: '<resource> [row] <method> [value]',
+  words: '<resource> [row...] <method> [value]',
   about: 'run one of a resource\'s methods, and print its answer',
   flags: { as: AS },
   more: [
-    'fero call shop tea sell 2   sell(2) on the row tea',
-    'fero call shop count        count() on the whole resource',
+    'fero call shop tea sell 2       sell(2) on the row tea',
+    'fero call shop count            count() on the whole resource',
+    'fero call chat general say hi   say(\'hi\') on the room general, where rows are in groups',
   ],
-  run: (ask) => {
-    const [, first = '', second, word] = ask.names
-    const value = word === undefined ? undefined : valueOf(word)
-    return withOpen(ask, async (o) => {
-      // Its own deadline ends it (spec/METHODS.md pick 4): a method may take longer than a write.
-      const on = async (path: string[], method: string, arg?: unknown): Promise<unknown> =>
-        (o.at(...path) as { call(name: string, arg: unknown): Promise<unknown> }).call(method, arg).catch((e: unknown) => { throw placed(e, o.name, method) })
-      const v = second === undefined ? await on([], first) : await on([first], second, value).catch((e: unknown) => {
-        // Two words that are no row and its method: a method of the whole resource, and its value.
-        if (word !== undefined || !hasOnly(e, second, first)) throw e
-        return on([], first, valueOf(second))
-      })
-      say(v === undefined && !ask.json ? `done  ${ask.names.join(' ')}` : valueIn(v, ask.json))
-      return 0
+  run: (ask) => withOpen(ask, async (o, depth) => {
+    const words = ask.names.slice(1), last = words.length - 1
+    if (last > depth + 1) throw new Asked(`fero call ${o.name} takes no ${JSON.stringify(words[depth + 2])}`, `Type fero call ${o.name} ${depth === 2 ? '[room] ' : ''}[row] <method> [value]`)
+    // Its own deadline ends it (spec/METHODS.md pick 4): a method may take longer than a write.
+    const on = (path: number, ...arg: unknown[]): Promise<unknown> => at(o, words.slice(0, path)).call(words[path] as string, arg[0]).catch((e: unknown) => { throw placed(e, o.name, words[path] as string, depth) })
+    const v = last > depth ? await on(depth, valueOf(words[last] as string)) : await on(last).catch((e: unknown) => {
+      // The last word is no method and the one before it is: the last is its value.
+      if (last === 0 || !hasOnly(e, words[last] as string, words[last - 1] as string)) throw e
+      return on(last - 1, valueOf(words[last] as string))
     })
-  },
+    say(v === undefined && !ask.json ? `done  ${ask.names.join(' ')}` : valueIn(v, ask.json))
+    return 0
+  }),
 }
 
 export const watch: Command = {
   name: 'watch',
-  words: '<resource> [row]',
+  words: '<resource> [row...]',
   about: 'print each change as it happens, until Ctrl-C',
   flags: { as: AS },
-  more: ['fero watch orders', 'fero watch orders o-1'],
-  run: (ask) => withOpen(ask, (o) => new Promise((resolve) => {
-    const row = ask.names[1]
-    const lens = (row === undefined ? undefined : rowOf(o, row)) ?? o.data as Lens
-    lens.connect((_, c) => {
-      if (c.first) { note(`watching ${o.name}${row === undefined ? '' : ` ${row}`}; Ctrl-C stops it`); return }
+  more: ['fero watch orders', 'fero watch orders o-1', 'fero watch chat general   the room general, where rows are in groups'],
+  run: (ask) => withOpen(ask, (o, depth) => new Promise((resolve) => {
+    const keys = ask.names.slice(1)
+    if (keys.length > depth) throw new Asked(`fero watch ${o.name} takes no ${JSON.stringify(keys[depth])}`, 'Watch the row: it prints each field that changes.')
+    at(o, keys).connect((_, c) => {
+      if (c.first) { note(`watching ${ask.names.join(' ')}; Ctrl-C stops it`); return }
       for (const e of c.diff) {
-        if (row !== undefined && e.key !== row) continue
-        const line = ask.json ? json({ type: e.type, row: e.key, value: e.type === 'remove' ? undefined : e.row, version: e.version }) : change(e)
+        const line = ask.json ? json({ type: e.type, ...(depth === 2 ? { room: e.partition } : {}), row: e.key, value: e.type === 'remove' ? undefined : e.row, version: e.version })
+          : change(keysOf(e, depth).join(' '), e)
         if (line !== null) say(line)
       }
     })

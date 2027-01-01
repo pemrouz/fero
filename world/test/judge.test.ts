@@ -3,7 +3,7 @@
 // and red on each fault.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { type Judged, type JudgeCounts, type Row, type Want, judgedHold, took } from '../judge.ts'
+import { type Judged, type JudgeCounts, type Row, type Took, type Want, judgedHold, took } from '../judge.ts'
 import { Fold, type Rec } from '../log.ts'
 import { MonitorRed } from '../monitor.ts'
 import { Ack } from '../../client/src/handle.ts'
@@ -12,12 +12,16 @@ import { slotOfText } from '../../client/src/codec/slot.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 
 const row = (value: unknown, more: Partial<Row> = {}): Row => ({ value, seq: 3, end: null, length: null, ...more })
-const want = (verb: Want['verb'], path: readonly string[] = [], more: Partial<Want> = {}): Want => ({ verb, path, ...more })
+const want = (verb: Want['verb'], path: readonly string[] = [], more: Partial<Want> = {}): Want => ({ row: '', verb, path, ...more })
+/** What the model makes of a write to a plain row. */
+const tookOf = (r: Row, w: Want): Took => took(new Map([['', r]]), w, 1_000)
 
 test('the model: what is missing, what does not fit, and the ops\' own values', () => {
   const says = (r: Row, w: Want): unknown => {
-    const got = took(r, w, 1_000)
-    return 'no' in got ? got.no : got.result === undefined ? got.value : [got.value, got.result]
+    const got = tookOf(r, w)
+    if ('no' in got) return got.no
+    const left = got.left.has('') ? got.left.get('') : r.value
+    return got.result === undefined ? left : [left, got.result]
   }
   const none = row(undefined)
   assert.equal(says(none, want('set', ['n'], { x: 1, cond: { version: versionText(0, 9) } })), 'absent-row', 'before any guard')
@@ -38,7 +42,7 @@ test('the model: what is missing, what does not fit, and the ops\' own values', 
 })
 
 test('the model: each guard passes and fails', () => {
-  const passes = (r: Row, path: readonly string[], cond: Want['cond']): boolean => !('no' in took(r, want('remove', path, { cond: cond as NonNullable<Want['cond']> }), 1_000))
+  const passes = (r: Row, path: readonly string[], cond: Want['cond']): boolean => !('no' in tookOf(r, want('remove', path, { cond: cond as NonNullable<Want['cond']> })))
   const r = row({ n: 1 }, { end: 900 })
   assert.deepEqual([passes(r, [], { version: versionText(0, 3) }), passes(r, [], { version: versionText(0, 2) })], [true, false])
   assert.deepEqual([passes(r, ['t'], { absent: true }), passes(r, ['n'], { absent: true })], [true, false])
@@ -59,13 +63,13 @@ const foldOf = (...lines: Line[]): Fold => {
     const record = { seq: at + 1, more: new Uint8Array(l.end === undefined ? [] : [1]), tail: w.copy(), ...(l.reason === undefined ? {} : { reason: l.reason }) } as unknown as Rec['record']
     return {
       group: 0, at, batch, index: batch + 1, nth: 0, time: TIMES[batch] as number, slot: slotOfText(J), seq: at + 1, kind: l.refusal === undefined ? 'change' : 'outcome',
-      stream: l.reason === undefined ? 7n : 0n, number: l.n, row: J, value: l.value, path: l.path ?? [], refusal: l.refusal ?? null, record,
+      stream: l.reason === undefined ? 7n : 0n, number: l.n, row: J, rows: [J], value: l.value, path: l.path ?? [], refusal: l.refusal ?? null, record,
     }
   })
   return new Fold([{ resource: 'orders', group: 0, records, times: TIMES, indexes: TIMES.map((_, k) => k + 1) }])
 }
 const done = (seq: number, value?: unknown): Ack => new Ack([J], versionText(0, seq), false, null, value === undefined ? null : { value })
-const ask = (n: number, wants: Want | Want[], answer: Judged['answer'], floor = 0): Judged => ({ process: 3, row: J, wants: [wants].flat(), stream: 7n, number: BigInt(n), invoked: 1, floor: floor === 0 ? null : { epoch: 0, seq: floor }, answered: 2, again: false, answer })
+const ask = (n: number, wants: Want | Want[], answer: Judged['answer'], floor = 0): Judged => ({ process: 3, part: J, wants: [wants].flat(), stream: 7n, number: BigInt(n), invoked: 1, floor: floor === 0 ? null : { epoch: 0, seq: floor }, answered: 2, again: false, answer })
 const no = (code: string, seq?: number): Judged['answer'] => ({ code, outcome: 'refused', current: seq === undefined ? undefined : versionText(0, seq) })
 const holds = (fold: Fold, ...asks: Judged[]): JudgeCounts => {
   const counts: JudgeCounts = {}

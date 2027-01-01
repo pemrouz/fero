@@ -33,12 +33,15 @@ import { type Holder, type OpenEvent, Opens, type Resource, SESSIONS } from './o
 import { type Attempt } from './attempt.ts'
 import { Stream, Streams } from './stream.ts'
 import { Ack, Handle, ended } from './handle.ts'
-import { depthOf, keyToRead, noKey } from './key.ts'
+import { isRoom, keyToRead, noKey } from './key.ts'
+import { type Rows, otherRows } from './shape.ts'
 import { GIVEN, MARKED, NO_LEASE, type NoTie, READ, type Tally, encodeMark, encodeWrite, hookOf, type Issued, type Item, itemAtIssue, optsOf, touchAtIssue } from './write.ts'
 import { type Batched, batchAtIssue } from './batch.ts'
 import { roomAtIssue } from './room.ts'
 import { callAtIssue } from './call.ts'
+import { type Beats, Cluster, type ClusterHost, LOOK_MS, Outcomes, Pulse, type Seen, Writes, looks, made } from './cluster.ts'
 import { isFn } from './lens.ts'
+import { Guard, type Room } from './memory.ts'
 import { TICK_MS, type Net, Timers, soonest } from './net.ts'
 import { KEYS } from './opening.ts'
 import { Selections } from './select.ts'
@@ -46,7 +49,7 @@ import { type Rt, runtime } from './data.ts'
 import { type FoldTally } from './fold.ts'
 import { Handle as LinkHandle, type LiveLink, linkArgs } from './connect.ts'
 import { Lease, type LeaseWrite, SESSION_MS, leaseKey } from './lease.ts'
-import { VERSIONED, aborted, getArgs } from './get.ts'
+import { VERSIONED, aborted, getArgs, noRows, roomVersion, waitOf } from './get.ts'
 import { runSetFn, setFnAtIssue } from './setfn.ts'
 import { Silence, type Waits } from './silence.ts'
 import { FeroError, refused } from './error.ts'
@@ -74,6 +77,8 @@ export interface ClientOptions {
   development?: boolean
   /** The times by which a link that says nothing is asked, and left (silence.ts): the live client's. With none, no link is. */
   silence?: Waits
+  /** What this process uses, and the `memory` key in bytes, or null with none: what bounds the wholes it holds (memory.ts). With none, nothing does. */
+  memory?: { readonly room: Room, readonly most: number | null }
   /**
    * The line (the server page's 2.10): a server life's client for its own asks. Its one link is
    * the line's, local link 0; and a copy goes again with no wait, since Node answers each own ask
@@ -100,6 +105,8 @@ export interface ClientOptions {
  */
 export class Client {
   readonly project: string
+  /** The `memory` key it was made with, in bytes, or null. */
+  readonly memory: number | null
   /** Frames sealed and items encoded, for the counted pins. */
   readonly tally: Tally = { encodes: 0, frames: 0 }
   /** `lane()` calls and commit objects made, for the counted pins (2.1, 5.5). */
@@ -133,6 +140,13 @@ export class Client {
   readonly #attempts: Attempts
   /** The writes' answers and `set(fn)`s that wait for a selection here. */
   readonly #behind: Behind
+  /** What an app sees of it: the servers and its open links, and its writes (cluster.ts). */
+  readonly #pulse = new Pulse()
+  readonly #outcomes = new Outcomes()
+  /** What bounds the wholes it holds; null where nothing says what the process uses. */
+  readonly #guard: Guard | null
+  /** Who listens to either: each holds the process, as a link does. */
+  #listening = 0
   /** `set(fn)`s not ended: each holds the process, as a write does. */
   #setFns = 0
   /** What its parts are given (net.ts). */
@@ -150,6 +164,7 @@ export class Client {
 
   constructor(opts: ClientOptions) {
     this.project = opts.project
+    this.memory = opts.memory?.most ?? null
     this.#wake = opts.wake
     const print = opts.print ?? printer()
     // By its address: a server that is dialed again and again gives its line once.
@@ -173,6 +188,9 @@ export class Client {
       if (t > this.#now) this.#now = t
       return this.#now
     }
+    const { memory } = opts
+    const after = (ms: number, fire: () => void): () => void => this.#timers.add(this.#clock() + ms, fire)
+    this.#guard = memory === undefined ? null : new Guard(memory.room, memory.most, { after, spare: () => this.reads.spare(), changed: () => { this.#pulse.beat() }, less: 'End links on whole resources, link only the rows you need' })
     const net: Net = {
       get now() { return clock() },
       clock: this.#clock,
@@ -191,8 +209,11 @@ export class Client {
       moved: (res) => { this.#behind.moved(res) },
       lined: (reader) => this.#attempts.lined(reader),
       whenShort: () => this.#attempts.whenShort(),
+      pulse: this.#pulse,
+      outcomes: this.#outcomes,
       lapsed: (s) => { if (s === this.session && this.#lease !== null) this.#lapse() },
-      after: (ms, fire) => this.#timers.add(this.#clock() + ms, fire),
+      guard: this.#guard,
+      after,
     }
     this.#net = net
     this.unread = new Unread(this.#clock, net.say)
@@ -202,9 +223,11 @@ export class Client {
     this.#opens = new Opens(net, this.#links, this.reads, this.#finder, (res, fresh) => {
       this.reads.learned(res, fresh)
       this.#attempts.learned(res, fresh)
-    }, (res, why) => {
-      this.reads.closed(res, why)
-      this.#attempts.drop((a) => a.resource === res.name, why.code, 'the open\'s check')
+    }, (res, why, over) => {
+      this.reads.closed(res, why, over)
+      // A stream's leader judges the writes asked before its log was known: it takes a whole row.
+      if (over) this.#attempts.drop((a) => a.resource === res.name, why.code, 'the open\'s check')
+      else if (why.code !== 'no-rows') this.#attempts.drop((a) => a.resource === res.name, why.code, 'asked as plain rows, before its log was known', why.hint)
     }, () => { this.#over() })
     this.#attempts = new Attempts(net, this.#links, this.#opens, this.#streams, this.reads, this.#behind, this.tally)
     const lease = opts.line === true ? opts.lease === true : opts.lease !== false
@@ -249,19 +272,38 @@ export class Client {
    * is open already. At the client's first open, `#sessions`' hint goes beside its own, to the
    * same seed, or found as it is found (2.2 step 2).
    */
-  resource(name: string, hosts: readonly string[], rendezvous: readonly string[] = [], keys = KEYS): Resource {
+  resource(name: string, hosts: readonly string[], rendezvous: readonly string[] = [], keys = KEYS, rows: Rows | null = null): Resource {
     const had = this.#opens.get(name)
     if (had !== undefined) return had
     this.#ended = false
-    const res = this.#opens.add(name, hosts, rendezvous, keys)
+    const res = this.#opens.add(name, hosts, rendezvous, keys, rows)
     if (hosts.length === 0) this.#finds = true
     if (this.#opens.get(SESSIONS) === undefined) {
-      this.#opens.add(SESSIONS, hosts, rendezvous, KEYS)
+      this.#opens.add(SESSIONS, hosts, rendezvous, KEYS, true)
       // The lease's register, beside `#sessions`' hint (2.7).
       if (this.#lease !== null) this.#leaseRegister()
     }
     this.#poke()
     return res
+  }
+
+  /**
+   * An open of `res` that says how its rows are kept, or nothing, and may hold them all: refused
+   * where another open, or its log, says another word (`resource-shape.1`), and a hold of a
+   * stream's rows, which keeps none.
+   */
+  says(res: Resource, rows: Rows | null, all: boolean): FeroError | null {
+    if (rows !== null) {
+      res.rows ??= rows
+      if (res.rows !== rows) return otherRows(res.name, rows, res.rows, res.learned ? 'its log' : 'this client')
+      res.said = true
+    }
+    return all ? this.#noRows(res, 'hold: \'all\'') : null
+  }
+
+  /** The refusal of `what`, a read of `res`, where it is known to be a stream (`stream-rows.2`). Off, it goes out. */
+  #noRows(res: Resource, what: string): FeroError | null {
+    return res.rows === false && rule('stream-rows.2', () => true, false) ? noRows(res.name, what) : null
   }
 
   /** `fn` is told as the open's hints are answered, or `connect.wait` has passed: at once, if its open has resolved. */
@@ -291,13 +333,13 @@ export class Client {
     if (type === 'update' && isFn(value) && given === undefined && told === undefined && this.#links.line === null) {
       return this.#setFn(to, steps, value, opts)
     }
-    const o = optsOf(name, opts, steps.length > depthOf(name))
+    const o = optsOf(name, opts, steps.length > to.res.depth)
     if (o instanceof FeroError) return o
     const hook = hookOf(o.from)
     if (o.from !== undefined && hook === null) {
       return refused('bad-arg', name, { detail: 'a from that is not a running deriver\'s', hint: 'Leave from out: only a running deriver\'s write carries it.' })
     }
-    const item = itemAtIssue(name, steps, type, value, o, this.#noTie(hook !== null || given?.stream.mark === true, given !== undefined))
+    const item = itemAtIssue(to.res, steps, type, value, o, this.#noTie(hook !== null || given?.stream.mark === true, given !== undefined))
     if (item instanceof FeroError) return item
     if (hook === null) return this.#issueWrite(to, item, given?.stream ?? this.session, given?.number, told)
     // Only a deriver's e carries a hook, so the write it takes is marked, and encoded once here
@@ -338,7 +380,7 @@ export class Client {
    */
   #setFn({ res, holder }: To, steps: readonly unknown[], fn: (now: unknown) => unknown, opts: unknown): Handle<unknown> | FeroError {
     const name = res.name
-    const key = setFnAtIssue(name, steps, opts)
+    const key = this.#noRows(res, 'set(fn)') ?? setFnAtIssue(res, steps, opts)
     if (key instanceof FeroError) return key
     const { rows, path, text, timeout } = key
     const until = this.#clock() + (timeout ?? 0)
@@ -387,7 +429,7 @@ export class Client {
   touch(at: Resource | Holder, steps: readonly unknown[], opts: unknown): Handle<Ack> | FeroError {
     const to = this.#to(at, 'a touch')
     if (to instanceof FeroError) return to
-    const item = touchAtIssue(to.res.name, steps, opts)
+    const item = touchAtIssue(to.res, steps, opts)
     return item instanceof FeroError ? item : this.#issueWrite(to, item, this.session)
   }
 
@@ -399,7 +441,7 @@ export class Client {
   batch(at: Resource | Holder, writes: unknown, opts: unknown): Handle<Ack[]> | FeroError {
     const to = this.#to(at, 'a batch')
     if (to instanceof FeroError) return to
-    const b = batchAtIssue(to.res.name, writes, opts, this.tally, this.#noTie(false, false))
+    const b = batchAtIssue(to.res, writes, opts, this.tally, this.#noTie(false, false))
     return b instanceof FeroError ? b : this.#issueBatch(to, b, this.session)
   }
 
@@ -454,7 +496,7 @@ export class Client {
   call(at: Resource | Holder, steps: readonly unknown[], method: unknown, arg: unknown, opts: unknown, stream: Stream = this.session): Handle<unknown> | FeroError {
     const to = this.#to(at, 'a call')
     if (to instanceof FeroError) return to
-    const c = callAtIssue(to.res.name, steps, method, arg, opts, this.tally)
+    const c = callAtIssue(to.res, steps, method, arg, opts, this.tally)
     return c instanceof FeroError ? c : this.#attempts.issue(to, { kind: 'call', stream, marked: false, ...c })
   }
 
@@ -468,7 +510,9 @@ export class Client {
     const { res } = to
     const opts = linkArgs(res.name, args)
     if (opts instanceof FeroError) throw opts
-    const key = keyToRead(res.name, steps)
+    const none = this.#noRows(res, 'connect()')
+    if (none !== null) throw none
+    const key = keyToRead(res, steps)
     if (key instanceof FeroError) throw key
     const link = this.reads.connect(res, key.rows, key.path, opts.fn, opts)
     const h = new LinkHandle(link)
@@ -477,15 +521,25 @@ export class Client {
   }
 
   /**
-   * `changes(opts)` on the root or at `steps` (log.ts; spec/LOG.md pick 9): its reader, opened at
+   * `changes(opts)` on the root or at `steps` (logs.ts; spec/LOG.md pick 9): its reader, opened at
    * the call. Its arguments and its key are checked at issue, and a refusal throws there.
    */
   changes(at: Resource | Holder, steps: readonly unknown[], args: readonly unknown[]): unknown {
     const to = this.#to(at, 'changes()')
     if (to instanceof FeroError) throw to
-    const key = keyToRead(to.res.name, steps)
+    const key = keyToRead(to.res, steps)
     if (key instanceof FeroError) throw key
     return this.reads.logs.open(to.res, key.rows, key.path, args[0])
+  }
+
+  /** `past(pos, opts)` at `steps` (past.ts; spec/PAST.md): a promise of what was there. */
+  past(at: Resource | Holder, steps: readonly unknown[], args: readonly unknown[]): Promise<unknown> {
+    const to = this.#to(at, 'past()')
+    if (to instanceof FeroError) return Promise.reject(to)
+    const none = this.#noRows(to.res, 'past()')
+    if (none !== null) return Promise.reject(none)
+    const key = keyToRead(to.res, steps)
+    return key instanceof FeroError ? Promise.reject(key) : this.reads.logs.past(to.res, key.rows, key.path, args[0], args[1])
   }
 
   /** `get()` on the root or at `steps` (2.9): a promise of the value. */
@@ -495,10 +549,13 @@ export class Client {
     const { res } = to
     const opts = getArgs(res.name, args, steps.length === 0)
     if (opts instanceof FeroError) return Promise.reject(opts)
-    const key = keyToRead(res.name, steps)
+    const none = this.#noRows(res, 'get()')
+    if (none !== null) return Promise.reject(none)
+    const key = keyToRead(res, steps)
     if (key instanceof FeroError) return Promise.reject(key)
+    if (opts.version && isRoom(res, steps)) return Promise.reject(roomVersion(res.name))
     // A signal that has aborted ends the read before anything is sent (spec/READS.md pick 7).
-    if (opts.signal?.aborted === true) return Promise.reject(aborted(res.name, [...key.rows, ...key.path], opts.when !== null, null))
+    if (opts.signal?.aborted === true) return Promise.reject(aborted(res.name, [...key.rows, ...key.path], waitOf(opts.when !== null), null))
     return this.reads.get(res, key.rows, key.path, opts)
   }
 
@@ -530,6 +587,7 @@ export class Client {
     // A tied write of the old one that never left goes under the new one, and waits for its
     // register (spec/SURFACE.md 5.17 pick 2).
     if (old !== null) this.#attempts.moved(old, this.session)
+    this.#pulse.beat()
   }
 
   /**
@@ -596,6 +654,37 @@ export class Client {
     return h
   }
 
+  /** What `h`'s app sees of the servers, its open links and its writes. */
+  cluster(h: Holder): Cluster {
+    const seen: Seen = { name: h.res.name, closed: () => h.closed, listening: (by) => { this.#listening += by }, print: this.#net.print }
+    const host: ClusterHost = {
+      session: () => this.session.id,
+      peers: () => this.#links.peers(),
+      opened: (res) => this.reads.opened(res),
+      health: () => this.#guard?.health() ?? [],
+    }
+    const pulse = this.#pulse
+    const beats: Beats = {
+      get beats() { return pulse.beats },
+      listen: (fn) => {
+        const unhear = pulse.listen(fn), stop = looks((ms, fire) => this.#net.after(ms, fire), () => { this.#asks(h.res) })
+        return () => { unhear(); stop() }
+      },
+    }
+    return new Cluster(seen, beats, () => made(host, h.res), this.writes(seen))
+  }
+
+  /** Asks a server of `res` it is connected to who leads, and who its members are, unless it asked within the second. */
+  #asks(res: Resource): void {
+    const at = this.#now - res.asked < LOOK_MS || res.routes === null ? null : this.#links.anyOf(res.name, res.routes.all())
+    if (at === null) return
+    res.asked = this.#now
+    this.#opens.check(res, this.#links.to(at))
+  }
+
+  /** What `seen`'s app sees of this process's writes. */
+  writes(seen: Seen): Writes { return new Writes(seen, this.#outcomes, () => this.open) }
+
   /**
    * Answers the writes and calls in flight of handle `h` `closed` (2.2, "The handle"): outcome
    * `unknown` once a copy left, `refused` before; each number is a hole. At the resource's last
@@ -623,6 +712,9 @@ export class Client {
     if (h.closed) return false
     h.closed = true
     h.res.handles--
+    // Who listened through it is told, and ends.
+    this.#pulse.beat()
+    this.#outcomes.pulse.beat()
     const held = h.res.holds.delete(h)
     if (last) this.close(h.res)
     else if (held) {
@@ -643,6 +735,7 @@ export class Client {
     this.reads.closed(res)
     this.#opens.end(res)
     this.#attempts.ended(res.name)
+    this.#outcomes.closed(res.name)
     return true
   }
 
@@ -685,6 +778,7 @@ export class Client {
     const link = this.#links.get(id)
     if (link === undefined || link.state !== 'dialing') return
     link.state = 'up'
+    this.#pulse.beat()
     link.heard = this.#now
     // A directory link's lookups go at the next drain.
     if (!link.directory) this.#opens.up(link)
@@ -710,7 +804,11 @@ export class Client {
     let freed = 0
     link.sign(this.#clock())
     try {
-      for (const m of link.read(bytes)) freed += this.#message(link, m)
+      for (const m of link.read(bytes)) {
+        const took = this.#message(link, m)
+        freed += took
+        this.#guard?.took(took)
+      }
     } catch (e) {
       this.#fault(link.id, e)
       this.#links.close(link)
@@ -749,7 +847,7 @@ export class Client {
    */
   waits(): boolean {
     if (this.#opens.waiting() || this.#attempts.waiting()) return true
-    return this.#behind.any || this.#setFns > 0 || this.unread.waits || this.reads.waiting() || this.reads.watching()
+    return this.#behind.any || this.#setFns > 0 || this.#listening > 0 || this.unread.waits || this.reads.waiting() || this.reads.watching()
   }
 
   /** Whether no resource is left of those it had: a live process's client ends then (live.ts). False before the first. */
@@ -907,6 +1005,7 @@ export class Client {
    */
   #lose(link: Link): void {
     this.#links.drop(link)
+    this.#pulse.beat()
     if (link.directory) {
       this.#finder.lost(link, this.#now)
       return

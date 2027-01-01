@@ -47,7 +47,7 @@ pub(crate) fn opts(
     let cfg =
         FullConfig::ALL.get(ix(config)).unwrap_or_else(|| panic!("full_replay: no configuration of index {config}"));
     let setting = setting(threads);
-    let mut dials = cfg.dials(setting);
+    let mut dials = cfg.dials();
     if ring_cap != 0 {
         dials.ring_cap = u64::from(ring_cap);
     }

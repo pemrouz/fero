@@ -37,6 +37,9 @@ export class Refused extends Error {
 /** 2^53: the first whole number a JavaScript number does not hold exactly with its neighbours. */
 export const SAFE_END = 2 ** 53
 
+/** `bytes` as text, two lower-case hex digits each. */
+export const hexOf = (bytes: Uint8Array): string => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+
 /** Whether `a` and `b` hold the same bytes. */
 export const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((x, k) => x === b[k])
 

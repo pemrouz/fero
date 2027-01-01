@@ -10,7 +10,7 @@ import { putRecord } from '../client/test/server-half.ts'
 import { Writer, sameBytes } from '../client/src/codec/num.ts'
 import { BACKPRESSURE, MOVED, RETRY, codeName, codeNumber } from '../client/src/codec/code.ts'
 import { type Place } from '../client/src/codec/cursor.ts'
-import { type Fold, type GroupLog, type PlaceLike, type Rec, type Version, past } from './log.ts'
+import { type Fold, type GroupLog, type PlaceLike, type Rec, type Version, partOf, past } from './log.ts'
 import { type CallbackOp, type CallOp, type DoneOp, type History, type WriteOp } from './history.ts'
 import { type CallTrips, type Subscription, type Watch, type WriteTrip, callKey, cl3Of, isStill } from './watch.ts'
 
@@ -70,7 +70,7 @@ export const checkSeed = (v: SeedView): Trips => {
   f02Calls(v)
   taken(v)
   order(v)
-  for (const w of v.watches) move(w)
+  for (const w of v.watches) move(w, v.nameOf)
   callbacks(v)
   doneAt(v)
   finals(v)
@@ -293,18 +293,23 @@ const cl7 = (v: SeedView): Trips => {
  * holds fewer than the group's members, the client cannot have cleared its record, so a `SUB` back
  * to the server it just left is red; once the bound holds them all, the selection is not held to it
  * again. A SUB after the app ended its last link on the selection starts a new one, held to nothing
- * before it; the end is placed among the SUBs by how many the client had sent, not by its tick.
+ * before it; the end is placed among the SUBs by how many the client had sent, not by its tick. A
+ * partition's SUB after the whole's picture covered it is a new subscription from the whole's place
+ * (`selection.5`): it carries a cursor still, and its record of servers left starts again.
  */
-const move = (w: Watch): void => {
+const move = (w: Watch, nameOf: SeedView['nameOf']): void => {
   const keyOf = (s: Subscription): string => `${[...s.resource].join('.')}/${s.group}/${s.selector}/${s.mode}/${s.key ?? ''}`
   const addressOf = (link: number): string | null => w.addresses.get(link) ?? null
   /** Each selection as it stands: its last SUB and where it is in the frames, the bound on the servers left, and whether the client may have cleared its record. */
   const seen = new Map<string, { last: Subscription, index: number, left: Set<string>, open: boolean }>()
-  const ends = (s: Subscription, e: Watch['appEnds'][number]): boolean => e.key === null ? s.selector === WHOLE : s.selector === PARTITION && s.key === e.key
+  const ends = (s: Subscription, e: Watch['appEnds'][number]): boolean => nameOf(s.resource) === e.resource && (e.key === null ? s.selector === WHOLE : s.selector === PARTITION && s.key === e.key)
   // The app ended its last link on the selection between two SUBs, the `index`th and the `i`th of
   // the frames: the second starts a new one. Ordered by the SUBs sent, not by tick, since the app
   // ends a link and connects it again in one tick.
   const anew = (s: Subscription, i: number, index: number): boolean => w.appEnds.some((e) => e.subs > index && e.subs <= i && ends(s, e))
+  // The whole's picture covered partition `s` after the `index`th SUB and before the `i`th, its own.
+  const covered = (s: Subscription, i: number, index: number): boolean => s.selector === PARTITION && w.subs.some((x) =>
+    x.selector === WHOLE && x.group === s.group && x.mode === s.mode && sameBytes(x.resource, s.resource) && x.pictures.some((p) => p.subs > index && p.subs <= i))
   /** The servers of the links lost from `from` to `to`, both in. */
   const lost = (into: Set<string>, from: number, to: number): void => {
     for (const d of w.downs) {
@@ -326,7 +331,7 @@ const move = (w: Watch): void => {
       seen.set(key, { last: s, index: i, left, open: left.size < w.members })
       continue
     }
-    const last = was.last
+    const { last, index } = was
     was.last = s
     was.index = i
     if (last.end === null || last.end.at > s.at) continue
@@ -339,6 +344,12 @@ const move = (w: Watch): void => {
     const held = last.pictures.some(before) ? 'had a picture' : last.runs.some(before) ? 'had a run' : last.cursor !== null ? 'carried a cursor' : null
     if (sent && held !== null && s.cursor === null) {
       throw new MonitorRed('M-move', w.process, s.at, `sub ${s.sub} on link ${s.link} went with no cursor after sub ${last.sub}, which ${held}, was sent away (${last.end.by} ${last.end.code})`)
+    }
+    if (covered(s, i, index)) {
+      was.left = new Set()
+      lost(was.left, 0, s.at)
+      was.open = was.left.size < w.members
+      continue
     }
     const from = addressOf(last.link)
     if (from !== null) was.left.add(from)
@@ -355,7 +366,8 @@ const move = (w: Watch): void => {
 
 /**
  * M-order: each stream's change records in one slot have rising numbers, in log order; a record
- * of a slot leader's own stream, 0, has its slot sequence for its number (`stream-numbers.12`);
+ * of a slot leader's own stream, 0, has its slot sequence for its number, a room write's its
+ * first record's (`stream-numbers.12`);
  * and the numbers a stream skips are its writer's holes, and asks behind a call keep their order.
  */
 const order = (v: SeedView): void => {
@@ -370,7 +382,7 @@ const order = (v: SeedView): void => {
         const what = `${res} group ${log.group} record ${r.at}`
         const id = `${r.stream}/${r.slot}`
         const n = big(r.number) as bigint
-        if (r.stream === 0n && n !== BigInt(r.seq)) throw new MonitorRed('M-order', null, null, `${what}: the slot leader's own stream in slot ${r.slot} has number ${n} at sequence ${r.seq}`)
+        if (r.stream === 0n && !one && n !== BigInt(r.seq)) throw new MonitorRed('M-order', null, null, `${what}: the slot leader's own stream in slot ${r.slot} has number ${n} at sequence ${r.seq}`)
         const was = last.get(id)
         if (was !== undefined && (n < was || (n === was && !one))) throw new MonitorRed('M-order', null, null, `${what}: stream ${r.stream.toString(16)} slot ${r.slot} commits number ${n} after ${was}`)
         last.set(id, n)
@@ -528,7 +540,7 @@ const sums = (row: string): boolean => !row.startsWith('j')
 
 /** The rows a link holds at a place by the plain fold: every row, or the partition's alone. */
 const wantAt = (fold: Fold, place: PlaceLike, part: string | null): Map<string, Version> => {
-  const all = fold.rowsAt(place, slotOfStep)
+  const all = fold.rowsAt(place)
   if (part === null) return all
   const w = all.get(part)
   return w === undefined ? new Map() : new Map([[part, w]])
@@ -751,8 +763,8 @@ const mono = (v: SeedView): void => {
 /** A record's slot as a reader finds it: its row's, or a bare mark's own. */
 const slotOfRecord = (rec: LogRecord): number | null => {
   const b = rec.body
-  if (b.kind === 'change') return b.change.rows.length === 1 ? slotOfStep(b.change.rows[0] as string | number) : null
-  if (b.kind === 'outcome') return b.rows.length === 1 ? slotOfStep(b.rows[0] as string | number) : null
+  if (b.kind === 'change') return slotOfStep(b.change.rows[0] as string | number)
+  if (b.kind === 'outcome') return slotOfStep(b.rows[0] as string | number)
   if (b.kind === 'mark') return b.slot
   return null
 }
@@ -789,7 +801,7 @@ export const flowOf = (v: Pick<SeedView, 'folds' | 'nameOf'>, w: Watch): string 
     const log: GroupLog | undefined = fold.logs[s.group]
     if (log === undefined) throw new MonitorRed('M-flow', p, s.at, `${where}: a SUB of group ${s.group} of ${name}`)
     if (s.selector !== WHOLE && s.key === null) throw new MonitorRed('M-flow', p, s.at, `${where}: a selector ${s.selector} with no key`)
-    const mine = (row: string | null): boolean => (s.selector === WHOLE ? true : row === s.key)
+    const mine = (row: string | null): boolean => (s.selector === WHOLE ? true : row !== null && partOf(row) === s.key)
     if (s.pictures.length > 1) throw new MonitorRed('M-flow', p, s.at, `${where}: ${s.pictures.length} pictures on one subscription`)
     const pic = s.pictures[0]
     for (const pi of s.pictures) picture(s, pi, fold, where, mine)
@@ -857,12 +869,12 @@ const picture = (s: Subscription, pic: NonNullable<Subscription['pictures'][numb
     const held = wrote.map((x) => `${x.slot} at ${x.seq}`).join(', ')
     if (said !== held) throw new MonitorRed('M-flow', p, pic.at, `${where}: a picture names slots ${said}, the fold's at its entry are ${held}`)
   }
-  for (const [row, w] of fold.rowsAt(place, slotOfStep)) {
-    if (groupOf(slotOfStep(row)) === s.group && mine(row)) want.set(row, w)
+  for (const [row, w] of fold.rowsAt(place)) {
+    if (groupOf(slotOfStep(partOf(row))) === s.group && mine(row)) want.set(row, w)
   }
   const got = new Set<string>()
   for (const row of pic.rows) {
-    const key = row.key.length === 1 ? String(row.key[0]) : JSON.stringify(row.key)
+    const key = row.key.join('/')
     got.add(key)
     const w = want.get(key)
     if (w === undefined) throw new MonitorRed('M-flow', p, pic.at, `${where}: a picture holds row ${key}, which the fold at its place does not`)

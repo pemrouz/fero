@@ -9,7 +9,8 @@
 // sequence.
 //
 // The plain fold reads the changes the world's apps make and nothing else: a set or a remove of a
-// row at a key of one step, or of a field of it, a deriver's marked ones too. Any other change throws,
+// row, or of a field of it, a deriver's marked ones too. A row's key is one step, or in a resource
+// of `GROUPED` two, its room's and its own, the row named `room/row` here. Any other change throws,
 // so a later app cannot pass unread.
 // "The fold at a place" is each row at its last version at or below its slot's position there.
 import { type Batch, EMPTY, readBatch } from '../client/src/codec/batch.ts'
@@ -41,11 +42,12 @@ export interface Rec {
   /** Its stream and number, for a change, an outcome or a mark; a mark's number is a bigint. */
   readonly stream: bigint | null
   readonly number: number | bigint | null
-  /** Its row, for a change or an outcome: the key's one step, as text. */
+  /** Its row, for a change or an outcome: its key's steps, each text, and those joined; a room's one step for a write of a room that changed nothing. */
   readonly row: string | null
+  readonly rows: readonly string[]
   /** A change's value: the value set, or undefined for a remove; for a field write, the field's. */
   readonly value: unknown
-  /** A change's field steps: none for a whole row, one or two for a field write (`churn`, `judge`). */
+  /** A change's field steps: none for a whole row, one to three for a field write (`churn`, `judge`). */
   readonly path: readonly string[]
   /** An outcome's refusal code, or null. */
   readonly refusal: number | null
@@ -70,16 +72,24 @@ export interface PlaceLike { get(slot: number): Parts | undefined }
 /** Whether position `a` is past `b`. */
 export const past = (a: Parts, b: Parts): boolean => a.epoch > b.epoch || (a.epoch === b.epoch && a.seq > b.seq)
 
+/** The resources whose rows are in groups (spec/GROUPED.md 4, `grouped`). */
+export const GROUPED: readonly string[] = ['rooms', 'halls']
+
+/** The partition of a row the fold names: its room, or the row itself. */
+export const partOf = (row: string): string => row.split('/', 1)[0] as string
+
 /**
- * A row key's one step as the fold names it, with its field steps: none, or one or two text steps
- * for a field write (`churn`, `judge`); a key of another shape throws.
+ * A row key's steps as the fold names it, with its field steps: none, or up to three text steps
+ * for a field write (`churn`, `judge`), a push's item one below its array's two; a key of another
+ * shape throws. `room` is an outcome's,
+ * which may be a room's.
  */
-const rowOf = (rows: readonly (string | number)[], path: readonly (string | number)[], what: string): { row: string, path: string[] } => {
-  const row = rows[0]
-  if (rows.length !== 1 || typeof row !== 'string' || path.length > 2 || path.some((p) => typeof p !== 'string')) {
-    throw new LogFault(`${what}: a key of ${rows.length} row steps and ${path.length} field steps, where the world's apps write a whole row at one text step, or a field at most two steps down`)
+const rowOf = (resource: string, rows: readonly (string | number)[], path: readonly (string | number)[], what: string, room = false): { row: string, rows: string[], path: string[] } => {
+  const steps = GROUPED.includes(resource) ? 2 : 1
+  if ((rows.length !== steps && !(room && rows.length === 1)) || path.length > 3 || [...rows, ...path].some((p) => typeof p !== 'string')) {
+    throw new LogFault(`${what}: a key of ${rows.length} row steps and ${path.length} field steps, where the world's apps write a whole row at ${steps} text steps, or a field at most three steps down`)
   }
-  return { row, path: path as string[] }
+  return { row: rows.join('/'), rows: rows as string[], path: path as string[] }
 }
 
 /**
@@ -211,16 +221,16 @@ const recOf = (resource: string, base: Pick<Rec, 'group' | 'at' | 'batch' | 'ind
       if (c.type === 'insert' || c.at !== null || (c.type === 'update' && c.value === undefined)) {
         throw new LogFault(`${what}: a change of type ${c.type}${c.at === null ? '' : ' at a place'}, which the plain fold does not read`)
       }
-      const { row, path } = rowOf(c.rows, c.path, what)
-      return { ...base, kind: 'change', slot: slotOfStep(row), stream: body.numbers.stream, number: body.numbers.number, row, path, value: c.type === 'remove' ? undefined : c.value, refusal: null }
+      const key = rowOf(resource, c.rows, c.path, what)
+      return { ...base, kind: 'change', slot: slotOfStep(key.rows[0] as string), stream: body.numbers.stream, number: body.numbers.number, ...key, value: c.type === 'remove' ? undefined : c.value, refusal: null }
     }
     case 'outcome': {
-      const { row } = rowOf(body.rows, [], what)
+      const key = rowOf(resource, body.rows, [], what, true)
       const refusal = body.outcome.kind === 'refusal' ? body.outcome.code : null
-      return { ...base, kind: 'outcome', slot: slotOfStep(row), stream: body.numbers.stream, number: body.numbers.number, row, path: [], value: undefined, refusal }
+      return { ...base, kind: 'outcome', slot: slotOfStep(key.rows[0] as string), stream: body.numbers.stream, number: body.numbers.number, ...key, value: undefined, refusal }
     }
     case 'mark':
-      return { ...base, kind: 'mark', slot: body.slot, stream: body.numbers.stream, number: body.numbers.number, row: null, path: [], value: undefined, refusal: null }
+      return { ...base, kind: 'mark', slot: body.slot, stream: body.numbers.stream, number: body.numbers.number, row: null, rows: [], path: [], value: undefined, refusal: null }
     case 'skipped':
       throw new LogFault(`${what}: a record of kind ${body.code} a reader may skip, which no slice 1 writer makes`)
   }
@@ -304,10 +314,10 @@ export class Fold {
   }
 
   /** The rows held at a place, each with its version: removes leave a row out. */
-  rowsAt(place: PlaceLike, slotOf: (row: string) => number): Map<string, Version> {
+  rowsAt(place: PlaceLike): Map<string, Version> {
     const out = new Map<string, Version>()
     for (const row of this.rows.keys()) {
-      const v = this.rowAt(row, place.get(slotOf(row)))
+      const v = this.rowAt(row, place.get(slotOfStep(partOf(row))))
       if (v !== undefined && v.value !== undefined) out.set(row, v)
     }
     return out

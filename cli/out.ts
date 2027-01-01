@@ -52,14 +52,15 @@ export const table = (head: readonly string[], rows: readonly (readonly unknown[
   })
 }
 
-/** A resource's rows as a table: a column for each field any row has, or one `value` column. */
-export const rowsTable = (rows: Readonly<Record<string, unknown>>, width?: number): string[] => {
+/** A row: the words that name it, and its value. */
+export type Row = readonly [keys: readonly string[], value: unknown]
+
+/** Rows as a table: under `head` the words that name each, then a column for each field any row has, or one `value` column. */
+export const rowsTable = (rows: readonly Row[], head: readonly string[], width?: number): string[] => {
   // A text's line breaks would break the table's.
   const flat = (v: unknown): unknown => (typeof v === 'string' ? v.replace(/\s+/g, ' ') : v)
-  const all = Object.entries(rows).map(([k, v]) => [flat(k), v] as const)
-  const fields = all.every(([, v]) => isObject(v)) ? [...new Set(all.flatMap(([, v]) => Object.keys(v as object)))] : null
-  if (fields === null) return table(['row', 'value'], all.map(([k, v]) => [k, flat(v)]), width)
-  return table(['row', ...fields], all.map(([k, v]) => [k, ...fields.map((f) => flat((v as Record<string, unknown>)[f]))]), width)
+  const fields = rows.every(([, v]) => isObject(v)) ? [...new Set(rows.flatMap(([, v]) => Object.keys(v as object)))] : null
+  return table([...head, ...(fields ?? ['value'])], rows.map(([keys, v]) => [...keys.map(flat), ...(fields === null ? [flat(v)] : fields.map((f) => flat((v as Record<string, unknown>)[f])))]), width)
 }
 
 /** The leaves that differ between two values: `qty 3 -> 4`, `note added "x"`, `note removed`. */
@@ -73,10 +74,10 @@ const differs = (a: unknown, b: unknown, at: readonly string[]): string[] => {
 }
 
 /** One changed row, as `watch` prints it; null when nothing a person sees changed. */
-export const change = (e: Pick<Entry, 'type' | 'key' | 'row' | 'prev'>): string | null => {
+export const change = (name: string, e: Pick<Entry, 'type' | 'row' | 'prev'>): string | null => {
   const row = e.type === 'remove' ? undefined : e.row
   const parts = differs(e.type === 'add' ? undefined : e.prev, row, [])
-  return parts.length === 0 ? null : `${e.key.padEnd(6)}  ${parts.join(', ')}`
+  return parts.length === 0 ? null : `${name.padEnd(6)}  ${parts.join(', ')}`
 }
 
 /** A length of time in one unit: `4 s`, `12 min`, `3 h`, `2 days`. */

@@ -10,7 +10,7 @@ import { FeroError } from '../src/error.ts'
 import { type Ack, type Handle } from '../src/handle.ts'
 import { versionText } from '../src/codec/version.ts'
 import { open } from '../src/index.ts'
-import { answer, codeOf, keyIn, layout, manual, notNow, rejection, Script, sent, settle, settled, slotMate, slotOfAsk, type Any } from './script.ts'
+import { answer, codeOf, keyIn, layout, manual, notNow, opened, rejection, Script, sent, settle, settled, slotMate, slotOfAsk, type Any } from './script.ts'
 
 // ---- Done ----
 
@@ -99,6 +99,35 @@ test('moved: where becomes the group\'s leader, and the write goes again there (
   f.set([keyIn(0, 1)], 2)
   await settle()
   assert.equal(s.last().address, 'c', 'the next write of the group goes to the new leader')
+})
+
+test('a write done while no leader is known: the server that answered is asked who leads, once at a time, and the next write goes there', async () => {
+  const s = new Script()
+  s.check = layout(255, 255)
+  s.auto.writes = false
+  const f: Any = await opened(s)
+  const all = Promise.all([f.set([keyIn(0)], 1), f.set([keyIn(0, 1)], 2)])
+  await settle()
+  // A follower passes a write on to the leader, and its done names nobody.
+  const [a, b] = s.kind('write')
+  const from = a!.address
+  const hints = s.kind('hint').length
+  s.auto.hints = false
+  await answer(s, a!, { version: { epoch: 0, seq: 1 } })
+  await answer(s, b!, { version: { epoch: 0, seq: 2 } })
+  await all
+  const asked = s.kind('hint').slice(hints)
+  assert.deepEqual(asked.map((g) => [g.address, g.ask.check?.name]), [[from, 'orders']])
+  s.check = layout(2, 1)
+  s.reply(asked[0]!, { code: 0 })
+  s.flush()
+  s.pump()
+  f.set([keyIn(0)], 3)
+  await settle()
+  assert.equal(s.last().address, 'c')
+  // A leader is known: nobody is asked.
+  await answer(s, s.last(), { version: { epoch: 0, seq: 3 } })
+  assert.equal(s.kind('hint').length, hints + 1)
 })
 
 test('unknown on a write: again after 50 ms, with the same number, and at once at a new leader of its group (2.4)', async () => {

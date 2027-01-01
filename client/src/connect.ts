@@ -20,11 +20,12 @@ import { type Printer, type Sink, clean } from './fault.ts'
 import { type Step } from './codec/change.ts'
 import { type Commit, type Entry, moved } from './fold.ts'
 import { FeroError, refused } from './error.ts'
-import { type Collected, type Stop } from './world.ts'
+import { type Collected, type Stop, now } from './world.ts'
 import { type Target, listen, signalOf, untilOf } from './ends.ts'
 import { isFn, isLens, isPlainObject, optionsOf } from './lens.ts'
 import { NAMED, namedStep } from './get.ts'
 import { type View } from './view.ts'
+import { pairText } from './data.ts'
 
 /** A link's callback. */
 export type Callback = (value: unknown, c: Commit) => void
@@ -32,15 +33,15 @@ export type Callback = (value: unknown, c: Commit) => void
 /** What a link asks of its selection. */
 export interface LinkSource {
   readonly resource: string
-  /** The selection's row key: empty on the root. */
+  /** The selection's partition: empty on the root. */
   readonly key: readonly string[]
   ready(): boolean
-  /** The value at `path` below the selection's row, or of the whole, now: `link`'s own view. */
+  /** The value at `path` below the selection's partition, now; of the whole, or a room, `link`'s own view. */
   value(path: readonly Step[], link: LiveLink): unknown
   /** The selection's place now, made into text when called (`connect.9`). */
   cursor(): () => string
-  /** A link's first commit: the rows the selection holds, as adds. */
-  first(): Commit
+  /** The first commit of a link on `path`: the rows it holds, as adds. */
+  first(path: readonly Step[]): Commit
   /** The link ends: the selection's count drops. */
   drop(link: LiveLink): void
   readonly print: Printer
@@ -60,8 +61,7 @@ const ENDED_BY: Readonly<Record<By, string>> = { disconnect: 'disconnect()', sig
 export const says = (unread: boolean): boolean => unread || !rule('connect.7', on, false)
 
 /** Calls a link's callback; a throw goes to the fault printer (`fault.1`). */
-export const call = (l: LiveLink, v: unknown, c: Commit, print: Printer): void => {
-  const fn = l.fn as Callback
+export const call = (fn: Callback, v: unknown, c: Commit, print: Printer): void => {
   // Off, the throw goes up into the link's step.
   if (rule('fault.1', () => true, false)) {
     try {
@@ -125,7 +125,7 @@ const promised = <T>(): Promised<T> => {
 export class LiveLink {
   /** Its callback: the app's, or its loop's, set when the loop starts. */
   fn: Callback | null
-  /** Its path below its row: empty on a row or on the root. */
+  /** Its path below its partition: empty on a row or on the root; in groups empty on a room, and its first step the row's key. */
   readonly path: readonly Step[]
   /** Its first call: not due yet, queued, made, or never (the link ended). */
   first: 'wait' | 'queued' | 'done' | 'ended' = 'wait'
@@ -133,8 +133,10 @@ export class LiveLink {
   last: unknown = undefined
   /** An open waits for its pictures: its end is the open's rejection, with no line (`open.3`). */
   opening = false
-  /** On the root, its own view of the whole, made at its first read (`link-ends.7`). */
+  /** On the root, its own view of the whole, and on a room of its rows, made at its first read (`link-ends.7`). */
   view: View | null = null
+  /** When it was made, in ms since 1970, for `f.cluster`. */
+  readonly since = now()
   readonly #source: LinkSource
   /** The two ends of its one `ready`, kept until its picture comes: they hold the handle, which nothing else here does (`link-ends.6`). */
   #ready: { readonly ok: () => void, readonly err: (e: unknown) => void } | null = null
@@ -198,7 +200,7 @@ export class LiveLink {
     if (this.fn === null) return
     // Only a field's link asks its last value (`state-rule.1`): a row's would keep its old row.
     if (this.path.length > 0) this.last = v
-    call(this, v, this.#source.first(), this.#source.print)
+    call(this.fn, v, this.#source.first(this.path), this.#source.print)
   }
 
   /** A `ready` that resolves to `v`: its handle's to the handle, which asks once and keeps it; or the open's, for its whole. */
@@ -345,7 +347,7 @@ export class LiveLink {
     if (this.first === 'done') {
       const v = this.value()
       if (this.path.length > 0) this.last = v
-      loop.take(v, this.#source.first())
+      loop.take(v, this.#source.first(this.path))
     } else if (this.first === 'ended') {
       loop.ended(this.#why)
     }
@@ -379,8 +381,9 @@ const NOW = Promise.resolve()
 interface Span { readonly prev: unknown, last: Entry }
 
 const merge = (rows: Map<string, Span>, e: Entry): void => {
-  const was = rows.get(e.key)
-  if (was === undefined) rows.set(e.key, { prev: e.prev, last: e })
+  const name = pairText(e.partition, e.key)
+  const was = rows.get(name)
+  if (was === undefined) rows.set(name, { prev: e.prev, last: e })
   else was.last = e
 }
 

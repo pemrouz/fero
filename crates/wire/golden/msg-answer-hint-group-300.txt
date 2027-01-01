@@ -1,7 +1,7 @@
-= {"form":"answer","ask":"3","stage":"0","code":"0","version":null,"skipped":false,"retry_after":null,"where":null,"current":null,"reason":null,"result":null,"check":{"resource":"07070707070707070707070707070707","version":"1","incarnation":"0","layout":[{"first":"0","len":"2048","group":"0"},{"first":"2048","len":"2048","group":"300"}],"groups":[{"number":"0","incarnation":"0","members":[{"peer":"1","id":"01010101010101010101010101010101","address":"10.0.0.1:7000"},{"peer":"2","id":"02020202020202020202020202020202","address":"10.0.0.2:7000"},{"peer":"3","id":"03030303030303030303030303030303","address":"10.0.0.3:7000"}],"leader":"1"},{"number":"300","incarnation":"0","members":[{"peer":"3","id":"03030303030303030303030303030303","address":"10.0.0.3:7000"}],"leader":"255"}]},"home":null}
+= {"form":"answer","ask":"3","stage":"0","code":"0","version":null,"skipped":false,"retry_after":null,"where":null,"current":null,"reason":null,"result":null,"check":{"resource":"07070707070707070707070707070707","version":"1","incarnation":"0","layout":[{"first":"0","len":"2048","group":"0"},{"first":"2048","len":"2048","group":"300"}],"groups":[{"number":"0","incarnation":"0","members":[{"peer":"1","id":"01010101010101010101010101010101","address":"10.0.0.1:7000"},{"peer":"2","id":"02020202020202020202020202020202","address":"10.0.0.2:7000"},{"peer":"3","id":"03030303030303030303030303030303","address":"10.0.0.3:7000"}],"leader":"1"},{"number":"300","incarnation":"0","members":[{"peer":"3","id":"03030303030303030303030303030303","address":"10.0.0.3:7000"}],"leader":"255"}],"shape":"2"},"home":null}
 21                                               # SHAPES 7.2 field 1 verb: 0x21, ANSWER (11.1)
 02                                               # SHAPES 7.2 field 2 flags: bit 1 check
-cd 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 205 bytes of body
+ce 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 206 bytes of body
 03                                               # SHAPES 7.5 ANSWER field 1 ask number: 3
 00                                               # SHAPES 7.5 ANSWER field 2 stage: 0
 00                                               # SHAPES 7.5 ANSWER field 3 code: 0, done
@@ -32,3 +32,4 @@ cd 00 00 00                                      # SHAPES 7.2 field 3 length: u3
 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03  # SHAPES 7.5 ANSWER field 12 resource check answer: (5) member: member id, id16
 0d 31 30 2e 30 2e 30 2e 33 3a 37 30 30 30        # SHAPES 7.5 ANSWER field 12 resource check answer: (5) member: address, text, "10.0.0.3:7000"
 ff                                               # SHAPES 7.5 ANSWER field 12 resource check answer: (5) leader hint: 255, none
+02                                               # SHAPES 7.5 ANSWER field 12 resource check answer: (6) what rows it holds, u8, 2, rows in groups

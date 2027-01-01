@@ -270,7 +270,7 @@ impl Group {
                 continue;
             }
             let (mut keys, mut room) = core::mem::take(&mut self.whole.walked);
-            self.room_held(c, &key[1..], (&[], &[]), &mut keys, &mut room);
+            self.room_held(c, key, (&[], &[]), &mut keys, &mut room);
             put_varint(&mut fx.said, crate::whole::keys(&keys).map(|_| 1).sum());
             for key in crate::whole::keys(&keys) {
                 fx.said.extend_from_slice(key);

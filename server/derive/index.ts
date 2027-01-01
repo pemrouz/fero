@@ -7,10 +7,13 @@
 //
 // The source and the target are server handles this process opened (`fero(name, { server:
 // true })`).
-import { currentMain } from '../main.ts'
+import { CLIENT_ROOT, clean, placeOf } from '../../client/src/fault.ts'
+import { developing } from '../config.ts'
+import { SERVER_ROOT, currentMain } from '../main.ts'
 import { serverName } from '../open.ts'
 import { FeroError, refused } from '../../client/src/error.ts'
 import { type Given, options, start } from './derive.ts'
+import { type Around } from './rows.ts'
 import type { Runner } from '../types.ts'
 import { localOf } from './local.ts'
 import { type Main } from '../main.ts'
@@ -23,6 +26,20 @@ const RESOURCE_GROUPS = 2
 
 const notHandle = (what: string, name: string): FeroError =>
   refused('bad-arg', name, { detail: `a ${what} that is not a live server handle of this process`, hint: 'Give derive() two handles from fero(name, { server: true }), not closed.' })
+
+/**
+ * What a read of `e.value` does on a record that wrote a part of a row, in development: a first one
+ * prints a line with its place in the app's code.
+ */
+const partLine = (name: string, source: string, say: (line: string) => void): (() => void) | undefined => {
+  if (!developing()) return undefined
+  let said = false
+  return () => {
+    if (said) return
+    said = true
+    say(`fero: the deriver ${clean(name)} read e.value of a write to a part of a row of ${clean(source)}, where it is undefined${placeOf(new Error(), [CLIENT_ROOT, SERVER_ROOT])}. Give derive() { rows: true } and read row: fn is given (e, { row, prev }).`)
+  }
+}
 
 /**
  * Runs `fn` once for each record of `source`, writing `target` through marked writes (API 3.11).
@@ -38,6 +55,8 @@ export const derive = (source: unknown, target: unknown, fn: unknown, opts?: unk
   if (into === null) throw notHandle('target', '(derive)')
   const from = serverName(source, m)
   if (from === null) throw notHandle('source', into)
+  const shape = m.first(from)?.rows
+  if (picked.rows && shape === false) throw refused('no-rows', from, { detail: 'derive() with rows: true from a resource opened with rows: false', hint: 'Leave rows out: each record of a stream is a row whole, in e.value.' })
   const id = m.idOf(from)
   if (id === undefined) throw refused('bad-arg', from, { detail: 'a source that is not open in this life' })
   if (m.number(into) === undefined) throw refused('bad-arg', into, { detail: 'a target that is not open in this life' })
@@ -54,11 +73,13 @@ export const derive = (source: unknown, target: unknown, fn: unknown, opts?: unk
   m.hold(into)
   const run = start({
     client: c,
-    target: c.resource(into, ['line']),
+    target: m.onLine(c, into),
     local: localOf(m, into),
     source: { name: from, id, groups: RESOURCE_GROUPS },
     feed: { nextSub: () => m.nextSub(), sub: (message, fed) => { m.sub(message, fed) }, close: (sub) => { m.unsub(sub) } },
-    fn: fn as (e: Given) => unknown,
+    fn: fn as (e: Given, rows?: Around) => unknown,
+    grouped: picked.rows ? shape === 'grouped' : null,
+    partRead: partLine(picked.name, from, m.say),
     name: picked.name,
     print: m.print,
     say: m.say,

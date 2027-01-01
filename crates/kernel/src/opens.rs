@@ -335,6 +335,7 @@ impl Node {
             }
             homes.own[ix64(u64::from(group & 1))].apply(index, rec).expect(bad);
         }
+        r.hears();
         self.grow_records(number, group, index);
     }
 

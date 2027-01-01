@@ -117,21 +117,21 @@ export class Reads {
     const test = (v: unknown): boolean => typeof v === 'number' && v % 4 === k
     this.#wait = true
     r.lens.get({ when: test, timeout }).then((value) => {
-      this.#over(r.op.row)
+      this.#over(r.op)
       this.counts['waits met']++
       if (!test(value)) this.#app.fault ??= `monitor: when: client ${this.#client}: a get({ when }) of ${r.op.resource} row ${r.op.row} gave ${JSON.stringify(value)}, which its test refuses`
       this.#history.answerRead(r.op, { ok: true, value })
     }, (e: unknown) => {
-      this.#over(r.op.row)
+      this.#over(r.op)
       if (e instanceof FeroError && e.code === 'aborted') this.counts['waits timed out']++
       this.#refused(r.op, e)
     })
   }
 
   /** The wait ended, and may have been the last to keep its row live: a pair on it now may be younger. The watch is told, as of a pair's end. */
-  #over(row: string): void {
+  #over({ resource, row }: ReadOp): void {
     this.#wait = false
-    this.#app.onEnd?.(row)
+    this.#app.onEnd?.(resource, row)
   }
 
   #refused(op: ReadOp, e: unknown): void {
@@ -152,7 +152,7 @@ export class Reads {
       this.counts[was.by]++
       this.#closing += 2
       was.end()
-      this.#app.onEnd?.(row)
+      this.#app.onEnd?.(LINKED, row)
       return
     }
     if (f === undefined) return

@@ -7,7 +7,6 @@ use sim::exec::{Exec, Outcome};
 use sim::full::{Counters, FullConfig, FullWorld};
 use sim::full_client::{finish, heal_more, heal_start, run_full_seed, settled, Driver, Steps};
 use sim::full_monitor::Counts;
-use sim::full_threads::Setting;
 
 fn world(cfg: FullConfig) -> (Exec<FullWorld>, Driver) {
     (Exec::new(FullWorld::new(cfg)), Driver::new(cfg))
@@ -117,9 +116,9 @@ fn a_life_the_heal_starts_gets_its_turn() {
 #[test]
 fn the_first_seeds_keep_their_recorded_lines() {
     let want = [
-        (FullConfig::BASE, false, "base 1 6010 3fc08a4baad66aea heal 6 crashes 9 cuts 9 lost 371 gains 26"),
-        (FullConfig::SOLO, false, "solo 1 816 faf823a6b351551e heal 5 crashes 6 cuts 0 lost 40 gains 14"),
-        (FullConfig::BASE, true, "base 1 6497 67bb88b90555aa7c heal 6 crashes 9 cuts 9 lost 371 gains 26"),
+        (FullConfig::BASE, false, "base 1 6008 a76dec8947560b5b heal 6 crashes 9 cuts 9 lost 371 gains 26"),
+        (FullConfig::SOLO, false, "solo 1 816 ccedc0b94cf875ed heal 5 crashes 6 cuts 0 lost 40 gains 14"),
+        (FullConfig::BASE, true, "base 1 6495 7f49a77598ce75a4 heal 6 crashes 9 cuts 9 lost 371 gains 26"),
     ];
     let got = want.iter().map(|&(cfg, readers, _)| {
         let (mut e, mut d) = world(cfg);
@@ -300,7 +299,7 @@ fn a_step_s_frames_go_before_its_closes() {
     let (mut ends, mut seeds) = (0, 0);
     for seed in 1..=10 {
         let mut w = FullWorld::new(cfg);
-        let mut dials = cfg.dials(Setting::One);
+        let mut dials = cfg.dials();
         dials.queue_cap = 64;
         w.set_dials(dials);
         let mut e = Exec::new(w);

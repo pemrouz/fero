@@ -583,6 +583,24 @@ impl FullWorld {
         }
     }
 
+    /// Whether the seed's end reads the copies of resource `id`: of any but
+    /// `extra`, and of `extra` once a machine up has one its group's
+    /// configuration names. A life that opens `extra`, whose journal lacks
+    /// its first entry, waits for a machine that knows what it holds
+    /// (`resource-shape.1`), and once each of those closed its own for good
+    /// that wait has no end.
+    pub(crate) fn can_open(&self, id: [u8; 16]) -> bool {
+        !self.directs()
+            || id != self.id(EXTRA)
+            || (0..self.cfg.servers).any(|k| !self.machines.is_gone(k) && self.names_itself(k, (id, 0)))
+    }
+
+    /// Whether `server`'s copy of `group` is in the configuration it holds.
+    pub(crate) fn names_itself(&self, server: u32, group: ([u8; 16], u16)) -> bool {
+        let peer = self.machines.peer_id(server);
+        self.servers[ix(server)].threads.iter().any(|t| t.node.config(group).is_some_and(|c| c.names(peer)))
+    }
+
     /// What the calm still waits for in a directory world: while no
     /// machine hosts, a live server's take-over try; while one does, each
     /// live server's link there. A try while one hosts finds the address

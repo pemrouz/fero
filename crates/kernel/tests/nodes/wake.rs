@@ -71,11 +71,12 @@ fn n_wake_a_take_hands_its_items_in_order_and_whole() {
     let got = items(&t.take(1 << 16));
     let gained = |g: u16| [group_bytes(g), vec![1, 1]].concat();
     // One notice, with no bytes: nothing listens. Then the open's item:
-    // its number, its id, the two runs and its one row.
+    // its number, its id, the two runs, its one row, and that its rows
+    // are in groups.
     // Flags 0, an update (SHAPES 5.1's change type 0), and row 0.
     let notice = [group_bytes(0), vec![0, 0], position(1)].concat();
     let runs = [&[2u8][..], &[0, 0, 0x80, 0x10, 0, 0, 0, 0, 0, 0], &[0, 8, 0x80, 0x10, 1, 0, 0, 0, 0, 0]].concat();
-    let opened = [vec![1], id().to_vec(), runs, vec![1]].concat();
+    let opened = [vec![1], id().to_vec(), runs, vec![1], vec![2]].concat();
     assert_eq!(got, [(3, gained(0)), (3, gained(1)), (7, notice.clone()), (10, opened.clone())]);
     // The same items, through a buffer that holds one at a time: each
     // but the last with kind 13's five bytes after it, so a take ends

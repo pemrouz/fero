@@ -22,12 +22,14 @@
 // argument gives. A live process's is made by its first open (live.ts); the test world makes its own.
 import { on, rule } from './rule.ts'
 import { type Client } from './client.ts'
+import { type Cluster } from './cluster.ts'
 import { type Holder, type OpenEvent, shut } from './opens.ts'
 import { type LensHost, at, isPlainObject, lens, optionsOf } from './lens.ts'
 import { FeroError, refused } from './error.ts'
 import { type Ack, type Handle } from './handle.ts'
 import { wordOf } from './unread.ts'
-import { depthOf, pathOf } from './key.ts'
+import { isRoom, pathOf } from './key.ts'
+import { type Rows, isRows } from './shape.ts'
 import { type Keys, KEYS, READING, SERVER_KEYS, badName, holdOf, serverKey } from './opening.ts'
 import { RENDEZVOUS } from './find.ts'
 import type { OpenOptions } from './types.ts'
@@ -47,6 +49,8 @@ export interface Opened {
   touch(path: readonly unknown[], opts?: unknown): Handle<Ack>
   /** Several changes to one partition, all or none: `f.batch([{ key: [k], value }])` (batch.ts). */
   batch(writes: readonly unknown[], opts?: unknown): Handle<Ack[]>
+  /** The servers, and this process's own links and writes (spec/CLUSTER.md). */
+  readonly cluster: Cluster
   /** Ends this handle. Gives true the first time. */
   close(): Promise<boolean>
 }
@@ -96,8 +100,11 @@ const keysOf = (name: string, o: Readonly<Record<string, unknown>>): Keys | Fero
   return keys
 }
 
-/** The open's options, checked: its `hosts`, empty when it finds, its `rendezvous`, its keys, and its `hold`; or a FeroError `config`. */
-const seedsOf = (name: string, opts: unknown): { hosts: string[], rendezvous: string[], keys: Keys, hold: 'all' | number } | FeroError => {
+/** An open's options, checked: `rows` is null where it says nothing of them. */
+interface Asked { readonly hosts: string[], readonly rendezvous: string[], readonly keys: Keys, readonly hold: 'all' | number, readonly rows: Rows | null }
+
+/** The open's options, checked: its `hosts`, empty when it finds, its `rendezvous`, its keys, its `hold` and its `rows`; or a FeroError `config`. */
+const seedsOf = (name: string, opts: unknown): Asked | FeroError => {
   if (opts !== undefined && (opts === null || typeof opts !== 'object')) return refused('config', name, { detail: 'options that are not an object' })
   const o = (opts ?? {}) as Readonly<Record<string, unknown>>
   // Off, a server's option is let through and left unread.
@@ -105,11 +112,12 @@ const seedsOf = (name: string, opts: unknown): { hosts: string[], rendezvous: st
     return refused('config', name, { detail: 'a server\'s option on a client\'s open', hint: 'Open a server where it serves; a client takes hosts and server: false.' })
   }
   for (const k of Object.keys(o)) {
-    if (o[k] === undefined || k === 'hosts' || k === 'rendezvous' || k === 'server' || k === 'hold' || READING.some((r) => r.key === k) || SERVER_KEYS.includes(k)) continue
-    return refused('config', name, { detail: `the option ${k}`, hint: `Leave ${k} out: a client takes hosts, rendezvous, server: false, linger, connect, hold and, on Node, project.` })
+    if (o[k] === undefined || k === 'hosts' || k === 'rendezvous' || k === 'server' || k === 'hold' || k === 'rows' || READING.some((r) => r.key === k) || SERVER_KEYS.includes(k)) continue
+    return refused('config', name, { detail: `the option ${k}`, hint: `Leave ${k} out: a client takes hosts, rendezvous, server: false, linger, connect, hold, rows and, on Node, project and memory.` })
   }
   const hold = holdOf(o['hold'])
   if (hold === null) return refused('config', name, { detail: `hold ${shown(o['hold'])}: it must be 'all' or a size from 1MB`, hint: 'Give hold: \'all\' to keep every row here, a size such as \'200MB\' to keep rows after their last link ends, for the next link to start from, or leave it out: connect() keeps what it names.' })
+  if (!isRows(o['rows'])) return refused('config', name, { detail: `rows ${shown(o['rows'])}: it must be true, 'grouped' or false`, hint: 'Leave rows out: the client takes the word of the resource\'s servers.' })
   const hosts = listOf(o['hosts'])
   const rendezvous = listOf(o['rendezvous'])
   if (hosts === null || (o['hosts'] !== undefined && hosts.length === 0)) {
@@ -122,7 +130,7 @@ const seedsOf = (name: string, opts: unknown): { hosts: string[], rendezvous: st
     return refused('config', name, { detail: 'both hosts and rendezvous', hint: 'Name the servers in hosts, or the directories in rendezvous: not both.' })
   }
   const keys = keysOf(name, o)
-  return keys instanceof FeroError ? keys : { hosts, rendezvous, keys, hold }
+  return keys instanceof FeroError ? keys : { hosts, rendezvous, keys, hold, rows: (o['rows'] ?? null) as Rows | null }
 }
 
 /**
@@ -138,6 +146,8 @@ export const open = (name: string, opts?: OpenOptions, client: Client | (() => C
   return new Promise<Opened>((resolve, reject) => {
     const c = typeof client === 'function' ? client() : client
     const res = c.resource(name, seeds.hosts, seeds.rendezvous, seeds.keys)
+    const no = c.says(res, seeds.rows, seeds.hold === 'all')
+    if (no !== null) return reject(no)
     // Its whole is asked for from here, so its handle counts from here too: another's close() is not the last.
     const held = seeds.hold === 'all' ? c.hold(res, 'all') : null
     c.listen(res, (e: OpenEvent) => {
@@ -159,6 +169,7 @@ export const open = (name: string, opts?: OpenOptions, client: Client | (() => C
 /** The handle `holder` of a resource on `c`, as app code has it. */
 const handleOf = (c: Client, holder: Holder): Opened => {
   const { name, holds } = holder.res
+  let cluster: Cluster | null = null
   if (holder.all !== null) holder.all.opening = false
   const given = <T>(r: Handle<T> | Error, verb: string, steps: readonly unknown[], assigned = false): Handle<T> => c.unread.given(r, name, verb, steps, assigned)
   const plain = (steps: readonly unknown[], verb: 'set' | 'remove', value: unknown, opts: unknown, assign: boolean): unknown => {
@@ -172,9 +183,9 @@ const handleOf = (c: Client, holder: Holder): Opened => {
     // A client holds every row on purpose while an open's hold: 'all' does (line.2).
     get every() { return [...holds].some((h) => h.all?.ended === false) },
     write: (steps, verb, value, opts, assign) => {
-      // A room's verbs, on a lens of one step of a resource held at depth 2 (room.ts). Any other
-      // way to write a whole room, an assignment or `delete` among them, is `bad-path` at its key.
-      if (assign || steps.length !== 1 || depthOf(name) !== 2) return plain(steps, verb, value, opts, assign)
+      // A room's verbs, on its lens (room.ts). Any other way to write a whole room, an assignment
+      // or `delete` among them, is `bad-path` at its key.
+      if (assign || !isRoom(holder.res, steps)) return plain(steps, verb, value, opts, assign)
       return given(c.room(holder, steps, verb === 'set' ? 'update' : 'remove', value, opts), verb, steps)
     },
     touch,
@@ -182,6 +193,7 @@ const handleOf = (c: Client, holder: Holder): Opened => {
     get: (steps, args) => c.get(holder, steps, args),
     connect: (steps, args) => c.connect(holder, steps, args),
     changes: (steps, args) => c.changes(holder, steps, args),
+    past: (steps, args) => c.past(holder, steps, args),
   }
   const write = (path: unknown, verb: 'set' | 'remove', value: unknown, opts: unknown): Handle<Ack> => {
     const steps = pathOf(name, path)
@@ -191,6 +203,7 @@ const handleOf = (c: Client, holder: Holder): Opened => {
   return {
     name,
     data: lens(host, []),
+    get cluster() { return cluster ??= c.cluster(holder) },
     at: (...keys) => at(host, [], keys),
     set: (path, value, opts) => write(path, 'set', value, opts),
     remove: (path, opts) => write(path, 'remove', undefined, opts),

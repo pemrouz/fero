@@ -51,13 +51,15 @@ import { CLIENT_ROOT, type Printer, printer } from '../client/src/fault.ts'
 import { type FeroError, refused } from '../client/src/error.ts'
 import { Timers, soonest } from '../client/src/net.ts'
 import { Unread } from '../client/src/unread.ts'
-import { Writer, sameBytes } from '../client/src/codec/num.ts'
+import { Writer, hexOf, sameBytes } from '../client/src/codec/num.ts'
 import { putValue } from '../client/src/codec/value.ts'
 import { BAD_PATH, END_CODE, NO_SUCH_METHOD } from '../client/src/codec/code.ts'
-import { depthOf } from '../client/src/key.ts'
+import { type Rows, depthOf, otherRows } from '../client/src/shape.ts'
 import { type End, putEnd, readSub } from '../client/src/codec/flow.ts'
 import { ASK, MESSAGE_HEAD, SUB, beginFrame, putMessage, readFrame, sealFrame } from '../client/src/codec/frame.ts'
 import type { Client, ClientOptions } from '../client/src/client.ts'
+import { KEYS } from '../client/src/opening.ts'
+import type { Resource } from '../client/src/opens.ts'
 import type { Ask } from '../client/src/codec/ask.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 
@@ -67,19 +69,19 @@ export const TAKE_ROOM = 1 << 20
 /** fero's server files, as their URL's prefix, for the fault printer's place. */
 export const SERVER_ROOT: string = new URL('./', import.meta.url).href
 
-/** What an open says of its resource, checked: whether it keeps rows, its methods (2.9) and its check (spec/RULES.md). */
-export interface Asks { readonly rows: boolean, readonly methods: Methods | null, readonly check: Check | null }
+/** What an open says of its resource, checked: what rows it holds, its methods (2.9) and its check (spec/RULES.md). */
+export interface Asks { readonly rows: Rows, readonly methods: Methods | null, readonly check: Check | null }
 const PLAIN: Asks = { rows: true, methods: null, check: null }
 
 /**
- * What an open gives call 8, as a value's bytes: `rows: false` for a stream (`stream-rows.1`),
+ * What an open gives call 8, as a value's bytes: its `rows` when not plain (`resource-shape.1`),
  * the names of `methods`, for the plain writes Node refuses (spec/METHODS.md pick 15), and `check:
  * true` for writes that wait for one (spec/RULES.md). Node reads no other (2.10, check 8).
  */
 export const openingOf = ({ rows, methods, check }: Asks): Uint8Array => {
   const names = namesOf(methods)
   const w = new Writer(8)
-  putValue(w, { ...(rows ? {} : { rows }), ...(names === '' ? {} : { methods: names }), ...(check === null ? {} : { check: true }) })
+  putValue(w, { ...(rows === true ? {} : { rows }), ...(names === '' ? {} : { methods: names }), ...(check === null ? {} : { check: true }) })
   return w.copy()
 }
 
@@ -193,7 +195,7 @@ export interface Ticker {
 }
 
 /** A group's key in the leadership table. */
-const groupKey = (g: Group): string => `${Array.from(g.id, (b) => b.toString(16).padStart(2, '0')).join('')}:${g.group}`
+const groupKey = (g: Group): string => `${hexOf(g.id)}:${g.group}`
 
 /** A run's key: its call's link and ask number. */
 const runKey = (link: number, ask: number): string => `${link}:${ask}`
@@ -207,7 +209,7 @@ export class Main {
   /** The resources this life closed, by name: a kind 2 gathered before a close can come after it. */
   readonly #closedNames = new Set<string>()
   /** What each name's first open in this life gave: kept past a close, as `#closedNames` keeps names (2.10, check 8). */
-  readonly #first = new Map<string, { readonly rows: boolean, readonly options: Uint8Array }>()
+  readonly #first = new Map<string, { readonly rows: Rows, readonly options: Uint8Array }>()
   readonly #closedIds: Uint8Array[] = []
   readonly #byNumber = new Map<number, Res>()
   readonly #readers = new Map<number, { reader: LocalReader, resource: Uint8Array, group: number }>()
@@ -593,6 +595,15 @@ export class Main {
         r.id = it.id.slice()
         r.layout = it.layout
         this.#reacting = true
+        // Another server opened it first, with other rows. Node serves none of it here, so it
+        // closes, and this open is as one never made: the next may say the log's word.
+        // Off, it goes on with its own word.
+        if (rule('resource-shape.1', () => it.holds !== r.asks.rows, false)) {
+          this.#first.delete(r.name)
+          r.fail(otherRows(r.name, r.asks.rows, it.holds))
+          void this.close(r.name)
+          return
+        }
         r.done()
         return
       }
@@ -702,7 +713,8 @@ export class Main {
       : r === undefined && this.#closedIds.some((x) => sameBytes(x, ask.resource))
     if (gone) return
     if (r === undefined || !r.ready || r.id === null) throw new Error(`fero: a call ${ask.ask} on link ${link} to a resource this life has not opened`)
-    const { id, name, number, layout, asks: { methods, check } } = r
+    const { id, name, number, layout, asks: { methods, check, rows } } = r
+    const depth = depthOf(rows)
     const groupOf = (slot: number): number => {
       const run = layout.find((x) => slot >= x.first && slot < x.first + x.len)
       if (run === undefined) throw new Error(`fero: slot ${slot} is in no run of ${r.name}'s layout`)
@@ -714,7 +726,7 @@ export class Main {
     this.#reacting = true
     const refusal: [number, string] | null = method === undefined ? [NO_SUCH_METHOD, namesOf(methods)]
       // Its path is checked before its handler runs (`call-path.1`). Off, it runs on any path.
-      : rule('call-path.1', () => !fits(method, ask.rows.length, ask.path.length, depthOf(name)), false) ? [BAD_PATH, method.at] : null
+      : rule('call-path.1', () => !fits(method, ask.rows.length, ask.path.length, depth), false) ? [BAD_PATH, method.at] : null
     const path = [...ask.rows, ...ask.path]
     const [on] = ask.rows
     // Off, it is an ordinary handler, whose writes land one by one.
@@ -722,14 +734,14 @@ export class Main {
       const group = groupOf(slotOfStep(on))
       const lead = this.#leads.get(groupKey({ id, group }))
       if (lead === undefined || !lead.leads) throw new Error(`fero: a call ${ask.ask} on link ${link} to group ${group} of ${name}, which this copy does not lead`)
-      const step = new Step({ link, ask: ask.ask, name, number, group, term: lead.term, check, given, print: this.#print }, method?.run, call.arg, path, this.#steps.moved)
+      const step = new Step({ link, ask: ask.ask, name, depth, number, group, term: lead.term, check, given, print: this.#print }, method?.run, call.arg, path, this.#steps.moved)
       if (refusal !== null) step.deny(...refusal)
       this.#steps.add(step)
       return
     }
     const k = runKey(link, ask.ask)
     if (this.#runs.has(k)) throw new Error(`fero: a call ${ask.ask} on link ${link} came up twice`)
-    const run = new Run({ link, ask: ask.ask, name, own: () => this.#own(name, given), copy: () => this.#copy(r, groupOf), given, print: this.#print, unread: this.unread, poke: this.#runPoke })
+    const run = new Run({ link, ask: ask.ask, name, depth, own: () => this.#own(name, given), copy: () => this.#copy(r, groupOf), given, print: this.#print, unread: this.unread, poke: this.#runPoke })
     this.#runs.set(k, run)
     if (refusal !== null) run.deny(...refusal)
     else run.start((method as Method).run, call.arg, path)
@@ -740,13 +752,17 @@ export class Main {
     if (this.#ended || this.#byNumber.get(r.number) !== r) return null
     return r.copy ??= new Copy({
       name: r.name,
-      room: new Room(r.name, (q, buf) => this.#line().read(r.number, q, buf)),
+      depth: depthOf(r.asks.rows),
+      room: new Room(r.name, depthOf(r.asks.rows), (q, buf) => this.#line().read(r.number, q, buf)),
       seen: () => this.#client?.reads.seen(r.name) ?? null,
       groupOf,
       point: () => this.point(r.name),
       after: (ms, fire) => this.#timers.add(mono() + ms, fire),
     })
   }
+
+  /** `name` as this life's client knows it: on the line, its rows kept as its open said. */
+  onLine(c: Client, name: string): Resource { return c.resource(name, ['line'], [], KEYS, this.first(name)?.rows ?? null) }
 
   /**
    * Where a run's own asks go (2.9): the life's client, `name` as it knows it, on the line, with
@@ -755,7 +771,7 @@ export class Main {
   #own(name: string, given: Given): Own | null {
     const c = this.client()
     if (c === null) return null
-    return { client: c, resource: c.resource(name, ['line']), stream: () => c.stream(given.stream(), false) }
+    return { client: c, resource: this.onLine(c, name), stream: () => c.stream(given.stream(), false) }
   }
 
   /** Runs app code: a throw is one line of the fault printer, never into the turn (`fault.1`). */
@@ -776,8 +792,7 @@ export class Main {
   leads(group: Group): { leads: boolean, term: number } | undefined { return this.#leads.get(groupKey(group)) }
 
   /**
-   * Opens `name` as a server's resource: call 8 while it is not open, a stream's with `rows`
-   * false, else the open already made, whatever `asks` says (open.ts checks it first). Gives a
+   * Opens `name` as a server's resource: call 8 while it is not open, else the open already made, whatever `asks` says (open.ts checks it first). Gives a
    * promise that settles once kind 10 names its number.
    */
   open(name: string, asks = PLAIN): Promise<void> {
@@ -806,8 +821,8 @@ export class Main {
     return r
   }
 
-  /** What `name`'s first open in this life gave, closed since or not: whether it keeps rows, and call 8's options; undefined before that open. */
-  first(name: string): { readonly rows: boolean, readonly options: Uint8Array } | undefined { return this.#first.get(name) }
+  /** What `name`'s first open in this life gave, closed since or not: what rows it said, and call 8's options; undefined before that open. */
+  first(name: string): { readonly rows: Rows, readonly options: Uint8Array } | undefined { return this.#first.get(name) }
 
   /** Whether `name` is open. */
   isOpen(name: string): boolean { return this.#byName.has(name) }
@@ -854,7 +869,7 @@ export class Main {
       r.backed = make(name, {
         read: (q, buf) => this.#line().read(number, q, buf),
         listen: (on, fields) => { this.#line().listen(number, on, fields) },
-      })
+      }, depthOf(r.asks.rows))
     }
     return r.backed.data
   }

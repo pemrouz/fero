@@ -12,6 +12,9 @@
 // group's in one queue in the order they came, which keeps each slot's order; an outcome or a bare
 // mark only moves the place read. The first end, a SUB's or a batch that does not read, stops the
 // reader, and the life ends with it.
+//
+// With the source's rows (rows.ts), a SUB reads from each slot's place in them, which may be below
+// the life's cursor: a change record at or below the cursor is folded into the rows and not queued.
 import { rule } from '../../client/src/rule.ts'
 import { Writer } from '../../client/src/codec/num.ts'
 import { EXPIRED } from '../../client/src/codec/code.ts'
@@ -20,6 +23,7 @@ import { readBatch } from '../../client/src/codec/batch.ts'
 import { type Change } from '../../client/src/codec/change.ts'
 import { type SlotAt } from '../../client/src/codec/cursor.ts'
 import { SLOTS, slotOfStep } from '../../client/src/codec/slot.ts'
+import { type Rows } from './rows.ts'
 
 /** A local reader as call 3 serves it: what the server's main thread hands on to it. */
 export interface Fed {
@@ -73,6 +77,9 @@ export class SourceReader {
   readonly #feed: Feed
   /** Per source slot, the last sequence read; a slot with none reads 0. */
   readonly #read = new Map<number, number>()
+  /** Per source slot, the life's cursor: with `rows`, a record at or below it is folded and not queued. */
+  readonly #from: ReadonlyMap<number, number>
+  readonly #rows: Rows | null
   readonly #queue: Rec[] = []
   #head = 0
   /** The subscriptions the server has not ended. */
@@ -90,7 +97,7 @@ export class SourceReader {
    * throws closes those already open before the throw goes on.
    */
   constructor(o: {
-    feed: Feed, source: Source, cursors: ReadonlyMap<number, bigint>,
+    feed: Feed, source: Source, cursors: ReadonlyMap<number, bigint>, rows?: Rows | null,
     queued: (s: number, q: number) => void, stopped?: (why: Stop) => void,
   }) {
     this.#feed = o.feed
@@ -100,6 +107,13 @@ export class SourceReader {
       if (!(Number.isInteger(s) && s >= 0 && s < SLOTS)) throw new RangeError(`fero: a cursor at slot ${s}`)
       if (c < 0n || c > BigInt(Number.MAX_SAFE_INTEGER)) throw new RangeError(`fero: a cursor of ${c} at slot ${s}, past any sequence a record holds`)
       if (c > 0n) this.#read.set(s, Number(c))
+    }
+    this.#rows = o.rows ?? null
+    this.#from = new Map(this.#read)
+    // Off, the rows begin empty at the cursors.
+    if (this.#rows !== null && rule('derive-rows.2', () => true, false)) {
+      this.#read.clear()
+      for (const [s, q] of this.#rows.place()) this.#read.set(s, q)
     }
     const slots = [...this.#read.keys()].sort((a, b) => a - b)
     try {
@@ -173,6 +187,7 @@ export class SourceReader {
     try {
       const b = readBatch(bytes)
       if (b.head.group !== g) throw new Error(`fero: a batch of group ${b.head.group} on the deriver's SUB of group ${g}`)
+      const passed: Rec[] = []
       for (const rec of b.records) {
         const body = rec.body
         let s: number
@@ -185,9 +200,15 @@ export class SourceReader {
         if (rec.seq <= (this.#read.get(s) ?? 0)) continue
         this.#read.set(s, rec.seq)
         if (body.kind !== 'change') continue
-        this.#queue.push({ s, q: rec.seq, change: body.change, time: b.head.time })
+        const r: Rec = { s, q: rec.seq, change: body.change, time: b.head.time }
+        if (rec.seq <= (this.#from.get(s) ?? 0)) {
+          passed.push(r)
+          continue
+        }
+        this.#queue.push(r)
         this.#queued(s, rec.seq)
       }
+      if (passed.length > 0) this.#rows?.pass(passed)
     } catch (e) {
       this.#halt({ kind: 'fault', error: e })
       return

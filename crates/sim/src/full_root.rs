@@ -25,6 +25,7 @@
 
 use crate::exec::Out;
 use crate::full::{FullConfig, FullWorld, In, Msg, ADDRESSES};
+use crate::full_directory::EXTRA;
 use crate::full_disk::{spread, GroupLog, Held, PIECE};
 use crate::full_follow::Follow;
 use crate::full_journal::Journal;
@@ -1436,12 +1437,14 @@ impl FullWorld {
     }
 
     /// Whether an open of the resource at place `resource` of the
-    /// configuration's list is answered on `server`: it holds each group, or
-    /// follows those it does not, as it cannot where the groups are not apart.
+    /// configuration's list, or of `extra` past its end, is answered on
+    /// `server`: it holds each group, or follows those it does not, as it
+    /// cannot where the groups are not apart; and some machine can say what
+    /// it holds ([`FullWorld::can_open`]).
     #[must_use]
     pub fn answered(&self, server: u32, resource: u32) -> bool {
-        let id = self.id(self.cfg.resources[ix(resource)]);
-        self.root.apart || (0..2).all(|g| self.root.held(server, (id, g)))
+        let id = self.id(self.cfg.resources.get(ix(resource)).copied().unwrap_or(EXTRA));
+        (self.root.apart || (0..2).all(|g| self.root.held(server, (id, g)))) && self.can_open(id)
     }
 
     /// What this seed reached of the root's cases.

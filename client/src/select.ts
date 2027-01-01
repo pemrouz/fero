@@ -3,6 +3,7 @@
 import { type Message } from './codec/frame.ts'
 import { type Step } from './codec/change.ts'
 import { type Parts } from './codec/version.ts'
+import { type OpenAt } from './cluster.ts'
 import { type Callback, type LinkArgs, type LiveLink } from './connect.ts'
 import { type FeroError } from './error.ts'
 import { type Link } from './link.ts'
@@ -12,19 +13,19 @@ import { type Positions } from './positions.ts'
 import { type GetOpts, PLAIN } from './get.ts'
 import { Reads } from './reads.ts'
 import { Subs } from './subs.ts'
-import { Logs } from './log.ts'
+import { Logs } from './logs.ts'
 
 export class Selections {
   readonly #net: Net
   readonly #subs: Subs
   readonly #reads = new Map<string, Reads>()
-  /** The log readers, `changes()` (log.ts). */
+  /** The reads of the log, `changes()` and `past()` (logs.ts). */
   readonly logs: Logs
 
   constructor(net: Net) {
     this.#net = net
     this.#subs = new Subs(net)
-    this.logs = new Logs(net, this.#subs)
+    this.logs = new Logs(net, this.#subs, (res) => this.positions(res))
   }
 
   /** The read side of `res`, made at its first use. */
@@ -56,6 +57,9 @@ export class Selections {
   /** An open that held `res` closed: what its closed selections keep fits the sizes left (`share.3`). */
   fit(res: Resource): void { this.#reads.get(res.name)?.fit() }
 
+  /** Every resource lets go of the rows no link uses: gives their bytes. */
+  spare(): number { return [...this.#reads.values()].reduce((n, r) => n + r.spare(), 0) }
+
   /** The positions seen of `res`. */
   positions(res: Resource): Positions { return this.#of(res).positions }
 
@@ -67,13 +71,17 @@ export class Selections {
     return this.#reads.get(res)?.holding(key, slot, lingering) ?? null
   }
 
-  /** The resource ended, or, with `why`, its check was refused for good. */
-  closed(res: Resource, why: FeroError | null = null): void {
-    this.logs.closed(res, why)
+  /**
+   * The resource ended, or, with `why`, its check was refused for good; or with `over` false, what
+   * was asked of it is refused and it goes on.
+   */
+  closed(res: Resource, why: FeroError | null = null, over = true): void {
+    // A stream's log is read as any (`stream-rows.2`), but it has no past.
+    this.logs.closed(res, why, !over && why?.code === 'no-rows')
     const reads = this.#reads.get(res.name)
     if (reads === undefined || reads.res !== res) return
-    reads.end(why)
-    this.#reads.delete(res.name)
+    reads.end(why, over)
+    if (over) this.#reads.delete(res.name)
   }
 
   /** Whether a one-time read waits for its answer. */
@@ -87,6 +95,13 @@ export class Selections {
     if (this.logs.live) return true
     for (const r of this.#reads.values()) if (r.watching) return true
     return false
+  }
+
+  /** The links and readers open on `res`, for `f.cluster`: an open's `hold: 'all'` by that word. */
+  * opened(res: Resource): Generator<OpenAt> {
+    const held = new Set([...res.holds].map((h) => h.all))
+    for (const { path, link } of this.#reads.get(res.name)?.opened() ?? []) yield { path, kind: held.has(link) ? 'hold' : 'connect', since: link.since }
+    for (const r of this.logs.opened(res)) yield { path: [...r.rows, ...r.path], kind: 'changes', since: r.since }
   }
 
   // ---- The links ----

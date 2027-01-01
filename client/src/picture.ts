@@ -28,14 +28,23 @@ const room = (c: Cut, n: number): Uint8Array => {
   return b
 }
 
+/** What a row read takes beside its own bytes, about. */
+const ROW = 200
+
 /** One picture on its way in. */
 export class Picture {
   #rows: Row[] = []
+  /** What its parts so far take here, about, in bytes. */
+  weighs = 0
   /** The row being joined, from the head that began it. */
   #cut: Cut | null = null
 
-  /** Takes the next part. */
-  take(snap: Snap): void {
+  /** The rows here. */
+  get size(): number { return this.#rows.length }
+
+  /** Takes the next part, of `bytes`. */
+  take(snap: Snap, bytes: number): void {
+    this.weighs += bytes + snap.rows.length * ROW
     const joined = this.#join(snap)
     if (joined !== null) this.#rows.push(joined)
     for (const r of snap.rows) this.#rows.push(r)

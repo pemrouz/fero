@@ -36,7 +36,7 @@ Step A7 of the full API (slice 4), on a page of its own because [SURFACE.md](SUR
 | `connect.7`, `.8`, `.10` | `closed` made when read, rejecting with the reason, with a line if unread; `ready` rejecting `aborted` | all three, `ready` at every end by the app | A7a |
 | `link-ends.2`, `.3`, `.5` | ends safe twice; `until`'s kinds; one listener a signal or a target | all three, in `ends.ts`, for a link, a loop, `changes()` and a `get()` that waits | A7a |
 | `link-ends.6` | the line in development | at item 45's lean; the answer is still the owner's | A12: the browser's |
-| `link-ends.7` | `ended` for a read after the link's end | on a row, a field and the root, through `h.value` and the root's view | a partition's view where keys have two steps, with 7.3 item 22: a room's link gives its room frozen today, no view |
+| `link-ends.7` | `ended` for a read after the link's end | on a row, a field and the root, through `h.value` and the root's view, a room's too ([GROUPED](GROUPED.md)) | |
 | `share.2`, `.3` | the linger; a hold as a size | both | A7a |
 | `line.1`, `.2` | only plain data left of `connect()`; `not-held` for an operator over rows not held | both, and `line.1` in the types too ([TYPES.md](TYPES.md)) | served views, slice 5 |
 | `open.3`, `.4` | `hold: 'all'`; `connect.wait` | both | A7a |
@@ -44,7 +44,7 @@ Step A7 of the full API (slice 4), on a page of its own because [SURFACE.md](SUR
 | `selection.6` | a read over every row waits while a group is down; health names it | the wait | A7a; health, A10 (`f.cluster`) |
 | `subscribe.35` | `bad-cursor` for a bad text, another resource or incarnation, an older slot epoch; `retry` for a newer one | the text, another resource and another incarnation, on the client | A7a `flow`'s half (pick 21); epochs, slice 3 |
 
-Also left: `past` to A13; reads at depth 2 wait on 7.3 item 22, so A7's tests reach them only through the test-only names (7.2 item 19); a name for an item a client must understand and does not stays SHAPES question 33.
+Also left: `past` to A13; a name for an item a client must understand and does not stays SHAPES question 33.
 
 **The split.** A7 is built in two parts. **A7a**, the client's reads, moves no byte and touches no Rust: every row of the table but `get.3`'s `fresh` and `raft-readindex.4`. **A7b**, `fresh` at a leader, needs a byte (pick 1) and touches `wire`, the kernel, the client and the test world. A7a goes first; nothing in it waits on A7b.
 

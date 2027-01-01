@@ -41,8 +41,9 @@
 //!   -> 0 | 1`: whether a wake of its main thread is owed.
 //!   `full_answered(server, resource) -> 0 | 1`: whether a server's open of a
 //!   resource, by its place in the configuration's list, is answered on a
-//!   shared root (spec/DISK.md 5.1); 1 on any other. `full_open_asks() -> n`:
-//!   the asks Node has taken and not yet answered.
+//!   shared root (spec/DISK.md 5.1), and that of `extra`, past the list's
+//!   end, in a directory world (spec/HEAL.md 5.1); 1 on any other.
+//!   `full_open_asks() -> n`: the asks Node has taken and not yet answered.
 //! - `full_seed(config, seed_lo, seed_hi) -> events` runs one seed whole
 //!   with the Rust driver.
 //! - `full_tape(server, life, thread) -> len`: the tape of a life's kernel
@@ -554,8 +555,8 @@ pub extern "C" fn full_gone(server: u32) -> u32 {
     with(|f| u32::from(f.one().exec.world().machines.is_gone(server)))
 }
 
-/// Whether a server's open of a resource of the configuration's list is
-/// answered: 1, else 0.
+/// Whether a server's open of a resource of the configuration's list, or of
+/// `extra` past its end, is answered: 1, else 0.
 // SAFETY: the name `full_answered` is unique in the module; see the note above.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
@@ -811,7 +812,7 @@ pub extern "C" fn full_ring_cap(cap: u32) {
 pub extern "C" fn full_flow_dial(config: u32, which: u32) -> u32 {
     let k = usize::try_from(config).expect("a u32 fits a usize");
     let cfg = FullConfig::ALL.get(k).unwrap_or_else(|| panic!("full: no configuration of index {config}"));
-    let d = cfg.dials(with(|f| f.threads));
+    let d = cfg.dials();
     let n = match which {
         0 => d.ring_cap,
         1 => d.part_cap,

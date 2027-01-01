@@ -36,6 +36,7 @@ mod common;
 use alloc::collections::BTreeMap;
 
 use common::peers::{self, framed, hello, key_of, part, Peers, Raft};
+use common::IN_GROUPS;
 use kernel::flow::Ask;
 use kernel::hub::{Routed, Router, FRONT};
 use kernel::{name_hash, Feed, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape, Threads};
@@ -272,7 +273,7 @@ fn replay(t: &T, o: &NodeOpts<'_>, rows: &BTreeMap<u64, Vec<u8>>) -> Vec<Vec<Fee
 fn a_remote_link_s_log_read_is_not_link_0_s() {
     let o = opts(Threads::One, 1);
     let mut t = T::up(&o);
-    t.step(NodeIn::Line(LineCall::Open { name: ORDERS, options: &[8, 0] }));
+    t.step(NodeIn::Line(LineCall::Open { name: ORDERS, options: IN_GROUPS }));
     assert_eq!(t.out.line, 1);
     t.gain(ORDERS, 0);
     for n in 1..4 {
@@ -357,7 +358,7 @@ fn deltas(t: &T, link: u32, sub: u64) -> Vec<(Vec<u64>, u64)> {
 fn a_remote_reader_s_reads_reach_flow_under_its_own_link() {
     let o = opts(Threads::One, 1);
     let mut t = T::up(&o);
-    t.step(NodeIn::Line(LineCall::Open { name: ORDERS, options: &[8, 0] }));
+    t.step(NodeIn::Line(LineCall::Open { name: ORDERS, options: IN_GROUPS }));
     t.gain(ORDERS, 0);
     for n in 1..4 {
         t.write(&format!("r{n}"), n);
@@ -400,7 +401,7 @@ fn a_remote_reader_s_reads_reach_flow_under_its_own_link() {
 #[test]
 fn a_reader_from_a_time_is_fed_from_the_batch_it_finds() {
     let mut t = T::up(&opts(Threads::One, 1));
-    t.step(NodeIn::Line(LineCall::Open { name: ORDERS, options: &[8, 0] }));
+    t.step(NodeIn::Line(LineCall::Open { name: ORDERS, options: IN_GROUPS }));
     t.gain(ORDERS, 0);
     for n in 1..7 {
         t.tick(10 * n);

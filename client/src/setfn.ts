@@ -15,7 +15,7 @@ import { rule } from './rule.ts'
 import { type Parts, readVersionText } from './codec/version.ts'
 import { FeroError, refused } from './error.ts'
 import { type Handle } from './handle.ts'
-import { depthOf, textKey } from './key.ts'
+import { type Held, textKey } from './key.ts'
 import { noWhile, optsOf } from './write.ts'
 import { isFn } from './lens.ts'
 
@@ -72,10 +72,10 @@ const setFnOpts = (resource: string, opts: unknown, field: boolean): number | un
 }
 
 /** `set(fn)`'s checks at issue: its options, then its key, checked as a write's is. */
-export const setFnAtIssue = (resource: string, steps: readonly unknown[], opts: unknown): Exclude<ReturnType<typeof textKey>, FeroError> & { readonly timeout: number | undefined } | FeroError => {
-  const timeout = setFnOpts(resource, opts, steps.length > depthOf(resource))
+export const setFnAtIssue = (on: Held, steps: readonly unknown[], opts: unknown): Exclude<ReturnType<typeof textKey>, FeroError> & { readonly timeout: number | undefined } | FeroError => {
+  const timeout = setFnOpts(on.name, opts, steps.length > on.depth)
   if (timeout instanceof FeroError) return timeout
-  const key = textKey(resource, steps, { type: 'update', value: undefined }, 'set(fn)')
+  const key = textKey(on, steps, { type: 'update', value: undefined }, 'set(fn)')
   return key instanceof FeroError ? key : { ...key, timeout }
 }
 

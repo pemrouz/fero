@@ -10,7 +10,7 @@
 extern crate alloc;
 
 mod common;
-use common::kept;
+use common::{kept, IN_GROUPS};
 
 use common::peers::{self, hello_to};
 use kernel::{
@@ -139,7 +139,7 @@ impl T {
     }
 
     fn open(&mut self, name: &str) -> u64 {
-        self.step(NodeIn::Line(LineCall::Open { name, options: &[8, 0] }));
+        self.step(NodeIn::Line(LineCall::Open { name, options: IN_GROUPS }));
         self.out.line
     }
 

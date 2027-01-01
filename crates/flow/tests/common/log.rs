@@ -1076,7 +1076,7 @@ pub(super) fn rec_at(seq: u64, key: &str, path: &[&str], value: &[u8]) -> Vec<u8
 
 /// A record of the row `rows` at field path `path`, writing `value`, at
 /// sequence `seq`.
-fn rec_in(seq: u64, rows: &[&str], path: &[&str], value: &[u8]) -> Vec<u8> {
+pub(super) fn rec_in(seq: u64, rows: &[&str], path: &[&str], value: &[u8]) -> Vec<u8> {
     let mut rest = vec![0u8];
     put_varint(&mut rest, seq);
     put_u64(&mut rest, 9);
@@ -1151,12 +1151,17 @@ fn a_count_back_on_a_field_counts_its_changes() -> Result<(), String> {
 
 /// A record that removes the row `key`, at sequence `seq`.
 pub(super) fn gone(seq: u64, key: &str) -> Vec<u8> {
+    gone_in(seq, &[key])
+}
+
+/// As [`gone`], of a row by its steps.
+pub(super) fn gone_in(seq: u64, rows: &[&str]) -> Vec<u8> {
     let mut rest = vec![2u8];
     put_varint(&mut rest, seq);
     put_u64(&mut rest, 9);
     put_varint(&mut rest, seq);
     put_varint(&mut rest, seq);
-    put_steps(&mut rest, &[Step::Text(key)]);
+    put_steps(&mut rest, &rows.iter().map(|k| Step::Text(k)).collect::<Vec<_>>());
     put_steps(&mut rest, &[]);
     let mut out = Vec::new();
     put_varint(&mut out, len64(&rest));

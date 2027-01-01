@@ -7,9 +7,9 @@
 // server's options, checked against the founding; the process's server, started when none runs
 // (shared.ts); call 8, whose options are `{ rows: false }` for a stream, else the empty object;
 // and the open resolves once kind 10 names its number, when the groups are held and applied
-// (`open.2`). The handle is `{ name, set, remove, close }`: `set` and `remove` are the
+// (`open.2`). The handle is `{ name, data, cluster, set, remove, close }`: `set` and `remove` are the
 // client's array forms (API 3.4), each a write through the life's client on the line (main.ts),
-// on a holder of the handle's own made at its first write. The handle has `data` too (2.8): the
+// on a holder of the handle's own made at its first write. `data` (2.8) is the
 // resource's rows as `data` reads them, one backed source a name in a life, shared by its
 // handles. close() answers the handle's writes in flight `closed` and ends the handle; the
 // last closes the resource (`open.6`), its source disposed first, and the last of a process's
@@ -33,12 +33,14 @@ import { rule } from '../client/src/rule.ts'
 import { binds, worldOn } from '../client/src/world.ts'
 import { type OpenConfig, PIN_HINT, PROCESS_KEYS, openConfig, outside, unlike } from './config.ts'
 import { FeroError, refused } from '../client/src/error.ts'
+import { type Cluster } from '../client/src/cluster.ts'
 import { type Opened, open as openClient, theClient } from '../client/src/index.ts'
 import type { OpenOptions } from '../client/src/types.ts'
 import type { Holder } from '../client/src/opens.ts'
 import { SERVER_KEYS, badName, serverKey } from '../client/src/opening.ts'
 import { liveClient } from '../client/src/live.ts'
 import { pathOf } from '../client/src/key.ts'
+import { type Rows, isRows, sayRows } from '../client/src/shape.ts'
 import { sameBytes } from '../client/src/codec/num.ts'
 import { type Ack, type Handle } from '../client/src/handle.ts'
 import { type Asks, type Founding, type Main, currentMain, openingOf } from './main.ts'
@@ -46,7 +48,9 @@ import { checkOf } from './check.ts'
 import { methodsOf } from './handler/methods.ts'
 import { clientFor, runsNow, sayRuns, stageNow, startServer, startsNow } from './shared.ts'
 import { settingsNow } from './shell.ts'
+import { clusterOf } from './cluster.ts'
 import type { Data } from './backing.ts'
+import type { ServerClusterValue } from './types.ts'
 
 /** The keys a server's open takes: the resource's, and what the process's server starts with. */
 const TAKEN = ['server', 'listen', 'copies', 'standbys', 'methods', 'check', 'rows', ...PROCESS_KEYS]
@@ -56,6 +60,8 @@ export interface ServerOpened {
   readonly name: string
   /** The resource's rows, as `data` reads them: read-only, keyed by text. */
   readonly data: Data
+  /** The servers, and this process's own writes (cluster.ts). */
+  readonly cluster: Cluster<ServerClusterValue>
   /** The array form of a write: `f.set([k, 'stock'], 4)`, an own ask. */
   set(path: readonly unknown[], value: unknown, opts?: unknown): Handle<Ack>
   /** The array form of a remove: `f.remove([k])`, an own ask. */
@@ -81,7 +87,7 @@ const votersOf = (name: string, o: Readonly<Record<string, unknown>>, founding: 
   const k = outside(o, TAKEN)
   if (k !== undefined) return refused('config', name, { detail: `the option ${k}`, hint: SERVER_KEYS.includes(k) ? `Leave ${k} out: it is not built yet.` : `Leave ${k} out: a server's open takes ${TAKEN.join(', ')}.` })
   if (o['listen'] !== undefined && typeof o['listen'] !== 'boolean') return refused('config', name, { detail: 'listen that is not true or false' })
-  if (o['rows'] !== undefined && typeof o['rows'] !== 'boolean') return refused('config', name, { detail: 'rows that is not true or false' })
+  if (!isRows(o['rows'])) return refused('config', name, { detail: "rows that is not true, false or 'grouped'" })
   if (o['rows'] === false && o['methods'] !== undefined) return refused('config', name, { detail: 'methods with rows: false' })
   const copies = o['copies']
   // A group has three copies at most, and a server with none can not read or write yet (spec/DISK.md 6, D4).
@@ -156,14 +162,14 @@ const openHere = (name: string, o: Readonly<Record<string, unknown>>, c: OpenCon
   const stage = stageNow()
   const seeds = stage === null ? c.seeds(settingsNow()?.rendezvous) : { hosts: stage.settings.hosts }
   if (seeds instanceof FeroError) return Promise.reject(seeds)
-  const other = clash(name, c, ['project'])
+  const other = clash(name, c, ['project', 'memory'])
   if (other !== null) return Promise.reject(other)
   // The reading keys of another layer take the place of the call's (spec/READS.md pick 15).
   const keys = c.keys()
   if (keys instanceof FeroError) return Promise.reject(keys)
-  // The project is the process's. Hosts from another layer win, and the call's rendezvous is
+  // The project and the memory are the process's. Hosts from another layer win, and the call's rendezvous is
   // passed over then (SURFACE 5.7). A client beside a server looks where that server is found.
-  const { project: _, ...rest } = o
+  const { project: _, memory: _most, ...rest } = o
   const asks = { ...(seeds === undefined ? rest : { ...rest, hosts: undefined, rendezvous: undefined, ...seeds }), ...keys } as OpenOptions
   const opened = openClient(name, asks, worldOn() && stage === null ? theClient() : () => clientFor(c))
   if (asks.hosts === undefined && !worldOn()) sayRuns(opened)
@@ -199,7 +205,7 @@ const optionsOf = (name: string, o: Readonly<Record<string, unknown>>, founding:
   const methods = methodsOf(name, o['methods'])
   if (methods instanceof FeroError) return methods
   const check = checkOf(name, o['check'])
-  return check instanceof FeroError ? check : { rows: o['rows'] !== false, methods, check }
+  return check instanceof FeroError ? check : { rows: (o['rows'] ?? true) as Rows, methods, check }
 }
 
 /** Opens `name` on the main thread `m`. */
@@ -213,7 +219,7 @@ const openOn = (m: Main, name: string, o: Readonly<Record<string, unknown>>): Pr
   const options = openingOf(asks)
   const first = m.first(name)
   if (first !== undefined && first.rows !== rows) {
-    return Promise.reject(refused('config', name, { detail: `rows: ${String(rows)}, where its first open in this life gave rows: ${String(first.rows)}` }))
+    return Promise.reject(refused('config', name, { detail: `${sayRows(rows)}, where its first open in this life gave ${sayRows(first.rows)}` }))
   }
   // Node refuses plain writes, and holds them for a check, by what the first open gave it (METHODS pick 15).
   if (first !== undefined && (m.isOpen(name) ? methods !== null || check !== null : !sameBytes(options, first.options))) {
@@ -235,7 +241,7 @@ const openOn = (m: Main, name: string, o: Readonly<Record<string, unknown>>): Pr
 }
 
 /** The hint of a stream's `data`. */
-const NO_DATA = 'Publish with set(): a stream keeps no rows to read, and its log readers are not built yet.'
+const NO_DATA = 'Publish with set(): a stream keeps no rows to read. A client reads its records with changes().'
 
 /** Each server handle this process gave out, and whether it is still live: for `derive()`, which takes only those. */
 const handles = new WeakMap<object, { readonly name: string, readonly main: Main, live: () => boolean }>()
@@ -252,6 +258,8 @@ const handleOf = (m: Main, name: string): ServerOpened => {
   let gone = false
   /** The handle's holder in the life's client, made at its first write. */
   let holder: Holder | null = null
+  /** Its `cluster`, made at its first read. */
+  let cluster: Cluster<ServerClusterValue> | null = null
   /** What the handle answers once it, or its server, has ended. */
   const over = (what: string): FeroError => refused('closed', name, { detail: `${what} on a ${gone ? 'closed handle' : 'handle of a stopped server'}` })
   const issue = (steps: readonly unknown[] | FeroError, type: 'update' | 'remove', value: unknown, opts: unknown): Handle<Ack> | Error => {
@@ -260,7 +268,7 @@ const handleOf = (m: Main, name: string): ServerOpened => {
     const c = m.client()
     if (c === null) return new Error('fero: this server life has no client for its own writes: its shell gave none')
     // The line client routes every address to the line: the seed names no server.
-    holder ??= c.hold(c.resource(name, ['line']))
+    holder ??= c.hold(m.onLine(c, name))
     return c.write(holder, steps, type, value, opts) as Handle<Ack> | FeroError
   }
   const write = (path: unknown, verb: 'set' | 'remove', value: unknown, opts: unknown): Handle<Ack> => {
@@ -276,6 +284,7 @@ const handleOf = (m: Main, name: string): ServerOpened => {
       if (rule('stream-rows.2', () => m.first(name)?.rows === false, false)) throw refused('no-rows', name, { detail: 'data on a resource opened with rows: false', hint: NO_DATA })
       return m.data(name)
     },
+    get cluster() { return cluster ??= clusterOf(m, { name, closed: () => gone || m.ended, listening: () => {}, print: m.print }) },
     set: (path, value, opts) => write(path, 'set', value, opts),
     remove: (path, opts) => write(path, 'remove', undefined, opts),
     close: (): Promise<boolean> => {

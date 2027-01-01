@@ -14,7 +14,6 @@ import { FeroError } from '../../client/src/error.ts'
 import { slotOfStep } from '../../client/src/codec/slot.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 import { type Ack } from '../../client/src/handle.ts'
-import { DEEP } from '../../client/src/key.ts'
 import { type Answer } from '../../client/src/codec/answer.ts'
 import { P0, P1, answerOwn, brief, call, code, open, rowOfOwn, step, withMain } from './runs.ts'
 
@@ -59,50 +58,45 @@ test('a root call\'s write is an own ask in the run\'s stream, not the life\'s; 
 })
 
 test('the rooms\' S2: a handler\'s room.set is an own ask of a room write in the run\'s stream, and a write to one of its rows after it is the next number in the same stream and slot, so the leader takes them in the order made; the room write\'s Ack comes back with key [room] (spec/SURFACE.md 5.9, item 4)', async () => {
-  DEEP.add('orders')
-  try {
-    await withMain(async (line, m) => {
-      let w: PromiseLike<Ack> | null = null
-      let u: PromiseLike<Ack> | null = null
-      await open(line, m, {
-        fill(_v: unknown, ctx: Ctx) {
-          const room = (ctx.data as Record<string, { set(v: unknown): PromiseLike<Ack>, u9: { set(v: unknown): PromiseLike<Ack> } }>)[P1]!
-          w = room.set({ u1: 1, u2: 'x' })
-          u = room.u9.set(9)
-          const out = { ended: false }
-          Promise.all([w, u]).then(() => { out.ended = true }, () => { out.ended = true })
-          return out
-        },
-      })
-      await call(line, m, 0, 'fill', null)
-      const first = step(line, m)
-      assert.deepEqual(first.ends, [], 'the end waits for both')
-      assert.ok(first.own.length > 0 && first.own.every((o) => o.ask.kind === 'hint'), 'the client asks for its layout first')
-      await answerOwn(line, m, first.own)
-      const second = step(line, m)
-      assert.deepEqual(second.ends, [], 'the end still waits')
-      assert.equal(second.own.length, 2)
-      const [room, row] = second.own as [Own, Own]
-      assert.ok(room.ask.item?.kind === 'write' && row.ask.item?.kind === 'write')
-      const rw = room.ask.item.write
-      assert.deepEqual([rw.room, rw.change.type, rw.change.rows, rw.change.path, rw.change.value], [true, 'update', [P1], [], { u1: 1, u2: 'x' }])
-      assert.deepEqual([row.ask.item.write.room === true, row.ask.item.write.change.rows], [false, [P1, 'u9']])
-      // One stream, the run's, and one slot, the room's: the row write's number follows the room
-      // write's, so the leader judges it after.
-      assert.notEqual(room.ask.numbers.stream, m.client()?.session.id, 'the run\'s room write is in a stream of its own')
-      assert.equal(row.ask.numbers.stream, room.ask.numbers.stream)
-      assert.equal(slotOfStep(P1), slotOfStep(rowOfOwn(row) as string))
-      assert.equal(Number(row.ask.numbers.number), Number(room.ask.numbers.number) + 1)
-      assert.equal(await outcome(w!), 'waiting')
-      await answerOwn(line, m, [room, row])
-      const ack = await outcome(w!) as Ack
-      assert.deepEqual([ack.key, ack.version, ack.value], [[P1], versionText(0, 1 + room.ask.ask), undefined])
-      assert.deepEqual((await outcome(u!) as Ack).key, [P1, 'u9'])
-      assert.deepEqual(step(line, m).ends.map(brief), [['ended', { ended: true }]])
-    })
-  } finally {
-    DEEP.delete('orders')
-  }
+  await withMain(async (line, m) => {
+    let w: PromiseLike<Ack> | null = null
+    let u: PromiseLike<Ack> | null = null
+    await open(line, m, {
+      fill(_v: unknown, ctx: Ctx) {
+        const room = (ctx.data as Record<string, { set(v: unknown): PromiseLike<Ack>, u9: { set(v: unknown): PromiseLike<Ack> } }>)[P1]!
+        w = room.set({ u1: 1, u2: 'x' })
+        u = room.u9.set(9)
+        const out = { ended: false }
+        Promise.all([w, u]).then(() => { out.ended = true }, () => { out.ended = true })
+        return out
+      },
+    }, 0, 'grouped')
+    await call(line, m, 0, 'fill', null)
+    const first = step(line, m)
+    assert.deepEqual(first.ends, [], 'the end waits for both')
+    assert.ok(first.own.length > 0 && first.own.every((o) => o.ask.kind === 'hint'), 'the client asks for its layout first')
+    await answerOwn(line, m, first.own, null, true)
+    const second = step(line, m)
+    assert.deepEqual(second.ends, [], 'the end still waits')
+    assert.equal(second.own.length, 2)
+    const [room, row] = second.own as [Own, Own]
+    assert.ok(room.ask.item?.kind === 'write' && row.ask.item?.kind === 'write')
+    const rw = room.ask.item.write
+    assert.deepEqual([rw.room, rw.change.type, rw.change.rows, rw.change.path, rw.change.value], [true, 'update', [P1], [], { u1: 1, u2: 'x' }])
+    assert.deepEqual([row.ask.item.write.room === true, row.ask.item.write.change.rows], [false, [P1, 'u9']])
+    // One stream, the run's, and one slot, the room's: the row write's number follows the room
+    // write's, so the leader judges it after.
+    assert.notEqual(room.ask.numbers.stream, m.client()?.session.id, 'the run\'s room write is in a stream of its own')
+    assert.equal(row.ask.numbers.stream, room.ask.numbers.stream)
+    assert.equal(slotOfStep(P1), slotOfStep(rowOfOwn(row) as string))
+    assert.equal(Number(row.ask.numbers.number), Number(room.ask.numbers.number) + 1)
+    assert.equal(await outcome(w!), 'waiting')
+    await answerOwn(line, m, [room, row])
+    const ack = await outcome(w!) as Ack
+    assert.deepEqual([ack.key, ack.version, ack.value], [[P1], versionText(0, 1 + room.ask.ask), undefined])
+    assert.deepEqual((await outcome(u!) as Ack).key, [P1, 'u9'])
+    assert.deepEqual(step(line, m).ends.map(brief), [['ended', { ended: true }]])
+  })
 })
 
 test('a method call from a handler is an own ask in the run\'s stream, and its value is the handler\'s', async () => {

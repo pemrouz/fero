@@ -7,7 +7,7 @@ import type { Ctx } from '../../client/src/types.ts'
 import { ANSWERS, FRESH } from '../items.ts'
 import type { Own } from './entries.ts'
 import { type Script, answer, answerItem, aroundMain, freshEnded, settle, take } from './stub.ts'
-import { Rows } from './rowstore.ts'
+import { type Change, Rows } from './rowstore.ts'
 import { answerOwn, call, code, open, step } from './runs.ts'
 import { Client } from '../../client/src/client.ts'
 import { type SlotAt } from '../../client/src/codec/cursor.ts'
@@ -34,7 +34,8 @@ export class Rig {
   #ask = 0
   /** What the call's first step ended and asked. */
   first: ReturnType<typeof step> = { ends: [], own: [] }
-  constructor(line: Script, m: Main) { this.line = line; this.m = m }
+  readonly #grouped: boolean
+  constructor(line: Script, m: Main, grouped: boolean) { this.line = line; this.m = m; this.#grouped = grouped }
 
   /** Calls `go` on the root, and its first own ask's hints are answered: gives the own asks then made. */
   async start(): Promise<Own[]> {
@@ -42,7 +43,7 @@ export class Rig {
     this.first = step(this.line, this.m)
     const first = this.first.own
     if (!first.some((o) => o.ask.kind === 'hint')) return first
-    await answerOwn(this.line, this.m, first)
+    await answerOwn(this.line, this.m, first, null, this.#grouped)
     return step(this.line, this.m).own
   }
 
@@ -63,7 +64,7 @@ export class Rig {
   step(): ReturnType<typeof step> { return step(this.line, this.m) }
 
   /** The copy takes `changes`, told as to a thread that listens to nothing. */
-  async rowsCome(...changes: (readonly [string, unknown])[]): Promise<void> { await this.turn(...this.rows.items(changes, 'lean')) }
+  async rowsCome(...changes: Change[]): Promise<void> { await this.turn(...this.rows.items(changes, 'lean')) }
 
   /** Point `n` ends. */
   async point(n: number, reached = true): Promise<void> { await this.turn([FRESH, freshEnded(n, reached)]) }
@@ -87,13 +88,13 @@ export class Rig {
   get reads(): number { return this.line.calls.filter((c) => c.call === 'read').length }
 }
 
-/** `go` a method, on the rig. */
-export const withRig = (go: (ctx: Ctx) => unknown, fn: (x: Rig) => Promise<void>): Promise<void> => {
+/** `go` a method, on the rig; its resource's rows in groups or not. */
+export const withRig = (go: (ctx: Ctx) => unknown, fn: (x: Rig) => Promise<void>, rows: true | 'grouped' = true): Promise<void> => {
   let rig: Rig | null = null
   return aroundMain({ client: (o) => new Client({ ...o, project: 'shop', lease: false }), now: () => rig?.now ?? 1_000 }, async (line, m) => {
-    rig = new Rig(line, m)
+    rig = new Rig(line, m, rows === 'grouped')
     line.answer = (_res, q) => (rig as Rig).rows.answer(q)
-    await open(line, m, { go: (_v: unknown, ctx: Ctx) => go(ctx), other: () => null })
+    await open(line, m, { go: (_v: unknown, ctx: Ctx) => go(ctx), other: () => null }, 0, rows)
     await fn(rig)
   })
 }

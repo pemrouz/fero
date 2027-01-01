@@ -57,6 +57,7 @@ export interface Ask {
   readonly key: Key
   /** A bare mark's output slot; any other ask's slot is its key's. */
   readonly slot?: number
+  readonly method?: string | undefined
   readonly items?: Attempt['items']
   /** What it asks, encoded once by the verb (`write-surface.2`). */
   readonly body: AskBody
@@ -208,7 +209,7 @@ export class Attempts {
       name: { stream: stream.id, call },
       resource: res.name, holder, until: now + (ask.timeout ?? WRITE_MS), timed: ask.timeout !== undefined, retry: ask.retry === true, queued: -1, place: null, copies: 0, state: 'line', at: now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0, where: null,
       // A log reader not open yet holds the writes made after its call to its selection (`changes.1`). Off, none waits.
-      held: rule('changes.1', () => this.#reads.logs.holdOf(res.name, slot), null), reader: ask.reader,
+      held: rule('changes.1', () => this.#reads.logs.holdOf(res.name, slot), null), reader: ask.reader, method: ask.method, told: null,
       // Once: a write past its `timeout` still has its answer to come.
       end: (ok, value) => {
         if (handle.settled) return
@@ -217,6 +218,7 @@ export class Attempts {
       },
     }
     this.#open.push(a)
+    this.#net.outcomes.pulse.beat()
     if (lined) this.#line.push(a)
     else this.#goes(a, queued)
     this.#net.poke()
@@ -497,7 +499,9 @@ export class Attempts {
       else if (a.left) {
         if (!a.timed) continue
         a.timed = false
-        a.end(false, pastDeadline(a))
+        a.told = pastDeadline(a)
+        this.#net.outcomes.pulse.beat()
+        a.end(false, a.told)
       } else if (rule('admission-credits.2', () => true, false)) {
         this.#end(a, false, refused('timeout', a.resource, { key: keyOf(a), attempt: a.name, hint: NEVER_LEFT, detail: `never sent within ${a.timed ? 'its timeout' : '10 s'}` }), true)
       }
@@ -557,14 +561,15 @@ export class Attempts {
    * One answer to a copy of `a`, by 2.4's table. Only the latest copy's counts
    * (`client-sessions.1`). A LinkFault leaves the copy out on the link, which is then lost.
    */
-  answer(link: Link, { attempt: a, copy, check }: SentCopy, ans: Answer): void {
+  answer(link: Link, { attempt: a, copy, check }: SentCopy, told: Answer): void {
     // A version rides a done answer to a write, but for a skipped one and a bare mark's (SHAPES 7.5 field 4).
-    if (ans.code === DONE && a.kind === 'write' && ans.version === null && !ans.skipped) throw new LinkFault('a write\'s done with no version')
-    if (ans.code === DONE && a.kind === 'mark' && ans.version !== null) throw new LinkFault('a bare mark\'s done with a version')
+    if (told.code === DONE && a.kind === 'write' && told.version === null && !told.skipped) throw new LinkFault('a write\'s done with no version')
+    if (told.code === DONE && a.kind === 'mark' && told.version !== null) throw new LinkFault('a bare mark\'s done with a version')
     // A batch's done carries its list, one version an item; a repeat's may have none (2.25).
-    const many = ans.code === DONE && a.items !== undefined && a.items.length > 1 ? a.items : null
-    const acks = many === null ? null : acksOf(many, ans.result, (key, v, result) => new Ack(key, v, false, a.name, result))
-    if (many !== null && acks === null) throw new LinkFault('a batch\'s done whose list is not one version an item')
+    const many = told.code === DONE && a.items !== undefined && a.items.length > 1 ? a.items : null
+    const list = many === null ? null : acksOf(many, told.result, (key, v, result) => new Ack(key, v, false, a.name, result))
+    // What it wrote is seen and waited for at the newest: its own version is its last item's.
+    const ans = list?.newest == null ? told : { ...told, version: list.newest }
     const res = this.#opens.get(a.resource)
     // A server holds every later link to the id the first check gave (`soft-directory.13`), so
     // one that names another took an ask that was not its own.
@@ -594,13 +599,16 @@ export class Attempts {
     const onLine = this.#links.line !== null
     switch (ans.code) {
       case DONE:
+        // A server that does not lead passes the copy on, and its `done` does not say so. With no leader
+        // known it is asked who leads, or each later write would go through it too.
+        if (!onLine && group !== null && res !== undefined && routes?.leader(group) === null) this.#opens.check(res, link)
         a.stream.onWrote?.(wroteOf(a, ans), a.kind === 'call')
         if (a.kind === 'call') this.#end(a, true, ans.result?.value, false)
         else {
           const at = ans.version
           // A batch's Acks were read above, from its list; one of one item is its write's.
           const one = ackOf(a.key, ans, a.body, a.name)
-          const ack = acks ?? (a.items === undefined ? one : [one])
+          const ack = list?.acks ?? (a.items === undefined ? one : [one])
           // Under a selection here, its handle waits until the selection has its version. Off, it
           // ends at the answer. A write's key rides in its body; its text names the row.
           const [row] = a.key
@@ -713,6 +721,7 @@ export class Attempts {
     if (a.slot !== null && a.life === a.stream.life && state !== 'line') a.stream.settle(a.resource, a.slot, a.number, hole)
     if (place !== null) this.#freed(place)
     if (this.#notNow.size > 0) this.resend((b) => b.at === Infinity && before(a, b) && !this.#waitsCall(b))
+    this.#net.outcomes.ended(a, ok, value)
     if (!waits) a.end(ok, value)
     this.#fromLine()
   }
@@ -721,10 +730,10 @@ export class Attempts {
    * Ends each attempt `which` names with no answer: outcome `unknown` once a copy of it left,
    * `refused` before. Its number is a hole, but told `unknown`, as its stream ended: that is forgotten with it.
    */
-  drop(which: (a: Attempt) => boolean, code: string, detail: string): void {
+  drop(which: (a: Attempt) => boolean, code: string, detail: string, hint?: string): void {
     for (const a of this.#open) {
       if (a.state === 'done' || !which(a)) continue
-      const error = new FeroError({ code, outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: keyOf(a), attempt: a.name, detail })
+      const error = new FeroError({ code, outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: keyOf(a), attempt: a.name, detail, ...(hint === undefined ? {} : { hint }) })
       this.#end(a, false, error, code !== 'unknown')
     }
   }

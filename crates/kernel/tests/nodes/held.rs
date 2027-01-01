@@ -1,7 +1,7 @@
 //! N-held: a picture built across steps (client/DESIGN.md 2.10, "A picture
 //! across steps"; server/DESIGN.md 2.11, "Pictures").
 
-use super::subs::{end_msg, sub_msg, whole};
+use super::subs::{self, end_msg, sub_msg, whole};
 use super::*;
 use wire::change::put_steps;
 
@@ -131,9 +131,14 @@ impl T {
     /// Link `link` a client's, its frames kept, and its whole resource's
     /// `SUB` of group 0 sent on it.
     fn watch(&mut self, link: u32) {
+        self.watch_at(link, &whole(1, 0));
+    }
+
+    /// As `watch`, of what `sub` names.
+    fn watch_at(&mut self, link: u32, sub: &[u8]) {
         self.client(link);
         self.watched = Some((link, Vec::new()));
-        assert_eq!(self.frame(link, &framed(&whole(1, 0), 1)), []);
+        assert_eq!(self.frame(link, &framed(sub, 1)), []);
     }
 
     /// Rounds until the watched link's picture has gone and nothing more
@@ -224,6 +229,49 @@ fn n_held_writes_while_a_picture_is_part_sent_reach_it_once() {
     seqs.dedup();
     assert_eq!((seqs.len(), w.seqs.len()), (after, after), "each write once");
     assert_eq!(w.state, t.rows0(), "the client's rows are the group's");
+    assert_eq!(t.node.pictures(), (0, 0), "the hold and its copies went");
+    t.done();
+}
+
+/// A room's picture walks the room's rows alone (spec/GROUPED.md part 3).
+/// Part sent, it saves a row of its own before a write changes it, and
+/// none of another room's, and holds its rows as they stood at its start;
+/// one made since comes as a `DELTA` after it.
+#[test]
+fn n_held_a_room_s_picture_is_of_its_own_rows() {
+    let mut t = T::dialed(Dials { queue_cap: 12 << 10, ..DIALS });
+    t.gain(0, 1);
+    t.client(3);
+    let (p, q) = subs::parts0();
+    // A stream's numbers are a slot's, so each room counts its own.
+    let (mut n, mut m) = (0, 0);
+    for k in 0..6 {
+        t.fill(3, &p, &names(50 * k..50 * (k + 1)), 100, &mut n);
+        t.fill(3, &q, &names(50 * k..50 * (k + 1)), 100, &mut m);
+    }
+    let of = |p: &str, mut rows: Rows| {
+        let room = [&[2, 1, 1], p.as_bytes()].concat();
+        rows.retain(|key, _| key.starts_with(&room));
+        rows
+    };
+    let start = of(&p, t.rows0());
+    assert_eq!(start.len(), 300);
+    t.watch_at(4, &sub_msg(1, id(), wire::flow::PARTITION, wire::flow::STATE, 0, &[], Some(&p)));
+    let mut w = Watcher::default();
+    t.drive(&mut w, &mut |t, round| match round {
+        2 => {
+            t.fill(3, &q, &names(0..300), 60, &mut m);
+            assert_eq!(t.node.pictures(), (1, 0), "no row of another room is saved");
+        }
+        3 => {
+            t.fill(3, &p, &names(290..310), 70, &mut n);
+            assert_eq!(t.node.pictures(), (1, 10), "the room's rows not yet walked are");
+        }
+        _ => {}
+    });
+    assert_eq!(w.ends, [], "no END");
+    assert_eq!(w.rows, start, "the picture holds the room's rows as they stood at its start");
+    assert_eq!(w.state, of(&p, t.rows0()), "the client's rows are the room's");
     assert_eq!(t.node.pictures(), (0, 0), "the hold and its copies went");
     t.done();
 }
@@ -555,27 +603,26 @@ fn n_held_a_walk_stopped_at_the_bound_asks_for_a_step() {
 /// A picture of one row finds it by its key: a one-time read and a
 /// partition's link in a resource of one level walk one place whatever the
 /// group holds, a row removed is one place with nothing to write, and a
-/// key never written is none. Once a key has two steps a partition may
-/// hold more rows than one, and the walk is the whole group's.
+/// key never written is none.
 #[test]
 fn n_held_a_picture_of_one_row_walks_one_place() {
-    let mut t = T::dialed(DIALS);
+    let mut t = T::dialed_as(DIALS, &[8, 0]);
     t.gain(0, 1);
     t.client(3);
     let parts: Vec<String> = (0..).map(|k| format!("p{k}")).filter(|p| slot(p) < 2048).take(1201).collect();
     let (gone, parts) = parts.split_last().unwrap();
     let mut n = 0;
-    let mut one = |p: &str, row: &'static str, remove: bool| {
+    let mut one = |p: &str, remove: bool| {
         n += 1;
-        W { part: p.into(), row, remove, value: 7, stream: 1000 + n, ..w(n, 0, 1).plain() }
+        W { part: p.into(), row: "", remove, value: 7, stream: 1000 + n, ..w(n, 0, 1).plain() }
     };
-    let asks: Vec<W> = parts.iter().map(|p| one(p, "", false)).collect();
+    let asks: Vec<W> = parts.iter().map(|p| one(p, false)).collect();
     for chunk in asks.chunks(400) {
         t.send(3, chunk);
         t.ack(T::key(0));
     }
-    let (first, dead, last) = (&parts[0], &parts[700], &parts[1199]);
-    t.send(3, &[one(dead, "", true)]);
+    let dead = &parts[700];
+    t.send(3, &[one(dead, true)]);
     t.ack(T::key(0));
     t.client(4);
     let mut sub = 0;
@@ -604,14 +651,10 @@ fn n_held_a_picture_of_one_row_walks_one_place() {
         put_steps(&mut b, &steps.iter().map(|s| Step::Text(s)).collect::<Vec<_>>());
         b
     };
-    for p in [first, last] {
+    for p in [&parts[0], &parts[1199]] {
         assert_eq!(read(&mut t, p), (vec![key(&[p])], 1), "{p}");
     }
     assert_eq!(read(&mut t, dead), (vec![], 1), "a row removed");
     assert_eq!(read(&mut t, gone), (vec![], 0), "a key never written");
-    t.send(3, &[one(last, "r", false)]);
-    t.ack(T::key(0));
-    assert_eq!(read(&mut t, last), (vec![key(&[last]), key(&[last, "r"])], 1201), "a partition of two rows");
-    assert_eq!(read(&mut t, first), (vec![key(&[first])], 1201));
     t.done();
 }

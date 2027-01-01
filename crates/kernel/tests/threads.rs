@@ -47,7 +47,7 @@ mod fresh;
 mod in_part;
 mod lapses;
 mod lost;
-use common::KNOWN;
+use common::{options_of, IN_GROUPS, KNOWN};
 
 extern crate alloc;
 
@@ -345,7 +345,14 @@ impl T {
 
     /// Form 10: group `group` of `name`, numbered `number`.
     fn open(&mut self, number: u64, group: u16, name: &str) {
-        self.form(&Hand::Open { resource: number, group, id: id(name), founds: false, name, options: &[8, 0] });
+        self.form(&Hand::Open {
+            resource: number,
+            group,
+            id: id(name),
+            founds: false,
+            name,
+            options: options_of(name),
+        });
         self.holds.push((number, group));
     }
 
@@ -548,12 +555,13 @@ fn row_1_a_resource_s_two_groups_are_never_on_one_thread() {
     assert!(a.node.group(ORDERS_NO, 0).is_some() && a.node.group(ORDERS_NO, 1).is_none());
     assert!(b.node.group(ORDERS_NO, 1).is_some() && b.node.group(ORDERS_NO, 0).is_none());
     // The other group on a thread that holds one.
-    let o = Hand::Open { resource: ORDERS_NO, group: 1, id: id(ORDERS), founds: false, name: ORDERS, options: &[8, 0] };
+    let o =
+        Hand::Open { resource: ORDERS_NO, group: 1, id: id(ORDERS), founds: false, name: ORDERS, options: IN_GROUPS };
     let again = catch_unwind(AssertUnwindSafe(|| a.node.step(NodeIn::Hand(o), &mut a.tape, &mut a.out)));
     assert!(again.is_err(), "a thread that holds group 0 takes group 1 of the same resource");
     assert!(matches!(a.events().last(), Some(tape::Event::Hand(Hand::Open { group: 1, .. }))));
     // Call 8 on a thread: the hub hands form 10 in its place.
-    let open = LineCall::Open { name: ITEMS, options: &[8, 0] };
+    let open = LineCall::Open { name: ITEMS, options: IN_GROUPS };
     let called = catch_unwind(AssertUnwindSafe(|| b.node.step(NodeIn::Line(open), &mut b.tape, &mut b.out)));
     assert!(called.is_err(), "call 8 on a thread of `Threads::Group`");
     assert!(matches!(b.events().last(), Some(tape::Event::Open { .. })));
@@ -796,6 +804,7 @@ fn row_10_one_kind_10_a_resource_with_both_halves_and_no_kind_2_before_it() {
         r.take(4).unwrap();
     }
     assert_eq!(r.varint().unwrap(), 2 + 3, "kind 10's rows: group 0's two and group 1's three");
+    assert_eq!(r.u8().unwrap(), 2, "and that they are in groups");
     assert!(r.is_done());
     w.done();
 }
@@ -2257,9 +2266,9 @@ fn hubbed(rows: u64) -> (hub::Line, Hubbed) {
     (line, door)
 }
 
-/// Call 8's open input, its options `{}`.
+/// Call 8's open input, its options as a test opens `name`.
 fn open_input(name: &str) -> Vec<u8> {
-    open_with(name, &[8, 0])
+    open_with(name, options_of(name))
 }
 
 /// The same with the options `options`, a value's bytes.

@@ -350,7 +350,7 @@ impl FullWorld {
         let mut copies = Vec::new();
         for &(k, _) in &live {
             for t in &self.servers[ix(k)].threads {
-                for (key, _) in t.node.copies() {
+                for (key, _) in t.node.copies().filter(|c| self.can_open(c.0 .0)) {
                     if let Some(c) = t.node.config(key) {
                         copies.push((k, key, c, t.node.placement(key)));
                     }

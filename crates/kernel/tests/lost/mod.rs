@@ -1,7 +1,7 @@
 //! A table lost to another server start (spec/DISK.md 2.6), its groups on
 //! threads of their own: what `tests/nodes/lost.rs` cannot show on one Node.
 
-use common::saves;
+use common::{saves, NO_ROWS};
 use kernel::opens::{KEEP, WRITE};
 use wire::code::DISK_FULL;
 
@@ -15,7 +15,7 @@ fn founder_lost(applied: bool) -> T {
     let key = (id(ORDERS), 0);
     let (mut home, mut other) = (T::new(1), two().1);
     let open =
-        Hand::Open { resource: ORDERS_NO, group: 0, id: id(ORDERS), founds: true, name: ORDERS, options: &[8, 0] };
+        Hand::Open { resource: ORDERS_NO, group: 0, id: id(ORDERS), founds: true, name: ORDERS, options: IN_GROUPS };
     home.form(&open);
     let (p, term) = (home.peers.helper(), home.view(key).term);
     let (from, me) = (home.peers.id(p), home.peers.me_id());
@@ -84,15 +84,17 @@ fn a_group_lost_in_the_middle_of_its_load_keeps_what_its_open_gave_it() {
     let (lapsed, live, p) = (session(0, 1), session(0, 2), part(0));
     let key = tape::Group { resource: id(ORDERS), group: 0 };
     let mut first = T::new(1);
-    let ask = |t: &mut T, ask, who, number| {
-        t.send(LINK, &write(ask, ORDERS, &[&p, "r"], who, number));
+    // A stream's row key is its partition alone.
+    let ask = |t: &mut T, ask, who, number, rows| {
+        let key = [&p[..], "r"];
+        t.send(LINK, &write(ask, ORDERS, &key[..1 + usize::from(rows)], who, number));
         t.commit(ORDERS, 0);
         t.said()
     };
     first.form(&opened(true));
     first.gain(ORDERS, 0);
     first.client(LINK);
-    assert_eq!(ask(&mut first, 1, lapsed, 1), [(LINK, 1, DONE)]);
+    assert_eq!(ask(&mut first, 1, lapsed, 1, true), [(LINK, 1, DONE)]);
     let save = saves::save(key, |i| {
         first.step(i);
         first.out.save.take().unwrap()
@@ -127,13 +129,13 @@ fn a_group_lost_in_the_middle_of_its_load_keeps_what_its_open_gave_it() {
         t.gain(ORDERS, 0);
         t.client(LINK);
         let code = |code| if full { DISK_FULL } else { code };
-        assert_eq!(ask(&mut t, 2, lapsed, 2), [(LINK, 2, code(LAPSED))], "{what}");
-        assert_eq!(ask(&mut t, 3, live, 1), [(LINK, 3, code(DONE))], "{what}");
+        assert_eq!(ask(&mut t, 2, lapsed, 2, rows), [(LINK, 2, code(LAPSED))], "{what}");
+        assert_eq!(ask(&mut t, 3, live, 1, rows), [(LINK, 3, code(DONE))], "{what}");
     }
 }
 
 /// Orders' home group opened, to keep its rows or none.
 fn opened(rows: bool) -> Hand<'static> {
-    let options: &[u8] = if rows { &[8, 0] } else { &[8, 1, 4, b'r', b'o', b'w', b's', wire::value::FALSE] };
+    let options: &[u8] = if rows { IN_GROUPS } else { NO_ROWS };
     Hand::Open { resource: ORDERS_NO, group: 0, id: id(ORDERS), founds: false, name: ORDERS, options }
 }

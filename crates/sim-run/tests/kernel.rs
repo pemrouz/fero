@@ -126,8 +126,10 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // tables asks for a fresh read, in one of `tests/nodes/fresh.rs`;
     // `shape-rule.1`, as no world writes below a missing parent, in one of
     // `tests/parents.rs`; the two `app-judging` ids, as no resource of a
-    // world has a check, in one of `tests/nodes/check.rs`.
-    let undrawn: [&str; 21] = [
+    // world has a check, in one of `tests/nodes/check.rs`;
+    // `resource-shape.1`, as every open of a world says one shape, in one of
+    // `tests/nodes/shape.rs`.
+    let undrawn: [&str; 22] = [
         "app-judging.1",
         "app-judging.2",
         "field-guards.1",
@@ -147,6 +149,7 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "presence-rows.5",
         "presence-rows.6",
         "raft-readindex.4",
+        "resource-shape.1",
         "shape-rule.1",
         "stream-rows.1",
     ];

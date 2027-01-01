@@ -25,7 +25,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 /** Some configurations of the world, 200 seeds each, each seed's line the kept one (world/sweep/). */
 const kept = (threads, configs, name = 'kept') => `node world/sweep.ts --kept --threads ${threads} --configs ${configs} --seeds 1..200 --jobs 3 --out target/world/${name}-${threads}`
 const FIRST = 'base,methods,lapse,disk,crash,two', REST = 'solo,derive,behind,cut,cut-one,churn,text-key'
-/** `grow`, `short`, `quiet`, `directory`, `pace`, `reads`, `checked` and `judge`, the worlds of growth, a full disk, quiet groups, the soft directory, slow readers, fresh ones, an app's check and every kind of write (spec/HEAL.md 5.1, spec/SURFACE.md 5.1, spec/READS.md, spec/RULES.md), 200 seeds green: their lines are not kept yet. */
+/** `grow`, `short`, `quiet`, `directory`, `pace`, `reads`, `checked`, `judge`, `grouped`, `past` and `derive-rows`, the worlds of growth, a full disk, quiet groups, the soft directory, slow readers, fresh ones, an app's check, every kind of write, rooms, the past and a deriver's rows (spec/HEAL.md 5.1, spec/SURFACE.md 5.1, spec/READS.md, spec/RULES.md, spec/GROUPED.md, spec/PAST.md, server/derive/DESIGN.md), 200 seeds green: their lines are not kept yet. */
 const green = (config, threads) => `node world/sweep.ts --threads ${threads} --configs ${config} --seeds 1..200 --jobs 3 --out target/world/${config}-${threads}`
 /** The root several servers share (spec/DISK.md 5.1). */
 const sharedRoot = (threads) => `node world/run.ts --config shared-root --seeds 1..200 --threads ${threads}`
@@ -47,7 +47,7 @@ const GATES = [
   { id: 'clock-lint', set: 'quick', run: 'node tools/clock-lint.mjs', ends: 'ok clock-lint' },
   { id: 'kernel-switch', set: 'quick', run: 'node tools/kernel-switch.mjs', ends: 'ok kernel-switch' },
   { id: 'crates', set: 'quick', run: 'node tools/crates-gate.mjs', ends: 'ok crates-gate' },
-  { id: 'typecheck', set: 'quick', run: 'node tools/typecheck.mjs client server cli world examples perf/addon types', ends: 'ok typecheck' },
+  { id: 'typecheck', set: 'quick', run: 'node tools/typecheck.mjs client server cli debug world examples perf/addon types', ends: 'ok typecheck' },
   // Rust.
   { id: 'fmt', set: 'quick', run: 'cargo fmt --check' },
   { id: 'source-rules', set: 'quick', cargo: true, run: 'cargo test -q --release --test rules' },
@@ -55,7 +55,7 @@ const GATES = [
   { id: 'clippy-kernel', set: 'full', cargo: true, run: 'cargo clippy -q -p kernel -- -D warnings && cargo clippy -q -p kernel --features switch -- -D warnings && cargo clippy -q -p kernel --all-targets -- -D warnings' },
   { id: 'test', set: 'full', cargo: true, run: 'cargo test -q --release --no-fail-fast' },
   { id: 'test-kernel', set: 'full', cargo: true, run: 'cargo test -q --release -p kernel' },
-  { id: 'alloc', set: 'full', cargo: true, run: 'cargo test -q --release -p kernel --features switch,tally --test alloc --test members_room' },
+  { id: 'alloc', set: 'full', cargo: true, run: 'cargo test -q --release -p kernel --features switch,tally --test alloc --test members_room --test rooms' },
   // flow's tables with its check that a seal passes over no subscription with work, as the world builds it.
   { id: 'flow-tally', set: 'full', cargo: true, run: 'cargo test -q --release -p flow --features tally' },
   { id: 'raft', set: 'full', cargo: true, run: 'cargo run -q --release -p raft-harness --bin raft-datadriven', ends: 'ok raft: 41 of 41 etcd files' },
@@ -71,6 +71,7 @@ const GATES = [
   { id: 'bite', set: 'full', run: 'node tools/bite.mjs', ends: 'ok bite' },
   { id: 'ts-server', set: 'full', cargo: true, run: tsTests('server/test/*.test.ts') },
   { id: 'ts-cli', set: 'full', cargo: true, run: tsTests('cli/test/*.test.ts') },
+  { id: 'ts-debug', set: 'full', cargo: true, run: tsTests('debug/test/*.test.ts') },
   { id: 'ts-world', set: 'full', cargo: true, run: tsTests('world/**/*.test.ts') },
   { id: 'world-group', set: 'full', cargo: true, run: kept('group', FIRST), ends: 'ok sweep' },
   { id: 'world-one', set: 'full', cargo: true, run: kept('one', FIRST), ends: 'ok sweep' },
@@ -92,6 +93,12 @@ const GATES = [
   { id: 'world-checked-one', set: 'full', cargo: true, run: green('checked', 'one'), ends: 'ok sweep' },
   { id: 'world-judge-group', set: 'full', cargo: true, run: green('judge', 'group'), ends: 'ok sweep' },
   { id: 'world-judge-one', set: 'full', cargo: true, run: green('judge', 'one'), ends: 'ok sweep' },
+  { id: 'world-grouped-group', set: 'full', cargo: true, run: green('grouped', 'group'), ends: 'ok sweep' },
+  { id: 'world-grouped-one', set: 'full', cargo: true, run: green('grouped', 'one'), ends: 'ok sweep' },
+  { id: 'world-past-group', set: 'full', cargo: true, run: green('past', 'group'), ends: 'ok sweep' },
+  { id: 'world-past-one', set: 'full', cargo: true, run: green('past', 'one'), ends: 'ok sweep' },
+  { id: 'world-derive-rows-group', set: 'full', cargo: true, run: green('derive-rows', 'group'), ends: 'ok sweep' },
+  { id: 'world-derive-rows-one', set: 'full', cargo: true, run: green('derive-rows', 'one'), ends: 'ok sweep' },
   { id: 'world-io-group', set: 'full', cargo: true, run: ioForm('group'), ends: 'ok full wipe: 200 seeds' },
   { id: 'world-io-one', set: 'full', cargo: true, run: ioForm('one'), ends: 'ok full wipe: 200 seeds' },
   { id: 'world-directory-group', set: 'full', cargo: true, run: green('directory', 'group'), ends: 'ok sweep' },

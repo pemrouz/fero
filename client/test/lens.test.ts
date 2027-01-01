@@ -146,7 +146,7 @@ test('C1: isTaken() is each word the lens hands to no method, read from its own 
   assert.ok(words.length > 45, `${words.length} words`)
   const called: string[] = []
   const no = (): never => { throw new Error('a verb') }
-  const host: LensHost = { name: 'orders', every: true, write: no, touch: no, get: no, connect: no, changes: no,
+  const host: LensHost = { name: 'orders', every: true, write: no, touch: no, get: no, connect: no, changes: no, past: no,
     call: (_steps, method) => { called.push(String(method)) } }
   for (const path of [['k'], []]) {
     for (const w of [...words, 'sell', 'toString']) {

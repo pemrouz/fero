@@ -47,7 +47,7 @@ use rule::rule;
 use wire::answer::{put_answer, put_check_answer, put_granted, Answer as Said, Group as CheckGroup, Member, Run};
 use wire::answer::{Grant, DONE, NO_LEADER_HINT, WRONG_CLUSTER};
 use wire::ask::{ask as read_ask, Ask, AskKind, AskParts, Item};
-use wire::code::{METHODS_ONLY, RETRY};
+use wire::code::{BAD_PATH, METHODS_ONLY, RETRY};
 use wire::frame::{self, ANSWER, ASK, CAP, CREDIT, END, HEAD, SUB};
 use wire::line::call::OPEN;
 use wire::line::item;
@@ -279,7 +279,8 @@ impl Node {
         // holder from here (2.13; step 6), and a client's go there straight.
         let root = a.kind == AskKind::Call && a.rows.slot(SLOT_MASK).is_none();
         let here = link & LOCAL != 0 || a.kind == AskKind::Hint || root;
-        if let Some(l) = self.resources[&number].lost.as_ref().filter(|l| !here || !l.goes_on()) {
+        let r = &self.resources[&number];
+        if let Some(l) = r.lost.as_ref().filter(|l| !here || !l.goes_on()) {
             let on = l.goes_on();
             let holder = self.holder_of(number).map(String::from);
             let said = match holder.as_deref() {
@@ -288,6 +289,17 @@ impl Node {
                 None => said(a.ask, NO_LEADER),
             };
             self.answer_with(link, &said, owed.then_some(number), None, out);
+            return;
+        }
+        // One whose log says other rows than this server's open closes here.
+        if r.differs() {
+            self.answer_code(link, a.ask, NO_LEADER, owed.then_some(number), out);
+            return;
+        }
+        // Each key has a row of as many steps as the log says, whoever
+        // leads; no record, as below.
+        if rule!("resource-shape.1", !r.shape.is_in(a.fits), off = false) {
+            self.answer_code(link, a.ask, BAD_PATH, owed.then_some(number), out);
             return;
         }
         // 2. A hint: done, with field 12.
@@ -693,7 +705,7 @@ impl Node {
             CheckGroup { number: 0, incarnation: 0, members: &members, leader: self.hint_of(r, 0, &hint) },
             CheckGroup { number: 1, incarnation: 0, members: &members, leader: self.hint_of(r, 1, &hint) },
         ];
-        put_check_answer(out, &r.id, VERSION, 0, &LAYOUT, &groups);
+        put_check_answer(out, &r.id, (VERSION, 0), &LAYOUT, &groups, r.shape);
     }
 
     /// Puts `msg`, one whole message, in this step's frame to `link`, or in

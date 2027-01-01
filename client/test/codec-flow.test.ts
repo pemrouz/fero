@@ -66,6 +66,8 @@ test('SUB: every selector and mode slice 1 reads round trips; the rest are refus
     [sub({ selector: ONE_READ, key: ['u1'], cursor: [at(3, 0, 1)], word: true }), 'BadFlags', 'a one-time read that asks the word'],
     [sub({ mode: LOG, cursor: [at(3, 0, 1)], word: true }), 'BadFlags', 'a deriver\'s link that asks the word'],
     [sub({ word: true }), 'BadCursor', 'the word asked with no place'],
+    [sub({ selector: ONE_READ, key: ['u1'], past: true }), 'BadFlags', 'a one-time read that is a past\'s'],
+    [sub({ past: true }), 'BadFlags', 'a whole resource\'s link that is a past\'s'],
     [sub({ selector: PARTITION, key: ['eu'], word: true }), 'BadCursor', 'the word asked with no place, on a partition'],
   ]
   for (const [s, why, what] of cases) putRefuses(putSub, s, why, what)
@@ -129,8 +131,12 @@ test('SUB: a log read (selector 4) round trips with each start and end; its refu
     sub(log({ rows: [], start: { kind: 'earliest' } }), { group: 1, sub: 2 ** 53 - 1 }),
     // A whole's place, given to the root or a row, as a start and as an end.
     sub(log({ rows: [], end: { kind: 'entry', at: entry(0, 301, 2) } }), { at: entry(0, 300, 5) }), sub(log({ end: { kind: 'entry', at: entry(1, 9) } }), { at: entry(0, 300) }),
+    // A past's (spec/PAST.md pick 9), its end of none where its start is.
+    sub(log({ rows: ['eu', 7], start: { kind: 'version', version: { epoch: 0, seq: 12 } } }), { past: true }), sub(log({ path: ['name'], end: { kind: 'place', place: [] } }), { ...placed, past: true }),
   ]) assert.deepEqual(again(putSub, readSub, s), s)
   const cases: [Sub, Why, string][] = [
+    [sub(log({ rows: [], start: { kind: 'earliest' } }), { past: true }), 'EmptyKey', 'a past of the root'],
+    [sub(log({ rows: [], start: { kind: 'back', count: 3 } }), { past: true }), 'BadCode', 'a count back on the root, before the past of it'],
     [sub(log({}), { mode: STATE }), 'BadCode', 'a log read in state mode'],
     [sub(log({}), { selector: 5 }), 'BadCode', 'selector 5'],
     [sub(log({ rows: [], start: { kind: 'back', count: 3 } })), 'BadCode', 'a count back on the root'],

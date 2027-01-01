@@ -14,7 +14,7 @@ use scan::{is_ident, names, shipped, Line};
 /// them.
 /// The judge's files hash each ask's key by design, and the apply reaches
 /// none of them.
-const APPLY_FILES: [&str; 16] = [
+const APPLY_FILES: [&str; 17] = [
     "group.rs",
     "apply.rs",
     "apply/run.rs",
@@ -27,6 +27,7 @@ const APPLY_FILES: [&str; 16] = [
     "place.rs",
     "big.rs",
     "chunks.rs",
+    "rooms.rs",
     "seq.rs",
     "time.rs",
     "window.rs",
@@ -58,7 +59,7 @@ const HASH_READ_WORDS: [&str; 11] =
 /// hash and the apply's read see a hash or a read made through them; this
 /// scan sees one made around them, with `wire`'s own functions or the
 /// index's free hash.
-const HASH_READ_SITES: [(&str, &str, usize, &str); 16] = [
+const HASH_READ_SITES: [(&str, &str, usize, &str); 18] = [
     (
         "apply.rs",
         "read",
@@ -97,6 +98,18 @@ const HASH_READ_SITES: [(&str, &str, usize, &str); 16] = [
         "Reader",
         2,
         "brought in, and the field path read in `path_of`, of a run's later rows' paths (spec/SURFACE.md 5.14), each once as the run's one pass takes its set, or, on a row that is not an object, as each is folded alone: a path, not a record",
+    ),
+    (
+        "chunks.rs",
+        "Reader",
+        2,
+        "brought in, and the partition's step found in a new key of two steps as it is given its place, which no known key's record reaches: a key's first step, not a record",
+    ),
+    (
+        "rooms.rs",
+        "hash",
+        2,
+        "a room's hash, of its partition's step: made once as a new key of two steps is given its place, by every apply, and once as a room is read; no known key's record reaches it",
     ),
     ("overlay.rs", "hash", 1, "the hash the judge kept for an overlay key, given back, not made"),
     (

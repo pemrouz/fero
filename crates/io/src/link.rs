@@ -35,6 +35,8 @@ use crate::names::Cluster;
 
 /// The cap on a batch an `APPEND` carries: SHAPES 1's 1 MiB (`links.4`).
 pub const BATCH_CAP: u64 = 1 << 20;
+const _: () =
+    assert!(2 * BATCH_CAP <= kernel::flow::QUEUE_CAP, "a client link's queue holds any batch, its head beside it");
 
 /// Why a link thread closes a link, each a name of SHAPES 11.7's. The
 /// peer sees only its link end; the name is counted.

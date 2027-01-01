@@ -6,31 +6,35 @@
 //                life's; the shell gives it to the life's main thread, which makes a resource's
 //                source at the first read of a handle's `data`
 //   Backing      one resource's RowBacking, over both its groups: each call is one call 6 form,
-//                or call 7
+//                or call 7. With its rows in groups, `data` names a row by its partition and its
+//                own key (spec/GROUPED.md)
 //   tell()       one take's kind 7 and kind 8 items of the resource, told to `data` as one commit
 //                while `data` listens and the take is a listened one
 //
-// A key `data` reads is the text of a row key of exactly one text step (`data-backing.5`). A read
+// A key `data` reads is a text step of a row's key (`data-backing.5`). A read
 // never takes: the backing makes no call 2 (B1), so every read is as of the last take
 // (`row-store.3`). The backing keeps bytes and numbers alone, never a row `data` made
 // (`fold-all.6`).
-import { Runtime, backed, node, rowOf, type Commit, type Link, type LinkOpts, type ReadonlyData, type RowBacking, type RowNumber, type RowRead, type Teller } from 'data'
+import { Runtime, backed, node, rowOf, type Commit, type Fam, type Link, type LinkOpts, type PairCommit, type ReadonlyData, type ReadonlyGroupedData, type RowBacking, type RowNumber, type RowRead, type Teller } from 'data'
 import { rule } from '../client/src/rule.ts'
 import { Reader } from '../client/src/codec/num.ts'
-import { type Step, readSteps } from '../client/src/codec/change.ts'
+import { readSteps } from '../client/src/codec/change.ts'
 import { type Parts, readPosition, versionNumber } from '../client/src/codec/version.ts'
+import { freeze } from '../client/src/data.ts'
 import { View } from '../client/src/view.ts'
 import type { Rows } from '../client/src/types.ts'
 import { ARRAY, BYTES, DEPTH_MAX, FALSE, FLOAT, INT, NULL, OBJECT, PAST_BASE, TEXT, TRUE, UNDEFINED } from '../client/src/codec/value.ts'
 import { AGAIN, NOTICES } from './items.ts'
 import type { FieldList, FieldPath, ReadQuery } from './line.ts'
-import { Room, keyBytes, textKeyOf } from './rows.ts'
+import { Room, stepBytes } from './rows.ts'
 
 /**
  * A server resource's rows as app code reads them: `data`'s handle, read-only, keyed by text. Its
  * `connect(fn)` gives `fn` the rows, frozen, as a client's does, and so does a view's of it.
  */
 export type ServerData<Row = any> = { connect(fn: (rows: Rows<Row>, c: Commit<Row>) => unknown, opts?: LinkOpts): Link<Rows<Row>> } & ReadonlyData<Record<string, Row>>
+/** The same of rows in groups: each room by its key, its rows in it. */
+export type GroupedServerData<Row = any> = { connect(fn: (rows: Rows<Rows<Row>>, c: PairCommit<Row>) => unknown, opts?: LinkOpts): Link<Rows<Rows<Row>>> } & ReadonlyGroupedData<Row, false, 'backed'>
 /** @internal */
 export type Data = ServerData<unknown>
 
@@ -65,24 +69,17 @@ export interface Backed {
   close(): void
 }
 
-/** Makes `name`'s backed source over its calls 6 and 7. @internal */
-export type MakeData = (name: string, io: ResLine) => Backed
+/** Makes `name`'s backed source over its calls 6 and 7, its rows' keys of `depth` steps. @internal */
+export type MakeData = (name: string, io: ResLine, depth: number) => Backed
 
 /** SHAPES 10.6 field 1's bits: the row before follows, the row left as it was, the row taken out. */
 const BEFORE = 4, SAME = 8, OUT = 32
 
 /** A field path of one text step (pick 7). */
-const fieldPath = (f: string): FieldPath => keyBytes(f)
+const fieldPath = (f: string): FieldPath => stepBytes(f)
 
-/**
- * The text key of a row key read from call 6, the row number beside it (pick 6). A key of any
- * other shape throws: `data` breaks the source, naming it.
- */
-const rowText = (steps: readonly Step[], num: number): string => {
-  const k = textKeyOf(steps)
-  // Off, the key given out is the row number's text, which differs from server to server.
-  return rule('data-backing.5', () => k, String(num))
-}
+/** A row's own key, of `key` as call 6 gave it, which `data` gives out as its text (pick 6). Off, the row number's, which differs from server to server. */
+const ownKey = (key: readonly string[], num: number): string => rule('data-backing.5', () => key[key.length - 1] as string, String(num))
 
 /** Steps over one value (SHAPES 4) by its tags, making nothing: the backing finds where its bytes end. */
 const skipValue = (r: Reader, depth = 0): void => {
@@ -126,6 +123,7 @@ const versionOf = (r: Reader): number => {
 /** One resource's backing. @internal */
 export class Backing implements RowBacking {
   readonly #name: string
+  readonly #depth: number
   readonly #io: ResLine
   #teller: Teller | null = null
   /** What a read by key, by number or of the count fills, and what a pass does: a pass's visits read too. */
@@ -143,15 +141,16 @@ export class Backing implements RowBacking {
   /** The source made over this backing, once `backed()` gave it. */
   data: Data | null = null
 
-  constructor(name: string, io: ResLine) {
+  constructor(name: string, io: ResLine, depth: number) {
     this.#name = name
+    this.#depth = depth
     this.#io = io
     this.#room = this.#newRoom()
     this.#passRoom = this.#newRoom()
   }
 
   #newRoom(): Room {
-    return new Room(this.#name, (q, buf) => {
+    return new Room(this.#name, this.#depth, (q, buf) => {
       this.#open()
       return this.#io.read(q, buf)
     })
@@ -202,8 +201,10 @@ export class Backing implements RowBacking {
     out.len = r.at - at
   }
 
-  find(key: string, out: RowRead): boolean {
-    const r = this.#room.byKey(key)
+  /** The row at a key, which goes before `out`: in groups its partition's and its own. */
+  find(...a: [key: string, out: RowRead] | [part: string, key: string, out: RowRead]): boolean {
+    const out = a.pop() as RowRead
+    const r = this.#room.byKey(a as unknown as string[])
     if (r === null) return false
     out.num = r.varint() as RowNumber
     this.#fill(r, out)
@@ -211,16 +212,23 @@ export class Backing implements RowBacking {
     return true
   }
 
-  numOf(key: string): RowNumber | -1 {
+  numOf(...key: [key: string] | [part: string, key: string]): RowNumber | -1 {
     const r = this.#room.byKey(key)
     return r === null ? -1 : r.varint() as RowNumber
   }
 
   /** Form 2 for one number: the place's key (null for no place), and the reader at what follows. */
-  #byNumber(num: number): { key: string | null, r: Reader } {
+  #byNumber(num: number): { key: readonly string[] | null, r: Reader } {
     const r = new Reader(this.#room.read({ form: 'number', numbers: [num] }))
     const steps = readSteps(r)
-    return { key: steps.length === 0 ? null : rowText(steps, num), r }
+    return { key: steps.length === 0 ? null : this.#room.key(steps), r }
+  }
+
+  /** Names in `out` the row `num` of `key`. */
+  #named(out: RowRead, key: readonly string[], num: number): void {
+    out.num = num as RowNumber
+    out.part = key[0] as string
+    out.key = ownKey(key, num)
   }
 
   read(num: RowNumber, out: RowRead): boolean {
@@ -229,32 +237,33 @@ export class Backing implements RowBacking {
     const there = r.u8()
     if (there === 0) return false
     if (there !== 1) throw new Error(`fero: call 6 form 2 gave ${there}, not 0 or 1`)
-    out.num = num
-    out.key = key
+    this.#named(out, key, num)
     this.#fill(r, out)
     if (!r.done()) throw new Error('fero: bytes after call 6\'s row')
     return true
   }
 
   keyOf(num: RowNumber): string | undefined {
-    return this.#byNumber(num).key ?? undefined
+    const { key } = this.#byNumber(num)
+    return key === null ? undefined : ownKey(key, num)
   }
 
-  /** Form 3 over the whole resource, each row visited in turn. */
-  pass(out: RowRead, visit: () => void): void {
+  /** The partition of `num`, which `data` asks in groups. */
+  partOf(num: RowNumber): string | undefined { return this.#byNumber(num).key?.[0] }
+
+  /** Form 3 over the whole resource, or over `part`, each row visited in turn. */
+  pass(out: RowRead, visit: () => void, part?: string): void {
     const own = !this.#passing
     // A pass inside a visit reads into a room of its own, so it writes over no row of the outer pass.
     const room = own ? this.#passRoom : this.#newRoom()
     this.#passing = true
     try {
       room.pass((r) => {
-        const steps = readSteps(r)
-        const num = r.varint()
-        out.num = num as RowNumber
-        out.key = rowText(steps, num)
+        const key = room.key(readSteps(r))
+        this.#named(out, key, r.varint())
         this.#fill(r, out)
         visit()
-      })
+      }, part)
     } finally {
       if (own) this.#passing = false
     }
@@ -405,22 +414,41 @@ export class Backing implements RowBacking {
 }
 
 /**
- * What a link on a whole resource, or on a view of one, holds in place of `data`'s lens: the rows,
- * as a client's link gives them (client/src/view.ts), each made from its bytes when it is read. A
- * row read alone is a trip to the kernel's thread and back, so a listing of the keys reads every
- * row in one pass, and a loop that asks for each next finds it here. They are good till the next
- * commit, and are let go at the end of the turn that listed them.
+ * What a link on a whole resource, on one partition of it, or on a view of either holds in place of
+ * `data`'s lens: the rows, as a client's link gives them (client/src/view.ts), each made from its
+ * bytes when it is read; `keys` is what names a row under the lens. A row read alone is a trip to
+ * the kernel's thread and back, so a listing of the keys reads every row in one pass, as the first
+ * ask of a room among others reads the room, and a loop that asks for each next finds it here. They
+ * are good till the next commit, and are let go at the end of the turn that listed them.
  */
-const linked = (lens: Data, rt: Runtime): object => {
-  let [all, at] = [new Map<string, unknown>(), -1]
-  const keys = (): string[] => {
-    all = new Map()
-    lens.each((key, v) => { all.set(String(key), v) })
+const linked = (lens: any, keys: Fam, rt: Runtime): object => {
+  const pair = keys === 'pair'
+  /** The rows listed, by partition: of every one, or of each asked for; under '' where a row's key alone names it. */
+  let rows = new Map<string, Map<string, unknown>>(), whole = false, at = -1
+  const list = (part?: string): void => {
+    const now = at === rt.seq
+    if (now && (whole || (part !== undefined && rows.has(part)))) return
+    if (!now || part === undefined) rows = new Map()
+    whole = part === undefined
+    if (part !== undefined) rows.set(part, new Map())
+    // Nothing is held of a pass that throws.
+    at = -1
+    const from = pair && part !== undefined ? lens.at(part) : lens
+    from.each((key: unknown, row: unknown, p: string) => {
+      const own = rows.get(pair ? p : '')
+      if (own === undefined) rows.set(p, new Map([[String(key), row]]))
+      else own.set(String(key), row)
+    })
     at = rt.seq
-    queueMicrotask(() => { [all, at] = [new Map(), -1] })
-    return [...all.keys()]
+    queueMicrotask(() => { [rows, at] = [new Map(), -1] })
   }
-  return new View({ row: (key) => at === rt.seq ? all.get(key) : rowOf(lens, key), keys }).proxy
+  const room = (part: string) => {
+    const row = (key: string): unknown =>
+      freeze(at === rt.seq && (whole || rows.has(part)) ? rows.get(part)?.get(key) : pair ? rowOf(lens, part, key) : rowOf(lens, key))
+    return { has: (key: string) => row(key) !== undefined, keys: () => { list(part); return [...rows.get(part)?.keys() ?? []] }, row }
+  }
+  if (!pair) return new View(room('')).proxy
+  return new View({ has: (part) => { list(part); return (rows.get(part)?.size ?? 0) > 0 }, keys: () => { list(); return [...rows.keys()] }, room }).proxy
 }
 
 /**
@@ -430,10 +458,10 @@ const linked = (lens: Data, rt: Runtime): object => {
  */
 export const lifeData = (): MakeData => {
   let runtime: Runtime | null = null
-  return (name, io) => {
-    const rt: Runtime = runtime ??= new Runtime({ linked: (lens: Data) => linked(lens, rt) })
-    const b = new Backing(name, io)
-    const make = (): void => { b.data = backed(b, { runtime: rt, name }) as Data }
+  return (name, io, depth) => {
+    const rt: Runtime = runtime ??= new Runtime({ linked: (lens, keys) => linked(lens, keys, rt) })
+    const b = new Backing(name, io, depth)
+    const make = (): void => { b.data = backed(b, { runtime: rt, name, ...(depth > 1 && { rows: 'grouped' }) }) as Data }
     make()
     return {
       get data(): Data {

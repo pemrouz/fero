@@ -28,8 +28,10 @@ type IsAny<T> = 0 extends 1 & T ? true : false
 /** A value that stands whole: no step goes below it. */
 type Leaf = string | number | boolean | bigint | symbol | null | undefined | Uint8Array | ((...a: never) => unknown)
 
-/** Where a lens points. A row is a partition of its own. */
-export type Kind = 'root' | 'row' | 'field'
+/** Where a lens points. A `room` is the rows under one first key, where a resource keeps its rows in groups. */
+export type Kind = 'root' | 'room' | 'row' | 'field'
+/** How a resource's rows are kept, its open's `rows`: each a partition of its own; or in groups, a partition being a room of them (spec/GROUPED.md). */
+export type Shape = true | 'grouped'
 /**
  * Whose lens it is. A client writes as it likes; `door`, a client of a resource with methods, writes
  * through them alone; a handler writes, and keeps no link.
@@ -38,7 +40,7 @@ export type Side = 'client' | 'door' | 'handler'
 
 // ---- Reads ----
 
-/** Every row, by its key. Any key may have no row. */
+/** Every row, by its key. Any key may have no row. In groups, `Rows<Rows<Row>>`: each room, by its key. */
 export interface Rows<Row> { readonly [key: string]: Row | undefined }
 
 export interface GetOpts {
@@ -46,7 +48,7 @@ export interface GetOpts {
   fresh?: true
   signal?: Stop
   timeout?: Duration
-  readonly at?: Steer<'get() reads what is there now: read what was there with changes({ from })'>
+  readonly at?: Steer<'get() reads what is there now: what was there is (await lens.past(pos)).value'>
 }
 
 /** How a link ends, beside `disconnect()`. */
@@ -101,17 +103,36 @@ export interface Link<V> {
 /** A link with no function: a loop too, the newest value each turn. */
 export interface Live<V, Row, One extends boolean = false> extends Link<V>, AsyncIterable<readonly [value: V, c: Turn<Row, One>]> {}
 
-/** `get`, `connect` and `changes`, on a lens whose value is `V`. */
-interface Reads<V, Row, One extends boolean, S extends Side, E> {
+/** What was there: a value, with nothing to end. */
+export interface Past<V, Row = any> extends Iterable<readonly [value: V, c: Commit<Row, true>]> {
+  readonly value: V
+  /** The commit that made it; none before the first. */
+  readonly version: Version | undefined
+  /** The place right after that, for `changes({ from })` or another `past()`. */
+  readonly cursor: Cursor
+  /** What was there `n` commits on, or back for a negative `n`: undefined past the window's edge. */
+  step(n: number): Past<V, Row> | undefined
+}
+
+/** `get`, `connect`, `changes` and `past`, on a lens whose value is `V`, and a room's with no row undefined. */
+interface Reads<V, Row, K extends Kind, One extends boolean, S extends Side, E> {
   /** Reads it with its version: undefined with no row there. On the whole resource, its place alone. */
-  get(opts: GetOpts & { version: true }): Promise<One extends true ? { readonly value: V, readonly version: Version } | undefined : Cursor>
+  get(opts: GetOpts & { version: K extends 'room' ? Steer<'a room has no version of its own: read one of its rows with it, room[key].get({ version: true })'> : true }): Promise<One extends true ? { readonly value: V, readonly version: Version } | undefined : Cursor>
+  /** Reads it once `when` says it is there. */
+  get<W extends Got<V, K>>(opts: GetOpts & { when: (value: Got<V, K>) => value is W }): Promise<W>
   /** Reads it once. With `when`, once that gives true. */
-  get(opts?: GetOpts & { when?: (value: V) => unknown }): Promise<V>
+  get(opts?: GetOpts & { when?: (value: Got<V, K>) => unknown }): Promise<Got<V, K>>
   /** Keeps it: calls `fn` with what is there, then once a commit that changed it. */
   readonly connect: S extends 'handler' ? Steer<'a link would outlive its call: read with get() in a handler'> : Connect<V, Row, One>
   /** Its log: each record from a place, then as they come. */
   readonly changes: S extends 'handler' ? Steer<'read the changes on the handle its open gave, outside the handler'> : ChangesOf<One, E>
+  /** What was there, right after a version's commit or at a place. With `to`, the commits up to there too: `for (const [value, c] of was)`. */
+  readonly past: One extends false ? Steer<'past() is of one row or room: read what every row did from a time, changes({ from: new Date(...) })'>
+    : S extends 'handler' ? Steer<'read the past on the handle its open gave, outside the handler'> : PastOf<Got<V, K>, Row>
 }
+
+/** What a `get` gives: a room with no row is none, where a link shows it empty. */
+type Got<V, K extends Kind> = K extends 'room' ? V | undefined : V
 
 interface Connect<V, Row, One extends boolean> {
   (fn: (value: V, c: Commit<Row, One>) => unknown, opts?: LinkOpts): Link<V>
@@ -150,6 +171,7 @@ export interface Entry<Row = unknown> {
   readonly source: string
   readonly reason?: 'ttl' | 'max' | 'where' | 'session' | 'erased'
 }
+export type PastOf<V, Row> = <const P extends Pos | Promise<Cursor>, const T extends Pos = never>(pos: P & Back<P, true>, opts?: { to?: T, signal?: Stop, timeout?: Duration } & BackOpt<T, 'to', true>) => Promise<Past<V, Row>>
 /** A reader: `cursor` the place after the last entry given, `closed` settled once it ends. */
 export interface Changes<E = Entry> extends AsyncIterable<E> { readonly cursor: Cursor, readonly closed: Promise<void>, readonly disconnect: () => void }
 /** `changes()` on a lens of one partition (`O` true) or a wider one. */
@@ -211,19 +233,30 @@ interface FieldWrites<T> extends Sets<T, FieldOpts<T>> {
   remove(opts?: FieldOpts<T>): Promise<Ack>
   readonly touch: Steer<'a ttl is the row\'s: touch the row'>
 }
+/** A room is written whole: its rows replaced by these, or all gone. */
+interface RoomWrites<Row> {
+  set(rows: { readonly [key: string]: Row }, opts?: Omit<FieldOpts, 'if'>): Promise<Ack>
+  remove(opts?: Omit<FieldOpts, 'if'>): Promise<Ack>
+  readonly touch: Steer<'a ttl is the row\'s: touch the row'>
+}
 type NoRoot = 'a write names a row: set each row, or several at once with batch()'
 interface RootWrites { readonly set: Steer<NoRoot>, readonly remove: Steer<NoRoot>, readonly touch: Steer<NoRoot> }
 type Through = 'this resource has methods, so a client changes it through them alone: call one'
 interface DoorWrites { readonly set: Steer<Through>, readonly remove: Steer<Through>, readonly touch: Steer<Through> }
 
-type Writes<T, K extends Kind, S extends Side> =
-  S extends 'door' ? DoorWrites : K extends 'root' ? RootWrites : K extends 'row' ? RowWrites<T> : FieldWrites<T>
+type Writes<T, Row, K extends Kind, S extends Side> =
+  S extends 'door' ? DoorWrites : K extends 'root' ? RootWrites : K extends 'room' ? RoomWrites<Row> : K extends 'row' ? RowWrites<T> : FieldWrites<T>
+
+/** A row's key, as a path: in groups its room's and its own. */
+type RowKey<G extends Shape> = G extends 'grouped' ? readonly [Key, Key] : readonly [Key]
+/** A path to a row, or to a place below one. */
+type Path<G extends Shape> = readonly [...RowKey<G>, ...Key[]]
 
 /** An item of a batch: a row, whole, or a field of one. */
-export type Item<Row> =
-  | { key: readonly [Key], value: Row | Op<any, any>, if?: Cond<Row>, ttl?: Duration, while?: 'session' }
-  | { key: readonly [Key, Key, ...Key[]], value: unknown, if?: Cond, readonly ttl?: Steer<OnRow>, readonly while?: Steer<OnRow> }
-  | { key: readonly [Key, ...Key[]], remove: true, if?: Cond }
+export type Item<Row, G extends Shape = true> =
+  | { key: RowKey<G>, value: Row | Op<any, any>, if?: Cond<Row>, ttl?: Duration, while?: 'session' }
+  | { key: readonly [...RowKey<G>, Key, ...Key[]], value: unknown, if?: Cond, readonly ttl?: Steer<OnRow>, readonly while?: Steer<OnRow> }
+  | { key: Path<G>, remove: true, if?: Cond }
 
 /** A field named by a text of its own that the row does not have is a mistake; one held in a variable may be any. */
 type Named<Row, F> = F extends keyof Row ? F : string extends F ? F : number extends F ? F : Steer<'the row has no such field'>
@@ -233,43 +266,46 @@ type Into<T, P> = IsAny<T> extends true ? any
 type Step<T, F, Rest> = F extends keyof T ? Into<T[F], Rest> : T extends readonly (infer I)[] ? Into<I, Rest>
   : string extends F ? unknown : Steer<'the row has no such field'>
 /** What a write at a path sets: a row, or what is there below one. */
-type Set<Row, P> = P extends readonly [Key, ...infer Rest] ? Rest extends readonly [] ? Row : Into<Row, Rest> : never
+type Set<Row, P, G extends Shape> = P extends readonly [...RowKey<G>, ...infer Rest] ? Rest extends readonly [] ? Row : Into<Row, Rest> : never
 
 /** The array forms, for a path held in a list. `X` is what else a write may say here. */
-export interface ArrayWrites<Row, X = unknown> {
-  set<R>(path: readonly [Key, ...Key[]], value: Op<any, R>, opts?: SetOpts & X): Promise<Ack & { readonly value: R }>
-  set(path: readonly [Key], fn: (now: Row | undefined) => Row | undefined, opts?: { timeout?: Duration }): Promise<Ack | undefined>
-  set<const P extends readonly [Key, ...Key[]]>(path: P, value: Set<Row, P>, opts?: (P extends readonly [Key] ? SetOpts<Row> : FieldOpts) & X): Promise<Ack>
-  remove(path: readonly [Key, ...Key[]], opts?: FieldOpts & X): Promise<Ack>
+export interface ArrayWrites<Row, X = unknown, G extends Shape = true> {
+  set<R>(path: Path<G>, value: Op<any, R>, opts?: SetOpts & X): Promise<Ack & { readonly value: R }>
+  set(path: RowKey<G>, fn: (now: Row | undefined) => Row | undefined, opts?: { timeout?: Duration }): Promise<Ack | undefined>
+  set<const P extends Path<G>>(path: P, value: Set<Row, P, G>, opts?: (P extends RowKey<G> ? SetOpts<Row> : FieldOpts) & X): Promise<Ack>
+  remove(path: Path<G>, opts?: FieldOpts & X): Promise<Ack>
 }
-interface ClientWrites<Row> extends ArrayWrites<Row> {
-  touch(path: readonly [Key], opts?: { ttl?: Duration, if?: Cond<Row>, timeout?: Duration }): Promise<Ack>
-  /** Several changes to one row, all or none. */
-  batch(items: readonly Item<Row>[], opts?: { timeout?: Duration }): Promise<Ack[]>
+interface ClientWrites<Row, G extends Shape> extends ArrayWrites<Row, unknown, G> {
+  touch(path: RowKey<G>, opts?: { ttl?: Duration, if?: Cond<Row>, timeout?: Duration }): Promise<Ack>
+  /** Several changes to one row, or in groups to one room, all or none. */
+  batch(items: readonly Item<Row, G>[], opts?: { timeout?: Duration }): Promise<Ack[]>
 }
 interface DoorArrayWrites extends DoorWrites { readonly batch: Steer<Through> }
 
 // ---- Methods ----
 
 /** What a handler is given beside its argument. */
-export interface Ctx<Row = any, K extends Kind = 'root'> {
+export interface Ctx<Row = any, K extends Kind = 'root', G extends Shape = true> {
   /** The lens the call was made on. */
-  readonly at: Lens<K extends 'row' ? Row : any, Row, {}, K, 'handler'>
+  readonly at: Lens<K extends 'row' ? Row : any, Row, {}, K, 'handler', G>
   /** The whole resource. */
-  readonly data: Lens<Rows<Row>, Row, {}, 'root', 'handler'>
-  batch(items: readonly Item<Row>[], opts?: { timeout?: Duration }): Promise<Ack[]>
+  readonly data: Lens<any, Row, {}, 'root', 'handler', G>
+  batch(items: readonly Item<Row, G>[], opts?: { timeout?: Duration }): Promise<Ack[]>
   /** Aborts once the handler has ended. */
   readonly signal: Stop
   now(): number
   id(): string
 }
 
-/** A method: a function, called on the whole resource; or one called on a row, or on any path. */
-export type Method<Row = any> =
-  | ((arg: any, ctx: Ctx<Row, 'root'>) => unknown)
-  | { readonly at: 'row' | 'partition', readonly run: (arg: any, ctx: Ctx<Row, 'row'>) => unknown }
-  | { readonly at: 'any', readonly run: (arg: any, ctx: Ctx<Row, 'field'>) => unknown }
-export type Methods<Row = any> = Readonly<Record<string, Method<Row>>>
+/** Where a partition's method is called: a row, or in groups a room. */
+type PartAt<G> = G extends 'grouped' ? 'room' : 'row'
+/** A method: a function, called on the whole resource; or one called on a row, on a partition, or on any path. */
+export type Method<Row = any, G extends Shape = true> =
+  | ((arg: any, ctx: Ctx<Row, 'root', G>) => unknown)
+  | { readonly at: 'row', readonly run: (arg: any, ctx: Ctx<Row, 'row', G>) => unknown }
+  | { readonly at: 'partition', readonly run: (arg: any, ctx: Ctx<Row, PartAt<G>, G>) => unknown }
+  | { readonly at: 'any', readonly run: (arg: any, ctx: Ctx<Row, 'field', G>) => unknown }
+export type Methods<Row = any, G extends Shape = true> = Readonly<Record<string, Method<Row, G>>>
 
 export interface CallOpts {
   timeout?: Duration
@@ -281,13 +317,13 @@ type RunOf<H> = H extends { readonly run: infer F } ? F : H
 type ArgsOf<H> = RunOf<H> extends (arg: infer A, ...more: any[]) => unknown
   ? (undefined extends A ? [arg?: A, opts?: CallOpts] : [arg: A, opts?: CallOpts]) : never
 type AnswerOf<H> = RunOf<H> extends (...args: any[]) => infer R ? Awaited<R> : never
-type PlaceOf<H> = H extends { readonly at: infer W } ? (W extends 'any' ? Kind : 'row') : 'root'
+type PlaceOf<H, G> = H extends { readonly at: infer W } ? (W extends 'any' ? Kind : W extends 'partition' ? PartAt<G> : 'row') : 'root'
 /** The methods of `M` that may be called at `K`. */
-type CallsAt<M, K extends Kind> = { readonly [N in keyof M as K extends PlaceOf<M[N]> ? N : never]: (...args: ArgsOf<M[N]>) => Promise<AnswerOf<M[N]>> }
+type CallsAt<M, K extends Kind, G> = { readonly [N in keyof M as K extends PlaceOf<M[N], G> ? N : never]: (...args: ArgsOf<M[N]>) => Promise<AnswerOf<M[N]>> }
 /** `call(name, arg)`: by a name held in a variable. Rows typed alone say nothing of methods, so any name goes. */
-type CallAt<M, K extends Kind> = keyof M extends never
+type CallAt<M, K extends Kind, G> = keyof M extends never
   ? (name: string, arg?: unknown, opts?: CallOpts) => Promise<any>
-  : <N extends keyof CallsAt<M, K>>(name: N, ...args: N extends keyof M ? ArgsOf<M[N]> : never) => Promise<N extends keyof M ? AnswerOf<M[N]> : never>
+  : <N extends keyof CallsAt<M, K, G>>(name: N, ...args: N extends keyof M ? ArgsOf<M[N]> : never) => Promise<N extends keyof M ? AnswerOf<M[N]> : never>
 
 type Verb = 'get' | 'connect' | 'changes' | 'set' | 'remove' | 'touch' | 'batch' | 'at' | 'call' | 'past' | 'scan' | Probe
 type Operator = 'eq' | 'in' | 'gt' | 'gte' | 'lt' | 'lte' | 'between' | 'az' | 'za' | 'by' | 'group' | 'distinct' | 'length'
@@ -304,44 +340,51 @@ interface NotSteps {
   readonly toJSON: undefined
   readonly subscribe: Steer<'a lens is not a store: connect(fn)'>
   readonly batch: Steer<'batch() is the handle\'s: f.batch([{ key, value }])'>
-  readonly past: Steer<'not built yet: read its records with changes({ from })'>
   readonly scan: Steer<'not built yet: read the rows with get() or connect()'>
 }
 /** Operators over every row are not built yet: they name what to write till then. */
 type NoOperators = { readonly [N in Operator]: Steer<'not built yet: work it out from the rows, in connect(rows => ...)'> }
 
-type Value<T, Row, K extends Kind> = K extends 'root' ? Rows<Row> : T | undefined
+type Value<T, Row, K extends Kind, G> = K extends 'root' ? (G extends 'grouped' ? Rows<Rows<Row>> : Rows<Row>) : K extends 'room' ? Rows<Row> : T | undefined
 type EntryAt<T, Row, K extends Kind> = K extends 'field' ? FieldEntry<T | undefined> : Entry<Row>
 
-type Steps<T, Row, M, K extends Kind, S extends Side> =
-  K extends 'root' ? (IsAny<Row> extends true ? { [key: string]: any } : { readonly [key: string]: Lens<Row, Row, M, 'row', S> })
+/** What a first key names: a row, or a room of them. */
+type First<Row, M, S extends Side, G extends Shape> = G extends 'grouped' ? Lens<Rows<Row>, Row, M, 'room', S, G> : Lens<Row, Row, M, 'row', S, G>
+
+type Steps<T, Row, M, K extends Kind, S extends Side, G extends Shape> =
+  K extends 'root' | 'room' ? (IsAny<Row> extends true ? { [key: string]: any } : { readonly [key: string]: K extends 'root' ? First<Row, M, S, G> : Lens<Row, Row, M, 'row', S, G> })
   : IsAny<T> extends true ? { [key: string]: any }
   : NonNullable<T> extends Leaf ? unknown
-  : NonNullable<T> extends readonly (infer I)[] ? { readonly [i: number]: Lens<I, Row, M, 'field', S> }
-  : { readonly [P in keyof NonNullable<T>]-?: Lens<NonNullable<T>[P], Row, M, 'field', S> }
+  : NonNullable<T> extends readonly (infer I)[] ? { readonly [i: number]: Lens<I, Row, M, 'field', S, G> }
+  : { readonly [P in keyof NonNullable<T>]-?: Lens<NonNullable<T>[P], Row, M, 'field', S, G> }
 
-/** `at(...keys)`: the lens of keys held in variables. Past a row's field its value is not checked. */
-type At<T, Row, M, K extends Kind, S extends Side> = K extends 'root' ? {
-  (row: Key): Lens<Row, Row, M, 'row', S>
-  <F extends keyof Row & string>(row: Key, field: F): Lens<Row[F], Row, M, 'field', S>
-  <F extends Key>(row: Key, field: Named<Row, F>, ...more: Key[]): Lens<any, Row, M, 'field', S>
-} : {
-  <F extends keyof T & string>(field: F): Lens<T[F], Row, M, 'field', S>
-  <F extends Key>(field: Named<NonNullable<T>, F>, ...more: Key[]): Lens<any, Row, M, 'field', S>
+/** The row at the keys `R`, and a place below it. */
+interface RowAt<R extends readonly Key[], Row, M, S extends Side, G extends Shape> {
+  (...row: R): Lens<Row, Row, M, 'row', S, G>
+  <F extends keyof Row & string>(...path: [...row: R, field: F]): Lens<Row[F], Row, M, 'field', S, G>
+  <F extends Key>(...path: [...row: R, field: Named<Row, F>, ...more: Key[]]): Lens<any, Row, M, 'field', S, G>
 }
+/** `at(...keys)`: the lens of keys held in variables. Past a row's field its value is not checked. */
+type At<T, Row, M, K extends Kind, S extends Side, G extends Shape> =
+  K extends 'root' ? (G extends 'grouped' ? { (room: Key): First<Row, M, S, G> } & RowAt<[room: Key, row: Key], Row, M, S, G> : RowAt<[row: Key], Row, M, S, G>)
+  : K extends 'room' ? RowAt<[row: Key], Row, M, S, G>
+  : {
+    <F extends keyof T & string>(field: F): Lens<T[F], Row, M, 'field', S, G>
+    <F extends Key>(field: Named<NonNullable<T>, F>, ...more: Key[]): Lens<any, Row, M, 'field', S, G>
+  }
 
 /**
- * A lens: the address of the whole resource, a row, or a field. A step makes a longer address and
- * reads nothing; a call does what its last step says. `T` is what is there, `Row` the resource's
- * row, `M` its methods.
+ * A lens: the address of the whole resource, a room, a row, or a field. A step makes a longer
+ * address and reads nothing; a call does what its last step says. `T` is what is there, `Row` the
+ * resource's row, `M` its methods, `G` how its rows are kept.
  */
-export type Lens<T, Row, M, K extends Kind, S extends Side> =
-  Reads<Value<T, Row, K>, Row, K extends 'root' ? false : true, S, EntryAt<T, Row, K>>
-  & Writes<T, K, S>
-  & { readonly at: At<T, Row, M, K, S>, readonly call: CallAt<M, K> }
-  & CallsAt<M, K>
-  & NotSteps & (K extends 'root' ? NoOperators : unknown)
-  & Steps<T, Row, M, K, S>
+export type Lens<T, Row, M, K extends Kind, S extends Side, G extends Shape = true> =
+  Reads<Value<T, Row, K, G>, Row, K, K extends 'root' ? false : true, S, EntryAt<T, Row, K>>
+  & Writes<T, Row, K, S>
+  & { readonly at: At<T, Row, M, K, S, G>, readonly call: CallAt<M, K, G> }
+  & CallsAt<M, K, G>
+  & NotSteps & (K extends 'root' | 'room' ? NoOperators : unknown)
+  & Steps<T, Row, M, K, S, G>
 
 // ---- The handles ----
 
@@ -360,39 +403,106 @@ export interface OpenOptions {
    * `'200MB'`: the rows of links that ended stay up to it, for the next link on them to start from.
    */
   hold?: 'all' | Size
+  /** How the resource keeps its rows, as its first open said for good: `'grouped'`, in groups (spec/GROUPED.md); false, a stream of none. Left out, the servers say. */
+  rows?: Shape | false
 }
 
 declare const typesOf: unique symbol
 declare const streamOf: unique symbol
 /** What a server's handle says of its resource, for `fero<typeof shop>`. No value has these keys. */
-export interface Typed<Row = any, M = any> { readonly name: string, readonly [typesOf]: { readonly row: Row, readonly methods: M } }
+export interface Typed<Row = any, M = any, G = any> { readonly name: string, readonly [typesOf]: { readonly row: Row, readonly methods: M, readonly rows: G } }
 export interface TypedStream<Row = any> { readonly name: string, readonly [streamOf]: Row }
 
+/** One path this process has links open on (spec/CLUSTER.md pick 4). */
+export interface OpenLink {
+  readonly path: readonly Key[]
+  readonly kind: 'connect' | 'changes' | 'hold'
+  readonly count: number
+  /** When the oldest of them was opened, in ms since 1970. */
+  readonly since: number
+}
+/** What this process knows of a resource's servers, and has open there. What no server has said yet is undefined. */
+export interface ClusterValue {
+  readonly id: string | undefined
+  /** This process's session, and the servers it has a connection to now. */
+  readonly me: { readonly id: string, readonly role: 'client', readonly peers: readonly string[] }
+  readonly members: readonly string[] | undefined
+  /** Each group by its number, and its leader: null while none is known. */
+  readonly groups: Readonly<Record<number, { readonly leader: string | null }>> | undefined
+  readonly links: readonly OpenLink[]
+  readonly health: readonly HealthRow[]
+}
+/** Something a process has to say of itself, and what to do about it: none while all is well. */
+export interface HealthRow {
+  /** `memory`: much of what this process may use is used (spec/MEMORY.md). */
+  readonly kind: 'memory'
+  readonly severity: 'info' | 'warn' | 'down'
+  /** When it began, in ms since 1970. */
+  readonly since: number
+  readonly message: string
+  readonly fix: string
+}
+/** A write or a method call that is not committed; or, from `lookup`, how one ended. */
+export interface WriteRow {
+  /** What an error and an answer call `attempt`. */
+  readonly attempt: string
+  readonly key: readonly string[]
+  /** `unknown`: its caller was told that nobody could say, and its answer is still to come, or never will. */
+  readonly state: 'pending' | 'committed' | 'refused' | 'unknown'
+  /** A call's method. */
+  readonly method?: string
+  /** What its caller was told. */
+  readonly code?: string
+  /** A committed write's. */
+  readonly version?: string
+}
+/** State of this process's own, read with no trip: frozen, and the same object until it changes. */
+export interface Watched<T> {
+  readonly value: T
+  /** `fn` is given the value a microtask from now, and then after each change. */
+  connect(fn: (now: T) => void, opts?: Pick<LinkOpts, 'signal' | 'until'>): { readonly disconnect: () => void }
+}
+/** `f.cluster`. */
+export interface Cluster<T = ClusterValue> extends Watched<T> {
+  /** This process's writes and calls on their way, and the last that were refused. */
+  readonly writes: Watched<readonly WriteRow[]> & {
+    /** How a write ended, once it has; undefined where this process cannot say. */
+    lookup(attempt: string): Promise<WriteRow | undefined>
+  }
+}
+
 /** A resource opened as a client. */
-export type Opened<Row = any, M = {}> = {
+export type Opened<Row = any, M = {}, G extends Shape = true> = {
   readonly name: string
   /** The address of every row. */
-  readonly data: Lens<Rows<Row>, Row, M, 'root', keyof M extends never ? 'client' : 'door'>
-  readonly at: At<Rows<Row>, Row, M, 'root', keyof M extends never ? 'client' : 'door'>
+  readonly data: Lens<any, Row, M, 'root', keyof M extends never ? 'client' : 'door', G>
+  readonly at: At<any, Row, M, 'root', keyof M extends never ? 'client' : 'door', G>
+  /** The servers, and this process's own links and writes (spec/CLUSTER.md). */
+  readonly cluster: Cluster
   /** Ends this handle. */
   close(): Promise<boolean>
-} & (keyof M extends never ? ClientWrites<Row> : DoorArrayWrites)
+} & (keyof M extends never ? ClientWrites<Row, G> : DoorArrayWrites)
 
 /** A stream's lens: its log, and what puts a record there. */
 type NoRows = 'a stream keeps no rows (rows: false): read its log with changes()'
+/** A stream's entry: its record writes a value whole, always. */
+export interface StreamEntry<Row> extends Entry<Row> { readonly value: Row }
 interface StreamReads<Row, One extends boolean> {
-  readonly changes: ChangesOf<One, Entry<Row>>
+  readonly changes: ChangesOf<One, StreamEntry<Row>>
   readonly get: Steer<NoRows>
   readonly connect: Steer<NoRows>
+  readonly past: Steer<NoRows>
 }
 /** A stream opened as a client. */
 export interface OpenedStream<Row = any> {
   readonly name: string
   readonly data: StreamReads<Row, false> & { readonly [key: string]: StreamReads<Row, true> & { set(value: Row, opts?: { timeout?: Duration }): Promise<Ack> } }
   set(path: readonly [Key], value: Row, opts?: { timeout?: Duration }): Promise<Ack>
+  readonly cluster: Cluster
   close(): Promise<boolean>
 }
 
-/** What a client opens, given a type: the type of the server's handle, `typeof shop`, or of a row; or nothing. */
-export type ClientOf<S = any> = IsAny<S> extends true ? Opened
-  : S extends TypedStream<infer Row> ? OpenedStream<Row> : S extends Typed<infer Row, infer M> ? Opened<Row, M> : Opened<S>
+/** What a client opens, given a type: the type of the server's handle, `typeof shop`, or of a row; or nothing. `G` is its open's `rows`. */
+export type ClientOf<S = any, G extends Shape | false = true> =
+  IsAny<S> extends false ? S extends TypedStream<infer Row> ? OpenedStream<Row> : S extends Typed<infer Row, infer M, infer H extends Shape> ? Opened<Row, M, H> : Keeps<S, G> : Keeps<S, G>
+type Keeps<Row, G extends Shape | false> = G extends Shape ? Opened<Row, {}, G> : OpenedStream<Row>

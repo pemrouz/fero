@@ -193,9 +193,9 @@ fn the_walk_names_each_verb_s_flags() {
             TIMEOUT_NOW | DELTA | END => Ok(1),
             // Draining, retiring, a disk short and drained (SHAPES 7.3).
             PING => Ok(0b1111),
-            // A fresh read's and a place's (SHAPES 7.6).
             VOTE | VOTED => Ok(0b11),
-            SUB => Ok(0b111),
+            // A first state's, a fresh read's, a place's and a past's (SHAPES 7.6).
+            SUB => Ok(0b1111),
             SNAP => Ok(0b1_1111),
             ASK => Ok(1),
             ANSWER => Ok(0b111_1111),

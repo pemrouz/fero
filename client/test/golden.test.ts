@@ -174,6 +174,7 @@ const checkAnswerOf = (c: J): CheckAnswer => ({
     number: Number(g.number), incarnation: Number(g.incarnation), leader: Number(g.leader),
     members: g.members.map((m: J) => ({ peer: BigInt(m.peer), id: idOf(m.id), address: m.address })),
   })),
+  shape: Number(c.shape) as CheckAnswer['shape'],
 })
 const checkAnswerJson = (c: CheckAnswer): J => ({
   resource: hex(c.resource), version: String(c.version), incarnation: String(c.incarnation),
@@ -182,6 +183,7 @@ const checkAnswerJson = (c: CheckAnswer): J => ({
     number: String(g.number), incarnation: String(g.incarnation), leader: String(g.leader),
     members: g.members.map((m) => ({ peer: String(m.peer), id: hex(m.id), address: m.address })),
   })),
+  shape: String(c.shape),
 })
 
 const answerOf = (m: J): Answer => ({
@@ -229,12 +231,12 @@ const logJson = (l: LogRead): J => ({ rows: l.rows.map(stepJson), path: l.path.m
 // A log read's body names itself only on a log read, so a file of before reads as it did.
 const subOf = (m: J): Sub => ({
   sub: Number(m.sub), resource: idOf(m.resource), selector: Number(m.selector), mode: Number(m.mode), group: Number(m.group),
-  cursor: slotsOf(m.cursor), key: nullOr(m.key, (k: J) => k.map(stepOf)), ...(m.log === undefined ? {} : { log: logOf(m.log) }), ...(m.fresh === undefined ? {} : { fresh: m.fresh }), ...(m.word === undefined ? {} : { word: m.word }),
+  cursor: slotsOf(m.cursor), key: nullOr(m.key, (k: J) => k.map(stepOf)), ...(m.log === undefined ? {} : { log: logOf(m.log) }), ...(m.fresh === undefined ? {} : { fresh: m.fresh }), ...(m.word === undefined ? {} : { word: m.word }), ...(m.past === undefined ? {} : { past: m.past }),
   ...(m.at === undefined ? {} : { at: entryOf(m.at) }),
 })
 const subJson = (s: Sub): J => ({
   sub: String(s.sub), resource: hex(s.resource), selector: String(s.selector), mode: String(s.mode), group: String(s.group),
-  cursor: slotsJson(s.cursor), key: nullOr(s.key, (k) => k.map(stepJson)), ...(s.log === undefined ? {} : { log: logJson(s.log) }), ...(s.fresh === undefined ? {} : { fresh: s.fresh }), ...(s.word === undefined ? {} : { word: s.word }),
+  cursor: slotsJson(s.cursor), key: nullOr(s.key, (k) => k.map(stepJson)), ...(s.log === undefined ? {} : { log: logJson(s.log) }), ...(s.fresh === undefined ? {} : { fresh: s.fresh }), ...(s.word === undefined ? {} : { word: s.word }), ...(s.past === undefined ? {} : { past: s.past }),
   ...(s.at == null ? {} : { at: placeJson(s.at) }),
 })
 // A SNAP's meaning names `cut` and `piece` only when set; its cut row, last of its rows, has

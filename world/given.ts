@@ -10,6 +10,7 @@ import { type Given } from '../server/handler/given.ts'
 import { readInput } from '../server/calls.ts'
 import { NOTES, type Note, readNotes } from '../server/test/notes.ts'
 import { Reader } from '../client/src/codec/num.ts'
+import { type Rows, depthOf } from '../client/src/shape.ts'
 import { type LineRecord, TAPE, entriesOf } from './tape.ts'
 
 /** A note without its call. */
@@ -94,12 +95,12 @@ export class RunGiven implements Given {
   #copy: Copy | null
 
   /** For a run of resource `number`, `name`, whose slots `groupOf` places. */
-  constructor(life: LifeGiven, notes: readonly Note[], number: number, name: string, groupOf: Seams['groupOf'], differ: (what: string) => void) {
+  constructor(life: LifeGiven, notes: readonly Note[], number: number, name: string, rows: Rows, groupOf: Seams['groupOf'], differ: (what: string) => void) {
     this.#notes = notes
     this.#differ = differ
     this.#copy = new Copy({
-      name, groupOf,
-      room: new Room(name, (q, buf) => {
+      name, depth: depthOf(rows), groupOf,
+      room: new Room(name, depthOf(rows), (q, buf) => {
         const got = life.rows(questionOf(readInput(number, q, 0)))
         if (got === undefined) {
           differ('a read of its rows its run did not make there')

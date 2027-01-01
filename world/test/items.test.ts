@@ -39,6 +39,7 @@ const opened = body((w) => {
   w.u16(0); w.varint(2048); w.u16(0); w.u32(0)
   w.u16(2048); w.varint(2048); w.u16(1); w.u32(0)
   w.varint(0)
+  w.u8(2)
 })
 
 test('kinds 3, 7 and 10 read whole, each item named', () => {
@@ -198,7 +199,8 @@ test('what does not read is refused by name', () => {
   refused(take([4, leadership]), /kind 4: a kind the world does not give/)
   // Bytes after a body's end.
   refused(take([LEADERSHIP, Uint8Array.from([...leadership, 0])]), /bytes after the term/)
-  refused(take([OPENED, Uint8Array.from([...opened, 0])]), /bytes after the row count/)
+  refused(take([OPENED, Uint8Array.from([...opened, 0])]), /bytes after the shape/)
+  refused(take([OPENED, Uint8Array.from([...opened.subarray(0, -1), 3])]), /kind 10: shape 3/)
   // Leadership gained 2; a notice of change type 3; a notice that says something listened (bit
   // 2) with no bytes after its version.
   refused(take([LEADERSHIP, body((w) => { w.raw(ID); w.u16(1); w.u8(2); w.varint(7) })]), /a gained flag of 2/)

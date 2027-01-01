@@ -534,7 +534,7 @@ mod tests {
     }
 
     fn opts(cfg: FullConfig, setting: Setting, seed: u64, server: u32) -> Opts {
-        let dials = cfg.dials(setting);
+        let dials = cfg.dials();
         Opts { names: cfg.names(), seed, server, every: 1, dials, plant: None, setting, ping_ms: cfg.ping_ms }
     }
 
@@ -647,7 +647,7 @@ mod tests {
             let (w, mut tried) = (e.world(), 0);
             for s in 0..cfg.servers {
                 let (lives, ids, journal) = (w.trace(s), w.ids(s), w.journal(s).bytes());
-                let o = Opts { setting, dials: cfg.dials(setting), every, ..opts(cfg, setting, 1, s) };
+                let o = Opts { setting, dials: cfg.dials(), every, ..opts(cfg, setting, 1, s) };
                 let segs = read_segments(journal).expect("the journal reads");
                 for ((life, threads), ids) in (1u32..).zip(&lives).zip(&ids) {
                     let (rows, first) = rows_of(&segs, life).expect("the life's rows");
@@ -738,7 +738,7 @@ mod tests {
                 let w = e.world();
                 for s in 0..cfg.servers {
                     let (lives, ids, journal) = (w.trace(s), w.ids(s), w.journal(s).bytes());
-                    let o = Opts { setting, dials: cfg.dials(setting), ..opts(cfg, setting, seed, s) };
+                    let o = Opts { setting, dials: cfg.dials(), ..opts(cfg, setting, seed, s) };
                     for ((life, threads), ids) in (1u32..).zip(&lives).zip(&ids) {
                         let (mut sent, mut both, mut line, mut at) = (Vec::new(), Vec::new(), Vec::new(), [0; 4]);
                         let n = replay_views(&o, life, (threads, ids), journal, &mut at, Some(&mut sent), &mut both)

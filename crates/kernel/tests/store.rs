@@ -7,7 +7,7 @@ extern crate alloc;
 use alloc::collections::BTreeMap;
 
 use kernel::chunks::{Share, CHUNK, CHUNKS_MAX, CHUNK_BITS};
-use kernel::index::{Hole, Id, Index, ID_MAX};
+use kernel::index::{Hole, Id, Index, Key, ID_MAX};
 use kernel::{Big, Chunks, KeyWords, Place};
 #[cfg(feature = "switch")]
 use rule::copy::bites_saying;
@@ -448,13 +448,13 @@ const ONE: &[u8] = &[1, 0];
 #[test]
 fn a_region_takes_whole_chunks_and_two_regions_share_the_list() {
     let mut c = Chunks::new();
-    let (mut a, mut b) = (Share::new(), Share::new());
-    let first: Vec<u32> = (0..CHUNK).map(|_| a.give(&mut c, ONE)).collect();
+    let (mut a, mut b) = (Share::new(Key::FIXED), Share::new(Key::FIXED));
+    let first: Vec<u32> = (0..CHUNK).map(|_| a.give(&mut c, &Big::new(), ONE)).collect();
     assert_eq!(first, (0..CHUNK).collect::<Vec<_>>());
     assert_eq!(c.count(), 1);
-    assert_eq!(b.give(&mut c, ONE), CHUNK, "b's first place is in a chunk of its own");
-    assert_eq!(a.give(&mut c, ONE), 2 * CHUNK, "a's chunk is full, so it takes the next");
-    assert_eq!(b.give(&mut c, ONE), CHUNK + 1, "b goes on filling its own chunk");
+    assert_eq!(b.give(&mut c, &Big::new(), ONE), CHUNK, "b's first place is in a chunk of its own");
+    assert_eq!(a.give(&mut c, &Big::new(), ONE), 2 * CHUNK, "a's chunk is full, so it takes the next");
+    assert_eq!(b.give(&mut c, &Big::new(), ONE), CHUNK + 1, "b goes on filling its own chunk");
     assert_eq!(c.count(), 3);
     assert_eq!((a.given(), b.given()), (CHUNK + 1, 2));
     assert_eq!((a.row(CHUNK), a.row(CHUNK + 1)), (Some(2 * CHUNK), None));
@@ -464,25 +464,20 @@ fn a_region_takes_whole_chunks_and_two_regions_share_the_list() {
     assert!(a.holds(0) && a.holds(CHUNK - 1) && a.holds(2 * CHUNK));
     assert!(!a.holds(CHUNK) && !a.holds(2 * CHUNK + 1) && !a.holds(5 * CHUNK));
     assert!(b.holds(CHUNK) && b.holds(CHUNK + 1) && !b.holds(CHUNK + 2) && !b.holds(0));
-    assert!(!Share::new().holds(0));
-    // One key of two steps, and a partition may hold more than one row.
-    assert!(!a.rooms() && !b.rooms());
-    b.give(&mut c, &[2, 0]);
-    b.give(&mut c, ONE);
-    assert!(!a.rooms() && b.rooms());
+    assert!(!Share::new(Key::FIXED).holds(0));
 }
 
 #[test]
 fn the_list_grows_by_a_chunk_and_never_moves_a_place() {
     common::arm();
     let mut c = Chunks::new();
-    let mut s = Share::new();
+    let mut s = Share::new(Key::FIXED);
     let mut big = Big::new();
-    let row = s.give(&mut c, ONE);
+    let row = s.give(&mut c, &Big::new(), ONE);
     c.place_mut(row).make(&mut big, b"first", b"1", v(1, 1), (v(1, 1), true));
     let at = core::ptr::from_ref(c.place(row));
     for _ in 0..40 * CHUNK {
-        let _ = s.give(&mut c, ONE);
+        let _ = s.give(&mut c, &Big::new(), ONE);
     }
     assert_eq!(c.count(), 41);
     assert!(core::ptr::eq(at, c.place(row)), "the place is where it was");
@@ -497,8 +492,8 @@ fn the_list_grows_by_a_chunk_and_never_moves_a_place() {
 #[test]
 fn a_region_given_back_leaves_its_chunks_to_the_next() {
     let mut c = Chunks::new();
-    let (mut a, mut b) = (Share::new(), Share::new());
-    let fill = |s: &mut Share, c: &mut Chunks| (0..CHUNK).map(|_| s.give(c, ONE)).collect::<Vec<_>>();
+    let (mut a, mut b) = (Share::new(Key::FIXED), Share::new(Key::FIXED));
+    let fill = |s: &mut Share, c: &mut Chunks| (0..CHUNK).map(|_| s.give(c, &Big::new(), ONE)).collect::<Vec<_>>();
     let gone: Vec<u32> = [fill(&mut a, &mut c), fill(&mut a, &mut c)].concat();
     fill(&mut b, &mut c);
     fill(&mut a, &mut c);
@@ -506,7 +501,7 @@ fn a_region_given_back_leaves_its_chunks_to_the_next() {
     c.place_mut(gone[7]).make(&mut big, b"key", b"1", v(1, 1), (v(1, 1), true));
     a.back(&mut c);
     assert_eq!(fill(&mut b, &mut c)[0] >> CHUNK_BITS, 3, "above its own");
-    let mut d = Share::new();
+    let mut d = Share::new(Key::FIXED);
     let rows = [fill(&mut d, &mut c), fill(&mut d, &mut c), fill(&mut d, &mut c)].concat();
     assert_eq!(rows[..gone.len()], gone[..], "the chunks given back, lowest first");
     assert_eq!(rows[gone.len()] >> CHUNK_BITS, 4, "then a new one");
@@ -589,7 +584,7 @@ fn many_steps_on_two_regions_agree_with_a_plain_model() {
         let mut d = Seeded(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
         let mut c = Chunks::new();
         let mut regions: Vec<Region> = (0..2)
-            .map(|_| Region { share: Share::new(), index: Index::new(kernel::index::Key::FIXED), big: Big::new() })
+            .map(|_| Region { share: Share::new(Key::FIXED), index: Index::new(Key::FIXED), big: Big::new() })
             .collect();
         let mut model: BTreeMap<(u32, Vec<u8>), (u32, Fact)> = BTreeMap::new();
         for step in 1..=20_000u64 {
@@ -614,7 +609,7 @@ fn many_steps_on_two_regions_agree_with_a_plain_model() {
                             row
                         }
                         Err(hole) => {
-                            let row = region.share.give(&mut c, &key);
+                            let row = region.share.give(&mut c, &region.big, &key);
                             c.place_mut(row).make(&mut region.big, &key, &value, at, (at, true));
                             region.index.put(hole, Id::Row(row));
                             row

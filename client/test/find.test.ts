@@ -215,8 +215,8 @@ test('a client with hosts that learned one member asks its hosts again once that
   await h.ready
   assert.ok(s.live().every((x) => x.address === 'a'))
   assert.deepEqual(hinted(s), ['a'])
-  // The group has grown since, and that server dies.
-  s.check = layout()
+  // The group has grown since, that server dies, and another leads.
+  s.check = layout(1, 1)
   s.refuse.add('a')
   s.drop(s.linkTo('a'))
   const w = f.set([keyIn(0)], 1)

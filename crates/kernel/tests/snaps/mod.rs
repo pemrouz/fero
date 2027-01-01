@@ -64,6 +64,8 @@ pub enum Op {
     Tied(Value),
     /// A whole-row set under a lock, its name and its token's number.
     Under(Value, &'static str, u64),
+    /// A room write, the write's row left out: the room's rows, or with none its remove.
+    Room(Option<Value>),
 }
 
 /// One write: its row `[part, row]`, what it does, its stream, its number,
@@ -96,6 +98,7 @@ impl W {
             Op::Touch(ttl) => ask::touch(&self.row, *ttl),
             Op::Tied(v) => ask::set(&self.row, &[], v.clone()).tied(),
             Op::Under(v, lock, token) => ask::set(&self.row, &[], v.clone()).under(lock, ask::v(*token)),
+            Op::Room(rows) => ask::room(rows.clone()),
         };
         write.part(&*self.part).bytes()
     }
@@ -398,7 +401,7 @@ impl Script {
                     Op::Set(v) | Op::Ttl(v, _) | Op::Tied(v) | Op::Under(v, ..) => {
                         self.there.insert(at, matches!(v, Value::Object(_)));
                     }
-                    Op::Field(..) | Op::Deep(..) | Op::Touch(_) => {}
+                    Op::Field(..) | Op::Deep(..) | Op::Touch(_) | Op::Room(_) => {}
                 }
                 let (stream, number) = (WRITERS[w], self.numbers[w]);
                 let before = self.last.insert((stream, slot(&key(&part, &row))), number).unwrap_or(0);

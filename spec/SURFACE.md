@@ -5,7 +5,7 @@ This page is the design of slice 4, "the read surface" in [slices.json](slices.j
 The page says what is true now. The longer text it was cut from, with how each part came to be, is at `git show cb7cfd4d:spec/SURFACE.md`, under the same section numbers.
 
 - **Built**, each with its picks and tests: section 6's list.
-- **Not built yet**: the rest of the judge (2.1), `data`'s build digest as the fold version (2.2), the log over a link (2.4), most read options (2.5), the hold of a method that acts alone (2.17), `f.cluster` and the memory guard (2.8), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
+- **Not built yet**: smaller gaps of the judge (2.1), `data`'s build digest as the fold version (2.2), the hold of a method that acts alone (2.17), what only a server knows in `f.cluster`, and the memory guard's end on a server (2.8), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
 
 Section 6 has the order of the rest, 7.2 the builder's open points and 7.3 the owner's.
 
@@ -35,11 +35,11 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 
 ### 1.1 What slice 4 adds, by mechanism
 
-157 rules of [ledger.json](ledger.json), by the part that holds them. Where each runs follows [README.md](README.md), "Which side runs a rule".
+158 rules of [ledger.json](ledger.json), by the part that holds them. Where each runs follows [README.md](README.md), "Which side runs a rule".
 
 | Part | Rules | Runs in | Section | Built |
 |---|---|---|---|---|
-| The judge in full | `field-guards.1`, `field-records.1`, `.2`, `judged-writes.2`, `.3`, `.5`, `shape-rule.1`, `writer-judging.6`, `.8`, `room-write.1`, `.2`, `writer-time.4`, `.5`, `fence-tokens.1`, `.2`, `presence-rows.4` to `.6`, `stream-rows.1`, `.2` | the kernel; `stream-rows.2` in TypeScript | 2.1 | all but `shape-rule.1` and a client's `stream-rows.2` (7.2 item 40) |
+| The judge in full | `field-guards.1`, `field-records.1`, `.2`, `judged-writes.2`, `.3`, `.5`, `shape-rule.1`, `writer-judging.6`, `.8`, `room-write.1`, `.2`, `writer-time.4`, `.5`, `fence-tokens.1`, `.2`, `presence-rows.4` to `.6`, `stream-rows.1`, `.2` | the kernel; `stream-rows.2` in TypeScript | 2.1 | all but `shape-rule.1` |
 | App rules | `app-judging.1`, `.2`, `leader-code.1`, `.2`, `fold-version.2` | the kernel's look and its lines; the check in the server's TypeScript | 2.2 | all but `fold-version.2` |
 | Credits and pacing | `subscribe.17`, `.19`, `.33`, `.34`, `admission-credits.1` to `.4`, `write-surface.12`, `srchi-marks.13` | `flow` and the link threads; the client | 2.3, 5.19 | `write-surface.12`, and with it the limit of `admission-credits.4` |
 | The log over a link | `log-reader.1` to `.8`, `positions.4` to `.7`, `position-args.2`, `changes.1`, `.2`, `commit-object.3`, `.4` | `flow` and Node; the client | 2.4 | what LOG.md's **Built** names |
@@ -48,12 +48,12 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 | A server that says nothing | `link-pings.5` | the client; Node answers | [client DESIGN](../client/DESIGN.md) 2.4 | yes |
 | Methods in full | `methods.3` to `.5`, `.11`, `.13`, `call-path.1`, `error-shape.2`, `data-views.1` | the server's TypeScript; the client | 2.7 | all but the handler's half of `data-views.1` |
 | A method acts alone | `method-steps.1` to `.9` | the kernel for `.2` to `.5` and `.8`; the server's TypeScript for the rest | 2.17 | all but `.8`, the hold |
-| `f.cluster`, the memory guard | `cluster.1` to `.4`, `memory-guard.1` to `.7` | the client and the server's TypeScript; Node's health | 2.8 | no |
+| `f.cluster`, the memory guard | `cluster.1` to `.4`, `memory-guard.1` to `.7` | the client and the server's TypeScript; Node's health | [CLUSTER.md](CLUSTER.md), [MEMORY.md](MEMORY.md), 2.8 | `cluster.1` to `.4`; `memory-guard.1`, `.2`, `.3`, `.6`, and `.5` but for a leader's skip |
 | Config | `config-cascade.1` to `.3` | the server's TypeScript | 2.9 | yes |
 | The test world | `world.3`, `world.4`, `world.6` | `server/test-world/`, `crates/solo` | [WORLD.md](WORLD.md) | `world.6`; `world.3` between two groups |
 | The types | `types.1` | `tools/typecheck.mjs` | [TYPES.md](TYPES.md) | yes |
 | The browser | `ws-listener.1` to `.3`, `browser.1` | `io`; the client | 2.11 | yes |
-| Looking back | `past-reader.1` to `.5`, `derive-rows.1` to `.3` | the client and the deriver | 2.12 | no |
+| Looking back | `past-reader.1` to `.5`, `derive-rows.1` to `.3` | the client and `flow`; the deriver | [PAST.md](PAST.md); [the deriver's page](../server/derive/DESIGN.md) 2.10 | `past-reader.1` to `.5`, `derive-rows.1` to `.3` |
 | `fero.drop` | `resource-drop.1` to `.3` | the kernel and `io`; the client | 2.13 | no |
 | `data` 5's part | `data-lens.1`, `.2`, `data-paths.1`, `data-sink.1` to `.4`, `data-store.6`, `.7`, `.9`, `data-views.1`, `data-fixes.1` to `.3`, `data-contract.1`, `.2` | `data`, on its own branch | 2.15 | all but `data-contract.2` and the handler's half of `data-views.1` |
 
@@ -63,7 +63,6 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 
 Slice 4 adds one crate, `crates/solo` ([WORLD.md](WORLD.md) 5). Each 5.x section names the files of what is built. Still to come:
 - *Rust:* the export that replays a real dir in `crates/wasm` (2.14).
-- *TypeScript:* the client's `past.ts` and `cluster.ts`; the server's `memory.ts`.
 - *`debug/`*, a new folder that the package takes (SHELL 2.13). `world/` is not shipped, so the parts of its viewer that the debugger needs move into `debug/`, and `world/` imports them from there. The walls (`tools/walls.mjs`) gain one: `debug/` imports nothing from `world/`, and no browser's build has any of it.
 
 ### 1.3 What slice 4 needs from slices 2 and 3
@@ -104,7 +103,7 @@ Slice 4 makes no need of the hosted stage harder:
 - *An expiry is a record* (pick 4). So every copy removes the row at one place in the log, and no copy reads a clock.
 
 **Not built yet:**
-- **Smaller gaps** of ops (5.6: `max` and `min` on texts), of rooms (7.2 items 18 and 19) and of `ttl` and `touch` (5.13).
+- **Smaller gaps** of ops (5.6: `max` and `min` on texts), of rooms (GROUPED.md 6) and of `ttl` and `touch` (5.13).
 
 ### 2.2 App rules
 
@@ -129,9 +128,7 @@ A resource opened with `check` has each write looked at by the app's own code, o
 **Built** on the client (5.8 to 5.11). A marked write takes no `once`. client/DESIGN.md 2.3 and 2.23 to 2.29 say what each verb takes and refuses.
 
 **Not built yet:**
-- *`methods-only`* (`write-surface.14`, `.15`; 5.10 picks 9 and 10). A resource with methods takes no plain write, bare mark or claim from a client. The server that receives one refuses it, and names the methods (METHODS picks 14 and 19).
 - *The write option* `once` (slice 6): refused `bad-arg` where it is issued.
-- *A resource of depth 2 for users* (7.2 item 19), without which only tests reach rooms.
 
 ### 2.7 Methods in full
 
@@ -139,16 +136,8 @@ Its own page: [METHODS.md](METHODS.md), the frame of step A9 but for the method 
 
 ### 2.8 `f.cluster` and the memory guard
 
-**Not built yet.**
-
-- **`f.cluster`** (`cluster.1` to `.4`; OPS-08) is a live link that the open holds. `value` is a new frozen object at each change.
-  - It holds `id`, `members` and `groups`, `undefined` until a server answers, with each group's leader, the lag of its log and its fold, writes a second, waiting writes, and each copy's memory and clients.
-  - On a server it is read from Node's health (SHAPES 10.5). How a client hears it is open (7.2 item 8): a system resource's link, or a field of an answer that may be skipped.
-  - `links` lists this process's open links. `writes` lists its pending and refused writes, and `lookup(attempt)` says how one ended.
-- **The memory guard** (`memory-guard.1` to `.7`) counts a hold on a whole resource against the `memory` key, as RSS.
-  - Health warns at 80 %. A hold that will not fit is refused `not-held` when it opens. A live one past the line ends `not-held`, and its rows are dropped.
-  - Holds end one at a time, in a fixed order. Only when none is left does a server refuse writes `read-only`, by slice 2's write gate.
-  - Before it ends a hold it forces one full collection, through a `gc()` got with no flag. A process that leads groups skips that; there health warns once a full collection passes 0.5 s.
+- **`f.cluster`** (`cluster.1` to `.4`; OPS-08) has its own page, [CLUSTER.md](CLUSTER.md). **Built:** what a process knows by itself: the servers and who leads, its open links, its writes on their way and how one ended that timed out; and on a server's handle how far its copy is behind. **Not built yet:** what only a server knows, from Node's health (SHAPES 10.5), in a client: how it hears that is open (7.2 item 8).
+- **The memory guard** (`memory-guard.1` to `.7`) has its own page, [MEMORY.md](MEMORY.md). **Built:** the holds on whole resources of a client, or of a server's process as one, against the `memory` key and the heap Node gives: a warning in health from 80 %, and near the limit a hold refused or ended `not-held`, one at a time. **Not built yet:** on a server, writes refused `read-only`, by slice 2's write gate; and for a process that leads groups, no forced collection, and health's warning of a slow one.
 
 ### 2.9 Config
 
@@ -166,10 +155,9 @@ Its own page: [BROWSER.md](BROWSER.md), pick 11 and rules `ws-listener.1` to `.3
 
 ### 2.12 Looking back
 
-**Not built yet.**
+**Built:** `past(pos)` (`past-reader.1` to `.5`): a row, a room or a field as it was, a value with its steps and its walk ([PAST.md](PAST.md)). Not built yet: its read from a saved picture of the rows in place of the log's start.
 
-- **`past(pos)`** (`past-reader.1` to `.5`) gives a partition's rows as they were. It reads the log from the nearest kept snapshot at or before the position (slice 2), folds that window once, and resolves to a value with no link behind it. A step gives a value that many commits away, or `undefined` past the window's edge. A walk yields exactly the commits the log would.
-- **A deriver with `rows`** (`derive-rows.1` to `.3`) folds its share of the source, and gives `fn` the row after the record and the row before it. On a restart it opens the source's past at its marks, slot by slot, and folds on from there. In development it warns, naming the line, when `fn` reads `e.value` on a field record.
+- **A deriver with `rows`** (`derive-rows.1` to `.3`; `rows: true`) folds its source, and gives `fn` the row after the record and the row before it, `{ row, prev }`. In development it warns, naming the line, when `fn` reads `e.value` on a field record. **Built** ([the deriver's page](../server/derive/DESIGN.md) 2.10): at a start it reads the source's log up to its marks and folds that first; from saved rows is left, as for a past.
 
 ### 2.13 `fero.drop` (V5-64)
 
@@ -203,7 +191,7 @@ Not in this half: another machine (slice 7), and a judge for new code's new writ
 
 **Built, in part**, on `data`'s own `data-5` branch. fero takes it by the pin in `tools/data.mjs`.
 - *At the pin:* the lens handle (`data-lens.1`, `.2`), path subscriptions found by key (`data-paths.1`), sources in two levels, `rows: 'grouped'` (`data-store.6`, `.7`; V5-88), a store's bytes a row (`data-store.9`), views owned by their lens or `scope(fn)` (`data`'s half of `data-views.1`), the sink's one commit object and the version in each diff entry (`data-sink.1` to `.4`), three fixes (`data-fixes.1` to `.3`), the build id (`data-contract.1`), and one notice a row for each take (5.15).
-- *Not built yet:* the raise of the schedule version (`data-contract.2`). It waits on the owner's publish of `data` 5, and carries the picks that change a clause, such as pair keys in clause 11. No fero resource is held in two levels yet (7.2 item 19).
+- *Not built yet:* the raise of the schedule version (`data-contract.2`). It waits on the owner's publish of `data` 5, and carries the picks that change a clause, such as pair keys in clause 11.
 
 The whole must pass `data`'s own pins before slice 4 closes. `data`'s STATUS, "Open for the owner", has what its parts leave open.
 
@@ -233,29 +221,31 @@ What each part needs of [SHAPES.md](SHAPES.md), where a byte is drawn before any
 
 ## 4. Rules
 
-Slice 4 holds **157 rules, of the 160 its cap allows** ([card 0023](cards/0023-methods-act-alone.md)), and layers L1 and L2 are at their caps (`node tools/grid.mjs`). A rule past a cap is a card (pick 15). No ask of the sketches ([SKETCHES.md](SKETCHES.md)) needs one: each is met by a tool (the debugger), a pick inside a rule that exists, or a test.
+Slice 4 holds **158 rules, of the 160 its cap allows** ([card 0023](cards/0023-methods-act-alone.md)), and layers L1 and L2 are at their caps (`node tools/grid.mjs`). A rule past a cap is a card (pick 15). No ask of the sketches ([SKETCHES.md](SKETCHES.md)) needs one: each is met by a tool (the debugger), a pick inside a rule that exists, or a test.
 
 1.1 has each rule's part and section. The code that holds a rule carries its id. Before the slice closes, each of its rules is switched off in turn, where it can be, and at least 85 % of them must turn a test red.
 ## 5. What is built, and its tests
 
-5.1 to 5.4 say how the whole slice is tested; most of that is not built yet. 5.5 to 5.18 hold one built part each, 5.19 a frame as built, and 5.20 one before its code: how it works, the picks that keep it so, and its tests. A **pick** is a choice with its reason. Code and tests cite a pick by its number.
+5.1 to 5.4 say how the whole slice is tested; most of that is not built yet. 5.5 to 5.19 hold one built part each, and the later ones name a part's own page: how it works, the picks that keep it so, and its tests. A **pick** is a choice with its reason. Code and tests cite a pick by its number.
 
 ### 5.1 The world
 
-No world but `judge` draws an op, a batch, a merge, a ttl, a touch, or a guard but `version`, and none a room write. The tests of the kernel, of `wire`, of the client and of the server hold those parts alone (5.5 to 5.16).
+No world but `judge`, `grouped` and `past` draws an op, a batch, a merge, a ttl, a touch, or a guard but `version`, and the last two alone draw rows in groups and room writes. The tests of the kernel, of `wire`, of the client and of the server hold those parts alone (5.5 to 5.16).
 
 **New configurations.** Each gets its monitors and its planted mistakes before its step's code. Each must be green on seeds 1 to 200 twice, with the same lines.
 
 | Configuration | What it draws | What its monitors hold |
 |---|---|---|
-| `judge` | ops, value guards, `touch`, merges, rooms, batches and expiry on two groups, with a lagging commit and leader kills. Among the guards, `absent` and `present` (kinds 3 and 4) on rows and on fields; the plain model learns them then | `log-end`: each judged answer is a plain model's at the log end. `ttl`: no copy reads an expired row after the position where it ended. `room`: a room's rows are the set given |
+| `judge` | ops, value guards, `touch`, merges, batches and expiry on two groups, with a lagging commit and leader kills. Among the guards, `absent` and `present` (kinds 3 and 4) on rows and on fields; the plain model learns them then | `log-end`: each judged answer is a plain model's at the log end. `ttl`: no copy reads an expired row after the position where it ended |
+| `grouped` | rows in groups: `judge`'s writes on them, whole rooms set and emptied, methods on a room and on a row, links and reads of a row, a room and the whole | `judge`'s on each room, `alone`, `room-live` and `room-read` ([GROUPED](GROUPED.md) 4) |
+| `past` | `grouped`'s, and pasts of a row, a room, a row of one and a field, from every kind of position to every kind of end, with a ring of 1 KiB | `past-exact`: each value, each commit walked and each step back is the plain fold's ([PAST](PAST.md) 3) |
 | `steps` | methods on rows and partitions that read one row, several, or the whole, beside other writers, slow commits, clashes, holds and leader kills | `alone`: the answers and the rows are those of a plain model that runs each taken step whole, one by one, in log order |
 | `pace` | readers that grant little, a reconnect storm (every client's links cut at one tick), credits given back on a retry | `credit`: no link has more out than it granted, but one frame sent when none was (5.19) |
 | `log` | log readers from versions, cursors, counts back and times, below the ring's floor too | `log-exact`: a reader's records are exactly the log's (`past-reader.5`) |
 | `reads` | fresh reads, waits, callbacks and loops ended each way, lingers | `fresh-read`, `loop-last` (spec/READS.md) |
 | `drop` | drops under writes and live links, a home leader killed at each point of the drop, a copy that is down across it, a name opened again | `no-old-row`; `dropped-freed`: every copy frees it within `settle.ms`; `no-done-after`: no ask to a dropped resource is answered `done` once the drop has resolved |
 
-**`judge`'s frame**, written before its code (`world/judge.ts`). Rooms wait for a user resource of two levels (7.2 item 19), so `room` waits with them. Locks and ties keep their own tests (5.16, 5.17).
+**`judge`'s frame**, written before its code (`world/judge.ts`). Rooms are `grouped`'s. Locks and ties keep their own tests (5.16, 5.17).
 
 - *Its world* is `methods`' in the module, with no calls: three servers, two clients, two groups, crashes, cuts and lost frames, and no scripted client. The apps do what `base`'s do. Beside it each client writes to four rows of `orders` that nothing else writes, two in each group, so client 0's link on the whole table folds what they make too.
 - *What is drawn.* At each tick before the heal, with a chance of 300 in 1,000 and at most 4 a client not answered: one write, or one time in five a batch of 2 to 4 on one row. A write is a set, a remove, a merge, a push, an add with and without bounds, a max, a min, a `now` or a touch, of the row or of a field one or two steps down, some below a parent that is missing or a text. One in three has a guard: `version`, `absent`, `present`, `equals` or `expired`. One whole-row write in three has a ttl of 20 to 400 ms. Values are few, so guards pass and fail both.
@@ -411,7 +401,7 @@ Words used here, in 5.9 and in 5.10, beside those of "Before you read":
 
 **The picks.**
 1. **A client's batch is one ask** (SHAPES 7.5 field 13): kind 1, a count of 2 or more, then each write. It takes one number in its stream and every record of it carries that number, so a resend is one repeat. A batch of one item goes as a plain write, so that a single write has one form. The strict read refuses a marked write in a batch `BadMark` and a bare mark `BadCount` (`srchi-marks.15`). It gives the first write and the others' bytes beside it (`Write::next`), and Node routes the ask by the first write's slot, which every item shares.
-2. **The answer** (`ANSWER` field 10): a done answer carries a list, one entry an item in the batch's order, each the item's version and, for an op, its result. Field 4 is the last item's version. A repeat's answer carries it too (pick 16). The lists that wait for their commit sit in one buffer of the kernel's tail, which holds at most twice what waits.
+2. **The answer** (`ANSWER` field 10): a done answer carries a list, one entry an item in the batch's order, each the item's version and, for an op, its result. Field 4 is the last item's version. In a room the last item may be an older row, so what the client takes as seen, and waits for its links to show, is the newest version in the list (`positions.2`, `subscribe.25`). A repeat's answer carries the list too (pick 16). The lists that wait for their commit sit in one buffer of the kernel's tail, which holds at most twice what waits.
 3. **The judge, in order.** The stream check runs once, on the first item. A count that does not match the writes leaves the ask out, and items of two partitions refuse it `cross-partition` (13). Then each item is judged at the log end with the items before it: a guard on item 2 sees item 1, and two ops on one row add up.
 4. **All or none.** When an item is refused or left out, all that the items before it did is put back (`whole.rs`, `Undo`): their records, the slot's sequence, what is known of each key at the log end (the last changed first), the keys noted there for the first time, and the tail rows (what waits for the commit). The batch is then answered by that item's refusal, or left out. The refused item's key is read again after the put back, so a `conflict` names the row's version as it stands.
 5. **Taken.** The stream is noted once, with the last item's answer as its kept answer, and the one answer goes at the commit. A remove of nothing inside a batch is logged as it is alone (`judged-writes.4`), and its version is the row's as it stands.
@@ -452,7 +442,7 @@ Words used here, in 5.9 and in 5.10, beside those of "Before you read":
 
 A **merge**, `op.merge(fields)`, sets the named fields of a row and leaves the others (`field-records.1`). A **room** is all the rows under one first step, in a resource whose row keys have two steps. `room.set(rows)` replaces a room whole and `room.remove()` empties it (`room-write.1`, `.2`).
 
-The leader turns either into plain row records, judged as a batch's items are, with 5.8 pick 4's put back. So all land in one entry or none does. The judge's half is in the kernel's [DESIGN 2.5](../crates/kernel/DESIGN.md), "Merges and room writes", the client's in [client DESIGN 2.26](../client/DESIGN.md), the handler's in [server DESIGN 2.9](../server/DESIGN.md). No app can reach a room yet (the client's room forms, item 3).
+The leader turns either into plain row records, judged as a batch's items are, with 5.8 pick 4's put back. So all land in one entry or none does. The judge's half is in the kernel's [DESIGN 2.5](../crates/kernel/DESIGN.md), "Merges and room writes", the client's in [client DESIGN 2.26](../client/DESIGN.md), the handler's in [server DESIGN 2.9](../server/DESIGN.md).
 
 **Merges.** These add to 5.8 picks 13 to 15.
 1. **What is judged.**
@@ -474,7 +464,7 @@ The judge reads the row once for the whole merge (5.12), and a copy applies its 
 - Any other form is refused `BadRoom`, a room write in a batch among them. As on any write, a row key of no step is `EmptyKey` and a more-flags byte that is not drawn, bits 5 and 6 together among them, is `BadKind`.
 - The object of the rows is one value and counts as one level of nesting. So a row given in `room.set` nests at most 59 deep, where the same row written alone nests 60. Past that it is `unencodable` on a client and in a handler, and `TooDeep` at the strict read. Taking 60 would move SHAPES 1's limit for this write alone (7.3 item 21).
 
-**How the leader finds the rows it holds in the room** (`room-write.1`). It walks every row of the group's store, then every key judged that the store does not hold yet (the overlay). A row of the room is a key of exactly two steps whose first is the room's, there at the log end. So a row that is judged and not yet committed counts, and one whose remove is judged does not. The second step is compared with the given rows' keys by its bytes, as text: a client writes every number step as text (`write-surface.1`). It costs every row of the group, not of the room (7.2 item 18). A plain write pays nothing.
+**How the leader finds the rows it holds in the room** (`room-write.1`). It walks the room's own places in the store, which the kernel keeps in a list (`rooms.rs`), then every key judged that the store does not hold yet (the overlay). A row of the room is a key of exactly two steps whose first is the room's, there at the log end. So a row that is judged and not yet committed counts, and one whose remove is judged does not. The second step is compared with the given rows' keys by its bytes, as text: a client writes every number step as text (`write-surface.1`). So it costs the rows the room was given, a removed one's place among them, whatever the group holds. A plain write pays nothing.
 
 **The order of the records.** First a set for each row given, in the order the value's bytes hold them. Then a remove for each row held and not given, in the walk's order. All are in the room's slot, carry the ask's stream, number and floor, and go in one entry. A room write that makes no record (`room.remove()` or `room.set({})` on an empty room) logs one outcome record, as a remove of nothing does (`judged-writes.4`), so its stream's mark commits with a record.
 
@@ -496,7 +486,7 @@ The judge reads the row once for the whole merge (5.12), and a copy applies its 
    - `rows` is a plain object; a lens, an array, an op, null or anything else is `bad-arg`. A key that is `''` or an inherited name is `invalid-key`. A row that would not arrive unchanged, `undefined` among them, is `unencodable`. An op as a row or inside one is `bad-arg`.
    - `if`, `ttl`, `while` and `from` are `bad-arg`, since a room write takes none. `once` is `bad-arg`, not built yet; `timeout` is 5.10 pick 12's.
 2. **Every other way to write a whole room is `bad-path`** where it is issued, on a client and in a handler: an assignment (it throws), `delete`, `f.set([room], v)`, `f.remove([room])`, and a batch's item at a room's key. The check is one site, `keyAtIssue`, where every key is checked. Its hint: "Write a room with room.set(rows) or room.remove(): a room is replaced or emptied whole." (7.3 item 21). A write of a row in the room, or of a field, goes as any write.
-3. **No user resource is held at depth 2 yet**, so no app reaches a room. `depthOf` gives 1 for every user resource. It also reads `DEEP`, a list of names that only tests fill and the package does not export. A client will learn a resource's depth from slice 2's settings record, and no step of section 6 builds that (7.2 item 19, 7.3 item 22). `data`'s two levels (`data-store.6`) are at the pin.
+3. **Which resources have rooms** is [GROUPED.md](GROUPED.md)'s: a client learns it from the check's answer.
 4. **A handler's room write** is checked as a client's and goes where the run's other writes to that room go, in the order made.
    - *On a room of the run's own group* it is a change of the run's hand-in (METHODS picks 22 and 23).
    - *On a room of another group, or in a root call's run*, it is an own ask, and so are the run's writes to that room's rows, in the same stream and slot, numbered as they are made.
@@ -807,7 +797,7 @@ As read, the ends and the ties sit in two side tables of one kind (`side.rs`): o
 2. **Node tells the kernel at the open**, from call 8's options and form 10's; every copy of its groups then keeps none. `GroupOpts` stays.
 3. **The judge takes only a whole-row set** with no guard, op, ttl or tie, a batch's item, a marked write and a bare mark too. Else it is `no-rows`, final, first after what is left out ([kernel DESIGN](../crates/kernel/DESIGN.md) 2.5, "A resource that keeps no rows"). Each other write reads or keeps a row's state (a remove, if its row is there), and a refusal can be lifted later, where a taken write cannot be refused. Off, the group keeps rows.
 4. **Nothing is kept a key**: no index probe, place, notice, end or tie. It holds 0 rows, in a snapshot too, for calls 6 and 7.
-5. **The server's handle** (`stream-rows.2`): its `data` throws `no-rows`. Another process's client cannot tell a stream yet (7.2 item 40). A leader's `no-rows` reaches the app with what it refused.
+5. **The server's handle** (`stream-rows.2`): its `data` throws `no-rows`. A client refuses each read of one so too, once a server has told it ([client DESIGN](../client/DESIGN.md) 2.2). A leader's `no-rows` reaches the app with what it refused.
 
 **The tests.** `crates/kernel/tests/rowless.rs`: **R1** pick 3's writes on a leader, alone and in a batch, with answers, records and resends, and a set too large for any batch; **R2** a leader and a follower after 10,000 keys, in steps of one record and more, a session's end, a gain's and a drop's fold, an install; **R3** Node's opens, and the hub's (`threads.rs`). `server/test/stream.test.ts`: **S1** picks 1 and 5, and a name's `rows` held past a close; `live.test.ts` a real leader's `no-rows` to a client's and the handle's field write, op, guard and remove. Each bites planted and with its rule off. No world draws a stream: `stream-rows.1` is pinned `undrawn` (7.2 item 14).
 
@@ -894,7 +884,9 @@ Each step has a short code, which comments, tests and other pages use.
 - A6, all but the row below: the log over a link, positions, `changes()`, the commit object (5.20).
 - A7, all but the row below: a client's reads and `fresh` ([READS.md](READS.md)).
 - A9's first three pieces: a method's place and name, its reads, waits, clock and ids, the places it wrote, and the refusals that name its methods ([METHODS.md](METHODS.md) A9a to A9c).
+- A10, all but the row below: `f.cluster`, a client's and a server's ([CLUSTER.md](CLUSTER.md)), and what a process may hold ([MEMORY.md](MEMORY.md)).
 - A11, all but the row below: a test world for an app's own tests, its shuffle, and the rows it begins with ([WORLD.md](WORLD.md)).
+- A13: a row, a room or a field as it was ([PAST.md](PAST.md)), and a deriver's rows.
 - AD, in `data` 5 (2.15), all but the schedule version's raise: the lens, paths found by key, two levels, bytes a row, owned views, the commit object and versions in the diff, three fixes and the build id. fero pins it in [tools/data.mjs](../tools/data.mjs).
 
 **Not built yet:**
@@ -909,10 +901,9 @@ Each step has a short code, which comments, tests and other pages use.
 | A6 | a log reader's rate, 1.3 % under its line (LOG.md, *The lines*) | another cut of some 25 ns a frame, the line read again | nothing |
 | A7 | `open.5` | its tests | slice 2's settings record |
 | A9 | a step's hold (2.17, `method-steps.8`), if it is worth its machine ([STEPS](STEPS.md) 4) | the reading STEPS 4 asks for; then `methods` for TEST-09, `steps` and `alone` | nothing |
-| A10 | `f.cluster` and the memory guard (2.8) | OPS-08's test; the guard's table | A7; slice 2's write gate for `memory-guard.4` |
+| A10 | what only a server knows in a client's `f.cluster`, and the memory guard's end on a server (2.8) | OPS-08's test; [MEMORY.md](MEMORY.md)'s checks | 7.2 item 8; slice 2's write gate for `memory-guard.4` |
 | A11 | the shuffle between two partitions of one group, and on a server's own copy ([WORLD.md](WORLD.md) 9) | `world.3` whole; TEST-12 | slice 3's slot moves |
 | A12 | the browser (2.11): fan-out over WebSocket read on the laptop | [BROWSER.md](BROWSER.md) 5, B1 and B2 | nothing |
-| A13 | `past` and derive rows (2.12) | `past`'s law in `log-exact`; the deriver's restart | A6, AD; slice 2's snapshots |
 | A14 | `fero.drop` (2.13) | `drop`; SC-13's drop clause | slice 2's home log and store |
 | A15 | the debugger's recordings half (2.14) | `debug/check.mjs`; OPS-04's pin; the early tool's tests kept in `debug/` | A9 |
 | A16 | the ladder and the tour (2.16) | the ladder's script ends `ok`; a browser tab live on a row | A1 to A15 |
@@ -926,7 +917,7 @@ A2 and A5 need nothing of each other. A15 can run beside A10 to A14 once A9 is d
 
 1. **Reading the log end costs the hot path.** A plain write reads only what a rule needs there (5.6 pick 1). PERF-09's per-writer rate is read with it in, on the laptop, at the slice's end. A miss is investigated, and no bar is loosened.
 2. **A slow check holds the main thread.** No clock can stop code that never waits, so an app's slow check slows its other checks and methods, and no plain resource ([RULES.md](RULES.md) 3).
-3. **The budget is nearly full**, 157 of 160 (section 4). A rule past it is a card, with its record and what it costs.
+3. **The budget is nearly full**, 158 of 160 (section 4). A rule past it is a card, with its record and what it costs.
 4. **`data` 5's second part is on the critical path.** A7 and A13 wait on it. It needs nothing of fero's, so it can start at any time.
 5. **The browser's link has no TLS.** The listener binds to this machine alone until the door (slice 7). A browser on another machine is refused, and the demo says so.
 
@@ -938,15 +929,12 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 - **6. The one-box store's delete-if-equal** (2.13). Closes at A14's frame, with the store's table under the power-cut sweep.
 - **7. A replayed kernel that judges one ask without applying it** (2.14), so the debugger can say what a new write would have been answered. It is built as a test-only input under `sim`, or left to the hosted stage's forks. Closes at A15's frame.
 - **8. How a client hears `f.cluster`'s numbers** (2.8). Closes at A10's frame.
-- **18. A room write walks every row of its group**, as do a server's read of one room and its picture, since no index goes from a partition to its rows. It is not timed. Closes before any bar reads a room write: an index by partition that the apply keeps, or a reading that shows the walk is cheap enough at the sizes the owner names.
-- **19. No user resource has depth 2 yet**, keys of a partition and a row. The client holds each at depth 1 (`depthOf` in `client/src/key.ts`), so an app cannot reach a room. Only the tests can, by a list of names held at depth 2. It needs slice 2's settings record (`data`'s two levels are at the pin), and no step builds it: which one does is the owner's (7.3 item 22).
+- **19. A `get()` of one row in a room brings its whole room** over the wire ([GROUPED.md](GROUPED.md) 6).
 - **30. A take past 4 GiB stops the kernel thread.** While something listens, a take holds each changed row twice in one buffer with `u32` offsets, and its item's length is a `u32` too (SHAPES 10.3). So about 32 rows near 64 MiB, changed in one take, reach it. The window's saved copies have the same bound at about 64 such rows, listening or not. The thread panics, so no wrong answer goes out. Closes with `row-store.8` in slice 2 ([HEAL](HEAL.md) 2.16). A read-again item of more than 64 such rows would meet the same `u32`, and a wider item is a byte shape, the owner's.
 - **32. A hand edit in `data`'s built files is not caught.** `tools/data.mjs --check` compares build ids, so an edit inside `dist/` that still loads passes. It needs `data`'s build to write a list of its files' hashes.
 - **35. The fence table has no bound** (5.16): an applied fence stays (`fence-tokens.2`), and a cap that dropped one would let an older holder through. The bound is in how the lock library names locks, and closes with it (slice 6).
 - **37. The snapshot's fences, ends and ties** (SHAPES 9, field 8). Table 2 holds the fences, by slot and then name, rising; no table holds a row's end (5.13) or its tie (5.17) yet. The cut writes the applied layer and the load fills both. Until then a copy loaded from one has none of them, so its rows never expire nor go with their session; no running server loads one yet. Closes with the healing lane's next change to `snap.rs`.
 - **39. A server with no copy of a `#sessions` group** never knows that group's sessions, so it refuses their tied writes `retry`, and it is fed no lapse of them either. In slice 1 every server holds every group. Closes with slice 2's placement (`presence-rows.6`'s one follow a process).
-- **40. A client cannot tell a stream** (5.18 pick 5): its `get` and `connect` read no rows where `stream-rows.2` refuses them. It needs the settings record to reach a client (7.3 item 22).
-- **41. Two servers that open one name with other `rows`** fold it differently, until an open is checked against the settings record (`version::open`, HEAL 2.14).
 - **42. The cut's last time** (V5-105 item 1): slice 2's trim has `LogFrom` name the writer time of the last batch it took, so a time's start at the log's first kept entry goes on where nothing after the time was lost (LOG.md pick 6). Until then it ends `expired`.
 - **43. A reader below a row sent again** after a lost link asks at the row's field, so the server walks for the lens's whole value, though the reader holds it: twice the reading, and `expired` where a cut took that value (V5-105 item 7). Asked at the row, from its place, it would need no walk and no new byte (LOG.md pick 6).
 
@@ -988,7 +976,6 @@ Each is asked before the step it names, A16 if it names none. Where something is
   - a stream's `no-rows`, a leader's and `data`'s, each a detail and a hint, and `config`'s three details of `rows` (5.18).
 - **20. What a room write's answer carries** (5.9). Built: its last record's version, no `value`, the key `[room]`. The other ways: each row's version, or the room's rows after it with a size rule of their own.
 - **21. The words of rooms and merges** (5.9), the builder's too: the hints of a room written another way, of `room-too-large`, of the `bad-arg`s of the room forms and of `op.merge`. And one limit: a row in `room.set` nests at most 59 deep where a row alone nests 60, since the room's object counts as a level. Lifting it moves a fixed limit.
-- **22. Where a user resource's depth comes from** (7.2 item 19). The open takes `rows: 'grouped'` (V5-88), and a browser learns it from the resource's log, which slice 2's settings record holds. A client learns a stream so too (7.2 item 40). Which step builds it is the owner's. Before A7, whose reads at depth 2 need it.
 - **23. The keys of a merge's and a room write's records are copied twice**, where CP2 says a change is copied from its ask once (kernel DESIGN 5.5). Their values are copied once, as a plain write's change and an op's are. The other way: a record writer that takes a key's parts apart, which changes the judge's one path for a record. Before a bar times either write.
 - **24. From when a ttl counts** (5.13 pick 1). Built: from the writer time of the step that judges the write, but while the batch before waits for its place in the log, from the last step before that wait. A row may so go up to a batch's wait before its ttl has passed since the write reached the leader. API.md says "never before". The other way: stamp the end at the seal.
 - **25. A touch of a row too large for one record** (5.13 pick 7) is refused `too-large`, since a touch logs the row's value whole. The other way: a record kind that resets an end with no value, a new byte shape.

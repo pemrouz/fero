@@ -14,6 +14,9 @@ export const OUT = Symbol('remove')
 
 export interface Place { readonly key: readonly Step[], readonly group: number, there: boolean, value: unknown, seq: number }
 
+/** A change of a take: a row's key, one step as its text alone, and its value, or `OUT`. */
+export type Change = readonly [key: string | readonly Step[], v: unknown]
+
 /** How a take is told: kind 7 listened or lean, one notice a row; kind 7 listened a notice a change, as before 5.15; or kind 8. */
 export type How = 'listened' | 'lean' | 'records' | 'again'
 
@@ -87,7 +90,8 @@ export class Rows {
         }
         break
       case 'pass': {
-        const order = [...this.places.keys()].sort((a, b) => a - b)
+        const part = q.partition === null ? null : JSON.stringify(readSteps(new Reader(q.partition)))
+        const order = [...this.places].filter(([, p]) => part === null || part === JSON.stringify(p.key.slice(0, 1))).map(([n]) => n).sort((a, b) => a - b)
         const from = order.findIndex((n) => n >= q.cursor)
         let gave = 0
         let k = from < 0 ? order.length : from
@@ -120,18 +124,18 @@ export class Rows {
    * or 5) and the row before on each. `records` is a listened take told a notice a change, as the
    * kernel did before 5.15, which `data` folds the same.
    */
-  take(changes: readonly (readonly [string, unknown])[], how: How): Uint8Array {
+  take(changes: readonly Change[], how: How): Uint8Array {
     return take(...this.items(changes, how))
   }
 
   /** One take's items, as `take` gives them. */
-  items(changes: readonly (readonly [string, unknown])[], how: How): [number, Uint8Array][] {
+  items(changes: readonly Change[], how: How): [number, Uint8Array][] {
     const before = new Map<number, { there: boolean, value: unknown, seq: number }>()
     /** Each row's notice so far, in the order of its first change: its last type, and whether every change left it as it was. */
     const told = new Map<number, { out: boolean, same: boolean }>()
     const notices: Writer[] = [new Writer(64), new Writer(64)]
     for (const [key, v] of changes) {
-      const n = this.#place([key])
+      const n = this.#place(typeof key === 'string' ? [key] : key)
       const p = this.places.get(n) as Place
       const first = !before.has(n)
       if (first) before.set(n, { there: p.there, value: p.value, seq: p.seq })

@@ -11,7 +11,7 @@ import { install, seeded, uninstall } from '../../client/src/world.ts'
 import { putEnd, putSub, LOG, WHOLE } from '../../client/src/codec/flow.ts'
 import { Writer } from '../../client/src/codec/num.ts'
 import { beginAsk, encodeAskCall, putAskBody } from '../../client/src/codec/ask.ts'
-import { type Answer, hasHome } from '../../client/src/codec/answer.ts'
+import { type Answer, ROWS, type Shape, hasHome } from '../../client/src/codec/answer.ts'
 import { endMessage } from '../../client/src/codec/frame.ts'
 import type { Step } from '../../client/src/codec/change.ts'
 import { MORE } from '../items.ts'
@@ -122,12 +122,13 @@ const body = (fill: (w: Writer) => void): Uint8Array => {
 export const leadership = (group: number, gained: boolean, term: number): Uint8Array =>
   body((w) => { w.raw(ID); w.u16(group); w.u8(gained ? 1 : 0); w.varint(term) })
 
-/** A kind 10 item's body: the number, the id, the two groups' slot runs, the row count. */
-export const opened = (number: number): Uint8Array => body((w) => {
+/** A kind 10 item's body: the number, the id, the two groups' slot runs, the row count, what rows its log says it holds. */
+export const opened = (number: number, shape: Shape = ROWS): Uint8Array => body((w) => {
   w.varint(number); w.raw(ID); w.varint(2)
   w.u16(0); w.varint(2048); w.u16(0); w.u32(0)
   w.u16(2048); w.varint(2048); w.u16(1); w.u32(0)
   w.varint(0)
+  w.u8(shape)
 })
 
 /** A kind 15 item's body: the open's number, then the wall time of its open (SHAPES 10.3). */

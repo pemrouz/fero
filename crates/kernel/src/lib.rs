@@ -99,6 +99,7 @@ mod relay;
 pub mod repair;
 mod resource;
 mod retell;
+mod rooms;
 mod route;
 mod rowless;
 mod run_stream;
@@ -146,6 +147,7 @@ pub use link::{Asks, BAD_SHAPE, DIRECTORY, ENDED, VERSION, WRONG_PROJECT};
 pub use live::{Feed, FlowFault};
 pub use node::{HandTo, LogRead, Node, NodeIn, NodeOpts, NodeOut, Threads};
 pub use place::{KeyWords, Place};
+pub use retell::RETELL_LINK;
 pub use route::{COMING_MS, EARLY_MS};
 #[cfg(feature = "tally")]
 pub use tally::Tally;

@@ -90,7 +90,11 @@ export interface Member { peer: bigint, id: Uint8Array, address: string }
 export interface Group { number: number, incarnation: number, members: Member[], leader: number }
 
 /** A resource check's answer (field 12). */
-export interface CheckAnswer { resource: Uint8Array, version: number, incarnation: number, layout: LayoutRun[], groups: Group[] }
+export interface CheckAnswer { resource: Uint8Array, version: number, incarnation: number, layout: LayoutRun[], groups: Group[], shape: Shape }
+
+/** What rows a resource holds (field 12, part 6; `resource-shape.1`): each its own partition, none, or in groups. */
+export const ROWS = 0, STREAM = 1, GROUPED = 2
+export type Shape = typeof ROWS | typeof STREAM | typeof GROUPED
 
 /**
  * An ANSWER. A field is null when its code or flag does not carry it. `result` is boxed, since
@@ -185,7 +189,9 @@ const readCheckAnswer = (r: Reader): CheckAnswer => {
     groups.push({ number, incarnation, members, leader })
   }
   if (layout.some((run) => !listed.has(run.group))) throw new Refused('BadLayout', 'a run whose group is not listed')
-  return { resource, version, incarnation, layout, groups }
+  const shape = r.u8()
+  if (shape > GROUPED) throw new Refused('BadCode', 'a shape past the last')
+  return { resource, version, incarnation, layout, groups, shape: shape as Shape }
 }
 
 /** An ANSWER's body and flags, read strictly, in its one legal form. */

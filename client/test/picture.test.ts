@@ -7,7 +7,7 @@ import { AGAIN_MS } from '../src/net.ts'
 import { RETRY } from '../src/codec/code.ts'
 import { ONE_READ, PARTITION } from '../src/codec/flow.ts'
 import { versionText } from '../src/codec/version.ts'
-import { Script, settle, settled, type Any, type ServerSub } from './script.ts'
+import { Script, groupOfSlot, settle, settled, type Any, type ServerSub } from './script.ts'
 import { K, J, M, X, slot, start, go, whole, subOf, keeper, placed, placeOf, valueBytes, plain } from './reading.ts'
 
 // ---- What a picture changes ----
@@ -122,6 +122,28 @@ test('a picture in parts goes in as one change, at its last part (subscribe.37)'
   await go(s)
   assert.deepEqual(h.value[K], { n: 5 })
   assert.deepEqual(k.got.map((x) => x.c.diff.map((e: Any) => e.type + ':' + e.key)), [[`add:${K}`, `add:${J}`], [`update:${K}`]], 'one change, no row removed on the way')
+})
+
+test('the first picture of a whole goes in a part at a time, in its order, where no one else reads the rows; with a row\'s link there, as one change', async () => {
+  const keys = Array.from({ length: 12_000 }, (_, i) => `r${i}`).filter((key) => groupOfSlot(slot(key)) === 0).slice(0, 5_000)
+  for (const beside of [false, true]) {
+    const { s, f } = await start()
+    s.put(Object.fromEntries(keys.map((key, n) => [key, { n }])))
+    const row = beside ? f.data[keys[7] as string].connect() : null
+    await go(s)
+    const { lanes } = s.client.folds
+    const k = keeper()
+    const h = f.data.connect(k.fn)
+    await go(s)
+    await h.ready
+    await settle()
+    assert.equal(s.client.folds.lanes - lanes, beside ? 1 : 5)
+    assert.deepEqual(Object.entries(h.value).map(([key, v]: Any) => [key, v.n]).sort((a, b) => a[1] - b[1]), keys.map((key, n) => [key, n]))
+    if (!beside) assert.deepEqual(Object.keys(h.value), keys, 'the order it came in')
+    assert.equal(k.got.length, 1, 'one commit told, every row in it')
+    assert.equal(k.got[0]?.c.diff.length, keys.length)
+    assert.deepEqual(row?.value, beside ? { n: 7 } : undefined)
+  }
 })
 
 test('a picture part out of turn closes the link: a part with none begun, a first inside one', async () => {

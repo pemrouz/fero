@@ -12,7 +12,7 @@ import { FeroError, refused } from '../../client/src/error.ts'
 import type { Ack, Handle } from '../../client/src/handle.ts'
 import type { Ctx } from '../../client/src/types.ts'
 import { wordOf } from '../../client/src/unread.ts'
-import { depthOf } from '../../client/src/key.ts'
+import { type Held, isRoom } from '../../client/src/key.ts'
 import { IN_HANDLER, type Item, itemAtIssue, optsOf, touchAtIssue } from '../../client/src/write.ts'
 import type { Step } from '../../client/src/codec/change.ts'
 import { idText } from '../../client/src/id.ts'
@@ -23,6 +23,7 @@ import type { Life } from './reads.ts'
 const INSTEAD = {
   connect: 'Read with get(), or, in a method called on the root, wait for a value with get({ when }): a link made in a handler would live as long as its one call.',
   changes: 'Read the changes on the handle its open gave, outside the handler.',
+  past: 'Read the past on the handle its open gave, outside the handler.',
 }
 
 /** A method's handler, as app code gives it in `methods` (methods.ts). */
@@ -32,7 +33,8 @@ export type Handler = (arg: unknown, ctx: Ctx) => unknown
 export interface Clock { now(): number, id(): Uint8Array }
 
 export abstract class Running {
-  readonly name: string
+  /** Its resource. */
+  readonly res: Held
   readonly #clock: Clock
   /** How its handler ended, once it has. */
   protected end: End | null = null
@@ -45,10 +47,12 @@ export abstract class Running {
   /** What waits no longer than the handler. */
   protected readonly handler: Life = { over: () => this.over || this.end !== null, waits: new Set() }
 
-  constructor(name: string, clock: Clock) {
-    this.name = name
+  constructor(res: Held, clock: Clock) {
+    this.res = res
     this.#clock = clock
   }
+
+  get name(): string { return this.res.name }
 
   /** The handler has ended, `end` saying how. */
   protected abstract settled(): void
@@ -111,16 +115,16 @@ export abstract class Running {
   }
 
   #host(): LensHost {
-    const { name } = this
-    const none = (verb: 'connect' | 'changes'): FeroError => refused('bad-arg', name, { detail: `${verb}() in a handler`, hint: INSTEAD[verb] })
+    const { name, res } = this
+    const none = (verb: keyof typeof INSTEAD) => (): never => { throw refused('bad-arg', name, { detail: `${verb}() in a handler`, hint: INSTEAD[verb] }) }
     return {
       name,
       // `every`: line.2's not-held is not a server's refusal, since a server serves the resource,
       // though it may host some of its groups only and so not hold every row (READS.md pick 18).
       every: true,
       write: (steps, verb, value, opts, assign) => {
-        // A room's verbs, on a lens of one step of a resource held at depth 2. An assignment is `bad-path`.
-        const room = !assign && steps.length === 1 && depthOf(name) === 2
+        // A room's verbs, on its lens. An assignment is `bad-path`.
+        const room = !assign && isRoom(res, steps)
         const type = verb === 'set' ? 'update' : 'remove'
         const made = this.late('write', opts) ?? (room ? this.room(steps, type, value, opts)
           : type === 'update' && isFn(value) ? this.setFn(steps, value, opts) : this.plain(steps, type, value, opts))
@@ -128,11 +132,10 @@ export abstract class Running {
         if (assign && made instanceof Error) throw made
         return this.given(made, verb, steps, assign)
       },
-      touch: (steps, opts) => this.given(this.late('write', opts) ?? this.#checked(touchAtIssue(name, steps, opts)), 'touch', steps, false),
+      touch: (steps, opts) => this.given(this.late('write', opts) ?? this.#checked(touchAtIssue(res, steps, opts)), 'touch', steps, false),
       call: (steps, method, arg, opts) => this.given(this.late('call') ?? this.call(steps, method, arg, opts), wordOf(method), steps, false),
       get: (steps, args) => this.get(steps, args),
-      connect: () => { throw none('connect') },
-      changes: () => { throw none('changes') },
+      connect: none('connect'), changes: none('changes'), past: none('past'),
     }
   }
 
@@ -140,12 +143,12 @@ export abstract class Running {
 
   /** One write, checked at issue as a client's, in the same order (client DESIGN 2.3). */
   protected plain(steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown): Handle<Ack> | Error {
-    const { name } = this
-    const o = optsOf(name, opts, steps.length > depthOf(name))
+    const { name, res } = this
+    const o = optsOf(name, opts, steps.length > res.depth)
     if (o instanceof FeroError) return o
     if (o.from !== undefined) return refused('bad-arg', name, { detail: 'a from in a handler', hint: 'Leave from out: only a running deriver\'s write carries it.' })
     // A handler's stream has no lease, so its while is bad-arg (spec/SURFACE.md 5.17 pick 1; the server page's 2.12).
-    return this.#checked(itemAtIssue(name, steps, type, value, o, IN_HANDLER))
+    return this.#checked(itemAtIssue(res, steps, type, value, o, IN_HANDLER))
   }
 
   /** `ctx.signal`: made at its first read, so a handler that never asks pays nothing, and aborted once at the handler's end. */

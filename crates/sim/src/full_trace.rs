@@ -41,6 +41,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use kernel::RETELL_LINK;
 use wire::file::MAGIC;
 use wire::frame::{END, MESSAGE_HEAD, SUB};
 use wire::tape::{self, Ends, Event, Fnv, Group, Hand};
@@ -227,10 +228,10 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &View<
     let mut readers: BTreeMap<(u32, u64), Group> = BTreeMap::new();
     // The last durable mark, and the chain a restore's next piece starts at.
     let (mut durable, mut boot) = (0u64, BTreeMap::new());
-    let entry = |chain: u64, group: Group| match view.held(chain) {
+    let entry = |chain: u64, group: Option<Group>| match view.held(chain) {
         _ if view.shared => Ok(None),
         None => Err(format!("chain {chain}, which the life's view of the journal does not hold")),
-        Some(h) if h.kind != wire::journal::kind::ENTRY || h.group != group => {
+        Some(h) if h.kind != wire::journal::kind::ENTRY || group.is_some_and(|g| g != h.group) => {
             Err(format!("chain {chain}, a row of kind {} or of another group", h.kind))
         }
         Some(h) => Ok(Some(h.index)),
@@ -283,7 +284,7 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &View<
                 pointers += 1;
                 let mut k = 0;
                 for (i, chain) in (first..).zip(tape::chains(rows)) {
-                    let index = entry(chain, group).map_err(|w| format!("event {n}, a read-back: {w}"))?;
+                    let index = entry(chain, Some(group)).map_err(|w| format!("event {n}, a read-back: {w}"))?;
                     if let Some(index) = index.filter(|&index| index != i) {
                         return Err(format!("event {n}, a read-back: chain {chain} holds index {index}, not {i}"));
                     }
@@ -295,13 +296,15 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &View<
             }
             Event::Past { link, sub, entry: p, .. } => {
                 pointers += 1;
-                let Some(group) = readers.get(&(link, sub)) else {
+                // Node's own read of one entry, to say a kept answer again, is of any group's.
+                let reader = readers.get(&(link, sub)).copied();
+                if reader.is_none() && link != RETELL_LINK {
                     return Err(format!(
                         "event {n}: a log read for reader {sub} on link {link}, which no SUB here made"
                     ));
-                };
+                }
                 for chain in p.first..p.first.saturating_add(p.count) {
-                    entry(chain, *group).map_err(|w| format!("event {n}, a log read: {w}"))?;
+                    entry(chain, reader).map_err(|w| format!("event {n}, a log read: {w}"))?;
                 }
             }
             Event::Pointed { rows, frame, .. } => {

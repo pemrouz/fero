@@ -126,11 +126,11 @@ fn n_route_a_held_name_opened_and_closed_in_this_life_gets_wrong_cluster() {
         f.step(NodeIn::Called { call: 8, input: &input, threads: &[] });
     };
     let early = A { retry: Some(kernel::EARLY_MS), ..a(1, 0, RETRY) };
-    call(&mut f, &tape::Event::Open { name: "other", options: &[8, 0] });
-    call(&mut f, &tape::Event::Open { name: NAME, options: &[8, 0] });
+    call(&mut f, &tape::Event::Open { name: "other", options: IN_GROUPS });
+    call(&mut f, &tape::Event::Open { name: NAME, options: IN_GROUPS });
     // A check the links still route to the front while the name is open.
     assert_eq!(f.send(1, &[w(0, 0, 1)]), [early.clone().sent()]);
-    call(&mut f, &tape::Event::Open { name: NAME, options: &[8, 0] });
+    call(&mut f, &tape::Event::Open { name: NAME, options: IN_GROUPS });
     call(&mut f, &tape::Event::Close { resource: 1 });
     assert_eq!(f.send(1, &[w(1, 0, 1)]), [A { ask: 1, ..early }.sent()]);
     call(&mut f, &tape::Event::Close { resource: 2 });

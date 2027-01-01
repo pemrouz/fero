@@ -59,7 +59,9 @@ const noProject = (name: string): FeroError =>
 
 /** `fero` in a page: a client's open, `S` the type of the server's handle, `typeof shop`, or of a row; `now` and `id` on it. */
 export interface PageFero {
-  <S = any>(name: string, opts: OpenOptions & { readonly project: string }): Promise<ClientOf<S>>
+  <S = any>(name: string, opts: OpenOptions & { readonly project: string, rows: 'grouped' }): Promise<ClientOf<S, 'grouped'>>
+  <S = any>(name: string, opts: OpenOptions & { readonly project: string, rows: false }): Promise<ClientOf<S, false>>
+  <S = any>(name: string, opts: OpenOptions & { readonly project: string, rows?: true }): Promise<ClientOf<S>>
   now(): number
   id(): string
 }

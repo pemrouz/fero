@@ -74,15 +74,15 @@ test('a throw is threw with its text, sync or not, an Error or not; a FeroError\
   })
 })
 
-test('a write after its run ended, or with a from, is refused at issue; connect() and changes() in a handler are bad-arg, their hints naming what does the work (spec/METHODS.md pick 24)', async () => {
+test('a write after its run ended, or with a from, is refused at issue; connect(), changes() and past() in a handler are bad-arg, their hints naming what does the work (spec/METHODS.md pick 24)', async () => {
   await withMain(async (line, m) => {
     let late: (() => PromiseLike<Ack>[]) | null = null
     const got: string[] = []
     await open(line, m, {
       tries(_v: unknown, ctx: Ctx) {
         const mine = root(ctx)[P0]!
-        for (const verb of ['connect', 'changes'] as const) {
-          try { mine[verb]() } catch (e) { got.push(code(e), (e as FeroError).hint ?? '') }
+        for (const verb of ['connect', 'changes', 'past'] as const) {
+          try { (mine as any)[verb](-1) } catch (e) { got.push(code(e), (e as FeroError).hint ?? '') }
         }
         late = () => [mine.set(2), mine.touch()]
         return outcome(mine.set(1, { from: {} })).then(code)
@@ -90,9 +90,9 @@ test('a write after its run ended, or with a from, is refused at issue; connect(
     })
     await call(line, m, 0, 'tries')
     assert.deepEqual(finish(line, m).map(brief), [['ended', 'bad-arg refused']])
-    assert.deepEqual([got[0], got[2]], ['bad-arg refused', 'bad-arg refused'])
+    assert.deepEqual([got[0], got[2], got[4]], Array(3).fill('bad-arg refused'))
     assert.match(got[1] as string, /get\(\{ when \}\)/)
-    assert.match(got[3] as string, /outside the handler/)
+    for (const hint of [got[3], got[5]]) assert.match(hint as string, /outside the handler/)
     for (const w of late!()) assert.equal(code(await outcome(w)), 'unknown refused')
   })
 })

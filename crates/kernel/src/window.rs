@@ -687,7 +687,7 @@ mod tests {
     /// A place in `c` given to `key`, a whole-row set of `value` at `v`:
     /// its row number.
     fn place(c: &mut Chunks, share: &mut Share, big: &mut Big, key: &[u8], value: &[u8], v: Version) -> u32 {
-        let row = share.give(c, key);
+        let row = share.give(c, big, key);
         c.place_mut(row).make(big, key, value, v, (v, true));
         row
     }
@@ -698,7 +698,7 @@ mod tests {
     /// 40 bytes in memory.
     #[test]
     fn while_nothing_listens_a_notice_is_its_flags_row_and_version() {
-        let (mut c, mut share, mut big) = (Chunks::new(), Share::new(), Big::new());
+        let (mut c, mut share, mut big) = (Chunks::new(), Share::new(crate::index::Key::FIXED), Big::new());
         let rows: Vec<u32> = (0..3u8).map(|k| place(&mut c, &mut share, &mut big, &[k], b"a value", v(1))).collect();
         let mut w = Window::new();
         for (&row, flags) in rows.iter().zip([1, 1 | Notice::SAME, 2 | Notice::GONE]) {
@@ -732,7 +732,7 @@ mod tests {
     /// notices come in the order of each row's first record.
     #[test]
     fn a_rows_records_fold_into_its_one_notice() {
-        let (mut c, mut share, mut big) = (Chunks::new(), Share::new(), Big::new());
+        let (mut c, mut share, mut big) = (Chunks::new(), Share::new(crate::index::Key::FIXED), Big::new());
         let a = place(&mut c, &mut share, &mut big, b"a", b"one", v(1));
         let b = place(&mut c, &mut share, &mut big, b"b", b"two", v(2));
         let m = place(&mut c, &mut share, &mut big, b"m", b"new", v(3));
@@ -785,7 +785,7 @@ mod tests {
     /// noted for the next.
     #[test]
     fn a_noted_place_is_taken_only_when_it_names_the_row() {
-        let (mut c, mut share, mut big) = (Chunks::new(), Share::new(), Big::new());
+        let (mut c, mut share, mut big) = (Chunks::new(), Share::new(crate::index::Key::FIXED), Big::new());
         let a = place(&mut c, &mut share, &mut big, b"a", b"one", v(1));
         let b = place(&mut c, &mut share, &mut big, b"b", b"two", v(2));
         let mut w = Window::new();
@@ -810,7 +810,7 @@ mod tests {
     /// every notice of one window is of one kind.
     #[test]
     fn while_something_listens_the_take_writes_each_rows_bytes() {
-        let (mut c, mut share, mut big) = (Chunks::new(), Share::new(), Big::new());
+        let (mut c, mut share, mut big) = (Chunks::new(), Share::new(crate::index::Key::FIXED), Big::new());
         let short = place(&mut c, &mut share, &mut big, b"s", b"short", v(1));
         let long = place(&mut c, &mut share, &mut big, b"l", &[7; 120], v(2));
         let made = place(&mut c, &mut share, &mut big, b"m", b"new", v(3));
@@ -874,7 +874,7 @@ mod tests {
     /// (SHAPES 10.3 kind 8, as before one notice a row).
     #[test]
     fn a_take_that_reads_again_names_a_row_let_go() {
-        let (mut c, mut share, mut big) = (Chunks::new(), Share::new(), Big::new());
+        let (mut c, mut share, mut big) = (Chunks::new(), Share::new(crate::index::Key::FIXED), Big::new());
         let a = place(&mut c, &mut share, &mut big, b"a", b"one", v(1));
         let m = place(&mut c, &mut share, &mut big, b"m", b"new", v(2));
         let mut w = Window::new();
@@ -898,7 +898,7 @@ mod tests {
     /// next window saves again.
     #[test]
     fn a_place_saves_one_copy_a_window() {
-        let (mut c, mut share, mut big) = (Chunks::new(), Share::new(), Big::new());
+        let (mut c, mut share, mut big) = (Chunks::new(), Share::new(crate::index::Key::FIXED), Big::new());
         let short = place(&mut c, &mut share, &mut big, b"s", b"short", v(1));
         let long = place(&mut c, &mut share, &mut big, b"l", &[7; 120], v(2));
         let made = place(&mut c, &mut share, &mut big, b"m", b"new", v(3));
@@ -941,7 +941,7 @@ mod tests {
     /// each reads as of the take made ahead.
     #[test]
     fn a_take_made_ahead_keeps_reads_as_of_the_take_before() {
-        let (mut c, mut share, mut big) = (Chunks::new(), Share::new(), Big::new());
+        let (mut c, mut share, mut big) = (Chunks::new(), Share::new(crate::index::Key::FIXED), Big::new());
         let twice = place(&mut c, &mut share, &mut big, b"t", b"one", v(1));
         let late = place(&mut c, &mut share, &mut big, b"l", b"old", v(2));
         let made = place(&mut c, &mut share, &mut big, b"m", b"new", v(3));

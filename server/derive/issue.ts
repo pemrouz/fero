@@ -137,6 +137,8 @@ export interface IssuerOpts {
   streams: OutStreams
   /** Ends the life with an error: a marked write's or a done mark's failure (`derive-loop.9`). */
   end: (e: unknown) => void
+  /** Hears of each done mark taken: its source slot and the record it names. */
+  marked?: (s: number, d: number) => void
   /** Takes the one line a refusal nobody awaited prints (`derive-loop.3`); stderr by default. */
   say?: (line: string) => void
 }
@@ -172,6 +174,7 @@ export class Issuer {
   readonly #home: number
   readonly #streams: OutStreams
   readonly #end: (e: unknown) => void
+  readonly #marked: (s: number, d: number) => void
   readonly #say: (line: string) => void
   readonly #srcs = new Map<number, Src>()
   /** The newest record queued per source slot, for `derive-loop.5`'s off form. */
@@ -203,6 +206,7 @@ export class Issuer {
     this.#home = homeSlot(o.name)
     this.#streams = o.streams
     this.#end = o.end
+    this.#marked = o.marked ?? (() => undefined)
     this.#say = o.say ?? ((line) => { console.error(line) })
     o.streams.newLife()
     o.streams.live = this
@@ -404,6 +408,7 @@ export class Issuer {
     src.marking = true
     h.then(() => {
       src.marking = false
+      this.#marked(src.s, d)
       this.#owe(src)
     }, (err: unknown) => { this.#fail(err) })
     return true

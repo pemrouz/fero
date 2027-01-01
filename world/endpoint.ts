@@ -17,9 +17,11 @@ import { App, Draw, PART_LINK, type Still, TakeAway } from './app.ts'
 import { type History } from './history.ts'
 import { Watch, awayOf, callKey } from './watch.ts'
 import { SCRIPTED_LINK, Scripted } from './scripted.ts'
-import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim, callsMethods, directs, namesOf, readsFresh, rests, votersOf, writesChurn } from './wasm.ts'
+import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim, callsMethods, directs, inRooms, namesOf, readsFresh, rests, votersOf, writesChurn } from './wasm.ts'
 import { Readers } from './readers.ts'
-import { Judges } from './judge.ts'
+import { Judges, judgedOn } from './judge.ts'
+import { Pasts } from './past.ts'
+import { Rooms } from './rooms.ts'
 import { Reads } from './reads.ts'
 
 /**
@@ -158,7 +160,7 @@ export class Endpoint {
     // On `churn` and `short`, its removes and second writes draw from a fourth, so `base`'s keep theirs.
     const churn = writesChurn(config) ? new Draw(mix(mix(mix(mix(own))))) : null
     this.app = new App(index, this.at, servers, cfg.resources, draw, new Draw(mix(mix(own))), this.client, history, calls, churn, config === 'still' ? still : null)
-    this.app.onEnd = (part) => { this.watch.appEnded(part) }
+    this.app.onEnd = (resource, part) => { this.watch.appEnded(resource, part) }
     this.app.games = config !== 'log'
     if (config === 'shared-root') this.app.methods = this.app.methods.flatMap((m) => [m, 'peek'])
     // On `churn`, `reads` and `shared-root`, its linger draws from an eighth, 0 or the default, so every other draw keeps its own (client DESIGN 5.5).
@@ -170,8 +172,14 @@ export class Endpoint {
     if (reads) this.app.reads = new Reads(this.app, this.at, history, new Draw(mix(eighth)), lingers ? LINGER_MS : 0)
     // On `checked`, its removes draw from a tenth, so `methods`' other draws stay.
     if (config === 'checked') this.app.removes = new Draw(mix(mix(eighth)))
-    // On `judge`, its judged writes draw from an eleventh.
-    if (config === 'judge') this.app.judges = new Judges(this.app, this.client, this.at, new Draw(mix(mix(mix(eighth)))))
+    // On `judge` and in rooms, its judged writes draw from an eleventh, what else it does in rooms from a twelfth, and its pasts from a thirteenth.
+    const on = judgedOn(config), eleventh = mix(mix(mix(eighth)))
+    if (on !== null) this.app.judges = new Judges(this.app, this.client, this.at, new Draw(eleventh), on)
+    if (inRooms(config)) {
+      const judges = this.app.judges as Judges, rooms = new Rooms(this.app, this.client, this.at, new Draw(mix(eleventh)), judges)
+      this.app.rooms = rooms
+      if (config === 'past') this.app.pasts = new Pasts(this.app, this.at, new Draw(mix(mix(eleventh))), judges, rooms)
+    }
     // On `log`, its readers draw from a seventh stream, so every other draw stays `base`'s.
     this.readers = config === 'log' ? new Readers(index, () => this.app.handleOf('orders'), new Draw(mix(mix(mix(mix(mix(mix(mix(own))))))))) : null
     this.watch.finds = directs(config)
@@ -224,6 +232,7 @@ export class Endpoint {
       if (kind !== CLIENT_TICK) return
       this.client.tick(now)
       this.app.tick(healing)
+      if (!healing) this.app.pasts?.tick(now)
       this.readers?.tick(tick, now, healing)
       // Client 0's readers draw the tick the world cuts `orders`' log at, once.
       if (this.readers?.cutOwed === true && tick >= this.readers.cutAt) {

@@ -9,6 +9,7 @@ import { type Step, putSteps, readSteps } from '../client/src/codec/change.ts'
 import { type Parts, readPosition } from '../client/src/codec/version.ts'
 import { readValue } from '../client/src/codec/value.ts'
 import { rowsObject } from '../client/src/get.ts'
+import { past } from '../client/src/positions.ts'
 import type { ReadQuery, RowKey } from './line.ts'
 
 /** Call 6 of one resource, bound to its number. */
@@ -18,31 +19,36 @@ export type ReadLine = (q: ReadQuery, buf: Uint8Array) => number
 const ROOM = 64 << 10
 const ROOM_MAX = 128 << 20
 
-/** A row key of one text step, as SHAPES 5.1's row-key list. */
-export const keyBytes = (key: string): RowKey => {
-  const w = new Writer(key.length + 8)
-  putSteps(w, [key])
+/** Steps of text as SHAPES 5.1's list: a row's key, a partition's, or a field's path. */
+export const stepBytes = (...steps: readonly string[]): RowKey => {
+  const w = new Writer(steps[0]!.length + 16)
+  putSteps(w, steps)
   return w.copy()
 }
 
-/** A row key's one text step. A key of any other shape throws. */
-export const textKeyOf = (steps: readonly Step[]): string => {
-  const k = steps[0]
-  if (steps.length !== 1 || typeof k !== 'string') {
-    throw new Error("fero: a row's key is not one text step: a resource's keys are (SHAPES 5.1)")
-  }
-  return k
-}
-
-/** What call 6 fills: one buffer, doubled while a read does not fit. Each read writes over the one before. */
+/**
+ * What call 6 fills, for a resource whose rows' keys have `depth` text steps: one buffer, doubled
+ * while a read does not fit. Each read writes over the one before.
+ */
 export class Room {
   readonly #name: string
+  readonly depth: number
   readonly #read: ReadLine
   #buf: Uint8Array | null = null
 
-  constructor(name: string, read: ReadLine) {
+  constructor(name: string, depth: number, read: ReadLine) {
     this.#name = name
+    this.depth = depth
     this.#read = read
+  }
+
+  /** A row's key read from call 6: its text steps, its partition's first. A key of any other shape throws. */
+  key(steps: readonly Step[]): readonly string[] {
+    const last = this.depth - 1
+    if (steps.length !== this.depth || typeof steps[0] !== 'string' || typeof steps[last] !== 'string') {
+      throw new Error(`fero: a row's key is not ${last === 0 ? 'one text step' : 'two text steps'}: each key of ${this.#name} is (SHAPES 5.1)`)
+    }
+    return steps as readonly string[]
   }
 
   /** The bytes call 6 gave for `q`, a view of the room until its next read. */
@@ -58,11 +64,12 @@ export class Room {
     }
   }
 
-  /** Form 3 over the whole resource, from cursor 0 until a cursor of 0: `row` reads each, from its key on. */
-  pass(row: (r: Reader) => void): void {
+  /** Form 3 over the whole resource, or over `part`, from cursor 0 until a cursor of 0: `row` reads each, from its key on. */
+  pass(row: (r: Reader) => void, part?: string): void {
+    const partition = part === undefined ? null : stepBytes(part)
     let cursor = 0
     do {
-      const r = new Reader(this.read({ form: 'pass', cursor, partition: null }))
+      const r = new Reader(this.read({ form: 'pass', cursor, partition }))
       while (r.u8() === 1) row(r)
       const next = r.varint()
       if (!r.done()) throw new Error("fero: bytes after call 6's cursor")
@@ -71,9 +78,9 @@ export class Room {
     } while (cursor !== 0)
   }
 
-  /** Form 1 for one key: the reader at its row number, or null for no row. */
-  byKey(key: string): Reader | null {
-    const r = new Reader(this.read({ form: 'key', keys: [keyBytes(key)] }))
+  /** Form 1 for one row's key: the reader at its row number, or null for no row. */
+  byKey(key: readonly string[]): Reader | null {
+    const r = new Reader(this.read({ form: 'key', keys: [stepBytes(...key)] }))
     const there = r.u8()
     if (there === 0) {
       if (!r.done()) throw new Error('fero: bytes after call 6\'s "no row"')
@@ -84,26 +91,53 @@ export class Room {
   }
 }
 
-/** A row as a handler reads it: its value, made for this read, and its version. */
-export interface Row { readonly value: unknown, readonly at: Parts }
+/** What a handler reads at a key: a row's value, made for this read, and its version; or a whole room's rows, how many, and the newest one's version. */
+export interface Row { readonly value: unknown, readonly at: Parts, readonly count: number }
 
-/** The row `key`, or null with no row there. */
-export const rowOf = (room: Room, key: string): Row | null => {
+/** The row at `key`, or the rows of the room it names; null with none there. */
+export const rowOf = (room: Room, key: readonly string[]): Row | null => {
+  if (key.length < room.depth) return roomOf(room, key[0] as string)
   const r = room.byKey(key)
   if (r === null) return null
   r.varint() // its row number, which never leaves the server
   const at = readPosition(r)
   const value = readValue(r)
   if (!r.done()) throw new Error("fero: bytes after call 6's row")
-  return { value, at }
+  return { value, at, count: 1 }
 }
 
-/** Every row, by its text key: a handler's `get()` on the root. */
-export const everyRow = (room: Room): Record<string, unknown> => rowsObject((put) => {
+/** `fn` is given every row, or each of `part`'s: its key, its version and its value, made for this read. */
+const eachRow = (room: Room, fn: (key: readonly string[], at: Parts, row: unknown) => void, part?: string): void => {
   room.pass((r) => {
-    const key = textKeyOf(readSteps(r))
+    const key = room.key(readSteps(r))
     r.varint()
-    readPosition(r)
-    put(key, readValue(r))
+    fn(key, readPosition(r), readValue(r))
+  }, part)
+}
+
+const roomOf = (room: Room, part: string): Row | null => {
+  let newest: Parts | null = null, count = 0
+  const value = rowsObject((put) => {
+    eachRow(room, ([, key], at, row) => {
+      if (newest === null || past(at, newest)) newest = at
+      count++
+      put(key as string, row)
+    }, part)
   })
-})
+  return newest === null ? null : { value, at: newest, count }
+}
+
+/** Every row by its key, in groups each room's rows by its own: a handler's `get()` on the root. */
+export const everyRow = (room: Room): Record<string, unknown> => {
+  if (room.depth === 1) return rowsObject((put) => { eachRow(room, ([key], _at, row) => { put(key as string, row) }) })
+  const parts = new Map<string, Map<string, unknown>>()
+  eachRow(room, (key, _at, row) => {
+    const [part, own] = key as [string, string]
+    const rows = parts.get(part)
+    if (rows === undefined) parts.set(part, new Map([[own, row]]))
+    else rows.set(own, row)
+  })
+  return rowsObject((put) => {
+    for (const [part, rows] of parts) put(part, rowsObject((own) => { rows.forEach((row, key) => { own(key, row) }) }))
+  })
+}

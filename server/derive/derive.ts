@@ -35,6 +35,7 @@ import { type End } from '../../client/src/codec/flow.ts'
 import { Issuer, OutStreams, namePart } from './issue.ts'
 import { type Cursors, type Local, restart } from './marks.ts'
 import { type Feed, type Rec, SourceReader, type Source } from './reader.ts'
+import { type Around, Rows } from './rows.ts'
 
 /** The pause between a life's end and the next life's start (a guess). */
 export const PAUSE_MS = 100
@@ -53,7 +54,11 @@ export interface StartOpts {
   source: Source
   /** Call 3. */
   feed: Feed
-  fn: (e: Given) => unknown
+  fn: (e: Given, rows?: Around) => unknown
+  /** With `rows: true`, whether the source's rows are in groups: `fn` is given the row after and before each record (2.10). */
+  grouped?: boolean | null
+  /** In development, hears of each read of `e.value` on a record that wrote a part of a row (`derive-rows.3`). */
+  partRead?: (() => void) | undefined
   /** The reader name. */
   name: string
   /** The fault printer, for `fn`'s throw. */
@@ -70,20 +75,22 @@ type Again = 'again' | 'stopped'
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
-/** `e` for record `r` of `source`, with the issuer's hook. */
-const entryOf = (source: string, r: Rec, hook: (w: Issued) => unknown): Given => {
+/** `e` for record `r` of `source`, with the issuer's hook; `partRead` hears of a read of `value` where the record wrote a part of a row. */
+const entryOf = (source: string, r: Rec, hook: (w: Issued) => unknown, partRead: (() => void) | undefined): Given => {
   const c = r.change
   const rec = recOf(c)
-  const whole = c.type === 'update' && c.path.length === 0 && c.at === null
-  return Object.freeze({
+  const part = c.path.length > 0 || c.at !== null
+  const e = {
     rec,
-    value: whole ? rec.value : undefined,
+    value: c.type === 'update' && !part ? rec.value : undefined,
     partition: String(c.rows[0] as Step),
     version: versionText(0, r.q) as Version,
     time: r.time,
     source,
     [FROM]: hook,
-  })
+  }
+  if (part && partRead !== undefined) rule('derive-rows.3', () => { Object.defineProperty(e, 'value', { get: partRead, enumerable: false }) })
+  return Object.freeze(e)
 }
 
 /** A deriver: its lives, one after another. */
@@ -92,6 +99,8 @@ export class Loop implements Runner {
   readonly #say: (line: string) => void
   readonly #h: bigint
   readonly #streams: OutStreams
+  /** The source's rows, kept from one life to the next. */
+  readonly #rows: Rows | null
   #reader: SourceReader | null = null
   #stopping = false
   /** Ends the running life. */
@@ -111,6 +120,7 @@ export class Loop implements Runner {
     this.#say = o.say ?? ((line) => { console.error(line) })
     this.#h = namePart(o.name)
     this.#streams = OutStreams.of(o.client, this.#h)
+    this.#rows = typeof o.grouped === 'boolean' ? new Rows(o.grouped, (e) => { o.print('deriver', e) }) : null
     this.done = this.#run()
   }
 
@@ -162,6 +172,7 @@ export class Loop implements Runner {
         }
       }
       failed = false
+      this.#rows?.start(r)
       const over = await this.#life(r)
       if (over.kind === 'stop') return
       if (over.kind === 'fail') {
@@ -266,7 +277,7 @@ export class Loop implements Runner {
     if (this.#stopping) finish({ kind: 'stop' })
     const iss = new Issuer({
       client: o.client, target: o.target, name: o.name, streams: this.#streams,
-      end: (e) => { finish({ kind: 'fail', error: e }) }, say: this.#say,
+      end: (e) => { finish({ kind: 'fail', error: e }) }, say: this.#say, marked: (s, d) => { this.#rows?.marked(s, d) },
     })
     // A stop ends the issuer in the same turn, so a write fn makes right after it is not sent (2.1).
     this.#over = (x) => {
@@ -278,7 +289,7 @@ export class Loop implements Runner {
       // The reader's first end ends the life at once, even while fn runs.
       if (ended === null) {
         reader = new SourceReader({
-          feed: o.feed, source: o.source, cursors, queued: (s, q) => { iss.queued(s, q) },
+          feed: o.feed, source: o.source, cursors, rows: this.#rows, queued: (s, q) => { iss.queued(s, q) },
           stopped: (x) => {
             if (x.kind === 'end') {
               finish(x.end.code === EXPIRED ? { kind: 'expired', end: x.end } : { kind: 'fail', error: this.#ended(x.end) })
@@ -304,7 +315,7 @@ export class Loop implements Runner {
       const hook = iss.begin(x.s, x.q)
       let p: unknown
       try {
-        p = o.fn(entryOf(o.source.name, x, hook))
+        p = o.fn(entryOf(o.source.name, x, hook, o.partRead), this.#rows?.run(x))
       } catch (e) {
         o.print('deriver', e)
         finish({ kind: 'fail', error: e })
@@ -352,7 +363,8 @@ export class Loop implements Runner {
     let got = this.#start()
     if (got === 'stopped' || got === 'again') return got
     const cut = end.earliest ?? []
-    const at = (r: Cursors): boolean => cut.every(({ slot, at }) => (r.get(slot) ?? 0n) >= BigInt(at.seq))
+    // The rows must stand past the cut too: the records they are made of are gone (2.10).
+    const at = (r: Cursors): boolean => cut.every(({ slot, at }) => (r.get(slot) ?? 0n) >= BigInt(at.seq) && (this.#rows === null || (this.#rows.place().get(slot) ?? 0) >= at.seq))
     // Off, a read below the cut stops for good, though the copies it came from may lag.
     if (!at(got) && rule('derive-loop.6', () => true, false)) {
       let reached: boolean | 'stopped'
@@ -389,7 +401,7 @@ export class Loop implements Runner {
 
   #stopExpired(): 'stopped' {
     this.counts.expired++
-    this.#say(`fero: the deriver ${this.#o.name} into ${this.#o.target.name} stopped (expired): ${this.#o.source.name} no longer keeps records it has not run`)
+    this.#say(`fero: the deriver ${this.#o.name} into ${this.#o.target.name} stopped (expired): ${this.#o.source.name} no longer keeps records it has not run${this.#rows === null ? '' : ', or the ones its rows are made of'}`)
     return 'stopped'
   }
 }
@@ -397,21 +409,22 @@ export class Loop implements Runner {
 /** Starts a deriver on its seams: its first life begins at once. */
 export const start = (o: StartOpts): Loop => new Loop(o)
 
-/** The options `derive()` takes in slice 1: the reader name, or a FeroError `bad-arg`. */
-export const options = (source: unknown, target: { readonly name: string }, fn: unknown, opts: unknown = {}): { name: string } | FeroError => {
+/** The options `derive()` takes: the reader name, and whether `fn` is given rows; or a FeroError `bad-arg`. */
+export const options = (source: unknown, target: { readonly name: string }, fn: unknown, opts: unknown = {}): { name: string, rows: boolean } | FeroError => {
   const later = (detail: string): FeroError => refused('bad-arg', target.name, { detail, hint: 'It is not built yet: derive(source, target, fn) with a name, from earliest.' })
   if (Array.isArray(source)) return later('derive() over several sources')
   if (typeof fn !== 'function') return later('derive() with no fn: the view form')
   if (opts === null || typeof opts !== 'object' || Array.isArray(opts)) return refused('bad-arg', target.name, { detail: 'derive() options that are not an object' })
   const o = opts as Readonly<Record<string, unknown>>
   for (const k of Object.keys(o)) {
-    if (k === 'name' || k === 'from') continue
-    if (k === 'rows') return later('derive() with rows')
+    if (k === 'name' || k === 'from' || k === 'rows') continue
     return later(`derive() with the option ${k}`)
   }
   if (o['from'] !== undefined && o['from'] !== 'earliest') {
     return o['from'] === 'latest' ? later('derive() from latest') : refused('bad-arg', target.name, { detail: `derive() from ${String(o['from'])}`, hint: 'Give from as earliest, or leave it out.' })
   }
+  const rows = o['rows'] ?? false
+  if (typeof rows !== 'boolean') return refused('bad-arg', target.name, { detail: 'derive() with a rows that is not true or false', hint: 'Give rows: true for the source\'s row after and before each record.' })
   const name = o['name'] ?? target.name
   if (typeof name !== 'string' || name === '') return refused('bad-arg', target.name, { detail: 'a reader name that is not a string, or is empty' })
   try {
@@ -419,5 +432,5 @@ export const options = (source: unknown, target: { readonly name: string }, fn: 
   } catch {
     return refused('bad-arg', target.name, { detail: 'a reader name with no UTF-8 form' })
   }
-  return { name }
+  return { name, rows }
 }

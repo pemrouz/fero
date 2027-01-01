@@ -18,7 +18,7 @@ import { type Parts, readVersionText, versionText } from './codec/version.ts'
 import { durationOf, timeoutOf } from './duration.ts'
 import { type AttemptName, type ErrorParts, FeroError, fromWire, refused } from './error.ts'
 import { Ack, type Handle } from './handle.ts'
-import { type Key, depthOf, keyAtIssue } from './key.ts'
+import { type Held, type Key, keyAtIssue } from './key.ts'
 import { type Attempt } from './attempt.ts'
 import { isFn } from './lens.ts'
 import { changeAtIssue, holdsOp, inParts } from './change.ts'
@@ -30,7 +30,7 @@ export const RECORD_HINT = 'Write less in one write: a write holds at most 1 MiB
 /** The hook a deriver's `e` carries (the deriver's page 2.1 step 7): only derive.ts sets it. */
 export const FROM = Symbol('fero.from')
 
-/** The reader a log entry came from, on the entry (log.ts): a write whose `from` is that entry waits in line beside it (`srchi-marks.13`). */
+/** The reader a log entry came from, on the entry (changes.ts): a write whose `from` is that entry waits in line beside it (`srchi-marks.13`). */
 export const READ = Symbol('fero.read')
 
 /**
@@ -317,7 +317,8 @@ export const hookOf = (from: unknown): ((w: Issued) => Handle<Ack> | FeroError) 
  * their own (2.27). `noTie` says why this write may tie no row, null where it may (spec/SURFACE.md 5.17
  * pick 1): a tie on a remove, a merge or a push is refused first, then `noTie`'s.
  */
-export const itemAtIssue = (resource: string, steps: readonly unknown[], type: 'update' | 'remove', value: unknown, o: Opts, noTie: NoTie | null): Item | FeroError => {
+export const itemAtIssue = (on: Held, steps: readonly unknown[], type: 'update' | 'remove', value: unknown, o: Opts, noTie: NoTie | null): Item | FeroError => {
+  const resource = on.name
   if (o.ttl !== undefined && type === 'remove') {
     return refused('bad-arg', resource, { detail: 'a ttl on a remove', hint: 'Leave ttl out of a remove: a ttl is a row\'s, given with its set.' })
   }
@@ -325,7 +326,7 @@ export const itemAtIssue = (resource: string, steps: readonly unknown[], type: '
   const guard = guardOf(resource, o.cond)
   if (guard instanceof FeroError) return guard
   if (type === 'update' && isFn(value)) return refused('bad-arg', resource, { detail: 'set(fn)', hint: 'Set a value: set(fn) is not built yet.' })
-  const w = changeAtIssue(resource, steps, type, value, o.ttl !== undefined)
+  const w = changeAtIssue(on, steps, type, value, o.ttl !== undefined)
   if (w instanceof FeroError) return w
   if (o.tie && inParts(w.op)) return noWhile(resource, w.key.text, `op.${w.op?.kind}`)
   if (o.tie && noTie !== null) return refused('bad-arg', resource, { key: w.key.text, ...noTie })
@@ -339,8 +340,9 @@ export const itemAtIssue = (resource: string, steps: readonly unknown[], type: '
  * FeroError on a field (`bad-path`: a touch is a row's verb), with a `lease`, which is not built,
  * or with any option a write does not take.
  */
-export const touchAtIssue = (resource: string, steps: readonly unknown[], opts: unknown): Item | FeroError => {
-  if (steps.length > depthOf(resource)) {
+export const touchAtIssue = (on: Held, steps: readonly unknown[], opts: unknown): Item | FeroError => {
+  const resource = on.name
+  if (steps.length > on.depth) {
     return refused('bad-path', resource, { key: steps.map(String), detail: 'touch() on a field', hint: 'Touch the row: a ttl is a row\'s, so a field has no touch.' })
   }
   if (opts !== undefined && opts !== null && typeof opts === 'object' && Object.hasOwn(opts, 'lease')) {
@@ -353,7 +355,7 @@ export const touchAtIssue = (resource: string, steps: readonly unknown[], opts: 
   if (o.tie) return noWhile(resource, undefined, 'a touch')
   const guard = guardOf(resource, o.cond)
   if (guard instanceof FeroError) return guard
-  const key = keyAtIssue(resource, steps, { type: 'update', value: undefined })
+  const key = keyAtIssue(on, steps, { type: 'update', value: undefined })
   if (key instanceof FeroError) return key
   return { key, change: { type: 'update', rows: key.rows, path: [], at: null, value: undefined }, guard, op: { kind: 'touch' }, ttl: o.ttl, timeout: o.timeout }
 }

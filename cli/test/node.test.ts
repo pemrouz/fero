@@ -4,15 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { until } from '../../server/test/real.ts'
-import { ENTRY, lives, project } from './project.ts'
-
-type Project = Awaited<ReturnType<typeof project>>
-/** Starts the project's server file by `node` alone, and waits until its open is done. */
-const node = async (p: Project, ...flags: string[]) => {
-  const s = p.start(['server.ts', ...flags])
-  await until('it is up', () => s.out.length > 0 || s.child.exitCode !== null)
-  return s
-}
+import { ENTRY, lives, node, project } from './project.ts'
 
 test('node alone: a client and each command find it, a second is a run of its own, and fero run goes on with its rows', { timeout: 60_000 }, async (t) => {
   const p = await project(t)

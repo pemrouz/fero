@@ -18,7 +18,6 @@ import { Writer } from '../../client/src/codec/num.ts'
 import { putValue } from '../../client/src/codec/value.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 import { type Ack } from '../../client/src/handle.ts'
-import { DEEP } from '../../client/src/key.ts'
 import { op } from '../index.ts'
 import { P0, Q0, asked, code, finish, on, open, withMain } from './runs.ts'
 
@@ -32,8 +31,8 @@ const steps = (all: Record<string, Run>): Record<string, unknown> =>
   Object.fromEntries(Object.entries(all).map(([k, run]) => [k, (arg: unknown, ctx: Ctx) => run(arg, ctx.at as unknown as Lens, ctx as never)]))
 
 /** `fn` with `orders` opened with these handlers. */
-const withSteps = (all: Record<string, Run>, fn: (line: Script, m: Main) => Promise<void>): Promise<void> =>
-  withMain(async (line, m) => { await open(line, m, steps(all)); await fn(line, m) })
+const withSteps = (all: Record<string, Run>, fn: (line: Script, m: Main) => Promise<void>, rows: true | 'grouped' = true): Promise<void> =>
+  withMain(async (line, m) => { await open(line, m, steps(all), 0, rows); await fn(line, m) })
 
 const read = (p: PromiseLike<unknown>): Promise<unknown> => Promise.resolve(p).then((v) => v, (e: unknown) => e)
 /** A call up of `method` with `arg` on a row, for a take of several. */
@@ -272,20 +271,20 @@ test('when an end does not stand, the question behind it is skipped and asked ag
   })
 })
 
-test('nothing past the partition: a write, an assignment, a batch, a room or a read there is cross-partition, and a method call, a wait, connect() and changes() are bad-arg (method-steps.9)', async () => {
+test('nothing past the partition: a write, an assignment, a batch, a room or a read there is cross-partition, and a method call, a wait, connect(), changes() and past() are bad-arg (method-steps.9)', async () => {
   const got: unknown[] = []
   await withSteps({
     async out(_v, at, { data, batch }) {
       const other = data.other as Lens
       for (const p of [other.set(1), other.set(() => 1), other.touch(), batch([{ key: ['other'], value: 1 }]), other.get(), data.get(),
         (at as any).out(), at.get({ when: () => true })]) got.push(await read(p))
-      for (const verb of ['connect', 'changes']) try { (at as any)[verb]() } catch (e) { got.push(e) }
+      for (const verb of ['connect', 'changes', 'past']) try { (at as any)[verb]() } catch (e) { got.push(e) }
       data.other = 1 as never
       return 'ok'
     },
   }, async (line, m) => {
     const all = await on(line, m, 0, 'out')
-    assert.deepEqual(got.map(code), [...Array(5).fill('cross-partition refused'), 'cross-partition refused', ...Array(4).fill('bad-arg refused')])
+    assert.deepEqual(got.map(code), [...Array(5).fill('cross-partition refused'), 'cross-partition refused', ...Array(5).fill('bad-arg refused')])
     assert.match((got[0] as FeroError).message, new RegExp(`a write outside ${P0}, which the method was called on`))
     assert.match((got[4] as FeroError).message, /a read outside/)
     assert.match((got[0] as FeroError).hint ?? '', /called on the root/)
@@ -456,32 +455,26 @@ test('a step\'s write takes each condition, a ttl, a touch and an op as a client
 })
 
 test('a room\'s rows are read whole, by the last step of their keys, with the step\'s own writes on them; room.set and room.remove are writes of the step, and a room\'s assignment throws', async () => {
-  // Only tests hold a resource at depth 2 (spec/SURFACE.md 5.9, the client's room forms, item 3).
-  DEEP.add('orders')
-  try {
-    await withSteps({
-      async room(_v, at, { data }) {
-        at.b!.set(2)
-        const all = await at.get()
-        const versioned = code(await read(at.get({ version: true })))
-        void at.remove()
-        void at.set({ x: 1 })
-        const bad = code(await read(at.set([1])))
-        try { data[P0] = {} as never } catch (e) { return [all, Object.isFrozen(all), versioned, bad, code(e)] }
-      },
-    }, async (line, m) => {
-      line.judge.put([P0, 'c'], 3)
-      line.judge.put([P0, 'a'], 1)
-      line.judge.put(['other', 'a'], 9)
-      line.judge.instead = (q) => (q.writes.length === 3 ? stood(q) : null)
-      const [look, end] = await on(line, m, 0, 'room')
-      assert.deepEqual([look!.reads, look!.writes.map((w) => w.change.rows)], [[{ room: true, key: [P0], path: [] }], [[P0, 'b']]])
-      assert.deepEqual(end!.end!.value, [{ a: 1, b: 2, c: 3 }, true, 'bad-arg refused', 'bad-arg refused', 'bad-path refused'])
-      assert.deepEqual(end!.writes.map((w) => [w.change.type, w.room === true, w.change.value]), [['update', false, 2], ['remove', true, undefined], ['update', true, { x: 1 }]])
-    })
-  } finally {
-    DEEP.delete('orders')
-  }
+  await withSteps({
+    async room(_v, at, { data }) {
+      at.b!.set(2)
+      const all = await at.get()
+      const versioned = code(await read(at.get({ version: true })))
+      void at.remove()
+      void at.set({ x: 1 })
+      const bad = code(await read(at.set([1])))
+      try { data[P0] = {} as never } catch (e) { return [all, Object.isFrozen(all), versioned, bad, code(e)] }
+    },
+  }, async (line, m) => {
+    line.judge.put([P0, 'c'], 3)
+    line.judge.put([P0, 'a'], 1)
+    line.judge.put(['other', 'a'], 9)
+    line.judge.instead = (q) => (q.writes.length === 3 ? stood(q) : null)
+    const [look, end] = await on(line, m, 0, 'room')
+    assert.deepEqual([look!.reads, look!.writes.map((w) => w.change.rows)], [[{ room: true, key: [P0], path: [] }], [[P0, 'b']]])
+    assert.deepEqual(end!.end!.value, [{ a: 1, b: 2, c: 3 }, true, 'bad-arg refused', 'bad-arg refused', 'bad-path refused'])
+    assert.deepEqual(end!.writes.map((w) => [w.change.type, w.room === true, w.change.value]), [['update', false, 2], ['remove', true, undefined], ['update', true, { x: 1 }]])
+  }, 'grouped')
 })
 
 test('a call of a method there is not is ended no-such-method with the names there are, and runs nothing', async () => {

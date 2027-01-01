@@ -23,7 +23,7 @@ import path from 'node:path'
 import { type Holder, Main, useMain } from './main.ts'
 import { lifeData } from './backing.ts'
 import { Client } from '../client/src/client.ts'
-import { Reader } from '../client/src/codec/num.ts'
+import { Reader, hexOf, sameBytes } from '../client/src/codec/num.ts'
 import { every, mono, soon } from '../client/src/world.ts'
 import { onExit } from './signals.ts'
 
@@ -244,16 +244,27 @@ const isLed = (g: GroupHealth): boolean => g.leader > 0 || g.role === 'leads' ||
 export const waiting = (holders: readonly Holder[], groups: readonly GroupHealth[]): Holder[] =>
   holders.filter((h) => !groups.some((g) => g.name === h.name && g.group === 0 && isLed(g)))
 
-const HEALTH_ROOM = 64 * 1024
+/** More than one row of call 4 takes, in bytes. */
+const HEALTH_ROW = 128
+
+/** Call 4's bytes now: it leaves out each row past the room, so a room that may be full is asked again, twice as large. */
+const healthBytes = (room = 64 * 1024): Uint8Array => {
+  const buf = new Uint8Array(room)
+  const n = line().health(buf)
+  return n > room - HEALTH_ROW ? healthBytes(2 * room) : buf.subarray(0, n)
+}
 
 /** This server's health (call 4), decoded, with the opens that wait, read on its own main thread. Throws when no server runs. */
 export const health = (): Health => {
   if (shell === null) throw new Error('fero: no server runs')
-  const buf = new Uint8Array(HEALTH_ROOM)
   const main = shell.main
-  const h = decodeHealth(buf.subarray(0, line().health(buf)), (id) => main.nameOf(id))
+  const h = decodeHealth(healthBytes(), (id) => main.nameOf(id))
   return { ...h, waits: waiting(main.holders(), h.groups) }
 }
+
+/** This server's copies of the resource `id`: its groups' rows of health. */
+export const groupsOf = (id: Uint8Array): GroupHealth[] =>
+  decodeHealth(healthBytes(), (of) => (sameBytes(of, id) ? '' : undefined)).groups.filter((g) => g.name !== null)
 
 /** Whether a server is up: it holds groups, and each knows its leader. */
 export const isUp = (h: Health | null): h is Health =>
@@ -277,11 +288,10 @@ export const decodeHealth = (bytes: Uint8Array, nameOf: (id: Uint8Array) => stri
     if (kind === 3) durable = body.varint()
     else if (kind === 1) {
       const raw = body.take(16)
-      const id = [...raw].map((b) => b.toString(16).padStart(2, '0')).join('')
       const group = body.u16()
       const role = body.u8()
       groups.push({
-        name: nameOf(raw) ?? null, id, group,
+        name: nameOf(raw) ?? null, id: hexOf(raw), group,
         role: role === 1 ? 'leads' : role === 2 ? 'follows' : role === 3 ? 'reads' : 'none',
         term: body.varint(), leader: body.varint(), commit: body.varint(), applied: body.varint(),
         voters: body.u8(), learners: body.u8(),

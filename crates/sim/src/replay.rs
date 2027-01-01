@@ -916,16 +916,21 @@ struct Copies {
 }
 
 impl Copies {
-    /// Indexes the entry rows of the thread's groups in the life's view.
+    /// Indexes the entry rows of the thread's groups in the life's view, a
+    /// member change's among them: it may have taken a batch's place.
     fn index(&mut self, rows: &[&[u8]], map: &Map<'_>) {
+        use wire::rows::Body;
         for (chain, raw) in (1u64..).zip(rows) {
             let Ok(row) = Reader::new(raw).log_row() else { continue };
             if !map.of(&row.group) {
                 continue;
             }
-            if let Some(e) = row.entry() {
-                self.at.insert(((row.group.resource, row.group.group), e.index), chain);
-            }
+            let index = match row.any_body() {
+                Some(Body::Entry(e)) => e.index,
+                Some(Body::Member { index, .. }) => index,
+                _ => continue,
+            };
+            self.at.insert(((row.group.resource, row.group.group), index), chain);
         }
     }
 
@@ -986,7 +991,8 @@ mod tests {
     extern crate std;
 
     use super::{
-        replay_sent, replay_server, At, Opts, SENT_APPENDED, SENT_APPLY, SENT_BATCH, SENT_COMMITTED, SENT_FRAME,
+        replay_sent, replay_server, At, Copies, Map, Opts, Own, SENT_APPENDED, SENT_APPLY, SENT_BATCH, SENT_COMMITTED,
+        SENT_FRAME,
     };
     use crate::exec::Exec;
     use crate::full::{FullConfig, FullWorld, Setting};
@@ -1003,6 +1009,7 @@ mod tests {
     use std::panic::catch_unwind;
     use wire::file::{Header, HEADER};
     use wire::journal::{put_entry, put_segment, Entry, Segment};
+    use wire::rows::{put_member, Conf};
     use wire::tape::{put_event, put_header, Event, Group};
 
     /// One server's trace: its tapes, life 1 first, each life's ids as
@@ -1034,7 +1041,7 @@ mod tests {
             seed,
             server,
             every: 1,
-            dials: if readers { Dials { ring_cap: 1, ..cfg.dials(Setting::One) } } else { cfg.dials(Setting::One) },
+            dials: if readers { Dials { ring_cap: 1, ..cfg.dials() } } else { cfg.dials() },
             plant: None,
             setting: Setting::One,
             ping_ms: cfg.ping_ms,
@@ -1043,6 +1050,18 @@ mod tests {
 
     /// A replay's end, or its panic's words, and where it stopped.
     type Replayed = (Result<Result<u64, String>, String>, At);
+
+    #[test]
+    fn a_batch_a_member_change_took_the_place_of_is_not_the_one_applied() {
+        let g = Group { resource: [1; 16], group: 1 };
+        let (mut batch, mut member) = (Vec::new(), Vec::new());
+        put_entry(&mut batch, 1, &g, &Entry { index: 40, term: 4, batch: Some(b"sealed by a leader that lost") });
+        put_member(&mut member, 2, &g, 40, 5, Conf::Leave);
+        let rows = [&batch[..], &member[..]];
+        let mut copies = Copies::default();
+        copies.index(&rows, &Map::new(Own::Chain, &rows));
+        assert_eq!(copies.at.get(&((g.resource, g.group), 40)), Some(&2));
+    }
 
     /// The lives from `first` replayed, each its tape and its ids.
     fn replay(o: &Opts, first: u32, tapes: &[Vec<u8>], ids: &[String], journal: &[u8]) -> Replayed {

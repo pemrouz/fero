@@ -14,6 +14,13 @@ export const sizeOf = (v: unknown): number | null => {
   const unit = typeof v === 'string' ? SIZE.exec(v) : null
   return unit === null ? null : textMs((v as string).slice(0, unit.index), UNITS[unit[1] as string] as number)
 }
+/** `n` bytes as an app reads them: one decimal from a GB up, else whole MB. */
+export const sizeText = (n: number): string => (n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(1)} GB` : `${Math.round(n / 2 ** 20)} MB`)
+/** `memory`, the most this process may use, in bytes (spec/MEMORY.md pick 10); else why not. */
+export const memoryOf = (v: unknown): number | string => {
+  const n = sizeOf(v)
+  return n !== null && n >= 2 ** 27 ? n : 'it must be a size from 128MB'
+}
 /** The least a hold as a size may be (`share.3`; V5-108): 1MB. */
 const HOLD_LEAST = 2 ** 20
 /** An open's `hold`: `'all'`, every row; a size in bytes, the most closed selections' rows keep, 0 with none given; null for anything else. */
@@ -63,7 +70,7 @@ export const READING = [
 ] as const
 
 /** The options that make an open a server's; on a client's open each is refused `config`. */
-export const SERVER_KEYS: readonly string[] = ['listen', 'dir', 'data', 'copies', 'standbys', 'methods', 'check', 'load', 'rows', 'shape']
+export const SERVER_KEYS: readonly string[] = ['listen', 'dir', 'data', 'copies', 'standbys', 'methods', 'check', 'load', 'shape']
 
 /** The first of them an open gives, or undefined: one that is undefined is left out. */
 export const serverKey = (o: Readonly<Record<string, unknown>>): string | undefined => SERVER_KEYS.find((k) => o[k] !== undefined)

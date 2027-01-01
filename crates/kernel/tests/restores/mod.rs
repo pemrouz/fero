@@ -27,7 +27,7 @@ pub(super) fn a_life_after(rows: &[Row], first_chain: u64) -> (T, Vec<Restore>) 
         out: NodeOut::default(),
         journal: rows.iter().map(|r| (r.chain, r.clone())).collect(),
     };
-    t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
+    t.step(NodeIn::Line(LineCall::Open { name: NAME, options: IN_GROUPS }));
     let asked = t.out.restores.clone();
     assert_eq!(t.up(TO_PEER, Role::Member, PEER), []);
     assert_eq!(t.up(TO_OTHER, Role::Member, OTHER), []);
@@ -87,6 +87,6 @@ fn d30_on_a_new_journal_the_copies_start_empty() {
     common::arm();
     let mut t = T::new(dials());
     assert_eq!(t.node.kept(1, 0), Some((1, 0)), "first chain 1: nothing to restore");
-    t.step(NodeIn::Line(LineCall::Open { name: "totals", options: &[8, 0] }));
+    t.step(NodeIn::Line(LineCall::Open { name: "totals", options: IN_GROUPS }));
     assert_eq!(t.out.restores, []);
 }

@@ -18,7 +18,7 @@ import { readArgs } from '../options.ts'
 import { Runner } from '../runner.ts'
 import { HEADER, type SeedTrace, TAPE, events, writeTrace } from '../tape.ts'
 import { type Hop, type Path, follow, hops, page, text } from '../follow.ts'
-import { frameEvent, messagesOf } from '../frames.ts'
+import { frameEvent, messagesOf } from '../../debug/frames.ts'
 import { type At, type Source, Trace, readReal, whereOf, worldSource } from '../trace.ts'
 import { type Counts, check, checkTrace, isDone, pick, sealLost } from '../view.ts'
 import { lostOf } from '../debug.ts'
@@ -491,7 +491,7 @@ test('a real run\'s folder says how its groups sat on their threads, or is refus
 // read as a real run's, each tape ended as a clean stop ends it or cut: a seed
 // for each setting, whose run holds every case, the first from 1.
 for (const threads of ['group', 'shared4'] as const) test(`a real run's lost tape ends excuse what they can hold alone: an ask, a hand-off and a seal, under ${threads}`, async (t) => {
-  const seed = threads === 'shared4' ? 36 : 20
+  const seed = threads === 'shared4' ? 7 : 20
   const r = runner(t, threads)
   const sim = new Sim(module)
   let trace: SeedTrace

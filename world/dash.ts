@@ -13,7 +13,7 @@ import path from 'node:path'
 import { CONFIG, CONFIGS, type ConfigName, ROOT, callsMethods } from './wasm.ts'
 
 /** `flow`'s own caps (crates/flow/src/lib.rs), and the world each configuration runs: a copy of `FullConfig` in crates/sim/src/full.rs, full_machines.rs and full_root.rs, field for field. test/dash.test.ts holds the two equal. */
-const FLOW = { ring_cap: 4 << 20, part_cap: 1 << 20, queue_cap: 8 << 20, thread_queue_cap: 8 << 20, frame_budget: 2 << 20 }
+const FLOW = { ring_cap: 4 << 20, part_cap: 1 << 20, queue_cap: 8 << 20, frame_budget: 2 << 20 }
 const BASE = {
   name: 'base', servers: 3, clients: 2, resources: ['orders', 'totals'],
   chaos: { ticks: 400, crash_per_1000: 20, crash_min: 3, crash_span: 10, cut_per_1000: 20, cut_min: 5, cut_span: 10, loss_per_1000: 50, client_loss_per_1000: 20, delay_min: 1, delay_span: 3 },
@@ -31,17 +31,17 @@ export const WORLDS: Readonly<Record<string, World>> = {
   behind: { ...BASE, name: 'behind', ring_cap: 8 << 10 },
   cut: { ...BASE, name: 'cut', ring_cap: 1 << 10 },
   'cut-one': { ...BASE, name: 'cut-one', ring_cap: 8 << 10, chaos: { ...BASE.chaos, crash_per_1000: 60 } },
-  churn: { ...BASE, name: 'churn', ring_cap: 1 << 10, part_cap: 24, queue_cap: 256, thread_queue_cap: 128, frame_budget: 64 },
+  churn: { ...BASE, name: 'churn', ring_cap: 1 << 10, part_cap: 24, queue_cap: 256, frame_budget: 64 },
   still: { ...BASE, name: 'still', clients: 1, resources: ['orders'], chaos: { ...BASE.chaos, ticks: 16_000, crash_per_1000: 0, cut_per_1000: 0, loss_per_1000: 0, client_loss_per_1000: 0, delay_min: 1, delay_span: 1 }, scripted: false },
   disk: { ...BASE, name: 'disk', chaos: { ...BASE.chaos, crash_per_1000: 60 }, e01: true },
   grow: { ...BASE, name: 'grow', scripted: false, changes: 'grow' },
   heal: { ...BASE, name: 'heal', servers: 4, scripted: false, changes: 'heal' },
   wipe: { ...BASE, name: 'wipe', servers: 4, scripted: false, changes: 'wipe' },
-  short: { ...BASE, name: 'short', ring_cap: 1 << 10, part_cap: 24, queue_cap: 256, thread_queue_cap: 128, frame_budget: 64, scripted: false, changes: 'short' },
+  short: { ...BASE, name: 'short', ring_cap: 1 << 10, part_cap: 24, queue_cap: 256, frame_budget: 64, scripted: false, changes: 'short' },
   quiet: { ...BASE, name: 'quiet', ping_ms: 2 },
   directory: { ...BASE, name: 'directory', changes: 'directory' },
   dirhost: { ...BASE, name: 'dirhost', changes: 'dirhost' },
-  pace: { ...BASE, name: 'pace', ring_cap: 1 << 10, part_cap: 24, queue_cap: 256, thread_queue_cap: 256, frame_budget: 64, pace: true },
+  pace: { ...BASE, name: 'pace', ring_cap: 1 << 10, part_cap: 24, queue_cap: 256, frame_budget: 64, pace: true },
   log: { ...BASE, name: 'log', ring_cap: 1 << 10 },
   'shared-root': { ...BASE, name: 'shared-root', scripted: false, e01: true, changes: 'shared' },
   'root-gone': { ...BASE, name: 'root-gone', scripted: false, e01: true, changes: 'sharedgone' },
@@ -76,6 +76,9 @@ const DOES: Record<ConfigName, string> = {
   reads: '`disk`, but the clients also read rows fresh, from the group\'s leader, wait for a row to pass a test, and link rows of `totals`: a callback and a loop on each, ended together by `disconnect()`, a signal, an `until` or the loop\'s end, and made again. A fresh read must give the row at or past every version told `done` before it, and a loop\'s last turn must be the row as the log leaves it. Each client lingers for a second or not at all, drawn.',
   checked: '`methods`, but each server life opens both resources with a check, which turns down about one change in five by the row before and after it, and the clients also remove rows of `orders`. Each change in the log must pass the check again, and each refusal an app reads must be the check\'s word on a row the log held.',
   judge: '`methods` with no calls: beside what they do on `base`, the clients write to four rows of `orders` of their own with every operator, merges, pushes, touches, guards, ttls and batches. The log of each of those rows, and every answer told, must be what a plain model on JavaScript values makes of the same writes, one by one.',
+  grouped: '`judge`, but what the clients write beside is four rooms of a resource whose rows are in groups, row by row, in batches and whole; and they call methods on the rooms and rows of another, each a step that acts alone there. They link rows, rooms and the whole of both, and read them once; each server life holds a link too. Each room a link or a read shows must be that room in the log after some whole write.',
+  past: '`grouped` with `flow`\'s ring at 1 KiB, whose clients also read the past: a row, a room or a field as it was at a version, a cursor, a time, a count back, now or the start, to one of those. Each value, each commit walked and each step back must be what a plain fold of the log has there.',
+  'derive-rows': '`judge` with a deriver on servers 0 and 1 that is given each row of `orders` after and before a record, and `flow`\'s ring at 1 KiB. Server 0 stops its deriver as on `behind`. A start reads the log from its beginning. Each row given must be the log\'s, whichever server and life it ran on, and `totals` must hold each row as it ends.',
   log: '`base` with `flow`\'s ring at 1 KiB, whose apps write rows `{ n }`, set `n` alone and remove rows. Each client also opens readers of `orders`\' log, at the root, at a row or below it, from the newest place, the earliest, a cursor, a time, a version or a count back, with windows from 0 to 64 KiB, and stops reading now and then; the world cuts `orders`\' log once. Each reader\'s entries must be exactly the log\'s from its start to its end.',
   'shared-root': '`base` with no scripted frames and `disk`\'s flushes, but the three servers run on one computer and share one root (spec/DISK.md 5.1): each opens both tables, one of them holds each group, and the others follow it in memory and send the writes of its clients there. A server that holds two groups fewer than another asks for one of its. A server dies, is stopped and lets go, or hangs past its lease and wakes, and once in some seeds the computer itself goes down; another then takes its groups and reads their lines. The clients read, wait and link as on `reads`, and call a method that reads its row fresh.',
   'root-gone': '`shared-root`, and once a seed `data/` or one table\'s folder is deleted under the servers. The Rust driver runs it. Red until a table whose folder is gone, its id kept beside the roots, can be founded again (spec/DISK.md 5.1).',
@@ -144,7 +147,7 @@ export const chaos = (c: ConfigName): string[] => {
     x.cut_per_1000 === 0 ? 'No server\'s links are cut.' : `In ${pct(x.cut_per_1000)} of ticks a server's links are cut for ${ticks(x.cut_min, x.cut_span)}.`,
     x.loss_per_1000 + x.client_loss_per_1000 === 0 ? 'No message is lost.' : `${pct(x.loss_per_1000)} of messages between servers are lost, and ${pct(x.client_loss_per_1000)} of messages to or from a client.`,
     `A message takes ${ticks(x.delay_min, x.delay_span)}.`,
-    `${k.servers} server${k.servers === 1 ? '' : 's'}, ${k.clients} client${k.clients === 1 ? '' : 's'}; ${k.derivers.length === 0 ? 'no deriver' : k.derivers.length === 1 ? `a deriver on server ${k.derivers[0]}` : `a deriver on each of servers ${k.derivers.join(' and ')}`}. flow's ring holds ${bytes(w.ring_cap)}; pictures go in parts of up to ${bytes(w.part_cap)}, frames up to ${bytes(w.frame_budget)}, a link's queue up to ${bytes(w.queue_cap)}${w.thread_queue_cap === w.queue_cap ? '' : ` (with a kernel thread a group, up to ${bytes(w.thread_queue_cap)} at each thread)`}.`,
+    `${k.servers} server${k.servers === 1 ? '' : 's'}, ${k.clients} client${k.clients === 1 ? '' : 's'}; ${k.derivers.length === 0 ? 'no deriver' : k.derivers.length === 1 ? `a deriver on server ${k.derivers[0]}` : `a deriver on each of servers ${k.derivers.join(' and ')}`}. flow's ring holds ${bytes(w.ring_cap)}; pictures go in parts of up to ${bytes(w.part_cap)}, frames up to ${bytes(w.frame_budget)}, a link's queue up to ${bytes(w.queue_cap)}.`,
     w.scripted ? FRAMES : 'No scripted frames.',
   ]
 }

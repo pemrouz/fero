@@ -65,10 +65,12 @@ const varint = (n) => {
   out.push(n)
   return out
 }
+const text = (s) => new TextEncoder().encode(s)
 const openBody = (name) => {
-  const b = new TextEncoder().encode(name)
-  // 1 an open, the name as text, the options an empty object.
-  return [1, ...varint(b.length), ...b, 8, 0]
+  const b = text(name)
+  // 1 an open, the name as text, the options `{ rows: 'grouped' }`, whose
+  // rows the world's clients write.
+  return [1, ...varint(b.length), ...b, 8, 1, 4, ...text('rows'), 7, 7, ...text('grouped')]
 }
 const TAKE_BODY = varint(1 << 20)
 

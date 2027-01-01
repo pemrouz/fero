@@ -18,7 +18,7 @@ import { type Row, type Run, PARTITION, STATE, WHOLE, putEnd, putSub } from '../
 import { putAsk } from '../../client/src/codec/ask.ts'
 import { Fold, LogFault, readLog, withField } from '../log.ts'
 import { type DiffEntry, History, placeOfCursor } from '../history.ts'
-import { Watch, awayOf, callKey, rowBytes } from '../watch.ts'
+import { Watch, awayOf, callKey, cl3Of, rowBytes } from '../watch.ts'
 import { type Final, MonitorRed, type SeedView, aloneCalls, behindCalls, checkSeed, insideFault, rywFault } from '../monitor.ts'
 import { type Pair, loopLast } from '../reads.ts'
 import { putAnswer, putBatch, putDelta, putRecordLoose, putSnap } from '../../client/test/server-half.ts'
@@ -403,9 +403,12 @@ test('the log is read strictly: another group, a gap in the offsets, bytes after
   const inserted: LogRecord = { seq: 1, more: NONE, tail: NONE, body: { kind: 'change', numbers: { stream: S1, number: 1, floor: 0 }, change: { type: 'insert', rows: ['p3'], path: [], at: 0, value: 5 } } }
   assert.throws(() => readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [inserted] }])), (e: unknown) => e instanceof LogFault && /a change of type insert/.test(e.message))
   const deep = { ...change(1, S1, 1, 'p3', 5) }
-  // One or two field steps read; three do not, nor a number step.
-  deep.body = { kind: 'change', numbers: { stream: S1, number: 1, floor: 0 }, change: { type: 'update', rows: ['p3'], path: ['a', 'b', 'c'], at: null, value: 5 } }
-  assert.throws(() => readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [deep] }])), (e: unknown) => e instanceof LogFault && /3 field steps/.test(e.message))
+  // One to three field steps read, a push's item in an array two steps down the deepest; four do not, nor a number step.
+  const at = (path: string[]): void => { deep.body = { kind: 'change', numbers: { stream: S1, number: 1, floor: 0 }, change: { type: 'update', rows: ['p3'], path, at: null, value: 5 } } }
+  at(['a', 'b', '0'])
+  assert.deepEqual(readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [deep] }])).records[0]?.path, ['a', 'b', '0'])
+  at(['a', 'b', 'c', 'd'])
+  assert.throws(() => readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [deep] }])), (e: unknown) => e instanceof LogFault && /4 field steps/.test(e.message))
   deep.body = { kind: 'change', numbers: { stream: S1, number: 1, floor: 0 }, change: { type: 'update', rows: ['p3'], path: [0], at: null, value: 5 } }
   assert.throws(() => readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [deep] }])), (e: unknown) => e instanceof LogFault && /1 field steps/.test(e.message))
   // A field's remove reads, as a remove that names its field.
@@ -470,8 +473,8 @@ test('the fold at a place: a row\'s last version at or below its slot\'s positio
   assert.equal(f.rowAt('p3', parts(0)), undefined)
   assert.equal(f.rowAt('p3', parts(1))?.value, 5)
   assert.equal(f.rowAt('p3', parts(2))?.value, 7)
-  assert.deepEqual([...f.rowsAt(f.placed(placeAt(2, 1)), slotOfStep)].map(([k, x]) => [k, x.value]), [['p3', 7], ['p0', 2]])
-  assert.deepEqual([...f.rowsAt(f.placed(placeAt(3, 1)), slotOfStep)].map(([k]) => k), ['p0'])
+  assert.deepEqual([...f.rowsAt(f.placed(placeAt(2, 1)))].map(([k, x]) => [k, x.value]), [['p3', 7], ['p0', 2]])
+  assert.deepEqual([...f.rowsAt(f.placed(placeAt(3, 1)))].map(([k]) => k), ['p0'])
   assert.deepEqual(f.between(P3, parts(1), parts(3)).map((r) => r.seq), [2, 3])
   assert.equal(f.at(P0, 2)?.refusal, 61)
 })
@@ -855,6 +858,18 @@ test('CL3: a row\'s SUB inside a ready whole, a second SUB of a whole; a whole e
     w.handed(2, frame(snap(5, [row('p3', 2, 7)], [at(P3, 2)], true)))
   })
   checkSeed(seed({ frames: turn }))
+  // In one tick, the row's SUB and then the whole's picture is green (seen on `grouped` seed 92); the picture first is not.
+  const oneTick = (pictureFirst: boolean): string | null => {
+    const w = new Watch(PROCESS, () => 7)
+    const picture = (): void => { w.handed(1, frame(snap(1, [row('p3', 1, 5)], [at(P3, 1)]))) }
+    w.sent(1, frame(sub(1, 0)))
+    if (pictureFirst) picture()
+    w.sent(2, frame(part(5, 'p3')))
+    if (!pictureFirst) picture()
+    return cl3Of(w)
+  }
+  assert.equal(oneTick(false), null)
+  assert.match(oneTick(true) as string, /a SUB of row p3 on link 2, sub 5, inside the ready whole/)
 })
 
 // `taken`, CL7's route and M-move (client DESIGN 5.1), each red on its planted fault.
@@ -945,8 +960,11 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
   const back = (link: number, members: number) => after((w, h) => { w.members = members; h.at = 30; w.handed(1, frame(end(1, 142))); h.at = 31; w.sent(link, frame(sub(3, 0, 2))) })
   red(seed({ frames: back(1, 3) }), 'M-move', /sub 3 went back to a, which ended sub 1 with END retry, while 2 member\(s\) were not left/)
   // The app ended its link and made it again: a new selection, held to nothing before it.
-  const remade = after((w, h) => { h.at = 30; w.down(1); h.at = 31; w.appEnded(null); w.sent(2, frame(sub(3, 0))) })
+  const remade = after((w, h) => { h.at = 30; w.down(1); h.at = 31; w.appEnded('orders', null); w.sent(2, frame(sub(3, 0))) })
   notRed(seed({ frames: remade }), 'M-move', 'a selection made again')
+  // Another resource's end is not its own.
+  const other = after((w, h) => { h.at = 30; w.down(1); h.at = 31; w.appEnded('rooms', null); w.sent(2, frame(sub(3, 0))) })
+  red(seed({ frames: other }), 'M-move', /sub 3 on link 2 went with no cursor/)
   for (const [link, members] of [[2, 3], [1, 1]] as const) {
     notRed(seed({ frames: back(link, members) }), 'M-move', `link ${link}, members ${members}`)
   }
@@ -985,7 +1003,7 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
   const cycled = after((w, h) => {
     w.addresses.set(3, 'c')
     h.at = 30
-    w.appEnded(null)
+    w.appEnded('orders', null)
     w.sent(1, frame(end(1, END_CODE), sub(5, 0)))
     h.at = 32; w.handed(1, frame(end(5, 142)))
     h.at = 33; w.sent(2, frame(sub(6, 0, 2)))
@@ -1000,7 +1018,7 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
   const cycledBack = after((w, h) => {
     w.addresses.set(4, 'a')
     h.at = 30
-    w.appEnded(null)
+    w.appEnded('orders', null)
     w.sent(1, frame(end(1, END_CODE), sub(5, 0)))
     h.at = 32; w.down(1)
     h.at = 33; w.sent(4, frame(sub(6, 0)))
@@ -1017,6 +1035,25 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
     h.at = 40; w.sent(1, frame(end(4, END_CODE)))
   })
   red(seed({ frames: carried }), 'M-move', /sub 4 on link 1 went with no cursor after sub 3, which carried a cursor, was sent away \(link 0\)/)
+  // A partition's SUB after the whole's picture covered it is a new subscription: it may go back
+  // to the server the one before the whole left, and keeps a cursor.
+  const under = (whole: boolean, cursor: SlotAt[]) => after((w, h) => {
+    w.addresses.set(3, 'a')
+    h.at = 24; w.sent(2, frame(part(6, 'p3')))
+    h.at = 25; w.handed(2, frame(snap(6, [row('p3', 1, 5)], [at(P3, 1)], true)))
+    w.addresses.set(4, 'b')
+    h.at = 26; w.down(2)
+    if (whole) {
+      h.at = 27; w.sent(3, frame(sub(7, 0)))
+      h.at = 28; w.handed(3, frame(snap(7, [row('p3', 1, 5)], [at(P3, 1)])))
+      h.at = 29; w.sent(3, frame(end(7, END_CODE)))
+    }
+    h.at = 30; w.sent(4, frame(part(6, 'p3', cursor)))
+    h.at = 40; w.sent(4, frame(end(6, END_CODE)))
+  })
+  red(seed({ frames: under(false, [at(P3, 1)]) }), 'M-move', /sub 6 went back to b, whose link it lost under sub 6, while \d member\(s\) were not left/)
+  notRed(seed({ frames: under(true, [at(P3, 1)]) }), 'M-move', 'a row the whole covered between')
+  red(seed({ frames: under(true, []) }), 'M-move', /sub 6 on link 4 went with no cursor after sub 6, which had a picture, was sent away/)
   const pressed = after((w, h) => { h.at = 30; w.handed(1, frame(end(1, 72))); h.at = 31; w.sent(1, frame(sub(3, 0, 2))) })
   red(seed({ frames: pressed }), 'M-move', /sub 3 went back to a, which ended sub 1 with END backpressure, while 2 member\(s\) were not left/)
 })
@@ -1061,7 +1098,7 @@ const hint = (n: number) => (w: Writer) => putAsk(w, {
 })
 const checked = (n: number, id: Uint8Array) => (w: Writer) => putAnswer(w, {
   ask: n, stage: 0, code: 0, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null,
-  check: { resource: id, version: 1, incarnation: 0, layout: [{ first: 0, len: 4096, group: 0 }], groups: [{ number: 0, incarnation: 0, members: [{ peer: 1n, id: ID, address: 'a:1' }], leader: 255 }] }, home: null,
+  check: { resource: id, version: 1, incarnation: 0, layout: [{ first: 0, len: 4096, group: 0 }], groups: [{ number: 0, incarnation: 0, members: [{ peer: 1n, id: ID, address: 'a:1' }], leader: 255 }], shape: 0 }, home: null,
 })
 
 test('directory (1): a check\'s answer naming another id than the world founded the resource with is red; its own id, green', () => {

@@ -5,7 +5,7 @@ import { rule } from './rule.ts'
 import { type AskBody, type AskNumbers } from './codec/ask.ts'
 import { type Step } from './codec/change.ts'
 import { METHODS_ONLY, TOO_LARGE } from './codec/code.ts'
-import { type AttemptName } from './error.ts'
+import { type AttemptName, type FeroError } from './error.ts'
 import { type Stream } from './stream.ts'
 
 /** What an attempt is: a write, a deriver's bare mark, or a call. */
@@ -100,6 +100,10 @@ export interface Attempt {
   held?: (() => boolean) | null
   /** A deriver's write whose `from` was a log entry: that entry's reader (`srchi-marks.13`). */
   reader?: unknown
+  /** A call's method, for `f.cluster.writes`. */
+  readonly method?: string | undefined
+  /** What its caller was told while nobody could say how it ends, its answer still to come: a write's past its `timeout`. */
+  told: FeroError | null
   /** Ends its handle. */
   readonly end: (ok: boolean, value: unknown) => void
 }

@@ -33,6 +33,7 @@ mod common;
 use alloc::collections::{BTreeMap, BTreeSet};
 
 use common::draw::Seeded;
+use common::options_of;
 use common::peers::{self, framed, group_of, hello, key_of, lease, part, session, Key, Peers, Raft};
 use common::saves::{self, File, Saves};
 use kernel::{name_hash, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Row, RowBody, Tape};
@@ -264,7 +265,7 @@ impl T {
     }
 
     fn open(&mut self, name: &str) -> u64 {
-        self.step(NodeIn::Line(LineCall::Open { name, options: &[8, 0] }));
+        self.step(NodeIn::Line(LineCall::Open { name, options: options_of(name) }));
         self.out.line
     }
 
@@ -597,9 +598,8 @@ fn a_row_that_is_no_lease_is_passed_over() {
     let mut t = T::new(7);
     t.gain(SESSIONS, 0);
     t.gain(SESSIONS, 1);
-    let (own, zero, high) = (lease(session(0, 1)), lease(0), lease(1 << 63 | 5));
-    let rows: [&[&str]; 6] =
-        [&["00000000000000AB"], &["000000000000001"], &["zzzzzzzzzzzzzzzz"], &[&zero], &[&high], &[&own, "x"]];
+    let (zero, high) = (lease(0), lease(1 << 63 | 5));
+    let rows: [&[&str]; 5] = [&["00000000000000AB"], &["000000000000001"], &["zzzzzzzzzzzzzzzz"], &[&zero], &[&high]];
     // Each row in a stream of its own: numbers 1, then 2.
     let write = |t: &mut T, k: usize, number: u64, remove: bool| {
         let ask = t.send(&W { remove, ..set(SESSIONS, rows[k], 10 + k as u64, number) });
@@ -617,10 +617,8 @@ fn a_row_that_is_no_lease_is_passed_over() {
     }
     t.gain(ORDERS, 0);
     let p = part(0);
-    // The sessions the upper-case, the short and the two-step rows' digits
-    // would name.
-    let named: BTreeSet<u64> = [0xab, 1, session(0, 1)].into();
-    for stream in named {
+    // The sessions the upper-case and the short rows' digits would name.
+    for stream in [0xab, 1] {
         let w = t.send(&set(ORDERS, &[&p, "r"], stream, 1));
         t.commit(ORDERS, 0);
         assert_eq!(t.said(), [(w, DONE)], "stream {stream:#x} was fed");
@@ -769,7 +767,7 @@ fn after(journal: &[Row], whole: &BTreeMap<Key, File>, commits: &[(&str, u64)]) 
     let mut node = Node::new(&opts(9, Dials { held: true, ..peers::DIALS }));
     let (mut tape, mut out) = (Tape::new(&Header { epoch: 2, member: [1; 16] }, 1), NodeOut::default());
     for name in [SESSIONS, ORDERS] {
-        node.step(NodeIn::Line(LineCall::Open { name, options: &[8, 0] }), &mut tape, &mut out);
+        node.step(NodeIn::Line(LineCall::Open { name, options: options_of(name) }), &mut tape, &mut out);
         assert!(out.restores[0].anew, "a new life's groups hold nothing");
         let id = name_hash("shop", name);
         let mut rows: Vec<Row> = journal.to_vec();

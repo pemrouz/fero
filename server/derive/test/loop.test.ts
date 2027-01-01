@@ -14,10 +14,11 @@ import { versionText } from '../../../client/src/codec/version.ts'
 import { slotOfText } from '../../../client/src/codec/slot.ts'
 import { QUEUE_BYTES, QUEUE_MOST } from '../../../client/src/queue.ts'
 import { Copy } from './copy.ts'
-import { SRC, Source, field, set } from './source.ts'
+import { SRC, Source, field, gone, set } from './source.ts'
 import { hid, homeSlot, namePart } from '../issue.ts'
 import { type Given, type Loop, options, start } from '../derive.ts'
 import { type Fed, type Feed } from '../reader.ts'
+import { type Around } from '../rows.ts'
 
 const TARGET = 'totals'
 const NAME = 'by-day'
@@ -64,7 +65,7 @@ interface World {
 }
 
 /** A deriver `NAME` into `totals` from the source, running `fn`. */
-const world = async (fn: (e: Given, w: World) => unknown, o: { before?: (w: Omit<World, 'loop'>) => void } = {}): Promise<World> => {
+const world = async (fn: (e: Given, w: World, rows?: Around) => unknown, o: { before?: (w: Omit<World, 'loop'>) => void, grouped?: boolean, partRead?: () => void } = {}): Promise<World> => {
   const s = new Script()
   const t = await opened(s, TARGET)
   s.auto.writes = false
@@ -73,7 +74,7 @@ const world = async (fn: (e: Given, w: World) => unknown, o: { before?: (w: Omit
   const w = base as World
   w.loop = start({
     client: s.client, target: s.client.resource(TARGET, ['a']), local: base.g.local,
-    source: { name: SOURCE, id: SRC, groups: 2 }, feed: w.src, fn: (e) => fn(e, w), name: NAME,
+    source: { name: SOURCE, id: SRC, groups: 2 }, feed: w.src, fn: (e, rows) => fn(e, w, rows), name: NAME, grouped: o.grouped ?? null, partRead: o.partRead,
     print: (_where, e) => { w.printed.push(e) }, say: (line) => { w.said.push(line) },
   })
   return w
@@ -133,14 +134,14 @@ const writes = (s: Script): [string, bigint][] =>
 test('derive()\'s options: a name, from earliest; what is not built yet is refused bad-arg', () => {
   const t = { name: TARGET }
   const fn = (): void => undefined
-  assert.deepEqual(options({}, t, fn), { name: TARGET }, 'the target\'s name by default')
-  assert.deepEqual(options({}, t, fn, { name: 'n', from: 'earliest' }), { name: 'n' })
-  for (const [src, f, opts] of [[{}, fn, { from: 'latest' }], [{}, fn, { rows: true }], [[{}, {}], fn, {}], [{}, undefined, {}], [{}, fn, { pace: 1 }]] as const) {
+  assert.deepEqual(options({}, t, fn), { name: TARGET, rows: false }, 'the target\'s name by default')
+  assert.deepEqual(options({}, t, fn, { name: 'n', from: 'earliest', rows: true }), { name: 'n', rows: true })
+  for (const [src, f, opts] of [[{}, fn, { from: 'latest' }], [[{}, {}], fn, {}], [{}, undefined, {}], [{}, fn, { pace: 1 }]] as const) {
     const e = options(src, t, f, opts)
     assert.ok(e instanceof FeroError && e.code === 'bad-arg', `${JSON.stringify(opts)} is refused`)
     assert.match(e.hint ?? '', /not built yet/)
   }
-  for (const opts of [{ name: '' }, { name: 3 }, { from: 'now' }, null, [1]]) {
+  for (const opts of [{ name: '' }, { name: 3 }, { from: 'now' }, { rows: 'grouped' }, null, [1]]) {
     const e = options({}, t, fn, opts)
     assert.ok(e instanceof FeroError && e.code === 'bad-arg', `${JSON.stringify(opts)} is refused`)
   }
@@ -183,6 +184,19 @@ test('fn runs once a change record, in order, with e; records at or below the cu
   await go(w, 4)
   assert.equal(seen.length, 4)
   assert.equal(w.loop.lag, 0)
+  await w.loop.stop()
+})
+
+test('a read of e.value is heard where the record wrote a part of a row, and there alone (derive-rows.3)', async () => {
+  const heard: string[] = []
+  let now = ''
+  const w = await world((e) => { now = `${e.partition} ${e.version}`; assert.equal(Object.isFrozen(e), true); return e.partition === A1 ? undefined : void e.value }, {
+    partRead: () => { heard.push(now) },
+    before: (b) => { b.src.commit(0, [set(A0, { n: 1 }), field(A0, 'n', 2), gone(A0, 'n'), gone(A0), field(A1, 'f', 4)]) },
+  })
+  await go(w, 8)
+  // The whole write and the whole remove say nothing, nor does a part write whose value nobody read.
+  assert.deepEqual(heard, [`${A0} ${versionText(0, 2)}`, `${A0} ${versionText(0, 3)}`])
   await w.loop.stop()
 })
 
@@ -298,6 +312,32 @@ test('expired below the earliest kept record stops for good, one line, and never
   pause(w)
   await go(w, 4)
   assert.equal(w.loop.counts.lives, 1)
+})
+
+test('with rows, expired past the cut\'s marks stops for good where the rows need what was cut, and jumps where they do not (derive-rows.2)', async () => {
+  const cut = { code: EXPIRED, where: null, earliest: [{ slot: SA0, at: { epoch: 0, seq: 2 } }] }
+  const rows: unknown[] = []
+  const fn = (_e: Given, _w: World, r?: Around): void => { rows.push({ ...r }) }
+  // The done mark stands past the cut, but a first life's rows begin at the log's start.
+  const early = await world(fn, { before: (b) => { ranTo(b.g, SA0, 3) }, grouped: false })
+  await go(early, 2)
+  early.src.end(0, cut)
+  await go(early, 10)
+  assert.equal(early.loop.counts.expired, 1)
+  assert.match(early.said.at(-1) as string, /stopped \(expired\).*or the ones its rows are made of/)
+  // Once its rows stand past the cut, a later end jumps and goes on from them.
+  const late = await world(fn, { before: (b) => {
+    ranTo(b.g, SA0, 2)
+    b.src.commit(0, [set(A0, { n: 1 }), field(A0, 'm', 2), field(A0, 'n', 3)])
+  }, grouped: false })
+  await go(late, 10)
+  late.src.end(0, cut)
+  await go(late, 10)
+  assert.deepEqual([late.loop.counts.expired, late.loop.counts.jumps], [0, 1])
+  const g0 = late.src.live().find((x) => x.sub.group === 0) as { sub: Sub }
+  assert.deepEqual(cursorOf(g0), [[SA0, 3]], 'the next life reads from the rows\' place')
+  assert.deepEqual(rows, [{ row: { n: 3, m: 2 }, prev: { n: 1, m: 2 } }])
+  await late.loop.stop()
 })
 
 test('a name part another name holds stops the deriver for good', async () => {

@@ -1,10 +1,10 @@
 // A write's key at issue (client DESIGN 2.3): how many of its steps are its row, a step's one form,
 // and the checks that refuse a bad key with nothing sent.
 //
-// A resource is held at depth 1: a key's first step is its row and its partition, the rest its
-// field path. The names in `DEEP` are held at depth 2 (`record-key.1`). A number step becomes its
-// text in every form, so an assignment, `lens.set(v)` and `f.set(path, v)` make one record
-// (`write-surface.1`).
+// A key's first step is its row and its partition, the rest its field path; with its rows in
+// groups, its first two are its partition, a room, and its row there (`record-key.1`;
+// spec/GROUPED.md). A number step becomes its text in every form, so an assignment, `lens.set(v)`
+// and `f.set(path, v)` make one record (`write-surface.1`).
 import { rule } from './rule.ts'
 import { type ChangeType, type Step } from './codec/change.ts'
 import { DEPTH_MAX } from './codec/value.ts'
@@ -16,15 +16,11 @@ import { nameBytes, pastCap } from './size.ts'
 const INHERITED = new Set(['__defineGetter__', 'constructor', '__defineSetter__', 'hasOwnProperty', '__lookupGetter__',
   '__lookupSetter__', 'isPrototypeOf', 'propertyIsEnumerable', 'toString', 'valueOf', '__proto__', 'toLocaleString'])
 
-/**
- * The names held at depth 2, a room's partition each row's first step
- * (spec/SURFACE.md 5.9, the client's room forms, item 3). No step builds a user resource's depth
- * yet, so only tests fill it; the package's entry does not export it.
- */
-export const DEEP = new Set<string>()
+/** What a key is checked against: its resource's name, and how many of its steps are its row (shape.ts). */
+export interface Held { readonly name: string, readonly depth: number }
 
-/** How many steps of a key are its row: 2 for the names in `DEEP`, 1 for every other resource. */
-export const depthOf = (resource: string): number => (DEEP.has(resource) ? 2 : 1)
+/** Whether `steps` name a whole room: one step, where a row takes two. */
+export const isRoom = (on: Held, steps: readonly unknown[]): boolean => steps.length === 1 && on.depth === 2
 
 /** A step as app code gave it, made a key's step: a number becomes its text (`write-surface.1`). */
 export const stepOf = (s: unknown): unknown =>
@@ -97,8 +93,7 @@ export const stepFault = (resource: string, steps: readonly unknown[], made: rea
  * names is `invalid-key`, and so is a number step at or past 2^53 as the app gave it (V5-61); a field write
  * whose path and value nest past 60 is `unencodable`.
  */
-export const keyAtIssue = (resource: string, steps: readonly unknown[], ask: WriteAsk): Key | FeroError => {
-  const depth = depthOf(resource)
+export const keyAtIssue = ({ name: resource, depth }: Held, steps: readonly unknown[], ask: WriteAsk): Key | FeroError => {
   const made = steps.map(stepOf)
   // A step's text for a refusal: an object with no text form names its type, so nothing throws here.
   const text = made.map(textOf)
@@ -107,11 +102,10 @@ export const keyAtIssue = (resource: string, steps: readonly unknown[], ask: Wri
     if (made.length === 0) return rootWrite(resource)
     if (made.length < depth) {
       const plain = refused('bad-path', resource, { key: text, detail: `a key of ${made.length} step, where a row of ${resource} takes ${depth}` })
-      // A room's key, one step on a resource held at depth 2: its hint names the way to write a
-      // room (`write-surface.5`, its room half; room.ts). Off, the plain bad-path, with no hint.
-      return rule('write-surface.5', () => (made.length === 1 && depth === 2
-        ? refused('bad-path', resource, { key: text, detail: 'a write of a whole room by a way other than room.set or room.remove', hint: ROOM_WAY })
-        : plain), plain)
+      // A room's key: its hint names the way to write a room (`write-surface.5`, its room half;
+      // room.ts). Off, the plain bad-path, with no hint.
+      return rule('write-surface.5', () =>
+        refused('bad-path', resource, { key: text, detail: 'a write of a whole room by a way other than room.set or room.remove', hint: ROOM_WAY }), plain)
     }
     const bad = stepFault(resource, steps, made, text)
     if (bad !== null) return bad
@@ -125,21 +119,23 @@ export const keyAtIssue = (resource: string, steps: readonly unknown[], ask: Wri
 }
 
 /** The key of a row or a field this client reads (`where`), its steps all text: a number step names no row here. */
-export const textKey = (resource: string, steps: readonly unknown[], ask: WriteAsk, where: string): { rows: string[], path: string[], text: string[] } | FeroError => {
-  const key = keyAtIssue(resource, steps, ask)
+export const textKey = (on: Held, steps: readonly unknown[], ask: WriteAsk, where: string): { rows: string[], path: string[], text: string[] } | FeroError => {
+  const resource = on.name
+  const key = keyAtIssue(on, steps, ask)
   if (key instanceof FeroError) return key
   if (![...key.rows, ...key.path].every((s) => typeof s === 'string')) return refused('invalid-key', resource, { key: key.text, detail: `a number step in ${where}` })
   // The row goes out in a SUB: one that could not be put there is refused here, never in a drain,
   // where its throw would keep every later message of the client from leaving.
-  const bytes = nameBytes(key.rows[0] as string)
-  if (bytes === null) return refused('unencodable', resource, { key: key.text, detail: `a row key with no UTF-8 form in ${where}`, hint: 'Give a key of whole letters: this one holds half of a pair, as when text is cut inside an emoji.' })
-  if (pastCap(resource, bytes, 0)) return refused('too-large', resource, { key: key.text, detail: `a row key past one frame in ${where}`, hint: 'Name the row with a shorter key: it must fit one frame.' })
+  const bytes = key.rows.map((s) => nameBytes(s as string))
+  if (bytes.includes(null)) return refused('unencodable', resource, { key: key.text, detail: `a row key with no UTF-8 form in ${where}`, hint: 'Give a key of whole letters: this one holds half of a pair, as when text is cut inside an emoji.' })
+  if (pastCap(resource, (bytes as number[]).reduce((a, b) => a + b), 0)) return refused('too-large', resource, { key: key.text, detail: `a row key past one frame in ${where}`, hint: 'Name the row with a shorter key: it must fit one frame.' })
   return key as { rows: string[], path: string[], text: string[] }
 }
 
-/** A read's key: none on the root; else a row and a path, checked as a write's key is. */
-export const keyToRead = (resource: string, steps: readonly unknown[]): { rows: string[], path: string[] } | FeroError =>
-  steps.length === 0 ? { rows: [], path: [] } : textKey(resource, steps, { type: 'remove', value: undefined }, 'a read')
+/** A read's key: none on the root; else a row and a path, or a room's one step, checked as a write's key is. */
+export const keyToRead = (on: Held, steps: readonly unknown[]): { rows: string[], path: string[] } | FeroError =>
+  steps.length === 0 ? { rows: [], path: [] }
+    : textKey(isRoom(on, steps) ? { name: on.name, depth: 1 } : on, steps, { type: 'remove', value: undefined }, 'a read')
 
 /** A path for the array forms: an array, else `bad-path`. */
 export const pathOf = (name: string, path: unknown): readonly unknown[] | FeroError =>

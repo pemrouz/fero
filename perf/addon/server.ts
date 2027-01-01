@@ -215,7 +215,7 @@ if (sumOn) orders.data.sum().connect(sumBox, 'v')
 const backingOf = (name: string): Backing => {
   const k = main.number(name)
   if (k === undefined) throw new Error(`perf: ${name} has no number`)
-  return new Backing(`${name} (perf)`, { read: (q, buf) => line().read(k, q, buf), listen: () => {} })
+  return new Backing(`${name} (perf)`, { read: (q, buf) => line().read(k, q, buf), listen: () => {} }, 1)
 }
 const backing = backingOf('orders')
 const callsBacking = callsOn ? backingOf('calls') : null

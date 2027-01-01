@@ -33,8 +33,11 @@ import { type CallsResult, heldOf, heldText, replayAlone } from './calls.ts'
 
 /** Where the kept traces live. */
 export const SEEDS = path.join(ROOT, 'world', 'seeds')
-/** The fault seed: its configuration, its seed and the server whose disk goes bad. */
-export const FAULT = { config: 'base', seed: 1, server: 1 } as const
+/**
+ * The fault seed: its configuration, its seed and the server whose disk goes bad. It is the first
+ * whose run ends with the fault's text alone: in seed 1 a client still waits for a write's answer.
+ */
+export const FAULT = { config: 'base', seed: 2, server: 1 } as const
 
 /** One trace's replay line: each server's result, in server order. */
 export const replayTrace = (module: WasmModule, trace: SeedTrace): string => {

@@ -34,7 +34,7 @@ The same server code runs in two places. **In the test world** one Node process 
 | `crates/kernel/src/` | `node.rs`, Node's step; `route.rs`, an ask's way; `relay.rs`, forwards; `link.rs`, links and frames; `line.rs`, the line's calls; `live.rs`, `flow`; `fresh.rs`, fresh points; `sessions.rs`, leases; `handoff.rs` and `hub.rs`, several threads; `consensus/`, Raft |
 | `crates/sim/src/` | `exec.rs`, the executive; `full*.rs`, the world, its disk, threads, stand-in clients and monitors; `replay*.rs`, replays |
 | `crates/wasm/src/` | the world as WASM: `full.rs`, `replay.rs`, `views.rs` |
-| `server/` | `line.ts` and `calls.ts`, the line; `main.ts`, the turn; `items.ts`, a take's reader; `open.ts`, `fero()`; `backing.ts`, the seam to `data`; `shell.ts`, the live main thread; `shared.ts`, what a process shares among its opens; `folder.ts`, a server's place in its project's folder; `signals.ts`, Ctrl-C; `config.ts`; `index.ts`, the package's entry; `handler/`, a method's run: its table (`methods.ts`), the run, its reads, what it is given (`given.ts`) and its hand-in's bytes (`hand.ts`); `derive/` |
+| `server/` | `line.ts` and `calls.ts`, the line; `main.ts`, the turn; `items.ts`, a take's reader; `open.ts`, `fero()`; `backing.ts`, the seam to `data`; `shell.ts`, the live main thread; `shared.ts`, what a process shares among its opens; `cluster.ts`, a handle's `f.cluster` ([CLUSTER](../spec/CLUSTER.md) pick 9); `folder.ts`, a server's place in its project's folder; `signals.ts`, Ctrl-C; `config.ts`; `index.ts`, the package's entry; `handler/`, a method's run: its table (`methods.ts`), the run, its reads, what it is given (`given.ts`) and its hand-in's bytes (`hand.ts`); `derive/` |
 | `world/` | test code, never shipped: the runner, the line over WASM, the client endpoints, the apps, the monitors |
 
 #### Walls
@@ -242,7 +242,7 @@ A relay entry is a forwarded ask waiting for its answer. It is found by the memb
 
 The bytes are [SHAPES](../spec/SHAPES.md) 10. What binds beyond them:
 
-- **Call 8, open**, gives the resource a number, from 1 and never used again in a life; opening an open name gives the same one. The resource's id is FNV-1a 64 over the project, 0, the name, 0, and again with a 1 at the end, so every server names it alike with no message. The open is done, by a kind 10 item, once both groups have applied what was committed when their logs were found (`open.2`). A close drops everything held for the resource: its relays, calls, points and copies.
+- **Call 8, open**, gives the resource a number, from 1 and never used again in a life; opening an open name gives the same one. The resource's id is FNV-1a 64 over the project, 0, the name, 0, and again with a 1 at the end, so every server names it alike with no message. The open is done, by a kind 10 item, once both groups have applied what was committed when their logs were found (`open.2`), the settings record that says what rows it holds among it (`resource-shape.1`); at once when that is another word than the open's, and till its close such a copy judges nothing and serves no row. A close drops everything held for the resource: its relays, calls, points and copies.
 - **Call 6, a read**, reads the rows as of the last take, never newer (`row-store.3`), so a read inside a turn agrees with what the turn was told. Only form 5, a deriver's marks, reads what is applied now. An answer that does not fit the buffer gives 0 and writes nothing; a pass gives the rows that fit and a cursor for the rest.
 - **Call 7, listen**, starts or stops the rows in the notices, from the next take.
 - **Calls 1, 3 and 9** are a server's own asks and hand-ins (2.9, 2.10), a local reader (2.11) and a fresh point (2.13).
@@ -366,7 +366,7 @@ Any other line call, a close too, may come between turns. It is the next input.
 
 #### One backing a resource
 
-- It is made at the first read of a handle's `data`, over both groups. The handles of one name share one read-only source, keyed by text. A system resource has none.
+- It is made at the first read of a handle's `data`, over both groups. The handles of one name share one read-only source, keyed by text: by a row's key, or with its rows in groups by its partition's and its own ([GROUPED](../spec/GROUPED.md)). A system resource has none.
 - Every source of a life commits on one `data` Runtime, made for that life. A world runs three servers in one heap, and `data`'s own default Runtime would join them.
 - If the app disposes the source, the next read of `data` makes a fresh one over the same backing. The old source and its views stay disposed. A source that broke is kept, so its fault reaches the app. Whether a handle's type offers `dispose` at all is an owner's point (7.3).
 
@@ -376,17 +376,17 @@ Any other line call, a close too, may come between turns. It is the next input.
 |---|---|---|
 | `size` | call 6, count | |
 | `find(key)`, `numOf(key)` | call 6 by key | -1 when there is no row |
-| `read(num)`, `keyOf(num)` | call 6 by number | `keyOf` answers for a removed row too |
-| `pass(visit)` | call 6, a pass, from cursor 0 | each pass has its own room; a cursor that does not rise is refused |
+| `read(num)`, `keyOf(num)`, in groups `partOf(num)` | call 6 by number | the last two answer for a removed row too |
+| `pass(visit)`, in groups `pass(visit, part)` | call 6, a pass of every row or of one partition's, from cursor 0 | each pass has its own room; a cursor that does not rise is refused |
 | `listen(on, fields)` | call 7 | below |
 
 - A read never takes, so it is as of the last take (`row-store.3`), and gives a frozen value made then (`data-backing.6`).
 - The read room ([rows.ts](rows.ts)) starts at 64 KiB (`ROOM`) and doubles when a row does not fit, up to 128 MiB (`ROOM_MAX`; a row may reach 64 MB, `write-surface.4`). Past that it throws.
-- `data` keys its tables by row number (`data-backing.2`), and no number leaves it: every key, order and tie uses the row's text key (`data-backing.5`). A key that is not exactly one text step breaks the source.
+- `data` keys its tables by row number (`data-backing.2`), and no number leaves it: every key, order and tie uses the row's text key (`data-backing.5`). A key that is not exactly one text step, or in groups two, breaks the source.
 - A removed row keeps its number, and so its key, and a key removed and added again in one take has the same number.
 - A row's version reaches `data` as one number, epoch x 2^47 + seq. Past epoch 63 that is no longer exact, so it throws an error that names the limit (open, 7.2).
 
-**Costs.** On the owner's laptop a read takes about 3.5 µs by key, 3.2 by number and 3.7 through `data` (SHELL 5.5's `reads`, recorded with no bar). `keyOf` copies the row's bytes too. A pass over one partition walks its whole group (7.2).
+**Costs.** On the owner's laptop a read takes about 3.5 µs by key, 3.2 by number and 3.7 through `data` (SHELL 5.5's `reads`, recorded with no bar). `keyOf` copies the row's bytes too. A pass over one partition walks its own places.
 
 #### Listening
 
@@ -415,7 +415,7 @@ The source is disposed before call 8's close, so its last call 7 goes while the 
 
 Every output over a backing comes in text key order. `data` refuses a DOM list over a backed view with no order. A server app's `connect()` on `data` listens in this process, and makes no `SUB` (`hold.1`'s server half).
 
-**What a link's function gets** on the whole resource, or on a view of it such as `data.filter(…)`, is an object of the rows, as a client's link gives (V5-116; `client/src/view.ts`): `rows.tea`, `Object.entries(rows)`, `console.log(rows)`. It is one object for the link's life, live, and `h.value` and a loop give it too. It keeps no row, so a function that reads none pays for none. A row read alone is one trip to the kernel's thread and back; a listing of the keys reads every row in one pass, and a loop over them finds each row there until the next commit or the end of the turn. `data` calls `linked(lens)` once a link for it (its `Runtime`'s option), and the types say `Rows`.
+**What a link's function gets** on the whole resource, on one partition of it, or on a view of either such as `data.filter(…)`, is an object of the rows, as a client's link gives (V5-116; `client/src/view.ts`): `rows.tea`, `Object.entries(rows)`, `console.log(rows)`. It is one object for the link's life, live, and `h.value` and a loop give it too. It keeps no row, so a function that reads none pays for none. A row read alone is one trip to the kernel's thread and back; a listing of the keys reads every row in one pass, and a loop over them finds each row there until the next commit or the end of the turn. In groups the whole's object gives one of its rows for each partition, and the first ask of a partition reads it whole. `data` calls `linked(lens, keys)` once a link for it (its `Runtime`'s option), `keys` saying whether the lens's first key names a partition, and the types say `Rows`.
 
 *Read on a busy cloud box, 1,000 rows:* `Object.entries(rows)` 0.6 ms, and 84 ms with a trip a row. A link's first call 3 to 6 ms, from 112 to 154: `data` now finds the rows' versions in one pass, and a commit's come from its take, with no trip.
 
@@ -472,11 +472,11 @@ Their names never change while the server runs ([METHODS](../spec/METHODS.md) pi
 
 #### A run's reads
 
-A step's reads are answered by its looks. In a root call `ctx.at.get()` and `ctx.data...get()` read this server's own copy, as of the last take ([METHODS](../spec/METHODS.md) pick 6). Each is one call 6 by key, in the turn it is made; on the root it is a pass. There is no trip to another server and no subscription, and nothing is kept but the read room, one a resource ([rows.ts](rows.ts), which `data`'s backing reads through too).
+A step's reads are answered by its looks. In a root call `ctx.at.get()` and `ctx.data...get()` read this server's own copy, as of the last take ([METHODS](../spec/METHODS.md) pick 6). Each is one call 6 by key, in the turn it is made; on the root, and on a partition of rows in groups, it is a pass. There is no trip to another server and no subscription, and nothing is kept but the read room, one a resource ([rows.ts](rows.ts), which `data`'s backing reads through too).
 
 - The value is made for that read and frozen. `{ version: true }` gives the row's version beside it. The options, the key and the refusals are a client's, by the same code (`getArgs`, `keyToRead`, `leafAt`).
-- **Never behind what the handler was told** (`positions.2`; METHODS pick 7; [reads.ts](handler/reads.ts)). This copy may lag an answer the run already has: one that leads too, which answers a write once two others hold its record and applies it once its own disk does. A read holds the row's version against the highest place the life's client was told in its slot. At or past it, the read is answered at once. Else it waits for the row to come, looked at after each take that told of its group, or for a fresh point (2.13) asked as the wait began, whichever is first. Another row of a slot a run wrote is answered at once when the written row is here. After a nested call, whose answer says no version, the next read waits for a point. What a point or a row proved is kept for its slot.
-- `{ fresh: true }` waits for a point always. `{ when }` calls its test on each new version of the row.
+- **Never behind what the handler was told** (`positions.2`; METHODS pick 7; [reads.ts](handler/reads.ts)). This copy may lag an answer the run already has: one that leads too, which answers a write once two others hold its record and applies it once its own disk does. A read holds the row's version against the highest place the life's client was told in its slot. At or past it, the read is answered at once; a whole partition's newest row says it of the partition. Else it waits for the row to come, looked at after each take that told of its group, or for a fresh point (2.13) asked as the wait began, whichever is first. Another row of a slot a run wrote is answered at once when the written row is here. After a nested call, whose answer says no version, the next read waits for a point. What a point or a row proved is kept for its slot.
+- `{ fresh: true }` waits for a point always. `{ when }` calls its test on each new version of the row, or on a partition after each change of one of its rows, a remove too.
 - A wait ends `aborted` at its signal, its timeout or the run's end, and `closed` with the resource.
 - A read made after the run ended is answered while the resource is open, since it changes nothing. After a close it rejects `closed`, and the line is not asked.
 - **Cost.** Call 6's trip to the kernel's thread and back, 3.5 µs on the owner's laptop (2.8), and 1 µs of JavaScript for a row of three fields. Every row is 0.8 µs of JavaScript a row (cloud box, busy).
@@ -551,11 +551,11 @@ An open passes these in order:
 4. The role (`open.1`): `server: true`, or any key only a server has (`SERVER_KEYS`), makes it a server's open, and `server: false` a client's.
 5. A process key unlike what this process runs with is `config` (`config-cascade.3`).
 6. An empty name, or one that starts with `#`, is `bad-name`.
-7. The options must be ones this build takes: `server`, `listen`, `copies`, `standbys`, `methods`, `check`, `rows`, and the process's keys ([CONFIG.md](../spec/CONFIG.md)). `copies` must equal the founding's count of voters, `standbys` must be 0, and `listen: false` needs a founding of one voter. `rows` is `false`, a stream (SURFACE 5.18), or `true`, as if left out, and `rows: false` takes no `methods`. Anything else is `config`.
+7. The options must be ones this build takes: `server`, `listen`, `copies`, `standbys`, `methods`, `check`, `rows`, and the process's keys ([CONFIG.md](../spec/CONFIG.md)). `copies` must equal the founding's count of voters, `standbys` must be 0, and `listen: false` needs a founding of one voter. `rows` is `'grouped'` ([GROUPED.md](../spec/GROUPED.md)), `false`, a stream (SURFACE 5.18), or `true`, as if left out, and `rows: false` takes no `methods`. Anything else is `config`.
 8. With no server in this process yet, one starts, with the founding the checks above took from its settings.
-9. Call 8, once a name, its options `{ rows: false }` for a stream, `{ methods }` for a resource with methods, each name with its place's number, `{ check: true }` for one with a check, else `{}`: at most 64 KiB, or `config`. A second open of the name joins the first; one in the same life with another `rows`, after a close too, is `config`, naming both, and so is one that would change its methods, or give or drop its check. A stream's handle throws `no-rows` on `data` (`stream-rows.2`).
+9. Call 8, once a name, its options `{ rows }` for a stream or rows in groups, `{ methods }` for a resource with methods, each name with its place's number, `{ check: true }` for one with a check, else `{}`: at most 64 KiB, or `config`. A second open of the name joins the first; one in the same life with another `rows`, after a close too, is `config`, naming both, and so is one that would change its methods, or give or drop its check. A stream's handle throws `no-rows` on `data` (`stream-rows.2`).
 
-It resolves at kind 10, when this copy holds the resource and can read it (`open.2`).
+It resolves at kind 10, when this copy holds the resource and can read it (`open.2`). One whose log says other rows than the open is `config`, naming both, and is closed here (`resource-shape.1`); the name's next open may say the log's word.
 
 Under a world the process's keys are taken and not read: the runner has made the server. The shell opens `#sessions` itself through `Main.system(name)`, with no handle, a stand-in until founding through the store (V5-61, `system-resources.1`).
 
@@ -565,7 +565,7 @@ A client's open inside a server's process goes by a socket, as any client's. Whe
 
 #### The handle
 
-`{ name, data, set, remove, close }`. A write takes its path as an array, and is an own ask. `data` is 2.8's source.
+`{ name, data, cluster, set, remove, close }`. A write takes its path as an array, and is an own ask. `data` is 2.8's source, and `cluster` what this server knows of its resource's servers ([CLUSTER](../spec/CLUSTER.md) pick 9), its process's memory among it ([MEMORY](../spec/MEMORY.md)).
 
 `close()` gives `true` the first time and `false` after. This handle's writes in flight end `closed`: outcome `refused` when no copy of the write has left, else `unknown`. After it, or after the server's stop, a write or a read of `data` is `closed`. The last handle of a name closes the resource on this server.
 
@@ -651,7 +651,7 @@ They use local link 0 alone, since items of kinds 1 and 11 name no link. A call 
 
 A picture is the rows as they stood at its start. So Node saves a copy of a row not yet walked before an apply changes it. The copies count in the link's queue and can close it `backpressure`.
 
-A partition's picture and a one-time read walk their one row's place alone ([client/DESIGN.md](../client/DESIGN.md) 2.10). In a resource of rooms they walk the whole group, and `flow` keeps the partition's rows (7.2).
+A partition's picture and a one-time read walk their own rows' places alone, in groups the room's ([client/DESIGN.md](../client/DESIGN.md) 2.10).
 
 #### The log read: a reader below the ring
 
@@ -662,7 +662,7 @@ When a local reader's cursor is below the ring, Node keeps a **feed** for it, sh
 
 A new ask of `flow`'s raises `to` and owes a `LogFrom` again. A feed ends when it reaches `to`, at its reader's end, at a `SUB` or `END` of its number, and at its resource's close. A place the log no longer holds ends the reader `expired`.
 
-**Not built yet:** the live server gives no `NodeIn::Log`, so a local reader below the ring waits there and gets nothing ([the deriver's page](derive/DESIGN.md) 7.2). Only the world and the tests feed one.
+A live server's kernel thread reads the batches from its journal (`crates/io/src/kthread.rs`); the world reads them from its copies' logs.
 
 #### Frames out
 
@@ -900,7 +900,6 @@ What this page designs is built, but for:
 - **A run stream's id is never let go.** The life's client keeps each run's stream id (`#ids`), so a server that runs many calls grows. Closed by [METHODS](../spec/METHODS.md) pick 13.
 - **A run's end held by an own ask its step's tick ended.** A run's end waits for its own asks (`writer-judging.10`), and `finish()` reads the runs before it ticks the life's client. So an own ask that the tick ends, at its deadline, lets the end go only at the next step, which on a quiet server can be long after. Closed when that end asks for a step too.
 - **A closed resource's groups stay in `flow`.** `flow` has no input that drops a group, so its ring stays until the life ends, and its subscribers are told nothing until their links end. Closed by such an input, or by `fero.drop` (SURFACE 2.13).
-- **A room's read walks its whole group.** Call 6's form 3 over one partition, and the picture of a partition of more rows than one, both pass every row of the group. Closed by an index by partition (SURFACE 7.2 item 18).
 - **Two resources in one turn.** `data` hears one commit a resource, so a view over two resources shows the first change before the second. Is that right for an app? Closed with the read surface.
 - **Whether a backed source broke.** `server/backing.ts` reads `broken` and `disposed` off `data`'s node, which its types leave out. Closed by a public field in `data`.
 - **A version past epoch 63.** The backing throws on it, since `data` takes a version as one number (SHAPES question 7). Closed in `data`, before a restore can raise an epoch.

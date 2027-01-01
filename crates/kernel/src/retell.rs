@@ -44,7 +44,7 @@ use crate::whole::{put_item, put_list};
 
 /// The link a feed of one entry for this names, which no reader has: `io`
 /// numbers its links up from 1, and 0 is the local one.
-pub(crate) const RETELL_LINK: u32 = u32::MAX;
+pub const RETELL_LINK: u32 = u32::MAX;
 
 /// The most bytes the plans waiting for their entries take in one Node, a
 /// fixed charge each with them. One more is answered `retry`.
@@ -311,11 +311,10 @@ impl Node {
                 self.retell_from((number, group, at), Some(&entry));
                 continue;
             }
-            let (link, to) = (RETELL_LINK, at + 1);
+            let (link, sub, to, ask) = (RETELL_LINK, self.retells.feeds + 1, at + 1, Ask::From(at));
             let its = |f: &Feed| f.link == link && (f.resource, f.group, f.to) == (number, group, to);
             if !self.feeds.values().any(its) {
-                self.retells.feeds += 1;
-                let (sub, ask) = (self.retells.feeds, Ask::From(at));
+                self.retells.feeds = sub;
                 let feed = Feed { link, sub, resource: number, group, to, next: None, owed: true, ask };
                 self.feeds.insert((link, sub), feed);
             }

@@ -30,6 +30,7 @@ The deriver is TypeScript on a server's main thread, in `server/derive/`. It is 
 | `derive.ts` | the loop, `Loop`: lives, pauses, the end by `expired`; `options()`, what `derive()` takes |
 | `reader.ts` | one life's local subscriptions to the source, and the queue of records they bring |
 | `marks.ts` | a life's start: the done marks, read as cursors |
+| `rows.ts` | the source's rows as `fn` is given them, kept across lives (2.10) |
 | `issue.ts` | one life's numbered writes and done marks, the streams kept across lives, and a name's home slot |
 | `local.ts` | the read of the marks over call 6, and a fresh point of the target |
 
@@ -62,7 +63,7 @@ Everything is checked before anything is opened or sent:
 
 | Refused | When |
 |---|---|
-| `bad-arg`, "not built yet" | an array of sources, no `fn` (the view form), `rows`, `from: 'latest'`, any other option |
+| `bad-arg`, "not built yet" | an array of sources, no `fn` (the view form), `from: 'latest'`, any other option |
 | `bad-arg` | an empty name or one that is no string; a source or target that is not a live server handle of this process, or not open in this life; a name that already derives on this main thread and has not stopped |
 | `config` | no server's main thread runs here, or the server life has no client for its own writes |
 
@@ -212,7 +213,7 @@ The server ends a log reader with `expired` when the source's log no longer hold
 
 `flow` keeps each group's recent batches in a ring of `RING_CAP`, 4 MiB. A log reader below the ring is fed from the group's log (V5-49 item 4). Node says what it needs (`Node::feeds()`), and its host gives it as `NodeIn::Log`: first where the log starts and what was cut, then the batches in order. While other inputs wait, a host gives at most `PAST_CAP`, 1 MiB, of these batches in a row, so a long log does not hold a group's other work. The reader hears `expired` only where the log itself was cut past a change its cursor has not reached. A cut past outcomes and bare marks alone, which are no records to a deriver, ends nothing: its done mark stays at the last change before them, and every slot that holds another deriver's done marks has such a tail. The ring is read the same way: a cursor past the last change it dropped is not below it.
 
-**Not built yet: the live shell does not feed a reader below the ring.** Only the test world gives `NodeIn::Log`, and only it holds `PAST_CAP`. On a live server a deriver whose cursor is below the ring waits for ever (7.2 item 8). The live journal is never cut yet either ([HEAL](../../spec/HEAL.md) 2.10 designs the trim), so a live deriver never sees `expired`.
+A live server's kernel thread reads the batches from its journal (`crates/io/src/kthread.rs`). The live journal is never cut yet ([HEAL](../../spec/HEAL.md) 2.10 designs the trim), so a live deriver never sees `expired`.
 
 ### 2.8 Marks beside stream numbers
 
@@ -261,6 +262,32 @@ Call 6's form 5 asks both groups of the target. With several kernel threads the 
 
 `srchi-marks.9`, `.10` and `.11` are the TypeScript half's: the kernel does not know what a number means.
 
+### 2.10 The row before and after each record
+
+```ts
+fero.derive(orders, paid, (e, { row, prev }) => {
+  if (row?.paid && !prev?.paid) return paid.set([row.user], op.incr(row.cents), { from: e })
+}, { rows: true })
+```
+
+A record says what a write wrote, and a field write names one field. With `rows: true`, `fn` also gets the source's row right after the record, `row`, and right before it, `prev`: each frozen, and `undefined` where there was none. So a field write, an op and an expiry are judged by the whole row, as a row set whole is.
+
+**They are the log's.** `row` and `prev` are the fold of the source's log up to the record, with the client's own fold (`client/src/fold.ts`, over `data`), never this server's newest rows. So they are the same each time the record runs, in any life and on any server, as `fn` must be (2.1).
+
+**The fold, `Rows`** (`rows.ts`; `derive-rows.1`), holds every row of the source, and for each source slot the last record it has taken, its **place**. A record is folded as `fn` is given it, not as it is read, so the fold stands at the record that runs.
+
+**A life's start** (`derive-rows.2`). `fn` must go on from rows as they stood at the life's cursors. The reader subscribes from each slot's place, and a record at or below the cursor is folded and not run. A deriver's first life in a process begins with no rows, at the log's start, so a start reads the source's log once from there.
+
+**From one life to the next** the fold is kept: a life that fails, and each one after it, would read the whole log again every 100 ms. It may stand past the next life's cursors, where records ran and no done mark says so. So each record's `prev` is kept until the done mark of its slot has passed it, and a new life puts back the rows of the records past its cursor, the last first. This server's copy may lag behind a done mark this process was told is taken, so a cursor may be below it. The records up to that mark are not put back, and the life goes on after them: a done mark stays true (2.4).
+
+**A cut log.** A log cut past a slot's place cannot give the rows, though the done marks be past the cut. So the place counts beside the cursor in 2.7's item 2, and the deriver stops for good, `expired`. That holds until the fold can begin from saved rows (section 6); no live server cuts a log yet.
+
+**What it costs**: the source's rows, held a second time in this process, and a fold a record. 5.6 has the numbers.
+
+**Refused**: `rows` that is not a boolean, `bad-arg`; `rows: true` on a stream, `no-rows`, since each of its records is a row whole.
+
+**A line in development** (`derive-rows.3`). `e.value` is set by a row's whole write alone, so a filter on it passes over every field write, and looks right until someone writes a field. When `fn` reads `e.value` on a record that wrote a part of a row, one line says so, once a deriver, with the place in the app's code and the way out. It prints outside `NODE_ENV=production` only.
+
 ## 3. Bytes
 
 Every form is in [SHAPES](../../spec/SHAPES.md): the marked record and a bare mark's record (5.2), their asks and answers (7.5), the `SUB` and the `END` with its earliest places (7.6), calls 1, 3, 6 and 9 (10.1), the take items (10.3), and all of these on the recorder's tape (10.4).
@@ -285,6 +312,9 @@ Refused by the codec: bit 6 that does not match bit 63 (`BadMark`), a bare mark 
 | `derive-loop.7` | `derive.ts` | stops where it could jump | `cut` |
 | `derive-loop.8` | `derive.ts` | jumps over records it never ran | `cut-one` |
 | `derive-loop.9` | `derive.ts` | the next life starts where the last one read | `crash`, `derive` |
+| `derive-rows.1` | `rows.ts` | `prev` is the row after the record too | `derive-rows` |
+| `derive-rows.2` | `reader.ts` | the rows begin at the life's cursors, with none of the rows before them | `derive-rows` |
+| `derive-rows.3` | `derive.ts` | no read of `e.value` is heard, so no line is printed | table only |
 | `srchi-marks.6` | `judge.rs` | a marked write's refusal is not logged on a first send | `crash` |
 | `srchi-marks.9` | `issue.ts` | all of a record's writes to a slot take one number | `derive` |
 | `srchi-marks.10` | `issue.ts` | no cap at 256 | `crash`, `derive` |
@@ -323,16 +353,19 @@ The full-stack world ([server](../DESIGN.md) 5.1) runs a deriver named `world` f
 | `behind` | `derive`, with an 8 KB ring that the deriver falls below |
 | `cut` | derivers on servers 0 and 1, a 1 KB ring, and `orders`' log cut |
 | `cut-one` | server 0's deriver alone, `behind`'s ring, `cut`'s cut, and `crash`'s crash rate |
+| `derive-rows` | `two`'s derivers, given `{ row, prev }`, with a 1 KB ring and clients that call methods, write fields and ops, and remove rows |
 
-In the last three, each life of server 0 stops its deriver after `fn` ran some records (`PAUSE_AFTER`: 16 on `behind` and `cut-one`, 4 on `cut`), writes 64 rows of its own to `orders`, in the cut rows asks the world to cut the log, and derives again at once. The missing wait is on purpose: on `cut` it lets server 1's marks pass the cut between two reads, which is how a jump comes about. Its ring holds about two batches, since the few records server 1's marks leave to read must be past it.
+On `behind`, `cut`, `cut-one` and `derive-rows`, each life of server 0 stops its deriver after `fn` ran some records (`PAUSE_AFTER`: 4 on `cut`, 16 on the rest), writes 64 rows of its own to `orders`, in the cut rows asks the world to cut the log, and derives again at once. The missing wait is on purpose: on `cut` it lets server 1's marks pass the cut between two reads, which is how a jump comes about. Its ring holds about two batches, since the few records server 1's marks leave to read must be past it.
 
 A cut goes to the lowest index applied by the copies that are up, and never moves down. It is the log as a reader sees it: Raft's own log and the disks keep their entries.
 
 `fn` is `plan` in `world/derive.ts`. It gives each source row one plain output, one that names the record, and for some records one guarded by the source's version, so that refusals on the row happen. Some records give nothing, removes give a remove, and every eighth record waits for a later step.
 
+On `derive-rows` `fn` is `rowPlan`: what it writes names `row` and `prev` whole, so a wrong one is a wrong output.
+
 The heal at a seed's end waits until the deriver has caught up (D-done).
 
-`base`'s chaos, which all six keep, crashes servers and cuts them off from each other. Section 6 names the configurations not built yet.
+`base`'s chaos, which all seven keep, crashes servers and cuts them off from each other. Section 6 names the configurations not built yet.
 
 ### 5.2 Monitors
 
@@ -346,6 +379,7 @@ In `world/derive.ts`, over the committed logs, the events of each life and each 
 | D-answer | `done` names the version that landed; `skipped` has a later number of its stream committed before it; a refusal on the row has its record in the log |
 | D-bare | a bare mark is a done mark: it goes to the name's home slot alone and rises within a life; when it is sent, `fn` has run every change record of its slot up to the one it names, and every output it covers is committed |
 | D-done | at the end, the done mark of every source slot is at its last change record |
+| D-rows | `row` and `prev` are the folds of the source's committed log up to the record and up to the one before it, by a fold of the monitor's own; each run of a record is given the same |
 | D-stop | a deriver that stopped with `expired` was below the cut by the **committed** marks, at some step while it decided |
 
 D-stop reads the committed marks and not what the deriver's copy held, so a stop decided on a lagging copy is red.
@@ -356,27 +390,27 @@ Commits between two outside steps are seen together, so D-lost cannot place a fa
 
 ### 5.3 The hard cases, counted
 
-Each run prints `reach <config>: ...` on the error stream. On five rows (`crash`, `two`, `behind`, `cut`, `cut-one`) `--reach` fails when a case the row needs was never reached. `derive`'s counts are printed and not judged.
+Each run prints `reach <config>: ...` on the error stream. On six rows (all but `derive`) `--reach` fails when a case the row needs was never reached. `derive`'s counts are printed and not judged.
 
 | Case | Needed in |
 |---|---|
-| (a) a target's leader killed with a marked write on its disk past the commit | all five |
-| (b) a marked write answered `skipped` | all five |
-| (c) one refused on the row | all five |
-| (d) a life that started from another life's marks | all five |
-| (e) a record run again after one of its outputs had committed | all five |
+| (a) a target's leader killed with a marked write on its disk past the commit | all six |
+| (b) a marked write answered `skipped` | all six |
+| (c) one refused on the row | all six |
+| (d) a life that started from another life's marks | all six |
+| (e) a record run again after one of its outputs had committed | all six |
 | (f) a server crashed with a done mark out | `crash` |
 | (g) a jump past a cut | `cut` |
 | (h) a stop with `expired` | `cut-one` |
-| (i) a reader fed from the log below the ring, in a seed with no stop | `behind` |
+| (i) a reader fed from the log below the ring, in a seed with no stop | `behind`, `derive-rows` |
 
 (g) is the thin one: 23 jumps in `cut`'s 1,000 kept seeds. A jump needs the twin's done mark to pass the cut between two reads, so `derive-loop.6` and `.7`, which only a jump reaches, are red in no seed of the first 20.
 
 ### 5.4 Event tables
 
 - **The kernel's**, KM1 to KM7 in `crates/sim/src/kernel_events.rs`: a marked write, its repeat, its refusals on the row, a bare mark, what is left out, the view, and a new leader's table. `cargo test --release -p sim` and `sim-run kernel-events` run them. The runs beside the plain model send no marked write, so these tables and the full-stack world are the kernel half's only cover.
-- **The deriver's**, in `server/derive/test/`: `issue.test.ts` (numbers and done marks), `marks.test.ts` (a life's start), `loop.test.ts` (lives, ends, `expired`), on the client's scripted server, a hand-made copy of the target's marks (`copy.ts`) and a hand-made source (`source.ts`). `judge.test.ts` runs whole derivers, one or two of a name, against a target that judges as the kernel does, under seeded faults.
-- **The wiring**, in `server/test/derive.test.ts`, on the scripted line.
+- **The deriver's**, in `server/derive/test/`: `issue.test.ts` (numbers and done marks), `marks.test.ts` (a life's start), `loop.test.ts` (lives, ends, `expired`), on the client's scripted server, a hand-made copy of the target's marks (`copy.ts`) and a hand-made source (`source.ts`). `rows.test.ts` holds the fold alone: what it gives, what it puts back, what it keeps. `judge.test.ts` runs whole derivers, one or two of a name, with rows and without, against a target that judges as the kernel does, under seeded faults.
+- **The wiring**, in `server/test/derive.test.ts`, on the scripted line, and in `server/test/derive-rows.test.ts`, on a real server that is killed and started again with more log than its ring holds.
 
 `node tools/bite.mjs derive` runs them with each id switched off in turn.
 
@@ -405,6 +439,8 @@ What a deriver adds to a plain write: nothing in bytes, and for each source reco
 
 Streams are held for ever: one for each source slot and output slot it wrote to, and one done stream for each source slot (7.1 item 6). A target keyed as its source stays near one a source slot.
 
+**With rows** (2.10), on the cloud box at 10,000 rows of four fields: 2.7 µs for a record against 0.9 without; 1.4 µs for each record a start reads; about 420 bytes a row held.
+
 The issuer counts what it sends (`Issuer.counts`: writes and done marks), and its tests hold the counts. No timed bar is set, and the world does not check the counts on seeds.
 
 ### 5.7 Gates
@@ -414,20 +450,20 @@ The issuer counts what it sends (`Issuer.counts`: writes and done marks), and it
 - `ts-derive`: the tests of `server/derive/test/`. `ts-server` holds the wiring's.
 - `bite`: `node tools/bite.mjs` ends `ok bite`, the deriver's ids among the rest.
 - `world-group` and `world-one`: `crash` and `two`, seeds 1 to 200, equal to the lines kept in `world/sweep/`, under a kernel thread a group and under one thread.
+- `world-derive-rows-group` and `world-derive-rows-one`: seeds 1 to 200 green.
 
 Run these by hand after a change here:
 
-- `node world/run.ts --config <row> --seeds 1..1000 --reach` ends `ok world` for each of the six rows of 5.1. `world/sweep/` keeps the 1,000 lines of each.
+- `node world/run.ts --config <row> --seeds 1..1000 --reach` ends `ok world` for each of the seven rows of 5.1. `world/sweep/` keeps the 1,000 lines of each but `derive-rows`.
 - `sh models/derive/run.sh` ends `ok derive model`, after any change to 2.3, 2.4, 2.5 or 2.7.
 
 ## 6. What is left to build
 
-- The log fed to a reader below the ring on a live server (2.7, 7.2 item 8).
+- **A start from saved rows.** With `rows: true` a deriver's first life in a process reads the source's whole log (2.10). A server's own saves hold its rows at a place in the log, and a read of the past wants the same ([PAST](../../spec/PAST.md) 5).
 - The script `tail-restart`: a life on the target's leader ends with an output in the leader's uncommitted tail, the next life reads its marks, and the leader dies and loses the tail. It would let a seed catch `srchi-marks.14`, which only a table and the model catch now.
 - The script `many`: a record with 257 writes to one slot, for `srchi-marks.10`.
 - Configurations that aim at leaders alone, and that call `derive()` twice on one server.
-- The reader's own bound: it stops taking records while the loop waits for room, which needs the log fed to a reader below the ring. And the server's grant in place of the fixed limit ([SURFACE](../../spec/SURFACE.md) 2.3, slice 4).
-- `rows`, the row before and after each record (`derive-rows.1` to `derive-rows.3`, slice 4, SURFACE 2.12).
+- The reader's own bound: it stops taking records while the loop waits for room. And the server's grant in place of the fixed limit ([SURFACE](../../spec/SURFACE.md) 2.3, slice 4).
 - The view form, a `derive()` with no `fn` (`derive-view.1` to `derive-view.12`, slice 5; `derive-view.11` is slice 8's).
 - One runner a share, so derivers under one name split the source (`derive-loop.10`, slice 6), and a consumer's cursor (`srchi-marks.1`, slice 6).
 - Several sources, and `from: 'latest'`. No slice holds them yet.
@@ -448,8 +484,6 @@ Run these by hand after a change here:
 - **1. What a user's `changes()` reader gets for an outcome and a bare mark in the log.** The deriver passes over both. Slice 4's reader must say whether it hides them or shows them. If it shows them, the ring and the cut must count them for it, where they count changes alone now (2.7). Closes on [SURFACE](../../spec/SURFACE.md), with that reader.
 - **4. A failure that comes back in every life.** The next life runs the same record and fails the same way, about ten times a second, with a line each time and no progress. No output is lost. An `fn` that always throws on one record does it, and so does a write refused for a reason that is not on the row. `too-large` is one such: the kernel logs it for an op that takes its row past 64 MiB, but `ON_ROW` does not hold it. An app's own rules (slice 4) will add more. Closes with `too-large` in the list, and an answer for the rest: a longer pause, or a stop for good.
 - **5. The trim must know each slot's last change.** What a log gives a reader below the ring names each slot's last change it cut (2.7). The world reads it out of the entries. A live server has only what its snapshot holds, which is each slot's sequence, outcomes and bare marks counted: with that, a deriver whose source ends in one stops for good with nothing missed. Closes when the snapshot holds the last change beside the sequence ([HEAL](../../spec/HEAL.md) 2.10), before the live trim is built.
-- **8. A live reader below the ring waits for ever.** `crates/io` and `crates/node` never call `Node::feeds()` or give `NodeIn::Log`, so a deriver started on a source with more than 4 MiB of log past its cursor gets nothing and prints nothing. Closes when the kernel thread reads the batches from the consensus log or the journal reader and feeds them, with a live test of a deriver that starts below the ring.
-
 - **9. One name used for two sources.** Two derivers of one name into one target, from two sources, share streams, so one's writes read as repeats of the other's. A second `derive()` of the pair in one process is refused; on two servers nothing sees it. Closes with a done mark, or a row of the name's, that says which source it reads.
 
 ### 7.3 Owner points

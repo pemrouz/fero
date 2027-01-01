@@ -21,10 +21,12 @@
 import { rule } from './rule.ts'
 import { Reader, Refused, varintLen } from './codec/num.ts'
 import { type AskBody, encodeAskItems } from './codec/ask.ts'
-import { readPosition, versionText } from './codec/version.ts'
+import { type Parts, readPosition, versionText } from './codec/version.ts'
 import { durationOf } from './duration.ts'
 import { FeroError, refused } from './error.ts'
-import { type Key } from './key.ts'
+import { type Held, type Key } from './key.ts'
+import { LinkFault } from './link.ts'
+import { past } from './positions.ts'
 import { pastCap, pastRoom } from './size.ts'
 import { type Item, type NoTie, type Tally, askOf, guardOf, noWhile, timeoutAlone, whileOf } from './write.ts'
 import { changeAtIssue, holdsOp, inParts } from './change.ts'
@@ -43,7 +45,8 @@ const ITEM_HINT = 'Give each item as { key, value } or { key, remove: true }, wi
  * One item, checked as a write is (pick 9): its shape, its key, its options, its value. `noTie`
  * says why no item may tie its row, null where one may (spec/SURFACE.md 5.17 pick 1).
  */
-const itemOf = (resource: string, x: unknown, noTie: NoTie | null): Item | FeroError => {
+const itemOf = (on: Held, x: unknown, noTie: NoTie | null): Item | FeroError => {
+  const resource = on.name
   if (x === null || typeof x !== 'object' || Array.isArray(x) || isLens(x)) {
     return refused('bad-arg', resource, { detail: 'a batch item that is not an object', hint: ITEM_HINT })
   }
@@ -66,7 +69,7 @@ const itemOf = (resource: string, x: unknown, noTie: NoTie | null): Item | FeroE
   if (type === 'update' && isFn(value)) {
     return refused('bad-arg', resource, { detail: 'a batch item\'s value that is a function', hint: 'Give each item a value: a function goes to set(fn), outside a batch.' })
   }
-  const w = changeAtIssue(resource, steps, type, value, Object.hasOwn(o, 'ttl'))
+  const w = changeAtIssue(on, steps, type, value, Object.hasOwn(o, 'ttl'))
   if (w instanceof FeroError) return w
   const { key } = w
   // A field item's ttl or while is field-ttl before it is looked at (pick 10).
@@ -108,7 +111,8 @@ const samePartition = (a: Key, b: Key): boolean => a.rows[0] === b.rows[0]
  * back, then their partition, then, for two items or more, their one encode, counted in `tally`.
  * `noTie` says why no item may tie its row, null where one may (spec/SURFACE.md 5.17 pick 1).
  */
-export const batchAtIssue = (resource: string, writes: unknown, opts: unknown, tally: Tally, noTie: NoTie | null): Batched | FeroError => {
+export const batchAtIssue = (on: Held, writes: unknown, opts: unknown, tally: Tally, noTie: NoTie | null): Batched | FeroError => {
+  const resource = on.name
   if (!Array.isArray(writes)) {
     return refused('bad-arg', resource, { detail: 'a batch that is not an array', hint: 'Give batch() an array of items: f.batch([{ key: [k], value }]).' })
   }
@@ -116,7 +120,7 @@ export const batchAtIssue = (resource: string, writes: unknown, opts: unknown, t
   if (timeout instanceof FeroError) return timeout
   const items: Item[] = []
   for (const x of writes as unknown[]) {
-    const item = itemOf(resource, x, noTie)
+    const item = itemOf(on, x, noTie)
     if (item instanceof FeroError) return item
     items.push(item)
   }
@@ -157,31 +161,30 @@ export const batchAtIssue = (resource: string, writes: unknown, opts: unknown, t
 /**
  * The `Ack`s of a batch's done answer (pick 2): one an item, in its order, each with its key and
  * the batch's attempt. `list` is field 10's value, or null for a repeat's answer whose write the
- * log no longer holds, whose `Ack`s have no version (pick 16). Null when the list is not one entry
- * an item, each a position's bytes, or none, and, maybe, a result: the caller's link fault.
+ * log no longer holds, whose `Ack`s have no version (pick 16). Beside them `newest`, the newest
+ * version among the items': in a room the last item's may be an older row's. A list that is not one
+ * entry an item, each a position's bytes, or none, and, maybe, a result, is the link's fault.
  */
 export const acksOf = <A>(keys: readonly (readonly string[])[], list: { value: unknown } | null,
-  ack: (key: readonly string[], version: string | undefined, result: { value: unknown } | null) => A): A[] | null => {
-  if (list === null) return keys.map((k) => ack(k, undefined, null))
+  ack: (key: readonly string[], version: string | undefined, result: { value: unknown } | null) => A): { acks: A[], newest: Parts | null } => {
+  if (list === null) return { acks: keys.map((k) => ack(k, undefined, null)), newest: null }
+  const bad = (): LinkFault => new LinkFault('a batch\'s done whose list is not one version an item')
   const v = list.value
-  if (!Array.isArray(v) || v.length !== keys.length) return null
-  const out: A[] = []
+  if (!Array.isArray(v) || v.length !== keys.length) throw bad()
+  const acks: A[] = []
+  let newest: Parts | null = null
   for (let i = 0; i < keys.length; i++) {
     const e: unknown = v[i]
-    if (!Array.isArray(e) || (e.length !== 1 && e.length !== 2) || !(e[0] instanceof Uint8Array)) return null
+    if (!Array.isArray(e) || (e.length !== 1 && e.length !== 2) || !(e[0] instanceof Uint8Array)) throw bad()
     const r = new Reader(e[0])
     let version: string | undefined
-    try {
-      if (!r.done()) {
-        const p = readPosition(r)
-        if (!r.done()) return null
-        version = versionText(p.epoch, p.seq)
-      }
-    } catch (x) {
-      if (x instanceof Refused) return null
-      throw x
+    if (!r.done()) {
+      const p = readPosition(r)
+      if (!r.done()) throw bad()
+      version = versionText(p.epoch, p.seq)
+      if (newest === null || past(p, newest)) newest = p
     }
-    out.push(ack(keys[i] as readonly string[], version, e.length === 2 ? { value: e[1] } : null))
+    acks.push(ack(keys[i] as readonly string[], version, e.length === 2 ? { value: e[1] } : null))
   }
-  return out
+  return { acks, newest }
 }

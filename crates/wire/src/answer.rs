@@ -152,15 +152,65 @@ pub struct Group<'a> {
     pub leader: u8,
 }
 
+/// What rows a resource holds (field 12, part 6; `resource-shape.1`): its
+/// first open's word, which its log keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Shape {
+    /// Rows, each a partition of its own.
+    Rows = 0,
+    /// A stream: records and no rows.
+    Stream = 1,
+    /// Rows in groups: a partition is a room, and a row's key has two steps.
+    Grouped = 2,
+}
+
+impl Shape {
+    /// As [`crate::ask::Ask::fits`], what a mark and a hint fit, which name
+    /// no row.
+    pub const ALL: u8 = 0b111;
+
+    /// The shapes, shape `s` as bit `s`, that a call at a path of `steps`
+    /// row steps fits: none is the root and one a partition, in each.
+    #[inline]
+    #[must_use]
+    pub const fn of_call(steps: u64) -> u8 {
+        match steps {
+            0 | 1 => Shape::ALL,
+            2 => 1 << Shape::Grouped as u8,
+            _ => 0,
+        }
+    }
+
+    /// The shapes a write whose row key has `steps` steps fits; a `room`
+    /// write's one step is its room.
+    #[inline]
+    #[must_use]
+    pub const fn of_write(steps: u64, room: bool) -> u8 {
+        match (steps, room) {
+            (2, false) | (1, true) => 1 << Shape::Grouped as u8,
+            (1, false) => 1 << Shape::Rows as u8 | 1 << Shape::Stream as u8,
+            _ => 0,
+        }
+    }
+
+    /// Whether this is one of `shapes`.
+    #[inline]
+    #[must_use]
+    pub const fn is_in(self, shapes: u8) -> bool {
+        shapes >> self as u8 & 1 == 1
+    }
+}
+
 /// Appends a resource check's answer (field 12) as it stands. It writes
 /// what it is given; the read is the check.
 pub fn put_check_answer(
     out: &mut Vec<u8>,
     resource: &[u8; 16],
-    version: u8,
-    incarnation: u64,
+    (version, incarnation): (u8, u64),
     layout: &[Run],
     groups: &[Group<'_>],
+    shape: Shape,
 ) {
     out.extend_from_slice(resource);
     out.push(version);
@@ -184,6 +234,7 @@ pub fn put_check_answer(
         }
         out.push(g.leader);
     }
+    out.push(shape as u8);
 }
 
 /// A resource check's answer, read strictly (field 12).
@@ -199,6 +250,8 @@ pub struct CheckAnswer<'a> {
     pub layout: Layout<'a>,
     /// Part 5: the groups, as a walk.
     pub groups: Groups<'a>,
+    /// Part 6: what rows it holds.
+    pub shape: Shape,
     /// The whole field's bytes, as read, so a writer can copy them.
     pub bytes: &'a [u8],
 }
@@ -355,7 +408,7 @@ impl<'a> Reader<'a> {
     /// groups whose numbers do not strictly rise, a group whose members do
     /// not strictly rise by peer id, or a run whose group is
     /// not listed); [`Refused::BadCode`] for a leader hint past its
-    /// members; and as the readers of each part.
+    /// members or a shape past the last; and as the readers of each part.
     pub fn check_answer(&mut self) -> Result<CheckAnswer<'a>, Refused> {
         let mut r = *self;
         let resource = r.take16()?;
@@ -388,9 +441,15 @@ impl<'a> Reader<'a> {
             return Err(Refused::BadLayout);
         }
         let groups = Groups { left: count, r: Reader::new(r.since(first)) };
+        let shape = match r.u8()? {
+            0 => Shape::Rows,
+            1 => Shape::Stream,
+            2 => Shape::Grouped,
+            _ => return Err(Refused::BadCode),
+        };
         let bytes = r.since(*self);
         *self = r;
-        Ok(CheckAnswer { resource, version, incarnation, layout, groups, bytes })
+        Ok(CheckAnswer { resource, version, incarnation, layout, groups, shape, bytes })
     }
 }
 

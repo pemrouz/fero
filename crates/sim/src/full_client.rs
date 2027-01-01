@@ -60,8 +60,9 @@ const RESEND_TICKS: u32 = 60;
 /// Field 9 of each write.
 const TIME_LEFT_MS: u64 = 40;
 
-/// The options of every open: an empty object (SHAPES 4).
-pub(crate) const OPTIONS: [u8; 2] = [8, 0];
+/// The options of every open, `{ rows: 'grouped' }` (SHAPES 4): each row
+/// key here has two steps.
+pub(crate) const OPTIONS: &[u8] = b"\x08\x01\x04rows\x07\x07grouped";
 
 /// A write told `done`: its resource's name, its row key and its version.
 type Acked = (String, Vec<u8>, Version);
@@ -1056,11 +1057,11 @@ impl Driver {
             Outside::Start { server } => {
                 self.steps.starts += 1;
                 for name in self.cfg.resources {
-                    let _ = self.call(exec, server, &Event::Open { name, options: &OPTIONS });
+                    let _ = self.call(exec, server, &Event::Open { name, options: OPTIONS });
                 }
                 if let Some(at) = exec.world().extra_close(server) {
                     let name = crate::full_directory::EXTRA;
-                    let number = self.call(exec, server, &Event::Open { name, options: &OPTIONS });
+                    let number = self.call(exec, server, &Event::Open { name, options: OPTIONS });
                     self.extra[ix(server)] = Some((number, at));
                     exec.world_mut().set_due(server, Some(at));
                 }

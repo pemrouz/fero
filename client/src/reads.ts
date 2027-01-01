@@ -2,7 +2,7 @@
 // live, and what each frame of their subscriptions does.
 //
 // It has one store (data.ts) and, at most, one whole-resource selection and one selection per
-// partition (a row key, at depth 1). A whole is one `SUB` per group of the layout, selector 1,
+// partition (a row's key, or in groups a room's). A whole is one `SUB` per group of the layout, selector 1,
 // state mode (`selection.1`); a partition is one `SUB` of selector 2, or none while the whole's
 // picture of its group is in (`selection.4`). Later `connect`s share a selection by a count
 // (`hold.1`'s client half); the last `disconnect` sends `END` on each of its subscriptions
@@ -28,23 +28,27 @@ import { type Change, type Step } from './codec/change.ts'
 import { type LogRecord } from './codec/record.ts'
 import { slotOfStep, slotOfText } from './codec/slot.ts'
 import { type Parts, versionText } from './codec/version.ts'
-import { type Store, freeze, store as newStore } from './data.ts'
-import { type Places, Positions, type WholeAt, ZERO, atOrPast, cursorText, past, placeIn, withGroup } from './positions.ts'
-import { type Entry, type Folder, type Put, type Taken, Unfoldable, adds, checkKey, commit, deliver, fold, foldIn, perRun, pictureWrite, runWrite, storedAt, storedText, timeOf, versionNo } from './fold.ts'
+import { type RowKey, type Store, freeze, store as newStore } from './data.ts'
+import { Positions, type WholeAt, ZERO, atOrPast, cursorText, past, placeIn, withGroup } from './positions.ts'
+import { type Entry, type Folder, type Put, type Taken, Unfoldable, adds, checkKey, commit, deliver, fold, foldIn, partAt, perRun, pictureWrite, runWrite, storedAt, storedText, timeOf, versionNo } from './fold.ts'
 import { type Callback, type LinkArgs, type LinkSource, LiveLink, says } from './connect.ts'
-import { type Ends, type GetOpts, NAMED, PLAIN, answersHere, endsOf, everyRow, keepsRow, leafAt, namedStep, notHeld, valueHere, withVersion } from './get.ts'
+import { type Ends, type GetOpts, NAMED, PLAIN, answersHere, endsOf, everyRow, keepsRow, leafAt, namedStep, notHeld, rowsObject, valueHere, waitOf, withVersion } from './get.ts'
 import { type FeroError, fromWire, refused } from './error.ts'
 import { LinkFault } from './link.ts'
 import { type Net } from './net.ts'
 import { type Resource } from './opens.ts'
 import { KeptRows } from './kept.ts'
 import { Picture } from './picture.ts'
-import { depthOf } from './key.ts'
+import type { LinkAt, Part, Read, Served, Whole } from './served.ts'
 import { type Sub, type Subs } from './subs.ts'
-import { View } from './view.ts'
+import { View, shown } from './view.ts'
 
 const NONE: ReadonlySet<string> = new Set()
 const NOWHERE: ReadonlyMap<number, Parts> = new Map()
+/** The rows of a whole that go in or out at once, where no one sees them go. */
+const SOME = 1024
+/** A picture's row, as a store takes it. */
+const putOf = (r: Row): Put => ({ key: r.key as unknown as RowKey, version: versionNo(r.version), value: r.value })
 
 /** A frame the client cannot take: its link closes (`links.3`'s client half). */
 function fault(what: string): never { throw new LinkFault(what) }
@@ -63,67 +67,23 @@ class Stopped extends Error {
   }
 }
 
-interface Base {
-  readonly reads: Reads
-  holds: number
-  /** While it lingers, its last link ended: the drop of the timer that ends it (`share.2`). */
-  linger: (() => void) | null
-  ready: boolean
-  readonly links: Set<LiveLink>
-  /** Its count of commits: only `selection.2`'s off form reads it. */
-  commits: number
-  done: boolean
-  /** Its place per slot. */
-  readonly places: Places
-  /**
-   * Per slot, the floor it must reach before it is ready: the highest position this process had
-   * seen there when its rows came, where they came from behind it (2.8).
-   */
-  readonly need: Map<number, Parts>
-}
-
-/** A whole resource's selection. */
-interface Whole extends Base, WholeAt {
-  readonly kind: 'whole'
-  readonly subs: Map<number, Sub>
-  /** The groups whose picture is in. */
-  readonly has: Set<number>
-  /**
-   * The rows that were ahead of its place as their partitions handed over, each with its own place:
-   * the partition applied the records up to there, so none may put the row back (`positions.2`).
-   */
-  readonly left: Map<string, { readonly slot: number, readonly at: Parts }>
-}
-
-/** A partition's selection. */
-interface Part extends Base {
-  readonly kind: 'part'
-  readonly key: string
-  readonly slot: number
-  /** Its slot's group; -1 while the layout is not known (`open.4`). */
-  group: number
-  /** Its own subscription, or null while the whole covers it. */
-  sub: Sub | null
-}
-
-/** A one-time read. */
-interface Read {
-  readonly kind: 'read'
-  readonly reads: Reads
-  readonly key: string
-  readonly slot: number
-  readonly path: readonly Step[]
-  /** Whether it answers `{ value, version }`, and whether its group's leader does (`get.3`). */
-  readonly opts: GetOpts
-  readonly ok: (v: unknown) => void
-  readonly err: (e: unknown) => void
-}
-
-/** What a subscription serves: a selection, or a one-time read. */
-export type Served = Whole | Part | Read
-
 /** What a subscription of this file serves: a log reader's are log.ts's. */
 const selOf = (s: Sub): Served => s.sel as Served
+
+/** Entries by their room, each room's in their order, with the place of its last change among them. */
+const byRoom = (entries: readonly Entry[], places: readonly (Parts | undefined)[]): Map<string, { own: Entry[], at: Parts | undefined }> => {
+  const out = new Map<string, { own: Entry[], at: Parts | undefined }>()
+  for (const [i, e] of entries.entries()) {
+    const at = places[i]
+    const room = out.get(e.partition)
+    if (room === undefined) out.set(e.partition, { own: [e], at })
+    else {
+      room.own.push(e)
+      if (at !== undefined && (room.at === undefined || past(at, room.at))) room.at = at
+    }
+  }
+  return out
+}
 
 /** One resource's read side. */
 export class Reads {
@@ -131,8 +91,8 @@ export class Reads {
   readonly positions = new Positions()
   readonly #net: Net
   readonly #subs: Subs
-  readonly #store: Store
-  readonly #folder: Folder
+  /** Made when first asked for: its rows are in groups or not by then, as the resource says. */
+  #made: Folder | null = null
   #whole: Whole | null = null
   readonly #parts = new Map<string, Part>()
   /** The partitions that read the whole's rows and wait for it, so a `DELTA` looks at these alone. */
@@ -148,10 +108,13 @@ export class Reads {
     this.#net = net
     this.#subs = subs
     this.res = res
-    const refused = (why: unknown): void => { net.fault(-1, why) }
-    this.#store = newStore(net.rt, refused)
-    this.#folder = { store: this.#store, tally: net.tally, fault: refused }
   }
+
+  get #folder(): Folder {
+    const fault = (why: unknown): void => { this.#net.fault(-1, why) }
+    return this.#made ??= { store: newStore(this.#net.rt, this.res.depth === 2, fault), tally: this.#net.tally, fault }
+  }
+  get #store(): Store { return this.#folder.store }
 
   /** The layout is known, maybe only now (`open.4`): each partition has its group, and the whole its SUBs. */
   learned(): void {
@@ -162,8 +125,13 @@ export class Reads {
 
   get name(): string { return this.res.name }
 
-  /** The keys of the rows its store holds (for the tests). */
-  keys(): string[] { return this.#store.keys() }
+  /** The rows its store holds, each by its name there (for the tests). */
+  keys(): string[] {
+    const out: string[] = []
+    const store = this.#made?.store
+    store?.each((part, key) => { out.push(store.name(part, key)) })
+    return out
+  }
 
   /** Whether a one-time read waits for its answer: a `get()` of a row, or of the root. */
   get waiting(): boolean { return this.#onetime.size > 0 || this.#waiting.length > 0 }
@@ -175,19 +143,29 @@ export class Reads {
     return false
   }
 
+  /** Its `connect()` links that are open, for `f.cluster`. */
+  * opened(): Generator<LinkAt> {
+    if (this.#whole !== null) for (const link of this.#whole.links) yield { path: [], link }
+    for (const p of this.#parts.values()) for (const link of p.links) yield { path: [p.key, ...link.path], link }
+  }
+
   // ---- connect (2.9) ----
 
   /**
-   * A link on `rows` (none: the root; one: a row) and `path` below it, ended by `ends`'s signal and
-   * until too.
+   * A link on `rows` (none: the root; one: a row, or in groups a room; two: a row of a room) and
+   * `path` below it, ended by `ends`'s signal and until too.
    */
   connect(rows: readonly string[], path: readonly Step[], fn: Callback | null, ends?: LinkArgs): LiveLink {
     // Off, each connect makes a selection of its own, with its own SUBs.
     const share = rule('hold.1', () => true, false)
-    let sel: Whole | Part
+    let sel: Whole | Part, no: FeroError | null = null
     if (rows.length === 0) {
       const had = this.#whole
-      sel = share && had !== null && !had.done ? had : this.#newWhole()
+      if (share && had !== null && !had.done) sel = had
+      else {
+        no = this.#net.guard?.opens(this) ?? null
+        sel = this.#newWhole()
+      }
     } else {
       const key = rows[0] as string
       const had = this.#parts.get(key)
@@ -195,12 +173,18 @@ export class Reads {
     }
     sel.holds++
     // Inside its linger it is taken back, with no trip where it is at the floor.
-    if (this.#unlinger(sel)) this.#retake(sel)
-    const link = new LiveLink(this.#source(sel), path, fn)
+    if (this.#unlinger(sel)) {
+      this.#retake(sel)
+      if (sel.kind === 'whole') this.#net.guard?.again(this)
+    }
+    // A row of a room is a place below its partition, as a field is.
+    const link = new LiveLink(this.#source(sel), rows.length < 2 ? path : [...rows.slice(1), ...path], fn)
     sel.links.add(link)
+    this.#net.pulse.beat()
     // Its ends first: one that has come ends it before its picture, held here or not (`connect.10`).
     if (ends !== undefined) link.listen(ends.signal, ends.until)
-    if (sel.ready) link.due()
+    if (no !== null) this.over(no)
+    else if (sel.ready) link.due()
     this.#net.poke()
     return link
   }
@@ -219,7 +203,7 @@ export class Reads {
         w.has.add(g)
         for (const k of this.#joined(w, g, w.places)) ahead.add(k)
       }
-      this.#putBack(kept.rows.filter((r) => !ahead.has(r.key)))
+      this.#putBack(kept.rows.filter((r) => !ahead.has(r.key[0])))
       w.ready = true
       this.#retake(w)
     }
@@ -233,7 +217,7 @@ export class Reads {
   #putBack(rows: readonly Put[]): void { foldIn(this.#folder, pictureWrite([], rows.filter((r) => this.#differs(r)))) }
 
   /** Whether the store lacks a row, or has it at another version. */
-  #differs({ key, version }: Put): boolean { return this.#store.row(key) === undefined || this.#store.version(key) !== version }
+  #differs({ key: [part, key], version }: Put): boolean { return this.#store.row(part, key) === undefined || this.#store.version(part, key) !== version }
 
   /** A whole's SUBs, one a group: none before the layout is known, which sends them (`open.4`). */
   #subscribe(w: Whole): void {
@@ -265,17 +249,23 @@ export class Reads {
 
   /** What a link asks of its selection. */
   #source(sel: Whole | Part): LinkSource {
-    const store = this.#store
     const { tally, print } = this.#net
+    const part = sel.kind === 'whole' ? undefined : sel.key
     return {
       resource: this.name,
-      key: sel.kind === 'whole' ? [] : [sel.key],
+      key: part === undefined ? [] : [part],
       ready: () => sel.ready,
-      value: (path, link) => (sel.kind === 'whole' ? (link.view ??= new View(store)).proxy : valueHere(store, sel.key, path)),
+      // Every row, or a room's, is the link's own view of them.
+      value: (path, link) => (part === undefined || (path.length === 0 && this.#store.grouped)
+        ? (link.view ??= new View(shown(this.#store, part))).proxy : valueHere(this.#store, part, path)),
       cursor: () => this.#cursorNow(sel),
       // A first commit's c.version: the row's at the picture, taken from the version column now.
-      first: () => commit(tally, true, adds(store, sel.kind === 'whole' ? store.keys() : [sel.key]), undefined,
-        sel.kind === 'part' ? storedAt(store, sel.key) : undefined, this.#cursorNow(sel), null, this.name),
+      first: (path) => {
+        const store = this.#store
+        const row = store.grouped ? path[0] as string | undefined : undefined
+        const at = part === undefined ? undefined : row === undefined ? partAt(store, part) : storedAt(store, part, row)
+        return commit(tally, store.grouped, true, adds(store, part, row), undefined, at, this.#cursorNow(sel), null, this.name)
+      },
       drop: (link) => { this.#drop(sel, link) },
       print,
       fault: (e) => { this.#net.fault(-1, e) },
@@ -411,6 +401,7 @@ export class Reads {
   /** A link ended: at the selection's last, it lingers, then ends (`subscribe.27`). */
   #drop(sel: Whole | Part, link: LiveLink): void {
     if (!sel.links.delete(link)) return
+    this.#net.pulse.beat()
     sel.holds--
     // Off, the last disconnect sends no END and the selection stays.
     if (sel.holds <= 0) rule('subscribe.27', () => { this.#linger(sel) })
@@ -452,6 +443,7 @@ export class Reads {
     if (sel.kind === 'whole') {
       for (const s of sel.subs.values()) this.#subs.close(s, 'ended', true)
       if (this.#whole === sel) this.#whole = null
+      this.#net.guard?.ended(this)
       this.#uncover(sel)
     } else {
       if (sel.sub !== null) this.#subs.close(sel.sub, 'ended', true)
@@ -459,6 +451,32 @@ export class Reads {
     }
     this.#prune(sel)
     this.#told()
+  }
+
+  /** The whole ends with `why`, each link on it, as this process has no room for it (memory.ts): its rows go now, no linger over them. */
+  over(why: FeroError): void {
+    const sel = this.#whole
+    if (sel === null) return
+    if (says([...sel.links].filter((l) => l.fail(why)).length > 0)) this.#net.fault(-1, why)
+    if (this.#unlinger(sel)) this.#endSel(sel)
+    this.#told()
+  }
+
+  /** The pictures on their way into the whole. */
+  #coming(): Picture[] { return [...this.#whole?.subs.values() ?? []].flatMap((s) => s.picture ?? []) }
+
+  /** The most bytes its store asks for in one piece over its next `rows`, those on their way among them. */
+  grows(rows: number): number { return this.#store.grows(this.#coming().reduce((n, p) => n + p.size, rows)) }
+
+  /** The bytes its rows take, those on their way too. */
+  weighs(): number { return this.#coming().reduce((n, p) => n + p.weighs, this.#store.weighs()) }
+
+  /** Lets go of what no link uses, the selections that linger and the rows closed ones left: gives its bytes, a lingering row's not counted. */
+  spare(): number {
+    const bytes = this.#kept.bytes + (this.#whole?.linger == null ? 0 : this.weighs())
+    for (const sel of [...this.#parts.values(), this.#whole]) if (this.#unlinger(sel)) this.#endSel(sel)
+    this.#kept.fit(0)
+    return bytes
   }
 
   /** The most bytes closed selections may keep: the largest size of the opens not closed, 0 with none. */
@@ -478,52 +496,71 @@ export class Reads {
     if (!sel.ready || subs.some((s) => s.over)) return
     const at = whole ? { places: sel.places, cursor: sel.cursor } : this.#placeOf(sel)
     const key = whole ? null : sel.key
-    const keys = key === null ? this.#store.keys() : this.#store.row(key) === undefined ? [] : [key]
-    const bytes = this.#store.bytes(key) * keys.length
-    if (at === null || keys.length === 0 || bytes > most) return
-    this.#kept.put(key, { rows: keys.map((k) => ({ key: k, version: this.#store.version(k) as number, value: this.#store.row(k) })), at, bytes }, most)
+    const store = this.#store
+    const rows: Put[] = []
+    store.each((part, k, value) => { rows.push({ key: store.key(part, k), version: store.version(part, k) as number, value }) }, key ?? undefined)
+    const bytes = store.bytes(key) * rows.length
+    if (at === null || rows.length === 0 || bytes > most) return
+    this.#kept.put(key, { rows, at, bytes }, most)
   }
 
-  /** As `sel` ends, removes as one change the rows of it no selection holds (2.9): a whole holds a group's rows once its picture is in. */
+  /**
+   * As `sel` ends, removes the rows of it no selection holds (2.9): a whole holds a group's rows once
+   * its picture is in. They go SOME at a time: no link is left to see them go, and one change of
+   * every row would need memory of its own, just where a whole may end for want of it.
+   */
   #prune(sel: Whole | Part): void {
     const { routes } = this.res
     if (routes === null) return
     const w = this.#whole
     const holds = (g: number): boolean => w !== null && !w.done && w.has.has(g)
-    // A partition's end looks at its own row alone, however many the store holds.
-    const had = sel.kind === 'whole' ? this.#store.keys() : this.#store.row(sel.key) === undefined ? [] : [sel.key]
-    const gone = had.filter((k) => !this.#parts.has(k) && !holds(routes.groupOf(slotOfText(k))))
-    if (gone.length > 0) foldIn(this.#folder, pictureWrite(gone, []))
+    const store = this.#store
+    let gone: RowKey[] = []
+    const go = (): void => { foldIn(this.#folder, pictureWrite(gone, [])); gone = [] }
+    // A partition's end looks at its own rows alone, however many the store holds.
+    for (const part of sel.kind === 'whole' ? store.parts() : [sel.key]) {
+      if (this.#parts.has(part) || holds(routes.groupOf(slotOfText(part)))) continue
+      const keys: string[] = []
+      store.each((_p, key) => { keys.push(key) }, part)
+      for (const key of keys) if (gone.push(store.key(part, key)) === SOME) go()
+    }
+    if (gone.length > 0) go()
   }
 
   /**
    * The resource ended: its reads in flight are refused, and its links end by the app's `close()`.
    * With `why`, its check was refused for good: each ends with that, one line for the links whose
-   * `closed` no one reads (`connect.7`).
+   * `closed` no one reads (`connect.7`). With `over` false the resource goes on: it was asked as
+   * rows of another shape than its log's (`resource-shape.1`), and only an open's hold stays.
    */
-  end(why: FeroError | null): void {
+  end(why: FeroError | null, over = true): void {
     for (const [read, s] of [...this.#onetime]) {
       this.#subs.close(s, 'ended', true)
       this.#onetime.delete(read)
-      read.err(why ?? refused('closed', this.name, { key: [read.key], detail: 'close() while a read was in flight' }))
+      read.err(why ?? refused('closed', this.name, { key: [...read.rows], detail: 'close() while a read was in flight' }))
     }
     for (const x of this.#waiting.splice(0)) x.err(why ?? refused('closed', this.name, { detail: 'close() while a read was in flight' }))
+    // A stream has nothing to hold.
+    const stay = over || why?.code === 'no-rows' ? [] : [...this.res.holds].map((h) => h.all)
     // No link comes back for what its selections keep, or would.
-    this.res.holds.clear()
+    if (over) this.res.holds.clear()
     this.fit()
     let unread = false
     // Each link ends, and then each selection that lingers, as its link's end left it.
     for (const sel of [...this.#parts.values(), this.#whole]) {
-      for (const l of [...sel?.links ?? []]) if (why === null) l.end('close'); else if (l.fail(why)) unread = true
+      for (const l of [...sel?.links ?? []]) if (why === null) l.end('close'); else if (!stay.includes(l) && l.fail(why)) unread = true
     }
     if (why !== null && says(unread)) this.#net.fault(-1, why)
     for (const sel of [...this.#parts.values(), this.#whole]) if (this.#unlinger(sel)) this.#endSel(sel)
+    // No picture came before its first answer: no row is in it.
+    if (!over) this.#made = null
   }
 
   // ---- get (2.9) ----
 
   /**
-   * A one-time read of `rows` at `path`; on the root, every row. With `version`, the row's version
+   * A one-time read of `rows` at `path`; on the root, every row, and in groups on a room, its rows
+   * (spec/GROUPED.md section 2, 6; 9: a read of one row of it takes the room). With `version`, the row's version
    * beside the value (`get.3`); with `when`, a wait (`get.4`); a wait ends at its `signal` or its
    * `timeout` (spec/READS.md pick 7).
    */
@@ -531,7 +568,6 @@ export class Reads {
     // Off, a when is not waited for: the value is read once.
     if (opts.when !== null && rule('get.4', on, false)) return this.#when(rows, path, opts.when, opts)
     const { version } = opts
-    const store = this.#store
     if (rows.length === 0) {
       const now = this.#rootRead()
       if (now === 'answer') return Promise.resolve(this.#rows(version))
@@ -542,29 +578,34 @@ export class Reads {
         this.#waiting.push(x)
       })
     }
-    const key = rows[0] as string
+    const [key, row] = rows as RowKey
     const slot = slotOfText(key)
     // The store answers where it holds the row at the floor; a fresh read never (`get.3`).
     const held = !opts.fresh && this.#holds(key, slot)
     if (answersHere(held)) {
       // The row and its version from the version column, read in the same turn (5.5 pick 2).
-      const v = version ? withVersion(store.row(key), path, storedText(store, key)) : valueHere(store, key, path)
-      return v === NAMED ? Promise.reject(namedStep(this.name, [key, ...path])) : Promise.resolve(v)
+      const store = this.#store
+      const v = version ? withVersion(store.row(key, row), path, storedText(store, key, row))
+        : this.#isRoom(rows) ? everyRow(store, key) : valueHere(store, key, [...rows.slice(1), ...path])
+      return v === NAMED ? Promise.reject(namedStep(this.name, [...rows, ...path])) : Promise.resolve(v)
     }
     // CL6's count: a trip for a row held is one too many.
     if (held) this.#net.tally.heldTrips++
     return new Promise<unknown>((ok, err) => {
-      const ends = this.#ends(opts, [key, ...path], false, () => {
+      const ends = this.#ends(opts, [...rows, ...path], false, () => {
         const s = this.#onetime.get(read)
         if (s !== undefined) this.#subs.close(s, 'ended', true)
         this.#onetime.delete(read)
         this.#net.poke()
       }, ok, err)
-      const read: Read = { kind: 'read', reads: this, key, slot, path, opts, ok: ends.ok, err: ends.err }
+      const read: Read = { kind: 'read', reads: this, key, slot, rows, path, opts, ok: ends.ok, err: ends.err }
       this.#onetime.set(read, this.#subs.open(read, this.#groupOf(slot)))
       this.#net.poke()
     })
   }
+
+  /** Whether `rows` name a room, all of its rows: in groups, one step. */
+  #isRoom(rows: readonly string[]): boolean { return rows.length === 1 && this.#store.grouped }
 
   /**
    * Whether a holder's picture of `key`'s row is in, its place at the floor this process holds for
@@ -579,7 +620,7 @@ export class Reads {
 
   /** A wait's ends, on this client's clock (get.ts). */
   #ends<T>(opts: GetOpts, key: readonly Step[], when: boolean, drop: () => void, ok: (v: T) => void, err: (e: unknown) => void): Ends<T> {
-    return endsOf(this.name, (ms, fire) => this.#net.after(ms, fire), opts, key, when, drop, ok, err)
+    return endsOf(this.name, (ms, fire) => this.#net.after(ms, fire), opts, key, waitOf(when), drop, ok, err)
   }
 
   /**
@@ -587,8 +628,8 @@ export class Reads {
    * selection's `SUB`, whose callback calls the test where the state rule gives the lens a change
    * (pick 11), as a callback's call is made; where the link is behind the floor, or shows rows kept
    * with no word on them yet, on a plain `get()`'s answer in its place, so an older value never
-   * passes (`positions.2`, `share.3`). The first truthy answer resolves with that value (the root's
-   * rows, once) and lets go; a throw rejects with it; an end of the link not its own, a close's,
+   * passes (`positions.2`, `share.3`). The first truthy answer resolves with that value (of the
+   * root's view, or a room's, its rows, once; an empty room's is undefined) and lets go; a throw rejects with it; an end of the link not its own, a close's,
    * rejects `closed`, or with the link's reason (a name into an array, `lens.6`).
    */
   #when(rows: readonly string[], path: readonly Step[], test: (v: unknown) => unknown, opts: GetOpts): Promise<unknown> {
@@ -604,7 +645,7 @@ export class Reads {
         h?.end('disconnect')
       }
       // A plain `get()`'s answer may come once it is done; the link's calls do not, since it has ended.
-      const look = (v: unknown): void => {
+      const look = (v: unknown, now: () => unknown): void => {
         if (done) return
         let pass: unknown
         try {
@@ -612,11 +653,13 @@ export class Reads {
         } catch (e) {
           return fin(() => { ends.err(e) })
         }
-        if (pass) fin(() => { ends.ok(rows.length === 0 ? everyRow(this.#store) : v) })
+        if (pass) fin(() => { ends.ok(now()) })
       }
       h = this.connect(rows, path, (v) => {
-        if (rows.length === 0 ? this.#rootRead() === 'answer' : this.#holds(rows[0] as string)) look(v)
-        else this.get(rows, path, PLAIN).then(look, (e: unknown) => { fin(() => { ends.err(e) }) })
+        const room = this.#isRoom(rows)
+        if (rows.length === 0 ? this.#rootRead() === 'answer' : this.#holds(rows[0] as string)) {
+          look(room && !this.#store.has(rows[0] as string) ? undefined : v, () => (rows.length === 0 || room ? everyRow(this.#store, rows[0]) : v))
+        } else this.get(rows, path, PLAIN).then((x) => { look(x, () => x) }, (e: unknown) => { fin(() => { ends.err(e) }) })
       })
       h.closedPromise().then(
         () => { fin(() => { ends.err(refused('closed', this.name, { key: [...rows, ...path].map(String), detail: 'close() while get({ when }) waited' })) }) },
@@ -626,15 +669,18 @@ export class Reads {
   }
 
   /** A one-time read's picture: its answer, and nothing kept (`get.1`). */
-  #answer(s: Sub, read: Read, row: Row | null): void {
-    if (keepsRow() && row !== null) fold(this.#folder, pictureWrite([], [{ key: read.key, version: versionNo(row.version), value: row.value }]))
+  #answer(s: Sub, read: Read, rows: readonly Row[]): void {
+    if (keepsRow()) fold(this.#folder, pictureWrite([], rows.map(putOf)))
+    const { length } = read.rows
+    const row = rows.find((r) => length < 2 || r.key[1] === read.rows[1])
     // Settled: the `END end` that follows it is dropped as a frame of an ended subscription.
     this.#subs.close(s, 'ended', false)
     this.#onetime.delete(read)
     // With `version`, the picture row's version as text (SNAP field 7; 5.5 pick 2).
-    const v = row === null ? undefined
+    const v = row === undefined ? undefined
+      : this.#isRoom(read.rows) ? rowsObject((put) => { for (const r of rows) put(r.key[1] as string, r.value) })
       : read.opts.version ? withVersion(row.value, read.path, versionText(row.version.epoch, row.version.seq)) : leafAt(freeze(row.value), read.path)
-    if (v === NAMED) read.err(namedStep(this.name, [read.key, ...read.path]))
+    if (v === NAMED) read.err(namedStep(this.name, [...read.rows, ...read.path]))
     else read.ok(v)
     this.#told()
   }
@@ -683,7 +729,7 @@ export class Reads {
   /** A `SNAP`, `DELTA` or `END` for the subscription `s` of this resource. A throw closes its link. */
   frame(s: Sub, m: Message): void {
     try {
-      if (m.verb === SNAP) this.#snap(s, readSnap(m.flags, m.body))
+      if (m.verb === SNAP) this.#snap(s, readSnap(m.flags, m.body), m.body.length)
       else if (m.verb === DELTA) this.#delta(s, readDelta(m.flags, m.body))
       else this.#ended(s, readEnd(m.flags, m.body))
     } catch (e) {
@@ -701,7 +747,7 @@ export class Reads {
 
   // ---- A picture ----
 
-  #snap(s: Sub, snap: Snap): void {
+  #snap(s: Sub, snap: Snap, bytes: number): void {
     // A live subscription takes a fresh picture on its own number, a skip's (spec/SURFACE.md
     // 5.19 pick 5), folded as any: one change a row. Off, only one that waits for its first.
     if (s.state !== 'out' && !(s.state === 'live' && rule('subscribe.34', () => true, false))) fault('a picture for a subscription that has its picture')
@@ -712,12 +758,49 @@ export class Reads {
       fault('a picture\'s part with no first part before it')
     }
     const picture = s.picture as Picture
-    picture.take(snap)
+    picture.take(snap, bytes)
     this.#net.tally.parts++
     // Off, each part goes in as it comes, a picture of its own.
     if (rule('subscribe.37', () => true, false) && !snap.last) return
     if (snap.last) s.picture = null
     this.#take(s, picture.rows(), snap.place, snap.at)
+  }
+
+  /**
+   * The first picture of a whole that no one else here reads from, with no row of `s` held yet: its
+   * rows go in SOME at a time and are let go of, as a second copy of every row
+   * beside the first would need twice the memory. No one sees it half in, as nothing else runs until
+   * all of it is. False where it is no such picture.
+   */
+  #load(s: Sub, sel: Whole, rows: readonly Row[]): boolean {
+    if (sel.ready || this.#parts.size > 0) return false
+    let held = false
+    this.#store.each((k) => { held ||= s.covers(slotOfText(k)) })
+    if (held) return false
+    const left = rows as (Row | null)[]
+    for (let at = 0; at < left.length; at += SOME) {
+      foldIn(this.#folder, pictureWrite([], (left.slice(at, at + SOME) as Row[]).map(putOf)))
+      left.fill(null, at, at + SOME)
+    }
+    return true
+  }
+
+  /** What a picture changes of the rows held, as one change: its entries, each one's place in `places`. */
+  #change(s: Sub, sel: Whole | Part, rows: readonly Row[], named: ReadonlyMap<number, Parts> | null, places: (Parts | undefined)[]): Entry[] {
+    const store = this.#store
+    const inPic = new Map(rows.map((r) => { const p = putOf(r); return [store.name(p.key[0], p.key[1] ?? p.key[0]), p] }))
+    const ahead = sel.kind === 'whole' ? this.#joined(sel, s.group, named ?? NOWHERE) : NONE
+    const removes: RowKey[] = []
+    // Held rows of its slots that the picture lacks are removed (`subscribe.11`). Off, none is.
+    if (rule('subscribe.11', () => true, false)) {
+      store.each((k, own) => {
+        if (inPic.has(store.name(k, own)) || ahead.has(k)) return
+        if (sel.kind === 'part' || s.covers(slotOfText(k))) removes.push(store.key(k, own))
+      }, sel.kind === 'whole' ? undefined : sel.key)
+    }
+    // Rows whose version differs are put (`subscribe.12`).
+    const puts = [...inPic.values()].filter((p) => !ahead.has(p.key[0]) && this.#differs(p))
+    return fold(this.#folder, pictureWrite(removes, puts), places)
   }
 
   /** A picture, whole: its checks, then the store as one change. `entry`: a whole's place in its group's log, whose slots with nothing written `place` leaves out. */
@@ -731,44 +814,30 @@ export class Reads {
     }
     const named = place === null ? null : new Map(place.map((x) => [x.slot, x.at]))
     const inPlace = (slot: number): boolean => (named === null ? s.covers(slot) : named.has(slot))
-    const inPic = new Map<string, Put>()
     for (const r of rows) {
-      checkKey(r.key, [])
+      checkKey(this.#store, r.key, [])
       const k = r.key[0] as string
-      if (sel.kind !== 'whole' && k !== sel.key) fault('a partition\'s picture holding another row')
+      if (sel.kind !== 'whole' && k !== sel.key) fault('a partition\'s picture holding another\'s row')
       const slot = slotOfText(k)
       if (sel.kind === 'whole' && !inPlace(slot)) fault(`a picture's row of slot ${slot}, which its place does not name`)
-      if (sel.kind !== 'read') inPic.set(k, { key: k, version: versionNo(r.version), value: r.value })
     }
     if (sel.kind === 'read') {
-      this.#answer(s, sel, rows[0] ?? null)
+      this.#answer(s, sel, rows)
       return
-    }
-    // A picture behind the floor this process holds, of a partition's own subscription or of a
-    // selection that shows rows already, is not taken: it would show a row older than one seen
-    // here. It goes again elsewhere, as on END retry. A whole not ready yet takes it, and is
-    // ready once its DELTAs reach the floor (2.8).
-    if (named !== null && (sel.kind === 'part' || sel.ready) && this.positions.behind(named, s).length > 0) {
-      this.#subs.again(s, null, true)
-      return
-    }
-    const store = this.#store
-    const ahead = sel.kind === 'whole' ? this.#joined(sel, s.group, named ?? NOWHERE) : NONE
-    const removes: string[] = []
-    // Held rows of its slots that the picture lacks are removed (`subscribe.11`). Off, none is.
-    if (rule('subscribe.11', () => true, false)) {
-      for (const k of sel.kind === 'whole' ? store.keys() : [sel.key]) {
-        if (inPic.has(k) || ahead.has(k) || store.row(k) === undefined) continue
-        if (sel.kind === 'part' || s.covers(slotOfText(k))) removes.push(k)
-      }
-    }
-    // Rows whose version differs are put (`subscribe.12`).
-    const puts: Put[] = []
-    for (const [k, r] of inPic) {
-      if (!ahead.has(k) && this.#differs(r)) puts.push(r)
     }
     const places: (Parts | undefined)[] = []
-    const entries = fold(this.#folder, pictureWrite(removes, puts), places)
+    let entries: Entry[] = []
+    if (sel.kind === 'part' || named === null || !this.#load(s, sel, rows)) {
+      // A picture behind the floor this process holds, of a partition's own subscription or of a
+      // selection that shows rows already, is not taken: it would show a row older than one seen
+      // here. It goes again elsewhere, as on END retry. A whole not ready yet takes it, and is
+      // ready once its DELTAs reach the floor (2.8).
+      if (named !== null && (sel.kind === 'part' || sel.ready) && this.positions.behind(named, s).length > 0) {
+        this.#subs.again(s, null, true)
+        return
+      }
+      entries = this.#change(s, sel, rows, named, places)
+    }
     if (named !== null) {
       // The slots take its place, one it does not name none, and a whole's cursor its entry (`subscribe.13`). Off, they stay.
       rule('subscribe.13', () => {
@@ -872,7 +941,7 @@ export class Reads {
       if (taken === null) return false
       if (sel.kind === 'whole') taken = this.#owned(sel, taken)
       const places: (Parts | undefined)[] = []
-      const entries = fold(this.#folder, runWrite(taken), places)
+      const entries = fold(this.#folder, runWrite(this.#store, taken), places)
       this.#move(sel, moved, { group: s.group, index: run.index })
       if (each) {
         this.#notify(entries, places, time, taken)
@@ -932,7 +1001,8 @@ export class Reads {
       const rows = b.kind === 'change' ? b.change.rows : b.rows
       if (rows.length === 0) fault('a record with no row')
       const step = rows[0] as Step
-      if (sel.kind === 'part' && !(rows.length === 1 && step === sel.key)) fault('a record of another partition on a partition\'s link')
+      // In groups, a row of its room, or the room a call was made on.
+      if (sel.kind === 'part' && !(rows.length <= (this.#store.grouped ? 2 : 1) && step === sel.key)) fault('a record of another partition on a partition\'s link')
       slot = slotOfStep(step)
     } else if (b.kind === 'mark') {
       if (sel.kind === 'part') fault('a bare mark on a partition\'s link')
@@ -1005,30 +1075,33 @@ export class Reads {
   }
 
   /**
-   * A selection's commit: the whole takes every entry, a partition its row's. `places` holds
-   * each entry's place, the place of its row's last change: a partition's `c.version`, made from
-   * it when first read (`connect.9`; spec/SURFACE.md 5.5 pick 4). A whole's has none. `taken`:
+   * A selection's commit: the whole takes every entry, a partition its row's, a room its rows'.
+   * `places` holds each entry's place, the place of its row's last change: a partition's `c.version`, made from
+   * it when first read (`connect.9`; spec/SURFACE.md 5.5 pick 4), a room's from the newest. A
+   * whole's has none. `taken`:
    * the records that made it, its `c.recs()` (a partition's, its row's); null for a picture.
    */
   #notify(entries: readonly Entry[], places: readonly (Parts | undefined)[], time: number | undefined, taken: readonly Taken[] | null): void {
     if (entries.length === 0) return
     const { tally, print } = this.#net
     const { name } = this
-    const depth = depthOf(name)
+    const { grouped } = this.#store
     const w = this.#whole
     const recs = taken === null ? null : (): Change[] => taken.map((t) => t.change)
     if (w !== null && w.ready && !w.done) {
       w.commits++
-      deliver(tally, w.links, () => commit(tally, false, entries, time, undefined, this.#cursorNow(w), recs, name), print, depth)
+      deliver(tally, w.links, () => commit(tally, grouped, false, entries, time, undefined, this.#cursorNow(w), recs, name), print)
     }
-    for (let i = 0; i < entries.length; i++) {
-      const e = entries[i] as Entry
-      const p = this.#parts.get(e.key)
-      if (p === undefined || !p.ready || p.done) continue
+    if (this.#parts.size === 0) return
+    const tell = (key: string, own: readonly Entry[], at: Parts | undefined): void => {
+      const p = this.#parts.get(key)
+      if (p === undefined || !p.ready || p.done) return
       p.commits++
-      const mine = recs === null ? null : (): Change[] => recs().filter((c) => c.rows[0] === e.key)
-      deliver(tally, p.links, () => commit(tally, false, [e], time, places[i], this.#cursorNow(p), mine, name), print, depth)
+      const mine = recs === null ? null : (): Change[] => recs().filter((c) => c.rows[0] === key)
+      deliver(tally, p.links, () => commit(tally, grouped, false, own, time, at, this.#cursorNow(p), mine, name), print, grouped)
     }
+    if (grouped) for (const [key, { own, at }] of byRoom(entries, places)) tell(key, own, at)
+    else for (const [i, e] of entries.entries()) tell(e.key, [e], places[i])
   }
 
   // ---- How a subscription ends ----

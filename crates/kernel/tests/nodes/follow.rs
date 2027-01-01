@@ -12,6 +12,7 @@ use wire::tape::Hand;
 use super::lost::ends;
 use super::machines::{health, hello_on};
 use super::saves::{after, among, founded, life, lone, ringed, save};
+use super::shape::{opened, WORDS};
 use super::subs::sub_msg;
 use super::*;
 
@@ -32,8 +33,13 @@ impl Follower {
         Follower::on(after(x), x)
     }
 
-    pub(super) fn on(mut t: T, x: [u8; 16]) -> Follower {
-        assert_eq!(t.open(NAME), 1);
+    pub(super) fn on(t: T, x: [u8; 16]) -> Follower {
+        Follower::open_as(t, x, IN_GROUPS)
+    }
+
+    /// The same, its open's options `options`.
+    fn open_as(mut t: T, x: [u8; 16], options: &[u8]) -> Follower {
+        assert_eq!(t.open_as(NAME, options), 1);
         t.step(follows(B));
         t.named = x;
         Follower { t, x, next: 1 }
@@ -170,6 +176,25 @@ fn n_follow_a_client_s_read_goes_on_once_the_table_is_followed() {
     f.t.step(follows(C));
     assert_eq!(ends(&f.t, 1), []);
     f.t.done();
+}
+
+/// The holder's log says what rows the table has (`resource-shape.1`): a
+/// follower whose open said others tells its app the log's word, and serves
+/// none of them.
+#[test]
+fn n_follow_the_word_is_the_holder_s() {
+    let (x, rows) = founded();
+    for (own, options) in (0u8..).zip(WORDS) {
+        let mut f = Follower::open_as(after(x), x, options);
+        f.piece(&rows[..1], Ends::More);
+        assert_eq!(opened(&mut f.t), [], "open {own}: not all is read");
+        f.piece(&rows[1..], Ends::Now);
+        assert_eq!(opened(&mut f.t), [2], "open {own}");
+        f.t.call3(&sub_msg(1, x, wire::flow::WHOLE, wire::flow::LOG, 0, &[], None));
+        let ended = f.local().iter().any(|i| i.0 == 11);
+        assert_eq!(ended, own != 2, "open {own}: rows of another make are not served");
+        f.t.done();
+    }
 }
 
 /// Wherever the pieces are cut, and whatever each says comes after it, the

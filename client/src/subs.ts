@@ -16,7 +16,7 @@ import { AGAIN_MS, type Net } from './net.ts'
 import { type Resource } from './opens.ts'
 import { type Picture } from './picture.ts'
 import { type Routes } from './route.ts'
-import { type Served } from './reads.ts'
+import type { Served } from './served.ts'
 import { type LogPart } from './log.ts'
 
 /** `out`: its `SUB` went, with no whole picture and no `DELTA` yet. `wait`: for its link's dial or check. */
@@ -195,7 +195,7 @@ export class Subs {
     link.subs.set(no, s)
     const selector = sel.kind === 'whole' ? WHOLE : sel.kind === 'part' ? PARTITION : sel.kind === 'log' ? LOG_READ : ONE_READ
     const key = sel.kind === 'whole' || sel.kind === 'log' ? null : [sel.key]
-    link.message((w) => { putSub(w, { sub: no, resource: res.id, selector, mode: log === null ? STATE : LOG, group: s.group, cursor, at, key, log: log?.log, fresh: s.leads, word: s.unsaid && (cursor.length > 0 || at !== null) }) })
+    link.message((w) => { putSub(w, { sub: no, resource: res.id, selector, mode: log === null ? STATE : LOG, group: s.group, cursor, at, key, log: log?.log, fresh: s.leads, word: s.unsaid && (cursor.length > 0 || at !== null), past: log?.past }) })
     // A log reader's own window, its credit, goes after its SUB (spec/LOG.md pick 8).
     if (log !== null) link.message((w) => { putCredit(w, no, log.credit) })
     s.link = link

@@ -301,6 +301,54 @@ test('T19: rows that are no object of objects are refused, and a row no write co
   assert.equal(await (await fero('stock') as any).data.a.get(), 1)
 })
 
+const ROOMS = { general: { m1: { by: 'ana', text: 'hi' }, m2: { by: 'bob', text: 'ho' } }, help: { m1: { by: 'cy', text: 'help!' } } }
+/** A link's rooms, as plain objects. */
+const rooms = (rows: any): unknown => Object.fromEntries(Object.entries(rows).map(([k, v]) => [k, { ...v as object }]))
+
+seeds('T20: rows in groups are linked, end, are written and called in a world as live', async () => {
+  const world = begin()
+  const [, chat] = await both('chat', { rows: 'grouped', methods: {
+    say: { at: 'partition', run: async (text: string, ctx: any) => { const id = ctx.id(); await ctx.at[id].set({ by: 'ana', text }, text === 'psst' ? { ttl: '1m' } : {}); return id } },
+    edit: { at: 'row', run: (text: string, ctx: any) => ctx.at.text.set(text).then(() => text) },
+    clear: { at: 'partition', run: (_: unknown, ctx: any) => ctx.at.remove().then(() => 'gone') },
+  } })
+  const got: Record<string, any> = {}
+  chat.data.general.connect((v: any) => { got['room'] = { ...v } })
+  chat.data.connect((v: any) => { got['all'] = rooms(v) })
+  const m1 = await chat.data.general.say('hi'), m2 = await chat.data.general.say('psst'), h1 = await chat.data.help.say('help!')
+  chat.data.general[m1].connect((v: any) => { got['row'] = v })
+  const [hi, psst, help] = ['hi', 'psst', 'help!'].map((text) => ({ by: 'ana', text }))
+  await world.advance(59_999)
+  assert.deepEqual(got, { room: { [m1]: hi, [m2]: psst }, all: { general: { [m1]: hi, [m2]: psst }, help: { [h1]: help } }, row: hi })
+  await world.advance(1)
+  assert.deepEqual([got['room'], await chat.data.general.get()], [{ [m1]: hi }, { [m1]: hi }])
+  assert.equal(await chat.data.general[m1].edit('ho'), 'ho')
+  assert.equal(await chat.data.help.clear(), 'gone')
+  await world.advance(0)
+  assert.deepEqual(got, { room: { [m1]: { by: 'ana', text: 'ho' } }, all: { general: { [m1]: { by: 'ana', text: 'ho' } } }, row: { by: 'ana', text: 'ho' } })
+  assert.equal(await chat.data.help.get(), undefined)
+})
+
+seeds('T21: rooms a world begins with are found by a client with no server, and by a server with its methods on top (world.4)', async () => {
+  begin({ rows: { chat: ROOMS } })
+  const alone: any = await fero('chat', { rows: 'grouped' })
+  assert.deepEqual([{ general: await alone.data.general.get(), help: await alone.data.help.get() }, await alone.data.general.m2.text.get()], [ROOMS, 'ho'])
+  await alone.data.general.m2.remove()
+  assert.deepEqual(await alone.data.general.get({ fresh: true }), { m1: ROOMS.general.m1 })
+  // The first open's word holds for the name.
+  assert.equal((await refusal(fero('chat', { server: true }))).code, 'config')
+  await end()
+  begin({ rows: { chat: ROOMS } })
+  const [server, chat] = await both('chat', { rows: 'grouped', methods: { count: { at: 'partition', run: async (_: unknown, ctx: any) => Object.keys(await ctx.at.get()).length } } })
+  assert.deepEqual(server.data.get(), ROOMS)
+  assert.equal(await chat.data.general.count(), 2)
+  await end()
+  begin({ rows: { chat: { general: 'hi' }, stock: { a: 1 } } })
+  const no = await refusal(fero('chat', { rows: 'grouped' }))
+  assert.deepEqual([no.code, /the room general of chat, which is no object/.test(no.message)], ['config', true])
+  assert.equal(await (await fero('stock') as any).data.a.get(), 1)
+})
+
 // ── The shuffle (spec/WORLD.md 9) ───────────────────────────────────────────────────────────
 
 /** The first of `name`0, `name`1, ... in a resource's group `group`. */

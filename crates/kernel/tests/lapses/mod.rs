@@ -102,7 +102,10 @@ fn a_checked_write_of_a_session_whose_lapse_comes_is_held() {
     let mut w = lapse_world();
     let s = session(0, 1);
     let mut options = Vec::new();
-    put_value(&mut options, &Value::Object(vec![("check".into(), Value::Bool(true))]));
+    put_value(
+        &mut options,
+        &Value::Object(vec![("rows".into(), Value::Text("grouped".into())), ("check".into(), Value::Bool(true))]),
+    );
     let (p, t) = (part(1), &mut w.ts[3]);
     t.form(&Hand::Open { resource: 7, group: 1, id: id(ITEMS), founds: false, name: ITEMS, options: &options });
     t.gain(ITEMS, 1);

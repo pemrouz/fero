@@ -25,7 +25,7 @@ import path from 'node:path'
 import { rule } from '../client/src/rule.ts'
 import { crc32 } from '../client/src/codec/crc.ts'
 import { FeroError, refused } from '../client/src/error.ts'
-import { READING } from '../client/src/opening.ts'
+import { READING, memoryOf, sizeText } from '../client/src/opening.ts'
 import type { Settings } from './line.ts'
 import { readOpt } from './opt-file.ts'
 
@@ -113,6 +113,7 @@ const ROWS: Readonly<Record<string, Row>> = Object.assign(Object.create(null) as
   dir: { layers: 'fcep', rung: false, why: 'this process runs with one dir, whatever it opens' },
   server: { layers: 'fcep', rung: true, why: '' },
   rendezvous: { layers: 'fcep', rung: false, why: 'this process links to one directory, whatever it opens' },
+  memory: { layers: 'fcep', rung: false, why: 'it is what this process may use, whatever it opens' },
   listen: { layers: 'c', rung: false, why: 'in this build it is the open\'s mark of a server with no socket' },
   copies: { layers: 'c', rung: false, why: 'the other layers come with the founding that reads them' },
   standbys: { layers: 'c', rung: false, why: 'the other layers come with the founding that reads them' },
@@ -562,6 +563,10 @@ const valueOf = (key: string, f: Found): { ok: unknown } | { why: string } => {
       const n = typeof v === 'string' && text && /^\d{1,3}$/.test(v) ? Number(v) : v
       return Number.isSafeInteger(n) && (n as number) >= 1 && (n as number) <= 512 ? { ok: n } : { why: 'it must be a whole number of writes from 1 to 512' }
     }
+    case 'memory': {
+      const n = memoryOf(v)
+      return typeof n === 'number' ? { ok: n } : { why: n }
+    }
     case 'server':
       if (v === true || (text && (v === 'true' || v === '1'))) return { ok: true }
       if (v === false || (text && (v === 'false' || v === '0'))) return { ok: false }
@@ -586,6 +591,7 @@ const HOW: Readonly<Record<string, string>> = {
   me: 'this server\'s place in hosts, from 0',
   server: 'true or false',
   rendezvous: 'the box\'s directory address, ip:port',
+  memory: 'the most this process may use, a size such as \'2GB\', at least 128MB',
   'deliver.wait.ms': 'how long a busy client link holds its deliveries, in whole milliseconds: 0 for none, at most 1000',
   'link.threads': 'the threads that carry this server\'s sockets: 1, 2 or 4',
   'spin.us': 'how long a kernel thread spins before it parks, in whole microseconds: 0 for none, at most 1000',
@@ -628,7 +634,7 @@ const layers = (s: Sources | null, rung: string | null, resource: string): Read 
 export const TUNING = ['deliver.wait.ms', 'link.threads', 'spin.us', 'write.grant'] as const
 
 /** The keys this process's server is started with, which any server's open may give (pick 9). */
-export const PROCESS_KEYS: readonly string[] = ['project', 'hosts', 'me', 'dir', 'rendezvous', ...TUNING]
+export const PROCESS_KEYS: readonly string[] = ['project', 'hosts', 'me', 'dir', 'rendezvous', 'memory', ...TUNING]
 
 /** What a server starts with when nothing set its `hosts`, `me` or `dir`: the folder that gives them (pick 18; folder.ts). */
 export interface FolderSettings extends Omit<Settings, 'hosts' | 'me' | 'dir'> {
@@ -645,7 +651,7 @@ const PLACE = ['hosts', 'me', 'dir'] as const
 const settingsOf = (s: Sources | null, read: Read | null, call: Readonly<Record<string, unknown>>, resource: string, running?: string): Settings | FolderSettings | FeroError => {
   const got: Record<string, unknown> = {}
   const from: Record<string, string> = {}
-  for (const key of [...PLACE, 'rendezvous', ...TUNING]) {
+  for (const key of [...PLACE, 'rendezvous', 'memory', ...TUNING]) {
     const f = take(read, call, key, null)
     if (f === undefined) continue
     const v = checked(key, f, resource)
@@ -795,6 +801,8 @@ export interface OpenConfig {
   keys(): { readonly linger?: { readonly ms: number }, readonly connect?: { readonly wait: number } } | FeroError
   /** The project of a client this open starts. */
   project(): string | FeroError
+  /** What the process of a client this open starts may use, in bytes; null with none said. */
+  memory(): number | null | FeroError
   /** What a server this open starts runs with; its project is `running`, this process's client's, when there is one. */
   settings(running?: string): Settings | FolderSettings | FeroError
 }
@@ -860,6 +868,7 @@ export const openConfig = (name: unknown, call: Readonly<Record<string, unknown>
       return out
     },
     project: () => projectOn(read, call, resource, takenOf) ?? noProject(read, resource),
+    memory: () => (named('memory', read, call, resource) ?? null) as number | null | FeroError,
     settings: (running) => settingsOf(s, read, call, resource, running),
   }
 }
@@ -887,8 +896,8 @@ export const developing = (sources?: Sources): boolean => (sources ?? seam ?? pr
 /** Keys of the process's, as a call gives them or a server runs with them. */
 export type Given = Readonly<Record<string, unknown>>
 
-/** What this process runs with now: its server's settings and its client's project, each null for none. */
-export interface Runs { readonly server: Given | null, readonly client: { readonly project: string } | null }
+/** What this process runs with now: its server's settings, and its client's project and `memory`, each null for none. */
+export interface Runs { readonly server: Given | null, readonly client: Given | null }
 
 const same = (a: unknown, b: unknown): boolean =>
   Array.isArray(a) && Array.isArray(b) ? a.length === b.length && a.every((v, i) => v === b[i]) : Object.is(a, b)
@@ -900,9 +909,10 @@ const same = (a: unknown, b: unknown): boolean =>
 export const unlike = (given: Given, runs: Runs, resource: string): FeroError | null =>
   rule('config-cascade.3', () => {
     for (const key of Object.keys(given)) {
-      for (const has of [runs.server, key === 'project' ? runs.client : null] as (Given | null)[]) {
+      const say = key === 'memory' ? (v: unknown): string => sizeText(v as number) : show
+      for (const has of [runs.server, runs.client !== null && Object.hasOwn(runs.client, key) ? runs.client : null]) {
         if (has === null || same(given[key], has[key])) continue
-        return config(resource, `${key} ${show(given[key])}, while this process runs with ${has[key] === undefined ? `no ${key}` : `${key} ${show(has[key])}`}`, `This process runs with one ${key}: give that one, or leave ${key} out.`)
+        return config(resource, `${key} ${say(given[key])}, while this process runs with ${has[key] == null ? `no ${key}` : `${key} ${say(has[key])}`}`, `This process runs with one ${key}: give that one, or leave ${key} out.`)
       }
     }
     return null

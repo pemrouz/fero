@@ -19,7 +19,7 @@ const p: Part = await parts.at('bolt')
 await bolt.stok.get()
 // wrong: Expected 0-1 arguments
 await parts.data.get('bolt', 1)
-// wrong: read what was there with changes({ from })
+// wrong: what was there is (await lens.past(pos)).value
 await bolt.get({ at: got!.version })
 // wrong: every change from a place is changes({ from })
 bolt.connect(() => {}, { from: got!.version })
@@ -57,8 +57,20 @@ bolt.changes({ from: Date.now() - 60_000 })
 bolt.changes({ from: 5 })
 // wrong: Property 'prev' does not exist
 for await (const e of bolt.changes()) console.log(e.prev)
-// wrong: not built yet: read its records with changes({ from })
-await bolt.past(-1)
+// wrong: a count back is negative: -5 is 5 commits back
+await bolt.past(5)
+// wrong: Argument of type 'number' is not assignable to parameter of type
+await bolt.past(Date.now())
+// wrong: Expected 1-2 arguments
+await bolt.past()
+// wrong: Cannot assign to 'leader' because it is a read-only property
+if (parts.cluster.value.groups?.[0]) parts.cluster.value.groups[0].leader = null
+// wrong: Type '"2 gigabytes"' is not assignable to type
+await fero('parts', { memory: '2 gigabytes' })
+// wrong: 'parts.cluster.value.members' is possibly 'undefined'
+parts.cluster.value.members.length
+// wrong: past() is of one row or room: read what every row did from a time, changes({ from: new Date(...) })
+await parts.data.past('earliest')
 // wrong: not built yet: read the rows with get() or connect()
 for await (const x of parts.data.scan()) console.log(x)
 
@@ -155,6 +167,8 @@ const handler = async (_: undefined, ctx: Ctx<Part, 'row'>): Promise<void> => {
   ctx.at.connect(() => {})
   // wrong: read the changes on the handle its open gave, outside the handler
   ctx.at.changes()
+  // wrong: read the past on the handle its open gave, outside the handler
+  await ctx.at.past(-1)
   // wrong: Argument of type 'string' is not assignable to parameter of type 'number'
   await ctx.at.stock.set('five')
 }
@@ -172,10 +186,62 @@ await fero<Part>('parts', { server: true, check: (next) => (next?.stok ?? 0) >= 
 parts.data.sum('stock')
 const visits = await fero<typeof stream>('visits')
 const stream = await fero<{ page: string }>('visits', { server: true, rows: false })
+// wrong: Property 'links' does not exist on type 'ServerClusterValue'
+stream.cluster.value.links
 // wrong: a stream keeps no rows (rows: false): read its log with changes()
 await visits.data.get()
 // wrong: a stream keeps no rows (rows: false): read its log with changes()
 visits.data.ada.connect(() => {})
+// wrong: a stream keeps no rows (rows: false): read its log with changes()
+await visits.data.ada.past(-1)
 // wrong: Did you mean to write 'page'?
 await visits.data.ada.set({ pag: '/' })
-void [n, p, handler]
+const untyped: { page: string } = (await fero<{ page: string }>('visits', { rows: false })).data.ada.set({ page: '/' }) as never
+
+// ---- Rows in groups ----
+type Msg = { by: string, text: string }
+const talk = await fero<Msg>('talk', { rows: 'grouped' })
+const general = talk.data.general
+// wrong: Type 'string' is not assignable to type 'Msg'
+await general.set({ m1: 'hi' })
+// wrong: Type 'string' is not assignable to type 'Msg'
+await general.set({ by: 'ana', text: 'hi' })
+// wrong: a ttl and a while are the row's: give them where the row is set
+await general.set({}, { ttl: '1h' })
+// wrong: a ttl is the row's: touch the row
+await general.touch()
+// wrong: a room has no version of its own: read one of its rows with it, room[key].get({ version: true })
+await general.get({ version: true })
+// wrong: Did you mean 'text'?
+await general.m1.txt.get()
+// wrong: Argument of type 'number' is not assignable to parameter of type 'Msg'
+await talk.set(['general', 'm1'], 5)
+// wrong: Source has 1 element(s) but target requires 2
+await talk.set(['general'], { by: 'ana', text: 'hi' })
+// wrong: Source has 1 element(s) but target requires
+await talk.batch([{ key: ['general'], remove: true }])
+// wrong: the row has no such field
+await talk.at('general', 'm1', 'txt').get()
+// wrong: not built yet: work it out from the rows, in connect(rows => ...)
+general.length()
+// wrong: Type 'string' is not assignable to type 'true'
+await fero<Msg>('talk', { rows: 'rooms' })
+const talks = await fero.of<Msg>()('talks', { rows: 'grouped', methods: {
+  say: { at: 'partition', run: (text: string, ctx) => ctx.at[ctx.id()].set({ by: 'ana', text }) },
+  edit: { at: 'row', run: (text: string, ctx) => ctx.at.text.set(text) },
+} })
+const talker = await fero<typeof talks>('talks')
+// wrong: Property 'say' does not exist
+await talker.data.general.m1.say('hi')
+// wrong: is not callable
+await talker.data.general.edit('hi')
+// wrong: this resource has methods, so a client changes it through them alone: call one
+await talker.data.general.remove()
+// wrong: fero.of<Row>()(name, { methods }) types both the rows and the methods
+await fero<Msg>('talks', { rows: 'grouped', methods: { say: { at: 'partition', run: () => 1 } } })
+const sold = await fero<Part>('sold', { server: true })
+// wrong: come with derive(source, target, fn, { rows: true })
+fero.derive(sold, stream, (e, { row }) => {})
+// wrong: each of its records has its whole value, e.value
+fero.derive(stream, sold, (e) => {}, { rows: true })
+void [n, p, handler, untyped]

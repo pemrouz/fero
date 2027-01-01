@@ -4,9 +4,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { FeroError, streamHex } from '../src/error.ts'
 import { type Ack, type Handle, ended } from '../src/handle.ts'
-import { DEEP } from '../src/key.ts'
 import { FROM, type Issued } from '../src/write.ts'
 import { MARK_STREAM } from '../src/codec/record.ts'
+import { GROUPED } from '../src/codec/answer.ts'
+import { KEYS } from '../src/opening.ts'
 import { slotOfText } from '../src/codec/slot.ts'
 import { op } from '../src/op.ts'
 import { answer, keyIn, manual, rejection, settle, settled, slotOfAsk, type Got } from './script.ts'
@@ -173,10 +174,10 @@ test('a handle says whether it was awaited: its promise is made at the first the
   assert.deepEqual([a.settled, a.awaited], [true, false], 'a refusal nobody awaited stays unawaited')
 })
 
-test('a name held at depth 2: a key\'s first two steps are its row, routed by the first (record-key.1)', async () => {
-  DEEP.add('deep')
+test('with its rows in groups, a key\'s first two steps are its row, routed by the first (record-key.1)', async () => {
   const { s } = await manual()
-  const g = s.client.resource('deep', ['a'])
+  s.shapes.set('deep', GROUPED)
+  const g = s.client.resource('deep', ['a'], [], KEYS, 'grouped')
   s.client.listen(g, () => undefined)
   await settle()
   const part = 'totals/1f'

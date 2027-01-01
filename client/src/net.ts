@@ -5,6 +5,8 @@ import { type Rt } from './data.ts'
 import { type FoldTally } from './fold.ts'
 import { type Resource } from './opens.ts'
 import { type Stream } from './stream.ts'
+import { type Outcomes, type Pulse } from './cluster.ts'
+import { type Guard } from './memory.ts'
 
 /**
  * The wait before another try: of a subscription sent away, of a hint whose link is lost, of an
@@ -49,6 +51,12 @@ export interface Net {
   lined(reader: unknown): boolean
   /** Resolves once the queue's line is short. */
   whenShort(): Promise<void>
+  /** Beats as what an app sees of the servers, the connections and its open links changes (cluster.ts). */
+  readonly pulse: Pulse
+  /** What bounds the wholes this process holds (memory.ts); null where nothing says what it uses. */
+  readonly guard: Guard | null
+  /** How its writes end, as an app sees them (cluster.ts). */
+  readonly outcomes: Outcomes
   /** An attempt of `s` was answered `lapsed`: its session has ended (2.7). */
   lapsed(s: Stream): void
   /** Runs `fire` at the first tick `ms` from now, unless the drop it gives is called first. */

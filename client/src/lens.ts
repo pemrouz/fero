@@ -6,8 +6,8 @@
 //
 // The verbs: `set(value, opts)`, `remove(opts)` and, on a row, `touch(opts)` (a row's new end, its
 // value kept) write; `get()` reads once, `connect()` keeps a value live (client.ts, reads.ts) and
-// `changes()` reads the log (log.ts); `at(...keys)` steps by keys app code holds (`lens.4`), and
-// `call(name, arg, opts)` calls a method by a name it holds (`methods.4`); `past` and `scan` are
+// `changes()` reads the log (changes.ts), `past()` what was there (past.ts); `at(...keys)` steps by keys app code holds (`lens.4`), and
+// `call(name, arg, opts)` calls a method by a name it holds (`methods.4`); `scan` is
 // refused `no-such-method` with no trip (2.11), and so is `batch`, which is the handle's
 // (`f.batch`, batch.ts), its hint naming it there. Any other called step is a method call (2.6),
 // its first argument the method's and its second the call's options, which the host checks
@@ -22,7 +22,7 @@ import { type FeroError, refused } from './error.ts'
 const PROBES = new Set(['then', 'toJSON', 'constructor', '$$typeof', 'asymmetricMatch', 'nodeType', 'subscribe'])
 
 /** The verbs a lens knows; any other called step is a method call. */
-const VERBS = new Set(['set', 'remove', 'touch', 'get', 'connect', 'changes', 'at', 'call'])
+const VERBS = new Set(['set', 'remove', 'touch', 'get', 'connect', 'changes', 'past', 'at', 'call'])
 
 /**
  * Verbs not built yet, refused where they are called, with no trip (2.11), each hint naming what
@@ -30,7 +30,6 @@ const VERBS = new Set(['set', 'remove', 'touch', 'get', 'connect', 'changes', 'a
  * `toString`, is not found in it.
  */
 const LATER: ReadonlyMap<string, string> = new Map([
-  ['past', 'past() reads a partition as it was, from the server\'s snapshots, which are not built yet: read its records with changes({ from }) meanwhile.'],
   ['scan', 'scan() reads every row once, in pages, which is not built yet: read the rows with get() or connect() meanwhile.'],
 ])
 
@@ -131,8 +130,10 @@ export interface LensHost {
   get(steps: readonly unknown[], args: readonly unknown[]): unknown
   /** `connect()` at `steps`: a live link's handle. A refusal at issue throws. */
   connect(steps: readonly unknown[], args: readonly unknown[]): unknown
-  /** `changes(opts)` at `steps`: a log reader (log.ts). A refusal at issue throws. */
+  /** `changes(opts)` at `steps`: a log reader (changes.ts). A refusal at issue throws. */
   changes(steps: readonly unknown[], args: readonly unknown[]): unknown
+  /** `past(pos, opts)` at `steps`: a promise of what was there (past.ts). */
+  past(steps: readonly unknown[], args: readonly unknown[]): unknown
 }
 
 /** Where the verb of a called lens sits: its last step. */
@@ -200,6 +201,7 @@ export const lens = (host: LensHost, path: readonly string[]): unknown => {
         case 'get': return host.get(steps, args)
         case 'connect': return host.connect(steps, args)
         case 'changes': return host.changes(steps, args)
+        case 'past': return host.past(steps, args)
         case 'at': return at(host, steps, args)
         // `lens.call(name, arg, opts)` is `lens.name(arg, opts)` (`methods.4`). Off, it calls a method named `call`.
         case 'call': return rule('methods.4', on, false) ? host.call(steps, args[0], args[1], args[2]) : host.call(steps, verb, args[0], args[1])

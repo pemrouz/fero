@@ -1,6 +1,6 @@
 # The debugger: its design
 
-This page is the design of `fero debug`, the tool that answers "why is this row like this?", for all its stages. Section 1 is what a person sees. Section 3 says what works at which stage. It is not built. An early tool that builders run from the repo is, on its own page ([DEBUGGER.md](../spec/DEBUGGER.md)); its parts move here with their tests.
+This page is the design of `fero debug`, the tool that answers "why is this row like this?", for all its stages. Section 1 is what a person sees. Section 3 says what works at which stage. Of it the reader of a server's folder is built ([log.ts](log.ts): the lines, and a row as it was); section 6 says what is next. An early tool that builders run from the repo has its own page ([DEBUGGER.md](../spec/DEBUGGER.md)); its parts move here with their tests.
 
 What sits beside it:
 
@@ -126,18 +126,45 @@ The first two a server writes for its own safety and replay; a saved call is cut
 
 ```ts
 interface Source {
-  lines(ask: { row?: string, words?: string[], after?: number, last?: number }): AsyncIterable<Line>
-  story(line: number): Promise<Step[]>
-  row(line: number): Promise<Row>
-  call(line: number): Promise<SavedCall>
+  lines(ask: { table?: string, row?: Step[], words?: string[], last?: number }): Line[]
+  story(line: Line): Happened[]
+  row(at: Place): { row: unknown, prev: unknown }
+  call(at: Place): SavedCall
 }
 ```
+
+A line is named by its place in the log, `{ table, group, index, k }`: its group's entry and its own place in that. A place never changes, so an answer kept, or asked of another server, means the same line. The `#4` a person types is the command's own count of what it printed.
 
 Four questions, all of them reads. A folder answers them, stopped or running; so does a saved call, for its one line; so does a reader beside a server on another machine (2.7). What is above the four, the words and the text, does not know which it has.
 
 ### 2.3 The list needs no replay
 
 A line comes from the log's rows in the server's journal, and its asker and its time from the recording's frames. Nothing is replayed. So the list opens at once, works while the server runs, and works when the recording's start is gone. A row is on the list once a commit covers it.
+
+**How a folder is read** ([disk.ts](disk.ts)). As DISK 2.11 says: each group's newest `start` names which lines count, and the highest hold is looked at again after, since a take meanwhile makes another `start` say so. The files are walked once, by their rows' heads; a batch is read when a line of it is asked for. Files only grow, so a later look goes on from where the last one ended. An entry is a line once a commit its folder knows covers it. Of several folders each group's log is their union: copies agree up to a commit. A part of the log a `start` names and that is not there ends the read and is named, never passed over.
+
+**Order.** A group's lines are in its log's order. Two groups have none between them, so their lines are told by their leaders' clocks, a batch at a time.
+
+**Who asked** ([tape.ts](tape.ts)). Each copy of a write or a call is an input of the server it came to, so it is on that server's recording as it came: from its own code, over a client's link, or passed on by another server. Table, stream, slot and number (`stream-numbers.2`) name it there and in the log alike. Only the recording's files about a line's time are read, and of those only where each ask is, so a recording of 1 GiB opens as fast as a small one.
+
+**What a method on a row wrote** is in the log in the leader's own stream, with no word of the call (`stream-numbers.12`). Its server handed those writes down with the call's end ([ends.ts](ends.ts)), and a line's time is that server's, to the tick. So the line's call is the one whose last end wrote the row in that tick. Where several did, they are taken in their order, if each write left a line; else the call is not known, and not guessed. The end says what the method returned, or why it refused.
+
+**A story** is told from inputs alone, each step by the clock of the server it happened on:
+
+| Step | What says so |
+|---|---|
+| asked | the ask, on the recording of the server it came to; a resend is a step of its own |
+| passed on | the same copy on the recording of another server, over the first one's link |
+| told | that server's answer, back on the first one's recording |
+| ended | the last end of the call's method on a row, on the recording of the row's leader |
+| logged | the line itself. Who led is who sent the others the entry in its own term; with no other server's folder, the server that voted for itself and was sent nothing |
+| copied | the leader's frame, on the recording of each server that wrote it |
+
+A server killed hard takes the last 200 ms of its recording with it (RECORDER 2.4), so a step may be known only by what another server saw of it. What nobody recorded is not there, and never guessed.
+
+**A row as it was** is the client's own fold (`client/src/fold.ts`) over that row's lines, from the last one before it that wrote it whole. It is the one path every reader's rows take, so the debugger shows what an app saw.
+
+*(Measured on the cloud box beside other work, so provisional: a folder of 100,000 writes opens in 7 ms, its last 50 lines take 3, every line of one row 11, and all 100,000 a quarter of a second. Who asked for the last 50 takes as long again the first time, for a recording of 27 MB, then nothing to speak of.)*
 
 Replaying the kernel (RECORDER 2.7) stays the proof that a recording is whole, and the way to a fault inside fero. It is `fero debug <folder> --check`, never a step of the list.
 
@@ -209,7 +236,7 @@ Nothing asks for a change in the kernel now.
 
 The bars are fixed here, before the code.
 
-1. **The list is the log.** On the world's `base` seeds 1 to 3, and a real run with a leader killed, the list has each record some two copies hold and a commit covers, once, and equals the early tool's, which replays.
+1. **The list is the log** ([test/log.test.ts](test/log.test.ts) and [test/world.test.ts](test/world.test.ts)). On the world's `base` seeds 1 to 3, and a real run with a leader killed, the list has each record some two copies hold and a commit covers, once, and equals the early tool's, which replays.
 2. **Every call the same.** On `methods` traces and a real run with a kill, each call that reads no clock of its own replays the same, saved to a file and run in a new process that has nothing else. For methods that act alone, each try of each call, checks byte for byte.
 3. **A change is caught.** A planted change in a handler makes exactly the calls it touches differ, and no other.
 4. **Watching costs nothing.** On a steady load with the debugger attached every other 4 seconds, the calls a second and the p99 with it are within 3 % of those without, on the laptop. A live line is at most 250 ms late.
@@ -219,7 +246,7 @@ The bars are fixed here, before the code.
 
 ## 6. Order of work
 
-1. **D1, one library.** `debug/` with the folder source: the list with no replay, a story, a row; the early tool's tests kept.
+1. **D1, one library.** `debug/` with the folder source: the list with no replay, a story, a row; the early tool's tests kept. *Built.*
 2. **D2, calls.** A call cut out of a recording, run again, saved; changed code; nothing outside. It needs the methods in full, and tries need methods that act alone.
 3. **D3, the command.** `fero debug` on folders, running ones and saved calls, `watch`, `--json`. The words are settled with the owner first.
 4. **D4, a long life.** RECORDER 2.13.
@@ -231,7 +258,7 @@ D1 waits for nothing.
 
 ### 7.1 The builder's
 
-- **1. How a row's older value is made**: `data`'s own fold over the log, in the debugger's process, or the kernel's rows through the WASM build. Closes at D1, by which is one path with the server's.
+- **1. Closed** (2.3): a row's older value is the client's own fold over the log, in the debugger's process.
 - **2. A read too big to keep.** A handler that reads 50 MB would put it on the recording. The lean: past 64 KiB, its digest and the versions it read, and a replay takes the rows from the log. Closes at D4.
 
 ### 7.2 The owner's

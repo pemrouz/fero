@@ -3,6 +3,8 @@
 
 use alloc::string::String;
 
+use rule::rule;
+use wire::answer::Shape;
 use wire::num::ix;
 use wire::slot::{SLOTS, SPLIT};
 
@@ -90,6 +92,13 @@ pub(crate) struct Resource {
     pub(crate) woke: bool,
     /// Set while another server start holds the table (`lost.rs`).
     pub(crate) lost: Option<crate::lost::Lost>,
+    /// What rows it holds, as this server's open says, and as its log says
+    /// once its settings record is applied here (`resource-shape.1`).
+    pub(crate) said: Shape,
+    pub(crate) shape: Shape,
+    /// Whether its kind 10 waits for that record: this server founds it
+    /// not, and boot did not say that the journal holds its first entry.
+    pub(crate) unheard: bool,
 }
 
 /// The other group of a resource, as its thread's hand-offs tell it
@@ -106,8 +115,26 @@ pub(crate) struct Other {
 }
 
 impl Resource {
+    /// Whether its log says other rows than this server's open
+    /// (`resource-shape.1`): its kind 10 goes at once and the main thread
+    /// closes it, and till then this copy, whose rows the open's word made,
+    /// serves none and judges nothing.
+    pub(crate) fn differs(&self) -> bool {
+        self.said != self.shape
+    }
+
+    /// Its log's settings record, once applied, says what rows it holds.
+    pub(crate) fn hears(&mut self) {
+        if let Some(s) = self.homes.as_ref().and_then(|h| h.home.settings()) {
+            // Off, the open's own word stays.
+            self.unheard = false;
+            self.shape = rule!("resource-shape.1", crate::line::shape_of(&s.options), off = self.said);
+        }
+    }
+
     /// Whether every group this Node holds is held and applied and the
-    /// kind 10 item is not queued yet (`open.2`'s Rust half). Under
+    /// kind 10 item is not queued yet (`open.2`'s Rust half), its log's word
+    /// known. Under
     /// `Threads::Group` only the home thread gives kind 10, once group 1's
     /// half has come too (form 5).
     pub(crate) fn ready(&self) -> bool {
@@ -115,9 +142,10 @@ impl Resource {
         let both = match &self.groups {
             [Some(_), Some(_)] => true,
             [Some(_), None] => self.other.half.is_some(),
-            _ => false,
+            _ => return false,
         };
-        !self.opened && (self.woke || (applied && both && self.founds == crate::opens::Founds::No))
+        let whole = applied && both && !self.unheard && self.founds == crate::opens::Founds::No;
+        !self.opened && (self.woke || self.differs() || whole)
     }
 
     /// Whether a change a group here applied waits for a gather.

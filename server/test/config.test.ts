@@ -416,6 +416,25 @@ test('T4: a server reads the keys that tune it from any layer, each in its range
   isConfig(settings(BASE, sources(twice)), /holds one key twice, as spin\.us and spin\.us/)
 })
 
+test('T4: memory is the process\'s, for a server and for a client, from any layer: a size from 128MB, in bytes (spec/MEMORY.md pick 10)', () => {
+  const client = (call: Record<string, unknown>, m: Made = {}): unknown => notError(openConfig('orders', call, false, sources(m)) as OpenConfig).memory()
+  const file = { files: { '/w/app/package.json': '{}', [PROJECT_FILE]: opt({ memory: '4GB' }) } }
+  for (const [call, m, want] of [
+    [{}, file, 2 ** 32], [{}, { ...file, env: { FERO_MEMORY: '128MB' } }, 2 ** 27], [{ memory: '1.5GB' }, { ...file, env: { FERO_MEMORY: '128MB' } }, 1.5 * 2 ** 30],
+    [{ memory: '1GB' }, { argv: ['--fero.memory=2GB'] }, 2 ** 31],
+  ] as [Record<string, unknown>, Made, number][]) {
+    assert.equal(client(call, m), want)
+    assert.deepEqual(notError(settings({ ...BASE, ...call }, sources(m))), { ...BASE, memory: want })
+  }
+  assert.equal(client({}), null)
+  assert.equal('memory' in notError(settings(BASE, sources())), false)
+  for (const bad of ['127MB', '2', 2 ** 31, 'all', -1]) {
+    isConfig(client({ memory: bad }), /memory .* from the call: it must be a size from 128MB/)
+    isConfig(settings({ ...BASE, memory: bad }, sources()), /memory .* from the call: it must be a size from 128MB/)
+  }
+  isConfig(openConfig('orders', {}, false, sources({ env: { FERO_ORDERS_MEMORY: '1GB' } })), /memory from FERO_ORDERS_MEMORY, a name's rung/)
+})
+
 test('T4: a client\'s open reads linger.ms and connect.wait from every layer and the name rung, each in its range; the call\'s own the client reads (spec/READS.md pick 15; 7.3 item 46)', () => {
   const keys = (name: string, call: Record<string, unknown>, s: Sources): unknown => {
     const c = openConfig(name, call, false, s)
@@ -789,6 +808,9 @@ test('T7: a key in an open\'s call unlike one the process\'s server runs with is
   isConfig(beside({ hosts: ['a:1'] }, { server }), /hosts \["a:1"\], while this process runs with hosts \["a:1","b:2"\]/)
   isConfig(beside({ project: 'other' }, { server }), /project "other", while this process runs with project "shop"/)
   isConfig(beside({ link: { threads: 4 } }, { server }), /link\.threads 4, while this process runs with link\.threads 2/)
+  isConfig(beside({ memory: '2GB' }, { server }), /memory 2\.0 GB, while this process runs with no memory/)
+  isConfig(beside({ memory: '2GB' }, { client: { project: 'shop', memory: 2 ** 30 } }), /memory 2\.0 GB, while this process runs with memory 1\.0 GB/)
+  assert.equal(beside({ memory: '1GB' }, { server: null, client: { project: 'shop', memory: 2 ** 30 } }), null)
   isConfig(beside({ spin: { us: 5 } }, { server }), /spin\.us 5, while this process runs with no spin\.us/)
   assert.equal(beside({ ...RUNS, link: { threads: 2 } }, { server }), null, 'the same again')
   assert.equal(beside({}, { server }), null, 'or none')
@@ -824,7 +846,7 @@ test('T8: under a world with the seam\'s sources, FERO_SERVER makes a bare open 
   })
   // A client's hosts from a variable, or a flag, are the seeds its client is given.
   const seen: [string, unknown][] = []
-  const client = { resource: (name: string, seeds: unknown) => { seen.push([name, seeds]); return { name } }, listen: () => {} }
+  const client = { resource: (name: string, seeds: unknown) => { seen.push([name, seeds]); return { name } }, listen: () => {}, says: () => null }
   useClient(client as unknown as Client)
   try {
     sourcesSeam(sources({ env: { FERO_HOSTS: 'a:1', FERO_ORDERS_HOSTS: 'o:1, o:2' } }))
@@ -858,7 +880,7 @@ test('T8: under a world with the seam\'s sources, FERO_SERVER makes a bare open 
 
 test('T8: a client\'s hosts from a variable or a flag pass over the call\'s rendezvous; the call\'s own hosts beside it are refused (SURFACE 5.7)', async () => {
   const seen: unknown[][] = []
-  const client = { resource: (...a: unknown[]) => { seen.push(a); return { name: a[0] } }, listen: () => {} }
+  const client = { resource: (...a: unknown[]) => { seen.push(a); return { name: a[0] } }, listen: () => {}, says: () => null }
   useClient(client as unknown as Client)
   try {
     sourcesSeam(sources({ env: { FERO_HOSTS: 'a:1' } }))
@@ -878,7 +900,7 @@ test('T8: a client\'s hosts from a variable or a flag pass over the call\'s rend
 
 test('T8: a client\'s reading keys from a variable or a flag reach its client, over the call\'s (spec/READS.md pick 15)', async () => {
   const seen: unknown[][] = []
-  const client = { resource: (...a: unknown[]) => { seen.push(a); return { name: a[0] } }, listen: () => {} }
+  const client = { resource: (...a: unknown[]) => { seen.push(a); return { name: a[0] } }, listen: () => {}, says: () => null }
   useClient(client as unknown as Client)
   try {
     sourcesSeam(sources({ env: { FERO_LINGER_MS: '0' }, argv: ['--fero.orders.connect.wait=2s'] }))
@@ -965,7 +987,7 @@ const LEFT = (rel: string): boolean => rel === 'client/src/rule-env.ts' || /(^|\
  * The members of `process` the product reads today, none of them config: any other member, and
  * `process` taken whole, are reads the scan names.
  */
-const MEMBERS = new Set(['on', 'prependListener', 'off', 'exit', 'platform', 'arch', 'dlopen', 'listenerCount', 'execPath', 'pid', 'kill', 'nextTick'])
+const MEMBERS = new Set(['on', 'prependListener', 'off', 'exit', 'platform', 'arch', 'dlopen', 'listenerCount', 'execPath', 'pid', 'kill', 'nextTick', 'memoryUsage'])
 
 /** The reads in one file's text, comments masked, each where it starts and what it is. */
 const readsIn = (text: string, strings: Uint8Array): [number, string][] => {

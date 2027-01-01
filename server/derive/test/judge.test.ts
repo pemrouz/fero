@@ -10,10 +10,12 @@ import { type AskWrite } from '../../../client/src/codec/ask.ts'
 import { slotOfText } from '../../../client/src/codec/slot.ts'
 import { versionText } from '../../../client/src/codec/version.ts'
 import { Copy } from './copy.ts'
-import { SRC, Source, set } from './source.ts'
+import { SRC, Source, field, gone, set } from './source.ts'
 import { homeSlot } from '../issue.ts'
 import { type MarkAt } from '../marks.ts'
 import { type Given, type Loop, start } from '../derive.ts'
+import { type Around } from '../rows.ts'
+import { type Change } from '../../../client/src/codec/change.ts'
 
 const TARGET = 'totals'
 const NAME = 'by-day'
@@ -97,14 +99,14 @@ interface Server {
 }
 
 /** Derives on a server: its first loop, or the next once the one before has stopped. */
-const again = ({ s, g, t, src, said }: Omit<Server, 'loop'>, fn: (e: Given, t: Opened) => unknown): Loop => start({
+const again = ({ s, g, t, src, said }: Omit<Server, 'loop'>, fn: (e: Given, t: Opened, rows?: Around) => unknown, grouped: false | null = null): Loop => start({
   client: s.client, target: s.client.resource(TARGET, ['a']), local: g.local,
-  source: { name: 'orders', id: SRC, groups: 2 }, feed: src, fn: (e) => fn(e, t), name: NAME,
+  source: { name: 'orders', id: SRC, groups: 2 }, feed: src, fn: (e, rows) => fn(e, t, rows), name: NAME, grouped,
   print: () => undefined, say: (line) => { said.push(line) },
 })
 
 /** A server that derives. */
-const deriver = async (judge: Judge, fn: (e: Given, t: Opened) => unknown): Promise<Server> => {
+const deriver = async (judge: Judge, fn: (e: Given, t: Opened, rows?: Around) => unknown, grouped: false | null = null): Promise<Server> => {
   const s = new Script()
   const t = await opened(s, TARGET)
   s.auto.writes = false
@@ -113,7 +115,7 @@ const deriver = async (judge: Judge, fn: (e: Given, t: Opened) => unknown): Prom
   const said: string[] = []
   g.marks = judge.marks()
   const w = { s, g, t, src, said, answers: [], judged: 0 }
-  return { ...w, loop: again(w, fn) }
+  return { ...w, loop: again(w, fn, grouped) }
 }
 
 /** The asks to the target the leader has not judged, in the order sent. */
@@ -235,20 +237,42 @@ const KEYS = ['k0', 'k1', 'k2', 'k3']
  * One seed: one server or two derive under one name while the source grows. The leader judges late
  * and answers in any order, answers are lost, the disk fills and frees, `fn` throws now and then,
  * a server dies with asks under way, and a deriver is stopped and derives again on its client.
+ * With `rows`, the source's rows are set, written in part and removed, and `fn` must be given each
+ * record's row after and before as a plain fold has them, whichever life runs it.
  */
-const chaos = async (seed: number): Promise<void> => {
+const chaos = async (seed: number, rows = false): Promise<void> => {
   const roll = dice(seed)
   const judge = new Judge()
   const want: string[] = []
-  const batches: [number, number, string][] = []
+  const batches: [number, Change][] = []
+  /** The source's rows now, and each record's row after and before it. */
+  const table = new Map<string, Readonly<Record<string, number>>>()
+  const around = new Map<string, { row: unknown, prev: unknown }>()
+  const grouped = rows ? false : null
+  const drawn = (k: string, v: number): Change => {
+    const how = table.has(k) ? roll(5) : 0
+    return how < 2 ? set(k, { n: v }) : how === 2 ? gone(k) : how === 3 ? gone(k, 'm') : field(k, v % 2 === 0 ? 'n' : 'm', v)
+  }
+  const put = (k: string, { type, path: [f], value }: Change): { row: unknown, prev: unknown } => {
+    const prev = table.get(k)
+    const { [String(f)]: _, ...rest } = prev ?? {}
+    const row = f === undefined ? value as Readonly<Record<string, number>> | undefined : type === 'remove' ? rest : { ...rest, [f]: value as number }
+    if (row === undefined) table.delete(k)
+    else table.set(k, row)
+    return { row, prev }
+  }
   const seqs = new Map<number, number>()
   let calm = false
   let runs = 0
-  const fn = async (e: Given, t: Opened): Promise<void> => {
+  /** What a record's writes are planned from. */
+  const seenIn = (a: { row: unknown, prev: unknown }): number => (((a.row as { n?: number } | undefined)?.n ?? 1) * 7 + ((a.prev as { n?: number } | undefined)?.n ?? 3)) % 1000
+  const fn = async (e: Given, t: Opened, given?: Around): Promise<void> => {
     runs++
+    if (rows) assert.deepEqual({ ...given }, around.get(`${e.partition} ${e.version}`), `seed ${seed}: the row after and before ${e.partition}'s record ${e.version}`)
+    const value = rows ? seenIn(given as Around) : e.value as number
     const fails = !calm && roll(25) === 0
     const waits = !calm && roll(6) === 0
-    for (const [i, p] of plan(e.value as number).entries()) {
+    for (const [i, p] of plan(value).entries()) {
       if (fails && i === 1) break
       const opts = p.version === null ? { from: e } : { from: e, if: { version: versionText(0, p.version) } }
       const h = p.value === null ? t.remove([p.row, p.field], opts) : t.set([p.row, p.field], p.value, opts)
@@ -258,8 +282,8 @@ const chaos = async (seed: number): Promise<void> => {
     if (fails) throw new Error('fn threw')
   }
   const make = async (): Promise<Server> => {
-    const w = await deriver(judge, fn)
-    for (const [group, v, k] of batches) w.src.commit(group, [set(k, v)])
+    const w = await deriver(judge, fn, grouped)
+    for (const [group, c] of batches) w.src.commit(group, [c])
     return w
   }
   const servers = [await make()]
@@ -303,9 +327,12 @@ const chaos = async (seed: number): Promise<void> => {
       const v = roll(1000)
       const q = (seqs.get(s) ?? 0) + 1
       seqs.set(s, q)
-      for (const p of plan(v)) want.push(`${s}:${q} ${plannedText(p)}`)
-      batches.push([s < 2048 ? 0 : 1, v, k])
-      for (const w of servers) w.src.commit(s < 2048 ? 0 : 1, [set(k, v)])
+      const c = rows ? drawn(k, v) : set(k, v)
+      const a = rows ? put(k, c) : null
+      if (a !== null) around.set(`${k} ${versionText(0, q)}`, a)
+      for (const p of plan(a === null ? v : seenIn(a))) want.push(`${s}:${q} ${plannedText(p)}`)
+      batches.push([s < 2048 ? 0 : 1, c])
+      for (const w of servers) w.src.commit(s < 2048 ? 0 : 1, [c])
     }
     if (roll(12) === 0) judge.full = !judge.full
     const n = roll(servers.length)
@@ -316,7 +343,7 @@ const chaos = async (seed: number): Promise<void> => {
       servers[n] = await make()
     } else if (how === 1) {
       await w.loop.stop()
-      servers[n] = { ...w, loop: again(w, fn) }
+      servers[n] = { ...w, loop: again(w, fn, grouped) }
     }
     const ghost = ghosts[roll(ghosts.length + 1)]
     if (ghost !== undefined && ghost.length > 0) judge.ask(ghost.shift() as Got)
@@ -340,4 +367,8 @@ test('under faults of every kind, each write of each record is judged once, and 
   // In these a write is refused for want of disk in the turn that sends the slot's next write:
   // passed over as a hole, it was lost (stream-numbers.2).
   for (const seed of [268, 397, 419, 435, 586]) await chaos(seed)
+})
+
+test('with rows, fn is given each record\'s row after and before it, the same in every life that runs it (derive-rows.1, derive-rows.2)', async () => {
+  for (let seed = 1; seed <= 30; seed++) await chaos(seed, true)
 })

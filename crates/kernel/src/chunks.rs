@@ -21,9 +21,12 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use wire::num::{ix, len32};
+use wire::Reader;
 
-use crate::index::ID_MAX;
-use crate::place::Place;
+use crate::big::Big;
+use crate::index::{Key, ID_MAX};
+use crate::place::{KeyWords, Place};
+use crate::rooms::Rooms;
 
 /// The bits of a row number that name a place in its chunk.
 pub const CHUNK_BITS: u32 = 10;
@@ -146,42 +149,73 @@ impl Chunks {
 /// order it took them, and how many of their places it has given out.
 /// Places are given in order and none is given back alone (`row-store.7` is
 /// slice 3); the region's go back together ([`Share::back`]).
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Share {
     mine: Vec<u32>,
     given: u32,
-    /// Whether a key given a place has more than one step.
-    rooms: bool,
+    /// Keys the rooms' index.
+    key: Key,
+    /// Each room's places, once a key of two steps was given one: a
+    /// resource's rows are all of one step or all in groups
+    /// (`resource-shape.1`).
+    rooms: Option<Rooms>,
 }
 
 impl Share {
     /// Its list's room in bytes, when the tally is built (CP1).
     #[cfg(feature = "tally")]
     pub(crate) fn room(&self) -> u64 {
-        crate::tally::cap(&self.mine)
+        crate::tally::cap(&self.mine) + self.rooms.as_ref().map_or(0, Rooms::room)
     }
 
-    /// A share with no chunk yet.
+    /// A share with no chunk yet, its group's hashes keyed by `key`.
     #[must_use]
-    pub fn new() -> Share {
-        Share::default()
+    pub fn new(key: Key) -> Share {
+        Share { mine: Vec::new(), given: 0, key, rooms: None }
     }
 
     /// The row number of the region's next unused place, for `key`'s bytes
     /// (SHAPES 5.1's row-key list, its count first), taking a new chunk
-    /// from `chunks` when the region's last one is full.
+    /// from `chunks` when the region's last one is full. A key of two steps
+    /// goes in its room, `big` the region's long rows, whose keys tell it.
     ///
     /// # Panics
     /// Past [`CHUNKS_MAX`] chunks in the resource.
-    pub fn give(&mut self, chunks: &mut Chunks, key: &[u8]) -> u32 {
+    pub fn give(&mut self, chunks: &mut Chunks, big: &Big, key: &[u8]) -> u32 {
         let k = self.given >> CHUNK_BITS;
         if k == len32(&self.mine).unwrap_or(u32::MAX) {
             self.mine.push(chunks.take(self.mine.last().copied()));
         }
         let row = Chunks::row(self.mine[ix(k)], self.given);
+        if key.first() != Some(&1) {
+            let start = room_of(key);
+            let Share { mine, given, key, rooms } = self;
+            rooms.get_or_insert_with(|| Rooms::new(*key)).add(*given, &start[1..], within(mine, chunks, big, start));
+        }
         self.given += 1;
-        self.rooms |= key.first() != Some(&1);
         row
+    }
+
+    /// The first place, at `from` or past it, of the room whose partition's
+    /// key is `one`, a count and a step: its number, or none past its last.
+    /// `from` costs one look when it is the room's own.
+    pub(crate) fn room_from(&self, chunks: &Chunks, big: &Big, one: &[u8], from: u32) -> Option<u32> {
+        let rooms = self.rooms.as_ref()?;
+        let is = within(&self.mine, chunks, big, one);
+        if from != 0 && from < self.given && is(from) {
+            return Some(from);
+        }
+        let mut at = rooms.first(&one[1..], is);
+        while at.is_some_and(|k| k < from) {
+            at = at.and_then(|k| rooms.after(k));
+        }
+        at
+    }
+
+    /// The place after the room's place `k` in its room, none after its
+    /// last.
+    pub(crate) fn room_after(&self, k: u32) -> Option<u32> {
+        self.rooms.as_ref()?.after(k)
     }
 
     /// Gives every chunk of the region back, its places with them: the
@@ -200,12 +234,10 @@ impl Share {
         self.given
     }
 
-    /// Whether a partition may hold more than one row: a key given a place
-    /// has more than one step. With none, a partition is one row, found by
-    /// its key (client/DESIGN.md 2.10, "A picture across steps").
-    #[must_use]
-    pub fn rooms(&self) -> bool {
-        self.rooms
+    /// Whether its rows are in rooms. With none, a partition is one row,
+    /// found by its key.
+    pub(crate) fn has_rooms(&self) -> bool {
+        self.rooms.is_some()
     }
 
     /// Whether the region has given the place of row number `row`: its
@@ -240,6 +272,21 @@ impl Share {
         let n = k.checked_mul(CHUNK)? + (row & (CHUNK - 1));
         (n < self.given).then_some(n)
     }
+}
+
+/// The bytes each key of `key`'s room starts with: its count and its first
+/// step. A key was read strictly, so they read.
+fn room_of(key: &[u8]) -> &[u8] {
+    let start = Reader::new(key);
+    let mut r = start;
+    r.varint().and_then(|_| r.step()).map_or(key, |_| r.since(start))
+}
+
+/// Whether a place, by its number in the chunks `mine`, holds a key of the
+/// room whose step is the one in `start`, after its count.
+fn within<'a>(mine: &'a [u32], chunks: &'a Chunks, big: &'a Big, start: &'a [u8]) -> impl Fn(u32) -> bool + 'a {
+    let words = KeyWords::room(start);
+    move |k| chunks.place(Chunks::row(mine[ix(k >> CHUNK_BITS)], k)).starts(big, &words)
 }
 
 /// The fault of a row number whose chunk was never taken.

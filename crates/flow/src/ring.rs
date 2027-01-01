@@ -31,7 +31,7 @@ use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 
-use wire::batch::{Batch, Checked};
+use wire::batch::{Batch, Checked, EMPTY, HEAD};
 use wire::crc::crc32;
 use wire::num::{ix, len64};
 
@@ -102,9 +102,6 @@ pub(crate) struct Entry {
     /// The mark of the strict read that took them, so a part's walk opens
     /// them and does not read them again.
     pub(crate) checked: Checked,
-    /// Where its records start in `batch`, and how many bytes they take.
-    pub(crate) records_at: u64,
-    pub(crate) records_len: u64,
     /// SHAPES 5.3 field 8: how many records.
     pub(crate) count: u32,
     /// SHAPES 5.3 field 6: its writer time, milliseconds since 1970.
@@ -137,8 +134,6 @@ impl Entry {
             index,
             batch: batch.to_vec(),
             checked: b.checked(),
-            records_at: u64::from(wire::batch::HEAD),
-            records_len: len64(b.records_bytes()),
             count: b.count(),
             time: b.head().time,
             touched,
@@ -149,9 +144,19 @@ impl Entry {
         }
     }
 
+    /// How many bytes its records take: all but the batch's head and CRC.
+    pub(crate) fn records_len(&self) -> u64 {
+        len64(&self.batch).saturating_sub(EMPTY.into())
+    }
+
     /// The records' bytes.
     pub(crate) fn records(&self) -> &[u8] {
-        slice(&self.batch, self.records_at, self.records_len)
+        slice(&self.batch, HEAD.into(), self.records_len())
+    }
+
+    /// Whether it holds a record of `slot`.
+    pub(crate) fn touches(&self, slot: u16) -> bool {
+        self.touched.binary_search_by_key(&slot, |t| t.slot).is_ok()
     }
 
     /// The records' CRC, working it out if no run has yet; whether this
@@ -234,11 +239,22 @@ impl Entry {
     }
 }
 
+/// Whether an entry of the ring touched `slot`, when one is named.
+fn of((slots, e): &(u64, Rc<Entry>), slot: Option<u16>) -> bool {
+    slot.is_none_or(|s| slots & bit(s) != 0 && e.touches(s))
+}
+
+/// The bit of `slot` in an entry's 64. Two slots may share one.
+fn bit(slot: u16) -> u64 {
+    1 << (slot % 64)
+}
+
 /// A group's ring.
 #[derive(Debug)]
 pub(crate) struct Ring {
-    /// The entries, oldest first.
-    entries: VecDeque<Rc<Entry>>,
+    /// The entries, oldest first, each with [`bit`] of every slot it
+    /// touched: a walk for one slot passes the others without a look at them.
+    entries: VecDeque<(u64, Rc<Entry>)>,
     /// The number the next entry takes.
     next: u64,
     /// What the cap counts of the entries held: each one's cost.
@@ -257,31 +273,45 @@ impl Ring {
 
     /// The number of the oldest entry held, or the end when none is.
     pub(crate) fn first(&self) -> u64 {
-        self.entries.front().map_or(self.next, |e| e.n)
+        self.entries.front().map_or(self.next, |e| e.1.n)
     }
 
     /// The log index of the oldest entry held, if any is.
     pub(crate) fn first_index(&self) -> Option<u64> {
-        self.entries.front().map(|e| e.index)
+        self.entries.front().map(|e| e.1.index)
     }
 
     /// The number of the first entry at or past log index `index`, or the
     /// end when none is.
     pub(crate) fn at_index(&self, index: u64) -> u64 {
-        let k = self.entries.partition_point(|e| e.index < index);
-        self.entries.get(k).map_or(self.next, |e| e.n)
+        let k = self.entries.partition_point(|e| e.1.index < index);
+        self.entries.get(k).map_or(self.next, |e| e.1.n)
     }
 
     /// The entry numbered `n`, while the ring holds it.
     pub(crate) fn get(&self, n: u64) -> Option<&Rc<Entry>> {
         let k = n.checked_sub(self.first())?;
-        self.entries.get(wire::num::ix64(k))
+        self.entries.get(wire::num::ix64(k)).map(|e| &e.1)
     }
 
     /// The entries from number `n` on, oldest first.
     pub(crate) fn from(&self, n: u64) -> impl Iterator<Item = &Rc<Entry>> {
         let skip = n.saturating_sub(self.first());
-        self.entries.iter().skip(wire::num::ix64(skip))
+        self.entries.range(wire::num::ix64(skip).min(self.entries.len())..).map(|e| &e.1)
+    }
+
+    /// Of the entries from number `n` on, oldest first, those that touched
+    /// `slot` when one is named.
+    pub(crate) fn touching(&self, n: u64, slot: Option<u16>) -> impl Iterator<Item = &Rc<Entry>> {
+        let skip = wire::num::ix64(n.saturating_sub(self.first())).min(self.entries.len());
+        self.entries.range(skip..).filter(move |e| of(e, slot)).map(|e| &e.1)
+    }
+
+    /// The newest entry under number `n`, of those that touched `slot` when
+    /// one is named: nothing of the others is read.
+    pub(crate) fn below(&self, n: u64, slot: Option<u16>) -> Option<&Rc<Entry>> {
+        let held = wire::num::ix64(n.saturating_sub(self.first())).min(self.entries.len());
+        self.entries.range(..held).rev().find(|e| of(e, slot)).map(|e| &e.1)
     }
 
     /// The number of the first entry from number `n` on with a record past
@@ -308,9 +338,9 @@ impl Ring {
         let e = Rc::new(e);
         self.charge(e.cost.get());
         self.next += 1;
-        self.entries.push_back(Rc::clone(&e));
+        self.entries.push_back((e.touched.iter().fold(0, |m, t| m | bit(t.slot)), Rc::clone(&e)));
         while self.bytes.get() > cap && self.entries.len() > 1 {
-            let Some(old) = self.entries.pop_front() else { break };
+            let Some((_, old)) = self.entries.pop_front() else { break };
             self.bytes.set(self.bytes.get().saturating_sub(old.cost.get()));
             for t in &old.touched {
                 let at = ix(u32::from(t.slot));

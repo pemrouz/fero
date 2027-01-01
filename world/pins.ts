@@ -14,7 +14,7 @@
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import { ASK } from '../client/src/codec/frame.ts'
-import { frameEvent, messagesOf } from './frames.ts'
+import { frameEvent, messagesOf } from '../debug/frames.ts'
 import { readArgs } from './options.ts'
 import { Red, Runner } from './runner.ts'
 import { CALL_KINDS, type SeedTrace, type ServerTrace, TAPE, calledOf, events, isInput, segments } from './tape.ts'

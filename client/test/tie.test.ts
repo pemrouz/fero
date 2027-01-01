@@ -10,7 +10,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { SESSIONS } from '../src/opens.ts'
-import { DEEP } from '../src/key.ts'
 import { FROM } from '../src/write.ts'
 import { op } from '../src/index.ts'
 import { MARK_STREAM } from '../src/codec/record.ts'
@@ -18,11 +17,9 @@ import { FeroError, streamHex } from '../src/error.ts'
 import { type AskWrite } from '../src/codec/ask.ts'
 import { answer, fails, keyIn, lastWrite, opened, Script, settle, settled, type Any, type Got } from './script.ts'
 
-DEEP.add('rooms')
-
 /** A script whose client holds its lease, with `orders` open; its register answered `done` unless `held`. */
 const leased = async (held = false): Promise<{ s: Script, f: Awaited<ReturnType<typeof opened>> }> => {
-  const s = new Script({ lease: true, sessionMs: 3_000 })
+  const s = new Script({ lease: true, sessionMs: 3_000, grouped: ['rooms'] })
   s.auto.writes = !held
   const f = await opened(s)
   s.pump()

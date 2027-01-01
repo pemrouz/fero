@@ -17,7 +17,7 @@ const openIt = (name: string, opts?: Readonly<Record<string, unknown>>): Promise
 export const fero = Object.assign(openIt, { of: () => openIt, spawn, derive, now, id: () => idText(idBytes()), world }) as unknown as Fero
 export { FeroError } from '../client/src/error.ts'
 export { op, type Op } from '../client/src/op.ts'
-export type { Fero, Served, ServedStream } from './types.ts'
+export type { Fero, Served, ServedStream, ServerClusterValue } from './types.ts'
 export type * from '../client/src/types.ts'
 export type { Spawned, SpawnOpts } from './spawn.ts'
 export type { World, WorldOpts } from './test-world/world.ts'

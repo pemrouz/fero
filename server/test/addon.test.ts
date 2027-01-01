@@ -152,6 +152,8 @@ test('a stop, and a start again on the same dir: the rows come back from the jou
   // The take room is one for the process, and its view is kept across starts (fix 2; fix 1).
   // Held by `===`, not assert.equal: that one's failure would print a diff of 1 MiB of bytes.
   assert.ok(lineRoom() === first, 'the same view of the same take room')
+  // The log says what rows it holds (`resource-shape.1`): another word is refused, the log's goes on.
+  for (const rows of ['grouped', false]) await assert.rejects(fero('orders', { server: true, rows }), /where its log holds rows: true/)
   orders = await fero('orders', { server: true }) as ServerOpened
   const sets = watch(orders)
   await until('the rows read again', () => JSON.stringify(sets.at(-1)) === JSON.stringify({ k1: { qty: 2 }, k2: { qty: 5 } }))

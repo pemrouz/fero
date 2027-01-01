@@ -29,10 +29,13 @@ use wire::Reader;
 use super::call::{call, call_on};
 use super::*;
 
-/// Call 8's options with `check`.
+/// Call 8's options with `check`, for rows in groups.
 fn options() -> Vec<u8> {
     let mut out = Vec::new();
-    put_value(&mut out, &Value::Object(vec![("check".into(), Value::Bool(true))]));
+    put_value(
+        &mut out,
+        &Value::Object(vec![("rows".into(), Value::Text("grouped".into())), ("check".into(), Value::Bool(true))]),
+    );
     out
 }
 

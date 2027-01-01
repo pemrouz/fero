@@ -435,7 +435,7 @@ impl Group {
         if self.whole.fail.is_none() && rule!("room-write.1", true, off = false) {
             given.sort_unstable_by(|a, b| steps[ix64(a.0)..ix64(a.1)].cmp(&steps[ix64(b.0)..ix64(b.1)]));
             let mut keys = core::mem::take(&mut self.whole.going);
-            self.room_held(c, &rows[1..], (&steps, &given), &mut keys, &mut buf);
+            self.room_held(c, rows, (&steps, &given), &mut keys, &mut buf);
             for key in self::keys(&keys) {
                 buf.clear();
                 buf.extend_from_slice(key);
@@ -528,14 +528,15 @@ impl Group {
     /// The walk of a room (`room-write.1`; spec/SURFACE.md 5.9): the key of
     /// each row there at the log end whose key is two steps, the first
     /// `room` (the room's step's bytes) and the second none of `given`'s,
-    /// put in `out`, each its length as a `u64` and its bytes: every place
-    /// first, then every key of the overlay, in the order judged. A step
-    /// is compared by its bytes, so a number step is never a given row's.
-    /// `key` is room to read a place's key into, when it is not in place.
+    /// put in `out`, each its length as a `u64` and its bytes: each place
+    /// of the room first, then each key of it in the overlay, in the order
+    /// judged. A step is compared by its bytes, so a number step is never a
+    /// given row's. `one` is the room's key, one step; `key` is room to
+    /// read a place's key into, when it is not in place.
     pub(crate) fn room_held(
         &self,
         c: &Chunks,
-        room: &[u8],
+        one: &[u8],
         (steps, given): (&[u8], &[(u64, u64)]),
         out: &mut Vec<u8>,
         key: &mut Vec<u8>,
@@ -543,18 +544,19 @@ impl Group {
         out.clear();
         let take = |key: &[u8], here: bool, out: &mut Vec<u8>| {
             let Some((&2, rest)) = key.split_first() else { return };
-            let Some(row) = rest.strip_prefix(room) else { return };
+            let Some(row) = rest.strip_prefix(&one[1..]) else { return };
             if !here || given.binary_search_by(|g| steps[ix64(g.0)..ix64(g.1)].cmp(row)).is_ok() {
                 return;
             }
             out.extend_from_slice(&len64(key).to_le_bytes());
             out.extend_from_slice(key);
         };
-        for k in 0..self.share.given() {
-            let Some(row) = self.share.row(k) else { break };
+        let mut at = self.from(c, one, 0);
+        while let Some(row) = at.and_then(|k| self.share.row(k)) {
             let p = c.place(row);
             let here = p.here_at_end();
             take(p.key(&self.big, key), here, out);
+            at = at.and_then(|k| self.after(one, k));
         }
         self.overlay.each(|key, _, here| take(key, here, out));
     }

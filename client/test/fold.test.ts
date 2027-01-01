@@ -271,7 +271,7 @@ test('the store is written only by fold.ts (write-surface.10)', () => {
 
 test('a read of the store makes no data handle: one kept per key ever read would grow without end; two reads give one object (data-store.5)', async () => {
   const { runtime, store } = await import('../src/data.ts')
-  const st = store(runtime(), () => {})
+  const st = store(runtime(), false, () => {})
   const keys = Array.from({ length: 2000 }, (_, i) => `r${i}`)
   st.apply(keys.map((k) => ({ type: 0, key: [k], value: { k } })), keys.map((_, i) => i + 1), true)
   // Every data handle is a Proxy: count the ones made while the rows are read.
@@ -503,16 +503,16 @@ test('a fold whose fault throws past its commit leaves no version behind for a l
   const { fold, runWrite } = await import('../src/fold.ts')
   // As a server's life's client: a fault throws (server/main.ts's maker).
   const fault = (e: unknown): never => { throw e }
-  const st = store(runtime(), fault)
+  const st = store(runtime(), false, fault)
   const f = { store: st, tally: { lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0, parts: 0 }, fault }
   const at = (seq: number, type: Change['type'], path: string[], value?: unknown): { change: Change, version: { epoch: number, seq: number } } =>
     ({ change: { type, rows: [K], path, at: null, value }, version: { epoch: 0, seq } })
-  fold(f, runWrite([at(1, 'update', [], { n: 1 })]))
+  fold(f, runWrite(f.store, [at(1, 'update', [], { n: 1 })]))
   // n to 5 at 6, then a nested insert at 7, which data refuses: the fault throws out of the fold.
-  assert.throws(() => fold(f, runWrite([at(6, 'update', ['n'], 5), at(7, 'insert', ['x'], 1)])), /nested insert/)
+  assert.throws(() => fold(f, runWrite(f.store, [at(6, 'update', ['n'], 5), at(7, 'insert', ['x'], 1)])), /nested insert/)
   assert.equal(st.version(K), 6)
   // n to 8 at 8, then back to 5 at 9: data's diff leaves the row out; its column holds 9.
-  const got = fold(f, runWrite([at(8, 'update', ['n'], 8), at(9, 'update', ['n'], 5)]))
+  const got = fold(f, runWrite(f.store, [at(8, 'update', ['n'], 8), at(9, 'update', ['n'], 5)]))
   assert.deepEqual(got.map((e) => [e.type, e.key, e.version]), [['update', K, versionText(0, 9)]])
   assert.equal(st.version(K), 9)
 })
@@ -520,11 +520,11 @@ test('a fold whose fault throws past its commit leaves no version behind for a l
 test('a write whose diff no one reads leaves no commit behind: the rows a selection\'s end removed are let go with it', async () => {
   const { runtime, store } = await import('../src/data.ts')
   const { foldIn, pictureWrite } = await import('../src/fold.ts')
-  const st = store(runtime(), () => {})
+  const st = store(runtime(), false, () => {})
   const f = { store: st, tally: { lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0, parts: 0 }, fault: () => {} }
-  foldIn(f, pictureWrite([], [{ key: K, version: 1, value: { n: 1 } }]))
+  foldIn(f, pictureWrite([], [{ key: [K], version: 1, value: { n: 1 } }]))
   assert.deepEqual([st.row(K), st.changed().size], [{ n: 1 }, 0])
-  foldIn(f, pictureWrite([K], []))
-  assert.deepEqual([st.keys(), st.changed().size], [[], 0])
+  foldIn(f, pictureWrite([[K]], []))
+  assert.deepEqual([st.parts(), st.changed().size], [[], 0])
   assert.deepEqual([f.tally.lanes, f.tally.runs], [2, 2])
 })

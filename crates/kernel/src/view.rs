@@ -217,16 +217,30 @@ impl Group {
         Some((p.key(&self.big, key), p.applied(), here.then(|| p.value(&self.big, value))))
     }
 
-    /// The places a picture walks, from the first to before the last: the
-    /// whole group's, or of the partition of `one`, a key of one step, its
-    /// row's place alone, none when it has none. A partition whose rows may
-    /// be more than one takes the whole group's walk (client/DESIGN.md
-    /// 2.10, "A picture across steps").
-    pub(crate) fn span(&self, c: &Chunks, one: Option<&[u8]>) -> (u32, u32) {
-        match one.filter(|_| !self.share.rooms()) {
-            Some(key) => self.place_of(c, key).map_or((0, 0), |k| (k, k + 1)),
-            None => (0, self.share.given()),
+    /// The first place at `from` or past it, counted from 0 in the order
+    /// given, of the partition of `one`, a key of one step: its row's place
+    /// alone, or in groups each of its room's; of the whole group with
+    /// `one` empty. None past the last. [`Group::after`] goes on from it.
+    pub(crate) fn from(&self, c: &Chunks, one: &[u8], from: u32) -> Option<u32> {
+        match one {
+            [] => Some(from).filter(|&k| k < self.share.given()),
+            _ if self.share.has_rooms() => self.share.room_from(c, &self.big, one, from),
+            _ => self.place_of(c, one).filter(|&k| k >= from),
         }
+    }
+
+    /// The place after `k` in the walk [`Group::from`] began.
+    pub(crate) fn after(&self, one: &[u8], k: u32) -> Option<u32> {
+        if one.is_empty() {
+            return Some(k + 1).filter(|&k| k < self.share.given());
+        }
+        self.share.room_after(k)
+    }
+
+    /// How many places the group has given: a walk's end, past which a
+    /// place was made since.
+    pub(crate) fn places(&self) -> u32 {
+        self.share.given()
     }
 
     /// The applied tables: each slot's sequence, in slot order; each
@@ -351,19 +365,21 @@ impl Group {
     /// version and value's bytes, in the order places were given. Cold
     /// code: it unpacks each row into buffers of its own.
     pub fn read_pass(&self, c: &Chunks, f: &mut NumberedVisit<'_>) {
-        self.read_pass_from(c, 0, &mut |row, key, version, value| {
+        self.read_pass_from(c, &[], 0, &mut |row, key, version, value| {
             f(row, key, version, value);
             true
         });
     }
 
-    /// [`Group::read_pass`] from the place `from` in the order places were
-    /// given, until `f` says no more by giving false: the place of the row
-    /// it refused, or none once every place given was passed (SHAPES 10.1
+    /// [`Group::read_pass`] over the partition of `one`, a key of one step,
+    /// or every row with `one` empty, from the place `from` in the order
+    /// places were given, until `f` says no more by giving false: the place
+    /// of the row it refused, or none once each was passed (SHAPES 10.1
     /// call 6, form 3). Places are counted from 0.
-    pub fn read_pass_from(&self, c: &Chunks, from: u32, f: &mut PassVisit<'_>) -> Option<u32> {
+    pub fn read_pass_from(&self, c: &Chunks, one: &[u8], from: u32, f: &mut PassVisit<'_>) -> Option<u32> {
         let (mut key, mut value) = (Vec::new(), Vec::new());
-        for k in from..self.share.given() {
+        let mut at = self.from(c, one, from);
+        while let Some(k) = at {
             let Some(row) = self.share.row(k) else { break };
             let p = c.place(row);
             let more = match self.window.then(p) {
@@ -376,6 +392,7 @@ impl Group {
             if !more {
                 return Some(k);
             }
+            at = self.after(one, k);
         }
         None
     }

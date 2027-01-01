@@ -12,8 +12,8 @@ import { fileURLToPath } from 'node:url'
 /** The repo's root. */
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
-/** The configurations. `lapse`, `text-key`, `reads`, `checked` and `judge` have no world of their own: each runs `base`'s, `reads` `disk`'s, and `checked` and `judge` `methods`' (`rustIndex`). */
-export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'still', 'disk', 'lapse', 'text-key', 'grow', 'heal', 'wipe', 'short', 'quiet', 'directory', 'dirhost', 'pace', 'log', 'reads', 'checked', 'judge', 'shared-root', 'root-gone'] as const
+/** The configurations. `lapse`, `text-key`, `reads`, `checked`, `judge`, `grouped`, `past` and `derive-rows` have no world of their own: each runs `base`'s, `reads` `disk`'s, and the last five `methods`' (`rustIndex`). */
+export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'still', 'disk', 'lapse', 'text-key', 'grow', 'heal', 'wipe', 'short', 'quiet', 'directory', 'dirhost', 'pace', 'log', 'reads', 'checked', 'judge', 'grouped', 'past', 'derive-rows', 'shared-root', 'root-gone'] as const
 export type ConfigName = typeof CONFIGS[number]
 
 /** The module's worlds, by their index: crates/sim's `FullConfig::ALL` (test/dash.test.ts holds the two equal). */
@@ -39,9 +39,9 @@ export type Pause = 'behind' | 'cut' | 'cut-one'
 /**
  * What each configuration is (the world's `FullConfig`; server/DESIGN.md 2.1, 5.1). `methods`
  * (2.9) is `base`'s world with no scripted frames, where the TypeScript clients call the methods
- * each server life gives `totals`.
+ * each server life gives `totals`. `rows`: its derivers are given the source's rows. `ring` is its `flow` ring's cap in bytes, where its `world` has another.
  */
-export const CONFIG: Record<ConfigName, { servers: number, clients: number, resources: readonly string[], scripted: boolean, derivers: readonly number[], pause?: Pause, after?: number, world?: ConfigName, points?: boolean, names?: number }> = {
+export const CONFIG: Record<ConfigName, { servers: number, clients: number, resources: readonly string[], scripted: boolean, derivers: readonly number[], pause?: Pause, after?: number, world?: ConfigName, points?: boolean, names?: number, rows?: boolean, ring?: number }> = {
   // `points` (server/DESIGN.md 2.13): each life asks fresh points.
   base: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], points: true },
   solo: { servers: 1, clients: 1, resources: ['orders'], scripted: false, derivers: [] },
@@ -55,12 +55,19 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   checked: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [], world: 'methods' },
   // spec/SURFACE.md 5.1: `methods`' world with no calls, whose clients also make judged writes (judge.ts).
   judge: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [], world: 'methods' },
+  // spec/GROUPED.md 4: `judge`'s world, whose judged writes go to `rooms`, with methods on `halls`, both with rows in groups (rooms.ts).
+  grouped: { servers: 3, clients: 2, resources: ['orders', 'rooms', 'halls'], scripted: false, derivers: [], world: 'methods' },
+  // spec/PAST.md 3: `grouped`'s world, whose clients also ask pasts of it (past.ts).
+  past: { servers: 3, clients: 2, resources: ['orders', 'rooms', 'halls'], scripted: false, derivers: [], world: 'methods', ring: 1 << 10 },
   // `derive` with server 0's pause (and a small ring, the Rust half's, which
   // the module gives: `Sim.flowDial`); `cut` with server 1's deriver too.
   behind: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'behind', after: 16 },
   cut: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1], pause: 'cut', points: true },
   // `cut-one` and `behind` pause after 16 records, not 4.
   'cut-one': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'cut-one', after: 16 },
+  // The deriver's page 2.10: `judge`'s writes of every kind to `orders`, whose derivers are given
+  // its rows, one of them stopping as on `behind`, and a ring that every start reads below.
+  'derive-rows': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [0, 1], pause: 'behind', after: 16, world: 'methods', rows: true, ring: 1 << 10 },
   // The recorder's (RECORDER 5.4): three servers, one client, `orders` alone, no chaos; its
   // app makes the sets (`Still`, app.ts) and the runner leaves it out of the default list.
   still: { servers: 3, clients: 1, resources: ['orders'], scripted: false, derivers: [] },
@@ -131,8 +138,11 @@ export const readsFresh = (config: ConfigName): boolean => config === 'reads' ||
 /** Whether a configuration runs `methods`' world and calls its methods: its calls are replayed one by one, and its still calls counted (CL7). */
 export const runsMethods = (config: ConfigName): boolean => config === 'methods' || config === 'checked'
 
-/** Whether a configuration's clients call methods of `totals`. */
-export const callsMethods = (config: ConfigName): boolean => runsMethods(config) || config === 'shared-root'
+/** Whether a configuration has rooms, `rooms` and `halls`, and does what `grouped` does in them. */
+export const inRooms = (config: ConfigName): boolean => config === 'grouped' || config === 'past'
+
+/** Whether a configuration's clients call methods: of `totals`, or in rooms of `halls`. */
+export const callsMethods = (config: ConfigName): boolean => runsMethods(config) || config === 'shared-root' || inRooms(config)
 
 /** How many names a configuration's machines run under. */
 export const namesOf = (config: ConfigName): number => CONFIG[config].names ?? CONFIG[config].servers
@@ -145,11 +155,11 @@ export const OWED: readonly ConfigName[] = ['heal', 'wipe', 'dirhost', 'root-gon
 
 /**
  * The configurations a bare run and the sweep take: all but `still`, whose seed is 10,000 sets
- * (RECORDER 5.4), `grow`, `short`, `quiet`, `directory`, `pace`, `log`, `reads`, `checked`, `judge` and
- * `shared-root`, until their 1,000 seeds are kept (spec/HEAL.md 5.1, spec/SURFACE.md 5.1,
+ * (RECORDER 5.4), `grow`, `short`, `quiet`, `directory`, `pace`, `log`, `reads`, `checked`, `judge`,
+ * `grouped`, `past`, `derive-rows` and `shared-root`, until their 1,000 seeds are kept (spec/HEAL.md 5.1, spec/SURFACE.md 5.1,
  * spec/LOG.md, spec/READS.md, spec/RULES.md 6, spec/DISK.md 5.1), and those `OWED`.
  */
-export const SEEDED: readonly ConfigName[] = CONFIGS.filter((c) => !['still', 'grow', 'short', 'quiet', 'directory', 'pace', 'log', 'reads', 'checked', 'judge', 'shared-root'].includes(c) && !OWED.includes(c))
+export const SEEDED: readonly ConfigName[] = CONFIGS.filter((c) => !['still', 'grow', 'short', 'quiet', 'directory', 'pace', 'log', 'reads', 'checked', 'judge', 'grouped', 'past', 'derive-rows', 'shared-root'].includes(c) && !OWED.includes(c))
 
 /** The Rust half's index of a configuration's world: its own, or that of the world it is made from. */
 export const rustIndex = (config: ConfigName): number => MODULE_WORLDS.indexOf(CONFIG[config].world ?? config)
@@ -347,6 +357,8 @@ export class Sim {
   }
 
   begin(config: ConfigName, seed: bigint): void {
+    const own = CONFIG[config].ring ?? this.flowDial(config, 0)
+    this.x.full_ring_cap(this.#ring ?? own)
     this.x.full_begin(rustIndex(config), lo(seed), hi(seed))
     this.#run.config = config
     this.#run.seed = seed
@@ -354,7 +366,6 @@ export class Sim {
     // module gives it (8 KB on `behind` and `cut-one`, 1 KB on `cut` and `churn`), else flow's, which is
     // none here. A trace's run.txt then holds it; a replay makes each Node with its configuration's
     // dials and a ring cap run.txt names.
-    const own = this.flowDial(config, 0)
     this.#run.ringCap = this.#ring ?? (own === this.flowDial('base', 0) ? null : own)
   }
   /** The next outside step: its kind and its endpoint. */
@@ -388,7 +399,7 @@ export class Sim {
   directory(): string | null { return this.x.full_directory() === 0 ? null : new TextDecoder().decode(this.output()) }
   /** Whether a machine is killed for good. */
   gone(server: number): boolean { return this.x.full_gone(server) === 1 }
-  /** Whether a server's open of the resource at place `k` of its configuration's list is answered, on a root it shares; elsewhere each is (spec/DISK.md 5.1). */
+  /** Whether a server's open of the resource at place `k` of its configuration's list is answered, on a root it shares (spec/DISK.md 5.1), or of `EXTRA`, past its end, in a directory world (spec/HEAL.md 5.1); elsewhere each is. */
   answered(server: number, k: number): boolean { return this.x.full_answered(server, k) === 1 }
   /** In a directory world, the tick at which this life of a server closes `extra`; null elsewhere. */
   extra(server: number): number | null { return this.x.full_extra(server) >>> 0 || null }

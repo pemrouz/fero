@@ -11,12 +11,12 @@ import { callItem, leadership, opened, outcome, settle, take, type Script } from
 import { P0, P1, asked, brief, finish, withMain } from './runs.ts'
 import { FeroError, refused } from '../../client/src/error.ts'
 import { BAD_PATH } from '../../client/src/codec/code.ts'
-import { DEEP } from '../../client/src/key.ts'
+import { GROUPED, ROWS } from '../../client/src/codec/answer.ts'
 
 /** `orders` opened with `methods` as they are given, both its groups led. */
-const open = async (line: Script, m: Main, methods: unknown): Promise<ServerOpened> => {
-  const p = fero('orders', { server: true, methods })
-  line.takes.push(take([LEADERSHIP, leadership(0, true, 1)], [LEADERSHIP, leadership(1, true, 1)], [OPENED, opened(1)]))
+const open = async (line: Script, m: Main, methods: unknown, rows: true | 'grouped' = true): Promise<ServerOpened> => {
+  const p = fero('orders', { server: true, methods, rows })
+  line.takes.push(take([LEADERSHIP, leadership(0, true, 1)], [LEADERSHIP, leadership(1, true, 1)], [OPENED, opened(1, rows === true ? ROWS : GROUPED)]))
   m.turn()
   return await p as ServerOpened
 }
@@ -44,31 +44,26 @@ const TAKES: Readonly<Record<string, (place: string, depth: number) => boolean>>
 
 test('D1: a method is called where its table says, and a call elsewhere ends bad-path, its handler never run (call-path.1)', async () => {
   for (const depth of [1, 2]) {
-    if (depth === 2) DEEP.add('orders')
-    try {
-      await withMain(async (line, m) => {
-        const ran: string[] = []
-        const run = (_: unknown, ctx: Ctx): string => { ran.push(String(ctx.at)); return 'ran' }
-        await open(line, m, { bare: run, row: { at: 'row', run }, partition: { run, at: 'partition' }, any: { at: 'any', run } })
-        let ask = 0
-        for (const [rows, path, one, two] of PATHS) {
-          const place = depth === 1 ? one : two
-          for (const [method, takes] of Object.entries(TAKES)) {
-            const what = `${method} on [${rows}] [${path}] at depth ${depth}`
-            ran.length = 0
-            const from = line.judge.calls.length
-            line.takes.push(take([CALL, callItem(9, ask++, method, 1, rows, path)]))
-            m.turn()
-            await settle()
-            const runs = place !== null && takes(place, depth)
-            assert.deepEqual(ends(line, m, from), [runs ? ['ended', 'ran'] : [BAD_PATH, method === 'bare' ? 'root' : method]], what)
-            assert.deepEqual(ran, runs ? [['orders', ...rows, ...path].join('.')] : [], what)
-          }
+    await withMain(async (line, m) => {
+      const ran: string[] = []
+      const run = (_: unknown, ctx: Ctx): string => { ran.push(String(ctx.at)); return 'ran' }
+      await open(line, m, { bare: run, row: { at: 'row', run }, partition: { run, at: 'partition' }, any: { at: 'any', run } }, depth === 2 ? 'grouped' : true)
+      let ask = 0
+      for (const [rows, path, one, two] of PATHS) {
+        const place = depth === 1 ? one : two
+        for (const [method, takes] of Object.entries(TAKES)) {
+          const what = `${method} on [${rows}] [${path}] at depth ${depth}`
+          ran.length = 0
+          const from = line.judge.calls.length
+          line.takes.push(take([CALL, callItem(9, ask++, method, 1, rows, path)]))
+          m.turn()
+          await settle()
+          const runs = place !== null && takes(place, depth)
+          assert.deepEqual(ends(line, m, from), [runs ? ['ended', 'ran'] : [BAD_PATH, method === 'bare' ? 'root' : method]], what)
+          assert.deepEqual(ran, runs ? [['orders', ...rows, ...path].join('.')] : [], what)
         }
-      })
-    } finally {
-      DEEP.delete('orders')
-    }
+      }
+    })
   }
 })
 
