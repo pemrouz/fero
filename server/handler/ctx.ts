@@ -116,7 +116,7 @@ export abstract class Running {
 
   #host(): LensHost {
     const { name, res } = this
-    const none = (verb: keyof typeof INSTEAD): FeroError => refused('bad-arg', name, { detail: `${verb}() in a handler`, hint: INSTEAD[verb] })
+    const none = (verb: keyof typeof INSTEAD) => (): never => { throw refused('bad-arg', name, { detail: `${verb}() in a handler`, hint: INSTEAD[verb] }) }
     return {
       name,
       // `every`: line.2's not-held is not a server's refusal, since a server serves the resource,
@@ -135,9 +135,7 @@ export abstract class Running {
       touch: (steps, opts) => this.given(this.late('write', opts) ?? this.#checked(touchAtIssue(res, steps, opts)), 'touch', steps, false),
       call: (steps, method, arg, opts) => this.given(this.late('call') ?? this.call(steps, method, arg, opts), wordOf(method), steps, false),
       get: (steps, args) => this.get(steps, args),
-      connect: () => { throw none('connect') },
-      changes: () => { throw none('changes') },
-      past: () => { throw none('past') },
+      connect: none('connect'), changes: none('changes'), past: none('past'),
     }
   }
 

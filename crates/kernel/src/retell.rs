@@ -311,11 +311,10 @@ impl Node {
                 self.retell_from((number, group, at), Some(&entry));
                 continue;
             }
-            let (link, to) = (RETELL_LINK, at + 1);
+            let (link, sub, to, ask) = (RETELL_LINK, self.retells.feeds + 1, at + 1, Ask::From(at));
             let its = |f: &Feed| f.link == link && (f.resource, f.group, f.to) == (number, group, to);
             if !self.feeds.values().any(its) {
-                self.retells.feeds += 1;
-                let (sub, ask) = (self.retells.feeds, Ask::From(at));
+                self.retells.feeds = sub;
                 let feed = Feed { link, sub, resource: number, group, to, next: None, owed: true, ask };
                 self.feeds.insert((link, sub), feed);
             }
