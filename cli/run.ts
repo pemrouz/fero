@@ -6,7 +6,7 @@ import path from 'node:path'
 import readline from 'node:readline'
 import { RENDEZVOUS } from '../client/src/find.ts'
 import { joining } from '../server/config.ts'
-import { type Place, type RunState, type ServerState, dirOf, servers as count, takePlace } from '../server/folder.ts'
+import { type Place, type RunState, type ServerState, servers as count, takePlace } from '../server/folder.ts'
 import { type Health, isUp } from '../server/shell.ts'
 import { GRACE } from '../server/spawn.ts'
 import { type Ask, Asked, type Command } from './ask.ts'
@@ -32,13 +32,12 @@ const GATHER_MS = 100
 /** How long an ended server's last output is waited for, in ms. */
 const TAIL_MS = 200
 /** The settings `fero run` gives each server, and what to use in place of one. */
-const OURS: Readonly<Record<string, string>> = { hosts: 'It gives its servers their addresses; say how many with --copies.', me: 'It numbers its servers itself.', dir: 'It keeps each run\'s rows in .fero/.', run: 'Name the run with --as.' }
+const OURS: Readonly<Record<string, string>> = { hosts: 'It gives its servers their addresses; say how many with --servers.', me: 'It numbers its servers itself.', dir: 'It keeps each run\'s rows in .fero/.', run: 'Name the run with --as.' }
 
 /** One server of the run. */
 interface Server {
   readonly n: number
   readonly address: string
-  readonly dir: string
   state: ServerState['state']
   since: number
   child: ChildProcess | null
@@ -60,13 +59,13 @@ export const run: Command = {
   words: '[file]',
   about: 'run your file as servers here, again when it changes',
   flags: {
-    copies: { value: '<1 or 3>', about: 'how many servers (1, unless this run has more)' },
+    servers: { value: '<1 to 9>', about: 'how many servers (as many as last time, or 1)', was: 'copies' },
     as: { value: '<name>', about: 'the name of this run, whose rows are its own' },
   },
   passes: 'after --',
   more: [
     'fero run                        the main file of package.json',
-    'fero run server.ts --copies 3   three servers, so one can go down',
+    'fero run server.ts --servers 3  three servers, so one can go down',
     'fero run --as try               a run beside the others, with rows of its own',
     'fero run server.ts -- --quiet   words after -- go to your file',
   ],
@@ -76,14 +75,13 @@ export const run: Command = {
     const file = ask.names[0] !== undefined ? path.resolve(ask.names[0]) : home.main === null ? null : path.join(home.folder, home.main)
     if (file === null) throw new Asked('no file to run', 'Name it, as in fero run server.ts, or give package.json a "main".')
     if (!fs.existsSync(file)) throw new Asked(`there is no file ${path.relative(process.cwd(), file)}`, 'Name the file that opens your resources with server: true.')
-    const copies = ask.flags['copies'] === undefined ? undefined : Number(ask.flags['copies'])
-    if (copies === 5) throw new Asked('five servers are not built yet', 'Give 1 or 3. Two of the five would have no copy of the rows, and could not read or write them.')
-    if (copies !== undefined && copies !== 1 && copies !== 3) throw new Asked(`--copies ${ask.flags['copies']} is no number of servers`, 'Give 1 or 3: more than half of them must be up to take a write.')
+    const servers = ask.flags['servers']
+    if (servers !== undefined && !/^[1-9]$/.test(servers)) throw new Asked(`--servers ${servers} is no number of servers`, 'Give 1 to 9. One of them holds each resource, and another takes it over when that one stops.')
     for (const w of [...ask.settings, ...ask.rest]) {
       const key = /^--fero\.(\w+)(?==|$)/i.exec(w)?.[1]?.toLowerCase() ?? ''
       if (Object.hasOwn(OURS, key)) throw new Asked(`fero run takes no --fero.${key}`, OURS[key] ?? '')
     }
-    const place = await takePlace({ home, project: c.project ?? home.project, run: runNamed(c, ask.flags['as']), ...(copies === undefined ? {} : { copies }) }, '')
+    const place = await takePlace({ home, project: c.project ?? home.project, run: runNamed(c, ask.flags['as']), ...(servers === undefined ? {} : { servers: Number(servers) }) }, '')
     return keep({ ...place, home: home.folder, file, rendezvous: c.rendezvous === undefined ? RENDEZVOUS : null, ask })
   },
 }
@@ -113,7 +111,7 @@ const keep = async (s: Start): Promise<number> => {
   }
 
   const all: Server[] = s.hosts.map((address, i) => ({
-    n: i + 1, address, dir: dirOf(s.folder, i + 1), state: 'down', since: began, child: null, ended: Promise.resolve(), wasUp: false, again: null, waits: new Map(),
+    n: i + 1, address, state: 'down', since: began, child: null, ended: Promise.resolve(), wasUp: false, again: null, waits: new Map(),
   }))
   let stopping = false
   /** Whether every server has been up at once. */
@@ -127,7 +125,7 @@ const keep = async (s: Start): Promise<number> => {
   const start = (v: Server): void => {
     if (stopping) return
     if (v.again !== null) { clearTimeout(v.again); v.again = null }
-    const set = { hosts: s.hosts.join(','), me: v.n - 1, dir: v.dir, ...(s.rendezvous === null ? {} : { rendezvous: s.rendezvous }) }
+    const set = { hosts: v.address, me: 0, dir: s.folder, ...(s.rendezvous === null ? {} : { rendezvous: s.rendezvous }) }
     const own = Object.entries(set).map(([k, x]) => `--fero.${k}=${x}`)
     // The config reads no flag after a `--`, so the run's come before the user's own.
     const cut = s.ask.rest.includes('--') ? s.ask.rest.indexOf('--') : s.ask.rest.length
@@ -268,9 +266,8 @@ const keep = async (s: Start): Promise<number> => {
   }
 
   /**
-   * Every server on the changed code. Those that are not up go first and together, since they may
-   * need each other to choose a leader; then those that are, one at a time. A server that does not
-   * come up ends it.
+   * Every server on the changed code. Those that are not up go first and together, then those that
+   * are, one at a time. A server that does not come up ends it.
    */
   const roll = async (): Promise<void> => {
     if (rolling || stopping) return
@@ -303,7 +300,7 @@ const keep = async (s: Start): Promise<number> => {
     const health = await Promise.all(all.map(healthOf))
     return {
       project, run: s.run, home: s.home, dir: s.folder, file: s.file, pid: process.pid, since: began,
-      servers: all.map((v, i) => ({ server: v.n, address: v.address, dir: v.dir, state: v.state, since: v.since, pid: v.child?.pid ?? null, health: health[i] ?? null })),
+      servers: all.map((v, i) => ({ server: v.n, address: v.address, state: v.state, since: v.since, pid: v.child?.pid ?? null, health: health[i] ?? null })),
     }
   }
 
