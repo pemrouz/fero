@@ -34,8 +34,8 @@ Words used throughout:
 | `get <resource> [row] [field...]` | reads all rows, a row or a field | the preview |
 | `set <resource> <row> [field...] <value>` | writes a row or a field | the preview |
 | `remove <resource> <row> [field...]` | removes a row or a field | the preview |
-| `call <resource> [row] <method> [value]` | runs a method, on a row or on the whole resource, and prints its answer | the preview |
-| `watch <resource> [row]` | prints each change as it happens | the preview |
+| `call <resource> [row...] <method> [value]` | runs a method, on a row or on the whole resource, and prints its answer | the preview |
+| `watch <resource> [row...]` | prints each change as it happens | the preview |
 | `help [command]` | every command, or one | the preview |
 | `get --at <time>`, `watch --since <time>` | the row as it was, the changes from then | the full API |
 | `drop <resource>` | deletes a resource (SURFACE 2.13) | the full API |
@@ -123,6 +123,8 @@ This is the preview's way to see health from outside. A client that hears a reso
 A resource that has methods is changed by them alone, so `set` and `remove` are refused there, the hint naming the methods. `call` runs one: once, for as long as a call may take (METHODS pick 4). What it throws is printed in its own words, and one called where it is not declared is told how it is typed. On a row it acts alone ([STEPS.md](../spec/STEPS.md)), so a throw keeps nothing it wrote. Its words stand as in code: `fero call shop tea sell 2` is `shop.data.tea.sell(2)`.
 
 Two words after the resource are a row and its method. When the resource has no method of the second word's name but has one of the first's, they are a method of the whole resource and its value: `fero call shop greet Ann`. The server's answer to the first try says so, and it comes before anything runs, so no method runs twice. A text value that is also a method's name is typed as JSON: `'"sell"'`.
+
+**Rows in groups** ([GROUPED.md](../spec/GROUPED.md)) are named by two words, the room's and the row's own: `fero get chat general m1`. One word is then a room: `get` prints its rows, `set` takes them all as one JSON object, `remove` empties it, and `watch` prints its changes. The command learns which it is from the open's answer, so nothing more is typed. The whole prints the room in a column of its own, and as JSON each room holds its rows, which is what `fero.world({ rows })` takes. In `call` the words before the method are as many as the path to what it is called on: none, a room, or a room and a row.
 
 A name no server holds would wait for ever through the directory (V5-84), so a resource the run does not list is refused at once, naming those it has.
 

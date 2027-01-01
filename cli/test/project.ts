@@ -8,7 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline'
 import type { RunState } from '../../server/folder.ts'
-import { port, repo } from '../../server/test/real.ts'
+import { port, repo, until } from '../../server/test/real.ts'
 
 export const FERO = path.join(repo, 'cli', 'index.ts')
 /** The product, as a test's program imports it. */
@@ -88,3 +88,11 @@ export const project = async (t: test.TestContext) => {
 
 /** Whether a process lives. */
 export const lives = (pid: number): boolean => { try { process.kill(pid, 0); return true } catch { return false } }
+
+export type Project = Awaited<ReturnType<typeof project>>
+/** Starts the project's server file by `node` alone, and waits until its open is done. */
+export const node = async (p: Project, ...flags: string[]) => {
+  const s = p.start(['server.ts', ...flags])
+  await until('it is up', () => s.out.length > 0 || s.child.exitCode !== null)
+  return s
+}

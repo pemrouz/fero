@@ -18,13 +18,14 @@ test('columns are as wide as their longest cell, and a line is cut at the width'
 })
 
 test('rows are a table of their fields, or of their values when one is no object', () => {
-  assert.deepEqual(rowsTable({ 'o-1': { item: 'tea', qty: 3 }, 'o-2': { item: 'two\nlines', note: { a: 1 } } }),
+  assert.deepEqual(rowsTable([[['o-1'], { item: 'tea', qty: 3 }], [['o-2'], { item: 'two\nlines', note: { a: 1 } }]], ['row']),
     ['row  item       qty  note', 'o-1  tea        3', 'o-2  two lines       { "a": 1 }'])
-  assert.deepEqual(rowsTable({ a: 1, b: { x: 1 } }), ['row  value', 'a    1', 'b    { "x": 1 }'])
+  assert.deepEqual(rowsTable([[['a'], 1], [['b'], { x: 1 }]], ['row']), ['row  value', 'a    1', 'b    { "x": 1 }'])
+  assert.deepEqual(rowsTable([[['general', 'm1'], { by: 'ana' }]], ['room', 'row']), ['room     row  by', 'general  m1   ana'])
 })
 
 test('a change names each leaf that differs', () => {
-  const at = (type: 'add' | 'update' | 'remove', prev: unknown, row: unknown): string | null => change({ type, key: 'o-1', prev, row })
+  const at = (type: 'add' | 'update' | 'remove', prev: unknown, row: unknown): string | null => change('o-1', { type, prev, row })
   assert.equal(at('add', undefined, { qty: 1 }), 'o-1     added { "qty": 1 }')
   assert.equal(at('update', { qty: 3, a: { b: 1 }, old: 'x' }, { qty: 4, a: { b: 2 }, note: 'hi' }), 'o-1     qty 3 -> 4, a b 1 -> 2, old removed, note added "hi"')
   assert.equal(at('update', 3, 4), 'o-1     3 -> 4')
