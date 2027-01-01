@@ -15,13 +15,11 @@ import { ANSWER, ASK } from '../client/src/codec/frame.ts'
 import { type Hello, readHello } from '../client/src/codec/link.ts'
 import { Reader, Refused, hexOf } from '../client/src/codec/num.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
-import { readHead } from './disk.ts'
+import { FILE_HEAD } from './disk.ts'
+import { FEW, eventsOf, isTape } from './events.ts'
 import { type Ending, type Question, questionsOf } from './questions.ts'
 import { type Append, appendsOf, frameEvent, messagesOf } from './frames.ts'
 
-const TAPE_HEAD = 36, TAPE_KIND = 3, TAPE_VERSION = 4
-/** How much is read at once of a file that is walked, and of one of which one event is read. */
-const PIECE = 1 << 20, ONE = 1 << 12
 /** The event kinds read here (SHAPES 11.10). */
 const FRAME = 1, TICK = 3, HAND_IN = 8, LINK_UP = 9, IN_PART = 25, QUESTIONS = 28
 /** How far from a line's time its asks are looked for, in ms: a write's `timeout` and what two servers' clocks may differ by are well inside it. */
@@ -147,7 +145,7 @@ const wallOf = (body: Uint8Array): number => new Reader(body, 8).u64OrBig()
  */
 class File {
   readonly #path: string
-  #at = TAPE_HEAD
+  #at = FILE_HEAD
   #count = 0
   #keys = new Uint32Array(1024)
   #ats = new Float64Array(1024)
@@ -159,28 +157,21 @@ class File {
 
   /** Its first tick's time, 0 if it has none yet; null for a file that is gone or has no head yet. */
   from(): number | null {
-    const b = new Uint8Array(TAPE_HEAD)
-    const n = this.#open((fd) => fs.readSync(fd, b, 0, TAPE_HEAD, 0))
-    if (n !== TAPE_HEAD) return null
-    readHead(new Reader(b), TAPE_KIND, TAPE_VERSION, this.#path)
-    let from = 0
-    this.#walk(TAPE_HEAD, (kind, body) => {
-      if (kind === TICK) from = wallOf(body)
-      return from === 0
-    }, ONE)
-    return from
+    if (!isTape(this.#path)) return null
+    for (const { kind, body } of eventsOf(this.#path, FILE_HEAD, FEW)) if (kind === TICK) return wallOf(body)
+    return 0
   }
 
   /** Notes what came since the last look, and gives `linkUp` each link that came up. */
   more(linkUp: (link: number, hello: Hello) => void): void {
-    this.#at = this.#walk(this.#at, (kind, body, at) => {
+    for (const { kind, body, at, end } of eventsOf(this.#path, this.#at)) {
+      this.#at = end
       if (kind === TICK) this.time = wallOf(body)
       else if (kind === LINK_UP) {
         const r = new Reader(body)
         linkUp(r.u32(), readHello(r.take(r.left())))
       } else for (const x of inputsOf(kind, body)) for (const key of keysOf(x)) this.#note(key, at)
-      return true
-    })
+    }
   }
 
   #note(key: number, at: number): void {
@@ -199,60 +190,12 @@ class File {
   * find(key: number, only: number | null = null): Generator<{ x: Input, time: number, at: number }> {
     for (let i = this.#keys.indexOf(key); i >= 0 && i < this.#count; i = this.#keys.indexOf(key, i + 1)) {
       if (only !== null && this.#times[i] !== only) continue
-      let found: Input[] = []
-      this.#walk(this.#ats[i] as number, (kind, body) => {
-        found = inputsOf(kind, body).filter((x) => keysOf(x).includes(key))
-        return false
-      }, ONE)
+      const [event] = eventsOf(this.#path, this.#ats[i], FEW)
+      const found = event === undefined ? [] : inputsOf(event.kind, event.body).filter((x) => keysOf(x).includes(key))
       for (const x of found) yield { x, time: this.#times[i] as number, at: this.#ats[i] as number }
       // The others of its event with this key were given with it.
       while (this.#ats[i + 1] === this.#ats[i]) i++
     }
-  }
-
-  #open<T>(use: (fd: number) => T): T | null {
-    let fd: number
-    try {
-      fd = fs.openSync(this.#path, 'r')
-    } catch (e) {
-      // The oldest go as the newest are made.
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
-      throw e
-    }
-    try {
-      return use(fd)
-    } finally {
-      fs.closeSync(fd)
-    }
-  }
-
-  /** Gives `take` each whole event from `at` on until it says no, and where it stopped. */
-  #walk(at: number, take: (kind: number, body: Uint8Array, at: number) => boolean, piece = PIECE): number {
-    this.#open((fd) => {
-      for (let size = piece; ;) {
-        const b = new Uint8Array(size)
-        const n = fs.readSync(fd, b, 0, size, at)
-        let from = 0
-        for (;;) {
-          // An event is its kind, its length and its body; one not whole yet is read at the next look.
-          let [i, len, scale, x] = [from + 1, 0, 1, 0x80]
-          while (i < n && x >= 0x80) {
-            x = b[i++] as number
-            len += (x & 0x7f) * scale
-            scale *= 128
-          }
-          if (x >= 0x80 || i + len > n) break
-          const on = take(b[from] as number, b.subarray(i, i + len), at + from)
-          from = i + len
-          if (!on) return
-        }
-        at += from
-        if (n < size) return
-        // A whole piece with no end of an event in it: the event is longer.
-        if (from === 0) size *= 4
-      }
-    })
-    return at
   }
 }
 
