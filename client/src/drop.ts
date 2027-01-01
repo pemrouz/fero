@@ -1,6 +1,6 @@
 // `fero.drop(name)` (spec/DROP.md 3): a whole table removed, its rows, its history and its name. A
 // server that has it open does it (client.ts, opens.ts); here are the call's options, as a page
-// (web.ts) and Node (server/drop.ts) give them.
+// (web.ts) and Node (server/open.ts) give them.
 import { type Client } from './client.ts'
 import { CALL_MS } from './call.ts'
 import { timeoutOf } from './duration.ts'

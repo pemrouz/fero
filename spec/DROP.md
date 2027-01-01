@@ -112,7 +112,9 @@ The monitors:
 - `no-old-row`: a handle's links and reads give only rows that were written on a handle of the same table.
 - `drop-keeps`: at the seed's end each client's link on the last table shows every row that a write to it was told `done` for, at that write or a later one.
 - `dropped-freed`, in the simulator: at the seed's end no server holds a dropped table open, or its rows, its log or its note; and no step writes a row of one that its server freed.
-- An open, a link, a write or a drop ends only with the codes of section 3, or `unknown`, `timeout` or `lapsed` for a write, as in any world with crashes. Each ends by the heal. An open refused `wrong-cluster`, since each server is between two tables of the name, is made again within 60 ticks.
+- An open, a link, a write or a drop ends only with the codes of section 3, each by the heal, and two kinds end in one way more:
+  - **A write** may also end `unknown`, on a seed where it is a call, since a call whose answer was lost is not run again; and `lapsed`, when its client's session did lapse while it was out. Never `timeout`.
+  - `open-refused`: **an open** may be refused `wrong-cluster`, which says that no server has the table open, only when each server had it closed at some moment since the open began, between two tables of the name; a server that crashed since counts as one that had. It is made again within 60 ticks.
 
 **The reading**: seeds 1 to 200 twice with the same lines and 1 to 1,000 once, green, with a thread for all and with a thread a group. In 200 seeds each of these happens: a drop told done, a write told `done`, one refused and one unknown at a drop, a name open three times in one seed, a server that crashes while a drop is under way, and one that is down as a table goes. **The plants**: `resource-drop.1` and `resource-drop.2` off are each red within 20 seeds, at both settings.
 

@@ -28,6 +28,9 @@ interface Ask { readonly who: string, readonly key: string, readonly of: string,
 /** A removal asked at `at`, when it was told done, and whether it has no answer yet. */
 interface Gone { readonly who: string, readonly at: number, done: number | null, out: boolean }
 
+/** When an open started: in the count of all things, and how many crashes a next life had followed by then. */
+interface Since { readonly at: number, readonly over: number }
+
 /** One seed's record of the table, each thing with its place in one count of them all. */
 export class Stock {
   /** Whether its writes are calls of a method. */
@@ -43,10 +46,14 @@ export class Stock {
   /** The crashes while a removal had no answer, and the removals told done while a server was down. */
   #crashedIn = 0
   #missed = 0
+  /** When each server was last seen without the table open. */
+  readonly #without: number[] = []
 
   constructor(calls: boolean) { this.calls = calls }
 
   next(): number { return ++this.#count }
+
+  get now(): Since { return { at: this.#count, over: this.#crashes - this.#down } }
 
   /** A handle of the table `id` was had. */
   had(id: string): void { if (!this.tables.has(id)) this.tables.set(id, this.next()) }
@@ -72,8 +79,18 @@ export class Stock {
     if (this.#down > 0) this.#missed++
   }
 
-  /** After each step of the world: `crashes` ended a server's life so far, and `down` servers have no life. */
-  stepped(crashes: number, down: number): void {
+  /**
+   * `open-refused`: an open of the name that started at `since` was told that no server has it. So
+   * each had none at some moment since: between two tables of the name, or as its life ended.
+   */
+  refused(who: string, since: Since): string | null {
+    const had = this.#without.filter((at) => at < since.at).length, crashed = this.#crashes - since.over
+    return had <= crashed ? null : `monitor: open-refused: ${who}'s open of ${STOCK} was told that no server has it, and ${had} had it open all the while, with ${crashed} crashes`
+  }
+
+  /** After each step of the world: `crashes` ended a server's life so far, `down` servers have no life, and `open` says which have the table open, or had as they crashed. */
+  stepped(crashes: number, down: number, open: readonly boolean[]): void {
+    open.forEach((has, k) => { if (!has) this.#without[k] = this.#count })
     if (crashes > this.#crashes && this.gone.some((g) => g.out)) this.#crashedIn++
     this.#crashes = crashes
     this.#down = down
@@ -149,7 +166,8 @@ export const STOCK_MUST: readonly StockCount[] = ['drops told done', 'seeds of t
 interface Lens { set(v: Row): PromiseLike<{ version?: string }>, [step: string]: any }
 
 /** What both sides share: a write of a row through a handle, recorded, and an end that a good write may come to. */
-const write = (stock: Stock, who: string, of: string, key: string, at: Lens, over: () => void, red: (text: string) => void): void => {
+const write = (stock: Stock, who: string, of: string, key: string, at: Lens, client: Client, over: () => void, red: (text: string) => void): void => {
+  const { session } = client
   const a = stock.ask(who, key, of), row: Row = { of, n: a.n }
   const sent = stock.calls ? at[PUT](row) as PromiseLike<{ version?: string }> : at.set(row)
   sent.then((ack) => {
@@ -160,7 +178,9 @@ const write = (stock: Stock, who: string, of: string, key: string, at: Lens, ove
     a.answer = { code: fe === null ? String(e) : `${fe.code} ${fe.outcome}` }
     a.attempt = fe?.attempt !== undefined
     over()
-    if (fe === null || !['closed', 'unknown', 'timeout', 'lapsed'].includes(fe.code)) red(`world: ${who}: a write to ${STOCK} ended ${a.answer.code}: ${fe?.hint ?? ''}`)
+    // A call whose answer was lost is not run again, and a session that lapsed takes its writes with it.
+    const may = fe?.code === 'closed' || (fe?.code === 'unknown' && fe.outcome === 'unknown' && stock.calls) || (fe?.code === 'lapsed' && client.session !== session)
+    if (!may) red(`world: ${who}: a write to ${STOCK} ended ${a.answer.code}: ${fe?.hint ?? ''}`)
   })
 }
 
@@ -230,6 +250,7 @@ export class StockClient {
 
   #open(): void {
     this.#opening = true
+    const since = this.#stock.now
     open(STOCK, { hosts: [...this.#hosts] }).then((f) => {
       this.#opening = false
       const of = hex(this.#client.resource(STOCK, []).id)
@@ -251,16 +272,16 @@ export class StockClient {
       })
     }, (e: unknown) => {
       this.#opening = false
-      // No server has it open: each may be between two tables of the name.
-      if (e instanceof FeroError && e.code === 'wrong-cluster') this.#opensAt = this.#now + 1 + this.#draw.below(AWAY_MOST)
-      else this.#red(`world: ${this.who}: its open of ${STOCK} failed: ${String(e)}`)
+      const red = e instanceof FeroError && e.code === 'wrong-cluster' ? this.#stock.refused(this.who, since) : `world: ${this.who}: its open of ${STOCK} failed: ${String(e)}`
+      if (red === null) this.#opensAt = this.#now + 1 + this.#draw.below(AWAY_MOST)
+      else this.#red(red)
     })
   }
 
   #write(on: On): void {
     const key = KEYS[this.#draw.below(KEYS.length)] as string
     this.#out++
-    write(this.#stock, this.who, on.of, key, (on.f.data as Lens)[key], () => {
+    write(this.#stock, this.who, on.of, key, (on.f.data as Lens)[key], this.#client, () => {
       this.#out--
       if (!on.over) this.#healed = on.of
     }, (text) => { this.#red(text) })
@@ -320,6 +341,9 @@ export class StockServer {
     this.#dropsAt = draw.chance(333) ? now + 50 + draw.below(250) : null
   }
 
+  /** Whether it has the table open. */
+  get open(): boolean { return this.#on !== null }
+
   /** What the heal still waits for, or null. */
   unsettled(): string | null {
     return this.#dropping ? `${this.who}'s drop of ${STOCK} not ended` : this.#on === null || this.#out > 0 ? `${STOCK} not open at ${this.who}, or a write of it not answered` : null
@@ -367,7 +391,7 @@ export class StockServer {
       for (const key of ['s0', 's1']) {
         this.#out++
         const at = { set: (row: Row) => h.set([key], row) } as unknown as Lens
-        write(this.#stock, this.who, of, key, at, () => { this.#out-- }, this.#red)
+        write(this.#stock, this.who, of, key, at, this.#main.client() as Client, () => { this.#out-- }, this.#red)
       }
     }, (e: unknown) => {
       this.#opening = false

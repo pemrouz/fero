@@ -855,7 +855,7 @@ export class Runner {
       if (this.#stock !== null) {
         // Each life but a server's first followed a crash.
         const crashes = this.sim.count(1)
-        this.#stock.stepped(crashes, crashes - this.#servers.reduce((n, x) => n + Math.max(x.life - 1, 0), 0))
+        this.#stock.stepped(crashes, crashes - this.#servers.reduce((n, x) => n + Math.max(x.life - 1, 0), 0), this.#servers.map((x) => x.stock?.open === true))
       }
       this.#derived()
     }
