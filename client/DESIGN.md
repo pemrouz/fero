@@ -103,6 +103,7 @@ The steps (`open.2`):
 | `retry`, `no-leader`, a not-now code (70 to 89) | the same seed after its retry-after |
 | `moved` | the address it names; if that link is lost, the seeds again |
 | `wrong-cluster` | the address is dropped and the next tried (`soft-directory.8`); once every `hosts` address is dropped, the open ends `wrong-cluster` |
+| `dropped`, to a check that names the id this client had | the table was removed: the resource closes, as at an answer to a write (spec/DROP.md 3) |
 | any other refusal | the open ends with that code. On `#sessions`' hint, every open that waits does |
 
 A failed open is forgotten, so the next open of the name starts again.

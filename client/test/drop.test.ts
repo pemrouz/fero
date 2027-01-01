@@ -233,6 +233,54 @@ test('a name that is another table now: each slot\'s first write there names no 
   await other.close()
 })
 
+test('a server that came later says so at the check, which names the table this client had: its links end `closed`', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const first = s.kind('hint').find((g) => g.ask.check?.name === 'orders')!
+  assert.deepEqual(first.ask.resource, new Uint8Array(16), 'the first check knows none')
+  const h = root(f).connect()
+  h.closed.catch(() => {})
+  s.pump()
+  await settle()
+  s.auto.hints = false
+  const n = s.got.length
+  for (const ss of s.subs) s.drop(ss.link)
+  let check: Got | undefined
+  for (let i = 0; i < 40 && check === undefined; i++) {
+    wait(s, 50)
+    check = s.got.slice(n).find((g) => g.ask.kind === 'hint' && g.ask.check?.name === 'orders')
+  }
+  assert.deepEqual(check?.ask.resource, s.idOf('orders'))
+  s.reply(check!, { code: DROPPED, check: null })
+  s.flush()
+  await settle()
+  s.pump()
+  const e = await fails(h.closed)
+  assert.deepEqual([e.code, e.outcome], ['closed', 'refused'])
+  assert.match(e.hint, /removed by fero\.drop\(\)/)
+  assert.deepEqual(s.faults, [])
+})
+
+test('one call removes one table: asked again by its name, it names the one it began with, and hears that it is gone', async () => {
+  const s = new Script()
+  const p = start(s)
+  s.auto.hints = false
+  await answer(s, s.drops[0]!, RETRY)
+  s.anew('orders')
+  const n = s.got.length
+  let check: Got | undefined
+  for (let i = 0; i < 40 && check === undefined; i++) {
+    wait(s, 50)
+    check = s.got.slice(n).find((g) => g.ask.check?.name === 'orders')
+  }
+  assert.notDeepEqual(check?.ask.resource, s.idOf('orders'))
+  assert.deepEqual(check?.ask.resource, s.drops[0]!.id)
+  s.reply(check!, { code: DROPPED, check: null })
+  s.flush()
+  await p
+  assert.equal(s.drops.length, 1, 'the next table of the name is not asked for')
+})
+
 test('the client\'s stop ends a drop that waits, `closed`', async () => {
   const s = new Script()
   s.auto.hints = false
