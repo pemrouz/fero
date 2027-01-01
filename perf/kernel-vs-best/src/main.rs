@@ -422,7 +422,8 @@ fn fill_words(n: u32) -> Words {
         let found =
             s.index.find(index::hash(&KEY, key.as_bytes()), |id| is_row(id, |r| chunks.place(r).key_is(big, &k)));
         let Err(hole) = found else { panic!("u{i} twice") };
-        let row = s.share.give(&mut s.chunks);
+        // A key of one step.
+        let row = s.share.give(&mut s.chunks, &[1]);
         s.chunks.place_mut(row).make(&mut s.big, key.as_bytes(), &v, Version::ZERO, (Version::ZERO, true));
         s.index.put(hole, Id::Row(row));
     }
