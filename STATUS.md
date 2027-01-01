@@ -38,11 +38,12 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 
 ## Open bugs
 
-1. **A take that something listens to stops the server past 4 GiB of notices** in one group. Legal writes can reach it: about 32 rows near 64 MiB changed in one take. No wrong answer goes out ([spec/SURFACE.md](spec/SURFACE.md) 7.2 item 30). Closes with `row-store.8` in slice 2.
-2. **The client model's lapse part catches 16 of 20 planted mistakes**, bar 17; accepted for slice 1 with the bar missed (V5-57, [models/client](models/client/README.md)). Closes when a wider model catches 17.
-3. **Raft: a plain `u64` sum may panic where Go's wraps**, on a run longer than one node and four messages, on the copy's own numbers alone. A peer cannot cause it (`links.7`). Closes with an edge value check over longer runs ([crates/raft-harness](crates/raft-harness/README.md)).
-4. **A table's folder and its `#held/` note both deleted by hand, `#id` kept,** begin that copy anew under its old vote: with copies on several computers an answered write can be lost. One gone is refused ([DISK](spec/DISK.md) 2.3), both look new. Closes with several machines (DISK 6): a leader refuses a voter with a log below its answers.
+1. **A take that something listens to stops the server past 4 GiB of notices** in one group. About 32 rows near 64 MiB changed in one take reach it. No wrong answer goes out ([spec/SURFACE.md](spec/SURFACE.md) 7.2 item 30). Closes with `row-store.8` in slice 2.
+2. **The client model's lapse part catches 16 of 20 planted mistakes**, bar 17; accepted for slice 1 (V5-57, [models/client](models/client/README.md)). Closes when a wider model catches 17.
+3. **Raft: a plain `u64` sum may panic where Go's wraps**, on a run longer than one node and four messages. A peer cannot cause it (`links.7`). Closes with an edge value check over longer runs ([crates/raft-harness](crates/raft-harness/README.md)).
+4. **A table's folder and its `#held/` note both deleted by hand, `#id` kept,** begin that copy anew under its old vote: with copies on several computers an answered write can be lost. One gone is refused ([DISK](spec/DISK.md) 2.3). Closes with several machines (DISK 6): a leader refuses a voter with a log below its answers.
 5. **A table's group 1 broken by itself is in no line of the server's log;** its writes wait. Closes with HEAL 2.7's drain.
+6. **A server whose take hangs asks on,** and each group it asks for goes back and forth (DISK 2.14).
 
 ## Waiting on the owner
 
