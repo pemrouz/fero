@@ -80,8 +80,8 @@ export interface Word { readonly id: string, readonly time: number, readonly key
 /** What a server was told of an ask it passed on, its code 0 for done. */
 export interface Told { readonly time: number, readonly code: number, readonly reason: string | null }
 
-/** How a call ended where its method ran: what it returned, its code 0, or why it refused. */
-export interface Ended { readonly time: number, readonly code: number, readonly value: unknown }
+/** How a call ended where its method ran: what it returned, its code 0, or why it refused; and whether a method on a row wrote anything, which a line of the log then has. */
+export interface Ended { readonly time: number, readonly code: number, readonly value: unknown, readonly wrote: boolean }
 
 /** What methods on a row wrote, which the log puts in the leader's own stream: lines of a table with this key, that remove the row or do not. */
 export interface Wrote { readonly table: string, readonly key: readonly Step[], readonly removes: boolean }
@@ -554,7 +554,7 @@ export class Recording {
   /** How the call `a` ended here; null where its method ran at another server. */
   ended(a: Arrival): Ended | null {
     const e = a.method === null ? undefined : this.#starts.get(a.start)?.ended(a, a.time)
-    return e === undefined || e === null ? null : { time: e.time, ...e.end.end }
+    return e === undefined || e === null ? null : { time: e.time, ...e.end.end, wrote: e.end.writes.length > 0 }
   }
 
   /** The calls whose methods wrote `w` at `time`, in the order of what they wrote, one for each write; none where this server did not lead then. */

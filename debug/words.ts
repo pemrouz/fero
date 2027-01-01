@@ -104,6 +104,8 @@ const LOOK = 200
 const BEFORE = 60_000
 /** How long after an ask came what it did is surely in its server's files, in ms: one with no line by then is `gone`. */
 const SOON = 1000
+/** How long after a call came the line of what it changed may take to be there, in ms, once the recording has that it is done: a busy disk is later with it. */
+const LINE = 10_000
 /** Codes from here on are fero's own (SHAPES 11.7): the client asks again and the app does not hear. */
 const OWN = 140
 /** How much of its methods' names a server says on a `methods-only`, in characters. */
@@ -165,7 +167,7 @@ export class NoTable extends NotHere {
 interface Made { readonly entry: Entry, readonly asking: Asking | null, readonly lines: readonly Asked[], readonly settled: boolean }
 
 /** Whether what came at `time` was so long before the files were read, at `now`, that they have all there is of it. */
-const isLate = (time: number, now: number): boolean => time < now - SOON
+const isLate = (time: number, now: number, after = SOON): boolean => time < now - after
 
 /** A line is there before the recording of who asked, and each thread hands its own on: what is not late is settled only once all that says is there. */
 const madeOf = (entry: Entry, asking: Asking | null, lines: readonly Asked[], late: boolean): Made => {
@@ -209,7 +211,7 @@ const inOrder = (logged: readonly Made[], loose: readonly Made[]): Made[] => {
 
 /** The entry of an ask that left `lines` in the log. */
 const logged = (servers: Servers, lines: readonly [Asked, ...Asked[]], now: number): Made => {
-  const [first] = lines, late = isLate(first.time, now), { name, came } = first, asking = name === null ? null : { name, came: [...came] }
+  const [first] = lines, { name, came } = first, asking = name === null ? null : { name, came: [...came] }
   const changes: Change[] = [], outcomes: Outcome[] = []
   for (const { record } of lines) {
     const b = record.body
@@ -220,6 +222,8 @@ const logged = (servers: Servers, lines: readonly [Asked, ...Asked[]], now: numb
   const byFero = first.record.reason ?? null, taken = outcomes.some((o) => o.kind === 'call-taken'), refusal = outcomes.find((o) => o.kind === 'refusal')
   const call = said.call ?? (taken || byFero === null && byMethod(first.record) ? { method: null, arg: undefined } : null)
   const ended = call === null ? null : servers.ended(came)
+  // The line that says a call was taken is there before the one of what it changed.
+  const awaits = ended?.code === 0 && ended.wrote && changes.length === 0 && !outcomes.some((o) => o.kind === 'nothing'), late = isLate(first.time, now, awaits ? LINE : SOON)
   // The log keeps the code of a write that was refused when it was sent again, and the check's word is beside it if it was alone.
   const why = new Set(asking === null || refusal === undefined ? [] : wordsOn(servers, asking).filter((w) => w.code === refusal.code).map((w) => w.reason))
   const how = ended !== null ? endOf(ended.code, ended.value) : refusal !== undefined ? endOf(refusal.code, why.size === 1 ? [...why][0] : null) : { ...DONE, reason: byFero }
@@ -228,7 +232,7 @@ const logged = (servers: Servers, lines: readonly [Asked, ...Asked[]], now: numb
     by: byFero === null ? said.by : 'fero',
     row: taken ? keyOf(first.record) : common(lines.map((l) => keyOf(l.record))),
     changes: changes.length > 0 || call !== null ? changes : askedFor(writesOf(came[0])),
-    end: how.code !== null ? 'refused' : call === null || ended !== null || changes.length > 0 && late ? 'done' : late && !servers.isUp(came) ? 'gone' : null,
+    end: how.code !== null ? 'refused' : call === null || ended !== null && (late || !awaits) || changes.length > 0 && late ? 'done' : late && !servers.isUp(came) ? 'gone' : null,
     version: changes.at(-1)?.version ?? null,
   }, asking, lines, late)
 }
@@ -236,8 +240,9 @@ const logged = (servers: Servers, lines: readonly [Asked, ...Asked[]], now: numb
 /** The entry of an ask that left nothing in the log: `refused` where a recording says why. */
 const unlogged = (servers: Servers, asking: Asking, refused: End | null, now: number): Made => {
   const { name, came } = asking, a = came.find((x) => x.from !== 'server') ?? came[0] as Came
-  const ended = servers.ended(came), writes = askedFor(writesOf(a)), late = isLate(a.time, now)
+  const ended = servers.ended(came), writes = askedFor(writesOf(a))
   // A call on a row leaves a line, whose place is its name: it is waited for.
+  const late = isLate(a.time, now, ended?.code === 0 && ended.wrote ? LINE : SOON)
   const end = ended !== null && (late || a.said.rows.length === 0) ? endOf(ended.code, ended.value) : refused, how = end ?? DONE
   return madeOf({
     ...saidBy(servers, asking), ...how, at: nameless(name), time: a.time, table: name.table,
