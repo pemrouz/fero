@@ -21,7 +21,7 @@
 //      ANSWER message to the item's end, read strictly, whose ask number is the item's; its
 //      code is kept, for the `turn` monitor's `retry` check
 //   10 opened: the resource number, its id, its layout as slot runs (7.5's field 12 form), its
-//      row count
+//      row count, then how its log keeps rows: the shape byte of an ANSWER's check
 //   11 a local reader's end: its sub number, then an END body (7.6)
 //   12 a fresh point ended: its number, from 1, then 0 reached or 1 not, and
 //      nothing after
@@ -209,7 +209,9 @@ export const readItems = (buf: Uint8Array, n: number): Item[] => {
           }
           if (next !== 4096) fail(at, kind, `a layout that ends at slot ${next}`)
           r.varint()
-          if (!r.done()) fail(at, kind, 'bytes after the row count')
+          const shape = r.u8()
+          if (shape > 2) fail(at, kind, `shape ${shape}`)
+          if (!r.done()) fail(at, kind, 'bytes after the shape')
           items.push({ kind, number, id })
           continue
         }
