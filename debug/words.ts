@@ -10,6 +10,7 @@ import { readVersionText, versionText } from '../client/src/codec/version.ts'
 import { depthOf } from '../client/src/shape.ts'
 import { fromOf } from './again.ts'
 import { type Kept, type Ran, keptOf, ranOf } from './calls.ts'
+import type { RowWas } from './fork.ts'
 import type { Found } from './front.ts'
 import { isFree, turnedDown } from './judge.ts'
 import { NotHere, type Place, begins, byMethod, keyOf } from './log.ts'
@@ -438,10 +439,25 @@ export class Folders {
     return { entry, ...found }
   }
 
-  /** Runs the call again with what the app's `file` gives its table now. A row that it reads now and did not then is given it as the log had it when the call came. */
+  /** The rows under `key` as an entry found them: one that it, or what it asked, changed is as it was right before; another as the log had it when the entry came. Null where the log does not go back to them. */
+  #before({ at, table, time }: Entry, key: readonly Step[]): RowWas[] | null {
+    const rows = this.#servers.rowsAt(table, key, time), was = new Map(rows?.map((r) => [JSON.stringify(r[0]), r])), mine = new Set<string>()
+    if (rows === null) return null
+    for (const { entry, lines } of this.#made({ table, row: key }, {}, false).all) if (entry.at === at || entry.within === at) for (const l of lines) {
+      const of = keyOf(l.record), name = JSON.stringify(of)
+      if (l.record.body.kind !== 'change' || !begins(of, key) || mine.has(name)) continue
+      mine.add(name)
+      const { prev } = this.#servers.row(l)
+      if (prev === undefined) was.delete(name)
+      else was.set(name, [of, prev])
+    }
+    return [...was.values()]
+  }
+
+  /** Runs the call again with what the app's `file` gives its table now. A row that it goes by now and did not read then is given it as it was. */
   async run(at: string, file: string): Promise<Ran> {
-    const { entry: { table, time }, ...found } = this.#ran(at), depth = depthOf(found.call.rows)
-    return ranOf(found.call, fromOf(found), file, (key) => this.#servers.rowsAt(table, key.slice(0, depth), time))
+    const { entry, ...found } = this.#ran(at), depth = depthOf(found.call.rows)
+    return ranOf(found.call, fromOf(found), file, (key) => this.#before(entry, key.slice(0, depth)))
   }
 
   /** The call as a file keeps it, each value under a name in `hide` hidden. `file` is the app's, with the code the call ran with. */

@@ -30,7 +30,7 @@ const CALL = write('pay-o12.case', `{
 `)
 
 let n = 0
-/** An app's file whose \`pay\` runs \`body\` and then does what the recorded one did. */
+/** An app's file whose `pay` runs `body` and then does what the recorded one did. */
 const app = (body: string, paid = 'arg.amount'): string => write(`app-${++n}.ts`, `
 import { fero } from ${JSON.stringify(new URL('../../server/index.ts', import.meta.url).href)}
 import net from 'node:net'
@@ -138,6 +138,37 @@ test('a method on the root runs on too, and each of its own asks is answered', a
   // What the saved call wrote itself was not there before it: only the later read found it.
   const early = await again(ROOT, moving('if (await ctx.data[to].get()) throw new Error(\'there\'); await ctx.data.coffee.take(1)'))
   assert.deepEqual([asked(early.now), early.lacks], [[[['coffee'], 'take', 1], [['milk'], { left: 5 }], 5], [['milk'], ['coffee']]])
+})
+
+/** What a file whose one method `pay` is `pay` makes of a call on o12 with these `steps`, or on the root. */
+const paying = async (steps: string, pay: string, on = '"row": ["o12"], '): Promise<Ran> => again(
+  write(`paying-${++n}.case`, `{ "fero": "a saved call", "form": 1, "table": "orders", ${on}"method": "pay", "steps": [${steps}] }`),
+  write(`paying-${n}.ts`, `import { fero } from ${JSON.stringify(new URL('../../server/index.ts', import.meta.url).href)}
+import { op } from ${JSON.stringify(new URL('../../client/src/op.ts', import.meta.url).href)}
+await fero('orders', { server: true, methods: { pay: ${on === '' ? '' : "{ at: 'row', run: "}async (_: unknown, { at, data }: any) => { ${pay} }${on === '' ? '' : ' }'} } })
+void op`))
+
+test('a row that a call wrote in, and did not read, was there', async () => {
+  const paid = '{ "set": ["o12"], "path": ["paid"], "value": true }', wrote = [['o12'], ['paid'], true]
+  const now = (r: Ran): unknown => [came(r.now), r.lacks], done = (...writes: unknown[]): object => ({ end: { code: 0, value: undefined }, writes: [wrote, ...writes] })
+  const pays = (pay: string): Promise<unknown> => paying(`[${paid}, { "done": true }]`, `at.paid.set(true); ${pay}`).then(now)
+  // What else was in it the file does not say, so what goes by that is named; what goes by the call's own write is not.
+  assert.deepEqual(await Promise.all(['at.points.set(4)', 'at.points.set(op.incr(4))', "at.to.city.set('Rome')", 'await at.paid.get()', 'await at.get()'].map(pays)), [
+    [done([['o12'], ['points'], 4]), []],
+    [done([['o12'], ['points'], 4]), [['o12', 'points']]],
+    [{ end: { code: 16, value: '' }, writes: [] }, [['o12', 'to']]],
+    [done(), []],
+    [done(), [['o12']]],
+  ])
+  // So is a row it did not write then, and not one it writes whole.
+  const root = (pay: string): Promise<Ran> => paying(`{ "set": ["o12"], "path": ["to", "city"], "value": "Rome", "version": "14" }, { "done": true }`, `await data.o12.to.city.set('Rome'); ${pay}`, '')
+  const more = await root("await data.o12.to.zip.set('00100'); await data.o12.paid.set(true); await data.o13.set({ n: 1 }); await data.o13.n.set(2)")
+  assert.deepEqual([asked(more.now), more.lacks], [[[['o12'], 'Rome'], [['o12'], '00100'], [['o12'], true], [['o13'], { n: 1 }], [['o13'], 2], undefined], []])
+  const other = await root('await data.o14.paid.set(true)')
+  assert.deepEqual([other.now?.turns.at(-1)?.did, other.lacks], [[{ kind: 'end', end: { link: 1, ask: 1, code: 15, value: '', places: null } }], [['o14']]])
+  // One that was refused since no row was there says so.
+  const none = await paying(`[{ "set": ["o12"], "path": ["paid"], "value": true, "refused": "absent-row" }], { "refused": "absent-row" }`, 'await at.points.set(4)')
+  assert.deepEqual([came(none.now), none.lacks], [{ end: { code: 15, value: '' }, writes: [] }, []])
 })
 
 test('a row in a room is there as it was read', async () => {

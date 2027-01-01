@@ -23,7 +23,7 @@ export interface Over {
 interface Beside { readonly reached: readonly string[], readonly threw: string | null }
 
 /** What came of a call run again. Where it differs, or its server ended before it did, it is run on to its end over the rows it read then, and `now` is the call as it is so; else that is null. */
-export interface Ran extends Over, Omit<Forked, 'now'>, Beside, Printed { readonly now: Saved | null }
+export interface Ran extends Over, Omit<Forked, 'now' | 'unread'>, Beside, Printed { readonly now: Saved | null }
 
 /** What the app's code printed in the run that is told of, however often it was run to know. */
 interface Printed { readonly printed: string }
@@ -82,23 +82,29 @@ export type RowsAt = (key: readonly Step[]) => readonly RowWas[] | null
 
 /**
  * Runs a call with what the app's file `app` gives its resource; `ended`, whether it did then. What
- * changed code reads and the call did not is looked up in `rowsAt`, and the code run on again over that too.
+ * changed code goes by and the call does not tell is looked up in `rowsAt`, and the code run on again over that too.
  */
 export const rerun = async (from: From, ended: boolean, app: string, rowsAt: RowsAt = () => null): Promise<Ran> => {
   const ask = { from, file: path.resolve(app) }, over = await childOf<Over>({ ...ask, on: false, rows: [] })
   if (over.differs === null && ended) return { ...over, now: null, lacks: [] }
   const rows: RowWas[] = [], looked = new Map<string, boolean>()
-  for (;;) {
-    const on = await childOf<Forked>({ ...ask, on: true, rows }), had = rows.length
-    for (const key of on.lacks) {
-      if (looked.has(JSON.stringify(key))) continue
-      const found = rowsAt(key)
-      looked.set(JSON.stringify(key), found !== null)
-      rows.push(...found ?? [])
+  const found = (keys: readonly (readonly Step[])[]): boolean => {
+    const had = rows.length
+    for (const key of keys) {
+      const name = JSON.stringify(key)
+      if (looked.has(name)) continue
+      const there = rowsAt(key)
+      looked.set(name, there !== null)
+      rows.push(...there ?? [])
     }
-    if (rows.length > had) continue
+    return rows.length > had
+  }
+  for (;;) {
+    const on = await childOf<Forked>({ ...ask, on: true, rows })
+    if (found([...on.unread, ...on.lacks])) continue
+    const { unread, lacks, ...rest } = on
     return {
-      ...over, ...on, lacks: on.lacks.filter((key) => looked.get(JSON.stringify(key)) !== true),
+      ...over, ...rest, lacks: lacks.filter((key) => looked.get(JSON.stringify(key)) !== true),
       threw: (over.differs === null ? over.threw : null) ?? on.threw, reached: [...new Set([...over.reached, ...on.reached])],
     }
   }

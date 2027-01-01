@@ -283,6 +283,12 @@ test('a call run again does what it did, and with changed code what that would h
     const was = entries.filter((x) => x.row[0] === 't1' && x.changes.length > 0).filter((x) => look.show(x.at).steps.some((s) => s.what === 'logged' && s.time! <= e.time)).at(-1)
     assert.deepEqual([plain(now?.returned), lacks], [[plain(look.row(was!.at).value), null], []])
   }
+  // One that wrote in a row it did not read is given the row, and its op comes to what it came to.
+  const wrote = fileOf('wrote.ts', ['{ await ctx.at.left.set(op.incr(-n, { min: 0 })) }', '{ ctx.at.by.set(1); await ctx.at.left.set(op.incr(-n, { min: 0 })); return ctx.at.get() }'])
+  for (const e of some(of('take', 'done'), 2)) {
+    const { now, lacks } = await look.run(e.at, wrote)
+    assert.deepEqual([plain(now?.returned), lacks], [{ ...look.row(e.at).value as object, by: 1 }, []])
+  }
   const write = entries.find((e) => e.call === null)!
   await assert.rejects(look.run(write.at, SERVER), /is a write: only a call runs again/)
   await assert.rejects(look.run(no.at, fileOf('none.ts', ["await fero('shop'", "await fero('shops'"])), /opens no server of shop; it opened shops, orders, rooms/)
