@@ -172,6 +172,20 @@ Replaying the kernel (RECORDER 2.7) stays the proof that a recording is whole, a
 
 The handler runs alone, in a process of its own, held to **the call's own order of events**: what it did, then what it was told, then what it did next. A write, a read or an own ask that differs, or comes in another order, is the difference shown. How the main thread cut its work into turns does not matter, so nothing about turns is recorded.
 
+**What it did is on the recording, and what it was told is not**: a server records what came in (RECORDER 2.1), and what the kernel said to a handler is the kernel's own. So a call is cut out of its server's life as the kernel is replayed over that life's recording (RECORDER 2.7), once for all its calls. A life whose start is gone gives no call before RECORDER 2.13 is built, and is told so.
+
+A call's events, in the order its run had them:
+
+| It did | It was told |
+|---|---|
+| on a row: a question, with every write of the try so far, and what it reads or its end | that it stands, with each write's result and each row read; or which write is refused, or that another write beat the try |
+| on the root: an ask of its own, each copy its client sent | the answer to each, and those that came with it in one turn |
+| a read of its server's copy of the rows | the rows, or later, that the wait ended |
+| a time, an id or a stream asked of `ctx` | that one |
+| its end | |
+
+What one turn told a call reaches it together, since a handler that waits for two things may go on by either.
+
 **A method that acts alone** runs once a try. A try is given the reads its round recorded, and the writes of the steps before it in that round. What it hands in must be the same bytes, with the same check for each thing it read. So a clash is shown with what the try read and which line changed it.
 
 **With changed code**, what is known for sure is said, and no more:
