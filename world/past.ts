@@ -178,14 +178,14 @@ class Plain {
   #at(row: string, seq: number): unknown { return this.#fold.rowAt(row, { epoch: 0, seq })?.value }
   #field(v: unknown): unknown { return this.#a.path.reduce<unknown>((x, k) => (typeof x === 'object' && x !== null ? (x as Record<string, unknown>)[k] : undefined), v) }
 
-  /** Whether `changes()` gives the lens an entry of this record: of a row or a room each; of a field one at it always, one below it if it did something, one from above if it is an object there or another value (`log-reader.7`). */
+  /** Whether `changes()` gives the lens an entry of this record: of a row or a room each; of a field one at it or below it always, one from above if it is an object there or another value (`log-reader.7`). */
   #gives(r: Rec): boolean {
     const { path } = this.#a, n = Math.min(path.length, r.path.length)
     if (path.length === 0) return true
     if (r.path.slice(0, n).some((k, i) => k !== path[i])) return false
-    if (r.path.length === path.length) return true
+    if (r.path.length >= path.length) return true
     const was = this.#field(this.#at(r.row as string, r.seq - 1)), now = this.#field(this.#at(r.row as string, r.seq))
-    return r.path.length > path.length ? was !== now : (typeof now === 'object' && now !== null) || !same(was, now)
+    return (typeof now === 'object' && now !== null) || !same(was, now)
   }
 
   /** The place after the first `n` batches. */

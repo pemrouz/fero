@@ -42,12 +42,12 @@ export const onPath = (c: Change, path: readonly string[]): boolean => {
 
 /**
  * Whether a record on the path of a lens gave the lens a change, its value having been `was` and
- * now being `now`: always at the lens, below it when the value moved, above it for an object, or a
- * value not the one before (`log-reader.7`).
+ * now being `now`: always at the lens or below it, above it for an object, or a value not the one
+ * before (`log-reader.7`). A server counts a position back by the same test, with no value below the
+ * lens to look at (`log-reader.8`), so a write below that wrote what was there is one here too.
  */
 export const changed = (c: Change, path: readonly string[], was: unknown, now: unknown): boolean =>
-  c.path.length === path.length || (c.path.length > path.length ? !Object.is(was, now)
-    : (typeof now === 'object' && now !== null && !ArrayBuffer.isView(now)) || !same(was, now))
+  c.path.length >= path.length || (typeof now === 'object' && now !== null && !ArrayBuffer.isView(now)) || !same(was, now)
 
 // ---- A reader ----
 

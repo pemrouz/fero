@@ -82,7 +82,7 @@ const endOn = (s: Script, ss: ServerSub, code: number, earliest: ReturnType<type
 const expiry = (key: string, seq: number): LogRecord => ({ ...change(key, seq, undefined), body: { kind: 'change', numbers: { stream: 0n, number: 0, floor: 0 }, change: { type: 'remove', rows: [key], path: [], at: null, value: undefined } }, reason: 'ttl' })
 
 /** A change record of a remove of `key`'s row. */
-const removal = (key: string, seq: number): LogRecord => ({ ...change(key, seq, undefined), body: { kind: 'change', numbers: { stream: 1n, number: seq, floor: 0 }, change: { type: 'remove', rows: [key], path: [], at: null, value: undefined } } })
+const removal = (key: string, seq: number, path: string[] = []): LogRecord => ({ ...change(key, seq, undefined), body: { kind: 'change', numbers: { stream: 1n, number: seq, floor: 0 }, change: { type: 'remove', rows: [key], path, at: null, value: undefined } } })
 
 /** A row's cursor text, at `place`. */
 const cursorOf = (s: Script, place: SlotAt): string => cursorText(s.idOf('orders'), 1, place)
@@ -526,6 +526,11 @@ test('C3: below a row the value starts from the first SNAP\'s row: a record besi
   ])
   assert.ok(entries.every((e) => Object.isFrozen(e.value) || typeof e.value !== 'object'))
   assert.deepEqual(entries[0].rec, { type: 'update', key: [K, 'a'], value: 1 }, 'the record as written')
+})
+
+test('C3: a record below the lens is an entry though it writes what was there, or takes out what was not: a server counts back with no value to tell them by (log-reader.7, .8)', async () => {
+  const entries = await belowFromNow([change(K, 11, { z: 1 }, ['a']), change(K, 12, 1, ['a', 'z']), removal(K, 13, ['a', 'q']), change(K, 14, 2, ['b'])])
+  assert.deepEqual(entries.map((e) => [e.version, e.value]), [[versionText(0, 11), { z: 1 }], [versionText(0, 12), { z: 1 }], [versionText(0, 13), { z: 1 }]])
 })
 
 test('C3: below a row from a place before now the feed\'s records up to the start are folded, not given; the value is built from the feed, not from the SNAP\'s row (log-reader.7; LOG.md pick 6\'s last point)', async () => {
