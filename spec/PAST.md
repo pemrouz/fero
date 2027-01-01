@@ -55,6 +55,14 @@ Written before the code; each plant must turn the named check red.
 - **P5, the big world** (`world/`): a configuration `past`, so no kept line moves: `grouped`'s world, whose clients ask pasts of a row, a room, a row of a room and a field, from each position, to each end, while leaders are killed and moved. Monitor `past-exact`: the walk is the log's commits from the start to the end on the lens, and each value is the plain fold's there; a step back before the start too. Seeds 1 to 1,000 under each thread setting.
 - **P6, one app** (`examples/18-past`): an undo and a day's changes, its check run as the others.
 
+**`past`'s frame**, written before its code (`world/past.ts`).
+
+- *Its world* is all of `grouped`'s ([GROUPED.md](GROUPED.md) 4). The pasts draw from a stream of their own.
+- *What is drawn.* At each tick before the heal a client asks a past with a chance of 80 in 1,000, at most 3 not answered: of a row of `orders`, or of a room, a row or a field of `rooms` or `halls`. It is asked from now, the log's start, one to six commits back, a time of the last few seconds, a version or a cursor; half of them to an end, which is now, a version, a cursor or a time. Versions and cursors are those its earlier pasts of that partition gave, or the last version it was told there, so a past of a row may name another row's commit.
+- *`past-exact`*, at the seed's end, works each past out on the log as the page says, batch by batch, from the plain fold. There is a now, no older than the last version the client was told in that partition as it asked, with which all of it fits: the value, its version and its cursor; the walk, each commit's value, version, cursor, time, diff and count of records; each step back to the near edge, and none past it or past the end. A past is never refused, since nothing here cuts a log.
+- *Must be met* in seeds 1 to 200: each lens from each position and to each end, a walk of several commits, one of none, a step back over a remove, and a past that went to another server before its answer.
+- *Plants*, each red within 20 seeds: `past-reader.2`, `.4` and `.5` switched off; a feed that begins at its start, with no walk back to a whole value; a client that takes a now older than what it has seen.
+
 **The costs, set before any run, and as read** by [perf/past/bench.ts](../perf/past/bench.ts) on the cloud box *(provisional)*.
 - A past of a row whose last whole write is in the ring: at most twice a plain `get()` of the row that makes the trip, at the middle of 2,000. 1.3 and 1.2 times, 0.12 and 0.11 ms, with 2,000 writes to other rows since. The ring is walked back by slot, so the writes beside cost about a nanosecond each: 9,000 of them took 1 ms before that, and 0.02 after.
 - A window of 1,000 commits of a row: at most 6 µs a commit, from the call to the value. 4.0.
