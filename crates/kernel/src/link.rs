@@ -100,6 +100,8 @@ pub(crate) struct Links {
     /// The last frame's `PING`s from members: each member's server
     /// number, its clock (for writer time) and its flags.
     pings: Vec<(u32, u64, u8)>,
+    /// The client's link the last frame came on, if it held a `PING`.
+    asked: Option<u32>,
     /// The marks of the strict reads of the last frame's members' batches,
     /// in the order they came (`batch-checksum.1`; spec/SHELL.md 2.6).
     marks: Vec<Option<wire::batch::Checked>>,
@@ -123,6 +125,7 @@ impl Links {
         self.asks.clear();
         self.spans.clear();
         self.pings.clear();
+        self.asked = None;
         self.marks.clear();
     }
 
@@ -299,11 +302,13 @@ impl Links {
     /// One message of a frame read, by its part: its legal body is `body`.
     fn walk(&mut self, link: u32, l: Link, p: &Part, body: &[u8]) -> bool {
         match p.verb {
-            // A member's clock, for writer time.
+            // A member's clock, for writer time; a client's question.
             PING => match wire::link::ping(p.flags, body) {
                 Ok(ping) => {
-                    if let Some(n) = l.server {
-                        self.pings.push((n, ping.clock, p.flags));
+                    match (l.role, l.server) {
+                        (Role::Member, Some(n)) => self.pings.push((n, ping.clock, p.flags)),
+                        (Role::Client, _) => self.asked = Some(link),
+                        _ => {}
                     }
                     true
                 }
@@ -348,6 +353,11 @@ impl Links {
     /// number, the clock it read and its flags.
     pub(crate) fn pings(&self) -> &[(u32, u64, u8)] {
         &self.pings
+    }
+
+    /// The client's link the last frame came on, if it held a `PING`.
+    pub(crate) const fn asked(&self) -> Option<u32> {
+        self.asked
     }
 
     /// The marks of the strict reads of the last frame's members' batches,

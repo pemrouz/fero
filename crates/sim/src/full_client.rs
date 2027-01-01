@@ -415,6 +415,11 @@ impl Scripted {
                         }
                     }
                 }
+                // The answer to a client's own (`link-pings.5`): a test's
+                // client sends one, a seed's never does.
+                frame::PING => {
+                    let _ = wire::link::ping(m.flags, m.body).expect("a PING reads");
+                }
                 v => panic!("monitor: frames: a client got verb {v:#x}"),
             }
         }

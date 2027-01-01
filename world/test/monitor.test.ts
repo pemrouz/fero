@@ -403,13 +403,14 @@ test('the log is read strictly: another group, a gap in the offsets, bytes after
   const inserted: LogRecord = { seq: 1, more: NONE, tail: NONE, body: { kind: 'change', numbers: { stream: S1, number: 1, floor: 0 }, change: { type: 'insert', rows: ['p3'], path: [], at: 0, value: 5 } } }
   assert.throws(() => readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [inserted] }])), (e: unknown) => e instanceof LogFault && /a change of type insert/.test(e.message))
   const deep = { ...change(1, S1, 1, 'p3', 5) }
-  // One field step reads; two do not, nor a number step, nor a field's remove.
-  deep.body = { kind: 'change', numbers: { stream: S1, number: 1, floor: 0 }, change: { type: 'update', rows: ['p3'], path: ['a', 'b'], at: null, value: 5 } }
-  assert.throws(() => readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [deep] }])), (e: unknown) => e instanceof LogFault && /2 field steps/.test(e.message))
+  // One or two field steps read; three do not, nor a number step.
+  deep.body = { kind: 'change', numbers: { stream: S1, number: 1, floor: 0 }, change: { type: 'update', rows: ['p3'], path: ['a', 'b', 'c'], at: null, value: 5 } }
+  assert.throws(() => readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [deep] }])), (e: unknown) => e instanceof LogFault && /3 field steps/.test(e.message))
   deep.body = { kind: 'change', numbers: { stream: S1, number: 1, floor: 0 }, change: { type: 'update', rows: ['p3'], path: [0], at: null, value: 5 } }
   assert.throws(() => readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [deep] }])), (e: unknown) => e instanceof LogFault && /1 field steps/.test(e.message))
+  // A field's remove reads, as a remove that names its field.
   deep.body = { kind: 'change', numbers: { stream: S1, number: 1, floor: 0 }, change: { type: 'remove', rows: ['p3'], path: ['a'], at: null, value: undefined } }
-  assert.throws(() => readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [deep] }])), (e: unknown) => e instanceof LogFault && /a field's remove/.test(e.message))
+  assert.deepEqual(readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [deep] }])).records.map((r) => [r.row, r.path, r.value]), [['p3', ['a'], undefined]])
   assert.throws(() => foldOf([{ time: 1, records: [change(2, S1, 1, 'p3', 5), change(2, S1, 2, 'p3', 6)] }]), (e: unknown) => e instanceof LogFault && /sequence 2 after 2/.test(e.message))
 })
 

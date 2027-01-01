@@ -1,15 +1,22 @@
 # wasm
 
-The simulator ([sim](../sim/README.md)) built as a WASM module for Node: the byte boundary between JavaScript and the simulated worlds. It holds no world and no check of its own. Two things use it: [world/](../../world/README.md), whose runner drives the full-stack world through it one outside step at a time, so the product's TypeScript runs inside a seed; and the two compares below, which hold the WASM build to the native one. It is test code and never ships. The product's own boundary with Node is [node](../node/README.md).
+Two WASM modules for Node.js, each a byte boundary with no world and no check of its own. A feature picks one:
+
+- **`sim`**, the one a plain build makes: the simulator ([sim](../sim/README.md)). It is test code and never ships. The rest of this page is about it.
+- **`solo`**: one server alone in memory ([solo](../solo/src/lib.rs)), what `fero.world()` runs on ([WORLD](../../spec/WORLD.md) 5). It ships in the package as `native/world.wasm`. `sh crates/wasm/solo.sh` builds it and prints its path; it is built small, by the profile `solo`. `server/test-world/core.ts` is the typed side of it, and `server/test/test-world.test.ts` its test.
+
+Two things use the simulator's module: [world/](../../world/README.md), whose runner drives the full-stack world through it one outside step at a time, so the product's TypeScript runs inside a seed; and the two compares below, which hold the WASM build to the native one. A live server's own boundary with Node.js is [node](../node/README.md).
 
 ## Files
 
 | File | What it holds |
 |---|---|
-| `src/lib.rs` | the runs beside the plain model, one seed a call (`beside_*`), and a panic's message (`panic_ptr`, `panic_len`) |
+| `src/lib.rs` | which module is built, and a panic's message (`panic_ptr`, `panic_len`) |
+| `src/beside.rs` | the runs beside the plain model, one seed a call (`beside_*`) |
 | `src/full.rs` | the full-stack world (`full_*`, and `rule_off`): begin a seed, step, make a line call, act as a client, heal, finish, read the tapes, the journal and the counts, set the dials |
 | `src/replay.rs` | a server's tapes replayed, and the fault seed's dial |
 | `src/views.rs` | a replayed life's line view and its sent view |
+| `src/solo.rs`, `solo.sh` | the module of one server alone (`solo_*`), and its build |
 | `beside.mjs`, `full.mjs` | print the seed lines of those runs, and of the full-stack world, through the module |
 | `compare.sh`, `full-compare.sh` | the two compares |
 
@@ -35,7 +42,7 @@ The crate has no unit tests; the compares and the world's runs are its tests.
 
 ## Walls
 
-- `sim` is the only crate it calls (`flow` is named only to turn on its `tally`), and no outside crate: `node tools/crates-gate.mjs`.
+- `sim`'s module calls `sim` alone (`flow` is named only to turn on its `tally`), and `solo`'s calls `solo` alone; no outside crate: `node tools/crates-gate.mjs`.
 - `unsafe` stands only at an export's fixed name. The manifest denies it, so each export allows it by name and gives its reason.
 
 ## Why it is so

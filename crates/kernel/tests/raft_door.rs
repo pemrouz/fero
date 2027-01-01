@@ -957,15 +957,19 @@ fn d12_writer_time_is_the_median_of_the_readings_carried_forward() {
     assert_eq!(t.up(7, Role::Client, [0; 16]), []);
     client_write(&mut t, 7);
     assert_eq!(batch_time(&t), wall(ms));
-    // A reading behind: the median is the peer's, carried forward.
-    let (mut t, ms) = T::leader(dials());
-    t.durable(2);
-    t.heard(TO_PEER, &ping(wall(ms) - 500));
-    t.heard(TO_OTHER, &ping(wall(ms) - 900));
-    t.tick(ms + 3);
-    assert_eq!(t.up(7, Role::Client, [0; 16]), []);
-    client_write(&mut t, 7);
-    assert_eq!(batch_time(&t), wall(ms) - 497);
+    // Readings behind: the median is the peer's, carried forward. It
+    // counts once it passes the leader's own clock at its gain, which W
+    // was set to: no batch is stamped below W (`writer-time.3`).
+    for (later, want) in [(3, 0), (8, 3)] {
+        let (mut t, ms) = T::leader(dials());
+        t.durable(2);
+        t.heard(TO_PEER, &ping(wall(ms) - 5));
+        t.heard(TO_OTHER, &ping(wall(ms) - 9));
+        t.tick(ms + later);
+        assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+        client_write(&mut t, 7);
+        assert_eq!(batch_time(&t), wall(ms) + want, "{later} ms after");
+    }
 }
 
 /// The steady times at which each member link got a `PING`.

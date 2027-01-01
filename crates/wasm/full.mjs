@@ -275,12 +275,12 @@ const A_PING = message(PING, [0x00, 0x68, 0xe5, 0xcf, 0x8b, 0x01, 0x00, 0x00])
  * `HELLO` through `full_next`, each event's length the output's and its
  * link the one dialed, the frame's header, length and checksum whole. It
  * sends a first frame of its `HELLO` and a `PING` (`full_send`), which the
- * server's end takes apart, and the link must stay up five ticks. It closes
- * the link (`full_close`) and dials again on the same number, which only a
- * close frees, so the next event must be an up. At each of its steps it
- * takes on the server: while the server is down `full_line` gives -1 and
- * fills nothing. A link down while the server crashed starts the dial
- * again. Gives the seed.
+ * server's end takes apart and answers with a `PING` (`link-pings.5`), and the
+ * link must stay up five ticks. It closes the link (`full_close`) and dials
+ * again on the same number, which only a close frees, so the next event must
+ * be an up. At each of its steps it takes on the server: while the server is
+ * down `full_line` gives -1 and fills nothing. A link down while the server
+ * crashed starts the dial again. Gives the seed.
  */
 const clientCheck = () => {
   const c = ALL.indexOf('solo'), client = SERVERS.solo, L = 7
@@ -297,7 +297,7 @@ const clientCheck = () => {
     }
     x.full_begin(c, lo(seed), hi(seed))
     lastNow = 0n
-    let phase = 'idle', crashes = 0, quiet = 0, down = false
+    let phase = 'idle', crashes = 0, quiet = 0, answered = false, down = false
     for (;;) {
       const s = x.full_step()
       const kind = s & 0xff, at = s >>> 8
@@ -327,10 +327,15 @@ const clientCheck = () => {
             send(frameOf([CLIENT_HELLO, A_PING]))
             phase = 'sent'
             quiet = 0
+            answered = false
           } else {
             x.full_close(client, L)
             phase = 'closed'
           }
+        } else if (b[0] === 3 && phase === 'sent' && !answered) {
+          const verbs = verbsOf(b.subarray(5))
+          if (verbs.length !== 1 || verbs[0] !== PING) fail(`the client's PING answered by verbs ${verbs}`)
+          answered = true
         } else if (b[0] === 2 && phase !== 'closed') {
           if (x.full_count(1) === crashes) fail(`link ${L} went down in phase ${phase} with no crash`)
           phase = 'idle'
@@ -350,6 +355,7 @@ const clientCheck = () => {
         dial()
         phase = 'dialing'
       } else if (phase === 'sent' && kind === 4 && ++quiet >= 5) {
+        if (!answered) fail('no answer to the client\'s PING')
         x.full_close(client, L)
         dial()
         phase = 'again'

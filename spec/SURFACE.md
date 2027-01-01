@@ -5,7 +5,7 @@ This page is the design of slice 4, "the read surface" in [slices.json](slices.j
 The page says what is true now. The longer text it was cut from, with how each part came to be, is at `git show cb7cfd4d:spec/SURFACE.md`, under the same section numbers.
 
 - **Built**, each with its picks and tests: section 6's list.
-- **Not built yet**: the rest of the judge (2.1), `data`'s build digest as the fold version (2.2), the log over a link (2.4), most read options (2.5), the hold of a method that acts alone (2.17), `f.cluster` and the memory guard (2.8), the test world's part (2.10), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
+- **Not built yet**: the rest of the judge (2.1), `data`'s build digest as the fold version (2.2), the log over a link (2.4), most read options (2.5), the hold of a method that acts alone (2.17), `f.cluster` and the memory guard (2.8), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
 
 Section 6 has the order of the rest, 7.2 the builder's open points and 7.3 the owner's.
 
@@ -35,7 +35,7 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 
 ### 1.1 What slice 4 adds, by mechanism
 
-155 rules of [ledger.json](ledger.json), by the part that holds them. Where each runs follows [README.md](README.md), "Which side runs a rule".
+157 rules of [ledger.json](ledger.json), by the part that holds them. Where each runs follows [README.md](README.md), "Which side runs a rule".
 
 | Part | Rules | Runs in | Section | Built |
 |---|---|---|---|---|
@@ -45,11 +45,12 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 | The log over a link | `log-reader.1` to `.8`, `positions.4` to `.7`, `position-args.2`, `changes.1`, `.2`, `commit-object.3`, `.4` | `flow` and Node; the client | 2.4 | what LOG.md's **Built** names |
 | Reads | `get.3` to `.5`, `raft-readindex.4`, `lens.4` to `.6`, `state-rule.1`, `.2`, `connect.4`, `.6` to `.10`, `link-ends.2`, `.3`, `.5` to `.7`, `share.1` to `.3`, `line.1`, `.2`, `open.3` to `.5`, `selection.6`, `subscribe.35` | the client; the server's TypeScript; Node for `fresh` | 2.5 | what READS.md's **Built** names |
 | Writes at any path | `write-surface.4` to `.9`, `.14`, `.15`, `srchi-marks.15` | the client; the kernel for `.14` and `.15` | 2.6 | yes |
+| A server that says nothing | `link-pings.5` | the client; Node answers | [client DESIGN](../client/DESIGN.md) 2.4 | yes |
 | Methods in full | `methods.3` to `.5`, `.11`, `.13`, `call-path.1`, `error-shape.2`, `data-views.1` | the server's TypeScript; the client | 2.7 | all but the handler's half of `data-views.1` |
 | A method acts alone | `method-steps.1` to `.9` | the kernel for `.2` to `.5` and `.8`; the server's TypeScript for the rest | 2.17 | all but `.8`, the hold |
 | `f.cluster`, the memory guard | `cluster.1` to `.4`, `memory-guard.1` to `.7` | the client and the server's TypeScript; Node's health | 2.8 | no |
 | Config | `config-cascade.1` to `.3` | the server's TypeScript | 2.9 | yes |
-| The test world | `world.3`, `world.4` | the world | 2.10 | no |
+| The test world | `world.3`, `world.4`, `world.6` | `server/test-world/`, `crates/solo` | [WORLD.md](WORLD.md) | `world.6`; `world.3` between two groups |
 | The types | `types.1` | `tools/typecheck.mjs` | [TYPES.md](TYPES.md) | yes |
 | The browser | `ws-listener.1` to `.3`, `browser.1` | `io`; the client | 2.11 | yes |
 | Looking back | `past-reader.1` to `.5`, `derive-rows.1` to `.3` | the client and the deriver | 2.12 | no |
@@ -60,9 +61,9 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 
 ### 1.2 Crates and files
 
-Slice 4 adds no crate. Each 5.x section names the files of what is built. Still to come:
-- *Rust:* the WebSocket listener in `io` (`ws.rs`, beside `links.rs`); the export that replays a real dir in `crates/wasm` (2.14).
-- *TypeScript:* the client's `past.ts` and `cluster.ts`; the server's `rules.ts` and `memory.ts`.
+Slice 4 adds one crate, `crates/solo` ([WORLD.md](WORLD.md) 5). Each 5.x section names the files of what is built. Still to come:
+- *Rust:* the export that replays a real dir in `crates/wasm` (2.14).
+- *TypeScript:* the client's `past.ts` and `cluster.ts`; the server's `memory.ts`.
 - *`debug/`*, a new folder that the package takes (SHELL 2.13). `world/` is not shipped, so the parts of its viewer that the debugger needs move into `debug/`, and `world/` imports them from there. The walls (`tools/walls.mjs`) gain one: `debug/` imports nothing from `world/`, and no browser's build has any of it.
 
 ### 1.3 What slice 4 needs from slices 2 and 3
@@ -154,13 +155,9 @@ Its own page: [METHODS.md](METHODS.md), the frame of step A9 but for the method 
 **Built** (`config-cascade.1` to `.3`): [CONFIG.md](CONFIG.md), 5.7. An app calls no entry of its own for keys: they are read at each open (V5-95).
 ### 2.10 The test world
 
-**Not built yet.** The world itself is slice 1's ([world/README.md](../world/README.md)). Slice 4 adds:
-- **The shuffle** (`world.3`). Deliveries from different partitions come in a seeded order that keeps each partition's own.
-- **Binding** (`world.4`, TEST-04). A name bound through config reaches only the stand-in its binding picks: the simulator, a file or the live service. The tape as a stand-in joins in slice 6. A name nothing binds is `unbound` (`world.1`, slice 1's).
-- **A handler that reads a clock or a random source** (pick 14). What the world does then is the owner's (7.3 item 4).
-  - The lean: the runner puts stand-ins on `Date.now`, `new Date()` with no argument, `performance.now`, `Math.random`, and `crypto`'s `getRandomValues` and `randomUUID`, for the whole process, a user's own test code too. They give the world's clock and seeded bytes, so a seed still runs the same. A read inside a handler's run is counted by method and named once, in one line and in the debugger's replay. fero's own code reads none of them (the clock lint). Nothing is refused.
-  - The other ways: refuse such a read, or have no stand-ins. With none, only the debugger's "replay twice" check (2.14) finds the call, and it cannot say why it differs.
-- **TEST-09.** The world already runs a method's handler as steps of the simulator. Each server is to get its own copy of the handlers, and 5.1 has the cases that the `methods` configuration gains.
+[WORLD.md](WORLD.md) is its page: `fero.world()`, one server and its clients in a test's own process on a clock the test moves; its shuffle, which tells a client the changes of two partitions in an order the seed draws (`world.3`); and rows it begins with, by name (`world.4`). What the clocks in app code read there is the owner's (7.3 item 4).
+
+- **TEST-09.** fero's own world ([world/README.md](../world/README.md)) runs a method's handler as steps of the simulator. Each server is to get its own copy of the handlers, and 5.1 has the cases that the `methods` configuration gains.
 - **`types.1`** is built: [TYPES.md](TYPES.md).
 
 ### 2.11 The browser
@@ -236,7 +233,7 @@ What each part needs of [SHAPES.md](SHAPES.md), where a byte is drawn before any
 
 ## 4. Rules
 
-Slice 4 holds **155 rules, of the 160 its cap allows** ([card 0023](cards/0023-methods-act-alone.md)), and layers L1 and L2 are at their caps (`node tools/grid.mjs`). A rule past a cap is a card (pick 15). No ask of the sketches ([SKETCHES.md](SKETCHES.md)) needs one: each is met by a tool (the debugger), a pick inside a rule that exists, or a test.
+Slice 4 holds **157 rules, of the 160 its cap allows** ([card 0023](cards/0023-methods-act-alone.md)), and layers L1 and L2 are at their caps (`node tools/grid.mjs`). A rule past a cap is a card (pick 15). No ask of the sketches ([SKETCHES.md](SKETCHES.md)) needs one: each is met by a tool (the debugger), a pick inside a rule that exists, or a test.
 
 1.1 has each rule's part and section. The code that holds a rule carries its id. Before the slice closes, each of its rules is switched off in turn, where it can be, and at least 85 % of them must turn a test red.
 ## 5. What is built, and its tests
@@ -245,9 +242,9 @@ Slice 4 holds **155 rules, of the 160 its cap allows** ([card 0023](cards/0023-m
 
 ### 5.1 The world
 
-No world draws an op, a batch, a merge, a room write, a ttl, a touch, or a guard but `version`. The tests of the kernel, of `wire`, of the client and of the server hold those parts alone (5.5 to 5.16).
+No world but `judge` draws an op, a batch, a merge, a ttl, a touch, or a guard but `version`, and none a room write. The tests of the kernel, of `wire`, of the client and of the server hold those parts alone (5.5 to 5.16).
 
-**Not built yet: new configurations.** Each gets its monitors and its planted mistakes before its step's code. Each must be green on seeds 1 to 200 twice, with the same lines.
+**New configurations.** Each gets its monitors and its planted mistakes before its step's code. Each must be green on seeds 1 to 200 twice, with the same lines.
 
 | Configuration | What it draws | What its monitors hold |
 |---|---|---|
@@ -257,6 +254,16 @@ No world draws an op, a batch, a merge, a room write, a ttl, a touch, or a guard
 | `log` | log readers from versions, cursors, counts back and times, below the ring's floor too | `log-exact`: a reader's records are exactly the log's (`past-reader.5`) |
 | `reads` | fresh reads, waits, callbacks and loops ended each way, lingers | `fresh-read`, `loop-last` (spec/READS.md) |
 | `drop` | drops under writes and live links, a home leader killed at each point of the drop, a copy that is down across it, a name opened again | `no-old-row`; `dropped-freed`: every copy frees it within `settle.ms`; `no-done-after`: no ask to a dropped resource is answered `done` once the drop has resolved |
+
+**`judge`'s frame**, written before its code (`world/judge.ts`). Rooms wait for a user resource of two levels (7.2 item 19), so `room` waits with them. Locks and ties keep their own tests (5.16, 5.17).
+
+- *Its world* is `methods`' in the module, with no calls: three servers, two clients, two groups, crashes, cuts and lost frames, and no scripted client. The apps do what `base`'s do. Beside it each client writes to four rows of `orders` that nothing else writes, two in each group, so client 0's link on the whole table folds what they make too.
+- *What is drawn.* At each tick before the heal, with a chance of 300 in 1,000 and at most 4 a client not answered: one write, or one time in five a batch of 2 to 4 on one row. A write is a set, a remove, a merge, a push, an add with and without bounds, a max, a min, a `now` or a touch, of the row or of a field one or two steps down, some below a parent that is missing or a text. One in three has a guard: `version`, `absent`, `present`, `equals` or `expired`. One whole-row write in three has a ttl of 20 to 400 ms. Values are few, so guards pass and fail both.
+- *The plain model* works a write out on a plain JavaScript row, with JavaScript's own operators, from this page and not from the judge's code.
+- *`log-end`*, at the seed's end, reads each such row's log from its start. The records of one stream and number are one write, which a client made, once. On the row right before it the model takes it, and makes the same records in the same order. The answer told gives the versions and the results the model gives, a batch's one by one. A refusal in the log is the model's there. A write told `done` is in the log, and one told refused is not. A `conflict` names the row's version, and on the row at that version the model refuses it; any other refusal of the judge's is the model's on some row since the last version told before the write was made. No write is told a code the model does not know.
+- *`ttl`*: a write's end is its length after a time from the batch before its own up to its own batch's; a field's write, a merge and a push keep the end, a whole row's write with no ttl ends it; `op.now` gives a time in the same span. fero removes a row only past its end, and no batch in the log leaves a row whose end is below the batch's own time (5.13 pick 2). What a client's link shows is the fold of the log (M-rows), so no copy reads a row past the record that ended it.
+- *Planted mistakes*, each red within 20 seeds: `judged-writes.2`, `.3` and `.6`, `field-guards.1`, `shape-rule.1`, `field-records.1`, `writer-judging.6` and `writer-time.4` switched off. One the world cannot reach is said so here, with the test that holds it.
+- *The reading.* Seeds 1 to 200 green twice with the same lines, with a thread a group and with one for all; then 1 to 1,000 once. Over 200 seeds each verb is taken and refused, each guard passes and fails, a batch is taken and refused whole, a row expires, and a write sent again is told its result.
 
 `methods` runs today with one table of handlers. For TEST-09 it is widened: a table for each server, a copy that dies between ask and answer, two copies that race, a retry that lands twice, and a planner whose hints come late, twice and out of order.
 
@@ -375,7 +382,6 @@ The judge's steps and tables are in the kernel's [DESIGN](../crates/kernel/DESIG
 **Held back, not built yet.** The numbers are the ones other places cite. Items 1 to 5 and 7 are built: `equals` (5.11), batches (5.8) and merges (5.9), `touch` and the refusal of a field's ttl (5.13), and picks 13 to 16.
 
 - **6. `op.max` and `op.min` on texts**, which API.md takes. Left out by the judge, `bad-arg` where it is issued. Two things to settle: the result may be the row's own text, which the ask's bytes do not bound, so a record of it is reckoned only after the read, as `touch`'s is (5.13 pick 7); and the answer's result has room for 9 bytes (pick 8), so a text's would go in the buffer that holds the batches' answer lists (5.8 pick 2).
-- **8. The world's `judge` configuration** (5.1). No world draws an op or a field's guard yet; the tests below are what holds them.
 
 **The timed reading** (pick 1; 7.2 item 1). `crates/kernel/tests/log_end_time.rs` times an op beside a plain write through the leader's whole step; its head describes the frames: H and F, one row written over and over, whole and at a field, and S, 10,000 rows in turn.
 - *The rule.* The walk misses on a frame when (a) an op reads above 500 ns an ask (PERF-09's 2 million writes a second for one writer) where the plain write reads below it; or (b), on H or F, the time an op adds at 64 asks a step with the commit 4 steps late is more than twice what it adds at 1 ask with the commit at once, and at least 50 ns more. Rule (b) would show a cost that grows with what is pending. A reading is the middle of three runs.
@@ -633,7 +639,7 @@ The bytes are in [SHAPES.md](SHAPES.md) 5.2, 7.5 and 10.2; the judge's and the s
 1. **From a ttl to an end.** The ask carries a length in milliseconds, since a client cannot know writer time, and the leader stamps the end: W + ttl. **W** is the largest writer time of this term's steps on the group: Node sets it before it hands the group writes to judge (`Group::clocked`), and each seal sets it, an empty batch's included. So it never goes back in a term.
    - Before the first of these there is no W. Then a write with a ttl, a touch, and an `expired` guard on a row that has an end are refused `retry`, which the client sends again by itself. Through Node there always is one.
    - W is the time of the step that judges the write, but while the batch before waits for its place in the log: then W stays as it was. A row may go that long before its ttl has passed since its write reached the leader. Whether that wait stands is the owner's (7.3 item 24).
-   - A batch's stamp can be below W, when Node's clock goes back after an empty seal. A row in it lives longer than its ttl from the stamp, never shorter.
+   - No batch is stamped below W, though Node's clock went back since (`writer-time.3`). So a time `op.now` told is never past its batch's, and no later leader tells an earlier one.
 2. **When a row goes.** At each seal the leader works out the time T, sets W from it, and then logs an expiry for each row whose end is below T; a row whose end is T stays. The earliest end goes first, while each record fits what is left of the batch (`links.4`), and the rest wait for the next seal. The batch is then sealed with the expiries in it. A copy that does not lead, or whose batch before still waits for its place in the log, makes none.
 3. **The expiry record** (record kind 3) has one form: the remove of a whole row, with no `at`, no mark and no more flags, then a reason byte: 1 `ttl`, 2 `max`, 3 `where`, 4 `session` (API 3.10's words). Only `ttl` is written today. It goes in the slot leader's own stream, its number and floor its slot sequence (`stream-numbers.12`), and it makes no answer. `wire` and the client's codec read it as the remove it is, with its reason, and refuse every other form by name.
 4. **Each copy keeps a row's end with the row, and its length**, the ttl the end came from (V5-81). A whole-row set's record holds both (SHAPES 5.2 fields 12 and 15), and the apply takes them from there. Two bits of the place's word 4 say the row has an end, applied and at the log end; the values sit in side tables by place, the log end's apart only while the judge has moved them past the applied ones, so a follower holds one end and length a row (kernel DESIGN 2.5, "Rows with an end"). A key with no place yet keeps them by its overlay id, and they move to the place with it: an end in the overlay's own rows made each larger, and plain writes paid. So a row with no end costs no byte, and a plain write on it no more than a test of a bit.
@@ -888,6 +894,7 @@ Each step has a short code, which comments, tests and other pages use.
 - A6, all but the row below: the log over a link, positions, `changes()`, the commit object (5.20).
 - A7, all but the row below: a client's reads and `fresh` ([READS.md](READS.md)).
 - A9's first three pieces: a method's place and name, its reads, waits, clock and ids, the places it wrote, and the refusals that name its methods ([METHODS.md](METHODS.md) A9a to A9c).
+- A11, all but the row below: a test world for an app's own tests, its shuffle, and the rows it begins with ([WORLD.md](WORLD.md)).
 - AD, in `data` 5 (2.15), all but the schedule version's raise: the lens, paths found by key, two levels, bytes a row, owned views, the commit object and versions in the diff, three fixes and the build id. fero pins it in [tools/data.mjs](../tools/data.mjs).
 
 **Not built yet:**
@@ -895,15 +902,15 @@ Each step has a short code, which comments, tests and other pages use.
 | Step | What is left | What turns it green | Waits on |
 |---|---|---|---|
 | AD | the raise of `data`'s schedule version (`data-contract.2`, 2.15) | the raise in both repos; `data`'s suite and pins; fero's pin moved | the owner's publish of `data` 5 |
-| A2 | `op.max` and `op.min` on texts (5.6); the world's `judge` configuration (5.1) | `judge` without rooms or expiry, with `log-end`; PERF-09's per-writer reading | |
-| A3 | the world drawing ttl, `touch`, ties and streams, in A2's `judge` configuration (7.2 items 14 and 38) | `judge` whole, with `ttl` and `room` | `judge` as A2 leaves it |
+| A2 | `op.max` and `op.min` on texts (5.6) | PERF-09's per-writer reading | |
+| A3 | the world drawing rooms, ties and streams, in its `judge` configuration (5.1; 7.2 items 19 and 38) | `judge` whole, with `room` | |
 | A4 | `fold-version.2`: `data`'s build digest as the fold version (2.2) | its row in `fold-version`'s tests | slice 2's fold version entry |
 | A5 | P4's plain case against v5 747ac3b4's build (5.19's lines) | P4 by `turns.sh` | nothing |
 | A6 | a log reader's rate, 1.3 % under its line (LOG.md, *The lines*) | another cut of some 25 ns a frame, the line read again | nothing |
 | A7 | `open.5` | its tests | slice 2's settings record |
-| A9 | a step's hold (2.17, `method-steps.8`) | `methods` for TEST-09; `steps` and `alone` | A4's hold |
+| A9 | a step's hold (2.17, `method-steps.8`), if it is worth its machine ([STEPS](STEPS.md) 4) | the reading STEPS 4 asks for; then `methods` for TEST-09, `steps` and `alone` | nothing |
 | A10 | `f.cluster` and the memory guard (2.8) | OPS-08's test; the guard's table | A7; slice 2's write gate for `memory-guard.4` |
-| A11 | the test world (2.10): the shuffle, the binding, the clock stand-ins | TEST-04; the clock's count named | A9 |
+| A11 | the shuffle between two partitions of one group, and on a server's own copy ([WORLD.md](WORLD.md) 9) | `world.3` whole; TEST-12 | slice 3's slot moves |
 | A12 | the browser (2.11): fan-out over WebSocket read on the laptop | [BROWSER.md](BROWSER.md) 5, B1 and B2 | nothing |
 | A13 | `past` and derive rows (2.12) | `past`'s law in `log-exact`; the deriver's restart | A6, AD; slice 2's snapshots |
 | A14 | `fero.drop` (2.13) | `drop`; SC-13's drop clause | slice 2's home log and store |
@@ -919,7 +926,7 @@ A2 and A5 need nothing of each other. A15 can run beside A10 to A14 once A9 is d
 
 1. **Reading the log end costs the hot path.** A plain write reads only what a rule needs there (5.6 pick 1). PERF-09's per-writer rate is read with it in, on the laptop, at the slice's end. A miss is investigated, and no bar is loosened.
 2. **A slow check holds the main thread.** No clock can stop code that never waits, so an app's slow check slows its other checks and methods, and no plain resource ([RULES.md](RULES.md) 3).
-3. **The budget is nearly full**, 155 of 160 (section 4). A rule past it is a card, with its record and what it costs.
+3. **The budget is nearly full**, 157 of 160 (section 4). A rule past it is a card, with its record and what it costs.
 4. **`data` 5's second part is on the critical path.** A7 and A13 wait on it. It needs nothing of fero's, so it can start at any time.
 5. **The browser's link has no TLS.** The listener binds to this machine alone until the door (slice 7). A browser on another machine is refused, and the demo says so.
 
@@ -931,7 +938,7 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 - **6. The one-box store's delete-if-equal** (2.13). Closes at A14's frame, with the store's table under the power-cut sweep.
 - **7. A replayed kernel that judges one ask without applying it** (2.14), so the debugger can say what a new write would have been answered. It is built as a test-only input under `sim`, or left to the hosted stage's forks. Closes at A15's frame.
 - **8. How a client hears `f.cluster`'s numbers** (2.8). Closes at A10's frame.
-- **18. A room write walks every row of its group**, as does a server's read of one partition, since no index goes from a partition to its rows. It is not timed. Closes before any bar reads a room write: an index by partition that the apply keeps, or a reading that shows the walk is cheap enough at the sizes the owner names.
+- **18. A room write walks every row of its group**, as do a server's read of one room and its picture, since no index goes from a partition to its rows. It is not timed. Closes before any bar reads a room write: an index by partition that the apply keeps, or a reading that shows the walk is cheap enough at the sizes the owner names.
 - **19. No user resource has depth 2 yet**, keys of a partition and a row. The client holds each at depth 1 (`depthOf` in `client/src/key.ts`), so an app cannot reach a room. Only the tests can, by a list of names held at depth 2. It needs slice 2's settings record (`data`'s two levels are at the pin), and no step builds it: which one does is the owner's (7.3 item 22).
 - **30. A take past 4 GiB stops the kernel thread.** While something listens, a take holds each changed row twice in one buffer with `u32` offsets, and its item's length is a `u32` too (SHAPES 10.3). So about 32 rows near 64 MiB, changed in one take, reach it. The window's saved copies have the same bound at about 64 such rows, listening or not. The thread panics, so no wrong answer goes out. Closes with `row-store.8` in slice 2 ([HEAL](HEAL.md) 2.16). A read-again item of more than 64 such rows would meet the same `u32`, and a wider item is a byte shape, the owner's.
 - **32. A hand edit in `data`'s built files is not caught.** `tools/data.mjs --check` compares build ids, so an edit inside `dist/` that still loads passes. It needs `data`'s build to write a list of its files' hashes.
@@ -948,7 +955,7 @@ Closed, and still cited by number:
 - **12.** The root's `get({ version: true })`: its place (V5-110).
 - **4.** A start by time before group segments: a search over the group's log (5.20 pick 6).
 - **2.** The grant's first rule (5.19 picks 7 and 11).
-- **14.** The rules no world draws are pinned `undrawn` (`crates/sim-run/tests/kernel.rs`), each biting in the kernel's own tests.
+- **14.** The rules no run of the simulator draws are pinned `undrawn` (`crates/sim-run/tests/kernel.rs`), each biting in the kernel's own tests.
 - **16.** A plain field write's row is checked, and a merge's (5.16 pick 5).
 - **29.** The writer time a ttl counts from never goes back in a term (5.13).
 - **31.** A quiet group's row expires at a tick, with no write to wake it (5.13).
@@ -960,7 +967,7 @@ Each is asked before the step it names, A16 if it names none. Where something is
 
 - **2. `fero.drop`'s words** (2.13). A handle of a dropped resource ends with `closed` and `ended`, codes that exist, and a hint that names the drop (V5-64). A handle's own `close()` gives the same codes, so an app tells the two apart only by the hint. The other way is a code of its own, such as `dropped`. Before A14.
 - **3. The words of the room's size rule**: "one batch", 1 MiB, refused `room-too-large`. Built so (5.9).
-- **4. What a test world does with a handler that reads the clock** (2.10). The lean: stand-ins for the whole process that count and name such reads, which also give a user's own test code the world's clock. The other ways: refuse the read, or no stand-ins and the debugger's repeat check alone. Before A11.
+- **4. What the clocks in app code read under a test world** ([WORLD.md](WORLD.md) 3). The lean: `Date`, the timers and the random sources follow the world for the whole process, app code and a test's own alike, so a seed always runs the same. The other ways: a method that reads one itself fails, naming `ctx.now()`; or they stay real. Before A11 is on v5.
 - **5. The words of the clock's line and of "not repeatable"** in the debugger (2.10, 2.14). Before A15.
 - **7. The browser client's size**, once measured. It has no bar yet. Before A17.
 - **10. Which web pages may open a WebSocket link** ([BROWSER.md](BROWSER.md) 3): only pages served from this computer. The key that names others comes with the door.
@@ -990,6 +997,8 @@ Each is asked before the step it names, A16 if it names none. Where something is
 - **51. `get()` beside a new link on kept rows** (READS.md pick 17) waits for the server's first word on them; the link still shows them at once. Closed: built (V5-116; READS.md pick 17).
 - **57. The words of a method that acts alone** ([STEPS.md](STEPS.md)), the builder's (`server/handler/step.ts`): a read or a write outside its row, `cross-partition`; another method called in it, `get({ when })`, and `get({ version: true })` of every row of a partition, each `bad-arg`; a wait for something outside, `rule-timeout`; the reason after eight tries; and a throw's hint, that nothing it wrote was kept. Each hint sends the work to a method called on the root.
 - **59. What `op.push` answers** (5.6 pick 15): the array's new length, as JavaScript's `push` gives. The other ways: no `value`, as a merge, or the whole array, which no ask bounds.
+- **60. `rows`, the name of what a test world begins with** ([WORLD.md](WORLD.md) 4). Built: it takes the rows themselves, and a test imports the file that has them. The other way: a file's path too, from the folder the test runs in.
+- **61. A key for how soon a quiet client finds a frozen server** ([client DESIGN](../client/DESIGN.md) 2.4). Built: 5 s, fixed. An app that shows money wants less, a page with a million readers more: each question is one small frame each way. Its name, its place (the open's options, beside `timeout`) and its range.
 
 Answered, and cited by number: 1, steps beside slice 2 (V5-66); 32, a write's grant in each answer (V5-99); 9, what `equals` may cost (V5-70); 26, `touch()` with no `ttl` (V5-81, [card 0025](cards/0025-touch-length.md); 5.13 picks 4 and 6 to 8); 27, a plain write's speed line (V5-73); 28, one notice a row a take (V5-72); 35 and 38 to 42, the seven choices left in `changes()` (V5-105); 44 to 50, the seven left in a client's reads (V5-108); 54, a whole resource's place (V5-110); 55 and 56, the list of methods and what a handler does not get (V5-109).
 

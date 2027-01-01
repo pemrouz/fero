@@ -31,6 +31,8 @@ await bolt.box.note.set(null)
 await bolt.stock.set((n) => (n ?? 0) + 1)
 const ack = await bolt.set((now) => now && { ...now, stock: 0 }, { timeout: 500 })
 is<typeof ack extends undefined ? true : false, false>(true)
+const sent: Promise<unknown>[] = [bolt.stock.set(5), bolt.remove(), parts.batch([])]
+void sent
 const left = (await bolt.stock.set(op.incr(-1, { min: 0 }))).value
 is<typeof left, number>(true)
 await bolt.stock.set(op.now('15m'))
@@ -133,3 +135,7 @@ fero.derive(visits, pages, (visit) => {
 const log = await fero<typeof visits>('visits')
 await log.data.ada.set({ page: '/' })
 for await (const e of log.data.changes({ from: 'earliest' })) is<typeof e.value, { page: string } | undefined>(true)
+
+// ---- A test world ----
+const w = fero.world({ seed: 2, start: new Date(0), rows: { prices: { tea: { cents: 310 }, 7: 'seven' } } })
+await w.advance('10m')

@@ -10,6 +10,9 @@
 // client/src/world.ts, which the client and the server both import. Any
 // other read of a clock or a random source makes two runs of one seed differ.
 //
+// One more file names them, to put an app's test world in their place (spec/WORLD.md 3):
+// server/test-world/clock.ts. It may name what it stands in for, `TAKEN` below, and nothing else.
+//
 // What it reads: every file under client/src/ and server/, but those under server/test/. A
 // TypeScript or JavaScript file (.ts .mts .cts .js .mjs .cjs) is read as code, and a .json file
 // for its strings (a package.json's "imports" can name a module); a .md file is left alone; any
@@ -47,7 +50,7 @@
 //     it does not read as code (`./clock.md`); but in server/line.ts, the one file that loads
 //     native code (the server page's wall 2), the addon's own paths (`.node`, `.so`): a live
 //     server's Rust, which reads its clock in its one clock file (spec/SHELL.md 2.8), and which
-//     a world never loads.
+//     a world never loads; and in server/test-world/core.ts a `.wasm`, that world's server.
 //
 // Its limits: a name built at run time (globalThis['Da' + 'te']), a function's constructor
 // handed on and called later, a child process, and code it does not read. TEST-02's check, two
@@ -80,9 +83,10 @@ const NAMES = ['Date', 'performance', 'hrtime', 'uptime', 'crypto', 'getRandomVa
 const MODULES = /^(?:(?:node:)?(?:crypto|perf_hooks|timers|vm|inspector|worker_threads|net|child_process|cluster|wasi)(?:\/.*)?|data:.*)$/s
 // A relative path to a file of an ending the lint does not read as code.
 const ELSEWHERE = /^\.\.?\/.*\.(?!(?:ts|mts|cts|js|mjs|cjs|json)$)[A-Za-z0-9]+$/
-// The one file that loads native code, and the endings of the addon it may name.
-const NATIVE_FILE = 'server/line.ts'
-const NATIVE = /\.(?:node|so)$/
+// The two files that load a server's Rust, and the endings each may name.
+const NATIVE = { 'server/line.ts': /\.(?:node|so)$/, 'server/test-world/core.ts': /\.wasm$/ }
+// What an app's test world puts its own in the place of.
+const TAKEN = { 'server/test-world/clock.ts': new Set(['Date', 'setTimeout', 'setInterval', 'setImmediate', 'performance', 'Math.random', 'crypto', 'getRandomValues', 'randomUUID']) }
 
 // Each check: what it names in a finding, and a regular expression over the code (comments
 // blanked). A hit inside a string is no hit.
@@ -131,7 +135,7 @@ export function lintText(src, file = '') {
     if (MODULES.test(name) && !SOCKETS[file]?.test(name)) found.push({ line, what: `the module ${name.startsWith('data:') ? 'data:' : name}` })
     else if (QUOTED.has(name)) found.push({ line, what: name === 'random' ? 'Math.random' : name === 'Function' ? 'Function(' : name })
     else if (name === 'constructor' && /\[\s*$/.test(code.slice(Math.max(0, k - 40), k))) found.push({ line, what: 'Function(' })
-    else if (ELSEWHERE.test(name) && !(file === NATIVE_FILE && NATIVE.test(name))) found.push({ line, what: 'a path to a file it does not read' })
+    else if (ELSEWHERE.test(name) && !NATIVE[file]?.test(name)) found.push({ line, what: 'a path to a file it does not read' })
     else if (file && name.startsWith('.') && `${path.posix.join(path.posix.dirname(file), name)}/`.startsWith(`${SKIP}/`)) found.push({ line, what: `a path into ${SKIP}/` })
   }
   return found.sort((a, b) => a.line - b.line || a.what.localeCompare(b.what))
@@ -164,7 +168,7 @@ export function lint(root) {
   for (const f of files) {
     if (f === ONE_FILE || f.endsWith('.md')) continue
     if (!CODE.test(f) && !DATA.test(f)) { problems.push(`${f}:1: a file it cannot read outside ${ONE_FILE}`); continue }
-    for (const { line, what } of lintText(fs.readFileSync(path.join(root, f), 'utf8'), f)) problems.push(`${f}:${line}: ${what} outside ${ONE_FILE}`)
+    for (const { line, what } of lintText(fs.readFileSync(path.join(root, f), 'utf8'), f)) if (!TAKEN[f]?.has(what)) problems.push(`${f}:${line}: ${what} outside ${ONE_FILE}`)
   }
   return { files, problems }
 }
@@ -275,6 +279,10 @@ const PLANTS = [
   ['a path to a file it does not read', 'server/main.cjs', "const c = require('./clock.md')"],
   ['a path to a file it does not read', 'server/main.ts', "export const a = new URL('../native/linux-x64/fero.node', import.meta.url)"],
   ['a path to a file it does not read', 'server/line.ts', "export const a = new URL('./clock.md', import.meta.url)"],
+  ['a path to a file it does not read', 'server/line.ts', "export const a = new URL('../native/world.wasm', import.meta.url)"],
+  ['a path to a file it does not read', 'server/test-world/core.ts', "export const a = new URL('../../native/linux-x64/fero.node', import.meta.url)"],
+  ['Date', 'server/test-world/world.ts', 'export const t = Date.now()'],
+  ['hrtime', 'server/test-world/clock.ts', 'export const t = process.hrtime.bigint()'],
   ['timeStamp', 'client/src/lens.ts', 'export const t = (e: Event) => e.timeStamp'],
   ['cpuUsage', 'server/main.ts', 'export const u = process.cpuUsage()'],
   ['timeline', 'client/src/lens.ts', 'export const t = (d: any) => d.timeline.currentTime'],
@@ -322,6 +330,8 @@ const LET_IN = [
   ['client/src/node.ts', "import net from 'node:net'\nimport { spawn } from 'child_process'\nimport { fork } from 'node:child_process'\nexport const n = [net, spawn, fork]"],
   ['client/src/world.ts', 'export const t = Date.now() + Math.random() + performance.now()'],
   ['client/src/world.ts', 'export const r = new FinalizationRegistry(() => {})'],
+  ['server/test-world/clock.ts', 'export const t = [Date, setTimeout, setInterval, setImmediate, performance, Math.random, crypto.randomUUID]'],
+  ['server/test-world/core.ts', "export const a = new URL('../../native/world.wasm', import.meta.url)"],
   ['server/test/clock.ts', "import { setTimeout as wait } from 'node:timers/promises'; export const t = Date.now()"],
   ['server/main.ts', '// Date.now(), Math.random(), setTimeout\nexport const s = "Date.now() eval(x) Function(" + \'crypto box\''],
   ['server/main.ts', 'export const s = `Date ${"perform" + "ance"} uptime`'],

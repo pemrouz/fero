@@ -26,6 +26,8 @@ import { pastCap, stepBytes } from './size.ts'
 import { isPlainObject, optionsOf } from './lens.ts'
 import { TIMEOUT_MOST, durationMs, named } from './duration.ts'
 import { type Tally } from './write.ts'
+import { holdsOp } from './change.ts'
+import { op } from './op.ts'
 
 const on = (what: string, how: string): Partial<ErrorParts> => ({ detail: `a method that is called on ${what}`, hint: `Call it there: ${how}.` })
 /** What a `bad-path` says, by the place its server gives as the reason: where the method is called (`call-path.1`; spec/METHODS.md pick 1). */
@@ -96,7 +98,11 @@ const encodeCall = (resource: string, key: readonly string[], steps: number, met
     return body
   } catch (e) {
     if (!(e instanceof Refused)) throw e
-    return refused('unencodable', resource, { key, detail: e.message })
+    if (!holdsOp(arg)) return refused('unencodable', resource, { key, detail: e.message })
+    // A word of `op`'s called on a lens reads as a method of the app's.
+    const hint = Object.hasOwn(op, method) ? `${method}() on a lens calls a method of your app. Give set the op: set(op.${method}(...)), or several for one row as items of f.batch([...]).`
+      : 'Pass the method plain data, and let it write the op.'
+    return refused('bad-arg', resource, { key, detail: 'an op in a method\'s argument', hint })
   }
 }
 

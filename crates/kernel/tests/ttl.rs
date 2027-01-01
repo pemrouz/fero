@@ -283,11 +283,10 @@ fn l1_a_ttl_becomes_an_end_from_the_last_seal() {
     assert_eq!(t.ends(1, "x"), Some((6_000, 6_000)), "the follower's, from the bytes");
 }
 
-/// L1, W never goes back in a term (7.2 item 29): an empty seal at 10,000
-/// sets W, and a later seal whose clock went back to 6,000 stamps its
-/// batch as `writer-time.3` says, the larger of the clock and the log's
-/// last time, and leaves W at 10,000, so a ttl judged after it ends from
-/// 10,000.
+/// L1, W never goes back in a term, and no batch is stamped below it
+/// (`writer-time.3`): an empty seal at 10,000 sets W, and a later seal
+/// whose clock went back to 6,000 stamps its batch 10,000, so a ttl judged
+/// after it ends from 10,000.
 #[test]
 fn l1_w_never_goes_back() {
     let mut t = T::new();
@@ -301,7 +300,7 @@ fn l1_w_never_goes_back() {
     let data = t.seal(6_000).expect("y's set");
     let mut keys = Keys::new();
     let stamp = wire::batch::read(&data, &mut keys).unwrap().head().time;
-    assert_eq!(stamp, 6_000, "the stamp is writer-time.3's, as before");
+    assert_eq!(stamp, 10_000, "y was judged at W, and its batch says so");
     assert_eq!(t.on[0].g.expiry().0, Some(10_000), "W does not go back");
     t.ask(set("z", &[], Value::Int(1)).ttl(500));
     assert_eq!(t.end_at_end("z"), 10_500, "an end from W, 10,000");

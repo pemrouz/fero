@@ -336,10 +336,11 @@ fn the_router_names_each_message_s_thread() {
     assert_eq!(r.route(9, ASK, w1[1], &w1[6..]), Routed::To(4));
     let none = ask_write(3, "carts", &part(0));
     assert_eq!(r.route(9, ASK, none[1], &none[6..]), Routed::To(FRONT), "no open resource: the front");
-    assert_eq!(r.route(9, PING, 0, &[]), Routed::Every);
+    assert_eq!(r.route(9, PING, 0, &[]), Routed::To(FRONT), "a client's question");
     let mut answer = Vec::new();
     wire::num::put_varint(&mut answer, tag(4, 9));
     r.up(7, true);
+    assert_eq!(r.route(7, PING, 0, &[]), Routed::Every, "a member's clock");
     assert_eq!(r.route(7, ANSWER, 0, &answer), Routed::To(4), "a forward's answer by its tag");
     assert_eq!(tagged(tag(4, 9)), 4);
     assert_eq!(tag(4, 9), 4 * (1 << 40) + 9);

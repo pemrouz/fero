@@ -779,7 +779,8 @@ impl Group {
         // ttl, and its length (`writer-time.4`; 5.13 picks 1, 4 and 6).
         let ending = T && !remove && !(B && given.is_some());
         let ends = if ending {
-            Ending { end: self.expiry.hook.now.unwrap_or_default().saturating_add(length), length }
+            let ends = &self.expiry.hook;
+            Ending { end: ends.now.unwrap_or_default().saturating_add(length - u64::from(ends.whole)), length }
         } else {
             Ending::NONE
         };

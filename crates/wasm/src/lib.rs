@@ -1,40 +1,42 @@
-//! The simulator as a WASM module, for Node.
+//! What runs as a WASM module, for Node: two builds of one crate, since the
+//! one place that holds `unsafe` for JavaScript's sake stays one.
 //!
-//! One instance is made once and used for every seed. The world resets
-//! inside it. Messages between the simulated servers stay on this side.
+//! - The feature `sim`, on by default: the simulator, which tests fero and
+//!   never ships. One instance is made once and used for every seed; the
+//!   world resets inside it, and messages between the simulated servers stay
+//!   on this side. Its exports: the runs beside the plain model, in
+//!   [`beside`]; the full-stack world (the server's design, 2.1), the world
+//!   `world/run.ts` drives through its outside steps, those named `full_`,
+//!   in [`full`]; the replay of a trace and the fault seed's dial, in
+//!   [`replay`]; and the views of a replayed life, in [`views`].
+//! - The feature `solo`: one server alone for an app's own tests
+//!   (spec/WORLD.md 5), which ships. An instance holds one server at a time.
+//!   Its exports are named `solo_`, in [`solo`].
 //!
 //! The ABI is plain numbers and views of bytes. A 64-bit number crosses as
 //! two 32-bit halves, low half first.
 //!
-//! It imports nothing. A monitor that fails panics and the call traps;
-//! `panic_ptr()` and `panic_len()` then give the message, as UTF-8.
-//!
-//! The runs that hold the kernel to the plain model (`sim::beside`), so the
-//! native and the WASM builds can be compared with the kernel inside:
-//! - `beside_seed(kind, seed_lo, seed_hi) -> steps`: runs one seed of the
-//!   kind at index `kind` of `KINDS`. Where the two part it panics and the
-//!   call traps; the panic exports above give the message. After a trap the
-//!   instance is spent: make a new one.
-//! - `beside_hash_lo()`, `beside_hash_hi()`: the last seed's hash.
-//!
-//! With these, a seed's line is the one `sim-run beside` prints:
-//! `<kind> <seed> <steps> <hash as 16 hex digits>`.
-//!
-//! The full-stack world (the server's design, 2.1), the world
-//! `world/run.ts` drives through its outside steps: the exports named
-//! `full_`, in [`full`]; the replay of a trace and the fault seed's dial,
-//! in [`replay`]; and the views of a replayed life, in [`views`].
+//! It imports nothing. What fails panics and the call traps; `panic_ptr()`
+//! and `panic_len()` then give the message, as UTF-8, and the instance is
+//! spent: make a new one.
 //!
 //! `unsafe` here is only what an export needs. Each use says why it is
 //! sound.
 
+#[cfg(feature = "sim")]
+mod beside;
+#[cfg(feature = "sim")]
 mod full;
+#[cfg(feature = "sim")]
 mod replay;
+#[cfg(feature = "solo")]
+mod solo;
+#[cfg(feature = "sim")]
 mod views;
 
-use sim::beside::{run, Seen, KINDS};
 use std::cell::{Cell, RefCell};
 
+#[cfg(feature = "sim")]
 fn halves(v: u64) -> (u32, u32) {
     let b = v.to_le_bytes();
     (u32::from_le_bytes([b[0], b[1], b[2], b[3]]), u32::from_le_bytes([b[4], b[5], b[6], b[7]]))
@@ -48,8 +50,6 @@ thread_local! {
     /// The message of the last panic.
     static PANIC: RefCell<String> = const { RefCell::new(String::new()) };
     static HOOKED: Cell<bool> = const { Cell::new(false) };
-    /// The hash of the last seed run beside the plain model.
-    static BESIDE_HASH: Cell<u64> = const { Cell::new(0) };
 }
 
 /// Keeps a panic's message where JavaScript can read it after the trap.
@@ -68,36 +68,8 @@ fn hook_panics() {
 
 // Why each export below is sound: `no_mangle` gives the function a fixed
 // symbol name, which is `unsafe` only because two symbols of one name would
-// clash. The names here start with `panic_` or `beside_`, and no other symbol
-// of the module does. Each function takes and returns plain numbers only.
-
-/// Runs one seed of the kind at index `kind` of `KINDS`. Returns its steps.
-// SAFETY: the name `beside_seed` is unique in the module; see the note above.
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub extern "C" fn beside_seed(kind: u32, seed_lo: u32, seed_hi: u32) -> u32 {
-    hook_panics();
-    let i = usize::try_from(kind).expect("an index fits");
-    let kind = KINDS.get(i).expect("the index of a kind");
-    BESIDE_HASH.set(run(kind, whole(seed_lo, seed_hi), None, &mut Seen::default()));
-    kind.steps
-}
-
-/// The low half of the last seed's hash.
-// SAFETY: the name `beside_hash_lo` is unique in the module; see the note above.
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub extern "C" fn beside_hash_lo() -> u32 {
-    halves(BESIDE_HASH.get()).0
-}
-
-/// The high half of the last seed's hash.
-// SAFETY: the name `beside_hash_hi` is unique in the module; see the note above.
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub extern "C" fn beside_hash_hi() -> u32 {
-    halves(BESIDE_HASH.get()).1
-}
+// clash. The names here start with `panic_`, and no other symbol of the
+// module does. Each function returns a plain number only.
 
 /// Where the last panic's message starts.
 // SAFETY: the name `panic_ptr` is unique in the module; see the note above.

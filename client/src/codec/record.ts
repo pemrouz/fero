@@ -26,7 +26,7 @@
 // whole-row set the leader stamps with a row's end has more-flags bit 0, field 12 after the
 // change, the end as a varint of milliseconds in writer time, not 0, and field 15 last, its
 // length, the ttl it came from, from 1 to 2^53 - 1 (BadTtl else, and for an end with no length
-// after it): the read keeps them in the tail, and `expiryOf` and `lengthOf` read them from there.
+// after it): the read keeps them in the tail, and `lengthOf` reads the length from there.
 // An expiry (kind 3) has one form: change type 2,
 // no `at`, no mark and no more flags (BadKind else); its key with no field-path step, then its
 // reason, 1 ttl, 2 max, 3 where, 4 session (BadOutcome else). A record read from one carries

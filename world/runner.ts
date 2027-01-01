@@ -28,6 +28,7 @@ import { type LapseCounts, type LeaseCounts, LapseRed, checkLapse, checkLease } 
 import { KIND, lineOver } from './line.ts'
 import { Fold, LogFault, readLog } from './log.ts'
 import { logExact } from './readers.ts'
+import { type JudgeCounts, JUDGED_ON, judgedHold } from './judge.ts'
 import { READS, loopLast } from './reads.ts'
 import { type Checked, checksHold, worldCheck } from './checked.ts'
 import { type Final, MonitorRed, behindOf, checkSeed, flowOf } from './monitor.ts'
@@ -115,6 +116,8 @@ export interface Counts {
   peeked: number
   /** On `checked`: what `check-holds` and `check-saw` held (checked.ts). */
   checked: Checked
+  /** On `judge`: what `log-end` and `ttl` held, by verb, guard and code (judge.ts). */
+  judged: JudgeCounts
   /** The answers that carried each refusal code, by the code's number, and the hand-offs a Node stepped, by form. */
   refused: number[], hands: number[]
 }
@@ -181,7 +184,7 @@ export class Runner {
   waited = 0
   /** The most bytes a picture's row held on the last seed's clients' frames, as `flow` counts them against its part cap. */
   rowMost = 0
-  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, said: [0, 0, 0, 0, 0, 0], calls: 0, runDone: 0, runReads: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(17).fill(0), fresh: [0, 0, 0, 0], lapse: { removed: 0, ended: 0, told: 0 }, lease: { lapsed: 0, stopped: 0, renewed: 0, answered: 0, conflicts: 0 }, stopped: 0, outputs: { captures: 0, compared: 0, told: 0 }, reads: { ...READS }, peeked: 0, checked: { changes: 0, writes: 0, calls: 0 }, refused: new Array<number>(256).fill(0), hands: new Array<number>(HAND_FORMS + 1).fill(0) }
+  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, said: [0, 0, 0, 0, 0, 0], calls: 0, runDone: 0, runReads: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(17).fill(0), fresh: [0, 0, 0, 0], lapse: { removed: 0, ended: 0, told: 0 }, lease: { lapsed: 0, stopped: 0, renewed: 0, answered: 0, conflicts: 0 }, stopped: 0, outputs: { captures: 0, compared: 0, told: 0 }, reads: { ...READS }, peeked: 0, checked: { changes: 0, writes: 0, calls: 0 }, judged: {}, refused: new Array<number>(256).fill(0), hands: new Array<number>(HAND_FORMS + 1).fill(0) }
   /** Whether the Rust half's rule is switched off now. */
   #planted = false
   /** The recorder's side: each seed's tapes and journals, and their checks (tape.ts). */
@@ -491,7 +494,7 @@ export class Runner {
       p.app.tally(this.counts.tally)
       // CL2 (client DESIGN 5.5): each attempt, a write's or a call's, encoded once over all its
       // copies; the lease's register and renews too, which no app made (client DESIGN 5.1).
-      const attempts = this.#history.writes.filter((x) => x.process === p.at && x.stream !== null).length + this.#history.calls.filter((x) => x.process === p.at && x.stream !== null).length + p.client.leaseWrites
+      const attempts = this.#history.writes.filter((x) => x.process === p.at && x.stream !== null).length + this.#history.calls.filter((x) => x.process === p.at && x.stream !== null).length + (p.app.judges?.asks.length ?? 0) + p.client.leaseWrites
       if (p.client.tally.encodes !== attempts) throw new Red(`tick ${this.#tick}`, `monitor: CL2: client ${p.at} encoded ${p.client.tally.encodes} times for ${attempts} attempts`)
       // CL3's lane calls and commit objects a run, and CL6, from the client's own counts.
       const f = p.client.folds
@@ -628,6 +631,8 @@ export class Runner {
         const c = checksHold({ folds, history: this.#history })
         for (const k of Object.keys(c) as (keyof Checked)[]) this.counts.checked[k] += c[k]
       }
+      // `log-end` and `ttl` (judge.ts), over both clients' judged writes.
+      if (config === 'judge') judgedHold(folds.get(JUDGED_ON) as Fold, this.#endpoints.flatMap((p) => p.app.judges?.asks ?? []), this.counts.judged)
       // `loop-last` (spec/READS.md, "The world"): each link left open, against the plain fold.
       for (const { reads } of this.#endpoints.map((p) => p.app)) {
         if (reads === null) continue

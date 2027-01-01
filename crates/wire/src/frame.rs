@@ -319,6 +319,25 @@ impl<'a> Frame<'a> {
     pub const fn messages(&self) -> Messages<'a> {
         Messages { r: Reader::new(self.body) }
     }
+
+    /// The first message; what follows it goes onto `rest`, an empty buffer,
+    /// as a frame of its own sealed in the same version, and nothing does
+    /// where nothing follows. A link's first frame opens with its `HELLO`,
+    /// and the rest goes on without it.
+    ///
+    /// # Errors
+    /// As [`seal`].
+    #[cold]
+    pub fn split_first(&self, rest: &mut Vec<u8>) -> Result<Message<'a>, Refused> {
+        let mut walk = self.messages();
+        let first = walk.next().ok_or(Refused::BadLength)?;
+        if !walk.r.is_done() {
+            begin(rest);
+            rest.extend_from_slice(walk.r.rest());
+            seal(rest, self.head.version, &[])?;
+        }
+        Ok(first)
+    }
 }
 
 /// The messages of a frame read before, or of a part of one a tape holds

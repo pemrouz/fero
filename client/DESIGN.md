@@ -43,7 +43,7 @@ client/test/  node --test; golden.test.ts reads crates/wire/golden; server-half.
 crates/flow/  lib.rs (the door)  effect.rs  ring.rs  delta.rs  part.rs  log.rs  snap.rs  queue.rs
 ```
 
-`client.ts` joins the parts: `opens.ts` keeps the resources and their hints, `stream.ts` the session and the other streams, `attempts.ts` the writes and calls not ended (one of them is `attempt.ts`'s `Attempt`), `queue.ts` the queue of 2.3, `behind.ts` what waits for a selection. `select.ts` keeps one read side a resource (`reads.ts`: its store, its selections, what each frame does; `kept.ts`: the rows closed selections leave under a size; `view.ts`: the rows as a link's function gets them, a server's too); `subs.ts` puts the subscriptions on their links, and `picture.ts` joins a picture's parts. `net.ts` is what `client.ts` gives them all: the time, the links, the ways out. `codec/link.ts` is the twin of `wire`'s link.rs (`HELLO`, `PING`); `link.ts` is the link itself. The server imports the client's marker, `world.ts`, `fault.ts`, errors, handles, stream code, step object and codec. The client imports nothing of the server's.
+`client.ts` joins the parts: `opens.ts` keeps the resources and their hints, `stream.ts` the session and the other streams, `attempts.ts` the writes and calls not ended (one of them is `attempt.ts`'s `Attempt`), `queue.ts` the queue of 2.3, `silence.ts` which link has said nothing for too long, `behind.ts` what waits for a selection. `select.ts` keeps one read side a resource (`reads.ts`: its store, its selections, what each frame does; `kept.ts`: the rows closed selections leave under a size; `view.ts`: the rows as a link's function gets them, a server's too); `subs.ts` puts the subscriptions on their links, and `picture.ts` joins a picture's parts. `net.ts` is what `client.ts` gives them all: the time, the links, the ways out. `codec/link.ts` is the twin of `wire`'s link.rs (`HELLO`, `PING`); `link.ts` is the link itself. The server imports the client's marker, `world.ts`, `fault.ts`, errors, handles, stream code, step object and codec. The client imports nothing of the server's.
 
 **Walls**, held by `tools/walls.mjs`, and `flow`'s by its `tests/rules.rs`:
 
@@ -231,6 +231,20 @@ A write told `unknown` waits the same 50 ms and goes again with the same number:
 - A failed dial waits 200 ms (`AGAIN_MS`), and while a link dials an attempt waits with no copy made.
 - A write that never left within 10 s (`WRITE_MS`) ends `timeout`, outcome `refused` (`admission-credits.2`), one in line or waiting for its grant too. One that left ends only at a definite answer, `lapsed` among them, or at `close()`.
 - A write with a `timeout` has that in place of the 10 s ([SURFACE](../spec/SURFACE.md) 5.10 pick 12). Past it once a copy left, its handle alone ends, `timeout`, outcome `unknown` (`error-shape.3`): the attempt stays open and is asked till it has its answer, which then ends nothing the app holds.
+
+#### A server that says nothing
+
+A server that is frozen, or whose machine left the network without a word, keeps its socket open, so nothing fails. The client ends such a link itself (`link-pings.5`; `silence.ts`).
+
+- **What waits.** A link waits while it is up with no `HELLO` read, while an ask on it has no answer, or while a subscription is on it. One that nothing waits on is left alone. Any byte read is a sign of life (`link-pings.2`), a part of a frame too, so a large frame on a slow line keeps its link.
+- **The question.** A link that waits and has read nothing for 1 s, or for 5 s when no ask went out on it since the last question, sends one `PING`. The server's Node answers a client's `PING` with one of its own, whatever its groups do.
+- **The end.** With nothing read for 2 s more, the patience, the link is lost: the client closes it, and all that was on it goes on as after any lost link (the table above; 2.8). A link that is up and gives no `HELLO` within the patience ends the same way. So an app that writes to a frozen leader is with another server 3 s later, when the others have elected one.
+- **A line that is slow, and no more.** When an address whose last link ended so gives its `HELLO`, the patience was too short: it doubles, up to 32 s, and halves again with each minute that no such `HELLO` comes. So a line that needs 10 s for one answer ends with a link that stays.
+- **A client that slept.** A program that was stopped or busy finds its times long past, with the answers unread in its sockets. So a link ends at the second tick that finds it past its time: between two ticks the sockets are read.
+
+The live client alone does this (`live.ts` gives it the times). In a test world no server is silent but by the world's own doing, and the server's line is no socket.
+
+The four times are fixed for now. By V5-93's rule the 5 s is a key's candidate, since its right value is the app's: a quiet page finds a frozen server later when it is longer, and costs its server less, one small frame each way a time. Its name is the owner's (SURFACE 7.3).
 
 #### The grant
 
@@ -484,7 +498,7 @@ A large picture is walked while its link has room, over many steps, and is still
 - **A step's bound**: 4,096 places (`WALK_PLACES`) and 64 KiB of rows (`WALK_BYTES`) over all pictures, which take turns. Both are guesses. A walk stopped at the bound makes `Node::walk_owed` true, and the shell steps a `Tick` at once.
 - A hold goes when its walk ends, or when `flow` no longer waits for it: an `END`, a link gone, `backpressure`, a fault.
 
-A partition's picture and a one-time read still walk the whole group and keep only their rows.
+**One row.** In a resource of one level a partition is one row. So a picture of it, and a one-time read, find the row's place by its key and walk that place alone: a `get()` costs the same whatever the table holds. The group knows its resource's levels from the keys it gave a place (`Share::rooms`). Where one has two steps, both walk the whole group and keep only their rows (SURFACE 7.2 item 18).
 
 #### What a delivery costs (PERF-11's round)
 

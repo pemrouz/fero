@@ -24,9 +24,11 @@
 // name in this life with another `rows`, after a close too, is `config`, naming both. A
 // stream's handle throws `no-rows` on `data` (`stream-rows.2`).
 //
-// This is one of the three places that ask whether a world is on (the server page's wall 4): by
+// This is one of the four places that ask whether a world is on (the server page's wall 4): by
 // `binds`, the binding check, and by `worldOn`, since a world's runner has made the server, and
-// there the config is the call alone, so a seed never reads the machine's variables or files.
+// there the config is the call alone, so a seed never reads the machine's variables or files. An
+// app's own test world has no runner (spec/WORLD.md): the open starts its server and its client as
+// it does live, on what the world gives (`stageNow`), whatever the process's keys in the call say.
 import { rule } from '../client/src/rule.ts'
 import { binds, worldOn } from '../client/src/world.ts'
 import { type OpenConfig, PIN_HINT, PROCESS_KEYS, openConfig, outside, unlike } from './config.ts'
@@ -42,7 +44,7 @@ import { type Ack, type Handle } from '../client/src/handle.ts'
 import { type Asks, type Founding, type Main, currentMain, openingOf } from './main.ts'
 import { checkOf } from './check.ts'
 import { methodsOf } from './handler/methods.ts'
-import { clientFor, runsNow, sayRuns, startServer, startsNow } from './shared.ts'
+import { clientFor, runsNow, sayRuns, stageNow, startServer, startsNow } from './shared.ts'
 import { settingsNow } from './shell.ts'
 import type { Data } from './backing.ts'
 
@@ -91,7 +93,8 @@ const votersOf = (name: string, o: Readonly<Record<string, unknown>>, founding: 
   const solo = o['listen'] === false ? rule('open.8', () => 1, 3) : null
   if (solo !== null && copies !== undefined && copies !== solo) return refused('config', name, { detail: `copies ${String(copies)} with listen: false`, hint: 'Leave copies out: listen: false is one voter.' })
   const asked = solo ?? (copies as number | undefined) ?? voters
-  if (asked !== voters) {
+  // The one server of an app's test world stands for every copy a resource asks for.
+  if (asked !== voters && stageNow() === null) {
     const key = solo !== null ? 'listen' : 'copies'
     const has = live ? `this cluster has ${voters} host${voters === 1 ? '' : 's'}` : `this world has ${voters}`
     return refused('config', name, { detail: `${key} asks for ${asked} voter${asked === 1 ? '' : 's'}, and ${has}`, hint: founding === null ? `Start ${asked} servers with fero run --copies ${asked}; node alone runs one.` : `Open it as ${live ? 'its hosts found it' : 'the world is founded'}: ${founded}.` })
@@ -104,12 +107,18 @@ export const fero = (name: string, opts?: Readonly<Record<string, unknown>>): Pr
   if (opts !== undefined && (opts === null || typeof opts !== 'object' || Array.isArray(opts))) {
     return Promise.reject(refused('config', String(name), { detail: 'options that are not an object' }))
   }
+  // In an app's test world, a server's open binds its name.
+  const stage = stageNow()
+  if (stage !== null && isServer(opts ?? {})) stage.names.add(name)
   // Under a world, a name it does not bind never makes a call or a frame (`world.1`).
   // Off, every name goes on, as live.
   if (typeof name === 'string' && !rule('world.1', () => binds(name), true)) {
-    return Promise.reject(refused('unbound', name, { detail: 'a name this world does not bind', hint: 'Open a name the world binds.' }))
+    return Promise.reject(refused('unbound', name, { detail: 'a name this world does not bind', hint: 'Open its server in this world first.' }))
   }
   const call = opts ?? {}
+  const again = (): Promise<ServerOpened | Opened> => fero(name, opts)
+  const first = stage?.first(name, call, isServer(call), again) ?? null
+  if (first !== null) return first
   // The cascade's `server`, and below a client's `hosts` (config.ts). Whatever the reader
   // throws, the open rejects with it: it never throws.
   let c: ReturnType<typeof openConfig>
@@ -129,7 +138,6 @@ export const fero = (name: string, opts?: Readonly<Record<string, unknown>>): Pr
   // A server that is starting settles what this process runs with, for either role. One that
   // did not start leaves this open to its own settings.
   const under = startsNow()
-  const again = (): Promise<ServerOpened | Opened> => fero(name, opts)
   if (under !== null) return under.then(again, again)
   // Off, every open is a client's, whatever its options say.
   return rule('open.1', () => isServer(o), false) ? serve(name, o, c) : openHere(name, o, c)
@@ -145,7 +153,8 @@ const clash = (name: string, c: OpenConfig, keys: readonly string[], more: Reado
 
 /** A client's open, on this process's client (client/src/index.ts). */
 const openHere = (name: string, o: Readonly<Record<string, unknown>>, c: OpenConfig): Promise<Opened> => {
-  const seeds = c.seeds(settingsNow()?.rendezvous)
+  const stage = stageNow()
+  const seeds = stage === null ? c.seeds(settingsNow()?.rendezvous) : { hosts: stage.settings.hosts }
   if (seeds instanceof FeroError) return Promise.reject(seeds)
   const other = clash(name, c, ['project'])
   if (other !== null) return Promise.reject(other)
@@ -156,7 +165,7 @@ const openHere = (name: string, o: Readonly<Record<string, unknown>>, c: OpenCon
   // passed over then (SURFACE 5.7). A client beside a server looks where that server is found.
   const { project: _, ...rest } = o
   const asks = { ...(seeds === undefined ? rest : { ...rest, hosts: undefined, rendezvous: undefined, ...seeds }), ...keys } as OpenOptions
-  const opened = openClient(name, asks, worldOn() ? theClient() : () => clientFor(c))
+  const opened = openClient(name, asks, worldOn() && stage === null ? theClient() : () => clientFor(c))
   if (asks.hosts === undefined && !worldOn()) sayRuns(opened)
   return opened
 }
@@ -170,10 +179,11 @@ const serve = (name: string, o: Readonly<Record<string, unknown>>, c: OpenConfig
   if (bad !== null) return Promise.reject(bad)
   const m = currentMain()
   if (m !== null) return openOn(m, name, o)
-  if (worldOn()) return Promise.reject(new Error('fero: no server\'s main thread runs in this process'))
-  const s = c.settings(liveClient()?.project)
+  const stage = stageNow()
+  if (worldOn() && stage === null) return Promise.reject(new Error('fero: no server\'s main thread runs in this process'))
+  const s = stage?.settings ?? c.settings(liveClient()?.project)
   if (s instanceof FeroError) return Promise.reject(s)
-  if (o['listen'] === false) return Promise.reject(refused('config', name, { detail: 'listen: false, which only a test world has yet', hint: 'Leave listen out: a live server always has its socket.' }))
+  if (o['listen'] === false && stage === null) return Promise.reject(refused('config', name, { detail: 'listen: false, which only a test world has yet', hint: 'Leave listen out: a live server always has its socket.' }))
   // Checked before the start, so that a refused open starts nothing.
   const asks = optionsOf(name, o, 'home' in s ? null : { voters: s.hosts.length, hosts: s.hosts })
   if (asks instanceof FeroError) return Promise.reject(asks)

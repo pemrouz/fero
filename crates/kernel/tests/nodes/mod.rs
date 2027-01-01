@@ -296,7 +296,8 @@ struct W {
     /// not `value`.
     items: i32,
     value: i32,
-    /// The row key's second step, after the partition.
+    /// The row key's second step, after the partition; empty for a row of
+    /// one step.
     row: &'static str,
     /// A remove of the row, with no value.
     remove: bool,
@@ -380,20 +381,21 @@ impl W {
                     G::LeftOut => Guard::None,
                 };
                 let rows = [Step::Text(&self.part), Step::Text(self.row)];
+                let rows = &rows[..2 - usize::from(self.row.is_empty())];
                 if self.remove {
-                    put_ask_write(&mut out, Type::Remove, &rows, &path, None, None, guard);
+                    put_ask_write(&mut out, Type::Remove, rows, &path, None, None, guard);
                 } else if matches!(self.guard, G::LeftOut) {
                     let mut t = Vec::new();
                     put_value(&mut t, &Value::Text("a".into()));
-                    put_ask_op_write(&mut out, self.marked, &rows, &path, &t, Guard::None, Op::Add);
+                    put_ask_op_write(&mut out, self.marked, rows, &path, &t, Guard::None, Op::Add);
                 } else if self.marked {
-                    put_ask_marked_write(&mut out, Type::Update, &rows, &path, None, Some(&v), guard);
+                    put_ask_marked_write(&mut out, Type::Update, rows, &path, None, Some(&v), guard);
                 } else if self.ttl != 0 {
                     put_ask_more_write(
                         &mut out,
                         false,
                         Type::Update,
-                        &rows,
+                        rows,
                         &path,
                         None,
                         Some(&v),
@@ -402,7 +404,7 @@ impl W {
                         None,
                     );
                 } else {
-                    put_ask_write(&mut out, Type::Update, &rows, &path, None, Some(&v), guard);
+                    put_ask_write(&mut out, Type::Update, rows, &path, None, Some(&v), guard);
                 }
             }
             AskKind::Call => {

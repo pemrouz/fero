@@ -6,9 +6,11 @@
 // source and its timers. Under a world (install), the clock is world time and the bytes are
 // the world's seeded ones for the process it is running now (world.2; the server page's
 // 2.2). No timer is set under a world: its runner steps each process itself, and the client
-// is a step object that takes the time it is given (client DESIGN 2.1).
+// is a step object that takes the time it is given (client DESIGN 2.1). An app's own test world
+// has no runner (spec/WORLD.md): its server and client step themselves as live ones do, on timers
+// it gives.
 //
-// This is one of the three places that ask whether a world is on (the server page's wall 4).
+// This is one of the four places that ask whether a world is on (the server page's wall 4).
 // A socket and a child process are Node's half, for a live process, and live in node.ts
 // (spec/SHELL.md 2.12): this file names no `node:` module and has no `await` at its top, so a
 // browser loads client/ alone (BUILD 2.1), whatever its bundler.
@@ -22,6 +24,17 @@ export interface World {
   fill(into: Uint8Array): void
   /** Whether the world binds a resource name (`world.1`): a name it does not is refused. */
   binds(name: string): boolean
+  /** The timers its processes step themselves by, as live ones do; none where a runner steps them. */
+  readonly timers?: Timers
+  /** How long a session's lease is in it, in ms; none, as long as a live one's. */
+  readonly leaseMs?: number
+}
+
+/** What steps a live process: the platform's timers, or those of an app's test world. */
+export interface Timers {
+  every(ms: number, fn: () => void, due: () => number | null): () => void
+  later(ms: number, fn: () => void): () => void
+  soon(fn: () => void): void
 }
 
 let world: World | null = null
@@ -44,6 +57,9 @@ export const worldOn = (): boolean => world !== null
  * the live ones and a seed no longer runs the same twice.
  */
 const sources = (): World | null => (world !== null && rule('world.2', () => true, false) ? world : null)
+
+/** A session's lease: `live` ms, or what the world says. */
+export const leaseMs = (live: number): number => world?.leaseMs ?? live
 
 /** Milliseconds since 1970: the wall clock, or world time. */
 export const now = (): number => sources()?.now() ?? Date.now()
@@ -99,46 +115,51 @@ export const binds = (name: string): boolean =>
   // Off, every name reads as bound, as live.
   rule('world.1', () => world === null || world.binds(name), true)
 
-/**
- * Runs `fn` every `ms` milliseconds on the platform's timer, the live shell's tick, and gives
- * back what stops it. The timer never keeps a Node process alive. Under a world it throws:
- * the world's runner ticks each process.
- */
-export const every = (ms: number, fn: () => void): (() => void) => {
-  if (world !== null) throw new Error('fero: no timer is set under a world; its runner ticks each process')
-  const t = setInterval(fn, ms) as unknown as { unref?: () => void }
-  if (typeof t.unref === 'function') t.unref()
-  return () => clearInterval(t as unknown as number)
+/** `t`, which never keeps a Node process alive. */
+const loose = <T>(t: T): T => {
+  const { unref } = t as { unref?: () => void }
+  if (typeof unref === 'function') unref.call(t)
+  return t
 }
+
+/** The platform's timers. */
+const platform: Timers = {
+  every: (ms, fn) => { const t = loose(setInterval(fn, ms)); return () => { clearInterval(t) } },
+  later: (ms, fn) => { const t = loose(setTimeout(fn, ms)); return () => { clearTimeout(t) } },
+  soon: (fn) => { if (typeof setImmediate === 'function') setImmediate(fn); else setTimeout(fn, 0) },
+}
+
+/** The timers of this process. Under a world with a runner, which steps each process itself, it throws. */
+const timers = (): Timers => {
+  const t = world === null ? platform : world.timers
+  if (t === undefined) throw new Error('fero: no timer is set under a world; its runner steps each process')
+  return t
+}
+
+/**
+ * Runs `fn` every `ms` milliseconds, the live shell's tick, and gives back what stops it. `due`
+ * is when `fn` next has something to do, or null: an app's test world runs it then and passes
+ * over the ticks between.
+ */
+export const every: Timers['every'] = (ms, fn, due) => timers().every(ms, fn, due)
 
 /**
  * Runs `fn` once, in a macrotask of its own, after the one running and its promise reactions:
  * the live shell's wait before a step's finish() (spec/SHELL.md 2.8), as a world's runner waits
- * one. Under a world it throws: the runner steps each process.
+ * one.
  */
-export const soon = (fn: () => void): void => {
-  if (world !== null) throw new Error('fero: no timer is set under a world; its runner steps each process')
-  if (typeof setImmediate === 'function') setImmediate(fn)
-  else setTimeout(fn, 0)
-}
+export const soon: Timers['soon'] = (fn) => { timers().soon(fn) }
 
-/**
- * Runs `fn` once after `ms` milliseconds on the platform's timer, and gives back what stops it.
- * The timer never keeps a Node process alive. Under a world it throws.
- */
-export const later = (ms: number, fn: () => void): (() => void) => {
-  if (world !== null) throw new Error('fero: no timer is set under a world; its runner steps each process')
-  const t = setTimeout(fn, ms) as unknown as { unref?: () => void }
-  if (typeof t.unref === 'function') t.unref()
-  return () => clearTimeout(t as unknown as number)
-}
+/** Runs `fn` once after `ms` milliseconds, and gives back what stops it. */
+export const later: Timers['later'] = (ms, fn) => timers().later(ms, fn)
 
 /**
  * Throws a plain `Error` naming `what` when a world is on: the guard of node.ts's calls, which
- * no world may make. It tells the caller nothing else, so it asks nobody whether a world is on.
+ * no world may make. With `own`, only under one with a runner. It tells the caller nothing else,
+ * so it asks nobody whether a world is on.
  */
-export const onlyLive = (what: string): void => {
-  if (world !== null) throw new Error(`fero: ${what}`)
+export const onlyLive = (what: string, own = false): void => {
+  if (world !== null && !(own && world.timers !== undefined)) throw new Error(`fero: ${what}`)
 }
 
 /**

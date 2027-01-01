@@ -9,7 +9,6 @@
 //        globalThis['Da' + 'te'], which the clock lint cannot see. Two processes must give lines
 //        that differ, and `--again` must be red by `same-bytes`.
 //
-//
 // RP9 and RP5's 1a twin (spec/RECORDER.md 2.7), replay's own:
 //   RP9: 100 tapes of `base` seeds from 1 on, each with two neighbouring inputs swapped and its
 //        digests left in place, each replayed (world/replay.ts); at least one must differ, at
@@ -102,9 +101,9 @@ const rp5 = (wasm: string): number => {
 }
 
 /** RP11's site: `stamp`'s write, as world/server-app.ts's method table has it. */
-const RP11_SITE = '    stamp: (v, ctx) => {\n      inStep(ctx.at as At, v)\n'
+const RP11_SITE = '    stamp: (v, ctx) => {\n      inStep(ctx.at as unknown as At, v)\n'
 const RP11 = {
-  set: '    stamp: (v, ctx) => {\n      inStep(ctx.at as At, (v + ++rp11) % 1000)\n',
+  set: '    stamp: (v, ctx) => {\n      inStep(ctx.at as unknown as At, (v + ++rp11) % 1000)\n',
   top: '\n// RP11, planted: a handler that counts its calls in a variable at module level.\nlet rp11 = 0\n',
 }
 const METHODS = ['--config', 'methods', '--seeds', '1..3']
@@ -133,6 +132,9 @@ const rp11 = (wasm: string): number => {
 const RP10_KEY = 'const joinKey = (x: { readonly s: number, readonly l: number, readonly link: number, readonly ask: number }): string => '
 const RP10_SITE = RP10_KEY + '`${x.s}/${x.l}/${x.link}/${x.ask}`\n'
 const RP10 = { set: '// RP10, planted: an answer joined to its ask by the ask number alone.\n' + RP10_KEY + '`${x.s}/${x.ask}`\n', top: '' }
+
+/** Each plant's site, held to be in its file once (test/again.test.ts), since no gate runs the plants. */
+export const SITES: readonly (readonly [file: string, site: string])[] = [['server/open.ts', SITE], ['world/tape.ts', RP5_SITE], ['world/server-app.ts', RP11_SITE], ['world/trace.ts', RP10_SITE]]
 
 /** RP10: on traces this tree's runner kept, the copy's viewer check red by `its answer`, this tree's green. */
 const rp10 = (wasm: string): number => {

@@ -150,6 +150,8 @@ impl Chunks {
 pub struct Share {
     mine: Vec<u32>,
     given: u32,
+    /// Whether a key given a place has more than one step.
+    rooms: bool,
 }
 
 impl Share {
@@ -165,18 +167,20 @@ impl Share {
         Share::default()
     }
 
-    /// The row number of the region's next unused place, taking a new
-    /// chunk from `chunks` when the region's last one is full.
+    /// The row number of the region's next unused place, for `key`'s bytes
+    /// (SHAPES 5.1's row-key list, its count first), taking a new chunk
+    /// from `chunks` when the region's last one is full.
     ///
     /// # Panics
     /// Past [`CHUNKS_MAX`] chunks in the resource.
-    pub fn give(&mut self, chunks: &mut Chunks) -> u32 {
+    pub fn give(&mut self, chunks: &mut Chunks, key: &[u8]) -> u32 {
         let k = self.given >> CHUNK_BITS;
         if k == len32(&self.mine).unwrap_or(u32::MAX) {
             self.mine.push(chunks.take(self.mine.last().copied()));
         }
         let row = Chunks::row(self.mine[ix(k)], self.given);
         self.given += 1;
+        self.rooms |= key.first() != Some(&1);
         row
     }
 
@@ -194,6 +198,14 @@ impl Share {
     #[must_use]
     pub fn given(&self) -> u32 {
         self.given
+    }
+
+    /// Whether a partition may hold more than one row: a key given a place
+    /// has more than one step. With none, a partition is one row, found by
+    /// its key (client/DESIGN.md 2.10, "A picture across steps").
+    #[must_use]
+    pub fn rooms(&self) -> bool {
+        self.rooms
     }
 
     /// Whether the region has given the place of row number `row`: its

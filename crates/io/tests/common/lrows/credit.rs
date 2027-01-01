@@ -98,8 +98,9 @@ fn holds(x: &Arrived, verb: u8) -> bool {
     parts.messages.iter().any(|p| p.verb == verb)
 }
 
-/// Under `one`: writes `bytes`, then a frame of one `PING`, and waits
-/// for the `PING` on thread 0, so the link thread has read all before it.
+/// Writes `bytes`, then a frame of one `PING`, and waits for the `PING`
+/// on thread 0, which answers a client's, so the link thread has read all
+/// before it.
 fn told(side: &mut Side, c: &mut TcpStream, bytes: &[u8]) -> Result<(), String> {
     let pings = |s: &Side| s.a.iter().filter(|x| holds(x, PING)).count();
     let before = pings(side);
@@ -302,9 +303,7 @@ fn a_window_after_the_sub_reaches_its_thread() -> Result<(), String> {
     let mut got: [Vec<Arrived>; 2] = Default::default();
     c.write_all(&a_sub(5, 0)).unwrap();
     check!(gather(&threads, &mut got, |g| g[0].iter().any(|x| holds(x, SUB))), "thread 1 took no SUB");
-    // The window, then a `PING`, which goes to every thread.
-    c.write_all(&[credit(0, 100), frame_of(&[ping(1)])].concat()).unwrap();
-    check!(gather(&threads, &mut got, |g| g[0].iter().any(|x| holds(x, PING))), "no PING after the window");
+    told(&mut side, &mut c, &credit(0, 100))?;
     side.send(Out::Sealed { thread: 1, link, frame: Outgoing::whole(frame_of(&[delta(1, 60), delta(2, 60)])) });
     check!(read_frame(&mut c).ok() == Some(frame_of(&[delta(1, 60)])), "the message that fits did not go");
     check!(gather(&threads, &mut got, |g| forms(&g[0], link) == [true]), "no form 13 on thread 1");
