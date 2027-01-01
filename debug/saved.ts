@@ -75,16 +75,17 @@ export const keep = (call: Cut): { readonly call: Cut, readonly saved: Saved } =
     saved: { ...rest, looked },
     call: {
       ...rest,
-      read: (takes, q) => {
-        const b = read(takes, q), what = askedBy(q)
-        if (b === undefined || what === null) return b
+      read: (from, to, q) => {
+        const got = read(from, to, q), what = askedBy(q)
+        if (got === undefined || what === null) return got
+        const { takes } = got
         let has = looked.find((x) => x.takes === takes && x.one === what.one && same(x.of, what.of))
         if (has === undefined) looked.push(has = { takes, ...what, found: [] })
         // A pass comes in parts, and a handler may read the same twice.
         const part = `${looked.indexOf(has)}/${q.form === 'pass' ? q.cursor : 0}`
-        if (!parts.has(part)) has.found.push(...rowsIn(q, b))
+        if (!parts.has(part)) has.found.push(...rowsIn(q, got.bytes))
         parts.add(part)
-        return b
+        return got
       },
     },
   }
@@ -93,10 +94,10 @@ export const keep = (call: Cut): { readonly call: Cut, readonly saved: Saved } =
 /** A saved call, to run again. */
 export const cutOf = ({ looked, ...rest }: Saved): Cut => ({
   ...rest,
-  read: (takes, q) => {
+  read: (from, to, q) => {
     const what = askedBy(q)
-    const has = what === null ? undefined : looked.find((x) => x.takes === takes && x.one === what.one && same(x.of, what.of))
-    return has && bytesFor(has.one, has.found)
+    const has = what === null ? undefined : looked.find((x) => x.takes >= from && x.takes <= to && x.one === what.one && same(x.of, what.of))
+    return has && { takes: has.takes, bytes: bytesFor(has.one, has.found) }
   },
 })
 
@@ -110,12 +111,11 @@ const someCheck = (rows: Rows): CheckAnswer => ({
 
 /**
  * `s` with its handler's own acts alone, none of which is its client's clock's. Of its client's
- * copies of an ask the first stays, and of their answers the last; the takes are counted from 0,
- * and a step with nothing left in it goes.
+ * copies of an ask the first stays, and of their answers the last; the takes are counted from the
+ * call's first, and a step with nothing left in it goes.
  */
 export const plain = (s: Cut): Cut => {
-  const counts = [...new Set(s.turns.flatMap((t) => [t.from, t.takes]))].sort((a, b) => a - b)
-  const nth = (takes: number): number => counts.indexOf(takes)
+  const base = s.turns[0]?.from ?? 0
   const last = new Map<number, Told>()
   for (const t of s.turns) for (const x of t.told) if (x.kind === 'answer') last.set(x.to, x)
   const check = someCheck(s.rows), me = { link: 1, ask: 1 }
@@ -128,12 +128,15 @@ export const plain = (s: Cut): Cut => {
     if (x.kind === 'end') return [{ kind: 'end', end: plainEnd({ ...x.end, ...me }) }]
     return x.ask.copy > 0 ? [] : [{ kind: 'ask', ask: plainAsk(x.ask) }]
   }
-  const turns = s.turns.map((t): Turn => ({ time: t.time, told: t.told.flatMap(told), did: t.did.flatMap(did), from: nth(t.from), takes: nth(t.takes), input: 0, event: 0 }))
+  const turns = s.turns.map((t): Turn => ({ time: t.time, told: t.told.flatMap(told), did: t.did.flatMap(did), from: t.from - base, takes: t.takes - base, input: 0, event: 0 }))
   return {
     ...s, ...me, plain: true, span: null, learned: s.learned && check,
     given: s.given.map((g) => (g.kind === 'stream' ? { kind: 'stream', stream: SOME_STREAM } : g.kind === 'ended' ? { ...g, trips: 0 } : g)),
     turns: turns.filter((t, i) => i === 0 || t.told.length + t.did.length > 0),
-    read: (takes, q) => s.read(counts[takes] ?? takes, q),
+    read: (from, to, q) => {
+      const got = s.read(from + base, to + base, q)
+      return got && { ...got, takes: got.takes - base }
+    },
   }
 }
 
@@ -150,7 +153,7 @@ export const runs = async (call: Cut, code: Code, host: Host): Promise<{ readonl
  */
 export const save = async (call: Cut, code: Code, host: Host, names: readonly string[] = []): Promise<{ readonly saved: Saved, readonly hidden: Played['differs'] }> => {
   const short = await runs(plain(call), code, host), { saved, differs } = short.differs === null ? short : await runs(call, code, host)
-  if (differs !== null) throw new Error(`the call does not run the same with this code, so it is not saved: ${differs.what}`)
+  if (differs !== null) throw new Error(`the call does not run the same with this code, so it is not saved: ${short.differs?.what}`)
   if (names.length === 0) return { saved, hidden: null }
   const less = hide(saved, names)
   return { saved: less, hidden: (await play(cutOf(less), code, host)).differs }

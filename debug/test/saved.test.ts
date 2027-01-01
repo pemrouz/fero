@@ -14,6 +14,7 @@ import type { SeedTrace } from '../../world/tape.ts'
 import { again } from '../again.ts'
 import type { Cut } from '../cut.ts'
 import { hide, valuesOf } from '../hide.ts'
+import { alone } from '../host.ts'
 import { type Code, type Host, type Played, play } from '../play.ts'
 import { type Saved, cutOf, keep, save, savedIn, textOf } from '../saved.ts'
 
@@ -90,7 +91,7 @@ test('a file holds each value a row may, and says when it is none', () => {
   assert.throws(() => savedIn('{"a":1}'), /it does not say it is one/)
   assert.throws(() => savedIn('{"fero":"a saved call","form":2}'), /form 2, and this fero reads form 1/)
   assert.throws(() => savedIn('null'), /not a saved call/)
-  assert.ok((cutOf(s) as Cut).read(0, { form: 'count' }) === undefined)
+  assert.ok((cutOf(s) as Cut).read(0, 9, { form: 'count' }) === undefined)
 })
 
 const PAY = `{
@@ -140,6 +141,29 @@ test('a hidden value is nowhere in the file, and the call says when it mattered'
   await assert.rejects(save(call, pays(0), host, ['cvc']), /^Error: the call holds no cvc: it holds row, card, amount, note, gift, value, paid, by$/)
   await assert.rejects(save(call, pays(0), host, ['gift']), /gift is true: a true or false has no stand-in/)
   await assert.rejects(save(call, pays(2000), host), /the call does not run the same with this code, so it is not saved: question 1: its end/)
+})
+
+/** A call on the root that waits for a clock of its own, and then reads a row: the read after 4 takes, or later, once what it waited for had come. */
+const LATE = (given: string, told: string, takes: number): string => `{
+  "fero": "a saved call",
+  "form": 1,
+  "table": "stock",
+  "method": "late",
+  "given": [${given}],
+  "turns": [{"time":1}, {"time":5,"from":9,"takes":9,"told":[${told}],"did":[{"end":{"value":7}}]}],
+  "looked": [{"takes":${takes},"one":true,"of":["tea"],"found":[{"key":["tea"],"at":{"epoch":0,"seq":1},"value":{"left":7}}]}]
+}`
+
+test('a handler that waits for its own clock reads what its run read then', async () => {
+  const late = { check: null, methods: { late: { at: 'any', run: async (_, ctx) => {
+    await new Promise((ok) => { setTimeout(ok, 3) })
+    return (await (ctx.data as unknown as { tea: { get(): Promise<{ left: number }> } }).tea.get()).left
+  } } } } satisfies Code
+  await alone(async (client) => {
+    for (const text of [LATE('', '', 4), LATE('{"kind":"waits","read":1},{"kind":"ended","read":1,"trips":0,"code":0}', '{"ended":{"read":1,"code":0}}', 9)]) {
+      assert.equal((await play(cutOf(savedIn(text)), late, { client, patience: 200 })).differs, null)
+    }
+  })
 })
 
 test('two hidden values stay two, and none becomes one the call has', () => {

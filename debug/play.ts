@@ -186,8 +186,8 @@ const askBytes = (a: Ask): Uint8Array => bytesOf((w) => { putAsk(w, a) })
 const playRun = async (call: Cut, { methods }: Code, host: Host, gives: Gives, held: Held, refusal: readonly [number, string] | null, differ: (what: string) => void, at: (t: Turn) => void): Promise<void> => {
   const { table: name, rows } = call, depth = depthOf(rows)
   let now = call.turns[0]?.time ?? 0, drains = false
-  /** How many takes were in: now, and after it as the call was told nothing more but went on. */
-  let takes: readonly number[] = []
+  /** How many takes were in, and how many at most before the call was told more, or did what it did next. */
+  let takes = { from: 0, to: 0 }
   let client = null as Client | null
   /** Its client's number for each of its own asks, by its call id and its copy. */
   const numbers = new Map<string, number>()
@@ -197,15 +197,15 @@ const playRun = async (call: Cut, { methods }: Code, host: Host, gives: Gives, h
   const copy = new Copy({
     name, depth, groupOf: () => 0,
     room: new Room(name, depth, (q, buf) => {
-      const k = takes.findIndex((n) => call.read(n, q) !== undefined), got = call.read(takes[k] as number, q)
+      const got = call.read(takes.from, takes.to, q)
       if (got === undefined) {
         differ('a read of its rows its run did not make there')
         throw new Error('a read the run did not make')
       }
-      if (got.length > buf.length) return 0
-      takes = takes.slice(k)
-      buf.set(got)
-      return got.length
+      if (got.bytes.length > buf.length) return 0
+      takes = { ...takes, from: got.takes }
+      buf.set(got.bytes)
+      return got.bytes.length
     }),
     seen: () => null,
     point: () => { throw new Error('a call run again asks no point') },
@@ -266,13 +266,15 @@ const playRun = async (call: Cut, { methods }: Code, host: Host, gives: Gives, h
     for (next = i + 1; call.plain && call.turns[next]?.told.length === 0;) next++
     const of = call.turns.slice(i, next)
     if (i === 0) {
-      takes = [t.from]
+      takes = { from: t.from, to: t.from }
       if (refusal !== null) run.deny(...refusal)
       else run.start((methods?.[call.method] as Methods[string]).run, call.arg, [...call.on, ...call.path])
     }
     for (const x of t.told) {
+      // Its handler may have waited for its own clock before it read.
+      if (x.kind === 'ended') await settle(host, () => waiting.has(x.read))
       // A read out of time ends before the step's takes; all else comes once they are in.
-      takes = [x.kind === 'ended' && x.code !== 0 ? t.from : t.takes]
+      takes = x.kind === 'ended' && x.code !== 0 ? { from: t.from, to: t.from } : { from: t.takes, to: t.takes }
       if (x.kind === 'learned') {
         learned = x.check
         teach()
@@ -284,7 +286,8 @@ const playRun = async (call: Cut, { methods }: Code, host: Host, gives: Gives, h
       if (end === undefined || end === null) throw new Differs(`its read ${x.read} does not wait, where its run's ended`)
       end()
     }
-    takes = of.map((x) => x.takes)
+    // A handler that waits for its own clock reads as its server takes more.
+    takes = { from: t.takes, to: call.turns[next]?.from ?? of.at(-1)?.takes ?? t.takes }
     const acts = of.flatMap((x) => x.did), asks = acts.flatMap((d) => (d.kind === 'ask' ? [d.ask] : []))
     const end = acts.find((d) => d.kind === 'end')?.end
     did.asks = []

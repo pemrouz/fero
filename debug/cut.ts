@@ -70,15 +70,19 @@ export interface Call {
   readonly turns: Turn[]
   /** What its server's client knew of the resource as it came up, which each own ask waits for; null for nothing yet. */
   readonly learned: CheckAnswer | null
-  /** How long its server's client waited for an answer before it sent a write again, in ms; null where it sent none. */
-  readonly span: number | null
+  /** How long its server's client waited for an answer before it sent a write of its again, in ms; null where it made none. */
+  span: number | null
   /** Whether it has its handler's own acts alone (`plain`, saved.ts), without what its client added to send them. */
   readonly plain: boolean
 }
 
-/** A call as its life has it: with the bytes call 6 gave for `q` after `takes` takes, or undefined, since no handler asked it then. */
+/** A call as its life has it, with what its server's handlers read. */
 export interface Cut extends Call { readonly read: Reads }
-export type Reads = (takes: number, q: ReadQuery) => Uint8Array | undefined
+/**
+ * The bytes call 6 gave for `q` once `from` takes were in and `to` at most, and how many were: the
+ * first there are, and undefined where no handler asked it then. Whose read it was is not recorded.
+ */
+export type Reads = (from: number, to: number, q: ReadQuery) => { readonly takes: number, readonly bytes: Uint8Array } | undefined
 
 /** A read's resource, by its number, and its question. Its room is left out: one that found it too small asks the same again. */
 const readOf = (body: Uint8Array): { resource: number, question: string } => {
@@ -121,22 +125,17 @@ export const cut = (line: readonly LineCall[]): Cut[] => {
   const learned = new Map<string, CheckAnswer>()
   // A hand-in's notes are of the step it ends, so they are known before the walk.
   const notes = new Map<string, Given[]>(), ends: Extract<Note, { kind: 'ended' }>[] = []
-  const answers = new Map<string, Uint8Array>()
-  let takes = 0, trips = 0, span = null as number | null
+  const answers = new Map<string, { takes: number, bytes: Uint8Array }[]>()
+  let takes = 0, trips = 0
   for (const c of line) {
     if (c.kind === KIND.take) takes++
     if (c.kind === KIND.read && c.gave > 0) {
-      const { resource, question } = readOf(c.body)
-      answers.set(`${takes}/${resource}/${question}`, c.bytes as Uint8Array)
+      const { resource, question } = readOf(c.body), key = `${resource}/${question}`, of = answers.get(key) ?? []
+      if (of.at(-1)?.takes !== takes) of.push({ takes, bytes: c.bytes as Uint8Array })
+      answers.set(key, of)
     }
     if (c.kind !== KIND.handIn) continue
     for (const x of entriesOf(c.body)) {
-      if (x.verb === ASK) {
-        const a = readAsk(x.flags, x.body)
-        if (a.kind === 'call') continue
-        if (span !== null && span !== a.timeLeft) throw new Error(`a life's writes with two resend spans, ${span} and ${a.timeLeft}`)
-        span = a.timeLeft
-      }
       if (x.verb === NOTES) for (const { link, ask, ...given } of readNotes(x.body)) {
         const key = callKey(link, ask), of = notes.get(key)
         if (of === undefined) notes.set(key, [given])
@@ -195,7 +194,9 @@ export const cut = (line: readonly LineCall[]): Cut[] => {
     out.set(a.ask, a)
     if (a.kind === 'hint') return
     const call = byStream.get(a.numbers.stream)
-    if (call !== undefined) turnOf(call).did.push({ kind: 'ask', ask: bare(a) })
+    if (call === undefined) return
+    turnOf(call).did.push({ kind: 'ask', ask: bare(a) })
+    if (a.kind !== 'call') call.span = a.timeLeft
   }
   /** The newest open that is so. */
   const named = (is: (r: Res) => boolean, of: Iterable<Res> = byNumber.values()): Res | undefined => [...of].findLast(is)
@@ -213,8 +214,8 @@ export const cut = (line: readonly LineCall[]): Cut[] => {
     if (byCall.has(key)) throw new Error(`call ${ask.ask} on link ${link} came up twice`)
     const c: Cut = {
       link, ask: ask.ask, table: r.name, rows: r.rows, method: call.method, arg: call.arg, on: ask.rows, path: ask.path,
-      given: notes.get(key) ?? [], turns: [], learned: learned.get(r.name) ?? null, span, plain: false,
-      read: (takes, q) => answers.get(`${takes}/${r.number}/${readOf(readInput(r.number, q, 0)).question}`),
+      given: notes.get(key) ?? [], turns: [], learned: learned.get(r.name) ?? null, span: null, plain: false,
+      read: (from, to, q) => answers.get(`${r.number}/${readOf(readInput(r.number, q, 0)).question}`)?.find((x) => x.takes >= from && x.takes <= to),
     }
     byCall.set(key, c)
     calls.push(c)
