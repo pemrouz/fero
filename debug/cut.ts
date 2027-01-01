@@ -92,8 +92,8 @@ const readOf = (body: Uint8Array): { resource: number, question: string } => {
   return { resource, question: Buffer.from(body.subarray(r.at)).toString('hex') }
 }
 
-/** What call 8 does, its first byte: an open, else a close. */
-const OPEN = 1
+/** What call 8 does, its first byte: an open, a close of a table that was removed, else a close. */
+const OPEN = 1, REMOVED = 3
 
 const callKey = (link: number, ask: number): string => `${link}:${ask}`
 
@@ -150,20 +150,22 @@ export class Knows {
   readonly #open = new Map<number, Res>()
   readonly #closed: Res[] = []
   readonly learned = new Map<string, CheckAnswer>()
-  /** Its own asks, by their numbers on the line. */
-  readonly asks = new Map<number, Ask>()
+  /** Its own asks, by their numbers on the line: null for one that removes a table, which no call makes. */
+  readonly asks = new Map<number, Ask | null>()
 
   /** The newest open resource that is so, or the newest closed one. */
   named(is: (r: Res) => boolean, open = true): Res | undefined { return (open ? [...this.#open.values()] : this.#closed).findLast(is) }
 
   /** An open or a close. */
   opens(c: LineCall): void {
-    const r = new Reader(c.body)
-    if (r.u8() === OPEN) this.#open.set(c.gave, { name: readText(r), number: c.gave, rows: true, id: null })
+    const r = new Reader(c.body), what = r.u8()
+    if (what === OPEN) this.#open.set(c.gave, { name: readText(r), number: c.gave, rows: true, id: null })
     else {
       const number = r.varint(), res = this.#open.get(number)
       this.#open.delete(number)
       if (res !== undefined) this.#closed.push(res)
+      // The name's next table is another.
+      if (what === REMOVED) this.learned.delete(res?.name ?? '')
     }
   }
 
@@ -187,9 +189,14 @@ export class Knows {
       if (it.kind === OPENED) this.opened(it)
       if (it.kind === ANSWERS) this.learns(it.ask, it.said)
     }
-    for (const x of c.kind === KIND.handIn ? entriesOf(c.body) : []) if (x.verb === ASK) {
-      for (const a of readable(() => [readAsk(x.flags, x.body)])) if (a.check !== null) this.asks.set(a.ask, a)
-    }
+    for (const x of c.kind === KIND.handIn ? entriesOf(c.body) : []) if (x.verb === ASK) this.asked(x)
+  }
+
+  /** An own ask handed in, but for one that removes a table. */
+  asked({ flags, body }: { flags: number, body: Uint8Array }): Ask[] {
+    const asks = readable(() => [readAsk(flags, body)])
+    this.asks.set(new Reader(body).varint(), asks[0] ?? null)
+    return asks
   }
 }
 
@@ -253,14 +260,15 @@ export const cut = (line: readonly LineCall[], before: Knows | null = null): Cut
   }
 
   const answered = ({ ask, said }: { ask: number, said: Answer }): void => {
-    const learnt = knows.learns(ask, said), a = out.get(ask)
+    const a = out.get(ask)
+    if (a === null) return
+    const learnt = knows.learns(ask, said)
     if (learnt !== null) for (const c of calls) if (c.on.length === 0 && c.table === learnt.name && c.turns.at(-1)?.did.at(-1)?.kind !== 'end') tell(c, { kind: 'learned', check: learnt.check })
     if (a === undefined) return strange(`an answer to own ask ${ask}, which no hand-in of the life sent`)
     const call = byStream.get(a.numbers.stream)
     if (call !== undefined) tell(call, { kind: 'answer', to: a.callId, copy: a.copy, answer: { ...said, ask: 0, check: null, where: said.where && SOMEWHERE } })
   }
   const sent = (a: Ask): void => {
-    out.set(a.ask, a)
     if (a.kind === 'hint') return
     const call = byStream.get(a.numbers.stream)
     if (call === undefined) return
@@ -330,7 +338,7 @@ export const cut = (line: readonly LineCall[], before: Knows | null = null): Cut
   const handed = (c: LineCall): void => {
     knows.trips++
     for (const x of entriesOf(c.body)) {
-      if (x.verb === ASK) readable(() => [readAsk(x.flags, x.body)]).forEach(sent)
+      if (x.verb === ASK) knows.asked(x).forEach(sent)
       if (x.verb !== END) continue
       const end = readRootEnd(x.body), call = byCall.get(callKey(end.link, end.ask))
       if (call === undefined) strange(`an end of call ${end.ask} on link ${end.link}, no call the life ran`)
