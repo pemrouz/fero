@@ -10,6 +10,10 @@ const bolt = parts.data.bolt
 const part: Part = { stock: 1, title: 'bolt', tags: [] }
 const got = await bolt.get({ version: true })
 
+const lights = await fero<'on' | 'off'>('lights')
+// wrong: Argument of type '"dim"' is not assignable
+await lights.data.porch.set('dim')
+
 // ---- Reads ----
 // wrong: is not assignable to type 'number'
 const n: number = await bolt.stock

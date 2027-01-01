@@ -62,7 +62,7 @@ await parts.batch([{ key: [k, 'stock'], value: op.incr(1) }, { key: [k, 'title']
 const link = parts.data.connect((rows, c) => {
   is<typeof rows, Rows<Part>>(true)
   is<typeof c, Commit<Part>>(true)
-  for (const d of c.diff) console.log(d.key, d.row?.stock, d.prev?.stock)
+  for (const d of c.diff) console.log(d.key, d.row?.stock, d.type === 'add' ? d.row.stock : d.prev.stock)
 })
 is<typeof link, Link<Rows<Part>>>(true)
 const live = bolt.connect({ signal: AbortSignal.timeout(9) })
@@ -140,6 +140,13 @@ await client.data.ada.cents.get()
 
 // Rows typed alone say nothing of methods: a call goes by name.
 await parts.data.bolt.call('order', 3)
+
+// ---- A row's type may be a union ----
+const lights = await fero<boolean>('lights'), modes = await fero<'day' | 'night'>('modes')
+await lights.data.porch.set(true)
+await modes.data.porch.set((now) => (now === 'day' ? 'night' : 'day'))
+const porch = await lights.data.porch.get()
+is<typeof porch, boolean | undefined>(true)
 
 // ---- Nothing typed: anything goes ----
 const loose = await fero('loose')

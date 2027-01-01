@@ -61,15 +61,12 @@ export interface LinkOpts {
   readonly once?: Steer<'to read once: await lens.get()'>
 }
 
-/** One row a commit changed. */
-export interface Change<Row> {
-  readonly type: 'add' | 'update' | 'remove'
-  readonly key: string
-  readonly partition: string
-  readonly row: Row | undefined
-  readonly prev: Row | undefined
-  readonly version: Version | undefined
-}
+/** One row a commit changed. Its `type` says which of the row now and the one before there are. */
+export type Change<Row> = { readonly key: string, readonly partition: string } & (
+  | { readonly type: 'add', readonly row: Row, readonly prev: undefined, readonly version: Version }
+  | { readonly type: 'update', readonly row: Row, readonly prev: Row, readonly version: Version }
+  | { readonly type: 'remove', readonly row: undefined, readonly prev: Row, readonly version: Version | undefined }
+)
 
 /** What changed since the last call, or a loop's last turn. */
 export interface Turn<Row, One extends boolean = false> {
@@ -512,5 +509,5 @@ export interface OpenedStream<Row = any> {
 
 /** What a client opens, given a type: the type of the server's handle, `typeof shop`, or of a row; or nothing. `G` is its open's `rows`. */
 export type ClientOf<S = any, G extends Shape | false = true> =
-  IsAny<S> extends false ? S extends TypedStream<infer Row> ? OpenedStream<Row> : S extends Typed<infer Row, infer M, infer H extends Shape> ? Opened<Row, M, H> : Keeps<S, G> : Keeps<S, G>
+  IsAny<S> extends false ? [S] extends [TypedStream<infer Row>] ? OpenedStream<Row> : [S] extends [Typed<infer Row, infer M, infer H extends Shape>] ? Opened<Row, M, H> : Keeps<S, G> : Keeps<S, G>
 type Keeps<Row, G extends Shape | false> = G extends Shape ? Opened<Row, {}, G> : OpenedStream<Row>
