@@ -19,6 +19,7 @@ import { FILE_HEAD } from './disk.ts'
 import { FEW, eventsOf, isTape } from './events.ts'
 import { type Ending, type Question, questionsOf } from './questions.ts'
 import { type Append, appendsOf, frameEvent, messagesOf } from './frames.ts'
+import { type Found, callOf, runOf } from './front.ts'
 
 /** The event kinds read here (SHAPES 11.10). */
 const FRAME = 1, TICK = 3, HAND_IN = 8, LINK_UP = 9, IN_PART = 25, QUESTIONS = 28
@@ -144,7 +145,7 @@ const wallOf = (body: Uint8Array): number => new Reader(body, 8).u64OrBig()
  * found at once and a file of 64 MiB costs little memory. Nothing else of it is kept.
  */
 class File {
-  readonly #path: string
+  readonly path: string
   #at = FILE_HEAD
   #count = 0
   #keys = new Uint32Array(1024)
@@ -153,18 +154,18 @@ class File {
   /** The time it has been read to. */
   time = 0
 
-  constructor(file: string) { this.#path = file }
+  constructor(file: string) { this.path = file }
 
   /** Its first tick's time, 0 if it has none yet; null for a file that is gone or has no head yet. */
   from(): number | null {
-    if (!isTape(this.#path)) return null
-    for (const { kind, body } of eventsOf(this.#path, FILE_HEAD, FEW)) if (kind === TICK) return wallOf(body)
+    if (!isTape(this.path)) return null
+    for (const { kind, body } of eventsOf(this.path, FILE_HEAD, FEW)) if (kind === TICK) return wallOf(body)
     return 0
   }
 
   /** Notes what came since the last look, and gives `linkUp` each link that came up. */
   more(linkUp: (link: number, hello: Hello) => void): void {
-    for (const { kind, body, at, end } of eventsOf(this.#path, this.#at)) {
+    for (const { kind, body, at, end } of eventsOf(this.path, this.#at)) {
       this.#at = end
       if (kind === TICK) this.time = wallOf(body)
       else if (kind === LINK_UP) {
@@ -190,7 +191,7 @@ class File {
   * find(key: number, only: number | null = null): Generator<{ x: Input, time: number, at: number }> {
     for (let i = this.#keys.indexOf(key); i >= 0 && i < this.#count; i = this.#keys.indexOf(key, i + 1)) {
       if (only !== null && this.#times[i] !== only) continue
-      const [event] = eventsOf(this.#path, this.#ats[i], FEW)
+      const [event] = eventsOf(this.path, this.#ats[i], FEW)
       const found = event === undefined ? [] : inputsOf(event.kind, event.body).filter((x) => keysOf(x).includes(key))
       for (const x of found) yield { x, time: this.#times[i] as number, at: this.#ats[i] as number }
       // The others of its event with this key were given with it.
@@ -305,6 +306,14 @@ class Start {
     return null
   }
 
+  /** The call `a` is a copy of, or the one on the root in whose run it was made, its asks in `stream`; null where it is neither. */
+  call(a: Arrival, stream: bigint): Found | null {
+    const front = this.#parts.filter((p) => p.thread === 0), files = front.map((p) => p.file.path)
+    if (front[0]?.n !== 0 || !isTape(files[0] as string)) return { lacks: 'start' }
+    const name = a.method !== null ? a : a.from === 'own' ? runOf(files, stream) : null
+    return name === null ? null : callOf(files, name)
+  }
+
   /** Whether it was recorded at `time` and after it. */
   past(time: number): boolean { return this.#near(time).some((f) => f.time > time) && this.#parts.some((p) => p.from <= time) }
 }
@@ -342,6 +351,9 @@ export class Recording {
 
   /** The calls whose methods wrote `w` at `time`, in the order of what they wrote, one for each write; none where this server did not lead then. */
   callsOf(w: Wrote, time: number): Name[] { return [...this.#starts.values()].flatMap((s) => s.callsOf(w, time, this.#tableOf)) }
+
+  /** The call of a method that `a` is, or in whose run it was made, where that ran here. */
+  call(a: Arrival, stream: bigint): Found | null { return this.#starts.get(a.start)?.call(a, stream) ?? null }
 
   /** What the server was told of the ask `a` is, which it passed on as `ask` to the one whose disk id is `peer`; null if nothing. */
   told(a: Arrival, peer: string, ask: number): Told | null { return this.#starts.get(a.start)?.told(peer, ask, a.time) ?? null }

@@ -77,7 +77,7 @@ const fail = (at: number, kind: number, why: string): never => {
 const groupOf = (r: Reader): Group => ({ id: readId16(r), group: r.u16() })
 
 /** One item's body, read by its kind. */
-const body = (kind: number, b: Uint8Array, at: number): Item => {
+export const readItem = (kind: number, b: Uint8Array, at: number): Item => {
   const r = new Reader(b)
   switch (kind) {
     case BATCH: {
@@ -190,7 +190,7 @@ export const readItems = (buf: Uint8Array, n: number): Item[] => {
     if (len > all.left()) fail(at, kind, `a body of ${len} bytes past the take's end`)
     const b = all.take(len)
     try {
-      items.push(body(kind, b, at))
+      items.push(readItem(kind, b, at))
     } catch (e) {
       if (e instanceof Error && e.message.startsWith('fero: a take\'s item')) throw e
       fail(at, kind, `its body does not read (${e instanceof Error ? e.message : String(e)})`)

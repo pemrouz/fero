@@ -24,6 +24,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { sameBytes as same } from '../client/src/codec/num.ts'
+import { recordOf } from '../debug/front.ts'
 import { KIND } from '../server/calls.ts'
 import { CONFIGS, type ConfigName, ROOT, type ReplayAt, type RunInfo, type Sim, THREADS, TRAP_THREADS, type Threads, shares } from './wasm.ts'
 
@@ -40,17 +41,15 @@ const MAGIC_0 = 0xf5
  * them; a frame, taken whole or in part; the effects digest and a seal held, which are no inputs; a
  * hand-off between a life's threads; and the front's record of a line call, where a life has several.
  */
-export const TAPE = { ...KIND, frame: 1, tick: 3, boot: 6, linkUp: 9, linkDown: 10, digest: 17, hand: 23, called: 24, part: 25, held: 27 } as const
-/** Whether an event of kind `kind` is an input: neither a digest nor a seal held (SHAPES 10.4). */
-export const isInput = (kind: number): boolean => kind !== TAPE.digest && kind !== TAPE.held
+export const TAPE = { ...KIND, frame: 1, tick: 3, boot: 6, linkUp: 9, linkDown: 10, digest: 17, hand: 23, called: 24, part: 25, held: 27, gave: 30 } as const
+/** Whether an event of kind `kind` is an input: neither a digest, a seal held nor what a call gave (SHAPES 10.4). */
+export const isInput = (kind: number): boolean => kind !== TAPE.digest && kind !== TAPE.held && kind !== TAPE.gave
 /** The kinds of the line's calls but a read of health, which the world's main threads never make and no line view holds. */
 export const CALL_KINDS: ReadonlySet<number> = new Set(Object.values(KIND).filter((k) => k !== KIND.health))
 /** The form of a hand-off that gathers a thread for a take. */
 const GATHER = 12
 /** Form 25 of kind 23: a take made ahead is taken. */
 const TAKEN = 25
-/** A line call's tape kind, by its call number (SHAPES 10.1), as the front's record names it. */
-const CALL_OF: Readonly<Record<number, number>> = { 1: KIND.handIn, 2: KIND.take, 3: KIND.sub, 4: KIND.health, 5: KIND.drainTape, 6: KIND.read, 7: KIND.listen, 8: KIND.open, 9: KIND.fresh, 10: KIND.step }
 /** The trap table's row: four u64 a kernel thread (RECORDER 2.5). */
 const TRAP_ROW = 4
 
@@ -402,29 +401,6 @@ export class Recorder {
       return { tapes, ids: this.#ids[s] ?? [], journal: mem.slice(from, from + Number(j[1])) }
     }))
   }
-}
-
-/**
- * A front's record of a line call (kind 24): the call it holds, its tape kind and its input, and
- * the threads a take gathered, which its record ends with, a count and as many numbers, each above
- * the one before. A record not of that form gives null.
- */
-const recordOf = (body: Uint8Array): { call: Call, threads: number[] } | null => {
-  const kind = CALL_OF[body[0] ?? 0]
-  if (kind === undefined) return null
-  if (kind !== TAPE.take) return { call: { kind, body: body.subarray(1) }, threads: [] }
-  const room = varintAt(body, 1)
-  const count = room === null ? null : varintAt(body, room.end)
-  if (room === null || count === null) return null
-  const threads: number[] = []
-  let at = count.end
-  for (let k = 0; k < count.v; k++) {
-    const t = varintAt(body, at)
-    if (t === null || t.v <= (threads.at(-1) ?? -1)) return null
-    threads.push(t.v)
-    at = t.end
-  }
-  return at === body.length ? { call: { kind, body: body.subarray(1, room.end) }, threads } : null
 }
 
 /** The call a front's record holds, or null. */

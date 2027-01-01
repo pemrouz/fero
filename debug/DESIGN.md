@@ -172,7 +172,7 @@ Replaying the kernel (RECORDER 2.7) stays the proof that a recording is whole, a
 
 The handler runs alone, in a process of its own, held to **the call's own order of events**: what it did, then what it was told, then what it did next. A write, a read or an own ask that differs, or comes in another order, is the difference shown. How the main thread cut its work into turns does not matter, so nothing about turns is recorded.
 
-**What it did is on the recording, and what it was told is not**: a server records what came in (RECORDER 2.1), and what the kernel said to a handler is the kernel's own. So a call is cut out of its server's life as the kernel is replayed over that life's recording (RECORDER 2.7), once for all its calls. A life whose start is gone gives no call before RECORDER 2.13 is built, and is told so.
+**What it did and what it was told are both on the recording** (RECORDER 2.1), on the files of its server's one front thread, in the order the main thread had them. So a call is cut out of the folder alone, by a walk of those files to the call's end ([front.ts](front.ts), [cut.ts](cut.ts)), and no kernel is replayed. A line leads to it by the ask's own number, or, for a write that a method on the root asked for, by the stream that call was given. A recording says so where it lacks one of two things: room for all the call was told (RECORDER 2.1), or the life's first file, without which the walk does not know what was open (RECORDER 2.13 step 3).
 
 A call's events, in the order its run had them:
 
@@ -246,7 +246,7 @@ Nothing asks for a change in the kernel now.
 | A run's own stream id is on the tape before its first use, so a replay finds it without a guess | [METHODS.md](../spec/METHODS.md) pick 13 | with the methods in full |
 | A step's reads and hand-ins stay in the order of the line's calls, each hand-in naming its call and each check what it read | SURFACE 2.17 | with methods that act alone |
 | Each life's folder names the code it ran | HEAL 2.14 | healing |
-| A life longer than the window still replays | RECORDER 2.13 | before the first release |
+| A life longer than the window still gives its calls: each file begins with what was open | RECORDER 2.13 step 3 | before the first release |
 | A sign-in token never reaches the recording: the link checks it, and the recording gets who it is | the door's page | with the door |
 
 ## 5. Tests
@@ -254,7 +254,7 @@ Nothing asks for a change in the kernel now.
 The bars are fixed here, before the code.
 
 1. **The list is the log** ([test/log.test.ts](test/log.test.ts) and [test/world.test.ts](test/world.test.ts)). On the world's `base` seeds 1 to 3, and a real run with a leader killed, the list has each record some two copies hold and a commit covers, once, and equals the early tool's, which replays.
-2. **Every call the same** ([test/saved.test.ts](test/saved.test.ts) and [test/real.test.ts](test/real.test.ts)). On `methods` traces and a real run with a kill, each call that reads no clock of its own replays the same, saved to a file and run in a new process that has nothing else. For methods that act alone, each try of each call, checks byte for byte.
+2. **Every call the same** ([test/saved.test.ts](test/saved.test.ts) and [test/real.test.ts](test/real.test.ts)). On `methods` traces and a real run with a kill, each call that reads no clock of its own runs again the same, and so it does saved to a file, in a new process that has nothing else. On the real run a call cut out of the folder alone is the one cut out of a replay of the whole life. For methods that act alone, each try of each call, checks byte for byte.
 3. **A change is caught.** A planted change in a handler makes exactly the calls it touches differ, and no other.
 4. **Watching costs nothing.** On a steady load with the debugger attached every other 4 seconds, the calls a second and the p99 with it are within 3 % of those without, on the laptop. A live line is at most 250 ms late.
 5. **Never outside.** A handler that fetches, opens a socket, sends a packet, starts a program or writes a file is stopped when run again, and a listener planted beside it hears nothing.
@@ -276,7 +276,7 @@ D1 waits for nothing.
 ### 7.1 The builder's
 
 - **1. Closed** (2.3): a row's older value is the client's own fold over the log, in the debugger's process.
-- **2. A read too big to keep.** A handler that reads 50 MB would put it on the recording. The lean: past 64 KiB, its digest and the versions it read, and a replay takes the rows from the log. Closes at D4.
+- **2. Closed** (RECORDER 2.1): a handler that reads 50 MB would put it on the recording, so what calls are told has a budget there. A call past it does not run again, and is told so.
 
 ### 7.2 The owner's
 
