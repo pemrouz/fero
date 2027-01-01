@@ -21,7 +21,7 @@ import { FROM, type Issued } from '../src/write.ts'
 import { FeroError } from '../src/error.ts'
 import { open } from '../src/index.ts'
 import { switchAllOn, switchOff } from '../src/rule.ts'
-import { EPOCH_MS, Script, opened, settle, type Any, type ScriptOptions, type ServerSub } from './script.ts'
+import { EPOCH_MS, Script, answer, opened, settle, type Any, type ScriptOptions, type ServerSub } from './script.ts'
 import { J, K, M, X, change, go, keeper, slot } from './reading.ts'
 import { putDelta } from './server-half.ts'
 
@@ -321,6 +321,68 @@ test('C2: a part that starts or ends at now holds the writes to its own group un
   rootSnap(s, ofGroup(s, 1), 1)
   await go(s)
   assert.deepEqual(sent(), ['k', 'x', 'back', 'end', 'k2', 'x2'])
+})
+
+test('C2: now is no older than what this process has seen: a row\'s reader goes to another server, and the root\'s SUB says what it saw (positions.2; LOG.md pick 9)', async () => {
+  const { s, f, data } = await start()
+  // Three writes answered: two in group 0, one in group 1.
+  const write = async (key: string, seq: number): Promise<void> => {
+    s.auto.writes = false
+    const w = f.set([key], seq)
+    await settle()
+    await answer(s, s.last(), { code: 0, version: { epoch: 0, seq } })
+    await w
+  }
+  await write(K, 7)
+  await write(M, 4)
+  await write(X, 2)
+  const all = [at(slot(K), 7), at(slot(M), 4)].sort((a, b) => a.slot - b.slot)
+  // A row's start or end at now, and a count back from it, where the server asked lags: again elsewhere.
+  for (const opts of [{}, { from: 'earliest', to: 'latest' }, { from: -2 }]) {
+    const r = data[K].changes(opts)
+    await settle()
+    const first = lastLog(s)
+    assert.deepEqual(first.sub.cursor, [], 'a place there would be its start')
+    snapOn(s, first, [at(slot(K), 6)])
+    await settle()
+    assert.throws(() => r.cursor, FeroError, 'not open')
+    // Another server, once it is dialled and its check passed.
+    for (let i = 0; i < 3; i++) { s.tick(AGAIN_MS); await go(s) }
+    const second = lastLog(s)
+    assert.notEqual(second, first)
+    assert.notEqual(second.link, first.link)
+    snapOn(s, second, [at(slot(K), 7)])
+    await settle()
+    s.tick(AGAIN_MS)
+    await go(s)
+    assert.equal(lastLog(s), second, 'this one holds it')
+    r.disconnect()
+  }
+  // A fixed start and no end do not turn on now.
+  const fixed = data[K].changes({ from: 'earliest' })
+  await settle()
+  const one = lastLog(s)
+  snapOn(s, one, [at(slot(K), 6)])
+  s.tick(AGAIN_MS)
+  await go(s)
+  assert.equal(lastLog(s), one)
+  fixed.disconnect()
+  // The root names them where now stands: as its start, else as its end.
+  const asked = (g: number): unknown => { const { cursor, at: place, log } = ofGroup(s, g).sub; return [cursor, place ?? null, log?.end] }
+  const text = rootOf(s, [0, 10], [1, 10]), never = { kind: 'never' }, end = (place: SlotAt[]): unknown => ({ kind: 'place', place })
+  const two = [at(slot(X), 2)]
+  data.changes()
+  await settle()
+  assert.deepEqual([asked(0), asked(1)], [[all, null, never], [two, null, never]])
+  data.changes({ from: 'earliest', to: 'latest' })
+  await settle()
+  assert.deepEqual([asked(0), asked(1)], [[[], null, end(all)], [[], null, end(two)]])
+  data.changes({ from: text, to: 'latest' })
+  await settle()
+  assert.deepEqual(asked(0), [[], place(10), end(all)])
+  data.changes({ from: text, to: text })
+  await settle()
+  assert.deepEqual(asked(0), [[], place(10), { kind: 'entry', at: place(10) }])
 })
 
 test('C2: a reader that ends, or is disconnected, before its SNAP holds nothing more (changes.1)', async () => {
