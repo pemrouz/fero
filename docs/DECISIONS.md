@@ -1449,3 +1449,23 @@ Decision: **they follow the world**, for the whole process, from `fero.world()` 
 
 Consequences:
 - Nothing changes in the code. What a module keeps of its own, such as `node:timers/promises` or `process.hrtime`, stays real, and the page's section 3 says which.
+
+## V5-121 — A log read from a time can save its place at every change (2027-01-01; the owner's pick)
+
+Context: a loop over `changes({ from: { time } })` saves `cursor` and goes on from it later. Each group of a table has its own log, and the first change after the time may come to one group long before it comes to another. Two ways were put side by side: the cursor is there at each change from the first, and a read that goes on from it may give a change stamped at or before the time again, since a cursor carries no time; or it is exact to the time, and there only once every group has a change after it.
+
+Decision: **the cursor is there at every change**, as it was built ([LOG](../spec/LOG.md), `log-reader.4`).
+
+Consequences:
+- The loop that began at the time still gives no change stamped at or before it. Only a read that goes on from a cursor saved early may.
+- A loop on a table whose other group is quiet can save its place, and loses nothing when it starts again.
+
+## V5-122 — One row of a big room is read alone (2027-01-01; the owner's pick)
+
+Context: in a table with rows in groups, `get()` of one row named its room, and the server sent the room: 718 KB and 16 ms for one row of 10,000. A read that names the row needs a second step in a read's key, a byte shape, which is the owner's (V5-40).
+
+Decision: **the row alone is sent** ([GROUPED](../spec/GROUPED.md) pick 9; [SHAPES](../spec/SHAPES.md) 7.6, field 7).
+
+Consequences:
+- The same read is 108 bytes and 0.11 ms, whatever the room holds, and `set(fn)`, which reads first, gains the same.
+- A `connect()` still names a whole room, as every link does (V5-12 pick 2).
