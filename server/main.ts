@@ -163,8 +163,9 @@ export const waitLine = (name: string, since: number, why: Waiting | null, file:
   const state = 'waits for a holder'
   if (why === null) {
     return { name, state, since, file, line:
-      `${name} is waiting for its data. This project's store says ${name} was made before, and no server has answered for it yet. ` +
-      `If the servers that hold it will come back, start them and ${name} opens. ` +
+      `${name} is waiting for its data. This project's store says ${name} was made before, and no server has given this server a copy yet. ` +
+      `If the servers that hold it are stopped, start them and ${name} opens. ` +
+      'If they are running, they go on without this server: fero cannot yet replace a copy whose folder was deleted. ' +
       `Only if no copy of its data is left anywhere: stop every server, delete ${file}, and start again: ${name} is then made new and empty.` }
   }
   if (why.state === 'held') {

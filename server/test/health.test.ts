@@ -66,7 +66,7 @@ test('an open that waits for a holder (kind 15) is said once in the log and list
     m.turn()
     const w = waitLine('orders', since, null, file('orders'))
     assert.deepEqual(said, [w.line])
-    assert.match(w.line, /^orders is waiting for its data\. .* no server has answered for it yet\. .* Only if no copy of its data is left anywhere: stop every server, delete \/r\/objects\/id-orders, and start again: orders is then made new and empty\.$/)
+    assert.match(w.line, /^orders is waiting for its data\. .* no server has given this server a copy yet\. If the servers that hold it are stopped, start them and orders opens\. If they are running, they go on without this server: .* Only if no copy of its data is left anywhere: stop every server, delete \/r\/objects\/id-orders, and start again: orders is then made new and empty\.$/)
     assert.deepEqual([w.state, w.since, w.file], ['waits for a holder', since, file('orders')])
     assert.deepEqual(m.holders(), [w])
     assert.deepEqual(waiting(m.holders(), [copy(0), copy(2, 1)]), [w], 'no leader of group 0: it waits')
@@ -131,7 +131,7 @@ test('an open no server was known to hold, once one does: the line names it, and
     void fero('orders', { server: true })
     const turn = (): void => { line.takes.push(take([WAITS, waits(1, since)])); m.turn() }
     turn()
-    assert.match(m.holders()[0]?.line ?? '', /no server has answered/)
+    assert.match(m.holders()[0]?.line ?? '', /no server has given this server a copy/)
     why = { state: 'held', address: '10.0.0.3:4000', machine: 'host-b', file: '/r/data/#log/cc' }
     turn()
     assert.match(m.holders()[0]?.line ?? '', /10\.0\.0\.3:4000.*#log\/cc/)
