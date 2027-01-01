@@ -2,7 +2,7 @@
 import { fero } from '../../server/index.ts'
 
 const name = process.argv[2] ?? 'ann'
-const here: any = await fero('here')
+const here = await fero('here')
 
-here.data.connect((rows: any) => { console.log('here:', Object.keys(rows).sort().join(', ')) })
+here.data.connect((rows) => { console.log('here:', Object.keys(rows).sort().join(', ')) })
 await here.data[name].set({ since: Date.now() }, { while: 'session' })

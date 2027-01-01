@@ -62,5 +62,3 @@ bolt.changes({ from: Date.now() - 60_000 })
 - **`client/src/types.ts` and `server/types.ts` are the types**, and hold no code. `fero` is given them where each entry names it (`server/index.ts`, `client/src/web.ts`), so the code that opens a resource stays as it is. What fero gives app code has its type there and nowhere else.
 - **[`types/right.ts`](../types/right.ts)** holds each form that must compile, with a check that a type is exactly what it says, `any` not among them; `page.ts` a page's. **[`types/wrong.ts`](../types/wrong.ts)** holds the mistakes: each has the words its message must hold, and TypeScript must refuse that line and no other (`types.1`). `node tools/typecheck.mjs types` runs them.
 - **The package** (`tools/pack.mjs`): TypeScript writes the declarations of Node's entry, and the few that entry reaches go in, 35 KB; what is marked `@internal` stays out. The same lines are then checked in a fresh folder against the installed package, as Node's code and as a page's behind a bundler.
-
-*Owed:* the examples still name `any`; they take types next.

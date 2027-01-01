@@ -17,7 +17,7 @@ await check(import.meta, async (t) => {
   await watch.sees('300 in all: ann 100, ben 100, cat 100')
 
   // One send, asked for five times, as by a wallet that hears no answer.
-  const bank: any = await fero('bank')
+  const bank = await fero('bank')
   const send = { id: crypto.randomUUID(), from: 'ann', to: 'ben', amount: 1, at: Date.now() }
   await Promise.all(Array.from({ length: 5 }, () => bank.data.all.send(send)))
   // Its id with another amount is another send: refused, and the history keeps the first.

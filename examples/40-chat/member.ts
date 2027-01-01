@@ -1,17 +1,21 @@
 // Someone in a room: node member.ts <name> <room>. Type a line to send it. Ctrl-C leaves.
 import readline from 'node:readline'
-import { fero, op } from '../../server/index.ts'
+import { fero, op, type Rows, type Sent } from '../../server/index.ts'
+import type { Member, Message } from './server.ts'
 
 const [name = 'ann', room = 'tea'] = process.argv.slice(2)
 const me = `${room}/${name}`
-const [messages, counts, seen, here, typing] = await Promise.all(
-  ['messages', 'counts', 'seen', 'here', 'typing'].map(async (what) => (await fero(what) as any).data))
+const messages = (await fero<Message>('messages')).data
+const counts = (await fero<number>('counts')).data
+const seen = (await fero<Record<string, number>>('seen')).data
+const here = (await fero<Member>('here')).data
+const typing = (await fero<Member>('typing')).data
 
 // The writes with no answer yet. A member waits for them before they leave.
-const waiting = new Set<Promise<any>>()
+const waiting = new Set<Promise<unknown>>()
 /** Does a write, and again if this process stood still so long that the servers gave it up. */
-const write = (make: () => Promise<any>): Promise<any> => {
-  const again = (): Promise<any> => make().catch((e: any) => { if (e.code === 'lapsed') return again(); throw e })
+const write = (make: () => Sent): Promise<unknown> => {
+  const again = (): Promise<unknown> => make().catch((e: any) => { if (e.code === 'lapsed') return again(); throw e })
   const answer = again().finally(() => waiting.delete(answer))
   waiting.add(answer)
   return answer
@@ -31,7 +35,7 @@ keys.on('line', (text) => {
   typing[me].remove().catch(() => {})
   const id = crypto.randomUUID()
   write(() => messages[id].set({ room, name, text, at: Date.now() }))
-    .catch((e: any) => { print(`-- not sent (${e.code}, ${e.outcome}): ${text}`) })
+    .catch((e) => { print(`-- not sent (${e.code}, ${e.outcome}): ${text}`) })
 })
 
 /** Prints above the line being typed. */
@@ -40,35 +44,35 @@ const print = (line: string) => {
   console.log(line)
   keys.prompt(true)
 }
-const said: any = {}
+const said: Record<string, string> = {}
 const say = (what: string, text: string) => { if (said[what] !== text) print(`-- ${what}: ${said[what] = text}`) }
-const names = (rows: any) => Object.values<any>(rows).filter((r) => r.room === room).map((r) => r.name).sort().join(', ')
+const names = (rows: Rows<Member>) => Object.values(rows).filter((r) => r?.room === room).map((r) => r?.name).sort().join(', ')
 
 let shown = 0
-const reading = messages.connect((rows: any, c: any) => {
-  const news = c.diff.filter((e: any) => e.type === 'add').map((e: any) => rows[e.key]).filter((m: any) => m.room === room)
-  for (const m of news.sort((a: any, b: any) => a.at - b.at)) print(`${m.name}: ${m.text}`)
+const reading = messages.connect((rows, c) => {
+  const news = c.diff.filter((e) => e.type === 'add').map((e) => e.row!).filter((m) => m.room === room)
+  for (const m of news.sort((a, b) => a.at - b.at)) print(`${m.name}: ${m.text}`)
   shown += news.length
   if (c.first || news.length > 0) write(() => seen[name].set(op.merge({ [room]: shown }))).catch(() => {})
 })
 
 // Unread: what each of their other rooms has, less what they were shown there.
-let has: any = {}, saw: any = {}
+let has: Rows<number> = {}, saw: Record<string, number> = {}
 const unread = () => {
-  const left = Object.keys(saw).filter((r) => r !== room && has[r] > saw[r]).sort()
-  say('unread', left.map((r) => `${r} ${has[r] - saw[r]}`).join(', '))
+  const left = Object.keys(saw).filter((r) => r !== room && (has[r] ?? 0) > saw[r]).sort()
+  say('unread', left.map((r) => `${r} ${(has[r] ?? 0) - saw[r]}`).join(', '))
 }
-counts.connect((rows: any) => { has = rows; unread() })
-seen[name].connect((row: any) => { saw = row ?? {}; unread() })
+counts.connect((rows) => { has = rows; unread() })
+seen[name].connect((row) => { saw = row ?? {}; unread() })
 
-typing.connect((rows: any) => { say('typing', names(rows)) })
+typing.connect((rows) => { say('typing', names(rows)) })
 
 // They are here once they were shown the room and that is written down, or unread would miss it.
 await reading.ready
 await Promise.allSettled(waiting)
 
 // The row goes when this process ends. After a long cut it is gone too, so write it again.
-here.connect((rows: any, c: any) => {
+here.connect((rows, c) => {
   say('here', names(rows))
   if (rows[me] && !c.first) return
   write(() => here[me].set({ name, room }, { while: 'session' })).catch(() => {})

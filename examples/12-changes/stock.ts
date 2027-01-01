@@ -2,7 +2,7 @@
 import { fero } from '../../server/index.ts'
 
 const [name = 'tea', left] = process.argv.slice(2)
-const stock: any = await fero('stock')
+const stock = await fero('stock')
 
 if (left === undefined) await stock.data[name].remove()
 else await stock.data[name].set(Number(left))

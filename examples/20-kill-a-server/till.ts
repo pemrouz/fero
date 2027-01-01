@@ -2,8 +2,8 @@
 import readline from 'node:readline'
 import { fero } from '../../server/index.ts'
 
-const sales: any = await fero('sales')
-const totals: any = await fero('totals')
+const sales = await fero('sales')
+const totals = await fero('totals')
 
 const sold: string[] = []
 const answers: Promise<void>[] = []
@@ -21,8 +21,8 @@ readline.createInterface({ input: process.stdin }).on('line', async (line) => {
   if (line !== 'stop') return
   clearInterval(selling)
   await Promise.all(answers)
-  let books: any = {}
-  sales.data.connect((rows: any) => { books = rows })
+  let books: Record<string, number> = {}
+  sales.data.connect((rows) => { books = rows })
   const settling = setInterval(() => {
     const kept = Object.keys(books).length
     if (kept < sold.length || total !== kept) return
