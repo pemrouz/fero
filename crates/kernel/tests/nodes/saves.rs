@@ -336,6 +336,46 @@ fn n_saves_a_save_read_for_a_table_closed_meanwhile_changes_nothing() {
     assert_eq!((steps, t.node.copies().count()), (4, 0));
 }
 
+/// A table closed while its saves load, at any run of them, and opened again
+/// at once, or lost and taken again at once: the runs and rows still to come
+/// are of the restore dropped, and its copies load those of their own.
+#[test]
+fn n_saves_a_table_asked_again_while_its_saves_load_takes_only_its_own() {
+    let (x, rows) = founded();
+    let none = BTreeMap::new();
+    let mut t = life(x, &rows, &none);
+    let whole: BTreeMap<Key, File> = (0..2)
+        .map(|g| ((x, g), File { mark: rows.last().unwrap().chain, ..save(&mut t, x, g).expect("nothing waits") }))
+        .collect();
+    for (stop, lost) in (0..=6).flat_map(|stop| [(stop, false), (stop, true)]) {
+        let case = format!("after {stop} runs, {}", if lost { "lost" } else { "closed" });
+        let mut t = after(x);
+        t.open(NAME);
+        let (mut runs, mut anew) = (0, true);
+        saves::take(x, &rows, &whole, |i| {
+            if runs == stop && lost {
+                t.step(NodeIn::Hand(Hand::Holder { resource: 1, address: "10.0.0.2:4000" }));
+                t.step(NodeIn::Store { resource: 1, form: KEEP, id: x });
+                anew = t.out.restores[0].anew;
+            } else if runs == stop {
+                t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
+                t.open(NAME);
+            }
+            t.step(i);
+            runs += 1;
+        });
+        assert_eq!((runs, t.node.copies().count()), (7, 0), "{case}: no copy yet");
+        saves::take(x, &rows, if anew { &whole } else { &none }, |i| {
+            t.step(i);
+        });
+        for g in 0..2 {
+            let got = save(&mut t, x, g).unwrap_or_else(|| panic!("{case}: group {g} waits"));
+            assert!(got.bytes == whole[&(x, g)].bytes, "{case}: group {g}'s save");
+        }
+        t.done();
+    }
+}
+
 /// A life's saves and loads are on its tape: fed to a new Node, with each
 /// run read again from its file, they give the same tape, whose digests
 /// hold each save's step. A step that gave another save would part there.

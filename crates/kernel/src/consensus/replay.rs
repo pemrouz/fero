@@ -109,13 +109,14 @@ impl Drive {
         Some(CopyView { term, leader: None, leads: false, commit, applied, told: (term, None) })
     }
 
-    /// Whether a run of a save of `key`'s group is loaded: not once a close
-    /// dropped its restore, whose runs are passed over.
+    /// Whether a run of a save of `key`'s group is loaded: it is of the
+    /// restore asked first, as a piece is, and is passed over once a close
+    /// dropped that one.
     ///
     /// # Panics
     /// The caller's fault: a run after a piece of its restore.
     pub(crate) fn loads(&self, key: Key) -> bool {
-        let r = self.restoring.iter().find(|r| r.is(key) && !r.dropped);
+        let r = self.restoring.iter().find(|r| r.is(key)).filter(|r| !r.dropped);
         r.inspect(|r| assert!(r.next.is_none(), "kernel: a save loads before its restore's first piece")).is_some()
     }
 
