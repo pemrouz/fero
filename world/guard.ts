@@ -176,7 +176,7 @@ export const read = (lines: readonly string[]): Found => {
     if ('seed' in o) {
       seed = o['seed'] as number
       found.seeds++
-      folder = { store: store(runtime(), reject), tally: { lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0, parts: 0 }, fault: reject }
+      folder = { store: store(runtime(), false, reject), tally: { lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0, parts: 0 }, fault: reject }
       split = new Map()
       continue
     }
@@ -215,7 +215,7 @@ export const read = (lines: readonly string[]): Found => {
       byRow.set(row, list)
     }
     found.records += taken.length
-    if (taken.length > 0) fold(folder, runWrite(taken))
+    if (taken.length > 0) fold(folder, runWrite(folder.store, taken))
     // The rows, on both sides.
     const server = new Map<string, { version: number, value: unknown }>()
     for (const [name, version, hex] of line.rows) {
@@ -226,8 +226,8 @@ export const read = (lines: readonly string[]): Found => {
       }
       server.set(name, { version, value: v.v })
     }
-    const keys = new Set([...server.keys(), ...folder.store.keys()])
-    const client = new Set(folder.store.keys())
+    const keys = new Set([...server.keys(), ...folder.store.parts()])
+    const client = new Set(folder.store.parts())
     for (const row of [...keys].sort()) {
       const s = server.get(row)
       const there = client.has(row)

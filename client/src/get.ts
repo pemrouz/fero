@@ -90,6 +90,9 @@ export const getArgs = (resource: string, args: readonly unknown[], root: boolea
   return { version: version && rule('get.3', on, false), fresh, when, signal, timeout }
 }
 
+/** The refusal of `get({ version: true })` on a room, a client's or a handler's (spec/GROUPED.md). */
+export const roomVersion = (resource: string): FeroError => refused('bad-arg', resource, { detail: 'get({ version: true }) of every row of a partition', hint: 'Call it on a row\'s lens: a partition has no version of its own.' })
+
 /** A get's wait ended by its signal (`ms` null) or by its timeout of `ms` (spec/READS.md pick 7). */
 export const aborted = (resource: string, key: readonly Step[], when: boolean, ms: number | null): FeroError => refused('aborted', resource, {
   key: key.map(String),
@@ -150,13 +153,14 @@ export const NAMED: unique symbol = Symbol('fero.named')
 const INDEX = /^(?:0|[1-9]\d{0,9})$/
 
 /**
- * The value at `path` in a row, or undefined where a step finds nothing. A step into an array by
- * a name gives `NAMED` (`lens.6`); with `strict` false, it reads as a field, as a log reader below
- * a row reads it.
+ * The value at `path`, or at its steps past the first `from`, in a row, or undefined where a step
+ * finds nothing. A step into an array by a name gives `NAMED` (`lens.6`); with `strict` false, it
+ * reads as a field, as a log reader below a row reads it.
  */
-export const leafAt = (row: unknown, path: readonly Step[], strict = true): unknown => {
+export const leafAt = (row: unknown, path: readonly Step[], strict = true, from = 0): unknown => {
   let v = row
-  for (const s of path) {
+  for (let i = from; i < path.length; i++) {
+    const s = path[i] as Step
     if (v === null || typeof v !== 'object') return undefined
     const own = Object.prototype.hasOwnProperty.call(v, s)
     // An array's own keys are its indexes and `length`, so only a miss or `length` may be a name.
@@ -171,8 +175,12 @@ export const leafAt = (row: unknown, path: readonly Step[], strict = true): unkn
 export const namedStep = (resource: string, key: readonly Step[]): FeroError =>
   refused('bad-path', resource, { key: key.map(String), detail: 'a read that steps into an array by a name', hint: 'Step into an array by an index, such as 0 or \'1\': a name such as length is no step into one.' })
 
-/** The value of a row's field, or of the row, from the store, frozen; `NAMED` as `leafAt` gives it. */
-export const valueHere = (store: Store, key: string, path: readonly Step[], strict = true): unknown => leafAt(freeze(store.row(key)), path, strict)
+/**
+ * The value at `path` below a partition, from the store, frozen; `NAMED` as `leafAt` gives it. With
+ * no groups the partition is the row; in groups the path's first step is the row's key in its room.
+ */
+export const valueHere = (store: Store, part: string, path: readonly Step[], strict = true): unknown =>
+  (store.grouped ? leafAt(freeze(store.row(part, path[0] as string)), path, strict, 1) : leafAt(freeze(store.row(part)), path, strict))
 
 /**
  * A plain object of the rows `each` puts, frozen with each row. Every key is an own property: the
@@ -187,9 +195,16 @@ export const rowsObject = (each: (put: (key: string, row: unknown) => void) => v
   return Object.freeze(out)
 }
 
-/** Every row the store holds: a ready whole resource's `get()`. */
-export const everyRow = (store: Store): Record<string, unknown> =>
-  rowsObject((put) => { for (const k of store.keys()) put(k, store.row(k)) })
+/** Every row of the store, or of its room `part`: undefined for a room with none. */
+export const everyRow = (store: Store, part?: string): Record<string, unknown> | undefined => {
+  if (part === undefined && store.grouped) return rowsObject((put) => { for (const p of store.parts()) put(p, everyRow(store, p)) })
+  if (part !== undefined && !store.has(part)) return undefined
+  return rowsObject((put) => { store.each((_p, key, row) => { put(key, row) }, part) })
+}
+
+/** The refusal of `what`, a read, where the resource keeps no rows (`stream-rows.2`). */
+export const noRows = (resource: string, what: string): FeroError =>
+  refused('no-rows', resource, { detail: `${what} on a resource opened with rows: false`, hint: 'A stream keeps no rows to read: read its records with changes().' })
 
 /** The refusal of `get()` on the root with no whole resource held (7.3 item 6). */
 export const notHeld = (resource: string): FeroError =>

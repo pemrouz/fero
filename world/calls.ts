@@ -36,6 +36,8 @@ import { ANSWERS, CALL, LEADERSHIP, MORE, OPENED, type Group, type Item, readIte
 import type { Check } from '../server/check.ts'
 import type { Client } from '../client/src/client.ts'
 import type { Resource } from '../client/src/opens.ts'
+import { type Rows, depthOf } from '../client/src/shape.ts'
+import { KEYS } from '../client/src/opening.ts'
 import type { MakeClient } from '../server/main.ts'
 import type { Stream } from '../client/src/stream.ts'
 import type { Ack, Handle } from '../client/src/handle.ts'
@@ -154,11 +156,12 @@ const askDiffers = (got: Ask, rec: Ask): string => {
 interface LifeAsk { ask: Ask, message: Uint8Array }
 
 /** A resource the life opened: its name, and its id and layout once kind 10 came. */
-interface Res { name: string, id: Uint8Array | null, layout: readonly { first: number, len: number, group: number }[] }
+interface Res { name: string, rows: Rows, id: Uint8Array | null, layout: readonly { first: number, len: number, group: number }[] }
 
 /** One call replayed. */
 class Replayed {
   readonly name: string
+  readonly rows: Rows
   readonly link: number
   readonly ask: number
   readonly what: string
@@ -182,8 +185,9 @@ class Replayed {
   differs: string | null = null
   readonly held = nothing()
 
-  constructor(name: string, link: number, ask: number, what: string, given: (differ: (what: string) => void) => RunGiven, differ: (c: Replayed, what: string) => void) {
+  constructor(name: string, link: number, ask: number, what: string, given: (differ: (what: string) => void) => RunGiven, differ: (c: Replayed, what: string) => void, rows: Rows) {
     this.name = name
+    this.rows = rows
     this.link = link
     this.ask = ask
     this.what = what
@@ -322,13 +326,13 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
     if (c.client === null) {
       // Made as the life's client stood: on the step's clock, and its span the life's.
       c.client = feed.draws(fill(), () => feed.makeClient({ line: true, wake: () => { c.drain = true }, fault: (_l, e) => { throw e }, clock: () => now, print: () => {} }))
-      c.resource = c.client.resource(c.name, ['line'])
+      c.resource = c.client.resource(c.name, ['line'], [], KEYS, c.rows)
       drained(c)
       c.drain = false
       for (const name of [...c.hints.keys()]) teach(c, name)
     }
     const client = c.client
-    c.resource = client.resource(c.name, ['line'])
+    c.resource = client.resource(c.name, ['line'], [], KEYS, c.rows)
     return { client, resource: c.resource, stream: (): Stream => client.stream(c.stream = c.given.stream(), false) }
   }
 
@@ -345,6 +349,7 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
         if (r === undefined) throw new Error(`resource ${it.number} opened, which the life never opened`)
         r.id = it.id.slice()
         r.layout = it.layout
+        r.rows = it.holds
         return
       }
       case CALL: {
@@ -362,14 +367,14 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
           return run.group
         }
         const c = new Replayed(r.name, it.link, ask.ask, `${call.method} on ${[r.name, ...ask.rows, ...ask.path].join('.')}`,
-          (said) => new RunGiven(told, told.notes(it.link, ask.ask), number as number, r.name, groupOf, said), differ)
+          (said) => new RunGiven(told, told.notes(it.link, ask.ask), number as number, r.name, r.rows, groupOf, said), differ, r.rows)
         const key = `${it.link}:${ask.ask}`
         if (byCall.has(key)) throw new Error(`call ${ask.ask} on link ${it.link} came up twice`)
         byCall.set(key, c)
         calls.push(c)
         const handler = feed.tables(r.name)?.[call.method]
         const path = [...ask.rows, ...ask.path]
-        const at = { link: it.link, ask: ask.ask, name: r.name, given: c.given, print: () => {} }
+        const at = { link: it.link, ask: ask.ask, name: r.name, depth: depthOf(r.rows), given: c.given, print: () => {} }
         const [on] = ask.rows
         if (on !== undefined) {
           const group = groupOf(slotOfStep(on))
@@ -578,7 +583,7 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
       const c = readCall(TAPE.open, ev.body)
       if (c['kind'] === 'open') {
         const name = c['name'] as string
-        byNumber.set(rec.line, { name, id: null, layout: [] })
+        byNumber.set(rec.line, { name, rows: true, id: null, layout: [] })
         byName.set(name, rec.line)
       } else {
         const number = Number(c['resource'])

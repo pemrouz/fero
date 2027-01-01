@@ -20,7 +20,7 @@ import { type Step } from '../../client/src/codec/change.ts'
 import { freeze } from '../../client/src/data.ts'
 import { FeroError, refused } from '../../client/src/error.ts'
 import { type GetOpts, NAMED, aborted, endsOf, getArgs, leafAt, namedStep, withVersion } from '../../client/src/get.ts'
-import { keyToRead } from '../../client/src/key.ts'
+import { type Held, keyToRead } from '../../client/src/key.ts'
 import { TIMEOUT } from '../../client/src/codec/code.ts'
 import { type Given } from './given.ts'
 import { type Places, type Positions, atOrPast, past } from '../../client/src/positions.ts'
@@ -30,8 +30,7 @@ import { type Room, type Row, everyRow, rowOf } from '../rows.ts'
 export const POINT_AGAIN_MS = 200
 
 /** What a copy needs of the main thread. */
-export interface Seams {
-  readonly name: string
+export interface Seams extends Held {
   readonly room: Room
   /** The highest places the life's client has seen here; null when it has seen none. */
   readonly seen: () => Positions | null
@@ -120,7 +119,7 @@ export class Copy {
     if (opts instanceof FeroError) return Promise.reject(opts)
     // The copy holds no place in the log to give (spec/METHODS.md).
     if (opts.version && steps.length === 0) return Promise.reject(refused('bad-arg', name, { detail: 'get({ version: true }) of every row in a handler', hint: 'Call it on a row\'s lens: a handler reads every row with no version.' }))
-    const key = keyToRead(name, steps)
+    const key = keyToRead(this.#main, steps)
     if (key instanceof FeroError) return Promise.reject(key)
     const named = [...key.rows, ...key.path]
     if (opts.signal?.aborted === true) return Promise.reject(aborted(name, named, opts.when !== null, null))

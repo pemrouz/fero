@@ -824,7 +824,7 @@ test('T8: under a world with the seam\'s sources, FERO_SERVER makes a bare open 
   })
   // A client's hosts from a variable, or a flag, are the seeds its client is given.
   const seen: [string, unknown][] = []
-  const client = { resource: (name: string, seeds: unknown) => { seen.push([name, seeds]); return { name } }, listen: () => {} }
+  const client = { resource: (name: string, seeds: unknown) => { seen.push([name, seeds]); return { name } }, listen: () => {}, says: () => null }
   useClient(client as unknown as Client)
   try {
     sourcesSeam(sources({ env: { FERO_HOSTS: 'a:1', FERO_ORDERS_HOSTS: 'o:1, o:2' } }))
@@ -858,7 +858,7 @@ test('T8: under a world with the seam\'s sources, FERO_SERVER makes a bare open 
 
 test('T8: a client\'s hosts from a variable or a flag pass over the call\'s rendezvous; the call\'s own hosts beside it are refused (SURFACE 5.7)', async () => {
   const seen: unknown[][] = []
-  const client = { resource: (...a: unknown[]) => { seen.push(a); return { name: a[0] } }, listen: () => {} }
+  const client = { resource: (...a: unknown[]) => { seen.push(a); return { name: a[0] } }, listen: () => {}, says: () => null }
   useClient(client as unknown as Client)
   try {
     sourcesSeam(sources({ env: { FERO_HOSTS: 'a:1' } }))
@@ -878,7 +878,7 @@ test('T8: a client\'s hosts from a variable or a flag pass over the call\'s rend
 
 test('T8: a client\'s reading keys from a variable or a flag reach its client, over the call\'s (spec/READS.md pick 15)', async () => {
   const seen: unknown[][] = []
-  const client = { resource: (...a: unknown[]) => { seen.push(a); return { name: a[0] } }, listen: () => {} }
+  const client = { resource: (...a: unknown[]) => { seen.push(a); return { name: a[0] } }, listen: () => {}, says: () => null }
   useClient(client as unknown as Client)
   try {
     sourcesSeam(sources({ env: { FERO_LINGER_MS: '0' }, argv: ['--fero.orders.connect.wait=2s'] }))

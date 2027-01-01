@@ -24,9 +24,9 @@ import { batchAtIssue } from '../../client/src/batch.ts'
 import { freeze } from '../../client/src/data.ts'
 import { FeroError, refused } from '../../client/src/error.ts'
 import type { Printer } from '../../client/src/fault.ts'
-import { NAMED, aborted, getArgs, leafAt, namedStep, rowsObject } from '../../client/src/get.ts'
+import { NAMED, aborted, getArgs, leafAt, namedStep, roomVersion, rowsObject } from '../../client/src/get.ts'
 import { type Ack, Handle, asHandle, ended } from '../../client/src/handle.ts'
-import { depthOf, keyToRead, stepOf, textOf } from '../../client/src/key.ts'
+import { type Held, isRoom, keyToRead, stepOf, textOf } from '../../client/src/key.ts'
 import { roomAtIssue } from '../../client/src/room.ts'
 import { TRIES, setFnAtIssue, valueFrom } from '../../client/src/setfn.ts'
 import { nameBytes } from '../../client/src/size.ts'
@@ -38,10 +38,9 @@ import { type Clock, type Handler, Running } from './ctx.ts'
 import { type End, endedAs } from './end.ts'
 
 /** Where a step runs: its call, its resource and its group, and the term its group's copy leads in. */
-export interface At {
+export interface At extends Held {
   readonly link: number
   readonly ask: number
-  readonly name: string
   /** Its resource's number on the line. */
   readonly number: number
   readonly group: number
@@ -108,8 +107,8 @@ class Try extends Running {
   #left: { readonly error: unknown } | null = null
 
   /** `moved` is told when it may have a question more. */
-  constructor(name: string, clock: Clock, on: KeyStep, print: Printer, moved: () => void) {
-    super(name, clock)
+  constructor(res: Held, clock: Clock, on: KeyStep, print: Printer, moved: () => void) {
+    super(res, clock)
     this.#on = on
     this.#print = print
     this.#moved = moved
@@ -188,7 +187,7 @@ class Try extends Running {
   protected write(w: Item): Handle<Ack> | Error { return this.#unit([w], false) as Handle<Ack> | FeroError }
 
   protected batch(writes: unknown, opts: unknown): Handle<Ack[]> | Error {
-    const b = batchAtIssue(this.name, writes, opts, this.#tally, IN_HANDLER)
+    const b = batchAtIssue(this.res, writes, opts, this.#tally, IN_HANDLER)
     if (b instanceof FeroError) return b
     return b.items.length === 0 ? ended(this.name, true, []) : this.#unit(b.items, true) as Handle<Ack[]> | FeroError
   }
@@ -202,7 +201,7 @@ class Try extends Running {
   /** `set(fn)`: a look, then `fn`, then its write. Nothing comes between them, so the write needs no guard and `fn` runs once a try. */
   protected setFn(steps: readonly unknown[], fn: (now: unknown) => unknown, opts: unknown): Handle<unknown> | Error {
     const { name } = this
-    const key = setFnAtIssue(name, steps, opts)
+    const key = setFnAtIssue(this.res, steps, opts)
     if (key instanceof FeroError) return key
     const out = this.#outside('a write', key.rows)
     if (out !== null) return out
@@ -213,7 +212,7 @@ class Try extends Running {
       if ('error' in made) return no(made.error)
       if (made.value === undefined) return handle.end(true, undefined)
       const o = optsOf(name, undefined)
-      const w = o instanceof FeroError ? o : itemAtIssue(name, [...key.rows, ...key.path], 'update', made.value, o, IN_HANDLER)
+      const w = o instanceof FeroError ? o : itemAtIssue(this.res, [...key.rows, ...key.path], 'update', made.value, o, IN_HANDLER)
       const u = w instanceof FeroError ? w : this.#unit([w], false, handle)
       if (u instanceof FeroError) no(u)
     }, no)
@@ -230,11 +229,11 @@ class Try extends Running {
     const opts = getArgs(name, args, false)
     if (opts instanceof FeroError) return no(opts)
     if (opts.when !== null) return no(refused('bad-arg', name, { detail: 'get({ when }) in a method called on a row', hint: 'Read with get(): no one else writes there while the method runs, so there is nothing to wait for.' }))
-    const room = steps.length === 1 && depthOf(name) === 2
-    if (room && opts.version) return no(refused('bad-arg', name, { detail: 'get({ version: true }) of every row of a partition', hint: 'Call it on a row\'s lens: a partition has no version of its own.' }))
+    const room = isRoom(this.res, steps)
+    if (room && opts.version) return no(roomVersion(name))
     const out = this.#outside('a read', steps.slice(0, 1).map(stepOf))
     if (out !== null) return no(out)
-    const key = room ? { rows: [this.#on], path: [] } : keyToRead(name, steps)
+    const key = keyToRead(this.res, steps)
     if (key instanceof FeroError) return no(key)
     if (opts.signal?.aborted === true) return no(aborted(name, [...key.rows, ...key.path], false, null))
     if (this.handler.over()) return no(refused('aborted', name, { key: key.rows.map(String), detail: 'get() after its handler ended', hint: 'Read before the handler returns.' }))
@@ -331,11 +330,11 @@ export class Step {
 
   #begin(): Try {
     let made = 0
-    const { given, name, print } = this.at
+    const { given, print } = this.at
     const clock: Clock = { now: () => given.now(), id: () => this.#ids[made++] ?? (this.#ids[made - 1] = given.id()) }
     this.#first = true
     this.#passed = false
-    return this.#try = new Try(name, clock, this.on, print, this.#moved)
+    return this.#try = new Try(this.at, clock, this.on, print, this.#moved)
   }
 
   /** Ends it at once, its handler never called. */

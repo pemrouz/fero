@@ -54,11 +54,12 @@ import { Unread } from '../client/src/unread.ts'
 import { Writer, sameBytes } from '../client/src/codec/num.ts'
 import { putValue } from '../client/src/codec/value.ts'
 import { BAD_PATH, END_CODE, NO_SUCH_METHOD } from '../client/src/codec/code.ts'
-import { depthOf } from '../client/src/key.ts'
-import { type Rows, otherRows } from '../client/src/shape.ts'
+import { type Rows, depthOf, otherRows } from '../client/src/shape.ts'
 import { type End, putEnd, readSub } from '../client/src/codec/flow.ts'
 import { ASK, MESSAGE_HEAD, SUB, beginFrame, putMessage, readFrame, sealFrame } from '../client/src/codec/frame.ts'
 import type { Client, ClientOptions } from '../client/src/client.ts'
+import { KEYS } from '../client/src/opening.ts'
+import type { Resource } from '../client/src/opens.ts'
 import type { Ask } from '../client/src/codec/ask.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 
@@ -712,7 +713,8 @@ export class Main {
       : r === undefined && this.#closedIds.some((x) => sameBytes(x, ask.resource))
     if (gone) return
     if (r === undefined || !r.ready || r.id === null) throw new Error(`fero: a call ${ask.ask} on link ${link} to a resource this life has not opened`)
-    const { id, name, number, layout, asks: { methods, check } } = r
+    const { id, name, number, layout, asks: { methods, check, rows } } = r
+    const depth = depthOf(rows)
     const groupOf = (slot: number): number => {
       const run = layout.find((x) => slot >= x.first && slot < x.first + x.len)
       if (run === undefined) throw new Error(`fero: slot ${slot} is in no run of ${r.name}'s layout`)
@@ -724,7 +726,7 @@ export class Main {
     this.#reacting = true
     const refusal: [number, string] | null = method === undefined ? [NO_SUCH_METHOD, namesOf(methods)]
       // Its path is checked before its handler runs (`call-path.1`). Off, it runs on any path.
-      : rule('call-path.1', () => !fits(method, ask.rows.length, ask.path.length, depthOf(name)), false) ? [BAD_PATH, method.at] : null
+      : rule('call-path.1', () => !fits(method, ask.rows.length, ask.path.length, depth), false) ? [BAD_PATH, method.at] : null
     const path = [...ask.rows, ...ask.path]
     const [on] = ask.rows
     // Off, it is an ordinary handler, whose writes land one by one.
@@ -732,14 +734,14 @@ export class Main {
       const group = groupOf(slotOfStep(on))
       const lead = this.#leads.get(groupKey({ id, group }))
       if (lead === undefined || !lead.leads) throw new Error(`fero: a call ${ask.ask} on link ${link} to group ${group} of ${name}, which this copy does not lead`)
-      const step = new Step({ link, ask: ask.ask, name, number, group, term: lead.term, check, given, print: this.#print }, method?.run, call.arg, path, this.#steps.moved)
+      const step = new Step({ link, ask: ask.ask, name, depth, number, group, term: lead.term, check, given, print: this.#print }, method?.run, call.arg, path, this.#steps.moved)
       if (refusal !== null) step.deny(...refusal)
       this.#steps.add(step)
       return
     }
     const k = runKey(link, ask.ask)
     if (this.#runs.has(k)) throw new Error(`fero: a call ${ask.ask} on link ${link} came up twice`)
-    const run = new Run({ link, ask: ask.ask, name, own: () => this.#own(name, given), copy: () => this.#copy(r, groupOf), given, print: this.#print, unread: this.unread, poke: this.#runPoke })
+    const run = new Run({ link, ask: ask.ask, name, depth, own: () => this.#own(name, given), copy: () => this.#copy(r, groupOf), given, print: this.#print, unread: this.unread, poke: this.#runPoke })
     this.#runs.set(k, run)
     if (refusal !== null) run.deny(...refusal)
     else run.start((method as Method).run, call.arg, path)
@@ -750,6 +752,7 @@ export class Main {
     if (this.#ended || this.#byNumber.get(r.number) !== r) return null
     return r.copy ??= new Copy({
       name: r.name,
+      depth: depthOf(r.asks.rows),
       room: new Room(r.name, (q, buf) => this.#line().read(r.number, q, buf)),
       seen: () => this.#client?.reads.seen(r.name) ?? null,
       groupOf,
@@ -758,6 +761,9 @@ export class Main {
     })
   }
 
+  /** `name` as this life's client knows it: on the line, its rows kept as its open said. */
+  onLine(c: Client, name: string): Resource { return c.resource(name, ['line'], [], KEYS, this.first(name)?.rows ?? null) }
+
   /**
    * Where a run's own asks go (2.9): the life's client, `name` as it knows it, on the line, with
    * no holder, and a maker of run streams; null when the shell gave no client.
@@ -765,7 +771,7 @@ export class Main {
   #own(name: string, given: Given): Own | null {
     const c = this.client()
     if (c === null) return null
-    return { client: c, resource: c.resource(name, ['line']), stream: () => c.stream(given.stream(), false) }
+    return { client: c, resource: this.onLine(c, name), stream: () => c.stream(given.stream(), false) }
   }
 
   /** Runs app code: a throw is one line of the fault printer, never into the turn (`fault.1`). */

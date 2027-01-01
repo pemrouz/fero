@@ -1,8 +1,8 @@
 # Rows in groups
 
-A resource can hold its rows in groups: a key is then a group, such as a chat room, and a row in it. This page says what a user writes, how each part of fero knows of it, what is fixed before the code, and the checks. It closes SURFACE 7.2 items 18, 19 and 40, and answers 7.3 item 22's second half. [SURFACE.md](SURFACE.md) 5.9 holds the room writes, [METHODS.md](METHODS.md) and [STEPS.md](STEPS.md) the methods.
+A resource can hold its rows in groups: a key is then a group, such as a chat room, and a row in it. This page says what a user writes, how each part of fero knows of it, what is fixed before the code, and the checks. It closes [SURFACE.md](SURFACE.md) 7.2 item 19. SURFACE 5.9 holds the room writes, [METHODS.md](METHODS.md) and [STEPS.md](STEPS.md) the methods.
 
-**State.** The choice of `rows: 'grouped'`, and of two levels and no more, is V5-88. Steps 1 to 3 of section 5 are built: the word is in the answer and in the log, the kernel and the server refuse another, and the kernel finds a room's rows by the room. No user resource can use it before steps 4 and 5.
+**State.** The choice of `rows: 'grouped'`, and of two levels and no more, is V5-88. Steps 1 to 4 of section 5 are built: the word is in the answer and in the log, the kernel and the server refuse another, the kernel finds a room's rows by the room, and a client reads and writes them. No server's open gives an app such a resource before step 5.
 
 ## 1. What a user writes
 
@@ -10,7 +10,7 @@ A resource can hold its rows in groups: a key is then a group, such as a chat ro
 type Msg = { by: string; text: string; at: number }
 
 // server.ts
-const chat = await fero.of<Msg>()('chat', { rows: 'grouped' })
+const chat = await fero.of<Msg>()('chat', { server: true, rows: 'grouped' })
 
 // client.ts, or a page
 const chat = await fero<Msg>('chat', { rows: 'grouped' })
@@ -36,13 +36,13 @@ The first key is the partition: one leader orders all its writes, `batch` can ch
 1. **The word is the resource's own, for good** (`resource-shape.1`, a new rule). `rows` is `true` (the default), `false` (a stream) or `'grouped'`. The first open writes it in the resource's log, in the settings record HEAL 2.14 draws. A server's open that says another is refused `config`, naming both, and the resource is closed on that server. Until now two servers could open one name in two ways, and each made its own table of one log.
 2. **A client learns it from the resource check's answer**, which it waits for before anything it asks goes out. The answer gains one byte after its groups (SHAPES 7.5 field 12): 0 rows, 1 a stream, 2 rows in groups. Any other does not decode.
 3. **A client may say it too, and then it is checked.** An open that says another word than the answer is refused `config`. An app that says it can write before any server has answered, and TypeScript takes its types from it.
-4. **A client that says nothing and is not answered within `connect.wait`** goes on, as today (`open.4`). It takes the resource for one with plain rows. When the answer says otherwise, all it had asked is refused `config`, not sent, its hint the form above, and each link ends so. What it asks after that is right. Refused, and not waiting: a write waiting for its shape would need its value copied, its checks made late and its refusals given twice, all for an app that starts with no server and leaves out one word.
+4. **A client that says nothing and is not answered within `connect.wait`** goes on, as today (`open.4`). It takes the resource for one with plain rows. When the answer says otherwise, all it had asked of a key is refused `config`, not sent, its hint the form above, and each such link ends so. A link on the whole and a `hold` name no key, so they go on. What it asks after that is right. Refused, and not waiting: a write waiting for its shape would need its value copied, its checks made late and its refusals given twice, all for an app that starts with no server and leaves out one word.
 5. **A leader refuses a key of the wrong length** `bad-path`, a write's and a call's: one step in groups, two in a plain resource. fero's own client never sends one. A foreign one could, and a server's own rows would then break on it (`data-backing.5`).
 6. **What a room's reads give.** A link on a room gives a live view of its rows, as the whole resource's link gives (READS pick 13): a function that looks at one row pays for one. After the link's end it throws `ended` (`link-ends.7`). `get()` gives the room's rows as one frozen object, or `undefined` when it has none. The whole's view gives a room for each first key, itself a view.
 7. **`c.diff` in groups**: an entry a row, `partition` the room and `key` the row's own key. `c.recs()` keeps the full key, `['general', 'm1']`. A room's `c.version` is the version of its last change there.
 8. **A room's rows are found without walking the group.** The kernel keeps, for each room, the places of its rows in the order given. A room's picture, `get()`, a server's own read of one room and a room write's list of what to remove then cost the room's size. A row's place is never given back alone (`row-store.7` is slice 3), so the list only grows. It costs 4 bytes a row and one lookup when a row's key is first seen, nothing on a later write, and nothing at all in a plain resource.
 9. **`get()` on one row of a room is a read of its room.** The one-time read names the partition, as all links do (V5-12 pick 2). A room of 10,000 rows is then 10,000 rows on the wire for one. The client keeps the row and lets the rest go. A selector for one row is a new byte shape, so it is the owner's and is not in this step (section 6).
-10. **A stream's client** (`stream-rows.2`) refuses `get`, `connect` and `set(fn)` with `no-rows` once it has the answer.
+10. **A stream's client** (`stream-rows.2`) refuses `get`, `connect`, `set(fn)` and `hold: 'all'` with `no-rows` once it has the answer. Its writes and `changes()` go on, those made before the answer too.
 
 ## 3. What each part does
 
@@ -57,7 +57,7 @@ The first key is the partition: one leader orders all its writes, `batch` can ch
 | `fero.world` | `rows` of a resource in groups, a room at a time |
 | the command line | `fero get chat general m1`, `fero ls chat` |
 
-There already, reached by tests alone through a list of names: the room writes, a step on a room, the log reader's cut to one row, a commit cut to one row (`commit-object.3`), and the key's two lists in every record.
+There before this page: the room writes, a step on a room, the log reader's cut to one row, a commit cut to one row (`commit-object.3`), and the key's two lists in every record.
 
 ## 4. The checks
 

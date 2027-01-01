@@ -11,6 +11,7 @@ import { DONE } from '../../client/src/codec/code.ts'
 import { slotOfStep } from '../../client/src/codec/slot.ts'
 import { FeroError } from '../../client/src/error.ts'
 import { layout } from '../../client/test/script.ts'
+import { type CheckAnswer, GROUPED, ROWS } from '../../client/src/codec/answer.ts'
 
 /** A row step whose slot is in group `g` of the stub's layout, split at slot 2,048. */
 const rowOf = (g: number, from = 0): string => {
@@ -29,10 +30,10 @@ export const withMain = (fn: (line: Script, m: Main) => Promise<void>): Promise<
 export const anywhere = (handlers: object): Record<string, { at: 'any', run: (arg: any, ctx: any) => unknown }> =>
   Object.fromEntries(Object.entries(handlers).map(([k, run]) => [k, { at: 'any', run }]))
 
-/** `orders` opened with `handlers`, held, and its group `g` led in term 1. */
-export const open = async (line: Script, m: Main, handlers: object | undefined, g = 0): Promise<ServerOpened> => {
-  const p = fero('orders', { server: true, ...(handlers === undefined ? {} : { methods: anywhere(handlers) }) })
-  line.takes.push(take([LEADERSHIP, leadership(g, true, 1)], [OPENED, opened(1)]))
+/** `orders` opened with `handlers`, held, its rows in groups or not, and its group `g` led in term 1. */
+export const open = async (line: Script, m: Main, handlers: object | undefined, g = 0, rows: true | 'grouped' = true): Promise<ServerOpened> => {
+  const p = fero('orders', { server: true, rows, ...(handlers === undefined ? {} : { methods: anywhere(handlers) }) })
+  line.takes.push(take([LEADERSHIP, leadership(g, true, 1)], [OPENED, opened(1, rows === true ? ROWS : GROUPED)]))
   m.turn()
   return await p as ServerOpened
 }
@@ -77,11 +78,11 @@ export const step = (line: Script, m: Main): { ends: RootEnd[], own: Own[] } => 
   return { ends: calls.flatMap((c) => (c.call === 'handIn' ? c.ends : [])), own: calls.flatMap((c) => (c.call === 'handIn' ? c.own : [])) }
 }
 
-/** A turn that answers own asks: a hint with the layout, a write done at a version, a call done with `result`. */
-export const answerOwn = async (line: Script, m: Main, asks: Own[], result: unknown = null): Promise<void> => {
+/** A turn that answers own asks: a hint with the layout, `orders` in groups or not; a write done at a version, a call done with `result`. */
+export const answerOwn = async (line: Script, m: Main, asks: Own[], result: unknown = null, grouped = false): Promise<void> => {
   line.takes.push(take(...asks.map((o): [number, Uint8Array] => {
     const a = o.ask
-    const more = a.kind === 'hint' ? { check: layout() } : a.kind === 'call' ? { result: { value: result } } : { version: { epoch: 0, seq: 1 + a.ask } }
+    const more = a.kind === 'hint' ? { check: { ...layout(), shape: grouped && a.check?.name === 'orders' ? GROUPED : ROWS } as CheckAnswer } : a.kind === 'call' ? { result: { value: result } } : { version: { epoch: 0, seq: 1 + a.ask } }
     return [ANSWERS, answerItem(0, answer(a.ask, DONE, more))]
   })))
   m.turn()

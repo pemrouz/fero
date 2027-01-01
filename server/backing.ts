@@ -19,6 +19,7 @@ import { rule } from '../client/src/rule.ts'
 import { Reader } from '../client/src/codec/num.ts'
 import { type Step, readSteps } from '../client/src/codec/change.ts'
 import { type Parts, readPosition, versionNumber } from '../client/src/codec/version.ts'
+import { freeze } from '../client/src/data.ts'
 import { View } from '../client/src/view.ts'
 import type { Rows } from '../client/src/types.ts'
 import { ARRAY, BYTES, DEPTH_MAX, FALSE, FLOAT, INT, NULL, OBJECT, PAST_BASE, TEXT, TRUE, UNDEFINED } from '../client/src/codec/value.ts'
@@ -420,7 +421,8 @@ const linked = (lens: Data, rt: Runtime): object => {
     queueMicrotask(() => { [all, at] = [new Map(), -1] })
     return [...all.keys()]
   }
-  return new View({ row: (key) => at === rt.seq ? all.get(key) : rowOf(lens, key), keys }).proxy
+  const row = (key: string): unknown => freeze(at === rt.seq ? all.get(key) : rowOf(lens, key))
+  return new View({ has: (key) => row(key) !== undefined, keys, row }).proxy
 }
 
 /**

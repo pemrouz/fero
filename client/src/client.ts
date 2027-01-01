@@ -33,7 +33,8 @@ import { type Holder, type OpenEvent, Opens, type Resource, SESSIONS } from './o
 import { type Attempt } from './attempt.ts'
 import { Stream, Streams } from './stream.ts'
 import { Ack, Handle, ended } from './handle.ts'
-import { depthOf, keyToRead, noKey } from './key.ts'
+import { isRoom, keyToRead, noKey } from './key.ts'
+import { type Rows, otherRows } from './shape.ts'
 import { GIVEN, MARKED, NO_LEASE, type NoTie, READ, type Tally, encodeMark, encodeWrite, hookOf, type Issued, type Item, itemAtIssue, optsOf, touchAtIssue } from './write.ts'
 import { type Batched, batchAtIssue } from './batch.ts'
 import { roomAtIssue } from './room.ts'
@@ -46,7 +47,7 @@ import { type Rt, runtime } from './data.ts'
 import { type FoldTally } from './fold.ts'
 import { Handle as LinkHandle, type LiveLink, linkArgs } from './connect.ts'
 import { Lease, type LeaseWrite, SESSION_MS, leaseKey } from './lease.ts'
-import { VERSIONED, aborted, getArgs } from './get.ts'
+import { VERSIONED, aborted, getArgs, noRows, roomVersion } from './get.ts'
 import { runSetFn, setFnAtIssue } from './setfn.ts'
 import { Silence, type Waits } from './silence.ts'
 import { FeroError, refused } from './error.ts'
@@ -202,9 +203,11 @@ export class Client {
     this.#opens = new Opens(net, this.#links, this.reads, this.#finder, (res, fresh) => {
       this.reads.learned(res)
       this.#attempts.learned(res, fresh)
-    }, (res, why) => {
-      this.reads.closed(res, why)
-      this.#attempts.drop((a) => a.resource === res.name, why.code, 'the open\'s check')
+    }, (res, why, over) => {
+      this.reads.closed(res, why, over)
+      // A stream's leader judges the writes asked before its log was known: it takes a whole row.
+      if (over) this.#attempts.drop((a) => a.resource === res.name, why.code, 'the open\'s check')
+      else if (why.code !== 'no-rows') this.#attempts.drop((a) => a.resource === res.name, why.code, 'asked as plain rows, before its log was known', why.hint)
     }, () => { this.#over() })
     this.#attempts = new Attempts(net, this.#links, this.#opens, this.#streams, this.reads, this.#behind, this.tally)
     const lease = opts.line === true ? opts.lease === true : opts.lease !== false
@@ -249,19 +252,38 @@ export class Client {
    * is open already. At the client's first open, `#sessions`' hint goes beside its own, to the
    * same seed, or found as it is found (2.2 step 2).
    */
-  resource(name: string, hosts: readonly string[], rendezvous: readonly string[] = [], keys = KEYS): Resource {
+  resource(name: string, hosts: readonly string[], rendezvous: readonly string[] = [], keys = KEYS, rows: Rows | null = null): Resource {
     const had = this.#opens.get(name)
     if (had !== undefined) return had
     this.#ended = false
-    const res = this.#opens.add(name, hosts, rendezvous, keys)
+    const res = this.#opens.add(name, hosts, rendezvous, keys, rows)
     if (hosts.length === 0) this.#finds = true
     if (this.#opens.get(SESSIONS) === undefined) {
-      this.#opens.add(SESSIONS, hosts, rendezvous, KEYS)
+      this.#opens.add(SESSIONS, hosts, rendezvous, KEYS, true)
       // The lease's register, beside `#sessions`' hint (2.7).
       if (this.#lease !== null) this.#leaseRegister()
     }
     this.#poke()
     return res
+  }
+
+  /**
+   * An open of `res` that says how its rows are kept, or nothing, and may hold them all: refused
+   * where another open, or its log, says another word (`resource-shape.1`), and a hold of a
+   * stream's rows, which keeps none.
+   */
+  says(res: Resource, rows: Rows | null, all: boolean): FeroError | null {
+    if (rows !== null) {
+      res.rows ??= rows
+      if (res.rows !== rows) return otherRows(res.name, rows, res.rows, res.learned ? 'its log' : 'this client')
+      res.said = true
+    }
+    return all ? this.#noRows(res, 'hold: \'all\'') : null
+  }
+
+  /** The refusal of `what`, a read of `res`, where it is known to be a stream (`stream-rows.2`). Off, it goes out. */
+  #noRows(res: Resource, what: string): FeroError | null {
+    return res.rows === false && rule('stream-rows.2', () => true, false) ? noRows(res.name, what) : null
   }
 
   /** `fn` is told as the open's hints are answered, or `connect.wait` has passed: at once, if its open has resolved. */
@@ -291,13 +313,13 @@ export class Client {
     if (type === 'update' && isFn(value) && given === undefined && told === undefined && this.#links.line === null) {
       return this.#setFn(to, steps, value, opts)
     }
-    const o = optsOf(name, opts, steps.length > depthOf(name))
+    const o = optsOf(name, opts, steps.length > to.res.depth)
     if (o instanceof FeroError) return o
     const hook = hookOf(o.from)
     if (o.from !== undefined && hook === null) {
       return refused('bad-arg', name, { detail: 'a from that is not a running deriver\'s', hint: 'Leave from out: only a running deriver\'s write carries it.' })
     }
-    const item = itemAtIssue(name, steps, type, value, o, this.#noTie(hook !== null || given?.stream.mark === true, given !== undefined))
+    const item = itemAtIssue(to.res, steps, type, value, o, this.#noTie(hook !== null || given?.stream.mark === true, given !== undefined))
     if (item instanceof FeroError) return item
     if (hook === null) return this.#issueWrite(to, item, given?.stream ?? this.session, given?.number, told)
     // Only a deriver's e carries a hook, so the write it takes is marked, and encoded once here
@@ -338,7 +360,7 @@ export class Client {
    */
   #setFn({ res, holder }: To, steps: readonly unknown[], fn: (now: unknown) => unknown, opts: unknown): Handle<unknown> | FeroError {
     const name = res.name
-    const key = setFnAtIssue(name, steps, opts)
+    const key = this.#noRows(res, 'set(fn)') ?? setFnAtIssue(res, steps, opts)
     if (key instanceof FeroError) return key
     const { rows, path, text, timeout } = key
     const until = this.#clock() + (timeout ?? 0)
@@ -387,7 +409,7 @@ export class Client {
   touch(at: Resource | Holder, steps: readonly unknown[], opts: unknown): Handle<Ack> | FeroError {
     const to = this.#to(at, 'a touch')
     if (to instanceof FeroError) return to
-    const item = touchAtIssue(to.res.name, steps, opts)
+    const item = touchAtIssue(to.res, steps, opts)
     return item instanceof FeroError ? item : this.#issueWrite(to, item, this.session)
   }
 
@@ -399,7 +421,7 @@ export class Client {
   batch(at: Resource | Holder, writes: unknown, opts: unknown): Handle<Ack[]> | FeroError {
     const to = this.#to(at, 'a batch')
     if (to instanceof FeroError) return to
-    const b = batchAtIssue(to.res.name, writes, opts, this.tally, this.#noTie(false, false))
+    const b = batchAtIssue(to.res, writes, opts, this.tally, this.#noTie(false, false))
     return b instanceof FeroError ? b : this.#issueBatch(to, b, this.session)
   }
 
@@ -454,7 +476,7 @@ export class Client {
   call(at: Resource | Holder, steps: readonly unknown[], method: unknown, arg: unknown, opts: unknown, stream: Stream = this.session): Handle<unknown> | FeroError {
     const to = this.#to(at, 'a call')
     if (to instanceof FeroError) return to
-    const c = callAtIssue(to.res.name, steps, method, arg, opts, this.tally)
+    const c = callAtIssue(to.res, steps, method, arg, opts, this.tally)
     return c instanceof FeroError ? c : this.#attempts.issue(to, { kind: 'call', stream, marked: false, ...c })
   }
 
@@ -468,7 +490,9 @@ export class Client {
     const { res } = to
     const opts = linkArgs(res.name, args)
     if (opts instanceof FeroError) throw opts
-    const key = keyToRead(res.name, steps)
+    const none = this.#noRows(res, 'connect()')
+    if (none !== null) throw none
+    const key = keyToRead(res, steps)
     if (key instanceof FeroError) throw key
     const link = this.reads.connect(res, key.rows, key.path, opts.fn, opts)
     const h = new LinkHandle(link)
@@ -483,7 +507,7 @@ export class Client {
   changes(at: Resource | Holder, steps: readonly unknown[], args: readonly unknown[]): unknown {
     const to = this.#to(at, 'changes()')
     if (to instanceof FeroError) throw to
-    const key = keyToRead(to.res.name, steps)
+    const key = keyToRead(to.res, steps)
     if (key instanceof FeroError) throw key
     return this.reads.logs.open(to.res, key.rows, key.path, args[0])
   }
@@ -495,8 +519,11 @@ export class Client {
     const { res } = to
     const opts = getArgs(res.name, args, steps.length === 0)
     if (opts instanceof FeroError) return Promise.reject(opts)
-    const key = keyToRead(res.name, steps)
+    const none = this.#noRows(res, 'get()')
+    if (none !== null) return Promise.reject(none)
+    const key = keyToRead(res, steps)
     if (key instanceof FeroError) return Promise.reject(key)
+    if (opts.version && isRoom(res, steps)) return Promise.reject(roomVersion(res.name))
     // A signal that has aborted ends the read before anything is sent (spec/READS.md pick 7).
     if (opts.signal?.aborted === true) return Promise.reject(aborted(res.name, [...key.rows, ...key.path], opts.when !== null, null))
     return this.reads.get(res, key.rows, key.path, opts)

@@ -2,11 +2,9 @@
 // `srchi-marks.15`'s): C3, `room.set(rows)` and `room.remove()` send one ask of a room write's
 // bytes and answer an Ack of key `[room]`, and each refusal at issue sends nothing; R5, every other
 // way to write a whole room is `bad-path`, its hint naming the way, while a row's write in the
-// room goes as before. No user resource is held at depth 2 yet, so these tests put the scripted
-// resource in key.ts's `DEEP`, the list only tests fill.
+// room goes as before.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { DEEP } from '../src/key.ts'
 import { QUEUE_MOST } from '../src/queue.ts'
 import { NOT_NOW_MS } from '../src/route.ts'
 import { op } from '../src/index.ts'
@@ -14,12 +12,10 @@ import { versionText } from '../src/codec/version.ts'
 import { CAP } from '../src/codec/frame.ts'
 import { fails, granted, keyIn, lastWrite, opened, Script, settle, throwsCode, type Any } from './script.ts'
 
-DEEP.add('orders')
-
 const WAY = /Write a room with room\.set\(rows\) or room\.remove\(\)/
 
 test('C3: room.set(rows) sends one ask, a room write of the rows, and answers an Ack of key [room] with the version', async () => {
-  const s = new Script()
+  const s = new Script({ grouped: ['orders'] })
   const f = await opened(s)
   const room = keyIn(0)
   const data = f.data as Any
@@ -38,7 +34,7 @@ test('C3: room.set(rows) sends one ask, a room write of the rows, and answers an
 })
 
 test('C3: a room write carries no op, so a result on its answer is not its Ack\'s value', async () => {
-  const s = new Script()
+  const s = new Script({ grouped: ['orders'] })
   const f = await opened(s)
   const room = keyIn(0)
   const data = f.data as Any
@@ -54,7 +50,7 @@ test('C3: a room write carries no op, so a result on its answer is not its Ack\'
 })
 
 test('C3: room.remove() sends one ask, a room write that removes; room.set({}) and a null-prototype object go too', async () => {
-  const s = new Script()
+  const s = new Script({ grouped: ['orders'] })
   const f = await opened(s)
   const room = keyIn(0)
   const data = f.data as Any
@@ -78,7 +74,7 @@ test('C3: room.remove() sends one ask, a room write that removes; room.set({}) a
 })
 
 test('C3: each refusal of room.set and room.remove at issue rejects with its code and sends nothing', async () => {
-  const s = new Script()
+  const s = new Script({ grouped: ['orders'] })
   const f = await opened(s)
   const room = keyIn(0)
   const data = f.data as Any
@@ -120,7 +116,7 @@ test('C3: each refusal of room.set and room.remove at issue rejects with its cod
 })
 
 test('C3: a room\'s row nests at most 59 deep, one less than the same row written alone', async () => {
-  const s = new Script()
+  const s = new Script({ grouped: ['orders'] })
   const f = await opened(s)
   const room = keyIn(0)
   const data = f.data as Any
@@ -144,7 +140,7 @@ test('C3: a room\'s row nests at most 59 deep, one less than the same row writte
 })
 
 test('R5: every other way to write a whole room is bad-path at issue, its hint naming the way; nothing is sent', async () => {
-  const s = new Script()
+  const s = new Script({ grouped: ['orders'] })
   const f = await opened(s)
   const room = keyIn(0)
   const data = f.data as Any
@@ -166,7 +162,7 @@ test('R5: every other way to write a whole room is bad-path at issue, its hint n
 })
 
 test('R5: a row\'s write in the room, and a field\'s, go as before', async () => {
-  const s = new Script()
+  const s = new Script({ grouped: ['orders'] })
   const f = await opened(s)
   const room = keyIn(0)
   const data = f.data as Any
@@ -184,7 +180,7 @@ test('R5: a row\'s write in the room, and a field\'s, go as before', async () =>
 })
 
 test('R5: on a resource held at depth 1, a lens of one step is a row, and its set is a plain write', async () => {
-  const s = new Script()
+  const s = new Script({ grouped: ['orders'] })
   const f = await opened(s, 'plain')
   const k = keyIn(0)
   await (f.data as Any)[k].set({ u1: 1 })
@@ -193,7 +189,7 @@ test('R5: on a resource held at depth 1, a lens of one step is a row, and its se
 })
 
 test('C3: a room write waits in the queue as any app write does: with 512 unanswered it is backpressure, and it takes the last place (write-surface.12)', async () => {
-  const s = new Script()
+  const s = new Script({ grouped: ['orders'] })
   const f = await opened(s)
   const room = keyIn(0)
   const data = f.data as Any

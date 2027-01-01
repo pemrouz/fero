@@ -35,7 +35,7 @@ import { type Change } from './codec/change.ts'
 import { type Reason } from './codec/record.ts'
 import { slotOfStep, slotOfText } from './codec/slot.ts'
 import { type Parts, versionText } from './codec/version.ts'
-import { store as newStore } from './data.ts'
+import { type RowKey, store as newStore } from './data.ts'
 import { type LogPlan, type Pos as Parsed, ZERO, cursorOfOther, cursorText, logReadOf, past, placeIn, posOf } from './positions.ts'
 import { type Folder, foldIn, pictureWrite, recOf, runWrite, timeOf, versionNo } from './fold.ts'
 import { valueHere } from './get.ts'
@@ -197,7 +197,7 @@ export class LogPart {
     const r = this.reader
     if (this.snaps === 1) {
       this.now ??= place
-      this.first = { at: slots[0]?.at, row: pic.rows()[0] ?? null }
+      this.first = { at: slots[0]?.at, row: pic.rows().find((x) => this.reader.second === undefined || x.key[1] === this.reader.second) ?? null }
     }
     // From now, its place is now's; a start found, `'earliest'`'s too, is where a cut left it (pick 2).
     if (this.snaps === 2 || (this.expect === 1 && this.at === null)) this.at = this.given = place
@@ -325,6 +325,8 @@ export class Reader implements Changes<Entry> {
   /** Below a row: the row, folded as a selection's is (fold.ts), and the lens's value. */
   #folder: Folder | null = null
   #value: unknown = undefined
+  /** The lens's steps below its partition: in groups its row's first, then its field path. */
+  readonly #lens: readonly string[]
 
   constructor(logs: Logs, res: Resource, rows: string[], path: string[], credit: number) {
     this.#logs = logs
@@ -335,6 +337,7 @@ export class Reader implements Changes<Entry> {
     this.second = rows[1]
     this.path = path
     this.deep = path.length > 0
+    this.#lens = [...rows.slice(1), ...path]
     this.credit = credit
     this.closed = new Promise<void>((ok, err) => { this.#closes = { ok, err } })
     // No one need read `closed`: its rejection is not left unhandled.
@@ -423,10 +426,10 @@ export class Reader implements Changes<Entry> {
   seed(row: { version: Parts, value: unknown } | null): void {
     const net = this.#logs.net, fault = (e: unknown): void => { net.fault(-1, e) }
     // Its own count: its lane() calls are no subscription's runs (CL3).
-    const f = (this.#folder ??= { store: newStore(net.rt, fault, false), tally: { lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0, parts: 0, versions: 0 }, fault })
-    const key = this.key as string
-    foldIn(f, row !== null ? pictureWrite([], [{ key, version: versionNo(row.version), value: row.value }]) : pictureWrite(f.store.row(key) === undefined ? [] : [key], []))
-    this.#value = valueHere(f.store, key, this.path, false)
+    const f = (this.#folder ??= { store: newStore(net.rt, this.res.depth === 2, fault, false), tally: { lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0, parts: 0, versions: 0 }, fault })
+    const key = this.rows as unknown as RowKey
+    foldIn(f, row !== null ? pictureWrite([], [{ key, version: versionNo(row.version), value: row.value }]) : pictureWrite(f.store.row(key[0], key[1]) === undefined ? [] : [key], []))
+    this.#value = valueHere(f.store, key[0], this.#lens, false)
   }
 
   /**
@@ -443,9 +446,10 @@ export class Reader implements Changes<Entry> {
     const was = this.#value
     // A feed from a place before now may begin at a write at or above the lens, on a row the store
     // does not hold (LOG.md pick 6): the row is a clean object there, as the plain fold makes it.
-    if (c.path.length > 0 && f.store.row(this.key as string) === undefined) foldIn(f, pictureWrite([], [{ key: this.key as string, version: versionNo(v), value: {} }]))
-    foldIn(f, runWrite([{ change: c, version: v }]))
-    const now = this.#value = valueHere(f.store, this.key as string, this.path, false)
+    const key = this.rows as unknown as RowKey
+    if (c.path.length > 0 && f.store.row(key[0], key[1]) === undefined) foldIn(f, pictureWrite([], [{ key, version: versionNo(v), value: {} }]))
+    foldIn(f, runWrite(f.store, [{ change: c, version: v }]))
+    const now = this.#value = valueHere(f.store, key[0], this.#lens, false)
     if (!give) return null
     const changed = c.path.length === this.path.length || (c.path.length > this.path.length ? !Object.is(was, now)
       : (typeof now === 'object' && now !== null && !ArrayBuffer.isView(now)) || !same(was, now))

@@ -38,7 +38,7 @@ import { crc32, crcUpdate } from '../src/codec/crc.ts'
 import { type Hello, putHello, readHello, readPing } from '../src/codec/link.ts'
 import { type Ask, type AskItem, encodeAskItem, readAsk } from '../src/codec/ask.ts'
 import { BACKPRESSURE, DONE, END_CODE } from '../src/codec/code.ts'
-import { type Answer, type CheckAnswer, ROWS, hasCurrent, hasRetry, hasWhere } from '../src/codec/answer.ts'
+import { type Answer, type CheckAnswer, GROUPED, ROWS, type Shape, hasCurrent, hasRetry, hasWhere } from '../src/codec/answer.ts'
 import { slotOfStep, slotOfText } from '../src/codec/slot.ts'
 import { type Change, type Step } from '../src/codec/change.ts'
 import { type LogRecord } from '../src/codec/record.ts'
@@ -82,8 +82,8 @@ export const slotMate = (k: string): string => {
   for (let i = 0; ; i++) if (slotOfText(`x${i}`) === slotOfText(k)) return `x${i}`
 }
 
-/** A row the script's servers hold. */
-export interface HeldRow { version: Parts, value: unknown }
+/** A row the script's servers hold: its key's steps, two with its rows in groups. */
+export interface HeldRow { key: Step[], version: Parts, value: unknown }
 
 /** One batch a group committed: its entry's index, its writer time, in milliseconds since 1970, and its records with their slots. */
 export interface Batch { group: number, index: number, time: number, recs: { slot: number, rec: LogRecord }[] }
@@ -103,8 +103,18 @@ export const EPOCH_MS = 1_700_000_000_000
 
 const NONE = new Uint8Array(0)
 
-/** A change's key text, at depth 1. */
+/** A key's partition, as text. */
 const keyOf = (rows: readonly Step[]): string => String(rows[0])
+/** A row's name in its book: its key's steps, as text. */
+export const nameOf = (rows: readonly Step[]): string => rows.map(String).join('\n')
+
+/** A room write as a leader logs it: a remove of each row it leaves out, then a set of each it gives. */
+const roomOf = (book: Book, { rows: [room], value }: Change): Change[] => {
+  const to = (value ?? {}) as Record<string, unknown>
+  const had = [...book.rows.values()].filter((r) => r.key[0] === room && !((r.key[1] as string) in to))
+  return [...had.map((r): Change => ({ type: 'remove', rows: [...r.key], path: [], at: null, value: undefined })),
+    ...Object.entries(to).map(([k, v]): Change => ({ type: 'update', rows: [room as Step, k], path: [], at: null, value: v }))]
+}
 
 /** A row with `change` applied, as a server applies it: a whole row or one field, copied along the path. */
 const applied = (row: unknown, path: readonly Step[], type: Change['type'], value: unknown): unknown => {
@@ -143,6 +153,8 @@ export interface ScriptOptions {
   sessionMs?: number
   /** The times by which the client asks a silent link and leaves it (silence.ts): none unless given. */
   silence?: Waits
+  /** The resources whose log holds its rows in groups, as their check's answer says (spec/GROUPED.md). */
+  grouped?: readonly string[]
   /** Extra options for the client as plain JavaScript gives them, past its types (for a row on an option it ignores). */
   untyped?: Record<string, unknown>
 }
@@ -169,6 +181,8 @@ export class Script {
   readonly frozen = new Set<string>()
   /** The check's answer a hint gets, and the names whose check fails `wrong-cluster`. */
   check: CheckAnswer = layout()
+  /** How each resource's log holds its rows, as its check's answer says, where not as plain rows. */
+  readonly shapes = new Map<string, Shape>()
   readonly wrongCluster = new Set<string>()
   /** The servers whose every check fails `wrong-cluster`, and those whose check names another id. */
   readonly wrongAt = new Set<string>()
@@ -226,6 +240,7 @@ export class Script {
 
   constructor(opts: ScriptOptions = {}) {
     this.#serverProject = opts.serverProject ?? PROJECT
+    for (const name of opts.grouped ?? []) this.shapes.set(name, GROUPED)
     this.client = new (spanned(opts.sessionMs))({
       project: opts.project ?? PROJECT,
       wake: () => {
@@ -418,7 +433,7 @@ export class Script {
       // 5.8 pick 2): an entry an item, its version's bytes, no op's result.
       const book = this.bookOf(a.resource)
       const more = (a.more ?? []).map((x) => (x.kind === 'write' ? x.write.change : null)).filter((c) => c !== null)
-      const batch = this.#record(book, [item.write.change, ...more])
+      const batch = this.#record(book, [...(item.write.room === true ? roomOf(book, item.write.change) : [item.write.change]), ...more])
       const seqs = batch.recs.map((r) => (r as { rec: LogRecord }).rec.seq)
       const last = seqs.at(-1) as number
       this.reply(g, more.length === 0 ? { code: 0, version: { epoch: this.epoch, seq: last } }
@@ -495,10 +510,10 @@ export class Script {
       if (groupOfSlot(slot) !== group) throw new Error('a batch of two groups')
       const seq = (book.seq.get(slot) ?? 0) + 1
       book.seq.set(slot, seq)
-      const k = keyOf(change.rows)
+      const k = nameOf(change.rows)
       const row = applied(book.rows.get(k)?.value, change.path, change.type, change.value)
       if (row === undefined) book.rows.delete(k)
-      else book.rows.set(k, { version: { epoch: this.epoch, seq }, value: row })
+      else book.rows.set(k, { key: change.rows, version: { epoch: this.epoch, seq }, value: row })
       batch.recs.push({ slot, rec: { seq, more: NONE, body: { kind: 'change', numbers: { stream: 1n, number: seq, floor: 0 }, change }, tail: NONE } })
     }
     book.batches.push(batch)
@@ -573,10 +588,12 @@ export class Script {
     return out
   }
 
+  /** The rows of a subscription's picture. */
+  rowsFor(ss: ServerSub): HeldRow[] { return [...ss.book.rows.values()].filter((r) => this.#holds(ss, slotOfStep(r.key[0] as Step), keyOf(r.key))) }
+
   /** Puts a subscription's picture, one part: its rows and its place. */
   pictureOf(ss: ServerSub): void {
-    const rows = [...ss.book.rows].filter(([k]) => this.#holds(ss, slotOfText(k), k)).map(([k, r]) => ({ key: [k], version: r.version, value: r.value }))
-    this.snap(ss.link, { sub: ss.sub.sub, first: true, last: true, place: this.placeOf(ss), rows })
+    this.snap(ss.link, { sub: ss.sub.sub, first: true, last: true, place: this.placeOf(ss), rows: this.rowsFor(ss) })
   }
 
   /** Puts the word a subscription's `SUB` asked for: a `DELTA` of nothing. */
@@ -584,8 +601,7 @@ export class Script {
 
   /** Puts a subscription's picture's first part, its rows, then `END backpressure`: the picture is cut. */
   cutOf(ss: ServerSub): void {
-    const rows = [...ss.book.rows].filter(([k]) => this.#holds(ss, slotOfText(k), k)).map(([k, r]) => ({ key: [k], version: r.version, value: r.value }))
-    this.snap(ss.link, { sub: ss.sub.sub, first: true, last: false, place: null, rows })
+    this.snap(ss.link, { sub: ss.sub.sub, first: true, last: false, place: null, rows: this.rowsFor(ss) })
     this.end(ss.link, { sub: ss.sub.sub, code: BACKPRESSURE, where: null, earliest: null })
     ss.ended = true
   }
@@ -655,7 +671,7 @@ export class Script {
   reply(g: Got, r: Reply = {}): void {
     const code = r.code ?? 0
     const id = this.otherIdAt.has(g.address) ? id16(0x77) : g.ask.check === null ? null : this.idOf(g.ask.check.name)
-    const check = g.ask.check !== null && code !== 124 ? { ...this.check, resource: id as Uint8Array } : null
+    const check = g.ask.check !== null && code !== 124 ? { ...this.check, resource: id as Uint8Array, shape: this.shapes.get(g.ask.check.name) ?? this.check.shape } : null
     const ans: Answer = {
       ask: g.ask.ask, stage: 0, code, version: null, skipped: false,
       retryAfter: hasRetry(code) ? 0 : null, where: hasWhere(code) ? 'c' : null,

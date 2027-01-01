@@ -54,7 +54,7 @@ export const derive = (source: unknown, target: unknown, fn: unknown, opts?: unk
   m.hold(into)
   const run = start({
     client: c,
-    target: c.resource(into, ['line']),
+    target: m.onLine(c, into),
     local: localOf(m, into),
     source: { name: from, id, groups: RESOURCE_GROUPS },
     feed: { nextSub: () => m.nextSub(), sub: (message, fed) => { m.sub(message, fed) }, close: (sub) => { m.unsub(sub) } },

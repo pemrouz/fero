@@ -5,13 +5,14 @@
 // its `hosts`, or what a directory lists; a hint waits while there is none. With no such answers
 // within `connect.wait` the open says who is missing and resolves all the same (`open.4`): what
 // is asked of it waits for the layout.
-import { rule } from './rule.ts'
+import { on, rule } from './rule.ts'
 import { DONE, MOVED, NO_LEADER, RETRY, WRONG_CLUSTER, codeName } from './codec/code.ts'
 import { type Answer, type CheckAnswer, hasRetry } from './codec/answer.ts'
 import { type AskHead } from './codec/ask.ts'
 import { VERSION } from './codec/frame.ts'
 import { sameBytes } from './codec/num.ts'
 import { type FeroError, fromWire, refused } from './error.ts'
+import { noRows } from './get.ts'
 import { clean } from './fault.ts'
 import { type LiveLink } from './connect.ts'
 import { type Link, LinkFault, type Links, ZERO16 } from './link.ts'
@@ -20,6 +21,7 @@ import { AGAIN_MS, type Net, soonest } from './net.ts'
 import { type Selections } from './select.ts'
 import { type Finder, Seeds } from './find.ts'
 import { type Keys } from './opening.ts'
+import { type Rows, depthOf, otherRows, rowsAt } from './shape.ts'
 
 /** The system resource whose hint rides beside a client's first open. */
 export const SESSIONS = '#sessions'
@@ -42,6 +44,15 @@ export interface Resource {
   /** Settled as its routes are learned, by `knows`: a log reader made before waits for it. */
   readonly known: Promise<void>
   readonly knows: () => void
+  /**
+   * How its rows are kept (shape.ts): as an open `said`, and from its first check's answer as its
+   * log says (`resource-shape.1`). Null before both, until a key is read: then it is taken for
+   * plain rows, and what was asked so is refused where the log says another.
+   */
+  rows: Rows | null
+  said: boolean
+  /** How many steps of a key are its row. */
+  readonly depth: number
   /** Its hint was answered. */
   learned: boolean
   /** Its open was told `learned`, `late` or `failed`. */
@@ -102,17 +113,18 @@ export class Opens {
   readonly #reads: Selections
   readonly #finder: Finder
   readonly #learned: (res: Resource, fresh: readonly number[]) => void
-  readonly #failure: (res: Resource, error: FeroError) => void
+  readonly #failure: (res: Resource, error: FeroError, over: boolean) => void
   readonly #over: () => void
   readonly #resources = new Map<string, Resource>()
   #hints: Hint[] = []
 
   /**
    * `learned` is told each check's answer taken: the resource, whose routes are known now, and its
-   * groups with a new leader. `failure` is told each resource whose check was refused for good.
+   * groups with a new leader. `failure` is told each resource whose check was refused for good, and
+   * with `over` false one that goes on, where what was asked of it is refused (`resource-shape.1`).
    * `over` is told when the last app's resource ended or failed.
    */
-  constructor(net: Net, links: Links, reads: Selections, finder: Finder, learned: (res: Resource, fresh: readonly number[]) => void, failure: (res: Resource, error: FeroError) => void, over: () => void) {
+  constructor(net: Net, links: Links, reads: Selections, finder: Finder, learned: (res: Resource, fresh: readonly number[]) => void, failure: (res: Resource, error: FeroError, over: boolean) => void, over: () => void) {
     this.#net = net
     this.#links = links
     this.#reads = reads
@@ -128,11 +140,11 @@ export class Opens {
   apps(): Resource[] { return [...this.#resources.values()].filter((r) => r.name !== SESSIONS) }
 
   /** Opens `name` on its `hosts`, or, with none, through `rendezvous`: its hint goes at the next drain. */
-  add(name: string, hosts: readonly string[], rendezvous: readonly string[], keys: Keys): Resource {
+  add(name: string, hosts: readonly string[], rendezvous: readonly string[], keys: Keys, rows: Rows | null): Resource {
     const seeds = new Seeds(name, hosts, rendezvous, this.#net.now)
     let knows = (): void => {}
     const known = new Promise<void>((ok) => { knows = ok })
-    const res: Resource = { name, seeds, id: ZERO16, incarnation: 0, routes: null, known, knows, learned: false, told: false, late: null, handles: 0, closed: false, failed: null, holds: new Set(), listeners: [], linger: keys.linger, wait: keys.wait }
+    const res: Resource = { name, seeds, id: ZERO16, incarnation: 0, routes: null, known, knows, rows, said: rows !== null, get depth() { return depthOf(this.rows ??= true) }, learned: false, told: false, late: null, handles: 0, closed: false, failed: null, holds: new Set(), listeners: [], linger: keys.linger, wait: keys.wait }
     this.#resources.set(name, res)
     this.#finder.add(seeds)
     this.#hint(res, null)
@@ -277,6 +289,7 @@ export class Opens {
     if (ans.code === DONE && ans.check !== null && !other) {
       h.state = 'done'
       this.learn(res, link, ans.check)
+      if (res.failed !== null) return
       res.learned = true
       this.#tellLearned()
       // A SUB that waited for this check may go.
@@ -345,9 +358,12 @@ export class Opens {
 
   /**
    * Takes a check's answer, a hint's or an attempt's: the resource id, its incarnation, the layout
-   * and the leaders. Gives the groups with a new leader.
+   * and the leaders. Gives the groups with a new leader: none where its word on the rows ended the
+   * resource.
    */
   learn(res: Resource, link: Link, check: CheckAnswer): readonly number[] {
+    this.#shape(res, rowsAt(check.shape))
+    if (res.failed !== null) return []
     res.id = check.resource
     res.incarnation = check.incarnation
     res.seeds.answered(check)
@@ -357,6 +373,22 @@ export class Opens {
     link.known.add(res.name)
     this.#learned(res, fresh)
     return fresh
+  }
+
+  /**
+   * How its log says `res`'s rows are kept, which holds from its first answer on
+   * (`resource-shape.1`). An open that said another word fails, and its resource with it. One that
+   * said none went on before the answer with plain rows: each ask of a key made so is refused, as
+   * is any read where the log keeps no rows.
+   */
+  #shape(res: Resource, holds: Rows): void {
+    const { rows, said, name } = res
+    // Off, an open's own word stands.
+    if (rows === holds || !rule('resource-shape.1', on, rows === null)) return
+    if (said) return this.#fail(res, otherRows(name, rows as Rows, holds))
+    if (holds === false) this.#failure(res, noRows(name, 'a read'), false)
+    else if (rows !== null) this.#failure(res, otherRows(name, rows, holds), false)
+    res.rows = holds
   }
 
   /** Tells each open whose hint and `#sessions`' are both answered (`open.2`'s half). */
@@ -371,14 +403,17 @@ export class Opens {
    * without a server has a handle: what waits on that, and what comes later, is refused so too.
    */
   #failed(res: Resource, code: number): void {
-    const error = fromWire(code, { outcome: 'refused', resource: res.name, detail: 'the open\'s check' }) as FeroError
+    this.#fail(res, fromWire(code, { outcome: 'refused', resource: res.name, detail: 'the open\'s check' }) as FeroError)
+  }
+
+  #fail(res: Resource, error: FeroError): void {
     for (const r of [...this.#resources.values()]) {
       if (r !== res && !(res.name === SESSIONS && !answered(r))) continue
       this.#forget(r)
       if (r.name === SESSIONS) continue
       r.closed = true
       r.failed = error
-      this.#failure(r, error)
+      this.#failure(r, error, true)
       this.#emit(r, { kind: 'failed', error })
     }
     this.#last()

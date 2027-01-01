@@ -7,7 +7,7 @@ import { durationOf } from './duration.ts'
 import type { Op as WireOp } from './codec/ask.ts'
 import { FeroError, refused } from './error.ts'
 import type { Change } from './codec/change.ts'
-import { type Key, badStep, keyAtIssue } from './key.ts'
+import { type Held, type Key, badStep, keyAtIssue } from './key.ts'
 import { holds } from './lens.ts'
 import { Op, isOp } from './op.ts'
 
@@ -100,12 +100,13 @@ export const inParts = (op: WireOp | undefined): boolean => op?.kind === 'merge'
  * merges, item 1); and that no merge or push has a `ttl`, `field-ttl` (`field-records.2`; 5.13
  * picks 9 and 12; off, the leader refuses it). A FeroError at the first that is wrong.
  */
-export const changeAtIssue = (resource: string, steps: readonly unknown[], type: 'update' | 'remove', value: unknown, ttl: boolean):
+export const changeAtIssue = (on: Held, steps: readonly unknown[], type: 'update' | 'remove', value: unknown, ttl: boolean):
 { key: Key, change: Change, op: WireOp | undefined } | FeroError => {
+  const resource = on.name
   const made = type === 'update' ? opAtIssue(resource, value) : null
   if (made instanceof FeroError) return made
   const set = made === null ? value : made.operand
-  const key = keyAtIssue(resource, steps, { type, value: set })
+  const key = keyAtIssue(on, steps, { type, value: set })
   if (key instanceof FeroError) return key
   if (made?.op.kind === 'merge' && key.path.length > 0) {
     return refused('bad-arg', resource, { detail: 'op.merge on a field', hint: 'Merge into a row: set(op.merge(fields)) on the row\'s lens.' })

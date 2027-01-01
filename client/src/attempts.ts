@@ -720,10 +720,10 @@ export class Attempts {
    * Ends each attempt `which` names with no answer: outcome `unknown` once a copy of it left,
    * `refused` before. Its number is a hole, but told `unknown`, as its stream ended: that is forgotten with it.
    */
-  drop(which: (a: Attempt) => boolean, code: string, detail: string): void {
+  drop(which: (a: Attempt) => boolean, code: string, detail: string, hint?: string): void {
     for (const a of this.#open) {
       if (a.state === 'done' || !which(a)) continue
-      const error = new FeroError({ code, outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: keyOf(a), attempt: a.name, detail })
+      const error = new FeroError({ code, outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: keyOf(a), attempt: a.name, detail, ...(hint === undefined ? {} : { hint }) })
       this.#end(a, false, error, code !== 'unknown')
     }
   }

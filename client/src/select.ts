@@ -64,13 +64,17 @@ export class Selections {
     return this.#reads.get(res)?.holding(key, slot, lingering) ?? null
   }
 
-  /** The resource ended, or, with `why`, its check was refused for good. */
-  closed(res: Resource, why: FeroError | null = null): void {
-    this.logs.closed(res, why)
+  /**
+   * The resource ended, or, with `why`, its check was refused for good; or with `over` false, what
+   * was asked of it is refused and it goes on.
+   */
+  closed(res: Resource, why: FeroError | null = null, over = true): void {
+    // A stream's log is read as any (`stream-rows.2`).
+    if (over || why?.code !== 'no-rows') this.logs.closed(res, why)
     const reads = this.#reads.get(res.name)
     if (reads === undefined || reads.res !== res) return
-    reads.end(why)
-    this.#reads.delete(res.name)
+    reads.end(why, over)
+    if (over) this.#reads.delete(res.name)
   }
 
   /** Whether a one-time read waits for its answer. */

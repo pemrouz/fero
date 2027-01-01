@@ -1,5 +1,5 @@
 // Room writes (API.md 3.4; spec/SURFACE.md 5.9; `write-surface.5`, its room half). A room is a
-// partition of a resource held at depth 2: its rows are the keys of two steps whose first is the
+// partition of a resource with its rows in groups: its rows are the keys of two steps whose first is the
 // room's. `room.set(rows)` replaces the room whole: the leader sets each row given and removes
 // each other row the room holds. `room.remove()` empties it. Each is one ask, its item a write
 // whose more-flags byte is bit 6 (codec/ask.ts), checked and encoded once where it is issued
@@ -13,10 +13,6 @@
 // takes no guard, no lifetime and no mark (`if`, `ttl`, `while` and `from` are `bad-arg`), and
 // `once` is not built yet, as on any write; its `timeout` is a write's. Every other way to write a whole room
 // is `bad-path` where its key is checked (key.ts's `keyAtIssue`).
-//
-// No user resource is held at depth 2 yet (spec/SURFACE.md 5.9, the client's room forms, item
-// 3): the forms are reached through `depthOf`, which reads key.ts's `DEEP`, a list only tests
-// fill.
 import { Refused } from './codec/num.ts'
 import { type AskBody, encodeAskItem } from './codec/ask.ts'
 import { type Change, type Step } from './codec/change.ts'

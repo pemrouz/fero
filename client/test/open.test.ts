@@ -91,7 +91,7 @@ test('the open waits for both hints\' answers, not the server\'s HELLO (open.2)'
 })
 
 test('a server\'s option on a client\'s open is refused config (open.1)', async () => {
-  for (const opts of [{ server: true }, { listen: ':0' }, { methods: {} }, { dir: '/tmp/x' }, { rows: {} }, { copies: 3 }, { standbys: 0 }]) {
+  for (const opts of [{ server: true }, { listen: ':0' }, { methods: {} }, { dir: '/tmp/x' }, { copies: 3 }, { standbys: 0 }]) {
     const s = new Script()
     const p = open('orders', { hosts: ['a'], ...opts } as never, s.client)
     s.pump()

@@ -236,7 +236,7 @@ const openOn = (m: Main, name: string, o: Readonly<Record<string, unknown>>): Pr
 }
 
 /** The hint of a stream's `data`. */
-const NO_DATA = 'Publish with set(): a stream keeps no rows to read, and its log readers are not built yet.'
+const NO_DATA = 'Publish with set(): a stream keeps no rows to read. A client reads its records with changes().'
 
 /** Each server handle this process gave out, and whether it is still live: for `derive()`, which takes only those. */
 const handles = new WeakMap<object, { readonly name: string, readonly main: Main, live: () => boolean }>()
@@ -261,7 +261,7 @@ const handleOf = (m: Main, name: string): ServerOpened => {
     const c = m.client()
     if (c === null) return new Error('fero: this server life has no client for its own writes: its shell gave none')
     // The line client routes every address to the line: the seed names no server.
-    holder ??= c.hold(c.resource(name, ['line']))
+    holder ??= c.hold(m.onLine(c, name))
     return c.write(holder, steps, type, value, opts) as Handle<Ack> | FeroError
   }
   const write = (path: unknown, verb: 'set' | 'remove', value: unknown, opts: unknown): Handle<Ack> => {

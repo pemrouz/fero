@@ -28,6 +28,7 @@ import { putRootEnd } from './ask.ts'
 import { PLACES_MOST, type SlotAt } from '../../client/src/codec/cursor.ts'
 import { Positions } from '../../client/src/positions.ts'
 import type { Client } from '../../client/src/client.ts'
+import type { Held } from '../../client/src/key.ts'
 import type { Resource } from '../../client/src/opens.ts'
 import type { Stream } from '../../client/src/stream.ts'
 
@@ -40,10 +41,9 @@ export interface Own {
 }
 
 /** Where a run runs: its call and its resource. */
-export interface Place {
+export interface Place extends Held {
   readonly link: number
   readonly ask: number
-  readonly name: string
   /** Where its own asks go; null when the shell gave the life no client. */
   readonly own: () => Own | null
   /** This server's copy of the resource, which its reads are answered from; null once the resource closed. */
@@ -82,7 +82,7 @@ export class Run extends Running {
   readonly #whole: Life = { over: () => this.over, waits: new Set() }
 
   constructor(place: Place) {
-    super(place.name, place.given)
+    super(place, place.given)
     this.place = place
     this.#asker = { called: () => this.#dark, held: 0, reads: 0, given: place.given }
   }
@@ -152,7 +152,7 @@ export class Run extends Running {
    */
   protected setFn(steps: readonly unknown[], fn: (now: unknown) => unknown, opts: unknown): Handle<unknown> | Error {
     const { name } = this
-    const key = setFnAtIssue(name, steps, opts)
+    const key = setFnAtIssue(this.res, steps, opts)
     if (key instanceof FeroError) return key
     const at = [...key.rows, ...key.path]
     const handle = new Handle<unknown>(name)
@@ -176,7 +176,7 @@ export class Run extends Running {
 
   /** A batch (spec/SURFACE.md 5.8 pick 11), checked at issue as a client's (client/src/batch.ts), and sent as one ask of its items. */
   protected batch(writes: unknown, opts: unknown): Handle<Ack[]> | Error {
-    const b = batchAtIssue(this.name, writes, opts, this.#tally, IN_HANDLER)
+    const b = batchAtIssue(this.res, writes, opts, this.#tally, IN_HANDLER)
     if (b instanceof FeroError) return b
     return b.items.length === 0 ? ended(this.name, true, []) : this.#ask((c, res, stream) => c.batchChecked(res, b, stream))
   }

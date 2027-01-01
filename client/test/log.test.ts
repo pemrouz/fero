@@ -13,7 +13,6 @@ import { type LogRecord, MARK_STREAM } from '../src/codec/record.ts'
 import { versionText } from '../src/codec/version.ts'
 import { type Step } from '../src/codec/change.ts'
 import { cursorText } from '../src/positions.ts'
-import { DEEP } from '../src/key.ts'
 import { type Commit, type Entry as Diffed, commit, deliver } from '../src/fold.ts'
 import { LiveLink } from '../src/connect.ts'
 import { AGAIN_MS } from '../src/net.ts'
@@ -22,7 +21,7 @@ import { FROM, type Issued } from '../src/write.ts'
 import { FeroError } from '../src/error.ts'
 import { open } from '../src/index.ts'
 import { switchAllOn, switchOff } from '../src/rule.ts'
-import { EPOCH_MS, Script, opened, settle, type Any, type ServerSub } from './script.ts'
+import { EPOCH_MS, Script, opened, settle, type Any, type ScriptOptions, type ServerSub } from './script.ts'
 import { J, K, M, X, change, go, keeper, slot } from './reading.ts'
 import { putDelta } from './server-half.ts'
 
@@ -37,8 +36,8 @@ const ruleRun = (t: { skip: (m: string) => void }): boolean => {
 // ---- The tests' server ----
 
 /** A script with `orders` open, whose log readers' frames the test writes. */
-const start = async (): Promise<{ s: Script, f: Any, data: Any }> => {
-  const s = new Script()
+const start = async (opts: ScriptOptions = {}): Promise<{ s: Script, f: Any, data: Any }> => {
+  const s = new Script(opts)
   const f: Any = await opened(s)
   s.auto.subs = false
   return { s, f, data: f.data }
@@ -652,22 +651,26 @@ test('C3: break, disconnect(), signal and until each end the reader: its SUB is 
   assert.equal(listeners.length, 0, 'its listener dropped')
 })
 
-test('C3: at depth 2 a row\'s reader gives its row\'s records alone: the partition\'s others are counted, not given', async () => {
-  DEEP.add('orders')
-  try {
-    const { s, data } = await start()
-    const { it } = reader(data[K][J])
-    await settle()
-    const ss = lastLog(s)
-    snapOn(s, ss, [at(slot(K), 0)])
-    const two = (row: string, seq: number): LogRecord => ({ ...change(K, seq, { n: seq }), body: { kind: 'change', numbers: { stream: 1n, number: seq, floor: 0 }, change: { type: 'update', rows: [K, row], path: [], at: null, value: { n: seq } } } })
-    feed(s, ss, [two(J, 1), two(X, 2), two(J, 3)])
-    await go(s)
-    const { entries } = await drain(it)
-    assert.deepEqual(entries.map((e) => [e.rec.key, e.version]), [[[K, J], versionText(0, 1)], [[K, J], versionText(0, 3)]])
-  } finally {
-    DEEP.delete('orders')
-  }
+test('C3: in groups a row\'s reader gives its row\'s records alone: the partition\'s others are counted, not given; a room\'s gives each', async () => {
+  const { s, data } = await start({ grouped: ['orders'] })
+  const { it } = reader(data[K][J])
+  await settle()
+  const ss = lastLog(s)
+  snapOn(s, ss, [at(slot(K), 0)])
+  const two = (row: string, seq: number): LogRecord => ({ ...change(K, seq, { n: seq }), body: { kind: 'change', numbers: { stream: 1n, number: seq, floor: 0 }, change: { type: 'update', rows: [K, row], path: [], at: null, value: { n: seq } } } })
+  feed(s, ss, [two(J, 1), two(X, 2), two(J, 3)])
+  await go(s)
+  const { entries } = await drain(it)
+  assert.deepEqual(entries.map((e) => [e.rec.key, e.version]), [[[K, J], versionText(0, 1)], [[K, J], versionText(0, 3)]])
+  // A room's gives each, its key whole.
+  const room = reader(data[K])
+  await settle()
+  const all = lastLog(s)
+  assert.deepEqual([ss.sub.log?.rows, all.sub.log?.rows], [[K, J], [K]])
+  snapOn(s, all, [at(slot(K), 3)])
+  feed(s, all, [two(J, 4), two(X, 5)])
+  await go(s)
+  assert.deepEqual((await drain(room.it)).entries.map((e) => [e.rec.key, e.rec.value]), [[[K, J], { n: 4 }], [[K, X], { n: 5 }]])
 })
 
 // ---- C4: a retry before and after the first entry ----
@@ -974,10 +977,10 @@ test('C5: with commit-object.4 off a commit gives no records', async (t) => {
   }
 })
 
-/** A link of a selection of depth 2 below partition `p`: on row `path[0]`, or a field below it. */
+/** A link of a room `p`: on its row `path[0]`, or a field below it. */
 const deepLink = (path: readonly Step[], value: () => unknown, got: Commit[]): LiveLink => {
   const l = new LiveLink({
-    resource: 'chat', key: ['p'], ready: () => true, value: () => value(), cursor: () => () => '', first: () => commit({ lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0, parts: 0, versions: 0 }, true, [], undefined, undefined, () => ''),
+    resource: 'chat', key: ['p'], ready: () => true, value: () => value(), cursor: () => () => '', first: () => commit({ lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0, parts: 0, versions: 0 }, true, true, [], undefined, undefined, () => ''),
     drop: () => {}, print: () => {}, fault: () => {},
   }, path, (_v, c) => { got.push(c) })
   l.first = 'done'
@@ -987,7 +990,7 @@ const deepLink = (path: readonly Step[], value: () => unknown, got: Commit[]): L
 const tally = { lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0, parts: 0, versions: 0 }
 const entry = (key: string, n: number): Diffed => Object.freeze({ type: 'update' as const, key, partition: 'room', row: { n }, prev: undefined, version: versionText(0, n) })
 
-test('C5: at depth 2 a row link\'s and a field link\'s commit holds its row\'s entries and records alone, one object for the links of a row (commit-object.3)', () => {
+test('C5: in groups a row link\'s and a field link\'s commit holds its row\'s entries and records alone, one object for the links of a row (commit-object.3)', () => {
   const rows = new Map<string, unknown>([['m1', { n: 1, text: 'a' }], ['m2', { n: 2 }]])
   const g1: Commit[] = []
   const g2: Commit[] = []
@@ -1002,7 +1005,7 @@ test('C5: at depth 2 a row link\'s and a field link\'s commit holds its row\'s e
   ]
   round = 1
   const recs = [{ type: 'update' as const, rows: ['room', 'm1'], path: ['n'], at: null, value: 1 }, { type: 'update' as const, rows: ['room', 'm2'], path: [], at: null, value: { n: 2 } }]
-  deliver(tally, links, () => commit(tally, false, [entry('m1', 1), entry('m2', 2)], 5, undefined, () => '', () => recs), () => {}, 2)
+  deliver(tally, links, () => commit(tally, true, false, [entry('m1', 1), entry('m2', 2)], 5, undefined, () => '', () => recs), () => {}, true)
   const [c1, c2, c3, cAll] = [g1[0], g2[0], g3[0], gAll[0]] as Commit[]
   assert.ok(c1 !== undefined && c2 !== undefined && c3 !== undefined && cAll !== undefined)
   assert.equal(c1, c2, 'one object for the links of a row')
@@ -1014,12 +1017,12 @@ test('C5: at depth 2 a row link\'s and a field link\'s commit holds its row\'s e
   assert.equal(c1.time, 5)
 })
 
-test('C5: with commit-object.3 off a row link at depth 2 takes the whole commit', (t) => {
+test('C5: with commit-object.3 off a row link in groups takes the whole commit', (t) => {
   if (ruleRun(t)) return
   switchOff('commit-object.3')
   try {
     const got: Commit[] = []
-    deliver(tally, [deepLink(['m1'], () => 2, got)], () => commit(tally, false, [entry('m1', 1), entry('m2', 2)], 5, undefined, () => ''), () => {}, 2)
+    deliver(tally, [deepLink(['m1'], () => 2, got)], () => commit(tally, true, false, [entry('m1', 1), entry('m2', 2)], 5, undefined, () => ''), () => {}, true)
     assert.deepEqual(got[0]?.diff.map((e) => e.key), ['m1', 'm2'], 'the whole commit')
   } finally {
     switchAllOn()
