@@ -83,7 +83,7 @@ test('W2: a write at the root, in every form, is bad-path with nothing sent, its
   const root = (e: FeroError, form: string): void => {
     assert.equal(e.code, 'bad-path', form)
     assert.match(e.hint, /each row, or each room, on its own/, form)
-    assert.match(e.hint, /fero\.drop\(name\), which is not built yet/, form)
+    assert.match(e.hint, /fero\.drop\(name\)/, form)
   }
   root(await fails(f.set([], 1)), 'f.set([], v)')
   root(await fails(f.remove([])), 'f.remove([])')

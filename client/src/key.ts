@@ -64,7 +64,7 @@ export const textOf = (s: unknown): string => {
 export const rootWrite = (resource: string): FeroError =>
   rule('write-surface.5', () => refused('bad-path', resource, {
     detail: 'a write at the root',
-    hint: 'Write each row, or each room, on its own; to empty the whole resource, use fero.drop(name), which is not built yet.',
+    hint: 'Write each row, or each room, on its own; to remove the whole resource, use fero.drop(name).',
   }), refused('bad-path', resource, { detail: 'a write at the root' }))
 
 /** Whether a step or a field's name is empty or one of Object.prototype's: no key holds it. */

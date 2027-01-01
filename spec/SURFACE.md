@@ -5,7 +5,7 @@ This page is the design of slice 4, "the read surface" in [slices.json](slices.j
 The page says what is true now. The longer text it was cut from, with how each part came to be, is at `git show cb7cfd4d:spec/SURFACE.md`, under the same section numbers.
 
 - **Built**, each with its picks and tests: section 6's list.
-- **Not built yet**: smaller gaps of the judge (2.1), `data`'s build digest as the fold version (2.2), what only a server knows in `f.cluster`, and the memory guard's end on a server (2.8), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15).
+- **Not built yet**: smaller gaps of the judge (2.1), `data`'s build digest as the fold version (2.2), what only a server knows in `f.cluster`, and the memory guard's end on a server (2.8), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15).
 
 Section 6 has the order of the rest, 7.2 the builder's open points and 7.3 the owner's.
 
@@ -54,7 +54,7 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 | The types | `types.1` | `tools/typecheck.mjs` | [TYPES.md](TYPES.md) | yes |
 | The browser | `ws-listener.1` to `.3`, `browser.1` | `io`; the client | 2.11 | yes |
 | Looking back | `past-reader.1` to `.5`, `derive-rows.1` to `.3` | the client and `flow`; the deriver | [PAST.md](PAST.md); [the deriver's page](../server/derive/DESIGN.md) 2.10 | `past-reader.1` to `.5`, `derive-rows.1` to `.3` |
-| `fero.drop` | `resource-drop.1` to `.3` | the kernel and `io`; the client | [DROP.md](DROP.md) | no |
+| `fero.drop` | `resource-drop.1` to `.3` | the kernel and `io`; the client; a server | [DROP.md](DROP.md) | yes, but for the world `drop` |
 | `data` 5's part | `data-lens.1`, `.2`, `data-paths.1`, `data-sink.1` to `.4`, `data-store.6`, `.7`, `.9`, `data-views.1`, `data-fixes.1` to `.3`, `data-contract.1`, `.2` | `data`, on its own branch | 2.15 | all but `data-contract.2` and the handler's half of `data-views.1` |
 
 `data-views.1` has two halves: `data` ends the view, and the handler's run ends with its call. The debugger (2.14) adds no rule (V5-65).
@@ -71,7 +71,7 @@ About three quarters of slice 4's steps read only slice 1's code *(a guess, by s
 
 | Needs only slice 1 | Needs slice 2 | Needs slice 3 |
 |---|---|---|
-| the rest of the judge; credits; the log over a link; the reads; methods; the test world; the WebSocket listener and the browser; the debugger | `fold-version.2` (the fold version's entry in every group's log, `fold-version.1`); `open.5`, and a resource of depth 2 for users (the settings record); `past` (a kept snapshot); `fero.drop` (the home log, the way an alter runs, the store); the memory guard's last step (the write gate, `meta-catalog.4`); a log reader's start by time (group segments) | the slot epochs of `subscribe.35`; a position across a slot that moved |
+| the rest of the judge; credits; the log over a link; the reads; methods; the test world; the WebSocket listener and the browser; the debugger | `fold-version.2` (the fold version's entry in every group's log, `fold-version.1`); `open.5`, and a resource of depth 2 for users (the settings record); `past` (a kept snapshot); the memory guard's last step (the write gate, `meta-catalog.4`); a log reader's start by time (group segments) | the slot epochs of `subscribe.35`; a position across a slot that moved |
 
 ### 1.4 What slice 4 leaves out, by name
 
@@ -161,7 +161,7 @@ Its own page: [BROWSER.md](BROWSER.md), pick 11 and rules `ws-listener.1` to `.3
 
 ### 2.13 `fero.drop` (V5-64)
 
-**Not built yet.** `await fero.drop('shop')` removes a whole table: its rows, its history and its name (`resource-drop.1` to `.3`). A name opened again is a new, empty table. [DROP.md](DROP.md) is its frame: how it goes, what people see, its files, its bytes and its tests. SC-13's drop clause times it, as V5-64 restated it: a table's files are gone within `settle.ms`. The door (slice 7) adds who may.
+**Built.** `await fero.drop('shop')` removes a whole table: its rows, its history and its name (`resource-drop.1` to `.3`). A name opened again is a new, empty table. [DROP.md](DROP.md) is its frame: how it goes, what people see, its files, its bytes and its tests. SC-13's drop clause times it, as V5-64 restated it: a table's files are gone within `settle.ms`. The door (slice 7) adds who may.
 
 ### 2.14 The debugger's recordings half (OPS-04, V5-65)
 
@@ -501,7 +501,7 @@ What a client checks before it sends a write, beside the key and the value: its 
    - The change is measured only when the item's bytes are near the bound, so a small write pays nothing.
    - A handler's write is checked by the same code. The frame's cap, 4 MiB, is checked after it, for an ask whose resource name is long.
    - The row half, 64 MiB, is the judge's (5.16 pick 5): a client cannot know how large a field write makes a row it may not hold.
-2. **The root** (`write-surface.5`, its root half). A write at the root, in any form (`f.set([], v)`, `f.remove([])`, `f.data.set(v)`, `f.data.remove()`, a `set(fn)`, a batch's item of key `[]`), is `bad-path`, nothing sent. The hint names the ways: each row or room on its own, or `fero.drop(name)` for the whole resource, which it says is not built yet (2.13).
+2. **The root** (`write-surface.5`, its root half). A write at the root, in any form (`f.set([], v)`, `f.remove([])`, `f.data.set(v)`, `f.data.remove()`, a `set(fn)`, a batch's item of key `[]`), is `bad-path`, nothing sent. The hint names the ways: each row or room on its own, or `fero.drop(name)` for the whole resource (2.13).
 3. **`set(fn)` on a row** (`write-surface.7`; `client/src/setfn.ts`): `lens.set(fn)` or `f.set(path, fn)`.
    - Each try reads the row and its version as `get({ version: true })` does and calls `fn` with the frozen row, or `undefined` when there is none. It writes what `fn` gives as a `set` would, an op included, with `if: { version }` of what it read, or `if: { absent: true }` when it read no row.
    - When `fn` gives `undefined`, nothing is written and the handle answers `undefined`. Else it answers the write's `Ack`, at the commit only.
@@ -942,7 +942,7 @@ Closed, and still cited by number:
 
 Each is asked before the step it names, A17 if it names none. Where something is built, it stays as built until the owner answers.
 
-- **2. `fero.drop`'s words** (2.13). A handle of a dropped resource ends with `closed` and `ended`, codes that exist, and a hint that names the drop (V5-64). A handle's own `close()` gives the same codes, so an app tells the two apart only by the hint. The other way is a code of its own, such as `dropped`. Before A14.
+- **2. `fero.drop`'s words** (2.13). A handle of a dropped resource ends with `closed` and `ended`, codes that exist, and a hint that names the drop (V5-64). A handle's own `close()` gives the same codes, so an app tells the two apart only by the hint. The other way is a code of its own, such as `dropped`. And the words the builder wrote: the hints of a drop that timed out, before a server was asked and after; the line of a server whose table was removed; that such a server stops when it has nothing else open.
 - **3. The words of the room's size rule**: "one batch", 1 MiB, refused `room-too-large`. Built so (5.9).
 - **5. The words of the clock's line and of "not repeatable"** in the debugger (2.10, 2.14). Before A15.
 - **7. The browser client's size**, once measured. It has no bar yet. Before A17.
@@ -955,7 +955,7 @@ Each is asked before the step it names, A17 if it names none. Where something is
   - an op given what it does not take (5.6 picks 12, 14 and 15);
   - a bad `ttl`, a ttl on a field or on a remove, and a refused `touch` (5.13);
   - `too-large` past 1 MiB, on a write and on a batch;
-  - the root's `bad-path`, which names `fero.drop`, not built yet;
+  - the root's `bad-path`, which names `fero.drop`;
   - `set(fn)` given `from` or `if`; a function as a batch item's value; and an `fn` that gave a function or a promise;
   - `methods-only`, which lists the methods;
   - an `if` that is not built, which names the five that are;

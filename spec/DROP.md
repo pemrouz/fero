@@ -1,6 +1,6 @@
 # Removing a table
 
-`await fero.drop('shop')` removes a whole table: its rows, its history, its name. It is step A14 of [SURFACE.md](SURFACE.md) and holds the rules `resource-drop.1` to `.3` (V5-64). **Not built yet.** Section 1 has the picks, section 2 how it goes, section 3 what people see, section 4 the files, section 5 a stop at each point, section 6 the bytes, section 7 the tests.
+`await fero.drop('shop')` removes a whole table: its rows, its history, its name. It is step A14 of [SURFACE.md](SURFACE.md) and holds the rules `resource-drop.1` to `.3` (V5-64). Built, but for the world of section 7. Section 1 has the picks, section 2 how it goes, section 3 what people see, section 4 the files, section 5 a stop at each point, section 6 the bytes, section 7 the tests.
 
 ## 1. The picks, one line each
 
@@ -26,10 +26,12 @@
 
 ## 3. What people see
 
-- **The caller**: `await fero.drop(name, options?)`, in a server and in a client, a page too. The options are an open's `project` and `hosts`, and `timeout`. It gives nothing back, and resolves once the name is free: an open right after it founds a new, empty table. A table of fero's own, whose name begins with `#`, is refused `bad-name`.
-- **A name that is not there** resolves at once, as a remove of nothing does, where a server can say so: in a server's own process, and where each server of `hosts` says that it has no such table. Where a client finds no server that has the table open, nobody can say, so it tries until its `timeout` and is refused `no-server-here`.
-- **A table that is in a server's folder and not open there** is opened for the drop, in that server's process, and closed with it. A client's drop needs a server that has it open.
-- **Everyone else who has it open** hears at once. What is in flight answers `closed`, `unknown` where the write may have landed before the door closed and `refused` where the server said it came after. Links reject `closed`, a loop ends by throwing it, and a later read throws `ended`. Each error's hint says that the table was removed, by `fero.drop`, since the app's own `close()` gives the same codes (7.3 item 2 of SURFACE).
+- **The caller**: `await fero.drop(name, options?)`, in a server and in a client, a page too. The options are an open's `project`, `hosts` and `rendezvous`, and `timeout`, 10 s as a call's. In a server's own process that server does it, unless the call names other servers. It gives nothing back, and resolves once the table is gone and has closed in this process too: an open right after it founds a new, empty table. A table of fero's own, whose name begins with `#`, is refused `bad-name`.
+- **A name that is not there** resolves, as a remove of nothing does, in a server's own process, which opens it for the drop, a new table where there was none, and drops that. A client's drop needs a server that has the table open, since one that does not can't say whether it is there. So it asks until its `timeout` and is then refused `timeout`, with a hint that says nothing was removed; once a server was asked to drop it, the `timeout` is `unknown`, since the drop goes on there.
+- **A table that is in a server's folder and not open there** is opened for the drop, in that server's process, whatever rows it holds, and closed with it. A broken one (DISK 2.3) rejects with the error its open gives.
+- **A server whose app has the table open** says in its log that it was removed. If that was all it had open it stops, as at its last `close()`, and says so.
+- **An open that waits** for a table that goes meanwhile goes on, to the new one of its name.
+- **Everyone else who has it open** hears at once. What is in flight answers `closed`, `unknown` where the write may have landed before the door closed and `refused` where the server said it came after. Links reject `closed`, a loop ends by throwing it, and a later read throws `ended`. Each error's hint says that the table was removed, by `fero.drop`, since the app's own `close()` gives the same codes (7.3 item 2 of SURFACE). A handle of the table stays closed when its name is opened again.
 - **A name opened again** is a new table with a new id. A position kept from the old one is refused `bad-cursor`, since it carries the old id.
 - **A deriver** whose source or target is dropped stops for good, and its line says why ([server/derive/DESIGN.md](../server/derive/DESIGN.md) 2.1).
 - **The debugger** keeps reading what was recorded of it, in `runs/`, until that is tidied.
@@ -41,7 +43,7 @@
 **The folder.** A server lets a dropped table go at its close, and the last of a folder's servers to do so frees it, on its store thread:
 
 1. It lets its own holds of the table go. An ask of the old id finds no table here from then on.
-2. It reads the id in the table's `start`. Another id, or none: a newer table, so nothing is done. A group that another live server holds (DISK 2.14): nothing is done either, since that server comes here at its own close.
+2. It reads the id in the table's `start`; one that goes away under the read is looked for again. Another id, or none: a newer table, or its folder has moved, so nothing is done. A group that another live server holds (DISK 2.14): nothing is done either, since that server comes here at its own close.
 3. It renames `data/<table>/` to `data/#gone/<table>-<id>/` and flushes both folders. A rename onto a folder that holds something fails, and what was moved there is never emptied whole. So a table's folder moves once, and a second server that comes late moves nothing, not even a newer table.
 4. It makes the empty file `gone` in it, then deletes the groups' folders. The folder with its one empty file stays.
 
@@ -78,18 +80,18 @@ An ask that had no answer is asked again, and finds the drop under way, or no su
 
 Any other kind does not decode. The ask is an `ASK` of kind 6, a system record asked of the home group (SHAPES 7.5), with a record of kind 1, or of kind 2 between servers. Before this a client's link could send no kind 6; now it can send a kind 1. A client's is answered `done` once this server's copy has applied kind 3, or `retry` where the table is not open; a server's is answered as its group record is. One code is added, 147 **dropped**, inside fero only: what a closed door answers, on an `ANSWER` and on an `END`. A saved copy's table 9 holds the records in force (SHAPES 9).
 
-Two forms of the store's ask are added to tape kind 5 (SHAPES 10.4): mark an id, and ask whether one is marked; and one for freeing its files, which has no answer. The main thread's list gains one item: the table of a number was dropped.
+Three forms of the store's ask are added to tape kind 5 (SHAPES 10.4): mark an id, and ask whether one is marked; and one for freeing its files, which has no answer, and so has the one that lets go of a table closed alone (DISK 2.6). The main thread's list gains one item: the table of a number was dropped.
 
 ## 7. The tests
 
 Written before the code. Each is red with its rule off, or with the fault it names.
 
 - `crates/kernel/tests/drop.rs`, over one group and two, by hand: **D1** the order, line by line, with a thread for all and a thread a group; **D2** each door refuses a write, a call, a batch, a read and a subscription from its line on, at the log end and not at the apply, on a leader that won after the line was written too; **D3** a home leader lost at each point, and the next one carries on and writes no line twice that matters; **D4** asks at two servers, one drop, both answered; **D5** a copy saved and loaded in the middle knows where the drop is.
-- `crates/io/tests/drop.rs`, on a real folder: **F1** a drop, then the same name founded again: new id, no old row, the old folder gone, the note the new table's; **F2** a stop at each disk call of the mark, the rename and the deletes, then a start: the whole table, or none of it, and never one that is refused; **F3** two servers that free one table, one of them stopped between its look and its rename while the other frees it and a new table is founded: the new one keeps its folder; **F4** two folders and one store: the one that was down frees its copy at its start; **F5** an open of the name that a drop overtakes at each disk call of its take founds the name anew; **F6** two servers that share one folder's groups: the last to let go frees it; **F7** an ask of a dropped table's id is told that it is gone, whichever way it comes.
+- `crates/io/tests/drop.rs`, on a real folder, which has the rows of a table closed alone too (DISK 2.6): **F1** a drop, then the same name founded again: new id, no old row, the old folder gone, the note the new table's; **F2** a stop at each disk call of the mark, the rename and the deletes, then a start: the whole table, or none of it, and never one that is refused; **F3** two servers that free one table, one of them stopped at each disk call of it in turn while the other frees it and a new table is founded: the new one keeps its folder, and the one stopped goes on; **F4** two folders and one store: the one that was down frees its copy at its start; **F5** an open of the name that a drop overtakes at each disk call of its take founds the name anew; **F6** two servers that share one folder's groups: the last to let go frees it; **F7** an ask of a dropped table's id is told that it is gone, whichever way it comes; **F8** an open of the name that comes just before the drop's own free founds it.
 - `client/test/drop.test.ts` and `server/test/drop.test.ts`: every line of section 3.
 - **The world `drop`** (SURFACE 5.1): clients that write, call and read a table that is dropped and founded again, under crashes and cuts, a home leader killed at each row of section 5. `no-done-after`: no ask of an old table is answered `done` once its drop has resolved. `no-old-row`: nothing read of the new table was written to the old one. `dropped-freed`: at the seed's end no server holds a dropped table's rows or files.
 - **SC-13's drop clause** (V5-64): from the ask to the last file gone, under `settle.ms`, read on a real server with 1,000 and 300,000 rows.
 
 ## 8. What it costs
 
-Two lines in the home log and, for each other group, one in its own and one in the home's. One file made in the store, one rename, and the deletes. With one server and two groups that is four commits, so a few milliseconds and the deletes *(a guess, until read)*. A table that is never dropped pays one test of a flag where its asks are judged.
+Two lines in the home log and, for each other group, one in its own and one in the home's. One file made in the store, one rename, and the deletes. With one server and two groups that is four commits, 3 to 5 ms with the deletes *(measured on the cloud box, provisional)*. A table that is never dropped pays one test of a flag where its asks are judged.
