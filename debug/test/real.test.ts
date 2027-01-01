@@ -285,9 +285,19 @@ test('each call of three real servers, one killed, does the same again, and agai
   assert.deepEqual([...wrote].sort(), ['both', 'move', 'say', 'slow', 'take'])
 
   // A recording with no room for what a call was told says so.
-  const [file = ''] = front(root), call = cut([...lineCalls([file])]).find(ended) as Cut, less = path.join(dir, 'less')
+  // One that was told all of it in its takes, as on a busy machine, is whole there too.
+  const [file = ''] = front(root), early = cut([...lineCalls([file])]).filter(ended).slice(0, 20), less = path.join(dir, 'less')
   fs.writeFileSync(less, without(file))
-  assert.deepEqual(callOf([less], call), { lacks: 'room' })
+  let lacking = 0
+  for (const c of early) {
+    const found = callOf([less], c)
+    if (found !== null && 'call' in found) assert.deepEqual(told(found.call), told(c))
+    else {
+      assert.deepEqual(found, { lacks: 'room' })
+      lacking++
+    }
+  }
+  assert.ok(lacking > 0, `of ${early.length} calls`)
 
   // With the files gone that ended before the front's middle one began, a line since is as it was: its story, and its call but for one that came up before.
   const last = log.lines().filter((l) => l.asked !== null).sort((a, b) => a.time - b.time).slice(-40)
