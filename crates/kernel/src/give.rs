@@ -11,6 +11,7 @@
 
 use alloc::vec::Vec;
 
+use rule::rule;
 use wire::tape::Group;
 
 use crate::node::{Node, NodeOut, IN};
@@ -68,10 +69,11 @@ impl Node {
         let over = r.is_none();
         let done = r.is_some_and(|r| {
             let d = self.drive.as_ref().expect(IN);
-            r.groups.iter().flatten().all(|h| {
-                let open = h.waits || h.dropped.is_some() || h.g.open.count > 0;
-                !open && h.g.calls.none() && h.g.applied() == d.last((r.id, h.g.opts().group))
-            })
+            let under_way = |h: &Held| {
+                let open = h.waits || h.dropped.is_some() || h.g.open.count > 0 || !h.g.calls.none();
+                open || h.g.applied() != d.last((r.id, h.g.opts().group))
+            };
+            rule!("dir-lease.7/give", !r.groups.iter().flatten().any(under_way), off = true)
         });
         if done {
             self.given(number, out);

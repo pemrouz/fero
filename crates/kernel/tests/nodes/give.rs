@@ -130,6 +130,12 @@ fn n_give_a_table_is_handed_over_and_nothing_is_cut_off() {
 
 /// A call that does not end keeps the table here: after an election timeout
 /// every ask is taken again, and the one who wants it may ask once more.
+#[cfg(feature = "switch")]
+#[test]
+fn n_dir_lease_7_give_off_bites() {
+    bites("dir-lease.7/give", "nodes::give::n_give_a_table_is_handed_over_and_nothing_is_cut_off");
+}
+
 #[test]
 fn n_give_a_holder_that_is_not_done_in_time_keeps_the_table() {
     let mut p = Pair::new();

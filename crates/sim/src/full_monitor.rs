@@ -409,6 +409,11 @@ impl Monitor {
         }
     }
 
+    /// The answers of `code` so far.
+    pub(crate) fn refusals(&self, code: u8) -> u64 {
+        self.refused.get(&code).copied().unwrap_or(0)
+    }
+
     /// The asks a judge refused so far, by the codes only a judge gives.
     pub(crate) fn judged(&self) -> u64 {
         self.refused.range(CONFLICT..=LAPSED).map(|c| c.1).sum()
@@ -940,13 +945,14 @@ impl Monitor {
                     frame::ANNOUNCE | frame::WITHDRAW if to_directory => {
                         reads(server, "a directory message", wire::link_heal::read(m.verb, m.flags, m.body));
                     }
-                    // A quiet copy's `QUIET`, read as Raft's verbs are, on
-                    // member links alone (spec/HEAL.md 5.1, `quiet`).
-                    frame::QUIET if r != Some(Role::Client) => {
+                    // A quiet copy's `QUIET` (spec/HEAL.md 5.1, `quiet`) and
+                    // an ask for a group (spec/DISK.md 2.14), read as Raft's
+                    // verbs are, on member links alone.
+                    v @ (frame::QUIET | frame::TRANSFER) if r != Some(Role::Client) => {
                         reads(
                             server,
-                            "a QUIET",
-                            wire::raft_heal::read(frame::QUIET, m.flags, m.body, wire::raft::MOST),
+                            "a QUIET or a TRANSFER",
+                            wire::raft_heal::read(v, m.flags, m.body, wire::raft::MOST),
                         );
                     }
                     // Node's own Raft talks on member links alone, each

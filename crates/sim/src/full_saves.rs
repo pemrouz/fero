@@ -14,9 +14,8 @@
 
 use crate::exec::Out;
 use crate::full::{FullWorld, In, Msg};
-use crate::full_root::{Name, Range, Table};
+use crate::full_root::{Name, Of, Range, Table};
 use crate::num::{ix, ix64, len64};
-use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use kernel::saves::{Save, SaveHead, HEAD, ROWS, TABLES};
@@ -53,8 +52,8 @@ struct Under {
 pub(crate) struct Saves {
     /// By the thread.
     under: Vec<(u32, Under)>,
-    /// Those whole: the tick each is named at, its table and its file.
-    whole: Vec<(u32, String, Arc<File>)>,
+    /// Those whole: the tick each is named at, its group and its file.
+    whole: Vec<(u32, Of, Arc<File>)>,
 }
 
 /// Of `ranges`, in the order read, the lines past `file`'s mark: the rest of
@@ -124,11 +123,12 @@ impl FullWorld {
         let k = ix(server);
         let s = &self.servers[k];
         let m = &self.root.mine[k];
-        let held = s.numbers.iter().filter_map(|(n, id)| {
-            let Some(Table::Held(hold)) = m.tables.get(m.ids.get(id)?) else { return None };
-            Some((s.places.get(n)?, *id, *hold))
+        let places = s.numbers.iter().filter_map(|(n, id)| Some((s.places.get(n)?, *id)));
+        let all = places.flat_map(|(places, id)| (0u16..).zip(places).map(move |(g, t)| (*t, id, g)));
+        let of = all.filter_map(|(t, id, g)| match m.tables.get(&m.of((id, g))?) {
+            Some(Table::Held(hold)) => Some((t, id, g, *hold)),
+            _ => None,
         });
-        let of = held.flat_map(|(places, id, hold)| (0u16..).zip(places).map(move |(g, t)| (*t, id, g, hold)));
         let of: Vec<_> = of.filter(|o| o.0 == thread).collect();
         if of.is_empty() {
             return false;
@@ -198,8 +198,8 @@ impl FullWorld {
         let r = &mut self.root;
         let due = now + r.saves.below(4) * r.saves.below(20);
         let m = &mut r.mine[ix(server)];
-        let name = m.ids.get(&file.group.resource).cloned().expect("full: a table held has a name");
-        m.saves.whole.push((due, name, Arc::new(file)));
+        let of = m.of((file.group.resource, file.group.group)).expect("full: a table held has a name");
+        m.saves.whole.push((due, of, Arc::new(file)));
     }
 
     /// Each file whose time has come is named in its hold's `start`, while
@@ -210,14 +210,13 @@ impl FullWorld {
         let m = &mut r.mine[ix(server)];
         let (due, rest): (Vec<_>, Vec<_>) = core::mem::take(&mut m.saves.whole).into_iter().partition(|w| w.0 <= now);
         m.saves.whole = rest;
-        for (_, name, file) in due {
-            let held = matches!(m.tables.get(&name), Some(Table::Held(hold)) if *hold == file.hold);
-            let stands = r.folders.get_mut(&name).and_then(|f| f.holds.get_mut(&file.hold.0));
+        for (_, of, file) in due {
+            let held = matches!(m.tables.get(&of), Some(Table::Held(hold)) if *hold == file.hold);
+            let stands = r.folders.get_mut(&of).and_then(|f| f.holds.get_mut(&file.hold.0));
             let stands = stands.filter(|h| held && h.ino == file.hold.1).and_then(|h| h.stands.as_mut());
             let what = match stands.filter(|s| file.mark >= s.own) {
                 Some(s) => {
-                    let g = ix(u32::from(file.group.group));
-                    s.saved[g] = Some(file);
+                    s.saved = Some(file);
                     "saves named"
                 }
                 None => "saves dropped",
@@ -226,44 +225,39 @@ impl FullWorld {
         }
     }
 
-    /// What a restore of `group` of table `id` on `server` loads, when a
+    /// What a restore of group `key` on `server` loads, when a
     /// `start` names saved rows and the copy holds nothing: the file's runs,
     /// and the lines past its mark, the start's own to `upto`.
-    pub(crate) fn root_loads(
-        &mut self,
-        server: u32,
-        (id, group): ([u8; 16], u16),
-        upto: u64,
-    ) -> Option<(Vec<In>, Vec<u64>)> {
+    pub(crate) fn root_loads(&mut self, server: u32, key: ([u8; 16], u16), upto: u64) -> Option<(Vec<In>, Vec<u64>)> {
         let r = &self.root;
-        let (name, stands) = r.standing(server, id)?;
-        let file = Arc::clone(stands.saved[ix(u32::from(group))].as_ref()?);
+        let (of, stands) = r.standing(server, key)?;
+        let file = Arc::clone(stands.saved.as_ref()?);
         let own = Range { start: r.live[ix(server)], lo: stands.own, hi: upto };
         let ranges: Vec<Range> = stands.ranges.iter().chain([&own]).copied().collect();
         let read = |ranges: &[Range]| {
-            let mut rows = [Vec::new(), Vec::new()];
-            ranges.iter().for_each(|range| _ = r.lines(range, id, &self.journals, &mut rows));
+            let mut rows = Vec::new();
+            ranges.iter().for_each(|range| _ = r.lines(range, key, &self.journals, &mut rows));
             rows
         };
         let (whole, rows) = (read(&ranges), read(&past(&ranges, &file)));
-        let g = ix(u32::from(group));
-        let (all, some) = (&self.root_logs(server, &whole)[g].entries, &self.root_logs(server, &rows)[g].entries);
+        let (all, some) = (&self.root_log(server, &whole).entries, &self.root_log(server, &rows).entries);
         let above = |log: &alloc::collections::BTreeMap<u64, (u64, u64)>| -> Vec<_> {
             log.range(file.index + 1..).map(|(i, e)| (*i, *e)).collect()
         };
         assert!(
             all.get(&file.index).map_or(0, |e| e.0) == file.term && above(all) == above(some),
-            "monitor: root: {name}, group {group}, loaded by server {server} at index {} of term {}: the lines past \
-             the mark hold {:?}, and the log {:?}",
+            "monitor: root: {}, group {}, loaded by server {server} at index {} of term {}: the lines past the mark \
+             hold {:?}, and the log {:?}",
+            of.0,
+            of.1,
             file.index,
             file.term,
             above(some),
             above(all)
         );
-        let [a, b] = rows;
         self.root.hit("loads", 1);
         self.root_gathered(server, file.group, file.index);
-        Some((file.loads().collect(), if group == 0 { a } else { b }))
+        Some((file.loads().collect(), rows))
     }
 
     /// The saved rows of `group`, at entry `index`, are read with no gather

@@ -41,7 +41,7 @@ impl Fresh {
 impl FullWorld {
     /// The highest commit index of a group on any server's disk.
     fn commit(&self, id: [u8; 16], group: u16) -> u64 {
-        let up = (0..self.cfg.servers).filter(|&s| !self.root.stale(s, id));
+        let up = (0..self.cfg.servers).filter(|&s| !self.root.stale(s, (id, group)));
         up.filter_map(|s| self.hard_commit(s, id, group)).max().unwrap_or(0)
     }
 

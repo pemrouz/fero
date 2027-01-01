@@ -69,10 +69,11 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // one of `tests/nodes/methods.rs`. The source has a
     // folder, `src/consensus/`, walked too; its ids are Node's, and bite in
     // a switched copy of `tests/raft_door.rs`.
-    let node_only: [&str; 34] = [
+    let node_only: [&str; 35] = [
         "admission-credits.3",
         "client-sessions.14",
         "cluster-version.1",
+        "dir-lease.7/give",
         "dir-lease.8/read",
         "input-recorder.1",
         "input-recorder.2",

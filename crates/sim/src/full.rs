@@ -64,8 +64,10 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use kernel::flow::Dials;
+use kernel::opens::GIVE;
 use kernel::{Entry, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Tape};
 use wire::answer::Member;
+use wire::code::UNKNOWN;
 use wire::frame;
 use wire::line::item;
 use wire::tape::{kind_call, Event, Group, Header};
@@ -1255,10 +1257,16 @@ impl FullWorld {
         out.trace.u8(kind);
         out.trace.u64(tape.digest());
         let role = |l: u32| roles.get(&l).copied();
-        let refused = self.root.on.then(|| self.monitor.judged());
+        let refused = self.root.on.then(|| (self.monitor.judged(), self.monitor.refusals(UNKNOWN)));
         self.monitor.step((server, thread), &seen, waiting, nout, node, &role);
-        if let Some(was) = refused {
-            self.root.refused(server, self.monitor.judged() - was);
+        if let Some((judged, unknown)) = refused {
+            self.root.refused(server, self.monitor.judged() - judged);
+            // Clause (8) of `root`: no ask is cut off as its group is given.
+            let given = nout.stores.iter().any(|a| a.form == GIVE);
+            assert!(
+                !given || self.monitor.refusals(UNKNOWN) == unknown,
+                "monitor: root: server {server} answers an ask `unknown` as it gives a group"
+            );
         }
         self.subs_answered(server, thread);
         self.configs_step(server, thread, member_frame.as_deref());
@@ -1382,10 +1390,11 @@ impl FullWorld {
     fn watch_copies(&mut self, server: u32, thread: u32, o: &NodeOut) {
         let mut views = self.views(server, Some(thread));
         // What a copy whose folder went does and writes counts for nothing.
-        let stale = |id| self.root.stale(server, id);
-        views.retain(|v| !stale(v.0 .0));
-        let left = o.rows.iter().any(|r| stale(r.group.resource));
-        let left = left.then(|| o.rows.iter().filter(|r| !stale(r.group.resource)).cloned().collect::<Vec<_>>());
+        let stale = |key| self.root.stale(server, key);
+        views.retain(|v| !stale(v.0));
+        let of = |r: &kernel::Row| stale((r.group.resource, r.group.group));
+        let left = o.rows.iter().any(of);
+        let left = left.then(|| o.rows.iter().filter(|r| !of(r)).cloned().collect::<Vec<_>>());
         let rows = left.as_deref().unwrap_or(&o.rows);
         let done = self.servers[ix(server)].threads[ix(thread)].node.take_done();
         let (store, journals) = (&self.store[ix(server)], &self.journals);
@@ -2411,7 +2420,7 @@ impl FullWorld {
         for k in 0..self.cfg.servers {
             let off = |id| but && self.cfg.resources.iter().any(|r| self.id(r) == id && self.deleted(r).is_some());
             for (group, v) in
-                self.views(k, None).into_iter().filter(|c| c.1.leads && self.root.held(k, c.0 .0) && !off(c.0 .0))
+                self.views(k, None).into_iter().filter(|c| c.1.leads && self.root.held(k, c.0) && !off(c.0 .0))
             {
                 let held = self.store[ix(k)].written.get(&group).and_then(|l| l.entries.keys().last().copied());
                 let held = held.unwrap_or(0);
@@ -2482,8 +2491,8 @@ impl FullWorld {
         for k in (0..self.cfg.servers).filter(|&k| !self.machines.is_gone(k)) {
             let s = &self.servers[ix(k)];
             assert!(s.up, "monitor: finish: a server is down");
-            for (number, id) in s.numbers.iter().filter(|n| self.root.held(k, *n.1)) {
-                for group in 0..2u16 {
+            for (number, id) in &s.numbers {
+                for group in (0..2u16).filter(|&g| self.root.held(k, (*id, g))) {
                     let held = s.holder(*number, group).and_then(|n| n.group(*number, group));
                     let (g, chunks) = held.expect("an open resource has two groups");
                     let mut mine = BTreeMap::new();
@@ -2567,7 +2576,8 @@ impl FullWorld {
     pub fn log(&self, name: &str, group: u16, out: &mut Vec<u8>) -> Result<(), String> {
         out.clear();
         let id = self.id(name);
-        let k = (0..self.cfg.servers).find(|&k| !self.machines.is_gone(k) && self.root.held(k, id)).unwrap_or(0);
+        let k =
+            (0..self.cfg.servers).find(|&k| !self.machines.is_gone(k) && self.root.held(k, (id, group))).unwrap_or(0);
         let s = &self.servers[ix(k)];
         if !s.up {
             return Err(format!("server {k} is down"));
@@ -2707,7 +2717,8 @@ impl FullWorld {
     #[must_use]
     pub fn open_asks(&self) -> Vec<(u32, u32, u64)> {
         let asks = (0..self.cfg.servers).flat_map(|s| self.monitor.open_asks(s).into_iter().map(move |a| (s, a)));
-        let ends = |&(s, a): &(u32, _)| self.monitor.own_ask(s, a).is_none_or(|id| self.root.held(s, id));
+        let ends =
+            |&(s, a): &(u32, _)| self.monitor.own_ask(s, a).is_none_or(|id| (0..2).all(|g| self.root.held(s, (id, g))));
         asks.filter(ends).map(|(s, (l, n))| (s, l, n)).collect()
     }
 }
@@ -2948,7 +2959,7 @@ impl World for FullWorld {
         self.objects.reset(self.cfg.servers);
         self.directory_reset();
         self.pacing.reset(&self.cfg, seed);
-        self.root.reset(&self.cfg, seed);
+        self.root.reset(&self.cfg, self.setting != Setting::One, seed);
         let first: Vec<u32> = (0..self.cfg.servers).filter(|&s| self.machines.starts_at_once(s)).collect();
         for s in first {
             self.new_life(s, 0);

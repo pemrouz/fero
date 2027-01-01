@@ -13,7 +13,7 @@
 use crate::exec::Out;
 use crate::full::{FullWorld, In, Msg, ADDRESSES};
 use crate::full_disk::{spread, PIECE};
-use crate::full_root::{row_in, Mark, Name, Range, Root, Table};
+use crate::full_root::{row_in, Mark, Name, Of, Range, Root, Table};
 use crate::full_saves::past;
 use crate::num::{ix, len64};
 use alloc::collections::BTreeSet;
@@ -48,33 +48,39 @@ pub(crate) struct Follow {
 }
 
 impl Root {
-    /// The hold of `name` that a live start of another server has, and that
+    /// The hold of `of` that a live start of another server has, and that
     /// server.
-    fn followed(&self, name: &str, server: u32, now: u32) -> Option<(Name, u32)> {
-        self.holder(name, server, now).ok()?;
-        let (n, h) = self.folders.get(name)?.holds.last_key_value()?;
+    fn followed(&self, of: &Of, server: u32, now: u32) -> Option<(Name, u32)> {
+        self.holder(of, server, now).ok()?;
+        let (n, h) = self.folders.get(of)?.holds.last_key_value()?;
         let _ = h.stands.as_ref()?;
         Some(((*n, h.ino), self.starts[ix(h.start)].server))
     }
 
-    /// The id of the table `name`, where `server` can follow it now.
-    pub(crate) fn follows(&self, name: &str, server: u32, now: u32) -> Option<[u8; 16]> {
-        let ((n, _), _) = self.followed(name, server, now)?;
-        match self.folders[name].holds[&n].stands.as_ref()?.mark {
+    /// The id of the table of `of`, where `server` can follow that group now.
+    pub(crate) fn follows(&self, of: &Of, server: u32, now: u32) -> Option<[u8; 16]> {
+        self.followed(of, server, now)?;
+        match self.mark(&of.0) {
             Mark::Kept(id) => Some(id),
             _ => None,
         }
     }
 
-    /// Whether `server` follows both groups of the table `id`, `name`, under
-    /// its highest hold, and was given every line of them.
-    fn follows_all(&self, server: u32, id: [u8; 16], name: &str) -> bool {
-        let top = self.folders.get(name).and_then(|f| f.holds.last_key_value()).map(|(n, h)| (*n, h.ino));
-        (0..2).all(|group| {
-            let f = self.mine[ix(server)].follows.get(&Group { resource: id, group });
-            let at = |f: &Follow| f.hold.filter(|h| Some(h.0) == top && h.1.lo > self.starts[ix(h.1.start)].written);
-            f.is_some_and(|f| f.told && f.read.is_empty() && at(f).is_some())
-        })
+    /// Whether `f` is under the highest hold of its group, and was given every
+    /// line.
+    fn read_up(&self, of: &Of, f: &Follow) -> bool {
+        let top = self.folders.get(of).and_then(|f| f.holds.last_key_value()).map(|(n, h)| (*n, h.ino));
+        let at = f.hold.filter(|h| Some(h.0) == top && h.1.lo > self.starts[ix(h.1.start)].written);
+        f.told && f.read.is_empty() && at.is_some()
+    }
+
+    /// The groups `server` follows that server `from` holds, each read to its
+    /// end.
+    pub(crate) fn follows_from(&self, server: u32, from: u32) -> Vec<Of> {
+        let m = &self.mine[ix(server)];
+        let holds = |f: &Follow| f.hold.is_some_and(|(_, r)| r.start == self.live[ix(from)]);
+        let of = m.follows.iter().filter_map(|(g, f)| Some((m.of((g.resource, g.group))?, f)));
+        of.filter(|(of, f)| holds(f) && self.read_up(of, f)).map(|(of, _)| of).collect()
     }
 
     /// Whether `server` follows a group of a table deleted: it may apply what
@@ -94,13 +100,14 @@ impl Root {
 }
 
 impl FullWorld {
-    /// Whether `server` follows both groups of `name` and knows committed
-    /// all that its holder does.
-    pub(crate) fn root_abreast(&self, server: u32, name: &str) -> bool {
-        let id = self.id(name);
-        let Some((_, holder)) = self.root.followed(name, server, self.now) else { return false };
-        let same = |g| self.hard_commit(server, id, g) == self.hard_commit(holder, id, g);
-        self.root.follows_all(server, id, name) && (0..2).all(same)
+    /// Whether `server` follows group `of` and knows committed all that its
+    /// holder does.
+    pub(crate) fn root_abreast(&self, server: u32, of: &Of) -> bool {
+        let id = self.id(&of.0);
+        let Some((_, holder)) = self.root.followed(of, server, self.now) else { return false };
+        let f = self.root.mine[ix(server)].follows.get(&Group { resource: id, group: of.1 });
+        let same = self.hard_commit(server, id, of.1) == self.hard_commit(holder, id, of.1);
+        same && f.is_some_and(|f| self.root.read_up(of, f))
     }
 
     /// The restore `r` of `thread` is of a table another live server holds:
@@ -142,25 +149,23 @@ impl FullWorld {
     fn root_follow(&mut self, server: u32, group: Group, out: &mut Out<'_, Msg>) {
         let m = &mut self.root.mine[ix(server)];
         let Some(mut f) = m.follows.remove(&group) else { return };
-        let name = m.ids.get(&group.resource).cloned().unwrap_or_default();
-        match m.tables.get(&name) {
+        let of = m.of((group.resource, group.group)).unwrap_or_default();
+        match m.tables.get(&of) {
             Some(Table::Taking(_)) if f.due > self.now => {}
             Some(Table::Taking(_)) => {
                 let r = &mut self.root.rng;
                 f.due = self.now + 1 + r.below(3) * r.below(10);
                 match &mut f.hold {
-                    None => self.root_stands(server, &name, &mut f),
+                    None => self.root_stands(server, &of, &mut f),
                     Some((_, on)) if r.below(2) == 0 => {
-                        let mut rows = [Vec::new(), Vec::new()];
-                        let _ = self.root.lines(on, group.resource, &self.journals, &mut rows);
+                        let _ = self.root.lines(on, (group.resource, group.group), &self.journals, &mut f.read);
                         on.lo = on.lo.max(self.root.starts[ix(on.start)].written + 1);
-                        f.read.append(&mut rows[ix(u32::from(group.group))]);
                     }
-                    Some(_) => self.root_looks(server, &name, &mut f, out),
+                    Some(_) => self.root_looks(server, &of, &mut f, out),
                 }
             }
             Some(Table::Held(_)) => {
-                if self.root_past(server, &name, &mut f) {
+                if self.root_past(server, &of, &mut f) {
                     self.root.hit("taken by a follower", 1);
                     let rest = core::mem::take(&mut f.read);
                     return self.root_gives(server, &mut f, rest, Ends::Last, out);
@@ -174,27 +179,25 @@ impl FullWorld {
         let over = f.over;
         self.root.mine[ix(server)].follows.insert(group, f);
         if over {
-            self.root_over(server, &name, group.resource, out);
+            self.root_over(server, &of, group, out);
         }
     }
 
-    /// `server` follows table `id`, `name`, no more: it is told lost, so it
-    /// is asked for again, and its groups' restores end.
-    fn root_over(&mut self, server: u32, name: &str, id: [u8; 16], out: &mut Out<'_, Msg>) {
-        let address = self.root.holder(name, server, self.now).unwrap_or("");
-        self.root_away(server, name, address);
-        for group in 0..2 {
-            if let Some(mut f) = self.root.mine[ix(server)].follows.remove(&Group { resource: id, group }) {
-                self.root_gives(server, &mut f, Vec::new(), Ends::Last, out);
-            }
+    /// `server` follows `group`, `of`, no more: it is told lost, so it is
+    /// asked for again, and its restore ends.
+    fn root_over(&mut self, server: u32, of: &Of, group: Group, out: &mut Out<'_, Msg>) {
+        let address = self.root.holder(of, server, self.now).unwrap_or("");
+        self.root_away(server, of, address);
+        if let Some(mut f) = self.root.mine[ix(server)].follows.remove(&group) {
+            self.root_gives(server, &mut f, Vec::new(), Ends::Last, out);
         }
     }
 
     /// The look at the hold `f` read under, and what was read given.
-    fn root_looks(&mut self, server: u32, name: &str, f: &mut Follow, out: &mut Out<'_, Msg>) {
+    fn root_looks(&mut self, server: u32, of: &Of, f: &mut Follow, out: &mut Out<'_, Msg>) {
         let Some((hold, _)) = f.hold else { return };
         let read = core::mem::take(&mut f.read);
-        let stands = self.root.looks(name, hold);
+        let stands = self.root.looks(of, hold);
         // `dir-lease.8`: lines are given once a look after the read says that
         // the hold stands. Off, they are given whatever it says.
         if !rule!("dir-lease.8/follow", stands, off = true) {
@@ -210,48 +213,50 @@ impl FullWorld {
         }
     }
 
-    /// Reads the `start` of `name`'s live holder: at first its saved rows,
+    /// Reads the `start` of `of`'s live holder: at first its saved rows,
     /// where the Node has none of the group's, then the lines after the last
     /// one given.
-    fn root_stands(&mut self, server: u32, name: &str, f: &mut Follow) {
-        let Some((hold, holder)) = self.root.followed(name, server, self.now) else { return };
+    fn root_stands(&mut self, server: u32, of: &Of, f: &mut Follow) {
+        let Some((hold, holder)) = self.root.followed(of, server, self.now) else { return };
         let t = &mut self.servers[ix(server)].threads[ix(f.thread)];
-        let Some(resource) = t.node.resource(name, f.restore.named().group) else { return };
+        let Some(resource) = t.node.resource(&of.0, of.1) else { return };
         let mut body = Vec::new();
         put_hand(&mut body, &Hand::Follows { resource, address: ADDRESSES[ix(holder)] });
         t.queue.push_back(In::Hand(body));
-        if !self.root_past(server, name, f) {
+        if !self.root_past(server, of, f) {
             f.over = true;
             return;
         }
-        let start = self.root.folders[name].holds[&hold.0].start;
+        let start = self.root.folders[of].holds[&hold.0].start;
         let on = Range { start, lo: self.root.starts[ix(start)].written + 1, hi: u64::MAX };
         (f.hold, f.told) = (Some((hold, on)), false);
     }
 
-    /// Reads the lines of `f`'s group that the newest `start` of `name` names
+    /// Reads the lines of `f`'s group that the newest `start` of `of` names
     /// after the last one given; at first those its saved rows do not stand
     /// for, and these rows into the thread's queue. False when it is another
     /// table's or does not name that line, which only a deleted folder may
     /// bring about.
-    fn root_past(&mut self, server: u32, name: &str, f: &mut Follow) -> bool {
+    fn root_past(&mut self, server: u32, of: &Of, f: &mut Follow) -> bool {
         let group = f.restore.named();
-        let g = ix(u32::from(group.group));
-        let newest = self.root.newest(name, u64::MAX).filter(|(s, _)| s.mark.id() == Some(group.resource));
-        let (saved, ranges) = newest.map(|(s, ranges)| (s.saved[g].clone(), ranges)).unwrap_or_default();
+        let ours = self.root.mark(&of.0).id() == Some(group.resource);
+        let newest = self.root.newest(of, u64::MAX).filter(|_| ours);
+        let (saved, ranges) = newest.map(|(s, ranges)| (s.saved.clone(), ranges)).unwrap_or_default();
         let read = |ranges: &[Range]| {
-            let mut rows = [Vec::new(), Vec::new()];
-            ranges.iter().for_each(|r| _ = self.root.lines(r, group.resource, &self.journals, &mut rows));
-            core::mem::take(&mut rows[g])
+            let (key, mut rows) = ((group.resource, group.group), Vec::new());
+            ranges.iter().for_each(|r| _ = self.root.lines(r, key, &self.journals, &mut rows));
+            rows
         };
         let mut lines = read(&ranges);
         let at = f.lines.last().map_or(Some(0), |place| Some(lines.iter().position(|c| c == place)? + 1));
         let Some(at) = at.filter(|_| !ranges.is_empty()) else {
             assert!(
-                self.root.deleted.contains_key(name),
-                "monitor: root: {name}: the newest start does not name line {:x?} of group {g}, which server {server} \
-                 was given as it followed",
-                f.lines.last()
+                self.root.deleted.contains_key(&of.0),
+                "monitor: root: {}: the newest start does not name line {:x?} of group {}, which server {server} was \
+                 given as it followed",
+                of.0,
+                f.lines.last(),
+                of.1
             );
             return false;
         };
@@ -267,7 +272,7 @@ impl FullWorld {
         }
         // Saved rows may be later than the last line they stand for, so the
         // copy's log is all that was read.
-        let [log, _] = self.root_logs(server, &[lines.iter().chain(&rest).copied().collect(), Vec::new()]);
+        let log = self.root_log(server, &[&*lines, &*rest].concat());
         self.store[ix(server)].written.insert((group.resource, group.group), log);
         (f.lines, f.read) = (lines, rest);
         true
