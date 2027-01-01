@@ -622,7 +622,7 @@ fn a_kernel_fault_in_three_processes_loses_no_write() {
             // thread handed its tape and replays `same`.
             if i == k && *epoch == trace.lives[0].epoch && life.thread == 0 {
                 let events = events_of(&life.tape);
-                let inputs = events.iter().filter(|e| e.0 != kind::DIGEST && e.0 != kind::HELD).count();
+                let inputs = events.iter().filter(|e| kind::is_input(e.0)).count();
                 let inputs = u64::try_from(inputs).unwrap();
                 let last = events.last().map(|e| e.0);
                 assert_eq!(last, Some(kind::FRESH), "server {i}'s faulted life: its tape's last event");
