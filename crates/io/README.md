@@ -27,7 +27,7 @@ Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below i
 | `parts.rs` | a part of a group's log read from its files, for a read-back or a log reader: each file looked over once, with places to read on from |
 | `root.rs` | the root's tree: `data/`, `data/#log/`, the root's id, a start's `runs/` folder, and `read`, the root read with no server ([DISK](../../spec/DISK.md) 2.11) |
 | `store.rs` | the store thread's work: each ask answered from the table's `start` ([DISK](../../spec/DISK.md) 2.9); the store's exclusive create ([HEAL](../../spec/HEAL.md) 2.3); the store thread, which does each kernel thread's asks and answers them as tape kind 5 |
-| `tape.rs` | the tape writer thread; `Made`, what a Node was made with; `Trace`, a root read back |
+| `tape.rs`, `stood.rs` | the tape writer thread, and what a later file begins with; `Made`, what a Node was made with; `Trace`, a root read back |
 | **The links** | |
 | `names.rs` | the members off `hosts`, their peer ids, and which of two dials |
 | `hosts.rs` | each other host's disk id, kept in the root from its first `HELLO` and read back at the start ([DISK](../../spec/DISK.md) 2.2) |
@@ -101,7 +101,7 @@ Its switches come from the environment. One shown with `=1` is on at any value, 
 | `--ws` | with `--watch`, each link is a web page's, a WebSocket |
 | `--tls <dir>` | links under TLS, checked against `ca.pem`; needs `tls-timing` |
 
-A stopped server's dir, or a copy of a running one's, is a trace: `cargo run --release -p io --example trace -- --out <new folder> <dir>...` readies it for [the viewer](../../world/README.md) (2.9). The timed runs are in `perf/` (5.5).
+A stopped server's dir, or a copy of a running one's, is a trace: `cargo run --release -p io --example trace -- --out <new folder> <dir>...` readies it for [the viewer](../../world/README.md) (2.9). `--example reroll -- <bytes> <a start's folder> <empty dir>` writes a recording again in files that small, as the debugger's test wants it. The timed runs are in `perf/` (5.5).
 
 ## Tests
 
