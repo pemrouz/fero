@@ -343,10 +343,8 @@ fn the_meter_counts_entries_of_every_resource() {
         open(&s, n);
     }
     // It leads one as soon as that one is founded, and the other may not be yet.
-    let objects = dir.path().parent().unwrap().join("objects");
-    let founded = |n: &&str| objects.join(format!("id-{}", ::io::store::name_hash(PROJECT, n))).exists();
-    assert!(turn_until(&s, 10_000, |_| names.iter().all(founded)), "both are founded");
-    assert!(turn_until(&s, 10_000, leads), "this server leads");
+    let founded = |n: &&str| common::scratch::id_file(dir.path(), PROJECT, n).exists();
+    assert!(turn_until(&s, 10_000, |s| names.iter().all(founded) && leads(s)), "this server leads both");
     names.sort_by_key(|n| common::scratch::founded(dir.path(), PROJECT, n));
     // The elections' entries applied before the count starts.
     let _ = turn_until(&s, 300, |_| false);
@@ -355,10 +353,7 @@ fn the_meter_counts_entries_of_every_resource() {
     let o = load::Opts::new(PROJECT, &hosts, names[1], 0x5eed);
     assert_eq!(load_while_turning(&[&s], o, 50, 20_000).unwrap().len(), 50, "each write answered");
     let rise = || (r(&m.entries) - entries0, r(&m.applied) - applied0);
-    let settled = turn_until(&s, 5_000, |_| {
-        let (entries, applied) = rise();
-        entries > 0 && applied == entries
-    });
+    let settled = turn_until(&s, 5_000, |_| matches!(rise(), (entries, applied) if entries > 0 && applied == entries));
     assert!(settled, "(entries, applied) since the count began: {:?}", rise());
     assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
     assert!(s.stop(), "a clean stop");

@@ -59,11 +59,17 @@ impl Drop for Scratch {
     }
 }
 
+/// The store's file beside `dir` for `name` of `project`, there once it is
+/// founded.
+pub fn id_file(dir: &Path, project: &str, name: &str) -> PathBuf {
+    let objects = dir.parent().unwrap_or(dir).join("objects");
+    objects.join(format!("id-{}", ::io::store::name_hash(project, name)))
+}
+
 /// The id the store beside `dir` holds for `name` of `project`: the one
 /// founded (spec/HEAL.md 2.3; SHAPES 6.12's object).
 pub fn founded(dir: &Path, project: &str, name: &str) -> [u8; 16] {
-    let objects = dir.parent().unwrap_or(dir).join("objects");
-    let file = objects.join(format!("id-{}", ::io::store::name_hash(project, name)));
+    let file = id_file(dir, project, name);
     let bytes = fs::read(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
     wire::ids::read_store_id(&bytes).expect("a store object reads").id
 }
