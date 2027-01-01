@@ -568,7 +568,7 @@ impl Takes {
             }
             // Nobody's turn comes before a table is founded.
             let shared = || !whole && self.kept(table).is_some();
-            if shared() && pace.turn(g) && !(says.mine)(g) {
+            if shared() && pace.turn(g, self.dials.turn_ns) && !(says.mine)(g) {
                 return Ok(Tried::Waits(false));
             }
             // Beaten at group 0, it takes nothing from its new holder.

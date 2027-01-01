@@ -14,12 +14,14 @@
 //! given every line. The lines are those the take read, given once, to the
 //! first restore of each group; a later restore (a table closed and opened
 //! again) reads the files again. The pieces (tape kind 6) number the rows
-//! from 1 in the order read (DISK 2.3 step 5): both groups under `one`, the
-//! group a restore names under `group` (SHELL 2.15). A restore of a table
-//! whose take still runs waits and holds up no other ask. Under `group` a group's restore waits [`PAIR_NS`] at most
-//! for its resource's other group's, which its other thread asks a moment
-//! later, so a reopen reads the table's lines once and not once a group
-//! (SHELL 2.3).
+//! from 1 in the order read (DISK 2.3 step 5): both groups under `one`,
+//! the group a restore names under `group` (SHELL 2.15). A restore of a
+//! table whose take still runs waits and holds up no other ask. Under
+//! `group` a group's restore waits [`PAIR_NS`] at most for its resource's
+//! other group's, which its other thread asks a moment later, so an open
+//! reads the table's lines once and not once a group (SHELL 2.3); one
+//! whose rows the kernel still has was lost or given away by itself, and
+//! waits for none.
 //!
 //! A read-back gives the top part of its range, each entry's last row, cuts
 //! applied. So does a read of the log for a reader below `flow`'s ring
@@ -293,12 +295,12 @@ impl JournalReader {
         let stands: Vec<Result<Vec<Mine>, Not>> = asks.iter().map(all).collect();
         let held: Vec<&Mine> = stands.iter().flatten().flatten().collect();
         let mark = asks.iter().map(|(_, m)| *m).max().unwrap_or(0);
-        let (mut read, mut reads) = (self.rows(&held, mark).into_iter(), Reads::default());
+        let mut read = self.rows(&held, mark).into_iter();
         let mut follower = self.follower.borrow_mut();
         let mut answer = |((r, _), stood): (&(&Restore, u64), _)| {
             let mine: Vec<Mine> = match stood {
                 Ok(mine) => mine,
-                Err(Not::Theirs(name)) => return Ok(follower.begin(&self.tables, &name, r, &mut reads)),
+                Err(Not::Theirs(name)) => return Ok(follower.begin(&self.tables, &name, r)),
                 Err(not) => return answered(Err(not), Vec::new()),
             };
             let stood: Vec<Result<Stood, Not>> = read.by_ref().take(mine.len()).collect();
@@ -695,6 +697,11 @@ fn group_of(ask: &ReadAsk) -> Option<([u8; 16], u16)> {
     }
 }
 
+/// Whether the kernel holds nothing of what `ask` restores.
+const fn anew(ask: &ReadAsk) -> bool {
+    matches!(ask, ReadAsk::Restore(Restore { anew: true, .. }, _))
+}
+
 /// Which asks go now and which wait for their pair (spec/SHELL.md 2.3).
 #[derive(Debug, Default)]
 struct Pairs {
@@ -705,13 +712,13 @@ struct Pairs {
 
 impl Pairs {
     /// Takes out of `asks` those that go at `now`, in the order they came:
-    /// every one but a group's restore whose resource's other group's is not
-    /// asked, did not go without it, and may still come in time.
+    /// every one but a group's restore, by an open, whose resource's other
+    /// group's is not asked, did not go without it, and may still come in time.
     fn due(&mut self, asks: &mut Vec<Waiting>, now: u64) -> Vec<Waiting> {
         self.apart.retain(|_, until| *until > now);
         let asked: BTreeSet<([u8; 16], u16)> = asks.iter().filter_map(|w| group_of(&w.ask)).collect();
         let lone = |w: &Waiting| {
-            let (resource, g) = group_of(&w.ask).filter(|own| !self.apart.contains_key(own))?;
+            let (resource, g) = group_of(&w.ask).filter(|own| anew(&w.ask) && !self.apart.contains_key(own))?;
             let other = (resource, 1 - g.min(1));
             (!asked.contains(&other)).then_some(other)
         };
@@ -816,8 +823,28 @@ fn serve(
         if asks.is_empty() && gone == queues.len() {
             return;
         }
+        let give = |done: Vec<(usize, ReadAnswer)>| {
+            if let Some(holders) = reader.follower.borrow_mut().holders() {
+                siblings.say(holders.clone());
+            }
+            for told in reader.tells() {
+                for (_, tx, bell) in &queues {
+                    if tx.send(ReadAnswer::Lost(told.clone())).is_ok() {
+                        bell.ring();
+                    }
+                }
+            }
+            for (i, answer) in done {
+                let (_, tx, bell) = &queues[i];
+                if tx.send(answer).is_ok() {
+                    bell.ring();
+                }
+            }
+        };
         let due = pairs.due(&mut asks, now);
-        let (mut done, wait) = answer_due(reader, due);
+        let (done, wait) = answer_due(reader, due);
+        // Before the turn, which may read a long log of what they follow.
+        give(done);
         asks.extend(wait);
         let follows = reader.follower.borrow().any();
         wakes.files(&reader.tables.takes().log(), follows);
@@ -825,28 +852,12 @@ fn serve(
         if !follows || now >= rests {
             let turn = reader.turn(now, &mut |file, until| wakes.watch(file, until));
             let to = |(g, steps)| Some((*asked.get(&g)?, ReadAnswer::Next(steps)));
-            done.extend(turn.steps.into_iter().filter_map(to));
-            if let Some(holders) = turn.holders {
-                siblings.say(holders);
-            }
-            done.extend(turn.failed.map(|r| (0, ReadAnswer::Failed(r))));
+            let failed = turn.failed.map(|r| (0, ReadAnswer::Failed(r)));
+            give(turn.steps.into_iter().filter_map(to).chain(failed).collect());
             if follows && !turn.more {
                 rests = rests.max(now.saturating_sub(QUICK * PACE_NS)) + PACE_NS;
             }
             next = if turn.more { now } else { reader.follower.borrow().looks() };
-        }
-        for told in reader.tells() {
-            for (_, tx, bell) in &queues {
-                if tx.send(ReadAnswer::Lost(told.clone())).is_ok() {
-                    bell.ring();
-                }
-            }
-        }
-        for (i, answer) in done {
-            let (_, tx, bell) = &queues[i];
-            if tx.send(answer).is_ok() {
-                bell.ring();
-            }
         }
         let soon = reader.soon.take().then(|| now + crate::journal::IDLE_NS);
         let next = follows.then_some(next);
@@ -901,6 +912,19 @@ mod tests {
         assert_eq!(go(&mut p, &mut w, vec![], S + PAIR_NS), [(1, 0)], "the first one's time is out");
         assert_eq!(go(&mut p, &mut w, vec![restore(3, 0, S + PAIR_NS)], S + PAIR_NS), [(3, 1), (3, 0)], "one pass");
         assert!(w.is_empty());
+    }
+
+    /// A group lost or given away by itself is read at once, and its table's
+    /// next open waits as ever.
+    #[test]
+    fn a_group_whose_rows_are_here_waits_for_no_pair() {
+        let (mut p, mut w) = (Pairs::default(), Vec::new());
+        let mut lost = restore(1, 1, S);
+        if let ReadAsk::Restore(r, _) = &mut lost.ask {
+            r.anew = false;
+        }
+        assert_eq!(go(&mut p, &mut w, vec![lost], S), [(1, 1)]);
+        assert_eq!(go(&mut p, &mut w, vec![restore(1, 0, S)], S), []);
     }
 
     /// A restore whose other group's went without it does not wait; long

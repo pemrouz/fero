@@ -47,13 +47,20 @@ pub struct Dials {
     /// The starts of a root have been the same this long before one asks for
     /// a group of another's (DISK 2.14): HEAL 2.6's `settle.ms`.
     pub settle_ns: u64,
+    /// A free group waits this long for the start the share names (DISK 2.14).
+    pub turn_ns: u64,
 }
 
 impl Dials {
     /// The shell's dials: a lease of 10 s, a touch each 1 s, a poll each
-    /// 0.5 s, and 30 s to settle.
-    pub const SHELL: Dials =
-        Dials { lease_ns: 10_000_000_000, touch_ns: 1_000_000_000, poll_ns: 500_000_000, settle_ns: 30_000_000_000 };
+    /// 0.5 s, 30 s to settle, and 50 ms for a turn.
+    pub const SHELL: Dials = Dials {
+        lease_ns: 10_000_000_000,
+        touch_ns: 1_000_000_000,
+        poll_ns: 500_000_000,
+        settle_ns: 30_000_000_000,
+        turn_ns: 50_000_000,
+    };
 
     /// Whether the dials hold together (SHELL 2.4): a lease of at least 3
     /// touches, so a holder that misses two touches in a row is still live
@@ -737,7 +744,7 @@ mod tests {
     #[test]
     fn the_shell_s_dials_hold_together_and_bent_ones_do_not() {
         assert!(Dials::SHELL.check().is_ok());
-        let ok = Dials { lease_ns: 30, touch_ns: 10, poll_ns: 10, settle_ns: 0 };
+        let ok = Dials { lease_ns: 30, touch_ns: 10, poll_ns: 10, settle_ns: 0, turn_ns: 0 };
         assert!(ok.check().is_ok());
         for bent in [
             Dials { lease_ns: 29, ..ok },

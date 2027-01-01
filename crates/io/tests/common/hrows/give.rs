@@ -109,7 +109,7 @@ fn new_servers_have_their_share_and_no_more() -> Result<(), String> {
 /// before, asks again, and holds the group.
 fn a_group_given_comes_back_while_its_asker_hangs() -> Result<(), String> {
     // Longer than the last holder waits for the asker.
-    const SETTLE: u64 = 500;
+    const SETTLE: u64 = 2_000;
     let (root, world) = (Scratch::new(), World::new());
     let (r, da) = (root.path(), FaultDisk::new(who(41), &world));
     let a = evens(r, &da, 41, SETTLE)?;

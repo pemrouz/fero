@@ -38,14 +38,11 @@ pub struct Pace {
 }
 
 impl Pace {
-    /// How long a free group waits for the start the share names.
-    const TURN_NS: u64 = 50_000_000;
-
     /// Whether group `g`, which is free, goes on waiting for the start the
-    /// share names.
-    pub(crate) fn turn(&mut self, g: u16) -> bool {
+    /// share names, `turn` nanoseconds at most.
+    pub(crate) fn turn(&mut self, g: u16, turn: u64) -> bool {
         let now = clock::steady_ns();
-        *self.turns[of(g)].get_or_insert(now + Self::TURN_NS) > now
+        *self.turns[of(g)].get_or_insert(now + turn) > now
     }
 
     /// Group `g` has a holder.

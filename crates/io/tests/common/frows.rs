@@ -183,9 +183,13 @@ impl Follower {
         restores(&self.reader, &[(&r0, mark), (&r1, mark)]).map_err(|e| e.to_string())
     }
 
-    /// Asks both groups' restores and takes their first steps in.
+    /// Asks both groups' restores and takes their first steps in, which name
+    /// the holder and hold no row: asks go to it before its log is read.
     fn asks(&mut self) -> Result<(), String> {
         let steps = self.restores()?;
+        let first = |s: &Step| matches!(s, Step::Follows(_)) || matches!(s, Step::Boot(_, p) if p.end == Ends::Last);
+        let read = !steps.iter().flatten().all(first);
+        check!(!read, "the log is read before the holder is named");
         [G0, G1].into_iter().zip(steps).try_for_each(|(g, steps)| self.takes(g, steps))
     }
 
