@@ -293,7 +293,9 @@ const cl7 = (v: SeedView): Trips => {
  * the client cannot have cleared its record, so a `SUB` back to the server it just left is red;
  * once the bound holds them all, the selection is not held to it again. A SUB after the app ended
  * its last link on the selection starts a new one, held to nothing before it; the end is placed
- * among the SUBs by how many the client had sent, not by its tick.
+ * among the SUBs by how many the client had sent, not by its tick. A partition's SUB after the
+ * whole's picture covered it is a new subscription from the whole's place (`selection.5`): it
+ * carries a cursor still, and its record of servers left starts again.
  */
 const move = (w: Watch, nameOf: SeedView['nameOf']): void => {
   const keyOf = (s: Subscription): string => `${[...s.resource].join('.')}/${s.group}/${s.selector}/${s.mode}/${s.key ?? ''}`
@@ -305,6 +307,9 @@ const move = (w: Watch, nameOf: SeedView['nameOf']): void => {
   // the frames: the second starts a new one. Ordered by the SUBs sent, not by tick, since the app
   // ends a link and connects it again in one tick.
   const anew = (s: Subscription, i: number, index: number): boolean => w.appEnds.some((e) => e.subs > index && e.subs <= i && ends(s, e))
+  // The whole's picture covered partition `s` after the `index`th SUB and before the `i`th, its own.
+  const covered = (s: Subscription, i: number, index: number): boolean => s.selector === PARTITION && w.subs.some((x) =>
+    x.selector === WHOLE && x.group === s.group && x.mode === s.mode && sameBytes(x.resource, s.resource) && x.pictures.some((p) => p.subs > index && p.subs <= i))
   /** The servers of the links lost from `from` to `to`, both in. */
   const lost = (into: Set<string>, from: number, to: number): void => {
     for (const d of w.downs) {
@@ -326,7 +331,7 @@ const move = (w: Watch, nameOf: SeedView['nameOf']): void => {
       seen.set(key, { last: s, index: i, left, open: left.size < w.members })
       continue
     }
-    const last = was.last
+    const { last, index } = was
     was.last = s
     was.index = i
     if (last.end === null || last.end.at > s.at) continue
@@ -335,6 +340,12 @@ const move = (w: Watch, nameOf: SeedView['nameOf']): void => {
     const held = last.pictures.length > 0 ? 'had a picture' : last.runs.length > 0 ? 'had a run' : last.cursor !== null ? 'carried a cursor' : null
     if (sent && held !== null && s.cursor === null) {
       throw new MonitorRed('M-move', w.process, s.at, `sub ${s.sub} on link ${s.link} went with no cursor after sub ${last.sub}, which ${held}, was sent away (${last.end.by} ${last.end.code})`)
+    }
+    if (covered(s, i, index)) {
+      was.left = new Set()
+      lost(was.left, 0, s.at)
+      was.open = was.left.size < w.members
+      continue
     }
     const from = addressOf(last.link)
     if (from !== null) was.left.add(from)

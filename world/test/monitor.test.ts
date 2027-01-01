@@ -1022,6 +1022,25 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
     h.at = 40; w.sent(1, frame(end(4, END_CODE)))
   })
   red(seed({ frames: carried }), 'M-move', /sub 4 on link 1 went with no cursor after sub 3, which carried a cursor, was sent away \(link 0\)/)
+  // A partition's SUB after the whole's picture covered it is a new subscription: it may go back
+  // to the server the one before the whole left, and keeps a cursor.
+  const under = (whole: boolean, cursor: SlotAt[]) => after((w, h) => {
+    w.addresses.set(3, 'a')
+    h.at = 24; w.sent(2, frame(part(6, 'p3')))
+    h.at = 25; w.handed(2, frame(snap(6, [row('p3', 1, 5)], [at(P3, 1)], true)))
+    w.addresses.set(4, 'b')
+    h.at = 26; w.down(2)
+    if (whole) {
+      h.at = 27; w.sent(3, frame(sub(7, 0)))
+      h.at = 28; w.handed(3, frame(snap(7, [row('p3', 1, 5)], [at(P3, 1)])))
+      h.at = 29; w.sent(3, frame(end(7, END_CODE)))
+    }
+    h.at = 30; w.sent(4, frame(part(6, 'p3', cursor)))
+    h.at = 40; w.sent(4, frame(end(6, END_CODE)))
+  })
+  red(seed({ frames: under(false, [at(P3, 1)]) }), 'M-move', /sub 6 went back to b, whose link it lost under sub 6, while \d member\(s\) were not left/)
+  notRed(seed({ frames: under(true, [at(P3, 1)]) }), 'M-move', 'a row the whole covered between')
+  red(seed({ frames: under(true, []) }), 'M-move', /sub 6 on link 4 went with no cursor after sub 6, which had a picture, was sent away/)
   const pressed = after((w, h) => { h.at = 30; w.handed(1, frame(end(1, 72))); h.at = 31; w.sent(1, frame(sub(3, 0, 2))) })
   red(seed({ frames: pressed }), 'M-move', /sub 3 went back to a, which ended sub 1 with END backpressure, while 2 member\(s\) were not left/)
 })
