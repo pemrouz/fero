@@ -1014,6 +1014,9 @@ pub struct Trace {
     pub journals: Vec<Journal>,
     /// Each start's place and its word.
     pub words: Vec<(u64, u64)>,
+    /// The journals of starts a `start` names whose recordings are gone, as a
+    /// power cut may leave them, by their words.
+    pub unrecorded: Vec<(u64, Journal)>,
     /// Each table group's newest `start`: its group and the ranges it
     /// names, its taker's own last ([`Trace::taken`]).
     pub starts: Vec<(wire::tape::Group, Vec<Range>)>,
@@ -1106,6 +1109,11 @@ impl Trace {
         }
         for (group, folder, ranges) in crate::hold::newest(disk, dir)? {
             t.saved.extend(crate::saves::all(disk, &folder, group)?);
+            for word in ranges.iter().map(|r| r.word) {
+                let known = t.words.iter().any(|w| w.1 == word) || t.unrecorded.iter().any(|u| u.0 == word);
+                let journal = if known { None } else { Trace::journal(disk, &log, 0, word)? };
+                t.unrecorded.extend(journal.map(|j| (word, j)));
+            }
             t.starts.push((group, ranges));
         }
         Ok(t)
@@ -1124,14 +1132,20 @@ impl Trace {
         let word = self.words.iter().find(|w| w.0 == epoch).map_or(0, |w| w.1);
         let rows_of = |r: &Range, g: wire::tape::Group| -> Vec<(u64, &[u8])> {
             let k = self.words.iter().find(|w| w.1 == r.word).map(|w| w.0);
-            let Some((_, first, rows)) = self.journals.iter().find(|j| Some(j.0) == k) else { return Vec::new() };
+            let unrecorded = || self.unrecorded.iter().find(|u| u.0 == r.word).map(|u| &u.1);
+            let journal = self.journals.iter().find(|j| Some(j.0) == k).or_else(unrecorded);
+            let Some((_, first, rows)) = journal else { return Vec::new() };
             let of = |raw: &[u8]| wire::Reader::new(raw).log_row().is_ok_and(|x| x.group == g);
             let held = (*first..).zip(rows).filter(|(c, raw)| (r.lo..=r.hi).contains(c) && of(raw));
             held.map(|(c, raw)| (c, &raw[..])).collect()
         };
         let read = |(g, ranges): &(wire::tape::Group, Vec<Range>)| {
             let mut numbers = Numbers::of(word);
-            let upto = ranges.iter().rposition(|r| numbers.own(r)).map_or(ranges.len(), |k| k + 1);
+            // A life that wrote none of the group's rows is named nowhere: it
+            // read none of a later life's.
+            let later = |r: &Range| self.words.iter().any(|w| w.1 == r.word && w.0 > epoch);
+            let own = ranges.iter().rposition(|r| numbers.own(r)).map(|k| k + 1);
+            let upto = own.or_else(|| ranges.iter().position(later)).unwrap_or(ranges.len());
             let mut out = Vec::new();
             let files: Vec<_> = self.saved.iter().filter(|(s, _)| s.group == *g).collect();
             let mut before = vec![0; files.len()];

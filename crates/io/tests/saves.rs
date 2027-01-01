@@ -5,185 +5,30 @@
 
 mod common;
 
-use std::collections::BTreeMap;
 use std::io;
-use std::io::Write;
-use std::net::TcpStream;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
 
 use ::io::disk::{Disk, Hooked, RealDisk};
 use ::io::hold::hold_line;
-use ::io::journal;
 use ::io::kthread::Call;
-use ::io::line::TAKE_ROOM;
-use ::io::load::{self, token, Load};
-use ::io::room::Room;
 use ::io::saves;
-use ::io::server::{Opts, Server};
 use ::io::tape::{Threads, Trace};
-use wire::code;
 use wire::file::put_header;
 use wire::num::Reader;
-use wire::start::{read_start, Start, Table};
-use wire::tape::Event;
 
-use common::client::{fresh_read_of, hello};
 use common::fault::{FaultDisk, Keep, Op, World};
-use common::replay::{replay_dir, Replayed};
-use common::server::{halted, leads, open, opts, ports, turn_all, turn_until, Halts};
-use common::{who, Scratch, DIALS};
-
-/// The rows written over, each in a partition of its own, over both groups.
-const ROWS: u64 = 40;
-
-/// The bytes of a value.
-const BYTES: usize = 8000;
-
-/// One test's servers: their root, their address, and what stopped them.
-struct Root {
-    dir: Scratch,
-    hosts: Vec<String>,
-    halts: Halts,
-    threads: Threads,
-    /// The bytes logged between a group's saves.
-    save: u64,
-}
-
-impl Root {
-    fn new(threads: Threads, save: u64) -> Root {
-        Root { dir: Scratch::new(), hosts: ports(1), halts: Halts::default(), threads, save }
-    }
-
-    /// The next server, its table open and led.
-    #[track_caller]
-    fn start(&self, disk: Arc<dyn Disk>) -> Server {
-        let s = self.began(disk).unwrap();
-        assert!(turn_until(&s, 10_000, leads), "the server leads both groups: {:?}", s.why("orders"));
-        s
-    }
-
-    fn began(&self, disk: Arc<dyn Disk>) -> Result<Server, String> {
-        let shell = journal::Dials::SHELL;
-        let small = journal::Dials { segment: 4 << 20, margin: (1 << 20) + 4096, cap: 1 << 20, ..shell };
-        let journal = journal::Dials { piece: 64 << 10, save: self.save, ..small };
-        let o = opts(&self.dir, &self.hosts, 0, &self.halts);
-        let s = Server::start(Opts { disk, journal, lease: DIALS, threads: self.threads, ..o });
-        let s = s.map_err(|e| e.to_string())?;
-        open(&s, "orders");
-        Ok(s)
-    }
-
-    /// `n` writes of a client under `stream`, over [`ROWS`] rows, each in a
-    /// partition of its own, while this thread turns `s`; what was answered,
-    /// by row: its last write.
-    fn wrote(&self, s: &Server, stream: u64, n: u64) -> BTreeMap<u64, u64> {
-        let o = load::Opts::new("shop", &self.hosts, "orders", stream);
-        let mut l = Load::new(load::Opts { window: 64, rows: ROWS, bytes: BYTES, spread: true, ..o });
-        let stop = Arc::new(AtomicBool::new(false));
-        let over = Arc::clone(&stop);
-        let writer = thread::spawn(move || {
-            let _ = l.run(n, &over, false);
-            l.done().to_vec()
-        });
-        let ended = || writer.is_finished() || !halted(&self.halts).is_empty();
-        assert!(turn_all(&[s], &mut Room::new(TAKE_ROOM), 60_000, ended), "the writes end");
-        stop.store(true, Ordering::Release);
-        let mut last = BTreeMap::new();
-        for (n, _) in writer.join().unwrap() {
-            let l = last.entry(n % ROWS).or_default();
-            *l = n.max(*l);
-        }
-        last
-    }
-
-    /// Group `g`'s newest `start`.
-    fn newest(&self, g: u16) -> Start {
-        let folder = self.folder(g);
-        let starts = std::fs::read_dir(&folder).unwrap().filter_map(|e| {
-            let name = e.unwrap().file_name().into_string().ok()?;
-            let n: u64 = name.strip_prefix("start-")?.split_once('-')?.0.parse().ok()?;
-            (!name.ends_with(".new")).then_some((n, name))
-        });
-        let (_, name) = starts.max().expect("a start");
-        read_start(&std::fs::read(folder.join(name)).unwrap()).unwrap()
-    }
-
-    fn folder(&self, g: u16) -> PathBuf {
-        self.dir.path().join("data/orders").join(g.to_string())
-    }
-
-    /// The names in group `g`'s `rows/`.
-    fn files(&self, g: u16) -> Vec<String> {
-        let Ok(names) = std::fs::read_dir(self.folder(g).join("rows")) else { return Vec::new() };
-        names.map(|e| e.unwrap().file_name().into_string().unwrap()).collect()
-    }
-
-    /// Each row read fresh from `s` holds its last
-    /// answered write under `stream`, or a later one.
-    fn holds(&self, s: &Server, stream: u64, last: &BTreeMap<u64, u64>) {
-        let Table::Kept(id) = self.newest(0).table else { panic!("the table has no id") };
-        let host = self.hosts[0].clone();
-        let rows: Vec<u64> = last.keys().copied().collect();
-        let reader = thread::spawn(move || {
-            let mut at = TcpStream::connect(host).unwrap();
-            at.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-            at.write_all(&hello()).unwrap();
-            let mut subs = 1u64..;
-            let mut read = |r| loop {
-                match fresh_read_of(&mut at, &id, subs.next().unwrap(), (&format!("p{r}"), "r")) {
-                    // Not now: a client asks again.
-                    Err(code::RETRY) => thread::sleep(Duration::from_millis(5)),
-                    got => return (r, got),
-                }
-            };
-            rows.into_iter().map(&mut read).collect::<Vec<_>>()
-        });
-        assert!(turn_all(&[s], &mut Room::new(TAKE_ROOM), 20_000, || reader.is_finished()), "the reads end");
-        let head = token(stream, 0);
-        let head = &head[..head.len() - 10];
-        for (r, got) in reader.join().unwrap() {
-            let got = String::from_utf8_lossy(&got.unwrap().unwrap_or_default()).into_owned();
-            let at = got.find(head).unwrap_or_else(|| panic!("row p{r} of stream {stream} reads {got:?}"));
-            let n: u64 = got[at + head.len()..][..10].parse().unwrap();
-            assert!(n >= last[&r], "row p{r} holds write {n}, and {} was answered", last[&r]);
-        }
-    }
-
-    /// Every life of the root replays the same from its files alone.
-    fn replays(&self) {
-        let trace = Trace::read(&RealDisk, self.dir.path()).unwrap();
-        for ((life, r), t) in replay_dir(self.dir.path()).unwrap().iter().zip(&trace.lives) {
-            assert!(matches!(r, Replayed::Same(_)), "life {life} thread {}: {r:?}", t.thread);
-        }
-    }
-
-    /// What life `life`'s restores were given: the runs of saved rows, and
-    /// the rows of the log.
-    fn read(&self, life: u64) -> (usize, u64) {
-        let trace = Trace::read(&RealDisk, self.dir.path()).unwrap();
-        let (mut runs, mut rows) = (0, 0);
-        for t in trace.lives.iter().filter(|t| t.epoch == life) {
-            for e in wire::tape::read(&t.tape).unwrap().iter() {
-                match e {
-                    Event::Load { .. } => runs += 1,
-                    Event::Boot { first, last, .. } => rows += (last + 1).saturating_sub(first),
-                    _ => {}
-                }
-            }
-        }
-        (runs, rows)
-    }
-}
+use common::root::Root;
+use common::server::{halted, leads, open, turn_until};
+use common::who;
 
 fn a_restart_reads_the_saved_rows(threads: Threads) {
     let root = Root::new(threads, 512 << 10);
     let s = root.start(Arc::new(RealDisk));
-    let first = root.wrote(&s, 0x10, 2000);
-    root.holds(&s, 0x10, &first);
+    let first = root.wrote(&[&s], 0x10, 2000);
+    root.holds(&[&s], 0x10, &first);
     let saved = |g| root.newest(g).saved;
     assert!(turn_until(&s, 5_000, |_| (0..2).all(|g| saved(g).is_some())), "both groups are saved");
     assert!(s.stop());
@@ -191,14 +36,14 @@ fn a_restart_reads_the_saved_rows(threads: Threads) {
 
     // The next start loads them, and reads the lines past their marks alone.
     let s = root.start(Arc::new(RealDisk));
-    root.holds(&s, 0x10, &first);
-    let second = root.wrote(&s, 0x20, 2000);
+    root.holds(&[&s], 0x10, &first);
+    let second = root.wrote(&[&s], 0x20, 2000);
     assert!(turn_until(&s, 5_000, |_| (0..2).all(|g| saved(g).unwrap().index > before[usize::from(g)])), "saved again");
     assert!(s.stop());
 
     // And the one after it loads what that one saved.
     let s = root.start(Arc::new(RealDisk));
-    root.holds(&s, 0x20, &second);
+    root.holds(&[&s], 0x20, &second);
     assert!(s.stop());
     assert!(halted(&root.halts).is_empty(), "{:?}", halted(&root.halts));
     root.replays();
@@ -246,7 +91,7 @@ fn ends_at(end: End, op: Op, name: &str, second: bool) {
     let mut s = root.start(Arc::clone(&d) as Arc<dyn Disk>);
     let mut d = d;
     if second {
-        root.wrote(&s, 0x70, 800);
+        root.wrote(&[&s], 0x70, 800);
         assert!(turn_until(&s, 5_000, |_| (0..2).all(|g| root.newest(g).saved.is_some())), "{at}: a first save");
         assert!(s.stop(), "{at}");
         d = FaultDisk::after(&d, who(42));
@@ -257,14 +102,14 @@ fn ends_at(end: End, op: Op, name: &str, second: bool) {
         End::Before => d.cut_at(op, name, Keep::Nothing),
         End::After => d.cut_after(op, name, Keep::Nothing),
     }
-    let last = root.wrote(&s, 0x10, 4000);
+    let last = root.wrote(&[&s], 0x10, 4000);
     assert!(d.down(), "{at}: no such call in {} saved files", root.files(0).len() + root.files(1).len());
     drop(s);
     [41, 42].iter().for_each(|&pid| world.kill(pid));
     root.halts.lock().unwrap().clear();
     let d = FaultDisk::after(&d, who(43));
     let s = root.start(Arc::clone(&d) as Arc<dyn Disk>);
-    root.holds(&s, 0x10, &last);
+    root.holds(&[&s], 0x10, &last);
     let sides: Vec<String> = (0..2).flat_map(|g| root.files(g)).filter(|n| n.ends_with(".new")).collect();
     assert!(sides.is_empty(), "{at}: {sides:?} left");
     assert!(s.stop(), "{at}");
@@ -334,17 +179,17 @@ fn a_save_the_disk_refuses_is_made_again_later() {
         Ok(())
     };
     let s = root.start(Arc::new(Hooked { hook, free: None }));
-    root.wrote(&s, 0x10, 1000);
+    root.wrote(&[&s], 0x10, 1000);
     assert!(*refused.lock().unwrap() >= 2, "{} saves refused", refused.lock().unwrap());
     // The next one's side file may be there.
     let whole = |g| root.files(g).iter().any(|f| !f.ends_with(".new"));
     assert!((0..2).all(|g| root.newest(g).saved.is_none() && !whole(g)), "a refused save stands");
     refuse.store(false, Ordering::Release);
-    let last = root.wrote(&s, 0x20, 1000);
+    let last = root.wrote(&[&s], 0x20, 1000);
     assert!(turn_until(&s, 5_000, |_| (0..2).all(|g| root.newest(g).saved.is_some())), "a later save stands");
     assert!(s.stop());
     let s = root.start(Arc::new(RealDisk));
-    root.holds(&s, 0x20, &last);
+    root.holds(&[&s], 0x20, &last);
     assert!(s.stop());
     assert!(halted(&root.halts).is_empty(), "{:?}", halted(&root.halts));
 }
@@ -359,7 +204,7 @@ fn a_group_read_from_many_files_is_saved_at_once() {
         starts += 1;
         assert!(starts < 20, "no save in {starts} starts");
         let s = root.start(Arc::new(RealDisk));
-        let last = root.wrote(&s, 0x10 * starts, 80);
+        let last = root.wrote(&[&s], 0x10 * starts, 80);
         let ranges = root.newest(0).ranges.len();
         let saved = (0..2).all(|g| root.newest(g).saved.is_some());
         let soon = ranges >= 8;
@@ -371,8 +216,27 @@ fn a_group_read_from_many_files_is_saved_at_once() {
         }
     };
     let s = root.start(Arc::new(RealDisk));
-    root.holds(&s, 0x10 * starts, &last);
+    root.holds(&[&s], 0x10 * starts, &last);
     assert!(s.stop());
+    root.replays();
+}
+
+/// A start whose recording a power cut took left its lines in the log, and
+/// the ones after it read them: each replays the same.
+#[test]
+fn a_start_after_one_whose_recording_is_gone_replays_the_same() {
+    let root = Root::new(Threads::Shared(2), 1 << 40);
+    for start in 0..3 {
+        let s = root.start(Arc::new(RealDisk));
+        root.wrote(&[&s], 0x10 * (start + 1), 80);
+        assert!(s.stop());
+        if start == 1 {
+            let runs = root.dir.path().join("runs");
+            let names = std::fs::read_dir(&runs).unwrap().map(|e| e.unwrap().path());
+            std::fs::remove_dir_all(names.max().unwrap()).unwrap();
+        }
+    }
+    assert_eq!(Trace::read(&RealDisk, root.dir.path()).unwrap().unrecorded.len(), 1);
     root.replays();
 }
 
@@ -401,7 +265,7 @@ fn a_saved_rows_file_that_does_not_read_stops_its_table_alone() {
     let broken = |what: &str, code: &str, plant: &dyn Fn(&Path)| {
         let root = Root::new(Threads::Shared(2), 512 << 10);
         let s = root.start(Arc::new(RealDisk));
-        root.wrote(&s, 0x10, 400);
+        root.wrote(&[&s], 0x10, 400);
         assert!(turn_until(&s, 5_000, |_| root.newest(0).saved.is_some()), "{what}: a save");
         assert!(s.stop(), "{what}");
         let file = saves::name(&root.newest(0).saved.unwrap());
@@ -432,11 +296,11 @@ fn a_saved_rows_file_that_does_not_read_stops_its_table_alone() {
 fn a_save_that_ends_in_the_middle_of_a_load_leaves_it_be() {
     let (root, d) = (Root::new(Threads::Shared(2), 512 << 10), FaultDisk::new(who(41), &World::new()));
     let s = root.start(Arc::clone(&d) as Arc<dyn Disk>);
-    root.wrote(&s, 0x10, 400);
+    root.wrote(&[&s], 0x10, 400);
     assert!(turn_until(&s, 5_000, |_| (0..2).all(|g| root.newest(g).saved.is_some())), "a save");
     let before = [0, 1].map(|g| root.newest(g).saved.unwrap().index);
     let renames = d.pause(&[Op::Rename], "rows/rows-*.new");
-    let last = root.wrote(&s, 0x20, 400);
+    let last = root.wrote(&[&s], 0x20, 400);
     assert!(renames.arrived(), "a second save");
     let read = d.pause(&[Op::ReadAt], "rows/rows-*");
     let _ = s.call(Call::Close { resource: 1 });
@@ -447,7 +311,7 @@ fn a_save_that_ends_in_the_middle_of_a_load_leaves_it_be() {
     assert!(turn_until(&s, 5_000, |_| later(0) || later(1)), "the save ends");
     drop(read);
     assert!(turn_until(&s, 5_000, |s| s.is_open(orders) && leads(s)), "the table opens: {:?}", s.why("orders"));
-    root.holds(&s, 0x20, &last);
+    root.holds(&[&s], 0x20, &last);
     assert!(s.stop());
     assert!(halted(&root.halts).is_empty(), "{:?}", halted(&root.halts));
 }
@@ -460,20 +324,20 @@ fn a_table_lost_after_a_save_goes_on_from_its_log() {
     for threads in [Threads::One, Threads::Group] {
         let root = Root::new(threads, 512 << 10);
         let s = root.start(Arc::new(RealDisk));
-        root.wrote(&s, 0x10, 400);
+        root.wrote(&[&s], 0x10, 400);
         let saved = || (0..2).all(|g| root.newest(g).saved.is_some_and(|f| f.hold == root.newest(g).hold));
         assert!(turn_until(&s, 5_000, |_| saved()), "both groups are saved");
         let hold = root.newest(0).hold + 1;
         std::fs::write(root.folder(0).join(format!("hold-{hold}")), hold_line(0xaa, 1)).unwrap();
         // A look comes with a flush, so with a write.
-        root.wrote(&s, 0x20, 40);
+        root.wrote(&[&s], 0x20, 40);
         assert!(turn_until(&s, 10_000, |s| root.newest(0).hold > hold && leads(s)), "{:?}", s.why("orders"));
-        let last = root.wrote(&s, 0x30, 400);
-        root.holds(&s, 0x30, &last);
+        let last = root.wrote(&[&s], 0x30, 400);
+        root.holds(&[&s], 0x30, &last);
         assert!(turn_until(&s, 5_000, |_| saved()), "saved again");
         assert!(s.stop());
         let s = root.start(Arc::new(RealDisk));
-        root.holds(&s, 0x30, &last);
+        root.holds(&[&s], 0x30, &last);
         assert!(s.stop());
         assert!(halted(&root.halts).is_empty(), "{:?}", halted(&root.halts));
     }

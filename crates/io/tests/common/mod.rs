@@ -19,6 +19,7 @@ pub mod jspace;
 pub mod lrows;
 pub mod open;
 pub mod replay;
+pub mod root;
 pub mod rows;
 pub mod scratch;
 pub mod server;
