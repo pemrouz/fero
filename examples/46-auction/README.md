@@ -4,7 +4,7 @@ A lot closes by itself, and the highest bid taken before the close wins. The win
 also when the server that decides it dies at that moment.
 
 ```sh
-fero run --copies 3               # terminal 1
+fero run --servers 3              # terminal 1
 node watch.ts                     # terminal 2: every price, live
 node sell.ts teapot 100 10 60     # terminal 3: from 100, in steps of 10, for 60 seconds
 node bid.ts ann teapot            # terminal 3, once the seller is done

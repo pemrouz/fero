@@ -31,7 +31,7 @@ await check(import.meta, async (t) => {
   const leader = await servers.leader('readings/0')
   await servers.kill(leader)
   await goesOn(`after server ${leader.server} died`)
-  await servers.back(leader)
+  await servers.back(leader, 'readings')
   await goesOn(`after server ${leader.server} came back`)
 
   // How long the run took so far hangs on how soon the server came back, so the readings go on until

@@ -4,7 +4,7 @@ Several workers share a list of jobs, and each job is done once, whoever dies on
 takes a job by writing over the version it saw, so of all who try only one gets it.
 
 ```sh
-fero run --copies 3   # terminal 1
+fero run --servers 3  # terminal 1
 node worker.ts ann    # terminal 2
 node worker.ts bob    # terminal 3
 ```

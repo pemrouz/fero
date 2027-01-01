@@ -5,7 +5,7 @@ The lesson: give each kind of fact the life it needs. A message stays, "here" go
 "typing" goes after 3 seconds, and the servers keep the counts.
 
 ```sh
-fero run --copies 3       # terminal 1
+fero run --servers 3      # terminal 1
 node member.ts ann tea    # terminal 2: ann, in the room tea
 node member.ts bob tea    # terminal 3
 ```

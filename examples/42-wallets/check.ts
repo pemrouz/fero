@@ -1,5 +1,5 @@
 // Three wallets send to each other without a stop, while the server that leads their row dies and
-// comes back, twice. The second time a majority needs the one that came back. What must hold:
+// comes back with every row of theirs, twice. What must hold:
 //
 // 1. The wallets hold 300 together, at every change that is seen.
 // 2. No wallet is ever below zero, though many sends ask for more than there is.
@@ -45,7 +45,7 @@ await check(import.meta, async (t) => {
     const leader = await servers.leader('bank/1')
     await servers.kill(leader)
     await more(`after a leader died ${time}`)
-    await servers.back(leader)
+    await servers.back(leader, 'bank')
   }
   clearInterval(typing)
   await until('every send is answered', () => wallets.every((w) => answers(w.terminal).length === w.typed))

@@ -2,8 +2,7 @@
 // within 10 seconds of each death, and at the end no sale it was told of is lost, and the total
 // counts each sale on the books once.
 //
-// The first to die leads `sales/0`, and comes back. The second is another one, so from then on
-// a majority needs the one that came back: it must have caught up.
+// The first to die leads `sales/0`, and comes back. The second is the one that took it over.
 import { check, same, type Server, until } from '../lib.ts'
 
 await check(import.meta, async (t) => {
@@ -25,7 +24,7 @@ await check(import.meta, async (t) => {
 
   const first = await servers.leader('sales/0')
   await kill(first)
-  await servers.back(first)
+  await servers.back(first, 'sales')
   const others = (await servers.ls('sales')).filter((s) => s.server !== first.server)
   await kill(others.find((s) => s.leads.includes(0)) ?? others[0]!)
 

@@ -4,7 +4,7 @@ A board of lists and cards that several people edit at once. Each edit writes on
 changes, so two people can work on one card and both keep their edits.
 
 ```sh
-fero run --copies 3     # terminal 1
+fero run --servers 3    # terminal 1
 node person.ts ann      # terminal 2
 node person.ts bob      # terminal 3
 ```

@@ -50,7 +50,7 @@ await check(import.meta, async (t) => {
   for (const a of adding) await a.ends()
 
   // The paused worker and the server that died both go on.
-  await servers.back(leader)
+  await servers.back(leader, 'jobs')
   await t.run('add', ...towns('Quito'))
   await w1.sees(/ has done /)
 
