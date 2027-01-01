@@ -88,6 +88,8 @@ impl Dials {
 pub enum Error {
     /// A named refusal of SHAPES 11.7.
     Refused(Refused),
+    /// The same, of this group of a table alone.
+    Group(u16, Refused),
     /// The disk's error; also an `io::Error` of bad input
     /// (`InvalidInput`, dials that do not hold together).
     Disk(io::Error),
@@ -105,10 +107,22 @@ impl From<Refused> for Error {
     }
 }
 
+impl Error {
+    /// The error, which what was done for group `g` alone met, or, with
+    /// `None`, what was done for all.
+    #[must_use]
+    pub fn of(self, g: Option<u16>) -> Error {
+        match (self, g) {
+            (Error::Refused(r), Some(g)) => Error::Group(g, r),
+            (e, _) => e,
+        }
+    }
+}
+
 impl From<Error> for Refused {
     fn from(e: Error) -> Refused {
         match e {
-            Error::Refused(r) => r,
+            Error::Refused(r) | Error::Group(_, r) => r,
             Error::Disk(e) => e.into(),
         }
     }
@@ -117,7 +131,7 @@ impl From<Error> for Refused {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Refused(r) => write!(f, "{r}"),
+            Error::Refused(r) | Error::Group(_, r) => write!(f, "{r}"),
             Error::Disk(e) => write!(f, "disk: {e}"),
         }
     }

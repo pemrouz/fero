@@ -271,7 +271,7 @@ fn starts_at_one_moment_on_an_empty_root_all_open_it() -> Result<(), String> {
         check!(opened.len() == 1, "round {round}: opened as {opened:?}: {got:?}");
         let other = |(p, g): &(&str, Result<_, Error>)| match g {
             Ok(_) => false,
-            Err(Error::Refused(r)) => r.name != "config" || opened.iter().any(|(o, _)| o == p),
+            Err(Error::Refused(r) | Error::Group(_, r)) => r.name != "config" || opened.iter().any(|(o, _)| o == p),
             Err(Error::Disk(_)) => true,
         };
         check!(!got.iter().any(other), "round {round}: a start failed: {got:?}");

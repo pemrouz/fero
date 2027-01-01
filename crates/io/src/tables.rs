@@ -296,7 +296,7 @@ impl Tables {
     /// journal's thread then finds and tells ([`Feed::suspect`]).
     pub fn unread(&self, name: &str, g: u16, why: Error) -> bool {
         let why = match why {
-            Error::Refused(r) => r,
+            Error::Refused(r) | Error::Group(_, r) => r,
             Error::Disk(e) => Refused::journal_unreadable(format!("the table {name} does not read: {e}")),
         };
         let held = self.held(name, g);
@@ -375,15 +375,15 @@ impl Tables {
         if let Some(why) = self.state().full.get(name) {
             return Some(said("full", "disk-full", why));
         }
+        let broken = |t: &mut Table| match t {
+            Table::Broken(r) => Some(said("broken", r.name, &r.why)),
+            _ => None,
+        };
+        if let Some(why) = (0..2).find_map(|g| self.with(name, g, broken)?) {
+            return Some(why);
+        }
         (0..2).find_map(|g| {
-            let taking = self.with(name, g, |t| match t {
-                Table::Taking(_) => Ok(()),
-                Table::Broken(r) => Err(Some(said("broken", r.name, &r.why))),
-                _ => Err(None),
-            })?;
-            if let Err(broken) = taking {
-                return broken;
-            }
+            self.with(name, g, |t| matches!(t, Table::Taking(_))).filter(|taking| *taking)?;
             let h = self.takes.holder(name, g)?;
             let follows = !self.state().unread.contains(&(String::from(name), g)) && self.takes.beside(&h.record);
             let state = if follows { "followed" } else { "held" };
@@ -533,7 +533,11 @@ impl Tables {
             let hold = held.hold();
             // No look tells its loss from here, and no save of it is named.
             held.watch.lose(|| ());
-            self.takes.let_go([&*hold], upto.max(hold.start.own_from - 1))?;
+            match self.takes.let_go([&*hold], upto.max(hold.start.own_from - 1)) {
+                // With no room to say so, it takes the group back.
+                Err(e) if full(&e) => {}
+                done => done?,
+            }
         }
         self.feed.left(name, [g].into_iter());
         drop(held);
@@ -559,10 +563,17 @@ impl Tables {
                 Ok(Some(taken)) => self.taken(name, taken),
                 Err(Error::Disk(e)) if full(&e) => {
                     self.full(name, Some(&e));
-                    groups.iter().for_each(|&g| waiting(g, Some(Waits::default())));
+                    let free = groups.iter().filter(|&&g| self.takes.holder(name, g).is_none());
+                    free.for_each(|&g| waiting(g, Some(Waits::default())));
                     thread::sleep(AGAIN);
                 }
                 Err(Error::Refused(r)) => self.put(name, groups.iter().map(|&g| (g, Table::Broken(r.clone())))),
+                // The next pass goes on with its table's other, once founded.
+                Err(Error::Group(g, r)) => {
+                    let whole = !self.takes.apart || matches!(self.takes.kept(name), Ok(None));
+                    let broken = if whole { groups } else { vec![g] };
+                    self.put(name, broken.into_iter().map(|g| (g, Table::Broken(r.clone()))));
+                }
                 Err(Error::Disk(e)) => {
                     let r = Refused::dir_condemned(format!("the take of the table {name}: {e}"));
                     self.put(name, groups.iter().map(|&g| (g, Table::Stopped(r.clone()))));

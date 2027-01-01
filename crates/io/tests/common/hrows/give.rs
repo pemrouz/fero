@@ -6,8 +6,10 @@
 use wire::answer::DONE;
 use wire::code::{MOVED, NO_LEADER, RETRY};
 
+use super::super::client::{self, Client};
 use super::super::scratch::founded;
 use super::follow::{codes, each, held, rows, settled, OWN, TABLES};
+use super::fresh::point;
 use super::sweeps::held_by_the_next;
 use super::*;
 
@@ -15,6 +17,8 @@ pub const GIVE_ROWS: &[(&str, Row)] = &[
     ("a_group_moves_to_a_new_server_under_load", a_group_moves_to_a_new_server_under_load),
     ("new_servers_have_their_share_and_no_more", new_servers_have_their_share_and_no_more),
     ("a_group_given_comes_back_while_its_asker_hangs", a_group_given_comes_back_while_its_asker_hangs),
+    ("asks_wait_for_a_group_s_next_holder_and_no_longer", asks_wait_for_a_group_s_next_holder_and_no_longer),
+    ("a_group_that_does_not_read_breaks_alone", a_group_that_does_not_read_breaks_alone),
     (
         "a_server_killed_as_a_group_moves_loses_no_answered_write",
         a_server_killed_as_a_group_moves_loses_no_answered_write,
@@ -133,6 +137,76 @@ fn a_group_given_comes_back_while_its_asker_hangs() -> Result<(), String> {
     check!(settled(&[(&a, na), (&b, nb)])? == had, "the rows changed as the group moved");
     check!(rows(&b, nb) == had && a.stop() && b.stop(), "a stop is not clean");
     kept(r, TABLE, &[(FIRST, answered)])
+}
+
+/// The asker holds the group and has yet to lead it: its last holder sends a
+/// client there, and the asker sends it nowhere, or it would go round between
+/// the two. A fresh point of the last holder's app, asked then, is reached as
+/// soon as the asker leads.
+fn asks_wait_for_a_group_s_next_holder_and_no_longer() -> Result<(), String> {
+    let (root, world) = (Scratch::new(), World::new());
+    let (r, da) = (root.path(), FaultDisk::new(who(41), &world));
+    let a = evens(r, &da, 41, 50)?;
+    let na = open(&a.s, TABLE);
+    check!(turn(&[&a], 10_000, || a.holds(na)), "the first server never holds the table");
+    let db = FaultDisk::after(&da, who(42));
+    let holds = db.pause(&[Op::RemoveFile], "1/hold-1");
+    let b = evens(r, &db, 42, 50)?;
+    let nb = open(&b.s, TABLE);
+    check!(turn(&[&a, &b], 5_000, || holds.try_arrived()), "the second server never takes a group");
+    for (u, want) in [(&a, MOVED), (&b, RETRY)] {
+        let mut c = Client::new(&u.host);
+        let mut told = |ask: u64| {
+            let mut m = Vec::new();
+            client::write(&mut m, ask, 1, 1);
+            c.send(&client::sealed(&m));
+            turn(&[&a, &b], 1_000, || !c.codes(ask).is_empty());
+            c.codes(ask)
+        };
+        // Each hears of the take a moment after it.
+        check!((1..=100).any(|ask| told(ask) == [want]), "{} tells a client {:?}, not {want}", u.host, told(101));
+    }
+    let asked = Instant::now();
+    let reached = thread::scope(|s| {
+        s.spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            holds.go();
+        });
+        point(&a, na)
+    });
+    let took = asked.elapsed();
+    check!(reached == Some(true) && took < Duration::from_millis(700), "a fresh point: {reached:?} after {took:?}");
+    check!(turn(&[&a, &b], 5_000, || b.s.is_open(nb) && b.leads(1)), "the second server never leads");
+    check!(a.stop() && b.stop(), "a stop is not clean");
+    Ok(())
+}
+
+/// Each of two servers holds one group of a table, and a third follows both.
+/// One dies, and the `start` it leaves does not read: its group is broken for
+/// the others, and the table's other group goes on, held by the one that had
+/// it and then by the third.
+fn a_group_that_does_not_read_breaks_alone() -> Result<(), String> {
+    let (root, world) = (Scratch::new(), World::new());
+    let (r, da) = (root.path(), FaultDisk::new(who(41), &world));
+    let a = evens(r, &da, 41, 50)?;
+    let na = open(&a.s, TABLE);
+    check!(turn(&[&a], 10_000, || a.holds(na)), "the first server never holds the table");
+    let b = evens(r, &FaultDisk::after(&da, who(42)), 42, 50)?;
+    open(&b.s, TABLE);
+    check!(turn(&[&a, &b], 5_000, || b.leads(1) && a.leads(0)), "no group moves: {:?}", held_of(r));
+    let c = evens(r, &FaultDisk::after(&da, who(43)), 43, 50)?;
+    let nc = open(&c.s, TABLE);
+    check!(turn(&[&a, &b, &c], 5_000, || c.s.is_open(nc)), "the third server's open waits");
+    let start = format!("start-2-{}", hold_word(r, TABLE, 1, 2)?);
+    fs::write(group(r, TABLE, 1).join(start), "no start").map_err(|e| e.to_string())?;
+    b.die(&world);
+    let broken = |u: &Up| u.s.why(TABLE).is_some_and(|why| why.starts_with("broken\njournal-unreadable\n"));
+    check!(turn(&[&a, &c], 5_000, || broken(&c)), "the third server finds nothing broken: {:?}", c.s.why(TABLE));
+    check!(a.leads(0), "the first server lost the group it holds");
+    check!(a.stop(), "a stop is not clean");
+    check!(turn(&[&c], 5_000, || c.leads(0)), "the group that reads is nobody's: {:?}", held_of(r));
+    check!(broken(&c) && c.stopped().is_empty() && c.stop(), "a stop is not clean");
+    Ok(())
 }
 
 /// Either server killed at a call of its disk while the group moves between

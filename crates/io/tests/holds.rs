@@ -54,6 +54,16 @@ fn a_group_given_comes_back_while_its_asker_hangs() {
 }
 
 #[test]
+fn asks_wait_for_a_group_s_next_holder_and_no_longer() {
+    row("asks_wait_for_a_group_s_next_holder_and_no_longer");
+}
+
+#[test]
+fn a_group_that_does_not_read_breaks_alone() {
+    row("a_group_that_does_not_read_breaks_alone");
+}
+
+#[test]
 fn a_server_killed_as_a_group_moves_loses_no_answered_write() {
     row("a_server_killed_as_a_group_moves_loses_no_answered_write");
 }

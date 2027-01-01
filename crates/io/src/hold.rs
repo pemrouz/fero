@@ -137,9 +137,21 @@ enum Tried {
 }
 
 /// What a take read: the table's id as group 0's newest `start` marks it,
-/// and of each group its newest `start`, the ranges to name again, and its
-/// log.
-type Groups = (Table, Vec<(Option<Start>, Vec<Range>, Log)>);
+/// and each group.
+type Groups = (Table, Vec<Stood>);
+
+/// Of one group: its newest `start`, the ranges to name again, and its log.
+type Stood = (Option<Start>, Vec<Range>, Log);
+
+/// What the newest `start` of group `g` names: its saved rows, the ranges of
+/// its lines, and of these what is read.
+struct Named {
+    g: u16,
+    start: Option<Start>,
+    saved: Option<SavedRows>,
+    lines: Vec<Range>,
+    past: Vec<Range>,
+}
 
 /// Where a group's rows are read from.
 #[derive(Debug, Default)]
@@ -340,11 +352,6 @@ impl Takes {
         Ok(true)
     }
 
-    /// Notes that this start no longer holds `table`.
-    pub fn forget(&self, table: &str) {
-        self.held.lock().unwrap_or_else(PoisonError::into_inner).retain(|(_, t)| t != table);
-    }
-
     /// Takes those of `groups` of `table` that are free (the module's page),
     /// one call a try: `None` when none was, after a wait at `pace`, which is
     /// kept from call to call, or when the take was beaten.
@@ -360,14 +367,6 @@ impl Takes {
             let why = format!("no table is named {table}: data/{table} is fero's own (DISK 2.1)");
             return Err(Refused::config(why).into());
         }
-        let taken = self.taking(table, groups, pace, says);
-        if taken.is_err() {
-            self.forget(table);
-        }
-        taken
-    }
-
-    fn taking(&self, table: &str, groups: &[u16], pace: &mut Pace, says: Says<'_>) -> Result<Option<Taken>, Error> {
         // Again once beaten: a table's folder may be deleted under a wait,
         // which the try after it finds, or under these.
         if !std::mem::take(&mut pace.waited) && !(self.make(table)? && self.claim(table)?) {
@@ -428,7 +427,7 @@ impl Takes {
         let (mut whole, mut followed) = (!self.apart, true);
         for &g in groups {
             if g > 0 && !whole {
-                whole = self.kept(table).is_none();
+                whole = self.kept(table).map_err(|e| e.of(Some(g)))?.is_none();
             }
             if whole && g > 0 && made.is_empty() {
                 // Who holds group 0 takes this one.
@@ -437,7 +436,7 @@ impl Takes {
                 followed = false;
                 continue;
             }
-            match self.hold(table, g, whole, made, pace, says)? {
+            match self.hold(table, g, whole, made, pace, says).map_err(|e| e.of(Some(g)))? {
                 Tried::Made => {
                     pace.held(g);
                     (says.waiting)(g, None);
@@ -449,10 +448,18 @@ impl Takes {
         Ok(if made.is_empty() { Tried::Waits(followed) } else { Tried::Made })
     }
 
-    /// The id of `table`, once group 0's newest `start` keeps it. What does
-    /// not read is found by the take.
-    fn kept(&self, table: &str) -> Option<[u8; 16]> {
-        kept(self.newest(table, &self.folder(table, 0), u64::MAX).ok()??.table)
+    /// The id of `table`, once group 0's newest `start` keeps it.
+    pub(crate) fn kept(&self, table: &str) -> Result<Option<[u8; 16]>, Error> {
+        let mut missed = None;
+        loop {
+            match self.newest(table, &self.folder(table, 0), u64::MAX) {
+                Ok(start) => return Ok(start.and_then(|s| kept(s.table))),
+                Err(Lack::Stop(e)) => return Err(e),
+                // Deleted since the list, by the take of a newer hold.
+                Err(Lack::Missing(file)) if missed.as_ref() == Some(&file) => return Err(missing(table, &file)),
+                Err(Lack::Missing(file)) => missed = Some(file),
+            }
+        }
     }
 
     /// The file that says this root holds a copy of `table` (DISK 2.9).
@@ -557,7 +564,7 @@ impl Takes {
                     Judged::Live(address) if !whole || made.is_empty() => {
                         // What does not read is found by the take.
                         let s = self.standing(table, g).ok().flatten();
-                        let follows = s.and_then(|_| self.kept(table));
+                        let follows = s.and_then(|_| self.kept(table).ok()?);
                         let followed = follows.is_some();
                         pace.held(g);
                         (says.waiting)(g, Some(Waits { address, follows }));
@@ -567,7 +574,7 @@ impl Takes {
                 }
             }
             // Nobody's turn comes before a table is founded.
-            let shared = || !whole && self.kept(table).is_some();
+            let shared = || !whole && matches!(self.kept(table), Ok(Some(_)));
             if shared() && pace.turn(g, self.dials.turn_ns) && !(says.mine)(g) {
                 return Ok(Tried::Waits(false));
             }
@@ -633,22 +640,22 @@ impl Takes {
         table: &str,
         made: &[Made],
         own_from: u64,
-        mut early: Option<Result<Groups, Lack>>,
+        mut early: Option<Result<Groups, (Option<u16>, Lack)>>,
     ) -> Result<Option<Vec<(Start, Log)>>, Error> {
         let mut missed = None;
         loop {
             let groups: Vec<_> = made.iter().map(|m| (m.group, at(&m.folder), m.n)).collect();
             match early.take().unwrap_or_else(|| self.read_groups(table, &groups)) {
                 Ok(read) => return self.write(table, made, read, own_from),
-                Err(Lack::Stop(e)) => return Err(e),
+                Err((g, Lack::Stop(e))) => return Err(e.of(g)),
                 // A taker above may have deleted it: a look, then the
                 // newest `start` read again.
-                Err(Lack::Missing(file)) => {
+                Err((g, Lack::Missing(file))) => {
                     if !self.looks(made.iter().map(|m| &m.eye))? {
                         return Ok(None);
                     }
                     if missed.as_ref() == Some(&file) {
-                        return Err(missing(table, &file));
+                        return Err(missing(table, &file).of(g));
                     }
                     missed = Some(file);
                 }
@@ -670,74 +677,87 @@ impl Takes {
     }
 
     /// Steps 2 and 3 for `groups`, each its number, its folder and its hold:
-    /// its newest `start` below the hold, the head of the saved rows it
-    /// names, and of the ranges it names with its holder's lines, the rows of
-    /// those past the saved rows' mark; each log file read flushed.
-    fn read_groups(&self, table: &str, groups: &[(u16, PathBuf, u64)]) -> Result<Groups, Lack> {
-        let mut heads = Vec::new();
+    /// what its newest `start` below the hold names, and the rows of its
+    /// lines past the saved rows' mark; each log file read flushed. Why not
+    /// comes with the one group whose read says so.
+    fn read_groups(&self, table: &str, groups: &[(u16, PathBuf, u64)]) -> Result<Groups, (Option<u16>, Lack)> {
+        let one = |g: u16| move |lack: Lack| (Some(g), lack);
         // The table's id is group 0's to say, which another start may hold.
-        let mut mark = match groups.first() {
-            Some((1.., ..)) => self.newest(table, &self.folder(table, 0), u64::MAX)?.map_or(Table::None, |s| s.table),
-            _ => Table::None,
-        };
-        for &(g, ref folder, top) in groups {
-            let s = self.newest(table, folder, top)?;
-            // Deleted since this take's makes: by the holder above it, or by
-            // an `rm -rf` under way.
-            if s.is_none() && self.noted(table)? {
-                return Err(Lack::missing(&self.folder(table, g).join("start-*")));
-            }
-            if g == 0 {
-                mark = s.as_ref().map_or(Table::None, |s| s.table);
-            }
-            // With no id yet the table has no row to read.
-            let (mut saved, mut lines) = (None, Vec::new());
-            if let (Some(s), Some(resource)) = (s.as_ref(), id_of(mark)) {
-                let group = wire::tape::Group { resource, group: g };
-                let find = |f| SavedRows::find(&*self.disk, folder, f, group, self.member);
-                saved = s.saved.map(find).transpose()?;
-                lines = ranges_of(s, let_go_of(&*self.disk, folder, s.hold)?);
-            }
-            heads.push((g, s, saved, lines));
+        let mut mark = Table::None;
+        if let Some(&(g @ 1.., ..)) = groups.first() {
+            let start = self.newest(table, &self.folder(table, 0), u64::MAX).map_err(one(g))?;
+            mark = start.map_or(Table::None, |s| s.table);
         }
-        let past = |saved: &Option<SavedRows>, lines: &Vec<Range>| {
-            saved.as_ref().and_then(|s| after(lines, s.place())).unwrap_or_else(|| lines.clone())
-        };
-        let mut reads = Reads::of(heads.iter().flat_map(|(_, _, saved, lines)| past(saved, lines)).collect());
-        let mut out = Vec::new();
-        for (g, s, saved, lines) in heads {
-            let (Some(id), read) = (id_of(mark), past(&saved, &lines)) else {
-                out.push((s, Vec::new(), Log { rows: Some(Vec::new()), ..Log::default() }));
-                continue;
-            };
-            // The lines the saved rows stand for are named again, unread,
-            // and the ones the mark is in, whatever they hold after it.
-            let (mut named, mut files, mut rows) = (Vec::new(), Vec::new(), Vec::new());
-            let below = lines.len() - read.len();
-            for r in &lines[..below] {
-                named.push(*r);
-                files.extend(by_file(self, r)?);
-            }
-            for (whole, r) in lines[below..].iter().zip(&read) {
-                self.sound(r.word)?;
-                let (got, last) = reads.read((&*self.disk, &self.log(), self.member), r, id, g)?;
-                // Any other range that holds none of the group's rows is not
-                // named again.
-                if !got.is_empty() || whole != r {
-                    let whole = Range { hi: last, ..*whole };
-                    named.push(whole);
-                    files.extend(by_file(self, &whole)?);
-                }
-                rows.extend(got);
-            }
-            let index = saved.as_ref().map_or(0, |s| s.file.index);
-            chained((id, g), (index, index), &rows)?;
-            out.push((s, named, Log { rows: Some(rows), files, saved: saved.map(Arc::new) }));
+        let mut named = Vec::new();
+        for of in groups {
+            named.push(self.named(table, of, &mut mark).map_err(one(of.0))?);
         }
+        let mut reads = Reads::of(named.iter().flat_map(|n| n.past.clone()).collect());
+        let read = |n: Named| {
+            let g = n.g;
+            self.rows_of(n, id_of(mark), &mut reads).map_err(one(g))
+        };
+        let out = named.into_iter().map(read).collect::<Result<_, _>>()?;
         for h in &reads.files {
-            self.disk.sync_data(h).map_err(|e| self.condemn(&format!("a flush of a log file read failed: {e}")))?;
+            let bad = |e| self.condemn(&format!("a flush of a log file read failed: {e}"));
+            self.disk.sync_data(h).map_err(|e| (None, bad(e).into()))?;
         }
         Ok((mark, out))
+    }
+
+    /// What the newest `start` of group `g` names, its folder and its hold
+    /// with it; `mark` is the table's id, which group 0's says.
+    fn named(&self, table: &str, (g, folder, top): &(u16, PathBuf, u64), mark: &mut Table) -> Result<Named, Lack> {
+        let (g, start) = (*g, self.newest(table, folder, *top)?);
+        // Deleted since this take's makes: by the holder above it, or by an
+        // `rm -rf` under way.
+        if start.is_none() && self.noted(table)? {
+            return Err(Lack::missing(&self.folder(table, g).join("start-*")));
+        }
+        if g == 0 {
+            *mark = start.as_ref().map_or(Table::None, |s| s.table);
+        }
+        // With no id yet the table has no row to read.
+        let (mut saved, mut lines) = (None, Vec::new());
+        if let (Some(s), Some(resource)) = (start.as_ref(), id_of(*mark)) {
+            let group = wire::tape::Group { resource, group: g };
+            let find = |f| SavedRows::find(&*self.disk, folder, f, group, self.member);
+            saved = s.saved.map(find).transpose()?;
+            lines = ranges_of(s, let_go_of(&*self.disk, folder, s.hold)?);
+        }
+        let past = saved.as_ref().and_then(|s| after(&lines, s.place())).unwrap_or_else(|| lines.clone());
+        Ok(Named { g, start, saved, lines, past })
+    }
+
+    /// The rows of the group `n` is of, whose table is `id`.
+    fn rows_of(&self, n: Named, id: Option<[u8; 16]>, reads: &mut Reads) -> Result<Stood, Lack> {
+        let Named { g, start, saved, lines, past } = n;
+        let Some(id) = id else {
+            return Ok((start, Vec::new(), Log { rows: Some(Vec::new()), ..Log::default() }));
+        };
+        // The lines the saved rows stand for are named again, unread, and the
+        // ones the mark is in, whatever they hold after it.
+        let (mut named, mut files, mut rows) = (Vec::new(), Vec::new(), Vec::new());
+        let below = lines.len() - past.len();
+        for r in &lines[..below] {
+            named.push(*r);
+            files.extend(by_file(self, r)?);
+        }
+        for (whole, r) in lines[below..].iter().zip(&past) {
+            self.sound(r.word)?;
+            let (got, last) = reads.read((&*self.disk, &self.log(), self.member), r, id, g)?;
+            // Any other range that holds none of the group's rows is not
+            // named again.
+            if !got.is_empty() || whole != r {
+                let whole = Range { hi: last, ..*whole };
+                named.push(whole);
+                files.extend(by_file(self, &whole)?);
+            }
+            rows.extend(got);
+        }
+        let index = saved.as_ref().map_or(0, |s| s.file.index);
+        chained((id, g), (index, index), &rows)?;
+        Ok((start, named, Log { rows: Some(rows), files, saved: saved.map(Arc::new) }))
     }
 
     /// The newest `start` of `folder` at or below hold `n`, read; `None`

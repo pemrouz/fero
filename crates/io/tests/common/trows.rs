@@ -1025,7 +1025,6 @@ fn a_folder_two_names_share_is_refused_config_naming_both() -> Result<(), String
     );
     check!(!names(root.path(), 0).contains(&String::from("hold-2")), "the refused take made a hold");
     let_go(&a, &ta, 0)?;
-    a.forget(TABLE);
     let b = takes(root.path(), 0xb, Arc::new(RealDisk));
     match take_table(&b, "Orders", &|| Some(1), &|_| {}) {
         Err(e) if both(&e) => {}

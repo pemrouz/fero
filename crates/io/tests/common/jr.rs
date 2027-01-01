@@ -251,7 +251,7 @@ pub fn booted(o: &Opened) -> Result<Booted, String> {
 /// The takes, which must refuse; the refusal.
 pub fn refused(o: &Opened) -> Result<Refused, String> {
     match boot_of(o) {
-        Err(Error::Refused(r)) => Ok(r),
+        Err(Error::Refused(r) | Error::Group(_, r)) => Ok(r),
         Err(Error::Disk(e)) => Err(format!("a take failed on the disk: {e}")),
         Ok(b) => Err(format!("the takes gave rows to chain {:?}", b.rows.last().map(|r| r.chain))),
     }
@@ -265,7 +265,7 @@ pub fn refusals(o: &Opened) -> Result<Vec<Option<Refused>>, String> {
     for (name, _) in TABLES {
         match take_table(&o.takes, name, &|| o.own_from(), &|_| {}) {
             Ok(_) => out.push(None),
-            Err(Error::Refused(r)) => out.push(Some(r)),
+            Err(Error::Refused(r) | Error::Group(_, r)) => out.push(Some(r)),
             Err(Error::Disk(e)) => return Err(format!("the take of {name} failed on the disk: {e}")),
         }
     }
