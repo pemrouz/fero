@@ -58,7 +58,7 @@ use ::io::room::Room;
 use ::io::server::Server;
 use ::io::tables::Tables;
 use common::client::{head, hello, part, sealed, write_under, Client, Frames};
-use common::fault::FaultDisk;
+use common::fault::{FaultDisk, Op as Touch};
 use common::jr::{mark, send, Machine, Opened, Rows, GA, GB, TABLES};
 use common::replay::{replay_dir, Replayed};
 use common::server::{halted, leads, open, opts, ports, turn_all, Halts};
@@ -315,7 +315,7 @@ fn a_long_log_is_read_about_once_whatever_its_pieces() {
         mark(&j, rows.next - 1).unwrap();
     }
     let calls = |up: bool| {
-        let (before, mut pieces) = (disk.calls(), 0);
+        let (before, mut pieces) = (disk.log().len(), 0);
         let (mut next, mut last) = (1, 160);
         while next <= last {
             let read = match up {
@@ -327,11 +327,12 @@ fn a_long_log_is_read_about_once_whatever_its_pieces() {
             pieces += 1;
         }
         assert_eq!(pieces, 16, "ten entries of 100 KiB a piece");
-        disk.calls() - before
+        // The table's hold is kept beside them, by the clock.
+        disk.log()[before..].iter().filter(|c| !matches!(c.op, Touch::ReadSmall | Touch::SetModified)).count()
     };
     let (up, down) = (calls(true), calls(false));
-    // The look over it is a call a megabyte, and a piece five or so.
-    assert!(up <= 120 && down <= 120, "{up} calls up, {down} down");
+    // The look over it is a call a megabyte, and a piece three.
+    assert!(up <= 80 && down <= 80, "{up} calls up, {down} down");
     j.stop();
 }
 
