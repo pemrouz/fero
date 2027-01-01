@@ -433,17 +433,26 @@ impl Links {
     /// below the ring.
     fn walk_ring(&mut self, link: LinkId, sub: u64, fx: &mut Effects) {
         let Some(no) = self.subs.get(&(link, sub)).map(|s| s.group) else { return };
-        let Some((first, mut n)) = self.groups.get(&no).map(|g| (g.ring.first(), g.ring.end())) else { return };
+        let mut n = u64::MAX;
         // An entry at a time, so a start found near now costs no more.
-        while n > first {
-            n -= 1;
-            let Some(e) = self.groups.get(&no).and_then(|g| g.ring.get(n)).cloned() else { break };
+        while let Some(e) = self.ring_below(link, sub, n) {
+            n = e.n;
             if let Some(found) = self.walk_one(link, sub, e.index, (&e.batch, Some(e.checked))) {
                 return self.found(link, sub, found, fx);
             }
         }
         let to = self.groups.get(&no).map_or(0, Group::log_to);
         self.ask_log(link, sub, to, Ask::Top, fx);
+    }
+
+    /// The ring's newest entry under number `n` that the walk has to read: of
+    /// the lens's slot, but any for a place's start, which an index names.
+    fn ring_below(&self, link: LinkId, sub: u64, n: u64) -> Option<Rc<Entry>> {
+        let s = self.subs.get(&(link, sub))?;
+        let r = s.read.as_ref()?;
+        let find = r.seek.as_ref()?.find;
+        let slot = r.slot.filter(|_| matches!(find, Find::Back(_) | Find::Version(_) | Find::Whole(_)));
+        self.groups.get(&s.group)?.ring.below(n, slot).cloned()
     }
 
     /// Asks the log below `to`: its top part, or the entries from an index.
@@ -934,13 +943,17 @@ impl Links {
         }
         let mut runs = Vec::new();
         let mut ends = r.reached(g.applied.unwrap_or(0), g.seen(s.key_slot));
-        for e in g.ring.from(s.next).filter(|_| live) {
+        // An end at a place of its slot is met by a batch of the slot alone.
+        let slot = r.slot.filter(|_| matches!(r.end, End::Past(_) | End::After(_)));
+        for e in g.ring.touching(s.next, slot).filter(|_| live) {
             let Ok(b) = open(&e.batch, e.checked) else { return };
             if r.past_end(&b, e.index, g.mask) {
                 ends = true;
                 break;
             }
-            runs.extend(Run::of(s, e, g));
+            if r.slot.is_none_or(|s| e.touches(s)) {
+                runs.extend(Run::of(s, e, g));
+            }
         }
         if ends {
             runs.into_iter().for_each(|run| self.enqueue(link, sub, Item::Run(run)));

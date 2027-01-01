@@ -136,7 +136,7 @@ impl Run {
     /// How many bytes its records take.
     pub(crate) fn records_len(&self) -> u64 {
         match self {
-            Run::Whole(e) => e.records_len,
+            Run::Whole(e) => e.records_len(),
             Run::Part(p) => len64(&p.records),
         }
     }
