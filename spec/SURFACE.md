@@ -5,7 +5,7 @@ This page is the design of slice 4, "the read surface" in [slices.json](slices.j
 The page says what is true now. The longer text it was cut from, with how each part came to be, is at `git show cb7cfd4d:spec/SURFACE.md`, under the same section numbers.
 
 - **Built**, each with its picks and tests: section 6's list.
-- **Not built yet**: smaller gaps of the judge (2.1), `data`'s build digest as the fold version (2.2), the hold of a method that acts alone (2.17), what only a server knows in `f.cluster`, and the memory guard's end on a server (2.8), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
+- **Not built yet**: smaller gaps of the judge (2.1), `data`'s build digest as the fold version (2.2), the hold of a method that acts alone (2.17), what only a server knows in `f.cluster`, and the memory guard's end on a server (2.8), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15).
 
 Section 6 has the order of the rest, 7.2 the builder's open points and 7.3 the owner's.
 
@@ -197,7 +197,7 @@ The whole must pass `data`'s own pins before slice 4 closes. `data`'s STATUS, "O
 
 ### 2.16 The ladder and the tour
 
-**Built, in part.** The ladder is [examples/](../examples/README.md): one lesson a rung, each with a check that ends `ok`, and one script that runs them all. Its page lists the rungs, and what each one not there yet waits on. **Not built yet:** the code of the API tour (API-TOUR.md, sections 1 to 2.14) run as written, what a later slice brings skipped by name.
+**Built.** The ladder is [examples/](../examples/README.md): one lesson a rung, each with a check that ends `ok`, and one script that runs them all. Its page lists the rungs, and what each one not there yet waits on. The tour is [examples/tour/](../examples/tour/README.md): the code of API-TOUR.md's sections 1 to 2.10 on a live server, each line held to what it gives, with the decision named where one has changed a line since. What a later slice brings is left out by name (`view`, `pages`, `fold`, the operators, `lookup`, `scan()`, `derive` over a view).
 
 ### 2.17 A method acts alone (V5-69)
 
@@ -887,6 +887,7 @@ Each step has a short code, which comments, tests and other pages use.
 - A10, all but the row below: `f.cluster`, a client's and a server's ([CLUSTER.md](CLUSTER.md)), and what a process may hold ([MEMORY.md](MEMORY.md)).
 - A11, all but the row below: a test world for an app's own tests, its shuffle, and the rows it begins with ([WORLD.md](WORLD.md)).
 - A13: a row, a room or a field as it was ([PAST.md](PAST.md)), and a deriver's rows.
+- A16: the ladder and the tour (2.16).
 - AD, in `data` 5 (2.15), all but the schedule version's raise: the lens, paths found by key, two levels, bytes a row, owned views, the commit object and versions in the diff, three fixes and the build id. fero pins it in [tools/data.mjs](../tools/data.mjs).
 
 **Not built yet:**
@@ -906,7 +907,6 @@ Each step has a short code, which comments, tests and other pages use.
 | A12 | the browser (2.11): fan-out over WebSocket read on the laptop | [BROWSER.md](BROWSER.md) 5, B1 and B2 | nothing |
 | A14 | `fero.drop` (2.13) | `drop`; SC-13's drop clause | slice 2's home log and store |
 | A15 | the debugger's recordings half (2.14) | `debug/check.mjs`; OPS-04's pin; the early tool's tests kept in `debug/` | A9 |
-| A16 | the ladder and the tour (2.16) | the ladder's script ends `ok`; a browser tab live on a row | A1 to A15 |
 | A17 | the slice's end: each rule's switch turns a named test red, for at least 85 % of them (section 4); the map, the simplify review | the pins on the laptop, and every earlier pin again | all |
 
 A2 and A5 need nothing of each other. A15 can run beside A10 to A14 once A9 is done.
@@ -951,7 +951,7 @@ Closed, and still cited by number:
 
 ### 7.3 Owner points
 
-Each is asked before the step it names, A16 if it names none. Where something is built, it stays as built until the owner answers.
+Each is asked before the step it names, A17 if it names none. Where something is built, it stays as built until the owner answers.
 
 - **2. `fero.drop`'s words** (2.13). A handle of a dropped resource ends with `closed` and `ended`, codes that exist, and a hint that names the drop (V5-64). A handle's own `close()` gives the same codes, so an app tells the two apart only by the hint. The other way is a code of its own, such as `dropped`. Before A14.
 - **3. The words of the room's size rule**: "one batch", 1 MiB, refused `room-too-large`. Built so (5.9).
