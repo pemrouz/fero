@@ -17,8 +17,8 @@ pub struct Naps {
 
 #[derive(Debug, Default)]
 struct Woken {
-    /// Until when a take looks again after a millisecond.
-    soon: u64,
+    /// When the record of a start followed last closed.
+    ended: Option<u64>,
     /// How often the takes were woken.
     count: u64,
 }
@@ -52,15 +52,12 @@ impl Pace {
 }
 
 impl Naps {
-    /// How long after its record closed a holder may still look live, at
-    /// most: a process that ends closes its files first.
-    const SOON_NS: u64 = 100_000_000;
     /// The shortest nap.
     const LEAST_NS: u64 = 1_000_000;
 
     /// The record of a start followed closed (DISK 2.13): the takes look now.
     pub(crate) fn ended(&self) {
-        self.woken.lock().unwrap_or_else(PoisonError::into_inner).soon = clock::steady_ns() + Self::SOON_NS;
+        self.woken.lock().unwrap_or_else(PoisonError::into_inner).ended = Some(clock::steady_ns());
         self.wake();
     }
 
@@ -70,14 +67,22 @@ impl Naps {
         self.wakes.notify_all();
     }
 
+    /// The longest nap `since` nanoseconds after the record of a start closed.
+    /// A process that ends closes its files first, and may look live until it
+    /// is gone: the longer that takes, the longer each nap.
+    fn most(since: u64) -> u64 {
+        (since / 8).max(Self::LEAST_NS)
+    }
+
     /// A wait of `ns` at most.
     pub(crate) fn nap(&self, pace: &mut Pace, ns: u64) {
         let woken = self.woken.lock().unwrap_or_else(PoisonError::into_inner);
-        let ns = if clock::steady_ns() < woken.soon { ns.min(Self::LEAST_NS) } else { ns };
+        let ns = woken.ended.map_or(ns, |at| ns.min(Self::most(clock::steady_ns().saturating_sub(at))));
         let heard = |w: &mut Woken| w.count == pace.heard;
         let woken = self.wakes.wait_timeout_while(woken, Duration::from_nanos(ns), heard);
         pace.heard = woken.unwrap_or_else(PoisonError::into_inner).0.count;
     }
+
     /// A try found a live holder at each group: the wait before the next,
     /// `poll` while all are `followed`. One that cannot be followed yet may be
     /// making its first `start`: the next look is soon, and each after it
@@ -88,5 +93,44 @@ impl Naps {
         pace.soon = if followed { 0 } else { pace.soon.saturating_mul(2).max(Self::LEAST_NS).min(poll) };
         let turn = pace.turns.iter().flatten().min().map_or(poll, |t| t.saturating_sub(clock::steady_ns()));
         self.nap(pace, if followed { poll } else { pace.soon.min(turn) });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A holder's record closed, and the holder looks live for `dies` more
+    /// milliseconds: how long after that a take has looked, and how often it
+    /// looked until then.
+    fn late(dies: u64) -> (u64, u32) {
+        let (mut at, mut looks) = (0, 0);
+        while at < dies * Naps::LEAST_NS {
+            at += Naps::most(at).min(500 * Naps::LEAST_NS);
+            looks += 1;
+        }
+        (at / Naps::LEAST_NS - dies, looks)
+    }
+
+    #[test]
+    fn a_holder_slow_to_die_is_found_dead_soon() {
+        for dies in [1, 5, 30, 300, 2_000] {
+            let (after, looks) = late(dies);
+            assert!(after <= dies / 8 + 1 && looks <= 60, "one that takes {dies} ms: {after} ms after, {looks} looks");
+        }
+    }
+
+    #[test]
+    fn a_take_naps_as_long_as_it_says_until_a_record_closes() {
+        let (naps, mut pace, poll) = (Naps::default(), Pace::default(), 20_000_000);
+        let nap = |pace: &mut Pace| {
+            let from = clock::steady_ns();
+            naps.nap(pace, poll);
+            clock::steady_ns() - from
+        };
+        assert!(nap(&mut pace) >= poll);
+        naps.ended();
+        assert!(nap(&mut pace) < poll, "woken");
+        assert!(nap(&mut pace) < poll, "and the next is short");
     }
 }
