@@ -55,7 +55,7 @@ use crate::full_machines::Changes;
 use crate::full_threads::Setting;
 use crate::num::{ix, ix64, len32, len64};
 use crate::rng::{mix, Rng};
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 use kernel::{Back, NodeIn, Restore, Row, RowBody};
 use wire::ask::{Ask, AskKind, Item, Write};
@@ -151,6 +151,9 @@ pub struct Disk {
     /// The restores waiting for the mark, in the order asked: each its
     /// thread, the chain number the mark must reach, and what it asks.
     waiting: Vec<Asked>,
+    /// The tables this disk was told to free (spec/DROP.md 4): none of
+    /// their rows is written again (`dropped-freed`).
+    freed: BTreeSet<[u8; 16]>,
 }
 
 /// A restore a kernel thread asked: the thread, the chain number the
@@ -201,9 +204,21 @@ impl Disk {
     /// Rows a step handed out, written.
     pub fn wrote(&mut self, rows: &[Row]) {
         for row in rows {
+            assert!(
+                !self.freed.contains(&row.group.resource),
+                "monitor: dropped-freed: a row of group {} is written to a table freed here",
+                row.group.group
+            );
             self.written.entry((row.group.resource, row.group.group)).or_default().take(row);
             self.last = row.chain;
         }
+    }
+
+    /// The table `id` is freed here: its logs go.
+    pub(crate) fn free(&mut self, id: [u8; 16]) {
+        self.freed.insert(id);
+        self.written.retain(|g, _| g.0 != id);
+        self.flushed.retain(|g, _| g.0 != id);
     }
 
     /// A flush is asked at tick `now`: one starts, landing `ticks` later,
@@ -240,6 +255,9 @@ impl Disk {
         self.flush = None;
         for chain in self.durable + 1..=f.covers {
             let row = journal.node_row(chain).expect("full: a flush covers rows the journal holds");
+            if self.freed.contains(&row.group.resource) {
+                continue;
+            }
             self.flushed.entry((row.group.resource, row.group.group)).or_default().take(&row);
         }
         self.durable = self.durable.max(f.covers);

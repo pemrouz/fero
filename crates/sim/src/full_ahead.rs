@@ -22,7 +22,8 @@ type Marks = Vec<((u64, u16), u64)>;
 #[derive(Debug, Default)]
 pub(crate) struct Ahead {
     /// Each thread's take made ahead, until a take takes it, with the rows
-    /// its gather let go.
+    /// its gather let go and the calls it found ended
+    /// ([`FullWorld::unheard`]).
     made: BTreeMap<u32, (Got, u64)>,
     /// The threads whose form 25 has not come, each with how far its groups
     /// had applied at its take.
@@ -31,9 +32,8 @@ pub(crate) struct Ahead {
     /// their form 25.
     due: BTreeSet<u32>,
     late: BTreeSet<u32>,
-    /// The rows let go by the takes made ahead that a take has taken, a
-    /// life's count: such a take lets them go at its gather, before the
-    /// take (spec/SURFACE.md 5.15).
+    /// Those of the takes made ahead that a take has taken, a life's count:
+    /// the gather lets them go before the take (spec/SURFACE.md 5.15).
     pub(crate) let_go: u64,
 }
 
@@ -75,7 +75,7 @@ impl FullWorld {
         while let Some(thread) = self.servers[ix(server)].hub.ahead.due.pop_first() {
             let before = self.rows_let_go(server);
             self.node_step(server, thread, NodeIn::Hand(Hand::Gather), room_for(1), out);
-            let let_go = self.rows_let_go(server).saturating_sub(before);
+            let let_go = self.rows_let_go(server).saturating_sub(before) + self.unheard(server, thread);
             let marks = self.marks(server, thread);
             let Srv { threads, hub, .. } = &mut self.servers[ix(server)];
             let o = &threads[ix(thread)].out;

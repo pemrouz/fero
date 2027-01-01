@@ -81,6 +81,7 @@ use wire::code::{CONFLICT, DISK_FULL, LAPSED, MOVED, UNKNOWN};
 use wire::frame::{self, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
 use wire::line::{NOTES_VERB, ROOT_END_VERB, WORD_VERB};
 use wire::link::{hello, ping};
+use wire::system::{Body, DropStep};
 use wire::{Keys, Refused};
 
 /// Bit 31 of an open ask's link: a local link, an own ask's, as Node names
@@ -311,10 +312,12 @@ fn expect(bytes: &[u8], role: Role, list: Option<&[u8]>, keys: &mut Keys) -> Opt
         let ok = match m.verb {
             HELLO | SNAP | DELTA => false,
             ANSWER => role == Role::Member && answer(m.flags, m.body, keys).is_ok(),
-            // A group record, taken from a member alone (SHAPES 7.5), kept as it came.
-            ASK if role == Role::Member && wire::system::system_ask(m.flags, m.body).is_ok() => {
-                asks.extend(mine.then(|| (m.flags, m.body.to_vec())));
-                true
+            // A system record, kept as it came: a member's, or a client's that asks for a table's drop (SHAPES 7.5).
+            ASK if wire::system::is_system_ask(m.body) => {
+                let a = wire::system::system_ask(m.flags, m.body);
+                let ok = a.is_ok_and(|a| role == Role::Member || a.body == Body::Drop(DropStep::Closed));
+                asks.extend((ok && mine).then(|| (m.flags, m.body.to_vec())));
+                ok
             }
             ASK => match wire::ask::ask(m.flags, m.body, keys) {
                 Ok(_) => {
@@ -362,6 +365,14 @@ fn key_of(a: &wire::ask::Ask<'_>) -> HopKey {
 /// An ask that kernel thread `thread` read, open from now.
 fn open(a: &wire::ask::Ask<'_>, thread: u32) -> Open {
     Open { resource: a.resource, time_left: a.time_left, forwarded: None, thread, key: key_of(a), data: data(a) }
+}
+
+/// An ask to drop a table, open as [`open`]'s is: its number and what is
+/// kept of it, which no member hop's key names.
+fn open_drop((flags, body): (u8, &[u8]), thread: u32) -> (u64, Open) {
+    let a = wire::system::system_ask(flags, body).expect("an ask to drop a table Node took reads");
+    let (resource, time_left) = (a.resource, a.time_left);
+    (a.ask, Open { resource, time_left, forwarded: None, thread, key: (0, 0, 0, 0), data: false })
 }
 
 impl Monitor {
@@ -784,8 +795,19 @@ impl Monitor {
                         }
                     }
                     for (l, flags, body) in node.asks() {
-                        // A member's group record is no write nor call.
-                        if l != *link || wire::system::is_system_ask(body) {
+                        if l != *link {
+                            continue;
+                        }
+                        if wire::system::is_system_ask(body) {
+                            // A member's is no write nor call; a client's asks for a drop.
+                            if r == Role::Client {
+                                let (ask, o) = open_drop((flags, body), thread);
+                                assert!(
+                                    life.open.insert((l, ask), o).is_none(),
+                                    "monitor: node-asks: server {server} link {l} read ask {ask} twice"
+                                );
+                                self.counts.asks += 1;
+                            }
                             continue;
                         }
                         let a = wire::ask::ask(flags, body, &mut self.keys).expect("an ask taken reads");
@@ -835,6 +857,15 @@ impl Monitor {
                     let len = r.u32().expect("a hand-in Node took reads");
                     let body = r.take(u64::from(len)).expect("a hand-in Node took reads");
                     if matches!(verb, NOTES_VERB | WORD_VERB | ROOT_END_VERB) {
+                        continue;
+                    }
+                    if wire::system::is_system_ask(body) {
+                        let (ask, o) = open_drop((flags, body), thread);
+                        assert!(
+                            life.open.insert((LOCAL | link, ask), o).is_none(),
+                            "monitor: node-asks: server {server} local link {link} read own ask {ask} twice"
+                        );
+                        self.counts.own_asks += 1;
                         continue;
                     }
                     let a = wire::ask::ask(flags, body, &mut self.keys).expect("an own ask Node took reads");

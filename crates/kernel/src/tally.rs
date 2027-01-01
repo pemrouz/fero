@@ -30,6 +30,9 @@ pub struct Tally {
     pub steps_clashed: u64,
     /// Removes of nothing.
     pub nothing: u64,
+    /// Calls that the first line of their table's drop ended before a take
+    /// handed them up.
+    pub unheard: u64,
     /// Applies from the judge's tail rows.
     pub from_parts: u64,
     /// Applies from the log's bytes on a leader: earlier terms' entries.

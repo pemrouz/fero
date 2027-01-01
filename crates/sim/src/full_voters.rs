@@ -304,8 +304,12 @@ impl FullWorld {
     }
 
     /// `promote-now` on the rows a leading copy of `key` on `server` handed
-    /// out, its commit index `commit`.
+    /// out, its commit index `commit`. A table dropped has no entry to
+    /// lose: a server may have freed what its copy held.
     fn promotes(&self, server: u32, key: Key, rows: &[Row], commit: u64) {
+        if self.objects.is_gone(&key.0) {
+            return;
+        }
         for r in rows.iter().filter(|r| (r.group.resource, r.group.group) == key) {
             let RowBody::Member { change, .. } = r.body else { continue };
             let made: &[u64] = match &change {

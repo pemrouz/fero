@@ -731,7 +731,7 @@ impl FullWorld {
             if let (frame::END, Routed::To(to)) = (p.verb, routed) {
                 plan.noted.push((u32::try_from(to).expect("full: a thread of the server"), true));
             }
-            if p.ask.is_some() && !member {
+            if p.verb == frame::ASK && !member {
                 plan.asks.push((p.number, seat(&s.numbers, &s.places, &self.objects, p.flags, body)));
             }
             if p.verb == PING && member {
@@ -865,13 +865,17 @@ impl FullWorld {
                 }
                 if role(*link) == Some(full_monitor::Role::Client) {
                     for (_, flags, body) in t.node.asks().filter(|a| a.0 == *link) {
-                        let a = read_ask(flags, body, &mut hub.keys).expect("full: an ask a Node took reads");
-                        let named = hub.asks.remove(&(*link, a.ask));
+                        let ask = if wire::system::is_system_ask(body) {
+                            wire::system::system_ask(flags, body).map(|a| a.ask)
+                        } else {
+                            read_ask(flags, body, &mut hub.keys).map(|a| a.ask)
+                        };
+                        let ask = ask.expect("full: an ask a Node took reads");
+                        let named = hub.asks.remove(&(*link, ask));
                         assert!(
                             named == Some(thread),
-                            "monitor: world: server {server} thread {thread} took ask {} of link {link}, which is \
-                             {named:?}'s",
-                            a.ask
+                            "monitor: world: server {server} thread {thread} took ask {ask} of link {link}, which is \
+                             {named:?}'s"
                         );
                     }
                 }
@@ -1057,8 +1061,9 @@ impl FullWorld {
 }
 
 /// The thread an ask's slot names, read beside [`Router`]'s own reading
-/// (spec/SHELL.md 2.15): the front for a resource not open. A check names
-/// its resource by the id the store holds for its name.
+/// (spec/SHELL.md 2.15): the front for a resource not open, and the home
+/// group's for an ask to drop a table. A check names the table of its name
+/// open here, which may be one dropped since (spec/DROP.md 4).
 fn seat(
     numbers: &BTreeMap<u64, [u8; 16]>,
     places: &BTreeMap<u64, [u32; 2]>,
@@ -1066,10 +1071,16 @@ fn seat(
     flags: u8,
     body: &[u8],
 ) -> u32 {
+    let threads = |of: &dyn Fn(&[u8; 16]) -> bool| numbers.iter().find(|n| of(n.1)).and_then(|n| places.get(n.0));
+    if wire::system::is_system_ask(body) {
+        let a = wire::system::system_ask(flags, body).expect("full: an ask routed reads");
+        let of = |id: &[u8; 16]| a.check.map_or(*id == a.resource, |c| objects.is(id, c.name));
+        return threads(&of).map_or(FRONT, |two| two[0]);
+    }
     let mut keys = Keys::new();
     let a = read_ask(flags, body, &mut keys).expect("full: an ask routed reads");
-    let id = a.check.map_or(a.resource, |c| objects.stored(c.name).unwrap_or_default());
-    let Some(two) = numbers.iter().find(|n| *n.1 == id).and_then(|n| places.get(n.0)) else { return FRONT };
+    let of = |id: &[u8; 16]| a.check.map_or(*id == a.resource, |c| objects.is(id, c.name));
+    let Some(two) = threads(&of) else { return FRONT };
     let slot = match a.kind {
         AskKind::Hint => None,
         AskKind::Call => a.rows.slot(SLOT_MASK),

@@ -73,6 +73,10 @@ impl Group {
     /// Ends each call running here, as a loss of the lead does.
     fn end_calls(&mut self, fx: &mut Effects) {
         fx.clear();
+        #[cfg(feature = "tally")]
+        {
+            self.tally.unheard += u64::from(self.calls.fresh());
+        }
         self.calls.lost(fx);
     }
 

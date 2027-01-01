@@ -530,6 +530,9 @@ pub(crate) struct Thr {
     /// read on each member link (`link-pings.1`).
     pub(crate) links: BTreeSet<u32>,
     pub(crate) pinged: BTreeMap<u32, u64>,
+    /// How many calls of each group a drop had ended unheard at the last
+    /// gather.
+    unheard: BTreeMap<(u64, u16), u64>,
 }
 
 /// What one kernel thread of a life leaves, kept to the next `reset`.
@@ -1075,6 +1078,7 @@ impl FullWorld {
         let life = u64::from(s.life);
         self.fresh.down(server);
         self.journals[ix(server)].segment_at(life, self.machines.member(server), first);
+        self.free_gone(server);
         let ids = self.boot_ids(server);
         self.servers[ix(server)].hub = Hub::new(&known(&ids));
         self.servers[ix(server)].ids.push(crate::full_found::ids_text(&ids));
@@ -1137,6 +1141,7 @@ impl FullWorld {
             posted: d.first_chain - 1,
             links: BTreeSet::new(),
             pinged: BTreeMap::new(),
+            unheard: BTreeMap::new(),
         });
         let header = Header { epoch: u64::from(s.life), member };
         let tape = self.every.map_or_else(Tape::off, |every| Tape::new(&header, every));
@@ -1398,7 +1403,8 @@ impl FullWorld {
         };
         for (key, index, term) in self.monitor.copies(server, &views, &entry, rows, &done, &real) {
             self.root_applied(server, key, index, term);
-            if !self.root.outlives(server, key) && self.applied.insert((key, index), term).is_none() {
+            let lasts = !self.root.outlives(server, key) && !self.objects.is_gone(&key.0);
+            if lasts && self.applied.insert((key, index), term).is_none() {
                 self.durable(key, index, term);
             }
         }
@@ -2016,8 +2022,10 @@ impl FullWorld {
             self.taken(server, buf);
             // A take that took the front's kind 14 gave the wake its
             // answer: the open it names is placed (spec/HEAL.md 2.3).
-            let nothing =
-                buf.is_empty() && self.rows_let_go(server) == let_go && self.servers[ix(server)].hub.named() == named;
+            let nothing = buf.is_empty()
+                && self.rows_let_go(server) == let_go
+                && self.servers[ix(server)].hub.named() == named
+                && (self.setting != Setting::One || self.unheard(server, 0) == 0);
             self.monitor.took(server, nothing);
         }
         out.trace.u8(T_CALL);
@@ -2049,6 +2057,22 @@ impl FullWorld {
         let s = &self.servers[ix(server)];
         let held = s.numbers.keys().flat_map(|&n| (0..2u16).filter_map(move |g| s.holder(n, g)?.group(n, g)));
         held.map(|(g, _)| g.tally().let_go).sum::<u64>() + s.hub.ahead.let_go
+    }
+
+    /// The calls of thread `thread`'s groups that the drop of their table
+    /// ended since its last gather: each was an item at a wake, which that
+    /// gather finds no more (spec/DROP.md 2).
+    pub(crate) fn unheard(&mut self, server: u32, thread: u32) -> u64 {
+        let Srv { threads, numbers, .. } = &mut self.servers[ix(server)];
+        let t = &mut threads[ix(thread)];
+        let mut new = 0;
+        for at in numbers.keys().flat_map(|&n| [(n, 0), (n, 1)]) {
+            if let Some((g, _)) = t.node.group(at.0, at.1) {
+                let count = g.tally().unheard;
+                new += count - core::mem::replace(t.unheard.entry(at).or_default(), count);
+            }
+        }
+        new
     }
 
     /// Call 3's message: a `SUB` in log mode starts a watch, an `END` ends
@@ -2373,6 +2397,9 @@ impl FullWorld {
             if self.root.on {
                 continue;
             }
+            if let Some(why) = self.holds_gone(k) {
+                return Some(why);
+            }
             let copies = self.copies_of(k);
             let n = copies.iter().filter(|c| self.can_open(c.0 .0)).count();
             if *opened.get_or_insert(n) != n {
@@ -2466,6 +2493,7 @@ impl FullWorld {
         for k in (0..self.cfg.servers).filter(|&k| !self.machines.is_gone(k)) {
             let s = &self.servers[ix(k)];
             assert!(s.up, "monitor: finish: a server is down");
+            assert!(self.holds_gone(k).is_none(), "monitor: dropped-freed: {:?}", self.holds_gone(k));
             for (number, id) in &s.numbers {
                 for group in (0..2u16).filter(|&g| self.root.held(k, (*id, g))) {
                     let held = s.holder(*number, group).and_then(|n| n.group(*number, group));

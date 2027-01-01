@@ -7,7 +7,10 @@
 //!
 //! The `one-id` monitor (5.1) holds here: every copy of a name, on every
 //! server and in every life, opens with one id, until the table of that id
-//! is dropped (spec/DROP.md 4): then the name has another.
+//! is dropped (spec/DROP.md 4): then the name has another. So does
+//! `dropped-freed` (spec/DROP.md 7): a machine told to free a table, or
+//! started after the table went, keeps nothing of it, writes no row of it
+//! again, and at a seed's end no server holds one open.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
@@ -30,6 +33,8 @@ pub(crate) struct Objects {
     files: Vec<BTreeMap<String, Dir>>,
     /// `one-id`: the id each name opened with first, on any server.
     opened: BTreeMap<String, [u8; 16]>,
+    /// The name of each table any server opened.
+    named: BTreeMap<[u8; 16], String>,
     /// The ids marked gone.
     gone: BTreeSet<[u8; 16]>,
 }
@@ -74,13 +79,29 @@ impl Objects {
         self.stored.get(name).copied()
     }
 
+    /// Whether the table `id` is marked gone: what its copies still do, each
+    /// until it closes, need not last.
+    pub(crate) fn is_gone(&self, id: &[u8; 16]) -> bool {
+        self.gone.contains(id)
+    }
+
+    /// Whether the table `id`, opened by any server, is one of `name`.
+    pub(crate) fn is(&self, id: &[u8; 16], name: &str) -> bool {
+        self.named.get(id).is_some_and(|n| n == name)
+    }
+
+    /// A table marked gone that `machine` still has a file of.
+    fn left(&self, machine: u32) -> Option<[u8; 16]> {
+        self.files.get(ix(machine))?.values().filter_map(|d| d.id()).find(|id| self.gone.contains(id))
+    }
+
     /// `machine`'s id files at a boot, rising by name, each with what its
-    /// journal holds of the id's home group; a table dropped is none.
+    /// journal holds of the id's home group.
     pub(crate) fn ids(&self, machine: u32, journal: &Journal) -> Vec<(String, Dir, Held)> {
         let files = self.files.get(ix(machine)).into_iter().flatten();
-        let held = files.filter_map(|(name, &dir)| {
+        let held = files.map(|(name, &dir)| {
             let (Dir::Candidate(id) | Dir::Id(id)) = dir else { unreachable!("an id file holds an id") };
-            (!self.gone.contains(&id)).then(|| (name.clone(), dir, journal.home(id)))
+            (name.clone(), dir, journal.home(id))
         });
         held.collect()
     }
@@ -89,6 +110,7 @@ impl Objects {
     /// every other copy of the name opened with, or another once that one's
     /// table is dropped.
     pub(crate) fn opened(&mut self, server: u32, name: &str, id: [u8; 16]) {
+        self.named.insert(id, String::from(name));
         if self.opened.get(name).is_some_and(|first| *first != id && self.gone.contains(first)) {
             self.opened.remove(name);
         }
@@ -118,6 +140,31 @@ impl FullWorld {
         }
     }
 
+    /// A start of `server` frees each table that went while it was down, as
+    /// `io`'s does before it reads the journal (spec/DROP.md 4).
+    pub(crate) fn free_gone(&mut self, server: u32) {
+        while let Some(id) = self.objects.left(server) {
+            self.objects.files[ix(server)].retain(|_, dir| dir.id() != Some(id));
+            self.store[ix(server)].free(id);
+        }
+    }
+
+    /// `dropped-freed`, at a seed's end: what `server` still holds of a
+    /// table that went, in words.
+    pub(crate) fn holds_gone(&self, server: u32) -> Option<String> {
+        let (o, k) = (&self.objects, ix(server));
+        let open = self.servers[k].numbers.values().find(|id| o.gone.contains(*id));
+        let log = self.store[k].written.keys().chain(self.store[k].flushed.keys()).map(|g| &g.0);
+        let log = log.into_iter().find(|id| o.gone.contains(*id));
+        let (id, what) = match (open, o.left(server), log) {
+            (Some(id), _, _) => (*id, "open"),
+            (_, Some(id), _) => (id, "in its id file"),
+            (_, _, Some(id)) => (*id, "in its log"),
+            _ => return None,
+        };
+        Some(alloc::format!("server {server} holds the dropped table {:02x?} {what}", &id[..2]))
+    }
+
     /// The id files a life of `server` boots with.
     pub(crate) fn boot_ids(&self, server: u32) -> Vec<(String, Dir, Held)> {
         if self.root.on {
@@ -133,7 +180,14 @@ impl FullWorld {
             return self.root_asks(server, thread, asks, out);
         }
         for a in asks.drain(..) {
-            let Some((form, id)) = self.objects.ask(server, &a) else { continue };
+            let answer = self.objects.ask(server, &a);
+            match a.form {
+                // What any copy applied of it need not outlive a crash now.
+                MARK => self.applied.retain(|((g, _), _), _| *g != a.id),
+                FREE => self.store[ix(server)].free(a.id),
+                _ => {}
+            }
+            let Some((form, id)) = answer else { continue };
             let t = &mut self.servers[ix(server)].threads[ix(thread)];
             t.queue.push_back(In::Store { resource: a.resource, form, id });
         }
