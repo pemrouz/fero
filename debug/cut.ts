@@ -92,15 +92,15 @@ const OPEN = 1
 
 const callKey = (link: number, ask: number): string => `${link}:${ask}`
 
-/** An own ask but for its number on the line and its resource's check, which are its server's client's. */
-export const bare = (a: Ask): Ask => ({ ...a, ask: 0, check: null })
-
 /** A stream and an id that stand for any other. */
 export const SOME_STREAM = 1n
 export const SOME_ID = new Uint8Array(16)
 
+/** An own ask but for its number on the line and its resource, its server's client's both: a handler asks of none but the call's. */
+export const bare = (a: Ask): Ask => ({ ...a, ask: 0, check: null, resource: SOME_ID })
+
 /** An own ask as its handler made it: what its client added to send it, its numbers and its time, is no act of the handler's, and another fero may choose others. */
-export const plainAsk = (a: Ask): Ask => ({ ...bare(a), resource: SOME_ID, numbers: { stream: SOME_STREAM, number: 0, floor: 0, before: 0 }, copy: 0, timeLeft: 0 })
+export const plainAsk = (a: Ask): Ask => ({ ...bare(a), numbers: { stream: SOME_STREAM, number: 0, floor: 0, before: 0 }, copy: 0, timeLeft: 0 })
 
 /** A run's end, without where its own asks wrote, which its server adds. */
 export const plainEnd = (e: RootEnd): RootEnd => ({ ...e, places: null })
@@ -111,8 +111,8 @@ interface Res { readonly name: string, readonly number: number, rows: Rows, id: 
 /** A server's address in a call's answers: a call's own client has the line alone, so a saved call names none. */
 export const SOMEWHERE = '-'
 export const NOBODY = { peer: 0n, id: SOME_ID, address: SOMEWHERE }
-/** A resource's check without its servers. */
-const serverless = (c: CheckAnswer): CheckAnswer => ({ ...c, groups: c.groups.map((g) => ({ ...g, members: [NOBODY], leader: NO_LEADER_HINT })) })
+/** A resource's check without its servers and its project. */
+const serverless = (c: CheckAnswer): CheckAnswer => ({ ...c, resource: SOME_ID, groups: c.groups.map((g) => ({ ...g, members: [NOBODY], leader: NO_LEADER_HINT })) })
 
 /** The calls of one server life, in the order they came up, from its line calls in theirs. */
 export const cut = (line: readonly LineCall[]): Cut[] => {

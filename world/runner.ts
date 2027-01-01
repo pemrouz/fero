@@ -18,7 +18,8 @@ import type { Data, MakeData } from '../server/backing.ts'
 import { installLine, uninstallLine } from '../server/line.ts'
 import { type MakeClient, Main, useMain } from '../server/main.ts'
 import { type Tally, keepOf } from './app.ts'
-import { type Draws, type Feed, type Tables, CallReplay, worldTables } from './calls.ts'
+import { type Feed, type Tables, CallReplay, worldTables } from './calls.ts'
+import { type Draws, clientOf } from '../debug/host.ts'
 import { type Reach, Derivation, DeriveRed, livesOf } from './derive.ts'
 import type { Endpoint } from './endpoint.ts'
 import { History } from './history.ts'
@@ -578,7 +579,7 @@ export class Runner {
         this.#current = was
       }
     }
-    return { sim: this.sim, makeClient: make, draws, tables, check: this.#config === 'checked' ? worldCheck : null }
+    return { sim: this.sim, client: clientOf(draws, make), tables, check: this.#config === 'checked' ? worldCheck : null }
   }
 
   /**

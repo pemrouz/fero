@@ -8,23 +8,16 @@
 // over the front's records of the calls where the life has more than one (spec/SHELL.md 2.15). Each
 // call gets a fresh handler table. The first difference ends that call's replay and is named; the
 // other calls go on.
-import type { Client } from '../client/src/client.ts'
-import type { MakeClient } from '../server/main.ts'
 import type { Check } from '../server/check.ts'
 import type { Handler } from '../server/handler/ctx.ts'
 import type { Ack, Handle } from '../client/src/handle.ts'
-import { install, uninstall } from '../client/src/world.ts'
 import { type LineCall, cut } from '../debug/cut.ts'
-import { type Held, play } from '../debug/play.ts'
+import { alone } from '../debug/host.ts'
+import { type Held, type Host, play } from '../debug/play.ts'
 import { CALL_KINDS, type SeedTrace, type ServerTrace, TAPE, calledOf, events, isInput, layout, lineView } from './tape.ts'
-import { type RunInfo, type Sim, type Threads, PROJECT } from './wasm.ts'
+import { type RunInfo, type Sim, type Threads } from './wasm.ts'
 import { type At, OWN, methodTable, sendWrite } from './server-app.ts'
 import { worldCheck } from './checked.ts'
-
-/** What a call's client draws its session's id from, never the run stream's. */
-const SESSION_BYTE = 0x11
-/** A write's resend span is 1,000 ms and the drawn 2 bytes mod 1,001 (client/src/client.ts). */
-const SPAN_BASE = 1000
 
 /** A handler table for a call to resource `name`: a fresh one each call, or null when it has none. */
 export type Tables = (name: string) => Readonly<Record<string, Handler>> | null
@@ -42,18 +35,10 @@ export const worldTables: Tables = (name) => (name === OWN
   ? methodTable(watched, watched, async (at, _ack, o) => { await at.get({ version: true, ...o }) }) as unknown as Readonly<Record<string, Handler>>
   : null)
 
-/**
- * Runs `make` with the world's seeded bytes drawn from `fill`: a call's client draws its session
- * id and its resend span there. The runner sets its process's bytes so; a lone replay puts a world
- * in place.
- */
-export type Draws = <T>(fill: (into: Uint8Array) => void, make: () => T) => T
-
-/** What the replay needs from the runner: a client maker on the line, its draws, and the tables. */
+/** What the replay needs from the runner: a call's client, and the tables. */
 export interface Feed {
   readonly sim: Sim
-  readonly makeClient: MakeClient
-  readonly draws: Draws
+  readonly client: Host['client']
   readonly tables: Tables
   /** The check each resource was opened with, or null (`checked`). */
   readonly check: Check | null
@@ -90,15 +75,10 @@ const lineOf = (tape: Uint8Array, lines: Uint8Array, threads: Threads): LineCall
 const replayLife = async (feed: Feed, by: typeof play, run: RunInfo, server: number, life: number, tapes: Uint8Array[], ids: string, journal: Uint8Array): Promise<CallOne[]> => {
   const views = feed.sim.replayViews(run, server, life, tapes.length, layout({ tapes: [tapes], ids: [ids], journal }))
   if (typeof views === 'string') throw new Error(`server ${server} life ${life}: its tapes do not replay: ${views}`)
-  const client = (now: () => number, wake: () => void, span: number | null): Client =>
-    feed.draws((into) => {
-      const past = (span ?? SPAN_BASE) - SPAN_BASE
-      into.set(into.length === 2 ? [past & 0xff, past >> 8] : into.fill(SESSION_BYTE))
-    }, () => feed.makeClient({ line: true, wake, fault: (_l, e) => { throw e }, clock: now, print: () => {} }))
   return Promise.all(cut(lineOf(tapes[0] as Uint8Array, views.lines, run.threads)).map(async (call): Promise<CallOne> => {
     const table = feed.tables(call.table)
     const methods = table === null ? null : Object.fromEntries(Object.entries(table).map(([k, run]) => [k, { at: 'any' as const, run }]))
-    const { differs, held } = await by(call, { methods, check: feed.check }, { client, patience: 0 })
+    const { differs, held } = await by(call, { methods, check: feed.check }, { client: feed.client, patience: 0 })
     const what = `${call.method} on ${[call.table, ...call.on, ...call.path].join('.')}`
     const where = `server ${server} life ${life} call ${call.ask} on link ${call.link} (${what})`
     return { server, life, link: call.link, ask: call.ask, what, held, differs: differs && `${where}: differs at input ${differs.turn.input} (event ${differs.turn.event}): ${differs.what}` }
@@ -129,36 +109,9 @@ export const heldOf = (calls: readonly CallOne[]): Held => calls.reduce((n, c) =
 /** What calls were held to, in words. */
 export const heldText = ({ ends, questions, asks }: Readonly<Held>): string => `${ends} ends, ${questions} questions, ${asks} own asks`
 
-/**
- * As `replayCalls`, with no run around it, for a kept trace: in a world of its own, which gives a call's
- * client the replay's bytes, taken away again at the end. The client is loaded here, since a run
- * with the Rust clients loads none.
- */
-export const replayAlone = async (sim: Sim, trace: SeedTrace, by = play): Promise<CallsResult> => {
-  let bytes: ((into: Uint8Array) => void) | null = null
-  install({
-    now: () => 0,
-    fill: (into) => {
-      if (bytes === null) throw new Error('replay: seeded bytes drawn outside a call\'s client')
-      bytes(into)
-    },
-    binds: () => true,
-  })
-  const draws: Draws = (fill, make) => {
-    bytes = fill
-    try {
-      return make()
-    } finally {
-      bytes = null
-    }
-  }
-  try {
-    const { Client } = await import('../client/src/client.ts')
-    return await replayCalls({ sim, draws, tables: worldTables, check: trace.run?.config === 'checked' ? worldCheck : null, makeClient: (o) => new Client({ ...o, project: PROJECT }) }, trace, by)
-  } finally {
-    uninstall()
-  }
-}
+/** As `replayCalls`, with no run around it, for a kept trace. */
+export const replayAlone = (sim: Sim, trace: SeedTrace, by = play): Promise<CallsResult> =>
+  alone((client) => replayCalls({ sim, client, tables: worldTables, check: trace.run?.config === 'checked' ? worldCheck : null }, trace, by))
 
 /** The call replay's counts over a run's seeds, for its line on the error stream. */
 export interface CallCounts extends Held { seeds: number, calls: number, ms: number }
