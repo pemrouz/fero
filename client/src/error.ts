@@ -43,7 +43,7 @@ const HINTS: Readonly<Record<string, string>> = {
   'lapsed': 'Write again: its session lapsed before a server took it, so it never landed.',
   'absent-row': 'Write the whole row first.',
   'absent-path': 'Write the missing parent first, as an object, or with this field in it.',
-  'rule': 'The check of this resource said no: its reason says why.',
+  'rule': 'The check of this resource said no. The reason is the text it returned: false gives none.',
   'rule-threw': 'The check of this resource has a mistake: its server printed where.',
   'threw': 'The method threw; read its reason. Writes it made before the throw stay.',
   'closed': 'Open the resource again to write: this handle is closed.',
