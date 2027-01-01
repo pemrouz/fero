@@ -54,3 +54,23 @@ fn a_restore_asked_again_ends_the_one_before() {
 fn a_start_deleted_while_it_is_read_is_not_a_loss() {
     row("a_start_deleted_while_it_is_read_is_not_a_loss");
 }
+
+#[test]
+fn a_run_asked_under_a_hold_that_fell_waits_for_no_take() {
+    row("a_run_asked_under_a_hold_that_fell_waits_for_no_take");
+}
+
+#[test]
+fn a_hold_with_no_start_yet_is_not_followed() {
+    row("a_hold_with_no_start_yet_is_not_followed");
+}
+
+#[test]
+fn lines_whose_look_fails_are_not_given() {
+    row("lines_whose_look_fails_are_not_given");
+}
+
+#[test]
+fn another_table_in_the_folder_ends_the_restore() {
+    row("another_table_in_the_folder_ends_the_restore");
+}

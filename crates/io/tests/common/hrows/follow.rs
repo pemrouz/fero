@@ -15,6 +15,10 @@ use super::*;
 pub const FOLLOW_ROWS: &[(&str, Row)] = &[
     ("a_follower_has_each_row_and_takes_the_table_with_them", a_follower_has_each_row_and_takes_the_table_with_them),
     ("followers_go_on_under_the_one_that_takes", followers_go_on_under_the_one_that_takes),
+    (
+        "an_open_in_the_middle_of_a_take_is_answered_once_it_is_done",
+        an_open_in_the_middle_of_a_take_is_answered_once_it_is_done,
+    ),
 ];
 
 /// A server as it ships: its groups on two shared threads.
@@ -184,4 +188,28 @@ fn followers_go_on_under_the_one_that_takes() -> Result<(), String> {
     check!(rows(&f, nf) == had, "the rows changed with the last take");
     check!(f.stop(), "the last server's stop is not clean");
     kept(root.path(), TABLE, &answered)
+}
+
+/// The second server's open comes when the first's take wrote group 0's
+/// `start` and not yet group 1's: there is nothing to follow yet and nothing
+/// will say that there is, so the follower looks again by itself.
+fn an_open_in_the_middle_of_a_take_is_answered_once_it_is_done() -> Result<(), String> {
+    let (root, world) = (Scratch::new(), World::new());
+    let first = FaultDisk::new(who(41), &world);
+    let a = shared(root.path(), &first, 41)?;
+    let na = open(&a.s, TABLE);
+    check!(turn(&[&a], 10_000, || a.holds(na)), "the first server never holds the table");
+    check!(a.stop(), "the first server's stop is not clean");
+    let da = FaultDisk::after(&first, who(42));
+    let a = shared(root.path(), &da, 42)?;
+    let between = da.pause(&[Op::Rename], "1/start-*.new");
+    let na = open(&a.s, TABLE);
+    check!(between.arrived(), "the take writes no start of group 1");
+    let b = shared(root.path(), &FaultDisk::after(&da, who(43)), 43)?;
+    let nb = open(&b.s, TABLE);
+    check!(!turn(&[&b], 300, || b.s.is_open(nb)), "an open is answered with nothing to follow");
+    between.go();
+    check!(turn(&[&a, &b], 5_000, || a.holds(na)), "the take does not go on");
+    check!(turn(&[&a, &b], 3_000, || b.s.is_open(nb)), "the second server's open waits though it can follow");
+    Ok(())
 }

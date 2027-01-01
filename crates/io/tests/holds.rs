@@ -28,6 +28,11 @@ fn followers_go_on_under_the_one_that_takes() {
 }
 
 #[test]
+fn an_open_in_the_middle_of_a_take_is_answered_once_it_is_done() {
+    row("an_open_in_the_middle_of_a_take_is_answered_once_it_is_done");
+}
+
+#[test]
 fn a_follower_has_each_row_and_takes_the_table_with_them() {
     row("a_follower_has_each_row_and_takes_the_table_with_them");
 }

@@ -16,6 +16,7 @@ use ::io::hold::Hold;
 use ::io::journal::{Dials, Journal, Start};
 use ::io::reader::{JournalReader, Step};
 use ::io::tables::Tables;
+use ::io::Refused;
 use kernel::{Back, Restore, Row};
 use wire::start::{Saved, Table};
 use wire::tape::{Ends, Group};
@@ -36,10 +37,14 @@ pub const FOLLOWER_ROWS: &[(&str, TableRow)] = &[
     ("a_group_with_no_line_yet_takes_a_later_save", a_group_with_no_line_yet_takes_a_later_save),
     ("a_line_not_whole_is_not_there_yet", a_line_not_whole_is_not_there_yet),
     ("lines_read_under_a_hold_that_fell_are_not_given", lines_read_under_a_hold_that_fell_are_not_given),
+    ("a_hold_with_no_start_yet_is_not_followed", a_hold_with_no_start_yet_is_not_followed),
+    ("lines_whose_look_fails_are_not_given", lines_whose_look_fails_are_not_given),
+    ("another_table_in_the_folder_ends_the_restore", another_table_in_the_folder_ends_the_restore),
     ("a_take_ends_the_restore_with_the_lines_not_yet_given", a_take_ends_the_restore_with_the_lines_not_yet_given),
     ("lines_that_do_not_read_are_left_to_the_take", lines_that_do_not_read_are_left_to_the_take),
     ("a_start_deleted_while_it_is_read_is_not_a_loss", a_start_deleted_while_it_is_read_is_not_a_loss),
     ("a_restore_asked_again_ends_the_one_before", a_restore_asked_again_ends_the_one_before),
+    ("a_run_asked_under_a_hold_that_fell_waits_for_no_take", a_run_asked_under_a_hold_that_fell_waits_for_no_take),
 ];
 
 /// The table, by its id's two groups.
@@ -67,6 +72,11 @@ struct Holder {
 impl Holder {
     /// The next process of `m`, which takes the table.
     fn start(m: &mut Machine, k: u32, dials: Dials) -> Result<Holder, String> {
+        Holder::start_as(m, k, dials, G0.resource)
+    }
+
+    /// The same, which founds it with the id `id` when it finds none.
+    fn start_as(m: &mut Machine, k: u32, dials: Dials, id: [u8; 16]) -> Result<Holder, String> {
         let d = m.next();
         let o = m.opened(&d).map_err(|e| e.to_string())?;
         let start = Start { next: o.next, ..Start::default() };
@@ -74,7 +84,7 @@ impl Holder {
         let feed = j.feed();
         let mut t = o.takes.take(NAME, &|| feed.place(), &|_| {}).map_err(|e| format!("a take: {e}"))?;
         if t.holds[0].start.table == Table::None {
-            o.takes.mark(NAME, &mut t.holds, Table::Kept(G0.resource)).map_err(|e| e.to_string())?;
+            o.takes.mark(NAME, &mut t.holds, Table::Kept(id)).map_err(|e| e.to_string())?;
         }
         let rows = Rows::from(o.next);
         Ok(Holder { k, life: m.words.len(), o, holds: t.holds, j, rows })
@@ -129,11 +139,24 @@ struct Got {
     ended: usize,
 }
 
+/// What the reader says to `ask`, asked until it waits for no take.
+fn answered<T>(what: &str, ask: impl Fn() -> Result<Option<T>, Refused>) -> Result<T, String> {
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(said) = ask().map_err(|e| e.to_string())? {
+            return Ok(said);
+        }
+        check!(Instant::now() < end, "{what}: no answer");
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
 /// A server start that follows the table, no kernel thread behind it.
 struct Follower {
     d: Arc<FaultDisk>,
-    _o: Opened,
-    _j: Journal,
+    o: Opened,
+    j: Journal,
+    tables: Arc<Tables>,
     reader: JournalReader,
     /// The time of its next turn: no time passes, so no poll comes due.
     now: u64,
@@ -147,22 +170,21 @@ impl Follower {
         let start = Start { next: o.next, ..Start::default() };
         let j = Journal::start(o.files(), start, dials).map_err(|e| e.to_string())?;
         let tables = Tables::new(o.takes.clone(), j.feed(), &[(String::from(NAME), G0.resource)]);
-        let reader = JournalReader::new(tables, dials.piece);
-        Ok(Follower { d, _o: o, _j: j, reader, now: 1, got: Default::default() })
+        let reader = JournalReader::new(Arc::clone(&tables), dials.piece);
+        Ok(Follower { d, o, j, tables, reader, now: 1, got: Default::default() })
     }
 
-    /// Asks both groups' restores, until they are answered.
-    fn asks(&mut self) -> Result<(), String> {
+    /// Both groups' restores, asked until they are answered: their first
+    /// steps.
+    fn restores(&self) -> Result<Vec<Vec<Step>>, String> {
         let r = |g| Restore { resource: G0.resource, last: 0, group: Some(g), anew: true };
-        let (r0, r1) = (r(0), r(1));
-        let end = Instant::now() + Duration::from_secs(10);
-        let steps = loop {
-            if let Some(steps) = self.reader.restores(&[(&r0, 0), (&r1, 0)]).map_err(|e| e.to_string())? {
-                break steps;
-            }
-            check!(Instant::now() < end, "the restores are not answered");
-            thread::sleep(Duration::from_millis(1));
-        };
+        let (r0, r1, mark) = (r(0), r(1), self.j.durable());
+        answered("the restores", || self.reader.restores(&[(&r0, mark), (&r1, mark)]))
+    }
+
+    /// Asks both groups' restores and takes their first steps in.
+    fn asks(&mut self) -> Result<(), String> {
+        let steps = self.restores()?;
         [G0, G1].into_iter().zip(steps).try_for_each(|(g, steps)| self.takes(g, steps))
     }
 
@@ -377,9 +399,104 @@ fn lines_read_under_a_hold_that_fell_are_not_given() -> Result<(), String> {
     Ok(())
 }
 
+/// The same while the beaten holder is awake again, so it looks live, and the
+/// start that beat it has made its holds and not yet written its `start`s:
+/// the newest `start` there is the beaten one's, and no line is read under
+/// it.
+fn a_hold_with_no_start_yet_is_not_followed() -> Result<(), String> {
+    let mut m = Machine::new();
+    let mut a = Holder::start(&mut m, 0, JD)?;
+    let mut all = a.rows.entries(G0, 4, 100);
+    a.writes(&all)?;
+    let mut f = Follower::start(&mut m, JD)?;
+    // The next start takes the table, not the follower.
+    let held = f.d.pause(&[Op::HardLink], "hold-*");
+    f.asks()?;
+    f.gives(&all, Ends::Now)?;
+    a.dies(&m);
+    let d = m.next();
+    let o = m.opened(&d).map_err(|e| e.to_string())?;
+    let start = d.pause(&[Op::Rename], "start-2-*.new");
+    thread::scope(|s| {
+        let b = s.spawn(|| o.takes.take(NAME, &|| o.own_from(), &|_| {}).map(|_| ()));
+        check!(start.arrived(), "the second start writes no start file");
+        m.world.run(5000, 6000);
+        let late = a.rows.entries(G0, 2, 100);
+        a.writes(&late)?;
+        let turns = (0..4).try_for_each(|_| f.turn(true).map(|_| ()));
+        start.go();
+        b.join().map_err(|_| "a take panicked")?.map_err(|e| format!("a take: {e}"))?;
+        turns?;
+        f.gives(&all, Ends::Now)
+    })?;
+    all.truncate(4);
+    f.turn(true)?;
+    f.gives(&all, Ends::Now)?;
+    held.go();
+    Ok(())
+}
+
+/// A look that the disk fails is no look: what was read before it is not
+/// given.
+fn lines_whose_look_fails_are_not_given() -> Result<(), String> {
+    let mut m = Machine::new();
+    let mut h = Holder::start(&mut m, 0, JD)?;
+    let all = h.rows.entries(G0, 4, 100);
+    h.writes(&all)?;
+    let mut f = Follower::start(&mut m, JD)?;
+    f.asks()?;
+    f.gives(&all, Ends::Now)?;
+    let more = h.rows.entries(G0, 2, 100);
+    h.writes(&more)?;
+    f.d.crash_at(Op::FileIdOf, "hold-*");
+    for _ in 0..3 {
+        let t = f.reader.turn(f.now, &mut |_| {});
+        t.steps.into_iter().try_for_each(|(g, steps)| f.takes(g, steps))?;
+    }
+    check!(f.d.down(), "no look");
+    check!(f.got[0].rows.len() == 4, "{} rows given", f.got[0].rows.len());
+    Ok(())
+}
+
+/// The table's folder is deleted under its holder and made again by another
+/// start, for a table of another id: the follower's restore ends with the
+/// table lost, whoever holds it, also when no line of it was there yet and
+/// none of the new one's would be given to it.
+fn another_table_in_the_folder_ends_the_restore() -> Result<(), String> {
+    for (taken, lines) in [(false, 4), (false, 0), (true, 4), (true, 0)] {
+        let mut m = Machine::new();
+        let mut a = Holder::start(&mut m, 0, JD)?;
+        let all = a.rows.entries(G0, lines, 100);
+        if lines > 0 {
+            a.writes(&all)?;
+        }
+        let mut f = Follower::start(&mut m, JD)?;
+        let held = f.d.pause(&[Op::HardLink], "hold-*");
+        f.asks()?;
+        f.gives(&all, Ends::Now)?;
+        fs::remove_dir_all(a.o.takes.table(NAME)).map_err(|e| e.to_string())?;
+        fs::remove_file(m.path(&format!("data/#held/{NAME}"))).map_err(|e| e.to_string())?;
+        a.dies(&m);
+        let mut b = Holder::start_as(&mut m, 2, JD, GB.resource)?;
+        let own = b.rows.entries(Group { group: 0, ..GB }, 6, 100);
+        b.writes(&own)?;
+        if taken {
+            b.dies(&m);
+            held.go();
+            answered("the follower's take", || Ok(f.tables.held(NAME).map(|_| ())))?;
+        }
+        f.turn(true)?;
+        f.gives(&all, Ends::Last)?;
+        let told = f.reader.tells();
+        check!(told.iter().any(|t| t.0 == NAME), "taken {taken}, {lines} lines: not said to be lost");
+    }
+    Ok(())
+}
+
 /// The holder writes, dies, and the follower's own take holds the table: the
 /// lines not yet given end the restore, and a later restore, of the table
-/// closed and opened again, has them all from the first.
+/// closed and opened again, has them all from the first, and those this
+/// start wrote since.
 fn a_take_ends_the_restore_with_the_lines_not_yet_given() -> Result<(), String> {
     for late in [0, 5] {
         let mut m = Machine::new();
@@ -397,6 +514,10 @@ fn a_take_ends_the_restore_with_the_lines_not_yet_given() -> Result<(), String> 
         }
         h.dies(&m);
         f.gives(&all, Ends::Last)?;
+        h.rows.next = f.o.next;
+        let own = h.rows.entries(G0, 3, 100);
+        write_all(&f.j, &own, 3)?;
+        all.extend(own);
         f.asks()?;
         f.gives(&all, Ends::Last)?;
         check!(f.got[0].ended == 1, "{} restores ended before the last", f.got[0].ended);
@@ -423,6 +544,10 @@ fn lines_that_do_not_read_are_left_to_the_take() -> Result<(), String> {
     let steps = f.reader.restore(&r, 0).map_err(|e| e.to_string())?;
     check!(steps.as_ref().is_some_and(Vec::is_empty), "a table that is not followed gives {steps:?}");
     check!(f.reader.tells() == [(NAME.into(), ADDRESS.into())], "its waiting is not said");
+    // Its take goes on judging the holder, which looks as it did.
+    thread::sleep(Duration::from_nanos(4 * f.o.takes.dials.poll_ns));
+    let steps = f.reader.restore(&r, 0).map_err(|e| e.to_string())?;
+    check!(steps.as_ref().is_some_and(Vec::is_empty), "its take has it followed again: {steps:?}");
     Ok(())
 }
 
@@ -476,4 +601,30 @@ fn a_restore_asked_again_ends_the_one_before() -> Result<(), String> {
     h.writes(&more)?;
     all.extend(more);
     f.gives(&all, Ends::Now)
+}
+
+/// A start that loads a table's saved rows is beaten while it hangs, and
+/// waits for the one that holds the table now: the next run it asked under
+/// its old hold is answered, as a copy's that is gone, so what it asks after
+/// it is not held up.
+fn a_run_asked_under_a_hold_that_fell_waits_for_no_take() -> Result<(), String> {
+    let mut m = Machine::new();
+    let mut a = Holder::start(&mut m, 0, JD)?;
+    let rows = a.rows.entries(G0, 4, 100);
+    a.writes(&rows)?;
+    a.saves(&m, G0, &rows)?;
+    a.dies(&m);
+    let f = Follower::start(&mut m, JD)?;
+    let Some(Step::Next(at)) = f.restores()?.remove(0).into_iter().next() else {
+        return Err("no saved rows to load".into());
+    };
+    check!(answered("a run", || f.reader.run(&at))?.is_some(), "no run under its hold");
+    m.world.kill(5001);
+    let _c = Holder::start(&mut m, 2, JD)?;
+    f.tables.look();
+    answered("the loss", || Ok(f.tables.held(NAME).is_none().then_some(())))?;
+    f.tables.retake(NAME).map_err(|e| e.to_string())?;
+    let run = answered("a run under the hold that fell", || f.reader.run(&at))?;
+    check!(run.is_none(), "a run of a hold that fell is read");
+    Ok(())
 }

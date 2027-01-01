@@ -4,7 +4,7 @@
 use std::cell::Cell;
 
 use ::io::kthread::Call;
-use wire::code::{MOVED, RETRY};
+use wire::code::{MOVED, NO_LEADER, RETRY};
 
 use super::*;
 use crate::common::client::{self, Client};
@@ -241,8 +241,9 @@ fn a_table_another_start_holds_is_known_and_waits_alone() -> Result<(), String> 
     let record = r.join("data").join("#log").join(&word);
     let who = format!("held\n{at}\n{}\n{}", who_ns2(41).host.unwrap_or_default(), record.display());
     check!(b.s.why(TABLE) == Some(who.clone()), "B says {:?}, not {who:?}", b.s.why(TABLE));
-    let held = code(&mut c, 2);
-    check!(held == [MOVED], "a client that asks while A holds the table is told {held:?}");
+    // Until the reader has found A's hold, as for a group with no leader.
+    let held = (2..).map(|ask| code(&mut c, ask)).find(|told| told != &[NO_LEADER]);
+    check!(held == Some(vec![MOVED]), "a client that asks while A holds the table is told {held:?}");
     let answered = w.end();
     a.die(&world);
     check!(turn(&[&b], 10_000, || b.holds(nb)), "B never holds the table: {:?}", b.stopped());

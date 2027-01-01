@@ -117,12 +117,14 @@ enum Not {
 }
 
 /// A read's answer as its thread gives it: `None` while the table's take
-/// runs, and `lost` for one not held here.
+/// runs, and `lost` for one not held here. Another start's too: what follows
+/// it is a restore ([`JournalReader::restores`]), so another read is of a hold
+/// that fell.
 fn answered<T>(got: Result<T, Not>, lost: T) -> Result<Option<T>, Refused> {
     match got {
         Ok(read) => Ok(Some(read)),
-        Err(Not::Taking | Not::Theirs(_)) => Ok(None),
-        Err(Not::Lost) => Ok(Some(lost)),
+        Err(Not::Taking) => Ok(None),
+        Err(Not::Lost | Not::Theirs(_)) => Ok(Some(lost)),
         Err(Not::Stop(r)) => Err(r),
     }
 }
@@ -755,7 +757,8 @@ fn answer_due(reader: &JournalReader, due: Vec<Waiting>) -> (Vec<(usize, ReadAns
 /// or its take, holds up no other, so a later one of its thread's may be
 /// answered first; [`Asked`] puts them back in order. After the asks come
 /// the next steps of the restores that go on. A change of a table wakes the
-/// thread, and so does a log followed that grew.
+/// thread, and so does a log followed that grew; while an ask waits it looks
+/// once a poll besides (`lease::Dials::poll_ns`).
 fn serve(
     reader: &JournalReader,
     mut wakes: Wakes,
@@ -834,7 +837,11 @@ fn serve(
         }
         let soon = reader.soon.take().then(|| now + crate::journal::IDLE_NS);
         let next = follows.then_some(next);
-        let ends = asks.iter().map(|w| w.until).filter(|u| *u > now).chain(soon).chain(next).min();
+        // One that waits past its pair's time waits for its take, or for a
+        // table another start holds to stand to be read, which no bell tells.
+        let poll = now + reader.tables.takes().dials.poll_ns;
+        let waits = asks.iter().map(|w| if w.until > now { w.until } else { poll });
+        let ends = waits.chain(soon).chain(next).min();
         if wakes.wait(ends.map(|end| Duration::from_nanos(end.saturating_sub(clock::steady_ns())))) {
             reader.tables.takes().naps.ended();
         }
