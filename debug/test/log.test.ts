@@ -12,6 +12,7 @@ import { draws } from '../../client/test/script.ts'
 import { endAll, ownDir, port, until } from '../../server/test/real.ts'
 import { Folder, Unreadable } from '../disk.ts'
 import { type Line, Log, NotHere, keyOf } from '../log.ts'
+import { Servers } from '../source.ts'
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-debug-log-'))
 after(() => { endAll(); fs.rmSync(scratch, { recursive: true, force: true }) })
@@ -22,6 +23,12 @@ const [dir, hosts, me] = process.argv.slice(2)
 const at = { server: true, project: 'debug-test', hosts: hosts.split(','), me: Number(me), dir }
 await fero('stock', at)
 await fero('chat', { ...at, rows: 'grouped' })
+await fero('seats', { ...at, methods: { take: { at: 'row', async run(who, ctx) {
+  if (await ctx.at.get() !== undefined) throw new Error('taken')
+  await ctx.at.set({ who })
+} } } })
+const notes = await fero('notes', at)
+if (me === '0') await notes.set(['opened'], { by: me })
 console.log('up')
 `)
 
@@ -130,6 +137,37 @@ test('the lines of a folder are the server\'s own log, as it writes, after a kil
   }
 })
 
+test('who asked: a client\'s write or call, by its method\'s name, refused or not, and the server\'s own code', { timeout: 120_000 }, async () => {
+  const host = `127.0.0.1:${await port()}`, dir = ownDir(scratch)
+  const server = fero.spawn(SERVER, [dir, host, '0'])
+  try {
+    await until('the server', () => server.out.includes('up'))
+    const at = { project: 'debug-test', hosts: [host] }
+    const seats = await fero('seats', at) as Any, chat = await fero('chat', { ...at, rows: 'grouped' }) as Any
+    await seats.data.a1.take('ann')
+    await assert.rejects(seats.data.a1.take('bob'), /taken/)
+    await chat.batch([{ key: ['r', 'x'], value: { n: 1 } }, { key: ['r', 'y'], value: { n: 2 } }])
+    await Promise.all([seats.close(), chat.close()])
+    server.child.kill('SIGTERM')
+    await server.exited
+    const servers = new Servers([dir])
+    servers.more()
+    assert.deepEqual(servers.lines().map((l) => [l.table, ...keyOf(l.record), l.record.body.kind, l.asked?.from, l.asked?.method]).sort(), [
+      ['chat', 'r', 'x', 'change', 'client', null],
+      ['chat', 'r', 'y', 'change', 'client', null],
+      ['notes', 'opened', 'change', 'own', null],
+      ['seats', 'a1', 'change', undefined, undefined],
+      ['seats', 'a1', 'outcome', 'client', 'take'],
+      ['seats', 'a1', 'outcome', 'client', 'take'],
+    ])
+    for (const l of servers.lines()) assert.deepEqual(servers.story(l).map((h) => h.what), l.asked === null ? ['logged'] : ['asked', 'logged'], 'one server, which led')
+    assert.ok(servers.lines().every((l) => servers.story(l).every((h) => h.server === dir)))
+    servers.close()
+  } finally {
+    server.child.kill('SIGKILL')
+  }
+})
+
 test('three servers, one killed while it writes: their folders together give the log once, and any two of them all of it', { timeout: 120_000 }, async () => {
   const hosts = await Promise.all([port(), port(), port()].map(async (p) => `127.0.0.1:${await p}`))
   const beside = path.dirname(ownDir(scratch))
@@ -142,27 +180,66 @@ test('three servers, one killed while it writes: their folders together give the
     log.more()
     return log
   }
+  /** Which of them logged the newest line. */
+  const leaderOf = async (at: string[]): Promise<number> => {
+    const s = new Servers(at)
+    let led: string | null = null
+    await until('a leader on the recordings', () => {
+      s.more()
+      const line = s.lines({ table: 'stock', last: 1 })[0]
+      led = line === undefined ? null : s.story(line).find((h) => h.what === 'logged')!.server
+      return led !== null
+    })
+    s.close()
+    return at.indexOf(led!)
+  }
   try {
     await until('the servers', () => servers.every((s) => s.out.includes('up')))
     const stock = await fero('stock', { project: 'debug-test', hosts }) as Any
     const some = (from: number): Promise<unknown> => Promise.all(Array.from({ length: 200 }, (_, i) => stock.at(`k${i % 9}`).set({ n: from + i })))
     await some(0)
+    // The one that leads, and a while later, since the last 200 ms of a killed server's recording go with it.
+    const first = await leaderOf(dirs)
+    await new Promise((ok) => { setTimeout(ok, 300) })
     const under = some(200)
-    servers[0]!.child.kill('SIGKILL')
+    servers[first]!.child.kill('SIGKILL')
     await under
     await some(400)
     const want = byRow(await told(stock))
     assert.ok([...want.values()].flat().length >= 600)
-    const live = dirs.slice(1)
+    const live = dirs.filter((_, i) => i !== first)
     await until('the two that go on have it all', () => logOf(live).lines({ table: 'stock' }).length === [...want.values()].flat().length, 5_000)
     for (const at of [live, dirs, [...dirs].reverse()]) {
       const lines = logOf(at).lines({ table: 'stock' })
       assert.deepEqual(byRow(lines.map(said)), want, `${at.length} folders`)
       assert.equal(new Set(lines.map((l) => `${l.group}:${l.index}.${l.k}`)).size, lines.length, 'each line once')
     }
-    const dead = logOf(dirs.slice(0, 1)).lines({ table: 'stock' }).map(said)
+    const dead = logOf([dirs[first] as string]).lines({ table: 'stock' }).map(said)
     const all = new Set(logOf(live).lines({ table: 'stock' }).map((l) => JSON.stringify(said(l))))
     assert.ok(dead.length >= 200 && dead.every((l) => all.has(JSON.stringify(l))), 'the killed server\'s folder holds nothing the others do not')
+
+    // Who asked, from any of the folders: each write came from this client, once at the least, and
+    // the one in the log's term was led by a server it came to or was passed on to.
+    const all3 = new Servers(dirs)
+    all3.more()
+    const names = new Set<string>()
+    let onward = 0
+    for (const l of all3.lines({ table: 'stock' })) {
+      if (l.record.body.kind !== 'change') continue
+      assert.ok(l.asked?.from === 'client' && l.asked.method === null, 'a client asked')
+      const story = all3.story(l)
+      const logged = story.find((h) => h.what === 'logged')!
+      names.add(logged.server!)
+      assert.ok(story.some((h) => (h.what === 'asked' || h.what === 'passed on') && h.server === logged.server), JSON.stringify(story))
+      for (const h of story) {
+        if (h.what === 'passed on') onward++
+        if (h.what === 'asked') assert.ok(Math.abs(h.time - l.time) < 20_000)
+      }
+      assert.ok(story.some((h) => h.what === 'copied'), 'on another disk too')
+    }
+    assert.ok(names.size >= 2, 'two servers led in turn')
+    assert.ok(onward > 0, 'some were passed on')
+    all3.close()
     await stock.close()
   } finally {
     for (const s of servers) s.child.kill('SIGKILL')

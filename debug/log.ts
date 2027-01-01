@@ -15,6 +15,8 @@ export interface Place { readonly table: string, readonly group: number, readonl
 export interface Line extends Place {
   /** When its group's leader took it, by that server's clock: milliseconds since 1970. */
   readonly time: number
+  /** The leader's term. */
+  readonly term: number
   readonly record: LogRecord
 }
 
@@ -102,7 +104,7 @@ class Walk {
   /** The batch's lines, the way it walks. */
   lines(): Line[] {
     const { head, records } = this.batch as Batch
-    const all = records.map((record, k) => ({ table: this.table, group: this.group, index: this.#index, k, time: head.time, record }))
+    const all = records.map((record, k) => ({ table: this.table, group: this.group, index: this.#index, k, time: head.time, term: head.term, record }))
     return this.#by === 1 ? all : all.reverse()
   }
 }

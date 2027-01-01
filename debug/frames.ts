@@ -2,15 +2,15 @@
 // answers and pictures in, and what the pins sort by (trace.ts, pins.ts).
 
 import { type Message, HEAD, MESSAGE_HEAD, PING, REPAIRED, VOTE, readFrame } from '../client/src/codec/frame.ts'
-import { Reader } from '../client/src/codec/num.ts'
+import { Reader, hexOf } from '../client/src/codec/num.ts'
 
 /** Bit 31 of a frame event's link: the event is in its pointer form. */
 const POINTED = 2 ** 31
 /**
- * `APPEND` (SHAPES 7.4), its flag of a context after its fields, its entry type of a member change, whose 9 bytes follow its
+ * `APPEND` (SHAPES 7.4), its flag of a context after its fields, its entry types of a batch, of a member change, whose 9 bytes follow its
  * type, and of a joint one, a count of such changes then each.
  */
-const APPEND = 0x12, APPEND_CONTEXT = 1 << 4, MEMBER_CHANGE = 2, JOINT_CHANGE = 3
+const APPEND = 0x12, APPEND_CONTEXT = 1 << 4, BATCH = 1, MEMBER_CHANGE = 2, JOINT_CHANGE = 3
 /** What a server tells the box's directory alone: a resource or itself that it holds, and what it no longer does (SHAPES 11.1). */
 const ANNOUNCE = 0x05, WITHDRAW = 0x06
 /** `PING`'s bits a member's ping alone sets (SHAPES 7.2 field 2): bit 2 its disk full, bit 3 its stop drained. */
@@ -18,6 +18,48 @@ const MEMBER_PING = 0b1100
 
 /** A message of a frame received, and its place in the frame. */
 export interface Taken extends Message { readonly place: number }
+
+/** What a leader's `APPEND` carries: entries of one group, the first at index `first`, each with its term. `term` is the leader's own. */
+export interface Append { readonly resource: string, readonly group: number, readonly term: number, readonly first: number, readonly terms: readonly number[] }
+
+/** The `APPEND` at `at` and where it ends; `pointed`, each batch is left out of it, whatever its length says. */
+const appendAt = (frame: Uint8Array, at: number, pointed: boolean): { append: Append, end: number } => {
+  const r = new Reader(frame, at + MESSAGE_HEAD)
+  const resource = hexOf(r.take(16)), group = r.u16()
+  // The incarnation, from and to.
+  r.varint()
+  r.take(16)
+  const term = r.u64OrBig()
+  // The previous entry's term and index, then the commit.
+  r.take(8)
+  const first = r.u64OrBig() + 1
+  r.take(8)
+  const terms: number[] = []
+  for (let k = r.varint(); k > 0; k--) {
+    terms.push(r.u64OrBig())
+    const type = r.u8()
+    if (type === BATCH && !pointed) r.take(r.u32() - 4)
+    else if (type === MEMBER_CHANGE) r.take(9)
+    else if (type === JOINT_CHANGE) r.take(9 * r.u8())
+  }
+  if (((frame[at + 1] as number) & APPEND_CONTEXT) !== 0) r.take(r.varint())
+  return { append: { resource, group, term, first, terms }, end: r.at }
+}
+
+/** Each `APPEND` of a frame that carries entries. */
+export const appendsOf = (frame: Uint8Array, pointed: boolean): Append[] => {
+  const v = new DataView(frame.buffer, frame.byteOffset, frame.length)
+  const out: Append[] = []
+  for (let at = HEAD; at + MESSAGE_HEAD <= frame.length;) {
+    if (frame[at] !== APPEND) at += MESSAGE_HEAD + v.getUint32(at + 2, true)
+    else {
+      const { append, end } = appendAt(frame, at, pointed)
+      if (append.terms.length > 0) out.push(append)
+      at = end
+    }
+  }
+  return out
+}
 
 /**
  * A frame's messages, read strictly by the client's reader. That reader does not read what only a
@@ -37,19 +79,7 @@ export const messagesOf = (frame: Uint8Array, pointed = false, list?: readonly n
   for (let at = HEAD, n = 0; at + MESSAGE_HEAD <= frame.length; n++) {
     const verb = frame[at] as number, flags = frame[at + 1] as number, len = v.getUint32(at + 2, true)
     if (pointed && verb === APPEND) {
-      // The group, the incarnation, then from, to and term and the three u64s after them.
-      const r = new Reader(frame, at + MESSAGE_HEAD)
-      r.take(18)
-      r.varint()
-      r.take(48)
-      for (let k = r.varint(); k > 0; k--) {
-        r.take(8)
-        const type = r.u8()
-        if (type === MEMBER_CHANGE) r.take(9)
-        else if (type === JOINT_CHANGE) r.take(9 * r.u8())
-      }
-      if ((flags & APPEND_CONTEXT) !== 0) r.take(r.varint())
-      at = r.at
+      at = appendAt(frame, at, pointed).end
       continue
     }
     if (verb >= VOTE && verb <= REPAIRED) walked = true

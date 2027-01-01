@@ -25,6 +25,7 @@ const PIECE = 256 * 1024
 
 const ENTRY = 1
 const TERM_VOTE = 2
+/** A cut's row says nothing the entries after it do not: each takes its place at its index. */
 const CUT = 3
 /** The type of an entry that holds a batch; 0 is Raft's own empty one. */
 const BATCH = 1
@@ -63,18 +64,20 @@ interface Start { readonly table: string, readonly id: string | null, readonly c
 
 const word = (r: Reader): string => r.u64().toString(16).padStart(16, '0')
 
-/** The file header of SHAPES 6.2, checked. */
-const header = (r: Reader, kind: number, version: number, file: string): void => {
+/** The file header of SHAPES 6.2, checked; gives the word of the server start that wrote it. */
+export const readHead = (r: Reader, kind: number, version: number, file: string): string => {
   const b = r.take(FILE_HEAD)
   const h = new Reader(b)
   const [magic, k, v] = [h.u32(), h.u8(), h.u16()]
   if (magic !== 0x524546f5 || k !== kind || crc32(b, 0, FILE_HEAD - 4) !== new Reader(b, FILE_HEAD - 4).u32()) throw new Unreadable(`${file} is not the file its name says`)
   if (v !== version) throw new Unreadable(`${file} is of format ${v}, and this reads ${version}: another version of fero wrote it`)
+  h.u8()
+  return h.u64().toString(16).padStart(16, '0')
 }
 
 const readStart = (b: Uint8Array, file: string, upto: number | null): Start => {
   const r = new Reader(b)
-  header(r, 10, 1, file)
+  readHead(r, 10, 1, file)
   if (crc32(b, FILE_HEAD, b.length - 4) !== new Reader(b, b.length - 4).u32()) throw new Unreadable(`${file} does not read: its checksum is wrong`)
   const table = readText(r)
   r.take(16)
@@ -116,7 +119,11 @@ export const batchOf = (entry: Uint8Array): Batch => {
   return { head, records }
 }
 
-/** What is kept of a row: its chain number, its kind, its body's place and length, then two numbers by its kind. */
+/**
+ * What is kept of an entry's row: its chain number, its kind, its body's place and length, its index
+ * and its count of records. And of a term and vote row: its chain number, its kind, the vote's low
+ * and high halves, the commit and the term.
+ */
 const WIDTH = 6
 type Row = [chain: number, kind: number, at: number, len: number, one: number, two: number]
 
@@ -128,7 +135,7 @@ type Row = [chain: number, kind: number, at: number, len: number, one: number, t
 class Segment {
   readonly file: string
   readonly first: number
-  /** `WIDTH` numbers a row, in the chain's order: an entry's last two are its index and its count of records, a term row's first its commit. */
+  /** `WIDTH` numbers a row, in the chain's order. */
   readonly rows = new Map<string, number[]>()
   /** The chain number of the next row, which is not read yet. */
   next: number
@@ -150,7 +157,7 @@ class Segment {
       held = fs.readSync(fd, buf, 0, PIECE, 0)
       if (held < SEGMENT_HEAD) return
       const r = new Reader(buf, 0, held)
-      header(r, 2, 3, this.file)
+      readHead(r, 2, 3, this.file)
       if (r.u64OrBig() !== this.first) throw new Unreadable(`${this.file} begins at another line than its name says`)
       this.#at = SEGMENT_HEAD
     }
@@ -180,8 +187,8 @@ class Segment {
     const group = b.toString('latin1', i + 16, i + 34)
     let rows = this.rows.get(group)
     if (rows === undefined) this.rows.set(group, rows = [])
-    const one = u64(b, kind === ENTRY ? body : body + len - 8)
-    rows.push(this.next, kind, this.#at + ROW_HEAD, len, one, kind === ENTRY && type === BATCH ? b.readUInt32LE(body + ENTRY_HEAD + BATCH_HEAD - 4) : 0)
+    if (kind === ENTRY) rows.push(this.next, kind, this.#at + ROW_HEAD, len, u64(b, body), type === BATCH ? b.readUInt32LE(body + ENTRY_HEAD + BATCH_HEAD - 4) : 0)
+    if (kind === TERM_VOTE) rows.push(this.next, kind, b.readUInt32LE(body + 8), b.readUInt32LE(body + 12), u64(b, body + 16), u64(b, body))
     return ROW_HEAD + len
   }
 
@@ -208,6 +215,8 @@ export class Copy {
   first = 0
   /** The last index a commit covers, as this folder knows it. A later entry may still be cut. */
   commit = 0
+  /** The peer it voted for in each term, by its peer id; 0 for none. */
+  readonly votes = new Map<number, bigint>()
   /** The files its entries are in; then, by entry from `first`, which of them, where its body is, its length, and its count of records. */
   readonly #segs: Segment[] = []
   readonly #seg: number[] = []
@@ -236,6 +245,7 @@ export class Copy {
   clear(commit: number): void {
     this.first = 0
     this.commit = commit
+    this.votes.clear()
     for (const list of [this.#segs, this.#seg, this.#at, this.#len, this.#count]) list.length = 0
   }
 
@@ -243,10 +253,10 @@ export class Copy {
   take(seg: Segment, [, kind, at, len, one, count]: Row): void {
     if (kind === TERM_VOTE) {
       this.commit = Math.max(this.commit, one)
+      this.votes.set(count, (BigInt(len) << 32n) | BigInt(at))
       return
     }
-    // An entry at an index already held takes its place, and the later ones go: so a cut's own row, written before such entries, says nothing more.
-    if (kind !== ENTRY) return
+    // An entry at an index already held takes its place, and the later ones go.
     if (this.first === 0) this.first = one
     const n = one - this.first
     if (n < 0 || n > this.#at.length) throw new Unreadable(`${seg.file} gives ${this.table}/${this.group} entry ${one} after entry ${this.first + this.#at.length - 1}`)
@@ -277,17 +287,33 @@ const newest = (names: readonly string[], re: RegExp): { n: number, name: string
 /** One server's folder. `more()` reads it, and reads on. */
 export class Folder {
   readonly root: string
+  /** The root's id, in hex: by it the other servers know this one (SHAPES 7.3 field 7). */
+  readonly id: string
   readonly #readings = new Map<string, Reading>()
   /** Each server start's files, in the order of their lines. */
   readonly #log = new Map<string, Segment[]>()
 
   constructor(root: string) {
     this.root = root
-    if (!fs.existsSync(path.join(root, 'data'))) throw new Unreadable(`${root} is no server's folder: it has no data/`)
+    const id = whole(path.join(root, 'data', '#id'))
+    if (id === null) throw new Unreadable(`${root} is no server's folder: it has no data/#id`)
+    this.id = hexOf(id)
   }
 
   /** Its copies, one a group, in the order of their tables' names. */
   get copies(): readonly Copy[] { return [...this.#readings.values()].map((r) => r.copy) }
+
+  /** The id of a table it holds a copy of, in hex. */
+  idOf(table: string): string | null {
+    for (const r of this.#readings.values()) if (r.start.table === table) return r.start.id
+    return null
+  }
+
+  /** The name of the table whose id is `id`, in hex; null for one it holds no copy of. */
+  tableOf(id: string): string | null {
+    for (const r of this.#readings.values()) if (r.start.id === id) return r.start.table
+    return null
+  }
 
   /** Reads what is new since the last look. */
   more(): void {
@@ -390,6 +416,10 @@ export class Folder {
 
   close(): void { for (const files of this.#log.values()) for (const f of files) f.close() }
 }
+
+/** The peer id Raft knows a root by, from its id in hex: FNV-1a 64 over its bytes (SHAPES 2). */
+export const peerOf = (id: string): bigint =>
+  Buffer.from(id, 'hex').reduce((h, b) => BigInt.asUintN(64, (h ^ BigInt(b)) * 0x100000001b3n), 0xcbf29ce484222325n)
 
 /** Where the first row at or past chain number `from` is in `rows`. */
 const placeOf = (rows: readonly number[], from: number): number => {
