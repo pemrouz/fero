@@ -239,15 +239,21 @@ Every start works it out alone, and comes to the same answer: for all the free g
 
 **When a holder goes**, the start that the share names for a group takes it at once. Any other waits 50 ms first *(fixed: a start that runs makes its hold within a few ms, and from then on the group has a live holder; one named that is frozen, or that never opened the table, costs the wait and no more)*. So the groups of a server that stops are spread over those left, and none of them moves twice; a roll moves only what it must.
 
-**Moving a group from a live holder** is a hand-over, so that no ask is cut off. The start the share names asks the holder by `TRANSFER` (SHAPES 7.4), on the link it has as its follower (2.13), once it has read that group to its end; one such ask at a time, and the next once it holds the group. This is the hand-back's ask (HEAL 2.6), with the same wait before it. The holder then:
+**Moving a group from a live holder** is a hand-over, so that no ask is cut off. Once the start the share names has read that group to its end (2.13), it asks the holder for it by `TRANSFER` (SHAPES 7.4), on the link it has as its follower; its `io` tells the group's kernel thread to (form 28, SHAPES 10.4). One ask at a time: the next once it holds the group, or after `settle.ms`. The wait before the ask is the hand-back's (HEAL 2.6). The holder then:
 
-1. takes no new ask for the group: each is told `moved`, to the asker;
-2. waits until every call it runs at the group has ended, and every row it wrote is flushed and answered;
-3. lets the group go (2.6) and follows it.
+1. takes no new call at the group: each is told `retry`. Writes go on, those of the calls it runs among them;
+2. once no call runs there, takes no new write either, until each row it wrote is flushed and answered;
+3. lets the group go (2.6), with the flushed end of its own lines in the let-go line, and follows it.
 
-The asker takes the group as after a clean stop, its rows in memory. A holder not done within `election.ms` takes asks again, keeps the group, and forgets the `TRANSFER`. A clean stop does the same for every group it holds, with no ask, and the share says who takes each.
+It says `retry` and not `moved`, since the asker passes each ask on to the holder until it holds the group itself. The holder's rows are whole to the last, so nothing that reads them ends, and no call at the table's root does: what such a call asks of the group goes to the next holder. A fresh read whose point the last holder let go with the group is asked of the next one.
 
-**Where other computers vote**, a group's hold is a voter's copy, and moving it restarts that voter. That waits for several machines (6): until then a holder that is not the group's only voter refuses the ask.
+The asker looks at the hold each millisecond while its ask is out, for `election.ms` at most, and takes the group as after a clean stop, with only the lines since its last look to read. A holder not done within `election.ms` takes asks again, keeps the group, and forgets the `TRANSFER`. The ask may be lost, and the asker may die after it: the group is then free, and goes to the start the share names, or back to its last holder after the 50 ms. A start takes an ask for a table it is still founding, or while it gives another, as none: it comes again.
+
+*(The builder's picks: the order of 1 and 2, since a call that runs must be able to write; and the wait for the asks under way, rather than an end to them, since an ask cut off is answered `unknown`.)*
+
+**A clean stop** does not do this yet: it lets its groups go as they stand, and a call it runs is cut off. It comes with the drain (HEAL 2.7).
+
+**Where other computers vote**, a group's hold is a voter's copy, and moving it restarts that voter. That waits for several machines (6): until then a holder that is not the group's only voter passes the ask over.
 
 ## 3. Bytes
 
