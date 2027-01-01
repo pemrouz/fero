@@ -27,7 +27,15 @@ import { SLOTS, slotOfText } from '../client/src/codec/slot.ts'
 import { type EntryAt, type Place, type SlotAt } from '../client/src/codec/cursor.ts'
 
 /** A picture, its parts joined: its rows, its place, the slots its last part names, and how many `SNAP`s carried it. */
-export interface Picture { readonly rows: readonly Row[], readonly place: Place | null, readonly slots: readonly SlotAt[], readonly at: number, readonly parts: number }
+export interface Picture {
+  readonly rows: readonly Row[]
+  readonly place: Place | null
+  readonly slots: readonly SlotAt[]
+  readonly at: number
+  readonly parts: number
+  /** How many `SUB`s the client had sent as its last part came: a later one is the client's with the picture in hand. */
+  readonly subs: number
+}
 
 /** One subscription as the frames show it. */
 export interface Subscription {
@@ -331,7 +339,7 @@ export class Watch {
       sub.parts.push(...s.rows)
       sub.partsSeen++
       if (s.last) {
-        sub.pictures.push({ rows: sub.parts, place: placeOf(sub.group, s.at, s.place ?? []), slots: s.place ?? [], at: this.#now(), parts: sub.partsSeen })
+        sub.pictures.push({ rows: sub.parts, place: placeOf(sub.group, s.at, s.place ?? []), slots: s.place ?? [], at: this.#now(), parts: sub.partsSeen, subs: this.subs.length })
         sub.parts = null
       }
     } else if (m.verb === DELTA) {
@@ -480,16 +488,17 @@ export const clientReach = (watches: readonly Watch[]): ClientReach => {
  * group with no fault. No `SUB` of a whole while the client's whole of that group is open, and
  * none of a row while that whole is open and ready. A whole the client ended in the same turn no
  * longer holds it, so the frames of a turn are judged together: an end at the `SUB`'s tick frees
- * it. Gives the first breach, or null.
+ * it. A whole is ready for a `SUB` when its picture came before the `SUB` was sent, in the same
+ * tick too. Gives the first breach, or null.
  */
 export const cl3Of = (w: Watch): string | null => {
-  for (const x of w.subs) {
+  for (const [k, x] of w.subs.entries()) {
     for (const s of w.subs) {
       if (s === x || s.selector !== WHOLE || s.group !== x.group || s.mode !== x.mode || !s.resource.every((b, k) => b === x.resource[k])) continue
-      if (s.at > x.at || (s.at === x.at && w.subs.indexOf(s) > w.subs.indexOf(x)) || (s.end !== null && s.end.at <= x.at)) continue
+      if (s.at > x.at || (s.at === x.at && w.subs.indexOf(s) > k) || (s.end !== null && s.end.at <= x.at)) continue
       if (x.selector === WHOLE) return `a second SUB of a whole on link ${x.link}, sub ${x.sub}, while sub ${s.sub} on link ${s.link} is open`
       const ready = s.pictures[0]
-      if (x.selector === PARTITION && ready !== undefined && ready.at <= x.at) return `a SUB of row ${x.key} on link ${x.link}, sub ${x.sub}, inside the ready whole sub ${s.sub} on link ${s.link}`
+      if (x.selector === PARTITION && ready !== undefined && ready.subs <= k) return `a SUB of row ${x.key} on link ${x.link}, sub ${x.sub}, inside the ready whole sub ${s.sub} on link ${s.link}`
     }
   }
   return null

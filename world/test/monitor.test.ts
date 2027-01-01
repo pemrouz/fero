@@ -18,7 +18,7 @@ import { type Row, type Run, PARTITION, STATE, WHOLE, putEnd, putSub } from '../
 import { putAsk } from '../../client/src/codec/ask.ts'
 import { Fold, LogFault, readLog, withField } from '../log.ts'
 import { type DiffEntry, History, placeOfCursor } from '../history.ts'
-import { Watch, awayOf, callKey, rowBytes } from '../watch.ts'
+import { Watch, awayOf, callKey, cl3Of, rowBytes } from '../watch.ts'
 import { type Final, MonitorRed, type SeedView, aloneCalls, behindCalls, checkSeed, insideFault, rywFault } from '../monitor.ts'
 import { type Pair, loopLast } from '../reads.ts'
 import { putAnswer, putBatch, putDelta, putRecordLoose, putSnap } from '../../client/test/server-half.ts'
@@ -855,6 +855,18 @@ test('CL3: a row\'s SUB inside a ready whole, a second SUB of a whole; a whole e
     w.handed(2, frame(snap(5, [row('p3', 2, 7)], [at(P3, 2)], true)))
   })
   checkSeed(seed({ frames: turn }))
+  // In one tick, the row's SUB and then the whole's picture is green (seen on `grouped` seed 92); the picture first is not.
+  const oneTick = (pictureFirst: boolean): string | null => {
+    const w = new Watch(PROCESS, () => 7)
+    const picture = (): void => { w.handed(1, frame(snap(1, [row('p3', 1, 5)], [at(P3, 1)]))) }
+    w.sent(1, frame(sub(1, 0)))
+    if (pictureFirst) picture()
+    w.sent(2, frame(part(5, 'p3')))
+    if (!pictureFirst) picture()
+    return cl3Of(w)
+  }
+  assert.equal(oneTick(false), null)
+  assert.match(oneTick(true) as string, /a SUB of row p3 on link 2, sub 5, inside the ready whole/)
 })
 
 // `taken`, CL7's route and M-move (client DESIGN 5.1), each red on its planted fault.
