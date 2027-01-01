@@ -7,13 +7,17 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fero, type Spawned } from '../../server/index.ts'
+import { Reader } from '../../client/src/codec/num.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 import { draws } from '../../client/test/script.ts'
 import { endAll, ownDir, port, until } from '../../server/test/real.ts'
 import { Folder, Unreadable } from '../disk.ts'
+import { eventsOf } from '../events.ts'
 import { type Line, Log, NotHere, byMethod, keyOf } from '../log.ts'
 import { Servers } from '../source.ts'
 
+/** A thread's look at the clock, as a recording has it (SHAPES 11.10). */
+const TICK = 3
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-debug-log-'))
 after(() => { endAll(); fs.rmSync(scratch, { recursive: true, force: true }) })
 
@@ -173,7 +177,17 @@ test('who asked: a client\'s write or call, by its method\'s name, refused or no
     const ends = servers.lines({ table: 'seats' }).map((l) => servers.story(l).find((h) => h.what === 'ended')!)
     assert.deepEqual(ends.map(({ code, value }) => [code === 0, value]), [[true, undefined], [true, undefined], [false, 'taken'], [true, undefined], [true, undefined]])
     assert.ok(servers.lines().every((l) => servers.story(l).every((h) => h.server === host)))
+    // A server that stops in the tick of its last write led too: its recording ends with that tick.
+    const last = servers.lines().reduce((a, b) => (b.time > a.time ? b : a)), runs = path.join(dir, 'runs')
     servers.close()
+    for (const f of (fs.readdirSync(runs, { recursive: true }) as string[]).filter((f) => /tape-\d+-\d+$/.test(f)).map((f) => path.join(runs, f))) {
+      const later = [...eventsOf(f)].find((e) => e.kind === TICK && new Reader(e.body, 8).u64OrBig() > last.time)
+      if (later !== undefined) fs.truncateSync(f, later.at)
+    }
+    const short = new Servers([dir])
+    short.more()
+    assert.deepEqual(short.story(last).map((h) => h.what), ['asked', 'logged'])
+    short.close()
   } finally {
     server.child.kill('SIGKILL')
   }

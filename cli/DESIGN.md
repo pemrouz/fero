@@ -18,6 +18,7 @@ Words used throughout:
 
 - **A resource** is `orders`, this folder's, or `shop/orders`, any project's here. A hosted resource has the same form. `--as try` picks a run of either. `--on <address>` names a server elsewhere, `--at <time>` a moment, `--to <name>` where something goes: one flag, one meaning, in every command.
 - **A value** is read as JSON, and as text when it is not JSON: `3` is a number, `tea` is text, `'"3"'` is the text 3. What is typed is written or refused, never changed: a word that starts as JSON does (`{`, `[` or `"`) and is none is refused, and so is a number too large to be kept as it is.
+- **A time** (`--at`, `--since`) is a length, `1h` for an hour ago; a time of day, `14:05`, the last one there was; or a date, `2027-01-31`, or `"2027-01-31 14:05"`. They are by this computer's clock, and shown so, with the date when it is not today's. One still to come is refused.
 - **A command's own flags** are `--word` or `--word value` (or `--word=value`). A word that is a number is never a flag, so `-3` is a value. After `--` no word is a flag: `run` hands those words to the user's file, any other command reads them as its own. `exec` hands on every word from the program's name.
 - **A setting** is `--fero.<key>`, read by the config's own rules (SURFACE 5.7) and never by the commands. No command flag repeats a setting under a second name.
 - **A secret is never a flag or a word**, since a shell keeps what is typed: it is asked for, or read from a variable.
@@ -70,6 +71,7 @@ A command of a later stage is not in `help` until it is built. A word that is no
 | `run.ts` | `fero run`: the servers, their restarts, the roll (2.2) |
 | `copy.ts` | loaded before the user's file in each server: health, a clean stop, the files it loaded (2.3) |
 | `door.ts` | asking every run on this computer (2.4) |
+| `time.ts` | a time as it is typed and shown (1.1) |
 | `place.ts` | the config a command reads, which run it names, and how a project's name is shown |
 | `find.ts` | which run and which resource a command is about (1.1, 2.4) |
 | `init.ts`, `ls.ts`, `exec.ts`, `logs.ts`, `rows.ts` | `init`; `ls`; `exec`; `logs` (2.6); `get`, `set`, `remove`, `call`, `watch` (2.5) |
@@ -124,7 +126,9 @@ A resource that has methods is changed by them alone, so `set` and `remove` are 
 
 Two words after the resource are a row and its method. When the resource has no method of the second word's name but has one of the first's, they are a method of the whole resource and its value: `fero call shop greet Ann`. The server's answer to the first try says so, and it comes before anything runs, so no method runs twice. A text value that is also a method's name is typed as JSON: `'"sell"'`.
 
-**Rows in groups** ([GROUPED.md](../spec/GROUPED.md)) are named by two words, the room's and the row's own: `fero get chat general m1`. One word is then a room: `get` prints its rows, `set` takes them all as one JSON object, `remove` empties it, and `watch` prints its changes. The command learns which it is from the open's answer, so nothing more is typed. The whole prints the room in a column of its own, and as JSON each room holds its rows, which is what `fero.world({ rows })` takes. In `call` the words before the method are as many as the path to what it is called on: none, a room, or a room and a row.
+**Rows in groups** ([GROUPED.md](../spec/GROUPED.md)) are named by two words, the room's and the row's own: `fero get chat general m1`. One word is then a room: `get` prints its rows, `set` takes them all as one JSON object and says how many it has now, which shows a row written with its room left out, `remove` empties it, and `watch` prints its changes. The command learns which it is from the open's answer, so nothing more is typed. The whole prints the room in a column of its own, and as JSON each room holds its rows, which is what `fero.world({ rows })` takes. In `call` the words before the method are as many as the path to what it is called on: none, a room, or a room and a row.
+
+**Back in time.** `get --at <time>` is the row, the field or the room as it was then ([PAST.md](../spec/PAST.md)); a whole resource has no past to read, so it is refused there, naming `watch --since`. `watch --since <time>` prints each change from then on with its time, then those to come, from the one log ([LOG.md](../spec/LOG.md)). The log says what was written and not what was there before, so a row is read once as it was right before its first change, and kept from there.
 
 A name no server holds would wait for ever through the directory (V5-84), so a resource the run does not list is refused at once, naming those it has.
 
@@ -136,8 +140,9 @@ A run adds each line it prints to `.fero/<run>/log`: the time, a server's number
 
 Each file of `cli/test/` runs alone, and at the same time as the others.
 
-- `ask.test.ts`, `out.test.ts`, `place.test.ts`, `logs.test.ts`, `rows.test.ts`: the words, the printing, the folders and ports, the log's file, how long an answer is waited for, with no server.
+- `ask.test.ts`, `out.test.ts`, `time.test.ts`, `place.test.ts`, `logs.test.ts`, `rows.test.ts`: the words, the printing, times, the folders and ports, the log's file, how long an answer is waited for, with no server.
 - `ls.test.ts`: what `ls` makes of what the servers say, with no server; then the server that holds a resource standing still, going on, killed and back.
+- `past.test.ts`: a row, a field and a room as they were at a time, and the changes since, with what was there before each, over a real server.
 - `store.test.ts`: a resource's folder deleted by hand, which breaks it and is said; the whole data folder deleted, and the resource is new.
 - `run.test.ts`: three real servers, each command a process of its own, in a project and a home folder of the test's own. Rows set, read, watched and removed; the user's own client by plain `node`; the leader killed, writes taken by another, and it is back; a file changed, and every server on the new code; a file broken, and two servers left on the old; Ctrl-C, and no process and no socket left; the same rows with five servers, then with one. The watcher must have seen each change once.
 - `runs.test.ts`: code broken from the start and mended; a file that starts no server; a file made after its import, and a folder replaced; what the user's file forks and starts; a setting given to the run; two runs of one folder with rows of their own, a client that joins the second, and its log followed to its end; a run killed hard, and no server left; a folder moved with its rows, and its copy refused.

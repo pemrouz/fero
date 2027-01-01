@@ -5,7 +5,7 @@ import type { Job } from './server.ts'
 const jobs = await fero<Job>('jobs')
 
 await Promise.all(process.argv.slice(2).map(async (address) => {
-  const id = crypto.randomUUID().slice(0, 8)
+  const id = fero.id().slice(-8)
   await jobs.data[id].set({ address, deadline: 3000, state: 'waiting', tries: 0 })
   console.log(`${id} added: a label for '${address}'`)
   const job = (await jobs.data[id].get({ when: (now) => now?.state === 'done' || now?.state === 'failed' }))!

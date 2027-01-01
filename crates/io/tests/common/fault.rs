@@ -928,6 +928,11 @@ impl Disk for FaultDisk {
         self.leave(call, self.real.reserve(h, len))
     }
 
+    fn give_back(&self, h: &Handle, from: u64) -> io::Result<()> {
+        let call = self.enter(Op::GiveBack, h.path())?;
+        self.leave(call, self.real.give_back(h, from))
+    }
+
     fn cut(&self, h: &Handle, len: u64) -> io::Result<()> {
         let call = self.enter(Op::Cut, h.path())?;
         self.writing(h)?;

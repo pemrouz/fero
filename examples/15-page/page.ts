@@ -13,4 +13,4 @@ likes.data.post.connect((n) => { button.textContent = `♥ ${n ?? 0}` })
 button.onclick = () => { likes.data.post.set(op.incr(1)) }
 
 here.data.connect((tabs) => { count.textContent = `${Object.keys(tabs).length} here` })
-await here.data[crypto.randomUUID()].set({ since: Date.now() }, { while: 'session' })
+await here.data[fero.id()].set({ since: Date.now() }, { while: 'session' })

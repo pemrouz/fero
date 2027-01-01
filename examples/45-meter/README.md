@@ -29,8 +29,8 @@ the end: answered 52100, failed 0
 
 ## What to look at
 
-- `rows: false` makes `readings` a stream. An answer means the reading is safe on two servers, but
-  no row is kept.
+- `rows: false` makes `readings` a stream. An answer means the reading is on disk, but no row is
+  kept.
 - `usage` is derived from `readings`. Its row `oven 2027-03-01T12:04` is the sum of one device in one
   minute. `op.incr` adds to it, and makes the row the first time.
 - `{ from: reading }` is why each reading counts once. All three servers run the function, and one

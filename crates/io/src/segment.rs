@@ -141,6 +141,9 @@ struct Making {
 /// and a table's take or an ask of its store that found no room.
 pub(crate) const AGAIN: Duration = Duration::from_secs(1);
 
+/// How long the maker waits for a start that looks at the file it made.
+const LOOKED: Duration = Duration::from_millis(1);
+
 /// A segment made and not yet named: its open file and its name.
 type Spare = io::Result<(Handle, String)>;
 
@@ -292,6 +295,11 @@ impl Making {
     /// counted, so a failure after that takes it off again.
     fn whole(&self, h: &Handle, taken: &mut bool, counted: bool) -> io::Result<()> {
         let d = self.files.disk();
+        // This start's alone while its handle is open: no other gives its room
+        // back (DISK 2.8). One that looks at it now lets go in a moment.
+        while !d.hold(h).unwrap_or(true) {
+            thread::sleep(LOOKED);
+        }
         let mut head = Vec::new();
         let header = Header { epoch: self.files.word(), member: self.files.member() };
         put_header(&mut head, journal::FILE_KIND, journal::VERSION, &header);

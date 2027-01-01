@@ -53,7 +53,7 @@ To do: jam "Make jam" | Doing: tea "Buy green tea" (tags 1, comments 1)
 `remove tea` takes the card away.
 
 `fero ls cards` shows which server leads, and its pid. Kill it with `kill -9`, and go on typing. An
-edit may wait a second or two while the others agree on a new leader.
+edit may wait a second or two while another server takes over.
 
 ## What to look at
 

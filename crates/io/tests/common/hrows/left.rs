@@ -2,8 +2,11 @@
 //! (spec/DISK.md 2.2, 2.3): names no flush covers, a log damaged or gone.
 //! Rows of `tests/holds.rs`, made of the servers and writes of `hrows.rs`.
 
+use std::io::Read;
+use std::os::unix::fs::MetadataExt;
 use std::time::SystemTime;
 
+use super::follow::rows;
 use super::full::side_files;
 use super::*;
 
@@ -19,7 +22,110 @@ pub const LEFT_ROWS: &[(&str, Row)] = &[
     ("a_start_file_waits_for_the_first_log_file_s_name", a_start_file_waits_for_the_first_log_file_s_name),
     ("a_side_file_a_crash_left_goes_at_a_later_start", a_side_file_a_crash_left_goes_at_a_later_start),
     ("a_broken_table_slows_no_other_and_no_clean_stop", a_broken_table_slows_no_other_and_no_clean_stop),
+    ("a_start_s_room_never_written_goes_back", a_start_s_room_never_written_goes_back),
+    (
+        "a_start_that_only_looks_dead_keeps_the_room_it_writes_in",
+        a_start_that_only_looks_dead_keeps_the_room_it_writes_in,
+    ),
 ];
+
+/// A start's log file: its name, its size, its first 64 KiB, and the room it
+/// takes on the disk. A read of more would take room itself.
+type LogFile = (String, u64, Vec<u8>, u64);
+
+/// The log files of start `word`.
+fn files_of(root: &Path, word: &str) -> Result<Vec<LogFile>, String> {
+    let read = || -> io::Result<Vec<_>> {
+        let mut out = Vec::new();
+        for e in fs::read_dir(root.join("data/#log"))? {
+            let (e, name) = e.map(|e| (e.path(), e.file_name().display().to_string()))?;
+            if name.starts_with(&format!("{word}-")) {
+                let (mut head, facts) = (vec![0; 64 << 10], fs::metadata(&e)?);
+                fs::File::open(&e)?.read_exact(&mut head)?;
+                out.push((name, facts.len(), head, facts.blocks() * 512));
+            }
+        }
+        out.sort();
+        Ok(out)
+    };
+    read().map_err(|e| e.to_string())
+}
+
+/// DISK 2.8, "Room never written": the next start gives back what a killed
+/// one had reserved in its log files, and a clean stop what its own had. No
+/// name, size or byte of theirs changes by it, a live start's room stays
+/// its own, and every row is there after.
+fn a_start_s_room_never_written_goes_back() -> Result<(), String> {
+    const FULL: u64 = 64 << 20;
+    const LITTLE: u64 = 1 << 20;
+    let (root, world) = (Scratch::new(), World::new());
+    let r = root.path();
+    let (da, db) = (FaultDisk::new(who(41), &world), FaultDisk::new(who(42), &world));
+    let a = start(r, &da, 41)?;
+    let na = open(&a.s, TABLE);
+    check!(turn(&[&a], 10_000, || a.holds(na)), "the first server never holds the table");
+    let w = Writer::new(&a.host, TABLE, FIRST, 0);
+    check!(turn(&[&a], 10_000, || w.count() >= 50), "the first server answers no write");
+    w.end();
+    let b = start(r, &db, 42)?;
+    let words = || -> Vec<String> {
+        let names = fs::read_dir(r.join("data/#log")).into_iter().flatten().flatten();
+        names.map(|e| e.file_name().display().to_string()).filter(|n| n.len() == 16).collect()
+    };
+    let wa = hold_word(r, TABLE, 0, 1)?;
+    let wb = words().into_iter().find(|w| *w != wa).ok_or("the second server has no record")?;
+    let three = |word: &str| files_of(r, word).is_ok_and(|f| f.len() == 3 && f.iter().all(|f| f.3 >= FULL));
+    check!(turn(&[&a, &b], 10_000, || three(&wa) && three(&wb)), "no start makes three files at full size");
+    // The first is killed, and the second lives on.
+    let was = files_of(r, &wa)?;
+    a.die(&world);
+    let c = start(r, &FaultDisk::new(who(43), &world), 43)?;
+    let less = |word: &str| files_of(r, word).is_ok_and(|f| f.iter().all(|f| f.3 < LITTLE));
+    check!(turn(&[&b, &c], 10_000, || less(&wa)), "a killed start keeps its room");
+    let now = files_of(r, &wa)?;
+    check!(was.iter().zip(&now).all(|(a, b)| (&a.0, a.1, &a.2) == (&b.0, b.1, &b.2)), "its files are others");
+    check!(three(&wb), "a live start's room went");
+    let nc = open(&c.s, TABLE);
+    check!(turn(&[&b, &c], 10_000, || c.holds(nc)), "the third server never holds the table");
+    let had = rows(&c, nc);
+    check!(b.stop() && c.stop(), "a stop is not clean");
+    for word in words().iter().chain([&wa, &wb]) {
+        check!(less(word), "a clean stop keeps its room");
+    }
+    let d = start(r, &FaultDisk::new(who(44), &world), 44)?;
+    let nd = open(&d.s, TABLE);
+    check!(turn(&[&d], 10_000, || d.holds(nd)), "the last server never holds the table");
+    check!(!had.is_empty() && rows(&d, nd) == had, "the rows are others");
+    check!(d.stop(), "the last stop is not clean");
+    Ok(())
+}
+
+/// DISK 2.8: a server that lives looks dead to the next one, as one in another
+/// container does that hung for a lease. The next one gives back the room dead
+/// starts left, and is held up between the look for the last byte written and
+/// the blocks it gives back, while the first goes on: no write it answered
+/// goes.
+fn a_start_that_only_looks_dead_keeps_the_room_it_writes_in() -> Result<(), String> {
+    let (root, world) = (Scratch::new(), World::new());
+    let r = root.path();
+    let (da, db) = (FaultDisk::new(who(41), &world), FaultDisk::new(who(42), &world));
+    let a = start(r, &da, 41)?;
+    let na = open(&a.s, TABLE);
+    check!(turn(&[&a], 10_000, || a.holds(na)), "the first server never holds the table");
+    let w = Writer::new(&a.host, TABLE, FIRST, 0);
+    check!(turn(&[&a], 10_000, || w.count() >= 50), "the first server answers no write");
+    let gives = db.pause(&[Op::GiveBack], &format!("{}-*", hold_word(r, TABLE, 0, 1)?));
+    world.kill(41);
+    let b = start(r, &db, 42)?;
+    let met = turn(&[&a, &b], 500, || gives.try_arrived());
+    let before = w.count();
+    check!(turn(&[&a, &b], 10_000, || w.count() >= before + 50), "the first server answers no more");
+    let answered = w.end();
+    gives.go();
+    turn(&[&a, &b], 50, || false);
+    check!(a.stop() && b.stop(), "a stop is not clean");
+    kept(r, TABLE, &[(FIRST, answered)]).map_err(|e| format!("room given back: {met}: {e}"))
+}
 
 /// DISK 2.3: a first start is killed between the side file and the name of
 /// `project`, the root's id, its record and a table's note. A start a lease

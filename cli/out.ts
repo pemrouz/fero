@@ -25,7 +25,7 @@ const plain = (_: string, v: unknown): unknown => (v instanceof Uint8Array ? Buf
 /** A value as JSON, on one line. */
 export const json = (v: unknown): string => JSON.stringify(v, plain) ?? 'null'
 
-const isObject = (v: unknown): v is Readonly<Record<string, unknown>> =>
+export const isObject = (v: unknown): v is Readonly<Record<string, unknown>> =>
   typeof v === 'object' && v !== null && !Array.isArray(v) && !(v instanceof Uint8Array)
 
 /** A value for a person: JSON with room between its parts. */
