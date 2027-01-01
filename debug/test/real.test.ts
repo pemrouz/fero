@@ -342,7 +342,7 @@ test('each call of three real servers, one killed, does the same again, and agai
   assert.ok(since.length > 10, `${since.length} of them`)
 
   // And those whose call came up in a file that has gone: at another server, or before the first file that this one still has.
-  for (const d of dirs) for (const f of front(d)) if (f.endsWith('-0-0')) fs.rmSync(f)
+  for (const d of dirs) for (const f of front(d).filter((f, i, all) => f.endsWith('-0-0') || d === root && i < all.length - 1)) fs.rmSync(f)
   const late = new Servers(dirs), begins = Math.min(...front(root).map((f) => numbersOf(f)[1] as number))
   late.more()
   const here = new Set(whole.filter((c) => (c.turns[0] as Turn).event >= begins - 1).map(nameOf))
