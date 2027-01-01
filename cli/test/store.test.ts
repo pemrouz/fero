@@ -27,7 +27,9 @@ test('the servers\' folders gone and the store kept, fero run says orders waits 
   await until('the line', () => lines(again).length > 0, 30_000)
   assert.equal(lines(again).length, 1, 'said once')
   // `#sessions`, made at the first run too, waits as orders does, and its file must go as well.
-  const files = Object.fromEntries((await p.state())?.servers[0]?.health?.waits.map((w) => [w.name, [w.state, w.file]]) ?? [])
+  const waits = async (): Promise<[string, readonly string[]][]> => (await p.state())?.servers[0]?.health?.waits.map((w) => [w.name, [w.state, w.file]]) ?? []
+  await until('both to wait', async () => (await waits()).length === 2)
+  const files = Object.fromEntries(await waits())
   assert.deepEqual(Object.keys(files).sort(), ['#sessions', 'orders'])
   const file = String(files['orders']?.[1])
   assert.deepEqual([files['orders']?.[0], path.dirname(file), fs.existsSync(file)], ['waits for a holder', path.join(folder, 'objects'), true])

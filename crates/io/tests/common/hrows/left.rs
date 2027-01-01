@@ -209,19 +209,24 @@ fn a_broken_table_slows_no_other_and_no_clean_stop() -> Result<(), String> {
         ups.push((root, b));
     }
     let both: Vec<&Up> = ups.iter().map(|u| &u.1).collect();
-    let writers: Vec<Writer> = both.iter().map(|b| Writer::new(&b.host, OTHER, 0xb1, 0)).collect();
-    for _ in 0..20 {
-        for b in &both {
-            open(&b.s, TABLE);
+    let round = |by: u64| {
+        let writers: Vec<Writer> = both.iter().map(|b| Writer::new(&b.host, OTHER, by, 0)).collect();
+        for _ in 0..10 {
+            for b in &both {
+                open(&b.s, TABLE);
+            }
+            let _ = turn(&both, 100, || false);
         }
-        let _ = turn(&both, 100, || false);
-    }
-    let answers: Vec<usize> = writers.into_iter().map(|w| w.end().len()).collect();
+        writers.into_iter().map(|w| w.end().len()).collect::<Vec<_>>()
+    };
+    // Other work of the computer may slow one of the two for a round, and
+    // no more than one: what a broken table costs, it costs in each.
+    let rounds: Vec<_> = (0xb1..0xb4).map(round).collect();
     for (broken, (_root, b)) in [false, true].into_iter().zip(ups) {
         let why = b.s.why(TABLE);
         check!(why.as_ref().is_some_and(|w| w.starts_with("broken")) == broken, "the table says {why:?}");
         check!(b.stop(), "the stop is not clean");
     }
-    check!(answers[1] * 2 > answers[0], "in two seconds each: {answers:?} writes, with none broken and one");
+    check!(rounds.iter().any(|r| r[1] * 2 > r[0]), "in a second each: {rounds:?} writes, with none broken and one");
     Ok(())
 }

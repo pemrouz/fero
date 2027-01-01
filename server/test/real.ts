@@ -40,9 +40,9 @@ export const ownDir = (scratch: string): string => {
 }
 
 /** Waits until `f()` holds, or fails after `ms`. */
-export const until = async (what: string, f: () => boolean, ms = 20_000): Promise<void> => {
+export const until = async (what: string, f: () => boolean | Promise<boolean>, ms = 20_000): Promise<void> => {
   const end = Date.now() + ms
-  while (!f()) {
+  while (!await f()) {
     if (Date.now() > end) throw new Error(`${what}: not within ${ms} ms`)
     await new Promise((ok) => { setTimeout(ok, 5) })
   }
