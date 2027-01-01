@@ -226,7 +226,7 @@ impl Node {
 
     /// `growth.5`: each group the home table says this server makes is
     /// made at the next step, if its copy holds no config.
-    fn grow_makes(&mut self, number: u64) {
+    pub(crate) fn grow_makes(&mut self, number: u64) {
         let Some(r) = self.resources.get(&number) else { return };
         let Some(homes) = &r.homes else { return };
         let me = crate::machines::peer_of(&self.machines, Some(self.machines.me()));

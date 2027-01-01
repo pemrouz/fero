@@ -1858,6 +1858,18 @@ fn row_13_a_group_thread_s_first_open_after_a_boot_restores() {
     }
 }
 
+/// The records of Orders' first home entry, which name `peer` the one voter
+/// of both its groups.
+fn founded_by(peer: u64) -> Vec<u8> {
+    let founder = wire::system::Member { peer, name: [1; 16], disk: [1; 16], address: MEMBERS[0].address, gone: false };
+    let settings =
+        wire::system::Settings { version: 1, options: &[8, 0], hashes: &[7; 16], gate: wire::system::Gate::Open };
+    let f = kernel::found::Founding { founder, settings, version: 1, groups: 2 };
+    let mut records = Vec::new();
+    kernel::found::first_entry(&f, &kernel::found::Seed::none(), &mut records).expect("a founding of two groups");
+    records
+}
+
 /// Row 14, a group made while its restore runs (spec/HEAL.md 2.4, "The config"; `growth.5`): under `held`, as on the
 /// disk form, where every open restores (spec/DISK.md 2.3), group 1's thread may take the home entry's records (form
 /// 26), which name this server the group's one voter, before its restore's last piece. The make waits for that piece,
@@ -1870,14 +1882,7 @@ fn row_14_a_group_made_while_its_restore_runs_is_made_at_its_last_piece() {
     t.open(ORDERS_NO, 1, ORDERS);
     assert!(t.node.copies().all(|(k, _)| k != key_of(ORDERS, 1)), "no copy before the last piece");
     let me = t.peers.me_id();
-    let founder =
-        wire::system::Member { peer: me, name: [1; 16], disk: [1; 16], address: MEMBERS[0].address, gone: false };
-    let settings =
-        wire::system::Settings { version: 1, options: &[8, 0], hashes: &[7; 16], gate: wire::system::Gate::Open };
-    let f = kernel::found::Founding { founder, settings, version: 1, groups: 2 };
-    let mut records = Vec::new();
-    kernel::found::first_entry(&f, &kernel::found::Seed::none(), &mut records).expect("a founding of two groups");
-    t.form(&Hand::Records { resource: ORDERS_NO, index: 1, records: &records });
+    t.form(&Hand::Records { resource: ORDERS_NO, index: 1, records: &founded_by(me) });
     let group = tape::Group { resource: id(ORDERS), group: 1 };
     t.step(NodeIn::Boot { group, first: 1, last: 0, end: Ends::Last, rows: &[] });
     for ms in [2, 60] {
