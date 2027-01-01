@@ -1,0 +1,91 @@
+# Removing a table
+
+`await fero.drop('shop')` removes a whole table: its rows, its history, its name. It is step A14 of [SURFACE.md](SURFACE.md) and holds the rules `resource-drop.1` to `.3` (V5-64). **Not built yet.** Section 1 has the picks, section 2 how it goes, section 3 what people see, section 4 the files, section 5 a stop at each point, section 6 the bytes, section 7 the tests.
+
+## 1. The picks, one line each
+
+1. **A drop is a few lines in the table's own logs**, so it needs no lock and no server of its own. The table's first group, its **home**, takes the ask; every other group then closes its own door; the home writes the last line.
+2. **Nothing new travels.** A group's leader reads the ask from the table's own records, which every server that holds a group keeps (`home-records.1`), as it learns everything else of the table. What it says back goes as growth's records do (HEAL 2.5).
+3. **A name is never deleted in the store, only marked.** The mark is made as a founding is, by one exclusive create. So two servers that finish one drop, or one that hung and wakes late, can never take a newer table of that name away.
+4. **A folder is moved before anything in it is deleted.** One rename takes the table out of `data/`, and it can happen once for a table. So a crash leaves the whole table, or one that is surely gone.
+5. **The app's process closes the table as `close()` does.** The kernel says that the table was dropped, and the ordinary close runs: no second way to end a table.
+
+## 2. How it goes
+
+1. **The ask.** Any process of the project may drop a table, as any may write, until the door is built (V5-24 item 2). The client sends its ask to the leader of the home group, as it sends a write: with the same routes, tries and deadline. The leader puts the record **asked** in the home log, once; an ask that finds it there waits with the first.
+2. **The doors.** From **asked** on the home group takes no new ask: a write, a call, a read or a subscription is refused `dropped`, a code inside fero. The leader of each other group sees **asked** in its server's home records and puts **closed** in its own log. From that line on its group takes none either. Once the line is applied there, the leader tells the home group, which puts **told** in the home log for that group; it says so again each second until its own home records show it.
+3. **The mark.** Once every other group is told of, no group of the table takes a write any more, and none ever will. The home's leader has the store mark the table's id as gone (section 4).
+4. **The last line.** Then it puts **gone** in the home log. Once that is applied, each server's kernel tells the app's process, the process closes the table, and the leader answers every ask that waited, `done`. A leader closes one election timeout after the others could, so that they hear of the line from it.
+5. **The files** go once the close has let the table's folders go (section 4).
+
+*Why the doors come first.* A write taken by one group after the name was free would be answered `done` and be in no table. So a drop is answered only after the last line, and a name can be founded again only after every door is closed.
+
+*A group with no majority* holds the drop up where it is, as it holds up a write. The table is then closed in part: the home refuses, the group that lives on takes writes until it sees **asked**. Once the group is whole again the drop goes on by itself.
+
+*A copy that was away* never hears the last line from a group that has closed. So a copy of a home group that hears of no leader for 10 s (the time after which its open says that it waits, HEAL 2.3) asks the store whether its id is marked, and again at each such time. A marked one is told as **gone** is. A start that takes a table asks so too, before it opens it.
+
+## 3. What people see
+
+- **The caller**: `await fero.drop(name, options?)`, in a server and in a client, a page too. The options are an open's `project` and `hosts`, and `timeout`. It gives nothing back, and resolves once the name is free: an open right after it founds a new, empty table. A table of fero's own, whose name begins with `#`, is refused `bad-name`.
+- **A name that is not there** resolves at once, as a remove of nothing does, where a server can say so: in a server's own process, and where each server of `hosts` says that it has no such table. Where a client finds no server that has the table open, nobody can say, so it tries until its `timeout` and is refused `no-server-here`.
+- **A table that is in a server's folder and not open there** is opened for the drop, in that server's process, and closed with it. A client's drop needs a server that has it open.
+- **Everyone else who has it open** hears at once. What is in flight answers `closed`, `unknown` where the write may have landed before the door closed and `refused` where the server said it came after. Links reject `closed`, a loop ends by throwing it, and a later read throws `ended`. Each error's hint says that the table was removed, by `fero.drop`, since the app's own `close()` gives the same codes (7.3 item 2 of SURFACE).
+- **A name opened again** is a new table with a new id. A position kept from the old one is refused `bad-cursor`, since it carries the old id.
+- **A deriver** whose source or target is dropped stops for good, and its line says why ([server/derive/DESIGN.md](../server/derive/DESIGN.md) 2.1).
+- **The debugger** keeps reading what was recorded of it, in `runs/`, until that is tidied.
+
+## 4. The files
+
+**The mark.** The store names a table's id by a file `id-<hash of the name>` in `objects/` (SHAPES 6.12). A drop makes `gone-<id>` beside it, empty, by exclusive create, flushed with the folder; one that is there already is this drop's or an earlier try's. The name's file stays. A founding reads the name's file, and while the id in it is marked goes to the next name in line, `id-<hash>.<that id>`, and creates there. So every step is a create that only one server can win, and nothing is ever taken away (`store-calls.1`). A dropped name costs two small files for good, until `objects/` itself goes (DISK 2.9).
+
+**The folder.** Once a server's close has let its holds go, its store thread frees the table:
+
+1. It reads the id in the table's `start`. Another id: a newer table, so nothing is done.
+2. It waits for each group's hold to be let go, or its server to be gone, at most `settle.ms` (30 s): another server of this folder may still be closing its own group (DISK 2.14).
+3. It renames `data/<table>/` to `data/#gone/<table>-<id>/` and flushes both folders. A rename onto a folder that holds something fails, and what was moved there is never emptied whole. So a table's folder moves once, and a second server that comes late moves nothing, not even a newer table.
+4. It makes the empty file `gone` in it. It removes the table's note, `#held/<table>`, if it holds this id. Then it deletes the groups' folders. The folder with its one empty file stays.
+
+A log file is held back only by a `start` in a table's folder (DISK 2.8), so the lines of a dropped table hold nothing once its folder is gone; the file goes as any does.
+
+**At a start.** Each folder in `#gone/` with more in it than its one file is finished, from step 4. Each table whose id is marked, or has a folder in `#gone/`, and whose holder is not live, is freed from step 1, before its id is given to anyone. The listings of `data/` pass `#gone` by.
+
+## 5. A stop at each point
+
+| The stop comes | What is there | Who goes on |
+|---|---|---|
+| before **asked** commits | nothing | the client asks again |
+| after **asked**, or **closed** in some groups | a table that refuses, in part or whole | each group's next leader, from its own records |
+| after the last **told**, before the mark | every door closed | the home's next leader makes the mark |
+| after the mark, before **gone** | a marked id | the home's next leader, whose mark is there already; or a start, which frees the table |
+| after **gone**, before the rename | as above | each server at its close, or its next start |
+| after the rename | a folder in `#gone/` | the next start |
+
+An ask that had no answer is asked again, and finds the drop under way, or no such table, which is `done`.
+
+## 6. Bytes
+
+*Slice 4's draft.* One system record (SHAPES 8), code 7, **drop**, must understand, in the home log and in every group's: a kind `u8`, then a group `u16`.
+
+| Kind | Log | Meaning |
+|---|---|---|
+| 1 | every group's | This group takes no ask from this line on. In the home log it is **asked**, in another group's **closed**. The group is the log's own |
+| 2 | home | **Told**: the group named has applied its kind 1 |
+| 3 | home | **Gone**: the table's id is marked in the store. The group is 0 |
+
+Any other kind does not decode. The ask is an `ASK` of kind 6, a system record asked of the home group (SHAPES 7.5), with a record of kind 1 from a client, or of kind 2 from another server. Before this a client's link could send no kind 6; now it can send this one record. It is answered `done` once kind 3 is applied, and `moved`, `no-leader` or `retry` as any ask. One code is added, 147 **dropped**, inside fero only: what a closed door answers, on an `ANSWER` and on an `END`. A saved copy's table 9 holds the records in force, kinds 1 and 2 (SHAPES 9).
+
+Two forms of the store's ask are added to tape kind 5 (SHAPES 10.4): mark an id, and ask whether one is marked; and one for freeing its files, which has no answer. The main thread's list gains one item: the table of a number was dropped.
+
+## 7. The tests
+
+Written before the code. Each is red with its rule off, or with the fault it names.
+
+- `crates/kernel/tests/drop.rs`, over one group and two, by hand: **D1** the order, line by line, with a thread for all and a thread a group; **D2** each door refuses a write, a call, a batch, a read and a subscription from its line on, at the log end and not at the apply, on a leader that won after the line was written too; **D3** a home leader lost at each point, and the next one carries on and writes no line twice that matters; **D4** two asks, one drop, both answered; **D5** a copy saved and loaded in the middle knows where the drop is.
+- `crates/io/tests/drop.rs`, on a real folder: **F1** a drop, then the same name founded again: new id, no old row, the old folder gone, its note gone; **F2** a stop at each disk call of the mark, the rename and the deletes, then a start: the whole table, or none of it, and never one that is refused; **F3** two servers that free one table, one of them stopped between its look and its rename while the other frees it and a new table is founded: the new one keeps its folder; **F4** three folders and one store: the one that was down frees its copy at its start.
+- `client/test/drop.test.ts` and `server/test/drop.test.ts`: every line of section 3.
+- **The world `drop`** (SURFACE 5.1): clients that write, call and read a table that is dropped and founded again, under crashes and cuts, a home leader killed at each row of section 5. `no-done-after`: no ask of an old table is answered `done` once its drop has resolved. `no-old-row`: nothing read of the new table was written to the old one. `dropped-freed`: at the seed's end no server holds a dropped table's rows or files.
+- **SC-13's drop clause** (V5-64): from the ask to the last file gone, under `settle.ms`, read on a real server with 1,000 and 300,000 rows.
+
+## 8. What it costs
+
+Two lines in the home log and, for each other group, one in its own and one in the home's. One file made in the store, one rename, and the deletes. With one server and two groups that is four commits, so a few milliseconds and the deletes *(a guess, until read)*. A table that is never dropped pays one test of a flag where its asks are judged.

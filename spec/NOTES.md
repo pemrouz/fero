@@ -160,7 +160,7 @@ These come from V5-42, which put a server's rows and its built-in checks in Rust
 | J, the order of several answers of one step | No promise (V5-61); [client DESIGN](../client/DESIGN.md) 2.4 |
 | 1, when the Raft port's rules count | In slice 1, with the port (above) |
 | 8, one store per resource, one region per group; 54, the log-end value; 56, the text key outward | [ROWSTORE.md](ROWSTORE.md) parts 4, 1 and 7; the checks on a value, SURFACE 2.1 |
-| 19, `fero.drop` | `resource-drop.1` to `.3` ([SURFACE.md](SURFACE.md) 2.13) |
+| 19, `fero.drop` | `resource-drop.1` to `.3` ([DROP.md](DROP.md)) |
 | 21, operator recovery | `recover.1` to `.3` (V5-26) |
 | 35, where servers run | Linux from slice 1; macOS and Windows in slice 7 (V5-27) |
 | 36, questions on bytes; 37, the budgets | [SHAPES.md](SHAPES.md) 12; [budget.json](budget.json) and its cards |

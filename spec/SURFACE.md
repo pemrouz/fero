@@ -54,7 +54,7 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 | The types | `types.1` | `tools/typecheck.mjs` | [TYPES.md](TYPES.md) | yes |
 | The browser | `ws-listener.1` to `.3`, `browser.1` | `io`; the client | 2.11 | yes |
 | Looking back | `past-reader.1` to `.5`, `derive-rows.1` to `.3` | the client and `flow`; the deriver | [PAST.md](PAST.md); [the deriver's page](../server/derive/DESIGN.md) 2.10 | `past-reader.1` to `.5`, `derive-rows.1` to `.3` |
-| `fero.drop` | `resource-drop.1` to `.3` | the kernel and `io`; the client | 2.13 | no |
+| `fero.drop` | `resource-drop.1` to `.3` | the kernel and `io`; the client | [DROP.md](DROP.md) | no |
 | `data` 5's part | `data-lens.1`, `.2`, `data-paths.1`, `data-sink.1` to `.4`, `data-store.6`, `.7`, `.9`, `data-views.1`, `data-fixes.1` to `.3`, `data-contract.1`, `.2` | `data`, on its own branch | 2.15 | all but `data-contract.2` and the handler's half of `data-views.1` |
 
 `data-views.1` has two halves: `data` ends the view, and the handler's run ends with its call. The debugger (2.14) adds no rule (V5-65).
@@ -161,19 +161,7 @@ Its own page: [BROWSER.md](BROWSER.md), pick 11 and rules `ws-listener.1` to `.3
 
 ### 2.13 `fero.drop` (V5-64)
 
-**Not built yet.** `fero.drop(name)` removes a whole resource. SC-13's drop clause, as V5-64 restated it, times it: groups and journal space freed within `settle.ms`, no old row under a name opened again, and an old cursor refused `bad-cursor`. It runs as an alter does (`meta-catalog.2`, `.5`; pick 12), so the next home leader can finish it after a crash at any point.
-
-1. **The ask** (`resource-drop.2`) goes to the resource's home group leader. A name that is not stored resolves at once, as a remove that finds nothing does. A system name, one that starts with `#`, is `bad-arg`. Until the door (slice 7) any process of the project may drop, as any may write (V5-24 item 2); the door adds `admin-only`.
-2. **The entries** (`resource-drop.1`). The home leader commits a drop entry in the home log, then writes one into each other group's log.
-   - From its own entry on, a group refuses every new ask `closed`, with outcome `refused`: it was not taken.
-   - Each copy that applies the entry ends that group within `settle.ms` (30 s by default) of the commit. Its Raft node stops, its rows leave the row store and its ring leaves `flow`, its snapshots and group segments are deleted, the resource's id file leaves the dir, and the journal's cut no longer waits for it (`journal.10`).
-   - A subscription on the group ends with `END` code `end`, so a client with a live link hears of the drop at once.
-3. **The store** (`resource-drop.2`). Once every group's entry has committed, the home leader removes the name's id from the store, only while that id is still the stored one. It then commits a last home entry, which ends the home group on each copy, and only then is the ask answered `done`. A new home leader that finds the drop entry without the last one carries on.
-4. **A copy that was down** never applies its group's entry, and its peers no longer hold the group. So a server checks each resource id it holds against the store at boot, and again for a group that has had no leader for `settle.ms`. If the store no longer names the id, the copy ends its group as in item 2. Until then it is a minority, so it takes no write.
-5. **What others see** (`resource-drop.3`). A handle ends when a server tells it so. Its writes and calls in flight answer `closed`, with outcome `unknown` where the write may have committed before the entry. Its links reject `closed` with `ended`, and a later read of a value throws `ended`. Each error's hint says the resource was dropped, since the app's own `close()` gives the same codes (7.3 item 2). A name opened again gets a new id, and an old cursor carries the old one. A deriver whose source or target is dropped stops for good ([server/derive/DESIGN.md](../server/derive/DESIGN.md) 2.1), and health names it: a new life of it might found the name anew. If this needs a rule of its own, that is a card.
-6. **What it costs**: an entry in the home log, one in each group's and a last one at home, one store call, and the files' deletes. The store's bytes are freed with the tier (V5-64).
-
-Open: how a one-box store deletes only if equal, which needs a lock where its create needs none (`store-calls.1`; 7.2 item 6).
+**Not built yet.** `await fero.drop('shop')` removes a whole table: its rows, its history and its name (`resource-drop.1` to `.3`). A name opened again is a new, empty table. [DROP.md](DROP.md) is its frame: how it goes, what people see, its files, its bytes and its tests. SC-13's drop clause times it, as V5-64 restated it: a table's files are gone within `settle.ms`. The door (slice 7) adds who may.
 
 ### 2.14 The debugger's recordings half (OPS-04, V5-65)
 
@@ -214,7 +202,7 @@ What each part needs of [SHAPES.md](SHAPES.md), where a byte is drawn before any
 5. **`CREDIT`** (7.6). Built (5.19 pick 1): its fields stay, sub number 0 the link and the count bytes. A write's answer carries its group's grant (V5-99).
 6. **Mode 2 over a link and selector 4** (7.6 field 4, 11.8): 5.20 pick 1. `SUB` flag bit 0 asks a selector 3 read fresh (V5-107; SHAPES 7.6).
 7. **The method table** (7.5 field 11, and a part of field 12). None: an app holds no list of methods (V5-109; METHODS pick 14).
-8. **A drop.** Not drawn: an ask kind of its own; a system body code in SHAPES 8 for the drop entry and the last home entry; `END` code `end` on each subscription of a dropped group, one of the codes a client acts on by itself (11.7); and code 92, `closed`, on an `ANSWER`. No byte in the dir: a copy that was down asks the store.
+8. **A drop.** Body code 7 in SHAPES 8, asked by an `ASK` of kind 6, and code 147 inside fero ([DROP.md](DROP.md) 6). No byte in the dir but the folder's place.
 9. **A WebSocket frame.** Settled: one frame a binary message.
 10. **The tape.** One new kind of event, 28: a step's questions (line call 10; SHAPES 10.1, 10.4). A root handler's read is call 6, already recorded. What the main thread gives a run by itself, a time, an id, its stream and a wait's end, goes down as notes in call 1's input, which the tape holds whole ([METHODS.md](METHODS.md) pick 12; SHAPES 10.2).
 11. **What a step hands down** (10.2). Settled: questions, by line call 10, each the step's writes so far with its reads or its end. The kernel watches the step's slot itself, so no check of what a step read crosses the line ([STEPS.md](STEPS.md) 1).
@@ -908,7 +896,7 @@ Each step has a short code, which comments, tests and other pages use.
 | A10 | what only a server knows in a client's `f.cluster`, and the memory guard's end on a server (2.8) | OPS-08's test; [MEMORY.md](MEMORY.md)'s checks | 7.2 item 8; slice 2's write gate for `memory-guard.4` |
 | A11 | the shuffle between two partitions of one group, and on a server's own copy ([WORLD.md](WORLD.md) 9) | `world.3` whole; TEST-12 | slice 3's slot moves |
 | A12 | the browser (2.11): fan-out over WebSocket read on the laptop | [BROWSER.md](BROWSER.md) 5, B1 and B2 | nothing |
-| A14 | `fero.drop` (2.13) | `drop`; SC-13's drop clause | slice 2's home log and store |
+| A14 | `fero.drop` ([DROP.md](DROP.md)) | `drop`; SC-13's drop clause | slice 2's home log and store |
 | A15 | the debugger's recordings half (2.14) | `debug/check.mjs`; OPS-04's pin; the early tool's tests kept in `debug/` | A9 |
 | A17 | the slice's end: each rule's switch turns a named test red, for at least 85 % of them (section 4); the map, the simplify review | the pins on the laptop, and every earlier pin again | all |
 
@@ -929,7 +917,6 @@ A2 and A5 need nothing of each other. A15 can run beside A10 to A14 once A9 is d
 The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is the plan a step writes, with its tests, before its code.
 
 - **5. The bounds of the WebSocket upgrade** ([BROWSER.md](BROWSER.md) 2): closed: 8 KiB, and the time a link's `HELLO` has, 1 s.
-- **6. The one-box store's delete-if-equal** (2.13). Closes at A14's frame, with the store's table under the power-cut sweep.
 - **7. A replayed kernel that judges one ask without applying it** (2.14), so the debugger can say what a new write would have been answered. It is built as a test-only input under `sim`, or left to the hosted stage's forks. Closes at A15's frame.
 - **8. How a client hears `f.cluster`'s numbers** (2.8). Closes at A10's frame.
 - **30. A take past 4 GiB stops the kernel thread.** While something listens, a take holds each changed row twice in one buffer with `u32` offsets, and its item's length is a `u32` too (SHAPES 10.3). So about 32 rows near 64 MiB, changed in one take, reach it. The window's saved copies have the same bound at about 64 such rows, listening or not. The thread panics, so no wrong answer goes out. Closes with `row-store.8` in slice 2 ([HEAL](HEAL.md) 2.16). A read-again item of more than 64 such rows would meet the same `u32`, and a wider item is a byte shape, the owner's.
