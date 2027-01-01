@@ -30,6 +30,8 @@ export interface Ran extends Beside {
   readonly repeats: boolean
   /** The rows, or places in them, that it reads now and did not then, and that nothing here knows: it was told they are not there. */
   readonly lacks: readonly (readonly Step[])[]
+  /** What the app's code printed: as the file was loaded, and in the run that is told of. */
+  readonly printed: string
 }
 
 /** A call as a file keeps it. */

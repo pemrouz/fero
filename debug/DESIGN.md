@@ -222,6 +222,8 @@ What one turn told a call reaches it together, since a handler that waits for tw
 
 **Not repeatable.** A handler that reads the clock or draws random numbers itself, and not through `ctx`, does something new each time. So each call is run twice, and one whose two runs differ is named so.
 
+**What the code prints** is in the answer, once, as it came. Of the runs it takes to know all this, the one that is told of is heard: the first where the call does the same, else the one run on to its end.
+
 ### 2.5 A saved call
 
 A text file, JSON that a person can read and change: the call, and then what its handler did, in order, each thing with what came of it. It holds no key of the server, no address, no other call, and no row the call did not read.

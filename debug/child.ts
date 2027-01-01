@@ -9,6 +9,7 @@ import { callOf } from './front.ts'
 import { alone } from './host.ts'
 import { isStopped, shut } from './outside.ts'
 import { type Code, type Played, play } from './play.ts'
+import { hear, silently } from './prints.ts'
 import { cutOf, plain, runs, save, savedIn } from './saved.ts'
 import type { From, Keep, Kept, Over, Rerun } from './again.ts'
 
@@ -38,6 +39,12 @@ const watched = (code: Code): Code => ({
     },
   }])),
 })
+
+const say = process.send?.bind(process)
+// The app's file finds no parent of its own here.
+Object.assign(process, { send: undefined })
+
+hear((printed) => { say?.({ printed }) })
 
 /** What the app's code threw where nothing caught it, the first time: a live server's process ends there. */
 let threw: string | null = null
@@ -70,31 +77,29 @@ const callIn = (from: From): Cut => {
 const run = async ({ from, file }: Rerun): Promise<Over> => {
   const call = callIn(from), code = await codeOf(file, call)
   return alone(async (client) => {
+    const host = { client, patience: PATIENCE }, short = call.plain ? call : plain(call)
     const go = async (): Promise<Played['differs']> => {
-      const short = call.plain ? call : plain(call), { differs } = await play(short, code, { client, patience: PATIENCE })
-      return differs !== null && short !== call && (await play(call, code, { client, patience: PATIENCE })).differs === null ? null : differs
+      const { differs } = await play(short, code, host)
+      return differs !== null && short !== call && (await silently(() => play(call, code, host))).differs === null ? null : differs
     }
     const differs = await go()
-    return { differs, repeats: isDeepStrictEqual(await go(), differs) }
+    return { differs, repeats: isDeepStrictEqual(await silently(go), differs) }
   })
 }
 
 /** The call run on past what differs. */
 const runOn = async ({ from, file, rows }: Rerun): Promise<Forked> => {
   const call = callIn(from), code = await codeOf(file, call)
-  const saved = typeof from === 'string' ? savedIn(from) : (await alone((client) => runs(plain(call), code, { client, patience: PATIENCE }))).saved
+  const saved = typeof from === 'string' ? savedIn(from) : (await silently(() => alone((client) => runs(plain(call), code, { client, patience: PATIENCE })))).saved
   return fork(saved, code, uncaught, rows)
 }
 
 /** The call, kept. */
 const keep = async ({ from, hide, file }: Keep): Promise<Omit<Kept, 'reached' | 'threw'>> => {
-  const call = callIn(from), code = await codeOf(file, call), { file: kept, ...rest } = await alone((client) => save(call, code, { client, patience: PATIENCE }, hide))
+  const call = callIn(from), code = await codeOf(file, call), { file: kept, ...rest } = await silently(() => alone((client) => save(call, code, { client, patience: PATIENCE }, hide)))
   return { text: textOf(kept), ...rest }
 }
 
-const say = process.send?.bind(process)
-// The app's file finds no parent of its own here.
-Object.assign(process, { send: undefined })
 process.once('message', (ask: Rerun | Keep) => {
   shut(tried)
   const made = async (): Promise<object> => {

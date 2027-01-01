@@ -4,7 +4,7 @@
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import dgram from 'node:dgram'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import net, { type AddressInfo } from 'node:net'
 import { once } from 'node:events'
 import os from 'node:os'
@@ -51,9 +51,16 @@ void [net, fs, dgram, lookup, spawn]
 `)
 
 test('a call does the same with the code it ran with', async () => {
-  assert.deepEqual(await again(CALL, app('')), { differs: null, now: null, lacks: [], reached: [], threw: null, repeats: true })
+  assert.deepEqual(await again(CALL, app('')), { differs: null, now: null, lacks: [], reached: [], threw: null, repeats: true, printed: '' })
   // What it waits for in its own process is no difference.
   assert.equal((await again(CALL, app('await new Promise((ok) => setTimeout(ok, 30))'))).differs, null)
+})
+
+test('what the code prints is told once, in its order, whether the call does the same or not', async () => {
+  const says = "console.log('pays', { by: arg.amount }); console.error('then'); process.stdout.write(Buffer.from('ends\\n'))"
+  for (const paid of ['arg.amount', '3']) assert.equal((await again(CALL, app(says, paid))).printed, 'pays { by: 2 }\nthen\nends\n')
+  const loud = write('loud.ts', `console.log('loads')\n${readFileSync(app(says), 'utf8')}`)
+  assert.equal((await again(CALL, loud)).printed, 'loads\npays { by: 2 }\nthen\nends\n')
 })
 
 /** What a call wrote and how it ended, by its last question. */
@@ -169,7 +176,7 @@ test('a call run again reaches nothing outside', async () => {
       assert.deepEqual(ran.reached, [to])
       assert.equal(ran.differs?.what, 'question 1: its end', body)
       // A handler that goes on without it is held to what it then does.
-      assert.deepEqual(await again(CALL, app(`try { ${body} } catch {}`)), { differs: null, now: null, lacks: [], reached: to.startsWith('writes') ? [] : [to], threw: null, repeats: true })
+      assert.deepEqual(await again(CALL, app(`try { ${body} } catch {}`)), { differs: null, now: null, lacks: [], reached: to.startsWith('writes') ? [] : [to], threw: null, repeats: true, printed: '' })
     }
   } finally {
     server.close()

@@ -23,7 +23,10 @@ export interface Over {
 interface Beside { readonly reached: readonly string[], readonly threw: string | null }
 
 /** What came of a call run again. Where it differs, or its server ended before it did, it is run on to its end over the rows it read then, and `now` is the call as it is so; else that is null. */
-export interface Ran extends Over, Omit<Forked, 'now'>, Beside { readonly now: Saved | null }
+export interface Ran extends Over, Omit<Forked, 'now'>, Beside, Printed { readonly now: Saved | null }
+
+/** What the app's code printed in the run that is told of, however often it was run to know. */
+interface Printed { readonly printed: string }
 
 /** A call as a file keeps it; the first thing that goes another way once it is run from there, for want of a hidden value, or null; and whether there is none. With other code than it ran with, which a call on a row may be kept with, `same` is null: that is not known. */
 export interface Kept extends Beside { readonly text: string, readonly differs: Difference | null, readonly same: boolean | null }
@@ -41,19 +44,28 @@ export const fromOf = ({ call: { link, ask }, files }: Extract<Found, { call: un
 export interface Rerun { readonly file: string, readonly from: From, readonly on: boolean, readonly rows: readonly RowWas[] }
 export interface Keep { readonly file: string, readonly from: From, readonly hide: readonly string[] }
 
-/** What a child of its own makes of `ask`. What the app prints goes where this process's errors do. */
-const childOf = <T>(ask: Rerun | Keep): Promise<T & Beside> => {
+/** What a child of its own makes of `ask`. Where it makes nothing, what the app printed goes where this process's errors do. */
+const childOf = <T>(ask: Rerun | Keep): Promise<T & Beside & Printed> => {
   // Node keeps the process from a write to any file, from a program, a worker and native code.
   const options: SpawnOptions = { stdio: ['ignore', 2, 2, 'ipc'], serialization: 'advanced' }
   const child = spawn(process.execPath, ['--permission', '--allow-fs-read=*', '--disable-warning=ExperimentalWarning', CHILD], options)
-  return new Promise((ok, no) => {
+  return new Promise((ok, fail) => {
+    let printed = ''
+    const no = (e: Error): void => {
+      process.stderr.write(printed)
+      printed = ''
+      fail(e)
+    }
     const late = setTimeout(() => {
       no(new Error(`${ask.file} did not open the call's resource and run it within ${LONG / 1000} s`))
       child.kill('SIGKILL')
     }, LONG)
-    child.on('message', (m: { ran?: T & Beside, error?: string }) => {
-      if (m.ran !== undefined) ok(m.ran)
-      else if (m.error !== undefined) no(new Error(m.error))
+    child.on('message', (m: { ran?: T & Beside, error?: string, printed?: string }) => {
+      if (m.printed !== undefined) printed += m.printed
+      else if (m.ran !== undefined) {
+        ok({ ...m.ran, printed })
+        printed = ''
+      } else if (m.error !== undefined) no(new Error(m.error))
     })
     child.on('error', no)
     // Its end may be known before its last word has come: `close` is after both.
@@ -99,4 +111,7 @@ export const again = async (saved: string, app: string): Promise<Ran> => {
 }
 
 /** The file that keeps a call, run again with the code it ran with, `app`; each value under a name in `hide` is hidden. */
-export const keep = (from: From, app: string, hide: readonly string[] = []): Promise<Kept> => childOf({ file: path.resolve(app), from, hide })
+export const keep = async (from: From, app: string, hide: readonly string[] = []): Promise<Kept> => {
+  const { printed, ...kept } = await childOf<Omit<Kept, keyof Beside>>({ file: path.resolve(app), from, hide })
+  return kept
+}

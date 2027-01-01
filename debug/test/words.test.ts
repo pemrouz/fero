@@ -263,16 +263,16 @@ test('a call run again does what it did, and with changed code what that would h
   for (const [method, end] of [['sell', 'done'], ['sell', 'refused'], ['book', 'done'], ['book', 'refused'], ['move', 'done'], ['move', 'refused'], ['beside', 'done']] as const) {
     await Promise.all(some(of(method, end), 2).map(async (e) => {
       const { then, ...ran } = await look.run(e.at, SERVER)
-      assert.deepEqual(ran, { same: true, differs: null, now: null, repeats: true, reached: [], threw: null, lacks: [] }, e.at)
+      assert.deepEqual(ran, { same: true, differs: null, now: null, repeats: true, reached: [], threw: null, lacks: [], printed: '' }, e.at)
       assert.deepEqual(plain([then.changes, then.code, then.reason, then.returned]), did(e), e.at)
       assert.deepEqual(then.made.length, entries.filter((x) => x.within === e.at).length)
     }))
   }
   // One that now takes two more: each sale leaves two less, and the one that had too little is refused as it was.
-  const more = fileOf('more.ts', ['ctx.at.left.set(left - n)', 'ctx.at.left.set(left - n - 2)'])
+  const more = fileOf('more.ts', ['ctx.at.left.set(left - n)', "console.log('takes', n + 2)\n    ctx.at.left.set(left - n - 2)"])
   await Promise.all(some(of('sell', 'done'), 3).map(async (e) => {
-    const { same, now } = await look.run(e.at, more)
-    assert.deepEqual([same, now?.changes.map((c) => c.value), now?.returned], [false, e.changes.map((c) => c.value as number - 2), e.returned])
+    const { same, now, printed } = await look.run(e.at, more)
+    assert.deepEqual([same, now?.changes.map((c) => c.value), now?.returned, printed], [false, e.changes.map((c) => c.value as number - 2), e.returned, `takes ${(e.call?.arg as Any).n + 2}\n`])
   }))
   const [no] = of('sell', 'refused') as [Entry]
   assert.equal((await look.run(no.at, more)).same, true)

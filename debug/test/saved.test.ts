@@ -65,7 +65,7 @@ await fero('totals', { server: true, methods: Object.fromEntries(Object.entries(
       const file = path.join(dir, `${method}.case`)
       writeFileSync(file, text)
       const { now, lacks, ...ran } = await again(file, app)
-      assert.deepEqual(ran, { differs: null, reached: [], threw: null, repeats: true }, method)
+      assert.deepEqual(ran, { differs: null, reached: [], threw: null, repeats: true, printed: '' }, method)
       // One its server ended before is run on.
       assert.ok(hasEnd(savedIn(text)) ? now === null && lacks.length === 0 : now !== null, method)
     }))

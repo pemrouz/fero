@@ -11,6 +11,7 @@ import { world } from '../server/test-world/world.ts'
 import type { App } from './app.ts'
 import { type LineCall, cut } from './cut.ts'
 import { alone } from './host.ts'
+import { silently } from './prints.ts'
 import type { RowRead } from './questions.ts'
 import { type Saved, plain, runs } from './saved.ts'
 
@@ -109,7 +110,7 @@ export const fork = async (call: Saved, app: App, threw: (e: unknown) => void, m
   }
   // What a call on the root read is known once it is run over what it was given; and a call that it made of another reads as well.
   const all: Saved[] = []
-  for (const c of cut(line)) all.push((await alone((client) => runs(plain(c), app, { client, patience: STEP }))).saved)
+  for (const c of cut(line)) all.push((await silently(() => alone((client) => runs(plain(c), app, { client, patience: STEP })))).saved)
   const now = all[0]
   if (now === undefined) throw new Error('the call reached no server of its world')
   return { now, lacks: lacking(call, all) }
