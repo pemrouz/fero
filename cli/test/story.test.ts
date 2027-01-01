@@ -1,16 +1,17 @@
 // What `fero debug` prints (cli/DESIGN.md 2.7), over answers written by hand: no run, no recording.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import type { Change } from '../../debug/tries.ts'
+import type { Change, Op } from '../../debug/tries.ts'
 import type { Entry, Happened } from '../../debug/words.ts'
 import { entries, rowText, story } from '../story.ts'
 
 const T = new Date().setHours(14, 31, 40, 0)
-const change = (c: Partial<Change>): Change => ({ row: ['o-1'], type: 'update', path: [], value: undefined, version: '1', ...c })
+const change = (c: Partial<Change>): Change => ({ row: ['o-1'], type: 'update', path: [], value: undefined, op: null, version: '1', ...c })
 const entry = (i: number, e: Partial<Entry>): Entry => ({
   at: `orders/0/${i}.0`, time: T + i * 1000, table: 'orders', row: ['o-1'], by: 'client', within: null, call: null, op: null, if: null,
   changes: [], end: 'done', code: null, reason: null, returned: undefined, version: null, ...e,
 })
+const op = (name: Op['name'], value?: unknown, bounds: Partial<Op> = {}): Op => ({ name, value, min: null, max: null, ...bounds })
 const sell = (arg: number): Entry['call'] => ({ method: 'sell', arg })
 const SOLD = entry(1, { call: sell(1), changes: [change({ path: ['qty'], value: 1 })], returned: { left: 1 } })
 const TOO_MANY = entry(2, { call: sell(5), end: 'refused', code: 'threw', reason: 'only 1 left' })
@@ -30,8 +31,8 @@ test('each entry is a line: what was asked, by whom when it was not a client, an
     entry(0, { changes: [change({ value: { item: 'tea', qty: 2 } })] }), SOLD, TOO_MANY,
     entry(3, { changes: [change({ path: ['qty'], value: 7, version: null })], if: { version: '1' }, ...gone }),
     entry(4, { by: 'method', within: 'orders/-/call', changes: [change({ type: 'insert', path: ['tags'], value: 'x' })] }),
-    entry(5, { op: { name: 'incr', value: 2 }, changes: [change({ path: ['qty'], value: 3 })] }),
-    entry(6, { op: { name: 'incr', value: 2 }, changes: [change({ path: ['qty'], value: 2, version: null })], ...gone }),
+    entry(5, { op: op('incr', 2), changes: [change({ path: ['qty'], value: 3 })] }),
+    entry(6, { op: op('incr', -2, { min: 0 }), changes: [change({ path: ['qty'], op: op('incr', -2, { min: 0 }), version: null })], end: 'refused', code: 'conflict' }),
     entry(7, { call: sell(1), end: 'refused', code: 'rule-timeout', reason: 'a long word of fero itself' }),
     entry(8, { by: 'deriver', changes: [change({ type: 'remove', path: ['note'] })] }),
     entry(9, { by: null, call: { method: null, arg: undefined }, end: null }),
@@ -44,7 +45,7 @@ test('each entry is a line: what was asked, by whom when it was not a client, an
     ' #4  14:31:43  set qty 7  not kept (if { "version": "1" })',
     ' #5  14:31:44  add to tags "x", by #13  done',
     ' #6  14:31:45  set qty incr(2), now 3  done',
-    ' #7  14:31:46  set qty incr(2)  not kept',
+    ' #7  14:31:46  set qty incr(-2, { "min": 0 })  refused: conflict',
     ' #8  14:31:47  sell(1)  refused: rule-timeout',
     ' #9  14:31:48  remove note, by a deriver  done',
     '#10  14:31:49  a call  under way',
@@ -59,6 +60,17 @@ test('an entry is listed with what its row has beyond what was asked about, and 
   assert.deepEqual(lines([batch], ['d']), [' #1  14:31:42  set 1, set a 1, set b 1, 2 more  done'], 'the row that was asked about comes first')
   const said = entry(1, { row: ['general', 'm1'], changes: [change({ row: ['general', 'm1'], value: { text: 'hi' } })] })
   assert.deepEqual(lines([said], ['general']), [' #1  14:31:41  m1  set { "text": "hi" }  done'])
+})
+
+test('an op is as an app gives it, each change of a batch its own, and is what it came to where the log has that', () => {
+  const asks = (...changes: Partial<Change>[]): Entry => entry(1, { changes: changes.map((c) => change({ version: null, ...c })), end: 'refused', code: 'conflict' })
+  const got = (e: Entry): string => lines([e])[0]?.replace(/^.*?:41  /, '') ?? ''
+  assert.equal(got(asks({ path: ['qty'], op: op('incr', -2, { min: 0, max: 9 }) }, { path: ['tags'], op: op('push', ['a', 'b']) }, { path: ['at'], op: op('now', 0) })),
+    'set qty incr(-2, { "min": 0, "max": 9 }), set tags push("a", "b"), set at now()  refused: conflict')
+  const merge = op('merge', { item: 'tea', qty: 3 })
+  assert.equal(got({ ...asks({ op: merge }), op: merge }), 'set merge({ "item": "tea", "qty": 3 })  refused: conflict')
+  assert.equal(got(entry(1, { op: merge, changes: [change({ path: ['item'], value: 'tea' }), change({ path: ['qty'], value: 3 })] })), 'set item "tea", set qty 3  done')
+  assert.equal(got(entry(1, { op: op('push', ['a']), changes: [change({ type: 'insert', path: ['tags'], value: 'a' })] })), 'add to tags "a"  done')
 })
 
 test('a long value is cut, and not how the entry ended', () => {
