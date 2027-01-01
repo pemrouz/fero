@@ -89,8 +89,27 @@ Written before the code. Each is red with its rule off, or with the fault it nam
 - `crates/kernel/tests/drop.rs`, over one group and two, by hand: **D1** the order, line by line, with a thread for all and a thread a group; **D2** each door refuses a write, a call, a batch, a read and a subscription from its line on, at the log end and not at the apply, on a leader that won after the line was written too; **D3** a home leader lost at each point, and the next one carries on and writes no line twice that matters; **D4** asks at two servers, one drop, both answered; **D5** a copy saved and loaded in the middle knows where the drop is.
 - `crates/io/tests/drop.rs`, on a real folder, which has the rows of a table closed alone too (DISK 2.6): **F1** a drop, then the same name founded again: new id, no old row, the old folder gone, the note the new table's; **F2** a stop at each disk call of the mark, the rename and the deletes, then a start: the whole table, or none of it, and never one that is refused; **F3** two servers that free one table, one of them stopped at each disk call of it in turn while the other frees it and a new table is founded: the new one keeps its folder, and the one stopped goes on; **F4** two folders and one store: the one that was down frees its copy at its start; **F5** an open of the name that a drop overtakes at each disk call of its take founds the name anew; **F6** two servers that share one folder's groups: the last to let go frees it; **F7** an ask of a dropped table's id is told that it is gone, whichever way it comes; **F8** an open of the name that comes just before the drop's own free founds it.
 - `client/test/drop.test.ts` and `server/test/drop.test.ts`: every line of section 3.
-- **The world `drop`** (SURFACE 5.1): clients that write, call and read a table that is dropped and founded again, under crashes and cuts, a home leader killed at each row of section 5. `no-done-after`: no ask of an old table is answered `done` once its drop has resolved. `no-old-row`: nothing read of the new table was written to the old one. `dropped-freed`: at the seed's end no server holds a dropped table's rows or files.
+- **The world `drop`** (SURFACE 5.1), below.
 - **SC-13's drop clause** (V5-64): from the ask to the last file gone, under `settle.ms`, read on a real server with 1,000 and 300,000 rows.
+
+### The world
+
+`drop` is `methods`' world, three servers and two clients under crashes, cuts and lost leaders, with one table more, `stock`. What the seed draws:
+
+- **A client** links the whole of `stock` and, a tick, writes one of four rows (1 in 5, at most 4 writes out), reads one fresh (1 in 20), and drops the table (1 in 125, one drop at a time). Each write has the id of the table whose handle it is made on and a number no other has. Once its link says that the table was removed it opens the name again, within 60 ticks.
+- **A server life** opens `stock`, writes two rows, and one life in three drops it at a drawn tick. Once the table went it opens the name again, within 60 ticks.
+- On half the seeds `stock` has a method, and every write is a call of it.
+- **In the heal** nobody drops. Each client and server opens the name again at once, and each client writes one row more to the table it then has.
+
+The monitors:
+
+- `no-done-after`: once a drop is told done, no write that starts later on a handle of a table that was open before that drop was asked is told `done`.
+- `no-old-row`: a handle's links and reads give only rows that were written on a handle of the same table.
+- `drop-keeps`: at the seed's end each client's link on the last table shows every row that a write to it was told `done` for, at that write or a later one.
+- `dropped-freed`, in the simulator: at the seed's end no server holds a dropped table open, or its rows, its log or its note; and no step writes a row of one that its server freed.
+- An open, a link, a write or a drop ends only with the codes of section 3, and each ends by the heal.
+
+**The reading**: seeds 1 to 200 twice with the same lines and 1 to 1,000 once, green, with a thread for all and with a thread a group. In 200 seeds each of these happens: a drop told done, a write told `done`, one refused and one unknown at a drop, a name open three times in one seed, a server that crashes while a drop is under way, and one that is down as a table goes. **The plants**: `resource-drop.1` and `resource-drop.2` off are each red within 20 seeds, at both settings.
 
 ## 8. What it costs
 
