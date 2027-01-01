@@ -15,16 +15,17 @@
 //   (field 19), and the first `ANSWER` handed to any of them, matched by link and ask number; and
 //   whether a link that held a copy with no answer went down before that first answer.
 import { ANSWER, ASK, DELTA, END, SNAP, SUB, readFrame } from '../client/src/codec/frame.ts'
-import { BACKPRESSURE, MOVED, RETRY } from '../client/src/codec/code.ts'
+import { BACKPRESSURE, DONE, FENCED, MOVED, RETRY } from '../client/src/codec/code.ts'
 import { PARTITION, type Row, type Run, WHOLE, readDelta, readEnd, readSnap, readSub } from '../client/src/codec/flow.ts'
 import { readAsk } from '../client/src/codec/ask.ts'
 import { readAnswer } from '../client/src/codec/answer.ts'
-import { putPosition } from '../client/src/codec/version.ts'
+import { type Parts, putPosition } from '../client/src/codec/version.ts'
 import { putSteps } from '../client/src/codec/change.ts'
 import { putValue } from '../client/src/codec/value.ts'
 import { Writer, sameBytes } from '../client/src/codec/num.ts'
 import { SLOTS, slotOfText } from '../client/src/codec/slot.ts'
 import { type EntryAt, type Place, type SlotAt } from '../client/src/codec/cursor.ts'
+import { ZERO, past } from '../client/src/positions.ts'
 
 /** A picture, its parts joined: its rows, its place, the slots its last part names, and how many `SNAP`s carried it. */
 export interface Picture {
@@ -35,6 +36,8 @@ export interface Picture {
   readonly parts: number
   /** How many `SUB`s the client had sent as its last part came: a later one is the client's with the picture in hand. */
   readonly subs: number
+  /** Whether it was behind what the client had been handed of a slot it covers, so that the client need not take it. */
+  readonly behind: boolean
 }
 
 /** One subscription as the frames show it. */
@@ -211,6 +214,32 @@ export class Watch {
     if (!this.leasesMade.has(id)) this.leasesMade.set(id, { stream, at: this.#now() })
   }
 
+  /** The highest position handed to the client in each slot of a resource, as the client reads them (`positions.2`). */
+  readonly #seen = new Map<string, Map<number, Parts>>()
+  /** What each ask with no answer yet is of: its resource, and the slot of the row it names, if any. */
+  readonly #of = new Map<string, { resource: Uint8Array, slot: number | null }>()
+
+  /** What the client was handed of `resource`, by slot. */
+  #handedOf(resource: Uint8Array): Map<number, Parts> {
+    const id = resource.join('.')
+    let at = this.#seen.get(id)
+    if (at === undefined) this.#seen.set(id, at = new Map())
+    return at
+  }
+
+  /** The client is handed `slots` of `resource`. */
+  #see(resource: Uint8Array, slots: readonly SlotAt[]): void {
+    const had = this.#handedOf(resource)
+    for (const s of slots) if (past(s.at, had.get(s.slot) ?? ZERO)) had.set(s.slot, s.at)
+  }
+
+  /** Whether a picture of `sub` at `place`, whose slots left out hold nothing, is behind what the client was handed. */
+  #behind(sub: Subscription, place: readonly SlotAt[]): boolean {
+    const covers = (slot: number): boolean => sub.key === null ? (slot >= SLOTS / 2 ? 1 : 0) === sub.group : slot === slotOfText(sub.key)
+    const named = new Map(place.map((s) => [s.slot, s.at]))
+    return [...this.#handedOf(sub.resource)].some(([slot, at]) => covers(slot) && past(at, named.get(slot) ?? ZERO))
+  }
+
   /** A frame the client sends on `link`. */
   sent(link: number, bytes: Uint8Array): void {
     const f = this.#read(link, bytes, 'sent')
@@ -223,6 +252,8 @@ export class Watch {
       const a = readAsk(m.flags, m.body)
       if (this.finds && a.check !== null) this.#checks.set(`${link}/${a.ask}`, a.check.name)
       const key = a.item?.kind === 'write' ? a.item.write.change.rows : []
+      const row0 = a.item?.kind === 'write' ? key[0] : a.rows[0]
+      this.#of.set(`${link}/${a.ask}`, { resource: a.resource, slot: row0 === undefined ? null : slotOfText(String(row0)) })
       if (a.numbers.mark !== true && key.length === 1 && key[0] === a.numbers.stream.toString(16).padStart(16, '0')) {
         // A write of the stream's own lease row: the client's register or renew.
         const id = leaseTripKey(a.numbers.stream, a.numbers.number)
@@ -289,6 +320,13 @@ export class Watch {
       const a = readAnswer(m.flags, m.body)
       const key = `${link}/${a.ask}`
       if (this.finds) this.#checked(key, a.check?.resource ?? null)
+      const of = this.#of.get(key)
+      this.#of.delete(key)
+      if (of !== undefined) {
+        const at = a.code === DONE ? a.version : a.code === FENCED ? null : a.current
+        if (at !== null && of.slot !== null) this.#see(of.resource, [{ slot: of.slot, at }])
+        this.#see(of.resource, a.places ?? [])
+      }
       const l = this.#leaseAsks.get(key)
       if (l !== undefined) {
         this.#leaseAsks.delete(key)
@@ -339,7 +377,10 @@ export class Watch {
       sub.parts.push(...s.rows)
       sub.partsSeen++
       if (s.last) {
-        sub.pictures.push({ rows: sub.parts, place: placeOf(sub.group, s.at, s.place ?? []), slots: s.place ?? [], at: this.#now(), parts: sub.partsSeen, subs: this.subs.length })
+        const slots = s.place ?? []
+        const behind = this.#behind(sub, slots)
+        sub.pictures.push({ rows: sub.parts, place: placeOf(sub.group, s.at, slots), slots, at: this.#now(), parts: sub.partsSeen, subs: this.subs.length, behind })
+        this.#see(sub.resource, slots)
         sub.parts = null
       }
     } else if (m.verb === DELTA) {
@@ -348,12 +389,14 @@ export class Watch {
       if (sub === undefined) return
       if (sub.parts !== null) sub.fault ??= 'a DELTA inside a picture'
       for (const run of d.runs) sub.runs.push({ run, at: this.#now(), afterPicture: sub.pictures.length > 0 })
+      this.#see(sub.resource, d.touched)
     } else {
       const e = readEnd(m.flags, m.body)
       sub = this.#open.get(`${link}/${e.sub}`)
       // An END for a sub the client ended itself, or never named: nothing to watch.
       if (sub === undefined) return
       sub.end = { by: 'server', code: e.code, at: this.#now() }
+      this.#see(sub.resource, e.earliest ?? [])
       this.#open.delete(`${link}/${e.sub}`)
     }
   }
@@ -363,6 +406,7 @@ export class Watch {
     this.downs.push({ link, at: this.#now() })
     for (const id of this.#leaseAsks.keys()) if (id.startsWith(`${link}/`)) this.#leaseAsks.delete(id)
     for (const id of this.#writeAsks.keys()) if (id.startsWith(`${link}/`)) this.#writeAsks.delete(id)
+    for (const id of this.#of.keys()) if (id.startsWith(`${link}/`)) this.#of.delete(id)
     for (const [id, t] of this.#asks) {
       if (!id.startsWith(`${link}/`)) continue
       if (t.first === null) t.lost = true

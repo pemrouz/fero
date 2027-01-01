@@ -686,7 +686,10 @@ impl Tables {
         match &now {
             // It waits for room until it is held, or a holder is met.
             None if st.full.contains_key(name) => return,
-            Some(w) if !w.address.is_empty() => _ = st.full.remove(name),
+            Some(w) if !w.address.is_empty() => {
+                st.full.remove(name);
+                st.evens.met(&group, clock::steady_ns(), self.takes.dials.settle_ns);
+            }
             _ => {}
         }
         let unread = st.unread.contains(&group);
@@ -715,7 +718,7 @@ impl Tables {
     /// asked for it, or the share names it (DISK 2.14).
     fn mine(&self, name: &str, g: u16) -> bool {
         let group = (String::from(name), g);
-        if self.state().evens.out(clock::steady_ns(), self.takes.dials.settle_ns) == Some(&group) {
+        if self.state().evens.out() == Some(&group) {
             return true;
         }
         // With no starts to read, whoever finds it free takes it.
@@ -735,7 +738,7 @@ impl Tables {
                 st.evens.even();
                 return None;
             }
-            if st.evens.out(now, settle).is_some() {
+            if st.evens.out().is_some() {
                 return None;
             }
         }

@@ -80,8 +80,11 @@ fn held_of(r: &Path) -> (Option<u64>, Option<u64>) {
     (top(r, TABLE, 0), top(r, TABLE, 1))
 }
 
-/// Six groups on one server: two more servers come, and have two each, and
-/// nothing moves once they do. One that opens no table is asked for nothing,
+/// Six groups on one server: two more servers come, and have two each, after
+/// four moves, or five where one of them comes late. Five is the most: a group
+/// only moves to a server with at least two fewer, and no way from 6 0 0 to
+/// 2 2 2 by such moves is longer than 5 1 0, 4 2 0, 3 3 0, 3 2 1, 2 2 2.
+/// Nothing moves from then on. One that opens no table is asked for nothing,
 /// and its place in the order holds up nobody: the next server has its share.
 fn new_servers_have_their_share_and_no_more() -> Result<(), String> {
     let (root, world) = (Scratch::new(), World::new());
@@ -101,6 +104,7 @@ fn new_servers_have_their_share_and_no_more() -> Result<(), String> {
     check!(turn(&all, 10_000, || each(r) == [0, 2, 2, 2]), "they hold {:?}", each(r));
     let moves = || held(r).map(|holds| holds.iter().map(|(n, _)| n - 1).sum::<u64>());
     let even = moves()?;
+    check!((4..=5).contains(&even), "{even} moves");
     turn(&all, 300, || false);
     check!(each(r) == [0, 2, 2, 2] && moves()? == even, "a group moved on, for {:?}", each(r));
     for u in [b, c, idle, a] {
@@ -110,11 +114,12 @@ fn new_servers_have_their_share_and_no_more() -> Result<(), String> {
 }
 
 /// The asker hangs between the group let go and its own take: the last holder
-/// takes the group back, with every row. Once the asker goes on it follows, as
-/// before, and asks for the table's other group, which it holds then.
+/// takes the group back, with every row. However long the asker hangs, it asks
+/// for no other group. Once it goes on it follows, as before, and asks for the
+/// table's other group, which it holds then.
 fn a_group_given_comes_back_while_its_asker_hangs() -> Result<(), String> {
     // Longer than the last holder waits for the asker.
-    const SETTLE: u64 = 2_000;
+    const SETTLE: u64 = 500;
     let (root, world) = (Scratch::new(), World::new());
     let (r, da) = (root.path(), FaultDisk::new(who(41), &world));
     let a = evens(r, &da, 41, SETTLE)?;
@@ -132,6 +137,8 @@ fn a_group_given_comes_back_while_its_asker_hangs() -> Result<(), String> {
     let back = || held_of(r).1 == Some(2) && a.leads(1);
     check!(turn(&[&a, &b], 5_000, back), "the last holder does not take the group back: {:?}", held_of(r));
     check!(hangs.arrived() && !b.leads(1), "the asker never took the group");
+    turn(&[&a, &b], 3 * SETTLE, || false);
+    check!(held_of(r) == (Some(1), Some(2)), "one that hangs asks for more: {:?}", held_of(r));
     hangs.go();
     check!(turn(&[&a, &b], 5_000, || b.leads(0) && a.leads(1)), "the asker never asks again: {:?}", held_of(r));
     check!(settled(&[(&a, na), (&b, nb)])? == had, "the rows changed as the group moved");

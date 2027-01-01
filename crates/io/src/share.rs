@@ -52,8 +52,9 @@ pub(crate) struct Evens {
     /// The starts, while one has at least two groups more than this one, and
     /// since when they are the same.
     uneven: Option<(Vec<u64>, u64)>,
-    /// The group asked for last, until this start holds it, and when.
-    asked: Option<(Of, u64)>,
+    /// The group asked for last, until this start holds it; when; and
+    /// whether the ask is over with nothing got.
+    asked: Option<(Of, u64, bool)>,
 }
 
 impl Evens {
@@ -62,10 +63,19 @@ impl Evens {
         self.uneven = None;
     }
 
-    /// The group whose ask is out at `now`: one a holder passed over, or that
-    /// was lost, is over after `settle`.
-    pub(crate) fn out(&self, now: u64, settle: u64) -> Option<&Of> {
-        self.asked.as_ref().filter(|(_, at)| now < at.saturating_add(settle)).map(|(of, _)| of)
+    /// The group whose ask is out.
+    pub(crate) fn out(&self) -> Option<&Of> {
+        self.asked.as_ref().filter(|(.., over)| !over).map(|(of, ..)| of)
+    }
+
+    /// This start's take met a live holder of `group` at `now`. An ask for it
+    /// that was lost, or that its holder passed over, or whose group its last
+    /// holder took back, is over then, once `settle` went by: while the take
+    /// hangs, one more group would be let go for nobody.
+    pub(crate) fn met(&mut self, group: &Of, now: u64, settle: u64) {
+        if let Some((of, at, over)) = &mut self.asked {
+            *over |= of == group && now >= at.saturating_add(settle);
+        }
     }
 
     /// Whether a start whose turn is `turn` asks at `now`: once `starts` have
@@ -83,15 +93,15 @@ impl Evens {
     /// after one that was not given, the next before it, if any, so that one
     /// whose calls never end in time keeps no other from moving.
     pub(crate) fn ask(&mut self, groups: impl Iterator<Item = Of>, now: u64) -> Option<Of> {
-        let last = self.asked.take().map(|(of, _)| of);
+        let last = self.asked.take().map(|(of, ..)| of);
         let group = groups.max_by_key(|of| (last.as_ref().is_some_and(|last| of < last), of.clone()))?;
-        self.asked = Some((group.clone(), now));
+        self.asked = Some((group.clone(), now, false));
         Some(group)
     }
 
     /// The take of `group` is done.
     pub(crate) fn taken(&mut self, group: &Of) {
-        self.asked.take_if(|(of, _)| of == group);
+        self.asked.take_if(|(of, ..)| of == group);
     }
 }
 
@@ -149,18 +159,22 @@ mod tests {
         e.even();
         assert!(!e.due(vec![1, 2, 3], 0, 200, 30));
         assert!(e.due(vec![1, 2, 3], 0, 230, 30));
-        // One ask at a time, until it is held or as long went by.
+        // One ask at a time, until it is held, or as long went by and its
+        // take met who holds it.
         let of = |g: u16| (String::from("orders"), g);
         let all = || [1, 0, 2].into_iter().map(of);
         assert_eq!(e.ask(all(), 230), Some(of(2)));
-        assert_eq!((e.out(259, 30), e.out(260, 30)), (Some(&of(2)), None));
+        for (group, now, out) in [(2, 259, true), (1, 300, true), (2, 300, false)] {
+            e.met(&of(group), now, 30);
+            assert_eq!(e.out(), out.then_some(&of(2)), "group {group} met at {now}");
+        }
         // After one not given the next before it, and after the first the last.
-        assert_eq!([260, 290, 320].map(|now| e.ask(all(), now)), [Some(of(1)), Some(of(0)), Some(of(2))]);
+        assert_eq!([300, 330, 360].map(|now| e.ask(all(), now)), [Some(of(1)), Some(of(0)), Some(of(2))]);
         e.taken(&of(1));
-        assert_eq!(e.out(321, 30), Some(&of(2)));
+        assert_eq!(e.out(), Some(&of(2)));
         e.taken(&of(2));
-        assert_eq!(e.out(321, 30), None);
-        assert_eq!(e.ask(all(), 321), Some(of(2)));
-        assert_eq!(e.ask([].into_iter(), 351), None);
+        assert_eq!(e.out(), None);
+        assert_eq!(e.ask(all(), 361), Some(of(2)));
+        assert_eq!(e.ask([].into_iter(), 391), None);
     }
 }

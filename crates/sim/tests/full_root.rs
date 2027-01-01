@@ -108,6 +108,11 @@ fn a_shared_root_is_green_and_each_plant_is_red_by_name() {
         }
     }
     let none = &mut Reach::new();
+    // A server whose take is held up asks for no other group meanwhile (2.14).
+    for seed in [331, 535] {
+        let got = run(FullConfig::SHARED_ROOT, Setting::Group, seed, None, NONE, none);
+        wants(format!("group seed {seed}"), got, None);
+    }
     let (plant, seed, starts, piece) = ANEW;
     let got = run(FullConfig::ROOT_GONE, Setting::Group, seed, Some(plant), NONE, none);
     wants(format!("root-gone {plant} seed {seed}"), got, Some((starts, piece)));
