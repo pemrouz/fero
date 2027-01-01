@@ -71,6 +71,10 @@ A replay (RECORDER 2.8) runs each try again: the tape holds each step call's inp
 
 It was to borrow the hold of app rules, which are built with no hold ([RULES.md](RULES.md) 2). So it would need all of that machine for itself: held rows, writes that wait in order, a clock, all dropped at a lost leadership. And fewer can clash with a step now: a client cannot write to a resource that has methods (V5-109), so the other writers are the server's own code, its root methods, derivers and expiries. Whether it is worth that is weighed by a reading of its own.
 
+**The reading, written before the run.** One server, one client, on the cloud box. A method of a room reads the whole room and writes one row, called one after another for 3 seconds: in rooms of 100, 1,000 and 10,000 rows, while 0, 50, 500 and 2,000 other writes a second go to rows of that room. The others are written once by a root method, which waits in no line, and once by a method on the row, which does. Each case gives the calls made, the calls refused `conflict`, the tries a call took, and its time.
+
+The hold is worth its machine if, with 1,000 rows and 500 writes a second by the root method, more than 1 call in 100 is refused; or if any call is refused while the others write by a method on the row. Else it stays unbuilt, and a refusal says that a writer whose writes are methods on the rows waits its turn.
+
 ## 5. What it takes away
 
 A handler with a group is always a step, so the form it replaced is gone: its writes handed in at each await and judged one by one, their answers on kind 9 items, and a read's wait for its own write's place in this server's copy. Call 1 keeps a server's own asks, the notes and a root call's end.
