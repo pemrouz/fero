@@ -285,7 +285,7 @@ export interface Line {
   drainTape(buf: Uint8Array): number                                // 5
   read(res: number, q: ReadQuery, buf: Uint8Array): number          // 6: E6's five forms
   listen(res: number, on: boolean, fields: FieldList | null): void  // 7
-  open(name: string, opts: Uint8Array): number; close(res: number): void  // 8 (E5)
+  open(name: string, opts: Uint8Array): number; close(res: number, dropped: boolean): void  // 8 (E5)
   fresh(res: number): number                                       // 9: a fresh point (2.13, E13)
   step(res: number, group: number, questions: Uint8Array, buf: Uint8Array): number  // 10: a step's questions (2.9)
 }

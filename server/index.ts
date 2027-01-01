@@ -3,7 +3,7 @@
 // the process shares, and the last close ends it (shared.ts), so an app names neither. On it sit
 // `fero.spawn` (`spawn.1`), `fero.derive`, `fero.world` for an app's own tests (test-world/), and `fero.now` and `fero.id`, the clock and a new id for
 // code outside a handler: a test world's under one (`world.2`).
-import { fero as open } from './open.ts'
+import { drop, fero as open } from './open.ts'
 import { spawn } from './spawn.ts'
 import type { Fero } from './types.ts'
 import { derive } from './derive/index.ts'
@@ -13,8 +13,8 @@ import { idBytes, idText } from '../client/src/id.ts'
 
 const openIt = (name: string, opts?: Readonly<Record<string, unknown>>): Promise<unknown> => open(name, opts)
 
-/** `fero(name, opts)`, the open, with `of`, `spawn`, `derive`, `now`, `id` and `world` on it. */
-export const fero = Object.assign(openIt, { of: () => openIt, spawn, derive, now, id: () => idText(idBytes()), world: (opts?: WorldOpts) => world(opts) }) as unknown as Fero
+/** `fero(name, opts)`, the open, with `of`, `drop`, `spawn`, `derive`, `now`, `id` and `world` on it. */
+export const fero = Object.assign(openIt, { of: () => openIt, drop, spawn, derive, now, id: () => idText(idBytes()), world: (opts?: WorldOpts) => world(opts) }) as unknown as Fero
 export { FeroError } from '../client/src/error.ts'
 export { op, type Op } from '../client/src/op.ts'
 export type { Fero, Served, ServedStream, ServerClusterValue } from './types.ts'

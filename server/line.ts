@@ -69,8 +69,9 @@ export interface Line {
   // 8: open or close a resource: open by name, with its options as a value (SHAPES 4). Gives
   // the number the other calls name it by.
   open(name: string, opts: Uint8Array): number
-  // 8: open or close a resource: close one by its number.
-  close(res: number): void
+  // 8: open or close a resource: close one by its number; `dropped` as kind 17 said that its
+  // table was removed, whose files then go (spec/DROP.md 2).
+  close(res: number, dropped: boolean): void
   // 9: a fresh point: Raft's read index of each group of a resource (server/DESIGN.md 2.13).
   // Gives the point's number; a take's kind 12 says when it ended.
   fresh(res: number): number

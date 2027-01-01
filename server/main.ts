@@ -35,7 +35,7 @@
 // (server/backing.ts, the one file that loads `data`); a resource's source is made at the first
 // read of a handle's `data`. This file names only its types.
 import { type Line, type Waiting, type Why, line } from './line.ts'
-import { AGAIN, ANSWERS, BATCH, CALL, CHECK, ENDED, FRESH, type Group, type Item, LEADERSHIP, MORE, NOTICES, OPENED, type SlotRun, WAITS, readItems } from './items.ts'
+import { AGAIN, ANSWERS, BATCH, CALL, CHECK, DROPPED, ENDED, FRESH, type Group, type Item, LEADERSHIP, MORE, NOTICES, OPENED, type SlotRun, WAITS, readItems } from './items.ts'
 import type { Backed, Data, MakeData, ToldItem } from './backing.ts'
 import { type Check, Looks, wordOn } from './check.ts'
 import { type Method, type Methods, fits, namesOf } from './handler/methods.ts'
@@ -117,10 +117,21 @@ export interface LocalReader {
   end(end: End): void
 }
 
-/** A resource this life opened (call 8). */
-interface Res {
+/** A handle's hold of its resource: of that one table, also once it is removed and its name is opened again. */
+export interface Held {
   readonly name: string
-  readonly number: number
+  /** Whether `fero.drop()` removed its table (spec/DROP.md 3), so it is closed here. */
+  readonly dropped: boolean
+}
+
+/** A resource this life opened (call 8). */
+interface Res extends Held {
+  /** Call 8's number for it: another once the table its open waited for was removed. */
+  number: number
+  dropped: boolean
+  /** This process's own removals of its table under way: each is told as kind 17 closes it here, of what `rest` gave. The last one made, for an open of the name to wait for. */
+  readonly drops: Set<(rest: Promise<void> | null) => void>
+  drop: Promise<void> | null
   /** Settles once kind 10 names its number; rejects when the life ends first. */
   readonly opened: Promise<void>
   readonly done: () => void
@@ -578,6 +589,12 @@ export class Main {
         if (r !== undefined) this.#waits(r, it.since)
         return
       }
+      case DROPPED: {
+        // One this life closed goes by that close.
+        const r = this.#byNumber.get(it.number)
+        if (r !== undefined) this.#dropped(r)
+        return
+      }
       case CHECK: {
         const whole = this.#looks.whole(it), r = this.#byNumber.get(it.number)
         // One of a resource this life closed is let go: Node has dropped what waited for it.
@@ -601,13 +618,40 @@ export class Main {
         if (rule('resource-shape.1', () => it.holds !== r.asks.rows, false)) {
           this.#first.delete(r.name)
           r.fail(otherRows(r.name, r.asks.rows, it.holds))
-          void this.close(r.name)
+          // One that is removed from here is removed whatever rows it holds.
+          if (r.drops.size === 0) void this.close(r.name)
           return
         }
         r.done()
         return
       }
     }
+  }
+
+  /**
+   * Kind 17: `fero.drop()` removed the table of `r`, so it closes here as at its last handle's
+   * close(), and its name is free: the next open may give other rows and methods. An open that
+   * waits still goes on to the new table of the name.
+   */
+  #dropped(r: Res): void {
+    this.#reacting = true
+    const { name, number } = r
+    let rest: Promise<void> | null = null
+    if (!r.ready && r.broken === null && r.handles > 0) {
+      this.#byNumber.delete(number)
+      this.#line().close(number, true)
+      r.number = this.#line().open(name, openingOf(r.asks))
+      this.#byNumber.set(r.number, r)
+      r.holder = null
+    } else {
+      r.dropped = true
+      this.#first.delete(name)
+      this.#client?.removed(name)
+      rest = this.close(name, true)
+      if (r.drops.size === 0) this.say(`${name} was removed by fero.drop(), and is closed here.${rest === null ? '' : ' This server has nothing else open, so it stops.'}`)
+    }
+    for (const over of r.drops) over(rest)
+    r.drops.clear()
   }
 
   /** The runs of `name`'s root calls end, with nothing more handed down: Node has answered them, or never will. */
@@ -800,6 +844,36 @@ export class Main {
     return (this.#byName.get(name) ?? this.#make(name, false, asks)).opened
   }
 
+  /**
+   * `fero.drop(name)` in this server's own process (spec/DROP.md 3): the life's client asks, and it
+   * settles once the table has closed here too. One not open here is opened for it, whatever rows it
+   * holds, and closed with it, or at a removal that is refused.
+   */
+  drop(name: string, timeout: number): Promise<void> {
+    const c = this.client()
+    if (c === null) return Promise.reject(new Error('fero: this server life has no client for its own asks: its shell gave none'))
+    const broken = this.broken(name)
+    if (broken !== null) return Promise.reject(broken)
+    this.#reacting = true
+    const r = this.#byName.get(name) ?? this.#make(name)
+    return r.drop = new Promise<void>((ok, no) => {
+      const over = (rest: Promise<void> | null): void => { ok(rest ?? undefined) }
+      r.drops.add(over)
+      c.drop(name, ['line'], [], timeout).catch((why: unknown) => {
+        // It went meanwhile, whatever the ask was told.
+        if (!r.drops.delete(over)) return
+        no(why)
+        if (r.handles === 0 && r.drops.size === 0) void this.close(name)
+      })
+    })
+  }
+
+  /** This process's own removal of `name` that is under way, or null. */
+  dropping(name: string): Promise<void> | null {
+    const r = this.#byName.get(name)
+    return r === undefined || r.drops.size === 0 ? null : r.drop
+  }
+
   /** Opens a system resource with no handle and no check: the shell and the world each open `#sessions` this way at a life's start. */
   system(name: string): void {
     if (!this.#byName.has(name)) this.#make(name, true)
@@ -814,7 +888,7 @@ export class Main {
     const opened = new Promise<void>((ok, no) => { done = ok; fail = no })
     // A system resource's open has no one waiting on it.
     opened.catch(() => {})
-    const r: Res = { name, number, opened, done, fail, ready: false, handles: 0, id: null, layout: [], asks, system, backed: null, copy: null, holder: null, broken: null }
+    const r: Res = { name, number, opened, done, fail, ready: false, handles: 0, id: null, layout: [], asks, system, backed: null, copy: null, holder: null, broken: null, dropped: false, drops: new Set(), drop: null }
     if (!this.#first.has(name)) this.#first.set(name, { rows: asks.rows, options })
     this.#byName.set(name, r)
     this.#byNumber.set(number, r)
@@ -902,25 +976,26 @@ export class Main {
     this.#line().sub(w.copy())
   }
 
-  /** A handle of `name` given out. */
-  hold(name: string): void {
+  /** A handle of `name` given out: what it holds, for its `release`. */
+  hold(name: string): Held {
     const r = this.#byName.get(name)
     if (r === undefined) throw new Error(`fero: a handle of ${name}, which is not open`)
     r.handles++
+    return r
   }
 
-  /** A handle of `name` closed: whether it was the last. */
-  release(name: string): boolean {
-    const r = this.#byName.get(name)
-    if (r === undefined || r.handles === 0) return false
+  /** A handle that held `h` closed: whether it was the last, of a resource open still. */
+  release(h: Held): boolean {
+    const r = h as Res
+    if (r.handles === 0 || this.#byName.get(r.name) !== r) return false
     r.handles--
     return r.handles === 0
   }
 
   /**
-   * Closes `name` (call 8's close): its copies go. Gives what `rest` gives.
+   * Closes `name` (call 8's close): its copies go, and with `dropped` its files. Gives what `rest` gives.
    */
-  close(name: string): Promise<void> | null {
+  close(name: string, dropped = false): Promise<void> | null {
     const r = this.#byName.get(name)
     // A stopped server has closed all it held.
     if (r === undefined || this.#ended) return null
@@ -937,7 +1012,7 @@ export class Main {
       r.copy?.close()
       this.#endRuns(name)
       this.#steps.lose(({ at }) => at.number === r.number)
-      this.#line().close(r.number)
+      this.#line().close(r.number, dropped)
       // Its fresh points end with no item: each settles not reached (2.13).
       for (const [n, p] of this.#points) {
         if (p.name !== name) continue

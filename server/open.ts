@@ -32,18 +32,21 @@
 import { rule } from '../client/src/rule.ts'
 import { binds, worldOn } from '../client/src/world.ts'
 import { type OpenConfig, PIN_HINT, PROCESS_KEYS, openConfig, outside, unlike } from './config.ts'
-import { FeroError, refused } from '../client/src/error.ts'
+import { FeroError, refused, removed } from '../client/src/error.ts'
 import { type Cluster } from '../client/src/cluster.ts'
+import { type Client } from '../client/src/client.ts'
+import { drop as dropAs, dropOf } from '../client/src/drop.ts'
 import { type Opened, open as openClient, theClient } from '../client/src/index.ts'
 import type { OpenOptions } from '../client/src/types.ts'
 import type { Holder } from '../client/src/opens.ts'
 import { SERVER_KEYS, badName, serverKey } from '../client/src/opening.ts'
 import { liveClient } from '../client/src/live.ts'
 import { pathOf } from '../client/src/key.ts'
+import { isPlainObject } from '../client/src/lens.ts'
 import { type Rows, isRows, sayRows } from '../client/src/shape.ts'
 import { sameBytes } from '../client/src/codec/num.ts'
 import { type Ack, type Handle } from '../client/src/handle.ts'
-import { type Asks, type Founding, type Main, currentMain, openingOf } from './main.ts'
+import { type Asks, type Founding, type Held, type Main, currentMain, openingOf } from './main.ts'
 import { checkOf } from './check.ts'
 import { methodsOf } from './handler/methods.ts'
 import { clientFor, runsNow, sayRuns, stageNow, startServer, startsNow } from './shared.ts'
@@ -157,23 +160,53 @@ const clash = (name: string, c: OpenConfig, keys: readonly string[], more: Reado
   return given instanceof FeroError ? given : unlike({ ...given, ...more }, runsNow(), String(name))
 }
 
-/** A client's open, on this process's client (client/src/index.ts). */
-const openHere = (name: string, o: Readonly<Record<string, unknown>>, c: OpenConfig): Promise<Opened> => {
+/** What a client's call in this process gives `of` with its keys, the process's own taken out and its servers' places from every layer; and the client it runs on. */
+const asClient = <T>(name: string, o: Readonly<Record<string, unknown>>, c: OpenConfig, of: (rest: Readonly<Record<string, unknown>>, client: () => Client) => Promise<T>): Promise<T> => {
   const stage = stageNow()
   const seeds = stage === null ? c.seeds(settingsNow()?.rendezvous) : { hosts: stage.settings.hosts }
   if (seeds instanceof FeroError) return Promise.reject(seeds)
   const other = clash(name, c, ['project', 'memory'])
   if (other !== null) return Promise.reject(other)
-  // The reading keys of another layer take the place of the call's (spec/READS.md pick 15).
-  const keys = c.keys()
-  if (keys instanceof FeroError) return Promise.reject(keys)
   // The project and the memory are the process's. Hosts from another layer win, and the call's rendezvous is
   // passed over then (SURFACE 5.7). A client beside a server looks where that server is found.
   const { project: _, memory: _most, ...rest } = o
-  const asks = { ...(seeds === undefined ? rest : { ...rest, hosts: undefined, rendezvous: undefined, ...seeds }), ...keys } as OpenOptions
-  const opened = openClient(name, asks, worldOn() && stage === null ? theClient() : () => clientFor(c))
-  if (asks.hosts === undefined && !worldOn()) sayRuns(opened)
-  return opened
+  const asks = seeds === undefined ? rest : { ...rest, hosts: undefined, rendezvous: undefined, ...seeds }
+  const done = of(asks, () => clientFor(c))
+  if (asks['hosts'] === undefined && !worldOn()) sayRuns(done)
+  return done
+}
+
+/** A client's open, on this process's client (client/src/index.ts). */
+const openHere = (name: string, o: Readonly<Record<string, unknown>>, c: OpenConfig): Promise<Opened> => asClient(name, o, c, (rest, client) => {
+  // The reading keys of another layer take the place of the call's (spec/READS.md pick 15).
+  const keys = c.keys()
+  if (keys instanceof FeroError) return Promise.reject(keys)
+  return openClient(name, { ...rest, ...keys } as OpenOptions, worldOn() && stageNow() === null ? theClient() : client)
+})
+
+/**
+ * `fero.drop(name)` on Node (spec/DROP.md 3): this process's own server removes the table, where it
+ * runs one and the call names no other's `hosts`; else a server that has it open does, asked as a
+ * client asks.
+ */
+export const drop = async (name: string, opts: unknown = {}): Promise<void> => {
+  // A server that is starting is this process's own once it has.
+  const under = startsNow()
+  if (under !== null) {
+    await under.catch(() => {})
+    return drop(name, opts)
+  }
+  const call: Readonly<Record<string, unknown>> = isPlainObject(opts) ? opts : {}
+  const { project: _, ...rest } = call
+  const asks = dropOf(name, isPlainObject(opts) ? rest : opts)
+  if (asks instanceof FeroError) throw asks
+  const c = openConfig(name, call, worldOn())
+  if (c instanceof FeroError) throw c
+  const m = currentMain()
+  if (m === null || asks.hosts.length + asks.rendezvous.length > 0) return asClient(name, call, c, (at, client) => dropAs(name, at, client))
+  const other = clash(name, c, ['project'])
+  if (other !== null) throw other
+  return m.drop(name, asks.timeout)
 }
 
 /** A server's open, on this process's main thread, started when there is none. */
@@ -210,6 +243,12 @@ const optionsOf = (name: string, o: Readonly<Record<string, unknown>>, founding:
 
 /** Opens `name` on the main thread `m`. */
 const openOn = (m: Main, name: string, o: Readonly<Record<string, unknown>>): Promise<ServerOpened> => {
+  // One that this process is removing is opened once it has gone: it is a new table then.
+  const going = m.dropping(name)
+  if (going !== null) {
+    const then = (): Promise<ServerOpened> => fero(name, o) as Promise<ServerOpened>
+    return going.then(then, then)
+  }
   m.reacts()
   const broken = m.broken(name)
   if (broken !== null) return Promise.reject(broken)
@@ -234,10 +273,10 @@ const openOn = (m: Main, name: string, o: Readonly<Record<string, unknown>>): Pr
     throw e
   }
   // Held from here: another handle's `close()` before this open resolves is not the last.
-  m.hold(name)
+  const held = m.hold(name)
   // Off, the open resolves at call 8, before its groups are held and applied.
   const ready = rule('open.2', () => opened, Promise.resolve())
-  return ready.then(() => handleOf(m, name))
+  return ready.then(() => handleOf(m, held))
 }
 
 /** The hint of a stream's `data`. */
@@ -253,18 +292,21 @@ export const serverName = (h: unknown, m: Main): string | null => {
   return x !== undefined && x.main === m && x.live() ? x.name : null
 }
 
-/** A server's handle of `name` on main thread `m`, which its open holds. */
-const handleOf = (m: Main, name: string): ServerOpened => {
+/** A server's handle on main thread `m` of the resource its open holds. */
+const handleOf = (m: Main, held: Held): ServerOpened => {
+  const { name } = held
   let gone = false
+  /** Whether it, its table or its server has ended. */
+  const dead = (): boolean => gone || held.dropped || m.ended
   /** The handle's holder in the life's client, made at its first write. */
   let holder: Holder | null = null
   /** Its `cluster`, made at its first read. */
   let cluster: Cluster<ServerClusterValue> | null = null
-  /** What the handle answers once it, or its server, has ended. */
-  const over = (what: string): FeroError => refused('closed', name, { detail: `${what} on a ${gone ? 'closed handle' : 'handle of a stopped server'}` })
+  /** What the handle answers once it is dead. */
+  const over = (what: string): FeroError => held.dropped && !gone ? removed(name) : refused('closed', name, { detail: `${what} on a ${gone ? 'closed handle' : 'handle of a stopped server'}` })
   const issue = (steps: readonly unknown[] | FeroError, type: 'update' | 'remove', value: unknown, opts: unknown): Handle<Ack> | Error => {
     if (steps instanceof FeroError) return steps
-    if (gone || m.ended) return over('a write')
+    if (dead()) return over('a write')
     const c = m.client()
     if (c === null) return new Error('fero: this server life has no client for its own writes: its shell gave none')
     // The line client routes every address to the line: the seed names no server.
@@ -278,19 +320,19 @@ const handleOf = (m: Main, name: string): ServerOpened => {
   const h: ServerOpened = {
     name,
     get data(): Data {
-      if (gone || m.ended) throw over('data')
+      if (dead()) throw over('data')
       // A stream keeps no rows to read (`stream-rows.2`). Off, its `data` is made as any
       // resource's, and reads none.
       if (rule('stream-rows.2', () => m.first(name)?.rows === false, false)) throw refused('no-rows', name, { detail: 'data on a resource opened with rows: false', hint: NO_DATA })
       return m.data(name)
     },
-    get cluster() { return cluster ??= clusterOf(m, { name, closed: () => gone || m.ended, listening: () => {}, print: m.print }) },
+    get cluster() { return cluster ??= clusterOf(m, { name, closed: dead, listening: () => {}, print: m.print }) },
     set: (path, value, opts) => write(path, 'set', value, opts),
     remove: (path, opts) => write(path, 'remove', undefined, opts),
     close: (): Promise<boolean> => {
       if (gone) return Promise.resolve(false)
       gone = true
-      const last = m.release(name)
+      const last = m.release(held)
       const c = m.client()
       // Off, the writes in flight are left waiting and the resource stays open.
       const end = rule('open.6', () => {
@@ -301,6 +343,6 @@ const handleOf = (m: Main, name: string): ServerOpened => {
       return end === null ? Promise.resolve(true) : end.then(() => true)
     },
   }
-  handles.set(h, { name, main: m, live: () => !gone })
+  handles.set(h, { name, main: m, live: () => !gone && !held.dropped })
   return h
 }

@@ -8,6 +8,7 @@ import { type Ask, readAsk } from '../../client/src/codec/ask.ts'
 import { RULE, RULE_THREW } from '../../client/src/codec/code.ts'
 import { readText } from '../../client/src/codec/text.ts'
 import { readSteps } from '../../client/src/codec/change.ts'
+import { type DropAsk, readDropAsk } from '../../client/test/server-half.ts'
 
 /** One own ask of a call 1: its local link, its message's verb and flags, and its ASK read. */
 export interface Own { link: number, verb: number, flags: number, ask: Ask }
@@ -39,9 +40,10 @@ const readWord = (b: Uint8Array): Word => {
   return { number, slot, look, taken, no, row }
 }
 
-/** A call 1's entries, read strictly as Node reads them: each a local link, then a whole message, a root call's end, a check's word or, last, the notes. */
-export const entries = (b: Uint8Array): { own: Own[], ends: RootEnd[], words: Word[], notes: Note[] } => {
+/** A call 1's entries, read strictly as Node reads them: each a local link, then a whole message, a root call's end, a check's word or, last, the notes. An own ask that removes a table is one of `drops`. */
+export const entries = (b: Uint8Array): { own: Own[], drops: DropAsk[], ends: RootEnd[], words: Word[], notes: Note[] } => {
   const own: Own[] = []
+  const drops: DropAsk[] = []
   const ends: RootEnd[] = []
   const words: Word[] = []
   const notes: Note[] = []
@@ -58,8 +60,10 @@ export const entries = (b: Uint8Array): { own: Own[], ends: RootEnd[], words: Wo
       else if (!r.done()) throw new Error('an entry after the notes')
       else notes.push(...readNotes(body))
     } else {
-      own.push({ link, verb, flags, ask: readAsk(flags, body) })
+      const drop = readDropAsk(body)
+      if (drop !== null) drops.push(drop)
+      else own.push({ link, verb, flags, ask: readAsk(flags, body) })
     }
   }
-  return { own, ends, words, notes }
+  return { own, drops, ends, words, notes }
 }

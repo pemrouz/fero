@@ -15,12 +15,12 @@ import { type Answer, ROWS, type Shape, hasHome } from '../../client/src/codec/a
 import { endMessage } from '../../client/src/codec/frame.ts'
 import type { Step } from '../../client/src/codec/change.ts'
 import { MORE } from '../items.ts'
-import { putAnswer, putBatch } from '../../client/test/server-half.ts'
+import { type DropAsk, putAnswer, putBatch } from '../../client/test/server-half.ts'
 
 /** One call the line took: its name and what it was given. */
 export type Call =
-  | { call: 'take' } | { call: 'handIn', len: number, own: Own[], ends: RootEnd[], words: Word[], notes: Note[] } | { call: 'sub', body: Uint8Array }
-  | { call: 'open', name: string, opts: Uint8Array } | { call: 'close', res: number } | { call: 'fresh', res: number }
+  | { call: 'take' } | { call: 'handIn', len: number, own: Own[], drops?: DropAsk[], ends: RootEnd[], words: Word[], notes: Note[] } | { call: 'sub', body: Uint8Array }
+  | { call: 'open', name: string, opts: Uint8Array } | { call: 'close', res: number, dropped?: true } | { call: 'fresh', res: number }
   | { call: 'read', res: number, q: ReadQuery } | { call: 'listen', res: number, on: boolean, fields: FieldList | null }
   | { call: 'step', res: number, group: number } | { call: 'other', name: string }
 
@@ -38,12 +38,14 @@ export class Script implements Line {
   guard: (call: string) => void = () => {}
   handIn(buf: Uint8Array, len: number): number {
     this.guard('handIn')
-    const { own, ends, words, notes } = entries(buf.subarray(0, len))
-    this.calls.push({ call: 'handIn', len, own, ends, words, notes })
-    return own.length + ends.length + words.length + Math.min(notes.length, 1) - this.short
+    const { own, drops, ends, words, notes } = entries(buf.subarray(0, len))
+    this.calls.push({ call: 'handIn', len, own, ...(drops.length > 0 ? { drops } : {}), ends, words, notes })
+    return own.length + drops.length + ends.length + words.length + Math.min(notes.length, 1) - this.short
   }
   /** The own asks of every hand-in, in order. */
   own(): Own[] { return this.calls.flatMap((c) => (c.call === 'handIn' ? c.own : [])) }
+  /** The asks to remove a table of every hand-in, in order. */
+  drops(): DropAsk[] { return this.calls.flatMap((c) => (c.call === 'handIn' ? c.drops ?? [] : [])) }
   /** The root calls' ends of every call 1, in order. */
   ends(): RootEnd[] { return this.calls.flatMap((c) => (c.call === 'handIn' ? c.ends : [])) }
   /** The checks' words of every call 1, in order. */
@@ -75,7 +77,7 @@ export class Script implements Line {
   }
   listen(res: number, on: boolean, fields: FieldList | null): void { this.guard('listen'); this.calls.push({ call: 'listen', res, on, fields }) }
   open(name: string, opts: Uint8Array): number { this.guard('open'); this.calls.push({ call: 'open', name, opts: opts.slice() }); return this.#next++ }
-  close(res: number): void { this.guard('close'); this.calls.push({ call: 'close', res }) }
+  close(res: number, dropped: boolean): void { this.guard('close'); this.calls.push({ call: 'close', res, ...(dropped ? { dropped: true } : {}) }) }
   #points = 0
   fresh(res: number): number { this.guard('fresh'); this.calls.push({ call: 'fresh', res }); return ++this.#points }
   /** Who judges the steps' questions. */

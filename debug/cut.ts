@@ -13,7 +13,7 @@ import type { Rows } from '../client/src/shape.ts'
 import { ANSWERS, CALL, type Item, MORE, OPENED, readItem } from '../server/items.ts'
 import { KIND, readInput } from '../server/calls.ts'
 import type { ReadQuery } from '../server/line.ts'
-import { END, type Given, NOTES, type Note, type RootEnd, entriesOf, readNotes, readRootEnd } from './entries.ts'
+import { END, type Given, NOTES, type Note, type RootEnd, entriesOf, readNotes, readRootEnd, readable } from './entries.ts'
 import { type Question, type Said, questionsOf, readSaid } from './questions.ts'
 
 /** One call of the line: its kind, its input, and what it gave: a number, and the bytes a take, a read and a round of questions fill, null where the recording had no room for them. */
@@ -188,8 +188,7 @@ export class Knows {
       if (it.kind === ANSWERS) this.learns(it.ask, it.said)
     }
     for (const x of c.kind === KIND.handIn ? entriesOf(c.body) : []) if (x.verb === ASK) {
-      const a = readAsk(x.flags, x.body)
-      if (a.check !== null) this.asks.set(a.ask, a)
+      for (const a of readable(() => [readAsk(x.flags, x.body)])) if (a.check !== null) this.asks.set(a.ask, a)
     }
   }
 }
@@ -331,7 +330,7 @@ export const cut = (line: readonly LineCall[], before: Knows | null = null): Cut
   const handed = (c: LineCall): void => {
     knows.trips++
     for (const x of entriesOf(c.body)) {
-      if (x.verb === ASK) sent(readAsk(x.flags, x.body))
+      if (x.verb === ASK) readable(() => [readAsk(x.flags, x.body)]).forEach(sent)
       if (x.verb !== END) continue
       const end = readRootEnd(x.body), call = byCall.get(callKey(end.link, end.ask))
       if (call === undefined) strange(`an end of call ${end.ask} on link ${end.link}, no call the life ran`)

@@ -4,7 +4,7 @@
 // TypeScript works out a type argument or is given it, never half of each in one call. So a server
 // with methods says its row by `fero.of<Row>()(name, { methods })`, and `fero<Row>(name, { methods })`
 // is refused, naming that form.
-import type { Ack, ArrayWrites, ClientOf, Cluster, Duration, Entry, HealthRow, Key, Methods, NoClash, OpenOptions, Shape, Size, Steer, Typed, TypedStream } from '../client/src/types.ts'
+import type { Ack, ArrayWrites, ClientOf, Cluster, DropOptions, Duration, Entry, HealthRow, Key, Methods, NoClash, OpenOptions, Shape, Size, Steer, Typed, TypedStream } from '../client/src/types.ts'
 import type { GroupedServerData, ServerData } from './backing.ts'
 import type { spawn } from './spawn.ts'
 import type { world } from './test-world/world.ts'
@@ -120,6 +120,8 @@ export interface Fero {
   <M extends Methods, Row = any>(name: string, opts: Serves<Row> & { rows?: true, methods: M & NoClash<M> }): Promise<Served<Row, M>>
   /** `fero.of<Row>()(name, { methods })`: a server whose rows are `Row`, its methods' types worked out. */
   of<Row>(): ServesRows<Row>
+  /** Removes a whole table: its rows, its history, its name. It resolves once the name is free; an open after it founds a new, empty one. */
+  drop(name: string, opts?: DropOptions & { project?: string }): Promise<void>
   spawn: typeof spawn
   derive: Derive
   /** The clock, in milliseconds since 1970: a test world's under one. */

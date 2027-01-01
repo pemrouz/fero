@@ -150,8 +150,8 @@ export const openInput = (name: string, opts: Uint8Array): Uint8Array => {
   return new Out().u8(1).text(name).raw(one('value of options', opts, r => readValue(r))).done()
 }
 
-/** Call 8's input to close: 2, the resource number. */
-export const closeInput = (res: number): Uint8Array => new Out().u8(2).varint(res).done()
+/** Call 8's input to close: 2, or 3 where its table was removed (kind 17); then the resource number. */
+export const closeInput = (res: number, dropped: boolean): Uint8Array => new Out().u8(dropped ? 3 : 2).varint(res).done()
 
 /** Call 9's input: the resource number (server/DESIGN.md 2.13). */
 export const freshInput = (res: number): Uint8Array => new Out().varint(res).done()
@@ -176,7 +176,7 @@ export const lineOver = (step: LineStep): Line => ({
   read: (res, q, buf) => step(KIND.read, readInput(res, q, buf.length), buf),
   listen: (res, on, fields) => { step(KIND.listen, listenInput(res, on, fields), null) },
   open: (name, opts) => step(KIND.open, openInput(name, opts), null),
-  close: res => { step(KIND.open, closeInput(res), null) },
+  close: (res, dropped) => { step(KIND.open, closeInput(res, dropped), null) },
   fresh: res => step(KIND.fresh, freshInput(res), null),
   step: (res, group, questions, buf) => step(KIND.step, stepInput(res, group, questions, buf.length), buf),
 })

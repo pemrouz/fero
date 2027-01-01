@@ -3,10 +3,20 @@
 // each run was given by itself. As strict as Node's reader.
 import { codeName } from '../client/src/codec/code.ts'
 import { PLACES_MOST, type SlotAt, readSlots } from '../client/src/codec/cursor.ts'
-import { Reader } from '../client/src/codec/num.ts'
+import { Reader, Refused } from '../client/src/codec/num.ts'
 import { readValue } from '../client/src/codec/value.ts'
 import { NOTE } from '../server/handler/given.ts'
 import type { Ending } from './questions.ts'
+
+/** What `read` makes of bytes as they came; nothing of those the server refused too, which made no line. */
+export const readable = <T>(read: () => T[]): T[] => {
+  try {
+    return read()
+  } catch (e) {
+    if (e instanceof Refused) return []
+    throw e
+  }
+}
 
 /** Call 1's verbs for a root call's end, a check's word and the notes. */
 export const END = 0, WORD = 254, NOTES = 255

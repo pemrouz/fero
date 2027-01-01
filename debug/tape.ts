@@ -13,10 +13,11 @@ import { type Ask, readAsk } from '../client/src/codec/ask.ts'
 import type { Step } from '../client/src/codec/change.ts'
 import { ANSWER, ASK } from '../client/src/codec/frame.ts'
 import { type Hello, readHello } from '../client/src/codec/link.ts'
-import { Reader, Refused, hexOf } from '../client/src/codec/num.ts'
+import { Reader, hexOf } from '../client/src/codec/num.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { FILE_HEAD } from './disk.ts'
 import { FEW, eventsOf, eventsSince, isTape } from './events.ts'
+import { readable } from './entries.ts'
 import { type Ending, type Question, questionsOf } from './questions.ts'
 import { type Append, appendsOf, frameEvent, messagesOf } from './frames.ts'
 import { type Found, callOf, fileOf, runOf } from './front.ts'
@@ -99,16 +100,6 @@ const keysOf = (x: Input): number[] => {
   }
   if (x.what === 'end') return [keyOf.call(x.end.link, x.end.ask), ...new Set(x.end.writes.map((w) => keyOf.writes(slotOfStep(w.change.rows[0] as Step))))]
   return x.append.terms.map((_, k) => keyOf.entry(x.append.group, x.append.first + k))
-}
-
-/** What `read` makes of bytes as they came; nothing of those the server refused too, which made no line. */
-const readable = <T>(read: () => T[]): T[] => {
-  try {
-    return read()
-  } catch (e) {
-    if (e instanceof Refused) return []
-    throw e
-  }
 }
 
 /** Set in the number of a link that is no socket's, but the server's own code's (server/DESIGN.md 2.9). */
