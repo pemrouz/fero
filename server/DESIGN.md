@@ -590,7 +590,7 @@ An open that waits (kind 15) is said in the server's log, as one line; its words
 - *Another server holds the table* ([DISK 2.10](../spec/DISK.md)): the holder's address, its computer and its record's file, and that the open goes on when that server stops, or when a person who knows it is gone for good deletes that file.
 - *The disk has no room* (DISK 2.3): `disk-full`, the system's words and the table's folder. The open goes on once its files fit.
 - *The table is broken* (DISK 2.3): the refusal's words. An open not yet answered fails with them, a `FeroError` whose code is the refusal's name, and so does each later open of the name.
-- *Neither*: the home copy has heard of no leader for 10 s while it may not stand (HEAL 2.3). The line names the store's file for the name (`objects` beside the dir, SHAPES 6.1's name hash).
+- *Neither*: the home copy has heard of no leader for 10 s while it may not stand (HEAL 2.3). Only a server whose `hosts` names several addresses can be in it, and the line names the store's file for the name (`objects` beside the dir, SHAPES 6.1's name hash).
 
 Until a leader of the table's home group is known, `health()` lists it under `waits`: its name, the state (`waits for a holder`, `waits for room` or `broken`), since when, the file the line names (the table's folder for the last two) and the line. It is said again when its words change, as when another server holds the table now, or when the table was led here in between, then lost.
 
