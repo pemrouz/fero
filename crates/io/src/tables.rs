@@ -318,6 +318,9 @@ impl Tables {
                 _ => {}
             }
             let now = now.map(|w| Waits { follows: w.follows.filter(|_| !st.unread.contains(name)), ..w });
+            // Made since this start read the root's ids, it is known by its
+            // holder's `start` alone.
+            st.ids.extend(now.as_ref().and_then(|w| w.follows).map(|id| (id, String::from(name))));
             if let Some(Table::Taking(was)) = st.tables.get_mut(name) {
                 if *was != now {
                     *was = now;

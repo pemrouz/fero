@@ -14,6 +14,7 @@ use super::*;
 
 pub const FOLLOW_ROWS: &[(&str, Row)] = &[
     ("a_follower_has_each_row_and_takes_the_table_with_them", a_follower_has_each_row_and_takes_the_table_with_them),
+    ("a_table_founded_after_its_follower_began_is_followed", a_table_founded_after_its_follower_began_is_followed),
     ("followers_go_on_under_the_one_that_takes", followers_go_on_under_the_one_that_takes),
     (
         "an_open_in_the_middle_of_a_take_is_answered_once_it_is_done",
@@ -147,6 +148,27 @@ fn a_follower_has_each_row_and_takes_the_table_with_them() -> Result<(), String>
     let more = w.end();
     check!(b.stop(), "the second server's stop is not clean");
     kept(root.path(), TABLE, &[(FIRST, answered), (OWN, (1..=9).collect()), (0xb2, more)])
+}
+
+/// Two servers begin on a root with no table in it, so neither's boot reads
+/// an id there. One founds the table, and the other follows it.
+fn a_table_founded_after_its_follower_began_is_followed() -> Result<(), String> {
+    let (root, world) = (Scratch::new(), World::new());
+    let da = FaultDisk::new(who(41), &world);
+    let a = shared(root.path(), &da, 41)?;
+    let b = shared(root.path(), &FaultDisk::after(&da, who(42)), 42)?;
+    let na = open(&a.s, TABLE);
+    check!(turn(&[&a, &b], 10_000, || a.holds(na)), "the first server never holds the table");
+    let nb = open(&b.s, TABLE);
+    check!(turn(&[&a, &b], 5_000, || b.s.is_open(nb) || !b.stopped().is_empty()), "the second server's open waits");
+    check!(b.stopped().is_empty(), "the second server stopped: {:?}", b.stopped());
+    let w = Writer::new(&a.host, TABLE, FIRST, 0);
+    check!(turn(&[&a, &b], 10_000, || w.count() >= 20), "the first server answers {} of 20 writes", w.count());
+    let answered = w.end();
+    settled(&[(&a, na), (&b, nb)])?;
+    check!(count(&b, nb) > 0, "no row to follow");
+    check!(a.stop() && b.stop(), "a stop is not clean");
+    kept(root.path(), TABLE, &[(FIRST, answered)])
 }
 
 /// Two followers, which begin on the holder's saved rows. Once it dies one
