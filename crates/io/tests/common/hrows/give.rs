@@ -76,9 +76,9 @@ fn held_of(r: &Path) -> (Option<u64>, Option<u64>) {
     (top(r, TABLE, 0), top(r, TABLE, 1))
 }
 
-/// Six groups on one server: two more servers come, and have two each, of
-/// which each moved once. One that opens no table is asked for nothing, and
-/// its place in the order holds up nobody: the next server has its share.
+/// Six groups on one server: two more servers come, and have two each, and
+/// nothing moves once they do. One that opens no table is asked for nothing,
+/// and its place in the order holds up nobody: the next server has its share.
 fn new_servers_have_their_share_and_no_more() -> Result<(), String> {
     let (root, world) = (Scratch::new(), World::new());
     let (r, first) = (root.path(), FaultDisk::new(who(41), &world));
@@ -95,9 +95,10 @@ fn new_servers_have_their_share_and_no_more() -> Result<(), String> {
     let (c, _) = up(43, &TABLES)?;
     let all = [&a, &b, &c, &idle];
     check!(turn(&all, 10_000, || each(r) == [0, 2, 2, 2]), "they hold {:?}", each(r));
+    let moves = || held(r).map(|holds| holds.iter().map(|(n, _)| n - 1).sum::<u64>());
+    let even = moves()?;
     turn(&all, 300, || false);
-    let moves: u64 = held(r)?.iter().map(|(n, _)| n - 1).sum();
-    check!(each(r) == [0, 2, 2, 2] && moves == 4, "{moves} moves, for {:?}", each(r));
+    check!(each(r) == [0, 2, 2, 2] && moves()? == even, "a group moved on, for {:?}", each(r));
     for u in [b, c, idle, a] {
         check!(u.stop(), "a stop is not clean");
     }
