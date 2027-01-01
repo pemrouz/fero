@@ -80,8 +80,11 @@ fn held_of(r: &Path) -> (Option<u64>, Option<u64>) {
     (top(r, TABLE, 0), top(r, TABLE, 1))
 }
 
-/// Six groups on one server: two more servers come, and have two each, and
-/// nothing moves once they do. One that opens no table is asked for nothing,
+/// Six groups on one server: two more servers come, and have two each, after
+/// four moves, or five where one of them comes late. Five is the most: a group
+/// only moves to a server with at least two fewer, and no way from 6 0 0 to
+/// 2 2 2 by such moves is longer than 5 1 0, 4 2 0, 3 3 0, 3 2 1, 2 2 2.
+/// Nothing moves from then on. One that opens no table is asked for nothing,
 /// and its place in the order holds up nobody: the next server has its share.
 fn new_servers_have_their_share_and_no_more() -> Result<(), String> {
     let (root, world) = (Scratch::new(), World::new());
@@ -101,6 +104,7 @@ fn new_servers_have_their_share_and_no_more() -> Result<(), String> {
     check!(turn(&all, 10_000, || each(r) == [0, 2, 2, 2]), "they hold {:?}", each(r));
     let moves = || held(r).map(|holds| holds.iter().map(|(n, _)| n - 1).sum::<u64>());
     let even = moves()?;
+    check!((4..=5).contains(&even), "{even} moves");
     turn(&all, 300, || false);
     check!(each(r) == [0, 2, 2, 2] && moves()? == even, "a group moved on, for {:?}", each(r));
     for u in [b, c, idle, a] {
