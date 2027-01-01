@@ -826,7 +826,7 @@ CL2 and CL6 read the client's own counters and CL5 reads `flow`'s, so none can c
 
 #### `churn`, the configuration that strains the live link
 
-It is `base` with `flow`'s dials made small, so pictures come in parts and a client away a while finds the ring gone past it: a ring of 1 KiB, a part cap of 24 bytes, a frame budget of 64 bytes, and a queue cap of 256 bytes on one kernel thread, or 128 a thread on several. Its rows are `{ n }`, and its apps also:
+It is `base` with `flow`'s dials made small, so pictures come in parts and a client away a while finds the ring gone past it: a ring of 1 KiB, a part cap of 24 bytes, a frame budget of 64 bytes, and a queue cap of 256 bytes. Its rows are `{ n }`, and its apps also:
 
 - remove rows, set the one field `n`, and write a row again before its last write is answered;
 - as client 0, hold row `p3` inside a whole of `orders`, by two links, then end the whole and keep the row;

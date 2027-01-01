@@ -1041,7 +1041,7 @@ mod tests {
             seed,
             server,
             every: 1,
-            dials: if readers { Dials { ring_cap: 1, ..cfg.dials(Setting::One) } } else { cfg.dials(Setting::One) },
+            dials: if readers { Dials { ring_cap: 1, ..cfg.dials() } } else { cfg.dials() },
             plant: None,
             setting: Setting::One,
             ping_ms: cfg.ping_ms,

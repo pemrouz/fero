@@ -101,7 +101,9 @@ pub const TOUCHED_COST: u64 = 16;
 /// partition's bytes: the part, its two counts, its place in its batch's
 /// list and 16 bytes for each of its three blocks.
 pub const PART_COST: u64 = 160;
-/// A remote link's send queue's byte cap, a dial: 8 MiB, a guess.
+/// A remote link's send queue's byte cap, a dial: 8 MiB, a guess. It holds
+/// any batch whole, 1 MiB at most (`links.4`): one that no empty link could
+/// hold would end its subscription at every try.
 pub const QUEUE_CAP: u64 = 8 << 20;
 /// A picture's part is cut once its rows pass this many bytes, a dial.
 pub const PART_CAP: u64 = 1 << 20;

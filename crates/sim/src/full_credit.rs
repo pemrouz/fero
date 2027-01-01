@@ -270,7 +270,6 @@ impl FullConfig {
         ring_cap: 1 << 10,
         part_cap: 24,
         queue_cap: 256,
-        thread_queue_cap: 256,
         frame_budget: 64,
         pace: true,
         ..FullConfig::BASE

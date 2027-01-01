@@ -810,7 +810,7 @@ pub extern "C" fn full_ring_cap(cap: u32) {
 pub extern "C" fn full_flow_dial(config: u32, which: u32) -> u32 {
     let k = usize::try_from(config).expect("a u32 fits a usize");
     let cfg = FullConfig::ALL.get(k).unwrap_or_else(|| panic!("full: no configuration of index {config}"));
-    let d = cfg.dials(with(|f| f.threads));
+    let d = cfg.dials();
     let n = match which {
         0 => d.ring_cap,
         1 => d.part_cap,

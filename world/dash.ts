@@ -13,7 +13,7 @@ import path from 'node:path'
 import { CONFIG, CONFIGS, type ConfigName, ROOT, callsMethods } from './wasm.ts'
 
 /** `flow`'s own caps (crates/flow/src/lib.rs), and the world each configuration runs: a copy of `FullConfig` in crates/sim/src/full.rs, full_machines.rs and full_root.rs, field for field. test/dash.test.ts holds the two equal. */
-const FLOW = { ring_cap: 4 << 20, part_cap: 1 << 20, queue_cap: 8 << 20, thread_queue_cap: 8 << 20, frame_budget: 2 << 20 }
+const FLOW = { ring_cap: 4 << 20, part_cap: 1 << 20, queue_cap: 8 << 20, frame_budget: 2 << 20 }
 const BASE = {
   name: 'base', servers: 3, clients: 2, resources: ['orders', 'totals'],
   chaos: { ticks: 400, crash_per_1000: 20, crash_min: 3, crash_span: 10, cut_per_1000: 20, cut_min: 5, cut_span: 10, loss_per_1000: 50, client_loss_per_1000: 20, delay_min: 1, delay_span: 3 },
@@ -31,17 +31,17 @@ export const WORLDS: Readonly<Record<string, World>> = {
   behind: { ...BASE, name: 'behind', ring_cap: 8 << 10 },
   cut: { ...BASE, name: 'cut', ring_cap: 1 << 10 },
   'cut-one': { ...BASE, name: 'cut-one', ring_cap: 8 << 10, chaos: { ...BASE.chaos, crash_per_1000: 60 } },
-  churn: { ...BASE, name: 'churn', ring_cap: 1 << 10, part_cap: 24, queue_cap: 256, thread_queue_cap: 128, frame_budget: 64 },
+  churn: { ...BASE, name: 'churn', ring_cap: 1 << 10, part_cap: 24, queue_cap: 256, frame_budget: 64 },
   still: { ...BASE, name: 'still', clients: 1, resources: ['orders'], chaos: { ...BASE.chaos, ticks: 16_000, crash_per_1000: 0, cut_per_1000: 0, loss_per_1000: 0, client_loss_per_1000: 0, delay_min: 1, delay_span: 1 }, scripted: false },
   disk: { ...BASE, name: 'disk', chaos: { ...BASE.chaos, crash_per_1000: 60 }, e01: true },
   grow: { ...BASE, name: 'grow', scripted: false, changes: 'grow' },
   heal: { ...BASE, name: 'heal', servers: 4, scripted: false, changes: 'heal' },
   wipe: { ...BASE, name: 'wipe', servers: 4, scripted: false, changes: 'wipe' },
-  short: { ...BASE, name: 'short', ring_cap: 1 << 10, part_cap: 24, queue_cap: 256, thread_queue_cap: 128, frame_budget: 64, scripted: false, changes: 'short' },
+  short: { ...BASE, name: 'short', ring_cap: 1 << 10, part_cap: 24, queue_cap: 256, frame_budget: 64, scripted: false, changes: 'short' },
   quiet: { ...BASE, name: 'quiet', ping_ms: 2 },
   directory: { ...BASE, name: 'directory', changes: 'directory' },
   dirhost: { ...BASE, name: 'dirhost', changes: 'dirhost' },
-  pace: { ...BASE, name: 'pace', ring_cap: 1 << 10, part_cap: 24, queue_cap: 256, thread_queue_cap: 256, frame_budget: 64, pace: true },
+  pace: { ...BASE, name: 'pace', ring_cap: 1 << 10, part_cap: 24, queue_cap: 256, frame_budget: 64, pace: true },
   log: { ...BASE, name: 'log', ring_cap: 1 << 10 },
   'shared-root': { ...BASE, name: 'shared-root', scripted: false, e01: true, changes: 'shared' },
   'root-gone': { ...BASE, name: 'root-gone', scripted: false, e01: true, changes: 'sharedgone' },
@@ -146,7 +146,7 @@ export const chaos = (c: ConfigName): string[] => {
     x.cut_per_1000 === 0 ? 'No server\'s links are cut.' : `In ${pct(x.cut_per_1000)} of ticks a server's links are cut for ${ticks(x.cut_min, x.cut_span)}.`,
     x.loss_per_1000 + x.client_loss_per_1000 === 0 ? 'No message is lost.' : `${pct(x.loss_per_1000)} of messages between servers are lost, and ${pct(x.client_loss_per_1000)} of messages to or from a client.`,
     `A message takes ${ticks(x.delay_min, x.delay_span)}.`,
-    `${k.servers} server${k.servers === 1 ? '' : 's'}, ${k.clients} client${k.clients === 1 ? '' : 's'}; ${k.derivers.length === 0 ? 'no deriver' : k.derivers.length === 1 ? `a deriver on server ${k.derivers[0]}` : `a deriver on each of servers ${k.derivers.join(' and ')}`}. flow's ring holds ${bytes(w.ring_cap)}; pictures go in parts of up to ${bytes(w.part_cap)}, frames up to ${bytes(w.frame_budget)}, a link's queue up to ${bytes(w.queue_cap)}${w.thread_queue_cap === w.queue_cap ? '' : ` (with a kernel thread a group, up to ${bytes(w.thread_queue_cap)} at each thread)`}.`,
+    `${k.servers} server${k.servers === 1 ? '' : 's'}, ${k.clients} client${k.clients === 1 ? '' : 's'}; ${k.derivers.length === 0 ? 'no deriver' : k.derivers.length === 1 ? `a deriver on server ${k.derivers[0]}` : `a deriver on each of servers ${k.derivers.join(' and ')}`}. flow's ring holds ${bytes(w.ring_cap)}; pictures go in parts of up to ${bytes(w.part_cap)}, frames up to ${bytes(w.frame_budget)}, a link's queue up to ${bytes(w.queue_cap)}.`,
     w.scripted ? FRAMES : 'No scripted frames.',
   ]
 }

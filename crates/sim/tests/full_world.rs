@@ -7,7 +7,6 @@ use sim::exec::{Exec, Outcome};
 use sim::full::{Counters, FullConfig, FullWorld};
 use sim::full_client::{finish, heal_more, heal_start, run_full_seed, settled, Driver, Steps};
 use sim::full_monitor::Counts;
-use sim::full_threads::Setting;
 
 fn world(cfg: FullConfig) -> (Exec<FullWorld>, Driver) {
     (Exec::new(FullWorld::new(cfg)), Driver::new(cfg))
@@ -300,7 +299,7 @@ fn a_step_s_frames_go_before_its_closes() {
     let (mut ends, mut seeds) = (0, 0);
     for seed in 1..=10 {
         let mut w = FullWorld::new(cfg);
-        let mut dials = cfg.dials(Setting::One);
+        let mut dials = cfg.dials();
         dials.queue_cap = 64;
         w.set_dials(dials);
         let mut e = Exec::new(w);

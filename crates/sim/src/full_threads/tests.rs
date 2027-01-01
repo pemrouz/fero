@@ -932,7 +932,7 @@ fn a_line_view_gives_what_the_main_thread_was_given() {
 /// replay of its line: a world of `setting` begun from `seed`.
 fn lined(s: &Small, setting: Setting, seed: u64) -> Result<Vec<Given>, String> {
     let (w, cfg) = (s.w(), *s.w().config());
-    let dials = cfg.dials(setting);
+    let dials = cfg.dials();
     let (names, ping_ms) = (cfg.names(), cfg.ping_ms);
     let o = crate::replay::Opts { names, seed, server: 0, every: 1, dials, plant: None, setting, ping_ms };
     let (mut at, mut view) = ([0; 4], Vec::new());

@@ -155,9 +155,6 @@ pub struct FullConfig {
     /// client's page 5.5): its own but on `churn`.
     pub part_cap: u64,
     pub queue_cap: u64,
-    /// The link queue cap of each kernel thread, when a server has several
-    /// (spec/SHELL.md 2.15).
-    pub thread_queue_cap: u64,
     pub frame_budget: u64,
     /// Whether a flush takes one of E-01's one-writer times, drawn, not
     /// one tick (`disk`).
@@ -198,7 +195,6 @@ impl FullConfig {
         ring_cap: kernel::flow::RING_CAP,
         part_cap: kernel::flow::PART_CAP,
         queue_cap: kernel::flow::QUEUE_CAP,
-        thread_queue_cap: kernel::flow::QUEUE_CAP,
         frame_budget: kernel::flow::FRAME_BUDGET,
         e01: false,
         changes: Changes::None,
@@ -271,16 +267,17 @@ impl FullConfig {
     /// and its frame budget at 64 bytes, so each whole picture goes in a
     /// frame of its own; and a 1 KB ring, about two batches, so a client
     /// away for longer takes a picture again on its resume. Its queue cap is
-    /// 256 bytes, 128 a thread: room for one whole group's picture of a few
-    /// rows and not for two, so a whole's second picture waits for the first
-    /// to be taken (the page's 2.10, "A picture across steps"). Its TypeScript clients
+    /// 256 bytes: room for a picture of a few rows and not for two, so the
+    /// second waits for the first to be taken (the page's 2.10, "A picture
+    /// across steps"), and room for the largest batch a seed makes, some 200
+    /// bytes, as `flow`'s own cap has for any: a batch no empty link can
+    /// hold would end its subscription at every try. Its TypeScript clients
     /// churn; the Rust driver's clients run here as on `base`.
     pub const CHURN: FullConfig = FullConfig {
         name: "churn",
         ring_cap: 1 << 10,
         part_cap: 24,
         queue_cap: 256,
-        thread_queue_cap: 128,
         frame_budget: 64,
         ..FullConfig::BASE
     };
@@ -320,16 +317,13 @@ impl FullConfig {
     /// `changes()` readers; the runner cuts `orders`' log once.
     pub const LOG: FullConfig = FullConfig { name: "log", ring_cap: 1 << 10, ..FullConfig::BASE };
 
-    /// `flow`'s dials as this configuration sets them under a setting; the
-    /// past cap is always `flow`'s own. A replay makes each Node with them.
+    /// `flow`'s dials as this configuration sets them; the past cap is always
+    /// `flow`'s own. A replay makes each Node with them.
     #[must_use]
-    pub const fn dials(&self, setting: Setting) -> Dials {
+    pub const fn dials(&self) -> Dials {
         Dials {
             ring_cap: self.ring_cap,
-            queue_cap: match setting {
-                Setting::One => self.queue_cap,
-                Setting::Group | Setting::Shared(_) => self.thread_queue_cap,
-            },
+            queue_cap: self.queue_cap,
             part_cap: self.part_cap,
             frame_budget: self.frame_budget,
             past_cap: kernel::flow::PAST_CAP,
@@ -817,7 +811,7 @@ impl FullWorld {
             clients: Vec::new(),
             monitor: Monitor::default(),
             counters: Counters::default(),
-            dials: cfg.dials(Setting::One),
+            dials: cfg.dials(),
             plant: None,
             setting: Setting::One,
             next_setting: Setting::One,
@@ -927,12 +921,10 @@ impl FullWorld {
         self.servers[ix(server)].threads.get(ix(thread)).map(|t| &t.node)
     }
 
-    /// How a server lays its groups on kernel threads, in the seeds to come,
-    /// with the configuration's queue cap for it
+    /// How a server lays its groups on kernel threads, in the seeds to come
     /// (spec/SHELL.md 2.15).
-    pub fn set_threads(&mut self, setting: Setting) {
+    pub const fn set_threads(&mut self, setting: Setting) {
         self.next_setting = setting;
-        self.dials.queue_cap = self.cfg.dials(setting).queue_cap;
     }
 
     /// This seed's setting.
