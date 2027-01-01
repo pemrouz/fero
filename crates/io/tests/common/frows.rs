@@ -474,12 +474,17 @@ fn another_table_in_the_folder_ends_the_restore() -> Result<(), String> {
         let held = f.d.pause(&[Op::HardLink], "hold-*");
         f.asks()?;
         f.gives(&all, Ends::Now)?;
+        // Its take looks at the folder before the delete and after the other
+        // table is there: one that it finds gone is refused (DISK 2.3).
+        let looks = f.d.pause(&[Op::OpenRead], "0");
+        check!(looks.arrived(), "its take looks no more");
         fs::remove_dir_all(a.o.takes.table(NAME)).map_err(|e| e.to_string())?;
         fs::remove_file(m.path(&format!("data/#held/{NAME}"))).map_err(|e| e.to_string())?;
         a.dies(&m);
         let mut b = Holder::start_as(&mut m, 2, JD, GB.resource)?;
         let own = b.rows.entries(Group { group: 0, ..GB }, 6, 100);
         b.writes(&own)?;
+        looks.go();
         if taken {
             b.dies(&m);
             held.go();
