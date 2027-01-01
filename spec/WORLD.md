@@ -73,6 +73,7 @@ const w = fero.world({ rows: { orders, prices: { tea: { cents: 310 } } } })
 ```
 
 - **It is one plain object a name**, from each row's key to the row: what `fero get orders --json` prints. So rows saved from an app that runs are a file a test imports, and a file needs no way of its own.
+- **With its rows in groups** ([GROUPED.md](GROUPED.md)) it is an object of rooms, `{ chat: { general: { m1: msg } } }`, as the same command prints them. The name's first open then says `rows: 'grouped'`, a client's too where the test opens no server of it, since the object alone does not tell a room from a row.
 - **The name is bound from the start.** A client of it finds the rows with no server opened: the world serves them itself, with no methods and no check. It reads, links and writes as anywhere; what it writes stays in the world, never in the file.
 - **A server of the app's that opens the name finds them there**, as rows it had before it stopped: its methods and its `check` are on top, and the `check` is not asked about them, as live it is not about old rows. Its close closes the name, and it opens again with its rows as any other. A test opens its servers first here too: one that comes after a client's open joins the world's own serving of the name, so it is refused `config` if it brings methods or a check, as any second open beside a first is.
 - **They are written before the first open of the name is answered**, each a write of its own, a partition's in the object's order. So a `changes()` reader from the earliest and a deriver get them, their versions are the first of the log, and no time passes. A row of them has no end: `ttl` is a write's.
@@ -123,6 +124,8 @@ In `server/test/test-world.test.ts` unless said. Each is red with the piece it n
 - **T17** A name with rows and no server: a client's `get()` and link give each row; a `changes()` reader from the earliest gives each once, a partition's in the object's order; its write is told to a second client and is not in the next world; a method call on it is refused; the object given is as it was (`world.4`).
 - **T18** A server that opens a name with rows, with methods and a `check` that would refuse one of them, finds them all, and a method on one reads it; the next write the `check` refuses is refused. Closed, the name is not served, and opened again it has its rows.
 - **T19** `rows` that is no object of objects throws `config` and names what it is. A row that holds a function refuses the open of its name alone, and another name opens.
+- **T20** A resource with its rows in groups: a link on a room, on the whole and on one row, a row's `ttl`, a room's method and a room emptied, each as live, over the seeds.
+- **T21** Rooms a world begins with: a client that says `rows: 'grouped'`, with no server, finds each row; so does a server, its methods on top. A room that is no object refuses the open of its name.
 
 **The speed lines**, read alone on a quiet box and judged on the owner's laptop:
 - TEST-01's: a fresh world, an open, a method's call, ten writes and the close, at most 5 ms at the 99th percentile of 200, the first 20 left out.

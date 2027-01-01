@@ -40,11 +40,12 @@ export interface WorldOpts {
   /**
    * Rows it begins with, by resource, then by each row's key: what `fero get <name> --json`
    * prints. A client finds them with no server opened, and a server of the app's that opens the
-   * name has them from before.
+   * name has them from before. Rows in groups are given by room, and the name's first open says
+   * `rows: 'grouped'`.
    */
   rows?: Readonly<Record<string, Rows>>
 }
-/** A resource's rows, by key. */
+/** A resource's rows, by key; or its rooms, by key, each its rows. */
 type Rows = Readonly<Record<string, unknown>>
 
 /** A test's own world. */
@@ -71,6 +72,13 @@ const MOST = 8.64e15
 
 const wrong = (detail: string, hint: string): FeroError => refused('config', '', { detail, hint })
 
+/** Each row of `its` with its whole key: in groups, its room's and its own. */
+const keyed = (name: string, its: Rows, grouped: boolean): [string[], unknown][] => Object.entries(its).flatMap(([key, v]): [string[], unknown][] => {
+  if (!grouped) return [[[key], v]]
+  if (!isPlainObject(v)) throw wrong(`the room ${key} of ${name}, which is no object`, 'Give rows in groups as { name: { room: { key: row } } }.')
+  return Object.entries(v).map(([own, row]) => [[key, own], row])
+})
+
 /**
  * Puts the rows a world begins with in place before the first open of their name is answered
  * (`world.4`). A client's gets a server of the world's own, with no methods; a server's gets them
@@ -88,7 +96,7 @@ const beginner = (rows: Readonly<Record<string, Rows>>): Stage['first'] => {
     own.add(o)
     const server = await fero(name, o) as ServerOpened
     try {
-      await Promise.all(Object.entries(its).map(([key, row]) => server.set([key], row)))
+      await Promise.all(keyed(name, its, opts['rows'] === 'grouped').map(([key, row]) => server.set(key, row)))
     } catch (e) {
       await server.close()
       throw e
@@ -104,7 +112,7 @@ const beginner = (rows: Readonly<Record<string, Rows>>): Stage['first'] => {
     const its = rule('world.4', () => owed.get(name), undefined)
     if (its === undefined) return null
     owed.delete(name)
-    const made = put(name, its, server ? opts : {})
+    const made = put(name, its, server ? opts : { rows: opts['rows'] })
     under.set(name, made)
     made.then(() => { under.delete(name) }, () => { under.delete(name); owed.set(name, its) })
     return server ? made : made.then(go)
