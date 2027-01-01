@@ -150,7 +150,7 @@ enum Now {
     /// Lost or broken: the reads of it say so.
     Gone(bool),
     Stopped(Refused),
-    /// Closed here, with its copy: nothing waits for the lines.
+    /// Closed here, with its copy, which needs no more of the lines.
     Left,
 }
 
@@ -190,16 +190,14 @@ impl Follower {
     /// Follows the group of restore `r`, of table `name`, and gives its first
     /// step, which names the holder: asks of its rows go there from then on,
     /// however long the log is that the next turn reads. `None` while no start
-    /// of the group stands to be read. A restore that this follower still
-    /// answers for it, whose copy closed since, ends first.
+    /// of the group stands to be read.
     pub(crate) fn begin(&mut self, t: &Tables, name: &str, r: &Restore) -> Option<Vec<Step>> {
         let group = r.named();
         let stands = t.takes().standing(name, group.group);
         if matches!(stands, Ok(None)) {
             return None;
         }
-        let mut steps = self.follows.remove(&group).map_or_else(Vec::new, |f| f.ends().1);
-        let mut f = Follow::new(name, r);
+        let (mut steps, mut f) = (self.end(group), Follow::new(name, r));
         if let Ok(Some(s)) = stands {
             t.follows(name, group.group, &f.seen);
             steps.extend(f.follows(&s));
@@ -209,6 +207,13 @@ impl Follower {
             steps.extend(f.ends().1);
         }
         Some(steps)
+    }
+
+    /// The last piece of a restore this follower still answers for `group`,
+    /// whose copy closed since: it goes before the next one's first step,
+    /// however that one is answered.
+    pub(crate) fn end(&mut self, group: Group) -> Vec<Step> {
+        self.follows.remove(&group).map_or_else(Vec::new, |f| f.ends().1)
     }
 
     /// The saved rows of `group` do not read: false when it is not followed.
@@ -299,7 +304,10 @@ impl Follower {
                 Table::Left(_) => Now::Left,
             });
             let on = match state.unwrap_or(Now::Gone(false)) {
-                Now::Left => continue,
+                Now::Left => {
+                    self.out.steps.push(f.ends());
+                    continue;
+                }
                 Now::Comes => {
                     f.fell();
                     // However long ago a look found that the hold fell.

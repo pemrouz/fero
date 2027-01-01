@@ -346,7 +346,7 @@ impl Tables {
     /// of each, their lines none past `upto`: no take of them waits any more,
     /// and the store's thread lets them go ([`Tables::let_left`]). Nothing
     /// where a later open asked for the table already.
-    pub(crate) fn leave(&self, name: &str, group: Option<u16>, number: u64, upto: u64) {
+    pub fn leave(&self, name: &str, group: Option<u16>, number: u64, upto: u64) {
         let st = &mut *self.state();
         let (asked, closed) = st.opens.entry(String::from(name)).or_default();
         *closed = number.max(*closed);

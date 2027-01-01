@@ -53,6 +53,11 @@ pub const FOLLOWER_ROWS: &[(&str, TableRow)] = &[
     ("lines_that_do_not_read_are_left_to_the_take", lines_that_do_not_read_are_left_to_the_take),
     ("a_start_deleted_while_it_is_read_is_not_a_loss", a_start_deleted_while_it_is_read_is_not_a_loss),
     ("a_restore_asked_again_ends_the_one_before", a_restore_asked_again_ends_the_one_before),
+    (
+        "a_restore_followed_ends_before_the_next_whoever_has_the_table",
+        a_restore_followed_ends_before_the_next_whoever_has_the_table,
+    ),
+    ("a_restore_followed_ends_as_its_table_closes", a_restore_followed_ends_as_its_table_closes),
     ("a_run_asked_under_a_hold_that_fell_waits_for_no_take", a_run_asked_under_a_hold_that_fell_waits_for_no_take),
 ];
 
@@ -734,6 +739,41 @@ fn a_restore_asked_again_ends_the_one_before() -> Result<(), String> {
     h.writes(&more)?;
     all.extend(more);
     f.gives(&all, Ends::Now)
+}
+
+/// The same where the table is this start's own by then: its holder stopped as
+/// the app opened it again.
+fn a_restore_followed_ends_before_the_next_whoever_has_the_table() -> Result<(), String> {
+    let mut m = Machine::new();
+    let mut h = Holder::start(&mut m, 0, JD)?;
+    let all = [h.rows.entries(G0, 4, 100), h.rows.entries(G1, 1, 100)].concat();
+    h.writes(&all)?;
+    let mut f = Follower::start(&mut m, JD)?;
+    f.asks()?;
+    f.gives(&all, Ends::Now)?;
+    h.dies(&m);
+    answered("the follower's take", || Ok(f.tables.held(NAME, 0).zip(f.tables.held(NAME, 1)).map(|_| ())))?;
+    for (g, steps) in [G0, G1].into_iter().zip(f.restores()?) {
+        f.takes(g, steps)?;
+    }
+    check!(f.got.iter().all(|g| g.ended == 1), "the first restores did not end");
+    f.gives(&all, Ends::Last)
+}
+
+/// A table closes here while it is followed: each restore has its last piece,
+/// since Node gives no later one of the group a piece before.
+fn a_restore_followed_ends_as_its_table_closes() -> Result<(), String> {
+    let mut m = Machine::new();
+    let mut h = Holder::start(&mut m, 0, JD)?;
+    let all = [h.rows.entries(G0, 4, 100), h.rows.entries(G1, 1, 100)].concat();
+    h.writes(&all)?;
+    let mut f = Follower::start(&mut m, JD)?;
+    f.asks()?;
+    f.gives(&all, Ends::Now)?;
+    f.tables.leave(NAME, None, 1, 0);
+    f.gives(&all, Ends::Last)?;
+    check!(f.reader.tells().is_empty(), "a table closed here is said to be lost");
+    Ok(())
 }
 
 /// A start that loads a table's saved rows is beaten while it hangs, and

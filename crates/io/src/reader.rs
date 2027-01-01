@@ -306,18 +306,20 @@ impl JournalReader {
         let mut read = self.rows(&held, mark).into_iter();
         let mut follower = self.follower.borrow_mut();
         let mut answer = |((r, _), stood): (&(&Restore, u64), _)| {
-            let mine: Vec<Mine> = match stood {
-                Ok(mine) => mine,
+            let steps = match stood {
+                Ok(mine) => {
+                    let stood: Vec<Result<Stood, Not>> = read.by_ref().take(Vec::len(&mine)).collect();
+                    stood.into_iter().collect::<Result<(Vec<_>, Vec<_>), _>>().map(|(loads, rows)| {
+                        let loads = loads.into_iter().flatten().map(Step::Next);
+                        let pieces = pieces(rows.into_iter().flatten().collect(), 1, self.piece, Ends::Last);
+                        loads.chain(pieces.into_iter().map(|p| Step::Boot(r.named(), p))).collect()
+                    })
+                }
                 Err(Not::Theirs(name)) => return Ok(follower.begin(&self.tables, &name, r)),
-                Err(not) => return answered(Err(not), Vec::new()),
+                Err(not) => Err(not),
             };
-            let stood: Vec<Result<Stood, Not>> = read.by_ref().take(mine.len()).collect();
-            let steps = stood.into_iter().collect::<Result<(Vec<_>, Vec<_>), _>>().map(|(loads, rows)| {
-                let loads = loads.into_iter().flatten().map(Step::Next);
-                let pieces = pieces(rows.into_iter().flatten().collect(), 1, self.piece, Ends::Last);
-                loads.chain(pieces.into_iter().map(|p| Step::Boot(r.named(), p))).collect()
-            });
-            answered(steps, Vec::new())
+            let steps = answered(steps, Vec::new())?;
+            Ok(steps.map(|steps| [follower.end(r.named()), steps].concat()))
         };
         let out = asks.iter().zip(stands).map(&mut answer).collect();
         self.tells.borrow_mut().extend(follower.lost());

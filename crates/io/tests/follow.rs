@@ -61,6 +61,16 @@ fn a_restore_asked_again_ends_the_one_before() {
 }
 
 #[test]
+fn a_restore_followed_ends_before_the_next_whoever_has_the_table() {
+    row("a_restore_followed_ends_before_the_next_whoever_has_the_table");
+}
+
+#[test]
+fn a_restore_followed_ends_as_its_table_closes() {
+    row("a_restore_followed_ends_as_its_table_closes");
+}
+
+#[test]
 fn a_start_deleted_while_it_is_read_is_not_a_loss() {
     row("a_start_deleted_while_it_is_read_is_not_a_loss");
 }
