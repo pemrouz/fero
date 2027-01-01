@@ -93,9 +93,15 @@ pub(super) fn after(x: [u8; 16]) -> T {
 
 /// The same, `members` the servers it is told of.
 pub(super) fn among(x: [u8; 16], members: &[Member<'_>]) -> T {
+    ringed(x, members, OPTS.dials.ring_cap)
+}
+
+/// As [`among`], each group's ring of `ring_cap` bytes.
+pub(super) fn ringed(x: [u8; 16], members: &[Member<'_>], ring_cap: u64) -> T {
     let known = [kernel::Known { name: NAME, dir: Dir::Id(x), home: Held::Nothing }];
     let consensus = kernel::Dials { held: true, ..LOGGED };
-    T::made(&NodeOpts { ids: &known, member: PEER, members, consensus, ..OPTS })
+    let dials = Dials { ring_cap, ..OPTS.dials };
+    T::made(&NodeOpts { ids: &known, member: PEER, members, consensus, dials, ..OPTS })
 }
 
 /// That life begun at the saves in `whole` and the rows of
