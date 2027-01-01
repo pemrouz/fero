@@ -1,6 +1,6 @@
 // TypeScript's compiler as the tools use it: `typecheck.mjs`, a folder at a time, and `pack.mjs`,
-// for the package's type files and a check of them installed. It is `tsc` on the PATH, with Node's
-// types (`@types/node`), and installs nothing.
+// for the package's type files and a check of them installed. It is $TSC, or `tsc` on the PATH, with
+// Node's types (`@types/node`), and installs nothing.
 //
 // Node's types are looked for, in order, in $FERO_TYPES (a folder holding `node/`), the repo's
 // node_modules/@types, and the @types folder of each global node_modules (`npm root -g`, and
@@ -15,8 +15,9 @@ const run = (cmd, args, cwd = root) => spawnSync(cmd, args, { cwd, encoding: 'ut
 
 /** Finds `tsc` and Node's types, or calls `fail`. Gives its version, and `check`. */
 export const compiler = (fail) => {
-  const tsc = run('tsc', ['--version'])
-  if (tsc.status !== 0) fail('no tsc on the PATH (TypeScript 5.8 or later, for erasableSyntaxOnly)')
+  const bin = process.env.TSC ?? 'tsc'
+  const tsc = run(bin, ['--version'])
+  if (tsc.status !== 0) fail('no TSC, and no tsc on the PATH (TypeScript 5.8 or later, for erasableSyntaxOnly)')
   const roots = []
   if (process.env.FERO_TYPES) roots.push(process.env.FERO_TYPES)
   roots.push(path.join(root, 'node_modules', '@types'))
@@ -33,7 +34,7 @@ export const compiler = (fail) => {
      * are counted in `wrong`, and each that is not as its words say is an error.
      */
     check (config, cwd = root) {
-      const r = run('tsc', ['-p', config, '--typeRoots', types], cwd)
+      const r = run(bin, ['-p', config, '--typeRoots', types], cwd)
       // A message's first line names its place, and the lines below it are indented.
       const errors = (r.stdout + r.stderr).trim().split(/\n(?=\S)/).filter((e) => e !== '')
       const file = path.join(path.dirname(config), 'wrong.ts')

@@ -63,9 +63,8 @@ export interface ServedStream<Row = any> extends TypedStream<Row> {
   close(): Promise<boolean>
 }
 
-/** The methods of a server that was given none; what it holds is said where some are given with a row type alone. */
-type NoMethods = Methods & Steer<'fero.of<Row>()(name, { methods }) types both the rows and the methods'>
-type Given<M> = M extends Steer<string> ? {} : M
+/** The methods a server was given: with none, `M` is its bound, any name. */
+type Given<M> = string extends keyof M ? {} : M
 
 /** `derive(source, target, fn)`: `fn` once for each record of `source`, giving its write to `target`. */
 type Derive = <Row>(source: Typed<Row> | TypedStream<Row>, target: Typed | TypedStream, fn: (e: Derived<Row>) => unknown, opts?: { name?: string, from?: 'earliest' }) => Runner
@@ -76,9 +75,11 @@ export interface Fero {
   /** A server of a stream. */
   <Row = any>(name: string, opts: Serves<Row> & { rows: false, methods?: never }): Promise<ServedStream<Row>>
   /** A server. */
-  <Row = any, M extends Methods<Row> = NoMethods>(name: string, opts: Serves<Row> & { methods?: M & NoClash<M> }): Promise<Served<Row, Given<M>>>
+  <Row = any>(name: string, opts: Serves<Row> & { methods?: Steer<'fero.of<Row>()(name, { methods }) types both the rows and the methods'> }): Promise<Served<Row>>
+  /** A server with methods. */
+  <M extends Methods, Row = any>(name: string, opts: Serves<Row> & { methods: M & NoClash<M> }): Promise<Served<Row, M>>
   /** `fero.of<Row>()(name, { methods })`: a server whose rows are `Row`, its methods' types worked out. */
-  of<Row>(): <M extends Methods<Row> = NoMethods>(name: string, opts: Serves<Row> & { methods?: M & NoClash<M> }) => Promise<Served<Row, Given<M>>>
+  of<Row>(): <M extends Methods<Row>>(name: string, opts: Serves<Row> & { methods?: M & NoClash<M> }) => Promise<Served<Row, Given<M>>>
   spawn: typeof spawn
   derive: Derive
   /** The clock, in milliseconds since 1970: a test world's under one. */

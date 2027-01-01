@@ -292,9 +292,9 @@ type CallAt<M, K extends Kind> = keyof M extends never
 type Verb = 'get' | 'connect' | 'changes' | 'set' | 'remove' | 'touch' | 'batch' | 'at' | 'call' | 'past' | 'scan' | Probe
 type Operator = 'eq' | 'in' | 'gt' | 'gte' | 'lt' | 'lte' | 'between' | 'az' | 'za' | 'by' | 'group' | 'distinct' | 'length'
   | 'sum' | 'avg' | 'min' | 'max' | 'median' | 'filter' | 'map' | 'limit' | 'reverse' | 'byFn' | 'lookup'
-/** Refuses a method named as one of fero's words, where it is declared (`methods.5`). */
-export type NoClash<M> = { readonly [N in keyof M]: N extends Verb | (M[N] extends { readonly at: 'row' } ? never : Operator)
-  ? Steer<'this is a word of fero\'s where it would be called: give the method another name'> : M[N] }
+/** Refuses a method named as one of fero's words, where it is declared (`methods.5`): those names alone are in it, for TypeScript 5.9 loses a method's `ctx` where the others are too. */
+export type NoClash<M> = { readonly [N in keyof M as N extends Verb | (M[N] extends { readonly at: 'row' } ? never : Operator) ? N : never]:
+  Steer<'this is a word of fero\'s where it would be called: give the method another name'> }
 
 // ---- The lens ----
 
