@@ -866,7 +866,7 @@ One phase is not enough: another thread could end the session before this server
 
 The hub is `kernel::hub::Line`, pure code over a door to the threads. `io`'s door runs it on the calling thread, and the world and the replay run the same code.
 
-Every call is first left whole for the front to record (tape kind 24, `input-recorder.6`), before any part of it goes to a thread; a take's record names the threads it gathers from. The front records it at its next pass, with no wake, or before it hands its tape at a fault. So the front's tape is the life's whole line, in order, and a call that faults a thread is on it.
+Every call is first left whole for the front to record (tape kind 24, `input-recorder.6`), before any part of it goes to a thread; a take's record names the threads it gathers from. What the call gave is left there behind it (kind 30; RECORDER 2.1). The front records both at its next pass, with no wake, or before it hands its tape at a fault. So the front's tape is the life's whole line, in order, and a call that faults a thread is on it.
 
 | Call | How it is split |
 |---|---|
