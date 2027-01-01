@@ -27,6 +27,14 @@ pub const FRESH_ROWS: &[(&str, Row)] = &[
     ("a_beaten_follower_s_voice_reaches_no_fresh_point", a_beaten_follower_s_voice_reaches_no_fresh_point),
 ];
 
+/// The lease's thread of a server on `d`, held up in a touch, before it looks:
+/// the answer's own look alone then finds a higher hold.
+fn held_up(d: &FaultDisk) -> Result<Pause, String> {
+    let touch = d.pause(&[Op::SetModified], "*");
+    check!(touch.arrived(), "a server never touches its record");
+    Ok(touch)
+}
+
 /// A fresh point of open `n` at `up`, as the app or a handler's `get` asks
 /// it: whether it is reached, or nothing in 5 s.
 pub(super) fn point(up: &Up, n: u64) -> Option<bool> {
@@ -49,6 +57,7 @@ fn a_fresh_point_of_a_beaten_holder_is_not_reached() -> Result<(), String> {
     check!(point(&a, na) == Some(true), "a point of a table held is not reached");
     // Its own take of the table above that hold is held up.
     let _again = d.pause(&[Op::HardLink], "hold-3");
+    let _touch = held_up(&d)?;
     plant_hold(r, TABLE, 0, 2, NOBODY)?;
     let after = point(&a, na);
     check!(after == Some(false), "a point asked under a higher hold was reached: {after:?}");
@@ -73,6 +82,7 @@ fn a_client_s_fresh_read_of_a_beaten_holder_is_sent_on() -> Result<(), String> {
     let held = fresh_read(&mut link, &id, 1, "r1");
     check!(held == Ok(None), "a fresh read of no row at the holder gave {held:?}");
     let _again = d.pause(&[Op::HardLink], "hold-3");
+    let _touch = held_up(&d)?;
     plant_hold(r, TABLE, 0, 2, NOBODY)?;
     let after = fresh_read(&mut link, &id, 2, "r1");
     check!(matches!(after, Err(MOVED | RETRY)), "a fresh read asked under a higher hold gave {after:?}");
@@ -95,6 +105,7 @@ fn a_beaten_holder_answers_no_follower_s_point() -> Result<(), String> {
     check!(turn(&[&a, &b], 5_000, || b.s.is_open(nb)), "B does not follow A");
     check!(turn(&[&a, &b], 5_000, || point(&b, nb) == Some(true)), "no point of B's is reached");
     let _held = [&da, &db].map(|d| d.pause(&[Op::HardLink], "hold-3"));
+    let _touch = held_up(&da)?;
     plant_hold(r, TABLE, 0, 2, NOBODY)?;
     let after = point(&b, nb);
     check!(after == Some(false), "a point the holder, beaten, was asked for was reached: {after:?}");
