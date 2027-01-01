@@ -357,7 +357,9 @@ fn cut(mut trace: Trace, seen: &[Vec<u8>]) {
     let hand =
         |s: &&[usize], h: Hand<'_>| wire::Reader::new(&whole[s[0]..]).tape_event().is_ok_and(|e| e == Event::Hand(h));
     let taken = at.windows(2).rfind(|s| hand(s, Hand::Taken)).expect("a take taken on the tape")[0];
-    let last = at.windows(2).rfind(|s| s[0] < taken && hand(s, Hand::Gather)).expect("a gather on the tape")[0];
+    // No digest right before it: every tape would end with one.
+    let cuts = |s: &&[usize]| s[1] < taken && whole[s[0]] != kind::DIGEST && hand(&&s[1..], Hand::Gather);
+    let last = at.windows(3).rfind(cuts).expect("a gather on the tape")[1];
     trace.lives[2].tape.truncate(last);
     let (view, end) = replayed(&trace).unwrap();
     let end = end.expect("the view says where it ends");
