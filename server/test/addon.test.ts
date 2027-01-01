@@ -19,6 +19,7 @@ import { health as shellHealth, startShell, stopShell } from '../shell.ts'
 import { TAKE_ROOM, type Main } from '../main.ts'
 import { fero, type ServerOpened } from '../open.ts'
 import { Reader } from '../../client/src/codec/num.ts'
+import { readText } from '../../client/src/codec/text.ts'
 import { hex } from '../../client/test/bytes.ts'
 import { port, release, repo, until } from './real.ts'
 
@@ -26,7 +27,7 @@ const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-addon-'))
 process.on('exit', () => { fs.rmSync(scratch, { recursive: true, force: true }) })
 
 /** A group row of call 4 (SHAPES 10.5's least). */
-interface GroupRow { id: string, group: number, role: number, term: number, leader: number, commit: number, applied: number, voters: number, learners: number }
+interface GroupRow { id: string, group: number, role: number, term: number, leader: number, commit: number, applied: number, voters: number, learners: number, holder: string }
 
 /** Call 4's rows: the journal's durable mark, each group's row, each member link up. */
 const health = (): { durable: number | null, groups: GroupRow[], links: number[] } => {
@@ -40,7 +41,7 @@ const health = (): { durable: number | null, groups: GroupRow[], links: number[]
     if (kind === 3) out.durable = body.varint()
     else if (kind === 1) {
       const id = hex(body.take(16))
-      out.groups.push({ id, group: body.u16(), role: body.u8(), term: body.varint(), leader: body.varint(), commit: body.varint(), applied: body.varint(), voters: body.u8(), learners: body.u8() })
+      out.groups.push({ id, group: body.u16(), role: body.u8(), term: body.varint(), leader: body.varint(), commit: body.varint(), applied: body.varint(), voters: body.u8(), learners: body.u8(), holder: readText(body) })
     } else if (kind === 2) out.links.push(body.u32())
     else throw new Error(`addon test: a health row of kind ${kind}`)
     assert.ok(body.done(), `a health row of kind ${kind} read whole`)
