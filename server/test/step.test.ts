@@ -271,20 +271,20 @@ test('when an end does not stand, the question behind it is skipped and asked ag
   })
 })
 
-test('nothing past the partition: a write, an assignment, a batch, a room or a read there is cross-partition, and a method call, a wait, connect() and changes() are bad-arg (method-steps.9)', async () => {
+test('nothing past the partition: a write, an assignment, a batch, a room or a read there is cross-partition, and a method call, a wait, connect(), changes() and past() are bad-arg (method-steps.9)', async () => {
   const got: unknown[] = []
   await withSteps({
     async out(_v, at, { data, batch }) {
       const other = data.other as Lens
       for (const p of [other.set(1), other.set(() => 1), other.touch(), batch([{ key: ['other'], value: 1 }]), other.get(), data.get(),
         (at as any).out(), at.get({ when: () => true })]) got.push(await read(p))
-      for (const verb of ['connect', 'changes']) try { (at as any)[verb]() } catch (e) { got.push(e) }
+      for (const verb of ['connect', 'changes', 'past']) try { (at as any)[verb]() } catch (e) { got.push(e) }
       data.other = 1 as never
       return 'ok'
     },
   }, async (line, m) => {
     const all = await on(line, m, 0, 'out')
-    assert.deepEqual(got.map(code), [...Array(5).fill('cross-partition refused'), 'cross-partition refused', ...Array(4).fill('bad-arg refused')])
+    assert.deepEqual(got.map(code), [...Array(5).fill('cross-partition refused'), 'cross-partition refused', ...Array(5).fill('bad-arg refused')])
     assert.match((got[0] as FeroError).message, new RegExp(`a write outside ${P0}, which the method was called on`))
     assert.match((got[4] as FeroError).message, /a read outside/)
     assert.match((got[0] as FeroError).hint ?? '', /called on the root/)

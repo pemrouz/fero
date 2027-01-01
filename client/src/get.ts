@@ -93,30 +93,35 @@ export const getArgs = (resource: string, args: readonly unknown[], root: boolea
 /** The refusal of `get({ version: true })` on a room, a client's or a handler's (spec/GROUPED.md). */
 export const roomVersion = (resource: string): FeroError => refused('bad-arg', resource, { detail: 'get({ version: true }) of every row of a partition', hint: 'Call it on a row\'s lens: a partition has no version of its own.' })
 
-/** A get's wait ended by its signal (`ms` null) or by its timeout of `ms` (spec/READS.md pick 7). */
-export const aborted = (resource: string, key: readonly Step[], when: boolean, ms: number | null): FeroError => refused('aborted', resource, {
+/** A read that waits, as its refusal says it. */
+export type Wait = 'get()' | 'get({ when })' | 'past()'
+/** The wait of a `get()`, with a `when` or none. */
+export const waitOf = (when: boolean): Wait => (when ? 'get({ when })' : 'get()')
+
+/** A read's wait ended by its signal (`ms` null) or by its timeout of `ms` (spec/READS.md pick 7). */
+export const aborted = (resource: string, key: readonly Step[], what: Wait, ms: number | null): FeroError => refused('aborted', resource, {
   key: key.map(String),
-  detail: `${when ? 'get({ when })' : 'get()'} ${ms === null ? 'ended by its signal' : `waited past its timeout of ${ms} ms`}`,
-  hint: ms === null ? 'Its signal was aborted: call get() again with a signal that is not.' : 'Call get() again with a longer timeout, or with none.',
+  detail: `${what} ${ms === null ? 'ended by its signal' : `waited past its timeout of ${ms} ms`}`,
+  hint: ms === null ? `Its signal was aborted: call ${what === 'past()' ? what : 'get()'} again with a signal that is not.` : `Call ${what === 'past()' ? what : 'get()'} again with a longer timeout, or with none.`,
 })
 
 /** How a `get()` that waits settles. */
 export interface Ends<T> { readonly ok: (v: T) => void, readonly err: (e: unknown) => void }
 
 /**
- * A wait's ends (spec/READS.md pick 7), a client's or a handler's: `ok` and `err` as given, and
+ * The ends of a wait, `what` (spec/READS.md pick 7), a client's or a handler's: `ok` and `err` as given, and
  * with a `signal` or a `timeout`, an end at either, which lets go of what the wait holds (`drop`)
  * and rejects `aborted`. Settled either way, its listener and its timer are dropped. `after` is a
  * timer on the caller's clock.
  */
-export const endsOf = <T>(resource: string, after: (ms: number, fire: () => void) => () => void, opts: GetOpts, key: readonly Step[], when: boolean, drop: () => void, ok: (v: T) => void, err: (e: unknown) => void): Ends<T> => {
+export const endsOf = <T>(resource: string, after: (ms: number, fire: () => void) => () => void, opts: Pick<GetOpts, 'signal' | 'timeout'>, key: readonly Step[], what: Wait, drop: () => void, ok: (v: T) => void, err: (e: unknown) => void): Ends<T> => {
   const { signal, timeout } = opts
   if (signal === null && timeout === null) return { ok, err }
   let off = (): void => {}
   const end = (ms: number | null): void => {
     off()
     drop()
-    err(aborted(resource, key, when, ms))
+    err(aborted(resource, key, what, ms))
   }
   // The signal's one listener, shared with every read that names it (`link-ends.5`).
   const unlisten = listen(signal, null, () => { end(null) })

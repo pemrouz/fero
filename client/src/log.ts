@@ -1,6 +1,7 @@
 // The log over a link, the client's half (client DESIGN 2.30; spec/LOG.md picks 9 to 13): one read
 // of a resource's log on a lens, from a start to an end, and its parts. Who reads it takes what
-// its parts give: `changes(opts)`'s loop (changes.ts). logs.ts opens each read and keeps them.
+// its parts give: `changes(opts)`'s loop (changes.ts) or `past(pos)`'s fold (past.ts). logs.ts opens
+// each read and keeps them.
 //
 // A read opens one `SUB` of selector 4 in mode 2 a group it covers, each followed by the sub's own
 // window, its `credit` (pick 8). Each `SUB` is answered by a `SNAP` of no row, its place now; a
@@ -28,7 +29,7 @@ import { type Reason } from './codec/record.ts'
 import { slotOfStep, slotOfText } from './codec/slot.ts'
 import { type Parts } from './codec/version.ts'
 import { type LogPlan, ZERO, cursorText, past, placeIn } from './positions.ts'
-import { timeOf } from './fold.ts'
+import { Unfoldable, timeOf } from './fold.ts'
 import { FeroError, fromWire, refused } from './error.ts'
 import { LinkFault } from './link.ts'
 import { type Resource } from './opens.ts'
@@ -102,8 +103,9 @@ export class LogPart {
   covers(slot: number): boolean { return this.slot < 0 ? this.res.routes?.groupOf(slot) === this.group : slot === this.slot }
 
   /** Its `SUB`'s cursor and body: its place where it has one, else the start as given (pick 9, a retry), a count back with now's place. */
-  body(): { cursor: SlotAt[], at: EntryAt | null, log: LogBody, credit: number } {
-    const { rows, path, credit, plan } = this.reader
+  body(): { cursor: SlotAt[], at: EntryAt | null, log: LogBody, credit: number, past: boolean } {
+    const { rows, path, credit, plan, past } = this.reader
+    this.at = this.reader.again(this)
     const { start, end } = plan as LogPlan
     this.snaps = this.owed = 0
     this.picture = null
@@ -120,6 +122,7 @@ export class LogPart {
         end: end.kind !== 'place' || to === null ? end : 'slot' in to ? { kind: 'place', place: [to] } : { kind: 'entry', at: to },
       },
       credit,
+      past,
     }
   }
 
@@ -127,17 +130,17 @@ export class LogPart {
   frame(s: Sub, m: Message): void {
     const bytes = MESSAGE_HEAD + m.body.length
     try {
-      if (m.verb === SNAP) this.#snap(readSnap(m.flags, m.body), bytes)
+      if (m.verb === SNAP) this.#snap(s, readSnap(m.flags, m.body), bytes)
       else if (m.verb === DELTA) this.#delta(s, readDelta(m.flags, m.body), bytes)
       else this.#end(s, readEnd(m.flags, m.body), bytes)
     } catch (e) {
-      if (!(e instanceof Refused)) throw e
+      if (!(e instanceof Refused || e instanceof Unfoldable)) throw e
       this.reader.subs.close(s, 'stopped', true)
       this.reader.fail(refused('ended', this.name, { detail: `the log read: ${e.message}`, hint: 'The server holds a value or a key there that this client cannot read.' }))
     }
   }
 
-  #snap(snap: Snap, bytes: number): void {
+  #snap(s: Sub, snap: Snap, bytes: number): void {
     if (snap.first === (this.picture !== null)) throw new LinkFault('a log reader\'s picture part out of order')
     const pic = (this.picture ??= new Picture())
     pic.take(snap)
@@ -150,6 +153,7 @@ export class LogPart {
     if (!place || root === (snap.at === null) || slots.some((x) => !this.covers(x.slot)) || ++this.snaps > this.expect) throw new LinkFault('a log reader\'s SNAP its start does not bring')
     const r = this.reader
     if (this.snaps === 1) {
+      if (r.behind(place)) return r.subs.again(s, null, true)
       this.now ??= place
       this.first = { at: slots[0]?.at, row: pic.rows().find((x) => this.reader.second === undefined || x.key[1] === this.reader.second) ?? null }
     }
@@ -185,6 +189,7 @@ export class LogPart {
       const had = !root || run.index > index ? 0 : run.index === index && count > 0 ? count : Infinity
       let n = 0
       let last: Given | null = null
+      let [first, v] = [ZERO, ZERO]
       for (const rec of run.records) {
         const b = rec.body
         n++
@@ -195,7 +200,8 @@ export class LogPart {
         const top = listed.get(slot)
         if (top === undefined || !this.covers(slot)) throw new LinkFault(`a record of slot ${slot}, which its DELTA does not list`)
         // Each record its own version: its slot's epoch and its own sequence (`positions.4`). Off, the DELTA's listed one.
-        const v = rule('positions.4', () => ({ epoch: top.epoch, seq: rec.seq }), top)
+        v = rule('positions.4', () => ({ epoch: top.epoch, seq: rec.seq }), top)
+        if (first === ZERO) first = v
         if (root ? n <= had : !past(v, this.#slotAt())) {
           // At or below its place: had, or in a feed that begins before its start.
           if (b.kind === 'change' && !this.fromSnap && r.mine(b.change)) r.before(b.change, v)
@@ -207,6 +213,7 @@ export class LogPart {
         const e = r.gives(b.change, v, time, rec.reason)
         if (e !== null) r.push(last = { entry: e, part: this, at })
       }
+      if (first !== ZERO) r.ran(first, v, time)
       if (n <= had) continue
       // The entry is read whole, once its last change is given: one place has one text.
       if (root) this.at = { group: this.group, epoch, index: run.index, count: 0 }
@@ -254,6 +261,8 @@ export abstract class LogRead {
   readonly second: string | undefined
   /** Below a row: the lens's field path. */
   readonly path: string[]
+  /** A past's (`past-reader.1`): its feed begins at its row's whole value, and its end of none is its start. */
+  readonly past: boolean
   /** Below a row, a read that takes the lens's value from the first `SNAP`'s row. */
   readonly deep: boolean
   /** Its window: the sub's credit, in bytes. */
@@ -266,14 +275,15 @@ export abstract class LogRead {
   protected error: unknown = null
   #unlisten: (() => void) | null = null
 
-  constructor(logs: Logs, res: Resource, rows: string[], path: string[], credit: number) {
+  constructor(logs: Logs, res: Resource, rows: string[], path: string[], credit: number, past: boolean) {
     this.logs = logs
     this.res = res
     this.rows = rows
     this.key = rows[0] ?? null
     this.second = rows[1]
     this.path = path
-    this.deep = path.length > 0
+    this.past = past
+    this.deep = !past && path.length > 0
     this.credit = credit
   }
 
@@ -361,6 +371,13 @@ export abstract class LogRead {
   }
 
   // ---- What its reader does ----
+
+  /** `p`'s `SUB` goes, or goes again: the place it reads on from, null for its start as given. */
+  again(p: LogPart): Spot | null { return p.at }
+  /** Whether now's place on the server that answered is too old for it. */
+  behind(_now: Spot): boolean { return false }
+  /** A run's records are all given, its first's place and its last's in its slot, and its time. */
+  ran(_first: Parts, _last: Parts, _time: number): void {}
 
   /** A record of its selection at or below its start, of a feed that begins before it. */
   abstract before(c: Change, v: Parts): void

@@ -48,7 +48,7 @@ export interface GetOpts {
   fresh?: true
   signal?: Stop
   timeout?: Duration
-  readonly at?: Steer<'get() reads what is there now: read what was there with changes({ from })'>
+  readonly at?: Steer<'get() reads what is there now: what was there is (await lens.past(pos)).value'>
 }
 
 /** How a link ends, beside `disconnect()`. */
@@ -103,7 +103,18 @@ export interface Link<V> {
 /** A link with no function: a loop too, the newest value each turn. */
 export interface Live<V, Row, One extends boolean = false> extends Link<V>, AsyncIterable<readonly [value: V, c: Turn<Row, One>]> {}
 
-/** `get`, `connect` and `changes`, on a lens whose value is `V`, and a room's with no row undefined. */
+/** What was there: a value, with nothing to end. */
+export interface Past<V, Row = any> extends Iterable<readonly [value: V, c: Commit<Row, true>]> {
+  readonly value: V
+  /** The commit that made it; none before the first. */
+  readonly version: Version | undefined
+  /** The place right after that, for `changes({ from })` or another `past()`. */
+  readonly cursor: Cursor
+  /** What was there `n` commits on, or back for a negative `n`: undefined past the window's edge. */
+  step(n: number): Past<V, Row> | undefined
+}
+
+/** `get`, `connect`, `changes` and `past`, on a lens whose value is `V`, and a room's with no row undefined. */
 interface Reads<V, Row, K extends Kind, One extends boolean, S extends Side, E> {
   /** Reads it with its version: undefined with no row there. On the whole resource, its place alone. */
   get(opts: GetOpts & { version: K extends 'room' ? Steer<'a room has no version of its own: read one of its rows with it, room[key].get({ version: true })'> : true }): Promise<One extends true ? { readonly value: V, readonly version: Version } | undefined : Cursor>
@@ -115,6 +126,9 @@ interface Reads<V, Row, K extends Kind, One extends boolean, S extends Side, E> 
   readonly connect: S extends 'handler' ? Steer<'a link would outlive its call: read with get() in a handler'> : Connect<V, Row, One>
   /** Its log: each record from a place, then as they come. */
   readonly changes: S extends 'handler' ? Steer<'read the changes on the handle its open gave, outside the handler'> : ChangesOf<One, E>
+  /** What was there, right after a version's commit or at a place. With `to`, the commits up to there too: `for (const [value, c] of was)`. */
+  readonly past: One extends false ? Steer<'past() is of one row or room: read what every row did from a time, changes({ from: new Date(...) })'>
+    : S extends 'handler' ? Steer<'read the past on the handle its open gave, outside the handler'> : PastOf<Got<V, K>, Row>
 }
 
 /** What a `get` gives: a room with no row is none, where a link shows it empty. */
@@ -157,6 +171,7 @@ export interface Entry<Row = unknown> {
   readonly source: string
   readonly reason?: 'ttl' | 'max' | 'where' | 'session' | 'erased'
 }
+export type PastOf<V, Row> = <const P extends Pos | Promise<Cursor>, const T extends Pos = never>(pos: P & Back<P, true>, opts?: { to?: T, signal?: Stop, timeout?: Duration } & BackOpt<T, 'to', true>) => Promise<Past<V, Row>>
 /** A reader: `cursor` the place after the last entry given, `closed` settled once it ends. */
 export interface Changes<E = Entry> extends AsyncIterable<E> { readonly cursor: Cursor, readonly closed: Promise<void>, readonly disconnect: () => void }
 /** `changes()` on a lens of one partition (`O` true) or a wider one. */
@@ -325,7 +340,6 @@ interface NotSteps {
   readonly toJSON: undefined
   readonly subscribe: Steer<'a lens is not a store: connect(fn)'>
   readonly batch: Steer<'batch() is the handle\'s: f.batch([{ key, value }])'>
-  readonly past: Steer<'not built yet: read its records with changes({ from })'>
   readonly scan: Steer<'not built yet: read the rows with get() or connect()'>
 }
 /** Operators over every row are not built yet: they name what to write till then. */
@@ -417,6 +431,7 @@ interface StreamReads<Row, One extends boolean> {
   readonly changes: ChangesOf<One, StreamEntry<Row>>
   readonly get: Steer<NoRows>
   readonly connect: Steer<NoRows>
+  readonly past: Steer<NoRows>
 }
 /** A stream opened as a client. */
 export interface OpenedStream<Row = any> {

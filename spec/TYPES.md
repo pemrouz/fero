@@ -49,7 +49,7 @@ const text = await chat.data.general.m1.text.get()   // string | undefined
 - **A client of a resource with methods writes through them alone** (`method-surface.1`), so its `set` and `remove` are not there to call.
 - **A room is written whole** (`rows: 'grouped'`): `set` takes its rows, and `if`, `ttl` and `while` stay a row's. A method `at: 'partition'` is called on a room, one `at: 'row'` on a row of it.
 - **A `when` that says a row is there gives a row**: `get({ when: (r) => r !== undefined })` is a `Row`. TypeScript works that out for such a plain test alone; `r !== undefined && r.left > 0` gives `Row | undefined`.
-- **They say what is built.** `sum()` over every row, `past()` and `scan()` are not yet: the message says what to write till then.
+- **They say what is built.** `sum()` over every row and `scan()` are not yet: the message says what to write till then.
 - **Typed code writes with `set`.** `data.tea = row` compiles only where nothing is typed: TypeScript cannot give what is read and what is written there two types, and the write's answer would be lost.
 
 **A mistake says the right form.** Where fero knows what you meant, the message is what to write:

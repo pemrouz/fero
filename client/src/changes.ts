@@ -14,7 +14,7 @@ import { type Reason } from './codec/record.ts'
 import { type Parts, versionText } from './codec/version.ts'
 import { type RowKey, store as newStore } from './data.ts'
 import { cursorText } from './positions.ts'
-import { type Folder, foldIn, pictureWrite, recOf, runWrite, versionNo } from './fold.ts'
+import { type Folder, foldIn, ownTally, pictureWrite, recOf, runWrite, versionNo } from './fold.ts'
 import { valueHere } from './get.ts'
 import { refused } from './error.ts'
 import { type Free, type Given, LogRead } from './log.ts'
@@ -70,7 +70,7 @@ export class Reader extends LogRead implements Changes<Entry> {
   readonly #lens: readonly string[]
 
   constructor(logs: Logs, res: Resource, rows: string[], path: string[], credit: number) {
-    super(logs, res, rows, path, credit)
+    super(logs, res, rows, path, credit, false)
     this.id = ++logs.made
     this.#lens = [...rows.slice(1), ...path]
     this.closed = new Promise<void>((ok, err) => { this.#closes = { ok, err } })
@@ -104,8 +104,7 @@ export class Reader extends LogRead implements Changes<Entry> {
 
   seed(row: { version: Parts, value: unknown } | null): void {
     const net = this.logs.net, fault = (e: unknown): void => { net.fault(-1, e) }
-    // Its own count: its lane() calls are no subscription's runs (CL3).
-    const f = (this.#folder ??= { store: newStore(net.rt, this.res.depth === 2, fault, false), tally: { lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0, parts: 0, versions: 0 }, fault })
+    const f = (this.#folder ??= { store: newStore(net.rt, this.res.depth === 2, fault, false), tally: ownTally(), fault })
     const key = this.rows as unknown as RowKey
     foldIn(f, row !== null ? pictureWrite([], [{ key, version: versionNo(row.version), value: row.value }]) : pictureWrite(f.store.row(key[0], key[1]) === undefined ? [] : [key], []))
     this.#value = valueHere(f.store, key[0], this.#lens, false)

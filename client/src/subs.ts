@@ -195,7 +195,7 @@ export class Subs {
     link.subs.set(no, s)
     const selector = sel.kind === 'whole' ? WHOLE : sel.kind === 'part' ? PARTITION : sel.kind === 'log' ? LOG_READ : ONE_READ
     const key = sel.kind === 'whole' || sel.kind === 'log' ? null : [sel.key]
-    link.message((w) => { putSub(w, { sub: no, resource: res.id, selector, mode: log === null ? STATE : LOG, group: s.group, cursor, at, key, log: log?.log, fresh: s.leads, word: s.unsaid && (cursor.length > 0 || at !== null) }) })
+    link.message((w) => { putSub(w, { sub: no, resource: res.id, selector, mode: log === null ? STATE : LOG, group: s.group, cursor, at, key, log: log?.log, fresh: s.leads, word: s.unsaid && (cursor.length > 0 || at !== null), past: log?.past }) })
     // A log reader's own window, its credit, goes after its SUB (spec/LOG.md pick 8).
     if (log !== null) link.message((w) => { putCredit(w, no, log.credit) })
     s.link = link

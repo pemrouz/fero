@@ -181,6 +181,18 @@ export const pictureWrite = (removes: readonly RowKey[], puts: readonly Put[]): 
   return w
 }
 
+/** The entry of a row that was `before` its commit and is `row` after it, `at` its place. */
+export const entryOf = (part: string, key: string, before: unknown, row: unknown, at: Parts | undefined): Entry => Object.freeze({
+  type: before === undefined ? 'add' : row === undefined ? 'remove' : 'update',
+  key, partition: part, row: freeze(row),
+  // Off, prev is the row after the commit.
+  prev: freeze(rule('commit-object.2', () => before, row)),
+  version: at === undefined ? undefined : versionText(at.epoch, at.seq),
+})
+
+/** The counts of a fold that is no subscription's (CL3): a log read's own. */
+export const ownTally = (): FoldTally => ({ lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0, parts: 0, versions: 0 })
+
 /**
  * Applies one write in one `lane()` call, and gives one entry per row it changed, its version the
  * row's after the commit as `data`'s diff gives it (`data-sink.4`): the version column's for a row
@@ -230,15 +242,12 @@ export const fold = (f: Folder, w: Write, places?: (Parts | undefined)[]): Entry
     const part = rec === null ? name : rec[0] as string, key = rec === null ? name : rec[1] as string
     const row = store.row(part, key)
     if (row === before) continue
-    const type = before === undefined ? 'add' : row === undefined ? 'remove' : 'update'
-    // Off, prev is the row after the commit.
-    const was = rule('commit-object.2', () => before, row)
     // A row the diff leaves out: the run's writes on it cancel out, so `data` sends no update,
     // but its store holds a new row object and its column the run's last version on it.
     // A picture's remove named 0, no record's version: its entry has none.
     const v = versions.has(name) ? versions.get(name) : store.version(part, key)
     const at = v === undefined || v === 0 ? undefined : partsOf(v)
-    entries.push(Object.freeze({ type, key, partition: part, row: freeze(row), prev: freeze(was), version: at === undefined ? undefined : versionText(at.epoch, at.seq) }))
+    entries.push(entryOf(part, key, before, row, at))
     places?.push(at)
   }
   return entries

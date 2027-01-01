@@ -18,13 +18,13 @@ export class Selections {
   readonly #net: Net
   readonly #subs: Subs
   readonly #reads = new Map<string, Reads>()
-  /** The log readers, `changes()` (logs.ts). */
+  /** The reads of the log, `changes()` and `past()` (logs.ts). */
   readonly logs: Logs
 
   constructor(net: Net) {
     this.#net = net
     this.#subs = new Subs(net)
-    this.logs = new Logs(net, this.#subs)
+    this.logs = new Logs(net, this.#subs, (res) => this.positions(res))
   }
 
   /** The read side of `res`, made at its first use. */
@@ -69,8 +69,8 @@ export class Selections {
    * was asked of it is refused and it goes on.
    */
   closed(res: Resource, why: FeroError | null = null, over = true): void {
-    // A stream's log is read as any (`stream-rows.2`).
-    if (over || why?.code !== 'no-rows') this.logs.closed(res, why)
+    // A stream's log is read as any (`stream-rows.2`), but it has no past.
+    this.logs.closed(res, why, !over && why?.code === 'no-rows')
     const reads = this.#reads.get(res.name)
     if (reads === undefined || reads.res !== res) return
     reads.end(why, over)

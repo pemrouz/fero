@@ -456,17 +456,17 @@ test('G4: a stream\'s client refuses every read no-rows, its hold too, once it k
   const s = new Script()
   s.shapes.set('orders', STREAM)
   const f = await opened(s) as Any
-  for (const p of [f.data[A].get(), f.data.get(), f.data[A].set((v: Any) => v)]) assert.deepEqual(await codeOf(p), ['no-rows', 'refused'])
+  for (const p of [f.data[A].get(), f.data.get(), f.data[A].set((v: Any) => v), f.data[A].past(-1)]) assert.deepEqual(await codeOf(p), ['no-rows', 'refused'])
   throwsCode(() => f.data.connect(), 'no-rows', /changes\(\)/)
   throwsCode(() => f.data[A].connect(), 'no-rows')
   await f.data[A].set({ n: 1 })
   assert.deepEqual(await codeOf(opened(s, 'orders', { ...HOSTS, hold: 'all' })), ['no-rows', 'refused'])
   const e = await early(false, { hold: 'all' })
   e.s.shapes.set('orders', STREAM)
-  const [w, r, h] = [e.f.data[A].set({ n: 2 }), e.f.data[A].get(), e.f.data.connect()]
+  const [w, r, h, p] = [e.f.data[A].set({ n: 2 }), e.f.data[A].get(), e.f.data.connect(), e.f.data[A].past(-1)]
   await e.up()
   await w
-  assert.deepEqual([await codeOf(r), await codeOf(h.closed)], [['no-rows', 'refused'], ['no-rows', 'refused']])
+  assert.deepEqual([await codeOf(r), await codeOf(h.closed), await codeOf(p)], Array(3).fill(['no-rows', 'refused']))
 })
 
 // Last in the file: switchAllOn() turns on a rule that RULE_OFF switched off.

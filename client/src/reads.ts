@@ -32,7 +32,7 @@ import { type RowKey, type Store, freeze, store as newStore } from './data.ts'
 import { type Places, Positions, type WholeAt, ZERO, atOrPast, cursorText, past, placeIn, withGroup } from './positions.ts'
 import { type Entry, type Folder, type Put, type Taken, Unfoldable, adds, checkKey, commit, deliver, fold, foldIn, partAt, perRun, pictureWrite, runWrite, storedAt, storedText, timeOf, versionNo } from './fold.ts'
 import { type Callback, type LinkArgs, type LinkSource, LiveLink, says } from './connect.ts'
-import { type Ends, type GetOpts, NAMED, PLAIN, answersHere, endsOf, everyRow, keepsRow, leafAt, namedStep, notHeld, rowsObject, valueHere, withVersion } from './get.ts'
+import { type Ends, type GetOpts, NAMED, PLAIN, answersHere, endsOf, everyRow, keepsRow, leafAt, namedStep, notHeld, rowsObject, valueHere, waitOf, withVersion } from './get.ts'
 import { type FeroError, fromWire, refused } from './error.ts'
 import { LinkFault } from './link.ts'
 import { type Net } from './net.ts'
@@ -626,7 +626,7 @@ export class Reads {
 
   /** A wait's ends, on this client's clock (get.ts). */
   #ends<T>(opts: GetOpts, key: readonly Step[], when: boolean, drop: () => void, ok: (v: T) => void, err: (e: unknown) => void): Ends<T> {
-    return endsOf(this.name, (ms, fire) => this.#net.after(ms, fire), opts, key, when, drop, ok, err)
+    return endsOf(this.name, (ms, fire) => this.#net.after(ms, fire), opts, key, waitOf(when), drop, ok, err)
   }
 
   /**

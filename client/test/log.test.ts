@@ -240,9 +240,8 @@ test('C1: a position that names nothing, or names more than the lens, is refused
   assert.equal(logs(s).length, n)
 })
 
-test('C1: past() and scan() stay no-such-method, each hint naming what it waits for and no stage of the build (LOG.md pick 12)', async () => {
+test('C1: scan() stays no-such-method, its hint naming what it waits for and no stage of the build (LOG.md pick 12)', async () => {
   const { data } = await start()
-  throwsCode(() => data[K].past(-5), 'no-such-method', /snapshots/)
   throwsCode(() => data.scan(), 'no-such-method', /pages/)
 })
 

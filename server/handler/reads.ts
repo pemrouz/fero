@@ -19,7 +19,7 @@ import { versionText } from '../../client/src/codec/version.ts'
 import { type Step } from '../../client/src/codec/change.ts'
 import { freeze } from '../../client/src/data.ts'
 import { FeroError, refused } from '../../client/src/error.ts'
-import { type GetOpts, NAMED, aborted, endsOf, getArgs, leafAt, namedStep, roomVersion, withVersion } from '../../client/src/get.ts'
+import { type GetOpts, NAMED, aborted, endsOf, getArgs, leafAt, namedStep, roomVersion, waitOf, withVersion } from '../../client/src/get.ts'
 import { type Held, keyToRead } from '../../client/src/key.ts'
 import { TIMEOUT } from '../../client/src/codec/code.ts'
 import { type Given } from './given.ts'
@@ -123,7 +123,7 @@ export class Copy {
     if (key instanceof FeroError) return Promise.reject(key)
     const named = [...key.rows, ...key.path]
     if (opts.version && key.rows.length < this.#main.depth) return Promise.reject(roomVersion(name))
-    if (opts.signal?.aborted === true) return Promise.reject(aborted(name, named, opts.when !== null, null))
+    if (opts.signal?.aborted === true) return Promise.reject(aborted(name, named, waitOf(opts.when !== null), null))
     const called = run.called()
     const n = ++run.reads
     const { replay } = this.#main
@@ -210,7 +210,7 @@ export class Copy {
         r.drop()
       }
       const late = (ms: number, fire: () => void): (() => void) => after(ms, () => { r.run.given.ended(r.n, TIMEOUT); fire() })
-      const ends = endsOf(name, late, r.opts, named, when, off, ok, err)
+      const ends = endsOf(name, late, r.opts, named, waitOf(when), off, ok, err)
       r.ok = (v) => { off(); ends.ok(v) }
       r.err = (e) => { off(); ends.err(e) }
       this.#waiting.add(r)

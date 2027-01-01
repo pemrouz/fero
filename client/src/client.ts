@@ -47,7 +47,7 @@ import { type Rt, runtime } from './data.ts'
 import { type FoldTally } from './fold.ts'
 import { Handle as LinkHandle, type LiveLink, linkArgs } from './connect.ts'
 import { Lease, type LeaseWrite, SESSION_MS, leaseKey } from './lease.ts'
-import { VERSIONED, aborted, getArgs, noRows, roomVersion } from './get.ts'
+import { VERSIONED, aborted, getArgs, noRows, roomVersion, waitOf } from './get.ts'
 import { runSetFn, setFnAtIssue } from './setfn.ts'
 import { Silence, type Waits } from './silence.ts'
 import { FeroError, refused } from './error.ts'
@@ -512,6 +512,16 @@ export class Client {
     return this.reads.logs.open(to.res, key.rows, key.path, args[0])
   }
 
+  /** `past(pos, opts)` at `steps` (past.ts; spec/PAST.md): a promise of what was there. */
+  past(at: Resource | Holder, steps: readonly unknown[], args: readonly unknown[]): Promise<unknown> {
+    const to = this.#to(at, 'past()')
+    if (to instanceof FeroError) return Promise.reject(to)
+    const none = this.#noRows(to.res, 'past()')
+    if (none !== null) return Promise.reject(none)
+    const key = keyToRead(to.res, steps)
+    return key instanceof FeroError ? Promise.reject(key) : this.reads.logs.past(to.res, key.rows, key.path, args[0], args[1])
+  }
+
   /** `get()` on the root or at `steps` (2.9): a promise of the value. */
   get(at: Resource | Holder, steps: readonly unknown[], args: readonly unknown[]): Promise<unknown> {
     const to = this.#to(at, 'get()')
@@ -525,7 +535,7 @@ export class Client {
     if (key instanceof FeroError) return Promise.reject(key)
     if (opts.version && isRoom(res, steps)) return Promise.reject(roomVersion(res.name))
     // A signal that has aborted ends the read before anything is sent (spec/READS.md pick 7).
-    if (opts.signal?.aborted === true) return Promise.reject(aborted(res.name, [...key.rows, ...key.path], opts.when !== null, null))
+    if (opts.signal?.aborted === true) return Promise.reject(aborted(res.name, [...key.rows, ...key.path], waitOf(opts.when !== null), null))
     return this.reads.get(res, key.rows, key.path, opts)
   }
 

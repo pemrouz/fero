@@ -1,6 +1,6 @@
 // What must compile (spec/TYPES.md): each way to give a resource its types, and what each call then
 // gives. Never run. `Eq` fails to compile where a type is wider than it says, `any` among them.
-import { fero, op, type Commit, type Cursor, type Entry, type Link, type Live, type Rows, type Turn, type Version } from '../server/index.ts'
+import { fero, op, type Commit, type Cursor, type Entry, type Link, type Live, type Past, type Rows, type Turn, type Version } from '../server/index.ts'
 
 type Eq<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false
 const is = <A, B>(_: Eq<A, B>): void => {}
@@ -76,6 +76,18 @@ for await (const e of bolt.stock.changes({ from: 'earliest' })) is<typeof e.valu
 for await (const e of parts.data.changes({ from: place, to: 'latest' })) console.log(e.value?.title)
 parts.data.changes({ from: Promise.resolve(place), to: new Date(1), credit: '64KB' })
 if (withVersion) bolt.changes({ from: withVersion.version, to: withVersion.version })
+
+// The past: a value, its steps, and each commit with the value after it.
+const was = await bolt.past(-1, { to: 'latest', timeout: '5s' })
+is<typeof was.value, Part | undefined>(true)
+is<Past<Part | undefined, Part> | undefined, ReturnType<typeof was.step>>(true)
+for (const [part, c] of was) console.log(part?.stock, c.time, c.diff[0]?.prev?.stock, c.recs().length)
+is<typeof was.version, Version | undefined>(true)
+const before = await bolt.stock.past(-3)
+is<typeof before.value, number | undefined>(true)
+await bolt.past(before.cursor)
+if (ack) await bolt.past(ack.version)
+await bolt.past(Promise.resolve(place), { to: new Date(1) })
 
 // ---- A server typed by its rows, its check among them ----
 const served = await fero<Part>('parts', { server: true, check: (next, now) => next === undefined || next.stock >= 0 || `only ${now?.stock} left` })
@@ -167,6 +179,9 @@ general.connect((rows, c) => {
 general.m1.connect((msg) => { is<typeof msg, Msg | undefined>(true) })
 talk.data.connect((all) => { is<typeof all, Rows<Rows<Msg>>>(true); console.log(all.general?.m1?.text) })
 for await (const e of general.changes({ from: -5 })) is<typeof e, Entry<Msg>>(true)
+const roomWas = await general.past(new Date(0))
+is<typeof roomWas.value, Rows<Msg> | undefined>(true)
+is<Awaited<ReturnType<typeof general.m1.past>>['value'], Msg | undefined>(true)
 for await (const e of talk.data.changes({ from: 'earliest' })) is<typeof e.value, Msg | undefined>(true)
 const byKey = await talk.at(k).get(), one1 = await talk.at(k, 'm1').get(), text1 = await talk.at(k, 'm1', 'text').get(), inRoom = await general.at(k, 'text').get(), mine = await general.at(k).get()
 is<typeof byKey, Rows<Msg> | undefined>(true)

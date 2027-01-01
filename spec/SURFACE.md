@@ -5,7 +5,7 @@ This page is the design of slice 4, "the read surface" in [slices.json](slices.j
 The page says what is true now. The longer text it was cut from, with how each part came to be, is at `git show cb7cfd4d:spec/SURFACE.md`, under the same section numbers.
 
 - **Built**, each with its picks and tests: section 6's list.
-- **Not built yet**: the rest of the judge (2.1), `data`'s build digest as the fold version (2.2), the log over a link (2.4), most read options (2.5), the hold of a method that acts alone (2.17), `f.cluster` and the memory guard (2.8), `past` (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
+- **Not built yet**: the rest of the judge (2.1), `data`'s build digest as the fold version (2.2), the log over a link (2.4), most read options (2.5), the hold of a method that acts alone (2.17), `f.cluster` and the memory guard (2.8), a deriver's rows (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
 
 Section 6 has the order of the rest, 7.2 the builder's open points and 7.3 the owner's.
 
@@ -53,7 +53,7 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 | The test world | `world.3`, `world.4`, `world.6` | `server/test-world/`, `crates/solo` | [WORLD.md](WORLD.md) | `world.6`; `world.3` between two groups |
 | The types | `types.1` | `tools/typecheck.mjs` | [TYPES.md](TYPES.md) | yes |
 | The browser | `ws-listener.1` to `.3`, `browser.1` | `io`; the client | 2.11 | yes |
-| Looking back | `past-reader.1` to `.5`, `derive-rows.1` to `.3` | the client and the deriver | 2.12 | no |
+| Looking back | `past-reader.1` to `.5`, `derive-rows.1` to `.3` | the client and `flow`; the deriver | [PAST.md](PAST.md), 2.12 | `past-reader.1` to `.5` |
 | `fero.drop` | `resource-drop.1` to `.3` | the kernel and `io`; the client | 2.13 | no |
 | `data` 5's part | `data-lens.1`, `.2`, `data-paths.1`, `data-sink.1` to `.4`, `data-store.6`, `.7`, `.9`, `data-views.1`, `data-fixes.1` to `.3`, `data-contract.1`, `.2` | `data`, on its own branch | 2.15 | all but `data-contract.2` and the handler's half of `data-views.1` |
 
@@ -63,7 +63,7 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 
 Slice 4 adds one crate, `crates/solo` ([WORLD.md](WORLD.md) 5). Each 5.x section names the files of what is built. Still to come:
 - *Rust:* the export that replays a real dir in `crates/wasm` (2.14).
-- *TypeScript:* the client's `past.ts` and `cluster.ts`; the server's `memory.ts`.
+- *TypeScript:* the client's `cluster.ts`; the server's `memory.ts`.
 - *`debug/`*, a new folder that the package takes (SHELL 2.13). `world/` is not shipped, so the parts of its viewer that the debugger needs move into `debug/`, and `world/` imports them from there. The walls (`tools/walls.mjs`) gain one: `debug/` imports nothing from `world/`, and no browser's build has any of it.
 
 ### 1.3 What slice 4 needs from slices 2 and 3
@@ -164,9 +164,8 @@ Its own page: [BROWSER.md](BROWSER.md), pick 11 and rules `ws-listener.1` to `.3
 
 ### 2.12 Looking back
 
-**Not built yet.**
+**Built:** `past(pos)` (`past-reader.1` to `.5`): a row, a room or a field as it was, a value with its steps and its walk ([PAST.md](PAST.md)). Not built yet: its read from a saved picture of the rows in place of the log's start, and the deriver's rows.
 
-- **`past(pos)`** (`past-reader.1` to `.5`) gives a partition's rows as they were. It reads the log from the nearest kept snapshot at or before the position (slice 2), folds that window once, and resolves to a value with no link behind it. A step gives a value that many commits away, or `undefined` past the window's edge. A walk yields exactly the commits the log would.
 - **A deriver with `rows`** (`derive-rows.1` to `.3`) folds its share of the source, and gives `fn` the row after the record and the row before it. On a restart it opens the source's past at its marks, slot by slot, and folds on from there. In development it warns, naming the line, when `fn` reads `e.value` on a field record.
 
 ### 2.13 `fero.drop` (V5-64)

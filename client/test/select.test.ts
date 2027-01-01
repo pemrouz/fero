@@ -927,7 +927,7 @@ const thrown = (fn: () => unknown): FeroError => {
 /** A host of a process where every row is held, as a server's handler is: nothing may be asked of it. */
 const everyRow = (): LensHost => {
   const no = (): never => assert.fail('nothing is asked')
-  return { name: 'orders', every: true, write: no, touch: no, call: no, get: no, connect: no, changes: no }
+  return { name: 'orders', every: true, write: no, touch: no, call: no, get: no, connect: no, changes: no, past: no }
 }
 
 test('C8 left of connect() only plain data: limit, reverse, byFn and lookup, and a function as an argument, are unencodable at the call; nothing is sent (line.1)', async () => {

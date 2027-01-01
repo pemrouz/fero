@@ -189,6 +189,7 @@ const handleOf = (c: Client, holder: Holder): Opened => {
     get: (steps, args) => c.get(holder, steps, args),
     connect: (steps, args) => c.connect(holder, steps, args),
     changes: (steps, args) => c.changes(holder, steps, args),
+    past: (steps, args) => c.past(holder, steps, args),
   }
   const write = (path: unknown, verb: 'set' | 'remove', value: unknown, opts: unknown): Handle<Ack> => {
     const steps = pathOf(name, path)

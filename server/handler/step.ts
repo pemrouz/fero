@@ -235,7 +235,7 @@ class Try extends Running {
     if (out !== null) return no(out)
     const key = keyToRead(this.res, steps)
     if (key instanceof FeroError) return no(key)
-    if (opts.signal?.aborted === true) return no(aborted(name, [...key.rows, ...key.path], false, null))
+    if (opts.signal?.aborted === true) return no(aborted(name, [...key.rows, ...key.path], 'get()', null))
     if (this.handler.over()) return no(refused('aborted', name, { key: key.rows.map(String), detail: 'get() after its handler ended', hint: 'Read before the handler returns.' }))
     if (room) return this.#read({ room, key: key.rows, path: [] }, true, readRoom)
     return this.#place(key.rows, key.path, true, (value, row) => {

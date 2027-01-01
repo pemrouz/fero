@@ -2,7 +2,7 @@
 
 `lens.past(pos)` gives a row, or a room, as it was: a value read once from the log. This page is step A13 of [SURFACE.md](SURFACE.md) (2.12): what a user writes, what is fixed before the code, and the checks. A deriver's rows (`derive-rows.1` to `.3`) are A13's second half and not here. Words are as SURFACE's "Before you read" has them.
 
-**State.** A frame: nothing of it is built. It builds on the log over a link ([LOG.md](LOG.md)), whose reader it is a user of.
+**State.** Built but for the world and the example (section 4, 6 and 7). It builds on the log over a link ([LOG.md](LOG.md)), whose reader it is a user of.
 
 ## 1. What a user writes
 
@@ -29,19 +29,19 @@ for (const [row, c] of day) console.log(c.time, row?.left, c.diff)   // each com
 *What it gives.*
 
 1. **The positions are `changes()`'s** (`positions.6`): a version, a cursor, a count back, a `Date`, `'earliest'`, `'latest'`, or a promise of a cursor. A version names a commit, and `past` reads right after it. The others name a place between two commits, and `past` reads there. So `past(v)` holds `v`'s write, and `past(-3)` is before the last three.
-2. **`to` is the window's end**, as `changes()` takes it. Unset, the window ends where the position is.
+2. **`to` is the window's end**, as `changes()` takes it. Unset, or before the position, the window ends where the position is.
 3. **A past has** `value`, `version`, `cursor`, `step(n)` and a walk. `value` is what `get()` would have given then. `version` is the commit that made it, none for a place before the first. `cursor` is the place right after it, for `changes({ from })`.
 4. **A walk** (`for (const [value, c] of p)`) gives exactly the commits `changes({ from: pos, to })` gives records of, each with the value after it and its commit object, as a link is handed one: `diff` with `prev`, `version`, `cursor`, `time`, `recs()` and `text()`. From a version it begins with that version's commit. A stepped value's begins with the commit it is at.
-5. **`step(n)`** gives the value n commits on, or back for a negative n: a new past that shares the window, so it asks nobody. It is `undefined` past the window's edge. The far edge is `to`. The near edge is the commit at which the lens's value is known whole, and that is always at least one commit before a version asked, where the lens had one. A step counts the commits that changed the lens, as a link on it would be called (`state-rule.1`).
-6. **A room's value is a view fixed at its place**: it reads as a link's view does, and never ends. A row's is the frozen row.
+5. **`step(n)`** gives the value n commits on, or back for a negative n: a new past that shares the window, so it asks nobody. It is `undefined` past the window's edge. The far edge is `to`. The near edge is the log's start for a room, and else the commit that set or removed the row whole, the last one before the position, so a step back from a version's commit is always there where the lens had a value. That commit counts as having made what it left, a field too, and its `c.first` is true, since what it changed is not known. A step counts the commits `changes()` gives the lens records of.
+6. **A room's value is a view fixed at its place**: it reads as a link's view does, and never ends. It is `undefined` where the room had no row, as `get()` gives it. A row's is the frozen row.
 7. **`signal` and `timeout`** end the wait `aborted`, as `get()`'s do. There is no time limit unless one is given.
-8. **Refused:** on the whole resource, `bad-arg`, with `changes({ from: new Date(…) })` as the way; on a resource with no rows, `no-rows`; a position that is none, `bad-position`; past what the log keeps, `expired` with the earliest place, as `changes()` is. In a method, and on a server's own handle, `no-such-method`, as `changes()` is there.
+8. **Refused:** on the whole resource, `bad-arg`, with `changes({ from: new Date(…) })` as the way; on a resource with no rows, `no-rows`; a position that is none, `bad-position`; past what the log keeps, `expired` with the earliest place, as `changes()` is. In a method, `bad-arg`, as `connect()` and `changes()` are there; a server's own handle has no lens yet.
 
 *How it is read.*
 
-9. **One `SUB` a past** (`past-reader.1`): selector 4 in mode 2, the lens, the start and the end as `changes()` sends them, and flag bit 3 (`past`), which stands beside selector 4 alone and on a lens of one partition or below. It says three things. The feed begins early enough that the lens's value before the start is known. An end of none is the start, and an end before the start is the start. A time past every batch is now, for the start and the end, so a past never waits for a write. A server that does not know the bit refuses the frame, as any it does not know.
+9. **One `SUB` a past** (`past-reader.1`): selector 4 in mode 2, the lens, the start and the end as `changes()` sends them, and flag bit 3 (`past`), which stands beside selector 4 alone and on a lens of one partition or below. It says three things. The feed begins early enough that the lens's value before the start is known. An end of none, or before the start, is the start, a version's right after its commit. A time past every batch is now, for the start and the end, so a past never waits for a write. A server that does not know the bit refuses the frame, as any it does not know.
 10. **The whole value.** LOG pick 6 walks back from a field's start to the last record that gives the field whole. With the flag the walk goes back to the last record before the start that sets or removes the whole row, for a field too, since each commit's `diff` gives the row. Nothing ever gives a room whole, so its feed begins where the log does. A log that was cut there ends `expired`. Its first `SNAP` holds no row, since the feed gives all there is.
-11. **The client folds the window once** (`past-reader.2`), with `data`'s own fold, in a store of its own that goes when the promise resolves. It keeps each commit object, and for a room each row's states in order, so a read of a row at a step is one search. A lost link begins the read again, its start fixed at the first answer.
+11. **The client folds the window once** (`past-reader.2`), with `data`'s own fold, in a store of its own that goes when the promise resolves. It keeps each commit object, and for a room each row's states in order, so a read of a row at a step is one search. A lost link begins the read again, its start fixed at the first answer. One that depends on now is asked of another server while the answer's now is older than what this client has seen.
 12. **Until saves are read** (section 5) a past costs the log between the start and now, and back to the whole value. A row that is set whole is near. A room reads its group's log from the beginning.
 
 ## 3. The checks

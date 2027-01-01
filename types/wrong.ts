@@ -19,7 +19,7 @@ const p: Part = await parts.at('bolt')
 await bolt.stok.get()
 // wrong: Expected 0-1 arguments
 await parts.data.get('bolt', 1)
-// wrong: read what was there with changes({ from })
+// wrong: what was there is (await lens.past(pos)).value
 await bolt.get({ at: got!.version })
 // wrong: every change from a place is changes({ from })
 bolt.connect(() => {}, { from: got!.version })
@@ -57,8 +57,14 @@ bolt.changes({ from: Date.now() - 60_000 })
 bolt.changes({ from: 5 })
 // wrong: Property 'prev' does not exist
 for await (const e of bolt.changes()) console.log(e.prev)
-// wrong: not built yet: read its records with changes({ from })
-await bolt.past(-1)
+// wrong: a count back is negative: -5 is 5 commits back
+await bolt.past(5)
+// wrong: Argument of type 'number' is not assignable to parameter of type
+await bolt.past(Date.now())
+// wrong: Expected 1-2 arguments
+await bolt.past()
+// wrong: past() is of one row or room: read what every row did from a time, changes({ from: new Date(...) })
+await parts.data.past('earliest')
 // wrong: not built yet: read the rows with get() or connect()
 for await (const x of parts.data.scan()) console.log(x)
 
@@ -155,6 +161,8 @@ const handler = async (_: undefined, ctx: Ctx<Part, 'row'>): Promise<void> => {
   ctx.at.connect(() => {})
   // wrong: read the changes on the handle its open gave, outside the handler
   ctx.at.changes()
+  // wrong: read the past on the handle its open gave, outside the handler
+  await ctx.at.past(-1)
   // wrong: Argument of type 'string' is not assignable to parameter of type 'number'
   await ctx.at.stock.set('five')
 }
@@ -176,6 +184,8 @@ const stream = await fero<{ page: string }>('visits', { server: true, rows: fals
 await visits.data.get()
 // wrong: a stream keeps no rows (rows: false): read its log with changes()
 visits.data.ada.connect(() => {})
+// wrong: a stream keeps no rows (rows: false): read its log with changes()
+await visits.data.ada.past(-1)
 // wrong: Did you mean to write 'page'?
 await visits.data.ada.set({ pag: '/' })
 const untyped: { page: string } = (await fero<{ page: string }>('visits', { rows: false })).data.ada.set({ page: '/' }) as never

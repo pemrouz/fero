@@ -23,6 +23,7 @@ import type { Life } from './reads.ts'
 const INSTEAD = {
   connect: 'Read with get(), or, in a method called on the root, wait for a value with get({ when }): a link made in a handler would live as long as its one call.',
   changes: 'Read the changes on the handle its open gave, outside the handler.',
+  past: 'Read the past on the handle its open gave, outside the handler.',
 }
 
 /** A method's handler, as app code gives it in `methods` (methods.ts). */
@@ -115,7 +116,7 @@ export abstract class Running {
 
   #host(): LensHost {
     const { name, res } = this
-    const none = (verb: 'connect' | 'changes'): FeroError => refused('bad-arg', name, { detail: `${verb}() in a handler`, hint: INSTEAD[verb] })
+    const none = (verb: keyof typeof INSTEAD): FeroError => refused('bad-arg', name, { detail: `${verb}() in a handler`, hint: INSTEAD[verb] })
     return {
       name,
       // `every`: line.2's not-held is not a server's refusal, since a server serves the resource,
@@ -136,6 +137,7 @@ export abstract class Running {
       get: (steps, args) => this.get(steps, args),
       connect: () => { throw none('connect') },
       changes: () => { throw none('changes') },
+      past: () => { throw none('past') },
     }
   }
 

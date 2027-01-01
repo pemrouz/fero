@@ -1,10 +1,13 @@
-// Every read of the log in a client (client DESIGN 2.30): `changes(opts)`'s options and positions
-// read at the call (`changes.1`), each read opened and kept until it is over, the writes one holds
-// (V5-104) and the credit each frees.
+// Every read of the log in a client (client DESIGN 2.30, 2.31): the options and positions of
+// `changes(opts)` and `past(pos, opts)` read at the call (`changes.1`), each read opened and kept
+// until it is over, the writes one holds (V5-104) and the credit each frees.
 import { putCredit } from './codec/flow.ts'
 import { slotOfText } from './codec/slot.ts'
-import { type LogPlan, type Pos as Parsed, cursorOfOther, logReadOf, posOf } from './positions.ts'
+import { type LogPlan, type Pos as Parsed, type Positions, cursorOfOther, logReadOf, posOf } from './positions.ts'
 import { Reader } from './changes.ts'
+import { type Past, PastRead } from './past.ts'
+import { aborted, endsOf } from './get.ts'
+import { durationOf } from './duration.ts'
 import { FeroError, refused } from './error.ts'
 import { type LogPart, type LogRead } from './log.ts'
 import { type Net } from './net.ts'
@@ -18,6 +21,7 @@ import type { Changes, Entry } from './types.ts'
 // ---- Its options ----
 
 const ARGS = 'changes() takes from, to, credit, signal and until.'
+const PAST_ARGS = 'past() takes a position, and to, signal and timeout: past(-3, { to: \'latest\' }).'
 
 /** A reader's window in bytes: `credit`, a Size; 1 MiB unset, 64 KiB to 64 MiB. */
 export const creditOf = (resource: string, v: unknown): number | FeroError => {
@@ -54,9 +58,13 @@ export class Logs {
   /** Readers made: each one's number. */
   made = 0
 
-  constructor(net: Net, subs: Subs) {
+  /** The positions this client has seen of a resource. */
+  readonly seen: (res: Resource) => Positions
+
+  constructor(net: Net, subs: Subs, seen: (res: Resource) => Positions) {
     this.net = net
     this.subs = subs
+    this.seen = seen
   }
 
   /**
@@ -81,6 +89,30 @@ export class Logs {
     this.#begin(r, from, to)
     r.listen(signal, until)
     return r
+  }
+
+  /**
+   * `past(pos, opts)` on the row or room `rows` at `path` (past.ts): a promise of what was there,
+   * which each refusal rejects.
+   */
+  async past(res: Resource, rows: string[], path: string[], pos: unknown, opts: unknown): Promise<Past> {
+    const name = res.name, bad = (detail: string, hint = PAST_ARGS): FeroError => refused('bad-arg', name, { detail, hint })
+    if (rows.length === 0) throw bad('past() of every row', 'Call past() on a row or a room; read what every row did from a time with changes({ from: new Date(...) }).')
+    if (opts !== undefined && !isPlainObject(opts)) throw bad('past() options that are no plain object')
+    const o = opts === undefined ? {} : optionsOf(opts, ['to', 'signal', 'timeout'])
+    if (typeof o === 'string') throw bad(`past() option ${o}`)
+    const signal = o.signal === undefined ? null : signalOf(name, o.signal)
+    if (signal instanceof FeroError) throw signal
+    const timeout = o.timeout === undefined ? null : durationOf(name, o.timeout, 'timeout')
+    if (timeout instanceof FeroError) throw timeout
+    const key = [...rows, ...path]
+    if (signal?.aborted === true) throw aborted(name, key, 'past()', null)
+    const from = posOf(pos, false, name, 'past()')
+    const to = o.to === undefined ? null : posOf(o.to, false, name, 'to')
+    return new Promise<Past>((ok, err) => {
+      const r: PastRead = new PastRead(this, res, rows, path, endsOf(name, this.net.after, { signal, timeout }, key, 'past()', () => { r.drop() }, ok, err))
+      try { this.#begin(r, from, to) } catch (e) { r.fail(e) }
+    })
   }
 
   /** `r` begins once its start and its end are read: now, or when a promise of its start gives it, and the layout is known (`open.4`), which its cursor is read against. */
@@ -140,8 +172,8 @@ export class Logs {
     return out
   }
 
-  /** The resource ended: each of its readers ends, as at a disconnect, or, with `why`, fails with it. */
-  closed(res: Resource, why: FeroError | null): void {
-    for (const r of [...this.#all]) if (r.res === res) { if (why === null) r.end(); else r.fail(why) }
+  /** The resource ended: each of its reads, or each past, ends as at a disconnect, or, with `why`, fails with it. */
+  closed(res: Resource, why: FeroError | null, pasts: boolean): void {
+    for (const r of [...this.#all]) if (r.res === res && (!pasts || r.past)) { if (why === null) r.end(); else r.fail(why) }
   }
 }
