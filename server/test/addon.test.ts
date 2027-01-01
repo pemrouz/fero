@@ -158,7 +158,7 @@ test('a stop, and a start again on the same dir: the rows come back from the jou
   stopShell()
 })
 
-test('a table another process holds: the open waits, the log and health name the holder, and it goes on once that server stops (DISK 2.10)', LIMIT, async () => {
+test('a table another process holds: the open is answered, its rows are read along and its writes sent there, and it is led here once that server stops (DISK 2.13)', LIMIT, async () => {
   const at = `127.0.0.1:${await port()}`
   const script = path.join(scratch, 'holder.ts')
   fs.writeFileSync(script, `
@@ -173,22 +173,23 @@ test('a table another process holds: the open waits, the log and health name the
     let out = ''
     child.stdout.on('data', (b: Buffer) => { out += b.toString() })
     await until('the other server holds orders', () => out.includes('holds orders'))
+    const roles = (): string[] => shellHealth().groups.filter((g) => g.name === 'orders').map((g) => g.role)
     const said = await saying(async () => {
       m = startShell(settings)
-      const open = fero('orders', { server: true })
-      await until('orders waits', () => shellHealth().waits.some((w) => w.name === 'orders'))
-      const w = shellHealth().waits.find((x) => x.name === 'orders')
-      assert.deepEqual([w?.state, path.dirname(w?.file ?? '')], ['waits for a holder', path.join(settings.dir, 'data', '#log')])
-      assert.ok(fs.readFileSync(w?.file ?? '', 'utf8').includes(at), 'the file is the holder\'s record')
+      orders = await fero('orders', { server: true }) as ServerOpened
+      assert.deepEqual([roles(), shellHealth().waits], [['reads', 'reads'], []])
+      const sets = watch(orders)
+      const has = (rows: object) => (): boolean => JSON.stringify(sets.at(-1)) === JSON.stringify(rows)
+      await until('its rows, the other server\'s with them', has({ k1: { qty: 2 }, k2: { qty: 5 }, k3: { qty: 7 } }))
+      await orders.set(['k3'], { qty: 8 })
+      await until('its own write, which the other server answered', has({ k1: { qty: 2 }, k2: { qty: 5 }, k3: { qty: 8 } }))
+      assert.deepEqual(roles(), ['reads', 'reads'])
       child.kill('SIGINT')
-      orders = await open as ServerOpened
+      await until('it leads', () => roles().every((r) => r === 'leads'))
+      await orders.remove(['k3'])
+      await orders.set(['k3'], { qty: 7 })
     })
-    const line = said.filter((l) => l.startsWith('orders is waiting for the server'))
-    assert.equal(line.length, 1, said.join('\n'))
-    assert.ok(line[0]?.includes(`the server at ${at}, which holds its data`), said.join('\n'))
-    const sets = watch(orders)
-    await until('its rows, the other server\'s with them', () => JSON.stringify(sets.at(-1)) === JSON.stringify({ k1: { qty: 2 }, k2: { qty: 5 }, k3: { qty: 7 } }))
-    await until('orders waits no more', () => !shellHealth().waits.some((w) => w.name === 'orders'))
+    assert.deepEqual(said.filter((l) => l.startsWith('orders')), [], 'a table read along waits for nothing')
   } finally {
     child.kill('SIGKILL')
   }
