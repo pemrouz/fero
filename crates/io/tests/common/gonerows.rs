@@ -26,6 +26,7 @@ pub const GONE_ROWS: &[(&str, Row)] = &[
     ("a_name_dropped_is_founded_again_with_a_new_id", a_name_dropped_is_founded_again_with_a_new_id),
     ("a_root_alone_brings_its_marks_to_those_that_join_it", a_root_alone_brings_its_marks_to_those_that_join_it),
     ("a_server_stopped_as_its_id_lost_the_name_starts_again", a_server_stopped_as_its_id_lost_the_name_starts_again),
+    ("a_start_that_founds_a_table_takes_both_its_groups", a_start_that_founds_a_table_takes_both_its_groups),
     ("an_ask_of_a_dropped_table_is_told_it_is_gone", an_ask_of_a_dropped_table_is_told_it_is_gone),
     ("an_open_that_comes_before_the_free_founds_the_name", an_open_that_comes_before_the_free_founds_the_name),
     (
@@ -111,12 +112,12 @@ fn emptied(dir: &Scratch, id: [u8; 16]) -> Result<(), String> {
     Ok(())
 }
 
-/// Takes group 1 of `orders`, which is free.
-fn take_1(o: &Opened) -> Result<Taken, String> {
+/// Asks for group `g` of `orders` alone, which is free, and takes it.
+fn take(o: &Opened, g: u16) -> Result<Taken, String> {
     let (own_from, mut pace) = (|| o.own_from(), Pace::default());
     let says = Says { own_from: &own_from, waiting: &|_, _| {}, mine: &|_| true, seen: &|_| None };
     loop {
-        if let Some(taken) = o.takes.take("orders", &[1], &mut pace, says).map_err(|e| format!("the take: {e}"))? {
+        if let Some(taken) = o.takes.take("orders", &[g], &mut pace, says).map_err(|e| format!("the take: {e}"))? {
             return Ok(taken);
         }
     }
@@ -212,6 +213,27 @@ fn a_server_stopped_as_its_id_lost_the_name_starts_again() -> Result<(), String>
     check!(asked(&ends, CREATE, C2)? == Some((CREATE, C1)), "the name is not the first's");
     let (_d, _o, _t, ends) = next(&w, &d, ALONE + 1, &two, Some(&objects))?;
     check!(asked(&ends, CREATE, C2)? == Some((CREATE, C1)), "it goes on in another table");
+    Ok(())
+}
+
+/// A server waits for one group of a table as another drops it: its take, of
+/// that group alone, then founds the next table of the name. It has both
+/// groups, so another start that comes to the free one finds what it stands on.
+fn a_start_that_founds_a_table_takes_both_its_groups() -> Result<(), String> {
+    let (dir, w) = (Scratch::new(), World::new());
+    let (a, b) = (process(&w, who(ALONE)), process(&w, who(ALONE + 1)));
+    let (one, _a) = life(&a, &dir, None)?;
+    for mut h in take(&one, 0)?.holds {
+        let kept = one.takes.mark("orders", &mut h, Table::Kept(C1)).map_err(|e| format!("no mark: {e}"))?;
+        check!(kept, "group {} was lost", h.group);
+        if h.group > 0 {
+            one.takes.let_go([&h], 0).map_err(|e| format!("not let go: {e}"))?;
+        }
+    }
+    let (two, _b) = life(&b, &dir, None)?;
+    let taken = take(&two, 1)?;
+    let t = taken.holds.iter().map(|h| (h.group, h.start.table)).collect::<Vec<_>>();
+    check!(t == [(1, Table::Kept(C1))], "the other start took {t:?}");
     Ok(())
 }
 
@@ -454,7 +476,7 @@ fn the_last_start_to_hold_a_group_frees_the_table() -> Result<(), String> {
     let (ob, _) = life(&b, &dir, Some(&objects))?;
     let held = tables.held("orders", 1).ok_or("group 1 is not held")?;
     oa.takes.let_go([&*held.hold()], 0).map_err(|e| e.to_string())?;
-    let taken = take_1(&ob)?;
+    let taken = take(&ob, 1)?;
     oa.takes.mark_gone(C1).map_err(|e| e.to_string())?;
     let first = tables.free("orders", C1, 0).map_err(|e| e.to_string())?;
     check!(first.as_deref() == Some(ADDRESS), "the first was told {first:?}");

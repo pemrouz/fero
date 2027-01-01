@@ -699,7 +699,12 @@ impl Tables {
             st.named.remove(&group);
             st.evens.taken(&group);
             match st.tables.get_mut(name).map(|groups| &mut groups[of(g)]) {
-                None | Some(Table::Left(_)) => left.push(g),
+                // What it held of it before, this take is above.
+                Some(Table::Left(held)) => {
+                    *held = None;
+                    left.push(g);
+                }
+                None => left.push(g),
                 Some(was) => *was = t,
             }
         }
@@ -876,7 +881,7 @@ impl Tables {
                 // The next pass goes on with its table's other, once founded.
                 Err(Error::Group(g, r)) => {
                     let whole = !self.takes.apart || matches!(self.takes.kept(name), Ok(None));
-                    let broken = if whole { groups } else { vec![g] };
+                    let broken = if whole { vec![0, 1] } else { vec![g] };
                     self.put(name, broken.into_iter().map(|g| (g, Table::Broken(r.clone()))));
                 }
                 Err(Error::Disk(e)) => {

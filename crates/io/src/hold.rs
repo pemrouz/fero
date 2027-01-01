@@ -442,9 +442,16 @@ impl Takes {
         // Whether the table is taken whole (DISK 2.14): then group 1's holder
         // waits for nobody.
         let (mut whole, mut followed) = (!self.apart, true);
-        for &g in groups {
-            if g > 0 && !whole {
+        for g in 0..2 {
+            let (asked, home) = (groups.contains(&g), !made.is_empty());
+            if g > 0 && !whole && (asked || home) {
                 whole = self.kept(table).map_err(|e| e.of(Some(g)))?.is_none();
+            }
+            // With group 0 of a table taken whole comes its other, whoever
+            // asked for it: one left out has no `start` once the id is kept,
+            // which reads as a folder deleted.
+            if !asked && !(whole && home) {
+                continue;
             }
             if whole && g > 0 && made.is_empty() {
                 // Who holds group 0 takes this one.
