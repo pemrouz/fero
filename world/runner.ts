@@ -17,13 +17,13 @@ import { install, seeded, uninstall } from '../client/src/world.ts'
 import type { Data, MakeData } from '../server/backing.ts'
 import { installLine, uninstallLine } from '../server/line.ts'
 import { type MakeClient, Main, useMain } from '../server/main.ts'
-import { type Tally, keepOf } from './app.ts'
+import { Draw, type Tally, keepOf } from './app.ts'
 import { type Feed, type Tables, CallReplay, worldTables } from './calls.ts'
 import { type Draws, clientOf } from '../debug/host.ts'
 import { type Reach, Derivation, DeriveRed, livesOf } from './derive.ts'
 import type { Endpoint } from './endpoint.ts'
 import { History } from './history.ts'
-import { AGAIN, ANSWERS, BATCH, CALL, CHECK, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, WAITS, hex, readItems, waitedBehind } from './items.ts'
+import { AGAIN, ANSWERS, BATCH, CALL, CHECK, DROPPED, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, WAITS, hex, readItems, waitedBehind } from './items.ts'
 import { readSaid } from '../debug/questions.ts'
 import { SAID } from '../server/handler/ask.ts'
 import { type Asked, questions } from '../server/test/asks.ts'
@@ -34,6 +34,7 @@ import { Fold, LogFault, readLog } from './log.ts'
 import { logExact } from './readers.ts'
 import { type JudgeCounts, judgedHold, judgedOn } from './judge.ts'
 import { pastExact } from './past.ts'
+import { PUT, STOCK_COUNTS, Stock, StockServer } from './drop.ts'
 import { HALL_METHODS, type Mirror, roomLate, roomsHold } from './rooms.ts'
 import { READS, loopLast } from './reads.ts'
 import { type Checked, checksHold, worldCheck } from './checked.ts'
@@ -44,7 +45,7 @@ import { otherRows, porcupine } from './porcupine.ts'
 import { METHODS, PEEK, ServerApp } from './server-app.ts'
 import { type SeedTrace, Recorder } from './tape.ts'
 import {
-  type ConfigName, type Cut, type WasmModule, CLIENT_TICK, CONFIG, DELIVER, END, EXTRA, HAND_FORMS, PROJECT, START, START_MS, Sim,
+  type ConfigName, type Cut, type WasmModule, CLIENT_TICK, CONFIG, DELIVER, END, EXTRA, HAND_FORMS, PROJECT, STOCK, START, START_MS, Sim,
   TURN, callsMethods, churns, directs, inRooms, rests, runsMethods, shares, votersOf,
 } from './wasm.ts'
 import { type ClientReach, clientReach } from './watch.ts'
@@ -53,7 +54,7 @@ import { type ClientReach, clientReach } from './watch.ts'
  * Pick 16's order of a take's items: each kind's rank, never falling within one take; a fresh
  * point's end after the answers; a kind 8 item in its group's notices' place.
  */
-const RANK: Readonly<Record<number, number>> = { [LEADERSHIP]: 0, [NOTICES]: 1, [AGAIN]: 1, [ANSWERS]: 2, [FRESH]: 3, [BATCH]: 4, [ENDED]: 4, [OPENED]: 5, [WAITS]: 5, [CALL]: 6, [CHECK]: 6, [MORE]: 7 }
+const RANK: Readonly<Record<number, number>> = { [LEADERSHIP]: 0, [NOTICES]: 1, [AGAIN]: 1, [ANSWERS]: 2, [FRESH]: 3, [BATCH]: 4, [ENDED]: 4, [OPENED]: 5, [WAITS]: 5, [DROPPED]: 5, [CALL]: 6, [CHECK]: 6, [MORE]: 7 }
 /** The heal's calm ticks with the TypeScript clients: the resend span's top and 300 more. */
 const HEAL_TICKS = 4300
 /** A resting seed's calm ticks at least: a world client's `session.ms`, 1,500, and 300. */
@@ -66,7 +67,8 @@ const METHODS_HEAL_TICKS = 10_300
 /** A resource's name by the id the world's store holds for it, among those a configuration opens and `#sessions`, or null. */
 const nameOf = (sim: Sim, config: ConfigName): ((id: Uint8Array) => string | null) => {
   const ids = [...CONFIG[config].resources, '#sessions'].map((name) => ({ name, id: sim.id(name) }))
-  return (id) => ids.find((x) => x.id?.every((b, k) => b === id[k]) === true)?.name ?? null
+  // Each other table of a seed of `drop` is one of `STOCK`, gone or not.
+  return (id) => ids.find((x) => x.id?.every((b, k) => b === id[k]) === true)?.name ?? (config === 'drop' ? STOCK : null)
 }
 /** The id the world's store holds for `name`, all zeros, which no copy holds, before one is created. */
 const idOf = (sim: Sim, name: string): Uint8Array => sim.id(name) ?? new Uint8Array(16)
@@ -80,6 +82,8 @@ interface Server {
   main: Main | null, app: ServerApp | null
   /** What the life's line calls showed: each name's number by call 8, the numbers kind 10 named. */
   numbers: Map<string, number>, opened: Set<number>
+  /** On `drop`, the life's part in the table that goes, and the last id it opened with. */
+  stock: StockServer | null, stockId: string
   /** The tick of the life's last turn. */
   lastTurn: number
   /** The deriver's done marks the life sent and holds no answer to. */
@@ -124,6 +128,8 @@ export interface Counts {
   checked: Checked
   /** On `judge` and `grouped`: what `log-end` and `ttl` held, by verb, guard and code (judge.ts), and on `grouped` what its rooms' monitors did (rooms.ts). */
   judged: JudgeCounts
+  /** On `drop`, what came of the table that goes (drop.ts). */
+  stock: Record<keyof typeof STOCK_COUNTS, number>
   /** The answers that carried each refusal code, by the code's number, and the hand-offs a Node stepped, by form. */
   refused: number[], hands: number[]
 }
@@ -192,11 +198,15 @@ export class Runner {
   waited = 0
   /** The most bytes a picture's row held on the last seed's clients' frames, as `flow` counts them against its part cap. */
   rowMost = 0
-  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, said: [0, 0, 0, 0, 0, 0], calls: 0, runDone: 0, runReads: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(17).fill(0), fresh: [0, 0, 0, 0], lapse: { removed: 0, ended: 0, told: 0 }, lease: { lapsed: 0, stopped: 0, renewed: 0, answered: 0, conflicts: 0 }, stopped: 0, outputs: { captures: 0, compared: 0, told: 0 }, reads: { ...READS }, peeked: 0, checked: { changes: 0, writes: 0, calls: 0 }, judged: {}, refused: new Array<number>(256).fill(0), hands: new Array<number>(HAND_FORMS + 1).fill(0) }
+  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, said: [0, 0, 0, 0, 0, 0], calls: 0, runDone: 0, runReads: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(17).fill(0), fresh: [0, 0, 0, 0], lapse: { removed: 0, ended: 0, told: 0 }, lease: { lapsed: 0, stopped: 0, renewed: 0, answered: 0, conflicts: 0 }, stopped: 0, outputs: { captures: 0, compared: 0, told: 0 }, reads: { ...READS }, peeked: 0, checked: { changes: 0, writes: 0, calls: 0 }, judged: {}, stock: { ...STOCK_COUNTS }, refused: new Array<number>(256).fill(0), hands: new Array<number>(HAND_FORMS + 1).fill(0) }
   /** Whether the Rust half's rule is switched off now. */
   #planted = false
   /** The recorder's side: each seed's tapes and journals, and their checks (tape.ts). */
   readonly tapes: Recorder
+  /** On `drop`, the seed's record of the table that goes (drop.ts); null elsewhere. */
+  #stock: Stock | null = null
+  /** What a server life's part in it found wrong first. */
+  #red: string | null = null
   /** The `call-replay` monitor: each method call of a `methods` seed replayed alone (calls.ts). */
   readonly calls = new CallReplay()
 
@@ -293,6 +303,8 @@ export class Runner {
         rank = r
         if (it.kind === MORE) st.more = true
         if (it.kind === OPENED && it.number !== undefined) s.opened.add(it.number)
+        if (it.kind === OPENED && it.number === s.numbers.get(STOCK)) s.stockId = it.id as string
+        if (it.kind === DROPPED && this.#stock === null) throw new Error(`a table dropped on ${this.#config}, where nobody drops one`)
         // A listened notice or a kind 8 item only where an app reads `data`, on `text-key` (2.8) and in rooms:
         // elsewhere nothing listens, so notices hold flags, row and version alone (5.4).
         if (((it.kind === NOTICES && it.listened === true) || it.kind === AGAIN) && this.#config !== 'text-key' && !inRooms(this.#config) && !(this.#config === 'still' && this.#o.still.listen !== 'none')) {
@@ -329,7 +341,7 @@ export class Runner {
 
   /** Whether the world binds a name. */
   #binds(name: string): boolean {
-    return name === '#sessions' || CONFIG[this.#config].resources.includes(name) || (name === EXTRA && directs(this.#config))
+    return name === '#sessions' || CONFIG[this.#config].resources.includes(name) || (name === EXTRA && directs(this.#config)) || (name === STOCK && this.#config === 'drop')
   }
 
   /** Takes the world and the line away, so a test may make another runner in its process. */
@@ -448,15 +460,17 @@ export class Runner {
     this.sim.begin(config, seed)
     this.tapes.begin(this.sim, cfg.servers)
     this.#now = this.sim.now()
-    this.#servers = Array.from({ length: cfg.servers }, (_, at): Server => ({ at, life: 0, fill: null, due: null, main: null, app: null, numbers: new Map(), opened: new Set(), lastTurn: -1, marksOut: 0 }))
+    this.#servers = Array.from({ length: cfg.servers }, (_, at): Server => ({ at, life: 0, fill: null, due: null, main: null, app: null, numbers: new Map(), opened: new Set(), stock: null, stockId: '', lastTurn: -1, marksOut: 0 }))
     this.#crashedMarks = 0
     if (this.#o.clients === 'typescript') this.sim.healTicks(callsMethods(config) ? METHODS_HEAL_TICKS : HEAL_TICKS)
     this.#apps = []
+    this.#red = null
+    this.#stock = config === 'drop' && this.#o.clients === 'typescript' ? new Stock((seed & 1n) === 1n) : null
     const E = this.#endpointClass
     this.#endpoints = []
     if (this.#o.clients === 'typescript') {
       if (E === null) throw new Error('world: the endpoints are not loaded')
-      for (let c = 0; c < cfg.clients; c++) this.#endpoints.push(new E(this.sim, config, c, seed, this.#now, (p) => { this.#current = p }, this.#history, this.#o.still))
+      for (let c = 0; c < cfg.clients; c++) this.#endpoints.push(new E(this.sim, config, c, seed, this.#now, (p) => { this.#current = p }, this.#history, this.#o.still, this.#stock))
       // On `churn` and `short`, row `p3` taken away while client 0's hold of it is away (client DESIGN 5.4).
       if (churns(config)) E.takeAway(this.#endpoints)
     }
@@ -503,7 +517,7 @@ export class Runner {
       p.app.tally(this.counts.tally)
       // CL2 (client DESIGN 5.5): each attempt, a write's or a call's, encoded once over all its
       // copies; the lease's register and renews too, which no app made (client DESIGN 5.1).
-      const attempts = this.#history.writes.filter((x) => x.process === p.at && x.stream !== null).length + this.#history.calls.filter((x) => x.process === p.at && x.stream !== null).length + (p.app.judges?.asks.length ?? 0) + (p.app.rooms?.calls.length ?? 0) + p.client.leaseWrites
+      const attempts = this.#history.writes.filter((x) => x.process === p.at && x.stream !== null).length + this.#history.calls.filter((x) => x.process === p.at && x.stream !== null).length + (p.app.judges?.asks.length ?? 0) + (p.app.rooms?.calls.length ?? 0) + (this.#stock?.made(`client ${p.at}`) ?? 0) + p.client.leaseWrites
       if (p.client.tally.encodes !== attempts) throw new Red(`tick ${this.#tick}`, `monitor: CL2: client ${p.at} encoded ${p.client.tally.encodes} times for ${attempts} attempts`)
       // CL3's lane calls and commit objects a run, and CL6, from the client's own counts.
       const f = p.client.folds
@@ -647,6 +661,10 @@ export class Runner {
       if (inRooms(config)) {
         roomsHold(folds, this.#endpoints.flatMap((p) => p.app.rooms ?? []), this.#mirrors(), this.counts.judged)
       }
+      // `no-done-after` and `drop-keeps` (drop.ts).
+      const wrong = this.#stock?.check() ?? null
+      if (wrong !== null) throw new Red(`tick ${this.#tick}`, wrong)
+      this.#stock?.tally(this.counts.stock)
       // `past-exact` (past.ts), over each client's pasts.
       for (const p of this.#endpoints) if (p.app.pasts !== null) pastExact(folds, p.app.pasts.asked, p.watch.subs.filter((s) => s.selector === LOG_READ).length, this.counts.judged)
       // `loop-last` (spec/READS.md, "The world"): each link left open, against the plain fold.
@@ -704,7 +722,7 @@ export class Runner {
     }
     // Nor while a client has a lookup due or out: its next step dials or reads (spec/HEAL.md 5.1).
     if (this.#endpoints.some((p) => p.client.finding())) return false
-    if (!(this.#endpoints.every((p) => p.app.settled()) && this.#servers.every((s) => s.app?.settled() ?? true) && this.sim.openAsks() === 0)) return false
+    if (!(this.#endpoints.every((p) => p.app.settled()) && this.#servers.every((s) => (s.app?.settled() ?? true) && (s.stock?.unsettled() ?? null) === null) && this.sim.openAsks() === 0)) return false
     // On `log`, nor while a reader still open and not paused is below its first SNAP's place (`log-exact`).
     if (this.#endpoints.some((p) => p.readers !== null)) {
       const fold = this.#folds(this.#config).get('orders') as Fold
@@ -834,6 +852,11 @@ export class Runner {
       } else {
         throw new Error(`world: an outside step of kind ${s.kind}`)
       }
+      if (this.#stock !== null) {
+        // Each life but a server's first followed a crash.
+        const crashes = this.sim.count(1)
+        this.#stock.stepped(crashes, crashes - this.#servers.reduce((n, x) => n + Math.max(x.life - 1, 0), 0))
+      }
       this.#derived()
     }
   }
@@ -907,6 +930,7 @@ export class Runner {
         this.counts.waits++
         await macrotask()
       }
+      s.stock?.look(this.#now, this.#healing)
       this.#checkServer(s)
       this.counts.outputs.told += m.told - told
       // Pick 8: the items of a run of one resource's notices are told as one commit, so a step
@@ -958,7 +982,7 @@ export class Runner {
     const extra = this.sim.extra(s.at)
     // The Rust stand-in's clients call no method, so its `totals` has none: with some, their writes are `methods-only`.
     const scripts = this.#o.clients === 'typescript'
-    const methods = !scripts || !callsMethods(this.#config) ? [] : inRooms(this.#config) ? Object.keys(HALL_METHODS) : shares(this.#config) ? [...METHODS, PEEK] : METHODS
+    const methods = !scripts || !callsMethods(this.#config) ? [] : inRooms(this.#config) ? Object.keys(HALL_METHODS) : shares(this.#config) ? [...METHODS, PEEK] : this.#stock !== null ? [...METHODS, PUT] : METHODS
     s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, scripts, s.life, methods, deriving, cfg.points === true, this.#config === 'short', extra === null ? null : START_MS + extra, () => this.sim.wakeOwed(s.at), scripts && this.#config === 'checked')
     this.#apps.push(s.app)
     if (shares(this.#config) || directs(this.#config)) s.app.answered = (name) => this.sim.answered(s.at, [...cfg.resources, EXTRA].indexOf(name))
@@ -972,6 +996,9 @@ export class Runner {
     }
     useMain(main)
     s.app.start()
+    s.stock?.lost()
+    s.stock = this.#stock === null ? null : new StockServer(`server ${s.at} life ${s.life}`, main, new Draw(this.sim.lifeSeed(s.at) ^ 0xd209n), this.#stock, this.#now, () => s.stockId, (text) => { this.#red ??= text })
+    s.stock?.start()
     if (this.#o.readers) {
       s.due = this.#tick + 20
       this.sim.readerDue(s.at, s.due)
@@ -1056,6 +1083,7 @@ export class Runner {
       if (!s.opened.has(n)) throw new Red(`tick ${this.#tick}`, `monitor: open: server ${s.at}: ${name} resolved before the world read kind 10 for resource ${n}`)
     }
     if (app.fault !== null) throw new Red(`tick ${this.#tick}`, app.fault)
+    if (this.#red !== null) throw new Red(`tick ${this.#tick}`, this.#red)
     const fault = this.#derivation?.fault ?? null
     if (fault !== null) throw new Red(`tick ${this.#tick}`, fault)
   }

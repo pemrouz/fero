@@ -53,6 +53,7 @@ import { type Final, MonitorRed, insideFault, rywFault } from './monitor.ts'
 import { type Reads } from './reads.ts'
 import { type Pasts } from './past.ts'
 import { type Rooms } from './rooms.ts'
+import { type StockClient } from './drop.ts'
 import type { Wrote } from './server-app.ts'
 import { PARTS } from './wasm.ts'
 
@@ -249,6 +250,8 @@ export class App {
   rooms: Rooms | null = null
   /** On `past`, its pasts (past.ts); null elsewhere. */
   pasts: Pasts | null = null
+  /** On `drop`, what it does to the table that goes (drop.ts); null elsewhere. */
+  stock: StockClient | null = null
 
   /** On `dirhost`, client 1's: its opens wait until this says the host's machine is killed (spec/HEAL.md 5.1). */
   opensWhen: (() => boolean) | null = null
@@ -750,7 +753,7 @@ export class App {
   }
 
   /** What it does beside its own writes, reads and calls. */
-  #beside(): readonly (Reads | Judges | Rooms | Pasts)[] { return [this.reads, this.judges, this.rooms, this.pasts].filter((x) => x !== null) }
+  #beside(): readonly (Reads | Judges | Rooms | Pasts | StockClient)[] { return [this.reads, this.judges, this.rooms, this.pasts, this.stock].filter((x) => x !== null) }
 
   /** What the heal still waits for of that, or of its links; null with none. */
   #waits(): string | null {

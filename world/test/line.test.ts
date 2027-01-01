@@ -46,7 +46,7 @@ test('each call writes the bytes of its golden tape event', () => {
     ['tape-listen', KIND.listen, listenInput(3, true, [PATH_A])],
     ['tape-listen-off', KIND.listen, listenInput(3, false, null)],
     ['tape-open', KIND.open, openInput('orders', OPTIONS)],
-    ['tape-close', KIND.open, closeInput(300)],
+    ['tape-close', KIND.open, closeInput(300, false)],
     ['tape-sub', KIND.sub, subInput(bytes(0x30, 0, 3, 0, 0, 0, 2, 1, 0))],
     ['tape-sub-end', KIND.sub, subInput(bytes(0x33, 0, 0, 0, 0, 0))],
     ['tape-hand-in', KIND.handIn, handInInput(bytes(1, 2, 3, 4, 5, 9, 9), 5)],
@@ -72,7 +72,7 @@ test('the line over a step passes each call with its kind, its input and the buf
   assert.equal(l.read(1, { form: 'count' }, buf), 7)
   assert.equal(l.listen(1, false, null), undefined)
   assert.equal(l.open('o', bytes(0x08, 0)), 7)
-  assert.equal(l.close(1), undefined)
+  assert.equal(l.close(1, false), undefined)
   assert.deepEqual(calls, [
     { kind: 8, input: [4, 5], buf: null },
     { kind: 11, input: [0xc8, 0x01], buf: 200 },
@@ -111,7 +111,7 @@ test('a call with no form in the bytes is refused before the step', () => {
   refused(() => l.listen(1, true, [bytes(0)]), /field path that does not read \(no step\)/)
   refused(() => l.open('o', bytes()), /hold no value/)
   refused(() => l.open('\ud800', OPTIONS), /well-formed/)
-  refused(() => l.close(NaN), /no varint/)
+  refused(() => l.close(NaN, false), /no varint/)
   assert.equal(stepped, 0)
   // The edges that are taken: a name part of 2^51 - 1, a varint of 2^53 - 1, an empty hand-in.
   assert.equal(l.read(1, { form: 'marks', name: 2 ** 51 - 1 }, buf), 1)
@@ -134,7 +134,7 @@ test('a number of 128 or more is a varint wherever 10.1 draws one, and a name is
   assert.deepEqual([...readInput(1, { form: 'key', keys: many.map(key) }, 1)].slice(0, 7), [1, 1, 1, 0x82, 0x01, 1, 2])
   const paths = many.map(() => PATH_A)
   assert.deepEqual([...listenInput(200, true, paths)].slice(0, 6), [0xc8, 0x01, 1, 0x82, 0x01, 1])
-  assert.deepEqual([...closeInput(128)], [2, 0x80, 0x01])
+  assert.deepEqual([...closeInput(128, false)], [2, 0x80, 0x01])
   assert.deepEqual([...readInput(1, { form: 'marks', name: 2 ** 51 - 1 }, 1)], [1, 1, 5, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x07, 0])
   // A name past one byte a character, with a U+FEFF at the front, which is text (SHAPES 1).
   const name = '﻿é€😀'

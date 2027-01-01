@@ -233,7 +233,7 @@ export const readCall = (kind: number, body: Uint8Array): CallEvent => {
         const from = r.at
         field(() => r.value())
         e = { kind: 'open', name, options: hex(body.subarray(from, r.at)) }
-      } else if (code === 2) e = { kind: 'close', resource: n() }
+      } else if (code === 2 || code === 3) e = { kind: 'close', resource: n(), dropped: code === 3 }
       else return bad('OpenCode')
       break
     }

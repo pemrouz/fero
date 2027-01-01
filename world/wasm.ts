@@ -12,8 +12,8 @@ import { fileURLToPath } from 'node:url'
 /** The repo's root. */
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
-/** The configurations. `lapse`, `text-key`, `reads`, `checked`, `judge`, `grouped`, `past` and `derive-rows` have no world of their own: each runs `base`'s, `reads` `disk`'s, and the last five `methods`' (`rustIndex`). */
-export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'still', 'disk', 'lapse', 'text-key', 'grow', 'heal', 'wipe', 'short', 'quiet', 'directory', 'dirhost', 'pace', 'log', 'reads', 'checked', 'judge', 'grouped', 'past', 'derive-rows', 'shared-root', 'root-gone'] as const
+/** The configurations. `lapse`, `text-key`, `reads`, `checked`, `judge`, `grouped`, `past`, `derive-rows` and `drop` have no world of their own: each runs `base`'s, `reads` `disk`'s, and the last six `methods`' (`rustIndex`). */
+export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'still', 'disk', 'lapse', 'text-key', 'grow', 'heal', 'wipe', 'short', 'quiet', 'directory', 'dirhost', 'pace', 'log', 'reads', 'checked', 'judge', 'grouped', 'past', 'derive-rows', 'drop', 'shared-root', 'root-gone'] as const
 export type ConfigName = typeof CONFIGS[number]
 
 /** The module's worlds, by their index: crates/sim's `FullConfig::ALL` (test/dash.test.ts holds the two equal). */
@@ -59,6 +59,8 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   grouped: { servers: 3, clients: 2, resources: ['orders', 'rooms', 'halls'], scripted: false, derivers: [], world: 'methods' },
   // spec/PAST.md 3: `grouped`'s world, whose clients also ask pasts of it (past.ts).
   past: { servers: 3, clients: 2, resources: ['orders', 'rooms', 'halls'], scripted: false, derivers: [], world: 'methods', ring: 1 << 10 },
+  // spec/DROP.md 7: `methods`' world, whose clients and server lives also open `STOCK`, which any of them drops (drop.ts).
+  drop: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [], world: 'methods' },
   // `derive` with server 0's pause (and a small ring, the Rust half's, which
   // the module gives: `Sim.flowDial`); `cut` with server 1's deriver too.
   behind: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'behind', after: 16 },
@@ -126,6 +128,9 @@ export const directs = (config: ConfigName): boolean => config === 'directory' |
 /** The resource each server life of a directory world opens beside its configuration's, which no client asks. */
 export const EXTRA = 'extra'
 
+/** The table of `drop` beside its configuration's: its clients and server lives write, read and drop it (drop.ts). */
+export const STOCK = 'stock'
+
 /** Whether a configuration's apps churn: remove rows, write a row again before its last write is answered, and set one field. */
 export const churns = (config: ConfigName): boolean => config === 'churn' || config === 'short'
 
@@ -142,7 +147,7 @@ export const runsMethods = (config: ConfigName): boolean => config === 'methods'
 export const inRooms = (config: ConfigName): boolean => config === 'grouped' || config === 'past'
 
 /** Whether a configuration's clients call methods: of `totals`, or in rooms of `halls`. */
-export const callsMethods = (config: ConfigName): boolean => runsMethods(config) || config === 'shared-root' || inRooms(config)
+export const callsMethods = (config: ConfigName): boolean => runsMethods(config) || config === 'shared-root' || config === 'drop' || inRooms(config)
 
 /** How many names a configuration's machines run under. */
 export const namesOf = (config: ConfigName): number => CONFIG[config].names ?? CONFIG[config].servers
@@ -156,10 +161,10 @@ export const OWED: readonly ConfigName[] = ['heal', 'wipe', 'dirhost', 'root-gon
 /**
  * The configurations a bare run and the sweep take: all but `still`, whose seed is 10,000 sets
  * (RECORDER 5.4), `grow`, `short`, `quiet`, `directory`, `pace`, `log`, `reads`, `checked`, `judge`,
- * `grouped`, `past`, `derive-rows` and `shared-root`, until their 1,000 seeds are kept (spec/HEAL.md 5.1, spec/SURFACE.md 5.1,
+ * `grouped`, `past`, `derive-rows`, `drop` and `shared-root`, until their 1,000 seeds are kept (spec/HEAL.md 5.1, spec/SURFACE.md 5.1,
  * spec/LOG.md, spec/READS.md, spec/RULES.md 6, spec/DISK.md 5.1), and those `OWED`.
  */
-export const SEEDED: readonly ConfigName[] = CONFIGS.filter((c) => !['still', 'grow', 'short', 'quiet', 'directory', 'pace', 'log', 'reads', 'checked', 'judge', 'grouped', 'past', 'derive-rows', 'shared-root'].includes(c) && !OWED.includes(c))
+export const SEEDED: readonly ConfigName[] = CONFIGS.filter((c) => !['still', 'grow', 'short', 'quiet', 'directory', 'pace', 'log', 'reads', 'checked', 'judge', 'grouped', 'past', 'derive-rows', 'drop', 'shared-root'].includes(c) && !OWED.includes(c))
 
 /** The Rust half's index of a configuration's world: its own, or that of the world it is made from. */
 export const rustIndex = (config: ConfigName): number => MODULE_WORLDS.indexOf(CONFIG[config].world ?? config)

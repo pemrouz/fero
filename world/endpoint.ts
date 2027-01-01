@@ -21,6 +21,7 @@ import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type
 import { Readers } from './readers.ts'
 import { JUDGED, Judges, judgedOn } from './judge.ts'
 import { Pasts } from './past.ts'
+import { type Stock, StockClient } from './drop.ts'
 import { Rooms } from './rooms.ts'
 import { Reads } from './reads.ts'
 
@@ -127,7 +128,7 @@ export class Endpoint {
   readonly pause: Pause | null
 
   /** Made while the runner has this endpoint current: the client draws its session at once. */
-  constructor(sim: Sim, config: ConfigName, index: number, seed: bigint, now: number, setCurrent: (e: Endpoint | null) => void, history: History, still: Still | null = null) {
+  constructor(sim: Sim, config: ConfigName, index: number, seed: bigint, now: number, setCurrent: (e: Endpoint | null) => void, history: History, still: Still | null = null, stock: Stock | null = null) {
     const cfg = CONFIG[config]
     this.at = cfg.servers + index
     this.#sim = sim
@@ -181,6 +182,8 @@ export class Endpoint {
       this.app.rooms = rooms
       if (config === 'past') this.app.pasts = new Pasts(this.app, this.at, new Draw(mix(mix(eleventh))), judges, rooms)
     }
+    // On `drop`, what it does to `STOCK` draws from a fourteenth.
+    if (stock !== null) this.app.stock = new StockClient(this.app, this.client, this.at, new Draw(mix(mix(mix(eleventh)))), stock, servers)
     // On `log`, its readers draw from a seventh stream, so every other draw stays `base`'s.
     this.readers = config === 'log' ? new Readers(index, () => this.app.handleOf('orders'), new Draw(mix(mix(mix(mix(mix(mix(mix(own))))))))) : null
     this.watch.finds = directs(config)
@@ -234,6 +237,7 @@ export class Endpoint {
       this.client.tick(now)
       this.app.tick(healing)
       if (!healing) this.app.pasts?.tick(now)
+      this.app.stock?.tick(tick, healing)
       this.readers?.tick(tick, now, healing)
       // Client 0's readers draw the tick the world cuts `orders`' log at, once.
       if (this.readers?.cutOwed === true && tick >= this.readers.cutAt) {

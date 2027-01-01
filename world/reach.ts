@@ -8,6 +8,7 @@ import { AGAIN, ANSWERS, CALL, CHECK } from './items.ts'
 import { JUDGE_MUST, ROOMS_MUST, judgedOn } from './judge.ts'
 import { PAST_MUST } from './past.ts'
 import { ROOM_MUST } from './rooms.ts'
+import { STOCK_MUST } from './drop.ts'
 import type { Options } from './options.ts'
 import type { Counts, Runner } from './runner.ts'
 import { type TapeCounts, tapeLine } from './tape.ts'
@@ -181,6 +182,8 @@ const ROWS: readonly Row[] = [
     reach: (x, { counts: { checked: c } }) => never(x, 'checked', c.changes, 'no change held') ?? never(x, 'checked', c.writes, 'no write turned down') ?? never(x, 'checked', c.calls, 'no call turned down') },
   { when: (x) => judgedOn(x.config) !== null && x.client !== null, line: (x, { counts: { judged } }) => letters('judged', x, judged),
     reach: (x, { counts: { judged } }) => zero('judged', x, judged, x.config === 'judge' ? JUDGE_MUST : [...ROOMS_MUST, ...ROOM_MUST, ...(x.config === 'past' ? PAST_MUST : [])]) },
+  { when: (x) => x.config === 'drop' && x.client !== null, line: (x, { counts: { stock } }) => letters('dropped', x, stock),
+    reach: (x, { counts: { stock } }) => zero('dropped', x, stock, STOCK_MUST) },
   { when: (x) => shares(x.config) && x.client !== null, line: (x, { counts: { peeked } }) => `peek ${x.config}: ${peeked} fresh reads answered inside a handler\n`,
     reach: (x, { counts: { peeked } }) => never(x, 'peek', peeked, 'no fresh read answered inside a handler') },
   { when: (x) => readsFresh(x.config) && x.client !== null, line: (x, { counts: { reads } }) => letters('got', x, reads),

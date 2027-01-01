@@ -44,7 +44,7 @@ import { readValue } from '../client/src/codec/value.ts'
 import { ANSWER, ASK } from '../client/src/codec/frame.ts'
 import { RETRY } from '../client/src/codec/code.ts'
 
-export const CHECK = 16, BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, AGAIN = 8, ANSWERS = 9, OPENED = 10, ENDED = 11, FRESH = 12, MORE = 13, WAITS = 15
+export const CHECK = 16, BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, AGAIN = 8, ANSWERS = 9, OPENED = 10, ENDED = 11, FRESH = 12, MORE = 13, WAITS = 15, DROPPED = 17
 
 /** What a take held, for the runner: each item's kind, and what it named. */
 export interface Item {
@@ -237,6 +237,12 @@ export const readItems = (buf: Uint8Array, n: number): Item[] => {
           if (number === 0) fail(at, kind, 'resource number 0')
           r.varint()
           if (!r.done()) fail(at, kind, 'bytes after the time')
+          items.push({ kind, number })
+          continue
+        }
+        case DROPPED: {
+          const number = r.varint()
+          if (number === 0 || !r.done()) fail(at, kind, `resource ${number}, with ${r.left()} bytes after it`)
           items.push({ kind, number })
           continue
         }

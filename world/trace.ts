@@ -17,6 +17,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { type Answer, readAnswer } from '../client/src/codec/answer.ts'
 import { type Ask, readAsk } from '../client/src/codec/ask.ts'
+import { readDropAsk } from '../client/test/server-half.ts'
 import { readDelta, readSnap, readSub } from '../client/src/codec/flow.ts'
 import { ANSWER, ASK, DELTA, HEAD, SNAP, SUB } from '../client/src/codec/frame.ts'
 import { readHello } from '../client/src/codec/link.ts'
@@ -375,9 +376,10 @@ export class Trace {
           const asks: { place: number, ask: number }[] = []
           for (const m of messagesOf(frame, pointed, part?.list)) {
             if (m.verb === ASK) {
-              const a = readAsk(m.flags, m.body)
+              // An ask to drop a table is no write and no call: it has its place in the frame alone.
+              const gone = readDropAsk(m.body), a = gone === null ? readAsk(m.flags, m.body) : gone.ask
               asks.push({ place: m.place, ask: a.ask })
-              this.#ask(at, link, via, a, raw)
+              if (gone === null) this.#ask(at, link, via, a as Ask, raw)
               if (this.real) tookAsk(of, k, link, a.ask)
             } else if (m.verb === SUB) {
               const sb = readSub(m.flags, m.body)
@@ -388,7 +390,7 @@ export class Trace {
           if (part !== null) partOf(of, k, link, frame, asks, part)
           else if (of.threads.length > 1) wholeOf(of, k, link, frame)
         } else if (ev.kind === TAPE.handIn) {
-          for (const x of entriesOf(ev.body)) if (x.verb === ASK) this.#ask(at, x.link + LOCAL, 'hand-in', readAsk(x.flags, x.body), raw)
+          for (const x of entriesOf(ev.body)) if (x.verb === ASK && readDropAsk(x.body) === null) this.#ask(at, x.link + LOCAL, 'hand-in', readAsk(x.flags, x.body), raw)
         } else {
           of.took.push({ at, body: ev.body })
           // A group's open (form 10, 1, or 3 where this server founds the name) names the thread its

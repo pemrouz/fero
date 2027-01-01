@@ -54,7 +54,7 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 | The types | `types.1` | `tools/typecheck.mjs` | [TYPES.md](TYPES.md) | yes |
 | The browser | `ws-listener.1` to `.3`, `browser.1` | `io`; the client | 2.11 | yes |
 | Looking back | `past-reader.1` to `.5`, `derive-rows.1` to `.3` | the client and `flow`; the deriver | [PAST.md](PAST.md); [the deriver's page](../server/derive/DESIGN.md) 2.10 | `past-reader.1` to `.5`, `derive-rows.1` to `.3` |
-| `fero.drop` | `resource-drop.1` to `.3` | the kernel and `io`; the client; a server | [DROP.md](DROP.md) | yes, but for the world `drop` |
+| `fero.drop` | `resource-drop.1` to `.3` | the kernel and `io`; the client; a server | [DROP.md](DROP.md) | yes |
 | `data` 5's part | `data-lens.1`, `.2`, `data-paths.1`, `data-sink.1` to `.4`, `data-store.6`, `.7`, `.9`, `data-views.1`, `data-fixes.1` to `.3`, `data-contract.1`, `.2` | `data`, on its own branch | 2.15 | all but `data-contract.2` and the handler's half of `data-views.1` |
 
 `data-views.1` has two halves: `data` ends the view, and the handler's run ends with its call. The debugger (2.14) adds no rule (V5-65).
@@ -231,7 +231,7 @@ No world but `judge`, `grouped`, `past` and `derive-rows` draws an op, a batch, 
 | `pace` | readers that grant little, a reconnect storm (every client's links cut at one tick), credits given back on a retry | `credit`: no link has more out than it granted, but one frame sent when none was (5.19) |
 | `log` | log readers from versions, cursors, counts back and times, below the ring's floor too | `log-exact`: a reader's records are exactly the log's (`past-reader.5`) |
 | `reads` | fresh reads, waits, callbacks and loops ended each way, lingers | `fresh-read`, `loop-last` (spec/READS.md) |
-| `drop` | drops under writes and live links, a home leader killed at each point of the drop, a copy that is down across it, a name opened again | `no-old-row`; `dropped-freed`: every copy frees it within `settle.ms`; `no-done-after`: no ask to a dropped resource is answered `done` once the drop has resolved |
+| `drop` | `methods`', and a table more that clients and server lives write, read, remove and open again under crashes, cuts and lost leaders | `no-done-after`, `no-old-row`, `drop-keeps`, `dropped-freed` ([DROP](DROP.md) 7) |
 
 **`judge`'s frame**, written before its code (`world/judge.ts`). Rooms are `grouped`'s.
 

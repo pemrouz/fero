@@ -12,6 +12,7 @@ import { BACKPRESSURE, MOVED, RETRY, codeName, codeNumber } from '../client/src/
 import { type Place } from '../client/src/codec/cursor.ts'
 import { type Fold, type GroupLog, type PlaceLike, type Rec, type Version, partOf, past } from './log.ts'
 import { type CallbackOp, type CallOp, type DoneOp, type History, type WriteOp } from './history.ts'
+import { STOCK } from './wasm.ts'
 import { type CallTrips, type Picture, type Subscription, type Watch, type WriteTrip, callKey, cl3Of, isStill } from './watch.ts'
 
 /** A red: its monitor, the tick it names where it has one, and its text. */
@@ -798,6 +799,8 @@ export const flowOf = (v: Pick<SeedView, 'folds' | 'nameOf'>, w: Watch): string 
     if (s.fault !== null) throw new MonitorRed('M-flow', p, s.at, `${where}: ${s.fault}`)
     const name = v.nameOf(s.resource)
     if (name === null) throw new MonitorRed('M-flow', p, s.at, `${where}: a SUB of a resource the world does not open`)
+    // Its log goes with it: drop.ts holds what its links show.
+    if (name === STOCK) continue
     const fold = v.folds.get(name)
     if (fold === undefined) throw new MonitorRed('M-flow', p, s.at, `${where}: a SUB of ${name}, whose log the monitors do not read`)
     const log: GroupLog | undefined = fold.logs[s.group]

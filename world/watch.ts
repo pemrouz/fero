@@ -18,6 +18,7 @@ import { ANSWER, ASK, DELTA, END, SNAP, SUB, readFrame } from '../client/src/cod
 import { BACKPRESSURE, DONE, FENCED, MOVED, RETRY } from '../client/src/codec/code.ts'
 import { PARTITION, type Row, type Run, WHOLE, readDelta, readEnd, readSnap, readSub } from '../client/src/codec/flow.ts'
 import { readAsk } from '../client/src/codec/ask.ts'
+import { readDropAsk } from '../client/test/server-half.ts'
 import { readAnswer } from '../client/src/codec/answer.ts'
 import { type Parts, putPosition } from '../client/src/codec/version.ts'
 import { putSteps } from '../client/src/codec/change.ts'
@@ -249,6 +250,8 @@ export class Watch {
 
   #sentOne(link: number, m: { verb: number, flags: number, body: Uint8Array }): void {
     if (m.verb === ASK) {
+      // An ask to drop a table names no stream and no row: drop.ts holds what comes of it.
+      if (readDropAsk(m.body) !== null) return
       const a = readAsk(m.flags, m.body)
       if (this.finds && a.check !== null) this.#checks.set(`${link}/${a.ask}`, a.check.name)
       const key = a.item?.kind === 'write' ? a.item.write.change.rows : []
