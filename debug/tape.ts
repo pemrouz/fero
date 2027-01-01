@@ -110,6 +110,9 @@ const readable = <T>(read: () => T[]): T[] => {
   }
 }
 
+/** Set in the number of a link that is no socket's, but the server's own code's (server/DESIGN.md 2.9). */
+const LOCAL = 2 ** 31
+
 const inputsOf = (kind: number, body: Uint8Array): Input[] => {
   const asked = (link: number, own: boolean, flags: number, body: Uint8Array): Input[] => readable(() => {
     const ask = readAsk(flags, body)
@@ -129,7 +132,7 @@ const inputsOf = (kind: number, body: Uint8Array): Input[] => {
   if (kind === HAND_IN) {
     for (const r = new Reader(body); !r.done();) {
       const link = r.u32(), verb = r.u8(), flags = r.u8(), m = r.take(r.u32())
-      if (verb === ASK) out.push(...asked(link, true, flags, m))
+      if (verb === ASK) out.push(...asked(LOCAL + link, true, flags, m))
     }
   }
   return out

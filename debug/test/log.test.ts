@@ -26,7 +26,7 @@ await fero('chat', { ...at, rows: 'grouped' })
 await fero('seats', { ...at, methods: { take: { at: 'row', async run(who, ctx) {
   if (await ctx.at.get() !== undefined) throw new Error('taken')
   await ctx.at.set({ who })
-}, } } })
+}, }, sit: (who, ctx) => ctx.data.a2.take(who) } })
 await fero('hits', { ...at, methods: {
   hit: { at: 'row', async run(n, ctx) { await ctx.at.set({ n, all: ((await ctx.at.get())?.all ?? 0) + 1 }); return n } },
   again: { at: 'row', async run(n, ctx) { await ctx.at.n.set(n); await ctx.at.also.set(n); return n } },
@@ -152,6 +152,7 @@ test('who asked: a client\'s write or call, by its method\'s name, refused or no
     const seats = await fero('seats', at) as Any, chat = await fero('chat', { ...at, rows: 'grouped' }) as Any
     await seats.data.a1.take('ann')
     await assert.rejects(seats.data.a1.take('bob'), /taken/)
+    await seats.data.sit('cid')
     await chat.batch([{ key: ['r', 'x'], value: { n: 1 } }, { key: ['r', 'y'], value: { n: 2 } }])
     await Promise.all([seats.close(), chat.close()])
     server.child.kill('SIGTERM')
@@ -165,10 +166,12 @@ test('who asked: a client\'s write or call, by its method\'s name, refused or no
       ['seats', 'a1', 'change', 'client', 'take'],
       ['seats', 'a1', 'outcome', 'client', 'take'],
       ['seats', 'a1', 'outcome', 'client', 'take'],
+      ['seats', 'a2', 'change', 'own', 'take'],
+      ['seats', 'a2', 'outcome', 'own', 'take'],
     ])
     for (const l of servers.lines()) assert.deepEqual(servers.story(l).map((h) => h.what), l.table === 'seats' ? ['asked', 'ended', 'logged'] : ['asked', 'logged'], 'one server, which led')
     const ends = servers.lines({ table: 'seats' }).map((l) => servers.story(l).find((h) => h.what === 'ended')!)
-    assert.deepEqual(ends.map(({ code, value }) => [code === 0, value]), [[true, undefined], [true, undefined], [false, 'taken']])
+    assert.deepEqual(ends.map(({ code, value }) => [code === 0, value]), [[true, undefined], [true, undefined], [false, 'taken'], [true, undefined], [true, undefined]])
     assert.ok(servers.lines().every((l) => servers.story(l).every((h) => h.server === dir)))
     servers.close()
   } finally {
