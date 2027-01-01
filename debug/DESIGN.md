@@ -1,6 +1,6 @@
 # The debugger: its design
 
-This page is the design of `fero debug`, the tool that answers "why is this row like this?", for all its stages. Section 1 is what a person sees. Section 3 says what works at which stage. Of it the reader of a server's folder is built ([log.ts](log.ts): the lines, and a row as it was); section 6 says what is next. An early tool that builders run from the repo has its own page ([DEBUGGER.md](../spec/DEBUGGER.md)); its parts move here with their tests.
+This page is the design of `fero debug`, the tool that answers "why is this row like this?", for all its stages. Section 1 is what a person sees. Section 3 says what works at which stage. Of it the library is built: a server's folder read, with no server running ([log.ts](log.ts): the lines, and a row as it was), and a call run again and kept ([again.ts](again.ts)). Section 6 says what is next. An early tool that builders run from the repo has its own page ([DEBUGGER.md](../spec/DEBUGGER.md)); its parts move here with their tests.
 
 What sits beside it:
 
@@ -194,6 +194,8 @@ What one turn told a call reaches it together, since a handler that waits for tw
 - **A row it had written itself** before it first read it says nothing of what was there before, and counts as not read.
 - **No other call runs there**, so a clash with one is not seen again. What the last try read is what the world holds.
 
+**A call that ended its server.** What nothing catches, a throw in a timer or in a promise no one waits for, ends a server's process, as Node.js ends any (SHELL 2.8). The last thing in its recording is then the call that did it, with its argument and the rows it read, though the log may have no line of it. Run again, the throw is named with its place in the app's file; the call is given a moment after its last act for it. A call whose server ended first, by a throw or a kill, is also run on to its end, as with changed code: so a mended one shows that it gets there.
+
 **The code is the app's own file**, as it is now. It is loaded whole, and its open of the call's table gives the methods and the check; no server starts, and the file goes no further than that open. An open before it gives a handle whose every call never ends.
 
 **A call run again never reaches outside.** A handler may charge a card. So the process that runs it opens no connection, looks up no name, starts no program and writes no file. One that tries is stopped, and told with the address it wanted. A handler that catches that goes on, and is held to what it then does. Node's own permission switch keeps files, programs, workers and native code from the process, and what would leave by the network is stopped at each of Node's ways out. This guards against a mistake, not against code written to get out: the code is the app's own, and a saved call holds none. Once outside answers are recorded (`tapes.1`), it gets those.
@@ -204,7 +206,7 @@ What one turn told a call reaches it together, since a handler that waits for tw
 
 A text file, JSON a person can read: the method, its row and argument; in order, what it did and was told; and the rows it read. It holds no key of the server, no address, no other call, and no row the call did not read. Once a server records which code it runs, the file names that too.
 
-It is kept **plain**: the handler's own acts, without what its client added to send them (the copies of an ask, their numbers, where each one went), so a file still runs when a later fero sends the same in another way. A field that is as usual is left out: of the test world's calls, half are under 0.5 KB and nine in ten under 2 KB. Where the plain form does not run the same as the recording, `save` keeps the call whole. A file says its form, and a fero that does not know it says so.
+It is kept **plain**: the handler's own acts, without what its client added to send them (the copies of an ask, their numbers, where each one went), so a file still runs when a later fero sends the same in another way. A field that is as usual is left out: of the test world's calls, half are under 0.5 KB and nine in ten under 2 KB. To know that it runs the same, `save` runs it, in the same kind of process as 2.4's; where the plain form does not, it keeps the call whole. A file says its form, and a fero that does not know it says so.
 
 `save` prints every value the file holds, by name: a field's own, `arg` or `value` for one that is no field, and `row` for a step of a row's key. `--hide <name>` puts a stand-in in place of each value under that name, wherever the call has it, and runs the call again; if it then does something else, it says so, since the value matters to the bug. A stand-in is of the same kind, and a text's is as long, with its letters, digits and signs where they were, so what the handler checks still holds: a card `4242-4242` becomes `0000-0000`. Two values hidden stay two. A text or a number of four characters or more is hidden inside other texts too; what the handler worked out from a hidden value in some other way is in the printed list. A true or false has no stand-in.
 
@@ -256,19 +258,17 @@ The bars are fixed here, before the code.
 2. **Every call the same** ([test/saved.test.ts](test/saved.test.ts) and [test/real.test.ts](test/real.test.ts)). On `methods` traces and a real run with a kill, each call that reads no clock of its own runs again the same, and so it does saved to a file, in a new process that has nothing else. On the real run a call cut out of the folder alone is the one cut out of a replay of the whole life; and out of the same recording in files of 20 kB, the one cut from the file it came up in on. For methods that act alone, each try of each call, checks byte for byte.
 3. **A change is caught** ([test/real.test.ts](test/real.test.ts)). A planted change in a handler makes exactly the calls it touches differ, and no other.
 4. **Watching costs nothing.** On a steady load with the debugger attached every other 4 seconds, the calls a second and the p99 with it are within 3 % of those without, on the laptop. A live line is at most 250 ms late.
-5. **Never outside.** A handler that fetches, opens a socket, sends a packet, starts a program or writes a file is stopped when run again, and a listener planted beside it hears nothing.
+5. **Never outside** ([test/again.test.ts](test/again.test.ts)). A handler that fetches, opens a socket, sends a packet, starts a program or writes a file is stopped when run again, and a listener planted beside it hears nothing.
 6. **What a saved call holds** ([test/real.test.ts](test/real.test.ts), [test/saved.test.ts](test/saved.test.ts)). No byte of the server's seed or keys, and no value of another call planted beside it. A hidden value is nowhere in the file.
-7. **The last call.** A call that throws where nothing catches it is on the recording its server left.
+7. **The last call** ([test/ended.test.ts](test/ended.test.ts)). A call that throws where nothing catches it is on the recording its server left. Cut out of that folder and run again, it throws the same, and with the mended code it does not.
 
 ## 6. Order of work
 
 1. **D1, one library.** `debug/` with the folder source: the list with no replay, a story, a row; the early tool's tests kept. *Built.*
-2. **D2, calls.** A call cut out of a recording, run again, saved; changed code; nothing outside. It needs the methods in full, and tries need methods that act alone.
+2. **D2, calls.** A call cut out of a recording, run again, saved; changed code; nothing outside. *Built.*
 3. **D3, the command.** `fero debug` on folders, running ones and saved calls, `watch`, `--json`. The words are settled with the owner first.
 4. **D4, a long life.** RECORDER 2.13 step 4: a replay from a restart point. A call needs none.
 5. **D5, far away.** With the network stage.
-
-D1 waits for nothing.
 
 ## 7. Open points
 
