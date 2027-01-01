@@ -30,7 +30,7 @@ the effects first.
 | Input | What flow does |
 |---|---|
 | `Loaded` | The fold holds every committed entry: the group's slots and each one's applied sequence. Nothing is served before it. |
-| `Unloaded` | The fold held nothing and begins to take a save's rows, which flow does not see: every subscription of the group ends `retry`, and nothing is served until `Loaded` comes again. |
+| `Unloaded` | The fold begins to take a save's rows, which flow does not see: every subscription of the group ends `retry`, its ring is let go, since the rows may be far past it, and nothing is served until `Loaded` comes again. |
 | `Sub` | A `SUB`'s checks, then where it joins (below). |
 | `End` | Drops the subscription and what waits on it (`subscribe.27`). |
 | `Applied` | Opens the batch with the kernel's read mark when Node passes one, or reads it once; notes each slot it touched and that slot's last sequence (`positions.1`), puts it in the group's ring, and gives it to every live subscription of the group (`subscribe.6`): on the local link at once, a remote one from the ring at a seal. Raft's empty entry is skipped, and so is a batch of system records alone, the home group's first entry, which no reader sees (spec/HEAL.md 2.3), and an index at or below the last one applied. |

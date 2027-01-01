@@ -192,8 +192,8 @@ pub enum Input<'a> {
     /// save loaded gives none. Nothing is served before it (`subscribe.1`,
     /// `subscribe.4`).
     Loaded { group: GroupNo, applied: u64, slots: &'a [u16], seqs: &'a [u64] },
-    /// The fold, which held nothing, begins to take a save's rows, which
-    /// come in no `Applied`: every subscription of the group ends `retry`,
+    /// The fold begins to take a save's rows, which come in no `Applied`:
+    /// every subscription of the group ends `retry`, its ring is let go,
     /// and nothing is served until `Loaded` comes again.
     Unloaded { group: GroupNo },
     /// A `SUB`, read strictly, for a group Node holds.

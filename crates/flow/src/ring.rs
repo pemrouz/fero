@@ -266,6 +266,12 @@ impl Ring {
         Ring { entries: VecDeque::new(), next: 0, bytes: Cell::new(0) }
     }
 
+    /// Lets every entry go; the numbers go on.
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.bytes.set(0);
+    }
+
     /// The number the next entry takes: one past the last entry's.
     pub(crate) fn end(&self) -> u64 {
         self.next

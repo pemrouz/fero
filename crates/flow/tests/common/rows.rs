@@ -41,6 +41,8 @@ pub const ROWS: Table = &[
     ("bad_batch_ends_the_group", bad_batch_ends_the_group),
     ("gap_raises_the_floor", gap_raises_the_floor),
     ("unloaded_serves_nothing_until_loaded", unloaded_serves_nothing_until_loaded),
+    ("unloaded_lets_its_ring_go", unloaded_lets_its_ring_go),
+    ("entries_past_a_save_come_before_it_is_loaded", entries_past_a_save_come_before_it_is_loaded),
     ("loaded_past_seen_raises_the_floor", loaded_past_seen_raises_the_floor),
     ("ring_cap_drops_the_oldest", ring_cap_drops_the_oldest),
     ("spliced_frame_is_the_whole_frame", spliced_frame_is_the_whole_frame),
@@ -694,6 +696,38 @@ fn unloaded_serves_nothing_until_loaded() -> Result<(), String> {
     load(&mut l, &[(a, 5)]);
     same("floors", l.floors(G), vec![(a, 5)])?;
     same("loaded", ended(&log_sub(&mut l, 3, &[(a, 5)])), vec![])
+}
+
+/// A fold that held rows takes a save's, and then the entries after it, which
+/// come before it is loaded: the first of them follows the save, not the last
+/// entry before it, and a reader from before the save gets a picture.
+fn entries_past_a_save_come_before_it_is_loaded() -> Result<(), String> {
+    let (mut l, a, b) = (links(), slot("u1"), slot("u2"));
+    load(&mut l, &[(a, 0), (b, 0)]);
+    apply(&mut l, &u1(1, T));
+    let mut fx = Effects::new();
+    l.step(Input::Unloaded { group: G }, &mut fx);
+    let after = apply_at(&mut l, &u1(4, T), 9);
+    same("faults", after.list.iter().filter(|e| matches!(e, Effect::Fault { .. })).count(), 0)?;
+    l.step(Input::Loaded { group: G, applied: 9, slots: &[a, b], seqs: &[4, 5] }, &mut fx);
+    same("floors", l.floors(G), vec![(a, 3), (b, 5)])?;
+    same("a cursor", kinds(&part_sub(&mut l, L1, 1, "u1", &[(a, 1)])), vec!["picture"])
+}
+
+/// A fold that held rows takes a save's, far past them: a reader whose
+/// place, or whose cursor, is between the two gets a picture, never the
+/// batches after the save alone.
+fn unloaded_lets_its_ring_go() -> Result<(), String> {
+    let (mut l, a, b) = (links(), slot("u1"), slot("u2"));
+    load(&mut l, &[(a, 0), (b, 0)]);
+    apply(&mut l, &u1(1, T));
+    let mut fx = Effects::new();
+    l.step(Input::Unloaded { group: G }, &mut fx);
+    same("ring", l.ring(G), (0, 0))?;
+    l.step(Input::Loaded { group: G, applied: 9, slots: &[a, b], seqs: &[1, 5] }, &mut fx);
+    same("a place", kinds(&sub(&mut l, L1, 1, Some(1))), vec!["picture"])?;
+    same("a cursor", kinds(&part_sub(&mut l, L1, 2, "u1", &[(a, 0)])), vec!["picture"])?;
+    same("floors", l.floors(G), vec![(a, 1), (b, 5)])
 }
 
 /// A `Loaded` past what flow saw raises the floor to it.

@@ -324,11 +324,18 @@ impl Links {
     }
 
     /// Every subscription of the group ends `retry`, as each that comes does
-    /// until it is loaded again.
+    /// until it is loaded again. Its ring is let go: what the fold holds next
+    /// may be far past it, and no reader goes from one to the other. The next
+    /// entry applied is the one after the save, whichever that is.
     pub(crate) fn unload(&mut self, no: GroupNo, fx: &mut Effects) {
         let Some(g) = self.groups.get_mut(&no) else { return };
         g.loaded = false;
+        g.applied = None;
         g.held.clear();
+        g.ring.clear();
+        for list in [&mut g.floor, &mut g.lost] {
+            list.copy_from_slice(&g.seen);
+        }
         let members: Vec<(LinkId, u64)> = core::mem::take(&mut g.members).into_iter().collect();
         for (link, sub) in members {
             self.drop_sub(link, sub);
