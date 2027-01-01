@@ -134,7 +134,7 @@ So a hold's look costs about 1 µs, and only a round with many hundreds of group
 
 **Gone** (the round's look of the segment fails): `data/` was deleted or moved. The server stops whole, since its log has no name and a table it took again would be written into a deleted file *(modelled: `ShareWipe.tla`, 9 steps without the stop)*. The stop, `dir-held`, says which file went: the log file, or the record (2.2). If only one table's folder went, the log still has its name, so only that table is lost.
 
-**A clean stop** flushes, then appends "let go" to each highest hold it has, with the chain number where its own lines stop, flushes those, and only then deletes its record `#log/<word>`, last. A start with no record is gone (2.2, 2.8). The next server takes at once, with no wait for a lease. The hold itself stays: deleted, the numbers would start again. The same "let go" line, with where the lines stop, ends a table a server lets go while it runs on (the tidier; later the hand-over), so no open range is left over its own log.
+**A clean stop** flushes, then appends "let go" to each highest hold it has, with the chain number where its own lines stop, flushes those once every one is written, and only then deletes its record `#log/<word>`, last. A start with no record is gone (2.2, 2.8). The next server takes at once, with no wait for a lease. The hold itself stays: deleted, the numbers would start again. The same "let go" line, with where the lines stop, ends a table a server lets go while it runs on (the tidier; later the hand-over), so no open range is left over its own log.
 
 **A hung holder that wakes** may write more lines into its own files. No `start` names them, and its next look ends the group or the server. The client sends the write again; the write's id keeps it from counting twice.
 
@@ -223,19 +223,19 @@ One server start holds a table. Every other start of the root whose app opened i
 
 ### 2.14 The servers of a root share its groups
 
-*D3. Built: a group held alone. Fixed here, not built: the share, and the move of a group from a live holder; until then whoever finds a group free takes it at once.*
+*D3. Built: a group held alone, and who takes one that is free. Fixed here, not built: the move of a group from a live holder, which the share's third step asks for.*
 
 **Why.** App code, as a row's method or a guard, runs on the one main thread of the server that leads the group. With every group on one server, the others of its root only read along. *(Measured, cloud box, four cores, clients on the same box: three resources whose row methods each run 200 µs of app code took 4,117 calls a second on one server and 8,521 with one on each of three. Plain writes never reach a main thread; with every core busy they lost 16 %, to three logs flushed in place of one.)*
 
 **A group is held alone.** Each group is taken, looked at, lost and let go by itself (2.3 to 2.6), and is held or followed here whatever the table's other group is; only founding takes a table whole (2.10). A take of any group but 0 reads the table's id from group 0's newest `start`, which keeps it for good. One thread a table does its takes, and each of its passes takes every group that is free, so a start that takes them all reads the log once. A group whose take is refused, or whose lines do not read, is broken by itself (2.3); two groups share the lines of one log, so a bad row breaks each group read over it, and ends the follow of each group that comes to it.
 
-**The share** says which server start should hold each group. It is a pure function of what every start of the root can read: which starts are live (2.2), and who holds each group.
+**The share** says which server start should hold each group. It is a pure function of what every start of the root can read: which starts live, and who holds each group. A start counts while it looks live (2.2) and runs in this boot; a group's holder is known to each start that has the table open, since it holds the group or waits for its holder (2.10), so the share asks the disk for the starts' records alone, and counts the groups of the tables it has open.
 
 1. A group whose holder lives stays where it is.
-2. Each group with no live holder goes, in the order of their names, to the live start that has the fewest so far, the lower word first.
+2. Each group with no live holder goes, in the order of their names, to the live start that has the fewest so far, the lower word first. The start that let a group go is no longer one that counts, for that group and for what it still holds: it stops, and the rest of its groups come next.
 3. Once the starts have been the same for `settle.ms` (30 s; HEAL 2.6), and while one start has at least two groups more than another, the last by name of the one with the most, the higher word first, goes to the one with the fewest, the lower word first.
 
-Every start works it out alone, and from the same files they come to the same answer. A start that reads a moment later may come to another; then two take one group, which costs a take and never a write (2.10), or none does, and the wait below ends. Step 3 stops by itself: each move brings the two nearer, and a difference of one is left.
+Every start works it out alone, and comes to the same answer: for all the free groups at once, when it finds the first of them free, from the holders it knew until then, and it keeps to that while the starts stay the same, whoever takes which first. One that knew less may come to another answer; then two take one group, which costs a take and never a write (2.10), or none does, and the wait below ends. Step 3 stops by itself: each move brings the two nearer, and a difference of one is left.
 
 **When a holder goes**, the start that the share names for a group takes it at once. Any other waits 50 ms first *(fixed: a start that runs makes its hold within a few ms, and from then on the group has a live holder; one named that is frozen, or that never opened the table, costs the wait and no more)*. So the groups of a server that stops are spread over those left, and none of them moves twice; a roll moves only what it must.
 
