@@ -1,7 +1,7 @@
 // The theatre's seats: one is held for ten minutes, and is free again if nobody pays by then.
 import { fero } from '../../server/index.ts'
 
-export interface Seat { by: string, paid: boolean }
+type Seat = { by: string, paid: boolean }
 
 /** Opens the seats on this server: server.ts calls it, and so does each test. */
 export const openSeats = () => fero.of<Seat>()('seats', {
@@ -24,3 +24,6 @@ export const openSeats = () => fero.of<Seat>()('seats', {
     },
   },
 })
+
+/** What a client needs to know: the seats, and the methods. */
+export type Seats = Awaited<ReturnType<typeof openSeats>>

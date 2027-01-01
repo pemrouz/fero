@@ -931,6 +931,11 @@ fn one_order(order: &str) -> Result<(), String> {
     let word = hold_word(r, TABLE, 0, 1)?;
     let w = Writer::new(&a.host, TABLE, FIRST, 0);
     check!(turn(&[&a], 10_000, || w.count() >= 5), "A answers {} of 5 writes", w.count());
+    // The lease's thread looks at the holds too, after each of its touches
+    // (`dir-lease.8/rest`). It is held in one, so each stat below is the
+    // journal's.
+    let touch = d.pause(&[Op::ReadSmall], &word);
+    check!(turn(&[&a], 2_000, || touch.try_arrived()), "A's lease thread never came to a touch");
     let flush = d.pause(&[Op::SyncData], &format!("{word}-*"));
     check!(turn(&[&a], 2_000, || flush.try_arrived()), "A's journal never came to a flush");
     let before = answered_by_now(&a, &w);
@@ -955,7 +960,7 @@ fn one_order(order: &str) -> Result<(), String> {
         let Some(p) = look.take() else { continue };
         let next = d.pause(&[Op::FileIdOf], "hold-*");
         p.go();
-        if turn(&[&a], 1_000, || next.try_arrived()) {
+        if turn(&[&a], 1_000, || next.try_arrived() || !leads(&a.s)) && leads(&a.s) {
             look = Some(next);
         }
     }

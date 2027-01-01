@@ -15,7 +15,7 @@ const typing = (await fero<Member>('typing')).data
 const waiting = new Set<Promise<unknown>>()
 /** Does a write, and again if this process stood still so long that the servers gave it up. */
 const write = (make: () => Promise<unknown>): Promise<unknown> => {
-  const again = (): Promise<unknown> => make().catch((e: any) => { if (e.code === 'lapsed') return again(); throw e })
+  const again = (): Promise<unknown> => make().catch((e) => { if (e.code === 'lapsed') return again(); throw e })
   const answer = again().finally(() => waiting.delete(answer))
   waiting.add(answer)
   return answer
