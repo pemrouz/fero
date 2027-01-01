@@ -178,7 +178,7 @@ In this order, all of them:
 
 In D1 a server takes a table's group 0 first, and only group 0's holder takes the others, with no wait, since nobody else has a right to them; who loses group 0 lets the others go. A judgment says only when to take (2.2), so a take from a live start costs a take and never a write *(modelled: `Share.tla`, whose takes come at any moment)*. A second group would need the table's id, which only group 0's log has, and a half-held table is a state nothing needs yet. So the kernel closes a whole table, as now, and a group's own close comes with D3.
 
-**An open that waits.** A server that can follow the holder has its open answered at once, and is a follower (2.13). Where it cannot, as beside lines that do not read or a root from another computer, an open of a table that a live server holds waits, and says who holds it, by its address; it takes the table the moment that server stops or dies, and its open then goes on. A client asking the second server is told `moved`. How: the waiting take reads the holder's address from its record and hands it to the kernel thread whose open waits (a hand-off, SHAPES 10.4), which says that the open waits (kind 15, each time the holder is another; the server's log and health then name that one, server/DESIGN.md 2.10) and answers a client's check of that name, not open here, `moved` with the address in place of `retry` *(the builder's pick)*. The `moved` carries the first wait an early `retry` has (HEAL 2.13), so a client that two servers send to each other never asks in a loop with no wait; and an address that is this server's own, as the record of a dead start moved here from another computer may hold, sends nobody anywhere: the answer is `retry`. A name whose id the start read at boot opens at once, before its take is judged; when that take then waits, the table is told lost to its kernel threads, with the holder's address, and from there on it is a lost table that waits (2.6). D3 adds the hand-over, a group at a time, with this rule: a server that takes another group reads the table's id from group 0, flushes what it read, and looks at group 0's highest hold once more.
+**An open that waits.** A server that can follow the holder has its open answered at once, and is a follower (2.13). Where it cannot, as beside lines that do not read or a root from another computer, an open of a table that a live server holds waits, and says who holds it, by its address; it takes the table the moment that server stops or dies, and its open then goes on. A client asking the second server is told `moved`. How: the waiting take reads the holder's address from its record and hands it to the kernel thread whose open waits (a hand-off, SHAPES 10.4), which says that the open waits (kind 15, each time the holder is another; the server's log and health then name that one, server/DESIGN.md 2.10) and answers a client's check of that name, not open here, `moved` with the address in place of `retry` *(the builder's pick)*. The `moved` carries the first wait an early `retry` has (HEAL 2.13), so a client that two servers send to each other never asks in a loop with no wait; and an address that is this server's own, as the record of a dead start moved here from another computer may hold, sends nobody anywhere: the answer is `retry`. A name whose id the start read at boot opens at once, before its take is judged; when that take then waits, the table is told lost to its kernel threads, with the holder's address, and from there on it is a lost table that waits (2.6).
 
 **A root that came from another computer.** The record of its last holder names that computer, and a start on another machine is never judged dead (2.2), so each open here waits for good. That is the rule, not a fault: from here nobody can tell a server that stopped from one that runs on there with the same folder. The line in the server's log names the holder: its address, its computer (the machine id) and its record, `data/#log/<word>`. A person who knows that server is gone deletes that one file. A start with no record is gone (2.6), so the take goes on at its next poll, with every line the old start wrote; and if the old server did run after all, it finds its record gone at its next touch and stops (2.2).
 
@@ -218,6 +218,34 @@ One server start holds a table. Every other start of the root whose app opened i
 **A fresh read by its app** (server/DESIGN.md 2.13) asks the holder for each group's read index on that link, as a Raft follower asks its leader (SHAPES 7.4). The holder asks its own copy, looks as it does for a read of its own (2.5), and gives the asker's context back with the index; the point is reached once the follower has applied that far, so it waits for one trip over the link and for the holder's lines. With no link to the holder up it ends not reached at once, as with no leader known. The log's end would do for an answer only while the holder alone votes.
 
 **Lines that do not read**, with a later file after them or in a file that is gone, end the restore as a loss does, and the table is followed no more: its open waits as 2.10 says, and what the damage comes to is its take's to judge (2.3), once it holds the table.
+
+### 2.14 The servers of a root share its groups
+
+*D3: fixed here, not built. Until then 2.10 stands: one server holds a whole table.*
+
+**Why.** App code, as a row's method or a guard, runs on the one main thread of the server that leads the group. With every group on one server, the others of its root only read along. *(Measured, cloud box, four cores, clients on the same box: three resources whose row methods each run 200 µs of app code took 4,117 calls a second on one server and 8,521 with one on each of three. Plain writes never reach a main thread; with every core busy they lost 16 %, to three logs flushed in place of one.)*
+
+**A group is held alone.** Each group is taken, looked at, lost and let go by itself (2.3 to 2.6), and is held or followed here whatever the table's other group is. Only founding takes a table whole: the start that takes group 0 with no `start` in it takes the others at once, under its own candidate, since nobody else knows the id. Any other take of a group with no `start` reads the id from group 0's newest one, and waits until that says it is kept. It flushes what it read, and looks at group 0's highest hold once more before it writes its own `start`.
+
+**The share** says which server start should hold each group. It is a pure function of what every start of the root can read: which starts are live (2.2), and who holds each group.
+
+1. A group whose holder lives stays where it is.
+2. Each group with no live holder goes, in the order of their names, to the live start that has the fewest so far, the lower word first.
+3. Once the starts have been the same for `settle.ms` (30 s; HEAL 2.6), and while one start has at least two groups more than another, the last by name of the one with the most, the higher word first, goes to the one with the fewest, the lower word first.
+
+Every start works it out alone, and from the same files they come to the same answer. A start that reads a moment later may come to another; then two take one group, which costs a take and never a write (2.10), or none does, and the wait below ends. Step 3 stops by itself: each move brings the two nearer, and a difference of one is left.
+
+**When a holder goes**, the start that the share names for a group takes it at once. Any other waits 50 ms first *(fixed: a start that runs makes its hold within a few ms, and from then on the group has a live holder; one named that is frozen, or that never opened the table, costs the wait and no more)*. So the groups of a server that stops are spread over those left, and none of them moves twice; a roll moves only what it must.
+
+**Moving a group from a live holder** is a hand-over, so that no ask is cut off. The start the share names asks the holder by `TRANSFER` (SHAPES 7.4), on the link it has as its follower (2.13), once it has read that group to its end; one such ask at a time, and the next once it holds the group. This is the hand-back's ask (HEAL 2.6), with the same wait before it. The holder then:
+
+1. takes no new ask for the group: each is told `moved`, to the asker;
+2. waits until every call it runs at the group has ended, and every row it wrote is flushed and answered;
+3. lets the group go (2.6) and follows it.
+
+The asker takes the group as after a clean stop, its rows in memory. A holder not done within `election.ms` takes asks again, keeps the group, and forgets the `TRANSFER`. A clean stop does the same for every group it holds, with no ask, and the share says who takes each.
+
+**Where other computers vote**, a group's hold is a voter's copy, and moving it restarts that voter. That waits for several machines (6): until then a holder that is not the group's only voter refuses the ask.
 
 ## 3. Bytes
 
@@ -299,7 +327,7 @@ The `dir-lease` family is said again of holds, in place: `.1` (a hold made in on
 - **D2.** Saves into `rows/`, built. Left: a save sent to another computer, the delete rule, the tidier for tables nobody opens.
 - **D4, built but for its use.** A server that waits follows the holder in memory (2.13), so several servers share one root. Left: `fero run` and `hosts` on one root.
 - **Once a computer has one root** (D4): founding by the take, and `objects/` goes (2.9).
-- **D3.** Handing a group to another server of the root, one at a time, and the client following it: it spreads the work, and nothing waits for it.
+- **D3.** The servers of a root share its groups (2.14), in four parts, each green alone: a group taken, looked at, lost and let go by itself; the share, and who takes first when a holder goes; the hand-over from a live holder; the test world's shared root with a hold a group, and its eighth clause: once calm for `settle.ms`, no live server of the root holds two groups more than another, and no hand-over ended an ask `unknown`.
 - Then several machines, each with its own root.
 - Later, after several machines: the disk form run as a program of its own, so that every copy can be read with no app running.
 
@@ -307,5 +335,4 @@ The `dir-lease` family is said again of holds, in place: `.1` (a hold made in on
 
 1. A copied root (2.12). Before several machines.
 2. How many groups a table starts with. Measure open time, memory and idle cost at 2, 6 and 12 groups a table, with ten tables open. If 6 costs little it is the builder's pick, with a line to the owner; if it costs much, it is the owner's, with the numbers. The test world keeps 2, with one setting at 6.
-3. Who gives a group to a joining server, and how a save does not move every group away and back (D3).
 4. Two roots on one computer named in one `hosts` list, once the store goes (2.9): refused at the start, or founding only at the root named first. Before the store goes.
