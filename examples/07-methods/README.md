@@ -40,3 +40,6 @@ fero call shop tea fill 5
   server's own write, or the end of a ttl. So keep to the row, and send no mail from it.
 - It reads and writes its own row only. For more than one, declare a plain function: it runs on the
   whole table, and calls the methods of the rows.
+- `export type Shop = typeof shop` is all a client needs to know the rows and the methods, so
+  `tea.sell('two')` does not compile. TypeScript works the methods out by itself, and is told only
+  what a row holds: `fero.of<Goods>()`, and then the call as ever.

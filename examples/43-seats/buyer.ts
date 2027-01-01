@@ -1,22 +1,23 @@
 // One buyer: node buyer.ts <name>. Type hold A1 A2, then pay, drop, or more for more time.
 import readline from 'node:readline'
 import { fero } from '../../server/index.ts'
+import type { Show } from './server.ts'
 
 const who = process.argv[2] ?? 'ann'
-const shows: any = await fero('shows')
-const holds: any = await fero('holds')
+const shows = await fero<Show>('shows')
+const holds = await fero('holds')
 
-let plan: any = {}
+let plan: Show = {}
 let seats: string[] = []
 let hold = ''
 
 // The plan, again at each change: - is free, ann? is held by ann, ann is sold to ann.
-shows.data.hamlet.connect((row: any = {}) => {
+shows.data.hamlet.connect((row = {}) => {
   plan = row
-  console.log(Object.entries<any>(plan).map(([seat, s]) => `${seat} ${s.hold ? `${s.hold.split(' ')[0]}?` : s.sold ?? '-'}`).join('  '))
+  console.log(Object.entries(plan).map(([seat, s]) => `${seat} ${s.hold ? `${s.hold.split(' ')[0]}?` : s.sold ?? '-'}`).join('  '))
 })
 
-const holding = () => Object.values<any>(plan).some((s) => s.hold === hold)
+const holding = () => Object.values(plan).some((s) => s.hold === hold)
 
 /** Changes all my seats, or none: each one must still be `from`. */
 const change = (from: object, to: object) =>

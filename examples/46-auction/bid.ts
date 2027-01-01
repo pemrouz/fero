@@ -1,9 +1,10 @@
 // Bids on a lot: node bid.ts <who> <lot>. Type an amount and Enter.
 import readline from 'node:readline'
 import { fero, FeroError } from '../../server/index.ts'
+import type { Lots } from './server.ts'
 
 const [who = 'ann', lot = 'teapot'] = process.argv.slice(2)
-const lots: any = await fero('lots')
+const lots = await fero<Lots>('lots')
 
 const bid = async (amount: number): Promise<string> => {
   try {

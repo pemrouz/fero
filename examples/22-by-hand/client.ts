@@ -2,7 +2,7 @@
 import { fero, op } from '../../server/index.ts'
 
 const hosts = ['127.0.0.1:26221', '127.0.0.1:26222', '127.0.0.1:26223']
-const shop: any = await fero('shop', { project: 'market', hosts })
+const shop = await fero('shop', { project: 'market', hosts })
 
 const { value } = await shop.data.visits.set(op.incr(1))
 console.log(`visits: ${value}`)

@@ -1,8 +1,8 @@
 // Tells every change to the stock since it last ran.
 import { fero } from '../../server/index.ts'
 
-const stock: any = await fero('stock')
-const places: any = await fero('places')
+const stock = await fero('stock')
+const places = await fero('places')
 
 const from = (await places.data.news.get()) ?? 'earliest'
 const changes = stock.data.changes({ from, to: 'latest' })
