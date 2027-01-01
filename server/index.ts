@@ -7,14 +7,14 @@ import { fero as open } from './open.ts'
 import { spawn } from './spawn.ts'
 import type { Fero } from './types.ts'
 import { derive } from './derive/index.ts'
-import { world } from './test-world/world.ts'
+import { type WorldOpts, world } from './test-world/world.ts'
 import { now } from '../client/src/world.ts'
 import { idBytes, idText } from '../client/src/id.ts'
 
 const openIt = (name: string, opts?: Readonly<Record<string, unknown>>): Promise<unknown> => open(name, opts)
 
 /** `fero(name, opts)`, the open, with `of`, `spawn`, `derive`, `now`, `id` and `world` on it. */
-export const fero = Object.assign(openIt, { of: () => openIt, spawn, derive, now, id: () => idText(idBytes()), world }) as unknown as Fero
+export const fero = Object.assign(openIt, { of: () => openIt, spawn, derive, now, id: () => idText(idBytes()), world: (opts?: WorldOpts) => world(opts) }) as unknown as Fero
 export { FeroError } from '../client/src/error.ts'
 export { op, type Op } from '../client/src/op.ts'
 export type { Fero, Served, ServedStream, ServerClusterValue } from './types.ts'
