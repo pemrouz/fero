@@ -124,17 +124,16 @@ export interface Held {
   readonly dropped: boolean
 }
 
-/** This process's own removal of a table: where that is open, and whether the removal knows that table yet. `over` is told as kind 17 closes it here, of what `rest` gave. */
-interface Removal { at: Res, named: boolean, readonly over: (rest: Promise<void> | null) => void }
+/** This process's own removal of a table: where that is open, whether the removal knows that table yet, and its `end`, for its caller. `over` is told as kind 17 closes the table here, of what `rest` gave. */
+interface Removal { at: Res, named: boolean, readonly end: Promise<void>, readonly over: (rest: Promise<void> | null) => void }
 
 /** A resource this life opened (call 8). */
 interface Res extends Held {
   /** Call 8's number for it: another once the table its open waited for was removed. */
   number: number
   dropped: boolean
-  /** This process's own removals of its table under way, and the last one made, for an open of the name to wait for. */
+  /** This process's own removals of its table under way: an open of the name waits for them. */
   readonly drops: Set<Removal>
-  drop: Promise<void> | null
   /** Settles once kind 10 names its number; rejects when the life ends first. */
   readonly opened: Promise<void>
   readonly done: () => void
@@ -666,7 +665,6 @@ export class Main {
       this.#shut(r, true)
       if (r.drops.size > 0) {
         const next = this.#make(name)
-        next.drop = r.drop
         for (const d of r.drops) {
           d.at = next
           next.drops.add(d)
@@ -885,22 +883,23 @@ export class Main {
     if (broken !== null) return Promise.reject(broken)
     this.#reacting = true
     const r = this.#byName.get(name) ?? this.#make(name)
-    return r.drop = new Promise<void>((ok, no) => {
-      const d: Removal = { at: r, named: false, over: (rest) => { ok(rest ?? undefined) } }
-      r.drops.add(d)
-      c.drop(name, ['line'], [], timeout, () => { d.named = true }).catch((why: unknown) => {
-        // It went meanwhile, whatever the ask was told.
-        if (!d.at.drops.delete(d)) return
-        no(why)
-        if (d.at.handles === 0 && d.at.drops.size === 0) void this.close(name)
-      })
+    let over: Removal['over'], no: (why: unknown) => void
+    const end = new Promise<void>((ok, fail) => { over = (rest) => { ok(rest ?? undefined) }; no = fail })
+    const d: Removal = { at: r, named: false, end, over: over! }
+    r.drops.add(d)
+    c.drop(name, ['line'], [], timeout, () => { d.named = true }).catch((why: unknown) => {
+      // It went meanwhile, whatever the ask was told.
+      if (!d.at.drops.delete(d)) return
+      no(why)
+      if (d.at.handles === 0 && d.at.drops.size === 0) void this.close(name)
     })
+    return end
   }
 
-  /** This process's own removal of `name` that is under way, or null. */
+  /** The end of a removal of `name` that is under way in this process, or null. */
   dropping(name: string): Promise<void> | null {
-    const r = this.#byName.get(name)
-    return r === undefined || r.drops.size === 0 ? null : r.drop
+    for (const d of this.#byName.get(name)?.drops ?? []) return d.end
+    return null
   }
 
   /** Opens a system resource with no handle and no check: the shell and the world each open `#sessions` this way at a life's start. */
@@ -917,7 +916,7 @@ export class Main {
     const opened = new Promise<void>((ok, no) => { done = ok; fail = no })
     // A system resource's open has no one waiting on it.
     opened.catch(() => {})
-    const r: Res = { name, number, opened, done, fail, ready: false, handles: 0, removals: new Set(), id: null, layout: [], asks, system, backed: null, copy: null, holder: null, broken: null, dropped: false, drops: new Set(), drop: null }
+    const r: Res = { name, number, opened, done, fail, ready: false, handles: 0, removals: new Set(), id: null, layout: [], asks, system, backed: null, copy: null, holder: null, broken: null, dropped: false, drops: new Set() }
     if (!this.#first.has(name)) this.#first.set(name, { rows: asks.rows, options })
     this.#byName.set(name, r)
     this.#byNumber.set(number, r)

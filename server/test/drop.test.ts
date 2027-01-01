@@ -46,10 +46,10 @@ const opens = (line: Script): string[] => line.calls.filter((c: Call) => c.call 
 /** How `p` ended: `done`, or its error's code, outcome and hint. */
 const ended = (p: PromiseLike<unknown>): Promise<string> => Promise.resolve(p).then(() => 'done', (e: FeroError) => `${e.code} ${e.outcome}: ${e.hint}`)
 const AGAIN = (name: string): string => `The table was removed by fero.drop(), and its rows with it. Open ${name} again for a new, empty one.`
-/** The life's client asked what the resource is, by a hint or for a removal: the line answers the last of each, that it is the table of id `id`. */
-const taught = (line: Script, id = 0x5e): [number, Uint8Array][] => [
-  ...line.own().filter((o) => o.ask.kind === 'hint').slice(-1), ...line.drops().filter((d) => d.ask.check !== null).slice(-1),
-].map((o) => [ANSWERS, answerItem(0, answer(o.ask.ask, DONE, { check: { ...layout(), resource: id16(id) } }))])
+/** The life's client asked what the resource is, by a hint or for a removal: the line answers the last of each, or the one at `at`, that it is the table of id `id`. */
+const taught = (line: Script, id = 0x5e, at = -1): [number, Uint8Array][] => [
+  line.own().filter((o) => o.ask.kind === 'hint').at(at), line.drops().filter((d) => d.ask.check !== null).at(at),
+].filter((o) => o !== undefined).map((o) => [ANSWERS, answerItem(0, answer(o.ask.ask, DONE, { check: { ...layout(), resource: id16(id) } }))])
 /** The asks that remove a table, by its id. */
 const asked = (line: Script): DropAsk[] => line.drops().filter((d) => d.ask.check === null)
 
@@ -197,6 +197,31 @@ test('a table whose last handle closes while its removal goes on closes at the r
     assert.match(await p, goes ? /^done$/ : /^timeout unknown/)
     assert.equal(opens(line).at(-1), goes ? `close ${n} dropped` : `close ${n}`)
   }
+}))
+
+test('an open waits for each removal of its table here, whichever was asked last', () => withMain(async ({ line, m, clock, turn }) => {
+  const a = fero('orders', { server: true })
+  await turn([OPENED, opened(1)])
+  const x = await a as ServerOpened
+  const p = ended(drop('orders', { timeout: '20s' })), q = ended(drop('orders', { timeout: '5s' }))
+  await turn()
+  await turn(...taught(line), ...taught(line, 0x5e, 0))
+  clock.now += 6_000
+  await turn()
+  assert.match(await q, /^timeout unknown/)
+  // An open that went on as the last one ended would ask again for ever, and hold the thread.
+  let over = false
+  void ended(m.dropping('orders')!).then(() => { over = true })
+  await settle()
+  assert.equal(over, false, 'the open waits for no removal that is under way')
+  const b = fero('orders', { server: true })
+  await turn([ANSWERS, answerItem(0, answer(asked(line)[0]!.ask.ask, DONE))], [DROPPED, gone(1)])
+  assert.equal(await p, 'done')
+  assert.deepEqual(opens(line).slice(-2), ['close 1 dropped', 'open orders'])
+  await turn([OPENED, opened(2)])
+  assert.deepEqual([await x.close(), opens(line).length], [true, 3])
+  assert.equal(await (await b as ServerOpened).close(), true)
+  assert.equal(opens(line).at(-1), 'close 2')
 }))
 
 test('a call to a table that is open here for its removal alone starts nothing: this server has no methods for it', () => withMain(async ({ line, turn }) => {

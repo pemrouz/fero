@@ -590,7 +590,7 @@ A server's own writes go through one client step object a life, the product's ow
 
 - The resource closes as at its last handle's `close()`, and call 8's close says `dropped`, so that its files go. Each handle and each deriver on it is told.
 - An open that still waits goes on under a new number: it asks for the name again, and gets its next table. So does a removal asked here that had not named its table yet. Kind 10 of the old number, on its way as the table went, is passed over.
-- An open of the name made while a removal goes on here waits for its end.
+- An open of the name made while a removal goes on here waits for its end, each removal's where several do.
 - The last handle's `close()` while a removal goes on here leaves the resource open for it, until it ends or is refused.
 
 #### The server the opens share
