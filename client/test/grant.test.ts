@@ -189,7 +189,8 @@ test('C5: the lease\'s writes are fero\'s own and take no place: a renew goes wh
   assert.equal(lease().length, 2, 'the write to #sessions goes')
   s.tick(1_000)
   await settle()
-  assert.equal(lease().length, 3, 'the renew goes, waiting for no grant')
+  // By its number: the write before it, still with no answer, may go again in that tick.
+  assert.deepEqual([...new Set(lease().map((g) => g.ask.numbers.number))], [1, 2, 3], 'the renew goes, waiting for no grant')
 })
 
 test('C6: behind a write that waits for its grant, an attempt of its stream in another slot goes, though its number there is higher (admission-credits.1)', async () => {
