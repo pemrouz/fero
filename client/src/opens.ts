@@ -44,8 +44,6 @@ export interface Resource {
   /** Its home group's incarnation, from its check's answer: 0 until then. */
   incarnation: number
   routes: Routes | null
-  /** The servers of the layout that refused its check since they last passed it: one each, and it is given up (`elsewhere`). */
-  readonly refusers: Set<string>
   /** Settled as its routes are learned, by `knows`: a log reader made before waits for it. */
   readonly known: Promise<void>
   readonly knows: () => void
@@ -160,7 +158,7 @@ export class Opens {
     const seeds = new Seeds(name, hosts, rendezvous, this.#net.now)
     let knows = (): void => {}
     const known = new Promise<void>((ok) => { knows = ok })
-    const res: Resource = { name, seeds, id: ZERO16, incarnation: 0, routes: null, refusers: new Set(), known, knows, rows, said: rows !== null, get depth() { return depthOf(this.rows ??= true) }, learned: false, told: false, late: null, handles: 0, closed: false, failed: null, holds: new Set(), listeners: [], linger: keys.linger, wait: keys.wait, asked: -Infinity }
+    const res: Resource = { name, seeds, id: ZERO16, incarnation: 0, routes: null, known, knows, rows, said: rows !== null, get depth() { return depthOf(this.rows ??= true) }, learned: false, told: false, late: null, handles: 0, closed: false, failed: null, holds: new Set(), listeners: [], linger: keys.linger, wait: keys.wait, asked: -Infinity }
     this.#resources.set(name, res)
     this.#finder.add(seeds)
     this.#hint(res, null)
@@ -192,13 +190,13 @@ export class Opens {
 
   /**
    * Each member of `s`'s resource has failed: every server whose link is up is asked its check. One
-   * that answered before is asked again only where each names itself alone, as the servers that share
-   * a folder do.
+   * that answered before is asked again only where there is one member, as the servers that share a
+   * folder are.
    */
   around(s: Seeds): void {
     const res = this.#resources.get(s.name)
     if (res?.seeds !== s) return
-    const alone = new Set(res.routes?.all()).size === 1
+    const alone = res.routes?.each().length === 1
     for (const link of this.#links.all()) if (link.state === 'up' && !link.directory && (alone || !link.known.has(s.name))) this.check(res, link)
   }
 
@@ -322,7 +320,7 @@ export class Opens {
       copy: h.copies++, callId: 0, timeLeft: span, stage: 0, rows: [], path: [],
     }
     link.ask(head, null, { attempt: null, copy: head.copy, left: false, hint: h })
-    link.checked.add(res.name)
+    link.check(res.name)
   }
 
   /** A link is up: the hints that wait on it go at the next drain. */
@@ -359,7 +357,7 @@ export class Opens {
     }
     // A server that still has one open this client knows was removed is behind the others.
     if (ans.code === DONE && ans.check !== null && this.#gone.has(hexOf(ans.check.resource))) {
-      link.checked.delete(res.name)
+      link.unchecked(res.name, RETRY)
       res.seeds.again()
       return this.#next(h)
     }
@@ -385,9 +383,7 @@ export class Opens {
       if (this.#reads.due()) this.#net.poke()
       return
     }
-    // The check did not pass here, so the next copy on this link carries it (2.2, "A check on every
-    // link"): an id alone would be told `wrong-cluster` for ever, with no verdict.
-    link.checked.delete(res.name)
+    link.unchecked(res.name, ans.code)
     if (hasRetry(ans.code)) {
       // A link's own hint told moved: what waits for it goes to the server named, and asks there.
       if (h.fixed !== null && ans.code === MOVED && ans.where !== null) {
@@ -411,7 +407,7 @@ export class Opens {
     // A link's own hint, refused: each subscription waiting on it stops.
     if (h.fixed !== null) {
       h.state = 'done'
-      this.#reads.refusedCheck(res, link, code, code === WRONG_CLUSTER && this.elsewhere(res, link.address))
+      this.#reads.refusedCheck(res, link, code)
       return
     }
     // `wrong-cluster` drops the address, and the next is tried; once each is dropped, `hosts`
@@ -442,19 +438,6 @@ export class Opens {
     if (!answered(h.res)) this.#failed(h.res, code)
   }
 
-  /**
-   * The server at `address` refused the check of `res` as no table of its own. Gives whether another
-   * server of the layout is still to be asked: this one's app may open it later than the others', as
-   * after a removal, or have closed it alone. Once each has refused it, it is given up.
-   */
-  elsewhere(res: Resource, address: string): boolean {
-    const { refusers } = res
-    refusers.add(address)
-    if (res.routes?.all().some((a) => !refusers.has(a)) === true) return true
-    refusers.clear()
-    return false
-  }
-
   /** Whether `check` names another id than the resource's first check gave (`soft-directory.13`). Off, any id is taken. */
   otherId(res: Resource, check: CheckAnswer): boolean {
     return rule('soft-directory.13', () => res.id !== ZERO16 && !sameBytes(res.id, check.resource), false)
@@ -470,10 +453,9 @@ export class Opens {
     if (res.failed !== null) return []
     res.id = check.resource
     res.incarnation = check.incarnation
-    res.seeds.answered(check)
-    res.refusers.delete(link.address)
     res.routes ??= new Routes(() => { this.#net.pulse.beat() })
-    const fresh = res.routes.learn(check)
+    const fresh = res.routes.learn(check, link.address)
+    res.seeds.answered(res.routes)
     res.knows()
     link.known.add(res.name)
     this.#learned(res, fresh)

@@ -10,7 +10,7 @@ import { FeroError } from '../src/error.ts'
 import { type Ack, type Handle } from '../src/handle.ts'
 import { versionText } from '../src/codec/version.ts'
 import { open } from '../src/index.ts'
-import { answer, codeOf, keyIn, layout, manual, notNow, opened, rejection, Script, sent, settle, settled, slotMate, slotOfAsk, type Any } from './script.ts'
+import { answer, codeOf, keyIn, layout, manual, notNow, nowhere, opened, rejection, Script, sent, settle, settled, slotMate, slotOfAsk, type Any } from './script.ts'
 
 // ---- Done ----
 
@@ -196,13 +196,13 @@ test('a block-90 code from the server: outcome unknown, since a copy left', asyn
   assert.deepEqual(await codeOf(h), ['timeout', 'unknown'])
 })
 
-test('wrong-cluster on any copy: final, and a hole', async () => {
+test('wrong-cluster on any copy: the next server is asked, and the last one\'s is final, and a hole', async () => {
   const { s, f } = await manual()
   const k = keyIn(1)
   const h = f.set([k], 1)
   await settle()
   await notNow(s, s.last(), 142)
-  await answer(s, s.last(), { code: 124 })
+  await nowhere(s, h)
   assert.deepEqual(await codeOf(h), ['wrong-cluster', 'refused'])
   f.set([k], 2)
   await settle()
@@ -216,7 +216,7 @@ test('wrong-cluster on a later copy, after a copy that may have been taken: outc
   s.drop(s.linkTo('b'))
   await settle()
   assert.deepEqual([s.last().address, s.last().ask.copy], ['c', 1])
-  await answer(s, s.last(), { code: 124 })
+  await nowhere(s, h)
   assert.deepEqual(await codeOf(h), ['wrong-cluster', 'unknown'], 'copy 0 left and was never answered')
 })
 
@@ -376,33 +376,38 @@ test('a copy answered not taken clears only itself: after it, a lost copy and a 
   await settle()
   const g2 = s.last()
   assert.equal(g2.ask.copy, 2)
-  await answer(s, g2, { code: 124 })
+  await nowhere(s, h)
   assert.deepEqual(await codeOf(h), ['wrong-cluster', 'unknown'], 'copy 1 left with no answer, so it may have been taken')
 })
 
-test('a wrong-cluster to an ask with no check, before one passed, goes again only after the not-now wait, and with the check; refused then, it was never taken (2.2, 2.4)', async () => {
+test('a wrong-cluster to an ask with no check, where none passed or was refused, goes again only after the not-now wait, and with the check; refused by every server, it was never taken (2.2, 2.4)', async () => {
   const { s, f } = await manual()
   const from = s.got.length
   // The leader of group 1, whose link is new: one frame, and only the first ask carries the check.
   const writes = [f.set([keyIn(1)], 1), f.set([keyIn(1, 1)], 2)]
   await settle()
   assert.deepEqual(s.got.slice(from).map((g) => g.ask.check !== null), [true, false])
-  for (const g of s.got.slice(from)) s.reply(g, { code: 124 })
-  s.flush()
-  await settle()
-  assert.deepEqual(await codeOf(writes[0] as Handle<Ack>), ['wrong-cluster', 'refused'])
-  s.tick(NOT_NOW_MS - 1)
-  await settle()
-  assert.equal(s.got.length, from + 2, 'no copy goes before the wait is over')
-  s.tick(1)
-  await settle()
-  assert.equal(s.got.length, from + 3)
-  assert.notEqual(s.last().ask.check, null)
-  await answer(s, s.last(), { code: 124 })
-  assert.deepEqual(await codeOf(writes[1] as Handle<Ack>), ['wrong-cluster', 'refused'])
+  // b is told of no check at first: `retry` to that, and its word on the id alone is no verdict. Then b
+  // and c refuse the check, and what rode behind it; a took one at the open.
+  const asked: string[][] = []
+  for (let out = s.got.slice(from); out.length > 0;) {
+    asked.push(out.map((g) => `${g.address}${g.ask.check === null ? '' : ' check'}`))
+    const at = s.got.length
+    for (const g of out) s.reply(g, asked.length === 1 && g.ask.check !== null ? { code: 142, retryAfter: 0, check: null } : { code: 124 })
+    s.flush()
+    await settle()
+    s.tick(NOT_NOW_MS - 1)
+    await settle()
+    assert.equal(s.got.length, at, 'no copy goes before the wait is over')
+    s.tick(1)
+    await settle()
+    out = s.got.slice(at)
+  }
+  assert.deepEqual(asked, [['b check', 'b'], ['b check', 'b'], ['c check', 'c'], ['a', 'a']])
+  for (const w of writes) assert.deepEqual(await codeOf(w as Handle<Ack>), ['wrong-cluster', 'refused'])
 })
 
-test('a hint whose check did not pass at a server leaves the check to the first write there: told wrong-cluster it is final, and told retry it goes again with the check (2.2)', async () => {
+test('a hint whose check did not pass at a server leaves the check to the first write there: told wrong-cluster it goes to the next server, and told retry it goes again with the check (2.2)', async () => {
   for (const code of [124, 142]) {
     const s = new Script()
     s.auto.hints = false
@@ -425,16 +430,16 @@ test('a hint whose check did not pass at a server leaves the check to the first 
     // As crates/kernel/src/route.rs answers a check, and an id alone, of a name not open there.
     for (let i = 0; i < 20 && !(await settled(w)); i++) {
       for (const g of s.got.slice(from).filter((x) => !x.answered)) {
-        assert.equal(g.address, 'a')
-        s.reply(g, g.ask.check === null || code === 124 ? { code: 124 } : { code, retryAfter: 100, check: null })
+        s.reply(g, g.address === 'b' ? { version: { epoch: 0, seq: 1 } } : g.ask.check === null || code === 124 ? { code: 124 } : { code, retryAfter: 100, check: null })
       }
       s.flush()
       s.tick(100)
       await settle()
     }
-    assert.ok(s.got.slice(from).every((g) => g.ask.check !== null), `after a hint told ${code}, each copy carries the check`)
-    if (code === 124) assert.deepEqual(await codeOf(w), ['wrong-cluster', 'refused'])
-    else assert.equal(await settled(w), false, 'it waits for the app\'s open')
+    const copies = s.got.slice(from).filter((g) => g.ask.kind === 'write')
+    assert.ok(copies.every((g) => (g.ask.check !== null) === (g.address === 'a')), `after a hint told ${code}, each copy there carries the check`)
+    if (code === 124) assert.deepEqual([copies.map((g) => g.address), (await w).version], [['a', 'b'], versionText(0, 1)])
+    else assert.deepEqual([copies.every((g) => g.address === 'a'), await settled(w)], [true, false], 'it waits for the app\'s open')
   }
 })
 

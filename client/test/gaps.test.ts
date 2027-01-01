@@ -19,7 +19,7 @@ import { readHello } from '../src/codec/link.ts'
 import { Writer } from '../src/codec/num.ts'
 import { MARK_STREAM } from '../src/codec/record.ts'
 import { hex } from './bytes.ts'
-import { answer, fails, frameOf, keyIn, layout, manual, opened, Script, settle, settled, type Any, type Got } from './script.ts'
+import { answer, fails, frameOf, keyIn, layout, manual, nowhere, opened, Script, settle, settled, type Any, type Got } from './script.ts'
 import { putPing } from './server-half.ts'
 
 // ---- The dials, against the values the page writes ----
@@ -103,7 +103,7 @@ test('on copy 0, the may-have-committed codes (90 to 99) reject unknown, and eve
   for (const code of codes) {
     const h = f.set([keyIn(0)], 1)
     await settle()
-    await answer(s, s.last(), { code })
+    await (code === 124 ? nowhere(s, h) : answer(s, s.last(), { code }))
     const e = await fails(h)
     assert.deepEqual([e.code, e.outcome], [codeName(code), code >= 90 && code < 100 ? 'unknown' : 'refused'], `code ${code}`)
   }

@@ -714,17 +714,22 @@ test('a fenced\'s current is no position seen: the fence is a lock\'s token, the
 
 // ---- Its refusals (error-shape.1) ----
 
-test('a one-time read whose check is refused on its link rejects with that code, a FeroError, outcome refused', async () => {
+test('a one-time read whose check every server refuses rejects with that code, a FeroError, outcome refused', async () => {
   const { s, f } = await start()
   s.auto.subs = false
   const g = f.data[K].get()
   await settle()
   const r = subOf(s, ONE_READ, K)
   s.wrongCluster.add('orders')
-  s.end(r.link, { sub: r.sub.sub, code: MOVED, where: r.address === 'c' ? 'b' : 'c', earliest: null })
+  const from = s.got.length
+  s.drop(r.link)
   await go(s)
-  s.tick(AGAIN_MS)
-  await settle()
+  const asked = (): string[] => s.got.slice(from).map((x) => x.address).sort()
+  for (let k = 0; k < 9 && !(await settled(g)); k++) {
+    s.tick(AGAIN_MS)
+    await settle()
+  }
+  assert.deepEqual(asked(), ['a', 'b', 'c'], 'each is asked its check once')
   const e = await Promise.resolve(g).then(() => null, (x: unknown) => x)
   assert.ok(e instanceof FeroError && e.code === 'wrong-cluster' && e.outcome === 'refused', String(e))
   assert.deepEqual(e.key, [K])

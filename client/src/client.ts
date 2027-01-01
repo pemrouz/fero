@@ -1027,10 +1027,13 @@ export class Client {
     if ((s === null || !this.#found(s, null)) && this.#due()) this.#poke()
   }
 
-  /** `s` has seeds to ask, as `Opens.found` says: its resource's hints may go to them, unless a check was answered since. Gives whether they may. */
+  /**
+   * `s` has seeds to ask, as `Opens.found` says: its resource's hints may go to them, unless they are
+   * a listing's and a check was answered since. Gives whether they may.
+   */
   #found(s: Seeds, lost: string | null): boolean {
     const res = this.#opens.get(s.name)
-    if (res === undefined || res.seeds !== s || s.pick(0) === null || s.at !== null) return false
+    if (res === undefined || res.seeds !== s || s.pick(0) === null || (lost === null && s.at !== null)) return false
     this.#opens.found(res, lost)
     return true
   }
@@ -1061,7 +1064,10 @@ export class Client {
     }
     const again = this.#finder.failed(link.address, this.#now)
     this.#opens.lost(link)
-    for (const s of again) s.finds ? this.#opens.around(s) : this.#found(s, link.address)
+    for (const s of again) {
+      if (s.finds) this.#opens.around(s)
+      if (s.beside) this.#found(s, link.address)
+    }
     this.#attempts.lost(link)
     link.asks.clear()
     this.reads.lost(link)

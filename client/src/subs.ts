@@ -40,6 +40,8 @@ export class Sub {
   waitOn: Link | null = null
   /** The servers it left (`subscribe.18`). */
   readonly left = new Set<string>()
+  /** The servers that refused its check since its `SUB` last went: once each has, it stops (`Routes.refused`). */
+  readonly refused = new Set<string>()
   /** Where `END moved` sent it. */
   next: string | null = null
   /** Its picture must come before any `DELTA`: it went with an empty cursor. */
@@ -150,7 +152,8 @@ export class Subs {
 
   /**
    * The copy a subscription goes to: its group's members turned by the session id, a linked one
-   * first, none it left. A fresh read's is an attempt's: the leader, else the next in turn.
+   * first, none that refused it while another is there, and none it left. A fresh read's is an
+   * attempt's: the leader, else the next in turn.
    */
   #target(s: Sub): string {
     const routes = s.sel.reads.res.routes as Routes
@@ -159,10 +162,11 @@ export class Subs {
     if (members.length === 0) throw new LinkFault(`the layout names group ${s.group} with no member`)
     const start = Number(this.#net.session % BigInt(members.length))
     const order = [...members.slice(start), ...members.slice(0, start)]
-    let free = order.filter((a) => !s.left.has(a))
+    const open = order.filter((a) => !s.refused.has(a))
+    let free = open.filter((a) => !s.left.has(a))
     if (free.length === 0) {
       s.left.clear()
-      free = order
+      free = open.length > 0 ? open : order
     }
     return free.find((a) => this.#net.isUp(a)) ?? (free[0] as string)
   }
@@ -201,6 +205,7 @@ export class Subs {
     s.link = link
     s.no = no
     s.state = 'out'
+    s.refused.clear()
     s.waitOn = null
     s.asked = false
     s.next = null

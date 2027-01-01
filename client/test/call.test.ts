@@ -8,7 +8,7 @@ import { CALL_MS } from '../src/call.ts'
 import { FeroError, refused, streamHex } from '../src/error.ts'
 import { type Handle } from '../src/handle.ts'
 import { op } from '../src/op.ts'
-import { answer, codeOf, keyIn, manual, notNow, opened, rejection, Script, sent, settle, settled, type Any, type Got, type Reply } from './script.ts'
+import { answer, codeOf, keyIn, manual, notNow, nowhere, opened, rejection, Script, sent, settle, settled, type Any, type Got, type Reply } from './script.ts'
 
 // ---- Where it goes ----
 
@@ -370,7 +370,7 @@ test('retry: an ask lost before may have run, so whatever refuses a later one, t
     s.drop(s.linkTo('b'))
     await settle()
     assert.equal(asks().length, 2)
-    await answer(s, s.last(), { code })
+    await (code === 124 ? nowhere(s, c) : answer(s, s.last(), { code }))
     assert.equal((await codeOf(c))[1], 'unknown', String(code))
   }
 })

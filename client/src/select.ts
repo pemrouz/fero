@@ -3,6 +3,7 @@
 import { type Message } from './codec/frame.ts'
 import { type Step } from './codec/change.ts'
 import { type Parts } from './codec/version.ts'
+import { WRONG_CLUSTER } from './codec/code.ts'
 import { type OpenAt } from './cluster.ts'
 import { type Callback, type LinkArgs, type LiveLink } from './connect.ts'
 import { type FeroError } from './error.ts'
@@ -135,12 +136,12 @@ export class Selections {
 
   /**
    * The check on `link` for `res` was refused for good, with the wire's `code`: each subscription
-   * waiting on it stops, and a one-time read rejects with that code; or, `elsewhere`, each goes to
-   * another server, as at an `END retry`.
+   * waiting on it stops, and a one-time read rejects with that code; or, its table not open there,
+   * goes to another server, as at an `END retry`, until each has refused it.
    */
-  refusedCheck(res: Resource, link: Link, code: number, elsewhere: boolean): void {
+  refusedCheck(res: Resource, link: Link, code: number): void {
     for (const s of this.#subs.waitingFor(res, link)) {
-      if (elsewhere) this.#subs.again(s, null, false)
+      if (code === WRONG_CLUSTER && res.routes?.refused(link.address, s.refused) === true) this.#subs.again(s, null, false)
       else s.sel.reads.checkRefused(s, link.address, code)
     }
   }

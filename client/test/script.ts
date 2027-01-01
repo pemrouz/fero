@@ -681,6 +681,9 @@ export class Script {
   /** The live subscriptions the servers hold, not ended. */
   live(): ServerSub[] { return this.subs.filter((x) => !x.ended) }
 
+  /** Each ask with no answer, on a link not lost. */
+  out(): Got[] { return this.got.filter((g) => !g.answered && this.#ends.get(g.link)?.closed === false) }
+
   /** Puts the server's HELLO on link `link`. */
   hello(link: number, h: Partial<Hello> = {}): void {
     const end = this.#ends.get(link) as End
@@ -880,6 +883,25 @@ export const notNow = async (s: Script, g: Got, code: number): Promise<void> => 
   await answer(s, g, { code, retryAfter: 0 })
   s.tick(NOT_NOW_MS)
   await settle()
+}
+
+/**
+ * No server has the table that `h` asks for: each of `servers` refuses it `wrong-cluster` in turn, a
+ * not-now wait apart, and it has not ended before the last one (spec/DROP.md 3).
+ */
+export const nowhere = async (s: Script, h: PromiseLike<unknown>, servers: readonly string[] = MEMBERS): Promise<void> => {
+  const asked: string[] = []
+  for (const last = servers.length - 1; asked.length <= last;) {
+    assert.equal(await settled(h), false)
+    const out = s.out()
+    asked.push(...new Set(out.map((g) => g.address)))
+    for (const g of out) s.reply(g, { code: 124 })
+    s.flush()
+    await settle()
+    if (asked.length <= last) s.tick(NOT_NOW_MS)
+    await settle()
+  }
+  assert.deepEqual(asked.sort(), [...servers])
 }
 
 /** A value nested `n` deep. */

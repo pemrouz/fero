@@ -20,9 +20,9 @@
 // refused, and they are still tried (`soft-directory.9`). `hosts` stay the seeds, in the order
 // the app gave: once each member has failed, a hint goes to them, if one of them is no member.
 import { rule } from './rule.ts'
-import { type CheckAnswer } from './codec/answer.ts'
 import { type Listing, putLookup } from './codec/heal.ts'
 import { type Link, LinkFault, type Links } from './link.ts'
+import type { Routes } from './route.ts'
 
 /** The `rendezvous` a client with no `hosts` asks unless given (spec/HEAL.md 2.13). */
 export const RENDEZVOUS = '127.0.0.1:3376'
@@ -37,18 +37,17 @@ export class Seeds {
   readonly name: string
   /** The `rendezvous` addresses, empty when its open named `hosts`: those are never looked up. */
   readonly rendezvous: readonly string[]
-  /** The addresses tried in turn: the hosts, a listing's, or the members a check named. */
+  /** The addresses tried in turn: the hosts, a listing's, or the members a check named; then the other servers of a folder. */
   list: readonly string[]
+  /** The `hosts` of its open. */
+  readonly #hosts: readonly string[]
   /** The addresses a check dropped (`soft-directory.8`), made at the first. */
   #dropped: Set<string> | null = null
   /** The list is the members a check named (`.9`). */
   #members = false
-  /**
-   * With `hosts`, the members a check named, kept while a host is not among them: with each host a
-   * member, a copy that goes round the members asks every host.
-   */
-  #known: readonly string[] = NONE
-  /** The addresses that failed since the list, or the members beside it, were set. */
+  /** The resource's routes, once a check was answered: they have the members. */
+  #routes: Routes | null = null
+  /** The addresses that failed since the list was set or a check answered. */
   #failed: Set<string> | null = null
   /** A check was answered while a lookup was out: its listing changes nothing. */
   #stale = false
@@ -67,7 +66,7 @@ export class Seeds {
   /** With no `hosts`, it finds through `rendezvous`, or [`RENDEZVOUS`] when that is empty. */
   constructor(name: string, hosts: readonly string[], rendezvous: readonly string[], now: number) {
     this.name = name
-    this.list = hosts.slice()
+    this.list = this.#hosts = hosts.slice()
     this.rendezvous = hosts.length > 0 ? NONE : rendezvous.length > 0 ? rendezvous.slice() : [RENDEZVOUS]
     this.at = hosts.length === 0 ? now : null
   }
@@ -89,6 +88,18 @@ export class Seeds {
   get missing(): string {
     return this.list.length > 0 ? `Missing: ${this.list.join(', ')}.` : `No address came from the directory at ${this.rendezvous.join(' or ')}: check that its server runs, and is in that project.`
   }
+
+  /**
+   * The members a check named, whose failures count: with `hosts`, while one is not among them, since
+   * with each host a member, a copy that goes round the members asks every host.
+   */
+  get #known(): readonly string[] {
+    const members = this.#routes?.each() ?? NONE
+    return !this.finds && this.list.every((a) => members.includes(a)) ? NONE : members
+  }
+
+  /** Whether other servers than the members are asked once those failed: `hosts`, or the others of a folder. */
+  get beside(): boolean { return !this.finds || this.list.length > this.#known.length }
 
   /** Whether the seeds are the members a check named (`.9`): a refusal there is a failure, not a drop. */
   get members(): boolean { return this.#members }
@@ -113,22 +124,20 @@ export class Seeds {
 
   /**
    * A check was answered: no lookup is owed, so one not yet sent is called off and the wait starts
-   * again, and one out changes nothing when its listing comes. The members it names are the seeds,
-   * or with `hosts` stand beside them (`.9`). Off, none is learned.
+   * again, and one out changes nothing when its listing comes. The members it named, `routes` has
+   * them, are the seeds, or with `hosts` stand beside them (`.9`), and the servers that share a folder
+   * with one are asked after them. Off, none is learned.
    */
-  answered(check: CheckAnswer): void {
+  answered(routes: Routes): void {
     this.wait = 0
     if (this.on === null) this.at = null
     else this.#stale = true
     rule('soft-directory.9', () => {
-      const members: string[] = []
-      for (const g of check.groups) for (const m of g.members) if (!members.includes(m.address)) members.push(m.address)
+      const members = routes.each(), first = this.finds ? members : this.#hosts
+      this.list = [...first, ...routes.all().filter((a) => !members.includes(a) && !first.includes(a))]
+      this.#routes = routes
       this.#failed?.clear()
-      if (!this.finds) {
-        this.#known = this.list.every((a) => members.includes(a)) ? NONE : members
-        return
-      }
-      this.list = members
+      if (!this.finds) return
       this.#dropped?.clear()
       this.#members = true
     })
@@ -136,12 +145,12 @@ export class Seeds {
 
   /**
    * The seed at `address` failed: its link lost, its dial failed or, a member's, its check refused.
-   * Once each seed is dropped or has failed, a lookup goes: at once for members, else after the wait
-   * a listing that names nothing gives. Gives whether each member a check named has failed, so that
+   * Once each seed, or each member, is dropped or has failed, a lookup goes: at once for members, else
+   * after the wait a listing that names nothing gives. Gives whether each member a check named has failed, so that
    * the hosts are asked, none of them dropped, or the other servers linked beside that lookup.
    */
   fail(address: string, now: number): boolean {
-    const list = this.finds ? this.list : this.#known
+    const list = this.finds && !this.#members ? this.list : this.#known
     if (!list.includes(address)) return false
     const failed = (this.#failed ??= new Set()).add(address)
     if (this.at !== null || this.on !== null) return false

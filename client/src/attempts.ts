@@ -208,7 +208,7 @@ export class Attempts {
       kind, stream, slot, number, call, life: stream.life, marked: ask.marked, body,
       rows: kind === 'call' ? key.rows : NONE, path: kind === 'call' ? key.path : NONE, key: key.text, items,
       name: { stream: stream.id, call },
-      resource: res.name, holder, until: now + (ask.timeout ?? WRITE_MS), timed: ask.timeout !== undefined, retry: ask.retry === true, queued: -1, place: null, copies: 0, state: 'line', at: now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0, where: null,
+      resource: res.name, holder, until: now + (ask.timeout ?? WRITE_MS), timed: ask.timeout !== undefined, retry: ask.retry === true, queued: -1, place: null, copies: 0, state: 'line', at: now, wait: null, left: false, clear: false, unsure: false, refused: null, last: null, turn: 0, where: null,
       // A log reader not open yet holds the writes made after its call to its selection (`changes.1`). Off, none waits.
       held: rule('changes.1', () => this.#reads.logs.holdOf(res.name, slot), null), reader: ask.reader, method: ask.method, told: null,
       // Once: a write past its `timeout` still has its answer to come.
@@ -405,7 +405,7 @@ export class Attempts {
       path: a.path.slice(),
     }
     link.ask(head, bodyOf(a, this.#tally), { attempt: a, copy, left: false, hint: null, check, table: res.id })
-    link.checked.add(res.name)
+    if (check) link.check(res.name)
     a.state = 'out'
     a.at = now + span
   }
@@ -581,7 +581,7 @@ export class Attempts {
     link.asks.delete(ans.ask)
     // A check with no answer did not pass, as at a server whose app has not opened the resource yet
     // (`retry`; spec/HEAL.md 2.13), so the next copy there carries it again.
-    if (check && ans.check === null) link.checked.delete(a.resource)
+    if (check && ans.check === null) link.unchecked(a.resource, ans.code)
     const fresh = ans.check === null || res === undefined ? [] : this.#opens.learn(res, link, ans.check)
     // A position seen: a write's version, a conflict's current version (`positions.2`). A
     // fenced's current is a lock's token, a version of another row's write, maybe in another
@@ -650,16 +650,17 @@ export class Attempts {
         return
       case WRONG_CLUSTER:
         // An ask with no check names an id alone, and a server whose app has not opened it yet
-        // refuses that. It says nothing until a check passed on this link: it goes again with one.
-        if (!check && !link.known.has(a.resource)) {
+        // refuses that. It says nothing until a check here passed or was refused so too: it goes
+        // again with one.
+        if (!check && !link.known.has(a.resource) && !link.refused.has(a.resource)) {
           a.clear = true
           this.#again(a, 0, true)
           return
         }
-        // This server has not the table open, and another may (`Opens.elsewhere`).
-        if (!onLine && res !== undefined && this.#opens.elsewhere(res, link.address)) {
+        // This server has not the table open, and another may.
+        if (!onLine && routes?.refused(link.address, a.refused ??= new Set()) === true) {
           a.clear = true
-          this.#elsewhere(a, link)
+          if (a.slot === null) this.#elsewhere(a, link)
           this.#again(a, 0, true)
           return
         }
@@ -802,7 +803,7 @@ export class Attempts {
     this.#end(a, false, null, true, true)
     let { stream } = a
     while (stream.after !== null) stream = stream.after
-    const b: Attempt = { ...a, ...under(stream, a.resource, a.slot), copies: 0, wait: null, unsure: true }
+    const b: Attempt = { ...a, ...under(stream, a.resource, a.slot), copies: 0, wait: null, unsure: true, refused: null }
     this.#open.push(b)
     this.#goes(b, -1)
     if (b.state === 'new') this.#again(b, 0, notNow)

@@ -84,7 +84,7 @@ test('a partition sends its own SUB while the whole\'s picture of its group is n
   assert.deepEqual(t.s.subs.filter((x) => x.sub.selector === PARTITION).map((x) => x.sub.key?.[0]), [X, K], 'X\'s group stopped, which ended the whole: each its own SUB')
 })
 
-test('a SUB goes only where the resource\'s check was answered: on a new link a hint goes first, and a hint refused there stops it with a named fault', async () => {
+test('a SUB goes only where the resource\'s check was answered: on a new link a hint goes first, and once each server refused one it stops with a named fault', async () => {
   const { s, f } = await start()
   s.auto.subs = false
   const h = f.data.connect()
@@ -99,14 +99,15 @@ test('a SUB goes only where the resource\'s check was answered: on a new link a 
   const hints = s.kind('hint').filter((g) => g.address === again.address)
   assert.equal(hints.length, 1, 'a hint with the check went first on the new link')
   assert.equal(hints[0]!.ask.check?.name, 'orders')
-  // Now the group 1 subscription moves to a server whose check fails.
+  // Now each link is lost, and no server has the table.
   s.wrongCluster.add('orders')
-  const one = whole(s, 1)
-  s.end(one.link, { sub: one.sub.sub, code: MOVED, where: 'c' === again.address ? 'b' : 'c', earliest: null })
-  await go(s)
   const before = s.subs.length
-  s.tick(AGAIN_MS)
-  await settle()
+  for (const link of new Set(s.live().map((x) => x.link))) s.drop(link)
+  await go(s)
+  for (let k = 0; k < 9 && s.faults.length === 0; k++) {
+    s.tick(AGAIN_MS)
+    await settle()
+  }
   assert.equal(s.subs.length, before, 'no SUB where the check failed')
   assert.ok(s.faults.some((e) => e instanceof Error && /check/.test(e.message)), 'one named fault')
   // Its picture had not come: ready rejects with the check's code (connect.8).

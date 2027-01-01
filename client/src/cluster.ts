@@ -217,7 +217,7 @@ export const made = (c: ClusterHost, res: Resource): ClusterValue => {
   return {
     id: routes === null ? unsaid('') : hexOf(res.id),
     me: { id: streamHex(c.session()), role: 'client', peers },
-    members: routes === null ? unsaid([]) : [...new Set(routes.all())],
+    members: routes === null ? unsaid([]) : routes.all(),
     groups: routes === null ? unsaid({}) : Object.fromEntries(routes.groups().map((g) => [g, { leader: routes.shown(g, peers) }])),
     links: counted(c.opened(res)),
     health: c.health(),

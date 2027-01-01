@@ -90,6 +90,8 @@ export interface Attempt {
   clear: boolean
   /** Whether a copy before the latest, or a lost ask of its call, may have been taken: no answer said it was not. */
   unsure: boolean
+  /** The servers that refused it `wrong-cluster`, as no table of theirs, made at the first: once each has, it ends (`Routes.refused`). */
+  refused: Set<string> | null
   /** The code of its last answer, for question 1's (B). */
   last: number | null
   /** A root call's turn through its resource's seeds while no link is up: each lost link turns it (2.4, "Routing"). */

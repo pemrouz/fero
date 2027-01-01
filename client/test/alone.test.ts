@@ -1,6 +1,5 @@
 // C-alone (client DESIGN 2.4, "Resends and deadlines"; spec/DISK.md 2.14): servers that share a folder
-// are one member, each names itself as it in a check's answer, and each knows which of them holds a
-// group. So once a group's holder is lost, what was for it goes to the last other one that answered a
+// are one member, a check's answer names each that lives and the one that holds each group. So once a group's holder is lost, what was for it goes to the last other one that answered a
 // check; and once that one is lost, the rest are asked. Every step here but the named waits is at one
 // moment of the client's clock.
 import { test } from 'node:test'
@@ -11,21 +10,21 @@ import { AGAIN_MS } from '../src/net.ts'
 import { NOT_NOW_MS } from '../src/route.ts'
 import { MOVED } from '../src/codec/code.ts'
 import { type CheckAnswer, NO_LEADER_HINT } from '../src/codec/answer.ts'
-import { type Any, type Got, Script, answer, keyIn, layout, opened, settle, settled } from './script.ts'
+import { type Any, type Got, Script, answer, codeOf, keyIn, layout, nowhere, opened, settle, settled } from './script.ts'
 
-/** The check's answer of the server at `address`: it names itself alone, and as the leader of the groups it holds. */
-const at = (address: string, ...holds: number[]): CheckAnswer => {
-  const members = [{ peer: 9n, id: new Uint8Array(16).fill(9), address }]
+/** A check's answer of a server of a folder: each server of `live`, as one member, and who holds each group. */
+const names = (live: readonly string[], ...holders: string[]): CheckAnswer => {
+  const members = live.map((address) => ({ peer: 9n, id: new Uint8Array(16).fill(9), address }))
   const l = layout()
-  return { ...l, groups: l.groups.map((g) => ({ ...g, members, leader: holds.includes(g.number) ? 0 : NO_LEADER_HINT })) }
+  return { ...l, groups: l.groups.map((g, k) => ({ ...g, members, leader: live.includes(holders[k] ?? '') ? live.indexOf(holders[k] as string) : NO_LEADER_HINT })) }
 }
 
 const DONE = { skipped: true }
 
-/** A client of `orders` in a folder of three servers, of which a holds group 0 and b group 1. Writes and calls are answered by hand. */
-const folder = async (opts?: OpenOptions): Promise<{ s: Script, f: Opened }> => {
+/** A client of `orders` in a folder of the servers `live`, of which a holds group 0 and b, if it lives, group 1. Writes and calls are answered by hand. */
+const folder = async (opts?: OpenOptions, live = ['a', 'b', 'c']): Promise<{ s: Script, f: Opened }> => {
   const s = new Script()
-  s.checkAt.set('a', at('a', 0)).set('b', at('b', 1)).set('c', at('c'))
+  for (const server of live) s.checkAt.set(server, names(live, 'a', live[1] ?? 'a'))
   const f = await opened(s, 'orders', opts)
   s.auto.writes = s.auto.calls = false
   return { s, f }
@@ -38,16 +37,15 @@ const write = async (s: Script, f: Opened, group: number, n = 0): Promise<Got> =
   return s.last()
 }
 
-/** As `folder`, the whole resource read at a; then a sent the client to b for group 1. */
+/** As `folder`, the whole resource read at a, and group 1 written once, at b, as a named it. */
 const both = async (): Promise<{ s: Script, f: Opened }> => {
   const { s, f } = await folder()
   const h = (f.data as Any).connect()
   s.pump()
   await h.ready
   assert.deepEqual(s.live().map((x) => x.address), ['a', 'a'])
-  await answer(s, await write(s, f, 1), { code: MOVED, where: 'b' })
+  await answer(s, await write(s, f, 1), DONE)
   assert.equal(s.last().address, 'b')
-  await answer(s, s.last(), DONE)
   return { s, f }
 }
 
@@ -128,7 +126,7 @@ test('a client that asked a alone dials the next server at once, and the ones af
 test('no other server is known to have the resource: each whose link is up is asked its check at once, and what waits goes to one that answers (soft-directory.9)', async () => {
   const s = new Script()
   s.listed.set('#sessions', ['a']).set('orders', ['a']).set('things', ['b'])
-  s.checkAt.set('a', at('a', 0, 1)).set('b', at('b'))
+  s.checkAt.set('a', names(['a'], 'a', 'a')).set('b', names(['a', 'b'], 'a', 'a'))
   const f = await opened(s, 'orders', {})
   await opened(s, 'things', {})
   s.auto.writes = s.auto.listings = false
@@ -142,7 +140,7 @@ test('no other server is known to have the resource: each whose link is up is as
 
 test('a host that refuses the check, or has the name and not the resource yet, is no other server of it: what waits goes on at the first one once that is back (soft-directory.8)', async () => {
   for (const other of ['refuses', 'waits']) {
-    const { s, f } = await folder({ hosts: ['a', 'd'] })
+    const { s, f } = await folder({ hosts: ['a', 'd'] }, ['a'])
     if (other === 'refuses') s.wrongAt.add('d')
     else s.earlyAt.add('d')
     const h = (f.data as Any).connect()
@@ -163,7 +161,7 @@ test('a host that refuses the check, or has the name and not the resource yet, i
 })
 
 test('a server that no other stands beside is dialed again after 200 ms, as ever', async () => {
-  const { s, f } = await folder({ hosts: ['a'] })
+  const { s, f } = await folder({ hosts: ['a'] }, ['a'])
   await write(s, f, 0)
   await kill(s, 'a')
   const before = dials(s).length
@@ -173,4 +171,49 @@ test('a server that no other stands beside is dialed again after 200 ms, as ever
   s.tick(1)
   await settle()
   assert.equal(s.last().address, 'a')
+})
+
+test('an app that was given one server, or found it, goes on at another of its folder at once, and the one after that in turn', async () => {
+  for (const opts of [{ hosts: ['a'] }, {}]) {
+    const s = new Script()
+    s.listed.set('#sessions', ['a']).set('orders', ['a'])
+    for (const server of ['a', 'b', 'c']) s.checkAt.set(server, names(['a', 'b', 'c'], 'a', 'a'))
+    const f = await opened(s, 'orders', opts)
+    s.auto.writes = s.auto.listings = false
+    await write(s, f, 0)
+    s.refuse.add('b')
+    for (const server of ['b', 'c']) s.checkAt.set(server, names(['b', 'c'], 'c', 'c'))
+    await kill(s, 'a')
+    s.tick(AGAIN_MS)
+    s.pump()
+    await settle()
+    assert.deepEqual([s.last().ask.kind, s.last().address, s.last().ask.copy], ['write', 'c', 1], JSON.stringify(opts))
+    await answer(s, s.last(), DONE)
+    assert.equal(s.client.open.length, 0)
+  }
+})
+
+test('every server of the folder is shown, and who holds each group, whichever of them answered last', async () => {
+  const { s, f } = await folder()
+  const all = (): unknown[] => [f.cluster.value.members, Object.values(f.cluster.value.groups ?? {}).map((g) => g.leader)]
+  assert.deepEqual(all(), [['a', 'b', 'c'], ['a', 'b']], 'with nothing written')
+  await answer(s, await write(s, f, 1), DONE)
+  assert.deepEqual([s.last().address, all()], ['b', [['a', 'b', 'c'], ['a', 'b']]])
+})
+
+test('one server of the folder has the table open no more: what went to it goes to the next one, and all that is asked at once ends once each refused it once', async () => {
+  const { s, f } = await folder()
+  const from = s.got.length
+  for (const server of ['b', 'c']) s.checkAt.set(server, names(['a', 'b', 'c'], 'b', 'b'))
+  const one = await write(s, f, 0)
+  await answer(s, one, { code: 124 })
+  s.tick(NOT_NOW_MS)
+  await settle()
+  await answer(s, s.last(), DONE)
+  await answer(s, await write(s, f, 0, 1), DONE)
+  assert.deepEqual(s.got.slice(from).filter((g) => g.ask.kind === 'write').map((g) => g.address), ['a', 'b', 'b'])
+  const many = Array.from({ length: 20 }, (_, n) => f.set([keyIn(0, n + 2)], 1))
+  await settle()
+  await nowhere(s, Promise.all(many))
+  for (const w of many) assert.deepEqual(await codeOf(w), ['wrong-cluster', 'refused'])
 })

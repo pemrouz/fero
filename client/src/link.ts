@@ -23,6 +23,7 @@ import { rule } from './rule.ts'
 import { randomBytes } from './world.ts'
 import { Writer } from './codec/num.ts'
 import { CAP, HEAD, VERSION, beginFrame, endMessage, readFrame, sealFrame, type Message } from './codec/frame.ts'
+import { WRONG_CLUSTER } from './codec/code.ts'
 import { crc32, crcUpdate } from './codec/crc.ts'
 import { type Hello, type Role, putHello, putQuestion } from './codec/link.ts'
 import { putCredit } from './codec/flow.ts'
@@ -73,6 +74,8 @@ export class Link {
   readonly asks = new Map<number, Sent>()
   /** The resources whose check rode an ASK here and was not refused (2.2, "A check on every link"). */
   readonly checked = new Set<string>()
+  /** The resources whose last check here was refused `wrong-cluster`: so is what rode behind it. */
+  readonly refused = new Set<string>()
   /** The resources whose check was answered here: a `SUB` goes only on such a link (2.2, 2.8). */
   readonly known = new Set<string>()
   /** The next subscription number (SHAPES 7.6 field 1): from 1, sub 0 being the link's, and none is named twice. */
@@ -155,6 +158,18 @@ export class Link {
     this.heard = now
     this.asked = null
     this.late = false
+  }
+
+  /** The check of `name` rides an ask here: the asks behind it go without. */
+  check(name: string): void {
+    this.checked.add(name)
+    this.refused.delete(name)
+  }
+
+  /** The check of `name` did not pass here, with `code`, so the next ask carries it again (2.2, "A check on every link"). */
+  unchecked(name: string, code: number): void {
+    this.checked.delete(name)
+    if (code === WRONG_CLUSTER) this.refused.add(name)
   }
 
   /** Asks the server for a sign of life. Only on a link that is up. */
