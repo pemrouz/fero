@@ -114,13 +114,22 @@ const LACKS = {
   room: 'What it read and wrote on the way is not shown: the recording had no room for all of it.',
 }
 
-/** One entry, step by step, by cause. A time is since the first, by the clock of the step's own server. */
+/**
+ * One entry, step by step, by cause. A time is since the first step that has one, and stands only
+ * beside steps of that one's server, as no two clocks are the same, and never goes back.
+ */
 export const story = ({ entry, steps, lacks }: Story, n: Number, server: (address: string | null) => string): string[] => {
-  const first = steps.find((s) => s.time !== null)?.time ?? entry.time
-  const many = new Set(steps.map((s) => s.server)).size > 1
+  const first = steps.find((s) => s.time !== null), many = new Set(steps.map((s) => s.server)).size > 1
+  let last = 0
+  const timed = (s: Happened): string => {
+    const ms = s.time === null || s.server !== first?.server ? -1 : s.time - (first.time ?? 0)
+    if (ms < last) return ''
+    last = ms
+    return `  ${ms} ms`
+  }
   const lines = steps.flatMap((s) => {
     const [what, ...below] = happened(s, entry, n, server)
-    return [[s.time === null ? '' : `  ${s.time - first} ms`, ...(many ? [server(s.server)] : []), what], ...below.map((b) => ['', ...(many ? [''] : []), `  ${b}`])]
+    return [[timed(s), ...(many ? [server(s.server)] : []), what], ...below.map((b) => ['', ...(many ? [''] : []), `  ${b}`])]
   })
   const by = maker(entry, n)
   return [

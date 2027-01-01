@@ -83,7 +83,7 @@ test('a call step by step: what it read, what ran it again, and what it answered
     { what: 'try', n: 1, server: '1', time: null, reads: [read(3)], changes: [], end: 'clash', code: null, reason: null, moved: [TOO_MANY.at] },
     { what: 'try', n: 2, server: '1', time: null, reads: [read(2)], changes: SOLD.changes, end: 'stands', code: null, reason: null, moved: [] },
     { what: 'ended', server: '1', time: time + 3, ...none, returned: { left: 1 } },
-    { what: 'logged', term: 1, server: '1', time: time + 4 },
+    { what: 'logged', term: 1, server: '1', time: time + 1 },
   ]
   const told = [
     '#1  sell(1) on orders o-1 at 14:31:41, done',
@@ -95,18 +95,18 @@ test('a call step by step: what it read, what ran it again, and what it answered
     '          read o-1 qty  2',
     '          set qty 1',
     '  3 ms  it ends: done, returned { "left": 1 }',
-    '  4 ms  in the log: it stands',
+    '        in the log: it stands',
   ]
   assert.deepEqual(story({ entry: SOLD, steps, lacks: null }, numbers(SOLD.at, TOO_MANY.at), server), told)
   const short = story({ entry: SOLD, steps: steps.filter((s) => s.what !== 'try'), lacks: 'start' }, numbers(), server)
   assert.equal(short.at(-1), 'What it read and wrote on the way is not shown: the recording from when it began has gone.')
 })
 
-test('steps of more than one server name it, each by its own clock, and a refusal says why in full', () => {
+test('steps of more than one server name it, a time is by one clock alone, and a refusal says why in full', () => {
   const e = entry(2, { call: sell(5), end: 'refused', code: 'rule-timeout', reason: 'it waits' }), why = { code: 'rule-timeout', reason: 'it waits' }
   const steps: Happened[] = [
     { what: 'asked', from: 'client', copy: 1, server: '2', time: e.time },
-    { what: 'passed on', from: '2', copy: 0, server: '1', time: e.time + 1 },
+    { what: 'passed on', from: '2', copy: 0, server: '1', time: e.time - 1 },
     { what: 'try', n: 1, server: '1', time: null, reads: [{ row: ['o-9'], path: [], value: undefined, version: null }], changes: [], end: 'refused', ...why, moved: [] },
     { what: 'logged', term: 1, server: '1', time: e.time + 2 },
     { what: 'copied', server: '2', time: null },
@@ -115,10 +115,10 @@ test('steps of more than one server name it, each by its own clock, and a refusa
   assert.deepEqual(story({ entry: e, steps, lacks: null }, numbers(), server), [
     '#1  sell(5) on orders o-1 at 14:31:42, refused: rule-timeout (it waits)',
     '  0 ms  server 2  a client asks, again',
-    '  1 ms  server 1  passed on by server 2',
+    '        server 1  passed on by server 2',
     '        server 1  try 1 is refused: rule-timeout (it waits)',
     '                    read o-9  nothing there',
-    '  2 ms  server 1  in the log: that it was called',
+    '        server 1  in the log: that it was called',
     '        server 2  on its disk too',
     '  2 ms  server 2  told it is refused: rule-timeout (it waits)',
   ])
