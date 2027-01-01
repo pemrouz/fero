@@ -101,6 +101,7 @@ const keep = async ({ from, hide, file }: Keep): Promise<Omit<Kept, 'reached' | 
 }
 
 process.once('message', (ask: Rerun | Keep) => {
+  setInterval(() => say?.({}), 1000).unref()
   shut(tried)
   const made = async (): Promise<object> => {
     const ran = 'hide' in ask ? await keep(ask) : ask.on ? await runOn(ask) : await run(ask)

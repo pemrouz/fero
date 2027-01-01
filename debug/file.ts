@@ -279,7 +279,9 @@ const rootSteps = ({ turns, looked }: Saved): Act[][] => {
 }
 
 const rootTurns = (steps: readonly (readonly Act[])[], start: number): { turns: Turn[], looked: Looked[] } => {
-  const turns: Turn[] = [], looked: Looked[] = [], asks = new Map<number, Act>()
+  const looked: Looked[] = [], asks = new Map<number, Act>()
+  // It did nothing until its first step's time.
+  const turns = steps[0]?.[0]?.['ms'] === undefined ? [] : [turnOf(start, [], [])]
   const later = new Set(steps.flatMap((s) => s.flatMap((a) => ('answer' in a ? [a['answer'] as number] : []))))
   let n = 0, beside: Told[] = [], time = start
   for (const [at, step] of steps.entries()) {
@@ -323,10 +325,8 @@ const givenIn = (x: readonly Act[]): Given[] => x.map((g): Given =>
   ('time' in g ? { kind: 'time', ms: Date.parse(g['time'] as string) } : 'id' in g ? { kind: 'id', id: idOf(g['id'] as string) } : { kind: 'waits', read: g['waits'] as number }))
 
 /** A plain call as its file has it. */
-export const fileOf = (call: Saved): File => {
-  // One that did nothing until its server's client knew the table began there.
-  const [first, next] = call.turns, idle = next !== undefined && next.told.length === 0 && first?.did.length === 0 && !call.looked.some((x) => x.takes <= next.from)
-  const s = idle ? { ...call, turns: call.turns.slice(1) } : call, time = s.turns[0]?.time ?? 0, given = givenOut(s.given)
+export const fileOf = (s: Saved): File => {
+  const time = s.turns[0]?.time ?? 0, given = givenOut(s.given)
   return {
     ...less({
       table: s.table, rows: s.rows === true ? undefined : s.rows, row: some(s.on), path: some(s.path), method: s.method, arg: s.arg,

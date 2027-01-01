@@ -166,6 +166,18 @@ test('a handler that waits for its own clock reads what its run read then', asyn
   })
 })
 
+test('a handler that waited long by its own clock is waited for as long again, and no longer than it waits', async () => {
+  const sleeps = (ms: number, more = ''): Code => ({ check: null, methods: { late: { at: 'any', run: async () => {
+    await new Promise((ok) => { setTimeout(ok, ms) })
+    return `7${more}`
+  } } } })
+  const slept = cutOf(savedIn(late('{ "ms": 300, "returned": "7" }')))
+  await alone(async (client) => {
+    const run = async (code: Code): Promise<string | undefined> => (await play(slept, code, { client, patience: 5 })).differs?.what
+    assert.deepEqual([await run(sleeps(300)), await run(sleeps(300, '!')), await run(sleeps(1000))], [undefined, 'its end', 'its end: none where the run made one'])
+  })
+})
+
 test('a handler that its server ended as it waited does not go on, however slow its run again is', async () => {
   const ended = `{
     "fero": "a saved call", "form": 1, "table": "stock", "row": ["tea"], "method": "slow",

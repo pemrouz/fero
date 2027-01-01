@@ -15,6 +15,9 @@ const idle = (): unknown => new Proxy(() => {}, {
   apply: () => Object.assign(new Promise(() => {}), { [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => {}) }) }),
 })
 
+/** How long the app's file may take to open the resource, in ms. */
+const LONG = 30_000
+
 /** What the app's file gives a resource. */
 export interface App extends Code {
   /** The same as its open says it. */
@@ -35,6 +38,7 @@ export const appIn = (file: string, table: string, rows: Rows): Promise<App> => 
     else ok({ methods, check, open: { methods: o['methods'], check: o['check'] } })
     return new Promise(() => {})
   }
+  setTimeout(() => { none(`did not open ${table} within ${LONG / 1000} s`) }, LONG).unref()
   // An open is given to `first` before it reads anything else of its stage.
   setStage({ names: new Set<string>(), first } as unknown as Stage)
   import(pathToFileURL(file).href).then(() => { none(`opens no server of ${table}`) }, (e: unknown) => { none(`threw before it opened ${table}: ${e instanceof Error ? e.message : String(e)}`) })

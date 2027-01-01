@@ -31,7 +31,7 @@ interface Printed { readonly printed: string }
 /** A call as a file keeps it; the first thing that goes another way once it is run from there, for want of a hidden value, or null; and whether there is none. With other code than it ran with, which a call on a row may be kept with, `same` is null: that is not known. */
 export interface Kept extends Beside { readonly text: string, readonly differs: Difference | null, readonly same: boolean | null }
 
-/** How long the app's file may take to open the resource and the call to run, in ms. */
+/** How long a child may be busy with no pause, in ms: one that is not says each second that it is there. */
 const LONG = 30_000
 
 const CHILD = fileURLToPath(new URL('./child.ts', import.meta.url))
@@ -57,10 +57,11 @@ const childOf = <T>(ask: Rerun | Keep): Promise<T & Beside & Printed> => {
       fail(e)
     }
     const late = setTimeout(() => {
-      no(new Error(`${ask.file} did not open the call's resource and run it within ${LONG / 1000} s`))
+      no(new Error(`${ask.file} came to no end: it was busy for ${LONG / 1000} s with no pause`))
       child.kill('SIGKILL')
     }, LONG)
     child.on('message', (m: { ran?: T & Beside, error?: string, printed?: string }) => {
+      late.refresh()
       if (m.printed !== undefined) printed += m.printed
       else if (m.ran !== undefined) {
         ok({ ...m.ran, printed })

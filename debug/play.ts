@@ -59,6 +59,7 @@ class Differs extends Error {
     this.now = now
   }
 }
+
 const asking = (question: Question | undefined): Did | null => (question === undefined ? null : { kind: 'question', question })
 const ending = (end: RootEnd | undefined): Did | null => (end === undefined ? null : { kind: 'end', end })
 
@@ -67,10 +68,16 @@ const macrotask = (): Promise<void> => new Promise((ok) => { setImmediate(ok) })
 /** Waits until each microtask has run, and nothing from outside comes meanwhile. */
 const drained = (): Promise<void> => new Promise((ok) => { queueMicrotask(() => { process.nextTick(ok) }) })
 
-/** Waits until each microtask has run and, `host.patience` turns at most, until `done`. */
-const settle = async (host: Host, done: () => boolean): Promise<void> => {
+/** Whether anything of the app's waits for a clock. */
+const sleeps = (): boolean => process.getActiveResourcesInfo().includes('Timeout')
+
+/** The longest a handler's own wait is gone through again, in ms. */
+const SLEEP = 60_000
+
+/** Waits until each microtask has run and, `host.patience` turns at most, until `done`; and while the app waits for a clock of its own, as long as the call `took` then on top. */
+const settle = async (host: Host, took: number, done: () => boolean): Promise<void> => {
   await macrotask()
-  for (let n = 0; n < host.patience && !done(); n++) await new Promise((ok) => { setTimeout(ok, 1) })
+  for (let n = 0, most = host.patience + Math.min(took, SLEEP); (n < host.patience || n < most && sleeps()) && !done(); n++) await new Promise((ok) => { setTimeout(ok, 1) })
 }
 
 const bytesOf = (put: (w: Writer) => void): Uint8Array => {
@@ -147,7 +154,7 @@ const playStep = async (call: Call, { methods, check }: Code, host: Host, gives:
     const n = ++held.questions
     // What waited for something outside was ended by the main thread, which shows only so: it had not come.
     const waited = first.end?.code === RULE_TIMEOUT
-    await (waited ? drained() : settle(host, () => s.over || s.asks))
+    await (waited ? drained() : settle(host, 0, () => s.over || s.asks))
     if (waited && !s.over && !s.asks) s.waited()
     if (s.over || !s.asks) throw new Differs(`question ${n}: none where the run asked one`, asking(first))
     const mine = bytesOf((w) => { s.put(w, first.behind) })
@@ -263,6 +270,7 @@ const playRun = async (call: Cut, { methods }: Code, host: Host, gives: Gives, h
   for (let i = 0, next = 0; i < call.turns.length; i = next) {
     const t = call.turns[i] as Turn
     at(t)
+    const before = i === 0 ? t.time : now
     now = t.time
     // What a busy server handed in some takes later, and what a handler did by its own clock, a plain call did in the turn it was last told something.
     for (next = i + 1; call.plain && call.turns[next]?.told.length === 0;) next++
@@ -274,7 +282,7 @@ const playRun = async (call: Cut, { methods }: Code, host: Host, gives: Gives, h
     }
     for (const x of t.told) {
       // Its handler may have waited for its own clock before it read.
-      if (x.kind === 'ended') await settle(host, () => waiting.has(x.read))
+      if (x.kind === 'ended') await settle(host, now - before, () => waiting.has(x.read))
       // A read out of time ends before the step's takes; all else comes once they are in.
       takes = x.kind === 'ended' && x.code !== 0 ? { from: t.from, to: t.from } : { from: t.takes, to: t.takes }
       if (x.kind === 'learned') {
@@ -294,10 +302,11 @@ const playRun = async (call: Cut, { methods }: Code, host: Host, gives: Gives, h
     const end = acts.find((d) => d.kind === 'end')?.end
     did.asks = []
     did.end = null
-    await settle(host, () => {
+    const { time: last } = of.at(-1) as Turn
+    await settle(host, last - before, () => {
       look()
       // Time goes on to the last of them, for an ask of its whose time runs out.
-      now = of.at(-1)?.time ?? now
+      now = last
       return did.asks.length >= asks.length && (end === undefined || did.end !== null)
     })
     look()

@@ -204,7 +204,7 @@ A call's events, in the order its run had them:
 | a time, an id or a stream asked of `ctx` | that one |
 | its end | |
 
-What one turn told a call reaches it together, since a handler that waits for two things may go on by either. A handler that waits for a clock of its own reads at a moment no recording has, and whose read a read was is not recorded either. So it gets the first its server made of those rows between what the call was told before and what it was told next.
+What one turn told a call reaches it together, since a handler that waits for two things may go on by either. A handler that waits for a clock of its own reads at a moment no recording has, and whose read a read was is not recorded either. So it gets the first its server made of those rows between what the call was told before and what it was told next. It is waited for as long as it took then, a minute at most.
 
 **A method that acts alone** runs once a try. A try is given the reads its round recorded, and the writes of the steps before it in that round. What it hands in must be the same bytes, with the same check for each thing it read. So a clash is shown with what the try read and which line changed it.
 
