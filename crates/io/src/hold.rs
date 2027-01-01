@@ -509,11 +509,12 @@ impl Takes {
         self.noted.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Whether this root notes `table`, or did since this start. Then a
-    /// group's folder with no hold or no `start` was deleted, in part or
-    /// whole: but for a note of a table dropped, whose folder was moved.
-    pub(crate) fn noted(&self, table: &str) -> io::Result<bool> {
-        Ok(self.noted_id(table)?.map(|id| self.moved(table, id)).transpose()? == Some(false))
+    /// The id of the copy of `table` that this root notes, or did since this
+    /// start; none for one dropped since, whose folder was moved. With one, a
+    /// group's folder with no hold or no `start` was deleted, in part or whole.
+    pub(crate) fn noted(&self, table: &str) -> io::Result<Option<[u8; 16]>> {
+        let Some(id) = self.noted_id(table)? else { return Ok(None) };
+        Ok((!self.moved(table, id)?).then_some(id))
     }
 
     /// The id this root notes for `table`, or did since this start: a delete
@@ -747,7 +748,7 @@ impl Takes {
         let (g, start) = (*g, self.newest(table, folder, *top)?);
         // Deleted since this take's makes: by the holder above it, or by an
         // `rm -rf` under way.
-        if start.is_none() && self.noted(table)? {
+        if start.is_none() && self.noted(table)?.is_some() {
             return Err(Lack::missing(&self.folder(table, g).join("start-*")));
         }
         if g == 0 {

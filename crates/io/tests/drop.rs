@@ -22,6 +22,11 @@ fn a_root_alone_brings_its_marks_to_those_that_join_it() {
 }
 
 #[test]
+fn a_server_stopped_as_its_id_lost_the_name_starts_again() {
+    row("a_server_stopped_as_its_id_lost_the_name_starts_again");
+}
+
+#[test]
 fn an_ask_of_a_dropped_table_is_told_it_is_gone() {
     row("an_ask_of_a_dropped_table_is_told_it_is_gone");
 }

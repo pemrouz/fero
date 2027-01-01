@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use ::io::hold::{id_of, Says, Taken};
+use ::io::hold::{Says, Taken};
 use ::io::naps::Pace;
 use ::io::port::Bell;
 use ::io::reader::JournalReader;
@@ -25,6 +25,7 @@ use crate::check;
 pub const GONE_ROWS: &[(&str, Row)] = &[
     ("a_name_dropped_is_founded_again_with_a_new_id", a_name_dropped_is_founded_again_with_a_new_id),
     ("a_root_alone_brings_its_marks_to_those_that_join_it", a_root_alone_brings_its_marks_to_those_that_join_it),
+    ("a_server_stopped_as_its_id_lost_the_name_starts_again", a_server_stopped_as_its_id_lost_the_name_starts_again),
     ("an_ask_of_a_dropped_table_is_told_it_is_gone", an_ask_of_a_dropped_table_is_told_it_is_gone),
     ("an_open_that_comes_before_the_free_founds_the_name", an_open_that_comes_before_the_free_founds_the_name),
     (
@@ -192,11 +193,26 @@ fn next(
     let d = FaultDisk::after(before, who(pid));
     let (o, _, mut s) = life_of(&d, dir, store)?;
     let known = o.takes.boot().map_err(|e| format!("the boot: {e}"))?;
-    let named: Vec<_> = known.iter().filter_map(|(n, m)| id_of(*m).map(|id| (n.clone(), id))).collect();
-    s.join(&named).map_err(|e| format!("the join: {e}"))?;
+    s.join(known.iter().map(|(name, _)| name)).map_err(|e| format!("the join: {e}"))?;
     let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
     let ends = t.ends();
     Ok((d, o, t, ends))
+}
+
+/// A server asks the store for a name with an id of its own, and is told
+/// another's. Stopped before its `start` has that one, it starts again, in the
+/// same table: what it noted is whose the table is, and not the id it tried.
+fn a_server_stopped_as_its_id_lost_the_name_starts_again() -> Result<(), String> {
+    let (one, two, objects, w) = (Scratch::new(), Scratch::new(), Scratch::new(), World::new());
+    let (_one, _t, theirs) = thread_life(&process(&w, who(ALONE + 9)), &one, Some(&objects))?;
+    founded(&theirs, C1)?;
+    let d = process(&w, who(ALONE));
+    let (_o, _t, ends) = thread_life(&d, &two, Some(&objects))?;
+    check!(asked(&ends, WRITE, C2)? == Some((WRITE, C2)), "no candidate is written");
+    check!(asked(&ends, CREATE, C2)? == Some((CREATE, C1)), "the name is not the first's");
+    let (_d, _o, _t, ends) = next(&w, &d, ALONE + 1, &two, Some(&objects))?;
+    check!(asked(&ends, CREATE, C2)? == Some((CREATE, C1)), "it goes on in another table");
+    Ok(())
 }
 
 /// A root alone that another knows a table of drops it with no store, and

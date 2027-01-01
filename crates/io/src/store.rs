@@ -134,28 +134,27 @@ impl Store {
         Ok(s)
     }
 
-    /// Puts in the store each of `named`, the tables this root has an id for,
-    /// that it holds a copy of: a root alone founds with no store, and the
-    /// roots that join it later ask the store for the id (DISK 2.9).
+    /// Puts in the store each of `tables`, by name, that this root holds a copy
+    /// of: a root alone founds with no store, and the roots that join it later
+    /// ask the store for the id (DISK 2.9). The id is the note's: a `start` may
+    /// still name the candidate that lost the name to another server's.
     ///
     /// # Errors
     /// A table that the store holds under another id; the disk's error.
-    pub fn join(&mut self, named: &[(String, [u8; 16])]) -> io::Result<()> {
+    pub fn join<'a>(&mut self, tables: impl IntoIterator<Item = &'a String>) -> io::Result<()> {
         let Some(objects) = self.objects.clone() else { return Ok(()) };
-        for (name, id) in named {
-            if !self.tables.takes().noted(name)? {
-                continue;
-            }
+        for name in tables {
+            let Some(id) = self.tables.takes().noted(name)? else { continue };
             let mut there = objects.join(format!("id-{}", name_hash(&self.project, name)));
             let kept = loop {
                 if found(self.files.disk().file_id_of(&there))?.is_none() {
-                    break self.create(name, *id)?;
+                    break self.create(name, id)?;
                 }
                 if let Some(kept) = self.held(&mut there, name)? {
                     break kept;
                 }
             };
-            if kept != *id {
+            if kept != id {
                 let root = self.tables.takes().root.display();
                 return Err(io::Error::other(format!(
                     "the table {name} was begun twice, once in {root} by a server alone in its hosts, and once by the \

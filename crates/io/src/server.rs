@@ -369,7 +369,7 @@ impl Server {
         life.lease().looks_at(&t);
         t.heed();
         let mut store = crate::store::Store::open(Arc::clone(&t), life.files(), o.objects.as_deref(), &o.project)?;
-        store.join(&named)?;
+        store.join(known.iter().map(|(name, _)| name))?;
         let store = crate::store::StoreThread::start(store)?;
         let saver = Saver::start(Arc::clone(&t))?;
         let bell = Bell::new();
