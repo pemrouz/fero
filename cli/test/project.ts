@@ -83,7 +83,7 @@ export const project = async (t: test.TestContext) => {
     const state = { ...r, dir: '', file: '', pid: 1, since: 0, servers: [{ server: 1, address: '', state: 'up', since: 0, pid: 2, health: { groups } }] }
     return door(r.project, (c) => { c.end(`${JSON.stringify(state)}\n`) })
   }
-  return { top, dir, silent, answering, rendezvous: env.FERO_RENDEZVOUS, write, start, fero, run, state }
+  return { top, dir, env, silent, answering, rendezvous: env.FERO_RENDEZVOUS, write, start, fero, run, state }
 }
 
 /** Whether a process lives. */

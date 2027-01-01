@@ -19,8 +19,8 @@ export class Failed extends Asked {}
 /** A flag a command takes: with `value`, the word that stands for its value in the help; with `was`, the name it had. */
 export interface Flag { readonly about: string, readonly value?: string, readonly was?: string }
 
-/** One command. Its name is written here and nowhere else (2.1). */
-export interface Command {
+/** One command's words. Its name is written here and nowhere else (2.1). */
+export interface Words {
   readonly name: string
   /** Its words, as the help shows them: `<needed>`, `[left out]`, `...` for any more. */
   readonly words: string
@@ -32,8 +32,14 @@ export interface Command {
    * all from the first name on.
    */
   readonly passes?: 'after --' | 'from the first name'
+  /** It is typed inside another command, with no `fero` before it and no flag every command takes (2.7). */
+  readonly inside?: true
   /** More lines for `fero help <command>`: examples, mostly. */
   readonly more?: readonly string[]
+}
+
+/** One command. */
+export interface Command extends Words {
   /** Runs it, and gives the exit code. */
   run(ask: Ask): Promise<number>
 }
@@ -58,8 +64,11 @@ export const COMMON: Readonly<Record<string, Flag>> = {
 
 const SETTING = /^--fero(\.|=|$)/i
 
+/** A command as it is called: `fero set`, and `show` inside `fero debug`. */
+const called = (c: Words): string => `${c.inside === true ? '' : 'fero '}${c.name}`
+
 /** How a command is typed, whole. */
-export const usage = (c: Command): string => `fero ${c.name}${c.words === '' ? '' : ` ${c.words}`}`
+export const usage = (c: Words): string => `${called(c)}${c.words === '' ? '' : ` ${c.words}`}`
 
 /** How many names a command needs, and how many it takes. */
 const room = (words: string): { least: number, most: number } => {
@@ -68,11 +77,11 @@ const room = (words: string): { least: number, most: number } => {
 }
 
 /** Reads the words after the command's name. */
-export const read = (c: Command, words: readonly string[]): Ask => {
+export const read = (c: Words, words: readonly string[]): Ask => {
   const names: string[] = []
   const flags: Record<string, string | undefined> = {}
   const settings: string[] = []
-  const known = { ...c.flags, ...COMMON }
+  const known = { ...c.flags, ...(c.inside === true ? {} : COMMON) }
   const all = c.passes === 'from the first name'
   const end = words.indexOf('--')
   const mine = end < 0 ? words : words.slice(0, end)
@@ -97,7 +106,7 @@ export const read = (c: Command, words: readonly string[]): Ask => {
     const flag = Object.hasOwn(known, name) ? known[name] : undefined
     if (flag === undefined) {
       const near = Object.keys(known).find((k) => known[k]?.was === name) ?? nearest(name, Object.keys(known))
-      throw new Asked(`${usage(c)} has no flag ${typed}`, `${near === null ? `See fero help ${c.name}.` : `Did you mean --${near}?`}${c.passes === undefined ? ` Put -- before a word that starts with a dash.` : ''}`)
+      throw new Asked(`${usage(c)} has no flag ${typed}`, `${near === null ? `See ${c.inside === true ? 'help' : `fero help ${c.name}`}.` : `Did you mean --${near}?`}${c.passes === undefined ? ` Put -- before a word that starts with a dash.` : ''}`)
     }
     if (Object.hasOwn(flags, name)) throw new Asked(`--${name} was given twice`, 'Give it once.')
     if (flag.value === undefined) {
@@ -112,8 +121,8 @@ export const read = (c: Command, words: readonly string[]): Ask => {
   if (c.passes !== 'after --') names.push(...rest.splice(0))
   const { least, most } = room(c.words)
   if (flags['help'] === undefined) {
-    if (names.length < least) throw new Asked(`fero ${c.name} needs more words`, `Type ${usage(c)}`)
-    if (names.length > most) throw new Asked(`fero ${c.name} takes no ${JSON.stringify(names[most])}`, `Type ${usage(c)}`)
+    if (names.length < least) throw new Asked(`${called(c)} needs more words`, `Type ${usage(c)}`)
+    if (names.length > most) throw new Asked(`${called(c)} takes no ${JSON.stringify(names[most])}`, `Type ${usage(c)}`)
   }
   return { names, flags, settings, rest, json: flags['json'] !== undefined }
 }
