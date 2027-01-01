@@ -446,7 +446,7 @@ fn group_0(s: &Server, is: impl Fn(u64, u64, &[u8]) -> bool) -> bool {
         }
         let mut f = Reader::new(&body[19..]);
         let [_term, _leader, commit, applied] = [(); 4].map(|()| f.varint().unwrap());
-        if is(commit, applied, &body[body.len() - 2..]) {
+        if is(commit, applied, f.take(2).unwrap()) {
             return true;
         }
     }

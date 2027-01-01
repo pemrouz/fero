@@ -78,7 +78,8 @@ pub(super) fn member(
 }
 
 /// Whether `up` leads each group of its `n` tables, each grown to three
-/// voters (call 4's group rows, which end with the voters and the learners).
+/// voters (call 4's group rows, which end with the voters, the learners and
+/// whom another server of the folder holds the group for, none here).
 pub(super) fn leads_all(up: &Up, n: usize) -> bool {
     let a = up.s.call(Call::Health(Room::new(1 << 16)));
     let room = a.room.expect("call 4 lends its room back");
@@ -86,7 +87,7 @@ pub(super) fn leads_all(up: &Up, n: usize) -> bool {
     let mut led = 0;
     while let (Ok(kind), Ok(len)) = (r.u8(), r.varint()) {
         let Ok(body) = r.take(len) else { break };
-        led += usize::from(kind == wire::line::health::GROUP && body.get(18) == Some(&1) && body.ends_with(&[3, 0]));
+        led += usize::from(kind == wire::line::health::GROUP && body.get(18) == Some(&1) && body.ends_with(&[3, 0, 0]));
     }
     led == 2 * n
 }

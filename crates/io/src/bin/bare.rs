@@ -130,8 +130,8 @@ mod linux {
     }
 
     /// Call 4's group rows, a `voters` line: each row's group, its
-    /// config's voter and learner counts, its last two bytes, and whether
-    /// this server leads it, its role byte (SHAPES 10.5).
+    /// config's voter and learner counts, and whether this server leads it,
+    /// its role byte (SHAPES 10.5).
     fn say_voters(s: &Server, room: Room) -> Room {
         let a = s.call(Call::Health(room));
         let room = a.room.expect("health lends its room back");
@@ -139,11 +139,16 @@ mod linux {
         let mut line = String::from("voters");
         while let (Ok(kind), Ok(len)) = (r.u8(), r.varint()) {
             let Ok(body) = r.take(len) else { break };
-            if let (wire::line::health::GROUP, Some(g), Some(&role), [.., v, l]) =
-                (kind, body.get(16..18), body.get(18), body)
-            {
+            if kind != wire::line::health::GROUP || body.len() < 19 {
+                continue;
+            }
+            let (group, role) = (u16::from_le_bytes([body[16], body[17]]), body[18]);
+            // The term, the leader, and the commit and applied indexes.
+            let mut counts = wire::Reader::new(&body[19..]);
+            if (0..4).all(|_| counts.varint().is_ok()) {
+                let (Ok(v), Ok(l)) = (counts.u8(), counts.u8()) else { continue };
                 let role = if role == 1 { "lead" } else { "follow" };
-                line.push_str(&format!(" {}:{v}/{l}:{role}", u16::from_le_bytes([g[0], g[1]])));
+                line.push_str(&format!(" {group}:{v}/{l}:{role}"));
             }
         }
         say(&line);
