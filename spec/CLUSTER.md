@@ -2,7 +2,7 @@
 
 `f.cluster` says what this process knows of a resource's servers, and what of its own it has open there. This page is step A10 of [SURFACE.md](SURFACE.md) (2.8): what a user writes, what is fixed before the code, and the checks. Words are as SURFACE's "Before you read" has them.
 
-**State.** Its first part is being built: what a process knows with no byte more on the wire (`cluster.1` to `.4`). The numbers only a server has, and the memory guard, are section 5.
+**State.** Its first part is built: what a process knows with no byte more on the wire (`cluster.1` to `.4`). The numbers only a server has, and the memory guard, are section 5.
 
 ## 1. What a user writes
 
@@ -13,7 +13,7 @@ shop.cluster.value
 // { id: '7c0e…',
 //   me: { id: '18d3…', role: 'client', peers: ['127.0.0.1:3376'] },
 //   members: ['127.0.0.1:3376', '127.0.0.1:3377', '127.0.0.1:3378'],
-//   groups: { 0: { leader: '127.0.0.1:3376', voters: [ … ] }, 1: { … } },
+//   groups: { 0: { leader: '127.0.0.1:3376' }, 1: { leader: '127.0.0.1:3377' } },
 //   links: [{ path: ['tea'], kind: 'connect', count: 2, since: 1798768800000 }] }
 
 shop.cluster.connect((now) => draw(now))         // again at each change
@@ -35,8 +35,8 @@ try { await shop.data.tea.left.set(3, { timeout: '1s' }) } catch (e) {
 5. **`writes.value` is a list of the writes and method calls that are not committed** (`cluster.4`): `{ attempt, key, state, code? }`, and `method` on a call. First those that ended, then those on their way, each the oldest first. `state` is `pending` from the call on; `refused`, with its `code`; or `unknown`, when its caller was told so, and its answer is still to come or never will. One that commits leaves the list, since its caller was told. The last 100 that ended so stay.
 6. **`lookup(attempt)`** takes the `attempt` an error carries, and gives a promise of that write's row once it has ended: `committed`, with its `version`, or `refused`. It waits while fero still asks. An attempt this process did not make, or has forgotten, gives `undefined` at once: this process cannot say. It forgets one that simply committed as it ends, since its caller was told, and of the others all but the last 100.
 7. **`connect(fn)`**, on `cluster` and on `writes`, follows a link's rules: the first call a microtask after it returns, then one a microtask after something changed, for all that changed before it, with the value then. `signal`, `until`, `disconnect()` and `close()` end it. A throw in `fn` is one line of the fault printer.
-8. **What is not known is not there.** `writable`, `health`, each copy's lag, memory and clients come from a server (section 5). Until they do, no field stands for them, so none reads as a good state that nobody checked.
-9. **On a server's handle** the same fields are read from its own health, with no trip: `role` is `'server'`, each group has the `lag` of this server's copy, the records it holds that its rows do not show yet, and `connect(fn)` looks for a change once a second.
+8. **What is not known is not there.** Which servers vote in a group, `writable`, `health`, each copy's lag, memory and clients come from a server (section 5). Until they do, no field stands for them, so none reads as a good state that nobody checked.
+9. **On a server's handle** `id`, `members` and `groups` are read from its own health at each read of `value`, with no trip, so they are never `undefined`. `me` is `{ id, role: 'server' }`, its `id` this server's address, so `groups[0].leader === me.id` says whether it leads. Each group has the `lag` of this server's copy too: how many committed entries its rows do not show yet, 0 but for a moment, or while it catches up. There are no `links`, as a server's handle opens none, and no `peers`, as health names no address. Health tells nobody when it changes, so `connect(fn)` looks once a second; a person watches it, so a second is no key. `writes` are those of the process's server, its handlers' among them.
 
 ## 3. The checks
 
@@ -53,6 +53,7 @@ Written before the code; each plant must turn the named check red.
 - A `get()` and a link's commit run no line of this. A write that commits runs one check at its start and one at its end, whether anyone looks, and makes nothing.
 - Reading `value` when nothing changed: under 0.1 µs. 0.01.
 - Making it anew with 1,000 links open: under 0.5 ms. 0.37.
+- On a server, a read of `value` asks each of its kernel threads: 0.15 ms with 21 tables, at no bar.
 
 ## 4. The order
 
@@ -60,5 +61,5 @@ Written before the code; each plant must turn the named check red.
 
 ## 5. Left for later
 
-- **What only a server knows**: whether its writes are open, each copy's lag, memory and clients, writes a second, and health's rows with what to do about each. A client has to hear it. Two ways are open (SURFACE 7.2 item 8): a field of the answer to a ping, sent only to a client that looks; or a system resource it links to. Either is a shape of bytes, and health's rows are slice 2's.
+- **What only a server knows**: who votes in a group, whether its writes are open, each copy's lag, memory and clients, writes a second, and health's rows with what to do about each. A client has to hear it. Two ways are open (SURFACE 7.2 item 8): a field of the answer to a ping, sent only to a client that looks; or a system resource it links to. Either is a shape of bytes, and health's rows are slice 2's.
 - **The memory guard** (`memory-guard.1` to `.7`), which needs that field for its warning, and slice 2's shut writes.

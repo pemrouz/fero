@@ -653,7 +653,7 @@ The client's half of [spec/CLUSTER.md](../spec/CLUSTER.md), picks 1 to 8: [clust
 
 **A pulse** says that something changed: a count, and a microtask for who listens. The client has two. One beats as a route, a connection or an open link changes, or the session; the other as a write or a call is issued, ends, or is told `timeout` with its answer still to come. A place that beats says no more than that, so it costs a write two counts and a look at who listens.
 
-**A value** is made when it is read. While its pulse is still it is the object it was; else it is made anew, and given only where its text differs, so a beat of another resource, or a link that came and went, changes nothing an app sees. A listener is told by the same test, a microtask after the beats it covers.
+**A value** is made when it is read. While its pulse is still it is the object it was; else it is made anew, and given only where it says something else, so a beat of another resource, or a link that came and went, changes nothing an app sees. A listener is told by the same test, a microtask after the beats it covers.
 
 ## 3. Bytes
 

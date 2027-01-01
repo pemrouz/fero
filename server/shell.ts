@@ -23,7 +23,7 @@ import path from 'node:path'
 import { type Holder, Main, useMain } from './main.ts'
 import { lifeData } from './backing.ts'
 import { Client } from '../client/src/client.ts'
-import { Reader } from '../client/src/codec/num.ts'
+import { Reader, hexOf, sameBytes } from '../client/src/codec/num.ts'
 import { every, mono, soon } from '../client/src/world.ts'
 import { onExit } from './signals.ts'
 
@@ -262,6 +262,10 @@ export const health = (): Health => {
   return { ...h, waits: waiting(main.holders(), h.groups) }
 }
 
+/** This server's copies of the resource `id`: its groups' rows of health. */
+export const groupsOf = (id: Uint8Array): GroupHealth[] =>
+  decodeHealth(healthBytes(), (of) => (sameBytes(of, id) ? '' : undefined)).groups.filter((g) => g.name !== null)
+
 /** Whether a server is up: it holds groups, and each knows its leader. */
 export const isUp = (h: Health | null): h is Health =>
   h !== null && h.groups.length > 0 && h.groups.every((g) => g.role !== 'none' && isLed(g))
@@ -284,11 +288,10 @@ export const decodeHealth = (bytes: Uint8Array, nameOf: (id: Uint8Array) => stri
     if (kind === 3) durable = body.varint()
     else if (kind === 1) {
       const raw = body.take(16)
-      const id = [...raw].map((b) => b.toString(16).padStart(2, '0')).join('')
       const group = body.u16()
       const role = body.u8()
       groups.push({
-        name: nameOf(raw) ?? null, id, group,
+        name: nameOf(raw) ?? null, id: hexOf(raw), group,
         role: role === 1 ? 'leads' : role === 2 ? 'follows' : role === 3 ? 'reads' : 'none',
         term: body.varint(), leader: body.varint(), commit: body.varint(), applied: body.varint(),
         voters: body.u8(), learners: body.u8(),

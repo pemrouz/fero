@@ -12,18 +12,26 @@ import { on, rule } from './rule.ts'
 import { type Attempt } from './attempt.ts'
 import { type Callback, type LinkArgs, call, linkArgs } from './connect.ts'
 import { type Step } from './codec/change.ts'
+import { hexOf } from './codec/num.ts'
 import { freeze } from './data.ts'
 import { listen } from './ends.ts'
 import { FeroError, attemptText, refused, streamHex } from './error.ts'
 import { type Printer } from './fault.ts'
 import { Ack } from './handle.ts'
-import { type Holder, type Resource } from './opens.ts'
+import { type Resource } from './opens.ts'
 import type { ClusterValue, OpenLink, WriteRow } from './types.ts'
 
 // ---- When something changed ----
 
+/** When a value may have changed: another count than before, and who listens is told. */
+export interface Beats {
+  readonly beats: number
+  /** `fn` is told from now on, until the drop it gives is called. */
+  listen(fn: () => void): () => void
+}
+
 /** How often something changed, and who is told: once, a microtask after, for all that changed before it. */
-export class Pulse {
+export class Pulse implements Beats {
   beats = 0
   readonly #told = new Set<() => void>()
   #due = false
@@ -38,7 +46,6 @@ export class Pulse {
     })
   }
 
-  /** `fn` is told from now on, until the drop it gives is called. */
   listen(fn: () => void): () => void {
     this.#told.add(fn)
     return () => { this.#told.delete(fn) }
@@ -60,19 +67,20 @@ const alike = (a: unknown, b: unknown): boolean => {
 
 /** A value made as it is read: the same object while its pulse is still, or what is made anew is what it was. */
 class Kept<T extends object> {
-  readonly #pulse: Pulse
+  readonly #pulse: Beats
   readonly #make: () => T
   #at = -1
   #value: T | null = null
 
-  constructor(pulse: Pulse, make: () => T) {
+  constructor(pulse: Beats, make: () => T) {
     this.#pulse = pulse
     this.#make = make
   }
 
   read(): T {
-    if (this.#value === null || this.#at !== this.#pulse.beats) {
-      this.#at = this.#pulse.beats
+    const { beats } = this.#pulse
+    if (this.#value === null || this.#at !== beats) {
+      this.#at = beats
       const made = this.#make()
       if (this.#value !== null && alike(made, this.#value)) return this.#value
       // Off, the one object is changed in place.
@@ -168,47 +176,51 @@ const shows = (a: Attempt, resource: string): boolean => a.resource === resource
 
 // ---- The handle's part ----
 
-/** What a handle's `cluster` is made from: its client. */
-export interface ClusterHost {
-  /** Beats as the servers, the connections or the open links change. */
-  readonly pulse: Pulse
-  readonly outcomes: Outcomes
-  session(): bigint
-  /** The attempts not ended, in the order made. */
-  open(): readonly Attempt[]
-  /** The servers it has a connection to now. */
-  peers(): string[]
-  /** `res`'s links and readers that are open. */
-  opened(res: Resource): Iterable<OpenAt>
+/** The handle a value is read through. */
+export interface Seen {
+  /** Its resource. */
+  readonly name: string
+  /** Whether it was closed. */
+  closed(): boolean
   /** A listener came, or went: an open one keeps the process as a link does. */
   listening(by: 1 | -1): void
   readonly print: Printer
 }
 
-const made = (c: ClusterHost, res: Resource): ClusterValue => {
+/** What a handle's `cluster` is made from: its client. */
+export interface ClusterHost {
+  /** Beats as the servers, the connections or the open links change. */
+  readonly pulse: Pulse
+  session(): bigint
+  /** The servers it has a connection to now. */
+  peers(): string[]
+  /** `res`'s links and readers that are open. */
+  opened(res: Resource): Iterable<OpenAt>
+}
+
+/** What client `c` knows of `res`'s servers, and has open there. */
+export const made = (c: ClusterHost, res: Resource): ClusterValue => {
   const { routes } = res
   // Off, what no server has said yet reads as empty.
   const unsaid = <T>(empty: T): T | undefined => rule('cluster.2', () => undefined, empty)
   return {
-    id: routes === null ? unsaid('') : [...res.id].map((b) => b.toString(16).padStart(2, '0')).join(''),
+    id: routes === null ? unsaid('') : hexOf(res.id),
     me: { id: streamHex(c.session()), role: 'client', peers: c.peers() },
     members: routes === null ? unsaid([]) : [...new Set(routes.all())],
-    groups: routes === null ? unsaid({}) : Object.fromEntries(routes.groups().map((g) => [g, { leader: routes.leader(g), voters: [...routes.members(g)] }])),
+    groups: routes === null ? unsaid({}) : Object.fromEntries(routes.groups().map((g) => [g, { leader: routes.leader(g) }])),
     links: counted(c.opened(res)),
   }
 }
 
 /** One live value: `value`, and `connect(fn)` (spec/CLUSTER.md pick 7). */
-class Live<T extends object> {
-  readonly #host: ClusterHost
-  readonly #holder: Holder
-  readonly #pulse: Pulse
+export class Live<T extends object> {
+  readonly #seen: Seen
+  readonly #pulse: Beats
   readonly #kept: Kept<T>
   readonly #name: string
 
-  constructor(host: ClusterHost, holder: Holder, name: string, pulse: Pulse, make: () => T) {
-    this.#host = host
-    this.#holder = holder
+  constructor(seen: Seen, name: string, pulse: Beats, make: () => T) {
+    this.#seen = seen
     this.#pulse = pulse
     this.#kept = new Kept(pulse, make)
     this.#name = name
@@ -216,41 +228,40 @@ class Live<T extends object> {
 
   /** What it is now: frozen, and the same object until something changes. */
   get value(): T {
-    const { res, closed } = this.#holder
-    if (closed) throw refused('ended', res.name, { detail: `a read of ${this.#name}.value after close()`, hint: 'Read it while the handle is open.' })
+    if (this.#seen.closed()) throw refused('ended', this.#seen.name, { detail: `a read of ${this.#name}.value after close()`, hint: 'Read it while the handle is open.' })
     return this.#kept.read()
   }
 
   /** `fn` is given the value a microtask from now, then after each change, until `disconnect()`, its `signal`, its `until` or `close()`. */
   connect(fn: (value: T) => void, opts?: unknown): { readonly disconnect: () => void } {
-    const { name } = this.#holder.res
+    const { name } = this.#seen
     const args = linkArgs(name, [fn, opts])
     if (args instanceof FeroError) throw args
     if (args.fn === null) throw refused('bad-arg', name, { detail: `${this.#name}.connect() given no callback`, hint: `Pass it a function: ${this.#name}.connect((now) => ...). For the value now, read ${this.#name}.value.` })
-    if (this.#holder.closed) throw refused('closed', name, { detail: `${this.#name}.connect() after close()` })
+    if (this.#seen.closed()) throw refused('closed', name, { detail: `${this.#name}.connect() after close()` })
     return { disconnect: this.#watch(args) }
   }
 
   #watch({ fn, signal, until }: LinkArgs): () => void {
     let last: T | null = null, ended = false, unlisten = (): void => {}
-    const host = this.#host
+    const seen = this.#seen
     const end = (): void => {
       if (ended) return
       ended = true
       unhear()
       unlisten()
-      host.listening(-1)
+      seen.listening(-1)
     }
     const look = (): void => {
       if (ended) return
-      if (this.#holder.closed) return end()
+      if (seen.closed()) return end()
       const now = this.#kept.read()
       if (now === last) return
       last = now
-      call(fn as Callback, now, undefined as never, host.print)
+      call(fn as Callback, now, undefined as never, seen.print)
     }
     const unhear = this.#pulse.listen(look)
-    host.listening(1)
+    seen.listening(1)
     unlisten = listen(signal, until, end) ?? unlisten
     queueMicrotask(look)
     return end
@@ -261,12 +272,13 @@ class Live<T extends object> {
 export class Writes extends Live<readonly WriteRow[]> {
   readonly #ask: (attempt: string) => Promise<WriteRow | undefined>
 
-  constructor(host: ClusterHost, holder: Holder) {
-    const { name } = holder.res
-    super(host, holder, 'f.cluster.writes', host.outcomes.pulse, () => host.outcomes.rows(name, host.open()))
-    this.#ask = (attempt) => holder.closed
+  /** `open`: the client's attempts not ended, in the order made. */
+  constructor(seen: Seen, outcomes: Outcomes, open: () => readonly Attempt[]) {
+    const { name } = seen
+    super(seen, 'f.cluster.writes', outcomes.pulse, () => outcomes.rows(name, open()))
+    this.#ask = (attempt) => seen.closed()
       ? Promise.reject(refused('closed', name, { detail: 'f.cluster.writes.lookup() after close()' }))
-      : host.outcomes.lookup(name, attempt, host.open())
+      : outcomes.lookup(name, attempt, open())
   }
 
   /** How the write of `attempt`, an error's or an answer's, ended, once it has; undefined where this process cannot say. */
@@ -274,12 +286,12 @@ export class Writes extends Live<readonly WriteRow[]> {
 }
 
 /** A handle's `cluster`. */
-export class Cluster extends Live<ClusterValue> {
+export class Cluster<T extends object = ClusterValue> extends Live<T> {
   /** This process's writes that are not committed. */
   readonly writes: Writes
 
-  constructor(host: ClusterHost, holder: Holder) {
-    super(host, holder, 'f.cluster', host.pulse, () => made(host, holder.res))
-    this.writes = new Writes(host, holder)
+  constructor(seen: Seen, pulse: Beats, make: () => T, writes: Writes) {
+    super(seen, 'f.cluster', pulse, make)
+    this.writes = writes
   }
 }

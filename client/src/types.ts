@@ -427,8 +427,8 @@ export interface ClusterValue {
   /** This process's session, and the servers it has a connection to now. */
   readonly me: { readonly id: string, readonly role: 'client', readonly peers: readonly string[] }
   readonly members: readonly string[] | undefined
-  /** Each group by its number: its leader, null while none is known, and the servers that vote in it. */
-  readonly groups: Readonly<Record<number, { readonly leader: string | null, readonly voters: readonly string[] }>> | undefined
+  /** Each group by its number, and its leader: null while none is known. */
+  readonly groups: Readonly<Record<number, { readonly leader: string | null }>> | undefined
   readonly links: readonly OpenLink[]
 }
 /** A write or a method call that is not committed; or, from `lookup`, how one ended. */
@@ -452,7 +452,7 @@ export interface Watched<T> {
   connect(fn: (now: T) => void, opts?: Pick<LinkOpts, 'signal' | 'until'>): { readonly disconnect: () => void }
 }
 /** `f.cluster`. */
-export interface Cluster extends Watched<ClusterValue> {
+export interface Cluster<T = ClusterValue> extends Watched<T> {
   /** This process's writes and calls on their way, and the last that were refused. */
   readonly writes: Watched<readonly WriteRow[]> & {
     /** How a write ended, once it has; undefined where this process cannot say. */

@@ -39,7 +39,7 @@ import { GIVEN, MARKED, NO_LEASE, type NoTie, READ, type Tally, encodeMark, enco
 import { type Batched, batchAtIssue } from './batch.ts'
 import { roomAtIssue } from './room.ts'
 import { callAtIssue } from './call.ts'
-import { Cluster, type ClusterHost, Outcomes, Pulse } from './cluster.ts'
+import { Cluster, type ClusterHost, Outcomes, Pulse, type Seen, Writes, made } from './cluster.ts'
 import { isFn } from './lens.ts'
 import { AGAIN_MS, TICK_MS, type Net, Timers, soonest } from './net.ts'
 import { KEYS } from './opening.ts'
@@ -644,18 +644,18 @@ export class Client {
 
   /** What `h`'s app sees of the servers, its open links and its writes. */
   cluster(h: Holder): Cluster {
+    const seen: Seen = { name: h.res.name, closed: () => h.closed, listening: (by) => { this.#listening += by }, print: this.#net.print }
     const host: ClusterHost = {
       pulse: this.#pulse,
-      outcomes: this.#outcomes,
       session: () => this.session.id,
-      open: () => this.open,
       peers: () => this.#links.peers(),
       opened: (res) => this.reads.opened(res),
-      listening: (by) => { this.#listening += by },
-      print: this.#net.print,
     }
-    return new Cluster(host, h)
+    return new Cluster(seen, host.pulse, () => made(host, h.res), this.writes(seen))
   }
+
+  /** What `seen`'s app sees of this process's writes. */
+  writes(seen: Seen): Writes { return new Writes(seen, this.#outcomes, () => this.open) }
 
   /**
    * Answers the writes and calls in flight of handle `h` `closed` (2.2, "The handle"): outcome

@@ -51,7 +51,7 @@ import { CLIENT_ROOT, type Printer, printer } from '../client/src/fault.ts'
 import { type FeroError, refused } from '../client/src/error.ts'
 import { Timers, soonest } from '../client/src/net.ts'
 import { Unread } from '../client/src/unread.ts'
-import { Writer, sameBytes } from '../client/src/codec/num.ts'
+import { Writer, hexOf, sameBytes } from '../client/src/codec/num.ts'
 import { putValue } from '../client/src/codec/value.ts'
 import { BAD_PATH, END_CODE, NO_SUCH_METHOD } from '../client/src/codec/code.ts'
 import { type Rows, depthOf, otherRows } from '../client/src/shape.ts'
@@ -195,7 +195,7 @@ export interface Ticker {
 }
 
 /** A group's key in the leadership table. */
-const groupKey = (g: Group): string => `${Array.from(g.id, (b) => b.toString(16).padStart(2, '0')).join('')}:${g.group}`
+const groupKey = (g: Group): string => `${hexOf(g.id)}:${g.group}`
 
 /** A run's key: its call's link and ask number. */
 const runKey = (link: number, ask: number): string => `${link}:${ask}`

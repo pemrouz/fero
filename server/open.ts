@@ -33,6 +33,7 @@ import { rule } from '../client/src/rule.ts'
 import { binds, worldOn } from '../client/src/world.ts'
 import { type OpenConfig, PIN_HINT, PROCESS_KEYS, openConfig, outside, unlike } from './config.ts'
 import { FeroError, refused } from '../client/src/error.ts'
+import { type Cluster } from '../client/src/cluster.ts'
 import { type Opened, open as openClient, theClient } from '../client/src/index.ts'
 import type { OpenOptions } from '../client/src/types.ts'
 import type { Holder } from '../client/src/opens.ts'
@@ -47,7 +48,9 @@ import { checkOf } from './check.ts'
 import { methodsOf } from './handler/methods.ts'
 import { clientFor, runsNow, sayRuns, stageNow, startServer, startsNow } from './shared.ts'
 import { settingsNow } from './shell.ts'
+import { clusterOf } from './cluster.ts'
 import type { Data } from './backing.ts'
+import type { ServerClusterValue } from './types.ts'
 
 /** The keys a server's open takes: the resource's, and what the process's server starts with. */
 const TAKEN = ['server', 'listen', 'copies', 'standbys', 'methods', 'check', 'rows', ...PROCESS_KEYS]
@@ -57,6 +60,8 @@ export interface ServerOpened {
   readonly name: string
   /** The resource's rows, as `data` reads them: read-only, keyed by text. */
   readonly data: Data
+  /** The servers, and this process's own writes (cluster.ts). */
+  readonly cluster: Cluster<ServerClusterValue>
   /** The array form of a write: `f.set([k, 'stock'], 4)`, an own ask. */
   set(path: readonly unknown[], value: unknown, opts?: unknown): Handle<Ack>
   /** The array form of a remove: `f.remove([k])`, an own ask. */
@@ -253,6 +258,8 @@ const handleOf = (m: Main, name: string): ServerOpened => {
   let gone = false
   /** The handle's holder in the life's client, made at its first write. */
   let holder: Holder | null = null
+  /** Its `cluster`, made at its first read. */
+  let cluster: Cluster<ServerClusterValue> | null = null
   /** What the handle answers once it, or its server, has ended. */
   const over = (what: string): FeroError => refused('closed', name, { detail: `${what} on a ${gone ? 'closed handle' : 'handle of a stopped server'}` })
   const issue = (steps: readonly unknown[] | FeroError, type: 'update' | 'remove', value: unknown, opts: unknown): Handle<Ack> | Error => {
@@ -277,6 +284,7 @@ const handleOf = (m: Main, name: string): ServerOpened => {
       if (rule('stream-rows.2', () => m.first(name)?.rows === false, false)) throw refused('no-rows', name, { detail: 'data on a resource opened with rows: false', hint: NO_DATA })
       return m.data(name)
     },
+    get cluster() { return cluster ??= clusterOf(m, { name, closed: () => gone || m.ended, listening: () => {}, print: m.print }) },
     set: (path, value, opts) => write(path, 'set', value, opts),
     remove: (path, opts) => write(path, 'remove', undefined, opts),
     close: (): Promise<boolean> => {

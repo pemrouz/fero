@@ -184,6 +184,8 @@ await fero<Part>('parts', { server: true, check: (next) => (next?.stok ?? 0) >= 
 parts.data.sum('stock')
 const visits = await fero<typeof stream>('visits')
 const stream = await fero<{ page: string }>('visits', { server: true, rows: false })
+// wrong: Property 'links' does not exist on type 'ServerClusterValue'
+stream.cluster.value.links
 // wrong: a stream keeps no rows (rows: false): read its log with changes()
 await visits.data.get()
 // wrong: a stream keeps no rows (rows: false): read its log with changes()

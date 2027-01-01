@@ -31,7 +31,7 @@ const servers = async (): Promise<void> => {
   const v = f.cluster.value
   assert.equal(v.id, hex(s.idOf('orders')))
   assert.deepEqual(v.members, ['a', 'b', 'c'])
-  assert.deepEqual(v.groups, { 0: { leader: 'a', voters: ['a', 'b', 'c'] }, 1: { leader: 'b', voters: ['a', 'b', 'c'] } })
+  assert.deepEqual(v.groups, { 0: { leader: 'a' }, 1: { leader: 'b' } })
   assert.equal(v.me.role, 'client')
   assert.match(v.me.id, /^[0-9a-f]{16}$/)
   assert.deepEqual(v.me.peers, ['a'])

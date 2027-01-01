@@ -4,7 +4,7 @@
 // TypeScript works out a type argument or is given it, never half of each in one call. So a server
 // with methods says its row by `fero.of<Row>()(name, { methods })`, and `fero<Row>(name, { methods })`
 // is refused, naming that form.
-import type { Ack, ArrayWrites, ClientOf, Duration, Entry, Key, Methods, NoClash, OpenOptions, Shape, Steer, Typed, TypedStream } from '../client/src/types.ts'
+import type { Ack, ArrayWrites, ClientOf, Cluster, Duration, Entry, Key, Methods, NoClash, OpenOptions, Shape, Steer, Typed, TypedStream } from '../client/src/types.ts'
 import type { GroupedServerData, ServerData } from './backing.ts'
 import type { spawn } from './spawn.ts'
 import type { world } from './test-world/world.ts'
@@ -49,9 +49,21 @@ export interface Runner {
   stop(): Promise<void>
 }
 
+/** What a server knows of its resource's servers, read from its own health (spec/CLUSTER.md). */
+export interface ServerClusterValue {
+  readonly id: string
+  /** This server, by its address. */
+  readonly me: { readonly id: string, readonly role: 'server' }
+  readonly members: readonly string[]
+  /** Each group by its number: its leader, null while none is known, and how many committed entries this server's rows do not show yet. */
+  readonly groups: Readonly<Record<number, { readonly leader: string | null, readonly lag: number }>>
+}
+
 /** A resource opened as a server. `typeof` it types a client: `fero<typeof shop>('shop')`. */
 export interface Served<Row = any, M = {}, G extends Shape = true> extends Typed<Row, M, G>, ArrayWrites<Row, Marked, G> {
   readonly data: G extends 'grouped' ? GroupedServerData<Row> : ServerData<Row>
+  /** The servers, and this process's own writes. */
+  readonly cluster: Cluster<ServerClusterValue>
   /** Ends this handle, and its process's server with the last. */
   close(): Promise<boolean>
 }
@@ -60,6 +72,7 @@ export interface Served<Row = any, M = {}, G extends Shape = true> extends Typed
 export interface ServedStream<Row = any> extends TypedStream<Row> {
   set(path: readonly [Key], value: Row, opts?: { timeout?: Duration } & Marked): Promise<Ack>
   readonly data: Steer<'a stream keeps no rows (rows: false): a client reads its log with changes()'>
+  readonly cluster: Cluster<ServerClusterValue>
   close(): Promise<boolean>
 }
 
