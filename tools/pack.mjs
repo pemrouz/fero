@@ -20,7 +20,8 @@
 // package, and no dependency but `data`. The static specifiers are read by V8's own parser
 // (vm.SourceTextModule, so the tool runs itself again with --experimental-vm-modules), never
 // by a pattern a comment or a line break can fool; a dynamic import must be a literal relative
-// path or a literal `node:` built-in (spec/SHELL.md 2.12), and code that loads by any other road
+// path or a literal `node:` built-in (spec/SHELL.md 2.12), but the one in debug/app.js that loads
+// the app's own file to run its call again (debug/DESIGN.md 2.4), and code that loads by any other road
 // (require, import.meta.resolve, dlopen) stops the build, but `dlopen` in server/line.js, the
 // addon's loader (spec/SHELL.md 2.8), the one place allowed.
 //
@@ -73,9 +74,9 @@ if (vm.SourceTextModule === undefined) {
  * `server/index.ts` (`fero`, with `fero.spawn` and `fero.derive` on it); in any other place, a page's open, `client/src/web.ts` (spec/BROWSER.md 4).
  */
 const EXPORTS = { '.': { types: './server/index.d.ts', node: './server/index.js', default: './client/src/web.js' } }
-/** The command, `fero` (cli/DESIGN.md), and the file it loads into each server it starts. */
+/** The command, `fero` (cli/DESIGN.md), the file it loads into each server it starts, and the process `fero debug` runs a call again in. */
 const BIN = { fero: './cli/index.js' }
-const LOADED = ['./cli/copy.js']
+const LOADED = ['./cli/copy.js', './debug/child.js']
 /** What each entry must export, checked by the test. */
 const MUST = {
   './server/index.js': ['fero', 'FeroError'],
@@ -130,6 +131,8 @@ const OTHER_ROAD = /\brequire\s*\(|\bcreateRequire\b|\bimport\.meta\.resolve\b|\
 /** The addon's loader, the one module that may name `dlopen`, and the roads still closed there. */
 const LOADER = 'server/line.js'
 const LOADER_ROAD = /\brequire\s*\(|\bcreateRequire\b|\bimport\.meta\.resolve\b/
+/** The debugger's loader of the app's own file, the one module with an import by a name, and that import: no other may stand beside it. */
+const APP = 'debug/app.js', APP_IMPORT = 'import(pathToFileURL(file).href)'
 function specifiers (js, rel) {
   let mod
   try {
@@ -139,7 +142,8 @@ function specifiers (js, rel) {
   }
   const fixed = mod.moduleRequests?.map(r => r.specifier) ?? mod.dependencySpecifiers
   const dynamic = [...js.matchAll(DYNAMIC)].map(m => m[2])
-  if (dynamic.length !== [...js.matchAll(DYNAMIC_ANY)].length) fail(`${rel} has a dynamic import that is not a literal relative path or node: built-in`)
+  const own = rel.replace(/\.ts$/, '.js') === APP && js.includes(APP_IMPORT) ? 1 : 0
+  if (dynamic.length + own !== [...js.matchAll(DYNAMIC_ANY)].length) fail(`${rel} has a dynamic import that is not a literal relative path or node: built-in`)
   const road = rel.replace(/\.ts$/, '.js') === LOADER ? LOADER_ROAD : OTHER_ROAD
   if (road.test(js)) fail(`${rel} loads code by a road the gates cannot read (${road.exec(js)[0]})`)
   return [...fixed, ...dynamic]
@@ -449,8 +453,9 @@ console.log(`ok pack: ${built}; installed offline and imported on ${ran.join(' a
 
 /**
  * The installed command, as a new user types it (cli/DESIGN.md 1.2): `fero init` in an empty folder
- * of the install, `fero run`, the starter's own client by plain node, a row read by `fero get`,
- * and what was asked of it listed by `fero debug`, once the run has ended.
+ * of the install, `fero run`, the starter's own client by plain node, a row read by `fero get`, a
+ * method that the user adds called by `fero call`, and, once the run has ended, `fero debug`: what
+ * was asked of the row, and the call run again, as it was and with other code.
  */
 async function command (node, env) {
   const dir = path.join(home, 'my shop')
@@ -461,6 +466,9 @@ async function command (node, env) {
   const say = (...words) => run(node, words, { cwd: dir, env: own, timeout: 60_000 }).trim()
   const wrote = say(fero, 'init')
   for (const f of ['package.json', 'server.ts', 'client.ts']) if (!wrote.includes(`wrote  ${f}`)) fail(`fero init wrote no ${f}: ${wrote}`)
+  const sells = (less) => `import { fero } from 'fero'\nawait fero('shop', { server: true, methods: { sell: { at: 'row', run: async (n, ctx) => { await ctx.at.set({ left: ${less} - n }) } } } })\n`
+  fs.appendFileSync(path.join(dir, 'server.ts'), sells(9).replace(/^import.*\n/, ''))
+  fs.writeFileSync(path.join(dir, 'next.ts'), sells(8))
   const r = spawn(node, [fero, 'run'], { cwd: dir, env: own, stdio: ['ignore', 'pipe', 'pipe'] })
   let out = ''
   const ended = new Promise((resolve) => { r.once('close', resolve) })
@@ -475,6 +483,7 @@ async function command (node, env) {
     if (said !== "{ item: 'tea', qty: 2 }") fail(`the starter's client said ${said}`)
     const row = say(fero, 'get', 'orders', 'o-1', '--json')
     if (row !== '{"item":"tea","qty":2}') fail(`fero get said ${row}`)
+    say(fero, 'call', 'shop', 'tea', 'sell', '2')
   } finally {
     r.kill('SIGINT')
   }
@@ -482,6 +491,10 @@ async function command (node, env) {
   if (code !== 0) fail(`fero run ended ${code} at Ctrl-C: ${out.trim().split('\n').slice(-3).join(' / ')}`)
   const told = say(fero, 'debug', 'orders', 'o-1')
   if (!/^#1 .* done$/m.test(told)) fail(`fero debug said ${told}`)
+  for (const [words, want] of [['run 1', /server\.ts: the same$/m], ...(world === null ? [] : [['run 1 --with next.ts', /now +set \{ "left": 6 \}$/m]])]) {
+    const again = say(fero, 'debug', 'shop', 'tea', '--do', words)
+    if (!want.test(again)) fail(`fero debug's ${words} said ${again}`)
+  }
 }
 
 /**
@@ -506,6 +519,7 @@ function selftest () {
     ['createRequire in the loader', "export const f = () => createRequire(import.meta.url)('x')", 'cannot read (createRequire)', 'server/line.ts'],
     ['require in the loader', "export const f = () => require('x')", 'cannot read (require', 'server/line.ts'],
     ['import.meta.resolve in the loader', "export const f = () => import.meta.resolve('x')", 'cannot read (import.meta.resolve)', 'server/line.ts'],
+    ['a second import by a name in the debugger\'s loader', 'export const f = (file: string) => import(pathToFileURL(file).href)', 'not a literal relative path', 'debug/app.ts'],
     ['a second dlopen in the loader', "export const g = (m: object) => process.dlopen(m, 'y')", 'ok', 'server/line.ts'],
     ['a path out of the package', "export const f = () => import('../../tools/data.mjs')", 'not a TypeScript source'],
     ['a missing file', "export const f = () => import('./nothere.ts')", 'does not exist'],

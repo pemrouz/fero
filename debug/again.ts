@@ -31,7 +31,8 @@ export interface Kept extends Beside { readonly text: string, readonly hidden: D
 /** How long the app's file may take to open the resource and the call to run, in ms. */
 const LONG = 30_000
 
-const CHILD = fileURLToPath(new URL('./child.ts', import.meta.url))
+/** Beside this file, and named as it is: a package has no `.ts`. */
+const CHILD = fileURLToPath(new URL(`./child${path.extname(new URL(import.meta.url).pathname)}`, import.meta.url))
 
 /** Where a call is: in the text of a file that keeps it, or under a name in a front's tape files. */
 export type From = string | { readonly files: readonly string[], readonly name: Name }
