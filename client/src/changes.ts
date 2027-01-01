@@ -64,6 +64,8 @@ export class Reader extends LogRead implements Changes<Entry> {
   readonly #buf: (Given | Free)[] = []
   #head = 0
   readonly #wants: Want[] = []
+  /** Whether it was `placed`. */
+  #begun = false
   /** Its wait for the line to be short, while a lined write came from its last entry. */
   #paused: Promise<void> | null = null
   /** Below a row: the row, folded as a selection's is (fold.ts), and the lens's value. */
@@ -86,8 +88,7 @@ export class Reader extends LogRead implements Changes<Entry> {
   /** The place after the last entry given; a row's from a whole's place, that place until its own is known. */
   get cursor(): Cursor {
     const at = this.parts.map((p) => p.given)
-    const known = at.length > 0 && !at.includes(null)
-    const place = this.key === null ? known ? at as GroupAt[] : null : known ? at[0] as SlotAt : this.plan?.from ?? null
+    const place = this.key === null ? this.placed ? at as GroupAt[] : null : at[0] as SlotAt | null | undefined ?? this.plan?.from ?? null
     if (place === null) throw refused('not-ready', this.res.name, { detail: 'a reader\'s cursor before its start is placed', hint: 'Read cursor once the loop has an entry: before, the start\'s place is not known.' })
     return cursorText(this.res.id, this.res.incarnation, place) as Cursor
   }
@@ -168,7 +169,7 @@ export class Reader extends LogRead implements Changes<Entry> {
         return
       }
       const g = this.#buf[this.#head] as Given | undefined
-      if (g === undefined) { if (!this.ending) return; this.#finish(); continue }
+      if (g === undefined || !(this.#begun ||= this.placed)) { if (!this.ending) return; this.#finish(); continue }
       this.#take()
       g.part.given = g.at
       ;(this.#wants.shift() as Want).ok({ value: g.entry, done: false })

@@ -543,7 +543,7 @@ test('C3: below a row from a place before now the feed\'s records up to the star
 })
 
 test('C3: below a row a found start at now takes the lens\'s value from the first SNAP\'s row, as a start from now does: its feed begins after it (log-reader.7; LOG.md pick 6)', async () => {
-  for (const from of [new Date(EPOCH_MS + 7), versionText(0, 10)]) {
+  for (const from of [new Date(0), versionText(0, 10)]) {
     const { s, data } = await start()
     const { it } = reader(data[K].a, { from })
     await settle()
@@ -558,7 +558,7 @@ test('C3: below a row a found start at now takes the lens\'s value from the firs
   }
   // On the root, a found start's second SNAP names its entry: it is placed there, and reads on.
   const { s, data } = await start()
-  const { it } = reader(data, { from: new Date(EPOCH_MS + 7) })
+  const { it } = reader(data, { from: new Date(0) })
   await settle()
   const [a, b] = [ofGroup(s, 0), ofGroup(s, 1)]
   for (const ss of [a, b]) for (let i = 0; i < 2; i++) rootSnap(s, ss, 10)
@@ -566,6 +566,26 @@ test('C3: below a row a found start at now takes the lens\'s value from the firs
   await go(s)
   assert.deepEqual(s.faults, [])
   assert.deepEqual((await drain(it)).entries.map((e) => e.version), [versionText(0, 11)])
+})
+
+test('C3: from a time past every batch a reader starts at now, and gives no entry of one that comes stamped at or before it: below a row it is folded all the same (log-reader.4; LOG.md pick 6)', async () => {
+  const { s, data } = await start()
+  const ms = EPOCH_MS + 7
+  const row = reader(data[K], { from: new Date(ms) }), field = reader(data[K].a, { from: new Date(ms) })
+  await settle()
+  for (const ss of s.subs.filter((x) => x.sub.log !== null)) {
+    for (let i = 0; i < 2; i++) snapOn(s, ss, [at(slot(K), 10)], i === 0 && ss.sub.log?.path.length === 1 ? { key: K, seq: 10, value: { a: 1 } } : undefined)
+    // Two stamped at or before it, the first after it, and one that leaves the field as the last of the two did.
+    feed(s, ss, [change(K, 11, { a: 2 })], ms - 1)
+    feed(s, ss, [change(K, 12, { a: 3 })])
+    feed(s, ss, [change(K, 13, { a: 3, b: 1 })])
+    feed(s, ss, [change(K, 14, { a: 4 })])
+  }
+  await go(s)
+  assert.deepEqual(s.faults, [])
+  assert.deepEqual((await drain(row.it)).entries.map((e) => e.version), [versionText(0, 13), versionText(0, 14)])
+  assert.deepEqual((await drain(field.it)).entries.map((e) => [e.version, e.value]), [[versionText(0, 14), 4]])
+  assert.equal(row.r.cursor, cursorOf(s, at(slot(K), 14)))
 })
 
 test('C3: below a row from a place before now the feed may begin at a write at the lens, on a row the reader holds none of: the row is folded from a clean object, and the entries after the start carry the lens\'s value (log-reader.7; LOG.md pick 6\'s last point)', async () => {
@@ -783,6 +803,26 @@ test('C4: a reader from \'earliest\' has no cursor before its second SNAP names 
   assert.equal(r.cursor, cursorOf(s, at(slot(K), 4)))
 })
 
+test('C4: a loop on the root is given no entry before every group\'s start is known, so its cursor has a place at each; a group with no write since a time has one too (LOG.md pick 9)', async () => {
+  for (const from of ['earliest', new Date(0)]) {
+    const { s, data } = await start()
+    const { r, it } = reader(data, { from })
+    await settle()
+    const [a, b] = [ofGroup(s, 0), ofGroup(s, 1)]
+    for (let i = 0; i < 2; i++) rootSnap(s, a, 10)
+    feed(s, a, [change(K, 11, { a: 1 })], 1, 11)
+    rootSnap(s, b, 4)
+    const got: Any[] = []
+    it.next().then((x: Any) => { got.push(x) })
+    await go(s)
+    assert.equal(got.length, 0, `${String(from)}: group 1 has not said where it starts`)
+    rootSnap(s, b, 4)
+    await go(s)
+    assert.equal(got[0]?.value.version, versionText(0, 11))
+    assert.equal(r.cursor, rootOf(s, [0, 11], [1, 4]))
+  }
+})
+
 test('C4: a reader from \'earliest\' takes its second SNAP\'s place, where a cut left it, as its cursor; a retry before its first entry sends that place, not the log\'s start (LOG.md picks 2, 6)', async () => {
   const { s, data } = await start()
   const { r } = reader(data[K], { from: 'earliest' })
@@ -924,18 +964,20 @@ test('PL3: a row read from a whole\'s place starts at its group\'s entry, which 
   throwsCode(() => data.changes({ to: cursorOf(s, at(slot(K), 4)) }), 'bad-cursor', /whole resource/)
 })
 
-test('PL3: a root reader that expired names the earliest place in each group: the one that ended by its END, the others where the loop will be, or their log\'s start, or, begun at now, left out', async () => {
+test('PL3: a root reader that expired names the earliest place in each group: the one that ended by its END, the others where the loop will be, where they began if it gives nothing, or their log\'s start, or, begun at now, left out', async () => {
   for (const [opts, open, want] of [
-    [{ from: 'earliest' }, false, [[0, 90], [1, 0]]],
-    [{ from: 'earliest' }, true, [[0, 90], [1, 9]]],
-    [undefined, false, [[0, 90]]],
-    ['cursor', false, [[0, 90], [1, 7]]],
-  ] as [unknown, boolean, [number, number][]][]) {
+    [{ from: 'earliest' }, 0, [[0, 90], [1, 0]]],
+    [{ from: 'earliest' }, 1, [[0, 90], [1, 8]]],
+    [{ from: 'earliest' }, 2, [[0, 90], [1, 9]]],
+    [undefined, 0, [[0, 90]]],
+    ['cursor', 0, [[0, 90], [1, 7]]],
+  ] as [unknown, number, [number, number][]][]) {
     const { s, data } = await start()
     const { r, it } = reader(data, opts === 'cursor' ? { from: rootOf(s, [0, 3], [1, 7]) } : opts)
     await settle()
     const [a, b] = [ofGroup(s, 0), ofGroup(s, 1)]
-    if (open) {
+    if (open === 2) for (let i = 0; i < 2; i++) rootSnap(s, a, 1)
+    if (open > 0) {
       rootSnap(s, b, 9)
       rootSnap(s, b, 8)
       feed(s, b, [change(X, 1, 'x')], 1, 9)
@@ -943,7 +985,7 @@ test('PL3: a root reader that expired names the earliest place in each group: th
     s.end(a.link, { sub: a.sub.sub, code: EXPIRED, where: null, earliest: null, at: place(90) })
     await go(s)
     const { entries, last } = await drain(it)
-    assert.equal(entries.length, open ? 1 : 0, 'what waited is given first')
+    assert.equal(entries.length, open === 2 ? 1 : 0, 'what waited is given first, but not one that waited for group 0\'s start')
     assert.ok(last.got instanceof FeroError && last.got.code === 'expired')
     assert.equal((last.got as Any).earliest, rootOf(s, ...want))
     await assert.rejects(r.closed)
