@@ -5,7 +5,7 @@ This page is the design of slice 4, "the read surface" in [slices.json](slices.j
 The page says what is true now. The longer text it was cut from, with how each part came to be, is at `git show cb7cfd4d:spec/SURFACE.md`, under the same section numbers.
 
 - **Built**, each with its picks and tests: section 6's list.
-- **Not built yet**: the rest of the judge (2.1), `data`'s build digest as the fold version (2.2), the log over a link (2.4), most read options (2.5), the hold of a method that acts alone (2.17), `f.cluster` and the memory guard (2.8), a deriver's rows (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
+- **Not built yet**: smaller gaps of the judge (2.1), `data`'s build digest as the fold version (2.2), the hold of a method that acts alone (2.17), what only a server knows in `f.cluster`, and the memory guard (2.8), a deriver's rows (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
 
 Section 6 has the order of the rest, 7.2 the builder's open points and 7.3 the owner's.
 
@@ -35,7 +35,7 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 
 ### 1.1 What slice 4 adds, by mechanism
 
-157 rules of [ledger.json](ledger.json), by the part that holds them. Where each runs follows [README.md](README.md), "Which side runs a rule".
+158 rules of [ledger.json](ledger.json), by the part that holds them. Where each runs follows [README.md](README.md), "Which side runs a rule".
 
 | Part | Rules | Runs in | Section | Built |
 |---|---|---|---|---|
@@ -48,7 +48,7 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 | A server that says nothing | `link-pings.5` | the client; Node answers | [client DESIGN](../client/DESIGN.md) 2.4 | yes |
 | Methods in full | `methods.3` to `.5`, `.11`, `.13`, `call-path.1`, `error-shape.2`, `data-views.1` | the server's TypeScript; the client | 2.7 | all but the handler's half of `data-views.1` |
 | A method acts alone | `method-steps.1` to `.9` | the kernel for `.2` to `.5` and `.8`; the server's TypeScript for the rest | 2.17 | all but `.8`, the hold |
-| `f.cluster`, the memory guard | `cluster.1` to `.4`, `memory-guard.1` to `.7` | the client and the server's TypeScript; Node's health | [CLUSTER.md](CLUSTER.md), 2.8 | no |
+| `f.cluster`, the memory guard | `cluster.1` to `.4`, `memory-guard.1` to `.7` | the client and the server's TypeScript; Node's health | [CLUSTER.md](CLUSTER.md), 2.8 | `cluster.1` to `.4` |
 | Config | `config-cascade.1` to `.3` | the server's TypeScript | 2.9 | yes |
 | The test world | `world.3`, `world.4`, `world.6` | `server/test-world/`, `crates/solo` | [WORLD.md](WORLD.md) | `world.6`; `world.3` between two groups |
 | The types | `types.1` | `tools/typecheck.mjs` | [TYPES.md](TYPES.md) | yes |
@@ -63,7 +63,7 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 
 Slice 4 adds one crate, `crates/solo` ([WORLD.md](WORLD.md) 5). Each 5.x section names the files of what is built. Still to come:
 - *Rust:* the export that replays a real dir in `crates/wasm` (2.14).
-- *TypeScript:* the client's `cluster.ts`; the server's `memory.ts`.
+- *TypeScript:* the server's `memory.ts`.
 - *`debug/`*, a new folder that the package takes (SHELL 2.13). `world/` is not shipped, so the parts of its viewer that the debugger needs move into `debug/`, and `world/` imports them from there. The walls (`tools/walls.mjs`) gain one: `debug/` imports nothing from `world/`, and no browser's build has any of it.
 
 ### 1.3 What slice 4 needs from slices 2 and 3
@@ -137,10 +137,8 @@ Its own page: [METHODS.md](METHODS.md), the frame of step A9 but for the method 
 
 ### 2.8 `f.cluster` and the memory guard
 
-**Not built yet.**
-
-- **`f.cluster`** (`cluster.1` to `.4`; OPS-08) has its own page: [CLUSTER.md](CLUSTER.md). First what a process knows by itself: the servers and who leads, its open links, its writes on their way. Then what only a server knows, from Node's health (SHAPES 10.5): how a client hears that is open (7.2 item 8).
-- **The memory guard** (`memory-guard.1` to `.7`) counts a hold on a whole resource against the `memory` key, as RSS.
+- **`f.cluster`** (`cluster.1` to `.4`; OPS-08) has its own page, [CLUSTER.md](CLUSTER.md). **Built:** what a process knows by itself: the servers and who leads, its open links, its writes on their way and how one ended that timed out; and on a server's handle how far its copy is behind. **Not built yet:** what only a server knows, from Node's health (SHAPES 10.5), in a client: how it hears that is open (7.2 item 8).
+- **The memory guard** (`memory-guard.1` to `.7`), not built yet, counts a hold on a whole resource against the `memory` key, as RSS.
   - Health warns at 80 %. A hold that will not fit is refused `not-held` when it opens. A live one past the line ends `not-held`, and its rows are dropped.
   - Holds end one at a time, in a fixed order. Only when none is left does a server refuse writes `read-only`, by slice 2's write gate.
   - Before it ends a hold it forces one full collection, through a `gc()` got with no flag. A process that leads groups skips that; there health warns once a full collection passes 0.5 s.
@@ -227,12 +225,12 @@ What each part needs of [SHAPES.md](SHAPES.md), where a byte is drawn before any
 
 ## 4. Rules
 
-Slice 4 holds **157 rules, of the 160 its cap allows** ([card 0023](cards/0023-methods-act-alone.md)), and layers L1 and L2 are at their caps (`node tools/grid.mjs`). A rule past a cap is a card (pick 15). No ask of the sketches ([SKETCHES.md](SKETCHES.md)) needs one: each is met by a tool (the debugger), a pick inside a rule that exists, or a test.
+Slice 4 holds **158 rules, of the 160 its cap allows** ([card 0023](cards/0023-methods-act-alone.md)), and layers L1 and L2 are at their caps (`node tools/grid.mjs`). A rule past a cap is a card (pick 15). No ask of the sketches ([SKETCHES.md](SKETCHES.md)) needs one: each is met by a tool (the debugger), a pick inside a rule that exists, or a test.
 
 1.1 has each rule's part and section. The code that holds a rule carries its id. Before the slice closes, each of its rules is switched off in turn, where it can be, and at least 85 % of them must turn a test red.
 ## 5. What is built, and its tests
 
-5.1 to 5.4 say how the whole slice is tested; most of that is not built yet. 5.5 to 5.18 hold one built part each, 5.19 a frame as built, and 5.20 one before its code: how it works, the picks that keep it so, and its tests. A **pick** is a choice with its reason. Code and tests cite a pick by its number.
+5.1 to 5.4 say how the whole slice is tested; most of that is not built yet. 5.5 to 5.19 hold one built part each, and the later ones name a part's own page: how it works, the picks that keep it so, and its tests. A **pick** is a choice with its reason. Code and tests cite a pick by its number.
 
 ### 5.1 The world
 
@@ -890,6 +888,7 @@ Each step has a short code, which comments, tests and other pages use.
 - A6, all but the row below: the log over a link, positions, `changes()`, the commit object (5.20).
 - A7, all but the row below: a client's reads and `fresh` ([READS.md](READS.md)).
 - A9's first three pieces: a method's place and name, its reads, waits, clock and ids, the places it wrote, and the refusals that name its methods ([METHODS.md](METHODS.md) A9a to A9c).
+- A10, all but the row below: `f.cluster`, a client's and a server's ([CLUSTER.md](CLUSTER.md)).
 - A11, all but the row below: a test world for an app's own tests, its shuffle, and the rows it begins with ([WORLD.md](WORLD.md)).
 - AD, in `data` 5 (2.15), all but the schedule version's raise: the lens, paths found by key, two levels, bytes a row, owned views, the commit object and versions in the diff, three fixes and the build id. fero pins it in [tools/data.mjs](../tools/data.mjs).
 
@@ -905,7 +904,7 @@ Each step has a short code, which comments, tests and other pages use.
 | A6 | a log reader's rate, 1.3 % under its line (LOG.md, *The lines*) | another cut of some 25 ns a frame, the line read again | nothing |
 | A7 | `open.5` | its tests | slice 2's settings record |
 | A9 | a step's hold (2.17, `method-steps.8`), if it is worth its machine ([STEPS](STEPS.md) 4) | the reading STEPS 4 asks for; then `methods` for TEST-09, `steps` and `alone` | nothing |
-| A10 | `f.cluster` and the memory guard (2.8) | OPS-08's test; the guard's table | A7; slice 2's write gate for `memory-guard.4` |
+| A10 | what only a server knows in a client's `f.cluster`, and the memory guard (2.8) | OPS-08's test; the guard's table | 7.2 item 8; slice 2's write gate for `memory-guard.4` |
 | A11 | the shuffle between two partitions of one group, and on a server's own copy ([WORLD.md](WORLD.md) 9) | `world.3` whole; TEST-12 | slice 3's slot moves |
 | A12 | the browser (2.11): fan-out over WebSocket read on the laptop | [BROWSER.md](BROWSER.md) 5, B1 and B2 | nothing |
 | A13 | `past` ([PAST.md](PAST.md)) and derive rows (2.12) | `past`'s law in `log-exact`; the deriver's restart | A6, AD; slice 2's snapshots |
@@ -922,7 +921,7 @@ A2 and A5 need nothing of each other. A15 can run beside A10 to A14 once A9 is d
 
 1. **Reading the log end costs the hot path.** A plain write reads only what a rule needs there (5.6 pick 1). PERF-09's per-writer rate is read with it in, on the laptop, at the slice's end. A miss is investigated, and no bar is loosened.
 2. **A slow check holds the main thread.** No clock can stop code that never waits, so an app's slow check slows its other checks and methods, and no plain resource ([RULES.md](RULES.md) 3).
-3. **The budget is nearly full**, 157 of 160 (section 4). A rule past it is a card, with its record and what it costs.
+3. **The budget is nearly full**, 158 of 160 (section 4). A rule past it is a card, with its record and what it costs.
 4. **`data` 5's second part is on the critical path.** A7 and A13 wait on it. It needs nothing of fero's, so it can start at any time.
 5. **The browser's link has no TLS.** The listener binds to this machine alone until the door (slice 7). A browser on another machine is refused, and the demo says so.
 

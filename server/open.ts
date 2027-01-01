@@ -7,9 +7,9 @@
 // server's options, checked against the founding; the process's server, started when none runs
 // (shared.ts); call 8, whose options are `{ rows: false }` for a stream, else the empty object;
 // and the open resolves once kind 10 names its number, when the groups are held and applied
-// (`open.2`). The handle is `{ name, set, remove, close }`: `set` and `remove` are the
+// (`open.2`). The handle is `{ name, data, cluster, set, remove, close }`: `set` and `remove` are the
 // client's array forms (API 3.4), each a write through the life's client on the line (main.ts),
-// on a holder of the handle's own made at its first write. The handle has `data` too (2.8): the
+// on a holder of the handle's own made at its first write. `data` (2.8) is the
 // resource's rows as `data` reads them, one backed source a name in a life, shared by its
 // handles. close() answers the handle's writes in flight `closed` and ends the handle; the
 // last closes the resource (`open.6`), its source disposed first, and the last of a process's
