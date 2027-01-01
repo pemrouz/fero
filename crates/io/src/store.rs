@@ -426,8 +426,11 @@ fn serve(mut store: Store, rx: &Receiver<Asked>) {
                     tell(&w.asked, Ok(Stored::Holder(ask.resource, String::new())));
                     waiting.remove(k);
                 }
+                // The table it forgot may be one that an ask before it waits
+                // for, which wants it again.
                 Step::Over => {
                     waiting.remove(k);
+                    k = 0;
                 }
                 Step::Lost if ask.form == KEEP => {
                     waiting.remove(k);

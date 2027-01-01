@@ -15,7 +15,7 @@ use kernel::opens::{CREATE, FREE, KEEP, LOOK, MARK, WRITE};
 use kernel::Restore;
 use wire::start::Table;
 
-use super::fault::{FaultDisk, Keep, Op, World};
+use super::fault::{FaultDisk, Keep, World};
 use super::idrows::{answers, ask, asked, life, life_of, objects_of, thread_life, C1, C2, ME, NEXT, OTHER};
 use super::jr::{Opened, JD};
 use super::*;
@@ -25,6 +25,7 @@ use crate::check;
 pub const GONE_ROWS: &[(&str, Row)] = &[
     ("a_name_dropped_is_founded_again_with_a_new_id", a_name_dropped_is_founded_again_with_a_new_id),
     ("an_ask_of_a_dropped_table_is_told_it_is_gone", an_ask_of_a_dropped_table_is_told_it_is_gone),
+    ("an_open_that_comes_before_the_free_founds_the_name", an_open_that_comes_before_the_free_founds_the_name),
     (
         "a_drop_stopped_at_any_call_leaves_the_whole_table_or_none",
         a_drop_stopped_at_any_call_leaves_the_whole_table_or_none,
@@ -169,6 +170,31 @@ fn an_ask_of_a_dropped_table_is_told_it_is_gone() -> Result<(), String> {
     Ok(())
 }
 
+/// A drop's free comes just after an open of the name anew, which freed the
+/// table itself: the open still founds the name.
+fn an_open_that_comes_before_the_free_founds_the_name() -> Result<(), String> {
+    for _ in 0..20 {
+        let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
+        let a = process(&w, who(ME));
+        let (_o, _t, ends) = thread_life(&a, &dir, &objects)?;
+        found(&ends, C1)?;
+        // Both wait while the mark is made, so the thread takes them up at once.
+        let hangs = a.pause_at_call(a.calls());
+        check!(ends.ask(ask(1, MARK, C1), (0, 0), &Bell::new()), "the store thread is gone");
+        check!(hangs.arrived(), "no mark is made");
+        for (form, id) in [(WRITE, C2), (FREE, C1)] {
+            check!(ends.ask(ask(7, form, id), (0, 0), &Bell::new()), "the store thread is gone");
+        }
+        hangs.go();
+        check!(matches!(answered(&ends)?, Ok(Stored::Id(1, MARK, C1))), "the mark");
+        let got = answered(&ends).map_err(|e| format!("the open: {e}"))?;
+        check!(matches!(got, Ok(Stored::Id(7, WRITE, C2))), "the open was answered {got:?}");
+        founded(&ends, C2)?;
+        emptied(&dir, C1)?;
+    }
+    Ok(())
+}
+
 /// A drop killed, or cut by the power, at each of its disk calls. The next
 /// start has the whole table, its id not marked, or none of it, and an open
 /// of the name then founds a new one.
@@ -236,28 +262,47 @@ fn drop_stopped(at: u64, power: bool) -> Result<(bool, bool), String> {
     Ok((more, whole))
 }
 
-/// Two starts of one root free one table. The first hangs between its look
-/// at the id and its rename; the other frees the table, and founds the name
-/// anew. The first one's rename then moves nothing.
+/// Two starts of one root free one table. The first hangs at each disk call
+/// of it in turn; the other frees the table, and founds the name anew. The
+/// first then moves nothing, and goes on.
 fn a_start_that_hung_in_a_drop_moves_no_newer_table() -> Result<(), String> {
+    for at in 0.. {
+        if !hung(at).map_err(|e| format!("call {at}: {e}"))? {
+            check!(at > 10, "a drop made only {at} calls");
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// One start hung at call `at` of its drop: whether it made such a call.
+fn hung(at: u64) -> Result<bool, String> {
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
     let (a, b) = (process(&w, who(ME)), process(&w, who(OTHER)));
     let (_oa, _ta, one) = thread_life(&a, &dir, &objects)?;
     found(&one, C1)?;
     check!(asked(&one, MARK, C1)? == Some((MARK, C1)), "the mark");
-    let hangs = a.pause(&[Op::Rename], "orders");
-    check!(one.ask(ask(1, FREE, C1), (0, 0), &Bell::new()), "the store thread is gone");
-    check!(hangs.arrived(), "the first never moves the folder");
     let (_ob, tables, s) = life_of(&b, &dir, &objects)?;
     let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
-    found(&t.ends(), C2)?;
+    let from = a.calls();
+    let hangs = a.pause_at_call(from + at);
+    check!(one.ask(ask(1, FREE, C1), (0, 0), &Bell::new()), "the store thread is gone");
+    let made = at < 60 && hangs.arrived();
+    let two = t.ends();
+    check!(two.ask(ask(7, WRITE, C2), (0, 0), &Bell::new()), "the store thread is gone");
+    // The first still holds its groups: the open waits for it.
+    if matches!(answers(&two, 1)?[..], [Ok(Stored::Holder(..))]) {
+        hangs.go();
+        check!(matches!(answered(&two)?, Ok(Stored::Id(7, WRITE, C2))), "the open founded nothing");
+    }
+    founded(&two, C2)?;
     hangs.go();
     check!(asked(&one, LOOK, C1)? == Some((LOOK, C1)), "the first is not done");
     emptied(&dir, C1)?;
     let held = tables.held("orders", 0).ok_or("the new table is not held")?;
     check!(held.watch.holds(0), "the new table's folder went");
     check!(matches!(held.hold().start.table, Table::Kept(C2)), "the new table is {:?}", held.hold().start.table);
-    Ok(())
+    Ok(made)
 }
 
 /// Another start of the root opens the name while the table is there, or is

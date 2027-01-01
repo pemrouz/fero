@@ -1185,16 +1185,26 @@ fn let_go_of(disk: &dyn Disk, folder: &Path, m: u64) -> Result<Option<u64>, Erro
 }
 
 /// `folder`'s newest `start`, read with no hold made; `None` for no such
-/// folder, or one with none yet.
+/// folder, or one with none yet. One that is gone when it is opened went with
+/// its folder, or a newer one took its place: the folder is listed again.
 pub(crate) fn newest_in(disk: &dyn Disk, folder: &Path) -> io::Result<Option<Start>> {
-    let names = match disk.list(folder) {
-        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => return Ok(None),
-        names => names?,
-    };
-    let Some(&(m, w)) = starts(&names).last() else { return Ok(None) };
-    let path = folder.join(start_name(m, w));
-    let s = read_start(&disk.read_all(&disk.open_read(&path)?)?);
-    s.map(Some).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {e:?}", path.display())))
+    let mut before = None;
+    loop {
+        let names = match disk.list(folder) {
+            Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => return Ok(None),
+            names => names?,
+        };
+        let Some(&(m, w)) = starts(&names).last() else { return Ok(None) };
+        let path = folder.join(start_name(m, w));
+        match disk.open_read(&path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound && before.replace((m, w)) != Some((m, w)) => {}
+            h => {
+                let s = read_start(&disk.read_all(&h?)?);
+                let bad = |e| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {e:?}", path.display()));
+                return s.map(Some).map_err(bad);
+            }
+        }
+    }
 }
 
 /// The rows of every group of `table` under `root`, each group's as its

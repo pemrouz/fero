@@ -22,6 +22,11 @@ fn an_ask_of_a_dropped_table_is_told_it_is_gone() {
 }
 
 #[test]
+fn an_open_that_comes_before_the_free_founds_the_name() {
+    row("an_open_that_comes_before_the_free_founds_the_name");
+}
+
+#[test]
 fn a_drop_stopped_at_any_call_leaves_the_whole_table_or_none() {
     row("a_drop_stopped_at_any_call_leaves_the_whole_table_or_none");
 }
