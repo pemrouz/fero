@@ -15,8 +15,14 @@ const idle = (): unknown => new Proxy(() => {}, {
   apply: () => Object.assign(new Promise(() => {}), { [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => {}) }) }),
 })
 
+/** What the app's file gives a resource. */
+export interface App extends Code {
+  /** The same as its open says it. */
+  readonly open: Readonly<Record<'methods' | 'check', unknown>>
+}
+
 /** What `file`'s server open of `table` says, or an error that says why there is none. The file goes no further than that open. */
-export const codeIn = (file: string, table: string, rows: Rows): Promise<Code> => new Promise((ok, no) => {
+export const appIn = (file: string, table: string, rows: Rows): Promise<App> => new Promise((ok, no) => {
   const opened = new Set<string>()
   const none = (why: string): void => { no(new Error(`${file} ${why}${opened.size === 0 ? '' : `; it opened ${[...opened].join(', ')}`}`)) }
   const first: Stage['first'] = (name, o, server) => {
@@ -26,7 +32,7 @@ export const codeIn = (file: string, table: string, rows: Rows): Promise<Code> =
     if (methods instanceof FeroError) no(methods)
     else if (check instanceof FeroError) no(check)
     else if (depthOf((o['rows'] ?? true) as Rows) !== depthOf(rows)) none(`opens ${table} with other rows than the call had`)
-    else ok({ methods, check })
+    else ok({ methods, check, open: { methods: o['methods'], check: o['check'] } })
     return new Promise(() => {})
   }
   // An open is given to `first` before it reads anything else of its stage.

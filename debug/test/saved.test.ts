@@ -68,7 +68,7 @@ await fero('totals', { server: true, methods: Object.fromEntries(Object.entries(
     await Promise.all([...one].map(async ([method, text]) => {
       const file = path.join(dir, `${method}.case`)
       writeFileSync(file, text)
-      assert.deepEqual(await again(file, app), { differs: null, reached: [], repeats: true }, method)
+      assert.deepEqual(await again(file, app), { differs: null, now: null, lacks: [], reached: [], repeats: true }, method)
     }))
   } finally {
     rmSync(dir, { recursive: true })

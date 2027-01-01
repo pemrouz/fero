@@ -188,12 +188,11 @@ What one turn told a call reaches it together, since a handler that waits for tw
 
 **A method that acts alone** runs once a try. A try is given the reads its round recorded, and the writes of the steps before it in that round. What it hands in must be the same bytes, with the same check for each thing it read. So a clash is shown with what the try read and which line changed it.
 
-**With changed code**, what is known for sure is said, and no more:
+**With changed code**, the first thing that differs is shown, and then the call is run on to its end. That is done in a test world of its own ([spec/WORLD.md](../spec/WORLD.md)): one server with the app's methods and its check, holding the rows the call read, at the time it began. So the kernel itself judges what the new code writes, and a call it makes of another method of the table runs that one. What comes out is a call of the same form, which can be saved and run again.
 
-- The new code asks for something the call already read: it gets the same answer.
-- It reads a row the call never read: the folder gives that row as it was at that place in the log (1.3). A saved call alone cannot, and says which row it lacks.
-- It writes something else, in a method that acts alone: the writes are the answer, since nothing it wrote is seen before it ends.
-- It writes something else in a root method or a plan, and waits for what fero says: the run stops there, "your code does something new here". Judging a new write needs a fork, a later stage.
+- **A row the call never read** is not in the file. The new code is told that it is not there, and the row is named, since live it may have been. So is a place in a row of which the call read another place alone. A replay of a folder can give that row as it was at that place in the log (1.3).
+- **A row it had written itself** before it first read it says nothing of what was there before, and counts as not read.
+- **No other call runs there**, so a clash with one is not seen again. What the last try read is what the world holds.
 
 **The code is the app's own file**, as it is now. It is loaded whole, and its open of the call's table gives the methods and the check; no server starts, and the file goes no further than that open. An open before it gives a handle whose every call never ends.
 
@@ -236,7 +235,7 @@ A saved call is small, so keeping them for days is cheap: at 10 calls a second, 
 | libraries | | outside answers given to a call run again (`tapes.1`) |
 | the network | a cluster far away, with a token | 2.7; who asked, by the name their token carries; trace ids (OPS-11(b)) |
 | hosted | a project, from its dashboard | the four questions over the dashboard's own link; calls kept for days (2.8) |
-| agents | a fork | a changed call's new writes judged in the fork; a week's calls run on a change |
+| agents | a fork | a changed call judged over the real rows, all of them; a week's calls run on a change |
 
 ## 4. What it asks of the other parts
 

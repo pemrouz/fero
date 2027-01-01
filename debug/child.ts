@@ -1,12 +1,13 @@
 // The process a saved call runs again in (again.ts starts it): one call, the app's file, and
 // nothing outside.
 import { isDeepStrictEqual } from 'node:util'
-import { codeIn } from './app.ts'
+import { appIn } from './app.ts'
+import { type Forked, fork } from './fork.ts'
 import { alone } from './host.ts'
 import { shut } from './outside.ts'
 import { type Code, type Played, play } from './play.ts'
-import { cutOf, savedIn } from './saved.ts'
-import type { Ran } from './again.ts'
+import { type Saved, cutOf, savedIn } from './saved.ts'
+import type { Ask, Over } from './again.ts'
 
 /** How long a handler that waits for something outside fero is given to go on, in ms. */
 const PATIENCE = 2000
@@ -28,22 +29,25 @@ const watched = (code: Code, tried: (to: string) => void): Code => ({
   }])),
 })
 
-const run = async (text: string, file: string): Promise<Ran> => {
-  const reached = new Set<string>()
-  const tried = (to: string): void => { reached.add(to) }
-  shut(tried)
-  const call = savedIn(text), code = watched(await codeIn(file, call.table, call.rows), tried)
+const reached = new Set<string>()
+const tried = (to: string): void => { reached.add(to) }
+
+/** The call over what it was told then. */
+const run = async (call: Saved, file: string): Promise<Over> => {
+  const code = watched(await appIn(file, call.table, call.rows), tried)
   return alone(async (client) => {
     const go = async (): Promise<Played['differs']> => (await play(cutOf(call), code, { client, patience: PATIENCE })).differs
     const differs = await go()
-    return { differs, reached: [...reached], repeats: isDeepStrictEqual(await go(), differs) }
+    return { differs, repeats: isDeepStrictEqual(await go(), differs) }
   })
 }
 
 const say = process.send?.bind(process)
 // The app's file finds no parent of its own here.
 Object.assign(process, { send: undefined })
-process.once('message', ({ text, file }: { text: string, file: string }) => {
-  run(text, file).then((ran) => ({ ran }), (e: unknown) => ({ error: e instanceof Error ? e.message : String(e) }))
+process.once('message', ({ text, file, on }: Ask) => {
+  shut(tried)
+  const made = async (): Promise<Over | Forked> => on ? fork(savedIn(text), file) : run(savedIn(text), file)
+  made().then((ran) => ({ ran: { ...ran, reached: [...reached] } }), (e: unknown) => ({ error: e instanceof Error ? e.message : String(e) }))
     .then((m) => say?.(m, undefined, undefined, () => { process.exit(0) }))
 })
