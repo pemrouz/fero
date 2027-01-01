@@ -18,6 +18,7 @@ use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use nix::errno::Errno;
+use nix::fcntl::{fallocate, FallocateFlags};
 use nix::unistd::{lseek, Whence};
 
 use crate::clock;
@@ -137,6 +138,13 @@ pub trait Disk: Send + Sync + fmt::Debug {
     /// # Errors
     /// The system's error (`StorageFull` on a full disk).
     fn reserve(&self, h: &Handle, len: u64) -> io::Result<()>;
+    /// Gives the disk back the file's blocks from byte `from` to its end, which
+    /// were never written: its size stays, and so does every byte
+    /// (`fallocate`, a hole with the size kept; spec/DISK.md 2.8).
+    ///
+    /// # Errors
+    /// The system's error, where the file system has no holes too.
+    fn give_back(&self, h: &Handle, from: u64) -> io::Result<()>;
     /// Cuts the file short in place, to `len` bytes. Files are never cut in
     /// place (`dir-lease.18`): this call's one caller is that rule's off
     /// form, the mistake its text forbids, which a test plants.
@@ -210,7 +218,7 @@ pub trait Disk: Send + Sync + fmt::Debug {
     /// Takes this open file's hold, with no wait: `flock`, exclusive. True
     /// if taken (or already this handle's); false if another open of the
     /// file holds it. The hold goes when the handle is dropped or the
-    /// process ends (SHELL 2.4).
+    /// process ends, and not while it only hangs (DISK 2.8).
     ///
     /// # Errors
     /// The system's error, when it cannot take holds at all.
@@ -333,6 +341,16 @@ fn parts_of(d: &dyn Disk, h: &Handle, all: Range<u64>) -> io::Result<Vec<Range<u
     Ok(parts)
 }
 
+/// Gives the disk back what file `h` has reserved past the last byte ever
+/// written in it, as a reader passes over it too ([`read_pieces`]).
+///
+/// # Errors
+/// The system's error.
+pub(crate) fn give_back(d: &dyn Disk, h: &Handle) -> io::Result<()> {
+    let size = d.size(h)?;
+    d.give_back(h, parts_of(d, h, 0..size)?.last().map_or(0, |p| p.end))
+}
+
 impl Disk for RealDisk {
     fn create_new(&self, path: &Path) -> io::Result<Handle> {
         let file = OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(path)?;
@@ -392,7 +410,18 @@ impl Disk for RealDisk {
 
     fn reserve(&self, h: &Handle, len: u64) -> io::Result<()> {
         let len = i64::try_from(len).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "a size past 2^63"))?;
-        nix::fcntl::fallocate(h.file.as_fd(), nix::fcntl::FallocateFlags::empty(), 0, len).map_err(io::Error::from)
+        fallocate(h.file.as_fd(), FallocateFlags::empty(), 0, len).map_err(io::Error::from)
+    }
+
+    fn give_back(&self, h: &Handle, from: u64) -> io::Result<()> {
+        let far =
+            |n: u64| i64::try_from(n).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "a size past 2^63"));
+        let (from, len) = (far(from)?, far(self.size(h)?.saturating_sub(from))?);
+        if len == 0 {
+            return Ok(());
+        }
+        let hole = FallocateFlags::FALLOC_FL_PUNCH_HOLE | FallocateFlags::FALLOC_FL_KEEP_SIZE;
+        fallocate(h.file.as_fd(), hole, from, len).map_err(io::Error::from)
     }
 
     fn cut(&self, h: &Handle, len: u64) -> io::Result<()> {
@@ -503,6 +532,7 @@ pub enum Op {
     SyncData,
     SyncAll,
     Reserve,
+    GiveBack,
     Cut,
     Size,
     SizeOf,
@@ -609,6 +639,10 @@ impl<F: Fn(Op, &Path) -> io::Result<()> + Send + Sync> Disk for Hooked<F> {
     fn reserve(&self, h: &Handle, len: u64) -> io::Result<()> {
         (self.hook)(Op::Reserve, h.path())?;
         RealDisk.reserve(h, len)
+    }
+    fn give_back(&self, h: &Handle, from: u64) -> io::Result<()> {
+        (self.hook)(Op::GiveBack, h.path())?;
+        RealDisk.give_back(h, from)
     }
     fn cut(&self, h: &Handle, len: u64) -> io::Result<()> {
         (self.hook)(Op::Cut, h.path())?;

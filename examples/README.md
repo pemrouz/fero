@@ -20,8 +20,9 @@ alias fero="node $PWD/cli/index.ts"
 
 Then start with [01](01-first-write/README.md). Run each command from the example's folder.
 
-An example's servers keep its rows in `.fero/` in its folder (22's are in `data/`). For now that
-grows by about 65 MB a server at each start. To start from nothing, stop them and delete `.fero/`.
+An example's servers keep its rows in `.fero/` in its folder (22's are in `data/`). While a server
+runs it holds about 200 MB of the disk ready there, and gives back what it did not write once it
+stops. To start from nothing, stop them and delete `.fero/`.
 
 ## One server
 

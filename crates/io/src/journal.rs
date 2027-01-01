@@ -809,6 +809,11 @@ impl Writer {
                     continue;
                 }
                 if stopping || !up {
+                    // The room past the last row (spec/DISK.md 2.8). A file
+                    // system that cannot take it back keeps it.
+                    if let Some(s) = &self.seg {
+                        let _ = self.files.disk().give_back(&s.handle, s.end);
+                    }
                     return;
                 }
                 let idle = clock::steady_ns().saturating_sub(self.read_at);
