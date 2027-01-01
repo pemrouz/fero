@@ -13,16 +13,22 @@ import { type Ask, readAsk } from '../client/src/codec/ask.ts'
 import type { Step } from '../client/src/codec/change.ts'
 import { ANSWER, ASK } from '../client/src/codec/frame.ts'
 import { type Hello, readHello } from '../client/src/codec/link.ts'
-import { Reader, Refused, hexOf } from '../client/src/codec/num.ts'
+import { Reader, Refused } from '../client/src/codec/num.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
+import { readText } from '../client/src/codec/text.ts'
+import { readValue } from '../client/src/codec/value.ts'
 import { KIND } from '../server/calls.ts'
 import { FILE_HEAD } from './disk.ts'
-import { FEW, eventsOf, eventsSince, isTape } from './events.ts'
+import { FEW, Piece, eventsSince, isTape } from './events.ts'
 import { END, NOTES, WORD, entriesOf, readNotes, readRootEnd, readWord } from './entries.ts'
 import { type Ending, type Question, questionsOf } from './questions.ts'
 import { type Append, appendsOf, frameEvent, messagesOf } from './frames.ts'
-import { type Found, callOf, fileOf, recordOf, runOf } from './front.ts'
+import { type Found, GAVE, OPENS, callOf, fileOf, recordOf, runOf } from './front.ts'
 
+/** What the line call that opens a table begins with, and not the one that closes it. */
+const OPEN = 1
+/** A table as its server opened it: the names of its methods, null for none. */
+interface Open { readonly table: string, readonly methods: string | null }
 /** The event kinds read here (SHAPES 11.10). */
 const FRAME = 1, TICK = 3, HAND_IN = 8, LINK_UP = 9, CALLED = 24, IN_PART = 25, QUESTIONS = 28
 /** How far from a line's time its asks are looked for, in ms: a write's `timeout` and what two servers' clocks may differ by are well inside it. */
@@ -37,12 +43,19 @@ const TICKS = 1000
  */
 export interface Name { readonly table: string, readonly stream: bigint, readonly number: number | bigint, readonly slot: number | null }
 
+/** Where an input is on the tapes: its server start and thread, the thread's file, its event there, and its own place in that. */
+export type Order = readonly [start: string, thread: number, n: number, at: number, i: number]
+
+/** How far `a` is before `b`, under 0, or after it, on the thread both came to; null where there is no such thread. */
+export const apart = (a: Order, b: Order): number | null => (a[0] !== b[0] || a[1] !== b[1] ? null : a[2] - b[2] || a[3] - b[3] || a[4] - b[4])
+
 /** One copy of a write or a call as it came to a server. */
 export interface Arrival {
   /** By the server's clock, milliseconds since 1970, to its last tick. */
   readonly time: number
   /** The server start it came to, a folder in `runs/`. */
   readonly start: string
+  readonly order: Order
   /** That server's address, or its folder where its settings are not there. */
   readonly server: string
   /** Who sent it: the server's own code, a client, or another server that passed it on, and then that one's disk id. */
@@ -73,6 +86,9 @@ export interface Ended { readonly time: number, readonly code: number, readonly 
 /** What methods on a row wrote, which the log puts in the leader's own stream: lines of a table with this key, that remove the row or do not. */
 export interface Wrote { readonly table: string, readonly key: readonly Step[], readonly removes: boolean }
 
+/** The call whose method wrote a row, and where it ended. */
+export interface Writer { readonly name: Name, readonly order: Order }
+
 /** An entry, by its table's id, its group and its index, and the term it was made in. */
 export interface EntryAt { readonly resource: string, readonly group: number, readonly index: number, readonly term: number }
 
@@ -87,7 +103,7 @@ type Input =
   | { readonly what: 'ask', readonly link: number, readonly own: boolean, readonly ask: Ask }
   | { readonly what: 'answer', readonly link: number, readonly ask: number, readonly code: number, readonly reason: string | null }
   | { readonly what: 'end', readonly end: Last }
-  | { readonly what: 'word', readonly slot: number, readonly word: Omit<Word, 'id' | 'time'> }
+  | { readonly what: 'word', readonly open: number, readonly slot: number, readonly word: Omit<Word, 'id' | 'time'> }
   | { readonly what: 'run', readonly stream: bigint, readonly link: number, readonly ask: number }
   | { readonly what: 'entries', readonly link: number, readonly append: Append }
 
@@ -170,24 +186,48 @@ const inputsOf = (kind: number, body: Uint8Array): Input[] => {
   })
 }
 
+/** An id, in hex: a list asks for one of each ask. */
+const hexOf = (id: Uint8Array): string => Buffer.from(id.buffer, id.byteOffset, id.length).toString('hex')
+
 /** A tick's wall time. */
 const wallOf = (body: Uint8Array): number => new Reader(body, 8).u64OrBig()
 
+/** How many events a file keeps as they were read: one may hold the asks of many lines that stand together. */
+const KEPT = 256
+/** How many notes are looked through one by one, and not by their keys. */
+const FEW_NOTES = 1024
+
 /**
- * One file of a tape: where the inputs looked for are in it, three numbers each, so that one is
- * found at once and a file of 64 MiB costs little memory. Nothing else of it is kept.
+ * One file of a tape: where the inputs looked for are in it, a few numbers each, so that one is
+ * found at once and a file of 64 MiB costs little memory. Of its events the last few found are kept.
  */
 class File {
   readonly path: string
+  readonly #of: readonly [start: string, thread: number, n: number]
   #at = FILE_HEAD
   #count = 0
   #keys = new Uint32Array(1024)
   #ats = new Float64Array(1024)
   #times = new Float64Array(1024)
+  /** The notes whose keys end in the same bits, in order: each one's next, and for those bits the first and the last. -1 is none. */
+  #next = new Int32Array(1024)
+  #first = new Int32Array(1024).fill(-1)
+  #last = new Int32Array(1024).fill(-1)
+  readonly #events = new Map<number, { readonly x: Input, readonly keys: readonly number[] }[]>()
+  readonly #piece: Piece
   /** The time it has been read to. */
   time = 0
+  /** Whether its clock never went back: then its notes are in the order of their times. */
+  #forward = true
+  /** Of a front's file, the tables opened in it or before, by the number each was given. */
+  readonly opens = new Map<number, Open>()
+  #opening: Open | null = null
 
-  constructor(file: string) { this.path = file }
+  constructor(file: string, of: readonly [start: string, thread: number, n: number]) {
+    this.path = file
+    this.#of = of
+    this.#piece = new Piece(file)
+  }
 
   /** The time it began at, 0 if that is not there yet; null for a file that is gone or has no head yet. */
   from(): number | null {
@@ -200,12 +240,22 @@ class File {
   more(linkUp: (link: number, hello: Hello) => void): void {
     for (const { kind, body, at, end } of eventsSince(this.path, this.#at)) {
       this.#at = end
-      if (kind === TICK) this.time = wallOf(body)
-      else if (kind === LINK_UP) {
+      if (kind === TICK) {
+        const time = wallOf(body)
+        this.#forward &&= time >= this.time
+        this.time = time
+      } else if (kind === LINK_UP) {
         const r = new Reader(body)
         linkUp(r.u32(), readHello(r.take(r.left())))
-      } else for (const x of inputsOf(kind, body)) for (const key of keysOf(x)) this.#note(key, at)
+      } else if ((kind === CALLED || kind === GAVE) && body[0] === OPENS) this.#opens(kind, new Reader(body, 1))
+      else for (const x of inputsOf(kind, body)) for (const key of keysOf(x)) this.#note(key, at)
     }
+  }
+
+  /** An open, and then the number it was given. */
+  #opens(kind: number, r: Reader): void {
+    if (kind === GAVE && this.#opening !== null) this.opens.set(r.varint(), this.#opening)
+    if (kind === CALLED) this.#opening = r.u8() === OPEN ? { table: readText(r), methods: (readValue(r) as { methods?: string }).methods ?? null } : null
   }
 
   #note(key: number, at: number): void {
@@ -213,33 +263,68 @@ class File {
       const wide = this.#count * 2
       const [keys, ats, times] = [new Uint32Array(wide), new Float64Array(wide), new Float64Array(wide)]
       keys.set(this.#keys), ats.set(this.#ats), times.set(this.#times);
-      [this.#keys, this.#ats, this.#times] = [keys, ats, times]
+      [this.#keys, this.#ats, this.#times] = [keys, ats, times];
+      [this.#next, this.#first, this.#last] = [new Int32Array(wide), new Int32Array(wide).fill(-1), new Int32Array(wide).fill(-1)]
+      for (let i = 0; i < this.#count; i++) this.#chain(i)
     }
     this.#keys[this.#count] = key
     this.#ats[this.#count] = at
-    this.#times[this.#count++] = this.time
+    this.#times[this.#count] = this.time
+    this.#chain(this.#count++)
+  }
+
+  #chain(i: number): void {
+    const bits = (this.#keys[i] as number) & (this.#keys.length - 1), last = this.#last[bits] as number
+    if (last < 0) this.#first[bits] = i
+    else this.#next[last] = i
+    this.#last[bits] = i
+    this.#next[i] = -1
+  }
+
+  /** The first note at `time` or later, or with `past` the first later. */
+  #since(time: number, past = false): number {
+    let [lo, hi] = [0, this.#count]
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1, t = this.#times[mid] as number
+      if (t < time || past && t === time) lo = mid + 1
+      else hi = mid
+    }
+    return lo
+  }
+
+  /** The inputs of the event at `at`, each with its keys. */
+  #event(at: number): { readonly x: Input, readonly keys: readonly number[] }[] {
+    const has = this.#events.get(at)
+    if (has !== undefined) return has
+    const event = this.#piece.event(at)
+    const read = event === null ? [] : inputsOf(event.kind, event.body).map((x) => ({ x, keys: keysOf(x) }))
+    if (this.#events.size >= KEPT) this.#events.clear()
+    this.#events.set(at, read)
+    return read
   }
 
   /** Each ask that came from `from` on, in the order they came. */
-  * asks(from: number): Generator<{ x: Input & { what: 'ask' }, time: number }> {
-    const i = this.#times.subarray(0, this.#count).findIndex((t) => t >= from)
-    if (i < 0) return
+  * asks(from: number): Generator<{ x: Input & { what: 'ask' }, time: number, order: Order }> {
+    const i = this.#forward ? this.#since(from) : this.#times.subarray(0, this.#count).findIndex((t) => t >= from)
+    if (i < 0 || i === this.#count) return
     let time = this.#times[i] as number
-    for (const { kind, body } of eventsSince(this.path, this.#ats[i])) {
+    for (const { kind, body, at } of eventsSince(this.path, this.#ats[i])) {
       if (kind === TICK) time = wallOf(body)
-      else for (const x of inputsOf(kind, body)) if (x.what === 'ask') yield { x, time }
+      else for (const [n, x] of inputsOf(kind, body).entries()) if (x.what === 'ask') yield { x, time, order: [...this.#of, at, n] }
     }
   }
 
-  /** Each input with the key `key`, when it came and where its event is; `only`, those that came at that time. */
-  * find(key: number, only: number | null = null): Generator<{ x: Input, time: number, at: number }> {
-    for (let i = this.#keys.indexOf(key); i >= 0 && i < this.#count; i = this.#keys.indexOf(key, i + 1)) {
-      if (only !== null && this.#times[i] !== only) continue
-      const [event] = eventsOf(this.path, this.#ats[i], FEW)
-      const found = event === undefined ? [] : inputsOf(event.kind, event.body).filter((x) => keysOf(x).includes(key))
-      for (const x of found) yield { x, time: this.#times[i] as number, at: this.#ats[i] as number }
-      // The others of its event with this key were given with it.
-      while (this.#ats[i + 1] === this.#ats[i]) i++
+  /** Each input with the key `key` that came between those times, and when it did. */
+  * find(key: number, from = 0, to = Infinity): Generator<{ x: Input, time: number, order: Order }> {
+    // In a tick or a few there are less notes than there are of a busy row in all.
+    const [lo, hi] = this.#forward ? [this.#since(from), this.#since(to, true)] : [0, this.#count], few = hi - lo < FEW_NOTES
+    let done = -1
+    for (let i = few ? lo : this.#first[key & (this.#keys.length - 1)] as number; few ? i < hi : i >= 0; i = few ? i + 1 : this.#next[i] as number) {
+      const at = this.#ats[i] as number, time = this.#times[i] as number
+      // All of an event with this key are given at once.
+      if (this.#keys[i] !== key || at === done || time < from || time > to) continue
+      done = at
+      for (const [n, { x, keys }] of this.#event(at).entries()) if (keys.includes(key)) yield { x, time, order: [...this.#of, at, n] }
     }
   }
 }
@@ -264,11 +349,10 @@ class Start {
 
   /** The server's address, as its settings have it, or its folder without them. They hold its keys too, which go nowhere. */
   get server(): string {
+    if (this.#address !== null) return this.#address
     const file = path.join(this.#dir, 'node-0')
-    if (this.#address === null && fs.existsSync(file)) {
-      const [, me, hosts] = / me=(\d+) hosts=(\S+) /.exec(fs.readFileSync(file, 'utf8')) ?? []
-      this.#address = hosts?.split(',')[Number(me)] ?? null
-    }
+    const [, me, hosts] = fs.existsSync(file) ? / me=(\d+) hosts=(\S+) /.exec(fs.readFileSync(file, 'utf8')) ?? [] : []
+    this.#address = hosts?.split(',')[Number(me)] ?? null
     return this.#address ?? this.#root
   }
 
@@ -280,7 +364,7 @@ class Start {
     for (const name of fs.readdirSync(this.#dir)) {
       const [, thread, n] = /^tape-(\d+)-(\d+)$/.exec(name)?.map(Number) ?? []
       if (thread === undefined || n === undefined || this.#parts.some((p) => p.thread === thread && p.n === n)) continue
-      this.#parts.push({ thread, n, file: new File(path.join(this.#dir, name)), from: 0, read: false })
+      this.#parts.push({ thread, n, file: new File(path.join(this.#dir, name), [this.name, thread, n]), from: 0, read: false })
     }
     for (const p of this.#parts) {
       p.read = false
@@ -309,9 +393,9 @@ class Start {
     return hello?.role === 'member' ? hexOf(hello.disk) : null
   }
 
-  #arrival(x: Input & { what: 'ask' }, time: number): Arrival {
+  #arrival(x: Input & { what: 'ask' }, time: number, order: Order): Arrival {
     const peer = x.own ? null : this.#peer(x.link)
-    return { time, start: this.name, server: this.server, from: x.own ? 'own' : peer === null ? 'client' : 'server', peer, copy: x.ask.copy, link: x.link, ask: x.ask.ask, method: x.ask.call?.method ?? null, said: x.ask }
+    return { time, start: this.name, order, server: this.server, from: x.own ? 'own' : peer === null ? 'client' : 'server', peer, copy: x.ask.copy, link: x.link, ask: x.ask.ask, method: x.ask.call?.method ?? null, said: x.ask }
   }
 
   /** Each ask that came from `from` on. */
@@ -319,15 +403,16 @@ class Start {
     return this.#parts.filter((p, i) => {
       const next = this.#parts[i + 1]
       return next === undefined || next.thread !== p.thread || next.from === 0 || next.from >= from
-    }).flatMap((p) => [...this.#read(p).asks(from)].flatMap(({ x, time }) => {
+    }).flatMap((p) => [...this.#read(p).asks(from)].flatMap(({ x, time, order }) => {
       const table = x.ask.check?.name ?? tableOf(hexOf(x.ask.resource))
-      return table === null ? [] : [{ table, arrival: this.#arrival(x, time) }]
+      return table === null ? [] : [{ table, arrival: this.#arrival(x, time, order) }]
     }))
   }
 
-  /** What the check said no to in `slot`, about `time`, in order. */
-  words(slot: number, time: number): Word[] {
-    return this.#near(time).flatMap((f) => [...f.find(keyOf.word(slot))].flatMap(({ x, time, at }) => (x.what === 'word' && x.slot === slot ? [{ id: `${f.path}:${at}`, time, ...x.word }] : [])))
+  /** What the check of `table` said no to in `slot` from `time` until `until`, in order. */
+  words(table: string, slot: number, time: number, until: number): Word[] {
+    const opens = this.#opens(time), of = (x: Input & { what: 'word' }): string => opens.findLast((o) => o.has(x.open))?.get(x.open)?.table ?? table
+    return this.#near(time).flatMap((f) => [...f.find(keyOf.word(slot), time, until)].flatMap(({ x, time, order }) => (x.what === 'word' && x.slot === slot && of(x) === table ? [{ id: order.join(), time, ...x.word }] : [])))
   }
 
   /** The call on the root that made its own asks in `stream`; null for none. */
@@ -338,34 +423,34 @@ class Start {
 
   arrivals(name: Name, time: number, tableOf: (id: string) => string | null): Arrival[] {
     const out: Arrival[] = []
-    for (const f of this.#near(time)) for (const { x, time } of f.find(keyOf.ask(name.stream, name.number, name.slot))) {
+    for (const f of this.#near(time)) for (const { x, time, order } of f.find(keyOf.ask(name.stream, name.number, name.slot))) {
       if (x.what !== 'ask') continue
       const a = x.ask
       if (a.numbers.stream !== name.stream || BigInt(numberOf(a)) !== BigInt(name.number) || !slotsOf(a).has(name.slot) || (a.check?.name ?? tableOf(hexOf(a.resource))) !== name.table) continue
-      out.push(this.#arrival(x, time))
+      out.push(this.#arrival(x, time, order))
     }
     return out
   }
 
   /** The last end of a call: one before it clashed, or a write of it was refused, and the method ran on. */
-  ended({ link, ask }: { link: number, ask: number }, time: number): { time: number, end: Last, file: File, at: number } | null {
+  ended({ link, ask }: { link: number, ask: number }, time: number): { time: number, end: Last, order: Order } | null {
     let last = null
-    for (const file of this.#near(time)) for (const { x, time, at } of file.find(keyOf.call(link, ask))) if (x.what === 'end' && x.end.link === link && x.end.ask === ask) last = { time, end: x.end, file, at }
+    for (const f of this.#near(time)) for (const { x, time, order } of f.find(keyOf.call(link, ask))) if (x.what === 'end' && x.end.link === link && x.end.ask === ask) last = { time, end: x.end, order }
     return last
   }
 
   /** The calls whose methods wrote `w` at `time`, in the order of what they wrote, one for each write, by what names them in the log. */
-  callsOf(w: Wrote, time: number, tableOf: (id: string) => string | null): Name[] {
-    const slot = slotOfStep(w.key[0] as Step), out: Name[] = []
+  callsOf(w: Wrote, time: number, tableOf: (id: string) => string | null): Writer[] {
+    const slot = slotOfStep(w.key[0] as Step), out: Writer[] = []
     // A line's time is its leader's own, to the tick.
-    for (const f of this.#near(time)) for (const { x, at } of f.find(keyOf.writes(slot), time)) {
+    for (const f of this.#near(time)) for (const { x, order } of f.find(keyOf.writes(slot), time, time)) {
       if (x.what !== 'end') continue
       const wrote = x.end.writes.filter(({ change: c, room }) => (room === true ? c.rows[0] === w.key[0] : c.rows.length === w.key.length && c.rows.every((s, i) => s === w.key[i]) && (c.type === 'remove' && c.path.length === 0) === w.removes))
       const last = wrote.length === 0 ? null : this.ended(x.end, time)
-      if (last?.file !== f || last.at !== at) continue
+      if (last === null || apart(last.order, order) !== 0) continue
       const call = this.#call(x.end, time)
       if (call === null || (call.check?.name ?? tableOf(hexOf(call.resource))) !== w.table) continue
-      for (const _ of wrote) out.push({ table: w.table, stream: call.numbers.stream, number: call.numbers.number, slot })
+      for (const _ of wrote) out.push({ name: { table: w.table, stream: call.numbers.stream, number: call.numbers.number, slot }, order })
     }
     return out
   }
@@ -375,8 +460,9 @@ class Start {
     return null
   }
 
-  told(peer: string, ask: number, time: number): Told | null {
-    for (const f of this.#near(time)) for (const { x, time } of f.find(keyOf.answer(ask))) {
+  /** The first answer since `from` of the server `peer` to ask `ask`: on a link to one that began again the numbers do too. */
+  told(peer: string, ask: number, from: number): Told | null {
+    for (const f of this.#near(from)) for (const { x, time } of f.find(keyOf.answer(ask), from)) {
       if (x.what === 'answer' && x.ask === ask && this.#peer(x.link) === peer) return { time, code: x.code, reason: x.reason }
     }
     return null
@@ -406,6 +492,12 @@ class Start {
     }
     return gone
   }
+
+  /** The tables open about `time`, by file: each says at its start which were. */
+  #opens(time: number): ReadonlyMap<number, Open>[] { return this.#near(time).map((f) => f.opens) }
+
+  /** The names of the methods `table` had about `time`; null for none. */
+  methodsOf(table: string, time: number): string | null { return this.#opens(time).flatMap((o) => [...o.values()]).findLast((o) => o.table === table)?.methods ?? null }
 
   /** Whether it was recorded before `time` and on to that tick. */
   past(time: number): boolean { return this.#near(time).some((f) => f.time >= time) && this.#parts.some((p) => p.from <= time) }
@@ -444,8 +536,11 @@ export class Recording {
   /** Each ask that came to this server from `from` on. */
   asks(from: number): Came[] { return [...this.#starts.values()].flatMap((s) => s.asks(from, this.#tableOf)) }
 
-  /** What the check said no to where `a` came, in `slot`. */
-  words(a: Arrival, slot: number): Word[] { return this.#starts.get(a.start)?.words(slot, a.time) ?? [] }
+  /** What the check of `table` said no to where `a` came, in `slot`, in the first `within` ms. */
+  words(a: Arrival, table: string, slot: number, within: number): Word[] { return this.#starts.get(a.start)?.words(table, slot, a.time, a.time + within) ?? [] }
+
+  /** The names of the methods `table` had where `a` came; null for none. */
+  methodsOf(a: Arrival, table: string): string | null { return this.#starts.get(a.start)?.methodsOf(table, a.time) ?? null }
 
   /** The call in whose run `a` was asked; null where the server's own code asked. */
   runOf(a: Arrival): Ask | null { return a.from === 'own' ? this.#starts.get(a.start)?.runOf(a.said.numbers.stream, a.time) ?? null : null }
@@ -463,7 +558,7 @@ export class Recording {
   }
 
   /** The calls whose methods wrote `w` at `time`, in the order of what they wrote, one for each write; none where this server did not lead then. */
-  callsOf(w: Wrote, time: number): Name[] { return [...this.#starts.values()].flatMap((s) => s.callsOf(w, time, this.#tableOf)) }
+  callsOf(w: Wrote, time: number): Writer[] { return [...this.#starts.values()].flatMap((s) => s.callsOf(w, time, this.#tableOf)) }
 
   /** The call of a method that `a` is, or in whose run it was made, where that ran here. */
   call(a: Arrival, stream: bigint): Found | null { return this.#starts.get(a.start)?.call(a, stream) ?? null }

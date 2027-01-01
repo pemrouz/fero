@@ -34,14 +34,22 @@ export interface Ask {
 /** A row right after a line and right before it; undefined where there was none. */
 export interface RowAt { readonly row: unknown, readonly prev: unknown }
 
-/** A place the folders do not reach: a part of the log that is in none of them. */
+/** A row as one of its lines left it; or, with no line, as it was before its first, not there. */
+export interface Was { readonly line: Line | null, readonly seq: number, readonly row: unknown }
+
+/** What was asked for is not in the folders, or not in the file, that were given. */
 export class NotHere extends Error {}
+
+/** How many batches a group keeps. */
+const KEPT = 256
 
 /** One group's log, over the copies found of it. */
 class Group {
   readonly table: string
   readonly group: number
   readonly copies: Copy[] = []
+  /** The last batches read: a line is mostly asked for beside another. */
+  readonly #read = new Map<number, Batch>()
 
   constructor(table: string, group: number) {
     this.table = table
@@ -53,14 +61,20 @@ class Group {
 
   /**
    * The batch at `index`, from a copy that holds it; null for an entry of Raft's own, and for a
-   * batch whose bytes do not hold `text`.
+   * batch just read whose bytes do not hold `text`.
    */
   batch(index: number, text: string | null = null): Batch | null {
+    const has = this.#read.get(index)
+    if (has !== undefined) return has
     const c = this.copies.find((x) => x.first > 0 && x.first <= index && index <= x.last)
     if (c === undefined) throw new NotHere(`entry ${index} of ${this.table}/${this.group} is in none of these folders`)
     if (c.count(index) === 0) return null
     const bytes = c.bytes(index)
-    return text === null || bytes.includes(text) ? batchOf(bytes) : null
+    if (text !== null && !bytes.includes(text)) return null
+    const batch = batchOf(bytes)
+    if (this.#read.size >= KEPT) this.#read.clear()
+    this.#read.set(index, batch)
+    return batch
   }
 }
 
@@ -114,6 +128,17 @@ class Walk {
     const all = records.map((record, k) => ({ table: this.table, group: this.group, index: this.#index, k, time: head.time, term: head.term, record }))
     return this.#by === 1 ? all : all.reverse()
   }
+}
+
+/** The row `key` after each of `records`, which are its own, by the client's own fold. */
+const foldOf = (key: readonly Step[], records: readonly LogRecord[]): unknown[] => {
+  const fault = (e: unknown): void => { throw e }
+  const rows = store(runtime(), key.length > 1, fault, false)
+  const f: Fold = { store: rows, tally: ownTally(), fault }
+  return records.map((r) => {
+    if (r.body.kind === 'change') foldIn(f, runWrite(rows, [{ change: r.body.change, version: { epoch: 0, seq: r.seq } }]))
+    return rows.row(String(key[0]), key[1] as string)
+  })
 }
 
 export class Log {
@@ -192,6 +217,28 @@ export class Log {
   /** The key a line is about. */
   keyAt(at: Place): readonly Step[] { return keyOf(this.#record(at).rec) }
 
+  /** The rows of `table` under `key` as the lines taken by `time` left them, each with its key. */
+  rowsAt(table: string, key: readonly Step[], time: number): (readonly [readonly Step[], unknown])[] {
+    if (this.#groups.some((g) => g.table === table && g.first > 1)) throw new NotHere(`the log of ${table} begins after its first lines here`)
+    const last = new Map<string, Line>()
+    for (const l of this.lines({ table, row: key })) if (l.time <= time && l.record.body.kind === 'change') last.set(JSON.stringify(keyOf(l.record)), l)
+    return [...last.values()].flatMap((l) => {
+      const { row } = this.row(l)
+      return row === undefined ? [] : [[keyOf(l.record), row] as const]
+    })
+  }
+
+  /** Each state of the rows of `keys` from before their first lines on, by the key's JSON; of none where the log does not go back to those. */
+  histories(table: string, keys: readonly (readonly Step[])[]): Map<string, Was[]> {
+    if (this.#groups.some((g) => g.table === table && g.first > 1)) return new Map()
+    const by = new Map(keys.map((key) => [JSON.stringify(key), { key, lines: [] as Line[] }])), [only, ...more] = by.values()
+    for (const l of this.lines({ table, ...(only === undefined || more.length > 0 ? {} : { row: only.key }) })) if (l.record.body.kind === 'change') by.get(JSON.stringify(keyOf(l.record)))?.lines.push(l)
+    return new Map([...by].map(([text, { key, lines }]) => {
+      const rows = foldOf(key, lines.map((l) => l.record))
+      return [text, [{ line: null, seq: 0, row: undefined }, ...lines.map((line, i) => ({ line, seq: line.record.seq, row: rows[i] }))]]
+    }))
+  }
+
   /** The row a line is about, right after the line and right before it, by the client's own fold. */
   row(at: Place): RowAt {
     const { g, batch, rec } = this.#record(at), key = keyOf(rec)
@@ -209,16 +256,7 @@ export class Log {
       back.unshift(...mine.slice(Math.max(0, whole)))
       if (whole >= 0) break
     }
-    const fault = (e: unknown): void => { throw e }
-    const rows = store(runtime(), key.length > 1, fault, false)
-    const f: Fold = { store: rows, tally: ownTally(), fault }
-    const [part, name] = [String(key[0]), key[1] as string]
-    let prev: unknown, row: unknown
-    for (const r of back) {
-      prev = row
-      if (r.body.kind === 'change') foldIn(f, runWrite(rows, [{ change: r.body.change, version: { epoch: 0, seq: r.seq } }]))
-      row = rows.row(part, name)
-    }
-    return back.at(-1) === rec ? { row, prev } : { row, prev: row }
+    const rows = foldOf(key, back), row = rows.at(-1)
+    return { row, prev: back.at(-1) === rec ? rows.at(-2) : row }
   }
 }

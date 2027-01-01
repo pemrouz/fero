@@ -8,13 +8,19 @@ import { type Parts, versionText } from '../client/src/codec/version.ts'
 import type { Call } from './cut.ts'
 import type { Question, RowRead, Said } from './questions.ts'
 
+/** What a change was asked as where its writer did not say the value itself: `incr`, 2, and with what it makes no less than `min`. A bound is null where there is none. */
+export interface Op { readonly name: 'incr' | 'max' | 'min' | 'merge' | 'push' | 'now' | 'touch', readonly value: unknown, readonly min: unknown, readonly max: unknown }
+
 /** A change of a row: as the log has it, or, where it was not kept, as it was asked. */
 export interface Change {
   readonly row: readonly Step[]
   readonly type: 'update' | 'insert' | 'remove'
   /** Where in the row; no step for all of it. */
   readonly path: readonly Step[]
+  /** Undefined where `op` is there. */
   readonly value: unknown
+  /** The operation it was asked as, what came of it not said here; null in the log, which has the value. */
+  readonly op: Op | null
   /** The row's version after it; null where it was not kept, or is not said. */
   readonly version: string | null
 }
@@ -50,8 +56,16 @@ export const textOf = (p: Parts | null): string | null => (p === null ? null : v
 export const endOf = (code: number, value: unknown): End =>
   code === 0 ? { ...DONE, returned: value } : { ...DONE, code: codeName(code) ?? String(code), reason: typeof value === 'string' && value !== '' ? value : null }
 
+export const opOf = ({ change: { value }, op }: AskWrite): Op | null =>
+  op === undefined ? null
+    : op.kind === 'bounded' ? { name: 'incr', value, min: op.min?.value ?? null, max: op.max?.value ?? null }
+      : { name: op.kind === 'add' ? 'incr' : op.kind, value, min: null, max: null }
+
 /** What writes ask for, none of it kept yet. */
-export const askedFor = (writes: readonly AskWrite[]): Change[] => writes.map(({ change: c }) => ({ row: c.rows, type: c.type, path: c.path, value: c.value, version: null }))
+export const askedFor = (writes: readonly AskWrite[]): Change[] => writes.map((w) => {
+  const { change: c } = w, op = opOf(w)
+  return { row: c.rows, type: c.type, path: c.path, value: op === null ? c.value : undefined, op, version: null }
+})
 
 const readIn = (row: readonly Step[], path: readonly Step[], got: RowRead): Read =>
   ({ row, path, value: got === null || got.left > 0 ? undefined : got.value, version: got === null ? null : textOf(got.at) })
@@ -108,4 +122,22 @@ export const madeBy = (call: Call): Made[] => {
     }
   }
   return [...made.values()]
+}
+
+/** What a call did, as steps of its story: each in its order, none with a time. `moved` gives what came between a try and the next. */
+export const stepsOf = (call: Call, server: string | null, moved: (t: Try, next: Try | undefined) => readonly string[] = () => []) => [
+  ...(call.on.length > 0 ? [] : madeBy(call)).map((m) => ({ what: 'made' as const, server, time: null, ...m })),
+  // The main thread's clock is not the one the ask and its end are told by.
+  ...triesOf(call).map((t, i, all) => ({ what: 'try' as const, server, time: null, n: i + 1, ...t, moved: moved(t, all[i + 1]) })),
+]
+
+/** What a call came to: what it changed, what it asked where it was on the whole table, and how it ended. */
+export interface Did extends End { readonly changes: readonly Change[], readonly made: readonly Made[] }
+
+/** What `call` came to. No change says its version: a call run again has others. */
+export const didOf = (call: Call): Did => {
+  const last = triesOf(call).at(-1), ends = call.turns.flatMap((t) => t.did.flatMap((d) => (d.kind === 'end' ? [d.end] : d.kind === 'question' && d.question.end !== null ? [d.question.end] : [])))
+  const made = madeBy(call).map((m) => ({ ...m, changes: m.changes.map((c) => ({ ...c, version: null })) })), end = ends.at(-1)
+  if (last === undefined) return { changes: [], made, ...(end === undefined ? DONE : endOf(end.code, end.value)) }
+  return { changes: last.end === 'stands' ? last.changes : [], made, code: last.code, reason: last.reason, returned: last.end === 'stands' ? end?.value : undefined }
 }

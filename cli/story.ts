@@ -1,7 +1,7 @@
 // What `fero debug` prints of the debugger's answers (cli/DESIGN.md 2.7; debug/words.ts): the text
 // alone. An entry is called `#3`, as the session has numbered it.
 import type { Step } from '../client/src/codec/change.ts'
-import type { Change, End } from '../debug/tries.ts'
+import type { Change, End, Op } from '../debug/tries.ts'
 import type { Entry, Happened, List, Row, Story } from '../debug/words.ts'
 import { clockOf } from './time.ts'
 import { cut, isObject, lengthOf, shown, table } from './out.ts'
@@ -11,13 +11,23 @@ export type Number = (at: string) => string
 
 const isIn = (row: readonly Step[], under: readonly Step[]): boolean => under.every((s, i) => row[i] === s)
 
-/** A change, as `fero set` and `remove` are typed, with what its row has beyond `under`: `set qty 3`, `remove m1 note`. */
-const did = (c: Change, under: readonly Step[], op: Entry['op'] = null): string => {
+/** An op, as an app gives it: `incr(-5, { "min": 0 })`, `push("a", "b")`, `now()`. */
+const opText = ({ name, value, min, max }: Op): string => {
+  const given = name === 'push' ? value as readonly unknown[] : value === undefined || (name === 'now' && value === 0) ? [] : [value]
+  const bounds = { ...(min === null ? {} : { min }), ...(max === null ? {} : { max }) }
+  return `${name}(${[...given, ...(min === null && max === null ? [] : [bounds])].map(shown).join(', ')})`
+}
+
+/** A change, as `fero set` and `remove` are typed, with what its row has beyond `under`: `set qty 3`, `remove m1 note`. `op` is what a write asked for, where the log has what came of it. */
+const did = (c: Change, under: readonly Step[], op = c.op): string => {
   const at = [...c.row.slice(isIn(c.row, under) ? under.length : 0), ...c.path].map((s) => `${s} `).join('')
   if (c.type === 'remove') return `remove ${at}`.trimEnd()
-  if (op !== null) return `set ${at}${op.name}(${shown(op.value)})${c.version === null ? '' : `, now ${shown(c.value)}`}`
+  if (op !== null) return `set ${at}${opText(op)}${c.version === null ? '' : `, now ${shown(c.value)}`}`
   return `${c.type === 'insert' ? 'add to' : 'set'} ${at}${shown(c.value)}`
 }
+
+/** Ops the log has as a change for each part: what they came to is those. */
+const PARTS: readonly (string | undefined)[] = ['merge', 'push']
 
 const calling = ({ method, arg }: NonNullable<Entry['call']>): string => (method === null ? 'a call' : `${method}(${arg === undefined ? '' : shown(arg)})`)
 
@@ -28,7 +38,8 @@ const FEW = 3
 const asked = (e: Entry, under = e.row): string => {
   if (e.call !== null) return calling(e.call)
   const mine = e.changes.filter((c) => isIn(c.row, under)), all = [...mine, ...e.changes.filter((c) => !mine.includes(c))]
-  const few = all.slice(0, FEW).map((c) => did(c, e.row.length > under.length ? e.row : under, e.op))
+  const op = PARTS.includes(e.op?.name) ? null : e.op
+  const few = all.slice(0, FEW).map((c) => did(c, e.row.length > under.length ? e.row : under, c.op ?? op))
   return [...few, ...(all.length > FEW ? [`${all.length - FEW} more`] : [])].join(', ') || 'a write'
 }
 

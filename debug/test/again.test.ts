@@ -53,7 +53,7 @@ void [net, fs, dgram, lookup, spawn]
 `)
 
 test('a call does the same with the code it ran with', async () => {
-  assert.deepEqual(await again(CALL, app('')), { differs: null, now: null, lacks: [], reached: [], repeats: true })
+  assert.deepEqual(await again(CALL, app('')), { differs: null, now: null, lacks: [], reached: [], threw: null, repeats: true })
   // What it waits for in its own process is no difference.
   assert.equal((await again(CALL, app('await new Promise((ok) => setTimeout(ok, 30))'))).differs, null)
 })
@@ -179,7 +179,7 @@ test('a call run again reaches nothing outside', async () => {
       assert.deepEqual(ran.reached, [to])
       assert.equal(ran.differs?.what, 'question 1: its end', body)
       // A handler that goes on without it is held to what it then does.
-      assert.deepEqual(await again(CALL, app(`try { ${body} } catch {}`)), { differs: null, now: null, lacks: [], reached: to.startsWith('writes') ? [] : [to], repeats: true })
+      assert.deepEqual(await again(CALL, app(`try { ${body} } catch {}`)), { differs: null, now: null, lacks: [], reached: to.startsWith('writes') ? [] : [to], threw: null, repeats: true })
     }
   } finally {
     server.close()
@@ -187,6 +187,24 @@ test('a call run again reaches nothing outside', async () => {
   }
   assert.deepEqual(heard, [])
   assert.ok(!existsSync(file))
+})
+
+test('a throw that nothing catches is named with its place, as the call did and as changed code does', async () => {
+  for (const body of ['setTimeout(() => { throw new Error(\'no van\') }, 5)', 'void Promise.reject(new Error(\'no van\'))']) for (const paid of ['arg.amount', '1']) {
+    const file = app(body, paid), { differs, now, threw } = await again(CALL, file)
+    assert.equal(differs === null, paid !== '1')
+    assert.equal(now === null, paid !== '1')
+    assert.match(threw ?? '', new RegExp(`^Error: no van\\n    at .*${path.basename(file)}:12:`))
+    assert.doesNotMatch(threw ?? '', /node:/)
+  }
+  // What only a run that reaches nothing outside throws ends no server.
+  for (const [body, to] of [
+    ['void fetch(\'http://127.0.0.1:80/van\')', 'connects to 127.0.0.1:80'],
+    [`setTimeout(() => { fs.writeFileSync(${JSON.stringify(path.join(dir, 'van'))}, '') }, 5)`, `writes ${path.join(dir, 'van')}`],
+  ] as const) {
+    const { reached, threw } = await again(CALL, app(body))
+    assert.deepEqual([reached, threw], [[to], null])
+  }
 })
 
 test('a file that gives the call no code says why', async () => {

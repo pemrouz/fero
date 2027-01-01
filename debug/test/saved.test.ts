@@ -12,7 +12,7 @@ import { readArgs } from '../../world/options.ts'
 import { Runner } from '../../world/runner.ts'
 import type { SeedTrace } from '../../world/tape.ts'
 import { again } from '../again.ts'
-import type { Cut } from '../cut.ts'
+import { type Cut, hasEnd } from '../cut.ts'
 import { hide, valuesOf } from '../hide.ts'
 import { alone } from '../host.ts'
 import { type Code, type Host, type Played, play } from '../play.ts'
@@ -69,7 +69,10 @@ await fero('totals', { server: true, methods: Object.fromEntries(Object.entries(
     await Promise.all([...one].map(async ([method, text]) => {
       const file = path.join(dir, `${method}.case`)
       writeFileSync(file, text)
-      assert.deepEqual(await again(file, app), { differs: null, now: null, lacks: [], reached: [], repeats: true }, method)
+      const { now, lacks, ...ran } = await again(file, app)
+      assert.deepEqual(ran, { differs: null, reached: [], threw: null, repeats: true }, method)
+      // One its server ended before is run on.
+      assert.ok(hasEnd(savedIn(text)) ? now === null && lacks.length === 0 : now !== null, method)
     }))
   } finally {
     rmSync(dir, { recursive: true })
@@ -140,7 +143,9 @@ test('a hidden value is nowhere in the file, and the call says when it mattered'
   assert.equal(amount.hidden?.what, 'question 1: its end')
   await assert.rejects(save(call, pays(0), host, ['cvc']), /^Error: the call holds no cvc: it holds row, card, amount, note, gift, value, paid, by$/)
   await assert.rejects(save(call, pays(0), host, ['gift']), /gift is true: a true or false has no stand-in/)
-  await assert.rejects(save(call, pays(2000), host), /the call does not run the same with this code, so it is not saved: question 1: its end/)
+  // With other code than it ran with it is kept as it ran, and what a hidden value does is not known.
+  const mended = await save(call, pays(2000), host, ['card'])
+  assert.deepEqual([mended.same, mended.hidden, textOf(mended.saved)], [false, null, textOf((await save(call, pays(0), host, ['card'])).saved)])
 })
 
 /** A call on the root that waits for a clock of its own, and then reads a row: the read after 4 takes, or later, once what it waited for had come. */

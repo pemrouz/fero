@@ -24,8 +24,8 @@ pub const ROWS: Table = &[
     ("a_time_past_a_cut_is_never_skipped_ahead", a_time_past_a_cut_is_never_skipped_ahead),
     ("a_start_below_a_row_is_fed_the_value_before_it", a_start_below_a_row_is_fed_the_value_before_it),
     ("a_version_past_the_fold_waits_for_it", a_version_past_the_fold_waits_for_it),
-    ("a_time_past_every_batch_waits_for_its_start", a_time_past_every_batch_waits_for_its_start),
-    ("a_time_over_raft_entries_alone_waits", a_time_over_raft_entries_alone_waits),
+    ("a_time_past_every_batch_starts_at_now", a_time_past_every_batch_starts_at_now),
+    ("a_time_over_raft_entries_alone_starts_at_now", a_time_over_raft_entries_alone_starts_at_now),
     ("a_time_below_raft_entries_at_the_top_is_found", a_time_below_raft_entries_at_the_top_is_found),
     ("an_end_no_write_passes_ends_at_once", an_end_no_write_passes_ends_at_once),
     ("earliest_on_a_cut_log_reads_from_the_cut", earliest_on_a_cut_log_reads_from_the_cut),
@@ -306,17 +306,18 @@ fn a_version_past_the_fold_waits_for_it() -> Result<(), String> {
     )
 }
 
-/// A time past every batch: the reader waits at now for the first batch
-/// stamped after it, its start (`log-reader.4`; LOG.md pick 6), and its
-/// second `SNAP` comes then, at the place before it. The batches between,
-/// stamped at or before the time, are not read: u1's 11 at `T + 22`, then
-/// u2's at `T + 26`, the start, then u1's 12. Red when it starts at now
-/// and reads u1's 11.
-fn a_time_past_every_batch_waits_for_its_start() -> Result<(), String> {
+/// A time past every batch: the reader starts at now (`log-reader.4`;
+/// LOG.md pick 6), so its second `SNAP` comes at once, at now's place, and
+/// every batch after it, the one stamped before the time too, which its
+/// client drops. Red when it waits for a batch stamped after the time.
+fn a_time_past_every_batch_starts_at_now() -> Result<(), String> {
     let (mut l, mut log) = model(20, 1 << 20);
     let fx = reader(&mut l, 1, (&["u1"], &[]), Start::Time(T + 25), Until::Never, &[]);
     let (seqs, snaps, end) = got(&serve(&mut l, &fx, &log, &[], 2)?, 1);
-    check(seqs.is_empty() && snaps == [Some(10)] && end.is_none(), &format!("at first: {seqs:?}, {snaps:?}, {end:?}"))?;
+    check(
+        seqs.is_empty() && snaps == [Some(10); 2] && end.is_none(),
+        &format!("at first: {seqs:?}, {snaps:?}, {end:?}"),
+    )?;
     let mut fx = Vec::new();
     for (i, q, key, time) in [(21, 11, "u1", 22), (22, 11, "u2", 26), (23, 12, "u1", 27)] {
         let b = batch(&[rec(q, key, 0)], T + time);
@@ -328,18 +329,18 @@ fn a_time_past_every_batch_waits_for_its_start() -> Result<(), String> {
         msgs.extend(serve(&mut l, fx, &log, &[], 2)?);
     }
     let (seqs, snaps, end) = got(&msgs, 1);
-    check(seqs == [12] && snaps == [Some(11)] && end.is_none(), &format!("then: {seqs:?}, {snaps:?}, {end:?}"))
+    check(seqs == [11, 12] && snaps.is_empty() && end.is_none(), &format!("then: {seqs:?}, {snaps:?}, {end:?}"))
 }
 
 /// A time's search over a log of Raft's own entries alone, as a group
 /// that has taken no write holds: none is past the time, so the reader
-/// waits at now (`log-reader.4`). With the batches after it applied
+/// starts at now (`log-reader.4`). With the batches after it applied
 /// while the search waits on the log, and the ring of one byte dropping
 /// the first to the log, the search goes on over the log grown since.
 /// u1's 1 is stamped `T + 3`, before the time, its 2 at `T + 7`. Red
 /// when an empty entry at the search's top reads as past the time, which
-/// starts the reader at now, so it reads u1's 1.
-fn a_time_over_raft_entries_alone_waits() -> Result<(), String> {
+/// starts the late one at now too.
+fn a_time_over_raft_entries_alone_starts_at_now() -> Result<(), String> {
     for late in [false, true] {
         let mut l = links_with(Dials { ring_cap: 1, ..Dials::default() });
         load(&mut l, &[(slot("u1"), 0), (slot("u2"), 0)]);
@@ -362,7 +363,8 @@ fn a_time_over_raft_entries_alone_waits() -> Result<(), String> {
             msgs.extend(serve(&mut l, fx, &log, &[], 2)?);
         }
         let (seqs, snaps, end) = got(&msgs, 1);
-        let ok = seqs == [2] && snaps == [Some(0), Some(1)] && end.is_none();
+        let (want, from) = if late { (&[2][..], 1) } else { (&[1, 2][..], 0) };
+        let ok = seqs == want && snaps == [Some(0), Some(from)] && end.is_none();
         check(ok, &format!("applied late {late}: {seqs:?}, the SNAPs {snaps:?}, {end:?}"))?;
     }
     Ok(())

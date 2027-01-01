@@ -14,6 +14,10 @@ export class Outside extends Error {
   constructor(to: string) { super(`a call run again reaches nothing outside: ${to}`) }
 }
 
+/** Whether `e` is only that this process kept code from the outside, which a live server would not have. */
+export const isStopped = (e: unknown): boolean =>
+  e instanceof Outside || e instanceof Error && ((e as { code?: unknown }).code === 'ERR_ACCESS_DENIED' || isStopped(e.cause))
+
 type Fns = Record<string, unknown>
 
 /** Where a socket's connect goes, by its arguments: a port and a host, a path, or an object of them, which Node may hand on in a list. */
