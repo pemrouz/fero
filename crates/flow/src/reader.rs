@@ -18,8 +18,8 @@
 //!   so the walk has met every entry from the start on; a search that ends
 //!   at the log's first kept entry past a cut where the reader reads ends
 //!   `expired`, since the cut's times are not known (`subscribe.8`); one
-//!   past every batch waits at now for the first stamped after it. A
-//!   second `SNAP` of no row tells the place before the start: each lens
+//!   past every batch ends at now, and the client drops what comes stamped
+//!   at or before it. A second `SNAP` of no row tells the place before the start: each lens
 //!   slot's lowest sequence the walk met from now to the start, less one,
 //!   or its sequence now. Below a row, from a place before now, the walk
 //!   goes on to the last record before the start that gives the lens's
@@ -167,8 +167,6 @@ enum Find {
     After(Place),
     /// The first batch stamped after this time, by a search.
     Time(u64),
-    /// That batch, past every one at the search: waited for at now.
-    Wait(u64),
     /// Below a row, the last record before the start that gives the lens's
     /// whole value: of a found start, or, past none, at or below a place's
     /// sequence.
@@ -420,8 +418,8 @@ impl Links {
         g.join((link, sub), s.part());
         if let Find::Time(t) = find {
             // The ring's first batch stamped after the time, past its first;
-            // past every batch in it, none yet, and it waits; else searched
-            // for in the log below it, then the ring.
+            // past every batch in it, now; else searched for in the log
+            // below it, then the ring.
             let at = g.ring.from(g.ring.first()).find(|e| e.time > t).map(|e| (e.index, e.n == g.ring.first()));
             match at {
                 Some((index, false)) => self.time_came_at(link, sub, index, fx),
@@ -485,8 +483,7 @@ impl Links {
     /// A time's search ends at index `lo`: the walk goes back to it, where
     /// a probe met it past the time. At the search's end, the log grown
     /// since is searched on; past it, the start is the ring's first batch
-    /// stamped after the time, or, with none yet, the reader waits at now
-    /// for one (`log-reader.4`).
+    /// stamped after the time, or, with none yet, now (`log-reader.4`).
     fn time_at(&mut self, link: LinkId, sub: u64, lo: u64, fx: &mut Effects) {
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
         let Some(g) = self.groups.get(&s.group) else { return };
@@ -496,33 +493,15 @@ impl Links {
             (k.lo, k.hi, k.end, k.top) = (k.top, g.log_to(), g.log_to(), g.log_to());
             return self.probe(link, sub, fx);
         }
-        let at = if lo < k.end { Some(lo) } else { g.ring.from(g.ring.first()).find(|e| e.time > t).map(|e| e.index) };
-        let Some(at) = at else {
-            if past {
-                // A past of a time past every batch is of now.
-                let q = g.seen(s.key_slot);
-                k.find = Find::Whole(Some(q));
-                self.read_snap(link, sub, q);
-                return self.walk_ring(link, sub, fx);
-            }
-            // An end the group has reached ends it at the seal.
-            k.find = Find::Wait(t);
-            return s.note((link, sub), &mut self.due);
-        };
-        self.time_came_at(link, sub, at, fx);
-    }
-
-    /// A batch the group applied while a reader waits for its time: the
-    /// first stamped after it is the start.
-    #[cold]
-    #[inline(never)]
-    pub(crate) fn time_came(&mut self, link: LinkId, sub: u64, e: &Entry, fx: &mut Effects) {
-        let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
-        let k = s.read.as_ref().and_then(|r| r.seek.as_ref());
-        if k.is_some_and(|k| matches!(k.find, Find::Wait(t) if e.time > t)) {
-            return self.time_came_at(link, sub, e.index, fx);
+        let now = g.applied.unwrap_or(0).saturating_add(1);
+        let at =
+            if lo < k.end { lo } else { g.ring.from(g.ring.first()).find(|e| e.time > t).map_or(now, |e| e.index) };
+        // At now, the first `SNAP`'s row is the lens's value, where no record
+        // of its slot came since; a past's holds none.
+        if at == now && !past && k.first == g.seen(s.key_slot).saturating_add(1) {
+            return self.started_at(link, sub, now, fx);
         }
-        s.note((link, sub), &mut self.due);
+        self.time_came_at(link, sub, at, fx);
     }
 
     /// A time's start found at index `at`: the root's start, or walked back
@@ -937,19 +916,18 @@ impl Links {
 
     /// A live reader whose end lies in the ring, or that the group has
     /// reached: the batches before it go to its queue,
-    /// then `END` `end`. One that waits for its time is owed none.
+    /// then `END` `end`.
     fn ends_in_ring(&mut self, link: LinkId, sub: u64) {
         let Some(s) = self.subs.get(&(link, sub)) else { return };
         let (Some(r), Some(g)) = (s.read.as_ref(), self.groups.get(&s.group)) else { return };
-        let live = s.state == State::Live;
-        if !(live || (s.state == State::Log && waits(s))) || matches!(r.end, End::Never) {
+        if s.state != State::Live || matches!(r.end, End::Never) {
             return;
         }
         let mut runs = Vec::new();
         let mut ends = r.reached(g.applied.unwrap_or(0), g.seen(s.key_slot));
         // An end at a place of its slot is met by a batch of the slot alone.
         let slot = r.slot.filter(|_| matches!(r.end, End::Past(_) | End::After(_)));
-        for e in g.ring.touching(s.next, slot).filter(|_| live) {
+        for e in g.ring.touching(s.next, slot) {
             let Ok(b) = open(&e.batch, e.checked) else { return };
             if r.past_end(&b, e.index, g.mask) {
                 ends = true;
@@ -975,11 +953,6 @@ fn count(k: &mut Seek) -> bool {
         }
         _ => false,
     }
-}
-
-/// Whether a reader waits at now for its time's first batch.
-pub(crate) fn waits(s: &Sub) -> bool {
-    s.read.as_ref().and_then(|r| r.seek.as_ref()).is_some_and(|k| matches!(k.find, Find::Wait(_)))
 }
 
 /// Whether a reader reads the log or looks for its start: the state its
