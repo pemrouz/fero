@@ -147,7 +147,10 @@ impl Store {
             if kept != *id {
                 let root = self.tables.takes().root.display();
                 return Err(io::Error::other(format!(
-                    "the table {name} was begun twice, once in {root} by a server alone in its hosts, and once by the                      other servers of this hosts list: {} names theirs. The rows of one are not in the other. Start                      this server with only its own address in hosts to read what it has, or give it an empty dir to                      join the others",
+                    "the table {name} was begun twice, once in {root} by a server alone in its hosts, and once by the \
+                     other servers of this hosts list: {} names theirs. The rows of one are not in the other. Start \
+                     this server with only its own address in hosts to read what it has, or give it an empty dir to \
+                     join the others",
                     there.display()
                 )));
             }

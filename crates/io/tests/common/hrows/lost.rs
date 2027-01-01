@@ -326,7 +326,15 @@ fn a_table_begun_by_a_server_alone_is_not_begun_again() -> Result<(), String> {
             let (one, two) = (server(&hosts, 1, 42)?, server(&hosts, 2, 43)?);
             check!(turn(&[&one, &two], 20_000, || leads(&one.s) || leads(&two.s)), "the two never begin the table");
             let why = server(&hosts, 0, 44).err().unwrap_or_default();
-            check!(why.contains("orders was begun twice"), "the first starts beside another table: {why:?}");
+            let (root, theirs) = (dirs[0].path().display(), why.split(' ').find(|w| w.contains("/objects/id-")));
+            let says = format!(
+                "the table orders was begun twice, once in {root} by a server alone in its hosts, and once by the \
+                 other servers of this hosts list: {} names theirs. The rows of one are not in the other. Start \
+                 this server with only its own address in hosts to read what it has, or give it an empty dir to \
+                 join the others",
+                theirs.unwrap_or_default()
+            );
+            check!(why.ends_with(&says), "the first starts beside another table: {why:?}");
         } else {
             let (zero, one, two) = (server(&hosts, 0, 44)?, server(&hosts, 1, 42)?, server(&hosts, 2, 43)?);
             check!(turn(&[&zero, &one, &two], 20_000, || leads_all(&zero, 1)), "the three never share the table");
