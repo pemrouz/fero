@@ -60,6 +60,10 @@ const HINTS: Readonly<Record<string, string>> = {
  */
 export const NEVER_LEFT = 'It never left the client, so it did not commit: check that a server can be reached, then try again.'
 
+/** What ends because `fero.drop()` removed its table (spec/DROP.md 3): `closed`, as at the app's own close(), and a hint that says so. */
+export const removed = (resource: string, more: Partial<ErrorParts> = {}): FeroError =>
+  new FeroError({ code: 'closed', outcome: 'refused', resource, detail: 'its table was removed', hint: `The table was removed by fero.drop(), and its rows with it. Open ${resource} again for a new, empty one.`, ...more })
+
 /** The hint of a code: its own line, or its block's. */
 export const hintOf = (code: Code): string => {
   const own = HINTS[code]

@@ -21,7 +21,7 @@
 import { on, rule } from './rule.ts'
 import { Refused } from './codec/num.ts'
 import { type Message, DELTA, END, SNAP } from './codec/frame.ts'
-import { BACKPRESSURE, ENDED, END_CODE, EXPIRED, MOVED, RETRY, codeName } from './codec/code.ts'
+import { BACKPRESSURE, DROPPED, ENDED, END_CODE, EXPIRED, MOVED, RETRY, codeName } from './codec/code.ts'
 import { type Delta, type End, type Row, type Run, type Snap, readDelta, readEnd, readSnap } from './codec/flow.ts'
 import { type EntryAt, type GroupAt, type SlotAt } from './codec/cursor.ts'
 import { type Change, type Step } from './codec/change.ts'
@@ -1108,6 +1108,11 @@ export class Reads {
   #ended(s: Sub, e: End): void {
     const sel = selOf(s)
     if (e.earliest !== null) this.positions.seeAll(e.earliest)
+    // Its table is being removed: all that reads it ends, at the next drain.
+    if (e.code === DROPPED) {
+      this.#subs.close(s, 'ended', false)
+      return this.#net.dropped(this.res)
+    }
     // Expired ends the reader: stopped below as any final end, a one-time read refused with its
     // code (`subscribe.22`). Off, it is passed over: the reader reads on and no one is told.
     if (!rule('subscribe.22', () => true, e.code !== EXPIRED)) return

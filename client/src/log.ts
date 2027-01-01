@@ -21,7 +21,7 @@ import { rule } from './rule.ts'
 import { type Stop } from './world.ts'
 import { Refused } from './codec/num.ts'
 import { type Message, DELTA, MESSAGE_HEAD, SNAP } from './codec/frame.ts'
-import { BACKPRESSURE, BAD_CURSOR, END_CODE, EXPIRED, MOVED, RETRY } from './codec/code.ts'
+import { BACKPRESSURE, BAD_CURSOR, DROPPED, END_CODE, EXPIRED, MOVED, RETRY } from './codec/code.ts'
 import { type Delta, type End, type LogRead as LogBody, type Snap, readDelta, readEnd, readSnap } from './codec/flow.ts'
 import { type EntryAt, type GroupAt, type Place as At, type SlotAt } from './codec/cursor.ts'
 import { type Change } from './codec/change.ts'
@@ -240,6 +240,8 @@ export class LogPart {
     this.owed += bytes
     if (e.code === RETRY || e.code === BACKPRESSURE || e.code === MOVED) return r.subs.again(s, e.code === MOVED ? e.where : null, false)
     r.subs.close(s, 'ended', false)
+    // Its table is being removed: all that reads it ends, at the next drain.
+    if (e.code === DROPPED) return r.logs.net.dropped(this.res)
     // `bad-cursor` after a version is `bad-position`: the client knows it sent one (pick 3).
     if (e.code === END_CODE) r.partEnded(this)
     else if (e.code === EXPIRED) r.fail(new FeroError({ code: 'expired', outcome: 'refused', resource: this.name, detail: 'the log read: its start is past what the log keeps', earliest: cursorText(this.res.id, this.res.incarnation, r.earliest(this, e.at ? { group: this.group, ...e.at } : e.earliest?.[0] as SlotAt)), hint: 'Read again from e.earliest, the earliest place the log keeps.' }))

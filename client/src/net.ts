@@ -59,6 +59,8 @@ export interface Net {
   readonly outcomes: Outcomes
   /** An attempt of `s` was answered `lapsed`: its session has ended (2.7). */
   lapsed(s: Stream): void
+  /** A server said that the table of `res` is being removed (spec/DROP.md 3): `res` ends at the next drain, once the answers that came beside that word are read. */
+  dropped(res: Resource): void
   /** Runs `fire` at the first tick `ms` from now, unless the drop it gives is called first. */
   after(ms: number, fire: () => void): () => void
 }

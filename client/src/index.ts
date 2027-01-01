@@ -100,10 +100,29 @@ const keysOf = (name: string, o: Readonly<Record<string, unknown>>): Keys | Fero
   return keys
 }
 
-/** An open's options, checked: `rows` is null where it says nothing of them. */
-interface Asked { readonly hosts: string[], readonly rendezvous: string[], readonly keys: Keys, readonly hold: 'all' | number, readonly rows: Rows | null }
+/** Where a resource's servers are, checked: its `hosts`, empty when it finds, and its `rendezvous`. */
+interface Found { readonly hosts: string[], readonly rendezvous: string[] }
 
-/** The open's options, checked: its `hosts`, empty when it finds, its `rendezvous`, its keys, its `hold` and its `rows`; or a FeroError `config`. */
+/** The `hosts` and the `rendezvous` of an open or a drop, checked; or a FeroError `config`. */
+export const hostsOf = (name: string, o: Readonly<Record<string, unknown>>): Found | FeroError => {
+  const hosts = listOf(o['hosts'])
+  const rendezvous = listOf(o['rendezvous'])
+  if (hosts === null || (o['hosts'] !== undefined && hosts.length === 0)) {
+    return refused('config', name, { detail: 'hosts that name no server', hint: 'Name a server in hosts, or leave hosts out to find one through rendezvous.' })
+  }
+  if (rendezvous === null || (o['rendezvous'] !== undefined && rendezvous.length === 0)) {
+    return refused('config', name, { detail: 'a rendezvous that names no address', hint: `Name a directory in rendezvous, or leave it out for ${RENDEZVOUS}.` })
+  }
+  if (hosts.length > 0 && rendezvous.length > 0) {
+    return refused('config', name, { detail: 'both hosts and rendezvous', hint: 'Name the servers in hosts, or the directories in rendezvous: not both.' })
+  }
+  return { hosts, rendezvous }
+}
+
+/** An open's options, checked: `rows` is null where it says nothing of them. */
+interface Asked extends Found { readonly keys: Keys, readonly hold: 'all' | number, readonly rows: Rows | null }
+
+/** The open's options, checked; or a FeroError `config`. */
 const seedsOf = (name: string, opts: unknown): Asked | FeroError => {
   if (opts !== undefined && (opts === null || typeof opts !== 'object')) return refused('config', name, { detail: 'options that are not an object' })
   const o = (opts ?? {}) as Readonly<Record<string, unknown>>
@@ -118,19 +137,10 @@ const seedsOf = (name: string, opts: unknown): Asked | FeroError => {
   const hold = holdOf(o['hold'])
   if (hold === null) return refused('config', name, { detail: `hold ${shown(o['hold'])}: it must be 'all' or a size from 1MB`, hint: 'Give hold: \'all\' to keep every row here, a size such as \'200MB\' to keep rows after their last link ends, for the next link to start from, or leave it out: connect() keeps what it names.' })
   if (!isRows(o['rows'])) return refused('config', name, { detail: `rows ${shown(o['rows'])}: it must be true, 'grouped' or false`, hint: 'Leave rows out: the client takes the word of the resource\'s servers.' })
-  const hosts = listOf(o['hosts'])
-  const rendezvous = listOf(o['rendezvous'])
-  if (hosts === null || (o['hosts'] !== undefined && hosts.length === 0)) {
-    return refused('config', name, { detail: 'hosts that name no server', hint: 'Name a server in hosts, or leave hosts out to find one through rendezvous.' })
-  }
-  if (rendezvous === null || (o['rendezvous'] !== undefined && rendezvous.length === 0)) {
-    return refused('config', name, { detail: 'a rendezvous that names no address', hint: `Name a directory in rendezvous, or leave it out for ${RENDEZVOUS}.` })
-  }
-  if (hosts.length > 0 && rendezvous.length > 0) {
-    return refused('config', name, { detail: 'both hosts and rendezvous', hint: 'Name the servers in hosts, or the directories in rendezvous: not both.' })
-  }
+  const at = hostsOf(name, o)
+  if (at instanceof FeroError) return at
   const keys = keysOf(name, o)
-  return keys instanceof FeroError ? keys : { hosts, rendezvous, keys, hold, rows: (o['rows'] ?? null) as Rows | null }
+  return keys instanceof FeroError ? keys : { ...at, keys, hold, rows: (o['rows'] ?? null) as Rows | null }
 }
 
 /**

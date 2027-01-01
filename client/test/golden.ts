@@ -2,6 +2,7 @@
 // the parts of a meaning, JSON, as the codec's values. The client's golden test and the server's
 // hand-in test both read by it, so a new form cannot read in one and throw in the other.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { type AskWrite, type Guard, type Op } from '../src/codec/ask.ts'
 import { type Change, type Step } from '../src/codec/change.ts'
 
@@ -103,4 +104,10 @@ export const writeOf = (j: J): AskWrite => {
   if (j.op !== undefined) w.op = opOf(j.op)
   if (j.room === true) w.room = true
   return w
+}
+
+/** A golden file's message: its whole bytes, and its body past the six bytes of its head. */
+export const golden = (name: string): { bytes: Uint8Array, body: Uint8Array, meaning: Record<string, unknown> } => {
+  const { meaning, bytes } = parse(name, readFileSync(new URL(`${name}.txt`, GOLDEN), 'utf8'))
+  return { bytes, body: bytes.subarray(6), meaning }
 }

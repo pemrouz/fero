@@ -407,6 +407,14 @@ export interface OpenOptions {
   rows?: Shape | false
 }
 
+/** What `fero.drop()` takes: where the table's servers are, as an open does, and how long its caller waits. */
+export interface DropOptions {
+  hosts?: string | readonly string[]
+  rendezvous?: string | readonly string[]
+  /** How long until the call is refused: 10 s, where it is not given. The removal itself goes on. */
+  timeout?: Duration
+}
+
 declare const typesOf: unique symbol
 declare const streamOf: unique symbol
 /** What a server's handle says of its resource, for `fero<typeof shop>`. No value has these keys. */

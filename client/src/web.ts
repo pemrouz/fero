@@ -5,12 +5,14 @@
 // A message is one whole frame, each way. A page that goes away ends its session at once, as a
 // program that stops does: what it says last goes out before its sockets close. One the browser
 // may bring back keeps its session, until its lease lapses.
+import { type Client } from './client.ts'
+import { drop } from './drop.ts'
 import { FeroError, refused } from './error.ts'
 import { idBytes, idText } from './id.ts'
 import { open, type Opened } from './index.ts'
 import { DIAL_MS, type Dialed, type Ends, type Half, liveClient, startClient, stopClient } from './live.ts'
 import { later, now } from './world.ts'
-import type { ClientOf, OpenOptions } from './types.ts'
+import type { ClientOf, DropOptions, OpenOptions } from './types.ts'
 
 /** Dials `address` over a WebSocket. One that names no address throws, and the link is down. */
 const dial = (address: string, ends: Ends): Dialed => {
@@ -39,35 +41,49 @@ const endWithPage = (): void => {
   globalThis.addEventListener('pagehide', (e) => { if (!(e as PageTransitionEvent).persisted) stopClient() })
 }
 
-/** Opens `name` on the page's client, started by its first open for the project it names. */
-const openHere = (name: string, opts?: OpenOptions & { readonly project?: string }): Promise<Opened> => {
-  if (opts === null || typeof opts !== 'object') return Promise.reject(noProject(name))
+/** What a call gives beside its `project`, and the page's client, started by the first call for the project it names; or why it has none. */
+const onPage = <O extends object>(name: string, opts: O & { readonly project?: string } | undefined): { rest: Omit<O, 'project'>, client: () => Client } | FeroError => {
+  if (opts === null || typeof opts !== 'object') return noProject(name)
   const { project, ...rest } = opts
-  if (typeof project !== 'string' || project === '') return Promise.reject(noProject(name))
+  if (typeof project !== 'string' || project === '') return noProject(name)
   const has = liveClient()
   if (has !== null && has.project !== project) {
-    return Promise.reject(refused('config', name, { detail: `project ${JSON.stringify(project)}, where this page has ${JSON.stringify(has.project)}`, hint: 'Open every resource of a page in one project.' }))
+    return refused('config', name, { detail: `project ${JSON.stringify(project)}, where this page has ${JSON.stringify(has.project)}`, hint: 'Open every resource of a page in one project.' })
   }
-  return open(name, rest, () => {
+  return { rest, client: () => {
     endWithPage()
     return liveClient() ?? startClient(half, project)
-  })
+  } }
+}
+
+/** Opens `name` on the page's client. */
+const openHere = (name: string, opts?: OpenOptions & { readonly project?: string }): Promise<Opened> => {
+  const on = onPage(name, opts)
+  return on instanceof FeroError ? Promise.reject(on) : open(name, on.rest, on.client)
+}
+
+/** Removes the table `name`, as the page's client. */
+const dropHere = (name: string, opts?: DropOptions & { readonly project?: string }): Promise<void> => {
+  const on = onPage(name, opts)
+  return on instanceof FeroError ? Promise.reject(on) : drop(name, on.rest, on.client)
 }
 
 const noProject = (name: string): FeroError =>
   refused('config', name, { detail: 'no project', hint: `Name the one your server has, as in fero('${name}', { project: 'shop' }): a page has no folder to take it from.` })
 
-/** `fero` in a page: a client's open, `S` the type of the server's handle, `typeof shop`, or of a row; `now` and `id` on it. */
+/** `fero` in a page: a client's open, `S` the type of the server's handle, `typeof shop`, or of a row; `drop`, `now` and `id` on it. */
 export interface PageFero {
   <S = any>(name: string, opts: OpenOptions & { readonly project: string, rows: 'grouped' }): Promise<ClientOf<S, 'grouped'>>
   <S = any>(name: string, opts: OpenOptions & { readonly project: string, rows: false }): Promise<ClientOf<S, false>>
   <S = any>(name: string, opts: OpenOptions & { readonly project: string, rows?: true }): Promise<ClientOf<S>>
+  /** Removes a whole table: its rows, its history, its name. It resolves once the name is free; an open after it founds a new, empty one. */
+  drop(name: string, opts: DropOptions & { readonly project: string }): Promise<void>
   now(): number
   id(): string
 }
 
-/** `fero(name, { project })`, the open, with `now` and `id` on it. */
-export const fero = Object.assign(openHere, { now, id: () => idText(idBytes()) }) as unknown as PageFero
+/** `fero(name, { project })`, the open, with `drop`, `now` and `id` on it. */
+export const fero = Object.assign(openHere, { drop: dropHere, now, id: () => idText(idBytes()) }) as unknown as PageFero
 export { FeroError }
 export { op, type Op } from './op.ts'
 export type * from './types.ts'

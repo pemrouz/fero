@@ -5,13 +5,16 @@
 // its `hosts`, or what a directory lists; a hint waits while there is none. With no such answers
 // within `connect.wait` the open says who is missing and resolves all the same (`open.4`): what
 // is asked of it waits for the layout.
+//
+// A table's removal (spec/DROP.md 2 and 3) is a hint of its own: it learns the table's id as an open
+// does, and the server that gave it is then asked to remove the table, and answers once it is gone.
 import { on, rule } from './rule.ts'
 import { DONE, MOVED, NO_LEADER, RETRY, WRONG_CLUSTER, codeName } from './codec/code.ts'
 import { type Answer, type CheckAnswer, hasRetry } from './codec/answer.ts'
 import { type AskHead } from './codec/ask.ts'
 import { VERSION } from './codec/frame.ts'
 import { sameBytes } from './codec/num.ts'
-import { type FeroError, fromWire, refused } from './error.ts'
+import { FeroError, fromWire, refused } from './error.ts'
 import { noRows } from './get.ts'
 import { clean } from './fault.ts'
 import { type LiveLink } from './connect.ts'
@@ -106,7 +109,12 @@ export interface Hint {
    * link.
    */
   readonly fixed: Link | null
+  /** The removal of its table, on a hint that is one. */
+  readonly drop: Drop | null
 }
+
+/** A table's removal: its id, once a server gave it; whether one was asked to remove it; and how it ends, told once, with why it was not done or null. */
+interface Drop { id: Uint8Array | null, asked: boolean, readonly over: (why: FeroError | null) => void }
 
 /** The resources open, by name, and their hints not answered. */
 export class Opens {
@@ -119,6 +127,8 @@ export class Opens {
   readonly #over: () => void
   readonly #resources = new Map<string, Resource>()
   #hints: Hint[] = []
+  /** The removals under way. */
+  #drops = 0
 
   /**
    * `learned` is told each check's answer taken: the resource, whose routes are known now, and its
@@ -162,7 +172,7 @@ export class Opens {
     let waits = false
     for (const h of this.#hints) {
       if (h.res !== res || h.fixed !== null || h.state === 'done') continue
-      waits = true
+      if (h.drop === null) waits = true
       if (h.state === 'find') this.#again(h, 0)
     }
     if (!waits && res.learned) this.#hint(res, null).turn = lost === null ? 0 : res.seeds.after(lost)
@@ -188,10 +198,38 @@ export class Opens {
     for (const link of this.#links.all()) if (link.state === 'up' && !link.directory && (alone || !link.known.has(s.name))) this.check(res, link)
   }
 
-  #hint(res: Resource, fixed: Link | null): Hint {
-    const h: Hint = { res, turn: 0, copies: 0, state: 'new', at: this.#net.now, wait: null, to: null, fixed }
+  #hint(res: Resource, fixed: Link | null, drop: Drop | null = null): Hint {
+    const h: Hint = { res, turn: 0, copies: 0, state: 'new', at: this.#net.now, wait: null, to: null, fixed, drop }
     this.#hints.push(h)
     return h
+  }
+
+  /**
+   * Has the table of `res` removed: `over` is told once, with why it was not within `timeout` ms, or
+   * null. It outlives `res`, which ends here as soon as a server says that its table goes.
+   */
+  drop(res: Resource, timeout: number, over: (why: FeroError | null) => void): void {
+    this.#drops++
+    const drop: Drop = { id: null, asked: false, over: (why) => {
+      if (h.state === 'done') return
+      h.state = 'done'
+      late()
+      over(why)
+      this.#drops--
+      this.#last()
+    } }
+    const h = this.#hint(res, null, drop)
+    const late = this.#net.after(timeout, () => {
+      drop.over(drop.asked
+        ? new FeroError({ code: 'timeout', outcome: 'unknown', resource: res.name, detail: `the table was not gone within ${timeout} ms`, hint: 'The removal goes on once most of its servers are up. Call fero.drop() again to wait for its end.' })
+        : refused('timeout', res.name, { detail: `no server that has the table open answered within ${timeout} ms. ${res.seeds.missing}`, hint: 'Nothing was removed. Call fero.drop() while a server has the table open, or in the server\'s own program.' }))
+    })
+    this.#net.poke()
+  }
+
+  /** The client ends: each removal under way is told `closed`. What a server was asked goes on there. */
+  stop(what: string): void {
+    for (const h of this.#hints) h.drop?.over(new FeroError({ code: 'closed', outcome: h.drop.asked ? 'unknown' : 'refused', resource: h.res.name, detail: `${what} while fero.drop() waited` }))
   }
 
   /** `fn` is told what happens to the open: at once, if one of `res` has resolved. The first to wait starts `connect.wait`. */
@@ -221,8 +259,9 @@ export class Opens {
     for (const fn of res.listeners) fn(e)
   }
 
-  /** Whether an open is neither resolved nor refused. */
+  /** Whether an open is neither resolved nor refused, or a removal goes on. */
   waiting(): boolean {
+    if (this.#drops > 0) return true
     for (const res of this.#resources.values()) if (res.name !== SESSIONS && !res.told) return true
     return false
   }
@@ -261,6 +300,13 @@ export class Opens {
       return
     }
     const { now, span, session } = this.#net
+    h.state = 'out'
+    h.at = now + span
+    if (h.drop !== null && h.drop.id !== null) {
+      h.drop.asked = true
+      link.drop(h.drop.id, span, { attempt: null, copy: h.copies++, left: false, hint: h })
+      return
+    }
     const head: Omit<AskHead, 'ask'> = {
       kind: 'hint', resource: ZERO16, check: { name: res.name, version: VERSION, incarnation: 0 },
       numbers: { stream: session, number: 0, floor: 0, before: 0 },
@@ -268,8 +314,6 @@ export class Opens {
     }
     link.ask(head, null, { attempt: null, copy: head.copy, left: false, hint: h })
     link.checked.add(res.name)
-    h.state = 'out'
-    h.at = now + span
   }
 
   /** A link is up: the hints that wait on it go at the next drain. */
@@ -291,13 +335,23 @@ export class Opens {
 
   /** The answer to `h` on `link`, by 2.2's table. A LinkFault leaves it out on the link, which is then lost. */
   answer(link: Link, h: Hint, ans: Answer): void {
-    if (ans.code === DONE && ans.check === null) throw new LinkFault('a hint\'s done with no check')
+    const { drop } = h
+    if (ans.code === DONE && ans.check === null && drop?.asked !== true) throw new LinkFault('a hint\'s done with no check')
     // Of fero's own codes (block 140) a hint takes no-leader, retry and moved: any other is a
     // fault, so none ends an open.
     if (ans.code >= NO_LEADER && !hasRetry(ans.code)) throw new LinkFault(`a hint answered ${codeName(ans.code) ?? ans.code}`)
     link.asks.delete(ans.ask)
     if (h.state === 'done') return
     const res = h.res
+    if (drop !== null && ans.code === DONE) {
+      if (ans.check === null) return drop.over(null)
+      // The table's id: the server that gave it is asked next.
+      drop.id = ans.check.resource
+      h.to = link.address
+      this.#again(h, 0)
+      this.#net.poke()
+      return
+    }
     // A check of another id than the first check gave is the address's refusal (`soft-directory.13`).
     const other = ans.code === DONE && ans.check !== null && this.otherId(res, ans.check)
     if (ans.code === DONE && ans.check !== null && !other) {
@@ -327,7 +381,8 @@ export class Opens {
         h.to = null
         h.turn++
       }
-      this.#again(h, Math.max(ans.retryAfter ?? 0, h.fixed === null ? this.#net.lineWait : AGAIN_MS))
+      if (drop !== null) drop.id = null
+      this.#again(h, Math.max(ans.retryAfter ?? 0, drop !== null ? this.#net.lineWait || AGAIN_MS : h.fixed === null ? this.#net.lineWait : AGAIN_MS))
       if (h.at <= this.#net.now) this.#net.poke()
       return
     }
@@ -359,8 +414,9 @@ export class Opens {
     this.#refused(h, code)
   }
 
-  /** `h` is refused for good: its open fails, unless it was answered, as a hint to learn again has been. */
+  /** `h` is refused for good: its open fails, unless it was answered, as a hint to learn again has been. A table no server has is removed. */
   #refused(h: Hint, code: number): void {
+    if (h.drop !== null) return h.drop.over(code === WRONG_CLUSTER ? null : fromWire(code, { outcome: 'refused', resource: h.res.name, detail: 'fero.drop()' }) as FeroError)
     h.state = 'done'
     if (!answered(h.res)) this.#failed(h.res, code)
   }
@@ -438,7 +494,7 @@ export class Opens {
    * first did, maybe at other `hosts` (2.2, "The handle").
    */
   #last(): void {
-    if (this.apps().length > 0) return
+    if (this.apps().length > 0 || this.#drops > 0) return
     this.#over()
     this.#resources.clear()
     this.#finder.clear()
@@ -449,7 +505,7 @@ export class Opens {
   #forget(res: Resource): void {
     this.#resources.delete(res.name)
     this.#finder.remove(res.seeds)
-    this.#hints = this.#hints.filter((h) => h.res !== res)
+    this.#hints = this.#hints.filter((h) => h.res !== res || h.drop !== null)
   }
 
   /**
@@ -467,6 +523,7 @@ export class Opens {
   #next(h: Hint): void {
     h.to = null
     h.turn++
+    if (h.drop !== null) h.drop.id = null
     this.#again(h, AGAIN_MS)
   }
 

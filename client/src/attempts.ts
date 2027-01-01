@@ -7,13 +7,13 @@ import { rule } from './rule.ts'
 import { type AskBody, type AskHead } from './codec/ask.ts'
 import { type Answer } from './codec/answer.ts'
 import { type SlotAt } from './codec/cursor.ts'
-import { DONE, FENCED, GAP, LAPSED, MOVED, NO_LEADER, RETRY, UNKNOWN, WRONG_CLUSTER } from './codec/code.ts'
+import { DONE, DROPPED, FENCED, GAP, LAPSED, MOVED, NO_LEADER, RETRY, UNKNOWN, WRONG_CLUSTER } from './codec/code.ts'
 import { VERSION } from './codec/frame.ts'
 import { slotOfStep } from './codec/slot.ts'
 import { acksOf } from './batch.ts'
 import { type Behind } from './behind.ts'
 import { asksAnew, callTarget, callWords, newNumber, pastDeadline, unknownIsFinal } from './call.ts'
-import { FeroError, NEVER_LEFT, refused } from './error.ts'
+import { FeroError, NEVER_LEFT, refused, removed } from './error.ts'
 import { Ack, Handle } from './handle.ts'
 import { type Key } from './key.ts'
 import { type Link, LinkFault, type Links, type SentCopy } from './link.ts'
@@ -656,6 +656,11 @@ export class Attempts {
         // before it may have been taken.
         this.#end(a, false, refusal(a, ans, a.unsure ? 'unknown' : 'refused'), true)
         return
+      case DROPPED:
+        // Its table took no more asks when this copy came (spec/DROP.md 3).
+        this.#removed(a, a.unsure)
+        if (res !== undefined) this.#net.dropped(res)
+        return
     }
     // Another refusal: block 90's codes may have committed; so may an earlier copy, when a refusal
     // that adds no record (70 to 89, not now) answers a later one, and a call's lost ask, whatever
@@ -736,6 +741,15 @@ export class Attempts {
       const error = new FeroError({ code, outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: keyOf(a), attempt: a.name, detail, ...(hint === undefined ? {} : { hint }) })
       this.#end(a, false, error, code !== 'unknown')
     }
+  }
+
+  /** `fero.drop()` removed the table of `resource` (spec/DROP.md 3): each attempt there that has no answer ends, as `drop` ends one. */
+  removed(resource: string): void {
+    for (const a of this.#open) if (a.state !== 'done' && a.resource === resource) this.#removed(a, a.left)
+  }
+
+  #removed(a: Attempt, unsure: boolean): void {
+    this.#end(a, false, removed(a.resource, { outcome: unsure ? 'unknown' : 'refused', key: keyOf(a), attempt: a.name }), true)
   }
 
   /**

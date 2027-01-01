@@ -26,6 +26,7 @@ import { CAP, HEAD, VERSION, beginFrame, endMessage, readFrame, sealFrame, type 
 import { crc32, crcUpdate } from './codec/crc.ts'
 import { type Hello, type Role, putHello, putQuestion } from './codec/link.ts'
 import { putCredit } from './codec/flow.ts'
+import { putDropAsk } from './codec/heal.ts'
 import { type AskBody, type AskHead, beginAsk, putAskBody } from './codec/ask.ts'
 import { type Hint } from './opens.ts'
 import { type Attempt } from './attempt.ts'
@@ -118,11 +119,20 @@ export class Link {
    * Only on a link that is up: the drain that puts it seals it.
    */
   ask(head: Omit<AskHead, 'ask'>, body: AskBody | null, sent: Sent): number {
+    return this.#ask(sent, (ask) => {
+      const at = beginAsk(this.#out, { ...head, ask }, body)
+      if (body !== null) putAskBody(this.#out, body)
+      endMessage(this.#out, at)
+    })
+  }
+
+  /** Puts the ask that removes the table whose id is `id` (spec/DROP.md 2), as `ask` puts any. */
+  drop(id: Uint8Array, timeLeft: number, sent: Sent): void { this.#ask(sent, (ask) => { putDropAsk(this.#out, ask, id, timeLeft) }) }
+
+  #ask(sent: Sent, put: (ask: number) => void): number {
     if (this.state !== 'up') throw new Error(`fero: an ask put on link ${this.id}, which is not up`)
     const ask = this.next
-    const at = beginAsk(this.#out, { ...head, ask }, body)
-    if (body !== null) putAskBody(this.#out, body)
-    endMessage(this.#out, at)
+    put(ask)
     this.next++
     this.#ends.push(this.#out.n)
     this.asks.set(ask, sent)

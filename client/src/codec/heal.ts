@@ -1,4 +1,9 @@
-// The directory's two verbs a client speaks (SHAPES 7.3; spec/HEAL.md 2.13, "Finding"): LOOKUP
+// The ask that removes a table, and the directory's two verbs a client speaks.
+//
+// **A table's removal** (spec/DROP.md 6): an ASK of kind 6 whose one record says that the home group
+// takes no ask from here on. It names the table by its id, and holds nothing else but the time left.
+//
+// The directory's (SHAPES 7.3; spec/HEAL.md 2.13, "Finding"): LOOKUP
 // out, LISTING in, each of kind 1, a resource by its name. The twin of wire's link_heal.rs for the
 // client's half: a client asks no machines, so a LISTING of kind 2 is refused BadKind, as a kind
 // the verb does not name is refused BadCode.
@@ -12,12 +17,28 @@
 // and must take the whole body (Trailing).
 import { Reader, Refused, SAFE_END, type Writer } from './num.ts'
 import { putText, readText } from './text.ts'
-import { LOOKUP, message } from './frame.ts'
+import { ASK, LOOKUP, message } from './frame.ts'
 
 /** The kind of a lookup and its listing: a resource, by name. */
 export const RESOURCE = 1
 /** The kind of the machines, which a leader asks and a client never does. */
 export const MACHINES = 2
+
+/** An ASK's kind 6, and its fields from 9's end: 10, 11, the path's two counts and a count of one; its write's kind byte; then the record, body code 7, kind 1, of group 0. */
+const SYSTEM = 6
+const CLOSED = Uint8Array.of(0, 0, 0, 0, 1, 0x10, 7, 1, 0, 0)
+
+/** Puts ask `ask` of a link: remove the table whose id is `resource`. A refusal leaves the writer as it was. */
+export const putDropAsk = (w: Writer, ask: number, resource: Uint8Array, timeLeft: number): void => message(w, ASK, 0, () => {
+  w.varint(ask)
+  w.u8(SYSTEM)
+  w.raw(resource)
+  // Fields 5 to 8 and 19: no stream, number, floor, copy or call id.
+  w.u64(0n)
+  w.raw(new Uint8Array(4))
+  w.varint(timeLeft)
+  w.raw(CLOSED)
+})
 
 /** A LISTING of kind 1: the lookup it answers and the addresses found, in the directory's order. */
 export interface Listing { number: number, addresses: string[] }

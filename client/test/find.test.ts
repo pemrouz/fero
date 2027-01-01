@@ -5,7 +5,6 @@
 // it switched off.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { FeroError } from '../src/error.ts'
 import { open } from '../src/index.ts'
 import { LOOK_MOST_MS, LOOK_MS, RENDEZVOUS } from '../src/find.ts'
@@ -14,15 +13,9 @@ import { RETRY, WRONG_CLUSTER } from '../src/codec/code.ts'
 import { Reader, Refused, Writer } from '../src/codec/num.ts'
 import { putLookup, readListing } from '../src/codec/heal.ts'
 import { type CheckAnswer } from '../src/codec/answer.ts'
-import { GOLDEN, parse } from './golden.ts'
+import { golden } from './golden.ts'
 import { type Any, type Got, Script, keyIn, layout, opened, settled } from './script.ts'
 import { bytes, hex, refuses } from './bytes.ts'
-
-/** A golden file's message: its whole bytes, and its body past the six bytes of its head. */
-const golden = (name: string): { bytes: Uint8Array, body: Uint8Array, meaning: Record<string, unknown> } => {
-  const { meaning, bytes } = parse(name, readFileSync(new URL(`${name}.txt`, GOLDEN), 'utf8'))
-  return { bytes, body: bytes.subarray(6), meaning }
-}
 
 /** The names the script's directories were asked, in order. */
 const asked = (s: Script): string[] => s.lookups.map((l) => l.name)

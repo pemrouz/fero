@@ -52,7 +52,7 @@ import { Lease, type LeaseWrite, SESSION_MS, leaseKey } from './lease.ts'
 import { VERSIONED, aborted, getArgs, noRows, roomVersion, waitOf } from './get.ts'
 import { runSetFn, setFnAtIssue } from './setfn.ts'
 import { Silence, type Waits } from './silence.ts'
-import { FeroError, refused } from './error.ts'
+import { FeroError, refused, removed } from './error.ts'
 
 /** What makes a client. */
 export interface ClientOptions {
@@ -159,6 +159,8 @@ export class Client {
   #leaseWrites = 0
   /** Each resource it had has ended, and none was opened since. */
   #ended = false
+  /** The resources a server said are being removed, which end at the next drain. */
+  #dropped: Resource[] = []
   /** The session whose register went last: a register names a session never registered before. */
   #leaseSession: bigint | null = null
 
@@ -212,6 +214,10 @@ export class Client {
       pulse: this.#pulse,
       outcomes: this.#outcomes,
       lapsed: (s) => { if (s === this.session && this.#lease !== null) this.#lapse() },
+      dropped: (res) => {
+        this.#dropped.push(res)
+        this.#poke()
+      },
       guard: this.#guard,
       after,
     }
@@ -573,6 +579,39 @@ export class Client {
     this.#attempts.drop((a) => a.resource === resource && a.stream.onWrote !== null, 'unknown', 'another server took the call\'s table')
   }
 
+  // ---- A table's removal (spec/DROP.md) ----
+
+  /**
+   * `fero.drop(name)`: resolves once the table is gone, or where each of `hosts` has none of that
+   * name; rejects `timeout` after `timeout` ms. What has the table open here ends, as anywhere else.
+   */
+  drop(name: string, hosts: readonly string[], rendezvous: readonly string[], timeout: number): Promise<void> {
+    const h = this.hold(this.resource(name, hosts, rendezvous))
+    return new Promise((ok, no) => {
+      this.#opens.drop(h.res, timeout, (why) => {
+        if (why === null) this.#removed(h.res)
+        this.release(h)
+        if (why === null) ok()
+        else no(why)
+      })
+    })
+  }
+
+  /** The server this client runs in says that the table of `name` is gone (server/main.ts). */
+  removed(name: string): void {
+    const res = this.#opens.get(name)
+    if (res !== undefined) this.#removed(res)
+  }
+
+  /** The table of `res` was removed: all of it ends here, as at its last handle's close(). */
+  #removed(res: Resource): void {
+    if (res.closed) return
+    res.failed = removed(res.name)
+    this.#attempts.removed(res.name)
+    this.#behind.stop(res.name, null, 'fero.drop()')
+    this.close(res, res.failed)
+  }
+
   // ---- The lease (2.7) ----
 
   /**
@@ -728,11 +767,11 @@ export class Client {
    * Ends a resource: a later write on it is refused `closed` at issue. A link is shared
    * (`links.1`), so the links close only when the last resource ends; then `#sessions` is
    * forgotten too, and the next open starts again as the first did (2.2, "The handle"). Gives whether
-   * it was open.
+   * it was open. `why`: what its links and reads end with, where no app closed it.
    */
-  close(res: Resource): boolean {
+  close(res: Resource, why: FeroError | null = null): boolean {
     if (res.closed) return false
-    this.reads.closed(res)
+    this.reads.closed(res, why)
     this.#opens.end(res)
     this.#attempts.ended(res.name)
     this.#outcomes.closed(res.name)
@@ -749,6 +788,7 @@ export class Client {
       this.#gone(res.name, null, what)
       this.close(res)
     }
+    this.#opens.stop(what)
   }
 
   /**
@@ -910,6 +950,7 @@ export class Client {
    */
   drain(): Drained {
     this.#woken = false
+    for (const res of this.#dropped.splice(0)) this.#removed(res)
     this.reads.send()
     if (this.#finds) this.#finder.send(this.#now)
     this.#opens.send()

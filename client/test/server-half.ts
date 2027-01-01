@@ -420,6 +420,20 @@ export const readCredit = (body: Uint8Array): Credit => {
   return { sub, bytes }
 }
 
+/** An ask to remove a table (spec/DROP.md 6): the table's id, and the time the client still waits. It names no resource check. */
+export interface DropAsk { ask: { ask: number, check: null }, id: Uint8Array, timeLeft: number }
+
+/** An ASK's body as one to remove a table, or null for an ask of another kind, which the client's own codec reads. */
+export const readDropAsk = (body: Uint8Array): DropAsk | null => {
+  const r = new Reader(body)
+  const ask = r.varint()
+  if (r.u8() !== 6) return null
+  const id = r.take(16).slice()
+  // Fields 5 to 8 and 19: a stream's number and four counts.
+  r.take(12)
+  return { ask: { ask, check: null }, id, timeLeft: r.varint() }
+}
+
 /** Puts a PING message. A refusal leaves the writer as it was. */
 export const putPing = (w: Writer, p: Ping): void => {
   if (typeof p.draining !== 'boolean' || typeof p.retiring !== 'boolean') throw new Refused('Unencodable', 'a state that is not true or false')

@@ -47,7 +47,7 @@ import { type EntryAt, type SlotAt } from '../src/codec/cursor.ts'
 import { type End as EndMsg, type Sub as SubMsg, LOG_READ, ONE_READ, PARTITION, STATE, WHOLE, putEnd, readEnd, readSub } from '../src/codec/flow.ts'
 import { TICK_MS } from '../src/net.ts'
 import { hex } from './bytes.ts'
-import { type DeltaOut, type SnapOut, putAnswer, putDelta, putPing, putSnap, readCredit } from './server-half.ts'
+import { type DeltaOut, type SnapOut, putAnswer, putDelta, putPing, putSnap, type DropAsk, readCredit, readDropAsk } from './server-half.ts'
 
 export const PROJECT = 'shop'
 export const MEMBERS = ['a', 'b', 'c'] as const
@@ -129,6 +129,9 @@ const applied = (row: unknown, path: readonly Step[], type: Change['type'], valu
 /** One ASK the script was sent: the link, its server, and the ask as read. */
 export interface Got { link: number, address: string, ask: Ask, answered: boolean }
 
+/** One ask to remove a table (spec/DROP.md 2): the table's id, and the time the client still waits. */
+export interface GotDrop extends DropAsk { link: number, address: string, answered: boolean }
+
 /** One LOOKUP the script's directories were sent. */
 export interface Lookup { link: number, address: string, number: number, name: string }
 
@@ -195,6 +198,8 @@ export class Script {
   readonly lookups: Lookup[] = []
   /** Every ASK sent, in order; every frame the client sealed; every drain; every link closed. */
   readonly got: Got[] = []
+  /** Every ask to remove a table, in order. A test answers each. */
+  readonly drops: GotDrop[] = []
   readonly frames: { link: number, address: string, bytes: Uint8Array }[] = []
   readonly drains: Drained[] = []
   readonly closed: number[] = []
@@ -372,6 +377,11 @@ export class Script {
       }
       if (m.verb !== ASK) throw new Error(`the client sent verb ${m.verb}`)
       if (end.hello === null) throw new Error('the client sent an ASK before its HELLO')
+      const drop = readDropAsk(m.body)
+      if (drop !== null) {
+        this.drops.push({ link, address: end.address, ...drop, answered: false })
+        continue
+      }
       const got: Got = { link, address: end.address, ask: readAsk(m.flags, m.body), answered: false }
       this.got.push(got)
       this.#auto(got)
@@ -670,7 +680,7 @@ export class Script {
    * (0 ms, the member c, version 0.1, a reason), and the check's answer rides when the ask
    * carried the check and the code is not `wrong-cluster`, as the server page's E8 says.
    */
-  reply(g: Got, r: Reply = {}): void {
+  reply(g: Got | GotDrop, r: Reply = {}): void {
     const code = r.code ?? 0
     const id = this.otherIdAt.has(g.address) ? id16(0x77) : g.ask.check === null ? null : this.idOf(g.ask.check.name)
     const check = g.ask.check !== null && code !== 124 ? { ...this.checkAt.get(g.address) ?? this.check, resource: id as Uint8Array, shape: this.shapes.get(g.ask.check.name) ?? this.check.shape } : null

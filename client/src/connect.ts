@@ -240,12 +240,13 @@ export class LiveLink {
 
   #named(): FeroError { return namedStep(this.#source.resource, [...this.#source.key, ...this.path]) }
 
-  /** A read of its value after its end (`link-ends.7`, spec/READS.md pick 13). */
+  /** A read of its value after its end (`link-ends.7`, spec/READS.md pick 13). Where its table was removed the hint says so. */
   #endedRead(): FeroError {
+    const why = this.#why
     return refused('ended', this.#source.resource, {
       key: [...this.#source.key, ...this.path].map(String),
       detail: 'a read of a link\'s value after the link ended',
-      hint: 'Copy what you keep while the link is live, { ...h.value }, or connect() again.',
+      hint: why instanceof FeroError && why.code === 'closed' ? why.hint : 'Copy what you keep while the link is live, { ...h.value }, or connect() again.',
     })
   }
 
