@@ -206,8 +206,7 @@ const refusals = (servers: Servers, asks: readonly Asking[]): Map<Asking, End> =
     if (out.has(x) || (writesOf(x.came[0]).every((w) => w.guard.kind === 'none')) !== free) continue
     for (const a of x.came) {
       const rows = writesOf(a).map((w) => w.change.rows)
-      const word = servers.words(a, x.name.slot as number).find((w) => w.time >= a.time && w.time <= a.time + SOON
-        && rows.some((r) => isDeepStrictEqual(r, w.key)) && !used.has(w.id))
+      const word = servers.words(a, x.name.slot as number, SOON).find((w) => rows.some((r) => isDeepStrictEqual(r, w.key)) && !used.has(w.id))
       if (word === undefined) continue
       used.add(word.id)
       out.set(x, endOf(word.code, word.reason))
@@ -279,14 +278,14 @@ export class Folders {
       if (has === undefined) kinds.set(key, [l])
       else has.push(l)
     }
-    const made = [...kinds.values()].map((ls) => logged(this.#servers, ls))
-    const all: Made[] = []
+    const made = [...kinds.values()].map((ls) => logged(this.#servers, ls)), all: Made[] = []
     // Beside the log's own order they stand where their servers' clocks put them.
-    if (loose) for (const x of this.#unlogged(whole ? 0 : (lines[0] as Asked).time, names, ask)) {
-      while (made[0] !== undefined && made[0].entry.time <= x.entry.time) all.push(made.shift() as Made)
+    let n = 0
+    for (const x of loose ? this.#unlogged(whole ? 0 : (lines[0] as Asked).time, names, ask) : []) {
+      while (n < made.length && (made[n] as Made).entry.time <= x.entry.time) all.push(made[n++] as Made)
       all.push(x)
     }
-    all.push(...made)
+    while (n < made.length) all.push(made[n++] as Made)
     return { all: row === undefined ? all : all.filter(({ entry }) => about(entry, row)), whole }
   }
 

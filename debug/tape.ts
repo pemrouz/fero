@@ -17,7 +17,7 @@ import { Reader, Refused, hexOf } from '../client/src/codec/num.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { KIND } from '../server/calls.ts'
 import { FILE_HEAD } from './disk.ts'
-import { FEW, eventsOf, eventsSince, isTape } from './events.ts'
+import { FEW, Piece, eventsSince, isTape } from './events.ts'
 import { END, NOTES, WORD, entriesOf, readNotes, readRootEnd, readWord } from './entries.ts'
 import { type Ending, type Question, questionsOf } from './questions.ts'
 import { type Append, appendsOf, frameEvent, messagesOf } from './frames.ts'
@@ -173,9 +173,12 @@ const inputsOf = (kind: number, body: Uint8Array): Input[] => {
 /** A tick's wall time. */
 const wallOf = (body: Uint8Array): number => new Reader(body, 8).u64OrBig()
 
+/** How many events a file keeps as they were read: one may hold the asks of many lines that stand together. */
+const KEPT = 256
+
 /**
- * One file of a tape: where the inputs looked for are in it, three numbers each, so that one is
- * found at once and a file of 64 MiB costs little memory. Nothing else of it is kept.
+ * One file of a tape: where the inputs looked for are in it, a few numbers each, so that one is
+ * found at once and a file of 64 MiB costs little memory. Of its events the last few found are kept.
  */
 class File {
   readonly path: string
@@ -184,10 +187,19 @@ class File {
   #keys = new Uint32Array(1024)
   #ats = new Float64Array(1024)
   #times = new Float64Array(1024)
+  /** The notes whose keys end in the same bits, in order: each one's next, and for those bits the first and the last. -1 is none. */
+  #next = new Int32Array(1024)
+  #first = new Int32Array(1024).fill(-1)
+  #last = new Int32Array(1024).fill(-1)
+  readonly #events = new Map<number, { readonly x: Input, readonly keys: readonly number[] }[]>()
+  readonly #piece: Piece
   /** The time it has been read to. */
   time = 0
 
-  constructor(file: string) { this.path = file }
+  constructor(file: string) {
+    this.path = file
+    this.#piece = new Piece(file)
+  }
 
   /** The time it began at, 0 if that is not there yet; null for a file that is gone or has no head yet. */
   from(): number | null {
@@ -213,11 +225,33 @@ class File {
       const wide = this.#count * 2
       const [keys, ats, times] = [new Uint32Array(wide), new Float64Array(wide), new Float64Array(wide)]
       keys.set(this.#keys), ats.set(this.#ats), times.set(this.#times);
-      [this.#keys, this.#ats, this.#times] = [keys, ats, times]
+      [this.#keys, this.#ats, this.#times] = [keys, ats, times];
+      [this.#next, this.#first, this.#last] = [new Int32Array(wide), new Int32Array(wide).fill(-1), new Int32Array(wide).fill(-1)]
+      for (let i = 0; i < this.#count; i++) this.#chain(i)
     }
     this.#keys[this.#count] = key
     this.#ats[this.#count] = at
-    this.#times[this.#count++] = this.time
+    this.#times[this.#count] = this.time
+    this.#chain(this.#count++)
+  }
+
+  #chain(i: number): void {
+    const bits = (this.#keys[i] as number) & (this.#keys.length - 1), last = this.#last[bits] as number
+    if (last < 0) this.#first[bits] = i
+    else this.#next[last] = i
+    this.#last[bits] = i
+    this.#next[i] = -1
+  }
+
+  /** The inputs of the event at `at`, each with its keys. */
+  #event(at: number): { readonly x: Input, readonly keys: readonly number[] }[] {
+    const has = this.#events.get(at)
+    if (has !== undefined) return has
+    const event = this.#piece.event(at)
+    const read = event === null ? [] : inputsOf(event.kind, event.body).map((x) => ({ x, keys: keysOf(x) }))
+    if (this.#events.size >= KEPT) this.#events.clear()
+    this.#events.set(at, read)
+    return read
   }
 
   /** Each ask that came from `from` on, in the order they came. */
@@ -231,15 +265,15 @@ class File {
     }
   }
 
-  /** Each input with the key `key`, when it came and where its event is; `only`, those that came at that time. */
-  * find(key: number, only: number | null = null): Generator<{ x: Input, time: number, at: number }> {
-    for (let i = this.#keys.indexOf(key); i >= 0 && i < this.#count; i = this.#keys.indexOf(key, i + 1)) {
-      if (only !== null && this.#times[i] !== only) continue
-      const [event] = eventsOf(this.path, this.#ats[i], FEW)
-      const found = event === undefined ? [] : inputsOf(event.kind, event.body).filter((x) => keysOf(x).includes(key))
-      for (const x of found) yield { x, time: this.#times[i] as number, at: this.#ats[i] as number }
-      // The others of its event with this key were given with it.
-      while (this.#ats[i + 1] === this.#ats[i]) i++
+  /** Each input with the key `key` that came between those times, when it did and where its event is. */
+  * find(key: number, from = 0, to = Infinity): Generator<{ x: Input, time: number, at: number }> {
+    let done = -1
+    for (let i = this.#first[key & (this.#keys.length - 1)] as number; i >= 0; i = this.#next[i] as number) {
+      const at = this.#ats[i] as number, time = this.#times[i] as number
+      // All of an event with this key are given at once.
+      if (this.#keys[i] !== key || at === done || time < from || time > to) continue
+      done = at
+      for (const { x, keys } of this.#event(at)) if (keys.includes(key)) yield { x, time, at }
     }
   }
 }
@@ -325,9 +359,9 @@ class Start {
     }))
   }
 
-  /** What the check said no to in `slot`, about `time`, in order. */
-  words(slot: number, time: number): Word[] {
-    return this.#near(time).flatMap((f) => [...f.find(keyOf.word(slot))].flatMap(({ x, time, at }) => (x.what === 'word' && x.slot === slot ? [{ id: `${f.path}:${at}`, time, ...x.word }] : [])))
+  /** What the check said no to in `slot` from `time` until `until`, in order. */
+  words(slot: number, time: number, until: number): Word[] {
+    return this.#near(time).flatMap((f) => [...f.find(keyOf.word(slot), time, until)].flatMap(({ x, time, at }) => (x.what === 'word' && x.slot === slot ? [{ id: `${f.path}:${at}`, time, ...x.word }] : [])))
   }
 
   /** The call on the root that made its own asks in `stream`; null for none. */
@@ -358,7 +392,7 @@ class Start {
   callsOf(w: Wrote, time: number, tableOf: (id: string) => string | null): Name[] {
     const slot = slotOfStep(w.key[0] as Step), out: Name[] = []
     // A line's time is its leader's own, to the tick.
-    for (const f of this.#near(time)) for (const { x, at } of f.find(keyOf.writes(slot), time)) {
+    for (const f of this.#near(time)) for (const { x, at } of f.find(keyOf.writes(slot), time, time)) {
       if (x.what !== 'end') continue
       const wrote = x.end.writes.filter(({ change: c, room }) => (room === true ? c.rows[0] === w.key[0] : c.rows.length === w.key.length && c.rows.every((s, i) => s === w.key[i]) && (c.type === 'remove' && c.path.length === 0) === w.removes))
       const last = wrote.length === 0 ? null : this.ended(x.end, time)
@@ -444,8 +478,8 @@ export class Recording {
   /** Each ask that came to this server from `from` on. */
   asks(from: number): Came[] { return [...this.#starts.values()].flatMap((s) => s.asks(from, this.#tableOf)) }
 
-  /** What the check said no to where `a` came, in `slot`. */
-  words(a: Arrival, slot: number): Word[] { return this.#starts.get(a.start)?.words(slot, a.time) ?? [] }
+  /** What the check said no to where `a` came, in `slot`, in the first `within` ms. */
+  words(a: Arrival, slot: number, within: number): Word[] { return this.#starts.get(a.start)?.words(slot, a.time, a.time + within) ?? [] }
 
   /** The call in whose run `a` was asked; null where the server's own code asked. */
   runOf(a: Arrival): Ask | null { return a.from === 'own' ? this.#starts.get(a.start)?.runOf(a.said.numbers.stream, a.time) ?? null : null }

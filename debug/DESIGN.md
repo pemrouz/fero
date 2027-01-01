@@ -175,7 +175,7 @@ A server killed hard takes the last 200 ms of its recording with it (RECORDER 2.
 
 **A row as it was** is the client's own fold (`client/src/fold.ts`) over that row's lines, from the last one before it that wrote it whole. It is the one path every reader's rows take, so the debugger shows what an app saw. Each field names the last entry that changed it.
 
-*(Measured on the cloud box beside other work, so provisional: a folder of 100,000 writes opens in 7 ms, its last 50 lines take 3, every line of one row 11, and all 100,000 a quarter of a second. Who asked for the last 50 takes as long again the first time, for a recording of 27 MB, then nothing to speak of.)*
+*(Measured on the cloud box beside other work, so provisional: a folder of 100,000 writes opens in 7 ms, its last 50 lines take 3, every line of one row 11, and all 100,000 a quarter of a second. Who asked for the last 50 takes as long again the first time, for a recording of 27 MB, then nothing to speak of. As entries, of a folder of 100,000 calls and writes, 40 in a hundred refused: the last 50 take half a second the first time, for a recording of 16 MB, and a fortieth of one after; the 1,000 of one row 0.7 s; all of them 4 s.)*
 
 Replaying the kernel (RECORDER 2.7) stays the proof that a recording is whole, and the way to a fault inside fero. It is `fero debug <folder> --check`, never a step of the list.
 

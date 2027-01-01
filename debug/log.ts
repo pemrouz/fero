@@ -37,11 +37,16 @@ export interface RowAt { readonly row: unknown, readonly prev: unknown }
 /** A place the folders do not reach: a part of the log that is in none of them. */
 export class NotHere extends Error {}
 
+/** How many batches a group keeps. */
+const KEPT = 256
+
 /** One group's log, over the copies found of it. */
 class Group {
   readonly table: string
   readonly group: number
   readonly copies: Copy[] = []
+  /** The last batches read: a line is mostly asked for beside another. */
+  readonly #read = new Map<number, Batch>()
 
   constructor(table: string, group: number) {
     this.table = table
@@ -53,14 +58,20 @@ class Group {
 
   /**
    * The batch at `index`, from a copy that holds it; null for an entry of Raft's own, and for a
-   * batch whose bytes do not hold `text`.
+   * batch just read whose bytes do not hold `text`.
    */
   batch(index: number, text: string | null = null): Batch | null {
+    const has = this.#read.get(index)
+    if (has !== undefined) return has
     const c = this.copies.find((x) => x.first > 0 && x.first <= index && index <= x.last)
     if (c === undefined) throw new NotHere(`entry ${index} of ${this.table}/${this.group} is in none of these folders`)
     if (c.count(index) === 0) return null
     const bytes = c.bytes(index)
-    return text === null || bytes.includes(text) ? batchOf(bytes) : null
+    if (text !== null && !bytes.includes(text)) return null
+    const batch = batchOf(bytes)
+    if (this.#read.size >= KEPT) this.#read.clear()
+    this.#read.set(index, batch)
+    return batch
   }
 }
 

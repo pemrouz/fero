@@ -160,8 +160,8 @@ export class Servers {
   /** How the call of these copies ended; null where no recording says. */
   ended(came: readonly Came[]): Ended | null { return came.map((a) => this.#ended(a)).findLast((e) => e !== null) ?? null }
 
-  /** What the check said no to where `a` came, in `slot`. */
-  words(a: Came, slot: number): Word[] { return a.at.recording.words(a, slot) }
+  /** What the check said no to where `a` came, in `slot`, in the first `within` ms. */
+  words(a: Came, slot: number, within: number): Word[] { return a.at.recording.words(a, slot, within) }
 
   /** The call on the whole of `table` in whose run `a` was asked; null for none. */
   runOf(a: Came, table: string): Name | null {
