@@ -1434,13 +1434,21 @@ fn bound_bell() -> Bell {
     b
 }
 
-/// Every handle this process may open but one, which a dial after takes.
+/// Every handle this process may open but one, which a dial after takes. A
+/// thread that just started may give one back a moment later, so they are
+/// all taken once a pause frees none.
 pub fn every_handle_but_one() -> Result<Vec<std::fs::File>, String> {
-    let mut held = Vec::new();
+    let (mut held, mut full) = (Vec::new(), 0);
     loop {
         match std::fs::File::open("/dev/null") {
             Ok(f) => held.push(f),
-            Err(e) if e.raw_os_error() == Some(nix::errno::Errno::EMFILE as i32) => break,
+            Err(e) if e.raw_os_error() == Some(nix::errno::Errno::EMFILE as i32) => {
+                if full == held.len() {
+                    break;
+                }
+                full = held.len();
+                thread::sleep(Duration::from_millis(20));
+            }
             Err(e) => return Err(format!("a handle that did not open for its own reason: {e}")),
         }
         check!(held.len() < 1 << 22, "no limit on a process's handles");
