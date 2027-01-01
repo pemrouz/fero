@@ -1,0 +1,193 @@
+// The log of a cluster, from one server's folder or several: each group's entries that a commit
+// covers, once, whichever copy holds them (Raft's copies agree up to a commit), and the lines in
+// them (debug/DESIGN.md 2.3). Nothing is replayed.
+import type { Batch } from '../client/src/codec/batch.ts'
+import type { Step } from '../client/src/codec/change.ts'
+import type { LogRecord } from '../client/src/codec/record.ts'
+import { type Folder as Fold, foldIn, ownTally, runWrite } from '../client/src/fold.ts'
+import { runtime, store } from '../client/src/data.ts'
+import { type Copy, type Folder, batchOf } from './disk.ts'
+
+/** A line's place: its table, its group, its entry's index and its own place in that, from 0. */
+export interface Place { readonly table: string, readonly group: number, readonly index: number, readonly k: number }
+
+/** One record of the log. */
+export interface Line extends Place {
+  /** When its group's leader took it, by that server's clock: milliseconds since 1970. */
+  readonly time: number
+  readonly record: LogRecord
+}
+
+/** Which lines are asked for. */
+export interface Ask {
+  readonly table?: string
+  /** A row's key, or a room's: each line whose key begins with these steps. */
+  readonly row?: readonly Step[]
+  /** The newest this many, and not all. */
+  readonly last?: number
+}
+
+/** A row right after a line and right before it; undefined where there was none. */
+export interface RowAt { readonly row: unknown, readonly prev: unknown }
+
+/** A place the folders do not reach: a part of the log that is in none of them. */
+export class NotHere extends Error {}
+
+/** One group's log, over the copies found of it. */
+class Group {
+  readonly table: string
+  readonly group: number
+  readonly copies: Copy[] = []
+
+  constructor(table: string, group: number) {
+    this.table = table
+    this.group = group
+  }
+
+  get first(): number { return Math.min(...this.copies.filter((c) => c.first > 0).map((c) => c.first)) }
+  get last(): number { return Math.max(...this.copies.map((c) => c.last)) }
+
+  /**
+   * The batch at `index`, from a copy that holds it; null for an entry of Raft's own, and for a
+   * batch whose bytes do not hold `text`.
+   */
+  batch(index: number, text: string | null = null): Batch | null {
+    const c = this.copies.find((x) => x.first > 0 && x.first <= index && index <= x.last)
+    if (c === undefined) throw new NotHere(`entry ${index} of ${this.table}/${this.group} is in none of these folders`)
+    if (c.count(index) === 0) return null
+    const bytes = c.bytes(index)
+    return text === null || bytes.includes(text) ? batchOf(bytes) : null
+  }
+}
+
+/** The steps of a record's key; none for a mark, and for a record this version steps over. */
+export const keyOf = (r: LogRecord): readonly Step[] =>
+  r.body.kind === 'change' ? r.body.change.rows : r.body.kind === 'outcome' ? r.body.rows : []
+
+const begins = (key: readonly Step[], row: readonly Step[]): boolean => row.every((s, i) => key[i] === s)
+
+/** A key's first text, which stands in a record's bytes as it is: a batch without it holds no line of that key. */
+const textOf = (key: readonly Step[]): string | null => (key.find((s) => typeof s === 'string') as string | undefined) ?? null
+
+/** One group's lines, walked from either end, a batch at a time. */
+class Walk {
+  readonly #group: Group
+  readonly #by: 1 | -1
+  readonly #text: string | null
+  #index: number
+  /** The batch it stands at, null at the end. */
+  batch: Batch | null = null
+
+  /** With `text`, it stops only at a batch whose bytes hold it. */
+  constructor(group: Group, by: 1 | -1, text: string | null) {
+    this.#group = group
+    this.#by = by
+    this.#text = text
+    this.#index = by === 1 ? group.first - 1 : group.last + 1
+    this.step()
+  }
+
+  get group(): number { return this.#group.group }
+  get table(): string { return this.#group.table }
+
+  step(): void {
+    const { first, last } = this.#group
+    for (this.batch = null; this.batch === null;) {
+      this.#index += this.#by
+      if (this.#index < first || this.#index > last) return
+      this.batch = this.#group.batch(this.#index, this.#text)
+    }
+  }
+
+  /** The batch's lines, the way it walks. */
+  lines(): Line[] {
+    const { head, records } = this.batch as Batch
+    const all = records.map((record, k) => ({ table: this.table, group: this.group, index: this.#index, k, time: head.time, record }))
+    return this.#by === 1 ? all : all.reverse()
+  }
+}
+
+export class Log {
+  readonly #folders: readonly Folder[]
+  #groups: Group[] = []
+
+  constructor(folders: readonly Folder[]) { this.#folders = folders }
+
+  /** Reads what is new in each folder. */
+  more(): void {
+    const groups = new Map<string, Group>()
+    for (const f of this.#folders) {
+      f.more()
+      for (const c of f.copies) {
+        const at = `${c.table}/${c.group}`
+        let g = groups.get(at)
+        if (g === undefined) groups.set(at, g = new Group(c.table, c.group))
+        g.copies.push(c)
+      }
+    }
+    this.#groups = [...groups.values()].filter((g) => g.copies.some((c) => c.first > 0))
+  }
+
+  /** The tables found, by name. */
+  get tables(): string[] { return [...new Set(this.#groups.map((g) => g.table))].sort() }
+
+  /**
+   * The lines asked for, oldest first; none for fero's own records (SHAPES 8). Lines of two groups have no order of their own: they are
+   * told by their leaders' clocks, and a group's own lines always in its log's order.
+   */
+  lines(ask: Ask = {}): Line[] {
+    const by = ask.last === undefined ? 1 : -1
+    const text = textOf(ask.row ?? [])
+    const walks = this.#groups.filter((g) => ask.table === undefined || g.table === ask.table).map((g) => new Walk(g, by, text))
+    const out: Line[] = []
+    for (;;) {
+      let next: Walk | null = null
+      for (const w of walks) {
+        if (w.batch === null) continue
+        // At the same moment the group of the lower number goes first, whichever end it is walked from.
+        const ahead = next === null ? -1 : (w.batch.head.time - (next.batch as Batch).head.time) * by
+        if (ahead < 0 || (ahead === 0 && by === -1)) next = w
+      }
+      if (next === null) break
+      for (const l of next.lines()) if (ask.row === undefined ? l.record.body.kind !== 'skipped' : keyOf(l.record).length > 0 && begins(keyOf(l.record), ask.row)) out.push(l)
+      if (ask.last !== undefined && out.length >= ask.last) break
+      next.step()
+    }
+    if (by === 1) return out
+    return out.slice(0, ask.last).reverse()
+  }
+
+  /** The row a line is about, right after the line and right before it, by the client's own fold. */
+  row(at: Place): RowAt {
+    const g = this.#groups.find((x) => x.table === at.table && x.group === at.group)
+    const batch = g?.batch(at.index)
+    const rec = batch?.records[at.k]
+    if (g === undefined || rec === undefined) throw new NotHere(`${at.table}/${at.group}:${at.index}.${at.k} is no line`)
+    const key = keyOf(rec)
+    if (key.length === 0) return { row: undefined, prev: undefined }
+    const text = textOf(key)
+    // Back to the last line before it that says the whole row, then forward from there.
+    const back: LogRecord[] = []
+    for (let i = at.index, k = at.k; ; i--, k = Infinity) {
+      if (i < g.first) {
+        if (g.first > 1) throw new NotHere(`${at.table}/${at.group}:${at.index}.${at.k} stands on lines before entry ${g.first}, which are in none of these folders`)
+        break
+      }
+      const mine = ((i === at.index ? batch : g.batch(i, text))?.records ?? []).filter((r, j) => j <= k && r.body.kind === 'change' && keyOf(r).length === key.length && begins(keyOf(r), key))
+      const whole = mine.findLastIndex((r) => r !== rec && r.body.kind === 'change' && r.body.change.path.length === 0)
+      back.unshift(...mine.slice(Math.max(0, whole)))
+      if (whole >= 0) break
+    }
+    const fault = (e: unknown): void => { throw e }
+    const rows = store(runtime(), key.length > 1, fault, false)
+    const f: Fold = { store: rows, tally: ownTally(), fault }
+    const [part, name] = [String(key[0]), key[1] as string]
+    let prev: unknown, row: unknown
+    for (const r of back) {
+      prev = row
+      if (r.body.kind === 'change') foldIn(f, runWrite(rows, [{ change: r.body.change, version: { epoch: 0, seq: r.seq } }]))
+      row = rows.row(part, name)
+    }
+    return back.at(-1) === rec ? { row, prev } : { row, prev: row }
+  }
+}

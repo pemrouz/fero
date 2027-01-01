@@ -40,8 +40,8 @@ export interface Head { resource: Uint8Array, group: number, term: number, base:
 /** A batch, read strictly. */
 export interface Batch { head: Head, records: LogRecord[] }
 
-/** One batch: one entry's bytes, read strictly. */
-export const readBatch = (entry: Uint8Array): Batch => {
+/** A batch's head, a number of 2^53 or more in it given as Infinity, its count of records, and a reader at the first of them; its checksum is checked. */
+export const openBatch = (entry: Uint8Array): { head: Head, count: number, h: Reader } => {
   const r = new Reader(entry)
   const len = r.u32()
   if (len !== entry.length || len < EMPTY) throw new Refused('BadLength')
@@ -49,18 +49,19 @@ export const readBatch = (entry: Uint8Array): Batch => {
   const crc = new Reader(entry, fields).u32()
   if (crc32(entry, 0, fields) !== crc) throw new Refused('BadCrc')
   const h = new Reader(entry, 4, fields)
-  const resource = h.take(16).slice()
-  const group = h.u16()
-  const term = h.u64OrBig()
-  const base = h.u64OrBig()
-  const time = h.u64OrBig()
+  const head = { resource: h.take(16).slice(), group: h.u16(), term: h.u64OrBig(), base: h.u64OrBig(), time: h.u64OrBig() }
   if (h.u8() !== ENTRY_RECORDS) throw new Refused('BadEntryKind')
-  const count = h.u32()
+  return { head, count: h.u32(), h }
+}
+
+/** One batch: one entry's bytes, read strictly. */
+export const readBatch = (entry: Uint8Array): Batch => {
+  const { head, count, h } = openBatch(entry)
   const records: LogRecord[] = []
   // Each record takes two bytes at least, so a count past the bytes left ends in PastEnd.
   for (let i = 0; i < count; i++) records.push(readRecordLoose(h))
   if (!h.done()) throw new Refused('Trailing')
-  if (!(term < SAFE_END && base < SAFE_END && time < SAFE_END)) throw new Refused('UnsafeNumber', 'a term, base or time of 2^53 or more')
+  if (!(head.term < SAFE_END && head.base < SAFE_END && head.time < SAFE_END)) throw new Refused('UnsafeNumber', 'a term, base or time of 2^53 or more')
   for (const rec of records) checkSafe(rec)
-  return { head: { resource, group, term, base, time }, records }
+  return { head, records }
 }

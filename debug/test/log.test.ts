@@ -1,0 +1,170 @@
+// The log read from a server's folder (debug/DESIGN.md 2.3, bar 1): while a real server writes it,
+// after a kill, and after a clean stop, its lines are what the server itself gives a reader of the
+// whole log, and a row at each line is what the writes made of it.
+import { after, test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fero, type Spawned } from '../../server/index.ts'
+import { versionText } from '../../client/src/codec/version.ts'
+import { draws } from '../../client/test/script.ts'
+import { endAll, ownDir, port, until } from '../../server/test/real.ts'
+import { Folder, Unreadable } from '../disk.ts'
+import { type Line, Log, NotHere, keyOf } from '../log.ts'
+
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-debug-log-'))
+after(() => { endAll(); fs.rmSync(scratch, { recursive: true, force: true }) })
+
+const SERVER = path.join(scratch, 'server.ts')
+fs.writeFileSync(SERVER, `import { fero } from ${JSON.stringify(path.join(import.meta.dirname, '..', '..', 'server', 'index.ts'))}
+const [dir, hosts, me] = process.argv.slice(2)
+const at = { server: true, project: 'debug-test', hosts: hosts.split(','), me: Number(me), dir }
+await fero('stock', at)
+await fero('chat', { ...at, rows: 'grouped' })
+console.log('up')
+`)
+
+type Any = any
+const plain = (v: unknown): unknown => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)))
+
+/** A change as both sides say it: its row, version and time, what it did and where. */
+const said = (l: Line): unknown => {
+  const b = l.record.body
+  return b.kind === 'change' && [l.time, versionText(0, l.record.seq), b.change.type, [...b.change.rows, ...b.change.path], plain(b.change.value)]
+}
+
+/** The whole log as the server gives it, each slot's records in order. */
+const told = async (f: Any): Promise<unknown[]> => {
+  const out: unknown[] = []
+  for await (const e of f.data.changes({ from: 'earliest', to: 'latest' })) out.push([e.time, e.version, e.rec.type, [...e.rec.key], plain(e.rec.value)])
+  return out
+}
+
+const byRow = (all: readonly unknown[]): Map<string, unknown[]> => {
+  const rows = new Map<string, unknown[]>()
+  for (const x of all as [number, string, string, string[]][]) {
+    const k = String(x[3][0])
+    rows.set(k, [...rows.get(k) ?? [], x])
+  }
+  return rows
+}
+
+test('the lines of a folder are the server\'s own log, as it writes, after a kill and once it stopped; each row at each line is what the writes left', { timeout: 120_000 }, async () => {
+  const host = `127.0.0.1:${await port()}`, dir = ownDir(scratch)
+  const start = (): Spawned => fero.spawn(SERVER, [dir, host, '0'])
+  let server = start()
+  await until('the server', () => server.out.includes('up'))
+  const folder = new Folder(dir), log = new Log([folder])
+  try {
+    const at = { project: 'debug-test', hosts: [host] }
+    const stock = await fero('stock', at) as Any, chat = await fero('chat', { ...at, rows: 'grouped' }) as Any
+    const draw = draws(11)
+    /** Each row's values as its writes were answered, the first before any. */
+    const left = new Map<string, unknown[]>()
+    const write = async (n: number): Promise<void> => {
+      const grouped = draw(3) === 0
+      const keys = grouped ? [`r${draw(2)}`, `m${draw(3)}`] : [`k${draw(5)}`]
+      const all = left.get(keys.join('/')) ?? left.set(keys.join('/'), [undefined]).get(keys.join('/'))!
+      const now = all.at(-1) as object | undefined
+      const row = (grouped ? chat : stock).at(...keys)
+      const kind = now === undefined ? 0 : draw(5)
+      const next = kind < 2 ? { n, tag: 't'.repeat(draw(4) === 0 ? 3000 : 3) } : kind < 4 ? { ...now, n } : undefined
+      await (kind < 2 ? row.set(next) : kind < 4 ? row.n.set(n) : row.remove())
+      all.push(next)
+    }
+    const check = async (when: string): Promise<void> => {
+      const want = { stock: byRow(await told(stock)), chat: byRow(await told(chat)) }
+      let lines: Line[] = []
+      const have = (): boolean => {
+        log.more()
+        lines = log.lines()
+        return ['stock', 'chat'].every((t) => lines.filter((l) => l.table === t && said(l) !== false).length === [...want[t as 'stock'].values()].flat().length)
+      }
+      await until(`${when}: every line`, have, 5_000)
+      for (const t of ['stock', 'chat'] as const) assert.deepEqual(byRow(lines.filter((l) => l.table === t).map(said).filter((x) => x !== false)), want[t], `${when}: ${t}`)
+      for (const [name, all] of left) {
+        const row = name.split('/')
+        const mine = log.lines({ row }).filter((l) => l.record.body.kind === 'change')
+        assert.equal(mine.length, all.length - 1, `${when}: ${name} has each of its writes`)
+        for (const i of [0, draw(mine.length), mine.length - 1]) {
+          const r = log.row(mine[i] as Line)
+          assert.deepEqual([plain(r.prev), plain(r.row)], [all[i], all[i + 1]], `${when}: ${name} at its line ${i}`)
+        }
+        assert.deepEqual(log.lines({ row, last: 2 }), log.lines({ row }).slice(-2), `${when}: the last two of ${name}`)
+      }
+      assert.deepEqual(log.lines({ last: 7 }), lines.slice(-7), `${when}: the last seven`)
+    }
+    for (let n = 0; n < 60; n++) await write(n)
+    await check('live')
+    for (let n = 60; n < 90; n++) await write(n)
+    await check('live, read on')
+    server.child.kill('SIGKILL')
+    await server.exited
+    const dead = new Log([new Folder(dir)])
+    dead.more()
+    assert.ok(dead.lines().length >= log.lines().length, 'a killed server\'s folder has all it had while it ran')
+    server = start()
+    await until('the server again', () => server.out.includes('up'))
+    for (let n = 90; n < 130; n++) await write(n)
+    await check('after a kill')
+    await Promise.all([stock.close(), chat.close()])
+    const was = log.lines().length
+    server.child.kill('SIGTERM')
+    await server.exited
+    const stopped = new Log([new Folder(dir)])
+    stopped.more()
+    assert.deepEqual(stopped.lines().map(said), log.lines().map(said), 'stopped: the same')
+    assert.ok(stopped.lines().length >= was)
+    assert.ok(stopped.lines({ table: 'stock' }).every((l) => l.table === 'stock' && keyOf(l.record).length === 1), 'one table\'s lines alone, and none of fero\'s own')
+    assert.throws(() => stopped.row({ table: 'stock', group: 0, index: 9999, k: 0 }), NotHere)
+
+    // The log of a start that others stand on is gone: that is said, and what is missing named.
+    const logs = path.join(dir, 'data', '#log')
+    const first = fs.readdirSync(logs).filter((n) => /^[0-9a-f]{16}-1$/.test(n)).sort((a, b) => fs.statSync(path.join(logs, a)).mtimeMs - fs.statSync(path.join(logs, b)).mtimeMs)[0] as string
+    fs.renameSync(path.join(logs, first), path.join(scratch, 'away'))
+    assert.throws(() => { new Folder(dir).more() }, (e: unknown) => e instanceof Unreadable && e.message.includes(first.slice(0, 16)))
+  } finally {
+    server.child.kill('SIGKILL')
+    folder.close()
+  }
+})
+
+test('three servers, one killed while it writes: their folders together give the log once, and any two of them all of it', { timeout: 120_000 }, async () => {
+  const hosts = await Promise.all([port(), port(), port()].map(async (p) => `127.0.0.1:${await p}`))
+  const beside = path.dirname(ownDir(scratch))
+  const dirs = hosts.map((_, i) => path.join(beside, `m${i}`))
+  for (const d of dirs) fs.mkdirSync(d, { recursive: true })
+  const start = (i: number): Spawned => fero.spawn(SERVER, [dirs[i] as string, hosts.join(','), String(i)])
+  const servers = hosts.map((_, i) => start(i))
+  const logOf = (at: readonly string[]): Log => {
+    const log = new Log(at.map((d) => new Folder(d)))
+    log.more()
+    return log
+  }
+  try {
+    await until('the servers', () => servers.every((s) => s.out.includes('up')))
+    const stock = await fero('stock', { project: 'debug-test', hosts }) as Any
+    const some = (from: number): Promise<unknown> => Promise.all(Array.from({ length: 200 }, (_, i) => stock.at(`k${i % 9}`).set({ n: from + i })))
+    await some(0)
+    const under = some(200)
+    servers[0]!.child.kill('SIGKILL')
+    await under
+    await some(400)
+    const want = byRow(await told(stock))
+    assert.ok([...want.values()].flat().length >= 600)
+    const live = dirs.slice(1)
+    await until('the two that go on have it all', () => logOf(live).lines({ table: 'stock' }).length === [...want.values()].flat().length, 5_000)
+    for (const at of [live, dirs, [...dirs].reverse()]) {
+      const lines = logOf(at).lines({ table: 'stock' })
+      assert.deepEqual(byRow(lines.map(said)), want, `${at.length} folders`)
+      assert.equal(new Set(lines.map((l) => `${l.group}:${l.index}.${l.k}`)).size, lines.length, 'each line once')
+    }
+    const dead = logOf(dirs.slice(0, 1)).lines({ table: 'stock' }).map(said)
+    const all = new Set(logOf(live).lines({ table: 'stock' }).map((l) => JSON.stringify(said(l))))
+    assert.ok(dead.length >= 200 && dead.every((l) => all.has(JSON.stringify(l))), 'the killed server\'s folder holds nothing the others do not')
+    await stock.close()
+  } finally {
+    for (const s of servers) s.child.kill('SIGKILL')
+  }
+})
