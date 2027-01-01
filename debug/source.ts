@@ -5,10 +5,10 @@ import type { Step } from '../client/src/codec/change.ts'
 import type { LogRecord } from '../client/src/codec/record.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { Folder, peerOf } from './disk.ts'
-import { type Ask, type Line, Log, type Place, type RowAt, keyOf } from './log.ts'
+import { type Ask, type Line, Log, type Place, type RowAt, byMethod, keyOf, removesRow } from './log.ts'
 import { type Arrival, type Name, Recording } from './tape.ts'
 
-/** A line, and who asked for it: its first copy; null where no recording has one, and for what a method on a row wrote. */
+/** A line, and who asked for it: its first copy; null where no recording has one. */
 export interface Asked extends Line { readonly asked: Arrival | null }
 
 /** One server's folder, and the recording in it. */
@@ -28,6 +28,8 @@ export type Happened =
   | { readonly what: 'passed on', readonly server: string, readonly time: number, readonly from: string | null, readonly copy: number }
   /** And was told this, its code 0 for done. */
   | { readonly what: 'told', readonly server: string, readonly time: number, readonly code: number }
+  /** The method it calls ended at the row's leader: its code is 0 and `value` what it returned, or why it refused. */
+  | { readonly what: 'ended', readonly server: string, readonly time: number, readonly code: number, readonly value: unknown }
   /** The leader put it in the log. */
   | { readonly what: 'logged', readonly server: string | null, readonly time: number, readonly term: number }
   /** A server wrote it on its own disk, from a leader's frame, maybe a later leader's; `time` is null where its recording does not say. */
@@ -41,6 +43,8 @@ const nameOf = (table: string, { body }: LogRecord, key: readonly Step[]): Name 
 export class Servers {
   readonly #servers: readonly Server[]
   readonly #log: Log
+  /** What methods wrote to one row in one tick: their lines' places, and their calls. */
+  readonly #ticks = new Map<string, { places: string[], calls: Name[] }>()
 
   constructor(roots: readonly string[]) {
     this.#servers = roots.map((r) => {
@@ -53,6 +57,7 @@ export class Servers {
   /** Reads what is new since the last look. */
   more(): void {
     this.#log.more()
+    this.#ticks.clear()
     for (const s of this.#servers) s.recording.more()
   }
 
@@ -79,6 +84,10 @@ export class Servers {
       }
     }
     for (const f of passed) out.push({ what: 'passed on', server: f.at.folder.root, time: f.time, from: null, copy: f.copy })
+    for (const a of came) {
+      const end = a.at.recording.ended(a)
+      if (end !== null) out.push({ what: 'ended', server: a.at.folder.root, ...end })
+    }
     const rows = this.#servers.flatMap(({ folder, recording }) => {
       const copy = folder.copies.find((c) => c.table === line.table && c.group === line.group && c.first > 0 && c.first <= line.index && line.index <= c.last)
       if (copy === undefined) return []
@@ -93,9 +102,23 @@ export class Servers {
     return out
   }
 
+  /**
+   * The call whose method on a row wrote a line; null for a row its `ttl` took, and where its
+   * leader's recording is not here. Of several calls that wrote the row in one tick it is the one in
+   * the line's place, if each write left a line; else which it was is not known, and not guessed.
+   */
+  #callOf(line: Line): Name | null {
+    const key = keyOf(line.record), removes = removesRow(line.record)
+    const tick = `${line.table} ${JSON.stringify(key)} ${removes} ${line.time}`
+    const { places, calls } = this.#ticks.get(tick) ?? { places: this.#log.among(line), calls: this.#servers.flatMap((s) => s.recording.callsOf({ table: line.table, key, removes }, line.time)) }
+    this.#ticks.set(tick, { places, calls })
+    if (calls.length === places.length) return calls[places.indexOf(`${line.index}.${line.k}`)] ?? null
+    return new Set(calls.map((c) => `${c.stream}/${c.number}`)).size === 1 ? calls[0] as Name : null
+  }
+
   /** Each copy of the ask that made a line, on every recording, the first made first. */
   #arrivals(line: Line): Came[] {
-    const name = nameOf(line.table, line.record, keyOf(line.record))
+    const name = byMethod(line.record) ? this.#callOf(line) : nameOf(line.table, line.record, keyOf(line.record))
     if (name === null) return []
     return this.#servers.flatMap((at) => at.recording.arrivals(name, line.time).map((a) => ({ ...a, at }))).sort((a, b) => a.copy - b.copy)
   }

@@ -68,6 +68,11 @@ export const keyOf = (r: LogRecord): readonly Step[] =>
 
 const begins = (key: readonly Step[], row: readonly Step[]): boolean => row.every((s, i) => key[i] === s)
 
+/** Whether a method on a row wrote a record, or the row's `ttl` did: those are in the leader's own stream. */
+export const byMethod = (r: LogRecord): boolean => r.body.kind === 'change' && r.body.numbers.stream === 0n
+/** Whether a record removes its row. */
+export const removesRow = (r: LogRecord): boolean => r.body.kind === 'change' && r.body.change.type === 'remove' && r.body.change.path.length === 0
+
 /** A key's first text, which stands in a record's bytes as it is: a batch without it holds no line of that key. */
 const textOf = (key: readonly Step[]): string | null => (key.find((s) => typeof s === 'string') as string | undefined) ?? null
 
@@ -130,6 +135,26 @@ export class Log {
     this.#groups = [...groups.values()].filter((g) => g.copies.some((c) => c.first > 0))
   }
 
+  /** The places, `<index>.<k>`, of the lines methods on a row wrote to this line's row in its tick, and that remove the row or not as it does. */
+  among(line: Line): string[] {
+    const g = this.#group(line), key = keyOf(line.record), removes = removesRow(line.record)
+    const same = (i: number): boolean => i >= g.first && i <= g.last && (g.batch(i)?.head.time ?? line.time) === line.time
+    let [lo, hi] = [line.index, line.index]
+    while (same(lo - 1)) lo--
+    while (same(hi + 1)) hi++
+    const all: string[] = []
+    for (let i = lo; i <= hi; i++) for (const [k, r] of (g.batch(i)?.records ?? []).entries()) {
+      if (byMethod(r) && removesRow(r) === removes && keyOf(r).length === key.length && begins(keyOf(r), key)) all.push(`${i}.${k}`)
+    }
+    return all
+  }
+
+  #group(at: Place): Group {
+    const g = this.#groups.find((x) => x.table === at.table && x.group === at.group)
+    if (g === undefined) throw new NotHere(`${at.table}/${at.group} is in none of these folders`)
+    return g
+  }
+
   /** The tables found, by name. */
   get tables(): string[] { return [...new Set(this.#groups.map((g) => g.table))].sort() }
 
@@ -161,10 +186,10 @@ export class Log {
 
   /** The row a line is about, right after the line and right before it, by the client's own fold. */
   row(at: Place): RowAt {
-    const g = this.#groups.find((x) => x.table === at.table && x.group === at.group)
-    const batch = g?.batch(at.index)
+    const g = this.#group(at)
+    const batch = g.batch(at.index)
     const rec = batch?.records[at.k]
-    if (g === undefined || rec === undefined) throw new NotHere(`${at.table}/${at.group}:${at.index}.${at.k} is no line`)
+    if (rec === undefined) throw new NotHere(`${at.table}/${at.group}:${at.index}.${at.k} is no line`)
     const key = keyOf(rec)
     if (key.length === 0) return { row: undefined, prev: undefined }
     const text = textOf(key)

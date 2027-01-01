@@ -11,7 +11,7 @@ import { versionText } from '../../client/src/codec/version.ts'
 import { draws } from '../../client/test/script.ts'
 import { endAll, ownDir, port, until } from '../../server/test/real.ts'
 import { Folder, Unreadable } from '../disk.ts'
-import { type Line, Log, NotHere, keyOf } from '../log.ts'
+import { type Line, Log, NotHere, byMethod, keyOf } from '../log.ts'
 import { Servers } from '../source.ts'
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-debug-log-'))
@@ -26,7 +26,13 @@ await fero('chat', { ...at, rows: 'grouped' })
 await fero('seats', { ...at, methods: { take: { at: 'row', async run(who, ctx) {
   if (await ctx.at.get() !== undefined) throw new Error('taken')
   await ctx.at.set({ who })
-} } } })
+}, } } })
+await fero('hits', { ...at, methods: {
+  hit: { at: 'row', async run(n, ctx) { await ctx.at.set({ n, all: ((await ctx.at.get())?.all ?? 0) + 1 }); return n } },
+  again: { at: 'row', async run(n, ctx) { await ctx.at.n.set(n); await ctx.at.also.set(n); return n } },
+  // Not on a row, so it runs beside the others, and what it writes makes them run again.
+  async beside(n, ctx) { for (let i = 0; i < 20; i++) await ctx.at['h' + i % 3].set({ n: -n, all: 0 }) },
+} })
 const notes = await fero('notes', at)
 if (me === '0') await notes.set(['opened'], { by: me })
 console.log('up')
@@ -156,12 +162,52 @@ test('who asked: a client\'s write or call, by its method\'s name, refused or no
       ['chat', 'r', 'x', 'change', 'client', null],
       ['chat', 'r', 'y', 'change', 'client', null],
       ['notes', 'opened', 'change', 'own', null],
-      ['seats', 'a1', 'change', undefined, undefined],
+      ['seats', 'a1', 'change', 'client', 'take'],
       ['seats', 'a1', 'outcome', 'client', 'take'],
       ['seats', 'a1', 'outcome', 'client', 'take'],
     ])
-    for (const l of servers.lines()) assert.deepEqual(servers.story(l).map((h) => h.what), l.asked === null ? ['logged'] : ['asked', 'logged'], 'one server, which led')
+    for (const l of servers.lines()) assert.deepEqual(servers.story(l).map((h) => h.what), l.table === 'seats' ? ['asked', 'ended', 'logged'] : ['asked', 'logged'], 'one server, which led')
+    const ends = servers.lines({ table: 'seats' }).map((l) => servers.story(l).find((h) => h.what === 'ended')!)
+    assert.deepEqual(ends.map(({ code, value }) => [code === 0, value]), [[true, undefined], [true, undefined], [false, 'taken']])
     assert.ok(servers.lines().every((l) => servers.story(l).every((h) => h.server === dir)))
+    servers.close()
+  } finally {
+    server.child.kill('SIGKILL')
+  }
+})
+
+test('many calls at once on a few rows, some made to run again: each line names its own call', { timeout: 120_000 }, async () => {
+  const host = `127.0.0.1:${await port()}`, dir = ownDir(scratch)
+  const server = fero.spawn(SERVER, [dir, host, '0'])
+  try {
+    await until('the server', () => server.out.includes('up'))
+    const hits = await fero('hits', { project: 'debug-test', hosts: [host] }) as Any
+    const draw = draws(5)
+    for (let round = 0; round < 6; round++) await Promise.all(Array.from({ length: 100 }, (_, i) => hits.data[`h${draw(3)}`][draw(3) === 0 && round > 0 ? 'again' : 'hit'](round * 100 + i)).concat(hits.data.beside(round + 1)))
+    await hits.close()
+    server.child.kill('SIGTERM')
+    await server.exited
+    const servers = new Servers([dir])
+    servers.more()
+    const lines = servers.lines({ table: 'hits' }).filter((l) => l.record.body.kind === 'change')
+    let [known, ticks] = [0, 0]
+    for (const [i, l] of lines.entries()) {
+      // The root method's are its own asks.
+      if (!byMethod(l.record)) {
+        assert.equal(l.asked?.from, 'own')
+        continue
+      }
+      if (lines[i - 1]?.time === l.time) ticks++
+      if (l.asked === null) continue
+      known++
+      const value = (l.record.body as Any).change.value
+      const end = servers.story(l).find((h) => h.what === 'ended')!
+      assert.equal(end.value, value.n ?? value, `${l.index}.${l.k}: its own call`)
+    }
+    assert.ok(ticks > 100, `${ticks} lines in a tick with others`)
+    const made = lines.filter((l) => byMethod(l.record)).length
+    assert.ok(made > 600)
+    assert.equal(known, made, 'each of them')
     servers.close()
   } finally {
     server.child.kill('SIGKILL')
@@ -205,8 +251,12 @@ test('three servers, one killed while it writes: their folders together give the
     servers[first]!.child.kill('SIGKILL')
     await under
     await some(400)
-    const want = byRow(await told(stock))
-    assert.ok([...want.values()].flat().length >= 600)
+    // The server this app reads from may be a moment behind the one that took its writes.
+    let want = new Map<string, unknown[]>()
+    await until('the server\'s own log has every write', async () => {
+      want = byRow(await told(stock))
+      return [...want.values()].flat().length >= 600
+    }, 5_000)
     const live = dirs.filter((_, i) => i !== first)
     await until('the two that go on have it all', () => logOf(live).lines({ table: 'stock' }).length === [...want.values()].flat().length, 5_000)
     for (const at of [live, dirs, [...dirs].reverse()]) {

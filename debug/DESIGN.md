@@ -147,6 +147,8 @@ A line comes from the log's rows in the server's journal, and its asker and its 
 
 **Who asked** ([tape.ts](tape.ts)). Each copy of a write or a call is an input of the server it came to, so it is on that server's recording as it came: from its own code, over a client's link, or passed on by another server. Table, stream, slot and number (`stream-numbers.2`) name it there and in the log alike. Only the recording's files about a line's time are read, and of those only where each ask is, so a recording of 1 GiB opens as fast as a small one.
 
+**What a method on a row wrote** is in the log in the leader's own stream, with no word of the call (`stream-numbers.12`). Its server handed those writes down with the call's end ([ends.ts](ends.ts)), and a line's time is that server's, to the tick. So the line's call is the one whose last end wrote the row in that tick. Where several did, they are taken in their order, if each write left a line; else the call is not known, and not guessed. The end says what the method returned, or why it refused.
+
 **A story** is told from inputs alone, each step by the clock of the server it happened on:
 
 | Step | What says so |
@@ -154,6 +156,7 @@ A line comes from the log's rows in the server's journal, and its asker and its 
 | asked | the ask, on the recording of the server it came to; a resend is a step of its own |
 | passed on | the same copy on the recording of another server, over the first one's link |
 | told | that server's answer, back on the first one's recording |
+| ended | the last end of the call's method on a row, on the recording of the row's leader |
 | logged | the line itself. Who led is who sent the others the entry in its own term; with no other server's folder, the server that voted for itself and was sent nothing |
 | copied | the leader's frame, on the recording of each server that wrote it |
 
@@ -243,7 +246,7 @@ The bars are fixed here, before the code.
 
 ## 6. Order of work
 
-1. **D1, one library.** `debug/` with the folder source: the list with no replay, a story, a row; the early tool's tests kept. *Built, but for what a method on a row wrote: its lines do not name its call yet.*
+1. **D1, one library.** `debug/` with the folder source: the list with no replay, a story, a row; the early tool's tests kept. *Built.*
 2. **D2, calls.** A call cut out of a recording, run again, saved; changed code; nothing outside. It needs the methods in full, and tries need methods that act alone.
 3. **D3, the command.** `fero debug` on folders, running ones and saved calls, `watch`, `--json`. The words are settled with the owner first.
 4. **D4, a long life.** RECORDER 2.13.
