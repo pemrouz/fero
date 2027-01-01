@@ -318,7 +318,7 @@ impl Line {
             // A close of an open that waits for its id: the front's record
             // drops its opener.
             Event::Close { resource } if self.waiting.remove(&resource).is_some() => 0,
-            Event::Close { resource } => {
+            Event::Close { resource } | Event::Dropped { resource } => {
                 self.founding.remove(&resource);
                 let threads = self.of(resource, "close of");
                 self.router.close(resource);

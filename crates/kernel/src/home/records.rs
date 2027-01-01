@@ -5,8 +5,8 @@
 use alloc::vec::Vec;
 
 use wire::system::{
-    put_fold, put_group, put_placement, put_record, put_recover, put_settings, put_settings_taken, put_slot_table,
-    put_version, put_version_taken, Gate, GroupKind, GroupRecord,
+    put_drop, put_fold, put_group, put_placement, put_record, put_recover, put_settings, put_settings_taken,
+    put_slot_table, put_version, put_version_taken, DropStep, Gate, GroupKind, GroupRecord,
 };
 
 use super::{Home, Own};
@@ -14,7 +14,7 @@ use super::{Home, Own};
 impl Home {
     /// The records in force, put after `out`, each at the index of the
     /// resource's first entry: the members, the settings, the slot table,
-    /// the version, then each group's, by its number.
+    /// the version, each group's, by its number, then its drop's.
     pub fn records(&self, out: &mut Vec<(u64, Vec<u8>)>) {
         let Some(first) = self.first else { return };
         let mut put = |r| out.push((first, r));
@@ -46,6 +46,12 @@ impl Home {
             };
             put(record(|b| put_group(b, &g)));
         }
+        if let Some(d) = &self.dropping {
+            let told = d.told.iter().map(|&group| DropStep::Told(group));
+            for step in core::iter::once(DropStep::Closed).chain(told).chain(d.gone.then_some(DropStep::Gone)) {
+                put(record(|b| put_drop(b, step)));
+            }
+        }
     }
 }
 
@@ -67,6 +73,9 @@ impl Own {
         }
         if self.incarnation != 0 {
             out.push((self.recovered, record(|b| put_recover(b, self.group, self.incarnation, &self.kept))));
+        }
+        if let Some(index) = self.closed {
+            out.push((index, record(|b| put_drop(b, DropStep::Closed))));
         }
     }
 }

@@ -2,8 +2,9 @@
 //! that turn a row red when switched off are named in
 //! `tests/home.rs`.
 
-use kernel::home::{moved, Applied, Home, Own};
+use kernel::home::{moved, Applied, Dropping, Home, Own};
 use kernel::members::{Fx, Machines, Opts, Roll, Who};
+use wire::system::DropStep::{Closed, Gone, Told};
 use wire::system::GroupKind;
 use wire::Refused;
 
@@ -68,6 +69,7 @@ pub const ROWS: Table = &[
     ("the_settings_and_the_version_are_the_latest_written", the_settings_and_the_version_are_the_latest_written),
     ("a_recover_of_the_home_group_raises_its_incarnation", a_recover_of_the_home_group_raises_its_incarnation),
     ("a_groups_own_records_keep_the_latest_with_their_index", a_groups_own_records_keep_the_latest_with_their_index),
+    ("a_drop_is_kept_step_by_step", a_drop_is_kept_step_by_step),
     ("the_home_groups_records_feed_both_tables", the_home_groups_records_feed_both_tables),
     ("a_record_that_does_not_read_changes_nothing", a_record_that_does_not_read_changes_nothing),
     ("the_records_in_force_make_the_tables_again", the_records_in_force_make_the_tables_again),
@@ -691,6 +693,25 @@ fn a_groups_own_records_keep_the_latest_with_their_index() -> Result<(), String>
     same("kept after a lower", o.kept(), &[B][..])
 }
 
+/// A drop is kept step by step, each once however often it is written, and
+/// group 1's line in its own log alone; the home log's is not its group's.
+fn a_drop_is_kept_step_by_step() -> Result<(), String> {
+    let mut h = founded(3)?;
+    same("none asked", h.dropping(), None)?;
+    for (at, step) in [(2, Closed), (3, Told(2)), (4, Told(1)), (5, Told(2)), (6, Closed)] {
+        same("what moved", apply(&mut h, at, &drop_step(step))?, Applied::Drop)?;
+        again(&h)?;
+    }
+    same("the groups told of", h.dropping(), Some(&Dropping { told: vec![1, 2], gone: false }))?;
+    apply(&mut h, 7, &drop_step(Gone))?;
+    same("gone", h.dropping().map(|d| d.gone), Some(true))?;
+    again(&h)?;
+    let (mut home, mut o) = (Own::new(0), Own::new(1));
+    same("the home log's line", own(&mut home, 2, &drop_step(Closed))?, Applied::Other)?;
+    same("a group's own", own(&mut o, 9, &drop_step(Closed))?, Applied::Drop)?;
+    same("closed", (home.closed(), o.closed()), (false, true))
+}
+
 /// The home log is also the home group's own: fed to both tables, each
 /// keeps what is its own.
 fn the_home_groups_records_feed_both_tables() -> Result<(), String> {
@@ -762,7 +783,9 @@ fn the_records_in_force_make_the_tables_again() -> Result<(), String> {
     said(5, version_taken(2))?;
     said(6, fold(4, 1))?;
     said(7, recover(1, 2, &[A, C]))?;
-    said(8, placement(&[A, B, C]))
+    said(8, placement(&[A, B, C]))?;
+    said(9, drop_step(Closed))?;
+    said(10, drop_step(Closed))
 }
 
 /// A long seeded run of group records of every kind, of groups with and

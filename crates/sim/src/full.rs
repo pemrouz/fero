@@ -1979,7 +1979,7 @@ impl FullWorld {
         self.counters.calls += 1;
         let fresh = if let Event::Fresh { resource } = &e { Some(self.commits(server, *resource)) } else { None };
         let opened = if let Event::Open { name, .. } = &e { Some(String::from(*name)) } else { None };
-        let closed = if let Event::Close { resource } = &e { Some(*resource) } else { None };
+        let closed = e.closes();
         let local = if let Event::Sub { message, .. } = &e { Some(message.to_vec()) } else { None };
         let took = matches!(e, Event::Take { .. });
         let filled = e.room().is_some();
@@ -2772,6 +2772,7 @@ pub(crate) fn line_call<'a>(e: &Event<'a>, room: &'a mut Vec<u8>) -> Option<Line
         Event::Listen { resource, on, fields } => LineCall::Listen { resource, on, fields },
         Event::Open { name, options } => LineCall::Open { name, options },
         Event::Close { resource } => LineCall::Close { resource },
+        Event::Dropped { resource } => LineCall::Dropped { resource },
         Event::Fresh { resource } => LineCall::Fresh { resource },
         Event::Step { resource, group, room: size, asks } => {
             LineCall::Step { resource, group, asks, buf: grown(room, size) }
@@ -2831,7 +2832,7 @@ fn kind_of(i: &NodeIn<'_>) -> u8 {
             LineCall::Take(_) => 11,
             LineCall::Listen { .. } => 12,
             LineCall::Read { .. } => 13,
-            LineCall::Open { .. } | LineCall::Close { .. } => 14,
+            LineCall::Open { .. } | LineCall::Close { .. } | LineCall::Dropped { .. } => 14,
             LineCall::Drain { .. } => 15,
             LineCall::Health(_) => 16,
             LineCall::Sub { .. } => 19,

@@ -65,7 +65,7 @@ use rule::rule;
 use wire::batch::HEAD;
 use wire::change::Type;
 use wire::num::len32;
-use wire::record::{Body, Ending};
+use wire::record::{Body, Ending, KIND_SYSTEM};
 use wire::Version;
 
 use crate::apply::{check_bare, check_head, kept, parts, version};
@@ -267,6 +267,7 @@ impl Group {
             }
             time.end = time.applied;
         });
+        self.shut.reset_end();
         self.count_reset(rows);
     }
 
@@ -325,6 +326,7 @@ impl Group {
             ties,
             fences,
             keeps_rows,
+            shut,
             ..
         } = self;
         let batch = match room.read(e.data) {
@@ -356,7 +358,12 @@ impl Group {
                 rows += 1;
                 continue;
             }
-            let Some((row, numbers, change)) = parts(&rec.body) else { continue };
+            let Some((row, numbers, change)) = parts(&rec.body) else {
+                if matches!(rec.body, Body::Skipped { kind: KIND_SYSTEM }) {
+                    shut.at_end(rec.bytes);
+                }
+                continue;
+            };
             let v = version(e.index, rec.seq);
             let slot = row.slot(mask).unwrap_or_default();
             seq.set_end(slot, seq.end(slot).max(rec.seq));

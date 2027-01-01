@@ -603,6 +603,8 @@ pub struct Node {
     /// handed home, each with its resource's number.
     pub(crate) reached: Vec<(u64, u64)>,
     pub(crate) lapse: crate::handoff::Lapse,
+    /// The tables being dropped (`drops.rs`).
+    pub(crate) drops: crate::drops::Drops,
 }
 
 impl Node {
@@ -706,6 +708,7 @@ impl Node {
             halves: BTreeMap::new(),
             reached: Vec::new(),
             lapse: crate::handoff::Lapse::default(),
+            drops: crate::drops::Drops::default(),
         };
         node.machines_known();
         node
@@ -917,6 +920,7 @@ impl Node {
             NodeIn::LinkDown { link } => {
                 self.links.down(*link);
                 self.gone(*link);
+                self.drops.left(*link);
                 // Its root calls: under `Threads::Group` the hub no longer
                 // routes their ends here (spec/SHELL.md 2.15).
                 if self.thread.is_some() {
@@ -944,6 +948,7 @@ impl Node {
                 self.drive.as_mut().expect(IN).tick(self.now);
                 self.grow.tick = true;
                 self.holders(out);
+                self.drop_looks(out);
                 self.machines.tick(self.now, &mut self.mfx);
                 self.pings(out);
                 self.directory_pings(out);
@@ -1204,6 +1209,10 @@ impl Node {
                 }
             }
         }
+        if group == 0 {
+            let led = h.leader.is_some();
+            self.drops.led(number, led, self.now);
+        }
         self.founded(number, group, fact, out);
         self.grow_fact((*id, group), fact);
         let mut lapsed = Vec::new();
@@ -1359,7 +1368,8 @@ impl Node {
             }
             said.clear();
             d.heard = said;
-            if !self.heals_step(&mut d, out) && quiet {
+            let healed = self.heals_step(&mut d, out);
+            if !(self.drops_step(&d, out) || healed) && quiet {
                 break;
             }
             self.seal(clock, out);
@@ -1489,6 +1499,7 @@ impl Node {
             || !self.later.is_empty()
             || !self.opens.named.is_empty()
             || !self.opens.said.is_empty()
+            || !self.drops.said.is_empty()
             || self.going.iter().any(|g| known(&g.0))
             || self.checks.wakes(known)
             || self.owing.iter().filter_map(|n| self.resources.get(n).map(|r| (n, r))).any(|(n, r)| {

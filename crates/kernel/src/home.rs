@@ -35,7 +35,7 @@ use alloc::vec::Vec;
 use rule::rule;
 use wire::answer::Run;
 use wire::num::{ix, ix64, len64};
-use wire::system::{Body, Gate, GroupKind, GroupRead, Ids, Members, Recover, System};
+use wire::system::{Body, DropStep, Gate, GroupKind, GroupRead, Ids, Members, Recover, System};
 use wire::{Reader, Refused};
 
 mod records;
@@ -105,6 +105,18 @@ pub enum Applied {
     Fold,
     /// A recover of the group: its incarnation and the copies kept.
     Recover,
+    /// A step of the resource's drop (spec/DROP.md 2).
+    Drop,
+}
+
+/// How far the resource's drop has come, as the home log says
+/// (spec/DROP.md 2).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Dropping {
+    /// Each other group that has closed, rising.
+    pub told: Vec<u16>,
+    /// Whether the store holds the resource's id as gone.
+    pub gone: bool,
 }
 
 /// One member of a resource, as its members record last said.
@@ -199,6 +211,8 @@ pub struct Home {
     /// Each peer some record has named preferred member, rising, with how
     /// many records name it now.
     prefers: Vec<(u64, u32)>,
+    /// Its drop, once asked.
+    dropping: Option<Dropping>,
 }
 
 impl PartialEq for Home {
@@ -211,6 +225,7 @@ impl PartialEq for Home {
             && self.runs == other.runs
             && self.version == other.version
             && self.groups == other.groups
+            && self.dropping == other.dropping
             && self.prefers.iter().filter(counted).eq(other.prefers.iter().filter(counted))
     }
 }
@@ -242,6 +257,12 @@ impl Home {
         // Every copy of every group keeps the home records: switched off,
         // the table keeps none.
         Ok(rule!("home-records.1", self.keep(index, record, &s), off = Applied::Nothing))
+    }
+
+    /// How far its drop has come, once one was asked.
+    #[must_use]
+    pub fn dropping(&self) -> Option<&Dropping> {
+        self.dropping.as_ref()
     }
 
     /// Group `group`'s record, if founding made one.
@@ -381,6 +402,7 @@ impl Home {
             + cap(&self.groups)
             + groups
             + cap(&self.prefers)
+            + self.dropping.as_ref().map_or(0, |d| cap(&d.told))
     }
 
     /// Group `group`'s record, if founding made one.
@@ -454,6 +476,19 @@ impl Home {
                 }
             }
             Body::Recover(r) if r.group == 0 => self.recover(r),
+            Body::Drop(step) => {
+                let d = self.dropping.get_or_insert_with(Dropping::default);
+                match *step {
+                    DropStep::Closed => {}
+                    DropStep::Told(group) => {
+                        if let Err(at) = d.told.binary_search(&group) {
+                            d.told.insert(at, group);
+                        }
+                    }
+                    DropStep::Gone => d.gone = true,
+                }
+                Applied::Drop
+            }
             // A group's own records, and a code a reader may skip.
             _ => Applied::Other,
         }
@@ -720,6 +755,10 @@ pub struct Own {
     incarnation: u64,
     recovered: u64,
     kept: Vec<u64>,
+    /// The index of the entry from which the group takes no ask: the
+    /// resource's drop (spec/DROP.md 2). The home group's is the home
+    /// table's.
+    closed: Option<u64>,
 }
 
 impl Own {
@@ -736,6 +775,7 @@ impl Own {
             incarnation: 0,
             recovered: 0,
             kept: Vec::new(),
+            closed: None,
         }
     }
 
@@ -787,6 +827,10 @@ impl Own {
                 self.kept.extend(r.kept.iter());
                 Applied::Recover
             }
+            Body::Drop(DropStep::Closed) if self.group != 0 => {
+                self.closed.get_or_insert(index);
+                Applied::Drop
+            }
             _ => Applied::Other,
         })
     }
@@ -803,6 +847,13 @@ impl Own {
     #[must_use]
     pub fn group(&self) -> u16 {
         self.group
+    }
+
+    /// Whether the group is closed by the resource's drop: one that is not
+    /// the home group.
+    #[must_use]
+    pub fn closed(&self) -> bool {
+        self.closed.is_some()
     }
 
     /// The stored placement, in its order; empty before one.

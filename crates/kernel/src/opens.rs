@@ -34,11 +34,11 @@ use crate::node::{Fact, Node, NodeOut, IN};
 pub struct StoreAsk {
     /// The open's number, which the answer names.
     pub resource: u64,
-    /// [`WRITE`], [`CREATE`], [`KEEP`] or [`GIVE`].
+    /// [`WRITE`] to [`FREE`].
     pub form: u8,
     /// The name.
     pub name: String,
-    /// The candidate, or the id to keep.
+    /// The candidate, or the table's id.
     pub id: [u8; 16],
 }
 
@@ -53,6 +53,13 @@ pub const KEEP: u8 = 3;
 /// Let the group go (spec/DISK.md 2.14), then ask for its table again as
 /// [`WRITE`] does, and answered as that.
 pub const GIVE: u8 = 4;
+/// Mark the id gone in the store, for good (spec/DROP.md 4); answered with
+/// it once the mark is there.
+pub const MARK: u8 = 5;
+/// Look whether the id is marked gone; answered with it, or with 0.
+pub const LOOK: u8 = 6;
+/// Free the files of the table, closed here and gone; not answered.
+pub const FREE: u8 = 7;
 
 /// Where a resource's founding stands on the home group's Node.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -148,6 +155,11 @@ impl Opens {
     /// boot said.
     pub(crate) fn holds(&mut self, name: &str, dir: Dir) {
         self.known.entry(String::from(name)).or_insert((dir, Held::Nothing)).0 = dir;
+    }
+
+    /// The table `name` is gone: the next open of it finds nothing here.
+    pub(crate) fn forget(&mut self, name: &str) {
+        self.known.remove(name);
     }
 
     /// Whether a check of `name` with field 3 `id` (zero for none) comes
@@ -274,6 +286,10 @@ impl Node {
             }
             return;
         }
+        if matches!(form, MARK | LOOK) {
+            self.drop_stored(number, form, id);
+            return;
+        }
         // The home group's Node kept the id it founded: the open may
         // answer, and a reopen opens at once.
         if let Some(r) =
@@ -334,6 +350,11 @@ impl Node {
                 assert!(a != crate::home::Applied::Again, "{again} (spec/HEAL.md 2.2)");
             }
             homes.own[ix64(u64::from(group & 1))].apply(index, rec).expect(bad);
+        }
+        let of = ix64(u64::from(group & 1));
+        if if group == 0 { homes.home.dropping().is_some() } else { homes.own[of].closed() } {
+            r.groups[of].as_mut().expect(crate::resource::HELD).g.shut();
+            self.drops.seen(number);
         }
         r.hears();
         self.grow_records(number, group, index);
@@ -410,7 +431,8 @@ impl Node {
     /// starts when the dir did not hold its id; a close drops its name
     /// from those held (HEAL 2.13). The name goes at the close alone, so a
     /// check the links route here while an open is on its way is early.
-    pub(crate) fn front_called(&mut self, open: Option<(&str, &[u8])>, close: Option<u64>, out: &mut NodeOut) {
+    /// A table that was dropped is forgotten too, when `gone`.
+    pub(crate) fn front_called(&mut self, open: Option<(&str, &[u8])>, close: Option<(u64, bool)>, out: &mut NodeOut) {
         if let Some((name, options)) = open {
             if self.opens.numbered.values().any(|n| n == name) {
                 return;
@@ -424,10 +446,13 @@ impl Node {
                 self.opens.held.insert(String::from(name), id);
             }
         }
-        if let Some(number) = close {
+        if let Some((number, gone)) = close {
             if let Some(name) = self.opens.numbered.remove(&number) {
                 self.opens.held.remove(&name);
                 self.opens.waiting.remove(&number);
+                if gone {
+                    self.opens.forget(&name);
+                }
             }
         }
     }

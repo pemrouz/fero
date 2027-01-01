@@ -90,6 +90,9 @@ pub struct Group {
     /// How often what the judge reads changed otherwise than by a record: a
     /// batch dropped, or a lapse fed (`check.rs`).
     pub(crate) shifts: u64,
+    /// Whether the group takes no ask: its table is being dropped
+    /// (`drops.rs`).
+    pub(crate) shut: crate::drops::Shut,
     /// Whether the last question of a step stood (`step.rs`, "Behind").
     pub(crate) stood: bool,
     /// The rows' ends: the side table, the leader's heap and W
@@ -158,6 +161,7 @@ impl Group {
             lapses: Lapses::default(),
             whole: Whole::default(),
             shifts: 0,
+            shut: crate::drops::Shut::default(),
             stood: false,
             expiry: Expiry::new(place_key(&o.key)),
             ties: Ties::new(place_key(&o.key)),
@@ -225,6 +229,9 @@ impl Group {
     /// not give: the caller's fault.
     pub fn step_held(&mut self, c: &mut Chunks, i: Input<'_>, held: &dyn Held, fx: &mut Effects) {
         fx.clear();
+        if self.is_shut() && self.refused(&i, fx) {
+            return;
+        }
         match i {
             Input::Asks(asks) => self.asks(c, asks, held, fx),
             Input::Call(call) => self.call(&call, fx),

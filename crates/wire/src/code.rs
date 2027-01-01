@@ -22,6 +22,8 @@ pub const BAD_ARG: u8 = 7;
 pub const FIELD_TTL: u8 = 8;
 /// `too-large`: a write no batch takes (`links.4`).
 pub const TOO_LARGE: u8 = 11;
+/// `bad-name`: a name that is not the caller's to use.
+pub const BAD_NAME: u8 = 6;
 /// `bad-path`: a key whose row has more or fewer steps than its resource's
 /// rows (`resource-shape.1`).
 pub const BAD_PATH: u8 = 4;

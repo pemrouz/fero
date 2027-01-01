@@ -16,7 +16,7 @@ const C: &str = "10.0.0.3:4000";
 
 /// [`applied`], one more write to group 0 logged and not answered, and the
 /// table then lost to the server at `holder`: what the loss sent.
-fn lost(holder: &str) -> (T, Vec<Sent>) {
+pub(super) fn lost(holder: &str) -> (T, Vec<Sent>) {
     let mut t = applied();
     assert_eq!(t.send(1, &[w(1, 0, 2)]), []);
     t.take(1 << 16);

@@ -131,6 +131,11 @@ pub enum LineCall<'a> {
         /// The resource's number.
         resource: u64,
     },
+    /// Call 8: close a resource whose table was dropped (kind 17).
+    Dropped {
+        /// The resource's number.
+        resource: u64,
+    },
     /// Call 9: a fresh point of a resource (server/DESIGN.md 2.13).
     Fresh {
         /// The resource's number.
@@ -166,6 +171,7 @@ impl LineCall<'_> {
             LineCall::Listen { resource, on, fields } => Event::Listen { resource: *resource, on: *on, fields },
             LineCall::Open { name, options } => Event::Open { name, options },
             LineCall::Close { resource } => Event::Close { resource: *resource },
+            LineCall::Dropped { resource } => Event::Dropped { resource: *resource },
             LineCall::Fresh { resource } => Event::Fresh { resource: *resource },
             LineCall::Step { resource, group, asks, buf } => {
                 Event::Step { resource: *resource, group: *group, room: len64(buf), asks }
@@ -195,7 +201,11 @@ impl Node {
             self.thread.is_none()
                 || !matches!(
                     call,
-                    LineCall::Take(_) | LineCall::Open { .. } | LineCall::Close { .. } | LineCall::Fresh { .. }
+                    LineCall::Take(_)
+                        | LineCall::Open { .. }
+                        | LineCall::Close { .. }
+                        | LineCall::Dropped { .. }
+                        | LineCall::Fresh { .. }
                 ),
             "kernel: a take, an open, a close or a fresh point on a thread of `Threads::Group` is the caller's fault: \
              the hub hands form 12, 10 or 11 in its place (spec/SHELL.md 2.15)"
@@ -212,7 +222,7 @@ impl Node {
             // A close of an open that waits for its id drops its opener
             // (spec/HEAL.md 2.3, "The wait"), as the hub's line does.
             LineCall::Close { resource } if self.opens.waiting.remove(resource).is_some() => {}
-            LineCall::Close { resource } => self.close(*resource, out),
+            LineCall::Close { resource } | LineCall::Dropped { resource } => self.close(*resource, out),
             LineCall::Fresh { resource } => out.line = self.fresh(*resource, out),
             LineCall::Step { resource, group, asks, buf } => {
                 out.line = self.questions((*resource, *group), asks, buf, out);
@@ -307,6 +317,7 @@ impl Node {
             let body = rd.take(u64::from(len)).expect(bad);
             count += 1;
             match verb {
+                ASK if wire::system::is_system_ask(body) => self.system_ask_in(LOCAL | link, flags, body, out),
                 ASK => {
                     assert!(flags & !flags_named(ASK).expect("ASK names its flags") == 0, "{bad}: flags {flags:#x}");
                     let a = read_ask(flags, body, &mut self.keys).unwrap_or_else(|r| panic!("{bad}: {r:?}"));
@@ -480,6 +491,9 @@ impl Node {
         let home = only != Some(1);
         let gate = home && self.home_gate(number, id, name, options, founds);
         self.resources.get_mut(&number).expect(crate::node::IN).unheard = gate;
+        if home {
+            self.drops.led(number, false, self.now);
+        }
         // A copy of each group starts (spec/SHELL.md 2.6).
         self.drive.as_mut().expect(crate::node::IN).open(id, only, (gate, founds && home), [0; 2]);
         self.announce_opened(number, out);
@@ -526,6 +540,7 @@ impl Node {
         self.lapse_closed(number);
         self.sessions_closed(number);
         self.space_closed(number);
+        self.drop_closed(number, (&r.name, r.id, r.groups[0].is_some()), out);
         self.drive.as_mut().expect(crate::node::IN).close(r.id);
     }
 
@@ -882,6 +897,9 @@ impl Node {
             });
         }
         self.opens.said(&mut items);
+        for number in core::mem::take(&mut self.drops.said) {
+            item(&mut items, item::DROPPED, |b| put_varint(b, number));
+        }
         // Kind 2: each call whose resource's kind 10 has gone, the link as
         // Node names it, then the whole `ASK` message.
         let mut going = core::mem::take(&mut self.going);

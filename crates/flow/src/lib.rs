@@ -69,7 +69,7 @@ use alloc::vec::Vec;
 use core::cell::Cell;
 
 use rule::rule;
-use wire::flow::{At, Until, BAD_CURSOR, LOG, LOG_READ, MOVED, ONE_READ, PARTITION, RETRY, STATE, WHOLE};
+use wire::flow::{At, Until, BAD_CURSOR, LOG, LOG_READ, ONE_READ, PARTITION, RETRY, STATE, WHOLE};
 use wire::num::{ix, len64};
 use wire::slot::SLOTS;
 use wire::value::Keys;
@@ -234,12 +234,13 @@ pub enum Input<'a> {
     /// its first is the reader's window, each later one frees bytes.
     Credit { link: LinkId, sub: u64, bytes: u64 },
     /// The group's rows stand still here from now on: the server at `to`
-    /// serves them (spec/DISK.md 2.6). Each remote subscription of it ends
-    /// `moved` there; a local one stays, with the rows it has.
-    Moved { group: GroupNo, to: &'a str },
-    /// A remote link's `SUB`, numbered `sub`, of such a group: it ends
-    /// `moved` to `to`.
-    SubMoved { link: LinkId, sub: u64, group: GroupNo, to: &'a str },
+    /// serves them (spec/DISK.md 2.6), or, `dropped`, its table is being
+    /// dropped (spec/DROP.md 2). Each remote subscription of it ends with
+    /// `code`, `moved` there; a local one stays, with the rows it has.
+    Over { group: GroupNo, code: u8, to: Option<&'a str> },
+    /// A remote link's `SUB`, numbered `sub`, of such a group: it ends with
+    /// `code`.
+    SubOver { link: LinkId, sub: u64, group: GroupNo, code: u8, to: Option<&'a str> },
 }
 
 /// Counts the counted pins read (client DESIGN 5.5).
@@ -681,28 +682,28 @@ impl Links {
             }
             Input::Go { link } => self.go(link, fx),
             Input::Credit { link, sub, bytes } => self.credit(link, sub, bytes),
-            Input::Moved { group, to } => {
+            Input::Over { group, code, to } => {
                 let of = |(at, s): (&(LinkId, u64), &Sub)| {
                     (s.group == group && !at.0.local && s.state != State::Ending).then_some(*at)
                 };
                 let subs: Vec<(LinkId, u64)> = self.subs.iter().filter_map(of).collect();
                 for (link, sub) in subs {
-                    self.moved(link, sub, group, to);
+                    self.over(link, sub, group, code, to);
                 }
             }
-            Input::SubMoved { link, sub, group, to } => self.moved(link, sub, group, to),
+            Input::SubOver { link, sub, group, code, to } => self.over(link, sub, group, code, to),
         }
     }
 
-    /// Remote subscription `sub` ends `moved` to `to`, one live under its
+    /// Remote subscription `sub` ends with `code`, one live under its
     /// number dropped. A link past its cap takes no `END` but its own.
-    fn moved(&mut self, link: LinkId, sub: u64, group: GroupNo, to: &str) {
+    fn over(&mut self, link: LinkId, sub: u64, group: GroupNo, code: u8, to: Option<&str>) {
         if self.links.get(&link).is_some_and(|l| l.closing) {
             return;
         }
         self.drop_sub(link, sub);
         self.ending(link, sub, group);
-        self.queue_end(link, sub, MOVED, Some(to), None);
+        self.queue_end(link, sub, code, to, None);
     }
 
     /// Form 14: the link is framed again, and each subscription of it that

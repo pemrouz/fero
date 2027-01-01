@@ -56,8 +56,13 @@ pub enum Call {
         /// Its options.
         options: Vec<u8>,
     },
-    /// Call 9: a close.
+    /// Call 8: a close.
     Close {
+        /// The resource's number.
+        resource: u64,
+    },
+    /// Call 8: a close of a table that was dropped.
+    Dropped {
         /// The resource's number.
         resource: u64,
     },
@@ -95,6 +100,7 @@ impl Call {
             Event::Listen { resource, on, fields } => Call::Listen { resource, on, fields: fields.to_vec() },
             Event::Open { name, options } => Call::Open { name: name.into(), options: options.to_vec() },
             Event::Close { resource } => Call::Close { resource },
+            Event::Dropped { resource } => Call::Dropped { resource },
             Event::Fresh { resource } => Call::Fresh { resource },
             Event::Step { resource, group, asks, .. } => Call::Step { resource, group, asks: asks.to_vec(), room },
             _ => return None,
@@ -116,6 +122,7 @@ impl Call {
             Call::Listen { resource, on, fields } => Event::Listen { resource: *resource, on: *on, fields },
             Call::Open { name, options } => Event::Open { name, options },
             Call::Close { resource } => Event::Close { resource: *resource },
+            Call::Dropped { resource } => Event::Dropped { resource: *resource },
             Call::Fresh { resource } => Event::Fresh { resource: *resource },
             Call::Step { resource, group, asks, room } => {
                 Event::Step { resource: *resource, group: *group, room: asked(room), asks }
@@ -139,6 +146,7 @@ impl Call {
             Call::Listen { resource, on, fields } => LineCall::Listen { resource: *resource, on: *on, fields },
             Call::Open { name, options } => LineCall::Open { name, options },
             Call::Close { resource } => LineCall::Close { resource: *resource },
+            Call::Dropped { resource } => LineCall::Dropped { resource: *resource },
             Call::Fresh { resource } => LineCall::Fresh { resource: *resource },
             Call::Step { resource, group, asks, room } => {
                 LineCall::Step { resource: *resource, group: *group, asks, buf: room.bytes_mut() }
@@ -157,7 +165,7 @@ impl Call {
             | Call::Sub { message: b, .. }
             | Call::Listen { fields: b, .. }
             | Call::Open { options: b, .. } => (None, b),
-            Call::Close { .. } | Call::Fresh { .. } => (None, Vec::new()),
+            Call::Close { .. } | Call::Dropped { .. } | Call::Fresh { .. } => (None, Vec::new()),
         }
     }
 }

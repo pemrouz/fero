@@ -56,6 +56,7 @@ pub(crate) struct Grow {
     words: Words,
     /// None under `Dials::members_vote`, where no heal is made.
     opts: Option<Opts>,
+    tick_ms: u64,
     /// Whether the step is a tick, until the step's first look at the heals.
     pub(crate) tick: bool,
     /// The groups whose copy this server makes, once its home record is
@@ -78,7 +79,7 @@ impl Grow {
             again_ms: tick.saturating_mul(AGAIN_TICKS),
             won_ms: tick.saturating_mul(crate::consensus::ELECTION_TICK),
         };
-        Grow { opts: (!dials.members_vote).then_some(opts), ..Grow::default() }
+        Grow { opts: (!dials.members_vote).then_some(opts), tick_ms: tick, ..Grow::default() }
     }
 
     /// A follower's answer at `now` to a copy this Node leads
@@ -91,6 +92,16 @@ impl Grow {
             Some(index) => h.heal.answer(from, index, false, now),
             None => h.heal.refused(from, false, now),
         }
+    }
+
+    /// How long what a group asks of its home waits before it is asked
+    /// again, and a Raft tick.
+    pub(crate) fn again_ms(&self) -> u64 {
+        self.tick_ms.saturating_mul(AGAIN_TICKS)
+    }
+
+    pub(crate) fn tick_ms(&self) -> u64 {
+        self.tick_ms
     }
 
     /// Every heal of resource `id`, or every heal, is due.
@@ -217,6 +228,9 @@ impl Node {
         let homes = r.homes.get_or_insert_with(|| alloc::boxed::Box::new(crate::opens::Homes::new()));
         for rec in crate::opens::records(records) {
             homes.home.apply(index, rec).expect("kernel: a home record handed over reads (spec/HEAL.md 2.2)");
+        }
+        if homes.home.dropping().is_some() {
+            self.drops.seen(number);
         }
         r.hears();
         let id = r.id;
@@ -350,7 +364,7 @@ impl Node {
     /// under `group`, sent as a kind 6 ask on the member link of the
     /// server known to lead it, or else dropped; its heal asks again after
     /// `again` (spec/HEAL.md 2.5).
-    fn home_ask(&mut self, number: u64, record: &[u8], out: &mut NodeOut) {
+    pub(crate) fn home_ask(&mut self, number: u64, record: &[u8], out: &mut NodeOut) {
         let Some(r) = self.resources.get(&number) else { return };
         let id = r.id;
         let Some(h) = r.groups[0].as_ref() else {
@@ -374,18 +388,23 @@ impl Node {
         let mut msg = core::mem::take(&mut self.msg);
         msg.clear();
         let body = record_body(record);
-        put_system_ask_of(&mut msg, n, &id, self.grow.opts.map_or(0, |o| o.again_ms), body)
+        put_system_ask_of(&mut msg, n, &id, self.grow.again_ms(), body)
             .expect("kernel: a group record's ask fits its length field");
         self.send(to, &msg, out);
         self.msg = msg;
     }
 
-    /// A member's kind 6 ask on `link` (SHAPES 7.5): its group record
-    /// into the home group's next batch while this Node leads it, answered
+    /// A kind 6 ask on `link` (SHAPES 7.5). A client's or the line's is a
+    /// drop's (`drops.rs`). A member's is a record of its group: into the
+    /// home group's next batch while this Node leads it, answered
     /// `done` then; else `moved` to the leader known, or `no-leader`; a
     /// resource not open here, `retry`. It is never forwarded again.
     pub(crate) fn system_ask_in(&mut self, link: u32, flags: u8, body: &[u8], out: &mut NodeOut) {
         let a = system_ask(flags, body).expect("kernel: a kept ask reads, as it did at the frame");
+        if self.links.role(link) != Some(wire::link::Role::Member) {
+            self.drop_asked(link, a.ask, &a.resource, out);
+            return;
+        }
         let Some(r) = self.ids.get(&a.resource).and_then(|n| self.resources.get(n)) else {
             self.answer_code(link, a.ask, RETRY, None, out);
             return;
@@ -406,7 +425,7 @@ impl Node {
     /// round's seal, so nothing is judged into a system batch (a system
     /// batch holds nothing else). `placing` when it is the group's own
     /// placement, whose heal waits for its index. Whether it waits.
-    fn put_records(&mut self, key: Key, bytes: &[u8], placing: bool) -> bool {
+    pub(crate) fn put_records(&mut self, key: Key, bytes: &[u8], placing: bool) -> bool {
         if self.led(key).is_none() {
             return false;
         }

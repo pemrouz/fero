@@ -26,8 +26,8 @@ pub use records::{placement, record, settings_taken, version, version_taken};
 pub use rule::plants::{hold, same, Table};
 use wire::answer::Run;
 use wire::system::{
-    put_fold, put_group, put_members, put_recover, put_settings, put_slot_table, Gate, GroupKind, GroupRecord, Member,
-    Settings,
+    put_drop, put_fold, put_group, put_members, put_recover, put_settings, put_slot_table, DropStep, Gate, GroupKind,
+    GroupRecord, Member, Settings,
 };
 
 /// Five machines' peer ids, rising: A is the lowest.
@@ -159,6 +159,13 @@ pub fn even_slots(groups: u16) -> Vec<u8> {
 pub fn fold(schedule: u64, fold: u64) -> Vec<u8> {
     let mut body = Vec::new();
     put_fold(&mut body, schedule, fold);
+    record(&body)
+}
+
+/// A step of the resource's drop.
+pub fn drop_step(step: DropStep) -> Vec<u8> {
+    let mut body = Vec::new();
+    put_drop(&mut body, step);
     record(&body)
 }
 

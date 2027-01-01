@@ -25,7 +25,7 @@ use alloc::vec::Vec;
 use flow::{Ask, Cause, Effect, GroupNo, GroupOpts as FlowOpts, Input as FlowIn, LinkId, Took};
 use rule::rule;
 use wire::batch::Checked;
-use wire::flow::{put_end, At, Places, BACKPRESSURE};
+use wire::flow::{put_end, At, Places, BACKPRESSURE, DROPPED, MOVED};
 use wire::frame::{self, END, MESSAGE_HEAD, SUB};
 use wire::line::item;
 use wire::num::{ix, ix64, len64, put_varint};
@@ -293,11 +293,15 @@ impl Node {
             // A table another server holds is read there (spec/DISK.md 2.6),
             // or here from the rows followed, but for a fresh read (2.13).
             let group = self.named(&s);
-            let number = self.ids.get(&s.resource).filter(|_| s.fresh || group.res == 0);
-            let to = number.and_then(|&n| self.holder_of(n)).and_then(|h| self.moved_to(h)).map(String::from);
-            if let Some(to) = &to {
+            let number = self.ids.get(&s.resource).copied();
+            let held = number.filter(|_| s.fresh || group.res == 0).and_then(|n| self.holder_of(n));
+            let to = held.and_then(|h| self.moved_to(h)).map(String::from);
+            // One that is dropped is read nowhere (spec/DROP.md 2).
+            let dead = self.drops.dead(number, &s.resource);
+            if to.is_some() || dead {
                 self.feeds.remove(&(link, s.sub));
-                self.flow.step(FlowIn::SubMoved { link: remote(link), sub: s.sub, group, to }, &mut self.ffx);
+                let (code, to) = if dead { (DROPPED, None) } else { (MOVED, to.as_deref()) };
+                self.flow.step(FlowIn::SubOver { link: remote(link), sub: s.sub, group, code, to }, &mut self.ffx);
                 self.flowed(None, false);
             } else if !s.fresh || !self.fresh_sub(link, &s, body, out) {
                 self.serve(remote(link), s);
@@ -313,13 +317,20 @@ impl Node {
     /// each remote subscription of it, and each fresh read that waits, goes
     /// to the live server at `holder`, when that is one (spec/DISK.md 2.6).
     pub(crate) fn subs_moved(&mut self, number: u64, holder: &str, out: &mut NodeOut) {
-        let Some(to) = self.moved_to(holder) else { return };
+        if let Some(to) = self.moved_to(holder).map(String::from) {
+            self.subs_over(number, MOVED, Some(&to), out);
+        }
+    }
+
+    /// Each remote subscription of the table numbered `number`, and each
+    /// fresh read that waits, ends with `code`.
+    pub(crate) fn subs_over(&mut self, number: u64, code: u8, to: Option<&str>, out: &mut NodeOut) {
         for group in (0..2).map(|g| group_no(number, g)) {
-            self.flow.step(FlowIn::Moved { group, to }, &mut self.ffx);
+            self.flow.step(FlowIn::Over { group, code, to }, &mut self.ffx);
         }
         self.feeds.retain(|k, f| k.0 == LOCAL_LINK || f.resource != number);
         self.ffx.clear();
-        self.rounds_over(number, None, Some(to), out);
+        self.rounds_over(number, None, to, out);
     }
 
     /// The `SUB` `s`, that came on `link`, to `flow`. It ends the feed its

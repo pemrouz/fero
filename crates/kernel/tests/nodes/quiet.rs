@@ -30,7 +30,7 @@ const SESSIONS: &str = "#sessions";
 const LINK: u32 = 100;
 
 /// A client's link, on the server a row writes to.
-const CLIENT: u32 = 500;
+pub(super) const CLIENT: u32 = 500;
 
 /// `election.ms`, ten Raft ticks of 1 ms.
 const E: u64 = 10;
@@ -44,19 +44,21 @@ fn dials(ping_ms: u64) -> kernel::Dials {
 enum In {
     Frame(u32, Vec<u8>),
     Durable(u64),
+    /// The store's answer: a resource, the form and an id.
+    Store(u64, u8, [u8; 16]),
 }
 
 /// Three Nodes and what is on its way to each.
-struct C {
-    nodes: Vec<(Node, Tape, NodeOut)>,
+pub(super) struct C {
+    pub(super) nodes: Vec<(Node, Tape, NodeOut)>,
     queue: VecDeque<(usize, In)>,
-    now: u64,
+    pub(super) now: u64,
     /// Whether a server is cut off: its frames go nowhere and none reach it.
-    cut: [bool; 3],
+    pub(super) cut: [bool; 3],
     /// The last row each server handed out, marked durable in its turn.
     marks: [u64; 3],
     /// The resource number `NAME` has on each server.
-    res: u64,
+    pub(super) res: u64,
     /// The verbs each server sent on its member links since the last
     /// [`C::mark`].
     sent: [Vec<u8>; 3],
@@ -70,11 +72,13 @@ struct C {
     /// How far ahead of the others' each server's wall clock runs, in
     /// milliseconds.
     ahead: [u64; 3],
+    /// What a table's drop gave (`drop.rs`).
+    pub(super) drops: super::drop::Seen,
 }
 
 impl C {
     /// Three servers, linked, `NAME` open on each, ping every `ping_ms`.
-    fn new(ping_ms: u64) -> C {
+    pub(super) fn new(ping_ms: u64) -> C {
         C::made(ping_ms, false)
     }
 
@@ -113,6 +117,7 @@ impl C {
             deaf: None,
             parts: false,
             ahead: [0; 3],
+            drops: super::drop::Seen::default(),
         };
         c.all_tick();
         for n in 0..3 {
@@ -133,10 +138,13 @@ impl C {
 
     /// One input to server `n`, its frames put on their way and its rows
     /// flushed.
-    fn step(&mut self, n: usize, input: NodeIn<'_>) {
+    pub(super) fn step(&mut self, n: usize, input: NodeIn<'_>) {
         let (node, tape, out) = &mut self.nodes[n];
         node.step(input, tape, out);
         tape.buf.clear();
+        for (resource, form, id) in self.drops.saw(n, out) {
+            self.queue.push_back((n, In::Store(resource, form, id)));
+        }
         for (link, f) in &out.frames {
             let Some(to) = link.checked_sub(LINK).and_then(|k| usize::try_from(k).ok()).filter(|&k| k < 3) else {
                 continue;
@@ -167,7 +175,7 @@ impl C {
     }
 
     /// Every input on its way, and the ones they make.
-    fn carry(&mut self) {
+    pub(super) fn carry(&mut self) {
         let mut most = 100_000;
         while let Some((n, i)) = self.queue.pop_front() {
             match i {
@@ -178,6 +186,7 @@ impl C {
                 }
                 In::Frame(link, bytes) => self.step(n, NodeIn::Frame { link, bytes: &bytes }),
                 In::Durable(chain) => self.step(n, NodeIn::Durable { chain }),
+                In::Store(resource, form, id) => self.step(n, NodeIn::Store { resource, form, id }),
             }
             most -= 1;
             assert!(most > 0, "the cluster never went still");
@@ -193,7 +202,7 @@ impl C {
     }
 
     /// A tick each millisecond up to `ms` past now, each carried.
-    fn run(&mut self, ms: u64) {
+    pub(super) fn run(&mut self, ms: u64) {
         for _ in 0..ms {
             self.now += 1;
             self.all_tick();
@@ -202,7 +211,7 @@ impl C {
     }
 
     /// Runs until `done` holds, at most `ms`; whether it held.
-    fn until(&mut self, ms: u64, done: impl Fn(&C) -> bool) -> bool {
+    pub(super) fn until(&mut self, ms: u64, done: impl Fn(&C) -> bool) -> bool {
         for _ in 0..ms {
             if done(self) {
                 return true;
@@ -217,7 +226,7 @@ impl C {
     }
 
     /// The server whose copy of group `g` leads, if one does and is not cut off.
-    fn leader(&self, g: u16) -> Option<usize> {
+    pub(super) fn leader(&self, g: u16) -> Option<usize> {
         (0..3).find(|&n| !self.cut[n] && self.node(n).copy(self.res, g).is_some_and(|v| v.leads))
     }
 
@@ -262,15 +271,20 @@ impl C {
         self.node(n).copy(self.res, g).map_or(0, |v| v.commit)
     }
 
-    /// Server `n`'s fresh points that ended since the last take: each its
-    /// number and whether it was reached.
-    fn ended(&mut self, n: usize) -> Vec<(u64, bool)> {
+    /// What server `n`'s main thread takes.
+    pub(super) fn take(&mut self, n: usize) -> Vec<(u8, Vec<u8>)> {
         let mut buf = vec![0; 1 << 16];
         let (node, tape, out) = &mut self.nodes[n];
         node.step(NodeIn::Line(LineCall::Take(&mut buf)), tape, out);
         tape.buf.clear();
         buf.truncate(usize::try_from(out.line).unwrap());
-        let ended = items(&buf).into_iter().filter(|i| i.0 == 12);
+        items(&buf)
+    }
+
+    /// Server `n`'s fresh points that ended since the last take: each its
+    /// number and whether it was reached.
+    fn ended(&mut self, n: usize) -> Vec<(u64, bool)> {
+        let ended = self.take(n).into_iter().filter(|i| i.0 == 12);
         ended.map(|(_, b)| (u64::from(b[0]), b[1] == 0)).collect()
     }
 }

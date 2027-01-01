@@ -5,6 +5,7 @@
 
 mod call;
 mod check;
+mod drop;
 mod follow;
 mod fresh;
 mod give;

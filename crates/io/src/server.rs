@@ -633,7 +633,7 @@ impl Server {
     #[must_use]
     pub fn call(&self, call: Call) -> Answer {
         let name = if let Call::Open { name, .. } = &call { Some(name.clone()) } else { None };
-        if let Call::Close { resource } = &call {
+        if let Call::Close { resource } | Call::Dropped { resource } = &call {
             self.opened.lock().unwrap_or_else(PoisonError::into_inner).names.remove(resource);
         }
         let a = if let Some(h) = &self.hub {

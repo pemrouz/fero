@@ -762,18 +762,14 @@ impl Hub {
             | Event::Listen { resource, .. }
             | Event::Fresh { resource }
             | Event::Step { resource, .. } => Some(*resource),
-            Event::Close { resource } if !line.waits(*resource) => Some(*resource),
-            _ => None,
+            _ => e.closes().filter(|&n| !line.waits(n)),
         };
         let threads = named.map(|n| line.router.threads(n));
         if threads == Some(None) {
             At { env, k, relay, opening: None, change: None }.record(call, input, &[]);
             return k.whole(e, buf);
         }
-        let closed = match (e, threads) {
-            (Event::Close { resource }, Some(Some(threads))) => Some((*resource, threads)),
-            _ => None,
-        };
+        let closed = e.closes().zip(threads.flatten());
         if call == TAKE {
             k.forget_born(&line.router);
         }

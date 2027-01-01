@@ -47,7 +47,7 @@ use rule::rule;
 use wire::answer::{put_answer, put_check_answer, put_granted, Answer as Said, Group as CheckGroup, Member, Run};
 use wire::answer::{Grant, DONE, NO_LEADER_HINT, WRONG_CLUSTER};
 use wire::ask::{ask as read_ask, Ask, AskKind, AskParts, Item};
-use wire::code::{BAD_PATH, METHODS_ONLY, RETRY};
+use wire::code::{BAD_PATH, DROPPED, METHODS_ONLY, RETRY};
 use wire::frame::{self, ANSWER, ASK, CAP, CREDIT, END, HEAD, SUB};
 use wire::line::call::OPEN;
 use wire::line::item;
@@ -222,6 +222,31 @@ impl Node {
         Said { moved_to: to, retry_after: wait, ..said(ask, code) }
     }
 
+    /// The ask `(link, number)` of a table lost: the client goes to the
+    /// server that holds it, if one lives (spec/DISK.md 2.6), but for one
+    /// that can be answered `here` while the table is followed (2.13).
+    /// Whether it was answered so.
+    pub(crate) fn lost_says(
+        &mut self,
+        number: u64,
+        (link, ask): (u32, u64),
+        here: bool,
+        owed: bool,
+        out: &mut NodeOut,
+    ) -> bool {
+        let lost = self.resources[&number].lost.as_ref();
+        let Some(l) = lost.filter(|l| !here || !l.goes_on()) else { return false };
+        let on = l.goes_on();
+        let holder = self.holder_of(number).map(String::from);
+        let said = match holder.as_deref() {
+            Some(holder) => self.sent_on(ask, holder, on),
+            None if on => coming(ask),
+            None => said(ask, NO_LEADER),
+        };
+        self.answer_with(link, &said, owed.then_some(number), None, out);
+        true
+    }
+
     /// Group `group` of the resource numbered `number` judges `asks`, and
     /// their answers go out; `open` is as [`Node::step_judged`]'s. An ask
     /// that does not fit what is left of the open batch stops the step
@@ -261,8 +286,11 @@ impl Node {
             }),
             None => self.ids.get(&a.resource).copied(),
         };
+        let dead = self.drops.dead(found, &a.resource);
         let Some(number) = found else {
-            if self.early(link, a) {
+            if dead {
+                self.answer_code(link, a.ask, DROPPED, None, out);
+            } else if self.early(link, a) {
                 // An open that waits for a table a live server holds sends
                 // the client there (spec/DISK.md 2.10).
                 let holder: String = a.check.and_then(|c| self.opens.holder(c.name)).unwrap_or_default().into();
@@ -273,22 +301,26 @@ impl Node {
             return;
         };
         let owed = a.check.is_some();
-        // A table lost: the client goes to the server that holds it, if one
-        // lives (spec/DISK.md 2.6). One followed is open here: its check is
-        // answered and its root calls run, the app's own asks go to the
-        // holder from here (2.13; step 6), and a client's go there straight.
+        // One followed is open here: its check is answered and its root calls
+        // run, and the app's own asks go to the holder from here (2.13; step
+        // 6).
         let root = a.kind == AskKind::Call && a.rows.slot(SLOT_MASK).is_none();
         let here = link & LOCAL != 0 || a.kind == AskKind::Hint || root;
+        if self.lost_says(number, (link, a.ask), here, owed, out) {
+            return;
+        }
         let r = &self.resources[&number];
-        if let Some(l) = r.lost.as_ref().filter(|l| !here || !l.goes_on()) {
-            let on = l.goes_on();
-            let holder = self.holder_of(number).map(String::from);
-            let said = match holder.as_deref() {
-                Some(holder) => self.sent_on(a.ask, holder, on),
-                None if on => coming(a.ask),
-                None => said(a.ask, NO_LEADER),
-            };
-            self.answer_with(link, &said, owed.then_some(number), None, out);
+        // One that is being dropped. An ask that names no id is a new open's:
+        // it waits for the table to be gone (spec/DROP.md 2).
+        if dead {
+            let code = if a.resource == [0; 16] { RETRY } else { DROPPED };
+            self.answer_with(
+                link,
+                &Said { retry_after: (code == RETRY).then_some(EARLY_MS), ..said(a.ask, code) },
+                None,
+                None,
+                out,
+            );
             return;
         }
         // One whose log says other rows than this server's open closes here.
@@ -597,7 +629,8 @@ impl Node {
         let bad = "kernel: a call 8 whose input does not read is the caller's fault (server/DESIGN.md 2.5)";
         match called(call, input).expect(bad) {
             Event::Open { name, options } => self.front_called(Some((name, options)), None, out),
-            Event::Close { resource } => self.front_called(None, Some(resource), out),
+            Event::Close { resource } => self.front_called(None, Some((resource, false)), out),
+            Event::Dropped { resource } => self.front_called(None, Some((resource, true)), out),
             _ => panic!("{bad}"),
         }
     }

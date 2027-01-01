@@ -381,6 +381,7 @@ fn call_of<'a>(e: &Event<'a>, buf: &'a mut [u8]) -> Option<LineCall<'a>> {
         Event::Listen { resource, on, fields } => LineCall::Listen { resource, on, fields },
         Event::Open { name, options } => LineCall::Open { name, options },
         Event::Close { resource } => LineCall::Close { resource },
+        Event::Dropped { resource } => LineCall::Dropped { resource },
         Event::Fresh { resource } => LineCall::Fresh { resource },
         Event::Step { resource, group, asks, .. } => LineCall::Step { resource, group, asks, buf },
         _ => return None,

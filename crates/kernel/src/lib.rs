@@ -60,6 +60,7 @@ mod check;
 mod checks;
 pub mod chunks;
 mod consensus;
+mod drops;
 pub mod effect;
 mod end;
 mod end_value;

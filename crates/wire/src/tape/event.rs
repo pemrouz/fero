@@ -333,6 +333,15 @@ pub enum Event<'a> {
 }
 
 impl Event<'_> {
+    /// The resource it closes, if it is a close, of a table dropped too.
+    #[must_use]
+    pub fn closes(&self) -> Option<u64> {
+        match self {
+            Event::Close { resource } | Event::Dropped { resource } => Some(*resource),
+            _ => None,
+        }
+    }
+
     /// The size of the buffer a line call fills; none for a call that fills
     /// none, and for a drain, whose caller copies the tape itself.
     #[must_use]

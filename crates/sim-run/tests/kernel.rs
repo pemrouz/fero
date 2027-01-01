@@ -128,8 +128,9 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // `tests/parents.rs`; the two `app-judging` ids, as no resource of a
     // world has a check, in one of `tests/nodes/check.rs`;
     // `resource-shape.1`, as every open of a world says one shape, in one of
-    // `tests/nodes/shape.rs`.
-    let undrawn: [&str; 22] = [
+    // `tests/nodes/shape.rs`; the first two `resource-drop` ids, as no world
+    // of the group tables drops a table, in one of `tests/nodes/drop.rs`.
+    let undrawn: [&str; 24] = [
         "app-judging.1",
         "app-judging.2",
         "field-guards.1",
@@ -149,6 +150,8 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "presence-rows.5",
         "presence-rows.6",
         "raft-readindex.4",
+        "resource-drop.1",
+        "resource-drop.2",
         "resource-shape.1",
         "shape-rule.1",
         "stream-rows.1",

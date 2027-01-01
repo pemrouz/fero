@@ -521,5 +521,6 @@ impl Group {
         self.open.bytes.extend_from_slice(records);
         self.open.count = count;
         self.open.system = true;
+        self.shut.at_end(records);
     }
 }
