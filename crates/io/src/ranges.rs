@@ -127,15 +127,9 @@ impl Reads {
             None => {
                 let lo = self.wants.iter().filter(|w| ends(w)).map(|w| w.lo).fold(r.lo, u64::min);
                 let r = &Range { lo, ..*r };
-                // A file the disk cannot read breaks this table alone (2.3).
                 let from = self.reach.iter().find(|at| (at.word, at.next) == (r.word, r.lo)).copied();
-                let read = read_range(d, log, member, (r, from), id, &mut self.files).map_err(|e| match e {
-                    Lack::Stop(Error::Disk(e)) => {
-                        let why = format!("the log of the server start {} does not read: {e}", word_name(r.word));
-                        Lack::Stop(Refused::journal_unreadable(why).into())
-                    }
-                    e => e,
-                })?;
+                let read = read_range(d, log, member, (r, from), id, &mut self.files);
+                let read = read.map_err(|e| unread_log(r.word, e))?;
                 self.done.push((*r, read));
                 self.done.len() - 1
             }
@@ -144,6 +138,18 @@ impl Reads {
         let mut rows = std::mem::take(&mut got.rows[usize::from(g.min(1))]);
         rows.retain(|row| row.chain >= r.lo);
         Ok((rows, got.last.max(r.lo.saturating_sub(1))))
+    }
+}
+
+/// What a take stops with as a file of start `word`'s log does not read: it
+/// breaks the table that stands on it, and no other (DISK 2.3).
+pub(crate) fn unread_log(word: u64, e: Lack) -> Lack {
+    match e {
+        Lack::Stop(Error::Disk(e)) => {
+            let why = format!("the log of the server start {} does not read: {e}", word_name(word));
+            Lack::Stop(Refused::journal_unreadable(why).into())
+        }
+        e => e,
     }
 }
 

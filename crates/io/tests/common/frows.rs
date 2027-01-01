@@ -49,6 +49,7 @@ pub const FOLLOWER_ROWS: &[(&str, TableRow)] = &[
     ("another_table_in_the_folder_ends_the_restore", another_table_in_the_folder_ends_the_restore),
     ("a_take_ends_the_restore_with_the_lines_not_yet_given", a_take_ends_the_restore_with_the_lines_not_yet_given),
     ("a_take_goes_on_from_its_followers_line", a_take_goes_on_from_its_followers_line),
+    ("a_log_file_that_opens_no_more_breaks_its_table_alone", a_log_file_that_opens_no_more_breaks_its_table_alone),
     ("lines_that_do_not_read_are_left_to_the_take", lines_that_do_not_read_are_left_to_the_take),
     ("a_start_deleted_while_it_is_read_is_not_a_loss", a_start_deleted_while_it_is_read_is_not_a_loss),
     ("a_restore_asked_again_ends_the_one_before", a_restore_asked_again_ends_the_one_before),
@@ -621,6 +622,33 @@ fn a_take_goes_on_from_its_followers_line() -> Result<(), String> {
     let bytes = fs::read(&file).map_err(|e| e.to_string())?;
     let row = Reader::new(&bytes[at..]).log_row().map_err(|e| format!("{e:?}"))?;
     check!(matches!(row.any_body(), Some(Body::Cut { offset: 6, index: 2 })), "the cut keeps {:?}", row.any_body());
+    Ok(())
+}
+
+/// A log file that the follower read does not open as its take flushes it: the
+/// table is broken, as where a take reads it, and the server goes on.
+fn a_log_file_that_opens_no_more_breaks_its_table_alone() -> Result<(), String> {
+    let mut m = Machine::new();
+    let mut h = Holder::start(&mut m, 0, JD)?;
+    let rows = h.rows.entries(G0, 40, 3_000);
+    h.writes(&rows)?;
+    let mut f = Follower::start(&mut m, JD)?;
+    f.asks()?;
+    f.gives(&rows, Ends::Now)?;
+    let first = m.seg(h.life, rows[0].chain);
+    fs::remove_file(&first).map_err(|e| e.to_string())?;
+    std::os::unix::fs::symlink(&first, &first).map_err(|e| e.to_string())?;
+    h.dies(&m);
+    let end = Instant::now() + Duration::from_secs(5);
+    let why = loop {
+        f.turn(false)?;
+        match f.tables.why(NAME) {
+            Some(why) if !why.starts_with("followed") && !why.starts_with("held") => break why,
+            why => check!(Instant::now() < end, "its take is not done: {why:?}"),
+        }
+        thread::sleep(Duration::from_millis(1));
+    };
+    check!(why.starts_with("broken\njournal-unreadable\n"), "{why}");
     Ok(())
 }
 

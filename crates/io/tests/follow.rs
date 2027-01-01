@@ -46,6 +46,11 @@ fn a_take_goes_on_from_its_followers_line() {
 }
 
 #[test]
+fn a_log_file_that_opens_no_more_breaks_its_table_alone() {
+    row("a_log_file_that_opens_no_more_breaks_its_table_alone");
+}
+
+#[test]
 fn lines_that_do_not_read_are_left_to_the_take() {
     row("lines_that_do_not_read_are_left_to_the_take");
 }

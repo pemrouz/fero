@@ -60,7 +60,7 @@ use crate::lease::{judge_start, live_now, Dials, Error, Holder, Judged, Me, Reco
 use crate::look::Eye;
 use crate::naps::{Naps, Pace};
 use crate::parts::{by_file, File};
-use crate::ranges::{after, ranges_of, Lack, Reads};
+use crate::ranges::{after, ranges_of, unread_log, Lack, Reads};
 use crate::read::{head_of, Head, Refusal};
 use crate::root::{folder_name, make_dir, make_file, own, side_word, word_name, word_of, DATA, HELD, LOG};
 use crate::saves::{SavedRows, FOLDER};
@@ -765,13 +765,14 @@ impl Takes {
         for r in &past {
             self.sound(r.word)?;
         }
+        let by_file = |r: &Range| by_file(self, r).map_err(|e| unread_log(r.word, e.into()));
         // The lines that are not read are named again, and the ones the mark
         // is in, whatever they hold after it.
         let (mut named, mut files, mut rows, mut last) = (Vec::new(), Vec::new(), Vec::new(), None);
         let below = lines.len() - rest.len();
         for r in &lines[..below] {
             named.push(*r);
-            files.extend(by_file(self, r)?);
+            files.extend(by_file(r)?);
         }
         for (whole, r) in lines[below..].iter().zip(&rest) {
             let (got, hi) = reads.read((&*self.disk, &self.log(), self.member), r, seen.group.resource, g)?;
@@ -780,16 +781,17 @@ impl Takes {
             if !got.is_empty() || whole != r {
                 let whole = Range { hi, ..*whole };
                 named.push(whole);
-                files.extend(by_file(self, &whole)?);
+                files.extend(by_file(&whole)?);
             }
             last = got.last().map(|row: &Row| (r.word, row.chain)).or(last);
             rows.extend(got);
         }
         // Those its follower read are flushed too.
         for r in past.iter().filter(|r| rest != past && r.lo <= r.hi) {
-            for path in by_file(self, r)?.iter().map(|f| f.path(&self.log())) {
+            for path in by_file(r)?.iter().map(|f| f.path(&self.log())) {
                 if !reads.files.iter().any(|h| h.path() == path) {
-                    reads.files.push(found(self.disk.open_read(&path))?.ok_or_else(|| Lack::missing(&path))?);
+                    let h = found(self.disk.open_read(&path)).map_err(|e| unread_log(r.word, e.into()))?;
+                    reads.files.push(h.ok_or_else(|| Lack::missing(&path))?);
                 }
             }
         }
