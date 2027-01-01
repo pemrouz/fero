@@ -1078,7 +1078,7 @@ A change that moves the world's draws or bytes moves these. The commit that make
 
 - Seed 1's lines, in `crates/sim/tests/full_world.rs`. The WASM compare builds both its sides from the same code, so it cannot see such a change.
 - `world/sweep/`: 14 configurations, seeds 1 to 1,000, and `one/` for one kernel thread. `world/sweep.ts --kept` holds a run to them.
-- `world/seeds/fault/base-1`, made again by `node world/replay.ts --fault --keep world/seeds/fault`.
+- `world/seeds/fault/base-2`, made again by `node world/replay.ts --fault --keep world/seeds/fault`.
 
 #### Node's own tests
 

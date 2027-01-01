@@ -41,7 +41,7 @@ const PLANTS: [(Option<&str>, Dials, u64, &str, &str); 12] = [
     // Under `one`, which follows nothing: a take that waits says for whom.
     (None, Dials { untold: true, ..NONE }, 1, "monitor: finish:", "not settled"),
     // Clause (6): lines between a save's rows and its mark are read by none.
-    (None, Dials { late_mark: true, ..NONE }, 10, "monitor: root:", "the lines past the mark hold"),
+    (None, Dials { late_mark: true, ..NONE }, 31, "monitor: root:", "the lines past the mark hold"),
 ];
 
 /// A copy begun anew in a deleted folder's place, `root-gone` under `group`

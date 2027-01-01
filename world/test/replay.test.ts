@@ -15,6 +15,8 @@ import { type SeedTrace, type ServerTrace, TAPE, events, readRun, readTrace, rep
 import { ROOT, Sim, THREADS, type Threads, loadModule, modulePath } from '../wasm.ts'
 
 const module = loadModule(modulePath())
+/** The kept fault seed's folder. */
+const KEPT = path.join(SEEDS, 'fault', `${FAULT.config}-${FAULT.seed}`)
 
 /** A fresh folder of the system's temporary folder, removed after the test. */
 const scratch = (t: { after: (f: () => void) => void }): string => {
@@ -89,8 +91,7 @@ test('the fault seed made again: one server faults at its last input with the ru
   assert.equal(c.red, null, c.red ?? '')
   assert.match(c.text, /^batch-checksum\.1: entry \d+ does not read as a batch: BadCrc$/)
   assert.equal(c.trace?.run?.rot, FAULT.server)
-  const kept = path.join(SEEDS, 'fault', `${FAULT.config}-${FAULT.seed}`)
-  assert.equal(c.line, readFileSync(path.join(kept, 'want.txt'), 'utf8').trimEnd(), 'the kept seed is this tree\'s')
+  assert.equal(c.line, readFileSync(path.join(KEPT, 'want.txt'), 'utf8').trimEnd(), 'the kept seed is this tree\'s')
 })
 
 // On `disk`, the first batch a restore on server 1 applies, of a row no earlier input handed Node,
@@ -120,7 +121,7 @@ test('run.txt: written and read back; a line of another form is refused; a trace
 })
 
 test('RP9\'s swap: two neighbouring inputs change places, the digests stay where they were', () => {
-  const kept = readTrace(path.join(SEEDS, 'fault', `${FAULT.config}-${FAULT.seed}`)).trace
+  const kept = readTrace(KEPT).trace
   const tape = kept[0]?.tapes[0]?.[0] as Uint8Array
   const before = events(tape), after = events(swapped(tape, 2))
   assert.equal(after.length, before.length)
@@ -134,7 +135,7 @@ test('RP9\'s swap: two neighbouring inputs change places, the digests stay where
 })
 
 test('a replay that traps names the fault, and its instance is made fresh, so the next replay runs', () => {
-  const kept = readTrace(path.join(SEEDS, 'fault', `${FAULT.config}-${FAULT.seed}`)).trace
+  const kept = readTrace(KEPT).trace
   const run = kept.run
   assert.ok(run !== undefined)
   const sim = new Sim(module)
@@ -175,8 +176,8 @@ test('with --every 16 a seed replays green, a server that restarted too: a tape 
 })
 
 test('a kept seed the code has outrun fails by saying it is out of date, and how to make it again', (t) => {
-  const at = path.join(scratch(t), 'fault', 'base-1')
-  cpSync(path.join(SEEDS, 'fault', 'base-1'), at, { recursive: true })
+  const at = path.join(scratch(t), 'fault', path.basename(KEPT))
+  cpSync(KEPT, at, { recursive: true })
   const want = readFileSync(path.join(at, 'want.txt'), 'utf8').trimEnd()
   writeFileSync(path.join(at, 'want.txt'), `${want.replace('server 0 same', 'server 0 differs')}\n`)
   const r = spawnSync(process.execPath, [path.join(ROOT, 'world', 'replay.ts'), at], { encoding: 'utf8', env: { ...process.env, FERO_WASM: modulePath() } })
@@ -185,7 +186,7 @@ test('a kept seed the code has outrun fails by saying it is out of date, and how
   assert.match(r.stdout, /Make it again: (node world\/replay\.ts --fault --keep world\/seeds\/fault|make the trace)/)
   assert.doesNotMatch(r.stdout, / \/ want /)
   // The kept seed as it is stays green.
-  const ok = spawnSync(process.execPath, [path.join(ROOT, 'world', 'replay.ts'), path.join(SEEDS, 'fault', 'base-1')], { encoding: 'utf8', env: { ...process.env, FERO_WASM: modulePath() } })
+  const ok = spawnSync(process.execPath, [path.join(ROOT, 'world', 'replay.ts'), KEPT], { encoding: 'utf8', env: { ...process.env, FERO_WASM: modulePath() } })
   assert.equal(ok.status, 0, ok.stdout + ok.stderr)
 })
 
