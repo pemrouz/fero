@@ -5,7 +5,6 @@
 // process and differs between two. And each site world/plant.ts changes is where it says.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { readArgs } from '../options.ts'
@@ -15,7 +14,6 @@ import { SITES, copy, run } from '../plant.ts'
 import { ROOT, modulePath } from '../wasm.ts'
 
 const wasm = modulePath()
-const RUN = path.join(ROOT, 'world', 'run.ts')
 
 test('each plant\'s site is in its file once', () => {
   assert.deepEqual(SITES.filter(([file, site]) => readFileSync(path.join(ROOT, file), 'utf8').split(site).length !== 2), [])
@@ -36,11 +34,11 @@ test('readArgs: --again, and what it goes not with', () => {
 })
 
 test('the command: --again green on solo, its ok line waiting for the second process', () => {
-  const r = spawnSync(process.execPath, [RUN, '--config', 'solo', '--seeds', '1..2', '--again'], { encoding: 'utf8', env: { ...process.env, FERO_WASM: wasm, RULE_OFF: '' } })
-  assert.equal(r.status, 0, r.stdout + r.stderr)
-  assert.match(r.stdout, /^solo 1 [^\n]*\nsolo 2 [^\n]*\nok world: solo seeds 1\.\.2, 2 green, typescript clients, again\n$/)
+  const r = run(ROOT, wasm, ['--config', 'solo', '--seeds', '1..2', '--again'])
+  assert.equal(r.code, 0, r.out + r.err)
+  assert.match(r.out, /^solo 1 [^\n]*\nsolo 2 [^\n]*\nok world: solo seeds 1\.\.2, 2 green, typescript clients, again\n$/)
   // Each seed ran twice here.
-  assert.match(r.stderr, /^tape solo: 4 seeds read;/m)
+  assert.match(r.err, /^tape solo: 4 seeds read;/m)
 })
 
 test('check 1: a copy whose own writes carry the process\'s id runs A, B, A the same, and two processes not', (t) => {
@@ -69,7 +67,7 @@ test('check 2: a second run with the same line and another trace is red, naming 
 
 test('check 1: the second process is held to the trace digest as well as the line', async () => {
   const argv = ['--config', 'solo', '--seeds', '1..1']
-  const out = spawnSync(process.execPath, [RUN, ...argv, '--digests'], { encoding: 'utf8', env: { ...process.env, FERO_WASM: wasm, RULE_OFF: '' } }).stdout
+  const { out } = run(ROOT, wasm, [...argv, '--digests'])
   const line = /^(solo 1 .*)$/m.exec(out)?.[1] ?? '', digest = /^trace solo 1 ([0-9a-f]{16})$/m.exec(out)?.[1] ?? ''
   assert.ok(line !== '' && digest !== '', out)
   const env = { ...process.env, RULE_OFF: '' }
