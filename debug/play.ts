@@ -36,7 +36,7 @@ export interface Code { readonly methods: Methods | null, readonly check: Check 
 export interface Host {
   /** A client on the line alone, its clock `now`, its resend span `span` ms, if any; `wake` asks for a drain. */
   readonly client: (now: () => number, wake: () => void, span: number | null) => Client
-  /** How long a handler that waits for something outside fero is given to go on, in ms. */
+  /** How long a handler that waits for something outside fero is given to go on, in turns of 1 ms or more: a process that gets no time meanwhile loses none of them. */
   readonly patience: number
 }
 
@@ -64,10 +64,10 @@ const ending = (end: RootEnd | undefined): Did | null => (end === undefined ? nu
 
 const macrotask = (): Promise<void> => new Promise((ok) => { setImmediate(ok) })
 
-/** Waits until each microtask has run and, `host.patience` long at most, until `done`. */
+/** Waits until each microtask has run and, `host.patience` turns at most, until `done`. */
 const settle = async (host: Host, done: () => boolean): Promise<void> => {
   await macrotask()
-  for (const from = performance.now(); !done() && performance.now() - from < host.patience;) await new Promise((ok) => { setTimeout(ok, 1) })
+  for (let n = 0; n < host.patience && !done(); n++) await new Promise((ok) => { setTimeout(ok, 1) })
 }
 
 const bytesOf = (put: (w: Writer) => void): Uint8Array => {
