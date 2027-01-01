@@ -82,6 +82,8 @@ interface Called {
   readonly hall: string
   readonly row: string
   readonly v: number
+  readonly stream: bigint
+  answered: number | null
   answer: { readonly saw: unknown, readonly left: unknown } | { readonly code: string, readonly outcome: string } | null
 }
 
@@ -196,12 +198,12 @@ export class Rooms {
     return null
   }
 
-  /** A client tick before the heal: a link made or ended, a read and a call, each drawn. */
-  tick(): void {
+  /** A client tick before the heal: a link made or ended, a read and a call, each drawn; `tick` reads the world's tick. */
+  tick(tick: () => number): void {
     const d = this.#draw
     if (d.chance(80)) this.#link(d)
     if (d.chance(150) && this.#reading < READS_MOST) this.#read(d)
-    if (d.chance(150) && this.#calling < CALLS_MOST) this.#call(d)
+    if (d.chance(150) && this.#calling < CALLS_MOST) this.#call(d, tick)
   }
 
   /** A resource drawn, a room and a row of it, and its lens once it is open. */
@@ -252,7 +254,7 @@ export class Rooms {
     })
   }
 
-  #call(d: Draw): void {
+  #call(d: Draw, tick: () => number): void {
     const data = this.#app.handleOf(HALLS)?.data as Lens | undefined
     const method = METHODS[d.below(METHODS.length)] as Method
     const hall = JUDGED[d.below(JUDGED.length)] as string, row = KEYS[d.below(KEYS.length)] as string
@@ -260,19 +262,24 @@ export class Rooms {
     const v = this.#process * 1_000_000 + ++this.#v
     const before = this.#client.open.at(-1)
     const handle = (method === 'turn' ? data[hall][row] : data[hall])[method](v) as PromiseLike<{ saw: unknown, left: unknown }>
-    if (this.#client.open.at(-1) === before) {
+    const made = this.#client.open.at(-1)
+    if (made === undefined || made === before) {
       this.#app.fault ??= `world: a call of ${method} on ${HALLS} ${hall} was refused at issue`
       handle.then(undefined, () => {})
       return
     }
-    const c: Called = { process: this.#process, method, hall, row, v, answer: null }
+    const c: Called = { process: this.#process, method, hall, row, v, stream: made.stream.id, answered: null, answer: null }
     this.calls.push(c)
     this.#calling++
-    handle.then((answer) => {
+    const over = (): void => {
       this.#calling--
+      c.answered = tick()
+    }
+    handle.then((answer) => {
+      over()
       c.answer = answer
     }, (e: unknown) => {
-      this.#calling--
+      over()
       const fe = this.#refused(e, `${method} on ${HALLS} ${hall}`)
       if (fe !== null) c.answer = { code: fe.code, outcome: fe.outcome }
     })

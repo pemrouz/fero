@@ -100,6 +100,10 @@ test('M-lease: a session told it is gone needs a new one registered at the tick 
   red(() => checkLease(leaseLog(), [at(121)], history([]), S, 1500), /no new session's register/)
   assert.equal(checkLease(leaseLog(), [at(1)], history([told(2n)]), S, 1500).conflicts, 1)
   red(() => checkLease(leaseLog(), [at(120)], history([told(2n)]), S, 1500), /write to orders\/a was told lapsed at 1, and no new session's register was made then/)
+  // So is an ask's the history does not hold: a judged write's, a room's call's.
+  const others = [{ stream: S, at: 1, what: 'call of fill' }]
+  assert.equal(checkLease(leaseLog(), [at(1)], history([]), S, 1500, others).conflicts, 1)
+  red(() => checkLease(leaseLog(), [at(120)], history([]), S, 1500, others), /call of fill was told lapsed at 1, and no new session's register was made then/)
 })
 
 /** A frame of one message. */

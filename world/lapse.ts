@@ -104,14 +104,18 @@ export const checkLapse = (sessions: readonly GroupLog[], logs: readonly GroupLo
   return { removed: removed.size, ended, told }
 }
 
+/** An ask told `lapsed`: its session, and the tick it was told at. */
+export interface LapseTold { readonly stream: bigint, readonly at: number, readonly what: string }
+
 /** What M-lease counted on one seed, and the client's reach (f). */
 export interface LeaseCounts { lapsed: number, stopped: number, renewed: number, answered: number, conflicts: number }
 
 /**
  * M-lease on one seed. `sessions` is `#sessions`' two logs, `watches` each world client's, `stopped`
- * the session `lapse` stopped client 0 in, or null; `sessionMs` the clients' `session.ms`.
+ * the session `lapse` stopped client 0 in, or null; `sessionMs` the clients' `session.ms`; `others`
+ * the asks told `lapsed` that the history does not hold, the judged writes and the rooms' calls.
  */
-export const checkLease = (sessions: readonly GroupLog[], watches: readonly Watch[], history: History, stopped: bigint | null, sessionMs: number): LeaseCounts => {
+export const checkLease = (sessions: readonly GroupLog[], watches: readonly Watch[], history: History, stopped: bigint | null, sessionMs: number, others: readonly LapseTold[] = []): LeaseCounts => {
   const trips = new Map<string, LeaseTrip>()
   const made = new Map<bigint, number[]>()
   const c: LeaseCounts = { lapsed: 0, stopped: 0, renewed: 0, answered: 0, conflicts: 0 }
@@ -122,6 +126,7 @@ export const checkLease = (sessions: readonly GroupLog[], watches: readonly Watc
   }
   for (const w of history.writes) if (w.answer?.done === false && w.answer.code === 'lapsed') word(w.stream, w.answered, `write to ${w.resource}/${w.row} was told lapsed`)
   for (const x of history.calls) if (x.answer?.ok === false && x.answer.code === 'lapsed') word(x.stream, x.answered, `call of ${x.method} was told lapsed`)
+  for (const x of others) word(x.stream, x.at, `${x.what} was told lapsed`)
   for (const w of watches) {
     for (const [k, t] of w.leases) {
       trips.set(k, t)

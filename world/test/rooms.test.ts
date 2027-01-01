@@ -52,7 +52,7 @@ test('log-end: a room\'s writes, a batch over two rows and a room write, are the
 
 const V = (v: number, saw: unknown = []): unknown => ({ v, saw })
 type Call = Hands['calls'][number]
-const call = (method: Call['method'], v: number, answer: Call['answer'], row = 'a'): Call => ({ process: 3, method, hall: J, row, v, answer })
+const call = (method: Call['method'], v: number, answer: Call['answer'], row = 'a'): Call => ({ process: 3, method, hall: J, row, v, stream: 3n, answered: 1, answer })
 const none = foldOf('rooms')
 const hold = (o: { rooms?: Fold, halls?: Fold, calls?: Call[], mirrors?: Mirror[], got?: Hands['got'][number][] }): JudgeCounts => {
   const counts: JudgeCounts = {}

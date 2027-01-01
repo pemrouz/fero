@@ -298,7 +298,7 @@ export class App {
     if (!healing) this.reads?.tick()
     const judged = this.#opened.get(this.judges?.resource ?? '')
     if (!healing && judged !== undefined) this.judges?.tick(judged, () => this.#history.at)
-    if (!healing) this.rooms?.tick()
+    if (!healing) this.rooms?.tick(() => this.#history.at)
     if (this.#still !== null) {
       if (!healing) this.#write(healing)
       return

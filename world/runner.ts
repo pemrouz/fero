@@ -24,7 +24,7 @@ import { History } from './history.ts'
 import { AGAIN, ANSWERS, BATCH, CALL, CHECK, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, WAITS, hex, readItems, waitedBehind } from './items.ts'
 import { type Asked, questions, saidTo } from '../server/test/asks.ts'
 import { entries } from '../server/test/entries.ts'
-import { type LapseCounts, type LeaseCounts, LapseRed, checkLapse, checkLease } from './lapse.ts'
+import { type LapseCounts, type LapseTold, type LeaseCounts, LapseRed, checkLapse, checkLease } from './lapse.ts'
 import { KIND, lineOver } from './line.ts'
 import { Fold, LogFault, readLog } from './log.ts'
 import { logExact } from './readers.ts'
@@ -602,7 +602,7 @@ export class Runner {
       this.counts.lapse.ended += lapse.ended
       this.counts.lapse.told += lapse.told
       // M-lease, over the same logs and each world client's lease writes.
-      const lease = checkLease(sessions, this.#endpoints.map((p) => p.watch), this.#history, stop?.session ?? null, this.#sessionMs)
+      const lease = checkLease(sessions, this.#endpoints.map((p) => p.watch), this.#history, stop?.session ?? null, this.#sessionMs, this.#toldLapsed())
       for (const k of Object.keys(lease) as (keyof LeaseCounts)[]) this.counts.lease[k] += lease[k]
       for (const p of this.#endpoints) this.counts.stopped += p.stopped
       this.counts.trips += trips.calls
@@ -773,6 +773,12 @@ export class Runner {
       }
     }
     return this.#config === 'grouped' ? roomLate([...this.#endpoints.flatMap((p) => p.app.rooms?.mirrors ?? []), ...this.#mirrors()], v.folds) : null
+  }
+
+  /** The judged writes and the rooms' calls told `lapsed`, which the history does not hold. */
+  #toldLapsed(): LapseTold[] {
+    return this.#endpoints.flatMap((p) => [...(p.app.judges?.asks ?? []), ...(p.app.rooms?.calls ?? [])]).flatMap((x) =>
+      x.answer !== null && 'code' in x.answer && x.answer.code === 'lapsed' ? { stream: x.stream, at: x.answered as number, what: 'part' in x ? `judged write to ${x.part}` : `call of ${x.method}` } : [])
   }
 
   /** On `grouped`, the link of each server life on the whole of `rooms`, a dead one's ended. */
