@@ -69,7 +69,7 @@ use alloc::vec::Vec;
 use core::cell::Cell;
 
 use rule::rule;
-use wire::flow::{BAD_CURSOR, LOG, LOG_READ, MOVED, ONE_READ, PARTITION, RETRY, STATE, WHOLE};
+use wire::flow::{At, Until, BAD_CURSOR, LOG, LOG_READ, MOVED, ONE_READ, PARTITION, RETRY, STATE, WHOLE};
 use wire::num::{ix, len64};
 use wire::slot::SLOTS;
 use wire::value::Keys;
@@ -754,14 +754,19 @@ impl Links {
         // A number already live on the link names a new subscription: the
         // old one is dropped, with no `END`.
         self.drop_sub(link, s.sub);
-        let Some(g) = self.groups.get(&no) else {
-            self.retry(link, s.sub, no, fx);
-            return;
-        };
+        let Some(g) = self.groups.get(&no) else { return self.retry(link, s.sub, no, fx) };
         let log = s.mode == LOG;
-        // A log reader over a link: its lens's partition, if it has one.
         let reads = s.selector == LOG_READ;
-        let lens = s.log.and_then(|b| b.read().ok()).map(|b| b.rows).filter(|r| r.left() > 0);
+        // A log reader over a link: its lens's partition, if it has one.
+        let body = s.log.and_then(|b| b.read().ok());
+        let lens = body.map(|b| b.rows).filter(|r| r.left() > 0);
+        // Every slot its reader names: its place's, or, beside the root's end
+        // at now too, what it has seen.
+        let seen = match body.map(|b| b.end) {
+            Some(Until::Place(At::Slots(p))) if lens.is_none() => Some(p),
+            _ => None,
+        };
+        let named = || s.cursor.into_iter().chain(seen.into_iter().flatten());
         let key = if reads { lens } else { s.key };
         let key_slot = key.and_then(|k| k.slot(g.mask)).unwrap_or(0);
         // Its runs are its lens's partition's, as a partition's link gets
@@ -774,10 +779,9 @@ impl Links {
         let bad = s.resource != g.opts.resource
             || (log && !reads) != link.local
             || !(s.mode == STATE || log)
-            || s.cursor.into_iter().map(|c| c.1).chain(s.at.map(|p| p.at)).any(|v| v.epoch() != EPOCH);
+            || named().map(|c| c.1).chain(s.at.map(|p| p.at)).any(|v| v.epoch() != EPOCH);
         if bad {
-            self.end_new(link, s.sub, no, BAD_CURSOR, None, fx);
-            return;
+            return self.end_new(link, s.sub, no, BAD_CURSOR, None, fx);
         }
         let unloaded = !g.loaded || g.broken;
         // A server serves only from a fold it has loaded: a picture
@@ -786,29 +790,25 @@ impl Links {
         let wait =
             if log { rule!("subscribe.4", unloaded, off = false) } else { rule!("subscribe.1", unloaded, off = false) };
         if wait {
-            self.retry(link, s.sub, no, fx);
-            return;
+            return self.retry(link, s.sub, no, fx);
         }
         // The group's slots are known once it is loaded. A partition's
         // cursor names the partition's slot alone.
-        if s.cursor.into_iter().any(|(slot, _)| !g.owns(slot))
+        if named().any(|(slot, _)| !g.owns(slot))
             || (selector != WHOLE && !g.owns(key_slot))
             || (selector == PARTITION && s.cursor.into_iter().any(|(slot, _)| slot != key_slot))
         {
-            self.end_new(link, s.sub, no, BAD_CURSOR, None, fx);
-            return;
+            return self.end_new(link, s.sub, no, BAD_CURSOR, None, fx);
         }
-        let behind = s.cursor.into_iter().any(|(slot, v)| v.seq() > g.seen(slot))
+        let behind = named().any(|(slot, v)| v.seq() > g.seen(slot))
             || s.at.is_some_and(|p| p.at.seq() > g.applied.unwrap_or(0));
         // Only once the fold has reached the cursor in every slot, or its
-        // entry: a picture
-        // (`subscribe.2`), and records, which go only up to the fold
-        // (`subscribe.5`). Off, it is served from where the fold is.
+        // entry: a picture (`subscribe.2`), and records, which go only up to
+        // the fold (`subscribe.5`). Off, it is served from where the fold is.
         let wait =
             if log { rule!("subscribe.5", behind, off = false) } else { rule!("subscribe.2", behind, off = false) };
         if wait {
-            self.retry(link, s.sub, no, fx);
-            return;
+            return self.retry(link, s.sub, no, fx);
         }
         // The partition, as its key's first step: a reader's lens may name
         // a row at depth 2.

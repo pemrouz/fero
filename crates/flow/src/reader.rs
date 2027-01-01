@@ -321,7 +321,7 @@ impl Links {
             Until::Version(v) => Some(End::After(v.seq())),
             Until::Time(t) => Some(End::Time(t, if s.past { entry.seq().saturating_add(1) } else { u64::MAX })),
             Until::Place(At::Entry(p)) => (p.at.epoch() == EPOCH).then_some(End::Before(p.next())),
-            Until::Place(At::Slots(p)) if p.left() == 0 => {
+            Until::Place(At::Slots(p)) if slot.is_none() || p.left() == 0 => {
                 Some(slot.map_or(End::Before(entry.seq().saturating_add(1)), |_| End::Past(seen)))
             }
             // One that leaves out the lens's slot is no place on it.
@@ -360,6 +360,10 @@ impl Links {
                 None if s.past => Find::Whole(Some(seen)),
                 None => return,
             },
+            // The root's slots are no place: it starts at now.
+            (Start::Place, None) if slot.is_none() => {
+                return self.begin(link, sub, entry.seq().saturating_add(1), None, fx)
+            }
             (Start::Place, _) => return self.join(link, no, s, fx),
             // Before all there is: what a cut took is not known.
             (Start::Earliest, _) if s.past => return self.past_from_start(link, sub, fx),

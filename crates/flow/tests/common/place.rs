@@ -17,6 +17,7 @@ use super::*;
 pub const ROWS: Table = &[
     ("a_whole_reads_from_each_entry", a_whole_reads_from_each_entry),
     ("a_whole_ends_at_each_entry", a_whole_ends_at_each_entry),
+    ("a_wholes_now_holds_what_its_reader_saw", a_wholes_now_holds_what_its_reader_saw),
     ("a_whole_past_a_cut_is_told_its_last_entry", a_whole_past_a_cut_is_told_its_last_entry),
     ("a_whole_link_returns_at_each_entry", a_whole_link_returns_at_each_entry),
     ("a_row_reads_from_each_entry_of_the_whole", a_row_reads_from_each_entry_of_the_whole),
@@ -178,6 +179,53 @@ fn a_whole_ends_at_each_entry() -> Result<(), String> {
             }
             let got = had(&msgs);
             same(&format!("to {end:?}, the ring from {ring}"), (got.runs, got.end), (runs, ended))?;
+        }
+    }
+    Ok(())
+}
+
+/// Slots a whole reader names as its start or its end are no place: it
+/// starts or ends at now, which is no older than they say (LOG.md pick 9).
+/// Behind them in any slot the fold ends it `retry` (`subscribe.5`), and
+/// once it has them the reader is served. Red when the slots are read as a
+/// place, or an end's are not held to the fold.
+fn a_wholes_now_holds_what_its_reader_saw() -> Result<(), String> {
+    let at = |one, two| [(slot("u1"), one), (slot("u2"), two)].map(|(s, q)| (s, Version::new(0, q).unwrap()));
+    for ring in RINGS {
+        // The fold's own, older, and one past it in either slot.
+        for (one, two) in [(7, 7), (3, 1), (8, 7), (3, 8)] {
+            let mut seen = at(one, two);
+            seen.sort_unstable();
+            let now = At::Slots(&seen[..]);
+            for (start, end, from) in [
+                (Start::Place, Until::Never, now),
+                (Start::Earliest, Until::Place(now), At::Slots(&[][..])),
+                (Start::Place, Until::Place(now), At::Entry(entry(5))),
+            ] {
+                let what = format!("seen {one} and {two}, {start:?} to {end:?}, the ring from {ring}");
+                let (mut l, mut log) = served(ring);
+                let first = match (start, from) {
+                    (Start::Earliest, _) => 1,
+                    (_, At::Entry(_)) => 6,
+                    _ => LAST_ENTRY + 1,
+                };
+                let ended = (!matches!(end, Until::Never)).then_some((ENDED, None));
+                let mut last = LAST_ENTRY;
+                if one > 7 || two > 7 {
+                    reader_from(&mut l, 1, ROOT, start, end, from);
+                    same(&what, had(&drain(&mut l)?), Had { snaps: vec![], runs: vec![], end: Some((RETRY, None)) })?;
+                    last += 1;
+                    let b = batch(&[if one > 7 { rec(8, "u1", 0) } else { rec(8, "u2", 0) }], T + last);
+                    apply_at(&mut l, &b, last);
+                    log.push((last, b));
+                }
+                let fx = reader_from(&mut l, 1, ROOT, start, end, from);
+                let got = had(&serve(&mut l, &fx, &log, &[], 2)?);
+                let mut runs = owed(first, LAST_ENTRY);
+                runs.extend((first <= LAST_ENTRY && last > LAST_ENTRY).then(|| (last, vec![8])));
+                let snaps = if start == Start::Earliest { got.snaps.clone() } else { vec![Some(last)] };
+                same(&what, got, Had { snaps, runs, end: ended })?;
+            }
         }
     }
     Ok(())
