@@ -1,18 +1,19 @@
 // One person's wallet: node wallet.ts <ann|ben|cat>. Type `ben 5` to send, or `history`.
 import readline from 'node:readline'
 import { fero } from '../../server/index.ts'
+import type { Bank } from './server.ts'
 
 const me = process.argv[2] ?? 'ann'
-const bank: any = await fero('bank')
+const bank = await fero<Bank>('bank')
 const all = bank.data.all
 
-all.money[me].connect((money: number) => { console.log(`${me} has ${money}`) })
+all.money[me].connect((money) => { console.log(`${me} has ${money}`) })
 
 for await (const line of readline.createInterface({ input: process.stdin })) {
   const [to = '', amount] = line.split(' ')
   if (to === 'history') {
-    const { money, sends } = await all.get()
-    for (const s of Object.values<any>(sends).sort((a, b) => a.at - b.at)) {
+    const { money, sends } = (await all.get())!
+    for (const s of Object.values(sends).sort((a, b) => a.at - b.at)) {
       if (s.from === me) console.log(`history: -${s.amount} to ${s.to}`)
       if (s.to === me) console.log(`history: +${s.amount} from ${s.from}`)
     }

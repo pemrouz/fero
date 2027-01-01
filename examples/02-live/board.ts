@@ -2,9 +2,9 @@
 import readline from 'node:readline'
 import { fero } from '../../server/index.ts'
 
-const shop: any = await fero('shop')
+const shop = await fero('shop')
 
-shop.data.connect((rows: any) => {
+shop.data.connect((rows) => {
   console.log(Object.keys(rows).map((name) => `${name} ${rows[name].price}`).join(', ') || 'no prices yet')
 })
 

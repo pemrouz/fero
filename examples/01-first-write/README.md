@@ -36,7 +36,7 @@ after: { price: 3, stock: 10 }
   address: nothing is sent until you ask it to `get()` or `set()`. For a key held in a variable,
   write `shop.data[key]`.
 - `await ... .set(...)` waits until the write is on disk. When it returns, the write is safe.
-- `any` is there because fero does not give types to rows yet.
+- fero can know what a row holds, so that TypeScript checks it: [03](../03-rows/README.md) shows how.
 
 You can look at the rows without a program of your own. In another terminal:
 

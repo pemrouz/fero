@@ -2,10 +2,10 @@
 import readline from 'node:readline'
 import { fero } from '../../server/index.ts'
 
-const sales: any = await fero('sales')
-const totals: any = await fero('totals')
+const sales = await fero('sales')
+const totals = await fero('totals')
 
-totals.data.connect((sold: any) => {
+totals.data.connect((sold) => {
   console.log('sold:', Object.keys(sold).sort().map((what) => `${sold[what]} ${what}`).join(', ') || 'nothing yet')
 })
 

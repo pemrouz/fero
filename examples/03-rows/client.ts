@@ -1,7 +1,8 @@
 // The ways to write a row, whole or in part.
 import { fero, FeroError, op } from '../../server/index.ts'
+import type { Goods } from './server.ts'
 
-const shop: any = await fero('shop')
+const shop = await fero<Goods>('shop')
 const tea = shop.data.tea
 
 await tea.set({ price: 3, from: { country: 'Kenya' } })
@@ -16,6 +17,9 @@ console.log('merged:', await tea.get())
 
 await tea.from.remove()
 console.log('a field removed:', await tea.get())
+
+await tea.tags.set(op.push('new'))
+console.log('a tag added:', await tea.get())
 
 await tea.remove()
 console.log('the row removed:', await tea.get())

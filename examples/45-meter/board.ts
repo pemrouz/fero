@@ -1,19 +1,20 @@
 // Shows this minute's units once a second, and each alert as it comes.
-import { fero } from '../../server/index.ts'
+import { fero, type Rows } from '../../server/index.ts'
+import type { Alert } from './server.ts'
 
-const usage: any = await fero('usage')
-const alerts: any = await fero('alerts')
+const usage = await fero<number>('usage')
+const alerts = await fero<Alert>('alerts')
 
-let sums: Record<string, number> = {}
-usage.data.connect((rows: any) => { sums = rows })
-alerts.data.connect((rows: any, change: any) => {
-  for (const { type, key } of change.diff) {
-    if (type !== 'remove') console.log(`ALERT ${key}: ${rows[key].units} units, the limit is ${rows[key].limit}`)
+let sums: Rows<number> = {}
+usage.data.connect((rows) => { sums = rows })
+alerts.data.connect((_rows, change) => {
+  for (const { key, row } of change.diff) {
+    if (row) console.log(`ALERT ${key}: ${row.units} units, the limit is ${row.limit}`)
   }
 })
 
 setInterval(() => {
   const minute = new Date().toISOString().slice(0, 16)
   const now = Object.entries(sums).filter(([key]) => key.endsWith(minute))
-  console.log(`${minute}: ${now.reduce((all, [, units]) => all + units, 0)} units from ${now.length} devices`)
+  console.log(`${minute}: ${now.reduce((all, [, units = 0]) => all + units, 0)} units from ${now.length} devices`)
 }, 1000)

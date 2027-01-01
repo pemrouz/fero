@@ -2,7 +2,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fero, FeroError } from '../../server/index.ts'
 
-const shop: any = await fero('shop')
+const shop = await fero('shop')
 const hold = shop.data['hold-tea']
 
 const take = async (who: string) => {

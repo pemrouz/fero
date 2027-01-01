@@ -3,6 +3,6 @@ import { fero, op } from '../../server/index.ts'
 
 const sales = await fero('sales', { server: true })
 const totals = await fero('totals', { server: true })
-fero.derive(sales, totals, (sale: any) => {
+fero.derive(sales, totals, (sale) => {
   totals.set(['tea'], op.incr(sale.value), { from: sale })
 }, { name: 'totals' })

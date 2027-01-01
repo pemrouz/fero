@@ -1,9 +1,10 @@
 // Takes jobs, one at a time, and does them: node worker.ts <name>. Start as many as you like.
 import { setTimeout as sleep } from 'node:timers/promises'
-import { fero } from '../../server/index.ts'
+import { fero, type Version } from '../../server/index.ts'
+import type { Job } from './server.ts'
 
 const name = process.argv[2]
-const jobs: any = await fero('jobs')
+const jobs = await fero<Job>('jobs')
 
 /** The work: a label for a parcel. One with no address can never be made. */
 const print = async (address: string) => {
@@ -14,15 +15,15 @@ const print = async (address: string) => {
 
 // The jobs to take: those that wait, and those that nobody has ended by their deadline.
 // Each worker measures the deadline from when it saw the job taken, so no two clocks must agree.
-const free = new Map<string, { job: any, version: string }>()
+const free = new Map<string, { job: Job, version: Version }>()
 const timers = new Map<string, NodeJS.Timeout>()
-jobs.data.connect((rows: any, c: any) => {
-  for (const { key, version } of c.diff) {
-    const job = rows[key]
+jobs.data.connect((_rows, c) => {
+  for (const { key, row: job, version } of c.diff) {
     free.delete(key)
     clearTimeout(timers.get(key))
-    if (job?.state === 'waiting') free.set(key, { job, version })
-    if (job?.state === 'taken') timers.set(key, setTimeout(() => free.set(key, { job, version }), job.deadline))
+    if (!job || !version) continue
+    if (job.state === 'waiting') free.set(key, { job, version })
+    if (job.state === 'taken') timers.set(key, setTimeout(() => free.set(key, { job, version }), job.deadline))
   }
 })
 console.log(`${name} is up, pid ${process.pid}`)
@@ -34,12 +35,12 @@ for (;;) {
   const [id, { job, version }] = next
 
   // Only one worker can write over the version they all saw. The others look for another job.
-  const mine = job.tries === 3 ? { ...job, state: 'failed' } : { ...job, state: 'taken', worker: name, tries: job.tries + 1 }
+  const mine: Job = job.tries === 3 ? { ...job, state: 'failed' } : { ...job, state: 'taken', worker: name, tries: job.tries + 1 }
   const took = await jobs.data[id].set(mine, { if: { version } }).catch(() => undefined)
   if (!took || mine.state === 'failed') continue
   console.log(`${name} takes ${id}, try ${mine.tries}`)
 
-  const end = await print(job.address).then((label) => ({ state: 'done', label }), () => ({ state: 'waiting' }))
+  const end: Partial<Job> = await print(job.address).then((label) => ({ state: 'done', label }), () => ({ state: 'waiting' }))
   // The job is still ours only if nobody has written it since we took it.
   await jobs.data[id].set({ ...mine, ...end }, { if: { version: took.version } }).then(
     () => console.log(`${name} ${end.state === 'done' ? 'has done' : 'gives back'} ${id}`),

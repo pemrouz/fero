@@ -4,6 +4,6 @@ import { fero, op } from '../../server/index.ts'
 const visits = await fero('visits', { server: true, rows: false })
 const pages = await fero('pages', { server: true })
 
-fero.derive(visits, pages, (visit: any) => {
+fero.derive(visits, pages, (visit) => {
   pages.set([visit.value.page], op.incr(1), { from: visit })
 }, { name: 'pages' })

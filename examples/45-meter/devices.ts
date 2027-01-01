@@ -2,9 +2,10 @@
 import readline from 'node:readline'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fero } from '../../server/index.ts'
+import type { Reading } from './server.ts'
 
 const names = ['oven', 'heater', ...Array.from({ length: 18 }, (_, i) => `lamp-${i + 1}`)]
-const readings: any = await fero('readings')
+const readings = await fero<Reading>('readings')
 
 let answered = 0, failed = 0, stopping = false
 /** The units answered, by device and minute: what the servers must have counted. */

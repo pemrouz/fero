@@ -12,7 +12,7 @@ await check(import.meta, async (t) => {
   await kitchen.stop()
 
   // A wait of the check's own: on a busy computer a new start may take more than the 5 seconds of order.ts.
-  const orders: any = await fero('orders')
+  const orders = await fero('orders')
   const { soup, pie } = orders.data
   await soup.set({ what: 'soup', state: 'asked' })
   let looks = 0

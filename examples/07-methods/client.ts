@@ -1,7 +1,8 @@
 // Fills the shelf and sells tea by calling the server's methods.
 import { fero, FeroError } from '../../server/index.ts'
+import type { Shop } from './server.ts'
 
-const shop: any = await fero('shop')
+const shop = await fero<Shop>('shop')
 const tea = shop.data.tea
 
 await tea.fill(5)

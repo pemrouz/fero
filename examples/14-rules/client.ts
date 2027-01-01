@@ -1,7 +1,7 @@
 // Orders some tea, and tries a few things the server's check turns down.
 import { fero, FeroError } from '../../server/index.ts'
 
-const orders: any = await fero('orders')
+const orders = await fero('orders')
 const ann = orders.data[`ann-${Date.now()}`]
 
 /** Says how a write ended: `done`, or the code it was refused with and why. */

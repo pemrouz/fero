@@ -1,31 +1,34 @@
 // One person at the board: node person.ts <name>. It prints the board at each change.
 import readline from 'node:readline'
-import { fero, op } from '../../server/index.ts'
+import { fero, op, type Rows } from '../../server/index.ts'
+import type { Card, List } from './server.ts'
 
 const who = process.argv[2] ?? 'someone'
-const both: any[] = [await fero('lists'), await fero('cards')]
-const [list, card] = both.map(({ data }) => data)
+const both = [await fero<List>('lists'), await fero<Card>('cards')] as const
+const [list, card] = [both[0].data, both[1].data]
 
 // The board as it is now: fero calls back with every row at each change.
-let lists: any, cards: any
+let lists: Rows<List> = {}, cards: Rows<Card> = {}, ready = false
 const live = [
-  list.connect((rows: any) => { lists = rows; draw() }),
-  card.connect((rows: any) => { cards = rows; draw() }),
+  list.connect((rows) => { lists = rows; draw() }),
+  card.connect((rows) => { cards = rows; draw() }),
 ]
 await Promise.all(live.map((l) => l.ready))
+ready = true
+draw()
 
 // By place. Two cards on one place go by their id, so everyone has the same order.
-function sorted(rows: any): [string, any][] {
-  return Object.entries<any>(rows).sort(([a, x], [b, y]) => x.place - y.place || (a < b ? -1 : 1))
+function sorted<Row extends { place: number }>(rows: Rows<Row>) {
+  return (Object.entries(rows) as [string, Row][]).sort(([a, x], [b, y]) => x.place - y.place || (a < b ? -1 : 1))
 }
 
-function notes({ tags = [], comments = {} }: any) {
+function notes({ tags = [], comments }: Card) {
   const n = Object.keys(comments).length
   return tags.length + n ? ` (tags ${tags.length}, comments ${n})` : ''
 }
 
 function draw() {
-  if (!lists || !cards) return
+  if (!ready) return
   console.log(sorted(lists).map(([l, { title }]) => {
     const inside = sorted(cards).filter(([, c]) => c.list === l)
     return `${title}: ${inside.map(([id, c]) => `${id} "${c.title}"${notes(c)}`).join(', ') || '-'}`
@@ -54,7 +57,7 @@ const commands: Record<string, (id: string, ...words: string[]) => unknown> = {
   // Each comment is a field of its own in the card's `comments`, so two at once never meet.
   comment: (id, ...text) => card[id].comments[crypto.randomUUID()].set({ who, at: Date.now(), text: text.join(' ') }),
   // The new tags depend on the old ones. If someone tags in between, fero runs this again.
-  tag: (id, tag) => card[id].tags.set((tags: string[] = []) => !tag || tags.includes(tag) ? undefined : [...tags, tag]),
+  tag: (id, tag) => card[id].tags.set((tags = []) => !tag || tags.includes(tag) ? undefined : [...tags, tag]),
   remove: (id) => card[id].remove(),
   show: (id) => { console.log(`${id} is ${JSON.stringify(cards[id])}`) },
 }

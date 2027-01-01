@@ -1,10 +1,11 @@
 // Opens a lot: node sell.ts <name> <first price> <step> <seconds>.
 import { fero, FeroError } from '../../server/index.ts'
+import type { Lot, Lots } from './server.ts'
 
 const [name = 'teapot', ...numbers] = process.argv.slice(2)
 const [price = 100, step = 10, seconds = 60] = numbers.map(Number)
-const lots: any = await fero('lots')
-const board: any = await fero('board')
+const lots = await fero<Lots>('lots')
+const board = await fero<Lot>('board')
 
 const lot = { price, step, by: '', ends: Date.now() + seconds * 1000 }
 try {
