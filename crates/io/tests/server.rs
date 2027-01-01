@@ -342,6 +342,10 @@ fn the_meter_counts_entries_of_every_resource() {
     for n in names {
         open(&s, n);
     }
+    // It leads one as soon as that one is founded, and the other may not be yet.
+    let objects = dir.path().parent().unwrap().join("objects");
+    let founded = |n: &&str| objects.join(format!("id-{}", ::io::store::name_hash(PROJECT, n))).exists();
+    assert!(turn_until(&s, 10_000, |_| names.iter().all(founded)), "both are founded");
     assert!(turn_until(&s, 10_000, leads), "this server leads");
     names.sort_by_key(|n| common::scratch::founded(dir.path(), PROJECT, n));
     // The elections' entries applied before the count starts.
