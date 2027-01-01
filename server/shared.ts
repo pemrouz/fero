@@ -5,6 +5,7 @@
 // A server with its place set (`hosts`, `me`, `dir`) starts at once, in the open's own call. One
 // that takes its place in its project's folder (folder.ts) asks the system first, and every open
 // made meanwhile waits for it.
+import fs from 'node:fs'
 import type { Client } from '../client/src/client.ts'
 import { codeNumber } from '../client/src/codec/code.ts'
 import { FeroError, refused } from '../client/src/error.ts'
@@ -62,8 +63,9 @@ const start = (s: Settings, name: string, ended?: () => void): Main => {
   } catch (e) {
     const { code } = e as { code?: unknown }
     if (!(e instanceof Error) || typeof code !== 'string' || codeNumber(code) < 0) throw e
-    const beside = ended !== undefined && e.message.includes('it holds project')
-    throw refused(code, name, { detail: e.message.replace(/^fero: [\w-]+ \(\d+\): /, ''), ...(code === 'config' ? { hint: beside ? `Its rows are another project's: ${BESIDE}.` : 'Check this server\'s settings.' } : {}) })
+    const hint = ended !== undefined && e.message.includes('it holds project') ? `Its rows are another project's: ${BESIDE}.`
+      : fs.existsSync(s.dir) ? 'Check this server\'s settings.' : `There is no folder ${s.dir}. Make it if this server is new, or correct dir: fero never makes it, so a path typed wrong is not taken for an empty one.`
+    throw refused(code, name, { detail: e.message.replace(/^fero: [\w-]+ \(\d+\): /, ''), ...(code === 'config' ? { hint } : {}) })
   }
 }
 

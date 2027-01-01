@@ -753,7 +753,7 @@ What a slice leaves out is a named refusal, never a stand-in (BUILD 3.2). The na
 |---|---|---|
 | A server off Linux, or the addon off Linux x64 | start | `no-server-here` (126) |
 | Listening past loopback, without the test setting (`links.6`) | start | `config` (120), saying it is not built yet |
-| A start that fails on the system: no such dir, a disk or system call that fails | start | `config` (120), or `disk-full` (71) with no room, `the server did not start: ` and the system's words (V5-61) |
+| A start that fails on the system: no such dir, a disk or system call that fails | start | `config` (120), or `disk-full` (71) with no room, `the server did not start: ` and the system's words (V5-61); with no such dir, the hint names it: fero never makes a `dir` it is given |
 | A root of an older form ([DISK](DISK.md) 3) | start | `dir-version` (131) |
 | A root whose `data/#id` is gone while what a server kept under it is there (DISK 2.9) | start | `dir-condemned` (129) |
 | A full disk, the reserve too (`journal.13`, `.14`) | the next segment, or a peer's first `HELLO` (HEAL 2.1) | `disk-full` (71); the process stops |

@@ -146,7 +146,11 @@ test('an open that is refused, and a start that fails, leave no server, and the 
   assert.equal(settingsNow(), null)
   assert.deepEqual(fs.readdirSync(at.dir), [], 'nothing was written')
   // The system's words are in the message (V5-61).
-  await no({ dir: path.join(scratch, 'no', 'such', 'dir') }, /the server did not start: .*No such file or directory/)
+  const gone = path.join(scratch, 'no', 'such', 'dir')
+  await no({ dir: gone }, /the server did not start: .*No such file or directory/)
+  // The hint names the folder, and the server never makes it: a path typed wrong is not an empty one.
+  await assert.rejects(fero('orders', { server: true, ...at, dir: gone }), (e: unknown) => e instanceof FeroError && (e.hint ?? '').startsWith(`There is no folder ${gone}.`))
+  assert.ok(!fs.existsSync(gone))
   assert.equal(settingsNow(), null)
   // A fault of the line's is thrown as it was, and holds no process.
   const { open } = Main.prototype
