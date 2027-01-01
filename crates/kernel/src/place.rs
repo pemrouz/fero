@@ -389,18 +389,25 @@ impl Place {
     /// Whether the place's key is `k`'s.
     #[must_use]
     pub fn key_is(&self, big: &Big, k: &KeyWords<'_>) -> bool {
-        self.key_len() == k.len && self.starts(big, k)
+        self.key_len() == k.len && self.head_is(big, k)
     }
 
     /// Whether the key's bytes start with `k`'s.
     pub(crate) fn starts(&self, big: &Big, k: &KeyWords<'_>) -> bool {
-        if self.key_len() < k.len {
-            return false;
-        }
+        self.key_len() >= k.len && self.head_is(big, k)
+    }
+
+    /// The same, for a key known to be as long as `k` at least. It goes
+    /// whole into each of the two, so a find's compare is one call, and its
+    /// few words are compared here, not by a call of the slices' own
+    /// (counted: 7 and 12 instructions a write).
+    #[inline(always)]
+    #[allow(clippy::inline_always)]
+    fn head_is(&self, big: &Big, k: &KeyWords<'_>) -> bool {
         let head = k.len.min(INLINE);
         let (full, rest) = (head / 8, head % 8);
         let mine = self.bytes();
-        if mine[..ix(full)] != k.w[..ix(full)] {
+        if mine.iter().zip(&k.w).take(ix(full)).any(|(a, b)| a != b) {
             return false;
         }
         if rest != 0 && (mine[ix(full)] ^ k.w[ix(full)]) & low_bytes(rest) != 0 {
