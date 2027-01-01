@@ -9,6 +9,7 @@ test('a value for a person, and for a program', () => {
   assert.equal(json(v), '{"item":"tea","tags":["a",1],"at":{"x":null},"none":{}}')
   assert.equal(json(new Uint8Array([1, 2, 3])), '"AQID"', 'bytes, as base64')
   assert.equal(shown({ b: new Uint8Array([1, 2, 3]) }), '{ "b": "AQID" }')
+  assert.equal(json({ b: [Buffer.from([1, 2, 3])] }), '{"b":["AQID"]}', 'a Buffer as any bytes')
 })
 
 test('columns are as wide as their longest cell, and a line is cut at the width', () => {
@@ -18,8 +19,8 @@ test('columns are as wide as their longest cell, and a line is cut at the width'
 })
 
 test('rows are a table of their fields, or of their values when one is no object', () => {
-  assert.deepEqual(rowsTable([[['o-1'], { item: 'tea', qty: 3 }], [['o-2'], { item: 'two\nlines', note: { a: 1 } }]], ['row']),
-    ['row  item       qty  note', 'o-1  tea        3', 'o-2  two lines       { "a": 1 }'])
+  assert.deepEqual(rowsTable([[['o-1'], { item: 'tea', qty: 3 }], [['o-2'], { item: 'two\nlines\x1b[2J', note: { a: 1 } }]], ['row']),
+    ['row  item           qty  note', 'o-1  tea            3', 'o-2  two lines [2J       { "a": 1 }'])
   assert.deepEqual(rowsTable([[['a'], 1], [['b'], { x: 1 }]], ['row']), ['row  value', 'a    1', 'b    { "x": 1 }'])
   assert.deepEqual(rowsTable([[['general', 'm1'], { by: 'ana' }]], ['room', 'row']), ['room     row  by', 'general  m1   ana'])
 })
