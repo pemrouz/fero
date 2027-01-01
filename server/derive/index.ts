@@ -69,7 +69,10 @@ export const derive = (source: unknown, target: unknown, fn: unknown, opts?: unk
   names.add(picked.name)
   const mine = names
   // The deriver holds both resources while it runs, as a handle does.
-  const held = [m.hold(from), m.hold(into)]
+  const held = [from, into].map((name) => {
+    const removed = (): void => { run.removed(name) }
+    return { of: m.hold(name, removed), removed }
+  })
   const run = start({
     client: c,
     target: m.onLine(c, into),
@@ -87,7 +90,7 @@ export const derive = (source: unknown, target: unknown, fn: unknown, opts?: unk
   const ended = (): void => {
     mine.delete(picked.name)
     untick()
-    for (const h of held) if (m.release(h)) void m.close(h.name)
+    for (const h of held) if (m.release(h.of, h.removed)) void m.close(h.of.name)
   }
   run.done.then(ended, (e: unknown) => {
     ended()

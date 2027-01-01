@@ -139,6 +139,8 @@ interface Res extends Held {
   ready: boolean
   /** Handles given out and not closed. */
   handles: number
+  /** What each of them asked to be told by, should its table be removed. */
+  readonly removals: Set<() => void>
   /** Its id and layout, as kind 10 gave them; the id null until then. */
   id: Uint8Array | null
   layout: readonly SlotRun[]
@@ -652,6 +654,9 @@ export class Main {
     }
     for (const over of r.drops) over(rest)
     r.drops.clear()
+    if (!r.dropped) return
+    for (const removed of r.removals) removed()
+    r.removals.clear()
   }
 
   /** The runs of `name`'s root calls end, with nothing more handed down: Node has answered them, or never will. */
@@ -888,7 +893,7 @@ export class Main {
     const opened = new Promise<void>((ok, no) => { done = ok; fail = no })
     // A system resource's open has no one waiting on it.
     opened.catch(() => {})
-    const r: Res = { name, number, opened, done, fail, ready: false, handles: 0, id: null, layout: [], asks, system, backed: null, copy: null, holder: null, broken: null, dropped: false, drops: new Set(), drop: null }
+    const r: Res = { name, number, opened, done, fail, ready: false, handles: 0, removals: new Set(), id: null, layout: [], asks, system, backed: null, copy: null, holder: null, broken: null, dropped: false, drops: new Set(), drop: null }
     if (!this.#first.has(name)) this.#first.set(name, { rows: asks.rows, options })
     this.#byName.set(name, r)
     this.#byNumber.set(number, r)
@@ -976,17 +981,19 @@ export class Main {
     this.#line().sub(w.copy())
   }
 
-  /** A handle of `name` given out: what it holds, for its `release`. */
-  hold(name: string): Held {
+  /** A handle of `name` given out: what it holds, for its `release`. `removed` is called once `fero.drop()` removed its table. */
+  hold(name: string, removed?: () => void): Held {
     const r = this.#byName.get(name)
     if (r === undefined) throw new Error(`fero: a handle of ${name}, which is not open`)
     r.handles++
+    if (removed !== undefined) r.removals.add(removed)
     return r
   }
 
-  /** A handle that held `h` closed: whether it was the last, of a resource open still. */
-  release(h: Held): boolean {
+  /** A handle that held `h` closed, and hears of no removal: whether it was the last, of a resource open still. */
+  release(h: Held, removed?: () => void): boolean {
     const r = h as Res
+    if (removed !== undefined) r.removals.delete(removed)
     if (r.handles === 0 || this.#byName.get(r.name) !== r) return false
     r.handles--
     return r.handles === 0

@@ -149,6 +149,13 @@ export class Loop implements Runner {
     return this.done
   }
 
+  /** `fero.drop()` removed the table of `name`, the source or the target: it stops for good. */
+  removed(name: string): void {
+    if (this.#stopping) return
+    this.#say(`fero: the deriver ${this.#o.name} into ${this.#o.target.name} stopped: ${name} was removed by fero.drop()`)
+    void this.stop()
+  }
+
   async #run(): Promise<void> {
     /** A start already read: after `expired`, the life that jumps. */
     let next: Cursors | null = null

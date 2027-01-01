@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fero, type ServerOpened } from '../open.ts'
 import { SUB_BASE, Main, useMain } from '../main.ts'
-import { ANSWERS, BATCH, ENDED, NOTICES, OPENED } from '../items.ts'
+import { ANSWERS, BATCH, DROPPED, ENDED, NOTICES, OPENED } from '../items.ts'
 import { answer, answerItem, aroundMain, batch, ended, notices, opened, scripted, settle, take, type Script } from './stub.ts'
 import { Client } from '../../client/src/client.ts'
 import { FeroError } from '../../client/src/error.ts'
@@ -130,6 +130,29 @@ test('the next take settles at the end of a turn whose takes gave bytes; each st
     m.begin()
     assert.deepEqual(ticks, [1_700_000_000_000])
   })
+})
+
+test('fero.drop() of its source or its target stops a deriver for good: one line says why, and the other table is let go of', async () => {
+  for (const gone of [1, 2]) {
+    await withMain(async (line, m, said) => {
+      const [orders, totals] = [await handle(line, m, 'orders', 1), await handle(line, m, 'totals', 2)]
+      line.answer = () => new Uint8Array(0)
+      const run = derive(orders, totals, () => undefined)
+      await settle()
+      const w = new Writer(8)
+      w.varint(gone)
+      for (const h of [orders, totals]) await h.close()
+      const closes = (): string[] => line.calls.flatMap((c) => c.call === 'close' ? [`${c.res}${c.dropped ? ' dropped' : ''}`] : [])
+      assert.deepEqual(closes(), [], 'the deriver holds both')
+      line.takes.push(take([DROPPED, w.copy()]))
+      m.turn()
+      await settle()
+      assert.deepEqual(closes(), [`${gone} dropped`, `${3 - gone}`])
+      const name = gone === 1 ? 'orders' : 'totals'
+      assert.deepEqual(said, [`${name} was removed by fero.drop(), and is closed here.`, `fero: the deriver totals into totals stopped: ${name} was removed by fero.drop()`])
+      await run.stop()
+    })
+  }
 })
 
 test('derive() refuses what is not a server handle, and a life with no client; it opens nothing and never listens', async () => {

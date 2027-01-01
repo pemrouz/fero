@@ -109,7 +109,7 @@ A life ends on any of these (`derive-loop.9`):
 
 The life then closes its subscriptions and stops its issuer. Writes already sent are the client's: the next life's start on their stream ends them `unknown`. A write that fails for a reason other than a refusal on the row ends them at once, before or after the life's end: the later ones of its slot name its number before theirs (`stream-numbers.2`), so none of them can land. One line is printed. After a pause of `PAUSE_MS`, 100 ms, the next life starts from the marks. The pause sets no timer: it ends at the first tick at or past its end.
 
-Three things stop a deriver for good: `stop()`, a name part another name holds (2.3), and records cut from the source's log before it ran them (2.7). `stop()` ends the running life, start or pause, writes nothing after, and resolves once the life has ended. After it, `derive()` may start the name again.
+Four things stop a deriver for good: `stop()`, a name part another name holds (2.3), records cut from the source's log before it ran them (2.7), and `fero.drop()` of its source or its target, which it says in one line ([DROP](../../spec/DROP.md) 3). `stop()` ends the running life, start or pause, writes nothing after, and resolves once the life has ended. After it, `derive()` may start the name again.
 
 #### Which death does what
 
