@@ -306,6 +306,23 @@ fn n_call_a_repeated_or_falling_ask_number_closes_the_link() {
     }
 }
 
+/// A member's threads each number the calls they send on by their own count
+/// (SHAPES 7.5 field 1), and two of them may send to one thread here: their
+/// calls are taken in any order, and a number one of them repeats closes the
+/// link.
+#[test]
+fn n_call_two_threads_of_a_member_number_their_calls_apart() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.held();
+    t.member(2, PEER);
+    let of = |thread: u64, n: u64, number: u64| call(kernel::hub::tag(thread, n), 0, number);
+    for (n, sent) in [of(5, 1, 1), of(4, 1, 2), of(5, 2, 3)].into_iter().enumerate() {
+        assert_eq!(t.frame(2, &framed(&sent, 1)), [], "call {n}");
+    }
+    assert_eq!(t.frame(2, &framed(&of(4, 1, 4), 1)), [(2, BAD_SHAPE)], "a number of one thread again");
+}
+
 /// Plain writes keep nothing by link and ask number, so a repeated number
 /// is no hole: each is judged by its stream and answered by its number.
 #[test]

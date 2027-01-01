@@ -75,9 +75,10 @@ pub(crate) struct Links {
     /// Each of them: its link, its verb, its flags, and where its body
     /// starts and ends in `asks`.
     spans: Vec<KeptMessage>,
-    /// The ask number of the last call each client link sent: the next one
-    /// must be above it (SHAPES 7.5 field 1).
-    last_call: BTreeMap<u32, u64>,
+    /// The ask number of the last call each link sent: the next one must be
+    /// above it (SHAPES 7.5 field 1). A member's threads count apart, each
+    /// under its tag, so a member link has one a thread.
+    last_call: BTreeMap<(u32, u64), u64>,
     /// The room the read that encodes again writes into.
     room: Vec<u8>,
     /// The parts of a frame Node reads itself, their room kept.
@@ -203,8 +204,8 @@ impl Links {
 
     /// A link goes down. One that is not up changes nothing.
     pub(crate) fn down(&mut self, link: u32) {
-        self.last_call.remove(&link);
         if let Some(l) = self.up.remove(&link) {
+            self.last_call.retain(|(of, _), _| *of != link);
             self.directories -= u32::from(link & DIRECTORY != 0);
             self.fell |= l.role == Role::Member;
             match l.server {
@@ -322,7 +323,7 @@ impl Links {
                 }
                 Err(_) => false,
             },
-            ASK => self.take_ask(link, p, body),
+            ASK => self.take_ask(link, l.role, p, body),
             // A directory's answer to a lookup, which the read takes only
             // from a directory: Node makes no lookup, so it is passed over.
             LISTING => l.role == Role::Directory,
@@ -388,16 +389,17 @@ impl Links {
     /// An `ASK`, read already: kept in its legal form, its kind and its
     /// number from its part. One with no kind is a member's of kind 6,
     /// a group record for the home group's leader (SHAPES 7.5).
-    fn take_ask(&mut self, link: u32, p: &Part, body: &[u8]) -> bool {
+    fn take_ask(&mut self, link: u32, role: Role, p: &Part, body: &[u8]) -> bool {
         let Some((kind, _)) = p.ask else { return self.keep(link, ASK, p.flags, body) };
         // A link's calls come with rising ask numbers (SHAPES 7.5 field
-        // 1); one that repeats or falls breaks the link's rule, and the
-        // link closes as for any bad frame (`links.3`).
+        // 1), a member's those of each of its threads; one that repeats or
+        // falls breaks the link's rule, and the link closes as for any bad
+        // frame (`links.3`).
         if kind == AskKind::Call {
-            if self.last_call.get(&link).is_some_and(|&n| p.number <= n) {
+            let last = (link, if role == Role::Member { crate::hub::tagged(p.number) } else { 0 });
+            if self.last_call.insert(last, p.number).is_some_and(|n| p.number <= n) {
                 return false;
             }
-            self.last_call.insert(link, p.number);
         }
         self.keep(link, ASK, p.flags, body)
     }
