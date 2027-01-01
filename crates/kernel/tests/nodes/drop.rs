@@ -21,7 +21,7 @@ use wire::Reader;
 use super::call::call;
 use super::give::Pair;
 use super::lost::{ends, lost};
-use super::opener::answer;
+use super::opener::{answer, follower_of};
 use super::quiet::{C, CLIENT};
 use super::subs::{end_msg, whole};
 use super::*;
@@ -325,6 +325,26 @@ fn n_drop_who_comes_late_hears_it_by_the_stores_mark() {
         assert_eq!(ends(&t, 1), [(n + 2, end, None)]);
     }
     t.done();
+}
+
+/// A copy that may not stand for election never misses its leader by one.
+/// Two election timeouts without a word of it, and it knows of none: so a
+/// home copy whose table the others dropped asks the store, twenty ticks on
+/// and every twenty after.
+#[test]
+fn n_drop_a_copy_that_may_not_stand_misses_its_leader_too() {
+    let x = name_hash("shop", NAME);
+    let mut t = follower_of(x, b"");
+    t.heartbeat((x, 0), 1, 1);
+    let leader = |t: &T| t.node.copy(1, 0).unwrap().leader;
+    for ms in 1..20 {
+        t.tick(ms);
+        assert_eq!(leader(&t), Some(1), "{ms} ms");
+    }
+    t.tick(20);
+    assert_eq!(leader(&t), None);
+    let looks: Vec<u64> = (21..90).filter(|ms| (t.tick(*ms), stores(&t) == [LOOK]).1).collect();
+    assert_eq!(looks, [40, 60, 80]);
 }
 
 /// A line a new leader cut is as if it never was: the door opens, and the

@@ -36,7 +36,7 @@ use crate::group::Group;
 use crate::input::Input;
 use crate::live::group_no;
 use crate::node::{Node, NodeOut, LOCAL};
-use crate::opens::{records, StoreAsk, FREE, HOLDER_MS, LOOK, MARK};
+use crate::opens::{records, StoreAsk, FREE, LOOK, MARK};
 
 /// Whether a group takes no ask any more, by what it applied and at its
 /// log end.
@@ -282,13 +282,13 @@ impl Node {
         u.gone |= form == LOOK;
     }
 
-    /// At a tick: a home copy that heard of no leader for [`HOLDER_MS`]
-    /// asks whether its table is gone, and again after as long. The others
-    /// may have dropped it while this one was away, and a group that closed
-    /// tells no one any more.
+    /// At a tick: a home copy that heard of no leader for the wait before a
+    /// step is asked for again asks whether its table is gone, and again
+    /// after as long. The others may have dropped it while this one was
+    /// away, and a group that closed tells no one any more.
     pub(crate) fn drop_looks(&mut self, out: &mut NodeOut) {
         for (number, at) in &mut self.drops.unled {
-            if self.now < at.saturating_add(HOLDER_MS) {
+            if self.now < at.saturating_add(wait) {
                 continue;
             }
             *at = self.now;
@@ -336,6 +336,7 @@ impl Node {
         let Some(at) = at else {
             // The first line, for the asks that wait: from the home's
             // leader, whoever that is, unless it is at the log end here.
+        let wait = self.grow.again_ms();
             let asks = !u.asks.is_empty() && home.is_none_or(|g| !g.is_shut());
             let due = asks && u.due(Line::Asked, now, wait);
             if due {

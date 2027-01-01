@@ -280,8 +280,10 @@ struct Copy {
     /// at, or once Node has not seen it recently active for more than an
     /// election timeout (spec/SHELL.md 2.6).
     pins: BTreeMap<u64, Pin>,
-    /// The Raft ticks Node has given this copy.
+    /// The Raft ticks Node has given this copy, and how many it had at its
+    /// leader's last message ([`Copy::leaderless`]).
     ticks: u64,
+    led: u64,
     /// Each voter's read in flight, by Raft id, named by its last index:
     /// at most one a voter, ended by an answer that ends there.
     asked: BTreeMap<u64, u64>,
@@ -722,6 +724,7 @@ impl Drive {
             matches: BTreeMap::new(),
             pins: BTreeMap::new(),
             ticks: 0,
+            led: 0,
             asked: BTreeMap::new(),
             quiet: self.hush.quiet(self.id()),
             turn: None,
@@ -805,6 +808,7 @@ impl Drive {
                         tick(&mut c.node);
                         c.ticks += 1;
                     }
+                    c.leaderless();
                 }
                 self.drain(key);
                 self.feed(key, In::Tick(due));
@@ -1067,6 +1071,9 @@ impl Drive {
         // (spec/HEAL.md 2.9, "What Node does").
         let read = m.get_type() == pb::MsgReadIndex && c.lt.is_some();
         c.reading += u32::from(read);
+        if matches!(m.get_type(), pb::MsgApp | pb::MsgHeartbeat | pb::MsgSnap) && m.get_term() >= c.known.0 {
+            c.led = c.ticks;
+        }
         let _ = c.node.step(m);
         if read {
             self.look(key);

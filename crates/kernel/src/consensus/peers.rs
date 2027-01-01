@@ -34,6 +34,16 @@ impl Copy {
             gate => gate == Gate::Open,
         }
     }
+
+    /// At its tick: a copy that heard nothing of its leader for the longest
+    /// election timeout knows of none. One that may stand asked for votes by
+    /// then; a learner, and one with a shut gate, never does, and its leader
+    /// may have closed the group for good (spec/DROP.md 2).
+    pub(super) fn leaderless(&mut self) {
+        if self.lt.is_none() && self.known.1.is_some() && self.ticks - self.led >= 2 * super::ELECTION_TICK {
+            let _ = self.node.forget_leader();
+        }
+    }
 }
 
 impl Drive {
