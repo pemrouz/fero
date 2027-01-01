@@ -16,10 +16,10 @@ import { endAll, port, release, repo } from '../../server/test/real.ts'
 import { lineOf } from '../../world/calls.ts'
 import { type App, appIn } from '../app.ts'
 import { again } from '../again.ts'
-import { type Cut, type Turn, cut, someCheck } from '../cut.ts'
+import { type Cut, type LineCall, type Turn, cut, someCheck } from '../cut.ts'
 import { FILE_HEAD } from '../disk.ts'
 import { eventsOf, eventsSince } from '../events.ts'
-import { GAVE, callOf, fileOf, lineCalls } from '../front.ts'
+import { GAVE, SAID, callOf, fileOf, lineCalls } from '../front.ts'
 import { alone } from '../host.ts'
 import type { Host } from '../play.ts'
 import { type Line, keyOf } from '../log.ts'
@@ -237,11 +237,27 @@ test('each call of three real servers, one killed, does the same again, and agai
   }
 
   // A recording in many small files: a call is the same out of the file it came up in and those behind it, and does the same again.
-  const root = dirs[(ran.get('s1') ?? 0) > (ran.get('s2') ?? 0) ? 1 : 2] as string, small = path.join(dir, 'small'), [start = ''] = fs.readdirSync(path.join(root, 'runs'))
-  fs.mkdirSync(small)
-  assert.match(spawnSync(path.join(release, 'examples', 'reroll'), ['20000', path.join(root, 'runs', start), small], { encoding: 'utf8' }).stdout, /^ok reroll: \d+ files$/m)
-  const whole = cut([...lineCalls(front(root))]), files = front(small), from = new Set<number>()
+  const root = dirs[(ran.get('s1') ?? 0) > (ran.get('s2') ?? 0) ? 1 : 2] as string, [start = ''] = fs.readdirSync(path.join(root, 'runs'))
+  const filesOf = (size: number): string[] => {
+    const to = path.join(dir, `files-of-${size}`)
+    fs.mkdirSync(to)
+    assert.match(spawnSync(path.join(release, 'examples', 'reroll'), [String(size), path.join(root, 'runs', start), to], { encoding: 'utf8' }).stdout, /^ok reroll: \d+ files$/m)
+    return front(to)
+  }
+  const line = [...lineCalls(front(root))], whole = cut(line), files = filesOf(20_000), from = new Set<number>()
   assert.deepEqual(cut([...lineCalls(files)]).map(told), whole.map(told))
+  // A file that begins with what a call gave has that call too, at the place it was made.
+  const made = new Map(line.map((c) => [c.event, c])), input = (c: LineCall | undefined): number => c?.input as number
+  let split = 0
+  for (const [i, f] of filesOf(4_000).entries()) {
+    const was = made.get(numbersOf(f)[1] as number - 1)
+    if (i === 0 || was === undefined || !SAID.has(was.kind)) continue
+    const [c, next] = lineCalls([f])
+    assert.deepEqual({ ...c, input: 0 }, { ...was, input: 0 })
+    if (next !== undefined) assert.equal(input(next) - input(c), input(made.get(next.event)) - input(was))
+    split++
+  }
+  assert.ok(split > 0)
   await alone(async (client) => {
     for (const c of whole.filter((c, i) => i % 20 === 0 && ended(c))) {
       const at = fileOf(files, c), { call } = callOf(files.slice(at), c) as { call: Cut }
