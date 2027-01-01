@@ -20,6 +20,7 @@ pub const GIVE_ROWS: &[(&str, Row)] = &[
     ("asks_wait_for_a_group_s_next_holder_and_no_longer", || asks_wait(false)),
     ("asks_wait_for_a_next_holder_whose_follower_saw_its_hold_first", || asks_wait(true)),
     ("a_group_that_does_not_read_breaks_alone", a_group_that_does_not_read_breaks_alone),
+    ("a_table_whose_id_does_not_read_is_broken_whole", a_table_whose_id_does_not_read_is_broken_whole),
     (
         "a_server_killed_as_a_group_moves_loses_no_answered_write",
         a_server_killed_as_a_group_moves_loses_no_answered_write,
@@ -226,6 +227,29 @@ fn a_group_that_does_not_read_breaks_alone() -> Result<(), String> {
     check!(a.stop(), "a stop is not clean");
     check!(turn(&[&c], 5_000, || c.leads(0)), "the group that reads is nobody's: {:?}", held_of(r));
     check!(broken(&c) && c.stopped().is_empty() && c.stop(), "a stop is not clean");
+    Ok(())
+}
+
+/// A server dies, and the `start` that keeps its table's id, group 0's, does
+/// not read: neither group can be taken, so the next server's open is told
+/// that the table is broken, at its first try.
+fn a_table_whose_id_does_not_read_is_broken_whole() -> Result<(), String> {
+    let (root, world) = (Scratch::new(), World::new());
+    let (r, da) = (root.path(), FaultDisk::new(who(41), &world));
+    let a = evens(r, &da, 41, 50)?;
+    let na = open(&a.s, TABLE);
+    check!(turn(&[&a], 10_000, || a.holds(na)), "the first server never holds the table");
+    let start = format!("start-1-{}", hold_word(r, TABLE, 0, 1)?);
+    a.die(&world);
+    fs::write(group(r, TABLE, 0).join(start), "no start").map_err(|e| e.to_string())?;
+    let b = evens(r, &FaultDisk::after(&da, who(42)), 42, 50)?;
+    open(&b.s, TABLE);
+    let broken = || b.s.why(TABLE).is_some_and(|why| why.starts_with("broken\njournal-unreadable\n"));
+    check!(turn(&[&b], 5_000, broken), "the next server's open waits: {:?}", b.s.why(TABLE));
+    let names = fs::read_dir(group(r, TABLE, 0)).map_err(|e| e.to_string())?.flatten();
+    let holds = names.filter(|f| f.file_name().to_string_lossy().starts_with("hold-")).count();
+    check!(holds <= 3, "it took group 0 again and again: {holds} holds");
+    check!(b.stopped().is_empty() && b.stop(), "a stop is not clean");
     Ok(())
 }
 

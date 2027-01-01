@@ -79,6 +79,11 @@ fn asks_wait_for_a_next_holder_whose_follower_saw_its_hold_first() {
 }
 
 #[test]
+fn a_table_whose_id_does_not_read_is_broken_whole() {
+    row("a_table_whose_id_does_not_read_is_broken_whole");
+}
+
+#[test]
 fn a_group_that_does_not_read_breaks_alone() {
     row("a_group_that_does_not_read_breaks_alone");
 }

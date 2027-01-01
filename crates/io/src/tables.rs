@@ -878,9 +878,10 @@ impl Tables {
                     thread::sleep(AGAIN);
                 }
                 Err(Error::Refused(r)) => _ = self.put(name, groups.iter().map(|&g| (g, Table::Broken(r.clone())))),
-                // The next pass goes on with its table's other, once founded.
+                // The next pass goes on with its table's other, where the
+                // table is founded and its id, which group 0 keeps, reads.
                 Err(Error::Group(g, r)) => {
-                    let whole = !self.takes.apart || matches!(self.takes.kept(name), Ok(None));
+                    let whole = !self.takes.apart || !matches!(self.takes.kept(name), Ok(Some(_)));
                     let broken = if whole { vec![0, 1] } else { vec![g] };
                     self.put(name, broken.into_iter().map(|g| (g, Table::Broken(r.clone()))));
                 }
