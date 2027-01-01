@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { CONFLICT, MOVED } from '../src/codec/code.ts'
 import { switchAllOn, switchOff } from '../src/rule.ts'
-import { type Any, Script, answer, draws, fails, keyIn, opened, rejection, settle, settled, throwsCode } from './script.ts'
+import { type Any, Script, answer, draws, fails, keyIn, layout, opened, rejection, settle, settled, throwsCode } from './script.ts'
 import { hex } from './bytes.ts'
 
 const K = keyIn(0), J = keyIn(0, 1), X = keyIn(1)
@@ -16,8 +16,9 @@ const done = (seq: number): Any => ({ code: 0, version: { epoch: 0, seq } })
 /** Whether every object under `v` is frozen. */
 const frozen = (v: Any): boolean => v === null || typeof v !== 'object' || (Object.isFrozen(v) && Object.values(v).every(frozen))
 
-/** Runs `check` with rule `id` off: it must fail. */
+/** Runs `check` with rule `id` off: it must fail. Where the whole run has one off, that one stays. */
 const bites = async (id: string, check: () => Promise<void>): Promise<void> => {
+  if ((process.env.RULE_OFF ?? '') !== '') return
   switchOff(id)
   try {
     await assert.rejects(check, `${id} switched off is not seen`)
@@ -318,4 +319,27 @@ test('a throw in fn is one line, and the next change calls it again', async () =
   throwsCode(() => f.cluster.connect(), 'bad-arg', /cluster\.connect\(\(now\)/)
   throwsCode(() => f.cluster.writes.connect(() => {}, { from: 1 }), 'bad-arg')
   assert.equal(s.faults.length, 0)
+})
+
+test('while someone listens a server is asked each second who leads, so an app that only watches sees a leader move; with nobody, none is', async () => {
+  const { s, f } = await start()
+  const hints = (): number => s.kind('hint').filter((g: Any) => g.ask.check.name === 'orders').length
+  const before = hints()
+  s.tick(5_000)
+  assert.equal(hints(), before, 'nobody listens')
+  const got: Any[] = []
+  const all = Array.from({ length: 3 }, (_, i) => f.cluster.connect((v: Any) => { if (i === 0) got.push(v) }))
+  await settle()
+  for (let ms = 0; ms < 3_000; ms += 100) { s.tick(100); s.pump() }
+  await settle()
+  assert.deepEqual([hints(), got.length], [before + 3, 1], 'three that listen ask as one, and nothing has changed')
+  s.check = layout(2, 2)
+  s.tick(1_000)
+  s.pump()
+  await settle()
+  assert.deepEqual([got.length, got[1].groups], [2, { 0: { leader: 'c' }, 1: { leader: 'c' } }])
+  for (const h of all) h.disconnect()
+  const after = hints()
+  s.tick(5_000)
+  assert.equal(hints(), after)
 })

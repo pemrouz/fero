@@ -55,22 +55,22 @@ test('three servers and an app say who leads; one is killed, and each names the 
       const v = said(s) as ServerClusterValue
       assert.deepEqual([v.id, v.me, v.members], [app.cluster.value.id, { id: hosts[k], role: 'server' }, hosts])
     }
+    const same = (k: number): boolean => JSON.stringify(leaders(app.cluster.value.groups)) === JSON.stringify(leaders(said(servers[k] as Spawned)?.groups))
     const write = (): Promise<unknown> => Promise.all([app.data[keyIn(0)].set(1), app.data[keyIn(1)].set(1)])
-    /** The app writes until it names whom server `k` names: a server that passes its write on is asked who leads. */
-    const learns = async (k: number): Promise<void> => {
-      const want = JSON.stringify(leaders(said(servers[k] as Spawned)?.groups))
-      await write()
-      await until('the app names whom the servers name', () => JSON.stringify(leaders(app.cluster.value.groups)) === want, 5_000)
-    }
-    await learns(0)
-    const before = leaders(app.cluster.value.groups)
+    // It opened while the servers were starting. A server that passes its write on is asked who leads.
+    await write()
+    await until('the app names whom the servers name', () => same(0), 5_000)
+    // And one that listens hears of a server that came since, and of a leader that died, with no write.
+    app.cluster.connect(() => {})
+    await until('the app knows each server', () => app.cluster.value.members?.length === 3, 5_000)
     assert.deepEqual([...app.cluster.value.members ?? []].sort(), [...hosts].sort())
 
-    const dead = hosts.indexOf(before[0] as string), left = [0, 1, 2].filter((k) => k !== dead)
+    const dead = hosts.indexOf(leaders(app.cluster.value.groups)[0] as string), left = [0, 1, 2].filter((k) => k !== dead)
     process.kill((servers[dead] as Spawned).pid as number, 'SIGKILL')
     await until('the two that are left name leaders among them', () => agree(left), 60_000)
-    await learns(left[0] as number)
+    await until('so does the app', () => same(left[0] as number), 10_000)
     assert.ok(!app.cluster.value.me.peers.includes(hosts[dead] as string), 'the dead one is no peer')
+    await write()
   } finally {
     endAll()
     await Promise.all(servers.map((s) => s.stop()))

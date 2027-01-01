@@ -27,7 +27,8 @@ it ended: committed
 ## What to look at
 
 - `cluster.value` is there at once: it asks no server. It is the same object until something in it changes,
-  so a screen can compare it with `===`. `cluster.connect(fn)` gives it again at each change.
+  so a screen can compare it with `===`. `cluster.connect(fn)` gives it again at each change, and asks a
+  server once a second who leads.
 - `members`, `groups` and `id` are `undefined` until a server has answered. Nothing is guessed.
 - `links` is what this app has open, each path once, with how many and since when. One that grows is a link
   nobody ends.

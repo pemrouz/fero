@@ -39,7 +39,7 @@ import { GIVEN, MARKED, NO_LEASE, type NoTie, READ, type Tally, encodeMark, enco
 import { type Batched, batchAtIssue } from './batch.ts'
 import { roomAtIssue } from './room.ts'
 import { callAtIssue } from './call.ts'
-import { Cluster, type ClusterHost, Outcomes, Pulse, type Seen, Writes, made } from './cluster.ts'
+import { type Beats, Cluster, type ClusterHost, LOOK_MS, Outcomes, Pulse, type Seen, Writes, looks, made } from './cluster.ts'
 import { isFn } from './lens.ts'
 import { AGAIN_MS, TICK_MS, type Net, Timers, soonest } from './net.ts'
 import { KEYS } from './opening.ts'
@@ -646,12 +646,27 @@ export class Client {
   cluster(h: Holder): Cluster {
     const seen: Seen = { name: h.res.name, closed: () => h.closed, listening: (by) => { this.#listening += by }, print: this.#net.print }
     const host: ClusterHost = {
-      pulse: this.#pulse,
       session: () => this.session.id,
       peers: () => this.#links.peers(),
       opened: (res) => this.reads.opened(res),
     }
-    return new Cluster(seen, host.pulse, () => made(host, h.res), this.writes(seen))
+    const pulse = this.#pulse
+    const beats: Beats = {
+      get beats() { return pulse.beats },
+      listen: (fn) => {
+        const unhear = pulse.listen(fn), stop = looks((ms, fire) => this.#net.after(ms, fire), () => { this.#asks(h.res) })
+        return () => { unhear(); stop() }
+      },
+    }
+    return new Cluster(seen, beats, () => made(host, h.res), this.writes(seen))
+  }
+
+  /** Asks a server of `res` it is connected to who leads, and who its members are, unless it asked within the second. */
+  #asks(res: Resource): void {
+    const at = this.#now - res.asked < LOOK_MS || res.routes === null ? null : this.#links.anyOf(res.name, res.routes.all())
+    if (at === null) return
+    res.asked = this.#now
+    this.#opens.check(res, this.#links.to(at))
   }
 
   /** What `seen`'s app sees of this process's writes. */

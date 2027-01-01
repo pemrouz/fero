@@ -2,15 +2,12 @@
 // (spec/CLUSTER.md pick 9). Each read of its value is a read of this server's own health, so it is
 // never older than the read; a listener's is looked at once a second, since health tells nobody
 // when it changes. Its `writes` are those of the life's client, as a client's handle shows them.
-import { type Beats, Cluster, type Seen } from '../client/src/cluster.ts'
+import { type Beats, Cluster, type Seen, looks } from '../client/src/cluster.ts'
 import { hexOf } from '../client/src/codec/num.ts'
 import { later } from '../client/src/world.ts'
 import { type Main } from './main.ts'
 import { groupsOf, settingsNow } from './shell.ts'
 import type { ServerClusterValue } from './types.ts'
-
-/** How often a listener's value is looked at, in ms: often enough for a person who watches. */
-const LOOK_MS = 1_000
 
 /** Each read is a look of its own. */
 class Looks implements Beats {
@@ -18,12 +15,7 @@ class Looks implements Beats {
 
   get beats(): number { return ++this.#looked }
 
-  listen(fn: () => void): () => void {
-    let stop = (): void => {}
-    const wait = (): void => { stop = later(LOOK_MS, () => { wait(); fn() }) }
-    wait()
-    return () => { stop() }
-  }
+  listen(fn: () => void): () => void { return looks(later, fn) }
 }
 
 /** What this server knows of `name`'s servers now. */

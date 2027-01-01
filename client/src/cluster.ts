@@ -52,6 +52,17 @@ export class Pulse implements Beats {
   }
 }
 
+/** How often what tells nobody of its changes is looked at, while someone listens, in ms: a person watches it. */
+export const LOOK_MS = 1_000
+
+/** Runs `look` once a second, by the timer `after`, until it is stopped. */
+export const looks = (after: (ms: number, fn: () => void) => () => void, look: () => void): () => void => {
+  let stop = (): void => {}
+  const wait = (): void => { stop = after(LOOK_MS, () => { wait(); look() }) }
+  wait()
+  return () => { stop() }
+}
+
 /** Whether `a` and `b`, values as they are shown here, say the same. */
 const alike = (a: unknown, b: unknown): boolean => {
   if (a === b) return true
@@ -189,8 +200,6 @@ export interface Seen {
 
 /** What a handle's `cluster` is made from: its client. */
 export interface ClusterHost {
-  /** Beats as the servers, the connections or the open links change. */
-  readonly pulse: Pulse
   session(): bigint
   /** The servers it has a connection to now. */
   peers(): string[]

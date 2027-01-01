@@ -61,6 +61,8 @@ export interface Resource {
   late: (() => void) | null
   /** Its handles not closed: the resource ends at its last (`open.6`). */
   handles: number
+  /** When a server was last asked who leads for an app that listens (cluster.ts). */
+  asked: number
   /** Its reading keys, in ms, from its first open (opening.ts): `linger.ms` and `connect.wait`. */
   readonly linger: number
   readonly wait: number
@@ -144,7 +146,7 @@ export class Opens {
     const seeds = new Seeds(name, hosts, rendezvous, this.#net.now)
     let knows = (): void => {}
     const known = new Promise<void>((ok) => { knows = ok })
-    const res: Resource = { name, seeds, id: ZERO16, incarnation: 0, routes: null, known, knows, rows, said: rows !== null, get depth() { return depthOf(this.rows ??= true) }, learned: false, told: false, late: null, handles: 0, closed: false, failed: null, holds: new Set(), listeners: [], linger: keys.linger, wait: keys.wait }
+    const res: Resource = { name, seeds, id: ZERO16, incarnation: 0, routes: null, known, knows, rows, said: rows !== null, get depth() { return depthOf(this.rows ??= true) }, learned: false, told: false, late: null, handles: 0, closed: false, failed: null, holds: new Set(), listeners: [], linger: keys.linger, wait: keys.wait, asked: -Infinity }
     this.#resources.set(name, res)
     this.#finder.add(seeds)
     this.#hint(res, null)
