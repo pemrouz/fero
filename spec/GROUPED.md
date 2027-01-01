@@ -71,6 +71,17 @@ Written before the code. Each plant must turn the named check red.
 - **G6, the big world** (`world/`): a configuration `grouped`: rooms written by row, by field and whole, by batches and by methods, links on a row, a room and the whole, with kills and moves of leaders, both thread settings, 1 to 1,000. The plain model holds each room. `judge` gains `room`. No kept line of another configuration moves by the client's half.
 - **G7, one app** (`examples/24-rooms`): rooms, a method on a room, a page's link on one; its check run as the others.
 
+**`grouped`'s frame**, written before its code (`world/rooms.ts`, `world/judge.ts`).
+
+- *Its world* is `judge`'s (SURFACE 5.1), with `orders` for what the apps do on `base` and two resources in groups beside it. Each server life opens both with `rows: 'grouped'`. Client 0 says the word at its opens; client 1 says nothing and learns it.
+- *`rooms`* gets `judge`'s writes: four rooms, two in each group, three rows in each. A batch's items each draw their row. One write in six takes the room whole: three rows or fewer set, or in one of three the room emptied. The plain model holds a room, so each write is judged on all its rows, and `log-end` and `ttl` read a room's log as `judge`'s read a row's. A room write sets the rows given, in the order given, then removes each row held and not given, in any order.
+- *`halls`* takes methods only, four halls, each call with a number of its own, `v`. `fill` reads the hall and sets it whole, `empty` reads and empties it, `swap` reads it, sets one row, reads that row back and removes another, and `turn`, on a row, reads the row and sets it. Each row written holds `v` and the numbers of the rows read.
+- *`alone`*, at the seed's end, reads each hall's log: each call is there at most once, and its records together are what its method makes of the hall right before them, where the numbers it read are the numbers held. A call told done is there, and was told the numbers it read; one told refused is not.
+- *`room-live`*: each client opens and ends links on a row, a room and the whole of either resource, and each server life holds one on the whole of `rooms`. Each call's diff must fit the rows the link had, and make the rows it gives. At the seed's end each room a link showed is that room in the log after some whole write, at the version told and never an older one than before, and a link still open shows the log's end.
+- *`room-read`*: a `get()` of a room or of a row gives what the log had after some whole write, at or past the last version the client was told `done` there.
+- *Must be met* in seeds 1 to 200: what `judge` must, each kind of room write on a room with rows and on one with none, a batch over several rows, each method, each kind of link, and each kind of read with rows and with none.
+- *Plants*, each red within 20 seeds: a room write that leaves the rows not given; the places of a room's rows with one left out; a row's link handed another row's commit; a step that reads the room after its own writes; a picture of a room cut in two commits.
+
 **The costs, each before and after.** A write to a plain resource: instructions counted at 64 writers, no more than now. A new row in a room: one lookup, timed at 100,000 rooms of 10 rows. A room's `get()` at 100 rows in a group of 100,000: within twice a plain `get()` of a 100-row value. `data`'s fold at two levels: its own bars (D3).
 
 ## 5. The order
