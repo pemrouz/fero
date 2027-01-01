@@ -13,7 +13,7 @@ const alerts = await fero<Alert>('alerts', { server: true })
 
 // One row for each device and minute, such as `oven 2027-03-01T12:04`. It goes an hour after its last reading.
 fero.derive(readings, usage, (reading) => {
-  const { units, at } = reading.value!
+  const { units, at } = reading.value
   const minute = new Date(at).toISOString().slice(0, 16)
   usage.set([`${reading.partition} ${minute}`], op.incr(units), { from: reading, ttl: '1h' })
 }, { name: 'usage' })

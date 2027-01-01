@@ -17,12 +17,12 @@ node add.ts Pune Cairo ''      # terminal 4
 ```
 
 ```text the jobs
-93c39c94 added: a label for 'Pune'
-0b1c7a55 added: a label for 'Cairo'
-e7d0f1a2 added: a label for ''
-93c39c94 done: TO PUNE, by ann on try 1
-0b1c7a55 done: TO CAIRO, by bob on try 1
-e7d0f1a2 failed after 3 tries
+Q7X2M4KD added: a label for 'Pune'
+8HV0R3TN added: a label for 'Cairo'
+C5JZ9E1W added: a label for ''
+Q7X2M4KD done: TO PUNE, by ann on try 1
+8HV0R3TN done: TO CAIRO, by bob on try 1
+C5JZ9E1W failed after 3 tries
 ```
 
 Next, pause a worker in the middle of a job. Ann's first line shows its pid. Add eight jobs, and
@@ -37,8 +37,8 @@ A job has a deadline of three seconds. Bob takes Ann's job when it has passed, a
 ann goes on it does not know that, and tries to write its label:
 
 ```text ann
-ann takes 5f0e6b1d, try 1
-ann is too late for 5f0e6b1d: conflict
+ann takes 2GNB6YPA, try 1
+ann is too late for 2GNB6YPA: conflict
 ```
 
 Try `kill -9` too, on a worker, or on a server: `fero ls jobs` shows their pids. The jobs still end.

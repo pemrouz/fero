@@ -4,7 +4,7 @@ import type { Order } from './server.ts'
 
 const [what = 'tea'] = process.argv.slice(2)
 const orders = await fero<Order>('orders')
-const order = orders.data[crypto.randomUUID()]
+const order = orders.data[fero.id()]
 
 await order.set({ what, state: 'asked' })
 console.log(`you asked for ${what}`)
