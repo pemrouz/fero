@@ -19,7 +19,7 @@ const answering = (r: Up | undefined): RunState | undefined => {
 }
 
 /** This folder's run: the one named, else the first, else the only one; undefined when it is not up. */
-const own = (up: readonly Up[], c: CommandConfig, as: string | undefined): Up | undefined => {
+export const own = (up: readonly Up[], c: CommandConfig, as: string | undefined): Up | undefined => {
   const name = runNamed(c, as)
   const project = c.project ?? c.home?.project
   const mine = up.filter((r) => (r.home === null ? project !== undefined && r.project === inRun(project, r.run) : r.home === c.home?.folder))
@@ -40,6 +40,16 @@ const namesOf = (r: Up, as: string | undefined): string[] => {
 const only = (some: readonly Up[], typed: string): Up | undefined => {
   if (some.length > 1) throw new Asked(`${typed} may be ${some.map((r) => `${r.project}${r.home === null ? ', which does not answer' : ` in ${r.home}`}`).join(', or ')}`, 'Name the project whole.')
   return some[0]
+}
+
+/**
+ * The run whose project a word begins with, and what is after it: a resource's own name may hold a
+ * `/`, so the split is where the project's name ends.
+ */
+export const elsewhere = (up: readonly Up[], word: string, as: string | undefined): { readonly run: RunState, readonly resource: string } | undefined => {
+  const before = (r: Up): string[] => namesOf(r, as).filter((n) => word.startsWith(`${n}/`))
+  const one = only(up.filter((r) => before(r).length > 0), word), run = answering(one)
+  return one === undefined || run === undefined ? undefined : { run, resource: word.slice(1 + Math.max(...before(one).map((n) => n.length))) }
 }
 
 /** This folder's run, as `own` finds it. */
@@ -63,17 +73,14 @@ export const find = async (word: string, c: CommandConfig, as: string | undefine
     const up = await runs()
     const here = own(up, c, name)
     if (here !== undefined && here.home !== null && resourcesOf(here).includes(word)) return { project: here.project, resource: word, run: here }
-    const other = only(up.filter((r) => namesOf(r, name).some((n) => word.startsWith(`${n}/`))), word)
-    const at = answering(other ?? here)
+    const other = elsewhere(up, word, name), at = other?.run ?? answering(here)
     if (at === undefined) {
       const cut = word.lastIndexOf('/')
       if (cut >= 0) return { project: inRun(word.slice(0, cut), name), resource: word.slice(cut + 1), run: null }
       if (c.project === undefined) throw new Asked('there is no project here', `Go to a project's folder, or name it too, as in shop/${word}.`)
       return { project: inRun(c.project, name), resource: word, run: null }
     }
-    const has = resourcesOf(at)
-    // A resource's own name may hold a `/`, so the split is where the project's name ends.
-    const resource = other === undefined ? word : word.slice(1 + Math.max(...namesOf(other, name).filter((n) => word.startsWith(`${n}/`)).map((n) => n.length)))
+    const has = resourcesOf(at), resource = other?.resource ?? word
     if (has.includes(resource)) return { project: at.project, resource, run: at }
     const works = at.servers.some((s) => s.state === 'up' && s.health !== null)
     // A run just started, or its servers starting again, has a moment to open what it holds.

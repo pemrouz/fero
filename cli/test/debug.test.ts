@@ -1,0 +1,117 @@
+// `fero debug` over a run of real servers (cli/DESIGN.md 2.7). Its text is story.test.ts's.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import type { List, Story } from '../../debug/words.ts'
+import { spawn } from 'node:child_process'
+import { ENTRY, FERO, project } from './project.ts'
+
+const SERVER = `import { fero } from ${ENTRY}
+await fero('orders', { server: true, methods: {
+  fill: { at: 'row', async run(qty, ctx) { await ctx.at.set({ item: 'tea', qty }) } },
+  sell: { at: 'row', async run(n, ctx) {
+    const { qty } = await ctx.at.get()
+    if (qty < n) throw new Error('only ' + qty + ' left')
+    await ctx.at.qty.set(qty - n)
+    return { left: qty - n }
+  } },
+} })
+await fero('stock', { server: true })
+`
+/** A line without its time of day, which is the run's. */
+const timeless = (out: string): string[] => out.split('\n').map((l) => l.replace(/ \d\d:\d\d:\d\d/, '').replace(/^ {2}\d+ ms +/, '  ').replace(/ {2,}/g, '  '))
+
+test('a row\'s changes are read from the run\'s folder, while it is up and after it ended', { timeout: 60_000 }, async (t) => {
+  const { fero, run, write } = await project(t)
+  write('server.ts', SERVER)
+  const none = await fero('debug', 'orders', 'o-1')
+  assert.deepEqual([none.code, none.err], [2, 'fero: this folder has no run 1 yet\n      Start one with fero run, or name the folder of another.'])
+  const up = run('--servers', '2')
+  await fero('call', 'orders', 'o-1', 'fill', '2')
+  await fero('call', 'orders', 'o-1', 'sell', '1')
+  await fero('call', 'orders', 'o-1', 'sell', '5')
+  await fero('set', 'stock', 'tea', '{"n":1}')
+
+  const LIST = ['#1  fill(2)  done', '#2  sell(1)  done', '#3  sell(5)  refused: only 1 left'].map((l) => ` ${l}`)
+  const list = await fero('debug', 'orders', 'o-1')
+  assert.deepEqual([list.code, timeless(list.out), list.err], [0, LIST, ''], 'with nobody at the keyboard it lists, and ends')
+  const row = await fero('debug', 'orders', 'o-1', '--do', 'row 2')
+  assert.equal(row.out, 'orders o-1 right after #2\n{ "item": "tea", "qty": 1 }\nitem by #1, qty by #2\nbefore it: { "item": "tea", "qty": 2 }')
+  const show = await fero('debug', 'orders', 'o-1', '--do', 'show #3')
+  const told = timeless(show.out)
+  assert.equal(told[0], '#3  sell(5) on orders o-1 at, refused: only 1 left')
+  for (const l of [/a client asks$/, /try 1 is refused: only 1 left$/, /read o-1  \{ "item": "tea", "qty": 1 \}$/, /it is refused: only 1 left$/]) assert.ok(told.some((x) => l.test(x)), `${l} in\n${show.out}`)
+  const all = await fero('debug', 'stock')
+  assert.deepEqual(timeless(all.out), [' #1  tea  set { "n": 1 }  done'])
+
+  // A program's answer is the library's, whole; an entry's own name stands for its number.
+  const { entries } = JSON.parse((await fero('debug', 'orders', 'o-1', '--json', '--do', 'list refused')).out) as List
+  assert.deepEqual(entries.map((e) => [e.row, e.call, e.reason]), [[['o-1'], { method: 'sell', arg: 5 }, 'only 1 left']])
+  const { entry } = JSON.parse((await fero('debug', 'orders', 'o-1', '--json', '--do', `show ${entries[0]?.at}`)).out) as Story
+  assert.deepEqual(entry, entries[0])
+
+  up.child.kill('SIGINT')
+  await up.code
+  for (const words of [['orders', 'o-1'], ['shop/orders', 'o-1'], ['.fero/1', 'orders', 'o-1'], ['./.fero/1/', 'orders', 'o-1']]) assert.deepEqual(timeless((await fero('debug', ...words)).out), LIST, 'the run has ended')
+
+  const says = async (words: string[], ...err: string[]): Promise<void> => {
+    const r = await fero('debug', ...words)
+    assert.deepEqual([r.code, r.out, r.err], [2, '', `fero: ${err.join('\n      ')}`])
+  }
+  await says(['order'], 'this run has no order', 'It has orders, stock.')
+  await says(['orders', '--as', 'try'], 'this folder has no run try yet', 'Start one with fero run, or name the folder of another.')
+  await says(['.fero/1', 'orders', '--as', 'try'], '--as picks a run by its name', '.fero/1 is one already: leave --as out.')
+  await says(['cafe/orders'], 'this run has no cafe/orders', 'It has orders, stock.')
+  await says(['.fero/9', 'orders'], '.fero/9 is not the folder of a run', 'Name one such as .fero/1.')
+  await says(['.fero/1'], 'which resource?', 'Name it after the folder: fero debug .fero/1 orders.')
+  await says(['orders', 'o-1', '--do', 'show 9'], 'there is no 9', 'See their numbers with list.')
+  await says(['orders', 'o-1', '--do', 'shwo 3'], 'fero debug has no word shwo', 'Did you mean show?')
+  await says(['orders', 'o-1', '--do', 'show x/y'], 'there is no entry x/y in these folders', 'See what there is with list, and what came of one with show.')
+  await says(['orders', 'o-1', '--do', 'show 3 --json'], 'show <number> has no flag --json', 'See help. Put -- before a word that starts with a dash.')
+  await says(['orders', 'o-1', '--do', 'show'], 'show needs more words', 'Type show <number>')
+})
+
+/** A process that takes its pipes for a terminal. */
+const TERMINAL = 'data:text/javascript,process.stdin.isTTY=process.stdout.isTTY=true'
+
+test('at a keyboard it takes words until Ctrl-D, and goes on after a wrong one', { timeout: 60_000 }, async (t) => {
+  const { fero, run, write, dir, env } = await project(t)
+  write('server.ts', SERVER)
+  const up = run('--as', 'try')
+  await fero('call', 'orders', 'o-1', 'fill', '2', '--as', 'try')
+  const child = spawn(process.execPath, ['--import', TERMINAL, FERO, 'debug', 'orders', 'o-1'], { cwd: dir, env, stdio: 'pipe' })
+  let out = ''
+  for (const s of [child.stdout, child.stderr]) s.setEncoding('utf8').on('data', (d: string) => { out += d })
+  const ended = new Promise((resolve) => { child.once('close', resolve) })
+  t.after(() => { child.kill('SIGKILL') })
+  const until = async (words: string, from = 0): Promise<void> => {
+    for (const late = Date.now() + 10_000; !out.slice(from).includes(words);) {
+      if (Date.now() > late) assert.fail(`no ${words} after ${JSON.stringify(out.slice(from))}`)
+      await new Promise((resolve) => { setTimeout(resolve, 20) })
+    }
+  }
+  /** Types a line, and waits for what it says. */
+  const type = async (line: string, says: string): Promise<void> => {
+    const from = out.length
+    child.stdin.write(`${line}\r`)
+    await until(says, from)
+  }
+  await until('> ')
+  await type('shwo 1', 'Did you mean show?')
+  await type('show 7', 'there is no 7')
+  await type('row 1', 'before it: no row')
+  await fero('call', 'orders', 'o-1', 'sell', '5', '--as', 'try')
+  // Why it was refused is in the recording, which reaches the disk a moment behind the answer.
+  while (!(await fero('debug', 'orders', 'o-1')).out.includes('only 2 left')) { /* again */ }
+  await type('list "only 2"', '#2')
+  await type('list', '#2')
+  await type('show 2', 'it is refused: only 2 left')
+  await type('help', 'Ctrl-D ends it.')
+  child.stdin.end('\x04')
+  assert.equal(await ended, 0, out)
+  assert.ok(out.endsWith('\n'), 'and the shell has a line of its own')
+
+  // The one run there was is read, whatever its name.
+  up.child.kill('SIGINT')
+  await up.code
+  assert.deepEqual(timeless((await fero('debug', 'orders', 'o-1')).out), [' #1  fill(2)  done', ' #2  sell(5)  refused: only 2 left'])
+})

@@ -40,11 +40,11 @@
 // package, outside the repo: so the addon it loads is the packed one; and the example's check
 // runs there with plain `node`, its three servers and its client on the installed package. With
 // --world, a test's own world runs there: an open, a write whose row ends, the time moved. Then
-// the command: `fero init` in an empty folder, `fero run`, the starter's client and `fero get`.
+// the command: `fero init` in an empty folder, `fero run`, the starter's client, `fero get` and `fero debug`.
 // Last the types: types/'s right and wrong lines, naming `fero`, are checked there as Node's code
 // and as a bundled page's.
 //
-// The self test copies server/, client/src/, cli/ and the example to a scratch folder, plants
+// The self test copies server/, client/src/, cli/, debug/ and the example to a scratch folder, plants
 // one mistake at a time in a server file (or an example's) and runs the build there: each plant must fail by the gate named beside it,
 // and comments and strings that name paths must build green.
 //
@@ -190,8 +190,8 @@ while (queue.length > 0) {
   if (seen.has(file)) continue
   seen.add(file)
   const rel = path.relative(root, file)
-  // The product's files only: server/, client/src/ and cli/, never a test, the world or a tool.
-  if (!/^(server|client\/src|cli)\//.test(rel) || /(^|\/)test\//.test(rel) || /\.test\.ts$/.test(rel)) fail(`the cone reaches ${rel}, which is not the product's`)
+  // The product's files only: server/, client/src/, cli/ and debug/, never a test, the world or a tool.
+  if (!/^(server|client\/src|cli|debug)\//.test(rel) || /(^|\/)test\//.test(rel) || /\.test\.ts$/.test(rel)) fail(`the cone reaches ${rel}, which is not the product's`)
   let js = ''
   try {
     js = stripTypeScriptTypes(fs.readFileSync(file, 'utf8'), { mode: 'strip' })
@@ -281,7 +281,7 @@ const pkg = {
   engines: { node: '>=22.18' },
   exports: EXPORTS,
   bin: BIN,
-  files: ['server', 'client', 'cli', ...(addon !== null || world !== null ? ['native'] : [])],
+  files: ['server', 'client', 'cli', 'debug', ...(addon !== null || world !== null ? ['native'] : [])],
   dependencies: { data: dataPkg.version },
   bundleDependencies: ['data'],
 }
@@ -449,7 +449,8 @@ console.log(`ok pack: ${built}; installed offline and imported on ${ran.join(' a
 
 /**
  * The installed command, as a new user types it (cli/DESIGN.md 1.2): `fero init` in an empty folder
- * of the install, `fero run`, the starter's own client by plain node, and a row read by `fero get`.
+ * of the install, `fero run`, the starter's own client by plain node, a row read by `fero get`,
+ * and what was asked of it listed by `fero debug`, once the run has ended.
  */
 async function command (node, env) {
   const dir = path.join(home, 'my shop')
@@ -479,8 +480,9 @@ async function command (node, env) {
   }
   const code = await ended
   if (code !== 0) fail(`fero run ended ${code} at Ctrl-C: ${out.trim().split('\n').slice(-3).join(' / ')}`)
+  const told = say(fero, 'debug', 'orders', 'o-1')
+  if (!/^#1 .* done$/m.test(told)) fail(`fero debug said ${told}`)
 }
-
 
 /**
  * The plants: a line put at the end of server/items.ts (or of the file named fourth), and the
@@ -518,7 +520,7 @@ function selftest () {
     ['an example importing a package', "import _y from 'lodash'", "the example's examples/20-kill-a-server/check.ts imports lodash", `${EXAMPLE}/check.ts`],
   ]
   const copy = scratchDir('fero-pack-self-')
-  for (const d of ['server', path.join('client', 'src'), 'cli', ...EXAMPLE_FILES, EXAMPLE_HOME]) fs.cpSync(path.join(root, d), path.join(copy, d), { recursive: true })
+  for (const d of ['server', path.join('client', 'src'), 'cli', 'debug', ...EXAMPLE_FILES, EXAMPLE_HOME]) fs.cpSync(path.join(root, d), path.join(copy, d), { recursive: true })
   fs.mkdirSync(path.join(copy, 'tools'))
   for (const f of ['pack.mjs', 'data.mjs', 'tsc.mjs']) fs.copyFileSync(path.join(root, 'tools', f), path.join(copy, 'tools', f))
   fs.mkdirSync(path.join(copy, 'world'))

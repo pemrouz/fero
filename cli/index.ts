@@ -4,6 +4,7 @@
 import { FeroError } from '../client/src/error.ts'
 import { nearest } from '../server/config.ts'
 import { Asked, COMMON, type Command, Failed, read, usage } from './ask.ts'
+import { debug } from './debug.ts'
 import { exec } from './exec.ts'
 import { init } from './init.ts'
 import { logs } from './logs.ts'
@@ -31,7 +32,7 @@ const help: Command = {
   },
 }
 
-const COMMANDS: readonly Command[] = [init, run, exec, ls, logs, get, set, remove, call, watch, help]
+const COMMANDS: readonly Command[] = [init, run, exec, ls, logs, get, set, remove, call, watch, debug, help]
 
 /** One command's help. */
 const about = (c: Command): void => {

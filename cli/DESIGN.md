@@ -74,11 +74,12 @@ A command of a later stage is not in `help` until it is built. A word that is no
 | `time.ts` | a time as it is typed and shown (1.1) |
 | `place.ts` | the config a command reads, which run it names, and how a project's name is shown |
 | `find.ts` | which run and which resource a command is about (1.1, 2.4) |
+| `debug.ts`, `story.ts` | `fero debug` and its words; what it prints of each answer (2.7) |
 | `init.ts`, `ls.ts`, `exec.ts`, `logs.ts`, `rows.ts` | `init`; `ls`; `exec`; `logs` (2.6); `get`, `set`, `remove`, `call`, `watch` (2.5) |
 
 A run's folder, its ports and its door are `server/folder.ts`'s, since a server started by `node` alone has them too (2.2).
 
-A command is one object: its name, its words, its flags, one line about it, and `run`. Its name is written there and nowhere else, so a changed name is one line. `cli/` imports files of `server/` and `client/src/`, Node's own modules and nothing else, which the packed build checks; `server/` and `client/` never import `cli/`, which the walls check.
+A command is one object: its name, its words, its flags, one line about it, and `run`. Its name is written there and nowhere else, so a changed name is one line. `cli/` imports files of `server/`, of `client/src/` and, for `fero debug`, of `debug/`, Node's own modules and nothing else, which the packed build checks; `server/` and `client/` never import `cli/`, which the walls check.
 
 The command is the project's own: `npx fero` runs the package the project installed, so the servers and the command are always one version.
 
@@ -136,13 +137,25 @@ A name no server holds would wait for ever through the directory (V5-84), so a r
 
 A run adds each line it prints to `.fero/<run>/log`: the time, a server's number or what the run did, and the text, with a tab between. At 10 MB the file becomes `log.1` and a new one begins. `fero logs` prints the last 200 lines, then each new one until the run ends; `--last 50` prints 50 and ends. It reads the file, so it works after the run has ended, and a run started in one terminal is followed in another. A server that `node` alone started prints in its own terminal and keeps no log, and `fero logs` says so.
 
+### 2.7 `fero debug`
+
+`fero debug orders o-1` prints what was asked of one row, the oldest first, a line each: a call, a write, or a row that fero itself took away. Then it takes words at a prompt. `show 3` prints one of them step by step, `row 3` the row right after it, `list refused` the lines with that name or value in them, and `help` the words there are. Without a row it lists the last 50 of every row. What the answers are is the debugger's ([debug/DESIGN.md](../debug/DESIGN.md) 2.2); how they are typed and read is this page's. Its other words, and a saved call in place of a resource, come with the library's.
+
+- **It needs no server.** It reads the run's folder, `.fero/1`, so it works on servers that are up, on a run that ended, and where every server of a run is down. A door (2.4) is asked only which run is meant; with none up it is the one named by `--as`, else the first, else the only one there was. A first word that is a path, `.fero/2`, is a run's folder, and its resource is the word after it: so is a run of another folder read once it has ended.
+- **A number** is given to an entry when it is first named, and stays its own while the prompt is open. An entry's whole name, which `--json` prints, never changes, and is taken in place of a number.
+- **A refusal** is told in the app's own words where it has some, as in `refused: only 1 left`. One of fero's own is its code, and `show` adds the reason. Both come from the recording, which reaches the disk about a fifth of a second behind the answer.
+- **A long value** is cut in the list, so that how the entry ended is always seen. `show` and `row` print it whole.
+- **In a script** `--do "show 3"` does one thing and ends; its numbers are those of the list it would have printed. `--json` prints the library's answer as it is. With nobody at the keyboard the list is printed, and no word is waited for.
+- The library is loaded by this command alone, so the others start as fast as they did.
+
 ## 5. How it is tested
 
 Each file of `cli/test/` runs alone, and at the same time as the others.
 
-- `ask.test.ts`, `out.test.ts`, `time.test.ts`, `place.test.ts`, `logs.test.ts`, `rows.test.ts`: the words, the printing, times, the folders and ports, the log's file, how long an answer is waited for, with no server.
+- `ask.test.ts`, `out.test.ts`, `story.test.ts`, `time.test.ts`, `place.test.ts`, `logs.test.ts`, `rows.test.ts`: the words, the printing, what `debug` prints of each answer, times, the folders and ports, the log's file, how long an answer is waited for, with no server.
 - `ls.test.ts`: what `ls` makes of what the servers say, with no server; then the server that holds a resource standing still, going on, killed and back.
 - `past.test.ts`: a row, a field and a room as they were at a time, and the changes since, with what was there before each, over a real server.
+- `debug.test.ts`: a row's entries listed, one step by step, and the row after it, over two real servers; the same once the run has ended, and by its folder; what is asked wrongly; and the prompt, in a process that takes its pipes for a terminal.
 - `store.test.ts`: a resource's folder deleted by hand, which breaks it and is said; the whole data folder deleted, and the resource is new.
 - `run.test.ts`: three real servers, each command a process of its own, in a project and a home folder of the test's own. Rows set, read, watched and removed; the user's own client by plain `node`; the leader killed, writes taken by another, and it is back; a file changed, and every server on the new code; a file broken, and two servers left on the old; Ctrl-C, and no process and no socket left; the same rows with five servers, then with one. The watcher must have seen each change once.
 - `runs.test.ts`: code broken from the start and mended; a file that starts no server; a file made after its import, and a folder replaced; what the user's file forks and starts; a setting given to the run; two runs of one folder with rows of their own, a client that joins the second, and its log followed to its end; a run killed hard, and no server left; a folder moved with its rows, and its copy refused.
