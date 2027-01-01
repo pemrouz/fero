@@ -28,7 +28,7 @@ const expired = (o: { start: Read['start'], deep?: boolean, read?: number, again
   const now: SlotAt | GroupAt = o.root === true ? { group: 0, epoch: 0, index: 9, count: 0 } : { slot: SLOT, at: { epoch: 0, seq: 9 } }
   const part = { group: 0, now, at: o.read === undefined ? null : o.root === true ? { group: 0, epoch: 0, index: o.read, count: o.count ?? 0 } : { slot: SLOT, at: { epoch: 0, seq: o.read } }, first }
   return {
-    client: 0, row: o.root === true ? null : 'b', deep: o.deep ?? false, start: o.start, end: { kind: 'none' }, opened: o.opened ?? 10, now: new Map([[0, 'slot' in now ? now : [now]]]), got: [], cursor: null,
+    client: 0, row: o.root === true ? null : 'b', deep: o.deep ?? false, start: o.start, end: { kind: 'none' }, opened: o.opened ?? 10, now: new Map([[0, 'slot' in now ? now : [now]]]), got: [], cursor: null, resumed: null,
     state: 'expired', pausedTo: 0, window: 0, reader: { parts: [part] } as unknown as Read['reader'], loop: null, waiting: false,
     ended: o.ended ?? 200, firsts: new Map([[0, first]]), resent: o.again !== undefined, placed: o.read ?? null,
   }

@@ -42,6 +42,8 @@ export interface Read {
   readonly now: Map<number, Place>
   readonly got: Got[]
   cursor: string | null
+  /** The cursor it was first opened again from. */
+  resumed: string | null
   /** `open`, `done`, or the code it failed with. */
   state: string
   pausedTo: number
@@ -65,8 +67,8 @@ const placeOf = (at: SlotAt | GroupAt): Place => ('slot' in at ? at : [at])
 export interface Cutting extends Cut { readonly tick: number, readonly kept: number }
 
 /** What a reader has at its open. */
-const FRESH = (): Pick<Read, 'now' | 'got' | 'cursor' | 'state' | 'reader' | 'loop' | 'waiting' | 'ended' | 'firsts' | 'resent' | 'placed'> =>
-  ({ now: new Map(), got: [], cursor: null, state: 'open', reader: null, loop: null, waiting: false, ended: Infinity, firsts: new Map(), resent: false, placed: null })
+const FRESH = (): Pick<Read, 'now' | 'got' | 'cursor' | 'resumed' | 'state' | 'reader' | 'loop' | 'waiting' | 'ended' | 'firsts' | 'resent' | 'placed'> =>
+  ({ now: new Map(), got: [], cursor: null, resumed: null, state: 'open', reader: null, loop: null, waiting: false, ended: Infinity, firsts: new Map(), resent: false, placed: null })
 
 /** A client's readers, drawn at its ticks. */
 export class Readers {
@@ -111,6 +113,7 @@ export class Readers {
         // Closed and opened again from its cursor: one reader to the monitor.
         r.reader.disconnect()
         r.waiting = false
+        r.resumed ??= r.cursor
         this.#go(f, r, { kind: 'cursor', text: r.cursor }, r.end)
       }
       this.#pull(r)
@@ -196,6 +199,8 @@ export class Readers {
       if (this.#times.length < 64) this.#times.push(e.time)
       if (left) return
       this.#place(r)
+      // `log-exact`: an entry comes with a cursor to save.
+      if (r.cursor === null) return this.#end(r, 'at an entry with no cursor')
       // Now and then it stops at an entry till the next tick, where it may be opened again: inside a batch too.
       if (!this.#draw.chance(50)) return this.#pull(r)
       const at = r.row !== null || r.cursor === null ? [] : placeOfCursor(r.cursor)
@@ -242,17 +247,14 @@ export class Readers {
   }
 
   /**
-   * Whether a reader still open and not paused is below its first SNAP's place in a group of its lens, but in a group
-   * whose log `fold` holds no batch stamped after its time: there it waits for one.
+   * Whether a reader still open and not paused is below its first SNAP's place in a group of its lens.
    */
   behind(fold: Fold): boolean {
     return this.reads.some((r) => {
       if (r.state !== 'open' || r.reader === null || this.paused(r)) return false
       const at = r.cursor === null ? null : fold.placed(placeOfCursor(r.cursor))
       const slot = r.row === null ? null : slotOfText(r.row)
-      const s = r.start
-      const waits = (g: number): boolean => s.kind === 'time' && !(fold.logs.find((l) => l.group === g)?.records.some((x) => x.time > s.ms) ?? false)
-      return [...r.now].some(([g, now]) => !waits(g) && slotsOf(fold, g, slot).some((sl) => (at?.get(sl)?.seq ?? 0) < (fold.placed(now).get(sl)?.seq ?? 0)))
+      return [...r.now].some(([g, now]) => slotsOf(fold, g, slot).some((sl) => (at?.get(sl)?.seq ?? 0) < (fold.placed(now).get(sl)?.seq ?? 0)))
     })
   }
 
@@ -370,7 +372,9 @@ const inGroup = (r: Read, fold: Fold, log: Fold['logs'][number], slots: Readonly
       first = reached.length >= -s.n ? reached[reached.length + s.n] as number : 0
     }
     const b = first
-    from = fromCut ? pastCut : (x) => x.batch >= b
+    // Opened again from a cursor at now, before its time's first batch came, it reads on from there whatever the stamps.
+    const on = s.kind === 'time' && r.resumed !== null ? fold.placed(placeOfCursor(r.resumed)) : null
+    from = fromCut ? pastCut : (x) => x.batch >= b || (on !== null && x.seq > (on.get(x.slot)?.seq ?? 0))
   }
   // Below a row, from a place before now, the feed begins at the last record of the row before the start that
   // gives the lens's whole value (LOG.md pick 6), at or below a cursor's place: where the reader starts for a cut.
@@ -444,8 +448,8 @@ const inGroup = (r: Read, fold: Fold, log: Fold['logs'][number], slots: Readonly
     if (g.slot !== w.rec.slot || g.seq !== w.rec.seq) return `group ${log.group}: entry ${k} is slot ${g.slot} sequence ${g.seq}, where the log has slot ${w.rec.slot} sequence ${w.rec.seq} (row ${w.rec.row})`
     if (!same(g.value, w.value)) return `group ${log.group}: entry ${k} (slot ${g.slot} sequence ${g.seq}) gave ${JSON.stringify(g.value)}, the plain fold ${JSON.stringify(w.value)}`
   }
-  // One still open has read up to the place it opened at, unless it is paused, or waits for its time's first batch.
-  if (r.state === 'open' && !paused && now !== undefined && endBatch === Infinity && (s.kind !== 'time' || firstRead !== Infinity)) {
+  // One still open has read up to the place it opened at, unless it is paused.
+  if (r.state === 'open' && !paused && now !== undefined && endBatch === Infinity) {
     for (const ns of slotsOf(fold, log.group, slot)) {
       const nq = nowSeq(ns) ?? 0
       if ((cursor?.get(ns)?.seq ?? 0) < nq) return `group ${log.group}: still open at the seed's end, its cursor at slot ${ns} sequence ${cursor?.get(ns)?.seq ?? 0}, below its first SNAP's ${nq}`
