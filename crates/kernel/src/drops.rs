@@ -77,12 +77,16 @@ impl Group {
     }
 
     /// An input at a closed door: an ask, a call and a write the app's own
-    /// check refused are answered `dropped`, judged by nothing and logged
-    /// nowhere, and a step's question comes too late. Whether `i` was one.
+    /// check refused are judged by nothing and logged nowhere, and a step's
+    /// question comes too late. Each is answered `dropped` once the line is
+    /// applied, and `retry` before, since a line at the log end alone may
+    /// still be lost with its leader, and the table lives on. Whether `i`
+    /// was one.
     #[cold]
     #[inline(never)]
     pub(crate) fn refused(&mut self, i: &Input<'_>, fx: &mut Effects) -> bool {
-        let no = |reply, copy| Answer::plain(reply, copy, DROPPED);
+        let code = if self.shut.applied { DROPPED } else { RETRY };
+        let no = |reply, copy| Answer::plain(reply, copy, code);
         match i {
             Input::Asks(asks) => fx.answers.extend(asks.iter().map(|a| no(a.reply, a.parts.copy))),
             Input::Call(c) => fx.answers.push(no(c.reply, c.copy)),

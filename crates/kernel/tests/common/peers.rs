@@ -413,6 +413,13 @@ pub trait Raft {
     /// This copy of `key` leads in `term`, the term after its own, its own
     /// empty entry committed and applied.
     fn elect(&mut self, key: Key, term: u64) {
+        self.stand(key, term);
+        self.ack(key);
+    }
+
+    /// This copy of `key` wins `term`, the term after its own, and nothing
+    /// it holds is committed by that yet.
+    fn stand(&mut self, key: Key, term: u64) {
         let v = self.view(key);
         assert!(!v.leads && v.term + 1 == term, "the harness: a gain in term {term} of a copy at {v:?}");
         let p = self.peers().helper();
@@ -421,7 +428,6 @@ pub trait Raft {
         self.durable();
         self.by_peer(p, &voted(key, from, me, term));
         assert!(self.view(key).leads, "the harness: the copy does not lead");
-        self.ack(key);
     }
 
     /// This copy leads group `g` of `name` in the term after its own.

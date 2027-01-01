@@ -85,7 +85,8 @@ const WRITE: u32 = 2;
 pub const EARLY_MS: u64 = 100;
 
 /// The retry-after, in milliseconds, of the `retry` of an ask of a group on its
-/// way between two starts of a root (spec/DISK.md 2.14).
+/// way between two starts of a root (spec/DISK.md 2.14), or whose first line of
+/// a drop is not committed yet (spec/DROP.md 2).
 pub const COMING_MS: u64 = 10;
 
 /// How long, in milliseconds, the ends and ties a dropped batch put back
@@ -536,6 +537,8 @@ impl Node {
         let retold = core::mem::take(&mut self.fx.retold);
         let results = core::mem::take(&mut self.fx.results);
         let bytes = |s: Span| &results[ix(s.at)..ix(s.at + s.len)];
+        // At a door not yet closed for good, `retry` waits for its line.
+        let shut = self.resources[&number].groups[ix(u32::from(group))].as_ref().is_some_and(|h| h.g.is_shut());
         let (mut ended, mut told) = (ends.iter().peekable(), retold.iter().peekable());
         for (i, a) in (0u32..).zip(&answers) {
             let end = ended.next_if(|e| e.answer == i);
@@ -593,6 +596,8 @@ impl Node {
             // The words of a check that refused it.
             let why = self.checks.reason(&a.reply, code);
             let said = Said { reason: said.reason.or(why.as_deref()), ..said };
+            let wait = (shut && code == RETRY).then_some(COMING_MS);
+            let said = Said { retry_after: wait.or(said.retry_after), ..said };
             self.answer_with(a.reply.link, &said, owed, grant.filter(|_| write), out);
         }
         let late = !retold.is_empty();

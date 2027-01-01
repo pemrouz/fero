@@ -191,19 +191,25 @@ fn n_drop_each_line_waits_for_the_one_before_it() {
     t.done();
 }
 
-/// D2: a closed door refuses each kind of ask from its line on.
+/// What an ask is told at a door whose line is not committed yet.
+fn soon(ask: u64) -> A {
+    A { retry: Some(10), ..a(1, ask, RETRY) }
+}
+
+/// D2: a closed door takes no ask of any kind from its line on. The home's
+/// line may still be lost until it is committed, so none is told `dropped`
+/// before.
 #[test]
-fn n_drop_a_group_refuses_each_ask_from_its_line_on() {
+fn n_drop_a_group_takes_no_ask_from_its_line_on() {
     for g in 0..2 {
         let mut t = dropping(usize::from(g));
         // The line is at the log end and not yet committed.
         assert_eq!(lines(&t), [(g, DropStep::Closed)], "group {g}");
-        let no = |ask| a(1, ask, DROPPED).sent();
-        assert_eq!(t.send(1, &[w(1, g, 1).plain()]), [no(1)], "a write");
+        let no = if g == 0 { soon(1) } else { a(1, 1, DROPPED) };
+        assert_eq!(t.send(1, &[w(1, g, 1).plain()]), [no.sent()], "a write");
         // A call that checks the table by its name alone is a new open's:
         // once the home's line is applied it waits for the name to be free.
-        let waits = A { retry: Some(100), ..a(1, 2, RETRY) };
-        let want = if g == 0 { a(1, 2, DROPPED).hints(ME) } else { waits };
+        let want = if g == 0 { soon(2).hints(ME) } else { A { retry: Some(100), ..a(1, 2, RETRY) } };
         assert_eq!(t.messages(1, &call(2, g, 2)), [want.sent()], "a call");
         assert_eq!(t.proposed(), [], "nothing is logged");
         // The other half takes asks until its own line.
@@ -211,6 +217,7 @@ fn n_drop_a_group_refuses_each_ask_from_its_line_on() {
             assert_eq!(t.send(1, &[w(3, 1, 1).plain()]), [], "group 1 has not closed");
             t.commits(0);
             assert_eq!(t.commits(1), [a(1, 3, DONE).version(1).sent()]);
+            assert_eq!(t.send(1, &[w(4, 0, 1).plain()]), [a(1, 4, DROPPED).sent()], "committed, it is so");
         }
         t.done();
     }
@@ -347,12 +354,12 @@ fn n_drop_a_copy_that_may_not_stand_misses_its_leader_too() {
     assert_eq!(looks, [40, 60, 80]);
 }
 
-/// A line a new leader cut is as if it never was: the door opens, and the
-/// drop is asked again.
+/// A line a new leader cut is as if it never was: the door opens, nobody
+/// was told `dropped`, and the drop is asked again.
 #[test]
 fn n_drop_a_line_that_is_cut_opens_the_door_again() {
     let mut t = dropping(0);
-    assert_eq!(t.send(1, &[w(1, 0, 1).plain()]), [a(1, 1, DROPPED).sent()]);
+    assert_eq!(t.send(1, &[w(1, 0, 1).plain()]), [soon(1).sent()]);
     t.unseat(T::key(0));
     t.supplant(T::key(0));
     t.gain(0, 3);
@@ -363,9 +370,9 @@ fn n_drop_a_line_that_is_cut_opens_the_door_again() {
 }
 
 /// D2's last half: a server that wins over a line it holds and has not
-/// applied refuses from its first ask on.
+/// applied takes no ask from its first on.
 #[test]
-fn n_drop_a_new_leader_refuses_by_a_line_not_yet_committed() {
+fn n_drop_a_new_leader_takes_no_ask_past_a_line_not_yet_committed() {
     // The batch another leader wrote, in term 3.
     let mut other = one();
     other.client(1);
@@ -380,14 +387,16 @@ fn n_drop_a_new_leader_refuses_by_a_line_not_yet_committed() {
     t.unseat(T::key(0));
     t.heartbeat(T::key(0), 3, 1);
     t.feed(T::key(0), 1, &[&batch], false);
-    t.gain(0, 4);
-    assert_eq!(t.send(1, &[w(1, 0, 1).plain()]), [a(1, 1, DROPPED).sent()]);
+    t.stand(T::key(0), 4);
+    assert_eq!(t.send(1, &[w(1, 0, 1).plain()]), [soon(1).sent()]);
+    t.commits(0);
+    assert_eq!(t.send(1, &[w(2, 0, 1).plain()]), [a(1, 2, DROPPED).sent()]);
 }
 
 #[cfg(feature = "switch")]
 #[test]
 fn resource_drop_1_off_bites() {
-    bites("resource-drop.1", "nodes::drop::n_drop_a_group_refuses_each_ask_from_its_line_on");
+    bites("resource-drop.1", "nodes::drop::n_drop_a_group_takes_no_ask_from_its_line_on");
 }
 
 #[cfg(feature = "switch")]
