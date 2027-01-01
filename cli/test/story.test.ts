@@ -1,10 +1,10 @@
 // What `fero debug` prints (cli/DESIGN.md 2.7), over answers written by hand: no run, no recording.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import type { Ran } from '../../debug/calls.ts'
+import type { Kept, Ran } from '../../debug/calls.ts'
 import type { Change, Did, Op } from '../../debug/tries.ts'
 import type { Entry, Happened } from '../../debug/words.ts'
-import { entries, ranText, rowText, story } from '../story.ts'
+import { entries, keptText, ranText, rowText, story } from '../story.ts'
 
 const T = new Date().setHours(14, 31, 40, 0)
 const change = (c: Partial<Change>): Change => ({ row: ['o-1'], type: 'update', path: [], value: undefined, op: null, version: '1', ...c })
@@ -215,4 +215,17 @@ test('a call run again says what it did then and does now, and nothing twice', (
   assert.deepEqual(again(SOLD, { same: false, then: did({ returned: 1 }), now: none }).slice(1, 3), ['  then  done, returned 1', '  now   it does not end'])
   // New code that throws so comes to no end now.
   assert.deepEqual(again(SOLD, { same: false, then: did({ returned: 1 }), now: did({ made: [asks], end: null }), threw }).slice(1, 4), ['  then  done, returned 1', '  now   asks o-1 sell(1): done', 'It threw where nothing caught it, which ends its server:'])
+})
+
+test('a call kept in a file says every value in it, and what hiding one did', () => {
+  const kept = (k: Partial<Kept>, hidden: string[] = []): string[] =>
+    keptText('sell-o-1.case', { text: 'x'.repeat(412), values: { row: ['o-1'], qty: [2, 1] }, same: true, differs: null, reached: [], threw: null, ...k }, 'server.ts', hidden)
+  const HEAD = ['sell-o-1.case, 412 bytes: this one call, with these values in it:', '  row  "o-1"', '  qty  2, 1'], LAST = 'Run it anywhere: fero debug sell-o-1.case --with server.ts'
+  assert.deepEqual(kept({}), [...HEAD, LAST])
+  assert.match(kept({ text: 'é'.repeat(620) })[0] ?? '', /^sell-o-1\.case, 1\.2 KB:/)
+  const line = (k: Partial<Kept>, hidden?: string[]): string[] => kept(k, hidden).slice(3, -1)
+  assert.deepEqual(line({}, ['qty']), ['With qty hidden it still does the same.'])
+  assert.deepEqual(line({ same: false, differs: 'question 1: its end' }, ['qty', 'row']), ['With qty and row hidden it does something else, so the value matters to what it did.'])
+  assert.deepEqual(line({ same: false, differs: 'question 1: its end' }), ['Run from the file it does something else, and first differs in question 1: its end.'])
+  assert.deepEqual(line({ same: null }, ['qty']), ['server.ts is not the code it ran with: the file keeps what it did then.'])
 })

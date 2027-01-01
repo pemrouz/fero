@@ -1,7 +1,7 @@
 // What `fero debug` prints of the debugger's answers (cli/DESIGN.md 2.7; debug/words.ts): the text
 // alone. An entry is called `#3`, as the session has numbered it.
 import type { Step } from '../client/src/codec/change.ts'
-import type { Ran } from '../debug/calls.ts'
+import type { Kept, Ran } from '../debug/calls.ts'
 import type { Change, Did, End, Made, Op } from '../debug/tries.ts'
 import type { Entry, Happened, List, Row, Story } from '../debug/words.ts'
 import { clockOf } from './time.ts'
@@ -192,5 +192,18 @@ export const ranText = (e: Entry, r: Ran, file: string, n: Number): string[] => 
     ...r.lacks.map((k) => `It now reads ${k.join(' ')}, which it did not then. What was there is not known here, so it was told there is nothing.`),
     ...(r.repeats ? [] : ['Two runs of it differ: it goes by something of its own, such as the clock, a random number or a count, and not by what ctx gives.']),
     ...(r.reached.length === 0 ? ['No row was changed, and nothing outside was reached.'] : ['No row was changed. It was stopped where it', ...r.reached.map((x) => `  ${x}`)]),
+  ]
+}
+
+/** A call kept in the file `name`, run with the code in `file`. */
+export const keptText = (name: string, k: Kept, file: string, hidden: readonly string[]): string[] => {
+  const size = Buffer.byteLength(k.text), hides = hidden.join(' and ')
+  return [
+    `${name}, ${size < 1000 ? `${size} bytes` : `${Math.round(size / 100) / 10} KB`}: this one call, with these values in it:`,
+    ...table(['', ''], Object.entries(k.values).map(([field, all]) => [`  ${field}`, all.map(shown).join(', ')])).slice(1),
+    ...(k.same === null ? [`${file} is not the code it ran with: the file keeps what it did then.`]
+      : hidden.length > 0 ? [k.same ? `With ${hides} hidden it still does the same.` : `With ${hides} hidden it does something else, so the value matters to what it did.`]
+        : k.same ? [] : [`Run from the file it does something else, and first differs in ${k.differs}.`]),
+    `Run it anywhere: fero debug ${name} --with ${file}`,
   ]
 }

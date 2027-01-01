@@ -324,7 +324,7 @@ The bars are fixed here, before the code.
 
 1. **D1, one library.** `debug/` with the folder source: the list with no replay, a story, a row; the early tool's tests kept. *Built.*
 2. **D2, calls.** A call cut out of a recording, run again, saved; changed code; nothing outside. *Built.*
-3. **D3, the command.** Its answers, in this folder: `list`, `show`, `row`. `run`, `save`, `watch`, for a folder and a saved call. *Built.* Its words and text, in `cli/`. *All but `save` are built.*
+3. **D3, the command.** Its answers, in this folder: `list`, `show`, `row`. `run`, `save`, `watch`, for a folder and a saved call. *Built.* Its words and text, in `cli/`. *Built.*
 4. **D4, a long life.** RECORDER 2.13 step 4: a replay from a restart point. A call needs none.
 5. **D5, far away.** With the network stage.
 
