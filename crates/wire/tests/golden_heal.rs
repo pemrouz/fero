@@ -773,7 +773,7 @@ fn ask_system(verb: u8, flags: u8, body: &[u8]) -> Result<(String, Vec<u8>), Ref
         _ => return Err(Refused::BadCode),
     };
     let check = a.check.map_or(String::new(), |c| {
-        let name = format!("{{\"name\":{},\"version\":{},", text(c.name), c.version);
+        let name = format!("{{\"name\":{},\"version\":{},", text(c.name), num(u64::from(c.version)));
         format!("\"check\":{name}\"incarnation\":{}}},", num(c.incarnation))
     });
     let line = format!(

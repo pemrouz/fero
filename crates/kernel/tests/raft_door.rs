@@ -2318,6 +2318,8 @@ fn d36_call_4_reads_health_in_whole_rows() {
         b.push(role);
         [term, leader, commit, applied].iter().for_each(|&v| wire::num::put_varint(&mut b, v));
         b.extend_from_slice(&[3, 0]);
+        // No other server of its folder holds it.
+        b.push(0);
         (1, b)
     };
     let copies = t.node.copies().map(|((_, g), v)| (g, v.commit, v.applied)).collect::<Vec<_>>();
