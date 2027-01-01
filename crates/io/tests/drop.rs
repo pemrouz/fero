@@ -1,5 +1,5 @@
-//! A table dropped (spec/DROP.md 7): the rows of `common/gonerows.rs`, each a
-//! test here.
+//! A table dropped (spec/DROP.md 7), or closed alone (spec/DISK.md 2.6): the
+//! rows of `common/gonerows.rs`, each a test here.
 
 mod common;
 
@@ -49,4 +49,29 @@ fn the_last_start_to_hold_a_group_frees_the_table() {
 #[test]
 fn a_server_that_was_away_frees_its_copy_at_its_start() {
     row("a_server_that_was_away_frees_its_copy_at_its_start");
+}
+
+#[test]
+fn a_table_closed_alone_is_let_go() {
+    row("a_table_closed_alone_is_let_go");
+}
+
+#[test]
+fn a_table_closed_says_each_groups_own_last_line() {
+    row("a_table_closed_says_each_groups_own_last_line");
+}
+
+#[test]
+fn a_take_that_waits_ends_at_the_close() {
+    row("a_take_that_waits_ends_at_the_close");
+}
+
+#[test]
+fn a_table_closed_and_opened_again_is_held_by_the_later_open() {
+    row("a_table_closed_and_opened_again_is_held_by_the_later_open");
+}
+
+#[test]
+fn a_table_opened_again_waits_its_turn_from_its_close() {
+    row("a_table_opened_again_waits_its_turn_from_its_close");
 }

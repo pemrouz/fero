@@ -68,6 +68,9 @@ pub enum Table {
     Broken(Refused),
     /// Its take met this start's own disk: what stops the server.
     Stopped(Refused),
+    /// It closed here (DISK 2.6): held until the store's thread lets it go,
+    /// and where its own lines stop.
+    Left(Option<(Arc<Held>, u64)>),
 }
 
 /// A group this start holds.
@@ -105,6 +108,11 @@ struct State {
     tables: BTreeMap<String, Groups>,
     /// The tables whose thread runs, which takes each group that waits.
     takers: BTreeSet<String>,
+    /// The groups being let go now: no take of them runs meanwhile.
+    ending: BTreeSet<Of>,
+    /// The last open of each table that asked the store's thread for it, and
+    /// the last that closed, by their numbers.
+    opens: BTreeMap<String, (u64, u64)>,
     /// Each table's id, as its `start` or the store names it.
     ids: BTreeMap<[u8; 16], String>,
     /// The ids of the tables dropped, as far as this start heard.
@@ -127,12 +135,25 @@ struct State {
 }
 
 impl State {
+    /// Group `g` of `name` closed here, and was held by `held`: nothing waits
+    /// for it any more, and nothing follows it.
+    fn left(&mut self, name: &str, g: u16, held: Option<(Arc<Held>, u64)>) {
+        if let Some(t) = self.tables.get_mut(name) {
+            t[of(g)] = Table::Left(held);
+        }
+        let group = (String::from(name), g);
+        self.unread.remove(&group);
+        self.seen.remove(&group);
+        self.named.remove(&group);
+        self.evens.taken(&group);
+    }
+
     /// Each group whose lines are not known to be broken, and the word of the
     /// live start of `starts` that holds it; `me` is this start.
     fn holders<'a>(&'a self, starts: &'a [(u64, String)], me: u64) -> impl Iterator<Item = (Of, Option<u64>)> + 'a {
         let holder = move |t: &Table| match t {
             Table::Held(h) if !h.watch.lost() => Some(Some(me)),
-            Table::Broken(_) | Table::Stopped(_) => None,
+            Table::Broken(_) | Table::Stopped(_) | Table::Left(_) => None,
             Table::Taking(Some(w)) => Some(starts.iter().find(|(_, address)| *address == w.address).map(|s| s.0)),
             _ => Some(None),
         };
@@ -266,37 +287,97 @@ impl Tables {
     }
 
     /// The table `name`, whose id is `id`, was dropped and is not open here:
-    /// it is forgotten, each group of it held here let go, with `upto` the
-    /// chain number where this start's own lines stop, and its files freed;
-    /// or, while another live start holds a group, that one's address
-    /// ([`Takes::free`]). A newer table of the name held here stays.
+    /// each group of it held here is let go, with `upto` the chain number
+    /// where this start's own lines stop, and its files are freed; or, while
+    /// another live start holds a group, that one's address ([`Takes::free`]).
+    /// A newer table of the name stays.
     ///
     /// # Errors
     /// The disk's error.
     pub fn free(&self, name: &str, id: [u8; 16], upto: u64) -> io::Result<Option<String>> {
-        let held: Vec<(u16, Arc<Held>)> = (0..2).filter_map(|g| Some((g, self.held(name, g)?))).collect();
-        let newer = held.iter().any(|(_, h)| id_of(h.hold().start.table).is_some_and(|of| of != id));
-        if !newer {
-            self.let_go(&held, upto)?;
-            self.feed.left(name, 0..2);
+        let here = |t: &Table| match t {
+            Table::Held(h) | Table::Left(Some((h, _))) => Some(Arc::clone(h)),
+            _ => None,
+        };
+        let here = self.state().tables.get(name).map_or([None, None], |t| t.each_ref().map(here));
+        let mut held: Vec<(u16, Arc<Held>)> = (0..).zip(here).filter_map(|(g, h)| Some((g, h?))).collect();
+        held.retain(|(_, h)| id_of(h.hold().start.table) == Some(id));
+        {
             let st = &mut *self.state();
-            st.tables.remove(name);
-            st.full.remove(name);
-            for group in (0..2).map(|g| (String::from(name), g)) {
-                st.unread.remove(&group);
-                st.seen.remove(&group);
-                st.named.remove(&group);
-                st.evens.taken(&group);
+            st.gone.insert(id);
+            for (g, _) in &held {
+                st.left(name, *g, None);
+            }
+            if st.tables.get(name).is_some_and(|t| t.iter().all(|t| matches!(t, Table::Left(None)))) {
+                st.tables.remove(name);
             }
         }
-        self.state().gone.insert(id);
+        self.let_go(name, &held, upto)?;
         self.takes.naps.wake();
         self.takes.free(name, id)
     }
 
-    /// Lets go of each of `held`, whose table is here no more: no look tells
-    /// their loss from here, and no save of them is named.
-    fn let_go(&self, held: &[(u16, Arc<Held>)], upto: u64) -> io::Result<()> {
+    /// The copies of `name` that open `number` had here closed, of `group` or
+    /// of each, their lines none past `upto`: no take of them waits any more,
+    /// and the store's thread lets them go ([`Tables::let_left`]). Nothing
+    /// where a later open asked for the table already.
+    pub(crate) fn leave(&self, name: &str, group: Option<u16>, number: u64, upto: u64) {
+        let st = &mut *self.state();
+        let (asked, closed) = st.opens.entry(String::from(name)).or_default();
+        *closed = number.max(*closed);
+        if *asked > number {
+            return;
+        }
+        st.full.remove(name);
+        for g in group.map_or(0..2, |g| g..g + 1) {
+            let held = match st.tables.get(name).map(|t| &t[of(g)]) {
+                Some(Table::Held(h)) if !h.watch.lost() => Some((Arc::clone(h), upto)),
+                Some(Table::Held(_) | Table::Taking(_) | Table::Lost) => None,
+                _ => continue,
+            };
+            st.left(name, g, held);
+        }
+    }
+
+    /// Lets go of the groups of `name` that closed here, once none is held
+    /// open: both at once, so an open after it takes both at once. One opened
+    /// again meanwhile is taken again after it.
+    ///
+    /// # Errors
+    /// The disk's error; as [`Tables::want`].
+    pub fn let_left(self: &Arc<Self>, name: &str) -> io::Result<()> {
+        let mut held = Vec::new();
+        {
+            let st = &mut *self.state();
+            let Some(t) = st.tables.get_mut(name) else { return Ok(()) };
+            if t.iter().any(|t| matches!(t, Table::Held(h) if !h.watch.lost())) {
+                return Ok(());
+            }
+            for (g, t) in (0u16..).zip(t) {
+                let Table::Left(left) = t else { continue };
+                if let Some((h, upto)) = left.take() {
+                    st.ending.insert((String::from(name), g));
+                    held.push(([(g, h)], upto));
+                }
+            }
+        }
+        let done = held.iter().map(|(h, upto)| self.let_go(name, h, *upto)).fold(Ok(()), io::Result::and);
+        let mut st = self.state();
+        let mut again = false;
+        for ([(g, _)], _) in held {
+            st.ending.remove(&(String::from(name), g));
+            again |= st.tables.get(name).is_some_and(|t| matches!(t[of(g)], Table::Taking(_)));
+        }
+        if again {
+            self.taker(st, name)?;
+        }
+        done
+    }
+
+    /// Lets go of each of `held`, groups of `name` with no copy here: no look
+    /// tells their loss from here, and no save of them is named.
+    fn let_go(&self, name: &str, held: &[(u16, Arc<Held>)], upto: u64) -> io::Result<()> {
+        self.feed.left(name, held.iter().map(|(g, _)| *g));
         for (_, h) in held {
             let hold = h.hold();
             h.watch.lose(|| ());
@@ -326,7 +407,7 @@ impl Tables {
         }
     }
 
-    /// Starts the take of `name`'s groups, unless they are wanted already.
+    /// Starts the take of `name`'s groups, unless they were wanted before.
     ///
     /// # Errors
     /// The system's error when its thread cannot start.
@@ -337,6 +418,62 @@ impl Tables {
         }
         st.tables.insert(String::from(name), [Table::Taking(None), Table::Taking(None)]);
         self.taker(st, name)
+    }
+
+    /// Open `number` asks for `name`: its groups that closed here are wanted
+    /// again too, and one not let go yet is held on to. False, and nothing,
+    /// for an open that closed since.
+    ///
+    /// # Errors
+    /// As [`Tables::want`].
+    pub fn opens(self: &Arc<Self>, name: &str, number: u64) -> io::Result<bool> {
+        let mut st = self.state();
+        if let Some((asked, closed)) = st.opens.get_mut(name) {
+            if number <= *closed {
+                return Ok(false);
+            }
+            *asked = number.max(*asked);
+        } else {
+            st.opens.insert(String::from(name), (number, 0));
+        }
+        self.again(st, name, [0, 1]).map(|()| true)
+    }
+
+    /// The copy of `group` of the table `id`, or the copies of both, load
+    /// here: as [`Tables::opens`].
+    ///
+    /// # Errors
+    /// As [`Tables::want`].
+    pub(crate) fn loads(self: &Arc<Self>, id: [u8; 16], group: Option<u16>) -> io::Result<()> {
+        match self.name_of(id) {
+            Some(name) => self.again(self.state(), &name, group.map_or(vec![0, 1], |g| self.with_it(g))),
+            None => Ok(()),
+        }
+    }
+
+    /// Those of `groups` of `name` that closed here are wanted again.
+    fn again(
+        self: &Arc<Self>,
+        mut st: MutexGuard<'_, State>,
+        name: &str,
+        groups: impl IntoIterator<Item = u16>,
+    ) -> io::Result<()> {
+        let Some(tables) = st.tables.get_mut(name) else {
+            drop(st);
+            return self.want(name);
+        };
+        let mut takes = false;
+        for g in groups {
+            if let Table::Left(held) = &mut tables[of(g)] {
+                let held = held.take();
+                takes |= held.is_none();
+                tables[of(g)] = held.map_or(Table::Taking(None), |(h, _)| Table::Held(h));
+            }
+        }
+        if takes {
+            return self.taker(st, name);
+        }
+        Ok(())
     }
 
     /// Takes group `g` of `name` again, once lost.
@@ -499,27 +636,31 @@ impl Tables {
     }
 
     /// Notes what the takes of `name`'s groups came to, at once, and wakes
-    /// who waits. Whether the table is wanted here still.
-    fn put(&self, name: &str, groups: impl IntoIterator<Item = (u16, Table)>) -> bool {
-        let mut st = self.state();
+    /// who waits. Those that no copy here wants any more.
+    fn put(&self, name: &str, groups: impl IntoIterator<Item = (u16, Table)>) -> Vec<u16> {
+        let (mut st, mut left) = (self.state(), Vec::new());
         st.full.remove(name);
         for (g, t) in groups {
             let group = (String::from(name), g);
             st.unread.remove(&group);
             st.named.remove(&group);
             st.evens.taken(&group);
-            if let Some(groups) = st.tables.get_mut(name) {
-                groups[of(g)] = t;
+            match st.tables.get_mut(name).map(|groups| &mut groups[of(g)]) {
+                None | Some(Table::Left(_)) => left.push(g),
+                Some(was) => *was = t,
             }
         }
         st.bells.iter().for_each(Taker::wake);
-        st.tables.contains_key(name)
+        left
     }
 
     /// The groups of `name` whose take runs; with none, its thread ends.
     fn taking(&self, name: &str) -> Vec<u16> {
-        let State { tables, takers, .. } = &mut *self.state();
-        let taking = |g: &u16| tables.get(name).is_some_and(|t| matches!(t[of(*g)], Table::Taking(_)));
+        let State { tables, takers, ending, .. } = &mut *self.state();
+        let taking = |g: &u16| {
+            tables.get(name).is_some_and(|t| matches!(t[of(*g)], Table::Taking(_)))
+                && !ending.contains(&(String::from(name), *g))
+        };
         let groups: Vec<u16> = (0..2).filter(taking).collect();
         if groups.is_empty() {
             takers.remove(name);
@@ -688,11 +829,13 @@ impl Tables {
             self.watched(name, &watch);
             (hold.group, Arc::new(Held { hold: Mutex::new(hold), log: Mutex::new(log), watch }))
         };
-        let held: Vec<(u16, Arc<Held>)> = holds.into_iter().zip(logs).map(held).collect();
-        if !self.put(name, held.iter().map(|(g, h)| (*g, Table::Held(Arc::clone(h))))) {
-            // Freed while the take ran, or the server stops: a hold that
-            // stands at this start's end goes with it.
-            let _ = self.let_go(&held, 0);
+        let mut held: Vec<(u16, Arc<Held>)> = holds.into_iter().zip(logs).map(held).collect();
+        let left = self.put(name, held.iter().map(|(g, h)| (*g, Table::Held(Arc::clone(h)))));
+        held.retain(|(g, _)| left.contains(g));
+        if !held.is_empty() {
+            // Closed or freed while the take ran, or the server stops: a hold
+            // that stands at this start's end goes with it.
+            let _ = self.let_go(name, &held, 0);
         }
     }
 
@@ -734,8 +877,15 @@ impl Tables {
     /// # Errors
     /// The disk's error.
     pub fn stop(&self, upto: u64) -> io::Result<()> {
-        let held = self.all_held();
-        self.state().tables.clear();
+        let mut held = self.all_held();
+        let tables = std::mem::take(&mut self.state().tables);
+        held.extend(tables.into_values().flatten().filter_map(|t| {
+            if let Table::Left(h) = t {
+                h.map(|(h, _)| h)
+            } else {
+                None
+            }
+        }));
         self.takes.naps.wake();
         let holds: Vec<_> = held.iter().map(|h| h.hold()).collect();
         self.takes.let_go(holds.iter().map(|h| &**h), upto)

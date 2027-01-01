@@ -225,7 +225,13 @@ impl Node {
             }
             *at = self.now;
             if let Some(r) = self.resources.get(number) {
-                out.stores.push(StoreAsk { resource: *number, form: LOOK, name: r.name.clone(), id: r.id });
+                out.stores.push(StoreAsk {
+                    resource: *number,
+                    form: LOOK,
+                    name: r.name.clone(),
+                    id: r.id,
+                    group: None,
+                });
             }
         }
     }
@@ -290,7 +296,7 @@ impl Node {
         let all = all && home.is_some();
         if all && !u.marking {
             u.marking = true;
-            out.stores.push(StoreAsk { resource: number, form: MARK, name: r.name.clone(), id });
+            out.stores.push(StoreAsk { resource: number, form: MARK, name: r.name.clone(), id, group: None });
         }
         let last = all && u.marked && u.due(Line::Gone, now, wait);
         let first = !core::mem::replace(&mut u.shut, true);
@@ -370,7 +376,7 @@ impl Node {
         if u.gone {
             self.opens.forget(name);
             if home {
-                out.stores.push(StoreAsk { resource: number, form: FREE, name: name.into(), id });
+                out.stores.push(StoreAsk { resource: number, form: FREE, name: name.into(), id, group: None });
             }
         }
     }

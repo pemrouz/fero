@@ -1065,6 +1065,7 @@ impl FullWorld {
     pub(crate) fn root_asks(&mut self, server: u32, thread: u32, asks: &mut Vec<StoreAsk>, out: &mut Out<'_, Msg>) {
         let last = self.servers[ix(server)].lives.last().and_then(|l| l[ix(thread)].chains.last().copied());
         for ask in asks.drain(..) {
+            assert!(ask.form <= GIVE, "sim: no table of the shared root closes alone, or is dropped");
             let node = &self.servers[ix(server)].threads[ix(thread)].node;
             let open = ask.form == GIVE || node.id(ask.resource).is_some() && ask.form == WRITE;
             // An open's asks are of group 0.
@@ -1156,7 +1157,7 @@ impl FullWorld {
             }
             (CREATE, _) if !self.root.looks(its, hold) => return None,
             (CREATE, _) => {
-                let id = self.objects.ask(server, a);
+                let (_, id) = self.objects.ask(server, a).expect("sim: a create is answered");
                 if id == a.id && self.root.deleted.contains_key(&a.name) {
                     self.root.hit("refounded", 1);
                 }

@@ -47,7 +47,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::thread::{self, Thread};
 
-use kernel::opens::{StoreAsk, CREATE, FREE, GIVE, KEEP, LOOK, MARK, WRITE};
+use kernel::opens::{StoreAsk, CREATE, FREE, GIVE, KEEP, LEAVE, LOOK, MARK, WRITE};
 use rule::rule;
 use wire::file::Header;
 use wire::ids::{put_store_id, read_store_id, StoreId};
@@ -263,10 +263,8 @@ fn make_folder(d: &dyn Disk, path: &Path) -> io::Result<()> {
 /// A kernel thread's ask to the store thread.
 #[derive(Clone, Debug)]
 pub struct Asked {
+    /// What is asked; with no group said, of group 0, which says the table's id.
     ask: StoreAsk,
-    /// The group asked for: a lost one, else group 0, which says the table's
-    /// id.
-    group: u16,
     /// The chain number every line of the group is below or at, for one
     /// given.
     upto: u64,
@@ -297,6 +295,7 @@ pub type Done = Result<Stored, Halt>;
 pub struct StoreThread {
     tx: Option<Sender<Asked>>,
     thread: Thread,
+    tables: Arc<Tables>,
 }
 
 impl StoreThread {
@@ -309,7 +308,7 @@ impl StoreThread {
         let tables = Arc::clone(&store.tables);
         let t = thread::Builder::new().name("fero-store".into()).spawn(move || serve(store, &rx))?;
         tables.bind(Taker::Park(t.thread().clone()));
-        Ok(StoreThread { tx: Some(tx), thread: t.thread().clone() })
+        Ok(StoreThread { tx: Some(tx), thread: t.thread().clone(), tables })
     }
 
     /// A kernel thread's ends: its asks, and its own queue of their
@@ -317,7 +316,8 @@ impl StoreThread {
     #[must_use]
     pub fn ends(&self) -> Ends {
         let (to, done) = mpsc::channel();
-        Ends { asks: self.tx.clone(), to, done: PortIn::new(done), thread: self.thread.clone() }
+        let (asks, tables) = (self.tx.clone(), Arc::clone(&self.tables));
+        Ends { asks, to, done: PortIn::new(done), thread: self.thread.clone(), tables }
     }
 }
 
@@ -336,16 +336,31 @@ pub struct Ends {
     /// The answers, in the order asked.
     pub done: PortIn<Done>,
     thread: Thread,
+    tables: Arc<Tables>,
 }
 
 impl Ends {
-    /// Hands `ask`, of group `group`, whose lines are none past `upto`, to the
-    /// store thread, its answer rung on `bell`; false once the thread is gone.
-    pub fn ask(&self, ask: StoreAsk, (group, upto): (u16, u64), bell: &Bell) -> bool {
-        let asked = Asked { ask, group, upto, to: self.to.clone(), bell: bell.clone() };
+    /// Hands `ask`, of a group whose lines are none past `upto`, to the store
+    /// thread, its answer rung on `bell`; false once the thread is gone. What
+    /// closed here is left from now on, for the thread to let go: so a copy
+    /// that opens after it finds it so.
+    pub fn ask(&self, ask: StoreAsk, upto: u64, bell: &Bell) -> bool {
+        if ask.form == LEAVE {
+            self.tables.leave(&ask.name, ask.group, ask.resource, upto);
+        }
+        let asked = Asked { ask, upto, to: self.to.clone(), bell: bell.clone() };
         let sent = self.asks.as_ref().is_some_and(|tx| tx.send(asked).is_ok());
         self.thread.unpark();
         sent
+    }
+
+    /// The copy of `group` of the table `id`, or the copies of both, load here
+    /// ([`Tables::loads`]).
+    ///
+    /// # Errors
+    /// As [`Tables::want`].
+    pub(crate) fn loads(&self, id: [u8; 16], group: Option<u16>) -> io::Result<()> {
+        self.tables.loads(id, group)
     }
 }
 
@@ -395,7 +410,7 @@ fn serve(mut store: Store, rx: &Receiver<Asked>) {
             match rx.try_recv() {
                 Ok(mut asked) => {
                     if asked.ask.form == GIVE {
-                        if let Err(e) = store.tables.give(&asked.ask.name, asked.group, asked.upto) {
+                        if let Err(e) = store.tables.give(&asked.ask.name, asked.ask.group.unwrap_or(0), asked.upto) {
                             return tell(&asked, Err(Bad::Disk(e).halt()));
                         }
                         asked.ask.form = WRITE;
@@ -426,17 +441,14 @@ fn serve(mut store: Store, rx: &Receiver<Asked>) {
                     tell(&w.asked, Ok(Stored::Holder(ask.resource, String::new())));
                     waiting.remove(k);
                 }
-                // The table it forgot may be one that an ask before it waits
-                // for, which wants it again.
                 Step::Over => {
                     waiting.remove(k);
-                    k = 0;
                 }
                 Step::Lost if ask.form == KEEP => {
                     waiting.remove(k);
                 }
                 Step::Lost => {
-                    if let Err(e) = store.tables.retake(&ask.name, w.asked.group) {
+                    if let Err(e) = store.tables.retake(&ask.name, ask.group.unwrap_or(0)) {
                         return tell(&w.asked, Err(Bad::Disk(e).halt()));
                     }
                     k += 1;
@@ -488,18 +500,18 @@ fn holder(told: &mut Option<String>, address: Option<String>) -> Step {
 impl Store {
     /// Ask `w`, as far as its group's take has come.
     fn step(&mut self, w: &Asked, told: &mut Option<String>) -> Step {
-        let (a, g) = (&w.ask, w.group);
-        if matches!(a.form, MARK | LOOK | FREE) {
-            return self.dropped(a, w.upto);
+        let (a, g) = (&w.ask, w.ask.group.unwrap_or(0));
+        if matches!(a.form, MARK | LOOK | FREE | LEAVE) {
+            return self.closed(a, w.upto);
         }
         let tables = Arc::clone(&self.tables);
         match tables.is_gone(a.id) {
             Ok(true) => return Step::Done(Ok((LOOK, a.id))),
-            looked => {
-                if let Err(e) = looked.and_then(|_| tables.want(&a.name)) {
-                    return Step::Done(Err(e.into()));
-                }
-            }
+            looked => match looked.and_then(|_| tables.opens(&a.name, a.resource)) {
+                Ok(true) => {}
+                Ok(false) => return Step::Over,
+                Err(e) => return Step::Done(Err(e.into())),
+            },
         }
         let held = tables.with(&a.name, g, |t| {
             Err(match t {
@@ -508,6 +520,7 @@ impl Store {
                 Table::Broken(_) => Step::Broken,
                 Table::Stopped(r) => Step::Done(Err(Bad::Refused(r.clone()))),
                 Table::Lost => Step::Lost,
+                Table::Left(_) => Step::Over,
                 Table::Held(h) => return Ok(Arc::clone(h)),
             })
         });
@@ -517,7 +530,7 @@ impl Store {
             Err(Step::Done(Ok((_, id)))) => Some(*id),
             Err(_) => None,
         };
-        match named.map_or(Ok(None), |id| self.freed(&a.name, id)) {
+        match named.map_or(Ok(None), |id| self.freed(a, id)) {
             Ok(None) => {}
             Ok(Some(address)) => return holder(told, address),
             Err(e) => return self.failed(a, e.into(), told),
@@ -554,28 +567,30 @@ impl Store {
         }
     }
 
-    /// Frees the table `name` once its id `id` is marked gone: its last
+    /// Frees the table `a` asks for once its id `id` is marked gone: its last
     /// holder ended before it did. The name is taken anew, or waits for the
     /// live start that holds a group of it still, by its address, `None`
     /// when none is known. Nothing for a table not gone.
-    fn freed(&mut self, name: &str, id: [u8; 16]) -> io::Result<Option<Option<String>>> {
+    fn freed(&mut self, a: &StoreAsk, id: [u8; 16]) -> io::Result<Option<Option<String>>> {
         if !self.tables.is_gone(id)? {
             return Ok(None);
         }
-        let address = self.tables.free(name, id, 0)?;
+        let address = self.tables.free(&a.name, id, 0)?;
         match address {
             Some(_) => self.again = true,
-            None => self.tables.want(name)?,
+            None => _ = self.tables.opens(&a.name, a.resource)?,
         }
         Ok(Some(address))
     }
 
-    /// An ask of a table dropped: to mark it, to look whether it is marked,
-    /// or to free its files, with `upto` as for one given.
-    fn dropped(&mut self, a: &StoreAsk, upto: u64) -> Step {
+    /// An ask of a table that closed here, or is being dropped: to let it go, to
+    /// mark it, to look whether it is marked, or to free its files; with `upto`
+    /// as for one given.
+    fn closed(&mut self, a: &StoreAsk, upto: u64) -> Step {
         let done = match a.form {
             MARK => self.tables.takes().mark_gone(a.id).map(|()| Some(a.id)),
             LOOK => self.tables.is_gone(a.id).map(|gone| Some(if gone { a.id } else { [0; 16] })),
+            LEAVE => self.tables.let_left(&a.name).map(|()| None),
             // One that holds a group of it still frees it at its own close.
             _ => self.tables.free(&a.name, a.id, upto).map(|_| None),
         };

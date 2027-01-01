@@ -47,7 +47,7 @@ use wire::tape::Hand;
 
 use crate::common::peers::{append, appended, timeout_now, LINK};
 use kernel::found::{Dir, Held};
-use kernel::opens::{StoreAsk, CREATE, KEEP, LOOK, WRITE};
+use kernel::opens::{StoreAsk, CREATE, KEEP, LEAVE, LOOK, WRITE};
 use wire::raft::{self as rv, Appended, Voted};
 use wire::record::{Body, KIND_SYSTEM};
 
@@ -424,6 +424,8 @@ fn o6_a_reopen_in_the_life_opens_with_the_id_kept_and_asks_nothing() {
     assert!(answered(&mut t), "the open answers once kept");
     t.step(NodeIn::Line(LineCall::Close { resource: n }));
     assert_eq!(t.node.id(n), None, "closed");
+    assert_eq!(t.stores[0].group, None, "both groups' in one ask, held on one thread");
+    assert_eq!(asks(&mut t), [(n, LEAVE, c)], "the store lets the table go (DISK 2.6)");
     let again = t.open(NAME);
     assert_eq!(asks(&mut t), [], "the id is held: no ask");
     assert_eq!(t.node.id(again), Some(c), "it opens with the id kept, at once");
@@ -443,6 +445,7 @@ fn o7_a_close_of_an_open_that_waits_drops_its_opener() {
     let n = t.open(NAME);
     let [(_, WRITE, c)] = asks(&mut t)[..] else { panic!("it writes") };
     t.step(NodeIn::Line(LineCall::Close { resource: n }));
+    assert_eq!(asks(&mut t), [(n, LEAVE, [0; 16])], "the store lets go of what its take made (DISK 2.6)");
     answer(&mut t, n, WRITE, c);
     assert_eq!(asks(&mut t), [], "the late answer asks nothing");
     assert_eq!(t.node.id(n), None, "and opens nothing");
@@ -552,6 +555,7 @@ fn o11_a_reopen_after_a_close_mid_create_founds_on_the_candidate_written() {
     answer(&mut t, n, WRITE, c);
     assert_eq!(asks(&mut t), [(n, CREATE, c)]);
     t.step(NodeIn::Line(LineCall::Close { resource: n }));
+    assert_eq!(asks(&mut t), [(n, LEAVE, [0; 16])]);
     answer(&mut t, n, CREATE, c);
     let again = t.open(NAME);
     assert_eq!(asks(&mut t), [(again, CREATE, c)], "the candidate written goes to the store at once");
@@ -581,6 +585,7 @@ fn o12_a_reopen_after_a_close_before_the_first_entry_applies_founds_on_the_same_
             assert!(first_batch(&t, c).is_some(), "it leads and proposes the first entry, not applied");
         }
         t.step(NodeIn::Line(LineCall::Close { resource: n }));
+        assert_eq!(asks(&mut t), [(n, LEAVE, c)]);
         let again = t.open(NAME);
         assert_eq!(asks(&mut t), [(again, CREATE, c)], "proposed {proposed}: the candidate goes to the store again");
         answer(&mut t, again, CREATE, c);
@@ -614,6 +619,7 @@ fn o13_a_restored_home_copy_not_founding_stands_only_once_its_log_holds_a_batch(
         t.feed(key, 1, fed, false);
         assert_eq!(t.node.id(1), Some(x), "the follower's open is the life's first");
         t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
+        assert_eq!(asks(&mut t), [(1, LEAVE, x)]);
         let again = t.open(NAME);
         assert_eq!(asks(&mut t), [], "batch {batch}: the id is kept, so it opens at once");
         assert_eq!(t.out.restores.len(), 1, "batch {batch}: its copies wait for the journal");

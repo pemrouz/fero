@@ -157,6 +157,14 @@ impl Resource {
     pub(crate) fn holds(&self, group: u16) -> bool {
         self.groups.get(ix(u32::from(group))).is_some_and(Option::is_some)
     }
+
+    /// The one group this Node holds, or none where it holds both.
+    pub(crate) fn only(&self) -> Option<u16> {
+        match &self.groups {
+            [Some(_), Some(_)] => None,
+            [home, _] => Some(u16::from(home.is_none())),
+        }
+    }
 }
 
 /// A resource's group `group`, made: 4,096 slots, its half of them held,

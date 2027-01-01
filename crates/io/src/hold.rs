@@ -76,17 +76,17 @@ pub fn hold_line(word: u64, made: u64) -> String {
     format!("{HEAD} word={} made={made}\n", word_name(word))
 }
 
-/// What a hold file says: its maker's word, and where its lines stop once
-/// let go. `None` when its first line does not read whole.
-fn read_hold(bytes: &[u8]) -> Option<(u64, Option<u64>)> {
+/// What a hold file says: its maker's word, and once let go, when, and where
+/// its lines stop. `None` when its first line does not read whole.
+fn read_hold(bytes: &[u8]) -> Option<(u64, Option<(u64, u64)>)> {
     let text = core::str::from_utf8(bytes).ok()?;
     let mut lines = text.split_inclusive('\n');
     let first = lines.next()?.strip_suffix('\n')?.strip_prefix(HEAD)?.strip_prefix(" word=")?;
     let (word, made) = first.split_once(" made=")?;
     let word = word_of(word).filter(|_| word.len() == 16 && made.parse::<u64>().is_ok())?;
     // A second line torn, or with no `upto`, is no let-go (DISK 3).
-    let upto = lines.next().and_then(|l| l.strip_suffix('\n')?.strip_prefix("let-go ")?.split_once(" upto="));
-    Some((word, upto.and_then(|(ns, c)| ns.parse::<u64>().ok().and(c.parse().ok()))))
+    let left = lines.next().and_then(|l| l.strip_suffix('\n')?.strip_prefix("let-go ")?.split_once(" upto="));
+    Some((word, left.and_then(|(ns, upto)| Some((ns.parse().ok()?, upto.parse().ok()?)))))
 }
 
 /// The numbers of the holds among `names`, lowest first.
@@ -583,7 +583,7 @@ impl Takes {
             let Some(names) = found(self.disk.list(&folder))? else { return Ok(Tried::Beaten) };
             let n = holds(&names).last().copied().unwrap_or(0);
             if n > 0 {
-                match self.judge(&folder, n, &names)? {
+                match self.judge(&folder, (g, n), &names, pace)? {
                     Judged::Changed => continue,
                     Judged::Live(address) if !whole || made.is_empty() => {
                         // What does not read is found by the take.
@@ -635,20 +635,23 @@ impl Takes {
     /// Judges hold `n` of `folder`, whose files are `names`: free when gone,
     /// let go, torn, this start's own, or its start gone; else as its
     /// start's record says.
-    fn judge(&self, folder: &Path, n: u64, names: &[String]) -> Result<Judged, Error> {
+    fn judge(&self, folder: &Path, (g, n): (u16, u64), names: &[String], pace: &mut Pace) -> Result<Judged, Error> {
         let Some(bytes) = hold_of(&*self.disk, folder, n)? else { return Ok(Judged::Changed) };
         Ok(match read_hold(&bytes) {
             // A hold is made whole, so one that does not read is damaged,
             // and names no holder to wait for.
             None => Judged::Gone,
-            Some((w, upto)) => {
+            Some((w, left)) => {
                 // A taker condemned before it wrote a `start`: a flush of a
                 // file it read failed. One's with a `start` is seen as its
                 // lines are read.
                 if !names.contains(&start_name(n, w)) {
                     self.sound(w)?;
                 }
-                if upto.is_some() || w == self.word {
+                if let (Some((at, _)), true) = (left, w == self.word) {
+                    pace.left(g, clock::wall_ns().saturating_sub(at), self.dials.turn_ns);
+                }
+                if left.is_some() || w == self.word {
                     return Ok(Judged::Gone);
                 }
                 let record = self.log().join(word_name(w));
@@ -1181,7 +1184,7 @@ fn hold_of(disk: &dyn Disk, folder: &Path, n: u64) -> Result<Option<Vec<u8>>, Er
 
 /// Where hold `m` of `folder` was let go, if it was.
 fn let_go_of(disk: &dyn Disk, folder: &Path, m: u64) -> Result<Option<u64>, Error> {
-    Ok(hold_of(disk, folder, m)?.as_deref().and_then(read_hold).and_then(|(_, upto)| upto))
+    Ok(hold_of(disk, folder, m)?.as_deref().and_then(read_hold).and_then(|(_, left)| Some(left?.1)))
 }
 
 /// `folder`'s newest `start`, read with no hold made; `None` for no such
@@ -1277,7 +1280,7 @@ mod tests {
         assert_eq!(line, "fero-hold 1 word=0123456789abcdef made=7\n");
         assert_eq!(read_hold(line.as_bytes()), Some((0x0123_4567_89ab_cdef, None)));
         let gone = format!("{line}let-go 9 upto=41\n");
-        assert_eq!(read_hold(gone.as_bytes()), Some((0x0123_4567_89ab_cdef, Some(41))));
+        assert_eq!(read_hold(gone.as_bytes()), Some((0x0123_4567_89ab_cdef, Some((9, 41)))));
         for torn in [format!("{line}let-go 9 upto=4"), format!("{line}let-go 9\n")] {
             assert_eq!(read_hold(torn.as_bytes()), Some((0x0123_4567_89ab_cdef, None)), "{torn:?}");
         }

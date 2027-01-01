@@ -217,7 +217,7 @@ impl JournalReader {
             Table::Taking(None) => Err(Not::Taking),
             Table::Taking(Some(w)) if w.follows == Some(id) => Err(Not::Theirs(name.clone())),
             Table::Taking(Some(w)) => Err(self.away(&name, g, &w.address)),
-            Table::Lost => Err(Not::Lost),
+            Table::Lost | Table::Left(_) => Err(Not::Lost),
             Table::Broken(_) => Err(self.away(&name, g, "")),
             Table::Stopped(r) => Err(Not::Stop(r.clone())),
             Table::Held(h) => Ok(Arc::clone(h)),
@@ -690,7 +690,7 @@ pub const PAIR_NS: u64 = 50_000_000;
 const APART_NS: u64 = 1_000_000_000;
 
 /// An ask not yet answered: which thread's, and until when it may wait
-/// for its pair.
+/// for its pair, 0 once that came.
 #[derive(Debug)]
 struct Waiting {
     ask: ReadAsk,
@@ -727,19 +727,23 @@ impl Pairs {
         self.apart.retain(|_, until| *until > now);
         let asked: BTreeSet<([u8; 16], u16)> = asks.iter().filter_map(|w| group_of(&w.ask)).collect();
         let lone = |w: &Waiting| {
-            let (resource, g) = group_of(&w.ask).filter(|own| anew(&w.ask) && !self.apart.contains_key(own))?;
+            let (resource, g) =
+                group_of(&w.ask).filter(|own| w.until > 0 && anew(&w.ask) && !self.apart.contains_key(own))?;
             let other = (resource, 1 - g.min(1));
             (!asked.contains(&other)).then_some(other)
         };
-        let (wait, due): (Vec<Waiting>, Vec<Waiting>) =
+        let (wait, mut due): (Vec<Waiting>, Vec<Waiting>) =
             std::mem::take(asks).into_iter().partition(|w| w.until > now && lone(w).is_some());
-        let without: Vec<([u8; 16], u16)> = due.iter().filter_map(lone).collect();
-        for w in &due {
+        let without: Vec<Option<([u8; 16], u16)>> = due.iter().map(lone).collect();
+        for (w, other) in due.iter_mut().zip(&without) {
+            if other.is_none() {
+                w.until = 0;
+            }
             if let Some(own) = group_of(&w.ask) {
                 self.apart.remove(&own);
             }
         }
-        self.apart.extend(without.into_iter().map(|other| (other, now.saturating_add(APART_NS))));
+        self.apart.extend(without.into_iter().flatten().map(|other| (other, now.saturating_add(APART_NS))));
         *asks = wait;
         due
     }
@@ -934,6 +938,16 @@ mod tests {
         }
         assert_eq!(go(&mut p, &mut w, vec![lost], S), [(1, 1)]);
         assert_eq!(go(&mut p, &mut w, vec![restore(1, 0, S)], S), []);
+    }
+
+    /// A pair that went waits for its take, and one group's is taken first:
+    /// the other's goes as soon as its own is, with no wait for a pair again.
+    #[test]
+    fn a_restore_whose_pair_came_never_waits_for_it_again() {
+        let (mut p, mut w) = (Pairs::default(), vec![restore(1, 0, S), restore(1, 1, S)]);
+        let mut due = p.due(&mut w, S);
+        assert_eq!(due.len(), 2);
+        assert_eq!(go(&mut p, &mut w, vec![due.remove(1)], S + 1), [(1, 1)]);
     }
 
     /// A restore whose other group's went without it does not wait; long

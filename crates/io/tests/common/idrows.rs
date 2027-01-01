@@ -103,8 +103,12 @@ pub(super) fn thread_life(
 /// Asks `form` with `id` of `orders`, and waits for its answer: the form
 /// and the id, or `None` when the thread answered what stops the server.
 pub(super) fn asked(ends: &Ends, form: u8, id: [u8; 16]) -> Result<Option<(u8, [u8; 16])>, String> {
-    let bell = Bell::new();
-    check!(ends.ask(ask(1, form, id), (0, 0), &bell), "the store thread is gone");
+    asked_by(ends, ask(1, form, id))
+}
+
+/// The answer to `ask`.
+pub(super) fn asked_by(ends: &Ends, ask: StoreAsk) -> Result<Option<(u8, [u8; 16])>, String> {
+    check!(ends.ask(ask, 0, &Bell::new()), "the store thread is gone");
     match answers(ends, 1)?.pop() {
         Some(Ok(Stored::Id(_, form, id))) => Ok(Some((form, id))),
         Some(Err(_)) => Ok(None),
@@ -353,7 +357,7 @@ fn a_create_looks_at_group_0_s_hold_first() -> Result<(), String> {
     w.run(OTHER, who(OTHER).start);
     put("#log/00000000000000ff", &start_line(&who(OTHER), 0))?;
     put("orders/0/hold-2", "fero-hold 1 word=00000000000000ff made=1\n")?;
-    check!(ends.ask(ask(1, CREATE, C1), (0, 0), &Bell::new()), "the store thread is gone");
+    check!(ends.ask(ask(1, CREATE, C1), 0, &Bell::new()), "the store thread is gone");
     let got = answers(&ends, 1)?;
     check!(matches!(&got[..], [Ok(Stored::Holder(1, address))] if address == ADDRESS), "answered {got:?}");
     check!(objects_of(&objects).is_empty(), "the store holds {:?}", objects_of(&objects));
@@ -374,13 +378,13 @@ fn the_thread_answers_each_ask_to_the_thread_that_asked() -> Result<(), String> 
     let (_o, s) = life(&a, &dir, &objects)?;
     let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
     let (one, two, b1, b2) = (t.ends(), t.ends(), Bell::new(), Bell::new());
-    check!(one.ask(ask(1, WRITE, C1), (0, 0), &b1) && one.ask(ask(1, CREATE, C1), (0, 0), &b1), "one asked");
+    check!(one.ask(ask(1, WRITE, C1), 0, &b1) && one.ask(ask(1, CREATE, C1), 0, &b1), "one asked");
     let got = answers(&one, 2)?;
     check!(
         matches!(got[..], [Ok(Stored::Id(1, WRITE, C1)), Ok(Stored::Id(1, CREATE, C1))]),
         "one was answered {got:?}"
     );
-    check!(two.ask(ask(3, CREATE, C2), (0, 0), &b2), "two asked");
+    check!(two.ask(ask(3, CREATE, C2), 0, &b2), "two asked");
     let got = answers(&two, 1)?;
     check!(matches!(got[..], [Ok(Stored::Id(3, CREATE, C1))]), "two was answered {got:?}: the name is taken");
     check!((b1.sent(), b2.sent()) == (2, 1), "rung {} and {}", b1.sent(), b2.sent());
@@ -402,9 +406,9 @@ fn an_ask_made_again_takes_the_place_of_the_one_that_waits() -> Result<(), Strin
     let (_o, s) = life(&b, &dir, &objects)?;
     let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
     let (one, two, bell, other) = (t.ends(), t.ends(), Bell::new(), Bell::new());
-    check!(two.ask(ask(9, WRITE, C2), (0, 0), &other), "two asked");
+    check!(two.ask(ask(9, WRITE, C2), 0, &other), "two asked");
     for resource in 1..=50 {
-        check!(one.ask(ask(resource, WRITE, C1), (0, 0), &bell), "one asked");
+        check!(one.ask(ask(resource, WRITE, C1), 0, &bell), "one asked");
     }
     // Each told the holder, one at least.
     check!(matches!(answers(&two, 1)?[..], [Ok(Stored::Holder(9, _))]), "two is not told the holder");
@@ -488,7 +492,7 @@ fn a_slow_disk_call_holds_up_no_look_at_rest() -> Result<(), String> {
         Ok(())
     };
     let create = a.pause(&[Op::SyncAll], "id-*");
-    check!(ends.ask(ask(1, CREATE, C1), (0, 0), &Bell::new()), "the store thread is gone");
+    check!(ends.ask(ask(1, CREATE, C1), 0, &Bell::new()), "the store thread is gone");
     looked("a create", &create)?;
     answers(&ends, 1)?;
     let group = Group { resource: C1, group: 0 };
@@ -554,7 +558,7 @@ fn founding_stopped(at: u64, power: bool) -> Result<bool, String> {
             fs::remove_dir_all(dir.join("data").join("orders")).or_else(gone_already).map_err(|e| e.to_string())?;
         }
         let (_ob, _tb, ends) = thread_life(&b, &dir, &objects)?;
-        check!(ends.ask(ask(1, WRITE, C2), (0, 0), &Bell::new()), "the store thread is gone");
+        check!(ends.ask(ask(1, WRITE, C2), 0, &Bell::new()), "the store thread is gone");
         let got = answers(&ends, 1)?;
         let fine = match (got.first(), deleted) {
             (Some(Ok(Stored::Id(1, WRITE, C2))), false) => done == 0,
@@ -588,7 +592,7 @@ fn a_failed_ask_stops_the_thread() -> Result<(), String> {
     asked(&ends, WRITE, C1)?;
     another_project_s(&objects).map_err(|e| format!("{e}"))?;
     check!(asked(&ends, CREATE, C1)?.is_none(), "the create was answered");
-    ends.ask(StoreAsk { name: "stock".into(), ..ask(2, WRITE, C2) }, (0, 0), &Bell::new());
+    ends.ask(StoreAsk { name: "stock".into(), ..ask(2, WRITE, C2) }, 0, &Bell::new());
     thread::sleep(Duration::from_millis(50));
     check!(matches!(ends.done.try_recv(), Ok(None)), "a later ask is answered");
     check!(!dir.join("data").join("stock").exists(), "a later ask's table is taken");
@@ -597,7 +601,7 @@ fn a_failed_ask_stops_the_thread() -> Result<(), String> {
 
 /// A store ask of open `resource`.
 pub(super) fn ask(resource: u64, form: u8, id: [u8; 16]) -> StoreAsk {
-    StoreAsk { resource, form, name: "orders".into(), id }
+    StoreAsk { resource, form, name: "orders".into(), id, group: None }
 }
 
 /// The next `n` answers on `ends`, waited for up to 10 s.

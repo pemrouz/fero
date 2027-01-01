@@ -53,6 +53,7 @@ use crate::effect::Span;
 use crate::input::Input;
 use crate::lost::Lost;
 use crate::node::{HandTo, Node, NodeOut, LOCAL};
+use crate::opens::{StoreAsk, LEAVE};
 use crate::resource::{made, Held, Other, Resource};
 use crate::route::{reason, said, LAYOUT};
 
@@ -221,7 +222,7 @@ impl Node {
             LineCall::Open { name, options } => out.line = self.open(name, options, out),
             // A close of an open that waits for its id drops its opener
             // (spec/HEAL.md 2.3, "The wait"), as the hub's line does.
-            LineCall::Close { resource } if self.opens.waiting.remove(resource).is_some() => {}
+            LineCall::Close { resource } if self.opener_closed(*resource, out) => {}
             LineCall::Close { resource } | LineCall::Dropped { resource } => self.close(*resource, out),
             LineCall::Fresh { resource } => out.line = self.fresh(*resource, out),
             LineCall::Step { resource, group, asks, buf } => {
@@ -540,6 +541,8 @@ impl Node {
         self.lapse_closed(number);
         self.sessions_closed(number);
         self.space_closed(number);
+        let ask = StoreAsk { resource: number, form: LEAVE, name: r.name.clone(), id: r.id, group: r.only() };
+        out.stores.push(ask);
         self.drop_closed(number, (&r.name, r.id, r.groups[0].is_some()), out);
         self.drive.as_mut().expect(crate::node::IN).close(r.id);
     }

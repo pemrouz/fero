@@ -11,12 +11,12 @@ use ::io::naps::Pace;
 use ::io::port::Bell;
 use ::io::reader::JournalReader;
 use ::io::store::{name_hash, Done, Ends, StoreThread, Stored};
-use kernel::opens::{CREATE, FREE, KEEP, LOOK, MARK, WRITE};
+use kernel::opens::{StoreAsk, CREATE, FREE, KEEP, LEAVE, LOOK, MARK, WRITE};
 use kernel::Restore;
 use wire::start::Table;
 
 use super::fault::{FaultDisk, Keep, World};
-use super::idrows::{answers, ask, asked, life, life_of, objects_of, thread_life, C1, C2, ME, NEXT, OTHER};
+use super::idrows::{answers, ask, asked, asked_by, life, life_of, objects_of, thread_life, C1, C2, ME, NEXT, OTHER};
 use super::jr::{Opened, JD};
 use super::*;
 use crate::check;
@@ -37,6 +37,14 @@ pub const GONE_ROWS: &[(&str, Row)] = &[
     ),
     ("the_last_start_to_hold_a_group_frees_the_table", the_last_start_to_hold_a_group_frees_the_table),
     ("a_server_that_was_away_frees_its_copy_at_its_start", a_server_that_was_away_frees_its_copy_at_its_start),
+    ("a_table_closed_alone_is_let_go", a_table_closed_alone_is_let_go),
+    ("a_table_closed_says_each_groups_own_last_line", a_table_closed_says_each_groups_own_last_line),
+    ("a_take_that_waits_ends_at_the_close", a_take_that_waits_ends_at_the_close),
+    (
+        "a_table_closed_and_opened_again_is_held_by_the_later_open",
+        a_table_closed_and_opened_again_is_held_by_the_later_open,
+    ),
+    ("a_table_opened_again_waits_its_turn_from_its_close", a_table_opened_again_waits_its_turn_from_its_close),
 ];
 
 const C3: [u8; 16] = [0xc3; 16];
@@ -57,7 +65,7 @@ fn found(ends: &Ends, id: [u8; 16]) -> Result<(), String> {
 /// Founds `orders` with `id`, what each ask waits for passed over.
 fn founded(ends: &Ends, id: [u8; 16]) -> Result<(), String> {
     for form in [WRITE, CREATE, KEEP] {
-        check!(ends.ask(ask(7, form, id), (0, 0), &Bell::new()), "the store thread is gone");
+        check!(ends.ask(ask(7, form, id), 0, &Bell::new()), "the store thread is gone");
         let got = answered(ends)?;
         check!(matches!(got, Ok(Stored::Id(7, f, of)) if (f, of) == (form, id)), "form {form} was answered {got:?}");
     }
@@ -80,7 +88,7 @@ fn dropped(ends: &Ends, id: [u8; 16]) -> Result<bool, String> {
     if asked(ends, MARK, id)? != Some((MARK, id)) {
         return Ok(false);
     }
-    check!(ends.ask(ask(1, FREE, id), (0, 0), &Bell::new()), "the store thread is gone");
+    check!(ends.ask(ask(1, FREE, id), 0, &Bell::new()), "the store thread is gone");
     Ok(asked(ends, LOOK, id)? == Some((LOOK, id)))
 }
 
@@ -108,6 +116,15 @@ fn take_1(o: &Opened) -> Result<Taken, String> {
             return Ok(taken);
         }
     }
+}
+
+/// Whether one try takes group 1 of `orders`, which the share gives to
+/// another start.
+fn tries_1(o: &Opened) -> Result<bool, String> {
+    let own_from = || o.own_from();
+    let says = Says { own_from: &own_from, waiting: &|_, _| {}, mine: &|_| false, seen: &|_| None };
+    let taken = o.takes.take("orders", &[1], &mut Pace::default(), says).map_err(|e| format!("the take: {e}"))?;
+    Ok(taken.is_some())
 }
 
 /// The tables and ids the next start of `dir` reads at its boot.
@@ -180,10 +197,10 @@ fn an_open_that_comes_before_the_free_founds_the_name() -> Result<(), String> {
         found(&ends, C1)?;
         // Both wait while the mark is made, so the thread takes them up at once.
         let hangs = a.pause_at_call(a.calls());
-        check!(ends.ask(ask(1, MARK, C1), (0, 0), &Bell::new()), "the store thread is gone");
+        check!(ends.ask(ask(1, MARK, C1), 0, &Bell::new()), "the store thread is gone");
         check!(hangs.arrived(), "no mark is made");
         for (form, id) in [(WRITE, C2), (FREE, C1)] {
-            check!(ends.ask(ask(7, form, id), (0, 0), &Bell::new()), "the store thread is gone");
+            check!(ends.ask(ask(7, form, id), 0, &Bell::new()), "the store thread is gone");
         }
         hangs.go();
         check!(matches!(answered(&ends)?, Ok(Stored::Id(1, MARK, C1))), "the mark");
@@ -286,10 +303,10 @@ fn hung(at: u64) -> Result<bool, String> {
     let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
     let from = a.calls();
     let hangs = a.pause_at_call(from + at);
-    check!(one.ask(ask(1, FREE, C1), (0, 0), &Bell::new()), "the store thread is gone");
+    check!(one.ask(ask(1, FREE, C1), 0, &Bell::new()), "the store thread is gone");
     let made = at < 60 && hangs.arrived();
     let two = t.ends();
-    check!(two.ask(ask(7, WRITE, C2), (0, 0), &Bell::new()), "the store thread is gone");
+    check!(two.ask(ask(7, WRITE, C2), 0, &Bell::new()), "the store thread is gone");
     // The first still holds its groups: the open waits for it.
     if matches!(answers(&two, 1)?[..], [Ok(Stored::Holder(..))]) {
         hangs.go();
@@ -327,7 +344,7 @@ fn overtaken(at: u64) -> Result<bool, String> {
     let (_ob, _tb, two) = thread_life(&b, &dir, &objects)?;
     let from = b.calls();
     let hangs = b.pause_at_call(from + at);
-    check!(two.ask(ask(7, WRITE, C2), (0, 0), &Bell::new()), "the store thread is gone");
+    check!(two.ask(ask(7, WRITE, C2), 0, &Bell::new()), "the store thread is gone");
     // The drop runs while the open hangs, or waits for the live holder.
     while b.calls() <= from + at && b.calls() < from + 400 {
         thread::sleep(Duration::from_micros(200));
@@ -389,4 +406,148 @@ fn a_server_that_was_away_frees_its_copy_at_its_start() -> Result<(), String> {
     let known = boot(&FaultDisk::after(&b, who(NEXT)), &two, &objects)?;
     check!(known.is_empty(), "the one that was away reads {known:?}");
     emptied(&two, C1)
+}
+
+/// An ask of open `number` of `orders`.
+fn of(number: u64, form: u8, id: [u8; 16], group: Option<u16>) -> StoreAsk {
+    StoreAsk { group, ..ask(number, form, id) }
+}
+
+/// Waits for `what`, up to 5 s.
+fn until(words: &str, what: impl Fn() -> bool) -> Result<(), String> {
+    let from = Instant::now();
+    while !what() {
+        check!(from.elapsed() < Duration::from_secs(5), "{words}: not in 5 s");
+        thread::sleep(Duration::from_millis(1));
+    }
+    Ok(())
+}
+
+/// Hands the store thread `asks`, one after the other.
+fn hand(ends: &Ends, asks: impl IntoIterator<Item = StoreAsk>) -> Result<(), String> {
+    for a in asks {
+        check!(ends.ask(a, 0, &Bell::new()), "the store thread is gone");
+    }
+    Ok(())
+}
+
+/// A table that one start holds and the other waits for (spec/DISK.md 2.6):
+/// closed at the first, a thread at a time, both its groups go to the other
+/// once the second closed, and it waits for no poll.
+fn a_table_closed_alone_is_let_go() -> Result<(), String> {
+    let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
+    let (a, b) = (process(&w, who(ME)), process(&w, who(OTHER)));
+    let (_oa, one, s) = life_of(&a, &dir, &objects)?;
+    let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
+    found(&t.ends(), C1)?;
+    let (_ob, two, s) = life_of(&b, &dir, &objects)?;
+    let waits = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
+    let got = asked(&waits.ends(), WRITE, C2)?;
+    check!(got == Some((KEEP, C1)), "the second's open was answered {got:?}");
+    let holds = |tables: &::io::tables::Tables| [0, 1].map(|g| tables.held("orders", g).is_some());
+    check!(holds(&one) == [true; 2] && holds(&two) == [false; 2], "before its close");
+    hand(&t.ends(), [0, 1].map(|g| of(1, LEAVE, C1, Some(g))))?;
+    until("the other takes it", || holds(&two) == [true; 2])?;
+    check!(holds(&one) == [false; 2], "held by both");
+    // Open again, it waits for the one that holds it now.
+    let got = asked_by(&t.ends(), of(9, WRITE, C1, None))?;
+    check!(got == Some((KEEP, C1)), "the open after the close was answered {got:?}");
+    check!(one.held("orders", 0).is_none(), "the first took it back");
+    Ok(())
+}
+
+/// A table whose two threads closed apart: each group's hold says its own
+/// thread's last line, and none is let go before both closed.
+fn a_table_closed_says_each_groups_own_last_line() -> Result<(), String> {
+    let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
+    let a = process(&w, who(ME));
+    let (_oa, one, s) = life_of(&a, &dir, &objects)?;
+    let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
+    found(&t.ends(), C1)?;
+    let ends = || {
+        let said = |g| fs::read_to_string(dir.path().join(format!("data/orders/{g}/hold-1"))).unwrap_or_default();
+        [0, 1].map(|g| said(g).trim_end().rsplit_once("upto=").map_or(0, |(_, n)| n.parse().unwrap_or(0)))
+    };
+    hand(&t.ends(), [of(1, LEAVE, C1, Some(0))])?;
+    asked_by(&t.ends(), of(2, LOOK, C1, None))?;
+    check!(ends() == [0, 0], "group 0 went with group 1 held open: {:?}", ends());
+    check!(asked_by(&t.ends(), of(3, WRITE, C1, None))? == Some((KEEP, C1)), "the next open");
+    check!((0..2).all(|g| one.held("orders", g).is_some()), "the next open holds on to both");
+    for (g, upto) in [(0, 9), (1, 7)] {
+        check!(t.ends().ask(of(3, LEAVE, C1, Some(g)), upto, &Bell::new()), "the store thread is gone");
+    }
+    asked_by(&t.ends(), of(4, LOOK, C1, None))?;
+    check!(ends() == [9, 7], "the last lines said: {:?}", ends());
+    Ok(())
+}
+
+/// A start that follows a table, or waits for it, closes it: when the holder
+/// stops, this one takes nothing, and a third does.
+fn a_take_that_waits_ends_at_the_close() -> Result<(), String> {
+    let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
+    let (a, b) = (process(&w, who(ME)), process(&w, who(OTHER)));
+    let (_oa, one, s) = life_of(&a, &dir, &objects)?;
+    let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
+    found(&t.ends(), C1)?;
+    let (_ob, two, s) = life_of(&b, &dir, &objects)?;
+    let waits = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
+    asked(&waits.ends(), WRITE, C2)?;
+    // The open's own ask, still in the queue, asks for nothing either.
+    hand(&waits.ends(), [of(1, LEAVE, C1, None), of(1, WRITE, C2, None)])?;
+    one.stop(0).map_err(|e| e.to_string())?;
+    thread::sleep(Duration::from_millis(300));
+    check!((0..2).all(|g| two.held("orders", g).is_none()), "a table closed was taken");
+    let got = asked_by(&waits.ends(), of(3, WRITE, C2, None))?;
+    check!(got == Some((KEEP, C1)), "the next open was answered {got:?}");
+    until("the next open holds it", || (0..2).all(|g| two.held("orders", g).is_some()))
+}
+
+/// A table closed and opened again at once, at every order the two come in to
+/// the store's thread: the later open holds it, whole.
+fn a_table_closed_and_opened_again_is_held_by_the_later_open() -> Result<(), String> {
+    let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
+    let a = process(&w, who(ME));
+    let (_o, tables, s) = life_of(&a, &dir, &objects)?;
+    let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
+    let ends = t.ends();
+    found(&ends, C1)?;
+    let mut old = 1;
+    for round in 0..60 {
+        let new = old + 1;
+        let (home, other) = (of(old, LEAVE, C1, Some(0)), of(old, LEAVE, C1, Some(1)));
+        let open = of(new, WRITE, C2, None);
+        hand(
+            &ends,
+            match round % 3 {
+                0 => [home, other, open],
+                1 => [home, open, other],
+                _ => [open, home, other],
+            },
+        )?;
+        let got = answered(&ends)?;
+        check!(matches!(got, Ok(Stored::Id(n, KEEP, C1)) if n == new), "round {round}: the open was answered {got:?}");
+        until("both groups are held", || (0..2).all(|g| tables.held("orders", g).is_some()))
+            .map_err(|e| format!("round {round}: {e}"))?;
+        old = new;
+    }
+    Ok(())
+}
+
+/// A start that closed a table and opens it again once the 50 ms of a turn
+/// (1 s here) went by since: no other start wanted it, so it takes it at once,
+/// where any other still waits for the one the share names (DISK 2.14).
+fn a_table_opened_again_waits_its_turn_from_its_close() -> Result<(), String> {
+    let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
+    let (a, b) = (process(&w, who(ME)), process(&w, who(OTHER)));
+    let (one, tables, s) = life_of(&a, &dir, &objects)?;
+    let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
+    found(&t.ends(), C1)?;
+    let (two, _, _s) = life_of(&b, &dir, &objects)?;
+    hand(&t.ends(), [of(1, LEAVE, C1, None)])?;
+    until("the table is let go", || (0..2).all(|g| tables.held("orders", g).is_none()))?;
+    check!(!tries_1(&one)?, "it took the group back at once");
+    thread::sleep(Duration::from_nanos(DIALS.turn_ns));
+    check!(!tries_1(&two)?, "another start did not wait for its turn");
+    check!(tries_1(&one)?, "it waited for its turn again");
+    Ok(())
 }

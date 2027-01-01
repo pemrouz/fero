@@ -120,7 +120,7 @@ impl Node {
         let r = &self.resources[&number];
         let id = r.id;
         let led = r.groups.each_ref().map(|h| h.as_ref().map(|h| h.term.is_some()));
-        out.stores.push(StoreAsk { resource: number, form, name: r.name.clone(), id });
+        out.stores.push(StoreAsk { resource: number, form, name: r.name.clone(), id, group: r.only() });
         self.drive.as_mut().expect(IN).close(id);
         self.unkept(number);
         let r = self.resources.get_mut(&number).expect(IN);

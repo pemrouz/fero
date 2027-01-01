@@ -218,7 +218,7 @@ Before its first write into a new segment the journal thread flushes what is lef
 
 Restores and read-backs go to a thread of their own, never to the journal thread, so a read holds up no flush. It reads only rows at or below the durable mark, by its own handles, and checks each batch's checksum.
 
-- Restores asked together are read in one pass, each segment once. A group's restore waits up to 50 ms (`PAIR_NS`) for its resource's other group's, so an open reads the journal once and not twice; a group lost or given away by itself ([DISK.md](DISK.md) 2.14) waits for none. It holds up no other ask, so answers may come out of order (2.15).
+- Restores asked together are read in one pass, each segment once. A group's restore waits up to 50 ms (`PAIR_NS`) for its resource's other group's, so an open reads the journal once and not twice, and waits for it once: where the two are taken one after the other, each is answered at its own take. A group lost or given away by itself ([DISK.md](DISK.md) 2.14) waits for none. It holds up no other ask, so answers may come out of order (2.15).
 - It looks each log file over once, the newest as it grows, and keeps each group's lowest and highest index in it and places to start at, so a read-back or a log read opens only the files that can hold its range, and starts near its first.
 - It follows the tables another start of the root holds ([DISK](DISK.md) 2.13): a restore of one goes on with the holder's log, which it reads on whenever a file of it grows, up to 1 MiB of it at a time, so the asks that came meanwhile wait for no more than that, but at the first read, which has every line the restore needs. So it waits by readiness (`mio`), as a link thread does, and not by a park.
 

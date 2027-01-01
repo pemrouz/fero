@@ -119,6 +119,9 @@ struct At {
     /// The first of its holder's lines the tail gives it.
     from: u64,
     eye: Eye,
+    /// Whether the system tells as it is let go, so the group's take looks
+    /// then and at no poll.
+    watched: bool,
     /// Whether the kernel was told all there was is read.
     told: bool,
 }
@@ -146,6 +149,8 @@ enum Now {
     /// Lost or broken: the reads of it say so.
     Gone(bool),
     Stopped(Refused),
+    /// Closed here, with its copy: nothing waits for the lines.
+    Left,
 }
 
 impl Follower {
@@ -216,7 +221,14 @@ impl Follower {
     /// has the group's rows; then the closed ranges past the place; and the
     /// holder's own lines, which its tail reads. False when `s` does not name
     /// the place.
-    fn stand(&mut self, f: &mut Follow, takes: &Takes, s: Standing, reads: &mut Reads) -> Result<bool, Lack> {
+    fn stand(
+        &mut self,
+        f: &mut Follow,
+        takes: &Takes,
+        s: Standing,
+        reads: &mut Reads,
+        watch: &mut dyn FnMut(&Path, Until) -> bool,
+    ) -> Result<bool, Lack> {
         // Another table's, in the folder of one deleted.
         if id_of(s.start.table) != Some(f.restore.resource) {
             return Ok(false);
@@ -247,7 +259,8 @@ impl Follower {
         }
         let files: io::Result<Vec<_>> = lines.iter().map(|r| by_file(takes, r)).collect();
         f.files = files?.into_iter().flatten().collect();
-        f.at = Some(At { hold: s.start.hold, word, from, eye: s.eye, told: false });
+        let watched = watch(&s.eye.own, Until::Closed);
+        f.at = Some(At { hold: s.start.hold, word, from, eye: s.eye, watched, told: false });
         Ok(true)
     }
 
@@ -257,8 +270,7 @@ impl Follower {
     /// in pieces of at most `cap` bytes, once a look says their hold stands.
     /// `watch` is called with a log file read to its end, before a last read
     /// of it, and with what closes as its holder ends or lets a group go: the
-    /// record of a start whose log is read first, and the hold of a group
-    /// asked for (DISK 2.14).
+    /// record of a start whose log is read first, and each hold.
     pub(crate) fn turn(&mut self, t: &Tables, cap: u64, now: u64, watch: &mut dyn FnMut(&Path, Until) -> bool) -> Turn {
         if !self.any() {
             self.tails.clear();
@@ -283,8 +295,10 @@ impl Follower {
                 Table::Lost => Now::Gone(false),
                 Table::Broken(_) => Now::Gone(true),
                 Table::Stopped(r) => Now::Stopped(r.clone()),
+                Table::Left(_) => Now::Left,
             });
             let on = match state.unwrap_or(Now::Gone(false)) {
+                Now::Left => continue,
                 Now::Comes => {
                     if f.fell().is_some() {
                         let ours = (f.name.clone(), f.group(), String::new());
@@ -302,7 +316,7 @@ impl Follower {
                     }
                     let next = || takes.standing(&f.name, f.group());
                     match if f.at.is_none() { next() } else { Ok(None) } {
-                        Ok(Some(s)) => self.stand(&mut f, takes, s, &mut reads),
+                        Ok(Some(s)) => self.stand(&mut f, takes, s, &mut reads, watch),
                         none => none.map(|_| true),
                     }
                 }
@@ -343,7 +357,7 @@ impl Follower {
             }
         }
         if all {
-            self.wants(t, now, watch);
+            self.wants(t, now);
         }
         let words: BTreeSet<u64> = self.follows.values().filter_map(|f| f.at.as_ref()).map(|at| at.word).collect();
         self.tails.retain(|word, _| words.contains(word));
@@ -351,18 +365,16 @@ impl Follower {
     }
 
     /// The holder of a group followed is asked for it, where the share says so
-    /// ([`Tables::wants`]): its hold is watched first, so the take looks as
-    /// soon as it is let go; where the system cannot tell of that, nothing is
-    /// asked, or the last holder would take it back first.
-    fn wants(&mut self, t: &Tables, now: u64, watch: &mut dyn FnMut(&Path, Until) -> bool) {
+    /// ([`Tables::wants`]). Where the system cannot tell that it is let go
+    /// nothing is asked, or the last holder would take it back first.
+    fn wants(&mut self, t: &Tables, now: u64) {
         let read = self.follows.iter().filter_map(|(group, f)| Some((group, f, f.at.as_ref().filter(|at| at.told)?)));
         let Some(of) = t.wants(now, read.clone().map(|(g, f, at)| (at.word, (f.name.clone(), g.group)))) else {
             return;
         };
-        if let Some((group, _, at)) = read.into_iter().find(|(g, f, _)| f.name == of.0 && g.group == of.1) {
-            if watch(&at.eye.own, Until::Closed) {
-                self.out.steps.push((*group, vec![Step::Wants(of)]));
-            }
+        let asked = read.into_iter().find(|(g, f, at)| at.watched && f.name == of.0 && g.group == of.1);
+        if let Some((group, ..)) = asked {
+            self.out.steps.push((*group, vec![Step::Wants(of)]));
         }
     }
 

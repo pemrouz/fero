@@ -2705,6 +2705,32 @@ fn a_dropped_name_opens_with_an_id_of_its_own() {
     }
 }
 
+/// A close lets go of the table's files (spec/DISK.md 2.6): each thread asks
+/// the store for the group it held, and the front for an open that still
+/// waited for its id.
+#[test]
+fn a_close_asks_the_store_to_let_go_of_what_each_thread_held() {
+    use kernel::opens::LEAVE;
+    let asked = |door: &Hubbed| -> Vec<(usize, Option<u16>, [u8; 16])> {
+        let of = |(t, asks): (usize, &T)| -> Vec<_> {
+            asks.out.stores.iter().filter(|a| a.form == LEAVE).map(|a| (t, a.group, a.id)).collect()
+        };
+        door.w.ts.iter().enumerate().flat_map(of).collect()
+    };
+    let x = id(ORDERS);
+    for threads in [None, Some(2)] {
+        let (mut line, mut door) = (hub::Line::new(KNOWN), Hubbed::new(threads));
+        assert_eq!(line.call(8, &open_input(ORDERS), &mut [], &mut door), 1);
+        assert_eq!(asked(&door), []);
+        line.call(8, &[2, 1], &mut [], &mut door);
+        assert_eq!(asked(&door), [(1, Some(0), x), (2, Some(1), x)], "threads {threads:?}");
+    }
+    let (mut line, mut door) = (hub::Line::new(&[]), Hubbed::new(None));
+    assert_eq!(line.call(8, &open_input("fresh"), &mut [], &mut door), 1);
+    line.call(8, &[2, 1], &mut [], &mut door);
+    assert_eq!(asked(&door), [(0, None, [0; 16])], "an open that waited");
+}
+
 #[cfg(feature = "switch")]
 #[test]
 fn stream_rows_1_off_at_the_hub_s_open_bites() {

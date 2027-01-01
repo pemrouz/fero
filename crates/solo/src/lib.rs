@@ -25,7 +25,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use kernel::flow;
-use kernel::opens::{StoreAsk, CREATE};
+use kernel::opens::{StoreAsk, CREATE, FREE, LEAVE, LOOK, MARK};
 use kernel::{Dials, Known, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape, Threads};
 use wire::answer::Member;
 use wire::frame;
@@ -279,8 +279,9 @@ impl Solo {
         let looked = (!o.looks.is_empty()).then(|| len64(self.journal.rows()));
         self.waits.extend(wrote.into_iter().chain(looked).map(|chain| In::Durable { chain }));
         for a in o.stores.drain(..) {
-            let id = self.ids.kept(&a);
-            self.waits.push_back(In::Store { resource: a.resource, form: a.form, id });
+            if let Some((form, id)) = self.ids.kept(&a) {
+                self.waits.push_back(In::Store { resource: a.resource, form, id });
+            }
         }
         for b in o.backs.drain(..) {
             self.waits.push_back(In::Back { group: b.group, first: b.first, last: b.last });
@@ -352,19 +353,27 @@ fn node(project: &str, seed: [u8; 16], journal: &Journal, ids: &BTreeMap<String,
     node
 }
 
-/// The store's one act: a create gives the id the name has, or the
-/// candidate if it has none; a write or a keep gives back the id it names.
+/// The store, which holds the id of each table that is not dropped.
 trait Store {
-    fn kept(&mut self, a: &StoreAsk) -> [u8; 16];
+    /// One ask, done: the form and the id its answer names, for one that is
+    /// answered. A create gives the id the name has, or the candidate if it
+    /// has none.
+    fn kept(&mut self, a: &StoreAsk) -> Option<(u8, [u8; 16])>;
 }
 
 impl Store for BTreeMap<String, [u8; 16]> {
-    fn kept(&mut self, a: &StoreAsk) -> [u8; 16] {
-        if a.form == CREATE {
-            *self.entry(a.name.clone()).or_insert(a.id)
-        } else {
-            a.id
-        }
+    fn kept(&mut self, a: &StoreAsk) -> Option<(u8, [u8; 16])> {
+        let id = match a.form {
+            FREE | LEAVE => return None,
+            CREATE => *self.entry(a.name.clone()).or_insert(a.id),
+            MARK => {
+                self.retain(|_, id| *id != a.id);
+                a.id
+            }
+            LOOK if self.values().any(|id| *id == a.id) => [0; 16],
+            _ => a.id,
+        };
+        Some((a.form, id))
     }
 }
 

@@ -6,14 +6,15 @@
 //! asked, as a disk's are.
 //!
 //! The `one-id` monitor (5.1) holds here: every copy of a name, on every
-//! server and in every life, opens with one id.
+//! server and in every life, opens with one id, until the table of that id
+//! is dropped (spec/DROP.md 4): then the name has another.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use kernel::found::{Dir, Held};
-use kernel::opens::{StoreAsk, CREATE, KEEP, WRITE};
+use kernel::opens::{StoreAsk, CREATE, FREE, KEEP, LEAVE, LOOK, MARK, WRITE};
 
 use crate::exec::Out;
 use crate::full::{FullWorld, In, Msg};
@@ -29,6 +30,8 @@ pub(crate) struct Objects {
     files: Vec<BTreeMap<String, Dir>>,
     /// `one-id`: the id each name opened with first, on any server.
     opened: BTreeMap<String, [u8; 16]>,
+    /// The ids marked gone.
+    gone: BTreeSet<[u8; 16]>,
 }
 
 impl Objects {
@@ -37,16 +40,33 @@ impl Objects {
         *self = Objects { files: (0..machines).map(|_| BTreeMap::new()).collect(), ..Objects::default() };
     }
 
-    /// One ask of `machine`'s Node, done whole: the id its answer names.
-    pub(crate) fn ask(&mut self, machine: u32, a: &StoreAsk) -> [u8; 16] {
-        let file = match a.form {
-            WRITE => Dir::Candidate(a.id),
-            KEEP => Dir::Id(a.id),
-            CREATE => return *self.stored.entry(a.name.clone()).or_insert(a.id),
+    /// One ask of `machine`'s Node, done whole: the form and the id its answer
+    /// names, for one that is answered.
+    pub(crate) fn ask(&mut self, machine: u32, a: &StoreAsk) -> Option<(u8, [u8; 16])> {
+        let files = &mut self.files[ix(machine)];
+        let gone = self.gone.contains(&a.id);
+        match a.form {
+            LEAVE => return None,
+            FREE => {
+                files.retain(|_, dir| dir.id() != Some(a.id));
+                return None;
+            }
+            MARK => _ = self.gone.insert(a.id),
+            LOOK if !gone => return Some((LOOK, [0; 16])),
+            WRITE | CREATE | KEEP if gone => return Some((LOOK, a.id)),
+            LOOK => {}
+            WRITE => _ = files.insert(a.name.clone(), Dir::Candidate(a.id)),
+            KEEP => _ = files.insert(a.name.clone(), Dir::Id(a.id)),
+            CREATE => {
+                let id = self.stored.entry(a.name.clone()).or_insert(a.id);
+                if self.gone.contains(id) {
+                    *id = a.id;
+                }
+                return Some((CREATE, *id));
+            }
             form => panic!("monitor: one-id: a store ask of form {form}"),
-        };
-        self.files[ix(machine)].insert(a.name.clone(), file);
-        a.id
+        }
+        Some((a.form, a.id))
     }
 
     /// The id the store holds for `name`, once one is created.
@@ -55,20 +75,23 @@ impl Objects {
     }
 
     /// `machine`'s id files at a boot, rising by name, each with what its
-    /// journal holds of the id's home group.
+    /// journal holds of the id's home group; a table dropped is none.
     pub(crate) fn ids(&self, machine: u32, journal: &Journal) -> Vec<(String, Dir, Held)> {
         let files = self.files.get(ix(machine)).into_iter().flatten();
-        files
-            .map(|(name, &dir)| {
-                let (Dir::Candidate(id) | Dir::Id(id)) = dir else { unreachable!("an id file holds an id") };
-                (name.clone(), dir, journal.home(id))
-            })
-            .collect()
+        let held = files.filter_map(|(name, &dir)| {
+            let (Dir::Candidate(id) | Dir::Id(id)) = dir else { unreachable!("an id file holds an id") };
+            (!self.gone.contains(&id)).then(|| (name.clone(), dir, journal.home(id)))
+        });
+        held.collect()
     }
 
     /// `one-id`: `server` opened `name` with `id`, which must be the id
-    /// every other copy of the name opened with.
+    /// every other copy of the name opened with, or another once that one's
+    /// table is dropped.
     pub(crate) fn opened(&mut self, server: u32, name: &str, id: [u8; 16]) {
+        if self.opened.get(name).is_some_and(|first| *first != id && self.gone.contains(first)) {
+            self.opened.remove(name);
+        }
         let first = *self.opened.entry(String::from(name)).or_insert(id);
         assert!(
             first == id,
@@ -110,9 +133,9 @@ impl FullWorld {
             return self.root_asks(server, thread, asks, out);
         }
         for a in asks.drain(..) {
-            let id = self.objects.ask(server, &a);
+            let Some((form, id)) = self.objects.ask(server, &a) else { continue };
             let t = &mut self.servers[ix(server)].threads[ix(thread)];
-            t.queue.push_back(In::Store { resource: a.resource, form: a.form, id });
+            t.queue.push_back(In::Store { resource: a.resource, form, id });
         }
     }
 }

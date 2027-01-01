@@ -34,12 +34,14 @@ use crate::node::{Fact, Node, NodeOut, IN};
 pub struct StoreAsk {
     /// The open's number, which the answer names.
     pub resource: u64,
-    /// [`WRITE`] to [`FREE`].
+    /// [`WRITE`] to [`LEAVE`].
     pub form: u8,
     /// The name.
     pub name: String,
     /// The candidate, or the table's id.
     pub id: [u8; 16],
+    /// The one group of the table that is asked for, or none for the table.
+    pub group: Option<u16>,
 }
 
 /// Write the candidate into the table's `start` (spec/DISK.md 2.9);
@@ -60,6 +62,9 @@ pub const MARK: u8 = 5;
 pub const LOOK: u8 = 6;
 /// Free the files of the table, closed here and gone; not answered.
 pub const FREE: u8 = 7;
+/// Let go of the table, or of the group, which closed here (spec/DISK.md
+/// 2.6), unless a later open asked for it; not answered.
+pub const LEAVE: u8 = 8;
 
 /// Where a resource's founding stands on the home group's Node.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -336,7 +341,13 @@ impl Node {
                 let Some(r) = self.resources.get_mut(&number) else { return };
                 if group == 0 && matches!(r.founds, Founds::First(_)) {
                     r.founds = Founds::Keep;
-                    out.stores.push(StoreAsk { resource: number, form: KEEP, name: r.name.clone(), id: r.id });
+                    out.stores.push(StoreAsk {
+                        resource: number,
+                        form: KEEP,
+                        name: r.name.clone(),
+                        id: r.id,
+                        group: None,
+                    });
                 }
             }
             _ => {}
@@ -386,7 +397,7 @@ impl Node {
         if form.0 == WRITE {
             self.opens.holds(&name, Dir::Candidate(form.1));
         }
-        out.stores.push(StoreAsk { resource: number, form: form.0, name, id: form.1 });
+        out.stores.push(StoreAsk { resource: number, form: form.0, name, id: form.1, group: None });
         None
     }
 
@@ -410,6 +421,14 @@ impl Node {
             b.extend_from_slice(&id);
             b.push(u8::from(founds));
         });
+    }
+
+    /// Open `number` closes: whether it waited for its id still, and then its
+    /// table is let go.
+    pub(crate) fn opener_closed(&mut self, number: u64, out: &mut NodeOut) -> bool {
+        let Some(w) = self.opens.waiting.remove(&number) else { return false };
+        out.stores.push(StoreAsk { resource: number, form: LEAVE, name: w.name, id: [0; 16], group: None });
+        true
     }
 
     /// At a tick: each home copy on the list that heard of a leader, or
@@ -457,7 +476,7 @@ impl Node {
         if let Some((number, gone)) = close {
             if let Some(name) = self.opens.numbered.remove(&number) {
                 self.opens.held.remove(&name);
-                self.opens.waiting.remove(&number);
+                self.opener_closed(number, out);
                 if gone {
                     self.opens.forget(&name);
                 }

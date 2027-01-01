@@ -47,7 +47,7 @@ use std::thread::{self, Thread};
 use std::time::Duration;
 
 use kernel::flow::Ask;
-use kernel::opens::{StoreAsk, FREE, GIVE, WRITE};
+use kernel::opens::{StoreAsk, FREE, GIVE, LEAVE, WRITE};
 use kernel::{Feed, HandTo, LogRead, Node, NodeIn, NodeOut, Restore, Tape};
 use rule::rule;
 use wire::tape::{Group, Hand};
@@ -63,6 +63,7 @@ use crate::meter::{self, Meter};
 use crate::parts::BackRead;
 use crate::port::{Bell, Lane, PortBack, PortIn, PortOut, NONE};
 use crate::reader::{Asked, LogAsk, Piece, ReadAnswer, ReadAsk, Step};
+use crate::refuse::Refused;
 use crate::saver::Saves;
 use crate::steps::{Input, StepTimes};
 use crate::store::Stored;
@@ -669,6 +670,10 @@ impl Run {
     fn unheld(&mut self, h: Held) {
         match h {
             Held::Restore(r) => {
+                // One that closed here and was not let go yet is held on to.
+                if let Err(e) = self.k.store.loads(r.resource, r.group) {
+                    return self.halt(Halt::Refused(Refused::dir_condemned(format!("the take of a table: {e}"))));
+                }
                 let chain = self.chain;
                 self.ask_reader(ReadAsk::Restore(r, chain));
             }
@@ -1071,8 +1076,8 @@ impl Run {
         }
         for a in std::mem::take(&mut self.out.stores) {
             // A table open here was lost, and is asked for again, or is
-            // given; or one was dropped.
-            let lost = matches!(a.form, GIVE | FREE) || a.form == WRITE && self.node.id(a.resource).is_some();
+            // given; or one closed, and may be one dropped.
+            let lost = matches!(a.form, GIVE | FREE | LEAVE) || a.form == WRITE && self.node.id(a.resource).is_some();
             match rule!("dir-lease.16/place", lost, off = false) {
                 true => self.once_flushed(Held::Store(a)),
                 false => self.ask_store(a),
@@ -1159,11 +1164,9 @@ impl Run {
         false
     }
 
-    /// Asks the store thread, for group 0 but where this thread's lost one
-    /// is asked for again.
+    /// Asks the store thread.
     fn ask_store(&mut self, ask: StoreAsk) {
-        let group = u16::from(self.node.resource(&ask.name, 0).is_none() && self.node.resource(&ask.name, 1).is_some());
-        if !self.k.store.ask(ask, (group, self.chain), &self.k.bell) {
+        if !self.k.store.ask(ask, self.chain, &self.k.bell) {
             self.gone();
         }
     }

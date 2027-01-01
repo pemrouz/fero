@@ -45,6 +45,12 @@ impl Pace {
         *self.turns[of(g)].get_or_insert(now + turn) > now
     }
 
+    /// This start let group `g` go itself, `ago` nanoseconds since, and no
+    /// other took it: its turn began then.
+    pub(crate) fn left(&mut self, g: u16, ago: u64, turn: u64) {
+        let _ = self.turns[of(g)].get_or_insert(clock::steady_ns() + turn.saturating_sub(ago));
+    }
+
     /// Group `g` has a holder.
     pub(crate) fn held(&mut self, g: u16) {
         self.turns[of(g)] = None;

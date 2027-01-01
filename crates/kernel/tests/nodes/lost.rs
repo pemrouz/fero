@@ -165,7 +165,7 @@ fn n_lost_a_lost_table_s_log_is_not_read() {
 #[test]
 fn n_lost_a_lost_table_is_asked_for_and_comes_back_where_it_stood() {
     let (mut t, _) = lost(B);
-    let ask = StoreAsk { resource: 1, form: WRITE, name: NAME.into(), id: id() };
+    let ask = StoreAsk { resource: 1, form: WRITE, name: NAME.into(), id: id(), group: None };
     assert_eq!(t.stores, [ask], "one ask, in the step of the loss");
     t.stores.clear();
     assert_eq!(t.out.restores, [], "nothing is read before the folder is held");

@@ -13,7 +13,7 @@
 //!   cut off at each line, and the next one goes on; a server that was away
 //!   asks the store.
 
-use kernel::opens::{FREE, LOOK, MARK};
+use kernel::opens::{FREE, LEAVE, LOOK, MARK};
 use wire::code::DROPPED;
 use wire::system::{put_drop, put_system_ask_of, Body, DropStep, System};
 use wire::Reader;
@@ -183,7 +183,7 @@ fn n_drop_each_line_waits_for_the_one_before_it() {
     // An ask of it is refused while it is open, and after its close.
     assert_eq!(t.send(1, &[w(1, 0, 1).plain()]), [a(1, 1, DROPPED).sent()]);
     t.step(NodeIn::Line(LineCall::Dropped { resource: 1 }));
-    assert_eq!(stores(&t), [FREE], "the close done, its files go");
+    assert_eq!(stores(&t), [LEAVE, FREE], "the close done, its files go");
     assert_eq!(t.send(1, &[w(2, 1, 1).plain()]), [a(1, 2, DROPPED).sent()]);
     assert_eq!(t.messages(1, &drop_ask(3)), [a(1, 3, DONE).sent()], "a drop of it again has nothing to do");
     t.done();
