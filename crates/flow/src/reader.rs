@@ -32,7 +32,7 @@
 //!   `END` `end` follows the last that is; at a place or a version, it
 //!   follows at once once every end slot's place in the group has reached
 //!   the end's, and the reader has had every batch up to there. A past
-//!   with no end ends where it starts.
+//!   with no end ends where it starts, one of a version after its commit.
 //! - **Its credit** (pick 8): its own window and the bytes framed since,
 //!   counted at each seal, where a reader is framed alone; past its window
 //!   it is framed nothing, but a message alone at 0. It never skips: a
@@ -74,7 +74,8 @@ pub(crate) struct Read {
     /// A past's (`past-reader.1`).
     past: bool,
     /// The first index from its start on, once found, for a feed that
-    /// begins before it: no end lies below it.
+    /// begins before it, a past's of a version the one after its commit: no
+    /// end lies below it.
     from: u64,
     /// The lens's slot, its partition's; none for the root.
     slot: Option<u16>,
@@ -91,7 +92,8 @@ pub(crate) struct Read {
 #[derive(Clone, Copy, Debug)]
 enum End {
     Never,
-    /// Where it starts, a past's: its place there once that is found.
+    /// Where it starts, a past's: its place there once that is found, or
+    /// after the commit of its version.
     Start,
     /// The root's place: before the entry at this index, the first past it.
     /// One read in part is past it.
@@ -536,7 +538,9 @@ impl Links {
         let Some(r) = r else { return Some(found) };
         let Some(k) = r.seek.as_mut().filter(|k| !matches!(k.find, Find::Whole(_))) else { return Some(found) };
         let Some(at) = found else { return Some(None) };
-        r.from = at;
+        // A past of a version is right after its commit, so no end lies
+        // below that (spec/PAST.md pick 1).
+        r.from = at + u64::from(r.past && matches!(k.find, Find::Version(_)));
         // How many of the entry's first records lie before the start: all of
         // an entry below it, and of its own those that its place holds.
         let held = if let Find::After(p) = k.find { p.count } else { 0 };

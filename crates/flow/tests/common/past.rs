@@ -69,8 +69,8 @@ fn one(k: &str, n: i64) -> Vec<u8> {
 /// A row written whole at 1 and 5, in a field at 2, 3, 6 and 7, and removed
 /// at 4. A past's feed begins at the last of the whole ones before a commit
 /// its start names, or at or before a place, and ends where it starts, or
-/// at its end. Red with a feed from the start, one from a field's write, or
-/// one that goes on.
+/// at its end, a version's after its commit. Red with a feed from the start,
+/// one from a field's write, or one that goes on.
 fn a_past_begins_at_its_whole_value_and_ends_at_its_start() -> Result<(), String> {
     let (a, u1) = (slot("u1"), &["u1"][..]);
     let recs = [
@@ -87,12 +87,12 @@ fn a_past_begins_at_its_whole_value_and_ends_at_its_start() -> Result<(), String
     // place.
     type Case<'a> = (Start, At<Places<'a>>, Until<At<Places<'a>>>, core::ops::RangeInclusive<u64>, Option<u64>);
     let cases: [Case<'_>; 15] = [
-        (Start::Version(v(7)), now, Until::Version(v(7)), 5..=7, Some(6)),
-        (Start::Version(v(5)), now, Until::Version(v(5)), 4..=5, Some(4)),
-        (Start::Version(v(4)), now, Until::Version(v(4)), 1..=4, Some(3)),
-        (Start::Version(v(1)), now, Until::Version(v(1)), 1..=1, Some(0)),
+        (Start::Version(v(7)), now, never, 5..=7, Some(6)),
+        (Start::Version(v(5)), now, never, 4..=5, Some(4)),
+        (Start::Version(v(4)), now, never, 1..=4, Some(3)),
+        (Start::Version(v(1)), now, never, 1..=1, Some(0)),
         (Start::Version(v(3)), now, Until::Version(v(6)), 1..=6, Some(2)),
-        (Start::Version(v(6)), now, Until::Version(v(2)), 5..=5, Some(5)),
+        (Start::Version(v(6)), now, Until::Version(v(2)), 5..=6, Some(5)),
         (Start::Back(1), now, never, 5..=6, Some(6)),
         (Start::Back(3), now, never, 4..=4, Some(4)),
         (Start::Back(9), now, Until::Place(now), 1..=7, Some(0)),
@@ -283,7 +283,9 @@ fn one_past(r: &mut Seeds, l: (&mut Links, &[(u64, Vec<u8>)]), all: &[Made], gro
         3 => (Until::Place(At::Slots(&[][..])), all.len()),
         _ => (Until::Never, i),
     };
-    let (from, to) = (after[i], after[j.max(i)]);
+    // A version's place is after its commit.
+    let least = i + usize::from(matches!(start, Start::Version(_)));
+    let (from, to) = (after[i], after[j.max(least)]);
     // The log now and then begins later, its slot cut or only others.
     let first = if r.below(4) == 0 { pick(r, all.len()) } else { 0 };
     let (links, log) = l;
