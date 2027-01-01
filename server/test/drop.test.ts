@@ -179,6 +179,26 @@ test('a removal asked here whose table goes before it knew its id goes on to the
   assert.deepEqual([over, opens(line).slice(3)], ['done', ['close 2 dropped']])
 }))
 
+test('a table whose last handle closes while its removal goes on closes at the removal\'s end, or at its refusal', () => withMain(async ({ line, clock, turn }) => {
+  for (const [n, goes] of [[1, true], [2, false]] as const) {
+    const a = fero('orders', { server: true })
+    await turn([OPENED, opened(n)])
+    const x = await a as ServerOpened
+    const p = ended(drop('orders', { timeout: '5s' }))
+    await turn()
+    await turn(...taught(line, 0x5d + n))
+    assert.equal(await x.close(), true)
+    assert.equal(opens(line).at(-1), 'open orders', 'the removal lost its table')
+    if (goes) await turn([ANSWERS, answerItem(0, answer(asked(line).at(-1)!.ask.ask, DONE))], [DROPPED, gone(n)])
+    else {
+      clock.now += 6_000
+      await turn()
+    }
+    assert.match(await p, goes ? /^done$/ : /^timeout unknown/)
+    assert.equal(opens(line).at(-1), goes ? `close ${n} dropped` : `close ${n}`)
+  }
+}))
+
 test('a call to a table that is open here for its removal alone starts nothing: this server has no methods for it', () => withMain(async ({ line, turn }) => {
   const p = ended(drop('orders'))
   await turn([OPENED, opened(1)])

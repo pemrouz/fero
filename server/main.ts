@@ -1014,13 +1014,16 @@ export class Main {
     return r
   }
 
-  /** A handle that held `h` closed, and hears of no removal: whether it was the last, of a resource open still. */
+  /**
+   * A handle that held `h` closed, and hears of no removal: whether it was the last, of a resource
+   * open still. One with a removal under way closes at the removal's end.
+   */
   release(h: Held, removed?: () => void): boolean {
     const r = h as Res
     if (removed !== undefined) r.removals.delete(removed)
     if (r.handles === 0 || this.#byName.get(r.name) !== r) return false
     r.handles--
-    return r.handles === 0
+    return r.handles === 0 && r.drops.size === 0
   }
 
   /**
