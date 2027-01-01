@@ -273,6 +273,8 @@ impl Naps {
     /// How long after its record closed a holder may still look live, at
     /// most: a process that ends closes its files first.
     const SOON_NS: u64 = 100_000_000;
+    /// The shortest nap.
+    const LEAST_NS: u64 = 1_000_000;
 
     /// The record of a start followed closed (DISK 2.13): the takes look now.
     pub(crate) fn ended(&self) {
@@ -280,9 +282,10 @@ impl Naps {
         self.ends.notify_all();
     }
 
-    fn nap(&self, poll_ns: u64) {
+    /// For `ns` at most.
+    fn nap(&self, ns: u64) {
         let soon = self.soon.lock().unwrap_or_else(PoisonError::into_inner);
-        let ns = if clock::steady_ns() < *soon { poll_ns.min(1_000_000) } else { poll_ns };
+        let ns = if clock::steady_ns() < *soon { ns.min(Self::LEAST_NS) } else { ns };
         drop(self.ends.wait_timeout(soon, Duration::from_nanos(ns)));
     }
 }
@@ -419,7 +422,7 @@ impl Takes {
             // Again each time: a table's folder may be deleted under a wait,
             // or under these.
             if !self.make(table)? || !self.claim(table)? {
-                self.nap();
+                self.naps.nap(self.dials.poll_ns);
                 continue;
             }
             // `dir-lease.2`: every group held before anything of it is
@@ -453,10 +456,6 @@ impl Takes {
             }
             stood?;
         }
-    }
-
-    fn nap(&self) {
-        self.naps.nap(self.dials.poll_ns);
     }
 
     /// Step 1 for both groups, group 0 first, each hold made put in `made`:
@@ -547,6 +546,9 @@ impl Takes {
     /// came above it or above one made before it, or the folder went.
     fn hold(&self, table: &str, g: u16, made: &mut Vec<Made>, waiting: &dyn Fn(Option<Waits>)) -> Result<bool, Error> {
         let named = self.folder(table, g);
+        // A holder that cannot be followed yet may be making its first
+        // `start`: the next look is soon, and each after it twice as late.
+        let mut soon = Naps::LEAST_NS;
         loop {
             let Some(open) = found(self.disk.open_read(&named))? else { return Ok(false) };
             let folder = at(&open);
@@ -559,8 +561,11 @@ impl Takes {
                     Judged::Live(address) if made.is_empty() => {
                         // What does not read is found by the take.
                         let s = self.standing(table, g).ok().flatten();
-                        waiting(Some(Waits { address, follows: s.and_then(|s| kept(s.start.table)) }));
-                        self.nap();
+                        let follows = s.and_then(|s| kept(s.start.table));
+                        waiting(Some(Waits { address, follows }));
+                        let poll = self.dials.poll_ns;
+                        self.naps.nap(if follows.is_some() { poll } else { soon.min(poll) });
+                        soon = if follows.is_some() { Naps::LEAST_NS } else { soon.saturating_mul(2) };
                         continue;
                     }
                     Judged::Live(_) | Judged::Gone => {}
