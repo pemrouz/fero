@@ -37,7 +37,7 @@ console.log('up')
   ])
   assert.deepEqual(await said('remove', 'notes', 'help'), [0, 'done  notes help removed'])
   await until('each change is told', () => w.out.length === 6)
-  assert.deepEqual(w.out.map((l) => { const { version: _, ...rest } = JSON.parse(l) as Record<string, unknown>; return rest }).slice(0, 2),
+  assert.deepEqual(w.out.map((l) => { const { version: _, time, ...rest } = JSON.parse(l) as Record<string, unknown>; assert.equal(typeof time, 'number'); return rest }).slice(0, 2),
     [{ type: 'add', room: 'general', row: 'm1', value: { text: 'hi' } }, { type: 'update', room: 'general', row: 'm1', value: { text: 'ho' } }])
   assert.deepEqual(one.out, ['general m1  added { "text": "hi" }', 'general m1  text "hi" -> "ho"'])
 
