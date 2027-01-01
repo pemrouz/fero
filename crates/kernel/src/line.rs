@@ -773,8 +773,8 @@ impl Node {
     /// events, then each group's notices, in resource number and group
     /// order, then the answers to own asks and handed-in writes, then each
     /// local reader's batches and ends, in the order made, then each
-    /// resource held and applied since, then the calls taken, each once its
-    /// resource's kind 10 has gone.
+    /// resource held and applied since and each table dropped, then the calls
+    /// taken, each once its resource's kind 10 has gone.
     pub(crate) fn gather(&mut self) {
         let two = self.thread.is_some();
         self.list.clear();
