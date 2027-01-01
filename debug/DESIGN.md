@@ -126,7 +126,7 @@ The first two a server writes for its own safety and replay; a saved call is cut
 
 ### 2.2 One answer for each word
 
-Each word is one call of the library ([words.ts](words.ts)), and answers one plain value that goes out as JSON: `list`, `show`, `row`. The command's text, the studio and the hosted dashboard are all drawn from that.
+Each word is one call of the library ([words.ts](words.ts)), and answers one plain value that goes out as JSON: `list`, `show`, `row`, `run`, `save`; `watch` gives an entry at a time. The command's text, the studio and the hosted dashboard are all drawn from that.
 
 **An entry** is one thing asked of a table and all it left: a call, a write, or a row that fero itself took away (`reason` says by which rule: `ttl`, `max`, ...). It holds who asked, the call or the write, the changes it made, and how it ended, with the app's own word where it was refused. So a call that wrote five rows is one entry, and one that was refused and wrote none is one too.
 
@@ -139,9 +139,11 @@ An entry that has ended keeps its name for good, so an answer kept, or asked of 
 
 **Which asks leave no line:** a plain write that was refused, and every call on the whole table (`stream-numbers.12`). A refused call on a row leaves the line that it was taken. The others are found on the recording alone, so `list` says how far back that goes. Beside the log's entries they stand where the clock of the server they came to puts them. One that no recording saw the end of says `gone` once a second has passed.
 
+**`watch`** gives each entry once, when it has ended and all there is to know of it is there. A line is in the log before the recording says who asked, since each of a server's threads hands its own recording on by itself, so what is a second old is taken as it is.
+
 fero's own tables, whose names begin with `#`, are listed only when named. A table that is not there is an error that names those that are.
 
-The questions under the words ([source.ts](source.ts)) are all reads: the lines, the asks, a row at a place, a line's story, a call. A folder answers them, stopped or running; so does a saved call, for its one entry; so does a reader beside a server on another machine (2.7). The words do not know which it is.
+The questions under the words ([source.ts](source.ts)) are all reads: the lines, the asks, a row at a place, a line's story, a call. A folder answers them, stopped or running; so does a reader beside a server on another machine (2.7). The words do not know which it is. A saved call ([calls.ts](calls.ts)) answers the same words but `row` and `watch`, for its one entry.
 
 ### 2.3 The list needs no replay
 
@@ -201,7 +203,7 @@ What one turn told a call reaches it together, since a handler that waits for tw
 
 **With changed code**, the first thing that differs is shown, and then the call is run on to its end. That is done in a test world of its own ([spec/WORLD.md](../spec/WORLD.md)): one server with the app's methods and its check, holding the rows the call read, at the time it began. So the kernel itself judges what the new code writes, and a call it makes of another method of the table runs that one. What comes out is a call of the same form, which can be saved and run again.
 
-- **A row the call never read** is not in the file. The new code is told that it is not there, and the row is named, since live it may have been. So is a place in a row of which the call read another place alone. A replay of a folder can give that row as it was at that place in the log (1.3).
+- **A row the call never read** is not in the call. Out of a folder the new code is given it as the log had it when the call came (1.3), and run on again over that too. Out of a file, or where the log does not go back to it, the code is told that the row is not there, and the row is named, since live it may have been. So is a place in a row of which the call read another place alone.
 - **A row it had written itself** before it first read it says nothing of what was there before, and counts as not read.
 - **No other call runs there**, so a clash with one is not seen again. What the last try read is what the world holds.
 
@@ -217,7 +219,7 @@ What one turn told a call reaches it together, since a handler that waits for tw
 
 A text file, JSON a person can read: the method, its row and argument; in order, what it did and was told; and the rows it read. It holds no key of the server, no address, no other call, and no row the call did not read. Once a server records which code it runs, the file names that too.
 
-It is kept **plain**: the handler's own acts, without what its client added to send them (the copies of an ask, their numbers, where each one went), so a file still runs when a later fero sends the same in another way. A field that is as usual is left out: of the test world's calls, half are under 0.5 KB and nine in ten under 2 KB. To know that it runs the same, `save` runs it, in the same kind of process as 2.4's; where the plain form does not, it keeps the call whole. A file says its form, and a fero that does not know it says so.
+It is kept **plain**: the handler's own acts, without what its client added to send them (the copies of an ask, their numbers, where each one went), so a file still runs when a later fero sends the same in another way. A field that is as usual is left out: of the test world's calls, half are under 0.5 KB and nine in ten under 2 KB. To know that it runs the same, `save` runs it, in the same kind of process as 2.4's; where the plain form does not, it keeps the call whole. **With code that has changed**, which is how a mended bug becomes a test, a call on a row is kept as well: it was told each thing it read. One on the whole table is not, since which of its server's reads were its own shows only as the code it ran with reads them again. A file says its form, and a fero that does not know it says so.
 
 `save` prints every value the file holds, by name: a field's own, `arg` or `value` for one that is no field, and `row` for a step of a row's key. `--hide <name>` puts a stand-in in place of each value under that name, wherever the call has it, and runs the call again; if it then does something else, it says so, since the value matters to the bug. A stand-in is of the same kind, and a text's is as long, with its letters, digits and signs where they were, so what the handler checks still holds: a card `4242-4242` becomes `0000-0000`. Two values hidden stay two. A text or a number of four characters or more is hidden inside other texts too; what the handler worked out from a hidden value in some other way is in the printed list. A true or false has no stand-in.
 
@@ -265,9 +267,9 @@ Nothing asks for a change in the kernel now.
 
 The bars are fixed here, before the code.
 
-1. **The list is the log** ([test/log.test.ts](test/log.test.ts), [test/world.test.ts](test/world.test.ts) and [test/words.test.ts](test/words.test.ts)). On the world's `base` seeds 1 to 3, and a real run with a leader killed, the list has each record some two copies hold and a commit covers, once, and equals the early tool's, which replays. On two servers of one folder, each thing an app asked is one entry, and ends with the value, or the code and word, the app was given.
+1. **The list is the log** ([test/log.test.ts](test/log.test.ts), [test/world.test.ts](test/world.test.ts) and [test/words.test.ts](test/words.test.ts)). On the world's `base` seeds 1 to 3, and a real run with a leader killed, the list has each record some two copies hold and a commit covers, once, and equals the early tool's, which replays. On two servers of one folder, each thing an app asked is one entry, and ends with the value, or the code and word, the app was given. `watch` beside them gives just those, once each.
 2. **Every call the same** ([test/saved.test.ts](test/saved.test.ts) and [test/real.test.ts](test/real.test.ts)). On `methods` traces and a real run with a kill, each call that reads no clock of its own runs again the same, and so it does saved to a file, in a new process that has nothing else. On the real run a call cut out of the folder alone is the one cut out of a replay of the whole life; and out of the same recording in files of 20 kB, the one cut from the file it came up in on. For methods that act alone, each try of each call, checks byte for byte.
-3. **A change is caught** ([test/real.test.ts](test/real.test.ts)). A planted change in a handler makes exactly the calls it touches differ, and no other.
+3. **A change is caught** ([test/real.test.ts](test/real.test.ts)). A planted change in a handler makes exactly the calls it touches differ, and no other. A row that only the new code reads is given it as it was then ([test/words.test.ts](test/words.test.ts)).
 4. **Watching costs nothing.** On a steady load with the debugger attached every other 4 seconds, the calls a second and the p99 with it are within 3 % of those without, on the laptop. A live line is at most 250 ms late.
 5. **Never outside** ([test/again.test.ts](test/again.test.ts)). A handler that fetches, opens a socket, sends a packet, starts a program or writes a file is stopped when run again, and a listener planted beside it hears nothing.
 6. **What a saved call holds** ([test/real.test.ts](test/real.test.ts), [test/saved.test.ts](test/saved.test.ts)). No byte of the server's seed or keys, and no value of another call planted beside it. A hidden value is nowhere in the file.
@@ -277,7 +279,7 @@ The bars are fixed here, before the code.
 
 1. **D1, one library.** `debug/` with the folder source: the list with no replay, a story, a row; the early tool's tests kept. *Built.*
 2. **D2, calls.** A call cut out of a recording, run again, saved; changed code; nothing outside. *Built.*
-3. **D3, the command.** Its answers, in this folder: `list`, `show`, `row`. *Built.* Then `run`, `save`, `watch`, and a saved call as a source. Its words and text, in `cli/`.
+3. **D3, the command.** Its answers, in this folder: `list`, `show`, `row`. `run`, `save`, `watch`, for a folder and a saved call. *Built.* Its words and text, in `cli/`.
 4. **D4, a long life.** RECORDER 2.13 step 4: a replay from a restart point. A call needs none.
 5. **D5, far away.** With the network stage.
 

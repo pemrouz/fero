@@ -1,15 +1,15 @@
-// The process a saved call runs again in (again.ts starts it): one call, the app's file, and
+// The process a call runs again in (again.ts starts it): one call, the app's file, and
 // nothing outside.
 import { inspect, isDeepStrictEqual } from 'node:util'
-import { appIn } from './app.ts'
-import type { Call } from './cut.ts'
-import { fork } from './fork.ts'
+import { type App, appIn } from './app.ts'
+import type { Call, Cut } from './cut.ts'
+import { type Forked, fork } from './fork.ts'
 import { callOf } from './front.ts'
 import { alone } from './host.ts'
 import { isStopped, shut } from './outside.ts'
 import { type Code, type Played, play } from './play.ts'
-import { type Saved, cutOf, save, savedIn, textOf } from './saved.ts'
-import type { Keep, Kept, Over, Rerun } from './again.ts'
+import { cutOf, plain, runs, save, savedIn, textOf } from './saved.ts'
+import type { From, Keep, Kept, Over, Rerun } from './again.ts'
 
 /** How long a handler that waits for something outside fero is given to go on, in ms. */
 const PATIENCE = 2000
@@ -52,24 +52,43 @@ const quiet = (): Promise<unknown> => new Promise((ok) => {
   setTimeout(ok, PATIENCE).unref()
 })
 
-/** What the app's file gives a call's resource. */
-const codeOf = async (file: string, { table, rows }: Call): Promise<Code> => watched(await appIn(file, table, rows))
+/** What the app's file gives a call's resource. A file is loaded once. */
+const codeOf = async (file: string, { table, rows }: Call): Promise<App> => {
+  const app = await appIn(file, table, rows)
+  return { ...app, ...watched(app) }
+}
 
-/** The call over what it was told then. */
-const run = async (call: Saved, file: string): Promise<Over> => {
-  const code = await codeOf(file, call)
+const callIn = (from: From): Cut => {
+  if (typeof from === 'string') return cutOf(savedIn(from))
+  const found = callOf(from.files, from.name)
+  if (found === null || !('call' in found)) throw new Error('the recording no longer has the call')
+  return found.call
+}
+
+/** The call over what it was told then: plain, and whole where it differs so. */
+const run = async ({ from, file }: Rerun): Promise<Over> => {
+  const call = callIn(from), code = await codeOf(file, call)
   return alone(async (client) => {
-    const go = async (): Promise<Played['differs']> => (await play(cutOf(call), code, { client, patience: PATIENCE })).differs, differs = await go()
+    const go = async (): Promise<Played['differs']> => {
+      const short = call.plain ? call : plain(call), { differs } = await play(short, code, { client, patience: PATIENCE })
+      return differs !== null && short !== call && (await play(call, code, { client, patience: PATIENCE })).differs === null ? null : differs
+    }
+    const differs = await go()
     return { differs, repeats: isDeepStrictEqual(await go(), differs) }
   })
 }
 
-/** A recording's call, kept. */
-const keep = async ({ files, name, hide, file }: Keep): Promise<Pick<Kept, 'text' | 'hidden'>> => {
-  const found = callOf(files, name)
-  if (found === null || !('call' in found)) throw new Error('the recording no longer has the call')
-  const code = await codeOf(file, found.call), { saved, hidden } = await alone((client) => save(found.call, code, { client, patience: PATIENCE }, hide))
-  return { text: textOf(saved), hidden }
+/** The call run on past what differs. */
+const runOn = async ({ from, file, rows }: Rerun): Promise<Forked> => {
+  const call = callIn(from), code = await codeOf(file, call)
+  const saved = typeof from === 'string' ? savedIn(from) : (await alone((client) => runs(plain(call), code, { client, patience: PATIENCE }))).saved
+  return fork(saved, code, uncaught, rows)
+}
+
+/** The call, kept. */
+const keep = async ({ from, hide, file }: Keep): Promise<Omit<Kept, 'reached' | 'threw'>> => {
+  const call = callIn(from), code = await codeOf(file, call), { saved, ...rest } = await alone((client) => save(call, code, { client, patience: PATIENCE }, hide))
+  return { text: textOf(saved), ...rest }
 }
 
 const say = process.send?.bind(process)
@@ -78,7 +97,7 @@ Object.assign(process, { send: undefined })
 process.once('message', (ask: Rerun | Keep) => {
   shut(tried)
   const made = async (): Promise<object> => {
-    const ran = 'files' in ask ? await keep(ask) : ask.on ? await fork(savedIn(ask.text), ask.file, uncaught) : await run(savedIn(ask.text), ask.file)
+    const ran = 'hide' in ask ? await keep(ask) : ask.on ? await runOn(ask) : await run(ask)
     await quiet()
     return { ...ran, threw, reached: [...reached] }
   }

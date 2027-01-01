@@ -203,6 +203,17 @@ export class Log {
   /** The key a line is about. */
   keyAt(at: Place): readonly Step[] { return keyOf(this.#record(at).rec) }
 
+  /** The rows of `table` under `key` as the lines taken by `time` left them, each with its key. */
+  rowsAt(table: string, key: readonly Step[], time: number): (readonly [readonly Step[], unknown])[] {
+    if (this.#groups.some((g) => g.table === table && g.first > 1)) throw new NotHere(`the log of ${table} begins after its first lines here`)
+    const last = new Map<string, Line>()
+    for (const l of this.lines({ table, row: key })) if (l.time <= time && l.record.body.kind === 'change') last.set(JSON.stringify(keyOf(l.record)), l)
+    return [...last.values()].flatMap((l) => {
+      const { row } = this.row(l)
+      return row === undefined ? [] : [[keyOf(l.record), row] as const]
+    })
+  }
+
   /** The row a line is about, right after the line and right before it, by the client's own fold. */
   row(at: Place): RowAt {
     const { g, batch, rec } = this.#record(at), key = keyOf(rec)

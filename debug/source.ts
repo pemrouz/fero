@@ -6,7 +6,7 @@ import type { LogRecord } from '../client/src/codec/record.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { Folder, peerOf } from './disk.ts'
 import type { Found } from './front.ts'
-import { type Ask, type Line, Log, type Place, type RowAt, byMethod, keyOf, removesRow } from './log.ts'
+import { type Ask, type Line, Log, NotHere, type Place, type RowAt, byMethod, keyOf, removesRow } from './log.ts'
 import { type Arrival, type Ended, type Name, Recording, type Word, namesOf } from './tape.ts'
 
 /** A line; what names the ask that made it; that ask's copies that came; and who asked: the first of them. None, and null, where no recording says. */
@@ -85,6 +85,16 @@ export class Servers {
   }
 
   row(at: Place): RowAt { return this.#log.row(at) }
+
+  /** The rows of `table` under `key` as the lines taken by `time` left them; null where the folders do not go back to them. */
+  rowsAt(table: string, key: readonly Step[], time: number): (readonly [readonly Step[], unknown])[] | null {
+    try {
+      return this.#log.rowsAt(table, key, time)
+    } catch (e) {
+      if (e instanceof NotHere) return null
+      throw e
+    }
+  }
 
   /** The key a line is about. */
   keyAt(at: Place): readonly Step[] { return this.#log.keyAt(at) }

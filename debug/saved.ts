@@ -140,14 +140,15 @@ export const runs = async (call: Cut, code: Code, host: Host): Promise<{ readonl
 /**
  * Runs `call` with the code it ran with and keeps it, with each value under one of `names` hidden:
  * plain, or whole where it does not run the same so. `hidden` is the first thing that then goes
- * another way for want of a hidden value, which so matters to what the call did; else null.
+ * another way for want of a hidden value, which so matters to what the call did; else null. With
+ * other code, `same` false, a call on a row is kept too, since it was told each thing it read; of
+ * one on the root the rows it read are known only as it reads them again.
  */
-export const save = async (call: Cut, code: Code, host: Host, names: readonly string[] = []): Promise<{ readonly saved: Saved, readonly hidden: Played['differs'] }> => {
-  const short = await runs(plain(call), code, host), { saved, differs } = short.differs === null ? short : await runs(call, code, host)
-  if (differs !== null) throw new Error(`the call does not run the same with this code, so it is not saved: ${short.differs?.what}`)
-  if (names.length === 0) return { saved, hidden: null }
-  const less = hide(saved, names)
-  return { saved: less, hidden: (await play(cutOf(less), code, host)).differs }
+export const save = async (call: Cut, code: Code, host: Host, names: readonly string[] = []): Promise<{ readonly saved: Saved, readonly hidden: Played['differs'], readonly same: boolean }> => {
+  const short = await runs(plain(call), code, host), whole = short.differs === null ? short : await runs(call, code, host), same = whole.differs === null
+  if (!same && call.on.length === 0) throw new Error(`the call does not run the same with this code, and what one on the whole table read is known only from the code it ran with: ${short.differs?.what}`)
+  const { saved } = same ? whole : short, less = names.length === 0 ? saved : hide(saved, names)
+  return { saved: less, hidden: same && less !== saved ? (await play(cutOf(less), code, host)).differs : null, same }
 }
 
 // ---- The file ----

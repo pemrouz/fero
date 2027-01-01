@@ -1,15 +1,20 @@
 // What the words of `fero debug` answer (debug/DESIGN.md 2.2), as plain values that go out as JSON:
 // the command draws its text from them, and the studio its pictures. They are made of what the
 // folders say (source.ts): the lines an ask left are one entry, and so is an ask that left none.
+import { setTimeout as sleep } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
 import type { AskWrite, Guard } from '../client/src/codec/ask.ts'
 import type { Step } from '../client/src/codec/change.ts'
 import type { Outcome } from '../client/src/codec/record.ts'
 import { readVersionText, versionText } from '../client/src/codec/version.ts'
+import { depthOf } from '../client/src/shape.ts'
+import { fromOf } from './again.ts'
+import { type Kept, type Ran, keptOf, ranOf } from './calls.ts'
+import type { Found } from './front.ts'
 import { type Place, begins, byMethod, keyOf } from './log.ts'
 import { type Asked, type Asking, type Came, Servers } from './source.ts'
 import type { Name } from './tape.ts'
-import { type Called, type Change, DONE, type End, type Made as Asks, type Read, type Try, askedFor, endOf, madeBy, textOf, triesOf } from './tries.ts'
+import { type Called, type Change, DONE, type End, type Made as Asks, type Read, type Try, askedFor, endOf, stepsOf, textOf } from './tries.ts'
 
 /** One thing asked of a table, and all it left: a call, a write, or a row fero itself took away. */
 export interface Entry extends End {
@@ -89,6 +94,10 @@ export interface Row {
   readonly fields: Readonly<Record<string, string>>
 }
 
+/** How often a watch looks for what is new, in ms: a server hands its recording on that often. */
+const LOOK = 200
+/** How long ago a call may have come that a watch sees end, in ms. */
+const BEFORE = 60_000
 /** How long after an ask came what it did is surely in its server's files, in ms: one with no line by then is `gone`. */
 const SOON = 1000
 /** Codes from here on are fero's own (SHAPES 11.7): the client asks again and the app does not hear. */
@@ -143,6 +152,12 @@ export class NoTable extends Error {
 /** An entry, with what it was made of. */
 interface Made { readonly entry: Entry, readonly asking: Asking | null, readonly lines: readonly Asked[] }
 
+/** Whether what came at `time` was so long ago that each server's files have all there is of it. */
+const isLate = (time: number): boolean => time < Date.now() - SOON
+
+/** Whether nothing more will be known of an entry: a line is there before the recording of who asked, and each thread hands its own on. */
+const settled = ({ end, by, call, time }: Entry): boolean => end !== null && (isLate(time) || by === 'fero' || by === 'method' || by === 'client' && (call === null || call.method !== null))
+
 const isObject = (v: unknown): v is Readonly<Record<string, unknown>> => typeof v === 'object' && v !== null && !Array.isArray(v) && !(v instanceof Uint8Array)
 
 /** The steps all of `rows` begin with. */
@@ -172,7 +187,7 @@ const logged = (servers: Servers, lines: readonly [Asked, ...Asked[]]): Made => 
       by: byFero === null ? said.by : 'fero',
       row: taken ? keyOf(first.record) : common(lines.map((l) => keyOf(l.record))),
       changes: changes.length > 0 || call !== null ? changes : askedFor(writesOf(came[0])),
-      end: how.code !== null ? 'refused' : call === null || ended !== null || changes.length > 0 ? 'done' : came.length === 0 ? 'gone' : null,
+      end: how.code !== null ? 'refused' : call === null || ended !== null || changes.length > 0 && isLate(first.time) ? 'done' : came.length === 0 && isLate(first.time) ? 'gone' : null,
       version: changes.at(-1)?.version ?? null,
     },
   }
@@ -181,14 +196,16 @@ const logged = (servers: Servers, lines: readonly [Asked, ...Asked[]]): Made => 
 /** The entry of an ask that left nothing in the log: `refused` where a recording says why. */
 const unlogged = (servers: Servers, asking: Asking, refused: End | null): Made => {
   const { name, came } = asking, a = came.find((x) => x.from !== 'server') ?? came[0] as Came
-  const ended = servers.ended(came), how = ended === null ? refused ?? DONE : endOf(ended.code, ended.value), writes = askedFor(writesOf(a))
+  const ended = servers.ended(came), writes = askedFor(writesOf(a)), late = isLate(a.time)
+  // A call on a row leaves a line, whose place is its name: it is waited for.
+  const end = ended !== null && (late || a.said.rows.length === 0) ? endOf(ended.code, ended.value) : refused, how = end ?? DONE
   return {
     asking, lines: [],
     entry: {
       ...saidBy(servers, asking), ...how, at: nameless(name), time: a.time, table: name.table,
       row: a.said.call === null ? common(writes.map((c) => c.row)) : a.said.rows,
       changes: writes, version: null,
-      end: how.code !== null ? 'refused' : ended !== null ? 'done' : a.time < Date.now() - SOON ? 'gone' : null,
+      end: how.code !== null ? 'refused' : end !== null ? 'done' : late ? 'gone' : null,
     },
   }
 }
@@ -246,13 +263,10 @@ export class Folders {
   more(): void { this.#servers.more() }
 
   list(which: Which = {}): List {
-    const { table, words = [], last } = which, has = this.#servers.tables
-    if (table !== undefined && !has.includes(table)) throw new NoTable(table, has.filter((t) => !t.startsWith('#')))
-    const want = words.map((w) => w.toLowerCase())
-    const fits = ({ entry }: Made): boolean => want.length === 0 || want.every((w) => heldBy(entry).includes(w))
+    const { last } = which, fits = this.#fits(which)
     let made: Made[]
     for (let size = last === undefined ? undefined : 2 * last + 8; ; size = (size as number) * 4) {
-      const { all, whole } = this.#made(which, size ?? Infinity)
+      const { all, whole } = this.#made(which, size === undefined ? {} : { last: size })
       made = all.filter(fits)
       if (last === undefined) break
       const cut = made.slice(-last)
@@ -265,11 +279,18 @@ export class Folders {
     return { entries: made.map((m) => m.entry), recorded: this.#servers.recorded }
   }
 
-  /** The entries, in order, of the newest `size` lines; with `loose`, and of what came since the first of them and left none. `whole` when there are no lines before. */
-  #made({ table, row }: Which, size: number, loose = true): { all: Made[], whole: boolean } {
+  /** Whether an entry has the words asked for; throws for a table that is not here. */
+  #fits({ table, words = [] }: Which): (m: Made) => boolean {
+    const has = this.#servers.tables, want = words.map((w) => w.toLowerCase())
+    if (table !== undefined && !has.includes(table)) throw new NoTable(table, has.filter((t) => !t.startsWith('#')))
+    return ({ entry }) => want.length === 0 || want.every((w) => heldBy(entry).includes(w))
+  }
+
+  /** The entries, in order, of the lines in `span`, or of all; with `loose`, and of what came since the first of them and left none. `whole` when there are no lines before. */
+  #made({ table, row }: Which, span: { readonly last?: number, readonly since?: number } = {}, loose = true): { all: Made[], whole: boolean } {
     // What a call on a room did to a row of it is found by the call's own line, which names the room.
     const ask = { ...(table === undefined ? {} : { table }), ...(row === undefined || row.length === 0 ? {} : { row: row.slice(0, 1) }) }
-    const lines = this.#servers.lines({ ...ask, ...(size === Infinity ? {} : { last: size }) }), whole = lines.length < size
+    const lines = this.#servers.lines({ ...ask, ...span }), whole = span.since === undefined && lines.length < (span.last ?? Infinity)
     const kinds = new Map<string, [Asked, ...Asked[]]>(), names = new Set<string>()
     for (const l of lines) {
       if (l.record.body.kind === 'mark' || table === undefined && l.table.startsWith('#')) continue
@@ -281,7 +302,7 @@ export class Folders {
     const made = [...kinds.values()].map((ls) => logged(this.#servers, ls)), all: Made[] = []
     // Beside the log's own order they stand where their servers' clocks put them.
     let n = 0
-    for (const x of loose ? this.#unlogged(whole ? 0 : (lines[0] as Asked).time, names, ask) : []) {
+    for (const x of loose ? this.#unlogged(span.since ?? (whole ? 0 : (lines[0] as Asked).time), names, ask) : []) {
       while (n < made.length && (made[n] as Made).entry.time <= x.entry.time) all.push(made[n++] as Made)
       all.push(x)
     }
@@ -304,8 +325,8 @@ export class Folders {
   #find(at: string): Made {
     const place = placeOf(at), key = place === null ? [] : this.#servers.keyAt(place)
     const found = place === null
-      ? this.#loose.get(at) ?? this.#made({ table: at.slice(0, at.lastIndexOf('/-/')) }, Infinity).all.find((m) => m.entry.at === at)
-      : this.#made({ table: place.table, row: key.slice(0, 1) }, Infinity, false).all.find((m) => m.entry.at === at)
+      ? this.#loose.get(at) ?? this.#made({ table: at.slice(0, at.lastIndexOf('/-/')) }).all.find((m) => m.entry.at === at)
+      : this.#made({ table: place.table, row: key.slice(0, 1) }, {}, false).all.find((m) => m.entry.at === at)
     if (found === undefined) throw new Error(`there is no entry ${at} in these folders`)
     return found
   }
@@ -314,7 +335,7 @@ export class Folders {
     const { entry: { table }, lines } = this.#find(at), last = lines.findLast((l) => l.record.body.kind === 'change') ?? lines[0]
     if (last === undefined) throw new Error(`${at} left nothing in the log, so no row is as it left it`)
     const key = keyOf(last.record), { row, prev } = this.#servers.row(last), fields: Record<string, string> = {}
-    const changes = this.#made({ table, row: key }, Infinity, false).all
+    const changes = this.#made({ table, row: key }, {}, false).all
       .flatMap((m) => m.lines.filter(({ record: r }) => r.body.kind === 'change' && isDeepStrictEqual(keyOf(r), key)).map((line) => ({ line, by: m.entry.at })))
       .filter(({ line: l }) => l.index < last.index || l.index === last.index && l.k <= last.k)
       .sort((a, b) => a.line.index - b.line.index || a.line.k - b.line.k)
@@ -340,12 +361,7 @@ export class Folders {
       else if (h.what === 'told') { const { code, reason } = endOf(h.code, h.reason); after.push({ what: 'told', server, time, code, reason }) }
       else if (h.what !== 'ended') steps.push(h)
       else {
-        if (ran !== null && 'call' in ran) {
-          // The main thread's clock is not the one the ask and its end are told by.
-          for (const m of ran.call.on.length === 0 ? madeBy(ran.call) : []) steps.push({ what: 'made', server: where, time: null, ...m })
-          const tries = triesOf(ran.call)
-          for (const [i, t] of tries.entries()) steps.push({ what: 'try', server: where, time: null, n: i + 1, ...t, moved: this.#moved(entry, t, tries[i + 1]) })
-        }
+        if (ran !== null && 'call' in ran) steps.push(...stepsOf(ran.call, where, (t, next) => this.#moved(entry, t, next)))
         steps.push({ what: 'ended', server, time, ...endOf(h.code, h.value) })
       }
     }
@@ -357,9 +373,46 @@ export class Folders {
     if (t.end !== 'clash' || next === undefined) return []
     const seqOf = (r: Read | undefined): number => (typeof r?.version === 'string' ? readVersionText(r.version).seq : 0)
     const spans = next.reads.map((now) => ({ key: now.row, from: seqOf(t.reads.find((r) => isDeepStrictEqual(r.row, now.row))), to: seqOf(now) })).filter((x) => x.from < x.to)
-    return this.#made({ table, row: row.slice(0, 1) }, Infinity, false).all
+    return this.#made({ table, row: row.slice(0, 1) }, {}, false).all
       .filter((m) => m.lines.some(({ record: r }) => spans.some((x) => r.body.kind === 'change' && r.seq > x.from && r.seq <= x.to && isDeepStrictEqual(keyOf(r), x.key))))
       .map((m) => m.entry.at)
+  }
+
+  /** The call of an entry, as it ran. */
+  #ran(at: string): { entry: Entry } & Extract<Found, { call: unknown }> {
+    const { entry, asking } = this.#find(at), found = asking === null || entry.call === null ? null : this.#servers.found(asking.name, asking.came)
+    if (entry.call === null) throw new Error(`${at} is a write: only a call runs again`)
+    if (found === null || 'lacks' in found) throw new Error(`the recording does not have all of ${at}: ${found?.lacks === 'start' ? 'its files of when the call began have gone' : found?.lacks === 'room' ? 'the call was told more than it has room for' : 'no server here ran it'}`)
+    return { entry, ...found }
+  }
+
+  /** Runs the call again with what the app's `file` gives its table now. A row that it reads now and did not then is given it as the log had it when the call came. */
+  async run(at: string, file: string): Promise<Ran> {
+    const { entry: { table, time }, ...found } = this.#ran(at), depth = depthOf(found.call.rows)
+    return ranOf(found.call, fromOf(found), file, (key) => this.#servers.rowsAt(table, key.slice(0, depth), time))
+  }
+
+  /** The call as a file keeps it, each value under a name in `hide` hidden. `file` is the app's, with the code the call ran with. */
+  async save(at: string, file: string, hide: readonly string[] = []): Promise<Kept> { return keptOf(fromOf(this.#ran(at)), file, hide) }
+
+  /** Each entry that ends from now on, once it has, until `stop`. */
+  async * watch(which: Omit<Which, 'last'>, stop: AbortSignal): AsyncGenerator<Entry> {
+    const fits = this.#fits(which)
+    for (let since = Date.now() - BEFORE, given: ReadonlySet<string> | null = null; !stop.aborted;) {
+      this.more()
+      const ended = new Set<string>(), fresh: Entry[] = []
+      // A line may be there to read a little after its time.
+      let from = Date.now() - 2 * SOON
+      for (const m of this.#made(which, { since }).all) {
+        const { entry, asking } = m, name = asking === null ? entry.at : nameless(asking.name)
+        if (settled(entry)) ended.add(name)
+        else from = Math.min(from, entry.time)
+        if (ended.has(name) && given !== null && !given.has(name) && fits(m)) fresh.push(entry)
+      }
+      [since, given] = [Math.max(since, from), ended]
+      yield* fresh
+      await sleep(LOOK, undefined, { signal: stop }).catch(() => {})
+    }
   }
 
   close(): void { this.#servers.close() }

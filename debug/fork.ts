@@ -7,7 +7,7 @@ import type { Look } from '../server/handler/ask.ts'
 import type { Opened } from '../client/src/index.ts'
 import { fero } from '../server/open.ts'
 import { world } from '../server/test-world/world.ts'
-import { appIn } from './app.ts'
+import type { App } from './app.ts'
 import { type LineCall, cut } from './cut.ts'
 import { alone } from './host.ts'
 import type { RowRead } from './questions.ts'
@@ -45,8 +45,11 @@ const readsOf = (s: Saved): Found[] => {
   return all
 }
 
-/** The rows the call read, by key, and by room where its table's are in groups. */
-const rowsOf = (s: Saved): Record<string, unknown> => {
+/** A row that was there as the call began, by its key. */
+export type RowWas = readonly [key: readonly Step[], value: unknown]
+
+/** The rows the call read, and `more` that it did not, by key, and by room where its table's are in groups. */
+const rowsOf = (s: Saved, more: readonly RowWas[]): Record<string, unknown> => {
   const all: Record<string, unknown> = {}
   const put = (at: readonly Step[], value: unknown): void => {
     let on = all
@@ -56,6 +59,7 @@ const rowsOf = (s: Saved): Record<string, unknown> => {
     }
     on[String(at.at(-1))] = value
   }
+  for (const [key, value] of more) put(key, value)
   for (const { read, found } of readsOf(s)) for (const [key, value] of found) put([...key, ...read.path], value)
   return all
 }
@@ -76,11 +80,10 @@ export interface Forked {
   readonly lacks: readonly (readonly Step[])[]
 }
 
-/** Runs `call` with the app's `file` in a world of the rows it read, to its end, or to where its code throws what nothing catches, which `threw` is given. */
-export const fork = async (call: Saved, file: string, threw: (e: unknown) => void): Promise<Forked> => {
+/** Runs `call` with the `app`'s code in a world of the rows it read and `more`, to its end, or to where its code throws what nothing catches, which `threw` is given. */
+export const fork = async (call: Saved, app: App, threw: (e: unknown) => void, more: readonly RowWas[] = []): Promise<Forked> => {
   const { table, rows, on, path, method, arg, turns } = call, line: LineCall[] = []
-  const app = await appIn(file, table, rows)
-  const w = world({ start: turns[0]?.time || 1, shuffle: false, rows: { [table]: rowsOf(call) } }, (addon) => ({
+  const w = world({ start: turns[0]?.time || 1, shuffle: false, rows: { [table]: rowsOf(call, more) } }, (addon) => ({
     ...addon,
     step: (kind, input, buf) => {
       const body = input.slice(), gave = addon.step(kind, input, buf)

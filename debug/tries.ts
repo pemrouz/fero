@@ -109,3 +109,21 @@ export const madeBy = (call: Call): Made[] => {
   }
   return [...made.values()]
 }
+
+/** What a call did, as steps of its story: each in its order, none with a time. `moved` gives what came between a try and the next. */
+export const stepsOf = (call: Call, server: string | null, moved: (t: Try, next: Try | undefined) => readonly string[] = () => []) => [
+  ...(call.on.length > 0 ? [] : madeBy(call)).map((m) => ({ what: 'made' as const, server, time: null, ...m })),
+  // The main thread's clock is not the one the ask and its end are told by.
+  ...triesOf(call).map((t, i, all) => ({ what: 'try' as const, server, time: null, n: i + 1, ...t, moved: moved(t, all[i + 1]) })),
+]
+
+/** What a call came to: what it changed, what it asked where it was on the whole table, and how it ended. */
+export interface Did extends End { readonly changes: readonly Change[], readonly made: readonly Made[] }
+
+/** What `call` came to. No change says its version: a call run again has others. */
+export const didOf = (call: Call): Did => {
+  const last = triesOf(call).at(-1), ends = call.turns.flatMap((t) => t.did.flatMap((d) => (d.kind === 'end' ? [d.end] : d.kind === 'question' && d.question.end !== null ? [d.question.end] : [])))
+  const made = madeBy(call).map((m) => ({ ...m, changes: m.changes.map((c) => ({ ...c, version: null })) })), end = ends.at(-1)
+  if (last === undefined) return { changes: [], made, ...(end === undefined ? DONE : endOf(end.code, end.value)) }
+  return { changes: last.end === 'stands' ? last.changes : [], made, code: last.code, reason: last.reason, returned: last.end === 'stands' ? end?.value : undefined }
+}

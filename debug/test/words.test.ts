@@ -12,7 +12,8 @@ import { fero, op } from '../../server/index.ts'
 import { draws } from '../../client/test/script.ts'
 import { endAll, ownDir, port, until } from '../../server/test/real.ts'
 import type { Change } from '../tries.ts'
-import { type Entry, Folders, NoTable } from '../words.ts'
+import { Case } from '../calls.ts'
+import { type Entry, Folders, NoTable, type Story } from '../words.ts'
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-debug-words-'))
 after(() => { endAll(); fs.rmSync(scratch, { recursive: true, force: true }) })
@@ -20,8 +21,7 @@ after(() => { endAll(); fs.rmSync(scratch, { recursive: true, force: true }) })
 /** The servers of the first test's run, and their folder, which the others look at too, and all it listed. */
 let hosts: readonly string[] = [], dir = '', entries: readonly Entry[] = []
 
-const SERVER = path.join(scratch, 'server.ts')
-fs.writeFileSync(SERVER, `import { fero } from ${JSON.stringify(path.join(import.meta.dirname, '..', '..', 'server', 'index.ts'))}
+const CODE = `import { fero } from ${JSON.stringify(path.join(import.meta.dirname, '..', '..', 'server', 'index.ts'))}
 const [dir, host] = process.argv.slice(2)
 const at = { server: true, project: 'debug-words', hosts: [host], me: 0, dir }
 await fero('shop', { ...at, methods: {
@@ -47,7 +47,14 @@ await fero('rooms', { ...at, rows: 'grouped', methods: {
   } },
 } })
 console.log('up')
-`)
+`
+/** A file of the app's, its code with some of it changed. */
+const fileOf = (name: string, ...changes: readonly (readonly [string, string])[]): string => {
+  const file = path.join(scratch, name)
+  fs.writeFileSync(file, changes.reduce((code, [from, to]) => { assert.ok(code.includes(from), from); return code.replace(from, to) }, CODE))
+  return file
+}
+const SERVER = fileOf('server.ts')
 
 type Any = any
 const plain = (v: unknown): unknown => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)))
@@ -66,6 +73,8 @@ test('each thing asked is one entry, and ends as the app heard it', { timeout: 1
   // The second follows the first, which holds the tables, and passes on what it is asked.
   const at = { project: 'debug-words', hosts: [hosts[1] as string] }
   const shop = await fero('shop', at) as Any, orders = await fero('orders', at) as Any, rooms = await fero('rooms', { ...at, rows: 'grouped' }) as Any
+  const watched: Entry[] = [], stop = new AbortController(), watch = new Folders([dir])
+  const watching = (async () => { for await (const e of watch.watch({}, stop.signal)) watched.push(e) })()
   const draw = draws(7), heard = new Map<string, Heard>()
   const ask = async (id: string, p: Promise<unknown>, write: boolean): Promise<void> => {
     try {
@@ -90,6 +99,7 @@ test('each thing asked is one entry, and ends as the app heard it', { timeout: 1
       ask(`if ${i}`, orders.data.o1.set({ total: i, if: i }, { if: { version: stale } }), true),
       ask(`book ${i}`, rooms.data[`r${draw(2)}`].book({ id: `b${draw(9)}`, who: i }), false),
       ask(`move ${n}`, shop.data.move({ from: `t${draw(3)}`, to: `m${i}`, n }), false),
+      ...(i % 8 === 0 ? [ask(`move ${n + 700}`, shop.data.move({ from: `t${draw(3)}`, to: `m${i}`, n: n + 700 }), false)] : []),
     ])
   }
   // A method on the whole table is not alone, so what it writes makes the others run again.
@@ -135,6 +145,13 @@ test('each thing asked is one entry, and ends as the app heard it', { timeout: 1
   }
   assert.deepEqual([...heard.keys()].filter((k) => !found.has(k)), [], 'nothing asked is missing')
   for (const k of ['done', 'threw', 'rule', 'gone']) assert.ok((met[k] as number) > 5, `${k}: ${JSON.stringify(met)}`)
+  // Who watched saw each of them once, as it ended.
+  await until('the last of them', () => watched.length >= entries.length, 10_000)
+  stop.abort()
+  await watching
+  watch.close()
+  const byName = (all: readonly Entry[]): Entry[] => [...all].sort((a, b) => (a.at < b.at ? -1 : 1))
+  assert.deepEqual(byName(watched), byName(entries))
   const gone = entries.filter((e) => e.row[0] === 'brief')
   assert.deepEqual(gone.map((e) => [e.by, e.end, e.reason]), [['client', 'done', null], ['fero', 'done', 'ttl']])
   for (const s of servers) s.child.kill('SIGTERM')
@@ -221,5 +238,68 @@ test('part of the list: the newest, a row\'s own, and those with some words in t
   assert.deepEqual(of({ table: 'rooms' }), entries.filter((e) => e.table === 'rooms').map((e) => e.at))
   assert.throws(() => look.list({ table: 'order' }), (e: unknown) => e instanceof NoTable && e.tables.join() === 'orders,rooms,shop')
   assert.throws(() => look.show('orders/0/99999.0'), /in none of these folders/)
+  look.close()
+})
+
+/** Some of `all`, spread over it. */
+const some = <T>(all: readonly T[], n: number): T[] => { assert.ok(all.length >= n); return all.filter((_, i) => i % Math.ceil(all.length / n) === 0) }
+
+test('a call run again does what it did, and with changed code what that would have done then', { timeout: 120_000 }, async () => {
+  const look = new Folders([dir]), calls = entries.filter((e) => e.call !== null)
+  const of = (method: string, end: string): Entry[] => calls.filter((e) => e.call?.method === method && e.end === end)
+  const did = (e: Entry): unknown => plain([e.changes.map((c) => ({ ...c, version: null })), e.code, e.reason, e.returned])
+  for (const [method, end] of [['sell', 'done'], ['sell', 'refused'], ['book', 'done'], ['book', 'refused'], ['move', 'done'], ['move', 'refused'], ['beside', 'done']] as const) {
+    await Promise.all(some(of(method, end), 2).map(async (e) => {
+      const { then, ...ran } = await look.run(e.at, SERVER)
+      assert.deepEqual(ran, { same: true, differs: null, now: null, repeats: true, reached: [], threw: null, lacks: [] }, e.at)
+      assert.deepEqual(plain([then.changes, then.code, then.reason, then.returned]), did(e), e.at)
+      assert.deepEqual(then.made.length, entries.filter((x) => x.within === e.at).length)
+    }))
+  }
+  // One that now takes two more: each sale leaves two less, and the one that had too little is refused as it was.
+  const more = fileOf('more.ts', ['ctx.at.left.set(left - n)', 'ctx.at.left.set(left - n - 2)'])
+  await Promise.all(some(of('sell', 'done'), 3).map(async (e) => {
+    const { same, now } = await look.run(e.at, more)
+    assert.deepEqual([same, now?.changes.map((c) => c.value), now?.returned], [false, e.changes.map((c) => c.value as number - 2), e.returned])
+  }))
+  const [no] = of('sell', 'refused') as [Entry]
+  assert.equal((await look.run(no.at, more)).same, true)
+  // One that reads a row it did not then is given it as it was when the call came, and told of one that was not there.
+  const reads = fileOf('reads.ts', ["    return 'moved'", "    return [await ctx.data.t1.get(), await ctx.data.none.get()]"])
+  for (const e of some(of('move', 'done').filter((e) => (e.call?.arg as Any).from !== 't1'), 2)) {
+    const { now, lacks } = await look.run(e.at, reads)
+    const was = entries.filter((x) => x.row[0] === 't1' && x.changes.length > 0).filter((x) => look.show(x.at).steps.some((s) => s.what === 'logged' && s.time! <= e.time)).at(-1)
+    assert.deepEqual([plain(now?.returned), lacks], [[plain(look.row(was!.at).value), null], []])
+  }
+  const write = entries.find((e) => e.call === null)!
+  await assert.rejects(look.run(write.at, SERVER), /is a write: only a call runs again/)
+  await assert.rejects(look.run(no.at, fileOf('none.ts', ["await fero('shop'", "await fero('shops'"])), /opens no server of shop; it opened shops, orders, rooms/)
+  look.close()
+})
+
+test('a call kept as a file tells its own story, and runs again with no folder', { timeout: 120_000 }, async () => {
+  const look = new Folders([dir])
+  const find = (method: string, end: string): Entry => entries.findLast((e) => e.call?.method === method && e.end === end)!
+  for (const e of [find('sell', 'refused'), find('book', 'done'), find('move', 'refused')]) {
+    const { text, values, ...kept } = await look.save(e.at, SERVER)
+    assert.deepEqual(kept, { same: true, differs: null, reached: [], threw: null })
+    if (e.row.length > 0) assert.deepEqual(values['row']?.[0], e.row[0])
+    const one = new Case(text), { entries: [entry], recorded } = one.list()
+    assert.deepEqual([entry?.call, entry?.end, entry?.code, entry?.reason, plain(entry?.returned), recorded], [e.call, e.end, e.code, e.reason, plain(e.returned), null])
+    const steps = (s: Story): unknown => plain(s.steps.filter((x) => x.what === 'try' || x.what === 'made').map((x) => ({ ...x, server: null, moved: [] })))
+    assert.deepEqual(steps(one.show(entry!.at)), steps(look.show(e.at)))
+    assert.equal((await one.run(entry!.at, SERVER)).same, true)
+    assert.equal((await one.save(entry!.at, SERVER)).text, text, 'kept again, it is the same file')
+  }
+  // Mended, and then kept: the file holds the call as it was, and the code it is run with takes it another way.
+  const mended = fileOf('mended.ts', ['if (left < n)', 'if (left < n && n < 90)']), no = entries.findLast((e) => e.call?.method === 'sell' && (e.call.arg as Any).n > 90 && e.reason!.length > 20)!
+  const { text, same } = await look.save(no.at, mended, ['left'])
+  assert.equal(same, null)
+  assert.ok(!text.includes(String(no.reason!.match(/only (\S+) left/)![1])), 'the row\'s count is hidden')
+  const one = new Case(text), [entry] = one.list().entries
+  assert.equal((await one.run(entry!.at, SERVER)).same, true)
+  assert.equal((await one.run(entry!.at, mended)).now?.code, null)
+  const moved = find('move', 'done').at
+  await assert.rejects(look.save(moved, fileOf('other.ts', ["    return 'moved'", "    return await ctx.data.t1.get()"])), /what one on the whole table read is known only from the code it ran with/)
   look.close()
 })

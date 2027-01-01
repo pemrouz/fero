@@ -1,11 +1,12 @@
-// A saved call run again with the app's code as it is now (debug/DESIGN.md 2.4), in a process
+// A call run again with the app's code as it is now (debug/DESIGN.md 2.4), in a process
 // of its own that reaches nothing outside: a test can hold a call to what it did.
 import { type SpawnOptions, spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { Step } from '../client/src/codec/change.ts'
 import { hasEnd } from './cut.ts'
-import type { Forked } from './fork.ts'
+import type { Forked, RowWas } from './fork.ts'
 import type { Found, Name } from './front.ts'
 import type { Difference } from './play.ts'
 import { type Saved, savedIn } from './saved.ts'
@@ -24,17 +25,21 @@ interface Beside { readonly reached: readonly string[], readonly threw: string |
 /** What came of a call run again. Where it differs, or its server ended before it did, it is run on to its end over the rows it read then, and `now` is the call as it is so; else that is null. */
 export interface Ran extends Over, Omit<Forked, 'now'>, Beside { readonly now: Saved | null }
 
-/** A recording's call as a file keeps it, and the first thing that goes another way for want of a hidden value, or null. */
-export interface Kept extends Beside { readonly text: string, readonly hidden: Difference | null }
+/** A call as a file keeps it; the first thing that goes another way for want of a hidden value, or null; and whether `app` is the code it ran with: with other code, which a call on a row may be kept with, what a hidden value does is not known. */
+export interface Kept extends Beside { readonly text: string, readonly hidden: Difference | null, readonly same: boolean }
 
 /** How long the app's file may take to open the resource and the call to run, in ms. */
 const LONG = 30_000
 
 const CHILD = fileURLToPath(new URL('./child.ts', import.meta.url))
 
-/** What a child is asked with the app's `file`: to run a saved call again, `on` past what differs; or to keep the one that a front's tape files have under a name, with some values hidden. */
-export interface Rerun { readonly file: string, readonly text: string, readonly on: boolean }
-export interface Keep { readonly file: string, readonly files: readonly string[], readonly name: Name, readonly hide: readonly string[] }
+/** Where a call is: in the text of a file that keeps it, or under a name in a front's tape files. */
+export type From = string | { readonly files: readonly string[], readonly name: Name }
+export const fromOf = ({ call: { link, ask }, files }: Extract<Found, { call: unknown }>): From => ({ files, name: { link, ask } })
+
+/** What a child is asked with the app's `file`: to run a call again, `on` past what differs, over those it read and these `rows`; or to keep it, with some values hidden. */
+export interface Rerun { readonly file: string, readonly from: From, readonly on: boolean, readonly rows: readonly RowWas[] }
+export interface Keep { readonly file: string, readonly from: From, readonly hide: readonly string[] }
 
 /** What a child of its own makes of `ask`. What the app prints goes where this process's errors do. */
 const childOf = <T>(ask: Rerun | Keep): Promise<T & Beside> => {
@@ -51,7 +56,8 @@ const childOf = <T>(ask: Rerun | Keep): Promise<T & Beside> => {
       else if (m.error !== undefined) no(new Error(m.error))
     })
     child.on('error', no)
-    child.on('exit', (code) => {
+    // Its end may be known before its last word has come: `close` is after both.
+    child.on('close', (code) => {
       clearTimeout(late)
       no(new Error(`${ask.file} ended its process, with ${code}, before the call had run`))
     })
@@ -59,15 +65,38 @@ const childOf = <T>(ask: Rerun | Keep): Promise<T & Beside> => {
   })
 }
 
-/** Runs the saved call in the file `saved` with what the app's file `app` gives its resource. */
-export const again = async (saved: string, app: string): Promise<Ran> => {
-  const ask = { text: readFileSync(saved, 'utf8'), file: path.resolve(app) }
-  const over = await childOf<Over>({ ...ask, on: false })
-  if (over.differs === null && hasEnd(savedIn(ask.text))) return { ...over, now: null, lacks: [] }
-  const on = await childOf<Forked>({ ...ask, on: true })
-  return { ...over, ...on, threw: (over.differs === null ? over.threw : null) ?? on.threw, reached: [...new Set([...over.reached, ...on.reached])] }
+/** The rows there were under a key when the call began; null where that is not known. */
+export type RowsAt = (key: readonly Step[]) => readonly RowWas[] | null
+
+/**
+ * Runs a call with what the app's file `app` gives its resource; `ended`, whether it did then. What
+ * changed code reads and the call did not is looked up in `rowsAt`, and the code run on again over that too.
+ */
+export const rerun = async (from: From, ended: boolean, app: string, rowsAt: RowsAt = () => null): Promise<Ran> => {
+  const ask = { from, file: path.resolve(app) }, over = await childOf<Over>({ ...ask, on: false, rows: [] })
+  if (over.differs === null && ended) return { ...over, now: null, lacks: [] }
+  const rows: RowWas[] = [], looked = new Map<string, boolean>()
+  for (;;) {
+    const on = await childOf<Forked>({ ...ask, on: true, rows }), had = rows.length
+    for (const key of on.lacks) {
+      if (looked.has(JSON.stringify(key))) continue
+      const found = rowsAt(key)
+      looked.set(JSON.stringify(key), found !== null)
+      rows.push(...found ?? [])
+    }
+    if (rows.length > had) continue
+    return {
+      ...over, ...on, lacks: on.lacks.filter((key) => looked.get(JSON.stringify(key)) !== true),
+      threw: (over.differs === null ? over.threw : null) ?? on.threw, reached: [...new Set([...over.reached, ...on.reached])],
+    }
+  }
 }
 
-/** The file that keeps a recording's call, run again with the code it ran with, `app`; each value under a name in `hide` is hidden. */
-export const keep = ({ call: { link, ask }, files }: Extract<Found, { call: unknown }>, app: string, hide: readonly string[] = []): Promise<Kept> =>
-  childOf({ file: path.resolve(app), files, name: { link, ask }, hide })
+/** Runs the saved call in the file `saved` with what the app's file `app` gives its resource. */
+export const again = async (saved: string, app: string): Promise<Ran> => {
+  const text = readFileSync(saved, 'utf8')
+  return rerun(text, hasEnd(savedIn(text)), app)
+}
+
+/** The file that keeps a call, run again with the code it ran with, `app`; each value under a name in `hide` is hidden. */
+export const keep = (from: From, app: string, hide: readonly string[] = []): Promise<Kept> => childOf({ file: path.resolve(app), from, hide })

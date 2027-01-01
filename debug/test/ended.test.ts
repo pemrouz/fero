@@ -9,7 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fero } from '../../server/index.ts'
 import { endAll, ownDir, port, until } from '../../server/test/real.ts'
-import { again, keep } from '../again.ts'
+import { again, fromOf, keep } from '../again.ts'
 import { cut, hasEnd } from '../cut.ts'
 import { type Found, callOf, lineCalls } from '../front.ts'
 
@@ -52,7 +52,7 @@ for (const method of ['ship', 'round'] as const) {
     assert.ok(last !== undefined)
     assert.deepEqual([last.method, last.arg], [method, { to: 'Leeds' }])
 
-    const { text, hidden, threw, reached } = await keep(callOf(files, last) as Extract<Found, { call: unknown }>, shop, ['to'])
+    const { text, hidden, threw, reached } = await keep(fromOf(callOf(files, last) as Extract<Found, { call: unknown }>), shop, ['to'])
     assert.deepEqual([hidden, reached, threw?.split('\n')[0]], [null, [], 'Error: no van to Leeds'])
     assert.doesNotMatch(text, /Leeds/)
     const file = write(`${method}.case`, text), same = await again(file, shop)
